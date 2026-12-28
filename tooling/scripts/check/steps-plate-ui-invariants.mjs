@@ -210,7 +210,7 @@ export const plateUiInvariantSteps = [
       'apps/www/src/registry/examples/ink-demo.tsx',
       'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
       'apps/www/src/registry/examples/pagination-demo.tsx',
-      'apps/www/tests/browser/suites/mobile-invariants/mobile-viewport-overflow-invariants.ts',
+      'apps/www/tests/browser/l2-ime-mobile-390.spec.ts',
       'patches/@ui-sdk__core@0.1.0-beta.24.patch',
       'private-apps/agent/src/registry/components/editor/floating-toolbar-buttons.tsx',
       'private-apps/agent/src/registry/components/editor/floating-toolbar.tsx',

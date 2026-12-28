@@ -26,17 +26,14 @@ const BROAD_REVIEW_SCOPES = new Set([
   'ui',
 ]);
 const SUITE_SHARD_BY_NAME = {
-  'clipboard.spec.ts': 'clipboard',
-  'focus-continuity.spec.ts': 'focus',
   'l2-clipboard-paste.spec.ts': 'clipboard',
   'l2-dark-mobile-layout-physics.spec.ts': 'tokens',
   'l2-ime-mobile-390.spec.ts': 'mobile',
   'l2-lists-indent-styles.spec.ts': 'list',
   'l2-toolbar-overlays-focus.spec.ts': 'focus',
-  'mobile-invariants.spec.ts': 'mobile',
 };
 const SUITE_EXTRA_TRIGGERS = {
-  'ai-copilot-agent.spec.ts': [
+  'l2-ai-copilot-agent.spec.ts': [
     'apps/www/src/registry/components/editor/agent-artifact-workspace.tsx',
     'apps/www/src/registry/components/editor/artifact-design.tsx',
     'apps/www/src/registry/components/editor/artifact-doc-pane.tsx',
@@ -46,7 +43,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/examples/values/chat-doc-artifact-presets.ts',
     'packages/platejs/src/mcp-apps/',
   ],
-  'clipboard.spec.ts': [
+  'l2-clipboard-paste.spec.ts': [
     'apps/www/src/app/dev/clipboard-upload-proof/',
     'apps/www/src/registry/components/editor/link.tsx',
     'apps/www/src/registry/components/editor/link-toolbar-button.tsx',
@@ -64,14 +61,14 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/react/features/link/',
     'packages/platejs/src/features/non-printing/react/',
   ],
-  'comment-discussion.spec.ts': [
+  'l2-comment-discussion.spec.ts': [
     'apps/www/src/registry/components/editor/comment.tsx',
     'apps/www/src/registry/components/editor/comment-composer.tsx',
     'apps/www/src/registry/components/editor/discussion.tsx',
     'apps/www/src/registry/components/editor/discussion-popover.tsx',
     'apps/www/src/registry/components/editor/floating-discussion.tsx',
   ],
-  'details-voids-callout.spec.ts': [
+  'l2-details-voids-media-docx.spec.ts': [
     'apps/www/src/registry/components/editor/date.tsx',
     'apps/www/src/registry/components/editor/dnd.tsx',
     'apps/www/src/registry/components/editor/equation-toolbar-button.tsx',
@@ -85,6 +82,11 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/subpaths/dnd/react/',
     'packages/platejs/src/features/footnote/react/',
   ],
+  'l2-dnd-blocks-columns.spec.ts': [
+    'apps/www/src/registry/components/editor/block-menu.tsx',
+    'apps/www/src/registry/components/editor/editor.tsx',
+    'apps/www/src/registry/examples/editor-full-width.tsx',
+  ],
   'l2-ssr-routes-home-create.spec.ts': [
     'apps/www/src/app/(blocks)/blocks/document-migration/',
     'apps/www/src/components/playground-demo.tsx',
@@ -93,12 +95,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/components/editor/editor.tsx',
     'packages/platejs/src/migrations/',
   ],
-  'find-selection-menus.spec.ts': [
-    'apps/www/src/registry/components/editor/block-menu.tsx',
-    'apps/www/src/registry/components/editor/editor.tsx',
-    'apps/www/src/registry/examples/editor-full-width.tsx',
-  ],
-  'focus-continuity.spec.ts': [
+  'l2-toolbar-overlays-focus.spec.ts': [
     'apps/www/src/registry/components/editor/comment.tsx',
     'apps/www/src/registry/components/editor/discussion.tsx',
     'apps/www/src/registry/components/editor/fixed-toolbar.tsx',
@@ -110,8 +107,6 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/examples/tabbable-demo.tsx',
     'apps/www/src/registry/examples/upload-demo.tsx',
     'apps/www/src/registry/examples/version-history-demo.tsx',
-    'apps/www/tests/browser/fixed-toolbar-helpers.ts',
-    'apps/www/tests/browser/suites/fields-tabbable/tabbable.ts',
     'packages/platejs/src/subpaths/tabbable/',
   ],
   'l2-ink-board.spec.ts': [
@@ -129,16 +124,36 @@ const SUITE_EXTRA_TRIGGERS = {
   ],
   'l2-lists-indent-styles.spec.ts': [
     'apps/www/src/registry/components/editor/block-list.tsx',
+    'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
+    'apps/www/src/registry/components/editor/fixed-toolbar.tsx',
+    'apps/www/src/registry/components/editor/fixed-toolbar-buttons.tsx',
+    'apps/www/src/registry/components/editor/font.tsx',
+    'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
+    'apps/www/src/registry/components/editor/font-family-toolbar-button.tsx',
+    'apps/www/src/registry/components/editor/font-size-toolbar-button.tsx',
+    'apps/www/src/registry/components/editor/format-painter.tsx',
+    'apps/www/src/registry/components/editor/format-painter-toolbar-button.tsx',
+    'apps/www/src/registry/components/editor/indent.tsx',
+    'apps/www/src/registry/components/editor/indent-toolbar-button.tsx',
+    'apps/www/src/registry/components/editor/line-height.tsx',
+    'apps/www/src/registry/components/editor/line-height-toolbar-button.tsx',
+    'apps/www/src/registry/components/editor/link.tsx',
+    'apps/www/src/registry/components/editor/link-toolbar-button.tsx',
     'apps/www/src/registry/components/editor/list.tsx',
     'apps/www/src/registry/components/editor/list-shell.tsx',
     'apps/www/src/registry/components/editor/list-presets.tsx',
     'apps/www/src/registry/components/editor/list-marker-context-menu.tsx',
     'apps/www/src/registry/components/editor/list-toolbar-button.tsx',
-    'apps/www/src/registry/components/editor/indent-toolbar-button.tsx',
+    'apps/www/src/registry/examples/indent-demo.tsx',
+    'apps/www/src/registry/examples/line-height-demo.tsx',
+    'packages/platejs/src/features/basic-styles/',
+    'packages/platejs/src/features/indent/',
+    'packages/platejs/src/features/link/',
     'packages/platejs/src/features/list/',
+    'packages/platejs/src/react/features/link/',
     'packages/platejs/src/subpaths/list/react/',
   ],
-  'mobile-invariants.spec.ts': [
+  'l2-ime-mobile-390.spec.ts': [
     'apps/www/src/app/dev/node-selection-container/',
     'apps/www/src/components/block-display.tsx',
     'apps/www/src/components/code-block-command.tsx',
@@ -157,30 +172,6 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/src/registry/examples/markdown-streaming-demo.tsx',
     'apps/www/src/registry/examples/pagination-demo.tsx',
     'patches/@ui-sdk__core@0.1.0-beta.24.patch',
-  ],
-  'styles-toolbars.spec.ts': [
-    'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
-    'apps/www/src/registry/components/editor/fixed-toolbar.tsx',
-    'apps/www/src/registry/components/editor/fixed-toolbar-buttons.tsx',
-    'apps/www/src/registry/components/editor/font.tsx',
-    'apps/www/src/registry/components/editor/font-color-toolbar-button.tsx',
-    'apps/www/src/registry/components/editor/font-family-toolbar-button.tsx',
-    'apps/www/src/registry/components/editor/font-size-toolbar-button.tsx',
-    'apps/www/src/registry/components/editor/format-painter.tsx',
-    'apps/www/src/registry/components/editor/format-painter-toolbar-button.tsx',
-    'apps/www/src/registry/components/editor/indent.tsx',
-    'apps/www/src/registry/components/editor/indent-toolbar-button.tsx',
-    'apps/www/src/registry/components/editor/line-height.tsx',
-    'apps/www/src/registry/components/editor/line-height-toolbar-button.tsx',
-    'apps/www/src/registry/components/editor/link.tsx',
-    'apps/www/src/registry/components/editor/link-toolbar-button.tsx',
-    'apps/www/src/registry/examples/indent-demo.tsx',
-    'apps/www/src/registry/examples/line-height-demo.tsx',
-    'apps/www/tests/browser/fixed-toolbar-helpers.ts',
-    'packages/platejs/src/features/basic-styles/',
-    'packages/platejs/src/features/indent/',
-    'packages/platejs/src/features/link/',
-    'packages/platejs/src/react/features/link/',
   ],
   'l2-table.spec.ts': [
     'apps/www/src/registry/components/editor/table.tsx',

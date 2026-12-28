@@ -83,21 +83,17 @@ const wwwAutoScopedAffected = (shard) => {
 // Longest-processing-time-first order for www-editor-browser so small specs
 // drain the tail instead of straggler heavy suites stretching wall-clock time.
 const WWW_EDITOR_SPEC_PRIORITY = [
-  'tests/browser/ai-copilot-agent.spec.ts',
-  'tests/browser/ink.spec.ts',
-  'tests/browser/details-voids-callout.spec.ts',
-  'tests/browser/find-selection-menus.spec.ts',
-  'tests/browser/dnd-column-lock.spec.ts',
-  'tests/browser/code-block.spec.ts',
-  'tests/browser/table.spec.ts',
-  'tests/browser/board.spec.ts',
-  'tests/browser/showcase-demos.spec.ts',
-  'tests/browser/pagination-toc.spec.ts',
-  'tests/browser/media-docx.spec.ts',
-  'tests/browser/styles-toolbars.spec.ts',
-  'tests/browser/suggestion-review.spec.ts',
-  'tests/browser/home-starters-create.spec.ts',
-  'tests/browser/comment-discussion.spec.ts',
+  'tests/browser/l2-ai-copilot-agent.spec.ts',
+  'tests/browser/l2-ink-board.spec.ts',
+  'tests/browser/l2-details-voids-media-docx.spec.ts',
+  'tests/browser/l2-dnd-blocks-columns.spec.ts',
+  'tests/browser/l2-code-block-diagram.spec.ts',
+  'tests/browser/l2-table.spec.ts',
+  'tests/browser/l2-pagination-toc.spec.ts',
+  'tests/browser/l2-find-lint-fields.spec.ts',
+  'tests/browser/l2-suggestion-review.spec.ts',
+  'tests/browser/l2-ssr-routes-home-create.spec.ts',
+  'tests/browser/l2-comment-discussion.spec.ts',
 ];
 const sortEditorSpecsLpt = (specs) => {
   const rank = new Map(

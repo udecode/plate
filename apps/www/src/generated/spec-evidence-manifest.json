@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "specs": {
     "ai": {
-      "count": 8,
+      "count": 7,
       "groups": [
         {
           "items": [
@@ -16,15 +16,6 @@
             }
           ],
           "title": "CopilotPlugin streaming inline rewrite"
-        },
-        {
-          "items": [
-            {
-              "id": "AI-07",
-              "text": "Ai rewrites unlocked clauses and table cells preserving locks"
-            }
-          ],
-          "title": "Lock-demo"
         },
         {
           "items": [
@@ -54,61 +45,8 @@
       ]
     },
     "autoformat": {
-      "count": 18,
+      "count": 7,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "AFMT-05",
-              "text": "Ime substitution trigger"
-            },
-            {
-              "id": "AFMT-08",
-              "text": "Native autolink enter"
-            },
-            {
-              "id": "AFMT-08",
-              "text": "Native autolink paste"
-            },
-            {
-              "id": "AFMT-08",
-              "text": "Native autolink space"
-            },
-            {
-              "id": "AFMT-03",
-              "text": "Native code block keeps shortcuts"
-            },
-            {
-              "id": "AFMT-03",
-              "text": "Native code block plain paste"
-            },
-            {
-              "id": "AFMT-03",
-              "text": "Native code fence"
-            },
-            {
-              "id": "AFMT-08",
-              "text": "Native divider"
-            },
-            {
-              "id": "AFMT-01",
-              "text": "Native heading"
-            },
-            {
-              "id": "AFMT-08",
-              "text": "Native inline and block math"
-            },
-            {
-              "id": "AFMT-04",
-              "text": "Native inline marks and comparisons"
-            },
-            {
-              "id": "AFMT-02",
-              "text": "Native list"
-            }
-          ],
-          "title": "Autoformat"
-        },
         {
           "items": [
             {
@@ -133,6 +71,10 @@
         },
         {
           "items": [
+            {
+              "id": "AFMT-01",
+              "text": "Autoformat markdown shortcuts convert headings, bullets, code fences, and horizontal rules cleanly"
+            },
             {
               "id": "AFMT-07",
               "text": "List docs supports bullet/todo autoformat, Tab nesting, Shift+Tab outdent, and checkbox toggle"
@@ -319,7 +261,7 @@
       ]
     },
     "clipboard": {
-      "count": 33,
+      "count": 29,
       "groups": [
         {
           "items": [
@@ -396,15 +338,6 @@
           "items": [
             {
               "id": "EDIT-CLIPBOARD-EMPTY-LINE-001",
-              "text": "A YouTube link copied with embeds above the empty line"
-            }
-          ],
-          "title": "Media-embed-paste"
-        },
-        {
-          "items": [
-            {
-              "id": "EDIT-CLIPBOARD-EMPTY-LINE-001",
               "text": "Embeds a link whose clipboard HTML wraps it in a paragraph, because the HTML paste keeps the empty line"
             }
           ],
@@ -447,23 +380,6 @@
             }
           ],
           "title": "Paste"
-        },
-        {
-          "items": [
-            {
-              "id": "CLP-04",
-              "text": "Font color picker shows curated dual-contrast swatches, active indicator, and Default clear on mixed selections"
-            },
-            {
-              "id": "CLP-04",
-              "text": "Indent options popover applies continuous left, right, and hanging indents with undo and zero raw <select>"
-            },
-            {
-              "id": "CLP-04",
-              "text": "Line and paragraph spacing menu applies spaceBefore, spaceAfter, and keepWithNext with focus return and zero raw <select>"
-            }
-          ],
-          "title": "Styles-toolbar"
         },
         {
           "items": [
@@ -661,7 +577,7 @@
       ]
     },
     "comment": {
-      "count": 14,
+      "count": 10,
       "groups": [
         {
           "items": [
@@ -679,51 +595,24 @@
         {
           "items": [
             {
-              "id": "CMT-03",
-              "text": "Comment focus retention across new-comment submit, reply submit, and Escape on /blocks/editor-ai"
-            }
-          ],
-          "title": "Comment-focus-retention"
-        },
-        {
-          "items": [
-            {
-              "id": "CMT-11",
-              "text": "Read-only comment demo starts threads from its Comment button and guards dirty drafts on outside click"
-            }
-          ],
-          "title": "Comment-form-actions"
-        },
-        {
-          "items": [
-            {
-              "id": "CMT-02",
-              "text": "A Safari tap on the comment opens its discussion"
-            }
-          ],
-          "title": "Comment-popover-first-click"
-        },
-        {
-          "items": [
-            {
-              "id": "CMT-01",
-              "text": "Mod+Shift+M on text with a discussion on types into the new comment"
+              "id": "CMT-12",
+              "text": "Paints each thread only in the view of its root"
             },
-            {
-              "id": "CMT-11",
-              "text": "Mod+Shift+M opens the comment composer from a pointer-selected readOnly Viewing editor without mutating the document"
-            }
-          ],
-          "title": "Comment-shortcut-focus"
-        },
-        {
-          "items": [
             {
               "id": "CMT-04",
               "text": "Restores a note thread through undo and redo of its creation"
             }
           ],
           "title": "Comments in a board note"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-12",
+              "text": "Keeps a thread attached on its letters when Editing drags its paragraph below the next one"
+            }
+          ],
+          "title": "Comments mapping and conversation history"
         },
         {
           "items": [
@@ -737,15 +626,6 @@
             }
           ],
           "title": "Comments persistence"
-        },
-        {
-          "items": [
-            {
-              "id": "CMT-12",
-              "text": "Keeps a paragraph comment painted and attached after dragging the paragraph below the next block in Editing mode"
-            }
-          ],
-          "title": "Editing-block-drag-comment"
         },
         {
           "items": [
@@ -764,10 +644,10 @@
           "items": [
             {
               "id": "CMT-06",
-              "text": "Anchors a multi-paragraph comment badge to only the first shown block on /docs/comment, opens from later blocks, and re-anchors on removal"
+              "text": "Anchors multi-block range comments to only the first shown block in blockThreads and re-anchors on removal or preview"
             }
           ],
-          "title": "Multi-block comment right-margin badge"
+          "title": "Platejs/comments/react hooks"
         }
       ]
     },
@@ -863,75 +743,8 @@
       ]
     },
     "details": {
-      "count": 45,
+      "count": 27,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "BLK-02",
-              "text": "Escape dismisses the Callout emoji picker and appearance menu cleanly"
-            },
-            {
-              "id": "BLK-02",
-              "text": "Typing after a callout icon pick with no caret leaves the first heading alone"
-            }
-          ],
-          "title": "Callout-emoji-focus"
-        },
-        {
-          "items": [
-            {
-              "id": "BLK-13",
-              "text": "Combobox:a mention completed at a block end keeps typing after it"
-            },
-            {
-              "id": "BLK-11",
-              "text": "Combobox:an outside click closes the popup and keeps the query"
-            },
-            {
-              "id": "BLK-12",
-              "text": "Combobox:clicking an option during IME composition completes it"
-            },
-            {
-              "id": "BLK-10",
-              "text": "Combobox:emoji completes a shortcode, shows :shortcode:, and records it as frequent"
-            },
-            {
-              "id": "BLK-11",
-              "text": "Combobox:Escape keeps the query as text without reopening"
-            },
-            {
-              "id": "BLK-12",
-              "text": "Combobox:IME preedit filters without publishing text"
-            },
-            {
-              "id": "BLK-10",
-              "text": "Combobox:mention completes typed text and undo restores it"
-            },
-            {
-              "id": "BLK-10",
-              "text": "Combobox:slash Enter picks the best match"
-            }
-          ],
-          "title": "Combobox"
-        },
-        {
-          "items": [
-            {
-              "id": "BLK-07",
-              "text": "A read-only Date chip is plain text, not a calendar trigger"
-            },
-            {
-              "id": "BLK-07",
-              "text": "One Escape or one click outside closes the Date calendar and Escape returns editor focus"
-            },
-            {
-              "id": "BLK-06",
-              "text": "Picking a day closes the Date calendar and hands typing back to the editor after the date"
-            }
-          ],
-          "title": "Date-calendar-close"
-        },
         {
           "items": [
             {
@@ -953,67 +766,11 @@
         {
           "items": [
             {
-              "id": "BLK-05",
-              "text": ": unwrap inner Details selected by"
-            },
-            {
-              "id": "BLK-03",
-              "text": "Details-demo: Mod+Enter in a Details summary toggles disclosure open and closed"
-            }
-          ],
-          "title": "Details-disclosure"
-        },
-        {
-          "items": [
-            {
-              "id": "BLK-05",
-              "text": "Restores expanded nested Details through unwrap undo and redo"
-            }
-          ],
-          "title": "Details-undo"
-        },
-        {
-          "items": [
-            {
-              "id": "BLK-02",
-              "text": "Emoji:callout sets its icon from the picker without inserting text"
-            },
-            {
-              "id": "BLK-12",
-              "text": "Emoji:picker ignores the Enter that confirms an IME composition"
-            },
-            {
-              "id": "BLK-12",
-              "text": "Emoji:picker stays open on the Escape that cancels an IME composition"
-            }
-          ],
-          "title": "Emoji"
-        },
-        {
-          "items": [
-            {
               "id": "BLK-09",
               "text": "Selects a preceding block equation on backward Delete even when nested inside a Callout"
             }
           ],
           "title": "Equation HTML"
-        },
-        {
-          "items": [
-            {
-              "id": "BLK-09",
-              "text": "Escape from the equation Done button discards the draft and read-only equations stay non-interactive"
-            },
-            {
-              "id": "BLK-08",
-              "text": "Undo and redo after saving a new block equation keep its editor closed and take one step per press"
-            },
-            {
-              "id": "BLK-08",
-              "text": "Undo and redo after saving a new inline equation keep its editor closed and take one step per press"
-            }
-          ],
-          "title": "Inline-equation-undo"
         },
         {
           "items": [
@@ -1040,6 +797,10 @@
         {
           "items": [
             {
+              "id": "BLK-12",
+              "text": "Does not intercept combobox keys during IME composition on the event or editor view"
+            },
+            {
               "id": "BLK-16",
               "text": "Enforces inputRuleVeto inside veto elements, inline code, straddling triggers, and mid-query block conversions even with a custom triggerQuery"
             },
@@ -1056,6 +817,10 @@
         },
         {
           "items": [
+            {
+              "id": "BLK-02",
+              "text": "Callout icon picker and date chip popover open and dismiss cleanly on Escape"
+            },
             {
               "id": "EDIT-DETAILS-TITLE-CODE-001",
               "text": "Converts a nested Details title to code and preserves its body and parent"
@@ -1109,8 +874,16 @@
               "text": "Skips duplicate trailingSpace before an existing space mid-sentence and advances caret past it"
             },
             {
+              "id": "BLK-05",
+              "text": "Unwraps a Details its own command edited first"
+            },
+            {
               "id": "BLK-04",
               "text": "Unwraps Details on Backspace at Summary start"
+            },
+            {
+              "id": "BLK-05",
+              "text": "Unwraps only the outer Details for a range from its body into a nested Details"
             }
           ],
           "title": "Verified behavior"
@@ -1118,81 +891,16 @@
       ]
     },
     "dnd": {
-      "count": 16,
+      "count": 7,
       "groups": [
         {
           "items": [
             {
-              "id": "DND-06",
-              "text": "Mod+/ opens the block action menu with flattened Turn into and Color search and restores focus"
-            },
-            {
-              "id": "DND-07",
-              "text": "Typing immediately after Duplicate in BlockContextMenu enters the duplicated block without dropping keys"
-            }
-          ],
-          "title": "Block-menu-focus-and-selection"
-        },
-        {
-          "items": [
-            {
-              "id": "DND-08",
-              "text": "A right-click in the lower part of the view opens the block menu without running an item"
-            }
-          ],
-          "title": "Block-menu-right-click-release"
-        },
-        {
-          "items": [
-            {
               "id": "DND-02",
-              "text": "Dropped column stays node-selected with selection tint until typing replaces it, and undo brings it back"
+              "text": "Puts a block dropped beside a root block in a new two-column group"
             }
           ],
-          "title": "Column-drop-selection"
-        },
-        {
-          "items": [
-            {
-              "id": "DND-13",
-              "text": "Moves a block up through its handle actions"
-            },
-            {
-              "id": "DND-13",
-              "text": "Moves the block around the caret with the shortcut, undoes in one step, and keeps the caret"
-            },
-            {
-              "id": "DND-09",
-              "text": "Multi-block selection duplicates and deletes all selected blocks together as one undoable unit"
-            },
-            {
-              "id": "DND-07",
-              "text": "Returns focus to the editor after Escape closes the block handle menu"
-            }
-          ],
-          "title": "Dnd"
-        },
-        {
-          "items": [
-            {
-              "id": "DND-10",
-              "text": "Rest-state handles sit on heading first line and table top border without jumping on hover"
-            },
-            {
-              "id": "DND-06",
-              "text": "Unified handle menu disables edge moves and runs duplicate and delete, and top-level + opens slash"
-            }
-          ],
-          "title": "Dnd:handle-ui-redesign"
-        },
-        {
-          "items": [
-            {
-              "id": "DND-04",
-              "text": "Keeps a paragraph comment painted and attached after dragging the paragraph below the next block in Editing mode"
-            }
-          ],
-          "title": "Editing-block-drag-comment"
+          "title": "Column side drop"
         },
         {
           "items": [
@@ -1207,6 +915,10 @@
             {
               "id": "DND-13",
               "text": "Keyboard block move reorders blocks, undoes in one step, and preserves focus"
+            },
+            {
+              "id": "DND-08",
+              "text": "Right-click block context menu and bottom-padding click preserve selection and focus"
             }
           ],
           "title": "L2: DnD blocks, columns, and handle menus black-box journeys"
@@ -1214,20 +926,15 @@
         {
           "items": [
             {
-              "id": "DND-05",
-              "text": "A YouTube link dropped on an empty line embeds as a paste does and preserves empty-line undo"
-            }
-          ],
-          "title": "Media-embed-paste"
-        },
-        {
-          "items": [
+              "id": "DND-09",
+              "text": "BlockActions reports move, beside, duplicate, remove, and lock admission accurately"
+            },
             {
-              "id": "DND-11",
-              "text": "Shows one trailing handle for the active block, keeps sibling indent on vertical drag, nests on rightward drag, and outdents on leftward drag"
+              "id": "DND-05",
+              "text": "Embeds a bare image URL pasted on an empty line alongside LinkRules.autolink, with one-step undo back to the link"
             }
           ],
-          "title": "Mobile trailing block handle and pointer touch drag"
+          "title": "Verified behavior"
         }
       ]
     },
@@ -1441,43 +1148,8 @@
       ]
     },
     "find": {
-      "count": 13,
+      "count": 5,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "FND-01",
-              "text": "Cmd+Shift+H opens Find and Replace on macOS without colliding with HighlightPlugin, while Ctrl+Shift+H toggles Highlight"
-            },
-            {
-              "id": "FND-01",
-              "text": "Desktop Find bar floats with zero layout shift, hides empty No results, toggles options, steps with Enter/Shift+Enter, replaces with single undo, activates on click, and selects match on Escape"
-            }
-          ],
-          "title": "Find-replace-ux"
-        },
-        {
-          "items": [
-            {
-              "id": "FND-03",
-              "text": "TOC jump scrolls outer docs page below sticky header when scrolled past editor top"
-            }
-          ],
-          "title": "Navigation feedback"
-        },
-        {
-          "items": [
-            {
-              "id": "FND-05",
-              "text": "Non-printing: excludes all markers from clipboard copy/paste and keeps typing stable"
-            },
-            {
-              "id": "FND-05",
-              "text": "Non-printing: toggles all formatting glyphs with zero layout shift, zero model mutation, and clean toggle-off cleanup"
-            }
-          ],
-          "title": "Non-printing"
-        },
         {
           "items": [
             {
@@ -1490,38 +1162,16 @@
         {
           "items": [
             {
-              "id": "FND-01",
-              "text": "Auto-unfolds a folded heading section when FindKit searches for text inside it on /view/find-demo"
+              "id": "FND-05",
+              "text": "Emits zero decorations while disabled and renders all formatting marks when toggled on"
             },
-            {
-              "id": "FND-06",
-              "text": "Folds and unfolds heading sections from TOC, placeholder pill, and nested TOC jump on /docs/toc"
-            },
-            {
-              "id": "FND-06",
-              "text": "Hoists a heading section with live breadcrumbs, persists edits, and unhoists cleanly on /docs/toc"
-            }
-          ],
-          "title": "TOC #42 outline folding, hoisting, and search auto-unfold"
-        },
-        {
-          "items": [
-            {
-              "id": "FND-03",
-              "text": "Clicking a non-main Document Tabs outline heading scrolls, flashes, and marks it active"
-            },
-            {
-              "id": "FND-03",
-              "text": "Typing immediately after inserting /toc lands text in the next paragraph"
-            }
-          ],
-          "title": "Toc-navigation-and-insert"
-        },
-        {
-          "items": [
             {
               "id": "FND-04",
               "text": "Lint and guardrails routes render diagnostics cleanly and keep editor interactive"
+            },
+            {
+              "id": "FND-05",
+              "text": "NonPrintingPlugin emits inline widget pilcrows and block widget breaks with aria-hidden"
             },
             {
               "id": "FND-02",
@@ -1533,25 +1183,8 @@
       ]
     },
     "footnote": {
-      "count": 10,
+      "count": 8,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "EDIT-FOOTNOTE-PREVIEW-001",
-              "text": "An editable reference opens its preview on click and on Enter, and Go to footnote lands the caret in the definition"
-            },
-            {
-              "id": "FTN-02",
-              "text": "Mod+Alt+F inserts and focuses a footnote, Escape returns to the body, and popover Edit updates the note in place"
-            },
-            {
-              "id": "EDIT-FOOTNOTE-NAV-001",
-              "text": "Read-only footnotes scroll, flash and focus jump controls without moving the selection"
-            }
-          ],
-          "title": "Footnote-navigation"
-        },
         {
           "items": [
             {
@@ -1576,6 +1209,10 @@
               "text": "DeleteBackward removes the adjacent footnote atom and undo restores it"
             },
             {
+              "id": "FTN-05",
+              "text": "Jumps in a read-only view without moving the editable view caret or focus"
+            },
+            {
               "id": "FTN-02",
               "text": "Preserves expanded selection text when inserting a reference to an existing definition"
             },
@@ -1593,7 +1230,7 @@
       ]
     },
     "format-painter": {
-      "count": 20,
+      "count": 17,
       "groups": [
         {
           "items": [
@@ -1631,31 +1268,6 @@
         {
           "items": [
             {
-              "id": "FPT-02",
-              "text": "Format painter: a click without a drag paints the word under it"
-            },
-            {
-              "id": "FPT-03",
-              "text": "Format painter: a double click keeps the brush up through two paints, a click inside the selected painted text paints only the clicked word, a reverse drag stays selected, and Escape puts it down"
-            },
-            {
-              "id": "FPT-01",
-              "text": "Format painter: a once brush paints a whole centered paragraph from a drag released below the editor, and one undo restores it"
-            },
-            {
-              "id": "FPT-11",
-              "text": "Format painter: Enter on the focused armed button puts the brush down without painting"
-            },
-            {
-              "id": "FPT-04",
-              "text": "Format painter: Mod+Alt+C copies a bold red word and Mod+Alt+V pastes it onto another word"
-            }
-          ],
-          "title": "Format-painter"
-        },
-        {
-          "items": [
-            {
               "id": "FPT-15",
               "text": "Refuses to arm in a read-only view"
             }
@@ -1666,10 +1278,10 @@
           "items": [
             {
               "id": "FPT-11",
-              "text": "Format painter marks the editable host and sets crosshair cursor while armed"
+              "text": "Format painter arms on first click and disarms cleanly on second click without painting"
             }
           ],
-          "title": "Styles-toolbar"
+          "title": "L2: lists, autoformat, indent, and subscript black-box journeys"
         },
         {
           "items": [
@@ -1678,12 +1290,20 @@
               "text": "Arms from the selection, paints a drag with its look and goes down after one paint"
             },
             {
+              "id": "FPT-04",
+              "text": "Copies a bold red word with Mod+Alt+C and pastes it onto a plain word with Mod+Alt+V"
+            },
+            {
               "id": "FPT-12",
               "text": "Paints a whole centered paragraph from a drag released outside the editor and goes down"
             },
             {
               "id": "FPT-15",
               "text": "Paints nothing in a read-only view, keeps the brush up and lets the next plugin hear the press"
+            },
+            {
+              "id": "FPT-02",
+              "text": "Paints the word under a click %s"
             },
             {
               "id": "FPT-03",
@@ -1722,21 +1342,16 @@
         {
           "items": [
             {
-              "id": "IND-10",
-              "text": "Indent options popover applies continuous left, right, and hanging indents with undo and zero raw <select>"
-            }
-          ],
-          "title": "Styles-toolbar"
-        },
-        {
-          "items": [
-            {
               "id": "IND-01",
               "text": "Indents and outdents a paragraph on Tab and Shift+Tab"
             },
             {
               "id": "IND-02",
               "text": "Outdents an indented paragraph on Backspace at its start before joining it, and in the first paragraph"
+            },
+            {
+              "id": "IND-10",
+              "text": "Sets, steps, clears, renders, and HTML round-trips continuous start, end, first-line, and hanging indents"
             }
           ],
           "title": "Verified behavior"
@@ -2222,41 +1837,8 @@
       ]
     },
     "lock": {
-      "count": 14,
+      "count": 8,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "LCK-08",
-              "text": "Ai rewrites unlocked clauses and table cells preserving locks"
-            },
-            {
-              "id": "LCK-01",
-              "text": "Collapsed expanded typing and cdp ime rollback"
-            },
-            {
-              "id": "LCK-04",
-              "text": "Enter edge insert and inline field fill"
-            },
-            {
-              "id": "LCK-06",
-              "text": "Handle menu toolbar lock unlock inherited and docs route"
-            },
-            {
-              "id": "LCK-07",
-              "text": "Locked block drag refuses move and copies with modifier"
-            },
-            {
-              "id": "LCK-02",
-              "text": "Native copy paste and refused cut clipboard sentinel"
-            },
-            {
-              "id": "LCK-06",
-              "text": "Shows locked table cell indicators, refusal toast with 1-click Unlock, and Mod+Shift+L toggle"
-            }
-          ],
-          "title": "Lock-demo"
-        },
         {
           "items": [
             {
@@ -2285,6 +1867,10 @@
               "text": "Locks, unlocks, and toggles blocks while distinguishing isLocked from isOwnLocked"
             },
             {
+              "id": "LCK-03",
+              "text": "Refuses locked text transfer targets and sources at admission while permitting copies and hanging offsets"
+            },
+            {
               "id": "LCK-04",
               "text": "Routes Enter at start or end of a locked block to a sibling insert and refuses Enter in the middle"
             },
@@ -2298,21 +1884,8 @@
       ]
     },
     "math": {
-      "count": 4,
+      "count": 2,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "EDIT-MATH-REDO-001",
-              "text": "Undo and redo after saving a new block equation keep its editor closed and take one step per press"
-            },
-            {
-              "id": "EDIT-MATH-INLINE-UNDO-001",
-              "text": "Undo and redo after saving a new inline equation keep its editor closed and take one step per press"
-            }
-          ],
-          "title": "Inline-equation-undo"
-        },
         {
           "items": [
             {
@@ -2334,30 +1907,8 @@
       ]
     },
     "media": {
-      "count": 8,
+      "count": 7,
       "groups": [
-        {
-          "items": [
-            {
-              "id": "MED-09",
-              "text": "A YouTube link pasted on an empty line embeds above it and keeps the caret there"
-            }
-          ],
-          "title": "Media-embed-paste"
-        },
-        {
-          "items": [
-            {
-              "id": "MED-01",
-              "text": "Insert via URL returns focus to the editor so typing and undo work immediately"
-            },
-            {
-              "id": "MED-02",
-              "text": "Video, Audio, and File Insert via URL insert players and named files, while invalid URLs keep the dialog open"
-            }
-          ],
-          "title": "Media-insert-url-focus"
-        },
         {
           "items": [
             {
@@ -2365,8 +1916,16 @@
               "text": "Accepts direct caption text and rejects block wrappers"
             },
             {
+              "id": "MED-02",
+              "text": "Constructs audio, file, and video through one object-input command"
+            },
+            {
               "id": "MED-04",
               "text": "Derives a clean decoded file name without query or hash when inserting a file by URL"
+            },
+            {
+              "id": "MED-08",
+              "text": "Embeds a bare image URL pasted on an empty line alongside LinkRules.autolink, with one-step undo back to the link"
             },
             {
               "id": "MED-06",
@@ -2404,107 +1963,39 @@
       ]
     },
     "pagination": {
-      "count": 6,
+      "count": 1,
       "groups": [
         {
           "items": [
             {
-              "id": "PAG-09",
-              "text": "Tier 2: rich-block geometry invariants, real checkbox/link hits, click-to-edit stability, and Page 2 table top border"
-            },
-            {
-              "id": "PAG-05",
-              "text": "Tier 3: paper preset switch reflows pages, cross-page keyboard editing & undo restore layout cleanly"
-            },
-            {
               "id": "PAG-03",
-              "text": "Tier 3: typing overflows a block cleanly onto Page 2, Backspace pulls it back, and margin drag + Shift+click track native selection without jumping to start"
-            },
-            {
-              "id": "PAG-08",
-              "text": "Tier 3: zero-remount Pageless <-> Paged toggle preserves DOM host identity, activeElement focus, caret, and immediate typing"
-            },
-            {
-              "id": "PAG-13",
-              "text": "Tier 4: @media print hides screen page gaps, dark mode preserves contrast, and RTL + zoom reflow cleanly"
-            },
-            {
-              "id": "PAG-09",
-              "text": "Tier 4: pinned split table repeats non-editable continuation header mirrors across page breaks, mirrors live edits, isolates selection/copy/resize, and hands off to <thead> in @media print"
+              "text": "Pagination demo supports live typing, Enter split, undo reflow, control clicks, and print media cleanly"
             }
           ],
-          "title": "Plate native-DOM pagination (Tiers 2, 3 & 4)"
+          "title": "L2: pagination, TOC, and footnotes black-box journeys"
         }
       ]
     },
     "prompt-editor": {
-      "count": 14,
+      "count": 2,
       "groups": [
         {
           "items": [
             {
-              "id": "PRM-11",
-              "text": "Distinguishes last-sent context on the mobile Prompt trigger and sheet"
-            },
-            {
-              "id": "PRM-10",
-              "text": "Keeps last-sent context visible and returns a labeled sample reply in Prompt"
+              "id": "PRM-09",
+              "text": "Prompt editor grows cleanly across Shift+Enter multiline drafts and keeps Send visible"
             }
           ],
-          "title": "Home-starters"
+          "title": "L2: AI, Copilot, and Agent black-box journeys"
         },
         {
           "items": [
             {
-              "id": "PRM-05",
-              "text": "Prompt-editor: a composing Enter and a key code 229 Enter send nothing"
-            },
-            {
-              "id": "PRM-06",
-              "text": "Prompt-editor: a large plain-text paste folds into a text-file attachment via onPaste"
-            },
-            {
-              "id": "PRM-07",
-              "text": "Prompt-editor: a paste from a Plate document keeps plain lines and only a known chip"
-            },
-            {
-              "id": "PRM-08",
-              "text": "Prompt-editor: deletes chips atomically, joins lines, ignores Mod+B marks, and supports undo/redo"
-            },
-            {
-              "id": "PRM-03",
-              "text": "Prompt-editor: Enter queues while streaming, Alt+Up edits the last queued item, and Meta+Enter steers immediately"
-            },
-            {
-              "id": "PRM-04",
-              "text": "Prompt-editor: Enter sends the typed text when the @ menu finds nothing"
-            },
-            {
-              "id": "PRM-01",
-              "text": "Prompt-editor: Enter sends the typed text with each picked chip as its tag"
-            },
-            {
-              "id": "PRM-06",
-              "text": "Prompt-editor: pasted, dropped, and Attach files picked files reach the model as file parts"
-            },
-            {
-              "id": "PRM-06",
-              "text": "Prompt-editor: Remove on an attachment leaves focus in the field"
-            },
-            {
-              "id": "PRM-02",
-              "text": "Prompt-editor: Shift+Enter breaks the line, Ctrl+Enter and Meta+Enter send"
-            },
-            {
-              "id": "PRM-04",
-              "text": "Prompt-editor: the @ menu takes Enter and Tab while it shows a match"
-            },
-            {
-              "id": "PRM-09",
-              "text": "Prompt-editor: the field keeps its height for the first line and grows with more inside the group"
+              "id": "PRM-10",
+              "text": "Home starter prompt renders context rail on desktop and context trigger on 390px mobile without overflow"
             }
           ],
-          "title": "Prompt-editor"
+          "title": "Verified behavior"
         }
       ]
     },
@@ -2515,67 +2006,24 @@
           "items": [
             {
               "id": "RO-05",
-              "text": "The HTML export editor pane stays static text after a click and typing"
+              "text": "Read-only html-export preview stays static, non-editable, and unfocused on click and typing"
             }
           ],
-          "title": "Read-only-static-text"
+          "title": "Verified behavior"
         }
       ]
     },
     "selection": {
-      "count": 22,
+      "count": 6,
       "groups": [
         {
           "items": [
             {
-              "id": "SEL-09",
-              "text": "Single touch tap after dismissing keyboard preserves native focus without clearing DOM selection"
-            },
-            {
-              "id": "SEL-05",
-              "text": "Swiping KeyboardToolbar horizontally scrolls only the toolbar without vertically scrolling the page or dropping selection"
-            },
-            {
-              "id": "SEL-05",
-              "text": "Tall Turn into menu locks upward above soft keyboard with data-no-flip, internal scroll, and single-line touch items"
-            },
-            {
-              "id": "SEL-05",
-              "text": "Turn into, Text color, and More menus stay upward above the keyboard toolbar when visualViewport.offsetTop > 0"
-            }
-          ],
-          "title": "390px mobile keyboard toolbar viewport & gesture invariants"
-        },
-        {
-          "items": [
-            {
-              "id": "SEL-07",
-              "text": "Right-clicking inside selected text preserves the selection and leaves contextmenu to the browser"
-            }
-          ],
-          "title": "Block-menu-focus-and-selection"
-        },
-        {
-          "items": [
-            {
-              "id": "SEL-02",
-              "text": "A click on the empty editor padding places a caret at the nearest text that typing uses"
-            },
-            {
               "id": "SEL-06",
-              "text": "Clicking below a trailing bullet list appends and focuses an empty plain paragraph, reuses an empty one, undoes cleanly, and ignores marquee drags"
+              "text": "Right-click block context menu and bottom-padding click preserve selection and focus"
             }
           ],
-          "title": "Editor-padding-click"
-        },
-        {
-          "items": [
-            {
-              "id": "SEL-05",
-              "text": "Scrolls a caret the bar would cover up above it"
-            }
-          ],
-          "title": "Floating-toolbar-touch-dock"
+          "title": "L2: DnD blocks, columns, and handle menus black-box journeys"
         },
         {
           "items": [
@@ -2589,43 +2037,15 @@
         {
           "items": [
             {
-              "id": "EDIT-SEL-BLOCK-ARROW-001",
-              "text": "ArrowDown scrolls each newly selected block into view"
+              "id": "SEL-02",
+              "text": "Keeps an unmoved editable gutter press caret intact across initial ResizeObserver and sub-threshold jitter frames"
             },
             {
-              "id": "SEL-08",
-              "text": "Chinese Pinyin IME over a node-selected paragraph replaces the block cleanly without committing the first letter"
-            },
-            {
-              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
-              "text": "Escape clears a marquee block selection to the end of the second block"
-            },
-            {
-              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
-              "text": "Escape closes the block menu on selected blocks before collapsing them"
-            },
-            {
-              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
-              "text": "Escape closes the media toolbar and collapses a clicked image to the caret right after it"
-            },
-            {
-              "id": "EDIT-SEL-BLOCK-ESCAPE-001",
-              "text": "Escape closes the multi-cell table toolbar and collapses two selected cells to the end of the focus cell"
-            },
-            {
-              "id": "EDIT-SEL-BLOCK-ARROW-001",
-              "text": "Plain and shift arrows preserve Details block selection"
-            },
-            {
-              "id": "EDIT-SEL-BLOCK-SHIFT-001",
-              "text": "Shift+Arrow extends and contracts a block range through an image"
-            },
-            {
-              "id": "EDIT-SEL-BLOCK-YIELD-001",
-              "text": "Shift+ArrowDown still extends a table cell selection"
+              "id": "SEL-02",
+              "text": "Scrolls from the bottom edge and rereads only rectangles across candidates"
             }
           ],
-          "title": "Node-selection-input"
+          "title": "Node selection scroll frames"
         },
         {
           "items": [
@@ -2639,25 +2059,21 @@
             }
           ],
           "title": "NodeSelection"
-        },
-        {
-          "items": [
-            {
-              "id": "SEL-02",
-              "text": "Block selection auto-scroll stays steady across tall and dense Playground blocks"
-            },
-            {
-              "id": "SEL-02",
-              "text": "Block selection scrolls by the text drag speed, faster nearer the edge"
-            }
-          ],
-          "title": "Selection-edge-scroll"
         }
       ]
     },
     "suggestion": {
-      "count": 13,
+      "count": 6,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "SUG-24",
+              "text": "Sends thread data from a create and message data from a reply to mutate and publishes them"
+            }
+          ],
+          "title": "Comments app data"
+        },
         {
           "items": [
             {
@@ -2666,6 +2082,15 @@
             }
           ],
           "title": "L2: suggestion and review mode black-box journeys"
+        },
+        {
+          "items": [
+            {
+              "id": "SUG-26",
+              "text": "Refuses in Suggesting inside one's own suggested row"
+            }
+          ],
+          "title": "One pending row, column or format change per table"
         },
         {
           "items": [
@@ -2679,58 +2104,12 @@
         {
           "items": [
             {
-              "id": "SUG-07",
-              "text": "Accepts a paragraph break inside a typed suggestion and keeps typing"
-            },
-            {
-              "id": "SUG-22",
-              "text": "Homepage removes a multi-block selection over struck text in Editing and accepts the deletion it covers"
-            },
-            {
-              "id": "SUG-10",
-              "text": "Hover quick-action pill waits for hover intent, bridges pointer movement, decides in 1 click, and opens Comment"
+              "id": "SUG-05",
+              "text": "Records word Delete, mode switch to Editing, bold toggle cancel, heading input rule, nested second-author edits, accept-all/reject-all, and select-all empty page typing"
             },
             {
               "id": "SUG-01",
-              "text": "Paints each typed suggestion at the first frame"
-            },
-            {
-              "id": "SUG-08",
-              "text": "Rejects a backward paragraph merge and keeps typing"
-            },
-            {
-              "id": "SUG-03",
-              "text": "Removes a canceled own insertion from its open discussion and restores it through undo"
-            },
-            {
-              "id": "SUG-17",
-              "text": "Restores another author's suggestion after canceling text typed inside it"
-            },
-            {
-              "id": "SUG-20",
-              "text": "Saves suggestions and replies, discards post-save edits on reload, and restores initial mode"
-            }
-          ],
-          "title": "Suggestion"
-        },
-        {
-          "items": [
-            {
-              "id": "SUG-26",
-              "text": "Records inserting a row from the table toolbar while Suggesting, refuses a second pending table change, and keeps the caret"
-            },
-            {
-              "id": "SUG-25",
-              "text": "Records select all then Backspace in the playground and undoes cleanly"
-            }
-          ],
-          "title": "Suggestion-refusal"
-        },
-        {
-          "items": [
-            {
-              "id": "SUG-05",
-              "text": "Records word Delete, mode switch to Editing, bold toggle cancel, heading input rule, nested second-author edits, accept-all/reject-all, and select-all empty page typing"
+              "text": "Tracks mid-sentence insertion growth, own-insertion backspace, snapshot reload, and second-author nested backspace"
             }
           ],
           "title": "Verified behavior"
@@ -2738,31 +2117,14 @@
       ]
     },
     "tabbable": {
-      "count": 5,
+      "count": 2,
       "groups": [
         {
           "items": [
             {
-              "id": "TAB-02",
-              "text": "Tabbable kit: clicking inside a void wrapper then Tab focuses its first control, and expanded selection Tab/Shift+Tab targets boundary void buttons"
-            },
-            {
-              "id": "TAB-02",
-              "text": "Tabbable kit: Tab from a void button moves past the void even when the caret sits in a list"
-            },
-            {
-              "id": "TAB-04",
-              "text": "Tabbable kit: Tab nests a list item and Shift+Tab un-nests it, keeping the caret"
-            },
-            {
               "id": "TAB-01",
-              "text": "Tabbable kit: Tab visits all void buttons in forward and reverse document order without repeats"
-            }
-          ],
-          "title": "Tabbable"
-        },
-        {
-          "items": [
+              "text": "Tabbable demo traverses void controls in Tab and Shift+Tab document order"
+            },
             {
               "id": "TAB-04",
               "text": "Yields plain-paragraph Tab and Shift+Tab when indent keymap is unbound while keeping BaseListPlugin list indentation"
@@ -2773,7 +2135,7 @@
       ]
     },
     "table": {
-      "count": 38,
+      "count": 37,
       "groups": [
         {
           "items": [
@@ -2817,15 +2179,6 @@
             }
           ],
           "title": "MergeTableCells"
-        },
-        {
-          "items": [
-            {
-              "id": "TBL-07",
-              "text": "Escape closes the multi-cell table toolbar and collapses two selected cells to the end of the focus cell"
-            }
-          ],
-          "title": "Node-selection-input"
         },
         {
           "items": [
@@ -3011,29 +2364,6 @@
             }
           ],
           "title": "When inserting a table row before"
-        }
-      ]
-    },
-    "ui": {
-      "count": 2,
-      "groups": [
-        {
-          "items": [
-            {
-              "id": "UI-05",
-              "text": "Switches all six homepage starters to a live editor on"
-            }
-          ],
-          "title": "Home-starters"
-        },
-        {
-          "items": [
-            {
-              "id": "UI-01",
-              "text": "TurnIntoToolbarButton keeps fixed width and trailing button position across block switches on"
-            }
-          ],
-          "title": "Toolbar-menu-checks"
         }
       ]
     }
