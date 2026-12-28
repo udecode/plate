@@ -1,8 +1,9 @@
 import React from 'react';
 
-import { useEditorSelector } from 'platejs/react';
+import { type Path, type SlateEditor, ElementApi, PathApi } from 'platejs';
+import { useEditorRef, useEditorSelector, useReadOnly } from 'platejs/react';
 
-import { getSelectedCellIds } from '../../../lib';
+import { getCellTypes, getSelectedCellIds } from '../../../lib';
 
 const hasSameIds = (
   nextValue: string[] | null | undefined,
@@ -81,9 +82,60 @@ const getSelectedCellElement = (
   return element;
 };
 
+const NON_EDITABLE_SELECTOR = '[contenteditable="false"]';
+const INTERACTIVE_SELECTOR = `${NON_EDITABLE_SELECTOR}, button, input, textarea, select, [role="button"], [role="menuitem"]`;
+
+const getCellFromTarget = (
+  target: EventTarget | null,
+  table: HTMLTableElement,
+  ignoreInteractive = false
+): HTMLTableCellElement | null => {
+  const el =
+    target instanceof Element
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+  if (!el || (ignoreInteractive && el.closest(INTERACTIVE_SELECTOR)))
+    return null;
+  const cell = el.closest<HTMLTableCellElement>('td, th');
+  return !cell ||
+    cell.closest(NON_EDITABLE_SELECTOR) ||
+    cell.closest('table') !== table
+    ? null
+    : cell;
+};
+
+const getCellPath = (
+  editor: SlateEditor,
+  cell: HTMLTableCellElement,
+  cellTypes: string[]
+): Path | null => {
+  const node = editor.api.toSlateNode(cell);
+  if (node && ElementApi.isElement(node) && cellTypes.includes(node.type)) {
+    const path = editor.api.findPath(node);
+    if (path) return path;
+  }
+  const cellId =
+    cell.getAttribute('data-table-cell-id') ??
+    cell.getAttribute('data-block-id');
+  if (!cellId) return null;
+  return (
+    editor.api.node({
+      at: [],
+      match: (n) =>
+        ElementApi.isElement(n) &&
+        cellTypes.includes(n.type) &&
+        n.id === cellId,
+    })?.[1] ?? null
+  );
+};
+
 export const useTableSelectionDom = (
   tableRef: React.RefObject<HTMLTableElement | null>
 ) => {
+  const editor = useEditorRef();
+  const readOnly = useReadOnly();
   const previousTableRef = React.useRef<HTMLTableElement | null>(null);
   const previousSelectedCellIdsRef = React.useRef<string[] | null>(null);
   const tableCellElementsByIdRef = React.useRef<Map<
@@ -97,6 +149,107 @@ export const useTableSelectionDom = (
       equalityFn: hasSameIds,
     }
   );
+
+  React.useEffect(() => {
+    const table = tableRef.current;
+    if (!table || readOnly) return;
+
+    const doc = table.ownerDocument;
+    const win = doc.defaultView;
+    const cellTypes = getCellTypes(editor);
+    let drag: {
+      anchorPath: Path;
+      crossed: boolean;
+      currentPath: Path;
+      tablePath: Path;
+    } | null = null;
+
+    const stopDrag = () => {
+      if (!drag) return;
+      drag = null;
+      doc.removeEventListener('mousemove', onMouseMove);
+      doc.removeEventListener('mouseup', stopDrag);
+      win?.removeEventListener('blur', stopDrag);
+    };
+
+    const onMouseMove = (event: MouseEvent) => {
+      if (!drag) return;
+      if ((event.buttons & 1) === 0) return stopDrag();
+
+      const hovered =
+        getCellFromTarget(event.target, table) ??
+        (typeof doc.elementFromPoint === 'function'
+          ? getCellFromTarget(
+              doc.elementFromPoint(event.clientX, event.clientY),
+              table
+            )
+          : null);
+      const nextPath = hovered ? getCellPath(editor, hovered, cellTypes) : null;
+
+      if (
+        !nextPath ||
+        nextPath.length < 3 ||
+        !PathApi.equals(nextPath.slice(0, -2), drag.tablePath) ||
+        PathApi.equals(nextPath, drag.currentPath)
+      ) {
+        if (drag.crossed) event.preventDefault();
+        return;
+      }
+
+      drag.currentPath = nextPath;
+
+      if (PathApi.equals(nextPath, drag.anchorPath)) {
+        if (drag.crossed) {
+          event.preventDefault();
+          const point = editor.api.start(drag.anchorPath);
+          if (point) editor.tf.select(point);
+        }
+        return;
+      }
+
+      drag.crossed = true;
+      event.preventDefault();
+      const backward = PathApi.compare(drag.anchorPath, nextPath) > 0;
+      const anchor = backward
+        ? editor.api.end(drag.anchorPath)
+        : editor.api.start(drag.anchorPath);
+      const focus = backward
+        ? editor.api.start(nextPath)
+        : editor.api.end(nextPath);
+      if (anchor && focus) editor.tf.select({ anchor, focus });
+    };
+
+    const onMouseDown = (event: MouseEvent) => {
+      if (
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      const cell = getCellFromTarget(event.target, table, true);
+      const anchorPath = cell ? getCellPath(editor, cell, cellTypes) : null;
+      if (!anchorPath || anchorPath.length < 3) return;
+
+      stopDrag();
+      drag = {
+        anchorPath,
+        crossed: false,
+        currentPath: anchorPath,
+        tablePath: anchorPath.slice(0, -2),
+      };
+      doc.addEventListener('mousemove', onMouseMove);
+      doc.addEventListener('mouseup', stopDrag);
+      win?.addEventListener('blur', stopDrag);
+    };
+
+    table.addEventListener('mousedown', onMouseDown);
+    return () => {
+      table.removeEventListener('mousedown', onMouseDown);
+      stopDrag();
+    };
+  }, [editor, readOnly, tableRef]);
 
   React.useLayoutEffect(() => {
     const table = tableRef.current;
