@@ -4,6 +4,7 @@ import {
   isElementNode,
   sameValue,
 } from '../core';
+import { trimDiff } from '../core/word-diff';
 import {
   buildModifiedBlockEffects,
   collectTextLeaves,
@@ -101,144 +102,101 @@ interface BlockRegion {
   readonly anchorAfter: number;
   readonly anchorBefore: number;
   readonly removed: IndexedNode[];
+  readonly match?: 'id' | 'position';
 }
 
-function computeBlockRegions(
+function uniqueIds(nodes: readonly Descendant[], start: number, end: number) {
+  const ids = new Map<string, number>();
+  for (let i = start; i < end; i++) {
+    const id = nodeIdOf(nodes[i]);
+    if (id) ids.set(id, ids.has(id) ? -1 : i);
+  }
+  return ids;
+}
+
+export function buildBlockDiffSteps(
   before: readonly Descendant[],
   after: readonly Descendant[],
-  equal: (a: Descendant, b: Descendant) => boolean
-): {
-  readonly equalPairs: Array<readonly [number, number]>;
-  readonly regions: BlockRegion[];
-} {
-  const m = before.length;
-  const n = after.length;
+  equal: (a: Descendant, b: Descendant) => boolean,
+  matchIds = false
+) {
+  const { start, m, n } = trimDiff(before, after, equal);
   const equalPairs: Array<readonly [number, number]> = [];
   const regions: BlockRegion[] = [];
-
-  let prefix = 0;
-  while (prefix < m && prefix < n && equal(before[prefix], after[prefix])) {
-    equalPairs.push([prefix, prefix]);
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < m - prefix &&
-    suffix < n - prefix &&
-    equal(before[m - 1 - suffix], after[n - 1 - suffix])
-  ) {
-    suffix += 1;
-  }
-  const bLen = m - prefix - suffix;
-  const aLen = n - prefix - suffix;
-
-  if (bLen === 0 && aLen > 0) {
+  const keep = (i: number, j: number) => {
+    if (!matchIds) equalPairs.push([i, j]);
+  };
+  const splice = (
+    i: number,
+    j: number,
+    end: number,
+    newEnd: number,
+    match?: BlockRegion['match']
+  ) => {
+    if (i >= end && j >= newEnd) return;
     regions.push({
-      added: Array.from({ length: aLen }, (_, j) => ({
-        index: prefix + j,
-        node: after[prefix + j],
-      })),
-      anchorAfter: prefix,
-      anchorBefore: prefix,
-      removed: [],
+      added: after.slice(j, newEnd).map((node, k) => ({ index: j + k, node })),
+      anchorAfter: j,
+      anchorBefore: i,
+      match,
+      removed: before.slice(i, end).map((node, k) => ({ index: i + k, node })),
     });
-  } else if (aLen === 0 && bLen > 0) {
-    regions.push({
-      added: [],
-      anchorAfter: prefix,
-      anchorBefore: prefix,
-      removed: Array.from({ length: bLen }, (_, i) => ({
-        index: prefix + i,
-        node: before[prefix + i],
-      })),
-    });
-  } else if (bLen > 0 && aLen > 0) {
-    if (bLen * aLen <= 250_000) {
-      const dp = new Int32Array((bLen + 1) * (aLen + 1));
-      const stride = aLen + 1;
-      for (let i = bLen - 1; i >= 0; i -= 1) {
-        for (let j = aLen - 1; j >= 0; j -= 1) {
-          if (equal(before[prefix + i], after[prefix + j])) {
-            dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
-          } else {
-            const down = dp[(i + 1) * stride + j];
-            const right = dp[i * stride + (j + 1)];
-            dp[i * stride + j] = down >= right ? down : right;
-          }
-        }
-      }
-      let removed: IndexedNode[] = [];
-      let added: IndexedNode[] = [];
-      let regionBefore = prefix;
-      let regionAfter = prefix;
-      const flush = (): void => {
-        if (removed.length > 0 || added.length > 0) {
-          regions.push({
-            added,
-            anchorAfter: regionAfter,
-            anchorBefore: regionBefore,
-            removed,
-          });
-          removed = [];
-          added = [];
-        }
-      };
-      let i = 0;
-      let j = 0;
-      while (i < bLen || j < aLen) {
-        if (
-          i < bLen &&
-          j < aLen &&
-          equal(before[prefix + i], after[prefix + j])
-        ) {
-          flush();
-          equalPairs.push([prefix + i, prefix + j]);
-          i += 1;
-          j += 1;
-          regionBefore = prefix + i;
-          regionAfter = prefix + j;
-        } else if (
-          j < aLen &&
-          (i === bLen || dp[i * stride + (j + 1)] >= dp[(i + 1) * stride + j])
-        ) {
-          if (removed.length === 0 && added.length === 0) {
-            regionBefore = prefix + i;
-            regionAfter = prefix + j;
-          }
-          added.push({ index: prefix + j, node: after[prefix + j] });
-          j += 1;
-        } else {
-          if (removed.length === 0 && added.length === 0) {
-            regionBefore = prefix + i;
-            regionAfter = prefix + j;
-          }
-          removed.push({ index: prefix + i, node: before[prefix + i] });
-          i += 1;
-        }
-      }
-      flush();
-    } else {
-      const max = Math.max(bLen, aLen);
-      for (let k = 0; k < max; k += 1) {
-        const b = k < bLen ? before[prefix + k] : undefined;
-        const a = k < aLen ? after[prefix + k] : undefined;
-        if (b !== undefined && a !== undefined && equal(b, a)) {
-          equalPairs.push([prefix + k, prefix + k]);
-        } else {
-          regions.push({
-            added: a !== undefined ? [{ index: prefix + k, node: a }] : [],
-            anchorAfter: prefix + k,
-            anchorBefore: prefix + k,
-            removed: b !== undefined ? [{ index: prefix + k, node: b }] : [],
-          });
-        }
+  };
+
+  for (let i = 0; i < start; i++) keep(i, i);
+  if (m === start || n === start) {
+    splice(start, start, m, n);
+  } else if ((m - start) * (n - start) > 250_000) {
+    for (let i = start; i < Math.max(m, n); i++) {
+      if (i < m && i < n && equal(before[i], after[i])) keep(i, i);
+      else splice(i, i, Math.min(m, i + 1), Math.min(n, i + 1), 'position');
+    }
+  } else {
+    // Public hunks also pair unique IDs. Comparisons need exact anchors so
+    // they can recognize moves, splits and joins inside each unmatched run.
+    const left = matchIds ? uniqueIds(before, start, m) : null;
+    const right = matchIds ? uniqueIds(after, start, n) : null;
+    const weight = (i: number, j: number) => {
+      if (equal(before[i], after[j])) return 3;
+      const id = matchIds && nodeIdOf(before[i]);
+      return id && left?.get(id) === i && right?.get(id) === j ? 2 : 0;
+    };
+    const stride = n - start + 1;
+    const scores = new Int32Array((m - start + 1) * stride);
+    const at = (i: number, j: number) => (i - start) * stride + j - start;
+    for (let i = m - 1; i >= start; i--) {
+      for (let j = n - 1; j >= start; j--) {
+        scores[at(i, j)] = Math.max(
+          scores[at(i + 1, j + 1)] + weight(i, j),
+          scores[at(i + 1, j)],
+          scores[at(i, j + 1)]
+        );
       }
     }
-  }
 
-  for (let s = suffix - 1; s >= 0; s -= 1) {
-    equalPairs.push([m - 1 - s, n - 1 - s]);
+    let from = start;
+    let newFrom = start;
+    let i = start;
+    let j = start;
+    while (i < m && j < n) {
+      const w = weight(i, j);
+      if (w && scores[at(i, j)] === scores[at(i + 1, j + 1)] + w) {
+        splice(from, newFrom, i, j);
+        if (w === 3) keep(i, j);
+        else splice(i, j, i + 1, j + 1, 'id');
+        i += 1;
+        j += 1;
+        from = i;
+        newFrom = j;
+      } else if (scores[at(i, j + 1)] >= scores[at(i + 1, j)]) {
+        j += 1;
+      } else {
+        i += 1;
+      }
+    }
+    splice(from, newFrom, m, n);
   }
+  for (let i = m; i < before.length; i++) keep(i, n + i - m);
   return { equalPairs, regions };
 }
 
@@ -284,7 +242,7 @@ function analyzeRootDiff(
       to: afterOffsets[index + 1],
     });
 
-  const { equalPairs, regions } = computeBlockRegions(
+  const { equalPairs, regions } = buildBlockDiffSteps(
     beforeNodes,
     afterNodes,
     equal

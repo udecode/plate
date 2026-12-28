@@ -25,11 +25,7 @@ const PLATE_SRC_DIR = resolve(PLATE_PKG_DIR, 'src');
 const PLATE_DIST_DIR = resolve(PLATE_PKG_DIR, 'dist');
 
 // These implementations ship with Plate. None is a consumer dependency.
-const VENDOR_PACKAGES = new Set([
-  'diff-match-patch-ts',
-  'remark-gfm',
-  'remark-math',
-]);
+const VENDOR_PACKAGES = new Set(['remark-gfm', 'remark-math']);
 
 export const SUBPATH_SOURCE_MAP = JSON.parse(
   readFileSync(resolve(__dirname, 'subpath-source-map.json'), 'utf-8')

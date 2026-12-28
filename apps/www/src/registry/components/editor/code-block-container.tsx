@@ -1,7 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
 import {
   BracesIcon,
   Check,
@@ -459,32 +458,45 @@ export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
 
   if (formatted === text) return;
 
-  const diff = new DiffMatchPatch().diff_main(text, formatted, false);
+  // Match complete JSON strings so spaces and escaped quotes inside them stay put.
+  const tokens = /"(?:\\.|[^"\\])*"|[-\d][\d.eE+-]*|true|false|null|\S/gu;
+  const source = text.matchAll(tokens);
   const edits: Array<{ end: number; start: number; text: string }> = [];
-  let oldOffset = 0;
-  let start: number | null = null;
-  let replacement = '';
+  let from = 0;
+  let to = 0;
 
-  for (const [operation, value] of diff) {
-    if (operation === DiffOp.Equal) {
-      if (start !== null) {
-        edits.push({ start, end: oldOffset, text: replacement });
-        start = null;
-        replacement = '';
-      }
-      oldOffset += value.length;
-    } else if (operation === DiffOp.Delete) {
-      start ??= oldOffset;
-      oldOffset += value.length;
-    } else {
-      start ??= oldOffset;
-      replacement += value;
+  const replaceUntil = (sourceEnd: number, targetEnd: number) => {
+    // String escapes and numbers can change spelling during serialization.
+    let start = from;
+    let offset = to;
+    let end = sourceEnd;
+    let next = targetEnd;
+    from = sourceEnd;
+    to = targetEnd;
+    while (start < end && offset < next && text[start] === formatted[offset]) {
+      start += 1;
+      offset += 1;
     }
-  }
+    while (
+      start < end &&
+      offset < next &&
+      text[end - 1] === formatted[next - 1]
+    ) {
+      end -= 1;
+      next -= 1;
+    }
+    if (start < end || offset < next) {
+      edits.push({ start, end, text: formatted.slice(offset, next) });
+    }
+  };
 
-  if (start !== null) {
-    edits.push({ start, end: oldOffset, text: replacement });
+  for (const token of formatted.matchAll(tokens)) {
+    const original = source.next().value;
+    if (!original) break;
+    replaceUntil(original.index, token.index);
+    replaceUntil(from + original[0].length, to + token[0].length);
   }
+  replaceUntil(text.length, formatted.length);
 
   editor.update((tx) => {
     for (const edit of edits.reverse()) {

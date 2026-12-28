@@ -1,5 +1,3 @@
-import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
-
 import {
   cloneValue,
   type Descendant,
@@ -10,57 +8,14 @@ import {
   isTextNode,
   sameValue,
 } from '../../core';
+import { semanticWordDiff as diffWords } from '../../core/word-diff';
 
-export { DiffOp };
+export { DiffOp } from '../../core/word-diff';
 
-const sharedDmp = new DiffMatchPatch();
 const TEXT_TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu;
-const MAX_TOKEN_CODE = 0xd7_ff;
 
-const semanticDiff = (beforeText: string, afterText: string) => {
-  const chunks = sharedDmp.diff_main(beforeText, afterText, false);
-  sharedDmp.diff_cleanupSemantic(chunks);
-  return chunks;
-};
-
-export const semanticWordDiff = (
-  beforeText: string,
-  afterText: string
-): ReadonlyArray<readonly [DiffOp, string]> => {
-  if (beforeText === afterText) {
-    return beforeText.length > 0 ? [[DiffOp.Equal, beforeText]] : [];
-  }
-  if (!beforeText.length) return [[DiffOp.Insert, afterText]];
-  if (!afterText.length) return [[DiffOp.Delete, beforeText]];
-  const tokens: string[] = [];
-  const codes = new Map<string, string>();
-  const encode = (text: string): string | null => {
-    let encoded = '';
-    for (const [token] of text.matchAll(TEXT_TOKEN)) {
-      let code = codes.get(token);
-      if (code === undefined) {
-        if (tokens.length > MAX_TOKEN_CODE) return null;
-        code = String.fromCharCode(tokens.length);
-        tokens.push(token);
-        codes.set(token, code);
-      }
-      encoded += code;
-    }
-    return encoded;
-  };
-  const beforeCodes = encode(beforeText);
-  const afterCodes = encode(afterText);
-  if (beforeCodes === null || afterCodes === null) {
-    return semanticDiff(beforeText, afterText);
-  }
-  return semanticDiff(beforeCodes, afterCodes).map(([op, codesText]) => {
-    let text = '';
-    for (let at = 0; at < codesText.length; at += 1) {
-      text += tokens[codesText.charCodeAt(at)] ?? '';
-    }
-    return [op, text] as const;
-  });
-};
+export const semanticWordDiff = (before: string, after: string) =>
+  diffWords(before, after, TEXT_TOKEN);
 
 const stripElementIds = (node: unknown): unknown => {
   if (Array.isArray(node)) return node.map(stripElementIds);

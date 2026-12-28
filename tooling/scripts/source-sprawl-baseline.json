@@ -2,7 +2,7 @@
   "maxLoc": {
     "ai": 55257,
     "approvals": 2478,
-    "authored": 18624,
+    "authored": 18610,
     "board": 21302,
     "calc": 5504,
     "citations": 4080,
@@ -10,7 +10,7 @@
     "core": 42311,
     "deck": 3164,
     "diagnostics": 2640,
-    "diff": 3488,
+    "diff": 3212,
     "doc-audio": 1720,
     "doc-share": 2811,
     "docx": 53584,

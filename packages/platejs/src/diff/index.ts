@@ -3,13 +3,13 @@ import {
   cloneValue,
   type Descendant,
   getPlainText,
-  isElementNode,
   isSafeObjectKey,
   nodesInsert,
   nodesReplaceChildren,
   sameValue,
   valueGet,
 } from '../core';
+import { buildBlockDiffSteps } from './diff-blocks';
 import { computeBlockTokenOffsets, spansToBlockRange } from './diff-inline';
 import {
   type ApplyDiffInput,
@@ -20,6 +20,7 @@ import {
   type ComparisonDocument,
   createPreparedDiffHandle,
   type DiffHunk,
+  nodeIdOf,
   preparedDiffPayloads,
   type PrepareDiffInput,
   type PrepareDiffResult,
@@ -73,211 +74,46 @@ export function diffDocumentBlocks(
   before: readonly Descendant[],
   after: readonly Descendant[]
 ): DiffHunk[] {
-  const m = before.length;
-  const n = after.length;
-  // Use LCS DP when bounded, falling back to prefix/suffix trim + index diff for huge docs.
-  let prefix = 0;
-  while (prefix < m && prefix < n && sameValue(before[prefix], after[prefix])) {
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < m - prefix &&
-    suffix < n - prefix &&
-    sameValue(before[m - 1 - suffix], after[n - 1 - suffix])
-  ) {
-    suffix += 1;
-  }
-  const bLen = m - prefix - suffix;
-  const aLen = n - prefix - suffix;
-  if (bLen === 0 && aLen === 0) return [];
-
   const hunks: DiffHunk[] = [];
-  if (bLen === 0) {
-    for (let j = 0; j < aLen; j += 1) {
+  const { regions } = buildBlockDiffSteps(before, after, sameValue, true);
+  for (const { added, removed, anchorBefore, anchorAfter, match } of regions) {
+    const beforeId = nodeIdOf(removed[0]?.node);
+    const afterId = nodeIdOf(added[0]?.node);
+    const pair =
+      match === 'position'
+        ? !beforeId || !afterId || beforeId === afterId
+        : match === 'id' ||
+          (removed.every(({ node }) => !nodeIdOf(node)) &&
+            added.every(({ node }) => !nodeIdOf(node)));
+    const pairs = pair ? Math.min(removed.length, added.length) : 0;
+    for (let i = 0; i < pairs; i++) {
       hunks.push({
-        afterIndex: prefix + j,
-        afterNode: after[prefix + j],
-        beforeIndex: prefix,
-        kind: 'added',
+        afterIndex: added[i].index,
+        afterNode: added[i].node,
+        beforeIndex: removed[i].index,
+        beforeNode: removed[i].node,
+        kind: 'modified',
       });
     }
-    return hunks;
-  }
-  if (aLen === 0) {
-    for (let i = 0; i < bLen; i += 1) {
+    for (let i = pairs; i < removed.length; i++) {
       hunks.push({
-        afterIndex: prefix,
-        beforeIndex: prefix + i,
-        beforeNode: before[prefix + i],
+        afterIndex:
+          match === 'position' ? anchorAfter : anchorAfter + added.length,
+        beforeIndex: removed[i].index,
+        beforeNode: removed[i].node,
         kind: 'removed',
       });
     }
-    return hunks;
-  }
-
-  const blockIdOf = (node: Descendant | undefined): string | null =>
-    node &&
-    isElementNode(node) &&
-    typeof node.id === 'string' &&
-    node.id.length > 0
-      ? node.id
-      : null;
-
-  if (bLen * aLen <= 250_000) {
-    const beforeIds = Array.from({ length: bLen }, (_, i) =>
-      blockIdOf(before[prefix + i])
-    );
-    const afterIds = Array.from({ length: aLen }, (_, j) =>
-      blockIdOf(after[prefix + j])
-    );
-    const countIds = (ids: ReadonlyArray<string | null>) => {
-      const counts = new Map<string, number>();
-      for (const id of ids) if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
-      return counts;
-    };
-    const bCounts = countIds(beforeIds);
-    const aCounts = countIds(afterIds);
-    const matchWeight = (i: number, j: number): number => {
-      if (sameValue(before[prefix + i], after[prefix + j])) return 3;
-      const id = beforeIds[i];
-      return id &&
-        id === afterIds[j] &&
-        bCounts.get(id) === 1 &&
-        aCounts.get(id) === 1
-        ? 2
-        : 0;
-    };
-    const dp = new Int32Array((bLen + 1) * (aLen + 1));
-    const stride = aLen + 1;
-    for (let i = bLen - 1; i >= 0; i -= 1) {
-      for (let j = aLen - 1; j >= 0; j -= 1) {
-        const w = matchWeight(i, j);
-        const diag = w > 0 ? dp[(i + 1) * stride + (j + 1)] + w : -1;
-        const down = dp[(i + 1) * stride + j];
-        const right = dp[i * stride + (j + 1)];
-        dp[i * stride + j] =
-          diag >= down && diag >= right ? diag : down >= right ? down : right;
-      }
-    }
-    const flushGap = (removedRun: DiffHunk[], addedRun: DiffHunk[]): void => {
-      const pairs =
-        removedRun.length > 0 &&
-        addedRun.length > 0 &&
-        removedRun.every((r) => blockIdOf(r.beforeNode) === null) &&
-        addedRun.every((a) => blockIdOf(a.afterNode) === null)
-          ? Math.min(removedRun.length, addedRun.length)
-          : 0;
-      for (let p = 0; p < pairs; p += 1) {
-        hunks.push({
-          afterIndex: addedRun[p].afterIndex,
-          afterNode: addedRun[p].afterNode,
-          beforeIndex: removedRun[p].beforeIndex,
-          beforeNode: removedRun[p].beforeNode,
-          kind: 'modified',
-        });
-      }
-      for (let p = pairs; p < removedRun.length; p += 1) {
-        hunks.push(removedRun[p]);
-      }
-      for (let p = pairs; p < addedRun.length; p += 1) {
-        hunks.push(addedRun[p]);
-      }
-      removedRun.length = 0;
-      addedRun.length = 0;
-    };
-    const removedRun: DiffHunk[] = [];
-    const addedRun: DiffHunk[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < bLen || j < aLen) {
-      const w = i < bLen && j < aLen ? matchWeight(i, j) : 0;
-      if (w > 0 && dp[i * stride + j] === dp[(i + 1) * stride + (j + 1)] + w) {
-        flushGap(removedRun, addedRun);
-        if (w < 3) {
-          hunks.push({
-            afterIndex: prefix + j,
-            afterNode: after[prefix + j],
-            beforeIndex: prefix + i,
-            beforeNode: before[prefix + i],
-            kind: 'modified',
-          });
-        }
-        i += 1;
-        j += 1;
-      } else if (
-        j < aLen &&
-        (i === bLen || dp[i * stride + (j + 1)] >= dp[(i + 1) * stride + j])
-      ) {
-        addedRun.push({
-          afterIndex: prefix + j,
-          afterNode: after[prefix + j],
-          beforeIndex: prefix + i,
-          kind: 'added',
-        });
-        j += 1;
-      } else {
-        removedRun.push({
-          afterIndex: prefix + j,
-          beforeIndex: prefix + i,
-          beforeNode: before[prefix + i],
-          kind: 'removed',
-        });
-        i += 1;
-      }
-    }
-    flushGap(removedRun, addedRun);
-    return hunks;
-  }
-
-  const max = Math.max(bLen, aLen);
-  for (let k = 0; k < max; k += 1) {
-    const b = k < bLen ? before[prefix + k] : undefined;
-    const a = k < aLen ? after[prefix + k] : undefined;
-    if (b === undefined && a !== undefined) {
+    for (let i = pairs; i < added.length; i++) {
       hunks.push({
-        afterIndex: prefix + k,
-        afterNode: a,
-        beforeIndex: prefix + k,
+        afterIndex: added[i].index,
+        afterNode: added[i].node,
+        beforeIndex: anchorBefore,
         kind: 'added',
       });
-    } else if (a === undefined && b !== undefined) {
-      hunks.push({
-        afterIndex: prefix + k,
-        beforeIndex: prefix + k,
-        beforeNode: b,
-        kind: 'removed',
-      });
-    } else if (b !== undefined && a !== undefined && !sameValue(b, a)) {
-      const bId = blockIdOf(b);
-      const aId = blockIdOf(a);
-      if (bId && aId && bId !== aId) {
-        hunks.push(
-          {
-            afterIndex: prefix + k,
-            beforeIndex: prefix + k,
-            beforeNode: b,
-            kind: 'removed',
-          },
-          {
-            afterIndex: prefix + k,
-            afterNode: a,
-            beforeIndex: prefix + k,
-            kind: 'added',
-          }
-        );
-      } else {
-        hunks.push({
-          afterIndex: prefix + k,
-          afterNode: a,
-          beforeIndex: prefix + k,
-          beforeNode: b,
-          kind: 'modified',
-        });
-      }
     }
   }
-  return hunks;
+  return cloneValue(hunks);
 }
 
 /** Detects block-level three-way conflicts across base, left, and right node lists. */

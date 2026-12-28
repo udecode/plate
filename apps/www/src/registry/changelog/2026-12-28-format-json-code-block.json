@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-28-format-json-code-block",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-28-format-json-code-block.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Format JSON in code blocks without an extra dependency",
+  "targets": [
+    {
+      "name": "code-block-container",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-container.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-28-code-block-container-format-json-blocks-without-c726a349",
+      "kind": "wiring",
+      "summary": "Format JSON in code blocks without an extra dependency",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["code-block-container"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-28",
+          "entry": "2026-12-28-format-json-code-block",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
