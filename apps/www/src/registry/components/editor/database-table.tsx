@@ -415,6 +415,10 @@ export function DatabaseTable({
     id: string;
     position: 'above' | 'below';
   } | null>(null);
+  const overRowRef = useRef<{
+    id: string;
+    position: 'above' | 'below';
+  } | null>(null);
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -1450,6 +1454,8 @@ export function DatabaseTable({
     event: DragEvent<HTMLTableCellElement>,
     targetId: string
   ) => {
+    if (!dragColId) return;
+
     event.preventDefault();
     event.stopPropagation();
     const sourceId = dragColId;
@@ -1493,56 +1499,39 @@ export function DatabaseTable({
     setDragRowId(row.id);
   };
 
-  const handleRowDragOver = (
-    event: DragEvent<HTMLTableRowElement>,
-    rowId: string
+  const updateOverRow = (
+    next: { id: string; position: 'above' | 'below' } | null
   ) => {
-    if (!canReorderRows || !dragRowIdRef.current) {
+    const { current } = overRowRef;
+
+    if (
+      current === next ||
+      (current &&
+        next &&
+        current.id === next.id &&
+        current.position === next.position)
+    ) {
       return;
     }
 
-    event.stopPropagation();
-    if (dragRowIdRef.current === rowId) {
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
-      setOverRow(null);
-
-      return;
-    }
-
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-
-    const rect = event.currentTarget.getBoundingClientRect();
-    const position =
-      event.clientY < rect.top + rect.height / 2 ? 'above' : 'below';
-
-    setOverRow((current) =>
-      current?.id === rowId && current.position === position
-        ? current
-        : { id: rowId, position }
-    );
+    overRowRef.current = next;
+    setOverRow(next);
   };
 
-  const handleRowDrop = (
-    event: DragEvent<HTMLTableRowElement>,
-    targetRowId: string,
-    targetIndex: number
-  ) => {
-    if (!dragRowIdRef.current) return;
-
-    event.preventDefault();
-    event.stopPropagation();
+  const commitRowDrop = (targetRowId: string, position: 'above' | 'below') => {
     const sourceId = dragRowIdRef.current;
-    const position = overRow?.id === targetRowId ? overRow.position : 'below';
 
     dragRowIdRef.current = null;
     setDragRowId(null);
-    setOverRow(null);
+    updateOverRow(null);
 
     if (!edit || !canReorderRows || !sourceId || sourceId === targetRowId) {
       return;
     }
+
+    const targetIndex = rows.findIndex((row) => row.id === targetRowId);
+
+    if (targetIndex === -1) return;
 
     let afterRowId: string | null;
 
@@ -1559,6 +1548,129 @@ export function DatabaseTable({
     }
 
     edit.reorderRows(sourceId, afterRowId);
+  };
+
+  const handleRowDragOver = (
+    event: DragEvent<HTMLTableRowElement>,
+    rowId: string
+  ) => {
+    if (!canReorderRows || !dragRowIdRef.current) {
+      return;
+    }
+
+    event.stopPropagation();
+    if (dragRowIdRef.current === rowId) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      updateOverRow(null);
+
+      return;
+    }
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position =
+      event.clientY < rect.top + rect.height / 2 ? 'above' : 'below';
+
+    updateOverRow({ id: rowId, position });
+  };
+
+  const handleRowDrop = (
+    event: DragEvent<HTMLTableRowElement>,
+    targetRowId: string
+  ) => {
+    if (!dragRowIdRef.current) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const position =
+      overRowRef.current?.id === targetRowId
+        ? overRowRef.current.position
+        : 'below';
+
+    commitRowDrop(targetRowId, position);
+  };
+
+  const handleHostDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!canReorderRows || !dragRowIdRef.current || rows.length === 0) {
+      return;
+    }
+
+    const tbody = tableRef.current?.tBodies[0];
+    const tbodyRect = tbody?.getBoundingClientRect();
+    const firstRow = rows[0];
+    const lastRow = rows.at(-1);
+    let nextTarget = overRowRef.current;
+
+    if (tbodyRect && tbodyRect.height > 0) {
+      if (event.clientY <= tbodyRect.top) {
+        nextTarget =
+          firstRow && firstRow.id !== dragRowIdRef.current
+            ? { id: firstRow.id, position: 'above' }
+            : null;
+      } else if (event.clientY >= tbodyRect.bottom) {
+        nextTarget =
+          lastRow && lastRow.id !== dragRowIdRef.current
+            ? { id: lastRow.id, position: 'below' }
+            : null;
+      }
+    } else {
+      const target = event.target as HTMLElement | null;
+
+      if (target?.closest('thead')) {
+        nextTarget =
+          firstRow && firstRow.id !== dragRowIdRef.current
+            ? { id: firstRow.id, position: 'above' }
+            : null;
+      } else if (
+        target?.closest('tfoot') ||
+        target?.closest('[aria-label="New row"]')
+      ) {
+        nextTarget =
+          lastRow && lastRow.id !== dragRowIdRef.current
+            ? { id: lastRow.id, position: 'below' }
+            : null;
+      }
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'move';
+    updateOverRow(nextTarget);
+  };
+
+  const handleHostDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    const related = event.relatedTarget;
+
+    if (related instanceof Node && event.currentTarget.contains(related)) {
+      return;
+    }
+    if (dragRowIdRef.current) {
+      updateOverRow(null);
+    }
+    if (dragColId) {
+      setOverColId(null);
+    }
+  };
+
+  const handleHostDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!dragRowIdRef.current) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const target = overRowRef.current;
+
+    if (!target) {
+      dragRowIdRef.current = null;
+      setDragRowId(null);
+      updateOverRow(null);
+
+      return;
+    }
+
+    commitRowDrop(target.id, target.position);
   };
 
   const duplicateRows = async (rowIds: readonly string[]) => {
@@ -1778,11 +1890,11 @@ export function DatabaseTable({
           event.stopPropagation();
           dragRowIdRef.current = null;
           setDragRowId(null);
-          setOverRow(null);
+          updateOverRow(null);
         }}
         onDragOver={(event) => handleRowDragOver(event, row.id)}
         onDragStart={(event) => handleRowDragStart(event, row)}
-        onDrop={(event) => handleRowDrop(event, row.id, dataRowIndex)}
+        onDrop={(event) => handleRowDrop(event, row.id)}
         onDuplicate={() => {
           void duplicateRows([row.id]);
         }}
@@ -1816,6 +1928,9 @@ export function DatabaseTable({
   return (
     <div
       className="relative"
+      onDragLeave={handleHostDragLeave}
+      onDragOver={handleHostDragOver}
+      onDrop={handleHostDrop}
       ref={tableHostRef}
       onKeyDownCapture={(event) => {
         if (
