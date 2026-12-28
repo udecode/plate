@@ -177,6 +177,34 @@ function resolveInitialPresetIndex(defaultPresetId?: string): number {
   return Math.max(idx, 0);
 }
 
+function compileDemoRulepack(
+  base: GuardrailRulepack,
+  extraTerms: readonly string[]
+) {
+  return compileGuardrailRulepack(
+    extraTerms.length === 0
+      ? base
+      : {
+          ...base,
+          rules: [
+            ...base.rules,
+            {
+              category: 'claim',
+              dismissable: false,
+              enforcement: 'block-commit',
+              id: 'custom/banned-terms',
+              kind: 'banned-claim',
+              message: 'Your team does not allow this phrase.',
+              phrases: extraTerms,
+              replacement: '',
+              scope: 'prose',
+              severity: 'error',
+            },
+          ],
+        }
+  );
+}
+
 export function ComplianceGuardrailsPanel({
   defaultPresetId,
   switcher,
@@ -190,35 +218,24 @@ export function ComplianceGuardrailsPanel({
   const [extraTerms, setExtraTerms] = React.useState<readonly string[]>([]);
   const [ruleOpen, setRuleOpen] = React.useState(false);
   const panelRef = React.useRef<HTMLElement>(null);
+  const presetPointerPickRef = React.useRef(false);
+  const suppressCloseFocusRef = React.useRef(false);
+  const clearSuppressCleanupRef = React.useRef<(() => void) | null>(null);
+
+  const disarmSuppressCloseFocus = React.useCallback(() => {
+    suppressCloseFocusRef.current = false;
+    clearSuppressCleanupRef.current?.();
+    clearSuppressCleanupRef.current = null;
+  }, []);
+
+  React.useEffect(() => disarmSuppressCloseFocus, [disarmSuppressCloseFocus]);
 
   const activePreset = GUARDRAIL_PRESETS[presetIndex] ?? FINTECH_GUARDRAIL_PACK;
 
-  const compiledPack = React.useMemo(() => {
-    const base: GuardrailRulepack = activePreset;
-
-    return compileGuardrailRulepack(
-      extraTerms.length === 0
-        ? base
-        : {
-            ...base,
-            rules: [
-              ...base.rules,
-              {
-                category: 'claim',
-                dismissable: false,
-                enforcement: 'block-commit',
-                id: 'custom/banned-terms',
-                kind: 'banned-claim',
-                message: 'Your team does not allow this phrase.',
-                phrases: extraTerms,
-                replacement: '',
-                scope: 'prose',
-                severity: 'error',
-              },
-            ],
-          }
-    );
-  }, [activePreset, extraTerms]);
+  const compiledPack = React.useMemo(
+    () => compileDemoRulepack(activePreset, extraTerms),
+    [activePreset, extraTerms]
+  );
 
   const guardrailsKit = React.useMemo(
     () =>
@@ -253,17 +270,26 @@ export function ComplianceGuardrailsPanel({
     const nextPreset = GUARDRAIL_PRESETS[nextIndex] ?? FINTECH_GUARDRAIL_PACK;
     const nextValue =
       INITIAL_VALUE_BY_PRESET[nextPreset.id] ?? GUARDRAILS_INITIAL_VALUE;
-    setPresetIndex(nextIndex);
+    const nextCompiled = compileDemoRulepack(nextPreset, extraTerms);
     editor.update({ history: 'skip' }, (tx) => {
       nodesReplaceChildren(tx, nextValue, { at: [] });
     });
+    guardrailsSetRulepack(editor, nextCompiled);
+    setPresetIndex(nextIndex);
   };
 
   const addRule = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     const term = customTerm.trim();
     if (!term) return;
-    setExtraTerms((prev) => (prev.includes(term) ? prev : [...prev, term]));
+    const nextExtraTerms = extraTerms.includes(term)
+      ? extraTerms
+      : [...extraTerms, term];
+    guardrailsSetRulepack(
+      editor,
+      compileDemoRulepack(activePreset, nextExtraTerms)
+    );
+    setExtraTerms(nextExtraTerms);
     setCustomTerm('');
     setRuleOpen(false);
   };
@@ -276,18 +302,52 @@ export function ComplianceGuardrailsPanel({
           <div className="flex w-full min-w-0 items-center gap-1.5 lg:w-auto lg:flex-1">
             <Select
               value={String(presetIndex)}
+              onOpenChange={(open) => {
+                if (open) {
+                  disarmSuppressCloseFocus();
+                } else if (presetPointerPickRef.current) {
+                  presetPointerPickRef.current = false;
+                  disarmSuppressCloseFocus();
+                  suppressCloseFocusRef.current = true;
+                  const onKeyDown = () => disarmSuppressCloseFocus();
+                  document.addEventListener('keydown', onKeyDown, true);
+                  clearSuppressCleanupRef.current = () => {
+                    document.removeEventListener('keydown', onKeyDown, true);
+                  };
+                }
+              }}
               onValueChange={handlePresetChange}
             >
               <SelectTrigger
                 aria-label="Guardrail preset"
                 className="h-8 min-w-0 text-xs"
                 size="sm"
+                onFocus={(event) => {
+                  if (!suppressCloseFocusRef.current) return;
+                  disarmSuppressCloseFocus();
+                  event.currentTarget.blur();
+                }}
+                onKeyDown={() => {
+                  presetPointerPickRef.current = false;
+                  disarmSuppressCloseFocus();
+                }}
+                onPointerDown={() => {
+                  presetPointerPickRef.current = true;
+                  disarmSuppressCloseFocus();
+                }}
               >
                 <SelectValue>
                   {activePreset.name ?? activePreset.id}
                 </SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent
+                onKeyDownCapture={() => {
+                  presetPointerPickRef.current = false;
+                }}
+                onPointerDownCapture={() => {
+                  presetPointerPickRef.current = true;
+                }}
+              >
                 {GUARDRAIL_PRESETS.map((preset, index) => (
                   <SelectItem
                     key={preset.id}
@@ -344,7 +404,7 @@ export function ComplianceGuardrailsPanel({
             </EditorContainer>
           </EditorFrame>
           <GuardrailsPanel
-            className="max-h-[420px] lg:h-full lg:max-h-none"
+            className="max-h-[372px] lg:h-full lg:max-h-none"
             ref={panelRef}
             pack={compiledPack}
           />

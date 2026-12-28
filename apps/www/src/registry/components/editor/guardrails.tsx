@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import {
   CodeBlockPlugin,
   ParagraphPlugin,
@@ -11,12 +12,14 @@ import {
   type EditorDocumentValue,
   type Range,
   type Value,
+  isElementNode,
   isRange,
   rangeEquals,
   rangeIsCollapsed,
   focusEditor,
   nodesGet,
   nodesInsert,
+  nodeText,
   resolveDOMRange,
   scrollEditorIntoView,
   selectionGet,
@@ -85,6 +88,7 @@ import {
 } from '@/registry/components/editor/floating-popover';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 export const GUARDRAILS_DIAGNOSTIC_OWNER = 'guardrails';
 
@@ -354,7 +358,9 @@ export const UNSLOP_GUARDRAIL_PACK: GuardrailRulepack = {
       terms: [
         'let that sink in.',
         'let that sink in',
+        'read that again.',
         'read that again',
+        'full stop.',
         'full stop',
       ],
     },
@@ -734,6 +740,185 @@ interface GuardrailsInstance {
   readonly runtime: GuardrailsRuntime;
 }
 
+const isHorizontalSpace = (ch: string | undefined): boolean =>
+  ch === ' ' || ch === '\u00A0';
+
+const isClosingPunctuation = (ch: string | undefined): boolean =>
+  ch !== undefined && /[.,!?;:)\]}]/.test(ch);
+
+const isOpeningPunctuation = (ch: string | undefined): boolean =>
+  ch !== undefined && /[([{]/.test(ch);
+
+const resolveGuardrailAction = (
+  diagnostic: Diagnostic,
+  actionOrIndex?: DiagnosticAction | number | string
+): DiagnosticAction | undefined => {
+  if (typeof actionOrIndex === 'number') {
+    return diagnostic.actions[actionOrIndex];
+  }
+  if (typeof actionOrIndex === 'string') {
+    return diagnostic.actions.find((action) => action.id === actionOrIndex);
+  }
+  if (actionOrIndex) return actionOrIndex;
+  return (
+    diagnostic.actions.find((action) => action.isPreferred) ??
+    diagnostic.actions[0]
+  );
+};
+
+const isEmptyTextRemoval = (action: DiagnosticAction | undefined): boolean =>
+  action?.edit.kind === 'replace-text' && action.edit.text === '';
+
+/**
+ * Expand empty-text guardrail deletions by one adjacent space so removing a
+ * cliché or banned phrase leaves neither trailing nor double spaces, while
+ * keeping batch edits on the same block non-overlapping.
+ */
+function buildTrimmedEmptyRemovalOverrides(
+  editor: Editor,
+  entries: ReadonlyArray<
+    Readonly<{
+      actionOrIndex?: DiagnosticAction | number | string;
+      diagnostic: Diagnostic;
+    }>
+  >
+): ReadonlyMap<string, Diagnostic> {
+  type BlockEntry = Readonly<{
+    blockText: string;
+    diagnostic: Diagnostic;
+    end: number;
+    isRemoval: boolean;
+    start: number;
+  }>;
+
+  const byBlock = new Map<string, BlockEntry[]>();
+
+  for (const { actionOrIndex, diagnostic } of entries) {
+    if (diagnostic.target.kind !== 'block-text') continue;
+    const { blockId, blockKey, end, quote, root, start } = diagnostic.target;
+    const found =
+      nodesGet(editor, blockKey, root) ??
+      (blockId !== undefined ? nodesGet(editor, blockId, root) : undefined);
+    if (!found || !isElementNode(found[0])) continue;
+
+    const blockText = nodeText(found[0]);
+    let startOff = Math.max(0, Math.min(blockText.length, start));
+    let endOff = Math.max(startOff, Math.min(blockText.length, end));
+    if (quote?.exact && blockText.slice(startOff, endOff) !== quote.exact) {
+      const idx = blockText.indexOf(quote.exact);
+      if (idx !== -1) {
+        startOff = idx;
+        endOff = idx + quote.exact.length;
+      }
+    }
+    if (endOff <= startOff) continue;
+
+    const groupKey = `${root ?? ''}:${blockKey}`;
+    const list = byBlock.get(groupKey) ?? [];
+    list.push({
+      blockText,
+      diagnostic,
+      end: endOff,
+      isRemoval: isEmptyTextRemoval(
+        resolveGuardrailAction(diagnostic, actionOrIndex)
+      ),
+      start: startOff,
+    });
+    byBlock.set(groupKey, list);
+  }
+
+  const overrides = new Map<string, Diagnostic>();
+
+  for (const list of byBlock.values()) {
+    if (!list.some((item) => item.isRemoval)) continue;
+    list.sort((a, b) => a.start - b.start || a.end - b.end);
+
+    let prevEnd = 0;
+    let prevLogicalBefore: string | undefined;
+
+    for (const item of list) {
+      const { blockText, diagnostic, end, isRemoval, start } = item;
+      const contiguousWithPrev = start === prevEnd;
+      const effectiveBefore = contiguousWithPrev
+        ? prevLogicalBefore
+        : start > 0
+          ? blockText[start - 1]
+          : undefined;
+      const canConsumeBefore = !contiguousWithPrev && start > prevEnd;
+
+      if (!isRemoval) {
+        prevEnd = end;
+        prevLogicalBefore = end > 0 ? blockText[end - 1] : undefined;
+        continue;
+      }
+
+      const after = end < blockText.length ? blockText[end] : undefined;
+      let nextStart = start;
+      let nextEnd = end;
+
+      if (
+        canConsumeBefore &&
+        isHorizontalSpace(effectiveBefore) &&
+        (after === undefined ||
+          after === '\n' ||
+          isHorizontalSpace(after) ||
+          isClosingPunctuation(after))
+      ) {
+        nextStart = start - 1;
+      } else if (
+        isHorizontalSpace(after) &&
+        (effectiveBefore === undefined ||
+          effectiveBefore === '\n' ||
+          isOpeningPunctuation(effectiveBefore))
+      ) {
+        nextEnd = end + 1;
+      }
+
+      const nextLogicalBefore =
+        nextStart > prevEnd
+          ? nextStart > 0
+            ? blockText[nextStart - 1]
+            : undefined
+          : prevLogicalBefore;
+
+      prevEnd = nextEnd;
+      prevLogicalBefore = nextLogicalBefore;
+
+      if (
+        (nextStart !== start || nextEnd !== end) &&
+        diagnostic.target.kind === 'block-text'
+      ) {
+        const nextQuoteText = blockText.slice(nextStart, nextEnd);
+        overrides.set(
+          diagnostic.id,
+          Object.freeze({
+            ...diagnostic,
+            target: Object.freeze({
+              ...diagnostic.target,
+              end: nextEnd,
+              quote: Object.freeze({ exact: nextQuoteText }),
+              start: nextStart,
+            }),
+          })
+        );
+      }
+    }
+  }
+
+  return overrides;
+}
+
+const withDiagnosticOverrides = (
+  store: DiagnosticStore,
+  overrides: ReadonlyMap<string, Diagnostic>
+): DiagnosticStore =>
+  overrides.size === 0
+    ? store
+    : {
+        ...store,
+        get: (id: string) => overrides.get(id) ?? store.get(id),
+      };
+
 const GUARDRAILS_RUNTIMES = new WeakMap<object, GuardrailsRuntime>();
 const GUARDRAILS_INSTANCES = new WeakMap<object, GuardrailsInstance>();
 
@@ -830,36 +1015,65 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
       diagnosticOrId: Diagnostic | string,
       actionOrIndex?: DiagnosticAction | number | string,
       options?: ApplyDiagnosticActionOptions
-    ): DiagnosticActionOutcome =>
-      pluginStore.get('active')
-        ? applyDiagnosticAction(editor, diagnosticOrId, actionOrIndex, {
-            canWrite,
-            store: diagnosticStore,
-            ...options,
-          })
-        : Object.freeze({
-            diagnosticId:
-              typeof diagnosticOrId === 'string'
-                ? diagnosticOrId
-                : diagnosticOrId.id,
-            reason: 'declined',
-            status: 'refused',
-          }),
+    ): DiagnosticActionOutcome => {
+      if (!pluginStore.get('active')) {
+        return Object.freeze({
+          diagnosticId:
+            typeof diagnosticOrId === 'string'
+              ? diagnosticOrId
+              : diagnosticOrId.id,
+          reason: 'declined',
+          status: 'refused',
+        });
+      }
+      const targetStore = options?.store ?? diagnosticStore;
+      const resolvedDiagnostic =
+        typeof diagnosticOrId === 'string'
+          ? targetStore.get(diagnosticOrId)
+          : diagnosticOrId;
+      const overrides = resolvedDiagnostic
+        ? buildTrimmedEmptyRemovalOverrides(editor, [
+            { actionOrIndex, diagnostic: resolvedDiagnostic },
+          ])
+        : new Map<string, Diagnostic>();
+      const adjustedDiagnostic =
+        resolvedDiagnostic && overrides.get(resolvedDiagnostic.id);
+
+      return applyDiagnosticAction(
+        editor,
+        adjustedDiagnostic ?? diagnosticOrId,
+        actionOrIndex,
+        {
+          canWrite,
+          ...options,
+          store: withDiagnosticOverrides(targetStore, overrides),
+        }
+      );
+    },
     applyActions: (
       requests: readonly DiagnosticActionRequest[],
       options?: ApplyDiagnosticActionOptions
-    ): DiagnosticBatchActionOutcome =>
-      pluginStore.get('active')
-        ? applyDiagnosticActions(editor, requests, {
-            canWrite,
-            store: diagnosticStore,
-            ...options,
-          })
-        : Object.freeze({
-            appliedCount: 0,
-            outcomes: Object.freeze([]),
-            skippedCount: requests.length,
-          }),
+    ): DiagnosticBatchActionOutcome => {
+      if (!pluginStore.get('active')) {
+        return Object.freeze({
+          appliedCount: 0,
+          outcomes: Object.freeze([]),
+          skippedCount: requests.length,
+        });
+      }
+      const targetStore = options?.store ?? diagnosticStore;
+      const entries = requests.flatMap((req) => {
+        const diagnostic = targetStore.get(req.diagnosticId);
+        return diagnostic ? [{ actionOrIndex: req.action, diagnostic }] : [];
+      });
+      const overrides = buildTrimmedEmptyRemovalOverrides(editor, entries);
+
+      return applyDiagnosticActions(editor, requests, {
+        canWrite,
+        ...options,
+        store: withDiagnosticOverrides(targetStore, overrides),
+      });
+    },
     at: () => (pluginStore.get('active') ? controller.at() : NO_DIAGNOSTICS),
     clear: () => {
       controller.clear();
@@ -2399,7 +2613,8 @@ export function GuardrailsStatusBar({
       </div>
       {canFixAll ? (
         <Button
-          className="h-7 px-2.5 text-xs"
+          className="h-7 px-2.5 text-xs transition-none"
+          key="fix-all"
           onClick={fixAll}
           onMouseDown={(event) => event.preventDefault()}
           size="sm"
@@ -2408,7 +2623,8 @@ export function GuardrailsStatusBar({
         </Button>
       ) : isBlocked || issueCount > 0 ? (
         <Button
-          className="h-7 px-2.5 text-xs"
+          className="h-7 px-2.5 text-xs transition-none"
+          key="review"
           onClick={onReview}
           size="sm"
           variant="outline"
@@ -2449,12 +2665,60 @@ export function GuardrailsPanel({
     () => new Map(compiled.rules.map((rule) => [rule.id, rule])),
     [compiled]
   );
+  const listRef = React.useRef<HTMLUListElement>(null);
+  const [scrollCue, setScrollCue] = React.useState<{
+    canScrollDown: boolean;
+    hasOverflow: boolean;
+    hiddenBelowCount: number;
+  }>({ canScrollDown: false, hasOverflow: false, hiddenBelowCount: 0 });
+
+  React.useEffect(() => {
+    const list = listRef.current;
+    if (!list) return undefined;
+
+    const measure = () => {
+      const hasOverflow = list.scrollHeight > list.clientHeight + 2;
+      const canScrollDown =
+        hasOverflow &&
+        list.scrollTop + list.clientHeight < list.scrollHeight - 2;
+      let hiddenBelowCount = 0;
+
+      if (canScrollDown) {
+        const listBottom = list.getBoundingClientRect().bottom;
+        for (const child of list.children) {
+          if (child.getBoundingClientRect().bottom > listBottom + 2) {
+            hiddenBelowCount += 1;
+          }
+        }
+      }
+
+      setScrollCue((prev) =>
+        prev.hasOverflow === hasOverflow &&
+        prev.canScrollDown === canScrollDown &&
+        prev.hiddenBelowCount === hiddenBelowCount
+          ? prev
+          : { canScrollDown, hasOverflow, hiddenBelowCount }
+      );
+    };
+
+    const raf = window.requestAnimationFrame(measure);
+    const stopResize = observeResize(list, measure);
+    list.addEventListener('scroll', measure, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      stopResize();
+      list.removeEventListener('scroll', measure);
+    };
+  }, [visibleViolations]);
+
+  const showScrollCue = issueCount > 0 && scrollCue.hasOverflow;
 
   return (
     <aside
       aria-label="Compliance guardrails"
       className={cn(
-        'flex min-h-0 flex-col gap-3 overflow-hidden rounded-md border p-3',
+        'flex min-h-0 flex-col gap-2.5 overflow-hidden rounded-md border p-3',
         className
       )}
       data-slot="guardrails-panel"
@@ -2468,7 +2732,7 @@ export function GuardrailsPanel({
         </div>
         {canFixAll && (
           <Button
-            className="h-7 px-2.5 text-xs"
+            className="h-7 px-2.5 text-xs transition-none"
             onClick={() => {
               fixAll();
               focusEditor(editor);
@@ -2494,7 +2758,10 @@ export function GuardrailsPanel({
           </p>
         )
       ) : (
-        <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+        <ul
+          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto"
+          ref={listRef}
+        >
           {visibleViolations.map((item, idx) => {
             const matchingDiag = matchedDiagnosticByRow[idx];
             const blocking = item.enforcement !== 'advisory';
@@ -2502,7 +2769,7 @@ export function GuardrailsPanel({
 
             return (
               <li
-                className="flex flex-col gap-1.5 rounded-md border p-2.5"
+                className="flex flex-col gap-1 rounded-md border p-2"
                 data-guardrail-rule={item.ruleId}
                 key={`${item.ruleId}:${item.root}:${item.location}:${item.blockId ?? item.blockPath ?? item.blockIndex ?? ''}:${item.start}:${item.end}:${item.propName ?? ''}:${item.normalizedText}`}
               >
@@ -2547,7 +2814,7 @@ export function GuardrailsPanel({
                 )}
                 {matchingDiag && (
                   <Button
-                    className="h-7 max-w-full self-start text-xs"
+                    className="max-w-full self-start text-xs"
                     onClick={() => {
                       if (primaryAction) {
                         guardrailsApplyAction(
@@ -2568,7 +2835,7 @@ export function GuardrailsPanel({
                       focusEditor(editor);
                     }}
                     onMouseDown={(event) => event.preventDefault()}
-                    size="sm"
+                    size="xs"
                     variant="outline"
                   >
                     <span className="truncate">
@@ -2580,6 +2847,42 @@ export function GuardrailsPanel({
             );
           })}
         </ul>
+      )}
+      {showScrollCue && (
+        <button
+          className="flex h-6 shrink-0 cursor-pointer items-center justify-center gap-1 border-t pt-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+          data-slot="guardrails-scroll-cue"
+          onClick={() => {
+            const list = listRef.current;
+            if (!list) return;
+            if (scrollCue.canScrollDown) {
+              list.scrollBy({
+                behavior: 'smooth',
+                top: Math.max(list.clientHeight - 16, 86),
+              });
+            } else {
+              list.scrollTo({ behavior: 'smooth', top: 0 });
+            }
+          }}
+          onMouseDown={(event) => event.preventDefault()}
+          type="button"
+        >
+          {scrollCue.canScrollDown ? (
+            <>
+              <ChevronDownIcon className="size-3.5" />
+              <span>
+                {scrollCue.hiddenBelowCount > 0
+                  ? `${scrollCue.hiddenBelowCount} more ${scrollCue.hiddenBelowCount === 1 ? 'issue' : 'issues'}`
+                  : 'Scroll for more'}
+              </span>
+            </>
+          ) : (
+            <>
+              <ChevronUpIcon className="size-3.5" />
+              <span>Back to top</span>
+            </>
+          )}
+        </button>
       )}
       {report.violations.length > visibleViolations.length && (
         <p className="text-xs text-muted-foreground">

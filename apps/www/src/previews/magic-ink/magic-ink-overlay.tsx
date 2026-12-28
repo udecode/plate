@@ -17,9 +17,9 @@ import {
 type OverlayState = Readonly<{
   actions: readonly MagicAction[];
   onClear: (markIds: readonly string[]) => void;
-  onReplace: (key: string, value: string) => void;
+  onReplace: (markIds: readonly string[], value: string) => void;
   onRun: () => void;
-  onStructure: (blockId: string, target: StructureTarget) => void;
+  onStructure: (markIds: readonly string[], target: StructureTarget) => void;
 }>;
 
 export const OverlayCtx = React.createContext<OverlayState>({
@@ -112,16 +112,27 @@ function ClearButton({
   );
 }
 
-const focusOnMount = (input: HTMLInputElement | null) => input?.focus();
-
 function RewriteField({
   action,
+  autoFocusedMarksRef,
   style,
 }: {
   action: Extract<MagicAction, { kind: 'rewrite-word' }>;
+  autoFocusedMarksRef: React.RefObject<Set<string>>;
   style: React.CSSProperties;
 }) {
   const { onClear, onReplace, onRun } = React.useContext(OverlayCtx);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    const seen = autoFocusedMarksRef.current;
+    const isNew = action.markIds.some((id) => !seen.has(id));
+    for (const id of action.markIds) seen.add(id);
+    if (isNew && action.toWord.length === 0) {
+      inputRef.current?.focus();
+    }
+  }, [action.markIds, action.toWord.length, autoFocusedMarksRef]);
+
   return (
     <div
       className="pointer-events-auto absolute inline-flex items-baseline gap-1 rounded px-0.5 text-violet-700 dark:text-violet-300"
@@ -137,10 +148,13 @@ function RewriteField({
         data-ink-passthrough=""
         data-slot="magic-rewrite-input"
         placeholder="replace…"
-        ref={focusOnMount}
-        style={{ width: `${Math.max(6.5, action.toWord.length + 1.4)}ch` }}
+        ref={inputRef}
+        style={{
+          minWidth: '78px',
+          width: `${Math.max(8, action.toWord.length + 1.5)}ch`,
+        }}
         value={action.toWord}
-        onChange={(event) => onReplace(action.key, event.target.value)}
+        onChange={(event) => onReplace(action.markIds, event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault();
@@ -163,6 +177,7 @@ export function MagicPaperOverlay() {
   const editor = useEditor();
   const { actions, onClear, onStructure } = React.useContext(OverlayCtx);
   const hostRef = React.useRef<HTMLDivElement>(null);
+  const autoFocusedMarksRef = React.useRef(new Set<string>());
   const [layout, setLayout] = React.useState<{
     boxes: ReadonlyMap<string, InkBox>;
     width: number;
@@ -194,10 +209,15 @@ export function MagicPaperOverlay() {
         const box = layout.boxes.get(key);
         if (!box) return null;
         if (action.kind === 'rewrite-word') {
-          const left = Math.max(8, Math.min(layout.width - 140, box.left - 2));
+          const left = Math.max(8, Math.min(layout.width - 156, box.left - 2));
           const top = Math.max(2, box.top - 26);
           return (
-            <RewriteField action={action} key={key} style={{ left, top }} />
+            <RewriteField
+              action={action}
+              autoFocusedMarksRef={autoFocusedMarksRef}
+              key={key}
+              style={{ left, top }}
+            />
           );
         }
 
@@ -257,7 +277,7 @@ export function MagicPaperOverlay() {
                     data-slot={`magic-structure-${target}`}
                     key={target}
                     type="button"
-                    onClick={() => onStructure(action.blockId, target)}
+                    onClick={() => onStructure(action.markIds, target)}
                   >
                     {target}
                   </button>

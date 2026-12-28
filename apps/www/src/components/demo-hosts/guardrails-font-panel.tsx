@@ -130,6 +130,17 @@ export function OpenTypeFontPanel({
     'Northstar',
   ]);
   const [text, setText] = React.useState(FONT_TEXTAREA_INITIAL);
+  const presetPointerPickRef = React.useRef(false);
+  const suppressCloseFocusRef = React.useRef(false);
+  const clearSuppressCleanupRef = React.useRef<(() => void) | null>(null);
+
+  const disarmSuppressCloseFocus = React.useCallback(() => {
+    suppressCloseFocusRef.current = false;
+    clearSuppressCleanupRef.current?.();
+    clearSuppressCleanupRef.current = null;
+  }, []);
+
+  React.useEffect(() => disarmSuppressCloseFocus, [disarmSuppressCloseFocus]);
 
   const activePreset = GUARDRAIL_PRESETS[presetIndex] ?? UNSLOP_GUARDRAIL_PACK;
   const {
@@ -157,16 +168,50 @@ export function OpenTypeFontPanel({
         {switcher}
         <Select
           value={String(presetIndex)}
+          onOpenChange={(open) => {
+            if (open) {
+              disarmSuppressCloseFocus();
+            } else if (presetPointerPickRef.current) {
+              presetPointerPickRef.current = false;
+              disarmSuppressCloseFocus();
+              suppressCloseFocusRef.current = true;
+              const onKeyDown = () => disarmSuppressCloseFocus();
+              document.addEventListener('keydown', onKeyDown, true);
+              clearSuppressCleanupRef.current = () => {
+                document.removeEventListener('keydown', onKeyDown, true);
+              };
+            }
+          }}
           onValueChange={(value) => setPresetIndex(Number(value))}
         >
           <SelectTrigger
             aria-label="Font rulepack preset"
             className="h-8 min-w-0 text-xs"
             size="sm"
+            onFocus={(event) => {
+              if (!suppressCloseFocusRef.current) return;
+              disarmSuppressCloseFocus();
+              event.currentTarget.blur();
+            }}
+            onKeyDown={() => {
+              presetPointerPickRef.current = false;
+              disarmSuppressCloseFocus();
+            }}
+            onPointerDown={() => {
+              presetPointerPickRef.current = true;
+              disarmSuppressCloseFocus();
+            }}
           >
             <SelectValue>{activePreset.name ?? activePreset.id}</SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent
+            onKeyDownCapture={() => {
+              presetPointerPickRef.current = false;
+            }}
+            onPointerDownCapture={() => {
+              presetPointerPickRef.current = true;
+            }}
+          >
             {GUARDRAIL_PRESETS.map((preset, index) => (
               <SelectItem
                 key={preset.id}

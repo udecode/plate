@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-28-guardrails-panel-scroll-and-cliche-trim",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-28-guardrails-panel-scroll-and-cliche-trim.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-28",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Frame complete guardrails cards with scroll cue, trim removed-cliche spaces, and fix preset focus and status bar contrast",
+  "targets": [
+    {
+      "name": "guardrails",
+      "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "guardrails-demo",
+      "files": ["apps/www/src/registry/examples/guardrails-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-28-guardrails-frame-complete-cards-scroll-e597c940",
+      "kind": "fix",
+      "summary": "Frame complete guardrails cards with scroll cue, trim removed-cliche spaces, and fix preset focus and status bar contrast",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["guardrails", "guardrails-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-28",
+          "entry": "2026-12-28-guardrails-panel-scroll-and-cliche-trim",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

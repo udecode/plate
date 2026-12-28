@@ -26,7 +26,7 @@ export const MAGIC_INK_BRUSH: InkBrush = {
 };
 
 export const PRESS_CLASS =
-  'cursor-pointer outline-none transition-[scale,color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.97] motion-reduce:transition-none';
+  'cursor-pointer outline-none transition-[transform,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:ring-2 focus-visible:ring-ring enabled:active:scale-[0.97] motion-reduce:transition-none';
 
 export type StructureTarget = 'bullets' | 'callout';
 
@@ -159,7 +159,7 @@ type HighlightState = Record<'applied' | 'pending', readonly string[]>;
 
 const HIGHLIGHT_CLASSES = {
   applied:
-    'rounded-[3px] bg-violet-500/15 px-0.5 text-violet-950 dark:bg-violet-500/25 dark:text-violet-100',
+    '-mx-0.5 rounded-[3px] bg-violet-500/15 px-0.5 text-violet-950 dark:bg-violet-500/25 dark:text-violet-100',
   pending:
     'rounded-[3px] bg-violet-100/90 text-violet-900 underline decoration-violet-500/80 decoration-2 underline-offset-2 dark:bg-violet-950/60 dark:text-violet-200',
 };

@@ -194,7 +194,10 @@ export const classifyMagicMarks = (
       actions.push({
         ...base,
         kind: 'structure-block',
-        target: structures[block.id] ?? (isList ? 'bullets' : 'callout'),
+        target:
+          structures[mark.id] ??
+          structures[block.id] ??
+          (isList ? 'bullets' : 'callout'),
       });
     } else if (shape === 'scribble' && !deleted.has(block.id)) {
       deleted.add(block.id);
@@ -232,7 +235,12 @@ export const classifyMagicMarks = (
       const count = findTextMatches(childrenGet(editor), fromWord, {
         wholeWord: true,
       }).length;
-      const toWord = replacements[rewrite.key] ?? '';
+      const toWord =
+        rewrite.markIds
+          .map((id) => replacements[id])
+          .find((value) => value !== undefined) ??
+        replacements[rewrite.key] ??
+        '';
       return count > 0
         ? { ...rewrite, count, fromWord, kind: 'rewrite-word' as const, toWord }
         : [];

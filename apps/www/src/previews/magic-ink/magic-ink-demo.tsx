@@ -148,12 +148,17 @@ const useMagicInk = () => {
   const ready = actions.filter(isActionRunnable).length;
 
   React.useEffect(() => {
-    getPluginStore(editor, BaseMagicHighlightPlugin).set(
+    const highlight = getPluginStore(editor, BaseMagicHighlightPlugin);
+    highlight.set(
       'pending',
       actions.flatMap((action) =>
         action.kind === 'rewrite-word' ? action.fromWord : []
       )
     );
+    if (actions.length > 0 && highlight.get('applied').length > 0) {
+      clearTimers();
+      highlight.set('applied', []);
+    }
   }, [actions, editor]);
 
   const runMagic = () => {
@@ -166,8 +171,6 @@ const useMagicInk = () => {
       setStatus(summary);
       setRunning(false);
       setDone(true);
-      setReplacements({});
-      setStructures({});
       highlight.set('applied', rewrittenWords);
       later(() => setStatus(null), 1600);
       later(() => highlight.set('applied', []), 2400);
@@ -179,14 +182,20 @@ const useMagicInk = () => {
     done,
     onClear: (markIds: readonly string[]) =>
       editor.update((tx) => inkRemove(tx, markIds)),
-    onReplace: (key: string, value: string) =>
-      setReplacements((current) => ({ ...current, [key]: value })),
+    onReplace: (markIds: readonly string[], value: string) =>
+      setReplacements((current) => ({
+        ...current,
+        ...Object.fromEntries(markIds.map((id) => [id, value])),
+      })),
     onRun: runMagic,
-    onStructure: (blockId: string, target: StructureTarget) =>
-      setStructures((current) => ({ ...current, [blockId]: target })),
+    onStructure: (markIds: readonly string[], target: StructureTarget) =>
+      setStructures((current) => ({
+        ...current,
+        ...Object.fromEntries(markIds.map((id) => [id, target])),
+      })),
     ready,
     running,
-    status,
+    status: actions.length > 0 ? null : status,
   };
 };
 
