@@ -21,6 +21,7 @@ import {
   type DatabasePluginState as CoreDatabasePluginState,
   type BoardProperty,
   type Cell,
+  createDatabaseKey,
   DATABASE_REPLAY_TAG_PREFIX,
   type DatabaseAdditions,
   type DatabaseData,
@@ -162,13 +163,6 @@ const FIRST_FILTER_OPERATOR_BY_TYPE: Readonly<
   url: 'contains',
 };
 
-let nextKeyCounter = 1;
-const createLocalKey = (): string => {
-  const current = nextKeyCounter;
-  nextKeyCounter += 1;
-  return `dbv${Date.now().toString(36)}${current.toString(36)}`.slice(0, 16);
-};
-
 function isBoardProperty(
   property: DatabaseProperties[number] | undefined
 ): property is BoardProperty {
@@ -258,7 +252,7 @@ function defaultFilterRuleForProperty(
 ): FilterRule {
   const op = FIRST_FILTER_OPERATOR_BY_TYPE[property.type];
   return {
-    id: createLocalKey(),
+    id: createDatabaseKey(),
     op,
     propertyId: property.id,
     value:
@@ -549,7 +543,7 @@ export function useDatabaseView({
       return;
     }
 
-    const rowId = createLocalKey();
+    const rowId = createDatabaseKey();
     const addedRow: DatabaseRowValues = {
       cells: mergedCells,
       rowId,
@@ -853,7 +847,7 @@ export function useMemoryDatabase(
                 }
               : {}),
             target: 'after',
-            writeId: createLocalKey(),
+            writeId: createDatabaseKey(),
           };
           historyRecord(editor, databaseWriteEffect, step);
         }
