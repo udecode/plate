@@ -223,7 +223,7 @@ export const plateCoreInvariantSteps = [
       'apps/www/src/registry/components/editor/list-presets.tsx',
       'apps/www/src/registry/components/editor/list-marker-context-menu.tsx',
       'apps/www/src/registry/components/editor/list-toolbar-button.tsx',
-      'apps/www/tests/browser/list-keys.spec.ts',
+      'apps/www/tests/browser/l2-lists-indent-styles.spec.ts',
       'docs/research/review-scopes/list.json',
       'tooling/scripts/check/steps-core.mjs',
       'private-apps/space/apps/web/src/registry/components/editor/block-list.tsx',

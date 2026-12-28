@@ -2,8 +2,10 @@ import { MATERIALIZED_PRIVATE_APP_RE } from '../private-files.mjs';
 
 export const PROOF_SCAN_ROOTS = [
   'packages/platejs/src',
+  'packages/platejs/test',
   'apps/www/tests',
   'apps/www/src/registry',
+  'apps/www/src/__tests__',
   'apps/www/scripts',
   'apps/plite/tests',
   'private-apps/space/apps/web/tests',

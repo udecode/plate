@@ -27,14 +27,12 @@ const BROAD_REVIEW_SCOPES = new Set([
 ]);
 const SUITE_SHARD_BY_NAME = {
   'clipboard.spec.ts': 'clipboard',
-  'fields-tabbable.spec.ts': 'clipboard',
   'focus-continuity.spec.ts': 'focus',
   'l2-clipboard-paste.spec.ts': 'clipboard',
   'l2-dark-mobile-layout-physics.spec.ts': 'tokens',
   'l2-ime-mobile-390.spec.ts': 'mobile',
   'l2-lists-indent-styles.spec.ts': 'list',
   'l2-toolbar-overlays-focus.spec.ts': 'focus',
-  'list-keys.spec.ts': 'list',
   'mobile-invariants.spec.ts': 'mobile',
 };
 const SUITE_EXTRA_TRIGGERS = {
@@ -116,7 +114,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'apps/www/tests/browser/suites/fields-tabbable/tabbable.ts',
     'packages/platejs/src/subpaths/tabbable/',
   ],
-  'ink.spec.ts': [
+  'l2-ink-board.spec.ts': [
     'apps/www/src/app/dev/ink-qa/',
     'apps/www/src/components/command-menu.tsx',
     'apps/www/src/components/component-preview.tsx',
@@ -129,7 +127,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'content/docs/(plugins)/(elements)/ink.mdx',
     'packages/platejs/src/ink/',
   ],
-  'list-keys.spec.ts': [
+  'l2-lists-indent-styles.spec.ts': [
     'apps/www/src/registry/components/editor/block-list.tsx',
     'apps/www/src/registry/components/editor/list.tsx',
     'apps/www/src/registry/components/editor/list-shell.tsx',
@@ -184,7 +182,7 @@ const SUITE_EXTRA_TRIGGERS = {
     'packages/platejs/src/features/link/',
     'packages/platejs/src/react/features/link/',
   ],
-  'table.spec.ts': [
+  'l2-table.spec.ts': [
     'apps/www/src/registry/components/editor/table.tsx',
     'apps/www/src/registry/components/editor/table-toolbar-button.tsx',
     'packages/platejs/src/features/table/',
