@@ -168,3 +168,27 @@ export const findShardEnvSkips = (fileName, text, shardName) => {
 
   return found.sort((a, b) => a.position - b.position);
 };
+
+const LAYER2_FILE_RE = /^apps\/www\/tests\/browser\/l2-.*\.(?:ts|tsx)$/u;
+const LAYER2_OLD_CORE_RE =
+  /\b(?:BROWSER_HANDLE(?:_KEY)?|__EDITOR_BROWSER_HANDLE__|__plate[A-Za-z0-9_$]*|readFrame|createBrowserEditorHarness|takeSelectionSnapshot|takeDOMSelectionSnapshot|waitForSelectionSync)\b|data-(?:slate|plate)(?:-[a-z0-9-]+)?/gu;
+
+export const isLayer2BlackBoxFile = (relativePath) =>
+  LAYER2_FILE_RE.test(relativePath.replaceAll('\\', '/'));
+
+export const findLayer2OldCoreCoupling = (fileName, text) => {
+  const found = [];
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineText = lines[i] ?? '';
+    LAYER2_OLD_CORE_RE.lastIndex = 0;
+    for (const match of lineText.matchAll(LAYER2_OLD_CORE_RE)) {
+      found.push({
+        column: (match.index ?? 0) + 1,
+        line: i + 1,
+        problem: `old-core coupling "${match[0]}" in engine-agnostic Layer 2 black-box test (${fileName}); use user-observable DOM, ARIA, selection, clipboard, focus, or geometry assertions`,
+      });
+    }
+  }
+  return found;
+};

@@ -6,8 +6,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
+  findLayer2OldCoreCoupling,
   findRuntimePlateImports,
   findShardEnvSkips,
+  isLayer2BlackBoxFile,
 } from './check-browser-test-imports/ast-guards.mjs';
 import {
   findProblems,
@@ -37,6 +39,25 @@ export const checkRuntimePlateImports = ({ files, root }) => {
       readFileSync(absolute, 'utf-8')
     );
 
+    for (const { column, line, problem } of hits) {
+      problems.push(`${relative}:${line}:${column}: ${problem}`);
+    }
+  }
+
+  return { problems };
+};
+
+export const checkLayer2EngineAgnostic = ({ files, root }) => {
+  const problems = [];
+
+  for (const relative of files) {
+    if (!isLayer2BlackBoxFile(relative)) continue;
+    const absolute = path.join(root, relative);
+    if (!existsSync(absolute)) continue;
+    const hits = findLayer2OldCoreCoupling(
+      relative,
+      readFileSync(absolute, 'utf-8')
+    );
     for (const { column, line, problem } of hits) {
       problems.push(`${relative}:${line}:${column}: ${problem}`);
     }
@@ -115,10 +136,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     root,
   });
   const { problems: shardSkipProblems } = checkShardEnvSkips({ root });
+  const { problems: layer2Problems } = checkLayer2EngineAgnostic({
+    files,
+    root,
+  });
   const staticProblems = [
     ...importProblems,
     ...plateRuntimeProblems,
     ...shardSkipProblems,
+    ...layer2Problems,
   ];
 
   if (moved > 0) {

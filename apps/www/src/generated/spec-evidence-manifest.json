@@ -992,7 +992,7 @@
       ]
     },
     "comment": {
-      "count": 13,
+      "count": 15,
       "groups": [
         {
           "items": [
@@ -1091,6 +1091,19 @@
             }
           ],
           "title": "Editing-block-drag-comment"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-10",
+              "text": "Discussion demo renders starter conversations cleanly on desktop and 360px narrow screen"
+            },
+            {
+              "id": "CMT-01",
+              "text": "Mod+Shift+M opens comment composer, Enter submits and Shift+Enter keeps newline"
+            }
+          ],
+          "title": "L2: comment and discussion black-box journeys"
         },
         {
           "items": [
@@ -1554,7 +1567,7 @@
       ]
     },
     "dnd": {
-      "count": 13,
+      "count": 16,
       "groups": [
         {
           "items": [
@@ -1629,6 +1642,23 @@
             }
           ],
           "title": "Editing-block-drag-comment"
+        },
+        {
+          "items": [
+            {
+              "id": "DND-06",
+              "text": "Block handle menu opens, runs duplicate, and Escape returns focus to editor"
+            },
+            {
+              "id": "DND-12",
+              "text": "Column demo renders multi-column layout and accepts column actions cleanly"
+            },
+            {
+              "id": "DND-13",
+              "text": "Keyboard block move reorders blocks, undoes in one step, and preserves focus"
+            }
+          ],
+          "title": "L2: DnD blocks, columns, and handle menus black-box journeys"
         },
         {
           "items": [
@@ -3182,8 +3212,17 @@
       ]
     },
     "suggestion": {
-      "count": 11,
+      "count": 12,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "SUG-23",
+              "text": "Suggestion demo records live edits in Suggesting mode and switches Editing/Suggesting/Viewing cleanly"
+            }
+          ],
+          "title": "L2: suggestion and review mode black-box journeys"
+        },
         {
           "items": [
             {
