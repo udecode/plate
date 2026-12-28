@@ -6,6 +6,7 @@ export type SqlQueryResult = {
   elapsedMs: number;
   error?: string;
   rows: readonly SqlRow[];
+  sql?: string;
 };
 
 type DuckField = {
@@ -137,6 +138,7 @@ export function createDuckDbClient(
           return {
             ...(await query(bound.sql)),
             elapsedMs: performance.now() - start,
+            sql: bound.sql,
           };
         } catch (error) {
           return {

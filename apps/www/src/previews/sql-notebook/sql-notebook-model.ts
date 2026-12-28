@@ -45,7 +45,10 @@ function summarize(rows: readonly SqlRow[] = []) {
       .filter((r) => !m || r.month === m)
       .reduce((s, r) => s + (Number(read(r)) || 0), 0);
   const rev = (r: SqlRow) => r.revenue ?? r.mrr;
-  const accounts = total((r) => r.accounts, latestMonth);
+  const accounts = total(
+    (r) => r.row_count ?? r.rows ?? r.accounts,
+    latestMonth
+  );
   const totalMrr = total(rev, latestMonth);
   return {
     accounts,
@@ -203,6 +206,110 @@ export function toDataTable(
   };
 }
 
+const CLAUSE_STOP_RE =
+  /\b(?:group\s+by|having|window|qualify|order\s+by|limit|offset|union|except|intersect)\b/i;
+
+function normalizeSqlScope(sql: string) {
+  let out = '';
+  let top = '';
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    if (quote) {
+      out += ch;
+      top += ' ';
+      if (ch === quote) {
+        if (sql[i + 1] === quote) {
+          out += sql[i + 1];
+          top += ' ';
+          i += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      top += ' ';
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    const normalized = /\s/.test(ch) ? ' ' : ch.toLowerCase();
+    if (normalized === ' ' && (out.length === 0 || out.endsWith(' '))) {
+      continue;
+    }
+    top += depth === 0 ? normalized : ' ';
+    out += normalized;
+  }
+  const clean = out.trimEnd();
+  const cleanTop = top.slice(0, clean.length);
+  const fromMatch = /\bfrom\b/.exec(cleanTop);
+  if (!fromMatch) return null;
+  const selectMatch = /\bselect\b/.exec(cleanTop);
+  const ctePrefix =
+    selectMatch && selectMatch.index > 0
+      ? clean.slice(0, selectMatch.index).trim()
+      : '';
+  const tailTop = cleanTop.slice(fromMatch.index);
+  const stopMatch = CLAUSE_STOP_RE.exec(tailTop);
+  const fromWhere = clean
+    .slice(
+      fromMatch.index,
+      stopMatch ? fromMatch.index + stopMatch.index : clean.length
+    )
+    .trim();
+  return {
+    hasLimit: /\b(?:limit|offset)\b/.test(tailTop),
+    hasPostFilter: /\b(?:having|qualify|union|except|intersect)\b/.test(
+      tailTop
+    ),
+    scope: `${ctePrefix}\0${fromWhere}`,
+  };
+}
+
+export function hasAlignedBreakdownScope(notebook: NotebookState): boolean {
+  const { results, summary: s } = notebook;
+  const primary = results.revenue_by_month;
+  const split = results.segment_breakdown;
+  if (!primary || !split || primary.error || split.error) return false;
+  if (s.periodRevenue <= 0) return false;
+
+  const segments = pointsOf(split);
+  if (!segments.length || segments.some((p) => p.value < 0)) return false;
+
+  const segmentTotal = segments.reduce((sum, p) => sum + p.value, 0);
+  const tolerance = Math.max(1, s.periodRevenue * 0.005);
+  if (segmentTotal <= 0 || segmentTotal > s.periodRevenue + tolerance) {
+    return false;
+  }
+
+  if (primary.sql && split.sql) {
+    const primaryScope = normalizeSqlScope(primary.sql);
+    const splitScope = normalizeSqlScope(split.sql);
+    if (!primaryScope || !splitScope) return false;
+    if (
+      primaryScope.hasPostFilter ||
+      splitScope.hasPostFilter ||
+      primaryScope.hasLimit ||
+      primaryScope.scope !== splitScope.scope
+    ) {
+      return false;
+    }
+    if (
+      !splitScope.hasLimit &&
+      Math.abs(segmentTotal - s.periodRevenue) > tolerance
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export function describeTakeaway(notebook: NotebookState): string | null {
   const { filters, results, summary: s, table } = notebook;
   const primary = results.revenue_by_month;
@@ -232,6 +339,7 @@ export function describeTakeaway(notebook: NotebookState): string | null {
       head += `, ${pct < 0 ? 'down' : 'up'} ${Math.abs(pct)}% from ${s.firstMonth}`;
     }
   } else if (s.accounts) head += ` across ${formatCount(s.accounts)} rows`;
+  if (!hasAlignedBreakdownScope(notebook)) return `${head}.`;
   const [top] = pointsOf(results.segment_breakdown).toSorted(
     (a, b) => b.value - a.value
   );
@@ -252,7 +360,7 @@ export function toMarkdown(
   const trend = axesOf(results.revenue_by_month, first);
   const split = axesOf(results.segment_breakdown, second);
   const tags: Record<string, string> = {
-    sqlChart: `<Metrics query="revenue_by_month" items="annual_run_rate, active_accounts, avg_mrr, expansion_mrr" />\n\n<Chart query="revenue_by_month" x="${trend.xField}" y="${trend.yField}" type="${chartMode}" />\n<Chart query="segment_breakdown" x="${split.xField}" y="${split.yField}" type="bar" orientation="horizontal" />`,
+    sqlChart: `<Metrics query="revenue_by_month" items="annual_run_rate, matched_rows, avg_mrr, expansion_mrr" />\n\n<Chart query="revenue_by_month" x="${trend.xField}" y="${trend.yField}" type="${chartMode}" />\n<Chart query="segment_breakdown" x="${split.xField}" y="${split.yField}" type="bar" orientation="horizontal" />`,
     sqlFilterBar: controls && `<Filters ${controls} />`,
     sqlInsight:
       '<Insight query="revenue_by_month" breakdown="segment_breakdown" />',

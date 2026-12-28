@@ -68,7 +68,7 @@ export function SqlNotebookWorkbench() {
           <span className="hidden shrink-0 text-muted-foreground tabular-nums lg:inline">
             {ui.loading
               ? 'loading…'
-              : `as sales · ${model.formatCount(ui.table.rowCount)} rows`}
+              : `as sales · ${model.formatCount(ui.table.rowCount)}${ui.dataset === 'custom' ? '' : ' generated'} rows`}
           </span>
         </div>
         <span

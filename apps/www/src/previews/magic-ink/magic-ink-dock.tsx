@@ -6,7 +6,6 @@ import {
   EraserIcon,
   MousePointer2Icon,
   PenToolIcon,
-  PlayIcon,
 } from 'lucide-react';
 
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
@@ -44,9 +43,17 @@ export function MagicInkDock({
   running: boolean;
   status: string | null;
 }) {
+  const applyLabel = running
+    ? 'Applying…'
+    : ready > 0
+      ? `Apply ${ready} ${ready === 1 ? 'edit' : 'edits'}`
+      : done
+        ? 'Applied'
+        : 'Apply edits';
+
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 bottom-4 z-40 flex flex-col items-center gap-2 px-3"
+      className="pointer-events-none relative z-40 flex shrink-0 flex-col items-center gap-2 px-3 pt-2 pb-1"
       data-ink-ui=""
     >
       {status ? (
@@ -63,8 +70,9 @@ export function MagicInkDock({
           className="rounded-full bg-[#FAF9F6]/95 px-2.5 py-0.5 text-center text-xs text-balance text-stone-600 select-none dark:bg-zinc-950/95 dark:text-zinc-400"
           data-slot="magic-whisper"
         >
-          Strike a word to rewrite · # for table · circle for bullets · slice to
-          split · scribble to delete
+          {done && ready === 0
+            ? 'Edits applied. Strike any word, draw #, or circle a line to try your own, or press Undo to rewind.'
+            : 'Strike a word to rewrite · # for table · circle for bullets · slice to split · scribble to delete'}
         </p>
       )}
 
@@ -97,12 +105,15 @@ export function MagicInkDock({
         ))}
         <span className="mx-0.5 h-5 w-px bg-border" />
         <button
-          aria-label="Run Magic Ink"
+          aria-label={ready > 0 ? applyLabel : 'Apply Magic Ink edits'}
           className={cn(
             DOCK_BUTTON,
-            'min-w-[78px] bg-violet-600 px-3 font-semibold text-white hover:bg-violet-700',
+            'bg-violet-600 px-3 font-semibold whitespace-nowrap text-white tabular-nums hover:bg-violet-700',
             ready === 0 &&
               'cursor-default bg-muted text-muted-foreground hover:bg-muted',
+            ready === 0 &&
+              done &&
+              'bg-emerald-500/15 text-emerald-800 hover:bg-emerald-500/15 dark:text-emerald-300',
             running && 'bg-violet-500'
           )}
           data-slot="magic-play-button"
@@ -110,23 +121,12 @@ export function MagicInkDock({
           type="button"
           onClick={onRun}
         >
-          <PlayIcon className="size-3 shrink-0 fill-current" />
-          <span>Play</span>
-          <span
-            className={cn(
-              'inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-foreground/10 tabular-nums',
-              ready > 0 && 'bg-white/25',
-              ready === 0 &&
-                done &&
-                'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-            )}
-          >
-            {ready === 0 && done ? (
-              <CheckIcon className="size-2.5 stroke-[2.5]" />
-            ) : (
-              ready
-            )}
-          </span>
+          {ready === 0 && done ? (
+            <CheckIcon className="size-3.5 shrink-0 stroke-[2.5]" />
+          ) : (
+            <PlateAiIcon className="size-3.5 shrink-0" />
+          )}
+          <span>{applyLabel}</span>
         </button>
       </div>
     </div>

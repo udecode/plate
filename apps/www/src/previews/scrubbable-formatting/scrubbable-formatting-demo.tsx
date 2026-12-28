@@ -834,8 +834,6 @@ export default function ScrubbableFormattingDemo() {
     setActive(null);
   };
 
-  const text = formatState(state);
-
   return (
     <EditorRoot editor={editor}>
       <EditorFrame
@@ -844,68 +842,120 @@ export default function ScrubbableFormattingDemo() {
       >
         <div className="flex min-h-0 w-full max-w-[1200px] flex-1 flex-col overflow-hidden rounded-t-[24px] border border-black/[0.08] bg-[#FCFBF9] shadow-[0_22px_60px_-24px_rgba(0,0,0,0.18),0_2px_8px_rgba(0,0,0,0.04)] max-sm:border-x-0 max-sm:border-b-0 sm:rounded-b-[24px] dark:border-white/10 dark:bg-zinc-900">
           <div className="shrink-0 border-b border-black/[0.06] px-3 py-2.5 sm:px-10 sm:py-3 dark:border-white/[0.08]">
-            <div
-              aria-label="Formatting dials"
-              className="mx-auto flex max-w-[800px] items-center gap-1.5 sm:gap-2"
-              role="toolbar"
-            >
-              {DIALS.map(({ axis, className, Cue, kind, label }) => (
-                <button
-                  aria-label={label}
-                  aria-valuemax={AXES[axis].max}
-                  aria-valuemin={AXES[axis].min}
-                  aria-valuenow={state[axis]}
-                  aria-valuetext={formatDial(kind, state)}
-                  className={cn(
-                    'inline-flex h-11 touch-none items-center justify-center gap-2 rounded-2xl text-[20px] leading-none transition-colors duration-150 outline-none select-none focus-visible:ring-[3px] focus-visible:ring-[#EB4320]/45 max-sm:flex-1 sm:h-12 sm:px-4',
-                    kind === 'weight' && 'max-sm:flex-[1.7]',
-                    className,
-                    active?.kind === kind
-                      ? 'bg-[#EB4320] text-white'
-                      : state.applied[kind]
-                        ? 'bg-[#EB4320]/[0.13] text-[#A32A0E] hover:bg-[#EB4320]/20 dark:bg-[#EB4320]/25 dark:text-[#FFB29E] dark:hover:bg-[#EB4320]/35'
-                        : 'bg-black/[0.045] text-zinc-900 hover:bg-black/[0.08] dark:bg-white/[0.07] dark:text-zinc-100 dark:hover:bg-white/[0.12]'
-                  )}
-                  data-applied={state.applied[kind]}
-                  data-dial={kind}
-                  key={kind}
-                  onKeyDown={(e) =>
-                    stepScrubDial(editor, kind, e.key) && e.preventDefault()
-                  }
-                  onPointerCancel={(e) => onPointerEnd(e, kind)}
-                  onPointerDown={(e) => onPointerDown(e, kind)}
-                  onPointerMove={onPointerMove}
-                  onPointerUp={(e) => onPointerEnd(e, kind)}
-                  role="slider"
-                  type="button"
-                >
-                  <DialGlyph kind={kind} state={state} />
-                  {kind === 'weight' && (
-                    <span
-                      className={cn(
-                        'text-[13px] font-medium',
-                        active?.kind !== 'weight' &&
-                          !state.applied.weight &&
-                          'text-[#C83615] dark:text-[#FF8566]'
-                      )}
-                    >
-                      Drag
-                    </span>
-                  )}
-                  <Cue
-                    aria-hidden
+            <div className="mx-auto flex max-w-[800px] flex-wrap items-center gap-2 sm:flex-nowrap">
+              <div
+                aria-label="Formatting dials"
+                className="flex items-center gap-1.5 max-sm:w-full sm:gap-2"
+                role="toolbar"
+              >
+                {DIALS.map(({ axis, className, Cue, kind, label }) => (
+                  <button
+                    aria-label={label}
+                    aria-valuemax={AXES[axis].max}
+                    aria-valuemin={AXES[axis].min}
+                    aria-valuenow={state[axis]}
+                    aria-valuetext={formatDial(kind, state)}
                     className={cn(
-                      'size-3.5',
-                      kind === 'weight' &&
-                        active?.kind !== 'weight' &&
-                        !state.applied.weight
-                        ? 'text-[#C83615] opacity-85 dark:text-[#FF8566]'
-                        : 'opacity-65'
+                      'inline-flex h-11 touch-none items-center justify-center gap-2 rounded-2xl text-[20px] leading-none transition-colors duration-150 outline-none select-none focus-visible:ring-[3px] focus-visible:ring-[#EB4320]/45 max-sm:flex-1 sm:h-12 sm:px-4',
+                      kind === 'weight' && 'max-sm:flex-[1.7]',
+                      className,
+                      active?.kind === kind
+                        ? 'bg-[#EB4320] text-white'
+                        : state.applied[kind]
+                          ? 'bg-[#EB4320]/[0.13] text-[#A32A0E] hover:bg-[#EB4320]/20 dark:bg-[#EB4320]/25 dark:text-[#FFB29E] dark:hover:bg-[#EB4320]/35'
+                          : 'bg-black/[0.045] text-zinc-900 hover:bg-black/[0.08] dark:bg-white/[0.07] dark:text-zinc-100 dark:hover:bg-white/[0.12]'
                     )}
-                    ref={kind === 'weight' ? nudgeCue : undefined}
+                    data-applied={state.applied[kind]}
+                    data-dial={kind}
+                    key={kind}
+                    onKeyDown={(e) =>
+                      stepScrubDial(editor, kind, e.key) && e.preventDefault()
+                    }
+                    onPointerCancel={(e) => onPointerEnd(e, kind)}
+                    onPointerDown={(e) => onPointerDown(e, kind)}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={(e) => onPointerEnd(e, kind)}
+                    role="slider"
+                    type="button"
+                  >
+                    <DialGlyph kind={kind} state={state} />
+                    {kind === 'weight' && (
+                      <span
+                        className={cn(
+                          'text-[13px] font-medium',
+                          active?.kind !== 'weight' &&
+                            !state.applied.weight &&
+                            'text-[#C83615] dark:text-[#FF8566]'
+                        )}
+                      >
+                        Drag
+                      </span>
+                    )}
+                    <Cue
+                      aria-hidden
+                      className={cn(
+                        'size-3.5',
+                        kind === 'weight' &&
+                          active?.kind !== 'weight' &&
+                          !state.applied.weight
+                          ? 'text-[#C83615] opacity-85 dark:text-[#FF8566]'
+                          : 'opacity-65'
+                      )}
+                      ref={kind === 'weight' ? nudgeCue : undefined}
+                    />
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-2 max-sm:w-full sm:ms-auto sm:justify-end">
+                <span
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors select-none',
+                    state.hasRangeSelection
+                      ? 'bg-[#EB4320]/[0.12] text-[#A32A0E] dark:bg-[#EB4320]/25 dark:text-[#FFB29E]'
+                      : 'bg-black/[0.04] text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-400'
+                  )}
+                  data-slot="scrub-scope"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-1.5 rounded-full',
+                      state.hasRangeSelection
+                        ? 'bg-[#EB4320]'
+                        : 'bg-zinc-400 dark:bg-zinc-500'
+                    )}
                   />
-                </button>
-              ))}
+                  {state.hasRangeSelection ? 'Selection' : 'Whole text'}
+                </span>
+                <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+                  <FooterButton
+                    aria-label="Undo last scrub"
+                    disabled={!canUndo}
+                    icon={Undo2Icon}
+                    onClick={() => undo()}
+                  />
+                  <FooterButton
+                    aria-label="Redo scrub"
+                    disabled={!canRedo}
+                    icon={Redo2Icon}
+                    onClick={() => redo()}
+                  />
+                  <FooterButton
+                    aria-label="Reset text"
+                    className="sm:w-auto sm:gap-1.5 sm:px-2.5"
+                    icon={RotateCcwIcon}
+                    onClick={() =>
+                      editor.update({ history: 'new-batch' }, (tx) =>
+                        valueReplace(tx, {
+                          children: createInitialScrubValue(),
+                        })
+                      )
+                    }
+                  >
+                    <span className="hidden sm:inline">Reset</span>
+                  </FooterButton>
+                </div>
+              </div>
             </div>
           </div>
           <EditorContainer className="relative" ref={containerRef}>
@@ -935,55 +985,6 @@ export default function ScrubbableFormattingDemo() {
               variant="none"
             />
           </EditorContainer>
-          <div className="shrink-0 border-t border-black/[0.06] px-4 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] text-xs text-zinc-600 sm:px-10 dark:border-white/[0.08] dark:text-zinc-400">
-            <div className="mx-auto flex max-w-[800px] items-center justify-between gap-3">
-              <div
-                className="flex h-5 min-w-0 flex-wrap gap-x-3 overflow-hidden leading-5 whitespace-nowrap tabular-nums sm:gap-x-4"
-                data-slot="scrub-readout"
-              >
-                <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                  {state.hasRangeSelection ? 'Selection' : 'Whole text'}
-                </span>
-                <span>{text.weight}</span>
-                {(state.mixed.slant || state.applied.slant) && (
-                  <span>{text.slant}</span>
-                )}
-                {(state.mixed.underline || state.applied.underline) && (
-                  <span>{text.underline}</span>
-                )}
-                {(state.mixed.align || state.align !== 'left') && (
-                  <span>{text.align}</span>
-                )}
-                <span>{text.lineHeight}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-                <FooterButton
-                  aria-label="Undo last scrub"
-                  disabled={!canUndo}
-                  icon={Undo2Icon}
-                  onClick={() => undo()}
-                />
-                <FooterButton
-                  aria-label="Redo scrub"
-                  disabled={!canRedo}
-                  icon={Redo2Icon}
-                  onClick={() => redo()}
-                />
-                <FooterButton
-                  aria-label="Reset text"
-                  className="sm:w-auto sm:gap-1.5 sm:px-2.5"
-                  icon={RotateCcwIcon}
-                  onClick={() =>
-                    editor.update({ history: 'new-batch' }, (tx) =>
-                      valueReplace(tx, { children: createInitialScrubValue() })
-                    )
-                  }
-                >
-                  <span className="hidden sm:inline">Reset</span>
-                </FooterButton>
-              </div>
-            </div>
-          </div>
         </div>
         {active && <ScrubHud {...active} state={state} />}
       </EditorFrame>

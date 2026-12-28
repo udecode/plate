@@ -168,10 +168,106 @@ const readWords = ({ lines, text }: InkCopy) =>
     };
   });
 
+const MIN_WORD_COVERAGE = 0.45;
+const MIN_LONG_WORD_PX = 18;
+const MIN_LONG_WORD_COVERAGE = 0.15;
+const TIGHT_LINE_PAD_PX = 2;
+
+const lineBandX = (
+  samples: InkMark['samples'],
+  blockLeft: number,
+  blockTop: number,
+  lineTop: number,
+  lineHeight: number,
+  padY: number
+): readonly [minX: number, maxX: number] | null => {
+  if (samples.length === 0) return null;
+  const yLo = blockTop + lineTop - padY;
+  const yHi = blockTop + lineTop + lineHeight + padY;
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  const include = (x: number) => {
+    const relX = x - blockLeft;
+    if (relX < minX) minX = relX;
+    if (relX > maxX) maxX = relX;
+  };
+
+  for (let i = 0; i < samples.length; i += 1) {
+    const a = samples[i];
+    const b = samples[i + 1] ?? a;
+    const dy = b[1] - a[1];
+    if (dy === 0) {
+      if (a[1] >= yLo && a[1] <= yHi) {
+        include(a[0]);
+        include(b[0]);
+      }
+      continue;
+    }
+    const t0 = (yLo - a[1]) / dy;
+    const t1 = (yHi - a[1]) / dy;
+    const lo = Math.max(0, Math.min(t0, t1));
+    const hi = Math.min(1, Math.max(t0, t1));
+    if (lo <= hi) {
+      include(a[0] + (b[0] - a[0]) * lo);
+      include(a[0] + (b[0] - a[0]) * hi);
+    }
+  }
+
+  return Number.isFinite(minX) ? [minX, maxX] : null;
+};
+
+const measureWordPixels = (
+  copy: InkCopy,
+  block: InkMark['blocks'][number],
+  samples: InkMark['samples'],
+  words: ReturnType<typeof readWords>,
+  padY: number
+) => {
+  const bandCache = new Map<number, readonly [number, number] | null>();
+  const bandFor = (lineIndex: number) => {
+    if (bandCache.has(lineIndex)) return bandCache.get(lineIndex) ?? null;
+    const line = copy.lines[lineIndex];
+    const band = line
+      ? lineBandX(samples, block.left, block.top, line.top, line.height, padY)
+      : null;
+    bandCache.set(lineIndex, band);
+    return band;
+  };
+
+  return words.map((word) => {
+    const band = bandFor(word.line);
+    let pxOverlap = 0;
+    let segWidth = 0;
+    for (const run of block.runs) {
+      const runChars = run.end - run.start;
+      if (runChars <= 0 || run.width <= 0) continue;
+      const ovStart = Math.max(word.start, run.start);
+      const ovEnd = Math.min(word.end, run.end);
+      if (ovEnd <= ovStart) continue;
+      const segLeft = run.left + ((ovStart - run.start) / runChars) * run.width;
+      const segRight = run.left + ((ovEnd - run.start) / runChars) * run.width;
+      segWidth += Math.max(0, segRight - segLeft);
+      if (band) {
+        pxOverlap += Math.max(
+          0,
+          Math.min(band[1], segRight) - Math.max(band[0], segLeft)
+        );
+      }
+    }
+    return {
+      coverage: segWidth > 0 ? pxOverlap / segWidth : 0,
+      pxOverlap,
+      segWidth,
+    };
+  });
+};
+
 const resolveBlockTargets = (
   copy: InkCopy,
-  runs: InkMark['blocks'][number]['runs']
+  block: InkMark['blocks'][number],
+  mark: InkMark
 ): BlackoutSpan[] => {
+  const { runs } = block;
   const words = readWords(copy);
   const overlaps = words.map((word) =>
     Math.max(
@@ -181,14 +277,48 @@ const resolveBlockTargets = (
       )
     )
   );
-  // Require >=2 overlapping chars (or full 1-char word) so a marker tip grazing
-  // an adjacent word's edge never swallows that word into the redaction.
-  const strictHit = words.map(
+  const charStrict = words.map(
     (word, i) => overlaps[i] >= Math.min(2, word.end - word.start)
   );
-  const hit = strictHit.some(Boolean)
-    ? strictHit
-    : overlaps.map((overlap) => overlap > 0);
+
+  // Measure actual stroke-centerline horizontal overlap against each word's
+  // box so the wide 18px marker brush radius never swallows grazed neighbors.
+  const selectByPixels = (padY: number) => {
+    const metrics = measureWordPixels(copy, block, mark.samples, words, padY);
+    const strict = words.map((_, i) => {
+      if (!charStrict[i] || metrics[i].segWidth <= 0) return false;
+      const { coverage, pxOverlap } = metrics[i];
+      return (
+        coverage >= MIN_WORD_COVERAGE ||
+        (pxOverlap >= MIN_LONG_WORD_PX && coverage >= MIN_LONG_WORD_COVERAGE)
+      );
+    });
+    if (strict.some(Boolean)) return strict;
+
+    let bestIndex = -1;
+    let bestPx = 0;
+    for (let i = 0; i < words.length; i += 1) {
+      if (overlaps[i] > 0 && metrics[i].pxOverlap > bestPx) {
+        bestPx = metrics[i].pxOverlap;
+        bestIndex = i;
+      }
+    }
+    if (bestIndex !== -1) {
+      return words.map((_, i) => i === bestIndex);
+    }
+    return null;
+  };
+
+  const hasGeometry =
+    mark.samples.length > 0 && runs.some((run) => run.width > 0);
+  const hit =
+    (hasGeometry
+      ? (selectByPixels(TIGHT_LINE_PAD_PX) ??
+        selectByPixels(mark.brush.size / 2))
+      : null) ??
+    (charStrict.some(Boolean)
+      ? charStrict
+      : overlaps.map((overlap) => overlap > 0));
 
   const lineRanges = new Map<number, [first: number, last: number]>();
   for (const [i, { line }] of words.entries()) {
@@ -229,7 +359,7 @@ export const resolveBlackoutTargets = (
     : mark.blocks.flatMap((block) => {
         const copy = readCopy(block.copy);
 
-        return copy ? resolveBlockTargets(copy, block.runs) : [];
+        return copy ? resolveBlockTargets(copy, block, mark) : [];
       });
 
 /** Redacts every span in one undo step and returns how many were applied. */

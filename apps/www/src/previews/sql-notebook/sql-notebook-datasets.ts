@@ -112,7 +112,7 @@ const cellsOf = (
 ) =>
   queries.map(([by, values, tail], i): NotebookCell => ({
     id: ['revenue_by_month', 'segment_breakdown'][i],
-    sql: `SELECT ${by}, ${values}COUNT(*) AS accounts\nFROM sales\n${where}GROUP BY ${by}\nORDER BY ${tail}`,
+    sql: `SELECT ${by}, ${values}COUNT(*) AS row_count\nFROM sales\n${where}GROUP BY ${by}\nORDER BY ${tail}`,
   }));
 
 export const SALES_CELLS = cellsOf(
@@ -173,7 +173,7 @@ export function cellsFor(columns: readonly TableColumn[]) {
   const measure = measureOf(columns);
   const sum = measure ? `SUM(${quote(measure)}) AS revenue, ` : '';
   const both = measure ? `${sum}AVG(${quote(measure)}) AS avg_value, ` : '';
-  const order = `${measure ? 'revenue' : 'accounts'} DESC\nLIMIT`;
+  const order = `${measure ? 'revenue' : 'row_count'} DESC\nLIMIT`;
   return cellsOf('', [trend, sum, `${order} 12`], [split, both, `${order} 5`]);
 }
 

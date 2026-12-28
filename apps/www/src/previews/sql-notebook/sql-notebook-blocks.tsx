@@ -178,7 +178,7 @@ function FilterBar() {
                 onChange={(e) => setFilter({ minMrr: Number(e.target.value) })}
               />
               <span
-                className="min-w-[4.5ch] text-right font-mono font-medium text-foreground tabular-nums"
+                className="min-w-[7ch] text-right font-mono font-medium text-foreground tabular-nums"
                 data-slot="filter-min-mrr-value"
               >
                 ${model.formatCount(filters.minMrr)}
@@ -223,12 +223,12 @@ function Kpis() {
   const hasRun = !!results.revenue_by_month;
   const m = s.latestMonth;
   const [rate, matched, average, added] = m
-    ? [`/mo (${m})`, `in ${m}`, `per account (${m})`, `added in ${m}`]
-    : ['/mo MRR', 'matched rows', 'per account', 'monthly total'];
+    ? [`/mo (${m})`, `in ${m}`, `per row (${m})`, `added in ${m}`]
+    : ['/mo MRR', 'across query', 'per row', 'monthly total'];
   const expansion = (s.expansionMrr < 0 ? '' : '+') + usd(s.expansionMrr);
   const kpis = [
     ['arr', 'Annual run-rate', usd(s.totalArr), usd(s.totalMrr) + rate],
-    ['accounts', 'Active accounts', model.formatCount(s.accounts), matched],
+    ['accounts', 'Matched rows', model.formatCount(s.accounts), matched],
     ['avg-mrr', 'Average MRR', usd(s.avgMrr), average],
     ['expansion', 'Expansion MRR', expansion, added],
   ];
@@ -252,8 +252,8 @@ function Kpis() {
 }
 
 function Charts() {
-  const { chartMode, controls, results, status, summary, table } =
-    useNotebook();
+  const notebook = useNotebook();
+  const { chartMode, controls, results, status, summary, table } = notebook;
   const isMobile = useIsMobile();
   const [activeIndex, setActiveIndex] = React.useState<number | null>(null);
   const { revenue_by_month: trend, segment_breakdown: split } = results;
@@ -261,6 +261,7 @@ function Charts() {
   const segments = model.pointsOf(split);
   const segmentMax = Math.max(1, ...segments.map((s) => Math.abs(s.value)));
   const noTrend = trend?.error ? 'The query did not run.' : 'No rows matched.';
+  const alignedBreakdown = model.hasAlignedBreakdownScope(notebook);
   return (
     <div
       className={cn(CARD_CLS, 'select-none')}
@@ -302,7 +303,11 @@ function Charts() {
           )}
         </ChartPanel>
         <ChartPanel
-          aside={summary.monthCount > 0 && `${summary.monthCount}-month total`}
+          aside={
+            alignedBreakdown &&
+            summary.monthCount > 0 &&
+            `${summary.monthCount}-month total`
+          }
           empty={!segments.length && engineText(status, 'No segments matched.')}
           title="Revenue by segment"
         >

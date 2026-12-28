@@ -225,7 +225,7 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
           </Toolbar>
         </header>
 
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[radial-gradient(circle,rgba(120,113,108,0.14)_1px,transparent_1px)] bg-size-[20px_20px]">
+        <div className="relative flex min-h-0 flex-1 flex-col justify-center overflow-hidden bg-[radial-gradient(circle,rgba(120,113,108,0.14)_1px,transparent_1px)] bg-size-[20px_20px] py-3 sm:py-6">
           {magic.running && (
             <div
               aria-hidden="true"
@@ -233,27 +233,29 @@ function MagicInkSurface({ onReset }: { onReset: () => void }) {
               data-slot="magic-aura"
             />
           )}
-          <EditorFrame className="flex-1 bg-transparent">
-            <EditorContainer className="bg-transparent">
-              <Editor
-                aria-label="Magic Ink document"
-                className={cn(
-                  'mx-auto max-w-2xl px-5 pt-4 pb-24 text-[15px] leading-[1.68] outline-none sm:px-9 sm:pt-7 sm:pb-32 sm:text-[16px] sm:leading-[1.82] [&_.editor-paragraph]:mb-7 [&_.editor-paragraph:has(+[role="listitem"])]:mb-1.5 [&_h2]:mt-0.5 [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:tracking-tight sm:[&_h2]:mt-1 sm:[&_h2]:mb-4 sm:[&_h2]:text-2xl [&_table]:my-0 [&_td_.editor-paragraph]:mb-0 [&_th_.editor-paragraph]:mb-0 [&_tr:first-child>*]:bg-stone-100/75 dark:[&_tr:first-child>*]:bg-zinc-800/70',
-                  mode !== 'edit' && 'select-none'
-                )}
-                variant="none"
-              />
-            </EditorContainer>
-          </EditorFrame>
-          <MagicInkDock
-            done={magic.done}
-            mode={mode}
-            ready={magic.ready}
-            running={magic.running}
-            status={magic.status}
-            onModeChange={(next) => inkSetTool(editor, TOOLS[next])}
-            onRun={magic.onRun}
-          />
+          <div className="flex max-h-full min-h-0 w-full flex-col">
+            <EditorFrame className="h-auto min-h-0 flex-initial bg-transparent">
+              <EditorContainer className="flex-initial bg-transparent">
+                <Editor
+                  aria-label="Magic Ink document"
+                  className={cn(
+                    'mx-auto max-w-2xl px-5 pt-4 pb-8 text-[15px] leading-[1.68] outline-none sm:px-9 sm:pt-6 sm:pb-10 sm:text-[16px] sm:leading-[1.82] [&_.editor-paragraph]:mb-7 [&_.editor-paragraph:has(+[role="listitem"])]:mb-1.5 [&_h2]:mt-0.5 [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:tracking-tight sm:[&_h2]:mt-1 sm:[&_h2]:mb-4 sm:[&_h2]:text-2xl [&_table]:my-0 [&_td_.editor-paragraph]:mb-0 [&_th_.editor-paragraph]:mb-0 [&_tr:first-child>*]:bg-stone-100/75 dark:[&_tr:first-child>*]:bg-zinc-800/70',
+                    mode !== 'edit' && 'select-none'
+                  )}
+                  variant="none"
+                />
+              </EditorContainer>
+            </EditorFrame>
+            <MagicInkDock
+              done={magic.done}
+              mode={mode}
+              ready={magic.ready}
+              running={magic.running}
+              status={magic.status}
+              onModeChange={(next) => inkSetTool(editor, TOOLS[next])}
+              onRun={magic.onRun}
+            />
+          </div>
         </div>
       </div>
     </OverlayCtx.Provider>
