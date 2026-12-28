@@ -48,6 +48,10 @@ const BLOCK_OG_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Drop agent cursors onto a board to cluster sticky notes and draft a summary.',
   'book-demo':
     'Edit all 61 chapters of Pride and Prejudice in one live paginated book.',
+  'branch-review-inbox-demo':
+    'PR-style branch review inbox for docs and agents with metric diffs.',
+  'citations-demo':
+    'Academic and diligence citations with LaTeX, BibTeX, and a numeric claim verifier.',
   'context-chips-demo':
     'AI composer with @ context chips, $ skills, Tab slots, and a Cmd+K bar.',
   'cursor-chat-demo':
@@ -62,6 +66,8 @@ const BLOCK_OG_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Morph a spec into a live board, rearrange cards, and fold changes back as tracked diffs.',
   'doc-share-demo':
     'Role-based sharing with suggest-only locks, guest links, versions, and two-doc compare.',
+  'document-tabs-demo':
+    'Google Docs-style multi-tab paged and pageless documents.',
   'docx-demo':
     'Review Word .docx redlines with tracked changes, comments, and lossless export.',
   'editor-ai':
@@ -78,6 +84,12 @@ const BLOCK_OG_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'MIT AI chat and agent prompt composer with @ context mentions and slash commands.',
   'emailpress-demo':
     'Write once and preview as inbox email, dark mode, web page, or plain text.',
+  'field-demo':
+    'Role-scoped fillable contract and form fields with validation and submission.',
+  'gitsync-demo':
+    'Two-way Git and PR docs-as-code sync with span-level diffs and secrets/link checks.',
+  'guardrails-demo':
+    'Linting, compliance guardrails, AI-slop Unslop linter, DLP, and Sentence Lens.',
   'ink-gestures-demo':
     'Copyedit with a pen: scratch out words, slice paragraphs, and circle to rewrite.',
   'ink-steer-chat-demo':
@@ -92,6 +104,8 @@ const BLOCK_OG_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Draw violet ink over a draft and press Play to compile tables, callouts, and rewrites.',
   'mcp-app-artifact-demo':
     'Sandboxed MCP Apps widget inside chat with scoped chips and security shield.',
+  'merge-demo':
+    'Visual three-way document merge with conflict resolution cards.',
   'pagination-demo':
     'Paged document with section headers, footers, watermarks, and a Pageless toggle.',
   'pengpt-demo':
@@ -100,6 +114,8 @@ const BLOCK_OG_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Reading highlights, saved quotes, and edit-surviving AI review citations.',
   'playbook-demo':
     'Review a counterparty redline against a versioned clause playbook.',
+  'procedure-demo':
+    'Executable runbooks with stop-line gates and required inline fields.',
   'records-demo':
     'Calculated ledger and database workbook with formulas, AI Autofill, and CSV/XLSX.',
   'scrubbable-formatting-demo':
@@ -110,8 +126,12 @@ const BLOCK_OG_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Part live prose with handwritten note pockets that reflow and fold into a margin rail.',
   'sql-notebook-demo':
     'Query 50,000 CSV or Parquet rows with local DuckDB SQL inside a live Markdown notebook.',
+  'supertags-demo':
+    'Tana-style supertags and typed schemas synced to a multi-doc table.',
   'synced-block-demo':
     'Share one live launch gate, vote, and tracker across two documents.',
+  'template-demo':
+    'AI intake-to-contract template with field confidence bars and mail merge.',
   'timeline-demo':
     'Play or scrub a spotlight tour anchored to live text, buttons, and blocks.',
   'vault-bridge-workbench-demo':

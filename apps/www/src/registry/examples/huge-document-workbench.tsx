@@ -14,6 +14,7 @@ import {
   useElementSelected,
   nodeView,
 } from 'platejs/react';
+import { virtualized } from 'platejs/virtualized';
 import React, {
   type Dispatch,
   StrictMode,
@@ -53,8 +54,10 @@ import {
 const hasPerfApi = (name: string) =>
   typeof window !== 'undefined' && name in window;
 
+const PANE_FRAME = 'flex-none rounded-lg border border-border';
 const PANE_BOX =
-  'max-h-[560px] flex-none overflow-auto rounded-lg border border-border p-4';
+  'h-[560px] flex-none overflow-auto rounded-lg border border-border p-4';
+const PLATE_SCROLL_BOX = 'h-[560px] overflow-y-auto p-4';
 
 const PARAGRAPH_DOM_SPEC = Object.freeze({ tag: 'p' });
 
@@ -190,17 +193,25 @@ function PlatePaneContent({
       ? SELECTED_HEADING_PLATE_PLUGINS
       : DEFAULT_PLATE_PLUGINS,
   });
-  const boxClass =
+  const viewClass =
     config.contentVisibilityMode === 'element'
-      ? `${PANE_BOX} [&_[data-editor-node=element]]:[content-visibility:auto]`
-      : PANE_BOX;
+      ? `${PLATE_SCROLL_BOX} [&_[data-editor-node=element]]:[content-visibility:auto]`
+      : PLATE_SCROLL_BOX;
+  const features = useMemo(
+    () =>
+      config.chunking
+        ? [virtualized({ estimatedBlockSize: 72, overscan: 6 })]
+        : [hiddenBoundaries()],
+    [config.chunking]
+  );
   return (
     <EditorRoot editor={editor} onCommit={onCommit}>
-      <EditorContainer className={boxClass}>
+      <EditorContainer className={PANE_FRAME}>
         <PlateView
+          className={viewClass}
           placeholder="Enter some text…"
           spellCheck
-          features={[hiddenBoundaries()]}
+          features={features}
         />
       </EditorContainer>
     </EditorRoot>
@@ -244,13 +255,17 @@ function SlatePaneContent({
         {...attributes}
         className={config.chunkOutlines ? 'mb-5 border border-red-500 p-5' : ''}
         style={{
+          containIntrinsicSize:
+            cv === 'chunk' && lowest
+              ? `auto ${config.chunkSize * 60}px`
+              : undefined,
           contentVisibility: cv === 'chunk' && lowest ? 'auto' : undefined,
         }}
       >
         {children}
       </div>
     ),
-    [config.chunkOutlines, cv]
+    [config.chunkOutlines, config.chunkSize, cv]
   );
   return (
     <div className={PANE_BOX}>
@@ -288,25 +303,39 @@ export function EnginePane({
   rendering: boolean;
 }) {
   const markChange = useEngineStatistics(active, engine, onStatisticsChange);
+  const [slateReady, setSlateReady] = useState(engine !== 'upstream-slate');
+
+  useEffect(() => {
+    if (engine !== 'upstream-slate' || rendering) return undefined;
+    const rafId = window.requestAnimationFrame(() => {
+      setSlateReady(true);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [engine, rendering]);
+
   const initialValue = useMemo(
-    () => createHugeDocumentValue({ blocks: config.blocks, engine }),
-    [config.blocks, engine]
+    () =>
+      slateReady
+        ? createHugeDocumentValue({ blocks: config.blocks, engine })
+        : [],
+    [config.blocks, engine, slateReady]
   );
-  const body = rendering ? (
-    <div className={PANE_BOX}>Rendering&hellip;</div>
-  ) : engine === 'plate' ? (
-    <PlatePaneContent
-      config={config}
-      initialValue={initialValue}
-      onCommit={markChange}
-    />
-  ) : (
-    <SlatePaneContent
-      config={config}
-      initialValue={initialValue}
-      onChange={markChange}
-    />
-  );
+  const body =
+    rendering || !slateReady ? (
+      <div className={PANE_BOX}>Rendering&hellip;</div>
+    ) : engine === 'plate' ? (
+      <PlatePaneContent
+        config={config}
+        initialValue={initialValue}
+        onCommit={markChange}
+      />
+    ) : (
+      <SlatePaneContent
+        config={config}
+        initialValue={initialValue}
+        onChange={markChange}
+      />
+    );
   return (
     <section
       className="flex min-w-0 flex-col gap-3"

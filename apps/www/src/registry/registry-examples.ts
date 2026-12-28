@@ -919,6 +919,28 @@ export const examples: Registry['items'] = [
   },
   {
     description:
+      'A residential lease template where Author, Landlord, and Tenant switch roles, fill conditional fields, and submit with inline status feedback.',
+    files: [
+      { path: 'examples/field-demo.tsx', type: 'registry:example' },
+      { path: 'examples/field-demo-tabs.tsx', type: 'registry:example' },
+      {
+        path: 'examples/values/field-submit-value.ts',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/cn/field-submit-value.ts',
+        type: 'registry:example',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/field', title: 'Field' }],
+    },
+    name: 'field-demo',
+    title: 'Fillable contract fields',
+    type: 'registry:example',
+  },
+  {
+    description:
       'Flip and edit all 61 chapters of Pride and Prejudice in one live 121,497-word Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
     files: [{ path: 'examples/book-demo.tsx', type: 'registry:example' }],
     meta: {
@@ -1285,27 +1307,6 @@ export const demoExamples: Registry['items'] = (
         ],
       },
       name: 'date-demo',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'A residential lease template where Author, Landlord, and Tenant switch roles, fill conditional fields, and submit with inline status feedback.',
-      files: [
-        { path: 'examples/field-demo.tsx', type: 'registry:example' },
-        { path: 'examples/field-demo-tabs.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/field-submit-value.ts',
-          type: 'registry:example',
-        },
-        {
-          path: 'examples/values/cn/field-submit-value.ts',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [{ route: '/docs/field', title: 'Field' }],
-      },
-      name: 'field-demo',
       type: 'registry:example',
     },
     {

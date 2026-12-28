@@ -216,6 +216,7 @@ export function buildCommandBlockItems(locale: 'cn' | 'en'): CommandDocItem[] {
     keywords: [
       block.slug,
       block.slug.replaceAll('-', ' '),
+      ...(block.keywords ?? []),
       block.tier,
       block.proPack ?? '',
       BLOCK_TAB_LABELS[block.category].en,

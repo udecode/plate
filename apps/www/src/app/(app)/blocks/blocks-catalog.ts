@@ -103,18 +103,26 @@ export const BLOCKS = dedupeBlocksBySlug([
 const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
   collaboration: [
     'doc-share-demo',
+    'gitsync-demo',
+    'merge-demo',
     'local-sync-demo',
     'synced-block-demo',
     'board-demo',
+    'pins-demo',
   ],
   governance: [
+    'guardrails-demo',
     'approvals-demo',
+    'branch-review-inbox-demo',
     'docx-demo',
+    'procedure-demo',
+    'citations-demo',
     'playbook-demo',
     'agent-skills-tasks-demo',
   ],
   publishing: [
     'pagination-demo',
+    'document-tabs-demo',
     'book-demo',
     'live-markdown-demo',
     'deck-demo',
@@ -124,6 +132,9 @@ const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
   ],
   workspace: [
     'context-chips-demo',
+    'supertags-demo',
+    'template-demo',
+    'field-demo',
     'deep-research-demo',
     'vault-bridge-workbench-demo',
     'smart-chip-demo',
@@ -137,9 +148,9 @@ export const FEATURED_SLUGS = [
   'book-demo',
   'magic-ink-demo',
   'doc-canvas-morph-demo',
-  'live-markdown-demo',
-  'scrubbable-formatting-demo',
+  'guardrails-demo',
   'sql-notebook-demo',
+  'live-markdown-demo',
 ] as const;
 
 export function getBlocksForTab(tab: BlockTab) {

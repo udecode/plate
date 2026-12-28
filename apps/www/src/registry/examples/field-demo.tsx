@@ -26,7 +26,6 @@ import { type EditorElementProps, EditorStatic } from 'platejs/static';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { useLocale } from '@/hooks/useLocale';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
@@ -380,7 +379,8 @@ export default function FieldDemo({
 }: {
   defaultTab?: FieldDemoTab;
 }) {
-  const isCn = useLocale() === 'cn';
+  const isCn =
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/cn');
   const lease = isCn ? submitLeaseCn : submitLease;
   const editor = useCreateEditor({
     initialValue: lease.value,

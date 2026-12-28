@@ -274,6 +274,92 @@ export const MIT_BLOCKS: readonly Block[] = [
     title: 'Local-first sync & E2EE',
   },
   {
+    category: 'collaboration',
+    description:
+      'Two-way Git and PR docs-as-code sync with span-level diffs and secrets/link checks.',
+    docHref: '/docs/markdown',
+    keywords: ['git', 'gitsync', 'pr', 'mdx', 'docs as code', 'github'],
+    slug: 'gitsync-demo',
+    tier: 'MIT',
+    title: 'Git & MDX sync',
+  },
+  {
+    category: 'collaboration',
+    description:
+      'Visual three-way document merge with conflict resolution cards.',
+    docHref: '/docs/diff',
+    keywords: ['merge', 'conflict', 'three-way', 'diff', 'sync'],
+    slug: 'merge-demo',
+    tier: 'MIT',
+    title: 'Three-way document merge',
+  },
+  {
+    category: 'governance',
+    description:
+      'Linting, compliance guardrails, AI-slop Unslop linter, DLP, and Sentence Lens.',
+    docHref: '/docs/lint',
+    keywords: [
+      'lint',
+      'linting',
+      'guardrails',
+      'unslop',
+      'compliance',
+      'dlp',
+      'finra',
+      'hipaa',
+      'grammarly',
+      'sentence lens',
+    ],
+    slug: 'guardrails-demo',
+    tier: 'MIT',
+    title: 'Compliance guardrails',
+  },
+  {
+    category: 'governance',
+    description:
+      'PR-style branch review inbox for docs and agents with metric diffs.',
+    docHref: '/docs/diff',
+    keywords: ['branch', 'review', 'inbox', 'pr', 'diff', 'agent', 'approval'],
+    slug: 'branch-review-inbox-demo',
+    tier: 'MIT',
+    title: 'Branch review inbox',
+  },
+  {
+    category: 'governance',
+    description:
+      'Executable runbooks with stop-line gates and required inline fields.',
+    docHref: '/docs/callout',
+    keywords: [
+      'runbook',
+      'procedure',
+      'checklist',
+      'incident',
+      'rollback',
+      'sop',
+    ],
+    slug: 'procedure-demo',
+    tier: 'MIT',
+    title: 'Executable runbooks',
+  },
+  {
+    category: 'governance',
+    description:
+      'Academic and diligence citations with LaTeX, BibTeX, and a numeric claim verifier.',
+    docHref: '/docs/footnote',
+    keywords: [
+      'citations',
+      'bibtex',
+      'academic',
+      'apa',
+      'verifier',
+      'diligence',
+      'footnote',
+    ],
+    slug: 'citations-demo',
+    tier: 'MIT',
+    title: 'Citations & sidenotes',
+  },
+  {
     category: 'governance',
     description:
       'Review a Master Services Agreement Word .docx redline with tracked changes, threaded comments, Review/Final/Original views, and source-preserving Word export.',
@@ -281,6 +367,44 @@ export const MIT_BLOCKS: readonly Block[] = [
     slug: 'docx-demo',
     tier: 'MIT',
     title: 'Word DOCX & redline review',
+  },
+  {
+    category: 'workspace',
+    description:
+      'Tana-style supertags and typed schemas synced to a multi-doc table.',
+    docHref: '/docs/workspace',
+    keywords: ['supertags', 'tana', 'schema', 'tags', 'crm', 'metadata'],
+    slug: 'supertags-demo',
+    tier: 'MIT',
+    title: 'Supertags & schemas',
+  },
+  {
+    category: 'workspace',
+    description:
+      'AI intake-to-contract template with field confidence bars and mail merge.',
+    docHref: '/docs/field',
+    keywords: ['template', 'mail merge', 'contract', 'proposal', 'extraction'],
+    slug: 'template-demo',
+    tier: 'MIT',
+    title: 'Templates & mail merge',
+  },
+  {
+    category: 'workspace',
+    description:
+      'Role-scoped fillable contract and form fields with validation and submission.',
+    docHref: '/docs/field',
+    keywords: [
+      'field',
+      'form',
+      'docusign',
+      'pandadoc',
+      'contract',
+      'fillable',
+      'lease',
+    ],
+    slug: 'field-demo',
+    tier: 'MIT',
+    title: 'Fillable contract fields',
   },
   {
     category: 'publishing',
@@ -291,6 +415,15 @@ export const MIT_BLOCKS: readonly Block[] = [
     slug: 'pagination-demo',
     tier: 'MIT',
     title: 'Pagination & page chrome',
+  },
+  {
+    category: 'publishing',
+    description: 'Google Docs-style multi-tab paged and pageless documents.',
+    docHref: '/docs/toc',
+    keywords: ['tabs', 'document tabs', 'multi-tab', 'outline', 'google docs'],
+    slug: 'document-tabs-demo',
+    tier: 'MIT',
+    title: 'Document tabs',
   },
   {
     category: 'publishing',

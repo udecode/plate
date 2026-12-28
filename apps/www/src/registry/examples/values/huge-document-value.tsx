@@ -1,4 +1,3 @@
-import { faker } from '@faker-js/faker';
 import type { Value } from 'platejs';
 
 type HugeDocumentBlock = {
@@ -70,7 +69,7 @@ const DEFAULT_CONFIG: HugeDocumentConfig = {
   blocks: DEFAULT_HUGE_DOCUMENT_BLOCKS,
   chunkDivs: true,
   chunkOutlines: false,
-  chunkSize: 1000,
+  chunkSize: 100,
   chunking: true,
   contentVisibilityMode: 'chunk',
   mountedEngines: 'both',
@@ -153,15 +152,44 @@ export function createHugeDocumentBenchmarkHref(config: HugeDocumentConfig) {
   return `/dev/editor-perf?${params.toString()}` as const;
 }
 
-const buildHugeDocumentBlocks = (blocks: number): HugeDocumentBlock[] => {
-  faker.seed(1);
+const HEADING_TOPICS = [
+  'Architecture review and rollout notes',
+  'Quarterly engineering readiness summary',
+  'Document rendering pipeline benchmarks',
+  'Editorial collaboration and sync checkpoints',
+  'Release verification and rollback plan',
+  'Performance budget and memory profile',
+  'Cross-team API contract updates',
+  'Incident review and reliability follow-ups',
+] as const;
 
-  return Array.from({ length: blocks }, (_, index) =>
-    index % HEADING_INTERVAL === 0
-      ? { text: faker.lorem.sentence(), type: 'heading-one' }
-      : { text: faker.lorem.paragraph(), type: 'paragraph' }
-  );
-};
+const PARAGRAPH_SENTENCES = [
+  'Virtualizing offscreen top-level blocks keeps initial layout bounded while preserving full document history and selection.',
+  'Each section tracks measured block heights incrementally so scrolling across ten thousand paragraphs stays anchored.',
+  'Editors can type anywhere in the outline without triggering full-tree reflows across unmounted regions.',
+  'Incremental DOM reconciliation scopes updates to dirty blocks instead of re-rendering unchanged siblings.',
+  'Chunked visibility hints let the browser skip paint and style work for distant sections until they approach the viewport.',
+  'Shared operational transforms preserve cursor placement when remote edits arrive above the current scroll offset.',
+  'Structured headings divide long specifications into navigable milestones that stay responsive under heavy edits.',
+  'Consistent spacing and measured spacers keep scrollbar proportions stable as paragraphs wrap or expand.',
+  'Telemetry observers sample keystroke latency and long animation frames directly inside the active editor pane.',
+  'Benchmark mode isolates single-engine measurements from side-by-side comparison overhead.',
+] as const;
+
+const buildHugeDocumentBlocks = (blocks: number): HugeDocumentBlock[] =>
+  Array.from({ length: blocks }, (_, index) => {
+    if (index % HEADING_INTERVAL === 0) {
+      const sectionNumber = Math.floor(index / HEADING_INTERVAL) + 1;
+      const topic = HEADING_TOPICS[sectionNumber % HEADING_TOPICS.length];
+      return {
+        text: `Section ${sectionNumber}: ${topic}`,
+        type: 'heading-one',
+      };
+    }
+    const base = (index * 3) % PARAGRAPH_SENTENCES.length;
+    const text = `${PARAGRAPH_SENTENCES[base]} ${PARAGRAPH_SENTENCES[(base + 3) % PARAGRAPH_SENTENCES.length]} ${PARAGRAPH_SENTENCES[(base + 7) % PARAGRAPH_SENTENCES.length]}`;
+    return { text, type: 'paragraph' };
+  });
 
 const getHugeDocumentBlocks = (
   blocks = DEFAULT_HUGE_DOCUMENT_BLOCKS
@@ -170,7 +198,7 @@ const getHugeDocumentBlocks = (
     cachedHugeDocumentBlocks.length = 0;
     cachedHugeDocumentBlocks.push(...buildHugeDocumentBlocks(blocks));
   }
-  return structuredClone(cachedHugeDocumentBlocks.slice(0, blocks));
+  return cachedHugeDocumentBlocks.slice(0, blocks);
 };
 
 export const createHugeDocumentValue = ({
