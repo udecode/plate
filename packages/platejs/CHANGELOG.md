@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.192
+
+### Patch Changes
+
+- [`29cae86`](https://github.com/udecode/plate/commit/29cae86e9540aa152e3bb7d704138da5ed73fff9) by [@zbeyens](https://github.com/zbeyens) – Keep emoji and combining marks intact when comparing documents and proposing text changes. Copy block hunks so later edits to the source documents leave them unchanged.
+
 ## 54.0.0-beta.191
 
 ### Patch Changes
