@@ -28,6 +28,7 @@ import {
 interface EditorDomRuntimeState {
   readonly anchors: Map<string, HTMLElement>;
   authored: EditorRootProps['authored'];
+  comboboxOpen?: boolean;
   composing: boolean;
   readonly containerRef: { current: HTMLDivElement | null };
   editableElement: HTMLElement | null;

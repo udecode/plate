@@ -2153,7 +2153,9 @@ const insertImageFallback = (
         const queryRange = request.queryAnchor.resolve(editor);
 
         if (queryRange) {
-          textDelete(tx, { at: queryRange });
+          if (!rangeIsCollapsed(queryRange)) {
+            textDelete(tx, { at: queryRange });
+          }
           selectionSet(tx, rangeStart(queryRange));
         }
       } else if (request.selectionAnchor) {
@@ -2271,7 +2273,9 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
             if (range && !editor.state.readOnly) {
               try {
                 editor.update({ history: 'new-batch' }, (tx) => {
-                  textDelete(tx, { at: range });
+                  if (!rangeIsCollapsed(range)) {
+                    textDelete(tx, { at: range });
+                  }
                   selectionSet(tx, rangeStart(range));
 
                   if (current.item.onRun?.(editor, tx, values) === false) {

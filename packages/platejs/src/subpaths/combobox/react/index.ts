@@ -127,10 +127,10 @@ export function getActiveCombobox(editor: Editor): ActiveComboboxState | null {
 
 /**
  * Focuses `editor`, inserts `trigger` at the caret (or document end when
- * unselected), and opens any matching combobox popup synchronously through
- * `ComboboxOwner`. Respects focus, `triggerPreviousCharPattern`, code and
- * readOnly vetoes, `triggerQuery`, and IME composition state.
- * Returns `true` when a combobox popup opened.
+ * unselected) unless `options.insertTrigger` is `false`, and opens any matching
+ * combobox popup synchronously through `ComboboxOwner`. Respects focus,
+ * `triggerPreviousCharPattern`, code and readOnly vetoes, `triggerQuery`, and
+ * IME composition state. Returns `true` when a combobox popup opened.
  */
 export function openComboboxTrigger(
   editor: Editor,

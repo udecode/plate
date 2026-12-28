@@ -8,6 +8,7 @@ import {
   focusEditor,
   getEditableElement,
   getEditorRootElement,
+  hasPlugin,
   isEditorComposing,
   isElementNode,
   isTextNode,
@@ -18,6 +19,7 @@ import {
   pointsEnd,
   type Range,
   rangeIsCollapsed,
+  redrawEditorBlocks,
   resolveDOMPoint,
   selectionGet,
   selectionSet,
@@ -31,6 +33,8 @@ import { normalizeRoot } from '../../../core/step-validate';
 import { isComposingKeyEvent } from '../../../dom/composing-key';
 import { isOwnEditableActive } from '../../../dom/editing-host';
 import { getActiveElement } from '../../../dom/platform';
+import { notifyRootFocusListeners } from '../../../dom/roots/state';
+import { getOrCreateDomRuntime } from '../../../react/dom-state';
 import {
   type ComboboxPolicy,
   extractComboboxTypedInsertion,
@@ -76,10 +80,9 @@ export type ActiveComboboxState = Readonly<{
 
 /** Options for `openComboboxTrigger`. */
 export type OpenComboboxTriggerOptions = Readonly<{
-  /**
-   * Insert a leading space when the caret follows non-whitespace text or an
-   * inline element. Defaults to `true`.
-   */
+  /** Insert `trigger` into the document before opening. Defaults to `true`. */
+  insertTrigger?: boolean;
+  /** Insert a leading space after non-whitespace text or an inline element. Defaults to `true`. */
   leadingSpace?: boolean;
 }>;
 
@@ -96,6 +99,7 @@ export type ComboboxPopup = {
 };
 
 type Occurrence = {
+  readonly insertedTriggerText: string;
   readonly popup: ComboboxPopup;
   trigger: TrackedRange | null;
   readonly triggerText: string;
@@ -241,6 +245,7 @@ export class ComboboxOwner {
     string,
     { orig: string | null; val: string | null }
   >();
+  private activeEmptyTrigger = false;
   private activePublishedPopup: ComboboxPopup | null = null;
   private completing = false;
   private composing = false;
@@ -432,78 +437,107 @@ export class ComboboxOwner {
     }
 
     focusEditor(this.view);
-    if (!this.hasFocus()) {
-      this.element.focus();
-    }
+    if (!this.hasFocus()) this.element.focus();
     if (!this.hasFocus()) return false;
 
     const selection = selectionGet(this.view);
-    const root =
-      selection?.kind === 'text' ? normalizeRoot(selection.root) : undefined;
-    const [anchorPoint, endPoint] =
-      selection?.kind === 'text'
-        ? rangeEdges(selection)
-        : (() => {
-            const end = pointsEnd(this.view, []);
-            return [end, end] as const;
-          })();
-
-    if (!anchorPoint || !endPoint) return false;
-    if (hasComboboxVetoAt(this.view, anchorPoint, endPoint, root)) {
+    const textSel = selection?.kind === 'text' ? selection : null;
+    const root = textSel ? normalizeRoot(textSel.root) : undefined;
+    const docEnd = textSel ? null : pointsEnd(this.view, []);
+    const [anchorPoint, endPoint] = textSel
+      ? rangeEdges(textSel)
+      : ([docEnd, docEnd] as const);
+    if (
+      !anchorPoint ||
+      !endPoint ||
+      hasComboboxVetoAt(this.view, anchorPoint, endPoint, root)
+    ) {
       return false;
     }
 
-    const addLeadingSpace = options?.leadingSpace !== false;
-    let prevChar = '';
+    const insertTrigger = options?.insertTrigger !== false;
     const leaf = nodeGet(this.view, anchorPoint.path, root);
+    let prevChar = '';
     if (leaf && isTextNode(leaf) && anchorPoint.offset > 0) {
       prevChar = leaf.text[anchorPoint.offset - 1] ?? '';
     } else if (anchorPoint.offset === 0 && (anchorPoint.path.at(-1) ?? 0) > 0) {
       const prev = nodeGet(this.view, pathPrevious(anchorPoint.path), root);
-      if (prev && isElementNode(prev)) {
-        prevChar = '\uFFFC';
-      } else if (prev && isTextNode(prev) && prev.text.length > 0) {
-        prevChar = prev.text.at(-1) ?? '';
-      }
+      prevChar =
+        prev && isElementNode(prev)
+          ? '\uFFFC'
+          : prev && isTextNode(prev)
+            ? (prev.text.at(-1) ?? '')
+            : '';
     }
 
     const needsLeadingSpace =
-      addLeadingSpace && prevChar !== '' && !/\s/.test(prevChar);
+      insertTrigger &&
+      options?.leadingSpace !== false &&
+      prevChar !== '' &&
+      !/\s/.test(prevChar);
     const effectivePrevChar = needsLeadingSpace ? ' ' : prevChar;
-
-    const canMatch = this.popups.some((popup) => {
-      const { policy } = popup;
-      const matched = policy.triggers.some(
-        (t) =>
-          trigger === t ||
-          (trigger.startsWith(t) &&
-            isComboboxQuery(trigger.slice(t.length), policy))
-      );
-      if (!matched) return false;
-      const prevPat = policy.triggerPreviousCharPattern
-        ? stateless(policy.triggerPreviousCharPattern)
-        : null;
-      if (prevPat && !prevPat.test(effectivePrevChar)) return false;
-      if (policy.triggerQuery && !policy.triggerQuery(this.view)) return false;
-      return true;
-    });
-
-    if (!canMatch) return false;
-
-    this.view.tx(
-      (tx) => {
-        const curSel = tx.selection();
-        if (!curSel || curSel.kind !== 'text') {
-          const end = pointsEnd(tx, []);
-          if (!end) return;
-          selectionSet(tx, { anchor: end, focus: end });
-        } else if (!rangeIsCollapsed(curSel)) {
-          textDelete(tx, { at: curSel });
-        }
-        textInsert(tx, needsLeadingSpace ? ` ${trigger}` : trigger);
+    const matched = this.popups.reduce<readonly [ComboboxPopup, string] | null>(
+      (found, popup) => {
+        if (found) return found;
+        const { policy } = popup;
+        const hit = policy.triggers.find(
+          (t) =>
+            trigger === t ||
+            (insertTrigger &&
+              trigger.startsWith(t) &&
+              isComboboxQuery(trigger.slice(t.length), policy))
+        );
+        const prevPat = policy.triggerPreviousCharPattern
+          ? stateless(policy.triggerPreviousCharPattern)
+          : null;
+        return hit &&
+          (!prevPat || prevPat.test(effectivePrevChar)) &&
+          (!policy.triggerQuery || policy.triggerQuery(this.view))
+          ? [popup, hit]
+          : null;
       },
-      { merge: false, origin: 'combobox:trigger' }
+      null
     );
+    if (!matched) return false;
+
+    if (insertTrigger || !textSel || !rangeIsCollapsed(textSel)) {
+      this.view.tx(
+        (tx) => {
+          const curSel = tx.selection();
+          if (!curSel || curSel.kind !== 'text') {
+            const end = pointsEnd(tx, []);
+            if (end) selectionSet(tx, { anchor: end, focus: end });
+            else return;
+          } else if (!rangeIsCollapsed(curSel)) {
+            textDelete(tx, { at: curSel });
+          }
+          if (insertTrigger) {
+            textInsert(tx, needsLeadingSpace ? ` ${trigger}` : trigger);
+          }
+        },
+        { merge: false, origin: 'combobox:trigger' }
+      );
+    }
+
+    if (!insertTrigger) {
+      const nextSel = selectionGet(this.view);
+      if (nextSel?.kind !== 'text' || !rangeIsCollapsed(nextSel)) return false;
+      const zeroRange: TrackedRange = {
+        anchor: nextSel.focus,
+        focus: nextSel.focus,
+        root: normalizeRoot(nextSel.root),
+      };
+      this.lastSeenChildren = childrenGet(this.view);
+      this.occurrence = {
+        insertedTriggerText: '',
+        popup: matched[0],
+        trigger: zeroRange,
+        triggerText: matched[1],
+        typedExtent: zeroRange,
+      };
+      this.match = null;
+      this.refresh();
+    }
 
     focusEditor(this.view);
     return Boolean(this.getActiveState());
@@ -600,7 +634,8 @@ export class ComboboxOwner {
   }
 
   private resolveActiveQuery(occ: Occurrence, checkOtherFocus: boolean) {
-    const { popup, trigger, triggerText, typedExtent } = occ;
+    const { insertedTriggerText, popup, trigger, triggerText, typedExtent } =
+      occ;
     const sel = selectionGet(this.view);
     const active = checkOtherFocus ? this.activeElement() : null;
     if (
@@ -628,7 +663,8 @@ export class ComboboxOwner {
       caret,
       typedExtent,
       popup.policy,
-      caretRoot
+      caretRoot,
+      insertedTriggerText
     );
     return { caret, caretRoot, query, triggerEnd, triggerStart };
   }
@@ -674,6 +710,7 @@ export class ComboboxOwner {
     if (latest) {
       const [triggerStart] = rangeEdges(latest.range);
       this.occurrence = {
+        insertedTriggerText: latest.text,
         popup: latest.popup,
         trigger: latest.range,
         triggerText: latest.text,
@@ -719,19 +756,21 @@ export class ComboboxOwner {
     }
     const { occurrence } = this;
     if (occurrence && commit.steps.length) {
+      const empty = !occurrence.insertedTriggerText;
       for (const step of commit.steps) {
         if (occurrence.trigger) {
           occurrence.trigger = mapTrackedRange(
             occurrence.trigger,
             step,
-            'trigger'
+            empty ? 'empty-trigger' : 'trigger'
           );
         }
         if (occurrence.typedExtent) {
           occurrence.typedExtent = mapTrackedRange(
             occurrence.typedExtent,
             step,
-            'extent'
+            'extent',
+            empty
           );
         }
       }
@@ -771,10 +810,20 @@ export class ComboboxOwner {
     this.syncAria();
     const prev = this.activePublishedPopup;
     const next = this.match ? (this.occurrence?.popup ?? null) : null;
+    const nextEmpty = Boolean(
+      this.match && !this.occurrence?.insertedTriggerText
+    );
     this.activePublishedPopup = next;
+    if (this.activeEmptyTrigger !== nextEmpty) {
+      this.activeEmptyTrigger = nextEmpty;
+      getOrCreateDomRuntime(this.view).comboboxOpen = nextEmpty;
+      if (hasPlugin(this.view, 'block_placeholder')) {
+        notifyRootFocusListeners(this.view);
+        redrawEditorBlocks(this.view);
+      }
+    }
     for (const p of prev === next ? [next] : [prev, next]) {
-      if (!p) continue;
-      for (const fn of p.listeners) fn();
+      if (p) for (const fn of p.listeners) fn();
     }
   }
 

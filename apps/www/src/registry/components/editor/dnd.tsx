@@ -834,7 +834,7 @@ const addBlockBelow = (editor: Editor, element: ElementNode) => {
 
   focusEditor(editor);
 
-  if (slash) openComboboxTrigger(editor, '/', { leadingSpace: false });
+  if (slash) openComboboxTrigger(editor, '/', { insertTrigger: false });
 };
 
 type HandleMenuState = DndBlockActions & { rtl: boolean };

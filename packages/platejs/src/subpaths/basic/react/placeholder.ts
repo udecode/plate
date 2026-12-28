@@ -86,6 +86,7 @@ export const BlockPlaceholderPlugin =
                   EDITOR_DOM_RUNTIME.get(editor)?.focused
                 ) ||
                 isEditorComposing(editor) ||
+                EDITOR_DOM_RUNTIME.get(editor)?.comboboxOpen ||
                 editor.state.readOnly ||
                 isEditorViewing(editor) ||
                 getEditorViewAuthored(editor)?.preview ||

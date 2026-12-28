@@ -403,21 +403,29 @@ export function writeEditableDOMSelection(
   return finish(true);
 }
 
-const rangeRect = (r: Range): DOMRect | null => {
-  const h = r.getClientRects?.()[0] ?? r.getBoundingClientRect?.();
-  return h && (h.height > 0 || h.width > 0) ? h : null;
+const nonEmptyRect = (r: DOMRect | null | undefined): DOMRect | null =>
+  r && (r.height > 0 || r.width > 0) ? r : null;
+
+export const rangeRect = (r: Range, stop?: Element): DOMRect | null => {
+  const h =
+    nonEmptyRect(r.getBoundingClientRect?.()) ??
+    nonEmptyRect(r.getClientRects?.()[0]);
+  if (h || !r.collapsed) return h;
+  const el = DT.elOf(r.startContainer);
+  return el && el !== stop ? nonEmptyRect(el.getBoundingClientRect?.()) : null;
 };
 
 export function collapsedRangeRect(
   doc: Document,
   node: Node,
-  offset: number
+  offset: number,
+  stop?: Element
 ): DOMRect | null {
   try {
     const r = doc.createRange();
     r.setStart(node, offset);
     r.collapse(true);
-    return rangeRect(r);
+    return rangeRect(r, stop);
   } catch {
     return null;
   }
@@ -429,23 +437,16 @@ export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
   const inEd = (n: Node | null | undefined): n is Node =>
     Boolean(n && editable.contains(n));
   const doc = editable.ownerDocument;
-  const at = (n: Node, o?: number) => {
-    const t = DT.elOf(n);
-    return (
-      (o !== undefined && collapsedRangeRect(doc, n, o)) ||
-      (t && t !== editable ? (t.getBoundingClientRect?.() ?? null) : null)
-    );
-  };
   if (dom && !dom.isCollapsed && inEd(dom.focusNode)) {
-    return at(dom.focusNode, dom.focusOffset);
+    return collapsedRangeRect(doc, dom.focusNode, dom.focusOffset, editable);
   }
   const range = readDOMSelectionRange(dom, 0);
-  if (range && inEd(range.startContainer)) {
-    return rangeRect(range) ?? at(range.startContainer);
-  }
+  if (range && inEd(range.startContainer)) return rangeRect(range, editable);
   const pts =
     'host' in tree
       ? readShadowAwareSelectionPoints(editable, dom, [tree])
       : null;
-  return pts && inEd(pts.focus[0]) ? at(pts.focus[0], pts.focus[1]) : null;
+  return pts && inEd(pts.focus[0])
+    ? collapsedRangeRect(doc, pts.focus[0], pts.focus[1], editable)
+    : null;
 }

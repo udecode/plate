@@ -14,6 +14,7 @@ import { bindSessionHostPort, forwardParentPort } from './input/parent-port';
 import * as MS from './mount-scroll';
 import type { MountCtx } from './mount-visual';
 import { posAtCoords } from './pointer';
+import { rangeRect } from './selection-writes';
 
 const NOOP = () => {};
 const isRange = (v: unknown): v is C.TextSelection =>
@@ -72,10 +73,7 @@ export function createMountHostPort(m: MountCtx) {
   const findDOMNodeForTarget = (target: unknown): HTMLElement | null => {
     if (target instanceof HTMLElement) return target;
     const all = views();
-    const active =
-      all.findLast(isViewFocused) ??
-      DG.getLastFocusedViewForEditor(editor) ??
-      viewEntry;
+    const active = all.findLast(isViewFocused) ?? activeView();
     const t = target as C.Editor;
     if (
       t === editor ||
@@ -323,8 +321,8 @@ export function createMountHostPort(m: MountCtx) {
     resolvePoint,
     resolveRange,
     resolveRangeRect: (r) => {
-      const b = resolveRangeToDOM(r)?.getBoundingClientRect?.();
-      return b && (b.width > 0 || b.height > 0) ? b : null;
+      const dr = resolveRangeToDOM(r);
+      return dr ? rangeRect(dr, editable) : null;
     },
     resolveWindow: () => doc.defaultView,
     reveal: revealActive,

@@ -9,6 +9,7 @@ import {
   nodeGet,
   type Path,
   pathEquals,
+  pathStartsWith,
   type Point,
   selectionIsCollapsed,
   type Step,
@@ -76,11 +77,25 @@ export const rangeEdges = (
 export function mapTrackedRange(
   range: TrackedRange,
   step: Step,
-  mode: 'extent' | 'trigger'
+  mode: 'empty-trigger' | 'extent' | 'trigger',
+  emptyTrigger = false
 ): TrackedRange | null {
   const { root } = range;
   const [start, end] = rangeEdges(range);
-  if (mode === 'trigger' && step.kind === 'spliceText') {
+  if (mode === 'empty-trigger') {
+    const stepRoot = 'root' in step ? normalizeRoot(step.root) : undefined;
+    if (
+      stepRoot === root &&
+      ((step.kind === 'joinNodes' && pathStartsWith(start.path, step.path)) ||
+        (step.kind === 'spliceText' &&
+          step.removed.length > 0 &&
+          pathEquals(step.path, start.path) &&
+          step.offset < start.offset &&
+          step.offset + step.removed.length >= start.offset))
+    ) {
+      return null;
+    }
+  } else if (mode === 'trigger' && step.kind === 'spliceText') {
     if (normalizeRoot(step.root) !== root) return range;
     if (step.removed.length > 0) {
       const samePath = pathEquals(start.path, end.path);
@@ -95,8 +110,13 @@ export function mapTrackedRange(
       if (hitsStart || hitsEnd) return null;
     }
   }
-  const nextStart = mapPoint(start, step, root, 1);
-  const nextEnd = mapPoint(end, step, root, mode === 'trigger' ? -1 : 1);
+  const nextStart = mapPoint(
+    start,
+    step,
+    root,
+    mode === 'empty-trigger' || (mode === 'extent' && emptyTrigger) ? -1 : 1
+  );
+  const nextEnd = mapPoint(end, step, root, mode === 'extent' ? 1 : -1);
   if (!nextStart || !nextEnd) return null;
   if (mode === 'trigger') {
     return step.kind === 'spliceText' && comparePoints(nextStart, nextEnd) >= 0
@@ -105,7 +125,10 @@ export function mapTrackedRange(
   }
   return {
     anchor: nextStart,
-    focus: comparePoints(nextEnd, nextStart) < 0 ? nextStart : nextEnd,
+    focus:
+      mode === 'extent' && comparePoints(nextEnd, nextStart) < 0
+        ? nextStart
+        : nextEnd,
     root,
   };
 }
@@ -238,7 +261,8 @@ export function readComboboxQuery(
   caret: Point,
   typedExtent: TrackedRange,
   policy: ComboboxPolicy,
-  caretRoot?: string
+  caretRoot?: string,
+  insertedTriggerText = triggerText
 ): string | null {
   const [triggerStart, triggerEnd] = rangeEdges(trigger);
   const [, typedEnd] = rangeEdges(typedExtent);
@@ -255,7 +279,7 @@ export function readComboboxQuery(
     return null;
   }
   const endLeaf = triggerEnd.path.at(-1) ?? 0;
-  const maxTotal = triggerText.length + policy.maxQueryLength;
+  const maxTotal = insertedTriggerText.length + policy.maxQueryLength;
   let total = 0;
   let trigLen = 0;
   const parts: string[] = [];
@@ -276,7 +300,8 @@ export function readComboboxQuery(
   if (!ok) return null;
   const run = parts.join('');
   const q = run.slice(trigLen);
-  return run.slice(0, trigLen) === triggerText && isComboboxQuery(q, policy)
+  return run.slice(0, trigLen) === insertedTriggerText &&
+    isComboboxQuery(q, policy)
     ? q
     : null;
 }

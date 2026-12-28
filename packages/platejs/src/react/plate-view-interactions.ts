@@ -801,6 +801,7 @@ export function attachHostRuntime(opts: {
       });
       patch('redrawBlocks', (orig) => (keys) => {
         orig(keys);
+        syncInjects(true);
         setPortalState((prev: any) => {
           if (!Array.isArray(keys) || !keys.length) {
             return { ...prev, redrawAllGen: prev.redrawAllGen + 1 };
