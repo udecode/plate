@@ -1054,6 +1054,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
 
   const seenPendingChanges = new Set<string>();
   const liveSessionChangeIds = new Set<string>();
+  const pendingStatusByChangeId = new Map<string, 'approval' | 'review'>();
 
   const updateCheckpointSnapshot = (
     checkpointId: string,
@@ -1101,62 +1102,77 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     options?: Readonly<{ settledSync?: boolean }>
   ) => {
     if (!hasPlugin(editor, AuthoredPlugin)) return;
-    const isReconcilableStatus = (status: AgentWorkspaceTurn['status']) =>
+    const isPendingStatus = (
+      status: AgentWorkspaceTurn['status']
+    ): status is 'approval' | 'review' =>
       status === 'approval' || status === 'review';
-    const hasPendingTurn = state.messages.some(
+    const isSettledStatus = (
+      status: AgentWorkspaceTurn['status']
+    ): status is 'applied' | 'approved' | 'rejected' =>
+      status === 'approved' || status === 'rejected' || status === 'applied';
+    const hasReconcilableTurn = state.messages.some(
       (item) =>
         item.turn &&
         item.turn.artifactId === artifactId &&
-        isReconcilableStatus(item.turn.status)
+        (isPendingStatus(item.turn.status) || isSettledStatus(item.turn.status))
     );
-    if (!hasPendingTurn) return;
+    if (!hasReconcilableTurn) return;
     const latestCheckpointId = latestCp(artifactId)?.id;
     let changed = false;
-    let hasSettledTurn = false;
+    let hasDocSync = false;
     let liveSettledCheckpointId: string | null = null;
     const changedMessageIds: string[] = [];
-    const nextMessages = state.messages.map((item) => {
-      if (
-        !item.turn ||
-        item.turn.artifactId !== artifactId ||
-        !isReconcilableStatus(item.turn.status)
-      ) {
-        return item;
+    const resolveSettledOutcome = (
+      outcomes: ReadonlyArray<ReturnType<typeof authoredOutcome>>
+    ): 'approved' | 'rejected' | null => {
+      if (outcomes.every((outcome) => outcome === 'accepted')) {
+        return 'approved';
       }
+      if (outcomes.every((outcome) => outcome === 'rejected')) {
+        return 'rejected';
+      }
+      if (
+        outcomes.some(
+          (outcome) => outcome === 'accepted' || outcome === 'contested'
+        )
+      ) {
+        return 'approved';
+      }
+      if (outcomes.some((outcome) => outcome === 'rejected')) {
+        return 'rejected';
+      }
+      return null;
+    };
+    const nextMessages = state.messages.map((item) => {
+      if (!item.turn || item.turn.artifactId !== artifactId) return item;
+      const pending = isPendingStatus(item.turn.status);
+      const settled = isSettledStatus(item.turn.status);
+      if (!pending && !settled) return item;
       const ids =
         item.turn.changeIds && item.turn.changeIds.length > 0
           ? item.turn.changeIds
           : [item.turn.changeId];
       const hasPending = ids.some((id) => Boolean(authoredChange(editor, id)));
-      if (hasPending) {
-        seenPendingChanges.add(item.turn.changeId);
-        return item;
-      }
-      const wasPending = seenPendingChanges.has(item.turn.changeId);
-      const outcomes = ids.map((id) => authoredOutcome(editor, id));
-      let nextStatus: AgentWorkspaceTurn['status'] | null = null;
-      if (outcomes.every((outcome) => outcome === 'accepted')) {
-        nextStatus = 'approved';
-      } else if (outcomes.every((outcome) => outcome === 'rejected')) {
-        nextStatus = 'rejected';
-      } else if (
-        outcomes.some(
-          (outcome) => outcome === 'accepted' || outcome === 'contested'
-        )
-      ) {
-        nextStatus = 'approved';
-      } else if (outcomes.some((outcome) => outcome === 'rejected')) {
-        nextStatus = 'rejected';
-      } else if (options?.settledSync || wasPending) {
-        nextStatus = 'approved';
-      }
-      if (!nextStatus) return item;
-      seenPendingChanges.delete(item.turn.changeId);
-      const isLiveSessionTurn = liveSessionChangeIds.delete(item.turn.changeId);
-      changed = true;
-      changedMessageIds.push(item.id);
-      if (nextStatus === 'approved' || nextStatus === 'rejected') {
-        hasSettledTurn = true;
+      if (pending) {
+        if (hasPending) {
+          seenPendingChanges.add(item.turn.changeId);
+          pendingStatusByChangeId.set(item.turn.changeId, item.turn.status);
+          return item;
+        }
+        const wasPending = seenPendingChanges.has(item.turn.changeId);
+        const outcomes = ids.map((id) => authoredOutcome(editor, id));
+        const nextStatus =
+          resolveSettledOutcome(outcomes) ??
+          (options?.settledSync || wasPending ? 'approved' : null);
+        if (!nextStatus) return item;
+        pendingStatusByChangeId.set(item.turn.changeId, item.turn.status);
+        seenPendingChanges.delete(item.turn.changeId);
+        const isLiveSessionTurn = liveSessionChangeIds.delete(
+          item.turn.changeId
+        );
+        changed = true;
+        hasDocSync = true;
+        changedMessageIds.push(item.id);
         // Only rewrite the latest checkpoint when decided live in this session;
         // reload reconciliation of historical turns must leave prior snapshots intact.
         if (
@@ -1166,8 +1182,38 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         ) {
           liveSettledCheckpointId = item.checkpointId;
         }
+        return { ...item, turn: { ...item.turn, status: nextStatus } };
       }
-      return { ...item, turn: { ...item.turn, status: nextStatus } };
+      if (hasPending) {
+        const restoredStatus =
+          pendingStatusByChangeId.get(item.turn.changeId) ??
+          (item.turn.tier === 'supervised' ? 'approval' : 'review');
+        seenPendingChanges.add(item.turn.changeId);
+        liveSessionChangeIds.add(item.turn.changeId);
+        changed = true;
+        hasDocSync = true;
+        changedMessageIds.push(item.id);
+        if (item.checkpointId && item.checkpointId === latestCheckpointId) {
+          liveSettledCheckpointId = item.checkpointId;
+        }
+        return { ...item, turn: { ...item.turn, status: restoredStatus } };
+      }
+      const outcomes = ids.map((id) => authoredOutcome(editor, id));
+      const settledOutcome = resolveSettledOutcome(outcomes);
+      if (
+        settledOutcome &&
+        settledOutcome !== item.turn.status &&
+        !(item.turn.status === 'applied' && settledOutcome === 'approved')
+      ) {
+        changed = true;
+        hasDocSync = true;
+        changedMessageIds.push(item.id);
+        if (item.checkpointId && item.checkpointId === latestCheckpointId) {
+          liveSettledCheckpointId = item.checkpointId;
+        }
+        return { ...item, turn: { ...item.turn, status: settledOutcome } };
+      }
+      return item;
     });
     if (changed) {
       if (liveSettledCheckpointId) {
@@ -1198,7 +1244,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
           );
         }
         host.onDocumentChange?.(artifactId, settledDoc);
-      } else if (hasSettledTurn) {
+      } else if (hasDocSync) {
         const settledDoc = structuredClone(valueGet(editor));
         update((prev) => ({
           docs: { ...prev.docs, [artifactId]: settledDoc },
@@ -1382,6 +1428,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
           const nextTurn = { ...i.turn, ...patch };
           if (nextTurn.status === 'review' || nextTurn.status === 'approval') {
             liveSessionChangeIds.add(nextTurn.changeId);
+            pendingStatusByChangeId.set(nextTurn.changeId, nextTurn.status);
           }
           return { ...i, text: text ?? i.text, turn: nextTurn };
         }),

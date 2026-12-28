@@ -59,6 +59,21 @@ import * as pen from './pengpt-model';
 const SHEET_ID = 'pengpt-sheet';
 const SAMPLE = 'hello world';
 const OPENING_REPLY = 'Give it till the tide turns. This fog lifts by ten.';
+const DEFAULT_PROMPT = 'The harbor bell rang twice before dawn.';
+const JOURNAL_PRESETS = [
+  {
+    label: 'Harbor bell at dawn',
+    text: DEFAULT_PROMPT,
+  },
+  {
+    label: 'Barometer rising',
+    text: 'Barometer rose two points since midnight.',
+  },
+  {
+    label: 'Supply boat ETA',
+    text: 'Supply boat clears the outer buoy at nine.',
+  },
+] as const;
 const BOAT_SKETCH: readonly pen.PenStroke[] = [
   [
     [14, 24],
@@ -105,7 +120,7 @@ const S = pen.PEN_SHEET;
 const SHEET_H = S.rule * S.lines;
 const RULE_BG = `repeating-linear-gradient(to bottom, transparent 0px, transparent ${S.rule - 1}px, var(--pengpt-rule, rgba(148, 179, 214, 0.36)) ${S.rule - 1}px, var(--pengpt-rule, rgba(148, 179, 214, 0.36)) ${S.rule}px)`;
 const EDITOR_CLS =
-  'mx-auto max-w-2xl px-6 pt-6 pb-28 text-[17px] leading-[1.8] sm:px-12 sm:pt-10 [&_.editor-paragraph]:mb-3 [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:font-serif [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-4 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground';
+  'mx-auto max-w-2xl px-6 pt-5 pb-2 text-[17px] leading-[1.75] sm:px-12 sm:pt-7 [&_.editor-paragraph]:mb-2.5 [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:font-serif [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-3 [&>div:nth-child(2)]:text-sm [&>div:nth-child(2)]:text-muted-foreground';
 const PAD_CLS =
   'relative grid h-24 cursor-crosshair touch-none place-items-center rounded-lg border border-stone-200/90 bg-[#fffdf8] font-serif text-2xl text-stone-300 italic select-none dark:border-stone-800 dark:bg-[#191815] dark:text-stone-700';
 
@@ -117,7 +132,7 @@ const INITIAL_VALUE: Value = [
   },
   ...[
     'Field journal · Oct 14, 11:40 PM · Mara Lindqvist',
-    'The wind dropped around eleven. The radio is all static, so tonight I asked the page if the fog will lift before the supply boat.',
+    'The wind dropped around eleven and the radio is all static. Type any line below, or clone your hand, to write directly onto the ruled sheet.',
   ].map((text) => ({ children: [{ text }], type: 'paragraph' as const })),
   { children: [{ text: '' }], id: SHEET_ID, type: 'penSheet' },
 ];
@@ -126,13 +141,6 @@ const padPt = (e: React.PointerEvent): pen.PenPoint => [
   e.nativeEvent.offsetX,
   e.nativeEvent.offsetY,
 ];
-
-const replyFor = (q: string) =>
-  /\b(fog|tide|boat|storm)/i.test(q)
-    ? 'Give it till the tide turns. This fog lifts by ten.'
-    : /\b(cook|potato|eat|soup)/i.test(q)
-      ? 'Roast the potatoes hard with salt. Save one for soup.'
-      : 'Not strange at all. Missing it means it mattered.';
 
 /** Plate void block plugin representing a ruled notebook page for PenGPT ink. */
 export const PenSheetPlugin = definePlugin({
@@ -167,7 +175,7 @@ function PenSheetElement(props: EditorElementProps<typeof PenSheetPlugin>) {
             className="pointer-events-none absolute right-4 truncate font-serif text-sm text-stone-400/80 italic dark:text-stone-500/80"
             style={{ left: S.left, top: 20 }}
           >
-            Ask below or draw — answers appear here…
+            Type a line below or draw on the sheet…
           </div>
         )}
       </div>
@@ -193,11 +201,13 @@ function PenGptWorkspace() {
   const [cloneOpen, setCloneOpen] = React.useState(false);
   const [cloned, setCloned] = React.useState<pen.PenStyleSample | null>(null);
   const [strokes, setStrokes] = React.useState<pen.PenStroke[]>([]);
-  const [prompt, setPrompt] = React.useState('Best way to cook potatoes?');
+  const [prompt, setPrompt] = React.useState(DEFAULT_PROMPT);
+  const [page, setPage] = React.useState(1);
   const rt = React.useRef({
     cleared: false,
     cursor: { line: 0, x: S.left },
     drawing: false,
+    hasSketch: false,
     writeId: 0,
   });
 
@@ -206,6 +216,23 @@ function PenGptWorkspace() {
     inkStopReplay(editor);
     setBusy(false);
   }, [editor]);
+
+  const turnSheet = React.useCallback(
+    (advancePage: boolean) => {
+      const ids = inkMarks(editor).map((m) => m.id);
+      if (ids.length) {
+        editor.update((tx) => {
+          tx.history.skip();
+          inkRemove(tx, ids);
+        });
+      }
+      inkSetPicked(editor, []);
+      rt.current.cursor = { line: 0, x: S.left };
+      rt.current.hasSketch = false;
+      if (advancePage) setPage((prev) => prev + 1);
+    },
+    [editor]
+  );
 
   const writing = busy || replaying;
   const write = async (
@@ -227,10 +254,15 @@ function PenGptWorkspace() {
     const animate = opts?.animate ?? true;
     const hasMarks = inkShownMarks(editor).length > 0;
     const nextL = s.cursor.x > S.left ? s.cursor.line + 2 : s.cursor.line + 1;
-    s.cursor = {
-      line: hasMarks && nextL < S.lines ? nextL : 0,
-      x: S.left,
-    };
+    const lineLimit = s.hasSketch ? S.lines - 2 : S.lines - 1;
+    if (hasMarks && nextL >= lineLimit) {
+      turnSheet(true);
+    } else {
+      s.cursor = {
+        line: hasMarks ? nextL : 0,
+        x: S.left,
+      };
+    }
     const dark = document.documentElement.classList.contains('dark');
     const color = dark ? '#a5b4fc' : '#1e3a8a';
     const brush = { color, opacity: 1, size: 2.3 };
@@ -262,6 +294,7 @@ function PenGptWorkspace() {
         if (!box) return;
         if (opts?.sketch && !sketchAdded) {
           sketchAdded = true;
+          s.hasSketch = true;
           const ox = Math.max(S.left + 8, box.width - 108);
           const oy = box.height - 68;
           const sketchBrush = {
@@ -282,6 +315,9 @@ function PenGptWorkspace() {
               target: { blockId: SHEET_ID, kind: 'block' },
             });
           }
+        }
+        if (pen.willPenWordOverflowSheet(word, s.cursor, box.width)) {
+          turnSheet(true);
         }
         const ids = pen
           .placePenWordOnSheet(word, s.cursor, box.width)
@@ -344,7 +380,7 @@ function PenGptWorkspace() {
   }, [stop]);
 
   const onInkSend = React.useEffectEvent(() => {
-    void write('Saw your sketch. Leave it here and we can finish it at dawn.');
+    void write('Sketch saved to the morning log.');
   });
   React.useEffect(() => registerInkSendHandler(editor, onInkSend), [editor]);
 
@@ -366,6 +402,8 @@ function PenGptWorkspace() {
     stop();
     rt.current.cleared = true;
     rt.current.cursor = { line: 0, x: S.left };
+    rt.current.hasSketch = false;
+    setPage(1);
     const ids = inkMarks(editor).map((m) => m.id);
     if (ids.length) editor.update((tx) => inkRemove(tx, ids));
     inkSetPicked(editor, []);
@@ -374,9 +412,9 @@ function PenGptWorkspace() {
   const submitLabel = writing
     ? 'Stop'
     : cloned
-      ? 'Reply in my hand'
-      : 'Write back';
-  const mobileSubmitLabel = writing ? 'Stop' : cloned ? 'Reply' : 'Write';
+      ? 'Write in my hand'
+      : 'Handwrite';
+  const mobileSubmitLabel = writing ? 'Stop' : 'Write';
 
   return (
     <>
@@ -424,6 +462,12 @@ function PenGptWorkspace() {
           <ToolbarButton onClick={clearPage} tooltip="Clear the page">
             <RotateCcwIcon className="size-3.5" />
           </ToolbarButton>
+          <span
+            className="ms-1 text-xs text-muted-foreground tabular-nums"
+            data-slot="pengpt-page-indicator"
+          >
+            Page {page}
+          </span>
         </ToolbarGroup>
         <Popover onOpenChange={setCloneOpen} open={cloneOpen}>
           <PopoverTrigger asChild>
@@ -523,8 +567,8 @@ function PenGptWorkspace() {
         </Popover>
       </FixedToolbar>
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <EditorContainer className="min-h-0 flex-1 bg-background">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
+        <EditorContainer className="h-auto flex-none overflow-visible bg-background">
           <Editor
             aria-label="Field journal page"
             className={EDITOR_CLS}
@@ -533,26 +577,50 @@ function PenGptWorkspace() {
         </EditorContainer>
 
         {!dockActive && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 flex justify-center bg-linear-to-t from-background from-65% via-background/90 to-transparent px-3 pt-6 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-4">
+          <div
+            className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-2 px-6 pt-1 pb-6 sm:px-12"
+            data-slot="pengpt-composer"
+          >
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              data-slot="pengpt-presets"
+            >
+              {JOURNAL_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  className="inline-flex h-6 items-center rounded-full border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                  data-slot="pengpt-preset"
+                  disabled={!engine || writing}
+                  title={preset.text}
+                  type="button"
+                  onClick={() => {
+                    setPrompt('');
+                    void write(preset.text);
+                  }}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
             <form
-              className="pointer-events-auto flex h-11 w-full max-w-[642px] items-center gap-1.5 rounded-full border border-border/80 bg-background/95 pr-1.5 pl-4 shadow-md backdrop-blur-md"
+              className="flex h-11 w-full items-center gap-1.5 rounded-full border border-border/80 bg-background/95 pr-1.5 pl-4 shadow-xs"
               onSubmit={(e) => {
                 e.preventDefault();
                 const submitted = prompt.trim();
                 if (writing) stop();
                 else if (submitted) {
                   setPrompt('');
-                  void write(replyFor(submitted));
+                  void write(submitted);
                 }
               }}
             >
               <input
-                aria-label="Ask the journal"
+                aria-label="Write a line in handwriting"
                 className="h-9 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:h-8 sm:text-sm"
                 data-slot="pengpt-prompt-input"
                 disabled={!engine}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Ask another question…"
+                placeholder="Type any line to handwrite onto the sheet…"
                 value={prompt}
               />
               <Button
@@ -574,6 +642,14 @@ function PenGptWorkspace() {
                 <span className="hidden sm:inline">{submitLabel}</span>
               </Button>
             </form>
+            <p
+              className="px-1 text-xs text-muted-foreground"
+              data-slot="pengpt-credit"
+            >
+              {cloned
+                ? 'Writing your text verbatim in your cloned hand · PenGPT (Apache-2.0)'
+                : 'In-browser handwriting model writes your text verbatim · PenGPT (Apache-2.0)'}
+            </p>
           </div>
         )}
       </div>

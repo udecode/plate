@@ -38,22 +38,10 @@ const minutes = (count: number) => BASE_MS + count * 60_000;
 
 export const STARTER_MODELS: readonly AgentStarterModelSpec[] = [
   {
-    id: 'anthropic/claude-opus-5-5',
-    label: 'Claude Opus 5.5',
+    id: 'plate/scripted-demo',
+    label: 'Scripted demo',
     maxOutputTokens: 32_000,
-    provider: 'Anthropic',
-  },
-  {
-    id: 'openai/gpt-6.2',
-    label: 'GPT-6.2',
-    maxOutputTokens: 32_000,
-    provider: 'OpenAI',
-  },
-  {
-    id: 'google/gemini-4',
-    label: 'Gemini 4',
-    maxOutputTokens: 16_000,
-    provider: 'Google',
+    provider: 'Offline preview',
   },
 ];
 
@@ -170,6 +158,24 @@ export const STARTER_SLOTS: readonly PromptSlotSpec[] = [
 
 export const STARTER_PROMPT =
   'Tighten the pricing section for Mid-market and flag anything that blocks the Sep 30 launch';
+
+export const STARTER_PRESET_PROMPTS: ReadonlyArray<{
+  label: string;
+  prompt: string;
+}> = [
+  {
+    label: 'Mid-market pricing & blockers',
+    prompt: STARTER_PROMPT,
+  },
+  {
+    label: 'Revenue ops risks',
+    prompt: 'List the launch risks for revenue ops',
+  },
+  {
+    label: 'Revise ink passage',
+    prompt: 'Revise the passage from the ink notes',
+  },
+];
 
 const snapshot = (
   id: string,
@@ -496,11 +502,11 @@ const LAUNCH_MESSAGES: readonly StarterChatMessage[] = [
   {
     createdAtMs: minutes(2),
     id: 'msg-launch-2',
-    modelId: 'anthropic/claude-opus-5-5',
+    modelId: 'plate/scripted-demo',
     role: 'assistant',
     text: 'Proposed $18/seat annual with a 20% cap in the doc, and added nine decisions to the board.',
     traceSummary:
-      'Read Pricing memo · Read win-loss-q2.csv (412 rows) · Proposed doc › Pricing · Proposed doc › Open risks · Added 9 board cards',
+      'Scripted demo · Read Pricing memo · Read win-loss-q2.csv (412 rows) · Proposed doc › Pricing · Proposed doc › Open risks · Added 9 board cards',
   },
   {
     createdAtMs: minutes(9),
@@ -511,7 +517,7 @@ const LAUNCH_MESSAGES: readonly StarterChatMessage[] = [
   {
     createdAtMs: minutes(10),
     id: 'msg-launch-4',
-    modelId: 'anthropic/claude-opus-5-5',
+    modelId: 'plate/scripted-demo',
     pendingQuestionnaire: {
       assistantMessageId: 'msg-launch-4',
       createdAtMs: minutes(10),
@@ -657,7 +663,7 @@ const launchThread: AgentStarterThread = {
   createdAtMs: minutes(0),
   id: 'thread-launch',
   messages: LAUNCH_MESSAGES,
-  modelId: 'anthropic/claude-opus-5-5',
+  modelId: 'plate/scripted-demo',
   title: 'Q3 Launch Spec',
   updatedAtMs: minutes(10),
 };
@@ -690,13 +696,14 @@ const migrationThread: AgentStarterThread = {
     {
       createdAtMs: minutes(-1438),
       id: 'msg-migration-2',
-      modelId: 'openai/gpt-6.2',
+      modelId: 'plate/scripted-demo',
       role: 'assistant',
       text: '71 of 96 consumers now verify v3 signatures. Failed deliveries dropped from 212 to 64 after the retry fix. I charted both in the table.',
-      traceSummary: 'Read delivery logs · Updated Migration progress table',
+      traceSummary:
+        'Scripted demo · Read delivery logs · Updated Migration progress table',
     },
   ],
-  modelId: 'openai/gpt-6.2',
+  modelId: 'plate/scripted-demo',
   title: 'API Migration Checklist',
   updatedAtMs: minutes(-1438),
 };
@@ -877,7 +884,12 @@ export function buildOfflineStarterReply({
     .trim();
   const refs = refIds.length > 0 ? ` Checked ${refIds.join(', ')} first.` : '';
   const nextRev = (docArtifact?.revision ?? 0) + 1;
+  const isOffScriptIntent =
+    /\b(?:translate|spanish|french|german|japanese|chinese|italian|portuguese|haiku|poem|joke)\b/i.test(
+      topic
+    );
   const isMidMarketPricingPrompt =
+    !isOffScriptIntent &&
     /mid-market|pricing|sep 30|block/i.test(topic) &&
     docArtifact?.id === 'art-launch-doc';
 
@@ -938,20 +950,26 @@ export function buildOfflineStarterReply({
 
   const lead = SKILL_LEADS[skillIds[0] ?? ''] ?? 'Updated';
   const excerpt = clipAtWord(topic, 72);
+  const isRiskPrompt = !isOffScriptIntent && /\brisk/i.test(topic);
+  const isInkPrompt = !isOffScriptIntent && /\bink\b|\bpassage\b/i.test(topic);
 
-  if (access !== 'read' && docArtifact) {
-    const isRiskPrompt = /\brisk/i.test(topic);
-    const isInkPrompt = /\bink\b|\bpassage\b/i.test(topic);
+  if ((isRiskPrompt || isInkPrompt) && docArtifact) {
+    if (access === 'read') {
+      return {
+        text: `Reviewed "${excerpt}" against ${docArtifact.title}. Read access is on, so I left the doc unchanged.${refs}`,
+        traceSummary: [
+          modelLabel,
+          ...refIds.map((ref) => `Read ${ref}`),
+          `Read ${docArtifact.title}`,
+          'No edits (read access)',
+        ].join(' · '),
+      };
+    }
+
     const insertionText = isRiskPrompt
       ? 'Revenue ops risk: verify billing proration, tax IDs, and 80% usage alerts with 40 design partners before self-serve GA.'
-      : isInkPrompt
-        ? 'Revised passage: cap self-serve annual discounts at 20% with Jonas owning VP sign-off on 25% deals, and route 80% usage alerts to workspace billing admins.'
-        : `Agent update (${excerpt}): tightened scope and next actions for the Sep 30 launch.`;
-    const targetHeading = isRiskPrompt
-      ? 'Open risks'
-      : isInkPrompt
-        ? 'Pricing'
-        : undefined;
+      : 'Revised passage: cap self-serve annual discounts at 20% with Jonas owning VP sign-off on 25% deals, and route 80% usage alerts to workspace billing admins.';
+    const targetHeading = isRiskPrompt ? 'Open risks' : 'Pricing';
     const updated = applyDocInsertions({
       access,
       docArtifact,
@@ -975,24 +993,24 @@ export function buildOfflineStarterReply({
           focusChangeId: updated.focusChangeId,
           payload: updated.payload,
         },
-        text: `${lead} ${docArtifact.title} for "${excerpt}" and ${verb} the change${targetHeading ? ` under ${targetHeading}` : ''}.${refs}`,
+        text: `${lead} ${docArtifact.title} for "${excerpt}" and ${verb} the change under ${targetHeading}.${refs}`,
         traceSummary: [
           modelLabel,
           ...refIds.map((ref) => `Read ${ref}`),
           `Read ${docArtifact.title}`,
-          `${access === 'direct' ? 'Edited' : 'Proposed'} ${docArtifact.title}${targetHeading ? ` › ${targetHeading}` : ''}`,
+          `${access === 'direct' ? 'Edited' : 'Proposed'} ${docArtifact.title} › ${targetHeading}`,
         ].join(' · '),
       };
     }
   }
 
   return {
-    text: `Reviewed "${excerpt}" against ${artifactTitle}. Read access is on, so I left the doc unchanged.${refs}`,
+    text: `This is a scripted demo with no live model connected, so I left ${docArtifact?.title ?? artifactTitle} untouched for "${excerpt}". Try one of the preset prompts below, or connect an API key in Plate Agent to run custom instructions.${refs}`,
     traceSummary: [
       modelLabel,
       ...refIds.map((ref) => `Read ${ref}`),
-      `Read ${artifactTitle}`,
-      'No edits (read access)',
+      'Off-script prompt',
+      'No edits applied',
     ].join(' · '),
   };
 }

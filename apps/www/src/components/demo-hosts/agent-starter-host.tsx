@@ -6,6 +6,7 @@ import {
   LayoutGridIcon,
   PanelRightIcon,
 } from 'lucide-react';
+import { usePathname } from 'next/navigation';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -103,62 +104,66 @@ export default function AgentStarterHost({
 }: {
   defaultTab?: AgentStarterTab;
 }) {
+  const pathname = usePathname();
+  const hideHostHeader = pathname?.startsWith('/view/') ?? false;
   const [tab, setTab] = React.useState<AgentStarterTab>(defaultTab);
   const activeView =
     AGENT_VIEWS.find((item) => item.id === tab) ?? AGENT_VIEWS[0];
 
   return (
     <div className="flex h-full min-h-[560px] w-full flex-col gap-1.5 p-2 in-data-[block-preview]:min-h-0 in-data-[block-preview]:gap-0 in-data-[block-preview]:p-0 sm:p-3 in-data-[block-preview]:sm:p-0">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/20 px-2.5 py-1.5">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              aria-label={`Switch agent view: ${activeView.label}`}
-              className="h-7 gap-1.5 px-2 text-xs font-medium shadow-none pointer-coarse:h-9 pointer-coarse:px-3"
-              data-slot="agent-starter-view-trigger"
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              {activeView.icon}
-              <span>{activeView.label}</span>
-              <ChevronDownIcon className="size-3 text-muted-foreground" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-72">
-            <DropdownMenuRadioGroup
-              value={tab}
-              onValueChange={(value) => {
-                const next = AGENT_VIEWS.find((item) => item.id === value);
+      {hideHostHeader ? null : (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/20 px-2.5 py-1.5">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                aria-label={`Switch agent view: ${activeView.label}`}
+                className="h-7 gap-1.5 px-2 text-xs font-medium shadow-none pointer-coarse:h-9 pointer-coarse:px-3"
+                data-slot="agent-starter-view-trigger"
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {activeView.icon}
+                <span>{activeView.label}</span>
+                <ChevronDownIcon className="size-3 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-72">
+              <DropdownMenuRadioGroup
+                value={tab}
+                onValueChange={(value) => {
+                  const next = AGENT_VIEWS.find((item) => item.id === value);
 
-                if (next) setTab(next.id);
-              }}
-            >
-              {AGENT_VIEWS.map((item) => (
-                <DropdownMenuRadioItem
-                  className="items-start py-2 text-xs"
-                  data-agent-tab={item.id}
-                  key={item.id}
-                  value={item.id}
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      {item.icon}
-                      {item.label}
+                  if (next) setTab(next.id);
+                }}
+              >
+                {AGENT_VIEWS.map((item) => (
+                  <DropdownMenuRadioItem
+                    className="items-start py-2 text-xs"
+                    data-agent-tab={item.id}
+                    key={item.id}
+                    value={item.id}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        {item.icon}
+                        {item.label}
+                      </span>
+                      <span className="mt-0.5 block text-pretty text-muted-foreground">
+                        {item.description}
+                      </span>
                     </span>
-                    <span className="mt-0.5 block text-pretty text-muted-foreground">
-                      {item.description}
-                    </span>
-                  </span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <span className="shrink-0 text-xs text-muted-foreground">
-          {AGENT_VIEWS.length} views
-        </span>
-      </div>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {AGENT_VIEWS.length} views
+          </span>
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col">
         {tab === 'starter' ? (

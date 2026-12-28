@@ -27,7 +27,7 @@ export type PenStyleSample = {
 export type PenSheetCursor = { line: number; x: number };
 export type PenEngine = Awaited<ReturnType<typeof createPenEngine>>;
 
-export const PEN_SHEET = { left: 62, lines: 6, margin: 48, rule: 44 };
+export const PEN_SHEET = { left: 62, lines: 7, margin: 48, rule: 44 };
 const [EPS, DOWN, UP, MAX_TOKENS] = [1.1920929e-7, 8, 9, 105];
 const MATVEC_WASM =
   'AGFzbQEAAAABCgFgBn9/f39/fwADAgEABQMBAAEHEwIGbWVtb3J5AgAGbWF0dmVjAAAKoQIBngIDBH8DewF9IAVBeHEhCAJAA0AgBiAETw0B/QwAAAAAAAAAAAAAAAAAAAAAIQr9DAAAAAAAAAAAAAAAAAAAAAAhC0EAIQcCQANAIAcgCE8NASAAIAdq/QEDACEMIAIgB0ECdGohCSAKIAz9pwH9+gEgCf0ABAD95gH95AEhCiALIAz9qAH9+gEgCf0ABBD95gH95AEhCyAHQQhqIQcMAAsLIAogC/3kASEKIAr9HwAgCv0fAZIgCv0fAiAK/R8DkpIhDQJAA0AgByAFTw0BIA0gACAHaiwAALIgAiAHQQJ0aioCAJSSIQ0gB0EBaiEHDAALCyADIAZBAnRqIA0gASAGQQJ0aioCAJQ4AgAgACAFaiEAIAZBAWohBgwACwsL';
@@ -344,6 +344,23 @@ export function buildAnchoredInkSamples(
     prev = prev * 0.55 + t * 0.45;
     return [lx / w, ly / h, Math.round(prev * 1000) / 1000, Math.round(i * dt)];
   });
+}
+
+/** True when placing `word` at `cursor` would exceed the sheet's last ruled line. */
+export function willPenWordOverflowSheet(
+  word: PenWord,
+  cursor: PenSheetCursor,
+  sheetWidth: number
+): boolean {
+  if (!word.strokes.length) return false;
+  const u = 112;
+  const wordW = Math.max(0, (word.maxX - word.minX) * u);
+  const maxR = Math.max(PEN_SHEET.left + 120, sheetWidth - 24);
+  return (
+    cursor.x > PEN_SHEET.left &&
+    cursor.x + wordW > maxR &&
+    cursor.line + 1 >= PEN_SHEET.lines
+  );
 }
 
 /** Map one PenGPT `PenWord` onto the sheet's ruled lines, advancing `cursor`. */

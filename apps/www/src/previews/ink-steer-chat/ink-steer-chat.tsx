@@ -44,6 +44,7 @@ import {
   countPendingSteer,
   createInitialInkSteerPlanValue,
   decideSteer,
+  INK_STEER_PRESETS,
   type InkSteerSectionKey,
 } from './ink-steer-chat-model';
 import {
@@ -199,8 +200,9 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       })
     );
 
-  const steer = async () => {
-    if (busy || !canSteer) return;
+  const steer = async (noteOverride?: string) => {
+    const activeNote = (noteOverride ?? note).trim();
+    if (busy || (targets.length === 0 && activeNote === '')) return;
 
     setBusy(true);
     setNote('');
@@ -208,7 +210,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       setTimeout(resolve, 420);
     });
 
-    const outcome = applyScopedInkSteer(editor, targets, note.trim());
+    const outcome = applyScopedInkSteer(editor, targets, activeNote);
     const [firstEdit] = outcome.editedBlockIds;
 
     if (firstEdit) {
@@ -219,13 +221,13 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       ...current,
       {
         id: `turn-${current.length + 1}`,
-        note: note.trim(),
+        note: activeNote,
         outcome,
         targets,
         undoEntryId: historySnapshot(editor).undos.at(-1)?.id,
       },
     ]);
-    setComments([]);
+    if (!outcome.scriptedFallback) setComments([]);
     setBusy(false);
     reveal(firstEdit);
   };
@@ -255,6 +257,12 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       <header className="grid h-11 shrink-0 grid-cols-[auto_1fr_auto] items-center gap-1.5 border-b bg-background/95 px-3 text-sm *:last:justify-self-end sm:grid-cols-[1fr_auto_1fr] sm:px-4">
         <div className="flex items-center gap-1.5">
           <h1 className="font-semibold max-sm:sr-only">Ink Steer Chat</h1>
+          <span
+            className="rounded-full border bg-muted/60 px-2 py-0.5 text-xs font-medium text-muted-foreground"
+            data-slot="ink-steer-scripted-badge"
+          >
+            Scripted demo
+          </span>
           <button
             aria-label="Undo"
             className={ICON_BTN}
@@ -325,7 +333,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <PlateAiIcon className="size-4 shrink-0 text-foreground" />
-              <span className="font-medium">Plate AI</span>
+              <span className="font-medium">Scripted demo</span>
               {turns.length === 0 && (
                 <span data-slot="ink-steer-hint">
                   · {MODE_ACTION[mode]} or tap Steer
@@ -413,6 +421,27 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
               </button>
             </div>
           )}
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            data-slot="ink-steer-presets"
+          >
+            {INK_STEER_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                className="inline-flex h-6 items-center rounded-full border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                data-slot="ink-steer-preset"
+                disabled={busy}
+                title={preset.note}
+                type="button"
+                onClick={() => {
+                  if (targets.length > 0) void steer(preset.note);
+                  else setNote(preset.note);
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
           <InputGroup className="h-auto items-center rounded-xl">
             <PromptEditor
               aria-label="Steer note"

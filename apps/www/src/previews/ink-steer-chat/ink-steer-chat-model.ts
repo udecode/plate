@@ -25,7 +25,101 @@ import {
 } from '../preview-utils';
 
 export const INK_STEER_CARD_ID = 'plan-card';
-const CUT_NOTE = /\b(?:delete|remove|cut (?:it )?(?:completely|entirely))\b/iu;
+const CUT_NOTE =
+  /\b(?:delete|remove|cut (?:it |marked section )?(?:completely|entirely)?)\b/iu;
+
+export const INK_STEER_PRESETS = [
+  {
+    label: 'Single-region + annual card',
+    note: 'Single-region for launch; make this card self-serve, annual.',
+  },
+  {
+    label: 'Cut marked section',
+    note: 'Cut marked section',
+  },
+  {
+    label: 'Blue $99/mo card',
+    note: 'Make the card blue at $99/mo monthly',
+  },
+] as const;
+
+const SCRIPTED_STEER_VOCAB = new Set([
+  'a',
+  'all',
+  'an',
+  'and',
+  'annual',
+  'at',
+  'billing',
+  'blue',
+  'button',
+  'card',
+  'checkout',
+  'cloudflare',
+  'completely',
+  'cut',
+  'delete',
+  'entirely',
+  'failed',
+  'for',
+  'hosted',
+  'in',
+  'it',
+  'launch',
+  'make',
+  'marked',
+  'metrics',
+  'mo',
+  'monthly',
+  'on',
+  'or',
+  'payments',
+  'plan',
+  'portal',
+  'price',
+  'primary',
+  'region',
+  'remove',
+  'rewrite',
+  'section',
+  'sections',
+  'self-serve',
+  'set',
+  'single',
+  'single-region',
+  'steer',
+  'stripe',
+  'the',
+  'this',
+  'to',
+  'upgrade',
+  'webhook',
+  'webhooks',
+  'with',
+  'worker',
+]);
+
+export const isScriptedSteerInstruction = (instruction: string): boolean => {
+  const trimmed = instruction.trim();
+  if (!trimmed) return true;
+  if (
+    INK_STEER_PRESETS.some(
+      (preset) => preset.note.toLowerCase() === trimmed.toLowerCase()
+    )
+  ) {
+    return true;
+  }
+  const tokens = trimmed
+    .toLowerCase()
+    .replaceAll(/[;,.:!?()"]/g, ' ')
+    .replaceAll('/mo', ' mo ')
+    .split(/\s+/u)
+    .filter(Boolean);
+
+  return tokens.every(
+    (token) => SCRIPTED_STEER_VOCAB.has(token) || /^\$\d{1,4}$/u.test(token)
+  );
+};
 
 export const SECTIONS = ['billing', 'failover', 'card', 'metrics'] as const;
 export type InkSteerSectionKey = (typeof SECTIONS)[number];
@@ -235,6 +329,16 @@ export const applyScopedInkSteer = (
   targets: readonly InkSteerTarget[],
   instruction = ''
 ) => {
+  if (!isScriptedSteerInstruction(instruction)) {
+    return {
+      editedBlockIds: [],
+      scriptedFallback: true,
+      summary:
+        'Scripted demo: no live model is connected, so I left your draft untouched instead of running an unrelated rewrite. Pick a preset steer below, clear the note to run the ink gesture, or connect a live model in Plate AI.',
+      untouchedSections: SECTIONS.length,
+    };
+  }
+
   const cut = CUT_NOTE.test(instruction);
   const sections = new Set(targets.map((target) => target.section));
   const markIds = [...new Set(targets.flatMap((target) => target.markIds))];
@@ -309,6 +413,7 @@ export const applyScopedInkSteer = (
       ...edits.map((edit) => edit.id),
       ...(card ? [INK_STEER_CARD_ID] : []),
     ],
+    scriptedFallback: false,
     summary:
       parts.length > 0
         ? `${new Intl.ListFormat('en').format(parts).replace(/^./u, (c) => c.toUpperCase())}. Unmarked sections stay as drafted.`

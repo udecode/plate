@@ -9,6 +9,7 @@ import {
   buildOfflineStarterReply,
   createDefaultStarterWorkspaceState,
   STARTER_MODELS,
+  STARTER_PRESET_PROMPTS,
   STARTER_PROMPT,
   STARTER_REF_SOURCES,
   STARTER_SKILLS,
@@ -28,6 +29,7 @@ export function AgentStarterDemo() {
         models={STARTER_MODELS}
         offlineQuestionnaireReply={buildOfflineQuestionnaireReply}
         offlineReply={buildOfflineStarterReply}
+        presetPrompts={STARTER_PRESET_PROMPTS}
         refSources={STARTER_REF_SOURCES}
         skills={STARTER_SKILLS}
         slots={STARTER_SLOTS}

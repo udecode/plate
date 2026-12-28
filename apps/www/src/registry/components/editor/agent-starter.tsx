@@ -1626,6 +1626,7 @@ export function AgentStarterWorkspace({
   models,
   offlineQuestionnaireReply,
   offlineReply = defaultOfflineReply,
+  presetPrompts,
   refSources,
   skills,
   slots = EMPTY_SLOTS,
@@ -1643,6 +1644,7 @@ export function AgentStarterWorkspace({
     input: OfflineQuestionnaireReplyInput
   ) => AgentReply;
   offlineReply?: (input: OfflineReplyInput) => AgentReply;
+  presetPrompts?: ReadonlyArray<{ label: string; prompt: string }>;
   refSources?: readonly PromptContextSource[];
   skills?: readonly PromptSkill[];
   slots?: readonly PromptSlotSpec[];
@@ -2035,6 +2037,25 @@ export function AgentStarterWorkspace({
     composer.commit(item.message);
   };
 
+  const runPresetPrompt = (prompt: string) => {
+    if (running) return;
+    setNotice(null);
+    const id = nextId('preset');
+    const item: PromptQueueItem = {
+      createdAt: clockNow(),
+      id,
+      message: prompt,
+      pinnedSkillIds: [],
+    };
+    if (
+      dispatchQueue({ clientMutationId: id, item, type: 'submit' })?.type ===
+      'rejected'
+    ) {
+      return;
+    }
+    composer.commit(prompt);
+  };
+
   const answerQuestionnaire = async (
     threadId: string,
     submission: StarterQuestionnaireSubmission
@@ -2195,6 +2216,12 @@ export function AgentStarterWorkspace({
             </button>
           ))}
         </div>
+        {!apiEndpoint ? (
+          <p className="px-2 pt-1 text-xs text-muted-foreground">
+            Offline scripted preview. Connect an API key in Plate Agent for live
+            models.
+          </p>
+        ) : null}
       </div>
       <div className="flex flex-col gap-1.5 border-t p-3">
         <span className="text-xs font-medium text-muted-foreground">
@@ -2540,6 +2567,26 @@ export function AgentStarterWorkspace({
                 <p className="px-1 text-xs text-muted-foreground" role="status">
                   {hint}
                 </p>
+              ) : null}
+              {presetPrompts && presetPrompts.length > 0 ? (
+                <div
+                  className="flex flex-wrap gap-1.5"
+                  data-slot="agent-starter-presets"
+                >
+                  {presetPrompts.map((preset) => (
+                    <button
+                      key={preset.label}
+                      className="inline-flex h-6 items-center rounded-full border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                      data-slot="agent-starter-preset"
+                      disabled={running}
+                      title={preset.prompt}
+                      type="button"
+                      onClick={() => runPresetPrompt(preset.prompt)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               ) : null}
               <InputGroup className="bg-background">
                 {composer.pinned.length > 0 ||
