@@ -13,7 +13,6 @@ import {
   type HomeAppId,
   HomeAppMark,
   type HomeLocale,
-  HomeProBadge,
   isHomeProApp,
 } from './home-apps';
 
@@ -217,11 +216,8 @@ export function HomeDock({
           ))}
           <span
             aria-hidden
-            className="flex shrink-0 items-center gap-1 pl-0.5 sm:mx-0.5 sm:gap-1.5"
-          >
-            <span className="h-5 w-px bg-border md:h-6" />
-            <HomeProBadge className="bg-muted/60 px-1 text-[9.5px] sm:px-1.5 sm:text-[10px]" />
-          </span>
+            className="mx-0.5 h-5 w-px shrink-0 bg-border sm:mx-1 md:h-6"
+          />
           {HOME_PRO_APPS.map((app) => (
             <DockButton
               key={app.id}
