@@ -10,12 +10,14 @@ import {
   RotateCcwIcon,
   Undo2Icon,
 } from 'lucide-react';
-import { redo, undo, valueReplace } from 'platejs';
+import { valueReplace } from 'platejs';
+import type { HistoryCoordinator } from 'platejs/history';
 import {
   EditorRoot,
   useEditor,
   useEditorHistory,
   useEditorSelector,
+  useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -128,7 +130,7 @@ function LeftMarkdownPane({
   return (
     <section
       aria-label="Editable Markdown projection"
-      className="flex min-h-[280px] min-w-0 flex-col bg-zinc-50/70 dark:bg-zinc-950/70"
+      className="flex min-h-[280px] min-w-0 flex-col bg-zinc-50/70 md:min-h-0 dark:bg-zinc-950/70"
       data-phase={phase}
       data-slot="editable-reply-markdown-pane"
     >
@@ -166,7 +168,7 @@ function LeftMarkdownPane({
 
       <PromptStrip />
 
-      <div className="flex min-h-0 flex-1 flex-col px-4 py-4 sm:px-6 sm:py-5">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 [@media(max-height:600px)]:py-3">
         <div className="overflow-hidden rounded-xl border border-border/75 bg-background shadow-xs dark:bg-zinc-900/55">
           <MarkdownProjectionContext value={ctxValue}>
             <EditorFrame className="min-h-0 flex-1">
@@ -210,6 +212,7 @@ function RightCollaboratorPane({
   onToggleOption,
   originalOptionIds,
   phase,
+  streamClearing,
   submittedEvent,
 }: Readonly<{
   onEdit: () => void;
@@ -218,6 +221,7 @@ function RightCollaboratorPane({
   onToggleOption: (optionId: string, nextChecked: boolean) => void;
   originalOptionIds: ReadonlySet<string>;
   phase: ReplyPhase;
+  streamClearing: boolean;
   submittedEvent: UiSubmitEvent | null;
 }>) {
   const rightEditor = useEditor();
@@ -225,13 +229,19 @@ function RightCollaboratorPane({
     (editor) => extractLineupSnapshot(editor, originalOptionIds),
     { equalityFn: areSnapshotsEqual }
   );
-  const selectedCount = snapshot.options.filter((item) => item.checked).length;
   const isStreaming = phase === 'streaming';
+  const visibleOptions = isStreaming && streamClearing ? [] : snapshot.options;
+  const displayHeading = isStreaming
+    ? streamClearing
+      ? ''
+      : snapshot.heading
+    : snapshot.heading || 'Lineup';
+  const selectedCount = visibleOptions.filter((item) => item.checked).length;
 
   return (
     <section
       aria-label="Collaborator live interactive UI"
-      className="flex min-h-[300px] min-w-0 flex-col bg-background"
+      className="flex min-h-[300px] min-w-0 flex-col bg-background md:min-h-0"
       data-phase={phase}
       data-slot="editable-reply-ui-pane"
     >
@@ -241,7 +251,9 @@ function RightCollaboratorPane({
             aria-hidden="true"
             className={cn(
               'size-2 shrink-0 rounded-full',
-              isStreaming ? 'animate-pulse bg-amber-500' : 'bg-emerald-500'
+              isStreaming
+                ? 'animate-pulse bg-[#E8391D] dark:bg-[#FF5A3D]'
+                : 'bg-emerald-500'
             )}
           />
           <span className="truncate font-medium text-foreground">
@@ -262,11 +274,11 @@ function RightCollaboratorPane({
 
       <PromptStrip />
 
-      <div className="flex min-h-0 flex-1 flex-col px-4 py-4 sm:px-6 sm:py-5">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 [@media(max-height:600px)]:py-3">
         {phase === 'submitted' && submittedEvent ? (
           <FestivalPoster
             event={submittedEvent}
-            heading={snapshot.heading}
+            heading={displayHeading || 'Lineup'}
             onEdit={onEdit}
             onReplay={onReplay}
           />
@@ -286,11 +298,11 @@ function RightCollaboratorPane({
                   className="truncate text-[15px] font-semibold tracking-tight text-foreground"
                   data-slot="festival-pass-heading"
                 >
-                  {snapshot.heading}
+                  {displayHeading}
                 </h2>
               </div>
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
-                {selectedCount}/{snapshot.options.length} on
+                {selectedCount}/{visibleOptions.length} on
               </span>
             </div>
 
@@ -298,9 +310,9 @@ function RightCollaboratorPane({
               className="divide-y divide-border/60"
               data-slot="festival-pass-options"
               role="group"
-              aria-label={snapshot.heading}
+              aria-label={displayHeading || 'Lineup'}
             >
-              {snapshot.options.map((option) => {
+              {visibleOptions.map((option) => {
                 const switchId = `reply-switch-${option.id}`;
 
                 return (
@@ -338,7 +350,7 @@ function RightCollaboratorPane({
                     <Switch
                       aria-label={option.label}
                       checked={option.checked}
-                      className="focus-visible:ring-[#E8391D]/50 data-[state=checked]:bg-[#E8391D] dark:data-[state=checked]:bg-[#E8391D]"
+                      className="focus-visible:ring-[#E8391D]/50 **:data-[slot=switch-thumb]:transition-[transform,background-color]! **:data-[slot=switch-thumb]:duration-150 data-[state=checked]:bg-[#E8391D] dark:**:data-[slot=switch-thumb]:bg-white! dark:data-[state=checked]:bg-[#E8391D]"
                       data-option-label={option.label}
                       data-slot="festival-pass-switch"
                       disabled={isStreaming}
@@ -353,7 +365,7 @@ function RightCollaboratorPane({
                 );
               })}
 
-              {snapshot.hasEmptyDraftRow && (
+              {!isStreaming && snapshot.hasEmptyDraftRow && (
                 <div
                   className="flex min-h-12 items-center justify-between gap-3 px-4 py-2 text-xs text-muted-foreground"
                   data-slot="festival-pass-draft-row"
@@ -365,13 +377,14 @@ function RightCollaboratorPane({
                 </div>
               )}
 
-              {snapshot.options.length === 0 && !snapshot.hasEmptyDraftRow && (
-                <div className="flex min-h-12 items-center px-4 py-3 text-xs text-muted-foreground">
-                  {isStreaming
-                    ? 'Receiving Markdown lineup…'
-                    : 'Add a task line (* [ ] Artist) on the left.'}
-                </div>
-              )}
+              {visibleOptions.length === 0 &&
+                (isStreaming || !snapshot.hasEmptyDraftRow) && (
+                  <div className="flex min-h-12 items-center px-4 py-3 text-xs text-muted-foreground">
+                    {isStreaming
+                      ? 'Receiving Markdown lineup…'
+                      : 'Add a task line (* [ ] Artist) on the left.'}
+                  </div>
+                )}
             </div>
 
             <div className="border-t border-border/70 bg-muted/20 p-3.5">
@@ -396,9 +409,22 @@ function RightCollaboratorPane({
   );
 }
 
-function HeaderHistoryControls({ disabled }: Readonly<{ disabled: boolean }>) {
-  const leftEditor = useEditor();
-  const { canRedo, canUndo } = useEditorHistory({ editor: leftEditor });
+function HeaderHistoryControls({
+  disabled,
+  history,
+}: Readonly<{
+  disabled: boolean;
+  history: HistoryCoordinator;
+}>) {
+  const {
+    canRedo,
+    canUndo,
+    redo: runRedo,
+    undo: runUndo,
+  } = useEditorHistory({
+    coordinator: history,
+    focusPolicy: 'preserve',
+  });
 
   return (
     <div className="flex items-center gap-0.5">
@@ -409,7 +435,7 @@ function HeaderHistoryControls({ disabled }: Readonly<{ disabled: boolean }>) {
         disabled={disabled || !canUndo}
         title="Undo (Cmd+Z)"
         type="button"
-        onClick={() => undo(leftEditor)}
+        onClick={() => runUndo()}
       >
         <Undo2Icon className="size-3.5" />
       </button>
@@ -420,7 +446,7 @@ function HeaderHistoryControls({ disabled }: Readonly<{ disabled: boolean }>) {
         disabled={disabled || !canRedo}
         title="Redo (Cmd+Shift+Z)"
         type="button"
-        onClick={() => redo(leftEditor)}
+        onClick={() => runRedo()}
       >
         <Redo2Icon className="size-3.5" />
       </button>
@@ -449,6 +475,8 @@ function EditableAiReplyWorkspace({
   >(new Map());
 
   const [phase, setPhase] = React.useState<ReplyPhase>('interactive');
+  const [streamClearing, setStreamClearing] = React.useState(false);
+  const streamClearingRef = React.useRef(false);
   const [submittedEvent, setSubmittedEvent] =
     React.useState<UiSubmitEvent | null>(null);
   const [pulsedIds, setPulsedIds] = React.useState<ReadonlySet<string>>(
@@ -457,10 +485,28 @@ function EditableAiReplyWorkspace({
   const [copied, setCopied] = React.useState(false);
   const [revision, setRevision] = React.useState(() => room.getRevision());
 
+  useGlobalHistoryShortcuts({
+    enabled: phase === 'interactive',
+    target: room.history,
+  });
+
   React.useEffect(() => {
     const syncRev = () => setRevision(room.getRevision());
+    const syncRight = () => {
+      syncRev();
+      if (streamClearingRef.current) {
+        const snap = extractLineupSnapshot(
+          room.rightEditor,
+          room.originalOptionIds
+        );
+        if (snap.heading === '' && snap.options.length === 0) {
+          streamClearingRef.current = false;
+          setStreamClearing(false);
+        }
+      }
+    };
     const unsubLeft = room.leftEditor.subscribeCommit(syncRev);
-    const unsubRight = room.rightEditor.subscribeCommit(syncRev);
+    const unsubRight = room.rightEditor.subscribeCommit(syncRight);
     syncRev();
 
     return () => {
@@ -529,6 +575,8 @@ function EditableAiReplyWorkspace({
 
   const handleEdit = React.useCallback(() => {
     abortRef.current?.abort();
+    streamClearingRef.current = false;
+    setStreamClearing(false);
     callCounterRef.current += 1;
     getController().reopen(`call-${callCounterRef.current}`, 'interactive');
     setSubmittedEvent(null);
@@ -542,8 +590,12 @@ function EditableAiReplyWorkspace({
 
     callCounterRef.current += 1;
     getController().reopen(`call-${callCounterRef.current}`, 'streaming');
+    streamClearingRef.current = true;
+    setStreamClearing(true);
     setSubmittedEvent(null);
     setPhase('streaming');
+
+    room.clearHistory();
 
     // Clear the shared document before streaming chunks in via Plate's markdownStream.
     room.leftEditor.update({ history: 'skip' }, (tx) => {
@@ -573,6 +625,8 @@ function EditableAiReplyWorkspace({
           applyState,
           nodes
         );
+        streamClearingRef.current = false;
+        setStreamClearing(false);
         getController().setPhase('interactive');
         setPhase('interactive');
         setRevision(room.getRevision());
@@ -619,7 +673,10 @@ function EditableAiReplyWorkspace({
 
             <div className="flex shrink-0 items-center gap-1.5">
               <EditorRoot editor={room.leftEditor}>
-                <HeaderHistoryControls disabled={phase !== 'interactive'} />
+                <HeaderHistoryControls
+                  disabled={phase !== 'interactive'}
+                  history={room.history}
+                />
               </EditorRoot>
 
               <Button
@@ -683,6 +740,7 @@ function EditableAiReplyWorkspace({
                 onToggleOption={handleRightToggle}
                 originalOptionIds={room.originalOptionIds}
                 phase={phase}
+                streamClearing={streamClearing}
                 submittedEvent={submittedEvent}
               />
             </EditorRoot>

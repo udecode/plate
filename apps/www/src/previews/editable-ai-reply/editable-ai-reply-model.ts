@@ -6,6 +6,7 @@ import {
   type Editor,
   type ElementNode,
   HeadingPlugin,
+  historyClear,
   HorizontalRulePlugin,
   isElementNode,
   ListPlugin,
@@ -17,6 +18,10 @@ import {
   type Plugin,
   valueReplace,
 } from 'platejs';
+import {
+  createHistoryCoordinator,
+  type HistoryCoordinator,
+} from 'platejs/history';
 import {
   MarkdownPlugin,
   markdownSerialize,
@@ -167,7 +172,7 @@ export function extractLineupSnapshot(
   originalOptionIds: ReadonlySet<string>
 ): LineupReplySnapshot {
   const children = childrenGet(editor);
-  let heading = 'Lineup';
+  let heading = '';
   let hasEmptyDraftRow = false;
   const options: LineupOption[] = [];
 
@@ -248,6 +253,50 @@ export const EMPTY_STREAM_APPLY_STATE: StreamApplyState = {
   nodes: [],
 };
 
+const PARTIAL_TASK_PREFIX_RE = /^\[[ xX]?$/;
+
+function normalizeStreamedNodes(
+  rawNodes: readonly Descendant[]
+): ElementNode[] {
+  const normalized: ElementNode[] = [];
+
+  for (const node of rawNodes) {
+    if (!isElementNode(node)) continue;
+
+    if (node.listType === 'bulleted') {
+      const trimmed = nodeText(node).trim();
+
+      if (trimmed === '[x]' || trimmed === '[X]') {
+        normalized.push({
+          ...node,
+          checked: true,
+          children: [{ text: '' }],
+          listType: 'task',
+        });
+        continue;
+      }
+
+      if (trimmed === '[ ]') {
+        normalized.push({
+          ...node,
+          checked: false,
+          children: [{ text: '' }],
+          listType: 'task',
+        });
+        continue;
+      }
+
+      if (trimmed === '' || PARTIAL_TASK_PREFIX_RE.test(trimmed)) {
+        continue;
+      }
+    }
+
+    normalized.push(node);
+  }
+
+  return assignStableSeedIds(normalized);
+}
+
 /**
  * Reconciles incremental `markdownStream` output onto a live synced editor
  * without replacing untouched prefix blocks or polluting undo history.
@@ -257,7 +306,7 @@ export function applyStreamedNodesToEditor(
   prev: StreamApplyState,
   rawNodes: readonly Descendant[]
 ): StreamApplyState {
-  const incoming = assignStableSeedIds(rawNodes);
+  const incoming = normalizeStreamedNodes(rawNodes);
   if (incoming.length === 0) return prev;
 
   const currentChildren = childrenGet(editor);
@@ -410,8 +459,10 @@ function waitWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export type EditableAiReplyRoom = Readonly<{
+  clearHistory: () => void;
   destroy: () => void;
   getRevision: () => number;
+  history: HistoryCoordinator;
   leftEditor: Editor;
   originalOptionIds: ReadonlySet<string>;
   rightEditor: Editor;
@@ -499,13 +550,32 @@ export function createEditableAiReplyRoom(
     userId: 'maya',
   });
 
+  const history = createHistoryCoordinator({
+    ensureMounted: () => true,
+    id: `${room}-history`,
+  });
+  const detachLeft = history.attach('left', leftEditor, { label: 'Markdown' });
+  const detachRight = history.attach('right', rightEditor, {
+    label: 'Collaborator',
+  });
+  history.setActive(null);
+
   return {
+    clearHistory: () => {
+      historyClear(leftEditor);
+      historyClear(rightEditor);
+      history.clear();
+    },
     destroy: () => {
+      detachLeft();
+      detachRight();
+      history.destroy();
       leftEditor.destroy();
       rightEditor.destroy();
       server.close();
     },
     getRevision: () => server.getRoom(room).getRevision(),
+    history,
     leftEditor,
     originalOptionIds: new Set(INITIAL_OPTION_IDS),
     rightEditor,

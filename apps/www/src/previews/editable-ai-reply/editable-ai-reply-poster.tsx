@@ -29,15 +29,15 @@ export function FestivalPoster({
 
   const headlineScaleClass =
     names.length <= 2 && longest <= 8
-      ? 'text-[clamp(2.5rem,5.4vw,4.25rem)] leading-[0.88]'
+      ? 'text-[clamp(1.625rem,min(4.6vw,6.2vh),3.75rem)] leading-[0.88]'
       : names.length <= 3 && longest <= 12
-        ? 'text-[clamp(2rem,4.2vw,3.25rem)] leading-[0.9]'
-        : 'text-[clamp(1.5rem,3.1vw,2.4rem)] leading-[0.94]';
+        ? 'text-[clamp(1.375rem,min(3.6vw,5vh),2.9rem)] leading-[0.9]'
+        : 'text-[clamp(1.125rem,min(2.6vw,4vh),2.25rem)] leading-[0.94]';
 
   return (
     <article
       aria-label={`Generated festival poster for ${names.join(' + ')}`}
-      className="relative flex min-h-0 flex-1 flex-col justify-between overflow-hidden rounded-xl border border-[#0D0C0B]/20 bg-[#E8391D] text-[#0D0C0B] shadow-md"
+      className="relative flex min-h-fit flex-1 flex-col overflow-hidden rounded-xl border border-[#0D0C0B]/20 bg-[#E8391D] text-[#0D0C0B] shadow-md"
       data-revision={event.baseRevision}
       data-slot="festival-poster"
     >
@@ -53,28 +53,30 @@ export function FestivalPoster({
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-3 left-3 size-3 border-t-2 border-l-2 border-[#0D0C0B]/70"
+        className="pointer-events-none absolute top-2 left-2 size-2.5 border-t-2 border-l-2 border-[#0D0C0B]/70"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-3 right-3 size-3 border-t-2 border-r-2 border-[#0D0C0B]/70"
+        className="pointer-events-none absolute top-2 right-2 size-2.5 border-t-2 border-r-2 border-[#0D0C0B]/70"
       />
 
-      <div className="relative z-10 flex flex-1 flex-col justify-between p-5 sm:p-7">
-        <header className="flex items-start justify-between gap-3 border-b-2 border-[#0D0C0B] pb-3 font-mono text-xs font-bold tracking-[0.12em] uppercase">
-          <div className="flex flex-col gap-0.5">
-            <span>NIGHT SIGNAL · EDITION 01</span>
-            <span className="opacity-75">{heading.toUpperCase()}</span>
+      <div className="relative z-10 flex flex-1 flex-col justify-between p-4 sm:p-5 [@media(max-height:600px)]:px-4 [@media(max-height:600px)]:py-3.5">
+        <header className="flex shrink-0 items-start justify-between gap-2 border-b-2 border-[#0D0C0B] pb-2 font-mono text-[11px] font-bold tracking-[0.06em] uppercase sm:pb-2.5 sm:text-xs sm:tracking-[0.08em]">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate whitespace-nowrap">
+              NIGHT SIGNAL · EDITION 01
+            </span>
+            <span className="truncate opacity-75">{heading.toUpperCase()}</span>
           </div>
-          <div className="text-right">
-            <span className="inline-block rounded-xs bg-[#0D0C0B] px-1.5 py-0.5 text-[#F8F3EC]">
+          <div className="shrink-0 text-right">
+            <span className="inline-block rounded-xs bg-[#0D0C0B] px-1.5 py-0.5 whitespace-nowrap text-[#F8F3EC] tabular-nums">
               REV #{event.baseRevision}
             </span>
           </div>
         </header>
 
         <div
-          className="my-auto flex flex-col gap-1 py-6 sm:py-8"
+          className="my-auto flex flex-col gap-0.5 py-3 sm:py-5 [@media(max-height:600px)]:py-2"
           data-slot="festival-poster-lineup"
         >
           {event.selectedItems.map((item, index) => (
@@ -85,7 +87,7 @@ export function FestivalPoster({
                     aria-hidden="true"
                     className="h-[2.5px] flex-1 bg-[#0D0C0B]"
                   />
-                  <span className="font-mono text-lg font-black tracking-tight sm:text-xl">
+                  <span className="font-mono text-sm font-black tracking-tight sm:text-base">
                     +
                   </span>
                   <span
@@ -115,7 +117,7 @@ export function FestivalPoster({
           ))}
         </div>
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-[#0D0C0B] pt-3">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t-2 border-[#0D0C0B] pt-2.5 sm:gap-3 sm:pt-3">
           <div className="font-mono text-xs font-semibold tracking-[0.06em] uppercase">
             <span>
               {event.selectedItems.length}{' '}

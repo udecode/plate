@@ -214,12 +214,10 @@ function MarkdownTaskRow(props: ProjectionWrapperProps) {
           </span>
           <span
             className={cn(
-              'mx-px inline-flex min-w-[1.2ch] items-center justify-center rounded-[3px] px-0.5 font-bold transition-[color,background-color,box-shadow] duration-200',
-              checked
-                ? isPulsed
-                  ? 'bg-[#E8391D] text-white shadow-[0_0_0_2px_rgba(232,57,29,0.28)]'
-                  : 'text-[#E8391D] dark:text-[#FF5A3D]'
-                : 'text-transparent'
+              'mx-px inline-flex min-w-[1.2ch] items-center justify-center rounded-[3px] px-0.5 font-bold text-[#E8391D] transition-[background-color,box-shadow] duration-200 dark:text-[#FF5A3D]',
+              checked &&
+                isPulsed &&
+                'bg-[#E8391D]/15 shadow-[0_0_0_2px_rgba(232,57,29,0.28)] dark:bg-[#FF5A3D]/20 dark:shadow-[0_0_0_2px_rgba(255,90,61,0.34)]'
             )}
             data-slot="markdown-task-glyph"
           >
@@ -240,6 +238,46 @@ function MarkdownTaskRow(props: ProjectionWrapperProps) {
   );
 }
 
+function MarkdownBulletedRow(props: ProjectionWrapperProps) {
+  const elementId =
+    typeof props.element.id === 'string' ? props.element.id : undefined;
+  const isActive = useIsActiveElement(elementId);
+
+  return (
+    <div
+      className={cn(
+        'relative flex min-h-12 items-center border-t border-border/50 ps-8 pe-2.5 font-mono text-[15px] leading-6 transition-colors duration-150',
+        isActive && 'bg-foreground/[0.04]'
+      )}
+      data-active-line={isActive ? 'true' : undefined}
+      data-slot="markdown-bulleted-row"
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'pointer-events-none absolute start-2.5 top-0 flex h-full items-center font-mono text-[15px] select-none transition-colors',
+          isActive ? 'text-muted-foreground' : 'text-muted-foreground/65'
+        )}
+        contentEditable={false}
+      >
+        *
+      </span>
+      <div className="min-w-0 flex-1 text-foreground">{props.children}</div>
+    </div>
+  );
+}
+
+function MarkdownParagraphRow(props: ProjectionWrapperProps) {
+  return (
+    <div
+      className="flex min-h-11 items-center px-4 py-2 font-mono text-[15px] leading-6 text-foreground"
+      data-slot="markdown-paragraph-row"
+    >
+      <div className="min-w-0 flex-1">{props.children}</div>
+    </div>
+  );
+}
+
 const MarkdownProjectionWrapper = (props: ProjectionWrapperProps) => {
   if (props.element.type === 'heading') {
     return function MarkdownHeadingProjection(
@@ -252,6 +290,22 @@ const MarkdownProjectionWrapper = (props: ProjectionWrapperProps) => {
   if (props.element.listType === 'task') {
     return function MarkdownTaskProjection(innerProps: ProjectionWrapperProps) {
       return <MarkdownTaskRow {...innerProps} />;
+    };
+  }
+
+  if (props.element.listType === 'bulleted') {
+    return function MarkdownBulletedProjection(
+      innerProps: ProjectionWrapperProps
+    ) {
+      return <MarkdownBulletedRow {...innerProps} />;
+    };
+  }
+
+  if (props.element.type === 'paragraph') {
+    return function MarkdownParagraphProjection(
+      innerProps: ProjectionWrapperProps
+    ) {
+      return <MarkdownParagraphRow {...innerProps} />;
     };
   }
 
