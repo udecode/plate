@@ -808,7 +808,7 @@
       ]
     },
     "code-block": {
-      "count": 18,
+      "count": 17,
       "groups": [
         {
           "items": [
@@ -818,15 +818,6 @@
             }
           ],
           "title": "Code-block contentMarks exclusion"
-        },
-        {
-          "items": [
-            {
-              "id": "CODE-04",
-              "text": "Preview hides source, preserves model copy, reopens Both on click, and preserves undo across view switches"
-            }
-          ],
-          "title": "Code-block-diagram"
         },
         {
           "items": [
@@ -1001,40 +992,16 @@
       ]
     },
     "comment": {
-      "count": 15,
+      "count": 13,
       "groups": [
         {
           "items": [
             {
-              "id": "CMT-10",
-              "text": "AI editor keeps Floating Discussion usable on narrow screens"
-            },
-            {
-              "id": "CMT-01",
-              "text": "Comment Enter submits once while Shift+Enter keeps a line break"
-            },
-            {
-              "id": "CMT-09",
-              "text": "Comment paint, independent snapshots, invalid loading, and metadata updates stay bounded"
-            },
-            {
-              "id": "CMT-08",
-              "text": "Comments support block-caret creation, rich bodies, actions, and outside close"
-            },
-            {
               "id": "CMT-05",
-              "text": "Inward comment boundaries exclude text inserted on either side"
-            },
-            {
-              "id": "CMT-04",
-              "text": "Local comment creation shares document undo order and keeps composer history local"
-            },
-            {
-              "id": "CMT-08",
-              "text": "Resolved comments remain reachable through failed reopen, retry, and snapshot reload"
+              "text": "Keeps inward comment boundaries exclusive of adjacent typing while interior edits expand the span"
             }
           ],
-          "title": "Comment"
+          "title": "#22 resilient fuzzy relocation and #24 move-aware survival"
         },
         {
           "items": [
@@ -1084,6 +1051,37 @@
             }
           ],
           "title": "Comment-shortcut-focus"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-04",
+              "text": "Restores a note thread through undo and redo of its creation"
+            }
+          ],
+          "title": "Comments in a board note"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-09",
+              "text": "Keeps every good row beside one of each bad row and retains unresolved anchors"
+            },
+            {
+              "id": "CMT-09",
+              "text": "Reloads from saved anchors and thread rows on the same words with empty undo"
+            }
+          ],
+          "title": "Comments persistence"
+        },
+        {
+          "items": [
+            {
+              "id": "CMT-10",
+              "text": "At 360 px every block discussion button on fits inside its editor"
+            }
+          ],
+          "title": "Discussion-trigger-narrow"
         },
         {
           "items": [
@@ -1556,7 +1554,7 @@
       ]
     },
     "dnd": {
-      "count": 15,
+      "count": 13,
       "groups": [
         {
           "items": [
@@ -1609,19 +1607,6 @@
             }
           ],
           "title": "Dnd"
-        },
-        {
-          "items": [
-            {
-              "id": "DND-12",
-              "text": "Drags a column past the last column on a scaled root"
-            },
-            {
-              "id": "DND-01",
-              "text": "Moves a block once when a move with the button down follows dragstart"
-            }
-          ],
-          "title": "Dnd-block-drop"
         },
         {
           "items": [
@@ -1919,7 +1904,7 @@
       ]
     },
     "find": {
-      "count": 13,
+      "count": 11,
       "groups": [
         {
           "items": [
@@ -1933,23 +1918,6 @@
             }
           ],
           "title": "Find-replace-ux"
-        },
-        {
-          "items": [
-            {
-              "id": "FND-04",
-              "text": "Lint:applies a fix as one undo step after earlier typing"
-            },
-            {
-              "id": "FND-04",
-              "text": "Lint:fixes from the caret popover, moves to the next finding and keeps typing"
-            },
-            {
-              "id": "FND-04",
-              "text": "Lint:selects the next and previous finding with F8 and Shift+F8, wrapping"
-            }
-          ],
-          "title": "Lint"
         },
         {
           "items": [
@@ -1972,6 +1940,15 @@
             }
           ],
           "title": "Non-printing"
+        },
+        {
+          "items": [
+            {
+              "id": "FND-04",
+              "text": "Applies a fix as its own undo step and leaves the caret after it"
+            }
+          ],
+          "title": "Selection, fixes and paint"
         },
         {
           "items": [
@@ -3205,7 +3182,7 @@
       ]
     },
     "suggestion": {
-      "count": 12,
+      "count": 11,
       "groups": [
         {
           "items": [
@@ -3243,15 +3220,6 @@
             }
           ],
           "title": "Suggestion"
-        },
-        {
-          "items": [
-            {
-              "id": "SUG-23",
-              "text": "Switching the read-only view shows each projection and decides nothing"
-            }
-          ],
-          "title": "Suggestion-page"
         },
         {
           "items": [

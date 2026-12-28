@@ -31,7 +31,6 @@ const SUITE_SHARD_BY_NAME = {
   'focus-continuity.spec.ts': 'focus',
   'list-keys.spec.ts': 'list',
   'mobile-invariants.spec.ts': 'mobile',
-  'preexisting-quarantine.spec.ts': 'quarantine',
   'tokens-contrast.spec.ts': 'tokens',
 };
 const SUITE_EXTRA_TRIGGERS = {
