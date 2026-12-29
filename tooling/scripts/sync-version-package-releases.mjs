@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFile = promisify(execFileCallback);
+const ghExecOptions = { maxBuffer: 64 * 1024 * 1024 };
 
 const defaultOutputPath = 'apps/www/src/generated/release-index.json';
 const githubRepo = 'udecode/plate';
@@ -119,34 +120,42 @@ export function filterReleasesFromVersion(releases, fromVersion) {
 }
 
 async function readPullRequest(number) {
-  const { stdout } = await execFile('gh', [
-    'pr',
-    'view',
-    String(number),
-    '--repo',
-    githubRepo,
-    '--json',
-    'number,title,body,createdAt,mergedAt,mergeCommit,updatedAt,url',
-  ]);
+  const { stdout } = await execFile(
+    'gh',
+    [
+      'pr',
+      'view',
+      String(number),
+      '--repo',
+      githubRepo,
+      '--json',
+      'number,title,body,createdAt,mergedAt,mergeCommit,updatedAt,url',
+    ],
+    ghExecOptions
+  );
 
   return JSON.parse(stdout);
 }
 
 async function readLatestPullRequests(limit) {
-  const { stdout } = await execFile('gh', [
-    'pr',
-    'list',
-    '--repo',
-    githubRepo,
-    '--state',
-    'merged',
-    '--search',
-    '"[Release] Version packages"',
-    '--json',
-    'number,title,body,createdAt,mergedAt,mergeCommit,updatedAt,url',
-    '--limit',
-    String(limit),
-  ]);
+  const { stdout } = await execFile(
+    'gh',
+    [
+      'pr',
+      'list',
+      '--repo',
+      githubRepo,
+      '--state',
+      'merged',
+      '--search',
+      '"[Release] Version packages"',
+      '--json',
+      'number,title,body,createdAt,mergedAt,mergeCommit,updatedAt,url',
+      '--limit',
+      String(limit),
+    ],
+    ghExecOptions
+  );
 
   return filterMergedVersionPackagePullRequests(JSON.parse(stdout));
 }
@@ -155,16 +164,20 @@ async function readGitHubReleaseUrls(tags) {
   if (tags.length === 0) return new Map();
 
   try {
-    const { stdout } = await execFile('gh', [
-      'release',
-      'list',
-      '--repo',
-      githubRepo,
-      '--limit',
-      String(Math.max(tags.length, 30)),
-      '--json',
-      'tagName',
-    ]);
+    const { stdout } = await execFile(
+      'gh',
+      [
+        'release',
+        'list',
+        '--repo',
+        githubRepo,
+        '--limit',
+        String(Math.max(tags.length, 30)),
+        '--json',
+        'tagName',
+      ],
+      ghExecOptions
+    );
     const requestedTags = new Set(tags);
 
     return new Map(
