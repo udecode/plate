@@ -9,12 +9,10 @@ import type {
 declare const docxEncodedFragment: unique symbol;
 
 export type PluginReference = Readonly<{ key?: string; name?: string }>;
-
 export type PluginFormatRegistry = Readonly<{
   has: (plugin: PluginReference | string) => boolean;
   type: (plugin: PluginReference | string) => string | undefined;
 }>;
-
 export type PluginFormatSchemaView = Readonly<{
   allowsElementType: (parentType: string, childType: string) => boolean;
   element: (type: string) => Readonly<{
@@ -26,23 +24,19 @@ export type PluginFormatSchemaView = Readonly<{
     }>;
     structure?: Readonly<{ kind?: string; role?: string }>;
   }> | null;
-  getElementBehavior: (type: ElementNode | string) => {
-    readonly inline?: boolean;
-    readonly object?: boolean;
-    readonly void?: boolean;
-  };
+  getElementBehavior: (
+    type: ElementNode | string
+  ) => Readonly<{ inline?: boolean; object?: boolean; void?: boolean }>;
   getProperty?: (key: string) => unknown;
   getVocabulary?: (...args: unknown[]) => unknown;
   property?: (key: string) => unknown;
 }>;
-
 export type PluginFormatContext = Readonly<{
   name: string;
   pluginState: Readonly<Record<string, unknown>>;
   registry: PluginFormatRegistry;
   schema: PluginFormatSchemaView;
 }>;
-
 export type PluginFormatModelView = Readonly<{
   document: DocumentValue;
   node: Descendant;
@@ -51,30 +45,18 @@ export type PluginFormatModelView = Readonly<{
   previousSibling: Descendant | null;
   root: RootKey;
 }>;
-
-/**
- * Opaque compiled DOCX fragment returned by `encodeBlocks` or `encodeInlines`.
- * Preserves source provenance for comment anchoring, authored review bindings,
- * and rendered named-root tracking.
- */
 export type DocxEncodedFragment = Readonly<{
   readonly [docxEncodedFragment]: 'fragment';
 }>;
-
-/** Border styling for a table cell edge in the DOCX export IR. */
 export type DocxBorder = Readonly<{
   color?: string;
   sizePt?: number;
   style?: 'dashed' | 'dotted' | 'double' | 'none' | 'single';
 }>;
-
-/** Paragraph tab stop in CSS pixels from the paragraph's leading content edge (`w:tabs/w:tab`). */
 export type DocxTabStop = Readonly<{
   alignment: 'center' | 'left' | 'right';
   positionPx: number;
 }>;
-
-/** Paragraph-level properties produced by element-property DOCX mappings. */
 export type DocxBlockProps = Readonly<{
   align?: 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   bookmark?: string;
@@ -91,8 +73,6 @@ export type DocxBlockProps = Readonly<{
   tabStops?: readonly DocxTabStop[];
   widowControl?: boolean;
 }>;
-
-/** Character-level marks produced by text-mark DOCX mappings or inline runs. */
 export type DocxRunMarks = Readonly<{
   backgroundColor?: string;
   bold?: boolean;
@@ -108,17 +88,25 @@ export type DocxRunMarks = Readonly<{
   underline?: boolean;
 }>;
 
-/** Inline node in the DOCX export intermediate representation. */
+type DocxCellBorders = Readonly<{
+  bottom?: DocxBorder;
+  left?: DocxBorder;
+  right?: DocxBorder;
+  top?: DocxBorder;
+}>;
+
 export type DocxInline =
   | DocxEncodedFragment
+  | Readonly<{ children: readonly DocxInline[]; kind: 'link'; url: string }>
+  | Readonly<{ kind: 'inlineEquation'; latex: string }>
+  | Readonly<{ kind: 'footnoteReference'; ref: string }>
+  | Readonly<{ kind: 'mention'; label?: string; ref: string }>
   | Readonly<{
       kind: 'text';
       marks?: DocxRunMarks;
       placeholder?: 'equation' | 'toc' | true;
       text: string;
     }>
-  | Readonly<{ children: readonly DocxInline[]; kind: 'link'; url: string }>
-  | Readonly<{ kind: 'inlineEquation'; latex: string }>
   | Readonly<{ kind: 'lineBreak' }>
   | Readonly<{
       alt?: string;
@@ -132,41 +120,42 @@ export type DocxInline =
       kind: 'inlineGroup';
       marks?: DocxRunMarks;
     }>
-  | Readonly<{ kind: 'footnoteReference'; ref: string }>
-  | Readonly<{ instruction: string; kind: 'wordField'; text?: string }>
-  | Readonly<{ kind: 'mention'; label?: string; ref: string }>;
+  | Readonly<{ instruction: string; kind: 'wordField'; text?: string }>;
 
-type DocxCellBorders = Readonly<{
-  bottom?: DocxBorder;
-  left?: DocxBorder;
-  right?: DocxBorder;
-  top?: DocxBorder;
-}>;
+export interface DocxTableCell<TBlock = DocxBlock> {
+  readonly backgroundColor?: string;
+  readonly borders?: DocxCellBorders;
+  readonly children: readonly TBlock[];
+  readonly colSpan?: number;
+  readonly header?: boolean;
+  readonly rowSpan?: number;
+  readonly verticalAlign?: 'bottom' | 'center' | 'top';
+  readonly widthPct?: number;
+  readonly widthPx?: number;
+}
 
-/** Table cell in the DOCX export intermediate representation. */
-export type DocxTableCell = Readonly<{
-  backgroundColor?: string;
-  borders?: DocxCellBorders;
-  children: readonly DocxBlock[];
-  colSpan?: number;
-  header?: boolean;
-  rowSpan?: number;
-  verticalAlign?: 'bottom' | 'center' | 'top';
-  widthPct?: number;
-  widthPx?: number;
-}>;
+export interface DocxTableRow<TBlock = DocxBlock> {
+  readonly cantSplit?: boolean;
+  readonly cells: ReadonlyArray<DocxTableCell<TBlock>>;
+  readonly header?: boolean;
+  readonly minHeightPx?: number;
+}
 
-/** Table row in the DOCX export intermediate representation. */
-export type DocxTableRow = Readonly<{
-  cantSplit?: boolean;
-  cells: readonly DocxTableCell[];
-  header?: boolean;
-  minHeightPx?: number;
-}>;
-
-/** Block node in the DOCX export intermediate representation. */
 export type DocxBlock =
   | DocxEncodedFragment
+  | Readonly<{ kind: 'blockEquation'; latex: string }>
+  | Readonly<{ kind: 'horizontalRule' }>
+  | Readonly<{ kind: 'pageBreak' }>
+  | Readonly<{
+      children: readonly DocxBlock[];
+      kind: 'footnoteDefinition';
+      ref: string;
+    }>
+  | Readonly<{
+      captionCategory?: string;
+      children: readonly DocxBlock[];
+      kind: 'toc';
+    }>
   | (DocxBlockProps &
       Readonly<{
         bookmarkAliases?: readonly string[];
@@ -207,33 +196,19 @@ export type DocxBlock =
       url: string;
       widthPx?: number;
     }>
-  | Readonly<{ kind: 'blockEquation'; latex: string }>
-  | Readonly<{ kind: 'horizontalRule' }>
-  | Readonly<{ kind: 'pageBreak' }>
   | Readonly<{ children: readonly DocxBlock[]; kind: 'blockquote' }>
-  | Readonly<{ children: readonly DocxBlock[]; kind: 'group' }>
-  | Readonly<{
-      children: readonly DocxBlock[];
-      kind: 'footnoteDefinition';
-      ref: string;
-    }>
-  | Readonly<{
-      captionCategory?: string;
-      children: readonly DocxBlock[];
-      kind: 'toc';
-    }>;
-
-type DocxImportListLevel = Readonly<{
-  label?: string;
-  restartAfter?: number;
-  start?: number;
-}>;
+  | Readonly<{ children: readonly DocxBlock[]; kind: 'group' }>;
 
 export type DocxImportListInfo = Readonly<{
   checked?: boolean;
   indent: number;
   listId: string;
-  listLevels?: Readonly<Record<string, DocxImportListLevel>>;
+  listLevels?: Readonly<
+    Record<
+      string,
+      Readonly<{ label?: string; restartAfter?: number; start?: number }>
+    >
+  >;
   listRestart?: number;
   listStyle?: string;
   listType: 'bulleted' | 'numbered' | 'task';
@@ -242,25 +217,7 @@ export type DocxImportListInfo = Readonly<{
 export type DocxImportBlockProps = DocxBlockProps &
   Readonly<{ list?: DocxImportListInfo }>;
 
-type DocxImportTableCell = Readonly<{
-  backgroundColor?: string;
-  borders?: DocxCellBorders;
-  children: readonly DocxImportBlock[];
-  colSpan?: number;
-  header?: boolean;
-  rowSpan?: number;
-  verticalAlign?: 'bottom' | 'center' | 'top';
-}>;
-
-type DocxImportTableRow = Readonly<{
-  cantSplit?: boolean;
-  cells: readonly DocxImportTableCell[];
-  header?: boolean;
-  minHeightPx?: number;
-}>;
-
 export type DocxImportInline =
-  | Readonly<{ kind: 'text'; marks: DocxRunMarks; text: string }>
   | Readonly<{
       children: readonly DocxImportInline[];
       kind: 'link';
@@ -268,11 +225,25 @@ export type DocxImportInline =
     }>
   | Readonly<{ kind: 'inlineEquation'; latex: string }>
   | Readonly<{ kind: 'footnoteReference'; ref: string }>
+  | Readonly<{ kind: 'mention'; label?: string; ref: string }>
+  | Readonly<{ kind: 'text'; marks: DocxRunMarks; text: string }>
   | Readonly<{ checked: boolean; kind: 'checkbox' }>
-  | Readonly<{ instruction: string; kind: 'wordField'; text: string }>
-  | Readonly<{ kind: 'mention'; label?: string; ref: string }>;
+  | Readonly<{ instruction: string; kind: 'wordField'; text: string }>;
 
 export type DocxImportBlock =
+  | Readonly<{ kind: 'blockEquation'; latex: string }>
+  | Readonly<{ kind: 'horizontalRule' }>
+  | Readonly<{ kind: 'pageBreak' }>
+  | Readonly<{
+      children: readonly DocxImportBlock[];
+      kind: 'footnoteDefinition';
+      ref: string;
+    }>
+  | Readonly<{
+      captionCategory?: string;
+      children: readonly DocxImportBlock[];
+      kind: 'toc';
+    }>
   | Readonly<{
       children: readonly DocxImportInline[];
       kind: 'paragraph';
@@ -289,24 +260,11 @@ export type DocxImportBlock =
       kind: 'blockquote';
       props?: DocxImportBlockProps;
     }>
-  | Readonly<{ kind: 'horizontalRule' }>
-  | Readonly<{ kind: 'pageBreak' }>
   | Readonly<{
       columnWidthsPx?: readonly number[];
       kind: 'table';
       marginLeftPx?: number;
-      rows: readonly DocxImportTableRow[];
-    }>
-  | Readonly<{ kind: 'blockEquation'; latex: string }>
-  | Readonly<{
-      children: readonly DocxImportBlock[];
-      kind: 'footnoteDefinition';
-      ref: string;
-    }>
-  | Readonly<{
-      captionCategory?: string;
-      children: readonly DocxImportBlock[];
-      kind: 'toc';
+      rows: ReadonlyArray<DocxTableRow<DocxImportBlock>>;
     }>
   | Readonly<{
       alt?: string;
@@ -337,35 +295,34 @@ export type DocxFormatDiagnosticInput = Readonly<{
   message: string;
 }>;
 
+type ReportField = Readonly<{
+  report: (diagnostic: DocxFormatDiagnosticInput) => void;
+}>;
+
 export type DocxDecodeContext<
   TKind extends DocxImportNodeKind = DocxImportNodeKind,
 > = PluginFormatContext &
+  ReportField &
   Readonly<{
     decodeBlocks: (blocks: readonly DocxImportBlock[]) => Descendant[];
     decodeInlines: (inlines: readonly DocxImportInline[]) => Descendant[];
     node: Extract<DocxImportNode, { kind: TKind }>;
-    report: (diagnostic: DocxFormatDiagnosticInput) => void;
   }>;
 
 export type DocxMarkDecodeContext<
   TMark extends keyof DocxRunMarks = keyof DocxRunMarks,
 > = PluginFormatContext &
-  Readonly<{
-    marks: DocxRunMarks;
-    report: (diagnostic: DocxFormatDiagnosticInput) => void;
-    value: DocxRunMarks[TMark];
-  }>;
+  ReportField &
+  Readonly<{ marks: DocxRunMarks; value: DocxRunMarks[TMark] }>;
 
 export type DocxPropertyDecodeContext<TKey extends string = string> =
   PluginFormatContext &
-    Readonly<{
-      key: TKey;
-      props: DocxImportBlockProps;
-      report: (diagnostic: DocxFormatDiagnosticInput) => void;
-    }>;
+    ReportField &
+    Readonly<{ key: TKey; props: DocxImportBlockProps }>;
 
 export type DocxEncodeContext = PluginFormatContext &
   Omit<PluginFormatModelView, 'node'> &
+  ReportField &
   Readonly<{
     contentRoot: (slot: string) => readonly Descendant[];
     encodeBlocks: (
@@ -379,21 +336,17 @@ export type DocxEncodeContext = PluginFormatContext &
     readPlugin: (
       plugin?: PluginReference
     ) => Readonly<Record<string, unknown>> | undefined;
-    report: (diagnostic: DocxFormatDiagnosticInput) => void;
   }>;
 
 export type DocxMarkEncodeContext = PluginFormatContext &
-  Readonly<{
-    node: Record<string, unknown>;
-    report: (diagnostic: DocxFormatDiagnosticInput) => void;
-    value: unknown;
-  }>;
+  ReportField &
+  Readonly<{ node: Record<string, unknown>; value: unknown }>;
 
 export type DocxPropertyEncodeContext<TKey extends string = string> =
   PluginFormatContext &
+    ReportField &
     Readonly<{
       key: TKey;
       node: ElementNode & Record<string, unknown>;
-      report: (diagnostic: DocxFormatDiagnosticInput) => void;
       value: unknown;
     }>;

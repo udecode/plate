@@ -2,19 +2,77 @@ import { parseCssColorToHex } from '../../internal/colors';
 import { pointToHalfPt, pointToTwip } from '../../internal/units';
 import { writeRunPr } from '../../internal/wordProperties';
 import {
-  wordVal,
-  el,
-  type XmlChild,
-  type XmlRaw,
+  escapeXmlAttr,
   RELATIONSHIPS_NAMESPACE,
   WORD_MAIN_NAMESPACE,
-  xmlDocument,
 } from '../../internal/xmlTree';
-import type {
-  DocxParagraphStyle,
-  DocxRunStyle,
-  DocxExportStyles,
-} from './styles';
+
+/** Typography and color styling for exported DOCX text runs. */
+export type DocxRunStyle = Readonly<{
+  backgroundColor?: string;
+  bold?: boolean;
+  color?: string;
+  fontFamily?: string;
+  fontSizePt?: number;
+  italic?: boolean;
+  underline?: boolean;
+}>;
+
+/** Layout and typography styling for exported DOCX paragraphs. */
+export type DocxParagraphStyle = Readonly<{
+  align?: 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
+  lineHeight?: number;
+  marginBottomPt?: number;
+  marginRightPt?: number;
+  marginTopPt?: number;
+  run?: DocxRunStyle;
+  textIndentPt?: number;
+}>;
+
+/** Background and border colors for an exported DOCX callout variant. */
+export type DocxCalloutVariantStyle = Readonly<{
+  backgroundColor?: string;
+  borderColor?: string;
+}>;
+
+/** Theme style overrides applied when generating DOCX output. */
+export type DocxExportStyles = Readonly<{
+  blockquote?: DocxParagraphStyle & Readonly<{ borderColor?: string }>;
+  body?: DocxParagraphStyle;
+  callout?: Readonly<{
+    backgroundColor?: string;
+    iconFontFamily?: string;
+    iconFontSizePt?: number;
+    variants?: Readonly<Record<string, DocxCalloutVariantStyle>>;
+  }>;
+  code?: DocxRunStyle;
+  codeBlock?: DocxParagraphStyle &
+    Readonly<{
+      backgroundColor?: string;
+      syntax?: Readonly<Record<string, DocxRunStyle>>;
+    }>;
+  headings?: Readonly<
+    Partial<Record<1 | 2 | 3 | 4 | 5 | 6, DocxParagraphStyle>>
+  >;
+  highlight?: Readonly<{ backgroundColor?: string }>;
+  hr?: Readonly<{
+    borderColor?: string;
+    marginBottomPt?: number;
+    marginTopPt?: number;
+  }>;
+  keyboard?: DocxRunStyle;
+  link?: DocxRunStyle;
+  placeholder?: DocxRunStyle &
+    Readonly<{ equation?: DocxRunStyle; toc?: DocxRunStyle }>;
+  script?: Readonly<{ fontSizePt?: number }>;
+  table?: Readonly<{
+    borderColor?: string;
+    cell?: DocxParagraphStyle;
+    cellPaddingPt?: number;
+    header?: DocxRunStyle & Readonly<{ backgroundColor?: string }>;
+  }>;
+  taskChecked?: DocxParagraphStyle;
+}>;
 
 export const DEFAULT_BODY_FONT = 'Times New Roman';
 export const DEFAULT_BODY_FONT_SIZE_HALF_PT = 22;
@@ -31,7 +89,6 @@ export type StyleRun = Readonly<{
 }>;
 
 type StyleRunKey = keyof StyleRun;
-
 const STYLE_RUN_KEYS: readonly StyleRunKey[] = [
   'backgroundColor',
   'color',
@@ -41,13 +98,9 @@ const STYLE_RUN_KEYS: readonly StyleRunKey[] = [
   'strong',
   'underline',
 ];
-
-const VALUE_KEYS: ReadonlyArray<
-  Exclude<StyleRunKey, 'italic' | 'strong' | 'underline'>
-> = ['backgroundColor', 'color', 'font', 'fontSize'];
+const VALUE_KEYS = ['backgroundColor', 'color', 'font', 'fontSize'] as const;
 
 export type RunSemantic = 'code' | 'codeKeyboard' | 'keyboard';
-
 const SEMANTIC_STYLES: Readonly<
   Record<RunSemantic, Readonly<{ id: string; name: string }>>
 > = {
@@ -56,34 +109,20 @@ const SEMANTIC_STYLES: Readonly<
   keyboard: { id: 'HTMLKeyboard', name: 'HTML Keyboard' },
 };
 
-const LOOK_FAMILY = 'Plate Look';
-const TABLE_LOOK_FAMILY = `${LOOK_FAMILY} Table`;
+const QUOTED_FONT_RE = /(["'])((?:(?!\1)[^\\]|\\.)*)\1/;
+const HEADING_BEFORE = [480, 360, 280, 240, 220, 200] as const;
+const HEADING_SIZE = [48, 36, 28, 24, undefined, 20] as const;
 
-const headingSpec = (level: 1 | 2 | 3 | 4 | 5 | 6) => ({
-  afterTwips: level === 1 ? undefined : level <= 3 ? 80 : 40,
-  beforeTwips: [480, 360, 280, 240, 220, 200][level - 1],
-  defaultSizeHalfPt: [48, 36, 28, 24, undefined, 20][level - 1],
-  outlineLevel: level - 1,
-  semiHidden: level > 2,
-  unhideWhenUsed: level > 1,
-});
-
-const QUOTED_FONT_PATTERN = /(["'])((?:(?!\1)[^\\]|\\.)*)\1/;
-
-export const parseFontFamily = (
-  fontFamily: string
-): Readonly<{ fontName: string; genericFontName: string }> => {
+export const parseFontFamily = (fontFamily: string) => {
   const fonts = fontFamily
     .split(',')
-    .map((font) => {
-      const trimmed = font.trim();
-      const quoted = trimmed.match(QUOTED_FONT_PATTERN)?.[2];
-
-      return quoted === undefined ? trimmed : quoted.replaceAll(/\\(.)/g, '$1');
+    .map((f) => {
+      const t = f.trim();
+      const q = t.match(QUOTED_FONT_RE)?.[2];
+      return q === undefined ? t : q.replaceAll(/\\(.)/g, '$1');
     })
-    .filter((font) => font.length > 0);
+    .filter(Boolean);
   const first = fonts[0] ?? DEFAULT_BODY_FONT;
-
   return { fontName: first, genericFontName: fonts.at(-1) ?? first };
 };
 
@@ -105,7 +144,6 @@ export const runStyleToStyleRun = (
     style.fontSizePt > 0
       ? pointToHalfPt(style.fontSizePt)
       : undefined;
-
   return {
     ...(backgroundColor ? { backgroundColor } : {}),
     ...(color ? { color } : {}),
@@ -117,24 +155,24 @@ export const runStyleToStyleRun = (
   };
 };
 
-const sameValue = (left: unknown, right: unknown) =>
-  typeof left === 'string' && typeof right === 'string'
-    ? left.toUpperCase() === right.toUpperCase()
-    : left === right;
+const sameVal = (a: unknown, b: unknown) =>
+  typeof a === 'string' && typeof b === 'string'
+    ? a.toUpperCase() === b.toUpperCase()
+    : a === b;
 
-const styleRunPropertiesXml = (
-  run: StyleRun,
-  grayHighlight = false,
-  includeSzCs = false
-) =>
-  writeRunPr({
+const rPrXml = (run: StyleRun, grayHighlight = false, includeSzCs = false) => {
+  const inner = writeRunPr({
     ...run,
     bold: run.strong,
     complexSize: includeSzCs ? run.fontSize : undefined,
     highlight: grayHighlight && !run.backgroundColor ? 'lightGray' : undefined,
-  });
+  })
+    .map((x) => x.xml)
+    .join('');
+  return inner ? `<w:rPr>${inner}</w:rPr>` : '<w:rPr/>';
+};
 
-export type DerivedStyle = Readonly<{
+type DerivedStyle = Readonly<{
   basedOn?: string;
   grayHighlight: boolean;
   id: string;
@@ -142,175 +180,23 @@ export type DerivedStyle = Readonly<{
   run: StyleRun;
 }>;
 
-const characterStyleXml = ({
+const charStyleXml = ({
   basedOn,
   grayHighlight,
   id,
   name,
   run,
 }: DerivedStyle) =>
-  el(
-    'w:style',
-    { 'w:type': 'character', 'w:customStyle': '1', 'w:styleId': id },
-    [
-      wordVal('name', name),
-      basedOn ? wordVal('basedOn', basedOn) : null,
-      el('w:rPr', undefined, styleRunPropertiesXml(run, grayHighlight)),
-    ]
-  );
+  `<w:style w:type="character" w:customStyle="1" w:styleId="${escapeXmlAttr(id)}"><w:name w:val="${escapeXmlAttr(name)}"/>` +
+  `${basedOn ? `<w:basedOn w:val="${escapeXmlAttr(basedOn)}"/>` : ''}${rPrXml(run, grayHighlight)}</w:style>`;
 
-const buildHeadingStyleXml = (
-  level: 1 | 2 | 3 | 4 | 5 | 6,
-  override: DocxParagraphStyle | undefined,
-  run: StyleRun
-): XmlRaw => {
-  const spec = headingSpec(level);
-  const before =
-    override?.marginTopPt !== undefined && override.marginTopPt >= 0
-      ? pointToTwip(override.marginTopPt)
-      : spec.beforeTwips;
-  const after =
-    override?.marginBottomPt !== undefined && override.marginBottomPt >= 0
-      ? pointToTwip(override.marginBottomPt)
-      : spec.afterTwips;
+const COMMENT_STYLES_XML =
+  '<w:style w:styleId="CommentReference" w:type="character"><w:name w:val="annotation reference"/><w:basedOn w:val="DefaultParagraphFont"/><w:rPr><w:sz w:val="16"/><w:szCs w:val="16"/></w:rPr></w:style>' +
+  '<w:style w:styleId="CommentText" w:type="paragraph"><w:name w:val="annotation text"/><w:basedOn w:val="Normal"/></w:style>';
+const FOOTNOTE_STYLES_XML =
+  '<w:style w:styleId="FootnoteReference" w:type="character"><w:name w:val="footnote reference"/><w:basedOn w:val="DefaultParagraphFont"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
+  '<w:style w:styleId="FootnoteText" w:type="paragraph"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>';
 
-  return el(
-    'w:style',
-    { 'w:styleId': `Heading${level}`, 'w:type': 'paragraph' },
-    [
-      wordVal('name', `heading ${level}`),
-      wordVal('basedOn', 'Normal'),
-      wordVal('next', 'Normal'),
-      wordVal('uiPriority', '9'),
-      spec.semiHidden ? el('w:semiHidden') : null,
-      spec.unhideWhenUsed ? el('w:unhideWhenUsed') : null,
-      el('w:qFormat'),
-      el('w:pPr', undefined, [
-        el('w:keepNext'),
-        el('w:keepLines'),
-        el('w:spacing', {
-          'w:before': before,
-          ...(after !== undefined ? { 'w:after': after } : {}),
-        }),
-        wordVal('outlineLvl', spec.outlineLevel),
-      ]),
-      el('w:rPr', undefined, styleRunPropertiesXml(run, false, true)),
-    ]
-  );
-};
-
-const auxStyleXml = (
-  styleId: string,
-  type: 'character' | 'paragraph',
-  name: string,
-  rPrChildren?: readonly XmlChild[]
-): XmlRaw =>
-  el('w:style', { 'w:styleId': styleId, 'w:type': type }, [
-    wordVal('name', name),
-    el('w:basedOn', {
-      'w:val': type === 'character' ? 'DefaultParagraphFont' : 'Normal',
-    }),
-    rPrChildren ? el('w:rPr', undefined, rPrChildren) : null,
-  ]);
-
-const buildBuiltinAuxiliaryStyles = (
-  includeCommentStyles: boolean,
-  includeFootnoteStyles: boolean
-): XmlChild[] => [
-  ...(includeCommentStyles
-    ? [
-        auxStyleXml('CommentReference', 'character', 'annotation reference', [
-          wordVal('sz', '16'),
-          wordVal('szCs', '16'),
-        ]),
-        auxStyleXml('CommentText', 'paragraph', 'annotation text'),
-      ]
-    : []),
-  ...(includeFootnoteStyles
-    ? [
-        auxStyleXml('FootnoteReference', 'character', 'footnote reference', [
-          wordVal('vertAlign', 'superscript'),
-        ]),
-        auxStyleXml('FootnoteText', 'paragraph', 'footnote text', [
-          wordVal('sz', '20'),
-          wordVal('szCs', '20'),
-        ]),
-      ]
-    : []),
-];
-
-const buildDocDefaultsXml = ({
-  bodyFont,
-  bodyFontSizeHalfPt,
-  bodyLineHeight,
-  bodyMarginBottomPt,
-  bodyMarginTopPt,
-  lang,
-}: Readonly<{
-  bodyFont: string;
-  bodyFontSizeHalfPt: number;
-  bodyLineHeight?: number;
-  bodyMarginBottomPt?: number;
-  bodyMarginTopPt?: number;
-  lang: string;
-}>): XmlRaw =>
-  el('w:docDefaults', undefined, [
-    el('w:rPrDefault', undefined, [
-      el('w:rPr', undefined, [
-        el('w:rFonts', {
-          'w:ascii': bodyFont,
-          'w:cstheme': 'minorBidi',
-          'w:eastAsiaTheme': 'minorHAnsi',
-          'w:hAnsiTheme': 'minorHAnsi',
-        }),
-        wordVal('sz', bodyFontSizeHalfPt),
-        wordVal('szCs', bodyFontSizeHalfPt),
-        el('w:lang', {
-          'w:bidi': 'ar-SA',
-          'w:eastAsia': lang,
-          'w:val': lang,
-        }),
-      ]),
-    ]),
-    el('w:pPrDefault', undefined, [
-      el('w:pPr', undefined, [
-        el('w:spacing', {
-          ...(typeof bodyMarginTopPt === 'number' &&
-          Number.isFinite(bodyMarginTopPt) &&
-          bodyMarginTopPt >= 0
-            ? { 'w:before': String(pointToTwip(bodyMarginTopPt)) }
-            : {}),
-          'w:after':
-            typeof bodyMarginBottomPt === 'number' &&
-            Number.isFinite(bodyMarginBottomPt) &&
-            bodyMarginBottomPt >= 0
-              ? String(pointToTwip(bodyMarginBottomPt))
-              : '120',
-          ...(typeof bodyLineHeight === 'number' &&
-          Number.isFinite(bodyLineHeight) &&
-          bodyLineHeight > 0
-            ? {
-                'w:line': String(Math.round(bodyLineHeight * 240)),
-                'w:lineRule': 'auto',
-              }
-            : { 'w:line': '240', 'w:lineRule': 'atLeast' }),
-        }),
-      ]),
-    ]),
-  ]);
-
-type RunStyleRequest = Readonly<{
-  hyperlink: boolean;
-  look: StyleRun;
-  paragraphStyle: string | undefined;
-  semantic: RunSemantic | undefined;
-}>;
-
-/**
- * Manages named Word paragraph/character styles (`Heading1`-`Heading6`,
- * `Quote`, `Hyperlink`, `HTMLCode`, `HTMLKeyboard`, `HTMLCodeKeyboard`, and
- * deduplicated `Plate Look` derived character styles) for one export.
- */
 export class WordStyles {
   private readonly codeRun: StyleRun;
   private readonly derived = new Map<string, DerivedStyle>();
@@ -325,10 +211,7 @@ export class WordStyles {
   private readonly keyboardRun: StyleRun;
   private readonly quoteBorderColor: string;
   private readonly quoteRun: StyleRun;
-  private readonly quoteSpacing: Readonly<{
-    after?: number;
-    before?: number;
-  }>;
+  private readonly quoteSpacing: Readonly<{ after?: number; before?: number }>;
   private readonly tableLooks = new Map<
     string,
     Readonly<{ headerBackgroundColor: string; id: string; name: string }>
@@ -356,50 +239,36 @@ export class WordStyles {
           : undefined,
     };
     const customLink = runStyleToStyleRun(styles?.link, registerFont);
-
     this.hyperlinkRun = {
       ...customLink,
       color: customLink.color ?? '0000FF',
       underline: customLink.underline ?? true,
     };
     this.headingStyles = styles?.headings ?? {};
-
     for (const level of [1, 2, 3, 4, 5, 6] as const) {
-      const spec = headingSpec(level);
-      const override = runStyleToStyleRun(
-        this.headingStyles[level]?.run,
-        registerFont
-      );
-
+      const defSz = HEADING_SIZE[level - 1];
       this.headingRuns.set(level, {
-        ...(spec.defaultSizeHalfPt !== undefined
-          ? { fontSize: spec.defaultSizeHalfPt }
-          : {}),
+        ...(defSz !== undefined ? { fontSize: defSz } : {}),
         strong: true,
-        ...override,
+        ...runStyleToStyleRun(this.headingStyles[level]?.run, registerFont),
       });
     }
   }
 
-  private semanticRun(semantic: RunSemantic): StyleRun {
-    return semantic === 'codeKeyboard'
+  private semanticRun(s: RunSemantic): StyleRun {
+    return s === 'codeKeyboard'
       ? { ...this.keyboardRun, ...this.codeRun }
-      : semantic === 'code'
+      : s === 'code'
         ? this.codeRun
         : this.keyboardRun;
   }
 
-  private paragraphRun(paragraphStyle: string | undefined): StyleRun {
-    if (paragraphStyle === 'Quote') return this.quoteRun;
-    const match = paragraphStyle?.match(/^Heading([1-6])$/);
-
-    if (match) {
-      return (
-        this.headingRuns.get(Number(match[1]) as 1 | 2 | 3 | 4 | 5 | 6) ?? {}
-      );
-    }
-
-    return {};
+  private paragraphRun(ps: string | undefined): StyleRun {
+    if (ps === 'Quote') return this.quoteRun;
+    const m = ps?.match(/^Heading([1-6])$/);
+    return m
+      ? (this.headingRuns.get(Number(m[1]) as 1 | 2 | 3 | 4 | 5 | 6) ?? {})
+      : {};
   }
 
   runStyle({
@@ -407,29 +276,27 @@ export class WordStyles {
     look,
     paragraphStyle,
     semantic,
-  }: RunStyleRequest): string | undefined {
+  }: Readonly<{
+    hyperlink: boolean;
+    look: StyleRun;
+    paragraphStyle: string | undefined;
+    semantic: RunSemantic | undefined;
+  }>): string | undefined {
     const paragraph = this.paragraphRun(paragraphStyle);
     const named = semantic ? this.semanticRun(semantic) : undefined;
     const base = named ?? (hyperlink ? this.hyperlinkRun : {});
     const chained: StyleRun = { ...paragraph, ...base };
-    const remainder: { -readonly [Key in StyleRunKey]?: StyleRun[Key] } = {};
-
+    const remainder: { -readonly [K in StyleRunKey]?: StyleRun[K] } = {};
     for (const key of VALUE_KEYS) {
-      const value = look[key];
-
-      if (value !== undefined && !sameValue(value, chained[key])) {
-        Object.assign(remainder, { [key]: value });
+      const val = look[key];
+      if (val !== undefined && !sameVal(val, chained[key])) {
+        Object.assign(remainder, { [key]: val });
       }
     }
-
-    const paragraphStrong = paragraph.strong === true;
-    const baseStrong = base.strong === true;
-    // Word toggles bold once for each style level that sets it, so two cancel.
-    const cancelled = paragraphStrong && baseStrong;
-
-    if (look.strong === true && !paragraphStrong && !baseStrong) {
-      remainder.strong = true;
-    }
+    const pStrong = paragraph.strong === true;
+    const bStrong = base.strong === true;
+    const cancelled = pStrong && bStrong;
+    if (look.strong === true && !pStrong && !bStrong) remainder.strong = true;
     for (const flag of ['italic', 'underline'] as const) {
       if (
         look[flag] === true &&
@@ -450,29 +317,26 @@ export class WordStyles {
           ? 'Hyperlink'
           : undefined;
     }
-
-    const family = semantic ? SEMANTIC_STYLES[semantic].name : LOOK_FAMILY;
+    const family = semantic ? SEMANTIC_STYLES[semantic].name : 'Plate Look';
     const detached = Boolean(named && (hyperlink || cancelled));
     const basedOn = hyperlink
       ? 'Hyperlink'
       : semantic && !detached
         ? SEMANTIC_STYLES[semantic].id
         : undefined;
-    const { strong: _strong, ...unbold } = named ?? {};
+    const { strong: _s, ...unbold } = named ?? {};
     const run: StyleRun = detached
       ? { ...(cancelled ? unbold : named), ...remainder }
       : remainder;
     const key = JSON.stringify([
       family,
       basedOn,
-      STYLE_RUN_KEYS.map((name) => run[name] ?? null),
+      STYLE_RUN_KEYS.map((k) => run[k] ?? null),
     ]);
     let style = this.derived.get(key);
-
     if (!style) {
       const size = (this.familySizes.get(family) ?? 0) + 1;
       const name = size === 1 ? family : `${family} ${size}`;
-
       this.familySizes.set(family, size);
       style = {
         basedOn,
@@ -483,19 +347,15 @@ export class WordStyles {
       };
       this.derived.set(key, style);
     }
-
     return style.id;
   }
 
-  tableHeaderStyle(backgroundColor: string): string {
-    const key = backgroundColor.toUpperCase();
+  tableHeaderStyle(bg: string): string {
+    const key = bg.toUpperCase();
     let style = this.tableLooks.get(key);
-
     if (!style) {
       const size = this.tableLooks.size + 1;
-      const name =
-        size === 1 ? TABLE_LOOK_FAMILY : `${TABLE_LOOK_FAMILY} ${size}`;
-
+      const name = size === 1 ? 'Plate Look Table' : `Plate Look Table ${size}`;
       style = {
         headerBackgroundColor: key,
         id: name.replaceAll(' ', ''),
@@ -503,7 +363,6 @@ export class WordStyles {
       };
       this.tableLooks.set(key, style);
     }
-
     return style.id;
   }
 
@@ -526,131 +385,88 @@ export class WordStyles {
     includeFootnoteStyles?: boolean;
     lang?: string;
   }>): string {
-    const headingNodes = ([1, 2, 3, 4, 5, 6] as const).map((level) =>
-      buildHeadingStyleXml(
-        level,
-        this.headingStyles[level],
-        this.headingRuns.get(level) ?? { strong: true }
-      )
-    );
+    const beforeAttr =
+      typeof bodyMarginTopPt === 'number' &&
+      Number.isFinite(bodyMarginTopPt) &&
+      bodyMarginTopPt >= 0
+        ? ` w:before="${pointToTwip(bodyMarginTopPt)}"`
+        : '';
+    const afterVal =
+      typeof bodyMarginBottomPt === 'number' &&
+      Number.isFinite(bodyMarginBottomPt) &&
+      bodyMarginBottomPt >= 0
+        ? pointToTwip(bodyMarginBottomPt)
+        : 120;
+    const lineAttrs =
+      typeof bodyLineHeight === 'number' &&
+      Number.isFinite(bodyLineHeight) &&
+      bodyLineHeight > 0
+        ? ` w:line="${Math.round(bodyLineHeight * 240)}" w:lineRule="auto"`
+        : ' w:line="240" w:lineRule="atLeast"';
+    const eLang = escapeXmlAttr(lang);
+    const docDefaults =
+      `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${escapeXmlAttr(bodyFont)}" w:cstheme="minorBidi" w:eastAsiaTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/>` +
+      `<w:sz w:val="${bodyFontSizeHalfPt}"/><w:szCs w:val="${bodyFontSizeHalfPt}"/><w:lang w:bidi="ar-SA" w:eastAsia="${eLang}" w:val="${eLang}"/></w:rPr></w:rPrDefault>` +
+      `<w:pPrDefault><w:pPr><w:spacing${beforeAttr} w:after="${afterVal}"${lineAttrs}/></w:pPr></w:pPrDefault></w:docDefaults>`;
 
-    const quoteSpacingNode =
+    const headings = ([1, 2, 3, 4, 5, 6] as const)
+      .map((lvl) => {
+        const ov = this.headingStyles[lvl];
+        const bef =
+          ov?.marginTopPt !== undefined && ov.marginTopPt >= 0
+            ? pointToTwip(ov.marginTopPt)
+            : HEADING_BEFORE[lvl - 1];
+        const aft =
+          ov?.marginBottomPt !== undefined && ov.marginBottomPt >= 0
+            ? pointToTwip(ov.marginBottomPt)
+            : lvl === 1
+              ? undefined
+              : lvl <= 3
+                ? 80
+                : 40;
+        return (
+          `<w:style w:styleId="Heading${lvl}" w:type="paragraph"><w:name w:val="heading ${lvl}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/>` +
+          `${lvl > 2 ? '<w:semiHidden/>' : ''}${lvl > 1 ? '<w:unhideWhenUsed/>' : ''}<w:qFormat/>` +
+          `<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="${bef}"${aft !== undefined ? ` w:after="${aft}"` : ''}/><w:outlineLvl w:val="${lvl - 1}"/></w:pPr>` +
+          `${rPrXml(this.headingRuns.get(lvl) ?? { strong: true }, false, true)}</w:style>`
+        );
+      })
+      .join('');
+
+    const qSp =
       this.quoteSpacing.before !== undefined ||
       this.quoteSpacing.after !== undefined
-        ? el('w:spacing', {
-            ...(this.quoteSpacing.before !== undefined
-              ? { 'w:before': this.quoteSpacing.before }
-              : {}),
-            ...(this.quoteSpacing.after !== undefined
-              ? { 'w:after': this.quoteSpacing.after }
-              : {}),
-          })
-        : null;
-
-    const quoteStyle = el(
-      'w:style',
-      { 'w:styleId': 'Quote', 'w:type': 'paragraph' },
-      [
-        wordVal('name', 'Quote'),
-        wordVal('basedOn', 'Normal'),
-        wordVal('next', 'Normal'),
-        el('w:qFormat'),
-        el('w:pPr', undefined, [
-          el('w:pBdr', undefined, [
-            el('w:left', {
-              'w:color': this.quoteBorderColor,
-              'w:space': '4',
-              'w:sz': '18',
-              'w:val': 'single',
-            }),
-          ]),
-          quoteSpacingNode,
-          el('w:ind', { 'w:left': '284' }),
-        ]),
-        el('w:rPr', undefined, styleRunPropertiesXml(this.quoteRun)),
-      ]
-    );
-
-    const preformattedStyle = el(
-      'w:style',
-      { 'w:styleId': 'HTMLPreformatted', 'w:type': 'paragraph' },
-      [
-        wordVal('name', 'HTML Preformatted'),
-        wordVal('basedOn', 'Normal'),
-        el('w:rPr', undefined, [
-          el('w:rFonts', {
-            'w:ascii': 'Courier New',
-            'w:hAnsi': 'Courier New',
-          }),
-        ]),
-      ]
-    );
-
-    const hyperlinkStyle = el(
-      'w:style',
-      { 'w:styleId': 'Hyperlink', 'w:type': 'character' },
-      [
-        wordVal('name', 'Hyperlink'),
-        el('w:rPr', undefined, styleRunPropertiesXml(this.hyperlinkRun)),
-      ]
-    );
-
-    const semanticNodes = (['code', 'keyboard', 'codeKeyboard'] as const).map(
-      (semantic) =>
-        characterStyleXml({
-          ...SEMANTIC_STYLES[semantic],
+        ? `<w:spacing${this.quoteSpacing.before !== undefined ? ` w:before="${this.quoteSpacing.before}"` : ''}${this.quoteSpacing.after !== undefined ? ` w:after="${this.quoteSpacing.after}"` : ''}/>`
+        : '';
+    const quoteXml =
+      `<w:style w:styleId="Quote" w:type="paragraph"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>` +
+      `<w:pPr><w:pBdr><w:left w:color="${this.quoteBorderColor}" w:space="4" w:sz="18" w:val="single"/></w:pBdr>${qSp}<w:ind w:left="284"/></w:pPr>${rPrXml(this.quoteRun)}</w:style>`;
+    const preXml =
+      '<w:style w:styleId="HTMLPreformatted" w:type="paragraph"><w:name w:val="HTML Preformatted"/><w:basedOn w:val="Normal"/>' +
+      '<w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/></w:rPr></w:style>';
+    const semXml = (['code', 'keyboard', 'codeKeyboard'] as const)
+      .map((s) =>
+        charStyleXml({
+          ...SEMANTIC_STYLES[s],
           grayHighlight: true,
-          run: this.semanticRun(semantic),
+          run: this.semanticRun(s),
         })
-    );
-
-    const derivedNodes = [...this.derived.values()].map(characterStyleXml);
-    const tableLookNodes = [...this.tableLooks.values()].map(
-      ({ headerBackgroundColor, id, name }) =>
-        el(
-          'w:style',
-          { 'w:customStyle': '1', 'w:styleId': id, 'w:type': 'table' },
-          [
-            wordVal('name', name),
-            el('w:tblStylePr', { 'w:type': 'firstRow' }, [
-              el('w:tcPr', undefined, [
-                el('w:shd', {
-                  'w:color': 'auto',
-                  'w:fill': headerBackgroundColor,
-                  'w:val': 'clear',
-                }),
-              ]),
-            ]),
-          ]
-        )
-    );
-
-    return xmlDocument(
-      el(
-        'w:styles',
-        { 'xmlns:r': RELATIONSHIPS_NAMESPACE, 'xmlns:w': WORD_MAIN_NAMESPACE },
-        [
-          buildDocDefaultsXml({
-            bodyFont,
-            bodyFontSizeHalfPt,
-            bodyLineHeight,
-            bodyMarginBottomPt,
-            bodyMarginTopPt,
-            lang,
-          }),
-          hyperlinkStyle,
-          ...buildBuiltinAuxiliaryStyles(
-            includeCommentStyles,
-            includeFootnoteStyles
-          ),
-          ...headingNodes,
-          quoteStyle,
-          preformattedStyle,
-          ...semanticNodes,
-          ...derivedNodes,
-          ...tableLookNodes,
-        ]
       )
+      .join('');
+    const derivedXml = [...this.derived.values()].map(charStyleXml).join('');
+    const tblXml = [...this.tableLooks.values()]
+      .map(
+        ({ headerBackgroundColor, id, name }) =>
+          `<w:style w:customStyle="1" w:styleId="${escapeXmlAttr(id)}" w:type="table"><w:name w:val="${escapeXmlAttr(name)}"/>` +
+          `<w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:color="auto" w:fill="${headerBackgroundColor}" w:val="clear"/></w:tcPr></w:tblStylePr></w:style>`
+      )
+      .join('');
+
+    return (
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles xmlns:r="${RELATIONSHIPS_NAMESPACE}" xmlns:w="${WORD_MAIN_NAMESPACE}">` +
+      `${docDefaults}<w:style w:styleId="Hyperlink" w:type="character"><w:name w:val="Hyperlink"/>${rPrXml(this.hyperlinkRun)}</w:style>` +
+      `${includeCommentStyles ? COMMENT_STYLES_XML : ''}${includeFootnoteStyles ? FOOTNOTE_STYLES_XML : ''}` +
+      `${headings}${quoteXml}${preXml}${semXml}${derivedXml}${tblXml}</w:styles>`
     );
   }
 }

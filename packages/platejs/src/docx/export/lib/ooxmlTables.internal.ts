@@ -1,4 +1,5 @@
 import { parseCssColorToHex } from '../../internal/colors';
+import { MIN_NARROWED_WIDTH } from '../../internal/pageLayout';
 import {
   TABLE_BORDER_SIDES,
   writeCellBorders,
@@ -7,157 +8,116 @@ import { pixelToTwip, pointToTwip } from '../../internal/units';
 import {
   writeCellPr,
   writeCellSpan,
-  writeTableIndent,
   writeRowPr,
+  writeTableIndent,
 } from '../../internal/wordProperties';
-import {
-  wordVal,
-  el,
-  type XmlChild,
-  type XmlRaw,
-} from '../../internal/xmlTree';
+import { el, raw, type XmlRaw } from '../../internal/xmlTree';
 import type {
-  CompiledTable,
   CompiledBlock,
+  CompiledTable,
   CompiledTableRow,
 } from './compileAst';
+import {
+  mergeRunStyles,
+  narrowedWidth,
+  type OoxmlBuildContext,
+  type ScopeContext,
+  TABLE_CELL_MARGIN,
+} from './ooxmlBuilder';
 import {
   buildReviewBookmarkEnds,
   buildReviewBookmarkStarts,
   mergeBlockReviewBookmarks,
-} from './ooxmlBlocks.internal';
-import {
-  type OoxmlBuildContext,
-  type ScopeContext,
-  mergeRunStyles,
-} from './ooxmlContext.internal';
-import {
-  MIN_NARROWED_WIDTH,
-  narrowedWidth,
-  TABLE_CELL_MARGIN,
-} from './ooxmlPageContext.internal';
-import type { DocxRunStyle } from './styles';
+} from './ooxmlStory.internal';
+import type { DocxRunStyle } from './wordStyles';
 
 const sumTwips = (values: readonly number[]) =>
-  values.reduce((sum, w) => sum + w, 0);
+  values.reduce((s, w) => s + w, 0);
+const joinXml = (items: ReadonlyArray<XmlRaw | null | undefined>) =>
+  items.map((x) => x?.xml ?? '').join('');
 
 const scaleColumnWidthsTwips = (
   rawTwips: readonly number[],
-  maximumWidth: number
+  maxWidth: number
 ): number[] => {
   const count = rawTwips.length;
-
   if (count === 0) return [];
   const floor = Math.min(
     MIN_NARROWED_WIDTH,
-    Math.max(1, Math.floor(maximumWidth / count))
+    Math.max(1, Math.floor(maxWidth / count))
   );
   const result = new Array<number>(count).fill(0);
   const locked = new Array<boolean>(count).fill(false);
-  let remainingBudget = maximumWidth;
+  let remaining = maxWidth;
 
   while (true) {
-    let unlockedRawSum = 0;
-
+    let unlockedSum = 0;
     for (let i = 0; i < count; i += 1) {
-      if (!locked[i]) unlockedRawSum += rawTwips[i];
+      if (!locked[i]) unlockedSum += rawTwips[i];
     }
-    if (unlockedRawSum <= 0) break;
-
-    let newlyLockedCount = 0;
-
+    if (unlockedSum <= 0) break;
+    let newlyLocked = 0;
     for (let i = 0; i < count; i += 1) {
-      if (locked[i]) continue;
-      if ((rawTwips[i] / unlockedRawSum) * remainingBudget <= floor) {
+      if (!locked[i] && (rawTwips[i] / unlockedSum) * remaining <= floor) {
         result[i] = floor;
         locked[i] = true;
-        newlyLockedCount += 1;
+        newlyLocked += 1;
       }
     }
-    if (newlyLockedCount > 0) {
-      remainingBudget -= newlyLockedCount * floor;
+    if (newlyLocked > 0) {
+      remaining -= newlyLocked * floor;
       continue;
     }
-
     let allocated = 0;
-    let largestUnlocked = -1;
-
+    let largest = -1;
     for (let i = 0; i < count; i += 1) {
       if (locked[i]) continue;
-      const floored = Math.max(
+      result[i] = Math.max(
         floor,
-        Math.floor((rawTwips[i] / unlockedRawSum) * remainingBudget)
+        Math.floor((rawTwips[i] / unlockedSum) * remaining)
       );
-
-      result[i] = floored;
-      allocated += floored;
-      if (largestUnlocked === -1 || rawTwips[i] > rawTwips[largestUnlocked]) {
-        largestUnlocked = i;
-      }
+      allocated += result[i];
+      if (largest === -1 || rawTwips[i] > rawTwips[largest]) largest = i;
     }
-    let excess = allocated - remainingBudget;
-
-    if (excess > 0 && largestUnlocked >= 0) {
-      result[largestUnlocked] = Math.max(
-        floor,
-        result[largestUnlocked] - excess
-      );
-      excess = sumTwips(result) - maximumWidth;
+    let excess = allocated - remaining;
+    if (excess > 0 && largest >= 0) {
+      result[largest] = Math.max(floor, result[largest] - excess);
+      excess = sumTwips(result) - maxWidth;
     }
     for (let i = 0; i < count && excess > 0; i += 1) {
       const delta = Math.min(Math.max(0, result[i] - floor), excess);
-
       result[i] -= delta;
       excess -= delta;
     }
     break;
   }
-
   return result;
 };
 
-const resolveTableColumnWidths = (
-  table: CompiledTable,
-  maximumWidth: number
-): Readonly<{
-  colWidthsTwips: number[];
-  numCols: number;
-  totalTableWidth: number;
-  widthScale: number;
-}> => {
+const resolveTableColumnWidths = (table: CompiledTable, maxWidth: number) => {
   let numCols = table.columnWidthsPx?.length ?? 0;
-
   for (const row of table.rows) {
-    let rowCols = 0;
-
-    for (const cell of row.cells) rowCols += Math.max(1, cell.colSpan ?? 1);
-    if (rowCols > numCols) numCols = rowCols;
+    let cols = 0;
+    for (const c of row.cells) cols += Math.max(1, c.colSpan ?? 1);
+    if (cols > numCols) numCols = cols;
   }
   numCols = Math.max(1, numCols);
-
   let colWidthsTwips: number[];
   let widthScale = 1;
-
   if (
-    table.columnWidthsPx &&
-    table.columnWidthsPx.length === numCols &&
+    table.columnWidthsPx?.length === numCols &&
     table.columnWidthsPx.every((w) => Number.isFinite(w) && w > 0)
   ) {
-    const rawTwips = table.columnWidthsPx.map(pixelToTwip);
-    const totalRaw = sumTwips(rawTwips);
-
-    if (totalRaw > maximumWidth || table.isCallout) {
-      colWidthsTwips = scaleColumnWidthsTwips(rawTwips, maximumWidth);
+    const rawW = table.columnWidthsPx.map(pixelToTwip);
+    const totalRaw = sumTwips(rawW);
+    if (totalRaw > maxWidth || table.isCallout) {
+      colWidthsTwips = scaleColumnWidthsTwips(rawW, maxWidth);
       widthScale = totalRaw > 0 ? sumTwips(colWidthsTwips) / totalRaw : 1;
-    } else {
-      colWidthsTwips = rawTwips;
-    }
+    } else colWidthsTwips = rawW;
   } else {
-    const equal = Math.max(1, Math.floor(maximumWidth / numCols));
-
+    const equal = Math.max(1, Math.floor(maxWidth / numCols));
     colWidthsTwips = Array.from({ length: numCols }, () => equal);
   }
-
   return {
     colWidthsTwips,
     numCols,
@@ -165,242 +125,6 @@ const resolveTableColumnWidths = (
     widthScale,
   };
 };
-
-const buildTablePropertiesAndGrid = (
-  ctx: OoxmlBuildContext,
-  table: CompiledTable,
-  scope: ScopeContext,
-  layout: Readonly<{
-    borderless: boolean;
-    cellMargin: number;
-    colWidthsTwips: readonly number[];
-    defaultBorderColor: string;
-    numCols: number;
-    tableHeaderStyleId: string | undefined;
-    totalTableWidth: number;
-    widthScale: number;
-  }>
-): Readonly<{ tblGrid: XmlRaw; tblPrChildren: XmlChild[] }> => {
-  const {
-    borderless,
-    cellMargin,
-    colWidthsTwips,
-    defaultBorderColor,
-    numCols,
-    tableHeaderStyleId,
-    totalTableWidth,
-    widthScale,
-  } = layout;
-
-  const borderAttrs = borderless
-    ? { 'w:color': 'auto', 'w:space': '0', 'w:sz': '0', 'w:val': 'none' }
-    : {
-        'w:color': defaultBorderColor,
-        'w:space': '0',
-        'w:sz': '2',
-        'w:val': 'single',
-      };
-
-  const buildTblPrBase = (
-    tblWidth: number,
-    marginLeftPx: number | undefined
-  ): XmlChild[] => [
-    tableHeaderStyleId ? wordVal('tblStyle', tableHeaderStyleId) : null,
-    el('w:tblW', { 'w:w': tblWidth, 'w:type': 'dxa' }),
-    wordVal('jc', 'center'),
-    el('w:tblCellSpacing', { 'w:type': 'dxa', 'w:w': '0' }),
-    ...writeTableIndent(marginLeftPx),
-    el(
-      'w:tblBorders',
-      undefined,
-      TABLE_BORDER_SIDES.map((side) => el(`w:${side}`, borderAttrs))
-    ),
-    el('w:tblCellMar', undefined, [
-      el('w:top', { 'w:type': 'dxa', 'w:w': Math.round(cellMargin / 2) }),
-      el('w:left', { 'w:type': 'dxa', 'w:w': cellMargin }),
-      el('w:bottom', { 'w:type': 'dxa', 'w:w': Math.round(cellMargin / 2) }),
-      el('w:right', { 'w:type': 'dxa', 'w:w': cellMargin }),
-    ]),
-    tableHeaderStyleId
-      ? el('w:tblLook', {
-          'w:firstColumn': '0',
-          'w:firstRow': '1',
-          'w:lastColumn': '0',
-          'w:lastRow': '0',
-          'w:noHBand': '1',
-          'w:noVBand': '1',
-        })
-      : null,
-  ];
-
-  const firstRowCells = table.rows[0]?.cells ?? [];
-  const firstColumnRevision = firstRowCells.find(
-    (cell) => cell.cellRevision !== undefined
-  )?.cellRevision?.revision;
-
-  let tblPrChangeEl: XmlChild = null;
-
-  if (table.propertyRevision) {
-    let prevTotalWidth = totalTableWidth;
-
-    if (table.propertyRevision.acceptedWidthsPx?.length) {
-      const rawPrevTwips =
-        table.propertyRevision.acceptedWidthsPx.map(pixelToTwip);
-      const rawPrevTotal = sumTwips(rawPrevTwips);
-      const scaledPrevTwips =
-        rawPrevTotal > scope.maximumWidth || table.isCallout
-          ? scaleColumnWidthsTwips(rawPrevTwips, scope.maximumWidth)
-          : rawPrevTwips;
-
-      prevTotalWidth = sumTwips(scaledPrevTwips);
-    } else if (table.gridRevision && !firstColumnRevision) {
-      prevTotalWidth =
-        Math.max(1, Math.floor(scope.maximumWidth / numCols)) * numCols;
-    }
-    tblPrChangeEl = el(
-      'w:tblPrChange',
-      ctx.revisionAttrs(table.propertyRevision.revision),
-      [
-        el(
-          'w:tblPr',
-          undefined,
-          buildTblPrBase(
-            prevTotalWidth,
-            table.propertyRevision.acceptedMarginLeftPx
-          )
-        ),
-      ]
-    );
-  }
-
-  const gridChangeRevision =
-    table.gridRevision?.revision ?? firstColumnRevision;
-  let tblGridChangeEl: XmlChild = null;
-
-  if (gridChangeRevision) {
-    const equalColWidth = Math.max(1, Math.floor(scope.maximumWidth / numCols));
-    const acceptedColWidthsTwips = table.gridRevision?.acceptedWidthsPx?.length
-      ? table.gridRevision.acceptedWidthsPx.map((w) =>
-          Math.max(1, Math.round(pixelToTwip(w) * widthScale))
-        )
-      : firstColumnRevision
-        ? colWidthsTwips.filter(
-            (_w, idx) => firstRowCells[idx]?.cellRevision?.kind !== 'ins'
-          )
-        : Array.from({ length: numCols }, () => equalColWidth);
-
-    if (acceptedColWidthsTwips.length > 0) {
-      // ECMA-376 CT_TblGridChange extends CT_Markup (only w:id, no w:author/w:date).
-      tblGridChangeEl = el(
-        'w:tblGridChange',
-        { 'w:id': gridChangeRevision.id + ctx.revisionIdOffset },
-        [
-          el(
-            'w:tblGrid',
-            undefined,
-            acceptedColWidthsTwips.map((w) => el('w:gridCol', { 'w:w': w }))
-          ),
-        ]
-      );
-    }
-  }
-
-  return {
-    tblGrid: el('w:tblGrid', undefined, [
-      ...colWidthsTwips.map((w) => el('w:gridCol', { 'w:w': w })),
-      tblGridChangeEl,
-    ]),
-    tblPrChildren: [
-      ...buildTblPrBase(totalTableWidth, table.marginLeftPx),
-      tblPrChangeEl,
-    ],
-  };
-};
-
-type CompiledTableCell = CompiledTable['rows'][number]['cells'][number];
-
-const buildCellPrChildren = ({
-  bgHex,
-  cell,
-  cellBorders,
-  cellWidthTwips,
-  colSpan,
-  ctx,
-  defaultBorderColor,
-  isFirstRow,
-  rowSpan,
-  styleHeaderBgHex,
-  tableHeaderStyleId,
-}: Readonly<{
-  bgHex: string | undefined;
-  cell: CompiledTableCell;
-  cellBorders: CompiledTableCell['borders'];
-  cellWidthTwips: number;
-  colSpan: number;
-  ctx: OoxmlBuildContext;
-  defaultBorderColor: string;
-  isFirstRow: boolean;
-  rowSpan: number;
-  styleHeaderBgHex: string | undefined;
-  tableHeaderStyleId: string | undefined;
-}>): XmlChild[] => {
-  const tcWNode =
-    cell.widthPct !== undefined &&
-    Number.isFinite(cell.widthPct) &&
-    cell.widthPct > 0
-      ? el('w:tcW', { 'w:w': Math.round(cell.widthPct * 50), 'w:type': 'pct' })
-      : el('w:tcW', { 'w:w': cellWidthTwips, 'w:type': 'dxa' });
-
-  const buildTcPrBase = (
-    borders: CompiledTableCell['borders'],
-    fillHex: string | undefined,
-    vAlign: CompiledTableCell['verticalAlign']
-  ): XmlChild[] => [
-    tcWNode,
-    ...writeCellSpan(colSpan, rowSpan > 1 ? 'restart' : undefined),
-    writeCellBorders(borders, defaultBorderColor),
-    ...writeCellPr(fillHex, vAlign),
-  ];
-
-  let tcPrChangeEl: XmlChild = null;
-
-  if (cell.propertyRevision) {
-    const prevBgHex =
-      parseCssColorToHex(cell.propertyRevision.acceptedBackgroundColor) ??
-      (cell.header && !(isFirstRow && tableHeaderStyleId)
-        ? styleHeaderBgHex
-        : undefined);
-
-    tcPrChangeEl = el(
-      'w:tcPrChange',
-      ctx.revisionAttrs(cell.propertyRevision.revision),
-      [
-        el(
-          'w:tcPr',
-          undefined,
-          buildTcPrBase(
-            cell.propertyRevision.acceptedBorders,
-            prevBgHex,
-            cell.propertyRevision.acceptedVerticalAlign
-          )
-        ),
-      ]
-    );
-  }
-
-  return [
-    ...buildTcPrBase(cellBorders, bgHex, cell.verticalAlign),
-    cell.cellRevision?.kind === 'ins'
-      ? el('w:cellIns', ctx.revisionAttrs(cell.cellRevision.revision))
-      : null,
-    cell.cellRevision?.kind === 'del'
-      ? el('w:cellDel', ctx.revisionAttrs(cell.cellRevision.revision))
-      : null,
-    tcPrChangeEl,
-  ];
-};
-
-type TableRowSpanState = { colSpan: number; rowSpan: number };
 
 export const buildTableXml = (
   ctx: OoxmlBuildContext,
@@ -414,18 +138,15 @@ export const buildTableXml = (
   reviewEnds?: readonly string[]
 ): XmlRaw => {
   const { styles } = ctx;
-  const borderless = table.borders === 'none';
-  const calloutVariantStyle =
+  const calloutVariant =
     table.isCallout &&
     table.calloutVariant &&
     styles?.callout?.variants &&
     Object.hasOwn(styles.callout.variants, table.calloutVariant)
       ? styles.callout.variants[table.calloutVariant]
       : undefined;
-  const calloutVariantBorderHex = parseCssColorToHex(
-    calloutVariantStyle?.borderColor
-  );
-  const defaultBorderColor =
+  const calloutBorderHex = parseCssColorToHex(calloutVariant?.borderColor);
+  const defaultBorder =
     parseCssColorToHex(styles?.table?.borderColor) ?? '000000';
   const cellMargin =
     typeof styles?.table?.cellPaddingPt === 'number' &&
@@ -436,96 +157,122 @@ export const buildTableXml = (
 
   const { colWidthsTwips, numCols, totalTableWidth, widthScale } =
     resolveTableColumnWidths(table, scope.maximumWidth);
-
-  const styleHeaderBgHex = table.isCallout
+  const styleHeaderBg = table.isCallout
     ? undefined
     : parseCssColorToHex(styles?.table?.header?.backgroundColor);
   const firstRow = table.rows[0];
-  const firstRowIsHeader =
-    firstRow !== undefined &&
-    firstRow.cells.length > 0 &&
-    (firstRow.header === true ||
-      firstRow.cells.every((cell) => cell.header === true));
-  const tableHeaderStyleId =
-    styleHeaderBgHex !== undefined &&
+  const firstRowIsHeader = Boolean(
+    firstRow?.cells.length &&
+    (firstRow.header === true || firstRow.cells.every((c) => c.header === true))
+  );
+  const headerStyleId =
+    styleHeaderBg !== undefined &&
     firstRowIsHeader &&
-    firstRow.cells.some((cell) => !parseCssColorToHex(cell.backgroundColor))
-      ? ctx.wordStyles.tableHeaderStyle(styleHeaderBgHex)
+    firstRow.cells.some((c) => !parseCssColorToHex(c.backgroundColor))
+      ? ctx.wordStyles.tableHeaderStyle(styleHeaderBg)
       : undefined;
 
-  const { tblGrid, tblPrChildren } = buildTablePropertiesAndGrid(
-    ctx,
-    table,
-    scope,
-    {
-      borderless,
-      cellMargin,
-      colWidthsTwips,
-      defaultBorderColor,
-      numCols,
-      tableHeaderStyleId,
-      totalTableWidth,
-      widthScale,
+  const bAttr =
+    table.borders === 'none'
+      ? 'w:color="auto" w:space="0" w:sz="0" w:val="none"'
+      : `w:color="${defaultBorder}" w:space="0" w:sz="2" w:val="single"`;
+  const bordersXml = `<w:tblBorders>${TABLE_BORDER_SIDES.map((s) => `<w:${s} ${bAttr}/>`).join('')}</w:tblBorders>`;
+  const halfMargin = Math.round(cellMargin / 2);
+  const cellMarXml =
+    `<w:tblCellMar><w:top w:type="dxa" w:w="${halfMargin}"/><w:left w:type="dxa" w:w="${cellMargin}"/>` +
+    `<w:bottom w:type="dxa" w:w="${halfMargin}"/><w:right w:type="dxa" w:w="${cellMargin}"/></w:tblCellMar>`;
+  const tblLookXml = headerStyleId
+    ? '<w:tblLook w:firstColumn="0" w:firstRow="1" w:lastColumn="0" w:lastRow="0" w:noHBand="1" w:noVBand="1"/>'
+    : '';
+
+  const tblPrBase = (w: number, marginLeftPx: number | undefined) =>
+    `${headerStyleId ? `<w:tblStyle w:val="${headerStyleId}"/>` : ''}<w:tblW w:w="${w}" w:type="dxa"/><w:jc w:val="center"/>` +
+    `<w:tblCellSpacing w:type="dxa" w:w="0"/>${joinXml(writeTableIndent(marginLeftPx))}${bordersXml}${cellMarXml}${tblLookXml}`;
+
+  const firstRowCells = table.rows[0]?.cells ?? [];
+  const firstColRev = firstRowCells.find((c) => c.cellRevision !== undefined)
+    ?.cellRevision?.revision;
+
+  let tblPrChange = '';
+  if (table.propertyRevision) {
+    let prevTotal = totalTableWidth;
+    if (table.propertyRevision.acceptedWidthsPx?.length) {
+      const rp = table.propertyRevision.acceptedWidthsPx.map(pixelToTwip);
+      prevTotal = sumTwips(
+        sumTwips(rp) > scope.maximumWidth || table.isCallout
+          ? scaleColumnWidthsTwips(rp, scope.maximumWidth)
+          : rp
+      );
+    } else if (table.gridRevision && !firstColRev) {
+      prevTotal =
+        Math.max(1, Math.floor(scope.maximumWidth / numCols)) * numCols;
     }
-  );
+    tblPrChange = el(
+      'w:tblPrChange',
+      ctx.revisionAttrs(table.propertyRevision.revision),
+      [
+        raw(
+          `<w:tblPr>${tblPrBase(prevTotal, table.propertyRevision.acceptedMarginLeftPx)}</w:tblPr>`
+        ),
+      ]
+    ).xml;
+  }
 
-  const rowSpanMap = new Map<number, TableRowSpanState>();
-  const emitEmptyCell = (
-    colSpan: number,
-    vMergeContinue: boolean,
-    widthTwips: number | undefined
-  ): XmlRaw =>
-    el('w:tc', undefined, [
-      el('w:tcPr', undefined, [
-        widthTwips !== undefined
-          ? el('w:tcW', { 'w:w': widthTwips, 'w:type': 'dxa' })
-          : null,
-        ...writeCellSpan(colSpan, vMergeContinue ? 'continue' : undefined),
-      ]),
-      el('w:p'),
-    ]);
+  const gridRev = table.gridRevision?.revision ?? firstColRev;
+  let tblGridChange = '';
+  if (gridRev) {
+    const eq = Math.max(1, Math.floor(scope.maximumWidth / numCols));
+    const acc = table.gridRevision?.acceptedWidthsPx?.length
+      ? table.gridRevision.acceptedWidthsPx.map((w) =>
+          Math.max(1, Math.round(pixelToTwip(w) * widthScale))
+        )
+      : firstColRev
+        ? colWidthsTwips.filter(
+            (_w, i) => firstRowCells[i]?.cellRevision?.kind !== 'ins'
+          )
+        : Array.from({ length: numCols }, () => eq);
+    if (acc.length > 0) {
+      tblGridChange = `<w:tblGridChange w:id="${gridRev.id + ctx.revisionIdOffset}"><w:tblGrid>${acc.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid></w:tblGridChange>`;
+    }
+  }
 
-  const drainRowSpans = (colIdx: { index: number }, targetCells: XmlRaw[]) => {
+  const rowSpanMap = new Map<number, { colSpan: number; rowSpan: number }>();
+  const emptyCell = (colSpan: number, vCont: boolean, w: number | undefined) =>
+    `<w:tc><w:tcPr>${w !== undefined ? `<w:tcW w:w="${w}" w:type="dxa"/>` : ''}${joinXml(writeCellSpan(colSpan, vCont ? 'continue' : undefined))}</w:tcPr><w:p/></w:tc>`;
+
+  const drainSpans = (colIdx: { index: number }, cells: string[]) => {
     let span = rowSpanMap.get(colIdx.index);
-
     while (span && span.rowSpan > 0) {
-      const spanCols = span.colSpan > 1 ? span.colSpan : 1;
-      const width = colWidthsTwips
-        .slice(colIdx.index, colIdx.index + spanCols)
-        .reduce((sum, w) => sum + w, 0);
-
-      targetCells.push(emitEmptyCell(span.colSpan, true, width || undefined));
-      if (span.rowSpan - 1 === 0) {
-        rowSpanMap.delete(colIdx.index);
-      } else {
+      const sc = span.colSpan > 1 ? span.colSpan : 1;
+      const w = sumTwips(colWidthsTwips.slice(colIdx.index, colIdx.index + sc));
+      cells.push(emptyCell(span.colSpan, true, w || undefined));
+      if (span.rowSpan - 1 === 0) rowSpanMap.delete(colIdx.index);
+      else {
         rowSpanMap.set(colIdx.index, {
           colSpan: span.colSpan,
           rowSpan: span.rowSpan - 1,
         });
       }
-      colIdx.index += spanCols;
+      colIdx.index += sc;
       span = rowSpanMap.get(colIdx.index);
     }
   };
 
-  const firstNonEmptyRowIndex = table.rows.findIndex((r) => r.cells.length > 0);
-  const lastNonEmptyRowIndex = table.rows.findLastIndex(
-    (r) => r.cells.length > 0
-  );
+  const firstNonEmpty = table.rows.findIndex((r) => r.cells.length > 0);
+  const lastNonEmpty = table.rows.findLastIndex((r) => r.cells.length > 0);
 
-  const rowXmls: XmlRaw[] = table.rows.map(
-    (row: CompiledTableRow, rowIndex) => {
+  const rowsXml = table.rows
+    .map((row: CompiledTableRow, rowIndex) => {
       const colIdx = { index: 0 };
-      const cellXmls: XmlRaw[] = [];
-      const isFirstRow = rowIndex === firstNonEmptyRowIndex;
-      const isLastRow = rowIndex === lastNonEmptyRowIndex;
+      const cellsXml: string[] = [];
+      const isF = rowIndex === firstNonEmpty;
+      const isL = rowIndex === lastNonEmpty;
 
       row.cells.forEach((cell, cellIndex) => {
-        drainRowSpans(colIdx, cellXmls);
+        drainSpans(colIdx, cellsXml);
         const startCol = colIdx.index;
         const colSpan = Math.max(1, cell.colSpan ?? 1);
         const rowSpan = Math.max(1, cell.rowSpan ?? 1);
-
         if (rowSpan > 1) {
           rowSpanMap.set(startCol, {
             colSpan: colSpan > 1 ? colSpan : 0,
@@ -533,59 +280,80 @@ export const buildTableXml = (
           });
         }
 
-        const spannedGridTwips = colWidthsTwips
-          .slice(startCol, startCol + colSpan)
-          .reduce((sum, w) => sum + w, 0);
-        const cellWidthTwips =
+        const spanned = sumTwips(
+          colWidthsTwips.slice(startCol, startCol + colSpan)
+        );
+        const cellW =
           cell.widthPx !== undefined
-            ? widthScale < 1 && spannedGridTwips > 0
+            ? widthScale < 1 && spanned > 0
               ? Math.min(
-                  spannedGridTwips,
+                  spanned,
                   Math.max(
                     1,
                     Math.round(pixelToTwip(cell.widthPx) * widthScale)
                   )
                 )
               : pixelToTwip(cell.widthPx)
-            : spannedGridTwips || Math.round(scope.maximumWidth / numCols);
+            : spanned || Math.round(scope.maximumWidth / numCols);
 
         const bgHex =
           parseCssColorToHex(cell.backgroundColor) ??
           (table.isCallout
-            ? (parseCssColorToHex(calloutVariantStyle?.backgroundColor) ??
+            ? (parseCssColorToHex(calloutVariant?.backgroundColor) ??
               parseCssColorToHex(styles?.callout?.backgroundColor))
-            : cell.header && !(isFirstRow && tableHeaderStyleId)
-              ? styleHeaderBgHex
+            : cell.header && !(isF && headerStyleId)
+              ? styleHeaderBg
               : undefined);
 
         const cellBorders =
           table.isCallout &&
-          calloutVariantBorderHex &&
+          calloutBorderHex &&
           cellIndex === 0 &&
           !cell.borders?.left
             ? {
                 ...cell.borders,
                 left: {
-                  color: `#${calloutVariantBorderHex}`,
+                  color: `#${calloutBorderHex}`,
                   sizePt: 3,
                   style: 'single' as const,
                 },
               }
             : cell.borders;
 
-        const tcPrChildren = buildCellPrChildren({
-          bgHex,
-          cell,
-          cellBorders,
-          cellWidthTwips,
-          colSpan,
-          ctx,
-          defaultBorderColor,
-          isFirstRow,
-          rowSpan,
-          styleHeaderBgHex,
-          tableHeaderStyleId,
-        });
+        const tcW =
+          cell.widthPct !== undefined &&
+          Number.isFinite(cell.widthPct) &&
+          cell.widthPct > 0
+            ? `<w:tcW w:w="${Math.round(cell.widthPct * 50)}" w:type="pct"/>`
+            : `<w:tcW w:w="${cellW}" w:type="dxa"/>`;
+
+        const tcPr = (
+          borders: typeof cellBorders,
+          fill: string | undefined,
+          vAlign: typeof cell.verticalAlign
+        ) =>
+          tcW +
+          joinXml(writeCellSpan(colSpan, rowSpan > 1 ? 'restart' : undefined)) +
+          (writeCellBorders(borders, defaultBorder)?.xml ?? '') +
+          joinXml(writeCellPr(fill, vAlign));
+
+        let tcPrChange = '';
+        if (cell.propertyRevision) {
+          const prevBg =
+            parseCssColorToHex(cell.propertyRevision.acceptedBackgroundColor) ??
+            (cell.header && !(isF && headerStyleId)
+              ? styleHeaderBg
+              : undefined);
+          tcPrChange = el(
+            'w:tcPrChange',
+            ctx.revisionAttrs(cell.propertyRevision.revision),
+            [
+              raw(
+                `<w:tcPr>${tcPr(cell.propertyRevision.acceptedBorders, prevBg, cell.propertyRevision.acceptedVerticalAlign)}</w:tcPr>`
+              ),
+            ]
+          ).xml;
+        }
 
         const cellRunLook: DocxRunStyle | undefined = cell.isCalloutIcon
           ? {
@@ -603,109 +371,94 @@ export const buildTableXml = (
               })
             : styles?.table?.cell?.run;
 
-        const cellScope: ScopeContext = {
-          align: styles?.table?.cell?.align,
-          inQuote: false,
-          lineHeight: styles?.table?.cell?.lineHeight,
-          maximumWidth: narrowedWidth(cellWidthTwips, 2 * cellMargin),
-          relTarget: scope.relTarget,
-          runLook: cellRunLook,
-        };
-
-        const attachStarts =
-          isFirstRow && cellIndex === 0 && reviewStarts?.length
+        const aStarts =
+          isF && cellIndex === 0 && reviewStarts?.length
             ? reviewStarts
             : undefined;
-        const attachEnds =
-          isLastRow && cellIndex === row.cells.length - 1 && reviewEnds?.length
+        const aEnds =
+          isL && cellIndex === row.cells.length - 1 && reviewEnds?.length
             ? reviewEnds
             : undefined;
-
         const cellBlocks =
-          (attachStarts || attachEnds) && cell.children.length > 0
-            ? cell.children.map((child, idx) =>
+          (aStarts || aEnds) && cell.children.length > 0
+            ? cell.children.map((c, i) =>
                 mergeBlockReviewBookmarks(
-                  child,
-                  idx === 0 ? attachStarts : undefined,
-                  idx === cell.children.length - 1 ? attachEnds : undefined
+                  c,
+                  i === 0 ? aStarts : undefined,
+                  i === cell.children.length - 1 ? aEnds : undefined
                 )
               )
             : cell.children;
 
-        const renderedChildren = buildBlocks(cellBlocks, cellScope);
-
-        if (!renderedChildren.at(-1)?.xml.startsWith('<w:p')) {
-          renderedChildren.push(
-            el('w:p', undefined, [
-              ...(cellBlocks.length === 0
-                ? [
-                    ...buildReviewBookmarkStarts(ctx, attachStarts),
-                    ...buildReviewBookmarkEnds(ctx, attachEnds),
-                  ]
-                : []),
-            ])
-          );
+        const rendered = buildBlocks(cellBlocks, {
+          align: styles?.table?.cell?.align,
+          inQuote: false,
+          lineHeight: styles?.table?.cell?.lineHeight,
+          maximumWidth: narrowedWidth(cellW, 2 * cellMargin),
+          relTarget: scope.relTarget,
+          runLook: cellRunLook,
+        });
+        if (!rendered.at(-1)?.xml.startsWith('<w:p')) {
+          const bm =
+            cellBlocks.length === 0
+              ? joinXml([
+                  ...buildReviewBookmarkStarts(ctx, aStarts),
+                  ...buildReviewBookmarkEnds(ctx, aEnds),
+                ])
+              : '';
+          rendered.push(raw(bm ? `<w:p>${bm}</w:p>` : '<w:p/>'));
         }
 
-        cellXmls.push(
-          el('w:tc', undefined, [
-            el('w:tcPr', undefined, tcPrChildren),
-            ...renderedChildren,
-          ])
+        const cellRevXml =
+          cell.cellRevision?.kind === 'ins'
+            ? el('w:cellIns', ctx.revisionAttrs(cell.cellRevision.revision)).xml
+            : cell.cellRevision?.kind === 'del'
+              ? el('w:cellDel', ctx.revisionAttrs(cell.cellRevision.revision))
+                  .xml
+              : '';
+        cellsXml.push(
+          `<w:tc><w:tcPr>${tcPr(cellBorders, bgHex, cell.verticalAlign)}${cellRevXml}${tcPrChange}</w:tcPr>${joinXml(rendered)}</w:tc>`
         );
         colIdx.index += colSpan;
       });
 
-      let lastPendingCol = -1;
-
-      for (const [col, state] of rowSpanMap) {
-        if (state.rowSpan > 0 && col > lastPendingCol) lastPendingCol = col;
+      let lastPending = -1;
+      for (const [col, st] of rowSpanMap) {
+        if (st.rowSpan > 0 && col > lastPending) lastPending = col;
       }
-      while (colIdx.index <= lastPendingCol) {
-        const before = cellXmls.length;
-
-        drainRowSpans(colIdx, cellXmls);
-        if (cellXmls.length === before) {
-          cellXmls.push(emitEmptyCell(1, false, colWidthsTwips[colIdx.index]));
+      while (colIdx.index <= lastPending) {
+        const before = cellsXml.length;
+        drainSpans(colIdx, cellsXml);
+        if (cellsXml.length === before) {
+          cellsXml.push(emptyCell(1, false, colWidthsTwips[colIdx.index]));
           colIdx.index += 1;
         }
       }
 
-      const trPrChildren: XmlChild[] = [
-        ...writeRowPr(row, row.minHeightPx),
-        row.rowRevision?.kind === 'ins'
-          ? el('w:ins', ctx.revisionAttrs(row.rowRevision.revision))
-          : null,
-        row.rowRevision?.kind === 'del'
-          ? el('w:del', ctx.revisionAttrs(row.rowRevision.revision))
-          : null,
-        row.propertyRevision
+      const trPr =
+        joinXml(writeRowPr(row, row.minHeightPx)) +
+        (row.rowRevision?.kind === 'ins'
+          ? el('w:ins', ctx.revisionAttrs(row.rowRevision.revision)).xml
+          : row.rowRevision?.kind === 'del'
+            ? el('w:del', ctx.revisionAttrs(row.rowRevision.revision)).xml
+            : '') +
+        (row.propertyRevision
           ? el(
               'w:trPrChange',
               ctx.revisionAttrs(row.propertyRevision.revision),
               [
-                el(
-                  'w:trPr',
-                  undefined,
-                  writeRowPr(row, row.propertyRevision.acceptedMinHeightPx)
+                raw(
+                  `<w:trPr>${joinXml(writeRowPr(row, row.propertyRevision.acceptedMinHeightPx))}</w:trPr>`
                 ),
               ]
-            )
-          : null,
-      ];
+            ).xml
+          : '');
+      return `<w:tr>${trPr ? `<w:trPr>${trPr}</w:trPr>` : ''}${cellsXml.join('')}</w:tr>`;
+    })
+    .join('');
 
-      return el('w:tr', undefined, [
-        trPrChildren.some(Boolean)
-          ? el('w:trPr', undefined, trPrChildren)
-          : null,
-        ...cellXmls,
-      ]);
-    }
+  return raw(
+    `<w:tbl><w:tblPr>${tblPrBase(totalTableWidth, table.marginLeftPx)}${tblPrChange}</w:tblPr>` +
+      `<w:tblGrid>${colWidthsTwips.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}${tblGridChange}</w:tblGrid>${rowsXml}</w:tbl>`
   );
-
-  return el('w:tbl', undefined, [
-    el('w:tblPr', undefined, tblPrChildren),
-    tblGrid,
-    ...rowXmls,
-  ]);
 };

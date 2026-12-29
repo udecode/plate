@@ -2,16 +2,16 @@ import type { DocxDiagnostic } from './types';
 import {
   el,
   NS,
-  xmlDocument,
-  STRICT_RELATIONSHIPS_NAMESPACE,
-  RELATIONSHIPS_NAMESPACE,
-  XMLNS_NAMESPACE,
   parseXmlTree,
+  RELATIONSHIPS_NAMESPACE,
+  STRICT_RELATIONSHIPS_NAMESPACE,
   xmlAppendChild,
   xmlAttr,
   xmlCreateElement,
+  xmlDocument,
   xmlElements,
   xmlGetAttribute,
+  XMLNS_NAMESPACE,
   xmlSetAttribute,
   type XmlDocument,
   type XmlElement,
@@ -31,20 +31,16 @@ export type DocxContentTypeIndex = Readonly<{
   overrides: ReadonlyMap<string, string>;
 }>;
 
-const xmlTextDecoder = new TextDecoder();
-const xmlTextEncoder = new TextEncoder();
+const xmlDecoder = new TextDecoder();
+const xmlEncoder = new TextEncoder();
 
-export const decodeXml = (source: Uint8Array) => xmlTextDecoder.decode(source);
-
-export const encodeXml = (source: string) => xmlTextEncoder.encode(source);
+export const decodeXml = (source: Uint8Array) => xmlDecoder.decode(source);
+export const encodeXml = (source: string) => xmlEncoder.encode(source);
 
 export const relationshipPartFor = (part: string) => {
   if (part === '') return '_rels/.rels';
-  const separator = part.lastIndexOf('/');
-  const directory = separator === -1 ? '' : part.slice(0, separator + 1);
-  const filename = part.slice(separator + 1);
-
-  return `${directory}_rels/${filename}.rels`;
+  const sep = part.lastIndexOf('/');
+  return `${sep === -1 ? '' : part.slice(0, sep + 1)}_rels/${part.slice(sep + 1)}.rels`;
 };
 
 const resolveTarget = (owner: string, target: string): string | null => {
@@ -57,24 +53,19 @@ const resolveTarget = (owner: string, target: string): string | null => {
     return null;
   }
   let decoded: string;
-
   try {
     decoded = decodeURIComponent(target);
   } catch {
     return null;
   }
   const path = decoded.startsWith('/') ? [] : owner.split('/').slice(0, -1);
-
-  for (const segment of decoded.replace(/^\/+/, '').split('/')) {
-    if (!segment || segment === '.') continue;
-    if (segment === '..') {
+  for (const seg of decoded.replace(/^\/+/, '').split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
       if (path.length === 0) return null;
       path.pop();
-    } else {
-      path.push(segment);
-    }
+    } else path.push(seg);
   }
-
   return path.length > 0 ? path.join('/') : null;
 };
 
@@ -84,9 +75,7 @@ export const findEntryKey = (
 ): string | undefined => {
   if (entries.has(target)) return target;
   const lower = target.toLowerCase();
-  for (const key of entries.keys()) {
-    if (key.toLowerCase() === lower) return key;
-  }
+  for (const key of entries.keys()) if (key.toLowerCase() === lower) return key;
   return undefined;
 };
 
@@ -100,90 +89,83 @@ export const getEntryCaseInsensitive = (
   return key !== undefined ? entries.get(key) : undefined;
 };
 
-/** Read the relationships a part owns; the package root is the empty part. */
+const parseRelationships = (
+  owner: string,
+  source: Uint8Array,
+  cachedDoc?: XmlDocument
+) =>
+  Object.freeze(
+    xmlElements(cachedDoc ?? parseXmlTree(decodeXml(source)))
+      .filter((e) => e.local === 'Relationship')
+      .map((e) => {
+        const target = xmlGetAttribute(e, 'Target') ?? '';
+        const external =
+          xmlGetAttribute(e, 'TargetMode')?.toLowerCase() === 'external';
+        return Object.freeze({
+          external,
+          id: xmlGetAttribute(e, 'Id') ?? '',
+          target,
+          targetPart: external ? null : resolveTarget(owner, target),
+          type: xmlGetAttribute(e, 'Type') ?? '',
+        });
+      })
+  );
+
 export const readRelationships = (
   entries: ReadonlyMap<string, Uint8Array>,
   owner: string
 ): readonly DocxRelationship[] => {
   const source = getEntryCaseInsensitive(entries, relationshipPartFor(owner));
-
   if (!source) return Object.freeze([]);
   return entries instanceof DocxParts
     ? entries.relationships(owner, source)
     : parseRelationships(owner, source);
 };
-const parseRelationships = (owner: string, source: Uint8Array) => {
-  const document = parseXmlTree(decodeXml(source));
 
-  return Object.freeze(
-    xmlElements(document)
-      .filter((element) => element.local === 'Relationship')
-      .map((element) => {
-        const target = xmlGetAttribute(element, 'Target') ?? '';
-        const external =
-          xmlGetAttribute(element, 'TargetMode')?.toLowerCase() === 'external';
-
-        return Object.freeze({
-          external,
-          id: xmlGetAttribute(element, 'Id') ?? '',
-          target,
-          targetPart: external ? null : resolveTarget(owner, target),
-          type: xmlGetAttribute(element, 'Type') ?? '',
-        });
-      })
-  );
-};
-
-export const readContentTypes = (source: Uint8Array): DocxContentTypeIndex => {
-  const document = parseXmlTree(decodeXml(source));
+export const readContentTypes = (
+  source: Uint8Array,
+  cachedDoc?: XmlDocument
+): DocxContentTypeIndex => {
+  const document = cachedDoc ?? parseXmlTree(decodeXml(source));
   const defaults = new Map<string, string>();
   const overrides = new Map<string, string>();
-
-  for (const element of xmlElements(document)) {
-    const contentType = xmlGetAttribute(element, 'ContentType');
-
-    if (!contentType) continue;
-    if (element.local === 'Default') {
-      const extension = xmlGetAttribute(element, 'Extension');
-
-      if (extension) defaults.set(extension.toLowerCase(), contentType);
-    } else if (element.local === 'Override') {
-      const part = xmlGetAttribute(element, 'PartName')?.replace(/^\//, '');
-
-      if (part) overrides.set(part.toLowerCase(), contentType);
+  for (const e of xmlElements(document)) {
+    const ct = xmlGetAttribute(e, 'ContentType');
+    if (!ct) continue;
+    if (e.local === 'Default') {
+      const ext = xmlGetAttribute(e, 'Extension');
+      if (ext) defaults.set(ext.toLowerCase(), ct);
+    } else if (e.local === 'Override') {
+      const part = xmlGetAttribute(e, 'PartName')?.replace(/^\//, '');
+      if (part) overrides.set(part.toLowerCase(), ct);
     }
   }
-
   return Object.freeze({ defaults, document, overrides });
 };
 
 export const contentTypeFor = (index: DocxContentTypeIndex, part: string) => {
   const override = index.overrides.get(part.toLowerCase());
-
   if (override) return override;
-  const extension = part.includes('.') ? part.split('.').at(-1) : undefined;
-
-  return extension ? index.defaults.get(extension.toLowerCase()) : undefined;
+  const ext = part.includes('.') ? part.split('.').at(-1) : undefined;
+  return ext ? index.defaults.get(ext.toLowerCase()) : undefined;
 };
+
 export const PACKAGE_RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/package/2006/relationships';
 export const HYPERLINK_RELATIONSHIP = `${RELATIONSHIPS_NAMESPACE}/hyperlink`;
 export const CUSTOM_PROPERTIES_RELATIONSHIP = `${RELATIONSHIPS_NAMESPACE}/custom-properties`;
 
-export const relTypeLocal = (type: string): string => {
+export const relTypeLocal = (type: string) => {
   const slash = type.lastIndexOf('/');
-
-  return slash !== -1
-    ? type.slice(slash + 1).toLowerCase()
-    : type.toLowerCase();
+  return (slash !== -1 ? type.slice(slash + 1) : type).toLowerCase();
 };
 
-export const activePart = (part: string): boolean =>
+export const activePart = (part: string) =>
   /(?:^|\/)(?:_xmlsignatures|activex|controls|embeddings)(?:\/|$)/i.test(
     part
   ) || /(?:vbaproject|oleobject|macros?)(?:\.|\/|$)/i.test(part);
 
-export const activeClaim = (value: string): boolean =>
+export const activeClaim = (value: string) =>
   /(?:digital-signature|vbaproject|macroenabled|activex|oleobject|\/control(?:s|\/|$))/i.test(
     value
   );
@@ -193,26 +175,15 @@ type OmissionReason = Extract<
   { code: 'source-part-omitted' }
 >['reason'];
 
-const omissionDiagnostic = (
-  part: string,
-  reason: OmissionReason
-): DocxDiagnostic => ({
-  code: 'source-part-omitted',
-  message: `Source part ${part} was omitted because ${
-    {
-      'active-content': 'it contains or reaches active content',
-      conflict: 'the generated package owns the same part',
-      'external-relationship': 'it reaches an external relationship',
-      invalidated: 'export regenerated the document without it',
-      'multiple-sections':
-        'header and footer ownership is ambiguous across multiple sections',
-      unreachable: 'it is not reachable from a preserved relationship',
-    }[reason]
-  }.`,
-  part,
-  reason,
-  severity: 'warning',
-});
+const OMISSION_TEXT: Readonly<Record<OmissionReason, string>> = {
+  'active-content': 'it contains or reaches active content',
+  conflict: 'the generated package owns the same part',
+  'external-relationship': 'it reaches an external relationship',
+  invalidated: 'export regenerated the document without it',
+  'multiple-sections':
+    'header and footer ownership is ambiguous across multiple sections',
+  unreachable: 'it is not reachable from a preserved relationship',
+};
 
 export const sourceUnavailableOverlayDiagnostic = (): DocxDiagnostic => ({
   code: 'source-unavailable',
@@ -222,32 +193,31 @@ export const sourceUnavailableOverlayDiagnostic = (): DocxDiagnostic => ({
   severity: 'warning',
 });
 
-export const createOmissionDiagnoser = (): Readonly<{
-  diagnose: (part: string, reason: OmissionReason) => void;
-  diagnostics: DocxDiagnostic[];
-}> => {
+export const createOmissionDiagnoser = () => {
   const diagnostics: DocxDiagnostic[] = [];
-  const diagnosed = new Set<string>();
-
+  const seen = new Set<string>();
   return {
-    diagnose: (part, reason) => {
+    diagnose: (part: string, reason: OmissionReason) => {
       const key = `${reason}:${part}`;
-
-      if (diagnosed.has(key)) return;
-      diagnosed.add(key);
-      diagnostics.push(omissionDiagnostic(part, reason));
+      if (seen.has(key)) return;
+      seen.add(key);
+      diagnostics.push({
+        code: 'source-part-omitted',
+        message: `Source part ${part} was omitted because ${OMISSION_TEXT[reason]}.`,
+        part,
+        reason,
+        severity: 'warning',
+      });
     },
     diagnostics,
   };
 };
 
-export const collectUsedRelationshipIds = (
-  document: XmlDocument
-): Set<string> =>
+export const collectUsedRelationshipIds = (doc: XmlDocument): Set<string> =>
   new Set(
-    xmlElements(document)
-      .filter((element) => element.local === 'Relationship')
-      .map((element) => xmlGetAttribute(element, 'Id'))
+    xmlElements(doc)
+      .filter((e) => e.local === 'Relationship')
+      .map((e) => xmlGetAttribute(e, 'Id'))
       .filter((id): id is string => Boolean(id))
   );
 
@@ -255,20 +225,17 @@ export const nextRelationshipId = (
   usedIds: Set<string>,
   prefix = 'rIdSource'
 ): string => {
-  let index = 1;
-
-  while (usedIds.has(`${prefix}${index}`)) index += 1;
-  const id = `${prefix}${index}`;
-
+  let i = 1;
+  while (usedIds.has(`${prefix}${i}`)) i += 1;
+  const id = `${prefix}${i}`;
   usedIds.add(id);
-
   return id;
 };
 
 export const nextDocumentRelationshipId = (
-  document: XmlDocument,
+  doc: XmlDocument,
   prefix = 'rIdSource'
-): string => nextRelationshipId(collectUsedRelationshipIds(document), prefix);
+) => nextRelationshipId(collectUsedRelationshipIds(doc), prefix);
 
 export const relativeTargetFrom = (
   fromPart: string,
@@ -279,7 +246,6 @@ export const relativeTargetFrom = (
     : [];
   const toParts = targetPart.split('/');
   let shared = 0;
-
   while (
     shared < fromDir.length &&
     shared < toParts.length - 1 &&
@@ -287,9 +253,10 @@ export const relativeTargetFrom = (
   ) {
     shared += 1;
   }
-  const ups = new Array<string>(fromDir.length - shared).fill('..');
-
-  return [...ups, ...toParts.slice(shared)].join('/');
+  return [
+    ...new Array<string>(fromDir.length - shared).fill('..'),
+    ...toParts.slice(shared),
+  ].join('/');
 };
 
 export const appendRelationshipElement = (
@@ -301,19 +268,17 @@ export const appendRelationshipElement = (
     type: string;
   }>
 ): void => {
-  const attrs = [
-    xmlAttr('Id', rel.id),
-    xmlAttr('Type', rel.type),
-    xmlAttr('Target', rel.target),
-    ...(rel.targetMode ? [xmlAttr('TargetMode', rel.targetMode)] : []),
-  ];
-
   xmlAppendChild(
     root,
     xmlCreateElement(
       'Relationship',
       root.uri || PACKAGE_RELATIONSHIPS_NAMESPACE,
-      attrs
+      [
+        xmlAttr('Id', rel.id),
+        xmlAttr('Type', rel.type),
+        xmlAttr('Target', rel.target),
+        ...(rel.targetMode ? [xmlAttr('TargetMode', rel.targetMode)] : []),
+      ]
     )
   );
 };
@@ -323,63 +288,61 @@ export const unionRootNamespaces = (
   generatedRoot: XmlElement
 ): boolean => {
   const sourceXmlns = new Map<string, string>();
-
-  for (const attr of sourceRoot.attributes) {
-    if (attr.uri === XMLNS_NAMESPACE) {
-      sourceXmlns.set(attr.name, attr.value);
-    }
+  for (const a of sourceRoot.attributes) {
+    if (a.uri === XMLNS_NAMESPACE) sourceXmlns.set(a.name, a.value);
   }
-  for (const attr of generatedRoot.attributes) {
-    if (attr.uri !== XMLNS_NAMESPACE) continue;
-    const existing = sourceXmlns.get(attr.name);
-
+  for (const a of generatedRoot.attributes) {
+    if (a.uri !== XMLNS_NAMESPACE) continue;
+    const existing = sourceXmlns.get(a.name);
     if (existing !== undefined) {
-      if (existing !== attr.value) return false;
+      if (existing !== a.value) return false;
       continue;
     }
-    xmlSetAttribute(sourceRoot, { ...attr });
-    sourceXmlns.set(attr.name, attr.value);
+    xmlSetAttribute(sourceRoot, { ...a });
+    sourceXmlns.set(a.name, a.value);
   }
-
   return true;
 };
+
 export const parseOptionalXml = (
   entries: ReadonlyMap<string, Uint8Array>,
   part: string | undefined
 ): XmlDocument | undefined => {
   if (!part) return undefined;
   const bytes = getEntryCaseInsensitive(entries, part);
-
   if (!bytes) return undefined;
+  if (entries instanceof DocxParts) {
+    const cached = entries.cachedXml(bytes);
+    if (cached) return cached;
+  }
   try {
-    return parseXmlTree(decodeXml(bytes));
+    const doc = parseXmlTree(decodeXml(bytes));
+    if (entries instanceof DocxParts) entries.cacheXml(bytes, doc);
+    return doc;
   } catch {
     return undefined;
   }
 };
 
-const officeExtensions: Readonly<Record<string, string>> = {
+const OFFICE_EXT: Readonly<Record<string, string>> = {
   commentsExtended: '2011',
   commentsExtensible: '2018/08',
   commentsIds: '2016/09',
   people: '2011',
 };
 const officeType = (part: string) =>
-  officeExtensions[part]
-    ? `http://schemas.microsoft.com/office/${officeExtensions[part]}/relationships/${part}`
+  OFFICE_EXT[part]
+    ? `http://schemas.microsoft.com/office/${OFFICE_EXT[part]}/relationships/${part}`
     : `${RELATIONSHIPS_NAMESPACE}/${part}`;
 
 const matchesType = (type: string, part: string) =>
   type === officeType(part) ||
-  (!officeExtensions[part] &&
-    type === `${STRICT_RELATIONSHIPS_NAMESPACE}/${part}`) ||
+  (!OFFICE_EXT[part] && type === `${STRICT_RELATIONSHIPS_NAMESPACE}/${part}`) ||
   (part === 'commentsIds' &&
     type ===
       'http://schemas.microsoft.com/office/2016/relationships/commentsIds');
 
-export type ResolvedDocxParts = ReturnType<typeof resolveDocxPackageParts>;
-
-const safeReadRelationships = (
+const safeReadRels = (
   entries: ReadonlyMap<string, Uint8Array>,
   owner: string
 ) => {
@@ -411,13 +374,9 @@ export const resolveDocxPackageParts = (
     (preferredMainPart
       ? findEntryKey(entries, preferredMainPart)
       : undefined) ??
-    first(
-      safeReadRelationships(entries, ''),
-      'officeDocument',
-      'word/document.xml'
-    ) ??
+    first(safeReadRels(entries, ''), 'officeDocument', 'word/document.xml') ??
     'word/document.xml';
-  const rels = safeReadRelationships(entries, mainDocumentPart);
+  const rels = safeReadRels(entries, mainDocumentPart);
   const all = (name: string) => {
     const parts = new Set<string>();
     for (const rel of rels) {
@@ -429,7 +388,6 @@ export const resolveDocxPackageParts = (
   };
   const headers = all('header');
   const footers = all('footer');
-  // Inspect orphaned stories too. A malformed package can omit their relationships.
   for (const path of entries.keys()) {
     const lower = path.toLowerCase();
     if (lower.includes('/_rels/')) continue;
@@ -442,15 +400,15 @@ export const resolveDocxPackageParts = (
     commentsExtensiblePart: part('commentsExtensible'),
     commentsIdsPart: part('commentsIds'),
     commentsPart: part('comments'),
+    customXmlParts: Object.freeze([...all('customXml')]),
     endnotesPart: part('endnotes'),
+    footerParts: Object.freeze([...footers]),
     footnotesPart: part('footnotes'),
+    headerParts: Object.freeze([...headers]),
+    mainDocumentPart,
     numberingPart: part('numbering'),
     peoplePart: part('people'),
     stylesPart: part('styles'),
-    mainDocumentPart,
-    customXmlParts: Object.freeze([...all('customXml')]),
-    footerParts: Object.freeze([...footers]),
-    headerParts: Object.freeze([...headers]),
   });
 };
 
@@ -465,13 +423,10 @@ export const storyRelationships = (
 ) => {
   const hyperlinks = new Map<string, string>();
   const images = new Map<string, PartImageRelationship>();
-  for (const {
-    external,
-    id,
-    target,
-    targetPart,
-    type,
-  } of safeReadRelationships(entries, part)) {
+  for (const { external, id, target, targetPart, type } of safeReadRels(
+    entries,
+    part
+  )) {
     if (!id) continue;
     if (matchesType(type, 'hyperlink') && target) hyperlinks.set(id, target);
     if (matchesType(type, 'image')) {
@@ -488,83 +443,59 @@ export const readPartHyperlinks = (
   part: string
 ) => storyRelationships(entries, part).hyperlinks;
 
-type RelationshipEntry = Readonly<{
+type RelEntry = Readonly<{
   id: string;
   target: string;
   targetMode?: 'External' | 'Internal';
   type: string;
 }>;
 
-export const buildRelationshipsXml = (
-  rels: readonly RelationshipEntry[]
-): string =>
+export const buildRelationshipsXml = (rels: readonly RelEntry[]): string =>
   xmlDocument(
     el(
       'Relationships',
       { xmlns: PACKAGE_RELATIONSHIPS_NAMESPACE },
-      rels.map((rel) =>
+      rels.map((r) =>
         el('Relationship', {
-          Id: rel.id,
-          Target: rel.target,
-          TargetMode: rel.targetMode,
-          Type: rel.type,
+          Id: r.id,
+          Target: r.target,
+          TargetMode: r.targetMode,
+          Type: r.type,
         })
       )
     )
   );
 
-type ContentTypeOverride = Readonly<{
-  contentType: string;
-  partName: string;
-}>;
+type CtOverride = Readonly<{ contentType: string; partName: string }>;
+const WORD_CT =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml';
+const wordType = (p: string) => `${WORD_CT}.${p}+xml`;
+const REL_TYPE = 'application/vnd.openxmlformats-package.relationships+xml';
+const FIXED_CT_XML =
+  `<Default ContentType="${REL_TYPE}" Extension="rels"/>` +
+  '<Default ContentType="image/bmp" Extension="bmp"/>' +
+  '<Default ContentType="image/gif" Extension="gif"/>' +
+  '<Default ContentType="image/jpeg" Extension="jpeg"/>' +
+  '<Default ContentType="image/png" Extension="png"/>' +
+  '<Default ContentType="application/xml" Extension="xml"/>' +
+  `<Override ContentType="${REL_TYPE}" PartName="/_rels/.rels"/>` +
+  `<Override ContentType="${REL_TYPE}" PartName="/word/_rels/document.xml.rels"/>` +
+  `<Override ContentType="${WORD_CT}.document.main+xml" PartName="/word/document.xml"/>` +
+  `<Override ContentType="${WORD_CT}.styles+xml" PartName="/word/styles.xml"/>` +
+  `<Override ContentType="${WORD_CT}.numbering+xml" PartName="/word/numbering.xml"/>` +
+  '<Override ContentType="application/vnd.openxmlformats-officedocument.theme+xml" PartName="/word/theme/theme1.xml"/>' +
+  `<Override ContentType="${WORD_CT}.fontTable+xml" PartName="/word/fontTable.xml"/>` +
+  '<Override ContentType="application/vnd.openxmlformats-package.core-properties+xml" PartName="/docProps/core.xml"/>' +
+  `<Override ContentType="${WORD_CT}.settings+xml" PartName="/word/settings.xml"/>` +
+  `<Override ContentType="${WORD_CT}.webSettings+xml" PartName="/word/webSettings.xml"/>`;
 
-const wordType = (part: string) =>
-  `application/vnd.openxmlformats-officedocument.wordprocessingml.${part}+xml`;
-const relationshipType =
-  'application/vnd.openxmlformats-package.relationships+xml';
-const fixedOverrides = () => [
-  ['/_rels/.rels', relationshipType],
-  ['/word/_rels/document.xml.rels', relationshipType],
-  ['/word/document.xml', wordType('document.main')],
-  ['/word/styles.xml', wordType('styles')],
-  ['/word/numbering.xml', wordType('numbering')],
-  [
-    '/word/theme/theme1.xml',
-    'application/vnd.openxmlformats-officedocument.theme+xml',
-  ],
-  ['/word/fontTable.xml', wordType('fontTable')],
-  [
-    '/docProps/core.xml',
-    'application/vnd.openxmlformats-package.core-properties+xml',
-  ],
-  ['/word/settings.xml', wordType('settings')],
-  ['/word/webSettings.xml', wordType('webSettings')],
-];
-const buildContentTypesXml = (extra: readonly ContentTypeOverride[]) =>
-  xmlDocument(
-    el(
-      'Types',
-      { xmlns: 'http://schemas.openxmlformats.org/package/2006/content-types' },
-      [
-        ...Object.entries({
-          rels: relationshipType,
-          bmp: 'image/bmp',
-          gif: 'image/gif',
-          jpeg: 'image/jpeg',
-          png: 'image/png',
-          xml: 'application/xml',
-        }).map(([Extension, ContentType]) =>
-          el('Default', { ContentType, Extension })
-        ),
-        ...fixedOverrides().map(([PartName, ContentType]) =>
-          el('Override', { ContentType, PartName })
-        ),
-        ...extra.map(({ contentType, partName }) =>
-          el('Override', { PartName: partName, ContentType: contentType })
-        ),
-      ]
+const buildContentTypesXml = (extra: readonly CtOverride[]) =>
+  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${FIXED_CT_XML}${extra
+    .map(
+      ({ contentType, partName }) =>
+        el('Override', { PartName: partName, ContentType: contentType }).xml
     )
-  );
+    .join('')}</Types>`;
 
 export const createPartRelationships = (
   seeds?: Readonly<{
@@ -574,7 +505,7 @@ export const createPartRelationships = (
     relIdOffset?: number;
   }>
 ) => {
-  const documentRels: RelationshipEntry[] = [
+  const documentRels: RelEntry[] = [
     'numbering',
     'styles',
     'settings',
@@ -586,11 +517,11 @@ export const createPartRelationships = (
     target: name === 'theme' ? 'theme/theme1.xml' : `${name}.xml`,
     type: officeType(name),
   }));
-  const commentRels: RelationshipEntry[] = [];
-  const footnoteRels: RelationshipEntry[] = [];
-  const partRels = new Map<string, RelationshipEntry[]>();
-  const extraOverrides: ContentTypeOverride[] = [];
-  const owners = new Map<string, RelationshipEntry[]>([
+  const commentRels: RelEntry[] = [];
+  const footnoteRels: RelEntry[] = [];
+  const partRels = new Map<string, RelEntry[]>();
+  const extraOverrides: CtOverride[] = [];
+  const owners = new Map<string, RelEntry[]>([
     ['document', documentRels],
     ['comments', commentRels],
     ['footnotes', footnoteRels],
@@ -625,27 +556,6 @@ export const createPartRelationships = (
       partName: `/word/${target}`,
     });
   };
-  const registerPageStory = (kind: 'header' | 'footer', target: string) => {
-    registerWordType(kind, target);
-    return addRel('document', officeType(kind), target, 'Internal');
-  };
-  const registerDocPart = (
-    name:
-      | 'comments'
-      | 'commentsExtended'
-      | 'commentsExtensible'
-      | 'commentsIds'
-      | 'footnotes'
-      | 'people'
-  ) => {
-    const target = `${name}.xml`;
-    documentRels.push({
-      id: `rId${name[0].toUpperCase()}${name.slice(1)}`,
-      target,
-      type: officeType(name),
-    });
-    registerWordType(name, target);
-  };
   return {
     addRel,
     commentRels,
@@ -653,26 +563,51 @@ export const createPartRelationships = (
     extraOverrides,
     footnoteRels,
     partRels,
-    registerDocPart,
-    registerPageStory,
+    registerDocPart: (
+      name:
+        | 'comments'
+        | 'commentsExtended'
+        | 'commentsExtensible'
+        | 'commentsIds'
+        | 'footnotes'
+        | 'people'
+    ) => {
+      const target = `${name}.xml`;
+      documentRels.push({
+        id: `rId${name[0].toUpperCase()}${name.slice(1)}`,
+        target,
+        type: officeType(name),
+      });
+      registerWordType(name, target);
+    },
+    registerPageStory: (kind: 'footer' | 'header', target: string) => {
+      registerWordType(kind, target);
+      return addRel('document', officeType(kind), target, 'Internal');
+    },
     registerWordType,
   };
 };
 
 export class DocxParts extends Map<string, Uint8Array> {
-  readonly #relationships = new Map<
+  readonly #rels = new Map<
     string,
     { bytes: Uint8Array; rels: readonly DocxRelationship[] }
   >();
+  readonly #xml = new WeakMap<Uint8Array, XmlDocument>();
+  cacheXml(bytes: Uint8Array, doc: XmlDocument) {
+    this.#xml.set(bytes, doc);
+  }
+  cachedXml(bytes: Uint8Array) {
+    return this.#xml.get(bytes);
+  }
   relationships(owner: string, bytes: Uint8Array) {
-    const cached = this.#relationships.get(owner);
+    const cached = this.#rels.get(owner);
     if (cached?.bytes === bytes) return cached.rels;
-    const rels = parseRelationships(owner, bytes);
-    this.#relationships.set(owner, { bytes, rels });
+    const rels = parseRelationships(owner, bytes, this.#xml.get(bytes));
+    this.#rels.set(owner, { bytes, rels });
     return rels;
   }
-
-  addPackageRoot(overrides: readonly ContentTypeOverride[]) {
+  addPackageRoot(overrides: readonly CtOverride[]) {
     this.addXml('[Content_Types].xml', buildContentTypesXml(overrides));
     this.addRelationships('', [
       {
@@ -687,11 +622,7 @@ export class DocxParts extends Map<string, Uint8Array> {
       },
     ]);
   }
-  addStory(
-    path: string,
-    xml: string | undefined,
-    rels: readonly RelationshipEntry[]
-  ) {
+  addStory(path: string, xml: string | undefined, rels: readonly RelEntry[]) {
     if (xml === undefined) return;
     this.addXml(path, xml);
     if (xml) this.addRelationships(path, rels);
@@ -699,7 +630,7 @@ export class DocxParts extends Map<string, Uint8Array> {
   addXml(path: string, xml: string | undefined) {
     if (xml !== undefined) this.set(path, encodeXml(xml));
   }
-  addRelationships(owner: string, rels: readonly RelationshipEntry[]) {
+  addRelationships(owner: string, rels: readonly RelEntry[]) {
     if (rels.length) {
       this.addXml(relationshipPartFor(owner), buildRelationshipsXml(rels));
     }

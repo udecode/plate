@@ -1,397 +1,32 @@
 import { type Descendant, isElementNode } from '../../core';
 import type { BoundedDocxPackage } from './docxPackage';
-import { decodeXml } from './packageParts';
+import {
+  decodeXml,
+  DocxParts,
+  parseOptionalXml,
+  readRelationships,
+} from './packageParts';
 import type { EditorDocumentValue } from './plateAdapter.internal';
-import {
-  elementHasHiddenText,
-  type DocxHiddenStyleInfo,
-  collectHiddenStyleInfo,
-} from './sourceHiddenText.internal';
 import { fnv1a64Hex } from './units';
-import {
-  isRelationshipNamespace,
-  isToggleDisabled,
-  isWordElement,
-  parseXmlTree,
-  serializeXmlTree,
-  wordAttr,
-  wordChild,
-  xmlElements,
-  type XmlElement,
-  STRICT_WORD_MAIN_NAMESPACE,
-  xmlChildElements,
-} from './xmlTree';
+import * as X from './xmlTree';
 
 export const REVIEW_BOOKMARK_PREFIX = '_ReviewBlock';
 
-/** Raw mapping from direct `<w:body>` XML child indices to top-level block indices. */
 export type DocxRawBodySpan = Readonly<{
   blockEnd: number;
   blockStart: number;
   xmlEnd: number;
   xmlStart: number;
 }>;
-
-/** Maximum numeric IDs observed across retained source package parts. */
-type DocxSourceMaxIds = Readonly<{
-  abstractNumId: number;
-  bookmarkId: number;
-  commentId: number;
-  docPrId: number;
-  footnoteId: number;
-  numId: number;
-  revisionId: number;
+export type DocxHiddenFlags = Readonly<{ vanish: boolean; webHidden: boolean }>;
+type PartialHiddenFlags = Readonly<{ vanish?: boolean; webHidden?: boolean }>;
+export type DocxHiddenStyleInfo = Readonly<{
+  charOverridesById: ReadonlyMap<string, PartialHiddenFlags>;
+  defaultCharacterOverrides: PartialHiddenFlags;
+  defaultParagraphHidden: DocxHiddenFlags;
+  docDefaultHidden: DocxHiddenFlags;
+  styleHiddenById: ReadonlyMap<string, DocxHiddenFlags>;
 }>;
-
-const parseNonNegativeInt = (value: string | undefined): number | null => {
-  if (!value || !/^\d+$/u.test(value)) return null;
-  const parsed = Number.parseInt(value, 10);
-
-  return Number.isSafeInteger(parsed) ? parsed : null;
-};
-
-/**
- * Coalesce adjacent raw body spans whenever a paired OOXML range (bookmark,
- * comment range, move range, permission range, or complex field) stays open
- * across the boundary between two spans.
- */
-export const coalescePairedBodySpans = (
-  bodyChildren: readonly XmlElement[],
-  spans: readonly DocxRawBodySpan[]
-): readonly DocxRawBodySpan[] => {
-  if (spans.length <= 1) return spans;
-
-  const openBookmarks = new Set<string>();
-  const openComments = new Set<string>();
-  const openMoveFrom = new Set<string>();
-  const openMoveTo = new Set<string>();
-  const openPerms = new Set<string>();
-  let fieldDepth = 0;
-
-  const openAfterChild = new Array<boolean>(bodyChildren.length).fill(false);
-
-  for (let childIdx = 0; childIdx < bodyChildren.length; childIdx += 1) {
-    const child = bodyChildren[childIdx];
-
-    for (const el of xmlElements(child)) {
-      if (isWordElement(el, 'bookmarkStart')) {
-        const id = wordAttr(el, 'id');
-        const name = wordAttr(el, 'name') ?? '';
-
-        if (id && !name.startsWith(REVIEW_BOOKMARK_PREFIX)) {
-          openBookmarks.add(id);
-        }
-      } else if (isWordElement(el, 'bookmarkEnd')) {
-        const id = wordAttr(el, 'id');
-
-        if (id) openBookmarks.delete(id);
-      } else if (isWordElement(el, 'commentRangeStart')) {
-        const id = wordAttr(el, 'id');
-
-        if (id) openComments.add(id);
-      } else if (isWordElement(el, 'commentRangeEnd')) {
-        const id = wordAttr(el, 'id');
-
-        if (id) openComments.delete(id);
-      } else if (isWordElement(el, 'moveFromRangeStart')) {
-        const id = wordAttr(el, 'id');
-
-        if (id) openMoveFrom.add(id);
-      } else if (isWordElement(el, 'moveFromRangeEnd')) {
-        const id = wordAttr(el, 'id');
-
-        if (id) openMoveFrom.delete(id);
-      } else if (isWordElement(el, 'moveToRangeStart')) {
-        const id = wordAttr(el, 'id');
-
-        if (id) openMoveTo.add(id);
-      } else if (isWordElement(el, 'moveToRangeEnd')) {
-        const id = wordAttr(el, 'id');
-
-        if (id) openMoveTo.delete(id);
-      } else if (isWordElement(el, 'permStart')) {
-        const id = wordAttr(el, 'id');
-
-        if (id) openPerms.add(id);
-      } else if (isWordElement(el, 'permEnd')) {
-        const id = wordAttr(el, 'id');
-
-        if (id) openPerms.delete(id);
-      } else if (isWordElement(el, 'fldChar')) {
-        const type = wordAttr(el, 'fldCharType');
-
-        if (type === 'begin') fieldDepth += 1;
-        else if (type === 'end' && fieldDepth > 0) fieldDepth -= 1;
-      }
-    }
-
-    openAfterChild[childIdx] =
-      openBookmarks.size > 0 ||
-      openComments.size > 0 ||
-      openMoveFrom.size > 0 ||
-      openMoveTo.size > 0 ||
-      openPerms.size > 0 ||
-      fieldDepth > 0;
-  }
-
-  const merged: DocxRawBodySpan[] = [];
-
-  for (const span of spans) {
-    const prev = merged.at(-1);
-
-    if (
-      prev &&
-      prev.xmlEnd > 0 &&
-      prev.xmlEnd <= bodyChildren.length &&
-      openAfterChild[prev.xmlEnd - 1]
-    ) {
-      merged[merged.length - 1] = Object.freeze({
-        blockEnd: Math.max(prev.blockEnd, span.blockEnd),
-        blockStart: Math.min(prev.blockStart, span.blockStart),
-        xmlEnd: Math.max(prev.xmlEnd, span.xmlEnd),
-        xmlStart: Math.min(prev.xmlStart, span.xmlStart),
-      });
-    } else {
-      merged.push(span);
-    }
-  }
-
-  return Object.freeze(merged);
-};
-
-const OPAQUE_WORD_ELEMENTS = new Set([
-  'customXml',
-  'drawing',
-  'endnoteReference',
-  'fldChar',
-  'fldSimple',
-  'object',
-  'pict',
-  'sdt',
-  'smartTag',
-  'sym',
-  'txbxContent',
-]);
-
-const REVISION_WORD_ELEMENTS = new Set([
-  'del',
-  'delInstrText',
-  'delText',
-  'ins',
-  'moveFrom',
-  'moveFromRangeEnd',
-  'moveFromRangeStart',
-  'moveTo',
-  'moveToRangeEnd',
-  'moveToRangeStart',
-]);
-
-const COMMENT_WORD_ELEMENTS = new Set([
-  'commentRangeEnd',
-  'commentRangeStart',
-  'commentReference',
-]);
-
-const inspectXmlSlice = (
-  elements: readonly XmlElement[],
-  hiddenStyles: DocxHiddenStyleInfo
-): Readonly<{
-  bookmarkIds: readonly string[];
-  bookmarkNames: readonly string[];
-  endnoteIds: readonly string[];
-  footnoteIds: readonly string[];
-  hasComments: boolean;
-  hasHiddenText: boolean;
-  hasOpaqueContent: boolean;
-  hasRevisions: boolean;
-  relIds: readonly string[];
-  trailingSectPrXml: string | null;
-}> => {
-  const bookmarkIds = new Set<string>();
-  const bookmarkNames = new Set<string>();
-  const endnoteIds = new Set<string>();
-  const footnoteIds = new Set<string>();
-  const relIds = new Set<string>();
-  let hasComments = false;
-  let hasHiddenText = false;
-  let hasOpaqueContent = false;
-  let hasRevisions = false;
-  let trailingSectPrXml: string | null = null;
-
-  for (const root of elements) {
-    if (elementHasHiddenText(root, hiddenStyles)) {
-      hasHiddenText = true;
-    }
-    if (isWordElement(root, 'p')) {
-      const pPr = wordChild(root, 'pPr');
-      const sectPr = wordChild(pPr, 'sectPr');
-
-      if (sectPr) {
-        trailingSectPrXml = serializeXmlTree({ root: sectPr }, false);
-      }
-    }
-
-    for (const el of xmlElements(root)) {
-      for (const attr of el.attributes) {
-        if (isRelationshipNamespace(attr.uri) && attr.value) {
-          relIds.add(attr.value);
-        }
-      }
-
-      if (el.local === 'AlternateContent') {
-        hasOpaqueContent = true;
-      }
-
-      if (!isWordElement(el, el.local)) continue;
-
-      if (REVISION_WORD_ELEMENTS.has(el.local) || el.local.endsWith('Change')) {
-        hasRevisions = true;
-      }
-      if (COMMENT_WORD_ELEMENTS.has(el.local)) {
-        hasComments = true;
-      }
-      if (OPAQUE_WORD_ELEMENTS.has(el.local)) {
-        hasOpaqueContent = true;
-      }
-      if (
-        (el.local === 'vanish' || el.local === 'webHidden') &&
-        !isToggleDisabled(wordAttr(el, 'val'))
-      ) {
-        hasHiddenText = true;
-      }
-      if (el.local === 'bookmarkStart') {
-        const id = wordAttr(el, 'id');
-        const name = wordAttr(el, 'name') ?? '';
-
-        if (id && !name.startsWith(REVIEW_BOOKMARK_PREFIX)) {
-          bookmarkIds.add(id);
-          if (name) bookmarkNames.add(name);
-        }
-      } else if (el.local === 'endnoteReference') {
-        const id = wordAttr(el, 'id');
-
-        if (id) endnoteIds.add(id);
-      } else if (el.local === 'footnoteReference') {
-        const id = wordAttr(el, 'id');
-
-        if (id) footnoteIds.add(id);
-      }
-    }
-  }
-
-  return Object.freeze({
-    bookmarkIds: Object.freeze([...bookmarkIds]),
-    bookmarkNames: Object.freeze([...bookmarkNames]),
-    endnoteIds: Object.freeze([...endnoteIds]),
-    footnoteIds: Object.freeze([...footnoteIds]),
-    hasComments,
-    hasHiddenText,
-    hasOpaqueContent,
-    hasRevisions,
-    relIds: Object.freeze([...relIds]),
-    trailingSectPrXml,
-  });
-};
-
-const scanPackageIds = (
-  pkg: BoundedDocxPackage
-): Readonly<{
-  maxIds: DocxSourceMaxIds;
-  revisionAuthors: readonly string[];
-}> => {
-  let abstractNumId = 0;
-  let bookmarkId = 0;
-  let commentId = 0;
-  let docPrId = 0;
-  let footnoteId = 0;
-  let numId = 0;
-  let revisionId = 0;
-  const revisionAuthors = new Set<string>();
-
-  for (const [partName, bytes] of pkg.entries) {
-    if (!partName.toLowerCase().endsWith('.xml')) continue;
-    if (partName === '[Content_Types].xml') continue;
-    let doc: ReturnType<typeof parseXmlTree>;
-
-    try {
-      doc = parseXmlTree(decodeXml(bytes));
-    } catch {
-      continue;
-    }
-    for (const el of xmlElements(doc)) {
-      if (el.local === 'docPr' || el.local === 'cNvPr') {
-        const id = parseNonNegativeInt(
-          el.attributes.find((attr) => attr.local === 'id')?.value
-        );
-
-        if (id !== null && id > docPrId) docPrId = id;
-        continue;
-      }
-      if (!isWordElement(el, el.local)) continue;
-      if (el.local === 'bookmarkStart' || el.local === 'bookmarkEnd') {
-        const id = parseNonNegativeInt(wordAttr(el, 'id'));
-
-        if (id !== null && id > bookmarkId) bookmarkId = id;
-      } else if (
-        el.local === 'comment' ||
-        el.local === 'commentRangeStart' ||
-        el.local === 'commentRangeEnd' ||
-        el.local === 'commentReference'
-      ) {
-        const id = parseNonNegativeInt(wordAttr(el, 'id'));
-
-        if (id !== null && id > commentId) commentId = id;
-      } else if (el.local === 'footnote' || el.local === 'footnoteReference') {
-        const id = parseNonNegativeInt(wordAttr(el, 'id'));
-
-        if (id !== null && id > footnoteId) footnoteId = id;
-      } else if (el.local === 'abstractNum') {
-        const id = parseNonNegativeInt(wordAttr(el, 'abstractNumId'));
-
-        if (id !== null && id > abstractNumId) abstractNumId = id;
-      } else if (el.local === 'num' || el.local === 'numId') {
-        const id = parseNonNegativeInt(
-          wordAttr(el, 'numId') ?? wordAttr(el, 'val')
-        );
-
-        if (id !== null && id > numId) numId = id;
-      } else if (
-        REVISION_WORD_ELEMENTS.has(el.local) ||
-        el.local.endsWith('Change')
-      ) {
-        const id = parseNonNegativeInt(wordAttr(el, 'id'));
-
-        if (id !== null && id > revisionId) revisionId = id;
-        const author = wordAttr(el, 'author');
-
-        if (author) revisionAuthors.add(author);
-      }
-    }
-  }
-
-  return Object.freeze({
-    maxIds: Object.freeze({
-      abstractNumId,
-      bookmarkId,
-      commentId,
-      docPrId,
-      footnoteId,
-      numId,
-      revisionId,
-    }),
-    revisionAuthors: Object.freeze([...revisionAuthors]),
-  });
-};
-
-export {
-  collectHiddenStyleInfo,
-  elementHasHiddenText,
-  resolveRunHiddenFlags,
-  type DocxHiddenFlags,
-  type DocxHiddenStyleInfo,
-} from './sourceHiddenText.internal';
-
-/** Immutable provenance metadata for one atomic `<w:body>` XML child group. */
 export type DocxSourceBodyUnit = Readonly<{
   blockHashes: readonly string[];
   blockIds: readonly string[];
@@ -409,17 +44,409 @@ export type DocxSourceBodyUnit = Readonly<{
   xmlEnd: number;
   xmlStart: number;
 }>;
-
-/** Private OOXML structural envelope captured on `importDocx(..., { retainSource: true })`. */
 export type DocxSourceEnvelope = Readonly<{
   bodyUnits: readonly DocxSourceBodyUnit[];
   finalSectPrXml: string | null;
   isStrict: boolean;
-  maxIds: DocxSourceMaxIds;
+  maxIds: Readonly<{
+    abstractNumId: number;
+    bookmarkId: number;
+    commentId: number;
+    docPrId: number;
+    footnoteId: number;
+    numId: number;
+    revisionId: number;
+  }>;
   revisionAuthorNames: Readonly<Record<string, string>>;
   revisionAuthors: readonly string[];
   sectionCount: number;
 }>;
+
+const EMPTY_PARTIAL: PartialHiddenFlags = Object.freeze({});
+const NO_HIDDEN: DocxHiddenFlags = Object.freeze({
+  vanish: false,
+  webHidden: false,
+});
+const isToggleOn = (v: string | undefined) => !X.isToggleDisabled(v);
+
+const rPrHiddenFlags = (rPr: X.XmlElement | undefined): PartialHiddenFlags => {
+  if (!rPr) return EMPTY_PARTIAL;
+  const v = X.wordChild(rPr, 'vanish');
+  const w = X.wordChild(rPr, 'webHidden');
+  return {
+    ...(v !== undefined ? { vanish: isToggleOn(X.wordAttr(v, 'val')) } : {}),
+    ...(w !== undefined ? { webHidden: isToggleOn(X.wordAttr(w, 'val')) } : {}),
+  };
+};
+const mergeHidden = (
+  base: DocxHiddenFlags,
+  ov: PartialHiddenFlags
+): DocxHiddenFlags => ({
+  vanish: ov.vanish ?? base.vanish,
+  webHidden: ov.webHidden ?? base.webHidden,
+});
+
+export const collectHiddenStyleInfo = (
+  pkg: BoundedDocxPackage
+): DocxHiddenStyleInfo => {
+  const empty = (): DocxHiddenStyleInfo => ({
+    charOverridesById: new Map(),
+    defaultCharacterOverrides: EMPTY_PARTIAL,
+    defaultParagraphHidden: NO_HIDDEN,
+    docDefaultHidden: NO_HIDDEN,
+    styleHiddenById: new Map(),
+  });
+  let stylesPart: string | null | undefined;
+  try {
+    stylesPart = readRelationships(pkg.entries, pkg.mainDocumentPart).find(
+      (r) =>
+        !r.external && r.targetPart && r.type.toLowerCase().endsWith('/styles')
+    )?.targetPart;
+  } catch {
+    /* ignore malformed rels */
+  }
+  const doc = parseOptionalXml(pkg.entries, stylesPart ?? 'word/styles.xml');
+  if (!doc) return empty();
+  const docDefaultHidden = mergeHidden(
+    NO_HIDDEN,
+    rPrHiddenFlags(
+      X.wordChild(
+        X.wordChild(X.wordChild(doc.root, 'docDefaults'), 'rPrDefault'),
+        'rPr'
+      )
+    )
+  );
+  const styleById = new Map<
+    string,
+    Readonly<{ basedOn?: string; own: PartialHiddenFlags }>
+  >();
+  let defParaId: string | undefined;
+  let defCharId: string | undefined;
+  for (const child of X.xmlChildElements(doc.root)) {
+    if (!X.isWordElement(child, 'style')) continue;
+    const id = X.wordAttr(child, 'styleId');
+    if (!id) continue;
+    styleById.set(id, {
+      basedOn: X.wordValue(child, 'basedOn'),
+      own: rPrHiddenFlags(X.wordChild(child, 'rPr')),
+    });
+    const defAttr = X.wordAttr(child, 'default');
+    if (defAttr !== undefined && isToggleOn(defAttr)) {
+      const st = X.wordAttr(child, 'type')?.toLowerCase();
+      if (st === 'paragraph' && !defParaId) defParaId = id;
+      else if (st === 'character' && !defCharId) defCharId = id;
+    }
+  }
+  const overrides = new Map<string, PartialHiddenFlags>();
+  const resolveOv = (id: string, visiting: Set<string>): PartialHiddenFlags => {
+    const cached = overrides.get(id);
+    if (cached) return cached;
+    if (visiting.has(id)) return EMPTY_PARTIAL;
+    visiting.add(id);
+    const e = styleById.get(id);
+    const base = e?.basedOn ? resolveOv(e.basedOn, visiting) : EMPTY_PARTIAL;
+    const merged: PartialHiddenFlags = e
+      ? {
+          ...(e.own.vanish !== undefined
+            ? { vanish: e.own.vanish }
+            : base.vanish !== undefined
+              ? { vanish: base.vanish }
+              : {}),
+          ...(e.own.webHidden !== undefined
+            ? { webHidden: e.own.webHidden }
+            : base.webHidden !== undefined
+              ? { webHidden: base.webHidden }
+              : {}),
+        }
+      : base;
+    visiting.delete(id);
+    overrides.set(id, merged);
+    return merged;
+  };
+  const styleHiddenById = new Map<string, DocxHiddenFlags>();
+  for (const id of styleById.keys()) {
+    styleHiddenById.set(
+      id,
+      mergeHidden(docDefaultHidden, resolveOv(id, new Set()))
+    );
+  }
+  return {
+    charOverridesById: overrides,
+    defaultCharacterOverrides: defCharId
+      ? (overrides.get(defCharId) ?? EMPTY_PARTIAL)
+      : EMPTY_PARTIAL,
+    defaultParagraphHidden: defParaId
+      ? (styleHiddenById.get(defParaId) ?? docDefaultHidden)
+      : docDefaultHidden,
+    docDefaultHidden,
+    styleHiddenById,
+  };
+};
+
+export const resolveRunHiddenFlags = (
+  paraFlags: DocxHiddenFlags,
+  rPr: X.XmlElement | undefined,
+  hiddenStyles: DocxHiddenStyleInfo
+): DocxHiddenFlags => {
+  const rStyleId = X.wordValue(rPr, 'rStyle');
+  const charOv = rStyleId
+    ? (hiddenStyles.charOverridesById.get(rStyleId) ??
+      hiddenStyles.defaultCharacterOverrides)
+    : hiddenStyles.defaultCharacterOverrides;
+  return mergeHidden(mergeHidden(paraFlags, charOv), rPrHiddenFlags(rPr));
+};
+
+const HIDDEN_RUN_CONTENT = new Set(
+  'br cr delText drawing pict sym t tab'.split(' ')
+);
+const OPAQUE_WORD = new Set(
+  'customXml drawing endnoteReference fldChar fldSimple object pict sdt smartTag sym txbxContent'.split(
+    ' '
+  )
+);
+const REVISION_WORD = new Set(
+  'del delInstrText delText ins moveFrom moveFromRangeEnd moveFromRangeStart moveTo moveToRangeEnd moveToRangeStart'.split(
+    ' '
+  )
+);
+const COMMENT_WORD = new Set(
+  'commentRangeEnd commentRangeStart commentReference'.split(' ')
+);
+const PAIRED_RANGES = [
+  ['bookmarkStart', 'bookmarkEnd'],
+  ['commentRangeStart', 'commentRangeEnd'],
+  ['moveFromRangeStart', 'moveFromRangeEnd'],
+  ['moveToRangeStart', 'moveToRangeEnd'],
+  ['permStart', 'permEnd'],
+] as const;
+
+export const elementHasHiddenText = (
+  root: X.XmlElement,
+  hiddenStyles: DocxHiddenStyleInfo
+): boolean => {
+  const walk = (el: X.XmlElement, inh: DocxHiddenFlags): boolean => {
+    if (X.isWordElement(el, 'p')) {
+      const id = X.wordValue(X.wordChild(el, 'pPr'), 'pStyle');
+      const pFlags = id
+        ? (hiddenStyles.styleHiddenById.get(id) ??
+          hiddenStyles.defaultParagraphHidden)
+        : hiddenStyles.defaultParagraphHidden;
+      return X.xmlChildElements(el).some((c) => walk(c, pFlags));
+    }
+    if (X.isWordElement(el, 'r')) {
+      const rPr = X.wordChild(el, 'rPr');
+      const eff = resolveRunHiddenFlags(inh, rPr, hiddenStyles);
+      if (
+        (eff.vanish || eff.webHidden) &&
+        X.xmlElements(el).some(
+          (d) => X.isWordElement(d) && HIDDEN_RUN_CONTENT.has(d.local)
+        )
+      ) {
+        return true;
+      }
+      return X.xmlChildElements(el).some((c) => c !== rPr && walk(c, inh));
+    }
+    if (
+      (X.isWordElement(el, 'vanish') || X.isWordElement(el, 'webHidden')) &&
+      isToggleOn(X.wordAttr(el, 'val'))
+    ) {
+      return true;
+    }
+    return X.xmlChildElements(el).some((c) => walk(c, inh));
+  };
+  return walk(root, hiddenStyles.defaultParagraphHidden);
+};
+
+const parseNonNegInt = (v: string | undefined) => {
+  if (!v || !/^\d+$/u.test(v)) return null;
+  const n = Number.parseInt(v, 10);
+  return Number.isSafeInteger(n) ? n : null;
+};
+
+export const coalescePairedBodySpans = (
+  bodyChildren: readonly X.XmlElement[],
+  spans: readonly DocxRawBodySpan[]
+): readonly DocxRawBodySpan[] => {
+  if (spans.length <= 1) return spans;
+  const openSets = PAIRED_RANGES.map(() => new Set<string>());
+  let fieldDepth = 0;
+  const openAfter = new Array<boolean>(bodyChildren.length).fill(false);
+  for (let i = 0; i < bodyChildren.length; i += 1) {
+    for (const el of X.xmlElements(bodyChildren[i])) {
+      if (!X.isWordElement(el)) continue;
+      if (el.local === 'fldChar') {
+        const t = X.wordAttr(el, 'fldCharType');
+        if (t === 'begin') fieldDepth += 1;
+        else if (t === 'end' && fieldDepth > 0) fieldDepth -= 1;
+        continue;
+      }
+      for (let r = 0; r < PAIRED_RANGES.length; r += 1) {
+        const [startTag, endTag] = PAIRED_RANGES[r];
+        if (el.local === startTag) {
+          const id = X.wordAttr(el, 'id');
+          if (
+            id &&
+            (r > 0 ||
+              !(X.wordAttr(el, 'name') ?? '').startsWith(
+                REVIEW_BOOKMARK_PREFIX
+              ))
+          ) {
+            openSets[r].add(id);
+          }
+          break;
+        }
+        if (el.local === endTag) {
+          const id = X.wordAttr(el, 'id');
+          if (id) openSets[r].delete(id);
+          break;
+        }
+      }
+    }
+    openAfter[i] = fieldDepth > 0 || openSets.some((s) => s.size > 0);
+  }
+  const merged: DocxRawBodySpan[] = [];
+  for (const span of spans) {
+    const prev = merged.at(-1);
+    if (
+      prev &&
+      prev.xmlEnd > 0 &&
+      prev.xmlEnd <= bodyChildren.length &&
+      openAfter[prev.xmlEnd - 1]
+    ) {
+      merged[merged.length - 1] = Object.freeze({
+        blockEnd: Math.max(prev.blockEnd, span.blockEnd),
+        blockStart: Math.min(prev.blockStart, span.blockStart),
+        xmlEnd: Math.max(prev.xmlEnd, span.xmlEnd),
+        xmlStart: Math.min(prev.xmlStart, span.xmlStart),
+      });
+    } else merged.push(span);
+  }
+  return Object.freeze(merged);
+};
+
+const inspectXmlSlice = (
+  elements: readonly X.XmlElement[],
+  hiddenStyles: DocxHiddenStyleInfo
+) => {
+  const bookmarkIds = new Set<string>();
+  const bookmarkNames = new Set<string>();
+  const endnoteIds = new Set<string>();
+  const footnoteIds = new Set<string>();
+  const relIds = new Set<string>();
+  let hasComments = false;
+  let hasHiddenText = false;
+  let hasOpaqueContent = false;
+  let hasRevisions = false;
+  let trailingSectPrXml: string | null = null;
+  for (const root of elements) {
+    if (elementHasHiddenText(root, hiddenStyles)) hasHiddenText = true;
+    if (X.isWordElement(root, 'p')) {
+      const sectPr = X.wordChild(X.wordChild(root, 'pPr'), 'sectPr');
+      if (sectPr) {
+        trailingSectPrXml = X.serializeXmlTree({ root: sectPr }, false);
+      }
+    }
+    for (const el of X.xmlElements(root)) {
+      for (const a of el.attributes) {
+        if (X.isRelationshipNamespace(a.uri) && a.value) relIds.add(a.value);
+      }
+      if (el.local === 'AlternateContent') hasOpaqueContent = true;
+      if (!X.isWordElement(el, el.local)) continue;
+      if (REVISION_WORD.has(el.local) || el.local.endsWith('Change')) {
+        hasRevisions = true;
+      }
+      if (COMMENT_WORD.has(el.local)) hasComments = true;
+      if (OPAQUE_WORD.has(el.local)) hasOpaqueContent = true;
+      if (
+        (el.local === 'vanish' || el.local === 'webHidden') &&
+        isToggleOn(X.wordAttr(el, 'val'))
+      ) {
+        hasHiddenText = true;
+      }
+      const id = X.wordAttr(el, 'id');
+      if (el.local === 'bookmarkStart') {
+        const name = X.wordAttr(el, 'name') ?? '';
+        if (id && !name.startsWith(REVIEW_BOOKMARK_PREFIX)) {
+          bookmarkIds.add(id);
+          if (name) bookmarkNames.add(name);
+        }
+      } else if (el.local === 'endnoteReference' && id) endnoteIds.add(id);
+      else if (el.local === 'footnoteReference' && id) footnoteIds.add(id);
+    }
+  }
+  return Object.freeze({
+    bookmarkIds: Object.freeze([...bookmarkIds]),
+    bookmarkNames: Object.freeze([...bookmarkNames]),
+    endnoteIds: Object.freeze([...endnoteIds]),
+    footnoteIds: Object.freeze([...footnoteIds]),
+    hasComments,
+    hasHiddenText,
+    hasOpaqueContent,
+    hasRevisions,
+    relIds: Object.freeze([...relIds]),
+    trailingSectPrXml,
+  });
+};
+
+const scanPackageIds = (pkg: BoundedDocxPackage) => {
+  const max = {
+    abstractNumId: 0,
+    bookmarkId: 0,
+    commentId: 0,
+    docPrId: 0,
+    footnoteId: 0,
+    numId: 0,
+    revisionId: 0,
+  };
+  const bump = (k: keyof typeof max, raw: string | undefined) => {
+    const n = parseNonNegInt(raw);
+    if (n !== null && n > max[k]) max[k] = n;
+  };
+  const revisionAuthors = new Set<string>();
+  const parts = pkg.entries instanceof DocxParts ? pkg.entries : undefined;
+  for (const [partName, bytes] of pkg.entries) {
+    if (
+      !partName.toLowerCase().endsWith('.xml') ||
+      partName === '[Content_Types].xml'
+    ) {
+      continue;
+    }
+    let doc = parts?.cachedXml(bytes);
+    if (!doc) {
+      try {
+        doc = X.parseXmlTree(decodeXml(bytes));
+      } catch {
+        continue;
+      }
+    }
+    for (const el of X.xmlElements(doc)) {
+      if (el.local === 'docPr' || el.local === 'cNvPr') {
+        bump('docPrId', el.attributes.find((a) => a.local === 'id')?.value);
+        continue;
+      }
+      if (!X.isWordElement(el, el.local)) continue;
+      if (el.local === 'bookmarkStart' || el.local === 'bookmarkEnd') {
+        bump('bookmarkId', X.wordAttr(el, 'id'));
+      } else if (el.local === 'comment' || COMMENT_WORD.has(el.local)) {
+        bump('commentId', X.wordAttr(el, 'id'));
+      } else if (el.local === 'footnote' || el.local === 'footnoteReference') {
+        bump('footnoteId', X.wordAttr(el, 'id'));
+      } else if (el.local === 'abstractNum') {
+        bump('abstractNumId', X.wordAttr(el, 'abstractNumId'));
+      } else if (el.local === 'num' || el.local === 'numId') {
+        bump('numId', X.wordAttr(el, 'numId') ?? X.wordAttr(el, 'val'));
+      } else if (REVISION_WORD.has(el.local) || el.local.endsWith('Change')) {
+        bump('revisionId', X.wordAttr(el, 'id'));
+        const author = X.wordAttr(el, 'author');
+        if (author) revisionAuthors.add(author);
+      }
+    }
+  }
+  return Object.freeze({
+    maxIds: Object.freeze(max),
+    revisionAuthors: Object.freeze([...revisionAuthors]),
+  });
+};
 
 export const collectStoredAuthorIds = (
   stored: EditorDocumentValue
@@ -427,62 +454,47 @@ export const collectStoredAuthorIds = (
   const authors = new Set<string>();
   const visit = (nodes: readonly Descendant[]) => {
     for (const node of nodes) {
-      const record = node as Record<string, unknown>;
-
-      if (Array.isArray(record.authored)) {
-        for (const member of record.authored) {
+      const raw = (node as Record<string, unknown>).authored;
+      if (Array.isArray(raw)) {
+        for (const m of raw) {
           if (
-            member &&
-            typeof member === 'object' &&
-            typeof (member as Record<string, unknown>).author === 'string'
+            m &&
+            typeof m === 'object' &&
+            typeof (m as Record<string, unknown>).author === 'string'
           ) {
-            authors.add((member as Record<string, unknown>).author as string);
+            authors.add((m as Record<string, unknown>).author as string);
           }
         }
       }
-      if (isElementNode(node)) {
-        visit(node.children);
-      }
+      if (isElementNode(node)) visit(node.children);
     }
   };
-
   visit(stored.children);
-  for (const nodes of Object.values(stored.roots ?? {})) {
-    visit(nodes);
-  }
-
+  for (const nodes of Object.values(stored.roots ?? {})) visit(nodes);
   return authors;
 };
 
-const canonicalJson = (value: unknown): string => {
-  if (value === null) return 'null';
-  if (value === undefined) return 'undefined';
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
-  }
-  if (typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record)
-      .filter((key) => record[key] !== undefined)
-      .sort();
+const canonicalJson = (v: unknown): string =>
+  v === null
+    ? 'null'
+    : v === undefined
+      ? 'undefined'
+      : Array.isArray(v)
+        ? `[${v.map(canonicalJson).join(',')}]`
+        : typeof v === 'object'
+          ? `{${Object.keys(v as Record<string, unknown>)
+              .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+              .sort()
+              .map(
+                (k) =>
+                  `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`
+              )
+              .join(',')}}`
+          : `${typeof v}:${JSON.stringify(v)}`;
 
-    return `{${keys
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-      .join(',')}}`;
-  }
-
-  return `${typeof value}:${JSON.stringify(value)}`;
-};
-
-/** Deterministic FNV-1a-64 hash over a canonicalized Plate node value. */
 export const hashDocxBlock = (value: unknown): string =>
   fnv1a64Hex(canonicalJson(value));
 
-/**
- * Build the immutable OOXML structural envelope for a retained `DocxSource`.
- * Fails closed (`bodyUnits: []`) whenever post-fit `resultChildren` lengths or
- * minted element IDs cannot establish exact correspondence.
- */
 export const buildDocxSourceEnvelope = ({
   bodyElement,
   documentRoot,
@@ -493,8 +505,8 @@ export const buildDocxSourceEnvelope = ({
   resultDocument,
   spans,
 }: Readonly<{
-  bodyElement: XmlElement;
-  documentRoot: XmlElement;
+  bodyElement: X.XmlElement;
+  documentRoot: X.XmlElement;
   expectedBodyNodeCount: number;
   footnoteDefCount: number;
   pkg: BoundedDocxPackage;
@@ -503,43 +515,40 @@ export const buildDocxSourceEnvelope = ({
   spans: readonly DocxRawBodySpan[];
 }>): DocxSourceEnvelope => {
   const resultChildren = resultDocument.children;
-  const isStrict = documentRoot.uri === STRICT_WORD_MAIN_NAMESPACE;
-  const allBodyChildren = xmlChildElements(bodyElement);
+  const isStrict = documentRoot.uri === X.STRICT_WORD_MAIN_NAMESPACE;
+  const allBodyChildren = X.xmlChildElements(bodyElement);
   const lastChild = allBodyChildren.at(-1);
   const hasFinalSectPr = Boolean(
-    lastChild && isWordElement(lastChild, 'sectPr')
+    lastChild && X.isWordElement(lastChild, 'sectPr')
   );
   const contentChildren = hasFinalSectPr
     ? allBodyChildren.slice(0, -1)
     : allBodyChildren;
   const finalSectPrXml =
     hasFinalSectPr && lastChild
-      ? serializeXmlTree({ root: lastChild }, false)
+      ? X.serializeXmlTree({ root: lastChild }, false)
       : null;
-
   let sectionCount = hasFinalSectPr ? 1 : 0;
-
-  for (const child of contentChildren) {
-    if (isWordElement(child, 'p')) {
-      const pPr = wordChild(child, 'pPr');
-
-      if (wordChild(pPr, 'sectPr')) sectionCount += 1;
+  for (const c of contentChildren) {
+    if (
+      X.isWordElement(c, 'p') &&
+      X.wordChild(X.wordChild(c, 'pPr'), 'sectPr')
+    ) {
+      sectionCount += 1;
     }
   }
-
   const { maxIds, revisionAuthors } = scanPackageIds(pkg);
-  const revisionAuthorNamesMap: Record<string, string> = {};
-
-  for (const authorId of collectStoredAuthorIds(resultDocument)) {
-    revisionAuthorNamesMap[authorId] = resolveBaselineAuthorName
-      ? resolveBaselineAuthorName(authorId)
-      : authorId;
+  const authorNames: Record<string, string> = {};
+  for (const id of collectStoredAuthorIds(resultDocument)) {
+    authorNames[id] = resolveBaselineAuthorName
+      ? resolveBaselineAuthorName(id)
+      : id;
   }
-  const revisionAuthorNames = Object.freeze(revisionAuthorNamesMap);
+  const revisionAuthorNames = Object.freeze(authorNames);
   const hiddenStyles = collectHiddenStyleInfo(pkg);
-  const emptyEnvelope = (): DocxSourceEnvelope =>
+  const make = (bodyUnits: readonly DocxSourceBodyUnit[]) =>
     Object.freeze({
-      bodyUnits: Object.freeze([]),
+      bodyUnits: Object.freeze(bodyUnits),
       finalSectPrXml,
       isStrict,
       maxIds,
@@ -547,16 +556,14 @@ export const buildDocxSourceEnvelope = ({
       revisionAuthors,
       sectionCount,
     });
-
-  const canAlign =
-    expectedBodyNodeCount > 0 &&
-    resultChildren.length === expectedBodyNodeCount + footnoteDefCount;
-
-  if (!canAlign) return emptyEnvelope();
-
-  const seenBlockIds = new Set<string>();
+  if (
+    expectedBodyNodeCount <= 0 ||
+    resultChildren.length !== expectedBodyNodeCount + footnoteDefCount
+  ) {
+    return make([]);
+  }
+  const seenIds = new Set<string>();
   const units: DocxSourceBodyUnit[] = [];
-
   for (const span of spans) {
     if (
       span.xmlStart < 0 ||
@@ -566,75 +573,48 @@ export const buildDocxSourceEnvelope = ({
       span.blockEnd > expectedBodyNodeCount ||
       span.blockStart > span.blockEnd
     ) {
-      return emptyEnvelope();
+      return make([]);
     }
-
     const blockIds: string[] = [];
     const blockHashes: string[] = [];
-
     for (let idx = span.blockStart; idx < span.blockEnd; idx += 1) {
       const node = resultChildren[idx] as Record<string, unknown> | undefined;
       const id =
         typeof node?.id === 'string' && node.id.length > 0 ? node.id : null;
-
-      if (!id || seenBlockIds.has(id)) {
-        return emptyEnvelope();
-      }
-      seenBlockIds.add(id);
+      if (!id || seenIds.has(id)) return make([]);
+      seenIds.add(id);
       blockIds.push(id);
       blockHashes.push(hashDocxBlock(node));
     }
-
     const slice = contentChildren.slice(span.xmlStart, span.xmlEnd);
     const inspected = inspectXmlSlice(slice, hiddenStyles);
-    const singleElement = slice.length === 1 ? slice[0] : undefined;
     const singleNode =
       blockIds.length === 1
         ? (resultChildren[span.blockStart] as Record<string, unknown>)
         : undefined;
-    const singleNodeType =
+    const singleType =
       typeof singleNode?.type === 'string' ? singleNode.type : '';
-    const patchableParagraph = Boolean(
-      singleElement &&
-      isWordElement(singleElement, 'p') &&
-      blockIds.length === 1 &&
-      !inspected.hasHiddenText &&
-      !inspected.hasOpaqueContent &&
-      !inspected.hasComments &&
-      (singleNodeType === 'paragraph' ||
-        singleNodeType === 'p' ||
-        singleNodeType === 'heading' ||
-        /^h[1-6]$/u.test(singleNodeType))
-    );
-
     units.push(
       Object.freeze({
+        ...inspected,
         blockHashes: Object.freeze(blockHashes),
         blockIds: Object.freeze(blockIds),
-        bookmarkIds: inspected.bookmarkIds,
-        bookmarkNames: inspected.bookmarkNames,
-        endnoteIds: inspected.endnoteIds,
-        footnoteIds: inspected.footnoteIds,
-        hasComments: inspected.hasComments,
-        hasHiddenText: inspected.hasHiddenText,
-        hasOpaqueContent: inspected.hasOpaqueContent,
-        hasRevisions: inspected.hasRevisions,
-        patchableParagraph,
-        relIds: inspected.relIds,
-        trailingSectPrXml: inspected.trailingSectPrXml,
+        patchableParagraph: Boolean(
+          slice.length === 1 &&
+          X.isWordElement(slice[0], 'p') &&
+          blockIds.length === 1 &&
+          !inspected.hasHiddenText &&
+          !inspected.hasOpaqueContent &&
+          !inspected.hasComments &&
+          (singleType === 'paragraph' ||
+            singleType === 'p' ||
+            singleType === 'heading' ||
+            /^h[1-6]$/u.test(singleType))
+        ),
         xmlEnd: span.xmlEnd,
         xmlStart: span.xmlStart,
       })
     );
   }
-
-  return Object.freeze({
-    bodyUnits: Object.freeze(units),
-    finalSectPrXml,
-    isStrict,
-    maxIds,
-    revisionAuthorNames,
-    revisionAuthors,
-    sectionCount,
-  });
+  return make(units);
 };

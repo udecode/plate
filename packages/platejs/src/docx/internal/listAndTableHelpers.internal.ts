@@ -3,16 +3,16 @@ import {
   type DocumentValue,
   type Editor,
   type ElementNode,
-  MAIN_ROOT_KEY,
-  type Range,
-  type RootKey,
-  type TextNode,
-  sameValue,
   isElementNode,
   isTextNode,
-  rangeIntersection,
+  MAIN_ROOT_KEY,
   nodesBlocks,
+  type Range,
+  rangeIntersection,
   rangesGet,
+  type RootKey,
+  sameValue,
+  type TextNode,
   textString,
 } from '../../core';
 import {
@@ -32,29 +32,25 @@ export const decideUrl = (
     allowRelative?: boolean;
   }>
 ) =>
-  decideInterchangeUrl(kind, rawUrl, {
-    ...(options?.allowedSchemes
-      ? { allowedSchemes: options.allowedSchemes }
-      : {}),
-  });
+  decideInterchangeUrl(
+    kind,
+    rawUrl,
+    options?.allowedSchemes ? { allowedSchemes: options.allowedSchemes } : {}
+  );
 
 export type ListType = 'bulleted' | 'numbered' | 'task';
 export type ListStyle = string;
-
 type ListLevel = Readonly<{
   label?: string;
   restartAfter?: number;
   start?: number;
   style?: ListStyle;
 }>;
-
 export type ListLevels = Readonly<Record<string, ListLevel>>;
-
 export type ListStyleScheme = Readonly<{
   bulleted?: readonly ListStyle[];
   numbered?: readonly ListStyle[];
 }>;
-
 export type ListElement = ElementNode & {
   checked?: boolean;
   indent?: number;
@@ -66,13 +62,8 @@ export type ListElement = ElementNode & {
   listType?: ListType;
 };
 
-const DEFAULT_LIST_STYLE_SCHEME: ListStyleScheme = Object.freeze({
-  bulleted: Object.freeze(['disc'] as readonly ListStyle[]),
-  numbered: Object.freeze(['decimal'] as readonly ListStyle[]),
-});
-
-const BULLET_ONLY_STYLES = new Set<string>(['disc', 'circle', 'square']);
-const NUMBERED_ONLY_STYLES = new Set<string>([
+const BULLET_ONLY = new Set(['disc', 'circle', 'square']);
+const NUMBERED_ONLY = new Set([
   'decimal',
   'decimal-leading-zero',
   'lower-alpha',
@@ -82,86 +73,80 @@ const NUMBERED_ONLY_STYLES = new Set<string>([
   'upper-alpha-bracket-end',
   'upper-roman',
 ]);
-const LEVEL_PLACEHOLDER_RE = /%[1-9]\d*/;
-
-const isListType = (value: unknown): value is ListType =>
-  value === 'bulleted' || value === 'numbered' || value === 'task';
+const LEVEL_RE = /%[1-9]\d*/;
+const isPosNum = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0;
+const isSafeInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v);
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const itemDepth = (el: ElementNode) => {
+  const raw = (el as Record<string, unknown>).indent;
+  return isSafeInt(raw) && raw >= 1 ? raw : 1;
+};
 
 export const isCompatibleLevelStyle = (
   type: ListType,
   style: string | undefined
-): style is ListStyle => {
-  if (!style) return false;
-  if (type === 'numbered') return !BULLET_ONLY_STYLES.has(style);
-  if (type === 'bulleted') return !NUMBERED_ONLY_STYLES.has(style);
-  return false;
-};
+): style is ListStyle =>
+  typeof style === 'string' &&
+  style.length > 0 &&
+  (type === 'numbered'
+    ? !BULLET_ONLY.has(style)
+    : type === 'bulleted' && !NUMBERED_ONLY.has(style));
 
 export const isCompatibleLevelLabel = (
   type: ListType,
   label: string | undefined
-): label is string => {
-  if (typeof label !== 'string' || label.length === 0) return false;
-  if (type === 'numbered') return LEVEL_PLACEHOLDER_RE.test(label);
-  if (type === 'bulleted') return !LEVEL_PLACEHOLDER_RE.test(label);
-  return false;
-};
+): label is string =>
+  typeof label === 'string' &&
+  label.length > 0 &&
+  (type === 'numbered'
+    ? LEVEL_RE.test(label)
+    : type === 'bulleted' && !LEVEL_RE.test(label));
 
 export const isListLevels = (value: unknown): value is ListLevels => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length === 0) return false;
-  for (const [key, entry] of entries) {
-    if (!/^[1-9]\d*$/.test(key)) return false;
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      return false;
-    }
-  }
-  return true;
-};
-
-const listItemDepth = (element: ElementNode): number => {
-  const raw = (element as Record<string, unknown>).indent;
-  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 1
-    ? raw
-    : 1;
-};
-
-const resolveDefaultListStyle = (
-  type: ListType,
-  depth: number,
-  scheme?: ListStyleScheme
-): ListStyle => {
-  if (type === 'task') return 'strikethrough';
-  const cycle =
-    type === 'bulleted'
-      ? (scheme?.bulleted ?? DEFAULT_LIST_STYLE_SCHEME.bulleted ?? ['disc'])
-      : (scheme?.numbered ?? DEFAULT_LIST_STYLE_SCHEME.numbered ?? ['decimal']);
-  if (cycle.length === 0) return type === 'bulleted' ? 'disc' : 'decimal';
-  return cycle[(Math.max(1, depth) - 1) % cycle.length];
+  if (!isObj(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length > 0 &&
+    entries.every(([k, v]) => /^[1-9]\d*$/.test(k) && isObj(v))
+  );
 };
 
 export const resolveElementListStyle = (
   element: ElementNode,
   scheme?: ListStyleScheme
 ): ListStyle => {
-  const type = isListType((element as Record<string, unknown>).listType)
-    ? ((element as Record<string, unknown>).listType as ListType)
-    : 'bulleted';
+  const rec = element as Record<string, unknown>;
+  const type: ListType =
+    rec.listType === 'bulleted' ||
+    rec.listType === 'numbered' ||
+    rec.listType === 'task'
+      ? rec.listType
+      : 'bulleted';
   if (type === 'task') {
-    return (element as Record<string, unknown>).listStyle === 'no-strikethrough'
+    return rec.listStyle === 'no-strikethrough'
       ? 'no-strikethrough'
       : 'strikethrough';
   }
-  const explicit = (element as Record<string, unknown>).listStyle;
-  if (typeof explicit === 'string' && explicit.length > 0) return explicit;
-  const depth = listItemDepth(element);
-  const levels = isListLevels((element as Record<string, unknown>).listLevels)
-    ? ((element as Record<string, unknown>).listLevels as ListLevels)
+  if (typeof rec.listStyle === 'string' && rec.listStyle.length > 0) {
+    return rec.listStyle;
+  }
+  const depth = itemDepth(element);
+  const levelStyle = isListLevels(rec.listLevels)
+    ? rec.listLevels[String(depth)]?.style
     : undefined;
-  const levelStyle = levels?.[String(depth)]?.style;
   if (isCompatibleLevelStyle(type, levelStyle)) return levelStyle;
-  return resolveDefaultListStyle(type, depth, scheme);
+  const cycle =
+    type === 'bulleted'
+      ? (scheme?.bulleted ?? ['disc'])
+      : (scheme?.numbered ?? ['decimal']);
+  return cycle.length
+    ? cycle[(Math.max(1, depth) - 1) % cycle.length]
+    : type === 'bulleted'
+      ? 'disc'
+      : 'decimal';
 };
 
 const DEFAULT_LIST_ID = '__default__';
@@ -180,20 +165,16 @@ export const getDocumentListOrdinal = (
       : document.roots && Object.hasOwn(document.roots, root)
         ? (document.roots[root] ?? [])
         : [];
-
   const sharedCounters = new Map<string, Map<number, number>>();
 
-  // Walk container-by-container so anonymous sibling lists inside tables/blockquotes count independently,
-  // while explicit listId lists continue numbering across nested containers.
-  const searchChildren = (nodes: readonly Descendant[]): number | undefined => {
+  const search = (nodes: readonly Descendant[]): number | undefined => {
     const localCounters = new Map<string, Map<number, number>>();
-    let activeListKey: string | null = null;
-
+    let activeKey: string | null = null;
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
       const rec = node as Record<string, unknown>;
       if (rec.listType === 'numbered') {
-        const depth = listItemDepth(node);
+        const depth = itemDepth(node);
         const explicitId =
           typeof rec.listId === 'string' && rec.listId.length > 0
             ? rec.listId
@@ -203,252 +184,183 @@ export const getDocumentListOrdinal = (
         let depthMap = counters.get(listKey);
         if (
           !depthMap ||
-          (listKey === DEFAULT_LIST_ID && activeListKey !== listKey)
+          (listKey === DEFAULT_LIST_ID && activeKey !== listKey)
         ) {
-          depthMap = new Map<number, number>();
+          depthMap = new Map();
           counters.set(listKey, depthMap);
         }
-        activeListKey = listKey;
+        activeKey = listKey;
         const levels = isListLevels(rec.listLevels)
           ? rec.listLevels
           : undefined;
-        const levelRule = levels?.[String(depth)];
-
-        // Clear deeper levels unless their restartAfter explicitly prevents it.
-        for (const existingDepth of [...depthMap.keys()]) {
-          if (existingDepth > depth) {
-            const deeperRule = levels?.[String(existingDepth)];
-            const restartAfter = deeperRule?.restartAfter;
-            if (restartAfter === undefined || depth <= restartAfter) {
-              depthMap.delete(existingDepth);
-            }
+        for (const d of [...depthMap.keys()]) {
+          if (d > depth) {
+            const ra = levels?.[String(d)]?.restartAfter;
+            if (ra === undefined || depth <= ra) depthMap.delete(d);
           }
         }
-
-        const restart =
-          typeof rec.listRestart === 'number' &&
-          Number.isSafeInteger(rec.listRestart)
-            ? rec.listRestart
-            : undefined;
-        const start =
-          typeof rec.listStart === 'number' &&
-          Number.isSafeInteger(rec.listStart)
-            ? rec.listStart
-            : typeof levelRule?.start === 'number' &&
-                Number.isSafeInteger(levelRule.start)
-              ? levelRule.start
-              : 1;
-
+        const restart = isSafeInt(rec.listRestart)
+          ? rec.listRestart
+          : undefined;
+        const start = isSafeInt(rec.listStart)
+          ? rec.listStart
+          : isSafeInt(levels?.[String(depth)]?.start)
+            ? levels[String(depth)].start
+            : 1;
         const prev = depthMap.get(depth);
         const ordinal =
-          restart !== undefined
-            ? restart
-            : prev !== undefined
-              ? prev + 1
-              : start;
+          restart ?? (prev !== undefined ? prev + 1 : (start ?? 1));
         depthMap.set(depth, ordinal);
-
         if (node === targetElement) return ordinal;
       } else if (rec.type !== 'paragraph' || typeof rec.listType !== 'string') {
-        activeListKey = null;
+        activeKey = null;
       }
-
       if (node.children.length > 0) {
-        const nested = searchChildren(node.children);
+        const nested = search(node.children);
         if (nested !== undefined) return nested;
       }
     }
     return undefined;
   };
-
-  return searchChildren(rootChildren);
+  return search(rootChildren);
 };
 
 export type TableWidthState = {
   defaultTableWidth: number | null;
   minColumnWidth: number;
 };
-
-type AuthoredDocumentReviewMarkLike = Readonly<{
-  after?: unknown;
-  at?: number;
-  author?: string;
-  before?: unknown;
-  change: string;
-  key?: string;
-  kind: string;
-  move?: string;
-}>;
-
 type AuthoredDocumentReviewLike = Readonly<{
   accepted: Readonly<Record<string, unknown>>;
-  marks: readonly AuthoredDocumentReviewMarkLike[];
+  marks: ReadonlyArray<
+    Readonly<{
+      after?: unknown;
+      at?: number;
+      author?: string;
+      before?: unknown;
+      change: string;
+      key?: string;
+      kind: string;
+      move?: string;
+    }>
+  >;
   proposed: Readonly<Record<string, unknown>>;
 }>;
-
 export type NodeReviewReader = (node: unknown) => AuthoredDocumentReviewLike;
 
-const isPositiveFiniteNumber = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && value > 0;
-
-const getTableColumnCount = (table: ElementNode): number => {
-  let maxCols = 0;
-  for (const row of table.children) {
-    if (!isElementNode(row)) continue;
-    let cols = 0;
-    for (const cell of row.children) {
-      if (!isElementNode(cell)) continue;
-      const span = (cell as Record<string, unknown>).colSpan;
-      cols +=
-        typeof span === 'number' && Number.isSafeInteger(span) && span > 1
-          ? span
-          : 1;
-    }
-    if (cols > maxCols) maxCols = cols;
-  }
-  return maxCols;
-};
-
-const isTableColumnSizes = (
-  value: unknown
-): value is ReadonlyArray<number | null> =>
-  Array.isArray(value) &&
-  value.every((entry) => entry === null || isPositiveFiniteNumber(entry));
+const isColSizes = (v: unknown): v is ReadonlyArray<number | null> =>
+  Array.isArray(v) && v.every((e) => e === null || isPosNum(e));
 
 export const getResolvedColumnWidthsForReview = (
   table: ElementNode,
   reviewOf: NodeReviewReader | undefined,
   state: TableWidthState
 ): readonly number[] => {
-  const columnCount = getTableColumnCount(table);
-  const tableRec = table as Record<string, unknown>;
-  const rawStored = tableRec.columnWidths ?? tableRec.colSizes;
-  const stored = isTableColumnSizes(rawStored) ? rawStored : undefined;
-
-  let columnWidths = stored;
+  let columnCount = 0;
+  for (const row of table.children) {
+    if (!isElementNode(row)) continue;
+    let cols = 0;
+    for (const cell of row.children) {
+      if (!isElementNode(cell)) continue;
+      const span = (cell as Record<string, unknown>).colSpan;
+      cols += isSafeInt(span) && span > 1 ? span : 1;
+    }
+    if (cols > columnCount) columnCount = cols;
+  }
+  const rec = table as Record<string, unknown>;
+  const stored = isColSizes(rec.columnWidths ?? rec.colSizes)
+    ? ((rec.columnWidths ?? rec.colSizes) as ReadonlyArray<number | null>)
+    : undefined;
+  let widths = stored;
   if (reviewOf && 'authored' in table) {
     const review = reviewOf(table);
-    const write = review.marks.find(
-      (mark) =>
-        mark.kind === 'format' &&
-        (mark.key === 'columnWidths' || mark.key === 'colSizes')
-    );
-    if (write) {
-      const accepted = review.accepted.columnWidths ?? review.accepted.colSizes;
-      const replaced = isTableColumnSizes(accepted) ? accepted : undefined;
+    if (
+      review.marks.some(
+        (m) =>
+          m.kind === 'format' &&
+          (m.key === 'columnWidths' || m.key === 'colSizes')
+      )
+    ) {
+      const acc = review.accepted.columnWidths ?? review.accepted.colSizes;
       if (
-        replaced &&
+        isColSizes(acc) &&
         stored &&
-        replaced.length === columnCount &&
+        acc.length === columnCount &&
         stored.length < columnCount
       ) {
-        columnWidths = replaced;
+        widths = acc;
       }
     }
   }
-
-  const minimum = isPositiveFiniteNumber(state.minColumnWidth)
-    ? state.minColumnWidth
-    : 1;
-  const fallbackWidth =
-    isPositiveFiniteNumber(state.defaultTableWidth) && columnCount > 0
-      ? Math.max(state.defaultTableWidth / columnCount, minimum)
-      : minimum;
-
-  return Array.from(
-    { length: columnCount },
-    (_, index) => columnWidths?.[index] ?? fallbackWidth
-  );
+  const min = isPosNum(state.minColumnWidth) ? state.minColumnWidth : 1;
+  const fallback =
+    isPosNum(state.defaultTableWidth) && columnCount > 0
+      ? Math.max(state.defaultTableWidth / columnCount, min)
+      : min;
+  return Array.from({ length: columnCount }, (_, i) => widths?.[i] ?? fallback);
 };
 
 const sameTextMarks = (a: TextNode, b: TextNode): boolean => {
-  const keysA = Object.keys(a).filter((k) => k !== 'text');
-  const keysB = Object.keys(b).filter((k) => k !== 'text');
-  if (keysA.length !== keysB.length) return false;
-  for (const key of keysA) {
-    if (
-      !sameValue(
-        (a as Record<string, unknown>)[key],
-        (b as Record<string, unknown>)[key]
+  const ka = Object.keys(a).filter((k) => k !== 'text');
+  const kb = Object.keys(b).filter((k) => k !== 'text');
+  return (
+    ka.length === kb.length &&
+    ka.every((k) =>
+      sameValue(
+        (a as Record<string, unknown>)[k],
+        (b as Record<string, unknown>)[k]
       )
-    ) {
-      return false;
-    }
-  }
-  return true;
+    )
+  );
 };
 
 export const coalesceAdjacentText = <T extends Descendant>(
   descendants: readonly T[]
 ): readonly T[] => {
   let result: T[] | null = null;
-
-  for (let index = 0; index < descendants.length; index += 1) {
-    const node = descendants[index];
+  for (let i = 0; i < descendants.length; i += 1) {
+    const node = descendants[i];
     let normalized: T = node;
-
     if (isElementNode(node)) {
-      const nextChildren = coalesceAdjacentText(node.children);
-      if (nextChildren !== node.children) {
-        normalized = { ...node, children: nextChildren };
-      }
+      const next = coalesceAdjacentText(node.children);
+      if (next !== node.children) normalized = { ...node, children: next };
     }
-
-    const previous = result
+    const prev = result
       ? result.at(-1)
-      : index > 0
-        ? descendants[index - 1]
+      : i > 0
+        ? descendants[i - 1]
         : undefined;
-
     if (
-      isTextNode(previous) &&
+      isTextNode(prev) &&
       isTextNode(normalized) &&
-      sameTextMarks(previous, normalized)
+      sameTextMarks(prev, normalized)
     ) {
-      result ??= descendants.slice(0, index);
+      result ??= descendants.slice(0, i);
       result[result.length - 1] = {
-        ...previous,
-        text: previous.text + normalized.text,
+        ...prev,
+        text: prev.text + normalized.text,
       };
       continue;
     }
-
-    if (result) {
-      result.push(normalized);
-    } else if (normalized !== node) {
-      result = descendants.slice(0, index);
+    if (result) result.push(normalized);
+    else if (normalized !== node) {
+      result = descendants.slice(0, i);
       result.push(normalized);
     }
   }
-
   return result ?? descendants;
 };
 
-const BLOCK_EXCERPT_SEPARATOR = ' · ';
-
 export const readCommentExcerpt = (editor: Editor, range: Range): string => {
   const blocks = nodesBlocks(editor, { at: range, mode: 'lowest' });
-
-  if (blocks.length <= 1) {
-    return textString(editor, range);
-  }
-
+  if (blocks.length <= 1) return textString(editor, range);
   const fragments: string[] = [];
-
   for (const [block] of blocks) {
     const blockRange = rangesGet(editor, block);
-    if (!blockRange) continue;
-
-    const clipped = rangeIntersection(range, blockRange);
-    if (!clipped) continue;
-
-    const fragment = textString(editor, clipped).trim();
-    if (fragment.length > 0) {
-      fragments.push(fragment);
-    }
+    const clipped = blockRange && rangeIntersection(range, blockRange);
+    const frag = clipped ? textString(editor, clipped).trim() : '';
+    if (frag) fragments.push(frag);
   }
-
   return fragments.length > 0
-    ? fragments.join(BLOCK_EXCERPT_SEPARATOR)
+    ? fragments.join(' · ')
     : textString(editor, range);
 };

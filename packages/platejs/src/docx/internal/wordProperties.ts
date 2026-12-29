@@ -1,24 +1,24 @@
 import { WORD_HIGHLIGHT_COLORS } from './colors';
 import type {
   DocxBlockProps,
-  DocxTabStop,
   DocxRunMarks,
   DocxTableCell,
   DocxTableRow,
+  DocxTabStop,
 } from './docxMappingTypes.internal';
-import { twipToPixel, pixelToTwip, parsePositiveTwipsPx } from './units';
+import { parsePositiveTwipsPx, pixelToTwip, twipToPixel } from './units';
 import {
-  wordValue,
-  type DocxRow,
   decodeRows,
+  type DocxRow,
+  el,
   encodeRows,
   isToggleDisabled,
   isWordElement,
   wordAttr,
   wordChild,
+  wordValue,
   xmlChildElements,
   type XmlElement,
-  el,
 } from './xmlTree';
 
 export type WordColor =
@@ -27,11 +27,14 @@ export type WordColor =
   | Readonly<{ kind: 'unsupported' }>;
 
 const HEX_COLOR = /^[\da-f]{6}$/i;
-const UNSET_COLOR: WordColor = Object.freeze({ kind: 'unset' });
-const UNSUPPORTED_COLOR: WordColor = Object.freeze({ kind: 'unsupported' });
-
-const colorValue = (hex: string): WordColor =>
-  Object.freeze({ hex: hex.toLowerCase(), kind: 'value' });
+const UNSET_COLOR: WordColor = { kind: 'unset' };
+const UNSUPPORTED_COLOR: WordColor = { kind: 'unsupported' };
+const colorValue = (hex: string): WordColor => ({
+  hex: hex.toLowerCase(),
+  kind: 'value',
+});
+const valueXml = (name: string, value: string | number | undefined) =>
+  value === undefined ? undefined : el(name, { 'w:val': value });
 
 export const readWordColor = (
   element: XmlElement | undefined,
@@ -40,19 +43,15 @@ export const readWordColor = (
 ): WordColor => {
   if (!element) return UNSET_COLOR;
   const val = wordAttr(element, attrName);
-
   if (val && HEX_COLOR.test(val)) return colorValue(val);
-  if ((val === undefined || val === 'auto') && !wordAttr(element, theme)) {
-    return UNSET_COLOR;
-  }
-
-  return UNSUPPORTED_COLOR;
+  return (val === undefined || val === 'auto') && !wordAttr(element, theme)
+    ? UNSET_COLOR
+    : UNSUPPORTED_COLOR;
 };
 
 export const readWordShading = (element: XmlElement | undefined): WordColor => {
   if (!element) return UNSET_COLOR;
   const pattern = wordAttr(element, 'val');
-
   if (pattern === 'nil') return UNSET_COLOR;
   if (pattern && pattern !== 'clear') return UNSUPPORTED_COLOR;
   return readWordColor(element, 'fill', 'themeFill');
@@ -63,11 +62,9 @@ const readWordHighlight = (
 ): WordColor | Readonly<{ kind: 'mark' }> => {
   if (!element) return UNSET_COLOR;
   const val = wordAttr(element, 'val');
-
   if (val === undefined || val === 'none') return UNSET_COLOR;
-  if (val === 'yellow') return Object.freeze({ kind: 'mark' });
+  if (val === 'yellow') return { kind: 'mark' };
   const hex = WORD_HIGHLIGHT_COLORS.get(val);
-
   return hex ? colorValue(hex) : UNSUPPORTED_COLOR;
 };
 
@@ -100,53 +97,48 @@ export type PartialRunFormat = {
 
 type RunValues = Pick<
   DocxRunMarks,
+  | 'backgroundColor'
   | 'bold'
+  | 'color'
   | 'italic'
   | 'script'
   | 'strikethrough'
   | 'underline'
-  | 'backgroundColor'
-  | 'color'
 > & {
+  complexSize?: number;
   font?: string;
   fontSize?: number;
   highlight?: string;
   style?: string;
-  complexSize?: number;
 };
 
-const valueXml = (name: string, value: string | number | undefined) =>
-  value === undefined ? undefined : el(name, { 'w:val': value });
-
 type RunRow = DocxRow<PartialRunFormat, RunValues>;
-const RUN_TOGGLES = [
-  ['b', 'bold'],
-  ['i', 'italic'],
-  ['strike', 'strikethrough'],
-] as const;
-
 const runRows: readonly RunRow[] = [
-  ['rStyle', null, (v, name) => valueXml(name, v.style)],
+  ['rStyle', null, (v, n) => valueXml(n, v.style)],
   [
     'rFonts',
     (e, out) => {
-      if (
-        ['ascii', 'hAnsi', 'cs', 'eastAsia'].some((attr) => wordAttr(e, attr))
-      ) {
+      if (['ascii', 'hAnsi', 'cs', 'eastAsia'].some((a) => wordAttr(e, a))) {
         out.fontFamily = true;
       }
     },
-    ({ font }, name) =>
-      font ? el(name, { 'w:ascii': font, 'w:hAnsi': font }) : undefined,
+    ({ font }, n) =>
+      font ? el(n, { 'w:ascii': font, 'w:hAnsi': font }) : undefined,
   ],
-  ...RUN_TOGGLES.map<RunRow>(([tag, key]) => [
+  ...(
+    [
+      ['b', 'bold'],
+      ['i', 'italic'],
+      ['strike', 'strikethrough'],
+    ] as const
+  ).map<RunRow>(([tag, key]) => [
     tag,
     (node, out) => {
       out[key] = toggleState(node);
     },
-    (values, name) =>
+    (values, n) =>
       values[key]
-        ? el(name, key === 'strikethrough' ? { 'w:val': 'true' } : undefined)
+        ? el(n, key === 'strikethrough' ? { 'w:val': 'true' } : undefined)
         : undefined,
   ]),
   [
@@ -154,50 +146,50 @@ const runRows: readonly RunRow[] = [
     (e, out) => {
       out.color = readWordColor(e);
     },
-    (v, name) => valueXml(name, v.color),
+    (v, n) => valueXml(n, v.color),
   ],
   [
     'sz',
     (_, out) => {
       out.fontSize = true;
     },
-    (v, name) => valueXml(name, v.fontSize),
+    (v, n) => valueXml(n, v.fontSize),
   ],
-  ['szCs', null, (v, name) => valueXml(name, v.complexSize)],
+  ['szCs', null, (v, n) => valueXml(n, v.complexSize)],
   [
     'highlight',
     (e, out) => {
       out.highlight = readWordHighlight(e);
     },
-    (v, name) => valueXml(name, v.highlight),
+    (v, n) => valueXml(n, v.highlight),
   ],
   [
     'u',
     (e, out) => {
       out.underline = wordAttr(e, 'val')?.toLowerCase() !== 'none';
     },
-    (v, name) => valueXml(name, v.underline ? 'single' : undefined),
+    (v, n) => valueXml(n, v.underline ? 'single' : undefined),
   ],
   [
     'shd',
     (e, out) => {
       out.backgroundColor = readWordShading(e);
     },
-    (v, name) =>
+    (v, n) =>
       v.backgroundColor
-        ? el(name, { 'w:fill': v.backgroundColor, 'w:val': 'clear' })
+        ? el(n, { 'w:fill': v.backgroundColor, 'w:val': 'clear' })
         : undefined,
   ],
   [
     'vertAlign',
     (e, out) => {
-      const script = wordAttr(e, 'val')?.toLowerCase();
-      if (script === 'superscript') out.script = 'sup';
-      if (script === 'subscript') out.script = 'sub';
+      const s = wordAttr(e, 'val')?.toLowerCase();
+      if (s === 'superscript') out.script = 'sup';
+      else if (s === 'subscript') out.script = 'sub';
     },
-    ({ script }, name) =>
+    ({ script }, n) =>
       valueXml(
-        name,
+        n,
         script === 'sub'
           ? 'subscript'
           : script === 'sup'
@@ -230,34 +222,29 @@ export const readRunPr = (parent: XmlElement | undefined): PartialRunFormat => {
   }
   return out;
 };
-const WORD_TAB_ALIGNMENTS = new Map<string, DocxTabStop['alignment']>([
-  ['center', 'center'],
-  ['end', 'right'],
-  ['left', 'left'],
-  ['right', 'right'],
-  ['start', 'left'],
-]);
 
-// Direct `w:tabs` only; `clear`, `bar`, `decimal`, and `num` stops are skipped.
+const TAB_ALIGNS: Record<string, DocxTabStop['alignment']> = {
+  center: 'center',
+  end: 'right',
+  left: 'left',
+  right: 'right',
+  start: 'left',
+};
+
 const readParagraphTabStops = (
   pPr: XmlElement | undefined
 ): readonly DocxTabStop[] => {
   const tabs = wordChild(pPr, 'tabs');
-
   if (!tabs) return [];
   const stops: DocxTabStop[] = [];
-
   for (const tab of xmlChildElements(tabs)) {
     if (!isWordElement(tab, 'tab')) continue;
-    const alignment = WORD_TAB_ALIGNMENTS.get(
-      wordAttr(tab, 'val')?.toLowerCase() ?? ''
-    );
+    const alignment = TAB_ALIGNS[wordAttr(tab, 'val')?.toLowerCase() ?? ''];
     const pos = Number.parseInt(wordAttr(tab, 'pos') ?? '', 10);
-
-    if (!alignment || !Number.isFinite(pos) || pos < 0) continue;
-    stops.push({ alignment, positionPx: twipToPixel(pos) });
+    if (alignment && Number.isFinite(pos) && pos >= 0) {
+      stops.push({ alignment, positionPx: twipToPixel(pos) });
+    }
   }
-
   return stops;
 };
 
@@ -286,6 +273,7 @@ const flowRows = FLOW_KEYS.map<DocxRow<Flow, DocxBlockProps>>((key) => [
         ? valueXml(tag, '0')
         : undefined,
 ]);
+
 export const readParagraphFlowProps = (parent: XmlElement | undefined) => {
   const flow = decodeRows(flowRows, parent, {});
   const tabStops = readParagraphTabStops(parent);
@@ -293,26 +281,22 @@ export const readParagraphFlowProps = (parent: XmlElement | undefined) => {
 };
 export const writeParagraphFlow = (block: DocxBlockProps) =>
   encodeRows(flowRows, block);
-
 export const writeTabStops = (stops: readonly DocxTabStop[]) =>
   el(
     'w:tabs',
     undefined,
-    stops.map((stop) =>
-      el('w:tab', {
-        'w:val': stop.alignment,
-        'w:pos': pixelToTwip(stop.positionPx),
-      })
+    stops.map((s) =>
+      el('w:tab', { 'w:val': s.alignment, 'w:pos': pixelToTwip(s.positionPx) })
     )
   );
 
 type RowFormat = {
   cantSplit?: boolean;
+  exact?: boolean;
   header?: boolean;
   minHeightPx?: number;
-  exact?: boolean;
 };
-const rowProperties: ReadonlyArray<DocxRow<RowFormat, RowFormat>> = [
+const rowRows: ReadonlyArray<DocxRow<RowFormat, RowFormat>> = [
   [
     'trHeight',
     (node, out) => {
@@ -342,14 +326,14 @@ const rowProperties: ReadonlyArray<DocxRow<RowFormat, RowFormat>> = [
   ],
 ];
 export const readRowPr = (parent: XmlElement | undefined) =>
-  decodeRows(rowProperties, parent, {});
+  decodeRows(rowRows, parent, {});
 export const writeRowPr = (
   { cantSplit, header }: Pick<DocxTableRow, 'cantSplit' | 'header'>,
   minHeightPx: number | undefined
-) => encodeRows(rowProperties, { cantSplit, header, minHeightPx });
+) => encodeRows(rowRows, { cantSplit, header, minHeightPx });
 
 type CellGeometry = { colSpan?: number; merge?: 'continue' | 'restart' };
-const spans: ReadonlyArray<DocxRow<CellGeometry, CellGeometry>> = [
+const spanRows: ReadonlyArray<DocxRow<CellGeometry, CellGeometry>> = [
   [
     'gridSpan',
     (node, out) => {
@@ -368,15 +352,15 @@ const spans: ReadonlyArray<DocxRow<CellGeometry, CellGeometry>> = [
   ],
 ];
 export const readCellSpan = (parent: XmlElement | undefined) =>
-  decodeRows(spans, parent, {});
+  decodeRows(spanRows, parent, {});
 export const writeCellSpan = (colSpan: number, merge?: CellGeometry['merge']) =>
-  encodeRows(spans, { colSpan, merge });
+  encodeRows(spanRows, { colSpan, merge });
 
 type CellFormat = {
   shading?: WordColor;
   verticalAlign?: DocxTableCell['verticalAlign'];
 };
-const cellProperties: ReadonlyArray<
+const cellRows: ReadonlyArray<
   DocxRow<CellFormat, Pick<DocxTableCell, 'backgroundColor' | 'verticalAlign'>>
 > = [
   [
@@ -405,7 +389,7 @@ export const readCellPr = (
   row: WordColor,
   table: WordColor
 ) => {
-  const { shading, verticalAlign } = decodeRows(cellProperties, parent, {});
+  const { shading, verticalAlign } = decodeRows(cellRows, parent, {});
   const effective =
     shading && shading.kind !== 'unset'
       ? shading
@@ -413,20 +397,21 @@ export const readCellPr = (
         ? row
         : table;
   return {
-    verticalAlign,
     backgroundColor:
       effective.kind === 'value' ? `#${effective.hex}` : undefined,
-    unsupported: effective.kind === 'unsupported',
     inherited: shading?.kind !== 'unsupported' && row.kind !== 'unsupported',
+    unsupported: effective.kind === 'unsupported',
+    verticalAlign,
   };
 };
 export const writeCellPr = (
   backgroundColor: string | undefined,
   verticalAlign: DocxTableCell['verticalAlign']
-) => encodeRows(cellProperties, { backgroundColor, verticalAlign });
+) => encodeRows(cellRows, { backgroundColor, verticalAlign });
 
-type TableFormat = { marginLeftPx?: number };
-const tableProperties: ReadonlyArray<DocxRow<TableFormat, TableFormat>> = [
+const tableRows: ReadonlyArray<
+  DocxRow<{ marginLeftPx?: number }, { marginLeftPx?: number }>
+> = [
   [
     'tblInd',
     (node, out) => {
@@ -442,11 +427,11 @@ const tableProperties: ReadonlyArray<DocxRow<TableFormat, TableFormat>> = [
   ],
 ];
 export const readTblIndPx = (parent: XmlElement | undefined) =>
-  decodeRows(tableProperties, parent, {}).marginLeftPx;
+  decodeRows(tableRows, parent, {}).marginLeftPx;
 export const writeTableIndent = (marginLeftPx: number | undefined) =>
-  encodeRows(tableProperties, { marginLeftPx });
+  encodeRows(tableRows, { marginLeftPx });
 
-const UNSUPPORTED_INDENT_ATTRIBUTES = [
+const UNSUPPORTED_INDENTS = [
   'endChars',
   'firstLineChars',
   'hangingChars',
@@ -469,12 +454,11 @@ export type PartialParagraphFormat = {
   spaceBeforePx?: number;
 };
 
-const parseNonNegativeAttrPx = (
+const parseNonNegPx = (
   raw: string | undefined
 ): number | 'invalid' | undefined => {
   if (raw === undefined || raw.trim() === '') return undefined;
   const twips = Number(raw);
-
   return Number.isFinite(twips) && twips >= 0 ? twipToPixel(twips) : 'invalid';
 };
 
@@ -484,7 +468,7 @@ const readIndent = (
   listItem: boolean
 ) => {
   const unsupported: Record<string, boolean> = {};
-  for (const attr of UNSUPPORTED_INDENT_ATTRIBUTES) {
+  for (const attr of UNSUPPORTED_INDENTS) {
     const raw = wordAttr(ind, attr);
     if (raw !== undefined) {
       unsupported[attr] = Number.isFinite(Number(raw))
@@ -493,7 +477,7 @@ const readIndent = (
     }
   }
   const read = (name: string, alias?: string) => {
-    const px = parseNonNegativeAttrPx(
+    const px = parseNonNegPx(
       wordAttr(ind, name) ?? (alias ? wordAttr(ind, alias) : undefined)
     );
     if (px !== undefined) unsupported[name] = px === 'invalid';
@@ -513,8 +497,8 @@ const readIndent = (
 };
 
 const readSpacing = (node: XmlElement, out: PartialParagraphFormat) => {
-  const before = parseNonNegativeAttrPx(wordAttr(node, 'before'));
-  const after = parseNonNegativeAttrPx(wordAttr(node, 'after'));
+  const before = parseNonNegPx(wordAttr(node, 'before'));
+  const after = parseNonNegPx(wordAttr(node, 'after'));
   if (typeof before === 'number') out.spaceBeforePx = before;
   if (typeof after === 'number') out.spaceAfterPx = after;
   const raw = wordAttr(node, 'line');
@@ -527,37 +511,37 @@ const readSpacing = (node: XmlElement, out: PartialParagraphFormat) => {
 };
 
 type Spacing = {
-  before?: number;
   after?: number;
-  line?: number;
-  left?: number;
-  right?: number;
-  firstLine?: number;
   align?: DocxBlockProps['align'];
+  before?: number;
+  firstLine?: number;
+  left?: number;
+  line?: number;
+  right?: number;
 };
-const paragraphAlignments = new Map<string, PartialParagraphFormat['align']>([
-  ['start', 'unset'],
-  ['left', 'unset'],
-  ['both', 'justify'],
-  ['center', 'center'],
-  ['right', 'right'],
-  ['end', 'end'],
-]);
-const writeAlignments = new Map([
-  ['start', 'left'],
-  ['end', 'right'],
-  ['justify', 'both'],
-  ['left', 'left'],
-  ['right', 'right'],
-  ['center', 'center'],
-]);
+const READ_ALIGNS: Record<string, PartialParagraphFormat['align']> = {
+  both: 'justify',
+  center: 'center',
+  end: 'end',
+  left: 'unset',
+  right: 'right',
+  start: 'unset',
+};
+const WRITE_ALIGNS: Record<string, string> = {
+  center: 'center',
+  end: 'right',
+  justify: 'both',
+  left: 'left',
+  right: 'right',
+  start: 'left',
+};
 const paragraphRows: ReadonlyArray<
   DocxRow<PartialParagraphFormat, Spacing, [listItem: boolean]>
 > = [
   [
     'spacing',
     readSpacing,
-    ({ before, after, line }, tag) =>
+    ({ after, before, line }, tag) =>
       before === undefined && after === undefined && line === undefined
         ? undefined
         : el(tag, {
@@ -570,7 +554,7 @@ const paragraphRows: ReadonlyArray<
   [
     'ind',
     readIndent,
-    ({ left, right, firstLine }, tag) =>
+    ({ firstLine, left, right }, tag) =>
       left === undefined && right === undefined && firstLine === undefined
         ? undefined
         : el(tag, {
@@ -585,10 +569,12 @@ const paragraphRows: ReadonlyArray<
     (node, out) => {
       const align = wordAttr(node, 'val')?.toLowerCase();
       if (!align) return;
-      out.align = paragraphAlignments.get(align);
+      out.align = Object.hasOwn(READ_ALIGNS, align)
+        ? READ_ALIGNS[align]
+        : undefined;
       out.alignUnsupported = out.align === undefined;
     },
-    ({ align }, tag) => valueXml(tag, align && writeAlignments.get(align)),
+    ({ align }, tag) => valueXml(tag, align ? WRITE_ALIGNS[align] : undefined),
   ],
   [
     'shd',

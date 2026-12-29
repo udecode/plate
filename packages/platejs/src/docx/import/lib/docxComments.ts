@@ -26,67 +26,54 @@ import type { DocxComment, DocxCommentReaction } from '../../internal/types';
 
 export type { DocxCommentReaction, DocxCommentUser };
 
-/** Result of adapting imported `DocxComment[]` into `BaseCommentsPlugin` remote upserts. */
+/** Result of converting imported DOCX comments into editor comment upserts. */
 export type ImportedDocxComments = Readonly<{
-  /** Number of imported comment messages across all adopted threads. */
   imported: number;
-  /** Original `DocxComment` records keyed by `${threadId}:${messageId}` in Word order for round-trip reuse. */
   originals: ReadonlyMap<string, DocxComment>;
-  /** Number of input Word comments omitted because of missing anchors, empty bodies, or duplicates. */
   skipped: number;
-  /** Ready-to-apply upserts for `comments.api.applyRemote({ upserts })`. */
   upserts: readonly CommentRemoteUpsert[];
-  /** Synthetic `word:` author profiles referenced by `upserts`. */
   users: Readonly<Record<string, DocxCommentUser>>;
 }>;
 
 const hasInlineVoidContent = (nodes: readonly Descendant[]): boolean =>
-  nodes.some((node) => {
-    if (!isElementNode(node)) return false;
-    if (typeof (node as Record<string, unknown>).ref === 'string') return true;
-
-    return hasInlineVoidContent(node.children);
-  });
+  nodes.some(
+    (node) =>
+      isElementNode(node) &&
+      (typeof (node as Record<string, unknown>).ref === 'string' ||
+        hasInlineVoidContent(node.children))
+  );
 
 const docxCommentHasContent = (comment: DocxComment) =>
-  comment.body
-    .map((node) => nodeText(node))
-    .join('\n')
-    .trim().length > 0 || hasInlineVoidContent(comment.body);
+  comment.body.map(nodeText).join('\n').trim().length > 0 ||
+  hasInlineVoidContent(comment.body);
 
 const toCommentReactionData = (
   reactions: readonly DocxCommentReaction[] | undefined
 ): CommentData | undefined => {
-  if (!reactions || reactions.length === 0) return undefined;
+  if (!reactions?.length) return undefined;
 
   return Object.freeze({
     reactions: Object.freeze(
-      reactions.map((reaction) =>
+      reactions.map((r) =>
         Object.freeze({
-          ...(reaction.author
+          ...(r.author
             ? {
                 author: Object.freeze({
-                  ...(reaction.author.initials
-                    ? { initials: reaction.author.initials }
-                    : {}),
-                  name: reaction.author.name,
+                  ...(r.author.initials ? { initials: r.author.initials } : {}),
+                  name: r.author.name,
                 }),
               }
             : {}),
-          ...(reaction.createdAt ? { createdAt: reaction.createdAt } : {}),
-          emoji: reaction.emoji,
-          ...(reaction.userId ? { userId: reaction.userId } : {}),
+          ...(r.createdAt ? { createdAt: r.createdAt } : {}),
+          emoji: r.emoji,
+          ...(r.userId ? { userId: r.userId } : {}),
         })
       )
     ),
   });
 };
 
-/**
- * Convert imported `DocxComment[]` records into anchor-resolved
- * `BaseCommentsPlugin` remote upserts, synthetic `word:` author profiles, and
- * original-record mappings for lossless DOCX round-trips.
- */
+/** Converts imported DOCX comments into editor comment upserts and user records. */
 export const fromDocxComments = (
   editor: Editor,
   source: readonly DocxComment[]
@@ -123,28 +110,23 @@ export const fromDocxComments = (
   });
 
   const groups = new Map<string, DocxComment[]>();
-  const rootOf = (comment: DocxComment) => {
-    let current = comment;
+
+  for (const comment of byId.values()) {
+    let cur = comment;
     const seen = new Set([comment.id]);
 
-    while (current.parentId) {
-      const parent = byId.get(current.parentId);
+    while (cur.parentId) {
+      const parent = byId.get(cur.parentId);
 
       if (!parent || seen.has(parent.id)) break;
       seen.add(parent.id);
-      current = parent;
+      cur = parent;
     }
-
-    return current;
-  };
-
-  byId.forEach((comment) => {
-    const root = rootOf(comment);
-    const group = groups.get(root.id) ?? [];
+    const group = groups.get(cur.id) ?? [];
 
     group.push(comment);
-    groups.set(root.id, group);
-  });
+    groups.set(cur.id, group);
+  }
 
   const users: Record<string, DocxCommentUser> = {};
   const upserts: CommentRemoteUpsert[] = [];
@@ -153,48 +135,35 @@ export const fromDocxComments = (
   > = [];
   let imported = 0;
 
-  const registerUser = (comment: DocxComment) => {
-    const user = formatWordCommentUser(comment);
+  const isPointInBounds = (pt: Point): boolean => {
+    const leaf = nodeGet(storedEditor, pt.path, pt.root);
 
-    users[user.id] ??= user;
-
-    return user.id;
+    return Boolean(
+      leaf &&
+      isTextNode(leaf) &&
+      Number.isInteger(pt.offset) &&
+      pt.offset >= 0 &&
+      pt.offset <= leaf.text.length
+    );
   };
 
-  groups.forEach((group, rootId) => {
+  for (const [rootId, group] of groups) {
     const root = byId.get(rootId) ?? group[0];
-    const target =
-      root.target ?? group.find((comment) => comment.target)?.target;
-    const seenMessageIds = new Set<string>();
-    const kept = [root, ...group.filter((comment) => comment !== root)].filter(
-      (comment) => {
-        if (seenMessageIds.has(comment.id) || !docxCommentHasContent(comment)) {
-          return false;
-        }
-        seenMessageIds.add(comment.id);
+    const target = root.target ?? group.find((c) => c.target)?.target;
+    const seenIds = new Set<string>();
+    const kept = [root, ...group.filter((c) => c !== root)].filter((c) => {
+      if (seenIds.has(c.id) || !docxCommentHasContent(c)) return false;
+      seenIds.add(c.id);
 
-        return true;
-      }
-    );
+      return true;
+    });
 
-    if (!target || kept.length === 0) return;
-
-    const isPointInBounds = (pt: Point): boolean => {
-      const leaf = nodeGet(storedEditor, pt.path, pt.root);
-      return Boolean(
-        leaf &&
-        isTextNode(leaf) &&
-        Number.isInteger(pt.offset) &&
-        pt.offset >= 0 &&
-        pt.offset <= leaf.text.length
-      );
-    };
-
+    if (!target || kept.length === 0) continue;
     if (
       !isPointInBounds(target.range.anchor) ||
       !isPointInBounds(target.range.focus)
     ) {
-      return;
+      continue;
     }
 
     let range: Range | null;
@@ -211,42 +180,43 @@ export const fromDocxComments = (
         anchor.release();
       }
     } catch {
-      return;
+      continue;
     }
-    if (!range) return;
+    if (!range) continue;
 
     const encodedAnchor = commentsPort.encodeAnchor?.(storedEditor, range) as
       | CommentAnchor
       | null
       | undefined;
-    if (!encodedAnchor) return;
 
-    const messages = kept.map((comment) => {
-      const data = toCommentReactionData(comment.reactions);
+    if (!encodedAnchor) continue;
+
+    const messages = kept.map((c) => {
+      const user = formatWordCommentUser(c);
+
+      users[user.id] ??= user;
+      const data = toCommentReactionData(c.reactions);
 
       return {
-        body: cloneValue(comment.body),
-        createdAt: timestamp(comment.createdAt),
+        body: cloneValue(c.body),
+        createdAt: timestamp(c.createdAt),
         ...(data ? { data } : {}),
-        id: `word:${comment.id}`,
-        userId: registerUser(comment),
+        id: `word:${c.id}`,
+        userId: user.id,
       };
     });
-    const primary = kept[0];
-    const { userId } = messages[0];
-    const { createdAt } = messages[0];
     const id = `word:${root.id}`;
     const thread: CommentThread = Object.freeze({
-      createdAt,
+      createdAt: messages[0].createdAt,
       excerpt: readCommentExcerpt(storedEditor, range),
       id,
       messages: Object.freeze(messages),
       resolution:
-        root.resolved === true || primary.resolved === true
+        root.resolved === true || kept[0].resolved === true
           ? Object.freeze({ resolvedAt: null, userId: null })
           : null,
       target: Object.freeze({ type: 'range' }),
-      userId,
+      userId: messages[0].userId,
     });
 
     kept.forEach((comment, index) => {
@@ -258,17 +228,15 @@ export const fromDocxComments = (
     });
     upserts.push(Object.freeze({ anchor: encodedAnchor, thread }));
     imported += messages.length;
-  });
+  }
 
-  originalEntries.sort((left, right) => left.order - right.order);
-
-  const originals = new Map<string, DocxComment>(
-    originalEntries.map(({ comment, key }) => [key, comment])
-  );
+  originalEntries.sort((a, b) => a.order - b.order);
 
   return Object.freeze({
     imported,
-    originals,
+    originals: new Map(
+      originalEntries.map(({ comment, key }) => [key, comment])
+    ),
     skipped: source.length - imported,
     upserts: Object.freeze(upserts),
     users: Object.freeze(users),

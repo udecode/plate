@@ -10,21 +10,17 @@ import {
   resolveLossPolicy,
   withPlateFormatCompilation,
 } from '../../internal/plateAdapter.internal';
-import type {
-  DocxErrorDiagnostic,
-  DocxWarningDiagnostic,
-} from '../../internal/types';
+import type { DocxWarningDiagnostic } from '../../internal/types';
 import { resolveCompiledDocxDocument } from './compileAst';
 import { insertDocxInkBlocks } from './docxInk.internal';
-import { namedRootDiagnostics } from './exportDiagnostics';
 import {
+  captureExportSnapshot,
   failedDocxExport,
+  namedRootDiagnostics,
   prepareSyncDocxExport,
   rejectedLoss,
   type SyncDocxCaptureResult,
 } from './exportPrepare.internal';
-import { captureExportSnapshot } from './exportProjection';
-import { buildRetainedSourceDocx } from './exportSourceResolution.internal';
 import {
   type CapturedExportSnapshot,
   type DocxDocumentExportOptions,
@@ -34,6 +30,7 @@ import {
 } from './exportTypes';
 import { buildOoxmlDocx } from './ooxmlBuilder';
 import { checkDocxOutput } from './outputSafety';
+import { buildRetainedSourceDocx } from './sourcePreservation';
 
 export {
   type DocxCommentAuthor,
@@ -66,15 +63,11 @@ class DocxGenerationError extends Error {
   }
 }
 
-/**
- * Convert one detached document to a deliberate DOCX projection without
- * constructing or activating an editor runtime.
- */
+/** Exports a Plate editor or standalone document value to a DOCX archive. */
 export async function exportDocx(
   document: EditorDocumentValue,
   options: DocxDocumentExportOptions
 ): Promise<DocxExportResult>;
-/** Convert one immutable editor snapshot to a deliberate DOCX projection. */
 export async function exportDocx(
   editor: Editor,
   options: DocxExportOptions & Readonly<{ plugins?: never; schema?: never }>
@@ -90,11 +83,10 @@ export async function exportDocx(
     throw new TypeError('DOCX export requires an explicit projection.');
   }
   resolveLossPolicy(options.lossPolicy);
-  const isEditorSource = isLiveEditor(source);
+  const isEditor = isLiveEditor(source);
 
-  if (isEditorSource) {
+  if (isEditor) {
     const extra = options as Partial<DocxDocumentExportOptions>;
-
     if (extra.plugins !== undefined || extra.schema !== undefined) {
       throw new TypeError(
         'DOCX export from a live editor does not accept plugins or schema options.'
@@ -103,23 +95,21 @@ export async function exportDocx(
   } else if (!('plugins' in options) || !Array.isArray(options.plugins)) {
     throw new TypeError('Detached DOCX export requires plugins configuration.');
   }
-  const captured = snapshotOutputOptions(options);
 
+  const captured = snapshotOutputOptions(options);
   throwIfDocxAborted(captured.signal);
   const hasCommentsOption = options.comments !== undefined;
   const comments = Object.freeze(
-    (options.comments ?? []).map((comment) => cloneEditorJsonValue(comment))
+    (options.comments ?? []).map((c) => cloneEditorJsonValue(c))
   );
-
   if (new Set(comments.map(({ id }) => id)).size !== comments.length) {
     throw new TypeError('DOCX comment identities must be unique.');
   }
 
-  const prepared: SyncDocxCaptureResult = isEditorSource
+  const prepared: SyncDocxCaptureResult = isEditor
     ? (() => {
         const snapshot = captureExportSnapshot(source, captured.projection);
         const compiledSchema = getCompiledEditorSchema(source);
-
         return prepareSyncDocxExport(
           source,
           snapshot,
@@ -136,14 +126,11 @@ export async function exportDocx(
         );
       })()
     : (() => {
-        const detachedOptions = options as DocxDocumentExportOptions;
-
+        const detached = options as DocxDocumentExportOptions;
         return withPlateFormatCompilation(
           {
-            plugins: detachedOptions.plugins,
-            ...(detachedOptions.schema
-              ? { schema: detachedOptions.schema }
-              : {}),
+            plugins: detached.plugins,
+            ...(detached.schema ? { schema: detached.schema } : {}),
           },
           ({
             assertDocument,
@@ -153,35 +140,28 @@ export async function exportDocx(
             schema: compiledSchema,
           }) => {
             if (captured.projection === 'review') {
-              const validated = assertDocument(source);
-              const snapshot: CapturedExportSnapshot = Object.freeze({
+              const v = assertDocument(source);
+              const snap: CapturedExportSnapshot = Object.freeze({
                 diagnostics: Object.freeze([]),
-                document: validated.document,
-                stored: validated.document,
+                document: v.document,
+                stored: v.document,
               });
-
               return prepareSyncDocxExport(
                 editor,
-                snapshot,
-                {
-                  authored,
-                  compiledSchema,
-                  detached: true,
-                  schema: validated.schema,
-                },
-                validated.schema.identity(),
+                snap,
+                { authored, compiledSchema, detached: true, schema: v.schema },
+                v.schema.identity(),
                 captured,
                 hasCommentsOption,
                 comments,
                 compiledSchema
               );
             }
-
             return readDocument(
               source,
               captured.projection,
-              (state, projectedDocument, projectionDiagnostics) => {
-                const storedSnapshot: EditorDocumentValue = Object.freeze({
+              (state, projectedDocument, projectionDiags) => {
+                const stored: EditorDocumentValue = Object.freeze({
                   children: source.children,
                   ...(source.meta ? { meta: source.meta } : {}),
                   ...(source.records ? { records: source.records } : {}),
@@ -189,15 +169,13 @@ export async function exportDocx(
                     ? { roots: Object.freeze({ ...source.roots }) }
                     : {}),
                 });
-                const snapshot: CapturedExportSnapshot = Object.freeze({
-                  diagnostics: projectionDiagnostics,
-                  document: projectedDocument,
-                  stored: storedSnapshot,
-                });
-
                 return prepareSyncDocxExport(
                   editor,
-                  snapshot,
+                  Object.freeze({
+                    diagnostics: projectionDiags,
+                    document: projectedDocument,
+                    stored,
+                  }),
                   {
                     authored,
                     compiledSchema,
@@ -216,9 +194,7 @@ export async function exportDocx(
         );
       })();
 
-  if (prepared.kind === 'exact') {
-    return prepared.result;
-  }
+  if (prepared.kind === 'exact') return prepared.result;
 
   const {
     capturedComments,
@@ -256,7 +232,6 @@ export async function exportDocx(
     );
 
     let blob: Blob;
-
     try {
       if (lease) {
         const preserved = await buildRetainedSourceDocx({
@@ -272,7 +247,6 @@ export async function exportDocx(
           pageSettings,
           stored,
         });
-
         throwIfDocxAborted(captured.signal);
         ({ blob } = preserved);
         diagnostics.push(...preserved.diagnostics);
@@ -300,32 +274,29 @@ export async function exportDocx(
     const outputFailure = await checkDocxOutput(blob, captured.signal, {
       projection: captured.projection,
     });
-
     throwIfDocxAborted(captured.signal);
-    if (outputFailure) {
-      return failedDocxExport(outputFailure, diagnostics);
-    }
+    if (outputFailure) return failedDocxExport(outputFailure, diagnostics);
 
-    const rejected = rejectedLoss(diagnostics, captured.lossPolicy);
-
-    if (rejected) return rejected;
-
-    return Object.freeze({
-      blob,
-      diagnostics: Object.freeze(
-        diagnostics as readonly DocxWarningDiagnostic[]
-      ),
-      ok: true,
-    });
+    return (
+      rejectedLoss(diagnostics, captured.lossPolicy) ??
+      Object.freeze({
+        blob,
+        diagnostics: Object.freeze(
+          diagnostics as readonly DocxWarningDiagnostic[]
+        ),
+        ok: true,
+      })
+    );
   } catch (error) {
     if (captured.signal?.aborted) throwIfDocxAborted(captured.signal);
     if (!(error instanceof DocxGenerationError)) throw error;
-    const diagnostic: DocxErrorDiagnostic = {
-      code: 'decode-failed',
-      message: 'DOCX output could not be generated.',
-      severity: 'error',
-    };
-
-    return failedDocxExport(diagnostic, diagnostics);
+    return failedDocxExport(
+      {
+        code: 'decode-failed',
+        message: 'DOCX output could not be generated.',
+        severity: 'error',
+      },
+      diagnostics
+    );
   }
 }

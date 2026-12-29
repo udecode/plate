@@ -1,636 +1,29 @@
 import {
   type Descendant,
+  isElementNode,
   isTextNode,
   type Path,
   type Point,
-  isElementNode,
 } from '../../../core';
 import { docxLossyContent } from '../../internal/diagnostics';
 import {
   decodeXml,
-  relationshipPartFor,
   parseOptionalXml,
+  relationshipPartFor,
 } from '../../internal/packageParts';
 import type {
-  Value,
   EditorDocumentRecords,
+  Value,
 } from '../../internal/plateAdapter.internal';
-import {
-  isCustomXmlItem,
-  parseReviewPart,
-  REVIEW_PART_NAMESPACE,
-  reviewBindingBookmarks,
-  reviewBindingFingerprints,
-  reviewPackageKeys,
-  type ReviewPart,
-  type ReviewPartBinding,
-} from '../../internal/reviewPart';
+import * as RP from '../../internal/reviewPart';
 import type { DocxRawBodySpan } from '../../internal/sourceEnvelope';
 import type { DocxDiagnostic } from '../../internal/types';
 import {
   XMLNS_NAMESPACE,
   xmlChildElements,
-  xmlTextContent,
   type XmlDocument,
+  xmlTextContent,
 } from '../../internal/xmlTree';
-import {
-  coalesceMappedBodySpans,
-  iterActiveAuthoredMembers,
-} from './verifyReviewMatcher.internal';
-
-type LeafWithOffset = Readonly<{
-  path: Path;
-  start: number;
-  text: string;
-}>;
-
-type SubstitutionGroupRecord = Readonly<{
-  from: number;
-  resultStart: number;
-  sourceLeaves: readonly LeafWithOffset[];
-  sourceText: string;
-  targetLeaves: readonly LeafWithOffset[];
-  targetText: string;
-  to: number;
-}>;
-
-const collectTextLeavesWithPaths = (
-  nodes: readonly Descendant[],
-  basePath: Path = []
-): Array<{ path: Path; text: string }> => {
-  const result: Array<{ path: Path; text: string }> = [];
-
-  nodes.forEach((node, index) => {
-    const path = [...basePath, index];
-
-    if (isTextNode(node)) {
-      result.push({ path, text: node.text });
-    } else {
-      result.push(...collectTextLeavesWithPaths(node.children, path));
-    }
-  });
-
-  return result;
-};
-
-const collectLeavesWithOffsets = (
-  nodes: readonly Descendant[],
-  topIndexOffset: number
-): readonly LeafWithOffset[] => {
-  let offset = 0;
-
-  return collectTextLeavesWithPaths(nodes).map((entry) => {
-    const start = offset;
-
-    offset += entry.text.length;
-
-    return {
-      path: [entry.path[0] + topIndexOffset, ...entry.path.slice(1)],
-      start,
-      text: entry.text,
-    };
-  });
-};
-
-const startsInSpan = (from: number, length: number, offset: number) =>
-  length > 0 ? offset >= from && offset < from + length : offset === from;
-
-const endsInSpan = (from: number, length: number, offset: number) =>
-  length > 0 ? offset > from && offset <= from + length : offset === from;
-
-const pathKey = (path: Path) => path.join(',');
-
-const remapDecodedEndpointsAndSpans = (
-  decodedEndpoints: ReadonlyMap<
-    string,
-    Readonly<{ end?: Point; ref?: Point; start?: Point }>
-  >,
-  inputSpans: readonly DocxRawBodySpan[],
-  blockIndexMap: ReadonlyMap<number, number>,
-  groupRecords: readonly SubstitutionGroupRecord[],
-  groups: readonly SubstitutionGroup[]
-): Readonly<{
-  endpoints: ReadonlyMap<
-    string,
-    Readonly<{ end?: Point; ref?: Point; start?: Point }>
-  >;
-  spans: readonly DocxRawBodySpan[];
-}> => {
-  const groupEntryByOldTop = new Map<
-    number,
-    Readonly<{
-      group: SubstitutionGroupRecord;
-      groupIdx: number;
-      sourceLeafByPath: ReadonlyMap<string, LeafWithOffset>;
-    }>
-  >();
-
-  for (let groupIdx = 0; groupIdx < groupRecords.length; groupIdx += 1) {
-    const group = groupRecords[groupIdx];
-    const sourceLeafByPath = new Map(
-      group.sourceLeaves.map((leaf) => [pathKey(leaf.path), leaf] as const)
-    );
-    const entry = { group, groupIdx, sourceLeafByPath };
-
-    for (let oldTop = group.from; oldTop <= group.to; oldTop += 1) {
-      groupEntryByOldTop.set(oldTop, entry);
-    }
-  }
-
-  const remappedEndpoints = new Map<
-    string,
-    Readonly<{ end?: Point; ref?: Point; start?: Point }>
-  >();
-
-  for (const [id, endpoint] of decodedEndpoints) {
-    let startTargetLeafIndex: number | undefined;
-    let startAbsoluteOffset: number | undefined;
-
-    const remapPoint = (
-      pt: Point | undefined,
-      isEnd: boolean
-    ): Point | undefined => {
-      if (!pt || pt.path.length === 0) return pt;
-      const oldTop = pt.path[0];
-      const nextTop = blockIndexMap.get(oldTop);
-
-      if (nextTop !== undefined) {
-        return { offset: pt.offset, path: [nextTop, ...pt.path.slice(1)] };
-      }
-
-      const groupEntry = groupEntryByOldTop.get(oldTop);
-
-      if (
-        !groupEntry ||
-        groupEntry.group.sourceText !== groupEntry.group.targetText
-      ) {
-        return undefined;
-      }
-      const { group, sourceLeafByPath } = groupEntry;
-      const sourceLeaf = sourceLeafByPath.get(pathKey(pt.path));
-
-      if (!sourceLeaf || group.targetLeaves.length === 0) return undefined;
-      const absoluteOffset = sourceLeaf.start + pt.offset;
-      const found =
-        isEnd &&
-        startTargetLeafIndex !== undefined &&
-        startAbsoluteOffset === absoluteOffset
-          ? startTargetLeafIndex
-          : group.targetLeaves.findIndex((leaf) =>
-              (isEnd ? endsInSpan : startsInSpan)(
-                leaf.start,
-                leaf.text.length,
-                absoluteOffset
-              )
-            );
-      const targetIndex =
-        found === -1 ? (isEnd ? 0 : group.targetLeaves.length - 1) : found;
-      const targetLeaf = group.targetLeaves[targetIndex];
-
-      if (!isEnd) {
-        startTargetLeafIndex = targetIndex;
-        startAbsoluteOffset = absoluteOffset;
-      }
-
-      return {
-        offset: Math.max(
-          0,
-          Math.min(targetLeaf.text.length, absoluteOffset - targetLeaf.start)
-        ),
-        path: targetLeaf.path,
-      };
-    };
-
-    const nextStart = remapPoint(endpoint.start, false);
-    const nextEnd = remapPoint(endpoint.end, true);
-    const nextRef = remapPoint(endpoint.ref, false);
-
-    remappedEndpoints.set(id, {
-      ...(nextEnd ? { end: nextEnd } : {}),
-      ...(nextRef ? { ref: nextRef } : {}),
-      ...(nextStart ? { start: nextStart } : {}),
-    });
-  }
-
-  const spans = coalesceMappedBodySpans(inputSpans, (idx) => {
-    const direct = blockIndexMap.get(idx);
-
-    if (direct !== undefined) {
-      return { end: direct + 1, start: direct };
-    }
-    const groupEntry = groupEntryByOldTop.get(idx);
-
-    if (!groupEntry) return undefined;
-    const groupNodeCount = groups[groupEntry.groupIdx]?.nodes.length ?? 0;
-
-    return {
-      end: groupEntry.group.resultStart + groupNodeCount,
-      start: groupEntry.group.resultStart,
-    };
-  });
-
-  return { endpoints: remappedEndpoints, spans };
-};
-
-type SubstitutionGroup = Readonly<{
-  from: number;
-  nodes: readonly Descendant[];
-  to: number;
-}>;
-
-const buildUnreplacedListRemapper = (
-  groups: readonly SubstitutionGroup[],
-  decodedNodes: readonly Descendant[]
-): ((node: Descendant) => Descendant) => {
-  // `''` encodes an id-less stored list (unset `listId` on unreplaced siblings).
-  const decodedToStoredListId = new Map<string, string | null>();
-  const decodedToStoredListLevels = new Map<
-    string,
-    Readonly<Record<string, unknown>> | null
-  >();
-
-  const recordListIdPair = (
-    storedNode: Readonly<Record<string, unknown>>,
-    decodedNode: Readonly<Record<string, unknown>>
-  ) => {
-    const decodedId = decodedNode.listId;
-
-    if (typeof decodedId !== 'string' || decodedId.length === 0) return;
-    const rawStoredId = storedNode.listId;
-    const storedId =
-      typeof rawStoredId === 'string' && rawStoredId.length > 0
-        ? rawStoredId
-        : '';
-
-    if (storedId !== decodedId) {
-      const existing = decodedToStoredListId.get(decodedId);
-
-      if (existing === undefined) {
-        decodedToStoredListId.set(decodedId, storedId);
-      } else if (existing !== storedId) {
-        decodedToStoredListId.set(decodedId, null);
-      }
-    }
-
-    const storedLevels = storedNode.listLevels;
-
-    if (
-      storedLevels &&
-      typeof storedLevels === 'object' &&
-      !Array.isArray(storedLevels)
-    ) {
-      const levelsKey = `${decodedId}\0${String(storedNode.listType)}`;
-      const existingLevels = decodedToStoredListLevels.get(levelsKey);
-
-      if (existingLevels === undefined) {
-        decodedToStoredListLevels.set(
-          levelsKey,
-          storedLevels as Readonly<Record<string, unknown>>
-        );
-      } else if (
-        existingLevels !== null &&
-        JSON.stringify(existingLevels) !== JSON.stringify(storedLevels)
-      ) {
-        decodedToStoredListLevels.set(levelsKey, null);
-      }
-    }
-  };
-
-  const pairNodeTrees = (
-    storedNodes: readonly Descendant[],
-    decodedSlice: readonly Descendant[]
-  ): void => {
-    if (storedNodes.length === decodedSlice.length) {
-      for (let i = 0; i < storedNodes.length; i += 1) {
-        const storedRaw = storedNodes[i];
-        const decodedRaw = decodedSlice[i];
-
-        if (!isElementNode(storedRaw) || !isElementNode(decodedRaw)) {
-          continue;
-        }
-        const storedNode = storedRaw as Readonly<Record<string, unknown>>;
-        const decodedNode = decodedRaw as Readonly<Record<string, unknown>>;
-
-        if (
-          typeof storedNode.listType === 'string' &&
-          storedNode.listType === decodedNode.listType
-        ) {
-          recordListIdPair(storedNode, decodedNode);
-        }
-        if (storedRaw.children.length > 0 && decodedRaw.children.length > 0) {
-          pairNodeTrees(storedRaw.children, decodedRaw.children);
-        }
-      }
-
-      return;
-    }
-
-    for (const storedRaw of storedNodes) {
-      if (!isElementNode(storedRaw)) continue;
-      const storedNode = storedRaw as Readonly<Record<string, unknown>>;
-
-      if (typeof storedNode.listType !== 'string') continue;
-      const matchingDecoded = decodedSlice.filter((candidateRaw) => {
-        if (!isElementNode(candidateRaw)) return false;
-        const candidate = candidateRaw as Readonly<Record<string, unknown>>;
-
-        return (
-          candidate.listType === storedNode.listType &&
-          typeof candidate.listId === 'string' &&
-          candidate.listId.length > 0
-        );
-      });
-      const uniqueDecodedIds = new Set(
-        matchingDecoded.map(
-          (candidate) =>
-            (candidate as Readonly<Record<string, unknown>>).listId as string
-        )
-      );
-
-      if (uniqueDecodedIds.size === 1) {
-        recordListIdPair(storedNode, matchingDecoded[0]);
-      }
-    }
-  };
-
-  for (const group of groups) {
-    pairNodeTrees(group.nodes, decodedNodes.slice(group.from, group.to + 1));
-  }
-
-  const unreplacedDecodedListIds = new Set<string>();
-  let hasUnreplacedIdlessList = false;
-  const collectDecodedListIds = (node: Descendant): void => {
-    if (!isElementNode(node)) return;
-    const record = node as Readonly<Record<string, unknown>>;
-
-    if (typeof record.listId === 'string' && record.listId.length > 0) {
-      unreplacedDecodedListIds.add(record.listId);
-    } else if (typeof record.listType === 'string') {
-      hasUnreplacedIdlessList = true;
-    }
-    for (const child of node.children) {
-      collectDecodedListIds(child);
-    }
-  };
-
-  let scanCursor = 0;
-
-  for (const group of groups) {
-    for (let i = scanCursor; i < group.from; i += 1) {
-      collectDecodedListIds(decodedNodes[i]);
-    }
-    scanCursor = group.to + 1;
-  }
-  for (let i = scanCursor; i < decodedNodes.length; i += 1) {
-    collectDecodedListIds(decodedNodes[i]);
-  }
-
-  const targetStoredCounts = new Map<string, number>();
-
-  for (const storedId of decodedToStoredListId.values()) {
-    if (storedId !== null) {
-      targetStoredCounts.set(
-        storedId,
-        (targetStoredCounts.get(storedId) ?? 0) + 1
-      );
-    }
-  }
-
-  const listIdRemap = new Map<string, string>();
-
-  for (const [decodedId, storedId] of decodedToStoredListId) {
-    if (storedId === null) continue;
-    if (storedId === '') {
-      if (!hasUnreplacedIdlessList && targetStoredCounts.get('') === 1) {
-        listIdRemap.set(decodedId, '');
-      }
-    } else if (!unreplacedDecodedListIds.has(storedId)) {
-      listIdRemap.set(decodedId, storedId);
-    }
-  }
-
-  const remapUnreplacedNodeListId = (node: Descendant): Descendant => {
-    if (
-      (listIdRemap.size === 0 && decodedToStoredListLevels.size === 0) ||
-      !isElementNode(node)
-    ) {
-      return node;
-    }
-    const record = node as Readonly<Record<string, unknown>>;
-    const decodedListId =
-      typeof record.listId === 'string' && record.listId.length > 0
-        ? record.listId
-        : undefined;
-    const mappedListId =
-      decodedListId !== undefined ? listIdRemap.get(decodedListId) : undefined;
-    const restoredLevels =
-      decodedListId !== undefined && typeof record.listType === 'string'
-        ? decodedToStoredListLevels.get(`${decodedListId}\0${record.listType}`)
-        : undefined;
-    let childrenChanged = false;
-    const nextChildren = node.children.map((child) => {
-      const mappedChild = remapUnreplacedNodeListId(child);
-
-      if (mappedChild !== child) childrenChanged = true;
-
-      return mappedChild;
-    });
-
-    if (mappedListId === undefined && !restoredLevels && !childrenChanged) {
-      return node;
-    }
-
-    const nextNode: Record<string, unknown> = {
-      ...node,
-      children: nextChildren,
-    };
-
-    if (mappedListId === '') {
-      delete nextNode.listId;
-    } else if (mappedListId !== undefined) {
-      nextNode.listId = mappedListId;
-    }
-
-    if (restoredLevels) {
-      nextNode.listLevels = restoredLevels;
-      const depthKey = String(
-        typeof record.indent === 'number' && record.indent > 0
-          ? record.indent
-          : 1
-      );
-      const levelEntry = restoredLevels[depthKey];
-      const levelStyle =
-        levelEntry &&
-        typeof levelEntry === 'object' &&
-        !Array.isArray(levelEntry)
-          ? (levelEntry as Record<string, unknown>).style
-          : undefined;
-
-      if (typeof levelStyle === 'string' && record.listStyle === levelStyle) {
-        delete nextNode.listStyle;
-      }
-    }
-
-    return nextNode as Descendant;
-  };
-
-  return remapUnreplacedNodeListId;
-};
-
-const IGNORED_PENDING_MARK_KINDS = new Set(['end', 'joined', 'moved']);
-
-const nodesHoldPendingAuthoredMarks = (
-  nodes: readonly Descendant[],
-  ignoreJoinedOnly = false
-): boolean =>
-  nodes.some((node) => {
-    if ('authored' in node && node.authored !== undefined) {
-      if (!ignoreJoinedOnly || !Array.isArray(node.authored)) return true;
-      if (
-        node.authored.some(
-          (entry) => !entry || typeof entry !== 'object' || Array.isArray(entry)
-        ) ||
-        iterActiveAuthoredMembers(node.authored, {
-          excludeKinds: IGNORED_PENDING_MARK_KINDS,
-          skipMovedInserts: true,
-        }).length > 0
-      ) {
-        return true;
-      }
-    }
-
-    return (
-      isElementNode(node) &&
-      nodesHoldPendingAuthoredMarks(node.children, ignoreJoinedOnly)
-    );
-  });
-
-export const mapBodySpansThroughDecoded = (
-  bodySpans: readonly DocxRawBodySpan[],
-  nodeRangeByBlock: ReadonlyArray<Readonly<{ end: number; start: number }>>
-): readonly DocxRawBodySpan[] =>
-  coalesceMappedBodySpans(bodySpans, (idx) => nodeRangeByBlock[idx]);
-
-export const substituteReviewBindings = (
-  decoded: DecodedStoryResult,
-  review: VerifiedReviewBindings,
-  mainDocumentPart: string,
-  diagnostics: DocxDiagnostic[],
-  inputSpans: readonly DocxRawBodySpan[]
-): Readonly<{
-  endpoints: ReadonlyMap<
-    string,
-    Readonly<{ end?: Point; ref?: Point; start?: Point }>
-  >;
-  hasUnbackedPendingMarks: boolean;
-  nodes: readonly Descendant[];
-  spans: readonly DocxRawBodySpan[];
-}> => {
-  const starts = new Map<string, number>();
-  const ends = new Map<string, number>();
-
-  decoded.nodes.forEach((node, index) => {
-    const ids = decoded.bindingIdsByBlock.get(node);
-
-    if (!ids) return;
-    for (const id of ids) {
-      if (!starts.has(id)) starts.set(id, index);
-      ends.set(id, index);
-    }
-  });
-
-  const ranges: Array<{ from: number; nodes: Value; to: number }> = [];
-
-  for (const [id, binding] of review.bindings) {
-    const from = starts.get(id);
-    const to = ends.get(id);
-
-    if (from !== undefined && to !== undefined && from <= to) {
-      ranges.push({ from, nodes: binding.nodes, to });
-    } else {
-      diagnostics.push(
-        reviewLoss(
-          `The DOCX conversion lost the place of review binding ${binding.name}, so its review facts are lost.`,
-          mainDocumentPart
-        )
-      );
-    }
-  }
-
-  const groups: Array<{ from: number; nodes: Descendant[]; to: number }> = [];
-
-  for (const range of ranges.toSorted((a, b) => a.from - b.from)) {
-    const last = groups.at(-1);
-
-    if (last && range.from <= last.to) {
-      last.nodes.push(...range.nodes);
-      last.to = Math.max(last.to, range.to);
-    } else {
-      groups.push({ ...range, nodes: [...range.nodes] });
-    }
-  }
-
-  const remapUnreplacedNodeListId = buildUnreplacedListRemapper(
-    groups,
-    decoded.nodes
-  );
-
-  const resultNodes: Descendant[] = [];
-  const blockIndexMap = new Map<number, number>();
-  const groupRecords: SubstitutionGroupRecord[] = [];
-  let cursor = 0;
-  let hasUnbackedPendingMarks = false;
-
-  for (const group of groups) {
-    for (let i = cursor; i < group.from; i += 1) {
-      blockIndexMap.set(i, resultNodes.length);
-      resultNodes.push(remapUnreplacedNodeListId(decoded.nodes[i]));
-    }
-    const resultStart = resultNodes.length;
-    const replacedNodes = decoded.nodes.slice(group.from, group.to + 1);
-    const restoredNodes = group.nodes;
-
-    if (
-      nodesHoldPendingAuthoredMarks(restoredNodes, true) &&
-      !nodesHoldPendingAuthoredMarks(replacedNodes)
-    ) {
-      hasUnbackedPendingMarks = true;
-    }
-    const sourceLeaves = collectLeavesWithOffsets(replacedNodes, group.from);
-    const targetLeaves = collectLeavesWithOffsets(restoredNodes, resultStart);
-
-    groupRecords.push({
-      from: group.from,
-      resultStart,
-      sourceLeaves,
-      sourceText: sourceLeaves.map((l) => l.text).join(''),
-      targetLeaves,
-      targetText: targetLeaves.map((l) => l.text).join(''),
-      to: group.to,
-    });
-    resultNodes.push(...restoredNodes);
-    cursor = group.to + 1;
-  }
-  for (let i = cursor; i < decoded.nodes.length; i += 1) {
-    blockIndexMap.set(i, resultNodes.length);
-    resultNodes.push(remapUnreplacedNodeListId(decoded.nodes[i]));
-  }
-
-  const { endpoints, spans } = remapDecodedEndpointsAndSpans(
-    decoded.endpoints,
-    inputSpans,
-    blockIndexMap,
-    groupRecords,
-    groups
-  );
-
-  return {
-    endpoints,
-    hasUnbackedPendingMarks,
-    nodes: resultNodes,
-    spans,
-  };
-};
 
 export type DecodedStoryResult = Readonly<{
   bindingIdsByBlock: ReadonlyMap<Descendant, readonly string[]>;
@@ -641,61 +34,487 @@ export type DecodedStoryResult = Readonly<{
   nodeRangeByBlock: ReadonlyArray<Readonly<{ end: number; start: number }>>;
   nodes: readonly Descendant[];
 }>;
-
-export const reviewLoss = (message: string, part: string): DocxDiagnostic =>
-  docxLossyContent({
-    feature: 'authored-review',
-    message,
-    part,
-  });
-
-const readReviewPart = (
-  entries: ReadonlyMap<string, Uint8Array>,
-  customXmlParts: readonly string[]
-): ReviewPart | null | undefined => {
-  const candidates = new Set<string>(customXmlParts);
-
-  for (const name of entries.keys()) {
-    if (isCustomXmlItem(name)) candidates.add(name);
-  }
-
-  let matched: ReviewPart | null | undefined;
-  let matchCount = 0;
-
-  for (const part of candidates) {
-    const bytes = entries.get(part);
-    const doc = parseOptionalXml(entries, part);
-
-    if (!doc || !bytes || doc.root.uri !== REVIEW_PART_NAMESPACE) continue;
-
-    matchCount += 1;
-    if (matchCount > 1) return null;
-    const hasExtraRootAttr = doc.root.attributes.some(
-      (attr) =>
-        attr.uri !== XMLNS_NAMESPACE &&
-        attr.name !== 'xmlns' &&
-        attr.prefix !== 'xmlns'
-    );
-
-    if (
-      doc.root.local !== 'review' ||
-      hasExtraRootAttr ||
-      xmlChildElements(doc.root).length > 0 ||
-      decodeXml(bytes).includes('<!--')
-    ) {
-      return null;
-    }
-    matched = parseReviewPart(xmlTextContent(doc.root));
-  }
-
-  return matched;
-};
-
 export type VerifiedReviewBindings = Readonly<{
   bindingBookmarks: ReadonlyMap<string, string>;
-  bindings: ReadonlyMap<string, ReviewPartBinding>;
+  bindings: ReadonlyMap<string, RP.ReviewPartBinding>;
   records: EditorDocumentRecords | undefined;
 }>;
+
+export const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+export const canonicalizeValue = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(canonicalizeValue)
+    : v && typeof v === 'object'
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+            .map((k) => [
+              k,
+              canonicalizeValue((v as Record<string, unknown>)[k]),
+            ])
+        )
+      : v;
+
+export const iterActiveAuthoredMembers = (
+  authored: unknown,
+  opts?: Readonly<{
+    excludeKinds?: ReadonlySet<string>;
+    skipMovedInserts?: boolean;
+  }>
+): ReadonlyArray<Record<string, unknown>> => {
+  if (!Array.isArray(authored)) return [];
+  const ex = opts?.excludeKinds;
+  const skipMoved = opts?.skipMovedInserts ?? Boolean(ex?.has('moved'));
+  const movedOf = skipMoved
+    ? new Set(
+        authored
+          .filter(
+            (m) =>
+              isPlainRecord(m) && m.kind === 'moved' && typeof m.of === 'string'
+          )
+          .map((m) => (m as Record<string, unknown>).of as string)
+      )
+    : null;
+  return authored.filter(
+    (m): m is Record<string, unknown> =>
+      isPlainRecord(m) &&
+      !(ex && typeof m.kind === 'string' && ex.has(m.kind)) &&
+      !(
+        movedOf &&
+        m.kind === 'insert' &&
+        typeof m.change === 'string' &&
+        typeof m.at === 'number' &&
+        movedOf.has(JSON.stringify([m.change, m.at]))
+      )
+  );
+};
+
+export const walkOverEntries = (
+  over: unknown,
+  visit: (entry: Record<string, unknown>) => boolean | void
+): boolean => {
+  if (!Array.isArray(over)) return true;
+  for (const item of over) {
+    if (Array.isArray(item)) {
+      if (!walkOverEntries(item, visit)) return false;
+    } else if (isPlainRecord(item) && visit(item) === false) return false;
+  }
+  return true;
+};
+
+export const extractRecordNode = (e: unknown): Descendant | undefined =>
+  isPlainRecord(e) && isPlainRecord(e.node)
+    ? (e.node as Descendant)
+    : undefined;
+
+export const forEachReserveRecordNode = (
+  records: EditorDocumentRecords | undefined,
+  visit: (n: Descendant) => boolean | void
+): boolean => {
+  const reserves = records?.['authored-reserves'];
+  if (!reserves || typeof reserves !== 'object') return true;
+  for (const entry of Object.values(reserves)) {
+    const n = extractRecordNode(entry);
+    if (n && visit(n) === false) return false;
+  }
+  return true;
+};
+
+export const coalesceMappedBodySpans = (
+  bodySpans: readonly DocxRawBodySpan[],
+  resolveRange: (
+    idx: number
+  ) => Readonly<{ end: number; start: number }> | undefined
+): readonly DocxRawBodySpan[] => {
+  const mapped: DocxRawBodySpan[] = [];
+  let cur = 0;
+  for (const span of bodySpans) {
+    let blockStart = cur;
+    let blockEnd = cur;
+    if (span.blockStart < span.blockEnd) {
+      let minS = Number.POSITIVE_INFINITY;
+      let maxE = -1;
+      for (let i = span.blockStart; i < span.blockEnd; i += 1) {
+        const r = resolveRange(i);
+        if (!r) continue;
+        if (r.start < minS) minS = r.start;
+        if (r.end > maxE) maxE = r.end;
+      }
+      if (maxE >= 0) {
+        blockStart = minS;
+        blockEnd = maxE;
+        cur = maxE;
+      }
+    }
+    const prev = mapped.at(-1);
+    if (
+      prev &&
+      blockStart < blockEnd &&
+      prev.blockStart < prev.blockEnd &&
+      blockStart < prev.blockEnd
+    ) {
+      mapped[mapped.length - 1] = {
+        blockEnd: Math.max(prev.blockEnd, blockEnd),
+        blockStart: Math.min(prev.blockStart, blockStart),
+        xmlEnd: span.xmlEnd,
+        xmlStart: prev.xmlStart,
+      };
+    } else {
+      mapped.push({
+        blockEnd,
+        blockStart,
+        xmlEnd: span.xmlEnd,
+        xmlStart: span.xmlStart,
+      });
+    }
+  }
+  return mapped;
+};
+
+export const mapBodySpansThroughDecoded = (
+  bodySpans: readonly DocxRawBodySpan[],
+  ranges: ReadonlyArray<Readonly<{ end: number; start: number }>>
+) => coalesceMappedBodySpans(bodySpans, (i) => ranges[i]);
+
+export const reviewLoss = (message: string, part: string): DocxDiagnostic =>
+  docxLossyContent({ feature: 'authored-review', message, part });
+
+type LeafOff = { path: Path; start: number; text: string };
+type SubGroup = { from: number; nodes: readonly Descendant[]; to: number };
+
+const collectLeaves = (
+  nodes: readonly Descendant[],
+  topOff: number
+): LeafOff[] => {
+  const out: LeafOff[] = [];
+  let off = 0;
+  const walk = (list: readonly Descendant[], base: Path) => {
+    list.forEach((n, i) => {
+      const p = [...base, i];
+      if (isTextNode(n)) {
+        out.push({
+          path: [p[0] + topOff, ...p.slice(1)],
+          start: off,
+          text: n.text,
+        });
+        off += n.text.length;
+      } else walk(n.children, p);
+    });
+  };
+  walk(nodes, []);
+  return out;
+};
+
+const buildListRemapper = (
+  groups: readonly SubGroup[],
+  decoded: readonly Descendant[]
+) => {
+  const idMap = new Map<string, string | null>();
+  const lvlMap = new Map<string, Readonly<Record<string, unknown>> | null>();
+  const recordPair = (
+    s: Record<string, unknown>,
+    d: Record<string, unknown>
+  ) => {
+    if (typeof d.listId !== 'string' || !d.listId) return;
+    const stId = typeof s.listId === 'string' && s.listId ? s.listId : '';
+    if (stId !== d.listId) {
+      const ex = idMap.get(d.listId);
+      if (ex === undefined) idMap.set(d.listId, stId);
+      else if (ex !== stId) idMap.set(d.listId, null);
+    }
+    if (isPlainRecord(s.listLevels)) {
+      const k = `${d.listId}\0${String(s.listType)}`;
+      const ex = lvlMap.get(k);
+      if (ex === undefined) lvlMap.set(k, s.listLevels);
+      else if (
+        ex !== null &&
+        JSON.stringify(ex) !== JSON.stringify(s.listLevels)
+      ) {
+        lvlMap.set(k, null);
+      }
+    }
+  };
+  const pairTrees = (sl: readonly Descendant[], dl: readonly Descendant[]) => {
+    if (sl.length === dl.length) {
+      for (let i = 0; i < sl.length; i += 1) {
+        const [s, d] = [sl[i], dl[i]];
+        if (!isElementNode(s) || !isElementNode(d)) continue;
+        if (typeof s.listType === 'string' && s.listType === d.listType) {
+          recordPair(s, d);
+        }
+        if (s.children.length > 0 && d.children.length > 0) {
+          pairTrees(s.children, d.children);
+        }
+      }
+      return;
+    }
+    for (const s of sl) {
+      if (!isElementNode(s) || typeof s.listType !== 'string') continue;
+      const ms = dl.filter(
+        (c): c is typeof s =>
+          isElementNode(c) &&
+          c.listType === s.listType &&
+          typeof c.listId === 'string' &&
+          c.listId.length > 0
+      );
+      if (new Set(ms.map((m) => m.listId as string)).size === 1) {
+        recordPair(s, ms[0]);
+      }
+    }
+  };
+  for (const g of groups) pairTrees(g.nodes, decoded.slice(g.from, g.to + 1));
+
+  const unreplacedIds = new Set<string>();
+  let hasIdless = false;
+  const scan = (n: Descendant) => {
+    if (!isElementNode(n)) return;
+    if (typeof n.listId === 'string' && n.listId) unreplacedIds.add(n.listId);
+    else if (typeof n.listType === 'string') hasIdless = true;
+    for (const c of n.children) scan(c);
+  };
+  let cur = 0;
+  for (const g of groups) {
+    for (let i = cur; i < g.from; i += 1) scan(decoded[i]);
+    cur = g.to + 1;
+  }
+  for (let i = cur; i < decoded.length; i += 1) scan(decoded[i]);
+
+  const counts = new Map<string, number>();
+  for (const st of idMap.values()) {
+    if (st !== null) counts.set(st, (counts.get(st) ?? 0) + 1);
+  }
+  const remap = new Map<string, string>();
+  for (const [d, s] of idMap) {
+    if (
+      s !== null &&
+      (s === '' ? !hasIdless && counts.get('') === 1 : !unreplacedIds.has(s))
+    ) {
+      remap.set(d, s);
+    }
+  }
+
+  const remapNode = (n: Descendant): Descendant => {
+    if ((remap.size === 0 && lvlMap.size === 0) || !isElementNode(n)) return n;
+    const decId =
+      typeof n.listId === 'string' && n.listId ? n.listId : undefined;
+    const mappedId = decId !== undefined ? remap.get(decId) : undefined;
+    const levels =
+      decId !== undefined && typeof n.listType === 'string'
+        ? lvlMap.get(`${decId}\0${n.listType}`)
+        : undefined;
+    let changed = false;
+    const children = n.children.map((c) => {
+      const m = remapNode(c);
+      if (m !== c) changed = true;
+      return m;
+    });
+    if (mappedId === undefined && !levels && !changed) return n;
+    const next: Record<string, unknown> = { ...n, children };
+    if (mappedId === '') delete next.listId;
+    else if (mappedId !== undefined) next.listId = mappedId;
+    if (levels) {
+      next.listLevels = levels;
+      const entry =
+        levels[
+          String(typeof n.indent === 'number' && n.indent > 0 ? n.indent : 1)
+        ];
+      if (
+        isPlainRecord(entry) &&
+        typeof entry.style === 'string' &&
+        n.listStyle === entry.style
+      ) {
+        delete next.listStyle;
+      }
+    }
+    return next as Descendant;
+  };
+  return remapNode;
+};
+
+const IGNORED_PENDING = new Set(['end', 'joined', 'moved']);
+const hasPendingBindingMarks = (
+  nodes: readonly Descendant[],
+  ignJoined = false
+): boolean =>
+  nodes.some((n) => {
+    if ('authored' in n && n.authored !== undefined) {
+      if (!ignJoined || !Array.isArray(n.authored)) return true;
+      if (
+        n.authored.some((e) => !isPlainRecord(e)) ||
+        iterActiveAuthoredMembers(n.authored, {
+          excludeKinds: IGNORED_PENDING,
+          skipMovedInserts: true,
+        }).length > 0
+      ) {
+        return true;
+      }
+    }
+    return isElementNode(n) && hasPendingBindingMarks(n.children, ignJoined);
+  });
+
+export const substituteReviewBindings = (
+  decoded: DecodedStoryResult,
+  review: VerifiedReviewBindings,
+  mainDocumentPart: string,
+  diagnostics: DocxDiagnostic[],
+  inputSpans: readonly DocxRawBodySpan[]
+) => {
+  const starts = new Map<string, number>();
+  const ends = new Map<string, number>();
+  decoded.nodes.forEach((n, idx) => {
+    for (const id of decoded.bindingIdsByBlock.get(n) ?? []) {
+      if (!starts.has(id)) starts.set(id, idx);
+      ends.set(id, idx);
+    }
+  });
+
+  const ranges: Array<{ from: number; nodes: Value; to: number }> = [];
+  for (const [id, b] of review.bindings) {
+    const from = starts.get(id);
+    const to = ends.get(id);
+    if (from !== undefined && to !== undefined && from <= to) {
+      ranges.push({ from, nodes: b.nodes, to });
+    } else {
+      diagnostics.push(
+        reviewLoss(
+          `The DOCX conversion lost the place of review binding ${b.name}, so its review facts are lost.`,
+          mainDocumentPart
+        )
+      );
+    }
+  }
+
+  const groups: Array<{ from: number; nodes: Descendant[]; to: number }> = [];
+  for (const r of ranges.toSorted((a, b) => a.from - b.from)) {
+    const last = groups.at(-1);
+    if (last && r.from <= last.to) {
+      last.nodes.push(...r.nodes);
+      last.to = Math.max(last.to, r.to);
+    } else groups.push({ ...r, nodes: [...r.nodes] });
+  }
+
+  const remapList = buildListRemapper(groups, decoded.nodes);
+  const resultNodes: Descendant[] = [];
+  const blockIndexMap = new Map<number, number>();
+  type GroupRec = {
+    from: number;
+    groupIdx: number;
+    resultStart: number;
+    srcByPath: Map<string, LeafOff>;
+    srcText: string;
+    tgtLeaves: LeafOff[];
+    tgtText: string;
+  };
+  const groupByOldTop = new Map<number, GroupRec>();
+  let cursor = 0;
+  let hasUnbackedPendingMarks = false;
+
+  groups.forEach((g, groupIdx) => {
+    for (let i = cursor; i < g.from; i += 1) {
+      blockIndexMap.set(i, resultNodes.length);
+      resultNodes.push(remapList(decoded.nodes[i]));
+    }
+    const resultStart = resultNodes.length;
+    const replaced = decoded.nodes.slice(g.from, g.to + 1);
+    if (
+      hasPendingBindingMarks(g.nodes, true) &&
+      !hasPendingBindingMarks(replaced)
+    ) {
+      hasUnbackedPendingMarks = true;
+    }
+    const srcLeaves = collectLeaves(replaced, g.from);
+    const tgtLeaves = collectLeaves(g.nodes, resultStart);
+    const rec: GroupRec = {
+      from: g.from,
+      groupIdx,
+      resultStart,
+      srcByPath: new Map(srcLeaves.map((l) => [l.path.join(','), l])),
+      srcText: srcLeaves.map((l) => l.text).join(''),
+      tgtLeaves,
+      tgtText: tgtLeaves.map((l) => l.text).join(''),
+    };
+    for (let o = g.from; o <= g.to; o += 1) groupByOldTop.set(o, rec);
+    resultNodes.push(...g.nodes);
+    cursor = g.to + 1;
+  });
+  for (let i = cursor; i < decoded.nodes.length; i += 1) {
+    blockIndexMap.set(i, resultNodes.length);
+    resultNodes.push(remapList(decoded.nodes[i]));
+  }
+
+  const endpoints = new Map<
+    string,
+    Readonly<{ end?: Point; ref?: Point; start?: Point }>
+  >();
+  for (const [id, ep] of decoded.endpoints) {
+    let sLeafIdx: number | undefined;
+    let sAbs: number | undefined;
+    const remapPt = (
+      pt: Point | undefined,
+      isEnd: boolean
+    ): Point | undefined => {
+      if (!pt || pt.path.length === 0) return pt;
+      const direct = blockIndexMap.get(pt.path[0]);
+      if (direct !== undefined) {
+        return { offset: pt.offset, path: [direct, ...pt.path.slice(1)] };
+      }
+      const g = groupByOldTop.get(pt.path[0]);
+      if (!g || g.srcText !== g.tgtText || g.tgtLeaves.length === 0) {
+        return undefined;
+      }
+      const srcLeaf = g.srcByPath.get(pt.path.join(','));
+      if (!srcLeaf) return undefined;
+      const abs = srcLeaf.start + pt.offset;
+      const found =
+        isEnd && sLeafIdx !== undefined && sAbs === abs
+          ? sLeafIdx
+          : g.tgtLeaves.findIndex((l) =>
+              l.text.length > 0
+                ? isEnd
+                  ? abs > l.start && abs <= l.start + l.text.length
+                  : abs >= l.start && abs < l.start + l.text.length
+                : abs === l.start
+            );
+      const idx = found === -1 ? (isEnd ? 0 : g.tgtLeaves.length - 1) : found;
+      const leaf = g.tgtLeaves[idx];
+      if (!isEnd) {
+        sLeafIdx = idx;
+        sAbs = abs;
+      }
+      return {
+        offset: Math.max(0, Math.min(leaf.text.length, abs - leaf.start)),
+        path: leaf.path,
+      };
+    };
+    const [start, end, ref] = [
+      remapPt(ep.start, false),
+      remapPt(ep.end, true),
+      remapPt(ep.ref, false),
+    ];
+    endpoints.set(id, {
+      ...(end ? { end } : {}),
+      ...(ref ? { ref } : {}),
+      ...(start ? { start } : {}),
+    });
+  }
+
+  const spans = coalesceMappedBodySpans(inputSpans, (idx) => {
+    const direct = blockIndexMap.get(idx);
+    if (direct !== undefined) return { end: direct + 1, start: direct };
+    const g = groupByOldTop.get(idx);
+    return g
+      ? {
+          end: g.resultStart + (groups[g.groupIdx]?.nodes.length ?? 0),
+          start: g.resultStart,
+        }
+      : undefined;
+  });
+
+  return { endpoints, hasUnbackedPendingMarks, nodes: resultNodes, spans };
+};
 
 export const verifyReviewBindings = (
   entries: ReadonlyMap<string, Uint8Array>,
@@ -706,7 +525,37 @@ export const verifyReviewBindings = (
   customXmlParts: readonly string[],
   diagnostics: DocxDiagnostic[]
 ): VerifiedReviewBindings | null => {
-  const part = readReviewPart(entries, customXmlParts);
+  const candidates = new Set<string>(customXmlParts);
+  for (const name of entries.keys()) {
+    if (RP.isCustomXmlItem(name)) candidates.add(name);
+  }
+
+  let part: RP.ReviewPart | null | undefined;
+  let matchCount = 0;
+  for (const p of candidates) {
+    const bytes = entries.get(p);
+    const doc = parseOptionalXml(entries, p);
+    if (!doc || !bytes || doc.root.uri !== RP.REVIEW_PART_NAMESPACE) continue;
+    matchCount += 1;
+    if (matchCount > 1) {
+      part = null;
+      break;
+    }
+    const extraAttr = doc.root.attributes.some(
+      (a) =>
+        a.uri !== XMLNS_NAMESPACE && a.name !== 'xmlns' && a.prefix !== 'xmlns'
+    );
+    if (
+      doc.root.local !== 'review' ||
+      extraAttr ||
+      xmlChildElements(doc.root).length > 0 ||
+      decodeXml(bytes).includes('<!--')
+    ) {
+      part = null;
+      break;
+    }
+    part = RP.parseReviewPart(xmlTextContent(doc.root));
+  }
 
   if (part === undefined) return null;
   if (part === null) {
@@ -716,15 +565,16 @@ export const verifyReviewBindings = (
         mainDocumentPart
       )
     );
-
     return null;
   }
 
-  const names = new Set(part.bindings.map(({ name }) => name));
-  const xmlBookmarks = reviewBindingBookmarks(mainDoc, names);
-  const fingerprints = reviewBindingFingerprints(
+  const xmlBookmarks = RP.reviewBindingBookmarks(
+    mainDoc,
+    new Set(part.bindings.map((b) => b.name))
+  );
+  const fps = RP.reviewBindingFingerprints(
     xmlBookmarks,
-    reviewPackageKeys(
+    RP.reviewPackageKeys(
       mainDoc,
       {
         numbering: numberingDoc,
@@ -734,40 +584,29 @@ export const verifyReviewBindings = (
         ),
         styles: stylesDoc,
       },
-      (path) => entries.get(path),
+      (p) => entries.get(p),
       mainDocumentPart
     )
   );
   const bindingBookmarks = new Map<string, string>();
-  const bindings = new Map<string, ReviewPartBinding>();
+  const bindings = new Map<string, RP.ReviewPartBinding>();
 
-  part.bindings.forEach((binding, index) => {
-    const bookmark = xmlBookmarks.get(binding.name);
-
-    if (
-      bookmark?.start &&
-      bookmark?.end &&
-      fingerprints.get(binding.name) === binding.fingerprint
-    ) {
-      const id = String(index);
-
-      bindingBookmarks.set(binding.name, id);
-      bindings.set(id, binding);
+  part.bindings.forEach((b, i) => {
+    const bm = xmlBookmarks.get(b.name);
+    if (bm?.start && bm?.end && fps.get(b.name) === b.fingerprint) {
+      const id = String(i);
+      bindingBookmarks.set(b.name, id);
+      bindings.set(id, b);
     } else {
       diagnostics.push(
         reviewLoss(
-          `The DOCX changed the block that review binding ${binding.name} keeps, so its review facts are lost.`,
+          `The DOCX changed the block that review binding ${b.name} keeps, so its review facts are lost.`,
           mainDocumentPart
         )
       );
     }
   });
-
-  return {
-    bindingBookmarks,
-    bindings,
-    records: part.records,
-  };
+  return { bindingBookmarks, bindings, records: part.records };
 };
 
 export const replacePlaceholderImageUrls = <T>(
@@ -775,56 +614,35 @@ export const replacePlaceholderImageUrls = <T>(
   replacements: ReadonlyMap<string, string>,
   seen = new Map<object, unknown>()
 ): T => {
-  if (value === null || typeof value !== 'object') {
-    return value;
-  }
-  const existing = seen.get(value);
-
-  if (existing !== undefined) {
-    return existing as T;
-  }
-
+  if (value === null || typeof value !== 'object') return value;
+  const ex = seen.get(value);
+  if (ex !== undefined) return ex as T;
   if (Array.isArray(value)) {
     let changed = false;
     const mapped = new Array<unknown>(value.length);
-
     seen.set(value, mapped);
     for (let i = 0; i < value.length; i += 1) {
-      const nextItem = replacePlaceholderImageUrls(
-        value[i],
-        replacements,
-        seen
-      );
-
-      mapped[i] = nextItem;
-      if (nextItem !== value[i]) changed = true;
+      mapped[i] = replacePlaceholderImageUrls(value[i], replacements, seen);
+      if (mapped[i] !== value[i]) changed = true;
     }
-
-    return (changed ? Object.freeze(mapped) : value) as T;
+    return (changed ? mapped : value) as T;
   }
-
-  const record = value as Record<string, unknown>;
+  const rec = value as Record<string, unknown>;
   let changed = false;
   const clone: Record<string, unknown> = {};
-
   seen.set(value, clone);
-  for (const key of Object.keys(record)) {
-    const prop = record[key];
-
-    if (key === 'url' && typeof prop === 'string') {
-      const nextUrl = replacements.get(prop);
-
-      if (nextUrl !== undefined) {
-        clone[key] = nextUrl;
+  for (const k of Object.keys(rec)) {
+    const prop = rec[k];
+    if (k === 'url' && typeof prop === 'string') {
+      const next = replacements.get(prop);
+      if (next !== undefined) {
+        clone[k] = next;
         changed = true;
         continue;
       }
     }
-    const nextProp = replacePlaceholderImageUrls(prop, replacements, seen);
-
-    clone[key] = nextProp;
-    if (nextProp !== prop) changed = true;
+    clone[k] = replacePlaceholderImageUrls(prop, replacements, seen);
+    if (clone[k] !== prop) changed = true;
   }
-
-  return (changed ? Object.freeze(clone) : value) as T;
+  return (changed ? clone : value) as T;
 };

@@ -1,10 +1,10 @@
 import {
   type Editor,
-  type Path,
-  selectionRoot,
   fieldGet,
   nodesSet,
+  type Path,
   selectionGet,
+  selectionRoot,
   valueGet,
 } from '../../core';
 import {
@@ -29,7 +29,6 @@ import {
   createDocxView,
   getPlateRuntime,
   isLiveEditor,
-  type EditorDocumentValue,
 } from '../internal/plateAdapter.internal';
 import {
   type DocxExportOptions,
@@ -37,132 +36,54 @@ import {
   exportDocx,
 } from './lib/exportDocx';
 
-/** Options for `exportPagedDocx`. */
+/** Options for exporting a live paginated editor to DOCX. */
 export type PagedDocxExportOptions = Omit<DocxExportOptions, 'projection'> &
   Readonly<{
-    /**
-     * Fallback `PageSettings` persisted to `layout.page` before export when the
-     * document has not written `paginationPageField` yet. Defaults to the
-     * installed `pagination` plugin's configured `initialState.page`.
-     */
     fallbackPage?: PageSettings;
     plugins?: never;
-    /**
-     * Visible document projection to export.
-     *
-     * @default 'accepted'
-     */
     projection?: DocxExportOptions['projection'];
-    /**
-     * Body root (`'main'` or `'tab:*'`) whose captions and cross-references are
-     * refreshed before export. Defaults to the active view/selection body root
-     * or `'main'`.
-     */
     root?: string;
     schema?: never;
   }>;
 
-const isSectionBodyRoot = (root: string): boolean =>
-  root === 'main' || root.startsWith('tab:');
+const stripSections = ({ sections: _s, ...rest }: PageSettings): PageSettings =>
+  rest;
 
-const resolveSectionBodyRoot = (
-  editor: Editor,
-  explicitRoot?: string
-): string => {
-  const selection = selectionGet(editor);
-  const candidate =
-    explicitRoot ??
-    editor.state.root ??
-    (selection ? selectionRoot(selection) : undefined) ??
-    'main';
-
-  return isSectionBodyRoot(candidate) ? candidate : 'main';
+const getPaginationPlugin = (editor: Editor) => {
+  const p = getPlateRuntime(editor).plugins.pagination;
+  return p && p.enabled !== false ? p : null;
 };
-
-const readNamedRoot = (
-  doc: EditorDocumentValue,
-  root: string
-): readonly PageChromeNodeLike[] | undefined => {
-  if (!doc.roots || !Object.hasOwn(doc.roots, root)) return undefined;
-
-  return doc.roots[root];
-};
-
-const readRootChildren = (
-  doc: EditorDocumentValue,
-  root: string
-): readonly PageChromeNodeLike[] =>
-  root === 'main' ? doc.children : (readNamedRoot(doc, root) ?? []);
-
-const hasSectionBreak = (nodes: readonly PageChromeNodeLike[]): boolean =>
-  nodes.some((node) => node.type === PAGE_CHROME_SECTION_BREAK_TYPE);
-
-const stripSectionsField = (page: PageSettings): PageSettings => {
-  const { sections: _sections, ...withoutSections } = page;
-
-  return withoutSections;
-};
-
-const targetEditorForRoot = (editor: Editor, root: string): Editor => {
-  const current = editor.state.root ?? 'main';
-
-  if (current === root) return editor;
-
-  return root === 'main'
-    ? createDocxView(editor, { root: undefined })
-    : createDocxView(editor, { root });
-};
-
-const getInstalledPaginationPlugin = (editor: Editor) => {
-  const plugin = getPlateRuntime(editor).plugins.pagination;
-
-  return plugin && plugin.enabled !== false ? plugin : null;
-};
-
-const resolveFallbackPage = (
-  editor: Editor,
-  explicit?: PageSettings
-): PageSettings | undefined => {
-  if (explicit !== undefined) return explicit;
-  const plugin = getInstalledPaginationPlugin(editor);
-  const initialState = plugin?.initialState;
-  const rawPage =
-    initialState && 'page' in initialState ? initialState.page : undefined;
-
-  return tryDecodePageSettings(rawPage) ?? undefined;
-};
-
-type PendingNodePatch = Readonly<{
-  at: Path;
-  props: Readonly<Record<string, string>>;
-}>;
 
 const refreshPagedDocumentChrome = (
   editor: Editor,
   fallbackPage?: PageSettings,
-  root?: string
+  explicitRoot?: string
 ): void => {
-  const targetRoot = resolveSectionBodyRoot(editor, root);
-  const docSnapshot = valueGet(editor);
+  const sel = selectionGet(editor);
+  const cand =
+    explicitRoot ??
+    editor.state.root ??
+    (sel ? selectionRoot(sel) : undefined) ??
+    'main';
+  const targetRoot = cand === 'main' || cand.startsWith('tab:') ? cand : 'main';
+  const doc = valueGet(editor);
+  const named =
+    doc.roots && Object.hasOwn(doc.roots, targetRoot)
+      ? doc.roots[targetRoot]
+      : undefined;
+  if (targetRoot !== 'main' && named === undefined) return;
 
-  if (
-    targetRoot !== 'main' &&
-    readNamedRoot(docSnapshot, targetRoot) === undefined
-  ) {
-    return;
-  }
-
-  const children = readRootChildren(docSnapshot, targetRoot);
+  const children: readonly PageChromeNodeLike[] =
+    targetRoot === 'main' ? doc.children : (named ?? []);
   const index = indexPageChromeDocument(children);
   const taken = new Set<string>();
-  const collectBookmarks = (list: readonly PageChromeNodeLike[]) => {
-    for (const node of list) {
-      if (isValidBookmarkSlug(node.bookmark)) taken.add(node.bookmark);
-      if (Array.isArray(node.children)) collectBookmarks(node.children);
+  const collectBm = (list: readonly PageChromeNodeLike[]) => {
+    for (const n of list) {
+      if (isValidBookmarkSlug(n.bookmark)) taken.add(n.bookmark);
+      if (Array.isArray(n.children)) collectBm(n.children);
     }
   };
-
-  collectBookmarks(children);
+  collectBm(children);
 
   const counters: Record<InlineCaptionKind, number> = {
     equation: 0,
@@ -170,21 +91,19 @@ const refreshPagedDocumentChrome = (
     listing: 0,
     table: 0,
   };
-  const patches: PendingNodePatch[] = [];
-
+  const patches: Array<
+    Readonly<{ at: Path; props: Readonly<Record<string, string>> }>
+  > = [];
   const walk = (list: readonly PageChromeNodeLike[], base: Path) => {
     list.forEach((node, offset) => {
       const at = [...base, offset];
-
       if (node.type === PAGE_CHROME_INLINE_CAPTION_TYPE) {
         const kind: InlineCaptionKind = isInlineCaptionKind(node.captionKind)
           ? node.captionKind
           : 'figure';
-
         counters[kind] += 1;
         if (!isValidBookmarkSlug(node.bookmark)) {
           let slug = `${kind}_${counters[kind]}`;
-
           for (let n = 2; taken.has(slug) && n < 1000; n += 1) {
             slug = `${kind}_${counters[kind]}_${n}`;
           }
@@ -195,69 +114,53 @@ const refreshPagedDocumentChrome = (
         node.type === PAGE_CHROME_CROSS_REF_TYPE &&
         typeof node.targetId === 'string'
       ) {
-        const format =
-          CROSS_REF_FORMATS.find((entry) => entry === node.format) ??
+        const fmt =
+          CROSS_REF_FORMATS.find((e) => e === node.format) ??
           'label-and-number';
         const label = formatCrossRefLabel(
           index.bookmarksById[node.targetId],
-          format
+          fmt
         );
-
-        if (node.label !== label) {
-          patches.push({ at, props: { label } });
-        }
+        if (node.label !== label) patches.push({ at, props: { label } });
       }
       if (Array.isArray(node.children)) walk(node.children, at);
     });
   };
-
   walk(children, []);
 
   let nextPage: PageSettings | null = null;
-
-  if (getInstalledPaginationPlugin(editor) !== null) {
-    const mainHasBreaks = hasSectionBreak(docSnapshot.children);
+  if (getPaginationPlugin(editor) !== null) {
+    const mainHasBreaks = doc.children.some(
+      (n) => n.type === PAGE_CHROME_SECTION_BREAK_TYPE
+    );
     const current = fieldGet(editor, paginationPageField);
-
     if (current === null && fallbackPage) {
       nextPage = pageSettingsCodec.decode(
-        mainHasBreaks ? stripSectionsField(fallbackPage) : fallbackPage
+        mainHasBreaks ? stripSections(fallbackPage) : fallbackPage
       );
-    } else if (
-      mainHasBreaks &&
-      current?.sections &&
-      current.sections.length > 0
-    ) {
-      nextPage = pageSettingsCodec.decode(stripSectionsField(current));
+    } else if (mainHasBreaks && current?.sections?.length) {
+      nextPage = pageSettingsCodec.decode(stripSections(current));
     }
   }
-
-  if (patches.length === 0 && nextPage === null) {
-    return;
-  }
+  if (patches.length === 0 && nextPage === null) return;
 
   try {
-    targetEditorForRoot(editor, targetRoot).update(
-      { history: 'skip' },
-      (tx) => {
-        for (const patch of patches) {
-          nodesSet(tx, patch.props, { at: patch.at });
-        }
-        if (nextPage !== null) {
-          tx.setField(paginationPageField, nextPage);
-        }
-      }
-    );
+    const target =
+      (editor.state.root ?? 'main') === targetRoot
+        ? editor
+        : createDocxView(editor, {
+            root: targetRoot === 'main' ? undefined : targetRoot,
+          });
+    target.update({ history: 'skip' }, (tx) => {
+      for (const p of patches) nodesSet(tx, p.props, { at: p.at });
+      if (nextPage !== null) tx.setField(paginationPageField, nextPage);
+    });
   } catch {
-    // Read-only or restricted views export the current snapshot without mutating state.
+    /* ignore read-only editor refresh failure */
   }
 };
 
-/**
- * Refresh paged document chrome (caption bookmarks, cross-reference labels,
- * and persisted `layout.page` settings) on a live editor and export a `.docx`
- * `Blob` via `exportDocx`.
- */
+/** Exports a live paginated editor to a DOCX archive with refreshed page chrome. */
 export async function exportPagedDocx(
   editor: Editor,
   options?: PagedDocxExportOptions
@@ -265,15 +168,14 @@ export async function exportPagedDocx(
   if (!isLiveEditor(editor)) {
     throw new TypeError('Paged DOCX export requires a live editor instance.');
   }
-
   const { fallbackPage, projection, root, ...docxOptions } = options ?? {};
-
-  refreshPagedDocumentChrome(
-    editor,
-    resolveFallbackPage(editor, fallbackPage),
-    root
-  );
-
+  const initState = getPaginationPlugin(editor)?.initialState;
+  const resolvedFallback =
+    fallbackPage ??
+    (initState && 'page' in initState
+      ? (tryDecodePageSettings(initState.page) ?? undefined)
+      : undefined);
+  refreshPagedDocumentChrome(editor, resolvedFallback, root);
   return exportDocx(editor, {
     lossPolicy: 'allow',
     ...docxOptions,

@@ -22,29 +22,24 @@ type DocxSourceInput = Readonly<{
 
 export type DocxSourceLease = Readonly<DocxSourceInput>;
 
-type DocxSourceState = { lease: DocxSourceLease | null };
-
-const sourceStates = new WeakMap<DocxSource, DocxSourceState>();
+const sourceStates = new WeakMap<
+  DocxSource,
+  { lease: DocxSourceLease | null }
+>();
 let constructDocxSource: (input: DocxSourceInput) => DocxSource;
 
 const cloneFrozen = <T>(value: T): T => {
   const clone = cloneEditorJsonValue(value);
-  const freeze = (candidate: unknown): void => {
-    if (candidate === null || typeof candidate !== 'object') return;
-    if (Object.isFrozen(candidate)) return;
-
-    for (const key of Reflect.ownKeys(candidate)) {
-      freeze(Reflect.get(candidate, key));
-    }
-    Object.freeze(candidate);
+  const freeze = (v: unknown): void => {
+    if (v === null || typeof v !== 'object' || Object.isFrozen(v)) return;
+    for (const k of Reflect.ownKeys(v)) freeze(Reflect.get(v, k));
+    Object.freeze(v);
   };
-
   freeze(clone);
-
   return clone;
 };
 
-/** Retained DOCX source correspondence for exact and source-aware export. */
+/** Opaque handle to a validated source DOCX archive retained for source-preserving re-export. */
 export class DocxSource {
   private constructor() {}
 
@@ -65,19 +60,12 @@ export class DocxSource {
     };
   }
 
-  /** Release retained package bytes and semantic correspondence. Idempotent. */
   dispose(): void {
     const state = sourceStates.get(this);
     if (state) state.lease = null;
   }
 }
 
-/**
- * Retain an admitted package only when every part is passive, so exact reuse
- * can never return unchecked bytes.
- *
- * @internal
- */
 export const retainDocxSource = (
   pkg: BoundedDocxPackage,
   correspondence: Omit<DocxSourceInput, 'blob'>
@@ -85,14 +73,14 @@ export const retainDocxSource = (
   | Readonly<{ source: DocxSource; violation: null }>
   | Readonly<{ source: null; violation: DocxSourceViolation }> => {
   const [violation] = findDocxSourceViolations(pkg);
-  if (violation) return Object.freeze({ source: null, violation });
-  return Object.freeze({
-    source: constructDocxSource({ ...correspondence, blob: pkg.source }),
-    violation: null,
-  });
+  return violation
+    ? Object.freeze({ source: null, violation })
+    : Object.freeze({
+        source: constructDocxSource({ ...correspondence, blob: pkg.source }),
+        violation: null,
+      });
 };
 
-/** @internal */
 export const acquireDocxSource = (
   source: DocxSource
 ):
@@ -104,7 +92,6 @@ export const acquireDocxSource = (
   return Object.freeze({ lease: state.lease, ok: true });
 };
 
-/** @internal */
 export const docxSourceSchemaMatches = (
   left: EditorSchemaIdentity,
   right: EditorSchemaIdentity

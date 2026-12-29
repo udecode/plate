@@ -29,21 +29,16 @@ import type { DocxExportOptions } from './exportTypes';
 
 export type { DocxCommentAuthor, DocxCommentReaction };
 
-/** Options for converting `BaseCommentsPlugin` threads into `DocxComment[]` for `exportDocx`. */
+/** Options for exporting editor comments into DOCX comment payloads. */
 export type ToDocxCommentsOptions = Readonly<{
-  /** Resolve display name and optional initials for a Plate `userId`. */
   getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined;
-  /** Original `DocxComment` records from `fromDocxComments` for lossless ID, timestamp, author, and order reuse. */
   originals?: ReadonlyMap<string, DocxComment> | null;
-  /** Target DOCX projection; must match the `projection` passed to `exportDocx`. */
   projection: DocxExportOptions['projection'];
 }>;
 
-/** Result of adapting `BaseCommentsPlugin` threads into `DocxComment[]`. */
+/** Exported DOCX comments and count of comments omitted for the target projection. */
 export type ExportedDocxComments = Readonly<{
-  /** Ready-to-export `DocxComment[]` in stored document coordinates. */
   comments: readonly DocxComment[];
-  /** Number of threads omitted because they have no exportable stored range for `projection`. */
   omittedCount: number;
 }>;
 
@@ -51,175 +46,126 @@ const deriveInitials = (name: string) =>
   name
     .split(/\s+/)
     .filter(Boolean)
-    .map((part) => part[0])
+    .map((p) => p[0])
     .join('')
     .slice(0, 4);
 
 const compareRanges = (left: Range, right: Range) => {
-  const [leftStart, leftEnd] = rangeEdges(left);
-  const [rightStart, rightEnd] = rangeEdges(right);
-  const leftRoot = leftStart.root ?? '';
-  const rightRoot = rightStart.root ?? '';
-
-  if (leftRoot !== rightRoot) {
-    if (leftRoot === '') return -1;
-    if (rightRoot === '') return 1;
-
-    return leftRoot.localeCompare(rightRoot);
-  }
-
-  const startOrder = pointCompare(leftStart, rightStart);
-
-  return startOrder !== 0 ? startOrder : pointCompare(leftEnd, rightEnd);
+  const [ls, le] = rangeEdges(left);
+  const [rs, re] = rangeEdges(right);
+  const lr = ls.root ?? '';
+  const rr = rs.root ?? '';
+  if (lr !== rr) return lr === '' ? -1 : rr === '' ? 1 : lr.localeCompare(rr);
+  const s = pointCompare(ls, rs);
+  return s !== 0 ? s : pointCompare(le, re);
 };
 
 const isValidStoredRange = (
   stored: EditorDocumentValue,
   range: Range
 ): boolean => {
-  for (const point of [range.anchor, range.focus]) {
+  for (const pt of [range.anchor, range.focus]) {
     let nodes: readonly Descendant[] | undefined =
-      point.root === undefined
+      pt.root === undefined
         ? stored.children
-        : stored.roots && Object.hasOwn(stored.roots, point.root)
-          ? stored.roots[point.root]
+        : stored.roots && Object.hasOwn(stored.roots, pt.root)
+          ? stored.roots[pt.root]
           : undefined;
-
-    if (!nodes || point.path.length === 0) return false;
-    let current: Descendant | undefined;
-
-    for (let i = 0; i < point.path.length; i += 1) {
-      const idx = point.path[i];
-
+    if (!nodes || pt.path.length === 0) return false;
+    let cur: Descendant | undefined;
+    for (let i = 0; i < pt.path.length; i += 1) {
+      const idx = pt.path[i];
       if (!Number.isSafeInteger(idx) || idx < 0 || idx >= nodes.length) {
         return false;
       }
-      current = nodes[idx];
-      if (i + 1 < point.path.length) {
-        if (!isElementNode(current)) return false;
-        nodes = current.children;
+      cur = nodes[idx];
+      if (i + 1 < pt.path.length) {
+        if (!isElementNode(cur)) return false;
+        nodes = cur.children;
       }
     }
     if (
-      !current ||
-      !isTextNode(current) ||
-      !Number.isSafeInteger(point.offset) ||
-      point.offset < 0 ||
-      point.offset > current.text.length
+      !cur ||
+      !isTextNode(cur) ||
+      !Number.isSafeInteger(pt.offset) ||
+      pt.offset < 0 ||
+      pt.offset > cur.text.length
     ) {
       return false;
     }
   }
-
   return true;
 };
+
+const trimNonEmpty = (v: unknown) =>
+  typeof v === 'string' && v.trim().length > 0 ? v.trim() : null;
 
 const readMessageReactions = (
   data: Readonly<Record<string, unknown>> | undefined,
   getAuthor?: (userId: string) => DocxCommentAuthor | null | undefined
 ): readonly DocxCommentReaction[] | undefined => {
   const raw = data?.reactions;
-
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
-
   const reactions: DocxCommentReaction[] = [];
-
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const entry = item as Record<string, unknown>;
-    const emoji =
-      typeof entry.emoji === 'string' && entry.emoji.trim().length > 0
-        ? entry.emoji.trim()
-        : null;
-
+    const e = item as Record<string, unknown>;
+    const emoji = trimNonEmpty(e.emoji);
     if (!emoji) continue;
-    const userId =
-      typeof entry.userId === 'string' && entry.userId.trim().length > 0
-        ? entry.userId.trim()
-        : null;
-    const createdAt =
-      typeof entry.createdAt === 'string' && entry.createdAt.trim().length > 0
-        ? entry.createdAt.trim()
-        : null;
+    const userId = trimNonEmpty(e.userId);
+    const createdAt = trimNonEmpty(e.createdAt);
     const rawAuthor =
-      entry.author &&
-      typeof entry.author === 'object' &&
-      !Array.isArray(entry.author)
-        ? (entry.author as Record<string, unknown>)
+      e.author && typeof e.author === 'object' && !Array.isArray(e.author)
+        ? (e.author as Record<string, unknown>)
         : null;
-    const explicitName =
-      typeof rawAuthor?.name === 'string' && rawAuthor.name.trim().length > 0
-        ? rawAuthor.name.trim()
-        : null;
-    const explicitInitials =
-      typeof rawAuthor?.initials === 'string' &&
-      rawAuthor.initials.trim().length > 0
-        ? rawAuthor.initials.trim()
-        : undefined;
-    const resolvedAuthor = explicitName
+    const expName = trimNonEmpty(rawAuthor?.name);
+    const expInit = trimNonEmpty(rawAuthor?.initials) ?? undefined;
+    const profile = !expName && userId ? getAuthor?.(userId) : undefined;
+    const profName = profile?.name.trim();
+    const author = expName
       ? Object.freeze({
-          ...(explicitInitials ? { initials: explicitInitials } : {}),
-          name: explicitName,
+          ...(expInit ? { initials: expInit } : {}),
+          name: expName,
         })
-      : userId
-        ? (() => {
-            const profile = getAuthor?.(userId);
-            const name = profile?.name.trim();
-
-            if (!name) return null;
-            const initials = profile?.initials?.trim();
-
-            return Object.freeze({
-              ...(initials ? { initials } : {}),
-              name,
-            });
-          })()
+      : profName
+        ? Object.freeze({
+            ...(profile?.initials?.trim()
+              ? { initials: profile.initials.trim() }
+              : {}),
+            name: profName,
+          })
         : null;
-
     reactions.push(
       Object.freeze({
-        ...(resolvedAuthor ? { author: resolvedAuthor } : {}),
+        ...(author ? { author } : {}),
         ...(createdAt ? { createdAt } : {}),
         emoji,
         ...(userId ? { userId } : {}),
       })
     );
   }
-
   return reactions.length > 0 ? Object.freeze(reactions) : undefined;
 };
 
-/**
- * Convert live `BaseCommentsPlugin` threads on `editor` into stored-coordinate
- * `DocxComment[]` records for `exportDocx`, preserving unmodified Word metadata
- * for passive source reuse, honoring reopened thread status, and exporting
- * pending suggestion (`type: 'change'`) threads in `'review'` mode.
- */
+/** Collects editor comment threads for DOCX export under the requested projection. */
 export const toDocxComments = (
   editor: Editor,
   options: ToDocxCommentsOptions
 ): ExportedDocxComments => {
   const storedEditor = getStoredDocxCommentEditor(editor);
   const commentsPort = storedEditor.getPort(CommentsPort);
-
   if (!commentsPort) {
-    return Object.freeze({
-      comments: Object.freeze([]),
-      omittedCount: 0,
-    });
+    return Object.freeze({ comments: Object.freeze([]), omittedCount: 0 });
   }
 
   const storedDocument = valueGet(storedEditor);
-
   const { getAuthor, originals, projection } = options;
   const originalOrder = new Map<string, number>();
-
   if (originals) {
-    let index = 0;
-
-    originals.forEach((_comment, key) => {
-      originalOrder.set(key, index);
-      index += 1;
+    let i = 0;
+    originals.forEach((_c, key) => {
+      originalOrder.set(key, i);
+      i += 1;
     });
   }
 
@@ -228,110 +174,92 @@ export const toDocxComments = (
   > = [];
   let omittedCount = 0;
 
-  (commentsPort.getThreads(storedEditor) as readonly CommentThread[]).forEach(
-    (thread) => {
-      const attachment = commentsPort.attachment(
-        storedEditor,
-        thread.id
-      ) as CommentAttachment | null;
-      let targetRange: Range | null = null;
+  for (const thread of commentsPort.getThreads(
+    storedEditor
+  ) as readonly CommentThread[]) {
+    const att = commentsPort.attachment(
+      storedEditor,
+      thread.id
+    ) as CommentAttachment | null;
+    const targetRange: Range | null =
+      att?.type === 'range' && att.status === 'attached'
+        ? att.range
+        : att?.type === 'change' &&
+            projection === 'review' &&
+            att.status === 'pending' &&
+            att.ranges.length > 0
+          ? ([...att.ranges]
+              .sort(compareRanges)
+              .find((c) => !rangeIsCollapsed(c)) ?? null)
+          : null;
 
-      if (attachment?.type === 'range' && attachment.status === 'attached') {
-        targetRange = attachment.range;
-      } else if (
-        attachment?.type === 'change' &&
-        projection === 'review' &&
-        attachment.status === 'pending' &&
-        attachment.ranges.length > 0
-      ) {
-        const sorted = [...attachment.ranges].sort(compareRanges);
+    if (!targetRange || thread.messages.length === 0) {
+      omittedCount += 1;
+      continue;
+    }
 
-        targetRange =
-          sorted.find((candidate) => !rangeIsCollapsed(candidate)) ?? null;
-      }
+    const rootMsg = thread.messages[0];
+    const rootOrig = rootMsg
+      ? originals?.get(`${thread.id}:${rootMsg.id}`)
+      : undefined;
+    const parentId = rootMsg
+      ? (rootOrig?.id ?? `${thread.id}:${rootMsg.id}`)
+      : null;
+    const rootRangeUnchanged = Boolean(
+      rootOrig?.target?.range && rangeEquals(rootOrig.target.range, targetRange)
+    );
 
-      if (!targetRange) {
-        omittedCount += 1;
+    thread.messages.forEach((msg, idx) => {
+      const key = `${thread.id}:${msg.id}`;
+      const orig = originals?.get(key);
+      const profile = getAuthor?.(msg.userId);
+      const name = profile?.name.trim() || 'Unknown';
+      const initials = profile?.initials?.trim() || deriveInitials(name);
+      const author =
+        orig && isWordCommentUserId(msg.userId)
+          ? orig.author
+          : Object.freeze({ ...(initials ? { initials } : {}), name });
+      const resolved =
+        idx === 0
+          ? thread.resolution !== null
+            ? true
+            : orig?.resolved === null
+              ? null
+              : false
+          : null;
+      const reactions = readMessageReactions(msg.data, getAuthor);
 
-        return;
-      }
-
-      if (thread.messages.length === 0) {
-        omittedCount += 1;
-
-        return;
-      }
-
-      const rootMessage = thread.messages[0];
-      const rootOriginal = rootMessage
-        ? originals?.get(`${thread.id}:${rootMessage.id}`)
-        : undefined;
-      const parentId = rootMessage
-        ? (rootOriginal?.id ?? `${thread.id}:${rootMessage.id}`)
-        : null;
-      const rootRangeUnchanged = Boolean(
-        rootOriginal?.target?.range &&
-        rangeEquals(rootOriginal.target.range, targetRange)
-      );
-
-      thread.messages.forEach((message, index) => {
-        const key = `${thread.id}:${message.id}`;
-        const original = originals?.get(key);
-        const authorProfile = getAuthor?.(message.userId);
-        const name = authorProfile?.name.trim() || 'Unknown';
-        const initials =
-          authorProfile?.initials?.trim() || deriveInitials(name);
-        const author =
-          original && isWordCommentUserId(message.userId)
-            ? original.author
-            : Object.freeze({
-                ...(initials ? { initials } : {}),
-                name,
-              });
-        const resolved =
-          index === 0
-            ? thread.resolution !== null
-              ? true
-              : original?.resolved === null
-                ? null
-                : false
-            : null;
-        const reactions = readMessageReactions(message.data, getAuthor);
-        const comment: DocxComment = Object.freeze({
+      emitted.push({
+        comment: Object.freeze({
           author,
-          body: message.body,
-          createdAt: original ? original.createdAt : message.createdAt,
-          durableId: original?.durableId ?? null,
-          id: original?.id ?? key,
-          parentId: index === 0 ? null : parentId,
+          body: msg.body,
+          createdAt: orig ? orig.createdAt : msg.createdAt,
+          durableId: orig?.durableId ?? null,
+          id: orig?.id ?? key,
+          parentId: idx === 0 ? null : parentId,
           ...(reactions ? { reactions } : {}),
           resolved,
           target:
-            index > 0 &&
-            original?.target &&
+            idx > 0 &&
+            orig?.target &&
             rootRangeUnchanged &&
-            isValidStoredRange(storedDocument, original.target.range)
-              ? original.target
+            isValidStoredRange(storedDocument, orig.target.range)
+              ? orig.target
               : Object.freeze({ range: targetRange }),
-        });
-
-        emitted.push({
-          comment,
-          emitIndex: emitted.length,
-          originalIndex: originalOrder.get(key) ?? Number.MAX_SAFE_INTEGER,
-        });
+        }),
+        emitIndex: emitted.length,
+        originalIndex: originalOrder.get(key) ?? Number.MAX_SAFE_INTEGER,
       });
-    }
-  );
-
-  if (originalOrder.size > 0) {
-    emitted.sort((left, right) =>
-      left.originalIndex !== right.originalIndex
-        ? left.originalIndex - right.originalIndex
-        : left.emitIndex - right.emitIndex
-    );
+    });
   }
 
+  if (originalOrder.size > 0) {
+    emitted.sort((a, b) =>
+      a.originalIndex !== b.originalIndex
+        ? a.originalIndex - b.originalIndex
+        : a.emitIndex - b.emitIndex
+    );
+  }
   return Object.freeze({
     comments: Object.freeze(emitted.map(({ comment }) => comment)),
     omittedCount,
