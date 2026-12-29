@@ -267,7 +267,7 @@ function PropertyMenu({
       </FloatingPopoverTrigger>
       <FloatingPopoverContent
         align="start"
-        className="max-h-[min(36rem,75vh)] w-64 overflow-y-auto p-1"
+        className="max-h-[min(36rem,75vh,var(--floating-popover-available-height,75vh))] w-64 overflow-y-auto p-1"
         onFinalFocus={(event) => {
           event.preventDefault();
           if (skipReturnFocusRef.current) {

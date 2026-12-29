@@ -1250,6 +1250,7 @@ export function FloatingPopoverContent({
         padding: VISUAL_VIEWPORT_PADDING_PX,
       }),
       size({
+        padding: POPOVER_EDGE_PADDING_PX,
         apply: ({ availableHeight, elements, rects }) => {
           const doc = elements.floating.ownerDocument;
           const viewportHeight = doc.defaultView?.visualViewport?.height;

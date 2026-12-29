@@ -356,11 +356,11 @@ function TokenRow({
   label: string;
 }) {
   return (
-    <div className="flex min-w-0 items-center justify-between gap-3">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
       <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
       <div
         aria-label={label}
-        className="flex min-w-0 flex-wrap justify-end gap-1"
+        className="flex max-w-full min-w-0 flex-wrap justify-end gap-1"
         role="radiogroup"
       >
         {children}
@@ -592,7 +592,7 @@ export function ArtifactDesignInspector({
           <div className="grid grid-cols-1 gap-x-5 gap-y-2 @[560px]/inspector:grid-cols-2">
             {options.surface ? (
               <TokenRow label="Surface">
-                <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
+                <div className="flex max-w-full flex-wrap rounded-lg bg-muted/60 p-0.5">
                   {pills(
                     'surface',
                     options.surface,
@@ -606,7 +606,7 @@ export function ArtifactDesignInspector({
             ) : null}
             {options.padding ? (
               <TokenRow label="Padding">
-                <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
+                <div className="flex max-w-full flex-wrap rounded-lg bg-muted/60 p-0.5">
                   {pills(
                     'padding',
                     options.padding,
@@ -620,7 +620,7 @@ export function ArtifactDesignInspector({
             ) : null}
             {options.radius ? (
               <TokenRow label="Radius">
-                <div className="flex flex-nowrap rounded-lg bg-muted/60 p-0.5">
+                <div className="flex max-w-full flex-wrap rounded-lg bg-muted/60 p-0.5">
                   {pills('radius', options.radius, activeRadius, (radius) => ({
                     radius,
                   }))}
