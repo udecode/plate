@@ -1,5 +1,7 @@
 import {
+  AffinityPlugin,
   type Descendant,
+  editingRuleFacet,
   type Editor,
   type ElementNode,
   inputRuleFacet,
@@ -323,11 +325,21 @@ interface BasicMarkPluginOptions {
 const defineMarkPlugin = <const TKey extends string>(
   key: TKey,
   shortcut?: string,
-  extra: readonly Plugin[] = []
+  extra: readonly Plugin[] = [],
+  affinity?: 'directional' | 'hard'
 ) =>
   defineBuiltinPlugin<BasicMarkPluginOptions>({
     build: ({ options }) => [
       markSchema(key),
+      ...(affinity
+        ? [
+            AffinityPlugin,
+            provide(editingRuleFacet, {
+              pluginKey: key,
+              selection: { affinity },
+            }),
+          ]
+        : []),
       keymap(key, {
         toggle: {
           handler: ({ editor }) => {
@@ -365,12 +377,17 @@ export const UnderlinePlugin =
 /** Headless mark plugin toggling strikethrough inline text formatting. */
 export const StrikethroughPlugin =
   /*#__PURE__*/
-  defineMarkPlugin('strikethrough');
+  defineMarkPlugin('strikethrough', undefined, [], 'directional');
 /** Headless mark plugin toggling inline code formatting. */
 export const CodePlugin =
   /*#__PURE__*/
-  defineMarkPlugin('code', 'Mod+e', [inputRuleVeto.of({ mark: 'code' })]);
+  defineMarkPlugin(
+    'code',
+    'Mod+e',
+    [inputRuleVeto.of({ mark: 'code' })],
+    'hard'
+  );
 /** Headless mark plugin toggling inline text highlight formatting. */
 export const HighlightPlugin =
   /*#__PURE__*/
-  defineMarkPlugin('highlight');
+  defineMarkPlugin('highlight', undefined, [], 'directional');

@@ -228,6 +228,7 @@ export function createInputEngine(
   const isFocused = () => getActiveElement(doc) === editable;
   const isSetRoot = () =>
     getAttr(editable, 'data-editor-root-structure') === 'set';
+  const feats = () => inputFeatures(editor);
   const storedMarksOf = (ed = CP.unwrapParentEditor(editor)) =>
     CP.EDITOR_INTERNALS.get(ed)?.getStoredMarks?.() ?? null;
   const isPtrDown = () =>
@@ -561,8 +562,9 @@ export function createInputEngine(
         n &&
         !IH.comparePoints(n, other) &&
         C.pathEquals(tbPath(n.path), pBp) &&
-        !C.pathEquals(OPS.parentOf(n.path), OPS.parentOf(p.path)) &&
-        (pIn || isInl(n))
+        (!C.pathEquals(OPS.parentOf(n.path), OPS.parentOf(p.path))
+          ? pIn || isInl(n)
+          : feats().affinity?.(0, editor, leaf, nodeAt(n.path)))
       );
     });
   };
@@ -665,7 +667,7 @@ export function createInputEngine(
     typing: boolean,
     initMarks: Record<string, unknown> | null
   ) => {
-    const f = inputFeatures(editor);
+    const f = feats();
     if (f.applyModelEdit?.(editor, tx, sel, text, origin, root)) return;
     let marks = initMarks;
     let pt = collapsed
@@ -925,12 +927,7 @@ export function createInputEngine(
       comp &&
       C.facet(editor, C.inputRuleFacet).length &&
       IH.isCollapsedSelection(sel)
-        ? inputFeatures(editor).compositionPoint?.(
-            editor,
-            sel.focus,
-            text,
-            root
-          )
+        ? feats().compositionPoint?.(editor, sel.focus, text, root)
         : null;
     const targetSel = pt ? mkRange(pt) : sel;
     const handled = runInputSurface(targetSel, origin, merge, text, comp);
@@ -1215,16 +1212,7 @@ export function createInputEngine(
     const back = type.endsWith('Backward');
     const canRep = cur?.kind === 'node' && canReplaceNode(cur);
     const run = (tx: C.Transaction) => {
-      if (
-        inputFeatures(editor).applyModelEdit?.(
-          editor,
-          tx,
-          cur,
-          text,
-          origin,
-          root
-        )
-      ) {
+      if (feats().applyModelEdit?.(editor, tx, cur, text, origin, root)) {
         return;
       }
       if (cur?.kind === 'node') {
@@ -1533,7 +1521,7 @@ export function createInputEngine(
       getSelectionClaims: () => peer?.claims ?? null,
       getSelectionForEditable: SW.getSelectionForEditable,
       get getUploadSubmitFn() {
-        return inputFeatures(editor).getUploadSubmitFn;
+        return feats().getUploadSubmitFn;
       },
       inEditable,
       isCollapsedSelection: IH.isCollapsedSelection,
@@ -1616,7 +1604,7 @@ export function createInputEngine(
     ) {
       return false;
     }
-    const f = inputFeatures(editor);
+    const f = feats();
     if (
       f.applyModelEdit ||
       f.requireModelInput?.(editor) ||
@@ -1638,7 +1626,8 @@ export function createInputEngine(
       (tn as Text).data !== leaf.text ||
       domSel.anchorOffset !== fp.offset ||
       tn.parentElement?.hasAttribute('data-editor-length') ||
-      tn.parentElement?.hasAttribute('data-editor-zero-width')
+      tn.parentElement?.hasAttribute('data-editor-zero-width') ||
+      f.affinity?.(1, editor, fp, leaf, kind, data)
     ) {
       return false;
     }
@@ -2080,7 +2069,7 @@ export function createInputEngine(
       if (
         active &&
         !storedMarksOf(editor) &&
-        !inputFeatures(editor).requireModelInput?.(editor) &&
+        !feats().requireModelInput?.(editor) &&
         (!cur || nonVoid)
       ) {
         importSelection();
@@ -2127,7 +2116,7 @@ export function createInputEngine(
     }
     if (!sel || (cur && cur.kind !== 'text')) {
       if (
-        (inputFeatures(editor).applyModelEdit || cur?.kind === 'node') &&
+        (feats().applyModelEdit || cur?.kind === 'node') &&
         /^(?:delete|insert)/.test(type)
       ) {
         // native-override: delegate node selection or custom model-edit interception to editor commands
@@ -2405,7 +2394,7 @@ export function createInputEngine(
       return;
     }
 
-    const f = inputFeatures(editor);
+    const f = feats();
     const objArrow = () =>
       f.objectArrow?.(getTransferCtx(), ev, cur, sel, (p) => tbPath(p));
     if (!sel) {
@@ -2496,6 +2485,16 @@ export function createInputEngine(
           return;
         }
         navCommit(next);
+        return;
+      }
+      if (
+        navDir &&
+        collapsed &&
+        !isProjected() &&
+        f.affinity?.(2, getTransferCtx(), cur, sel, navDir, adjPt, navCommit)
+      ) {
+        // native-override: run affinity boundary navigation through MoveSelection
+        ev.preventDefault();
         return;
       }
     }
@@ -2612,7 +2611,7 @@ export function createInputEngine(
       ptrState = ev.pointerType === 'touch' ? 2 : 1;
       wake();
     }
-    if (inputFeatures(editor).mountPointer || isSetRoot()) return;
+    if (feats().mountPointer || isSetRoot()) return;
     peer?.onPointerDown();
     const bi = evBlockIdx(ev);
     const tEl = elOf(t);
@@ -2702,7 +2701,7 @@ export function createInputEngine(
     if (isForeign(t)) return;
     if (!ev.defaultPrevented) {
       if (ev.isTrusted) {
-        if (inputFeatures(editor).requireModelInput?.(editor)) {
+        if (feats().requireModelInput?.(editor)) {
           importSelection();
         }
         if (
@@ -2762,7 +2761,7 @@ export function createInputEngine(
     if (readOnly) return;
     const raw = activeSel();
     const sel = OPS.expandAtomicSelection(editor, root, slotView, raw);
-    const f = inputFeatures(editor);
+    const f = feats();
     if (f.writeClipboardSelection && sel && sel !== raw) {
       commitSel(sel, undefined, 'input:atomic-expand');
     }
@@ -2827,7 +2826,7 @@ export function createInputEngine(
     const sel = nodeSel
       ? raw
       : OPS.expandAtomicSelection(editor, root, slotView, raw);
-    const writeCb = inputFeatures(editor).writeClipboardSelection;
+    const writeCb = feats().writeClipboardSelection;
     if (writeCb) {
       const filtered =
         nodeSel && kept && kept.length !== nodeSel.paths.length
@@ -2902,7 +2901,7 @@ export function createInputEngine(
         (!readOnly &&
           !isForeignEv(de) &&
           de.dataTransfer?.types.includes('Files') &&
-          inputFeatures(editor).getUploadSubmitFn?.(editor))
+          feats().getUploadSubmitFn?.(editor))
       ) {
         // native-override: accept internal block drag or uploadable file drop over the editable
         de.preventDefault();
@@ -2927,7 +2926,7 @@ export function createInputEngine(
       if (readOnly || de.defaultPrevented || isForeignEv(de)) return;
       if (
         de.dataTransfer?.files?.length &&
-        inputFeatures(editor).handleDroppedFilesUpload?.(
+        feats().handleDroppedFilesUpload?.(
           getTransferCtx(),
           de,
           de,
@@ -3041,7 +3040,7 @@ export function createInputEngine(
       const me = ev as MouseEvent;
       if (triplePt) clearPtr();
       if (me.defaultPrevented || composing) return;
-      const f = inputFeatures(editor);
+      const f = feats();
       if (!f.mountPointer) peer?.onMouseDown();
       f.handleCodeBlockPointerDown?.(getTransferCtx(), me, me);
       const tEl = elOf(getComposedEventTarget(me));
@@ -3123,7 +3122,7 @@ export function createInputEngine(
 
   const syncStages = () => {
     const s1 = options.stages;
-    if (s1?.length || inputFeatures(editor).stages.length) {
+    if (s1?.length || feats().stages.length) {
       if (!stages) {
         bindManaged(false);
         const run: EventListener = (ev) => dispatch(ev);
@@ -3143,7 +3142,7 @@ export function createInputEngine(
   };
 
   const syncPtrCap = () => {
-    const need = Boolean(inputFeatures(editor).mountPointer);
+    const need = Boolean(feats().mountPointer);
     if (need === ptrCapBound) return;
     listen(editable, 'pointerdown', getCapListener(), need, true);
     ptrCapBound = need;
@@ -3159,7 +3158,7 @@ export function createInputEngine(
 
   const mountTransfer = () => {
     unmountTransfer();
-    const mountCb = inputFeatures(editor).mountClipboard;
+    const mountCb = feats().mountClipboard;
     if (!mountCb) return;
     transfer = mountCb(getTransferCtx());
     for (const [target, event, fn, cap] of transfer.listeners) {
@@ -3234,7 +3233,7 @@ export function createInputEngine(
         ev.isTrusted &&
         !ev.defaultPrevented &&
         !isProjected() &&
-        !inputFeatures(editor).mountPointer &&
+        !feats().mountPointer &&
         editor.state.selection?.kind !== 'node'
       ) {
         importSelection();

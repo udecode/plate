@@ -90,6 +90,7 @@ type Handlers = Pick<
   | 'insertTextExitingInlineLink'
   | 'tryPasteSingleUrl'
 > & {
+  readonly affinity: (op: 0 | 1 | 2, ...args: any[]) => boolean;
   readonly applyModelEdit: (
     editor: C.Editor,
     tx: C.Transaction,

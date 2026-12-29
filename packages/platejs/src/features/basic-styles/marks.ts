@@ -1,5 +1,7 @@
 import {
+  AffinityPlugin,
   domLeafSpecFacet,
+  editingRuleFacet,
   type Editor,
   injectFacet,
   inputRuleFacet,
@@ -216,7 +218,12 @@ export const KbdPlugin =
     readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
   }>({
     build: ({ options }) => [
+      AffinityPlugin,
       inputRuleVeto.of({ mark: 'kbd' }),
+      provide(editingRuleFacet, {
+        pluginKey: 'kbd',
+        selection: { affinity: 'hard' },
+      }),
       provide(domLeafSpecFacet, (marks) =>
         marks.kbd ? { tags: ['kbd'] } : {}
       ),
@@ -238,6 +245,11 @@ export const ScriptPlugin =
     readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
   }>({
     build: ({ options }) => [
+      AffinityPlugin,
+      provide(editingRuleFacet, {
+        pluginKey: 'script',
+        selection: { affinity: 'directional' },
+      }),
       provide(domLeafSpecFacet, (marks) => {
         const tags: string[] = [];
         if (marks.subscript || marks.script === 'sub') tags.push('sub');
