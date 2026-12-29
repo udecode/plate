@@ -429,5 +429,23 @@ export const steps = [
       ),
     key: [],
   },
+  {
+    name: 'fix-red-first',
+    private: true,
+    run: 'node tooling/scripts/fix-red-first.mjs land',
+    fix: 'Strengthen the touched fast spec so it fails on base before the fix, or document why in a substantive "Red-First: <reason>" commit trailer',
+    invariant:
+      'Fix commits touching production source and fast specs prove the spec fails on base before the fix (auto-skipping spec deletions and clean-room modules absent on base).',
+    affected: (files) =>
+      touches(
+        'tooling/scripts/fix-red-first.mjs',
+        ...PRIVATE_FILES_INPUTS
+      )(files) ||
+      files.some((file) =>
+        /^(?:packages\/(?:platejs|plitejs|test)\/(?:src|test)|apps\/(?:www|plite)\/src)\//u.test(
+          file
+        )
+      ),
+  },
   ...createDocsGovernanceSteps({ isContractProofScanFile }),
 ];

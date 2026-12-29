@@ -27,6 +27,21 @@ const DEFAULT_RATCHET_COUNT_RATIO = 0.25;
 const DEFAULT_RATCHET_TOLERANCE_MULTIPLIER = 3;
 
 /**
+ * Return declared consumer entry keys whose measurement did not resolve.
+ */
+export function findMissingConsumerEntries(
+  current,
+  { packagesOnly = false } = {}
+) {
+  const keys = packagesOnly
+    ? PACKAGE_KB_BUDGET_KEYS
+    : [...KB_BUDGET_KEYS, ...APP_COUNT_BUDGET_KEYS];
+  return keys
+    .filter((key) => typeof current?.[key] !== 'number')
+    .map((key) => ({ baseline: null, key }));
+}
+
+/**
  * Evaluate shrink-only budget against a recorded baseline.
  */
 export function evaluateShrinkOnlyBudget(
@@ -213,7 +228,9 @@ export function printConsumerBundleReport({
   }
   for (const item of budget.missing ?? []) {
     console.error(
-      `  MISSING ${item.key}: baseline ${item.baseline} (build packages/platejs and private-apps/{space,paper,agent} first)`
+      item.baseline === null
+        ? `  MISSING ${item.key}: consumer entry did not resolve`
+        : `  MISSING ${item.key}: baseline ${item.baseline} (build packages/platejs and private-apps/{space,paper,agent} first)`
     );
   }
   for (const { details, label } of [

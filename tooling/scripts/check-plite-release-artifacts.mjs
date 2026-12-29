@@ -4,6 +4,7 @@ import { mkdtempSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 import {
   PLATE_DOM_EXPORTS,
@@ -51,6 +52,7 @@ import {
   getPublicExports,
   nodeBinary,
   removeDirectoryDetached,
+  repoRoot,
   resolvePackageTarget,
   resolveReleaseArtifactConcurrency,
   runCommandAsync,
@@ -77,6 +79,42 @@ import {
   verifyIntactTarballJobs,
   verifyPackageBoundaries,
 } from './release-artifacts/verify-modes.mjs';
+import { resolveEsbuildStrict } from './vnext-esbuild.mjs';
+import ratchet from './vnext-ratchet.json' with { type: 'json' };
+
+async function checkPackedBrowserBudgets(packedDir, esbuild) {
+  const results = await Promise.all(
+    Object.entries({
+      editorRootPeer: "export { EditorRoot, PlateView } from 'platejs/react';",
+      publicDom: "export { mountEditor } from 'platejs/dom';",
+      publicReactPeer: "export { Plate, PlateView } from 'platejs/react';",
+    }).map(async ([name, surface]) => {
+      const { outputFiles } = await esbuild.build({
+        absWorkingDir: packedDir,
+        bundle: true,
+        conditions: ['production', 'browser', 'module', 'import', 'default'],
+        define: { 'process.env.NODE_ENV': '"production"' },
+        external: name === 'publicDom' ? [] : ['react', 'react-dom'],
+        format: 'esm',
+        minify: true,
+        platform: 'browser',
+        splitting: false,
+        stdin: {
+          contents: `export { createEditor, ParagraphPlugin } from 'platejs'; ${surface}`,
+          resolveDir: packedDir,
+        },
+        target: 'es2022',
+        write: false,
+      });
+      const bytes = gzipSync(outputFiles[0].contents).length;
+      if (outputFiles.length !== 1 || bytes > ratchet.maxGzipKiB[name] * 1024) {
+        throw new Error(`Packed ${name} exceeds its single-file budget`);
+      }
+      return `[packed] ${name} ${bytes} B gz`;
+    })
+  );
+  for (const line of results) console.log(line);
+}
 
 export {
   MAX_PACKED_LLMS_TXT_BYTES,
@@ -267,6 +305,16 @@ async function checkPliteReleaseArtifacts({
         cwd: consumerDirectory,
       })
     );
+    if (
+      packedPackages.some(({ packageJson }) => packageJson.name === 'platejs')
+    ) {
+      enqueueFinal('Packed platejs browser budgets', () =>
+        checkPackedBrowserBudgets(
+          consumerDirectory,
+          resolveEsbuildStrict(repoRoot)
+        )
+      );
+    }
 
     const stagedPackedDirsPromise = stagePackedPackages(
       packedPackages,

@@ -20,12 +20,17 @@ const file = 'tooling/scripts/source-sprawl-baseline.json';
 const baseline = JSON.parse(readFileSync(join(root, file), 'utf-8'));
 const compare = (a, b) => (a < b ? -1 : Number(a > b));
 const numberedShard = /-\d{2,}\.tsx?$/u;
+const isProductionSourcePath = (relPath) =>
+  /\.tsx?$/u.test(relPath) &&
+  !/(?:^|\/)(?:__tests__|test)\//u.test(relPath) &&
+  !/\.(?:test|spec)\./u.test(relPath);
 
 function scan() {
   const src = join(root, 'packages/platejs/src');
   const loc = new Map();
   const numberedShardFiles = [];
   const oversizedFiles = [];
+  let totalLoc = 0;
   for (const entry of readdirSync(src, {
     recursive: true,
     withFileTypes: true,
@@ -33,16 +38,14 @@ function scan() {
     if (!entry.isFile() || !/\.tsx?$/u.test(entry.name)) continue;
     const full = join(entry.parentPath, entry.name);
     const path = relative(src, full).split(sep).join('/');
-    if (
-      /(?:^|\/)(?:__tests__|test)\//u.test(path) ||
-      /\.(?:test|spec)\./u.test(entry.name)
-    ) {
+    if (!isProductionSourcePath(path)) {
       continue;
     }
     if (numberedShard.test(entry.name)) numberedShardFiles.push(path);
     const text = readFileSync(full, 'utf-8');
     const lines =
       text.split('\n').length - Number(text.endsWith('\n') || text === '');
+    totalLoc += lines;
     if (lines > 1200) oversizedFiles.push(path);
     const parts = path.split('/');
     const [top, domain] = parts;
@@ -67,6 +70,7 @@ function scan() {
     numberedShardFiles: numberedShardFiles.sort(compare),
     oversizedFiles: oversizedFiles.sort(compare),
     splitDomains,
+    totalLoc,
   };
 }
 
@@ -93,11 +97,69 @@ function checkExceptions(current, allowed) {
   }
 }
 
-function readBase() {
-  const base = process.env.PLATE_BASELINE_BASE || 'HEAD';
-  if (!process.env.PLATE_BASELINE_BASE && !existsSync(join(root, '.git'))) {
-    return null;
+let cachedBaseRef;
+function resolveBaseRef() {
+  if (cachedBaseRef !== undefined) return cachedBaseRef;
+  if (process.env.PLATE_BASELINE_BASE) {
+    cachedBaseRef = process.env.PLATE_BASELINE_BASE;
+    return cachedBaseRef;
   }
+  if (!existsSync(join(root, '.git'))) {
+    cachedBaseRef = null;
+    return cachedBaseRef;
+  }
+  const git = (args) =>
+    spawnSync('git', args, {
+      cwd: root,
+      encoding: 'utf-8',
+      env: { ...process.env, LC_ALL: 'C' },
+    });
+  const resolveCommit = (rev) => {
+    if (!rev) return '';
+    const res = git(['rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
+    return res.status === 0 ? res.stdout.trim() : '';
+  };
+  const headSha = resolveCommit('HEAD');
+  const mergeBaseRes = git(['merge-base', 'HEAD', 'origin/next']);
+  const mergeBase = mergeBaseRes.status === 0 ? mergeBaseRes.stdout.trim() : '';
+  if (mergeBase && headSha && mergeBase !== headSha) {
+    cachedBaseRef = mergeBase;
+    return cachedBaseRef;
+  }
+  const dirtySrc =
+    git([
+      'diff',
+      '--name-only',
+      'HEAD',
+      '--',
+      'packages/platejs/src/',
+      file,
+    ]).stdout.trim() ||
+    git([
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '--',
+      'packages/platejs/src/',
+    ]).stdout.trim();
+  if (dirtySrc) {
+    cachedBaseRef = 'HEAD';
+    return cachedBaseRef;
+  }
+  for (const candidate of [process.env.LOCAL_CI_BASE, 'HEAD~1']) {
+    const resolved = resolveCommit(candidate);
+    if (resolved && resolved !== headSha) {
+      cachedBaseRef = resolved;
+      return cachedBaseRef;
+    }
+  }
+  cachedBaseRef = headSha ? 'HEAD' : null;
+  return cachedBaseRef;
+}
+
+function readBase() {
+  const base = resolveBaseRef();
+  if (!base) return null;
   const result = spawnSync('git', ['show', `${base}:${file}`], {
     cwd: root,
     encoding: 'utf-8',
@@ -128,6 +190,12 @@ function readBase() {
 const errors = [];
 const current = scan();
 const base = readBase();
+const baselineTotalLoc = Number.isSafeInteger(baseline.totalSrcLoc)
+  ? baseline.totalSrcLoc
+  : Object.entries(baseline.maxLoc)
+      .filter(([folder]) => !folder.includes('/'))
+      .reduce((sum, [, cap]) => sum + (Number.isSafeInteger(cap) ? cap : 0), 0);
+const withinBaselineTotalLoc = current.totalLoc <= baselineTotalLoc;
 const budget = (folder) => Math.ceil((current.loc.get(folder) ?? 0) * 1.05);
 const pendingMerges = new Map();
 const mergedLimits = new Map();
@@ -174,6 +242,15 @@ for (const [domain, paths] of Object.entries((base ?? baseline).splitDomains)) {
 }
 if (base) {
   checkExceptions(baseline, base);
+  if (
+    Number.isSafeInteger(base.totalSrcLoc) &&
+    Number.isSafeInteger(baseline.totalSrcLoc) &&
+    baseline.totalSrcLoc > base.totalSrcLoc
+  ) {
+    errors.push(
+      `total-src-loc-ratchet raised totalSrcLoc from ${base.totalSrcLoc} to ${baseline.totalSrcLoc}`
+    );
+  }
   for (const [folder, cap] of Object.entries(baseline.maxLoc)) {
     const limit =
       mergedLimits.get(folder) ?? base.maxLoc[folder] ?? budget(folder);
@@ -189,16 +266,15 @@ const maxLoc = Object.create(null);
 for (const folder of current.folders) {
   const lines = current.loc.get(folder);
   const cap = pendingMerges.get(folder) ?? baseline.maxLoc[folder];
-  if (
+  const isNewSubsystem =
     cap === undefined &&
-    lower &&
     !mergedLimits.has(folder) &&
-    !Object.hasOwn(base?.maxLoc ?? {}, folder)
-  ) {
+    !Object.hasOwn(base?.maxLoc ?? {}, folder);
+  if (isNewSubsystem && (lower || withinBaselineTotalLoc)) {
     maxLoc[folder] = budget(folder);
   } else if (!Number.isSafeInteger(cap) || lines > cap) {
     errors.push(
-      `subsystem-loc-ratchet ${folder} (${lines} LOC, cap ${cap ?? 'missing, run --lower for new subsystems'})`
+      `subsystem-loc-ratchet ${folder} (${lines} LOC, cap ${cap ?? `missing; total src LOC ${current.totalLoc} exceeds baseline ${baselineTotalLoc}, shrink total LOC or run --lower`})`
     );
   } else {
     maxLoc[folder] = Math.min(cap, budget(folder));
@@ -211,10 +287,13 @@ if (errors.length) {
 } else {
   const { numberedShardFiles, oversizedFiles, splitDomains } = current;
   if (lower) {
+    const totalSrcLoc = Number.isSafeInteger(baseline.totalSrcLoc)
+      ? Math.min(baseline.totalSrcLoc, current.totalLoc)
+      : current.totalLoc;
     const target = join(root, file);
     writeFileSync(
       target,
-      `${JSON.stringify({ maxLoc, numberedShardFiles, oversizedFiles, splitDomains }, null, 2)}\n`
+      `${JSON.stringify({ maxLoc, numberedShardFiles, oversizedFiles, splitDomains, totalSrcLoc }, null, 2)}\n`
     );
     const bun = join(repo, 'node_modules/.bin/bun');
     if (existsSync(bun)) {
@@ -229,6 +308,6 @@ if (errors.length) {
     }
   }
   console.info(
-    `source-sprawl: ${numberedShardFiles.length} numbered shards, ${oversizedFiles.length} oversized files, ${Object.keys(splitDomains).length} split domains, ${current.loc.size} subsystems`
+    `source-sprawl: ${numberedShardFiles.length} numbered shards, ${oversizedFiles.length} oversized files, ${Object.keys(splitDomains).length} split domains, ${current.loc.size} subsystems, ${current.totalLoc} LOC`
   );
 }

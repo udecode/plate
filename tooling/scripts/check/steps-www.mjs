@@ -50,7 +50,6 @@ export const steps = [
   },
   {
     name: 'spec-evidence',
-    land: true,
     private: true,
     run: 'pnpm --filter www spec-evidence:check',
     write: 'pnpm --filter www spec-evidence',

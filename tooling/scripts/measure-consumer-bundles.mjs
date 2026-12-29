@@ -8,6 +8,7 @@ import {
   DEFAULT_SPACE_TOLERANCE_KB,
   DEFAULT_TOLERANCE_KB,
   evaluateShrinkOnlyBudget,
+  findMissingConsumerEntries,
   printConsumerBundleReport,
 } from './consumer-bundle/budget.mjs';
 import {
@@ -55,6 +56,7 @@ export async function runConsumerBundleCheck({
   allowDirty = false,
   asJson = false,
   fromSource = false,
+  leaksOnly = false,
   packagesOnly = false,
   precomputedAppHashes = null,
   precomputedAppResults = null,
@@ -183,7 +185,31 @@ export async function runConsumerBundleCheck({
   }
 
   let budget = null;
-  if (shouldCheck) {
+  if (leaksOnly) {
+    const forbiddenImports = result.details.forbiddenImports ?? [];
+    const vendorChunkCycles = result.details.vendorChunkCycles ?? [];
+    const clientChunkTopLevelAwaits =
+      result.details.clientChunkTopLevelAwaits ?? [];
+    const missing = findMissingConsumerEntries(result.metrics, {
+      packagesOnly,
+    });
+    budget = {
+      clientChunkTopLevelAwaits,
+      forbiddenImports,
+      improvements: [],
+      missing,
+      ok:
+        missing.length === 0 &&
+        forbiddenImports.length === 0 &&
+        vendorChunkCycles.length === 0 &&
+        clientChunkTopLevelAwaits.length === 0,
+      regressions: [],
+      skipped: [],
+      staleArtifacts: [],
+      unratchetedShrinks: [],
+      vendorChunkCycles,
+    };
+  } else if (shouldCheck) {
     if (!existsSync(metricsPath)) {
       console.error(
         `Missing baseline ${METRICS_REL_PATH}. Run with --write first.`
@@ -222,6 +248,7 @@ async function main() {
   const shouldWrite = args.includes('--write');
   const allowDirty = args.includes('--allow-dirty');
   const shouldCheck = args.includes('--check');
+  const leaksOnly = args.includes('--leaks-only');
   const asJson = args.includes('--json');
   const packagesOnly = args.includes('--packages-only');
   const fromSource = args.includes('--from-source');
@@ -238,6 +265,7 @@ async function main() {
     allowDirty,
     asJson,
     fromSource,
+    leaksOnly,
     packagesOnly,
     shouldCheck,
     shouldWrite,

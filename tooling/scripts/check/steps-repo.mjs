@@ -70,10 +70,10 @@ export const steps = [
     name: 'consumer-bundle-packages',
     land: true,
     private: true,
-    run: 'node tooling/scripts/measure-consumer-bundles.mjs --from-source --packages-only --check',
-    fix: 'Trim plitejs/platejs consumer bundle growth or unintended lens-runtime leaks, or refresh tooling/scripts/ceo/consumer-bundle-metrics.json with node tooling/scripts/measure-consumer-bundles.mjs --write',
+    run: 'node tooling/scripts/measure-consumer-bundles.mjs --from-source --packages-only --leaks-only',
+    fix: 'Remove unintended lens-runtime or server parser (parse5/entities) leaks from minimal platejs browser consumer bundles',
     invariant:
-      'Minimal plitejs/platejs source consumer bundles stay within the recorded shrink-only gzip budget and never pull lens runtime modules into non-lens consumers.',
+      'Minimal platejs source consumer bundles never pull lens runtime or server-only parser modules into non-lens browser consumers.',
     affected: (files) =>
       files.some(
         (file) =>

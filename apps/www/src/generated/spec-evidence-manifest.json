@@ -261,7 +261,7 @@
       ]
     },
     "clipboard": {
-      "count": 29,
+      "count": 27,
       "groups": [
         {
           "items": [
@@ -422,14 +422,6 @@
             {
               "id": "CLP-07",
               "text": "Preserves blank lines from standalone <br> elements in HTML paste"
-            },
-            {
-              "id": "CLP-01",
-              "text": "Round-trips headings, lists, marks, links, and tables through the Markdown host format"
-            },
-            {
-              "id": "CLP-01",
-              "text": "Round-trips image alt through the Markdown host format"
             }
           ],
           "title": "Verified behavior"
@@ -1230,7 +1222,7 @@
       ]
     },
     "format-painter": {
-      "count": 17,
+      "count": 9,
       "groups": [
         {
           "items": [
@@ -1282,43 +1274,6 @@
             }
           ],
           "title": "L2: lists, autoformat, indent, and subscript black-box journeys"
-        },
-        {
-          "items": [
-            {
-              "id": "FPT-01",
-              "text": "Arms from the selection, paints a drag with its look and goes down after one paint"
-            },
-            {
-              "id": "FPT-04",
-              "text": "Copies a bold red word with Mod+Alt+C and pastes it onto a plain word with Mod+Alt+V"
-            },
-            {
-              "id": "FPT-12",
-              "text": "Paints a whole centered paragraph from a drag released outside the editor and goes down"
-            },
-            {
-              "id": "FPT-15",
-              "text": "Paints nothing in a read-only view, keeps the brush up and lets the next plugin hear the press"
-            },
-            {
-              "id": "FPT-02",
-              "text": "Paints the word under a click %s"
-            },
-            {
-              "id": "FPT-03",
-              "text": "Paints twice with a sticky brush, goes down on Escape, and one undo takes back only the last paint"
-            },
-            {
-              "id": "FPT-14",
-              "text": "Passes Escape through to the next key handler when the brush is off"
-            },
-            {
-              "id": "FPT-15",
-              "text": "Refuses to paste a copied look in a read-only view"
-            }
-          ],
-          "title": "Verified behavior"
         }
       ]
     },
@@ -2144,7 +2099,7 @@
       ]
     },
     "table": {
-      "count": 37,
+      "count": 36,
       "groups": [
         {
           "items": [
@@ -2275,15 +2230,6 @@
             }
           ],
           "title": "SplitTableCell"
-        },
-        {
-          "items": [
-            {
-              "id": "TBL-09",
-              "text": "Reorders rows"
-            }
-          ],
-          "title": "Table row transfer landing"
         },
         {
           "items": [

@@ -63,10 +63,29 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
     name: 'removed-api-teaching',
     land: true,
     private: true,
-    run: 'node tooling/scripts/check-removed-api-teaching.mjs',
+    run: 'node tooling/scripts/check-removed-api-teaching.mjs --no-members',
     fix: 'Replace or delete references to removed Plate APIs/entrypoints in the flagged source or docs files',
     invariant:
-      'No live source, docs, or skills teach removed or renamed Plate APIs or entrypoints.',
+      'No live packages, docs, or skills teach removed or renamed Plate API exports or entrypoints.',
+    affected: touches(
+      'packages/',
+      'tooling/scripts/check-removed-api-teaching.mjs',
+      'tooling/scripts/check-removed-api-teaching.markdown.mjs',
+      'tooling/scripts/check-removed-api-teaching.scanner.mjs',
+      'tooling/scripts/plate-public-exports.mjs',
+      'tooling/scripts/plate-public-exports/',
+      ...PRIVATE_FILES_INPUTS,
+      'tooling/scripts/teaching-sweep.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'removed-api-teaching-members',
+    private: true,
+    run: 'node tooling/scripts/check-removed-api-teaching.mjs',
+    fix: 'Replace or delete references to removed Plate API type members in the flagged docs files',
+    invariant:
+      'No live docs or skills teach removed compound type members from public Plate APIs.',
     affected: touches(
       'packages/',
       'tooling/scripts/check-removed-api-teaching.mjs',

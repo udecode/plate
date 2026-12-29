@@ -23,9 +23,33 @@ export const steps = [
     land: true,
     quick: true,
     run: 'node tooling/scripts/check-vnext-dag.mjs',
-    fix: 'Fix unidirectional Layer 0-4 DAG or no-edge legacy bridge violations under packages/platejs/src/vnext and rerun node tooling/scripts/check-vnext-dag.mjs',
+    fix: 'Fix unidirectional Layer 0-4 DAG or no-edge legacy bridge violations under packages/platejs/src and rerun node tooling/scripts/check-vnext-dag.mjs',
     invariant:
-      'platejs vNext enforces a unidirectional Layer 0 to 4 import DAG, sideEffects: false, DOM/React-free core/static/history closures, and zero import edges between legacy plitejs/platejs and vnext.',
+      'platejs vNext enforces a unidirectional Layer 0 to 4 import DAG, sideEffects: false, export source-map parity, DOM/React-free core/static/history closures, single-host guard, and zero import edges between legacy plitejs/platejs and vnext.',
+    affected: touches(
+      'packages/platejs/src/',
+      'packages/platejs/package.json',
+      'packages/platejs/scripts/build-vnext.mjs',
+      'packages/platejs/scripts/build-initializers.mjs',
+      'packages/platejs/scripts/subpath-source-map.json',
+      'packages/platejs/tsconfig.json',
+      'pnpm-lock.yaml',
+      'tooling/scripts/check-vnext-dag.mjs',
+      'tooling/scripts/vnext-dag/',
+      'tooling/scripts/verify-vnext-benchmarks.mjs',
+      'tooling/scripts/vnext-wavea-bundles.mjs',
+      'tooling/scripts/vnext-esbuild.mjs',
+      'tooling/scripts/vnext-esbuild/',
+      'tooling/scripts/vnext-ratchet.json'
+    ),
+    key: [],
+  },
+  {
+    name: 'vnext-dag-budgets',
+    run: 'node tooling/scripts/check-vnext-dag.mjs --wave-a',
+    fix: 'Fix Wave A gzip bundle or substrate/total src LOC ratchets in tooling/scripts/vnext-ratchet.json and rerun node tooling/scripts/check-vnext-dag.mjs --wave-a',
+    invariant:
+      'platejs Wave A production browser bundle budgets and substrate/total src LOC ratchets stay within tooling/scripts/vnext-ratchet.json.',
     affected: touches(
       'packages/platejs/src/',
       'packages/platejs/package.json',
@@ -61,6 +85,34 @@ export const steps = [
     key: [],
   },
   {
+    name: 'codecs-gauntlet',
+    cores: 4,
+    run: 'node tooling/gauntlet/codecs/run.mjs',
+    fix: 'Fix the failing Markdown, HTML, or static codec suite and rerun node tooling/gauntlet/codecs/run.mjs',
+    invariant:
+      'Plate Markdown, HTML, and static codecs match independent CommonMark, GFM, remark, MDX, parse5, and platform URL parsers across spec, random round-trip, save, stream, live, security policy, and clipboard-trust suites.',
+    affected: (files) =>
+      touches(
+        'tooling/gauntlet/codecs/',
+        'packages/platejs/package.json',
+        'content/docs/'
+      )(files) ||
+      files.some(
+        (file) =>
+          !TEST.test(file) &&
+          (file.startsWith('packages/platejs/src/markdown/') ||
+            file.startsWith('packages/platejs/src/html/') ||
+            file.startsWith('packages/platejs/src/static/') ||
+            file.startsWith('packages/platejs/src/interchange/') ||
+            file.startsWith('packages/platejs/src/dom/') ||
+            file.startsWith('packages/platejs/src/migrations/') ||
+            file.startsWith('packages/platejs/src/subpaths/root/') ||
+            /^packages\/platejs\/src\/features\/(?:dnd|field|lock|media|reference|table)\//u.test(
+              file
+            ))
+      ),
+  },
+  {
     name: 'bench-targets',
     land: true,
     private: true,
@@ -78,9 +130,9 @@ export const steps = [
     reads: ['packages/platejs/dist'],
     private: true,
     run: 'pnpm plite:public-types',
-    fix: 'Fix packed platejs declaration leaks, TypeScript 5 consumer errors, browser budgets, conditional #imports, package.json dependencies/imports, README export references, or release runtime identity assertions and rerun pnpm plite:public-types',
+    fix: 'Fix packed platejs declaration leaks, TypeScript 5 consumer errors, conditional #imports, package.json dependencies/imports, or release runtime identity assertions and rerun pnpm plite:public-types',
     invariant:
-      'Built and packed platejs declarations emit cleanly without private or unexported symbols, compile under TypeScript 5, pass the release runtime identity contract, match package.json dependencies/#imports and README export references, meet packed browser budgets, and resolve all conditional #imports.',
+      'Built and packed platejs declarations emit cleanly without private or unexported symbols, compile under TypeScript 5, pass the release runtime identity contract, match package.json dependencies/#imports, bundle with zero optional peers, and resolve all conditional #imports.',
     affected: (files) =>
       files.some(
         (file) =>
@@ -231,7 +283,10 @@ export const steps = [
         'tooling/scripts/release-artifacts/',
         'tooling/scripts/docs-sources.mjs',
         'tooling/scripts/measure-browser-handle.mjs',
-        'tooling/scripts/plate-facade-diffs.mjs'
+        'tooling/scripts/plate-facade-diffs.mjs',
+        'tooling/scripts/vnext-esbuild.mjs',
+        'tooling/scripts/vnext-esbuild/',
+        'tooling/scripts/vnext-ratchet.json'
       )(files) ||
       files.some(
         (file) =>

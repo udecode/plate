@@ -141,5 +141,6 @@
     "sync": ["subpaths/sync", "sync"],
     "table": ["features/table", "subpaths/table"],
     "timeline": ["subpaths/timeline", "timeline"]
-  }
+  },
+  "totalSrcLoc": 615678
 }

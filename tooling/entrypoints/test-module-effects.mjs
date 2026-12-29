@@ -1,35 +1,3 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-import { getWorkspaceSourceEntries } from '../../config/workspace-source-entries.mjs';
-
-const repoRoot = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../..'
-);
-
-let cachedPublicImportSmokeEntries;
-const getPublicImportSmokeEntries = () => {
-  if (!cachedPublicImportSmokeEntries) {
-    cachedPublicImportSmokeEntries = [
-      ...new Set(
-        getWorkspaceSourceEntries(repoRoot)
-          .filter(
-            ({ specifier }) =>
-              specifier === 'platejs' ||
-              specifier.startsWith('platejs/') ||
-              specifier === '@platejs/playwright' ||
-              specifier.startsWith('@platejs/playwright/')
-          )
-          .map(({ sourceEntry }) =>
-            path.relative(repoRoot, sourceEntry).split(path.sep).join('/')
-          )
-      ),
-    ].sort((left, right) => left.localeCompare(right, 'en'));
-  }
-  return cachedPublicImportSmokeEntries;
-};
-
 // What a module that tests load reaches without an import the generator can
 // walk. `reads` lists the files it reads. `runs` lists the modules it runs in a
 // child process, imports by a computed path, or hands to a test runner or the
@@ -74,25 +42,8 @@ export const testModuleEffects = {
       },
     ])
   ),
-  'packages/platejs/src/lib/plugin/definePlugin.spec.ts': {
-    reads: [
-      'packages/platejs/scripts/subpath-source-map.json',
-      'packages/platejs/tsconfig.json',
-    ],
-    get runs() {
-      return getPublicImportSmokeEntries();
-    },
-  },
   'packages/platejs/src/lib/plugins/html/htmlBrowserBackend.spec.ts': {
     runs: ['packages/platejs/src/html/index.ts'],
-  },
-  'packages/platejs/src/markdown/lib/markdownStream.spec.ts': {
-    runs: [
-      'packages/platejs/src/features/table/index.ts',
-      'packages/platejs/src/index.ts',
-      'packages/platejs/src/markdown/index.ts',
-      'packages/platejs/src/markdown/stream.ts',
-    ],
   },
   'packages/platejs/src/features/math/BaseEquationPlugin.spec.tsx': {
     reads: [
@@ -111,15 +62,6 @@ export const testModuleEffects = {
       'packages/platejs/src/features/list/index.ts',
       'packages/platejs/src/subpaths/root/index.ts',
     ],
-  },
-  'packages/platejs/test/public-package-import-smoke.spec.ts': {
-    reads: [
-      'packages/platejs/package.json',
-      'packages/playwright/package.json',
-    ],
-    get runs() {
-      return getPublicImportSmokeEntries();
-    },
   },
   'packages/playwright/src/artifacts.ts':
     'writes test output that its caller names',

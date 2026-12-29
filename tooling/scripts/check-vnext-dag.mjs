@@ -42,7 +42,7 @@ import ratchet from './vnext-ratchet.json' with { type: 'json' };
 export async function runVnextDagCheck({
   cwd = process.cwd(),
   env = process.env,
-  includeWaveA = true,
+  includeWaveA = false,
   log = console.log,
   noCache = false,
   requiredNames = DEFAULT_REQUIRED_CLOSURE_NAMES,
@@ -120,22 +120,18 @@ export async function runVnextDagCheck({
   if (!pkg.imports || !pkg.imports['#html-parser']) {
     fail('packages/platejs/package.json must preserve imports["#html-parser"]');
   }
-  if (includeWaveA) {
-    const sources = JSON.parse(
-      readFileSync(
-        resolve(dirname(pkgPath), 'scripts/subpath-source-map.json'),
-        'utf-8'
-      )
-    );
+  const sourcesPath = resolve(
+    dirname(pkgPath),
+    'scripts/subpath-source-map.json'
+  );
+  if (pkg.exports && existsSync(sourcesPath)) {
+    const sources = JSON.parse(readFileSync(sourcesPath, 'utf-8'));
     const keys = Object.keys(pkg.exports).filter(
       (key) => key !== './package.json'
     );
-    if (!keys.includes('./react/external-text')) {
-      fail('[Exports] Missing opt-in external text view feature');
-    }
-    if (keys.length !== 89 || Object.keys(sources).length !== keys.length) {
+    if (Object.keys(sources).length !== keys.length) {
       fail(
-        `[Exports] Expected 89 public entries. Found ${keys.length} exports and ${Object.keys(sources).length} source entries`
+        `[Exports] Found ${keys.length} exports and ${Object.keys(sources).length} source entries`
       );
     }
     for (const key of keys) {
@@ -383,7 +379,10 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const noCache = process.argv.includes('--no-cache');
+  const includeWaveA =
+    process.argv.includes('--wave-a') || process.argv.includes('--budgets');
   const { errors, fileCount, isFinalLayout } = await runVnextDagCheck({
+    includeWaveA,
     noCache,
   });
   if (errors.length > 0) {

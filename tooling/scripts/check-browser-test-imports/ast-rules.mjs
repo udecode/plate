@@ -111,7 +111,11 @@ const isStatementListItem = (node) =>
     ts.isCaseClause(node.parent) ||
     ts.isDefaultClause(node.parent));
 
-export const findProblems = (fileName, text) => {
+export const findProblems = (
+  fileName,
+  text,
+  { allowPlainPlaywright = false } = {}
+) => {
   const file = ts.createSourceFile(
     fileName,
     text,
@@ -130,7 +134,11 @@ export const findProblems = (fileName, text) => {
     if (isStatementListItem(node) && !statements.has(lineOf(node.getStart()))) {
       statements.set(lineOf(node.getStart()), node);
     }
-    if (ts.isImportDeclaration(node) && isPlaywright(node.moduleSpecifier)) {
+    if (
+      !allowPlainPlaywright &&
+      ts.isImportDeclaration(node) &&
+      isPlaywright(node.moduleSpecifier)
+    ) {
       const clause = node.importClause;
 
       if (clause && !isTypeImport(clause)) {
@@ -162,6 +170,7 @@ export const findProblems = (fileName, text) => {
       }
     }
     if (
+      !allowPlainPlaywright &&
       ts.isExportDeclaration(node) &&
       isPlaywright(node.moduleSpecifier) &&
       !node.isTypeOnly
@@ -179,6 +188,7 @@ export const findProblems = (fileName, text) => {
       }
     }
     if (
+      !allowPlainPlaywright &&
       ts.isImportEqualsDeclaration(node) &&
       !node.isTypeOnly &&
       ts.isExternalModuleReference(node.moduleReference) &&
@@ -186,7 +196,7 @@ export const findProblems = (fileName, text) => {
     ) {
       at(node, 'a namespace import of Playwright; import the names you use');
     }
-    if (isLoad(node)) {
+    if (!allowPlainPlaywright && isLoad(node)) {
       let value = node;
       let awaited = false;
 

@@ -88,20 +88,26 @@ export const checkShardEnvSkips = ({ root, shards = PLITE_BROWSER_SHARDS }) => {
   return { problems };
 };
 
+const isPlainPlaywrightBrowserFile = (relative) =>
+  relative.replaceAll('\\', '/').startsWith('apps/www/tests/browser/');
+
 export const checkBrowserTestImports = ({ files, fix = false, root }) => {
   const problems = [];
   let moved = 0;
 
   for (const relative of files) {
     const absolute = path.join(root, relative);
-    let scan = findProblems(absolute, readFileSync(absolute, 'utf-8'));
+    const options = {
+      allowPlainPlaywright: isPlainPlaywrightBrowserFile(relative),
+    };
+    let scan = findProblems(absolute, readFileSync(absolute, 'utf-8'), options);
 
     if (fix) {
       const next = moveImports(scan.file, scan.problems);
 
       if (next !== null) {
         writeFileSync(absolute, next);
-        scan = findProblems(absolute, next);
+        scan = findProblems(absolute, next, options);
         moved += 1;
       }
     }
