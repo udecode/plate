@@ -124,6 +124,26 @@ function findTableAncestor(
   return null;
 }
 
+export function resolveGridCellOrdinal(
+  map: TableMap,
+  tablePath: Path,
+  coord: readonly [number, number],
+  cellPath?: Path | null
+): number {
+  if (
+    cellPath &&
+    cellPath.length >= tablePath.length + 2 &&
+    pathEquals(cellPath.slice(0, tablePath.length), tablePath)
+  ) {
+    const physOrd = map.ordinalAtPhysical(
+      cellPath[tablePath.length],
+      cellPath[tablePath.length + 1]
+    );
+    if (physOrd >= 0) return physOrd;
+  }
+  return map.ordinalAt(coord[0], coord[1]);
+}
+
 export function resolveTxGridContext(
   u: TableUpdateCtx,
   tablePathOrOptions?:
@@ -176,6 +196,8 @@ export function resolveTxGridContext(
     if (sel.kind === 'grid') {
       tablePath ??= sel.tablePath;
       gridCoords = { anchor: sel.anchorCell, focus: sel.focusCell };
+      if (sel.anchorCellPath) ({ anchorCellPath } = sel);
+      if (sel.focusCellPath) ({ focusCellPath } = sel);
     } else if (sel.kind === 'text') {
       const aHit = findTableAncestor(docVal, sel.anchor.path, root);
       const fHit = findTableAncestor(docVal, sel.focus.path, root);
@@ -203,7 +225,9 @@ export function resolveTxGridContext(
   if (!map.height || !map.width) return null;
 
   const ordAtPath = (cellPath: Path | null): number =>
-    cellPath && cellPath.length >= tablePath.length + 2
+    cellPath &&
+    cellPath.length >= tablePath.length + 2 &&
+    pathEquals(cellPath.slice(0, tablePath.length), tablePath)
       ? map.ordinalAtPhysical(
           cellPath[tablePath.length],
           cellPath[tablePath.length + 1]
@@ -211,10 +235,10 @@ export function resolveTxGridContext(
       : -1;
 
   const anchorOrd = gridCoords
-    ? map.ordinalAt(gridCoords.anchor[0], gridCoords.anchor[1])
+    ? resolveGridCellOrdinal(map, tablePath, gridCoords.anchor, anchorCellPath)
     : ordAtPath(anchorCellPath);
   let focusOrd = gridCoords
-    ? map.ordinalAt(gridCoords.focus[0], gridCoords.focus[1])
+    ? resolveGridCellOrdinal(map, tablePath, gridCoords.focus, focusCellPath)
     : ordAtPath(focusCellPath);
 
   if (!atHit && sel?.kind === 'node' && sel.paths.length > 1) {

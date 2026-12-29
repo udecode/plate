@@ -32,6 +32,7 @@ import {
 } from './table-map';
 import type { TableAxisCommandOptions } from './types';
 import {
+  resolveGridCellOrdinal,
   resolveTablePathForTx,
   resolveTxGridContext,
   type TableUpdateCtx,
@@ -316,11 +317,38 @@ export function deleteColumnTx(
     const remaining = isElementNode(updated) ? TableMap.get(updated) : null;
     if (remaining && remaining.width > 0) {
       const nextSel = tx.selection();
-      const gridBandHit =
-        selection?.kind === 'grid' &&
-        isPathInTable(tablePath, selection.tablePath) &&
-        Math.min(selection.anchorCell[1], selection.focusCell[1]) < c1 &&
-        Math.max(selection.anchorCell[1], selection.focusCell[1]) >= c0;
+      const gridBandHit = (() => {
+        if (
+          selection?.kind !== 'grid' ||
+          !isPathInTable(tablePath, selection.tablePath)
+        ) {
+          return false;
+        }
+        const aOrd = resolveGridCellOrdinal(
+          map,
+          tablePath,
+          selection.anchorCell,
+          selection.anchorCellPath
+        );
+        const fOrd = resolveGridCellOrdinal(
+          map,
+          tablePath,
+          selection.focusCell,
+          selection.focusCellPath
+        );
+        const minCol =
+          aOrd >= 0 && fOrd >= 0
+            ? Math.min(map.cellCols[aOrd], map.cellCols[fOrd])
+            : Math.min(selection.anchorCell[1], selection.focusCell[1]);
+        const maxCol =
+          aOrd >= 0 && fOrd >= 0
+            ? Math.max(
+                map.cellCols[aOrd] + map.cellColSpans[aOrd] - 1,
+                map.cellCols[fOrd] + map.cellColSpans[fOrd] - 1
+              )
+            : Math.max(selection.anchorCell[1], selection.focusCell[1]);
+        return minCol < c1 && maxCol >= c0;
+      })();
       const keepMultiCellText =
         !ctxInfo.opts?.at &&
         explicitIndex === undefined &&
