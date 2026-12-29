@@ -40,7 +40,7 @@ export const EXTERNAL_CORPUS_FORBIDDEN_INPUTS = [
   'migratePlateV54',
   'Excalidraw',
   'migration-builtins',
-  'migration-schema',
+  'schema-plugins',
   'document-migrations',
   'fractional-indexing',
   'node:',

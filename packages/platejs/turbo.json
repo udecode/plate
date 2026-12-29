@@ -3714,7 +3714,6 @@
         "source-hash:partition:ai",
         "source-hash:partition:comments",
         "source-hash:partition:labs-board",
-        "source-hash:partition:migrations",
         "source-hash:partition:react",
         "source-hash:partition:sync-server",
         "source-hash:partition:table",
@@ -3749,7 +3748,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:comments-react",
-        "source-hash:partition:migrations",
         "source-hash:partition:react-external-text",
         "source-hash:partition:sync-server",
         "source-hash:partition:table-react",

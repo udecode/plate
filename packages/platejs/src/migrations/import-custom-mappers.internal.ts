@@ -1,57 +1,27 @@
 import { isSafeObjectKey } from '../core/clone';
 import type { Descendant } from '../core/types';
-import {
-  IMPORT_META,
-  hasRawNonEmptyChildren,
-  countNode,
-  isElementNode,
-  isRecord,
-  isTextNode,
-  diagnose,
-  throwLimitExceeded,
-  warnUnsafeKey,
-} from './import-core.internal';
+import * as C from './import-core.internal';
 import type {
+  Fields,
   ImportDiagnostic,
   ImportMetaTuple,
   ImportState,
-  Fields,
 } from './import-types.internal';
 
 const KNOWN_BLOCK_RE =
   /^(?:audio|blockquote|callout|codeBlock|details|equation|file|heading|horizontalRule|image|mediaEmbed|paragraph|summary|table|tableCell|tableRow|toc|video)$/u;
-const RESERVED_MARK_KEYS =
-  /*#__PURE__*/
-  new Set(['children', 'text', 'type']);
-const ROOT_META_KEYS =
-  /*#__PURE__*/
-  new Set(['id', 'type', 'version']);
+const RESERVED_MARK_RE = /^(?:children|text|type)$/u;
+const ROOT_META_RE = /^(?:id|type|version)$/u;
 
-const isEmptyFieldValue = (
-  value: unknown,
-  isChildrenSlot: boolean
-): boolean => {
-  if (value == null || value === '' || value === false || value === 0) {
-    return true;
+const isEmptyField = (v: unknown, isKids: boolean): boolean => {
+  if (v == null || v === '' || v === false || v === 0) return true;
+  if (Array.isArray(v)) {
+    return !v.length || (isKids && !C.hasRawNonEmptyChildren(v));
   }
-  if (Array.isArray(value)) {
-    return (
-      value.length === 0 || (isChildrenSlot && !hasRawNonEmptyChildren(value))
-    );
-  }
-  if (isRecord(value)) {
-    for (const key in value) {
-      if (
-        Object.hasOwn(value, key) &&
-        isSafeObjectKey(key) &&
-        !isEmptyFieldValue(value[key], false)
-      ) {
-        return false;
-      }
-    }
-    return true;
-  }
-  return false;
+  if (!C.isRecord(v)) return false;
+  return Object.keys(v).every(
+    (k) => !isSafeObjectKey(k) || isEmptyField(v[k], false)
+  );
 };
 
 const runCustomMapper = (
@@ -63,319 +33,252 @@ const runCustomMapper = (
   convertChildren?: (nodes: readonly unknown[]) => readonly Descendant[],
   inlineContext?: boolean
 ): unknown => {
-  const registry = isMark ? s.options?.customMarks : s.options?.customNodes;
+  const reg = isMark ? s.options?.customMarks : s.options?.customNodes;
   const mapper =
-    registry &&
-    isSafeObjectKey(sourceType) &&
-    Object.hasOwn(registry, sourceType)
-      ? registry[sourceType]
+    reg && isSafeObjectKey(sourceType) && Object.hasOwn(reg, sourceType)
+      ? reg[sourceType]
       : undefined;
   if (typeof mapper !== 'function') return undefined;
 
   let warned = false;
-  const code = isMark ? 'custom-mark' : 'custom-node';
-  const report = (targetPath: string, message?: string) =>
-    diagnose(s, code, targetPath, sourceType, 'lossy', message);
-
+  const report = (tp: string, msg?: string) =>
+    C.diagnose(
+      s,
+      isMark ? 'custom-mark' : 'custom-node',
+      tp,
+      sourceType,
+      'lossy',
+      msg
+    );
   const readKeys = new WeakMap<object, Set<PropertyKey>>();
   const proxyToRaw = new WeakMap<object, object>();
   const rawToProxy = new WeakMap<object, object>();
-  const consumedSubtrees = new WeakSet<object>();
+  const consumed = new WeakSet<object>();
+  const unwrap = <T>(v: T): T =>
+    v && typeof v === 'object' ? ((proxyToRaw.get(v) ?? v) as T) : v;
 
-  const unwrapProxy = <T>(val: T): T =>
-    val && typeof val === 'object' ? ((proxyToRaw.get(val) ?? val) as T) : val;
-
-  const markRead = (obj: object, prop: PropertyKey) => {
-    let keys = readKeys.get(obj);
-    if (!keys) {
-      keys = new Set();
-      readKeys.set(obj, keys);
-    }
-    keys.add(prop);
-  };
-
-  const trackObject = <T extends object>(target: T): T => {
+  const track = <T extends object>(target: T): T => {
     const existing = rawToProxy.get(target);
     if (existing) return existing as T;
     const isArr = Array.isArray(target);
     const view: object = isArr ? new Array<unknown>(target.length) : {};
     rawToProxy.set(target, view);
     proxyToRaw.set(view, target);
-    const defineTracked = (prop: string | number, keyLabel: string) => {
+    const def = (prop: number | string) => {
+      const label = String(prop);
       Object.defineProperty(view, prop, {
         configurable: true,
         enumerable: true,
         get() {
-          markRead(target, keyLabel);
-          const value = (target as Record<PropertyKey, unknown>)[prop];
-          return value &&
-            typeof value === 'object' &&
-            (Array.isArray(value) || isRecord(value))
-            ? trackObject(value)
-            : value;
+          let keys = readKeys.get(target);
+          if (!keys) readKeys.set(target, (keys = new Set()));
+          keys.add(label);
+          const v = (target as Record<PropertyKey, unknown>)[prop];
+          return Array.isArray(v) || C.isRecord(v) ? track(v) : v;
         },
       });
     };
     if (isArr) {
-      for (let i = 0; i < target.length; i += 1) defineTracked(i, String(i));
+      for (let i = 0; i < target.length; i += 1) def(i);
     } else {
-      for (const k of Object.keys(target)) defineTracked(k, k);
+      for (const k of Object.keys(target)) def(k);
     }
     return view as T;
   };
 
-  const context: Fields = {
+  const ctx: Fields = {
     path,
-    warn: (entry: Omit<ImportDiagnostic, 'path'>) => {
+    warn: (e: Omit<ImportDiagnostic, 'path'>) => {
       warned = true;
-      diagnose(
-        s,
-        entry.code,
-        path,
-        entry.sourceType,
-        entry.impact,
-        entry.message
-      );
+      C.diagnose(s, e.code, path, e.sourceType, e.impact, e.message);
     },
   };
   if (!isMark && convertChildren) {
-    context.convertChildren = (nodes: readonly unknown[]) => {
-      const unwrappedList = unwrapProxy(nodes);
-      if (unwrappedList && typeof unwrappedList === 'object') {
-        consumedSubtrees.add(unwrappedList);
-      }
-      if (Array.isArray(unwrappedList)) {
-        const cleanNodes = unwrappedList.map((entry) => {
-          const clean = unwrapProxy(entry);
-          if (clean && typeof clean === 'object') {
-            consumedSubtrees.add(clean as object);
-          }
-
-          return clean;
-        });
-        // Preserve identity when elements were not proxied (e.g. BlockNote rawBlock.content check).
-        const same = cleanNodes.every((v, i) => v === unwrappedList[i]);
-        return convertChildren(same ? unwrappedList : cleanNodes);
-      }
-      return convertChildren(unwrappedList);
+    ctx.convertChildren = (nodes: readonly unknown[]) => {
+      const list = unwrap(nodes);
+      if (list && typeof list === 'object') consumed.add(list);
+      if (!Array.isArray(list)) return convertChildren(list);
+      let same = true;
+      const clean = list.map((e) => {
+        const c = unwrap(e);
+        if (c && typeof c === 'object') consumed.add(c);
+        if (c !== e) same = false;
+        return c;
+      });
+      return convertChildren(same ? list : clean);
     };
   }
 
-  const trackedRaw = isMark ? raw : trackObject(raw as object);
-  const result = (mapper as (node: Readonly<Fields>, ctx: unknown) => unknown)(
-    trackedRaw as Readonly<Fields>,
-    context
+  const result = (mapper as (n: Readonly<Fields>, c: unknown) => unknown)(
+    isMark ? raw : track(raw),
+    ctx
   );
   if (result === undefined) return undefined;
   if (result === null) {
     if (!warned) report(path);
     return isMark ? {} : [];
   }
+
   if (isMark) {
-    if (!isRecord(result)) {
+    if (!C.isRecord(result)) {
       report(path, 'Invalid custom mark mapper result');
       return {};
     }
-    const mapped: Fields = { [IMPORT_META]: [path, sourceType] };
-    let appliedCount = 0;
-    let hadDiagnostic = warned;
-    for (const key in result) {
-      if (!Object.hasOwn(result, key)) continue;
-      if (!isSafeObjectKey(key)) {
-        hadDiagnostic = true;
-        warnUnsafeKey(s, `${path}.${key}`, sourceType, key);
-      } else if (RESERVED_MARK_KEYS.has(key)) {
-        hadDiagnostic = true;
-        report(
-          `${path}.${key}`,
-          `Reserved key "${key}" stripped from custom mark`
-        );
-      } else if (result[key] !== undefined && result[key] !== false) {
-        mapped[key] = result[key];
-        appliedCount += 1;
+    const mapped: Fields = { [C.IMPORT_META]: [path, sourceType] };
+    let applied = 0;
+    let hadDiag = warned;
+    for (const k of Object.keys(result)) {
+      if (!isSafeObjectKey(k)) {
+        hadDiag = true;
+        C.warnUnsafeKey(s, `${path}.${k}`, sourceType, k);
+      } else if (RESERVED_MARK_RE.test(k)) {
+        hadDiag = true;
+        report(`${path}.${k}`, `Reserved key "${k}" stripped from custom mark`);
+      } else if (result[k] !== undefined && result[k] !== false) {
+        mapped[k] = result[k];
+        applied += 1;
       }
     }
-    if (appliedCount === 0 && !hadDiagnostic) {
+    if (!applied && !hadDiag) {
       report(path, 'Custom mark mapper returned no mark fields');
     }
     return mapped;
   }
 
-  const seenImported = new WeakSet<object>();
-  const activeResultAncestors = new WeakSet<object>();
-
-  const unwrapReturnedValue = (val: unknown, depth: number): unknown => {
+  const seen = new WeakSet<object>();
+  const active = new WeakSet<object>();
+  const unwrapDeep = (val: unknown, d: number): unknown => {
     if (!val || typeof val !== 'object') return val;
-    if (depth > s.maxDepth + 4 || activeResultAncestors.has(val)) {
-      throwLimitExceeded(s, path, sourceType);
+    if (d > s.maxDepth + 4 || active.has(val)) {
+      C.throwLimitExceeded(s, path, sourceType);
     }
-    const rawTarget = proxyToRaw.get(val);
-    if (rawTarget) {
-      consumedSubtrees.add(rawTarget);
-      return rawTarget;
+    const rt = proxyToRaw.get(val);
+    if (rt) {
+      consumed.add(rt);
+      return rt;
     }
-    activeResultAncestors.add(val);
+    active.add(val);
     try {
-      if (Array.isArray(val)) {
-        return val.map((e) => unwrapReturnedValue(e, depth + 1));
+      if (Array.isArray(val)) return val.map((e) => unwrapDeep(e, d + 1));
+      if (!C.isRecord(val)) return val;
+      let changed = false;
+      const copy: Fields = {};
+      for (const k of Object.keys(val)) {
+        const nv = unwrapDeep(val[k], d + 1);
+        if (nv !== val[k]) changed = true;
+        copy[k] = nv;
       }
-      if (isRecord(val)) {
-        let changed = false;
-        const copy: Fields = {};
-        for (const key in val) {
-          if (!Object.hasOwn(val, key)) continue;
-          const nextVal = unwrapReturnedValue(val[key], depth + 1);
-          if (nextVal !== val[key]) changed = true;
-          copy[key] = nextVal;
-        }
-        return changed ? copy : val;
-      }
-      return val;
+      return changed ? copy : val;
     } finally {
-      activeResultAncestors.delete(val);
+      active.delete(val);
     }
   };
 
-  const prepareMapperNodes = (
+  const prepare = (
     items: readonly unknown[],
-    depth: number,
-    isTopLevel: boolean
+    d: number,
+    top: boolean
   ): Descendant[] => {
-    if (depth > s.maxDepth + 4) throwLimitExceeded(s, path, sourceType);
-    const prepared: Descendant[] = [];
+    if (d > s.maxDepth + 4) C.throwLimitExceeded(s, path, sourceType);
+    const out: Descendant[] = [];
     for (const rawItem of items) {
-      const item = unwrapProxy(rawItem);
-      if (!isTextNode(item) && !isElementNode(item)) {
+      const item = unwrap(rawItem);
+      if (!C.isTextNode(item) && !C.isElementNode(item)) {
         report(path, 'Invalid custom node mapper result');
         continue;
       }
-      if (activeResultAncestors.has(item)) {
-        throwLimitExceeded(s, path, sourceType);
-      }
-      const existingMeta = (item as unknown as Record<PropertyKey, unknown>)[
-        IMPORT_META
+      if (active.has(item)) C.throwLimitExceeded(s, path, sourceType);
+      const meta = (item as unknown as Record<PropertyKey, unknown>)[
+        C.IMPORT_META
       ] as ImportMetaTuple | undefined;
-      if (existingMeta && !seenImported.has(item)) {
-        seenImported.add(item);
-        prepared.push(item);
+      if (meta && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
         continue;
       }
-      countNode(s, path, sourceType);
-      activeResultAncestors.add(item);
+      C.countNode(s, path, sourceType);
+      active.add(item);
       try {
-        const isElem = isElementNode(item);
-        const nextChildren = isElem
-          ? prepareMapperNodes(item.children, depth + 1, false)
-          : undefined;
-        const cloned: Fields = {
-          [IMPORT_META]: existingMeta ?? [path, sourceType],
-        };
-        for (const key in item) {
-          if (!Object.hasOwn(item, key)) continue;
-          cloned[key] =
-            isElem && key === 'children'
-              ? nextChildren
-              : unwrapReturnedValue((item as Fields)[key], depth + 1);
+        const isEl = C.isElementNode(item);
+        const kids = isEl ? prepare(item.children, d + 1, false) : undefined;
+        const cloned: Fields = { [C.IMPORT_META]: meta ?? [path, sourceType] };
+        for (const k of Object.keys(item)) {
+          cloned[k] =
+            isEl && k === 'children'
+              ? kids
+              : unwrapDeep((item as Fields)[k], d + 1);
         }
         if (
-          isElem &&
-          isTopLevel &&
+          isEl &&
+          top &&
           inlineContext &&
           !s.options?.schema &&
           !KNOWN_BLOCK_RE.test(item.type)
         ) {
           s.inlineNodes.add(cloned);
         }
-        prepared.push(cloned as unknown as Descendant);
+        out.push(cloned as unknown as Descendant);
       } finally {
-        activeResultAncestors.delete(item);
+        active.delete(item);
       }
     }
-    return prepared;
+    return out;
   };
 
-  const validNodes = prepareMapperNodes(
-    Array.isArray(result) ? result : [result],
-    0,
-    true
-  );
-
+  const valid = prepare(Array.isArray(result) ? result : [result], 0, true);
   if (!warned) {
-    const isEntryRead = (
-      accessed: Set<PropertyKey> | undefined,
-      entry: unknown,
-      idx: number
-    ) =>
+    const isRead = (acc: Set<PropertyKey> | undefined, e: unknown, i: number) =>
       Boolean(
-        accessed?.has(String(idx)) ||
-        (entry && typeof entry === 'object' && readKeys.has(entry))
+        acc?.has(String(i)) || (e && typeof e === 'object' && readKeys.has(e))
       );
-
     const checkUnread = (
       obj: unknown,
-      curPath: string,
+      cp: string,
       isRoot: boolean,
-      depth: number
+      d: number
     ): void => {
-      if (
-        !obj ||
-        typeof obj !== 'object' ||
-        depth > 32 ||
-        consumedSubtrees.has(obj)
-      ) {
+      if (!obj || typeof obj !== 'object' || d > 32 || consumed.has(obj)) {
         return;
       }
+      const acc = readKeys.get(obj);
       if (Array.isArray(obj)) {
-        if (obj.length === 0) return;
-        const accessed = readKeys.get(obj);
-        if (!obj.some((entry, i) => isEntryRead(accessed, entry, i))) {
-          report(curPath, 'Unconsumed children');
+        if (!obj.length) return;
+        if (!obj.some((e, i) => isRead(acc, e, i))) {
+          report(cp, 'Unconsumed children');
           return;
         }
-        for (let i = 0; i < obj.length; i += 1) {
-          const entry = obj[i];
-          if (isEmptyFieldValue(entry, false)) continue;
-          const entryPath = `${curPath}[${i}]`;
-          if (!isEntryRead(accessed, entry, i)) {
-            report(entryPath, 'Unread item');
-          } else if (entry && typeof entry === 'object') {
-            checkUnread(entry, entryPath, false, depth + 1);
+        obj.forEach((e, i) => {
+          if (isEmptyField(e, false)) return;
+          if (!isRead(acc, e, i)) report(`${cp}[${i}]`, 'Unread item');
+          else if (e && typeof e === 'object') {
+            checkUnread(e, `${cp}[${i}]`, false, d + 1);
           }
-        }
+        });
         return;
       }
-      if (!isRecord(obj)) return;
-      const accessed = readKeys.get(obj);
-      for (const key in obj) {
-        if (!Object.hasOwn(obj, key) || !isSafeObjectKey(key)) continue;
-        if (isRoot && ROOT_META_KEYS.has(key)) continue;
-        const val = obj[key];
-        if (isEmptyFieldValue(val, isRoot && key === 'children')) continue;
-        const fieldPath = `${curPath}.${key}`;
-        if (!accessed?.has(key)) {
-          let reportedChild = false;
-          if (isRecord(val)) {
-            for (const subKey in val) {
-              if (
-                Object.hasOwn(val, subKey) &&
-                isSafeObjectKey(subKey) &&
-                !isEmptyFieldValue(val[subKey], false)
-              ) {
-                reportedChild = true;
-                report(`${fieldPath}.${subKey}`, `Unread field "${subKey}"`);
+      if (!C.isRecord(obj)) return;
+      for (const k of Object.keys(obj)) {
+        if (!isSafeObjectKey(k) || (isRoot && ROOT_META_RE.test(k))) continue;
+        const v = obj[k];
+        if (isEmptyField(v, isRoot && k === 'children')) continue;
+        const fp = `${cp}.${k}`;
+        if (!acc?.has(k)) {
+          let sub = false;
+          if (C.isRecord(v)) {
+            for (const sk of Object.keys(v)) {
+              if (isSafeObjectKey(sk) && !isEmptyField(v[sk], false)) {
+                sub = true;
+                report(`${fp}.${sk}`, `Unread field "${sk}"`);
               }
             }
           }
-          if (!reportedChild) report(fieldPath, `Unread field "${key}"`);
-        } else if (val && typeof val === 'object') {
-          checkUnread(val, fieldPath, false, depth + 1);
-        }
+          if (!sub) report(fp, `Unread field "${k}"`);
+        } else if (v && typeof v === 'object') checkUnread(v, fp, false, d + 1);
       }
     };
     checkUnread(raw, path, true, 0);
   }
-
-  return validNodes;
+  return valid;
 };
 
 export const customMarkFor = (
@@ -415,27 +318,31 @@ export const dispatchNode = (
   }>
 ): Descendant[] => {
   if (
-    !isRecord(raw) ||
+    !C.isRecord(raw) ||
     (opts?.requireChildrenArray
       ? !Array.isArray(raw.children)
       : opts?.defaultType === undefined && typeof raw.type !== 'string')
   ) {
-    const fb =
+    C.diagnose(
+      s,
+      'unsupported-node',
+      p,
       opts?.unknownType ??
-      (isRecord(raw) && typeof raw.type === 'string' ? raw.type : 'unknown');
-    diagnose(s, 'unsupported-node', p, fb);
+        (C.isRecord(raw) && typeof raw.type === 'string' ? raw.type : 'unknown')
+    );
     return [];
   }
   const t =
     typeof raw.type === 'string' ? raw.type : (opts?.defaultType as string);
-  countNode(s, p, t);
-  const custom = customNodeFor(
-    s,
-    t,
-    raw,
-    p,
-    (nodes) => convertChildren(nodes, raw, t),
-    opts?.inlineContext
+  C.countNode(s, p, t);
+  return (
+    customNodeFor(
+      s,
+      t,
+      raw,
+      p,
+      (nodes) => convertChildren(nodes, raw, t),
+      opts?.inlineContext
+    ) ?? handleBuiltIn(raw, t)
   );
-  return custom ?? handleBuiltIn(raw, t);
 };

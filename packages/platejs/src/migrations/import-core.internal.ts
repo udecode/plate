@@ -2,40 +2,25 @@ import { isSafeObjectKey, toWellFormed } from '../core/clone';
 import type { Descendant, ElementNode, TextNode } from '../core/types';
 import type {
   EmitListItemOptions,
+  Fields,
   ImportDiagnostic,
   ImportDiagnosticCode,
   ImportState,
   ListBlockProps,
   ListItemProps,
-  Fields,
 } from './import-types.internal';
 
 type S = ImportState;
 type R = Fields;
-type FieldReader<T> = (s: S, v: unknown, p: string, t: string) => T;
-type WidthReader<T> = (
-  s: S,
-  v: unknown,
-  p: string,
-  t: string,
-  zeroAsNull?: boolean
-) => T;
 
-export const IMPORT_META =
-  /*#__PURE__*/
-  Symbol('importMeta');
-export const LIMIT_ERROR =
-  /*#__PURE__*/
-  new Error('Limit exceeded');
+export const IMPORT_META = Symbol('importMeta');
+export const LIMIT_ERROR = new Error('Limit exceeded');
 const SAFE_REL_RE =
   /^(?:noopener|noreferrer|noopener noreferrer|noreferrer noopener|noopener noreferrer nofollow)$/iu;
 export const INLINE_ELEMENT_RE =
   /^(?:date|footnoteReference|inlineEquation|link|mention)$/u;
-
-const DEFAULT_INDENT_TARGET_RE = /^(?:paragraph|image)$/u;
-const ALLOWED_KEY_SETS =
-  /*#__PURE__*/
-  new Map<string, ReadonlySet<string>>();
+const DEFAULT_INDENT_RE = /^(?:paragraph|image)$/u;
+const KEY_SETS = new Map<string, ReadonlySet<string>>();
 
 export const createDiagnostic = (
   code: ImportDiagnosticCode,
@@ -75,18 +60,19 @@ export const diagnose = (
   s.diagnostics.push(createDiagnostic(code, p, t, impact, msg));
 };
 
-/** A copy of JSON data whose keys and texts have no lone surrogate. */
-export const copyWellFormed = (value: unknown): unknown => {
+export const copyWellFormed = (value: unknown, safeOnly?: boolean): unknown => {
   if (typeof value === 'string') return toWellFormed(value);
-  if (Array.isArray(value)) return value.map(copyWellFormed);
-  if (value === null || typeof value !== 'object') return value;
-
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      toWellFormed(key),
-      copyWellFormed(item),
-    ])
-  );
+  if (Array.isArray(value)) {
+    return value.map((v) => copyWellFormed(v, safeOnly));
+  }
+  if (!value || typeof value !== 'object') return value;
+  const out: R = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (!safeOnly || isSafeObjectKey(k)) {
+      out[toWellFormed(k)] = copyWellFormed(v, safeOnly);
+    }
+  }
+  return out;
 };
 
 export const dropProp = (s: S, p: string, t: string) =>
@@ -116,13 +102,18 @@ export const withDepth = <T>(s: S, p: string, t: string, run: () => T) => {
 };
 
 export const checkKeys = (s: S, rec: R, p: string, t: string, keys: string) => {
-  let allowed = ALLOWED_KEY_SETS.get(keys);
+  let allowed = KEY_SETS.get(keys);
   if (!allowed) {
     allowed = new Set(keys ? keys.split(' ') : []);
-    ALLOWED_KEY_SETS.set(keys, allowed);
+    KEY_SETS.set(keys, allowed);
   }
-  for (const k of Object.keys(rec)) {
-    if (isSafeObjectKey(k) && rec[k] != null && !allowed.has(k)) {
+  for (const k in rec) {
+    if (
+      Object.hasOwn(rec, k) &&
+      isSafeObjectKey(k) &&
+      rec[k] != null &&
+      !allowed.has(k)
+    ) {
       dropProp(s, `${p}.${k}`, t);
     }
   }
@@ -167,12 +158,11 @@ export const isInlineElement = (n: ElementNode, s?: S): boolean =>
   Boolean(s?.inlineNodes.has(n));
 export const isBlockElement = (n: unknown, s?: S): n is ElementNode =>
   isElementNode(n) && !isInlineElement(n, s);
-
 export const acceptsIndent = (s: S, type: string): boolean => {
   const schema = s.options?.schema;
   return schema && schema.nodes.size > 0
     ? Boolean(schema.property(type, 'indent'))
-    : DEFAULT_INDENT_TARGET_RE.test(type);
+    : DEFAULT_INDENT_RE.test(type);
 };
 
 export const pickKey = <T extends string>(
@@ -185,30 +175,69 @@ export const pickKey = <T extends string>(
   return keys.at(-1) as T;
 };
 
-const readPosInt = (s: S, v: unknown, p: string, t: string, skip: 0 | 1) => {
-  if (v == null || v === skip) return undefined;
-  const n = positive(v, true);
-  if (n !== undefined) return n;
+const badProp = (s: S, p: string, t: string) => {
   dropProp(s, p, t);
   return undefined;
 };
-
-export const readSpanOrStart: FieldReader<number | undefined> = (s, v, p, t) =>
-  readPosInt(s, v, p, t, 1);
-export const readIndent: FieldReader<number | undefined> = (s, v, p, t) =>
+const readPosInt = (s: S, v: unknown, p: string, t: string, skip: 0 | 1) =>
+  v == null || v === skip ? undefined : (positive(v, true) ?? badProp(s, p, t));
+export const readIndent = (s: S, v: unknown, p: string, t: string) =>
   readPosInt(s, v, p, t, 0);
-
-export const readString: FieldReader<string> = (s, v, p, t) => {
+export const readString = (s: S, v: unknown, p: string, t: string): string => {
   if (typeof v === 'string') return v;
   if (v != null) dropProp(s, p, t);
   return '';
 };
+export const optionalString = (s: S, v: unknown, p: string, t: string) =>
+  v == null || v === ''
+    ? undefined
+    : typeof v === 'string'
+      ? v.trim() || undefined
+      : badProp(s, p, t);
+export const readArray = (
+  s: S,
+  v: unknown,
+  p: string,
+  t: string
+): readonly unknown[] => {
+  if (Array.isArray(v)) return v;
+  if (v != null) dropProp(s, p, t);
+  return [];
+};
+export const readBool = (s: S, v: unknown, p: string, t: string) =>
+  v == null ? undefined : typeof v === 'boolean' ? v : badProp(s, p, t);
+export const warnUnsafeRel = (s: S, v: unknown, p: string, t: string) => {
+  const rel = optionalString(s, v, p, t);
+  if (rel && !SAFE_REL_RE.test(rel)) dropProp(s, p, t);
+};
 
-export const optionalString: FieldReader<string | undefined> = (s, v, p, t) => {
-  if (v == null || v === '') return undefined;
-  if (typeof v === 'string') return v.trim() || undefined;
-  dropProp(s, p, t);
-  return undefined;
+export const readWidthEntry = (
+  s: S,
+  v: unknown,
+  p: string,
+  t: string,
+  zeroAsNull?: boolean
+): number | null => {
+  const n = positive(v);
+  if (n !== undefined) return n;
+  if (v != null && !(zeroAsNull && v === 0)) dropProp(s, p, t);
+  return null;
+};
+
+export const readColumnWidths = (
+  s: S,
+  v: unknown,
+  p: string,
+  t: string,
+  zero?: boolean
+): Array<number | null> | undefined => {
+  if (v == null) return undefined;
+  if (!Array.isArray(v)) {
+    dropProp(s, p, t);
+    return undefined;
+  }
+  const w = v.map((e, i) => readWidthEntry(s, e, `${p}[${i}]`, t, zero));
+  return w.some((x) => x !== null) ? w : undefined;
 };
 
 export const firstString = (
@@ -216,50 +245,60 @@ export const firstString = (
   rec: R,
   p: string,
   t: string,
-  ...keys: string[]
+  ...ks: string[]
 ) => {
-  for (const k of keys) {
+  for (const k of ks) {
     const v = optionalString(s, rec[k], `${p}.${k}`, t);
     if (v !== undefined) return v;
   }
   return undefined;
 };
 
-export const readArray: FieldReader<readonly unknown[]> = (s, v, p, t) => {
-  if (Array.isArray(v)) return v;
-  if (v != null) dropProp(s, p, t);
-  return [];
-};
+export class Props {
+  readonly p: string;
+  readonly rec: R;
+  readonly st: S;
+  readonly t: string;
+  constructor(st: S, rec: R, p: string, t: string) {
+    this.st = st;
+    this.rec = rec;
+    this.p = p;
+    this.t = t;
+  }
+  a(k: string) {
+    return readArray(this.st, this.rec[k], `${this.p}.${k}`, this.t);
+  }
+  b(k: string) {
+    return readBool(this.st, this.rec[k], `${this.p}.${k}`, this.t);
+  }
+  d(k: string) {
+    dropProp(this.st, `${this.p}.${k}`, this.t);
+  }
+  k(keys: string) {
+    checkKeys(this.st, this.rec, this.p, this.t, keys);
+  }
+  n(k: string) {
+    return readPosInt(this.st, this.rec[k], `${this.p}.${k}`, this.t, 1);
+  }
+  o(k: string) {
+    return optionalString(this.st, this.rec[k], `${this.p}.${k}`, this.t);
+  }
+  s(k: string) {
+    return readString(this.st, this.rec[k], `${this.p}.${k}`, this.t);
+  }
+  w(k: string, allowStr?: boolean): number | string | undefined {
+    const v = this.rec[k];
+    if (v == null || v === '') return undefined;
+    const n = positive(v);
+    if (n !== undefined) return n;
+    if (allowStr && typeof v === 'string' && v.trim()) return v.trim();
+    this.d(k);
+    return undefined;
+  }
+}
 
-export const readBool: FieldReader<boolean | undefined> = (s, v, p, t) => {
-  if (v == null) return undefined;
-  if (typeof v === 'boolean') return v;
-  dropProp(s, p, t);
-  return undefined;
-};
-
-export const readWidth: WidthReader<number | string | undefined> = (
-  s,
-  v,
-  p,
-  t,
-  allowStr
-) => {
-  if (v == null || v === '') return undefined;
-  const n = positive(v);
-  if (n !== undefined) return n;
-  if (allowStr && typeof v === 'string' && v.trim()) return v.trim();
-  dropProp(s, p, t);
-  return undefined;
-};
-
-export const warnUnsafeRel: FieldReader<void> = (s, v, p, t) => {
-  const rel = optionalString(s, v, p, t);
-  if (rel && !SAFE_REL_RE.test(rel)) dropProp(s, p, t);
-};
-
-const isNonEmptyLeafKey = (c: R, k: string) =>
-  k !== 'text' && c[k] != null && c[k] !== false;
+export const propsOf = (s: S, rec: R, p: string, t: string) =>
+  new Props(s, rec, p, t);
 
 export const hasRawNonEmptyChildren = (raw: readonly unknown[]): boolean =>
   raw.some((c) => {
@@ -270,9 +309,18 @@ export const hasRawNonEmptyChildren = (raw: readonly unknown[]): boolean =>
     ) {
       return true;
     }
-    return (
-      c.text.length > 0 || Object.keys(c).some((k) => isNonEmptyLeafKey(c, k))
-    );
+    if (c.text) return true;
+    for (const k in c) {
+      if (
+        Object.hasOwn(c, k) &&
+        k !== 'text' &&
+        c[k] != null &&
+        c[k] !== false
+      ) {
+        return true;
+      }
+    }
+    return false;
   });
 
 export const checkEmpty = (
@@ -287,49 +335,27 @@ export const checkEmpty = (
   }
 };
 
-export const readWidthEntry: WidthReader<number | null> = (
-  s,
-  v,
-  p,
-  t,
-  zeroAsNull
-) => {
-  const pos = positive(v);
-  if (pos !== undefined) return pos;
-  if (v == null || (zeroAsNull && v === 0)) return null;
-  dropProp(s, p, t);
-  return null;
-};
-
-export const readColumnWidths: WidthReader<Array<number | null> | undefined> = (
-  s,
-  v,
-  p,
-  t,
-  zero
-) => {
-  if (v == null) return undefined;
-  if (!Array.isArray(v)) {
-    dropProp(s, p, t);
-    return undefined;
-  }
-  const widths = v.map((e, i) => readWidthEntry(s, e, `${p}[${i}]`, t, zero));
-  return widths.some((w) => w !== null) ? widths : undefined;
-};
-
-export const sourceText = (node: R, key: 'children' | 'content'): string => {
-  if (typeof node.text === 'string') return node.text;
-  const kids = node[key];
-  if (!Array.isArray(kids)) return '';
-  return kids.map((c) => (isRecord(c) ? sourceText(c, key) : '')).join('');
-};
+export const sourceText = (node: R, key: 'children' | 'content'): string =>
+  typeof node.text === 'string'
+    ? node.text
+    : Array.isArray(node[key])
+      ? (node[key] as unknown[])
+          .map((c) => (isRecord(c) ? sourceText(c, key) : ''))
+          .join('')
+      : '';
 
 export const mapNodes = (
   raw: unknown,
   path: string,
   fn: (n: unknown, p: string, i: number) => readonly Descendant[]
-): Descendant[] =>
-  Array.isArray(raw) ? raw.flatMap((n, i) => fn(n, `${path}[${i}]`, i)) : [];
+): Descendant[] => {
+  if (!Array.isArray(raw)) return [];
+  const out: Descendant[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    for (const node of fn(raw[i], `${path}[${i}]`, i)) out.push(node);
+  }
+  return out;
+};
 
 export const plainText = (nodes: readonly Descendant[], s?: S): string =>
   nodes
@@ -363,8 +389,14 @@ export const mention = (
   id?: unknown
 ): Descendant[] => {
   if (ref) {
-    const props = id !== undefined ? { id, label, ref } : { label, ref };
-    return [element('mention', p, t, props)];
+    return [
+      element(
+        'mention',
+        p,
+        t,
+        id !== undefined ? { id, label, ref } : { label, ref }
+      ),
+    ];
   }
   if (label) {
     diagnose(s, 'fallback-block', p, t);
@@ -423,15 +455,14 @@ export const groupInlineRuns = <T extends Descendant>(
   const grouped: Descendant[] = [];
   let run: Descendant[] = [];
   const flush = () => {
-    if (run.length === 0) return;
-    const wrapped = wrapRun(run, grouped.length);
-    if (wrapped !== undefined) grouped.push(wrapped);
+    if (!run.length) return;
+    const w = wrapRun(run, grouped.length);
+    if (w !== undefined) grouped.push(w);
     run = [];
   };
   for (const item of items) {
-    if (isInline(item)) {
-      run.push(item);
-    } else {
+    if (isInline(item)) run.push(item);
+    else {
       flush();
       onBlock?.(item);
       grouped.push(item);
@@ -449,26 +480,34 @@ export const listBlocks = (
   t: string,
   opts?: EmitListItemOptions
 ) => {
-  const { emptyBlock, paragraphKeyMap: km, paragraphProps: pp } = opts ?? {};
   const makePara = (kids?: readonly unknown[]) =>
-    element('paragraph', p, t, pp, kids, km) as ElementNode;
+    element(
+      'paragraph',
+      p,
+      t,
+      opts?.paragraphProps,
+      kids,
+      opts?.paragraphKeyMap
+    ) as ElementNode;
   const blocks = groupInlineRuns(
     nodes,
     (n) => !isBlockElement(n, s),
     makePara
   ) as ElementNode[];
-  const toEmit =
-    blocks.length > 0 ? blocks : [emptyBlock ? emptyBlock() : makePara()];
+  const toEmit = blocks.length
+    ? blocks
+    : [opts?.emptyBlock ? opts.emptyBlock() : makePara()];
   let marked = false;
-  const emitted = toEmit.map((b) => {
-    if (!marked && !b.listType) {
-      marked = true;
-      return applyList(s, b, lp, p, t);
-    }
-    if (!b.listType && b.indent === undefined) {
-      return applyList(s, b, { indent: lp.indent }, p, t);
-    }
-    return b;
-  });
-  return { blocks: emitted, consumedStart: marked };
+  return {
+    blocks: toEmit.map((b) => {
+      if (!marked && !b.listType) {
+        marked = true;
+        return applyList(s, b, lp, p, t);
+      }
+      return !b.listType && b.indent === undefined
+        ? applyList(s, b, { indent: lp.indent }, p, t)
+        : b;
+    }),
+    consumedStart: marked,
+  };
 };

@@ -35,25 +35,10 @@ export type ExtractLegacyCommentRangesResult = Readonly<{
   report: readonly LegacyCommentReportRow[];
 }>;
 
-type LegacySegment = Readonly<{
-  id: string;
-  path: Path;
-  textLength: number;
-  visibleAfter: number;
-  visibleBefore: number;
-}>;
-
 const COMMENT_PREFIX = 'comment_';
 const DRAFT_KEY = 'comment_draft';
-const TRANSIENT_KEY = 'commentTransient';
-
-const isLegacyCommentProperty = (key: string) =>
-  key === 'comment' || key === TRANSIENT_KEY || key.startsWith(COMMENT_PREFIX);
-
-const withoutLegacyProperties = (record: Readonly<Record<string, unknown>>) =>
-  Object.fromEntries(
-    Object.entries(record).filter(([key]) => !isLegacyCommentProperty(key))
-  ) as Record<string, unknown>;
+const isLegacyKey = (k: string) =>
+  k === 'comment' || k === 'commentTransient' || k.startsWith(COMMENT_PREFIX);
 
 /**
  * Extracts legacy document comment marks for an offline application migration.
@@ -67,80 +52,71 @@ export const extractLegacyCommentRanges = (
   const report: LegacyCommentReportRow[] = [];
   const firstSeenIds: string[] = [];
   const seenIds = new Set<string>();
-  const segments: LegacySegment[] = [];
-  let visibleTextCount = 0;
+  const segments: Array<
+    Readonly<{
+      id: string;
+      path: Path;
+      textLength: number;
+      visibleAfter: number;
+      visibleBefore: number;
+    }>
+  > = [];
+  let visibleCount = 0;
 
-  const recordId = (id: string) => {
-    if (seenIds.has(id)) return;
-
-    seenIds.add(id);
-    firstSeenIds.push(id);
-  };
-  const sanitizeNode = (
+  const sanitize = (
     node: Descendant,
     path: Path,
     insideVoid: boolean,
     inCaption = false
   ): Descendant => {
-    const record = node as unknown as Readonly<Record<string, unknown>>;
-    const idEntries = Object.entries(record).filter(
-      ([key]) => key.startsWith(COMMENT_PREFIX) && key !== DRAFT_KEY
-    );
-    const validIds = idEntries.flatMap(([key, value]) => {
-      const id = key.slice(COMMENT_PREFIX.length);
-
-      if (value !== true) {
-        if (value !== false && value !== undefined) {
-          report.push({
-            code: 'invalid-range',
-            id,
-            path,
-            reason: 'non-boolean-mark',
-          });
+    const rec = node as unknown as Readonly<Record<string, unknown>>;
+    const validIds: string[] = [];
+    for (const [k, v] of Object.entries(rec)) {
+      if (!k.startsWith(COMMENT_PREFIX) || k === DRAFT_KEY) continue;
+      const id = k.slice(COMMENT_PREFIX.length);
+      if (v === true) {
+        if (!seenIds.has(id)) {
+          seenIds.add(id);
+          firstSeenIds.push(id);
         }
-
-        return [];
-      }
-
-      recordId(id);
-
-      return [id];
-    });
-    const text = typeof record.text === 'string' ? record.text : null;
-    const hasBaseMark = record.comment === true;
-    const hasDraftMark = record[DRAFT_KEY] === true;
-
-    if (text !== null) {
-      const visibleBefore = visibleTextCount;
-
-      if (!insideVoid && !inCaption && text.length > 0) visibleTextCount += 1;
-      if (hasBaseMark && validIds.length === 0) {
+        validIds.push(id);
+      } else if (v !== false && v !== undefined) {
         report.push({
-          code: hasDraftMark ? 'draft-only' : 'anonymous-comment',
+          code: 'invalid-range',
+          id,
+          path,
+          reason: 'non-boolean-mark',
+        });
+      }
+    }
+    const text = typeof rec.text === 'string' ? rec.text : null;
+    if (text !== null) {
+      const visibleBefore = visibleCount;
+      if (!insideVoid && !inCaption && text.length) visibleCount += 1;
+      if (rec.comment === true && !validIds.length) {
+        report.push({
+          code: rec[DRAFT_KEY] === true ? 'draft-only' : 'anonymous-comment',
           path,
         });
       }
-
       for (const id of validIds) {
-        if (!hasBaseMark) report.push({ code: 'orphan-id', id, path });
-
-        if (inCaption || text.length === 0) {
+        if (rec.comment !== true) report.push({ code: 'orphan-id', id, path });
+        if (inCaption || !text.length) {
           report.push({
             code: 'invalid-range',
             id,
             path,
             reason: inCaption ? 'caption-text' : 'empty-text',
           });
-          continue;
+        } else {
+          segments.push({
+            id,
+            path,
+            textLength: text.length,
+            visibleAfter: visibleCount,
+            visibleBefore,
+          });
         }
-
-        segments.push({
-          id,
-          path,
-          textLength: text.length,
-          visibleAfter: visibleTextCount,
-          visibleBefore,
-        });
       }
     } else {
       for (const id of validIds) {
@@ -153,87 +129,70 @@ export const extractLegacyCommentRanges = (
       }
     }
 
-    const sanitized = withoutLegacyProperties(record);
-
-    if (Array.isArray(record.caption)) {
-      sanitized.caption = record.caption.map((captionNode) =>
-        sanitizeNode(captionNode as Descendant, path, insideVoid, true)
+    const out = Object.fromEntries(
+      Object.entries(rec).filter(([k]) => !isLegacyKey(k))
+    ) as Record<string, unknown>;
+    if (Array.isArray(rec.caption)) {
+      out.caption = rec.caption.map((c) =>
+        sanitize(c as Descendant, path, insideVoid, true)
       );
     }
-    if (Array.isArray(record.children)) {
-      const childrenInsideVoid =
+    if (Array.isArray(rec.children)) {
+      const nextVoid =
         insideVoid ||
-        (typeof record.type === 'string' &&
-          V53_VOID_ELEMENT_TYPES.has(record.type));
-
-      sanitized.children = record.children.map((child, index) =>
-        sanitizeNode(
-          child as Descendant,
-          inCaption ? path : [...path, index],
-          childrenInsideVoid,
+        (typeof rec.type === 'string' && V53_VOID_ELEMENT_TYPES.has(rec.type));
+      out.children = rec.children.map((c, i) =>
+        sanitize(
+          c as Descendant,
+          inCaption ? path : [...path, i],
+          nextVoid,
           inCaption
         )
       );
     }
-
-    return sanitized as Descendant;
+    return out as Descendant;
   };
-  const sanitizedDocument = document.map((node, index) =>
-    sanitizeNode(node, [index], false)
-  );
-  const rangesById = new Map<
-    string,
-    Array<{ range: Range; visibleAfter: number }>
-  >();
 
-  for (const segment of segments) {
-    const groups = rangesById.get(segment.id) ?? [];
-    const previous = groups.at(-1);
-
-    if (previous && previous.visibleAfter === segment.visibleBefore) {
-      previous.visibleAfter = segment.visibleAfter;
-      previous.range = {
-        anchor: previous.range.anchor,
-        focus: { offset: segment.textLength, path: segment.path },
+  const sanitizedDocument = document.map((n, i) => sanitize(n, [i], false));
+  const byId = new Map<string, Array<{ range: Range; visibleAfter: number }>>();
+  for (const seg of segments) {
+    const groups = byId.get(seg.id) ?? [];
+    const prev = groups.at(-1);
+    if (prev && prev.visibleAfter === seg.visibleBefore) {
+      prev.visibleAfter = seg.visibleAfter;
+      prev.range = {
+        anchor: prev.range.anchor,
+        focus: { offset: seg.textLength, path: seg.path },
       };
     } else {
       groups.push({
-        visibleAfter: segment.visibleAfter,
         range: {
-          anchor: { offset: 0, path: segment.path },
-          focus: { offset: segment.textLength, path: segment.path },
+          anchor: { offset: 0, path: seg.path },
+          focus: { offset: seg.textLength, path: seg.path },
         },
+        visibleAfter: seg.visibleAfter,
       });
     }
-
-    rangesById.set(segment.id, groups);
+    byId.set(seg.id, groups);
   }
 
-  // A null prototype keeps a thread id such as "__proto__" as its own key.
   const ranges: Record<string, Range> = Object.create(null);
-
   for (const id of firstSeenIds) {
-    const groups = rangesById.get(id);
-
+    const groups = byId.get(id);
     if (!groups) continue;
     if (groups.length > 1) {
       report.push({
         code: 'split-group',
         id,
-        ranges: groups.map((group) => group.range),
+        ranges: groups.map((g) => g.range),
       });
-    } else {
-      ranges[id] = groups[0].range;
+    } else ranges[id] = groups[0].range;
+  }
+  const threadIds = options.threadIds ? new Set(options.threadIds) : undefined;
+  if (threadIds) {
+    for (const id of firstSeenIds) {
+      if (!threadIds.has(id)) report.push({ code: 'missing-thread', id });
     }
   }
-
-  const threadIds = options.threadIds ? new Set(options.threadIds) : undefined;
-
-  if (threadIds) {
-    firstSeenIds.forEach((id) => {
-      if (!threadIds.has(id)) report.push({ code: 'missing-thread', id });
-    });
-  }
-
   return { document: sanitizedDocument, ranges, report };
 };

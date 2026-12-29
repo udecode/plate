@@ -21,29 +21,28 @@ import type { AuthoredMark } from './authored.internal';
 import { rootChildrenOf as readRoot } from './envelope.internal';
 import {
   adjacentTextPoint,
-  mapStage,
+  builtinsFor,
   isDeclaredMigrationTextProperty,
   isRecord,
   mapDocumentRoots,
   mapElements,
-  pathKey,
+  mapStage,
   mappedPath,
-  builtinsFor,
-  type StageResult,
+  pathKey,
+  withoutKeys,
   type PointEdge,
   type ReplacementPoint,
   type StageInput,
-  withoutKeys,
+  type StageResult,
 } from './v54-context.internal';
 import { drawingText, replacementText } from './v54-review.internal';
 
-const LEGACY_INPUT_TRIGGERS = new Map([
-  ['emoji_input', ':'],
-  ['footnoteInput', '[^'],
-  ['mention_input', '@'],
-  ['slash_input', '/'],
-]);
-type KeptChildIndex = number;
+const INPUT_TRIGGERS: Readonly<Record<string, string>> = {
+  emoji_input: ':',
+  footnoteInput: '[^',
+  mention_input: '@',
+  slash_input: '/',
+};
 type Replacement = Readonly<{
   caret: ReplacementPoint;
   elementIndex?: number;
@@ -54,37 +53,34 @@ type Replacement = Readonly<{
         text: (inner: readonly number[], offset: number) => ReplacementPoint;
       }>
   );
-type ChildMapping = KeptChildIndex | Replacement;
+type ChildMapping = number | Replacement;
 
-const shown = (value: unknown, fallback: string): string => {
-  if (value === null || value === undefined) return fallback;
-  if (Array.isArray(value)) return value.join(',');
-  if (typeof value === 'object') return '[object Object]';
+const shown = (v: unknown, fb: string): string =>
+  v == null
+    ? fb
+    : Array.isArray(v)
+      ? v.join(',')
+      : typeof v === 'object'
+        ? '[object Object]'
+        : typeof v === 'string'
+          ? v
+          : JSON.stringify(v);
 
-  return typeof value === 'string' ? value : JSON.stringify(value);
-};
-
-const drawingData = (drawing: ElementNode): Record<string, unknown> => {
-  const { data } = drawing;
-
-  return isRecord(data) ? data : {};
-};
-
-const hasContent = (input: ElementNode) =>
-  input.children.some((child) => !isTextNode(child) || child.text !== '');
+const drawingData = (d: ElementNode): Record<string, unknown> =>
+  isRecord(d.data) ? d.data : {};
+const hasContent = (el: ElementNode) =>
+  el.children.some((c) => !isTextNode(c) || c.text !== '');
 
 const lettersBefore = (
-  children: readonly Descendant[],
-  [index, ...inner]: readonly number[]
+  kids: readonly Descendant[],
+  [idx, ...inner]: readonly number[]
 ): number => {
-  const before = children
-    .slice(0, index)
-    .reduce((length, child) => length + nodeText(child).length, 0);
-  const child = children[index];
-
-  return inner.length > 0 && isElementNode(child)
-    ? before + lettersBefore(child.children, inner)
-    : before;
+  let len = 0;
+  for (let i = 0; i < idx; i++) len += nodeText(kids[i]).length;
+  const child = kids[idx];
+  return inner.length && isElementNode(child)
+    ? len + lettersBefore(child.children, inner)
+    : len;
 };
 
 export const migrateInputs = ({
@@ -96,67 +92,8 @@ export const migrateInputs = ({
     ? undefined
     : builtinsFor(target).elementType('codeBlock');
 
-  const drawing = (
-    source: ElementNode,
-    codeBlockType: string,
-    location: string
-  ): ElementNode => {
-    const { data: _data, ...input } = source;
-    const record = drawingData(source);
-    const authored = Reflect.get(input, 'authored') as
-      | readonly AuthoredMark[]
-      | undefined;
-
-    if (
-      authored?.some((mark) => mark.kind === 'format' && mark.key === 'data')
-    ) {
-      throw new Error(
-        `Plate v54 migration cannot keep the suggested change to the drawing at ${location}, because the code block it becomes has no data.`
-      );
-    }
-
-    return {
-      ...input,
-      children: [
-        Object.hasOwn(record, 'code')
-          ? drawingText(input, shown(record.code, ''))
-          : replacementText(input.children, nodeText(input), location),
-      ],
-      language: shown(record.drawingType, 'Mermaid').toLowerCase(),
-      type: codeBlockType,
-    };
-  };
-
-  const literal = (
-    input: ElementNode,
-    trigger: string,
-    previous: Descendant | undefined
-  ): Descendant[] => {
-    const storedTrigger = Reflect.get(input, 'trigger');
-    const value = Reflect.get(input, 'value');
-    const stored =
-      typeof storedTrigger === 'string' && storedTrigger !== ''
-        ? storedTrigger
-        : trigger;
-    const prefix =
-      stored === '[^' &&
-      previous !== undefined &&
-      isTextNode(previous) &&
-      previous.text.endsWith('[')
-        ? '^'
-        : stored;
-
-    if (hasContent(input)) return [{ text: prefix }, ...input.children];
-
-    return [
-      {
-        text: prefix + (typeof value === 'string' ? value : ''),
-      },
-    ];
-  };
-
   const visitChildren = (
-    children: readonly Descendant[],
+    kids: readonly Descendant[],
     from: readonly number[],
     to: readonly number[],
     root: string
@@ -165,66 +102,88 @@ export const migrateInputs = ({
     const mapping: ChildMapping[] = [];
     let changed = false;
 
-    children.forEach((child, index) => {
+    kids.forEach((child, idx) => {
       const at = next.length;
-
       if (
         drawingTarget &&
         isElementNode(child) &&
         child.type === 'code_drawing'
       ) {
-        const location = [
-          root === MAIN_ROOT_KEY ? 'children' : `roots.${root}`,
-          [...from, index].join('.children.'),
-        ].join('.');
-
+        const loc = `${root === MAIN_ROOT_KEY ? 'children' : `roots.${root}`}.${[...from, idx].join('.children.')}`;
+        const { data: _d, ...rest } = child;
+        const rec = drawingData(child);
+        const authored = Reflect.get(rest, 'authored') as
+          | readonly AuthoredMark[]
+          | undefined;
+        if (authored?.some((m) => m.kind === 'format' && m.key === 'data')) {
+          throw new Error(
+            `Plate v54 migration cannot keep the suggested change to the drawing at ${loc}, because the code block it becomes has no data.`
+          );
+        }
         const path = [...to, at, 0];
         const start = { offset: 0, path };
-
-        next.push(drawing(child, drawingTarget, location));
+        const hasCode = Object.hasOwn(rec, 'code');
+        const block: ElementNode = {
+          ...rest,
+          children: [
+            hasCode
+              ? drawingText(rest, shown(rec.code, ''))
+              : replacementText(rest.children, nodeText(rest), loc),
+          ],
+          language: shown(rec.drawingType, 'Mermaid').toLowerCase(),
+          type: drawingTarget,
+        };
+        next.push(block);
         mapping.push(
-          Object.hasOwn(drawingData(child), 'code')
+          hasCode
             ? {
                 caret: start,
                 elementIndex: at,
                 endEdge: start,
-                startEdge: { offset: nodeText(next[at]).length, path },
+                startEdge: { offset: nodeText(block).length, path },
               }
             : {
                 caret: start,
                 elementIndex: at,
-                text: (inner, offset) => ({
-                  offset: lettersBefore(child.children, inner) + offset,
+                text: (inner, off) => ({
+                  offset: lettersBefore(child.children, inner) + off,
                   path,
                 }),
               }
         );
         changed = true;
-
         return;
       }
 
-      const trigger = isElementNode(child)
-        ? LEGACY_INPUT_TRIGGERS.get(child.type)
-        : undefined;
-
-      if (trigger !== undefined && isElementNode(child)) {
-        const text = literal(child, trigger, next.at(-1));
+      const trig =
+        isElementNode(child) && Object.hasOwn(INPUT_TRIGGERS, child.type)
+          ? INPUT_TRIGGERS[child.type]
+          : undefined;
+      if (trig !== undefined && isElementNode(child)) {
+        const storedTrig = Reflect.get(child, 'trigger');
+        const stored =
+          typeof storedTrig === 'string' && storedTrig ? storedTrig : trig;
+        const prev = next.at(-1);
+        const prefix =
+          stored === '[^' && prev && isTextNode(prev) && prev.text.endsWith('[')
+            ? '^'
+            : stored;
+        const val = Reflect.get(child, 'value');
+        const text = hasContent(child)
+          ? [{ text: prefix }, ...child.children]
+          : [{ text: prefix + (typeof val === 'string' ? val : '') }];
         const last = text.at(-1);
-
         next.push(...text);
-
         const end = {
           offset: last && isTextNode(last) ? last.text.length : 0,
           path: [...to, next.length - 1],
         };
-
         mapping.push(
           hasContent(child)
             ? {
                 caret: end,
-                text: ([first, ...inner], offset) => ({
-                  offset,
+                text: ([first, ...inner], off) => ({
+                  offset: off,
                   path: [...to, at + 1 + first, ...inner],
                 }),
               }
@@ -235,284 +194,196 @@ export const migrateInputs = ({
               }
         );
         changed = true;
-
         return;
       }
 
       mapping.push(at);
-      if (at !== index) changed = true;
-
+      if (at !== idx) changed = true;
       if (isTextNode(child)) {
         next.push(child);
-
         return;
       }
-
-      const migrated = visitChildren(
+      const mig = visitChildren(
         child.children,
-        [...from, index],
+        [...from, idx],
         [...to, at],
         root
       );
-
       next.push(
-        migrated === child.children
-          ? child
-          : { ...child, children: [...migrated] }
+        mig === child.children ? child : { ...child, children: [...mig] }
       );
-      if (migrated !== child.children) changed = true;
+      if (mig !== child.children) changed = true;
     });
 
-    if (!changed) return children;
-
+    if (!changed) return kids;
     childMappings.set(pathKey(root, from), mapping);
-
     return next;
   };
 
-  const migratedDoc = mapDocumentRoots(document, (rootChildren, root) =>
-    visitChildren(rootChildren, [], [], root)
+  const migratedDoc = mapDocumentRoots(document, (rc, r) =>
+    visitChildren(rc, [], [], r)
   );
-
   if (migratedDoc === document) return { document };
 
-  const mapPoint = (point: Point, edge: PointEdge): Point => {
-    const root = point.root ?? MAIN_ROOT_KEY;
+  const mapPoint = (pt: Point, edge: PointEdge): Point => {
+    const root = pt.root ?? MAIN_ROOT_KEY;
     const path: number[] = [];
-
-    for (const [depth, index] of point.path.entries()) {
-      const mapped = childMappings.get(
-        pathKey(root, point.path.slice(0, depth))
-      )?.[index];
-
-      if (mapped === undefined) {
-        path.push(index);
-        continue;
+    for (let d = 0; d < pt.path.length; d++) {
+      const idx = pt.path[d];
+      const m = childMappings.get(pathKey(root, pt.path.slice(0, d)))?.[idx];
+      if (m === undefined) path.push(idx);
+      else if (typeof m === 'number') path.push(m);
+      else {
+        const l =
+          edge === 'caret'
+            ? m.caret
+            : 'text' in m
+              ? m.text(pt.path.slice(d + 1), pt.offset)
+              : edge === 'start'
+                ? m.startEdge
+                : m.endEdge;
+        return { ...pt, offset: l.offset, path: [...l.path] };
       }
-      if (typeof mapped === 'number') {
-        path.push(mapped);
-        continue;
-      }
-
-      const landing =
-        edge === 'caret'
-          ? mapped.caret
-          : 'text' in mapped
-            ? mapped.text(point.path.slice(depth + 1), point.offset)
-            : edge === 'start'
-              ? mapped.startEdge
-              : mapped.endEdge;
-
-      return { ...point, offset: landing.offset, path: [...landing.path] };
     }
-
-    return { ...point, path };
+    return { ...pt, path };
   };
 
-  const mapElementPath = (root: string, source: Path): Path | null => {
+  const mapEl = (root: string, src: Path): Path | null => {
     const path: number[] = [];
-
-    for (const [depth, index] of source.entries()) {
-      const mapped = childMappings.get(pathKey(root, source.slice(0, depth)))?.[
-        index
-      ];
-
-      if (mapped === undefined) {
-        path.push(index);
-        continue;
-      }
-      if (typeof mapped === 'number') {
-        path.push(mapped);
-        continue;
-      }
-      if (depth === source.length - 1 && mapped.elementIndex !== undefined) {
-        path.push(mapped.elementIndex);
-
-        return path;
-      }
-
-      return null;
+    for (let d = 0; d < src.length; d++) {
+      const idx = src[d];
+      const m = childMappings.get(pathKey(root, src.slice(0, d)))?.[idx];
+      if (m === undefined) path.push(idx);
+      else if (typeof m === 'number') path.push(m);
+      else if (d === src.length - 1 && m.elementIndex !== undefined) {
+        return [...path, m.elementIndex];
+      } else return null;
     }
-
     return path;
   };
-
-  return {
-    document: migratedDoc,
-    ...mapStage(mapPoint, mapElementPath),
-  };
+  return { document: migratedDoc, ...mapStage(mapPoint, mapEl) };
 };
-
-type CodePointMapping = Readonly<{ offset: number; path: Path }>;
 
 export const migrateCodeBlocks = ({
   document,
   target,
 }: StageInput): StageResult => {
   const codeBlockType = builtinsFor(target).elementType('codeBlock');
-
   if (!codeBlockType) return { document };
+  const pointMap = new Map<string, Readonly<{ offset: number; path: Path }>>();
+  const flattened = new Map<string, Path[]>();
 
-  const pointMappings = new Map<string, CodePointMapping>();
-  const flattenedBlocks = new Map<string, Path[]>();
-  const collectPointMappings = (
-    input: Descendant,
+  const collect = (
+    node: Descendant,
     path: Path,
     targetPath: Path,
     root: string,
-    offset: number
-  ): number => {
-    if (isTextNode(input)) {
-      pointMappings.set(pathKey(root, path), {
-        offset,
-        path: targetPath,
-      });
+    off: number
+  ): number =>
+    isTextNode(node)
+      ? (pointMap.set(pathKey(root, path), { offset: off, path: targetPath }),
+        off + node.text.length)
+      : node.children.reduce(
+          (o, c, i) => collect(c, [...path, i], targetPath, root, o),
+          off
+        );
 
-      return offset + input.text.length;
-    }
-
-    return input.children.reduce(
-      (nextOffset, child, index) =>
-        collectPointMappings(
-          child,
-          [...path, index],
-          targetPath,
-          root,
-          nextOffset
-        ),
-      offset
-    );
-  };
-  const isDisallowedDeclaredCodeTextProperty = (
-    key: string,
+  const isDisallowed = (
+    k: string,
     ancestors: readonly string[],
     root: string
   ) =>
-    isDeclaredMigrationTextProperty(target, key) &&
+    isDeclaredMigrationTextProperty(target, k) &&
     !target.schema.property({
       ancestors,
-      key,
+      key: k,
       placement: 'text',
       root: root === MAIN_ROOT_KEY ? null : root,
       type: codeBlockType,
     });
-  const stripDisallowedCodeText = (
+
+  const stripText = (
     child: TextNode,
     ancestors: readonly string[],
     root: string
   ): TextNode => {
     let changed = false;
     const next: Record<string, unknown> = { text: child.text };
-
-    for (const [key, value] of Object.entries(child)) {
-      if (key === 'text') continue;
-      if (isDisallowedDeclaredCodeTextProperty(key, ancestors, root)) {
+    for (const [k, v] of Object.entries(child)) {
+      if (k === 'text') continue;
+      if (isDisallowed(k, ancestors, root)) {
         changed = true;
         continue;
       }
-      if (key === 'authored' && Array.isArray(value)) {
-        const filtered = (value as readonly AuthoredMark[]).filter(
-          (mark) =>
-            mark.kind !== 'format' ||
-            (typeof mark.key === 'string' &&
-              !isDisallowedDeclaredCodeTextProperty(mark.key, ancestors, root))
+      if (k === 'authored' && Array.isArray(v)) {
+        const kept = (v as readonly AuthoredMark[]).filter(
+          (m) =>
+            m.kind !== 'format' ||
+            (typeof m.key === 'string' && !isDisallowed(m.key, ancestors, root))
         );
-
-        if (filtered.length !== value.length) changed = true;
-
-        if (filtered.length > 0) next[key] = filtered;
-
+        if (kept.length !== v.length) changed = true;
+        if (kept.length) next[k] = kept;
         continue;
       }
-      next[key] = value;
+      next[k] = v;
     }
-
     return changed ? (next as TextNode) : child;
   };
+
   const migrated = mapElements(document, (input, path, root, ancestors) => {
     if (input.type !== codeBlockType) return undefined;
-    const location = `${
-      root === MAIN_ROOT_KEY ? 'children' : `roots.${root}`
-    }.${path.join('.children.')}`;
-    if (
-      input.children.length > 0 &&
-      input.children.every((child) => isTextNode(child))
-    ) {
+    const loc = `${root === MAIN_ROOT_KEY ? 'children' : `roots.${root}`}.${path.join('.children.')}`;
+    if (input.children.length && input.children.every(isTextNode)) {
       let changed = false;
-      const children = input.children.map((child) => {
-        const nextChild = stripDisallowedCodeText(child, ancestors, root);
-
-        if (nextChild !== child) changed = true;
-
-        return nextChild;
+      const kids = input.children.map((c) => {
+        const nc = stripText(c, ancestors, root);
+        if (nc !== c) changed = true;
+        return nc;
       });
-
-      return changed ? { ...input, children } : input;
+      return changed ? { ...input, children: kids } : input;
     }
-
-    if (!input.children.every((child) => isElementNode(child))) {
+    if (!input.children.every(isElementNode)) {
       throw new Error(
-        `Plate v54 migration cannot flatten code block at ${location}: expected legacy line elements.`
+        `Plate v54 migration cannot flatten code block at ${loc}: expected legacy line elements.`
       );
     }
-
-    let offset = 0;
-
-    input.children.forEach((line, index) => {
-      offset = collectPointMappings(
-        line,
-        [...path, index],
-        [...path, 0],
-        root,
-        offset
-      );
-      if (index < input.children.length - 1) offset += 1;
+    let off = 0;
+    input.children.forEach((line, i) => {
+      off = collect(line, [...path, i], [...path, 0], root, off);
+      if (i < input.children.length - 1) off += 1;
     });
-    const blocks = flattenedBlocks.get(root);
-
-    if (blocks) blocks.push(path);
-    else flattenedBlocks.set(root, [path]);
-
+    const list = flattened.get(root);
+    if (list) list.push(path);
+    else flattened.set(root, [path]);
     return {
       ...input,
       children: [
         replacementText(
           input.children,
-          input.children.map((child) => nodeText(child)).join('\n'),
-          location
+          input.children.map(nodeText).join('\n'),
+          loc
         ),
       ],
     };
   });
+
   if (migrated === document) return { document };
-
-  const mapPoint = (point: Point): Point => {
-    const mapping = pointMappings.get(
-      pathKey(point.root ?? MAIN_ROOT_KEY, point.path)
-    );
-
-    return mapping
-      ? {
-          ...point,
-          offset: mapping.offset + point.offset,
-          path: [...mapping.path],
-        }
-      : point;
-  };
-
   return {
     document: migrated,
-    ...mapStage(mapPoint, (root, source) => {
-      const blocks = flattenedBlocks.get(root);
-
-      return blocks?.some((blockPath) => pathIsAncestor(blockPath, source))
-        ? null
-        : source;
-    }),
+    ...mapStage(
+      (pt: Point) => {
+        const m = pointMap.get(pathKey(pt.root ?? MAIN_ROOT_KEY, pt.path));
+        return m
+          ? { ...pt, offset: m.offset + pt.offset, path: [...m.path] }
+          : pt;
+      },
+      (root, src) =>
+        flattened.get(root)?.some((bp) => pathIsAncestor(bp, src)) ? null : src
+    ),
   };
 };
 
-type TextPointMapping =
+type UrlPointMap =
   | Readonly<{ kind: 'moved'; path: Path }>
   | Readonly<{
       first: ReplacementPoint;
@@ -521,42 +392,39 @@ type TextPointMapping =
     }>
   | Readonly<{ index: number; kind: 'removed'; parent: Path; root: string }>;
 
-const sanitizeElementStyle = (element: ElementNode): ElementNode => {
-  if (!Object.hasOwn(element, 'style')) return element;
-  const raw = Reflect.get(element, 'style');
+const STYLE_MARKS = new Set([
+  'backgroundColor',
+  'color',
+  'fontFamily',
+  'fontSize',
+]);
 
+const sanitizeStyle = (el: ElementNode): ElementNode => {
+  if (!Object.hasOwn(el, 'style')) return el;
+  const raw = Reflect.get(el, 'style');
   if (typeof raw === 'string') {
     const clean = sanitizeInterchangeStyleString(raw);
-
-    if (clean === raw) return element;
-    const rest = withoutKeys(element, ['style']);
-
-    return clean.length > 0 ? { ...rest, style: clean } : rest;
+    if (clean === raw) return el;
+    const rest = withoutKeys(el, ['style']);
+    return clean.length ? { ...rest, style: clean } : rest;
   }
   if (isRecord(raw)) {
     let changed = false;
-    const cleanStyle: Record<string, unknown> = {};
-
-    for (const [sk, sv] of Object.entries(raw)) {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw)) {
       if (
-        !isSafeObjectKey(sk) ||
-        isForbiddenCssProperty(sk) ||
-        (typeof sv === 'string' && !isSafeInterchangeCssValue(sv, sk))
+        !isSafeObjectKey(k) ||
+        isForbiddenCssProperty(k) ||
+        (typeof v === 'string' && !isSafeInterchangeCssValue(v, k))
       ) {
         changed = true;
-        continue;
-      }
-      cleanStyle[sk] = sv;
+      } else clean[k] = v;
     }
-    if (!changed) return element;
-    const rest = withoutKeys(element, ['style']);
-
-    return Object.keys(cleanStyle).length > 0
-      ? { ...rest, style: cleanStyle }
-      : rest;
+    if (!changed) return el;
+    const rest = withoutKeys(el, ['style']);
+    return Object.keys(clean).length ? { ...rest, style: clean } : rest;
   }
-
-  return element;
+  return el;
 };
 
 export const migrateUrls = ({ document, target }: StageInput): StageResult => {
@@ -565,154 +433,141 @@ export const migrateUrls = ({ document, target }: StageInput): StageResult => {
   const linkType = elementType('link');
   const paragraphType = elementType('paragraph') ?? 'paragraph';
 
-  const rejects = (element: ElementNode, key: string) => {
-    const value = Reflect.get(element, key);
-    const validate = target.schema.property({
+  const rejects = (el: ElementNode, key: string) => {
+    const v = Reflect.get(el, key);
+    const val = target.schema.property({
       key,
       placement: 'element',
-      type: element.type,
+      type: el.type,
     })?.value.validate;
-
     return (
-      Object.hasOwn(element, key) &&
-      typeof value === 'string' &&
-      validate !== undefined &&
-      !validate(value)
+      Object.hasOwn(el, key) &&
+      typeof v === 'string' &&
+      val !== undefined &&
+      !val(v)
     );
   };
-  const rejectsLinkHref = (element: ElementNode) => {
-    if (!Object.hasOwn(element, 'href')) return false;
-    const href = Reflect.get(element, 'href');
-
-    if (typeof href !== 'string') return false;
-
-    return href !== '' && sanitizeInterchangeUrl(href, 'navigation') === null;
+  const rejectsHref = (el: ElementNode) => {
+    if (!Object.hasOwn(el, 'href')) return false;
+    const h = Reflect.get(el, 'href');
+    return (
+      typeof h === 'string' &&
+      h !== '' &&
+      sanitizeInterchangeUrl(h, 'navigation') === null
+    );
   };
-  const styleMarkKeys = new Set([
-    'backgroundColor',
-    'color',
-    'fontFamily',
-    'fontSize',
-  ]);
-  const isUnsafeStyleMarkValue = (key: string, value: unknown): boolean => {
-    if (!styleMarkKeys.has(key) || typeof value !== 'string') return false;
-    const validate = target.schema.property({
-      key,
-      placement: 'text',
-    })?.value.validate;
-
-    return validate !== undefined && !validate(value);
+  const unsafeStyle = (k: string, v: unknown) => {
+    if (!STYLE_MARKS.has(k) || typeof v !== 'string') return false;
+    const val = target.schema.property({ key: k, placement: 'text' })?.value
+      .validate;
+    return val !== undefined && !val(v);
   };
-  const stripUnsafeStyleMarks = (leaf: TextNode): TextNode => {
+
+  const stripUnsafe = (leaf: TextNode): TextNode => {
     let next: Record<string, unknown> | undefined;
-
-    for (const key of styleMarkKeys) {
-      if (!Object.hasOwn(leaf, key)) continue;
-      if (isUnsafeStyleMarkValue(key, Reflect.get(leaf, key))) {
+    for (const k of STYLE_MARKS) {
+      if (Object.hasOwn(leaf, k) && unsafeStyle(k, Reflect.get(leaf, k))) {
         next ??= { ...leaf };
-        delete next[key];
+        delete next[k];
       }
     }
-
     const authored = Reflect.get(leaf, 'authored');
-
     if (Array.isArray(authored)) {
-      let authoredChanged = false;
-      const sanitized: unknown[] = [];
-
-      for (const entry of authored) {
+      let ac = false;
+      const out: unknown[] = [];
+      for (const e of authored) {
+        const key =
+          e && typeof e === 'object' && Reflect.get(e, 'kind') === 'format'
+            ? Reflect.get(e, 'key')
+            : undefined;
+        if (typeof key !== 'string' || !STYLE_MARKS.has(key)) {
+          out.push(e);
+          continue;
+        }
+        const hasB = Object.hasOwn(e, 'before');
+        const bBad = hasB && unsafeStyle(key, Reflect.get(e, 'before'));
+        const w = Reflect.get(e, 'write');
+        const wBad =
+          !!w &&
+          typeof w === 'object' &&
+          Reflect.get(w, 'kind') === 'set' &&
+          unsafeStyle(key, Reflect.get(w, 'value'));
+        if (!bBad && !wBad) {
+          out.push(e);
+          continue;
+        }
+        ac = true;
+        const nw = wBad ? { kind: 'remove' } : w;
         if (
-          !entry ||
-          typeof entry !== 'object' ||
-          Reflect.get(entry, 'kind') !== 'format'
-        ) {
-          sanitized.push(entry);
-          continue;
-        }
-        const key = Reflect.get(entry, 'key');
-
-        if (typeof key !== 'string' || !styleMarkKeys.has(key)) {
-          sanitized.push(entry);
-          continue;
-        }
-
-        const hasBefore = Object.hasOwn(entry, 'before');
-        const beforeUnsafe =
-          hasBefore &&
-          isUnsafeStyleMarkValue(key, Reflect.get(entry, 'before'));
-        const write = Reflect.get(entry, 'write');
-        const writeUnsafe =
-          !!write &&
-          typeof write === 'object' &&
-          Reflect.get(write, 'kind') === 'set' &&
-          isUnsafeStyleMarkValue(key, Reflect.get(write, 'value'));
-
-        if (!beforeUnsafe && !writeUnsafe) {
-          sanitized.push(entry);
-          continue;
-        }
-
-        authoredChanged = true;
-        const nextHasBefore = hasBefore && !beforeUnsafe;
-        const nextWrite = writeUnsafe ? { kind: 'remove' } : write;
-
-        if (
-          !nextHasBefore &&
-          nextWrite &&
-          typeof nextWrite === 'object' &&
-          Reflect.get(nextWrite, 'kind') === 'remove'
+          !(hasB && !bBad) &&
+          nw &&
+          typeof nw === 'object' &&
+          Reflect.get(nw, 'kind') === 'remove'
         ) {
           continue;
         }
-
-        const cleaned = { ...(entry as Record<string, unknown>) };
-
-        if (beforeUnsafe) delete cleaned.before;
-        if (writeUnsafe) cleaned.write = nextWrite;
-        sanitized.push(cleaned);
+        const c = { ...(e as Record<string, unknown>) };
+        if (bBad) delete c.before;
+        if (wBad) c.write = nw;
+        out.push(c);
       }
-
-      if (authoredChanged) {
+      if (ac) {
         next ??= { ...leaf };
-        if (sanitized.length > 0) next.authored = sanitized;
+        if (out.length) next.authored = out;
         else delete next.authored;
       }
     }
-
     return (next as TextNode | undefined) ?? leaf;
   };
-  const pointMappings = new Map<string, TextPointMapping>();
-  const elementTargets = new Map<string, Path | null>();
-  const recordedKeys: string[] = [];
+
+  const ptMap = new Map<string, UrlPointMap>();
+  const elTargets = new Map<string, Path | null>();
+  const recKeys: string[] = [];
+
+  const visitChildren = (
+    kids: readonly Descendant[],
+    from: Path,
+    to: Path,
+    root: string,
+    rec: boolean,
+    start = 0
+  ): readonly Descendant[] => {
+    let changed = false;
+    const next: Descendant[] = [];
+    kids.forEach((c, i) => {
+      const at = start + next.length;
+      const m = visitNode(c, [...from, i], [...to, at], root, rec || at !== i);
+      if (m.length !== 1 || m[0] !== c) changed = true;
+      next.push(...m);
+    });
+    return changed ? next : kids;
+  };
 
   const visitNode = (
     input: Descendant,
     from: Path,
     to: Path,
     root: string,
-    record: boolean
+    rec: boolean
   ): readonly Descendant[] => {
     if (isTextNode(input)) {
-      if (record) {
+      if (rec) {
         const key = pathKey(root, from);
-
-        pointMappings.set(key, { kind: 'moved', path: to });
-        recordedKeys.push(key);
+        ptMap.set(key, { kind: 'moved', path: to });
+        recKeys.push(key);
       }
-
-      return [stripUnsafeStyleMarks(input)];
+      return [stripUnsafe(input)];
     }
-
-    const isLegacyLink =
+    const isLegLink =
       input.type === linkType || (!linkType && input.type === 'a');
     const unwrap =
       (input.type === linkType &&
-        (rejects(input, 'url') || rejectsLinkHref(input))) ||
-      (isLegacyLink && rejectsLinkHref(input));
+        (rejects(input, 'url') || rejectsHref(input))) ||
+      (isLegLink && rejectsHref(input));
     const replace =
       !unwrap && mediaTypes.has(input.type) && rejects(input, 'url');
-    const recorded = recordedKeys.length;
-    const children = unwrap
+    const mark = recKeys.length;
+    const kids = unwrap
       ? visitChildren(
           input.children,
           from,
@@ -721,171 +576,82 @@ export const migrateUrls = ({ document, target }: StageInput): StageResult => {
           true,
           to.at(-1)
         )
-      : visitChildren(input.children, from, to, root, record || replace);
-
+      : visitChildren(input.children, from, to, root, rec || replace);
     if (unwrap) {
-      elementTargets.set(pathKey(root, from), null);
-
-      return children;
+      elTargets.set(pathKey(root, from), null);
+      return kids;
     }
-
-    let element: ElementNode =
-      children === input.children
-        ? input
-        : { ...input, children: [...children] };
-
-    element = sanitizeElementStyle(element);
-
+    const el: ElementNode = sanitizeStyle(
+      kids === input.children ? input : { ...input, children: [...kids] }
+    );
     if (replace) {
-      const label = Reflect.get(
-        element,
-        element.type === fileType ? 'name' : 'alt'
-      );
-      const caption = children.some(
-        (child) => !isTextNode(child) || child.text !== ''
-      );
-      const labelText =
-        !caption && typeof label === 'string' && label !== ''
-          ? label
+      const label = Reflect.get(el, el.type === fileType ? 'name' : 'alt');
+      const hasCap = kids.some((c) => !isTextNode(c) || c.text !== '');
+      const lbl =
+        !hasCap && typeof label === 'string' && label ? label : undefined;
+      const content = hasCap
+        ? [...kids]
+        : lbl !== undefined
+          ? [{ text: lbl }]
           : undefined;
-      const content = caption
-        ? [...children]
-        : labelText !== undefined
-          ? [{ text: labelText }]
-          : undefined;
-
-      elementTargets.set(pathKey(root, from), content ? to : null);
-      if (!caption) {
-        const removalParent = to.slice(0, -1);
-        const removalIndex = to.at(-1) ?? 0;
-
-        for (const key of recordedKeys.slice(recorded)) {
-          pointMappings.set(
-            key,
-            labelText !== undefined
+      elTargets.set(pathKey(root, from), content ? to : null);
+      if (!hasCap) {
+        const parent = to.slice(0, -1);
+        const index = to.at(-1) ?? 0;
+        for (const k of recKeys.slice(mark)) {
+          ptMap.set(
+            k,
+            lbl !== undefined
               ? {
                   first: { offset: 0, path: [...to, 0] },
                   kind: 'replaced',
-                  last: { offset: labelText.length, path: [...to, 0] },
+                  last: { offset: lbl.length, path: [...to, 0] },
                 }
-              : {
-                  index: removalIndex,
-                  kind: 'removed',
-                  parent: removalParent,
-                  root,
-                }
+              : { index, kind: 'removed', parent, root }
           );
         }
       }
-
       return content ? [{ children: content, type: paragraphType }] : [];
     }
-
-    if (record) elementTargets.set(pathKey(root, from), to);
-    if (mediaTypes.has(element.type) && rejects(element, 'sourceUrl')) {
-      return [withoutKeys(element, ['sourceUrl'])];
+    if (rec) elTargets.set(pathKey(root, from), to);
+    if (mediaTypes.has(el.type) && rejects(el, 'sourceUrl')) {
+      return [withoutKeys(el, ['sourceUrl'])];
     }
-
-    const urlProperty = target.schema.property({
+    const urlProp = target.schema.property({
       key: 'url',
       placement: 'element',
-      type: element.type,
+      type: el.type,
     });
-
-    if (urlProperty && !urlProperty.value.required && rejects(element, 'url')) {
-      return [withoutKeys(element, ['url'])];
-    }
-
-    return [element];
+    return urlProp && !urlProp.value.required && rejects(el, 'url')
+      ? [withoutKeys(el, ['url'])]
+      : [el];
   };
 
-  function visitChildren(
-    children: readonly Descendant[],
-    from: Path,
-    to: Path,
-    root: string,
-    record: boolean,
-    start = 0
-  ): readonly Descendant[] {
-    let changed = false;
-    const next: Descendant[] = [];
-
-    children.forEach((child, index) => {
-      const at = start + next.length;
-      const migrated = visitNode(
-        child,
-        [...from, index],
-        [...to, at],
-        root,
-        record || at !== index
-      );
-
-      if (migrated.length !== 1 || migrated[0] !== child) changed = true;
-      next.push(...migrated);
-    });
-
-    return changed ? next : children;
-  }
-
-  const migratedDoc = mapDocumentRoots(document, (rootChildren, root) =>
-    visitChildren(rootChildren, [], [], root, false)
+  const migratedDoc = mapDocumentRoots(document, (rc, r) =>
+    visitChildren(rc, [], [], r, false)
   );
-
   if (migratedDoc === document) return { document };
 
-  const rootChildrenOf = (root: string) => readRoot(migratedDoc, root) ?? [];
-
-  const mapPoint = (point: Point, edge: PointEdge): Point | null => {
-    const key = pathKey(point.root ?? MAIN_ROOT_KEY, point.path);
-    const mapping = pointMappings.get(key);
-
-    if (!mapping) return point;
-    if (mapping.kind === 'moved') return { ...point, path: [...mapping.path] };
-
-    if (mapping.kind === 'replaced') {
-      const landing = edge === 'start' ? mapping.last : mapping.first;
-
-      return { ...point, offset: landing.offset, path: [...landing.path] };
+  const mapPoint = (pt: Point, edge: PointEdge): Point | null => {
+    const m = ptMap.get(pathKey(pt.root ?? MAIN_ROOT_KEY, pt.path));
+    if (!m) return pt;
+    if (m.kind === 'moved') return { ...pt, path: [...m.path] };
+    if (m.kind === 'replaced') {
+      const l = edge === 'start' ? m.last : m.first;
+      return { ...pt, offset: l.offset, path: [...l.path] };
     }
-
-    const rootChildren = rootChildrenOf(mapping.root);
-    const landing =
+    const rc = readRoot(migratedDoc, m.root) ?? [];
+    const l =
       edge === 'start'
-        ? adjacentTextPoint(
-            rootChildren,
-            mapping.parent,
-            mapping.index,
-            'forward'
-          )
+        ? adjacentTextPoint(rc, m.parent, m.index, 'forward')
         : edge === 'end'
-          ? adjacentTextPoint(
-              rootChildren,
-              mapping.parent,
-              mapping.index,
-              'backward'
-            )
-          : (adjacentTextPoint(
-              rootChildren,
-              mapping.parent,
-              mapping.index,
-              'backward'
-            ) ??
-            adjacentTextPoint(
-              rootChildren,
-              mapping.parent,
-              mapping.index,
-              'forward'
-            ));
-
-    return landing
-      ? { ...point, offset: landing.offset, path: [...landing.path] }
-      : null;
+          ? adjacentTextPoint(rc, m.parent, m.index, 'backward')
+          : (adjacentTextPoint(rc, m.parent, m.index, 'backward') ??
+            adjacentTextPoint(rc, m.parent, m.index, 'forward'));
+    return l ? { ...pt, offset: l.offset, path: [...l.path] } : null;
   };
-
   return {
     document: migratedDoc,
-    ...mapStage(mapPoint, (root, source) =>
-      mappedPath(elementTargets, root, source)
-    ),
+    ...mapStage(mapPoint, (r, src) => mappedPath(elTargets, r, src)),
   };
 };

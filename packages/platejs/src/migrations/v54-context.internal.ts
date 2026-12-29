@@ -24,7 +24,7 @@ import type {
   DocumentMigrationTarget,
 } from './document-migrations';
 import { deriveDocumentValue, type Value } from './envelope.internal';
-import type { PropertyRule, MigrationSchema } from './schema-builtins.internal';
+import type { MigrationSchema, PropertyRule } from './schema-plugins.internal';
 
 export const V53_VOID_ELEMENT_TYPES = new Set(
   'audio code_drawing date emoji_input equation excalidraw file footnoteInput footnoteReference hr img inline_equation media_embed mention mention_input placeholder slash_input tag toc video'.split(
@@ -72,10 +72,12 @@ export const unchanged = [
   'toggle',
   'video',
 ] as const;
+
 type V53ElementOwner =
   | (typeof aliases)[keyof typeof aliases]
   | (typeof unchanged)[number];
 const migrationSchemas = new WeakMap<object, MigrationSchema>();
+
 export const registerMigrationBindings = (
   target: object,
   schema: MigrationSchema
@@ -95,10 +97,9 @@ const requireSchema = (target: object) => {
   }
   return schema;
 };
+
 export const isDeclaredMigrationTextProperty = (target: object, key: string) =>
   requireSchema(target).declaresText(key);
-const getMigrationBinding = (target: object, family: string) =>
-  requireSchema(target).modelBindings.get(family);
 
 const retiredOwners = new Set([
   'aiChat',
@@ -116,19 +117,16 @@ const MEDIA_OWNERS = [
 ] as const satisfies readonly V53ElementOwner[];
 
 export const builtinsFor = (target: DocumentMigrationTarget) => {
-  const typeOf = (family: string) =>
-    getMigrationBinding(target, family)?.elementType ?? undefined;
-  const propertyIdsOf = (family: string) =>
-    new Set(getMigrationBinding(target, family)?.propertyIds);
+  const binding = (family: string) =>
+    requireSchema(target).modelBindings.get(family);
+  const typeOf = (family: string) => binding(family)?.elementType ?? undefined;
+  const propIds = (family: string) => new Set(binding(family)?.propertyIds);
   const elementType = (owner: V53ElementOwner) =>
     retiredOwners.has(owner) ? undefined : typeOf(owner);
   const elementTypes = (owners: readonly V53ElementOwner[]) =>
     new Set(
-      owners
-        .map(elementType)
-        .filter((type): type is string => type !== undefined)
+      owners.map(elementType).filter((t): t is string => t !== undefined)
     );
-
   return {
     board: {
       arrow: typeOf('boardArrow'),
@@ -140,17 +138,17 @@ export const builtinsFor = (target: DocumentMigrationTarget) => {
       text: typeOf('boardText'),
     },
     declared: {
-      indent: propertyIdsOf('indent'),
-      lineHeight: propertyIdsOf('lineHeight'),
-      list: propertyIdsOf('list'),
-      textAlign: propertyIdsOf('textAlign'),
+      indent: propIds('indent'),
+      lineHeight: propIds('lineHeight'),
+      list: propIds('list'),
+      textAlign: propIds('textAlign'),
     },
     detailsSummaryType: typeOf('detailsSummary'),
     detailsType: typeOf('details'),
     elementType,
     equationTypes: elementTypes(['equation', 'inlineEquation']),
     mediaTypes: elementTypes(MEDIA_OWNERS),
-    scriptKey: getMigrationBinding(target, 'script')?.propertyKey ?? undefined,
+    scriptKey: binding('script')?.propertyKey ?? undefined,
   };
 };
 
@@ -160,48 +158,43 @@ export type NodeContext = Readonly<{
 }>;
 
 export const propertyOwnership = (target: DocumentMigrationTarget) => {
-  const currentProperty = (
+  const prop = (
     type: string,
     key: string,
-    context: NodeContext,
+    ctx: NodeContext,
     placement: 'element' | 'text'
   ): PropertyRule | null =>
     target.schema.property({
-      ancestors: context.ancestors,
+      ancestors: ctx.ancestors,
       key,
       placement,
-      root: context.root,
+      root: ctx.root,
       type,
     });
-
   return {
     declares: (
       declared: ReadonlySet<string>,
       type: string,
       key: string,
-      context: NodeContext
+      ctx: NodeContext
     ) => {
-      const property = currentProperty(type, key, context, 'element');
-
-      return property !== null && declared.has(property.id);
+      const p = prop(type, key, ctx, 'element');
+      return p !== null && declared.has(p.id);
     },
-    ownsProperty: (type: string, key: string, context: NodeContext) =>
-      currentProperty(type, key, context, 'element') !== null,
-    ownsTextProperty: (
-      parentType: string,
-      key: string,
-      parentContext: NodeContext
-    ) => currentProperty(parentType, key, parentContext, 'text') !== null,
+    ownsProperty: (type: string, key: string, ctx: NodeContext) =>
+      prop(type, key, ctx, 'element') !== null,
+    ownsTextProperty: (parentType: string, key: string, ctx: NodeContext) =>
+      prop(parentType, key, ctx, 'text') !== null,
     renameElementProperty: (
       element: ElementNode,
       from: string,
       to: string,
       location: string,
-      context: NodeContext
+      ctx: NodeContext
     ): ElementNode => {
       if (
         !Object.hasOwn(element, from) ||
-        currentProperty(element.type, from, context, 'element') !== null
+        prop(element.type, from, ctx, 'element') !== null
       ) {
         return element;
       }
@@ -210,60 +203,52 @@ export const propertyOwnership = (target: DocumentMigrationTarget) => {
           `Plate v53 migration collision at ${location}: properties "${from}" and "${to}" are both present.`
         );
       }
-
       const next: Record<string, unknown> = { ...element };
-      const value = next[from];
-
+      next[to] = next[from];
       delete next[from];
-      next[to] = value;
-
       return next as ElementNode;
     },
   };
 };
 
 export type PropertyOwnership = ReturnType<typeof propertyOwnership>;
-
 export type PointEdge = 'caret' | 'end' | 'start';
-
 export type ReplacementPoint = Readonly<{ offset: number; path: Path }>;
-
 export type StageResult = Readonly<{
   document: DocumentValue;
   mapRange?: (range: Range) => Range | null;
   mapSelection?: (selection: Selection) => Selection | null;
 }>;
+export type StageInput = Pick<DocumentMigrationContext, 'document' | 'target'>;
 
+export function v54Fail(msg: string): never {
+  throw new Error(`Plate v54 migration ${msg}`);
+}
 export const pathKey = (root: string, path: readonly number[]) =>
   `${root}:${path.join('.')}`;
-
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-export const hasText = (value: unknown): value is string =>
-  typeof value === 'string' && value.trim().length > 0;
-
-export const describeValue = (value: unknown): string =>
-  typeof value === 'string' ? value : (JSON.stringify(value) ?? 'unknown');
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+export const hasText = (v: unknown): v is string =>
+  typeof v === 'string' && v.trim().length > 0;
+export const describeValue = (v: unknown): string =>
+  typeof v === 'string' ? v : (JSON.stringify(v) ?? 'unknown');
 
 export const withoutKeys = <T extends Readonly<Record<string, unknown>>>(
-  properties: T,
+  obj: T,
   keys: readonly string[]
 ): T => {
-  if (!keys.some((key) => Object.hasOwn(properties, key))) return properties;
-  const next: Record<string, unknown> = { ...properties };
-
-  for (const key of keys) delete next[key];
-
+  if (!keys.some((k) => Object.hasOwn(obj, k))) return obj;
+  const next: Record<string, unknown> = { ...obj };
+  for (const k of keys) delete next[k];
   return next as T;
 };
 
 export const forEachDocumentRoot = (
-  document: DocumentValue,
+  doc: DocumentValue,
   visit: (children: Value, root: string) => void
 ): void => {
-  visit(document.children, MAIN_ROOT_KEY);
-  for (const [root, children] of Object.entries(document.roots ?? {})) {
+  visit(doc.children, MAIN_ROOT_KEY);
+  for (const [root, children] of Object.entries(doc.roots ?? {})) {
     visit(children, root);
   }
 };
@@ -274,7 +259,6 @@ export const mappedPath = (
   source: Path
 ): Path | null => {
   const key = pathKey(root, source);
-
   return targets.has(key) ? (targets.get(key) ?? null) : source;
 };
 
@@ -284,24 +268,21 @@ export const edgeTextPoint = (
   edge: 'first' | 'last'
 ): ReplacementPoint => {
   const path = [...parentPath];
-  let current = children;
-
-  while (current.length > 0) {
-    const index = edge === 'first' ? 0 : current.length - 1;
-    const node = current[index];
-
-    path.push(index);
+  let cur = children;
+  while (cur.length > 0) {
+    const idx = edge === 'first' ? 0 : cur.length - 1;
+    const node = cur[idx];
+    path.push(idx);
     if (isTextNode(node)) {
       return { offset: edge === 'first' ? 0 : node.text.length, path };
     }
     if (!isElementNode(node)) break;
-    current = node.children;
+    cur = node.children;
   }
-
   return { offset: 0, path };
 };
 
-const findEdgeTextInNode = (
+const findEdgeText = (
   node: Descendant | undefined,
   path: Path,
   edge: 'first' | 'last'
@@ -311,31 +292,13 @@ const findEdgeTextInNode = (
     return { offset: edge === 'first' ? 0 : node.text.length, path };
   }
   if (!isElementNode(node)) return null;
-
-  const { children } = node;
-
   const first = edge === 'first';
-  for (let i = 0; i < children.length; i++) {
-    const index = first ? i : children.length - 1 - i;
-    const found = findEdgeTextInNode(children[index], [...path, index], edge);
+  for (let i = 0; i < node.children.length; i++) {
+    const idx = first ? i : node.children.length - 1 - i;
+    const found = findEdgeText(node.children[idx], [...path, idx], edge);
     if (found) return found;
   }
   return null;
-};
-const childrenAtPath = (
-  rootChildren: readonly Descendant[],
-  parentPath: readonly number[]
-): readonly Descendant[] => {
-  let current = rootChildren;
-
-  for (const index of parentPath) {
-    const node = current[index];
-
-    if (!node || !isElementNode(node)) return [];
-    current = node.children;
-  }
-
-  return current;
 };
 
 export const adjacentTextPoint = (
@@ -344,132 +307,103 @@ export const adjacentTextPoint = (
   index: number,
   direction: 'backward' | 'forward'
 ): ReplacementPoint | null => {
-  let currentParent = parentPath;
-  let currentIndex = index;
-
+  let curParent = parentPath;
+  let curIndex = index;
+  const back = direction === 'backward';
   for (;;) {
-    const siblings = childrenAtPath(rootChildren, currentParent);
-
-    const back = direction === 'backward';
+    let siblings: readonly Descendant[] = rootChildren;
+    for (const idx of curParent) {
+      const n = siblings[idx];
+      if (!n || !isElementNode(n)) {
+        siblings = [];
+        break;
+      }
+      siblings = n.children;
+    }
     for (
-      let i = back ? currentIndex - 1 : currentIndex;
+      let i = back ? curIndex - 1 : curIndex;
       back ? i >= 0 : i < siblings.length;
       i += back ? -1 : 1
     ) {
-      const found = findEdgeTextInNode(
+      const found = findEdgeText(
         siblings[i],
-        [...currentParent, i],
+        [...curParent, i],
         back ? 'last' : 'first'
       );
       if (found) return found;
     }
-    const parentIndex = currentParent.at(-1);
-
-    if (parentIndex === undefined) return null;
-
-    currentParent = currentParent.slice(0, -1);
-    currentIndex = direction === 'backward' ? parentIndex : parentIndex + 1;
+    const parentIdx = curParent.at(-1);
+    if (parentIdx === undefined) return null;
+    curParent = curParent.slice(0, -1);
+    curIndex = back ? parentIdx : parentIdx + 1;
   }
 };
 
 export const mapDocumentRoots = (
-  document: DocumentValue,
+  doc: DocumentValue,
   migrateRoot: (children: Value, root: string) => Value
 ): DocumentValue => {
-  const children = migrateRoot(document.children, MAIN_ROOT_KEY);
-  let { roots } = document;
-
+  const children = migrateRoot(doc.children, MAIN_ROOT_KEY);
+  let { roots } = doc;
   if (roots) {
     let changed = false;
     const next = Object.fromEntries(
-      Object.entries(roots).map(([root, rootChildren]) => {
-        const migrated = migrateRoot(rootChildren, root);
-
-        if (migrated !== rootChildren) changed = true;
-
-        return [root, migrated];
+      Object.entries(roots).map(([r, rc]) => {
+        const m = migrateRoot(rc, r);
+        if (m !== rc) changed = true;
+        return [r, m];
       })
     );
-
     if (changed) roots = next;
   }
-
-  return children === document.children && roots === document.roots
-    ? document
-    : deriveDocumentValue(document, { children, ...(roots ? { roots } : {}) });
+  return children === doc.children && roots === doc.roots
+    ? doc
+    : deriveDocumentValue(doc, { children, ...(roots ? { roots } : {}) });
 };
 
-const createRangeMapper =
-  (mapPoint: (point: Point, edge: PointEdge) => Point | null) =>
-  (range: Range): Range | null => {
-    const backward = rangeIsBackward(range);
-    const anchor = mapPoint(range.anchor, backward ? 'end' : 'start');
-    const focus = mapPoint(range.focus, backward ? 'start' : 'end');
-
-    return anchor && focus ? { anchor, focus } : null;
-  };
-
-const mapNodeSelectionPaths = (
-  selection: NodeSelection,
+const mapNodeSelection = (
+  sel: NodeSelection,
   resolvePath: (root: string, path: Path) => Path | null
 ): Selection | null => {
-  const selectionRoot = plateSelectionRoot(selection);
-  const root = selectionRoot ?? MAIN_ROOT_KEY;
-  const mappedEntries = selection.paths.map((source) => ({
+  const selRoot = plateSelectionRoot(sel);
+  const root = selRoot ?? MAIN_ROOT_KEY;
+  const entries = sel.paths.map((source) => ({
     mapped: resolvePath(root, source),
     source,
   }));
-  const paths = mappedEntries.flatMap(({ mapped }) =>
-    mapped ? [[...mapped]] : []
-  );
-  const first = paths[0];
-
-  if (!first) return null;
-
-  const rootOptions =
-    selectionRoot === undefined ? ({} as const) : { root: selectionRoot };
-  const canonical = selectionNodes([first, ...paths.slice(1)], {
+  const paths = entries.flatMap(({ mapped }) => (mapped ? [[...mapped]] : []));
+  if (!paths.length) return null;
+  const rootOpts = selRoot === undefined ? ({} as const) : { root: selRoot };
+  const canonical = selectionNodes([paths[0], ...paths.slice(1)], {
     mode: 'block',
-    ...rootOptions,
+    ...rootOpts,
   });
-  const anchorSource = selection.anchorPath ?? selection.paths[0];
-  const focusSource =
-    selection.focusPath ?? selection.paths.at(-1) ?? anchorSource;
-  const backward = pathCompare(anchorSource, focusSource) > 0;
-  const firstPath = canonical.paths[0];
-  const lastPath = canonical.paths.at(-1) ?? firstPath;
-  const resolveEndpoint = (source: Path, fallback: Path) => {
-    const mapped = mappedEntries.find(({ source: candidate }) =>
-      pathEquals(candidate, source)
-    )?.mapped;
-
-    if (!mapped) return fallback;
-
+  const aSrc = sel.anchorPath ?? sel.paths[0];
+  const fSrc = sel.focusPath ?? sel.paths.at(-1) ?? aSrc;
+  const back = pathCompare(aSrc, fSrc) > 0;
+  const first = canonical.paths[0];
+  const last = canonical.paths.at(-1) ?? first;
+  const endOf = (src: Path, fb: Path) => {
+    const m = entries.find((e) => pathEquals(e.source, src))?.mapped;
     return (
-      canonical.paths.find(
-        (path) => pathEquals(path, mapped) || pathIsAncestor(path, mapped)
-      ) ?? fallback
+      (m &&
+        canonical.paths.find(
+          (p) => pathEquals(p, m) || pathIsAncestor(p, m)
+        )) ||
+      fb
     );
   };
-
-  const anchorPath = resolveEndpoint(
-    anchorSource,
-    backward ? lastPath : firstPath
-  );
-  const focusPath = resolveEndpoint(
-    focusSource,
-    backward ? firstPath : lastPath
-  );
-
-  const includeEndpoints =
-    selection.anchorPath !== undefined || selection.focusPath !== undefined;
-
   return {
-    ...(includeEndpoints ? { anchorPath, focusPath } : {}),
+    ...(sel.anchorPath !== undefined || sel.focusPath !== undefined
+      ? {
+          anchorPath: endOf(aSrc, back ? last : first),
+          focusPath: endOf(fSrc, back ? first : last),
+        }
+      : {}),
     kind: 'node',
-    ...(selection.mode !== undefined ? { mode: selection.mode } : {}),
+    ...(sel.mode !== undefined ? { mode: sel.mode } : {}),
     paths: canonical.paths,
-    ...rootOptions,
+    ...rootOpts,
   };
 };
 
@@ -477,38 +411,35 @@ export const mapStage = (
   mapPoint: (point: Point, edge: PointEdge) => Point | null,
   resolveNodePath?: (root: string, path: Path) => Path | null
 ): Pick<Required<StageResult>, 'mapRange' | 'mapSelection'> => ({
-  mapRange: createRangeMapper(mapPoint),
-  mapSelection: (selection) => {
-    if (!selection) return selection;
-    if (isRange(selection)) {
-      const anchor = mapPoint(selection.anchor, 'caret');
-      const focus = mapPoint(selection.focus, 'caret');
-
+  mapRange: (range: Range) => {
+    const back = rangeIsBackward(range);
+    const anchor = mapPoint(range.anchor, back ? 'end' : 'start');
+    const focus = mapPoint(range.focus, back ? 'start' : 'end');
+    return anchor && focus ? { anchor, focus } : null;
+  },
+  mapSelection: (sel) => {
+    if (!sel) return sel;
+    if (isRange(sel)) {
+      const anchor = mapPoint(sel.anchor, 'caret');
+      const focus = mapPoint(sel.focus, 'caret');
       if (!anchor || !focus) return null;
-      if (
-        anchor.root === selection.anchor.root &&
-        focus.root === selection.focus.root &&
-        pathEquals(anchor.path, selection.anchor.path) &&
-        anchor.offset === selection.anchor.offset &&
-        pathEquals(focus.path, selection.focus.path) &&
-        focus.offset === selection.focus.offset
-      ) {
-        return selection;
-      }
-
-      return { ...selection, anchor, focus };
+      return anchor.root === sel.anchor.root &&
+        focus.root === sel.focus.root &&
+        pathEquals(anchor.path, sel.anchor.path) &&
+        anchor.offset === sel.anchor.offset &&
+        pathEquals(focus.path, sel.focus.path) &&
+        focus.offset === sel.focus.offset
+        ? sel
+        : { ...sel, anchor, focus };
     }
-    if (resolveNodePath && isNodeSelection(selection)) {
-      return mapNodeSelectionPaths(selection, resolveNodePath);
-    }
-
-    return selection;
+    return resolveNodePath && isNodeSelection(sel)
+      ? mapNodeSelection(sel, resolveNodePath)
+      : sel;
   },
 });
 
-export type StageInput = Pick<DocumentMigrationContext, 'document' | 'target'>;
 export const mapElements = (
-  document: DocumentValue,
+  doc: DocumentValue,
   visit: (
     node: ElementNode,
     path: Path,
@@ -526,18 +457,18 @@ export const mapElements = (
     const next = nodes.map((node, i) => {
       if (!isElementNode(node)) return node;
       const path = [...parent, i];
-      let result = visit(node, path, root, ancestors);
-      if (!result) {
+      let res = visit(node, path, root, ancestors);
+      if (!res) {
         const children = walk(node.children, path, root, [
           node.type,
           ...ancestors,
         ]);
-        result = children === node.children ? node : { ...node, children };
+        res = children === node.children ? node : { ...node, children };
       }
-      if (result !== node) changed = true;
-      return result;
+      if (res !== node) changed = true;
+      return res;
     });
     return changed ? next : nodes;
   };
-  return mapDocumentRoots(document, (nodes, root) => walk(nodes, [], root, []));
+  return mapDocumentRoots(doc, (nodes, root) => walk(nodes, [], root, []));
 };

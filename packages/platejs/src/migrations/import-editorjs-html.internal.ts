@@ -1,146 +1,95 @@
 import { decodeHtmlEntities } from '../core/render-values';
 import type { Descendant } from '../core/types';
-import {
-  element,
-  countNode,
-  nonEmpty,
-  diagnose,
-  throwLimitExceeded,
-  warnUnsafeRel,
-} from './import-core.internal';
+import * as C from './import-core.internal';
 import { customMarkFor } from './import-custom-mappers.internal';
 import { applyStandardMark } from './import-marks.internal';
-import type { ImportState, Fields } from './import-types.internal';
+import type { Fields, ImportState } from './import-types.internal';
 
-const STRIP_HTML_TAG_RE = /^(?:embed|iframe|object|script|style|svg)$/u;
-const VOID_HTML_TAG_RE =
+const STRIP_TAG_RE = /^(?:embed|iframe|object|script|style|svg)$/u;
+const VOID_TAG_RE =
   /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/u;
+const isLetter = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isName = (c: number) => isLetter(c) || (c >= 48 && c <= 57) || c === 45;
+const isSpace = (c: number) =>
+  c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
 
-const CHAR_SLASH = 47;
-const CHAR_EQ = 61;
-const CHAR_GT = 62;
-
-const isAsciiLetter = (code: number): boolean =>
-  (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-
-const isTagNameChar = (code: number): boolean =>
-  isAsciiLetter(code) || (code >= 48 && code <= 57) || code === 45;
-
-const isAsciiSpace = (code: number): boolean =>
-  code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
-
-const findTagClose = (html: string, start: number): number => {
-  let quote = 0;
+const findClose = (html: string, start: number): number => {
+  let q = 0;
   for (let i = start; i < html.length; i += 1) {
-    const code = html.charCodeAt(i);
-    if (quote) {
-      if (code === quote) quote = 0;
-    } else if (code === 34 || code === 39) {
-      quote = code;
-    } else if (code === CHAR_GT) return i;
+    const c = html.charCodeAt(i);
+    if (q) {
+      if (c === q) q = 0;
+    } else if (c === 34 || c === 39) q = c;
+    else if (c === 62) return i;
   }
   return -1;
 };
 
-const parseTagBody = (
-  html: string,
-  nameStart: number,
-  closeIndex: number
-): { attrs: Record<string, string>; selfClosing: boolean; tag: string } => {
-  let cursor = nameStart;
-  while (cursor < closeIndex && isTagNameChar(html.charCodeAt(cursor))) {
-    cursor += 1;
-  }
-  const tag = html.slice(nameStart, cursor).toLowerCase();
+const parseTagBody = (html: string, start: number, close: number) => {
+  let i = start;
+  while (i < close && isName(html.charCodeAt(i))) i += 1;
+  const tag = html.slice(start, i).toLowerCase();
   const attrs: Record<string, string> = Object.create(null);
   let selfClosing = false;
-
-  while (cursor < closeIndex) {
-    while (cursor < closeIndex && isAsciiSpace(html.charCodeAt(cursor))) {
-      cursor += 1;
-    }
-    if (cursor >= closeIndex) break;
-    if (html.charCodeAt(cursor) === CHAR_SLASH) {
-      cursor += 1;
-      while (cursor < closeIndex && isAsciiSpace(html.charCodeAt(cursor))) {
-        cursor += 1;
-      }
-      if (cursor >= closeIndex) selfClosing = true;
+  const skipWs = () => {
+    while (i < close && isSpace(html.charCodeAt(i))) i += 1;
+  };
+  while (i < close) {
+    skipWs();
+    if (i >= close) break;
+    if (html.charCodeAt(i) === 47) {
+      i += 1;
+      skipWs();
+      if (i >= close) selfClosing = true;
       continue;
     }
-    const attrStart = cursor;
-    while (
-      cursor < closeIndex &&
-      !isAsciiSpace(html.charCodeAt(cursor)) &&
-      html.charCodeAt(cursor) !== CHAR_EQ &&
-      html.charCodeAt(cursor) !== CHAR_SLASH
-    ) {
-      cursor += 1;
+    const aStart = i;
+    while (i < close) {
+      const c = html.charCodeAt(i);
+      if (isSpace(c) || c === 61 || c === 47) break;
+      i += 1;
     }
-    if (cursor === attrStart) {
-      cursor += 1;
+    if (i === aStart) {
+      i += 1;
       continue;
     }
-    const attrName = html.slice(attrStart, cursor).toLowerCase();
-    while (cursor < closeIndex && isAsciiSpace(html.charCodeAt(cursor))) {
-      cursor += 1;
-    }
-    let attrValue = '';
-    if (cursor < closeIndex && html.charCodeAt(cursor) === CHAR_EQ) {
-      cursor += 1;
-      while (cursor < closeIndex && isAsciiSpace(html.charCodeAt(cursor))) {
-        cursor += 1;
-      }
-      if (cursor < closeIndex) {
-        const quote = html.charCodeAt(cursor);
-        if (quote === 34 || quote === 39) {
-          cursor += 1;
-          const valStart = cursor;
-          while (cursor < closeIndex && html.charCodeAt(cursor) !== quote) {
-            cursor += 1;
-          }
-          attrValue = decodeHtmlEntities(html.slice(valStart, cursor));
-          if (cursor < closeIndex && html.charCodeAt(cursor) === quote) {
-            cursor += 1;
-          }
+    const name = html.slice(aStart, i).toLowerCase();
+    skipWs();
+    let val = '';
+    if (i < close && html.charCodeAt(i) === 61) {
+      i += 1;
+      skipWs();
+      if (i < close) {
+        const q = html.charCodeAt(i);
+        if (q === 34 || q === 39) {
+          i += 1;
+          const vStart = i;
+          while (i < close && html.charCodeAt(i) !== q) i += 1;
+          val = decodeHtmlEntities(html.slice(vStart, i));
+          if (i < close && html.charCodeAt(i) === q) i += 1;
         } else {
-          const valStart = cursor;
-          while (
-            cursor < closeIndex &&
-            !isAsciiSpace(html.charCodeAt(cursor))
-          ) {
-            cursor += 1;
-          }
-          attrValue = decodeHtmlEntities(html.slice(valStart, cursor));
+          const vStart = i;
+          while (i < close && !isSpace(html.charCodeAt(i))) i += 1;
+          val = decodeHtmlEntities(html.slice(vStart, i));
         }
       }
     }
-    attrs[attrName] = attrValue;
+    attrs[name] = val;
   }
-
   return { attrs, selfClosing, tag };
 };
 
-const findClosingStripTagEnd = (
-  html: string,
-  tag: string,
-  fromIndex: number
-): number => {
-  const tagLen = tag.length;
-  let pos = fromIndex;
+const findStripEnd = (html: string, tag: string, from: number): number => {
+  let pos = from;
   while (pos < html.length) {
     const idx = html.indexOf('</', pos);
     if (idx === -1) return html.length;
-    const nameStart = idx + 2;
-    const nameEnd = nameStart + tagLen;
-    if (
-      nameEnd <= html.length &&
-      html.slice(nameStart, nameEnd).toLowerCase() === tag
-    ) {
-      const nextCode = html.charCodeAt(nameEnd);
-      if (nextCode === CHAR_GT) return nameEnd + 1;
-      if (isAsciiSpace(nextCode) || nextCode === CHAR_SLASH) {
-        const gt = html.indexOf('>', nameEnd);
+    const end = idx + 2 + tag.length;
+    if (end <= html.length && html.slice(idx + 2, end).toLowerCase() === tag) {
+      const next = html.charCodeAt(end);
+      if (next === 62) return end + 1;
+      if (isSpace(next) || next === 47) {
+        const gt = html.indexOf('>', end);
         return gt === -1 ? html.length : gt + 1;
       }
     }
@@ -149,7 +98,7 @@ const findClosingStripTagEnd = (
   return html.length;
 };
 
-interface HtmlTagFrame {
+interface TagFrame {
   href?: string;
   marks: Fields;
   ownHref?: string;
@@ -159,19 +108,13 @@ interface HtmlTagFrame {
   target?: string;
 }
 
-const recomputeTagFrames = (frames: HtmlTagFrame[], fromIndex: number) => {
-  for (let i = fromIndex; i < frames.length; i += 1) {
+const recomputeFrames = (frames: TagFrame[], from: number) => {
+  for (let i = from; i < frames.length; i += 1) {
     const prev = i > 0 ? frames[i - 1] : undefined;
-    const frame = frames[i];
-    frame.marks = prev
-      ? frame.ownMarks
-        ? { ...prev.marks, ...frame.ownMarks }
-        : { ...prev.marks }
-      : frame.ownMarks
-        ? { ...frame.ownMarks }
-        : {};
-    frame.href = frame.ownHref !== undefined ? frame.ownHref : prev?.href;
-    frame.target = frame.ownHref !== undefined ? frame.ownTarget : prev?.target;
+    const f = frames[i];
+    f.marks = prev ? { ...prev.marks, ...f.ownMarks } : { ...f.ownMarks };
+    f.href = f.ownHref ?? prev?.href;
+    f.target = f.ownHref !== undefined ? f.ownTarget : prev?.target;
   }
 };
 
@@ -182,21 +125,18 @@ export const parseInlineHtml = (
   t: string
 ): Descendant[] => {
   if (!html) return [{ text: '' }];
-  const converted: Descendant[] = [];
-  const openTags: HtmlTagFrame[] = [];
-
+  const out: Descendant[] = [];
+  const openTags: TagFrame[] = [];
   const pushText = (text: string) => {
     if (!text) return;
-    countNode(s, path, 'htmlText');
+    C.countNode(s, path, 'htmlText');
     const top = openTags.at(-1);
     const leaf = (
-      top && Object.keys(top.marks).length > 0
-        ? { ...top.marks, text }
-        : { text }
+      top && Object.keys(top.marks).length ? { ...top.marks, text } : { text }
     ) as Descendant;
-    converted.push(
+    out.push(
       top?.href !== undefined
-        ? element(
+        ? C.element(
             'link',
             path,
             'a',
@@ -209,106 +149,81 @@ export const parseInlineHtml = (
   };
 
   let textStart = 0;
-  for (let cursor = 0; cursor < html.length;) {
-    const openIndex = html.indexOf('<', cursor);
-    if (openIndex === -1) {
+  let cursor = 0;
+  while (cursor < html.length) {
+    const open = html.indexOf('<', cursor);
+    if (open === -1) {
       pushText(decodeHtmlEntities(html.slice(textStart)));
       break;
     }
-
-    const isComment = html.startsWith('<!--', openIndex);
-    const nextCode = html.charCodeAt(openIndex + 1);
-    const isCloseTag =
-      nextCode === CHAR_SLASH && isAsciiLetter(html.charCodeAt(openIndex + 2));
-    const isStartTag = isAsciiLetter(nextCode);
-
-    if (!isComment && !isCloseTag && !isStartTag) {
-      cursor = openIndex + 1;
+    const isComment = html.startsWith('<!--', open);
+    const next = html.charCodeAt(open + 1);
+    const isClose = next === 47 && isLetter(html.charCodeAt(open + 2));
+    const isStart = isLetter(next);
+    if (!isComment && !isClose && !isStart) {
+      cursor = open + 1;
       continue;
     }
-
-    if (openIndex > textStart) {
-      pushText(decodeHtmlEntities(html.slice(textStart, openIndex)));
+    if (open > textStart) {
+      pushText(decodeHtmlEntities(html.slice(textStart, open)));
     }
-
     if (isComment) {
-      const commentEnd = html.indexOf('-->', openIndex + 4);
-      cursor = commentEnd === -1 ? html.length : commentEnd + 3;
+      const end = html.indexOf('-->', open + 4);
+      cursor = end === -1 ? html.length : end + 3;
       textStart = cursor;
       continue;
     }
-
-    const closeIndex = findTagClose(html, openIndex + 1);
-    if (closeIndex === -1) {
-      pushText(decodeHtmlEntities(html.slice(openIndex)));
+    const close = findClose(html, open + 1);
+    if (close === -1) {
+      pushText(decodeHtmlEntities(html.slice(open)));
       break;
     }
-
-    countNode(s, path, 'htmlTag');
-    cursor = closeIndex + 1;
+    C.countNode(s, path, 'htmlTag');
+    cursor = close + 1;
     textStart = cursor;
-
-    if (isCloseTag) {
-      let nameEnd = openIndex + 2;
-      while (nameEnd < closeIndex && isTagNameChar(html.charCodeAt(nameEnd))) {
-        nameEnd += 1;
-      }
-      const closingTag = html.slice(openIndex + 2, nameEnd).toLowerCase();
-      for (
-        let stackIndex = openTags.length - 1;
-        stackIndex >= 0;
-        stackIndex -= 1
-      ) {
-        if (openTags[stackIndex].tag === closingTag) {
-          openTags.splice(stackIndex, 1);
-          if (stackIndex < openTags.length) {
-            recomputeTagFrames(openTags, stackIndex);
-          }
-
+    if (isClose) {
+      let nEnd = open + 2;
+      while (nEnd < close && isName(html.charCodeAt(nEnd))) nEnd += 1;
+      const closing = html.slice(open + 2, nEnd).toLowerCase();
+      for (let i = openTags.length - 1; i >= 0; i -= 1) {
+        if (openTags[i].tag === closing) {
+          openTags.splice(i, 1);
+          if (i < openTags.length) recomputeFrames(openTags, i);
           break;
         }
       }
       continue;
     }
-
-    const {
-      attrs,
-      selfClosing: parsedSelfClosing,
-      tag,
-    } = parseTagBody(html, openIndex + 1, closeIndex);
-    const isVoid = parsedSelfClosing || VOID_HTML_TAG_RE.test(tag);
-
-    if (STRIP_HTML_TAG_RE.test(tag)) {
-      diagnose(s, 'unsafe-url', path, t, 'lossless', `<${tag}>`);
+    const { attrs, selfClosing, tag } = parseTagBody(html, open + 1, close);
+    const isVoid = selfClosing || VOID_TAG_RE.test(tag);
+    if (STRIP_TAG_RE.test(tag)) {
+      C.diagnose(s, 'unsafe-url', path, t, 'lossless', `<${tag}>`);
       if (!isVoid) {
-        cursor = findClosingStripTagEnd(html, tag, cursor);
+        cursor = findStripEnd(html, tag, cursor);
         textStart = cursor;
       }
       continue;
     }
-
     if (tag === 'br') {
       pushText('\n');
       continue;
     }
-
     if (!isVoid && openTags.length >= s.maxDepth) {
-      throwLimitExceeded(s, path, tag);
+      C.throwLimitExceeded(s, path, tag);
     }
-
     const prev = openTags.at(-1);
     if (tag === 'a') {
-      for (const attrKey in attrs) {
-        if (attrKey === 'href' || attrKey === 'target') continue;
-        if (attrKey === 'rel') {
-          warnUnsafeRel(s, attrs.rel, `${path}.a.rel`, 'a');
+      for (const k in attrs) {
+        if (k === 'href' || k === 'target') continue;
+        if (k === 'rel') {
+          C.warnUnsafeRel(s, attrs.rel, `${path}.a.rel`, 'a');
           continue;
         }
-        diagnose(s, 'dropped-property', `${path}.a.${attrKey}`, 'a');
+        C.diagnose(s, 'dropped-property', `${path}.a.${k}`, 'a');
       }
       if (!isVoid) {
         const ownHref = attrs.href ?? '';
-        const ownTarget = nonEmpty(attrs.target);
+        const ownTarget = C.nonEmpty(attrs.target);
         openTags.push({
           href: ownHref,
           marks: prev ? { ...prev.marks } : {},
@@ -320,47 +235,45 @@ export const parseInlineHtml = (
       }
       continue;
     }
-
-    const customMark = customMarkFor(
+    const custom = customMarkFor(
       s,
       tag,
       { attrs: { ...attrs }, type: tag },
       path
     );
-    const addedMarks: Fields = customMark ? { ...customMark } : {};
-    if (!customMark) {
-      if (!applyStandardMark(addedMarks, tag)) {
-        diagnose(s, 'dropped-mark', path, tag);
+    const added: Fields = custom ? { ...custom } : {};
+    if (!custom) {
+      if (!applyStandardMark(added, tag)) {
+        C.diagnose(s, 'dropped-mark', path, tag);
       } else {
         if (
-          addedMarks.script &&
+          added.script &&
           prev?.marks.script &&
-          prev.marks.script !== addedMarks.script
+          prev.marks.script !== added.script
         ) {
-          diagnose(s, 'dropped-mark', path, tag);
+          C.diagnose(s, 'dropped-mark', path, tag);
         }
-        for (const attrKey in attrs) {
+        for (const k in attrs) {
           if (
-            attrKey === 'class' &&
+            k === 'class' &&
             ((tag === 'mark' && attrs.class === 'cdx-marker') ||
               (tag === 'code' && attrs.class === 'inline-code'))
           ) {
             continue;
           }
-          diagnose(s, 'dropped-property', `${path}.${tag}.${attrKey}`, tag);
+          C.diagnose(s, 'dropped-property', `${path}.${tag}.${k}`, tag);
         }
       }
     }
     if (!isVoid) {
       openTags.push({
         href: prev?.href,
-        marks: prev ? { ...prev.marks, ...addedMarks } : addedMarks,
-        ownMarks: addedMarks,
+        marks: prev ? { ...prev.marks, ...added } : added,
+        ownMarks: added,
         tag,
         target: prev?.target,
       });
     }
   }
-
-  return converted.length > 0 ? converted : [{ text: '' }];
+  return out.length ? out : [{ text: '' }];
 };

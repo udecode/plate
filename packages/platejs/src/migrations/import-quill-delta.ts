@@ -1,53 +1,34 @@
 import type { Descendant } from '../core/types';
-import {
-  acceptsIndent,
-  applyList,
-  element,
-  plainText,
-  countNode,
-  isBlockElement,
-  isElementNode,
-  isRecord,
-  isTextNode,
-  nonEmpty,
-  readIndent,
-  optionalString,
-  positive,
-  readWidth,
-  readString,
-  diagnose,
-  checkDefaults,
-  checkKeys,
-  withDepth,
-} from './import-core.internal';
+import * as C from './import-core.internal';
 import { customNodeFor } from './import-custom-mappers.internal';
 import { readTextMarks } from './import-marks.internal';
 import { importDialect } from './import-pipeline.internal';
 import type {
+  Fields,
   ImportExternalDocumentOptions,
   ImportExternalDocumentResult,
   ImportState,
-  Fields,
 } from './import-types.internal';
 
-const QUILL_LINE_ATTR_KEYS =
-  'align blockquote code-block header indent list table';
-const QUILL_LINE_ATTR_SET =
-  /*#__PURE__*/
-  new Set(QUILL_LINE_ATTR_KEYS.split(' '));
-
-const QUILL_LIST_TYPES: Readonly<Record<string, string>> = {
+const LINE_ATTR_KEYS = 'align blockquote code-block header indent list table';
+const LINE_ATTR_SET = new Set(LINE_ATTR_KEYS.split(' '));
+const LIST_TYPES: Readonly<Record<string, string>> = {
   bullet: 'bulleted',
   checked: 'task',
   ordered: 'numbered',
   unchecked: 'task',
 };
-
-const QUILL_LINE_DISALLOW: Readonly<Record<string, readonly string[]>> = {
+const LINE_DISALLOW: Readonly<Record<string, readonly string[]>> = {
   blockquote: ['header', 'indent', 'list'],
   'code-block': ['align', 'blockquote', 'header', 'indent', 'list', 'table'],
   header: ['indent', 'list'],
   table: ['blockquote', 'header', 'indent', 'list'],
+};
+const QUILL_CSS: Readonly<Record<string, string>> = {
+  background: 'backgroundColor',
+  color: 'color',
+  font: 'fontFamily',
+  size: 'fontSize',
 };
 
 type QuillLine = Readonly<{
@@ -57,8 +38,7 @@ type QuillLine = Readonly<{
   path: string;
   rowId?: string;
 }>;
-
-type PendingLinePart =
+type LinePart =
   | Readonly<{ kind: 'inline'; nodes: Descendant[] }>
   | Readonly<{
       block: Descendant;
@@ -67,159 +47,151 @@ type PendingLinePart =
       sourceType: string;
     }>;
 
-const isQuillListType = (value: unknown): value is string =>
-  typeof value === 'string' && Object.hasOwn(QUILL_LIST_TYPES, value);
+const isListType = (v: unknown): v is string =>
+  typeof v === 'string' && Object.hasOwn(LIST_TYPES, v);
 
 const styleEmbed = (
   s: ImportState,
   lines: QuillLine[],
-  lineIndex: number,
+  idx: number,
   attrs: Fields | undefined,
-  opPath: string
-): void => {
+  p: string
+) => {
   if (!attrs) return;
-  const line = lines[lineIndex];
+  const line = lines[idx];
   const { block } = line;
-  const indent = positive(attrs.indent, true);
-  const type = isElementNode(block) ? block.type : 'embed';
+  const indent = C.positive(attrs.indent, true);
+  const type = C.isElementNode(block) ? block.type : 'embed';
   const keep =
-    indent !== undefined && isElementNode(block) && acceptsIndent(s, type);
-  if (keep) lines[lineIndex] = { ...line, block: { ...block, indent } };
-  checkKeys(s, attrs, `${opPath}.attributes`, type, keep ? 'indent' : '');
+    indent !== undefined && C.isElementNode(block) && C.acceptsIndent(s, type);
+  if (keep) lines[idx] = { ...line, block: { ...block, indent } };
+  C.checkKeys(s, attrs, `${p}.attributes`, type, keep ? 'indent' : '');
 };
 
-function lineType(s: ImportState, attrs: Fields, path: string) {
-  const drop = (key: string) =>
-    diagnose(s, 'dropped-property', `${path}.${key}`, key);
-  const { table, blockquote, header, list } = attrs;
+const resolveLineType = (s: ImportState, attrs: Fields, p: string) => {
+  const drop = (k: string) => C.diagnose(s, 'dropped-property', `${p}.${k}`, k);
+  const { blockquote, header, list, table } = attrs;
   if (attrs['code-block']) return 'code-block';
   if (table != null && table !== false && typeof table !== 'string') {
     drop('table');
   }
-  if (nonEmpty(table)) return 'table';
+  if (C.nonEmpty(table)) return 'table';
   if (blockquote != null && typeof blockquote !== 'boolean') drop('blockquote');
   if (blockquote === true) return 'blockquote';
   if (header != null && header !== false) return 'header';
-  readIndent(s, attrs.indent, `${path}.indent`, 'quill');
-  if (list != null && list !== false && !isQuillListType(list)) drop('list');
+  C.readIndent(s, attrs.indent, `${p}.indent`, 'quill');
+  if (list != null && list !== false && !isListType(list)) drop('list');
   return 'quill';
-}
+};
 
 const flushLine = (
   s: ImportState,
   lines: QuillLine[],
-  parts: PendingLinePart[],
+  parts: LinePart[],
   attrs: Fields | undefined,
-  path: string,
-  mixedInlineOp?: boolean
-): void => {
-  if (parts.length > 0 && parts.every((part) => part.kind === 'block')) {
-    for (let i = 0; i < parts.length; i += 1) {
-      const part = parts[i];
-      if (part.kind !== 'block') continue;
-      lines.push({ block: part.block, kind: 'normal', path: part.path });
-      if (i === parts.length - 1 && attrs && !mixedInlineOp) {
-        styleEmbed(s, lines, lines.length - 1, attrs, path);
+  p: string,
+  mixed?: boolean
+) => {
+  if (parts.length && parts.every((pt) => pt.kind === 'block')) {
+    parts.forEach((pt, i) => {
+      if (pt.kind !== 'block') return;
+      lines.push({ block: pt.block, kind: 'normal', path: pt.path });
+      if (i === parts.length - 1 && attrs && !mixed) {
+        styleEmbed(s, lines, lines.length - 1, attrs, p);
       }
-    }
+    });
     return;
   }
-
-  const at = `${path}.attributes`;
+  const at = `${p}.attributes`;
   const values = attrs ?? {};
-  if (attrs && !mixedInlineOp) {
-    checkKeys(s, attrs, at, 'quill', QUILL_LINE_ATTR_KEYS);
-  }
-  const type = attrs ? lineType(s, attrs, at) : 'quill';
+  if (attrs && !mixed) C.checkKeys(s, attrs, at, 'quill', LINE_ATTR_KEYS);
+  const type = attrs ? resolveLineType(s, attrs, at) : 'quill';
   if (type !== 'quill') {
-    checkDefaults(s, values, at, type, QUILL_LINE_DISALLOW[type]);
+    C.checkDefaults(s, values, at, type, LINE_DISALLOW[type]);
   }
-  const { align: textAlign, list, header } = values;
-  const depth = positive(values.indent, true) ?? 0;
-  const continuationIndent = isQuillListType(list)
-    ? depth + 1
-    : depth || undefined;
+  const { align: textAlign, header, list } = values;
+  const depth = C.positive(values.indent, true) ?? 0;
+  const contIndent = isListType(list) ? depth + 1 : depth || undefined;
   let emitted = false;
+
   const emit = (nodes: Descendant[]) => {
     if (type === 'code-block') {
       const code = values[type];
       if (typeof code !== 'boolean' && typeof code !== 'string') {
-        diagnose(s, 'dropped-property', `${at}.${type}`, type);
+        C.diagnose(s, 'dropped-property', `${at}.${type}`, type);
       }
-      if (nodes.some((n) => isTextNode(n) && Object.keys(n).length > 1)) {
-        diagnose(s, 'dropped-mark', path, type);
+      if (nodes.some((n) => C.isTextNode(n) && Object.keys(n).length > 1)) {
+        C.diagnose(s, 'dropped-mark', p, type);
       }
       const language =
         typeof code === 'string' && code !== 'plain'
-          ? nonEmpty(code)
+          ? C.nonEmpty(code)
           : undefined;
-      const block = element('codeBlock', path, type, { language }, [
-        { text: plainText(nodes, s) },
-      ]);
-      lines.push({ block, codeLanguage: language ?? null, kind: 'code', path });
+      lines.push({
+        block: C.element('codeBlock', p, type, { language }, [
+          { text: C.plainText(nodes, s) },
+        ]),
+        codeLanguage: language ?? null,
+        kind: 'code',
+        path: p,
+      });
       return;
     }
-    const heading = type === 'header';
-    const props: Fields = heading
-      ? { level: header, textAlign }
-      : { textAlign };
-    if (type === 'quill' && continuationIndent) {
-      props.indent = continuationIndent;
-      if (!emitted && isQuillListType(list)) {
-        props.listType = QUILL_LIST_TYPES[list];
+    const h = type === 'header';
+    const props: Fields = h ? { level: header, textAlign } : { textAlign };
+    if (type === 'quill' && contIndent) {
+      props.indent = contIndent;
+      if (!emitted && isListType(list)) {
+        props.listType = LIST_TYPES[list];
         if (list === 'checked' || list === 'unchecked') {
           props.checked = list === 'checked';
         }
       }
     }
-    const keys: Record<string, string> = heading
-      ? { level: 'header', textAlign: 'align' }
-      : { textAlign: 'align' };
-    const block = element(
-      heading ? 'heading' : 'paragraph',
-      at,
-      type,
-      props,
-      nodes,
-      keys
-    );
     const kind = type === 'blockquote' || type === 'table' ? type : 'normal';
     lines.push({
-      block,
+      block: C.element(
+        h ? 'heading' : 'paragraph',
+        at,
+        type,
+        props,
+        nodes,
+        h ? { level: 'header', textAlign: 'align' } : { textAlign: 'align' }
+      ),
       kind,
-      path,
-      rowId: kind === 'table' ? nonEmpty(values.table) : undefined,
+      path: p,
+      rowId: kind === 'table' ? C.nonEmpty(values.table) : undefined,
     });
     emitted = true;
   };
+
   if (!parts.length) emit([]);
-  for (const part of parts) {
-    if (part.kind === 'inline') {
-      emit(part.nodes);
-    } else {
-      diagnose(
+  for (const pt of parts) {
+    if (pt.kind === 'inline') emit(pt.nodes);
+    else {
+      C.diagnose(
         s,
         'fallback-block',
-        part.path,
-        part.sourceType,
+        pt.path,
+        pt.sourceType,
         'lossy',
         'Split mid-line block embed'
       );
-      let { block } = part;
+      let { block } = pt;
       if (
-        continuationIndent !== undefined &&
-        isElementNode(block) &&
-        acceptsIndent(s, block.type)
+        contIndent !== undefined &&
+        C.isElementNode(block) &&
+        C.acceptsIndent(s, block.type)
       ) {
-        block = applyList(
+        block = C.applyList(
           s,
           block,
-          { indent: continuationIndent },
-          part.path,
-          part.sourceType
+          { indent: contIndent },
+          pt.path,
+          pt.sourceType
         );
       }
-      lines.push({ block, kind: 'normal', path: part.path });
+      lines.push({ block, kind: 'normal', path: pt.path });
     }
   }
 };
@@ -228,35 +200,39 @@ const groupLines = (
   s: ImportState,
   lines: readonly QuillLine[]
 ): Descendant[] => {
-  const blocks: Descendant[] = [];
-  for (let i = 0; i < lines.length;) {
+  const out: Descendant[] = [];
+  let i = 0;
+  while (i < lines.length) {
     const line = lines[i];
     if (line.kind === 'code') {
-      const codeLines = [plainText([line.block], s)];
+      const code: string[] = [C.plainText([line.block], s)];
       let next = i + 1;
       while (
         next < lines.length &&
         lines[next].kind === 'code' &&
         (lines[next].codeLanguage ?? null) === (line.codeLanguage ?? null)
       ) {
-        codeLines.push(plainText([lines[next].block], s));
+        code.push(C.plainText([lines[next].block], s));
         next += 1;
       }
-      const props = { language: line.codeLanguage ?? undefined };
-      blocks.push(
-        element('codeBlock', line.path, 'code-block', props, [
-          { text: codeLines.join('\n') },
-        ])
+      out.push(
+        C.element(
+          'codeBlock',
+          line.path,
+          'code-block',
+          { language: line.codeLanguage ?? undefined },
+          [{ text: code.join('\n') }]
+        )
       );
       i = next;
     } else if (line.kind === 'blockquote') {
-      const quoteBlocks: Descendant[] = [];
+      const kids: Descendant[] = [];
       while (i < lines.length && lines[i].kind === 'blockquote') {
-        quoteBlocks.push(lines[i].block);
+        kids.push(lines[i].block);
         i += 1;
       }
-      blocks.push(
-        element('blockquote', line.path, 'blockquote', undefined, quoteBlocks)
+      out.push(
+        C.element('blockquote', line.path, 'blockquote', undefined, kids)
       );
     } else if (line.kind === 'table') {
       const rows: Descendant[] = [];
@@ -269,231 +245,163 @@ const groupLines = (
           lines[i].rowId === rowId
         ) {
           cells.push(
-            element('tableCell', line.path, 'table', undefined, [
+            C.element('tableCell', line.path, 'table', undefined, [
               lines[i].block,
             ])
           );
           i += 1;
         }
-        rows.push(element('tableRow', line.path, 'table', undefined, cells));
+        rows.push(C.element('tableRow', line.path, 'table', undefined, cells));
       }
-      blocks.push(element('table', line.path, 'table', undefined, rows));
+      out.push(C.element('table', line.path, 'table', undefined, rows));
     } else {
-      blocks.push(line.block);
+      out.push(line.block);
       i += 1;
     }
   }
-  return blocks;
-};
-const QUILL_CSS_MAP: Readonly<Record<string, string>> = {
-  background: 'backgroundColor',
-  color: 'color',
-  font: 'fontFamily',
-  size: 'fontSize',
+  return out;
 };
 
 const insertEmbed = (
   s: ImportState,
   op: Fields,
-  insertValue: Fields,
+  ins: Fields,
   attrs: Fields | undefined,
-  opPath: string,
+  p: string,
   inlineRun: Descendant[],
-  lineParts: PendingLinePart[],
+  parts: LinePart[],
   lines: QuillLine[],
-  convertNestedOps: (nodes: readonly unknown[], path: string) => Descendant[]
+  convertOps: (ops: readonly unknown[], path: string) => Descendant[]
 ): number => {
-  const embedType = Object.keys(insertValue)[0] ?? 'embed';
-  const pushBlockPart = (block: Descendant, sourceType: string) => {
-    if (inlineRun.length > 0) {
-      lineParts.push({ kind: 'inline', nodes: inlineRun.splice(0) });
+  const et = Object.keys(ins)[0] ?? 'embed';
+  const pushBlock = (block: Descendant, st: string) => {
+    if (inlineRun.length) {
+      parts.push({ kind: 'inline', nodes: inlineRun.splice(0) });
     }
-    lineParts.push({ block, kind: 'block', path: opPath, sourceType });
+    parts.push({ block, kind: 'block', path: p, sourceType: st });
   };
-
-  const customNodes = customNodeFor(
+  const custom = customNodeFor(
     s,
-    embedType,
+    et,
     op,
-    opPath,
-    (nodes) =>
-      withDepth(s, opPath, embedType, () =>
-        convertNestedOps(nodes, `${opPath}.ops`)
-      ),
+    p,
+    (nodes) => C.withDepth(s, p, et, () => convertOps(nodes, `${p}.ops`)),
     true
   );
-  if (customNodes) {
-    for (const node of customNodes) {
-      if (isBlockElement(node, s)) {
-        pushBlockPart(node, embedType);
-      } else {
-        inlineRun.push(node);
-      }
+  if (custom) {
+    for (const n of custom) {
+      if (C.isBlockElement(n, s)) pushBlock(n, et);
+      else inlineRun.push(n);
     }
     return -1;
   }
-
-  checkKeys(s, insertValue, `${opPath}.insert`, embedType, embedType);
-
-  if (embedType === 'formula') {
+  C.checkKeys(s, ins, `${p}.insert`, et, et);
+  if (et === 'formula') {
     if (attrs) {
-      for (const key in attrs) {
-        if (
-          Object.hasOwn(attrs, key) &&
-          attrs[key] != null &&
-          attrs[key] !== false
-        ) {
-          diagnose(s, 'dropped-mark', `${opPath}.attributes.${key}`, key);
+      for (const k in attrs) {
+        if (Object.hasOwn(attrs, k) && attrs[k] != null && attrs[k] !== false) {
+          C.diagnose(s, 'dropped-mark', `${p}.attributes.${k}`, k);
         }
       }
     }
     inlineRun.push(
-      element('inlineEquation', opPath, embedType, {
-        latex: readString(
-          s,
-          insertValue.formula,
-          `${opPath}.insert.formula`,
-          embedType
-        ),
+      C.element('inlineEquation', p, et, {
+        latex: C.readString(s, ins.formula, `${p}.insert.formula`, et),
       })
     );
     return -1;
   }
-
-  const isDivider = embedType === 'divider' || embedType === 'hr';
-  if (isDivider || embedType === 'image' || embedType === 'video') {
-    if (attrs) {
-      checkKeys(
-        s,
-        attrs,
-        `${opPath}.attributes`,
-        embedType,
-        embedType === 'image'
-          ? 'alt width'
-          : embedType === 'video'
-            ? 'width'
-            : ''
-      );
-    }
-    const embedBlock = isDivider
-      ? element('horizontalRule', opPath, embedType)
-      : element(
-          embedType === 'image' ? 'image' : 'mediaEmbed',
-          `${opPath}.insert`,
-          embedType,
+  const isDiv = et === 'divider' || et === 'hr';
+  if (isDiv || et === 'image' || et === 'video') {
+    const ar = attrs ? C.propsOf(s, attrs, `${p}.attributes`, et) : undefined;
+    ar?.k(et === 'image' ? 'alt width' : et === 'video' ? 'width' : '');
+    const block = isDiv
+      ? C.element('horizontalRule', p, et)
+      : C.element(
+          et === 'image' ? 'image' : 'mediaEmbed',
+          `${p}.insert`,
+          et,
           {
-            alt:
-              embedType === 'image'
-                ? optionalString(
-                    s,
-                    attrs?.alt,
-                    `${opPath}.attributes.alt`,
-                    embedType
-                  )
-                : undefined,
-            url: insertValue[embedType],
-            width: readWidth(
-              s,
-              attrs?.width,
-              `${opPath}.attributes.width`,
-              embedType,
-              true
-            ),
+            alt: et === 'image' ? ar?.o('alt') : undefined,
+            url: ins[et],
+            width: ar?.w('width', true),
           },
           undefined,
-          { url: embedType }
+          { url: et }
         );
-
-    if (isDivider && inlineRun.length === 0 && lineParts.length === 0) {
-      lines.push({ block: embedBlock, kind: 'normal', path: opPath });
-      return lines.length - 1;
+    if (isDiv && !inlineRun.length && !parts.length) {
+      return lines.push({ block, kind: 'normal', path: p }) - 1;
     }
-    pushBlockPart(embedBlock, embedType);
+    pushBlock(block, et);
     return -1;
   }
-
-  diagnose(s, 'unsupported-node', `${opPath}.insert`, embedType);
+  C.diagnose(s, 'unsupported-node', `${p}.insert`, et);
   return -1;
 };
 
-/** Import a Quill Delta JSON document (`{ ops }`) into canonical Plate v54 format. */
-export function importQuillDelta(
-  input: unknown,
-  options?: ImportExternalDocumentOptions
-): ImportExternalDocumentResult {
-  return importDialect('quill', input, options, quill);
-}
 const quill = {
-  markMap: QUILL_CSS_MAP,
+  markMap: QUILL_CSS,
   root: (input: unknown) =>
-    isRecord(input) && Array.isArray(input.ops)
+    C.isRecord(input) && Array.isArray(input.ops)
       ? {
+          check: (s: ImportState) => C.checkKeys(s, input, '$', 'quill', 'ops'),
           nodes: input.ops,
           path: '$.ops',
-          check: (s: ImportState) => checkKeys(s, input, '$', 'quill', 'ops'),
         }
       : undefined,
-  stream: (s: ImportState, source: unknown, rootPath: string) => {
+  stream(s: ImportState, source: unknown, rootPath: string) {
     const convertOps = (
       ops: readonly unknown[],
       opsPath: string
     ): Descendant[] => {
       const lines: QuillLine[] = [];
       let inlineRun: Descendant[] = [];
-      let lineParts: PendingLinePart[] = [];
+      let parts: LinePart[] = [];
       let pendingEmbed = -1;
-
       const flush = (
         attrs: Fields | undefined,
         path: string,
-        mixedInlineOp?: boolean
+        mixed?: boolean
       ) => {
-        if (inlineRun.length) {
-          lineParts.push({ kind: 'inline', nodes: inlineRun });
-        }
-        flushLine(s, lines, lineParts, attrs, path, mixedInlineOp);
-        lineParts = [];
+        if (inlineRun.length) parts.push({ kind: 'inline', nodes: inlineRun });
+        flushLine(s, lines, parts, attrs, path, mixed);
+        parts = [];
         inlineRun = [];
       };
-
-      for (let opIndex = 0; opIndex < ops.length; opIndex += 1) {
-        const op = ops[opIndex];
-        const opPath = `${opsPath}[${opIndex}]`;
-        if (!isRecord(op)) {
-          diagnose(s, 'unsupported-node', opPath, 'op');
+      ops.forEach((op, i) => {
+        const opPath = `${opsPath}[${i}]`;
+        if (!C.isRecord(op)) {
+          C.diagnose(s, 'unsupported-node', opPath, 'op');
           pendingEmbed = -1;
-          continue;
+          return;
         }
-        countNode(s, opPath, 'op');
-        checkKeys(s, op, opPath, 'op', 'attributes delete insert retain');
-
-        const attrs = isRecord(op.attributes) ? op.attributes : undefined;
+        C.countNode(s, opPath, 'op');
+        C.checkKeys(s, op, opPath, 'op', 'attributes delete insert retain');
+        const attrs = C.isRecord(op.attributes) ? op.attributes : undefined;
         if (op.attributes != null && !attrs) {
-          diagnose(s, 'dropped-property', `${opPath}.attributes`, 'op');
+          C.diagnose(s, 'dropped-property', `${opPath}.attributes`, 'op');
         }
-        const insertValue = op.insert;
-        if (insertValue === undefined) {
+        const ins = op.insert;
+        if (ins === undefined) {
           if (op.retain !== undefined || op.delete !== undefined) {
-            diagnose(s, 'unsupported-node', opPath, 'op');
+            C.diagnose(s, 'unsupported-node', opPath, 'op');
           }
           pendingEmbed = -1;
-          continue;
+          return;
         }
-
-        if (typeof insertValue === 'string') {
-          const segments = insertValue.split('\n');
-          const skip = pendingEmbed !== -1 && insertValue.startsWith('\n');
-          if (skip && insertValue === '\n') {
+        if (typeof ins === 'string') {
+          const segs = ins.split('\n');
+          const skip = pendingEmbed !== -1 && ins.startsWith('\n');
+          if (skip && ins === '\n') {
             styleEmbed(s, lines, pendingEmbed, attrs, opPath);
           }
           pendingEmbed = -1;
           const at = `${opPath}.attributes`;
-          const skipKeys =
-            segments.length > 1 ? QUILL_LINE_ATTR_SET : undefined;
+          const skipKeys = segs.length > 1 ? LINE_ATTR_SET : undefined;
           let marks: Fields | undefined;
           let url: unknown;
-          for (let i = skip ? 1 : 0; i < segments.length; i++) {
-            const text = segments[i];
+          for (let j = skip ? 1 : 0; j < segs.length; j += 1) {
+            const text = segs[j];
             if (text) {
               marks ??= attrs
                 ? readTextMarks(
@@ -511,46 +419,44 @@ const quill = {
               inlineRun.push(
                 url === undefined
                   ? leaf
-                  : element('link', at, 'link', { url }, [leaf], {
+                  : C.element('link', at, 'link', { url }, [leaf], {
                       url: 'link',
                     })
               );
             }
-            if (i < segments.length - 1) {
-              countNode(s, opPath, 'line');
+            if (j < segs.length - 1) {
+              C.countNode(s, opPath, 'line');
               flush(attrs, opPath, Boolean(text));
             }
           }
-        } else if (isRecord(insertValue)) {
+        } else if (C.isRecord(ins)) {
           pendingEmbed = insertEmbed(
             s,
             op,
-            insertValue,
+            ins,
             attrs,
             opPath,
             inlineRun,
-            lineParts,
+            parts,
             lines,
             convertOps
           );
         } else {
           pendingEmbed = -1;
-          diagnose(
-            s,
-            'unsupported-node',
-            `${opPath}.insert`,
-            typeof insertValue
-          );
+          C.diagnose(s, 'unsupported-node', `${opPath}.insert`, typeof ins);
         }
-      }
-
-      if (inlineRun.length > 0 || lineParts.length > 0) {
-        flush(undefined, opsPath);
-      }
-
+      });
+      if (inlineRun.length || parts.length) flush(undefined, opsPath);
       return groupLines(s, lines);
     };
-
     return convertOps(source as unknown[], rootPath);
   },
 };
+
+/** Import a Quill Delta JSON document (`{ ops }`) into canonical Plate v54 format. */
+export function importQuillDelta(
+  input: unknown,
+  options?: ImportExternalDocumentOptions
+): ImportExternalDocumentResult {
+  return importDialect('quill', input, options, quill);
+}

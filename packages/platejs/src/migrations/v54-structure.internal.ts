@@ -9,203 +9,30 @@ import {
   type Point,
 } from '../core';
 import type { Value } from './envelope.internal';
-import { parseLegacyDateValue } from './schema-builtins.internal';
+import { parseLegacyDateValue } from './schema-plugins.internal';
 import {
-  propertyOwnership,
-  mapStage,
+  builtinsFor,
   forEachDocumentRoot,
   hasText,
   isRecord,
   mapDocumentRoots,
-  pathKey,
+  mapStage,
   mappedPath,
-  builtinsFor,
+  pathKey,
+  propertyOwnership,
+  v54Fail,
+  withoutKeys,
   type NodeContext,
-  type StageResult,
   type PointEdge,
   type PropertyOwnership,
   type ReplacementPoint,
   type StageInput,
-  withoutKeys,
+  type StageResult,
 } from './v54-context.internal';
 
-const BORDER_DIRECTIONS = new Set(['bottom', 'left', 'right', 'top']);
-const LEGACY_COLUMN_WIDTH_RE = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))%?$/;
-
-const parseLegacyColumnWidth = (value: unknown): number | undefined => {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) && value > 0 ? value : undefined;
-  }
-  if (typeof value !== 'string') return undefined;
-
-  const match = LEGACY_COLUMN_WIDTH_RE.exec(value.trim());
-
-  if (!match) return undefined;
-
-  const parsed = Number(match[1]);
-
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-};
-
-const normalizeColumnGroupLayout = (
-  element: ElementNode,
-  columnType: string | undefined,
-  location: string
-): ElementNode => {
-  let next = element;
-  const layout = Reflect.get(next, 'layout');
-
-  if (columnType) {
-    const columnCount = next.children.filter(
-      (child) => isElementNode(child) && child.type === columnType
-    ).length;
-    const hasLegacyScale =
-      Array.isArray(layout) ||
-      next.children.some(
-        (child) =>
-          isElementNode(child) &&
-          child.type === columnType &&
-          typeof child.width === 'string'
-      );
-    const fallbackWidth = hasLegacyScale ? 100 / Math.max(columnCount, 1) : 1;
-    const resolvedWidths = next.children.map((child, index) => {
-      if (!isElementNode(child) || child.type !== columnType) return undefined;
-
-      const rawLayout: unknown = Array.isArray(layout)
-        ? layout[index]
-        : undefined;
-      const layoutWidth =
-        typeof rawLayout === 'number' &&
-        Number.isFinite(rawLayout) &&
-        rawLayout > 0
-          ? rawLayout
-          : undefined;
-      const childWidth = parseLegacyColumnWidth(child.width);
-
-      if (
-        childWidth !== undefined &&
-        layoutWidth !== undefined &&
-        Math.abs(childWidth - layoutWidth) > 1e-6
-      ) {
-        throw new Error(
-          `Plate v54 migration collision at ${location}.children.${index}: layout width "${layoutWidth}%" conflicts with property "width" value "${String(child.width)}".`
-        );
-      }
-
-      return childWidth ?? layoutWidth ?? fallbackWidth;
-    });
-
-    const numericWidths = resolvedWidths.filter(
-      (value): value is number => value !== undefined
-    );
-    const allEqual =
-      numericWidths.length > 0 &&
-      numericWidths.every((value) => Math.abs(value - numericWidths[0]) < 1e-6);
-
-    const nextChildren = next.children.map((child, index) => {
-      if (!isElementNode(child) || child.type !== columnType) return child;
-
-      const resolved = resolvedWidths[index] ?? 1;
-      const targetWidth =
-        allEqual || Math.abs(resolved - 1) < 1e-9 ? undefined : resolved;
-
-      if (targetWidth === undefined) return withoutKeys(child, ['width']);
-
-      return child.width === targetWidth
-        ? child
-        : { ...child, width: targetWidth };
-    });
-
-    if (nextChildren.some((child, index) => child !== next.children[index])) {
-      next = { ...next, children: nextChildren };
-    }
-  }
-
-  return withoutKeys(next, ['layout']);
-};
-
-const normalizeStandaloneColumnWidth = (element: ElementNode): ElementNode => {
-  if (!Object.hasOwn(element, 'width')) return element;
-
-  const rawWidth = Reflect.get(element, 'width');
-  const parsed = parseLegacyColumnWidth(rawWidth);
-
-  if (parsed === undefined || Math.abs(parsed - 1) < 1e-9) {
-    return withoutKeys(element, ['width']);
-  }
-
-  return parsed === rawWidth ? element : { ...element, width: parsed };
-};
-
-const normalizeTableCellBorders = (element: ElementNode): ElementNode => {
-  if (!Object.hasOwn(element, 'borders')) return element;
-
-  const borders = Reflect.get(element, 'borders');
-
-  if (!isRecord(borders)) return withoutKeys(element, ['borders']);
-
-  let bordersChanged = false;
-  const nextBorders = Object.fromEntries(
-    Object.entries(borders).flatMap(([direction, border]) => {
-      if (!BORDER_DIRECTIONS.has(direction) || !isRecord(border)) {
-        bordersChanged = true;
-
-        return [];
-      }
-
-      const nextBorder: Record<string, unknown> = {};
-
-      if (typeof border.color === 'string') nextBorder.color = border.color;
-
-      if (typeof border.style === 'string') nextBorder.style = border.style;
-
-      if (typeof border.width === 'number' && Number.isFinite(border.width)) {
-        nextBorder.width = Math.max(0, border.width);
-      }
-
-      if (
-        Object.keys(border).length !== Object.keys(nextBorder).length ||
-        Object.entries(nextBorder).some(
-          ([key, value]) => !Object.is(border[key], value)
-        )
-      ) {
-        bordersChanged = true;
-      }
-
-      return [[direction, nextBorder]];
-    })
-  );
-
-  return bordersChanged ? { ...element, borders: nextBorders } : element;
-};
-
-const normalizeTableColumnWidths = (element: ElementNode): ElementNode => {
-  const columnWidths = Reflect.get(element, 'columnWidths');
-
-  if (Array.isArray(columnWidths)) {
-    let widthsChanged = false;
-    const nextColumnWidths = columnWidths.map((width) => {
-      const normalized =
-        typeof width === 'number' && Number.isFinite(width) && width > 0
-          ? width
-          : null;
-
-      if (!Object.is(normalized, width)) widthsChanged = true;
-
-      return normalized;
-    });
-
-    return widthsChanged
-      ? { ...element, columnWidths: nextColumnWidths }
-      : element;
-  }
-
-  return Object.hasOwn(element, 'columnWidths')
-    ? withoutKeys(element, ['columnWidths'])
-    : element;
-};
-
-const TEXT_ALIGNMENTS = new Set([
+const BORDER_DIRS = new Set(['bottom', 'left', 'right', 'top']);
+const COL_WIDTH_RE = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))%?$/;
+const TEXT_ALIGNS = new Set([
   'center',
   'end',
   'justify',
@@ -213,345 +40,9 @@ const TEXT_ALIGNMENTS = new Set([
   'right',
   'start',
 ]);
-
-const CSS_LINE_HEIGHT =
+const LINE_HEIGHT_RE =
   /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+-]?\d+))?(%|em)?$/i;
-
-const migrateLineHeight = (value: unknown) => {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) && value > 0 ? value : undefined;
-  }
-  if (typeof value !== 'string') return undefined;
-
-  const match = CSS_LINE_HEIGHT.exec(value.trim());
-
-  if (!match) return undefined;
-
-  const [, digits, exponent = '0', unit] = match;
-  const lineHeight = Number(
-    `${digits}e${Number(exponent) - (unit === '%' ? 2 : 0)}`
-  );
-
-  return Number.isFinite(lineHeight) && lineHeight > 0 ? lineHeight : undefined;
-};
-
-const safeInteger = (value: unknown) => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-
-  const integer = Math.trunc(value);
-
-  return Number.isSafeInteger(integer) ? integer : undefined;
-};
-
-const clampNumericProp = (
-  element: ElementNode,
-  key: string,
-  mode:
-    | 'positive-finite'
-    | 'positive-safe-int'
-    | 'positive-trunc-int'
-    | 'trunc-int'
-): ElementNode => {
-  if (!Object.hasOwn(element, key)) return element;
-
-  const raw = Reflect.get(element, key);
-
-  if (mode === 'positive-finite') {
-    return typeof raw === 'number' && Number.isFinite(raw) && raw > 0
-      ? element
-      : withoutKeys(element, [key]);
-  }
-  if (mode === 'positive-safe-int') {
-    return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0
-      ? element
-      : withoutKeys(element, [key]);
-  }
-
-  const value = safeInteger(raw);
-
-  if (value === undefined || (mode === 'positive-trunc-int' && value <= 0)) {
-    return withoutKeys(element, [key]);
-  }
-
-  return value === raw ? element : { ...element, [key]: value };
-};
-
-const createAstElementNormalizer = ({
-  allocateUnresolvedFootnoteRef,
-  builtIns,
-  ownership,
-}: Readonly<{
-  allocateUnresolvedFootnoteRef: (location: string) => string;
-  builtIns: ReturnType<typeof builtinsFor>;
-  ownership: PropertyOwnership;
-}>) => {
-  const { declared, elementType, equationTypes, mediaTypes } = builtIns;
-  const { declares, ownsProperty } = ownership;
-  const dateType = elementType('date');
-  const mentionType = elementType('mention');
-  const footnoteDefinitionType = elementType('footnoteDefinition');
-  const footnoteReferenceType = elementType('footnote');
-  const columnGroupType = elementType('columnGroup');
-  const columnType = elementType('column');
-  const fileType = elementType('file');
-  const imageType = elementType('image');
-  const tableType = elementType('table');
-  const tableRowType = elementType('tableRow');
-  const tableCellType = elementType('tableCell');
-
-  return (
-    input: ElementNode,
-    location: string,
-    context: NodeContext
-  ): Descendant => {
-    let element: ElementNode = input;
-    const without = (...keys: string[]) => {
-      element = withoutKeys(element, keys);
-    };
-    const setMigratedProperty = (
-      key: string,
-      value: unknown,
-      source: string
-    ) => {
-      if (Object.hasOwn(element, key)) {
-        if (!Object.is(Reflect.get(element, key), value)) {
-          throw new Error(
-            `Plate v54 migration collision at ${location}: ${source} conflicts with property "${key}".`
-          );
-        }
-
-        return;
-      }
-
-      element = { ...element, [key]: value };
-    };
-
-    if (dateType && element.type === dateType) {
-      const dateProperty = Reflect.get(element, 'date');
-      const rawDateProperty = Reflect.get(element, 'rawDate');
-      const rawDate = hasText(rawDateProperty) ? rawDateProperty : undefined;
-      const date = hasText(dateProperty) ? dateProperty : undefined;
-
-      if (rawDate !== undefined && date !== undefined && rawDate !== date) {
-        throw new Error(
-          `Plate v54 migration collision at ${location}: properties "rawDate" and "date" conflict.`
-        );
-      }
-
-      const legacyValue =
-        rawDate ??
-        (date === undefined ? undefined : (parseLegacyDateValue(date) ?? date));
-      const existingValue = Reflect.get(element, 'value');
-      const value =
-        legacyValue ?? (hasText(existingValue) ? existingValue : undefined);
-
-      if (!value) return { text: '' };
-
-      if (
-        Object.hasOwn(element, 'value') &&
-        (!hasText(existingValue) || existingValue === date)
-      ) {
-        without('value');
-      }
-
-      if (legacyValue !== undefined) {
-        setMigratedProperty('value', legacyValue, '`date` / `rawDate`');
-      }
-      without('date', 'rawDate');
-    }
-
-    if (mentionType && element.type === mentionType) {
-      const rawLegacyKey = Reflect.get(element, 'key');
-      const hasLegacyKey = Object.hasOwn(element, 'key');
-      const legacyKey = hasText(rawLegacyKey)
-        ? rawLegacyKey
-        : typeof rawLegacyKey === 'number' && Number.isFinite(rawLegacyKey)
-          ? String(rawLegacyKey)
-          : undefined;
-      const rawLegacyValue = Reflect.get(element, 'value');
-      const rawExistingLabel = Reflect.get(element, 'label');
-      const rawExistingRef = Reflect.get(element, 'ref');
-      const legacyValue = hasText(rawLegacyValue) ? rawLegacyValue : undefined;
-      const existingLabel = hasText(rawExistingLabel)
-        ? rawExistingLabel
-        : undefined;
-      const existingRef = hasText(rawExistingRef) ? rawExistingRef : undefined;
-
-      if (
-        hasLegacyKey &&
-        legacyKey === undefined &&
-        existingRef === undefined
-      ) {
-        return { text: `@${existingLabel ?? legacyValue ?? ''}` };
-      }
-
-      const legacyRef =
-        existingRef !== undefined && legacyKey === undefined
-          ? undefined
-          : (legacyKey ?? legacyValue);
-      const ref = legacyRef ?? existingRef;
-
-      if (!ref) return { text: `@${existingLabel ?? legacyValue ?? ''}` };
-
-      if (Object.hasOwn(element, 'ref') && existingRef === undefined) {
-        without('ref');
-      }
-
-      if (legacyRef !== undefined) {
-        setMigratedProperty('ref', legacyRef, '`key` / `value`');
-      }
-
-      const legacyLabel =
-        (legacyKey !== undefined || existingRef !== undefined) &&
-        legacyValue !== undefined &&
-        legacyValue !== ref
-          ? legacyValue
-          : undefined;
-
-      if (Object.hasOwn(element, 'label') && existingLabel === undefined) {
-        without('label');
-      }
-      if (legacyLabel !== undefined) {
-        setMigratedProperty('label', legacyLabel, '`value`');
-      }
-      without('key', 'value');
-    }
-
-    if (
-      (footnoteDefinitionType && element.type === footnoteDefinitionType) ||
-      (footnoteReferenceType && element.type === footnoteReferenceType)
-    ) {
-      const rawIdentifier = Reflect.get(element, 'identifier');
-      const rawRef = Reflect.get(element, 'ref');
-      const legacyRef = hasText(rawIdentifier) ? rawIdentifier : undefined;
-      const existingRef = hasText(rawRef) ? rawRef : undefined;
-      const ref =
-        legacyRef ?? existingRef ?? allocateUnresolvedFootnoteRef(location);
-
-      if (Object.hasOwn(element, 'ref') && existingRef === undefined) {
-        without('ref');
-      }
-
-      if (legacyRef !== undefined) {
-        setMigratedProperty('ref', legacyRef, '`identifier`');
-      } else if (existingRef === undefined) {
-        setMigratedProperty('ref', ref, 'missing footnote association');
-      }
-      without('identifier');
-    }
-
-    if (columnGroupType && element.type === columnGroupType) {
-      element = normalizeColumnGroupLayout(element, columnType, location);
-    }
-
-    if (
-      columnType &&
-      element.type === columnType &&
-      !(columnGroupType && context.ancestors[0] === columnGroupType)
-    ) {
-      element = normalizeStandaloneColumnWidth(element);
-    }
-
-    if (
-      mediaTypes.has(element.type) &&
-      element.type !== fileType &&
-      Object.hasOwn(element, 'name') &&
-      !ownsProperty(element.type, 'name', context)
-    ) {
-      without('name');
-    }
-
-    if (equationTypes.has(element.type)) {
-      const rawTex = Reflect.get(element, 'texExpression');
-      const rawLatex = Reflect.get(element, 'latex');
-      const legacyLatex = hasText(rawTex) ? rawTex : undefined;
-      const existingLatexValid =
-        typeof rawLatex === 'string' &&
-        (legacyLatex === undefined || hasText(rawLatex));
-
-      if (!existingLatexValid && Object.hasOwn(element, 'latex')) {
-        without('latex');
-      }
-
-      if (legacyLatex !== undefined) {
-        setMigratedProperty('latex', legacyLatex, '`texExpression`');
-      } else if (!existingLatexValid) {
-        setMigratedProperty('latex', '', 'missing equation source');
-      }
-      without('texExpression');
-    }
-
-    for (const key of ['listRestart', 'listStart'] as const) {
-      if (declares(declared.list, element.type, key, context)) {
-        element = clampNumericProp(element, key, 'trunc-int');
-      }
-    }
-
-    if (declares(declared.indent, element.type, 'indent', context)) {
-      element = clampNumericProp(element, 'indent', 'positive-trunc-int');
-    }
-
-    if (
-      Object.hasOwn(element, 'textIndent') &&
-      !ownsProperty(element.type, 'textIndent', context)
-    ) {
-      without('textIndent');
-    }
-
-    if (
-      declares(declared.textAlign, element.type, 'textAlign', context) &&
-      Object.hasOwn(element, 'textAlign') &&
-      !TEXT_ALIGNMENTS.has(String(Reflect.get(element, 'textAlign')))
-    ) {
-      without('textAlign');
-    }
-
-    if (
-      declares(declared.lineHeight, element.type, 'lineHeight', context) &&
-      Object.hasOwn(element, 'lineHeight')
-    ) {
-      const rawLineHeight = Reflect.get(element, 'lineHeight');
-      const lineHeight = migrateLineHeight(rawLineHeight);
-
-      if (lineHeight === undefined) {
-        without('lineHeight');
-      } else if (lineHeight !== rawLineHeight) {
-        element = { ...element, lineHeight };
-      }
-    }
-
-    if (imageType && element.type === imageType) {
-      for (const key of ['naturalHeight', 'naturalWidth'] as const) {
-        element = clampNumericProp(element, key, 'positive-trunc-int');
-      }
-    }
-
-    if (tableCellType && element.type === tableCellType) {
-      for (const key of ['colSpan', 'rowSpan'] as const) {
-        element = clampNumericProp(element, key, 'positive-safe-int');
-      }
-      element = normalizeTableCellBorders(element);
-    }
-
-    if (tableRowType && element.type === tableRowType) {
-      element = clampNumericProp(element, 'height', 'positive-finite');
-    }
-
-    if (tableType && element.type === tableType) {
-      element = normalizeTableColumnWidths(element);
-    }
-
-    return element;
-  };
-};
-
-type AstChildItem = Readonly<{
-  from: Path;
-  location: string;
-  node: Descendant;
-}>;
-
-const DETAILS_STYLE_PROPERTIES = new Set([
+const DETAILS_STYLE_PROPS = new Set([
   'checked',
   'indent',
   'listRestart',
@@ -559,95 +50,411 @@ const DETAILS_STYLE_PROPERTIES = new Set([
   'listStyle',
   'listType',
 ]);
+type ClampMode = 'pos-fin' | 'pos-safe' | 'pos-trunc' | 'trunc';
 
-const legacyToggleDepth = (element: ElementNode, location: string) => {
-  const indent = toggleIndent(element, location);
-  return element.listType === undefined || indent <= 0 ? indent : indent - 1;
+const parseColWidth = (v: unknown): number | undefined => {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : undefined;
+  if (typeof v !== 'string') return undefined;
+  const m = COL_WIDTH_RE.exec(v.trim());
+  const n = m ? Number(m[1]) : Number.NaN;
+  return Number.isFinite(n) && n > 0 ? n : undefined;
 };
 
-const consumeLegacyEnclosureDepth = (
-  input: Descendant,
-  location: string
-): Descendant => {
-  if (isTextNode(input)) return input;
-
-  const children = input.children.map((child, index) =>
-    consumeLegacyEnclosureDepth(child, `${location}.children.${index}`)
-  );
-  const nextIndent = toggleIndent(input, location) - 1;
-  const { indent: _oldIndent, ...rest } = input;
-
-  return {
-    ...rest,
-    ...(nextIndent > 0 ? { indent: nextIndent } : {}),
-    children,
-  };
-};
-
-const splitLegacyToggleProperties = (
-  input: ElementNode,
-  location: string,
-  context: NodeContext,
-  detailsType: string,
-  detailsSummaryType: string,
-  ownsProperty: (type: string, key: string, ctx: NodeContext) => boolean
-): Readonly<{
-  detailsProperties: Record<string, unknown>;
-  summaryProperties: Record<string, unknown>;
-}> => {
-  const detailsProperties: Record<string, unknown> = {};
-  const summaryProperties: Record<string, unknown> = {};
-  const summaryContext = {
-    ancestors: [detailsType, ...context.ancestors],
-    root: context.root,
-  };
-
-  for (const [key, value] of Object.entries(input)) {
-    if (key === 'children' || key === 'type') continue;
-    if (key === 'indent' && value === 0) continue;
-    if (key === 'id') {
-      detailsProperties.id = value;
-      continue;
-    }
-
-    if (DETAILS_STYLE_PROPERTIES.has(key)) {
-      if (!ownsProperty(detailsType, key, context)) {
-        throw new Error(
-          `Plate v54 migration cannot convert legacy Toggle at ${location}: Details does not own property "${key}".`
+const normColGroup = (
+  el: ElementNode,
+  colType: string | undefined,
+  loc: string
+): ElementNode => {
+  let next = el;
+  const layout = Reflect.get(next, 'layout');
+  if (colType) {
+    const isCol = (c: Descendant): c is ElementNode =>
+      isElementNode(c) && c.type === colType;
+    const colCount = next.children.filter(isCol).length;
+    const hasLegacy =
+      Array.isArray(layout) ||
+      next.children.some((c) => isCol(c) && typeof c.width === 'string');
+    const fb = hasLegacy ? 100 / Math.max(colCount, 1) : 1;
+    const widths = next.children.map((c, i) => {
+      if (!isCol(c)) return undefined;
+      const rl: unknown = Array.isArray(layout) ? layout[i] : undefined;
+      const lw =
+        typeof rl === 'number' && Number.isFinite(rl) && rl > 0
+          ? rl
+          : undefined;
+      const cw = parseColWidth(c.width);
+      if (cw !== undefined && lw !== undefined && Math.abs(cw - lw) > 1e-6) {
+        v54Fail(
+          `collision at ${loc}.children.${i}: layout width "${lw}%" conflicts with property "width" value "${String(c.width)}".`
         );
       }
-      detailsProperties[key] = value;
-      continue;
+      return cw ?? lw ?? fb;
+    });
+    const nums = widths.filter((v): v is number => v !== undefined);
+    const allEq =
+      nums.length > 0 && nums.every((v) => Math.abs(v - nums[0]) < 1e-6);
+    const kids = next.children.map((c, i) => {
+      if (!isCol(c)) return c;
+      const r = widths[i] ?? 1;
+      const tw = allEq || Math.abs(r - 1) < 1e-9 ? undefined : r;
+      return tw === undefined
+        ? withoutKeys(c, ['width'])
+        : c.width === tw
+          ? c
+          : { ...c, width: tw };
+    });
+    if (kids.some((c, i) => c !== next.children[i])) {
+      next = { ...next, children: kids };
     }
-    if (ownsProperty(detailsSummaryType, key, summaryContext)) {
-      summaryProperties[key] = value;
-      continue;
-    }
-    if (ownsProperty(detailsType, key, context)) {
-      detailsProperties[key] = value;
-      continue;
-    }
-    if (key === 'textIndent') continue;
-
-    throw new Error(
-      `Plate v54 migration cannot convert legacy Toggle at ${location}: neither Details nor Summary owns property "${key}".`
-    );
   }
-
-  return { detailsProperties, summaryProperties };
+  return withoutKeys(next, ['layout']);
 };
 
-const toggleIndent = ({ indent }: ElementNode, location: string) => {
+const normBorders = (el: ElementNode): ElementNode => {
+  if (!Object.hasOwn(el, 'borders')) return el;
+  const borders = Reflect.get(el, 'borders');
+  if (!isRecord(borders)) return withoutKeys(el, ['borders']);
+  let changed = false;
+  const out = Object.fromEntries(
+    Object.entries(borders).flatMap(([dir, b]) => {
+      if (!BORDER_DIRS.has(dir) || !isRecord(b)) return ((changed = true), []);
+      const nb: Record<string, unknown> = {};
+      if (typeof b.color === 'string') nb.color = b.color;
+      if (typeof b.style === 'string') nb.style = b.style;
+      if (typeof b.width === 'number' && Number.isFinite(b.width)) {
+        nb.width = Math.max(0, b.width);
+      }
+      if (
+        Object.keys(b).length !== Object.keys(nb).length ||
+        Object.entries(nb).some(([k, v]) => !Object.is(b[k], v))
+      ) {
+        changed = true;
+      }
+      return [[dir, nb]];
+    })
+  );
+  return changed ? { ...el, borders: out } : el;
+};
+
+const migrateLineHeight = (v: unknown) => {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : undefined;
+  if (typeof v !== 'string') return undefined;
+  const m = LINE_HEIGHT_RE.exec(v.trim());
+  if (!m) return undefined;
+  const n = Number(`${m[1]}e${Number(m[2] ?? '0') - (m[3] === '%' ? 2 : 0)}`);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
+const clampNum = (
+  el: ElementNode,
+  key: string,
+  mode: ClampMode
+): ElementNode => {
+  if (!Object.hasOwn(el, key)) return el;
+  const raw = Reflect.get(el, key);
+  if (mode === 'pos-fin') {
+    return typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+      ? el
+      : withoutKeys(el, [key]);
+  }
+  if (mode === 'pos-safe') {
+    return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0
+      ? el
+      : withoutKeys(el, [key]);
+  }
+  const v =
+    typeof raw === 'number' &&
+    Number.isFinite(raw) &&
+    Number.isSafeInteger(Math.trunc(raw))
+      ? Math.trunc(raw)
+      : undefined;
+  return v === undefined || (mode === 'pos-trunc' && v <= 0)
+    ? withoutKeys(el, [key])
+    : v === raw
+      ? el
+      : { ...el, [key]: v };
+};
+
+const createNormalizer = (
+  allocFootnoteRef: (loc: string) => string,
+  builtIns: ReturnType<typeof builtinsFor>,
+  ownership: PropertyOwnership
+) => {
+  const { declared, elementType, equationTypes, mediaTypes } = builtIns;
+  const { declares, ownsProperty } = ownership;
+  const dateType = elementType('date');
+  const mentionType = elementType('mention');
+  const fnDefType = elementType('footnoteDefinition');
+  const fnRefType = elementType('footnote');
+  const colGroupType = elementType('columnGroup');
+  const colType = elementType('column');
+  const fileType = elementType('file');
+  const imageType = elementType('image');
+  const tableType = elementType('table');
+  const rowType = elementType('tableRow');
+  const cellType = elementType('tableCell');
+  const typeClamps: ReadonlyArray<
+    readonly [string | undefined, string, ClampMode]
+  > = [
+    [imageType, 'naturalHeight', 'pos-trunc'],
+    [imageType, 'naturalWidth', 'pos-trunc'],
+    [cellType, 'colSpan', 'pos-safe'],
+    [cellType, 'rowSpan', 'pos-safe'],
+    [rowType, 'height', 'pos-fin'],
+  ];
+
+  return (input: ElementNode, loc: string, ctx: NodeContext): Descendant => {
+    let el: ElementNode = input;
+    const drop = (...keys: string[]) => {
+      el = withoutKeys(el, keys);
+    };
+    const setProp = (key: string, val: unknown, src: string) => {
+      if (Object.hasOwn(el, key)) {
+        if (!Object.is(Reflect.get(el, key), val)) {
+          v54Fail(
+            `collision at ${loc}: ${src} conflicts with property "${key}".`
+          );
+        }
+        return;
+      }
+      el = { ...el, [key]: val };
+    };
+
+    if (dateType && el.type === dateType) {
+      const rawDate = hasText(Reflect.get(el, 'rawDate'))
+        ? (Reflect.get(el, 'rawDate') as string)
+        : undefined;
+      const date = hasText(Reflect.get(el, 'date'))
+        ? (Reflect.get(el, 'date') as string)
+        : undefined;
+      if (rawDate !== undefined && date !== undefined && rawDate !== date) {
+        v54Fail(
+          `collision at ${loc}: properties "rawDate" and "date" conflict.`
+        );
+      }
+      const leg =
+        rawDate ??
+        (date === undefined ? undefined : (parseLegacyDateValue(date) ?? date));
+      const ex = Reflect.get(el, 'value');
+      if (!(leg ?? (hasText(ex) ? ex : undefined))) return { text: '' };
+      if (Object.hasOwn(el, 'value') && (!hasText(ex) || ex === date)) {
+        drop('value');
+      }
+      if (leg !== undefined) setProp('value', leg, '`date` / `rawDate`');
+      drop('date', 'rawDate');
+    }
+
+    if (mentionType && el.type === mentionType) {
+      const rk = Reflect.get(el, 'key');
+      const lk = hasText(rk)
+        ? rk
+        : typeof rk === 'number' && Number.isFinite(rk)
+          ? String(rk)
+          : undefined;
+      const lv = hasText(Reflect.get(el, 'value'))
+        ? (Reflect.get(el, 'value') as string)
+        : undefined;
+      const exL = hasText(Reflect.get(el, 'label'))
+        ? (Reflect.get(el, 'label') as string)
+        : undefined;
+      const exR = hasText(Reflect.get(el, 'ref'))
+        ? (Reflect.get(el, 'ref') as string)
+        : undefined;
+      const legRef =
+        exR !== undefined && lk === undefined ? undefined : (lk ?? lv);
+      if (
+        (Object.hasOwn(el, 'key') && lk === undefined && exR === undefined) ||
+        !(legRef ?? exR)
+      ) {
+        return { text: `@${exL ?? lv ?? ''}` };
+      }
+      if (Object.hasOwn(el, 'ref') && exR === undefined) drop('ref');
+      if (legRef !== undefined) setProp('ref', legRef, '`key` / `value`');
+      const legLbl =
+        (lk !== undefined || exR !== undefined) &&
+        lv !== undefined &&
+        lv !== (legRef ?? exR)
+          ? lv
+          : undefined;
+      if (Object.hasOwn(el, 'label') && exL === undefined) drop('label');
+      if (legLbl !== undefined) setProp('label', legLbl, '`value`');
+      drop('key', 'value');
+    }
+
+    if (
+      (fnDefType && el.type === fnDefType) ||
+      (fnRefType && el.type === fnRefType)
+    ) {
+      const leg = hasText(Reflect.get(el, 'identifier'))
+        ? (Reflect.get(el, 'identifier') as string)
+        : undefined;
+      const ex = hasText(Reflect.get(el, 'ref'))
+        ? (Reflect.get(el, 'ref') as string)
+        : undefined;
+      if (Object.hasOwn(el, 'ref') && ex === undefined) drop('ref');
+      if (leg !== undefined) setProp('ref', leg, '`identifier`');
+      else if (ex === undefined) {
+        setProp('ref', allocFootnoteRef(loc), 'missing footnote association');
+      }
+      drop('identifier');
+    }
+
+    if (colGroupType && el.type === colGroupType) {
+      el = normColGroup(el, colType, loc);
+    }
+    if (
+      colType &&
+      el.type === colType &&
+      !(colGroupType && ctx.ancestors[0] === colGroupType) &&
+      Object.hasOwn(el, 'width')
+    ) {
+      const rw = Reflect.get(el, 'width');
+      const p = parseColWidth(rw);
+      el =
+        p === undefined || Math.abs(p - 1) < 1e-9
+          ? withoutKeys(el, ['width'])
+          : p === rw
+            ? el
+            : { ...el, width: p };
+    }
+    if (
+      mediaTypes.has(el.type) &&
+      el.type !== fileType &&
+      Object.hasOwn(el, 'name') &&
+      !ownsProperty(el.type, 'name', ctx)
+    ) {
+      drop('name');
+    }
+    if (equationTypes.has(el.type)) {
+      const leg = hasText(Reflect.get(el, 'texExpression'))
+        ? (Reflect.get(el, 'texExpression') as string)
+        : undefined;
+      const rl = Reflect.get(el, 'latex');
+      const ok = typeof rl === 'string' && (leg === undefined || hasText(rl));
+      if (!ok && Object.hasOwn(el, 'latex')) drop('latex');
+      if (leg !== undefined) setProp('latex', leg, '`texExpression`');
+      else if (!ok) setProp('latex', '', 'missing equation source');
+      drop('texExpression');
+    }
+
+    for (const k of ['listRestart', 'listStart'] as const) {
+      if (declares(declared.list, el.type, k, ctx)) {
+        el = clampNum(el, k, 'trunc');
+      }
+    }
+    if (declares(declared.indent, el.type, 'indent', ctx)) {
+      el = clampNum(el, 'indent', 'pos-trunc');
+    }
+    if (
+      Object.hasOwn(el, 'textIndent') &&
+      !ownsProperty(el.type, 'textIndent', ctx)
+    ) {
+      drop('textIndent');
+    }
+    if (
+      declares(declared.textAlign, el.type, 'textAlign', ctx) &&
+      Object.hasOwn(el, 'textAlign') &&
+      !TEXT_ALIGNS.has(String(Reflect.get(el, 'textAlign')))
+    ) {
+      drop('textAlign');
+    }
+    if (
+      declares(declared.lineHeight, el.type, 'lineHeight', ctx) &&
+      Object.hasOwn(el, 'lineHeight')
+    ) {
+      const raw = Reflect.get(el, 'lineHeight');
+      const lh = migrateLineHeight(raw);
+      el =
+        lh === undefined
+          ? withoutKeys(el, ['lineHeight'])
+          : lh !== raw
+            ? { ...el, lineHeight: lh }
+            : el;
+    }
+    for (const [t, k, mode] of typeClamps) {
+      if (t && el.type === t) el = clampNum(el, k, mode);
+    }
+    if (cellType && el.type === cellType) el = normBorders(el);
+    if (tableType && el.type === tableType) {
+      const cw = Reflect.get(el, 'columnWidths');
+      if (Array.isArray(cw)) {
+        let ch = false;
+        const next = cw.map((w) => {
+          const n =
+            typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : null;
+          if (!Object.is(n, w)) ch = true;
+          return n;
+        });
+        if (ch) el = { ...el, columnWidths: next };
+      } else if (Object.hasOwn(el, 'columnWidths')) drop('columnWidths');
+    }
+    return el;
+  };
+};
+
+const toggleIndent = ({ indent }: ElementNode, loc: string) => {
   if (indent === undefined) return 0;
   if (typeof indent !== 'number' || !Number.isFinite(indent)) {
-    throw new Error(
-      `Plate v54 migration cannot group legacy Toggle at ${location}: indentation must be finite.`
+    v54Fail(
+      `cannot group legacy Toggle at ${loc}: indentation must be finite.`
     );
   }
   return Math.trunc(indent);
 };
+const toggleDepth = (el: ElementNode, loc: string) => {
+  const ind = toggleIndent(el, loc);
+  return el.listType === undefined || ind <= 0 ? ind : ind - 1;
+};
+const consumeDepth = (input: Descendant, loc: string): Descendant => {
+  if (isTextNode(input)) return input;
+  const kids = input.children.map((c, i) =>
+    consumeDepth(c, `${loc}.children.${i}`)
+  );
+  const nextInd = toggleIndent(input, loc) - 1;
+  const { indent: _i, ...rest } = input;
+  return {
+    ...rest,
+    ...(nextInd > 0 ? { indent: nextInd } : {}),
+    children: kids,
+  };
+};
 
-type AstReplacement = Readonly<{
+const splitToggleProps = (
+  input: ElementNode,
+  loc: string,
+  ctx: NodeContext,
+  detailsType: string,
+  summaryType: string,
+  owns: (t: string, k: string, c: NodeContext) => boolean
+) => {
+  const detailsProps: Record<string, unknown> = {};
+  const summaryProps: Record<string, unknown> = {};
+  const sumCtx = { ancestors: [detailsType, ...ctx.ancestors], root: ctx.root };
+  for (const [k, v] of Object.entries(input)) {
+    if (k === 'children' || k === 'type' || (k === 'indent' && v === 0)) {
+      continue;
+    }
+    if (k === 'id') detailsProps.id = v;
+    else if (DETAILS_STYLE_PROPS.has(k)) {
+      if (!owns(detailsType, k, ctx)) {
+        v54Fail(
+          `cannot convert legacy Toggle at ${loc}: Details does not own property "${k}".`
+        );
+      }
+      detailsProps[k] = v;
+    } else if (owns(summaryType, k, sumCtx)) summaryProps[k] = v;
+    else if (owns(detailsType, k, ctx)) detailsProps[k] = v;
+    else if (k !== 'textIndent') {
+      v54Fail(
+        `cannot convert legacy Toggle at ${loc}: neither Details nor Summary owns property "${k}".`
+      );
+    }
+  }
+  return { detailsProps, summaryProps };
+};
+
+type AstItem = Readonly<{ from: Path; location: string; node: Descendant }>;
+type AstRepl = Readonly<{
   caret: ReplacementPoint;
   endEdge: ReplacementPoint;
   startEdge: ReplacementPoint;
@@ -655,403 +462,291 @@ type AstReplacement = Readonly<{
 
 export const migrateAst = ({ document, target }: StageInput): StageResult => {
   const leafTargets = new Map<string, Path>();
-  const elementTargets = new Map<string, Path | null>();
-  const replacements = new Map<string, AstReplacement>();
+  const elTargets = new Map<string, Path | null>();
+  const replacements = new Map<string, AstRepl>();
   const builtIns = builtinsFor(target);
   const ownership = propertyOwnership(target);
   const { detailsSummaryType, detailsType, elementType } = builtIns;
   const calloutType = elementType('callout');
   const paragraphType = elementType('paragraph');
-  const footnoteDefinitionType = elementType('footnoteDefinition');
-  const footnoteReferenceType = elementType('footnote');
-
-  const occupiedFootnoteRefs = new Set<string>();
-  const collectFootnoteRefs = (input: Descendant) => {
-    if (isTextNode(input)) return;
-
-    if (
-      input.type === footnoteDefinitionType ||
-      input.type === footnoteReferenceType
-    ) {
-      if (hasText(input.identifier)) {
-        occupiedFootnoteRefs.add(input.identifier);
-      }
-      if (hasText(input.ref)) occupiedFootnoteRefs.add(input.ref);
+  const fnDefType = elementType('footnoteDefinition');
+  const fnRefType = elementType('footnote');
+  const usedFnRefs = new Set<string>();
+  const collectFn = (n: Descendant) => {
+    if (isTextNode(n)) return;
+    if (n.type === fnDefType || n.type === fnRefType) {
+      if (hasText(n.identifier)) usedFnRefs.add(n.identifier);
+      if (hasText(n.ref)) usedFnRefs.add(n.ref);
     }
-
-    input.children.forEach(collectFootnoteRefs);
+    n.children.forEach(collectFn);
   };
-
-  forEachDocumentRoot(document, (children) => {
-    children.forEach(collectFootnoteRefs);
-  });
-
-  const allocateUnresolvedFootnoteRef = (location: string) => {
-    const base = `unresolved:${location}`;
-    let candidate = base;
-    let suffix = 1;
-
-    while (occupiedFootnoteRefs.has(candidate)) {
-      candidate = `${base}:${suffix}`;
-      suffix += 1;
+  forEachDocumentRoot(document, (kids) => kids.forEach(collectFn));
+  const allocFn = (loc: string) => {
+    let cand = `unresolved:${loc}`;
+    let s = 1;
+    while (usedFnRefs.has(cand)) {
+      cand = `unresolved:${loc}:${s}`;
+      s += 1;
     }
-    occupiedFootnoteRefs.add(candidate);
-
-    return candidate;
+    usedFnRefs.add(cand);
+    return cand;
   };
-
-  const normalizeProps = createAstElementNormalizer({
-    allocateUnresolvedFootnoteRef,
-    builtIns,
-    ownership,
-  });
-
+  const normalize = createNormalizer(allocFn, builtIns, ownership);
   const { ownsProperty } = ownership;
-  let visitChildren: (
-    items: readonly AstChildItem[],
+
+  const visitChildren = (
+    items: readonly AstItem[],
     original: Value | null,
     toParent: Path,
     toStart: number,
-    context: NodeContext
-  ) => Value;
+    ctx: NodeContext
+  ): Value => {
+    const rk = ctx.root ?? MAIN_ROOT_KEY;
+    let changed = false;
+    const next: Descendant[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const child = item?.node;
+      if (!item || !child) continue;
+      const toPath = [...toParent, toStart + next.length];
+      if (isElementNode(child) && child.type === 'toggle') {
+        const depth = toggleDepth(child, item.location);
+        let end = i + 1;
+        for (; end < items.length; end++) {
+          const cand = items[end];
+          if (!cand) break;
+          if (!isElementNode(cand.node)) {
+            v54Fail(
+              `cannot group legacy Toggle at ${item.location}: sibling ${cand.location} is not an element.`
+            );
+          }
+          if (toggleDepth(cand.node, cand.location) <= depth) break;
+        }
+        if (!detailsType || !detailsSummaryType) {
+          v54Fail(
+            `cannot convert legacy Toggle at ${item.location}: Details and DetailsSummary must be installed.`
+          );
+        }
+        const { detailsProps, summaryProps } = splitToggleProps(
+          child,
+          item.location,
+          ctx,
+          detailsType,
+          detailsSummaryType,
+          ownsProperty
+        );
+        if (!pathEquals(item.from, toPath)) {
+          elTargets.set(pathKey(rk, item.from), toPath);
+        }
+        const sumLoc = `${item.location}.children.0`;
+        const sumCtx = {
+          ancestors: [detailsType, ...ctx.ancestors],
+          root: ctx.root,
+        };
+        const sumKids = visitChildren(
+          child.children.map((sc, si) => ({
+            from: [...item.from, si],
+            location: `${sumLoc}.children.${si}`,
+            node: sc,
+          })),
+          null,
+          [...toPath, 0],
+          0,
+          {
+            ancestors: [detailsSummaryType, detailsType, ...ctx.ancestors],
+            root: ctx.root,
+          }
+        );
+        const summary = normalize(
+          { ...summaryProps, children: sumKids, type: detailsSummaryType },
+          sumLoc,
+          sumCtx
+        );
+        const body = visitChildren(
+          items.slice(i + 1, end).map((c, off) => ({
+            from: c.from,
+            location: `${item.location}.children.${1 + off}`,
+            node: consumeDepth(c.node, c.location),
+          })),
+          null,
+          toPath,
+          1,
+          sumCtx
+        );
+        next.push(
+          normalize(
+            {
+              ...detailsProps,
+              children: [summary, ...body],
+              type: detailsType,
+            },
+            item.location,
+            ctx
+          )
+        );
+        i = end - 1;
+        changed = true;
+        continue;
+      }
+      const migrated = visitNode(child, item.from, toPath, item.location, ctx);
+      if (migrated !== child) changed = true;
+      next.push(migrated);
+    }
+    return changed || original === null ? next : original;
+  };
 
   const visitNode = (
     input: Descendant,
     fromPath: Path,
     toPath: Path,
-    location: string,
-    context: NodeContext
+    loc: string,
+    ctx: NodeContext
   ): Descendant => {
-    const rootKey = context.root ?? MAIN_ROOT_KEY;
-
+    const rk = ctx.root ?? MAIN_ROOT_KEY;
     if (isTextNode(input)) {
       if (!pathEquals(fromPath, toPath)) {
-        leafTargets.set(pathKey(rootKey, fromPath), toPath);
+        leafTargets.set(pathKey(rk, fromPath), toPath);
       }
-
       return input;
     }
-
     if (calloutType && paragraphType && input.type === calloutType) {
-      const isInlineChild = (child: Descendant) =>
-        isTextNode(child) ||
-        target.schema.element(child.type)?.behavior.inline === true;
-      const childContext: NodeContext = {
-        ancestors: [input.type, ...context.ancestors],
-        root: context.root,
+      const isInline = (c: Descendant) =>
+        isTextNode(c) ||
+        target.schema.element(c.type)?.behavior.inline === true;
+      const cCtx: NodeContext = {
+        ancestors: [input.type, ...ctx.ancestors],
+        root: ctx.root,
       };
-      const calloutProps: Record<string, unknown> = {};
-      const paragraphProps: Record<string, unknown> = {};
-
-      for (const [key, value] of Object.entries(input)) {
-        if (key === 'type' || key === 'children') continue;
-
+      const cProps: Record<string, unknown> = {};
+      const pProps: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(input)) {
+        if (k === 'type' || k === 'children') continue;
         if (
-          !ownsProperty(calloutType, key, context) &&
-          ownsProperty(paragraphType, key, childContext)
+          !ownsProperty(calloutType, k, ctx) &&
+          ownsProperty(paragraphType, k, cCtx)
         ) {
-          paragraphProps[key] = value;
-        } else {
-          calloutProps[key] = value;
-        }
+          pProps[k] = v;
+        } else cProps[k] = v;
       }
-
-      const hasInlineChild = input.children.some(isInlineChild);
-      const hasParagraphProps = Object.keys(paragraphProps).length > 0;
-
-      if (hasInlineChild || hasParagraphProps) {
-        const nextChildren: Descendant[] = [];
-        let pendingInline: AstChildItem[] = [];
-        const flushInline = () => {
-          if (pendingInline.length === 0) return;
-
-          const paragraphIndex = nextChildren.length;
-          const paragraphPath = [...toPath, paragraphIndex];
-          const paragraphChildren = visitChildren(
-            pendingInline,
-            pendingInline.map((item) => item.node),
-            paragraphPath,
+      if (input.children.some(isInline) || Object.keys(pProps).length) {
+        const nextKids: Descendant[] = [];
+        let pending: AstItem[] = [];
+        const flush = () => {
+          if (!pending.length) return;
+          const pi = nextKids.length;
+          const kids = visitChildren(
+            pending,
+            pending.map((x) => x.node),
+            [...toPath, pi],
             0,
-            {
-              ancestors: [paragraphType, ...childContext.ancestors],
-              root: context.root,
-            }
+            { ancestors: [paragraphType, ...cCtx.ancestors], root: ctx.root }
           );
-
-          nextChildren.push(
-            normalizeProps(
-              {
-                ...paragraphProps,
-                children: paragraphChildren,
-                type: paragraphType,
-              },
-              `${location}.children.${paragraphIndex}`,
-              childContext
+          nextKids.push(
+            normalize(
+              { ...pProps, children: kids, type: paragraphType },
+              `${loc}.children.${pi}`,
+              cCtx
             )
           );
-          pendingInline = [];
+          pending = [];
         };
-
-        for (const [index, child] of input.children.entries()) {
-          const item: AstChildItem = {
-            from: [...fromPath, index],
-            location: `${location}.children.${index}`,
-            node: child,
+        input.children.forEach((c, idx) => {
+          const item: AstItem = {
+            from: [...fromPath, idx],
+            location: `${loc}.children.${idx}`,
+            node: c,
           };
-
-          if (isInlineChild(child)) {
-            pendingInline.push(item);
-          } else {
-            flushInline();
-            const blockIndex = nextChildren.length;
-            const migrated = visitChildren(
-              [item],
-              [child] as Value,
-              toPath,
-              blockIndex,
-              childContext
+          if (isInline(c)) pending.push(item);
+          else {
+            flush();
+            nextKids.push(
+              ...visitChildren(
+                [item],
+                [c] as Value,
+                toPath,
+                nextKids.length,
+                cCtx
+              )
             );
-
-            nextChildren.push(...migrated);
           }
-        }
-        flushInline();
-
-        const callout = normalizeProps(
-          {
-            ...calloutProps,
-            children: nextChildren,
-            type: calloutType,
-          },
-          location,
-          context
-        );
-
+        });
+        flush();
         if (!pathEquals(fromPath, toPath)) {
-          elementTargets.set(pathKey(rootKey, fromPath), toPath);
+          elTargets.set(pathKey(rk, fromPath), toPath);
         }
-
-        return callout;
+        return normalize(
+          { ...cProps, children: nextKids, type: calloutType },
+          loc,
+          ctx
+        );
       }
     }
-    const childItems: AstChildItem[] = input.children.map((child, index) => ({
-      from: [...fromPath, index],
-      location: `${location}.children.${index}`,
-      node: child,
-    }));
-    const children = visitChildren(childItems, input.children, toPath, 0, {
-      ancestors: [input.type, ...context.ancestors],
-      root: context.root,
-    });
-    const updated =
-      children === input.children ? input : { ...input, children };
-    const normalized = normalizeProps(updated, location, context);
-
-    if (isTextNode(normalized)) {
-      const end = { offset: normalized.text.length, path: toPath };
-
-      replacements.set(pathKey(rootKey, fromPath), {
+    const kids = visitChildren(
+      input.children.map((c, idx) => ({
+        from: [...fromPath, idx],
+        location: `${loc}.children.${idx}`,
+        node: c,
+      })),
+      input.children,
+      toPath,
+      0,
+      { ancestors: [input.type, ...ctx.ancestors], root: ctx.root }
+    );
+    const norm = normalize(
+      kids === input.children ? input : { ...input, children: kids },
+      loc,
+      ctx
+    );
+    if (isTextNode(norm)) {
+      const end = { offset: norm.text.length, path: toPath };
+      replacements.set(pathKey(rk, fromPath), {
         caret: end,
         endEdge: { offset: 0, path: toPath },
         startEdge: end,
       });
-      elementTargets.set(pathKey(rootKey, fromPath), null);
-
-      return normalized;
+      elTargets.set(pathKey(rk, fromPath), null);
+      return norm;
     }
-
     if (!pathEquals(fromPath, toPath)) {
-      elementTargets.set(pathKey(rootKey, fromPath), toPath);
+      elTargets.set(pathKey(rk, fromPath), toPath);
     }
-
-    return normalized;
+    return norm;
   };
 
-  visitChildren = (
-    items: readonly AstChildItem[],
-    original: Value | null,
-    toParent: Path,
-    toStart: number,
-    context: NodeContext
-  ): Value => {
-    const rootKey = context.root ?? MAIN_ROOT_KEY;
-    let changed = false;
-    const next: Descendant[] = [];
-
-    for (let index = 0; index < items.length; index++) {
-      const item = items[index];
-      const child = item?.node;
-
-      if (!item || !child) continue;
-
-      const toPath = [...toParent, toStart + next.length];
-
-      if (isElementNode(child) && child.type === 'toggle') {
-        const depth = legacyToggleDepth(child, item.location);
-        let end = index + 1;
-
-        for (; end < items.length; end++) {
-          const candidate = items[end];
-
-          if (!candidate) break;
-          if (!isElementNode(candidate.node)) {
-            throw new Error(
-              `Plate v54 migration cannot group legacy Toggle at ${item.location}: sibling ${candidate.location} is not an element.`
-            );
-          }
-          if (legacyToggleDepth(candidate.node, candidate.location) <= depth) {
-            break;
-          }
-        }
-
-        if (!detailsType || !detailsSummaryType) {
-          throw new Error(
-            `Plate v54 migration cannot convert legacy Toggle at ${item.location}: Details and DetailsSummary must be installed.`
-          );
-        }
-
-        const { detailsProperties, summaryProperties } =
-          splitLegacyToggleProperties(
-            child,
-            item.location,
-            context,
-            detailsType,
-            detailsSummaryType,
-            ownsProperty
-          );
-
-        if (!pathEquals(item.from, toPath)) {
-          elementTargets.set(pathKey(rootKey, item.from), toPath);
-        }
-
-        const summaryPath = [...toPath, 0];
-        const summaryLocation = `${item.location}.children.0`;
-        const summaryContext = {
-          ancestors: [detailsType, ...context.ancestors],
-          root: context.root,
-        };
-        const summaryChildren = visitChildren(
-          child.children.map((summaryChild, summaryIndex) => ({
-            from: [...item.from, summaryIndex],
-            location: `${summaryLocation}.children.${summaryIndex}`,
-            node: summaryChild,
-          })),
-          null,
-          summaryPath,
-          0,
-          {
-            ancestors: [detailsSummaryType, detailsType, ...context.ancestors],
-            root: context.root,
-          }
-        );
-        const summary = normalizeProps(
-          {
-            ...summaryProperties,
-            children: summaryChildren,
-            type: detailsSummaryType,
-          },
-          summaryLocation,
-          summaryContext
-        );
-        const bodyItems: AstChildItem[] = items
-          .slice(index + 1, end)
-          .map((candidate, offset) => ({
-            from: candidate.from,
-            location: `${item.location}.children.${1 + offset}`,
-            node: consumeLegacyEnclosureDepth(
-              candidate.node,
-              candidate.location
-            ),
-          }));
-        const migratedBody = visitChildren(
-          bodyItems,
-          null,
-          toPath,
-          1,
-          summaryContext
-        );
-
-        next.push(
-          normalizeProps(
-            {
-              ...detailsProperties,
-              children: [summary, ...migratedBody],
-              type: detailsType,
-            },
-            item.location,
-            context
-          )
-        );
-        index = end - 1;
-        changed = true;
-        continue;
-      }
-      const migrated = visitNode(
-        child,
-        item.from,
-        toPath,
-        item.location,
-        context
-      );
-
-      if (migrated !== child) changed = true;
-      next.push(migrated);
-    }
-
-    return changed || original === null ? next : original;
-  };
-
-  const migratedDoc = mapDocumentRoots(document, (rootChildren, root) => {
-    const location = root === MAIN_ROOT_KEY ? 'main' : `roots.${root}`;
-    const items: AstChildItem[] = rootChildren.map((node, index) => ({
-      from: [index],
-      location: `${location}.${index}`,
-      node,
-    }));
-
-    return visitChildren(items, rootChildren, [], 0, {
-      ancestors: [],
-      root: root === MAIN_ROOT_KEY ? null : root,
-    });
+  const migratedDoc = mapDocumentRoots(document, (rc, r) => {
+    const loc = r === MAIN_ROOT_KEY ? 'main' : `roots.${r}`;
+    return visitChildren(
+      rc.map((node, i) => ({ from: [i], location: `${loc}.${i}`, node })),
+      rc,
+      [],
+      0,
+      { ancestors: [], root: r === MAIN_ROOT_KEY ? null : r }
+    );
   });
-
-  if (
-    leafTargets.size === 0 &&
-    elementTargets.size === 0 &&
-    replacements.size === 0
-  ) {
+  if (!leafTargets.size && !elTargets.size && !replacements.size) {
     return { document: migratedDoc };
   }
-
-  const mapPoint = (point: Point, edge: PointEdge): Point => {
-    const root = point.root ?? MAIN_ROOT_KEY;
-
-    for (let depth = 1; depth <= point.path.length; depth++) {
-      const replacement = replacements.get(
-        pathKey(root, point.path.slice(0, depth))
-      );
-
-      if (!replacement) continue;
-
-      const landing =
-        edge === 'caret'
-          ? replacement.caret
-          : edge === 'start'
-            ? replacement.startEdge
-            : replacement.endEdge;
-
-      return { ...point, offset: landing.offset, path: [...landing.path] };
-    }
-
-    const leafTarget = leafTargets.get(pathKey(root, point.path));
-
-    return leafTarget ? { ...point, path: [...leafTarget] } : point;
-  };
-
   return {
     document: migratedDoc,
-    ...mapStage(mapPoint, (root, source) =>
-      mappedPath(elementTargets, root, source)
+    ...mapStage(
+      (pt: Point, edge: PointEdge): Point => {
+        const r = pt.root ?? MAIN_ROOT_KEY;
+        for (let d = 1; d <= pt.path.length; d++) {
+          const rep = replacements.get(pathKey(r, pt.path.slice(0, d)));
+          if (rep) {
+            const l =
+              edge === 'caret'
+                ? rep.caret
+                : edge === 'start'
+                  ? rep.startEdge
+                  : rep.endEdge;
+            return { ...pt, offset: l.offset, path: [...l.path] };
+          }
+        }
+        const lt = leafTargets.get(pathKey(r, pt.path));
+        return lt ? { ...pt, path: [...lt] } : pt;
+      },
+      (r, src) => mappedPath(elTargets, r, src)
     ),
   };
 };

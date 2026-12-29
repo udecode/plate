@@ -22,59 +22,50 @@ import {
 export { isPlainRecord };
 
 export type Value = readonly Descendant[];
-
 type TextSelectionWithMarks = TextSelection &
   Readonly<{
     affinity?: 'backward' | 'forward';
     marks?: Readonly<Record<string, unknown>>;
   }>;
-
 export type MigrationSelection =
   | Exclude<Selection, TextSelection>
   | TextSelectionWithMarks;
-
 export type MigrationStepSelection =
   | MigrationSelection
   | null
   | 'end'
   | 'start';
-
-export const isTextSelection = (
-  value: unknown
-): value is TextSelectionWithMarks => plateIsTextSelection(value);
-
-export const toTextSelection = (range: Range): Selection =>
-  ({ ...range, kind: 'text' }) as unknown as Selection;
-
 export type PersistedDocument = Readonly<{
   document: DocumentValue;
   schema: SchemaIdentity;
   selection?: Selection | null;
 }>;
-
 type EditorDocumentShapeIssue =
   | Readonly<{ field: string; kind: 'field' }>
   | Readonly<{ kind: 'children' | 'meta' | 'record' | 'records' | 'roots' }>
   | Readonly<{ key: string; kind: 'meta-key' | 'root-key' }>;
-
 export type EditorRecordIssue =
   | Readonly<{ field: string; kind: 'field' | 'missing' }>
   | Readonly<{ kind: 'json' | 'record' }>;
 
-const EDITOR_DOCUMENT_FIELDS = Object.freeze({
+export const isTextSelection = (
+  value: unknown
+): value is TextSelectionWithMarks => plateIsTextSelection(value);
+export const toTextSelection = (range: Range): Selection =>
+  ({ ...range, kind: 'text' }) as unknown as Selection;
+
+const DOC_FIELDS = Object.freeze({
   children: true,
   meta: true,
   records: true,
   roots: true,
 });
-
 const ENVELOPE_FIELDS = Object.freeze({
   document: 'required',
   schema: 'required',
   selection: 'optional',
 } as const);
-
-const STATIC_SHAPE_ISSUE_MESSAGES = {
+const SHAPE_MSG = {
   children: 'Document field "children" must be an array.',
   meta: 'Document field "meta" must be an object.',
   record: 'Document must be a plain object.',
@@ -84,33 +75,22 @@ const STATIC_SHAPE_ISSUE_MESSAGES = {
 
 export const getEditorDocumentShapeIssueMessage = (
   issue: EditorDocumentShapeIssue
-): string => {
-  switch (issue.kind) {
-    case 'meta-key': {
-      return `Document metadata cannot hold the key "${issue.key}".`;
-    }
-    case 'root-key': {
-      return `Invalid document root key ${issue.key}.`;
-    }
-    case 'field': {
-      return `document field "${issue.field}" is not supported.`;
-    }
-    default: {
-      return STATIC_SHAPE_ISSUE_MESSAGES[issue.kind] ?? 'Invalid document.';
-    }
-  }
-};
+): string =>
+  issue.kind === 'meta-key'
+    ? `Document metadata cannot hold the key "${issue.key}".`
+    : issue.kind === 'root-key'
+      ? `Invalid document root key ${issue.key}.`
+      : issue.kind === 'field'
+        ? `document field "${issue.field}" is not supported.`
+        : (SHAPE_MSG[issue.kind] ?? 'Invalid document.');
 
 export const fnv1a64 = (input: string): bigint =>
   BigInt(`0x${fnv1a64Hex(input)}`);
-
 export const fingerprintEditorDocumentValue = (doc: DocumentValue): string =>
   `doc:${fnv1a64Hex(JSON.stringify(doc))}`;
 
 /**
  * Snapshot untrusted input into a frozen JSON-compatible clone.
- * Rejects accessor getters (without invoking them), undefined own properties,
- * functions, symbols, and non-finite numbers while preserving own `__proto__`.
  * U+FFFD replaces lone surrogates, and `onMalformed` hears where the first is.
  */
 export const snapshotEditorJsonValue = <T = unknown>(
@@ -120,122 +100,93 @@ export const snapshotEditorJsonValue = <T = unknown>(
 ): T => {
   const at: Array<number | string> = [];
   let isMalformed = false;
+  const bad = (): never => {
+    throw new Error(`${label} must contain JSON-compatible data.`);
+  };
   const readText = (given: string): string => {
     const text = toWellFormed(given);
-
     if (text !== given && !isMalformed) {
       isMalformed = true;
       onMalformed?.(
         at.reduce<string>(
-          (path, key) =>
-            typeof key === 'number'
-              ? `${path}[${key}]`
-              : `${path}.${toWellFormed(key)}`,
+          (p, k) =>
+            typeof k === 'number' ? `${p}[${k}]` : `${p}.${toWellFormed(k)}`,
           '$'
         ),
         label
       );
     }
-
     return text;
   };
-  const visit = (current: unknown): unknown => {
-    if (current === null || typeof current === 'boolean') return current;
-    if (typeof current === 'string') return readText(current);
-    if (typeof current === 'number') {
-      if (!Number.isFinite(current)) {
-        throw new Error(`${label} must contain JSON-compatible data.`);
-      }
-
-      return current;
-    }
-    if (Array.isArray(current)) {
-      const out = new Array<unknown>(current.length);
-
-      for (let i = 0; i < current.length; i += 1) {
-        if (!Object.hasOwn(current, i)) {
-          throw new Error(`${label} must contain JSON-compatible data.`);
-        }
-        const desc = Object.getOwnPropertyDescriptor(current, i);
-
-        if (!desc || !Object.hasOwn(desc, 'value')) {
-          throw new Error(`${label} must contain JSON-compatible data.`);
-        }
+  const visit = (cur: unknown): unknown => {
+    if (cur === null || typeof cur === 'boolean') return cur;
+    if (typeof cur === 'string') return readText(cur);
+    if (typeof cur === 'number') return Number.isFinite(cur) ? cur : bad();
+    if (Array.isArray(cur)) {
+      const out = new Array<unknown>(cur.length);
+      for (let i = 0; i < cur.length; i++) {
+        const desc = Object.hasOwn(cur, i)
+          ? Object.getOwnPropertyDescriptor(cur, i)
+          : undefined;
+        if (!desc || !Object.hasOwn(desc, 'value')) bad();
         at.push(i);
-        out[i] = visit(desc.value);
+        out[i] = visit(desc?.value);
         at.pop();
       }
-
       return Object.freeze(out);
     }
-    if (!isPlainRecord(current)) {
-      throw new Error(`${label} must contain JSON-compatible data.`);
-    }
-
+    if (!isPlainRecord(cur)) bad();
+    const rec = cur as Record<string, unknown>;
     const out: Record<string, unknown> = {};
-
-    for (const key of Object.keys(current)) {
-      const desc = Object.getOwnPropertyDescriptor(current, key);
-
-      if (!desc) throw new Error(`${label} must contain JSON-compatible data.`);
-
-      let propVal: unknown;
-
+    for (const k of Object.keys(rec)) {
+      const desc = Object.getOwnPropertyDescriptor(rec, k);
+      if (!desc) return bad();
+      let val: unknown;
       if (Object.hasOwn(desc, 'value')) {
-        propVal = desc.value;
+        val = desc.value;
       } else {
         const getter: unknown = Reflect.get(desc, 'get');
-
         if (
-          key === 'children' &&
+          k === 'children' &&
           typeof getter === 'function' &&
           desc.set === undefined &&
           String(getter).includes('chunkedToArray(mainChunks)')
         ) {
-          // Core createChunkedDocValue exposes children via a lazy COW getter.
-          propVal = Reflect.apply(getter, current, []);
-        } else {
-          throw new Error(`${label} must contain JSON-compatible data.`);
-        }
+          val = Reflect.apply(getter, rec, []);
+        } else bad();
       }
-      if (propVal === undefined) {
-        throw new Error(`${label} must contain JSON-compatible data.`);
-      }
-      at.push(key);
-      Object.defineProperty(out, readText(key), {
+      if (val === undefined) bad();
+      at.push(k);
+      Object.defineProperty(out, readText(k), {
         configurable: true,
         enumerable: true,
-        value: visit(propVal),
+        value: visit(val),
         writable: true,
       });
       at.pop();
     }
-
     return Object.freeze(out);
   };
-
   return visit(value) as T;
 };
 
 export const deriveDocumentValue = (
-  document: DocumentValue,
+  doc: DocumentValue,
   patch: Partial<DocumentValue>
 ): DocumentValue => ({
-  ...document,
+  ...doc,
   ...patch,
 });
 
 export const rootChildrenOf = (
-  document: DocumentValue,
+  doc: DocumentValue,
   root: string
-): Value | undefined => {
-  if (root === MAIN_ROOT_KEY) return document.children;
-  if (document.roots && Object.hasOwn(document.roots, root)) {
-    return document.roots[root];
-  }
-
-  return undefined;
-};
+): Value | undefined =>
+  root === MAIN_ROOT_KEY
+    ? doc.children
+    : doc.roots && Object.hasOwn(doc.roots, root)
+      ? doc.roots[root]
+      : undefined;
 
 export const readNamedRootChildren = (
   roots: DocumentValue['roots'],
@@ -251,37 +202,35 @@ export const readDocumentRecord = <
   reject: (issue: EditorRecordIssue) => never
 ): Record<string, unknown> => {
   if (!isPlainRecord(value)) reject({ kind: 'record' });
-
-  for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(fields, key)) reject({ field: key, kind: 'field' });
+  for (const k of Object.keys(value)) {
+    if (!Object.hasOwn(fields, k)) reject({ field: k, kind: 'field' });
   }
-  for (const [key, requirement] of Object.entries(fields)) {
-    if (requirement === 'required' && !Object.hasOwn(value, key)) {
-      reject({ field: key, kind: 'missing' });
+  for (const [k, req] of Object.entries(fields)) {
+    if (req === 'required' && !Object.hasOwn(value, k)) {
+      reject({ field: k, kind: 'missing' });
     }
   }
-
   return value;
 };
 
-const assertEditorDocumentContainers = (
-  document: Record<string, unknown>,
+const assertContainers = (
+  doc: Record<string, unknown>,
   reject: (issue: EditorDocumentShapeIssue) => never
 ): void => {
-  if (!Array.isArray(document.children)) reject({ kind: 'children' });
-  if (Object.hasOwn(document, 'meta') && !isPlainRecord(document.meta)) {
+  if (!Array.isArray(doc.children)) reject({ kind: 'children' });
+  if (Object.hasOwn(doc, 'meta') && !isPlainRecord(doc.meta)) {
     reject({ kind: 'meta' });
   }
-  if (Object.hasOwn(document, 'roots')) {
-    if (!isPlainRecord(document.roots)) reject({ kind: 'roots' });
-    for (const rootChildren of Object.values(document.roots)) {
-      if (!Array.isArray(rootChildren)) reject({ kind: 'roots' });
+  if (Object.hasOwn(doc, 'roots')) {
+    if (!isPlainRecord(doc.roots)) reject({ kind: 'roots' });
+    for (const rc of Object.values(doc.roots)) {
+      if (!Array.isArray(rc)) reject({ kind: 'roots' });
     }
   }
-  if (Object.hasOwn(document, 'records') && !isPlainRecord(document.records)) {
+  if (Object.hasOwn(doc, 'records') && !isPlainRecord(doc.records)) {
     reject({ kind: 'records' });
   }
-  validateSharedStateRecords(document.records);
+  validateSharedStateRecords(doc.records);
 };
 
 export const readStoredEditorDocument = (
@@ -289,14 +238,10 @@ export const readStoredEditorDocument = (
   reject: (issue: EditorDocumentShapeIssue) => never
 ): DocumentValue => {
   if (!isPlainRecord(value)) reject({ kind: 'record' });
-
-  for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(EDITOR_DOCUMENT_FIELDS, key)) {
-      reject({ field: key, kind: 'field' });
-    }
+  for (const k of Object.keys(value)) {
+    if (!Object.hasOwn(DOC_FIELDS, k)) reject({ field: k, kind: 'field' });
   }
-  assertEditorDocumentContainers(value, reject);
-
+  assertContainers(value, reject);
   return value as unknown as DocumentValue;
 };
 
@@ -313,51 +258,44 @@ export const readPersistedEnvelope = (
   schema: SchemaIdentity;
   selection?: unknown;
 }> => {
-  const envelope = readDocumentRecord(value, ENVELOPE_FIELDS, (issue) => {
-    switch (issue.kind) {
-      case 'field': {
-        throw new Error(
-          `Persisted document envelope field "${issue.field}" is not supported.`
-        );
-      }
-      case 'missing': {
-        throw new Error(
-          issue.field === 'document'
-            ? 'Persisted document must be an object.'
-            : 'Persisted document schema must be an object.'
-        );
-      }
-      default: {
-        throw new Error('Persisted document envelope must be an object.');
-      }
+  const env = readDocumentRecord(value, ENVELOPE_FIELDS, (issue) => {
+    if (issue.kind === 'field') {
+      throw new Error(
+        `Persisted document envelope field "${issue.field}" is not supported.`
+      );
     }
+    if (issue.kind === 'missing') {
+      throw new Error(
+        issue.field === 'document'
+          ? 'Persisted document must be an object.'
+          : 'Persisted document schema must be an object.'
+      );
+    }
+    throw new Error('Persisted document envelope must be an object.');
   });
-
-  if (!isPlainRecord(envelope.document)) {
+  if (!isPlainRecord(env.document)) {
     throw new Error('Persisted document must be an object.');
   }
-  const rawSchema = envelope.schema;
-
+  const rawSchema = env.schema;
   if (!isPlainRecord(rawSchema)) {
     throw new Error('Persisted document schema must be an object.');
   }
 
-  let identity: SchemaIdentity;
-
+  let schema: SchemaIdentity;
   if (
     rawSchema.kind === 'named' ||
     (rawSchema.kind === undefined && typeof rawSchema.id === 'string')
   ) {
     if (
       typeof rawSchema.id !== 'string' ||
-      rawSchema.id.trim().length === 0 ||
+      !rawSchema.id.trim().length ||
       typeof rawSchema.version !== 'number' ||
       !Number.isSafeInteger(rawSchema.version) ||
       rawSchema.version < 0
     ) {
       throw new Error('Persisted document schema is invalid.');
     }
-    identity = {
+    schema = {
       fingerprint:
         typeof rawSchema.fingerprint === 'string' ? rawSchema.fingerprint : '',
       id: rawSchema.id,
@@ -365,7 +303,7 @@ export const readPersistedEnvelope = (
       version: rawSchema.version,
     };
   } else {
-    identity = {
+    schema = {
       ...(typeof rawSchema.fingerprint === 'string'
         ? { fingerprint: rawSchema.fingerprint }
         : {}),
@@ -376,13 +314,10 @@ export const readPersistedEnvelope = (
         : {}),
     };
   }
-
   return {
-    document: envelope.document,
-    schema: identity,
-    ...(Object.hasOwn(envelope, 'selection')
-      ? { selection: envelope.selection }
-      : {}),
+    document: env.document,
+    schema,
+    ...(Object.hasOwn(env, 'selection') ? { selection: env.selection } : {}),
   };
 };
 
@@ -396,14 +331,12 @@ export const splitHistoricalDocument = (value: unknown, label: string) => {
   if (!isPlainRecord(value)) return rejectDocument(label)({ kind: 'record' });
   const entries = Object.entries(value);
   const document = Object.fromEntries(
-    entries.filter(([field]) => Object.hasOwn(EDITOR_DOCUMENT_FIELDS, field))
+    entries.filter(([f]) => Object.hasOwn(DOC_FIELDS, f))
   );
   const legacy = Object.fromEntries(
-    entries.filter(([field]) => !Object.hasOwn(EDITOR_DOCUMENT_FIELDS, field))
+    entries.filter(([f]) => !Object.hasOwn(DOC_FIELDS, f))
   );
-
-  assertEditorDocumentContainers(document, rejectDocument(label));
-
+  assertContainers(document, rejectDocument(label));
   return {
     document: Object.freeze(document) as unknown as DocumentValue,
     legacy: Object.freeze(legacy) as Readonly<Record<string, EditorJsonValue>>,
@@ -426,7 +359,6 @@ export const readEnvelopeSource = (
       `Document schema version ${identity.version} is newer than current version ${current.version}.`
     );
   }
-
   return identity.version;
 };
 
@@ -436,38 +368,27 @@ const readPoint = (
 ): Point | null => {
   if (!isPlainRecord(value)) return null;
   const { offset, path, root } = value;
-
-  if (
-    !isNonNegativeSafeInt(offset) ||
-    !Array.isArray(path) ||
-    path.length === 0
-  ) {
+  if (!isNonNegativeSafeInt(offset) || !Array.isArray(path) || !path.length) {
     return null;
   }
-  const copiedPath: number[] = [];
-
-  for (let i = 0; i < path.length; i += 1) {
+  const copied: number[] = [];
+  for (let i = 0; i < path.length; i++) {
     if (!Object.hasOwn(path, i) || !isNonNegativeSafeInt(path[i])) return null;
-    copiedPath.push(path[i]);
+    copied.push(path[i]);
   }
   if (root !== undefined) {
-    if (typeof root !== 'string' || root.length === 0) return null;
+    if (typeof root !== 'string' || !root.length) return null;
     if (root === MAIN_ROOT_KEY) {
-      return mode === 'saved' ? { offset, path: copiedPath } : null;
+      return mode === 'saved' ? { offset, path: copied } : null;
     }
-
-    return isSafeNonEmptyKey(root) ? { offset, path: copiedPath, root } : null;
+    return isSafeNonEmptyKey(root) ? { offset, path: copied, root } : null;
   }
-  if (mode !== 'saved' && mode.view !== undefined) {
-    return { offset, path: copiedPath, root: mode.view };
-  }
-
-  return { offset, path: copiedPath };
+  return mode !== 'saved' && mode.view !== undefined
+    ? { offset, path: copied, root: mode.view }
+    : { offset, path: copied };
 };
 
-/**
- * Validates and normalizes a document range for `'saved'` storage or a command `{ view }`.
- */
+/** Validates and normalizes a document range for `'saved'` storage or a command `{ view }`. */
 export const readDocumentRange = (
   value: unknown,
   mode: 'saved' | Readonly<{ view: string | undefined }>
@@ -475,9 +396,9 @@ export const readDocumentRange = (
   if (!isPlainRecord(value)) return null;
   const anchor = readPoint(value.anchor, mode);
   const focus = readPoint(value.focus, mode);
-
-  if (!anchor || !focus) return null;
-  if ((anchor.root ?? undefined) !== (focus.root ?? undefined)) return null;
-
-  return { anchor, focus };
+  return anchor &&
+    focus &&
+    (anchor.root ?? undefined) === (focus.root ?? undefined)
+    ? { anchor, focus }
+    : null;
 };

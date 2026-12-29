@@ -15,6 +15,7 @@ import {
 } from '../interchange/comment-anchor.internal';
 import { findAuthored, registerAuthored } from './authored.internal';
 import {
+  fingerprintEditorDocumentValue,
   getEditorDocumentShapeIssueMessage,
   isEnvelopeInput,
   isPlainRecord,
@@ -33,17 +34,14 @@ import {
 } from './envelope.internal';
 import { copyWellFormed, createDiagnostic } from './import-core.internal';
 import type { ImportDiagnostic } from './import-types.internal';
+import { assertUniqueElementIds } from './schema-fit.internal';
 import {
   compileMigrationSchema,
-  fingerprintEditorDocumentValue,
-  schemaFingerprint,
   defaultPlugins,
-} from './migration-schema.internal';
-import type {
-  MigrationSchema,
-  MigrationSchemaConfig,
-} from './schema-builtins.internal';
-import { assertUniqueElementIds } from './schema-fit.internal';
+  schemaFingerprint,
+  type MigrationSchema,
+  type MigrationSchemaConfig,
+} from './schema-plugins.internal';
 import {
   assertDetachedSelectionSupported,
   assertHistoricalSelection,
@@ -58,8 +56,8 @@ import {
   resolveSelection,
   savedRangeOrNull,
   streamForDocumentRoot,
-  type StructuralDocumentChange,
   uncrossedRange,
+  type StructuralDocumentChange,
 } from './selection.internal';
 import { registerMigrationBindings } from './v54-context.internal';
 
@@ -101,16 +99,10 @@ export type DocumentMigrationSelectionContext = Readonly<{
   selection: Exclude<MigrationSelection, null>;
 }>;
 
-/**
- * Legacy saved ranges by thread id (for migrating pre-V2 ranges such as
- * `extractLegacyCommentRanges` output).
- */
+/** Legacy saved ranges by thread id (for migrating pre-V2 ranges such as `extractLegacyCommentRanges` output). */
 export type DocumentMigrationRanges = Readonly<Record<string, Range>>;
 
-/**
- * Migrated V2 comment anchors by thread id; `null` when an input range or
- * anchor collapsed, was invalid, or no longer covers content.
- */
+/** Migrated V2 comment anchors by thread id; `null` when an input range or anchor collapsed, was invalid, or no longer covers content. */
 export type MigratedDocumentAnchors = Readonly<
   Record<string, CommentAnchor | null>
 >;
@@ -123,10 +115,7 @@ export type DocumentMigrationRangesContext = Readonly<{
 /** Stored top-level fields outside `children`, `meta`, `roots` and `records`. */
 export type DocumentMigrationLegacy = Readonly<Record<string, EditorJsonValue>>;
 
-/**
- * A migration document admits only `children`, `meta`, `roots` and `records`;
- * any other key fails to compile with a message naming the `legacy` channel.
- */
+/** A migration document admits only `children`, `meta`, `roots` and `records`; any other key fails to compile with a message naming the `legacy` channel. */
 export type ClosedMigrationDocument<TDocument> = {
   readonly [TKey in keyof TDocument]: TKey extends keyof DocumentValue
     ? TDocument[TKey]
@@ -181,7 +170,6 @@ export type DocumentMigration<
 }['bivarianceHack'];
 
 type DocumentMigrationSteps = Readonly<Record<number, DocumentMigration>>;
-
 declare const documentMigrationsBrand: unique symbol;
 
 /** Opaque, precompiled migration definition. */
@@ -229,7 +217,26 @@ export interface MigrateDocumentOptions<
   readonly source?: 'current' | number;
 }
 
-const migrationAuthorities = new WeakMap<object, MigrationAuthority>();
+type MigrationAuthority = Readonly<{
+  schema: MigrationSchema;
+  target: DocumentMigrationTarget;
+}>;
+type LegacyFields = Readonly<Record<string, EditorJsonValue>>;
+type MalformedListener = (path: string, label: string) => void;
+
+const authorities = new WeakMap<object, MigrationAuthority>();
+const STEP_FIELDS = Object.freeze({
+  document: 'required',
+  legacy: 'optional',
+  mapRanges: 'optional',
+  mapSelection: 'optional',
+} as const);
+
+const assertVersion = (v: number, owner: string) => {
+  if (!Number.isSafeInteger(v) || v < 0) {
+    throw new TypeError(`${owner} must be a non-negative safe integer.`);
+  }
+};
 
 /** Computes a deterministic `fnv1a64:` schema fingerprint matching `createEditor`. */
 export function fingerprintDocumentSchema(
@@ -265,7 +272,7 @@ export function defineDocumentMigrations<
     !options.schema ||
     typeof options.schema !== 'object' ||
     typeof options.schema.id !== 'string' ||
-    options.schema.id.trim().length === 0
+    !options.schema.id.trim()
   ) {
     throw new TypeError('Document migrations require a named schema id.');
   }
@@ -279,324 +286,103 @@ export function defineDocumentMigrations<
   }
 
   const { id: schemaId, version: targetVersion } = options.schema;
-  const compiledSchema = compileMigrationSchema(
-    options.plugins ?? defaultPlugins(),
-    {
-      ...options.schema,
-      ...(options.fingerprint ? { fingerprint: options.fingerprint } : {}),
-      id: schemaId,
-      version: targetVersion,
-    }
-  );
-  const current = compiledSchema.identity();
-  const steps = parseMigrationSteps(options.steps, targetVersion);
-  const target: DocumentMigrationTarget = Object.freeze({
-    ...(options.plugins ? { plugins: options.plugins } : {}),
-    schema: Object.freeze({
-      assertDocument: compiledSchema.assertDocument,
-      element: compiledSchema.element,
-      fitDocument: (doc: DocumentValue) =>
-        compiledSchema.fitDocument(doc, { elementIds: 'mint' }),
-      identity: compiledSchema.identity,
-      isInline: compiledSchema.isInline,
-      property: compiledSchema.property,
-    }),
+  const compiled = compileMigrationSchema(options.plugins ?? defaultPlugins(), {
+    ...options.schema,
+    ...(options.fingerprint ? { fingerprint: options.fingerprint } : {}),
+    id: schemaId,
+    version: targetVersion,
   });
-
-  registerMigrationBindings(target, compiledSchema);
-  if (compiledSchema.hasAuthored) {
-    registerAuthored(target, compiledSchema);
-  }
-
-  const fp = current.fingerprint ?? '';
-  const definition = Object.defineProperties(
-    { id: schemaId, steps, version: targetVersion },
-    {
-      fingerprint: { enumerable: false, value: fp },
-      ...(options.plugins
-        ? { plugins: { enumerable: false, value: options.plugins } }
-        : {}),
-      schema: {
-        enumerable: false,
-        value: { ...options.schema, fingerprint: fp, kind: 'named' as const },
-      },
-      target: { enumerable: false, value: target },
-    }
-  );
-
-  Object.freeze(definition);
-  migrationAuthorities.set(
-    definition,
-    Object.freeze({ schema: compiledSchema, target })
-  );
-
-  return definition;
-}
-
-const readDefinition = (migrations: DocumentMigrations): MigrationAuthority => {
-  const authority =
-    migrations && typeof migrations === 'object'
-      ? migrationAuthorities.get(migrations)
-      : undefined;
-
-  if (!authority) {
-    throw new TypeError(
-      'Document migrations must come from defineDocumentMigrations in this runtime.'
-    );
-  }
-
-  return authority;
-};
-
-/**
- * Convert one external document into the definition's exact current envelope,
- * mapping V2 `anchors` or legacy `ranges`, keyed by thread id, through every
- * step, the final minting fit, and authored admission repair, emitting V2
- * `anchors` stamped with the migrated document revision.
- */
-export function migrateDocument<
-  TAnchors extends CommentAnchors | undefined = undefined,
-  TRanges extends DocumentMigrationRanges | undefined = undefined,
->(
-  input: unknown,
-  options: MigrateDocumentOptions<TAnchors, TRanges>
-): DocumentMigrationResult<undefined extends TAnchors ? TRanges : TAnchors> {
-  if (!options || typeof options !== 'object' || !options.migrations) {
-    throw new TypeError('migrateDocument requires { migrations }.');
-  }
-  if (options.anchors !== undefined && options.ranges !== undefined) {
-    throw new Error('migrateDocument cannot accept both anchors and ranges.');
-  }
-  const authority = readDefinition(options.migrations);
-  const { migrations } = options;
-  const current = authority.schema.identity();
-
-  if (current.kind !== 'named') {
-    throw new Error('Document migrations require a named current schema.');
-  }
-
-  const diagnostics: ImportDiagnostic[] = [];
-  const onMalformed: MalformedTextListener = (path, label) =>
-    diagnostics.push(
-      createDiagnostic(
-        'malformed-text',
-        path,
-        'document',
-        'lossy',
-        `${label} has a lone UTF-16 surrogate, which U+FFFD replaces.`
-      )
-    );
-  const resolvedInput = resolveMigrationInput(
-    input,
-    options.source,
-    migrations.id,
-    current,
-    onMalformed
-  );
-  const { compatibleSourceSchema, hasSelection, source } = resolvedInput;
-  let { document, legacy, selection } = resolvedInput;
-  const chain: Array<readonly [number, DocumentMigration]> = [];
-
-  for (let to = source + 1; to <= current.version; to += 1) {
-    const migration = migrations.steps[to];
-
-    if (typeof migration !== 'function') {
-      throw new Error(
-        `Missing document migration step ${to} for ${migrations.id}@${source}->${current.version}.`
-      );
-    }
-    chain.push(Object.freeze([to, migration] as const));
-  }
-
-  assertHistoricalSelection(authority.schema, selection, document);
-
-  const initialComments = resolveInitialCommentRanges(
-    document,
-    authority.schema,
-    options.anchors,
-    options.ranges
-  );
-  let { ranges } = initialComments;
-
-  for (const [to, migration] of chain) {
-    ({ document, legacy, ranges, selection } = runMigrationStep({
-      authority,
-      document,
-      legacy,
-      migration,
-      onMalformed,
-      ranges,
-      selection,
-      to,
-    }));
-  }
-
-  const [unlifted] = Object.keys(legacy);
-
-  if (unlifted !== undefined) {
-    throw new Error(
-      chain.length === 0
-        ? getEditorDocumentShapeIssueMessage({ field: unlifted, kind: 'field' })
-        : `Migrated document field "${unlifted}" was not lifted by any migration step.`
-    );
-  }
-
-  const completed = completeDocument(
-    authority,
-    document,
-    selection,
-    hasSelection,
-    ranges,
-    chain.length > 0 || initialComments.commentIds !== undefined
-      ? 'mint'
-      : 'fill',
-    compatibleSourceSchema
-  );
-  const output = snapshotEditorJsonValue(
-    {
-      document: completed.document,
-      schema: current,
-      ...(hasSelection ? { selection: completed.selection } : {}),
-    },
-    'Migrated document output'
-  ) as PersistedDocument;
-
-  const result = Object.defineProperties(
-    {
-      applied: Object.freeze(chain.map(([to]) => to)),
-      diagnostics: Object.freeze(diagnostics),
-      output,
-      source,
-      ...(initialComments.commentIds
-        ? {
-            anchors: encodeMigratedAnchors(
-              completed.document,
-              authority.schema,
-              initialComments.commentIds,
-              completed.ranges,
-              initialComments.preservedUnresolved
-            ),
-          }
-        : {}),
-    },
-    {
-      doc: { enumerable: false, value: completed.document },
-      migrated: { enumerable: false, value: chain.length > 0 },
-      version: { enumerable: false, value: current.version },
-    }
-  );
-
-  return Object.freeze(result) as unknown as DocumentMigrationResult<
-    undefined extends TAnchors ? TRanges : TAnchors
-  >;
-}
-
-type RunnerMigrationTarget = Readonly<{
-  plugins?: readonly unknown[];
-  schema: Pick<
-    MigrationSchema,
-    | 'assertDocument'
-    | 'element'
-    | 'fitDocument'
-    | 'identity'
-    | 'isInline'
-    | 'property'
-  >;
-}>;
-
-type MigrationAuthority = Readonly<{
-  schema: MigrationSchema;
-  target: RunnerMigrationTarget;
-}>;
-
-type LegacyFields = Readonly<Record<string, EditorJsonValue>>;
-
-type MalformedTextListener = (path: string, label: string) => void;
-
-const STEP_RESULT_FIELDS = Object.freeze({
-  document: 'required',
-  legacy: 'optional',
-  mapRanges: 'optional',
-  mapSelection: 'optional',
-} as const);
-
-const assertVersion = (version: number, owner: string) => {
-  if (!Number.isSafeInteger(version) || version < 0) {
-    throw new TypeError(`${owner} must be a non-negative safe integer.`);
-  }
-};
-
-const parseMigrationSteps = <TSteps extends Readonly<Record<number, unknown>>>(
-  rawSteps: TSteps,
-  targetVersion: number
-): TSteps =>
-  Object.freeze(
+  const steps = Object.freeze(
     Object.fromEntries(
-      Object.entries(rawSteps).map(([rawVersion, migration]) => {
-        if (rawVersion.trim().length === 0) {
+      Object.entries(options.steps).map(([rawV, fn]) => {
+        if (!rawV.trim()) {
           throw new TypeError(
             'Document migration step version must be a non-negative safe integer.'
           );
         }
-        const version = Number(rawVersion);
-
-        assertVersion(version, 'Document migration step version');
-        if (version > targetVersion) {
+        const v = Number(rawV);
+        assertVersion(v, 'Document migration step version');
+        if (v > targetVersion) {
           throw new Error(
-            `Document migration step ${version} exceeds target version ${targetVersion}.`
+            `Document migration step ${v} exceeds target version ${targetVersion}.`
           );
         }
-        if (typeof migration !== 'function') {
+        if (typeof fn !== 'function') {
           throw new TypeError(
-            `Document migration step ${version} must be a function.`
+            `Document migration step ${v} must be a function.`
           );
         }
-
-        return [version, migration];
+        return [v, fn];
       })
     )
   ) as TSteps;
 
-const resolveMigrationInput = (
+  const target: DocumentMigrationTarget = Object.freeze({
+    ...(options.plugins ? { plugins: options.plugins } : {}),
+    schema: Object.freeze({
+      assertDocument: compiled.assertDocument,
+      element: compiled.element,
+      fitDocument: (doc: DocumentValue) =>
+        compiled.fitDocument(doc, { elementIds: 'mint' }),
+      identity: compiled.identity,
+      isInline: compiled.isInline,
+      property: compiled.property,
+    }),
+  });
+  registerMigrationBindings(target, compiled);
+  if (compiled.hasAuthored) registerAuthored(target, compiled);
+
+  const fp = compiled.identity().fingerprint ?? '';
+  const definition = Object.freeze(
+    Object.defineProperties(
+      { id: schemaId, steps, version: targetVersion },
+      {
+        fingerprint: { enumerable: false, value: fp },
+        ...(options.plugins
+          ? { plugins: { enumerable: false, value: options.plugins } }
+          : {}),
+        schema: {
+          enumerable: false,
+          value: { ...options.schema, fingerprint: fp, kind: 'named' as const },
+        },
+        target: { enumerable: false, value: target },
+      }
+    )
+  );
+  authorities.set(definition, Object.freeze({ schema: compiled, target }));
+  return definition;
+}
+
+const resolveInput = (
   input: unknown,
-  sourceOption: 'current' | number | undefined,
+  sourceOpt: 'current' | number | undefined,
   migrationId: string,
   current: SchemaIdentity,
-  onMalformed: MalformedTextListener
+  onMalformed: MalformedListener
 ) => {
   if (current.kind !== 'named') {
     throw new Error('Document migrations require a named current schema.');
   }
-
-  let fallbackSource: number | undefined;
-
-  if (sourceOption !== undefined) {
-    fallbackSource =
-      sourceOption === 'current' ? current.version : sourceOption;
-    assertVersion(fallbackSource, 'Raw document source version');
-    if (fallbackSource > current.version) {
+  let fallback: number | undefined;
+  if (sourceOpt !== undefined) {
+    fallback = sourceOpt === 'current' ? current.version : sourceOpt;
+    assertVersion(fallback, 'Raw document source version');
+    if (fallback > current.version) {
       throw new Error(
-        `Document schema version ${fallbackSource} is newer than current version ${current.version}.`
+        `Document schema version ${fallback} is newer than current version ${current.version}.`
       );
     }
   }
-
   const owned = snapshotEditorJsonValue(
     input,
     'Document migration input',
     onMalformed
   );
-
   if (isEnvelopeInput(owned)) {
     const persisted = readPersistedEnvelope(owned);
     const source = readEnvelopeSource(persisted.schema, migrationId, current);
-    const split = splitHistoricalDocument(
-      persisted.document,
-      'Persisted document'
-    );
-
     return {
-      ...split,
+      ...splitHistoricalDocument(persisted.document, 'Persisted document'),
       compatibleSourceSchema:
         source === current.version ? persisted.schema : undefined,
       hasSelection: Object.hasOwn(persisted, 'selection'),
@@ -604,70 +390,51 @@ const resolveMigrationInput = (
       source,
     };
   }
-
-  if (fallbackSource === undefined) {
+  if (fallback === undefined) {
     throw new Error('Raw document input requires explicit source intent.');
   }
-  const split = splitHistoricalDocument(
-    Array.isArray(owned) ? { children: owned } : owned,
-    'Raw document'
-  );
-
   return {
-    ...split,
+    ...splitHistoricalDocument(
+      Array.isArray(owned) ? { children: owned } : owned,
+      'Raw document'
+    ),
     compatibleSourceSchema: undefined,
     hasSelection: false,
     selection: undefined,
-    source: fallbackSource,
+    source: fallback,
   };
 };
 
-const resolveInitialCommentRanges = (
-  document: DocumentValue,
+const resolveInitialComments = (
+  doc: DocumentValue,
   schema: MigrationSchema,
-  anchors: CommentAnchors | undefined,
-  inputRanges: Readonly<Record<string, Range>> | undefined
-): Readonly<{
-  commentIds: string[] | undefined;
-  preservedUnresolved: Map<string, CommentAnchor>;
-  ranges: ReadonlyArray<Range | null> | undefined;
-}> => {
+  anchors?: CommentAnchors,
+  inputRanges?: Readonly<Record<string, Range>>
+) => {
   const preservedUnresolved = new Map<string, CommentAnchor>();
-
   if (anchors !== undefined) {
     const entries = Object.entries(anchors);
-    const currentRevision = fingerprintEditorDocumentValue(document);
+    const currentRevision = fingerprintEditorDocumentValue(doc);
     const streams = new Map<string, CommentRootStream | null>();
     const ranges = entries.map(([id, raw]) => {
-      let validAnchor: CommentAnchor;
-
+      let valid: CommentAnchor;
       try {
-        validAnchor = copyWellFormed(
-          prepareCommentAnchor(raw)
-        ) as CommentAnchor;
+        valid = copyWellFormed(prepareCommentAnchor(raw)) as CommentAnchor;
       } catch {
         return null;
       }
-      const stream = streamForDocumentRoot(
-        document,
-        schema,
-        validAnchor.root,
-        streams
-      );
-      const resolved = stream
-        ? resolveCommentAnchor(stream, validAnchor, {
+      const stream = streamForDocumentRoot(doc, schema, valid.root, streams);
+      const res = stream
+        ? resolveCommentAnchor(stream, valid, {
             allowTier3: true,
             currentRevision,
-            root: validAnchor.root,
+            root: valid.root,
           })
         : null;
-
-      if (resolved) return resolved.range;
-      preservedUnresolved.set(id, validAnchor);
-
+      if (res) return res.range;
+      preservedUnresolved.set(id, valid);
       return null;
     });
-
     return {
       commentIds: entries.map(([id]) => id),
       preservedUnresolved,
@@ -676,37 +443,25 @@ const resolveInitialCommentRanges = (
   }
   if (inputRanges !== undefined) {
     const entries = Object.entries(inputRanges);
-
     return {
       commentIds: entries.map(([id]) => id),
       preservedUnresolved,
-      ranges: entries.map(([, range]) =>
-        savedRangeOrNull(range, document, schema)
-      ),
+      ranges: entries.map(([, r]) => savedRangeOrNull(r, doc, schema)),
     };
   }
-
   return { commentIds: undefined, preservedUnresolved, ranges: undefined };
 };
 
-const runMigrationStep = (params: {
-  readonly authority: MigrationAuthority;
-  readonly document: DocumentValue;
-  readonly legacy: LegacyFields;
-  readonly migration: (context: {
-    readonly document: DocumentValue;
-    readonly from: number;
-    readonly legacy: LegacyFields;
-    readonly target: RunnerMigrationTarget;
-    readonly to: number;
-  }) => unknown;
-  readonly onMalformed: MalformedTextListener;
-  readonly ranges: ReadonlyArray<Range | null> | undefined;
-  readonly selection: MigrationStepSelection | undefined;
-  readonly to: number;
-}) => {
-  const { authority, legacy: prevLegacy, migration, onMalformed, to } = params;
-  const before = params.document;
+const runStep = (
+  authority: MigrationAuthority,
+  before: DocumentValue,
+  prevLegacy: LegacyFields,
+  migration: DocumentMigration,
+  to: number,
+  selection: MigrationStepSelection | undefined,
+  ranges: ReadonlyArray<Range | null> | undefined,
+  onMalformed: MalformedListener
+) => {
   const label = `Document migration step ${to} document`;
   const result = readDocumentRecord(
     migration({
@@ -716,24 +471,19 @@ const runMigrationStep = (params: {
       target: authority.target,
       to,
     }),
-    STEP_RESULT_FIELDS,
+    STEP_FIELDS,
     (issue: EditorRecordIssue): never => {
-      const stepLabel = `Document migration step ${to} result`;
-
+      const s = `Document migration step ${to} result`;
       if (issue.kind === 'field') {
-        throw new TypeError(
-          `${stepLabel} field "${issue.field}" is not supported.`
-        );
+        throw new TypeError(`${s} field "${issue.field}" is not supported.`);
       }
       if (issue.kind === 'missing') {
-        throw new TypeError(`${stepLabel} field "${issue.field}" is required.`);
+        throw new TypeError(`${s} field "${issue.field}" is required.`);
       }
-      throw new TypeError(`${stepLabel} must be a plain data object.`);
+      throw new TypeError(`${s} must be a plain data object.`);
     }
   );
-
   const { mapRanges: mapRangesFn, mapSelection: mapper } = result;
-
   if (mapper !== undefined && typeof mapper !== 'function') {
     throw new Error(
       `Document migration step ${to} mapSelection must be a function.`
@@ -744,20 +494,17 @@ const runMigrationStep = (params: {
       `Document migration step ${to} mapRanges must be a function.`
     );
   }
-
   const nextDoc = readStoredEditorDocument(
     snapshotEditorJsonValue(result.document, label, onMalformed),
     rejectDocument(label)
   );
   let nextLegacy = prevLegacy;
-
   if (result.legacy !== undefined) {
     const snapped = snapshotEditorJsonValue(
       result.legacy,
       `Document migration step ${to} legacy`,
       onMalformed
     );
-
     if (!isPlainRecord(snapped)) {
       throw new Error(
         `Document migration step ${to} legacy must be an object.`
@@ -768,15 +515,15 @@ const runMigrationStep = (params: {
 
   let change: StructuralDocumentChange | undefined;
   const changeOf = () => (change ??= computeDocumentChange(before, nextDoc));
-  let nextSelection = params.selection;
+  let nextSelection = selection;
 
   if (isConcreteSelection(nextSelection)) {
     const original = nextSelection;
     let hasMapped = false;
-    let cachedMapped: Selection | null = null;
+    let cached: Selection | null = null;
     const getMapped = () => {
       if (!hasMapped) {
-        cachedMapped = mapDetachedStepSelection(
+        cached = mapDetachedStepSelection(
           authority.schema,
           original,
           changeOf(),
@@ -785,10 +532,8 @@ const runMigrationStep = (params: {
         );
         hasMapped = true;
       }
-
-      return cachedMapped;
+      return cached;
     };
-
     nextSelection = mapper
       ? (
           mapper as (ctx: {
@@ -819,12 +564,12 @@ const runMigrationStep = (params: {
   return {
     document: nextDoc,
     legacy: nextLegacy,
-    ranges: params.ranges
+    ranges: ranges
       ? mapStepRanges(
           to,
-          params.ranges,
+          ranges,
           mapRangesFn as
-            | ((context: {
+            | ((ctx: {
                 readonly ranges: readonly Range[];
               }) => ReadonlyArray<Range | null>)
             | undefined,
@@ -837,20 +582,112 @@ const runMigrationStep = (params: {
   };
 };
 
-const completeDocument = (
-  authority: MigrationAuthority,
-  document: DocumentValue,
-  selection: MigrationStepSelection | undefined,
-  hasSelection: boolean,
-  ranges: ReadonlyArray<Range | null> | undefined,
-  elementIds: 'fill' | 'mint',
-  compatibleSourceSchema?: SchemaIdentity
-) => {
+/**
+ * Convert one external document into the definition's exact current envelope,
+ * mapping V2 `anchors` or legacy `ranges`, keyed by thread id, through every
+ * step, the final minting fit, and authored admission repair, emitting V2
+ * `anchors` stamped with the migrated document revision.
+ */
+export function migrateDocument<
+  TAnchors extends CommentAnchors | undefined = undefined,
+  TRanges extends DocumentMigrationRanges | undefined = undefined,
+>(
+  input: unknown,
+  options: MigrateDocumentOptions<TAnchors, TRanges>
+): DocumentMigrationResult<undefined extends TAnchors ? TRanges : TAnchors> {
+  if (!options || typeof options !== 'object' || !options.migrations) {
+    throw new TypeError('migrateDocument requires { migrations }.');
+  }
+  if (options.anchors !== undefined && options.ranges !== undefined) {
+    throw new Error('migrateDocument cannot accept both anchors and ranges.');
+  }
+  const authority =
+    options.migrations && typeof options.migrations === 'object'
+      ? authorities.get(options.migrations)
+      : undefined;
+  if (!authority) {
+    throw new TypeError(
+      'Document migrations must come from defineDocumentMigrations in this runtime.'
+    );
+  }
+  const { migrations } = options;
+  const current = authority.schema.identity();
+  if (current.kind !== 'named') {
+    throw new Error('Document migrations require a named current schema.');
+  }
+
+  const diagnostics: ImportDiagnostic[] = [];
+  const onMalformed: MalformedListener = (path, label) =>
+    diagnostics.push(
+      createDiagnostic(
+        'malformed-text',
+        path,
+        'document',
+        'lossy',
+        `${label} has a lone UTF-16 surrogate, which U+FFFD replaces.`
+      )
+    );
+
+  const resolved = resolveInput(
+    input,
+    options.source,
+    migrations.id,
+    current,
+    onMalformed
+  );
+  const { compatibleSourceSchema, hasSelection, source } = resolved;
+  let { document, legacy, selection } = resolved;
+  const chain: Array<readonly [number, DocumentMigration]> = [];
+  for (let to = source + 1; to <= current.version; to++) {
+    const fn = migrations.steps[to];
+    if (typeof fn !== 'function') {
+      throw new Error(
+        `Missing document migration step ${to} for ${migrations.id}@${source}->${current.version}.`
+      );
+    }
+    chain.push(Object.freeze([to, fn] as const));
+  }
+
+  assertHistoricalSelection(authority.schema, selection, document);
+  const initialComments = resolveInitialComments(
+    document,
+    authority.schema,
+    options.anchors,
+    options.ranges
+  );
+  let ranges: ReadonlyArray<Range | null> | undefined = initialComments.ranges;
+
+  for (const [to, fn] of chain) {
+    ({ document, legacy, ranges, selection } = runStep(
+      authority,
+      document,
+      legacy,
+      fn,
+      to,
+      selection,
+      ranges,
+      onMalformed
+    ));
+  }
+
+  const [unlifted] = Object.keys(legacy);
+  if (unlifted !== undefined) {
+    throw new Error(
+      chain.length === 0
+        ? getEditorDocumentShapeIssueMessage({ field: unlifted, kind: 'field' })
+        : `Migrated document field "${unlifted}" was not lifted by any migration step.`
+    );
+  }
+
   assertUniqueElementIds(document);
-  const live = ranges?.flatMap((range) => (range ? [range] : [])) ?? [];
+  const elementIds: 'fill' | 'mint' =
+    chain.length > 0 || initialComments.commentIds !== undefined
+      ? 'mint'
+      : 'fill';
+  const live = ranges?.filter((r): r is Range => r !== null) ?? [];
   const runComplete = () => {
     const fitted =
-      isConcreteSelection(selection) || live.length > 0
+      isConcreteSelection(selection) || live.length
         ? authority.schema.fitDocumentAndMapPositions(document, {
             elementIds,
             ranges: live,
@@ -877,44 +714,42 @@ const completeDocument = (
             };
     let mappedRanges: ReadonlyArray<Range | null> | undefined =
       ranges &&
-      mapLiveRanges(ranges, fitted.ranges, (range, value) =>
+      mapLiveRanges(ranges, fitted.ranges, (r, v) =>
         readCoveringRange(
-          uncrossedRange(range, value ?? null),
+          uncrossedRange(r, v ?? null),
           fitted.document,
           'Migrated range',
           authority.schema
         )
       );
-    const repairedResult = findAuthored(authority.target)?.repairWithChange(
+    const repairedRes = findAuthored(authority.target)?.repairWithChange(
       fitted.document,
       { elementIds }
     );
-    const repaired = repairedResult?.document ?? fitted.document;
-
-    if (mappedRanges && repairedResult && !repairedResult.change.empty) {
+    const repaired = repairedRes?.document ?? fitted.document;
+    if (mappedRanges && repairedRes && !repairedRes.change.empty) {
       mappedRanges = mapRangesThroughChange(
         authority.schema,
         mappedRanges,
-        repairedResult.change,
+        repairedRes.change,
         fitted.document,
         repaired
       );
     }
-    const resolved = resolveSelection(
+    const sel = resolveSelection(
       isConcreteSelection(selection) ? fitted.selection : selection,
       repaired
     );
-
     return {
       completed: repaired,
       fitted: fitted.document,
       repaired,
       repairs: fitted.repairs,
-      resolved,
+      resolved: sel,
       result: Object.freeze({
         document: repaired,
         ranges: mappedRanges,
-        ...(hasSelection ? { selection: resolved } : {}),
+        ...(hasSelection ? { selection: sel } : {}),
       }),
     };
   };
@@ -924,12 +759,10 @@ const completeDocument = (
         compatibleSourceSchema,
         () => {
           const inner = runComplete();
-
           return { ...inner, inputRecords: document.records, result: inner };
         }
       )
     : runComplete();
-
   if (!compatibleSourceSchema && out.repaired !== out.fitted) {
     authority.schema.assertDocument(out.completed);
   }
@@ -941,5 +774,42 @@ const completeDocument = (
     );
   }
 
-  return out.result;
-};
+  const completed = out.result;
+  const output = snapshotEditorJsonValue(
+    {
+      document: completed.document,
+      schema: current,
+      ...(hasSelection ? { selection: completed.selection } : {}),
+    },
+    'Migrated document output'
+  ) as PersistedDocument;
+
+  return Object.freeze(
+    Object.defineProperties(
+      {
+        applied: Object.freeze(chain.map(([to]) => to)),
+        diagnostics: Object.freeze(diagnostics),
+        output,
+        source,
+        ...(initialComments.commentIds
+          ? {
+              anchors: encodeMigratedAnchors(
+                completed.document,
+                authority.schema,
+                initialComments.commentIds,
+                completed.ranges,
+                initialComments.preservedUnresolved
+              ),
+            }
+          : {}),
+      },
+      {
+        doc: { enumerable: false, value: completed.document },
+        migrated: { enumerable: false, value: chain.length > 0 },
+        version: { enumerable: false, value: current.version },
+      }
+    )
+  ) as unknown as DocumentMigrationResult<
+    undefined extends TAnchors ? TRanges : TAnchors
+  >;
+}

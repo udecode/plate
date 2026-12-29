@@ -1,28 +1,30 @@
 import type { ExternalDocumentFormat } from './import-types.internal';
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const isBlockNoteBlock = (item: unknown, depth: number): boolean => {
+const hasNone = (o: Record<string, unknown>, keys: string) =>
+  !keys.split(' ').some((k) => Object.hasOwn(o, k));
+
+const isBlockNote = (item: unknown, depth: number): boolean => {
   if (
-    !isPlainObject(item) ||
+    !isObj(item) ||
     typeof item.id !== 'string' ||
     typeof item.type !== 'string' ||
     typeof item.text === 'string' ||
-    !isPlainObject(item.props) ||
+    !isObj(item.props) ||
     !Array.isArray(item.children) ||
     (Object.hasOwn(item, 'content') &&
       item.content !== undefined &&
       typeof item.content !== 'string' &&
       !Array.isArray(item.content) &&
-      !isPlainObject(item.content))
+      !isObj(item.content))
   ) {
     return false;
   }
   if (depth >= 4) return true;
-  const childLimit = Math.min(item.children.length, 16);
-  for (let i = 0; i < childLimit; i += 1) {
-    if (!isBlockNoteBlock(item.children[i], depth + 1)) return false;
+  for (let i = 0, n = Math.min(item.children.length, 16); i < n; i++) {
+    if (!isBlockNote(item.children[i], depth + 1)) return false;
   }
   return true;
 };
@@ -36,42 +38,30 @@ export function detectDocumentFormat(
   input: unknown
 ): ExternalDocumentFormat | null {
   if (Array.isArray(input)) {
-    if (input.length === 0) return null;
-    const limit = Math.min(input.length, 16);
-    for (let i = 0; i < limit; i += 1) {
-      if (!isBlockNoteBlock(input[i], 0)) return null;
+    if (!input.length) return null;
+    for (let i = 0, n = Math.min(input.length, 16); i < n; i++) {
+      if (!isBlockNote(input[i], 0)) return null;
     }
     return 'blocknote';
   }
-
-  if (!isPlainObject(input)) return null;
+  if (!isObj(input)) return null;
 
   if (
-    isPlainObject(input.root) &&
+    isObj(input.root) &&
     input.root.type === 'root' &&
     Array.isArray(input.root.children) &&
-    !Object.hasOwn(input, 'ops') &&
-    !Object.hasOwn(input, 'blocks') &&
-    !Object.hasOwn(input, 'children') &&
-    !Object.hasOwn(input, 'content') &&
-    !Object.hasOwn(input, 'type')
+    hasNone(input, 'ops blocks children content type')
   ) {
     return 'lexical';
   }
-
   if (
     Array.isArray(input.ops) &&
-    !Object.hasOwn(input, 'blocks') &&
-    !Object.hasOwn(input, 'root') &&
-    !Object.hasOwn(input, 'children') &&
-    !Object.hasOwn(input, 'content') &&
-    !Object.hasOwn(input, 'type')
+    hasNone(input, 'blocks root children content type')
   ) {
-    const limit = Math.min(input.ops.length, 16);
-    for (let i = 0; i < limit; i += 1) {
+    for (let i = 0, n = Math.min(input.ops.length, 16); i < n; i++) {
       const op = input.ops[i];
       if (
-        !isPlainObject(op) ||
+        !isObj(op) ||
         (!Object.hasOwn(op, 'insert') &&
           !Object.hasOwn(op, 'retain') &&
           !Object.hasOwn(op, 'delete'))
@@ -81,34 +71,22 @@ export function detectDocumentFormat(
     }
     return 'quill';
   }
-
   if (
     Array.isArray(input.blocks) &&
-    !Object.hasOwn(input, 'entityMap') &&
-    !Object.hasOwn(input, 'ops') &&
-    !Object.hasOwn(input, 'root') &&
-    !Object.hasOwn(input, 'children') &&
-    !Object.hasOwn(input, 'content') &&
-    !Object.hasOwn(input, 'type')
+    hasNone(input, 'entityMap ops root children content type')
   ) {
-    if (input.blocks.length === 0) {
+    if (!input.blocks.length) {
       return Object.hasOwn(input, 'time') || Object.hasOwn(input, 'version')
         ? 'editorjs'
         : null;
     }
-    const limit = Math.min(input.blocks.length, 16);
-    for (let i = 0; i < limit; i += 1) {
-      const block = input.blocks[i];
-      if (
-        !isPlainObject(block) ||
-        typeof block.type !== 'string' ||
-        !isPlainObject(block.data)
-      ) {
+    for (let i = 0, n = Math.min(input.blocks.length, 16); i < n; i++) {
+      const b = input.blocks[i];
+      if (!isObj(b) || typeof b.type !== 'string' || !isObj(b.data)) {
         return null;
       }
     }
     return 'editorjs';
   }
-
   return null;
 }

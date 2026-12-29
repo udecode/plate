@@ -1,35 +1,19 @@
 import type { Descendant } from '../core/types';
-import {
-  fallbackBlocks,
-  element,
-  dropProp,
-  countNode,
-  isRecord,
-  pickKey,
-  readArray,
-  readBool,
-  optionalString,
-  readWidth,
-  readSpanOrStart,
-  readString,
-  diagnose,
-  checkKeys,
-  withDepth,
-} from './import-core.internal';
+import * as C from './import-core.internal';
 import { parseInlineHtml } from './import-editorjs-html.internal';
 import {
-  importDialect,
   type Dialect,
   type Frame,
+  importDialect,
 } from './import-pipeline.internal';
 import type {
+  Fields,
   ImportExternalDocumentOptions,
   ImportExternalDocumentResult,
   ImportState,
-  Fields,
 } from './import-types.internal';
 
-const dataKeys: Record<string, string> = {
+const DATA_KEYS: Readonly<Record<string, string>> = {
   attaches: 'caption file title url',
   checklist: 'items meta style',
   code: 'code language',
@@ -45,70 +29,65 @@ const dataKeys: Record<string, string> = {
   warning: 'message title',
 };
 
-function record(
+const rec = (
   s: ImportState,
-  value: unknown,
+  v: unknown,
   p: string,
   t: string,
   keys?: string
-) {
-  if (!isRecord(value)) {
-    if (value != null) dropProp(s, p, t);
+) => {
+  if (!C.isRecord(v)) {
+    if (v != null) C.dropProp(s, p, t);
     return undefined;
   }
-  if (keys !== undefined) checkKeys(s, value, p, t, keys);
-  return value;
-}
+  if (keys !== undefined) C.checkKeys(s, v, p, t, keys);
+  return v;
+};
 
-function alignment({ raw, s, p, t }: Frame) {
-  const supported = t === 'header' || t === 'paragraph' || t === 'quote';
-  const path = `${p}.tunes`;
-  const tunes = record(
-    s,
-    raw.tunes,
-    path,
-    t,
-    supported ? 'alignment anyTuneName' : ''
-  );
-  if (!tunes || !supported) return undefined;
-  const key = pickKey(tunes, 'alignment', 'anyTuneName');
-  const value = tunes[key];
-  if (value === undefined) return undefined;
-  const base = `${path}.${key}`;
-  if (!isRecord(value)) {
-    dropProp(s, base, t);
+const readAlignTune = ({ p, raw, s, t }: Frame) => {
+  const ok = t === 'header' || t === 'paragraph' || t === 'quote';
+  const tp = `${p}.tunes`;
+  const tunes = rec(s, raw.tunes, tp, t, ok ? 'alignment anyTuneName' : '');
+  if (!tunes || !ok) return undefined;
+  const k = C.pickKey(tunes, 'alignment', 'anyTuneName');
+  const v = tunes[k];
+  if (v === undefined) return undefined;
+  const base = `${tp}.${k}`;
+  if (!C.isRecord(v)) {
+    C.dropProp(s, base, t);
     return undefined;
   }
-  checkKeys(s, value, base, t, 'alignment');
-  return { path: `${base}.alignment`, value: value.alignment };
-}
+  C.checkKeys(s, v, base, t, 'alignment');
+  return { path: `${base}.alignment`, value: v.alignment };
+};
 
-function list(
+const convertList = (
   s: ImportState,
   items: readonly unknown[],
   listType: string,
   indent: number,
   path: string,
   start?: number
-): Descendant[] {
+): Descendant[] => {
   const out: Descendant[] = [];
   let listStart = start;
   const task = listType === 'task';
-  for (const [index, item] of items.entries()) {
-    const p = `${path}[${index}]`;
-    countNode(s, p, 'listItem');
+  items.forEach((item, i) => {
+    const p = `${path}[${i}]`;
+    C.countNode(s, p, 'listItem');
     const props: Fields = { indent, listStart, listType };
     let text: string;
     let field = p;
     if (typeof item === 'string') {
       text = item;
       if (task) props.checked = false;
-    } else if (isRecord(item)) {
-      checkKeys(s, item, p, 'list', 'checked content items meta text');
-      const k = pickKey(item, 'content', 'text');
+    } else if (C.isRecord(item)) {
+      const ir = C.propsOf(s, item, p, 'list');
+      ir.k('checked content items meta text');
+      const k = C.pickKey(item, 'content', 'text');
       field = `${p}.${k}`;
-      text = readString(s, item[k], field, 'list');
-      const meta = record(
+      text = ir.s(k);
+      const meta = rec(
         s,
         item.meta,
         `${p}.meta`,
@@ -117,271 +96,264 @@ function list(
       );
       if (task) {
         props.checked =
-          readBool(s, meta?.checked, `${p}.meta.checked`, 'list') ??
-          readBool(s, item.checked, `${p}.checked`, 'list') ??
+          C.readBool(s, meta?.checked, `${p}.meta.checked`, 'list') ??
+          ir.b('checked') ??
           false;
       }
     } else {
-      diagnose(s, 'unsupported-node', p, 'list');
-      continue;
+      C.diagnose(s, 'unsupported-node', p, 'list');
+      return;
     }
-    const kids = parseInlineHtml(s, text, field, 'list');
-    out.push(element('paragraph', p, 'list', props, kids));
+    out.push(
+      C.element(
+        'paragraph',
+        p,
+        'list',
+        props,
+        parseInlineHtml(s, text, field, 'list')
+      )
+    );
     listStart = undefined;
-    if (isRecord(item)) {
+    if (C.isRecord(item)) {
       const cp = `${p}.items`;
-      const nested = readArray(s, item.items, cp, 'list');
+      const nested = C.readArray(s, item.items, cp, 'list');
       if (nested.length) {
         out.push(
-          ...withDepth(s, p, 'list', () =>
-            list(s, nested, listType, indent + 1, cp)
+          ...C.withDepth(s, p, 'list', () =>
+            convertList(s, nested, listType, indent + 1, cp)
           )
         );
       }
     }
-  }
+  });
   return out;
-}
+};
 
-function table(
+const convertTable = (
   s: ImportState,
   rows: readonly unknown[],
   path: string,
   head?: boolean
-) {
-  const out: Descendant[] = [];
-  for (const [i, row] of rows.entries()) {
+) =>
+  rows.flatMap((row, i) => {
     const rp = `${path}[${i}]`;
     if (!Array.isArray(row)) {
-      diagnose(s, 'unsupported-node', rp, 'table');
-      continue;
+      C.diagnose(s, 'unsupported-node', rp, 'table');
+      return [];
     }
-    countNode(s, rp, 'tableRow');
-    const cells: Descendant[] = [];
-    for (const [j, cell] of row.entries()) {
-      const cp = `${rp}[${j}]`;
-      countNode(s, cp, 'tableCell');
-      if (typeof cell !== 'string') {
-        diagnose(s, 'unsupported-node', cp, 'table');
-      }
-      const kids = parseInlineHtml(
-        s,
-        typeof cell === 'string' ? cell : '',
-        cp,
-        'table'
-      );
-      cells.push(
-        element(
-          'tableCell',
-          cp,
-          'table',
-          head && i === 0 ? { header: true } : undefined,
-          kids
-        )
-      );
-    }
-    out.push(element('tableRow', rp, 'table', undefined, cells));
-  }
-  return out;
-}
+    C.countNode(s, rp, 'tableRow');
+    return [
+      C.element(
+        'tableRow',
+        rp,
+        'table',
+        undefined,
+        row.map((cell, j) => {
+          const cp = `${rp}[${j}]`;
+          C.countNode(s, cp, 'tableCell');
+          if (typeof cell !== 'string') {
+            C.diagnose(s, 'unsupported-node', cp, 'table');
+          }
+          return C.element(
+            'tableCell',
+            cp,
+            'table',
+            head && i === 0 ? { header: true } : undefined,
+            parseInlineHtml(
+              s,
+              typeof cell === 'string' ? cell : '',
+              cp,
+              'table'
+            )
+          );
+        })
+      ),
+    ];
+  });
+
 const editorjs: Dialect = {
   childKey: 'children',
-  root: (input) =>
-    isRecord(input) && Array.isArray(input.blocks)
-      ? {
-          nodes: input.blocks,
-          path: '$.blocks',
-          check: (s) =>
-            checkKeys(s, input, '$', 'editorjs', 'blocks time version'),
-        }
-      : undefined,
-  custom(s, nodes, _raw, p, t, walk) {
-    const path = `${p}.children`;
-    return nodes.every((e) => typeof e === 'string')
-      ? nodes.flatMap((e, i) => parseInlineHtml(s, e, `${path}[${i}]`, t))
-      : walk(nodes, path);
-  },
   convert(frame) {
-    const { s, raw, p, t, emit } = frame;
-    checkKeys(s, raw, p, t, 'data id tunes type');
+    const { emit, p, r, raw, s, t } = frame;
+    r.k('data id tunes type');
     const { id } = raw;
-    const keys = Object.hasOwn(dataKeys, t) ? dataKeys[t] : undefined;
-    const path = (key: string) => `${p}.data.${key}`;
-    const data = record(s, raw.data, `${p}.data`, t, keys) ?? {};
-    const tune = keys === undefined ? undefined : alignment(frame);
+    const keys = Object.hasOwn(DATA_KEYS, t) ? DATA_KEYS[t] : undefined;
+    const data = rec(s, raw.data, `${p}.data`, t, keys) ?? {};
+    const d = C.propsOf(s, data, `${p}.data`, t);
+    const tune = keys === undefined ? undefined : readAlignTune(frame);
     const textAlign =
       data.alignment === undefined ? tune?.value : data.alignment;
     const alignKey =
-      data.alignment === undefined && tune ? tune.path : path('alignment');
-    const text = (k: string) => readString(s, data[k], path(k), t);
-    const str = (k: string) => optionalString(s, data[k], path(k), t);
-    const html = (k: string, value = text(k)) =>
-      parseInlineHtml(s, value, path(k), t);
-    const array = (k: string) => readArray(s, data[k], path(k), t);
-    const drop = (k: string) => dropProp(s, path(k), t);
+      data.alignment === undefined && tune ? tune.path : `${d.p}.alignment`;
+    const html = (k: string, v = d.s(k)) =>
+      parseInlineHtml(s, v, `${d.p}.${k}`, t);
     const flag = (k: string) => {
-      if (data[k] != null && data[k] !== false) drop(k);
+      if (data[k] != null && data[k] !== false) d.d(k);
     };
-    switch (t) {
-      case 'paragraph':
-      case 'header': {
-        const h = t === 'header';
-        return [
-          emit(
-            h ? 'heading' : t,
-            { id, level: h ? (data.level ?? 2) : undefined, textAlign },
-            html('text'),
-            h
-              ? { level: 'data.level', textAlign: alignKey }
-              : { textAlign: alignKey }
-          ),
-        ];
-      }
-      case 'code': {
-        return [
-          emit('codeBlock', { id, language: str('language') }, [
-            { text: text('code') },
-          ]),
-        ];
-      }
-      case 'delimiter': {
-        return [emit('horizontalRule', { id })];
-      }
-      case 'quote':
-      case 'warning': {
-        const quote = t === 'quote';
-        const kids: Descendant[] = [];
-        for (const k of quote ? ['text', 'caption'] : ['title', 'message']) {
-          const value = text(k);
-          if (
-            k === 'text' ||
-            value.trim() ||
-            (k === 'message' && !kids.length)
-          ) {
-            kids.push(
-              emit(
-                'paragraph',
-                k === 'text' ? { textAlign } : undefined,
-                html(k, value),
-                k === 'text' ? { textAlign: alignKey } : undefined
-              )
-            );
-          }
-        }
-        return [
-          quote
-            ? emit('blockquote', { id }, kids)
-            : emit('callout', { id, variant: 'warning' }, kids),
-        ];
-      }
-      case 'table': {
-        flag('stretched');
-        const head = readBool(s, data.withHeadings, path('withHeadings'), t);
-        return [
-          emit(
-            'table',
-            { id },
-            table(s, array('content'), path('content'), head)
-          ),
-        ];
-      }
-      case 'list':
-      case 'checklist': {
-        const { style } = data;
-        if (
-          style != null &&
-          style !== 'ordered' &&
-          style !== 'unordered' &&
-          style !== 'checklist'
-        ) {
-          drop('style');
-        }
-        const kind =
-          t === 'checklist' || style === 'checklist'
-            ? 'task'
-            : style === 'ordered'
-              ? 'numbered'
-              : 'bulleted';
-        const ordered = kind === 'numbered';
-        const meta = record(
-          s,
-          data.meta,
-          path('meta'),
-          t,
-          ordered ? 'counterType start' : ''
-        );
-        let start: number | undefined;
-        if (ordered && meta) {
-          if (meta.counterType != null && meta.counterType !== 'numeric') {
-            drop('meta.counterType');
-          }
-          start = readSpanOrStart(s, meta.start, path('meta.start'), t);
-        }
-        return list(s, array('items'), kind, 1, path('items'), start);
-      }
-      case 'simpleImage':
-      case 'image':
-      case 'attaches':
-      case 'embed': {
-        const embed = t === 'embed';
-        const attach = t === 'attaches';
-        if (!attach && !embed) {
-          for (const k of ['stretched', 'withBackground', 'withBorder']) {
-            flag(k);
-          }
-        }
-        const file = record(
-          s,
-          data.file,
-          path('file'),
-          t,
-          attach ? 'name url' : 'url'
-        );
-        let name: string | undefined;
-        if (attach) {
-          const title = str('title');
-          const stored = optionalString(s, file?.name, path('file.name'), t);
-          if (title && stored && title !== stored) drop('file.name');
-          name = title ?? stored;
-        }
-        const url = embed
-          ? (data.embed ?? data.source)
-          : file
-            ? file.url
-            : data.url;
-        const key = embed
-          ? `data.${pickKey(data, 'embed', 'source')}`
-          : file
-            ? 'data.file.url'
-            : 'data.url';
-        const caption = text('caption');
-        return [
-          emit(
-            embed ? 'mediaEmbed' : attach ? 'file' : 'image',
-            {
-              id,
-              name,
-              provider: embed ? str('service') : undefined,
-              url,
-              width: embed
-                ? readWidth(s, data.width, path('width'), t)
-                : undefined,
-            },
-            caption ? html('caption', caption) : undefined,
-            { url: key }
-          ),
-        ];
-      }
-      default: {
-        if (typeof data.text === 'string' && data.text.trim()) {
-          return fallbackBlocks(s, t, p, html('text', data.text), id);
-        }
-        diagnose(s, 'unsupported-node', p, t);
-        return [];
-      }
+
+    if (t === 'paragraph' || t === 'header') {
+      const h = t === 'header';
+      return [
+        emit(
+          h ? 'heading' : t,
+          { id, level: h ? (data.level ?? 2) : undefined, textAlign },
+          html('text'),
+          h
+            ? { level: 'data.level', textAlign: alignKey }
+            : { textAlign: alignKey }
+        ),
+      ];
     }
+    if (t === 'code') {
+      return [
+        emit('codeBlock', { id, language: d.o('language') }, [
+          { text: d.s('code') },
+        ]),
+      ];
+    }
+    if (t === 'delimiter') return [emit('horizontalRule', { id })];
+    if (t === 'quote' || t === 'warning') {
+      const q = t === 'quote';
+      const kids: Descendant[] = [];
+      for (const k of q ? ['text', 'caption'] : ['title', 'message']) {
+        const v = d.s(k);
+        if (k === 'text' || v.trim() || (k === 'message' && !kids.length)) {
+          kids.push(
+            emit(
+              'paragraph',
+              k === 'text' ? { textAlign } : undefined,
+              html(k, v),
+              k === 'text' ? { textAlign: alignKey } : undefined
+            )
+          );
+        }
+      }
+      return [
+        q
+          ? emit('blockquote', { id }, kids)
+          : emit('callout', { id, variant: 'warning' }, kids),
+      ];
+    }
+    if (t === 'table') {
+      flag('stretched');
+      return [
+        emit(
+          'table',
+          { id },
+          convertTable(s, d.a('content'), `${d.p}.content`, d.b('withHeadings'))
+        ),
+      ];
+    }
+    if (t === 'list' || t === 'checklist') {
+      const { style } = data;
+      if (
+        style != null &&
+        style !== 'ordered' &&
+        style !== 'unordered' &&
+        style !== 'checklist'
+      ) {
+        d.d('style');
+      }
+      const kind =
+        t === 'checklist' || style === 'checklist'
+          ? 'task'
+          : style === 'ordered'
+            ? 'numbered'
+            : 'bulleted';
+      const ordered = kind === 'numbered';
+      const meta = rec(
+        s,
+        data.meta,
+        `${d.p}.meta`,
+        t,
+        ordered ? 'counterType start' : ''
+      );
+      let start: number | undefined;
+      if (ordered && meta) {
+        const mr = C.propsOf(s, meta, `${d.p}.meta`, t);
+        if (meta.counterType != null && meta.counterType !== 'numeric') {
+          mr.d('counterType');
+        }
+        start = mr.n('start');
+      }
+      return convertList(s, d.a('items'), kind, 1, `${d.p}.items`, start);
+    }
+    if (
+      t === 'simpleImage' ||
+      t === 'image' ||
+      t === 'attaches' ||
+      t === 'embed'
+    ) {
+      const embed = t === 'embed';
+      const attach = t === 'attaches';
+      if (!attach && !embed) {
+        flag('stretched');
+        flag('withBackground');
+        flag('withBorder');
+      }
+      const file = rec(
+        s,
+        data.file,
+        `${d.p}.file`,
+        t,
+        attach ? 'name url' : 'url'
+      );
+      let name: string | undefined;
+      if (attach) {
+        const title = d.o('title');
+        const stored = C.optionalString(s, file?.name, `${d.p}.file.name`, t);
+        if (title && stored && title !== stored) {
+          C.dropProp(s, `${d.p}.file.name`, t);
+        }
+        name = title ?? stored;
+      }
+      const caption = d.s('caption');
+      return [
+        emit(
+          embed ? 'mediaEmbed' : attach ? 'file' : 'image',
+          {
+            id,
+            name,
+            provider: embed ? d.o('service') : undefined,
+            url: embed
+              ? (data.embed ?? data.source)
+              : file
+                ? file.url
+                : data.url,
+            width: embed ? d.w('width') : undefined,
+          },
+          caption ? html('caption', caption) : undefined,
+          {
+            url: embed
+              ? `data.${C.pickKey(data, 'embed', 'source')}`
+              : file
+                ? 'data.file.url'
+                : 'data.url',
+          }
+        ),
+      ];
+    }
+    if (typeof data.text === 'string' && data.text.trim()) {
+      return C.fallbackBlocks(s, t, p, html('text', data.text), id);
+    }
+    C.diagnose(s, 'unsupported-node', p, t);
+    return [];
   },
+  custom: (s, nodes, _raw, p, t, walk) =>
+    nodes.every((e) => typeof e === 'string')
+      ? nodes.flatMap((e, i) => parseInlineHtml(s, e, `${p}.children[${i}]`, t))
+      : walk(nodes, `${p}.children`),
+  root: (input) =>
+    C.isRecord(input) && Array.isArray(input.blocks)
+      ? {
+          check: (s) =>
+            C.checkKeys(s, input, '$', 'editorjs', 'blocks time version'),
+          nodes: input.blocks,
+          path: '$.blocks',
+        }
+      : undefined,
 };
+
 /** Import an Editor.js JSON output document (`{ blocks }`) into canonical Plate v54 format. */
 export function importEditorJs(
   input: unknown,

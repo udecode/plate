@@ -9,7 +9,6 @@ import {
   type SchemaIdentity,
   type Selection,
 } from '../core';
-import { TARGET_LOWER_SYMBOL, targetResolvers } from '../core/schema-targets';
 import {
   isCanonicalBlobUri,
   isSafeInterchangeCssValue,
@@ -18,383 +17,408 @@ import {
 } from '../interchange';
 import { isPlainRecord } from './envelope.internal';
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-const MONTHS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const;
-const TO_DATE_STRING_REGEX =
-  /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{2}) (\d{4})$/;
-
-/** Parse v53 `Date.prototype.toDateString()` values in UTC. */
-export const parseLegacyDateValue = (text: string): string | undefined => {
-  const match = TO_DATE_STRING_REGEX.exec(text.trim());
-
-  if (!match) return undefined;
-  const [, weekday, monthName, dayText, yearText] = match;
-  const year = Number(yearText);
-  const month = MONTHS.indexOf(monthName as (typeof MONTHS)[number]);
-  const day = Number(dayText);
-  const date = new Date(Date.UTC(year, month, day));
-
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month ||
-    date.getUTCDate() !== day ||
-    WEEKDAYS[date.getUTCDay()] !== weekday
-  ) {
-    return undefined;
-  }
-
-  return `${yearText}-${String(month + 1).padStart(2, '0')}-${dayText}`;
-};
-
-const isAllowedMigrationBlobUrl = (trimmed: string): boolean =>
-  isCanonicalBlobUri(trimmed) ||
-  /^blob:https?:\/\/[^/\s]+\/[A-Za-z0-9._-]+$/i.test(trimmed);
-
-const validateMigrationUrl = (
-  value: unknown,
-  role: InterchangeUrlRole
-): boolean => {
-  if (typeof value !== 'string') return false;
-  if (value === '') return true;
-  const trimmed = value.trim();
-
-  if (role === 'embed' && !/^https?:\/\//i.test(trimmed)) return false;
-  if (role === 'media') {
-    if (/^(?:data|mailto|tel):/i.test(trimmed)) return false;
-    if (isAllowedMigrationBlobUrl(trimmed)) return true;
-  }
-  if (role === 'image' && isAllowedMigrationBlobUrl(trimmed)) return true;
-
-  return sanitizeInterchangeUrl(value, role) !== null;
-};
-
-const isSafeQuotedFontFamilyList = (value: string): boolean => {
-  const trimmed = value.trim();
-
-  if (!trimmed) return false;
-
-  const parts: string[] = [];
-  let current = '';
-  let quote: '"' | "'" | null = null;
-
-  for (const ch of trimmed) {
-    const code = ch.charCodeAt(0);
-
-    if (code <= 0x1f || code === 0x7f) return false;
-
-    if (quote) {
-      if (ch === '\\') return false;
-      current += ch;
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-      current += ch;
-    } else if (ch === ',') {
-      parts.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  if (quote !== null) return false;
-  parts.push(current.trim());
-
-  if (parts.length === 0) return false;
-
-  for (const part of parts) {
-    if (!part) return false;
-    if (
-      (part.startsWith('"') && part.endsWith('"') && part.length >= 2) ||
-      (part.startsWith("'") && part.endsWith("'") && part.length >= 2)
-    ) {
-      if (part.slice(1, -1).includes(part[0])) return false;
-      continue;
-    }
-    if (!isSafeInterchangeCssValue(part, 'fontFamily')) return false;
-  }
-
-  return true;
-};
-
-const validateMigrationCssMark = (property: string, value: unknown): boolean =>
-  typeof value === 'string' &&
-  value.trim() !== '' &&
-  (property === 'fontFamily'
-    ? isSafeQuotedFontFamilyList(value)
-    : isSafeInterchangeCssValue(value, property));
-
 export type BoardStyleSize = 'l' | 'm' | 's' | 'xl';
 export type BoardPlace = Readonly<{ x: number; y: number }>;
-
 export const BOARD_SHAPES_SLOT = 'shapes';
-
-// Default medium board stroke reach: 8 * (0.5 - 0.5 * (0.5 - 1)) = 6.
 export const BOARD_STROKE_REACH = 6;
 
-export type BuiltinProperty = Readonly<{
+type KeySpec = string | Readonly<{ kind: 'prefix'; prefix: string }>;
+type TargetSpec = readonly string[] | 'all-blocks' | 'all-elements' | 'self';
+type FitOpts = Readonly<{ elementIds?: 'fill' | 'mint' }>;
+type Repair = { code: string; impact: string };
+
+export type PropertyQuery = Readonly<{
+  ancestors?: readonly string[];
+  key: string;
+  placement: 'element' | 'text';
+  root?: string | null;
+  type?: string;
+}>;
+export type PropertyValue = Readonly<{
   default?: unknown;
-  id?: string;
-  key: string | Readonly<{ kind: 'prefix'; prefix: string }>;
-  kind: 'array' | 'boolean' | 'enum' | 'json' | 'number' | 'object' | 'string';
+  generate?: () => unknown;
+  generated?: boolean;
+  kind: string;
+  omitDefault?: boolean;
+  required?: boolean;
+  validate?: (v: unknown) => boolean;
+  values?: readonly unknown[];
+}>;
+export type PropertyRule = Readonly<{
+  id: string;
+  key: KeySpec;
+  owner: string;
+  placement: 'element' | 'text';
+  role?: 'content' | 'metadata';
+  target: unknown;
+  unique?: boolean;
+  value: PropertyValue;
+}>;
+export type ContentRule = Readonly<{
+  allowedElementTypes: readonly string[];
+  allowsText: boolean;
+  allowsUnknownElements: boolean;
+  default: Readonly<{ type: string }> | 'text' | null;
+  max: number | null;
+  min: number;
+}>;
+export type ElementRule = Readonly<{
+  behavior: Readonly<{
+    contentMarks?: false;
+    inline: boolean;
+    object: boolean;
+    void: boolean;
+    voidKind: 'block' | 'inline' | null;
+  }>;
+  content: ContentRule;
+  contentRoots: Readonly<
+    Record<string, Readonly<{ content: ContentRule; ownership: string }>>
+  >;
+  groups: ReadonlySet<string>;
+  type: string;
+}>;
+export type ModelBinding = Readonly<{
+  elementType?: string;
+  family: string;
+  name: string;
+  propertyIds: readonly string[];
+  propertyKey?: string;
+}>;
+export type RecordSetRule = Readonly<{
+  namedBy?: Readonly<{
+    names: (r: Record<string, unknown>) => readonly string[];
+    set: string;
+  }>;
+}>;
+export interface MigrationSchemaConfig {
+  readonly fingerprint?: string;
+  readonly id?: string;
+  readonly kind?: 'named';
+  readonly overrides?: readonly unknown[];
+  readonly properties?: Readonly<Record<string, unknown>> | readonly unknown[];
+  readonly root?: unknown;
+  readonly unknown?: 'preserve' | 'reject';
+  readonly version?: number;
+}
+export interface SchemaIndex {
+  readonly elementProperties: readonly PropertyRule[];
+  readonly elements: ReadonlyMap<string, ElementRule>;
+  readonly recordSets: ReadonlyMap<string, RecordSetRule>;
+  readonly schemaConfig?: MigrationSchemaConfig;
+  readonly schemaIdentity: SchemaIdentity;
+  readonly textProperties: readonly PropertyRule[];
+  readonly unknownPolicy: 'preserve' | 'reject';
+}
+export interface MigrationSchema {
+  readonly assertDocument: (doc: DocumentValue) => DocumentValue;
+  readonly declaresText: (key: string) => boolean;
+  readonly element: (type: string) => ElementRule | undefined;
+  readonly fitDocument: (doc: DocumentValue, opts?: FitOpts) => DocumentValue;
+  readonly fitDocumentAndMapPositions: (
+    doc: DocumentValue,
+    opts: FitOpts &
+      Readonly<{
+        ranges?: readonly Range[];
+        report?: boolean;
+        selection?: Readonly<{
+          root: string;
+          selection: NonNullable<Selection>;
+        }>;
+      }>
+  ) => Readonly<{
+    document: DocumentValue;
+    ranges: ReadonlyArray<Range | null>;
+    repairs?: readonly Repair[];
+    selection?: NonNullable<Selection>;
+  }>;
+  readonly fitDocumentWithReport: (
+    doc: DocumentValue,
+    opts?: FitOpts
+  ) => Readonly<{ document: DocumentValue; repairs: readonly Repair[] }>;
+  readonly hasAuthored: boolean;
+  readonly identity: () => SchemaIdentity;
+  readonly isInline: (v: ElementNode | string) => boolean;
+  readonly isOpaqueUnknownElement: (el: ElementNode) => boolean;
+  readonly isVoid: (v: ElementNode | string) => boolean;
+  readonly landTextPropertiesAt: (
+    marks: Readonly<Record<string, unknown>>,
+    at: Readonly<{ path: Path; root: string; value: DocumentValue }>
+  ) => Readonly<Record<string, unknown>>;
+  readonly modelBindings: ReadonlyMap<string, ModelBinding>;
+  readonly property: {
+    (q: PropertyQuery): PropertyRule | null;
+    (name: string): boolean;
+  };
+  readonly unknownPolicy: 'preserve' | 'reject';
+  readonly verifyCompatiblePersistedLoad: <T>(
+    src: SchemaIdentity,
+    run: () => Readonly<{
+      completed: DocumentValue;
+      fitted: DocumentValue;
+      inputRecords?: DocumentValue['records'];
+      repaired: DocumentValue;
+      repairs?: readonly Repair[];
+      result: T;
+    }>
+  ) => T;
+}
+
+export type BIProp = Readonly<{
+  default?: unknown;
+  key: KeySpec;
+  kind: string;
   omitDefault?: boolean;
   placement: 'element' | 'text';
   required?: boolean;
   role?: 'content' | 'metadata';
-  targetTypes?: readonly string[] | 'all-blocks' | 'all-elements' | 'self';
+  targetTypes?: TargetSpec;
   unique?: boolean;
-  validate?: (value: unknown) => boolean;
+  validate?: (v: unknown) => boolean;
   values?: readonly unknown[];
 }>;
-
-export type BuiltinElement = Readonly<{
-  content?: Readonly<{
-    allowedElementTypes: readonly string[];
-    allowsText: boolean;
-    allowsUnknownElements: boolean;
-    default?: Readonly<{ type: string }> | 'text' | null;
-    max?: number | null;
-    min?: number;
-  }>;
-  contentMarks?: false;
-  contentRoots?: Readonly<
-    Record<
-      string,
-      Readonly<{
-        allowedElementTypes: readonly string[];
-        allowsText: boolean;
-        allowsUnknownElements: boolean;
-        ownership: string;
-      }>
-    >
-  >;
-  groups?: readonly string[];
-  inline?: boolean;
-  object?: boolean;
-  properties?: readonly BuiltinProperty[];
-  type: string;
-  void?: boolean;
-  voidKind?: 'block' | 'inline' | null;
-}>;
-
-export type BuiltinPlugin = Readonly<{
+export type BIPlugin = Readonly<{
   autoDependencies?: readonly string[];
-  element?: BuiltinElement;
+  element?: Readonly<{
+    content?: ContentRule;
+    contentMarks?: false;
+    contentRoots?: ElementRule['contentRoots'];
+    groups?: readonly string[];
+    inline?: boolean;
+    object?: boolean;
+    properties?: readonly BIProp[];
+    type: string;
+    void?: boolean;
+    voidKind?: 'block' | 'inline' | null;
+  }>;
   family: string;
-  properties?: readonly BuiltinProperty[];
+  properties?: readonly BIProp[];
   propertyKey?: string;
 }>;
 
-type ContentSpec = NonNullable<BuiltinElement['content']>;
-type PropKind = BuiltinProperty['kind'];
+const DAYS = 'Sun Mon Tue Wed Thu Fri Sat'.split(' ');
+const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+const DATE_RE =
+  /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{2}) (\d{4})$/;
 
-const VALIDATORS: Readonly<Record<string, (v: unknown) => boolean>> = {
-  headingLevel: (v) =>
-    typeof v === 'number' && Number.isSafeInteger(v) && v >= 1 && v <= 6,
-  int: (v) => typeof v === 'number' && Number.isSafeInteger(v),
-  nonNeg: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
-  posInt: (v) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
-  posNum: (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
+export const parseLegacyDateValue = (text: string): string | undefined => {
+  const m = DATE_RE.exec(text.trim());
+  if (!m) return undefined;
+  const [, wd, mn, dt, yt] = m;
+  const [y, mo, d] = [Number(yt), MONTHS.indexOf(mn), Number(dt)];
+  const date = new Date(Date.UTC(y, mo, d));
+  if (
+    date.getUTCFullYear() !== y ||
+    date.getUTCMonth() !== mo ||
+    date.getUTCDate() !== d ||
+    DAYS[date.getUTCDay()] !== wd
+  ) {
+    return undefined;
+  }
+  return `${yt}-${String(mo + 1).padStart(2, '0')}-${dt}`;
 };
 
-const C_TEXT: ContentSpec = {
+const validateUrl = (v: unknown, role: InterchangeUrlRole): boolean => {
+  if (typeof v !== 'string') return false;
+  if (v === '') return true;
+  const s = v.trim();
+  if (role === 'embed' && !/^https?:\/\//i.test(s)) return false;
+  if (role === 'media' && /^(?:data|mailto|tel):/i.test(s)) return false;
+  if (
+    (role === 'media' || role === 'image') &&
+    (isCanonicalBlobUri(s) ||
+      /^blob:https?:\/\/[^/\s]+\/[A-Za-z0-9._-]+$/i.test(s))
+  ) {
+    return true;
+  }
+  return sanitizeInterchangeUrl(v, role) !== null;
+};
+
+const isSafeFont = (value: string): boolean => {
+  const s = value.trim();
+  if (!s) return false;
+  const parts: string[] = [];
+  let cur = '';
+  let q = '';
+  for (const ch of s) {
+    const c = ch.charCodeAt(0);
+    if (c <= 0x1f || c === 0x7f) return false;
+    if (q) {
+      if (ch === '\\') return false;
+      cur += ch;
+      if (ch === q) q = '';
+    } else if (ch === '"' || ch === "'") {
+      q = ch;
+      cur += ch;
+    } else if (ch === ',') {
+      parts.push(cur.trim());
+      cur = '';
+    } else cur += ch;
+  }
+  if (q) return false;
+  parts.push(cur.trim());
+  return parts.every((p) => {
+    if (!p) return false;
+    if (
+      (p.startsWith('"') || p.startsWith("'")) &&
+      p.endsWith(p[0]) &&
+      p.length >= 2
+    ) {
+      return !p.slice(1, -1).includes(p[0]);
+    }
+    return isSafeInterchangeCssValue(p, 'fontFamily');
+  });
+};
+
+const validCss = (prop: string, v: unknown) =>
+  typeof v === 'string' &&
+  v.trim() !== '' &&
+  (prop === 'fontFamily' ? isSafeFont(v) : isSafeInterchangeCssValue(v, prop));
+
+const isFin = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v);
+const isInt = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v);
+const VALS: Readonly<Record<string, (v: unknown) => boolean>> = {
+  h: (v) => isInt(v) && v >= 1 && v <= 6,
+  i: isInt,
+  nn: (v) => isFin(v) && v >= 0,
+  pi: (v) => isInt(v) && v > 0,
+  pn: (v) => isFin(v) && v > 0,
+};
+
+export const textContent = (allowsUnknownElements: boolean): ContentRule => ({
   allowedElementTypes: [],
   allowsText: true,
-  allowsUnknownElements: false,
+  allowsUnknownElements,
   default: 'text',
-  min: 1,
-};
-const C_OPEN: ContentSpec = {
-  allowedElementTypes: [],
-  allowsText: false,
-  allowsUnknownElements: true,
-  default: { type: 'paragraph' },
-  min: 1,
-};
-const cTyped = (types: readonly string[]): ContentSpec => ({
-  allowedElementTypes: types,
-  allowsText: false,
-  allowsUnknownElements: false,
-  default: { type: types[0] },
+  max: null,
   min: 1,
 });
 
-// Token syntax: `key[!][:kind][@validator][=default]`
-const parseProps = (
-  spec: string,
-  targetTypes: BuiltinProperty['targetTypes'] = 'self'
-): BuiltinProperty[] =>
-  spec.split(' ').map((token) => {
-    const [head, rawDefault] = token.split('=');
-    const [keyAndKind, validatorName] = head.split('@');
-    const [rawKey, kind = 'string'] = keyAndKind.split(':');
-    const required = rawKey.endsWith('!');
-    const validate = validatorName ? VALIDATORS[validatorName] : undefined;
+const BB = 'shapeId place:object size:object zIndex';
+const BS = 'opacity:number=1 strokeColor=currentColor strokeWidth=m';
+const SPEC = `
+B|blockquote|O|||
+B|callout|O|icon variant backgroundColor actions:array||
+B|codeBlock|T|language|noMarks|
+B|column|O|width:number@pn|el|
+B|columnGroup|column|||column
+B|details|O|open:boolean||detailsSummary
+B|detailsSummary|T|level:number|el:summary|
+B|equation|T|latex!|void|
+B|footnoteDefinition|O|ref!||
+B|heading|T|level:number@h||
+B|horizontalRule|T||void|
+B|paragraph|T|||
+B|table|tableRow|columnWidths:array marginLeft:number@nn||tableRow tableCell
+B|tableCell|O|header:boolean colSpan:number@pi rowSpan:number@pi backgroundColor borders:object|el|
+B|tableRow|tableCell|height:number@pn|el|tableCell
+B|toc|T||void|
+M|audio|media|width:json
+M|file|media|name width:json
+M|image|image|alt naturalWidth:number@pi naturalHeight:number@pi width:json crop:object focus:object wrap wrapMargin:number
+M|mediaEmbed|embed|provider width:json
+M|video|media|provider width:json
+S|boardArrow|B|shapeId start:object end:object zIndex dash=solid ${BS} textSize=s|
+S|boardFrame|T|${BB} name|void
+S|boardGeo|B|shapeId geo place:object size:object zIndex dash=solid fill=none ${BS} textSize=m|
+S|boardImage|image|${BB}|
+S|boardNote|B|${BB}|
+S|boardStroke|T|shapeId place:object size:object points:array zIndex ${BS}|void
+S|boardText|B|shapeId autoSize:boolean place:object size:object zIndex opacity:number=1 textSize=m|
+I|date|value!||
+I|footnote|ref!|footnoteReference|footnoteDefinition
+I|inlineEquation|latex!||
+I|mention|ref! label||
+`;
 
+const buildMeta = (): Readonly<Record<string, BIPlugin>> => {
+  const C_TEXT = textContent(false);
+  const C_OPEN: ContentRule = {
+    allowedElementTypes: [],
+    allowsText: false,
+    allowsUnknownElements: true,
+    default: { type: 'paragraph' },
+    max: null,
+    min: 1,
+  };
+  const cT = (types: string, min = 1): ContentRule => {
+    const a = types.split(' ');
     return {
-      ...(rawDefault !== undefined
-        ? { default: kind === 'number' ? Number(rawDefault) : rawDefault }
-        : {}),
-      key: required ? rawKey.slice(0, -1) : rawKey,
-      kind: kind as PropKind,
-      placement: 'element',
-      ...(required ? { required: true } : {}),
-      targetTypes,
-      ...(validate ? { validate } : {}),
+      allowedElementTypes: a,
+      allowsText: false,
+      allowsUnknownElements: false,
+      default: a[0] ? { type: a[0] } : null,
+      max: null,
+      min,
     };
+  };
+  const C_B = cT('paragraph heading');
+  const ruleOf = (c: string) =>
+    c === 'T' ? C_TEXT : c === 'O' ? C_OPEN : c === 'B' ? C_B : cT(c);
+  const pp = (spec: string, tt: TargetSpec = 'self') =>
+    spec
+      ? spec.split(' ').map((tok): BIProp => {
+          const [head, def] = tok.split('=');
+          const [kk, vn] = head.split('@');
+          const [rk, kind = 'string'] = kk.split(':');
+          const req = rk.endsWith('!');
+          return {
+            ...(def !== undefined
+              ? { default: kind === 'number' ? Number(def) : def }
+              : {}),
+            key: req ? rk.slice(0, -1) : rk,
+            kind,
+            placement: 'element',
+            ...(req ? { required: true } : {}),
+            targetTypes: tt,
+            ...(vn && VALS[vn] ? { validate: VALS[vn] } : {}),
+          };
+        })
+      : undefined;
+  const urlP = (
+    key: string,
+    role: InterchangeUrlRole,
+    req = false
+  ): BIProp => ({
+    key,
+    kind: 'string',
+    placement: 'element',
+    ...(req ? { required: true } : {}),
+    targetTypes: 'self',
+    validate: (v) => validateUrl(v, role),
   });
-
-const urlProp = (
-  key: string,
-  role: InterchangeUrlRole,
-  required = false
-): BuiltinProperty => ({
-  key,
-  kind: 'string',
-  placement: 'element',
-  ...(required ? { required: true } : {}),
-  targetTypes: 'self',
-  validate: (v) => validateMigrationUrl(v, role),
-});
-
-const enumProp = (
-  key: string,
-  values: string,
-  placement: 'element' | 'text',
-  targetTypes?: BuiltinProperty['targetTypes']
-): BuiltinProperty => ({
-  key,
-  kind: 'enum',
-  placement,
-  ...(targetTypes ? { targetTypes } : {}),
-  values: values.split(' '),
-});
-
-const block = (
-  family: string,
-  content: ContentSpec,
-  props?: string,
-  elPatch?: Partial<BuiltinElement>,
-  deps?: readonly string[]
-): BuiltinPlugin => ({
-  ...(deps ? { autoDependencies: deps } : {}),
-  element: {
-    content,
-    groups: ['block', 'element'],
-    ...(props ? { properties: parseProps(props) } : {}),
-    type: family,
-    ...elPatch,
-  },
-  family,
-});
-
-const media = (
-  type: string,
-  role: InterchangeUrlRole,
-  extra: string
-): BuiltinPlugin => ({
-  element: {
-    content: C_TEXT,
-    groups: ['block', 'element', 'media'],
-    object: true,
-    properties: [
-      urlProp('url', role, true),
-      urlProp('sourceUrl', 'navigation'),
-      ...parseProps(extra),
-    ],
-    type,
-  },
-  family: type,
-});
-
-const shape = (
-  type: string,
-  content: ContentSpec,
-  props: string,
-  isVoid = false
-): BuiltinPlugin => ({
-  element: {
-    content,
-    groups: ['boardShape', 'element'],
-    properties: parseProps(props),
-    type,
-    ...(isVoid ? { void: true, voidKind: 'block' } : {}),
-  },
-  family: type,
-});
-
-const inlineVoid = (
-  family: string,
-  props: string,
-  type = family,
-  deps?: readonly string[]
-): BuiltinPlugin => ({
-  ...(deps ? { autoDependencies: deps } : {}),
-  element: {
-    content: C_TEXT,
-    groups: ['inline', 'element'],
-    inline: true,
-    properties: parseProps(props),
-    type,
-    void: true,
-    voidKind: 'inline',
-  },
-  family,
-});
-
-const blockVoid = (
-  type: string,
-  extra?: Partial<BuiltinElement>
-): BuiltinPlugin =>
-  block(type, C_TEXT, undefined, { void: true, voidKind: 'block', ...extra });
-
-const textMarks = (names: string, fn: (k: string) => BuiltinProperty) =>
-  Object.fromEntries(
-    names
-      .split(' ')
-      .map((k) => [
-        k,
-        { family: k, properties: [fn(k)] } satisfies BuiltinPlugin,
-      ])
-  );
-
-const buildBuiltInPluginMetadata = (): Readonly<
-  Record<string, BuiltinPlugin>
-> => {
-  const BOARD_SHAPES =
-    'boardArrow boardFrame boardGeo boardImage boardNote boardStroke boardText'.split(
-      ' '
+  const enP = (
+    key: string,
+    vals: string,
+    pl: 'element' | 'text',
+    tt?: TargetSpec
+  ): BIProp => ({
+    key,
+    kind: 'enum',
+    placement: pl,
+    ...(tt ? { targetTypes: tt } : {}),
+    values: vals.split(' '),
+  });
+  const TB = ['paragraph', 'heading', 'summary'] as const;
+  const mks = (ns: string, fn: (k: string) => BIProp) =>
+    Object.fromEntries(
+      ns.split(' ').map((k) => [k, { family: k, properties: [fn(k)] }])
     );
-  const C_BOARD = cTyped(['paragraph', 'heading']);
-  const B_BASE = 'shapeId place:object size:object zIndex';
-  const B_STROKE = 'opacity:number=1 strokeColor=currentColor strokeWidth=m';
-  const TEXT_BLOCKS = ['paragraph', 'heading', 'summary'] as const;
-  const EL_ONLY: Partial<BuiltinElement> = { groups: ['element'] };
 
-  return {
-    ...textMarks(
-      'bold code highlight italic kbd strikethrough underline',
-      (k) => ({ key: k, kind: 'boolean', omitDefault: true, placement: 'text' })
-    ),
-    ...textMarks('backgroundColor color fontFamily fontSize', (k) => ({
+  const out: Record<string, BIPlugin> = {
+    ...mks('bold code highlight italic kbd strikethrough underline', (k) => ({
+      key: k,
+      kind: 'boolean',
+      omitDefault: true,
+      placement: 'text',
+    })),
+    ...mks('backgroundColor color fontFamily fontSize', (k) => ({
       key: k,
       kind: 'string',
       placement: 'text',
-      validate: (v) => validateMigrationCssMark(k, v),
+      validate: (v) => validCss(k, v),
     })),
-    audio: media('audio', 'media', 'width:json'),
     authored: {
       family: 'authored',
       properties: [
@@ -408,96 +432,41 @@ const buildBuiltInPluginMetadata = (): Readonly<
         { key: 'authored', kind: 'json', placement: 'text', role: 'metadata' },
       ],
     },
-    blockquote: block('blockquote', C_OPEN),
-    board: blockVoid('board', {
-      contentRoots: {
-        [BOARD_SHAPES_SLOT]: {
-          allowedElementTypes: [...BOARD_SHAPES],
-          allowsText: false,
-          allowsUnknownElements: false,
-          ownership: 'exclusive',
+    board: {
+      element: {
+        content: C_TEXT,
+        contentRoots: {
+          [BOARD_SHAPES_SLOT]: {
+            content: cT(
+              'boardArrow boardFrame boardGeo boardImage boardNote boardStroke boardText',
+              0
+            ),
+            ownership: 'exclusive',
+          },
         },
+        groups: ['block', 'element'],
+        properties: pp('height:number childRoots:object'),
+        type: 'board',
+        void: true,
+        voidKind: 'block',
       },
-      properties: parseProps('height:number childRoots:object'),
-    }),
-    boardArrow: shape(
-      'boardArrow',
-      C_BOARD,
-      `shapeId start:object end:object zIndex dash=solid ${B_STROKE} textSize=s`
-    ),
-    boardFrame: shape('boardFrame', C_TEXT, `${B_BASE} name`, true),
-    boardGeo: shape(
-      'boardGeo',
-      C_BOARD,
-      `shapeId geo place:object size:object zIndex dash=solid fill=none ${B_STROKE} textSize=m`
-    ),
-    boardImage: shape('boardImage', cTyped(['image']), B_BASE),
-    boardNote: shape('boardNote', C_BOARD, B_BASE),
-    boardStroke: shape(
-      'boardStroke',
-      C_TEXT,
-      `shapeId place:object size:object points:array zIndex ${B_STROKE}`,
-      true
-    ),
-    boardText: shape(
-      'boardText',
-      C_BOARD,
-      `shapeId autoSize:boolean place:object size:object zIndex opacity:number=1 textSize=m`
-    ),
-    callout: block(
-      'callout',
-      C_OPEN,
-      'icon variant backgroundColor actions:array'
-    ),
-    codeBlock: block('codeBlock', C_TEXT, 'language', { contentMarks: false }),
-    column: block('column', C_OPEN, 'width:number@posNum', EL_ONLY),
-    columnGroup: block(
-      'columnGroup',
-      cTyped(['column']),
-      undefined,
-      undefined,
-      ['column']
-    ),
+      family: 'board',
+    },
     comments: { family: 'comments' },
-    date: inlineVoid('date', 'value!'),
-    details: block('details', C_OPEN, 'open:boolean', undefined, [
-      'detailsSummary',
-    ]),
-    detailsSummary: block('detailsSummary', C_TEXT, 'level:number', {
-      groups: ['element'],
-      type: 'summary',
-    }),
-    equation: blockVoid('equation', { properties: parseProps('latex!') }),
-    file: media('file', 'media', 'name width:json'),
-    footnote: inlineVoid('footnote', 'ref!', 'footnoteReference', [
-      'footnoteDefinition',
-    ]),
-    footnoteDefinition: block('footnoteDefinition', C_OPEN, 'ref!'),
-    heading: block('heading', C_TEXT, 'level:number@headingLevel'),
-    horizontalRule: blockVoid('horizontalRule'),
-    image: media(
-      'image',
-      'image',
-      'alt naturalWidth:number@posInt naturalHeight:number@posInt width:json crop:object focus:object wrap wrapMargin:number'
-    ),
     indent: {
       family: 'indent',
-      properties: parseProps('indent:number@posInt', 'all-blocks'),
+      properties: pp('indent:number@pi', 'all-blocks'),
     },
-    inlineEquation: inlineVoid('inlineEquation', 'latex!'),
     lineHeight: {
       family: 'lineHeight',
-      properties: parseProps('lineHeight:number@posNum', TEXT_BLOCKS),
+      properties: pp('lineHeight:number@pn', TB),
     },
     link: {
       element: {
         content: C_TEXT,
         groups: ['inline', 'element'],
         inline: true,
-        properties: [
-          urlProp('url', 'navigation', true),
-          ...parseProps('target'),
-        ],
+        properties: [urlP('url', 'navigation', true), ...(pp('target') ?? [])],
         type: 'link',
       },
       family: 'link',
@@ -505,430 +474,197 @@ const buildBuiltInPluginMetadata = (): Readonly<
     list: {
       family: 'list',
       properties: [
-        enumProp('listType', 'bulleted numbered task', 'element', 'all-blocks'),
-        ...parseProps(
-          'listStyle listStart:number@int listRestart:number@int listId checked:boolean',
+        enP('listType', 'bulleted numbered task', 'element', 'all-blocks'),
+        ...(pp(
+          'listStyle listStart:number@i listRestart:number@i listId checked:boolean',
           'all-blocks'
-        ),
+        ) ?? []),
       ],
     },
-    mediaEmbed: media('mediaEmbed', 'embed', 'provider width:json'),
-    mention: inlineVoid('mention', 'ref! label'),
-    paragraph: block('paragraph', C_TEXT),
     script: {
       family: 'script',
-      properties: [enumProp('script', 'sub sup', 'text')],
+      properties: [enP('script', 'sub sup', 'text')],
       propertyKey: 'script',
     },
-    table: block(
-      'table',
-      cTyped(['tableRow']),
-      'columnWidths:array marginLeft:number@nonNeg',
-      undefined,
-      ['tableRow', 'tableCell']
-    ),
-    tableCell: block(
-      'tableCell',
-      C_OPEN,
-      'header:boolean colSpan:number@posInt rowSpan:number@posInt backgroundColor borders:object',
-      EL_ONLY
-    ),
-    tableRow: block(
-      'tableRow',
-      cTyped(['tableCell']),
-      'height:number@posNum',
-      EL_ONLY,
-      ['tableCell']
-    ),
     textAlign: {
       family: 'textAlign',
       properties: [
-        enumProp(
-          'textAlign',
-          'center end justify left right start',
-          'element',
-          TEXT_BLOCKS
-        ),
+        enP('textAlign', 'center end justify left right start', 'element', TB),
       ],
     },
-    toc: blockVoid('toc'),
-    video: media('video', 'media', 'provider width:json'),
   };
-};
-
-/**
- * Layer-3-safe metadata registry for first-party Plate plugins.
- * Used when plugins are passed without an explicit `spec.schema` block.
- */
-export const BUILTIN_PLUGIN_METADATA: Readonly<Record<string, BuiltinPlugin>> =
-  /*#__PURE__*/
-  buildBuiltInPluginMetadata();
-
-export type PropertyQuery = Readonly<{
-  ancestors?: readonly string[];
-  key: string;
-  placement: 'element' | 'text';
-  root?: string | null;
-  type?: string;
-}>;
-
-export type PropertyValue = Readonly<{
-  default?: unknown;
-  generate?: () => unknown;
-  generated?: boolean;
-  kind: string;
-  omitDefault?: boolean;
-  required?: boolean;
-  validate?: (value: unknown) => boolean;
-  values?: readonly unknown[];
-}>;
-
-export type PropertyRule = Readonly<{
-  id: string;
-  key: string | Readonly<{ kind: 'prefix'; prefix: string }>;
-  owner: string;
-  placement: 'element' | 'text';
-  role?: 'content' | 'metadata';
-  target: unknown;
-  unique?: boolean;
-  value: PropertyValue;
-}>;
-
-export type ContentRule = Readonly<{
-  allowedElementTypes: readonly string[];
-  allowsText: boolean;
-  allowsUnknownElements: boolean;
-  default: Readonly<{ type: string }> | 'text' | null;
-  max: number | null;
-  min: number;
-}>;
-
-export type ElementRule = Readonly<{
-  behavior: Readonly<{
-    contentMarks?: false;
-    inline: boolean;
-    object: boolean;
-    void: boolean;
-    voidKind: 'block' | 'inline' | null;
-  }>;
-  content: ContentRule;
-  contentRoots: Readonly<
-    Record<
-      string,
-      Readonly<{
-        content: ContentRule;
-        ownership: string;
-      }>
-    >
-  >;
-  groups: ReadonlySet<string>;
-  type: string;
-}>;
-
-export type ModelBinding = Readonly<{
-  elementType?: string;
-  family: string;
-  name: string;
-  propertyIds: readonly string[];
-  propertyKey?: string;
-}>;
-
-export type RecordSetRule = Readonly<{
-  namedBy?: Readonly<{
-    names: (record: Record<string, unknown>) => readonly string[];
-    set: string;
-  }>;
-}>;
-
-export interface MigrationSchemaConfig {
-  readonly fingerprint?: string;
-  readonly id?: string;
-  readonly kind?: 'named';
-  readonly overrides?: readonly unknown[];
-  readonly properties?: Readonly<Record<string, unknown>> | readonly unknown[];
-  readonly root?: unknown;
-  readonly unknown?: 'preserve' | 'reject';
-  readonly version?: number;
-}
-
-export interface SchemaIndex {
-  readonly elementProperties: readonly PropertyRule[];
-  readonly elements: ReadonlyMap<string, ElementRule>;
-  readonly recordSets: ReadonlyMap<string, RecordSetRule>;
-  readonly schemaConfig?: MigrationSchemaConfig;
-  readonly schemaIdentity: SchemaIdentity;
-  readonly textProperties: readonly PropertyRule[];
-  readonly unknownPolicy: 'preserve' | 'reject';
-}
-
-export interface MigrationSchema {
-  readonly assertDocument: (doc: DocumentValue) => DocumentValue;
-  readonly element: (type: string) => ElementRule | undefined;
-  readonly fitDocument: (
-    doc: DocumentValue,
-    options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
-  ) => DocumentValue;
-  readonly fitDocumentAndMapPositions: (
-    doc: DocumentValue,
-    options: Readonly<{
-      elementIds?: 'fill' | 'mint';
-      ranges?: readonly Range[];
-      report?: boolean;
-      selection?: Readonly<{ root: string; selection: NonNullable<Selection> }>;
-    }>
-  ) => Readonly<{
-    document: DocumentValue;
-    ranges: ReadonlyArray<Range | null>;
-    repairs?: ReadonlyArray<{ code: string; impact: string }>;
-    selection?: NonNullable<Selection>;
-  }>;
-  readonly fitDocumentWithReport: (
-    doc: DocumentValue,
-    options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
-  ) => Readonly<{
-    document: DocumentValue;
-    repairs: ReadonlyArray<{ code: string; impact: string }>;
-  }>;
-  readonly hasAuthored: boolean;
-  readonly identity: () => SchemaIdentity;
-  readonly isInline: (typeOrNode: ElementNode | string) => boolean;
-  readonly isOpaqueUnknownElement: (element: ElementNode) => boolean;
-  readonly isVoid: (typeOrNode: ElementNode | string) => boolean;
-  readonly landTextPropertiesAt: (
-    marks: Readonly<Record<string, unknown>>,
-    at: Readonly<{ path: Path; root: string; value: DocumentValue }>
-  ) => Readonly<Record<string, unknown>>;
-  readonly modelBindings: ReadonlyMap<string, ModelBinding>;
-  readonly property: {
-    (query: PropertyQuery): PropertyRule | null;
-    (name: string): boolean;
-  };
-  readonly declaresText: (key: string) => boolean;
-  readonly unknownPolicy: 'preserve' | 'reject';
-  readonly verifyCompatiblePersistedLoad: <T>(
-    sourceSchema: SchemaIdentity,
-    run: () => Readonly<{
-      completed: DocumentValue;
-      fitted: DocumentValue;
-      inputRecords?: DocumentValue['records'];
-      repaired: DocumentValue;
-      repairs?: ReadonlyArray<{ code: string; impact: string }>;
-      result: T;
-    }>
-  ) => T;
-}
-
-export const defaultTextContent = (
-  allowsUnknownElements: boolean
-): ContentRule => ({
-  allowedElementTypes: [],
-  allowsText: true,
-  allowsUnknownElements,
-  default: 'text',
-  max: null,
-  min: 1,
-});
-
-export const matchPropertyKey = (
-  propKey: PropertyRule['key'],
-  key: string
-): boolean =>
-  typeof propKey === 'string'
-    ? propKey === key
-    : key.startsWith(propKey.prefix);
-
-export const matchesTarget = (
-  targetSpec: unknown,
-  type: string | undefined,
-  groups: ReadonlySet<string>,
-  ancestors: readonly string[],
-  root: string | null,
-  elementsMap: ReadonlyMap<string, ElementRule>
-): boolean => {
-  if (!targetSpec || typeof targetSpec !== 'object') return true;
-  const rec = targetSpec as Record<string, unknown>;
-
-  const match = (spec: unknown) =>
-    matchesTarget(spec, type, groups, ancestors, root, elementsMap);
-  const inner = rec.target ?? rec.inner;
-  const list = Array.isArray(rec.targets) ? rec.targets : [];
-  switch (rec.kind) {
-    case 'type': {
-      return type !== undefined && rec.type === type;
-    }
-    case 'types':
-    case 'elements': {
-      return (
-        type !== undefined &&
-        Array.isArray(rec.types) &&
-        rec.types.includes(type)
-      );
-    }
-    case 'group': {
-      return typeof rec.group === 'string' && groups.has(rec.group);
-    }
-    case 'root': {
-      return (
-        (root ?? MAIN_ROOT_KEY) ===
-        (typeof rec.root === 'string' ? rec.root : MAIN_ROOT_KEY)
-      );
-    }
-    case 'parent': {
-      const parent = ancestors[0];
-      return (
-        !!parent &&
-        matchesTarget(
-          inner,
-          parent,
-          elementsMap.get(parent)?.groups ?? new Set(['element']),
-          ancestors.slice(1),
-          root,
-          elementsMap
-        )
-      );
-    }
-    case 'not': {
-      return !match(inner);
-    }
-    case 'and': {
-      return list.every(match);
-    }
-    case 'or': {
-      return list.some(match);
-    }
-    default: {
-      return true;
+  for (const line of SPEC.trim().split('\n')) {
+    const [k, f, a, b, c, d] = line.split('|');
+    if (k === 'B') {
+      const [fl, ov] = c.split(':');
+      out[f] = {
+        ...(d ? { autoDependencies: d.split(' ') } : {}),
+        element: {
+          content: ruleOf(a),
+          ...(fl === 'noMarks' ? { contentMarks: false } : {}),
+          groups: fl === 'el' ? ['element'] : ['block', 'element'],
+          ...(b ? { properties: pp(b) } : {}),
+          type: ov || f,
+          ...(fl === 'void' ? { void: true, voidKind: 'block' } : {}),
+        },
+        family: f,
+      };
+    } else if (k === 'M') {
+      out[f] = {
+        element: {
+          content: C_TEXT,
+          groups: ['block', 'element', 'media'],
+          object: true,
+          properties: [
+            urlP('url', a as InterchangeUrlRole, true),
+            urlP('sourceUrl', 'navigation'),
+            ...(pp(b) ?? []),
+          ],
+          type: f,
+        },
+        family: f,
+      };
+    } else if (k === 'S') {
+      out[f] = {
+        element: {
+          content: ruleOf(a),
+          groups: ['boardShape', 'element'],
+          properties: pp(b),
+          type: f,
+          ...(c === 'void' ? { void: true, voidKind: 'block' } : {}),
+        },
+        family: f,
+      };
+    } else {
+      out[f] = {
+        ...(c ? { autoDependencies: c.split(' ') } : {}),
+        element: {
+          content: C_TEXT,
+          groups: ['inline', 'element'],
+          inline: true,
+          properties: pp(a),
+          type: b || f,
+          void: true,
+          voidKind: 'inline',
+        },
+        family: f,
+      };
     }
   }
+  return out;
 };
-const VALUE_KIND_CHECKERS: Readonly<
-  Record<string, (value: unknown, values?: readonly unknown[]) => boolean>
+
+export const BUILTINS: Readonly<Record<string, BIPlugin>> =
+  /*#__PURE__*/
+  buildMeta();
+
+export const matchPropertyKey = (pk: KeySpec, key: string) =>
+  typeof pk === 'string' ? pk === key : key.startsWith(pk.prefix);
+
+export const matchesTarget = (
+  spec: unknown,
+  type: string | undefined,
+  groups: ReadonlySet<string>,
+  anc: readonly string[],
+  root: string | null,
+  els: ReadonlyMap<string, ElementRule>
+): boolean => {
+  if (!spec || typeof spec !== 'object') return true;
+  const r = spec as Record<string, unknown>;
+  const sub = (s: unknown) => matchesTarget(s, type, groups, anc, root, els);
+  const inn = r.target ?? r.inner;
+  const list = Array.isArray(r.targets) ? r.targets : [];
+  const { kind } = r;
+  if (kind === 'type') return type !== undefined && r.type === type;
+  if (kind === 'types' || kind === 'elements') {
+    return (
+      type !== undefined && Array.isArray(r.types) && r.types.includes(type)
+    );
+  }
+  if (kind === 'group') {
+    return typeof r.group === 'string' && groups.has(r.group);
+  }
+  if (kind === 'root') {
+    return (
+      (root ?? MAIN_ROOT_KEY) ===
+      (typeof r.root === 'string' ? r.root : MAIN_ROOT_KEY)
+    );
+  }
+  if (kind === 'parent') {
+    const p = anc[0];
+    return (
+      Boolean(p) &&
+      matchesTarget(
+        inn,
+        p,
+        els.get(p)?.groups ?? new Set(['element']),
+        anc.slice(1),
+        root,
+        els
+      )
+    );
+  }
+  if (kind === 'not') return !sub(inn);
+  if (kind === 'and') return list.every(sub);
+  if (kind === 'or') return list.some(sub);
+  return true;
+};
+
+const KIND_OK: Readonly<
+  Record<string, (v: unknown, vals?: readonly unknown[]) => boolean>
 > = {
-  array: (value) => Array.isArray(value),
-  boolean: (value) => typeof value === 'boolean',
-  counter: (value) => typeof value === 'number' && Number.isFinite(value),
-  enum: (value, values) =>
-    Array.isArray(values) ? values.includes(value) : true,
-  number: (value) => typeof value === 'number' && Number.isFinite(value),
-  object: (value) => isPlainRecord(value),
-  set: (value) => Array.isArray(value),
-  string: (value) => typeof value === 'string',
+  array: Array.isArray,
+  boolean: (v) => typeof v === 'boolean',
+  counter: isFin,
+  enum: (v, vals) => !Array.isArray(vals) || vals.includes(v),
+  number: isFin,
+  object: isPlainRecord,
+  set: Array.isArray,
+  string: (v) => typeof v === 'string',
 };
 
 export const validateProperty = (
   prop: PropertyRule,
-  value: unknown,
-  keyLabel: string,
-  nodeKind: 'element' | 'text'
+  v: unknown,
+  key: string,
+  kind: 'element' | 'text'
 ): void => {
-  const { kind, validate, values } = prop.value;
-  const check = VALUE_KIND_CHECKERS[kind];
-
-  if (check && !check(value, values)) {
-    throw new Error(
-      `Editor ${nodeKind} property "${keyLabel}" must be ${kind}.`
-    );
+  const { kind: k, validate, values } = prop.value;
+  if (KIND_OK[k] && !KIND_OK[k](v, values)) {
+    throw new Error(`Editor ${kind} property "${key}" must be ${k}.`);
   }
-  if (validate && !validate(value)) {
+  if (validate && !validate(v)) {
     throw new Error(
-      `Editor ${nodeKind} property "${keyLabel}" fails custom property validation.`
+      `Editor ${kind} property "${key}" fails custom property validation.`
     );
   }
 };
 
-export const isValidProperty = (
-  prop: PropertyRule,
-  value: unknown
-): boolean => {
+export const isValidProperty = (prop: PropertyRule, v: unknown): boolean => {
   try {
-    const keyLabel =
-      typeof prop.key === 'string' ? prop.key : `${prop.key.prefix}*`;
-
-    validateProperty(prop, value, keyLabel, prop.placement);
-
+    validateProperty(
+      prop,
+      v,
+      typeof prop.key === 'string' ? prop.key : `${prop.key.prefix}*`,
+      prop.placement
+    );
     return true;
   } catch {
     return false;
   }
 };
 
-export const lowerTarget = (
-  targetSpec: unknown,
-  resolveRef: (ref: unknown) => string | undefined
-): unknown => {
-  if (!targetSpec || typeof targetSpec !== 'object') return targetSpec;
-  const lowerFn =
-    targetResolvers.get(targetSpec) ??
-    (targetSpec as Record<PropertyKey, unknown>)[TARGET_LOWER_SYMBOL];
-
-  if (typeof lowerFn === 'function') {
-    return (lowerFn as (resolve: (s: unknown) => string | undefined) => object)(
-      resolveRef
-    );
-  }
-  if (!isPlainRecord(targetSpec)) return targetSpec;
-  if (targetSpec.kind === 'parent' || targetSpec.kind === 'not') {
-    const inner = targetSpec.target ?? targetSpec.inner;
-
-    return {
-      ...targetSpec,
-      ...(targetSpec.target !== undefined
-        ? { target: lowerTarget(inner, resolveRef) }
-        : {}),
-      ...(targetSpec.inner !== undefined
-        ? { inner: lowerTarget(inner, resolveRef) }
-        : {}),
-    };
-  }
-  if (
-    (targetSpec.kind === 'and' || targetSpec.kind === 'or') &&
-    Array.isArray(targetSpec.targets)
-  ) {
-    return {
-      ...targetSpec,
-      targets: targetSpec.targets.map((t) => lowerTarget(t, resolveRef)),
-    };
-  }
-
-  return targetSpec;
-};
-
-export const parseRecordSets = (
-  rawRecords: Record<string, unknown>,
-  recordSets: Map<string, RecordSetRule>
-): void => {
-  for (const [setName, rawSet] of Object.entries(rawRecords)) {
-    const namedBy =
-      isPlainRecord(rawSet) &&
-      isPlainRecord(rawSet.namedBy) &&
-      typeof rawSet.namedBy.set === 'string' &&
-      typeof rawSet.namedBy.names === 'function'
-        ? {
-            names: rawSet.namedBy.names as (
-              record: Record<string, unknown>
-            ) => readonly string[],
-            set: rawSet.namedBy.set,
-          }
-        : undefined;
-
-    recordSets.set(setName, namedBy ? { namedBy } : {});
-  }
-};
-
 export const collectAncestorTypes = (
-  rootChildren: readonly Descendant[],
+  kids: readonly Descendant[],
   path: Path
 ): readonly string[] => {
-  const ancestors: string[] = [];
-  let cur: readonly Descendant[] = rootChildren;
-
+  const out: string[] = [];
+  let cur = kids;
   for (let i = 0; i < path.length - 1; i += 1) {
-    const node = cur[path[i]];
-
-    if (!isElementNode(node)) break;
-    ancestors.unshift(node.type);
-    cur = node.children;
+    const n = cur[path[i]];
+    if (!isElementNode(n)) break;
+    out.unshift(n.type);
+    cur = n.children;
   }
-
-  return ancestors;
+  return out;
 };

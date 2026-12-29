@@ -83,27 +83,23 @@ export type ImportExternalDocumentResult =
     }>;
 
 export type Fields = Record<string, unknown>;
-
 export type ImportMetaTuple = readonly [
   path: string,
   sourceType: string,
   keyMap?: Readonly<Record<string, string>>,
 ];
-
 export type ListBlockProps = Readonly<{
   checked?: boolean;
   indent?: number;
   listStart?: number;
   listType?: string;
 }>;
-
 export type ListItemProps = Readonly<{
   checked?: boolean;
   indent: number;
   listStart?: number;
   listType: string;
 }>;
-
 export type EmitListItemOptions = Readonly<{
   emptyBlock?: () => ElementNode;
   paragraphKeyMap?: Readonly<Record<string, string>>;

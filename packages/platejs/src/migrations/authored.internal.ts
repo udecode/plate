@@ -15,7 +15,7 @@ import {
   isPlainRecord,
   readNamedRootChildren,
 } from './envelope.internal';
-import type { MigrationSchema } from './schema-builtins.internal';
+import type { MigrationSchema } from './schema-plugins.internal';
 import {
   computeDocumentChange,
   type StructuralDocumentChange,
@@ -34,14 +34,14 @@ export type AuthoredMark = Readonly<{
   move?: string;
 }>;
 
-type AuthoredProjectionDiagnostic = Readonly<{
-  code?: string;
-  message: string;
-  severity?: 'error' | 'info' | 'warning';
-}>;
-
 type AuthoredDocumentProjection = Readonly<{
-  diagnostics: readonly AuthoredProjectionDiagnostic[];
+  diagnostics: ReadonlyArray<
+    Readonly<{
+      code?: string;
+      message: string;
+      severity?: 'error' | 'info' | 'warning';
+    }>
+  >;
   document: DocumentValue & {
     readonly children: readonly ElementNode[];
     readonly roots?: Readonly<Record<string, readonly ElementNode[]>>;
@@ -49,7 +49,6 @@ type AuthoredDocumentProjection = Readonly<{
   ok: boolean;
 }>;
 
-/** The authored capability of a migration target, bound to its schema. */
 type DocumentMigrationAuthored = Readonly<{
   pending: (document: DocumentValue) => number;
   projectDecided: (
@@ -60,95 +59,82 @@ type DocumentMigrationAuthored = Readonly<{
   repairWithChange: (
     document: DocumentValue,
     options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
-  ) => Readonly<{
-    change: StructuralDocumentChange;
-    document: DocumentValue;
-  }>;
+  ) => Readonly<{ change: StructuralDocumentChange; document: DocumentValue }>;
 }>;
 
-const authoredCapabilities = new WeakMap<object, DocumentMigrationAuthored>();
-
-const BLOCK_LIKE_TYPES = new Set(
+const capabilities = new WeakMap<object, DocumentMigrationAuthored>();
+const BLOCK_LIKE = new Set(
   'blockquote callout code_block h1 h2 h3 h4 h5 h6 heading li list_item p paragraph td th'.split(
     ' '
   )
 );
+const isReviewKey = (k: string) =>
+  k === 'authored' || k === 'suggestion' || k.startsWith('suggestion_');
 
-const isReviewMarkKey = (key: string): boolean =>
-  key === 'authored' || key === 'suggestion' || key.startsWith('suggestion_');
-
-const isAuthoredMarkSettled = (
-  entry: Readonly<Record<string, unknown>>,
-  verdicts: Readonly<Record<string, unknown>> | undefined
-): boolean => {
+const isSettled = (
+  e: Readonly<Record<string, unknown>>,
+  verdicts?: Readonly<Record<string, unknown>>
+) => {
   if (!verdicts) return false;
-  const changeId =
-    (typeof entry.change === 'string' && entry.change) ||
-    (typeof entry.id === 'string' && entry.id) ||
+  const cid =
+    (typeof e.change === 'string' && e.change) ||
+    (typeof e.id === 'string' && e.id) ||
     undefined;
-  const groupId =
-    (typeof entry.groupId === 'string' && entry.groupId) || undefined;
-
+  const gid = (typeof e.groupId === 'string' && e.groupId) || undefined;
   return (
-    (changeId !== undefined && Object.hasOwn(verdicts, changeId)) ||
-    (groupId !== undefined && Object.hasOwn(verdicts, groupId))
+    (cid !== undefined && Object.hasOwn(verdicts, cid)) ||
+    (gid !== undefined && Object.hasOwn(verdicts, gid))
   );
 };
 
-const stripInlineAuthoredProps = (
+const stripAuthored = (
   node: Readonly<Record<string, unknown>>,
-  omitChildren = false
-): Record<string, unknown> => {
+  omitKids = false
+) => {
   const out: Record<string, unknown> = {};
-
-  for (const key of Object.keys(node)) {
-    if (!isSafeObjectKey(key) || isReviewMarkKey(key)) continue;
-    if (omitChildren && key === 'children') continue;
-    out[key] = cloneValue(node[key]);
+  for (const k of Object.keys(node)) {
+    if (
+      !isSafeObjectKey(k) ||
+      isReviewKey(k) ||
+      (omitKids && k === 'children')
+    ) {
+      continue;
+    }
+    out[k] = cloneValue(node[k]);
   }
-
   return out;
 };
 
-const sameTextMarks = (a: TextNode, b: TextNode): boolean => {
-  const aKeys = Object.keys(a).filter(
+const sameMarks = (a: TextNode, b: TextNode) => {
+  const ak = Object.keys(a).filter(
     (k) => k !== 'text' && a[k] !== undefined && a[k] !== false
   );
-  const bKeys = Object.keys(b).filter(
+  const bk = Object.keys(b).filter(
     (k) => k !== 'text' && b[k] !== undefined && b[k] !== false
   );
-
   return (
-    aKeys.length === bKeys.length &&
-    aKeys.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
+    ak.length === bk.length &&
+    ak.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
   );
 };
 
-const coalesceTextLeaves = (nodes: Descendant[]): Descendant[] => {
+const coalesceText = (nodes: Descendant[]): Descendant[] => {
   if (nodes.length <= 1) return nodes;
   let merged: Descendant[] | null = null;
-
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
     const prev = merged ? merged.at(-1) : i > 0 ? nodes[i - 1] : undefined;
-
-    if (
-      prev &&
-      isTextNode(prev) &&
-      isTextNode(node) &&
-      sameTextMarks(prev, node)
-    ) {
+    if (prev && isTextNode(prev) && isTextNode(n) && sameMarks(prev, n)) {
       merged ??= nodes.slice(0, i);
-      merged[merged.length - 1] = { ...prev, text: prev.text + node.text };
+      merged[merged.length - 1] = { ...prev, text: prev.text + n.text };
       continue;
     }
-    if (merged) merged.push(node);
+    if (merged) merged.push(n);
   }
-
   return merged ?? nodes;
 };
 
-const collectAcceptedMarkInfo = (
+const collectAcceptedInfo = (
   node: Readonly<Record<string, unknown>>,
   verdicts?: Readonly<Record<string, unknown>>
 ) => {
@@ -156,275 +142,214 @@ const collectAcceptedMarkInfo = (
   let hasDelete = false;
   let hasWrap = false;
   let hasSplit = false;
-  const revertEntries: Array<Record<string, unknown>> = [];
-
+  const reverts: Array<Record<string, unknown>> = [];
   if (Array.isArray(node.authored)) {
     for (const item of node.authored) {
-      if (!isPlainRecord(item) || isAuthoredMarkSettled(item, verdicts)) {
-        continue;
-      }
-
+      if (!isPlainRecord(item) || isSettled(item, verdicts)) continue;
       if (item.kind === 'insert') hasInsert = true;
       else if (item.kind === 'delete') hasDelete = true;
       else if (item.kind === 'wrap') hasWrap = true;
       else if (item.kind === 'split') hasSplit = true;
       else if (item.kind === 'format' || item.kind === 'update') {
-        revertEntries.push(item);
+        reverts.push(item);
       }
     }
   }
-
-  let hasBareSuggestion = node.suggestion === true;
-
-  for (const key of Object.keys(node)) {
-    if (!key.startsWith('suggestion_')) continue;
-    const entry = node[key];
-
-    if (entry === true) hasBareSuggestion = true;
-    else if (isPlainRecord(entry)) {
-      if (entry.type === 'insert') hasInsert = true;
-      else if (entry.type === 'delete') hasDelete = true;
+  let bare = node.suggestion === true;
+  for (const k of Object.keys(node)) {
+    if (!k.startsWith('suggestion_')) continue;
+    const e = node[k];
+    if (e === true) bare = true;
+    else if (isPlainRecord(e)) {
+      if (e.type === 'insert') hasInsert = true;
+      else if (e.type === 'delete') hasDelete = true;
     }
   }
-  if (hasBareSuggestion && !hasDelete) hasInsert = true;
-  if (isElementNode(node) && node.type === 'suggestion') hasInsert = true;
-
-  return { hasInsert, hasSplit, hasWrap, revertEntries };
+  if (
+    (bare && !hasDelete) ||
+    (isElementNode(node) && node.type === 'suggestion')
+  ) {
+    hasInsert = true;
+  }
+  return { hasInsert, hasSplit, hasWrap, reverts };
 };
 
-const assignOrDelete = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown
-): void => {
-  if (value === undefined) delete target[key];
-  else target[key] = cloneValue(value);
+const setOrDel = (t: Record<string, unknown>, k: string, v: unknown) => {
+  if (v === undefined) delete t[k];
+  else t[k] = cloneValue(v);
 };
 
-const applyAcceptedReverts = (
+const applyReverts = (
   target: Record<string, unknown>,
-  revertEntries: ReadonlyArray<Record<string, unknown>>
-): void => {
-  for (let i = revertEntries.length - 1; i >= 0; i -= 1) {
-    const entry = revertEntries[i];
-
-    if (typeof entry.key === 'string' && isSafeObjectKey(entry.key)) {
-      if (entry.key === 'children' || entry.key === 'text') continue;
-      const prevVal = Object.hasOwn(entry, 'before')
-        ? entry.before
-        : isPlainRecord(entry.prev) && Object.hasOwn(entry.prev, entry.key)
-          ? entry.prev[entry.key]
+  reverts: ReadonlyArray<Record<string, unknown>>
+) => {
+  for (let i = reverts.length - 1; i >= 0; i--) {
+    const e = reverts[i];
+    if (typeof e.key === 'string' && isSafeObjectKey(e.key)) {
+      if (e.key === 'children' || e.key === 'text') continue;
+      const pv = Object.hasOwn(e, 'before')
+        ? e.before
+        : isPlainRecord(e.prev) && Object.hasOwn(e.prev, e.key)
+          ? e.prev[e.key]
           : undefined;
-
-      assignOrDelete(target, entry.key, prevVal);
-    } else if (isPlainRecord(entry.prev)) {
-      for (const k of Object.keys(entry.prev)) {
-        if (!isSafeObjectKey(k) || k === 'children' || k === 'text') continue;
-        assignOrDelete(target, k, entry.prev[k]);
+      setOrDel(target, e.key, pv);
+    } else if (isPlainRecord(e.prev)) {
+      for (const k of Object.keys(e.prev)) {
+        if (isSafeObjectKey(k) && k !== 'children' && k !== 'text') {
+          setOrDel(target, k, e.prev[k]);
+        }
       }
     }
   }
 };
 
-const resolveAcceptedInlineNodes = (
+const resolveAccepted = (
   nodes: readonly Descendant[],
   verdicts?: Readonly<Record<string, unknown>>
 ): Descendant[] => {
   const out: Descendant[] = [];
-
-  for (const node of nodes) {
-    const { hasInsert, hasSplit, hasWrap, revertEntries } =
-      collectAcceptedMarkInfo(node, verdicts);
-
+  for (const n of nodes) {
+    const { hasInsert, hasSplit, hasWrap, reverts } = collectAcceptedInfo(
+      n,
+      verdicts
+    );
     if (hasInsert) continue;
-
-    if (isTextNode(node)) {
-      const cleaned = stripInlineAuthoredProps(node);
-
-      if (revertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, revertEntries);
-      }
-
+    if (isTextNode(n)) {
+      const cleaned = stripAuthored(n);
+      if (reverts.length) applyReverts(cleaned, reverts);
       out.push(cleaned as TextNode);
       continue;
     }
-
-    if (isElementNode(node)) {
-      const hadInlineChild =
-        node.children.some((c) => isTextNode(c)) ||
-        BLOCK_LIKE_TYPES.has(node.type);
-      const nextChildren = resolveAcceptedInlineNodes(node.children, verdicts);
-
+    if (isElementNode(n)) {
+      const hadInline = n.children.some(isTextNode) || BLOCK_LIKE.has(n.type);
+      const kids = resolveAccepted(n.children, verdicts);
       if (hasWrap) {
-        out.push(...nextChildren);
+        out.push(...kids);
         continue;
       }
-      if (node.children.length > 0 && nextChildren.length === 0) {
-        if (hadInlineChild) nextChildren.push({ text: '' });
+      if (n.children.length && !kids.length) {
+        if (hadInline) kids.push({ text: '' });
         else continue;
       }
-
-      const prevOut = out.at(-1);
-
-      if (hasSplit && prevOut && isElementNode(prevOut)) {
+      const prev = out.at(-1);
+      if (hasSplit && prev && isElementNode(prev)) {
         out[out.length - 1] = {
-          ...prevOut,
-          children: coalesceTextLeaves([...prevOut.children, ...nextChildren]),
+          ...prev,
+          children: coalesceText([...prev.children, ...kids]),
         };
         continue;
       }
-
-      const cleaned = stripInlineAuthoredProps(node, true);
-
-      if (revertEntries.length > 0) {
-        applyAcceptedReverts(cleaned, revertEntries);
-      }
-
-      cleaned.children = nextChildren;
+      const cleaned = stripAuthored(n, true);
+      if (reverts.length) applyReverts(cleaned, reverts);
+      cleaned.children = kids;
       out.push(cleaned as ElementNode);
     }
   }
-
-  return coalesceTextLeaves(out);
+  return coalesceText(out);
 };
 
-const stripAuthoredRecords = (
-  records: DocumentValue['records']
-): DocumentValue['records'] => {
-  if (!records) return undefined;
-  const next = Object.create(null) as Record<
-    string,
-    Readonly<Record<string, Readonly<Record<string, unknown>>>>
-  >;
-  let count = 0;
-
-  for (const col of Object.keys(records)) {
-    if (
-      !isSafeObjectKey(col) ||
-      col === 'suggestions' ||
-      col.startsWith('authored-')
-    ) {
-      continue;
-    }
-    next[col] = cloneRecordSet(records[col]);
-    count += 1;
-  }
-
-  return count > 0 ? next : undefined;
-};
-
-const projectAcceptedAuthoredDocument = (
-  doc: DocumentValue
-): AuthoredDocumentProjection => {
+const projectAccepted = (doc: DocumentValue): AuthoredDocumentProjection => {
   const rawVerdicts = doc.records?.['authored-verdicts'];
   const verdicts =
-    rawVerdicts && Object.keys(rawVerdicts).length > 0
-      ? rawVerdicts
-      : undefined;
-  const children = resolveAcceptedInlineNodes(doc.children, verdicts);
-  let nextRoots: Record<string, readonly ElementNode[]> | undefined;
-
+    rawVerdicts && Object.keys(rawVerdicts).length ? rawVerdicts : undefined;
+  const children = resolveAccepted(doc.children, verdicts);
+  let roots: Record<string, readonly ElementNode[]> | undefined;
   if (doc.roots) {
-    nextRoots = Object.create(null) as Record<string, readonly ElementNode[]>;
-    for (const rKey of Object.keys(doc.roots)) {
-      const rootChildren = isSafeObjectKey(rKey)
-        ? readNamedRootChildren(doc.roots, rKey)
+    roots = Object.create(null) as Record<string, readonly ElementNode[]>;
+    for (const k of Object.keys(doc.roots)) {
+      const rc = isSafeObjectKey(k)
+        ? readNamedRootChildren(doc.roots, k)
         : undefined;
-
-      if (rootChildren) {
-        nextRoots[rKey] = resolveAcceptedInlineNodes(
-          rootChildren,
-          verdicts
-        ) as readonly ElementNode[];
+      if (rc) {
+        roots[k] = resolveAccepted(rc, verdicts) as readonly ElementNode[];
       }
     }
   }
-
-  const nextRecords = stripAuthoredRecords(doc.records);
-
+  let records: DocumentValue['records'];
+  if (doc.records) {
+    const next = Object.create(null) as Record<
+      string,
+      Readonly<Record<string, Readonly<Record<string, unknown>>>>
+    >;
+    let count = 0;
+    for (const col of Object.keys(doc.records)) {
+      if (
+        !isSafeObjectKey(col) ||
+        col === 'suggestions' ||
+        col.startsWith('authored-')
+      ) {
+        continue;
+      }
+      next[col] = cloneRecordSet(doc.records[col]);
+      count += 1;
+    }
+    if (count) records = next;
+  }
   return Object.freeze({
     diagnostics: Object.freeze([]),
     document: {
       children: children as readonly ElementNode[],
-      ...(nextRoots ? { roots: nextRoots } : {}),
-      ...(nextRecords ? { records: nextRecords } : {}),
+      ...(roots ? { roots } : {}),
+      ...(records ? { records } : {}),
       ...(doc.meta ? { meta: cloneValue(doc.meta) } : {}),
     },
     ok: true,
   });
 };
 
-const collectPendingChangeIds = (doc: DocumentValue): Set<string> => {
+const pendingCount = (doc: DocumentValue): number => {
   const ids = new Set<string>();
   const visit = (nodes: readonly Descendant[]) => {
-    for (const node of nodes) {
-      const marks = (node as { authored?: unknown }).authored;
-
+    for (const n of nodes) {
+      const marks = (n as { authored?: unknown }).authored;
       if (Array.isArray(marks)) {
         for (const m of marks) {
           if (!isPlainRecord(m)) continue;
-          const change =
+          const id =
             typeof m.change === 'string'
               ? m.change
               : typeof m.id === 'string'
                 ? m.id
                 : undefined;
-
-          if (change) ids.add(change);
+          if (id) ids.add(id);
         }
       }
-      if (isElementNode(node)) visit(node.children);
+      if (isElementNode(n)) visit(n.children);
     }
   };
-
   visit(doc.children);
-  for (const rootChildren of Object.values(doc.roots ?? {})) {
-    visit(rootChildren);
-  }
-  for (const key of Object.keys(doc.records?.suggestions ?? {})) ids.add(key);
-
-  return ids;
+  for (const rc of Object.values(doc.roots ?? {})) visit(rc);
+  for (const k of Object.keys(doc.records?.suggestions ?? {})) ids.add(k);
+  return ids.size;
 };
 
-const isPendingDeletedBlock = (node: Descendant): boolean => {
-  if (!isElementNode(node)) return false;
-  const marks = (node as { authored?: unknown }).authored;
-
-  return (
-    Array.isArray(marks) &&
-    marks.some((m) => isPlainRecord(m) && m.kind === 'delete')
-  );
-};
-
-const repairAuthoredDocument = (
-  document: DocumentValue,
+const repairAuthored = (
+  doc: DocumentValue,
   schema: MigrationSchema,
   options?: Readonly<{ elementIds?: 'fill' | 'mint' }>
 ): DocumentValue => {
-  if (
-    document.children.length === 0 ||
-    !document.children.every(isPendingDeletedBlock)
-  ) {
-    return document;
-  }
-  const existingReserves = document.records?.['authored-reserves'];
-
-  if (existingReserves && Object.keys(existingReserves).length > 0) {
-    return document;
-  }
+  const isDeleted = (n: Descendant) => {
+    const marks = isElementNode(n) ? Reflect.get(n, 'authored') : undefined;
+    return (
+      Array.isArray(marks) &&
+      marks.some((m) => isPlainRecord(m) && m.kind === 'delete')
+    );
+  };
+  if (!doc.children.length || !doc.children.every(isDeleted)) return doc;
+  const reserves = doc.records?.['authored-reserves'];
+  if (reserves && Object.keys(reserves).length) return doc;
   const reserveId =
     options?.elementIds === 'fill'
       ? 'fill.reserve.0'
       : `${fnv1a64(
-          `reserve:${schema.identity().id ?? 'doc'}:${document.children.length}`
+          `reserve:${schema.identity().id ?? 'doc'}:${doc.children.length}`
         )
           .toString(36)
           .padStart(8, '0')}.r0`;
-
   return {
-    ...document,
+    ...doc,
     records: {
-      ...document.records,
+      ...doc.records,
       'authored-reserves': {
         main: {
           node: { children: [{ text: '' }], id: reserveId, type: 'paragraph' },
@@ -439,39 +364,29 @@ export const registerAuthored = (
   target: object,
   schema: MigrationSchema
 ): void => {
-  authoredCapabilities.set(
+  capabilities.set(
     target,
     Object.freeze({
-      pending: (document) => collectPendingChangeIds(document).size,
-      projectDecided: (document) => projectAcceptedAuthoredDocument(document),
-      repair: (document) =>
-        repairAuthoredDocument(document, schema, { elementIds: 'mint' }),
-      repairWithChange: (document, options) => {
-        const repaired = repairAuthoredDocument(document, schema, {
-          elementIds: options?.elementIds ?? 'mint',
+      pending: pendingCount,
+      projectDecided: projectAccepted,
+      repair: (doc) => repairAuthored(doc, schema, { elementIds: 'mint' }),
+      repairWithChange: (doc, opts) => {
+        const document = repairAuthored(doc, schema, {
+          elementIds: opts?.elementIds ?? 'mint',
         });
-
-        return {
-          change: computeDocumentChange(document, repaired),
-          document: repaired,
-        };
+        return { change: computeDocumentChange(doc, document), document };
       },
     })
   );
 };
 
-/** The target's authored capability, when it installs the authored plugin. */
-export const findAuthored = (target: object) =>
-  authoredCapabilities.get(target);
-
+export const findAuthored = (target: object) => capabilities.get(target);
 export const requireAuthored = (target: object): DocumentMigrationAuthored => {
-  const capability = authoredCapabilities.get(target);
-
-  if (!capability) {
+  const cap = capabilities.get(target);
+  if (!cap) {
     throw new Error(
       'Persisted authored metadata requires the authored plugin in the migration target.'
     );
   }
-
-  return capability;
+  return cap;
 };
