@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-29-live-markdown-touch-taps",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-29-live-markdown-touch-taps.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix iOS Safari touch task toggles and inline syntax reveal in Live Markdown",
+  "targets": [
+    {
+      "name": "live-markdown",
+      "files": ["apps/www/src/registry/components/editor/live-markdown.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-29-live-markdown-fix-ios-safari-touch-50b3ae49",
+      "kind": "fix",
+      "summary": "Fix iOS Safari touch task toggles and inline syntax reveal in Live Markdown",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["live-markdown"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-29",
+          "entry": "2026-12-29-live-markdown-touch-taps",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

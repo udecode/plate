@@ -847,8 +847,132 @@ function cycleMode(editor: Editor) {
   liveMarkdownSetMode(editor, MODES[(index + 1) % MODES.length].value);
 }
 
-const closest = ({ target }: Event, selector: string) =>
-  target instanceof Element ? target.closest(selector) : null;
+const TOUCH_TAP_SLOP_PX = 10;
+const TOUCH_SNAP_FALLBACK_MS = 80;
+
+const INLINE_MARK_SELECTOR = [
+  '[data-live-markdown-bold]',
+  '[data-live-markdown-italic]',
+  '[data-live-markdown-strike]',
+  '[data-live-markdown-code]',
+  '[data-live-markdown-highlight]',
+  '[data-live-markdown-link]',
+  '[data-live-markdown-wikilink]',
+  '[data-live-markdown-math]',
+  '[data-live-markdown-image]',
+].join(',');
+
+const closest = ({ target }: Event, selector: string) => {
+  const element =
+    target instanceof Element
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+
+  return element?.closest(selector) ?? null;
+};
+
+type TouchMarkSpan = {
+  blockPath: Path;
+  end: number;
+  start: number;
+};
+
+const hasHiddenDelimiter = (slice: Element) =>
+  slice.previousElementSibling?.getAttribute('data-live-markdown') ===
+    'hidden' ||
+  slice.nextElementSibling?.getAttribute('data-live-markdown') === 'hidden';
+
+function readTouchMarkSpan(
+  editor: Editor,
+  mark: Element
+): TouchMarkSpan | null {
+  const slice = mark.closest('[data-editor-leaf-slice="true"]');
+
+  if (!slice || !hasHiddenDelimiter(slice)) return null;
+
+  const sliceStart = Number(slice.getAttribute('data-editor-slice-start'));
+  const sliceEnd = Number(slice.getAttribute('data-editor-slice-end'));
+
+  if (
+    !Number.isFinite(sliceStart) ||
+    !Number.isFinite(sliceEnd) ||
+    sliceStart >= sliceEnd
+  ) {
+    return null;
+  }
+
+  const blockEl = mark.closest('[data-editor-node="element"]');
+  const blockPath = toPath(editor, blockEl)?.slice(0, 1);
+  const block = blockPath && nodeGet(editor, blockPath);
+
+  if (!blockEl || !blockPath || !block || !isElementNode(block)) return null;
+
+  const textEl = mark.closest('[data-editor-node="text"]');
+  let leafBaseOffset = 0;
+
+  if (textEl) {
+    const textEls = blockEl.querySelectorAll('[data-editor-node="text"]');
+    let leafIndex = 0;
+
+    for (const [node] of nodeTexts(block)) {
+      if (textEls[leafIndex] === textEl) break;
+      leafBaseOffset += node.text.length;
+      leafIndex += 1;
+    }
+  }
+
+  return {
+    blockPath,
+    end: leafBaseOffset + sliceEnd,
+    start: leafBaseOffset + sliceStart,
+  };
+}
+
+function snapTouchMarkSelection(editor: Editor, target: TouchMarkSpan): void {
+  if (editor.state.readOnly || liveMarkdownGetMode(editor) !== 'live') {
+    return;
+  }
+
+  const selection = selectionGet(editor);
+
+  if (!selection || selection.kind !== 'text') return;
+  if (!rangeIsCollapsed(selection)) return;
+
+  const block = nodeGet(editor, target.blockPath);
+
+  if (!block || !isElementNode(block)) return;
+
+  const selectionBlockIndex = selection.anchor.path[0];
+  let clampedOffset: number;
+
+  if (selectionBlockIndex === target.blockPath[0]) {
+    const offset = toBlockOffset(block, selection.anchor);
+
+    if (offset >= target.start && offset <= target.end) return;
+    clampedOffset = offset < target.start ? target.start : target.end;
+  } else {
+    clampedOffset =
+      selectionBlockIndex < target.blockPath[0] ? target.start : target.end;
+  }
+
+  const point = toBlockPoint(block, target.blockPath, clampedOffset);
+
+  editor.tx(
+    (tx) => {
+      selectionSet(tx, {
+        anchor: point,
+        focus: point,
+        root: selection.root,
+      });
+    },
+    { save: false }
+  );
+}
+
+const findTouchById = (touches: TouchList, id: number): Touch | null =>
+  Array.from(touches).find((touch) => touch.identifier === id) ?? null;
 
 function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
@@ -858,24 +982,210 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
 
     if (!host) return undefined;
 
+    const doc = host.ownerDocument;
     let isHandledOnPress = false;
+    let snapToken = 0;
+    let snapTimerId: ReturnType<typeof globalThis.setTimeout> | undefined;
+    let stopSnapSelectionListener: (() => void) | null = null;
+    let pendingTouchTask: {
+      id: number;
+      marker: Element;
+      moved: boolean;
+      x: number;
+      y: number;
+    } | null = null;
+    let pendingTouchMark:
+      | (TouchMarkSpan & {
+          id: number;
+          moved: boolean;
+          startSelection: ReturnType<typeof selectionGet>;
+          x: number;
+          y: number;
+        })
+      | null = null;
+
+    const cancelPendingSnap = () => {
+      snapToken += 1;
+      if (snapTimerId !== undefined) {
+        globalThis.clearTimeout(snapTimerId);
+        snapTimerId = undefined;
+      }
+      stopSnapSelectionListener?.();
+      stopSnapSelectionListener = null;
+    };
+
+    const waitForTouchMarkSnap = (target: TouchMarkSpan) => {
+      snapToken += 1;
+      const token = snapToken;
+      const finish = () => {
+        if (token !== snapToken) return;
+        cancelPendingSnap();
+        snapTouchMarkSelection(editor, target);
+      };
+      const onSelectionChange = () => {
+        stopSnapSelectionListener?.();
+        stopSnapSelectionListener = null;
+        if (snapTimerId !== undefined) {
+          globalThis.clearTimeout(snapTimerId);
+          snapTimerId = undefined;
+        }
+        queueMicrotask(finish);
+      };
+
+      doc.addEventListener('selectionchange', onSelectionChange);
+      stopSnapSelectionListener = () => {
+        doc.removeEventListener('selectionchange', onSelectionChange);
+      };
+      snapTimerId = globalThis.setTimeout(finish, TOUCH_SNAP_FALLBACK_MS);
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      cancelPendingSnap();
+      if (event.touches.length !== 1) {
+        pendingTouchTask = null;
+        return;
+      }
+      const marker = closest(event, '[data-live-markdown=task-marker]');
+      const touch = event.changedTouches[0];
+
+      if (
+        !marker ||
+        !touch ||
+        editor.state.readOnly ||
+        liveMarkdownGetMode(editor) === 'read'
+      ) {
+        pendingTouchTask = null;
+        return;
+      }
+      pendingTouchTask = {
+        id: touch.identifier,
+        marker,
+        moved: false,
+        x: touch.clientX,
+        y: touch.clientY,
+      };
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (!pendingTouchTask) return;
+      if (event.touches.length > 1) {
+        pendingTouchTask.moved = true;
+        return;
+      }
+      const touch = findTouchById(event.changedTouches, pendingTouchTask.id);
+
+      if (
+        touch &&
+        Math.hypot(
+          touch.clientX - pendingTouchTask.x,
+          touch.clientY - pendingTouchTask.y
+        ) > TOUCH_TAP_SLOP_PX
+      ) {
+        pendingTouchTask.moved = true;
+      }
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      const pending = pendingTouchTask;
+
+      pendingTouchTask = null;
+      if (!pending || pending.moved) return;
+
+      const touch = findTouchById(event.changedTouches, pending.id);
+
+      if (
+        touch &&
+        Math.hypot(touch.clientX - pending.x, touch.clientY - pending.y) >
+          TOUCH_TAP_SLOP_PX
+      ) {
+        return;
+      }
+
+      if (event.cancelable) event.preventDefault();
+      isHandledOnPress = true;
+      toggleTask(editor, pending.marker);
+    };
+    const onTouchCancel = () => {
+      pendingTouchTask = null;
+    };
 
     const onPointerDown = (event: PointerEvent) => {
+      cancelPendingSnap();
+      pendingTouchMark = null;
       const marker = closest(event, '[data-live-markdown=task-marker]');
 
       isHandledOnPress = false;
-      if (!marker || event.button !== 0) return;
+      if (marker && event.button === 0) {
+        // A touch may be the start of a scroll, so it waits for touchend/click.
+        if (event.pointerType === 'touch') return;
+        event.preventDefault();
+        isHandledOnPress = true;
+        toggleTask(editor, marker);
+        return;
+      }
+      if (
+        event.pointerType === 'touch' &&
+        event.button === 0 &&
+        !editor.state.readOnly &&
+        liveMarkdownGetMode(editor) === 'live'
+      ) {
+        const mark = closest(event, INLINE_MARK_SELECTOR);
 
-      // A touch may be the start of a scroll, so it waits for the click.
-      if (event.pointerType === 'touch') return;
-      event.preventDefault();
-      isHandledOnPress = true;
-      toggleTask(editor, marker);
+        if (mark && !mark.closest('[data-live-markdown="syntax"]')) {
+          const span = readTouchMarkSpan(editor, mark);
+
+          if (span) {
+            pendingTouchMark = {
+              ...span,
+              id: event.pointerId,
+              moved: false,
+              startSelection: selectionGet(editor),
+              x: event.clientX,
+              y: event.clientY,
+            };
+          }
+        }
+      }
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (!pendingTouchMark || event.pointerId !== pendingTouchMark.id) return;
+      if (
+        Math.hypot(
+          event.clientX - pendingTouchMark.x,
+          event.clientY - pendingTouchMark.y
+        ) > TOUCH_TAP_SLOP_PX
+      ) {
+        pendingTouchMark.moved = true;
+      }
+    };
+    const onPointerCancel = (event: PointerEvent) => {
+      if (pendingTouchMark && event.pointerId === pendingTouchMark.id) {
+        pendingTouchMark = null;
+      }
     };
     const onClick = (event: MouseEvent) => {
       const marker = closest(event, '[data-live-markdown=task-marker]');
 
-      if (marker && !isHandledOnPress) toggleTask(editor, marker);
+      if (marker) {
+        if (!isHandledOnPress) toggleTask(editor, marker);
+        isHandledOnPress = false;
+        return;
+      }
+
+      if (pendingTouchMark) {
+        const target = pendingTouchMark;
+        const clickBlockIndex = toPath(
+          editor,
+          closest(event, '[data-editor-node="element"]')
+        )?.[0];
+
+        pendingTouchMark = null;
+        if (!target.moved && clickBlockIndex === target.blockPath[0]) {
+          if (selectionGet(editor) !== target.startSelection) {
+            snapTouchMarkSelection(editor, target);
+          } else {
+            waitForTouchMarkSnap(target);
+          }
+        }
+      }
 
       const href = closest(event, '[data-live-markdown-href]')?.getAttribute(
         'data-live-markdown-href'
@@ -887,11 +1197,24 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
       window.open(href, '_blank', 'noopener,noreferrer');
     };
 
+    host.addEventListener('touchstart', onTouchStart, { passive: true });
+    host.addEventListener('touchmove', onTouchMove, { passive: true });
+    host.addEventListener('touchend', onTouchEnd, { passive: false });
+    host.addEventListener('touchcancel', onTouchCancel);
     host.addEventListener('pointerdown', onPointerDown, true);
+    host.addEventListener('pointermove', onPointerMove);
+    host.addEventListener('pointercancel', onPointerCancel);
     host.addEventListener('click', onClick);
 
     return () => {
+      cancelPendingSnap();
+      host.removeEventListener('touchstart', onTouchStart);
+      host.removeEventListener('touchmove', onTouchMove);
+      host.removeEventListener('touchend', onTouchEnd);
+      host.removeEventListener('touchcancel', onTouchCancel);
       host.removeEventListener('pointerdown', onPointerDown, true);
+      host.removeEventListener('pointermove', onPointerMove);
+      host.removeEventListener('pointercancel', onPointerCancel);
       host.removeEventListener('click', onClick);
     };
   }, [editableRef, editor]);
