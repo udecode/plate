@@ -1,3 +1,5 @@
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
 import type { BrowserContext, Frame, TestInfo } from '@playwright/test';
@@ -320,4 +322,73 @@ export const captureSerializedEditorState = async (
     },
     contexts,
   });
+};
+
+const warnEditorState = (message: string) => {
+  process.stderr.write(`${message}\n`);
+};
+
+export const notSavedEditorState = (error: unknown) =>
+  warnEditorState(
+    `${EDITOR_STATE_FILE_NAME} was not saved: ${String((error as Error)?.message ?? error)}`
+  );
+
+const saveWithin = async (text: string, testInfo: TestInfo) => {
+  const path = join(testInfo.outputDir, EDITOR_STATE_FILE_NAME);
+  const partial = `${path}.partial`;
+  const writing = deadlineAfter(WRITE_DEADLINE_MS);
+  const write = async () => {
+    await mkdir(testInfo.outputDir, { recursive: true });
+    await writeFile(partial, text);
+
+    if (writing.passed()) {
+      await rm(partial, { force: true });
+      return;
+    }
+
+    await rename(partial, path);
+
+    if (writing.passed()) {
+      await rm(path, { force: true });
+      return;
+    }
+
+    testInfo.attachments.push({
+      name: 'editor-state',
+      contentType: 'application/json',
+      path,
+    });
+  };
+  const late = await Promise.race([
+    write().then(
+      () => false,
+      (error: unknown) => {
+        notSavedEditorState(error);
+        return false;
+      }
+    ),
+    writing.done.then(() => true),
+  ]);
+
+  writing.cancel();
+
+  if (late) {
+    warnEditorState(
+      `${EDITOR_STATE_FILE_NAME} was not saved in time: writing it took longer than ${WRITE_DEADLINE_MS} ms, so it is not attached to the report. A copy that still lands in the test's output folder holds the whole capture`
+    );
+  }
+};
+
+export const saveEditorState = async (
+  activeContext: BrowserContext | null,
+  fallbackContexts: readonly BrowserContext[],
+  testInfo: TestInfo
+) => {
+  const text = await captureSerializedEditorState(
+    activeContext,
+    fallbackContexts,
+    testInfo
+  );
+
+  await saveWithin(text, testInfo);
 };

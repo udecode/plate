@@ -132,6 +132,8 @@ vitest.config.*
 /tooling/e2e/
 /tooling/device/
 /tooling/gauntlet/
+/tooling/qa/
+/tooling/verify-core/
 /tooling/scripts/check-harness.ts
 /tooling/ime/
 /tooling/plite/donor/
