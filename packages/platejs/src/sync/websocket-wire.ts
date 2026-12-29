@@ -38,6 +38,10 @@ export interface WebSocketTransportOptions {
     | string
     | (() => Promise<SyncTokenResult | string> | SyncTokenResult | string);
   readonly url: string;
+  readonly visibility?: Readonly<{
+    readonly isHidden: () => boolean;
+    readonly subscribe: (listener: () => void) => () => void;
+  }>;
   readonly WebSocket?: WebSocketConstructorLike;
 }
 

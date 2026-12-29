@@ -111,11 +111,55 @@ export function webSocketTransport(
   let welcomeDelegatedActors: readonly unknown[] | undefined;
   let welcomeProjectionToken: string | undefined;
   let pendingPresence: Readonly<Record<string, unknown>> | null = null;
+  let deferred = 0;
+  let detachVisibilityListener: (() => void) | null = null;
+  let forceHiddenReconnect = false;
+  let nextRetryAt = 0;
 
   const tokenGetter =
     options.getToken ?? (isFunction(options.token) ? options.token : undefined);
   const baseDelay = Math.max(50, options.reconnectDelayMs ?? 500);
-  const maxDelay = Math.max(baseDelay, options.maxReconnectDelayMs ?? 15_000);
+  const maxDelay = Math.max(baseDelay, options.maxReconnectDelayMs ?? 60_000);
+
+  const isHidden = () => Boolean(options.visibility?.isHidden());
+  const canDefer = () =>
+    isHidden() && queue.length === 0 && !forceHiddenReconnect;
+  const isGrantExpired = () =>
+    activeExpiresAt !== undefined && Date.now() >= activeExpiresAt;
+  const clearDeferred = () => {
+    deferred = 0;
+    detachVisibilityListener?.();
+    detachVisibilityListener = null;
+  };
+  const armReconnectAt = (ms: number, authRecovery: boolean) => {
+    setTimer(TIMER_RECONNECT, Math.max(50, ms), () => {
+      if (manualClose) return;
+      if (canDefer()) defer(authRecovery ? 2 : 1);
+      else startConnect(authRecovery);
+    });
+  };
+  const connectAfterBackoff = (authRecovery: boolean) => {
+    const rem = nextRetryAt - Date.now();
+    if (rem > 0) armReconnectAt(rem, authRecovery);
+    else startConnect(authRecovery);
+  };
+  const defer = (mode: number) => {
+    deferred = mode;
+    if (detachVisibilityListener || !options.visibility) return;
+    detachVisibilityListener = options.visibility.subscribe(() => {
+      if (isHidden() || manualClose) return;
+      const pending = deferred;
+      clearDeferred();
+      if (pending === 3) {
+        if (!activeWs()) return;
+        if (isGrantExpired()) expireActiveSocketAndReconnect();
+        else if (nextRetryAt > Date.now()) retryRefresh();
+        else runProactiveRefresh();
+      } else if (pending && status.connection !== 'stopped') {
+        connectAfterBackoff(pending === 2);
+      }
+    });
+  };
 
   const setStatus = (next?: Partial<SyncStatus>) => {
     status = Object.freeze({ ...status, ...next, unsent: queue.length });
@@ -148,6 +192,13 @@ export function webSocketTransport(
     for (const item of queue.splice(0)) item.reject(new Error(message));
     setConn(connection, stalled, reason);
   };
+  const failClosed = () =>
+    failConn(
+      'offline',
+      'closed',
+      'WebSocket connection closed before frame could be delivered',
+      true
+    );
   const setManualOffline = () =>
     failConn('offline', 'manual', 'WebSocket transport disconnected');
   const resetAuth = () => {
@@ -185,6 +236,7 @@ export function webSocketTransport(
     connectGeneration += 1;
     tokenInFlight = false;
     clearTimer(clearAll ? undefined : TIMER_REFRESH);
+    if (clearAll || deferred === 3) clearDeferred();
   };
   const stopTransport = (
     reason: SyncStoppedReason,
@@ -297,17 +349,57 @@ export function webSocketTransport(
     }
   };
 
+  const nextBackoffMs = (requested?: number, bump = true) => {
+    const now = Date.now();
+    const expMs = Math.min(
+      maxDelay,
+      baseDelay * 2 ** Math.min(reconnectAttempt, 10)
+    );
+    const ms = Math.max(requested ?? 0, expMs, nextRetryAt - now);
+    if (bump) reconnectAttempt += 1;
+    nextRetryAt = now + ms;
+    return ms;
+  };
+
   const scheduleReconnect = (
     delay?: number,
-    authRecovery = authRetryPending
+    authRecovery = authRetryPending,
+    incrementAttempt = delay === undefined
   ) => {
     if (manualClose || timers[TIMER_RECONNECT]) return;
-    const ms =
-      delay ??
-      Math.min(maxDelay, baseDelay * 2 ** Math.min(reconnectAttempt, 10));
-    if (delay === undefined) reconnectAttempt += 1;
-    setTimer(TIMER_RECONNECT, ms, () => {
-      if (!manualClose) startConnect(authRecovery);
+    const ms = nextBackoffMs(delay, incrementAttempt);
+    if (canDefer()) defer(authRecovery ? 2 : 1);
+    else armReconnectAt(ms, authRecovery);
+  };
+
+  const expireActiveSocketAndReconnect = () => {
+    const ws = socket;
+    resetRun(false);
+    if (ws) closeSocket(ws, 'token-expired');
+    failClosed();
+    if (canDefer()) defer(1);
+    else connectAfterBackoff(false);
+  };
+
+  const retryRefresh = (requestedDelay?: number) => {
+    if (requestedDelay !== undefined) nextBackoffMs(requestedDelay, true);
+    if (isGrantExpired()) {
+      expireActiveSocketAndReconnect();
+      return;
+    }
+    const now = Date.now();
+    const cap =
+      activeExpiresAt !== undefined ? activeExpiresAt - now : MAX_TIMEOUT_MS;
+    const timerMs = Math.max(
+      1,
+      Math.min(nextRetryAt - now, cap, MAX_TIMEOUT_MS)
+    );
+    setTimer(TIMER_REFRESH, timerMs, () => {
+      if (manualClose || !activeWs()) return;
+      if (isGrantExpired()) expireActiveSocketAndReconnect();
+      else if (Date.now() < nextRetryAt) retryRefresh();
+      else if (isHidden()) defer(3);
+      else runProactiveRefresh();
     });
   };
 
@@ -318,12 +410,20 @@ export function webSocketTransport(
     }
     const now = Date.now();
     const remaining = expiresAt - now;
+    if (remaining <= 0) {
+      expireActiveSocketAndReconnect();
+      return;
+    }
     if (
-      remaining <= 0 ||
-      (lastProactiveRefreshAt > 0 &&
-        now - lastProactiveRefreshAt < PROACTIVE_REFRESH_LEAD_MS &&
-        remaining <= PROACTIVE_REFRESH_LEAD_MS)
+      lastProactiveRefreshAt > 0 &&
+      now - lastProactiveRefreshAt < PROACTIVE_REFRESH_LEAD_MS &&
+      remaining <= PROACTIVE_REFRESH_LEAD_MS
     ) {
+      setTimer(TIMER_REFRESH, Math.min(remaining, MAX_TIMEOUT_MS), () => {
+        if (!manualClose && activeWs()) {
+          scheduleProactiveRefresh(activeExpiresAt);
+        }
+      });
       return;
     }
     const delay = Math.max(
@@ -332,8 +432,9 @@ export function webSocketTransport(
     );
     setTimer(TIMER_REFRESH, Math.min(delay, MAX_TIMEOUT_MS), () => {
       if (manualClose || !activeWs()) return;
-      if (delay <= MAX_TIMEOUT_MS) runProactiveRefresh();
-      else scheduleProactiveRefresh(activeExpiresAt);
+      if (delay > MAX_TIMEOUT_MS) scheduleProactiveRefresh(activeExpiresAt);
+      else if (isHidden()) defer(3);
+      else runProactiveRefresh();
     });
   };
 
@@ -341,6 +442,11 @@ export function webSocketTransport(
     if (!tokenGetter || authRetryPending) return false;
     authRetryPending = true;
     rejectedAuthToken = activeToken;
+    if (canDefer()) {
+      failClosed();
+      defer(2);
+      return true;
+    }
     startConnect(true);
     return true;
   };
@@ -368,17 +474,10 @@ export function webSocketTransport(
             return;
           }
           if ('retryAfterMs' in raw) {
-            const delay = Math.max(50, raw.retryAfterMs);
             if (targetSocket) {
-              if (!activeExpiresAt || Date.now() + delay < activeExpiresAt) {
-                setTimer(
-                  TIMER_REFRESH,
-                  Math.min(delay, MAX_TIMEOUT_MS),
-                  runProactiveRefresh
-                );
-              }
+              retryRefresh(raw.retryAfterMs);
             } else {
-              scheduleReconnect(delay, authRecovery);
+              scheduleReconnect(raw.retryAfterMs, authRecovery, true);
               setConn('offline', true);
             }
             return;
@@ -413,7 +512,10 @@ export function webSocketTransport(
       .catch((error: unknown) => {
         if (generation !== connectGeneration || manualClose) return;
         if (targetSocket) {
-          if (socket === targetSocket) tokenInFlight = false;
+          if (socket === targetSocket) {
+            tokenInFlight = false;
+            retryRefresh(50);
+          }
         } else {
           stopTransport(
             'auth',
@@ -441,6 +543,10 @@ export function webSocketTransport(
   const completeWelcome = (ws: WebSocketLike) => {
     if (socket !== ws || manualClose) return;
     phase = PHASE_READY;
+    reconnectAttempt = 0;
+    nextRetryAt = 0;
+    forceHiddenReconnect = false;
+    clearDeferred();
     resetAuth();
     setStatus({
       connection: 'connected',
@@ -511,7 +617,6 @@ export function webSocketTransport(
 
   const handleOpen = (ws: WebSocketLike) => {
     if (socket !== ws || manualClose) return;
-    reconnectAttempt = 0;
     tryOr(() =>
       sendJson(ws, {
         epoch: null,
@@ -638,12 +743,7 @@ export function webSocketTransport(
       }
       return;
     }
-    failConn(
-      'offline',
-      'closed',
-      'WebSocket connection closed before frame could be delivered',
-      true
-    );
+    failClosed();
     scheduleReconnect();
   };
 
@@ -726,6 +826,12 @@ export function webSocketTransport(
     }
   };
 
+  const wakeOrStart = (authRecovery: boolean) => {
+    forceHiddenReconnect = true;
+    clearDeferred();
+    connectAfterBackoff(authRecovery);
+  };
+
   const connect = (connectOpts?: SyncTransportConnectOptions) => {
     const {
       pendingWireBindings,
@@ -750,6 +856,20 @@ export function webSocketTransport(
     if (lastKnownRevision === null && posSafeInt(nextVersion)) {
       lastKnownRevision = nextVersion;
     }
+    if (!manualClose) {
+      if (timers[TIMER_RECONNECT]) {
+        forceHiddenReconnect = true;
+        return;
+      }
+      const pendingReconnect = deferred === 1 || deferred === 2;
+      if (pendingReconnect || (!activeWs() && nextRetryAt > Date.now())) {
+        wakeOrStart(pendingReconnect ? deferred === 2 : authRetryPending);
+        return;
+      }
+    } else {
+      nextRetryAt = 0;
+      forceHiddenReconnect = false;
+    }
     startConnect();
   };
 
@@ -757,6 +877,8 @@ export function webSocketTransport(
     manualClose = true;
     lastProactiveRefreshAt = 0;
     activeExpiresAt = undefined;
+    nextRetryAt = 0;
+    forceHiddenReconnect = false;
     resetAuth();
     resetRun();
     closeSocket(socket, 'disconnect');
@@ -787,7 +909,9 @@ export function webSocketTransport(
               queue.push(item);
               setStatus();
               if (status.connection === 'offline' && !timers[TIMER_RECONNECT]) {
-                startConnect();
+                wakeOrStart(deferred === 2);
+              } else {
+                forceHiddenReconnect = true;
               }
             }
           }),

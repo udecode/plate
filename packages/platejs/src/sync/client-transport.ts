@@ -53,12 +53,29 @@ function applyTransportStatus(
   });
 }
 
-export function scheduleOutboundDrain(ctx: SyncRuntimeContext): void {
+function wakeTransportForOutbound(ctx: SyncRuntimeContext): void {
   if (
-    !canDrainNow(ctx) ||
-    ctx.drainScheduled ||
+    ctx.destroyed ||
+    ctx.manualOffline ||
+    !ctx.transportReady ||
     ctx.state.pendingOutbound.length === 0
   ) {
+    return;
+  }
+  const { transport } = ctx.options;
+  const tStatus = transport?.getStatus?.();
+  if (tStatus?.connection === 'offline' && tStatus.stoppedReason !== 'manual') {
+    transport?.connect?.();
+  }
+}
+
+export function scheduleOutboundDrain(ctx: SyncRuntimeContext): void {
+  if (ctx.state.pendingOutbound.length === 0) return;
+  if (!canDrainNow(ctx)) {
+    wakeTransportForOutbound(ctx);
+    return;
+  }
+  if (ctx.drainScheduled) {
     return;
   }
   const head = ctx.state.pendingOutbound[0];
@@ -396,6 +413,7 @@ export function startTransport(ctx: SyncRuntimeContext): void {
       });
   };
 
+  let wakingOutbound = false;
   ctx.unsubTransportStatus =
     transport.subscribeStatus?.(() => {
       if (ctx.destroyed || ctx.manualOffline) return;
@@ -428,6 +446,16 @@ export function startTransport(ctx: SyncRuntimeContext): void {
       if (effectiveConn === 'connected') {
         ctx.awaitingHeadKey = null;
         scheduleOutboundDrain(ctx);
+      } else if (
+        effectiveConn === 'offline' &&
+        !wakingOutbound &&
+        ctx.state.pendingOutbound.length > 0
+      ) {
+        wakingOutbound = true;
+        queueMicrotask(() => {
+          wakingOutbound = false;
+          wakeTransportForOutbound(ctx);
+        });
       }
     }) ?? null;
 

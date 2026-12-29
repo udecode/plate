@@ -181,10 +181,10 @@ export class SyncRoomHost<
     this.#authBySocket.set(socket, auth);
     if (!isFunction(this.server?.connect)) return;
     const peer: SyncPeerConnection = {
-      close: () => {
+      close: (code?: number, reason?: string) => {
         this.#clearLocalState(socket, auth.room, auth.peerId);
         tryIgnore(() => socket.serializeAttachment(null));
-        tryIgnore(() => socket.close());
+        tryIgnore(() => socket.close(code, reason));
       },
       ...(auth.grant && { grant: auth.grant }),
       id: auth.peerId,
