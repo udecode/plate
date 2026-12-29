@@ -1,5 +1,7 @@
 # @udecode/plate-serializer-csv
 
+## 53.6.5
+
 ## 53.0.9
 
 ## 53.0.7

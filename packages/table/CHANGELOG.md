@@ -1,5 +1,11 @@
 # @platejs/table
 
+## 53.6.5
+
+### Patch Changes
+
+- [#5616](https://github.com/udecode/plate/pull/5616) by [@zbeyens](https://github.com/zbeyens) – Enable pointer-drag cell range selection in `useTableSelectionDom` so partial rows, partial columns, and rectangular blocks can be merged.
+
 ## 53.0.9
 
 ### Patch Changes
