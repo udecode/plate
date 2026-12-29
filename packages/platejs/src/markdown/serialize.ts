@@ -1,185 +1,104 @@
 import {
   type ContentSlice,
   type Descendant,
+  type DocumentValue,
+  type Editor,
   type ElementNode,
   isElementNode,
   type RootKey,
   sameValue,
+  valueGet,
 } from '../core';
-import { resolveLossPolicy } from '../interchange/conversion-laws';
+import {
+  assertDetachedPlugins,
+  assertOptionsObject,
+  isLiveEditor,
+  resolveFormatProjection,
+  resolveLossPolicy,
+} from '../interchange/conversion-laws';
 import { createMarkdownModelLocator, MarkdownDiagnostics } from './diagnostics';
-import { convertNodesSerialize } from './encode';
 import {
   BYTE_ORDER_MARK,
-  createFrontmatterMdastNode,
   hasMarkdownFrontmatterShape,
   isMarkdownFrontmatter,
   MARKDOWN_FRONTMATTER_KEY,
   opensMarkdownFrontmatterFence,
-  prependFrontmatterNode,
   readMarkdownFrontmatter,
   writeMarkdownFrontmatter,
 } from './frontmatter';
-import type { SerializeMdContext } from './mapping-types';
-import type { Parent, Root } from './mdast';
-import { getMarkdownParser, getMarkdownWriter } from './parser';
-import { joinTexts, readMarkdown } from './read';
+import { MarkdownPlugin } from './plugin';
+import { readMarkdown } from './read';
 import {
-  allocateMarkdownFootnoteLabels,
-  resolveMarkdownReferences,
-} from './references';
+  compileDetachedCodec,
+  compileEditorCodec,
+  type EncodeSession,
+  encodePlateNodes,
+  type MarkdownCodec,
+  projectDocumentForMarkdown,
+} from './rules/codec';
 import { finishMarkdownLists } from './rules/lists';
 import {
-  createConversionContext,
-  getMergedOptionsSerialize,
-  type MarkdownRuntime,
-} from './runtime';
-import {
+  allocateMarkdownFootnoteLabels,
   cleanMarkdownDestinations,
   isGfmAlertText,
-  type MarkdownReader,
   readRawMarkdown,
   writeMathSafely,
 } from './safety';
 import type {
   EditorDocumentValue,
-  MarkdownAstEncodePolicy,
-  MarkdownAstEncodeResult,
+  IrNode,
+  IrRoot,
   MarkdownDiagnostic,
-  MarkdownSerializePolicy,
+  MarkdownPluginReference,
+  MarkdownSerializeOptions,
   MarkdownSerializeResult,
+  Value,
 } from './types';
+import { createMarkdownWriter, type WriterStyleOptions } from './write';
 
-export type MarkdownFrontmatterOmitted = Extract<
-  MarkdownDiagnostic,
-  { code: 'markdown-frontmatter-omitted' }
->;
-
-const FRONTMATTER_OMITTED_MESSAGES: Record<
-  MarkdownFrontmatterOmitted['reason'],
-  string
-> = {
+export type FrontmatterReason = 'format' | 'shape' | 'unreadable';
+const FM_MSGS: Record<FrontmatterReason, string> = {
   format: 'its format is neither "yaml" nor "toml"',
   shape:
     'it is not an object of exactly a string "format" and a string "value"',
   unreadable: 'the written block would not read back as the same value',
 };
 
-export const writeStoredMarkdownFrontmatter = (
-  document: EditorDocumentValue
-):
-  | Readonly<{ block: string }>
-  | Readonly<{ reason: MarkdownFrontmatterOmitted['reason'] }>
-  | null => {
-  const stored = document.meta?.[MARKDOWN_FRONTMATTER_KEY];
-
+export const writeStoredFrontmatter = (
+  doc: EditorDocumentValue
+): { block: string } | { reason: FrontmatterReason } | null => {
+  const stored = doc.meta?.[MARKDOWN_FRONTMATTER_KEY];
   if (stored === undefined) return null;
   if (!hasMarkdownFrontmatterShape(stored)) return { reason: 'shape' };
   if (!isMarkdownFrontmatter(stored)) return { reason: 'format' };
-
   const block = writeMarkdownFrontmatter(stored);
-
   return block === null ? { reason: 'unreadable' } : { block };
 };
 
-const withoutElementIds = (nodes: readonly Descendant[]): Descendant[] =>
-  nodes.map((node) => {
-    if (!isElementNode(node)) return node;
-
-    const { id: _id, ...kept } = node;
-
-    return { ...kept, children: withoutElementIds(node.children) };
+const withoutIds = (nodes: readonly Descendant[]): Descendant[] =>
+  nodes.map((n) => {
+    if (!isElementNode(n)) return n;
+    const { id: _id, ...kept } = n;
+    return { ...kept, children: withoutIds(n.children) };
   });
 
-const isFittedEmptyDocument = (
-  runtime: MarkdownRuntime,
-  document: EditorDocumentValue
-) => {
-  const fitted = runtime.state.schema.fitDocument({ children: [] }).children;
-
-  if (document.children.length !== fitted.length) return false;
-
-  return sameValue(
-    withoutElementIds(document.children),
-    withoutElementIds(fitted)
+const isFittedEmpty = (codec: MarkdownCodec, doc: EditorDocumentValue) => {
+  const fitted = codec.schema.fitDocument({ children: [] }).children;
+  return (
+    doc.children.length === fitted.length &&
+    sameValue(withoutIds(doc.children), withoutIds(fitted))
   );
 };
 
-// mdast types name only `yaml`; remark-frontmatter's TOML preset emits `toml`.
-const isFrontmatterKind = (kind: string | undefined) =>
-  kind === 'yaml' || kind === 'toml';
-
-/**
- * Whether the output reads as front matter once a UTF-8 file holds it, which
- * replaces each lone surrogate.
- */
-export const readsAsMarkdownFrontmatter = (
-  runtime: MarkdownRuntime,
-  data: string
-): boolean => {
-  if (!opensMarkdownFrontmatterFence(data)) return false;
-
-  const { processor, read } = getMarkdownParser(runtime);
-  const file = data.toWellFormed();
-
-  if (readMarkdownFrontmatter(file)) return true;
-
-  return !!processor && isFrontmatterKind(read(file).children[0]?.type);
-};
-
-const endLastLine = (text: string): string =>
-  text && !/[\n\r]$/.test(text) ? `${text}\n` : text;
-
-const writeMarkdownDocument = (
-  runtime: MarkdownRuntime,
-  context: SerializeMdContext,
-  frontmatter: string | null,
-  writeBody: () => string
-): string => {
-  /** A writer for the root may put a byte-order mark before everything. */
-  const rootMark = () => {
-    const { write } = getMarkdownWriter(
-      getMarkdownParser(runtime),
-      context.remarkStringifyOptions
-    );
-    const empty = write({ children: [], type: 'root' });
-
-    return empty.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : '';
-  };
-  const putFirst = (text: string, body: string) => {
-    const mark = body.startsWith(BYTE_ORDER_MARK) ? rootMark() : '';
-
-    return mark + text + body.slice(mark.length);
-  };
-
-  if (
-    frontmatter !== null &&
-    isFittedEmptyDocument(runtime, context.document)
-  ) {
-    return rootMark() + frontmatter;
-  }
-  const body = writeBody();
-  const data = endLastLine(body);
-
-  if (frontmatter !== null) return putFirst(frontmatter, data);
-  const hasMark = data.startsWith(BYTE_ORDER_MARK);
-  /** Whether text at the start would read as a byte-order mark. */
-  const isMark = hasMark && !rootMark();
-
-  return isMark ||
-    readsAsMarkdownFrontmatter(runtime, data) ||
-    // A file read may drop the mark.
-    (hasMark && readsAsMarkdownFrontmatter(runtime, data.slice(1)))
-    ? putFirst('\n', body)
-    : data;
-};
-
-const readCommonMark: MarkdownReader = (source) => readMarkdown(source).tree;
+export const readsAsFrontmatter = (data: string) =>
+  opensMarkdownFrontmatterFence(data) &&
+  Boolean(readMarkdownFrontmatter(data.toWellFormed()));
+const endLastLine = (t: string) => (t && !/[\n\r]$/.test(t) ? `${t}\n` : t);
 
 export const reportMissingNote = (
   label: string,
   report: MarkdownDiagnostics['report']
-): void =>
+) =>
   report({
     action: 'replaced',
     code: 'markdown-unsupported-node',
@@ -191,58 +110,46 @@ export const reportMissingNote = (
     severity: 'warning',
   });
 
-const lowerGfmAlertTextToHtml = (parent: { children: Parent['children'] }) => {
-  for (let index = 0; index < parent.children.length; index++) {
-    const child = parent.children[index];
-
-    if (child.type === 'inlineCode' && child.value === '') {
-      parent.children.splice(index, 1);
-      index -= 1;
+const lowerAlerts = (parent: { children?: IrNode[] }) => {
+  const kids = parent.children;
+  if (!kids) return;
+  for (let i = 0; i < kids.length; i += 1) {
+    const c = kids[i];
+    if (c.type === 'inlineCode' && c.value === '') {
+      kids.splice(i, 1);
+      i -= 1;
       continue;
     }
-    if (child.type === 'text' && isGfmAlertText(child)) {
-      parent.children[index] = { type: 'html', value: child.value };
+    if (c.type === 'text' && isGfmAlertText(c)) {
+      kids[i] = { type: 'html', value: c.value ?? '' };
       continue;
     }
-    if ('children' in child) {
-      lowerGfmAlertTextToHtml(child);
-    }
+    if (c.children) lowerAlerts(c);
   }
 };
 
-/** Hears each footnote that a tree refers to but does not define. */
-type MissingNote = (label: string) => void;
+const readCommonMark = (src: string) => readMarkdown(src).tree;
 
-const buildMarkdownAstBody = (
-  runtime: MarkdownRuntime,
-  context: SerializeMdContext,
-  onMissingNote: MissingNote = (label) =>
-    reportMissingNote(label, context.report)
-): Root => {
-  const tree: Root = {
-    children: convertNodesSerialize(context.value, context),
+const buildBody = (
+  codec: MarkdownCodec,
+  session: EncodeSession,
+  value: readonly Descendant[],
+  styleOptions: WriterStyleOptions | null | undefined,
+  onMissingNote: (label: string) => void = (label) =>
+    reportMissingNote(label, session.report)
+): string => {
+  const tree: IrRoot = {
+    children: encodePlateNodes(value, session),
     type: 'root',
   };
-
-  if (context.mdx) {
-    const { syntax } = getMarkdownParser(runtime);
-
+  if (session.mdx) {
     readRawMarkdown(
       tree,
-      (source) => {
-        const { tree: read } = readMarkdown(source, {
-          ...syntax,
-          mdx: false,
-          tags: undefined,
-        });
-
-        resolveMarkdownReferences(read);
-        joinTexts(read);
-
-        return read;
-      },
+      (src) =>
+        readMarkdown(src, { ...codec.syntax, mdx: false, tags: undefined })
+          .tree,
       () =>
-        context.report({
+        session.report({
           action: 'replaced',
           code: 'markdown-unsupported-node',
           impact: 'lossy',
@@ -255,36 +162,24 @@ const buildMarkdownAstBody = (
         })
     );
   }
-  finishMarkdownLists(tree, context);
+  finishMarkdownLists(tree, session);
   cleanMarkdownDestinations(tree, {
-    lossPolicy: context.lossPolicy,
+    lossPolicy: session.lossPolicy,
     phase: 'serialize',
-    report: context.report,
+    report: session.report,
   });
   allocateMarkdownFootnoteLabels(tree, onMissingNote);
-
-  return tree;
-};
-
-const writeMarkdownBody = (
-  runtime: MarkdownRuntime,
-  context: SerializeMdContext,
-  onMissingNote?: MissingNote
-): string => {
-  const { transform, write } = getMarkdownWriter(
-    getMarkdownParser(runtime),
-    context.remarkStringifyOptions
-  );
-  const tree = buildMarkdownAstBody(runtime, context, onMissingNote);
-
-  lowerGfmAlertTextToHtml(tree);
-  const transformed = transform(tree);
-
-  writeMathSafely(transformed, readCommonMark);
-
-  return write(transformed, {
+  lowerAlerts(tree);
+  writeMathSafely(tree, readCommonMark);
+  const merged = styleOptions ?? codec.options.format ?? undefined;
+  const write = createMarkdownWriter({
+    bareLinks: Boolean(codec.syntax.autolinks) && merged?.resourceLink !== true,
+    options: merged,
+    syntax: codec.syntax,
+  });
+  return write(tree, {
     misread: ({ type }) =>
-      context.report({
+      session.report({
         action: 'replaced',
         code: 'markdown-unsupported-node',
         impact: 'lossy',
@@ -295,270 +190,241 @@ const writeMarkdownBody = (
         severity: 'warning',
       }),
     unwritable: ({ type }) =>
-      context.report({
+      session.report({
         action: 'dropped',
         code: 'markdown-unsupported-node',
         impact: 'lossy',
-        message: `Markdown cannot write "${type}": neither the "syntax" option nor a remark plugin has a writer for it.`,
+        message: `Markdown cannot write "${type}": its syntax option is not enabled.`,
         nodeType: type,
         owner: 'markdown',
         phase: 'serialize',
-        severity: context.lossPolicy === 'allow' ? 'warning' : 'error',
+        severity: session.lossPolicy === 'allow' ? 'warning' : 'error',
       }),
   });
 };
 
-/** Blocks of a document, written as a part of a longer text. */
+const makeSession = (
+  codec: MarkdownCodec,
+  document: EditorDocumentValue,
+  options: MarkdownSerializeOptions,
+  diagnostics: MarkdownDiagnostics,
+  readRoots: Set<RootKey>,
+  from = 0,
+  clipboardUnwrapTypes?: ReadonlySet<string>
+): EncodeSession => {
+  let locate: ReturnType<typeof createMarkdownModelLocator> | undefined;
+  return {
+    clipboardUnwrapTypes,
+    codec,
+    document,
+    enclosedMarks: new WeakMap(),
+    listAudit: { countsAs: new Map(), firstItems: new Map(), items: [] },
+    lossPolicy: resolveLossPolicy(options.lossPolicy),
+    markCache: new WeakMap(),
+    mdx: Boolean(codec.syntax.mdx),
+    modelLocation: (n) =>
+      (locate ??= createMarkdownModelLocator(document, { from }))(n),
+    plainMarks: new Set(options.plainMarks ?? codec.options.plainMarks),
+    preserveEmptyParagraphs: options.preserveEmptyParagraphs !== false,
+    readRoots,
+    report: diagnostics.report,
+    spread: Boolean(options.spread),
+    structureKeys: new WeakMap(),
+  };
+};
+
+export const reportMetadataDiagnostics = (
+  document: EditorDocumentValue,
+  readRoots: ReadonlySet<RootKey>,
+  fmReason: FrontmatterReason | null,
+  lossPolicy: 'allow' | 'reject' | undefined,
+  serialized: MarkdownDiagnostics,
+  initial: readonly MarkdownDiagnostic[]
+): MarkdownDiagnostics => {
+  const diags = new MarkdownDiagnostics(initial);
+  for (const root of Object.keys(document.roots ?? {})
+    .filter((r) => !readRoots.has(r))
+    .sort()) {
+    diags.report({
+      code: 'markdown-unsupported-root',
+      impact: 'lossy',
+      message: `Semantic Markdown omits document root "${root}".`,
+      root,
+      severity: 'warning',
+    });
+  }
+  if (fmReason !== null) {
+    diags.report({
+      code: 'markdown-frontmatter-omitted',
+      impact: 'lossy',
+      message: `Markdown omits the front matter block at document metadata "${MARKDOWN_FRONTMATTER_KEY}": ${FM_MSGS[fmReason]}.`,
+      reason: fmReason,
+      severity: lossPolicy === 'allow' ? 'warning' : 'error',
+    });
+  }
+  for (const key of Object.keys(document.meta ?? {})
+    .filter((k) => k !== 'authored' && k !== MARKDOWN_FRONTMATTER_KEY)
+    .sort()) {
+    diags.report({
+      code: 'markdown-unsupported-metadata',
+      impact: 'lossy',
+      key,
+      message: `Semantic Markdown omits document metadata "${key}".`,
+      severity: 'warning',
+    });
+  }
+  serialized.all().forEach(diags.report);
+  return diags;
+};
+
 export type WrittenBlocks = Readonly<{
   diagnostics: MarkdownDiagnostics;
-  /** Footnotes that the blocks refer to but do not define. */
   missingNotes: ReadonlySet<string>;
-  /** The roots of the document that the blocks show. */
   readRoots: ReadonlySet<RootKey>;
   text: string;
 }>;
 
-/** Writes the `blocks` that start at the index `from` of a document. */
 export const writeMarkdownBlocks = (
-  runtime: MarkdownRuntime,
+  codec: MarkdownCodec,
   document: EditorDocumentValue,
   blocks: readonly Descendant[],
   from: number,
-  options: MarkdownSerializePolicy
+  options: MarkdownSerializeOptions &
+    Readonly<{ format?: WriterStyleOptions | null }>
 ): WrittenBlocks => {
   const diagnostics = new MarkdownDiagnostics();
   const missingNotes = new Set<string>();
   const readRoots = new Set<RootKey>();
-  let locate: ReturnType<typeof createMarkdownModelLocator> | undefined;
-  const text = writeMarkdownBody(
-    runtime,
-    {
-      ...getMergedOptionsSerialize(
-        runtime,
-        options,
-        document,
-        diagnostics,
-        readRoots
-      ),
-      modelLocation: (node) =>
-        (locate ??= createMarkdownModelLocator(
-          { ...document, children: blocks },
-          { from }
-        ))(node),
-      value: [...blocks],
-    },
-    (label) => missingNotes.add(label)
+  const session = makeSession(
+    codec,
+    { ...document, children: blocks },
+    options,
+    diagnostics,
+    readRoots,
+    from
   );
-
-  return { diagnostics, missingNotes, readRoots, text };
+  return {
+    diagnostics,
+    missingNotes,
+    readRoots,
+    text: buildBody(codec, session, blocks, options.format, (l) =>
+      missingNotes.add(l)
+    ),
+  };
 };
 
-/** Puts what a document as a whole loses before what its blocks lose. */
-export const reportDocumentMetadataDiagnostics = (
+export const serializeMarkdownWithCodec = (
+  codec: MarkdownCodec,
   document: EditorDocumentValue,
-  readRoots: ReadonlySet<RootKey>,
-  frontmatterReason: MarkdownFrontmatterOmitted['reason'] | null,
-  lossPolicy: 'allow' | 'reject' | undefined,
-  serialized: MarkdownDiagnostics,
-  initialDiagnostics: readonly MarkdownDiagnostic[]
-): MarkdownDiagnostics => {
-  const diagnostics = new MarkdownDiagnostics(initialDiagnostics);
-
-  Object.keys(document.roots ?? {})
-    .filter((root) => !readRoots.has(root))
-    .sort()
-    .forEach((root) => {
-      diagnostics.report({
-        code: 'markdown-unsupported-root',
-        impact: 'lossy',
-        message: `Semantic Markdown omits document root "${root}".`,
-        root,
-        severity: 'warning',
-      });
-    });
-  if (frontmatterReason !== null) {
-    diagnostics.report({
-      code: 'markdown-frontmatter-omitted',
-      impact: 'lossy',
-      message: `Markdown omits the front matter block at document metadata "${MARKDOWN_FRONTMATTER_KEY}": ${FRONTMATTER_OMITTED_MESSAGES[frontmatterReason]}.`,
-      reason: frontmatterReason,
-      severity: lossPolicy === 'allow' ? 'warning' : 'error',
-    });
-  }
-  Object.keys(document.meta ?? {})
-    .filter((key) => key !== 'authored' && key !== MARKDOWN_FRONTMATTER_KEY)
-    .sort()
-    .forEach((key) => {
-      diagnostics.report({
-        code: 'markdown-unsupported-metadata',
-        impact: 'lossy',
-        key,
-        message: `Semantic Markdown omits document metadata "${key}".`,
-        severity: 'warning',
-      });
-    });
-  serialized.all().forEach(diagnostics.report);
-
-  return diagnostics;
-};
-
-const runDocumentSerialize = <TValue>(
-  runtime: MarkdownRuntime,
-  document: EditorDocumentValue,
-  lossPolicy: 'allow' | 'reject' | undefined,
-  initialDiagnostics: readonly MarkdownDiagnostic[],
-  internalOptions: Readonly<{ skipAssertDocument?: boolean }> | undefined,
-  build: (
-    readRoots: Set<RootKey>,
-    serialized: MarkdownDiagnostics
-  ) => Readonly<{
-    frontmatterReason: MarkdownFrontmatterOmitted['reason'] | null;
-    value: TValue;
-  }>
-): Readonly<{ diagnostics: MarkdownDiagnostics; value: TValue }> => {
-  if (!internalOptions?.skipAssertDocument) {
-    runtime.state.schema.assertDocument(document);
-  }
+  options: MarkdownSerializeOptions &
+    Readonly<{ format?: WriterStyleOptions | null }> = {},
+  initialDiagnostics: readonly MarkdownDiagnostic[] = [],
+  skipAssert = false
+): MarkdownSerializeResult => {
+  if (!skipAssert) codec.schema.assertDocument(document);
   const readRoots = new Set<RootKey>();
   const serialized = new MarkdownDiagnostics();
-  const { frontmatterReason, value } = build(readRoots, serialized);
-  const diagnostics = reportDocumentMetadataDiagnostics(
+  const fm = writeStoredFrontmatter(document);
+  const fmBlock = fm && 'block' in fm ? fm.block : null;
+  const fmReason = fm && 'reason' in fm ? fm.reason : null;
+  const session = makeSession(codec, document, options, serialized, readRoots);
+  let data: string;
+  if (fmBlock !== null && isFittedEmpty(codec, document)) data = fmBlock;
+  else {
+    const body = buildBody(codec, session, document.children, options.format);
+    const ended = endLastLine(body);
+    if (fmBlock !== null) data = fmBlock + ended;
+    else {
+      const hasMark = ended.startsWith(BYTE_ORDER_MARK);
+      data =
+        hasMark ||
+        readsAsFrontmatter(ended) ||
+        (hasMark && readsAsFrontmatter(ended.slice(1)))
+          ? `\n${body}`
+          : ended;
+    }
+  }
+  const diags = reportMetadataDiagnostics(
     document,
     readRoots,
-    frontmatterReason,
-    lossPolicy,
+    fmReason,
+    options.lossPolicy,
     serialized,
     initialDiagnostics
   );
-
-  return { diagnostics, value };
+  const failure = diags.failure();
+  return failure
+    ? Object.freeze({ diagnostics: failure, ok: false })
+    : Object.freeze({ data, diagnostics: diags.warnings(), ok: true });
 };
 
-const finishMarkdownSerialize = (
-  data: string,
-  diagnostics: MarkdownDiagnostics
-): MarkdownSerializeResult => {
-  const failure = diagnostics.failure();
-
-  if (failure) return Object.freeze({ diagnostics: failure, ok: false });
-
-  return Object.freeze({
-    data,
-    diagnostics: diagnostics.warnings(),
-    ok: true,
-  });
-};
-
-export const serializeMarkdownWithRuntime = (
-  runtime: MarkdownRuntime,
-  document: EditorDocumentValue,
-  options: MarkdownSerializePolicy = {},
-  initialDiagnostics: readonly MarkdownDiagnostic[] = [],
-  internalOptions?: Readonly<{ skipAssertDocument?: boolean }>
-): MarkdownSerializeResult => {
-  const { diagnostics, value } = runDocumentSerialize(
-    runtime,
-    document,
-    options.lossPolicy,
-    initialDiagnostics,
-    internalOptions,
-    (readRoots, serialized) => {
-      const frontmatter = writeStoredMarkdownFrontmatter(document);
-      const context = getMergedOptionsSerialize(
-        runtime,
-        options,
-        document,
-        serialized,
-        readRoots
-      );
-
-      return {
-        frontmatterReason:
-          frontmatter && 'reason' in frontmatter ? frontmatter.reason : null,
-        value: writeMarkdownDocument(
-          runtime,
-          context,
-          frontmatter && 'block' in frontmatter ? frontmatter.block : null,
-          () => writeMarkdownBody(runtime, context)
-        ),
-      };
-    }
-  );
-
-  return finishMarkdownSerialize(value, diagnostics);
-};
-
-export const encodeMdastWithRuntime = (
-  runtime: MarkdownRuntime,
-  document: EditorDocumentValue,
-  options: MarkdownAstEncodePolicy = {},
-  initialDiagnostics: readonly MarkdownDiagnostic[] = [],
-  internalOptions?: Readonly<{ skipAssertDocument?: boolean }>
-): MarkdownAstEncodeResult => {
-  const { diagnostics, value: ast } = runDocumentSerialize(
-    runtime,
-    document,
-    options.lossPolicy,
-    initialDiagnostics,
-    internalOptions,
-    (readRoots, serialized) => {
-      const frontmatter = createFrontmatterMdastNode(document);
-      let locate: ReturnType<typeof createMarkdownModelLocator> | undefined;
-      const body = buildMarkdownAstBody(runtime, {
-        ...createConversionContext(runtime),
-        document,
-        lossPolicy: resolveLossPolicy(options.lossPolicy),
-        mappings: runtime.formats,
-        modelLocation: (node) =>
-          (locate ??= createMarkdownModelLocator(document))(node),
-        plainMarks: null,
-        readRoots,
-        remarkStringifyOptions: null,
-        report: serialized.report,
-        state: runtime.state,
-        textWire: false,
-        value: [...document.children],
-      });
-
-      return {
-        frontmatterReason:
-          frontmatter && 'reason' in frontmatter ? frontmatter.reason : null,
-        value:
-          frontmatter && 'node' in frontmatter
-            ? prependFrontmatterNode(body, frontmatter.node)
-            : body,
-      };
-    }
-  );
-  const failure = diagnostics.failure();
-
-  if (failure) return Object.freeze({ diagnostics: failure, ok: false });
-
-  return Object.freeze({
-    ast,
-    diagnostics: diagnostics.warnings(),
-    ok: true,
-  });
-};
-
-export const serializeMarkdownSliceWithRuntime = (
-  runtime: MarkdownRuntime,
+export const serializeMarkdownSliceWithCodec = (
+  codec: MarkdownCodec,
   children: ElementNode[],
   roots?: ContentSlice['roots'],
   clipboardUnwrapTypes?: ReadonlySet<string>
-) => {
-  const diagnostics = new MarkdownDiagnostics();
-  const body = writeMarkdownBody(
-    runtime,
-    getMergedOptionsSerialize(
-      runtime,
-      {},
-      { children, ...(roots ? { roots } : {}) },
-      diagnostics,
-      undefined,
-      clipboardUnwrapTypes
-    )
+): MarkdownSerializeResult => {
+  const diags = new MarkdownDiagnostics();
+  const session = makeSession(
+    codec,
+    { children, ...(roots ? { roots } : {}) },
+    {},
+    diags,
+    new Set(),
+    0,
+    clipboardUnwrapTypes
   );
-
-  return finishMarkdownSerialize(endLastLine(body), diagnostics);
+  const data = endLastLine(
+    buildBody(codec, session, children, codec.options.format)
+  );
+  const failure = diags.failure();
+  return failure
+    ? Object.freeze({ diagnostics: failure, ok: false })
+    : Object.freeze({ data, diagnostics: diags.warnings(), ok: true });
 };
+
+const toDoc = (
+  src: EditorDocumentValue | DocumentValue | readonly Descendant[]
+): EditorDocumentValue =>
+  Array.isArray(src)
+    ? { children: src as readonly ElementNode[] }
+    : (src as EditorDocumentValue);
+
+/** Serializes a live `Editor` to Markdown with structured diagnostics. */
+export function serializeMarkdown<V extends Value = Value>(
+  source: Editor,
+  options?: Omit<MarkdownSerializeOptions<V>, 'plugins' | 'schema'>
+): MarkdownSerializeResult;
+/** Serializes a detached document value or block list to Markdown with structured diagnostics. */
+export function serializeMarkdown(
+  source: EditorDocumentValue | DocumentValue | readonly Descendant[],
+  options: MarkdownSerializeOptions & {
+    readonly plugins: readonly MarkdownPluginReference[];
+  }
+): MarkdownSerializeResult;
+export function serializeMarkdown(
+  source: Editor | EditorDocumentValue | DocumentValue | readonly Descendant[],
+  options?: MarkdownSerializeOptions
+): MarkdownSerializeResult {
+  const isEd = isLiveEditor(source);
+  if (isEd) assertOptionsObject('Markdown serialize', options, true);
+  else assertDetachedPlugins('Markdown serialize', options);
+  const opts = options ?? {};
+  const lossPolicy = resolveLossPolicy(opts.lossPolicy);
+  const projected = projectDocumentForMarkdown(
+    isEd ? (opts.document ?? valueGet(source)) : toDoc(source),
+    resolveFormatProjection(opts.projection)
+  );
+  const codec = isEd
+    ? compileEditorCodec(source)
+    : compileDetachedCodec(
+        [MarkdownPlugin, ...(opts.plugins ?? [])],
+        opts.schema
+      );
+  return serializeMarkdownWithCodec(
+    codec,
+    projected.document,
+    { ...opts, lossPolicy },
+    projected.diagnostics
+  );
+}

@@ -596,17 +596,16 @@ compiled schema, mappings, and frozen plugin state for one operation.
 import { type Editor, valueGet } from "platejs";
 import { htmlParse } from "platejs/html";
 import {
-  markdownParse,
-  markdownParseInline,
-  markdownSerialize,
+  parseMarkdown,
+  serializeMarkdown,
 } from "platejs/markdown";
 
 export function parseAndSerialize(editor: Editor, source: string) {
   const html = htmlParse(editor, source);
-  const markdown = markdownParse(editor, source);
-  const inline = markdownParseInline(editor, source);
+  const markdown = parseMarkdown(source, editor);
+  const inline = parseMarkdown(source, editor, { mode: "inline" });
 
-  const output = markdownSerialize(editor, {
+  const output = serializeMarkdown(editor, {
     document: valueGet(editor),
     projection: "accepted",
   });
@@ -615,13 +614,13 @@ export function parseAndSerialize(editor: Editor, source: string) {
 }
 ```
 
-`parse` returns a complete `EditorDocumentValue`. `parseSlice` and
-`parseInline` return a closed, rootless `ContentSlice`. Serialization uses the
+`parseMarkdown` returns a complete `EditorDocumentValue` by default, or a
+closed, rootless `ContentSlice` when `mode` is `'slice'` or `'inline'`. Serialization uses the
 current document unless `document` is supplied. Every expected source or format
 failure is a diagnosed result; callers branch on `ok` before reading the
 carrier.
 
-Use standalone `parseHtml`, `parseMarkdown`, and matching serialize functions
+Use detached `parseHtml`, `parseMarkdown`, and matching serialize functions
 when no installed editor owns the operation. Node HTML parsing uses
 `platejs/html/server`. DOCX import and export remain standalone package
 workflows rather than editor APIs.

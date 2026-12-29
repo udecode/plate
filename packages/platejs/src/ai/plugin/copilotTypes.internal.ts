@@ -30,7 +30,7 @@ import {
   type Transaction,
 } from '../../core';
 import {
-  markdownParseInline,
+  parseMarkdown,
   MarkdownPlugin,
   type MarkdownStream,
 } from '../../markdown';
@@ -292,7 +292,10 @@ export const parseCopilotInlineBlockText = (
 ): readonly Descendant[] => {
   const { text } = truncateCopilotInlineText(rawText);
   if (!text) return EMPTY_COPILOT_NODES;
-  const parsed = markdownParseInline(editor, text, { lossPolicy: 'allow' });
+  const parsed = parseMarkdown(text, editor, {
+    lossPolicy: 'allow',
+    mode: 'inline',
+  });
   if (parsed.ok) {
     return normalizeCopilotInlineNodes(parsed.slice.content);
   }

@@ -7,7 +7,7 @@ Pick the narrowest layer (`dist/docs/`).
 - **Single-room sync (`sync.md`, `collaboration.md`):** `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` (`SyncPlugin`, `createSyncServer`, `SyncServerOptions.lens`, `setPresencePointer`, `useSyncRemotePointer`, `createMultiTabCoordinator`, `multiplexWebSocketHandler`).
 - **Offline & E2EE (`local-sync.md`):** `platejs/sync` (`LocalSyncPlugin`, `indexedDbStorageAdapter`, `opfsStorageAdapter`, `sqliteStorageAdapter`, `createBlindRelay`) + `platejs/labs/e2ee-vault`.
 - **Lens & authored (`authored-changes.md`, `suggestion.md`, `comment.md`, `doc-share.md`):** `platejs/labs/lens` (`defineLens`, `projectDocumentChange`, `liftLensChange`), `platejs/authored`, `platejs/authored/react`, `platejs/comments`, `platejs/comments/react`, `platejs/labs/doc-share`.
-- **Workspace (`workspace.md`, `reference.md`, `markdown.md`):** `platejs/labs/workspace` (`createWorkspace`, `openWorkspace`, `createWorkspaceBranch`, `openWorkspaceFilesystemBridge`, `createBlobStore`, `verifyCloudSafeFile`) + `platejs/labs/reference` + `platejs/markdown` (`createMarkdownBridgeCodec`).
+- **Workspace (`workspace.md`, `reference.md`, `markdown.md`):** `platejs/labs/workspace` (`createWorkspace`, `openWorkspace`, `createWorkspaceBranch`, `openWorkspaceFilesystemBridge`, `createBlobStore`, `verifyCloudSafeFile`) + `platejs/labs/reference` + `platejs/markdown` (`parseMarkdownWithSpans`, `serializeMarkdownPreservingSpans`).
 
 ## `platejs/labs/workspace/*`
 

@@ -93,10 +93,8 @@ export function NotesEditor() {
 Mount `LiveMarkdownPlugin` from `platejs/markdown/react` directly on a bare `EditorRoot` without extra stages or application providers:
 
 ```tsx
-import {
-  LiveMarkdownPlugin,
-  liveMarkdownSetMode,
-} from 'platejs/markdown/react';
+import { liveMarkdownSetMode } from 'platejs/markdown';
+import { LiveMarkdownPlugin } from 'platejs/markdown/react';
 import {
   PlateView,
   EditorRoot,
@@ -152,7 +150,7 @@ LiveMarkdownPlugin.configure({
 
 ### View scope and styling contract
 
-Mode lives in each view's `viewStore` (`LiveMarkdownViewState`). Calling `liveMarkdownSetMode(viewEditor, 'read')` switches only that view to read-only presentation (`setEditorViewing`) without affecting sibling views over the same document.
+Mode lives in each view's `viewStore`. Calling `liveMarkdownSetMode(viewEditor, 'read')` switches only that view to read-only presentation (`setEditorViewing`) without affecting sibling views over the same document.
 
 `LiveMarkdownPlugin` emits neutral `data-live-markdown*` attributes with zero hardcoded colors:
 

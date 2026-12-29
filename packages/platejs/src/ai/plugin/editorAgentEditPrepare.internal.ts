@@ -13,7 +13,7 @@ import {
   schemaCanPlace,
 } from '../../core';
 import { canonicalJson } from '../../internal/engine-kit';
-import { markdownParseSlice } from '../../markdown';
+import { parseMarkdown } from '../../markdown';
 import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
 import { landAIOutput } from './aiOutputLanding.internal';
 import {
@@ -373,8 +373,9 @@ const prepareRangeReplaceEdit = (
       const replacedMarkdown = mdMatch.ok
         ? `${sourceSerialization.markdown.slice(0, mdMatch.start)}${newText}${sourceSerialization.markdown.slice(mdMatch.end)}`
         : `${fullText.slice(0, matched.start)}${newText}${fullText.slice(matched.end)}`;
-      const parsed = markdownParseSlice(ctx.editor, replacedMarkdown, {
+      const parsed = parseMarkdown(replacedMarkdown, ctx.editor, {
         lossPolicy: 'allow',
+        mode: 'slice',
       });
       if (parsed.ok) {
         const nodeErr = guardRemoteMediaUrls(
@@ -422,10 +423,10 @@ const prepareRangeReplaceEdit = (
               };
             }
           }
-          const reparsed = markdownParseSlice(
-            ctx.editor,
+          const reparsed = parseMarkdown(
             sourceSerialization.markdown,
-            { lossPolicy: 'allow' }
+            ctx.editor,
+            { lossPolicy: 'allow', mode: 'slice' }
           );
           return {
             edit: {
@@ -497,13 +498,10 @@ const prepareMarkdownReplaceEdit = (
   );
   if (!guarded.ok) return guarded;
 
-  const reparsed = markdownParseSlice(
-    ctx.editor,
-    sourceSerialization.markdown,
-    {
-      lossPolicy: 'allow',
-    }
-  );
+  const reparsed = parseMarkdown(sourceSerialization.markdown, ctx.editor, {
+    lossPolicy: 'allow',
+    mode: 'slice',
+  });
   return {
     edit: {
       answerElements: guarded.elements,

@@ -278,10 +278,19 @@ function buildSurfaceClipboard(rt: EditorSurfaceRuntime): SurfaceClipboardOps {
   const parseMdPaste = (md: string): readonly Descendant[] | null => {
     const editor = ed();
     const mdPort = editor.getPort(EditorMarkdownApiPort);
-    if (isFunction(mdPort?.deserialize)) {
+    if (isFunction(mdPort?.parseSlice)) {
       try {
-        const nodes = mdPort.deserialize(md);
-        if (Array.isArray(nodes) && nodes.length) return nodes;
+        const res = mdPort.parseSlice(md, { lossPolicy: 'allow' }) as {
+          ok?: boolean;
+          slice?: { content?: readonly Descendant[] };
+        };
+        if (
+          res?.ok &&
+          Array.isArray(res.slice?.content) &&
+          res.slice.content.length
+        ) {
+          return res.slice.content;
+        }
       } catch {
         // Fall back to lightweight image check below
       }

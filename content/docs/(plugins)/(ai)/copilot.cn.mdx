@@ -182,7 +182,7 @@ CopilotPlugin.configure({
 ```tsx
 import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
+import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
 import { nodesBlock, hasPlugin } from 'platejs';
 
 CopilotPlugin.configure({
@@ -192,7 +192,7 @@ CopilotPlugin.configure({
 
       if (!contextEntry) return '';
 
-      const result = markdownSerialize(editor, {
+      const result = serializeMarkdown(editor, {
         document: { children: [contextEntry[0]] },
         lossPolicy: 'allow',
         ...(hasPlugin(editor, AuthoredPlugin)

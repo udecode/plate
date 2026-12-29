@@ -1,289 +1,319 @@
 import { isBareAutolinkLiteral } from '../interchange';
-import { createSigner, findMisread } from './compare';
 import {
-  asReference,
-  compilePattern,
   createEscaper,
-  type EscapeStyle,
+  isInScope,
+  keepTagsInLine,
+  type SafeConfig,
   unsafeIn,
 } from './escape';
 import { NestingError } from './grammar/blocks';
 import { inlineScanner } from './grammar/inline';
 import * as T from './grammar/text';
+import { readTaggedMarkdown } from './read';
+import type { IrNode, IrRoot, MarkdownFormatOptions } from './types';
 import {
   associationId,
-  createHandlers,
+  attributesOf,
+  countOpeners,
+  createSigner,
+  encodeTokenEdge,
+  findMisread,
+  firstChar,
+  freeRun,
   htmlKind,
-  joinBlocks,
-  joinDefinitions,
-  type Tracker,
-  type WriteInfo,
-  type WriterState,
-} from './handlers';
-import type { Link, Nodes, Root, RootContent } from './mdast';
-import { readTaggedMarkdown } from './rules/tags';
-import type { MarkdownStringifyOptions } from './types';
+  indentLines,
+  lastChar,
+  layTable,
+  longestRun,
+  refuseUrls,
+  someLeaf,
+  spanOf,
+  stylesFor,
+  tailOf,
+  type Token,
+} from './write-verify';
 
-const LINE_ENDING = /\r\n?|\n/g;
-/** Punctuation since CommonMark 0.31 only. GitHub takes these for letters. */
-const SYMBOL = /[^\P{S}\0-\u007F]$/u;
-
-const createTracker = ({
-  lineShift = 0,
-  now = { column: 1, line: 1 },
-}: Partial<ReturnType<Tracker['current']>>): Tracker => {
-  let { column, line } = now;
-  let shift = lineShift;
-
-  return {
-    current: () => ({ lineShift: shift, now: { column, line } }),
-    move(value) {
-      const text = value ?? '';
-      let from = 0;
-
-      for (const { 0: ending, index } of text.matchAll(LINE_ENDING)) {
-        line += 1;
-        column = 1 + shift;
-        from = index + ending.length;
-      }
-      column += text.length - from;
-
-      return text;
-    },
-    shift(size) {
-      shift += size;
-    },
-  };
-};
-
-const indentLines: WriterState['indentLines'] = (value, map) => {
-  let out = '';
-  let from = 0;
-  let line = 0;
-
-  for (const { 0: ending, index } of value.matchAll(LINE_ENDING)) {
-    const text = value.slice(from, index);
-
-    out += map(text, line, !text) + ending;
-    from = index + ending.length;
-    line += 1;
-  }
-  const rest = value.slice(from);
-
-  return out + map(rest, line, !rest);
-};
-
-const configure = (
-  state: Pick<WriterState, 'handlers' | 'join' | 'options' | 'unsafe'>,
-  { extensions, handlers, join, unsafe, ...options }: MarkdownStringifyOptions
-): void => {
-  for (const extension of extensions ?? []) configure(state, extension);
-  for (const [type, handle] of Object.entries(handlers ?? {})) {
-    if (handle) state.handlers[type] = handle;
-  }
-  state.join.push(...(join ?? []));
-  state.unsafe.push(...(unsafe ?? []));
-  Object.assign(state.options, options);
-};
-
-/** Types with a handler in `options` or in one of its extensions. */
-const typesIn = ({
-  extensions,
-  handlers,
-}: MarkdownStringifyOptions): string[] => [
-  ...(extensions ?? []).flatMap(typesIn),
-  ...Object.keys(handlers ?? {}),
-];
-
-const firstCharacter = ([first = '']: string): string => first;
-const lastCharacter = (text: string): string =>
-  (text.codePointAt(text.length - 2) ?? 0) > 0xff_ff
-    ? text.slice(-2)
-    : text.slice(-1);
-
-/** Text, or items between marks that are chosen once their neighbors are known. */
-type Item = Marked | string;
-type Marked = { items: Item[]; sequences: readonly string[] };
-type Token = { isMark: boolean; value: string };
-
-/** Encodes the first or the last character of a line, unless that is a mark. */
-const encode = (tokens: readonly Token[], isFirst: boolean): void => {
-  const token = isFirst ? tokens[0] : tokens.at(-1);
-
-  if (!token || token.isMark) return;
-  const { value } = token;
-
-  if (isFirst) {
-    const character = firstCharacter(value);
-
-    token.value = asReference(character) + value.slice(character.length);
-
-    return;
-  }
-  const character = lastCharacter(value);
-  const rest = value.slice(0, value.length - character.length);
-  const [slashes = ''] = /\\*$/.exec(rest) ?? [];
-
-  // A single backslash would escape the reference.
-  token.value =
-    rest + (slashes.length % 2 ? '\\' : '') + asReference(character);
-};
-
-/**
- * Which marker a mark takes: its first one, or another one where it would touch
- * the same marker (`besides`) or stand inside of a mark that has it (`inside`).
- */
-type Marking = 'besides' | 'first' | 'inside';
-type Style = Readonly<{
-  escape: EscapeStyle;
-  /** Whether letters beside a mark are written as references, which are marks too. */
-  isFenced: boolean;
-  marking: Marking;
-}>;
-
-/** Ways to write a line, plainest first. The first that reads back wins. */
-const stylesFor = ({ cjk }: T.Syntax): Style[] =>
-  (['needed', 'every'] as const).flatMap((escape) => {
-    const besides: Style = { escape, isFenced: false, marking: 'besides' };
-    const first: Style = { ...besides, marking: 'first' };
-    const inside: Style = { ...besides, marking: 'inside' };
-
-    return [
-      // Beside CJK text, a different marker reads no better than the usual one.
-      ...(cjk ? [first, besides] : [besides, first]),
-      inside,
-      { ...inside, isFenced: true },
-    ];
-  });
-
+export type TagLayout = Readonly<{ gap: string; indent: string }>;
+export type WriterStyleOptions = MarkdownFormatOptions &
+  Readonly<{ tags?: Readonly<Record<string, TagLayout>> }>;
 export type WriterOptions = Readonly<{
-  /** Whether an address that reads as a link by itself takes no brackets. */
   bareLinks?: boolean;
-  /** Writers of plugins and of the caller, the last one first. */
-  extensions?: readonly MarkdownStringifyOptions[];
+  options?: WriterStyleOptions | null;
   syntax: T.Syntax;
 }>;
-
 type WriteReport = Readonly<{
-  /** A block that reads back as something else, in every way to write it. */
-  misread?: (node: RootContent) => void;
-  /** A node without a writer, which is left out. */
-  unwritable?: (node: Nodes) => void;
+  misread?: (node: IrNode) => void;
+  unwritable?: (node: IrNode) => void;
 }>;
+export type WriteMarkdown = (tree: IrRoot, report?: WriteReport) => string;
 
-/**
- * Writes a tree and takes nodes without a writer out of it. The text ends with a
- * line ending only if its last node does.
- */
-export type WriteMarkdown = (tree: Root, report?: WriteReport) => string;
-
+const SYMBOL = /[^\P{S}\0-\u007F]$/u;
+const PHRASING =
+  /^(?:break|delete|emphasis|footnoteReference|image|imageReference|inlineCode|inlineMath|link|linkReference|mdxJsxTextElement|mdxTextExpression|strong|text|wikilink)$/;
 const LINE_TYPES = /^(?:heading|paragraph|tableCell)$/;
 const REFERENCE_TYPES =
   /^(?:definition|imageReference|linkReference|toml|yaml)$/;
 
-/**
- * Turns mdast into Markdown that reads back as the same tree. The plain form comes
- * first. Only blocks that read back differently are written again with more care.
- */
+const CHOICES = {
+  bullet: ['*', '+', '-'],
+  bulletOrdered: ['.', ')'],
+  emphasis: ['*', '_'],
+  fence: ['`', '~'],
+  listItemIndent: ['one', 'mixed', 'tab'],
+  quote: ['"', "'"],
+  rule: ['*', '-', '_'],
+  strong: ['*', '_'],
+} as const;
+type Choice = keyof typeof CHOICES;
+
+type Item = Marked | string;
+type Marked = { items: Item[]; sequences: readonly string[] };
+
+const BASE_TYPES =
+  'blockquote break code definition emphasis heading html image imageReference inlineCode link linkReference list listItem mdxJsxFlowElement mdxJsxTextElement paragraph root strong text thematicBreak'.split(
+    ' '
+  );
+
 export const createMarkdownWriter = ({
   bareLinks: canBeBare = false,
-  extensions = [],
+  options: rawOptions,
   syntax,
 }: WriterOptions): WriteMarkdown => {
-  /** Types that a plugin or the caller has a writer for. */
-  const configured = new Set(extensions.flatMap(typesIn));
+  const options: WriterStyleOptions = rawOptions ?? {};
+  const { mdx, singleDollar } = syntax;
   const styles = stylesFor(syntax);
-  const bareLinks = canBeBare && !configured.has('link');
   const wide = syntax.cjk ? T.CJK : 0;
-  /** Addresses that need brackets, because of the text beside them. */
-  const enclosed = new WeakSet<Link>();
-  const isBare = (node: Link): boolean =>
-    bareLinks &&
-    !enclosed.has(node) &&
-    node.children[0]?.type === 'text' &&
-    node.children[0].value === node.url &&
-    isBareAutolinkLiteral(node.url) &&
-    // oxlint-disable-next-line no-control-regex -- an address cannot hold these
-    !/[\u0000-\u001F\u007F]/.test(node.url);
-  const builtIn = createHandlers(syntax, isBare);
-  const handlers = { ...builtIn };
-  const join = [joinBlocks];
-  const options: MarkdownStringifyOptions = {};
   const unsafe = unsafeIn(syntax);
-
-  for (const extension of extensions) {
-    configure({ handlers, join, options, unsafe }, extension);
-  }
-  if (options.tightDefinitions) join.push(joinDefinitions);
   const escape = createEscaper(syntax, unsafe);
-  /** Labels of the footnotes in the tree that is written now. */
+  const enclosed = new WeakSet<IrNode>();
+  const isBare = (node: IrNode): boolean => {
+    const url = node.url ?? '';
+    return (
+      canBeBare &&
+      !enclosed.has(node) &&
+      node.children?.[0]?.type === 'text' &&
+      node.children[0].value === url &&
+      isBareAutolinkLiteral(url) &&
+      // oxlint-disable-next-line no-control-regex -- an address cannot hold control chars
+      !/[\u0000-\u001F\u007F]/.test(url)
+    );
+  };
+  const chosen = (name: Choice): string =>
+    (options[name] as string | undefined) || CHOICES[name][0];
+  const inLines = (text: string) => (mdx ? keepTagsInLine(text) : text);
+
+  const SUPPORTED = new Set([
+    ...BASE_TYPES,
+    ...(syntax.strike ? ['delete'] : []),
+    ...(syntax.tables ? ['table', 'tableCell', 'tableRow'] : []),
+    ...(syntax.footnotes ? ['footnoteDefinition', 'footnoteReference'] : []),
+    ...(syntax.math ? ['inlineMath', 'math'] : []),
+    ...(syntax.wikilinks ? ['wikilink'] : []),
+    ...(mdx ? ['mdxFlowExpression', 'mdxjsEsm', 'mdxTextExpression'] : []),
+  ]);
+
   let notes: T.References | null = null;
-  let current: Root = { children: [], type: 'root' };
-  const collectNotes = (nodes: readonly Nodes[], into: T.References) => {
+  let current: IrRoot = { children: [], type: 'root' };
+  const collectNotes = (nodes: readonly IrNode[], into: T.References) => {
     for (const node of nodes) {
       if (node.type === 'footnoteDefinition') {
         into.links.set(T.normalizeLabel(`^${associationId(node)}`), T.NOTE);
       }
-      if ('children' in node) collectNotes(node.children as Nodes[], into);
+      if (node.children) collectNotes(node.children, into);
     }
-
     return into;
   };
   const notesInTree = (): T.References =>
     (notes ??= collectNotes(current.children, T.references()));
   const sign = createSigner(
-    (node) =>
-      configured.has(node.type) ||
-      REFERENCE_TYPES.test(node.type) ||
-      !handlers[node.type],
-    (label) => notesInTree().links.has(`^${label}`)
+    (n) => REFERENCE_TYPES.test(n.type) || !SUPPORTED.has(n.type),
+    (l) => notesInTree().links.has(`^${l}`)
   );
   let scanner: ReturnType<typeof inlineScanner> | null = null;
 
+  const isUnderlined = (node: IrNode): boolean =>
+    (!node.depth || node.depth < 3) &&
+    someLeaf(
+      node,
+      (l) => l.type !== 'break' && (!('value' in l) || !!l.value)
+    ) &&
+    (!!options.setext ||
+      someLeaf(
+        node,
+        (l) =>
+          l.type === 'break' || ('value' in l && /[\n\r]/.test(l.value ?? ''))
+      ));
+
+  const isAutolink = (node: IrNode): boolean => {
+    const [only, more] = node.children ?? [];
+    const url = node.url ?? '';
+    return (
+      !options.resourceLink &&
+      !node.title &&
+      !more &&
+      only?.type === 'text' &&
+      (only.value === url || `mailto:${only.value}` === url) &&
+      /^[a-z][+\-.a-z]+:[^\0- <>\u007F]*$/i.test(url)
+    );
+  };
+
   const writeWith = (
-    tree: Root,
-    careful: ReadonlySet<Nodes>,
-    { unwritable }: WriteReport
+    tree: IrRoot,
+    careful: ReadonlySet<IrNode>,
+    report: WriteReport
   ): string => {
     let isCareful = false;
     let style = styles[0];
     let isTrying = false;
-    /** Whether this is inside of a line, which is checked as a whole. */
     let isInLine = false;
+    let bulletCurrent: string | undefined;
+    let bulletLastUsed: string | undefined;
+    const stack: string[] = [];
+    const indexStack: number[] = [];
+
+    const inCtx = <TVal>(names: readonly string[] | string, fn: () => TVal) => {
+      const list = typeof names === 'string' ? [names] : names;
+      stack.push(...list);
+      const val = fn();
+      stack.length -= list.length;
+      return val;
+    };
+    const safe = (v: string | null | undefined, cfg: SafeConfig) =>
+      escape(v, cfg, stack, style.escape);
+    const part = (
+      c: string,
+      text: string | null | undefined,
+      cfg: SafeConfig
+    ): string => inCtx(c, () => safe(text, cfg));
+    const plainly = <TVal>(fn: () => TVal): TVal => {
+      const saved = [...stack];
+      for (let i = stack.length - 1; i >= 0; i -= 1) {
+        if (stack[i] === 'phrasing') stack.splice(i, 1);
+      }
+      const val = fn();
+      stack.length = 0;
+      stack.push(...saved);
+      return val;
+    };
+    const inCell = (v: string) =>
+      stack.includes('tableCell') ? v.replaceAll('|', String.raw`\|`) : v;
+    const isExplicit = (node: IrNode): boolean =>
+      !isAutolink(node) ||
+      (!!mdx && !isBare(node)) ||
+      ((node.url ?? '').includes('|') && stack.includes('tableCell'));
+
+    const target = (
+      before: string,
+      url: string,
+      title: string | null | undefined,
+      close: string
+    ) => {
+      const hasTitle = typeof title === 'string';
+      const quote = chosen('quote');
+      let value = '';
+      const add = (c: string, text: string, after: string) => {
+        value += part(c, text, { after, before: before + value });
+      };
+      if ((!url && (hasTitle || !close)) || /^<|[\0- \u007F]/.test(url)) {
+        value += '<';
+        add('destinationLiteral', url, '>');
+        value += '>';
+      } else add('destinationRaw', url, hasTitle ? ' ' : close || '\n');
+      if (hasTitle) {
+        value += ` ${quote}`;
+        add(quote === '"' ? 'titleQuote' : 'titleApostrophe', title, quote);
+        value += quote;
+      }
+      return value + close;
+    };
+
+    const fenced = (
+      text: string,
+      info: Array<readonly [string, string | null | undefined]>,
+      least: number,
+      mark: string,
+      name: string
+    ) => {
+      const run = mark.repeat(Math.max(longestRun(text, mark) + 1, least));
+      const head = inCtx(name, () => {
+        let value = run;
+        info.forEach(([c, words], idx) => {
+          if (!words) return;
+          value += part(c, words, {
+            after: idx < info.length - 1 ? ' ' : '\n',
+            before: value,
+            encode: [mark],
+          });
+          if (info[idx + 1]?.[1]) value += ' ';
+        });
+        return value;
+      });
+      return `${head}\n${text}${text && '\n'}${run}`;
+    };
+
+    const reference = (node: IrNode, before: string, text: string) => {
+      const label = plainly(() =>
+        part('reference', associationId(node), {
+          after: ']',
+          before: `${before}${text}][`,
+        })
+      );
+      if (node.referenceType === 'full' || !text || text !== label) {
+        return `${before}${text}][${label}]`;
+      }
+      return `${before}${text}]${node.referenceType === 'shortcut' ? '' : '[]'}`;
+    };
+
+    const PEEK: Record<string, (n: IrNode) => string> = {
+      delete: () => '~',
+      emphasis: () => chosen('emphasis'),
+      footnoteReference: () => '[',
+      html: (n) => n.value || '',
+      image: () => '!',
+      imageReference: () => '!',
+      inlineCode: () => '`',
+      inlineMath: () => '$',
+      link: (n) =>
+        isExplicit(n) ? '[' : isBare(n) ? ((n.url ?? '')[0] ?? '') : '<',
+      linkReference: () => '[',
+      mdxJsxTextElement: () => '<',
+      mdxTextExpression: () => '{',
+      strong: () => chosen('strong'),
+      text: (n) => safe(n.value, { after: '', before: '' }),
+      wikilink: (n) => (n.embed ? '!' : '['),
+    };
+
+    const attentionOf = (node: IrNode) => {
+      if (node.type === 'emphasis' || node.type === 'strong') {
+        const m = chosen(node.type);
+        return {
+          construct: node.type,
+          markers: m === '*' ? ['*', '_'] : ['_', '*'],
+          sizes: [node.type === 'strong' ? 2 : 1],
+        };
+      }
+      return node.type === 'delete' && syntax.strike
+        ? { construct: 'strikethrough', markers: ['~'], sizes: [2, 1] }
+        : null;
+    };
 
     const itemsOf = (
-      parent: { children?: Nodes[] },
-      { after: end, before: start }: WriteInfo,
-      tracker: Tracker
+      parent: IrNode,
+      beforeStart: string,
+      afterEnd: string
     ): Item[] => {
-      const { indexStack } = state;
       const children = parent.children ?? [];
       const items: Item[] = [];
-      let before = start;
-
+      let before = beforeStart;
       indexStack.push(-1);
       for (const [index, child] of children.entries()) {
         const next = children[index + 1];
         const last = items.at(-1);
-        const place = tracker.current();
-        const write = state.handlers[child.type];
-        let after = end;
-
+        const after = next
+          ? firstChar(PEEK[next.type]?.(next) ?? '')
+          : afterEnd;
         indexStack[indexStack.length - 1] = index;
-        if (next) {
-          const peek = state.handlers[next.type];
-
-          after = firstCharacter(
-            (peek?.peek ?? peek)?.(next, parent, state, {
-              ...place,
-              after: '',
-              before: '',
-            }) ?? ''
-          );
-        }
-        const kind = child.type === 'html' ? htmlKind(child.value) : null;
-
-        // At the start of a line, this HTML would open a block.
+        const kind = child.type === 'html' ? htmlKind(child.value ?? '') : null;
         if (
           typeof last === 'string' &&
           /[\n\r]$/.test(before) &&
@@ -291,149 +321,117 @@ export const createMarkdownWriter = ({
         ) {
           const isBreak = last === '\\\n';
           const ending = isBreak || isTrying ? '&#xA;' : ' ';
-
           items[items.length - 1] = isBreak
             ? ending
             : last.replace(/(?:\r?\n|\r)$/, ending);
-          before = lastCharacter(ending);
+          before = lastChar(ending);
         }
-        if (write?.attention) {
-          const { construct, markers, sizes } = write.attention(child, state);
-          const sequences = markers.flatMap((mark) =>
-            sizes.map((size) => mark.repeat(size))
+        const attn = attentionOf(child);
+        if (attn) {
+          const sequences = attn.markers.flatMap((m) =>
+            attn.sizes.map((sz) => m.repeat(sz))
           );
           const [mark = ''] = sequences;
-          const exit = state.enter(construct);
-
-          tracker.move(mark);
-          const inner = itemsOf(
-            child as { children: Nodes[] },
-            { ...tracker.current(), after: mark, before: mark },
-            tracker
-          );
-
-          tracker.move(mark);
-          exit();
-          // Marks around nothing would be text.
+          const inner = inCtx(attn.construct, () => itemsOf(child, mark, mark));
           if (inner.length === 0) continue;
           items.push({ items: inner, sequences });
-          before = lastCharacter(mark);
+          before = lastChar(mark);
           continue;
         }
-        const value = state.handle(child, parent, state, {
-          ...place,
-          after,
-          before,
-        });
-
+        const value = handle(child, parent, before, after);
         if (!value) continue;
-        tracker.move(value);
         items.push(value);
-        before = lastCharacter(value);
+        before = lastChar(value);
       }
       indexStack.pop();
-
       return items;
     };
-    const choose = (
+
+    const chooseMarks = (
       items: readonly Item[],
-      chosen: Map<Item, string>,
+      chosenMap: Map<Item, string>,
       before: string,
       after: string
-    ): void => {
+    ) => {
       const isInside = style.marking === 'inside';
       const isLetter = (item: Item | undefined, isBefore: boolean): boolean =>
         typeof item === 'string' &&
         !(T.kindAt(item, isBefore ? item.length - 1 : 0) & (T.PUNCT | T.SPACE));
-      const isInWord = (index: number): boolean =>
+      const isInWord = (idx: number) =>
         !style.isFenced &&
-        (isLetter(items[index - 1], true) || isLetter(items[index + 1], false));
+        (isLetter(items[idx - 1], true) || isLetter(items[idx + 1], false));
       let previous = before;
-
-      for (const [index, item] of items.entries()) {
+      for (const [idx, item] of items.entries()) {
         if (typeof item === 'string') {
           previous = isInside ? before : '';
           continue;
         }
-        // A mark in a word can only be a star, so the one before it takes another.
         const beside =
-          typeof items[index + 1] === 'object' && isInWord(index + 1)
-            ? '*'
-            : '';
-        const next = isInside || index === items.length - 1 ? after : beside;
-        const sequence =
+          typeof items[idx + 1] === 'object' && isInWord(idx + 1) ? '*' : '';
+        const next = isInside || idx === items.length - 1 ? after : beside;
+        const seq =
           item.sequences.find(
-            (mark) =>
-              !(mark.startsWith('_') && isInWord(index)) &&
-              ((mark.codePointAt(0) !== previous.codePointAt(0) &&
-                mark.codePointAt(0) !== next.codePointAt(0)) ||
-                // Longer marks may go right inside of shorter ones, as in `***a***`.
+            (m) =>
+              !(m.startsWith('_') && isInWord(idx)) &&
+              ((m.codePointAt(0) !== previous.codePointAt(0) &&
+                m.codePointAt(0) !== next.codePointAt(0)) ||
                 (!isInside &&
                   items.length === 1 &&
-                  /[*_]/.test(mark) &&
-                  mark.length > before.length))
+                  /[*_]/.test(m) &&
+                  m.length > before.length))
           ) ?? item.sequences[0];
-
-        chosen.set(item, sequence);
-        choose(item.items, chosen, sequence, sequence);
-        previous = sequence;
+        chosenMap.set(item, seq);
+        chooseMarks(item.items, chosenMap, seq, seq);
+        previous = seq;
       }
     };
-    /** Whether the characters on both sides of a mark let it open or close there. */
+
     const flanks = (outside: string, inside: string, mark: string) => {
       const outer = SYMBOL.test(outside)
         ? 0
         : T.kindAt(outside, outside.length - 1);
       const inner = T.kindAt(inside, inside.length - 1);
-
       if (style.isFenced) {
         return {
           inside: !(inner & T.PUNCT),
           outside: !(outer & (T.PUNCT | T.SPACE)),
         };
       }
-      if (inner & T.SPACE) {
-        return { inside: true, outside: !(outer & T.PUNCT) };
-      }
+      if (inner & T.SPACE) return { inside: true, outside: !(outer & T.PUNCT) };
       if (inner & T.PUNCT) {
         return { inside: false, outside: !T.flanks(inner, outer, wide) };
       }
-      const isInWord = mark === '_' && !(outer & (T.PUNCT | T.SPACE));
-
-      return { inside: isInWord, outside: isInWord };
+      const inWord = mark === '_' && !(outer & (T.PUNCT | T.SPACE));
+      return { inside: inWord, outside: inWord };
     };
-    const render = (
+
+    const renderItems = (
       items: readonly Item[],
-      chosen: ReadonlyMap<Item, string>,
+      chosenMap: ReadonlyMap<Item, string>,
       before: string,
       after: string
     ): Token[] => {
-      const markOf = (item: Marked) => chosen.get(item) ?? item.sequences[0];
+      const markOf = (item: Marked) => chosenMap.get(item) ?? item.sequences[0];
       const tokens: Token[] = [];
       let toEncode = '';
-      let previous = lastCharacter(before);
-
-      for (const [index, item] of items.entries()) {
+      let previous = lastChar(before);
+      for (const [idx, item] of items.entries()) {
         if (typeof item === 'string') {
           const token = { isMark: false, value: item };
-
-          if (toEncode && toEncode === firstCharacter(item)) {
-            encode([token], true);
+          if (toEncode && toEncode === firstChar(item)) {
+            encodeTokenEdge([token], true);
           }
           toEncode = '';
           tokens.push(token);
-          previous = lastCharacter(token.value);
+          previous = lastChar(token.value);
           continue;
         }
         const mark = markOf(item);
-        const next = items[index + 1];
-        const inside = render(item.items, chosen, mark, mark);
+        const next = items[idx + 1];
+        const inside = renderItems(item.items, chosenMap, mark, mark);
         let end = inside.length;
-
-        // A mark cannot close behind a break.
         while (end > 0 && inside[end - 1].value === '\\\n') end -= 1;
         const breaks = inside.splice(end);
-
         if (inside.length === 0) {
           tokens.push(...breaks);
           previous = '\n';
@@ -442,28 +440,24 @@ export const createMarkdownWriter = ({
         const following =
           breaks.length > 0
             ? '\\'
-            : firstCharacter(
+            : firstChar(
                 next === undefined
                   ? after
                   : typeof next === 'string'
                     ? next
                     : markOf(next)
               );
-        const opening = flanks(
-          previous,
-          firstCharacter(inside[0].value),
-          mark[0]
-        );
-
-        if (opening.inside) encode(inside, true);
+        const opening = flanks(previous, firstChar(inside[0].value), mark[0]);
+        if (opening.inside) encodeTokenEdge(inside, true);
         const closing = flanks(
           following,
-          lastCharacter(inside.at(-1)?.value ?? ''),
+          lastChar(inside.at(-1)?.value ?? ''),
           mark[0]
         );
-
-        if (closing.inside) encode(inside, false);
-        if (opening.outside && !/[\n\r]/.test(previous)) encode(tokens, false);
+        if (closing.inside) encodeTokenEdge(inside, false);
+        if (opening.outside && !/[\n\r]/.test(previous)) {
+          encodeTokenEdge(tokens, false);
+        }
         toEncode = closing.outside ? following : '';
         tokens.push(
           { isMark: true, value: mark },
@@ -473,41 +467,28 @@ export const createMarkdownWriter = ({
         );
         previous = breaks.length > 0 ? '\n' : mark.slice(-1);
       }
-
       return tokens;
     };
-    const phrase = (
-      parent: { children?: Nodes[] },
-      info: WriteInfo
-    ): string => {
-      const items = itemsOf(parent, info, createTracker(info));
-      const chosen = new Map<Item, string>();
-      let out = '';
 
+    const phrase = (parent: IrNode, before: string, after: string): string => {
+      const items = itemsOf(parent, before, after);
+      const chosenMap = new Map<Item, string>();
       if (style.marking !== 'first') {
-        choose(items, chosen, info.before, info.after);
+        chooseMarks(items, chosenMap, before, after);
       }
-      for (const { value } of render(items, chosen, info.before, info.after)) {
-        out += value;
-      }
-
-      return out;
+      return renderItems(items, chosenMap, before, after)
+        .map((t) => t.value)
+        .join('');
     };
-    const bareIn = (parent: { children?: Nodes[] }): Link[] =>
-      (parent.children ?? []).flatMap((node) =>
-        node.type === 'link'
-          ? isBare(node)
-            ? [node]
-            : []
-          : 'children' in node
-            ? bareIn(node as { children: Nodes[] })
-            : []
+
+    const bareIn = (parent: IrNode): IrNode[] =>
+      (parent.children ?? []).flatMap((n) =>
+        n.type === 'link' ? (isBare(n) ? [n] : []) : n.children ? bareIn(n) : []
       );
-    /** Bare addresses that the text beside them changes. */
-    const badLinks = (text: string, links: readonly Link[]): Link[] => {
+
+    const badLinks = (text: string, links: readonly IrNode[]): IrNode[] => {
       const found: string[] = [];
       let at = 0;
-
       scanner ??= inlineScanner(syntax, T.references());
       scanner.scan(text, {
         atom({ from, kind, value }) {
@@ -517,120 +498,409 @@ export const createMarkdownWriter = ({
         open() {},
         text() {},
       });
-
-      return links.filter(({ url }) => {
-        const index = found.indexOf(url, at);
-
-        if (index !== -1) at = index + 1;
-
-        return index === -1;
+      return links.filter(({ url = '' }) => {
+        const idx = found.indexOf(url, at);
+        if (idx !== -1) at = idx + 1;
+        return idx === -1;
       });
     };
-    const state: WriterState = {
-      associationId,
-      bulletCurrent: undefined,
-      bulletLastUsed: undefined,
-      compilePattern,
-      containerFlow(parent: { children?: Nodes[] }, info) {
-        const { indexStack } = state;
-        const children = parent.children ?? [];
-        const tracker = createTracker(info);
-        const isTop = indexStack.length === 0;
-        let out = '';
 
-        indexStack.push(-1);
-        for (const [index, child] of children.entries()) {
-          indexStack[indexStack.length - 1] = index;
-          if (isTop) isCareful = careful.has(child);
-          out += tracker.move(
-            state.handle(child, parent, state, {
-              ...tracker.current(),
-              after: '\n',
-              before: '\n',
-            })
-          );
-          if (child.type !== 'list') state.bulletLastUsed = undefined;
-          if (index < children.length - 1) {
-            out += tracker.move(between(child, children[index + 1], parent));
-          }
-        }
-        indexStack.pop();
-
-        return out;
-      },
-      containerPhrasing(parent, info) {
-        if (isInLine) return phrase(parent, info);
-        let links = bareLinks ? bareIn(parent) : [];
-        let out = '';
-
-        isInLine = true;
-        for (let left = 2; ; left -= 1) {
-          out = phrase(parent, info);
-          const wrong = links.length > 0 ? badLinks(out, links) : [];
-
-          if (wrong.length === 0) break;
-          for (const link of left > 0 ? wrong : links) enclosed.add(link);
-          links = links.filter((link) => !enclosed.has(link));
-        }
-        isInLine = false;
-
-        return out;
-      },
-      createTracker,
-      enter(construct) {
-        const { stack } = state;
-
-        stack.push(construct);
-
-        return () => {
-          stack.pop();
-        };
-      },
-      handle: Object.assign(
-        (node: Nodes, parent: unknown, _: unknown, info: WriteInfo) => {
-          if (typeof node?.type !== 'string') {
-            throw new Error(
-              `Cannot write \`${typeof node === 'string' ? node : JSON.stringify(node)}\`, expected a node.`
-            );
-          }
-          const write = state.handlers[node.type];
-
-          if (!write) {
-            unwritable?.(node);
-
-            return '';
-          }
-          const run = () => write(node, parent, state, info);
-
-          return isCareful && !isTrying && LINE_TYPES.test(node.type)
-            ? tryStyles(node, run)
-            : run();
-        },
-        { handlers }
-      ),
-      handlers,
-      indentLines,
-      indexStack: [],
-      join,
-      options,
-      safe: (value, config) => escape(value, config, state.stack, style.escape),
-      stack: [],
-      unsafe,
+    const containerPhrasing = (
+      parent: IrNode,
+      before: string,
+      after: string
+    ): string => {
+      if (isInLine) return phrase(parent, before, after);
+      let links = canBeBare ? bareIn(parent) : [];
+      let out = '';
+      isInLine = true;
+      for (let left = 2; ; left -= 1) {
+        out = phrase(parent, before, after);
+        const wrong = links.length > 0 ? badLinks(out, links) : [];
+        if (wrong.length === 0) break;
+        for (const l of left > 0 ? wrong : links) enclosed.add(l);
+        links = links.filter((l) => !enclosed.has(l));
+      }
+      isInLine = false;
+      return out;
     };
-    const between = (left: Nodes, right: Nodes, parent: unknown): string => {
-      for (let at = join.length - 1; at >= 0; at -= 1) {
-        const result = join[at](left, right, parent, state);
 
-        if (result === true || result === 1) break;
-        if (typeof result === 'number') return '\n'.repeat(1 + result);
-        if (result === false) {
-          return `\n\n${syntax.mdx ? '{/**/}' : '<!---->'}\n\n`;
+    const joinBetween = (
+      left: IrNode,
+      right: IrNode,
+      parent: IrNode
+    ): string => {
+      if (
+        typeof parent.spread !== 'boolean' ||
+        parent.spread ||
+        (left.type === 'html' && htmlKind(left.value ?? '') !== 'closed') ||
+        (left.type === 'blockquote' && right.type === 'blockquote') ||
+        ((left.type === 'definition' || left.type === 'paragraph') &&
+          right.type === 'list' &&
+          ((right.ordered &&
+            typeof right.start === 'number' &&
+            right.start !== 1) ||
+            !right.children?.[0]?.children?.length)) ||
+        (left.type === 'paragraph' &&
+          right.type === 'thematicBreak' &&
+          chosen('rule') === '-' &&
+          !options.ruleSpaces)
+      ) {
+        return '\n\n';
+      }
+      const tail = tailOf(left);
+      if (
+        !(tail.type === 'listItem' && typeof tail.checked === 'boolean') &&
+        !/^(?:definition|paragraph|table)$/.test(tail.type)
+      ) {
+        return '\n';
+      }
+      if (right.type === 'html') {
+        const kind = htmlKind(right.value ?? '');
+        if (kind === null || kind === 'any') return '\n\n';
+      }
+      const joins =
+        right.type === 'definition' ||
+        right.type === 'paragraph' ||
+        (right.type === 'heading' && isUnderlined(right))
+          ? left.type !== 'definition'
+          : right.type === 'table' && left.type !== 'paragraph';
+      return joins ? '\n\n' : '\n';
+    };
+
+    const containerFlow = (parent: IrNode): string => {
+      const children = parent.children ?? [];
+      const isTop = indexStack.length === 0;
+      let out = '';
+      indexStack.push(-1);
+      for (const [index, child] of children.entries()) {
+        indexStack[indexStack.length - 1] = index;
+        if (isTop) isCareful = careful.has(child);
+        out += handle(child, parent, '\n', '\n');
+        if (child.type !== 'list') bulletLastUsed = undefined;
+        if (index < children.length - 1) {
+          out += joinBetween(child, children[index + 1], parent);
         }
       }
-
-      return '\n\n';
+      indexStack.pop();
+      return out;
     };
-    const readsBack = (node: Nodes, text: string): boolean => {
+
+    const openersIn = (nodes: readonly IrNode[] = []): number =>
+      nodes.reduce(
+        (c, n) =>
+          c +
+          (n.type === 'html'
+            ? countOpeners(n.value ?? '')
+            : n.type === 'mdxJsxTextElement'
+              ? (n.children?.length ? 2 : 1) +
+                countOpeners(attributesOf(n, mdx))
+              : 0) +
+          openersIn(n.children),
+        0
+      );
+
+    const TAG_LAYOUT: TagLayout = mdx
+      ? { gap: '\n', indent: '  ' }
+      : { gap: '', indent: '' };
+
+    const wrapAttn = (n: IrNode, _: IrNode | undefined, b: string, a: string) =>
+      inCtx('phrasing', () =>
+        containerPhrasing({ children: [n], type: 'paragraph' }, b, a)
+      );
+    const expr = (n: IrNode) => `{${n.value ?? ''}}`;
+
+    const WRITERS: Record<
+      string,
+      (n: IrNode, p: IrNode | undefined, b: string, a: string) => string
+    > = {
+      blockquote: (n) =>
+        inCtx('blockquote', () =>
+          indentLines(
+            containerFlow(n),
+            (l, _, blank) => `>${blank ? '' : ' '}${l}`
+          )
+        ),
+      break: (_, __, b) =>
+        !unsafe.some(
+          (p) =>
+            p.character === '\n' && !p.before && !p.after && isInScope(stack, p)
+        )
+          ? '\\\n'
+          : mdx
+            ? '<br />'
+            : /[\t ]/.test(b)
+              ? ''
+              : ' ',
+      code: (n) => {
+        const mark = chosen('fence');
+        const kind = mark === '`' ? 'GraveAccent' : 'Tilde';
+        return fenced(
+          n.value || '',
+          [
+            [`codeFencedLang${kind}`, n.lang],
+            [`codeFencedMeta${kind}`, n.lang ? n.meta : null],
+          ],
+          3,
+          mark,
+          'codeFenced'
+        );
+      },
+      definition: (n) =>
+        inCtx('definition', () => {
+          const open = `[${part('label', associationId(n), { after: ']', before: '[' })}]: `;
+          return open + target(open, n.url ?? '', n.title || null, '');
+        }),
+      delete: wrapAttn,
+      emphasis: wrapAttn,
+      footnoteDefinition: (n) =>
+        inCtx('footnoteDefinition', () => {
+          const open = `[^${part('label', associationId(n), { after: ']', before: '[^' })}]:`;
+          return refuseUrls(
+            n.children?.length
+              ? `${open} ${indentLines(containerFlow(n), (l, idx, blank) => (idx && !blank ? `    ${l}` : l))}`
+              : open
+          );
+        }),
+      footnoteReference: (n) =>
+        inCtx(
+          'footnoteReference',
+          () =>
+            `[^${part('reference', associationId(n), { after: ']', before: '[^' })}]`
+        ),
+      heading: (n) => {
+        const rank = Math.max(Math.min(6, n.depth || 1), 1);
+        const isUnder = isUnderlined(n) && (!mdx || !!options.setext);
+        const mark = '#'.repeat(rank);
+        const text = inCtx(
+          [isUnder ? 'headingSetext' : 'headingAtx', 'phrasing'],
+          () => inLines(containerPhrasing(n, isUnder ? '\n' : '# ', '\n'))
+        );
+        if (isUnder) {
+          const last = text.slice(
+            Math.max(text.lastIndexOf('\r'), text.lastIndexOf('\n')) + 1
+          );
+          return `${text}\n${(rank === 1 ? '=' : '-').repeat(last.length)}`;
+        }
+        const own = text.replace(
+          /^[\t ]/,
+          (sp) => `&#x${sp === ' ' ? 20 : 9};`
+        );
+        return [mark, own, options.closeAtx ? mark : '']
+          .filter(Boolean)
+          .join(' ');
+      },
+      html: (n, p) => {
+        const above = p?.children?.[(indexStack.at(-1) ?? 0) - 1]?.type;
+        const src = mdx
+          ? (n.value || '').replace(
+              /<!--([\s\S]*?)-->/g,
+              (_: string, t: string) => `{/*${t.replaceAll('*/', '* /')}*/}`
+            )
+          : n.value || '';
+        return above === 'list' || above === 'footnoteDefinition'
+          ? src.slice(T.skipBlank(src, 0))
+          : src;
+      },
+      image: (n) =>
+        inCtx('image', () => {
+          const open = `![${part('label', n.alt, { after: ']', before: '![' })}](`;
+          return open + target(open, n.url ?? '', n.title || null, ')');
+        }),
+      imageReference: (n) =>
+        inCtx('imageReference', () =>
+          reference(n, '![', part('label', n.alt, { after: ']', before: '![' }))
+        ),
+      inlineCode: (n) =>
+        n.value ? inCell(spanOf(n.value, '`', freeRun(n.value, '`', 1))) : '',
+      inlineMath: (n, _, __, a) => {
+        const t = n.value || '';
+        return inCell(
+          spanOf(
+            t,
+            '$',
+            freeRun(t, '$', singleDollar && !/^\d/.test(a) ? 1 : 2)
+          )
+        );
+      },
+      link: (n, _, b) => {
+        const url = n.url ?? '';
+        if (!isExplicit(n)) {
+          return isBare(n)
+            ? url
+            : plainly(() =>
+                inCtx('autolink', () => `<${containerPhrasing(n, '<', '>')}>`)
+              );
+        }
+        return inCtx('link', () => {
+          const text = inCtx('label', () => containerPhrasing(n, '[', ']('));
+          let title = n.title || undefined;
+          if (
+            !title &&
+            /[\n\r]$/.test(b) &&
+            /^(?:\\[^]|[^\\[\]])*\]:/.test(text)
+          ) {
+            title = '';
+          }
+          const open = `[${text}](`;
+          return open + target(open, url, title, ')');
+        });
+      },
+      linkReference: (n) =>
+        inCtx('linkReference', () =>
+          reference(
+            n,
+            '[',
+            inCtx('label', () => containerPhrasing(n, '[', ']'))
+          )
+        ),
+      list: (n, p) =>
+        inCtx('list', () => {
+          const prevCurrent = bulletCurrent;
+          const [first] = n.children ?? [];
+          const name = n.ordered ? 'bulletOrdered' : 'bullet';
+          const bullet = chosen(name);
+          const isAlone =
+            !first?.children?.[0] &&
+            [1, 2, 3].every((up) => indexStack.at(-up) === 0) &&
+            ['list', 'listItem', 'list', 'listItem'].every(
+              (it, up) => stack.at(-1 - up) === it
+            );
+          const rule = n.children?.some(
+            (it) => it.children?.[0]?.type === 'thematicBreak'
+          )
+            ? chosen('rule')
+            : undefined;
+          const marks = n.ordered
+            ? [bullet, ...CHOICES[name]]
+            : [bullet, bullet === '*' ? '-' : '*', ...CHOICES[name]];
+          bulletCurrent =
+            marks.find(
+              (m) =>
+                !(p && m === bulletLastUsed) &&
+                m !== rule &&
+                !(isAlone && m !== '+' && m === bulletCurrent)
+            ) ?? bullet;
+          const v = containerFlow(n);
+          bulletLastUsed = bulletCurrent;
+          bulletCurrent = prevCurrent;
+          return v;
+        }),
+      listItem: (n, p) => {
+        const indent = chosen('listItemIndent');
+        let bullet = bulletCurrent || chosen('bullet');
+        if (p?.type === 'list' && p.ordered) {
+          const at = indexStack.at(-1) ?? 0;
+          const idx =
+            p.children?.[at] === n ? at : (p.children?.indexOf(n) ?? 0);
+          const from =
+            typeof p.start === 'number' && p.start > -1 ? p.start : 1;
+          bullet = `${from + (options.incrementListMarker === false ? 0 : idx)}${bullet}`;
+        }
+        const isWide =
+          indent === 'tab' || (indent === 'mixed' && !!(p?.spread || n.spread));
+        const width = bullet.length + 1;
+        const size = isWide ? Math.ceil(width / 4) * 4 : width;
+        const boxMark =
+          !!syntax.tasks &&
+          typeof n.checked === 'boolean' &&
+          (n.children?.[0]?.type ?? 'paragraph') === 'paragraph'
+            ? `[${n.checked ? 'x' : ' '}]`
+            : '';
+        return inCtx('listItem', () =>
+          indentLines(containerFlow(n), (line, idx, blank) => {
+            if (idx) return (blank ? '' : ' '.repeat(size)) + line;
+            const head = [boxMark, line].filter(Boolean).join(' ');
+            return head ? bullet.padEnd(size) + head : bullet;
+          })
+        );
+      },
+      math: (n) =>
+        fenced(n.value || '', [['mathFlowMeta', n.meta]], 2, '$', 'mathFlow'),
+      mdxFlowExpression: expr,
+      mdxjsEsm: (n) => n.value ?? '',
+      mdxJsxFlowElement: (n) => {
+        const name = n.name ?? '';
+        const open = `<${name}${attributesOf(n, mdx)}`;
+        const [only, more] = n.children ?? [];
+        if (!only) return `${open} />`;
+        const tags = options.tags ?? {};
+        const layout = Object.hasOwn(tags, name) ? tags[name] : TAG_LAYOUT;
+        const { gap, indent } = layout.gap ? layout : TAG_LAYOUT;
+        return inCtx('mdxJsxFlowElement', () => {
+          if (!more && only.type === 'paragraph' && !layout.gap) {
+            const line = handle(only, n, '>', '<');
+            if (
+              mdx ||
+              (!line.includes('\n') &&
+                countOpeners(line) === openersIn(only.children))
+            ) {
+              return inLines(`${open}>${line}</${name}>`);
+            }
+          }
+          return `${open}>${gap || '\n\n'}${indentLines(containerFlow(n), (l, _, blank) => (blank ? '' : indent) + l)}${gap || '\n\n'}</${name}>`;
+        });
+      },
+      mdxJsxTextElement: (n) => {
+        const name = n.name ?? '';
+        const open = `<${name}${attributesOf(n, mdx)}`;
+        return n.children?.length
+          ? inCtx(
+              'mdxJsxTextElement',
+              () => `${open}>${containerPhrasing(n, '>', '<')}</${name}>`
+            )
+          : `${open} />`;
+      },
+      mdxTextExpression: expr,
+      paragraph: (n, _, b, a) =>
+        inCtx(['paragraph', 'phrasing'], () =>
+          inLines(containerPhrasing(n, b, a))
+        ),
+      root: (n, _, b, a) =>
+        n.children?.some(({ type }) => PHRASING.test(type))
+          ? inCtx('phrasing', () => containerPhrasing(n, b, a))
+          : containerFlow(n),
+      strong: wrapAttn,
+      table: (n) => {
+        const rows = inCtx('table', () =>
+          (n.children ?? []).map((r) =>
+            inCtx('tableRow', () =>
+              (r.children ?? []).map((x) => handle(x, r, '|', '|'))
+            )
+          )
+        );
+        const [head = []] = rows;
+        if (head[0] && head.every((t) => /^[\t ]*:?-+:?[\t ]*$/.test(t))) {
+          head[0] = head[0].replace(/[:-]/, (m) => `\\${m}`);
+        }
+        return layTable(rows, n.align ?? [], options.tablePipeAlign !== false);
+      },
+      tableCell: (n) =>
+        inCtx(['tableCell', 'phrasing'], () => containerPhrasing(n, '|', '|')),
+      tableRow: (n) => {
+        const c = inCtx('tableRow', () =>
+          (n.children ?? []).map((x) => handle(x, n, '|', '|'))
+        );
+        return layTable([c], [], true).split('\n')[0];
+      },
+      text: (n, _, b, a) => safe(n.value, { after: a, before: b }),
+      thematicBreak: () =>
+        Array.from({ length: options.ruleRepetition || 3 }, () =>
+          chosen('rule')
+        ).join(options.ruleSpaces ? ' ' : ''),
+      wikilink: (n) => {
+        const pipe = stack.includes('tableCell') ? String.raw`\|` : '|';
+        const at =
+          n.blockId !== undefined
+            ? `#^${n.blockId}`
+            : n.heading !== undefined
+              ? `#${n.heading}`
+              : '';
+        return `${n.embed ? '!' : ''}[[${n.target ?? ''}${at}${n.alias === undefined ? '' : pipe + n.alias}]]`;
+      },
+    };
+
+    const readsBack = (node: IrNode, text: string): boolean => {
       const isCell = node.type === 'tableCell';
       const want = sign(
         isCell
@@ -640,73 +910,68 @@ export const createMarkdownWriter = ({
             }
           : node
       );
-
-      // A line on its own may refer to a note somewhere else.
       const { tree: read } = readTaggedMarkdown(
         isCell ? `| ${text} |\n| - |\n` : `${text}\n`,
         syntax,
         { refs: { links: new Map(notesInTree().links), notes: new Map() } }
       );
-
       return want === null || want === read.children.map(sign).join('');
     };
-    const tryStyles = (node: Nodes, run: () => string): string => {
-      let kept: string | undefined;
 
-      isTrying = true;
-      for (style of styles) {
-        const text = run();
-
-        kept ??= text;
-        if (!readsBack(node, text)) continue;
-        kept = text;
-        break;
+    const handle = (
+      node: IrNode,
+      parent: IrNode | undefined,
+      before: string,
+      after: string
+    ): string => {
+      if (!SUPPORTED.has(node.type)) {
+        report.unwritable?.(node);
+        return '';
       }
-      style = styles[0];
-      isTrying = false;
-
-      return kept ?? '';
+      const fn = WRITERS[node.type];
+      if (!fn) return '';
+      if (isCareful && !isTrying && LINE_TYPES.test(node.type)) {
+        let kept: string | undefined;
+        isTrying = true;
+        for (style of styles) {
+          const text = fn(node, parent, before, after);
+          kept ??= text;
+          if (readsBack(node, text)) {
+            kept = text;
+            break;
+          }
+        }
+        style = styles[0];
+        isTrying = false;
+        return kept ?? '';
+      }
+      return fn(node, parent, before, after);
     };
-    return state.handle(tree, undefined, state, {
-      after: '\n',
-      before: '\n',
-      lineShift: 0,
-      now: { column: 1, line: 1 },
-    });
-  };
-  const misreadIn = (tree: Root, out: string): RootContent[] => {
-    let read: RootContent[];
 
+    return handle(tree, undefined, '\n', '\n');
+  };
+
+  const misreadIn = (tree: IrRoot, out: string): IrNode[] => {
+    let read: IrNode[];
     try {
       read = readTaggedMarkdown(out, syntax).tree.children;
     } catch (error) {
-      // No reader accepts blocks this deep, so there is nothing to compare.
       if (error instanceof NestingError) return [];
       throw error;
     }
-    const got = read.map((node) => sign(node) ?? '').filter(Boolean);
-    // A plugin may write any Markdown as raw text.
-    const want = tree.children.map((node) =>
-      node.type === 'html' ? null : sign(node)
-    );
-
-    return findMisread(want, got).map((index) => tree.children[index]);
+    const got = read.map((n) => sign(n) ?? '').filter(Boolean);
+    const want = tree.children.map((n) => (n.type === 'html' ? null : sign(n)));
+    return findMisread(want, got).map((i) => tree.children[i]);
   };
-  /**
-   * Takes out what nothing writes, before the nodes beside it are written. Under a
-   * configured writer it stays, because only that writer knows what it needs.
-   */
-  const prune = (parent: { children: Nodes[] }, report: WriteReport): void => {
-    parent.children = parent.children.filter((node) => {
-      if (!handlers[node.type]) {
-        report.unwritable?.(node);
 
+  const prune = (parent: IrNode, report: WriteReport) => {
+    if (!parent.children) return;
+    parent.children = parent.children.filter((n) => {
+      if (!SUPPORTED.has(n.type)) {
+        report.unwritable?.(n);
         return false;
       }
-      if ('children' in node && !configured.has(node.type)) {
-        prune(node, report);
-      }
-
+      prune(n, report);
       return true;
     });
   };
@@ -714,16 +979,12 @@ export const createMarkdownWriter = ({
   return (tree, report = {}) => {
     current = tree;
     notes = null;
-    if (configured.has('root')) return writeWith(tree, new Set(), report);
     prune(tree, report);
     const plain = writeWith(tree, new Set(), report);
     const wrong = misreadIn(tree, plain);
-
     if (wrong.length === 0) return plain;
     const out = writeWith(tree, new Set(wrong), report);
-
     if (report.misread) misreadIn(tree, out).forEach(report.misread);
-
     return out;
   };
 };

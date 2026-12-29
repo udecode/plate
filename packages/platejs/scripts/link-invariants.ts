@@ -40,8 +40,8 @@ import {
 } from 'platejs/labs/reference';
 import {
   MarkdownPlugin,
-  markdownParse,
-  markdownSerialize,
+  parseMarkdown,
+  serializeMarkdown,
 } from 'platejs/markdown';
 
 import {
@@ -932,12 +932,12 @@ const runReferenceCodecFamily = (
       plugins,
     });
 
-    const mdRes = markdownSerialize(editor);
+    const mdRes = serializeMarkdown(editor);
     if (!mdRes.ok) {
       push(caseId, `Markdown serialize failed: ${JSON.stringify(mdRes)}`);
       continue;
     }
-    const mdParsed = markdownParse(editor, mdRes.data);
+    const mdParsed = parseMarkdown(mdRes.data, editor);
     if (!mdParsed.ok) {
       push(
         caseId,

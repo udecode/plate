@@ -34,9 +34,6 @@
       "path": "./edge-crypto.json"
     },
     {
-      "path": "./html.json"
-    },
-    {
       "path": "./html-engine.json"
     },
     {

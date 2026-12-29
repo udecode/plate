@@ -1,89 +1,33 @@
-export {
-  decodeMdast,
-  encodeMdast,
-  parseMarkdown,
-  serializeMarkdown,
-} from './convert';
-export {
-  markdownDecodeMdast,
-  markdownDeserialize,
-  markdownEncodeMdast,
-  markdownParse,
-  markdownParseInline,
-  markdownParsePlaceholders,
-  markdownParseSlice,
-  markdownSerialize,
-  markdownStream,
-} from './editor';
 export { getMarkdownFrontmatter } from './frontmatter';
 export {
-  createMarkdownBridgeCodec,
-  createMarkdownSpanSession,
-  type MarkdownSpanBase,
-  type MarkdownSpanSession,
-  type MarkdownSpanSessionOptions,
-} from './session';
-export {
-  parseMarkdownWithSpans,
-  serializeMarkdownPreservingSpans,
-} from './spans';
-export {
-  LiveMarkdownPlugin,
   isLiveMarkdownCodeContext,
   liveMarkdownGetMode,
   type LiveMarkdownMode,
   type LiveMarkdownOptions,
-  type LiveMarkdownReveal,
+  LiveMarkdownPlugin,
   liveMarkdownSetMode,
-  type LiveMarkdownSyntaxOptions,
-  type LiveMarkdownViewState,
 } from './live/plugin';
+export { parseMarkdown } from './parse';
+export { MarkdownPlugin } from './plugin';
 export {
-  type MarkdownApi,
-  MarkdownPlugin,
-  type MarkdownPluginOptions,
-  type MarkdownPluginState,
-} from './plugin';
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from './span-session';
+export { serializeMarkdown } from './serialize';
+export { markdownStream } from './stream';
 export type {
-  MarkdownAstDecodeLimits,
-  MarkdownAstDecodeOptions,
-  MarkdownAstDecodePolicy,
-  MarkdownAstEditorEncodeOptions,
-  MarkdownAstEncodeOptions,
-  MarkdownAstEncodeResult,
-  MarkdownBridgeCodecOptions,
   MarkdownDiagnostic,
   MarkdownDocumentParseResult,
-  MarkdownEditorSerializeOptions,
-  MarkdownErrorDiagnostic,
+  MarkdownFormatOptions,
   MarkdownFrontmatter,
-  MarkdownModelLocation,
-  MarkdownParseLimits,
   MarkdownParseOptions,
-  MarkdownParsePolicy,
-  MarkdownPlaceholderParseOptions,
-  MarkdownPlaceholderParseResult,
-  MarkdownPlaceholderSegment,
-  MarkdownProcessor,
-  MarkdownRemarkPluginDescriptor,
   MarkdownSerializeOptions,
-  MarkdownSerializePolicy,
   MarkdownSerializeResult,
   MarkdownSliceParseResult,
-  MarkdownSourceLocation,
   MarkdownSpanParseResult,
   MarkdownSpanSerializeResult,
   MarkdownStream,
   MarkdownStreamOptions,
   MarkdownStreamSnapshot,
-  MarkdownStringifyOptions,
-  MarkdownSyncPluggable,
-  MarkdownSyncPluggableEntry,
-  MarkdownSyncPlugin,
-  MarkdownSyncTransformer,
   MarkdownSyntaxOptions,
-  MarkdownUnsafePattern,
-  MarkdownWarningDiagnostic,
-  MdRoot,
-  SerializeMarkdownPreservingSpansInput,
 } from './types';

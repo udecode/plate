@@ -80,14 +80,14 @@ if (output.ok) console.info(output.data);
 `MarkdownPlugin`：
 
 ```ts
-import { MarkdownPlugin, markdownParse, markdownSerialize } from 'platejs/markdown';
+import { MarkdownPlugin, parseMarkdown, serializeMarkdown } from 'platejs/markdown';
 
 const editor = createEditor({
   plugins: [HeadingPlugin, BoldPlugin, MarkdownPlugin],
 });
 
-const parsed = markdownParse(editor, source);
-const output = markdownSerialize(editor, { projection: 'proposed' });
+const parsed = parseMarkdown(source, editor);
+const output = serializeMarkdown(editor, { projection: 'proposed' });
 ```
 
 ### 解析与序列化 HTML

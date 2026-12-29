@@ -16,7 +16,7 @@ import {
   nodesGet,
   selectionGet,
 } from '../../core';
-import { markdownSerialize } from '../../markdown';
+import { serializeMarkdown } from '../../markdown';
 import { createAIEditorView } from './aiDraftRuntime.internal';
 import {
   type AIVisibilityLens,
@@ -518,7 +518,7 @@ const serializeFIMBlocks = (
 
   if (!view.getPort(EditorMarkdownApiPort)) return '';
 
-  const result = markdownSerialize(view, {
+  const result = serializeMarkdown(view, {
     document: buildSerializeDocument(view, nodes),
     lossPolicy: 'allow',
     ...(hasPlugin(view, 'authored') ? { projection: 'proposed' as const } : {}),

@@ -1,19 +1,21 @@
 import {
   ContentSlice,
   type Descendant,
+  type Editor,
   EditorSchemaValidationError,
   type ElementNode,
   isElementNode,
 } from '../core';
+import { withParsedIds } from '../core/element-ids';
 import {
+  assertDetachedPlugins,
   assertErrorFirstDiagnostics,
   assertOptionsObject,
+  isLiveEditor,
   repairLocation,
   resolveLossPolicy,
   resolveTextParseLimits,
 } from '../interchange/conversion-laws';
-import { cloneValidatedMdast, resolveMdastDecodeLimits } from './ast';
-import { decodeRoots, type MarkdownPart } from './decode';
 import {
   checkMarkdownTreeLimits,
   MarkdownDiagnostics,
@@ -25,196 +27,114 @@ import {
 import {
   blankMarkdownFrontmatter,
   BYTE_ORDER_MARK,
-  extractLeadingFrontmatterFromMdast,
   MARKDOWN_FRONTMATTER_KEY,
   readMarkdownFrontmatter,
 } from './frontmatter';
 import { type Block, NestingError } from './grammar/blocks';
 import { type OpenLinks, references, type References } from './grammar/text';
-import type { DeserializeMdContext } from './mapping-types';
-import type { Nodes, Point, Position, RootContent } from './mdast';
+import { MarkdownPlugin } from './plugin';
 import {
+  getMarkdownTagRepair,
+  MARKDOWN_TAG_NAME,
+  readTaggedMarkdown,
+  sourcePoints,
+} from './read';
+import {
+  compileDetachedCodec,
+  compileEditorCodec,
+  createDecodeSession,
+  decodeIrRoots,
   getMarkdownParagraphLanding,
   getMarkdownParagraphType,
-  groupMarkdownInlineRuns,
+  groupInlineRuns,
   landsMarkdownParagraph,
+  type MarkdownCodec,
+  type MarkdownPart,
   readSurroundings,
-  UNLANDED_MARKDOWN_PARAGRAPH_TYPE,
-} from './paragraphs';
-import { getMarkdownParser, type MarkdownTree } from './parser';
-import { sourcePoints } from './read';
-import { resolveMarkdownReferences } from './references';
-import {
-  createConversionContext,
-  getMergedOptionsDeserialize,
-  type MarkdownRuntime,
-} from './runtime';
-import { cleanMarkdownDestinations } from './safety';
+  UNLANDED_PARAGRAPH_TYPE,
+} from './rules/codec';
+import { cleanMarkdownDestinations, readMathSafely } from './safety';
 import type {
   EditorDocumentValue,
-  MarkdownAstDecodePolicy,
+  IrNode,
+  IrPoint,
+  IrPosition,
+  IrRoot,
+  MarkdownDiagnostic,
   MarkdownDocumentParseResult,
   MarkdownFrontmatter,
-  MarkdownParsePolicy,
+  MarkdownParseLimits,
+  MarkdownParseOptions,
+  MarkdownPluginReference,
   MarkdownSliceParseResult,
-  MdRoot,
   Value,
 } from './types';
 
-/** Where a text stands in the source that it is a part of. */
 export type TextPlace = Readonly<{
-  /** The columns before its first line. */
   columns?: number;
-  /** Source that the text leaves out behind its line number `behind`. */
   gap?: Readonly<{ behind: number; lines: number; offset: number }>;
   lines: number;
   offset: number;
 }>;
-
-type TreeOptions = Readonly<{
-  /** The syntax nodes before this text, for the limit. */
+export type ConvertOptions = Readonly<{
   before?: number;
-  /** The source goes on below this text. */
   goesOn?: boolean;
+  inline?: boolean;
   place?: TextPlace;
+  previous?: IrNode | null;
   refs?: References;
-  /** One more block tag. */
-  tag?: string;
-  /** More text may follow. */
+  source?: string;
   unfinished?: OpenLinks;
 }>;
 
 const movePoint = (
-  { column, line, offset }: Point,
+  { column, line, offset }: IrPoint,
   { columns = 0, gap, lines, offset: before }: TextPlace
-): Point => {
-  const { lines: moreLines, offset: more } =
+): IrPoint => {
+  const { lines: ml, offset: mo } =
     gap && line > gap.behind ? gap : { lines: 0, offset: 0 };
-
   return {
     column: column + (line === 1 ? columns : 0),
-    line: line + lines + moreLines,
-    ...(offset === undefined ? {} : { offset: offset + before + more }),
+    line: line + lines + ml,
+    ...(offset === undefined ? {} : { offset: offset + before + mo }),
   };
 };
-
-const moveNodes = (node: Nodes, place: TextPlace): void => {
-  const move = ({ end, start }: Position): Position => ({
+const moveNodes = (node: IrNode, place: TextPlace) => {
+  const move = ({ end, start }: IrPosition): IrPosition => ({
     end: movePoint(end, place),
     start: movePoint(start, place),
   });
-  const { markdownTag: tag } = (node.data ?? {}) as {
-    markdownTag?: { close?: Position; open: Position };
-  };
-
+  const tag = (
+    node.data as
+      | { markdownTag?: { close?: IrPosition; open: IrPosition } }
+      | undefined
+  )?.markdownTag;
   if (node.position) node.position = move(node.position);
   if (tag) {
     tag.open = move(tag.open);
     if (tag.close) tag.close = move(tag.close);
   }
-  if ('children' in node) {
-    for (const child of node.children) moveNodes(child, place);
-  }
-};
-
-/**
- * Reads the tree of a text, with its limits checked and its addresses cleaned.
- * Throws after a report when the text goes over a limit.
- */
-export const readTree = (
-  runtime: MarkdownRuntime,
-  text: string,
-  { limits, lossPolicy, report, sourceLocation }: DeserializeMdContext,
-  { before, place, ...options }: TreeOptions = {}
-): MarkdownTree => {
-  const { maxDepth } = limits;
-  let read: MarkdownTree;
-
-  try {
-    read = getMarkdownParser(runtime).parse(text, {
-      from: place?.offset ? 0 : undefined,
-      maxDepth,
-      ...options,
-    });
-  } catch (error) {
-    if (!(error instanceof NestingError)) throw error;
-    reportMarkdownDepthLimit(maxDepth + 1, maxDepth, report);
-    throw new ReportedMarkdownFailureError();
-  }
-  const { tree } = read;
-
-  if (place) moveNodes(tree, place);
-  if (!checkMarkdownTreeLimits(tree, limits, report, before)) {
-    throw new ReportedMarkdownFailureError();
-  }
-  cleanMarkdownDestinations(tree, {
-    lossPolicy,
-    phase: 'parse',
-    report,
-    sourceLocation,
-  });
-
-  return read;
-};
-
-export type ConvertOptions = Omit<TreeOptions, 'tag'> &
-  Readonly<{
-    /** The text is one paragraph, so no HTML block decodes on its own. */
-    inline?: boolean;
-    /** The block before the text. */
-    previous?: RootContent | null;
-    /** The source that `text` is a part of. */
-    source?: string;
-  }>;
-
-type ConvertedText = MarkdownTree &
-  Readonly<{ parts: readonly MarkdownPart[] }>;
-
-/** Turns a text into nodes, or returns null after it reported a failure. */
-export const convertText = (
-  runtime: MarkdownRuntime,
-  text: string,
-  policy: MarkdownParsePolicy,
-  diagnostics: MarkdownDiagnostics,
-  { inline, previous, source = text, ...options }: ConvertOptions = {}
-): ConvertedText | null => {
-  const context: DeserializeMdContext = {
-    ...getMergedOptionsDeserialize(runtime, policy, diagnostics, source),
-    isUnfinished: !!options.unfinished,
-  };
-
-  try {
-    const read = readTree(runtime, text, context, options);
-    const { children } = read.tree;
-
-    return {
-      ...read,
-      parts: decodeRoots(
-        children,
-        inline
-          ? context
-          : {
-              ...context,
-              ...readSurroundings(read.tree, context),
-            },
-        previous
-      ),
-    };
-  } catch (error) {
-    if (error instanceof ReportedMarkdownFailureError) return null;
-    throw error;
-  }
+  for (const c of node.children ?? []) moveNodes(c, place);
 };
 
 export const nodesOf = (parts: readonly MarkdownPart[]): Descendant[] =>
   parts.flatMap(({ nodes }) => nodes);
+export const normalizeDocumentChildren = (
+  codec: MarkdownCodec,
+  children: readonly Descendant[]
+): ElementNode[] =>
+  groupInlineRuns(children, {
+    defaultEmpty: false,
+    isBlock: codec.schema.isBlock,
+    paragraphType: getMarkdownParagraphType(codec.registry),
+  });
 
-const reportUnlandedParagraph = (
-  diagnostics: MarkdownDiagnostics,
+const reportUnlanded = (
+  d: MarkdownDiagnostics,
   message: string,
   path?: readonly number[]
 ) =>
-  diagnostics.report({
+  d.report({
     action: 'dropped',
     code: 'markdown-unsupported-node',
     impact: 'lossy',
@@ -226,61 +146,33 @@ const reportUnlandedParagraph = (
     severity: 'error',
   });
 
-/** Whether the schema uses the type that Markdown reserves for its paragraphs. */
-export const checkUnlandedParagraphConflict = (
-  { registry, state }: MarkdownRuntime,
-  diagnostics: MarkdownDiagnostics
+export const checkUnlandedConflict = (
+  codec: MarkdownCodec,
+  d: MarkdownDiagnostics
 ): boolean => {
   if (
-    !landsMarkdownParagraph(registry) ||
-    !state.schema.element(UNLANDED_MARKDOWN_PARAGRAPH_TYPE)
+    !landsMarkdownParagraph(codec.registry) ||
+    !codec.schema.element(UNLANDED_PARAGRAPH_TYPE)
   ) {
     return false;
   }
-  reportUnlandedParagraph(
-    diagnostics,
-    `The schema declares "${UNLANDED_MARKDOWN_PARAGRAPH_TYPE}", which Markdown reserves for its own paragraph.`
+  reportUnlanded(
+    d,
+    `The schema declares "${UNLANDED_PARAGRAPH_TYPE}", which Markdown reserves for its own paragraph.`
   );
-
   return true;
-};
-
-/**
- * Checks the size of a source, and replaces each lone surrogate, which no file
- * can hold. Returns null after it reported a failure.
- */
-export const admitSource = (
-  source: string,
-  { limits, lossPolicy }: MarkdownParsePolicy,
-  diagnostics: MarkdownDiagnostics
-): string | null => {
-  const { maxBytes } = resolveTextParseLimits('Markdown', limits);
-
-  if (
-    reportMarkdownByteLimit(utf8ByteLength(source).bytes, maxBytes, diagnostics)
-  ) {
-    return null;
-  }
-  if (source.isWellFormed()) return source;
-  const isAllowed = resolveLossPolicy(lossPolicy) === 'allow';
-
-  reportMalformedText(source, isAllowed, diagnostics);
-
-  return isAllowed ? source.toWellFormed() : null;
 };
 
 export const reportMalformedText = (
   source: string,
   isAllowed: boolean,
-  diagnostics: MarkdownDiagnostics
-): void => {
+  d: MarkdownDiagnostics
+) => {
   const text = source.toWellFormed();
   let at = 0;
-
   while (source[at] === text[at]) at += 1;
   const point = sourcePoints(source);
-
-  diagnostics.report({
+  d.report({
     code: 'markdown-malformed-text',
     impact: 'lossy',
     message: 'Markdown has a lone UTF-16 surrogate, which U+FFFD replaces.',
@@ -289,551 +181,862 @@ export const reportMalformedText = (
   });
 };
 
-const convertSource = (
-  runtime: MarkdownRuntime,
-  source: string,
-  policy: MarkdownParsePolicy,
-  diagnostics: MarkdownDiagnostics,
-  options?: ConvertOptions & Readonly<{ text?: string }>
-): ConvertedText | null => {
-  if (checkUnlandedParagraphConflict(runtime, diagnostics)) return null;
-  const { text = source, ...rest } = options ?? {};
-  const read = convertText(runtime, text, policy, diagnostics, {
-    source,
-    ...rest,
-  });
-
-  return read && !diagnostics.failure() ? read : null;
+const prepare = (
+  codec: MarkdownCodec,
+  input: string,
+  options: Pick<MarkdownParseOptions, 'limits' | 'lossPolicy'>
+) => {
+  const lossPolicy = resolveLossPolicy(options.lossPolicy);
+  const limits = resolveTextParseLimits('Markdown', options.limits);
+  const d = new MarkdownDiagnostics();
+  let source: string | null = input;
+  if (
+    reportMarkdownByteLimit(utf8ByteLength(input).bytes, limits.maxBytes, d)
+  ) {
+    source = null;
+  } else if (!input.isWellFormed()) {
+    reportMalformedText(input, lossPolicy === 'allow', d);
+    source = lossPolicy === 'allow' ? input.toWellFormed() : null;
+  }
+  if (source !== null && checkUnlandedConflict(codec, d)) source = null;
+  return { d, limits, lossPolicy, source };
 };
 
-/** The blocks of converted nodes, with a paragraph around each inline run. */
-export const normalizeDocumentChildren = (
-  { registry, state }: MarkdownRuntime,
-  children: readonly Descendant[]
-): ElementNode[] =>
-  groupMarkdownInlineRuns(children, {
-    isBlock: (node) => !state.schema.isInline(node),
-    paragraphType: getMarkdownParagraphType(registry),
+const fail = (d: MarkdownDiagnostics) =>
+  Object.freeze({
+    diagnostics: assertErrorFirstDiagnostics('Markdown', d.all()),
+    ok: false as const,
+  });
+const okSlice = (
+  content: readonly Descendant[],
+  d: MarkdownDiagnostics
+): MarkdownSliceParseResult =>
+  Object.freeze({
+    diagnostics: d.warnings(),
+    ok: true,
+    slice: Object.freeze({ content, openEnd: 0, openStart: 0 }),
   });
 
-const findMarkdownParagraph = (
+const findUnlanded = (
   nodes: readonly Descendant[],
   path: readonly number[]
 ): readonly number[] | undefined => {
-  for (const [index, node] of nodes.entries()) {
-    if (!isElementNode(node)) continue;
-    if (node.type === UNLANDED_MARKDOWN_PARAGRAPH_TYPE) return [...path, index];
-
-    const found = findMarkdownParagraph(node.children, [...path, index]);
-
-    if (found) return found;
+  for (const [i, n] of nodes.entries()) {
+    if (!isElementNode(n)) continue;
+    if (n.type === UNLANDED_PARAGRAPH_TYPE) return [...path, i];
+    const nested = findUnlanded(n.children, [...path, i]);
+    if (nested) return nested;
   }
-
   return undefined;
 };
 
-const reportSchemaInvalid = (
-  error: unknown,
-  diagnostics: MarkdownDiagnostics
-) => {
+export const checkParagraphsLand = (
+  codec: MarkdownCodec,
+  nodes: readonly Descendant[],
+  d: MarkdownDiagnostics
+): boolean => {
+  const unlanded =
+    landsMarkdownParagraph(codec.registry) && findUnlanded(nodes, []);
+  if (!unlanded) return true;
+  reportUnlanded(
+    d,
+    'No paragraph plugin is installed, and only a document parse lands a Markdown paragraph.',
+    unlanded
+  );
+  return false;
+};
+
+const reportSchemaInvalid = (error: unknown, d: MarkdownDiagnostics) => {
   if (!(error instanceof EditorSchemaValidationError)) throw error;
-  const rawDiags = (
-    error as unknown as {
-      readonly diagnostics?: ReadonlyArray<{
-        readonly message: string;
-        readonly path: readonly number[];
-        readonly property?: { readonly key: string };
-        readonly root: string | null;
+  const first = (
+    error as {
+      diagnostics?: ReadonlyArray<{
+        message: string;
+        path: readonly number[];
+        property?: { key: string };
+        root: string | null;
       }>;
     }
-  ).diagnostics;
-  const schema = rawDiags?.[0] ?? {
+  ).diagnostics?.[0] ?? {
     message: error.message,
     path: [] as readonly number[],
     root: null,
   };
-
-  diagnostics.report({
+  d.report({
     code: 'markdown-schema-invalid',
-    message: schema.message,
+    message: first.message,
     model: Object.freeze({
-      path: schema.path,
-      ...(schema.property ? { property: schema.property.key } : {}),
-      ...(schema.root === null ? {} : { root: schema.root }),
+      path: first.path,
+      ...(first.property ? { property: first.property.key } : {}),
+      ...(first.root === null ? {} : { root: first.root }),
     }),
-    schema,
+    schema: first,
     severity: 'error',
   });
 };
 
-export const failedMarkdownParse = (diagnostics: MarkdownDiagnostics) =>
-  Object.freeze({
-    diagnostics: assertErrorFirstDiagnostics('Markdown', diagnostics.all()),
-    ok: false as const,
-  });
-
-/** Whether no Markdown paragraph is left without a block to land in. */
-export const checkParagraphsLand = (
-  { registry }: MarkdownRuntime,
-  nodes: readonly Descendant[],
-  diagnostics: MarkdownDiagnostics
-): boolean => {
-  const unlanded =
-    landsMarkdownParagraph(registry) && findMarkdownParagraph(nodes, []);
-
-  if (!unlanded) return true;
-  reportUnlandedParagraph(
-    diagnostics,
-    'No paragraph plugin is installed, and only a document parse lands a Markdown paragraph.',
-    unlanded
-  );
-
-  return false;
-};
-
 export const checkFragment = (
-  { state }: MarkdownRuntime,
+  codec: MarkdownCodec,
   nodes: readonly Descendant[],
-  diagnostics: MarkdownDiagnostics
+  d: MarkdownDiagnostics
 ): boolean => {
   try {
-    state.schema.assertFragment(nodes);
+    codec.schema.assertFragment(nodes);
+    return true;
   } catch (error) {
-    reportSchemaInvalid(error, diagnostics);
-
+    reportSchemaInvalid(error, d);
     return false;
   }
-
-  return true;
 };
 
-/** The frozen blocks of converted nodes, or null when the schema refuses them. */
-export const deliverBlocks = (
-  runtime: MarkdownRuntime,
-  parsed: readonly Descendant[],
-  diagnostics: MarkdownDiagnostics
-): readonly Descendant[] | null => {
-  const { content } = ContentSlice.closed(
-    normalizeDocumentChildren(runtime, parsed)
+export const convertMarkdownText = (
+  codec: MarkdownCodec,
+  text: string,
+  limits: MarkdownParseLimits,
+  lossPolicy: 'allow' | 'reject',
+  diagnostics: MarkdownDiagnostics,
+  {
+    before,
+    goesOn,
+    inline,
+    place,
+    previous,
+    refs,
+    source = text,
+    unfinished,
+  }: ConvertOptions = {}
+): Readonly<{
+  growing: Block | null;
+  parts: readonly MarkdownPart[];
+  tree: IrRoot;
+  unsure: number;
+}> | null => {
+  const session = createDecodeSession(
+    codec,
+    source,
+    limits,
+    lossPolicy,
+    diagnostics,
+    { isUnfinished: !!unfinished }
   );
-
-  return checkParagraphsLand(runtime, content, diagnostics) &&
-    checkFragment(runtime, content, diagnostics)
-    ? content
-    : null;
+  try {
+    let read: ReturnType<typeof readTaggedMarkdown>;
+    try {
+      read = readTaggedMarkdown(text, codec.syntax, {
+        from: place?.offset ? 0 : undefined,
+        goesOn,
+        maxDepth: limits.maxDepth,
+        refs,
+        unfinished,
+      });
+    } catch (error) {
+      if (!(error instanceof NestingError)) throw error;
+      reportMarkdownDepthLimit(
+        limits.maxDepth + 1,
+        limits.maxDepth,
+        diagnostics.report
+      );
+      throw new ReportedMarkdownFailureError();
+    }
+    const { tree } = read;
+    readMathSafely(tree);
+    if (place) moveNodes(tree, place);
+    if (!checkMarkdownTreeLimits(tree, limits, diagnostics.report, before)) {
+      throw new ReportedMarkdownFailureError();
+    }
+    cleanMarkdownDestinations(tree, {
+      lossPolicy,
+      phase: 'parse',
+      report: diagnostics.report,
+      sourceLocation: session.sourceLocation,
+    });
+    return {
+      growing: read.growing,
+      parts: decodeIrRoots(
+        tree.children,
+        inline ? session : { ...session, ...readSurroundings(tree, codec) },
+        previous
+      ),
+      tree,
+      unsure: read.unsure,
+    };
+  } catch (error) {
+    if (error instanceof ReportedMarkdownFailureError) return null;
+    throw error;
+  }
 };
 
-const landMarkdownParagraphs = (
-  runtime: MarkdownRuntime,
+const landParagraphs = (
+  codec: MarkdownCodec,
   children: readonly ElementNode[],
-  diagnostics: MarkdownDiagnostics
-): ElementNode[] => {
-  const { schema } = runtime.state;
-
-  return children.map((node, index) => {
-    if (node.type !== UNLANDED_MARKDOWN_PARAGRAPH_TYPE) {
-      const nested = findMarkdownParagraph(node.children, [index]);
-
+  d: MarkdownDiagnostics
+): ElementNode[] =>
+  children.map((node, index) => {
+    if (node.type !== UNLANDED_PARAGRAPH_TYPE) {
+      const nested = findUnlanded(node.children, [index]);
       if (nested) {
-        reportUnlandedParagraph(
-          diagnostics,
+        reportUnlanded(
+          d,
           `No paragraph plugin is installed, so a Markdown paragraph inside "${node.type}" has no block to land in.`,
           nested
         );
       }
-
       return node;
     }
-
-    const fallback = getMarkdownParagraphLanding(schema, index);
-
+    const fb = getMarkdownParagraphLanding(codec.schema, index);
     if (
-      !fallback ||
+      !fb ||
       node.children.some(
-        (child) =>
-          isElementNode(child) &&
-          !schema.allowsElementType(fallback.type, child.type)
+        (c) =>
+          isElementNode(c) && !codec.schema.allowsElementType(fb.type, c.type)
       )
     ) {
-      reportUnlandedParagraph(
-        diagnostics,
+      reportUnlanded(
+        d,
         `No paragraph plugin is installed, and the root's default block at position ${index} cannot hold a Markdown paragraph's text.`,
         [index]
       );
-
       return node;
     }
-
-    const { children: inline, type: _type, ...properties } = node;
+    const { children: inline, type: _t, ...props } = node;
     const kept: Record<string, unknown> = {};
-
-    for (const [key, value] of Object.entries(properties)) {
-      if (schema.property({ key, placement: 'element', type: fallback.type })) {
-        kept[key] = value;
-        continue;
+    for (const [k, v] of Object.entries(props)) {
+      if (
+        codec.schema.property({ key: k, placement: 'element', type: fb.type })
+      ) {
+        kept[k] = v;
+      } else {
+        d.report({
+          code: 'markdown-property-omitted',
+          impact: 'lossy',
+          key: k,
+          message: `Markdown paragraph property "${k}" is not declared on "${fb.type}" and was omitted.`,
+          model: Object.freeze({ path: [index], property: k }),
+          owner: 'markdown',
+          phase: 'parse',
+          reason: 'unsupported',
+          severity: 'warning',
+        });
       }
-      diagnostics.report({
-        code: 'markdown-property-omitted',
-        impact: 'lossy',
-        key,
-        message: `Markdown paragraph property "${key}" is not declared on "${fallback.type}" and was omitted.`,
-        model: Object.freeze({ path: [index], property: key }),
-        owner: 'markdown',
-        phase: 'parse',
-        reason: 'unsupported',
-        severity: 'warning',
-      });
     }
-
-    return { ...fallback, ...kept, children: inline };
+    return { ...fb, ...kept, children: inline };
   });
-};
-
-const fitMarkdownDocument = (
-  runtime: MarkdownRuntime,
-  document: EditorDocumentValue,
-  { lossPolicy }: MarkdownParsePolicy,
-  diagnostics: MarkdownDiagnostics
-) => {
-  const report = runtime.state.schema.fitDocumentWithReport(document);
-
-  for (const repair of report.repairs) {
-    diagnostics.report({
-      code: 'markdown-schema-repair',
-      impact: repair.impact,
-      inputs: Object.freeze(repair.inputs.map(repairLocation)),
-      message:
-        repair.impact === 'lossy'
-          ? repair.message
-          : `Markdown schema fitting applied "${repair.code}".`,
-      outputs: Object.freeze(repair.outputs.map(repairLocation)),
-      owner: repair.owner,
-      repair: repair.code,
-      severity:
-        repair.impact === 'lossy' && lossPolicy !== 'allow'
-          ? 'error'
-          : 'warning',
-    });
-  }
-
-  return report.document;
-};
 
 const deliverDocument = <V extends Value>(
-  runtime: MarkdownRuntime,
-  policy: MarkdownParsePolicy,
-  frontmatter: MarkdownFrontmatter | null,
+  codec: MarkdownCodec,
+  lossPolicy: 'allow' | 'reject',
+  fm: MarkdownFrontmatter | null,
   blocks: readonly ElementNode[],
-  diagnostics: MarkdownDiagnostics
+  d: MarkdownDiagnostics
 ): MarkdownDocumentParseResult<V> => {
-  // Fitting copies the blocks, so a document parse needs no frozen snapshot.
   const input = Object.freeze({
-    children: landsMarkdownParagraph(runtime.registry)
-      ? landMarkdownParagraphs(runtime, blocks, diagnostics)
+    children: landsMarkdownParagraph(codec.registry)
+      ? landParagraphs(codec, blocks, d)
       : blocks,
-    ...(frontmatter
+    ...(fm
       ? {
           meta: {
-            [MARKDOWN_FRONTMATTER_KEY]: {
-              format: frontmatter.format,
-              value: frontmatter.value,
-            },
+            [MARKDOWN_FRONTMATTER_KEY]: { format: fm.format, value: fm.value },
           },
         }
       : {}),
   });
   let document: EditorDocumentValue | undefined;
-
-  if (!diagnostics.failure()) {
+  if (!d.failure()) {
     try {
-      document = fitMarkdownDocument(runtime, input, policy, diagnostics);
-      if (!diagnostics.failure()) {
-        runtime.state.schema.assertDocument(document);
+      const report = codec.schema.fitDocumentWithReport(input);
+      for (const r of report.repairs) {
+        d.report({
+          code: 'markdown-schema-repair',
+          impact: r.impact,
+          inputs: Object.freeze(
+            r.inputs.map(repairLocation as (i: unknown) => never)
+          ),
+          message:
+            r.impact === 'lossy'
+              ? r.message
+              : `Markdown schema fitting applied "${r.code}".`,
+          outputs: Object.freeze(
+            r.outputs.map(repairLocation as (i: unknown) => never)
+          ),
+          owner: r.owner,
+          repair: r.code,
+          severity:
+            r.impact === 'lossy' && lossPolicy !== 'allow'
+              ? 'error'
+              : 'warning',
+        });
       }
+      ({ document } = report);
+      if (!d.failure()) codec.schema.assertDocument(document);
     } catch (error) {
-      reportSchemaInvalid(error, diagnostics);
+      reportSchemaInvalid(error, d);
     }
   }
-  if (!document || diagnostics.failure()) {
-    return failedMarkdownParse(diagnostics);
-  }
-
-  return Object.freeze({
-    diagnostics: diagnostics.warnings(),
-    document: document as EditorDocumentValue<V>,
-    ok: true,
-  });
+  return !document || d.failure()
+    ? fail(d)
+    : Object.freeze({
+        diagnostics: d.warnings(),
+        document: document as EditorDocumentValue<V>,
+        ok: true,
+      });
 };
 
-export const decodeMdastWithRuntime = <V extends Value = Value>(
-  runtime: MarkdownRuntime,
-  ast: MdRoot,
-  options: MarkdownAstDecodePolicy = {}
-): MarkdownDocumentParseResult<V> => {
-  assertOptionsObject('Markdown AST decode', options, true);
-  const lossPolicy = resolveLossPolicy(options.lossPolicy);
-  const limits = resolveMdastDecodeLimits(options.limits);
-  const diagnostics = new MarkdownDiagnostics();
-  const { report } = diagnostics;
-  const failed = () => failedMarkdownParse(diagnostics);
-
-  if (checkUnlandedParagraphConflict(runtime, diagnostics)) return failed();
-  const cloned = cloneValidatedMdast(ast, limits, lossPolicy, report);
-
-  if (!cloned || diagnostics.failure()) return failed();
-  const { characters, root } = cloned;
-  const frontmatter = extractLeadingFrontmatterFromMdast(
-    root,
-    lossPolicy,
-    report
-  );
-
-  if (diagnostics.failure()) return failed();
-  resolveMarkdownReferences(root, {
-    initialCharacters: characters,
-    lossPolicy,
-    maxCharacters: limits.maxCharacters,
-    normalize: true,
-    report,
-    unwrapUnresolved: true,
-  });
-  if (diagnostics.failure()) return failed();
-  cleanMarkdownDestinations(root, { lossPolicy, phase: 'parse', report });
-  if (diagnostics.failure()) return failed();
-  let parts: readonly MarkdownPart[];
-
-  try {
-    const context = createConversionContext(runtime);
-
-    parts = decodeRoots(root.children, {
-      ...context,
-      ...readSurroundings(root, { ...context, mappings: runtime.formats }),
-      limits: {
-        maxBytes: limits.maxCharacters,
-        maxDepth: limits.maxDepth,
-        maxNodes: limits.maxNodes,
-      },
-      lossPolicy,
-      mappings: runtime.formats,
-      report,
-      sourceLocation: () => undefined,
-      state: runtime.state,
-      textWire: false,
-    });
-  } catch (error) {
-    if (error instanceof ReportedMarkdownFailureError) return failed();
-    throw error;
-  }
-  if (diagnostics.failure()) return failed();
-
-  return deliverDocument<V>(
-    runtime,
-    { lossPolicy },
-    frontmatter,
-    normalizeDocumentChildren(runtime, nodesOf(parts)),
-    diagnostics
-  );
-};
-
-const checkPolicy = (label: string, policy: MarkdownParsePolicy): void => {
-  assertOptionsObject(label, policy, true);
-  resolveLossPolicy(policy.lossPolicy);
-  resolveTextParseLimits('Markdown', policy.limits);
-};
-
-/** Parses a document, and also returns its blocks and what the reader found. */
 export const readMarkdownDocument = <V extends Value = Value>(
-  runtime: MarkdownRuntime,
+  codec: MarkdownCodec,
   input: string,
-  policy: MarkdownParsePolicy = {}
-): Readonly<{
-  blocks: readonly ElementNode[];
-  growing: Block | null;
-  parts: readonly MarkdownPart[];
-  refs: References;
-  result: MarkdownDocumentParseResult<V>;
-  /** Where the first line starts that text below the source could still change. */
-  unsure: number;
-}> => {
-  checkPolicy('Markdown parse', policy);
-  const diagnostics = new MarkdownDiagnostics();
-  const source = admitSource(input, policy, diagnostics);
-  const frontmatter = source === null ? null : readMarkdownFrontmatter(source);
+  options: Pick<MarkdownParseOptions, 'limits' | 'lossPolicy'> = {}
+) => {
+  const { d, limits, lossPolicy, source } = prepare(codec, input, options);
+  const fm = source === null ? null : readMarkdownFrontmatter(source);
   const refs = references();
   const read =
     source === null
       ? null
-      : convertSource(runtime, source, policy, diagnostics, {
-          refs,
-          text: frontmatter
-            ? blankMarkdownFrontmatter(source, frontmatter.end)
-            : source,
-        });
-
-  if (!read) {
+      : convertMarkdownText(
+          codec,
+          fm ? blankMarkdownFrontmatter(source, fm.end) : source,
+          limits,
+          lossPolicy,
+          d,
+          { refs, source }
+        );
+  if (!read || d.failure()) {
     return {
-      blocks: [],
-      growing: null,
-      parts: [],
+      blocks: [] as ElementNode[],
+      growing: null as Block | null,
+      parts: [] as MarkdownPart[],
       refs,
-      result: failedMarkdownParse(diagnostics),
+      result: fail(d) as MarkdownDocumentParseResult<V>,
       unsure: 0,
     };
   }
-  const { growing, parts, unsure } = read;
-  const blocks = normalizeDocumentChildren(runtime, nodesOf(parts));
-
+  const blocks = normalizeDocumentChildren(codec, nodesOf(read.parts));
   return {
     blocks,
-    growing,
-    parts,
+    growing: read.growing,
+    parts: read.parts,
     refs,
-    unsure,
-    result: deliverDocument<V>(
-      runtime,
-      policy,
-      frontmatter,
-      blocks,
-      diagnostics
-    ),
+    result: deliverDocument<V>(codec, lossPolicy, fm, blocks, d),
+    unsure: read.unsure,
   };
 };
 
-export const parseMarkdownDocumentWithRuntime = <V extends Value = Value>(
-  runtime: MarkdownRuntime,
-  source: string,
-  policy?: MarkdownParsePolicy
-): MarkdownDocumentParseResult<V> =>
-  readMarkdownDocument<V>(runtime, source, policy).result;
-
-/** Parses a slice, and also returns the blocks of its source. */
 export const readMarkdownSlice = (
-  runtime: MarkdownRuntime,
+  codec: MarkdownCodec,
   input: string,
-  policy: MarkdownParsePolicy = {}
+  options: Pick<MarkdownParseOptions, 'limits' | 'lossPolicy'> = {}
 ): Readonly<{
   parts: readonly MarkdownPart[];
   result: MarkdownSliceParseResult;
 }> => {
-  checkPolicy('Markdown slice parse', policy);
-  const diagnostics = new MarkdownDiagnostics();
-  const source = admitSource(input, policy, diagnostics);
-  const parts =
-    (source !== null &&
-      convertSource(runtime, source, policy, diagnostics)?.parts) ||
-    null;
-  const content = parts && deliverBlocks(runtime, nodesOf(parts), diagnostics);
-
-  if (!content) {
-    return { parts: [], result: failedMarkdownParse(diagnostics) };
-  }
-
-  return {
-    parts,
-    result: Object.freeze({
-      diagnostics: diagnostics.warnings(),
-      ok: true,
-      slice: Object.freeze({ content, openEnd: 0, openStart: 0 }),
-    }),
-  };
+  const { d, limits, lossPolicy, source } = prepare(codec, input, options);
+  const read =
+    source === null
+      ? null
+      : convertMarkdownText(codec, source, limits, lossPolicy, d);
+  if (!read || d.failure()) return { parts: [], result: fail(d) };
+  const { content } = ContentSlice.closed(
+    normalizeDocumentChildren(codec, nodesOf(read.parts))
+  );
+  return !checkParagraphsLand(codec, content, d) ||
+    !checkFragment(codec, content, d)
+    ? { parts: [], result: fail(d) }
+    : { parts: read.parts, result: okSlice(content, d) };
 };
 
-export const parseMarkdownSliceWithRuntime = (
-  runtime: MarkdownRuntime,
-  source: string,
-  policy?: MarkdownParsePolicy
-): MarkdownSliceParseResult =>
-  readMarkdownSlice(runtime, source, policy).result;
-
-const whitespace = (text: string): Descendant[] => (text ? [{ text }] : []);
-
-/** Splits inline source into its content and the space around it. */
-export const splitInline = (
-  source: string
-): Readonly<{
-  end: Descendant[];
-  place: TextPlace;
-  start: Descendant[];
-  text: string;
-}> => {
+const ws = (t: string): Descendant[] => (t ? [{ text: t }] : []);
+export const splitInlineSource = (source: string) => {
   const from = source.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
   const body = source.slice(from);
   const text = body.trimStart();
   const space = body.slice(0, body.length - text.length);
   const lines = space.split(/\r\n?|\n/);
   const last = lines.pop() ?? '';
-
   return {
-    end: whitespace(text.slice(text.trimEnd().length)),
+    end: ws(text.slice(text.trimEnd().length)),
     place: {
-      columns: last.length + (lines.length > 0 ? 0 : from),
+      columns: last.length + (lines.length ? 0 : from),
       lines: lines.length,
       offset: from + space.length,
     },
-    start: whitespace(space),
+    start: ws(space),
     text,
   };
 };
 
-/** The content of the one paragraph that inline source may have. */
-export const deliverInline = (
-  runtime: MarkdownRuntime,
+export const deliverInlineNodes = (
+  codec: MarkdownCodec,
   parts: readonly MarkdownPart[],
-  diagnostics: MarkdownDiagnostics
+  d: MarkdownDiagnostics
 ): readonly Descendant[] | null => {
-  const blocks = normalizeDocumentChildren(runtime, nodesOf(parts));
+  const blocks = normalizeDocumentChildren(codec, nodesOf(parts));
   const [block] = blocks;
-
   if (
     blocks.length === 1 &&
-    block.type === getMarkdownParagraphType(runtime.registry)
+    block.type === getMarkdownParagraphType(codec.registry)
   ) {
     return block.children;
   }
-  diagnostics.report({
+  d.report({
     actual: blocks.length,
     code: 'markdown-inline-blocks',
     message:
       blocks.length > 1
-        ? `Inline Markdown produced ${blocks.length} blocks. Use parseSlice for block content.`
-        : `Inline Markdown produced a "${block?.type}" block. Use parseSlice for block content.`,
+        ? `Inline Markdown produced ${blocks.length} blocks. Use mode: 'slice' for block content.`
+        : blocks.length === 0
+          ? "Inline Markdown produced 0 blocks. Use mode: 'slice' for block content."
+          : `Inline Markdown produced a "${block?.type}" block. Use mode: 'slice' for block content.`,
     severity: 'error',
   });
-
   return null;
 };
 
-export const parseMarkdownInlineWithRuntime = (
-  runtime: MarkdownRuntime,
+export const parseMarkdownInlineWithCodec = (
+  codec: MarkdownCodec,
   input: string,
-  policy: MarkdownParsePolicy = {}
+  options: Pick<MarkdownParseOptions, 'limits' | 'lossPolicy'> = {}
 ): MarkdownSliceParseResult => {
-  checkPolicy('Markdown inline parse', policy);
-  const diagnostics = new MarkdownDiagnostics();
-  const source = admitSource(input, policy, diagnostics);
-
-  if (source === null) return failedMarkdownParse(diagnostics);
-  const { end, place, start, text } = splitInline(source);
-  let children: readonly Descendant[] = start;
-
-  if (text) {
-    const read = convertSource(runtime, source, policy, diagnostics, {
-      inline: true,
-      place,
-      text: text.trimEnd(),
-    });
-    const content = read && deliverInline(runtime, read.parts, diagnostics);
-
-    if (!content) return failedMarkdownParse(diagnostics);
-    children = [...start, ...content, ...end];
-    if (!checkFragment(runtime, children, diagnostics)) {
-      return failedMarkdownParse(diagnostics);
-    }
+  const { d, limits, lossPolicy, source } = prepare(codec, input, options);
+  if (source === null) return fail(d);
+  const { end, place, start, text } = splitInlineSource(source);
+  const trimmed = text.trimEnd();
+  if (!trimmed) {
+    const content = Object.freeze([...start, ...end]);
+    return checkFragment(codec, content, d) ? okSlice(content, d) : fail(d);
   }
+  const read = convertMarkdownText(codec, trimmed, limits, lossPolicy, d, {
+    inline: true,
+    place,
+    source,
+  });
+  const inline =
+    read && !d.failure() ? deliverInlineNodes(codec, read.parts, d) : null;
+  if (!inline) return fail(d);
+  const { content } = ContentSlice.closed([...start, ...inline, ...end]);
+  return checkFragment(codec, content, d) ? okSlice(content, d) : fail(d);
+};
 
-  return Object.freeze({
-    diagnostics: diagnostics.warnings(),
-    ok: true,
-    slice: ContentSlice.closed(children),
+type MarkdownPlaceholderSegment =
+  | Readonly<{ kind: 'nodes'; nodes: readonly ElementNode[] }>
+  | Readonly<{ kind: 'placeholder'; ref: string }>;
+
+export type MarkdownPlaceholderParseResult =
+  | Readonly<{
+      diagnostics: readonly MarkdownDiagnostic[];
+      ok: true;
+      segments: readonly MarkdownPlaceholderSegment[];
+    }>
+  | Readonly<{
+      diagnostics: readonly MarkdownDiagnostic[];
+      ok: false;
+    }>;
+
+const isPlaceholderFlowNode = (node: IrNode, tag: string): boolean =>
+  node.type === 'mdxJsxFlowElement' && node.name === tag;
+
+const isPlaceholderHtmlMatch = (html: string, tag: string): boolean => {
+  const escaped = tag.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`<\\/?${escaped}(?=[\\s/>]|$)`, 'i').test(html);
+};
+
+const reportPlaceholderError = (
+  d: MarkdownDiagnostics,
+  tag: string,
+  message: string,
+  node?: IrNode,
+  sourceLocation?: (
+    n: IrNode
+  ) => ReturnType<ReturnType<typeof createDecodeSession>['sourceLocation']>
+) => {
+  const source = node && sourceLocation ? sourceLocation(node) : undefined;
+  d.report({
+    action: 'dropped',
+    code: 'markdown-unsupported-node',
+    impact: 'lossy',
+    message,
+    nodeType: tag,
+    owner: 'markdown',
+    phase: 'parse',
+    severity: 'error',
+    ...(source ? { source } : {}),
   });
 };
+
+const readPlaceholderRef = (
+  node: IrNode,
+  tag: string,
+  source: string,
+  d: MarkdownDiagnostics,
+  sourceLocation: ReturnType<typeof createDecodeSession>['sourceLocation']
+): string | null => {
+  if (getMarkdownTagRepair(node)) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag <${tag}> must be self-closing and properly balanced.`,
+      node,
+      sourceLocation
+    );
+    return null;
+  }
+  if ((node.children?.length ?? 0) > 0) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag <${tag}> cannot contain nested content.`,
+      node,
+      sourceLocation
+    );
+    return null;
+  }
+  const startOffset = node.position?.start.offset;
+  const endOffset = node.position?.end.offset;
+  if (
+    typeof startOffset === 'number' &&
+    typeof endOffset === 'number' &&
+    !source.slice(startOffset, endOffset).trimEnd().endsWith('/>')
+  ) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag <${tag}> must be self-closing.`,
+      node,
+      sourceLocation
+    );
+    return null;
+  }
+  const attrs = node.attributes ?? [];
+  if (attrs.length !== 1) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag <${tag}> must declare exactly one string "ref" attribute.`,
+      node,
+      sourceLocation
+    );
+    return null;
+  }
+  const [attr] = attrs;
+  if (
+    attr?.type !== 'mdxJsxAttribute' ||
+    attr.name !== 'ref' ||
+    typeof attr.value !== 'string' ||
+    attr.value.length === 0
+  ) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag <${tag}> must declare a non-empty string "ref" attribute.`,
+      node,
+      sourceLocation
+    );
+    return null;
+  }
+  return attr.value;
+};
+
+const assertNoNestedPlaceholder = (
+  node: IrNode,
+  tag: string,
+  d: MarkdownDiagnostics,
+  sourceLocation: ReturnType<typeof createDecodeSession>['sourceLocation']
+): void => {
+  if (node.type === 'mdxJsxTextElement' && node.name === tag) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag <${tag}> cannot appear inline or inside a table cell.`,
+      node,
+      sourceLocation
+    );
+    return;
+  }
+  if (node.type === 'mdxJsxFlowElement' && node.name === tag) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag <${tag}> cannot appear nested inside another block.`,
+      node,
+      sourceLocation
+    );
+    return;
+  }
+  if (node.type === 'html' && isPlaceholderHtmlMatch(node.value ?? '', tag)) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag <${tag}> is misplaced or unmatched.`,
+      node,
+      sourceLocation
+    );
+    return;
+  }
+  for (const child of node.children ?? []) {
+    assertNoNestedPlaceholder(child, tag, d, sourceLocation);
+  }
+};
+
+const splitListPlaceholders = (
+  list: IrNode,
+  tag: string,
+  source: string,
+  d: MarkdownDiagnostics,
+  sourceLocation: ReturnType<typeof createDecodeSession>['sourceLocation'],
+  pushPlaceholder: (ref: string) => void,
+  pushIr: (node: IrNode) => void
+): void => {
+  let pending: IrNode[] = [];
+  let itemOffset = 0;
+  let runStart = 0;
+  const flush = () => {
+    if (!pending.length) return;
+    const start =
+      list.ordered && typeof list.start === 'number'
+        ? list.start + runStart
+        : list.start;
+    pushIr({
+      ...list,
+      children: pending,
+      ...(list.ordered ? { start } : {}),
+    });
+    pending = [];
+  };
+  for (const item of list.children ?? []) {
+    const kids = item.children ?? [];
+    const first = kids[0];
+    const second = kids[1];
+    const isBare =
+      kids.length === 1 && !!first && isPlaceholderFlowNode(first, tag);
+    const isWithSublist =
+      kids.length === 2 &&
+      !!first &&
+      isPlaceholderFlowNode(first, tag) &&
+      second?.type === 'list';
+    if (isBare || isWithSublist) {
+      flush();
+      const ref = readPlaceholderRef(first, tag, source, d, sourceLocation);
+      if (ref !== null) pushPlaceholder(ref);
+      if (isWithSublist && second) {
+        splitListPlaceholders(
+          second,
+          tag,
+          source,
+          d,
+          sourceLocation,
+          pushPlaceholder,
+          pushIr
+        );
+      }
+      itemOffset += 1;
+      runStart = itemOffset;
+      continue;
+    }
+    assertNoNestedPlaceholder(item, tag, d, sourceLocation);
+    if (!pending.length) runStart = itemOffset;
+    pending.push(item);
+    itemOffset += 1;
+  }
+  flush();
+};
+
+/** Parses Markdown with top-level/list-item self-closing placeholder tags in a single pass. */
+export const parseMarkdownPlaceholders = (
+  editor: Editor,
+  input: string,
+  options: Pick<MarkdownParseOptions, 'limits' | 'lossPolicy'> &
+    Readonly<{ tag: string }>
+): MarkdownPlaceholderParseResult => {
+  const codec = compileEditorCodec(editor);
+  const { d, limits, lossPolicy, source } = prepare(codec, input, options);
+  const { tag } = options;
+  if (!MARKDOWN_TAG_NAME.test(tag)) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag "${tag}" must match ${MARKDOWN_TAG_NAME}.`
+    );
+    return fail(d);
+  }
+  if (codec.tags.has(tag)) {
+    reportPlaceholderError(
+      d,
+      tag,
+      `Placeholder tag "${tag}" collides with an already registered Markdown tag.`
+    );
+    return fail(d);
+  }
+  if (source === null) return fail(d);
+
+  const session = createDecodeSession(codec, source, limits, lossPolicy, d);
+  const syntax = {
+    ...codec.syntax,
+    tags: new Map([...(codec.syntax.tags ?? []), [tag, 'block' as const]]),
+  };
+  let tree: IrRoot;
+  try {
+    try {
+      ({ tree } = readTaggedMarkdown(source, syntax, {
+        maxDepth: limits.maxDepth,
+      }));
+    } catch (error) {
+      if (!(error instanceof NestingError)) throw error;
+      reportMarkdownDepthLimit(limits.maxDepth + 1, limits.maxDepth, d.report);
+      throw new ReportedMarkdownFailureError();
+    }
+    readMathSafely(tree);
+    if (!checkMarkdownTreeLimits(tree, limits, d.report)) {
+      throw new ReportedMarkdownFailureError();
+    }
+    cleanMarkdownDestinations(tree, {
+      lossPolicy,
+      phase: 'parse',
+      report: d.report,
+      sourceLocation: session.sourceLocation,
+    });
+  } catch (error) {
+    if (error instanceof ReportedMarkdownFailureError) return fail(d);
+    throw error;
+  }
+
+  type Chunk =
+    | Readonly<{ kind: 'ir'; nodes: IrNode[] }>
+    | Readonly<{ kind: 'placeholder'; ref: string }>;
+  const chunks: Chunk[] = [];
+  let pending: IrNode[] = [];
+  const flush = () => {
+    if (!pending.length) return;
+    chunks.push({ kind: 'ir', nodes: pending });
+    pending = [];
+  };
+  const pushIr = (n: IrNode) => {
+    pending.push(n);
+  };
+  const pushPlaceholder = (ref: string) => {
+    flush();
+    chunks.push({ kind: 'placeholder', ref });
+  };
+  for (const child of tree.children) {
+    if (isPlaceholderFlowNode(child, tag)) {
+      flush();
+      const ref = readPlaceholderRef(
+        child,
+        tag,
+        source,
+        d,
+        session.sourceLocation
+      );
+      if (ref !== null) chunks.push({ kind: 'placeholder', ref });
+      continue;
+    }
+    if (child.type === 'list') {
+      splitListPlaceholders(
+        child,
+        tag,
+        source,
+        d,
+        session.sourceLocation,
+        pushPlaceholder,
+        pushIr
+      );
+      continue;
+    }
+    assertNoNestedPlaceholder(child, tag, d, session.sourceLocation);
+    pushIr(child);
+  }
+  flush();
+  if (d.failure()) return fail(d);
+
+  const surroundings = readSurroundings(tree, codec);
+  const segments: MarkdownPlaceholderSegment[] = [];
+  for (const chunk of chunks) {
+    if (chunk.kind === 'placeholder') {
+      segments.push(Object.freeze({ kind: 'placeholder', ref: chunk.ref }));
+      continue;
+    }
+    const parts = decodeIrRoots(chunk.nodes, { ...session, ...surroundings });
+    if (d.failure()) return fail(d);
+    const { content } = ContentSlice.closed(
+      normalizeDocumentChildren(codec, nodesOf(parts))
+    );
+    if (
+      !checkParagraphsLand(codec, content, d) ||
+      !checkFragment(codec, content, d)
+    ) {
+      return fail(d);
+    }
+    segments.push(
+      Object.freeze({
+        kind: 'nodes',
+        nodes: Object.freeze(content.filter(isElementNode)),
+      })
+    );
+  }
+  return Object.freeze({
+    diagnostics: d.warnings(),
+    ok: true,
+    segments: Object.freeze(segments),
+  });
+};
+
+/** Parses Markdown into a full Plate document using a live `Editor`. */
+export function parseMarkdown<V extends Value = readonly ElementNode[]>(
+  source: string,
+  editor: Editor,
+  options?: Omit<MarkdownParseOptions, 'mode' | 'plugins' | 'schema'> & {
+    readonly mode?: 'document';
+  }
+): MarkdownDocumentParseResult<V>;
+/** Parses Markdown into a validated fragment or inline slice using a live `Editor`. */
+export function parseMarkdown<V extends Value = Value>(
+  source: string,
+  editor: Editor,
+  options: Omit<MarkdownParseOptions, 'mode' | 'plugins' | 'schema'> & {
+    readonly mode: 'inline' | 'slice';
+  }
+): MarkdownSliceParseResult<V>;
+/** Parses Markdown into a full Plate document against a detached plugin set. */
+export function parseMarkdown<V extends Value = readonly ElementNode[]>(
+  source: string,
+  options: MarkdownParseOptions & {
+    readonly mode?: 'document';
+    readonly plugins: readonly MarkdownPluginReference[];
+  }
+): MarkdownDocumentParseResult<V>;
+/** Parses Markdown into a validated fragment or inline slice against a detached plugin set. */
+export function parseMarkdown<V extends Value = Value>(
+  source: string,
+  options: MarkdownParseOptions & {
+    readonly mode: 'inline' | 'slice';
+    readonly plugins: readonly MarkdownPluginReference[];
+  }
+): MarkdownSliceParseResult<V>;
+export function parseMarkdown<V extends Value = Value>(
+  source: string,
+  editorOrOptions: Editor | MarkdownParseOptions,
+  editorOptions?: MarkdownParseOptions
+): MarkdownDocumentParseResult<V> | MarkdownSliceParseResult<V> {
+  const isEd = isLiveEditor(editorOrOptions);
+  if (isEd) assertOptionsObject('Markdown parse', editorOptions, true);
+  else assertDetachedPlugins('Markdown parse', editorOrOptions);
+  const opts = (isEd ? editorOptions : editorOrOptions) ?? {};
+  const codec = isEd
+    ? compileEditorCodec(editorOrOptions)
+    : compileDetachedCodec(
+        [MarkdownPlugin, ...(opts.plugins ?? [])],
+        opts.schema
+      );
+  if (opts.mode === 'inline') {
+    return parseMarkdownInlineWithCodec(
+      codec,
+      source,
+      opts
+    ) as MarkdownSliceParseResult<V>;
+  }
+  if (opts.mode === 'slice') {
+    return readMarkdownSlice(codec, source, opts)
+      .result as MarkdownSliceParseResult<V>;
+  }
+  const parsed = readMarkdownDocument<V>(codec, source, opts).result;
+  return isEd && parsed.ok ? withParsedIds(editorOrOptions, parsed) : parsed;
+}

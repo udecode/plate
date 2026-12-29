@@ -3,11 +3,10 @@ title: Markdown
 description: Parse and serialize Markdown documents, slices, and inline content.
 ---
 
-Markdown conversion has three entry points:
+Markdown conversion has two entry points:
 
-- Parse a complete Markdown file, a closed insertion slice, or inline content into Plate.
-- Serialize a schema-valid Plate document into Markdown.
-- Convert a Plate document directly to and from a standard `mdast` `Root` tree (`encodeMdast` and `decodeMdast`) for custom dialects and AST-native pipelines.
+- Parse a complete Markdown file, a closed insertion slice, or inline content into Plate (`parseMarkdown`).
+- Serialize a schema-valid Plate document into Markdown (`serializeMarkdown`).
 
 Use `MarkdownPlugin` for editor-bound conversion into a rich Plate AST. Use the standalone functions
 from `platejs/markdown` for detached browser, server, worker, and CLI work. For Bear 2 or Obsidian-style plain-text Markdown editing with cursor-revealed delimiters, use [Live Markdown](/docs/live-markdown) (`LiveMarkdownPlugin`).
@@ -24,13 +23,13 @@ import {
   ParagraphPlugin,
   valueReplace,
 } from 'platejs';
-import { MarkdownPlugin, markdownParse } from 'platejs/markdown';
+import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
 
 const editor = createEditor({
   plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin, MarkdownPlugin],
 });
 
-const result = markdownParse(editor, '# Hello\n\n**Plate** document');
+const result = parseMarkdown('# Hello\n\n**Plate** document', editor);
 
 if (result.ok) {
   editor.update((tx) => valueReplace(tx, result.document));
@@ -38,24 +37,24 @@ if (result.ok) {
 if (result.diagnostics.length > 0) console.warn(result.diagnostics);
 ```
 
-`parse` returns one complete `EditorDocumentValue`, including the roots that
-mappings read and a leading [front matter](#front-matter) block in `meta`. Use
-`parseSlice` for block insertion and
-`parseInline` for inline insertion. Both return a closed, rootless
+`parseMarkdown` returns one complete `EditorDocumentValue`, including the roots that
+mappings read and a leading [front matter](#front-matter) block in `meta`. Pass
+`mode: 'slice'` for block insertion and
+`mode: 'inline'` for inline insertion. Both return a closed, rootless
 `ContentSlice`.
 
 ```ts
 import { sliceReplace } from 'platejs';
-import { markdownParseInline, markdownParseSlice } from 'platejs/markdown';
+import { parseMarkdown } from 'platejs/markdown';
 
-const blocks = markdownParseSlice(editor, '- One\n- Two');
-const inline = markdownParseInline(editor, 'Hello **world**');
+const blocks = parseMarkdown('- One\n- Two', editor, { mode: 'slice' });
+const inline = parseMarkdown('Hello **world**', editor, { mode: 'inline' });
 
 if (blocks.ok) editor.update((tx) => sliceReplace(tx, blocks.slice));
 if (inline.ok) editor.update((tx) => sliceReplace(tx, inline.slice));
 ```
 
-`parseInline` accepts one paragraph of content; block content fails with
+`mode: 'inline'` accepts one paragraph of content; block content fails with
 `markdown-inline-blocks`. Direct syntax parsing does not preserve arbitrary open
 edges or detached roots. Those are native transfer properties owned by
 `DataTransferFormat`.
@@ -72,18 +71,18 @@ const source = '# Hello\n\n**Plate** document';
 const result = parseMarkdown(source, { plugins });
 ```
 
-Standalone functions compile the supplied plugin declarations for one
+Standalone calls compile the supplied plugin declarations for one
 operation. They do not activate an editor runtime, handlers, effects, or React
-hooks. Parse slices and inline content through an installed editor.
+hooks.
 
 ## Serialize Markdown
 
 ### Installed editor
 
 ```ts
-import { markdownSerialize } from 'platejs/markdown';
+import { serializeMarkdown } from 'platejs/markdown';
 
-const result = markdownSerialize(editor, {
+const result = serializeMarkdown(editor, {
   projection: 'proposed',
 });
 
@@ -95,9 +94,9 @@ Pass a captured document when the operation should not read the current value:
 
 ```ts
 import { valueGet } from 'platejs';
-import { markdownSerialize } from 'platejs/markdown';
+import { serializeMarkdown } from 'platejs/markdown';
 
-const result = markdownSerialize(editor, {
+const result = serializeMarkdown(editor, {
   document: valueGet(editor),
   projection: 'accepted',
 });
@@ -127,102 +126,6 @@ diagnosed result.
 only a drop, replacement, or unwrap that the format reports as a warning. A
 loss that keeps the content, such as a paragraph boundary folded into `<br/>`
 in a [table cell](#table-cells), warns under every policy.
-
-## AST conversion
-
-Use `encodeMdast` and `decodeMdast` to cross directly between a Plate document
-and a standard `mdast` `Root` (`MdRoot`) without generating or parsing Markdown
-text. This targets non-CommonMark formats such as Slack `mrkdwn`, Block Kit,
-Jira, Notion, and AST-native chat SDKs (`{ ast }`) without fighting CommonMark
-delimiters or double-parsing.
-
-### Detached conversion
-
-```ts
-import {
-  BoldPlugin,
-  HeadingPlugin,
-  ItalicPlugin,
-  LinkPlugin,
-} from 'platejs';
-import { decodeMdast, encodeMdast, type MdRoot } from 'platejs/markdown';
-
-const plugins = [
-  HeadingPlugin,
-  BoldPlugin,
-  ItalicPlugin,
-  LinkPlugin,
-] as const;
-
-export function convertViaMdast(
-  externalAst: MdRoot,
-  compileToSlackMrkdwn: (ast: MdRoot) => string
-) {
-  const exported = encodeMdast(doc, {
-    plugins,
-    projection: 'accepted',
-  });
-
-  if (exported.ok) {
-    compileToSlackMrkdwn(exported.ast);
-  }
-
-  return decodeMdast(externalAst, {
-    lossPolicy: 'allow',
-    plugins,
-  });
-}
-```
-
-### Installed editor
-
-```ts
-import { markdownDecodeMdast, markdownEncodeMdast } from 'platejs/markdown';
-
-const exported = markdownEncodeMdast(editor, {
-  projection: 'accepted',
-});
-
-if (exported.ok) {
-  const imported = markdownDecodeMdast(editor, exported.ast);
-  if (imported.ok) {
-    editor.update((tx) => valueReplace(tx, imported.document));
-  }
-}
-```
-
-- **Independent of Markdown text:** `encodeMdast` and `decodeMdast` never run
-  the configured `remarkPlugins`, `processor`, or `remarkStringifyOptions`.
-- **Carrier and mutability:** `encodeMdast` returns `{ ok: true, ast, diagnostics }`
-  with a frozen result object and a fresh, mutable `MdRoot` that can be passed
-  to `mdast` or `unified` transformers without cloning. `decodeMdast` returns
-  the same `MarkdownDocumentParseResult` shape as `parseMarkdown`.
-- **Clean semantic AST:** `encodeMdast` skips Markdown text-wire artifacts.
-  Empty paragraphs emit `{ type: 'paragraph', children: [] }`, hard breaks emit
-  `{ type: 'break' }`, math nodes keep raw TeX, literal `\u200B` stays plain
-  text, and GFM callout alerts emit plain `text` markers. Because plain `mdast`
-  carries no source escape side-table, a plain blockquote starting with a
-  literal GFM alert marker (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`,
-  or `[!CAUTION]`) decodes as a callout when `CalloutPlugin` is installed.
-  Because standard `mdast` allows only phrasing inside `tableCell`, multi-block
-  and list table cells still use inline phrasing HTML.
-- **Front matter:** When `meta['markdown.frontmatter']` is valid YAML or TOML,
-  `encodeMdast` prepends a leading `yaml` or `toml` node as the first child of
-  `MdRoot`, and `decodeMdast` extracts that leading node back into
-  `meta['markdown.frontmatter']` using the same grammar rules.
-- **Untrusted AST validation:** `decodeMdast` validates and clones its input
-  iteratively without mutating the caller's tree. It strips caller `data` and
-  `position`, resolves reference links and images, applies the same URL safety
-  policy as `parseMarkdown`, and enforces `limits` (`maxNodes` including
-  projected padded table cells, attributes, and alignments, `maxDepth` up to
-  `512`, and `maxCharacters` across string values, node type names, and resolved
-  reference destinations). Non-`root`
-  inputs, non-plain objects, cycles, getter accessors, and malformed node shapes
-  throw `TypeError`.
-- **Use `serializeMarkdown` for CommonMark text:** Do not stringify
-  `encodeMdast().ast` directly with bare `remark-stringify` when producing
-  CommonMark or GFM text. `serializeMarkdown` applies CommonMark escapes, math
-  HTML protection, and front matter fence guards that raw AST encoding skips.
 
 ## Syntax
 
@@ -467,9 +370,9 @@ tags: [a, b]
 ```
 
 ```ts
-import { getMarkdownFrontmatter, markdownParse } from 'platejs/markdown';
+import { getMarkdownFrontmatter, parseMarkdown } from 'platejs/markdown';
 
-const result = markdownParse(editor, source);
+const result = parseMarkdown(source, editor);
 
 if (result.ok) {
   getMarkdownFrontmatter(result.document);
@@ -526,7 +429,7 @@ its trailing line breaks:
 
 ```ts
 import { valueGet } from 'platejs';
-import { getMarkdownFrontmatter, markdownSerialize } from 'platejs/markdown';
+import { getMarkdownFrontmatter, serializeMarkdown } from 'platejs/markdown';
 
 export function serializeWithUpdatedFrontmatter(
   updateYaml: (text: string) => string
@@ -539,7 +442,7 @@ export function serializeWithUpdatedFrontmatter(
   const text = updateYaml(frontmatter.value ? `${frontmatter.value}\n` : '');
   const value = text.endsWith('\n') ? text.slice(0, -1) : text;
 
-  return markdownSerialize(editor, {
+  return serializeMarkdown(editor, {
     document: {
       ...currentDoc,
       meta: {
@@ -615,15 +518,10 @@ stream converts the blocks that use its label again. A wider table row converts
 its table again.
 
 `finish()` parses under the stream's configured `lossPolicy` (strict
-`'reject'` by default). Its result matches `markdownParseSlice(editor, source)`
+`'reject'` by default). Its result matches `parseMarkdown(source, editor, { mode: 'slice' })`
 up to list ids, and settled blocks that reported no diagnostics keep their
 identity in `final.slice.content`. Pass `mode: 'inline'` to stream inline
-content whose `finish()` matches `markdownParseInline(editor, source)`.
-
-A remark plugin that is not [`local`](#remark-plugins) and a
-[`processor`](#your-own-parser) can change the whole document, so every preview
-then converts the whole source. A preview with a `processor` shows open
-constructs as that parser reads them.
+content whose `finish()` matches `parseMarkdown(source, editor, { mode: 'inline' })`.
 
 Render a read-only preview as a fragment of `snapshot.nodes` (which safely
 renders empty previews such as an incomplete tag or comment); the editor
@@ -678,8 +576,8 @@ Markdown represents visible `accepted` or `proposed` content. It does not append
 a hidden Plate document and cannot restore exact review state.
 
 ```ts
-const proposed = markdownSerialize(editor, { projection: 'proposed' });
-const accepted = markdownSerialize(editor, { projection: 'accepted' });
+const proposed = serializeMarkdown(editor, { projection: 'proposed' });
+const accepted = serializeMarkdown(editor, { projection: 'accepted' });
 ```
 
 Use authored JSON for exact proposals, decisions, roots, and metadata. Use DOCX
@@ -741,16 +639,7 @@ export function roundtripMarkdownFile(
 
 - `parseMarkdownWithSpans` returns `blockSpans` (disposable UTF-16 source spans with `fidelity: 'exact' | 'lossy'` and optional Obsidian trailing `^block-id` hints), `frontmatterSpan`, and `rawLineEnding` (`'\n'` or `'\r\n'`).
 - `serializeMarkdownPreservingSpans` changes only the lines that an edit touches, in the style of the file: its bullets, emphasis marks, fences, heading form, and table padding. Everything else, including comments, link definitions, and front matter, keeps its bytes.
-- Before returning, it reads the changed part back, together with the blocks beside it, and compares the result with `nextDoc` (list ids only have to be consistent). When a definition, an open tag, or a remark plugin could reach further, it reads the whole output. If the change reads differently in place, it writes the neighboring blocks again too, and at last the whole document (`fellBackToFresh: true`, `preservedSpanCount: 0`), with untouched front matter kept verbatim.
-- Pass `createMarkdownBridgeCodec({ plugins, schema?, defaultReferenceFormat?, parseOptions?, serializeOptions? })` to [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge) for 3-way disk-vs-CRDT vault sync. `createMarkdownBridgeCodec` defaults `defaultReferenceFormat` to `'wikilink'` (automatically switching unconfigured `ReferencePlugin` instances from `'ref'` to `'wikilink'` while respecting explicit configuration) and defaults `lossPolicy` to `'allow'` for both parse and serialize.
-
-```ts
-import { createMarkdownBridgeCodec } from 'platejs/markdown';
-
-const codec = createMarkdownBridgeCodec({
-  plugins: [HeadingPlugin, ReferencePlugin],
-});
-```
+- Before returning, it reads the changed part back, together with the blocks beside it, and compares the result with `nextDoc` (list ids only have to be consistent). When a definition or an open tag could reach further, it reads the whole output. If the change reads differently in place, it writes the neighboring blocks again too, and at last the whole document (`fellBackToFresh: true`, `preservedSpanCount: 0`), with untouched front matter kept verbatim.
 
 ## Define Markdown mappings
 
@@ -950,82 +839,6 @@ blocks as ordinary blocks of the document. Serialization reports each named
 root that no mapping reads through `contentRoot` as
 `markdown-unsupported-root`. Reading a slot the node does not own throws.
 
-## Remark plugins
-
-The [`syntax` option](#syntax-options) needs no remark packages. Add a remark
-plugin to change the `mdast` tree between the text and your document. This one
-moves the headings of a file one level down, below the title of the page:
-
-```ts
-import { MarkdownPlugin } from 'platejs/markdown';
-
-import { BasicBlocksKit } from '@/components/editor/basic-blocks';
-
-type MarkdownTree = {
-  children: Array<{ depth?: number; type: string }>;
-};
-
-const lowerHeadings = () => (tree: MarkdownTree) => {
-  for (const node of tree.children) {
-    if (node.type === 'heading') {
-      node.depth = Math.min((node.depth ?? 1) + 1, 6);
-    }
-  }
-};
-
-const plugins = [
-  ...BasicBlocksKit,
-  MarkdownPlugin.configure({
-    remarkPlugins: [{ local: true, phase: 'parse', plugin: lowerHeadings }],
-  }),
-];
-```
-
-An entry is a plugin, a `[plugin, ...options]` tuple, or a
-`MarkdownRemarkPluginDescriptor` with these fields:
-
-- `phase` is `'parse'`, `'serialize'`, or `'both'`, the default.
-- `local: true` says that the plugin changes each block on its own, without
-  looking at other blocks or at positions in the file. A
-  [stream](#streaming-previews) and a
-  [span-preserving save](#span-preserving-round-trip) can then work on the
-  blocks that changed.
-- `unsafe` lists text to escape, as `mdast-util-to-markdown` patterns.
-
-Remark plugins must be synchronous and keep no state between parses, because a
-stream runs them on unfinished text. A plugin that returns a Promise throws.
-
-### Your own parser
-
-A remark plugin that brings its own tokenizer, such as `remark-directive`, needs
-a parser that runs it. Such a plugin in `remarkPlugins` throws and names this
-option. Pass a parser that you build in `processor`:
-
-```ts
-import { MarkdownPlugin } from 'platejs/markdown';
-import remarkDirective from 'remark-directive';
-import remarkParse from 'remark-parse';
-import remarkStringify from 'remark-stringify';
-import { unified } from 'unified';
-
-const remark = unified()
-  .use(remarkParse)
-  .use(remarkDirective)
-  .use(remarkStringify)
-  .freeze();
-
-MarkdownPlugin.configure({
-  processor: () => ({
-    parse: (source) => remark.parse(source),
-    stringify: (tree) => remark.stringify(tree),
-  }),
-});
-```
-
-`parse` returns an `mdast` tree with positions. `stringify` is optional. Without
-it, Plate writes the text, and `syntax` still selects what Plate can write. The
-application installs the remark packages it uses.
-
 ### CJK emphasis
 
 CommonMark leaves `**` literal when punctuation ends the bold text and a letter
@@ -1044,7 +857,7 @@ Serializing follows the same rules, so it writes bold, italic, and strikethrough
 next to CJK text with plain `**`, `*`, and `~~`, without HTML character
 references. Other CommonMark readers leave `*` and `**` literal when CJK
 punctuation precedes the closing delimiter. To write italic with underscores
-instead, pass `remarkStringifyOptions: { emphasis: '_' }`.
+instead, pass `format: { emphasis: '_' }`.
 
 ## Results and diagnostics
 
@@ -1085,12 +898,10 @@ export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
 Authored projection diagnostics use the same result. Configuration failures and
 mapping contract violations throw.
 
-The defaults are 5 MiB of UTF-8 source (or 5,000,000 UTF-16 characters for
-`decodeMdast`), 100,000 mdast nodes, and depth 256.
+The defaults are 5 MiB of UTF-8 source, 100,000 parsed nodes, and depth 256.
 Each override in `limits` must be a positive safe integer; invalid values throw a `TypeError`.
 Markdown checks bytes before parsing, depth while it parses, and nodes before it
-converts the tree. `decodeMdast` checks character, node (including padded table cells), and depth bounds during
-validation before decoding.
+converts the tree.
 
 ## API Reference
 
@@ -1098,12 +909,12 @@ validation before decoding.
 
 ### Editor methods and shared options
 
-When `MarkdownPlugin` is installed, standalone helpers from `platejs/markdown` (`markdownParse`, `markdownParseSlice`, `markdownParseInline`, `markdownParsePlaceholders`, `markdownStream`, `markdownSerialize`, `markdownEncodeMdast`, and `markdownDecodeMdast`) run against the editor's installed `plugins` and `schema`. Standalone non-editor functions require `plugins` and accept optional `schema`.
+When `MarkdownPlugin` is installed, `parseMarkdown`, `serializeMarkdown`, and `markdownStream` from `platejs/markdown` accept an editor instance and run against its installed `plugins` and `schema`. Standalone detached calls pass `{ plugins, schema? }` instead of an editor.
 
-- **Parse / AST decode:** `limits` (`maxBytes` / `maxCharacters`, `maxNodes`, `maxDepth`) and `lossPolicy` (`'reject'` default or `'allow'`). `parsePlaceholders` also takes `tag`.
+- **Parse:** `mode` (`'document'` default, `'slice'`, or `'inline'`), `limits` (`maxBytes`, `maxNodes`, `maxDepth`), and `lossPolicy` (`'reject'` default or `'allow'`).
 - **Stream:** `mode` (`'blocks'` default or `'inline'`), `incompleteLinks` (`'placeholder'` default or `'text'`), `limits`, and `lossPolicy` on `finish()`.
-- **Serialize / AST encode:** `document` (editor method only), `lossPolicy`, `projection` (`'accepted'` or `'proposed'`, required when pending suggestions exist), `plainMarks`, `preserveEmptyParagraphs` (default `true`), `remarkStringifyOptions`, and `spread` (default `false`).
-- **Plugin state:** `MarkdownPlugin` stores `syntax`, `remarkPlugins`, `processor`, `remarkStringifyOptions`, and `plainMarks`. `remarkStringifyOptions` takes the options of `remark-stringify`, and `tablePipeAlign: false` writes a new table without padding. For vault round-trips, use `createMarkdownBridgeCodec(options)` with [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge).
+- **Serialize:** `document` (editor call only), `lossPolicy`, `projection` (`'accepted'` or `'proposed'`, required when pending suggestions exist), `plainMarks`, `preserveEmptyParagraphs` (default `true`), `format`, and `spread` (default `false`).
+- **Plugin state:** `MarkdownPlugin` stores `syntax`, `format`, and `plainMarks`. `format` configures delimiter and table formatting (`tablePipeAlign: false` writes a new table without padding).
 
 ## Git/MDX Sync Workbench
 

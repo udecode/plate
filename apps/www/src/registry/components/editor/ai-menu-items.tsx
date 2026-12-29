@@ -34,7 +34,7 @@ import {
 } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { MarkdownPlugin, markdownParseSlice } from 'platejs/markdown';
+import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -105,8 +105,9 @@ export function AIAskAnswer({
   const fragment = useEditorSelector((currentEditor) => {
     if (!hasPlugin(currentEditor, MarkdownPlugin) || !answer) return null;
 
-    const parsed = markdownParseSlice(currentEditor, answer, {
+    const parsed = parseMarkdown(answer, currentEditor, {
       lossPolicy: 'allow',
+      mode: 'slice',
     });
 
     return parsed.ok && isElementList(parsed.slice.content)

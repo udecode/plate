@@ -87,8 +87,8 @@ compiled target:
 import { BoldPlugin, HeadingPlugin, createEditor } from 'platejs';
 import {
   MarkdownPlugin,
-  markdownParse,
-  markdownSerialize,
+  parseMarkdown,
+  serializeMarkdown,
 } from 'platejs/markdown';
 
 const editor = createEditor({
@@ -96,8 +96,8 @@ const editor = createEditor({
 });
 
 const source = '# Title\n\n**Body**';
-const parsed = markdownParse(editor, source);
-const output = markdownSerialize(editor, { projection: 'proposed' });
+const parsed = parseMarkdown(source, editor);
+const output = serializeMarkdown(editor, { projection: 'proposed' });
 ```
 
 ### Parse and serialize HTML

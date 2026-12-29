@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { type Value, isElementList } from 'platejs';
 import type { AgentMemoryEntry } from 'platejs/ai/memory';
-import { markdownParseSlice } from 'platejs/markdown';
+import { parseMarkdown } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 
@@ -484,8 +484,9 @@ export function AssistantMessage({
           <Button
             data-workspace-ai-insert-diagram=""
             onClick={() => {
-              const parsed = markdownParseSlice(markdownEditor, mermaidFence, {
+              const parsed = parseMarkdown(mermaidFence, markdownEditor, {
                 lossPolicy: 'allow',
+                mode: 'slice',
               });
 
               if (parsed.ok && isElementList(parsed.slice.content)) {

@@ -285,12 +285,8 @@ export interface EditorHtmlPortApi {
 
 /** Full editor-bound Markdown API registered by `MarkdownPlugin` so standalone Markdown helpers need no bag lookup. */
 export interface EditorMarkdownPortApi {
-  readonly decodeMdast: (ast: unknown, options?: unknown) => unknown;
-  readonly deserialize: (source: string) => readonly Descendant[];
-  readonly encodeMdast: (options?: unknown) => unknown;
   readonly parse: (source: string, options?: unknown) => unknown;
   readonly parseInline: (source: string, options?: unknown) => unknown;
-  readonly parsePlaceholders: (source: string, options?: unknown) => unknown;
   readonly parseSlice: (source: string, options?: unknown) => unknown;
   readonly serialize: (options?: unknown) => unknown;
   readonly stream: (options?: unknown) => unknown;

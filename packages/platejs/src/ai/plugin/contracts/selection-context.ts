@@ -33,7 +33,7 @@ import {
 } from '../../../core';
 import { normalizeRoot } from '../../../core/step-validate';
 import { EditorLensError } from '../../../lens';
-import { markdownSerialize, serializeMarkdown } from '../../../markdown';
+import { serializeMarkdown } from '../../../markdown';
 import {
   hasNonWritableAt,
   isLensPathPrunedContainer,
@@ -324,7 +324,7 @@ export const serializeAIVisibleMarkdown = (
 
   if (children.length === 0) return '';
 
-  const result = markdownSerialize(view, {
+  const result = serializeMarkdown(view, {
     document: buildSerializeDocument(view, children),
     lossPolicy: 'allow',
     ...(hasPlugin(view, 'authored') ? { projection: 'proposed' as const } : {}),

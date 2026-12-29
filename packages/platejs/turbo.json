@@ -1406,7 +1406,7 @@
       "dependsOn": [
         "source-hash:partition:authored",
         "source-hash:partition:edge-crypto",
-        "source-hash:partition:html",
+        "source-hash:partition:html-engine",
         "source-hash:partition:markdown-live",
         "source-hash:tsconfig"
       ],
@@ -3670,6 +3670,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:markdown",
+        "source-hash:partition:media",
         "source-hash:partition:react",
         "source-hash:partition:sync-local",
         "source-hash:partition:table",

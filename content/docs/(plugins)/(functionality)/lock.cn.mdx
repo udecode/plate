@@ -140,7 +140,7 @@ export const ChecklistWidgetPlugin = definePlugin({ key: 'checklistWidget', buil
 
 将 `LockKit` 与 `AIKit`、`MarkdownKit` 和 `SuggestionKit` 组合使用，可让 AI 绕过锁定条款与锁定单元格，只改写未锁定的正文与表格单元格。
 
-- **文档改写：** 客户端使用 `serializeAIEditContext(editor, { filter })` 序列化选区，为每个选中的锁定区块分配请求级 `<Locked ref="lN" />` 占位符（`LOCKED_BLOCK_PLACEHOLDER_TAG`）并收集只读摘要。`AIPlugin` 缓存流式响应，完成后调用 `markdownParsePlaceholders` 在 Markdown AST 阶段解析占位符，并在单次可审阅提案中仅改写占位符之间的未锁定区块。若模型丢弃、重排、重复或篡改占位符，`finish()` 返回 `{ status: 'refused', refusal }`，界面通过 `AIPlugin` store 的 `error` 展示错误。
+- **文档改写：** 客户端使用 `serializeAIEditContext(editor, { filter })` 序列化选区，为每个选中的锁定区块分配请求级 `<Locked ref="lN" />` 占位符（`LOCKED_BLOCK_PLACEHOLDER_TAG`）并收集只读摘要。`AIPlugin` 缓存流式响应，完成后在单次 Markdown 解析中识别占位符，并在单次可审阅提案中仅改写占位符之间的未锁定区块。若模型丢弃、重排、重复或篡改占位符，`finish()` 返回 `{ status: 'refused', refusal }`，界面通过 `AIPlugin` store 的 `error` 展示错误。
 - **全锁定选区：** 当选中的所有区块或单元格均处于锁定或隐藏状态时，`hasEditableAISelection(editor, { filter })` 在发送网络请求前直接返回 `false`。摘要与解释（`generate`）请求使用 `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers: true })` 读取锁定文本，不修改编辑器。
 - **锁定表格单元格：** 多单元格 AI 表格编辑向 `aiStart(editor, ...)` 传入固定的 `tableCells` 白名单，并在 `aiPushTableCell` 中实时复检可写性。若单元格已锁定或在请求途中被锁定，`aiPushTableCell` 返回 `{ status: 'refused', refusal }`，不改动锁定单元格。
 
@@ -285,10 +285,6 @@ const server = createSyncServer({
 ### `isLockRefusal(value)`
 
 来自 `platejs/lock` 的类型守卫，当 `updateResult(editor, ...)` 或 `onRefusal` 的拒绝载荷为 `LockRefusal`（`reason === 'block-locked'`）时返回 `true`。
-
-### `markdownParsePlaceholders(editor, source, options)`
-
-来自 `platejs/markdown` 的辅助函数，在执行完整安全检查预处理后，将包含自闭合区块占位标签（如 `LOCKED_BLOCK_PLACEHOLDER_TAG`）的 Markdown 响应解析为扁平的 `{ kind: 'nodes'; nodes } | { kind: 'placeholder'; ref }` 分段列表。
 
 ### `hasEditableAISelection(editor, refs?)`
 

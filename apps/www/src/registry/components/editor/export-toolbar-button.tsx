@@ -22,7 +22,7 @@ import {
 import { commentsAttachment, commentsGetThreads } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { HtmlPlugin, htmlSerialize } from 'platejs/html';
-import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
+import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
 import {
   formatCssPageSize,
   type PageSettings,
@@ -966,14 +966,14 @@ export function ExportToolbarButton({
       }
     });
 
-  const serializeMarkdown = () => {
+  const buildMarkdown = () => {
     if (!hasPlugin(model, MarkdownPlugin)) {
       toast.error('Markdown export is not available in this editor.');
 
       return null;
     }
 
-    const result = markdownSerialize(model, {
+    const result = serializeMarkdown(model, {
       lossPolicy: 'allow',
       projection,
     });
@@ -994,7 +994,7 @@ export function ExportToolbarButton({
     if (exportingRef.current) return;
 
     try {
-      const result = serializeMarkdown();
+      const result = buildMarkdown();
 
       if (!result) return;
       const { stem } = naming(projection);
@@ -1015,7 +1015,7 @@ export function ExportToolbarButton({
   const copyAsMarkdown = () =>
     runExclusive(async () => {
       try {
-        const result = serializeMarkdown();
+        const result = buildMarkdown();
 
         if (!result) return;
         await navigator.clipboard.writeText(result.data);

@@ -10,13 +10,7 @@ import {
   useState,
 } from 'react';
 
-import {
-  createMarkdownSpanSession,
-  MarkdownPlugin,
-  markdownSerialize,
-  type MarkdownSpanSessionOptions,
-  serializeMarkdown,
-} from '..';
+import { MarkdownPlugin, serializeMarkdown } from '..';
 import type { DocumentValue } from '../../core';
 import {
   hasPlugin,
@@ -35,12 +29,6 @@ import { useCreateEditor } from '../../subpaths/editor/react/index';
 import {
   LiveMarkdownPlugin as CoreLiveMarkdownPlugin,
   liveMarkdownGetMode,
-  type LiveMarkdownMode,
-  type LiveMarkdownOptions,
-  type LiveMarkdownReveal,
-  liveMarkdownSetMode,
-  type LiveMarkdownSyntaxOptions,
-  type LiveMarkdownViewState,
 } from '../live/plugin';
 import {
   flushDeferred,
@@ -50,48 +38,41 @@ import {
   syncReadLock,
   syncViewStore,
 } from '../live/state';
+import {
+  createInternalSpanSession,
+  type MarkdownSpanSessionOptions,
+} from '../span-session';
 
-export {
-  liveMarkdownGetMode,
-  type LiveMarkdownMode,
-  type LiveMarkdownOptions,
-  type LiveMarkdownReveal,
-  liveMarkdownSetMode,
-  type LiveMarkdownSyntaxOptions,
-  type LiveMarkdownViewState,
-};
+const useIsoLayoutEffect =
+  globalThis.document === undefined ? useEffect : useLayoutEffect;
 
-function findScrollContainer(host: HTMLElement): HTMLElement | null {
-  let cur: HTMLElement | null = host;
-  while (cur) {
-    const win = cur.ownerDocument.defaultView;
-    const overflowY = win?.getComputedStyle(cur).overflowY;
+const findScroller = (host: HTMLElement): HTMLElement | null => {
+  for (let cur: HTMLElement | null = host; cur; cur = cur.parentElement) {
+    const ov = cur.ownerDocument.defaultView?.getComputedStyle(cur).overflowY;
     if (
-      (overflowY === 'auto' || overflowY === 'scroll') &&
+      (ov === 'auto' || ov === 'scroll') &&
       cur.scrollHeight > cur.clientHeight
     ) {
       return cur;
     }
-    cur = cur.parentElement;
   }
   return host.ownerDocument.scrollingElement as HTMLElement | null;
-}
+};
 
 function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
-
-  useIsomorphicLayoutEffect(() => {
+  useIsoLayoutEffect(() => {
     syncReadLock(editor, syncViewStore(editor));
     const host = editableRef.current;
     let rafId = 0;
     const stopView = subscribeMode(editor, () => {
       const nextMode = liveMarkdownGetMode(editor);
-      const scroller = host ? findScrollContainer(host) : null;
-      const savedScrollTop = scroller?.scrollTop ?? 0;
+      const scroller = host ? findScroller(host) : null;
+      const savedTop = scroller?.scrollTop ?? 0;
       const win = host?.ownerDocument.defaultView;
-      const savedWinY = win?.scrollY ?? 0;
+      const savedY = win?.scrollY ?? 0;
       const doc = host?.ownerDocument;
-      const wasFocused = Boolean(
+      const focused = Boolean(
         host &&
         doc &&
         (doc.activeElement === host || host.contains(doc.activeElement))
@@ -99,10 +80,10 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
       syncReadLock(editor, nextMode);
       const restoreFocus = () => {
         if (
-          wasFocused &&
+          focused &&
           host &&
           doc &&
-          (doc.activeElement === null || doc.activeElement === doc.body)
+          (!doc.activeElement || doc.activeElement === doc.body)
         ) {
           host.focus({ preventScroll: true });
         }
@@ -114,52 +95,43 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
           rafId = 0;
           restoreFocus();
           if (scroller && scroller !== host.ownerDocument.scrollingElement) {
-            scroller.scrollTop = savedScrollTop;
-          } else if (savedWinY > 0) {
-            win.scrollTo(win.scrollX, savedWinY);
-          }
+            scroller.scrollTop = savedTop;
+          } else if (savedY > 0) win.scrollTo(win.scrollX, savedY);
         });
       }
     });
-    const stopReadLock = observeReadLock(editor);
+    const stopLock = observeReadLock(editor);
     if (!host) {
       return () => {
         stopView();
-        stopReadLock();
+        stopLock();
         syncReadLock(editor, 'live');
       };
     }
     const win = host.ownerDocument.defaultView;
-    const onPointerDown = () => setPointerDragging(editor, true);
-    const onPointerEnd = () => setPointerDragging(editor, false);
-    const onCompositionEnd = () => flushDeferred(editor);
-    host.addEventListener('pointerdown', onPointerDown);
-    host.addEventListener('compositionend', onCompositionEnd);
-    win?.addEventListener('pointerup', onPointerEnd);
-    win?.addEventListener('pointercancel', onPointerEnd);
+    const onDown = () => setPointerDragging(editor, true);
+    const onEnd = () => setPointerDragging(editor, false);
+    const onComp = () => flushDeferred(editor);
+    host.addEventListener('pointerdown', onDown);
+    host.addEventListener('compositionend', onComp);
+    win?.addEventListener('pointerup', onEnd);
+    win?.addEventListener('pointercancel', onEnd);
     return () => {
       if (rafId && win) win.cancelAnimationFrame(rafId);
       stopView();
-      stopReadLock();
-      host.removeEventListener('pointerdown', onPointerDown);
-      host.removeEventListener('compositionend', onCompositionEnd);
-      win?.removeEventListener('pointerup', onPointerEnd);
-      win?.removeEventListener('pointercancel', onPointerEnd);
+      stopLock();
+      host.removeEventListener('pointerdown', onDown);
+      host.removeEventListener('compositionend', onComp);
+      win?.removeEventListener('pointerup', onEnd);
+      win?.removeEventListener('pointercancel', onEnd);
       setPointerDragging(editor, false);
       syncReadLock(editor, 'live');
     };
   }, [editableRef, editor]);
-
   return null;
 }
 
-/**
- * React-mounted Bear 2 / Obsidian-style live Markdown preview plugin.
- *
- * Attaches the runtime decorator slot and pointer-drag reveal guard so plain
- * `<EditorRoot><EditorContent /></EditorRoot>` renders live Markdown syntax
- * preview with zero extra stages or app providers.
- */
+/** React-mounted live Markdown preview plugin with view sync and drag reveal guard. */
 export const LiveMarkdownPlugin =
   /*#__PURE__*/
   withReactExtensions(CoreLiveMarkdownPlugin, () => [
@@ -170,10 +142,7 @@ export const LiveMarkdownPlugin =
     }),
   ]);
 
-const useIsomorphicLayoutEffect =
-  globalThis.document === undefined ? useEffect : useLayoutEffect;
-
-const MARKDOWN_SYNC_TAG = 'markdown-span-session-sync';
+const SYNC_TAG = 'markdown-span-session-sync';
 
 /** Options for `useMarkdownSpanSession`. */
 export type UseMarkdownSpanSessionOptions<
@@ -199,26 +168,17 @@ export type UseMarkdownSpanSessionResult = Readonly<{
   setMarkdown: (nextMarkdown: string) => void;
 }>;
 
-type EditorSyncState = {
-  editorMarkdown: string;
-  pendingEmits: string[];
-};
-
-const EDITOR_SYNC_STATES = new WeakMap<object, EditorSyncState>();
-
-const getEditorSyncState = (
-  editor: object,
-  initialMarkdown: string
-): EditorSyncState => {
-  let state = EDITOR_SYNC_STATES.get(editor);
-  if (!state) {
-    state = {
-      editorMarkdown: initialMarkdown,
-      pendingEmits: [],
-    };
-    EDITOR_SYNC_STATES.set(editor, state);
+type SyncState = { editorMarkdown: string; pendingEmits: string[] };
+const SYNC_STATES =
+  /*#__PURE__*/
+  new WeakMap<object, SyncState>();
+const getSync = (editor: object, initial: string): SyncState => {
+  let s = SYNC_STATES.get(editor);
+  if (!s) {
+    s = { editorMarkdown: initial, pendingEmits: [] };
+    SYNC_STATES.set(editor, s);
   }
-  return state;
+  return s;
 };
 
 /** Manages a live React session mapping editor changes back to Markdown source spans. */
@@ -252,40 +212,33 @@ export function useMarkdownSpanSession(
     userId,
     value,
   } = opts;
-
   const isControlled = value !== undefined;
-  const userKey = userId ?? '';
-  const identityToken = useMemo(
-    () => ({}),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Match useCreateEditor's lifecycle so uncontrolled state and session reset in lockstep.
-    [id, userKey, ...deps]
-  );
-
-  const [uncontrolledState, setUncontrolledState] = useState<{
-    key: object;
-    value: string;
-  }>(() => ({ key: identityToken, value: defaultValue }));
-  const [reconcileTick, setReconcileTick] = useState(0);
-
-  const uncontrolledValue =
-    uncontrolledState.key === identityToken
-      ? uncontrolledState.value
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Reset uncontrolled state and session in lockstep with useCreateEditor.
+  const identity = useMemo(() => ({}), [id, userId ?? '', ...deps]);
+  const [uncontrolled, setUncontrolled] = useState(() => ({
+    key: identity,
+    value: defaultValue,
+  }));
+  const [tick, setTick] = useState(0);
+  const current = isControlled
+    ? value
+    : uncontrolled.key === identity
+      ? uncontrolled.value
       : defaultValue;
-  const currentMarkdown = isControlled ? value : uncontrolledValue;
 
   const session = useMemo(
     () =>
-      createMarkdownSpanSession({
+      createInternalSpanSession({
         ...(emptyDocument ? { emptyDocument } : {}),
         ...(idPrefix !== undefined ? { idPrefix } : {}),
-        initialSource: currentMarkdown,
+        initialSource: current,
         ...(parseOptions ? { parseOptions } : {}),
         plugins,
         ...(schema ? { schema } : {}),
         ...(serializeOptions ? { serializeOptions } : {}),
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Recreate session strictly when identityToken changes.
-    [identityToken]
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Recreate session strictly on identity change.
+    [identity]
   );
 
   const editor = useCreateEditor(
@@ -298,178 +251,99 @@ export function useMarkdownSpanSession(
     },
     deps
   );
-
-  const currentMarkdownRef = useRef(currentMarkdown);
-  const identityTokenRef = useRef(identityToken);
-  const isControlledRef = useRef(isControlled);
-  const onChangeRef = useRef(onChange);
-  const pluginsRef = useRef(plugins);
-  const schemaRef = useRef(schema);
-  const serializeOptionsRef = useRef(serializeOptions);
-
-  useIsomorphicLayoutEffect(() => {
-    currentMarkdownRef.current = currentMarkdown;
-    identityTokenRef.current = identityToken;
-    isControlledRef.current = isControlled;
-    onChangeRef.current = onChange;
-    pluginsRef.current = plugins;
-    schemaRef.current = schema;
-    serializeOptionsRef.current = serializeOptions;
+  const refs = useRef({
+    current,
+    identity,
+    isControlled,
+    onChange,
+    plugins,
+    schema,
+    serializeOptions,
+  });
+  useIsoLayoutEffect(() => {
+    refs.current = {
+      current,
+      identity,
+      isControlled,
+      onChange,
+      plugins,
+      schema,
+      serializeOptions,
+    };
   });
 
-  useIsomorphicLayoutEffect(() => {
-    const syncState = getEditorSyncState(editor, session.getBase().text);
-
-    if (isControlled && syncState.pendingEmits.length > 0) {
-      const matchIndex = syncState.pendingEmits.indexOf(currentMarkdown);
-      if (matchIndex !== -1) {
-        syncState.pendingEmits.splice(0, matchIndex + 1);
+  useIsoLayoutEffect(() => {
+    const sync = getSync(editor, session.getBase().text);
+    if (isControlled && sync.pendingEmits.length) {
+      const idx = sync.pendingEmits.indexOf(current);
+      if (idx !== -1) {
+        sync.pendingEmits.splice(0, idx + 1);
         return;
       }
-      syncState.pendingEmits.length = 0;
+      sync.pendingEmits.length = 0;
     }
+    if (!syncToEditor || current === sync.editorMarkdown) return;
+    const nextBase = session.parse(current);
+    sync.editorMarkdown = current;
+    sync.pendingEmits.length = 0;
+    editor.tx(
+      (tx) => {
+        valueReplace(tx, nextBase.doc);
+      },
+      { origin: SYNC_TAG, save: false, tags: [SYNC_TAG] }
+    );
+  }, [current, editor, isControlled, session, syncToEditor, tick]);
 
-    if (!syncToEditor) return;
-    if (currentMarkdown === syncState.editorMarkdown) return;
-
-    const nextBase = session.parse(currentMarkdown);
-    syncState.editorMarkdown = currentMarkdown;
-    syncState.pendingEmits.length = 0;
-
-    const edWithUpdate = editor as unknown as {
-      readonly tx?: (
-        fn: (tx: {
-          readonly children: () => readonly unknown[];
-          readonly insertNodes: (
-            path: readonly number[],
-            index: number,
-            nodes: readonly unknown[]
-          ) => void;
-          readonly removeNodes: (
-            path: readonly number[],
-            index: number,
-            count: number
-          ) => void;
-        }) => void,
-        meta?: {
-          readonly origin?: string;
-          readonly save?: boolean;
-          readonly tags?: readonly string[];
-        }
-      ) => void;
-      readonly update?: (
-        meta: { readonly tags?: string | readonly string[] },
-        fn: (tx: {
-          readonly value?: { readonly replace?: (doc: unknown) => void };
-        }) => void
-      ) => void;
-    };
-
-    if (typeof edWithUpdate.update === 'function') {
-      edWithUpdate.update({ tags: MARKDOWN_SYNC_TAG }, (tx) => {
-        valueReplace(tx as any, nextBase.doc);
-      });
-    } else if (typeof edWithUpdate.tx === 'function') {
-      edWithUpdate.tx(
-        (tx) => {
-          valueReplace(tx as any, nextBase.doc);
-        },
-        { origin: MARKDOWN_SYNC_TAG, save: false, tags: [MARKDOWN_SYNC_TAG] }
-      );
-    }
-  }, [
-    currentMarkdown,
-    editor,
-    isControlled,
-    reconcileTick,
-    session,
-    syncToEditor,
-  ]);
-
-  useIsomorphicLayoutEffect(() => {
-    const syncState = getEditorSyncState(editor, session.getBase().text);
-
+  useIsoLayoutEffect(() => {
+    const sync = getSync(editor, session.getBase().text);
     return editor.subscribeCommit((commit) => {
-      const commitRec = commit as unknown as {
-        readonly changed?: ReadonlySet<string>;
-        readonly docChanged?: boolean;
-        readonly meta?: { readonly origin?: string };
-        readonly tags?: readonly string[];
+      const rec = commit as unknown as {
+        changed?: ReadonlySet<string>;
+        docChanged?: boolean;
+        meta?: { origin?: string };
+        tags?: readonly string[];
       };
-      if (
-        commitRec.tags?.includes(MARKDOWN_SYNC_TAG) ||
-        commitRec.meta?.origin === MARKDOWN_SYNC_TAG
-      ) {
-        return;
-      }
-      if (
-        commitRec.changed
-          ? !commitRec.changed.has('document')
-          : !commitRec.docChanged
-      ) {
-        return;
-      }
-
+      if (rec.tags?.includes(SYNC_TAG) || rec.meta?.origin === SYNC_TAG) return;
+      if (rec.changed ? !rec.changed.has('document') : !rec.docChanged) return;
       const nextDoc = valueGet(editor);
-      const spanResult = session.serialize(nextDoc);
-
-      let nextMarkdown: string;
-      if (spanResult.ok) {
-        nextMarkdown = spanResult.text;
-      } else {
-        const hasMarkdownPlugin = hasPlugin(editor, MarkdownPlugin);
-
-        const fallback = hasMarkdownPlugin
-          ? markdownSerialize(editor, {
-              lossPolicy: 'allow',
-              ...serializeOptionsRef.current,
-            })
+      const span = session.serialize(nextDoc);
+      let nextMd: string;
+      if (span.ok) nextMd = span.text;
+      else {
+        const { plugins: p, schema: s, serializeOptions: so } = refs.current;
+        const fb = hasPlugin(editor, MarkdownPlugin)
+          ? serializeMarkdown(editor, { lossPolicy: 'allow', ...so })
           : serializeMarkdown(nextDoc, {
               lossPolicy: 'allow',
-              ...serializeOptionsRef.current,
-              plugins: pluginsRef.current,
-              ...(schemaRef.current ? { schema: schemaRef.current } : {}),
+              ...so,
+              plugins: p,
+              ...(s ? { schema: s } : {}),
             });
-
-        if (!fallback || !fallback.ok || typeof fallback.data !== 'string') {
-          return;
-        }
-        nextMarkdown = fallback.data;
+        if (!fb.ok) return;
+        nextMd = fb.data;
       }
-
-      if (nextMarkdown === syncState.editorMarkdown) return;
-      syncState.editorMarkdown = nextMarkdown;
-
-      if (isControlledRef.current) {
-        syncState.pendingEmits.push(nextMarkdown);
-        onChangeRef.current?.(nextMarkdown);
-        setReconcileTick((tick) => tick + 1);
+      if (nextMd === sync.editorMarkdown) return;
+      sync.editorMarkdown = nextMd;
+      if (refs.current.isControlled) {
+        sync.pendingEmits.push(nextMd);
+        refs.current.onChange?.(nextMd);
+        setTick((t) => t + 1);
       } else {
-        currentMarkdownRef.current = nextMarkdown;
-        setUncontrolledState({
-          key: identityTokenRef.current,
-          value: nextMarkdown,
-        });
-        onChangeRef.current?.(nextMarkdown);
+        refs.current.current = nextMd;
+        setUncontrolled({ key: refs.current.identity, value: nextMd });
+        refs.current.onChange?.(nextMd);
       }
     });
   }, [editor, session]);
 
-  const setMarkdown = useCallback((nextMarkdown: string) => {
-    if (nextMarkdown === currentMarkdownRef.current) return;
-    if (!isControlledRef.current) {
-      currentMarkdownRef.current = nextMarkdown;
-      setUncontrolledState({
-        key: identityTokenRef.current,
-        value: nextMarkdown,
-      });
+  const setMarkdown = useCallback((nextMd: string) => {
+    if (nextMd === refs.current.current) return;
+    if (!refs.current.isControlled) {
+      refs.current.current = nextMd;
+      setUncontrolled({ key: refs.current.identity, value: nextMd });
     }
-    onChangeRef.current?.(nextMarkdown);
+    refs.current.onChange?.(nextMd);
   }, []);
 
-  return {
-    editor,
-    markdown: currentMarkdown,
-    setMarkdown,
-  };
+  return { editor, markdown: current, setMarkdown };
 }

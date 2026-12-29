@@ -453,14 +453,14 @@ editor applies the installed application schema and the review checks.
 
 ```tsx
 import { type Editor, serializePlainText } from 'platejs';
-import { markdownSerialize } from 'platejs/markdown';
+import { serializeMarkdown } from 'platejs/markdown';
 
 export function exportCleanContent(
   editor: Editor,
   downloadMarkdown: (markdown: string) => void
 ) {
   const text = serializePlainText(editor, { projection: 'accepted' }).data;
-  const markdown = markdownSerialize(editor, { projection: 'proposed' });
+  const markdown = serializeMarkdown(editor, { projection: 'proposed' });
 
   if (markdown.ok) downloadMarkdown(markdown.data);
   return text;

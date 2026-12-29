@@ -49,7 +49,7 @@ import {
   rewriteCrossTabLinksInNodes,
   type TabBundleFile,
 } from 'platejs/labs/workspace/document-tabs';
-import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
+import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
 import {
   PaginationContent,
   PaginationPlugin,
@@ -355,7 +355,7 @@ export function buildScopedTabExport(
 
     if (options.format === 'markdown') {
       const serialized = hasPlugin(editor, MarkdownPlugin)
-        ? markdownSerialize(editor, { document: rewrittenDoc })
+        ? serializeMarkdown(editor, { document: rewrittenDoc })
         : null;
       const md =
         serialized && serialized.ok

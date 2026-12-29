@@ -1,7 +1,7 @@
 import { type Descendant, isElementNode } from '../core';
 import { partitionErrorFirstDiagnostics } from '../interchange/conversion-laws';
-import type { Position, UnistNode } from './mdast';
 import type {
+  IrNode,
   MarkdownDiagnostic,
   MarkdownErrorDiagnostic,
   MarkdownModelLocation,
@@ -10,154 +10,179 @@ import type {
   MarkdownWarningDiagnostic,
 } from './types';
 
-export const reportMarkdownByteLimit = (
-  byteLength: number,
-  maxBytes: number,
-  diagnostics: MarkdownDiagnostics
-): boolean => {
-  if (byteLength <= maxBytes) return false;
-  diagnostics.report({
-    actual: byteLength,
+export const deepFreeze = <T>(v: T): T => {
+  if (v && typeof v === 'object' && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const item of Array.isArray(v) ? v : Object.values(v)) {
+      deepFreeze(item);
+    }
+  }
+  return v;
+};
+
+const reportLimit = (
+  report: (d: MarkdownDiagnostic) => void,
+  limit: keyof MarkdownParseLimits,
+  actual: number,
+  maximum: number,
+  message: string
+) =>
+  report({
+    actual,
     code: 'markdown-limit-exceeded',
-    limit: 'maxBytes',
-    maximum: maxBytes,
-    message: `Markdown source exceeds ${maxBytes} UTF-8 bytes.`,
+    limit,
+    maximum,
+    message,
     severity: 'error',
   });
 
+export const reportMarkdownByteLimit = (
+  bytes: number,
+  maxBytes: number,
+  diagnostics: MarkdownDiagnostics
+): boolean => {
+  if (bytes <= maxBytes) return false;
+  reportLimit(
+    diagnostics.report,
+    'maxBytes',
+    bytes,
+    maxBytes,
+    `Markdown source exceeds ${maxBytes} UTF-8 bytes.`
+  );
   return true;
 };
 
 export const reportMarkdownDepthLimit = (
   depth: number,
   maxDepth: number,
-  report: (diagnostic: MarkdownDiagnostic) => void
-): void =>
-  report({
-    actual: depth,
-    code: 'markdown-limit-exceeded',
-    limit: 'maxDepth',
-    maximum: maxDepth,
-    message: `Markdown syntax depth exceeds ${maxDepth}.`,
-    severity: 'error',
-  });
+  report: (d: MarkdownDiagnostic) => void
+) =>
+  reportLimit(
+    report,
+    'maxDepth',
+    depth,
+    maxDepth,
+    `Markdown syntax depth exceeds ${maxDepth}.`
+  );
 
-const freezeSourceLocation = (
-  source: MarkdownSourceLocation
-): MarkdownSourceLocation =>
-  Object.freeze({
-    ...(source.end ? { end: Object.freeze({ ...source.end }) } : {}),
-    ...(source.excerpt === undefined ? {} : { excerpt: source.excerpt }),
-    ...(source.nodeType === undefined ? {} : { nodeType: source.nodeType }),
-    ...(source.start ? { start: Object.freeze({ ...source.start }) } : {}),
-  });
+type DiagLoc = Readonly<{
+  model?: MarkdownModelLocation;
+  source?: MarkdownSourceLocation;
+}>;
+export const unsupportedDiag = (
+  action: 'dropped' | 'replaced' | 'unwrapped',
+  impact: 'lossless' | 'lossy',
+  message: string,
+  nodeType: string,
+  phase: 'parse' | 'serialize',
+  severity: 'error' | 'warning',
+  owner = 'markdown',
+  loc?: DiagLoc
+): MarkdownDiagnostic => ({
+  ...loc,
+  action,
+  code: 'markdown-unsupported-node',
+  impact,
+  message,
+  nodeType,
+  owner,
+  phase,
+  severity,
+});
+export const omittedPropDiag = (
+  key: string,
+  message: string,
+  owner: string,
+  phase: 'parse' | 'serialize',
+  reason: 'invalid' | 'unsupported' = 'unsupported',
+  loc?: DiagLoc
+): MarkdownDiagnostic => ({
+  ...loc,
+  code: 'markdown-property-omitted',
+  impact: 'lossy',
+  key,
+  message,
+  owner,
+  phase,
+  reason,
+  severity: 'warning',
+});
+export const unsafeDiag = (
+  impact: 'lossless' | 'lossy',
+  message: string,
+  nodeType: string,
+  phase: 'parse' | 'serialize',
+  severity: 'error' | 'warning',
+  loc?: DiagLoc
+): MarkdownDiagnostic => ({
+  ...loc,
+  code: 'markdown-unsafe-content',
+  impact,
+  message,
+  nodeType,
+  phase,
+  severity,
+});
 
-const freezeModelLocation = (
-  model: MarkdownModelLocation
-): MarkdownModelLocation =>
-  Object.freeze({
-    ...(model.path ? { path: Object.freeze([...model.path]) } : {}),
-    ...(model.property === undefined ? {} : { property: model.property }),
-    ...(model.root === undefined ? {} : { root: model.root }),
-  });
-
-const freezeDiagnostic = (
-  diagnostic: MarkdownDiagnostic
-): MarkdownDiagnostic => {
-  const contextual = diagnostic as MarkdownDiagnostic & {
-    model?: MarkdownModelLocation;
-    source?: MarkdownSourceLocation;
-  };
-
-  return Object.freeze({
-    ...diagnostic,
-    ...(contextual.model
-      ? { model: freezeModelLocation(contextual.model) }
-      : {}),
-    ...(contextual.source
-      ? { source: freezeSourceLocation(contextual.source) }
-      : {}),
-  });
-};
-
-const sourceStart = (diagnostic: MarkdownDiagnostic) =>
-  'source' in diagnostic ? diagnostic.source?.start : undefined;
-
-// A diagnostic with a source place sorts by it, so a parse that reads the
-// source in parts reports what a parse of the whole reports, in its order.
 const bySource = (a: MarkdownDiagnostic, b: MarkdownDiagnostic) => {
-  const left = sourceStart(a);
-  const right = sourceStart(b);
-
-  if (!left || !right) return left ? -1 : right ? 1 : 0;
-
-  return left.line - right.line || left.column - right.column;
+  const l = 'source' in a ? a.source?.start : undefined;
+  const r = 'source' in b ? b.source?.start : undefined;
+  return !l || !r
+    ? l
+      ? -1
+      : r
+        ? 1
+        : 0
+    : l.line - r.line || l.column - r.column;
 };
 
 export class MarkdownDiagnostics {
-  readonly #diagnostics: MarkdownDiagnostic[] = [];
+  readonly #items: MarkdownDiagnostic[] = [];
   readonly #keys = new Set<string>();
-
   constructor(initial: readonly MarkdownDiagnostic[] = []) {
-    initial.forEach(this.report);
+    for (const i of initial) this.report(i);
   }
-
-  readonly report = (diagnostic: MarkdownDiagnostic): void => {
-    const frozen = freezeDiagnostic(diagnostic);
-    const key = JSON.stringify(frozen);
-
-    if (this.#keys.has(key)) return;
-    this.#keys.add(key);
-    this.#diagnostics.push(frozen);
+  readonly report = (d: MarkdownDiagnostic): void => {
+    const f = deepFreeze(d);
+    const k = JSON.stringify(f);
+    if (!this.#keys.has(k)) {
+      this.#keys.add(k);
+      this.#items.push(f);
+    }
   };
-
-  #ordered(): MarkdownDiagnostic[] {
-    return [...this.#diagnostics].sort(bySource);
-  }
-
-  all(): readonly MarkdownDiagnostic[] {
-    return Object.freeze(this.#ordered());
-  }
-
-  failure():
+  readonly #ordered = () => [...this.#items].sort(bySource);
+  all = (): readonly MarkdownDiagnostic[] => Object.freeze(this.#ordered());
+  failure = ():
     | readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]]
-    | null {
-    return partitionErrorFirstDiagnostics(this.#ordered());
-  }
-
-  warnings(): readonly MarkdownWarningDiagnostic[] {
-    return Object.freeze(
+    | null => partitionErrorFirstDiagnostics(this.#ordered());
+  warnings = (): readonly MarkdownWarningDiagnostic[] =>
+    Object.freeze(
       this.#ordered().filter(
-        (diagnostic): diagnostic is MarkdownWarningDiagnostic =>
-          diagnostic.severity === 'warning'
+        (d): d is MarkdownWarningDiagnostic => d.severity === 'warning'
       )
     );
-  }
 }
 
-const pointFromPosition = (point: Position['start']) =>
-  Object.freeze({
-    column: point.column,
-    line: point.line,
-    ...(point.offset === undefined ? {} : { offset: point.offset }),
-  });
-
 export const createMarkdownSourceLocation = (
-  node: UnistNode,
+  node: IrNode,
   source: string
 ): MarkdownSourceLocation | undefined => {
   if (!node.position) return undefined;
   const { end, start } = node.position;
+  const pt = (p: typeof start) => ({
+    column: p.column,
+    line: p.line,
+    ...(p.offset === undefined ? {} : { offset: p.offset }),
+  });
   const excerpt =
-    start.offset === undefined || end.offset === undefined
-      ? undefined
-      : source.slice(start.offset, end.offset);
-
-  return Object.freeze({
-    end: pointFromPosition(end),
+    start.offset !== undefined && end.offset !== undefined
+      ? source.slice(start.offset, end.offset)
+      : undefined;
+  return deepFreeze({
+    end: pt(end),
     ...(excerpt === undefined ? {} : { excerpt }),
     nodeType: node.type,
-    start: pointFromPosition(start),
+    start: pt(start),
   });
 };
 
@@ -168,133 +193,92 @@ export const createMarkdownModelLocator = (
   }>,
   { from = 0 }: Readonly<{ from?: number }> = {}
 ): ((node: Descendant) => MarkdownModelLocation | undefined) => {
-  const locations = new WeakMap<object, MarkdownModelLocation>();
+  const locs = new WeakMap<object, MarkdownModelLocation>();
   const visit = (
     nodes: readonly Descendant[],
     path: readonly number[],
     root?: string,
-    offset = 0
+    off = 0
   ) => {
-    nodes.forEach((node, index) => {
-      const nodePath = Object.freeze([...path, offset + index]);
-
-      locations.set(
+    nodes.forEach((node, i) => {
+      const p = Object.freeze([...path, off + i]);
+      locs.set(
         node,
-        Object.freeze({
-          path: nodePath,
-          ...(root === undefined ? {} : { root }),
-        })
+        Object.freeze({ path: p, ...(root === undefined ? {} : { root }) })
       );
-      if (isElementNode(node)) visit(node.children, nodePath, root);
+      if (isElementNode(node)) visit(node.children, p, root);
     });
   };
-
   visit(document.children, [], undefined, from);
-  Object.entries(document.roots ?? {}).forEach(([root, nodes]) => {
+  for (const [root, nodes] of Object.entries(document.roots ?? {})) {
     visit(nodes, [], root);
-  });
-
-  return (node) => locations.get(node);
+  }
+  return (node) => locs.get(node);
 };
 
-type TreeNode = UnistNode & { children?: readonly UnistNode[] };
-
-/** Whether a tree is in its limits, with `before` nodes in front of it. */
 export const checkMarkdownTreeLimits = (
-  root: UnistNode,
+  root: IrNode,
   limits: MarkdownParseLimits,
-  report: (diagnostic: MarkdownDiagnostic) => void,
+  report: (d: MarkdownDiagnostic) => void,
   before = 0
 ): boolean => {
-  const stack: Array<Readonly<{ depth: number; node: TreeNode }>> = [
+  const stack: Array<{ depth: number; node: IrNode }> = [
     { depth: 0, node: root },
   ];
   let nodes = before;
-
-  while (stack.length > 0) {
-    const current = stack.pop();
-
-    if (!current) break;
+  for (let cur = stack.pop(); cur; cur = stack.pop()) {
     nodes += 1;
     if (nodes > limits.maxNodes) {
-      report({
-        actual: nodes,
-        code: 'markdown-limit-exceeded',
-        limit: 'maxNodes',
-        maximum: limits.maxNodes,
-        message: `Markdown contains more than ${limits.maxNodes} syntax nodes.`,
-        severity: 'error',
-      });
-
+      reportLimit(
+        report,
+        'maxNodes',
+        nodes,
+        limits.maxNodes,
+        `Markdown contains more than ${limits.maxNodes} syntax nodes.`
+      );
       return false;
     }
-    if (current.depth > limits.maxDepth) {
-      reportMarkdownDepthLimit(current.depth, limits.maxDepth, report);
-
+    if (cur.depth > limits.maxDepth) {
+      reportMarkdownDepthLimit(cur.depth, limits.maxDepth, report);
       return false;
     }
-    current.node.children?.forEach((child) => {
-      stack.push({ depth: current.depth + 1, node: child });
-    });
+    for (const c of cur.node.children ?? []) {
+      stack.push({ depth: cur.depth + 1, node: c });
+    }
   }
-
   return true;
 };
 
 export class ReportedMarkdownFailureError extends Error {
   override name = 'ReportedMarkdownFailureError';
 }
-
 export class MarkdownPluginConfigurationError extends TypeError {
   override name = 'MarkdownPluginConfigurationError';
 }
 
-/**
- * Counts UTF-8 bytes without allocating a `Uint8Array`, preserving split
- * surrogate pairs across streaming chunks via `prevHighSurrogate`.
- */
 export const utf8ByteLength = (
   text: string,
-  prevHighSurrogate = false
+  prevHigh = false
 ): Readonly<{ bytes: number; endsHighSurrogate: boolean }> => {
-  if (!text) return { bytes: 0, endsHighSurrogate: prevHighSurrogate };
-  let bytes = 0;
-  let start = 0;
-
-  if (prevHighSurrogate) {
-    const first = text.charCodeAt(0);
-
-    if (first >= 0xdc_00 && first <= 0xdf_ff) {
-      bytes += 1;
-      start = 1;
-    }
-  }
-
+  if (!text) return { bytes: 0, endsHighSurrogate: prevHigh };
+  const joined =
+    prevHigh && text.charCodeAt(0) >= 0xdc_00 && text.charCodeAt(0) <= 0xdf_ff;
+  let bytes = joined ? 1 : 0;
   let endsHighSurrogate = false;
-
-  for (let i = start; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x8_00) {
-      bytes += 2;
-    } else if (code >= 0xd8_00 && code <= 0xdb_ff) {
-      if (
-        i + 1 < text.length &&
-        text.charCodeAt(i + 1) >= 0xdc_00 &&
-        text.charCodeAt(i + 1) <= 0xdf_ff
-      ) {
+  for (let i = joined ? 1 : 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) bytes += 1;
+    else if (c < 0x8_00) bytes += 2;
+    else if (c >= 0xd8_00 && c <= 0xdb_ff) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc_00 && next <= 0xdf_ff) {
         bytes += 4;
         i += 1;
       } else {
         bytes += 3;
         if (i === text.length - 1) endsHighSurrogate = true;
       }
-    } else {
-      bytes += 3;
-    }
+    } else bytes += 3;
   }
-
   return { bytes, endsHighSurrogate };
 };

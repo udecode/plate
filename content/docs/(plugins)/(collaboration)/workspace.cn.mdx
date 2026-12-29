@@ -195,7 +195,7 @@ const shape = workspace.subscribeShape({
 
 ## Markdown 知识库桥接
 
-结合 `openWorkspaceFilesystemBridge` 与 [`createMarkdownBridgeCodec`](/cn/docs/markdown#保留源码范围的往返转换)，可在不向 `.md` 文件写入任何块 ID 的前提下，对纯 Markdown 目录与 `Workspace` 执行无损三方磁盘与 CRDT 同步。
+结合 `openWorkspaceFilesystemBridge` 与 [`parseMarkdownWithSpans` / `serializeMarkdownPreservingSpans`](/cn/docs/markdown#保留源码范围的往返转换)，可在不向 `.md` 文件写入任何块 ID 的前提下，对纯 Markdown 目录与 `Workspace` 执行无损三方磁盘与 CRDT 同步。
 
 <ComponentPreview name="vault-bridge-workbench-demo" caption="在 Plate 或右侧原始 .md 文件中编辑笔记，然后点击 Reconcile。将笔记标记为 Private 后云端发送计数立即停止。Agent diff 会以追踪建议形式暂存修改，在你接受前不会改动磁盘文件。" />
 
@@ -203,7 +203,11 @@ const shape = workspace.subscribeShape({
 
 ```ts title="vault-bridge.ts"
 import { HeadingPlugin, createEditor } from "platejs";
-import { createMarkdownBridgeCodec } from "platejs/markdown";
+import {
+  parseMarkdownWithSpans,
+  serializeMarkdown,
+  serializeMarkdownPreservingSpans,
+} from "platejs/markdown";
 import { ReferencePlugin } from "platejs/labs/reference";
 import { memoryStorageAdapter } from "platejs/sync";
 import {
@@ -213,7 +217,10 @@ import {
   openWorkspaceFilesystemBridge,
 } from "platejs/labs/workspace";
 
-const plugins = [HeadingPlugin, ReferencePlugin] as const;
+const plugins = [
+  HeadingPlugin,
+  ReferencePlugin.configure({ initialState: { markdownFormat: "wikilink" } }),
+] as const;
 
 const workspace = createWorkspace({
   createEditor: ({ docId, initialValue }) =>
@@ -232,7 +239,21 @@ const fs = memoryFileSystemAdapter({
 });
 
 const opened = await openWorkspaceFilesystemBridge(workspace, {
-  codec: createMarkdownBridgeCodec({ plugins }),
+  codec: {
+    parseWithSpans: (source: string) =>
+      parseMarkdownWithSpans(source, { lossPolicy: "allow", plugins }),
+    serializeFresh: (doc: Parameters<typeof serializeMarkdown>[0]) => {
+      const res = serializeMarkdown(doc, { lossPolicy: "allow", plugins });
+      return res.ok ? { ok: true, text: res.data } : res;
+    },
+    serializePreservingSpans: (
+      input: Omit<Parameters<typeof serializeMarkdownPreservingSpans>[0], "options">
+    ) =>
+      serializeMarkdownPreservingSpans({
+        ...input,
+        options: { lossPolicy: "allow", plugins },
+      }),
+  },
   fs,
   storage: memoryStorageAdapter(),
 });
@@ -252,7 +273,7 @@ if (opened.ok) {
 
 - **运行时无关的文件系统适配与路径校验：** 为 Node、Electron、Tauri 或浏览器文件系统实现 `FileSystemAdapter`（必需 `readFile`、`writeFile`、`rename`、`deleteFile`、`stat`、`listFiles`，可选原子 CAS 方法 `createFileExclusive`、`writeFileIfMatch`、`deleteFileIfMatch`），或在测试中使用 `memoryFileSystemAdapter`。`normalizeVaultPath` 与 `isValidVaultPath` 校验 NFC 规范化的相对 POSIX `VaultPath`，拒绝 `..`、首尾斜杠、反斜杠、Windows 盘符前缀、控制字符以及超过 1024 UTF-8 字节的路径。
 - **冷导入与四阶段递归 ID 重绑定：** `reconcileFile` 与 `reconcileAll` 通过 `workspace.importCold` 冷导入磁盘文件，不会水合 `'idle'` 编辑器；`workspace.readDocument(id)` 可在 `'ready'` 或 `'idle'` 状态下读取最新快照。外部磁盘改动经过四阶段 `rebindDocumentIds`（显式 Obsidian `^block-id`、语义哈希 LCS、有界间隙 Dice 相似度 `>= 0.35` 以及保持 `listId` 连续性的递归子节点重绑定）。当相同重复块数量减少时，`ambiguousBaseIds` 会升级为冲突而不是猜测归属。
-- **保留非 Markdown 状态与源码范围拼接：** Markdown 之外的命名 `roots` 与非 frontmatter 的 `meta` 在三方合并中完整保留。提供 `oplogForDoc` 时，合并后的磁盘改动会提交回单文档 `LocalOplog`。写回磁盘时，`createMarkdownBridgeCodec` 原样拼接未改动块、frontmatter 注释、HTML 注释、CRLF 换行符与 UTF-8 BOM 字节。
+- **保留非 Markdown 状态与源码范围拼接：** Markdown 之外的命名 `roots` 与非 frontmatter 的 `meta` 在三方合并中完整保留。提供 `oplogForDoc` 时，合并后的磁盘改动会提交回单文档 `LocalOplog`。写回磁盘时，`serializeMarkdownPreservingSpans` 原样拼接未改动块、frontmatter 注释、HTML 注释、CRLF 换行符与 UTF-8 BOM 字节。
 - **崩溃安全 WAL、回声抑制与防误删保护：** 修改磁盘或 CRDT 前，桥接器先在 `storage` 中持久化预写意图（WAL），中断后可安全恢复且不会生成重复文档。自写入触发的重复读取会以 `echoDropped: true` 丢弃（`verifyDigestOnEcho` 默认为 `true`）。默认策略防止外部同步异常造成破坏：`conflictPolicy: 'conflict-file'`（`'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts'`，`conflictWinner: 'crdt'`）、`deletePolicy: 'keep-crdt'`（`'delete' | 'keep-crdt'`，防止 iCloud 占位或卸载卷清空远端节点）、`massAbsenceThreshold: 0.5`（当至少 4 个已追踪文件中消失比例达到 50% 时，`reconcileAll` 以 `abortedReason: 'mass-absence'` 中止）、`includeExtensions: ['.md']`、`namespace: 'fs-bridge'`、`pathToDocId`（`md-<sha24>`）与 `docIdToPath`（`<docId>.md`）。
 
 ## 单权威目录锁

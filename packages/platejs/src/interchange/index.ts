@@ -2,7 +2,6 @@ export * from './conversion-laws';
 export * from './policy';
 export {
   findTopLevelCssColon,
-  isResourceBearingCss,
   isSafeStyleValue,
   splitCssDeclarations,
 } from './css-safety';

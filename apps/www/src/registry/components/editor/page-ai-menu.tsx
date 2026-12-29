@@ -9,7 +9,7 @@ import {
   ShieldCheckIcon,
 } from 'lucide-react';
 import { nodeText, valueGet, hasPlugin } from 'platejs';
-import { MarkdownPlugin, markdownSerialize } from 'platejs/markdown';
+import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
 import { useEditor } from 'platejs/react';
 import type * as React from 'react';
 import { toast } from 'sonner';
@@ -37,7 +37,7 @@ type PageAiEditor = ReturnType<typeof useEditor>;
 
 const serializePage = (editor: PageAiEditor): string => {
   if (hasPlugin(editor, MarkdownPlugin)) {
-    const result = markdownSerialize(editor, { projection: 'accepted' });
+    const result = serializeMarkdown(editor, { projection: 'accepted' });
 
     if (result.ok) return result.data;
   }

@@ -31,9 +31,7 @@ import {
   liveMarkdownGetMode,
   type LiveMarkdownMode,
   type LiveMarkdownOptions,
-  type LiveMarkdownReveal,
   liveMarkdownSetMode,
-  type LiveMarkdownSyntaxOptions,
   type LiveMarkdownViewState,
   observeReadLock,
   syncReadLock,
@@ -45,9 +43,7 @@ export {
   liveMarkdownGetMode,
   type LiveMarkdownMode,
   type LiveMarkdownOptions,
-  type LiveMarkdownReveal,
   liveMarkdownSetMode,
-  type LiveMarkdownSyntaxOptions,
   type LiveMarkdownViewState,
 };
 
@@ -57,7 +53,6 @@ const DEFAULTS: LiveMarkdownOptions = {
   reveal: 'token',
   syntax: { highlight: true, math: true, wikilink: true },
 };
-
 const arrowKey = (keys: string, direction: -1 | 1, isExtending = false) => ({
   handler: ({ editor, event }: { editor: Editor; event?: unknown }) =>
     moveLiveLine(editor, direction, isExtending, event),
@@ -100,13 +95,7 @@ const COMMANDS =
     ),
   ];
 
-/**
- * Headless Bear 2 / Obsidian-style live Markdown preview plugin.
- *
- * Decorates plain-text Markdown paragraphs with inline replace and mark
- * decorations that hide syntax delimiters when the caret leaves a token and
- * reveal them on caret entry without mutating the document.
- */
+/** Headless Bear 2 / Obsidian-style live Markdown preview plugin. */
 export const LiveMarkdownPlugin =
   /*#__PURE__*/
   definePlugin({
@@ -130,16 +119,13 @@ export const LiveMarkdownPlugin =
           const mode = hasExplicitMode(editor)
             ? liveMarkdownGetMode(editor)
             : (options.defaultMode ?? store.get('mode'));
-
           if (store.get('mode') !== mode) store.set({ mode });
-          // Only a view locks itself. The document stays open for the others.
           if (!isLiveView(editor)) return () => unlock(editor);
           syncReadLock(editor, mode);
           const stopStore = store.subscribe(() => {
             syncReadLock(editor, liveMarkdownGetMode(editor));
           });
           const stopLock = observeReadLock(editor);
-
           return () => {
             stopStore();
             stopLock();

@@ -24,7 +24,7 @@ import {
 } from 'platejs/history';
 import {
   MarkdownPlugin,
-  markdownSerialize,
+  serializeMarkdown,
   markdownStream,
   type MarkdownStream,
 } from 'platejs/markdown';
@@ -235,7 +235,7 @@ export function toggleLineupOptionById(
 
 /** Exports the shared structured reply back to clean ordinary GFM Markdown. */
 export function exportLineupMarkdown(editor: Editor): string {
-  const result = markdownSerialize(editor);
+  const result = serializeMarkdown(editor);
 
   return result.ok ? result.data.trim() : '';
 }

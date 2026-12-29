@@ -183,7 +183,7 @@ export function convertMarkdown(source: string) {
 }
 ```
 
-Install `MarkdownPlugin` for `markdownParse`, `parseSlice`,
+Install `MarkdownPlugin` for `parseMarkdown` (documents, slices, and inline content), `serializeMarkdown`, and `markdownStream`.
 `parseInline`, `parsePlaceholders`, `stream`, and `serialize`. Use `markdownStream(editor)` for
 incremental Markdown previews with strict final reconciliation. See
 [Markdown](/docs/markdown).
@@ -265,14 +265,14 @@ nonempty error-first diagnostic tuple and no publishable carrier.
 
 ```ts
 import type { Editor } from 'platejs';
-import { markdownSerialize } from 'platejs/markdown';
+import { serializeMarkdown } from 'platejs/markdown';
 
 export function exportMarkdownDocument(
   editor: Editor,
   showDiagnostics: (diagnostics: readonly unknown[]) => void,
   downloadMarkdown: (markdown: string) => void
 ) {
-  const result = markdownSerialize(editor, { projection: 'accepted' });
+  const result = serializeMarkdown(editor, { projection: 'accepted' });
 
   showDiagnostics(result.diagnostics);
   if (!result.ok) return;
@@ -303,10 +303,10 @@ slice once the destination is known.
 
 ```ts
 import { type Editor, ReplaceSlice } from 'platejs';
-import { markdownParseSlice } from 'platejs/markdown';
+import { parseMarkdown } from 'platejs/markdown';
 
 export function insertMarkdownSlice(editor: Editor, source: string) {
-  const result = markdownParseSlice(editor, source);
+  const result = parseMarkdown(source, editor, { mode: 'slice' });
 
   if (result.ok) {
     editor.update((tx) => {

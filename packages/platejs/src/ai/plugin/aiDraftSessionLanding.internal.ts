@@ -29,11 +29,8 @@ import {
   textInsert,
   type Transaction,
 } from '../../core';
-import {
-  markdownParsePlaceholders,
-  markdownParseSlice,
-  markdownSerialize,
-} from '../../markdown';
+import { parseMarkdown, serializeMarkdown } from '../../markdown';
+import { parseMarkdownPlaceholders } from '../../markdown/parse';
 import { EditorRefusalError } from './aiDraftRuntime.internal';
 import {
   AI_INTERNAL_REFUSAL_HIDDEN,
@@ -96,7 +93,7 @@ export function createAIDraftLanding(ctx: AIDraftSessionCtx) {
       editor.getPort(EditorMarkdownApiPort) || hasPlugin(editor, 'markdown')
     );
     const serialized = hasMarkdown
-      ? markdownSerialize(editor, {
+      ? serializeMarkdown(editor, {
           document: { children: sourceNodes },
           lossPolicy: 'allow',
           projection: 'proposed',
@@ -104,8 +101,9 @@ export function createAIDraftLanding(ctx: AIDraftSessionCtx) {
       : null;
     const reparsed =
       serialized?.ok && hasMarkdown
-        ? markdownParseSlice(editor, serialized.data, {
+        ? parseMarkdown(serialized.data, editor, {
             lossPolicy: 'allow',
+            mode: 'slice',
           })
         : undefined;
     const roundTrip =
@@ -296,7 +294,7 @@ export function createAIDraftLanding(ctx: AIDraftSessionCtx) {
       return Object.freeze({ status: 'stale' });
     }
 
-    const parsedPlaceholders = markdownParsePlaceholders(
+    const parsedPlaceholders = parseMarkdownPlaceholders(
       editor,
       state.rawMarkdown,
       {

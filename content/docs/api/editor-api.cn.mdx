@@ -160,10 +160,10 @@ HTML 与 Markdown plugin 提供 convenience API。每次 operation 会复用 edi
 
 ```ts
 const html = htmlParse(editor, source);
-const markdown = markdownParse(editor, source);
-const inline = markdownParseInline(editor, source);
+const markdown = parseMarkdown(source, editor);
+const inline = parseMarkdown(source, editor, { mode: 'inline' });
 
-const output = markdownSerialize(editor, {
+const output = serializeMarkdown(editor, {
   document: valueGet(editor),
   projection: "accepted",
 });

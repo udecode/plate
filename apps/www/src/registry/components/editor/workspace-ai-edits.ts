@@ -17,7 +17,7 @@ import {
 } from 'platejs/ai/memory';
 import type { WorkspaceAiApprovalMode } from 'platejs/ai/workspace';
 import { AuthoredPlugin, authoredGroups } from 'platejs/authored';
-import { markdownParseSlice } from 'platejs/markdown';
+import { parseMarkdown } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 
@@ -206,8 +206,9 @@ export const parseReplyMarkdownBlocks = (
 
   if (!trimmed) return [];
 
-  const parsed = markdownParseSlice(markdownEditor, trimmed, {
+  const parsed = parseMarkdown(trimmed, markdownEditor, {
     lossPolicy: 'allow',
+    mode: 'slice',
   });
 
   if (

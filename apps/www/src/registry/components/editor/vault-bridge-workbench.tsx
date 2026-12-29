@@ -71,7 +71,11 @@ import {
   createWorkspaceSyncServer,
   loopbackWorkspaceTransport,
 } from 'platejs/labs/workspace/server';
-import { createMarkdownBridgeCodec, markdownParse } from 'platejs/markdown';
+import {
+  parseMarkdown,
+  parseMarkdownWithSpans,
+  serializeMarkdownPreservingSpans,
+} from 'platejs/markdown';
 import {
   createEditor,
   EditorRoot,
@@ -226,10 +230,71 @@ const LIST_MARKER = /^\s*(?:[-*+]|\d+\.)\s+/u;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-const codec = createMarkdownBridgeCodec({
-  plugins: CODEC_PLUGINS,
-  serializeOptions: { projection: 'accepted' },
-});
+const withWikilinks = (plugins: readonly unknown[]): readonly unknown[] =>
+  plugins.map((plugin): unknown => {
+    if (Array.isArray(plugin)) return withWikilinks(plugin);
+    const p = plugin as {
+      configure?: (c: unknown) => unknown;
+      key?: string;
+      name?: string;
+    };
+    return typeof p.configure === 'function' &&
+      (p.key === 'reference' || p.name === 'reference') &&
+      !('definition' in p && 'options' in p)
+      ? p.configure({ initialState: { markdownFormat: 'wikilink' } })
+      : plugin;
+  });
+const BRIDGE_PLUGINS = withWikilinks(CODEC_PLUGINS) as typeof CODEC_PLUGINS;
+const BRIDGE_SERIALIZE_OPTS = {
+  lossPolicy: 'allow' as const,
+  plugins: BRIDGE_PLUGINS,
+  projection: 'accepted' as const,
+};
+const codec = {
+  parseWithSpans: (source: string) => {
+    const res = parseMarkdownWithSpans(source, {
+      lossPolicy: 'allow',
+      plugins: BRIDGE_PLUGINS,
+    });
+    if (!res.ok) {
+      return { message: res.diagnostics[0].message, ok: false as const };
+    }
+    const { diagnostics: _, ...rest } = res;
+    return rest;
+  },
+  serializeFresh: (document: EditorDocumentValue) => {
+    const res = serializeMarkdownPreservingSpans({
+      baseDoc: document,
+      baseSpans: [],
+      baseText: '',
+      nextDoc: document,
+      options: BRIDGE_SERIALIZE_OPTS,
+    });
+    if (!res.ok) {
+      return { message: res.diagnostics[0].message, ok: false as const };
+    }
+    const { diagnostics: _, ...rest } = res;
+    return rest;
+  },
+  serializePreservingSpans: (input: {
+    baseDoc: EditorDocumentValue;
+    baseSpans: Parameters<
+      typeof serializeMarkdownPreservingSpans
+    >[0]['baseSpans'];
+    baseText: string;
+    nextDoc: EditorDocumentValue;
+  }) => {
+    const res = serializeMarkdownPreservingSpans({
+      ...input,
+      options: BRIDGE_SERIALIZE_OPTS,
+    });
+    if (!res.ok) {
+      return { message: res.diagnostics[0].message, ok: false as const };
+    }
+    const { diagnostics: _, ...rest } = res;
+    return rest;
+  },
+};
 
 const createNoteEditor = (
   id: DocId,
@@ -673,7 +738,7 @@ const stageDraft = async (
   if (draft.baseSha256 && draft.baseSha256 !== baseSha256) {
     return 'The file changed after the agent read it. Refused';
   }
-  const parsed = markdownParse(editor, draft.proposedMarkdown, {
+  const parsed = parseMarkdown(draft.proposedMarkdown, editor, {
     lossPolicy: 'allow',
   });
 

@@ -1,8 +1,6 @@
 import { isUnsafeCssValue } from '../core/render-spec';
 import { canvasWhite } from './html-inline-style';
 
-export { parseStyleDeclarations as parseInlineStyleDecls } from './html-parse.rules.internal';
-
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 const BORDER_RE = /^([\d.]+)(px|pt)\s+(solid|dashed|dotted|double)\s+(.+)$/;
 const px = (n: string, u: string) => Number(n) * (u === 'pt' ? 4 / 3 : 1);

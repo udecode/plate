@@ -775,10 +775,10 @@ function EditableMarkdownUnitEditor({
       baseText: base.text,
       nextDoc: valueGet(editor),
       options: {
+        format: unitStringifyOptions,
         lossPolicy: 'allow',
         plugins: GITSYNC_UNIT_PLUGINS,
         projection: 'accepted',
-        remarkStringifyOptions: unitStringifyOptions,
       },
     });
     if (!out.ok) return;

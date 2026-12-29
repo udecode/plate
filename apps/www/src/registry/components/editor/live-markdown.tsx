@@ -27,9 +27,9 @@ import {
 import {
   liveMarkdownGetMode,
   type LiveMarkdownMode,
-  LiveMarkdownPlugin,
   liveMarkdownSetMode,
-} from 'platejs/markdown/react';
+} from 'platejs/markdown';
+import { LiveMarkdownPlugin } from 'platejs/markdown/react';
 import {
   type EditableSiblingProps,
   type Editor,

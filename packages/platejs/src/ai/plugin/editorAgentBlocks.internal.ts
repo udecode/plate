@@ -22,7 +22,7 @@ import {
   valueGet,
 } from '../../core';
 import { canonicalJson } from '../../internal/engine-kit';
-import { markdownSerialize } from '../../markdown';
+import { serializeMarkdown } from '../../markdown';
 import {
   AI_CORE_PLUGINS as PLUGINS,
   getCompiledEditorSchema,
@@ -458,9 +458,9 @@ export const serializeBlocksMarkdown = (
   const hasAuthored = hasPlugin(editor, 'authored');
   const needsAuthoredProjection =
     hasAuthored && blocks.some((block) => hasAuthoredMarksInSubtree(block));
-  let result: ReturnType<typeof markdownSerialize>;
+  let result: ReturnType<typeof serializeMarkdown>;
   try {
-    result = markdownSerialize(editor, {
+    result = serializeMarkdown(editor, {
       document: buildSerializeDocument(editor, blocks, {
         includeRecords: needsAuthoredProjection,
       }),

@@ -119,7 +119,7 @@ export const normalizeLabel = (label: string): string =>
     .toLowerCase()
     .toUpperCase();
 
-export type TagKind = 'block' | 'inline';
+type TagKind = 'block' | 'inline';
 
 /** How a link without its end shows while more source may follow. */
 export type OpenLinks = 'placeholder' | 'text';

@@ -142,8 +142,7 @@ const output = serializeMarkdown(document, {
 });
 ```
 
-安装 `MarkdownPlugin` 后，可使用 `markdownParse`、`parseSlice`、
-`parseInline`、`parsePlaceholders`、`stream` 与 `serialize`。流式 Markdown 预览与严格最终对齐使用
+安装 `MarkdownPlugin` 后，可使用 `parseMarkdown`、`serializeMarkdown` 与 `markdownStream`。流式 Markdown 预览与严格最终对齐使用
 `markdownStream(editor)`。参阅 [Markdown](/docs/markdown)。
 
 ## 转换 DOCX
@@ -208,7 +207,7 @@ HTML、Markdown 与 DOCX 使用格式自己的 diagnosed result。Success 包含
 diagnostic tuple，且没有可发布 carrier。
 
 ```ts
-const result = markdownSerialize(editor, { projection: 'accepted' });
+const result = serializeMarkdown(editor, { projection: 'accepted' });
 
 showDiagnostics(result.diagnostics);
 if (!result.ok) return;
@@ -238,7 +237,7 @@ detached root。参阅 [Plugin Methods](/docs/plugin-methods) 与
 该 slice。
 
 ```ts
-const result = markdownParseSlice(editor, source);
+const result = parseMarkdown(source, editor, { mode: 'slice' });
 
 if (result.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
 ```

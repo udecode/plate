@@ -16,14 +16,14 @@ Editor 内转换使用 `MarkdownPlugin`。detached browser、server、worker 与
 ### 已安装的 editor
 
 ```ts
-import { MarkdownPlugin, markdownParse } from 'platejs/markdown';
+import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
 import { createEditor, valueReplace } from 'platejs';
 
 const editor = createEditor({
   plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin, MarkdownPlugin],
 });
 
-const result = markdownParse(editor, '# Hello\n\n**Plate** document');
+const result = parseMarkdown('# Hello\n\n**Plate** document', editor);
 
 if (result.ok) {
   editor.update((tx) => valueReplace(tx, result.document));
@@ -37,8 +37,8 @@ Block insertion 使用 `parseSlice`，inline insertion 使用 `parseInline`。�
 闭合、无 root 的 `ContentSlice`。
 
 ```ts
-const blocks = markdownParseSlice(editor, '- One\n- Two');
-const inline = markdownParseInline(editor, 'Hello **world**');
+const blocks = parseMarkdown('- One\n- Two', editor, { mode: 'slice' });
+const inline = parseMarkdown('Hello **world**', editor, { mode: 'inline' });
 
 if (blocks.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: blocks.slice }); });
 if (inline.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: inline.slice }); });
@@ -68,7 +68,7 @@ editor runtime、handler、effect 或 React hook。Slice 与 inline content 通�
 ### 已安装的 editor
 
 ```ts
-const result = markdownSerialize(editor, { projection: 'proposed' });
+const result = serializeMarkdown(editor, { projection: 'proposed' });
 
 showDiagnostics(result.diagnostics);
 if (result.ok) downloadMarkdown(result.data);
@@ -77,7 +77,7 @@ if (result.ok) downloadMarkdown(result.data);
 要避免读取当前 value，请传入已捕获的 document：
 
 ```ts
-const result = markdownSerialize(editor, {
+const result = serializeMarkdown(editor, {
   document: valueGet(editor),
   projection: 'accepted',
 });
@@ -296,9 +296,9 @@ tags: [a, b]
 ```
 
 ```ts
-import { getMarkdownFrontmatter, markdownParse } from 'platejs/markdown';
+import { getMarkdownFrontmatter, parseMarkdown } from 'platejs/markdown';
 
-const result = markdownParse(editor, source);
+const result = parseMarkdown(source, editor);
 
 if (result.ok) {
   getMarkdownFrontmatter(result.document);
@@ -341,7 +341,7 @@ editor 的 value 会重置它的 caret、undo history 与 local field。用 `yam
 恰好一个末尾换行。不要 trim，因为 `|+` block scalar 会保留末尾的换行：
 
 ```ts
-import { getMarkdownFrontmatter, markdownSerialize } from 'platejs/markdown';
+import { getMarkdownFrontmatter, serializeMarkdown } from 'platejs/markdown';
 import { parseDocument } from 'yaml';
 import { valueGet } from 'platejs';
 
@@ -356,7 +356,7 @@ if (frontmatter?.format === 'yaml') {
   const text = yaml.toString();
   const value = text.endsWith('\n') ? text.slice(0, -1) : text;
 
-  const result = markdownSerialize(editor, {
+  const result = serializeMarkdown(editor, {
     document: {
       ...document,
       meta: {
@@ -403,7 +403,7 @@ if (final.ok) {
 
 在 plugin 与 limits 未变时，已提交的 block 和固定列数的 GFM 表格行跨 chunk 及进入 `finish().slice.content` 时均保持相同的冻结对象引用（`===`）与 `listId`。普通段落、未闭合代码块以及固定列数的 GFM 表格行按增量推进，无需重解析前面已提交的 block。当后续 chunk 引入链接引用定义、脚注定义、更宽的表格行时，stream 会自动使受影响前缀失效并重新对齐。
 
-`finish()` 使用 stream 配置的 `lossPolicy`（默认严格 `'reject'`）。未报告 diagnostic 的已提交 block 只要在 `listId` 之外与最终严格结果一致就会保留引用。最终结果在 `listId` 之外始终与 `markdownParseSlice(editor, source)` 一致。传入 `mode: 'inline'` 可流式解析行内内容，其 `finish()` 与 `markdownParseInline(editor, source)` 一致。
+`finish()` 使用 stream 配置的 `lossPolicy`（默认严格 `'reject'`）。未报告 diagnostic 的已提交 block 只要在 `listId` 之外与最终严格结果一致就会保留引用。最终结果在 `listId` 之外始终与 `parseMarkdown(source, editor, { mode: 'slice' })` 一致。传入 `mode: 'inline'` 可流式解析行内内容，其 `finish()` 与 `parseMarkdown(source, editor, { mode: 'inline' })` 一致。
 
 只读 preview 以 `snapshot.nodes` 作为 fragment 来渲染（可安全渲染未完成 tag 或注释等空预览）；editor 提供插件，本身不会被编辑：
 
@@ -434,8 +434,8 @@ Markdown 表示可见的 `accepted` 或 `proposed` content。它不会附加隐�
 document，也不能恢复完整 review state。
 
 ```ts
-const proposed = markdownSerialize(editor, { projection: 'proposed' });
-const accepted = markdownSerialize(editor, { projection: 'accepted' });
+const proposed = serializeMarkdown(editor, { projection: 'proposed' });
+const accepted = serializeMarkdown(editor, { projection: 'accepted' });
 ```
 
 完整 proposal、decision、root 与 metadata 使用 authored JSON。需要 Word
@@ -492,14 +492,31 @@ if (parsed.ok) {
 
 - `parseMarkdownWithSpans` 返回 `blockSpans`（带 `fidelity: 'exact' | 'lossy'` 及可选 Obsidian 行尾 `^block-id` 提示的临时 UTF-16 源码范围）、`frontmatterSpan` 与 `rawLineEnding`（`'\n'` 或 `'\r\n'`）。
 - `serializeMarkdownPreservingSpans` 直接从 `baseText` 拼接未改动的 front matter、未改动的顶层范围组及受保护的块间无关文本（trivia）。返回前会重新解析拼接结果，并在规范 `listId` 等价类意义下与 `nextDoc` 比对语义。若拼接会改变语义（例如惰性延续、脚注重编号、引用定义被删除或列表合并），则干净回退到全量序列化（`fellBackToFresh: true`、`preservedSpanCount: 0`），同时仍原样保留未改动的 front matter 字节。
-- 将 `createMarkdownBridgeCodec({ plugins, schema?, defaultReferenceFormat?, parseOptions?, serializeOptions? })` 传给 [`openWorkspaceFilesystemBridge`](/cn/docs/workspace#markdown-知识库桥接) 以驱动三方磁盘与 CRDT 同步。`createMarkdownBridgeCodec` 默认将未显式配置的 `ReferencePlugin` 设为 `defaultReferenceFormat: 'wikilink'`（保留用户显式配置），并将解析与序列化的 `lossPolicy` 默认设为 `'allow'`。
+- 组合 `parseMarkdownWithSpans`、`serializeMarkdown` 与 `serializeMarkdownPreservingSpans` 作为 codec 传给 [`openWorkspaceFilesystemBridge`](/cn/docs/workspace#markdown-知识库桥接) 以驱动三方磁盘与 CRDT 同步。
 
 ```ts
-import { createMarkdownBridgeCodec } from 'platejs/markdown';
+import {
+  parseMarkdownWithSpans,
+  serializeMarkdown,
+  serializeMarkdownPreservingSpans,
+} from 'platejs/markdown';
 
-const codec = createMarkdownBridgeCodec({
-  plugins: [HeadingPlugin, ReferencePlugin],
-});
+const plugins = [HeadingPlugin, ReferencePlugin];
+const codec = {
+  parseWithSpans: (source: string) =>
+    parseMarkdownWithSpans(source, { lossPolicy: 'allow', plugins }),
+  serializeFresh: (doc: Parameters<typeof serializeMarkdown>[0]) => {
+    const res = serializeMarkdown(doc, { lossPolicy: 'allow', plugins });
+    return res.ok ? { ok: true, text: res.data } : res;
+  },
+  serializePreservingSpans: (
+    input: Omit<Parameters<typeof serializeMarkdownPreservingSpans>[0], 'options'>
+  ) =>
+    serializeMarkdownPreservingSpans({
+      ...input,
+      options: { lossPolicy: 'allow', plugins },
+    }),
+};
 ```
 
 ## 定义 Markdown mapping
@@ -696,8 +713,7 @@ const plugins = [
 ];
 ```
 
-每一项可以是 plugin、`[plugin, ...options]` tuple，或带有以下字段的
-`MarkdownRemarkPluginDescriptor`：
+每一项可以是 plugin、`[plugin, ...options]` tuple，或带 phase/local/unsafe 字段的插件描述符：
 
 - `phase` 为 `'parse'`、`'serialize'` 或默认的 `'both'`。
 - `local: true` 表示该 plugin 单独修改每个 block，不读取其他 block 或文件中的位置。这样
@@ -793,17 +809,11 @@ violation 会抛出。
 
 | API | Result |
 | --- | --- |
-| `parseMarkdown(source, options)` | 完整 `EditorDocumentValue`。 |
+| `parseMarkdown(source, editorOrOptions, options?)` | 完整 `EditorDocumentValue`，或在 `mode: 'slice'` / `'inline'` 时返回 `ContentSlice`。 |
 | `parseMarkdownWithSpans(source, options)` | 完整 `EditorDocumentValue`，以及 UTF-16 `blockSpans`、`frontmatterSpan` 与 `rawLineEnding`。 |
-| `serializeMarkdown(document, options)` | `data` 中的 Markdown string。 |
+| `serializeMarkdown(editorOrDocument, options?)` | `data` 中的 Markdown string。 |
 | `serializeMarkdownPreservingSpans(input)` | 保留未改动源码范围的 Markdown `text`、更新后的 `blockSpans`、`preservedSpanCount`、`rewrittenSpanCount` 与 `fellBackToFresh`。 |
-| `createMarkdownBridgeCodec(options)` | 供 [`openWorkspaceFilesystemBridge`](/cn/docs/workspace#markdown-知识库桥接) 使用的冻结 `WorkspaceDocumentCodec`。 |
-| `markdownParse(editor, source, options?)` | 使用已安装 target 解析完整 document。 |
-| `markdownParseSlice(editor, source, options?)` | 闭合、无 root 的 block `ContentSlice`。 |
-| `markdownParseInline(editor, source, options?)` | 闭合、无 root 的 inline `ContentSlice`。 |
-| `markdownParsePlaceholders(editor, source, options)` | 按顺序返回解码后的 node 片段与自闭合 block `tag` 的不可变 placeholder 引用（`segments`）。 |
 | `markdownStream(editor, options?)` | 有状态 `MarkdownStream`（`append`、`set`、`finish`、`reset`），用于流式预览与严格最终切片。 |
-| `markdownSerialize(editor, options?)` | 使用已安装 target 序列化当前或指定 document。 |
 
 `MarkdownPlugin`、standalone function 及其 result、diagnostic 与 option type 从
 `platejs/markdown` import。
@@ -812,12 +822,7 @@ violation 会抛出。
 | --- | --- |
 | `limits` | 覆盖 `maxBytes`、`maxNodes` 或 `maxDepth`（正安全整数，无效值抛出 `TypeError`）。 |
 | `lossPolicy` | `'reject'`（默认）或 `'allow'`。 |
-
-| Placeholder parse option（`MarkdownPlaceholderParseOptions`） | 用途 |
-| --- | --- |
-| `tag` | 自闭合 block tag 名称，其 `ref` 属性解码为不可变 placeholder 引用。 |
-| `limits` | 覆盖 `maxBytes`、`maxNodes` 或 `maxDepth`（正安全整数，无效值抛出 `TypeError`）。 |
-| `lossPolicy` | `'reject'`（默认）或 `'allow'`。 |
+| `mode` | `'document'`（默认）、`'slice'` 或 `'inline'`。 |
 
 | Stream option | 用途 |
 | --- | --- |

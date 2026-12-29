@@ -34,7 +34,7 @@ import {
   type DeckThemeTokens,
   extractDeckNodeText,
 } from 'platejs/labs/deck';
-import { markdownParseInline, markdownParseSlice } from 'platejs/markdown';
+import { parseMarkdown } from 'platejs/markdown';
 
 import {
   type DeckAspectRatio,
@@ -640,16 +640,18 @@ export function parseDeckInlineMarkdown(
   if (!INLINE_MARKDOWN_HINT_RE.test(source)) return [{ text: source }];
 
   const editor = getDeckInlineMarkdownEditor();
-  const inlineResult = markdownParseInline(editor, source, {
+  const inlineResult = parseMarkdown(source, editor, {
     lossPolicy: 'allow',
+    mode: 'inline',
   });
 
   if (inlineResult.ok && inlineResult.slice.content.length > 0) {
     return inlineResult.slice.content;
   }
 
-  const sliceResult = markdownParseSlice(editor, source, {
+  const sliceResult = parseMarkdown(source, editor, {
     lossPolicy: 'allow',
+    mode: 'slice',
   });
 
   if (sliceResult.ok && sliceResult.slice.content.length > 0) {

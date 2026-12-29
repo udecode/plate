@@ -80,8 +80,8 @@ declare module 'react-native-webview' {
 declare module 'unified' {
   export interface Processor {
     freeze(): Processor;
-    parse(source: string): import('platejs/markdown').MdRoot;
-    stringify(tree: import('platejs/markdown').MdRoot): string;
+    parse(source: string): unknown;
+    stringify(tree: unknown): string;
     use(plugin: unknown): Processor;
   }
   export function unified(): Processor;

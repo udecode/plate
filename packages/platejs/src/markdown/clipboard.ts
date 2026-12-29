@@ -6,369 +6,273 @@ import {
   isTextNode,
   nodeGet,
   type PluginDataTransferFormatDeclaration,
-  pluginElementType,
   selectionRoot,
 } from '../core';
 import { isLiveEditor } from '../interchange/conversion-laws';
 import { isUrl } from '../interchange/link-url';
-import type { CompiledMarkdownHost } from './host';
-import type { RootContent } from './mdast';
-import {
-  getMarkdownParagraphType,
-  groupMarkdownInlineRuns,
-} from './paragraphs';
 import { readMarkdownSlice } from './parse';
-import { buildEditorRuntime, type MarkdownRuntime } from './runtime';
-import { serializeMarkdownSliceWithRuntime } from './serialize';
+import {
+  compileEditorCodec,
+  getMarkdownParagraphType,
+  groupInlineRuns,
+  type MarkdownCodec,
+} from './rules/codec';
+import { serializeMarkdownSliceWithCodec } from './serialize';
+import type { IrNode } from './types';
 
-const NEWLINE_RE = /[\r\n]/;
-const LINE_SPLIT_RE = /\r\n|\r|\n/;
-const EDGE_HORIZONTAL_SPACE_RE = /^[ \t]+|[ \t]+$/g;
-const LEADING_PARAGRAPH_SPACE_RE = /^([ \t]+)(?=[^\r\n \t])/;
-const TRAILING_PARAGRAPH_SPACE_RE = /[^\r\n \t]([ \t]+)$/;
-const PLAIN_TEXT_CODE_BLOCK_TYPES = new Set([
-  'code-block',
-  'code-line',
-  'codeBlock',
-  'codeLine',
-  'code_block',
-  'code_line',
-]);
+type Snap = { files?: { length: number }; getData?: (f: string) => string };
+const CODE_TYPES = new Set(
+  'code-block code-line codeBlock codeLine code_block code_line'.split(' ')
+);
 
-const shouldParseMarkdown = (
-  data: string,
-  source?: {
-    files?: { length: number };
-    getData?: (format: string) => string;
+const vsCodeLang = (src?: Snap) => {
+  try {
+    const d: unknown = JSON.parse(src?.getData?.('vscode-editor-data') ?? '');
+    return typeof d === 'object' &&
+      d &&
+      'mode' in d &&
+      typeof d.mode === 'string'
+      ? d.mode
+      : null;
+  } catch {
+    return null;
   }
-) => {
-  if (
-    source?.getData &&
-    source.getData('text/html') &&
-    readVSCodeLanguage({ getData: source.getData }) !== 'markdown'
-  ) {
+};
+const shouldParse = (data: string, src?: Snap) =>
+  !(src?.getData?.('text/html') && vsCodeLang(src) !== 'markdown') &&
+  ((src?.files?.length ?? 0) > 0 || !isUrl(data));
+
+const hasRichHtml = (snap?: Snap): boolean => {
+  if (typeof snap?.getData !== 'function' || vsCodeLang(snap) === 'markdown') {
     return false;
   }
-  return (source?.files?.length ?? 0) > 0 || !isUrl(data);
+  const html = snap.getData('text/html');
+  return (
+    !!html &&
+    /<[a-z!/]/i.test(
+      html.replace(
+        /<!--[\s\S]*?-->|<!doctype[^>]*>|<meta\b[^>]*>|<\/?(?:html|head|body)\s*>/gi,
+        ''
+      )
+    )
+  );
 };
 
-const hasRichClipboardHtml = (snapshot: unknown): boolean => {
-  const getData = (
-    snapshot as { readonly getData?: (mime: string) => string } | undefined
-  )?.getData;
-  if (typeof getData !== 'function') return false;
-  if (readVSCodeLanguage({ getData }) === 'markdown') return false;
-  const html = getData.call(snapshot, 'text/html');
-  if (!html) return false;
-  const stripped = html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<!doctype[^>]*>/gi, '')
-    .replace(/<meta\b[^>]*>/gi, '')
-    .replace(/<\/?(?:html|head|body)\s*>/gi, '');
-  return /<[a-z!/]/i.test(stripped);
-};
-
-const toMarkdownBlocks = (
-  runtime: MarkdownRuntime,
-  children: readonly Descendant[]
-): ElementNode[] =>
-  groupMarkdownInlineRuns(children, {
-    isBlock: (node) => !runtime.state.schema.isInline(node),
-    paragraphType: runtime.registry.type('paragraph') ?? 'paragraph',
-  });
-
-const unwrapSingleOpenBlock = (
-  runtime: MarkdownRuntime,
+const unwrapOpen = (
+  codec: MarkdownCodec,
   nodes: readonly Descendant[],
-  openStart: number,
-  openEnd: number
+  s: number,
+  e: number
 ): readonly Descendant[] | null => {
-  if (nodes.length !== 1 || (openStart === 0 && openEnd === 0)) return null;
-  let current: Descendant = nodes[0];
-  let remainingStart = openStart;
-  let remainingEnd = openEnd;
-
+  if (nodes.length !== 1 || (!s && !e)) return null;
+  let cur: Descendant = nodes[0];
+  let [os, oe] = [s, e];
   while (
-    (remainingStart > 0 || remainingEnd > 0) &&
-    isElementNode(current) &&
-    !runtime.state.schema.isVoid(current)
+    (os > 0 || oe > 0) &&
+    isElementNode(cur) &&
+    !codec.schema.isVoid(cur)
   ) {
     if (
-      current.children.every(
-        (child) => !isElementNode(child) || runtime.state.schema.isInline(child)
-      )
+      cur.children.every((c) => !isElementNode(c) || codec.schema.isInline(c))
     ) {
       return [
         {
-          children: current.children,
-          type: runtime.registry.type('paragraph') ?? 'paragraph',
+          children: cur.children,
+          type: codec.registry.type('paragraph') ?? 'paragraph',
         },
       ];
     }
-    if (current.children.length !== 1) return null;
-    current = current.children[0];
-    remainingStart = Math.max(0, remainingStart - 1);
-    remainingEnd = Math.max(0, remainingEnd - 1);
+    if (cur.children.length !== 1) return null;
+    cur = cur.children[0];
+    os = Math.max(0, os - 1);
+    oe = Math.max(0, oe - 1);
   }
-  return [current];
+  return [cur];
 };
 
-const serializeMarkdownDataTransferSlice = (
-  runtime: MarkdownRuntime,
-  rawSlice: unknown
+const serializeTransfer = (
+  codec: MarkdownCodec,
+  raw: unknown
 ): string | null => {
-  const sliceRec =
-    rawSlice && typeof rawSlice === 'object' && !Array.isArray(rawSlice)
-      ? (rawSlice as {
-          readonly content?: readonly Descendant[];
-          readonly fragment?: readonly Descendant[];
-          readonly openEnd?: number;
-          readonly openStart?: number;
-          readonly roots?: ContentSlice['roots'];
+  const rec =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as {
+          content?: readonly Descendant[];
+          fragment?: readonly Descendant[];
+          openEnd?: number;
+          openStart?: number;
+          roots?: ContentSlice['roots'];
         })
       : null;
-  const content: readonly Descendant[] = Array.isArray(rawSlice)
-    ? (rawSlice as readonly Descendant[])
-    : Array.isArray(sliceRec?.content)
-      ? sliceRec.content
-      : Array.isArray(sliceRec?.fragment)
-        ? sliceRec.fragment
-        : [];
-  if (content.length === 0) return '';
-
-  const openStart =
-    typeof sliceRec?.openStart === 'number' ? sliceRec.openStart : 0;
-  const openEnd = typeof sliceRec?.openEnd === 'number' ? sliceRec.openEnd : 0;
-  const unwrapTypes = runtime.formats.getClipboardUnwrapTypes();
+  const content: readonly Descendant[] = Array.isArray(raw)
+    ? raw
+    : (rec?.content ?? rec?.fragment ?? []);
+  if (!content.length) return '';
   const nodes =
-    unwrapSingleOpenBlock(runtime, content, openStart, openEnd) ?? content;
-  const result = serializeMarkdownSliceWithRuntime(
-    runtime,
-    toMarkdownBlocks(runtime, nodes),
-    sliceRec?.roots,
-    unwrapTypes
+    unwrapOpen(codec, content, rec?.openStart ?? 0, rec?.openEnd ?? 0) ??
+    content;
+  const blocks = groupInlineRuns(nodes, {
+    isBlock: codec.schema.isBlock,
+    paragraphType: codec.registry.type('paragraph') ?? 'paragraph',
+  });
+  const res = serializeMarkdownSliceWithCodec(
+    codec,
+    blocks,
+    rec?.roots,
+    codec.clipboardUnwrapTypes
   );
-  return result.ok ? result.data : null;
+  return res.ok ? res.data : null;
 };
 
-const isPlainTextLeaf = (
-  node: Descendant | undefined
-): node is { text: string } =>
-  !!node && isTextNode(node) && Object.keys(node).length === 1;
-
-const isPlainParagraph = (
-  node: Descendant | undefined,
-  paragraphType: string
-): node is ElementNode =>
-  !!node &&
-  isElementNode(node) &&
-  node.type === paragraphType &&
-  Object.keys(node).length === 2;
-
-const isUnchangedPlainText = (
-  content: readonly Descendant[],
-  paragraphType: string,
-  data: string
-) => {
-  if (NEWLINE_RE.test(data) || content.length !== 1) return false;
-  const [block] = content;
-  if (!isPlainParagraph(block, paragraphType) || block.children.length !== 1) {
-    return false;
-  }
-  const [leaf] = block.children;
-  return (
-    isPlainTextLeaf(leaf) &&
-    leaf.text === data.replace(EDGE_HORIZONTAL_SPACE_RE, '')
-  );
-};
-
-const isNonEmptyMdastParagraph = (node: RootContent | undefined) =>
-  node?.type === 'paragraph' &&
+const isPlainLeaf = (n: Descendant | undefined): n is { text: string } =>
+  !!n && isTextNode(n) && Object.keys(n).length === 1;
+const isPlainPara = (
+  n: Descendant | undefined,
+  pType: string
+): n is ElementNode =>
+  !!n && isElementNode(n) && n.type === pType && Object.keys(n).length === 2;
+const isNonEmptyIrPara = (n: IrNode | undefined) =>
+  n?.type === 'paragraph' &&
   !(
-    node.children.length === 1 &&
-    node.children[0]?.type === 'text' &&
-    node.children[0].value === ''
+    n.children?.length === 1 &&
+    n.children[0].type === 'text' &&
+    n.children[0].value === ''
   );
 
-const withEdgeParagraphSpaces = (
-  block: ElementNode,
-  leading: string,
-  trailing: string
+const withEdgeSpaces = (
+  b: ElementNode,
+  lead: string,
+  trail: string
 ): ElementNode => {
-  const children = [...block.children];
-  if (leading) {
-    const first = children[0];
-    if (isPlainTextLeaf(first)) {
-      children[0] = { text: `${leading}${first.text}` };
-    } else children.unshift({ text: leading });
+  const ch = [...b.children];
+  if (lead) {
+    if (isPlainLeaf(ch[0])) ch[0] = { text: lead + ch[0].text };
+    else ch.unshift({ text: lead });
   }
-  if (trailing) {
-    const lastIndex = children.length - 1;
-    const last = children[lastIndex];
-    if (isPlainTextLeaf(last)) {
-      children[lastIndex] = { text: `${last.text}${trailing}` };
-    } else {
-      children.push({ text: trailing });
-    }
+  if (trail) {
+    const last = ch.at(-1);
+    if (isPlainLeaf(last)) ch[ch.length - 1] = { text: last.text + trail };
+    else ch.push({ text: trail });
   }
-  return { ...block, children };
+  return { ...b, children: ch };
 };
 
-const parseMarkdownDataTransferSlice = (
-  runtime: MarkdownRuntime,
+const parseTransfer = (
+  codec: MarkdownCodec,
   data: string,
-  report?: (
-    diagnostic: Readonly<{ impact: 'lossless' | 'lossy'; message: string }>
-  ) => void,
-  preservePlainTextSpaces = false
+  report?: (d: { impact: 'lossless' | 'lossy'; message: string }) => void,
+  keepSpaces = false
 ): ContentSlice | null => {
-  const { parts, result } = readMarkdownSlice(runtime, data, {
+  const { parts, result } = readMarkdownSlice(codec, data, {
     lossPolicy: 'allow',
   });
-  const paragraphType = getMarkdownParagraphType(runtime.registry);
-
+  const pType = getMarkdownParagraphType(codec.registry);
   if (
-    preservePlainTextSpaces &&
+    keepSpaces &&
     result.ok &&
-    result.diagnostics.length === 0 &&
-    isUnchangedPlainText(result.slice.content, paragraphType, data)
+    !result.diagnostics.length &&
+    !/[\r\n]/.test(data) &&
+    result.slice.content.length === 1 &&
+    isPlainPara(result.slice.content[0], pType) &&
+    result.slice.content[0].children.length === 1 &&
+    isPlainLeaf(result.slice.content[0].children[0]) &&
+    result.slice.content[0].children[0].text ===
+      data.replace(/^[ \t]+|[ \t]+$/g, '')
   ) {
     return null;
   }
   if (report) {
-    for (const diagnostic of result.diagnostics) {
+    for (const d of result.diagnostics) {
       report({
-        impact: 'impact' in diagnostic ? diagnostic.impact : 'lossy',
-        message: diagnostic.message,
+        impact: 'impact' in d ? d.impact : 'lossy',
+        message: d.message,
       });
     }
   }
-  if (!result.ok || result.slice.content.length === 0) return null;
-  if (!preservePlainTextSpaces) return result.slice;
-
+  if (!result.ok || !result.slice.content.length) return null;
+  if (!keepSpaces) return result.slice;
   const { content } = result.slice;
-  const lines = data.split(LINE_SPLIT_RE);
-  const firstMdast = parts[0]?.root;
-  const lastMdast = parts.at(-1)?.root;
-  const firstBlock = content[0];
-  const lastBlock = content.at(-1);
-  const firstLine = firstMdast?.position?.start.line;
-  const lastLine = lastMdast?.position?.end.line;
-  const firstRawLine =
-    firstLine !== undefined ? (lines[firstLine - 1] ?? '') : '';
-  const firstLineText =
-    firstLine === 1 && firstRawLine.startsWith('\uFEFF')
-      ? firstRawLine.slice(1)
-      : firstRawLine;
-  const leading =
-    firstLine !== undefined &&
-    firstLine >= 1 &&
-    lines.slice(0, firstLine - 1).every((line) => line.trim() === '')
-      ? (LEADING_PARAGRAPH_SPACE_RE.exec(firstLineText)?.[1] ?? '')
+  const lines = data.split(/\r\n|\r|\n/);
+  const [firstIr, lastIr] = [parts[0]?.root, parts.at(-1)?.root];
+  const [fl, ll] = [firstIr?.position?.start.line, lastIr?.position?.end.line];
+  const fRaw = fl !== undefined ? (lines[fl - 1] ?? '') : '';
+  const fText = fl === 1 && fRaw.startsWith('\uFEFF') ? fRaw.slice(1) : fRaw;
+  const lead =
+    fl && lines.slice(0, fl - 1).every((l) => !l.trim())
+      ? (/^([ \t]+)(?=[^\r\n \t])/.exec(fText)?.[1] ?? '')
       : '';
-  const trailing =
-    lastLine !== undefined &&
-    lastLine >= 1 &&
-    lines.slice(lastLine).every((line) => line.trim() === '')
-      ? (TRAILING_PARAGRAPH_SPACE_RE.exec(lines[lastLine - 1] ?? '')?.[1] ?? '')
+  const trail =
+    ll && lines.slice(ll).every((l) => !l.trim())
+      ? (/[^\r\n \t]([ \t]+)$/.exec(lines[ll - 1] ?? '')?.[1] ?? '')
       : '';
-  const leadingBlock =
-    leading.length > 0 &&
-    isNonEmptyMdastParagraph(firstMdast) &&
-    isPlainParagraph(firstBlock, paragraphType)
-      ? firstBlock
+  const [first, last] = [content[0], content.at(-1)];
+  const lb =
+    lead && isNonEmptyIrPara(firstIr) && isPlainPara(first, pType)
+      ? first
       : null;
-  const trailingBlock =
-    trailing.length > 0 &&
-    isNonEmptyMdastParagraph(lastMdast) &&
-    isPlainParagraph(lastBlock, paragraphType)
-      ? lastBlock
-      : null;
-
-  if (!leadingBlock && !trailingBlock) return result.slice;
-
-  const nextContent = [...content];
-  const singleBlock =
-    nextContent.length === 1 ? (leadingBlock ?? trailingBlock) : null;
-  if (singleBlock) {
-    nextContent[0] = withEdgeParagraphSpaces(
-      singleBlock,
-      leadingBlock ? leading : '',
-      trailingBlock ? trailing : ''
-    );
+  const tb =
+    trail && isNonEmptyIrPara(lastIr) && isPlainPara(last, pType) ? last : null;
+  const single = lb ?? tb;
+  if (!single) return result.slice;
+  const next = [...content];
+  if (next.length === 1) {
+    next[0] = withEdgeSpaces(single, lb ? lead : '', tb ? trail : '');
   } else {
-    if (leadingBlock) {
-      nextContent[0] = withEdgeParagraphSpaces(leadingBlock, leading, '');
-    }
-    if (trailingBlock) {
-      nextContent[nextContent.length - 1] = withEdgeParagraphSpaces(
-        trailingBlock,
-        '',
-        trailing
-      );
-    }
+    if (lb) next[0] = withEdgeSpaces(lb, lead, '');
+    if (tb) next[next.length - 1] = withEdgeSpaces(tb, '', trail);
   }
-  return { content: nextContent, openEnd: 0, openStart: 0 };
+  return { content: next, openEnd: 0, openStart: 0 };
 };
 
-const isSelectionInsidePlainTextElement = (editor: unknown): boolean => {
+const inPlainTextBlock = (editor: unknown): boolean => {
   if (!isLiveEditor(editor)) return false;
   const sel = editor.state.selection;
   if (!sel || !('anchor' in sel) || !('focus' in sel)) return false;
-  const { schema } = editor.state;
-  const isPlainTextPath = (path: readonly number[], root?: string) => {
-    for (let depth = path.length; depth >= 1; depth -= 1) {
-      const node = nodeGet(editor, path.slice(0, depth), root);
-      if (!isElementNode(node)) continue;
+  const root = selectionRoot(sel);
+  const check = (path: readonly number[]) => {
+    for (let d = path.length; d >= 1; d -= 1) {
+      const n = nodeGet(editor, path.slice(0, d), root);
       if (
-        PLAIN_TEXT_CODE_BLOCK_TYPES.has(node.type) ||
-        schema.getElementSlicePolicy?.(node)?.plainText === true
+        isElementNode(n) &&
+        (CODE_TYPES.has(n.type) ||
+          editor.state.schema.getElementSlicePolicy?.(n)?.plainText === true)
       ) {
         return true;
       }
     }
     return false;
   };
-  const root = selectionRoot(sel);
-  return (
-    isPlainTextPath(sel.anchor.path, root) &&
-    isPlainTextPath(sel.focus.path, root)
-  );
+  return check(sel.anchor.path) && check(sel.focus.path);
 };
 
+const snapOf = (ctx: unknown) => (ctx as { snapshot?: Snap }).snapshot;
+const decodeTransfer = (
+  ctx: Parameters<
+    NonNullable<PluginDataTransferFormatDeclaration['decode']>
+  >[0],
+  keepSpaces: boolean
+) =>
+  typeof ctx.data === 'string' &&
+  ctx.data.length > 0 &&
+  isLiveEditor(ctx.editor)
+    ? parseTransfer(
+        compileEditorCodec(ctx.editor),
+        ctx.data,
+        ctx.report,
+        keepSpaces
+      )
+    : null;
+
 export const markdownDataTransferFormats: readonly PluginDataTransferFormatDeclaration[] =
+  /*#__PURE__*/
   Object.freeze([
     {
       accept: (ctx) =>
-        typeof ctx.data === 'string' &&
-        shouldParseMarkdown(
-          ctx.data,
-          (
-            ctx as {
-              readonly snapshot?: {
-                files?: { length: number };
-                getData?: (f: string) => string;
-              };
-            }
-          ).snapshot
-        ),
-      decode: (ctx) =>
-        typeof ctx.data === 'string' &&
-        ctx.data.length > 0 &&
-        isLiveEditor(ctx.editor)
-          ? parseMarkdownDataTransferSlice(
-              buildEditorRuntime(ctx.editor),
-              ctx.data,
-              ctx.report,
-              false
-            )
-          : null,
+        typeof ctx.data === 'string' && shouldParse(ctx.data, snapOf(ctx)),
+      decode: (ctx) => decodeTransfer(ctx, false),
       encode: (ctx) =>
         isLiveEditor(ctx.editor)
-          ? serializeMarkdownDataTransferSlice(
-              buildEditorRuntime(ctx.editor),
-              ctx.slice
-            )
+          ? serializeTransfer(compileEditorCodec(ctx.editor), ctx.slice)
           : null,
       mimeType: 'text/markdown',
       priority: 20,
@@ -376,94 +280,18 @@ export const markdownDataTransferFormats: readonly PluginDataTransferFormatDecla
     },
     {
       accept: (ctx) => {
-        const { snapshot } = ctx as {
-          readonly snapshot?: {
-            files?: { length: number };
-            getData?: (f: string) => string;
-          };
-        };
+        const snap = snapOf(ctx);
         return (
           typeof ctx.data === 'string' &&
           ctx.data.length > 0 &&
-          shouldParseMarkdown(ctx.data, snapshot) &&
-          !hasRichClipboardHtml(snapshot) &&
-          !isSelectionInsidePlainTextElement(ctx.editor)
+          shouldParse(ctx.data, snap) &&
+          !hasRichHtml(snap) &&
+          !inPlainTextBlock(ctx.editor)
         );
       },
-      decode: (ctx) =>
-        typeof ctx.data === 'string' &&
-        ctx.data.length > 0 &&
-        isLiveEditor(ctx.editor)
-          ? parseMarkdownDataTransferSlice(
-              buildEditorRuntime(ctx.editor),
-              ctx.data,
-              ctx.report,
-              true
-            )
-          : null,
+      decode: (ctx) => decodeTransfer(ctx, true),
       mimeType: 'text/plain',
       priority: -10,
       scope: 'document',
     },
   ]);
-
-export const getMarkdownClipboardUnwrapTypes = ({
-  editor,
-  kit,
-}: CompiledMarkdownHost): ReadonlySet<string> => {
-  const types = new Set<string>();
-  const boardType = editor ? pluginElementType(editor, 'board') : 'board';
-  const boardRootAllowed = (
-    boardType
-      ? kit.schema.element(boardType)?.contentRoots?.shapes?.content
-      : undefined
-  ) as
-    | {
-        readonly allowed?: {
-          readonly kind?: string;
-          readonly types?: readonly string[];
-        };
-      }
-    | undefined;
-  if (
-    boardRootAllowed?.allowed?.kind === 'types' &&
-    Array.isArray(boardRootAllowed.allowed.types)
-  ) {
-    for (const type of boardRootAllowed.allowed.types) types.add(type);
-  }
-  const boardOpts = kit.plugins.pluginOptions.get('board');
-  const targets = boardOpts?.targetPlugins;
-  if (editor && Array.isArray(targets)) {
-    for (const target of targets) {
-      const name =
-        typeof target === 'string'
-          ? target
-          : target && typeof target === 'object'
-            ? ((target as { readonly key?: string; readonly name?: string })
-                .key ?? (target as { readonly name?: string }).name)
-            : undefined;
-      if (name && kit.plugins.pluginKeys.has(name)) {
-        const type = pluginElementType(editor, name);
-        if (type) types.add(type);
-      }
-    }
-  }
-  return types;
-};
-
-const readVSCodeLanguage = (source: {
-  getData: (format: string) => string;
-}) => {
-  try {
-    const data: unknown = JSON.parse(source.getData('vscode-editor-data'));
-
-    return typeof data === 'object' &&
-      data !== null &&
-      'mode' in data &&
-      typeof data.mode === 'string'
-      ? data.mode
-      : null;
-  } catch {
-    return null;
-  }
-};

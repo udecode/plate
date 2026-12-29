@@ -6,7 +6,7 @@ import { childrenGet, valueGet } from 'platejs';
 import type { DocxDiagnostic } from 'platejs/docx';
 import type { FieldRead } from 'platejs/field';
 import { htmlSerialize } from 'platejs/html';
-import { markdownSerialize } from 'platejs/markdown';
+import { serializeMarkdown } from 'platejs/markdown';
 import { useEditorSelector, useModelEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -295,7 +295,7 @@ export function ExportPanel({ lease }: { lease: SubmitLease }) {
     (c) => ({
       children: childrenGet(c),
       html: htmlSerialize(c),
-      markdown: markdownSerialize(c),
+      markdown: serializeMarkdown(c),
     }),
     { dependsOn: 'document' }
   );

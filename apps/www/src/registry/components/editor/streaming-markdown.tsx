@@ -11,7 +11,7 @@ import {
 } from 'platejs';
 import {
   MarkdownPlugin,
-  markdownParseSlice,
+  parseMarkdown,
   markdownStream,
 } from 'platejs/markdown';
 import * as React from 'react';
@@ -303,7 +303,10 @@ function StreamingMarkdownStaticBlock({
   fallbackClassName: string;
 }>) {
   const fragment = React.useMemo<Value | undefined>(() => {
-    const parsed = markdownParseSlice(editor, block, { lossPolicy: 'allow' });
+    const parsed = parseMarkdown(block, editor, {
+      lossPolicy: 'allow',
+      mode: 'slice',
+    });
 
     return parsed.ok && isElementList(parsed.slice.content)
       ? parsed.slice.content
@@ -380,8 +383,9 @@ export function StreamingMarkdown({
         : undefined;
     }
 
-    const parsed = markdownParseSlice(editor, tailSource, {
+    const parsed = parseMarkdown(tailSource, editor, {
       lossPolicy: 'allow',
+      mode: 'slice',
     });
 
     return parsed.ok && isElementList(parsed.slice.content)

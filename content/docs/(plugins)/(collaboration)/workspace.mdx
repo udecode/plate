@@ -245,7 +245,7 @@ Server security contracts:
 
 ## Markdown vault bridge
 
-Use `openWorkspaceFilesystemBridge` with [`createMarkdownBridgeCodec`](/docs/markdown#span-preserving-round-trip) to synchronize a plain `.md` folder with a `Workspace` using lossless 3-way disk-vs-CRDT reconciliation without writing block IDs into Markdown files.
+Use `openWorkspaceFilesystemBridge` with [`parseMarkdownWithSpans` and `serializeMarkdownPreservingSpans`](/docs/markdown#span-preserving-round-trip) to synchronize a plain `.md` folder with a `Workspace` using lossless 3-way disk-vs-CRDT reconciliation without writing block IDs into Markdown files.
 
 <ComponentPreview name="vault-bridge-workbench-demo" caption="Accept the staged agent proposal to write plain .md to disk, edit in Plate or Raw .md, or open CloudSafe to mark a note private and stop cloud sends." />
 
@@ -253,7 +253,11 @@ The demo's `VaultBridgeWorkbench` wires the bridge with `conflictPolicy: 'confli
 
 ```ts title="vault-bridge.ts"
 import { HeadingPlugin, createEditor } from "platejs";
-import { createMarkdownBridgeCodec } from "platejs/markdown";
+import {
+  parseMarkdownWithSpans,
+  serializeMarkdown,
+  serializeMarkdownPreservingSpans,
+} from "platejs/markdown";
 import { ReferencePlugin } from "platejs/labs/reference";
 import { memoryStorageAdapter } from "platejs/sync";
 import {
@@ -263,7 +267,10 @@ import {
   openWorkspaceFilesystemBridge,
 } from "platejs/labs/workspace";
 
-const plugins = [HeadingPlugin, ReferencePlugin] as const;
+const plugins = [
+  HeadingPlugin,
+  ReferencePlugin.configure({ initialState: { markdownFormat: "wikilink" } }),
+] as const;
 
 const workspace = createWorkspace({
   createEditor: ({ docId, initialValue }) =>
@@ -282,7 +289,21 @@ const fs = memoryFileSystemAdapter({
 });
 
 const opened = await openWorkspaceFilesystemBridge(workspace, {
-  codec: createMarkdownBridgeCodec({ plugins }),
+  codec: {
+    parseWithSpans: (source: string) =>
+      parseMarkdownWithSpans(source, { lossPolicy: "allow", plugins }),
+    serializeFresh: (doc: Parameters<typeof serializeMarkdown>[0]) => {
+      const res = serializeMarkdown(doc, { lossPolicy: "allow", plugins });
+      return res.ok ? { ok: true, text: res.data } : res;
+    },
+    serializePreservingSpans: (
+      input: Omit<Parameters<typeof serializeMarkdownPreservingSpans>[0], "options">
+    ) =>
+      serializeMarkdownPreservingSpans({
+        ...input,
+        options: { lossPolicy: "allow", plugins },
+      }),
+  },
   fs,
   storage: memoryStorageAdapter(),
 });
@@ -303,7 +324,7 @@ Key bridge contracts:
 
 - **Runtime-neutral filesystem adapter and paths:** Implement `FileSystemAdapter` (`readFile`, `writeFile`, `rename`, `deleteFile`, `stat`, `listFiles`, plus optional atomic CAS methods `createFileExclusive`, `writeFileIfMatch`, `deleteFileIfMatch`) for Node, Electron, Tauri, or browser FS Access, or use `memoryFileSystemAdapter` in tests. `normalizeVaultPath` and `isValidVaultPath` validate NFC-normalized relative POSIX `VaultPath` values and reject `..`, leading or trailing slashes, backslashes, Windows drive prefixes, control characters, and paths over 1024 UTF-8 bytes.
 - **Cold import and recursive ID rebinding:** `reconcileFile` and `reconcileAll` import disk files through `workspace.importCold` without hydrating `'idle'` editors, and `workspace.readDocument(id)` reads the latest snapshot in either `'ready'` or `'idle'` state. External disk edits pass through 4-pass `rebindDocumentIds` (explicit Obsidian `^block-id`, semantic-hash LCS, bounded-gap Dice similarity `>= 0.35`, and recursive descendant rebinding with `listId` continuity). When identical duplicate blocks shrink in count, `ambiguousBaseIds` escalates to a conflict instead of guessing.
-- **Preserved non-Markdown state and span splicing:** Named `roots` outside Markdown and non-frontmatter `meta` survive 3-way merges intact. Passing `oplogForDoc` commits merged disk edits back into per-document `LocalOplog` storage. On writeback, `createMarkdownBridgeCodec` splices untouched blocks, frontmatter comments, HTML comments, CRLF line endings, and UTF-8 BOM bytes verbatim.
+- **Preserved non-Markdown state and span splicing:** Named `roots` outside Markdown and non-frontmatter `meta` survive 3-way merges intact. Passing `oplogForDoc` commits merged disk edits back into per-document `LocalOplog` storage. On writeback, `serializeMarkdownPreservingSpans` splices untouched blocks, frontmatter comments, HTML comments, CRLF line endings, and UTF-8 BOM bytes verbatim.
 - **Crash-safe WAL, echo suppression, and delete guards:** Before mutating disk or CRDT state, the bridge persists a write-ahead intent in `storage` so interrupted runs recover without duplicating documents. Self-write re-reads drop with `echoDropped: true` (`verifyDigestOnEcho` defaults to `true`). Defaults protect against destructive external sync glitches: `conflictPolicy: 'conflict-file'` (`'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts'`, `conflictWinner: 'crdt'`), `deletePolicy: 'keep-crdt'` (`'delete' | 'keep-crdt'`), `massAbsenceThreshold: 0.5` (aborts `reconcileAll` with `abortedReason: 'mass-absence'` if at least 50% of 4 or more tracked files disappear at once), `includeExtensions: ['.md']`, `namespace: 'fs-bridge'`, `pathToDocId` (`md-<sha24>`), and `docIdToPath` (`<docId>.md`).
 
 ## Single-authority folder lock

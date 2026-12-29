@@ -29,7 +29,7 @@ import {
   textString,
   updateResult as runUpdateResult,
 } from '../../core';
-import { markdownParseSlice } from '../../markdown';
+import { parseMarkdown } from '../../markdown';
 import {
   isLensPathPrunedContainer,
   isRefusalLikeError,
@@ -591,8 +591,9 @@ export function createAIDraftActions(
       record.markdown,
       options.allowRemoteMediaUrl
     );
-    const parsed = markdownParseSlice(editor, record.markdown, {
+    const parsed = parseMarkdown(record.markdown, editor, {
       lossPolicy: 'allow',
+      mode: 'slice',
     });
 
     if (!parsed.ok) {

@@ -7,7 +7,7 @@ import {
   type Path,
   isElementNode,
 } from '../../core';
-import { markdownParseSlice } from '../../markdown';
+import { parseMarkdown } from '../../markdown';
 import {
   isEditorBranch,
   isLensPathPrunedContainer,
@@ -353,8 +353,9 @@ export const parseGuardedMarkdown = (
   );
   if (rawErr) return { error: rawErr, ok: false };
 
-  const parsed = markdownParseSlice(ctx.editor, markdown, {
+  const parsed = parseMarkdown(markdown, ctx.editor, {
     lossPolicy: 'allow',
+    mode: 'slice',
   });
   if (!parsed.ok) {
     return {

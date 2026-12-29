@@ -25,7 +25,7 @@ import {
   updateResult,
   valueGet,
 } from '../../core';
-import { markdownParseSlice } from '../../markdown';
+import { parseMarkdown } from '../../markdown';
 import {
   type AiBlockContextScope,
   type AiBlockContextSection,
@@ -443,7 +443,7 @@ const toRefreshBody = (
   ) {
     // Parse as a slice (not a full document) so inserted nodes carry no `fill.*`
     // ids that a synced room would refuse; lossy output falls back to paragraphs.
-    const parsed = markdownParseSlice(editor, output);
+    const parsed = parseMarkdown(output, editor, { mode: 'slice' });
 
     if (parsed.ok && parsed.slice.content.length > 0) {
       return flattenNestedAiBlocks(parsed.slice.content);

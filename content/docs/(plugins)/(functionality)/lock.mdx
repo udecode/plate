@@ -155,7 +155,7 @@ export const ChecklistWidgetPlugin = definePlugin({ key: 'checklistWidget', buil
 
 Pair `LockKit` with `AIKit`, `MarkdownKit`, and `SuggestionKit` to let AI edit unlocked prose and unlocked table cells around locked clauses without touching locked content.
 
-- **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { lens })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming response, parses placeholders at the Markdown AST stage with `markdownParsePlaceholders`, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `finish()` returns `{ status: 'refused', refusal }` and the UI surfaces the error in `AIPlugin`'s store `error`.
+- **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { lens })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming response, matches placeholders in the parsed Markdown blocks, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `finish()` returns `{ status: 'refused', refusal }` and the UI surfaces the error in `AIPlugin`'s store `error`.
 - **All-locked selections:** `hasEditableAISelection(editor, { lens })` returns `false` before sending a network request when every selected block or table cell is locked or hidden. Summarize and explain (`generate`) requests serialize locked text with `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers: true })` without mutating the editor.
 - **Locked table cells:** Multi-cell AI table edits pass a pinned `tableCells` allowlist to `aiStart(editor, ...)` and revalidate cell writability in `aiPushTableCell`. If a cell is locked or becomes locked in flight, `aiPushTableCell` returns `{ status: 'refused', refusal }` without modifying the locked cell.
 
@@ -299,10 +299,6 @@ Subscribe to normalized `LockRefusal` payloads (`{ blockingKeys?: readonly strin
 ### `isLockRefusal(value)`
 
 Type guard from `platejs/lock` returning `true` when a refusal payload from `updateResult(editor, ...)` or `onRefusal` is a `LockRefusal` (`reason === 'block-locked'`).
-
-### `markdownParsePlaceholders(editor, source, options)`
-
-Helper from `platejs/markdown` that parses a Markdown response into flat `{ kind: 'nodes'; nodes } | { kind: 'placeholder'; ref }` segments for a call-scoped self-closing block tag (such as `LOCKED_BLOCK_PLACEHOLDER_TAG`) after running full security pre-passes.
 
 ### `hasEditableAISelection(editor, refs?)`
 

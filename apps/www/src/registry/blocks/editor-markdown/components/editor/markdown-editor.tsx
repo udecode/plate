@@ -308,7 +308,7 @@ const MarkdownEditorKit = [
     },
   }),
   MarkdownPlugin.configure({
-    remarkStringifyOptions: { tablePipeAlign: false },
+    format: { tablePipeAlign: false },
     syntax: { cjk: true, gfm: true },
   }),
 ] as const;

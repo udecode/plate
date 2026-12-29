@@ -70,7 +70,7 @@ npm install platejs@beta
 | `@platejs/footnote`, `@platejs/footnote/react` | `platejs`, `platejs/react` | `FootnotePlugin`, `FootnoteDefinitionPlugin` |
 | `@platejs/juice` | Built-in (`platejs/html`, `platejs/docx/paste`) | CSS inlining is built into `platejs/html` and `WordPastePlugin`; delete `@platejs/juice` |
 | `@platejs/layout`, `@platejs/layout/react` | `platejs` | `ColumnGroupPlugin`, `ColumnItemPlugin` |
-| `@platejs/markdown` | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `LiveMarkdownPlugin`, `parseMarkdown`, `serializeMarkdown`, `markdownSerialize`, `markdownDeserialize`, `useMarkdownSpanSession` |
+| `@platejs/markdown` | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `LiveMarkdownPlugin`, `parseMarkdown`, `serializeMarkdown`, `useMarkdownSpanSession` |
 | `@platejs/math`, `@platejs/math/react` | `platejs` | `EquationPlugin`, `InlineEquationPlugin` (property `texExpression` renamed to `latex`) |
 | `@platejs/media`, `@platejs/media/react` | `platejs/media`, `platejs` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`; v53 upload placeholders and `ImagePlugin` `uploadImage` moved to `UploadPlugin` (`uploadSubmit`, `uploadAdmit`, `uploadInsertDraft` from `platejs`) |
 | `@platejs/mention`, `@platejs/mention/react` | `platejs` | `MentionPlugin` (replaces `MentionInputPlugin` with text-over-editor `useCombobox`) |
@@ -608,7 +608,7 @@ export function extractPlainText(document: EditorDocumentValue): string {
 | Format | v54 entrypoint | Primary exports |
 | --- | --- | --- |
 | Plain text | `platejs` | `serializePlainText(editor).data`, `serializePlainText(document, { plugins }).data` |
-| Markdown | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `LiveMarkdownPlugin`, `parseMarkdown(md, { plugins })` / `markdownParse(editor, md)` (`{ ok, document, diagnostics }`), `serializeMarkdown(editor, opts)` / `markdownSerialize(editor, opts)` (`{ ok, data, diagnostics }`), `markdownDeserialize(editor, md)` (`readonly Descendant[]`), `useMarkdownSpanSession` |
+| Markdown | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `LiveMarkdownPlugin`, `parseMarkdown(md, editor)` / `parseMarkdown(md, { plugins })` (`{ ok, document, diagnostics }`), `serializeMarkdown(editor, opts)` / `serializeMarkdown(doc, { plugins })` (`{ ok, data, diagnostics }`), `useMarkdownSpanSession` |
 | HTML (browser) | `platejs/html` | `HtmlPlugin`, `parseHtml(html, { plugins })` / `htmlParse(editor, html)` (`{ ok, document, diagnostics }`), `serializeHtml(document, { plugins })` / `htmlSerialize(editor, opts)` (`{ ok, data, diagnostics }`), `htmlDeserialize(editor, html)` (`readonly Descendant[]`) |
 | HTML (Node.js / server) | `platejs/html/server` | `HtmlPlugin`, `parseHtml`, `parseHtmlWithDiagnostics`, `serializeHtml(document, { plugins })` |
 | Static React HTML | `platejs/static` | `EditorStatic`, `renderStaticHtml`, `serializeToHtml` |

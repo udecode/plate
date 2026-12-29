@@ -3,272 +3,236 @@ import {
   isScriptCapableUrl,
   isScriptUrl,
 } from '../interchange/url-policy';
-import type { Nodes, Parent, Root, RootContent } from './mdast';
-import type { MarkdownDiagnostic, MarkdownSourceLocation } from './types';
+import { unsafeDiag } from './diagnostics';
+import type {
+  IrNode,
+  IrRoot,
+  MarkdownDiagnostic,
+  MarkdownSourceLocation,
+} from './types';
 
-type MarkdownSafetyOptions = Readonly<{
+type SafetyOptions = Readonly<{
   lossPolicy: 'allow' | 'reject';
   phase: 'parse' | 'serialize';
-  report: (diagnostic: MarkdownDiagnostic) => void;
-  sourceLocation?: (node: RootContent) => MarkdownSourceLocation | undefined;
+  report: (d: MarkdownDiagnostic) => void;
+  sourceLocation?: (n: IrNode) => MarkdownSourceLocation | undefined;
 }>;
-
 const isUnsafe = (role: 'image' | 'navigation', url: string) => {
-  const decision = decideInterchangeUrl(role, url);
-  return !decision.ok && decision.reason !== 'empty';
+  const d = decideInterchangeUrl(role, url);
+  return !d.ok && d.reason !== 'empty';
 };
 
-/**
- * Remove destinations no reader or page may act on from standard link, image
- * and definition syntax. Parsing runs this before any mapping reads the tree;
- * serializing runs it on the emitted tree. A link keeps its label and an image
- * its alt text; an empty destination is unresolved, not unsafe.
- */
 export const cleanMarkdownDestinations = (
-  tree: Root,
-  { lossPolicy, phase, report, sourceLocation }: MarkdownSafetyOptions
+  tree: IrRoot,
+  { lossPolicy, phase, report, sourceLocation }: SafetyOptions
 ) => {
-  // A link or definition keeps its label, so losing its destination warns
-  // under every policy; a lost image follows the loss policy.
-  const reportRemoval = (
-    node: RootContent,
-    impact: 'lossless' | 'lossy',
-    message: string
-  ) =>
-    report({
-      code: 'markdown-unsafe-content',
-      impact,
-      message,
-      nodeType: node.type,
-      phase,
-      severity:
+  const warn = (node: IrNode, impact: 'lossless' | 'lossy', message: string) =>
+    report(
+      unsafeDiag(
+        impact,
+        message,
+        node.type,
+        phase,
         impact === 'lossless' || lossPolicy === 'allow' || node.type !== 'image'
           ? 'warning'
           : 'error',
-      source: sourceLocation?.(node),
-    });
-  const clean = (parent: { children: Parent['children'] }) => {
-    parent.children = parent.children.flatMap((child): RootContent[] => {
+        { source: sourceLocation?.(node) }
+      )
+    );
+  const clean = (parent: { children?: IrNode[] }) => {
+    if (!parent.children) return;
+    const next = parent.children.flatMap((c): IrNode[] => {
+      const url = c.url ?? '';
       if (
-        (child.type === 'link' || child.type === 'definition') &&
-        isUnsafe('navigation', child.url)
+        (c.type === 'link' || c.type === 'definition') &&
+        isUnsafe('navigation', url)
       ) {
-        reportRemoval(
-          child,
-          isScriptCapableUrl(child.url) ? 'lossless' : 'lossy',
-          child.type === 'link'
+        warn(
+          c,
+          isScriptCapableUrl(url) ? 'lossless' : 'lossy',
+          c.type === 'link'
             ? 'Markdown link destination is not safe to open and was removed; its label was kept.'
             : 'Markdown link definition is not safe to open and was removed; its references read as text.'
         );
-        if (child.type === 'definition') return [];
-        clean(child);
-        return child.children;
+        if (c.type === 'definition') return [];
+        clean(c);
+        return c.children ?? [];
       }
-      if (child.type === 'image' && isUnsafe('image', child.url)) {
-        // A script source never rendered, so only its alt text was visible.
-        reportRemoval(
-          child,
-          isScriptUrl(child.url) ? 'lossless' : 'lossy',
-          child.alt
+      if (c.type === 'image' && isUnsafe('image', url)) {
+        warn(
+          c,
+          isScriptUrl(url) ? 'lossless' : 'lossy',
+          c.alt
             ? 'Markdown image source is not an allowed image source; the image was removed and its alt text kept.'
             : 'Markdown image source is not an allowed image source; the image was removed.'
         );
-
-        return child.alt ? [{ type: 'text', value: child.alt }] : [];
+        return c.alt ? [{ type: 'text', value: c.alt }] : [];
       }
-      if ('children' in child) clean(child);
-
-      return [child];
+      if (c.children) clean(c);
+      return [c];
     });
-    // An unwrapped label joins the text around it.
-    parent.children = parent.children.reduce<Parent['children']>(
-      (children, child) => {
-        const previous = children.at(-1);
-
-        if (
-          previous?.type === 'text' &&
-          child.type === 'text' &&
-          !isGfmAlertText(previous)
-        ) {
-          children[children.length - 1] = {
-            ...previous,
-            value: previous.value + child.value,
-          };
-        } else {
-          (children as Nodes[]).push(child);
-        }
-
-        return children;
-      },
-      []
-    );
+    parent.children = next.reduce<IrNode[]>((out, c) => {
+      const prev = out.at(-1);
+      if (prev?.type === 'text' && c.type === 'text' && !isGfmAlertText(prev)) {
+        out[out.length - 1] = {
+          ...prev,
+          value: (prev.value ?? '') + (c.value ?? ''),
+        };
+      } else out.push(c);
+      return out;
+    }, []);
   };
-
   clean(tree);
 };
 
-export type MarkdownReader = (source: string) => Root;
-
-/** What Plate writes as raw text itself. It means the same in MDX. */
+export type IrReader = (source: string) => IrRoot;
 const WRITTEN_RAW =
   /^(?:&#x[\dA-F]+;|<\/?(?:br|h[1-6]|input|li|ol|ul)(?: [\w="]+)* ?\/?>)$/;
 const HTML_COMMENT = /^\s*<!--((?:(?!-->|\*\/)[\s\S])*)-->\s*$/;
-const RAW_FLOW_PARENTS: ReadonlySet<string> = new Set([
-  'blockquote',
-  'footnoteDefinition',
-  'listItem',
-  'mdxJsxFlowElement',
-  'root',
-]);
+const RAW_FLOW = new Set(
+  'blockquote footnoteDefinition listItem mdxJsxFlowElement root'.split(' ')
+);
 
-/**
- * In MDX the raw text of an `html` node is code, and a codec may have put words
- * of the document in it. So it is read as the Markdown it stands for, and what
- * is HTML in there is text.
- */
 export const readRawMarkdown = (
-  tree: Root,
-  read: MarkdownReader,
+  tree: IrRoot,
+  read: IrReader,
   onText: () => void
 ) => {
   const visit = (
-    parent: { children: Parent['children']; type: string },
+    parent: { children?: IrNode[]; type: string },
     isRaw: boolean
   ) => {
-    const isFlow = RAW_FLOW_PARENTS.has(parent.type);
-
-    parent.children = parent.children.flatMap((child): RootContent[] => {
-      if (isRaw) child.position = undefined;
-      if ('children' in child) visit(child, isRaw);
-      if (child.type !== 'html' || WRITTEN_RAW.test(child.value)) {
-        return [child];
-      }
-      const { value } = child;
-
+    if (!parent.children) return;
+    const isFlow = RAW_FLOW.has(parent.type);
+    parent.children = parent.children.flatMap((c): IrNode[] => {
+      if (isRaw) c.position = undefined;
+      if (c.children) visit(c, isRaw);
+      const val = c.value ?? '';
+      if (c.type !== 'html' || WRITTEN_RAW.test(val)) return [c];
       if (isRaw) {
-        const comment = HTML_COMMENT.exec(value)?.[1];
-
-        if (comment !== undefined) {
+        const cm = HTML_COMMENT.exec(val)?.[1];
+        if (cm !== undefined) {
           return [
             {
               type: isFlow ? 'mdxFlowExpression' : 'mdxTextExpression',
-              value: `/*${comment}*/`,
+              value: `/*${cm}*/`,
             },
           ];
         }
         onText();
-
         return isFlow
-          ? [{ children: [{ type: 'text', value }], type: 'paragraph' }]
-          : [{ type: 'text', value }];
+          ? [{ children: [{ type: 'text', value: val }], type: 'paragraph' }]
+          : [{ type: 'text', value: val }];
       }
-      const inner = read(value);
-
+      const inner = read(val);
       visit(inner, true);
       if (isFlow) return inner.children;
-      const [only, ...others] = inner.children;
-
-      return only?.type === 'paragraph' && others.length === 0
-        ? only.children
-        : [{ type: 'text', value }];
+      const [only, ...rest] = inner.children;
+      return only?.type === 'paragraph' && !rest.length
+        ? (only.children ?? [])
+        : [{ type: 'text', value: val }];
     });
   };
-
   visit(tree, false);
 };
 
-const INLINE_MARKUP_AFTER_LT =
+const INLINE_LT =
   /[A-Za-z][A-Za-z\d-]*(?:\s*\/?>|\s+[A-Za-z_:])|\/[A-Za-z][A-Za-z\d-]*\s*>|!(?:--|[A-Za-z]|\[CDATA\[)|\?|[A-Za-z][A-Za-z\d+.-]{1,31}:[^\0- <>]*(?:>|$)/
     .source;
-const MARKUP_LT = new RegExp(`<(?=${INLINE_MARKUP_AFTER_LT})`, 'g');
-const MARKUP_LT_TEST = new RegExp(`<(?=${INLINE_MARKUP_AFTER_LT})`);
-const TO_END_TAG_LINE =
+const MARKUP_LT = new RegExp(`<(?=${INLINE_LT})`, 'g');
+const MARKUP_LT_TEST = new RegExp(`<(?=${INLINE_LT})`);
+const END_TAG_LINE =
   /^([\t ]{0,3})<(?=(?:pre|script|style|textarea)(?:[\s>]|$))/im;
-const TEX_INDENT = '    ';
 const TEXT_LINE = /^(?=.*\S)/gm;
-const INDENTED_TEXT_LINE = /^ {4}(?=.*\S)/gm;
+const IND_LINE = /^ {4}(?=.*\S)/gm;
 
-const isIndentedTex = (value: string) => {
-  const lines = value.split('\n').filter((line) => /\S/.test(line));
-
-  return lines.length > 0 && lines.every((line) => line.startsWith(TEX_INDENT));
+const isIndented = (v: string) => {
+  const l = v.split('\n').filter((x) => /\S/.test(x));
+  return l.length > 0 && l.every((x) => x.startsWith('    '));
+};
+const hasUnsafeMathTag = (v: string) =>
+  v.includes('<') && (MARKUP_LT_TEST.test(`${v}\n$$`) || END_TAG_LINE.test(v));
+const isEscBlankMath = (v: string): boolean => {
+  if (!v.startsWith('\n') || !isIndented(v.slice(1))) return false;
+  const u = v.slice(1).replaceAll(IND_LINE, '');
+  return hasUnsafeMathTag(u) || isEscBlankMath(u);
 };
 
-const isBlankIndentedTex = (value: string) =>
-  value.startsWith('\n') && isIndentedTex(value.slice(1));
-
-const hasUnsafeBlockMathTag = (value: string) => {
-  if (!value.includes('<')) return false;
-
-  return MARKUP_LT_TEST.test(`${value}\n$$`) || TO_END_TAG_LINE.test(value);
-};
-
-const isEscapedBlankMath = (value: string): boolean => {
-  if (!isBlankIndentedTex(value)) return false;
-
-  const unwrapped = value.slice(1).replaceAll(INDENTED_TEXT_LINE, '');
-
-  return hasUnsafeBlockMathTag(unwrapped) || isEscapedBlankMath(unwrapped);
-};
-
-/**
- * A reader without math reads `$…$` and a `$$` block as Markdown text, where
- * TeX such as `<img src=x onerror=alert(1)>` is raw HTML and
- * `<javascript:alert(1)>` is a link. Inline TeX containing a `<` that could
- * start a tag or autolink writes a space after `<`; block `$$` TeX prefixes
- * a blank line and indents every non-blank line by four spaces so every line
- * reads as an indented code block while round-tripping losslessly. Multi-block
- * `$$` TeX without markup tags indents each text line by four spaces.
- */
-export const writeMathSafely = (node: Nodes, read: MarkdownReader) => {
-  if (node.type === 'inlineMath' && node.value.includes('<')) {
-    const after = '$';
-    const written = `${node.value}${after}`;
-
-    if (MARKUP_LT_TEST.test(written)) {
-      node.value = written.replaceAll(MARKUP_LT, '< ').slice(0, -after.length);
-    }
+export const writeMathSafely = (node: IrNode, read: IrReader) => {
+  const val = node.value ?? '';
+  if (
+    node.type === 'inlineMath' &&
+    val.includes('<') &&
+    MARKUP_LT_TEST.test(`${val}$`)
+  ) {
+    node.value = `${val}$`.replaceAll(MARKUP_LT, '< ').slice(0, -1);
   }
   if (node.type === 'math') {
-    if (hasUnsafeBlockMathTag(node.value) || isEscapedBlankMath(node.value)) {
-      node.value = `\n${node.value.replaceAll(TEXT_LINE, TEX_INDENT)}`;
+    if (hasUnsafeMathTag(val) || isEscBlankMath(val)) {
+      node.value = `\n${val.replaceAll(TEXT_LINE, '    ')}`;
     } else {
-      const [first, ...rest] = read(`$$\n${node.value}\n$$`).children;
-
+      const [first, ...rest] = read(`$$\n${val}\n$$`).children;
       if (
-        (/\S/.test(node.value) &&
-          (first?.type !== 'paragraph' || rest.length > 0)) ||
-        isIndentedTex(node.value)
+        (/\S/.test(val) && (first?.type !== 'paragraph' || rest.length > 0)) ||
+        isIndented(val)
       ) {
-        const indented = node.value.replaceAll(TEXT_LINE, TEX_INDENT);
-
-        node.value = isEscapedBlankMath(indented) ? `\n${indented}` : indented;
+        const ind = val.replaceAll(TEXT_LINE, '    ');
+        node.value = isEscBlankMath(ind) ? `\n${ind}` : ind;
       }
     }
   }
-  if ('children' in node) {
-    for (const child of node.children) writeMathSafely(child, read);
-  }
+  for (const c of node.children ?? []) writeMathSafely(c, read);
 };
 
-export const readMathSafely = (node: Nodes) => {
+export const readMathSafely = (node: IrNode) => {
+  const val = node.value ?? '';
   if (node.type === 'math') {
-    if (isEscapedBlankMath(node.value)) {
-      node.value = node.value.slice(1).replaceAll(INDENTED_TEXT_LINE, '');
-    } else if (isIndentedTex(node.value)) {
-      node.value = node.value.replaceAll(INDENTED_TEXT_LINE, '');
-    }
+    if (isEscBlankMath(val)) node.value = val.slice(1).replaceAll(IND_LINE, '');
+    else if (isIndented(val)) node.value = val.replaceAll(IND_LINE, '');
   }
-  if ('children' in node) node.children.forEach(readMathSafely);
+  for (const c of node.children ?? []) readMathSafely(c);
 };
 
-const gfmAlertTextNodes = new WeakSet<object>();
-
-export const markGfmAlertText = <T extends object>(node: T): T => {
-  gfmAlertTextNodes.add(node);
-
-  return node;
+const gfmAlerts =
+  /*#__PURE__*/
+  new WeakSet<object>();
+export const markGfmAlertText = <T extends object>(n: T): T => {
+  gfmAlerts.add(n);
+  return n;
 };
+export const isGfmAlertText = (n: object): boolean => gfmAlerts.has(n);
 
-export const isGfmAlertText = (node: object): boolean =>
-  gfmAlertTextNodes.has(node);
+const normNote = (l: string) => l.replaceAll(/\s+/g, ' ').trim().toLowerCase();
+export const allocateMarkdownFootnoteLabels = (
+  tree: IrRoot,
+  reportUnresolved: (label: string) => void
+) => {
+  const nodes: IrNode[] = [];
+  const walk = (n: IrNode) => {
+    if (n.type === 'footnoteDefinition' || n.type === 'footnoteReference') {
+      nodes.push(n);
+    }
+    for (const c of n.children ?? []) walk(c);
+  };
+  walk(tree);
+  if (!nodes.length) return;
+  const labels = new Map<string, string>();
+  const taken = new Set<string>();
+  const def = new Set<string>();
+  for (const n of nodes) {
+    const id = n.identifier ?? '';
+    if (n.type === 'footnoteDefinition') def.add(id);
+    if (labels.has(id)) continue;
+    let l = id;
+    for (let s = 2; taken.has(normNote(l)); s += 1) l = `${id}-${s}`;
+    labels.set(id, l);
+    taken.add(normNote(l));
+  }
+  for (const n of nodes) {
+    const id = n.identifier ?? '';
+    const l = labels.get(id) ?? id;
+    if (n.type === 'footnoteReference' && !def.has(id)) reportUnresolved(id);
+    n.identifier = l;
+    n.label = l;
+  }
+};
