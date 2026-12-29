@@ -17,6 +17,7 @@ import { AIPlugin, aiSetError } from 'platejs/ai/react';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import {
   useEditor,
+  useEditorReadOnly,
   useEditorSelector,
   useFocusedLast,
   useIsomorphicLayoutEffect,
@@ -26,6 +27,16 @@ import { TablePlugin, tableSelection } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import {
   readAISelectionExcerpt,
@@ -89,14 +100,26 @@ export function AIMenu() {
     (state) => state.draftNodes.length > 0
   );
   const error = usePluginStore(AIPlugin, 'error');
+  const readOnly = useEditorReadOnly();
   const isFocusedLast = useFocusedLast();
   const [input, setInput] = React.useState('');
   const [value, setValue] = React.useState<string | null>(null);
   const [subMenu, setSubMenu] = React.useState<AISubMenu | null>(null);
+  const [confirmDismissOpen, setConfirmDismissOpen] = React.useState(false);
   const handoff = useWorkspaceAiHandoff();
   const ask = chat?.ask ?? null;
-  const busy = status === 'streaming' || isInlineChatBusy(chat);
+  const busy =
+    status === 'streaming' ||
+    isInlineChatBusy(chat) ||
+    ask?.status === 'streaming';
   const hasSuggestion = mode === 'suggestion' && changeId !== null;
+  const reviewing = hasDraft || hasSuggestion;
+  const needsDiscardConfirm =
+    !readOnly && (busy || reviewing || ask?.status === 'done');
+
+  if (confirmDismissOpen && (!storeOpen || !needsDiscardConfirm)) {
+    setConfirmDismissOpen(false);
+  }
   const isSelecting = useEditorSelector((current) => {
     const selection = selectionGet(current);
     const hasTableCells =
@@ -164,26 +187,42 @@ export function AIMenu() {
   });
 
   const close = () => closeInlineAI(editor);
+  const requestDismiss = () => {
+    if (needsDiscardConfirm) {
+      setConfirmDismissOpen(true);
+
+      return false;
+    }
+
+    return close();
+  };
+  const confirmDismiss = () => {
+    setConfirmDismissOpen(false);
+    closeInlineAI(editor, { restoreFocus: true });
+  };
   const pendingEditorClickCloseRef = useInlineAIMenuOutsideClick({
     anchorElement,
     close,
+    confirmOpen: confirmDismissOpen,
     editor,
     floatingOpen,
     inlineHost,
     inlineOpen,
+    needsConfirm: needsDiscardConfirm,
+    onRequestConfirm: () => setConfirmDismissOpen(true),
   });
 
   useIsomorphicLayoutEffect(() => {
-    if (!promptVisible) return;
+    if (!promptVisible || confirmDismissOpen) return;
 
     inputRef.current?.focus({ preventScroll: true });
-  }, [askStatus, inlineHost, promptVisible, subMenu]);
+  }, [askStatus, confirmDismissOpen, inlineHost, promptVisible, subMenu]);
 
   // Passive post-commit refocus so an async wrapNode DOM flush (which runs
   // syncSelectionToDOM while inlineHost lives inside editable) cannot steal
   // focus back from the prompt input before the user presses Enter.
   React.useEffect(() => {
-    if (!promptVisible) return undefined;
+    if (!promptVisible || confirmDismissOpen) return undefined;
 
     const refocusPrompt = () => {
       const promptInput = inputRef.current;
@@ -210,6 +249,7 @@ export function AIMenu() {
     };
   }, [
     askStatus,
+    confirmDismissOpen,
     editor,
     inlineHost,
     pendingEditorClickCloseRef,
@@ -218,14 +258,15 @@ export function AIMenu() {
   ]);
 
   useIsomorphicLayoutEffect(() => {
-    if (!statusVisible) return;
+    if (!statusVisible || confirmDismissOpen) return;
 
     statusStopRef.current?.focus({ preventScroll: true });
-  }, [inlineHost, statusVisible]);
+  }, [confirmDismissOpen, inlineHost, statusVisible]);
 
   const resetMenuState = React.useCallback(() => {
     allowPresetHighlightRef.current = true;
     lastMatchedValueRef.current = null;
+    setConfirmDismissOpen(false);
     setInput('');
     setSubMenu(null);
   }, []);
@@ -277,14 +318,40 @@ export function AIMenu() {
     if (draft.length === 0 && !hasSuggestion) close();
   };
 
+  const confirmDialog = (
+    <AlertDialog open={confirmDismissOpen} onOpenChange={setConfirmDismissOpen}>
+      <AlertDialogContent
+        data-editor-keep-selection-visible=""
+        data-slot="ai-discard-dialog"
+        size="sm"
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {busy ? 'Stop AI generation?' : 'Discard AI response?'}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {busy
+              ? 'AI is still working. Leaving now will stop it and discard any output.'
+              : 'This AI response has not been applied yet. Leaving now will discard it.'}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={confirmDismiss} variant="destructive">
+            Discard
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
   // A detached draft streams in place with the loading bar, and comments
   // stream into threads, so the menu waits for them. An answer streams here.
   if (!chat || (!anchorElement && !inlineHost)) return null;
   if (busy && !ask && (mode === 'detached' || chat.intent === 'comment')) {
-    return null;
+    return confirmDialog;
   }
 
-  const reviewing = hasDraft || hasSuggestion;
   const canSubmit = input.trim().length > 0;
 
   const card = (
@@ -523,55 +590,65 @@ export function AIMenu() {
   if (inlineHost) {
     if (!inlineOpen) return null;
 
-    return createPortal(
-      <div
-        className="mt-2 w-full print:hidden"
-        data-editor-ai-menu=""
-        data-editor-ai-surface=""
-        data-editor-keep-selection-visible=""
-        ref={inlineCardRef}
-      >
-        {card}
-      </div>,
-      inlineHost
+    return (
+      <>
+        {createPortal(
+          <div
+            className="mt-2 w-full print:hidden"
+            data-editor-ai-menu=""
+            data-editor-ai-surface=""
+            data-editor-keep-selection-visible=""
+            ref={inlineCardRef}
+          >
+            {card}
+          </div>,
+          inlineHost
+        )}
+        {confirmDialog}
+      </>
     );
   }
   if (!anchorElement) return null;
 
   return (
-    <FloatingPopover
-      isInside={(target) =>
-        isInsideAIMenuSurface(target, inlineHost, anchorElement.ownerDocument)
-      }
-      open={storeOpen && isFocusedLast}
-      onOpenChange={(next) => {
-        if (!next && !pendingEditorClickCloseRef.current) close();
-      }}
-      modal={false}
-    >
-      <FloatingPopoverAnchor element={anchorElement} />
-
-      <FloatingPopoverContent
-        className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] min-w-72 border-none bg-transparent p-0 shadow-none ring-0 print:hidden"
-        data-editor-ai-menu=""
-        data-editor-ai-surface=""
-        data-editor-keep-selection-visible=""
-        onEscapeKeyDown={(event) => {
-          event.preventDefault();
-          dismissInlineAI(editor);
+    <>
+      <FloatingPopover
+        isInside={(target) =>
+          isInsideAIMenuSurface(target, inlineHost, anchorElement.ownerDocument)
+        }
+        open={storeOpen && isFocusedLast}
+        onOpenChange={(next) => {
+          if (!next && !pendingEditorClickCloseRef.current) {
+            requestDismiss();
+          }
         }}
-        onInitialFocus={(event) => {
-          if (!inputRef.current) return;
-
-          event.preventDefault();
-          inputRef.current.focus({ preventScroll: true });
-        }}
-        align="start"
-        disableFlip
-        side="bottom"
+        modal={false}
       >
-        {card}
-      </FloatingPopoverContent>
-    </FloatingPopover>
+        <FloatingPopoverAnchor element={anchorElement} />
+
+        <FloatingPopoverContent
+          className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] min-w-72 border-none bg-transparent p-0 shadow-none ring-0 print:hidden"
+          data-editor-ai-menu=""
+          data-editor-ai-surface=""
+          data-editor-keep-selection-visible=""
+          onEscapeKeyDown={(event) => {
+            event.preventDefault();
+            dismissInlineAI(editor);
+          }}
+          onInitialFocus={(event) => {
+            if (!inputRef.current) return;
+
+            event.preventDefault();
+            inputRef.current.focus({ preventScroll: true });
+          }}
+          align="start"
+          disableFlip
+          side="bottom"
+        >
+          {card}
+        </FloatingPopoverContent>
+      </FloatingPopover>
+      {confirmDialog}
+    </>
   );
 }

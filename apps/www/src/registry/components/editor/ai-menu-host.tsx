@@ -523,23 +523,35 @@ export function useInlineAIMenuReveal({
 export function useInlineAIMenuOutsideClick({
   anchorElement,
   close,
+  confirmOpen = false,
   editor,
   floatingOpen,
   inlineHost,
   inlineOpen,
+  needsConfirm = false,
+  onRequestConfirm,
 }: Readonly<{
   anchorElement: HTMLElement | null;
   close: () => boolean;
+  confirmOpen?: boolean;
   editor: Editor;
   floatingOpen: boolean;
   inlineHost: HTMLElement | null;
   inlineOpen: boolean;
+  needsConfirm?: boolean;
+  onRequestConfirm?: () => void;
 }>) {
   const closeRef = React.useRef(close);
+  const confirmOpenRef = React.useRef(confirmOpen);
+  const needsConfirmRef = React.useRef(needsConfirm);
+  const onRequestConfirmRef = React.useRef(onRequestConfirm);
   const pendingEditorClickCloseRef = React.useRef(false);
 
   useIsomorphicLayoutEffect(() => {
     closeRef.current = close;
+    confirmOpenRef.current = confirmOpen;
+    needsConfirmRef.current = needsConfirm;
+    onRequestConfirmRef.current = onRequestConfirm;
   });
 
   React.useEffect(() => {
@@ -557,6 +569,20 @@ export function useInlineAIMenuOutsideClick({
     let deferredTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
     let deferredFrame: number | null = null;
     let onDeferredPointerUp: (() => void) | null = null;
+    let suppressedClickTimer: ReturnType<typeof globalThis.setTimeout> | null =
+      null;
+    let onSuppressedClick: ((event: Event) => void) | null = null;
+
+    const clearSuppressedClick = () => {
+      if (suppressedClickTimer !== null) {
+        globalThis.clearTimeout(suppressedClickTimer);
+        suppressedClickTimer = null;
+      }
+      if (onSuppressedClick) {
+        listenerTarget.removeEventListener('click', onSuppressedClick, true);
+        onSuppressedClick = null;
+      }
+    };
 
     const clearDeferredPointerListeners = () => {
       if (!onDeferredPointerUp) return;
@@ -588,7 +614,43 @@ export function useInlineAIMenuOutsideClick({
     };
 
     const onPointerDown = (event: Event) => {
+      if (confirmOpenRef.current) return;
       if (isInsideAIMenuSurface(event.target, inlineHost, ownerDocument)) {
+        return;
+      }
+
+      if (needsConfirmRef.current && onRequestConfirmRef.current) {
+        clearDeferred();
+        clearSuppressedClick();
+        event.preventDefault();
+        event.stopPropagation();
+
+        const view = ownerDocument.defaultView;
+        const ElementCtor = view?.Element ?? Element;
+        const NodeCtor = view?.Node ?? Node;
+
+        onSuppressedClick = (clickEvent: Event) => {
+          clearSuppressedClick();
+          const { target } = clickEvent;
+          if (target instanceof NodeCtor) {
+            const el =
+              target instanceof ElementCtor ? target : target.parentElement;
+            if (
+              el?.closest(
+                '[role="alertdialog"], [data-slot="ai-discard-dialog"]'
+              )
+            ) {
+              return;
+            }
+          }
+          clickEvent.preventDefault();
+          clickEvent.stopPropagation();
+        };
+        listenerTarget.addEventListener('click', onSuppressedClick, true);
+        suppressedClickTimer = globalThis.setTimeout(clearSuppressedClick, 400);
+
+        onRequestConfirmRef.current();
+
         return;
       }
 
@@ -666,6 +728,7 @@ export function useInlineAIMenuOutsideClick({
 
     return () => {
       clearDeferred();
+      clearSuppressedClick();
       listenerTarget.removeEventListener('pointerdown', onPointerDown, true);
     };
   }, [anchorElement, editor, floatingOpen, inlineHost, inlineOpen]);

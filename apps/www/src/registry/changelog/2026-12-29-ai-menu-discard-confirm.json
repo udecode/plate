@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-29-ai-menu-discard-confirm",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-29-ai-menu-discard-confirm.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-29",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Require confirmation before dismissing pending or unaccepted inline AI on outside clicks",
+  "targets": [
+    {
+      "name": "ai-menu",
+      "files": [
+        "apps/www/src/registry/components/editor/ai-menu-host.tsx",
+        "apps/www/src/registry/components/editor/ai-menu-items.tsx",
+        "apps/www/src/registry/components/editor/ai-menu-preview.tsx",
+        "apps/www/src/registry/components/editor/ai-menu.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-29-ai-menu-require-confirmation-before-dismissing-b0520549",
+      "kind": "behavior",
+      "summary": "Require confirmation before dismissing pending or unaccepted inline AI on outside clicks",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-menu"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-29",
+          "entry": "2026-12-29-ai-menu-discard-confirm",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
