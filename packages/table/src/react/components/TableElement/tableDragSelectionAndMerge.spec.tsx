@@ -26,6 +26,18 @@ import {
 import { useTableElement } from './useTableElement';
 import { useTableSelectionDom } from './useTableSelectionDom';
 
+const FIREFOX_UA =
+  'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:138.0) Gecko/20100101 Firefox/138.0';
+const CHROME_UA =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
+
+const setUserAgent = (value: string) => {
+  Object.defineProperty(window.navigator, 'userAgent', {
+    configurable: true,
+    value,
+  });
+};
+
 function TestTableInner({
   children,
   ...props
@@ -41,11 +53,13 @@ function TestTableInner({
     </PlateElement>
   );
 }
+
 const TestTableElement = (props: PlateElementProps<TTableElement>) => (
   <TableProvider>
     <TestTableInner {...props} />
   </TableProvider>
 );
+
 const TestTableRowElement = ({
   children,
   ...props
@@ -54,6 +68,7 @@ const TestTableRowElement = ({
     {children}
   </PlateElement>
 );
+
 const TestTableCellElement = ({
   children,
   ...props
@@ -66,15 +81,18 @@ const TestTableCellElement = ({
     {children}
   </PlateElement>
 );
+
 function MergeStateProbe() {
   const { canMerge } = useTableMergeState();
   return <div data-testid="can-merge">{String(canMerge)}</div>;
 }
+
 const cell = (id: string, text: string) => ({
   id,
   type: 'td',
   children: [{ id: `p-${id}`, type: 'p', children: [{ text }] }],
 });
+
 const createValue = () => [
   {
     id: 'table-1',
@@ -98,7 +116,12 @@ const createValue = () => [
     ],
   },
 ];
-const renderTableEditor = () => {
+
+const renderTableEditor = ({
+  wrapNonEditable = false,
+}: {
+  wrapNonEditable?: boolean;
+} = {}) => {
   const editor = createPlateEditor({
     nodeId: true,
     plugins: [
@@ -108,14 +131,18 @@ const renderTableEditor = () => {
     ],
     value: createValue(),
   });
-  const view = render(
+  const content = (
     <Plate editor={editor}>
       <PlateContent />
       <MergeStateProbe />
     </Plate>
   );
+  const view = render(
+    wrapNonEditable ? <div contentEditable={false}>{content}</div> : content
+  );
   return { editor, ...view };
 };
+
 const dragAcrossCells = async (
   container: HTMLElement,
   fromId: string,
@@ -130,7 +157,18 @@ const dragAcrossCells = async (
     await Promise.resolve();
   });
 };
+
 describe('table drag selection and merge on main', () => {
+  const originalUA = window.navigator.userAgent;
+
+  beforeEach(() => {
+    setUserAgent(FIREFOX_UA);
+  });
+
+  afterEach(() => {
+    setUserAgent(originalUA);
+  });
+
   it.each([
     {
       expectedIds: ['c00', 'c01'],
@@ -150,7 +188,7 @@ describe('table drag selection and merge on main', () => {
       name: '2x2 block',
       toId: 'c11',
     },
-  ])('selects $name and enables canMerge on pointer drag', async ({
+  ])('selects $name and enables canMerge on Firefox pointer drag', async ({
     expectedIds,
     fromId,
     toId,
@@ -160,18 +198,92 @@ describe('table drag selection and merge on main', () => {
     expect(getSelectedCellIds(editor)).toEqual([...expectedIds]);
     expect(getByTestId('can-merge').textContent).toBe('true');
   });
-  it('merges a partial row of empty cells without producing a childless cell', async () => {
-    const { editor } = renderTableEditor();
+
+  it('drags across empty cells and merges them into a valid colSpan cell', async () => {
+    const { container, editor } = renderTableEditor();
+    await dragAcrossCells(container, 'c01', 'c02');
     await act(async () => {
-      editor.tf.select({
-        anchor: editor.api.start([0, 0, 1])!,
-        focus: editor.api.end([0, 0, 2])!,
-      });
       mergeTableCells(editor);
       await Promise.resolve();
     });
     const mergedCell = (editor.children[0] as any).children[0].children[1];
     expect(mergedCell.colSpan).toBe(2);
     expect(mergedCell.children.length).toBeGreaterThan(0);
+  });
+
+  it('replaces multi-range native selection with a single synced range on mouseup', async () => {
+    const { container, editor } = renderTableEditor();
+    const removeAllRanges = mock();
+    const setBaseAndExtent = mock();
+    const addRange = mock();
+    const fakeRange = {
+      endContainer: document.createTextNode(''),
+      endOffset: 0,
+      startContainer: document.createTextNode(''),
+      startOffset: 0,
+    };
+
+    spyOn(window, 'getSelection').mockReturnValue({
+      addRange,
+      rangeCount: 2,
+      removeAllRanges,
+      setBaseAndExtent,
+    } as any);
+    spyOn(editor.api, 'toDOMRange').mockReturnValue(fakeRange as any);
+
+    await dragAcrossCells(container, 'c00', 'c01');
+
+    expect(removeAllRanges).toHaveBeenCalledTimes(1);
+    expect(setBaseAndExtent).toHaveBeenCalledWith(
+      fakeRange.startContainer,
+      fakeRange.startOffset,
+      fakeRange.endContainer,
+      fakeRange.endOffset
+    );
+  });
+
+  it('does not hijack non-Firefox pointer drags', async () => {
+    setUserAgent(CHROME_UA);
+    const { container, editor } = renderTableEditor();
+    await dragAcrossCells(container, 'c00', 'c01');
+    expect(getSelectedCellIds(editor)).toBeNull();
+  });
+
+  it('ignores prevented mousedown events and cleans up on dragstart', async () => {
+    const { container, editor } = renderTableEditor();
+    const c00 = container.querySelector('[data-table-cell-id="c00"]')!;
+    const c22 = container.querySelector('[data-table-cell-id="c22"]')!;
+
+    const cancelOnce = (event: Event) => event.preventDefault();
+    c00.addEventListener('mousedown', cancelOnce, { once: true });
+
+    await dragAcrossCells(container, 'c00', 'c01');
+    expect(getSelectedCellIds(editor)).toBeNull();
+
+    await act(async () => {
+      fireEvent.mouseDown(c00, { button: 0, buttons: 1 });
+      fireEvent.dragStart(c00);
+      fireEvent.mouseMove(c22, { button: 0, buttons: 1 });
+      await Promise.resolve();
+    });
+    expect(getSelectedCellIds(editor)).toBeNull();
+  });
+
+  it('works inside a contenteditable="false" ancestor and aborts if anchor row is removed mid-drag', async () => {
+    const { container, editor } = renderTableEditor({ wrapNonEditable: true });
+    await dragAcrossCells(container, 'c00', 'c01');
+    expect(getSelectedCellIds(editor)).toEqual(['c00', 'c01']);
+
+    const c00 = container.querySelector('[data-table-cell-id="c00"]')!;
+    const c21 = container.querySelector('[data-table-cell-id="c21"]')!;
+    await act(async () => {
+      editor.tf.select(editor.api.start([0, 0, 0])!);
+      fireEvent.mouseDown(c00, { button: 0, buttons: 1 });
+      editor.tf.removeNodes({ at: [0, 0] });
+      fireEvent.mouseMove(c21, { button: 0, buttons: 1 });
+      fireEvent.mouseUp(c21, { button: 0, buttons: 0 });
+      await Promise.resolve();
+    });
+    expect(getSelectedCellIds(editor)).toBeNull();
   });
 });

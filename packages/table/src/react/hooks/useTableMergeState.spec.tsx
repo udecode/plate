@@ -8,10 +8,6 @@ const useReadOnlyMock = mock();
 const getSelectedCellEntriesMock = mock();
 const getSelectedCellsBoundingBoxMock = mock();
 
-mock.module('../TablePlugin', () => ({
-  TablePlugin: { key: 'table' },
-}));
-
 describe('useTableMergeState', () => {
   beforeEach(() => {
     spyOn(platejsReact, 'useEditorPlugin').mockImplementation(
