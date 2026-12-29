@@ -386,7 +386,7 @@ const buildHardenWorkerPlan = (spec, mainRoot, now) => {
     '### Instructions',
     '1. Run `/pstack:correct` on this recurring failure class: inspect the past failure logs and commits in `events.jsonl` to find the shared root mistake.',
     '2. Make the mistake structurally impossible in priority order: architecture/types first, then a fast `<5s` pre-land lint/invariant/check (avoid adding slow Playwright suites or docs-only prose).',
-    '3. Prove the new check fails against one of the past culprit failures (in a clean proof or unit test) and passes on `origin/next`. Do NOT escalate to `/verdict relapse` or `pandora` unless an existing `/pstack:correct` guard already failed to stop this same failure class.',
+    '3. Prove the new check fails against one of the past culprit failures (in a clean proof or unit test) and passes on `origin/next`. Do NOT escalate to `/verdict relapse` or `/sota` unless an existing `/pstack:correct` guard already failed to stop this same failure class.',
     "4. Land via `node .agents/pstack/land.mjs --check 'pnpm check --affected'`.",
     `5. ${EPHEMERAL_SELF_SETTLE_FOOTER(title)}`,
   ].join('\n');
