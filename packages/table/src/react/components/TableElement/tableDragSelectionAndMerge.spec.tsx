@@ -31,11 +31,27 @@ const FIREFOX_UA =
 const CHROME_UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
 
+const originalNavigator = window.navigator;
+const originalNavigatorDescriptor = Object.getOwnPropertyDescriptor(
+  window,
+  'navigator'
+);
+
 const setUserAgent = (value: string) => {
-  Object.defineProperty(window.navigator, 'userAgent', {
+  Object.defineProperty(window, 'navigator', {
     configurable: true,
-    value,
+    value: Object.create(originalNavigator, {
+      userAgent: { configurable: true, value },
+    }),
   });
+};
+
+const restoreNavigator = () => {
+  if (originalNavigatorDescriptor) {
+    Object.defineProperty(window, 'navigator', originalNavigatorDescriptor);
+  } else {
+    delete (window as any).navigator;
+  }
 };
 
 function TestTableInner({
@@ -159,14 +175,12 @@ const dragAcrossCells = async (
 };
 
 describe('table drag selection and merge on main', () => {
-  const originalUA = window.navigator.userAgent;
-
   beforeEach(() => {
     setUserAgent(FIREFOX_UA);
   });
 
   afterEach(() => {
-    setUserAgent(originalUA);
+    restoreNavigator();
   });
 
   it.each([
@@ -223,23 +237,30 @@ describe('table drag selection and merge on main', () => {
       startOffset: 0,
     };
 
-    spyOn(window, 'getSelection').mockReturnValue({
+    const getSelectionSpy = spyOn(window, 'getSelection').mockReturnValue({
       addRange,
       rangeCount: 2,
       removeAllRanges,
       setBaseAndExtent,
     } as any);
-    spyOn(editor.api, 'toDOMRange').mockReturnValue(fakeRange as any);
-
-    await dragAcrossCells(container, 'c00', 'c01');
-
-    expect(removeAllRanges).toHaveBeenCalledTimes(1);
-    expect(setBaseAndExtent).toHaveBeenCalledWith(
-      fakeRange.startContainer,
-      fakeRange.startOffset,
-      fakeRange.endContainer,
-      fakeRange.endOffset
+    const toDOMRangeSpy = spyOn(editor.api, 'toDOMRange').mockReturnValue(
+      fakeRange as any
     );
+
+    try {
+      await dragAcrossCells(container, 'c00', 'c01');
+
+      expect(removeAllRanges).toHaveBeenCalledTimes(1);
+      expect(setBaseAndExtent).toHaveBeenCalledWith(
+        fakeRange.startContainer,
+        fakeRange.startOffset,
+        fakeRange.endContainer,
+        fakeRange.endOffset
+      );
+    } finally {
+      getSelectionSpy.mockRestore();
+      toDOMRangeSpy.mockRestore();
+    }
   });
 
   it('does not hijack non-Firefox pointer drags', async () => {
