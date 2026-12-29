@@ -325,12 +325,13 @@ export function evaluateVersionRestore(
 export function evaluateTwoDocCompare(
   input: EvaluateTwoDocCompareInput
 ): TwoDocCompareDecision {
+  const sourceTenant = input.sourceTenantId ?? input.sourcePolicy.tenantId;
+  const targetTenant = input.targetTenantId ?? input.targetPolicy.tenantId;
   if (
-    (input.sourceTenantId !== undefined ||
-      input.targetTenantId !== undefined) &&
-    (!isNonEmptyString(input.sourceTenantId) ||
-      !isNonEmptyString(input.targetTenantId) ||
-      input.sourceTenantId !== input.targetTenantId)
+    (sourceTenant !== undefined || targetTenant !== undefined) &&
+    (!isNonEmptyString(sourceTenant) ||
+      !isNonEmptyString(targetTenant) ||
+      sourceTenant !== targetTenant)
   ) {
     return { allowed: false, code: 'cross-tenant-compare-denied' };
   }

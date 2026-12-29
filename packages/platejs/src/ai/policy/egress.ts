@@ -42,6 +42,9 @@ const BUILTIN_SECRET_URL_PATTERNS: readonly RegExp[] = Object.freeze([
 function isPrivateOrLoopbackHostname(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
+    !lower ||
+    // Fail closed on absolute FQDNs with trailing dots so `localhost.` or `*.internal.` cannot bypass suffix checks.
+    lower.endsWith('.') ||
     lower === 'localhost' ||
     lower.endsWith('.localhost') ||
     lower.endsWith('.local') ||

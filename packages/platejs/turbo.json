@@ -2699,6 +2699,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:test-files:labs-doc-audio": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": [
+        "src/doc-audio/**",
+        "test/doc-audio/**",
+        "test/doc-audio.*",
+        "test/doc-audio-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:test-files:labs-format-blocks": {
       "cache": true,
       "dependsOn": [],
@@ -3221,6 +3233,7 @@
         "test:partition:labs-calc",
         "test:partition:labs-database-automations",
         "test:partition:labs-diagnostics",
+        "test:partition:labs-doc-audio",
         "test:partition:labs-doc-share",
         "test:partition:labs-e2ee-vault",
         "test:partition:labs-explainer",
@@ -4593,6 +4606,32 @@
         "test/diagnostics-*",
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-doc-audio": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-doc-audio",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/doc-audio/**",
+        "test/doc-audio/**",
+        "test/doc-audio.*",
+        "test/doc-audio-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6749,6 +6788,7 @@
         "source-hash:partition:html-server",
         "source-hash:partition:labs-board",
         "source-hash:partition:labs-database-automations",
+        "source-hash:partition:labs-doc-audio",
         "source-hash:partition:labs-format-blocks",
         "source-hash:partition:labs-lint",
         "source-hash:partition:labs-reference",
@@ -6781,6 +6821,7 @@
         "source-hash:test-files:find",
         "source-hash:test-files:footnote",
         "source-hash:test-files:labs-database-automations",
+        "source-hash:test-files:labs-doc-audio",
         "source-hash:test-files:labs-format-blocks",
         "source-hash:test-files:labs-lint",
         "source-hash:test-files:labs-reference",

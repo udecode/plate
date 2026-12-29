@@ -463,7 +463,7 @@ export function matchesScope(
   if (record.docId !== expected.docId || record.spaceId !== expected.spaceId) {
     return false;
   }
-  if (expected.tenantId !== undefined) {
+  if (expected.tenantId !== undefined || record.tenantId !== undefined) {
     if (!isNonEmptyString(expected.tenantId)) return false;
     if (!isNonEmptyString(record.tenantId)) return false;
     return record.tenantId === expected.tenantId;
