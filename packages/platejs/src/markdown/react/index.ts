@@ -41,15 +41,15 @@ import {
   liveMarkdownSetMode,
   type LiveMarkdownSyntaxOptions,
   type LiveMarkdownViewState,
-} from '../live/BaseLiveMarkdownPlugin';
+} from '../live/plugin';
 import {
-  flushLiveMarkdownDeferred,
-  observeLiveMarkdownReadLock,
-  setLiveMarkdownPointerDragging,
-  subscribeLiveMarkdownMode,
-  syncLiveMarkdownReadMode,
-  syncLiveMarkdownViewStore,
-} from '../live/view-state.internal';
+  flushDeferred,
+  observeReadLock,
+  setPointerDragging,
+  subscribeMode,
+  syncReadLock,
+  syncViewStore,
+} from '../live/state';
 
 export {
   liveMarkdownGetMode,
@@ -81,11 +81,10 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
   const editor = useEditor();
 
   useIsomorphicLayoutEffect(() => {
-    const resolved = syncLiveMarkdownViewStore(editor);
-    syncLiveMarkdownReadMode(editor, resolved);
+    syncReadLock(editor, syncViewStore(editor));
     const host = editableRef.current;
     let rafId = 0;
-    const stopView = subscribeLiveMarkdownMode(editor, () => {
+    const stopView = subscribeMode(editor, () => {
       const nextMode = liveMarkdownGetMode(editor);
       const scroller = host ? findScrollContainer(host) : null;
       const savedScrollTop = scroller?.scrollTop ?? 0;
@@ -97,7 +96,7 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
         doc &&
         (doc.activeElement === host || host.contains(doc.activeElement))
       );
-      syncLiveMarkdownReadMode(editor, nextMode);
+      syncReadLock(editor, nextMode);
       const restoreFocus = () => {
         if (
           wasFocused &&
@@ -122,32 +121,32 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
         });
       }
     });
-    const stopReadLock = observeLiveMarkdownReadLock(editor);
+    const stopReadLock = observeReadLock(editor);
     if (!host) {
       return () => {
-        stopView?.();
+        stopView();
         stopReadLock();
-        syncLiveMarkdownReadMode(editor, 'live');
+        syncReadLock(editor, 'live');
       };
     }
     const win = host.ownerDocument.defaultView;
-    const onPointerDown = () => setLiveMarkdownPointerDragging(editor, true);
-    const onPointerEnd = () => setLiveMarkdownPointerDragging(editor, false);
-    const onCompositionEnd = () => flushLiveMarkdownDeferred(editor);
+    const onPointerDown = () => setPointerDragging(editor, true);
+    const onPointerEnd = () => setPointerDragging(editor, false);
+    const onCompositionEnd = () => flushDeferred(editor);
     host.addEventListener('pointerdown', onPointerDown);
     host.addEventListener('compositionend', onCompositionEnd);
     win?.addEventListener('pointerup', onPointerEnd);
     win?.addEventListener('pointercancel', onPointerEnd);
     return () => {
       if (rafId && win) win.cancelAnimationFrame(rafId);
-      stopView?.();
+      stopView();
       stopReadLock();
       host.removeEventListener('pointerdown', onPointerDown);
       host.removeEventListener('compositionend', onCompositionEnd);
       win?.removeEventListener('pointerup', onPointerEnd);
       win?.removeEventListener('pointercancel', onPointerEnd);
-      setLiveMarkdownPointerDragging(editor, false);
-      syncLiveMarkdownReadMode(editor, 'live');
+      setPointerDragging(editor, false);
+      syncReadLock(editor, 'live');
     };
   }, [editableRef, editor]);
 

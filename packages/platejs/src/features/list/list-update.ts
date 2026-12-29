@@ -19,10 +19,10 @@ import {
   type Selection as CoreSelection,
   type Transaction,
 } from '../../core';
+import { num } from '../../html/list-shared';
 import { getSelectionRoot } from '../basic-styles/selection';
 import { applyListReleases, prepareListReleases } from './commands';
 import { indentSiblings, lockedIndentTarget } from './indent-commands';
-import { num } from './indent-options';
 import {
   collectSameListTargets,
   isAncestorOrEqualPath,

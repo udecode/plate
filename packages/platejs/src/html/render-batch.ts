@@ -10,7 +10,7 @@ import type { Descendant, ElementNode, NodeKey, Path } from '../core/types';
 import { renderNodeToHtml } from './core-html';
 import { sanitizeHtmlFragment } from './static-html';
 
-export interface BatchWidgetHooks {
+interface BatchWidgetHooks {
   readonly externalTextLabels?: Readonly<Record<string, string>>;
   readonly hasWidgetComponent?: (element: ElementNode) => boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;

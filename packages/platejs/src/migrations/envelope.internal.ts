@@ -10,6 +10,7 @@ import {
   type Selection,
   type TextSelection,
 } from '../core';
+import { toWellFormed } from '../core/clone';
 import { validateSharedStateRecords } from '../core/persistence';
 import { fnv1a64Hex } from '../core/schema-targets';
 import {
@@ -110,19 +111,37 @@ export const fingerprintEditorDocumentValue = (doc: DocumentValue): string =>
  * Snapshot untrusted input into a frozen JSON-compatible clone.
  * Rejects accessor getters (without invoking them), undefined own properties,
  * functions, symbols, and non-finite numbers while preserving own `__proto__`.
+ * U+FFFD replaces lone surrogates, and `onMalformed` hears where the first is.
  */
 export const snapshotEditorJsonValue = <T = unknown>(
   value: T,
-  label: string
+  label: string,
+  onMalformed?: (path: string, label: string) => void
 ): T => {
-  const visit = (current: unknown): unknown => {
-    if (
-      current === null ||
-      typeof current === 'boolean' ||
-      typeof current === 'string'
-    ) {
-      return current;
+  const at: Array<number | string> = [];
+  let isMalformed = false;
+  const readText = (given: string): string => {
+    const text = toWellFormed(given);
+
+    if (text !== given && !isMalformed) {
+      isMalformed = true;
+      onMalformed?.(
+        at.reduce<string>(
+          (path, key) =>
+            typeof key === 'number'
+              ? `${path}[${key}]`
+              : `${path}.${toWellFormed(key)}`,
+          '$'
+        ),
+        label
+      );
     }
+
+    return text;
+  };
+  const visit = (current: unknown): unknown => {
+    if (current === null || typeof current === 'boolean') return current;
+    if (typeof current === 'string') return readText(current);
     if (typeof current === 'number') {
       if (!Number.isFinite(current)) {
         throw new Error(`${label} must contain JSON-compatible data.`);
@@ -142,7 +161,9 @@ export const snapshotEditorJsonValue = <T = unknown>(
         if (!desc || !Object.hasOwn(desc, 'value')) {
           throw new Error(`${label} must contain JSON-compatible data.`);
         }
+        at.push(i);
         out[i] = visit(desc.value);
+        at.pop();
       }
 
       return Object.freeze(out);
@@ -180,12 +201,14 @@ export const snapshotEditorJsonValue = <T = unknown>(
       if (propVal === undefined) {
         throw new Error(`${label} must contain JSON-compatible data.`);
       }
-      Object.defineProperty(out, key, {
+      at.push(key);
+      Object.defineProperty(out, readText(key), {
         configurable: true,
         enumerable: true,
         value: visit(propVal),
         writable: true,
       });
+      at.pop();
     }
 
     return Object.freeze(out);

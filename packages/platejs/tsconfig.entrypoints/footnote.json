@@ -26,6 +26,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./html-engine.json"
+    },
+    {
       "path": "./labs-lens.json"
     },
     {

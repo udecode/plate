@@ -12,6 +12,8 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/markdown.tsbuildinfo"
   },
   "exclude": [
+    "../src/markdown/grammar/entities.browser.*",
+    "../src/markdown/grammar/**/*",
     "../src/markdown/live/**/*",
     "../src/markdown/react/**/*",
     "../src/**/*.spec.*",
@@ -35,7 +37,13 @@
       "path": "./html.json"
     },
     {
+      "path": "./html-engine.json"
+    },
+    {
       "path": "./interchange.json"
+    },
+    {
+      "path": "./markdown-grammar.json"
     },
     {
       "path": "./markdown-live.json"

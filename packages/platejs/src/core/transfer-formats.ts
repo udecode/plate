@@ -26,6 +26,122 @@ export const readFragmentData = (get: (mime: string) => string) =>
   get(CLIPBOARD_FRAGMENT_MIME) ||
   get('application/x-editor-fragment');
 
+const KEPT_MS = 5 * 60_000;
+const KEPT_LENGTH = 1_048_576;
+/** What browsers put around the HTML that a page has written. */
+const BEFORE_HTML =
+  /^(?:<meta [^<>]*charset=[^<>]*>|<html>\s*<body>\s*<!--StartFragment-->)?$/i;
+const AFTER_HTML = /^(?:<!--EndFragment-->\s*<\/body>\s*<\/html>\s*)?$/i;
+
+/** The strings one copy, cut or drag writes. */
+export type OutgoingTransfer = Readonly<{
+  data: ReadonlyMap<string, string>;
+  /** Call once the write ended, with `true` only when all of it arrived. */
+  finish: (written: boolean) => void;
+}>;
+
+type KeptTransfer = Readonly<{
+  data: ReadonlyMap<string, string>;
+  editor: WeakRef<Editor>;
+  until: number;
+}>;
+
+let kept: KeptTransfer | undefined;
+let lastWrite = 0;
+
+/**
+ * Starts writing `data`. Only a copy or cut that ended well, with no other one
+ * after it, is kept, so that a paste can tell the editor's own content.
+ */
+export function startTransfer(
+  editor: Editor,
+  data: ReadonlyMap<string, string>,
+  operation: 'copy' | 'cut' | 'drag'
+): OutgoingTransfer {
+  if (operation === 'drag') return { data, finish: () => {} };
+  lastWrite += 1;
+  const write = lastWrite;
+  kept = undefined;
+  return {
+    data,
+    finish: (written) => {
+      if (write !== lastWrite) return;
+      lastWrite += 1;
+      let length = 0;
+      for (const value of data.values()) length += value.length;
+      if (!written || length > KEPT_LENGTH) return;
+      kept = {
+        data,
+        editor: new WeakRef(editor),
+        until: Date.now() + KEPT_MS,
+      };
+    },
+  };
+}
+
+/** Writes every string and finishes the transfer. Only private types may be refused. */
+export function writeTransfer(
+  target: {
+    readonly getData?: (type: string) => string;
+    readonly setData?: (type: string, value: string) => void;
+  },
+  { data, finish }: OutgoingTransfer
+): void {
+  let written = false;
+  try {
+    for (const [mime, value] of data) {
+      try {
+        target.setData?.(mime, value);
+      } catch (error) {
+        if (mime === 'text/html' || mime === 'text/plain') throw error;
+      }
+    }
+    written =
+      isFunction(target.getData) &&
+      [...data].every(([mime, value]) => target.getData?.(mime) === value);
+  } finally {
+    finish(written);
+  }
+}
+
+/** Forgets what `editor` has copied, because its view is gone. */
+export function forgetTransfer(editor: Editor): void {
+  if (kept?.editor.deref() === editor) kept = undefined;
+}
+
+/**
+ * The strings of the last copy or cut, when the clipboard still holds exactly
+ * them. What is returned are the kept strings, never those of the clipboard, so
+ * content from elsewhere cannot pass for the editor's own.
+ */
+export function ownTransfer(
+  get: (mime: string) => string
+): ReadonlyMap<string, string> | undefined {
+  if (!kept) return undefined;
+  const { data, editor, until } = kept;
+  if (!editor.deref() || Date.now() > until) {
+    kept = undefined;
+    return undefined;
+  }
+  const own = data.get('text/html');
+  const html = get('text/html');
+  const at = own ? html.indexOf(own) : -1;
+  return own &&
+    at !== -1 &&
+    BEFORE_HTML.test(html.slice(0, at)) &&
+    AFTER_HTML.test(html.slice(at + own.length)) &&
+    [
+      CLIPBOARD_SLICE_MIME,
+      CLIPBOARD_FRAGMENT_MIME,
+      'application/x-editor-fragment',
+    ].every((mime) => {
+      const value = get(mime);
+      return !value || value === data.get(mime);
+    })
+    ? data
+    : undefined;
+}
+
 export function embeddedFragment(html: string) {
   const m =
     /data-(?:plate-slice|plate-fragment|editor-fragment)=(?:"([^"]*)"|'([^']*)')/i.exec(

@@ -10,7 +10,7 @@ docs:
 
 <ComponentPreview name="footnote-demo" caption="点击脚注标记或插入新脚注，在行内引用与编号注释之间跳转。" />
 
-脚注插件将 GFM 脚注标记（`[^1]` 引用和 `[^1]: text` 定义）转换为专用的 Plate 节点，支持插入、修复和相互跳转。引用是一个行内 void `<sup>` 节点；定义则是位于文档末尾的块级节点。配合 `MarkdownPlugin` 和 `remark-gfm` 使用时，引用和定义可以作为真实的脚注 Markdown 进行无损往返转换，而不是退化为普通文本。
+脚注插件将 GFM 脚注标记（`[^1]` 引用和 `[^1]: text` 定义）转换为专用的 Plate 节点，支持插入、修复和相互跳转。引用是一个行内 void `<sup>` 节点；定义则是位于文档末尾的块级节点。在 `MarkdownPlugin` 中启用 GFM 后，引用和定义可以作为真实的脚注 Markdown 进行无损往返转换，而不是退化为普通文本。
 
 <PackageInfo>
 
@@ -65,12 +65,12 @@ const editor = createEditor({
 ### 安装
 
 ```bash
-npm install platejs remark-gfm remark-parse remark-stringify unified
+npm install platejs entities
 ```
 
 ### 添加插件
 
-添加行内引用插件和块级定义插件。将脚注插件与 `MarkdownPlugin` 和 `remark-gfm` 配对，使 `[^1]` 能够正确往返转换。
+添加行内引用插件和块级定义插件。在 `MarkdownPlugin` 中启用 GFM，使 `[^1]` 作为脚注往返转换。
 
 ```tsx
 import {
@@ -79,18 +79,13 @@ import {
   FootnotePlugin,
 } from 'platejs/react';
 import { MarkdownPlugin } from 'platejs/markdown';
-import remarkGfm from 'remark-gfm';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     FootnotePlugin,
     FootnoteDefinitionPlugin,
-    MarkdownPlugin.configure({
-      initialState: {
-        remarkPlugins: [remarkGfm],
-      },
-    }),
+    MarkdownPlugin.configure({ syntax: { gfm: true } }),
   ],
 });
 ```
@@ -183,7 +178,7 @@ editor.update((tx) =>
 
 ### 往返 Markdown
 
-配置 `remark-gfm` 后，引用序列化为 `[^1]`，定义序列化为 `[^1]: text`。Markdown 本身会视为同一标签的 ref（例如 `A` 和 `a`）会被写为不同的标签。若输出中缺少某个引用对应的定义，该引用会回读为普通文本并报告 `markdown-unsupported-node` 警告。
+配置 `syntax: { gfm: true }` 后，引用序列化为 `[^1]`，定义序列化为 `[^1]: text`。Markdown 本身会视为同一标签的 ref（例如 `A` 和 `a`）会被写为不同的标签。若输出中缺少某个引用对应的定义，该引用会回读为普通文本并报告 `markdown-unsupported-node` 警告。
 
 ### 导出与粘贴 HTML
 

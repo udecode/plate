@@ -12,7 +12,7 @@ import { compileHtmlToNodes } from './html-parse';
 
 const WORD_FRAGMENT_RE = /<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i;
 
-export interface RichHtmlPasteResult {
+interface RichHtmlPasteResult {
   readonly applied: boolean;
   readonly cancelled: boolean;
   readonly vetoed: boolean;

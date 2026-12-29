@@ -30,10 +30,10 @@ import type { InputClipboardContext } from '../dom/input/clipboard-types';
 import { inputFeatures } from '../dom/input/features';
 import {
   type collectReferencedRoots,
-  decodeBuiltInClipboardSlice,
   isInlineOrText,
   isPlainHtmlClipboard,
   isSinglePlainPara,
+  readBuiltInSlice,
 } from './html-clipboard-codec.internal';
 import { commitPlainTextClipboardPaste } from './html-clipboard-text-paste.internal';
 import { applyRichHtmlPasteInPlace } from './html-insert';
@@ -263,12 +263,20 @@ export function createClipboardPasteHandlers(
     }
     const activeSel = getActiveSelection();
     const targetPt = activeSel ? activeSel.anchor : getActiveTextPoint();
-    const builtIn = decodeBuiltInClipboardSlice(data, html);
-    if (builtIn) {
+    const received = readBuiltInSlice(editor, data, html);
+    if (received) {
+      const { diagnostics, slice: builtIn } = received;
+      const { docVersion } = editor.state;
+      const reportResult = () =>
+        ctx.getOnPasteResult()?.({
+          diagnostics,
+          inserted: editor.state.docVersion !== docVersion,
+        });
       prevent();
       if (
         inputFeatures(editor).table?.tryPasteTableRectangle(tableCtx(), builtIn)
       ) {
+        reportResult();
         return;
       }
       const targetBlock = targetPt
@@ -294,6 +302,7 @@ export function createClipboardPasteHandlers(
             builtIn.content[0].children.every(inlineOrText));
         if (!canLandInline) {
           if (text) commitPlainTextPaste(text);
+          reportResult();
           return;
         }
       }
@@ -317,6 +326,7 @@ export function createClipboardPasteHandlers(
           ? { ...builtIn, openEnd: 1, openStart: 1 }
           : builtIn
       );
+      reportResult();
       return;
     }
     if (text) {

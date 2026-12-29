@@ -600,6 +600,38 @@ function unwrapDetailsInTx(
   };
 }
 
+/** Puts the blocks of an unwrapped body below their title, which is a list item now. */
+function indentReleasedBody(
+  tx: Transaction,
+  { bodyCount, detailsIdx, parentPath }: UnwrapResult,
+  root: string | undefined
+) {
+  const indentOf = (node: Descendant | undefined) =>
+    node &&
+    isElementNode(node) &&
+    typeof node.indent === 'number' &&
+    node.indent > 0
+      ? node.indent
+      : 1;
+  const titlePath = [...parentPath, detailsIdx];
+  const titleIndent = indentOf(nodesGet(tx, titlePath, root)?.[0]);
+  for (let i = 1; i <= bodyCount; i += 1) {
+    const at = [...parentPath, detailsIdx + i];
+    const node = nodesGet(tx, at, root)?.[0];
+    if (
+      node &&
+      isElementNode(node) &&
+      tx.schema.property({
+        key: 'indent',
+        placement: 'element',
+        type: node.type,
+      })
+    ) {
+      nodesSet(tx, { indent: indentOf(node) + titleIndent }, { at, root });
+    }
+  }
+}
+
 function collectTargetBlocks(
   tx: Transaction,
   editor: Editor,
@@ -2516,36 +2548,7 @@ export const DetailsPlugin =
         const result = next();
         if (!result) return false;
 
-        for (const info of unwrapped) {
-          const titlePath = [...info.parentPath, info.detailsIdx];
-          const titleNode = nodesGet(tx, titlePath, root)?.[0];
-          const titleIndent =
-            titleNode &&
-            isElementNode(titleNode) &&
-            typeof titleNode.indent === 'number' &&
-            titleNode.indent > 0
-              ? titleNode.indent
-              : 1;
-          for (let j = 0; j < info.bodyCount; j += 1) {
-            const bodyPath = [...info.parentPath, info.detailsIdx + 1 + j];
-            const bodyNode = nodesGet(tx, bodyPath, root)?.[0];
-            if (!bodyNode || !isElementNode(bodyNode)) continue;
-            const existingIndent =
-              typeof bodyNode.indent === 'number' && bodyNode.indent > 0
-                ? bodyNode.indent
-                : 0;
-            nodesSet(
-              tx,
-              {
-                indent:
-                  existingIndent > 0
-                    ? existingIndent + titleIndent
-                    : titleIndent + 1,
-              },
-              { at: bodyPath, root }
-            );
-          }
-        }
+        for (const info of unwrapped) indentReleasedBody(tx, info, root);
 
         return result;
       }),
@@ -2648,34 +2651,7 @@ export const DetailsPlugin =
               rt.rememberIfOpen(n, root)
             );
             if (info && isListElement(first)) {
-              const titlePath = [...info.parentPath, info.detailsIdx];
-              const titleNode = nodesGet(tx, titlePath, root)?.[0];
-              const titleIndent =
-                titleNode &&
-                isElementNode(titleNode) &&
-                typeof titleNode.indent === 'number' &&
-                titleNode.indent > 0
-                  ? titleNode.indent
-                  : 1;
-              for (let j = 0; j < info.bodyCount; j += 1) {
-                const bodyPath = [...info.parentPath, info.detailsIdx + 1 + j];
-                const bodyNode = nodesGet(tx, bodyPath, root)?.[0];
-                if (!bodyNode || !isElementNode(bodyNode)) continue;
-                const existingIndent =
-                  typeof bodyNode.indent === 'number' && bodyNode.indent > 0
-                    ? bodyNode.indent
-                    : 0;
-                nodesSet(
-                  tx,
-                  {
-                    indent:
-                      existingIndent > 0
-                        ? existingIndent + titleIndent
-                        : titleIndent + 1,
-                  },
-                  { at: bodyPath, root }
-                );
-              }
+              indentReleasedBody(tx, info, root);
             }
             return;
           }

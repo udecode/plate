@@ -15,10 +15,7 @@ import {
   type TextNode,
   valueGet,
 } from '../../core';
-import { isUnsafeCssValue, serializeStyle } from '../../core/render-spec';
-import { escapeHtmlAttr } from '../../core/render-values';
 import type { TableClipboardCtx } from '../../dom/input/table-types';
-import { serializeAttrs } from '../../html/core-html';
 import { readTableSelectionInfo } from './queries-selection';
 import {
   buildTableWidthPatch,
@@ -372,67 +369,4 @@ export function extractTableCopySlice(
     openStart: 0,
     ...(roots ? { roots } : {}),
   };
-}
-
-export function serializeTableClipboardHtml(
-  el: ElementNode,
-  path: Path,
-  renderChildren: (children: readonly Descendant[], basePath: Path) => string
-): string | null {
-  const { type } = el;
-  if (type === 'table') {
-    const styles: Record<string, string | number> = {};
-    if (typeof el.marginLeft === 'number' && Number.isFinite(el.marginLeft)) {
-      styles['margin-left'] = `${el.marginLeft}px`;
-    }
-    const styleStr = serializeStyle(styles);
-    const colgroup =
-      Array.isArray(el.columnWidths) && el.columnWidths.length > 0
-        ? `<colgroup>${(el.columnWidths as readonly unknown[])
-            .map((w) =>
-              typeof w === 'number' && Number.isFinite(w) && w > 0
-                ? `<col style="width: ${w}px" />`
-                : '<col />'
-            )
-            .join('')}</colgroup>`
-        : '';
-    return `<table${styleStr ? ` style="${escapeHtmlAttr(styleStr)}"` : ''}>${colgroup}<tbody>${renderChildren(el.children, path)}</tbody></table>`;
-  }
-  if (type === 'tableRow' || type === 'tr') {
-    const styleStr =
-      typeof el.height === 'number' && Number.isFinite(el.height)
-        ? serializeStyle({ height: `${el.height}px` })
-        : '';
-    return `<tr${styleStr ? ` style="${escapeHtmlAttr(styleStr)}"` : ''}>${renderChildren(el.children, path)}</tr>`;
-  }
-  if (type === 'tableCell' || type === 'td' || type === 'th') {
-    const tag = type === 'th' || el.header === true ? 'th' : 'td';
-    const styles: Record<string, string | number> = {};
-    if (el.borders && typeof el.borders === 'object') {
-      for (const side of ['top', 'right', 'bottom', 'left'] as const) {
-        const b = (el.borders as Record<string, Record<string, unknown>>)[side];
-        if (!b || typeof b !== 'object') continue;
-        const val = `${typeof b.width === 'number' ? `${b.width}px` : '1px'} ${typeof b.style === 'string' ? b.style : 'solid'} ${typeof b.color === 'string' ? b.color : 'currentColor'}`;
-        if (!isUnsafeCssValue(val)) styles[`border-${side}`] = val;
-      }
-    }
-    if (
-      typeof el.backgroundColor === 'string' &&
-      !isUnsafeCssValue(el.backgroundColor)
-    ) {
-      styles['background-color'] = el.backgroundColor;
-    }
-    return `<${tag}${serializeAttrs({
-      colspan:
-        typeof el.colSpan === 'number' && el.colSpan > 1
-          ? String(el.colSpan)
-          : undefined,
-      rowspan:
-        typeof el.rowSpan === 'number' && el.rowSpan > 1
-          ? String(el.rowSpan)
-          : undefined,
-      style: serializeStyle(styles) || undefined,
-    })}>${renderChildren(el.children, path)}</${tag}>`;
-  }
-  return null;
 }

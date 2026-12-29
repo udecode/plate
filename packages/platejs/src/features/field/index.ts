@@ -2106,11 +2106,9 @@ export const FieldPlugin = definePlugin<FieldPluginOptions>({
           };
         },
         encode: ({
-          content,
           node,
           preserve,
         }: Readonly<{
-          content?: unknown;
           node: FieldElement;
           preserve?: (...keys: string[]) => void;
         }>) => {
@@ -2130,17 +2128,13 @@ export const FieldPlugin = definePlugin<FieldPluginOptions>({
 
           return {
             attributes: serializeFieldHtmlAttributes(node),
-            children:
-              content !== undefined
-                ? [content, { text: fieldText({ node }) }]
-                : [{ text: fieldText({ node }) }],
+            children: [{ text: fieldText({ node }) }],
             tag: 'span',
           };
         },
         match: [
           { attributes: { 'data-editor-html-field-kind': true }, tag: 'span' },
         ],
-        serialize: (node: unknown) => serializeFieldHtml(node as FieldElement),
       } as unknown as CodecEntry),
       markdownRule(fieldType, {
         decode: ({

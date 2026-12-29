@@ -23,6 +23,13 @@ import type {
 } from './types';
 
 const REACT_EL = Symbol.for('react.transitional.element');
+/** What React's development server needs on an element, or it throws. */
+const REACT_DEBUG = {
+  _debugStack: null,
+  _debugTask: null,
+  _owner: null,
+  _store: { validated: 1 },
+};
 const REACT_CTX = Symbol.for('react.context');
 const REACT_PROV = Symbol.for('react.provider');
 const REACT_FRAG = Symbol.for('react.fragment');
@@ -117,6 +124,7 @@ export const createStaticElement = (
 ): StaticReactElement =>
   ({
     $$typeof: REACT_EL,
+    ...REACT_DEBUG,
     key,
     props: children !== undefined ? { ...props, children } : props,
     type,
@@ -194,7 +202,7 @@ const SVG_TAGS =
     'svg g defs clippath circle ellipse rect image path line polygon polyline text tspan foreignobject lineargradient radialgradient stop marker mask pattern'
   );
 
-export interface ElementWriterOptions {
+interface ElementWriterOptions {
   readonly resolveStyleValue?: (value: string) => string;
   readonly svg?: boolean;
   readonly fallbackOnHookError?: boolean;

@@ -67,6 +67,20 @@
       "node": "./src/html/platform.ts",
       "default": "./src/html/platform.ts"
     },
+    "#markdown-entities": {
+      "workerd": "./dist/markdown/entities-server.js",
+      "worker": "./dist/markdown/entities-server.js",
+      "browser": "./dist/markdown/entities-browser.js",
+      "node": "./dist/markdown/entities-server.js",
+      "default": "./dist/markdown/entities-server.js"
+    },
+    "#markdown-entities-source": {
+      "workerd": "./src/markdown/grammar/entities.server.ts",
+      "worker": "./src/markdown/grammar/entities.server.ts",
+      "browser": "./src/markdown/grammar/entities.browser.ts",
+      "node": "./src/markdown/grammar/entities.server.ts",
+      "default": "./src/markdown/grammar/entities.server.ts"
+    },
     "#react-markup": {
       "workerd": "./dist/react/server-markup.js",
       "worker": "./dist/react/server-markup.js",
@@ -554,6 +568,13 @@
         "node": "./dist/html/platform.js",
         "default": "./dist/html/platform.js"
       },
+      "#markdown-entities": {
+        "workerd": "./dist/markdown/entities-server.js",
+        "worker": "./dist/markdown/entities-server.js",
+        "browser": "./dist/markdown/entities-browser.js",
+        "node": "./dist/markdown/entities-server.js",
+        "default": "./dist/markdown/entities-server.js"
+      },
       "#react-markup": {
         "workerd": "./dist/react/server-markup.js",
         "worker": "./dist/react/server-markup.js",
@@ -645,6 +666,7 @@
     "test:partition:lock": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock",
     "test:partition:lock-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock-react",
     "test:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown",
+    "test:partition:markdown-grammar": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-grammar",
     "test:partition:markdown-live": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-live",
     "test:partition:markdown-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-react",
     "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
@@ -688,42 +710,30 @@
     "@types/use-sync-external-store": "1.7.0",
     "@zip.js/zip.js": "2.28.0",
     "commonmark-spec": "0.31.2",
+    "entities": "9.0.0",
     "fast-check": "^3.23.2",
     "fractional-indexing": "3.4.0",
     "katex": "0.19.1",
     "linkedom": "0.18.15",
     "lowlight": "^3.3.0",
-    "mdast-util-to-markdown": "2.2.6",
     "nanoid": "^5.1.16",
     "parse5": "^8.1.1",
     "perfect-freehand": "1.2.3",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "remark-cjk-friendly": "2.3.5",
-    "remark-cjk-friendly-gfm-strikethrough": "2.3.4",
-    "remark-emoji": "5.0.2",
-    "remark-frontmatter": "5.0.0",
-    "remark-gfm": "4.0.1",
-    "remark-math": "6.0.0",
-    "remark-parse": "^11.0.0",
-    "remark-stringify": "^11.0.0",
     "tabbable": "^6.5.3",
-    "unified": "^11.0.5",
-    "unist-util-visit": "5.2.0",
     "use-sync-external-store": "1.7.0"
   },
   "peerDependencies": {
     "@codemirror/language": "^6.12.4",
     "@codemirror/state": "^6.7.2",
     "@codemirror/view": "^6.41.0",
+    "entities": "^9.0.0",
     "fractional-indexing": "^3.4.0",
     "parse5": "^8.1.1",
     "perfect-freehand": "^1.2.3",
     "react": ">=19.2.0",
-    "react-dom": ">=19.2.0",
-    "remark-parse": "^11.0.0",
-    "remark-stringify": "^11.0.0",
-    "unified": "^11.0.5"
+    "react-dom": ">=19.2.0"
   },
   "peerDependenciesMeta": {
     "@codemirror/language": {
@@ -733,6 +743,9 @@
       "optional": true
     },
     "@codemirror/view": {
+      "optional": true
+    },
+    "entities": {
       "optional": true
     },
     "fractional-indexing": {
@@ -748,15 +761,6 @@
       "optional": true
     },
     "react-dom": {
-      "optional": true
-    },
-    "remark-parse": {
-      "optional": true
-    },
-    "remark-stringify": {
-      "optional": true
-    },
-    "unified": {
       "optional": true
     }
   }

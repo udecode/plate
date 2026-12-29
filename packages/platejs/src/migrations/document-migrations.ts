@@ -31,6 +31,8 @@ import {
   type MigrationStepSelection,
   type PersistedDocument,
 } from './envelope.internal';
+import { copyWellFormed, createDiagnostic } from './import-core.internal';
+import type { ImportDiagnostic } from './import-types.internal';
 import {
   compileMigrationSchema,
   fingerprintEditorDocumentValue,
@@ -204,6 +206,8 @@ export type DocumentMigrationResult<
     undefined,
 > = Readonly<{
   applied: readonly number[];
+  /** Where U+FFFD replaced malformed text of the input or of a step. */
+  diagnostics: readonly ImportDiagnostic[];
   readonly doc: DocumentValue;
   readonly migrated: boolean;
   output: PersistedDocument;
@@ -371,11 +375,23 @@ export function migrateDocument<
     throw new Error('Document migrations require a named current schema.');
   }
 
+  const diagnostics: ImportDiagnostic[] = [];
+  const onMalformed: MalformedTextListener = (path, label) =>
+    diagnostics.push(
+      createDiagnostic(
+        'malformed-text',
+        path,
+        'document',
+        'lossy',
+        `${label} has a lone UTF-16 surrogate, which U+FFFD replaces.`
+      )
+    );
   const resolvedInput = resolveMigrationInput(
     input,
     options.source,
     migrations.id,
-    current
+    current,
+    onMalformed
   );
   const { compatibleSourceSchema, hasSelection, source } = resolvedInput;
   let { document, legacy, selection } = resolvedInput;
@@ -408,6 +424,7 @@ export function migrateDocument<
       document,
       legacy,
       migration,
+      onMalformed,
       ranges,
       selection,
       to,
@@ -447,6 +464,7 @@ export function migrateDocument<
   const result = Object.defineProperties(
     {
       applied: Object.freeze(chain.map(([to]) => to)),
+      diagnostics: Object.freeze(diagnostics),
       output,
       source,
       ...(initialComments.commentIds
@@ -492,6 +510,8 @@ type MigrationAuthority = Readonly<{
 }>;
 
 type LegacyFields = Readonly<Record<string, EditorJsonValue>>;
+
+type MalformedTextListener = (path: string, label: string) => void;
 
 const STEP_RESULT_FIELDS = Object.freeze({
   document: 'required',
@@ -541,7 +561,8 @@ const resolveMigrationInput = (
   input: unknown,
   sourceOption: 'current' | number | undefined,
   migrationId: string,
-  current: SchemaIdentity
+  current: SchemaIdentity,
+  onMalformed: MalformedTextListener
 ) => {
   if (current.kind !== 'named') {
     throw new Error('Document migrations require a named current schema.');
@@ -560,7 +581,11 @@ const resolveMigrationInput = (
     }
   }
 
-  const owned = snapshotEditorJsonValue(input, 'Document migration input');
+  const owned = snapshotEditorJsonValue(
+    input,
+    'Document migration input',
+    onMalformed
+  );
 
   if (isEnvelopeInput(owned)) {
     const persisted = readPersistedEnvelope(owned);
@@ -617,7 +642,9 @@ const resolveInitialCommentRanges = (
       let validAnchor: CommentAnchor;
 
       try {
-        validAnchor = prepareCommentAnchor(raw);
+        validAnchor = copyWellFormed(
+          prepareCommentAnchor(raw)
+        ) as CommentAnchor;
       } catch {
         return null;
       }
@@ -673,11 +700,12 @@ const runMigrationStep = (params: {
     readonly target: RunnerMigrationTarget;
     readonly to: number;
   }) => unknown;
+  readonly onMalformed: MalformedTextListener;
   readonly ranges: ReadonlyArray<Range | null> | undefined;
   readonly selection: MigrationStepSelection | undefined;
   readonly to: number;
 }) => {
-  const { authority, legacy: prevLegacy, migration, to } = params;
+  const { authority, legacy: prevLegacy, migration, onMalformed, to } = params;
   const before = params.document;
   const label = `Document migration step ${to} document`;
   const result = readDocumentRecord(
@@ -718,7 +746,7 @@ const runMigrationStep = (params: {
   }
 
   const nextDoc = readStoredEditorDocument(
-    snapshotEditorJsonValue(result.document, label),
+    snapshotEditorJsonValue(result.document, label, onMalformed),
     rejectDocument(label)
   );
   let nextLegacy = prevLegacy;
@@ -726,7 +754,8 @@ const runMigrationStep = (params: {
   if (result.legacy !== undefined) {
     const snapped = snapshotEditorJsonValue(
       result.legacy,
-      `Document migration step ${to} legacy`
+      `Document migration step ${to} legacy`,
+      onMalformed
     );
 
     if (!isPlainRecord(snapped)) {

@@ -492,7 +492,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
-      'Shared streaming Markdown renderer with memoized completed prefix blocks, MarkdownStream tail parsing, InertRemoteMediaPlugin, currency-safe remarkMath, and live end-dot anchoring.',
+      'Shared streaming Markdown renderer with memoized completed prefix blocks, MarkdownStream tail parsing, InertRemoteMediaPlugin, currency-safe math, and live end-dot anchoring.',
     files: [
       {
         path: 'components/editor/streaming-markdown.tsx',

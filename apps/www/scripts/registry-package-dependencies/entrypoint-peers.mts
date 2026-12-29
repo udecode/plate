@@ -25,9 +25,25 @@ export type EntrypointDags = Record<
   }
 >;
 
+type ImportTarget =
+  | string
+  | null
+  | readonly ImportTarget[]
+  | { [condition: string]: ImportTarget };
+
 export type PackageManifest = {
+  imports?: Record<string, ImportTarget>;
   peerDependencies?: Record<string, string>;
 };
+
+/** An installed component runs in the browser and on its server, so every runtime condition counts. */
+function getRuntimeImportTargets(target: ImportTarget): string[] {
+  if (typeof target === 'string') return [target];
+
+  return Object.entries(target ?? {}).flatMap(([condition, nested]) =>
+    condition === 'types' ? [] : getRuntimeImportTargets(nested)
+  );
+}
 
 export function getExactEntrypoint(
   specifier: string,
@@ -146,6 +162,7 @@ export function collectEntrypointReachablePackages({
   entrypointName,
   getPackageName,
   hasDagCandidatePeers,
+  packageManifests,
   packageName,
   packageRootBase,
   resolvedFileCache,
@@ -158,6 +175,7 @@ export function collectEntrypointReachablePackages({
     targetPackageName: string,
     targetEntrypointName: string
   ) => boolean;
+  packageManifests: Record<string, PackageManifest>;
   packageName: string;
   packageRootBase: string;
   resolvedFileCache?: Map<string, string | null>;
@@ -215,20 +233,33 @@ export function collectEntrypointReachablePackages({
     }
 
     for (const specifier of specifiers) {
-      if (specifier.startsWith('.')) {
-        const resolved = resolvePackageSourceFile(
-          dirname(current.filePath),
-          specifier,
-          resolvedFileCache
+      if (specifier.startsWith('.') || specifier.startsWith('#')) {
+        const isRelative = specifier.startsWith('.');
+        const baseDir = isRelative
+          ? dirname(current.filePath)
+          : resolve(packageRootBase, currentDefinition?.packageRoot ?? '');
+        const targets = isRelative
+          ? [specifier]
+          : getRuntimeImportTargets(
+              packageManifests[current.packageName]?.imports?.[specifier] ??
+                null
+            );
+        const resolvedTargets = targets.map((target) =>
+          resolvePackageSourceFile(baseDir, target, resolvedFileCache)
         );
 
-        if (!resolved) {
+        if (resolvedTargets.length === 0 || resolvedTargets.includes(null)) {
           throw new Error(
-            `${current.filePath}: unable to resolve relative runtime import ${specifier}.`
+            `${current.filePath}: unable to resolve ${isRelative ? 'relative' : 'package'} runtime import ${specifier}.`
           );
         }
-        if (isImportableRegistrySource(resolved)) {
-          queue.push({ filePath: resolved, packageName: current.packageName });
+        for (const resolved of resolvedTargets) {
+          if (resolved && isImportableRegistrySource(resolved)) {
+            queue.push({
+              filePath: resolved,
+              packageName: current.packageName,
+            });
+          }
         }
         continue;
       }

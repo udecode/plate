@@ -69,14 +69,6 @@ export interface TableHandlers {
     event: Event,
     mouseEv: MouseEvent
   ) => boolean;
-  readonly serializeTableClipboardHtml: (
-    el: C.ElementNode,
-    path: C.Path,
-    renderChildren: (
-      children: readonly C.Descendant[],
-      basePath: C.Path
-    ) => string
-  ) => string | null;
   readonly tryPasteTableRectangle: (
     ctx: TableClipboardCtx,
     slice: CT.ClipboardSlice

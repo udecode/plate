@@ -196,21 +196,43 @@ while preserving moved anchors, coverage exclusions, and read-only guards.
 transaction when framework code already opened one. Command interceptors
 compose a transaction spec through `state`.
 
-`readSlice` distinguishes `{ kind: "absent" }`, malformed MIME or HTML data as
-`{ kind: "invalid", source }`, and `{ kind: "slice", slice }`. `writeSlice`
-writes one exact `ContentSlice` plus optional transfer formats. This keeps missing,
-invalid, and valid empty clipboard payloads distinct.
-When `insertData` reads a valid empty slice, it claims the paste, leaves the
-document and selection unchanged, and tries no other format. A plugin
-`insertData` handler that reads another format before it delegates still acts
-on that format.
-Formats supplied to `writeSlice` are authoritative, including an intentional
-empty string. Installed serializers fill only formats the caller omitted.
+`readClipboardSlice` returns the first content that it finds. `kind` is
+`"slice"` for a `ContentSlice` that Plate wrote, `"html"`, `"markdown"` or
+`"text"` for a string, and `"empty"` when there is none of these.
+When `insertClipboardData` reads a valid empty slice, it claims the paste,
+leaves the document and selection unchanged, and tries no other format. A
+plugin `insertData` handler that reads another format before it delegates still
+acts on that format.
 
-Plate writes plain text, HTML, and an internal Plate fragment payload under
-`application/x-editor-fragment` by default (or a custom `mimeType` passed to
-`writeDataTransferFragment`), so editors with different schemas do not blindly
-import incompatible JSON.
+`writeClipboardSlice` writes one exact `ContentSlice` plus optional transfer
+formats. Formats that you pass are authoritative, including an intentional
+empty string. Installed serializers fill only formats that you omit.
+
+Plate writes plain text, HTML, and its own slice under
+`application/x-editor-fragment`. The HTML carries the slice too, for clipboards
+that keep only `text/html`.
+
+### Checks on a pasted slice
+
+Any page can write a slice, so Plate checks it before use. Plate skips a slice
+with a malformed node, an unknown version, more than 64 levels, or a type or
+child that the schema does not allow. It then reads the HTML beside the slice,
+and after that the plain text.
+
+Plate repairs smaller problems and reports each repair as a
+`ClipboardDiagnostic`:
+
+| Code | What Plate leaves out or replaces |
+| --- | --- |
+| `clipboard-malformed-text` | Half of a UTF-16 surrogate pair, which U+FFFD replaces. |
+| `clipboard-unsupported-content` | A property or mark that the schema does not allow in that place. |
+| `clipboard-unsafe-content` | An address that runs a script, source code for MDX, or a review mark from another document. |
+
+`readClipboardSlice` returns these reports as `diagnostics`, and
+[`onPasteResult`](#paste-results) receives them.
+
+Plate keeps the last copy or cut of the page in memory for five minutes. A paste
+of exactly that content keeps its addresses, source code and review marks.
 
 ## Custom DataTransfer formats
 
@@ -251,13 +273,12 @@ Each declaration has one `mimeType` and at least one of `decode` and `encode`.
 | `priority` | Optional, default `0`. Higher runs first. |
 | `scope` | `'document'` claims the whole schema. Without it, the format claims the plugin's own element type and properties, so the plugin must own one. |
 
-`accept` and `decode` receive `{ data, mimeType, report, snapshot, state }`:
-the payload for this MIME type, a function that reports what the paste leaves
-out, a read-only snapshot of every type and file on the transfer, and
-read-only editor state. `encode` receives
-`{ mimeType, slice, state }`. Both also get the plugin's `name`,
-`pluginState`, `registry`, and `schema`. Callbacks do not receive the editor,
-the live `DataTransfer`, or a transaction. Plate keys each format as
+`accept` and `decode` receive `{ data, editor, mimeType, report, snapshot }`:
+the payload for this MIME type, the editor to read from, a function that reports
+what the paste leaves out, and a read-only snapshot of every type and file on
+the transfer. `encode` receives `{ editor, mimeType, slice }`. Both also get
+`pluginState`, `registry`, and `schema`. Callbacks do not receive the live
+`DataTransfer` or a transaction. Plate keys each format as
 `<plugin>:<mimeType>`.
 
 ### Reporting what a paste leaves out

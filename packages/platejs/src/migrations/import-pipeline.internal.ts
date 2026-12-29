@@ -1,4 +1,4 @@
-import { isSafeObjectKey } from '../core/clone';
+import { isSafeObjectKey, toWellFormed } from '../core/clone';
 import type { CompiledSchema } from '../core/schema';
 import type {
   Descendant,
@@ -325,56 +325,49 @@ const finalizeNodes = (
   return out;
 };
 
-const scanInputGraph = (
+/** Checks the size of the input. A copy without lone surrogates replaces a malformed one. */
+const readInput = (
   s: S,
   format: ExternalDocumentFormat,
   input: unknown
-): void => {
-  if (!input || typeof input !== 'object') return;
+): unknown => {
   const active = new WeakSet<object>();
-  const stack: Array<[object, number, boolean, string]> = [
-    [input, 0, false, '$'],
-  ];
-  for (let visited = 0; stack.length > 0;) {
-    const frame = stack.pop();
-    if (!frame) break;
-    const [cur, depth, isExit, curPath] = frame;
-    if (isExit) {
-      active.delete(cur);
-      continue;
+  let visited = 0;
+  let isMalformed = false;
+  const readText = (text: string, path: string): string => {
+    const fixed = toWellFormed(text);
+    if (fixed !== text && !isMalformed) {
+      isMalformed = true;
+      diagnose(s, 'malformed-text', path, format);
     }
+    return fixed;
+  };
+  const read = (value: unknown, depth: number, path: string): unknown => {
+    if (typeof value === 'string') return readText(value, path);
+    if (!value || typeof value !== 'object') return value;
     visited += 1;
     if (
       depth > s.maxDepth * 4 + 16 ||
-      active.has(cur) ||
+      active.has(value) ||
       visited > s.maxNodes * 8 + 64 ||
-      (Array.isArray(cur) && cur.length > s.maxNodes)
+      (Array.isArray(value) && value.length > s.maxNodes)
     ) {
-      throwLimitExceeded(s, curPath, format);
+      throwLimitExceeded(s, path, format);
     }
-    active.add(cur);
-    stack.push([cur, depth, true, curPath]);
-    if (Array.isArray(cur)) {
-      for (let i = cur.length - 1; i >= 0; i -= 1) {
-        const c = cur[i];
-        if (c && typeof c === 'object') {
-          stack.push([c, depth + 1, false, `${curPath}[${i}]`]);
-        }
-      }
-    } else {
-      for (const key in cur) {
-        if (!Object.hasOwn(cur, key)) continue;
-        if (!isSafeObjectKey(key)) {
-          warnUnsafeKey(s, `${curPath}.${key}`, format, key);
-        } else {
-          const c = (cur as R)[key];
-          if (c && typeof c === 'object') {
-            stack.push([c, depth + 1, false, `${curPath}.${key}`]);
-          }
-        }
-      }
+    active.add(value);
+    const isList = Array.isArray(value);
+    const copy = (isList ? [] : {}) as R;
+    for (const [key, item] of Object.entries(value)) {
+      const name = readText(key, path);
+      const at = isList ? `${path}[${key}]` : `${path}.${name}`;
+      if (isSafeObjectKey(key)) copy[name] = read(item, depth + 1, at);
+      else warnUnsafeKey(s, at, format, key);
     }
-  }
+    active.delete(value);
+    return copy;
+  };
+  const copy = read(input, 0, '$');
+  return isMalformed ? copy : input;
 };
 
 const sanitizeLimit = (raw: unknown, fallback: number): number =>
@@ -633,7 +626,7 @@ export function importDialect(
   options: ImportExternalDocumentOptions | undefined,
   dialect: Dialect | Stream
 ): ImportExternalDocumentResult {
-  const root = dialect.root(input);
+  let root = dialect.root(input);
   if (!root) {
     const diag = createDiagnostic(
       'unsupported-node',
@@ -662,7 +655,7 @@ export function importDialect(
   };
 
   try {
-    scanInputGraph(s, format, input);
+    root = dialect.root(readInput(s, format, input)) ?? root;
     const schema = options?.schema;
     root.check?.(s, format);
     const nodes =

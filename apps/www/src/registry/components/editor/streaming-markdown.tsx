@@ -15,10 +15,6 @@ import {
   markdownStream,
 } from 'platejs/markdown';
 import * as React from 'react';
-import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
-import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 
 import { EditorStatic } from './editor-shell';
 import { InertRemoteMediaPlugin } from './inert-remote-media';
@@ -251,14 +247,7 @@ export function createStreamingMarkdownPlugins(
   return [
     ...basePlugins,
     MarkdownPlugin.configure({
-      initialState: {
-        remarkPlugins: [
-          [remarkMath, { singleDollarTextMath: false }],
-          remarkGfm,
-          remarkCjkFriendly,
-          remarkCjkFriendlyGfmStrikethrough,
-        ],
-      },
+      syntax: { cjk: true, gfm: true, math: { singleDollarTextMath: false } },
     }),
     InertRemoteMediaPlugin,
   ];

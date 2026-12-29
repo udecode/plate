@@ -1090,8 +1090,12 @@ const canMark = (
   d: Draft,
   p: Path,
   r: string | undefined,
+  patch: RO<Rec>,
   skipLock = false
 ) => {
+  if (hasOwn(patch, 'authored')) return true;
+  /** An element without marks may still have some from a file, which can go. */
+  const removes = Object.values(patch).every((value) => value === undefined);
   const lock = (
     d.params.editor as
       | { readonly getPort?: <T>(port: unknown) => T | undefined }
@@ -1105,17 +1109,18 @@ const canMark = (
     if (!isEl(el)) continue;
     const def = d.activeSchema.nodes.get(el.type);
     if (
-      (i === p.length - 1 && def?.marks?.length === 0) ||
       def?.readOnly ||
-      (def?.void && !def.markableVoid) ||
-      ((skipLock || !lock) && el.locked)
+      ((skipLock || !lock) && el.locked) ||
+      (!removes &&
+        ((i === p.length - 1 && def?.marks?.length === 0) ||
+          (def?.void && !def.markableVoid)))
     ) {
       return false;
     }
   }
   return true;
 };
-const targetLeaves = (d: Draft, sel: Draft['curSel'], exempt: boolean) => {
+const targetLeaves = (d: Draft, sel: Draft['curSel'], patch: RO<Rec>) => {
   const cells = selectedCells(sel, (p, r) => draftNode(d, p, r));
   const paths = cells ? cells.paths : sel?.kind === 'node' ? sel.paths : null;
   if (!paths) return null;
@@ -1127,7 +1132,7 @@ const targetLeaves = (d: Draft, sel: Draft['curSel'], exempt: boolean) => {
   for (const at of paths) {
     for (const [n, p] of walkDraft(d, at, r)) {
       const k = p.join(',');
-      if (!isTxt(n) || seen.has(k) || (!exempt && !canMark(d, p, r, !cells))) {
+      if (!isTxt(n) || seen.has(k) || !canMark(d, p, r, patch, !cells)) {
         continue;
       }
       seen.add(k);
@@ -1177,9 +1182,7 @@ const applyRangeMark = (
   };
   const allow = (n: Txt, p: Path) =>
     (!opts?.match || opts.match(n, p)) &&
-    (!opts?.respectAcceptsMarks ||
-      hasOwn(patch, 'authored') ||
-      canMark(d, p, r));
+    (!opts?.respectAcceptsMarks || canMark(d, p, r, patch));
   if (!pathCmp(start.path, end.path)) {
     const leaf = draftNode(d, start.path, r);
     if (!isTxt(leaf) || !allow(leaf, start.path)) return;
@@ -1263,8 +1266,7 @@ export const marksAdd = (
   const patch: Rec = isString(keyOrMap)
     ? { [keyOrMap]: value }
     : { ...keyOrMap };
-  const exempt = hasOwn(patch, 'authored');
-  const targeted = targetLeaves(d, d.curSel, exempt);
+  const targeted = targetLeaves(d, d.curSel, patch);
   if (targeted) {
     patchEntries(d, targeted.leaves, patch, targeted.root);
     return;
@@ -1283,7 +1285,7 @@ export const marksAdd = (
   const sel = d.curSel;
   const [s, e] = orderPts(sel.anchor, sel.focus);
   const sameP = !pathCmp(s.path, e.path);
-  if (sameP && !exempt && !canMark(d, s.path, sel.root)) return;
+  if (sameP && !canMark(d, s.path, sel.root, patch)) return;
   if (sameP && s.offset === e.offset) {
     if (isMarkableVoid(d, s.path, sel.root)) {
       d.txHandle.setLeafMarks(s.path, patch, sel.root);
@@ -1326,12 +1328,12 @@ export const toggleMark = (tx: Tx, key: string, value: unknown = true) => {
   const d = guardMark(tx, toggleMark, key, value);
   if (!d) return;
   const sel = d.curSel;
-  const exempt = key === 'authored';
+  const patch = { [key]: value };
   const matches = (n: Rec) =>
     value === true ? Boolean(n[key]) : n[key] === value;
   const apply = (rm: boolean) =>
     rm ? marksRemove(tx, key) : marksAdd(tx, key, value);
-  const targeted = targetLeaves(d, sel, exempt);
+  const targeted = targetLeaves(d, sel, patch);
   if (targeted) {
     const nonEmpty = targeted.leaves.filter(([l]) => l.text.length > 0);
     const leaves = nonEmpty.length ? nonEmpty : targeted.leaves;
@@ -1357,15 +1359,14 @@ export const toggleMark = (tx: Tx, key: string, value: unknown = true) => {
     cmp &&
     isTxt(active) &&
     active.text.length &&
-    (s.offset >= active.text.length ||
-      (!exempt && !canMark(d, s.path, sel.root)))
+    (s.offset >= active.text.length || !canMark(d, s.path, sel.root, patch))
   ) {
     active =
       NQ.findFirstRangeLeaf(
         walkDraft(d, sel, sel.root),
         s,
         e,
-        (_n, p) => pathCmp(p, s.path) > 0 && (exempt || canMark(d, p, sel.root))
+        (_n, p) => pathCmp(p, s.path) > 0 && canMark(d, p, sel.root, patch)
       ) ?? active;
   }
   apply(Boolean(isTxt(active) && matches(active)));

@@ -1,4 +1,4 @@
-import { isSafeObjectKey } from '../core/clone';
+import { isSafeObjectKey, toWellFormed } from '../core/clone';
 import type { Descendant, ElementNode, TextNode } from '../core/types';
 import type {
   EmitListItemOptions,
@@ -73,6 +73,20 @@ export const diagnose = (
     throw LIMIT_ERROR;
   }
   s.diagnostics.push(createDiagnostic(code, p, t, impact, msg));
+};
+
+/** A copy of JSON data whose keys and texts have no lone surrogate. */
+export const copyWellFormed = (value: unknown): unknown => {
+  if (typeof value === 'string') return toWellFormed(value);
+  if (Array.isArray(value)) return value.map(copyWellFormed);
+  if (value === null || typeof value !== 'object') return value;
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      toWellFormed(key),
+      copyWellFormed(item),
+    ])
+  );
 };
 
 export const dropProp = (s: S, p: string, t: string) =>

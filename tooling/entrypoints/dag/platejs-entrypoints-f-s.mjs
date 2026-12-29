@@ -11,13 +11,17 @@ import {
 export const platejsEntrypointsFS = {
   history: headless(directory('history', ['core'], [])),
   html: client(
-    directory('html', ['authored', 'core', 'dom', 'interchange'], [], {
-      peerDependencies: ['parse5'],
-      runtimeProof: 'plate-plugin-client',
-    })
+    directory(
+      'html',
+      ['authored', 'core', 'dom', 'html/engine', 'interchange'],
+      [],
+      { runtimeProof: 'plate-plugin-client' }
+    )
   ),
+  'html/engine': headless(privateDirectory('html/engine', ['core'], [])),
   'html/server': ssr(
-    directory('html/server', ['html'], [], {
+    directory('html/server', ['core', 'html', 'html/engine'], [], {
+      peerDependencies: ['parse5'],
       runtimeProof: 'plate-html-server',
     })
   ),
@@ -91,16 +95,26 @@ export const platejsEntrypointsFS = {
         'core',
         'edge-crypto',
         'html',
+        'html/engine',
         'interchange',
+        'markdown/grammar',
         'markdown/live',
       ],
-      [],
-      {
-        peerDependencies: ['remark-parse', 'remark-stringify', 'unified'],
-      }
+      []
     )
   ),
-  'markdown/live': headless(privateDirectory('markdown/live', ['core'], [])),
+  'markdown/grammar': headless(
+    privateDirectory('markdown/grammar', ['core'], [], {
+      peerDependencies: ['entities'],
+    })
+  ),
+  'markdown/live': headless(
+    privateDirectory(
+      'markdown/live',
+      ['core', 'interchange', 'markdown/grammar'],
+      []
+    )
+  ),
   'markdown/react': client(
     directory(
       'markdown/react',
@@ -109,7 +123,9 @@ export const platejsEntrypointsFS = {
       { peerDependencies: ['react'] }
     )
   ),
-  math: headless(privateDirectory('features/math', ['core'], [])),
+  math: headless(
+    privateDirectory('features/math', ['core', 'html/engine'], [])
+  ),
   media: headless(
     directory('features/media', ['core', 'interchange'], [], {
       runtimeProof: 'plate-plugin',

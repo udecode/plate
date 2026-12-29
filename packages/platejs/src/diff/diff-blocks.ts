@@ -649,7 +649,7 @@ export function compare<
   if (assertDocument) {
     try {
       const assertOptions = {
-        unknownElements: 'reject' as const,
+        unknown: 'reject' as const,
         unknownRecords: input.unknownRecords ?? 'preserve',
       };
       assertDocument(beforeDoc, assertOptions);

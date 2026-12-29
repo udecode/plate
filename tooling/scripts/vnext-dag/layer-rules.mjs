@@ -10,22 +10,19 @@ export const LAYER_0 = new Set(['core', 'internal']);
 
 // Only these relocated modules retain their original headless layer rules.
 export const CORE_LEAVES = new Set([
-  'html/html-inline-style',
   'html/html-scan',
   'html/html-dom.internal',
   'html/render-batch',
   'html/core-html',
   'html/core-html.attrs.internal',
   'html/core-html.leaf.internal',
-  'html/html-parse',
-  'html/html-parse.rules.internal',
   'html/static-html',
 ]);
 
 // Keep moved headless modules separate in the cycle graph. Only the adapters
 // and re-exports below may point back out of core.
 export const CORE_ADAPTER_IMPORTS = new Map([
-  ['core/index.ts', ['html/core-html', 'html/html-parse', 'html/static-html']],
+  ['core/index.ts', ['html/core-html', 'html/static-html']],
 ]);
 
 export const LAYER_1 = new Set(['dom']);
@@ -55,6 +52,7 @@ export const BROWSER_CLIENT_DOMAINS = [
   'docx/html',
   'docx/paste',
   'features/dnd/browser',
+  'markdown/grammar/entities.browser.ts',
   'workspace/app',
   'test/browser-handle',
   'test/browser-handle.ts',

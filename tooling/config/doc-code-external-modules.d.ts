@@ -76,3 +76,25 @@ declare module 'react-native-webview' {
     WebViewProps & import('react').RefAttributes<WebView>
   >;
 }
+
+declare module 'unified' {
+  export interface Processor {
+    freeze(): Processor;
+    parse(source: string): import('platejs/markdown').MdRoot;
+    stringify(tree: import('platejs/markdown').MdRoot): string;
+    use(plugin: unknown): Processor;
+  }
+  export function unified(): Processor;
+}
+
+declare module 'remark-directive' {
+  export default function remarkDirective(): void;
+}
+
+declare module 'remark-parse' {
+  export default function remarkParse(): void;
+}
+
+declare module 'remark-stringify' {
+  export default function remarkStringify(): void;
+}

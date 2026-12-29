@@ -33,6 +33,13 @@ function hasNamedAlias(s: S.CompiledSchema, t: string) {
   );
 }
 
+/** Says whether a named schema refuses new content of a type. */
+export const isUndeclaredType = (schema: S.CompiledSchema, type: string) =>
+  type !== 'paragraph' &&
+  type !== 'p' &&
+  !schema.element(type) &&
+  !hasNamedAlias(schema, type);
+
 function validateCommitSchemaSteps(
   schema: S.CompiledSchema,
   cfg: S.SchemaIdentityConfig | undefined,
@@ -50,13 +57,6 @@ function validateCommitSchemaSteps(
     !isHistory;
   const findForb = schema.findForbiddenContentRootType;
   const roots = cfg?.roots;
-  const undecl = ({ type: t }: T.ElementNode) =>
-    t === 'paragraph' ||
-    t === 'p' ||
-    schema.element(t) ||
-    hasNamedAlias(schema, t)
-      ? null
-      : t;
   for (const s of steps) {
     if (
       findForb &&
@@ -70,7 +70,9 @@ function validateCommitSchemaSteps(
     }
     if (s.kind !== 'spliceChildren' || !s.insert.length) continue;
     if (chkNamed) {
-      const u = S.findElement(s.insert, undecl);
+      const u = S.findElement(s.insert, ({ type }) =>
+        isUndeclaredType(schema, type) ? type : null
+      );
       if (u !== null) {
         return new Error(
           `Undeclared element type "${u}" is not permitted in named schema "${id.id}".`

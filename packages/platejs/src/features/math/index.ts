@@ -4,25 +4,21 @@ import {
   dataTransferFormatFacet,
   Delete,
   type Descendant,
-  domElementSpecFacet,
   docxRule,
+  domElementSpecFacet,
   type Editor,
   type ElementNode,
   hasPlugin,
   htmlRule,
   inputRuleFacet,
   InsertText,
-  isContentSlice,
   isElementNode,
   isPoint,
-  pointEquals,
   isTextNode,
-  lifecycleFacet,
-  markdownRule,
   nodeGet,
   nodesBlock,
-  nodesGet,
   nodeSchema,
+  nodesGet,
   nodesInsert,
   nodesReplaceChildren,
   nodesSet,
@@ -32,6 +28,7 @@ import {
   type Plugin,
   type PluginInputRule,
   type Point,
+  pointEquals,
   pointsStart,
   provide,
   renderStaticFacet,
@@ -42,7 +39,6 @@ import {
   textString,
   type Transaction,
 } from '../../core';
-import { htmlSerialize } from '../../core/api-html';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import { escapeHtmlText } from '../../core/render-values';
 import {
@@ -50,12 +46,12 @@ import {
   runBlockUpdate,
 } from '../../core/tx-internal';
 import {
-  installEquationHtmlRuntime,
-  parseEquationHtml,
-  parseMathmlElementFromHtml,
-  resolveEquationEditorFromTransfer,
-  serializeEquationNodeHtml,
+  decodeEquationHtml,
+  equationTransferFormat,
+  prepareEquationHtml,
+  serializeEquationHtml,
 } from './equationHtml.internal';
+import { readMathml } from './mathmlSource.internal';
 import {
   MATHML_ELEMENTS,
   type MathmlAttrLike,
@@ -85,7 +81,7 @@ export function mathmlToTex(
   display: 'block' | 'inline' = 'inline'
 ): MathmlTex {
   if (typeof mathOrHtml === 'string') {
-    const math = parseMathmlElementFromHtml(mathOrHtml);
+    const math = readMathml(mathOrHtml);
     if (!math) {
       return {
         element: {
@@ -356,84 +352,6 @@ const runInlineMathRuleAtPoint = (
   return false;
 };
 
-const containsEquation = (nodes: readonly Descendant[]): boolean =>
-  nodes.some(
-    (node) =>
-      isElementNode(node) &&
-      (EQUATION_TYPES.has(node.type) || containsEquation(node.children))
-  );
-
-const EQUATION_HTML_TRANSFER_FORMAT = {
-  accept: ({ data }: Readonly<{ data?: string }>) =>
-    typeof data === 'string' &&
-    (data.includes('<math') ||
-      data.includes('data-editor-html-equation') ||
-      data.includes('katex') ||
-      data.includes('mw:Extension/math') ||
-      data.includes('MathJax')),
-  decode: ({
-    data,
-    editor,
-    snapshot,
-    state,
-  }: Readonly<{
-    data?: string;
-    editor?: Editor;
-    snapshot?: { readonly getData?: (type: string) => string };
-    state?: unknown;
-  }>) => {
-    const resolvedEditor = editor ?? resolveEquationEditorFromTransfer(state);
-    if (typeof data !== 'string' || !resolvedEditor) return null;
-    const parsed = parseEquationHtml(data, resolvedEditor, {
-      lossPolicy: 'allow',
-    });
-    if (!parsed.ok) return null;
-    if (parsed.nodes.length === 0) {
-      const plain = snapshot?.getData?.('text/plain') ?? '';
-      if (!plain) return null;
-      return {
-        content: [{ children: [{ text: plain }], type: 'paragraph' }],
-        openEnd: 0,
-        openStart: 0,
-      };
-    }
-    return {
-      content: parsed.nodes,
-      openEnd: 0,
-      openStart: 0,
-    };
-  },
-  encode: ({ editor, slice }: { editor: Editor; slice: unknown }) => {
-    const children = isContentSlice(slice) ? slice.content : slice;
-    if (
-      !hasPlugin(editor, 'html') ||
-      !Array.isArray(children) ||
-      !containsEquation(children)
-    ) {
-      return null;
-    }
-    const result = htmlSerialize(editor, { children });
-    return result.ok ? result.data : null;
-  },
-  mimeType: 'text/html',
-  priority: 75,
-};
-
-const decodeEquationHtmlElement = ({
-  element,
-  preserve,
-}: Readonly<{
-  element: {
-    readonly getAttribute: (name: string) => string | null;
-  };
-  preserve?: (...attrs: readonly string[]) => void;
-}>) => {
-  const latex = element.getAttribute('data-editor-html-equation-latex');
-  if (latex === null) return undefined;
-  preserve?.('data-editor-html-equation', 'data-editor-html-equation-latex');
-  return { children: [{ text: '' }], latex };
-};
-
 const buildMathCommandOverrides = (): readonly Plugin[] => {
   const selectPrevEquationOnDeleteBackward = (tx: Transaction): boolean => {
     const sel = tx.selection();
@@ -689,17 +607,11 @@ const defaultEquationOptions: EquationPluginOptions = {
 function equationPlugin(inline: boolean) {
   const key = inline ? 'inlineEquation' : 'equation';
   const docx = inline ? 'inlineEquation' : 'blockEquation';
-  const markdown = inline ? 'inlineMath' : 'math';
   const tag = inline ? 'span' : 'div';
   return defineBuiltinPlugin<EquationPluginOptions>({
     key,
     options: defaultEquationOptions,
     build: ({ options }) => [
-      provide(lifecycleFacet, {
-        key,
-        mount: ({ editor }) => installEquationHtmlRuntime(editor),
-      }),
-      provide(dataTransferFormatFacet, EQUATION_HTML_TRANSFER_FORMAT),
       nodeSchema(
         {
           properties: { latex: LATEX_STRING_PROP },
@@ -718,6 +630,7 @@ function equationPlugin(inline: boolean) {
         },
         key
       ),
+      provide(dataTransferFormatFacet, equationTransferFormat),
       provide(domElementSpecFacet, {
         renderer: (el) => {
           const latex = readEquationLatex(el);
@@ -760,7 +673,7 @@ function equationPlugin(inline: boolean) {
         node: docx,
       } as unknown as CodecEntry),
       htmlRule(key, {
-        decode: decodeEquationHtmlElement,
+        decode: decodeEquationHtml,
         match: inline
           ? [
               { attributes: { 'data-editor-html-equation': true } },
@@ -770,27 +683,10 @@ function equationPlugin(inline: boolean) {
               { attributes: { 'data-editor-html-equation': 'block' } },
               { attributes: { display: 'block' }, tag: 'math' },
             ],
+        prepareDocument: prepareEquationHtml,
         priority: inline ? 11 : 12,
         serialize: (node: EquationElement) =>
-          serializeEquationNodeHtml(readEquationLatex(node), !inline),
-      } as unknown as CodecEntry),
-      markdownRule(key, {
-        decode: ({ node }: { node: { value: string } }) => ({
-          children: [{ text: '' }],
-          latex: node.value,
-          type: key,
-        }),
-        encode: ({
-          node,
-          preserve,
-        }: {
-          node: EquationElement;
-          preserve?: (...keys: readonly string[]) => void;
-        }) => {
-          preserve?.('latex');
-          return { type: markdown, value: readEquationLatex(node) };
-        },
-        node: markdown,
+          serializeEquationHtml(readEquationLatex(node), inline),
       } as unknown as CodecEntry),
       plainTextRule(key, {
         encode: ({ node }: { node: EquationElement }) =>

@@ -487,6 +487,14 @@ const matchRule = (
     Boolean(d?.group?.split(/\s+/).some((g) => r.explicitTokens.has(g)))
   );
 };
+/** Says whether loading a document looks at which children an element has. */
+export const checksChildren = (d?: S.NodeSchema) =>
+  Boolean(
+    d?.slice?.plainText ||
+    d?.contentPrefix?.length ||
+    d?.excludedChildren ||
+    d?.contentMin !== undefined
+  );
 const unknownOf = (c?: S.SchemaIdentityConfig) =>
   c?.unknown ?? (S.isNamedSchemaConfig(c) ? 'preserve' : undefined);
 function buildIdentity(
@@ -663,18 +671,30 @@ export function compileSchema(
     return (patch ?? n) as D;
   };
   const hasPV = pMaps.size > 0 || elProps.size > 0;
-  const badTgt = (ds: readonly Obj[], v: unknown, t: string, pt?: string) => {
-    const hits = ds.filter((p) => matchT(p.target, t, pt));
+  const badTgt = (ds: readonly Obj[], v: unknown, t?: string, pt?: string) => {
+    const hits = ds.filter((p) => !t || matchT(p.target, t, pt));
     return hits.length && !hits.some((p) => valProp(p, v)) ? hits[0] : null;
   };
-  const badProp = (n: T.ElementNode, pt?: string, chkT = false) => {
+  /** Finds a refused property. Without `def` it belongs to other elements. */
+  const badProp = (
+    n: T.Descendant,
+    pt?: string,
+    chkT = false
+  ): { def?: unknown; prop: string } | null => {
+    if (!isElementNode(n)) {
+      for (const [k, ds] of txtProps) {
+        const def = hasOwn(n, k) && badTgt(ds, n[k], pt);
+        if (def) return { def, prop: k };
+      }
+      return null;
+    }
     if (chkT) {
       for (const [k, ds] of elProps) {
         if (
           getOwn(n, k) !== undefined &&
           !ds.some((p) => matchT(p.target, n.type, pt))
         ) {
-          return { prop: k, target: true };
+          return { prop: k };
         }
       }
     }
@@ -684,10 +704,7 @@ export function compileSchema(
       const v = getOwn(n, k);
       const ds = elProps.get(k);
       if (ds ? badTgt(ds, v, n.type, pt) !== null : !valProp(d, v)) {
-        return {
-          kind: (d as { value?: { kind?: string } } | undefined)?.value?.kind,
-          prop: k,
-        };
+        return { def: d, prop: k };
       }
     }
     return null;
@@ -734,36 +751,25 @@ export function compileSchema(
         rr?: CE.ParsedContentRule
       ) => {
         for (const n of nodes) {
-          if (!isElementNode(n)) {
-            for (const [k, ds] of txtProps) {
-              if (!hasOwn(n, k)) continue;
-              const bad = badTgt(ds, n[k], pt);
-              if (bad) {
-                S.schemaError(
-                  `Invalid text property "${k}". Expected ${(bad.value as { kind?: string })?.kind ?? 'a valid value'}.`
-                );
-              }
-            }
-            continue;
-          }
-          const t = n.type;
+          const t = isElementNode(n) ? n.type : 'text';
           if (
             pt === 'root' &&
             map.has(t) &&
-            (rr ? !matchR(rr, t) : !allows('root', t))
+            !(rr ? matchR(rr, t) : allows('root', t))
           ) {
             S.schemaError(`Root cannot contain "${t}".`);
           }
           const bad = badProp(n, pt, true);
           if (bad) {
-            const exp = bad.kind ? ` Expected ${bad.kind}.` : '';
+            const kind = neS(asO(asO(bad.def)?.value)?.kind);
+            const exp = kind ? ` Expected ${kind}.` : '';
             S.schemaError(
-              bad.target
-                ? `Element property "${bad.prop}" cannot target element "${t}".`
-                : `Editor element property "${bad.prop}" fails custom property validation.${exp}`
+              bad.def
+                ? `Editor ${isElementNode(n) ? 'element' : 'text'} property "${bad.prop}" fails custom property validation.${exp}`
+                : `Element property "${bad.prop}" cannot target element "${t}".`
             );
           }
-          if (n.children.length) chk(n.children, t);
+          if (isElementNode(n)) chk(n.children, t);
         }
       };
       chk(valid.children, frag ? 'fragment' : 'root');
@@ -889,8 +895,8 @@ export function compileSchema(
     ...(rMin !== undefined && { rootMin: rMin }),
     ...(hasCR && { hasContentRoots: true }),
     ...(resolvedUnknown !== undefined && { unknown: resolvedUnknown }),
-    validateNodeProps: (n, rep) => {
-      const bad = badProp(n);
+    validateNodeProps: (n, rep, pt, chkT) => {
+      const bad = badProp(n, pt, chkT);
       if (bad) rep?.(bad.prop);
       return !bad;
     },
@@ -1070,6 +1076,15 @@ function compileBaseSchema(
     return { ...p, children: ch, type: t };
   };
 
+  const refusesChild = (p: string, c: string, allowU: boolean) => {
+    const d = map.get(p);
+    const r = rules.get(p);
+    if (d?.excludedChildren?.includes(c)) return true;
+    if (!r || matchR(r, c)) return false;
+    const isFree = d?.contentMin === undefined || r.allowInline;
+    return !allowU || !isFree || c === 'text' || map.has(c);
+  };
+
   const valDoc = (
     doc: unknown,
     opts?: Readonly<Record<string, unknown>>,
@@ -1083,10 +1098,7 @@ function compileBaseSchema(
     if (!isPlainObj(c) || !Array.isArray(c.children)) {
       failErr('Invalid document: expected "children" array');
     }
-    const pol = (v: unknown) => asO(v)?.elements ?? v;
-    const ps = new Set(
-      [opts?.unknown, opts?.unknownElements, resolvedUnknown].map(pol)
-    );
+    const ps = new Set([opts?.unknown, resolvedUnknown]);
     const allowU = !ps.has('reject') && (ps.has('preserve') || !map.size);
     const sp = opts?.strictParagraph === true;
     const valid = c as T.DocumentValue;
@@ -1137,30 +1149,12 @@ function compileBaseSchema(
             `"${type}" allows at most ${pre.length + r.max} children.`
           );
         }
-        const ex = d?.excludedChildren;
-        if (
-          frag ||
-          d?.slice?.plainText ||
-          pre.length ||
-          ex ||
-          d?.contentMin !== undefined
-        ) {
+        if (frag || checksChildren(d)) {
           for (let j = 0; j < children.length; j += 1) {
             const ch = children[j];
             const ct = isElementNode(ch) ? ch.type : 'text';
-            const isEx = ex?.includes(ct);
-            if (
-              allowU &&
-              (d?.contentMin === undefined || r?.allowInline) &&
-              j >= pre.length &&
-              !isEx &&
-              isElementNode(ch) &&
-              !map.has(ct)
-            ) {
-              continue;
-            }
             const sl = pre[j];
-            if (sl ? sl.type !== ct : isEx || (r && !matchR(r, ct))) {
+            if (sl ? sl.type !== ct : refusesChild(type, ct, allowU)) {
               S.schemaError(`"${type}" cannot contain "${ct}" at ${j}.`);
             }
           }
@@ -1306,5 +1300,6 @@ function compileBaseSchema(
     isObject: (x: T.ElementNode | string) => map.get(tOf(x))?.object === true,
     isVoid: isVd,
     nodes: map,
+    refusesChild,
   };
 }

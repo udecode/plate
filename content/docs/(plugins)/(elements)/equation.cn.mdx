@@ -64,7 +64,7 @@ const editor = createEditor({
 | `math` | Registry | 添加带 input rules 的块级与行内 React 插件，以及可编辑的公式元素。 |
 | `math-static` | Registry | 添加用于只读渲染的静态公式元素。 |
 | `equation-toolbar-button` | Registry UI | 从工具栏插入行内公式。 |
-| `platejs/markdown` | 包 | 当 `MarkdownPlugin` 配置了 `remark-math` 时，运行公式插件的 Markdown 映射。 |
+| `platejs/markdown` | 包 | 当 `MarkdownPlugin` 配置了 `syntax: { math: true }` 时，运行公式插件的 Markdown 映射。 |
 | `platejs/docx` | 包 | 将公式导出为 Word 公式。参阅 [DOCX](/docs/docx)。 |
 
 `platejs/math` 不加载 KaTeX。`math` 和 `math-static` 组件以及 `platejs/docx` 会导入 `katex`，因此在运行其中任何一个的地方安装 `katex`。
@@ -155,7 +155,7 @@ Registry UI 中的 KaTeX 配置为 `throwOnError: false`、`strict: 'warn'` 和 
 
 ## Markdown
 
-Markdown 映射由公式插件负责。`EquationPlugin` 将 `equation` 映射为 `math` 节点，`InlineEquationPlugin` 将 `inlineEquation` 映射为 `inlineMath`。当 `remark-math` 位于 `platejs/markdown` 的 `MarkdownPlugin` 的 remark 插件中时，`MarkdownPlugin` 会运行这些映射；registry 的 `MarkdownKit` 就是这样配置的。
+Markdown 映射由公式插件负责。`EquationPlugin` 将 `equation` 映射为 `math` 节点，`InlineEquationPlugin` 将 `inlineEquation` 映射为 `inlineMath`。当 `platejs/markdown` 的 `MarkdownPlugin` 设置了 `syntax: { math: true }` 时，会读写公式；registry 的 `MarkdownKit` 就是这样配置的。
 
 ```mdx
 Inline $x+1$ math

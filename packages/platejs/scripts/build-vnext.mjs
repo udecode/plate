@@ -10,7 +10,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,9 +22,6 @@ const PLATE_PKG_DIR = resolve(__dirname, '..');
 const REPO_ROOT = resolve(PLATE_PKG_DIR, '../..');
 const PLATE_SRC_DIR = resolve(PLATE_PKG_DIR, 'src');
 const PLATE_DIST_DIR = resolve(PLATE_PKG_DIR, 'dist');
-
-// These implementations ship with Plate. None is a consumer dependency.
-const VENDOR_PACKAGES = new Set(['remark-gfm', 'remark-math']);
 
 export const SUBPATH_SOURCE_MAP = JSON.parse(
   readFileSync(resolve(__dirname, 'subpath-source-map.json'), 'utf-8')
@@ -245,7 +241,6 @@ function buildLiveVnext() {
 
     const graph = new Map();
     const pending = new Set(roots.values());
-    const vendors = new Set();
     for (const filePath of pending) {
       const rawCode = readFileSync(filePath, 'utf-8');
       // Bun's unbundled enum emit uses a two-statement top-level call; rewrite
@@ -298,11 +293,6 @@ function buildLiveVnext() {
             if (!target) fail();
             edges.push(target);
           }
-        } else if (VENDOR_PACKAGES.has(name)) {
-          const target = resolve(STAGE_DIST_DIR, 'vendor', `${name}.js`);
-          vendors.add(name);
-          edges.push(target);
-          replacement = specifier(filePath, target);
         } else {
           const dep = name
             .split('/')
@@ -334,87 +324,6 @@ function buildLiveVnext() {
           offset = end;
         }
         writeFileSync(filePath, output + code.slice(offset));
-      }
-    }
-
-    if (vendors.size > 0) {
-      const requireFromPkg = createRequire(
-        resolve(PLATE_PKG_DIR, 'package.json')
-      );
-      const vendorShimDir = resolve(STAGE_DIST_DIR, '.vendor-shims');
-      const vendorDir = resolve(STAGE_DIST_DIR, 'vendor');
-      const vendorMetaPath = resolve(STAGE_DIST_DIR, '.vendor-meta.json');
-      mkdirSync(vendorShimDir, { recursive: true });
-      const vendorEntries = [];
-      for (const vendorName of vendors) {
-        const resolved = requireFromPkg.resolve(vendorName);
-        const modSrc = readFileSync(resolved, 'utf-8');
-        const hasDefault =
-          /export\s+(?:default\b|\{[^}]*\bdefault\b)|module\.exports|exports\.default/u.test(
-            modSrc
-          );
-        const shim = resolve(vendorShimDir, `${vendorName}.ts`);
-        writeFileSync(
-          shim,
-          hasDefault
-            ? `export { default } from ${JSON.stringify(vendorName)};\nexport * from ${JSON.stringify(vendorName)};\n`
-            : `export * from ${JSON.stringify(vendorName)};\n`
-        );
-        vendorEntries.push(shim);
-      }
-
-      const externalArgs = ['node:*', ...external].flatMap((dep) => [
-        '--external',
-        dep,
-      ]);
-      const vendorRes = spawnSync(
-        bunBin,
-        [
-          'build',
-          '--splitting',
-          '--minify-syntax',
-          '--emit-dce-annotations',
-          '--format=esm',
-          '--target=browser',
-          '--root',
-          vendorShimDir,
-          '--outdir',
-          vendorDir,
-          `--metafile=${vendorMetaPath}`,
-          ...externalArgs,
-          ...vendorEntries,
-        ],
-        {
-          cwd: PLATE_PKG_DIR,
-          encoding: 'utf-8',
-          maxBuffer: 32 * 1024 * 1024,
-        }
-      );
-      rmSync(vendorShimDir, { force: true, recursive: true });
-      if (vendorRes.status !== 0) {
-        rmSync(vendorMetaPath, { force: true });
-        throw new Error(
-          `platejs vendor bun build failed (exit ${vendorRes.status}):\n${(vendorRes.stdout + vendorRes.stderr).slice(0, 4000)}`
-        );
-      }
-
-      const metafile = JSON.parse(readFileSync(vendorMetaPath, 'utf-8'));
-      rmSync(vendorMetaPath, { force: true });
-      for (const [outKey, meta] of Object.entries(metafile.outputs ?? {})) {
-        const fromVendor = resolve(vendorDir, outKey);
-        const keyAbs = existsSync(fromVendor)
-          ? fromVendor
-          : resolve(PLATE_PKG_DIR, outKey);
-        graph.set(
-          keyAbs,
-          (meta.imports ?? []).map((entry) => {
-            if (entry.external) return entry.path;
-            const depFromVendor = resolve(vendorDir, entry.path);
-            return existsSync(depFromVendor)
-              ? depFromVendor
-              : resolve(dirname(keyAbs), entry.path);
-          })
-        );
       }
     }
 

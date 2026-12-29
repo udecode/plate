@@ -294,7 +294,7 @@ const memberCodec = (
         : member;
     },
     encode: ({ content, node, preserve = noop }: BoardHtmlEncodeContext) => {
-      preserve(...fields);
+      preserve('shapeId', ...fields);
       const attrs: Record<string, string | undefined> =
         kind === 'arrow'
           ? encodeBoardArrowAttributes(node)

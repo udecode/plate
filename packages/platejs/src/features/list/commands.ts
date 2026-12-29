@@ -18,9 +18,9 @@ import {
   textString,
   type Transaction,
 } from '../../core';
+import { num, resolveIndentOptions } from '../../html/list-shared';
 import { getIndentStoreOptions, indentDecrease } from './api';
 import { lockedIndentTarget, indentTargetTypes } from './indent-commands';
-import { num, resolveIndentOptions } from './indent-options';
 import { normalizeElementListKind } from './markers';
 
 export const exitListOnBackwardDelete = (

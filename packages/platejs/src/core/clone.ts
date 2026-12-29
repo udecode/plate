@@ -53,6 +53,11 @@ export const getOwn = <T>(
   k: string
 ): T | undefined => (rec && hasOwn(rec, k) ? rec[k] : undefined);
 
+const LONE_SURROGATE = /\p{Surrogate}/gu;
+/** Puts U+FFFD in place of each half of a surrogate pair, as UTF-8 does. */
+export const toWellFormed = (text: string): string =>
+  text.replace(LONE_SURROGATE, '\uFFFD');
+
 const tagOf = (v: object) => Object.prototype.toString.call(v);
 
 function cloneView(v: ArrayBufferView): ArrayBufferView {

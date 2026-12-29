@@ -1,6 +1,7 @@
 import {
   allocateElementId,
   capabilityFacet,
+  contributionFacet,
   correctionFacet,
   Delete,
   type Descendant,
@@ -39,6 +40,7 @@ import { isNumber, isObj, nonEmptyString } from '../../core/plugin-utils';
 import type { BaseInputRule } from '../../core/public-types';
 import { draftNode, resolveEditorFromTarget } from '../../core/tx-internal';
 import type { TxDraft } from '../../core/tx-types';
+import { LIST_MARKER, listKind, num } from '../../html/list-shared';
 import { ParagraphPlugin as BaseParagraphPlugin } from '../basic/paragraph';
 import {
   indentDecrease,
@@ -48,7 +50,6 @@ import {
 } from './api';
 import { exitListOnBackwardDelete } from './commands';
 import type { BlockCorrection } from './indent-commands';
-import { activateListHtmlIfPresent, num } from './indent-options';
 import { IndentPlugin, handleIndentKey } from './indent-plugin';
 import { transferList } from './lib/listTransfer';
 import {
@@ -70,32 +71,16 @@ export interface ListPluginOptions {
   readonly [key: string]: unknown;
 }
 
-const getListKind = (
-  el: ElementNode
-): 'bulleted' | 'numbered' | 'task' | null => {
-  if (/^(?:bulleted|numbered|task)$/.test(String(el.listType))) {
-    return el.listType as 'bulleted' | 'numbered' | 'task';
-  }
-  const s = nonEmptyString(el.listStyleType)?.toLowerCase();
-  return !s
-    ? null
-    : s === 'todo' || s === 'task'
-      ? 'task'
-      : /^(?:disc|circle|square|bulleted)$/.test(s)
-        ? 'bulleted'
-        : 'numbered';
-};
-
 const getListDepth = (el: Descendant): number =>
   isNumber(el.indent) && el.indent >= 1 ? Math.floor(el.indent) : 1;
 
 const syncProp = (
   dst: Record<string, unknown>,
-  src: Record<string, unknown>,
-  key: string
+  key: string,
+  value: unknown
 ) => {
-  if (src[key] !== undefined) dst[key] = src[key];
-  else delete dst[key];
+  if (value === undefined) delete dst[key];
+  else dst[key] = value;
 };
 
 /** Rebases pasted/replaced list slice items to match the destination list depth, listId, and level scheme. */
@@ -107,28 +92,34 @@ function rebaseListSlice(
   isEmptyBlock: boolean,
   root?: string
 ): readonly Descendant[] {
-  if (!sliceNodes.some((n) => isElementNode(n) && getListKind(n))) {
-    return sliceNodes;
-  }
+  /** The kind of a list item. A block of a type without an indent is none. */
+  const kindOf = (n: Descendant | null) =>
+    isElementNode(n) &&
+    draft.activeSchema.property({
+      key: 'indent',
+      placement: 'element',
+      type: n.type,
+    })
+      ? listKind(n)
+      : null;
+  if (!sliceNodes.some(kindOf)) return sliceNodes;
   const head = sliceNodes[0];
   const blockIdx = targetPath.at(-1) ?? 0;
   const parentPath = targetPath.slice(0, -1);
-  const rootPrefixLen =
-    !parentPath.length && (!root || root === 'main')
-      ? (draft.activeSchema.rootConstraint?.prefix.length ?? 0)
-      : 0;
-  const inPrefix = rootPrefixLen > 0 && blockIdx < rootPrefixLen;
+  const inPrefix =
+    !parentPath.length &&
+    (!root || root === 'main') &&
+    blockIdx < (draft.activeSchema.rootConstraint?.prefix.length ?? 0);
   const prev =
     blockIdx > 0 && isEmptyBlock && !inPrefix
       ? draftNode(draft, [...parentPath, blockIdx - 1], root)
       : null;
-  const cand = isElementNode(target) && getListKind(target) ? target : prev;
-  const headKind = isElementNode(head) ? getListKind(head) : null;
+  const cand = kindOf(target) ? target : prev;
+  const headKind = kindOf(head);
   const targetEl =
     isElementNode(cand) &&
-    isElementNode(head) &&
     headKind &&
-    getListKind(cand) === headKind &&
+    kindOf(cand) === headKind &&
     (cand.type !== 'heading' || head.type === 'heading') &&
     !inPrefix
       ? cand
@@ -138,7 +129,7 @@ function rebaseListSlice(
   let firstId: string | null | undefined;
   const remapped = new Map<string, string>();
   return sliceNodes.map((n) => {
-    const kind = isElementNode(n) ? getListKind(n) : null;
+    const kind = kindOf(n);
     if (!kind) {
       ancs.length = 0;
       return n;
@@ -153,17 +144,14 @@ function rebaseListSlice(
     if (joinedHead) firstId = srcId;
     const next: Record<string, unknown> = { ...n, indent: landed };
     if (targetEl && srcId === firstId) {
-      syncProp(next, { listId: nonEmptyString(targetEl.listId) }, 'listId');
-      syncProp(next, targetEl, 'listLevels');
+      syncProp(next, 'listId', nonEmptyString(targetEl.listId));
+      syncProp(next, 'listLevels', targetEl.listLevels);
       if (landed === landDepth && kind === headKind) {
-        syncProp(next, targetEl, 'listStyle');
+        syncProp(next, 'listStyle', targetEl.listStyle);
       }
       if (joinedHead && targetEl === target && isEmptyBlock) {
-        if (targetEl.listRestart !== undefined) {
-          next.listRestart = targetEl.listRestart;
-        }
-        if (targetEl.listStart !== undefined) {
-          next.listStart = targetEl.listStart;
+        for (const key of ['listRestart', 'listStart']) {
+          if (targetEl[key] !== undefined) next[key] = targetEl[key];
         }
       }
     } else {
@@ -181,9 +169,9 @@ function rebaseListSlice(
               isObj(rule) && isNumber(rule.restartAfter)
                 ? {
                     ...rule,
-                    restartAfter: rule.restartAfter
-                      ? Math.max(0, rule.restartAfter + delta)
-                      : 0,
+                    restartAfter:
+                      rule.restartAfter &&
+                      Math.max(0, rule.restartAfter + delta),
                   }
                 : rule;
           }
@@ -236,13 +224,13 @@ export const ListPlugin =
           const store = getPluginStore<{
             defaultLevelStyles?: DefaultListStyleScheme;
           }>(editor, 'list');
-          const unregStore = registerListStoreGetter(editor, () => store.get());
-          const htmlCleanup = activateListHtmlIfPresent(editor, readListMarker);
-          return () => {
-            unregStore();
-            htmlCleanup?.();
-          };
+          return registerListStoreGetter(editor, () => store.get());
         },
+      }),
+      provide(contributionFacet, {
+        id: LIST_MARKER,
+        pluginKey: 'list',
+        value: readListMarker,
       }),
       provide(correctionFacet, {
         correct: ({ node, path, root, tx }: BlockCorrection) => {

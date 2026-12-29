@@ -33,59 +33,47 @@ export const domGet = <R>(t: object, k: string): R => {
 export const domCall = <R>(t: object, k: string, ...a: unknown[]): R =>
   Reflect.apply(prop(t, k, false) ?? (Reflect.get(t, k) as Fn), t, a) as R;
 
-export const domNodeType = (t: Node) => domGet<number>(t, 'nodeType');
-export const domParentElement = (t: Node) =>
+const guard: ProxyHandler<object> = {
+  get(node, key) {
+    if (typeof key !== 'string') return Reflect.get(node, key, node);
+    const getter = prop(node, key, true);
+    if (getter) return Reflect.apply(getter, node, []);
+    const method = prop(node, key, false) ?? Reflect.get(node, key, node);
+    return typeof method === 'function' ? method.bind(node) : method;
+  },
+  set: (node, key, value) => Reflect.set(node, key, value, node),
+};
+/**
+ * The same node, safe to read. A form and a document show their named children as
+ * properties of their own, so hostile HTML can hide `firstChild` behind an input.
+ */
+export const real = <T extends Node>(node: T): T => {
+  const { localName, nodeType } = node as Node & { localName?: unknown };
+  const isPlain =
+    nodeType === 3 ||
+    (nodeType === 1 && typeof localName === 'string' && localName !== 'form');
+  return isPlain ? node : new Proxy<T>(node, guard);
+};
+
+const domNodeType = (t: Node) => domGet<number>(t, 'nodeType');
+const domParentElement = (t: Node) =>
   domGet<Element | null>(t, 'parentElement');
-export const domFirstChild = (t: Node) =>
-  domGet<ChildNode | null>(t, 'firstChild');
-export const domNextSibling = (t: Node) =>
-  domGet<ChildNode | null>(t, 'nextSibling');
-export const domPreviousElementSibling = (t: Element) =>
-  domGet<Element | null>(t, 'previousElementSibling');
-export const domTextContent = (t: Node) =>
-  domGet<string | null>(t, 'textContent');
-export const domTagName = (t: Element) => domGet<string>(t, 'tagName');
-export const domNamespaceURI = (t: Element) =>
-  domGet<string | null>(t, 'namespaceURI');
+const domFirstChild = (t: Node) => domGet<ChildNode | null>(t, 'firstChild');
+const domNextSibling = (t: Node) => domGet<ChildNode | null>(t, 'nextSibling');
+const domTextContent = (t: Node) => domGet<string | null>(t, 'textContent');
+const domTagName = (t: Element) => domGet<string>(t, 'tagName');
 export const domDocumentBody = (t: Document) =>
   domGet<Element | null>(t, 'body');
-export const domDocumentElement = (t: Document) =>
-  domGet<Element | null>(t, 'documentElement');
-
-export const domGetAttribute = (t: Element, k: string) =>
-  domCall<string | null>(t, 'getAttribute', k);
-export const domSetAttribute = (t: Element, k: string, v: string) =>
-  domCall<void>(t, 'setAttribute', k, v);
-export const domRemoveAttribute = (t: Element, k: string) => {
-  try {
-    domCall<void>(t, 'removeAttribute', k);
-  } catch {
-    /* ignore */
-  }
-};
 export const domRemove = (t: ChildNode) => domCall<void>(t, 'remove');
-export const domReplaceChildren = (t: Element, ...n: Array<Node | string>) =>
-  domCall<void>(t, 'replaceChildren', ...n);
-export const domQuerySelectorAll = <T extends Element = Element>(
+const domQuerySelectorAll = <T extends Element = Element>(
   r: ParentNode,
   s: string
 ) => domCall<NodeListOf<T>>(r, 'querySelectorAll', s);
-export const domImportNode = (d: Document, n: Node) =>
-  domCall<Node>(d, 'importNode', n, true);
-export const domCreateElement = (d: Document, t: string) =>
-  domCall<Element>(d, 'createElement', t);
-export const domCreateTextNode = (d: Document, t: string) =>
+const domCreateTextNode = (d: Document, t: string) =>
   domCall<Text>(d, 'createTextNode', t);
-export const domAttributeNames = (el: Element): string[] => {
-  const f = prop(el, 'getAttributeNames', false);
-  return f
-    ? (Reflect.apply(f, el, []) as string[])
-    : Array.from(domGet<NamedNodeMap>(el, 'attributes'), (a) => a.name);
-};
-
 export const isHtmlComment = (n: Node): n is Comment => domNodeType(n) === 8;
 export const isHtmlText = (n: Node): n is Text => domNodeType(n) === 3;
-export const hasMathAncestor = (el: Element | null): boolean => {
+const hasMathAncestor = (el: Element | null): boolean => {
   for (let c = el; c; c = domParentElement(c)) {
     if (domTagName(c).toLowerCase() === 'math') return true;
   }
@@ -182,6 +170,11 @@ export const restoreAppleConvertedSpaces = (root: Element, src?: string) => {
     }
   }
 };
+/** What a template holds. In an image, an element of this name holds nothing. */
+export const templateContent = (element: Element): Node | null =>
+  element.localName === 'template'
+    ? ((element as Partial<HTMLTemplateElement>).content ?? null)
+    : null;
 export const withinDomParseLimits = (
   roots: ReadonlyArray<Node | null>,
   maxNodes: number,
@@ -194,24 +187,28 @@ export const withinDomParseLimits = (
     return false;
   };
   if (nodes > maxNodes) return fail('maxNodes', nodes);
-  const w = (p: Node, d: number): boolean => {
-    if (d > maxDepth) return fail('maxDepth', d);
-    for (let c = domFirstChild(p); c; c = domNextSibling(c)) {
+  const walk = (parent: Node, depth: number): boolean => {
+    if (depth > maxDepth) return fail('maxDepth', depth);
+    let kid: Node | null = real(parent).firstChild;
+    while (kid) {
+      const node = real(kid);
       nodes += 1;
       if (nodes > maxNodes) return fail('maxNodes', nodes);
-      if (d + 1 > maxDepth) return fail('maxDepth', d + 1);
-      if (domNodeType(c) === 1) {
-        if (!w(c, d + 1)) return false;
-        if (domGet<string>(c, 'localName') === 'template' && 'content' in c) {
+      if (depth + 1 > maxDepth) return fail('maxDepth', depth + 1);
+      if (node.nodeType === 1) {
+        if (!walk(kid, depth + 1)) return false;
+        const content = templateContent(node as Element);
+        if (content) {
           nodes += 1;
           if (nodes > maxNodes) return fail('maxNodes', nodes);
-          if (!w((c as HTMLTemplateElement).content, d + 2)) return false;
+          if (!walk(content, depth + 2)) return false;
         }
       }
+      kid = node.nextSibling;
     }
     return true;
   };
-  return roots.every((r) => !r || w(r, 0));
+  return roots.every((root) => !root || walk(root, 0));
 };
 export const getDomPlainText = (root: Element): string | null => {
   let out = '';

@@ -1,34 +1,20 @@
-import { parseHtmlInternal, resolveCompiledPlugins } from '../browser-codec';
-import { parseHtmlToRoot } from '../htmlAstBackend.internal';
-import {
-  assertOptionsObject,
-  resolveLossPolicy,
-  resolveTextParseLimits,
-} from '../htmlLimits.internal';
+import { parseHtmlWith } from '../convert';
+import { createHtmlPlugin } from '../plugin';
 import type { HtmlDocumentParseResult, HtmlParseOptions } from '../types';
+import { readServerTree } from './tree';
+
+/** Server-side `parse5`-backed HTML plugin for Node.js and Workers. */
+export const HtmlPlugin =
+  /*#__PURE__*/
+  createHtmlPlugin(readServerTree);
 
 /** Include parse5 recovery diagnostics alongside semantic conversion losses. */
 export function parseHtml(
   source: string,
   options?: HtmlParseOptions
 ): HtmlDocumentParseResult {
-  assertOptionsObject('HTML parse', options, true);
-  resolveLossPolicy(options?.lossPolicy);
-  resolveTextParseLimits('HTML', options?.limits);
-  const decoded = parseHtmlInternal(source, 'document', {
-    ...options,
-    compiledPlugins: resolveCompiledPlugins(options?.plugins),
-    includeParserRecovery: true,
-    parseHtmlToRoot,
-    schema: options?.schema,
+  return parseHtmlWith(source, options, {
+    read: readServerTree,
+    recovery: true,
   });
-  if (!decoded.ok) return { diagnostics: decoded.diagnostics, ok: false };
-  return {
-    diagnostics: decoded.diagnostics,
-    document: {
-      children: decoded.nodes,
-      ...(decoded.roots && { roots: decoded.roots }),
-    },
-    ok: true,
-  };
 }

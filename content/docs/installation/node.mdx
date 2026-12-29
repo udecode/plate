@@ -21,20 +21,22 @@ documents without mounting React.
 npm install platejs@beta
 ```
 
-Install the optional Markdown peers only when the process converts Markdown:
+When the process converts Markdown, also install `entities`, which decodes HTML
+character references such as `&copy;`:
 
 ```bash
-npm install remark-parse remark-stringify unified
+npm install entities
 ```
 
-Install the optional HTML server parser and DOM peers only when the process parses HTML:
+When the process parses HTML, also install `parse5`:
 
 ```bash
-npm install parse5 linkedom
+npm install parse5
 ```
 
-`platejs/html/server` is ESM. Both `parse5` and `linkedom` are optional peers
-and do not enter browser bundles unless imported explicitly.
+Both are optional peers of `platejs`. A browser decodes entities and parses HTML
+itself, so neither package enters a browser bundle. `platejs/html/server` is
+ESM.
 
 ### Create a headless editor
 

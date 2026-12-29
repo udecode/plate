@@ -1,96 +1,32 @@
 import {
   childrenGet,
   type Descendant,
+  type Editor,
   type ElementNode,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
   nodeKey,
 } from '../core';
 import { resolvePlainTextNodeEncoder } from '../core/clipboard';
 import { isObj as isRecord } from '../core/plugin-utils';
-import {
-  embeddedFragment,
-  parseFragment,
-  readFragmentData,
-} from '../core/transfer-formats';
+import { readTransferSlice } from '../core/transfer-slice';
 import { isClipboardNode, parseClipboardHtmlDoc } from '../dom/html-clipboard';
 import { isInlineTypeName } from '../dom/input-helpers';
 import type { InputClipboardContext } from '../dom/input/clipboard-types';
 import { FORM_CONTROL_TAGS } from '../dom/selection-writes';
 import { listKind } from './list-shared';
 
-const isSafeVal = (v: unknown, depth: number, node = false): boolean => {
-  if (depth > 64) return false;
-  if (Array.isArray(v)) return !node && v.every((x) => isSafeVal(x, depth + 1));
-  if (!isRecord(v)) return !node;
-  const text = node && Object.hasOwn(v, 'text');
-  if (
-    node &&
-    (text
-      ? typeof v.text !== 'string'
-      : typeof v.type !== 'string' ||
-        !v.type ||
-        !isClipContent(v.children, depth + 1))
-  ) {
-    return false;
-  }
-  return Object.keys(v).every(
-    (k) =>
-      isSafeObjectKey(k) &&
-      ((node && (text ? k === 'text' : k === 'type' || k === 'children')) ||
-        isSafeVal(v[k], depth + 1))
-  );
-};
-
-const isClipContent = (v: unknown, depth = 0): v is readonly Descendant[] =>
-  Array.isArray(v) && v.length > 0 && v.every((c) => isSafeVal(c, depth, true));
-
-export const decodeBuiltInClipboardSlicePayload = (raw: string) =>
-  parseFragment(raw, (parsed) => {
-    if (!isRecord(parsed) || !Object.keys(parsed).every(isSafeObjectKey)) {
-      return null;
-    }
-    const rec = isRecord(parsed.slice) ? parsed.slice : parsed;
-    if (rec !== parsed && !Object.keys(rec).every(isSafeObjectKey)) return null;
-    const content = Array.isArray(rec.content) ? rec.content : rec.fragment;
-    if (!isClipContent(content)) return null;
-    const open = (v: unknown) =>
-      typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
-    const { records, roots } = rec;
-    if (
-      (roots !== undefined &&
-        (!isRecord(roots) ||
-          !Object.entries(roots).every(
-            ([k, ns]) => isSafeObjectKey(k) && isClipContent(ns)
-          ))) ||
-      (records !== undefined && (!isRecord(records) || !isSafeVal(records, 0)))
-    ) {
-      return null;
-    }
-    return {
-      content,
-      openEnd: open(rec.openEnd),
-      openStart: open(rec.openStart),
-      ...(records ? { records } : {}),
-      ...(roots
-        ? { roots: roots as Readonly<Record<string, readonly Descendant[]>> }
-        : {}),
-    };
-  });
-
-export const decodeBuiltInClipboardSlice = (
-  dt: Pick<DataTransfer, 'getData'> | null | undefined,
+/** Reads the slice of a paste or a drop. A given `html` stands in for the one in `data`. */
+export const readBuiltInSlice = (
+  editor: Editor,
+  data: Partial<Pick<DataTransfer, 'getData'>> | null | undefined,
   html?: string
-) => {
-  const data = typeof dt?.getData === 'function' ? dt : null;
-  const raw = data && readFragmentData((t) => data.getData(t));
-  const parsed = raw && decodeBuiltInClipboardSlicePayload(raw);
-  if (parsed) return parsed;
-  const htmlVal = html === undefined ? data?.getData('text/html') : html;
-  const embedded = htmlVal ? embeddedFragment(htmlVal) : null;
-  return embedded ? decodeBuiltInClipboardSlicePayload(embedded) : null;
-};
+) =>
+  readTransferSlice(
+    editor,
+    (type) =>
+      (type === 'text/html' ? html : undefined) ?? data?.getData?.(type) ?? ''
+  );
 
 export const isInlineOrText = (
   n: Descendant,
@@ -173,7 +109,6 @@ export const hasFormControlAncestor = (
 
 type ClipboardData = {
   insertData: DataTransfer;
-  readSlice: Pick<DataTransfer, 'getData'> | null;
   writeSelection: Pick<DataTransfer, 'setData'>;
 };
 
@@ -224,7 +159,7 @@ export function registerDomClipboardView(
     const wrap = <K extends keyof ClipboardData>(key: K) => {
       const api = clipboard as DomClipboardApi<K>;
       const orig = api[key];
-      if (key !== 'readSlice' && typeof orig !== 'function') return;
+      if (typeof orig !== 'function') return;
       const wrapped = (data?: ClipboardData[K]) => {
         const active = pick();
         if (active) {
@@ -234,11 +169,7 @@ export function registerDomClipboardView(
           ) => unknown;
           return handler(data, orig);
         }
-        return typeof orig === 'function'
-          ? orig(data)
-          : key === 'readSlice'
-            ? { kind: 'empty' }
-            : undefined;
+        return orig(data);
       };
       api[key] = wrapped;
       restore.push(() => {
@@ -247,7 +178,6 @@ export function registerDomClipboardView(
     };
     wrap('writeSelection');
     wrap('insertData');
-    wrap('readSlice');
     d = { entries, restore: () => restore.forEach((fn) => fn()) };
     DISPATCHERS.set(clipboard, d);
   }

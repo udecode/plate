@@ -102,7 +102,7 @@ export function parseHtmlAttrs(raw: string): Record<string, string> {
   return attrs;
 }
 
-export interface HtmlScanHandlers {
+interface HtmlScanHandlers {
   readonly onSkipRawTag?: (
     tag: string,
     rawAttrs: string,

@@ -66,10 +66,6 @@ import {
   useContext,
   useEffect,
 } from 'react';
-import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
-import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 
 import type { AiBlockRefreshProvider as RegistryAiBlockRefreshProvider } from '@/registry/components/editor/ai-block';
 import { BaseAiBlockPlugin } from '@/registry/components/editor/ai-block-plugin';
@@ -100,13 +96,6 @@ import {
 } from '@/registry/components/editor/lazy-kit-helpers';
 import { MediaPreviewPlugin } from '@/registry/components/editor/media-preview-dialog';
 import { MediaUrlPlugin } from '@/registry/components/editor/media-url-dialog';
-
-const BASE_REMARK_PLUGINS = [
-  remarkMath,
-  remarkGfm,
-  remarkCjkFriendly,
-  remarkCjkFriendlyGfmStrikethrough,
-] as const;
 
 const EMOJI_QUERY_PATTERN = /^[\p{L}\p{N}_+\-:]$/u;
 const EMOJI_SHORTCODE_PATTERN = /^[\p{L}\p{N}_+-]+$/u;
@@ -172,10 +161,10 @@ type AiBlockRefreshConfig = Omit<
 >;
 
 export function createLazyStandardKits<
-  const TRemarkPluginName extends string = 'remarkEmojiLoader',
+  const TEmojiPluginName extends string = 'markdownEmojiLoader',
 >(
   lazyLoader: LazyComponentLoader,
-  options?: { remarkEmojiPluginName?: TRemarkPluginName }
+  options?: { markdownEmojiPluginName?: TEmojiPluginName }
 ) {
   const lazyEl = <P extends EditorElementProps<any>>(
     load: () => Promise<{ default: ComponentType<P> }>,
@@ -545,26 +534,24 @@ export function createLazyStandardKits<
     }),
   ];
 
-  function LazyRemarkEmojiLoader({ children }: WrapRootProps) {
+  const loadEmojiNames = createRetryableLoader(() => import('node-emoji'));
+
+  function LazyMarkdownEmojiLoader({ children }: WrapRootProps) {
     const editor = useEditor();
 
     useEffect(() => {
       let cancelled = false;
       const load = () => {
-        import('remark-emoji')
-          .then((mod) => {
+        loadEmojiNames()
+          .then(({ get: getEmoji }) => {
             if (cancelled) return;
             if (!hasPlugin(editor, MarkdownPlugin)) return;
-            if (
-              getPluginStore(editor, MarkdownPlugin)
-                .get()
-                .remarkPlugins.includes(mod.default)
-            ) {
+            if (getPluginStore(editor, MarkdownPlugin).get().syntax?.emoji) {
               return;
             }
             getPluginStore(editor, MarkdownPlugin).set((prev) => ({
               ...prev,
-              remarkPlugins: [...prev.remarkPlugins, mod.default],
+              syntax: { ...prev.syntax, emoji: getEmoji },
             }));
           })
           .catch(() => {});
@@ -590,17 +577,16 @@ export function createLazyStandardKits<
   }
 
   const MarkdownKit = [
-    MarkdownPlugin.configure({
-      initialState: { remarkPlugins: [...BASE_REMARK_PLUGINS] },
-    }),
+    MarkdownPlugin.configure({ syntax: { cjk: true, gfm: true, math: true } }),
     definePlugin({
-      key: options?.remarkEmojiPluginName ?? 'remarkEmojiLoader',
+      key: options?.markdownEmojiPluginName ?? 'markdownEmojiLoader',
       build() {
         return [
           provide(slotFacet, {
-            component: LazyRemarkEmojiLoader,
+            component: LazyMarkdownEmojiLoader,
             name: 'wrapRoot',
-            pluginKey: options?.remarkEmojiPluginName ?? 'remarkEmojiLoader',
+            pluginKey:
+              options?.markdownEmojiPluginName ?? 'markdownEmojiLoader',
           }),
         ];
       },

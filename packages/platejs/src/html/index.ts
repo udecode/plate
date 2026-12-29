@@ -1,16 +1,14 @@
 export {
-  compileHtmlToNodes,
-  HtmlPlugin,
-  SEMANTIC_BLOCK_RULES,
-} from './browser-codec';
-export {
   htmlDeserialize,
   htmlParse,
   htmlParseDocument,
   htmlParseSlice,
   htmlSerialize,
-} from './editor-html';
-export { parseHtml } from './parse';
+} from '../core/api-html';
+export { HtmlPlugin, parseHtml } from './browser';
+export { serializeHtml, serializeNodesToHtml } from './convert';
+export { compileHtmlToNodes } from './html-parse';
+export { SEMANTIC_BLOCK_RULES } from './plugin';
 export {
   HtmlPasteRecoveryPlugin,
   isGoogleDocsHtml,
@@ -18,7 +16,6 @@ export {
   isOfficeOrDocsHtml,
   recoverOfficeOrDocsHtml,
 } from './recovery';
-export { serializeHtml, serializeNodesToHtml } from './serialize';
 export type {
   HtmlApi,
   HtmlAuthoredProjectionDiagnostic,

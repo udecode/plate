@@ -109,8 +109,37 @@ warning。
 
 Plate 先读取开头的 [front matter](#front-matter) block，再读写 CommonMark，以及已安装
 feature plugin 注册的 tag。GFM、math、emoji 与
-[CJK 强调](#cjk-强调)来自 `MarkdownPlugin` 上配置的 [remark plugin](#remark-plugin)。注册 tag 的写法
+[CJK 强调](#cjk-强调)由 [`syntax` 选项](#语法选项)启用。注册 tag 的写法
 类似 HTML，但只有注册过的名称才是 tag，且不会执行任何内容。其他 HTML 保持为纯文本。
+
+### 语法选项
+
+在 `MarkdownPlugin` 上设置一次 `syntax`。该 editor 的每次 parse、stream 与 serialize
+operation 都会使用它。`MarkdownKit` 启用 GFM、math、emoji 与 CJK 强调：
+
+<ComponentSource name="markdown" />
+
+在自己的 plugin 列表中，启用需要的部分：
+
+```ts
+import { MarkdownPlugin } from 'platejs/markdown';
+
+const plugins = [
+  ...BasicBlocksKit,
+  MarkdownPlugin.configure({ syntax: { gfm: true, math: true } }),
+];
+```
+
+| 选项 | 值 | 启用的语法 |
+| --- | --- | --- |
+| `gfm` | `true`，或包含 `autolinks`、`footnotes`、`strikethrough`、`tables`、`tasks` 的 object | GitHub Flavored Markdown。在 object 中，设为 `false` 的部分关闭，其余部分保持启用。 |
+| `math` | `true`，或 `{ singleDollarTextMath: false }` | `$` 或 `$$` 之间的公式。`$5` 等价格仍是文本。设置 `singleDollarTextMath: false` 后，只有 `$$` 才能开始公式。 |
+| `emoji` | `(name) => string \| undefined` | 把 `:name:` 读作该 function 返回的 emoji。没有对应 emoji 的名称仍是文本。 |
+| `cjk` | `true` | [CJK 强调](#cjk-强调)。 |
+| `mdx` | `true` | JSX tag 与 expression。 |
+
+每个选项默认关闭，未知选项会抛出。Standalone function 从 `plugins` 中读取已配置的
+`MarkdownPlugin`。
 
 ### 注册 tag
 
@@ -372,9 +401,9 @@ if (final.ok) {
 
 流式预览始终在 `lossPolicy: 'allow'` 下运行，让未完成的语法保持可见。单遍有界尾部修复器会闭合尚未结束的粗体、斜体、删除线、行内代码、行内与块级数学公式、链接、图片和 GFM 表格分隔行，隐藏末尾最多三个样式标记或单个反斜杠，并裁剪末尾有界长度的半个已注册 tag（例如 `Before <callo`），且不报告源码末尾未闭合的 tag。未完成的链接默认使用占位链接（`incompleteLinks: 'placeholder'`），在 URL 闭合前以安全占位目标预览标签；传入 `incompleteLinks: 'text'` 可改为纯文本预览。
 
-在 plugin 与 limits 未变时，已提交的 block 和固定列数的 GFM 表格行跨 chunk 及进入 `finish().slice.content` 时均保持相同的冻结对象引用（`===`）与 `listId`。普通段落、未闭合代码块以及固定列数的 GFM 表格行按增量推进，无需重解析前面已提交的 block。当后续 chunk 引入链接引用定义、脚注定义、更宽的表格行或全树 remark plugin 的状态变化时，stream 会自动使受影响前缀失效并重新对齐。
+在 plugin 与 limits 未变时，已提交的 block 和固定列数的 GFM 表格行跨 chunk 及进入 `finish().slice.content` 时均保持相同的冻结对象引用（`===`）与 `listId`。普通段落、未闭合代码块以及固定列数的 GFM 表格行按增量推进，无需重解析前面已提交的 block。当后续 chunk 引入链接引用定义、脚注定义、更宽的表格行时，stream 会自动使受影响前缀失效并重新对齐。
 
-`finish()` 使用 stream 配置的 `lossPolicy`（默认严格 `'reject'`）。使用本地 remark plugin 时，未报告 diagnostic 的已提交 block 只要在 `listId` 之外与最终严格结果一致就会保留引用；存在全树 remark transformer 时，`finish()` 会对完整源码做一次对齐解析，确保最终结果在 `listId` 之外始终与 `markdownParseSlice(editor, source)` 一致。传入 `mode: 'inline'` 可流式解析行内内容，其 `finish()` 与 `markdownParseInline(editor, source)` 一致。
+`finish()` 使用 stream 配置的 `lossPolicy`（默认严格 `'reject'`）。未报告 diagnostic 的已提交 block 只要在 `listId` 之外与最终严格结果一致就会保留引用。最终结果在 `listId` 之外始终与 `markdownParseSlice(editor, source)` 一致。传入 `mode: 'inline'` 可流式解析行内内容，其 `finish()` 与 `markdownParseInline(editor, source)` 一致。
 
 只读 preview 以 `snapshot.nodes` 作为 fragment 来渲染（可安全渲染未完成 tag 或注释等空预览）；editor 提供插件，本身不会被编辑：
 
@@ -641,64 +670,90 @@ named root 报告为 `markdown-unsupported-root`。读取 node 不拥有的 slot
 
 ## Remark plugin
 
-在 `MarkdownPlugin` 上配置一次 remark plugin。该 editor 的每次 parse 与 serialize
-operation 都会使用它们。`MarkdownKit` 启用 GFM、math、emoji 与 CJK 强调：
-
-<ComponentSource name="markdown" />
+[`syntax` 选项](#语法选项)不需要任何 remark package。添加 remark plugin 可以在文本与
+document 之间修改 `mdast` tree。下面的 plugin 把文件中的每个标题降低一级，使其位于页面标题之下：
 
 ```ts
 import { MarkdownPlugin } from 'platejs/markdown';
-import remarkGfm from 'remark-gfm';
+
+type MarkdownTree = {
+  children: Array<{ depth?: number; type: string }>;
+};
+
+const lowerHeadings = () => (tree: MarkdownTree) => {
+  for (const node of tree.children) {
+    if (node.type === 'heading') {
+      node.depth = Math.min((node.depth ?? 1) + 1, 6);
+    }
+  }
+};
 
 const plugins = [
   ...BasicBlocksKit,
   MarkdownPlugin.configure({
-    initialState: { remarkPlugins: [remarkGfm] },
+    remarkPlugins: [{ local: true, phase: 'parse', plugin: lowerHeadings }],
   }),
 ];
 ```
 
-Standalone function 从 `plugins` 中读取已配置的 `MarkdownPlugin`。Remark plugin
-必须是同步的。Attacher 或 transformer 返回 Promise 属于配置错误，会直接抛出。
-同步 function 不会返回 `Result | Promise<Result>`。Remark plugin
-也不能在两次解析之间保存状态，因为 `MarkdownStream` 会在 chunk 到达时解析修复后的未完成尾部。参阅[流式预览](#流式预览)。
+每一项可以是 plugin、`[plugin, ...options]` tuple，或带有以下字段的
+`MarkdownRemarkPluginDescriptor`：
 
-### remark-frontmatter
+- `phase` 为 `'parse'`、`'serialize'` 或默认的 `'both'`。
+- `local: true` 表示该 plugin 单独修改每个 block，不读取其他 block 或文件中的位置。这样
+  [stream](#流式预览) 只需处理变化的 block。
+- `unsafe` 以 `mdast-util-to-markdown` pattern 列出需要转义的文本。
 
-文件的 [front matter](#front-matter) 不需要 `remark-frontmatter`。如果列表中仍有
-它，它会读取每个 slice，以及 Plate reader 拒绝的每个 block。除非某个 mapping
-decode 它生成的 `yaml` 或 `toml` node，该 node 是有损的
-`markdown-unsupported-node`，在默认 policy 下会使 parse 失败。[流式预览](#流式预览)在该 plugin 添加 front matter 语法时会重新读取整个源文本（它的默认 options 就会添加该语法），因此与对同一文本的全新 parse 一致。
+Remark plugin 必须是同步的，并且不能在两次解析之间保存状态，因为 stream 会对未完成的文本运行它们。
+返回 Promise 的 plugin 会抛出。
+
+### 使用自己的 parser
+
+自带 tokenizer 的 remark plugin（例如 `remark-directive`）需要能运行它的 parser。把这类
+plugin 放进 `remarkPlugins` 会抛出，错误信息会指出 `processor` 选项。在 `processor`
+中传入自己构建的 parser：
+
+```ts
+import { MarkdownPlugin } from 'platejs/markdown';
+import remarkDirective from 'remark-directive';
+import remarkParse from 'remark-parse';
+import remarkStringify from 'remark-stringify';
+import { unified } from 'unified';
+
+const remark = unified()
+  .use(remarkParse)
+  .use(remarkDirective)
+  .use(remarkStringify)
+  .freeze();
+
+MarkdownPlugin.configure({
+  processor: () => ({
+    parse: (source) => remark.parse(source),
+    stringify: (tree) => remark.stringify(tree),
+  }),
+});
+```
+
+`parse` 返回带有位置的 `mdast` tree。`stringify` 可以省略，此时由 Plate 写出文本，`syntax`
+仍决定 Plate 能写出的语法。应用需要自行安装所用的 remark package。
 
 ### CJK 强调
 
 当标点结束粗体文本、后面紧跟文字时，CommonMark 会把 `**` 保留为字面字符，因此
-`这是**重点。**然后继续` 仍是纯文本。`remark-cjk-friendly` 与
-`remark-cjk-friendly-gfm-strikethrough` 会把以中文、日文或韩文标点结尾的粗体、删除线与 `*`
-斜体读作 mark。不含 CJK 字符的 source 仍按 CommonMark 读取。`MarkdownKit`
-已安装这两个 plugin。自定义 plugin 列表需把它们放在 `remarkGfm` 之后：
+`这是**重点。**然后继续` 仍是纯文本。设置 `syntax: { cjk: true }` 后，与中文、日文或韩文相邻的
+粗体、删除线与 `*` 斜体会读作 mark。不含 CJK 字符的 source 仍按 CommonMark 读取。
+`MarkdownKit` 已启用该选项：
 
 ```ts
 import { MarkdownPlugin } from 'platejs/markdown';
-import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
-import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
-import remarkGfm from 'remark-gfm';
 
-MarkdownPlugin.configure({
-  initialState: {
-    remarkPlugins: [
-      remarkGfm,
-      remarkCjkFriendly,
-      remarkCjkFriendlyGfmStrikethrough,
-    ],
-  },
-});
+MarkdownPlugin.configure({ syntax: { cjk: true, gfm: true } });
 ```
 
-Serialize 运行同一组 plugin，因此 CJK 文本旁的粗体、斜体与删除线默认写作普通的 `**`、
-`*` 与 `~~`，不含 HTML 字符引用（需要 `mdast-util-to-markdown` 2.1.3 或更高版本）。
-与粗体 `**` 相同，当闭合分隔符前紧邻 CJK 标点时，非 CJK CommonMark reader 会把 `*` 保留为字面字符。
-如需改用下划线写出斜体，传入 `remarkStringifyOptions: { emphasis: '_' }`。
+Serialize 遵循同一规则，因此 CJK 文本旁的粗体、斜体与删除线默认写作普通的 `**`、
+`*` 与 `~~`，不含 HTML 字符引用。当闭合分隔符前紧邻 CJK 标点时，其他 CommonMark reader
+会把 `*` 与 `**` 保留为字面字符。如需改用下划线写出斜体，传入
+`remarkStringifyOptions: { emphasis: '_' }`。
 
 ## Result 与 diagnostics
 
@@ -717,7 +772,7 @@ reportWarnings(result.diagnostics);
 
 | Code | Severity | 报告内容 |
 | --- | --- | --- |
-| `markdown-unsupported-node` | `lossless` 或内容保留时为 warning；其他 `lossy` 遵循 `lossPolicy` | 没有 mapping 接受的内容、被拒绝的内容，或导出时丢弃的 node（`lossy`），例如没有 remark plugin（如 `remark-gfm`）写出 table 时的 table。保留为文本的 raw HTML、HTML comment 与被移除的 `<block>` wrapper 为 `lossless`。[Table cell](#table-cell) 中折叠的 paragraph 边界或被折叠的 block 保留内容并报告 warning。 |
+| `markdown-unsupported-node` | `lossless` 或内容保留时为 warning；其他 `lossy` 遵循 `lossPolicy` | 没有 mapping 接受的内容、被拒绝的内容，或导出时丢弃的 node（`lossy`），例如没有设置 `syntax: { gfm: true }` 时的 table。保留为文本的 raw HTML、HTML comment 与被移除的 `<block>` wrapper 为 `lossless`。[Table cell](#table-cell) 中折叠的 paragraph 边界或被折叠的 block 保留内容并报告 warning。 |
 | `markdown-unsafe-content` | `lossless` 时为 warning；`lossy` 遵循 `lossPolicy` | 被移除的 link 或 image destination。 |
 | `markdown-tag-repair` | Warning（`impact: 'lossless'`） | `unclosed`、`unmatched` 或 `misplaced` 的注册 tag。 |
 | `markdown-property-omitted` | Warning（`impact: 'lossy'`） | 导出时 Markdown 无法携带的 property 或 mark（例如 paragraph 的 `textAlign`），或导入时无效的 tag attribute value。 |
@@ -732,8 +787,7 @@ Authored projection diagnostics 使用同一种 result。配置错误与 mapping
 violation 会抛出。
 
 默认限制为 5 MiB UTF-8 source、100,000 个 mdast node 与 depth 256。`limits` 中的每个覆盖项必须是正安全整数，无效值会抛出 `TypeError`。Markdown
-在解析前检查 byte limit；由于 mdast parser 没有 bounded construction hook，
-node/depth admission 在 parser 返回后执行。
+在解析前检查 byte limit，在解析时检查 depth，并在转换 tree 之前检查 node 数量。
 
 ## API Reference
 
@@ -779,12 +833,12 @@ node/depth admission 在 parser 返回后执行。
 | `plainMarks` | 以纯文本写出、不带 Markdown 格式的 mark key。默认为 `MarkdownPlugin` 的 `plainMarks`。 |
 | `preserveEmptyParagraphs` | 保留空 paragraph。默认为 `true`。 |
 | `projection` | `'accepted'` 或 `'proposed'`。Document 含有待处理建议时必须提供。 |
-| `remarkStringifyOptions` | 传给 `remark-stringify` 的 options。 |
+| `remarkStringifyOptions` | Writer 的 options，使用 `remark-stringify` 的名称。 |
 | `spread` | 写出 loose list。默认为 `false`。 |
 
 Standalone function 还必须包含 `plugins`，并可包含 `schema`。editor method 从
 editor 捕获 plugins 与 schema，因此不接受这两个选项。`MarkdownPlugin` state 包含
-`remarkPlugins`、`remarkStringifyOptions` 与 `plainMarks`。
+`syntax`、`remarkPlugins`、`processor`、`remarkStringifyOptions` 与 `plainMarks`。
 
 ## Exports
 

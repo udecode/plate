@@ -64,12 +64,7 @@ export const testModuleEffects = {
   'packages/platejs/src/docx/import/lib/numbering/importDocxNumbering.spec.ts':
     { reads: ['apps/www/src/__tests__/package-integration/docx/*.docx'] },
   ...Object.fromEntries(
-    [
-      'compiler',
-      'htmlBrowserBackend.internal',
-      'htmlLimits.internal',
-      'transfer',
-    ].map((module) => [
+    ['browser-tree', 'plugin', 'recovery'].map((module) => [
       `packages/platejs/src/html/${module}.ts`,
       {
         runs: [
@@ -79,8 +74,6 @@ export const testModuleEffects = {
       },
     ])
   ),
-  'packages/platejs/src/html/server/index.ts':
-    'loads linkedom from node_modules through createRequire',
   'packages/platejs/src/lib/plugin/definePlugin.spec.ts': {
     reads: [
       'packages/platejs/scripts/subpath-source-map.json',
@@ -93,20 +86,12 @@ export const testModuleEffects = {
   'packages/platejs/src/lib/plugins/html/htmlBrowserBackend.spec.ts': {
     runs: ['packages/platejs/src/html/index.ts'],
   },
-  'packages/platejs/src/markdown/lib/internal/markdownPeers.node.internal.ts':
-    'loads remark-parse, remark-stringify, and unified from node_modules through createRequire',
-  'packages/platejs/src/markdown/lib/internal/markdownPeers.spec.ts': {
-    runs: [
-      'packages/platejs/src/markdown/lib/internal/markdownPeers.node.internal.ts',
-      'packages/platejs/src/markdown/lib/internal/markdownPeers.static.internal.ts',
-    ],
-  },
   'packages/platejs/src/markdown/lib/markdownStream.spec.ts': {
     runs: [
       'packages/platejs/src/features/table/index.ts',
       'packages/platejs/src/index.ts',
       'packages/platejs/src/markdown/index.ts',
-      'packages/platejs/src/markdown/lib/internal/markdownStream.ts',
+      'packages/platejs/src/markdown/stream.ts',
     ],
   },
   'packages/platejs/src/features/math/BaseEquationPlugin.spec.tsx': {

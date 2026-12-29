@@ -400,8 +400,11 @@ with nothing inserted.
 
 #### `readClipboardSlice(editor, data: Pick<DataTransfer, 'getData' | 'types'>): ClipboardReadResult`
 
-Read one exact editor slice. The result distinguishes absent data, invalid MIME
-or HTML data, and a valid `ContentSlice`.
+Read the first content that Plate finds on a clipboard. `kind` is `'slice'`,
+`'html'`, `'markdown'`, `'text'` or `'empty'`. A `'slice'` result holds a
+`ContentSlice` that fits the editor's schema. Its `diagnostics` list what Plate
+[left out or replaced](/docs/clipboard#checks-on-a-pasted-slice), and are absent
+when nothing was lost.
 
 #### `writeClipboardSelection(editor, data: Pick<DataTransfer, 'getData' | 'setData'>): ContentSlice`
 

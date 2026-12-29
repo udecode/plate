@@ -210,69 +210,48 @@ const NotePlugin = definePlugin({ key: 'note', build() { return [schemaContribut
 
 - `match` selects source elements, and `priority` orders overlapping rules
   (higher runs first). `decode` returns the element's properties, and
-  optionally its `children`; `undefined` declines the element so the next
-  mapping runs.
+  optionally its `children`. `undefined` declines the element, so the next
+  mapping runs. `null` leaves the element out.
 - `encode` returns a node spec: `tag`, `attributes`, `style`, and `children`,
   where `content` places the node's children. `null` omits the element. Set
   `decodeOnly: true` and omit `encode` for a parse-only rule.
 - `preserve(...keys)` claims that the returned output carries these properties
   of the mapping's target. Claims count only when `encode` returns output.
   Reading a property claims nothing.
-- `decode` receives `preserve(...names)` and `preserve(targetElement, ...names)`
-  to claim attributes read from `element` or from a specific descendant
-  element, such as `preserve('data-editor-html-indent')` or
-  `preserve(img, 'width', 'height')`. Claims apply only to the named element
-  and count only when `decode` returns a kept result.
-- A mapping for one mark or element property receives its `value` and returns
-  a wrapper, such as `{ tag: 'strong' }`, or a patch, such as
-  `{ style: { textAlign: value } }`. Output that writes the value represents it;
-  return `null` to leave it unrepresented. A mapping for several properties
-  receives `values` and claims with `preserve`.
+- `decode` receives `preserve(...names)` to claim the attributes that it read
+  from `element`, such as `preserve('data-editor-html-indent')`. Claims count
+  only when `decode` returns a result.
+- A mapping for one mark receives its `value` and returns a wrapper, such as
+  `{ tag: 'strong' }`, or a patch, such as `{ style: { color: value } }`, which
+  Plate writes on a `<span>`.
+- A mapping for one element property receives its `value` and returns a patch,
+  such as `{ style: { textAlign: value } }`, for the element's own tag. If the
+  plugin declares several properties, the patch can carry the others too, and
+  `preserve` claims them.
+- Output that writes the value represents it. Return `null` to leave it
+  unrepresented.
 - A mapping for element properties that also stands for a block sets
-  `createsElement: true`, as lists do. Matched children decode in block
-  container context after whitespace collapse and mark inheritance. Bare leading
-  inline content becomes the plugin's primary target (falling back to the
-  schema's default block when the primary target requires extra properties), and
-  trailing inline runs become the schema's default block; when the leading block
-  admits the decoded properties, they attach to that block instead. An optional
-  `continuation({ ...context, block, properties })` callback returns properties
-  to merge onto each non-nested trailing block wherever the schema admits each
-  returned property (overriding that block's own value when returned), while
-  non-owned properties decoded on the matched element inherit onto trailing
-  blocks that admit them and do not set their own value. An optional
-  `unwrap({ ...context, block, properties })` callback returns the subset of
-  decoded `properties` to keep on a non-text block when the wrapper cannot wrap
-  it (omitting `unwrap` keeps all; returning `undefined` keeps none). When the
-  leading block cannot carry the
-  decoded properties, a text block is replaced with the primary target carrying
-  its children and reports `html-unsupported-content` (`kind: 'element'`,
-  `action: 'replaced'`, `impact: 'lossy'`, with `source.tag` naming the replaced
-  child), while a non-text block stays unwrapped and reports
-  `html-unsupported-content` (`kind: 'element'`, `action: 'unwrapped'`,
-  `impact: 'lossy'`) on the matched element. Both follow `lossPolicy`. Encoding
-  writes the output in place of the primary target's element and around the HTML
-  of the plugin's other targets, so an image, heading, or code block in a list
-  serializes inside its `<li>` and parses back with its list properties.
+  `createsElement: true`. Plate reads the children of the matched element as
+  blocks. The first block takes the decoded properties if it is a paragraph.
+  Otherwise an empty paragraph, or an empty block of the decoded `type`, takes
+  them and comes first. An optional `continuation({ block, element, preserve })`
+  callback returns properties for each later block of a type that can have an
+  indent. This kind of mapping only reads. Set `decodeOnly: true`, and write the
+  property with a second `htmlRule` for the same key.
 
 Serialization reports every content property that no mapping represents as
-`html-unsupported-content` with `kind: 'attribute'` and `model.property`. That
-loss warns under every policy. Clipboard copy writes `text/html` only when
-nothing is lost, so a mapping that forgets a claim leaves copied content as
-plain text.
+`html-unsupported-content` with `kind: 'attribute'` and `model.property`. A lost
+mark follows `lossPolicy`. A lost property of an element is a warning under
+every policy.
 
 Register HTML codec rules inside `definePlugin({ build })` with `htmlRule(key, codec, isMark?)` from `platejs`. MIME negotiation does not belong in `htmlRule`.
 
 If a browser transfer format owns a complete `text/html` payload, register a
 `DataTransferFormat` through `dataTransferFormats`. That owner can inspect the
-whole payload, prepare it, and return
-`decodeHtmlDataTransfer({ ...context, data: prepared })`, which decodes and
-reports as the built-in HTML format does. When `context.mimeType` is
-`'text/html'` and `prepared` is larger than 5 MiB while differing from a
-non-empty snapshot `'text/html'`, the 5 MiB byte limit applies to the raw
-transfer HTML and parser node and depth limits still apply to `prepared`. It
-returns an empty slice when nothing in the prepared payload is insertable.
-Return that slice to claim the paste, or return `null` to let the next format
-try. See [Clipboard](/docs/clipboard#custom-datatransfer-formats).
+whole payload, prepare it, and read it with
+`htmlParseSlice(editor, prepared, { lossPolicy: 'allow' })`. Return the `slice`
+of the result to claim the paste, or return `null` to let the next format try.
+See [Clipboard](/docs/clipboard#custom-datatransfer-formats).
 
 ### Content roots
 
@@ -303,16 +282,16 @@ This mapping writes `<aside><p>One</p></aside>` for an aside whose `body` root
 holds one paragraph.
 
 - `contentRoot(slot)` returns a token that renders the blocks of the root
-  `slot` names on the node. Place each token exactly once. `content` is
-  still placed once, even on a void element, whose children render empty.
+  `slot` names on the node, or `null` when the node has no root for that slot.
+  Place each token exactly once. `content` is still placed once, even on a void
+  element, whose children render empty.
 - `contentRoots` maps each slot to the HTML element whose child nodes hold that
-  root's blocks. A container is not decoded as the element's own children, and
-  a slot left out decodes as an empty root.
+  root's blocks. Plate does not read such a container as the element's own
+  children. A slot left out gets no root.
 - Each decoded root gets a fresh name. `parse` returns its blocks in the
   document's `roots`, and `parseSlice` in the slice's `roots`.
 - Serialization reports each named root that no mapping places as
-  `html-unsupported-root`, a warning. Reading a slot the node does not own
-  throws.
+  `html-unsupported-root`, a warning.
 
 ## Results and diagnostics
 
@@ -363,13 +342,20 @@ reports it the same way.
 Embedded media (`img`, `video`, `audio`, `iframe`, `canvas`) that no installed
 mapping owns reports `html-unsupported-content`, even when its fallback content
 is kept. Every `html-unsupported-content` report has `impact: 'lossy'`,
-because no installed mapping represents the content. A lost property
-(`kind: 'attribute'` or `'style'`) is a warning under
-every policy; serialization and continuation omissions name it in
-`model.property`. Under the default `lossPolicy: 'reject'`, a lossy removal and
-a lost element are errors. `html-parser-recovery` warnings carry
-`impact: 'lossless'`; `html-unsupported-metadata` and `html-unsupported-root`
-warnings carry `impact: 'lossy'`.
+because no installed mapping represents the content. A lost property of an
+element (`kind: 'attribute'` or `'style'`) is a warning under every policy.
+Under the default `lossPolicy: 'reject'`, a lossy removal, a lost element and a
+lost mark are errors. Serialization names a lost property or mark in
+`model.property`. `html-parser-recovery` warnings carry `impact: 'lossless'`;
+`html-unsupported-metadata` and `html-unsupported-root` warnings carry
+`impact: 'lossy'`.
+
+Parsed content fits the schema. A property that the schema does not allow on
+its block, such as an indent on a quote, is left out with an
+`html-unsupported-content` warning that names it in `model.property`.
+
+`html-malformed-text` reports half of a UTF-16 surrogate pair, which U+FFFD
+replaces. It is an error under `'reject'` and a warning under `'allow'`.
 
 Parsing reports each attribute in Plate's reserved `data-editor-html-*`
 namespace, such as `data-editor-html-list-type` or
@@ -406,7 +392,6 @@ invalid values throw a `TypeError`. Plate enforces the byte limit before parsing
 | `htmlParse(editor, source, options?)` | `HtmlPlugin` | Parse with the installed target. |
 | `htmlParseSlice(editor, source, options?)` | `HtmlPlugin` | Parse a slice with the installed target. |
 | `htmlSerialize(editor, options?)` | `HtmlPlugin` | Serialize the current or supplied document. |
-| `decodeHtmlDataTransfer(context)` | `platejs/html` | Decode a transfer payload as the installed HTML format does, inside a `DataTransferFormat`. When `context.mimeType` is `'text/html'` and `context.data` differs from a non-empty snapshot `'text/html'`, the 5 MiB byte limit applies to the raw transfer HTML if `context.data` exceeds 5 MiB, while node and depth limits still apply to `context.data`. Returns `null` when the HTML fails to parse, or when it is the transfer's own `text/html` and only repeats `text/plain`. Returns an empty slice when nothing is insertable. |
 
 Direct parse options require `plugins` and accept `schema`, `limits`,
 `lossPolicy`, and `collapseWhitespace`. Direct serialization options require

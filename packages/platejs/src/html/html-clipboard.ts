@@ -18,10 +18,9 @@ import type {
 import { inputFeatures } from '../dom/input/features';
 import {
   collectReferencedRoots,
-  decodeBuiltInClipboardSlice,
-  decodeBuiltInClipboardSlicePayload,
   type DomClipboardApi,
   type DomClipboardViewReg,
+  readBuiltInSlice,
   registerDomClipboardView,
 } from './html-clipboard-codec.internal';
 import { createClipboardCopyCutHandlers } from './html-clipboard-copy.internal';
@@ -79,10 +78,7 @@ export function createInputClipboardController(
           typeof dt?.getData === 'function' &&
           !isPlainTextPaste(dt)
         ) {
-          const builtIn = decodeBuiltInClipboardSlice(
-            dt,
-            dt.getData('text/html') ?? ''
-          );
+          const builtIn = readBuiltInSlice(editor, dt)?.slice;
           if (builtIn) {
             if (
               inputFeatures(editor).table?.tryPasteTableRectangle(
@@ -112,21 +108,6 @@ export function createInputClipboardController(
         return fb?.(dt);
       },
       isDestroyed: () => ctx.isDestroyed(),
-      readSlice: (dt, fb) => {
-        if (ctx.isDestroyed() || typeof dt?.getData !== 'function') {
-          return typeof fb === 'function' ? fb(dt) : { kind: 'empty' as const };
-        }
-        const html = dt.getData('text/html') ?? '';
-        const builtIn = decodeBuiltInClipboardSlice(dt, html);
-        if (builtIn) return { kind: 'slice' as const, slice: builtIn };
-        if (html) return { html, kind: 'html' as const };
-        const markdown = dt.getData('text/markdown');
-        if (markdown) return { kind: 'markdown' as const, markdown };
-        const text = dt.getData('text/plain');
-        return text
-          ? { kind: 'text' as const, text }
-          : { kind: 'empty' as const };
-      },
       writeSelection: (dt, fb) => {
         if (ctx.isDestroyed()) return fb?.(dt);
         const rawSel = selectionGet(editor);
@@ -149,7 +130,7 @@ export function createInputClipboardController(
             ? exported
             : fallback;
         if (!resolved.content.length) return fb?.(dt);
-        copyCut.writeSliceToClipboardData(dt, resolved);
+        copyCut.writeSliceToClipboardData(dt, resolved, 'copy');
         return exported;
       },
     };
@@ -166,8 +147,8 @@ export function createInputClipboardController(
 
   return {
     collectReferencedRoots,
-    decodeBuiltInClipboardSlice,
-    decodeBuiltInClipboardSlicePayload,
+    decodeBuiltInClipboardSlice: (dt, html) =>
+      readBuiltInSlice(editor, dt, html)?.slice ?? null,
     editorSupportsRichHtml: paste.editorSupportsRichHtml,
     extractCopySlice: copyCut.extractCopySlice,
     getUploadSubmitFn: paste.getUploadSubmitFn,

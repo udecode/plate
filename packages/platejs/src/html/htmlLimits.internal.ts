@@ -1,17 +1,10 @@
 import { utf8ByteLength } from '../core/utf8';
 import {
-  assertOptionsObject,
   DEFAULT_TEXT_PARSE_LIMITS,
-  resolveLossPolicy,
   resolveTextParseLimits,
 } from '../interchange/conversion-laws';
 
-export {
-  assertOptionsObject,
-  DEFAULT_TEXT_PARSE_LIMITS,
-  resolveLossPolicy,
-  resolveTextParseLimits,
-};
+export { DEFAULT_TEXT_PARSE_LIMITS, resolveTextParseLimits };
 
 export const getHtmlByteLength = (source: string) => utf8ByteLength(source);
 

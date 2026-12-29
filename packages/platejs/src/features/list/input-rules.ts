@@ -11,13 +11,13 @@ import {
   selectionGet,
   textDeleteAt,
 } from '../../core';
+import { num } from '../../html/list-shared';
 import { prepareListReleases, applyListReleases } from './commands';
 import {
   lockedIndentTarget,
   indentTargetTypes,
   indentSiblings,
 } from './indent-commands';
-import { num } from './indent-options';
 import { readListMarker } from './numbering';
 
 function listPrefixRule(

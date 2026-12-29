@@ -176,10 +176,13 @@ export function createBaseLiveBlockPlugin(
           encode: ({ node }: { node: ElementNode }) => {
             const el = node as Partial<LiveBlockElement>;
             const md = toMarkdown(el.spec);
-            return {
-              type: 'html',
-              value: md.length > 0 ? md : (el.title ?? 'Live block'),
-            };
+
+            return md.length > 0
+              ? { type: 'html', value: md }
+              : {
+                  children: [{ type: 'text', value: el.title ?? 'Live block' }],
+                  type: 'paragraph',
+                };
           },
         } as unknown as CodecEntry),
         plainTextRule(LIVE_BLOCK_TYPE, {

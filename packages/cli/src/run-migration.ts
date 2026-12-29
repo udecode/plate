@@ -49,6 +49,7 @@ export type EditorMigrationRunResult = Readonly<{
       changed: boolean;
       outputText: string;
       path: string;
+      warnings: readonly string[];
     }>
   >;
 }>;
@@ -57,6 +58,7 @@ export type EditorMigrationInputResult = Readonly<{
   applied: readonly number[];
   changed: boolean;
   outputText: string;
+  warnings: readonly string[];
 }>;
 
 const evaluate = (
@@ -168,8 +170,9 @@ const outputs = request.documents.map(({ label, path, text }) => {
   }
   const output = migration.output;
   const outputText = JSON.stringify(output, null, 2) + '\\n';
+  const warnings = (migration.diagnostics ?? []).map(({ message, path }) => path + ': ' + message);
 
-  return { applied: migration.applied, changed: !jsonEqual(source, output), outputText, path: label };
+  return { applied: migration.applied, changed: !jsonEqual(source, output), outputText, path: label, warnings };
 });
 
 writeFileSync(process.argv[2], JSON.stringify(outputs), 'utf8');
@@ -197,6 +200,7 @@ writeFileSync(process.argv[2], JSON.stringify(outputs), 'utf8');
       changed: boolean;
       outputText: string;
       path: string;
+      warnings: string[];
     }>;
   } finally {
     rmSync(outputDirectory, { force: true, recursive: true });
@@ -237,12 +241,13 @@ export const runEditorMigrations = async (
   return Object.freeze({
     changed: evaluated.filter(({ changed }) => changed).length,
     files: Object.freeze(
-      evaluated.map(({ applied, changed, outputText, path }) =>
+      evaluated.map(({ applied, changed, outputText, path, warnings }) =>
         Object.freeze({
           applied: Object.freeze(applied),
           changed,
           outputText,
           path,
+          warnings: Object.freeze(warnings),
         })
       )
     ),
@@ -264,5 +269,6 @@ export const runEditorMigrationInput = async (
     applied: Object.freeze(file.applied),
     changed: file.changed,
     outputText: file.outputText,
+    warnings: Object.freeze(file.warnings),
   });
 };

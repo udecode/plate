@@ -303,6 +303,8 @@ export const prepareWordHtml = (
       for (const { name, value } of element.attributes) {
         listItem.setAttribute(name, value);
       }
+      // Word hangs the marker into the margin with it, and Plate places that itself.
+      listItem.style.removeProperty('text-indent');
       removeHtmlNodesBetweenComments(element, '[if !supportLists]', '[endif]');
       for (const child of ignoreElements) child.remove();
 

@@ -20,13 +20,15 @@ import {
   CLIPBOARD_FRAGMENT_MIME,
   CLIPBOARD_SLICE_MIME,
   encodePluginTransferFormats,
+  startTransfer,
+  writeTransfer,
 } from '../core/transfer-formats';
 import { dedupeNodeSelectionPaths } from '../core/tx-utils';
 import {
   attachFragmentMetadataToHtml,
+  clipboardElementSpec,
   encodeEditorFragment,
   isClipboardNode,
-  renderClipboardElement,
 } from '../dom/html-clipboard';
 import {
   findFirstLeafPath,
@@ -38,17 +40,21 @@ import {
   selectionRoot,
   stripReviewMarks,
 } from '../dom/input-helpers';
-import type { InputClipboardContext } from '../dom/input/clipboard-types';
+import type {
+  InputClipboardContext,
+  OutgoingData,
+} from '../dom/input/clipboard-types';
 import { inputFeatures } from '../dom/input/features';
 import { getDeco, isExcludedCopyBlock } from '../dom/input/points';
 import { isOwnedBlockVoidContentNode } from '../dom/selection-writes';
-import { serializeEditorNodesToHtml } from './browser-codec-serialize.internal';
 import {
   collectReferencedRoots,
   enrichVoidForClipboard,
   hasFormControlAncestor,
   serializePlainTextForClipboard,
 } from './html-clipboard-codec.internal';
+import { resolveCodecs } from './registry';
+import { writeHtml } from './write';
 
 const CP_ATTR = 'data-editor-dom-coverage-copy-policy';
 const EDGE_ATTR = 'data-editor-dom-coverage-edge';
@@ -321,13 +327,14 @@ export function createClipboardCopyCutHandlers(
   };
 
   const writeSliceToClipboardData = (
-    clipboardData: Pick<DataTransfer, 'setData'> | null | undefined,
+    clipboardData: OutgoingData | null | undefined,
     slice: {
       readonly content: readonly Descendant[];
       readonly openEnd: number;
       readonly openStart: number;
       readonly roots?: Readonly<Record<string, readonly Descendant[]>>;
-    }
+    },
+    operation: 'copy' | 'cut' | 'drag'
   ): boolean => {
     if (typeof clipboardData?.setData !== 'function' || !slice.content.length) {
       return false;
@@ -352,28 +359,30 @@ export function createClipboardCopyCutHandlers(
       typeof first.listStyleType !== 'string'
         ? first
         : null;
-    try {
-      clipboardData.setData('application/x-editor-fragment', encoded);
-      clipboardData.setData(CLIPBOARD_SLICE_MIME, sliceJson);
-      clipboardData.setData(CLIPBOARD_FRAGMENT_MIME, sliceJson);
-    } catch {
-      // ignore restricted custom MIME types
-    }
-    clipboardData.setData(
+    const data = new Map([
+      ['application/x-editor-fragment', encoded],
+      [CLIPBOARD_SLICE_MIME, sliceJson],
+      [CLIPBOARD_FRAGMENT_MIME, sliceJson],
+    ]);
+    data.set(
       'text/html',
       attachFragmentMetadataToHtml(
-        serializeEditorNodesToHtml(
-          editor,
-          inlinePara?.children ?? display,
-          inlinePara ? [0] : [],
+        writeHtml(
+          { children: inlinePara?.children ?? display, roots: slice.roots },
           {
-            renderFallback: (el, path) =>
-              renderClipboardElement(editor, el, path),
-            serializeTable: (el, path, renderKids) =>
-              inputFeatures(editor).table?.serializeTableClipboardHtml(
+            basePath: inlinePara ? [0] : [],
+            codecs: resolveCodecs({ editor }),
+            editor,
+            isClipboard: true,
+            lossPolicy: 'allow',
+            report: () => {},
+            specOf: (el, path) =>
+              clipboardElementSpec(
                 el,
                 path,
-                renderKids
+                editor.state.plugins,
+                editor.state.schema,
+                editor.state.schema.isInline(el.type)
               ),
           }
         ),
@@ -382,7 +391,7 @@ export function createClipboardCopyCutHandlers(
         !!inlinePara
       )
     );
-    clipboardData.setData(
+    data.set(
       'text/plain',
       serializePlainTextForClipboard(
         ctx,
@@ -391,14 +400,22 @@ export function createClipboardCopyCutHandlers(
         root ?? 'main'
       ).replaceAll('\uFEFF', '')
     );
-    encodePluginTransferFormats(editor, clipboardData, slicePayload);
+    encodePluginTransferFormats(
+      editor,
+      { setData: (type, value) => data.set(type, value) },
+      slicePayload
+    );
+    writeTransfer(clipboardData, startTransfer(editor, data, operation));
     return true;
   };
 
-  const writeCopyPayloadToClipboard = (dt: DataTransfer | null) => {
+  const writeCopyPayloadToClipboard = (
+    dt: DataTransfer | null,
+    operation: 'copy' | 'cut' | 'drag'
+  ) => {
     const slice = dt ? extractCopySlice() : null;
     return Boolean(
-      slice?.content.length && writeSliceToClipboardData(dt, slice)
+      slice?.content.length && writeSliceToClipboardData(dt, slice, operation)
     );
   };
 
@@ -425,7 +442,7 @@ export function createClipboardCopyCutHandlers(
   const handleCopy = (event: ClipboardEvent) => {
     const ranges = getIncludedCutRanges();
     if (
-      writeCopyPayloadToClipboard(event.clipboardData) ||
+      writeCopyPayloadToClipboard(event.clipboardData, 'copy') ||
       (ranges !== null && !ranges.length)
     ) {
       // native-override: editor wrote canonical fragment, HTML, and plain text clipboard payloads
@@ -456,7 +473,7 @@ export function createClipboardCopyCutHandlers(
       event.preventDefault();
       return;
     }
-    if (!writeCopyPayloadToClipboard(event.clipboardData)) return;
+    if (!writeCopyPayloadToClipboard(event.clipboardData, 'cut')) return;
     // native-override: editor wrote canonical cut clipboard payload and owns model deletion transaction
     event.preventDefault();
     if (!sel) return;

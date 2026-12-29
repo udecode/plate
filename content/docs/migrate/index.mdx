@@ -104,6 +104,7 @@ Diagnostic codes:
 | `dropped-property` | An unknown or invalid property, unsafe CSS value, or unmappable layout flag was dropped |
 | `fallback-block` | An unknown node with text or children fell back to a paragraph or plain text, or a mid-line block embed split a line |
 | `limit-exceeded` | Input exceeded `maxDepth`, `maxNodes`, cyclic references, or the 500-diagnostic cap |
+| `malformed-text` | Text had half of a UTF-16 surrogate pair, which U+FFFD replaces |
 | `schema-repair` | Output violated the supplied `schema` and was repaired, stripped, or rejected |
 | `unsafe-url` | A URL failed scheme validation (script-capable URLs such as `javascript:` are `lossless`; non-script rejected schemes are `lossy`) or dangerous inline HTML tags were stripped |
 | `unsupported-node` | The root envelope was invalid or an empty unknown node was discarded |

@@ -64,6 +64,7 @@ export {
   writeClipboardSlice,
   type WriteClipboardSliceOptions,
 } from './clipboard';
+export type { ClipboardDiagnostic } from './transfer-slice';
 export {
   type SurfaceTransferOps,
   type TransferActionResult,
@@ -292,6 +293,7 @@ export {
   type CompiledSchemaIdentity,
   compileSchema,
   computeSchemaFingerprint,
+  dropRefusedProperties,
   EditorSchemaValidationError,
   extractSlice,
   normalizeChildren,

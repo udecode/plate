@@ -7,7 +7,6 @@ import {
   type ElementNode,
   facet,
   getPluginStore,
-  hasPlugin,
   injectFacet,
   isElementNode,
   keymap,
@@ -28,6 +27,7 @@ import {
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import { resolveEditorFromTarget } from '../../core/tx-internal';
+import { LIST_MARKER, num, resolveIndentOptions } from '../../html/list-shared';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
 import { getSelectionRoot } from '../basic-styles/selection';
 import { getIndentStoreOptions, registerIndentStoreGetter } from './api';
@@ -41,11 +41,6 @@ import {
   isIndentListBlock,
   indentSiblings,
 } from './indent-commands';
-import {
-  activateListHtmlIfPresent,
-  num,
-  resolveIndentOptions,
-} from './indent-options';
 import { readListMarker } from './numbering';
 
 /** Configuration options for the indent plugin. */
@@ -190,17 +185,13 @@ export const IndentPlugin =
         key: 'indent',
         mount: ({ editor }) => {
           const store = getPluginStore(editor, 'indent');
-          const unregStore = registerIndentStoreGetter(editor, () =>
-            store.get()
-          );
-          const htmlCleanup = hasPlugin(editor, 'list')
-            ? undefined
-            : activateListHtmlIfPresent(editor, readListMarker);
-          return () => {
-            unregStore();
-            htmlCleanup?.();
-          };
+          return registerIndentStoreGetter(editor, () => store.get());
         },
+      }),
+      provide(contributionFacet, {
+        id: LIST_MARKER,
+        pluginKey: 'indent',
+        value: readListMarker,
       }),
       schemaContribution(
         ({

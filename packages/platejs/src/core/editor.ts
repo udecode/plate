@@ -102,6 +102,7 @@ import {
   applyTreePropertyDefaults,
   assertValidRootKey,
   type CompiledSchema,
+  loadOptions,
   mapElements,
   type SchemaBorderResult,
   schemaError,
@@ -2452,14 +2453,7 @@ export function createEditorInternal(
         ? idSvc.fillElementIds({ children: fitted }).children
         : idSvc.fillElementIds(fitted as DocumentValue)
       : fitted;
-    rt.sc.assertDocument(
-      filled,
-      rt.sc.unknown === 'reject'
-        ? { strictParagraph: true, unknown: 'reject' }
-        : !rt.sc.unknown && rt.pl.pluginKeys.has('override')
-          ? { unknown: 'reject' }
-          : { unknown: 'preserve' }
-    );
+    rt.sc.assertDocument(filled, loadOptions(rt.sc, rt.pl.pluginKeys));
     return { envSel: isEnv(raw) ? raw.selection : undefined, filled };
   };
   const isCb = isFn(initialValue);

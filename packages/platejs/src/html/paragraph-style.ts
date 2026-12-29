@@ -1,7 +1,7 @@
 import { isUnsafeCssValue } from '../core/render-spec';
 import { canvasWhite } from './html-inline-style';
 
-export { parseStyleDeclarations as parseInlineStyleDecls } from './html-parse';
+export { parseStyleDeclarations as parseInlineStyleDecls } from './html-parse.rules.internal';
 
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;
 const BORDER_RE = /^([\d.]+)(px|pt)\s+(solid|dashed|dotted|double)\s+(.+)$/;
@@ -11,7 +11,7 @@ export function encodeParagraphStyle(
   node: Readonly<Record<string, unknown>>,
   keys: { has: (k: string) => boolean }
 ) {
-  const declarations: string[] = [];
+  const css: Record<string, string> = {};
   let between = false;
   let stroke: string | undefined;
   const b =
@@ -28,12 +28,8 @@ export function encodeParagraphStyle(
         ? b.style
         : 'solid'
     } ${typeof b.color === 'string' && !isUnsafeCssValue(b.color) ? b.color : 'currentColor'}`;
-    for (const s of SIDES) {
-      if (b[s]) declarations.push(`border-${s}: ${stroke}`);
-    }
-    if (typeof b.padding === 'number') {
-      declarations.push(`padding: ${b.padding}px`);
-    }
+    for (const side of SIDES) if (b[side]) css[`border-${side}`] = stroke;
+    if (typeof b.padding === 'number') css.padding = `${b.padding}px`;
     between = Boolean(b.between);
   }
   if (
@@ -41,9 +37,9 @@ export function encodeParagraphStyle(
     typeof node.paragraphShading === 'string' &&
     !isUnsafeCssValue(node.paragraphShading)
   ) {
-    declarations.push(`background-color: ${node.paragraphShading}`);
+    css['background-color'] = node.paragraphShading;
   }
-  return { between, declarations, stroke };
+  return { between, css, stroke };
 }
 
 export function decodeParagraphStyle(

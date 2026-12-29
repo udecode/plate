@@ -191,11 +191,8 @@ if (exported.ok) {
 }
 ```
 
-- **Peer-free at runtime:** `encodeMdast` and `decodeMdast` do not require
-  `unified`, `remark-parse`, or `remark-stringify` at runtime and never invoke
-  configured `remarkPlugins` or `remarkStringifyOptions`. Type checking the
-  shared `platejs/markdown` entrypoint with `skipLibCheck: false` still
-  references optional remark peer types.
+- **Independent of Markdown text:** `encodeMdast` and `decodeMdast` never run
+  the configured `remarkPlugins`, `processor`, or `remarkStringifyOptions`.
 - **Carrier and mutability:** `encodeMdast` returns `{ ok: true, ast, diagnostics }`
   with a frozen result object and a fresh, mutable `MdRoot` that can be passed
   to `mdast` or `unified` transformers without cloning. `decodeMdast` returns
@@ -230,11 +227,43 @@ if (exported.ok) {
 ## Syntax
 
 Plate reads and writes CommonMark plus the tags that installed feature plugins
-register, after a leading [front matter](#front-matter) block. GFM, math,
-emoji, and [CJK emphasis](#cjk-emphasis) come from the
-[remark plugins](#remark-plugins) configured on `MarkdownPlugin`. Registered
-tags look like HTML, but only registered names are tags and nothing is
-evaluated. Other HTML stays plain text.
+register, after a leading [front matter](#front-matter) block. The
+[`syntax` option](#syntax-options) of `MarkdownPlugin` adds GFM, math, emoji,
+[CJK emphasis](#cjk-emphasis), and [MDX](#mdx). Registered tags look like HTML,
+but only registered names are tags and nothing is evaluated. Other HTML stays
+plain text.
+
+### Syntax options
+
+Set `syntax` once on `MarkdownPlugin`. Every parse, stream, and serialize
+operation of that editor uses it. `MarkdownKit` turns on GFM, math, emoji, and
+CJK emphasis:
+
+<ComponentSource name="markdown" />
+
+In your own plugin list, turn on the parts you need:
+
+```ts
+import { MarkdownPlugin } from 'platejs/markdown';
+
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+
+const plugins = [
+  ...BasicBlocksKit,
+  MarkdownPlugin.configure({ syntax: { gfm: true, math: true } }),
+];
+```
+
+| Option | Value | Adds |
+| --- | --- | --- |
+| `gfm` | `true`, or an object with `autolinks`, `footnotes`, `strikethrough`, `tables`, and `tasks` | GitHub Flavored Markdown. In an object, a part set to `false` is off and the other parts stay on. |
+| `math` | `true`, or `{ singleDollarTextMath: false }` | Math between `$` or `$$`. Prices such as `$5` stay text. With `singleDollarTextMath: false`, only `$$` opens math. |
+| `emoji` | `(name) => string \| undefined` | `:name:` as the emoji that the function returns. A name without an emoji stays text. |
+| `cjk` | `true` | [CJK emphasis](#cjk-emphasis). |
+| `mdx` | `true` | [JSX tags and expressions](#mdx). |
+
+Every option is off until you set it, and an unknown option throws. Detached
+functions read the configured `MarkdownPlugin` from `plugins`.
 
 ### Registered tags
 
@@ -299,15 +328,48 @@ Due <date value="2025-01-01" />, ask [Jane](mention:user_123).
   values accept double-quoted, single-quoted, or unquoted HTML text.
 - Reference-style links and images, `[text][ref]` with a `[ref]: url`
   definition, resolve to ordinary links and images.
+- An image keeps its title. A link title has no place in the document, so it
+  drops with a lossy `markdown-unsupported-node` warning under every policy.
+- Half of a surrogate pair becomes `U+FFFD`. One `markdown-malformed-text`
+  diagnostic names the first place. It is an error under `'reject'` and a
+  warning under `'allow'`.
 - Destinations no reader or page may act on are removed before any mapping
   reads them. A link keeps its label and reports a `markdown-unsafe-content`
   warning under every policy: lossless when the destination could run script,
   such as `javascript:` or `data:`, and lossy otherwise, such as a
   protocol-relative or malformed URL. An image whose source cannot load keeps
   its alt text and reports a lossy one; a script source never rendered, so its
-  removal is lossless. Link's `allowedSchemes` narrows or widens link schemes
-  above that floor; a link it rejects keeps its label and reports a lossy
-  `markdown-unsupported-node` warning.
+  removal is lossless. Link's `allowedSchemes` sets the schemes that a link may
+  open above that floor: `http`, `https`, `mailto`, and `tel` by default. A link
+  it rejects keeps its label and reports a lossy `markdown-unsupported-node`
+  warning.
+
+### MDX
+
+`syntax: { mdx: true }` reads JSX tags and `{}` expressions, for files that keep
+components in Markdown. Map each component with a plugin whose Markdown `tag` is
+the name of the component. See [Define Markdown
+mappings](#define-markdown-mappings).
+
+```mdx
+<Tip type="info">
+  Save your work first.
+</Tip>
+```
+
+- An attribute keeps its value when it is a quoted string, JSON such as
+  `{3}` or `{["a", "b"]}`, or a template without `${…}`.
+- A document holds no code. A strict parse therefore refuses any other
+  expression, a spread attribute, an `import` or `export` line, a component
+  without a mapping, and a tag without its partner. Under
+  `lossPolicy: 'allow'`, an unknown component and a lone tag stay as text, and
+  the rest drops with a warning.
+- Comments drop with a lossless warning. To keep them in the file, save with a
+  [span-preserving round-trip](#span-preserving-round-trip).
+- Tags must stand where the document has a place for them. A block component
+  inside a line of text splits that line, which is an error under `'reject'`.
+- Serializing indents the content of a component by two spaces, and escapes `<`
+  and `{` in text.
 
 ### Table cells
 
@@ -428,8 +490,7 @@ block alone.
   such as `title: Hello` in YAML, or `title = 'Hello'` or `[params]` in TOML.
   A note that opens with a rule and plain text keeps them.
 - Two fence lines with nothing between are an empty block.
-- An unclosed block, a JSON block, and a block whose text is not well-formed
-  Unicode read as CommonMark.
+- An unclosed block and a JSON block read as CommonMark.
 - Only `parse` reads front matter. `parseSlice`, `parseInline`, paste, and AI
   streaming read the same lines as CommonMark.
 
@@ -538,32 +599,31 @@ export function finishStream() {
 `parseInline` in `'inline'` mode), with `final.slice` available whenever
 `final.ok` is `true`.
 
-During streaming, the preview runs under `lossPolicy: 'allow'` so incomplete
-constructs stay visible instead of failing the preview. A single-pass bounded
-tail healer closes unfinished emphasis (`**`, `*`, `_`, `~~`), inline code,
-inline and block math, links, images, and GFM table separator rows, hides up to
-three trailing emphasis markers or a single trailing backslash, and trims a
-bounded half-typed registered tag (such as `Before <callo`) without reporting
-unclosed tags at the end of the source. Unfinished links default to placeholder links (`incompleteLinks: 'placeholder'`),
-previewing the label with a safe destination until the URL closes; pass
-`incompleteLinks: 'text'` to preview them as plain text instead.
+During streaming, the preview runs under `lossPolicy: 'allow'`, so incomplete
+constructs stay visible instead of failing the preview. Emphasis, code, math,
+tables, and registered tags that are still open show with the content they have
+so far. Marks without content, a half-typed tag such as `Before <callo`, and
+half of an emoji stay hidden until the next chunk. An unfinished link previews
+its label with a safe destination until the URL closes. Pass
+`incompleteLinks: 'text'` to preview it as plain text instead of the default
+`'placeholder'`.
 
-Committed blocks and fixed-width GFM table rows keep `===` object identity and
-list ids across snapshots while the plugins and limits stay unchanged. Plain
-prose paragraphs, open code fences, and fixed-width GFM table rows advance
-incrementally without reparsing earlier committed blocks. When a later chunk
-introduces a link reference definition, footnote definition, wider table row,
-or state change from a whole-document remark plugin, the stream invalidates the
-affected prefix and reconciles automatically.
+Settled blocks and GFM table rows keep `===` object identity and list ids across
+snapshots while the plugins and limits stay unchanged. Each chunk reads only the
+blocks that can still change. When a link or footnote definition arrives, the
+stream converts the blocks that use its label again. A wider table row converts
+its table again.
 
 `finish()` parses under the stream's configured `lossPolicy` (strict
-`'reject'` by default). For local remark plugins, committed blocks that
-reported no diagnostics keep their identity in `final.slice.content` when they
-match the final strict result up to list ids; for custom whole-tree remark
-transformers, `finish()` reconciles against a full parse so the final result
-always matches `markdownParseSlice(editor, source)` up to list ids. Pass
-`mode: 'inline'` to stream inline content whose `finish()` matches
-`markdownParseInline(editor, source)`.
+`'reject'` by default). Its result matches `markdownParseSlice(editor, source)`
+up to list ids, and settled blocks that reported no diagnostics keep their
+identity in `final.slice.content`. Pass `mode: 'inline'` to stream inline
+content whose `finish()` matches `markdownParseInline(editor, source)`.
+
+A remark plugin that is not [`local`](#remark-plugins) and a
+[`processor`](#your-own-parser) can change the whole document, so every preview
+then converts the whole source. A preview with a `processor` shows open
+constructs as that parser reads them.
 
 Render a read-only preview as a fragment of `snapshot.nodes` (which safely
 renders empty previews such as an incomplete tag or comment); the editor
@@ -680,7 +740,8 @@ export function roundtripMarkdownFile(
 ```
 
 - `parseMarkdownWithSpans` returns `blockSpans` (disposable UTF-16 source spans with `fidelity: 'exact' | 'lossy'` and optional Obsidian trailing `^block-id` hints), `frontmatterSpan`, and `rawLineEnding` (`'\n'` or `'\r\n'`).
-- `serializeMarkdownPreservingSpans` splices untouched front matter, untouched top-level span groups, and protected inter-block trivia directly from `baseText`. Before returning, it re-parses the spliced output and compares it semantically against `nextDoc` (up to canonical `listId` classes). If splicing would alter semantics (for example, lazy continuation, footnote relabeling, a deleted reference definition, or merged lists), it falls back to fresh serialization (`fellBackToFresh: true`, `preservedSpanCount: 0`) while keeping untouched front matter bytes verbatim.
+- `serializeMarkdownPreservingSpans` changes only the lines that an edit touches, in the style of the file: its bullets, emphasis marks, fences, heading form, and table padding. Everything else, including comments, link definitions, and front matter, keeps its bytes.
+- Before returning, it reads the changed part back, together with the blocks beside it, and compares the result with `nextDoc` (list ids only have to be consistent). When a definition, an open tag, or a remark plugin could reach further, it reads the whole output. If the change reads differently in place, it writes the neighboring blocks again too, and at last the whole document (`fellBackToFresh: true`, `preservedSpanCount: 0`), with untouched front matter kept verbatim.
 - Pass `createMarkdownBridgeCodec({ plugins, schema?, defaultReferenceFormat?, parseOptions?, serializeOptions? })` to [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge) for 3-way disk-vs-CRDT vault sync. `createMarkdownBridgeCodec` defaults `defaultReferenceFormat` to `'wikilink'` (automatically switching unconfigured `ReferencePlugin` instances from `'ref'` to `'wikilink'` while respecting explicit configuration) and defaults `lossPolicy` to `'allow'` for both parse and serialize.
 
 ```ts
@@ -726,6 +787,10 @@ const imageFormat = {
   markdown: { tag: 'img', attributes: { url: 'src' } },
 };
 ```
+
+- Every element uses the names `type` and `children` itself. For a component
+  with a `type` attribute, declare a property of another name and rename it:
+  `attributes: { tone: 'type' }`.
 
 - An attribute value is decoded by the property's kind and checked by its
   schema validator. An invalid value is left out with a
@@ -887,107 +952,99 @@ root that no mapping reads through `contentRoot` as
 
 ## Remark plugins
 
-Configure remark plugins once on `MarkdownPlugin`. Every parse and serialize
-operation of that editor uses them. `MarkdownKit` enables GFM, math, emoji,
-and CJK emphasis:
-
-<ComponentSource name="markdown" />
+The [`syntax` option](#syntax-options) needs no remark packages. Add a remark
+plugin to change the `mdast` tree between the text and your document. This one
+moves the headings of a file one level down, below the title of the page:
 
 ```ts
 import { MarkdownPlugin } from 'platejs/markdown';
-import remarkGfm from 'remark-gfm';
 
 import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+
+type MarkdownTree = {
+  children: Array<{ depth?: number; type: string }>;
+};
+
+const lowerHeadings = () => (tree: MarkdownTree) => {
+  for (const node of tree.children) {
+    if (node.type === 'heading') {
+      node.depth = Math.min((node.depth ?? 1) + 1, 6);
+    }
+  }
+};
 
 const plugins = [
   ...BasicBlocksKit,
   MarkdownPlugin.configure({
-    initialState: { remarkPlugins: [remarkGfm] },
+    remarkPlugins: [{ local: true, phase: 'parse', plugin: lowerHeadings }],
   }),
 ];
 ```
 
-Standalone functions read the configured `MarkdownPlugin` from `plugins`.
-Remark plugins must be synchronous. An attacher or transformer that returns a
-Promise is a configuration error and throws. The synchronous functions never
-return `Result | Promise<Result>`. Remark plugins must also keep no state
-between parses, because a `MarkdownStream` parses healed unfinished tails as
-chunks arrive. See [Streaming previews](#streaming-previews).
+An entry is a plugin, a `[plugin, ...options]` tuple, or a
+`MarkdownRemarkPluginDescriptor` with these fields:
 
-Pass a `MarkdownRemarkPluginDescriptor` object in `remarkPlugins` when a
-plugin runs in one phase only (`phase: 'parse' | 'serialize' | 'both'`), acts
-locally per block without cross-block state or document-global line/offset
-dependencies and only reacts to punctuation trigger characters (`local: true`,
-keeping streaming fast paths and bare autolinks active), or needs
-`mdast-util-to-markdown` `unsafe` escape rules preserved across per-call
-`remarkStringifyOptions`:
+- `phase` is `'parse'`, `'serialize'`, or `'both'`, the default.
+- `local: true` says that the plugin changes each block on its own, without
+  looking at other blocks or at positions in the file. A
+  [stream](#streaming-previews) and a
+  [span-preserving save](#span-preserving-round-trip) can then work on the
+  blocks that changed.
+- `unsafe` lists text to escape, as `mdast-util-to-markdown` patterns.
+
+Remark plugins must be synchronous and keep no state between parses, because a
+stream runs them on unfinished text. A plugin that returns a Promise throws.
+
+### Your own parser
+
+A remark plugin that brings its own tokenizer, such as `remark-directive`, needs
+a parser that runs it. Such a plugin in `remarkPlugins` throws and names this
+option. Pass a parser that you build in `processor`:
 
 ```ts
 import { MarkdownPlugin } from 'platejs/markdown';
-import remarkEmoji from 'remark-emoji';
+import remarkDirective from 'remark-directive';
+import remarkParse from 'remark-parse';
+import remarkStringify from 'remark-stringify';
+import { unified } from 'unified';
+
+const remark = unified()
+  .use(remarkParse)
+  .use(remarkDirective)
+  .use(remarkStringify)
+  .freeze();
 
 MarkdownPlugin.configure({
-  initialState: {
-    remarkPlugins: [
-      {
-        local: true,
-        phase: 'parse',
-        plugin: remarkEmoji,
-        unsafe: [
-          {
-            after: '(?:\\+1|-1|[\\w-]+):',
-            character: ':',
-            inConstruct: 'phrasing',
-          },
-        ],
-      },
-    ],
-  },
+  processor: () => ({
+    parse: (source) => remark.parse(source),
+    stringify: (tree) => remark.stringify(tree),
+  }),
 });
 ```
 
-### remark-frontmatter
-
-Files need no `remark-frontmatter` for their [front matter](#front-matter).
-When the list still holds it, it reads every slice and every block Plate's
-reader refuses. Unless a mapping decodes the `yaml` or `toml` node it makes,
-that node is a lossy `markdown-unsupported-node`, which fails the parse under
-the default policy. A [streaming preview](#streaming-previews) parses the whole
-source while the plugin adds front matter syntax, as it does with its default
-options, so it matches a fresh parse of the same text.
+`parse` returns an `mdast` tree with positions. `stringify` is optional. Without
+it, Plate writes the text, and `syntax` still selects what Plate can write. The
+application installs the remark packages it uses.
 
 ### CJK emphasis
 
 CommonMark leaves `**` literal when punctuation ends the bold text and a letter
-follows, so `这是**重点。**然后继续` stays plain text. `remark-cjk-friendly`
-and `remark-cjk-friendly-gfm-strikethrough` read bold, strikethrough, and `*`
-italic that end in Chinese, Japanese, or Korean punctuation as marks. They read
-a source without CJK characters as CommonMark does. `MarkdownKit` installs
-both. A custom plugin list adds them after `remarkGfm`:
+follows, so `这是**重点。**然后继续` stays plain text. With
+`syntax: { cjk: true }`, bold, strikethrough, and `*` italic beside Chinese,
+Japanese, or Korean text read as marks. A source without CJK characters reads as
+CommonMark does. `MarkdownKit` turns the option on:
 
 ```ts
 import { MarkdownPlugin } from 'platejs/markdown';
-import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
-import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
-import remarkGfm from 'remark-gfm';
 
-MarkdownPlugin.configure({
-  initialState: {
-    remarkPlugins: [
-      remarkGfm,
-      remarkCjkFriendly,
-      remarkCjkFriendlyGfmStrikethrough,
-    ],
-  },
-});
+MarkdownPlugin.configure({ syntax: { cjk: true, gfm: true } });
 ```
 
-Serialize runs the same plugins, so it writes bold, italic, and strikethrough
-next to CJK text with plain `**`, `*`, and `~~` without HTML character
-references (requiring `mdast-util-to-markdown` 2.1.3 or later). Like bold `**`,
-non-CJK CommonMark readers leave `*` literal when CJK punctuation precedes the
-closing delimiter. To emit underscores instead, pass
-`remarkStringifyOptions: { emphasis: '_' }`.
+Serializing follows the same rules, so it writes bold, italic, and strikethrough
+next to CJK text with plain `**`, `*`, and `~~`, without HTML character
+references. Other CommonMark readers leave `*` and `**` literal when CJK
+punctuation precedes the closing delimiter. To write italic with underscores
+instead, pass `remarkStringifyOptions: { emphasis: '_' }`.
 
 ## Results and diagnostics
 
@@ -1013,9 +1070,10 @@ export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
 
 | Code | Severity | Reports |
 | --- | --- | --- |
-| `markdown-unsupported-node` | Warning when `lossless` or when the content stays; other `lossy` follows `lossPolicy` | Content no mapping accepts, refused content, or nodes dropped on export (`lossy`), such as a table when no remark plugin, like `remark-gfm`, writes tables. Raw HTML kept as text, HTML comments and removed `<block>` wrappers are `lossless`. A [table cell](#table-cells)'s folded paragraph boundary or collapsed block keeps its content and warns. |
+| `markdown-unsupported-node` | Warning when `lossless` or when the content stays; other `lossy` follows `lossPolicy` | Content no mapping accepts, refused content, or nodes dropped on export (`lossy`), such as a table without `syntax: { gfm: true }`. Raw HTML kept as text, HTML comments and removed `<block>` wrappers are `lossless`. A [table cell](#table-cells)'s folded paragraph boundary or collapsed block keeps its content and warns. |
 | `markdown-unsafe-content` | Warning when `lossless`; lossy follows `lossPolicy` | A removed link or image destination. |
-| `markdown-tag-repair` | Warning (`impact: 'lossless'`) | An `unclosed`, `unmatched`, or `misplaced` registered tag. |
+| `markdown-tag-repair` | Warning (`impact: 'lossless'`); with [MDX](#mdx), lossy and follows `lossPolicy` | An `unclosed`, `unmatched`, or `misplaced` registered tag. |
+| `markdown-malformed-text` | Lossy: error under `'reject'`, warning under `'allow'` | Half of a surrogate pair in the source or the document, which `U+FFFD` replaces. |
 | `markdown-property-omitted` | Warning (`impact: 'lossy'`) | A property or mark Markdown cannot carry on export, such as a paragraph's `textAlign`, or an invalid tag attribute value on import. |
 | `markdown-limit-exceeded` | Error | Source bytes, character count, node count, or depth above `limits`. |
 | `markdown-inline-blocks` | Error | `parseInline` input that produced blocks. |
@@ -1030,9 +1088,8 @@ mapping contract violations throw.
 The defaults are 5 MiB of UTF-8 source (or 5,000,000 UTF-16 characters for
 `decodeMdast`), 100,000 mdast nodes, and depth 256.
 Each override in `limits` must be a positive safe integer; invalid values throw a `TypeError`.
-Markdown checks bytes before parsing and applies node/depth admission after the
-parser returns because mdast does not expose a bounded construction hook. `decodeMdast`
-checks character, node (including padded table cells), and depth bounds during
+Markdown checks bytes before parsing, depth while it parses, and nodes before it
+converts the tree. `decodeMdast` checks character, node (including padded table cells), and depth bounds during
 validation before decoding.
 
 ## API Reference
@@ -1046,7 +1103,7 @@ When `MarkdownPlugin` is installed, standalone helpers from `platejs/markdown` (
 - **Parse / AST decode:** `limits` (`maxBytes` / `maxCharacters`, `maxNodes`, `maxDepth`) and `lossPolicy` (`'reject'` default or `'allow'`). `parsePlaceholders` also takes `tag`.
 - **Stream:** `mode` (`'blocks'` default or `'inline'`), `incompleteLinks` (`'placeholder'` default or `'text'`), `limits`, and `lossPolicy` on `finish()`.
 - **Serialize / AST encode:** `document` (editor method only), `lossPolicy`, `projection` (`'accepted'` or `'proposed'`, required when pending suggestions exist), `plainMarks`, `preserveEmptyParagraphs` (default `true`), `remarkStringifyOptions`, and `spread` (default `false`).
-- **Plugin state:** `MarkdownPlugin` stores `remarkPlugins`, `remarkStringifyOptions`, and `plainMarks`. For vault round-trips, use `createMarkdownBridgeCodec(options)` with [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge).
+- **Plugin state:** `MarkdownPlugin` stores `syntax`, `remarkPlugins`, `processor`, `remarkStringifyOptions`, and `plainMarks`. `remarkStringifyOptions` takes the options of `remark-stringify`, and `tablePipeAlign: false` writes a new table without padding. For vault round-trips, use `createMarkdownBridgeCodec(options)` with [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge).
 
 ## Git/MDX Sync Workbench
 

@@ -470,7 +470,7 @@ function createInputPointerDragController(
           ...(roots ? { roots } : {}),
         };
         const dt = event.dataTransfer;
-        ctx.writeSliceToClipboardData(dt, slicePayload);
+        ctx.writeSliceToClipboardData(dt, slicePayload, 'drag');
         allowCopyMove(event);
         dragState.text = null;
         dragState.block = null;
@@ -518,7 +518,7 @@ function createInputPointerDragController(
       rawSel?.kind === 'node' &&
       rawSel.paths.length > 0 &&
       selectionRoot(rawSel) === root &&
-      ctx.writeCopyPayloadToClipboard(event.dataTransfer)
+      ctx.writeCopyPayloadToClipboard(event.dataTransfer, 'drag')
     ) {
       allowCopyMove(event);
       dragState.text = null;
@@ -539,7 +539,7 @@ function createInputPointerDragController(
       const copySlice = ctx.extractCopySlice();
       if (
         copySlice &&
-        ctx.writeSliceToClipboardData(event.dataTransfer, copySlice)
+        ctx.writeSliceToClipboardData(event.dataTransfer, copySlice, 'drag')
       ) {
         const [from, to] = orderedSelectionPoints(activeSel);
         const curSession = editor.getSession();

@@ -24,7 +24,6 @@ import type {
 import type { EditorDomElement } from '../../dom/types';
 import {
   extractTableCopySlice,
-  serializeTableClipboardHtml,
   tryPasteTableRectangle,
   tryToggleTableMultiCellMark,
 } from './input-clipboard.internal';
@@ -529,10 +528,6 @@ export function tableInputSlots() {
     {
       intent: handleTableSidePaddingPointerDown,
       table: 'handleTableSidePaddingPointerDown',
-    },
-    {
-      intent: serializeTableClipboardHtml,
-      table: 'serializeTableClipboardHtml',
     },
     { intent: tryPasteTableRectangle, table: 'tryPasteTableRectangle' },
     {

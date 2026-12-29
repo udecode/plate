@@ -1,6 +1,12 @@
 const norm = (v: string) => v.toLowerCase().replaceAll(/\s/g, '');
 export const canvasWhite = (value: string) =>
   ['rgb(255,255,255)', '#ffffff', '#fff', 'white'].includes(norm(value));
+const NO_COLOR = /^(?:transparent|none|initial|unset)$/;
+/** Whether an element has a color of its own behind its text. */
+export const isShade = (css: Readonly<Record<string, string>>): boolean => {
+  const color = (css['background-color'] ?? '').trim().toLowerCase();
+  return color !== '' && !NO_COLOR.test(color) && !canvasWhite(color);
+};
 
 const HEADING_PT = ['11pt', '20pt', '16pt', '14pt', '12pt', '11pt', '11pt'];
 
@@ -90,8 +96,7 @@ export function htmlInlineMarks(
     delete marks.subscript;
     delete marks.superscript;
   }
-  const background =
-    keys.has('backgroundColor') && (css['background-color'] ?? css.background);
+  const background = keys.has('backgroundColor') && css['background-color'];
   const hasBg = background && background !== 'transparent';
   const computedStyle =
     css['-webkit-text-stroke-width'] || css['font-variant-ligatures'];
@@ -103,10 +108,7 @@ export function htmlInlineMarks(
   ]) {
     if (!keys.has(key)) continue;
     if (docs && !tab) delete marks[key];
-    const value =
-      key === 'backgroundColor'
-        ? (css['background-color'] ?? css.background)
-        : css[name];
+    const value = css[name];
     if (!value) continue;
     const c = norm(value);
     if (

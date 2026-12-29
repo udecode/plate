@@ -3,10 +3,8 @@ import {
   type Descendant,
   type Editor,
   EditorHtmlApiPort,
-  getPlainText,
   htmlRule,
   isElementNode,
-  markdownRule,
   type Plugin,
   type PluginDataTransferFormatDeclaration,
 } from '../../core';
@@ -148,7 +146,9 @@ function trimBackrefWhitespace(
   }
 }
 
-function prepareGithubFootnoteHtmlDocument(doc: HtmlDocumentLike): void {
+function prepareFootnotes({
+  document: doc,
+}: Readonly<{ document: HtmlDocumentLike }>): void {
   const labels = new Map<HtmlElementLike, string>();
   for (const anchor of Array.from(
     doc.querySelectorAll('a[data-footnote-ref]')
@@ -386,21 +386,8 @@ export function createFootnoteReferenceHtmlRule(refType: string): Plugin {
     match: [
       { attributes: { 'data-editor-html-footnote-ref': true }, tag: 'a' },
     ],
-    prepareDocument: ({
-      document: doc,
-    }: Readonly<{ document: HtmlDocumentLike }>) => {
-      prepareGithubFootnoteHtmlDocument(doc);
-    },
+    prepareDocument: prepareFootnotes,
     priority: 10,
-  } as unknown as CodecEntry);
-}
-
-export function createFootnoteReferenceMarkdownRule(): Plugin {
-  return markdownRule('footnote', {
-    encode: ({ node }: Readonly<{ node: FootnoteElement }>) => {
-      const ref = extractFootnoteRef(node);
-      return ref ? `[^${ref}]` : '';
-    },
   } as unknown as CodecEntry);
 }
 
@@ -444,22 +431,7 @@ export function createFootnoteDefinitionHtmlRule(): Plugin {
         tag: 'div',
       },
     ],
-    prepareDocument: ({
-      document: doc,
-    }: Readonly<{ document: HtmlDocumentLike }>) => {
-      prepareGithubFootnoteHtmlDocument(doc);
-    },
+    prepareDocument: prepareFootnotes,
     priority: 70,
-  } as unknown as CodecEntry);
-}
-
-export function createFootnoteDefinitionMarkdownRule(): Plugin {
-  return markdownRule('footnoteDefinition', {
-    encode: ({ node }: Readonly<{ node: FootnoteDefinitionElement }>) => {
-      const ref = extractFootnoteRef(node);
-      if (!ref) return '';
-      const text = getPlainText(node.children).trim();
-      return text.length > 0 ? `[^${ref}]: ${text}` : `[^${ref}]:`;
-    },
   } as unknown as CodecEntry);
 }

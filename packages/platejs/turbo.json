@@ -311,9 +311,6 @@
         "src/html/core-html.attrs.internal.*",
         "src/html/core-html.leaf.internal.*",
         "src/html/html-dom.internal.*",
-        "src/html/html-inline-style.*",
-        "src/html/html-parse.*",
-        "src/html/html-parse.rules.internal.*",
         "src/html/html-scan.*",
         "src/html/render-batch.*",
         "src/html/static-html.*",
@@ -544,6 +541,7 @@
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/dom/**",
+        "src/markdown/grammar/entities.browser.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -637,6 +635,7 @@
       "dependsOn": [
         "source-hash:partition:authored",
         "source-hash:partition:dom",
+        "source-hash:partition:html-engine",
         "source-hash:partition:interchange",
         "source-hash:tsconfig"
       ],
@@ -697,6 +696,7 @@
     "source-hash:partition:footnote": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:html-engine",
         "source-hash:partition:labs-lens",
         "source-hash:partition:pagination-core",
         "source-hash:tsconfig"
@@ -730,6 +730,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:dom",
+        "source-hash:partition:html-engine",
         "source-hash:partition:interchange",
         "source-hash:tsconfig"
       ],
@@ -745,6 +746,7 @@
         "!src/html/html-scan.*",
         "!src/html/render-batch.*",
         "!src/html/static-html.*",
+        "!src/html/engine/**",
         "!src/html/server/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
@@ -752,6 +754,22 @@
         "!src/**/__tests__/**",
         "$TURBO_ROOT$/packages/platejs/src/html/browser-platform.ts",
         "$TURBO_ROOT$/packages/platejs/src/html/platform.ts"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:html-engine": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/html/engine/**",
+        "src/html/html-inline-style.*",
+        "src/html/html-parse.*",
+        "src/html/html-parse.rules.internal.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -1157,10 +1175,7 @@
     },
     "source-hash:partition:labs-reference": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:interchange",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/features/reference/**",
         "!src/**/*.spec.*",
@@ -1397,6 +1412,8 @@
       ],
       "inputs": [
         "src/markdown/**",
+        "!src/markdown/grammar/entities.browser.*",
+        "!src/markdown/grammar/**",
         "!src/markdown/live/**",
         "!src/markdown/react/**",
         "!src/**/*.spec.*",
@@ -1407,9 +1424,27 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:markdown-grammar": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/markdown/grammar/**",
+        "!src/markdown/grammar/entities.browser.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:markdown-live": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:interchange",
+        "source-hash:partition:markdown-grammar",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/markdown/live/**",
         "!src/**/*.spec.*",
@@ -1439,7 +1474,10 @@
     },
     "source-hash:partition:math": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:html-engine",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/features/math/**",
         "!src/**/*.spec.*",
@@ -1713,6 +1751,7 @@
         "!src/html/html-scan.*",
         "!src/html/render-batch.*",
         "!src/html/static-html.*",
+        "!src/markdown/grammar/entities.browser.*",
         "!src/react/index.*",
         "!src/subpaths/anchors/react/clip.*",
         "!src/subpaths/anchors/react/geometry.*",
@@ -1811,6 +1850,7 @@
         "!src/explainer/**",
         "!src/history/**",
         "!src/html/**",
+        "!src/html/engine/**",
         "!src/html/server/**",
         "!src/interchange/**",
         "!src/format-blocks/**",
@@ -1828,6 +1868,7 @@
         "!src/features/lock/**",
         "!src/features/lock/react/**",
         "!src/markdown/**",
+        "!src/markdown/grammar/**",
         "!src/markdown/live/**",
         "!src/markdown/react/**",
         "!src/features/math/**",
@@ -2961,7 +3002,7 @@
         "$TURBO_ROOT$/packages/platejs/src/features/table/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/markdown/index.ts",
-        "$TURBO_ROOT$/packages/platejs/src/markdown/lib/internal/markdownStream.ts",
+        "$TURBO_ROOT$/packages/platejs/src/markdown/stream.ts",
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
       ],
@@ -3200,6 +3241,7 @@
         "test:partition:lock",
         "test:partition:lock-react",
         "test:partition:markdown",
+        "test:partition:markdown-grammar",
         "test:partition:markdown-live",
         "test:partition:markdown-react",
         "test:partition:math",
@@ -3727,7 +3769,9 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:markdown",
+        "source-hash:partition:react",
         "source-hash:partition:sync-local",
+        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3737,9 +3781,6 @@
         "src/html/core-html.attrs.internal.*",
         "src/html/core-html.leaf.internal.*",
         "src/html/html-dom.internal.*",
-        "src/html/html-inline-style.*",
-        "src/html/html-parse.*",
-        "src/html/html-parse.rules.internal.*",
         "src/html/html-scan.*",
         "src/html/render-batch.*",
         "src/html/static-html.*",
@@ -4145,7 +4186,13 @@
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
-      "inputs": ["src/dom/**", "test/dom/**", "test/dom.*", "test/dom-*"],
+      "inputs": [
+        "src/dom/**",
+        "src/markdown/grammar/entities.browser.*",
+        "test/dom/**",
+        "test/dom.*",
+        "test/dom-*"
+      ],
       "env": [
         "BENCH_MEASURE",
         "CI",
@@ -5086,9 +5133,9 @@
     "test:partition:markdown": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:ai",
         "source-hash:partition:labs-reference",
         "source-hash:partition:labs-workspace",
-        "source-hash:partition:markdown",
         "source-hash:partition:media",
         "source-hash:partition:static",
         "source-hash:partition:table",
@@ -5098,17 +5145,49 @@
       ],
       "inputs": [
         "src/markdown/**",
+        "!src/markdown/grammar/entities.browser.*",
+        "!src/markdown/grammar/**",
         "!src/markdown/live/**",
         "!src/markdown/react/**",
         "test/markdown/**",
         "test/markdown.*",
         "test/markdown-*",
+        "!test/markdown/grammar/**",
+        "!test/markdown/grammar.*",
+        "!test/markdown/grammar-*",
         "!test/markdown/live/**",
         "!test/markdown/live.*",
         "!test/markdown/live-*",
         "!test/markdown/react/**",
         "!test/markdown/react.*",
         "!test/markdown/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:markdown-grammar": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:markdown-grammar",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/markdown/grammar/**",
+        "!src/markdown/grammar/entities.browser.*",
+        "test/markdown/grammar/**",
+        "test/markdown/grammar.*",
+        "test/markdown/grammar-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5178,7 +5257,9 @@
     "test:partition:math": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:html-server",
         "source-hash:partition:media",
+        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -5565,6 +5646,7 @@
         "!src/html/html-scan.*",
         "!src/html/render-batch.*",
         "!src/html/static-html.*",
+        "!src/markdown/grammar/entities.browser.*",
         "!src/react/index.*",
         "!src/subpaths/anchors/react/clip.*",
         "!src/subpaths/anchors/react/geometry.*",
@@ -5663,6 +5745,7 @@
         "!src/explainer/**",
         "!src/history/**",
         "!src/html/**",
+        "!src/html/engine/**",
         "!src/html/server/**",
         "!src/interchange/**",
         "!src/format-blocks/**",
@@ -5680,6 +5763,7 @@
         "!src/features/lock/**",
         "!src/features/lock/react/**",
         "!src/markdown/**",
+        "!src/markdown/grammar/**",
         "!src/markdown/live/**",
         "!src/markdown/react/**",
         "!src/features/math/**",
@@ -5913,6 +5997,9 @@
         "!test/html/**",
         "!test/html.*",
         "!test/html-*",
+        "!test/html/engine/**",
+        "!test/html/engine.*",
+        "!test/html/engine-*",
         "!test/html/server/**",
         "!test/html/server.*",
         "!test/html/server-*",
@@ -5964,6 +6051,9 @@
         "!test/markdown/**",
         "!test/markdown.*",
         "!test/markdown-*",
+        "!test/markdown/grammar/**",
+        "!test/markdown/grammar.*",
+        "!test/markdown/grammar-*",
         "!test/markdown/live/**",
         "!test/markdown/live.*",
         "!test/markdown/live-*",
@@ -6728,6 +6818,7 @@
         "source-hash:partition:docx-import",
         "source-hash:partition:docx-paste",
         "source-hash:partition:field",
+        "source-hash:partition:html-server",
         "source-hash:partition:labs-board",
         "source-hash:partition:labs-ink",
         "source-hash:partition:lock",

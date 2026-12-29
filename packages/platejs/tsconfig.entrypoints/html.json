@@ -22,6 +22,7 @@
     "../src/html/html-scan.*",
     "../src/html/render-batch.*",
     "../src/html/static-html.*",
+    "../src/html/engine/**/*",
     "../src/html/server/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
@@ -36,6 +37,9 @@
     },
     {
       "path": "./dom.json"
+    },
+    {
+      "path": "./html-engine.json"
     },
     {
       "path": "./interchange.json"

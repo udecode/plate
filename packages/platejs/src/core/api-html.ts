@@ -78,6 +78,12 @@ export type HtmlDiagnostic =
         severity: 'warning';
       }>)
   | (HtmlDiagnosticContext &
+      HtmlPolicyDiagnostic<{
+        code: 'html-malformed-text';
+        impact: 'lossy';
+        message: string;
+      }>)
+  | (HtmlDiagnosticContext &
       Readonly<{
         actual: number;
         code: 'html-limit-exceeded';
@@ -98,17 +104,6 @@ export type HtmlDiagnostic =
         message: string;
         schema?: unknown;
         severity: 'error';
-      }>)
-  | (HtmlDiagnosticContext &
-      HtmlPolicyDiagnostic<{
-        action: 'dropped' | 'replaced' | 'unwrapped';
-        code: 'html-schema-repair';
-        impact: 'lossless' | 'lossy';
-        inputs: readonly HtmlModelLocation[];
-        message: string;
-        outputs: readonly HtmlModelLocation[];
-        owner: 'document' | 'grammar' | 'property' | 'representation';
-        repair: string;
       }>)
   | (HtmlDiagnosticContext &
       HtmlPolicyDiagnostic<{

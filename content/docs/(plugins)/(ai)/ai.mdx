@@ -108,10 +108,10 @@ For a shared application credential, authenticate and authorize each request, en
 
 ### Installation
 
-Install the core package and Markdown peers for `platejs/ai` and `platejs/ai/react`:
+Install the core package and `entities`, which `platejs/markdown` needs outside a browser, such as during server rendering:
 
 ```bash
-npm install platejs remark-parse remark-stringify unified
+npm install platejs entities
 ```
 
 `platejs/ai` and `platejs/ai/react` have no AI SDK dependency. When using the copied `use-chat`, `agent-chat`, and `ai-api` files, install the AI SDK v7 packages in your application:

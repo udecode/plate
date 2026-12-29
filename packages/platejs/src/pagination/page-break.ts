@@ -339,5 +339,5 @@ export const PageBreakPlugin =
       }),
     ],
     key: PAGE_BREAK_TYPE,
-    options: {},
+    options: { shortcuts: undefined },
   });

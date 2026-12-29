@@ -135,8 +135,14 @@ export function mediaNode(type: MediaKind) {
 }
 function decodeImage(image: HtmlElement, figure: HtmlElement | undefined) {
   const attrs = image.attributes;
-  const naturalWidth = Number(attrs['data-editor-html-natural-width']);
-  const naturalHeight = Number(attrs['data-editor-html-natural-height']);
+  // Beside a figure that says how wide it is, the image says its own size.
+  const own = figure?.style.width ? attrs : {};
+  const naturalWidth = Number(
+    attrs['data-editor-html-natural-width'] ?? own.width
+  );
+  const naturalHeight = Number(
+    attrs['data-editor-html-natural-height'] ?? own.height
+  );
   const width = Number(attrs.width);
   const wrap =
     figure?.attributes['data-editor-html-wrap'] ?? figure?.style.float;
@@ -159,6 +165,7 @@ function decodeImage(image: HtmlElement, figure: HtmlElement | undefined) {
   const focus = { x, y };
   return {
     ...(attrs.alt ? { alt: attrs.alt } : {}),
+    ...(attrs.title ? { title: attrs.title } : {}),
     ...(isPositiveSafeInteger(naturalHeight) ? { naturalHeight } : {}),
     ...(isPositiveSafeInteger(naturalWidth) ? { naturalWidth } : {}),
     ...(isPositiveSafeInteger(width) && width !== naturalWidth
@@ -301,6 +308,7 @@ export function mediaFormats(type: MediaKind) {
         if (type === 'image') {
           attrs +=
             attribute('alt', node.alt) +
+            attribute('title', node.title || undefined) +
             attribute('width', node.naturalWidth) +
             attribute('height', node.naturalHeight) +
             attribute('data-editor-html-natural-width', node.naturalWidth) +

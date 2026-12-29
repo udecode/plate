@@ -18,7 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/dom/**/*"],
+  "include": ["../src/dom/**/*", "../src/markdown/grammar/entities.browser.*"],
   "references": [
     {
       "path": "./core.json"

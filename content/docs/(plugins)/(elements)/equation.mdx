@@ -68,7 +68,7 @@ export const editor = createEditor({
 | `math` | Registry | Adds block and inline React plugins with input rules and the editable equation elements. |
 | `math-static` | Registry | Adds static equation elements for read-only rendering. |
 | `equation-toolbar-button` | Registry UI | Inserts inline equations from the toolbar. |
-| `platejs/markdown` | Package | Runs the equation plugins' Markdown mappings when `MarkdownPlugin` is configured with `remark-math`. |
+| `platejs/markdown` | Package | Runs the equation plugins' Markdown mappings when `MarkdownPlugin` is configured with `syntax: { math: true }`. |
 | `platejs/docx` | Package | Exports equations as Word math. See [DOCX](/docs/docx). |
 
 `platejs` load no KaTeX. The `math` and `math-static` components and `platejs/docx` import `katex`, so install it wherever one of them runs.
@@ -196,7 +196,7 @@ KaTeX is configured with `throwOnError: false`, `strict: 'warn'`, and `trust: fa
 
 ## Markdown
 
-The equation plugins own the Markdown mapping. `EquationPlugin` maps `equation` to the `math` node and `InlineEquationPlugin` maps `inlineEquation` to `inlineMath`. `MarkdownPlugin` from `platejs/markdown` runs those mappings once `remark-math` is in its remark plugins, as the registry `MarkdownKit` configures it.
+The equation plugins own the Markdown mapping. `EquationPlugin` maps `equation` to the `math` node and `InlineEquationPlugin` maps `inlineEquation` to `inlineMath`. `MarkdownPlugin` from `platejs/markdown` reads and writes math once `syntax: { math: true }` is set, as in the registry `MarkdownKit`.
 
 ```mdx
 Inline $x+1$ math

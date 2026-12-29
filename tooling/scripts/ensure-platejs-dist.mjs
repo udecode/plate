@@ -102,9 +102,7 @@ export function hasOrphanPlateDistFiles(root = REPO_ROOT) {
     const [current, prefix] = stack.pop();
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       if (entry.name === '.DS_Store') continue;
-      if (!prefix && (entry.name === 'esm' || entry.name === 'vendor')) {
-        continue;
-      }
+      if (!prefix && entry.name === 'esm') continue;
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         stack.push([join(current, entry.name), rel]);

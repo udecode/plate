@@ -238,7 +238,7 @@ export const platejsEntrypointsAF = {
   'features-basic': headless(
     privateDirectory(
       'features/basic',
-      ['authored', 'core', 'dom', 'interchange'],
+      ['authored', 'core', 'dom', 'html/engine', 'interchange'],
       []
     )
   ),
@@ -256,7 +256,7 @@ export const platejsEntrypointsAF = {
   footnote: headless(
     privateDirectory(
       'features/footnote',
-      ['core', 'labs/lens', 'pagination-core'],
+      ['core', 'html/engine', 'labs/lens', 'pagination-core'],
       []
     )
   ),

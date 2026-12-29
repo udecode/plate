@@ -296,6 +296,7 @@ export function deriveRegistryDependencies(
             entrypointName: initialTarget.entrypointName,
             getPackageName,
             hasDagCandidatePeers,
+            packageManifests,
             packageName: initialTarget.packageName,
             packageRootBase,
             resolvedFileCache,

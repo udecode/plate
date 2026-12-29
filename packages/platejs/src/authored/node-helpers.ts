@@ -30,7 +30,7 @@ import {
   isReviewMarkKey,
 } from './verdict-helpers';
 
-export { getDocRootNodes, isReviewMarkKey };
+export { getDocRootNodes };
 
 export function getAuthoredEntries(
   node: unknown

@@ -1771,8 +1771,17 @@
       ]
     },
     "live-markdown": {
-      "count": 14,
+      "count": 15,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "LMD-03",
+              "text": "Matches a newly opened view after every random edit, seed %d"
+            }
+          ],
+          "title": "Live Markdown decorations"
+        },
         {
           "items": [
             {

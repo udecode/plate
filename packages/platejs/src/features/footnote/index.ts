@@ -53,9 +53,7 @@ import { escapeHtmlAttr } from '../../core/render-values';
 import { wrapProjectedTransaction } from '../../lens/scope-projection';
 import {
   createFootnoteDefinitionHtmlRule,
-  createFootnoteDefinitionMarkdownRule,
   createFootnoteReferenceHtmlRule,
-  createFootnoteReferenceMarkdownRule,
   defaultFootnoteTransferFormat,
 } from './codecs';
 import { footnoteInsert } from './commands';
@@ -280,7 +278,6 @@ export const FootnotePlugin = defineBuiltinPlugin<FootnotePluginOptions>({
         type: refType,
       }),
       createFootnoteReferenceHtmlRule(refType),
-      createFootnoteReferenceMarkdownRule(),
       provide(dataTransferFormatFacet, defaultFootnoteTransferFormat),
       provide(renderStaticFacet, {
         options: options as Readonly<Record<string, unknown>>,
@@ -630,7 +627,6 @@ export const FootnoteDefinitionPlugin =
           type: 'footnoteDefinition',
         }),
         createFootnoteDefinitionHtmlRule(),
-        createFootnoteDefinitionMarkdownRule(),
         provide(renderStaticFacet, {
           options: options as Readonly<Record<string, unknown>>,
           render: (node, childrenHtml) => {

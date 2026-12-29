@@ -10,7 +10,7 @@ docs:
 
 <ComponentPreview name="footnote-demo" caption="Click a footnote marker or insert a new footnote to jump between inline references and numbered notes." />
 
-Footnote turns GFM footnote markup (`[^1]` references and `[^1]: text` definitions) into dedicated Plate nodes you can insert, repair, and jump between. The reference is an inline void `<sup>`; the definition is a block at the end of the document. Paired with `MarkdownPlugin` and `remark-gfm`, references and definitions round-trip as real footnote markdown instead of fallback text.
+Footnote turns GFM footnote markup (`[^1]` references and `[^1]: text` definitions) into dedicated Plate nodes you can insert, repair, and jump between. The reference is an inline void `<sup>`; the definition is a block at the end of the document. With GFM turned on in `MarkdownPlugin`, references and definitions round-trip as real footnote markdown instead of fallback text.
 
 <PackageInfo>
 
@@ -67,12 +67,12 @@ const editor = createEditor({
 ### Installation
 
 ```bash
-npm install platejs remark-gfm remark-parse remark-stringify unified
+npm install platejs entities
 ```
 
 ### Add plugins
 
-Add the inline reference and block definition. Pair the footnote plugins with `MarkdownPlugin` and `remark-gfm` so `[^1]` round-trips correctly.
+Add the inline reference and block definition. Turn on GFM in `MarkdownPlugin` so `[^1]` round-trips as a footnote.
 
 ```tsx
 import {
@@ -81,18 +81,13 @@ import {
   FootnotePlugin,
 } from 'platejs/react';
 import { MarkdownPlugin } from 'platejs/markdown';
-import remarkGfm from 'remark-gfm';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     FootnotePlugin,
     FootnoteDefinitionPlugin,
-    MarkdownPlugin.configure({
-      initialState: {
-        remarkPlugins: [remarkGfm],
-      },
-    }),
+    MarkdownPlugin.configure({ syntax: { gfm: true } }),
   ],
 });
 ```
@@ -276,7 +271,7 @@ covers a whole note keeps it, and a dragged note lands where it is dropped.
 
 ### Round-trip Markdown
 
-With `remark-gfm` configured, references serialize as `[^1]` and definitions as
+With `syntax: { gfm: true }`, references serialize as `[^1]` and definitions as
 `[^1]: text`. Refs that Markdown would read as one label, such as `A` and `a`,
 are written as distinct labels. A reference whose definition is missing from the
 output reads back as text and reports a `markdown-unsupported-node` warning.

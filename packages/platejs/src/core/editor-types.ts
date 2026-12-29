@@ -173,10 +173,10 @@ export type EditorHtmlDiagnosticLike =
         | 'authored-uncorrected'
         | 'html-invalid-source'
         | 'html-limit-exceeded'
+        | 'html-malformed-text'
         | 'html-multiple-editor-roots'
         | 'html-parser-recovery'
         | 'html-schema-invalid'
-        | 'html-schema-repair'
         | 'html-unsafe-content'
         | 'html-unsupported-metadata'
         | 'html-unsupported-root';

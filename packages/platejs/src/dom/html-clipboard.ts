@@ -12,6 +12,7 @@ import {
   type Path,
 } from '../core';
 import { BLOCK_PHRASING_TAGS, LEAF_MARK_TAGS } from '../core/dom-html-shared';
+import type { DOMElementSpecHint } from '../core/facets';
 import { isString } from '../core/plugin-utils';
 import {
   applyInjectsToSpec,
@@ -38,10 +39,30 @@ function serializeAttrs(
   let out = '';
   if (res.className) out += ` class="${escapeHtmlAttr(res.className)}"`;
   if (res.style) out += ` style="${escapeHtmlAttr(res.style)}"`;
-  for (const [k, v] of Object.entries(res.attrs)) {
-    if (v !== undefined) out += ` ${k}="${escapeHtmlAttr(v)}"`;
+  for (const { name, value } of res.attrs.values()) {
+    out += ` ${name}="${escapeHtmlAttr(value)}"`;
   }
   return out;
+}
+
+/** The tag and attributes that an element has on the page. */
+export function clipboardElementSpec(
+  node: ElementNode,
+  path: Path,
+  plugins: CompiledPlugins | undefined,
+  schema: CompiledSchema | undefined,
+  insideInline = false
+): DOMElementSpecHint {
+  const spec =
+    plugins?.getFacet(domElementSpecFacet).get(node.type)?.(node, path) ??
+    defaultElementSpec(node, {
+      includeEditorAttrs: false,
+      insideInline,
+      schema,
+    });
+  return plugins?.getFacet(injectFacet).length && schema
+    ? applyInjectsToSpec(spec, node, path, plugins, schema)
+    : spec;
 }
 
 function serializeBasicNodeHtml(
@@ -81,17 +102,7 @@ function serializeBasicNodeHtml(
     );
     return spanAttrs ? `<span${spanAttrs}>${out}</span>` : out;
   }
-  const baseSpec =
-    plugins?.getFacet(domElementSpecFacet).get(node.type)?.(node, path) ??
-    defaultElementSpec(node, {
-      includeEditorAttrs: false,
-      insideInline,
-      schema,
-    });
-  const spec =
-    plugins?.getFacet(injectFacet).length && schema
-      ? applyInjectsToSpec(baseSpec, node, path, plugins, schema)
-      : baseSpec;
+  const spec = clipboardElementSpec(node, path, plugins, schema, insideInline);
   const tag = sanitizeTag(
     spec.tag,
     insideInline || schema?.isInline(node.type) ? 'span' : 'div'
@@ -140,19 +151,6 @@ export function parseClipboardHtmlDoc(
     doc.defaultView
   );
   return inertDoc;
-}
-
-export function renderClipboardElement(
-  editor: Editor,
-  el: ElementNode,
-  path: Path
-): string {
-  return serializeBasicNodeHtml(
-    el,
-    path,
-    editor.state.plugins,
-    editor.state.schema
-  ).replaceAll('\uFEFF', '');
 }
 
 /**

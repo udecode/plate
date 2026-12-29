@@ -203,6 +203,12 @@ export interface CompiledSchema {
   readonly isVoid: (type: ElementNode | string) => boolean;
   readonly nodes: ReadonlyMap<string, NodeSchema>;
   readonly property: (...args: any[]) => any;
+  /** Says whether loading refuses a child of a parent that has its children checked. */
+  readonly refusesChild: (
+    parentType: string,
+    childType: string,
+    allowsUnknown: boolean
+  ) => boolean;
   readonly hasContentRoots?: boolean;
   readonly hasNamedRoots?: boolean;
   readonly rootConstraint?: CompiledRootConstraint;
@@ -210,8 +216,10 @@ export interface CompiledSchema {
   readonly rootMin?: number;
   readonly validateRecord?: (collection: string, value: unknown) => void;
   readonly validateNodeProps?: (
-    node: ElementNode,
-    report?: (property: string) => void
+    node: Descendant,
+    report?: (property: string) => void,
+    parentType?: string,
+    checksTarget?: boolean
   ) => boolean;
   readonly [key: string]: unknown;
 }
@@ -225,6 +233,17 @@ export const isNamedSchemaConfig = (
   config?: SchemaIdentityConfig
 ): config is SchemaIdentityConfig & { id: string } =>
   isObj(config) && Boolean(nonEmptyString(config.id));
+/** How loading a document treats types that the schema does not declare. */
+export const loadOptions = (
+  schema: CompiledSchema,
+  pluginKeys: ReadonlySet<string>
+) =>
+  schema.unknown === 'reject'
+    ? { strictParagraph: true, unknown: 'reject' }
+    : {
+        unknown:
+          !schema.unknown && pluginKeys.has('override') ? 'reject' : 'preserve',
+      };
 export const schemaVersion = (config: SchemaIdentityConfig) =>
   typeof config.version === 'number' ? config.version : 1;
 
@@ -518,6 +537,40 @@ export function applyTreePropertyDefaults(
         const children = applyTreePropertyDefaults(n.children, schema);
         return apply(children === n.children ? n : { ...n, children });
       });
+}
+
+/**
+ * Drops what the schema refuses from the properties of a new node. It returns the
+ * name of a property that the schema asks for, because nobody can make one up.
+ */
+export function dropRefusedProperties(
+  schema: CompiledSchema,
+  node: Record<string, unknown>,
+  parentType: string | undefined,
+  onDrop: (property: string) => void
+): string | undefined {
+  for (;;) {
+    let refused: string | undefined;
+    schema.validateNodeProps?.(
+      node as unknown as Descendant,
+      (property) => {
+        refused = property;
+      },
+      parentType,
+      true
+    );
+    if (refused === undefined) return undefined;
+    if (
+      node[refused] === undefined ||
+      refused === 'children' ||
+      refused === 'text' ||
+      refused === 'type'
+    ) {
+      return refused;
+    }
+    onDrop(refused);
+    delete node[refused];
+  }
 }
 
 /** Clamps a descendant path to the first child leaf of an enclosing void node. */

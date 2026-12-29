@@ -19,20 +19,20 @@ description: 在 Node.js 中安装并配置 Plate conversion 与 document workfl
 npm install platejs
 ```
 
-只有进程需要转换 Markdown 时才安装可选 Markdown peer：
+进程需要转换 Markdown 时，再安装 `entities`，用于解码 `&copy;` 这类 HTML 字符引用：
 
 ```bash
-npm install remark-parse remark-stringify unified
+npm install entities
 ```
 
-只有进程需要解析 HTML 时才安装可选 server DOM peer：
+进程需要解析 HTML 时，再安装 `parse5`：
 
 ```bash
-npm install linkedom
+npm install parse5
 ```
 
-`platejs/html/server` 只提供 ESM。`parse5` 是 Plate 的 direct dependency；
-`linkedom` 只存在于 server graph，不会进入 browser bundle。
+两者都是 `platejs` 的可选 peer。浏览器自带 entity 解码与 HTML 解析，因此它们都不会进入
+browser bundle。`platejs/html/server` 只提供 ESM。
 
 ### 创建 headless editor
 

@@ -39,11 +39,8 @@ export const FORBIDDEN_NON_LENS_MODULES = [
   'lens-elements',
 ];
 
-export const FORBIDDEN_BROWSER_HTML_MODULES = [
-  'htmlAstBackend',
-  'parse5',
-  'entities',
-];
+/** A name with `npm:` is a package. Any other name is the start of a file name. */
+export const FORBIDDEN_BROWSER_HTML_MODULES = ['npm:parse5', 'npm:entities'];
 export const CRITICAL_VENDOR_CHUNK_RE =
   /^(?:ui-sdk|ui-vendor|tanstack-vendor)\b/u;
 
@@ -60,12 +57,12 @@ function parseMeasureConsumerOutput({ forbiddenModules, metaPath, outPath }) {
           .filter((input) => {
             const normalized = input.replaceAll('\\', '/');
             const base = path.basename(normalized);
-            return forbiddenModules.some(
-              (stem) =>
-                base === stem ||
-                base.startsWith(`${stem}.`) ||
-                base.startsWith(`${stem}-`) ||
-                normalized.includes(`/node_modules/${stem}/`)
+            return forbiddenModules.some((name) =>
+              name.startsWith('npm:')
+                ? normalized.includes(`/node_modules/${name.slice(4)}/`)
+                : base === name ||
+                  base.startsWith(`${name}.`) ||
+                  base.startsWith(`${name}-`)
             );
           })
           .sort((a, b) => a.localeCompare(b))

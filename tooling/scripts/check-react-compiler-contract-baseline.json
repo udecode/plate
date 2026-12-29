@@ -83,9 +83,6 @@
       "try {"
     ],
     "apps/www/src/registry/components/editor/ink-dock.tsx": ["try {"],
-    "apps/www/src/registry/components/editor/lazy-editor-kits.tsx": [
-      "import('remark-emoji')"
-    ],
     "apps/www/src/registry/components/editor/page-ruler.tsx": [
       "event.currentTarget.setPointerCapture?.(event.pointerId);",
       "event.currentTarget.setPointerCapture?.(event.pointerId);"

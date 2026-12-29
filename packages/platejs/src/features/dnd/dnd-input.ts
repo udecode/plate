@@ -24,6 +24,7 @@ import {
   valueGet,
 } from '../../core';
 import { getRawSession } from '../../core/commit-pipeline';
+import { decodeSlice } from '../../core/transfer-slice';
 import { isClipboardNode } from '../../dom/html-clipboard';
 import {
   stripReviewMarks,
@@ -905,7 +906,7 @@ export const handleDropTextRich: InputHandlers['handleDropTextRich'] = (
         activeSession.slicePayload ??
         ctx.decodeBuiltInClipboardSlice(dt, activeSession.html ?? '') ??
         (activeSession.fragment
-          ? ctx.decodeBuiltInClipboardSlicePayload(activeSession.fragment)
+          ? (decodeSlice(ctx.editor, activeSession.fragment)?.slice ?? null)
           : null);
       endActiveDragSession(ctx.doc);
       // native-override: relocate same-editor dragged text through model transaction instead of DOM

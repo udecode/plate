@@ -1,0 +1,14 @@
+---
+id: 2026-12-29-markdown-syntax-options
+date: 2026-12-29
+status: draft
+kind: wiring
+summary: 'Choose Markdown syntax with options instead of remark plugins'
+change: { 'type': 'source', 'date': '2026-12-29', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-29-markdown-without-remark-packages-a353a157","kind":"wiring","migrationNotes":["Replace `remarkPlugins` in your `MarkdownPlugin` settings with `syntax`, install `entities` and `node-emoji`, and remove the `remark-*` packages that your app no longer imports."]} -->
+
+- **`markdown`**, **`streaming-markdown`**, **`editor-markdown`**: Choose tables, math, CJK text and emoji names with the `syntax` option of `MarkdownPlugin` instead of installing remark plugins.

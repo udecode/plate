@@ -35,7 +35,6 @@ import {
   memoryStorage,
   type SyncServer,
 } from 'platejs/sync/server';
-import remarkGfm from 'remark-gfm';
 
 export const INITIAL_PROMPT = 'Make our festival poster';
 
@@ -91,9 +90,7 @@ export type UiSubmitResult =
     }>;
 
 const CORE_MARKDOWN_PLUGIN = MarkdownPlugin.configure({
-  initialState: {
-    remarkPlugins: [remarkGfm],
-  },
+  syntax: { gfm: true },
 });
 
 export const CORE_PLUGINS: readonly Plugin[] = [

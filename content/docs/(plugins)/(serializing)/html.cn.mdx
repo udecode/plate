@@ -87,10 +87,10 @@ if (result.ok) {
 }
 ```
 
-Node 进程需要解析 HTML 时，安装可选 server DOM peer：
+Node 进程需要解析 HTML 时，安装可选 peer `parse5`：
 
 ```bash
-npm install platejs linkedom
+npm install platejs parse5
 ```
 
 不要在 Node.js 中从 `platejs/html` 调用浏览器 parser；该入口会抛出指向

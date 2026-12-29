@@ -38,14 +38,14 @@ import {
   CLIPBOARD_SLICE_MIME,
   decodePluginTransferFormats,
   editorHtmlTransfers,
-  embeddedFragment,
   encodeEditorFragment,
   encodePluginTransferFormats,
   isPlainTextPaste,
-  parseFragment,
-  readFragmentData,
+  startTransfer,
+  writeTransfer,
 } from './transfer-formats';
 import { findElementEntry } from './transfer-plan';
+import { type ClipboardDiagnostic, readTransferSlice } from './transfer-slice';
 import type { ContentSlice } from './tree';
 import { dedupeNodeSelectionPaths, type Transaction } from './tx';
 import { isPointLike } from './tx-delete';
@@ -86,6 +86,7 @@ export interface ClipboardDataReader {
 
 /** Minimal DataTransfer-like writer for clipboard and transfer operations. */
 export interface ClipboardDataWriter {
+  readonly getData?: (type: string) => string;
   readonly setData?: (type: string, value: string) => void;
 }
 
@@ -100,7 +101,12 @@ export type ClipboardReadResult =
   | { readonly kind: 'empty' }
   | { readonly html: string; readonly kind: 'html' }
   | { readonly kind: 'markdown'; readonly markdown: string }
-  | { readonly kind: 'slice'; readonly slice: ContentSlice }
+  | {
+      /** What the editor could not take from the slice. Left out when nothing was lost. */
+      readonly diagnostics?: readonly ClipboardDiagnostic[];
+      readonly kind: 'slice';
+      readonly slice: ContentSlice;
+    }
   | { readonly kind: 'text'; readonly text: string };
 
 /** Surface clipboard operations bound to an editor runtime. */
@@ -259,18 +265,6 @@ function clipboardHtmlKind(html: string, text: string, checkLink: boolean) {
     : 'rich';
 }
 
-const decodeSlice = (raw: string) =>
-  parseFragment(
-    raw,
-    (p) =>
-      isObj(p) && !Array.isArray(p)
-        ? isObj(p.slice) && !Array.isArray(p.slice)
-          ? p.slice
-          : p
-        : null,
-    true
-  ) as ContentSlice | null;
-
 const SURFACE_CLIPBOARD_CACHE =
   /*#__PURE__*/
   new WeakMap<EditorSurfaceRuntime, SurfaceClipboardOps>();
@@ -371,33 +365,28 @@ function buildSurfaceClipboard(rt: EditorSurfaceRuntime): SurfaceClipboardOps {
   const readSlice = (dt?: ClipboardDataReader): ClipboardReadResult => {
     if (!dt?.getData) return { kind: 'empty' };
     const get = dt.getData.bind(dt);
-    const raw = readFragmentData(get);
-    const slice = raw && decodeSlice(raw);
-    if (slice) return { kind: 'slice', slice };
-    const html = get('text/html');
-    if (html) {
-      const parsed = embeddedFragment(html);
-      const decoded = parsed && decodeSlice(parsed);
-      return decoded
-        ? { kind: 'slice', slice: decoded }
-        : { html, kind: 'html' };
+    const received = readTransferSlice(ed(), get);
+    if (received) {
+      const { diagnostics, slice } = received;
+      return {
+        kind: 'slice',
+        slice,
+        ...(diagnostics.length ? { diagnostics } : {}),
+      };
     }
+    const html = get('text/html');
+    if (html) return { html, kind: 'html' };
     const markdown = get('text/markdown');
     if (markdown) return { kind: 'markdown', markdown };
     const text = get('text/plain');
     return text ? { kind: 'text', text } : { kind: 'empty' };
   };
 
-  const writeSlice = (
-    dt?: ClipboardDataWriter,
-    options?: WriteClipboardSliceOptions | ContentSlice
-  ) => {
-    if (!dt?.setData) return;
-    const rawOpts = options as WriteClipboardSliceOptions | undefined;
-    const slice =
-      rawOpts && 'slice' in rawOpts ? rawOpts.slice : (options as unknown);
-    if (!isObj(slice)) return;
-    const formats = rawOpts?.formats;
+  const encodeSlice = (
+    slice: object & { readonly content?: unknown; readonly fragment?: unknown },
+    formats?: WriteClipboardSliceOptions['formats']
+  ): Map<string, string> => {
+    const data = new Map<string, string>();
     const sliceNodes: readonly Descendant[] = Array.isArray(slice.content)
       ? slice.content
       : Array.isArray(slice.fragment)
@@ -415,10 +404,10 @@ function buildSurfaceClipboard(rt: EditorSurfaceRuntime): SurfaceClipboardOps {
       htmlPort?.serialize({ children: sliceNodes }).data ??
       null;
     const encodedFrag = encodeEditorFragment({ slice, version: 1 });
-    dt.setData(CLIPBOARD_SLICE_MIME, json);
-    dt.setData(CLIPBOARD_FRAGMENT_MIME, json);
-    dt.setData('application/x-editor-fragment', encodedFrag);
-    dt.setData(
+    data.set(CLIPBOARD_SLICE_MIME, json);
+    data.set(CLIPBOARD_FRAGMENT_MIME, json);
+    data.set('application/x-editor-fragment', encodedFrag);
+    data.set(
       'text/plain',
       formats?.['text/plain'] ??
         extractPlainText(
@@ -431,17 +420,35 @@ function buildSurfaceClipboard(rt: EditorSurfaceRuntime): SurfaceClipboardOps {
         )
     );
     if (baseHtml !== null) {
-      dt.setData(
+      data.set(
         'text/html',
         `<div ${CLIPBOARD_SLICE_ATTR}="${escapeHtmlAttr(json)}" data-editor-fragment="${encodedFrag}" data-editor-fragment-format="x-editor-fragment">${baseHtml}</div>`
       );
     }
-    encodePluginTransferFormats(editor, dt, slice);
-    if (formats) {
-      for (const [mime, value] of Object.entries(formats)) {
-        if (!RESERVED_MIMES.has(mime)) dt.setData(mime, value);
-      }
+    encodePluginTransferFormats(
+      editor,
+      { setData: (mime, value) => data.set(mime, value) },
+      slice
+    );
+    for (const [mime, value] of Object.entries(formats ?? {})) {
+      if (!RESERVED_MIMES.has(mime)) data.set(mime, value);
     }
+    return data;
+  };
+
+  const writeSlice = (
+    dt?: ClipboardDataWriter,
+    options?: WriteClipboardSliceOptions | ContentSlice
+  ) => {
+    if (!dt?.setData) return;
+    const rawOpts = options as WriteClipboardSliceOptions | undefined;
+    const slice =
+      rawOpts && 'slice' in rawOpts ? rawOpts.slice : (options as unknown);
+    if (!isObj(slice)) return;
+    writeTransfer(
+      dt,
+      startTransfer(ed(), encodeSlice(slice, rawOpts?.formats), 'copy')
+    );
   };
 
   const isSetRoot = () =>
@@ -501,19 +508,26 @@ function buildSurfaceClipboard(rt: EditorSurfaceRuntime): SurfaceClipboardOps {
         const k = nodeKey(cur, p, cutRoot);
         return k !== null ? [String(k)] : [];
       });
-      const cap: Record<string, string> = {};
-      writeSlice({ setData: (t, v) => (cap[t] = v) }, { slice: exported });
-      const plain = cap['text/plain'] ?? '';
-      const rawHtml = cap['text/html'] ?? '';
+      const data = encodeSlice(exported);
+      const plain = data.get('text/plain') ?? '';
+      const rawHtml = data.get('text/html') ?? '';
       const cutId = `cut_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
       const cutHtml = rawHtml.startsWith('<div ')
         ? rawHtml.replace('<div ', `<div data-editor-cut="${cutId}" `)
-        : `<div data-editor-fragment="${escapeHtmlAttr(cap['application/x-editor-fragment'])}" data-editor-cut="${cutId}" ${CLIPBOARD_SLICE_ATTR}="${escapeHtmlAttr(cap[CLIPBOARD_SLICE_MIME])}">${rawHtml}</div>`;
+        : `<div data-editor-fragment="${escapeHtmlAttr(data.get('application/x-editor-fragment') ?? '')}" data-editor-cut="${cutId}" ${CLIPBOARD_SLICE_ATTR}="${escapeHtmlAttr(data.get(CLIPBOARD_SLICE_MIME) ?? '')}">${rawHtml}</div>`;
       const editable = (
         rt.isDestroyed() ? undefined : cur.getPort(DOMHostPort)?.editable()
       ) as ResolvedDOMElement | null | undefined;
       const win = editable?.ownerDocument?.defaultView;
       const cb = win?.navigator?.clipboard;
+      const { finish } = startTransfer(
+        cur,
+        new Map([
+          ['text/html', cutHtml],
+          ['text/plain', plain],
+        ]),
+        'cut'
+      );
       try {
         if (
           cb &&
@@ -528,11 +542,14 @@ function buildSurfaceClipboard(rt: EditorSurfaceRuntime): SurfaceClipboardOps {
               'text/plain': blob('text/plain', plain),
             }),
           ]);
+          finish(true);
         } else if (cb && isFunction(Reflect.get(cb, 'writeText'))) {
           await cb.writeText(plain);
         } else return false;
       } catch {
         return false;
+      } finally {
+        finish(false);
       }
       if (rt.isWriteBlocked()) return false;
       const resolved = keys.flatMap((k) => {

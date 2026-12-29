@@ -22,6 +22,7 @@ export type ImportDiagnosticCode =
   | 'dropped-property'
   | 'fallback-block'
   | 'limit-exceeded'
+  | 'malformed-text'
   | 'schema-repair'
   | 'unsafe-url'
   | 'unsupported-node';

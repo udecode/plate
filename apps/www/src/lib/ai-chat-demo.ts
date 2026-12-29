@@ -210,7 +210,7 @@ export function commandDemoConfig(body: AICommandRequestBody): AiSeedConfig {
   };
 }
 
-// remark-stringify writes a trailing space as a hex character reference, &#x20;.
+// Markdown can only hold a trailing space as a character reference, &#x20;.
 const extractCopilotPrefix = (prompt: string) => {
   const prefixMatch = /<prefix>\n([\s\S]*?)\n<\/prefix>/.exec(prompt);
 

@@ -98,10 +98,10 @@ export function AIEditor() {
 
 ### 安装
 
-安装 `platejs/ai` 和 `platejs/ai/react` 所需的核心包与 Markdown 对等依赖：
+安装核心包与 `entities`。`platejs/markdown` 在浏览器之外（例如服务端渲染）需要 `entities`：
 
 ```bash
-npm install platejs remark-parse remark-stringify unified
+npm install platejs entities
 ```
 
 `platejs/ai` 与 `platejs/ai/react` 不依赖任何 AI SDK。使用复制的 `use-chat`、`agent-chat` 和 `ai-api` 文件时，在应用中安装 AI SDK v7 依赖：

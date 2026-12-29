@@ -199,6 +199,9 @@ const runFullProgram = async () => {
             runOptions
           );
 
+          for (const warning of result.warnings) {
+            process.stderr.write(`warning stdin ${warning}\n`);
+          }
           if (options.check) {
             process.stderr.write(
               `${result.changed ? 'change' : 'current'} stdin${result.applied.length > 0 ? ` (${result.applied.join(' -> ')})` : ''}\n`
@@ -224,10 +227,13 @@ const runFullProgram = async () => {
         process.stdout.write(
           `${verb} ${result.changed} of ${result.files.length} document${result.files.length === 1 ? '' : 's'}\n`
         );
-        result.files.forEach(({ applied, changed, path }) => {
+        result.files.forEach(({ applied, changed, path, warnings }) => {
           process.stdout.write(
             `  ${changed ? 'change' : 'current'} ${displayPath(path)}${applied.length > 0 ? ` (${applied.join(' -> ')})` : ''}\n`
           );
+          for (const warning of warnings) {
+            process.stderr.write(`  warning ${displayPath(path)} ${warning}\n`);
+          }
         });
         if (options.check && result.changed > 0) process.exitCode = 1;
       }

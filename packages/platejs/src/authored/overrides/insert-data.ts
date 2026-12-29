@@ -1,6 +1,7 @@
 import {
   AuthoredPolicyPort,
   type CommandOverrideHandler,
+  type ContentSlice,
   type Descendant,
   getNodeAtDoc,
   type InsertDataInput,
@@ -14,6 +15,7 @@ import {
   valueGet,
 } from '../../core';
 import { isPlainTextPaste } from '../../core/transfer-formats';
+import { readTransferSlice } from '../../core/transfer-slice';
 import { resolveEditorFromTarget } from '../../core/tx-internal';
 import { getEditorViewAuthored } from '../../core/view-authored-state';
 import type { AuthoredApi } from '../contracts';
@@ -24,13 +26,9 @@ import {
   isStruckNode,
   isVoidElementLike,
   makeCollapsedTextSel,
+  stripReviewMarksFromNode,
 } from '../node-helpers';
-import {
-  type DecodedEditorFragmentSlice,
-  decodeEditorFragmentHtml,
-  type PasteTracker,
-  PORT_PASTE_STATE,
-} from '../paste';
+import { type PasteTracker, PORT_PASTE_STATE } from '../paste';
 
 const withPasteTracker = <T>(
   tracker: PasteTracker | undefined,
@@ -184,7 +182,7 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
   };
 
   const replaceDecodedSlice = (
-    slice: DecodedEditorFragmentSlice,
+    slice: ContentSlice,
     tracker: PasteTracker | undefined
   ): boolean =>
     withPasteTracker(tracker, () => {
@@ -205,12 +203,29 @@ export const authoredInsertDataOverride: CommandOverrideHandler<
     isSuggestingNow() &&
     html.includes('data-editor-fragment=')
   ) {
-    const decoded = decodeEditorFragmentHtml(html);
-    if (decoded) {
-      const handled =
-        decoded.roots !== undefined
-          ? replaceDecodedSlice(decoded, tracker)
-          : insertDecodedFragment(decoded.content, tracker);
+    const slice = readTransferSlice(
+      editor,
+      (type) => dt?.getData?.(type) ?? ''
+    )?.slice;
+    if (slice) {
+      const strip = (nodes: readonly Descendant[]) =>
+        nodes.map(stripReviewMarksFromNode);
+      const content = strip(slice.content);
+      const handled = slice.roots
+        ? replaceDecodedSlice(
+            {
+              ...slice,
+              content,
+              roots: Object.fromEntries(
+                Object.entries(slice.roots).map(([key, nodes]) => [
+                  key,
+                  strip(nodes),
+                ])
+              ),
+            },
+            tracker
+          )
+        : insertDecodedFragment(content, tracker);
       if (handled) return true;
     }
   }

@@ -11,6 +11,7 @@ import {
 import { hasCommandOverrides, runCommandWithBase } from '../core/command';
 import { inputStages } from '../core/input-stages';
 import { TABLE_CELL_TYPES, TABLE_ROW_TYPES } from '../core/selected-cells';
+import { forgetTransfer } from '../core/transfer-formats';
 import {
   findEnclosingBlockEl,
   findFirstLeafPath,
@@ -222,6 +223,7 @@ export const mountClipboard: MountTransfer = (m) => {
   return {
     destroy() {
       if (last === editable) last = null;
+      forgetTransfer(editor);
       unregister?.();
       pointer?.destroy();
     },

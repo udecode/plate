@@ -14,6 +14,9 @@ export interface ClipboardSlice {
   readonly roots?: Readonly<Record<string, readonly C.Descendant[]>>;
 }
 
+export type OutgoingData = Pick<DataTransfer, 'setData'> &
+  Partial<Pick<DataTransfer, 'getData'>>;
+
 export interface InputClipboardContext extends TransferMount {
   readonly ORIGIN_PASTE: string;
   readonly blockPath: (path: C.Path) => C.Path;
@@ -98,9 +101,6 @@ export interface InputClipboardController {
     clipboardData: DataTransfer | null | undefined,
     html?: string
   ) => ClipboardSlice | null;
-  readonly decodeBuiltInClipboardSlicePayload: (
-    raw: string
-  ) => ClipboardSlice | null;
   readonly editorSupportsRichHtml: () => boolean;
   readonly extractCopySlice: (overrideRoot?: string) => ClipboardSlice | null;
   readonly getUploadSubmitFn: () =>
@@ -122,10 +122,12 @@ export interface InputClipboardController {
     rawSel: C.Selection | null
   ) => boolean;
   readonly writeCopyPayloadToClipboard: (
-    clipboardData: DataTransfer | null
+    clipboardData: DataTransfer | null,
+    operation: 'copy' | 'cut' | 'drag'
   ) => boolean;
   readonly writeSliceToClipboardData: (
-    clipboardData: Pick<DataTransfer, 'setData'> | null | undefined,
-    slice: ClipboardSlice
+    clipboardData: OutgoingData | null | undefined,
+    slice: ClipboardSlice,
+    operation: 'copy' | 'cut' | 'drag'
   ) => boolean;
 }

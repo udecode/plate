@@ -1,4 +1,4 @@
-import type { Descendant, Editor, ElementNode } from '../core';
+import type { Descendant, ElementNode } from '../core';
 
 export type ResolvedListLevel = Readonly<{
   label?: string;
@@ -7,29 +7,19 @@ export type ResolvedListLevel = Readonly<{
   style?: string;
 }>;
 export type ResolvedListLevels = Readonly<Record<string, ResolvedListLevel>>;
+/** What stands in front of a list item. */
+export type ListMarker = Readonly<{
+  cssStyle: string;
+  ordinal: number | undefined;
+  type: 'bulleted' | 'numbered' | 'task';
+}>;
+/** Reads the marker of a block among all blocks of its root. */
 export type ListMarkerReader = (
   nodes: readonly Descendant[],
   node: ElementNode
-) =>
-  | Readonly<{
-      cssStyle: string;
-      ordinal: number | undefined;
-      type: 'bulleted' | 'numbered' | 'task';
-    }>
-  | undefined;
-export type ListHtmlActivator = (
-  editor: Editor,
-  resolveMarker?: ListMarkerReader
-) => (() => void) | undefined;
-
-const markers =
-  /*#__PURE__*/
-  new WeakMap<Editor, ListMarkerReader>();
-export const setListMarkerReader = (e: Editor, r?: ListMarkerReader) => {
-  if (r) markers.set(e, r);
-  else markers.delete(e);
-};
-export const getListMarkerReader = (e: Editor) => markers.get(e);
+) => ListMarker | undefined;
+/** The contribution with which a list plugin gives HTML its markers. */
+export const LIST_MARKER = 'html.list-marker';
 
 export const listKind = (
   el: ElementNode

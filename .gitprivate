@@ -131,6 +131,7 @@ vitest.config.*
 /config/plite-test-jsx*
 /tooling/e2e/
 /tooling/device/
+/tooling/gauntlet/
 /tooling/scripts/check-harness.ts
 /tooling/ime/
 /tooling/plite/donor/
