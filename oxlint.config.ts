@@ -681,6 +681,8 @@ const config = defineConfig({
       files: [
         'packages/*/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
         'apps/*/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+        'private-apps/*/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
+        'private-apps/*/apps/*/src/**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}',
       ],
       excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
       rules: {
