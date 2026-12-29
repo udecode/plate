@@ -1,6 +1,5 @@
 import type { Descendant, DocumentValue } from '../core';
 import type {
-  HtmlAuthoredProjectionDiagnostic,
   HtmlDiagnostic,
   HtmlDocumentParseResult,
   HtmlErrorDiagnostic,
@@ -13,7 +12,6 @@ import type {
 } from '../core/api-html';
 
 export type {
-  HtmlAuthoredProjectionDiagnostic,
   HtmlDiagnostic,
   HtmlDocumentParseResult,
   HtmlErrorDiagnostic,
@@ -25,55 +23,44 @@ export type {
   HtmlWarningDiagnostic,
 };
 
-/** Options for standalone HTML parsing via `parseHtml`. */
+/** Options for HTML parsing via `parseHtml`. */
 export type HtmlParseOptions = Readonly<{
   collapseWhitespace?: boolean;
   limits?: Partial<HtmlParseLimits>;
   lossPolicy?: 'allow' | 'reject';
   plugins?: readonly unknown[];
   schema?: unknown;
+  slice?: boolean;
 }>;
 
-/** Options for standalone HTML serialization via `serializeHtml`. */
+/** Options for HTML serialization via `serializeHtml`. */
 export type HtmlSerializeOptions = Readonly<{
+  document?: DocumentValue | readonly Descendant[];
+  includeEditorAttrs?: boolean;
   lossPolicy?: 'allow' | 'reject';
   plugins?: readonly unknown[];
   projection?: 'accepted' | 'proposed';
   schema?: unknown;
 }>;
 
-/** HTML parsing options accepted by the editor HTML plugin API. */
-export type HtmlEditorParseOptions = Omit<
-  HtmlParseOptions,
-  'plugins' | 'schema'
->;
-
-/** Options controlling document source, projection, and loss policy for HTML serialization. */
-export type HtmlEditorSerializeOptions = Readonly<{
-  document?: DocumentValue;
-  lossPolicy?: 'allow' | 'reject';
-  projection?: 'accepted' | 'proposed';
-}>;
-
-/** Public HTML parsing and serialization API exposed by `HtmlPlugin`. */
 export type HtmlApi = Readonly<{
   deserialize: (html: string) => Descendant[];
   parse: (
     source: string,
-    options?: HtmlEditorParseOptions
+    options?: HtmlParseOptions
   ) => HtmlDocumentParseResult;
   parseDocument: (
     source: string,
-    options?: HtmlEditorParseOptions
+    options?: HtmlParseOptions
   ) => HtmlDocumentParseResult;
   parseSlice: (
     source: string,
-    options?: HtmlEditorParseOptions
+    options?: HtmlParseOptions
   ) => HtmlSliceParseResult;
   serialize: (
     sourceOrOptions?:
       | DocumentValue
-      | HtmlEditorSerializeOptions
+      | HtmlSerializeOptions
       | readonly Descendant[]
   ) => HtmlSerializeResult;
 }>;

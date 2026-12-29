@@ -1,5 +1,5 @@
 import { decodeHtmlEntities } from '../../core/render-values';
-import { readHtmlTree } from '../../html/html-parse';
+import { readHtmlTree } from '../../html/engine/node';
 import type { MathmlElementLike } from './mathmlTokens.internal';
 
 /** The names that MathML gives to characters. A browser knows them, this file has no other source. */

@@ -45,7 +45,6 @@
       "platejs/field/react": ["../platejs/src/features/field/react/index.ts"],
       "platejs/history": ["../platejs/src/history/index.ts"],
       "platejs/html": ["../platejs/src/html/index.ts"],
-      "platejs/html/server": ["../platejs/src/html/server/index.ts"],
       "platejs/labs/ai/canvas": ["../platejs/src/ai/canvas/index.ts"],
       "platejs/labs/ai/policy": ["../platejs/src/ai/policy/index.ts"],
       "platejs/labs/approvals": ["../platejs/src/approvals/index.ts"],

@@ -2,7 +2,7 @@ import { performance } from 'node:perf_hooks';
 
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 
-import { HtmlPlugin, htmlParseSlice, parseHtml } from '../../../src/html';
+import { HtmlPlugin, parseHtml } from '../../../src/html';
 import {
   BlockquotePlugin,
   BoldPlugin,
@@ -111,7 +111,10 @@ const pluginsWithList = [...plugins, ListPlugin];
 
 // Verify zero content loss upfront
 const verifyEditor = createEditor({ plugins });
-const sliceRes = htmlParseSlice(verifyEditor, html, { lossPolicy: 'allow' });
+const sliceRes = parseHtml(html, verifyEditor, {
+  lossPolicy: 'allow',
+  slice: true,
+});
 if (!sliceRes.ok) {
   throw new Error(
     `Slice parse failed: ${JSON.stringify(sliceRes.diagnostics)}`
@@ -146,13 +149,19 @@ const results = [
     }
   }),
   measure('htmlParseSlice(200-blocks, rich)', 3, 25, () => {
-    const r = htmlParseSlice(editorForSlice, html, { lossPolicy: 'allow' });
+    const r = parseHtml(html, editorForSlice, {
+      lossPolicy: 'allow',
+      slice: true,
+    });
     if (!r.ok || r.slice.content.length < blockCount) {
       throw new Error('htmlParseSlice content loss');
     }
   }),
   measure('htmlParseSlice(200-blocks, rich+list)', 3, 25, () => {
-    const r = htmlParseSlice(editorForListSlice, html, { lossPolicy: 'allow' });
+    const r = parseHtml(html, editorForListSlice, {
+      lossPolicy: 'allow',
+      slice: true,
+    });
     if (!r.ok || r.slice.content.length < blockCount) {
       throw new Error('htmlParseSlice+list content loss');
     }

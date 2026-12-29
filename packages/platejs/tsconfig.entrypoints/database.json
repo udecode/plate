@@ -28,6 +28,9 @@
     },
     {
       "path": "./history.json"
+    },
+    {
+      "path": "./html-engine.json"
     }
   ]
 }

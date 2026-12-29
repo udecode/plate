@@ -8,7 +8,7 @@ HTML conversion has two jobs:
 - Parse semantic HTML into a complete `EditorDocumentValue` or a closed insertion `ContentSlice`.
 - Serialize a schema-valid Plate document into semantic HTML.
 
-Use `platejs/html` in the browser (powered by native inert `DOMParser` / `<template>` so browser bundles do not include `parse5`), `platejs/html/server` when a browser caller explicitly wants `parse5` parser-recovery diagnostics and UTF-16 code-unit source locations, and `platejs/html/server` in Node.js. Static React rendering is a separate presentation job owned by [`platejs/static`](/docs/static).
+Use `platejs/html` across browsers, Node.js, and Workers. Browser builds resolve `platejs/html` to native inert `DOMParser` / `<template>` so browser bundles do not include `parse5`; Node.js and Worker builds resolve `platejs/html` to `parse5` with parser-recovery diagnostics and UTF-16 code-unit source locations. Static React rendering is a separate presentation job owned by [`platejs/static`](/docs/static).
 
 ## Parse HTML
 
@@ -18,33 +18,33 @@ Install `HtmlPlugin` to reuse the editor's compiled plugins, schema, and plugin 
 
 ```ts
 import { BoldPlugin, ParagraphPlugin, createEditor, valueReplace } from 'platejs';
-import { HtmlPlugin, htmlParse } from 'platejs/html';
+import { HtmlPlugin, parseHtml } from 'platejs/html';
 
 const editor = createEditor({
   plugins: [ParagraphPlugin, BoldPlugin, HtmlPlugin],
 });
 
-const result = htmlParse(editor, '<p>Hello <strong>world</strong>.</p>');
+const result = parseHtml('<p>Hello <strong>world</strong>.</p>', editor);
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
 
 editor.update((tx) => valueReplace(tx, result.document));
 ```
 
-`parse` reads one complete HTML document. If the source contains one
+`parseHtml` reads one complete HTML document by default. If the source contains one
 `[data-editor="true"]` element, its children are the document body. Without a
 marker, Plate reads the HTML `body`. More than one marker is an error.
 
-Use `parseSlice` for insertion. It returns a closed `ContentSlice` and does not
+Pass `{ slice: true }` for insertion. It returns a closed `ContentSlice` and does not
 treat an editor marker as complete-document authority. The slice carries
 `roots` only for elements whose mapping decodes a
 [content root](#content-roots).
 
 ```ts
 import { sliceReplace } from 'platejs';
-import { htmlParseSlice } from 'platejs/html';
+import { parseHtml } from 'platejs/html';
 
-const result = htmlParseSlice(editor, '<p>Paste me</p>');
+const result = parseHtml('<p>Paste me</p>', editor, { slice: true });
 
 if (result.ok) {
   editor.update((tx) => {
@@ -57,9 +57,9 @@ if (result.ok) {
 The insertion owner fits the slice after a destination exists. Direct HTML
 parsing does not invent open edges.
 
-### Detached browser conversion
+### Detached conversion
 
-Use the standalone functions when no configured editor owns the operation.
+Use `parseHtml` without an editor when no configured editor owns the operation.
 Pass the plugins that define the document schema and HTML mappings.
 
 ```ts
@@ -73,30 +73,17 @@ const documentResult = parseHtml(source, {
 });
 ```
 
-Detached functions compile the supplied declarations for this call and discard
+Detached calls compile the supplied declarations for this call and discard
 the temporary target afterward. They do not activate plugin handlers, effects,
-or React hooks. Slices belong to an insertion target, so parse them with the
-installed `htmlParseSlice`.
-
-### Strict `parse5` in the browser
-
-Browser builds resolve `platejs/html` and `HtmlPlugin` to native inert `DOMParser` / `<template>` parsing with Plate's CSS style inliner, sanitization, and byte/node/depth limits. That browser path omits `html-parser-recovery` diagnostics and reports tree-path locations for `html-unsafe-content`. Import `platejs/html/server` when you need `parse5` recovery diagnostics, UTF-16 code-unit source locations, or Trusted Types CSP compatibility without a default policy:
-
-```ts
-import { parseHtmlWithDiagnostics as parseHtml } from 'platejs/html/server';
-
-const strictResult = parseHtml(source, {
-  plugins: EditorKit,
-});
-```
+or React hooks.
 
 ### Node.js
 
-Node.js parsing and serialization use `parse5` with Plate's built-in minimal document adapter through the server entrypoint:
+Node.js parsing and serialization use `parse5` with Plate's built-in minimal document adapter through the same `platejs/html` entrypoint:
 
 ```ts
 import { BoldPlugin, ParagraphPlugin } from 'platejs';
-import { parseHtml, serializeHtml } from 'platejs/html/server';
+import { parseHtml, serializeHtml } from 'platejs/html';
 
 const result = parseHtml(source, {
   plugins: [ParagraphPlugin, BoldPlugin],
@@ -115,10 +102,6 @@ Install the optional `parse5` peer when a Node process parses HTML:
 npm install platejs parse5
 ```
 
-Do not import browser parsing from `platejs/html` in Node.js. That entrypoint
-throws an environment error that points to `platejs/html/server`. The server
-entrypoint is ESM.
-
 Browser and server parsing are inert. Plate inlines safe `<style>` rules without
 executing scripts, attaching the tree, loading external resources, or installing
 DOM globals. Safety checks reject or
@@ -131,9 +114,9 @@ mappings run.
 ### Installed editor
 
 ```ts
-import { htmlSerialize } from 'platejs/html';
+import { serializeHtml } from 'platejs/html';
 
-const result = htmlSerialize(editor, {
+const result = serializeHtml(editor, {
   projection: 'proposed',
 });
 
@@ -145,10 +128,10 @@ Pass `document` to serialize a captured document through the installed target:
 
 ```ts
 import { valueGet } from 'platejs';
-import { htmlSerialize } from 'platejs/html';
+import { serializeHtml } from 'platejs/html';
 
 const document = valueGet(editor);
-const result = htmlSerialize(editor, { document, projection: 'accepted' });
+const result = serializeHtml(editor, { document, projection: 'accepted' });
 ```
 
 ### Detached conversion
@@ -177,13 +160,13 @@ Semantic HTML supports the visible `accepted` and `proposed` projections. It
 does not embed a hidden Plate document or restore review state from HTML.
 
 A document with pending suggestions needs `projection: 'accepted'` or
-`'proposed'`. Without it, `htmlSerialize` and `serializeHtml` throw
-a `TypeError`. A document with no pending suggestion serializes as it is when
-`projection` is omitted. Any other `projection` value throws a `TypeError`.
+`'proposed'`. Without it, `serializeHtml` throws a `TypeError`. A document
+with no pending suggestion serializes as it is when `projection` is omitted.
+Any other `projection` value throws a `TypeError`.
 
 ```ts
-const proposed = htmlSerialize(editor, { projection: 'proposed' });
-const accepted = htmlSerialize(editor, { projection: 'accepted' });
+const proposed = serializeHtml(editor, { projection: 'proposed' });
+const accepted = serializeHtml(editor, { projection: 'accepted' });
 ```
 
 Persist exact proposals, decisions, roots, and metadata with authored JSON. Use
@@ -249,7 +232,7 @@ Register HTML codec rules inside `definePlugin({ build })` with `htmlRule(key, c
 If a browser transfer format owns a complete `text/html` payload, register a
 `DataTransferFormat` through `dataTransferFormats`. That owner can inspect the
 whole payload, prepare it, and read it with
-`htmlParseSlice(editor, prepared, { lossPolicy: 'allow' })`. Return the `slice`
+`parseHtml(prepared, editor, { lossPolicy: 'allow', slice: true })`. Return the `slice`
 of the result to claim the paste, or return `null` to let the next format try.
 See [Clipboard](/docs/clipboard#custom-datatransfer-formats).
 
@@ -298,20 +281,15 @@ holds one paragraph.
 Parse success contains warning diagnostics and exactly one carrier:
 
 ```ts
-import type { ContentSlice, EditorDocumentValue, Value } from 'platejs';
 import type {
   HtmlDiagnostic,
-  HtmlErrorDiagnostic,
-  HtmlWarningDiagnostic,
+  HtmlDocumentParseResult,
+  HtmlSliceParseResult,
 } from 'platejs/html';
 
-type HtmlDocumentParseResult<V extends Value = Value> =
-  | { ok: true; document: EditorDocumentValue<V>; diagnostics: HtmlWarningDiagnostic[] }
-  | { ok: false; diagnostics: [HtmlErrorDiagnostic, ...HtmlDiagnostic[]] };
-
-type HtmlSliceParseResult =
-  | { ok: true; slice: ContentSlice; diagnostics: HtmlWarningDiagnostic[] }
-  | { ok: false; diagnostics: [HtmlErrorDiagnostic, ...HtmlDiagnostic[]] };
+type DocumentResult = HtmlDocumentParseResult;
+type SliceResult = HtmlSliceParseResult;
+type Diagnostic = HtmlDiagnostic;
 ```
 
 Serialization success contains `data`; failure does not. Configuration errors,
@@ -377,21 +355,15 @@ Parsing defaults to these limits:
 
 Override them with `limits`. Each override must be a positive safe integer;
 invalid values throw a `TypeError`. Plate enforces the byte limit before parsing.
-`platejs/html/server` enforces node and depth limits while `parse5` builds the tree; browser `platejs/html` enforces them in a post-parse walk over the inert DOM tree.
+Node and Worker builds enforce node and depth limits while `parse5` builds the tree; browser builds enforce them in a post-parse walk over the inert DOM tree.
 
 ## API Reference
 
 | API | Import | Purpose |
 | --- | --- | --- |
-| `parseHtml(source, options)` | `platejs/html` | Parse one complete document in a browser using inert `DOMParser` / `<template>`. |
-| `serializeHtml(document, options)` | `platejs/html` | Serialize a detached document. |
-| `parseHtmlWithDiagnostics(source, options)` | `platejs/html/server` | Parse one complete document in a browser with strict `parse5` recovery diagnostics and UTF-16 code-unit source locations. |
-| `serializeHtml(document, options)` | `platejs/html/server` | Serialize a detached document. |
-| `parseHtml(source, options)` | `platejs/html/server` | Parse one complete document in Node.js. |
-| `serializeHtml(document, options)` | `platejs/html/server` | Serialize a detached document in Node.js. |
-| `htmlParse(editor, source, options?)` | `HtmlPlugin` | Parse with the installed target. |
-| `htmlParseSlice(editor, source, options?)` | `HtmlPlugin` | Parse a slice with the installed target. |
-| `htmlSerialize(editor, options?)` | `HtmlPlugin` | Serialize the current or supplied document. |
+| `HtmlPlugin` | `platejs/html` | Registers HTML clipboard and editor conversion ports. |
+| `parseHtml(source, editorOrOptions, options?)` | `platejs/html` | Parse an HTML document (or a `ContentSlice` with `{ slice: true }`) in browsers, Node.js, or Workers. |
+| `serializeHtml(source, options?)` | `platejs/html` | Serialize an editor, document, or node list into semantic HTML. |
 
 Direct parse options require `plugins` and accept `schema`, `limits`,
 `lossPolicy`, and `collapseWhitespace`. Direct serialization options require

@@ -18,7 +18,7 @@ import {
   textString,
   type Transaction,
 } from '../../core';
-import { num, resolveIndentOptions } from '../../html/list-shared';
+import { num, resolveIndentOptions } from '../../html/engine/list';
 import { getIndentStoreOptions, indentDecrease } from './api';
 import { lockedIndentTarget, indentTargetTypes } from './indent-commands';
 import { normalizeElementListKind } from './markers';

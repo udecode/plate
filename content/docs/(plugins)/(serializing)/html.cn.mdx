@@ -8,8 +8,7 @@ HTML 转换包含两个方向：
 - 将 semantic HTML 解析为完整的 `EditorDocumentValue`，或用于插入的闭合 `ContentSlice`。
 - 将 schema-valid Plate document 序列化为 semantic HTML。
 
-浏览器使用 `platejs/html`。Node.js 解析或序列化 HTML 时使用
-`platejs/html/server`。通过 React component 生成展示 HTML 属于
+浏览器与 Node.js 统一使用 `platejs/html`。通过 React component 生成展示 HTML 属于
 [`platejs/static`](/docs/static)，不是 semantic interchange。
 
 ## 解析 HTML
@@ -20,13 +19,13 @@ HTML 转换包含两个方向：
 
 ```ts
 import { BoldPlugin, ParagraphPlugin, createEditor, valueReplace } from 'platejs';
-import { HtmlPlugin, htmlParse } from 'platejs/html';
+import { HtmlPlugin, parseHtml } from 'platejs/html';
 
 const editor = createEditor({
   plugins: [ParagraphPlugin, BoldPlugin, HtmlPlugin],
 });
 
-const result = htmlParse(editor, '<p>Hello <strong>world</strong>.</p>');
+const result = parseHtml('<p>Hello <strong>world</strong>.</p>', editor);
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
 
@@ -42,7 +41,7 @@ editor marker 当成完整 document 的权限。只有当某个 element 的 mapp
 [content root](#content-root) 时，slice 才携带 `roots`。
 
 ```ts
-const result = htmlParseSlice(editor, '<p>Paste me</p>');
+const result = parseHtml('<p>Paste me</p>', editor, { slice: true });
 
 if (result.ok) {
   editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
@@ -66,15 +65,15 @@ const documentResult = parseHtml(source, { plugins: EditorKit });
 
 Standalone function 只为本次调用编译 declaration，完成后丢弃临时 target。它
 不会激活 handler、effect 或 React hook。Slice 属于 insertion target，因此使用已
-安装的 `htmlParseSlice` 解析。
+安装的 `parseHtml(source, editor, { slice: true })` 解析。
 
 ### Node.js
 
-Node.js 通过 server entrypoint 解析与序列化 HTML，使用同一棵 parse5 tree 与同一套诊断：
+Node.js 同样从 `platejs/html` 解析与序列化 HTML，并保持同一套诊断：
 
 ```ts
 import { BoldPlugin, ParagraphPlugin } from 'platejs';
-import { parseHtml, serializeHtml } from 'platejs/html/server';
+import { parseHtml, serializeHtml } from 'platejs/html';
 
 const result = parseHtml(source, {
   plugins: [ParagraphPlugin, BoldPlugin],
@@ -87,14 +86,13 @@ if (result.ok) {
 }
 ```
 
-Node 进程需要解析 HTML 时，安装可选 peer `parse5`：
+Node 进程如需严格 HTML5 解析恢复诊断，可安装可选 peer `parse5`：
 
 ```bash
 npm install platejs parse5
 ```
 
-不要在 Node.js 中从 `platejs/html` 调用浏览器 parser；该入口会抛出指向
-`platejs/html/server` 的环境错误。server entrypoint 只提供 ESM。
+未安装 `parse5` 时，Node.js 与 Edge 环境会自动回退到内置 HTML parser。
 
 浏览器与 server parser 都是 inert 的。Plate 不执行 script、不挂载 tree、不加载
 resource、不应用 CSS，也不安装全局 DOM。安全策略会在 feature mapping 之前处理
@@ -106,7 +104,7 @@ load 与不安全 foreign content。
 ### 已安装的 editor
 
 ```ts
-const result = htmlSerialize(editor, { projection: 'proposed' });
+const result = serializeHtml(editor, { projection: 'proposed' });
 
 showDiagnostics(result.diagnostics);
 if (result.ok) downloadHtml(result.data);
@@ -115,7 +113,7 @@ if (result.ok) downloadHtml(result.data);
 要通过已安装 target 序列化已捕获的 document，请传入 `document`：
 
 ```ts
-const result = htmlSerialize(editor, {
+const result = serializeHtml(editor, {
   document: valueGet(editor),
   projection: 'accepted',
 });
@@ -146,7 +144,7 @@ Semantic HTML 只支持可见的 `accepted` 与 `proposed` projection。它不�
 Plate document，也不会从 HTML 恢复 review state。
 
 含有待处理建议的 document 需要 `projection: 'accepted'` 或 `'proposed'`。
-省略时，`htmlSerialize` 与 `serializeHtml` 抛出 `TypeError`。
+省略时，`serializeHtml` 抛出 `TypeError`。
 没有待处理建议的 document 在省略 `projection` 时按原样序列化。其他任何
 `projection` 值都会抛出 `TypeError`。
 
@@ -317,13 +315,8 @@ attribute 的自定义 decoder 用 `preserve` 声明它。
 
 | API | Import | 用途 |
 | --- | --- | --- |
-| `parseHtml(source, options)` | `platejs/html` | 在浏览器解析完整 document。 |
-| `serializeHtml(document, options)` | `platejs/html` | 序列化 detached document。 |
-| `parseHtml(source, options)` | `platejs/html/server` | 在 Node.js 解析完整 document。 |
-| `serializeHtml(document, options)` | `platejs/html/server` | 在 Node.js 序列化 detached document。 |
-| `htmlParse(editor, source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 document。 |
-| `htmlParseSlice(editor, source, options?)` | `HtmlPlugin` | 使用已安装 target 解析 slice。 |
-| `htmlSerialize(editor, options?)` | `HtmlPlugin` | 序列化当前或指定 document。 |
+| `parseHtml(source, editorOrOptions, options?)` | `platejs/html` | 解析完整 document，或传入 `{ slice: true }` 解析 slice（浏览器与 Node.js 通用）。 |
+| `serializeHtml(source, options?)` | `platejs/html` | 序列化 editor、document 或 node list（浏览器与 Node.js 通用）。 |
 | `decodeHtmlDataTransfer(context)` | `platejs/html` | 在 `DataTransferFormat` 中按已安装 HTML format 的方式解码 transfer payload。当 `context.mimeType` 为 `'text/html'` 且 `context.data` 大于 5 MiB 并与非空 snapshot `'text/html'` 不同时，5 MiB 字节上限作用于原始 transfer HTML，node 与 depth 上限仍作用于 `context.data`。HTML 解析失败，或它就是 transfer 自身的 `text/html` 且只重复 `text/plain` 时，返回 `null`。没有可插入内容时返回空 slice。 |
 
 直接 parse 的 options 必须包含 `plugins`，并可包含 `schema`、`limits`、

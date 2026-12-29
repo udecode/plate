@@ -33,9 +33,9 @@ Then add `"@plate": "https://beta.platejs.org/r/{style}/{name}.json"` to `compon
 
 ## Headless, SSR, and Edge workers (zero React)
 
-React-free subpaths (`platejs`, `platejs/static`, `platejs/html/server`, `platejs/markdown`, `platejs/docx`, `platejs/migrations`):
+React-free subpaths (`platejs`, `platejs/static`, `platejs/html`, `platejs/markdown`, `platejs/docx`, `platejs/migrations`):
 
-- **HTML:** `serializeToHtml` / `renderStaticHtml` (`platejs/static`), or `serializeHtml` / `parseHtml` (`platejs/html/server`; install `parse5` and `linkedom` in Node).
+- **HTML:** `renderStaticHtml` (`platejs/static`), or `serializeHtml` / `parseHtml` (`platejs/html`; optional `parse5` in Node for HTML5 recovery diagnostics).
 - **Markdown:** `serializeMarkdown` / `parseMarkdown` (`platejs/markdown`).
 - Never import `platejs/*/react` or CSS-importing static kits (`BaseEditorKit`) in Edge/Node; compose headless plugins from `platejs` / `platejs/*`.
 

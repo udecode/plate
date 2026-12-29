@@ -21,7 +21,7 @@ import {
 } from 'platejs/authored';
 import { commentsAttachment, commentsGetThreads } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { HtmlPlugin, htmlSerialize } from 'platejs/html';
+import { HtmlPlugin, serializeHtml } from 'platejs/html';
 import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
 import {
   formatCssPageSize,
@@ -813,7 +813,7 @@ export function ExportToolbarButton({
       return null;
     }
 
-    const result = htmlSerialize(model, {
+    const result = serializeHtml(model, {
       lossPolicy: 'allow',
       projection,
     });

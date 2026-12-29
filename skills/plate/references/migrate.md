@@ -33,4 +33,4 @@ Install `platejs@beta` if residual `@platejs/*` kept v53; grep non-Plate files f
 
 ## 5. External editors
 
-Sync `platejs/migrations` (`lossPolicy: 'reject' | 'allow'`): `importTiptap`, `importProseMirror`, `importLexical`, `importBlockNote`, `importQuillDelta`, `importEditorJs`, `importSlate`, `detectDocumentFormat` (`null` for Tiptap/ProseMirror/Slate) -> `migrateDocument` (`unknown: 'reject'`). Markdown/HTML: `parseMarkdown`, `htmlDeserialize`, `parseHtml` (`platejs/html/server`).
+Sync `platejs/migrations` (`lossPolicy: 'reject' | 'allow'`): `importTiptap`, `importProseMirror`, `importLexical`, `importBlockNote`, `importQuillDelta`, `importEditorJs`, `importSlate`, `detectDocumentFormat` (`null` for Tiptap/ProseMirror/Slate) -> `migrateDocument` (`unknown: 'reject'`). Markdown/HTML: `parseMarkdown` (`platejs/markdown`), `parseHtml` (`platejs/html`).

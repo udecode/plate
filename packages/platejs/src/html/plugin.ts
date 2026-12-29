@@ -32,66 +32,47 @@ import {
   toHtml,
   toSlice,
 } from './convert';
-import { compileHtmlToNodes } from './html-parse';
-import { getHtmlByteLength } from './htmlLimits.internal';
+import { getHtmlByteLength } from './engine/dom';
+import { parseLightHtml } from './engine/read';
 import type { HtmlTreeReader } from './tree';
-import type {
-  HtmlApi,
-  HtmlEditorParseOptions,
-  HtmlEditorSerializeOptions,
-} from './types';
+import type { HtmlApi, HtmlParseOptions, HtmlSerializeOptions } from './types';
 
-/** Shared semantic block table driving DOMParser decode and HTML serialization. */
-export const SEMANTIC_BLOCK_RULES: ReadonlyArray<
-  Readonly<{ tag: string; type: string; void?: true }>
-> = [
-  { tag: 'p', type: 'paragraph' },
-  { tag: 'blockquote', type: 'blockquote' },
-  { tag: 'pre', type: 'codeBlock' },
-  { tag: 'hr', type: 'horizontalRule', void: true },
-  { tag: 'details', type: 'details' },
-  { tag: 'summary', type: 'summary' },
-  { tag: 'table', type: 'table' },
-  { tag: 'tr', type: 'tableRow' },
-  { tag: 'td', type: 'tableCell' },
-  { tag: 'th', type: 'tableCell' },
-  { tag: 'img', type: 'image', void: true },
-];
-
-/** Whether content has more than empty lines. */
 const hasContent = (nodes: readonly Descendant[]): boolean =>
-  nodes.some((node) =>
-    isTextNode(node)
-      ? node.text.length > 0
-      : node.type !== 'paragraph' || hasContent(node.children)
+  nodes.some((n) =>
+    isTextNode(n)
+      ? n.text.length > 0
+      : n.type !== 'paragraph' || hasContent(n.children)
   );
-
 const ownOptions = (editor: Editor) => ({
   compiledPlugins: editor.state.plugins,
   editor,
   schema: editor.state.schema,
 });
 
-const createHtmlApi = (editor: Editor, read: HtmlTreeReader): HtmlApi => {
-  const parse = (source: string, options?: HtmlEditorParseOptions) => {
+const createHtmlApi = (
+  editor: Editor,
+  read: HtmlTreeReader,
+  recovery: boolean
+): HtmlApi => {
+  const parse = (source: string, options?: HtmlParseOptions) => {
     assertOptionsObject('HTML parse', options, true);
-    const result = parseHtmlDocument(source, {
+    const r = parseHtmlDocument(source, {
       ...options,
       ...ownOptions(editor),
       read,
+      recovery,
     });
-    return result.ok ? withParsedIds(editor, result) : result;
+    return r.ok ? withParsedIds(editor, r) : r;
   };
   return {
     deserialize: (html) => {
-      const result = readHtml(html, 'document', {
+      const r = readHtml(html, 'document', {
         ...ownOptions(editor),
         lossPolicy: 'allow',
         read,
+        recovery,
       });
-      return result.ok
-        ? [...(result.content?.nodes ?? [])]
-        : compileHtmlToNodes(html);
+      return r.ok ? [...(r.content?.nodes ?? [])] : parseLightHtml(html);
     },
     parse,
     parseDocument: parse,
@@ -101,6 +82,7 @@ const createHtmlApi = (editor: Editor, read: HtmlTreeReader): HtmlApi => {
         ...options,
         ...ownOptions(editor),
         read,
+        recovery,
       });
     },
     serialize: (given) => {
@@ -108,7 +90,7 @@ const createHtmlApi = (editor: Editor, read: HtmlTreeReader): HtmlApi => {
         Array.isArray(given) || (isObj(given) && 'children' in given);
       const options = isContent
         ? undefined
-        : (given as HtmlEditorSerializeOptions | undefined);
+        : (given as HtmlSerializeOptions | undefined);
       assertOptionsObject('HTML serialize', options, true);
       return serializeDocument(
         isContent
@@ -120,31 +102,30 @@ const createHtmlApi = (editor: Editor, read: HtmlTreeReader): HtmlApi => {
   };
 };
 
-/** Gives an editor its HTML helpers and its HTML on the clipboard. */
-const mountHtml = (editor: Editor, read: HtmlTreeReader) => {
-  const api = Object.freeze(createHtmlApi(editor, read));
+const mountHtml = (editor: Editor, read: HtmlTreeReader, recovery: boolean) => {
+  const api = Object.freeze(createHtmlApi(editor, read, recovery));
   const write = (nodes: readonly Descendant[]) =>
     toHtml(nodes, ownOptions(editor));
   editorHtmlTransfers.set(editor, {
     decode: (html, clipboard) => {
       const raw = clipboard.getData('text/html');
-      const result = readHtml(html, 'slice', {
+      const r = readHtml(html, 'slice', {
         ...ownOptions(editor),
         clipboard,
         lossPolicy: 'allow',
         read,
-        // The limit is for what came in, and not for what a cleaner made of it.
+        recovery,
         skipMaxBytes:
           Boolean(raw) &&
           raw !== html &&
           getHtmlByteLength(raw) <= DEFAULT_TEXT_PARSE_LIMITS.maxBytes,
       });
-      if (!result.ok || !result.content) return null;
+      if (!r.ok || !r.content) return null;
       return clipboard.getData('text/plain') &&
-        !hasContent(result.content.nodes) &&
+        !hasContent(r.content.nodes) &&
         !/<br\b/i.test(html)
         ? null
-        : toSlice(result.content);
+        : toSlice(r.content);
     },
     encode: write,
     parse: api.deserialize,
@@ -161,16 +142,15 @@ const mountHtml = (editor: Editor, read: HtmlTreeReader) => {
   };
 };
 
-/** Makes the HTML plugin for one parser: the browser's own, or the one of a server. */
-export const createHtmlPlugin = (read: HtmlTreeReader) =>
+export const createHtmlPlugin = (read: HtmlTreeReader, recovery = false) =>
   definePlugin({
     build: () => [
       provide(formatFacet, {
         codec: {
-          deserialize: (html: unknown) =>
-            typeof html === 'string' ? compileHtmlToNodes(html) : [],
-          serialize: (given: unknown) =>
-            toHtml((Array.isArray(given) ? given : [given]) as Descendant[]),
+          deserialize: (h: unknown) =>
+            typeof h === 'string' ? parseLightHtml(h) : [],
+          serialize: (g: unknown) =>
+            toHtml((Array.isArray(g) ? g : [g]) as Descendant[]),
         },
         format: 'html',
         key: 'html',
@@ -187,7 +167,7 @@ export const createHtmlPlugin = (read: HtmlTreeReader) =>
         : []),
       provide(lifecycleFacet, {
         key: 'html',
-        mount: ({ editor }) => mountHtml(editor, read),
+        mount: ({ editor }) => mountHtml(editor, read, recovery),
       }),
     ],
     key: 'html',

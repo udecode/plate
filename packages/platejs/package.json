@@ -96,12 +96,18 @@
       "default": "./src/react/server-markup.ts"
     },
     "#html-parser": {
-      "types": "./src/html/server/index.ts",
-      "workerd": "./dist/html/server/index.js",
-      "worker": "./dist/html/server/index.js",
-      "browser": "./dist/html/index.js",
-      "node": "./dist/html/server/index.js",
-      "default": "./dist/html/server/index.js"
+      "workerd": "./dist/html/server-parser.js",
+      "worker": "./dist/html/server-parser.js",
+      "browser": "./dist/html/browser-parser.js",
+      "node": "./dist/html/server-parser.js",
+      "default": "./dist/html/server-parser.js"
+    },
+    "#html-parser-source": {
+      "workerd": "./src/html/server-parser.ts",
+      "worker": "./src/html/server-parser.ts",
+      "browser": "./src/html/browser-parser.ts",
+      "node": "./src/html/server-parser.ts",
+      "default": "./src/html/server-parser.ts"
     }
   },
   "exports": {
@@ -254,11 +260,6 @@
       "types": "./dist/html/index.d.ts",
       "import": "./dist/html/index.js",
       "default": "./dist/html/index.js"
-    },
-    "./html/server": {
-      "types": "./dist/html/server/index.d.ts",
-      "import": "./dist/html/server/index.js",
-      "default": "./dist/html/server/index.js"
     },
     "./labs/ai/canvas": {
       "types": "./dist/labs/ai/canvas/index.d.ts",
@@ -583,12 +584,11 @@
         "default": "./dist/react/server-markup.js"
       },
       "#html-parser": {
-        "types": "./dist/html/server/index.d.ts",
-        "workerd": "./dist/html/server/index.js",
-        "worker": "./dist/html/server/index.js",
-        "browser": "./dist/html/index.js",
-        "node": "./dist/html/server/index.js",
-        "default": "./dist/html/server/index.js"
+        "workerd": "./dist/html/server-parser.js",
+        "worker": "./dist/html/server-parser.js",
+        "browser": "./dist/html/browser-parser.js",
+        "node": "./dist/html/server-parser.js",
+        "default": "./dist/html/server-parser.js"
       }
     },
     "access": "public"

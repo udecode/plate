@@ -26,13 +26,13 @@ import {
   Plate,
   PlateView,
   type RegisterP0Case,
-  serializeToHtml,
+  renderStaticHtml,
   usePluginState,
 } from './p0-shared';
 
 // Section 3b: React Portals/Selectors, PlateView & Plugin API Contracts
 export function registerP0ReactPluginCases(test: RegisterP0Case): void {
-  test('Stable read singletons, usePluginState derived selector, reactive PlateView props, scoped bindWidget + renderStatic', () => {
+  test('Stable read singletons, usePluginState derived selector, reactive PlateView props, scoped bindWidget + renderStatic', async () => {
     const ed = createEditor({ plugins: [], initialValue: [p('stable')] });
     assert.strictEqual(childrenGet(ed, 'missing'), childrenGet(ed, 'missing'));
     assert.strictEqual(metaGet(ed), metaGet(ed));
@@ -55,10 +55,8 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
       plugins: [StatePlug, WidgetPlug],
       initialValue: [{ children: [{ text: '' }], type: 'scoped-widget' }],
     });
-    assert.equal(
-      serializeToHtml(edWithWidget),
-      '<aside data-static-w="1">W</aside>'
-    );
+    const widgetHtml = await renderStaticHtml(edWithWidget);
+    assert.equal(widgetHtml.data, '<aside data-static-w="1">W</aside>');
 
     // Editor WITHOUT WidgetPlug must NOT leak WidgetPlug via global map
     const edWithout = createEditor({

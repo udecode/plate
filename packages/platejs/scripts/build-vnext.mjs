@@ -128,7 +128,6 @@ function buildLiveVnext() {
   try {
     const headless = [
       './static',
-      './html/server',
       './sync/server',
       './labs/workspace/server',
       './labs/workspace/query',

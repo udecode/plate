@@ -1,6 +1,5 @@
 import type { Editor } from './editor-types';
 import { EditorHtmlApiPort, type EditorHtmlPortApi } from './ports';
-import { valueGet } from './queries/roots';
 import type { ContentSlice, RootKey } from './tree';
 import type { Descendant, DocumentValue } from './types';
 
@@ -44,8 +43,7 @@ type HtmlPolicyDiagnostic<T extends object> =
   | Readonly<T & { severity: 'info' }>
   | Readonly<T & { severity: 'warning' }>;
 
-/** Authored projection diagnostic included in HTML conversion diagnostics. */
-export type HtmlAuthoredProjectionDiagnostic =
+type HtmlAuthoredProjectionDiagnostic =
   | Readonly<{
       code: 'authored-lossy-projection';
       message: string;
@@ -150,80 +148,27 @@ export type HtmlErrorDiagnostic = Extract<
   { severity: 'error' }
 >;
 
-/** Result returned by `parseHtml`, `htmlParse`, and `htmlParseDocument`. */
-export type HtmlDocumentParseResult<V = readonly Descendant[]> =
-  | Readonly<{
-      diagnostics: readonly HtmlWarningDiagnostic[];
-      document: DocumentValue & Readonly<{ children: V }>;
-      ok: true;
-    }>
+type HtmlResult<T extends object> =
+  | Readonly<T & { diagnostics: readonly HtmlWarningDiagnostic[]; ok: true }>
   | Readonly<{
       diagnostics: readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];
       ok: false;
     }>;
 
-/** Result returned by `htmlParseSlice`. */
-export type HtmlSliceParseResult =
-  | Readonly<{
-      diagnostics: readonly HtmlWarningDiagnostic[];
-      ok: true;
-      slice: ContentSlice;
-    }>
-  | Readonly<{
-      diagnostics: readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];
-      ok: false;
-    }>;
+/** Result returned by `parseHtml` in document mode. */
+export type HtmlDocumentParseResult<V = readonly Descendant[]> = HtmlResult<{
+  document: DocumentValue & Readonly<{ children: V }>;
+}>;
 
-/** Result returned by `serializeHtml` and `htmlSerialize`. */
-export type HtmlSerializeResult =
-  | Readonly<{
-      data: string;
-      diagnostics: readonly HtmlWarningDiagnostic[];
-      ok: true;
-    }>
-  | Readonly<{
-      diagnostics: readonly [HtmlErrorDiagnostic, ...HtmlDiagnostic[]];
-      ok: false;
-    }>;
+/** Result returned by `parseHtml` in slice mode. */
+export type HtmlSliceParseResult = HtmlResult<{ slice: ContentSlice }>;
+
+/** Result returned by `serializeHtml`. */
+export type HtmlSerializeResult = HtmlResult<{ data: string }>;
 
 /** Resolves the installed HTML port API on `editor`, if any. */
 export const resolveHtmlApi = (editor: Editor): EditorHtmlPortApi | undefined =>
   editor.getPort(EditorHtmlApiPort);
-
-const requireHtmlPort = (editor: Editor) => {
-  const port = resolveHtmlApi(editor);
-  if (!port) {
-    throw new Error(
-      'HtmlPlugin is not installed on this editor. Add HtmlPlugin to plugins first.'
-    );
-  }
-  return port;
-};
-
-/** Deserializes HTML into block descendants via `editor`'s installed `HtmlPlugin`. */
-export const htmlDeserialize = (
-  editor: Editor,
-  html = ''
-): readonly Descendant[] => requireHtmlPort(editor).deserialize(html);
-
-/** Parses HTML using the installed `HtmlPlugin` on `editor`. */
-export const htmlParse = (
-  editor: Editor,
-  html: string,
-  options?: Record<string, unknown>
-): HtmlDocumentParseResult =>
-  requireHtmlPort(editor).parse(html, options) as HtmlDocumentParseResult;
-
-/** Parses a full HTML document using the installed `HtmlPlugin` on `editor`. */
-export const htmlParseDocument = (
-  editor: Editor,
-  html: string,
-  options?: Record<string, unknown>
-): HtmlDocumentParseResult =>
-  requireHtmlPort(editor).parseDocument(
-    html,
-    options
-  ) as HtmlDocumentParseResult;
 
 /** Parses an HTML fragment into a `ContentSlice` using `editor`'s installed `HtmlPlugin`. */
 export const htmlParseSlice = (
@@ -232,26 +177,3 @@ export const htmlParseSlice = (
   options?: Record<string, unknown>
 ): HtmlSliceParseResult =>
   resolveHtmlApi(editor)?.parseSlice(html, options) as HtmlSliceParseResult;
-
-/** Serializes `editor`'s document (or provided nodes) to HTML via the installed `HtmlPlugin`. */
-export const htmlSerialize = (
-  editor: Editor,
-  options?: Record<string, unknown> | readonly Descendant[]
-): HtmlSerializeResult => {
-  if (options === undefined) {
-    return requireHtmlPort(editor).serialize({
-      document: valueGet(editor),
-    }) as HtmlSerializeResult;
-  }
-  if (Array.isArray(options)) {
-    return requireHtmlPort(editor).serialize(
-      options as unknown as Record<string, unknown>
-    ) as HtmlSerializeResult;
-  }
-  const optsRecord = options as Record<string, unknown>;
-  const resolved =
-    'children' in optsRecord || optsRecord.document !== undefined
-      ? optsRecord
-      : { ...optsRecord, document: valueGet(editor) };
-  return requireHtmlPort(editor).serialize(resolved) as HtmlSerializeResult;
-};

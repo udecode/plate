@@ -1,4 +1,6 @@
+import { decodeHtmlEntities, words } from '../../core/render-values';
 import { createMatcher, parseSelector } from './selector';
+import { parseHtmlAttrs, RAW_SKIP_HTML_TAGS, scanHtmlTokens } from './write';
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
 const [ELEMENT, TEXT, DOCUMENT, FRAGMENT] = [1, 3, 9, 11];
@@ -7,6 +9,15 @@ const NAMES = new Map([
   [DOCUMENT, '#document'],
   [FRAGMENT, '#document-fragment'],
 ]);
+const VOID =
+  /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
+const ESC: Readonly<Record<string, string>> = {
+  '"': '&quot;',
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '\u00A0': '&nbsp;',
+};
 
 type Child = LightNode | string;
 type LightElement = LightNode & Readonly<{ localName: string }>;
@@ -18,42 +29,25 @@ type NodeInit = Readonly<{
   value?: string;
 }>;
 
-/** The parts of a selector list, for `matches` and its relatives. */
-const readList = (list: string) => {
-  const parts = list.match(/(?:\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]|[^,[])+/g);
-  const all = (parts ?? []).map(parseSelector);
-  return all.flatMap((selector) => (selector ? [createMatcher(selector)] : []));
-};
+const readList = (list: string) =>
+  (list.match(/(?:\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]|[^,[])+/g) ?? [])
+    .map(parseSelector)
+    .flatMap((s) => (s ? [createMatcher(s)] : []));
 const isElement = (node: LightNode | null): node is LightElement =>
   node?.nodeType === ELEMENT;
-const VOID =
-  /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
-const ESCAPES: Readonly<Record<string, string>> = {
-  '"': '&quot;',
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '\u00A0': '&nbsp;',
-};
-const escape = (text: string, unsafe: RegExp) =>
-  text.replace(unsafe, (char) => ESCAPES[char]);
+const esc = (text: string, re: RegExp) => text.replace(re, (c) => ESC[c]);
 const markup = (node: LightNode): string => {
-  if (node.nodeType === TEXT) return escape(node.data, /[&<>\u00A0]/g);
+  if (node.nodeType === TEXT) return esc(node.data, /[&<>\u00A0]/g);
   if (!isElement(node)) return node.nodeType === FRAGMENT ? node.innerHTML : '';
-  const attributes = node.attributes.map(
-    ({ name, value }) => ` ${name}="${escape(value, /["&<>\u00A0]/g)}"`
-  );
-  const open = `<${node.localName}${attributes.join('')}>`;
+  const attrs = node.attributes
+    .map(({ name, value }) => ` ${name}="${esc(value, /["&<>\u00A0]/g)}"`)
+    .join('');
   return VOID.test(node.localName)
-    ? open
-    : `${open}${node.innerHTML}</${node.localName}>`;
+    ? `<${node.localName}${attrs}>`
+    : `<${node.localName}${attrs}>${node.innerHTML}</${node.localName}>`;
 };
-const asElement = (node: LightNode) => node as unknown as Element;
 
-/**
- * A small DOM, for places that have none. Siblings are linked, so each step of a walk
- * takes the same time however many there are.
- */
+/** Lightweight linked-sibling DOM used by server parsing and DOM-free HTML readers. */
 export class LightNode {
   readonly localName: string | undefined;
   readonly namespaceURI: string | null;
@@ -65,9 +59,7 @@ export class LightNode {
   nodeValue: string | null;
   parentNode: LightNode | null = null;
   previousSibling: LightNode | null = null;
-  /** What a template holds. Its own children are none. */
   content: LightNode | null = null;
-  /** The place in the source, when a parser made the node. */
   location: { endOffset: number; startOffset: number } | null = null;
   private attrs: Map<string, string> | null = null;
 
@@ -79,129 +71,107 @@ export class LightNode {
     this.ownerDocument = document ?? null;
   }
 
-  get attributes(): Array<{ name: string; value: string }> {
+  get attributes() {
     return Array.from(this.attrs ?? [], ([name, value]) => ({ name, value }));
   }
-
   get childNodes(): LightNode[] {
-    const all: LightNode[] = [];
-    for (let kid = this.firstChild; kid; kid = kid.nextSibling) all.push(kid);
-    return all;
+    const out: LightNode[] = [];
+    for (let k = this.firstChild; k; k = k.nextSibling) out.push(k);
+    return out;
   }
-
-  get children(): LightNode[] {
+  get children() {
     return this.childNodes.filter(isElement);
   }
-
-  get className(): string {
+  get className() {
     return this.getAttribute('class') ?? '';
   }
-
-  set className(value: string) {
-    this.setAttribute('class', value);
+  set className(v: string) {
+    this.setAttribute('class', v);
   }
-
-  get data(): string {
+  get data() {
     return this.nodeValue ?? '';
   }
-
-  set data(value: string) {
-    this.nodeValue = value;
+  set data(v: string) {
+    this.nodeValue = v;
   }
-
+  get dataset(): Record<string, string | undefined> {
+    const out: Record<string, string | undefined> = {};
+    for (const [k, v] of this.attrs ?? []) {
+      if (k.startsWith('data-')) {
+        out[
+          k.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+        ] = v;
+      }
+    }
+    return out;
+  }
   get firstElementChild(): LightNode | null {
-    let kid = this.firstChild;
-    while (kid && !isElement(kid)) kid = kid.nextSibling;
-    return kid;
+    let k = this.firstChild;
+    while (k && !isElement(k)) k = k.nextSibling;
+    return k;
   }
-
   get id(): string {
     return this.getAttribute('id') ?? '';
   }
-
-  set id(value: string) {
-    this.setAttribute('id', value);
+  set id(v: string) {
+    this.setAttribute('id', v);
   }
-
   get innerHTML(): string {
     return (this.content ?? this).childNodes.map(markup).join('');
   }
-
-  get lastElementChild(): LightNode | null {
-    let kid = this.lastChild;
-    while (kid && !isElement(kid)) kid = kid.previousSibling;
-    return kid;
-  }
-
   get nextElementSibling(): LightNode | null {
-    let next = this.nextSibling;
-    while (next && !isElement(next)) next = next.nextSibling;
-    return next;
+    let k = this.nextSibling;
+    while (k && !isElement(k)) k = k.nextSibling;
+    return k;
   }
-
   get nodeName(): string {
     return NAMES.get(this.nodeType) ?? this.tagName ?? '#comment';
   }
-
   get outerHTML(): string {
     return markup(this);
   }
-
-  get parentElement(): LightNode | null {
+  get parentElement(): LightElement | null {
     return isElement(this.parentNode) ? this.parentNode : null;
   }
-
   get previousElementSibling(): LightNode | null {
-    let previous = this.previousSibling;
-    while (previous && !isElement(previous)) {
-      previous = previous.previousSibling;
-    }
-    return previous;
+    let k = this.previousSibling;
+    while (k && !isElement(k)) k = k.previousSibling;
+    return k;
   }
-
-  get tagName(): string | undefined {
+  get tagName() {
     return this.namespaceURI === HTML_NS
       ? this.localName?.toUpperCase()
       : this.localName;
   }
-
   get textContent(): string {
     if (this.nodeType !== ELEMENT && this.nodeType !== FRAGMENT) {
       return this.nodeValue ?? '';
     }
     let all = '';
-    for (let node = this.firstChild; node; node = node.nextIn(this)) {
-      if (node.nodeType === TEXT) all += node.nodeValue ?? '';
+    for (let n = this.firstChild; n; n = n.nextIn(this)) {
+      if (n.nodeType === TEXT) all += n.nodeValue ?? '';
     }
     return all;
   }
-
-  set textContent(value: string) {
+  set textContent(v: string) {
     if (this.nodeType === ELEMENT || this.nodeType === FRAGMENT) {
-      this.replaceChildren(...(value ? [value] : []));
-    } else {
-      this.nodeValue = value;
-    }
+      this.replaceChildren(...(v ? [v] : []));
+    } else this.nodeValue = v;
   }
 
-  after(...nodes: Child[]): void {
-    const next = this.nextBut(nodes);
-    if (this.parentNode) this.parentNode.place(nodes, next);
+  after(...nodes: Child[]) {
+    if (this.parentNode) this.parentNode.place(nodes, this.nextBut(nodes));
   }
-
-  append(...nodes: Child[]): void {
+  append(...nodes: Child[]) {
     this.place(nodes, null);
   }
-
   appendChild<T extends LightNode>(node: T): T {
     this.place([node], null);
     return node;
   }
-
-  before(...nodes: Child[]): void {
+  before(...nodes: Child[]) {
     if (this.parentNode) this.parentNode.place(nodes, this);
   }
-
   cloneNode(deep = false): LightNode {
     const copy = new LightNode({
       document: this.ownerDocument ?? undefined,
@@ -212,102 +182,79 @@ export class LightNode {
     });
     if (this.attrs) copy.attrs = new Map(this.attrs);
     copy.content = this.content?.cloneNode(deep) ?? null;
-    if (deep) copy.append(...this.childNodes.map((kid) => kid.cloneNode(true)));
+    if (deep) copy.append(...this.childNodes.map((k) => k.cloneNode(true)));
     return copy;
   }
-
   closest(selectors: string): LightElement | null {
     if (isElement(this) && this.matches(selectors)) return this;
-    for (let node = this.parentNode; node; node = node.parentNode) {
-      if (isElement(node) && node.matches(selectors)) return node;
+    for (let n: LightNode | null = this.parentNode; n; n = n.parentNode) {
+      if (isElement(n) && n.matches(selectors)) return n;
     }
     return null;
   }
-
-  contains(other: LightNode | null): boolean {
-    let node = other;
-    while (node && node !== this) node = node.parentNode;
-    return node !== null;
+  contains(other: LightNode | null) {
+    for (let n = other; n; n = n.parentNode) if (n === this) return true;
+    return false;
   }
-
-  getAttribute(name: string): string | null {
-    if (!this.attrs) return null;
-    return this.attrs.get(name) ?? this.attrs.get(name.toLowerCase()) ?? null;
+  getAttribute(name: string) {
+    return this.attrs?.get(name) ?? this.attrs?.get(name.toLowerCase()) ?? null;
   }
-
-  getAttributeNames(): string[] {
+  getAttributeNames() {
     return this.attrs ? [...this.attrs.keys()] : [];
   }
-
-  hasAttribute(name: string): boolean {
+  hasAttribute(name: string) {
     return this.getAttribute(name) !== null;
   }
-
-  hasAttributes(): boolean {
+  hasAttributes() {
     return Boolean(this.attrs?.size);
   }
-
   insertBefore<T extends LightNode>(node: T, next: LightNode | null): T {
     this.place([node], next);
     return node;
   }
-
-  isSameNode(other: unknown): boolean {
-    return other === this;
+  matches(selectors: string) {
+    return readList(selectors).some((m) => m(this as unknown as Element));
   }
-
-  matches(selectors: string): boolean {
-    return readList(selectors).some((matches) => matches(asElement(this)));
-  }
-
-  prepend(...nodes: Child[]): void {
+  prepend(...nodes: Child[]) {
     this.place(nodes, this.firstChild);
   }
-
-  querySelector(selectors: string): LightNode | null {
+  querySelector(selectors: string) {
     return this.find(selectors, 1)[0] ?? null;
   }
-
-  querySelectorAll(selectors: string): LightNode[] {
+  querySelectorAll(selectors: string) {
     return this.find(selectors, Number.POSITIVE_INFINITY);
   }
-
   remove(): void {
-    const { nextSibling: next, parentNode, previousSibling: previous } = this;
+    const { nextSibling: next, parentNode, previousSibling: prev } = this;
     if (!parentNode) return;
-    if (previous) previous.nextSibling = next;
+    if (prev) prev.nextSibling = next;
     else parentNode.firstChild = next;
-    if (next) next.previousSibling = previous;
-    else parentNode.lastChild = previous;
+    if (next) next.previousSibling = prev;
+    else parentNode.lastChild = prev;
     this.nextSibling = null;
     this.parentNode = null;
     this.previousSibling = null;
   }
-
-  removeAttribute(name: string): void {
+  removeAttribute(name: string) {
     if (!this.attrs?.delete(name)) this.attrs?.delete(name.toLowerCase());
   }
-
-  replaceChildren(...nodes: Child[]): void {
+  replaceChildren(...nodes: Child[]) {
     while (this.firstChild) this.firstChild.remove();
     this.place(nodes, null);
   }
-
-  replaceWith(...nodes: Child[]): void {
+  replaceWith(...nodes: Child[]) {
     const { parentNode } = this;
-    const next = this.nextBut(nodes);
     if (!parentNode) return;
+    const next = this.nextBut(nodes);
     this.remove();
     parentNode.place(nodes, next);
   }
-
-  setAttribute(name: string, value: string): void {
-    this.attrs ??= new Map();
-    const isHtml = this.namespaceURI === HTML_NS;
-    this.attrs.set(isHtml ? name.toLowerCase() : name, String(value));
+  setAttribute(name: string, value: string) {
+    (this.attrs ??= new Map()).set(
+      this.namespaceURI === HTML_NS ? name.toLowerCase() : name,
+      String(value)
+    );
   }
-
-  /** Puts nodes in front of a child, or at the end. */
   place(nodes: readonly Child[], next: LightNode | null): void {
     for (const item of nodes) {
       const node =
@@ -327,73 +274,63 @@ export class LightNode {
         continue;
       }
       node.remove();
-      const previous = next ? next.previousSibling : this.lastChild;
+      const prev = next ? next.previousSibling : this.lastChild;
       node.nextSibling = next;
       node.parentNode = this;
-      node.previousSibling = previous;
-      if (previous) previous.nextSibling = node;
+      node.previousSibling = prev;
+      if (prev) prev.nextSibling = node;
       else this.firstChild = node;
       if (next) next.previousSibling = node;
       else this.lastChild = node;
     }
   }
-
-  /** The node that comes after this one in the source, inside of a node around it. */
   nextIn(root: LightNode): LightNode | null {
     if (this.firstChild) return this.firstChild;
     if (this === root) return null;
-    let next = this.nextSibling;
-    let parent = this.parentNode;
+    let [next, parent] = [this.nextSibling, this.parentNode];
     while (!next && parent && parent !== root) {
       next = parent.nextSibling;
       parent = parent.parentNode;
     }
     return next;
   }
-
   private find(selectors: string, limit: number): LightNode[] {
     const list = readList(selectors);
     const found: LightNode[] = [];
     if (!list.length) return found;
-    for (let node = this.firstChild; node; node = node.nextIn(this)) {
-      if (!isElement(node)) continue;
-      const element = asElement(node);
-      if (list.some((matches) => matches(element))) found.push(node);
-      if (found.length === limit) break;
+    for (let n = this.firstChild; n; n = n.nextIn(this)) {
+      if (isElement(n) && list.some((m) => m(n as unknown as Element))) {
+        found.push(n);
+        if (found.length === limit) break;
+      }
     }
     return found;
   }
-
-  private nextBut(nodes: readonly Child[]): LightNode | null {
+  private nextBut(nodes: readonly Child[]) {
     let next = this.nextSibling;
     while (next && nodes.includes(next)) next = next.nextSibling;
     return next;
   }
 }
 
-/** The document of light nodes. It makes them, and finds them by id. */
+/** Lightweight document container for server-side `parse5` trees. */
 export class LightDocument extends LightNode {
   constructor() {
     super({ type: DOCUMENT });
   }
-
-  get body(): LightNode | null {
+  get body() {
     return this.section(/^(?:body|frameset)$/);
   }
-
-  get documentElement(): LightNode | null {
+  get documentElement() {
     return this.firstElementChild;
   }
-
-  get head(): LightNode | null {
+  get head() {
     return this.section(/^head$/);
   }
-
-  createDocumentFragment(): LightNode {
+  createDocumentFragment() {
     return new LightNode({ document: this, type: FRAGMENT });
   }
-
-  createElement(name: string, namespace?: string): LightNode {
+  createElement(name: string, namespace?: string) {
     return new LightNode({
       document: this,
       name: namespace ? name : name.toLowerCase(),
@@ -401,21 +338,98 @@ export class LightDocument extends LightNode {
       type: ELEMENT,
     });
   }
-
-  createTextNode(value: string): LightNode {
+  createTextNode(value: string) {
     return new LightNode({ document: this, type: TEXT, value });
   }
-
-  getElementById(id: string): LightNode | null {
-    for (let node = this.firstChild; node; node = node.nextIn(this)) {
-      if (id && isElement(node) && node.getAttribute('id') === id) return node;
+  getElementById(id: string) {
+    for (let n = this.firstChild; n; n = n.nextIn(this)) {
+      if (id && isElement(n) && n.getAttribute('id') === id) return n;
     }
     return null;
   }
-
-  private section(name: RegExp): LightNode | null {
+  private section(name: RegExp) {
     let kid = this.documentElement?.firstElementChild ?? null;
     while (kid && !name.test(kid.localName ?? '')) kid = kid.nextElementSibling;
     return kid;
   }
 }
+
+const ENDS: ReadonlyMap<string, readonly [RegExp, RegExp]> = new Map([
+  ['li', [/^li$/, /^(?:ol|ul)$/]],
+  ['p', [/^p$/, /^(?!p$)/]],
+  ['td', [/^t[dh]$/, /^t(?:able|r)$/]],
+  ['th', [/^t[dh]$/, /^t(?:able|r)$/]],
+  ['tr', [/^tr$/, /^table$/]],
+]);
+/*#__PURE__*/
+const BLOCK_PLAIN = words(
+  'address article aside blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr html legend li listing main menu nav ol optgroup option p plaintext pre search section summary table tbody td tfoot th thead tr ul xmp'
+);
+const decodeText = (raw: string) =>
+  decodeHtmlEntities(raw.replace(/&nbsp;?/g, '\u00A0'));
+
+/** Builds a lightweight DOM body without `DOMParser` or `parse5`. */
+export const readHtmlTree = (
+  html: string,
+  { decode = decodeText, maxDepth = 256, readsMathml = false } = {}
+): Element => {
+  const page = new LightDocument();
+  const open: LightNode[] = [page.createElement('body')];
+  page.append(page.createElement('html'));
+  page.documentElement?.append(open[0]);
+  const end = (
+    isEnded: (t: string) => boolean,
+    isWall?: (t: string) => boolean
+  ) => {
+    for (let n = open.length - 1; n > 0; n -= 1) {
+      const tag = open[n].localName ?? '';
+      if (isEnded(tag)) {
+        open.length = n;
+        return;
+      }
+      if (isWall?.(tag)) return;
+    }
+  };
+  const add = (tag: string, rawAttrs: string, isEmpty: boolean) => {
+    const el = page.createElement(tag);
+    for (const [k, v] of Object.entries(parseHtmlAttrs(rawAttrs))) {
+      el.setAttribute(k, v);
+    }
+    open.at(-1)?.append(el);
+    if (!isEmpty && open.length < maxDepth) open.push(el);
+  };
+  scanHtmlTokens(html, {
+    onSkipRawTag: (tag, rawAttrs, isClose) => {
+      if (tag === 'iframe' && !isClose) add(tag, rawAttrs, true);
+    },
+    onTag: (tag, rawAttrs, isClose, isVoid, isClosed) => {
+      if (isClose) {
+        end((own) => own === tag);
+        return;
+      }
+      const ends = ENDS.get(tag);
+      if (ends) {
+        end(
+          (o) => ends[0].test(o),
+          (o) => BLOCK_PLAIN.has(o) && ends[1].test(o)
+        );
+      }
+      add(
+        tag,
+        rawAttrs,
+        isVoid ||
+          (isClosed === true &&
+            open.some(({ localName }) => localName === 'math'))
+      );
+    },
+    onText: (text) => {
+      open.at(-1)?.append(page.createTextNode(decode(text)));
+    },
+    ...(readsMathml && {
+      skipRawTags: new Set(
+        Array.from(RAW_SKIP_HTML_TAGS).filter((t) => t !== 'math')
+      ),
+    }),
+  });
+  return open[0] as unknown as Element;
+};

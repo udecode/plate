@@ -1,109 +1,184 @@
-import {
-  type Descendant,
-  type DocumentValue,
-  type Editor,
-  type ElementNode,
-  isElementNode,
-  isTextNode,
-  type Path,
-  type TextNode,
-} from '../core';
+import * as C from '../core';
+import { LEAF_MARK_TAGS } from '../core/dom-html-shared';
 import { isObj, isString } from '../core/plugin-utils';
-import {
-  isUnsafeCssValue,
-  resolveSanitizedAttrs,
-  SAFE_ATTR_NAME_RE,
-  SAFE_HTML_TAGS,
-} from '../core/render-spec';
+import * as RS from '../core/render-spec';
 import {
   decideHtmlAttribute,
   type HtmlUnsafeRemoval,
 } from '../interchange/markup-policy';
+import { resolveIndentOptions } from './engine/list';
+import * as EW from './engine/write';
 import {
-  addToFirstTag,
-  dropAttributes,
-  type HtmlLook,
-  type HtmlShape,
-  isFragile,
-  writeElement,
-  writeText,
-} from './engine/write';
-import { parseStyleDeclarations } from './html-parse.rules.internal';
-import { LEAF_MARK_TAGS } from './html-scan';
-import { resolveIndentOptions } from './list-shared';
-import { createMarkerReader, readPlacement, writeListItem } from './lists';
+  createMarkerReader,
+  OWN,
+  readPlacement,
+  tableShapeOf,
+  writeListItem,
+} from './lists-tables';
 import { unsafeContentDiagnostic } from './policy';
-import type { HtmlLoss } from './properties';
 import { createStateReader, type HtmlCodec, type HtmlCodecs } from './registry';
-import {
-  isCode,
-  isImage,
-  isLink,
-  readLook,
-  shapeOf,
-  STYLE_MARKS,
-} from './shapes';
+import type { HtmlLoss } from './rules';
+import { encodeParagraphStyle, parseStyleDeclarations } from './style';
 import type { HtmlDiagnostic } from './types';
 
-/** Where a node stands: among blocks, in a line of text, or in code. */
 type Place = 'block' | 'code' | 'line';
-/** HTML, and whether its spaces need `white-space: pre-wrap` around it. */
 type Content = Readonly<{ html: string; isFragile: boolean }>;
-type SpecReader = (node: ElementNode, path: Path) => unknown;
 
-/** Stands for the content of a node in what a plugin returns. */
 const CONTENT = Symbol('html.content');
-/** Content of another root, which a plugin places in its own HTML. */
 class RootContent {
   readonly html: string;
-
   constructor(html: string) {
     this.html = html;
   }
 }
-
-const NO_LOOK: HtmlLook = { attributes: {}, css: {} };
+const NO_LOOK: EW.HtmlLook = { attributes: {}, css: {} };
 const MARK_TAGS = [...LEAF_MARK_TAGS, ['kbd', 'kbd']] as const;
-/** Properties that say nothing about the content, or that a projection has settled. */
+const STYLE_MARKS = [
+  ['color', 'color'],
+  ['backgroundColor', 'background-color'],
+  ['fontSize', 'font-size'],
+  ['fontFamily', 'font-family'],
+] as const;
+const SPACES = [
+  ['spaceBefore', 'margin-top', 'space-before'],
+  ['spaceAfter', 'margin-bottom', 'space-after'],
+] as const;
 const SILENT =
   /^(?:children|childRoots|id|text|type)$|^(?:authored|comment|suggestion)(?:_|$)/;
-/** Tags whose name says the type already. */
 const PLAIN_TAG = /^(?:blockquote|details|hr|p|table)$/;
-/** Names that only Plate and its plugins may write. */
 const OWN_NAME = /^data-(?:bookmark$|editor-(?:html-|keep-with-next$))/i;
-/** Names that elements have on the page. HTML that leaves the editor never has them. */
 const PAGE_NAME = /^data-(?:authored|slate|editor(?!-html-|-keep-with-next$))/i;
 
-const hasNames = (record: object): boolean => Object.keys(record).length > 0;
-const isNothing = (value: unknown): boolean =>
-  value === undefined || value === null || value === false || value === '';
-/** What a plugin placed of the document, without the text that is its own. */
-const contentIn = (given: unknown, content: string): string => {
-  if (given === CONTENT) return content;
-  if (given instanceof RootContent) return given.html;
-  if (Array.isArray(given)) {
-    return given.map((part) => contentIn(part, content)).join('');
+const isCode = ({ type }: C.ElementNode) => /^code[-_]?block$/i.test(type);
+const isImage = ({ type }: C.ElementNode) => type === 'image' || type === 'img';
+const isLink = ({ type }: C.ElementNode) => type === 'link' || type === 'a';
+const levelOf = (v: unknown) =>
+  typeof v === 'number' && v >= 1 && v <= 6 ? Math.floor(v) : 0;
+const nonEmpty = (v: unknown) => (isString(v) && v ? v : undefined);
+const hasNames = (r: object) => Object.keys(r).length > 0;
+
+const contentIn = (g: unknown, c: string): string =>
+  g === CONTENT
+    ? c
+    : g instanceof RootContent
+      ? g.html
+      : Array.isArray(g)
+        ? g.map((p) => contentIn(p, c)).join('')
+        : isObj(g)
+          ? contentIn(g.children, c)
+          : '';
+
+const shapeOf = (node: C.ElementNode): EW.HtmlShape | null => {
+  const { type } = node;
+  if (isCode(node)) {
+    const breaks = /\n*$/.exec(C.nodeText(node))?.[0].length;
+    return {
+      attributes: {
+        [`${OWN}code-meta`]: nonEmpty(node.meta),
+        [`${OWN}code-trailing-newlines`]: breaks ? String(breaks) : undefined,
+        [`${OWN}language`]: nonEmpty(node.language) ?? nonEmpty(node.lang),
+      },
+      inner: (c) => `<code>${c}</code>`,
+      says: ['lang', 'language', 'meta'],
+      tag: 'pre',
+    };
   }
-  return isObj(given) ? contentIn(given.children, content) : '';
+  if (type === 'block-quote') return { tag: 'blockquote' };
+  if (type === 'columnGroup') {
+    return { attributes: { [`${OWN}column-group`]: '' }, tag: 'div' };
+  }
+  if (type === 'column') {
+    const w =
+      typeof node.width === 'number' &&
+      Number.isFinite(node.width) &&
+      node.width > 0 &&
+      node.width !== 1
+        ? String(node.width)
+        : undefined;
+    return {
+      attributes: { [`${OWN}column`]: '', [`${OWN}column-width`]: w },
+      says: ['width'],
+      tag: 'div',
+    };
+  }
+  if (type === 'details') return { tag: 'details' };
+  if (type === 'summary') {
+    const h = levelOf(node.level);
+    return {
+      inner: (c) => (h ? EW.writeElement(`h${h}`, {}, {}, c) : c),
+      says: ['level'],
+      tag: 'summary',
+    };
+  }
+  if (type === 'heading') {
+    return { says: ['level'], tag: `h${levelOf(node.level) || 1}` };
+  }
+  const table = tableShapeOf(node);
+  if (table) return table;
+  const { tag } = RS.defaultElementSpec(node);
+  return tag === 'div' ? null : { tag };
 };
 
-type HtmlWriteOptions = Readonly<{
-  /** Where the content stands in its document. */
-  basePath?: Path;
-  codecs: HtmlCodecs | null;
-  editor?: Editor;
-  includeEditorAttrs?: boolean;
-  /** Whether other apps read the HTML, so that it may say more than Plate reads. */
-  isClipboard?: boolean;
-  lossPolicy: 'allow' | 'reject';
-  report: (diagnostic: HtmlDiagnostic) => void;
-  /** Gives a type without a codec the tag that it has on the page. */
-  specOf?: SpecReader;
-}>;
+const readLook = (
+  node: C.ElementNode,
+  known: ReadonlySet<string> | undefined
+) => {
+  const [attributes, css, says]: [
+    Record<string, string>,
+    Record<string, string>,
+    Set<string>,
+  ] = [{}, {}, new Set()];
+  const knows = (k: string) => !known || known.has(k);
+  if (knows('lineHeight')) {
+    if (typeof node.lineHeight === 'number') {
+      css['line-height'] = String(node.lineHeight);
+      says.add('lineHeight');
+    }
+    for (const [key, name, attr] of SPACES) {
+      if (typeof node[key] !== 'number') continue;
+      css[name] = `${node[key]}px`;
+      attributes[`${OWN}${attr}`] = String(node[key]);
+      says.add(key);
+    }
+  }
+  if (
+    (knows('textAlign') || knows('align')) &&
+    isString(node.textAlign) &&
+    !RS.isUnsafeCssValue(node.textAlign)
+  ) {
+    css['text-align'] = node.textAlign;
+    says.add('textAlign');
+  }
+  if (knows('pageFlow') && typeof node.keepWithNext === 'boolean') {
+    attributes['data-editor-keep-with-next'] = String(node.keepWithNext);
+    if (node.keepWithNext) css['break-after'] = 'avoid';
+    says.add('keepWithNext');
+  }
+  if (knows('bookmark') && isString(node.bookmark)) {
+    attributes['data-bookmark'] = node.bookmark;
+    attributes.id = node.bookmark;
+    says.add('bookmark');
+  }
+  const {
+    between,
+    css: look,
+    stroke,
+  } = encodeParagraphStyle(node, { has: knows });
+  if (look['background-color']) says.add('paragraphShading');
+  if (Object.keys(look).some((n) => n.startsWith('border-'))) {
+    says.add('paragraphBorder');
+  }
+  if (between && stroke) {
+    attributes[`${OWN}paragraph-border-between`] = 'true';
+    attributes[`${OWN}paragraph-border-stroke`] = stroke;
+    says.add('paragraphBorder');
+  }
+  return { attributes, css: { ...css, ...look }, says };
+};
 
-/** Writes a document as HTML. */
+/** Serializes a Plate document to semantic HTML over `html/engine/write.ts`. */
 export const writeHtml = (
-  { children, roots }: DocumentValue,
+  { children, roots }: C.DocumentValue,
   {
     basePath = [],
     codecs,
@@ -113,25 +188,31 @@ export const writeHtml = (
     lossPolicy,
     report,
     specOf,
-  }: HtmlWriteOptions
+  }: Readonly<{
+    basePath?: C.Path;
+    codecs: HtmlCodecs | null;
+    editor?: C.Editor;
+    includeEditorAttrs?: boolean;
+    isClipboard?: boolean;
+    lossPolicy: 'allow' | 'reject';
+    report: (d: HtmlDiagnostic) => void;
+    specOf?: (node: C.ElementNode, path: C.Path) => unknown;
+  }>
 ): string => {
   const known = codecs?.known;
   const stateOf = createStateReader(editor);
   const indents = resolveIndentOptions(codecs?.options.get('indent'));
   const isSilent = isClipboard || includeEditorAttrs;
-  const active = new Set<string>();
-  const visited = new Set<string>();
-  let hasStrings = false;
-  let root = 'main';
-  let path: number[] = [...basePath];
+  const [active, visited] = [new Set<string>(), new Set<string>()];
+  let [hasStrings, root, path] = [false, 'main', [...basePath]];
   let markerOf = createMarkerReader(children, codecs?.readMarker);
 
   const lose = (
     { action = 'dropped', kind, message, owner }: Omit<HtmlLoss, 'tag'>,
     property?: string,
     isContent = kind === 'element'
-  ): void => {
-    const own = {
+  ) =>
+    report({
       action,
       code: 'html-unsupported-content',
       impact: 'lossy',
@@ -140,14 +221,9 @@ export const writeHtml = (
       model: { path: [...path], root, ...(property && { property }) },
       owner,
       phase: 'serialize',
-    } as const;
-    report(
-      lossPolicy === 'reject' && isContent
-        ? { ...own, severity: 'error' }
-        : { ...own, severity: 'warning' }
-    );
-  };
-  const tellUnsafe = (removal: HtmlUnsafeRemoval): void =>
+      severity: lossPolicy === 'reject' && isContent ? 'error' : 'warning',
+    });
+  const tellUnsafe = (removal: HtmlUnsafeRemoval) =>
     report(
       unsafeContentDiagnostic(
         removal,
@@ -155,55 +231,72 @@ export const writeHtml = (
         lossPolicy
       )
     );
-  /** Reports the properties of a node that nothing wrote. A lost mark shows, so the loss policy decides about it. */
-  const loseRest = (node: Descendant, says: ReadonlySet<string>): void => {
+  const loseRest = (node: C.Descendant, says: ReadonlySet<string>) => {
     if (isSilent) return;
-    for (const [key, value] of Object.entries(node)) {
-      if (isNothing(value) || says.has(key) || SILENT.test(key)) continue;
-      const isMark = isTextNode(node);
-      const message = isMark
-        ? `No HTML encoder for mark "${key}".`
-        : `No HTML encoder for property "${key}" of "${node.type}".`;
-      lose({ kind: 'attribute', message, owner: key }, key, isMark);
+    for (const [k, v] of Object.entries(node)) {
+      if (
+        v === undefined ||
+        v === null ||
+        v === false ||
+        v === '' ||
+        says.has(k) ||
+        SILENT.test(k)
+      ) {
+        continue;
+      }
+      const isMark = C.isTextNode(node);
+      lose(
+        {
+          kind: 'attribute',
+          message: isMark
+            ? `No HTML encoder for mark "${k}".`
+            : `No HTML encoder for property "${k}" of "${node.type}".`,
+          owner: k,
+        },
+        k,
+        isMark
+      );
     }
   };
-
-  /** The value that an attribute may have, or nothing when it is not safe. */
   const safeValue = (
     tag: string,
     name: string,
     value: string
   ): string | undefined => {
-    const decision = decideHtmlAttribute(tag, name, value, false, false);
-    if (!decision) return value;
-    if ('value' in decision) return decision.value;
-    tellUnsafe(decision.removal);
-    return decision.safeStyle;
+    const d = decideHtmlAttribute(tag, name, value, false, false);
+    if (!d) return value;
+    if ('value' in d) return d.value;
+    tellUnsafe(d.removal);
+    return d.safeStyle;
   };
-  const stateFor = ({ pluginKey, pluginState }: HtmlCodec): unknown =>
+  const stateFor = ({ pluginKey, pluginState }: HtmlCodec) =>
     stateOf(pluginKey) ?? pluginState;
 
-  /** Reads the attributes and styles that a plugin asks for. */
   const lookOf = (
     tag: string,
     given: Readonly<Record<string, unknown>>
-  ): HtmlLook => {
+  ): EW.HtmlLook => {
     const { className, style } = given;
     const own = given.attributes ?? given.attrs;
     if (!own && !className && !style) return NO_LOOK;
-    const names: Record<string, string> = {};
-    const ours: Record<string, string> = {};
-    const flags = new Set<string>();
+    const [names, ours, flags]: [
+      Record<string, string>,
+      Record<string, string>,
+      Set<string>,
+    ] = [{}, {}, new Set()];
     for (const [name, value] of Object.entries(isObj(own) ? own : {})) {
-      const isText = typeof value === 'string' || typeof value === 'number';
-      if (!SAFE_ATTR_NAME_RE.test(name) || (value !== true && !isText)) {
+      if (
+        !RS.SAFE_ATTR_NAME_RE.test(name) ||
+        (value !== true &&
+          typeof value !== 'string' &&
+          typeof value !== 'number')
+      ) {
         continue;
       }
       const safe = safeValue(tag, name, value === true ? '' : String(value));
       if (safe === undefined) continue;
       if (value === true) flags.add(name.toLowerCase());
-      if (OWN_NAME.test(name)) ours[name] = safe;
-      else names[name] = safe;
+      (OWN_NAME.test(name) ? ours : names)[name] = safe;
     }
     const css: Record<string, string> = {};
     if (isString(style)) {
@@ -211,28 +304,30 @@ export const writeHtml = (
         .filter(Boolean)
         .join('; ');
     } else if (isObj(style)) {
-      for (const [name, value] of Object.entries(style)) {
-        if (isNothing(value)) continue;
-        if (isUnsafeCssValue(String(value))) {
+      for (const [k, v] of Object.entries(style)) {
+        if (typeof v !== 'string' && typeof v !== 'number') continue;
+        const text = String(v);
+        if (RS.isUnsafeCssValue(text)) {
           tellUnsafe({
             action: 'removed',
             impact: 'lossy',
             kind: 'style',
             message: `Removed unsafe HTML attribute "style" from <${tag}>.`,
           });
-        } else css[name] = String(value);
+        } else css[k] = text;
       }
     }
-    const safe = resolveSanitizedAttrs(
+    const safe = RS.resolveSanitizedAttrs(
       names,
       isString(className) ? className : undefined,
       css,
       ours
     );
-    const attributes: Record<string, string | true> = {};
-    if (safe.className) attributes.class = safe.className;
-    for (const [key, { name, value }] of safe.attrs) {
-      attributes[name] = flags.has(key) || value;
+    const attributes: Record<string, string | true> = safe.className
+      ? { class: safe.className }
+      : {};
+    for (const [k, { name, value }] of safe.attrs) {
+      attributes[name] = flags.has(k) || value;
     }
     return {
       attributes,
@@ -240,7 +335,6 @@ export const writeHtml = (
     };
   };
 
-  /** Writes what a plugin returns: text, a tag with content, or a list of these. */
   const writeSpec = (
     given: unknown,
     content: string,
@@ -249,16 +343,16 @@ export const writeHtml = (
     if (given === CONTENT) return content;
     if (given instanceof RootContent) return given.html;
     if (typeof given === 'string' || typeof given === 'number') {
-      return writeText(String(given), true);
+      return EW.writeText(String(given), true);
     }
     if (Array.isArray(given)) {
-      return given.map((part) => writeSpec(part, content)).join('');
+      return given.map((p) => writeSpec(p, content)).join('');
     }
     if (!isObj(given)) return '';
     const { children: kids, tag: name, text } = given;
-    if (isString(text) && !isString(name)) return writeText(text, true);
+    if (isString(text) && !isString(name)) return EW.writeText(text, true);
     const tag = (isString(name) && name ? name : tagOfPatch)?.toLowerCase();
-    if (tag && !SAFE_HTML_TAGS.has(tag)) {
+    if (tag && !RS.SAFE_HTML_TAGS.has(tag)) {
       tellUnsafe({
         action: 'removed',
         impact: 'lossy',
@@ -271,103 +365,113 @@ export const writeHtml = (
       kids === undefined && tagOfPatch ? content : writeSpec(kids, content);
     if (!tag) return inner;
     const { attributes, css } = lookOf(tag, given);
-    return writeElement(tag, attributes, css, inner);
+    return EW.writeElement(tag, attributes, css, inner);
   };
 
-  /** Puts the marks of a text around its HTML, or around the element that holds it. */
-  const writeMarks = (leaf: TextNode, text: string): string => {
+  const writeMarks = (leaf: C.TextNode, text: string): string => {
     if (Object.keys(leaf).length === 1) return text;
     const says = new Set<string>();
     let html = text;
     for (const codec of codecs?.marks ?? []) {
-      const { key } = codec;
-      const value = leaf[key];
+      const value = leaf[codec.key];
       if (value === undefined || value === false) continue;
       const given = codec.encode?.({
         content: CONTENT,
         leaf,
-        mark: key,
+        mark: codec.key,
         node: leaf,
         pluginState: stateFor(codec),
-        preserve: (...keys: string[]) => {
-          for (const name of keys) says.add(name);
-        },
+        preserve: (...ks: string[]) => ks.forEach((k) => says.add(k)),
         value,
       });
-      if (!given) continue;
-      html = writeSpec(given, html, 'span');
-      says.add(key);
+      if (given) {
+        html = writeSpec(given, html, 'span');
+        says.add(codec.key);
+      }
     }
     const css: Record<string, string> = {};
-    for (const [key, name] of STYLE_MARKS) {
-      const value = leaf[key];
-      const isKnown = !known || known.has(key) || isClipboard;
-      if (isNothing(value) || says.has(key) || !isKnown) continue;
-      const style = typeof value === 'number' ? `${value}px` : String(value);
-      if (isUnsafeCssValue(style)) continue;
-      css[name] = style;
-      says.add(key);
+    for (const [k, prop] of STYLE_MARKS) {
+      const v = leaf[k];
+      if (
+        v === undefined ||
+        v === null ||
+        v === false ||
+        v === '' ||
+        says.has(k) ||
+        (known && !known.has(k) && !isClipboard)
+      ) {
+        continue;
+      }
+      const s =
+        typeof v === 'number' ? `${v}px` : typeof v === 'string' ? v : '';
+      if (s && !RS.isUnsafeCssValue(s)) {
+        css[prop] = s;
+        says.add(k);
+      }
     }
-    if (hasNames(css)) html = writeElement('span', {}, css, html);
-    for (const [key, tag] of MARK_TAGS) {
-      if (says.has(key) || !leaf[key]) continue;
-      html = writeElement(tag, {}, {}, html);
-      says.add(key);
+    if (hasNames(css)) html = EW.writeElement('span', {}, css, html);
+    for (const [k, tag] of MARK_TAGS) {
+      if (!says.has(k) && leaf[k]) {
+        html = EW.writeElement(tag, {}, {}, html);
+        says.add(k);
+      }
     }
-    const { script } = leaf;
-    if (!says.has('script') && (script === 'sub' || script === 'sup')) {
-      html = writeElement(script, {}, {}, html);
+    if (
+      !says.has('script') &&
+      (leaf.script === 'sub' || leaf.script === 'sup')
+    ) {
+      html = EW.writeElement(leaf.script, {}, {}, html);
       says.add('script');
     }
     loseRest(leaf, says);
     return html;
   };
 
-  const textOf = ({ text }: TextNode): string =>
+  const textOf = ({ text }: C.TextNode) =>
     isClipboard ? text.replaceAll('\uFEFF', '') : text;
-  const isInline = (node: Descendant): boolean =>
-    isTextNode(node) ||
-    isLink(node) ||
-    (codecs?.inlineTypes.has(node.type) ?? false);
-  /** The text that a line shows, with a sign for each element that shows no text. */
-  const shownIn = (node: Descendant): string => {
-    if (isTextNode(node)) return textOf(node);
-    return node.children.map(shownIn).join('') || (isLink(node) ? '' : '-');
-  };
+  const isInline = (n: C.Descendant) =>
+    C.isTextNode(n) || isLink(n) || (codecs?.inlineTypes.has(n.type) ?? false);
+  const shownIn = (n: C.Descendant): string =>
+    C.isTextNode(n)
+      ? textOf(n)
+      : n.children.map(shownIn).join('') || (isLink(n) ? '' : '-');
 
   const writeNodes = (
-    nodes: readonly Descendant[],
+    nodes: readonly C.Descendant[],
     place: Place,
     from = 0
   ): string => {
     let html = '';
-    for (const [index, node] of nodes.entries()) {
-      path.push(from + index);
-      html += isTextNode(node)
-        ? writeMarks(node, writeText(textOf(node), place === 'code'))
-        : writeNode(node, place);
+    for (const [i, n] of nodes.entries()) {
+      path.push(from + i);
+      html += C.isTextNode(n)
+        ? writeMarks(n, EW.writeText(textOf(n), place === 'code'))
+        : writeNode(n, place);
       path.pop();
     }
     return html;
   };
-  const writeLine = (nodes: readonly Descendant[], from: number): Content => {
+  const writeLine = (nodes: readonly C.Descendant[], from: number): Content => {
     const line = nodes.map(shownIn).join('');
-    const [only] = nodes;
-    if (nodes.length === 1 && isTextNode(only) && !line) {
+    if (nodes.length === 1 && C.isTextNode(nodes[0]) && !line) {
       path.push(from);
-      const isMarked = Object.keys(only).length > 1;
-      const html = isMarked ? writeMarks(only, '<br>') : '';
+      const html =
+        Object.keys(nodes[0]).length > 1 ? writeMarks(nodes[0], '<br>') : '';
       path.pop();
       return { html, isFragile: false };
     }
     const html = writeNodes(nodes, 'line', from);
     return {
       html: /[\r\n]$/.test(line) ? `${html}<br>` : html,
-      isFragile: isFragile(line),
+      isFragile: EW.isFragile(line),
     };
   };
+  const wrapLoose = (line: Content) =>
+    line.isFragile
+      ? EW.writeElement('span', {}, { 'white-space': 'pre-wrap' }, line.html)
+      : line.html;
   const writeContent = (
-    nodes: readonly Descendant[],
+    nodes: readonly C.Descendant[],
     isRaw = false
   ): Content => {
     if (isRaw) return { html: writeNodes(nodes, 'code'), isFragile: false };
@@ -386,16 +490,10 @@ export const writeHtml = (
     }
     return { html, isFragile: false };
   };
-  /** Keeps the spaces of text that stands in no block. */
-  const wrapLoose = (line: Content): string =>
-    line.isFragile
-      ? writeElement('span', {}, { 'white-space': 'pre-wrap' }, line.html)
-      : line.html;
-
   const writeRoot = (
     name: string,
-    nodes: readonly Descendant[],
-    start: Path = []
+    nodes: readonly C.Descendant[],
+    start: C.Path = []
   ): string => {
     const outer = { markerOf, path, root };
     active.add(name);
@@ -408,12 +506,10 @@ export const writeHtml = (
     active.delete(name);
     return html;
   };
-  /** Writes the root that an element holds in one of its slots. */
-  const writeSlot = (node: ElementNode, slot: string): RootContent | null => {
-    const { childRoots } = node;
+  const writeSlot = (node: C.ElementNode, slot: string): RootContent | null => {
     const name =
-      isObj(childRoots) && Object.hasOwn(childRoots, slot)
-        ? childRoots[slot]
+      isObj(node.childRoots) && Object.hasOwn(node.childRoots, slot)
+        ? node.childRoots[slot]
         : undefined;
     if (!isString(name)) return null;
     const nodes = roots && Object.hasOwn(roots, name) ? roots[name] : undefined;
@@ -423,184 +519,46 @@ export const writeHtml = (
   };
 
   let anchors: Set<string> | undefined;
-  /** The fragments that links in the document point at. */
   const findAnchors = (): ReadonlySet<string> => {
     if (anchors) return anchors;
     const found = new Set<string>();
-    const visit = (nodes: readonly Descendant[]): void => {
-      for (const node of nodes) {
-        if (!isElementNode(node)) continue;
-        if (isLink(node) && isString(node.url) && node.url.startsWith('#')) {
-          const name = node.url.slice(1);
+    const visit = (nodes: readonly C.Descendant[]) => {
+      for (const n of nodes) {
+        if (!C.isElementNode(n)) continue;
+        if (isLink(n) && isString(n.url) && n.url.startsWith('#')) {
+          const name = n.url.slice(1);
           found.add(name);
           try {
             found.add(decodeURIComponent(name));
           } catch {
-            found.add(name);
+            /* ignore */
           }
         }
-        visit(node.children);
+        visit(n.children);
       }
     };
     visit(children);
     for (const nodes of Object.values(roots ?? {})) visit(nodes);
-    anchors = found;
-    return found;
+    return (anchors = found);
   };
-  /** The `id` of a heading that a link points at. */
-  const anchorOf = ({ id }: ElementNode): string | undefined => {
-    if (!isString(id) || !id || /^fill\.\d+$/.test(id)) return undefined;
-    return [`heading-${id}`, id].find((name) => findAnchors().has(name));
-  };
+  const anchorOf = ({ id }: C.ElementNode) =>
+    !isString(id) || !id || /^fill\.\d+$/.test(id)
+      ? undefined
+      : [`heading-${id}`, id].find((n) => findAnchors().has(n));
 
-  /** Writes a link, or only its text when the address is not one to open. */
-  const writeLink = (node: ElementNode, content: string): string => {
-    const { rel, target, url } = node;
-    const href = isString(url) && url ? safeValue('a', 'href', url) : undefined;
-    if (!href) return content;
-    const attributes = {
-      href,
-      rel: isString(rel) && rel ? rel : undefined,
-      target: isString(target) && target ? target : undefined,
-    };
-    return writeElement('a', attributes, {}, content);
-  };
-  /** Writes an image, or the text that stands for it when its address is not safe. */
-  const writeImage = (
-    node: ElementNode,
-    content: string,
-    place: Place,
-    { attributes, css }: HtmlLook
-  ): string => {
-    const { alt, naturalHeight, naturalWidth, url, width } = node;
-    const text = isString(alt) ? alt : undefined;
-    const src = isString(url) && url ? safeValue('img', 'src', url) : undefined;
-    const sizeOf = (size: unknown) =>
-      typeof size === 'number' ? String(size) : undefined;
-    const image = src
-      ? writeElement(
-          'img',
-          {
-            alt: text,
-            height: sizeOf(naturalHeight),
-            src,
-            width: sizeOf(naturalWidth),
-          },
-          {},
-          ''
-        )
-      : writeText(text ?? '');
-    if (!image) return content;
-    const isFigure = content || isClipboard || known?.has('image');
-    if (!isFigure || place !== 'block') {
-      return `${addToFirstTag(image, { attributes, css })}${content}`;
-    }
-    const size = typeof width === 'number' ? `${width}px` : width;
-    const hasSize = isString(size) && size !== '' && !isUnsafeCssValue(size);
-    return writeElement(
-      'figure',
-      { class: 'editor-image', ...attributes },
-      hasSize ? { ...css, width: size } : css,
-      `${image}<figcaption>${content}</figcaption>`
-    );
-  };
-
-  /** Asks the codec of a type for its HTML. It may decline, or leave the element out. */
-  const encode = (
-    codec: HtmlCodec,
-    node: ElementNode,
-    content: string,
-    says: Set<string>
-  ): string | null | undefined => {
-    const claimed = new Set<string>();
-    const given = codec.encode?.({
-      childrenHtml: content,
-      content: CONTENT,
-      contentRoot: (slot: string) => writeSlot(node, slot),
-      element: node,
-      node,
-      pluginState: stateFor(codec),
-      preserve: (...keys: string[]) => {
-        for (const key of keys) claimed.add(key);
-      },
-      renderChildren: () => content,
-      report: ({ action, kind, message }: Omit<HtmlLoss, 'owner' | 'tag'>) =>
-        lose({ action, kind, message, owner: codec.key }),
-    });
-    if (given) {
-      for (const key of claimed) says.add(key);
-      return writeSpec(given, content);
-    }
-    const html =
-      given === null
-        ? null
-        : codec.serialize?.(node, { childrenHtml: content });
-    if (html !== null && !isString(html)) return undefined;
-    hasStrings ||= html !== null;
-    // A codec that writes a string, or nothing at all, does so for the whole element.
-    for (const key of Object.keys(node)) says.add(key);
-    return html;
-  };
-
-  /** Writes a type that no plugin and no tag stands for. */
-  const writeUnknown = (
-    node: ElementNode,
-    content: string,
-    place: Place
-  ): string => {
-    const spec = specOf?.(node, [...path]);
-    if (isObj(spec)) return writeSpec({ ...spec, children: CONTENT }, content);
-    const { type } = node;
-    if (!isSilent) {
-      const message = `No HTML encoder for "${type}".`;
-      lose({ action: 'replaced', kind: 'element', message, owner: type });
-    }
-    return writeElement(place === 'block' ? 'div' : 'span', {}, {}, content);
-  };
-
-  /** Adds what plugins say about the properties of a block. */
-  const patchLook = (
-    node: ElementNode,
-    look: HtmlLook,
-    says: Set<string>
-  ): HtmlLook => {
-    let { attributes, css } = look;
-    for (const codec of codecs?.properties ?? []) {
-      const { key } = codec;
-      if (node[key] === undefined) continue;
-      const given = codec.encode?.({
-        node,
-        pluginState: stateFor(codec),
-        preserve: (...keys: string[]) => {
-          for (const name of keys) says.add(name);
-        },
-        value: node[key],
-      });
-      if (!isObj(given)) continue;
-      const own = lookOf('div', given);
-      attributes = { ...attributes, ...own.attributes };
-      css = { ...css, ...own.css };
-      says.add(key);
-    }
-    return { attributes, css };
-  };
-
-  /** Writes an element with its first tag as the properties around it want it. */
   const writeOwn = (
-    node: ElementNode,
+    node: C.ElementNode,
     place: Place,
-    look: HtmlLook,
+    look: EW.HtmlLook,
     says: Set<string>
   ): string => {
     const codec = codecs?.elements.get(node.type);
-    const [only] = node.children;
-    // The marks around a void element stand on the empty text in it.
     const marked =
       codec?.isInline &&
       codec.isVoid &&
       node.children.length === 1 &&
-      isTextNode(only)
-        ? only
+      C.isTextNode(node.children[0])
+        ? node.children[0]
         : null;
     const { html: content, isFragile: needsSpaces } = marked
       ? { html: '', isFragile: false }
@@ -610,59 +568,160 @@ export const writeHtml = (
     const css = needsSpaces
       ? { ...look.css, 'white-space': 'pre-wrap' }
       : look.css;
-    const full: HtmlLook = { attributes: look.attributes, css };
-    const isPlain = !hasNames(full.attributes) && !hasNames(css);
-    const dress = (html: string): string => {
-      const dressed = isPlain ? html : addToFirstTag(html, full);
+    const full: EW.HtmlLook = { attributes: look.attributes, css };
+    const dress = (html: string) => {
+      const dressed =
+        !hasNames(full.attributes) && !hasNames(css)
+          ? html
+          : EW.addToFirstTag(html, full);
       if (!marked) return dressed;
       path.push(0);
       const wrapped = writeMarks(marked, dressed);
       path.pop();
       return wrapped;
     };
-
-    const own = codec && encode(codec, node, content, says);
-    if (own === null) return '';
-    if (own !== undefined) return dress(own);
+    if (codec) {
+      const claimed = new Set<string>();
+      const given = codec.encode?.({
+        childrenHtml: content,
+        content: CONTENT,
+        contentRoot: (s: string) => writeSlot(node, s),
+        element: node,
+        node,
+        pluginState: stateFor(codec),
+        preserve: (...ks: string[]) => ks.forEach((k) => claimed.add(k)),
+        renderChildren: () => content,
+        report: ({ action, kind, message }: Omit<HtmlLoss, 'owner' | 'tag'>) =>
+          lose({ action, kind, message, owner: codec.key }),
+      });
+      if (given) {
+        claimed.forEach((k) => says.add(k));
+        return dress(writeSpec(given, content));
+      }
+      const html =
+        given === null
+          ? null
+          : codec.serialize?.(node, { childrenHtml: content });
+      if (html === null || isString(html)) {
+        hasStrings ||= html !== null;
+        Object.keys(node).forEach((k) => says.add(k));
+        return html === null ? '' : dress(html);
+      }
+    }
     if (isLink(node)) {
-      for (const key of ['rel', 'target', 'url']) says.add(key);
-      return dress(writeLink(node, content));
+      ['rel', 'target', 'url'].forEach((k) => says.add(k));
+      const href =
+        isString(node.url) && node.url
+          ? safeValue('a', 'href', node.url)
+          : undefined;
+      return dress(
+        href
+          ? EW.writeElement(
+              'a',
+              { href, rel: nonEmpty(node.rel), target: nonEmpty(node.target) },
+              {},
+              content
+            )
+          : content
+      );
     }
     if (isImage(node)) {
-      for (const key of [
-        'alt',
-        'naturalHeight',
-        'naturalWidth',
-        'url',
-        'width',
-      ]) {
-        says.add(key);
+      ['alt', 'naturalHeight', 'naturalWidth', 'url', 'width'].forEach((k) =>
+        says.add(k)
+      );
+      const alt = isString(node.alt) ? node.alt : undefined;
+      const src =
+        isString(node.url) && node.url
+          ? safeValue('img', 'src', node.url)
+          : undefined;
+      const img = src
+        ? EW.writeElement(
+            'img',
+            {
+              alt,
+              height:
+                typeof node.naturalHeight === 'number'
+                  ? String(node.naturalHeight)
+                  : undefined,
+              src,
+              width:
+                typeof node.naturalWidth === 'number'
+                  ? String(node.naturalWidth)
+                  : undefined,
+            },
+            {},
+            ''
+          )
+        : EW.writeText(alt ?? '');
+      if (!img) return content;
+      if (
+        !(content || isClipboard || known?.has('image')) ||
+        place !== 'block'
+      ) {
+        return `${EW.addToFirstTag(img, full)}${content}`;
       }
-      return writeImage(node, content, place, full);
+      const size =
+        typeof node.width === 'number' ? `${node.width}px` : node.width;
+      return EW.writeElement(
+        'figure',
+        { class: 'editor-image', ...full.attributes },
+        isString(size) && size !== '' && !RS.isUnsafeCssValue(size)
+          ? { ...full.css, width: size }
+          : full.css,
+        `${img}<figcaption>${content}</figcaption>`
+      );
     }
-    const shape: HtmlShape | null = shapeOf(node);
+    const shape = shapeOf(node);
     if (!shape) {
-      const html = dress(writeUnknown(node, content, place));
-      // An element that is lost as a whole does not repeat its properties.
-      for (const key of Object.keys(node)) says.add(key);
-      return includeEditorAttrs ? addType(html, node) : html;
+      const spec = specOf?.(node, [...path]);
+      let html: string;
+      if (isObj(spec)) {
+        html = writeSpec({ ...spec, children: CONTENT }, content);
+      } else {
+        if (!isSilent) {
+          lose({
+            action: 'replaced',
+            kind: 'element',
+            message: `No HTML encoder for "${node.type}".`,
+            owner: node.type,
+          });
+        }
+        html = EW.writeElement(
+          place === 'block' ? 'div' : 'span',
+          {},
+          {},
+          content
+        );
+      }
+      Object.keys(node).forEach((k) => says.add(k));
+      const dressed = dress(html);
+      return includeEditorAttrs
+        ? EW.addToFirstTag(dressed, {
+            attributes: { 'data-node-type': node.type },
+            css: {},
+          })
+        : dressed;
     }
-    for (const key of shape.says ?? []) says.add(key);
-    const id = /^h[1-6]$/.test(shape.tag) ? anchorOf(node) : undefined;
-    const html = writeElement(
+    shape.says?.forEach((k) => says.add(k));
+    const html = EW.writeElement(
       shape.tag,
-      { ...shape.attributes, id, ...full.attributes },
+      {
+        ...shape.attributes,
+        id: /^h[1-6]$/.test(shape.tag) ? anchorOf(node) : undefined,
+        ...full.attributes,
+      },
       { ...full.css, ...shape.css },
       shape.inner ? shape.inner(content) : content
     );
     return includeEditorAttrs && !PLAIN_TAG.test(shape.tag)
-      ? addType(html, node)
+      ? EW.addToFirstTag(html, {
+          attributes: { 'data-node-type': node.type },
+          css: {},
+        })
       : html;
   };
-  const addType = (html: string, { type }: ElementNode): string =>
-    addToFirstTag(html, { attributes: { 'data-node-type': type }, css: {} });
 
-  const writeNode = (node: ElementNode, place: Place): string => {
+  const writeNode = (node: C.ElementNode, place: Place): string => {
     const says = new Set<string>();
     if (place !== 'block') {
       const html = writeOwn(node, place, NO_LOOK, says);
@@ -672,16 +731,33 @@ export const writeHtml = (
     const marker = markerOf(node);
     const placed = readPlacement(node, marker, indents);
     const own = readLook(node, known);
-    for (const key of [...placed.says, ...own.says]) says.add(key);
-    const look = patchLook(node, own, says);
+    for (const k of [...placed.says, ...own.says]) says.add(k);
+    const attributes: Record<string, string | true | undefined> = {
+      ...own.attributes,
+    };
+    const css: Record<string, string> = { ...own.css };
+    for (const codec of codecs?.properties ?? []) {
+      if (node[codec.key] === undefined) continue;
+      const given = codec.encode?.({
+        node,
+        pluginState: stateFor(codec),
+        preserve: (...ks: string[]) => ks.forEach((k) => says.add(k)),
+        value: node[codec.key],
+      });
+      if (!isObj(given)) continue;
+      const p = lookOf('div', given);
+      Object.assign(attributes, p.attributes);
+      Object.assign(css, p.css);
+      says.add(codec.key);
+    }
     const html = writeOwn(
       node,
       place,
       marker
-        ? look
+        ? { attributes, css }
         : {
-            attributes: { ...placed.attributes, ...look.attributes },
-            css: { ...placed.css, ...look.css },
+            attributes: { ...placed.attributes, ...attributes },
+            css: { ...placed.css, ...css },
           },
       says
     );
@@ -691,16 +767,17 @@ export const writeHtml = (
 
   const html = writeRoot('main', children, basePath);
   for (const name of Object.keys(roots ?? {})) {
-    if (visited.has(name)) continue;
-    report({
-      code: 'html-unsupported-root',
-      impact: 'lossy',
-      message: `Omitted root "${name}".`,
-      root: name,
-      severity: 'warning',
-    });
+    if (!visited.has(name)) {
+      report({
+        code: 'html-unsupported-root',
+        impact: 'lossy',
+        message: `Omitted root "${name}".`,
+        root: name,
+        severity: 'warning',
+      });
+    }
   }
   return hasStrings
-    ? dropAttributes(html, (name) => PAGE_NAME.test(name))
+    ? EW.dropAttributes(html, (name) => PAGE_NAME.test(name))
     : html;
 };

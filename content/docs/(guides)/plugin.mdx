@@ -465,7 +465,7 @@ Passive elements, marks, and `slots.wrapNodeChildren` wrappers can declare pure 
 
 An HTML mapping may define `prepareDocument` when matching nodes requires one cleanup pass over the inert, operation-owned DOM. The callback receives `{ document, has, report }`: the detached document, a function that tells whether the editor has a plugin or type, and a function that reports a loss. It cannot inspect a browser `DataTransfer` or live editor. If several mappings share one function, it runs once. `report` takes a diagnostic and, optionally, the `element` the loss is about. While the document still holds that element, the diagnostic names the place that the element had when the first loss was reported. An earlier mapping's `prepareDocument` can move nodes first, so that place can differ from the pasted HTML. Two elements reported with the same message produce two diagnostics. Report a loss before removing its element.
 
-Whole-payload admission, source-string cleanup, Word and RTF handling, and post-decode slice repair belong to a `DataTransferFormat`. That owner can prepare the payload and read it with `htmlParseSlice(editor, prepared, { lossPolicy: 'allow' })` from `platejs/html`. An empty slice claims the paste. Return `null` instead to let the next format try.
+Whole-payload admission, source-string cleanup, Word and RTF handling, and post-decode slice repair belong to a `DataTransferFormat`. That owner can prepare the payload and read it with `parseHtml(prepared, editor, { lossPolicy: 'allow', slice: true })` from `platejs/html`. An empty slice claims the paste. Return `null` instead to let the next format try.
 
 ### Element-creating HTML mappings
 

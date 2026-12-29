@@ -364,9 +364,9 @@ Plain text 与 Markdown 只携带可见 content。Feature 自己拥有的 format
 import { exportDocx } from "platejs/docx";
 import { renderStaticHtml } from "platejs/static";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
-import { htmlSerialize } from 'platejs/html';
+import { serializeHtml } from 'platejs/html';
 
-const semanticHtml = htmlSerialize(editor, { projection: "proposed" });
+const semanticHtml = serializeHtml(editor, { projection: "proposed" });
 const styledHtml = await renderStaticHtml(editor, {
   presentation: BaseEditorKit,
   projection: "proposed",

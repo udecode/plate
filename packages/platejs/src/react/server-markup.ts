@@ -8,7 +8,7 @@ import {
 import { getOrInit } from '../core/plugin-utils';
 import type { DOMSpec } from '../dom';
 import { createRuntimeDecorateTextLeaf } from '../dom/decorations';
-import { renderNodesBatchHtml } from '../html/render-batch';
+import { renderNodesBatchHtml } from '../html/engine/render';
 import {
   hasAnyNodeWrappers,
   type ResolvedViewProps,

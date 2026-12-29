@@ -15,16 +15,10 @@ export const platejsEntrypointsFS = {
       'html',
       ['authored', 'core', 'dom', 'html/engine', 'interchange'],
       [],
-      { runtimeProof: 'plate-plugin-client' }
+      { peerDependencies: ['parse5'], runtimeProof: 'plate-plugin-client' }
     )
   ),
   'html/engine': headless(privateDirectory('html/engine', ['core'], [])),
-  'html/server': ssr(
-    directory('html/server', ['core', 'html', 'html/engine'], [], {
-      peerDependencies: ['parse5'],
-      runtimeProof: 'plate-html-server',
-    })
-  ),
   interchange: headless(
     privateDirectory('interchange', ['core', 'labs/lens'], [], {
       edgeSafe: true,
@@ -196,7 +190,7 @@ export const platejsEntrypointsFS = {
     )
   ),
   'react-core': client(
-    privateDirectory('react', ['core', 'dom'], [], {
+    privateDirectory('react', ['core', 'dom', 'html/engine'], [], {
       peerDependencies: ['react', 'react-dom'],
     })
   ),
@@ -214,6 +208,7 @@ export const platejsEntrypointsFS = {
         'footnote',
         'history',
         'html',
+        'html/engine',
         'interchange',
         'labs/compiler',
         'labs/lens',
@@ -229,7 +224,9 @@ export const platejsEntrypointsFS = {
   search: headless(privateDirectory('search', ['core'], [])),
   spatial: headless(privateDirectory('spatial', [], [])),
   static: ssr(
-    directory('static', ['core'], [], { runtimeProof: 'plate-static-html' })
+    directory('static', ['core', 'html/engine'], [], {
+      runtimeProof: 'plate-static-html',
+    })
   ),
   sync: headless(directory('sync', ['core', 'sync-e2ee'], [])),
   'sync-e2ee': headless(

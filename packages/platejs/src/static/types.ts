@@ -9,15 +9,34 @@ import type {
   Point,
   TextNode,
 } from '../core/types';
-import type { StaticKit } from './kit';
 
-/** Options controlling static HTML serialization, widgets, attributes, and remote media. */
+export interface StaticDecoration {
+  readonly at?: Path | Point;
+  readonly attributes?: Readonly<Record<string, unknown>>;
+  readonly attrs?: Readonly<Record<string, unknown>>;
+  readonly block?: boolean;
+  readonly className?: string;
+  readonly from?: Path;
+  readonly key?: string;
+  readonly kind: 'replace' | 'widget';
+  readonly range?: { readonly anchor: Point; readonly focus: Point };
+  readonly render?: unknown;
+  readonly side?: number;
+  readonly to?: Path;
+}
+
+export interface StaticInterval {
+  readonly end: Point;
+  readonly item: StaticDecoration;
+  readonly start: Point;
+}
+
 export interface SerializeStaticOptions {
   readonly editor?: Editor;
-  readonly externalTextFallback?: (element: ElementNode) => string | undefined;
+  readonly externalTextFallback?: (el: ElementNode) => string | undefined;
   readonly includeEditorAttrs?: boolean;
   readonly inertRemoteMedia?: boolean;
-  readonly kit?: StaticKit;
+  readonly kit?: unknown;
   readonly plugins?: readonly unknown[];
   readonly presentation?: unknown;
   readonly readOnly?: boolean;
@@ -30,7 +49,6 @@ export interface SerializeStaticOptions {
   readonly widgetTypes?: ReadonlySet<string>;
 }
 
-/** Warning or error diagnostic emitted during static HTML rendering. */
 export interface StaticHtmlDiagnostic {
   readonly code: string;
   readonly impact?: 'lossless' | 'lossy' | (string & {});
@@ -38,10 +56,81 @@ export interface StaticHtmlDiagnostic {
   readonly plugin?: string;
   readonly severity: 'error' | 'warning';
 }
+export interface StaticHtmlResult {
+  readonly data: string;
+  readonly diagnostics: readonly StaticHtmlDiagnostic[];
+}
+type StyleProp = Readonly<Record<string, string | number | undefined>> | object;
+export interface StaticReactElement<
+  TProps = Record<string, unknown>,
+  TType extends string = string,
+> {
+  readonly key: string | null;
+  readonly props: TProps;
+  readonly type: TType;
+}
+export type StaticReactNode =
+  | bigint
+  | boolean
+  | Iterable<StaticReactNode>
+  | number
+  | StaticReactElement<any, any>
+  | string
+  | null
+  | undefined;
+export type StaticReactChildInput =
+  | Iterable<StaticReactChildInput>
+  | PromiseLike<any>
+  | StaticReactNode;
+type Unwrap<T, B> = T extends { readonly __nodeType?: infer N }
+  ? N extends B
+    ? B extends N
+      ? any
+      : N
+    : any
+  : T extends B
+    ? B extends T
+      ? any
+      : T
+    : any;
 
-interface StaticRenderOptions extends SerializeStaticOptions {
+/** Props passed to static element components rendered by `EditorStatic`. */
+export interface EditorElementProps<TElement = ElementNode, TPlugin = unknown> {
+  readonly as?: string;
+  readonly attributes: any;
+  readonly children?: StaticReactNode;
+  readonly className?: string;
+  readonly editor: Editor;
+  readonly element: Unwrap<TElement, ElementNode>;
+  readonly path: Path;
+  readonly plugin?: TPlugin;
+  readonly slots: any;
+  readonly style?: StyleProp;
+}
+
+/** Props passed to static text leaf components rendered by `EditorStatic`. */
+export interface EditorLeafProps<TText = TextNode, TPlugin = unknown> {
+  readonly as?: string;
+  readonly attributes: Readonly<Record<string, unknown>>;
+  readonly children?: StaticReactNode;
+  readonly className?: string;
+  readonly editor: Editor;
+  readonly leaf: Unwrap<TText, TextNode>;
+  readonly plugin?: TPlugin;
+  readonly style?: StyleProp;
+  readonly text?: Unwrap<TText, TextNode>;
+  readonly [key: string]: unknown;
+}
+
+interface BaseOpts {
+  readonly component?: unknown;
+  readonly editor?: Editor;
+  readonly externalTextFallback?: (el: ElementNode) => string | undefined;
+  readonly includeEditorAttrs?: boolean;
   readonly includeInk?: boolean;
-  readonly pretty?: boolean;
+  readonly inertRemoteMedia?: boolean;
+  readonly kit?: unknown;
+  readonly presentation?: unknown;
   readonly projectDocument?: (
     doc: DocumentValue,
     projection: 'accepted' | 'proposed'
@@ -54,186 +143,41 @@ interface StaticRenderOptions extends SerializeStaticOptions {
     readonly inertRemoteMedia?: never;
     readonly presentation?: never;
   };
-  /** Pass React DOM Server's renderer when static components use hooks. */
   readonly renderToStaticMarkup?: (element: StaticReactElement) => string;
+  readonly renderWidgetStatic?: (
+    element: ElementNode,
+    childrenHtml: string
+  ) => string | undefined;
+  readonly root?: string;
   readonly [key: string]: unknown;
 }
 
-/** Live editors supply their own plugins and schema. */
-export interface RenderStaticHtmlOptions extends StaticRenderOptions {
+/** Options for rendering a live editor via `renderStaticHtml`. */
+export interface RenderStaticHtmlOptions extends BaseOpts {
   readonly document?: DocumentValue | readonly Descendant[];
   readonly plugins?: never;
   readonly schema?: never;
 }
-
-/** Detached renders take the document as their first argument. */
-export interface RenderStaticHtmlDocumentOptions extends StaticRenderOptions {
+/** Options for rendering a detached document or node list via `renderStaticHtml`. */
+export interface RenderStaticHtmlDocumentOptions extends BaseOpts {
   readonly document?: never;
   readonly plugins?: readonly unknown[];
   readonly schema?: SchemaIdentityConfig;
   readonly title?: string;
 }
 
-/** Rendered static HTML string paired with any rendering diagnostics. */
-export interface StaticHtmlResult {
-  readonly data: string;
-  readonly diagnostics: readonly StaticHtmlDiagnostic[];
-}
-
-/** Inline style record accepted by static React element primitives. */
-export type StaticStyleProperties =
-  | Readonly<Record<string, string | number | undefined>>
-  | object;
-
-/** Minimal React-compatible element object produced by static renderers. */
-export interface StaticReactElement<
-  TProps = Record<string, unknown>,
-  TType extends string = string,
-> {
-  readonly key: string | null;
-  readonly props: TProps;
-  readonly type: TType;
-}
-
-/** Renderable node type accepted as children in static React trees. */
-export type StaticReactNode =
-  | bigint
-  | boolean
-  | Iterable<StaticReactNode>
-  | number
-  | StaticReactElement<any, any>
-  | string
-  | null
-  | undefined;
-
-export type StaticReactChildInput =
-  | Iterable<StaticReactChildInput>
-  | PromiseLike<any>
-  | StaticReactNode;
-
-type UnwrapNode<T, Base> = T extends { readonly __nodeType?: infer N }
-  ? N extends Base
-    ? Base extends N
-      ? any
-      : N
-    : any
-  : T extends Base
-    ? Base extends T
-      ? any
-      : T
-    : any;
-
-/** Props passed to static element components rendered by `EditorStatic`. */
-export interface EditorElementProps<TElement = ElementNode, TPlugin = unknown> {
-  readonly as?: string;
-  readonly attributes: any;
-  readonly children?: StaticReactNode;
-  readonly className?: string;
-  readonly editor: Editor;
-  readonly element: UnwrapNode<TElement, ElementNode>;
-  readonly path: Path;
-  readonly plugin?: TPlugin;
-  readonly slots: any;
-  readonly style?: StaticStyleProperties;
-}
-
-/** Props passed to static text leaf components rendered by `EditorStatic`. */
-export interface EditorLeafProps<TText = TextNode, TPlugin = unknown> {
-  readonly as?: string;
-  readonly attributes: Readonly<Record<string, unknown>>;
-  readonly children?: StaticReactNode;
-  readonly className?: string;
-  readonly editor: Editor;
-  readonly leaf: UnwrapNode<TText, TextNode>;
-  readonly plugin?: TPlugin;
-  readonly style?: StaticStyleProperties;
-  readonly text?: UnwrapNode<TText, TextNode>;
-  readonly [key: string]: unknown;
-}
-
-/** Props passed to custom static leaf render callbacks. */
-export interface StaticRenderLeafProps<
-  TText extends TextNode = TextNode,
-  TLeaf extends TextNode = TText,
-> {
-  readonly attributes: Readonly<{
-    className?: string;
-    'data-editor-leaf'?: true;
-    style?: StaticStyleProperties;
-    [key: string]: unknown;
-  }>;
-  readonly children?: StaticReactNode;
-  readonly leaf: TLeaf;
-  readonly leafPosition?: Readonly<{
-    end: number;
-    isFirst?: boolean;
-    isLast?: boolean;
-    start: number;
-  }>;
-  readonly path?: Path;
-  readonly text: TText;
-}
-
-/** Props passed to custom static node wrapper callbacks around rendered elements. */
-export interface RenderStaticNodeWrapperProps<TElement = ElementNode> {
-  readonly attributes?: Readonly<Record<string, unknown>>;
-  readonly children?: StaticReactNode;
-  readonly className?: string;
-  readonly editor: Editor;
-  readonly element: UnwrapNode<TElement, ElementNode>;
-  readonly path: Path;
-  readonly [key: string]: unknown;
-}
-
-/** Factory returning an optional wrapper component for a statically rendered element. */
-export type RenderStaticNodeWrapper<TElement = ElementNode> = (
-  props: RenderStaticNodeWrapperProps<TElement>
-) =>
-  | ((props: RenderStaticNodeWrapperProps<TElement>) => StaticReactNode)
-  | undefined;
-
 /** Props configuring the read-only `EditorStatic` React renderer. */
-export interface EditorStaticProps {
+export interface EditorStaticProps extends BaseOpts {
   readonly children?: StaticReactNode;
   readonly className?: string;
   readonly dir?: string;
   readonly document?: DocumentValue | readonly Descendant[];
-  readonly editor?: Editor;
-  readonly externalTextFallback?: SerializeStaticOptions['externalTextFallback'];
   readonly fragment?: readonly Descendant[];
   readonly id?: string;
-  readonly includeEditorAttrs?: boolean;
   readonly includeStringSpan?: boolean;
-  readonly inertRemoteMedia?: boolean;
-  readonly kit?: StaticKit;
   readonly lang?: string;
-  readonly presentation?: unknown;
-  readonly readOnly?: boolean;
-  readonly renderWidgetStatic?: SerializeStaticOptions['renderWidgetStatic'];
-  readonly resolveKey?: SerializeStaticOptions['resolveKey'];
   readonly role?: string;
-  readonly root?: string;
-  readonly style?: StaticStyleProperties;
+  readonly style?: StyleProp;
   readonly title?: string;
   readonly value?: DocumentValue | readonly Descendant[];
-  readonly widgetTypes?: ReadonlySet<string>;
-  readonly [key: string]: unknown;
 }
-
-export type StaticDecoration = {
-  at?: Path | Point;
-  block?: boolean;
-  from?: Path;
-  key?: string;
-  kind: 'replace' | 'widget';
-  range?: { anchor: Point; focus: Point };
-  render?: () => StaticReactNode;
-  side?: number;
-  to?: Path;
-};
-
-export type StaticInterval = {
-  end: Point;
-  item: StaticDecoration;
-  start: Point;
-};

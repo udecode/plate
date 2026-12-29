@@ -8,7 +8,7 @@ import {
   type Plugin,
   type PluginDataTransferFormatDeclaration,
 } from '../../core';
-import { compileHtmlToNodes } from '../../html/html-parse';
+import { parseLightHtml } from '../../html/engine/read';
 import {
   extractFootnoteRef,
   type FootnoteDefinitionElement,
@@ -316,7 +316,7 @@ function decodeGithubFootnoteHtmlToSlice(
       openStart: slice.openStart ?? 0,
     };
   }
-  const content = compileHtmlToNodes(html, {
+  const content = parseLightHtml(html, {
     htmlCodecs: FOOTNOTE_SLICE_CODECS,
     inlineElementTypes: FOOTNOTE_INLINE_TYPES,
     voidElementTypes: FOOTNOTE_INLINE_TYPES,

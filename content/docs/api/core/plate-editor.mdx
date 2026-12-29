@@ -154,9 +154,8 @@ uses the mounted editor returned by `useEditor()`.
 | `debugInfo` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Log an info message when the configured log level allows it. |
 | `debugWarn` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Log a warning when the configured log level allows it. |
 | `debugError` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Throw an `EditorError` by default. Configure `DebugPlugin` to change logging or `throwErrors`. |
-| `htmlParse` | `(source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult` | Parse one complete semantic HTML document with the installed target. |
-| `htmlParseSlice` | `(source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult` | Parse one closed HTML insertion slice with the installed target. The slice carries `roots` only for content roots a mapping decodes. |
-| `htmlSerialize` | `(options?: HtmlEditorSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
+| `parseHtml` | `(source: string, editor: Editor, options?: HtmlParseOptions) => HtmlDocumentParseResult \| HtmlSliceParseResult` | Parse one complete semantic HTML document (or one closed insertion slice with `{ slice: true }`) with the installed target. Slices carry `roots` only for content roots a mapping decodes. |
+| `serializeHtml` | `(source: Editor \| DocumentValue \| readonly Descendant[], options?: HtmlSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
 | `navigationFeedbackFlashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | Flash a live element or non-collapsed inline range in the calling mounted React view without a document or selection change. |
 | `navigationFeedbackClear` | `() => boolean` | Clear this mounted view's feedback and return whether a target was active. |
 
@@ -185,7 +184,7 @@ Some core behavior is exposed by routing browser/editor events into the Plate tr
 | Product format registry | Compiles codec rules registered with `htmlRule`, `markdownRule`, `docxRule`, and `plainTextRule` into `formatFacet`, then delegates exact `ContentSlice` decoding and encoding to the generic clipboard runtime. |
 | Plate change events    | Emits committed node and text change contexts through Plate `on.nodeChange` and `on.textChange`.                                                                                                                       |
 | Plate React runtime    | Handles editable keyboard, composition, focus, read-only, DOM selection export, and decoration refresh behavior.                                                                                                       |
-| `HtmlPlugin`           | Registers HTML codec parsing and serialization used by standalone `htmlParse`, `htmlParseSlice`, and `htmlSerialize`. Whole `text/html` browser payload policy stays in `DataTransferFormat`. |
+| `HtmlPlugin`           | Registers HTML codec parsing and serialization used by `parseHtml` and `serializeHtml`. Whole `text/html` browser payload policy stays in `DataTransferFormat`. |
 | `ParagraphPlugin`  | Registers the default paragraph element under name `paragraph` and maps HTML `<p>` elements, excluding code-font paragraphs.                                                                                           |
 
 ## Type helpers

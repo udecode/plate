@@ -1,14 +1,14 @@
 import { pathCompare, pathEquals } from '../core/clone';
+import {
+  type LeafDecorationSpan,
+  resolveInlineReplaceWinners,
+} from '../core/dom-html-shared';
 import { editOnly } from '../core/edit-only';
 import type { Editor } from '../core/editor-types';
 import { decorationFacet, editOnlyFacet } from '../core/facets';
 import { getPluginStore, getPluginViewStore } from '../core/plugin-stores';
+import { escapeHtmlText } from '../core/render-values';
 import type { Descendant, Path, Point } from '../core/types';
-import {
-  type LeafDecorationSpan,
-  renderDecoratedRawText,
-  resolveInlineReplaceWinners,
-} from '../html/core-html';
 import {
   coerceStaticString,
   createStaticElement,
@@ -241,7 +241,7 @@ export function createStaticDecorateTextLeaf(
     runDecorators(collected, leaf, path, editor, (rec, dec) => {
       if (rec.kind === 'widget' || rec.kind === 'replace') {
         if (decorations) {
-          addInterval(decorations, rec as StaticDecoration);
+          addInterval(decorations, rec as unknown as StaticDecoration);
           return;
         }
         if (rec.block) return;
@@ -252,6 +252,7 @@ export function createStaticDecorateTextLeaf(
             ? { className: rec.className }
             : {}),
           ...(typeof rec.key === 'string' ? { key: rec.key } : {}),
+          ...(rec.render ? { render: rec.render as () => unknown } : {}),
         };
         if (rec.kind === 'widget') {
           const pt =
@@ -381,7 +382,7 @@ export function createStaticDecorateNode(
   };
 }
 
-/** Renders inline decoration spans/widgets/replaces into StaticReactNode elements (shared by EditorStatic and HTML fallback). */
+/** Renders inline decoration spans/widgets/replaces into StaticReactNode elements. */
 export function renderStaticDecoratedText(
   rawText: string,
   spans: readonly LeafDecorationSpan[],
@@ -464,6 +465,7 @@ export function renderStaticDecoratedText(
       item: {
         ...(span.attrs ? { attrs: span.attrs } : {}),
         ...(span.className ? { className: span.className } : {}),
+        ...(span.render ? { render: span.render } : {}),
         key: span.key ?? `${keyPrefix}.r.${i}`,
         kind: 'replace' as const,
       } as StaticDecoration,
@@ -475,6 +477,7 @@ export function renderStaticDecoratedText(
       item: {
         ...(span.attrs ? { attrs: span.attrs } : {}),
         ...(span.className ? { className: span.className } : {}),
+        ...(span.render ? { render: span.render } : {}),
         key: span.key ?? `${keyPrefix}.w.${i}`,
         kind: 'widget' as const,
         side,
@@ -651,13 +654,7 @@ export function renderStaticDecoratedHtml(
   spans: readonly LeafDecorationSpan[],
   commentIds: Set<string>
 ): string {
-  const hasRich = spans.some(
-    (s) =>
-      s.kind === 'replace' ||
-      s.kind === 'widget' ||
-      s.attrs?.['data-live-markdown-cell'] !== undefined
-  );
-  return hasRich
+  return spans.length
     ? renderStaticElementToHtml(
         renderStaticDecoratedText(
           rawText,
@@ -669,5 +666,5 @@ export function renderStaticDecoratedHtml(
           commentIds
         )
       )
-    : renderDecoratedRawText(rawText, spans, commentIds);
+    : escapeHtmlText(rawText);
 }

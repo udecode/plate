@@ -29,7 +29,6 @@
   "./field/react": "features/field/react/index.ts",
   "./history": "history/index.ts",
   "./html": "html/index.ts",
-  "./html/server": "html/server/index.ts",
   "./labs/ai/canvas": "ai/canvas/index.ts",
   "./labs/ai/policy": "ai/policy/index.ts",
   "./labs/approvals": "approvals/index.ts",

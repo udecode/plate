@@ -594,14 +594,14 @@ compiled schema, mappings, and frozen plugin state for one operation.
 
 ```ts
 import { type Editor, valueGet } from "platejs";
-import { htmlParse } from "platejs/html";
+import { parseHtml } from "platejs/html";
 import {
   parseMarkdown,
   serializeMarkdown,
 } from "platejs/markdown";
 
 export function parseAndSerialize(editor: Editor, source: string) {
-  const html = htmlParse(editor, source);
+  const html = parseHtml(source, editor);
   const markdown = parseMarkdown(source, editor);
   const inline = parseMarkdown(source, editor, { mode: "inline" });
 
@@ -620,9 +620,8 @@ current document unless `document` is supplied. Every expected source or format
 failure is a diagnosed result; callers branch on `ok` before reading the
 carrier.
 
-Use detached `parseHtml`, `parseMarkdown`, and matching serialize functions
-when no installed editor owns the operation. Node HTML parsing uses
-`platejs/html/server`. DOCX import and export remain standalone package
+Use standalone `parseHtml`, `parseMarkdown`, and matching serialize functions
+when no installed editor owns the operation. DOCX import and export remain standalone package
 workflows rather than editor APIs.
 
 ## Subscribing to commits

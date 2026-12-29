@@ -27,7 +27,7 @@ import {
 } from '../../core';
 import { defineBuiltinPlugin } from '../../core/plugin';
 import { resolveEditorFromTarget } from '../../core/tx-internal';
-import { LIST_MARKER, num, resolveIndentOptions } from '../../html/list-shared';
+import { LIST_MARKER, num, resolveIndentOptions } from '../../html/engine/list';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
 import { getSelectionRoot } from '../basic-styles/selection';
 import { getIndentStoreOptions, registerIndentStoreGetter } from './api';

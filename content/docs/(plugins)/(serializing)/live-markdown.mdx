@@ -17,7 +17,7 @@ description: Edit plain-text Markdown with cursor-revealed syntax and view modes
 - Reads the blocks that an edit can change, not the whole document, and updates at most two blocks when a collapsed caret moves.
 - Supports headings, bold, italic, bold-italic, inline code, strikethrough, links, reference links across blocks, images, lists, interactive task checkboxes, nested blockquotes, horizontal rules, auto-closing fenced code blocks, aligned GFM pipe tables (`:---`, `:---:`, `---:`), soft breaks (`\n`), and optional `==highlight==`, `[[wikilink]]`, and `$math$` syntax.
 - Continues lists, ordered lists (incrementing ordinals), tasks, and blockquotes on `Enter`, exits or outdents empty items on `Enter`, indents and outdents lists or navigates table cells on `Tab` / `Shift+Tab`, and strips block prefixes in one press on `Backspace` in `live` mode.
-- Preserves raw Markdown in `text/plain` clipboard copy and cut, defers reveal while pointer-dragging or composing with IME, preserves caret and scroll position across mode switches, and renders clean Read output in `EditorStatic` and `serializeToHtml`.
+- Preserves raw Markdown in `text/plain` clipboard copy and cut, defers reveal while pointer-dragging or composing with IME, preserves caret and scroll position across mode switches, and renders clean Read output in `EditorStatic` and `renderStaticHtml`.
 
 </PackageInfo>
 
@@ -126,7 +126,7 @@ function ModeControls() {
 }
 ```
 
-For headless, SSR, or `serializeToHtml` usage without React or DOM imports, import `LiveMarkdownPlugin`, `liveMarkdownGetMode`, and `liveMarkdownSetMode` from `platejs/markdown`.
+For headless, SSR, or `renderStaticHtml` usage without React or DOM imports, import `LiveMarkdownPlugin`, `liveMarkdownGetMode`, and `liveMarkdownSetMode` from `platejs/markdown`.
 
 ### Options
 

@@ -38,7 +38,7 @@ import type {
   InputHandlers,
   RichDragDropCtx,
 } from '../../dom/input/handler-types';
-import { applyRichHtmlPasteInPlace } from '../../html/html-insert';
+import { applyRichHtmlPasteInPlace } from '../../html/clipboard';
 import {
   type ActiveDragSession,
   endActiveDragSession,

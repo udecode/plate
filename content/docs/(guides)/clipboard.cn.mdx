@@ -257,7 +257,7 @@ encoder 生效。因此已声明的 `text/html` 或 `text/plain` encoder 会替�
 
 ### HTML paste
 
-Plate 的 HTML format 按 `htmlParseSlice` 加 `lossPolicy: 'allow'`
+Plate 的 HTML format 按 `parseHtml` 加 `{ lossPolicy: 'allow', slice: true }`
 的方式解析。
 任何 mapping 运行前，它会移除 comment、metadata、script、style sheet、embedded
 object、SVG、没有公式插件的编辑器中的 MathML、event handler、`srcdoc` 与 `srcset`、不符合其用途的 URL

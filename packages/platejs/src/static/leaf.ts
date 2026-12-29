@@ -1,14 +1,15 @@
+import type { HtmlRenderSpec } from '../core/dom-html-shared';
 import type { Editor } from '../core/editor-types';
 import { domLeafSpecFacet } from '../core/facets';
 import {
   forEachInjectProp,
   isUnsafeCssValue,
   isUnsafeReactAttr,
+  resolveSanitizedAttrs,
   sanitizeTag,
   VOID_TAGS,
 } from '../core/render-spec';
 import type { Path, TextNode } from '../core/types';
-import { type HtmlRenderSpec, resolveSanitizedAttrs } from '../html/core-html';
 import { renderStaticDecoratedText } from './decorate';
 import { createStaticElement } from './element-writer';
 import {

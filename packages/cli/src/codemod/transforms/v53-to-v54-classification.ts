@@ -271,7 +271,7 @@ export const V53_TO_V54_MANUAL_MODULES: Readonly<Record<string, string>> = {
   '@platejs/floating':
     'Floating positioning moved into copied UI kits (`@plate/floating-toolbar`, `@plate/link`).',
   '@platejs/juice':
-    'HTML inlining is no longer a `@platejs/*` package; use `platejs/html` or `platejs/html/server` for HTML serialization.',
+    'HTML inlining is no longer a `@platejs/*` package; use `platejs/html` for HTML serialization.',
   '@platejs/list-classic':
     'Classic nested lists were replaced by the unified `ListPlugin` from `platejs`.',
   '@platejs/list-classic/react':

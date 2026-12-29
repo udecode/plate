@@ -77,8 +77,8 @@ export const ARCH_GUIDANCE_CONTRACTS = [
     name: 'React-free SSR and Edge codecs',
     skill: 'references/setup.md',
     tokens: [
-      { label: 'serializeToHtml', pattern: /\bserializeToHtml\b/u },
-      { label: 'platejs/html/server', pattern: /platejs\/html\/server/u },
+      { label: 'renderStaticHtml', pattern: /\brenderStaticHtml\b/u },
+      { label: 'platejs/html', pattern: /platejs\/html/u },
       { label: 'platejs/markdown', pattern: /platejs\/markdown/u },
     ],
   },

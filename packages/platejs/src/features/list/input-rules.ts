@@ -11,7 +11,7 @@ import {
   selectionGet,
   textDeleteAt,
 } from '../../core';
-import { num } from '../../html/list-shared';
+import { num } from '../../html/engine/list';
 import { prepareListReleases, applyListReleases } from './commands';
 import {
   lockedIndentTarget,

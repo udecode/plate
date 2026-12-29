@@ -219,6 +219,13 @@ export function staticRender(
   return base || ext ? { ...base, ...ext } : {};
 }
 
+interface PresTrieNode {
+  kit?: StaticKit;
+  next?: WeakMap<object, PresTrieNode>;
+}
+
+const PRES_TRIE_ROOT: PresTrieNode = {};
+
 export function compilePresentationKit(
   presentation: unknown
 ): StaticKit | undefined {
@@ -239,8 +246,20 @@ export function compilePresentationKit(
   };
   walk(presentation);
   if (!flat.length) return undefined;
+  let node = PRES_TRIE_ROOT;
+  for (const plugin of flat) {
+    const key = plugin as unknown as object;
+    node.next ??= new WeakMap();
+    let child = node.next.get(key);
+    if (!child) {
+      child = {};
+      node.next.set(key, child);
+    }
+    node = child;
+  }
+  if (node.kit) return node.kit;
   try {
-    return compileStaticKit(flat);
+    return (node.kit = compileStaticKit(flat));
   } catch {
     return undefined;
   }
@@ -259,8 +278,6 @@ export function collectComponentRenderers(
     if (!m) return;
     for (const [t, c] of m) {
       if (!isReactComponentLike(c)) continue;
-      // Preserve declarative `Component.domSpec` parity for wrapped memo/forwardRef editing components
-      // when rendering via the kit's own `domElementSpecFacet` (no explicit static presentation override).
       if (
         skipDomSpecObjects &&
         typeof c !== 'function' &&
@@ -557,8 +574,11 @@ export function validateStaticDocument(
 ) {
   if (!doc) throw new EditorSchemaValidationError('Expected a document');
   const { schema } = kit;
+  if (fragment) {
+    schema.assertFragment(doc.children);
+    return;
+  }
   schema.assertDocument(doc);
-  if (fragment) return;
   for (const [i, slot] of (schema.rootConstraint?.prefix ?? []).entries()) {
     const node = doc.children[i];
     if (
@@ -754,7 +774,8 @@ export function createStaticReadEditor(
   const nodeKey = createStaticNodeKeyResolver();
   const obj: Record<string, unknown> = {
     destroy: () => {},
-    getPort: (token: any) => owner?.getPort?.(token),
+    getPort: (token: Parameters<Editor['getPort']>[0]) =>
+      owner?.getPort?.(token),
     getSession: () => ({ selection: null, storedMarks: null, valueRef: doc }),
     key: (target: unknown) =>
       nodeKey(

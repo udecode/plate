@@ -32,7 +32,7 @@ export const testModuleEffects = {
   'packages/platejs/src/docx/import/lib/numbering/importDocxNumbering.spec.ts':
     { reads: ['apps/www/src/__tests__/package-integration/docx/*.docx'] },
   ...Object.fromEntries(
-    ['browser-tree', 'plugin', 'recovery'].map((module) => [
+    ['browser-parser', 'plugin'].map((module) => [
       `packages/platejs/src/html/${module}.ts`,
       {
         runs: [
@@ -42,6 +42,12 @@ export const testModuleEffects = {
       },
     ])
   ),
+  'packages/platejs/src/html/index.ts': {
+    runs: [
+      'packages/platejs/src/html/browser-parser.ts',
+      'packages/platejs/src/html/server-parser.ts',
+    ],
+  },
   'packages/platejs/src/lib/plugins/html/htmlBrowserBackend.spec.ts': {
     runs: ['packages/platejs/src/html/index.ts'],
   },

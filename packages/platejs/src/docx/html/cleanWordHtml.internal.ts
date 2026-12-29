@@ -7,7 +7,7 @@ import {
   removeHtmlNodesBetweenComments,
   traverseHtmlElements,
   traverseHtmlNode,
-} from '../../html/html-dom.internal';
+} from '../../html/engine/dom';
 import {
   decideInterchangeUrl,
   isSafeStyleValue,

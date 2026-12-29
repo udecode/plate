@@ -119,7 +119,7 @@ export const platejsEntrypointsAF = {
   ),
   core: headless(directory('core', [], [], { edgeSafe: true })),
   database: headless(
-    directory('features/database', ['core', 'history'], [], {
+    directory('features/database', ['core', 'history', 'html/engine'], [], {
       runtimeProof: 'plate-plugin',
     })
   ),
@@ -170,6 +170,7 @@ export const platejsEntrypointsAF = {
         'core',
         'edge-zip',
         'html',
+        'html/engine',
         'interchange',
         'page-chrome',
         'pagination-core',
@@ -209,7 +210,11 @@ export const platejsEntrypointsAF = {
     )
   ),
   'docx/paste': client(
-    directory('docx/paste', ['core', 'docx-core', 'html'], [])
+    directory(
+      'docx/paste',
+      ['core', 'docx-core', 'html', 'html/engine', 'interchange'],
+      []
+    )
   ),
   dom: client(directory('dom', ['core'], [])),
   'edge-cron': headless(

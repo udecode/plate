@@ -5,7 +5,7 @@ import {
   NUMBERED_ONLY_LIST_STYLES,
   type ResolvedListLevel,
   type ResolvedListLevels,
-} from '../../html/list-shared';
+} from '../../html/engine/list';
 
 export { isPlainListLevels, isSafeListOrdinal, type ResolvedListLevels };
 

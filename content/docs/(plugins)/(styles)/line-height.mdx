@@ -167,7 +167,7 @@ into a multiplier and stores that number on the block.
 | zero | nothing | a dropped-property warning |
 | a negative number or other invalid CSS | nothing | none in a browser, a dropped-property warning on the server |
 
-A browser drops a negative number or other invalid CSS before Plate reads the style, so that paste saves nothing and warns about nothing. `platejs/html/server` keeps those declarations, so a server parse warns about them too.
+A browser drops a negative number or other invalid CSS before Plate reads the style, so that paste saves nothing and warns about nothing. Server-side `platejs/html` parsing keeps those declarations, so a server parse warns about them too.
 
 The warning arrives with the paste's other [HTML diagnostics](/docs/html#results-and-diagnostics).
 

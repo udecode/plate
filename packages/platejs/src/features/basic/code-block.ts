@@ -50,7 +50,7 @@ import { defineBuiltinPlugin } from '../../core/plugin';
 import type { BaseInputRule } from '../../core/public-types';
 import { getTxDraft } from '../../core/tx-internal';
 import type { FeatureStage } from '../../dom/input/features';
-import { compileHtmlToNodes } from '../../html/html-parse';
+import { parseLightHtml } from '../../html/engine/read';
 import {
   blockRuns,
   type BlockUpsertOptions,
@@ -543,7 +543,7 @@ export const CodeBlockPlugin =
         let text = plain;
         if (parsed.kind === 'slice') text = codeSliceText(parsed.slice.content);
         else if (parsed.kind === 'html' && (!plain || plain === parsed.html)) {
-          text = codeSliceText(compileHtmlToNodes(parsed.html));
+          text = codeSliceText(parseLightHtml(parsed.html));
         }
         if (!text) return parsed.kind === 'slice' ? false : next();
         tx.tags.add('paste');

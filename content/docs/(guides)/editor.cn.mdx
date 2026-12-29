@@ -41,7 +41,7 @@ const editor = createEditor({
 const editor = createEditor({
   plugins: [HtmlPlugin, BoldPlugin, ItalicPlugin],
   initialValue: ({ editor }) => {
-    const result = htmlParse(editor, "<p>这是<b>加粗</b>和<i>斜体</i>文本！</p>");
+    const result = parseHtml("<p>这是<b>加粗</b>和<i>斜体</i>文本！</p>", editor);
 
     if (!result.ok) throw new Error(result.diagnostics[0].message);
 

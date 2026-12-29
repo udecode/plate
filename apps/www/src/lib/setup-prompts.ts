@@ -241,7 +241,7 @@ function buildTextareaPrompt(meta: ChannelMeta, setup: QuickstartSetupId) {
         : 'Build the field with useCreateEditor, EditorRoot, and PlateView from platejs/react. Add only the plugins for the formatting this field allows.',
       `Keep storing the same string format.
    - Markdown: ${isPlateUi ? 'MarkdownEditor takes and returns a Markdown string (defaultValue and onChange), so it needs no conversion. Elsewhere, use' : 'use'} parseMarkdown on load and serializeMarkdown on save, from platejs/markdown.
-   - HTML: use parseHtml on load and serializeHtml on save, from platejs/html (platejs/html/server in Node.js).
+   - HTML: use parseHtml on load and serializeHtml on save, from platejs/html.
    - Plain text: make one paragraph per line on load, and save serializePlainText(editor).data from platejs.
    Pass the editor's plugins to the Markdown and HTML functions, and check result.ok before you use the result.`,
       'Keep the form behavior. Load the initial content once and leave the editor uncontrolled. Write the serialized string to the same form field on change, or on blur for long text. Label, validation, submit, and reset must work as before.',

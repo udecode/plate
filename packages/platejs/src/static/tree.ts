@@ -22,6 +22,7 @@ import {
   isTextNode,
   type Path,
 } from '../core/types';
+import { sanitizeHtmlFragment } from '../html/engine/write';
 import { readStaticPendingMediaAttributes } from './authored';
 import {
   createStaticDecorateNode,
@@ -90,7 +91,6 @@ const getNamedRoots = (
       : undefined;
 };
 
-/** Puts `children` into wrapper tags, the first of them outside. */
 const wrapIn = (
   wrappers: readonly DOMWrapperHint[],
   children: StaticReactNode
@@ -109,7 +109,6 @@ const wrapIn = (
   return out;
 };
 
-/** What the `wrapNodeChildren` slots put around the children of an element. */
 const wrapBySlots = (
   slots: ReadonlyArray<{ readonly component: unknown }>,
   props: Readonly<{
@@ -133,7 +132,7 @@ const wrapBySlots = (
         continue;
       }
     } catch {
-      // The component needs React. Its `domSpec` says the same without it.
+      // Fall back to declarative domSpec when the React wrapper needs hooks.
     }
     const { domSpec } = component as { domSpec?: unknown };
     if (typeof domSpec !== 'function') continue;
@@ -150,13 +149,12 @@ const wrapBySlots = (
         );
       }
     } catch {
-      // A wrapper that cannot be drawn is left out.
+      // Omit wrappers that cannot evaluate statically.
     }
   }
   return children;
 };
 
-/** `root:type:ref` of every element that points at another one, or is pointed at. */
 const collectNoteTargets = (
   nodes: readonly Descendant[],
   rootName: string,
@@ -177,7 +175,7 @@ const collectNoteTargets = (
   return targets;
 };
 
-/** The one tree behind `EditorStatic` and `serializeToHtml` with components. */
+/** Builds the memoized static React element tree for `EditorStatic` and rich `renderStaticHtml`. */
 export function buildStaticTree(opts: {
   readonly activeKit: StaticKit | undefined;
   readonly docForRead: DocumentValue;
@@ -190,6 +188,7 @@ export function buildStaticTree(opts: {
   readonly isSerializeMode?: boolean;
   readonly nodes: readonly Descendant[];
   readonly presentation: unknown;
+  readonly renderWidgetStatic?: SerializeStaticOptions['renderWidgetStatic'];
   readonly rootEditorSource: Editor;
   readonly rootName: string;
 }) {
@@ -205,6 +204,7 @@ export function buildStaticTree(opts: {
     isSerializeMode = false,
     nodes,
     presentation,
+    renderWidgetStatic,
     rootEditorSource,
     rootName,
   } = opts;
@@ -381,9 +381,8 @@ export function buildStaticTree(opts: {
                 componentRenderers,
                 decorateTextLeaf: spans ? () => spans : undefined,
                 effectiveKit: drawingKit,
-                includeEditorAttrs: emitElementEditorAttrs
-                  ? true
-                  : includeEditorAttrs === true,
+                includeEditorAttrs:
+                  emitElementEditorAttrs || includeEditorAttrs === true,
                 includeStringSpan,
                 injectKit: effectiveKit,
                 inline,
@@ -715,30 +714,40 @@ export function buildStaticTree(opts: {
           }
         }
 
-        if (isSerializeMode) {
-          const customStatic = effectiveKit?.plugins
-            .getFacet(renderStaticFacet)
-            .get(el.type);
-          if (customStatic) {
-            const rendered = customStatic.render(
-              el,
-              renderStaticElementToHtml(wrappedChildren, {
-                inertRemoteMedia: inert,
-              }),
-              customStatic.options
-            );
-            if (typeof rendered === 'string') {
-              return createStaticElement(
-                'div',
-                {
-                  dangerouslySetInnerHTML: { __html: rendered },
-                  style: { display: 'contents' },
-                },
-                undefined,
-                key
-              );
-            }
-          }
+        const customStatic = effectiveKit?.plugins
+          .getFacet(renderStaticFacet)
+          .get(el.type);
+        const customHtml =
+          customStatic || renderWidgetStatic
+            ? customStatic
+              ? customStatic.render(
+                  el,
+                  renderStaticElementToHtml(wrappedChildren, {
+                    inertRemoteMedia: inert,
+                  }),
+                  customStatic.options
+                )
+              : renderWidgetStatic?.(
+                  el,
+                  renderStaticElementToHtml(wrappedChildren, {
+                    inertRemoteMedia: inert,
+                  })
+                )
+            : undefined;
+        if (typeof customHtml === 'string') {
+          const safe = sanitizeHtmlFragment(customHtml, {
+            inertRemoteMedia: inert,
+          });
+          if (!safe) return null;
+          return createStaticElement(
+            insideInline ? 'span' : 'div',
+            {
+              dangerouslySetInnerHTML: { __html: safe },
+              style: { display: 'contents' },
+            },
+            undefined,
+            key
+          );
         }
 
         const tag =

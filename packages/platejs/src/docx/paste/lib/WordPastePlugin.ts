@@ -10,19 +10,17 @@ import {
   type PluginDataTransferFormatDeclaration,
   provide,
 } from '../../../core';
-import { HtmlPlugin, isOfficeHtml } from '../../../html';
+import { HtmlPlugin } from '../../../html';
 import {
+  getHtmlByteLength,
   getHtmlComments,
   isHtmlComment,
   removeHtmlNodesBetweenComments,
   traverseHtmlNode,
   withinDomParseLimits,
-} from '../../../html/html-dom.internal';
-import {
-  DEFAULT_TEXT_PARSE_LIMITS,
-  getHtmlByteLength,
-} from '../../../html/htmlLimits.internal';
-import { inlineHtmlDocumentStyleRules } from '../../../html/htmlStyleInlineCore.internal';
+} from '../../../html/engine/dom';
+import { inlineHtmlDocumentStyleRules } from '../../../html/style';
+import { DEFAULT_TEXT_PARSE_LIMITS } from '../../../interchange/conversion-laws';
 import {
   cleanWordHtmlDocument,
   isWordHtml,
@@ -37,7 +35,8 @@ import {
 } from '../../internal/wordMath';
 import { hasDocxDomParser, parseDocxHtml } from '../parser';
 
-const OFFICE_EXTRA_PATTERN = /\bmso|_msocom|\bprogid\b/i;
+const OFFICE_HTML_PATTERN =
+  /urn:schemas-microsoft-com|class\s*=\s*["']?Mso|mso-(?:list|style|spacerun)|ProgId[^>]*Word\.Document|\bmso|_msocom|\bprogid\b/i;
 const WORD_EQUATION_PATTERN =
   /^\[if gte msEquation \d+\]>([\s\S]*)<!\[endif\]$/;
 const DECIMAL_COMPONENT_PATTERN = /^\d+$/;
@@ -411,7 +410,7 @@ const wordPasteDataTransferFormats: readonly PluginDataTransferFormatDeclaration
       accept: ({ data }) =>
         typeof data === 'string' &&
         getHtmlByteLength(data) <= DEFAULT_TEXT_PARSE_LIMITS.maxBytes &&
-        (isOfficeHtml(data) || OFFICE_EXTRA_PATTERN.test(data)),
+        OFFICE_HTML_PATTERN.test(data),
       decode: ({ data, editor, registry, report, snapshot }) => {
         if (!hasDocxDomParser()) return null;
         const document = parseDocxHtml(normalizeWordClipboardHtml(data));

@@ -469,7 +469,7 @@ For more details, see the [HTML Serialization guide](/docs/html).
 
 ## Edge and Node workers (zero React)
 
-All server serialization subpaths (`platejs`, `platejs/static`, `platejs/html/server`,
+All server serialization subpaths (`platejs`, `platejs/static`, `platejs/html`,
 `platejs/markdown`, `platejs/docx`, `platejs/migrations`) import zero `react`
 modules and run in Cloudflare Workers, Edge runtimes, and plain Node.js.
 
@@ -486,9 +486,9 @@ import {
   ParagraphPlugin,
   type Value,
 } from 'platejs';
-import { serializeHtml } from 'platejs/html/server';
+import { serializeHtml } from 'platejs/html';
 import { serializeMarkdown } from 'platejs/markdown';
-import { serializeToHtml } from 'platejs/static';
+import { renderStaticHtml } from 'platejs/static';
 
 const WorkerPlugins = [
   ParagraphPlugin,
@@ -498,8 +498,8 @@ const WorkerPlugins = [
   LinkPlugin,
 ] as const;
 
-export function exportDocument(value: Value) {
-  const staticHtml = serializeToHtml(value, { plugins: WorkerPlugins });
+export async function exportDocument(value: Value) {
+  const staticResult = await renderStaticHtml(value, { plugins: WorkerPlugins });
   const semanticHtml = serializeHtml(value, {
     lossPolicy: 'reject',
     plugins: WorkerPlugins,
@@ -516,17 +516,16 @@ export function exportDocument(value: Value) {
   return {
     markdown: markdown.data,
     semanticHtml: semanticHtml.data,
-    staticHtml,
+    staticHtml: staticResult.data,
   };
 }
 ```
 
-- Use `serializeToHtml` (`platejs/static`) for synchronous, DOM-free, sanitized
-  static HTML (`renderStaticHtml` adds async overlay hooks and optional React
-  static component rendering).
-- Use `serializeHtml` and `parseHtml` (`platejs/html/server`) for strict
-  semantic HTML with `lossPolicy` diagnostics (`parseHtml` in Node requires the
-  optional `parse5` peer).
+- Use `renderStaticHtml` (`platejs/static`) for DOM-free, sanitized static HTML
+  with optional React static component rendering and overlay hooks.
+- Use `serializeHtml` and `parseHtml` (`platejs/html`) for strict semantic HTML
+  with `lossPolicy` diagnostics (`parseHtml` in Node requires the optional
+  `parse5` peer).
 - Use `serializeMarkdown` and `parseMarkdown` (`platejs/markdown`) for
   CommonMark/GFM output with zero React imports.
 - For client interactive editors that also SSR, `nodeView` fails closed in dev

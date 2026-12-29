@@ -1,9 +1,9 @@
+import { decodeHtmlEntities } from '../../../core/render-values';
 import {
-  decodeHtmlEntities,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
   VOID_HTML_TAGS,
-} from '../../../html/html-scan';
+} from '../../../html/engine/write';
 import { isDate, readCell } from './databaseCells';
 import type { GridBounds } from './databaseGrid';
 import {

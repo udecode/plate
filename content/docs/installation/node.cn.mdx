@@ -8,7 +8,7 @@ description: 在 Node.js 中安装并配置 Plate conversion 与 document workfl
 
 <Callout type="warning" title="使用 server-safe import">
   Editor runtime 从 `platejs` import，不要使用 `platejs/react`。Markdown 使用
-  `platejs/markdown`。Node HTML 转换使用 `platejs/html/server`。
+  `platejs/markdown`。Node HTML 转换使用 `platejs/html`。
 </Callout>
 
 <Steps>
@@ -32,7 +32,7 @@ npm install parse5
 ```
 
 两者都是 `platejs` 的可选 peer。浏览器自带 entity 解码与 HTML 解析，因此它们都不会进入
-browser bundle。`platejs/html/server` 只提供 ESM。
+browser bundle。未安装 `parse5` 时，Node.js 与 Edge 环境也会自动回退到内置 HTML parser。
 
 ### 创建 headless editor
 
@@ -94,7 +94,7 @@ const output = serializeMarkdown(editor, { projection: 'proposed' });
 
 ```ts title="scripts/html-import.ts"
 import { BoldPlugin, HeadingPlugin } from 'platejs';
-import { parseHtml, serializeHtml } from 'platejs/html/server';
+import { parseHtml, serializeHtml } from 'platejs/html';
 
 const plugins = [HeadingPlugin, BoldPlugin] as const;
 const result = parseHtml(source, { plugins });
@@ -136,8 +136,7 @@ server-side DOCX conversion。
 | --- | --- | --- |
 | Node editor | `platejs` | 读取、验证与转换 document。 |
 | Node Markdown | `platejs/markdown` | 解析与序列化 Markdown。 |
-| Node HTML 转换 | `platejs/html/server` | 解析与序列化完整 HTML document。 |
-| 浏览器 HTML 转换 | `platejs/html` | 在浏览器中解析与序列化 detached Plate document。 |
+| HTML 转换 | `platejs/html` | 在浏览器与 Node.js 解析与序列化 HTML document。 |
 | Static rendering | `platejs/static` | 渲染 server-safe static component。 |
 | React editor | `platejs/react` 与 feature `/react` path | 已挂载 editing UI 与 hook。 |
 

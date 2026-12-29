@@ -64,7 +64,7 @@ const { HistoryPlugin } = historyMod;
 const { mountEditor } = domMod;
 const { sanitizeUrl } = renderSpecMod;
 const { Plate, PlateView } = reactMod;
-const { serializeToHtml } = staticMod;
+const { renderStaticHtml } = staticMod;
 const { TableMap } = tableMod;
 const { LockPlugin } = lockMod;
 const { AuthoredPlugin } = authoredMod;
@@ -355,8 +355,10 @@ export function createVnextDriver(): GoldenDriver {
       };
     },
     sanitizeUrl,
-    serializeStaticHtml: (value, options = {}) =>
-      serializeToHtml(value, options),
+    serializeStaticHtml: async (value, options = {}) => {
+      const res = await renderStaticHtml(value, options);
+      return res.data;
+    },
     testCollabConvergence: (initialText, peerAEdits, peerBEdits) => {
       const applyOp = (
         s: string,

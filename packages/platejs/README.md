@@ -103,11 +103,11 @@ boldToggle(editor);
 | `platejs` | Headless runtime (`createEditor`, `definePlugin`, `schema`), standard block and mark plugins, and direct read/command helpers |
 | `platejs/dom` | Vanilla DOM mounting (`mountEditor`), selection geometry, hotkeys, and cursor drawing |
 | `platejs/react` | React runtime (`Plate`, `PlateView`, `useCreateEditor`, `nodeView`) and standard React plugins |
-| `platejs/static` | Server-safe static rendering (`EditorStatic`, `renderStaticHtml`, `serializeToHtml`) without React client hooks |
+| `platejs/static` | Server-safe static rendering (`EditorStatic`, `renderStaticHtml`) without React client hooks |
 | `platejs/table` | Tables (`TablePlugin`, `TableRowPlugin`, `TableCellPlugin`) and React bindings in `platejs/table/react` |
 | `platejs/pagination` | Real multi-page layout and page chrome (`pageSettingsCodec`), with React layout components in `platejs/pagination/react` |
 | `platejs/markdown` | Markdown parsing and serialization (`parseMarkdown`, `serializeMarkdown`, `MarkdownPlugin`) |
-| `platejs/html` | Browser HTML parsing and serialization (`HtmlPlugin`, `parseHtml`, `serializeHtml`); use `platejs/html/server` in Node.js and Workers |
+| `platejs/html` | Universal HTML parsing and serialization (`HtmlPlugin`, `parseHtml`, `serializeHtml`) across browser, Node.js, and Workers |
 | `platejs/docx` | Word DOCX import and export (`importDocx`, `exportDocx`), plus clipboard paste in `platejs/docx/paste` |
 | `platejs/authored` | Tracked changes and suggestions (`AuthoredPlugin`), with React hooks in `platejs/authored/react` |
 | `platejs/sync` | Real-time multiplayer (`SyncPlugin`), with React bindings in `platejs/sync/react` and server rooms in `platejs/sync/server` |

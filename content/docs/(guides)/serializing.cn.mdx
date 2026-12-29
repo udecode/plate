@@ -13,7 +13,7 @@ description: 保存完整 Plate document，并与 text、HTML、Markdown 或 DOC
 | 持久化完整 editor document，包括待处理 proposal | `valueGet(editor)` |
 | 导出 clean accepted 或 proposed document | `platejs/authored` 的 `projectAuthoredDocument` |
 | 提取 plain text | `platejs` 或 `platejs/react` 的 `serializePlainText` |
-| 转换 semantic HTML | `platejs/html`；Node parsing 使用 `platejs/html/server` |
+| 转换 semantic HTML | `platejs/html` |
 | 转换 Markdown | `platejs/markdown` |
 | 导入或导出 Word | `platejs/docx` 与 `platejs/docx` |
 | 渲染带 component 样式的 HTML | `platejs/static` |
@@ -125,10 +125,10 @@ const output = serializeHtml(document, {
 });
 ```
 
-Node.js 从 `platejs/html/server` import `parseHtml`，并安装 `parse5`。
+Node.js 同样从 `platejs/html` import `parseHtml` 与 `serializeHtml`（可选安装 `parse5` 获取 HTML5 解析恢复诊断）。
 
-配置好的 editor 安装 `HtmlPlugin` 后，可使用 `htmlParse`、
-`parseSlice` 与 `serialize`。参阅 [HTML](/docs/html)。
+配置好的 editor 安装 `HtmlPlugin` 后，可直接传入 `parseHtml(source, editor)`、
+`parseHtml(source, editor, { slice: true })` 与 `serializeHtml(editor)`。参阅 [HTML](/docs/html)。
 
 ## 转换 Markdown
 

@@ -18,16 +18,6 @@
     "../src/features/non-printing/react/index.*",
     "../src/features/toc/react/TocPlugin.spec.*",
     "../src/features/toc/react/index.*",
-    "../src/html/core-html.*",
-    "../src/html/core-html.attrs.internal.*",
-    "../src/html/core-html.leaf.internal.*",
-    "../src/html/html-dom.internal.*",
-    "../src/html/html-inline-style.*",
-    "../src/html/html-parse.*",
-    "../src/html/html-parse.rules.internal.*",
-    "../src/html/html-scan.*",
-    "../src/html/render-batch.*",
-    "../src/html/static-html.*",
     "../src/markdown/grammar/entities.browser.*",
     "../src/react/index.*",
     "../src/subpaths/anchors/react/clip.*",
@@ -128,7 +118,6 @@
     "../src/history/**/*",
     "../src/html/**/*",
     "../src/html/engine/**/*",
-    "../src/html/server/**/*",
     "../src/interchange/**/*",
     "../src/format-blocks/**/*",
     "../src/guardrails/**/*",
@@ -234,7 +223,7 @@
       "path": "./history.json"
     },
     {
-      "path": "./html.json"
+      "path": "./html-engine.json"
     },
     {
       "path": "./interchange.json"

@@ -228,7 +228,7 @@ export function upgradeStoredV53Document(rawV53Value: unknown) {
 其他编解码器入口：
 
 - Markdown：`platejs/markdown`（`MarkdownPlugin`、`parseMarkdown`、`serializeMarkdown`）
-- HTML：`platejs/html`（浏览器）与 `platejs/html/server`（Node.js，`serializeHtml` 已从 `platejs/static` 迁出）
+- HTML：`platejs/html`（浏览器与 Node.js 统一入口，`serializeHtml` 已从 `platejs/static` 迁出）
 - 静态渲染：`platejs/static`（`EditorStatic`、`renderStaticHtml`）
 - DOCX：`platejs/docx/paste`（`WordPastePlugin`）、`platejs/docx`（`importDocx`）、`platejs/docx`（`exportDocx`）
 

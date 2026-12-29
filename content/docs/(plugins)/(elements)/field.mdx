@@ -553,7 +553,7 @@ A template where two roles each wait on the other passes, because a third role's
 
 ### Print the filled document
 
-Render the filled document with `BaseFieldKit` through `platejs/static`, and make its PDF from that output. Static output shows a field other than a checkbox as a blank line when it has no filled answer, while `htmlSerialize(editor)` writes the label in brackets for a field with no answer.
+Render the filled document with `BaseFieldKit` through `platejs/static`, and make its PDF from that output. Static output shows a field other than a checkbox as a blank line when it has no filled answer, while `serializeHtml(editor)` writes the label in brackets for a field with no answer.
 
 ```tsx
 import { type Value, createEditor } from 'platejs';
@@ -716,7 +716,7 @@ In Suggesting mode, a change from a field to a mention shows the field as delete
 
 ## HTML
 
-`htmlSerialize(editor)` writes each field as a `span` with one `data-editor-html-field-*` attribute per property (`data-editor-html-field-min` and `data-editor-html-field-max` included for `multiple` fields). The span's text is the answer, a choice as its option's label, a `multiple` field as its selected options' labels joined by a comma, or the label in brackets when the field has no answer. The id, kind, label, name and role attributes hold plain text, and the others hold JSON:
+`serializeHtml(editor)` writes each field as a `span` with one `data-editor-html-field-*` attribute per property (`data-editor-html-field-min` and `data-editor-html-field-max` included for `multiple` fields). The span's text is the answer, a choice as its option's label, a `multiple` field as its selected options' labels joined by a comma, or the label in brackets when the field has no answer. The id, kind, label, name and role attributes hold plain text, and the others hold JSON:
 
 ```html
 <p>Pets allowed? <span data-editor-html-field-id="pets" data-editor-html-field-kind="choice" data-editor-html-field-label="Pets allowed" data-editor-html-field-name="pets_allowed" data-editor-html-field-options="[{&quot;label&quot;:&quot;Yes&quot;,&quot;value&quot;:&quot;yes&quot;},{&quot;label&quot;:&quot;No&quot;,&quot;value&quot;:&quot;no&quot;}]" data-editor-html-field-required="true" data-editor-html-field-role="landlord" data-editor-html-field-value="&quot;yes&quot;">Yes</span> Pet name: <span data-editor-html-field-condition="{&quot;ref&quot;:&quot;pets&quot;,&quot;test&quot;:&quot;equals&quot;,&quot;value&quot;:&quot;yes&quot;}" data-editor-html-field-id="pet-name" data-editor-html-field-kind="text" data-editor-html-field-label="Pet name" data-editor-html-field-name="pet_name" data-editor-html-field-required="true" data-editor-html-field-role="tenant">[Pet name]</span></p>

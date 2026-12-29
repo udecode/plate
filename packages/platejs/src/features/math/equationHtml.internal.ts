@@ -6,14 +6,14 @@ import {
   type PluginDataTransferFormatDeclaration,
 } from '../../core';
 import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
-import { tagOf } from '../../html/engine/read';
-import { compileHtmlToNodes } from '../../html/html-parse';
 import {
   type HtmlCodecLoss,
   type HtmlDocumentContext,
   isCodeElement,
   isInlineTag,
-} from '../../html/html-parse.rules.internal';
+  parseLightHtml,
+  tagOf,
+} from '../../html/engine/read';
 import { type MathmlTex, rebuildTexFromMathml } from './mathmlTex.internal';
 
 const CARRIER = 'data-editor-html-equation';
@@ -397,7 +397,7 @@ export const equationTransferFormat: PluginDataTransferFormatDeclaration = {
   decode: ({ data, editor }) => {
     if (editor.getPort(EditorHtmlApiPort)) return null;
     const { plugins, schema } = editor.state;
-    const content = compileHtmlToNodes(data, {
+    const content = parseLightHtml(data, {
       htmlCodecs: plugins.getFacet(formatFacet).get('html'),
       schema,
     });

@@ -1,96 +1,43 @@
 import { isSafeObjectKey } from '../core/clone';
-import type { Editor } from '../core/editor-types';
-import {
-  isUnsafeCssValue,
-  isUnsafeStyleAttr,
-  SAFE_HTML_TAGS,
-  sanitizeSrcset,
-  sanitizeUrl,
-  URL_ATTRS,
-  VOID_TAGS,
-} from '../core/render-spec';
+import { isObj } from '../core/plugin-utils';
+import * as RS from '../core/render-spec';
 import { escapeHtmlAttr, escapeHtmlText, words } from '../core/render-values';
-import type { ElementNode, Path, TextNode } from '../core/types';
-import { resolveSanitizedAttrs } from '../html/core-html';
-import { RAW_SKIP_HTML_TAGS, VOID_HTML_TAGS } from '../html/html-scan';
-import { sanitizeHtmlFragment } from '../html/static-html';
-import { isReactHookContextError } from './kit';
-import type {
-  EditorLeafProps,
-  StaticReactChildInput,
-  StaticReactElement,
-  StaticStyleProperties,
-} from './types';
+import type { ElementNode, TextNode } from '../core/types';
+import {
+  RAW_SKIP_HTML_TAGS,
+  sanitizeHtmlFragment,
+  VOID_HTML_TAGS,
+} from '../html/engine/write';
+import type * as T from './types';
 
-const REACT_EL = Symbol.for('react.transitional.element');
-/** What React's development server needs on an element, or it throws. */
-const REACT_DEBUG = {
-  _debugStack: null,
-  _debugTask: null,
-  _owner: null,
-  _store: { validated: 1 },
-};
-const REACT_CTX = Symbol.for('react.context');
-const REACT_PROV = Symbol.for('react.provider');
-const REACT_FRAG = Symbol.for('react.fragment');
-const REACT_MEMO = Symbol.for('react.memo');
-const SAFE_DATA_IMG =
+const EL = Symbol.for('react.transitional.element');
+const CTX = Symbol.for('react.context');
+const PROV = Symbol.for('react.provider');
+const FRAG = Symbol.for('react.fragment');
+const MEMO = Symbol.for('react.memo');
+const DATA_IMG =
   /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z\d+/]*={0,2}$/iu;
-const BLOCKED_STATIC_TAGS = new Set<string>([
+/*#__PURE__*/
+const BLOCKED = new Set([
   ...RAW_SKIP_HTML_TAGS,
-  'applet',
-  'base',
-  'embed',
-  'form',
-  'frame',
-  'frameset',
-  'link',
-  'meta',
-  'param',
+  ...words('applet base embed form frame frameset link meta param'),
 ]);
-const TRUSTED_STATIC_HTML_TAGS = new Set<string>([
-  ...SAFE_HTML_TAGS,
-  'address',
-  'audio',
-  'button',
-  'canvas',
-  'datalist',
-  'dfn',
-  'dialog',
-  'fieldset',
-  'footer',
-  'header',
-  'hgroup',
-  'input',
-  'label',
-  'legend',
-  'main',
-  'menu',
-  'meter',
-  'nav',
-  'optgroup',
-  'option',
-  'output',
-  'picture',
-  'progress',
-  'rp',
-  'rt',
-  'ruby',
-  'samp',
-  'search',
-  'select',
-  'source',
-  'track',
-  'var',
-  'video',
+/*#__PURE__*/
+const TRUSTED = new Set([
+  ...RS.SAFE_HTML_TAGS,
+  ...words(
+    'address audio button canvas datalist dfn dialog fieldset footer header hgroup input label legend main menu meter nav optgroup option output picture progress rp rt ruby samp search select source track var video'
+  ),
 ]);
-const SAFE_TAG_NAME_RE = /^[a-z][a-z0-9-]*$/i;
-const UNITLESS_CSS =
-  /*#__PURE__*/
-  words(
-    'animation-iteration-count aspect-ratio column-count fill-opacity flex flex-grow flex-shrink font-weight line-height opacity order orphans scale stroke-opacity stroke-width tab-size widows z-index zoom'
-  );
-const REACT_ATTRS: Readonly<Record<string, string>> = {
+/*#__PURE__*/
+const UNITLESS = words(
+  'animation-iteration-count aspect-ratio column-count fill-opacity flex flex-grow flex-shrink font-weight line-height opacity order orphans scale stroke-opacity stroke-width tab-size widows z-index zoom'
+);
+/*#__PURE__*/
+const SVG = words(
+  'svg g defs clippath circle ellipse rect image path line polygon polyline text tspan foreignobject lineargradient radialgradient stop marker mask pattern'
+);
+const R_ATTRS: Record<string, string> = {
   acceptCharset: 'accept-charset',
   className: 'class',
   colSpan: 'colspan',
@@ -108,111 +55,92 @@ const REACT_ATTRS: Readonly<Record<string, string>> = {
   tabIndex: 'tabindex',
   useMap: 'usemap',
 };
+/*#__PURE__*/
+const SKIP = words(
+  'children dangerouslySetInnerHTML key ref suppressContentEditableWarning suppressHydrationWarning'
+);
+const HOOK_ERR =
+  /invalid hook call|resolveDispatcher|dispatcher\.use[A-Z]|reading 'use[A-Z]|must be used (?:inside|within)|Rendered (?:more|fewer) hooks|ReactCurrentDispatcher|Minified React error #(?:300|310|321)\b/i;
 
-export const coerceStaticString = (v: unknown): string =>
+export const coerceStaticString = (v: unknown) =>
   typeof v === 'string'
     ? v
     : typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint'
       ? String(v)
       : '';
-
 export const createStaticElement = (
   type: unknown,
   props: Record<string, unknown>,
   children?: unknown,
   key: string | null = null
-): StaticReactElement =>
+) =>
   ({
-    $$typeof: REACT_EL,
-    ...REACT_DEBUG,
+    $$typeof: EL,
+    _debugStack: null,
+    _debugTask: null,
+    _owner: null,
+    _store: { validated: 1 },
     key,
     props: children !== undefined ? { ...props, children } : props,
     type,
-  }) as unknown as StaticReactElement;
+  }) as unknown as T.StaticReactElement;
 
-/** Invokes a pure function, forwardRef, or arbitrarily nested memo component. */
-export function invokeStaticComponent(
+export const invokeStaticComponent = (
   comp: unknown,
   props: Record<string, unknown>
-): unknown {
-  let cur: unknown = comp;
-  for (let i = 0; i < 16 && cur != null; i += 1) {
-    if (typeof cur === 'function') {
-      return (cur as (p: Record<string, unknown>) => unknown)(props);
+): unknown => {
+  for (let i = 0, cur: unknown = comp; i < 16 && cur != null; i += 1) {
+    if (typeof cur === 'function') return cur(props);
+    if (typeof cur !== 'object') {
+      return typeof cur === 'symbol' ? props.children : null;
     }
-    if (typeof cur === 'symbol') return props.children;
-    if (typeof cur !== 'object') return null;
     const o = cur as {
       $$typeof?: symbol;
-      render?: (p: Record<string, unknown>, ref: null) => unknown;
+      render?: (p: Record<string, unknown>, r: null) => unknown;
       type?: unknown;
     };
-    if (o.$$typeof === REACT_MEMO && o.type !== undefined) {
-      cur = o.type;
-      continue;
-    }
     if (typeof o.render === 'function') return o.render(props, null);
     if (
-      o.$$typeof === REACT_CTX ||
-      o.$$typeof === REACT_PROV ||
-      o.$$typeof === REACT_FRAG
+      o.$$typeof === CTX ||
+      o.$$typeof === PROV ||
+      o.$$typeof === FRAG ||
+      (o.$$typeof !== MEMO && o.type === undefined)
     ) {
       return props.children;
     }
-    if (o.type !== undefined) {
-      cur = o.type;
-      continue;
-    }
-    return props.children;
+    cur = o.type;
   }
   return null;
-}
+};
 
-function serializeStyleObj(
-  style: Record<string, unknown>,
-  resolveStyleValue: ElementWriterOptions['resolveStyleValue']
-): string {
-  const parts: string[] = [];
-  for (const [k, v] of Object.entries(style)) {
-    if (v == null || v === false || v === '') continue;
-    const cssKey = k.startsWith('--')
-      ? k
-      : k.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`);
-    const raw =
-      typeof v === 'number' &&
-      v !== 0 &&
-      !cssKey.startsWith('--') &&
-      !UNITLESS_CSS.has(cssKey)
-        ? `${v}px`
-        : coerceStaticString(v);
-    const val = resolveStyleValue ? resolveStyleValue(raw) : raw;
-    if (
-      /^(?:--[\w-]+|-?[a-z_][\w-]*)$/i.test(cssKey) &&
-      !isUnsafeCssValue(val)
-    ) {
-      parts.push(`${cssKey}:${val}`);
-    }
-  }
-  return parts.join(';');
-}
+const writeStyle = (s: Record<string, unknown>, res?: (v: string) => string) =>
+  Object.entries(s)
+    .flatMap(([k, v]) => {
+      if (v == null || v === false || v === '') return [];
+      const ck = k.startsWith('--')
+        ? k
+        : k.replace(/[A-Z]/gu, (c) => `-${c.toLowerCase()}`);
+      const raw =
+        typeof v === 'number' && v && !ck.startsWith('--') && !UNITLESS.has(ck)
+          ? `${v}px`
+          : coerceStaticString(v);
+      const val = res ? res(raw) : raw;
+      return /^(?:--[\w-]+|-?[a-z_][\w-]*)$/i.test(ck) &&
+        !RS.isUnsafeCssValue(val)
+        ? [`${ck}:${val}`]
+        : [];
+    })
+    .join(';');
 
-const SVG_TAGS =
-  /*#__PURE__*/
-  words(
-    'svg g defs clippath circle ellipse rect image path line polygon polyline text tspan foreignobject lineargradient radialgradient stop marker mask pattern'
-  );
-
-interface ElementWriterOptions {
-  readonly resolveStyleValue?: (value: string) => string;
-  readonly svg?: boolean;
-  readonly fallbackOnHookError?: boolean;
-  readonly inertRemoteMedia?: boolean;
-}
-
-/** Single pure-element HTML writer unwrapping arbitrary memo/forwardRef/fragment/iterable nesting. */
+/** Pure-element HTML serializer unwrapping memo, forwardRef, fragment, and iterable nesting. */
 export function renderStaticElementToHtml(
   node: unknown,
-  opts: ElementWriterOptions = {},
+  opts: {
+    readonly fallbackOnHookError?: boolean;
+    readonly inertRemoteMedia?: boolean;
+    readonly resolveStyleValue?: (v: string) => string;
+    readonly svg?: boolean;
+  } = {},
   depth = 0
 ): string {
   if (depth > 256 || node == null || typeof node === 'boolean') return '';
@@ -220,13 +148,8 @@ export function renderStaticElementToHtml(
     return escapeHtmlText(node).replace(/"/gu, '&quot;');
   }
   if (typeof node === 'number' || typeof node === 'bigint') return String(node);
-  if (Array.isArray(node)) {
-    let out = '';
-    for (const item of node) {
-      out += renderStaticElementToHtml(item, opts, depth + 1);
-    }
-    return out;
-  }
+  const sub = (x: unknown) => renderStaticElementToHtml(x, opts, depth + 1);
+  if (Array.isArray(node)) return node.map(sub).join('');
   if (typeof node !== 'object') return '';
   const rec = node as {
     $$typeof?: symbol;
@@ -235,149 +158,119 @@ export function renderStaticElementToHtml(
     [Symbol.iterator]?: () => Iterator<unknown>;
   };
   if (typeof rec.$$typeof !== 'symbol' && rec.type === undefined) {
-    if (typeof rec[Symbol.iterator] !== 'function') return '';
-    let out = '';
-    for (const item of node as Iterable<unknown>) {
-      out += renderStaticElementToHtml(item, opts, depth + 1);
-    }
-    return out;
+    return typeof rec[Symbol.iterator] === 'function'
+      ? Array.from(node as Iterable<unknown>, sub).join('')
+      : '';
   }
-  const elType = rec.type;
-  const props = rec.props ?? {};
-  if (elType === REACT_FRAG || typeof elType === 'symbol') {
-    return renderStaticElementToHtml(props.children, opts, depth + 1);
-  }
-  if (typeof elType !== 'string') {
-    let rendered: unknown;
+  const [type, props] = [rec.type, rec.props ?? {}];
+  if (type === FRAG || typeof type === 'symbol') return sub(props.children);
+  if (typeof type !== 'string') {
     try {
-      rendered = invokeStaticComponent(elType, props);
+      return sub(invokeStaticComponent(type, props));
     } catch (error) {
       if (
-        !isReactHookContextError(error) ||
+        !(
+          error instanceof Error &&
+          !(error instanceof ReferenceError) &&
+          HOOK_ERR.test(error.message)
+        ) ||
         (depth === 0 && !opts.fallbackOnHookError)
       ) {
         throw error;
       }
-      rendered =
+      return sub(
         props.attributes || props.element
           ? createStaticElement(EditorElement, {
               attributes: props.attributes,
               children: props.children,
             })
-          : props.children;
+          : props.children
+      );
     }
-    return renderStaticElementToHtml(rendered, opts, depth + 1);
   }
-  const lowerTag = elType.toLowerCase();
-  const svg = opts.svg && SVG_TAGS.has(lowerTag);
-  if (
-    !SAFE_TAG_NAME_RE.test(elType) ||
-    (!svg && BLOCKED_STATIC_TAGS.has(lowerTag))
-  ) {
+  const lo = type.toLowerCase();
+  const isSvg = Boolean(opts.svg && SVG.has(lo));
+  if (!/^[a-z][a-z0-9-]*$/i.test(type) || (!isSvg && BLOCKED.has(lo))) {
     return '';
   }
-  if (!svg && !TRUSTED_STATIC_HTML_TAGS.has(lowerTag)) {
-    return renderStaticElementToHtml(props.children, opts, depth + 1);
-  }
-
+  if (!isSvg && !TRUSTED.has(lo)) return sub(props.children);
   let attrs = '';
-  for (const [key, val] of Object.entries(props)) {
+  for (const [k, v] of Object.entries(props)) {
     if (
-      val == null ||
-      typeof val === 'function' ||
-      key === 'children' ||
-      key === 'key' ||
-      key === 'ref' ||
-      key === 'dangerouslySetInnerHTML' ||
-      key === 'suppressContentEditableWarning' ||
-      key === 'suppressHydrationWarning' ||
-      !isSafeObjectKey(key) ||
-      !/^[a-z_][a-z0-9_:-]*$/i.test(key)
+      v == null ||
+      typeof v === 'function' ||
+      SKIP.has(k) ||
+      !isSafeObjectKey(k) ||
+      !/^[a-z_][a-z0-9_:-]*$/i.test(k)
     ) {
       continue;
     }
-    const attrName = Object.hasOwn(REACT_ATTRS, key)
-      ? REACT_ATTRS[key]
-      : svg
-        ? key.replace(
+    const name =
+      R_ATTRS[k] ??
+      (isSvg
+        ? k.replace(
             /^(stroke|clip|fill|stop|text|font|marker)([A-Z])/u,
-            (_, base, letter) => `${base}-${letter.toLowerCase()}`
+            (_, b, l) => `${b}-${l.toLowerCase()}`
           )
-        : key.startsWith('data-') || key.startsWith('aria-')
-          ? key
-          : key.toLowerCase();
-    const lower = attrName.toLowerCase();
-    if (lower.startsWith('on') || lower === 'srcdoc') continue;
-    if (lower === 'style') {
+        : /^(?:data-|aria-)/.test(k)
+          ? k
+          : k.toLowerCase());
+    const lc = name.toLowerCase();
+    if (lc.startsWith('on') || lc === 'srcdoc') continue;
+    if (lc === 'style') {
       const css =
-        typeof val === 'object'
-          ? serializeStyleObj(
-              val as Record<string, unknown>,
-              opts.resolveStyleValue
-            )
-          : typeof val === 'string' && !isUnsafeStyleAttr(val)
-            ? val
+        typeof v === 'object'
+          ? writeStyle(v as Record<string, unknown>, opts.resolveStyleValue)
+          : typeof v === 'string' && !RS.isUnsafeStyleAttr(v)
+            ? v
             : '';
       if (css) attrs += ` style="${escapeHtmlAttr(css)}"`;
-      continue;
-    }
-    if (typeof val === 'boolean') {
+    } else if (!isSvg && typeof v === 'boolean') {
+      if (/^(?:aria-|data-|contenteditable$|draggable$|spellcheck$)/.test(lc)) {
+        attrs += ` ${name}="${String(v)}"`;
+      } else if (v) attrs += ` ${name}=""`;
+    } else if (RS.URL_ATTRS.has(lc)) {
+      const val = coerceStaticString(v);
+      const t = val.trim();
       if (
-        lower.startsWith('aria-') ||
-        lower.startsWith('data-') ||
-        lower === 'contenteditable' ||
-        lower === 'draggable' ||
-        lower === 'spellcheck'
+        opts.inertRemoteMedia &&
+        /^(?:src|poster|srcset)$/i.test(lc) &&
+        /^(?:https?:|\/\/)/iu.test(t)
       ) {
-        attrs += ` ${attrName}="${val}"`;
-      } else if (val) {
-        attrs += ` ${attrName}=""`;
-      }
-      continue;
-    }
-    const value = coerceStaticString(val);
-    if (URL_ATTRS.has(lower)) {
-      if (opts.inertRemoteMedia) {
-        const res = resolveSanitizedAttrs(
-          { [lower]: value },
-          undefined,
-          undefined,
-          undefined,
-          { inertRemoteMedia: true }
-        );
-        for (const e of res.attrs.values()) {
-          attrs += ` ${e.name}="${escapeHtmlAttr(e.value)}"`;
-        }
+        attrs += ` data-inert-${lc}="${escapeHtmlAttr(t)}"`;
         continue;
       }
+      const dataOk =
+        (lo === 'img' &&
+          lc === 'src' &&
+          DATA_IMG.test(t) &&
+          !opts.inertRemoteMedia) ||
+        (isSvg &&
+          lo === 'image' &&
+          lc === 'href' &&
+          (val.startsWith('blob:') || DATA_IMG.test(val)));
       const safe =
-        lower === 'srcset'
-          ? sanitizeSrcset(value)
-          : svg &&
-              lowerTag === 'image' &&
-              lower === 'href' &&
-              (value.startsWith('blob:') || SAFE_DATA_IMG.test(value))
-            ? value
-            : lowerTag === 'img' &&
-                lower === 'src' &&
-                SAFE_DATA_IMG.test(value.trim())
-              ? value.trim()
-              : sanitizeUrl(value);
-      if (safe !== null) attrs += ` ${attrName}="${escapeHtmlAttr(safe)}"`;
-    } else {
-      attrs += ` ${attrName}="${escapeHtmlAttr(value)}"`;
-    }
+        lc === 'srcset'
+          ? RS.sanitizeSrcset(val)
+          : dataOk
+            ? t
+            : RS.sanitizeUrl(val);
+      if (safe !== null) attrs += ` ${name}="${escapeHtmlAttr(safe)}"`;
+    } else attrs += ` ${name}="${escapeHtmlAttr(coerceStaticString(v))}"`;
   }
-  if (VOID_HTML_TAGS.has(lowerTag)) return `<${elType}${attrs}/>`;
+  if (VOID_HTML_TAGS.has(lo)) return `<${type}${attrs}/>`;
   const raw = (
     props.dangerouslySetInnerHTML as { __html?: unknown } | undefined
   )?.__html;
-  const inner =
-    typeof raw === 'string'
-      ? sanitizeHtmlFragment(raw, { inertRemoteMedia: opts.inertRemoteMedia })
-      : renderStaticElementToHtml(props.children, opts, depth + 1);
-  return `<${elType}${attrs}>${inner}</${elType}>`;
+  return `<${type}${attrs}>${typeof raw === 'string' ? sanitizeHtmlFragment(raw, { inertRemoteMedia: opts.inertRemoteMedia }) : sub(props.children)}</${type}>`;
 }
+
+const setRef = (r: unknown, n: unknown) =>
+  typeof r === 'function'
+    ? (r as (v: unknown) => unknown)(n)
+    : r && typeof r === 'object' && 'current' in r
+      ? ((r.current = n), undefined)
+      : undefined;
 
 /** Default static element wrapper rendering an HTML tag with merged attributes and styles. */
 export function EditorElement<TElement = ElementNode, TPlugin = unknown>({
@@ -385,104 +278,57 @@ export function EditorElement<TElement = ElementNode, TPlugin = unknown>({
   attributes,
   children,
   className,
-  editor: _editor,
-  element: _element,
-  path: _path,
-  plugin: _plugin,
-  slots: _slots,
+  ref,
   style,
   ...rest
-}: {
-  readonly as?: string;
-  readonly attributes?: any;
-  readonly children?: StaticReactChildInput;
-  readonly className?: string;
-  readonly editor?: Editor;
-  readonly element?: TElement extends { readonly __nodeType?: infer N }
-    ? N extends ElementNode
-      ? ElementNode extends N
-        ? any
-        : N
-      : any
-    : TElement extends ElementNode
-      ? ElementNode extends TElement
-        ? any
-        : TElement
-      : any;
-  readonly path?: Path;
-  readonly plugin?: TPlugin;
-  readonly slots?: any;
-  readonly style?: StaticStyleProperties;
+}: Partial<
+  Omit<T.EditorElementProps<TElement, TPlugin>, 'children' | 'slots'>
+> & {
+  readonly children?: T.StaticReactChildInput;
+  readonly ref?: unknown;
+  readonly slots?: Record<string, unknown>;
   readonly [key: string]: unknown;
-}): StaticReactElement {
-  const extra: Record<string, unknown> = {};
+}): T.StaticReactElement {
+  const a = isObj(attributes) ? attributes : {};
+  const out: Record<string, unknown> = { ...a };
   for (const [k, v] of Object.entries(rest)) {
-    if (
-      v !== undefined &&
-      (k.startsWith('data-') ||
-        k.startsWith('aria-') ||
-        k === 'id' ||
-        k === 'role' ||
-        k === 'title')
-    ) {
-      extra[k] = v;
+    if (v !== undefined && /^(?:data-|aria-|id$|role$|title$)/.test(k)) {
+      out[k] = v;
     }
   }
-  const attrObj = (
-    attributes && typeof attributes === 'object' ? attributes : {}
-  ) as Record<string, unknown>;
-  if (rest.ref !== undefined) {
-    const refs = [attrObj.ref, rest.ref];
-    extra.ref = (node: unknown) => {
-      const cleanups = refs.map((r) => {
-        if (typeof r === 'function') {
-          const c = r(node);
-          return typeof c === 'function' ? c : () => r(null);
-        }
-        if (r && typeof r === 'object' && 'current' in r) {
-          r.current = node;
-          return () => {
-            r.current = null;
-          };
-        }
-        return undefined;
-      });
-      return () => {
-        for (const c of cleanups) c?.();
-      };
+  const cls = [typeof a.className === 'string' ? a.className : '', className]
+    .filter(Boolean)
+    .join(' ');
+  if (cls) out.className = cls;
+  const [aSt, oSt] = [
+    isObj(a.style) ? a.style : undefined,
+    isObj(style) ? style : undefined,
+  ];
+  if ((!a['data-editor-inline'] && as === 'div') || aSt || oSt) {
+    out.style = {
+      ...(!a['data-editor-inline'] && as === 'div' && { position: 'relative' }),
+      ...aSt,
+      ...oSt,
     };
   }
-  const attrCls =
-    typeof attrObj.className === 'string' ? attrObj.className : undefined;
-  const mergedCls =
-    attrCls && className ? `${attrCls} ${className}` : (className ?? attrCls);
-  const attrStyle =
-    attrObj.style &&
-    typeof attrObj.style === 'object' &&
-    !Array.isArray(attrObj.style)
-      ? (attrObj.style as Record<string, unknown>)
-      : undefined;
-  const ownStyle =
-    style && typeof style === 'object' && !Array.isArray(style)
-      ? (style as Record<string, unknown>)
-      : undefined;
-  const baseStyle =
-    !attrObj['data-editor-inline'] && as === 'div'
-      ? { position: 'relative' }
-      : undefined;
-  const mergedStyle =
-    baseStyle || attrStyle || ownStyle
-      ? { ...baseStyle, ...attrStyle, ...ownStyle }
-      : undefined;
+  if (a.ref && ref) {
+    out.ref = (n: unknown) => {
+      const [c1, c2] = [setRef(a.ref, n), setRef(ref, n)];
+      if (typeof c1 === 'function' || typeof c2 === 'function') {
+        return () => {
+          if (typeof c1 === 'function') c1();
+          else setRef(a.ref, null);
+          if (typeof c2 === 'function') c2();
+          else setRef(ref, null);
+        };
+      }
+      return undefined;
+    };
+  } else if (ref !== undefined) out.ref = ref;
   return createStaticElement(
     as,
-    {
-      ...attrObj,
-      ...extra,
-      ...(mergedCls !== undefined ? { className: mergedCls } : {}),
-      ...(mergedStyle !== undefined ? { style: mergedStyle } : {}),
-    },
-    VOID_TAGS.has(as.toLowerCase()) ? undefined : children
+    out,
+    RS.VOID_TAGS.has(as.toLowerCase()) ? undefined : children
   );
 }
 
@@ -493,13 +339,13 @@ export function EditorLeaf<TText = TextNode, TPlugin = unknown>({
   children,
   className,
   style,
-}: EditorLeafProps<TText, TPlugin>): StaticReactElement {
+}: T.EditorLeafProps<TText, TPlugin>): T.StaticReactElement {
   return createStaticElement(
     as,
     {
       ...attributes,
-      ...(className !== undefined ? { className } : {}),
-      ...(style !== undefined ? { style } : {}),
+      ...(className !== undefined && { className }),
+      ...(style !== undefined && { style }),
     },
     children
   );

@@ -26,10 +26,10 @@ Build rich-text editors with `platejs` and copied shadcn Plate UI components.
 
 ## Rules
 
-- **Import `platejs`, never `plitejs`.** Use granular subpaths (`platejs/react`, `platejs/dom`, `platejs/static`, `platejs/markdown`, `platejs/html/server`, `platejs/docx`, `platejs/migrations`).
+- **Import `platejs`, never `plitejs`.** Use granular subpaths (`platejs/react`, `platejs/dom`, `platejs/static`, `platejs/markdown`, `platejs/html`, `platejs/docx`, `platejs/migrations`).
 - **Narrowest host:** `mountEditor` (`platejs/dom`) or bare `<Plate editor><PlateView /></Plate>` for 100+ cells; `<EditorRoot>` + opt-in `<PlateView features={[...]} />` for rich docs ([references/setup.md](references/setup.md)).
 - **Cheapest `nodeView` tier:** `spec`-only 0-fiber DOM -> `hydrate: 'viewport'` (default) -> `hydrate: 'interact'` -> `hydrate: 'eager'` ([references/plugins.md](references/plugins.md)).
-- **Scoped React & React-free SSR:** pass `{ dependsOn }` to `useEditorSelector` and `{ mode }` to `useElementSelected`; keep SSR/Edge workers React-free (`platejs/static`, `platejs/html/server`, `platejs/markdown`, `platejs/docx`, `platejs/migrations`).
+- **Scoped React & React-free SSR:** pass `{ dependsOn }` to `useEditorSelector` and `{ mode }` to `useElementSelected`; keep SSR/Edge workers React-free (`platejs/static`, `platejs/html`, `platejs/markdown`, `platejs/docx`, `platejs/migrations`).
 - **No v53 APIs:** no `@udecode/plate-*`, `.withComponent()`, `.extend()`, or Slate 0.x `Transforms.*` / `Editor.*`.
 - **Copied UI:** default `@plate/editor-markdown`; add via `npx shadcn@latest add @plate/<name>`, sync via `npx @platejs/cli@beta sync @plate/<name>`, skills via `npx @platejs/cli@beta skills sync`.
 

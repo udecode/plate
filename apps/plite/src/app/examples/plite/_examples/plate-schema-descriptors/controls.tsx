@@ -9,7 +9,7 @@ import {
   valueReplace,
 } from 'platejs';
 import { writeDataTransferFragment } from 'platejs/dom';
-import { htmlParseSlice } from 'platejs/html';
+import { parseHtml } from 'platejs/html';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
 import {
   CodeBlockPlugin,
@@ -220,9 +220,10 @@ export const PlateSchemaDescriptorControls = () => {
         <button
           className="rounded border px-3 py-1"
           onClick={() => {
-            const result = htmlParseSlice(
+            const result = parseHtml(
+              '<p><strong><span style="font-size: 22px"><mark data-schema-advanced="proof">Descriptor proof</mark></span></strong></p>',
               editor,
-              '<p><strong><span style="font-size: 22px"><mark data-schema-advanced="proof">Descriptor proof</mark></span></strong></p>'
+              { slice: true }
             );
 
             if (!result.ok) return;

@@ -1,7 +1,7 @@
 'use client';
 
 import { childrenGet, valueReplace } from 'platejs';
-import { HtmlPlugin, htmlParseSlice } from 'platejs/html';
+import { HtmlPlugin, parseHtml } from 'platejs/html';
 import {
   PlateView,
   EditorRoot,
@@ -24,9 +24,10 @@ const ApplicationRootControls = () => {
         className="w-fit rounded border px-3 py-1"
         contentEditable={false}
         onClick={() => {
-          const result = htmlParseSlice(
+          const result = parseHtml(
+            '<span>HTML inside the application root</span>',
             editor,
-            '<span>HTML inside the application root</span>'
+            { slice: true }
           );
 
           if (!result.ok) return;

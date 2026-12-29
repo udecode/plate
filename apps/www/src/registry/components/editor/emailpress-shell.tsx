@@ -7,11 +7,8 @@ import {
   sanitizeCssColor,
   sanitizeEmailUrl,
 } from 'platejs/labs/emailpress';
-import {
-  type EditorElementProps,
-  EditorElement,
-  type RenderStaticNodeWrapper,
-} from 'platejs/static';
+import { type EditorElementProps, EditorElement } from 'platejs/static';
+import type * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -49,9 +46,7 @@ const RADIUS_CLASSES: Record<NonNullable<BentoCardStyle['radius']>, string> = {
   none: 'rounded-none',
 };
 
-const BentoCardStaticWrapper: RenderStaticNodeWrapper<
-  typeof BaseBentoCardPlugin
-> = ({ element }) => {
+const BentoCardStaticWrapper = ({ element }: { readonly element: unknown }) => {
   const raw = (element as Record<string, unknown>).bentoCard;
   if (!isBentoCardStyle(raw)) return undefined;
 
@@ -60,7 +55,11 @@ const BentoCardStaticWrapper: RenderStaticNodeWrapper<
   const radius = raw.radius ?? 'lg';
   const accent = sanitizeCssColor(raw.accentColor);
 
-  return function BentoCardStaticChildren({ children }) {
+  return function BentoCardStaticChildren({
+    children,
+  }: {
+    readonly children?: React.ReactNode;
+  }) {
     return (
       <div
         className={cn(

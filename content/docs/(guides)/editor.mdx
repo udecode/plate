@@ -41,15 +41,15 @@ same complete shape through `onValueChange`.
 Use a synchronous initializer when decoding requires the compiled plugin model:
 
 ```ts
-import { htmlParse, HtmlPlugin } from 'platejs/html';
+import { HtmlPlugin, parseHtml } from 'platejs/html';
 import { BoldPlugin, createEditor, ItalicPlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [HtmlPlugin, BoldPlugin, ItalicPlugin],
   initialValue: ({ editor }) => {
-    const result = htmlParse(
-      editor,
-      '<p>This is <b>bold</b> and <i>italic</i> text!</p>'
+    const result = parseHtml(
+      '<p>This is <b>bold</b> and <i>italic</i> text!</p>',
+      editor
     );
 
     if (!result.ok) throw new Error(result.diagnostics[0].message);

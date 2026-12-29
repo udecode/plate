@@ -16,7 +16,7 @@
       "#plate-device": ["../../tooling/device/index.ts"],
       "#plate-e2e": ["../../tooling/e2e/playwright/index.ts"],
       "@platejs/playwright": ["../../packages/playwright/src/index.ts"],
-      "#html-parser": ["../../packages/platejs/src/html/server/index.ts"],
+      "#html-parser": ["../../packages/platejs/src/html/server-parser.ts"],
       "platejs": ["../../packages/platejs/src/subpaths/root/index.ts"],
       "platejs/ai": ["../../packages/platejs/src/ai/plugin/index.ts"],
       "platejs/ai/artifacts": [
@@ -73,9 +73,6 @@
       ],
       "platejs/history": ["../../packages/platejs/src/history/index.ts"],
       "platejs/html": ["../../packages/platejs/src/html/index.ts"],
-      "platejs/html/server": [
-        "../../packages/platejs/src/html/server/index.ts"
-      ],
       "platejs/labs/ai/canvas": [
         "../../packages/platejs/src/ai/canvas/index.ts"
       ],

@@ -17,13 +17,34 @@ import {
   slotFacet,
 } from 'platejs';
 import { ImagePlugin } from 'platejs/media';
-import type { RenderStaticNodeWrapper } from 'platejs/static';
 import { UploadPlugin } from 'platejs/upload';
 import type * as React from 'react';
 
 import { BaseIndentKit } from './indent-config';
 
-type ListWrapper = RenderStaticNodeWrapper<typeof ListPlugin>;
+type ListWrapper = (props: {
+  readonly attributes?: Readonly<Record<string, unknown>>;
+  readonly children?: React.ReactNode;
+  readonly className?: string;
+  readonly editor: Editor;
+  readonly element: ElementNode & {
+    readonly listStyle?: string;
+    readonly listType?: ListType;
+  };
+  readonly path: Path;
+}) =>
+  | ((props: {
+      readonly attributes?: Readonly<Record<string, unknown>>;
+      readonly children?: React.ReactNode;
+      readonly className?: string;
+      readonly editor: Editor;
+      readonly element: ElementNode & {
+        readonly listStyle?: string;
+        readonly listType?: ListType;
+      };
+      readonly path: Path;
+    }) => React.ReactNode)
+  | undefined;
 
 const getMarkerOverflowPx = (
   label: string | undefined,

@@ -176,21 +176,14 @@ export function useBasicEditor() {
       默认抛出 `EditorError`。用 `DebugPlugin` 配置 logging 或 `throwErrors`。
     </APIItem>
     <APIItem
-      name="htmlParse"
-      type="(editor: Editor, source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult"
+      name="parseHtml"
+      type="(source: string, editor: Editor, options?: HtmlParseOptions) => HtmlDocumentParseResult | HtmlSliceParseResult"
     >
-      使用已安装 target 解析一份完整 semantic HTML document。
+      使用已安装 target 解析一份完整 semantic HTML document，或传入 `{ slice: true }` 解析闭合的 HTML insertion slice。只有 mapping 解码出的 content root 才会出现在 slice 的 `roots` 中。
     </APIItem>
     <APIItem
-      name="htmlParseSlice"
-      type="(editor: Editor, source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult"
-    >
-      使用已安装 target 解析闭合的 HTML insertion slice。只有 mapping 解码出的
-      content root 才会出现在 slice 的 `roots` 中。
-    </APIItem>
-    <APIItem
-      name="htmlSerialize"
-      type="(editor: Editor, options?: HtmlEditorSerializeOptions) => HtmlSerializeResult"
+      name="serializeHtml"
+      type="(source: Editor | DocumentValue | readonly Descendant[], options?: HtmlSerializeOptions) => HtmlSerializeResult"
     >
       序列化当前或指定的完整 document。检查 `result.ok` 后才能读取 `data`。
     </APIItem>

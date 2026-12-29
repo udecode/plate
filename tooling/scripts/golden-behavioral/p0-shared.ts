@@ -19,7 +19,7 @@ const renderSpec = await import(resolve(vnextBase, 'core/render-spec.ts'));
 const history = await import(resolve(vnextBase, 'history/index.ts'));
 const dom = await import(resolve(vnextBase, 'dom/index.ts'));
 const domCreateDom = await import(resolve(vnextBase, 'dom/create-dom.ts'));
-const domHtmlRender = await import(resolve(vnextBase, 'html/render-batch.ts'));
+const domHtmlRender = await import(resolve(vnextBase, 'html/engine/render.ts'));
 const domHighlights = await import(resolve(vnextBase, 'dom/decorations.ts'));
 const react = await import(resolve(vnextBase, 'react/index.ts'));
 const staticMod = await import(resolve(vnextBase, 'static/index.ts'));
@@ -54,7 +54,7 @@ export const {
   usePluginState,
 } = react;
 
-export const { serializeToHtml } = staticMod;
+export const { renderStaticHtml } = staticMod;
 export const { LockPlugin } = lockMod;
 
 export const p = (text: string) => ({

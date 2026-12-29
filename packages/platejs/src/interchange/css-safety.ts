@@ -28,7 +28,7 @@ export type ParsedCssDeclaration = Readonly<{
 }>;
 
 /** Return true when a single-character string is ASCII CSS whitespace. */
-export const isCssWhitespaceChar = (ch: string): boolean =>
+const isCssWhitespaceChar = (ch: string): boolean =>
   ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
 
 const isHexDigitCode = (c: number): boolean =>
@@ -61,7 +61,7 @@ const scanCssHexEscape = (text: string, index: number) => {
 };
 
 /** Advance past one CSS backslash escape starting at `index` per CSS Syntax Level 3 §4.3.7. */
-export const stepCssEscape = (text: string, index: number): number =>
+const stepCssEscape = (text: string, index: number): number =>
   index + 1 >= text.length
     ? index + 1
     : text[index + 1] === '\r' && text[index + 2] === '\n'
@@ -131,7 +131,7 @@ const scanQuotedCssString = (
 };
 
 /** Advance past a quoted CSS string starting at `start`. */
-export const skipQuotedCssString = (text: string, start: number): number =>
+const skipQuotedCssString = (text: string, start: number): number =>
   scanQuotedCssString(text, start, true);
 
 const hasUnbalancedCssDelimiters = (text: string): boolean => {

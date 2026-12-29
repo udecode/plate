@@ -40,7 +40,7 @@ import { isNumber, isObj, nonEmptyString } from '../../core/plugin-utils';
 import type { BaseInputRule } from '../../core/public-types';
 import { draftNode, resolveEditorFromTarget } from '../../core/tx-internal';
 import type { TxDraft } from '../../core/tx-types';
-import { LIST_MARKER, listKind, num } from '../../html/list-shared';
+import { LIST_MARKER, listKind, num } from '../../html/engine/list';
 import { ParagraphPlugin as BaseParagraphPlugin } from '../basic/paragraph';
 import {
   indentDecrease,

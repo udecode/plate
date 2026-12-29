@@ -15,7 +15,7 @@ const sourceEntryBySpecifier = new Map(
 
 const plateHtmlParserSourceEntry = path.join(
   repoRoot,
-  'packages/platejs/src/html/server/index.ts'
+  'packages/platejs/src/html/server-parser.ts'
 );
 const plateDndPlatformSourceEntry = path.join(
   repoRoot,

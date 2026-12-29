@@ -143,7 +143,7 @@ const CORE_STATIC_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   serializeHtml: {
     diagnostic: {
       code: 'v53-static-serialize-html',
-      hint: 'Use await renderStaticHtml(editor) ({ data, diagnostics }) or sync serializeToHtml(editor) from platejs/static (use platejs/html#serializeHtml only for semantic HTML codecs).',
+      hint: 'Use await renderStaticHtml(editor) ({ data, diagnostics }) from platejs/static (use platejs/html#serializeHtml for semantic HTML codecs).',
       kind: 'warning',
       message:
         'Renamed platejs/static serializeHtml to renderStaticHtml; check v54 arguments and return shape ({ data, diagnostics }).',

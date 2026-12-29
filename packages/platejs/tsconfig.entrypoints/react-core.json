@@ -26,6 +26,9 @@
     },
     {
       "path": "./dom.json"
+    },
+    {
+      "path": "./html-engine.json"
     }
   ]
 }

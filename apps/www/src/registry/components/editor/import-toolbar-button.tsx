@@ -27,7 +27,7 @@ import {
 import { commentsApplyRemote } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx';
-import { parseHtml, htmlParseSlice, HtmlPlugin } from 'platejs/html';
+import { HtmlPlugin, parseHtml } from 'platejs/html';
 import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
 import {
   createEditor,
@@ -483,7 +483,7 @@ function useDocumentImportController({
     }
     const result =
       importMode === 'insert'
-        ? htmlParseSlice(latest.editor, text, { lossPolicy: 'allow' })
+        ? parseHtml(text, latest.editor, { lossPolicy: 'allow', slice: true })
         : parseHtml(text, {
             lossPolicy: 'allow',
             plugins: latest.plugins,

@@ -10,20 +10,18 @@ export const LAYER_0 = new Set(['core', 'internal']);
 
 // Only these relocated modules retain their original headless layer rules.
 export const CORE_LEAVES = new Set([
-  'html/html-scan',
-  'html/html-dom.internal',
-  'html/render-batch',
-  'html/core-html',
-  'html/core-html.attrs.internal',
-  'html/core-html.leaf.internal',
-  'html/static-html',
+  'html/engine/builder',
+  'html/engine/dom',
+  'html/engine/list',
+  'html/engine/node',
+  'html/engine/read',
+  'html/engine/render',
+  'html/engine/selector',
+  'html/engine/write',
 ]);
 
-// Keep moved headless modules separate in the cycle graph. Only the adapters
-// and re-exports below may point back out of core.
-export const CORE_ADAPTER_IMPORTS = new Map([
-  ['core/index.ts', ['html/core-html', 'html/static-html']],
-]);
+// Keep moved headless modules separate in the cycle graph.
+export const CORE_ADAPTER_IMPORTS = new Map();
 
 export const LAYER_1 = new Set(['dom']);
 export const LAYER_2_REACT = new Set(['react']);
@@ -52,6 +50,7 @@ export const BROWSER_CLIENT_DOMAINS = [
   'docx/html',
   'docx/paste',
   'features/dnd/browser',
+  'html/browser-parser.ts',
   'markdown/grammar/entities.browser.ts',
   'workspace/app',
   'test/browser-handle',
@@ -77,7 +76,6 @@ export const DEFAULT_REQUIRED_CLOSURE_NAMES = [
   'subpaths/docx',
   'docx/paste',
   'html',
-  'html/server',
 ];
 
 export function walkTsFiles(dir, out = []) {

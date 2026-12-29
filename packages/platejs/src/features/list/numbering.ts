@@ -5,7 +5,7 @@ import {
   isElementNode,
   type Commit,
 } from '../../core';
-import { num } from '../../html/list-shared';
+import { num } from '../../html/engine/list';
 import {
   type ListEntry,
   type ListLanes,

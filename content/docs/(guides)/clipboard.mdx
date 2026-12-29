@@ -416,8 +416,8 @@ types it wrote.
 
 ### HTML paste
 
-Plate's HTML format parses like `htmlParseSlice` with
-`lossPolicy: 'allow'`.
+Plate's HTML format parses like `parseHtml` with
+`{ lossPolicy: 'allow', slice: true }`.
 Before any mapping runs, it removes comments, metadata, scripts, style sheets,
 embedded objects, SVG, MathML in an editor without an equation plugin, event
 handlers, `srcdoc` and `srcset`, URLs that fail their role (see

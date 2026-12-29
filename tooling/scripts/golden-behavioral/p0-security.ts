@@ -9,13 +9,13 @@ import {
   p,
   type RegisterP0Case,
   renderNodesBatchHtml,
+  renderStaticHtml,
   sanitizeUrl,
-  serializeToHtml,
 } from './p0-shared';
 
 // Section 1: Security / XSS & Prototype Pollution
 export function registerP0SecurityCases(test: RegisterP0Case): void {
-  test('XSS: static serializer blocks script, event attrs, javascript src, and style url()', () => {
+  test('XSS: static serializer blocks script, event attrs, javascript src, and style url()', async () => {
     const evilPlugins = [
       definePlugin({
         key: 'evil-script',
@@ -61,7 +61,7 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
         ],
       }),
     ];
-    const html = serializeToHtml(
+    const { data: html } = await renderStaticHtml(
       [
         { children: [{ text: 'alert(1)' }], type: 'evil-script' },
         { children: [{ text: 'hi' }], type: 'evil-attrs' },
@@ -113,8 +113,8 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
     assert.ok(html.includes('font-weight:bold;'), html);
   });
 
-  test('Semantic spans preserve multi-id comments and suggestions without duplicate attrs', () => {
-    const html = serializeToHtml([
+  test('Semantic spans preserve multi-id comments and suggestions without duplicate attrs', async () => {
+    const { data: html } = await renderStaticHtml([
       {
         children: [
           {

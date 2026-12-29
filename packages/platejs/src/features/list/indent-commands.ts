@@ -18,7 +18,7 @@ import {
   indentTargetTypes,
   num,
   resolveIndentOptions,
-} from '../../html/list-shared';
+} from '../../html/engine/list';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
 import { getSelectionRoot } from '../basic-styles/selection';
 

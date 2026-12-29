@@ -127,7 +127,7 @@ npx shadcn@latest add @plate/line-height-toolbar-button
 | 零 | 不保存 | 丢弃属性警告 |
 | 负数或其他无效的 CSS | 不保存 | 浏览器中无，服务端为丢弃属性警告 |
 
-浏览器会在 Plate 读取样式之前丢弃负数和其他无效的 CSS 声明，因此这类粘贴不保存任何值，也没有警告。`platejs/html/server` 会保留这些声明，所以在服务端解析时同样会发出警告。
+浏览器会在 Plate 读取样式之前丢弃负数和其他无效的 CSS 声明，因此这类粘贴不保存任何值，也没有警告。服务端解析（Node.js 中的 `platejs/html`）会保留这些声明，所以在服务端解析时同样会发出警告。
 
 该警告会与本次粘贴的其他 [HTML 诊断](/docs/html#results-and-diagnostics)一起返回。
 

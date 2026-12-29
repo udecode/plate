@@ -219,7 +219,7 @@ When `SyncServer` evaluates a peer submit, it tags the room editor admission com
 - **Enter at block edges.** Pressing `Enter` inside a locked block is refused. Pressing `Enter` at the exact start or end of a locked block inserts a new unlocked sibling using the parent's default block (a paragraph at the document root).
 - **History and Suggesting mode.** Standalone `.lock()`, `.unlock()`, and `.toggle()` updates skip undo history and commit directly in Suggesting mode without creating a formatting suggestion. Local undo or redo steps that would edit a currently locked block are refused without dropping the undo stack.
 - **Sync server admission (`'sync-admit'`).** When `LockPlugin` is installed on a `SyncServer` room editor, peer candidate writes tagged with `'sync-admit'` obey the same lock guards and return non-abuse `'policy'` receipts with `code: 'block-locked'`, while settled broadcasts without `'sync-admit'` and trusted `server.run` turns apply normally. Locking a block that already holds pending suggestions refuses peer `decide` commits until an authorized `edit` peer unlocks the block.
-- **HTML, Markdown, and DOCX.** Programmatic `htmlSerialize(editor)` and `htmlParse(editor, html)` round-trip `data-editor-html-locked="true"`. Clipboard paste drops `locked`. Markdown serialization reports a `markdown-property-omitted` warning, and `exportDocx` reports a `property-dropped` warning for locked blocks.
+- **HTML, Markdown, and DOCX.** Programmatic `serializeHtml(editor)` and `parseHtml(html, editor)` round-trip `data-editor-html-locked="true"`. Clipboard paste drops `locked`. Markdown serialization reports a `markdown-property-omitted` warning, and `exportDocx` reports a `property-dropped` warning for locked blocks.
 
 ## Plugins
 

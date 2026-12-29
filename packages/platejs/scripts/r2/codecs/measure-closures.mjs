@@ -147,12 +147,6 @@ import { HtmlPlugin } from 'platejs/html';
 export { HtmlPlugin };
 `;
 
-const RICH_PLUS_HTML_RECOVERY_SRC = `
-${RICH_PLUS_HTML_SRC}
-import { HtmlPasteRecoveryPlugin } from 'platejs/html';
-export { HtmlPasteRecoveryPlugin };
-`;
-
 const RICH_PLUS_WORD_PASTE_SRC = `
 ${RICH_PLUS_HTML_SRC}
 import { WordPastePlugin } from 'platejs/docx/paste';
@@ -164,18 +158,15 @@ export {
   HtmlPlugin,
   parseHtml,
   serializeHtml,
-  compileHtmlToNodes,
-  serializeNodesToHtml,
-  htmlParse,
-  htmlParseDocument,
-  htmlParseSlice,
-  htmlSerialize,
-  htmlDeserialize,
 } from 'platejs/html';
 `;
 
 const HTML_PLUGIN_ONLY_SRC = `
 export { HtmlPlugin } from 'platejs/html';
+`;
+
+const STATIC_STANDALONE_SRC = `
+export * from 'platejs/static';
 `;
 
 const MATH_BROWSER_SRC = `
@@ -187,16 +178,16 @@ export * from 'platejs/database';
 `;
 
 const HTML_SERVER_SRC = `
-export * from 'platejs/html/server';
+export * from 'platejs/html';
 `;
 
 const closures = await Promise.all([
   measureClosure('rich-base', RICH_BASE_SRC),
   measureClosure('rich-plus-html', RICH_PLUS_HTML_SRC),
-  measureClosure('rich-plus-html-recovery', RICH_PLUS_HTML_RECOVERY_SRC),
   measureClosure('rich-plus-word-paste', RICH_PLUS_WORD_PASTE_SRC),
   measureClosure('html-standalone', HTML_STANDALONE_SRC),
   measureClosure('html-plugin-only', HTML_PLUGIN_ONLY_SRC),
+  measureClosure('static-standalone', STATIC_STANDALONE_SRC),
   measureClosure('math-browser', MATH_BROWSER_SRC),
   measureClosure('database-browser', DATABASE_BROWSER_SRC),
   measureClosure('html-server-node', HTML_SERVER_SRC, { target: 'node' }),
@@ -205,8 +196,6 @@ const closures = await Promise.all([
 const byName = Object.fromEntries(closures.map((c) => [c.name, c]));
 const htmlIncrementBytes =
   byName['rich-plus-html'].gzipBytes - byName['rich-base'].gzipBytes;
-const htmlRecoveryIncrementBytes =
-  byName['rich-plus-html-recovery'].gzipBytes - byName['rich-base'].gzipBytes;
 const wordPasteIncrementBytes =
   byName['rich-plus-word-paste'].gzipBytes - byName['rich-base'].gzipBytes;
 
@@ -215,20 +204,19 @@ const addedByHtml = Object.entries(byName['rich-plus-html'].inputs)
   .sort((a, b) => b[1] - a[1]);
 
 const htmlLoc = countLoc(resolve(SRC_ROOT, 'html'));
+const staticLoc = countLoc(resolve(SRC_ROOT, 'static'));
 const interchangeLoc = countLoc(resolve(SRC_ROOT, 'interchange'));
 
 const summary = {
   loc: {
     html: htmlLoc,
+    static: staticLoc,
+    totalHtmlStatic: htmlLoc.lines + staticLoc.lines,
     interchange: interchangeLoc,
   },
   increments: {
     richHtmlIncrementKiB: Number((htmlIncrementBytes / 1024).toFixed(2)),
     richHtmlIncrementBytes: htmlIncrementBytes,
-    richHtmlRecoveryIncrementKiB: Number(
-      (htmlRecoveryIncrementBytes / 1024).toFixed(2)
-    ),
-    richHtmlRecoveryIncrementBytes: htmlRecoveryIncrementBytes,
     richFullRecoveryIncrementKiB: Number(
       (wordPasteIncrementBytes / 1024).toFixed(2)
     ),

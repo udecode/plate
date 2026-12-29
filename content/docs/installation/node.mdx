@@ -8,7 +8,7 @@ documents without mounting React.
 
 <Callout type="warning" title="Use server-safe imports">
   Import the editor runtime from `platejs`, not `platejs/react`. Markdown uses
-  `platejs/markdown`. Node HTML conversion uses `platejs/html/server`. Pass base
+  `platejs/markdown`, and HTML conversion uses `platejs/html`. Pass base
   plugins, not the copied `BaseEditorKit`. Its `math-static` component imports
   the KaTeX stylesheet, and Node throws on a CSS import.
 </Callout>
@@ -35,8 +35,7 @@ npm install parse5
 ```
 
 Both are optional peers of `platejs`. A browser decodes entities and parses HTML
-itself, so neither package enters a browser bundle. `platejs/html/server` is
-ESM.
+itself, so neither package enters a browser bundle.
 
 ### Create a headless editor
 
@@ -104,7 +103,7 @@ const output = serializeMarkdown(editor, { projection: 'proposed' });
 
 ```ts title="scripts/html-import.ts"
 import { BoldPlugin, HeadingPlugin } from 'platejs';
-import { parseHtml, serializeHtml } from 'platejs/html/server';
+import { parseHtml, serializeHtml } from 'platejs/html';
 
 const plugins = [HeadingPlugin, BoldPlugin] as const;
 const source = '<h1>Title</h1><p><strong>Body</strong></p>';
@@ -118,7 +117,7 @@ const output = serializeHtml(result.document, {
 });
 ```
 
-The server parser uses `parse5` with the same CSS inlining, safety, and limits as `platejs/html`.
+The Node.js build uses `parse5` with the same CSS inlining, safety, and limits as the browser build.
 The server adapter does not install ambient DOM globals, execute scripts, or
 load resources.
 
@@ -150,9 +149,8 @@ is not implied by the headless editor runtime.
 | --- | --- | --- |
 | Node editor | `platejs` | Read, validate, and transform documents. |
 | Node Markdown | `platejs/markdown` | Parse and serialize Markdown. |
-| Node HTML conversion | `platejs/html/server` | Parse and serialize complete HTML documents. |
-| Browser HTML conversion | `platejs/html` | Parse and serialize detached Plate documents in a browser. |
-| Browser strict HTML conversion | `platejs/html/server` | Parse HTML in browsers with `parse5` diagnostics and UTF-16 source locations. |
+| Node HTML conversion | `platejs/html` | Parse and serialize complete HTML documents with `parse5`. |
+| Browser HTML conversion | `platejs/html` | Parse and serialize Plate documents in a browser using native `DOMParser`. |
 | Static rendering | `platejs/static` | Render server-safe static components. |
 | React editor | `platejs/react`, feature `/react` paths | Mounted editing UI and hooks. |
 

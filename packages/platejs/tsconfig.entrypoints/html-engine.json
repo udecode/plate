@@ -18,12 +18,7 @@
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": [
-    "../src/html/engine/**/*",
-    "../src/html/html-inline-style.*",
-    "../src/html/html-parse.*",
-    "../src/html/html-parse.rules.internal.*"
-  ],
+  "include": ["../src/html/engine/**/*"],
   "references": [
     {
       "path": "./core.json"

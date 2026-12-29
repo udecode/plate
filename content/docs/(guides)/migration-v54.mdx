@@ -54,7 +54,7 @@ npm install platejs@beta
 | --- | --- | --- |
 | `@platejs/core`, `@platejs/slate`, `@platejs/utils` | `platejs` | `createEditor`, `definePlugin`, `createView`, `setPlugins`, `SingleBlockPlugin`, `TrailingBlockPlugin`, `PLUGINS`, flat queries and verbs |
 | `@platejs/core/react`, `@platejs/utils/react` | `platejs/react` | `useCreateEditor`, `createEditor`, `EditorRoot`, `Plate`, `PlateView`, `EditorElement`, `EditorLeaf`, `EditorText`, `nodeView`, `markView`, `overlay`, `useEditor`, `useEditorSelector`, `usePluginStore`, `useViewStore`, standard plugins |
-| `@platejs/core/static` | `platejs/static` | `EditorStatic`, `EditorElement`, `EditorLeaf`, `renderStaticHtml`, `serializeToHtml`; HTML codec `serializeHtml` moved to `platejs/html` |
+| `@platejs/core/static` | `platejs/static` | `EditorStatic`, `EditorElement`, `EditorLeaf`, `renderStaticHtml`; HTML codec `serializeHtml` moved to `platejs/html` |
 | `@platejs/basic-nodes`, `@platejs/basic-styles`, `@platejs/code-block`, `@platejs/indent`, `@platejs/link`, `@platejs/list`, `@platejs/list-classic` | `platejs` / `platejs/react` | Standard plugins (`ParagraphPlugin`, `HeadingPlugin`, `BlockquotePlugin`, `CodeBlockPlugin`, `LinkPlugin`, `ListPlugin`, `IndentPlugin`, `ScriptPlugin`, marks, styles) ship directly on root and `/react`. Classic nested `ul`/`ol`/`li`/`lic` lists flatten onto `ListPlugin` + `IndentPlugin` |
 | `@platejs/ai`, `@platejs/ai/react` | `platejs/ai`, `platejs/ai/react` | `createEditorAgent`, `createAIDraftSession`; React: `AIPlugin`, `CopilotPlugin`, `useEditorAgent`, `useWorkspaceAiSession` |
 | `@platejs/callout`, `@platejs/callout/react` | `platejs` | `CalloutPlugin` |
@@ -609,9 +609,8 @@ export function extractPlainText(document: EditorDocumentValue): string {
 | --- | --- | --- |
 | Plain text | `platejs` | `serializePlainText(editor).data`, `serializePlainText(document, { plugins }).data` |
 | Markdown | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `LiveMarkdownPlugin`, `parseMarkdown(md, editor)` / `parseMarkdown(md, { plugins })` (`{ ok, document, diagnostics }`), `serializeMarkdown(editor, opts)` / `serializeMarkdown(doc, { plugins })` (`{ ok, data, diagnostics }`), `useMarkdownSpanSession` |
-| HTML (browser) | `platejs/html` | `HtmlPlugin`, `parseHtml(html, { plugins })` / `htmlParse(editor, html)` (`{ ok, document, diagnostics }`), `serializeHtml(document, { plugins })` / `htmlSerialize(editor, opts)` (`{ ok, data, diagnostics }`), `htmlDeserialize(editor, html)` (`readonly Descendant[]`) |
-| HTML (Node.js / server) | `platejs/html/server` | `HtmlPlugin`, `parseHtml`, `parseHtmlWithDiagnostics`, `serializeHtml(document, { plugins })` |
-| Static React HTML | `platejs/static` | `EditorStatic`, `renderStaticHtml`, `serializeToHtml` |
+| HTML (browser & Node.js) | `platejs/html` | `HtmlPlugin`, `parseHtml(html, editor)` / `parseHtml(html, { plugins })` (`{ ok, document, diagnostics }`, `{ slice: true }` for slices), `serializeHtml(editor, opts)` / `serializeHtml(document, { plugins })` (`{ ok, data, diagnostics }`) |
+| Static React HTML | `platejs/static` | `EditorStatic`, `renderStaticHtml` |
 | DOCX paste / import / export | `platejs/docx/paste`, `platejs/docx` | `WordPastePlugin`, `importDocx`, `exportDocx` |
 
 ## Incremental side-by-side migration for large apps

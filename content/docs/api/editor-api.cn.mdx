@@ -159,7 +159,7 @@ HTML 与 Markdown plugin 提供 convenience API。每次 operation 会复用 edi
 已编译的 schema、mapping 与冻结 plugin state。
 
 ```ts
-const html = htmlParse(editor, source);
+const html = parseHtml(source, editor);
 const markdown = parseMarkdown(source, editor);
 const inline = parseMarkdown(source, editor, { mode: 'inline' });
 
@@ -175,5 +175,4 @@ const output = serializeMarkdown(editor, {
 先判断 `ok`。
 
 没有 installed editor 时，使用 standalone `parseHtml`、`parseMarkdown` 与对应
-serialize function。Node HTML parsing 使用 `platejs/html/server`。DOCX import
-与 export 是 standalone package workflow，不属于 editor API。
+serialize function。DOCX import 与 export 是 standalone package workflow，不属于 editor API。

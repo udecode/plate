@@ -5,7 +5,7 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { childrenGet, valueGet } from 'platejs';
 import type { DocxDiagnostic } from 'platejs/docx';
 import type { FieldRead } from 'platejs/field';
-import { htmlSerialize } from 'platejs/html';
+import { serializeHtml } from 'platejs/html';
 import { serializeMarkdown } from 'platejs/markdown';
 import { useEditorSelector, useModelEditor } from 'platejs/react';
 import * as React from 'react';
@@ -294,7 +294,7 @@ export function ExportPanel({ lease }: { lease: SubmitLease }) {
   const { children, html, markdown } = useEditorSelector(
     (c) => ({
       children: childrenGet(c),
-      html: htmlSerialize(c),
+      html: serializeHtml(c),
       markdown: serializeMarkdown(c),
     }),
     { dependsOn: 'document' }
