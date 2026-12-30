@@ -39,7 +39,7 @@ npx shadcn@latest add @plate/agent-chat
 ### 添加 Kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { AIKit } from '@/components/editor/ai';
 
@@ -117,9 +117,9 @@ npm install ai @ai-sdk/react @ai-sdk/gateway zod
 ```tsx
 import { AIPlugin } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
-import { CommentsPlugin } from 'platejs/comments/react';
+import { CommentsPlugin } from 'platejs/comments';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { setAIConfig } from '@/components/editor/ai-config';
 
@@ -147,7 +147,7 @@ const editor = createEditor({
 若要启用 AI 评论，请安装 `DiscussionKit`，用 `createEditor({ userId })` 传入当前用户，为 `CommentsPlugin` 配置 `initialComments: { anchors, threads }`，并在 `EditorRoot` 上方的 `UserDirectoryProvider` 中加入 `use-chat` 导出的 `aiUser`：
 
 ```tsx
-import { CommentsPlugin } from 'platejs/comments/react';
+import { CommentsPlugin } from 'platejs/comments';
 import { EditorRoot } from 'platejs/react';
 
 import { aiUser } from '@/components/editor/use-chat';
@@ -308,7 +308,7 @@ export async function POST(req: NextRequest) {
 
 ### 无头执行工具
 
-使用 `createEditorAgent(editor, options)` 创建 Agent。它要求显式传入 `authorId` 与 `lens`（或已应用镜头隔离的 `EditorView`），默认 `access: 'suggest'`（安装 `AuthoredPlugin` 时通过受限的 `propose-only` 视图写入），默认拦截远程媒体 URL（除非 `allowRemoteMediaUrl` 允许），跟踪实时 `presence()`，并返回结构化的 `EditorToolResult` 回执。
+使用 `createEditorAgent(editor, options)` 创建 Agent。它要求显式传入 `authorId` 与 `lens`（或已应用镜头隔离的 `Editor`），默认 `access: 'suggest'`（安装 `AuthoredPlugin` 时通过受限的 `propose-only` 视图写入），默认拦截远程媒体 URL（除非 `allowRemoteMediaUrl` 允许），跟踪实时 `presence()`，并返回结构化的 `EditorToolResult` 回执。
 
 受信任的第一方应用可传入 `access: 'edit'` 直接编辑文档（无待审阅建议标记）：
 
@@ -751,7 +751,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 来自 `platejs/ai` 的无头导出：
 
 - `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` 构建 JSON Schema 工具目录（`prefix` 默认为 `'editor'`，`comments` 与 `ink` 默认为 `false`）。
-- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` 串行执行这些工具，要求显式提供 `authorId` 与 `lens`（或已应用镜头隔离的 `EditorView`）。
+- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` 串行执行这些工具，要求显式提供 `authorId` 与 `lens`（或已应用镜头隔离的 `Editor`）。
 - `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` 通过权威同步服务端的 `server.run` 在固定 `{ access: 'suggest', actor: authorId, decide: false }` 授权下执行文档工具（`comments` 固定为 `false`）。
 - `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` 将 Agent 注册到 `document.modelContext`、`navigator.modelContext` 或显式传入的 `modelContext`（SSR 下为空操作），并返回幂等的注销函数。
 

@@ -1,20 +1,20 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 import { createTable } from './table-value';
 
 jsx;
 
-export const trailingBlockValue: Value = (
+export const trailingBlockValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>尾随块</hheading>
     <hp>始终在编辑器末尾保留一个尾随段落。</hp>
   </fragment>
 );
 
-export const exitBreakValue: Value = (
+export const exitBreakValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>退出块结构</hheading>
     <hp>使用快捷键退出嵌套块结构。插件会自动确定退出位置：</hp>

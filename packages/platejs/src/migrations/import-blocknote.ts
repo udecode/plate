@@ -1,4 +1,4 @@
-import type { Descendant } from '../core/types';
+import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
 import { customNodeFor, dispatchNode } from './import-custom-mappers.internal';
 import { readTextMarks } from './import-marks.internal';
@@ -47,10 +47,10 @@ const applyColor = (
       { [C.IMPORT_META]: [p, t], color, text: '' } as unknown as Descendant,
     ];
   }
-  return nodes.map((n) =>
+  return nodes.map((n): Descendant =>
     C.isTextNode(n)
       ? n.color === undefined
-        ? { ...n, color }
+        ? ({ ...n, color } as unknown as Descendant)
         : n
       : C.isElementNode(n)
         ? { ...n, children: applyColor(n.children, color, p, t) }
@@ -250,7 +250,7 @@ const convertInlineList = (
     if (raw != null) C.dropProp(s, path, ownerType);
     return [];
   }
-  return raw.flatMap((item, i) => {
+  return raw.flatMap<Descendant>((item, i) => {
     const ip = `${path}[${i}]`;
     if (typeof item === 'string') return [{ text: item }];
     return dispatchNode(

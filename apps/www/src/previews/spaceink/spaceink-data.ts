@@ -1,8 +1,8 @@
 import {
   definePlugin,
   type ElementNode,
+  type NodeJSON,
   schemaContribution,
-  type Value,
 } from 'platejs';
 import type { InkStroke } from 'platejs/labs/ink';
 
@@ -11,7 +11,8 @@ export type PocketLayout = keyof typeof POCKETS;
 export type ProgramKind = keyof typeof PROGRAM_HIGHLIGHTERS;
 export type TypographyPreset = keyof typeof TYPOGRAPHY_PRESETS;
 
-export interface SpaceInkPocketElementNode extends ElementNode {
+export type SpaceInkPocketElementNode = {
+  children: readonly NodeJSON[];
   height: number;
   id: string;
   layout: PocketLayout;
@@ -19,7 +20,7 @@ export interface SpaceInkPocketElementNode extends ElementNode {
   strokes: readonly InkStroke[];
   type: typeof SPACEINK_POCKET_TYPE;
   width: number;
-}
+};
 
 export type ProgramCardBody = Readonly<
   { id: string } & (
@@ -160,7 +161,10 @@ export const INITIAL_MARGIN_NOTES = [
 export const BaseSpaceInkPocketPlugin = definePlugin({
   key: SPACEINK_POCKET_TYPE,
   build: () => [
-    schemaContribution({ element: { void: 'inline' } }, SPACEINK_POCKET_TYPE),
+    schemaContribution(
+      { element: { inline: true, void: true } },
+      SPACEINK_POCKET_TYPE
+    ),
   ],
 });
 
@@ -192,12 +196,14 @@ const paragraph = (
   id: string,
   ...parts: ReadonlyArray<SpaceInkPocketElementNode | string>
 ): ElementNode => ({
-  children: parts.map((c) => (typeof c === 'string' ? { text: c } : c)),
+  children: parts.map((c) =>
+    typeof c === 'string' ? { text: c } : (c as unknown as NodeJSON)
+  ),
   id,
   type: 'paragraph',
 });
 
-export const createInitialSpaceInkValue = (): Value => [
+export const createInitialSpaceInkValue = (): readonly NodeJSON[] => [
   {
     children: [{ text: 'On Tools That Make Room for Thought' }],
     id: 'spaceink-title',

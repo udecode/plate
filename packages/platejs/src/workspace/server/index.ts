@@ -1,4 +1,4 @@
-import type { DocumentValue } from '../../core';
+import type { DocumentJSON } from '../../core';
 import { WorkspaceStore } from '../store';
 import type { WorkspaceAccessLevel, WorkspaceGrant } from './acl';
 import {
@@ -180,7 +180,7 @@ export function createServerWorkspace(
   seedDocs?: ReadonlyArray<{
     readonly id: string;
     readonly title?: string;
-    readonly value: DocumentValue;
+    readonly value: DocumentJSON;
   }>
 ): WorkspaceStore {
   const store = new WorkspaceStore();

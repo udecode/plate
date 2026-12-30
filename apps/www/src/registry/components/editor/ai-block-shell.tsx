@@ -12,9 +12,7 @@ const SCOPE_LABELS: Record<string, string> = {
   tab: 'This tab',
 };
 
-export function AiBlockElementStatic(
-  props: EditorElementProps<typeof BaseAiBlockPlugin>
-) {
+export function AiBlockElementStatic(props: EditorElementProps) {
   const { element } = props;
   const prompt = typeof element.prompt === 'string' ? element.prompt : '';
 
@@ -33,7 +31,11 @@ export function AiBlockElementStatic(
           {prompt || 'AI block'}
         </span>
         <span className="shrink-0 text-xs text-muted-foreground">
-          {SCOPE_LABELS[element.contextScope ?? 'page'] ?? 'Whole page'}
+          {SCOPE_LABELS[
+            typeof element.contextScope === 'string'
+              ? element.contextScope
+              : 'page'
+          ] ?? 'Whole page'}
         </span>
       </div>
       <div className="px-3 py-1.5">{props.children}</div>

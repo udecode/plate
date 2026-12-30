@@ -1,7 +1,7 @@
 export const DiffOp = { Delete: -1, Equal: 0, Insert: 1 } as const;
 
 type Chunk = readonly [(typeof DiffOp)[keyof typeof DiffOp], string];
-type Point = { x: number; y: number; prev?: Point };
+type Point = { x: number; y: number; prev: Point | undefined };
 type Change = { from: number; to: number; newFrom: number; newTo: number };
 const maxEdits = 128;
 let graphemes: Intl.Segmenter | undefined;
@@ -25,13 +25,16 @@ export function trimDiff<T>(
   after: readonly T[],
   equal: (left: T, right: T) => boolean
 ) {
+  const isSame = (i: number, j: number) => {
+    const left = before[i];
+    const right = after[j];
+    return left !== undefined && right !== undefined && equal(left, right);
+  };
   let start = 0;
   let m = before.length;
   let n = after.length;
-  while (start < m && start < n && equal(before[start], after[start])) {
-    start += 1;
-  }
-  while (m > start && n > start && equal(before[m - 1], after[n - 1])) {
+  while (isSame(start, start)) start += 1;
+  while (m > start && n > start && isSame(m - 1, n - 1)) {
     m -= 1;
     n -= 1;
   }
@@ -51,7 +54,8 @@ function shortestPath(
   for (let d = 0; d <= maxEdits; d++) {
     for (let k = -d; k <= d; k += 2) {
       const i = maxEdits + k;
-      const down = k === -d || (k < d && row[i - 1].x < row[i + 1].x);
+      const down =
+        k === -d || (k < d && (row[i - 1]?.x ?? 0) < (row[i + 1]?.x ?? 0));
       const prev = d ? row[down ? i + 1 : i - 1] : undefined;
       let x = prev ? prev.x + Number(!down) : start;
       let y = x - k;
@@ -79,8 +83,9 @@ function changes(a: string[], b: string[]) {
     if (at > 0) {
       let pos = 0;
       let k = 0;
-      while (pos < at) {
-        pos += b[k].length;
+      for (const token of b) {
+        if (pos >= at) break;
+        pos += token.length;
         k += 1;
       }
       if (pos === at && a.every((t, j) => t === b[j + k])) {
@@ -147,7 +152,7 @@ function changes(a: string[], b: string[]) {
 
 function boundaryScore(tokens: string[], at: number) {
   if (!at || at === tokens.length) return 5;
-  const pair = tokens[at - 1].slice(-1) + tokens[at][0];
+  const pair = `${tokens[at - 1]?.slice(-1) ?? ''}${tokens[at]?.[0] ?? ''}`;
   if (/[\r\n]/.test(pair)) return 4;
   if (/[.!?]\s/.test(pair)) return 3;
   if (/\s/.test(pair)) return 2;

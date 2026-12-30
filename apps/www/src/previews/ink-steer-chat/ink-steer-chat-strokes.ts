@@ -1,4 +1,4 @@
-import { type Editor, valueGet } from 'platejs';
+import { type Editor, valueOf } from 'platejs';
 import {
   inkCopy,
   type InkMark,
@@ -97,7 +97,9 @@ const blocksOfMark = (editor: Editor, mark: InkMark, gesture: Gesture) => {
 
   if (boxes.length <= 1) return ids;
   if (gesture === 'circle') {
-    const order = valueGet(editor).children.map((node) => String(node.id));
+    const order = valueOf(editor).children.map((node) =>
+      typeof node.id === 'string' ? node.id : ''
+    );
     const crossed = ids.map((id) => order.indexOf(id)).filter((i) => i !== -1);
     const enclosed = new Set([
       ...order.slice(Math.min(...crossed) + 1, Math.max(...crossed)),

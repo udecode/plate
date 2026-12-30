@@ -1,8 +1,14 @@
 import type { BoundedDocxPackage } from '../../internal/docxPackage';
 import {
+  activeClaim,
+  activePart,
+  type createOmissionDiagnoser,
   decodeXml,
+  type DocxContentTypeIndex,
   encodeXml,
+  PACKAGE_RELATIONSHIPS_NAMESPACE,
   readRelationships,
+  relationshipPartFor,
   relTypeLocal,
   unionRootNamespaces,
 } from '../../internal/packageParts';
@@ -43,7 +49,7 @@ const EMPTY_HIDDEN: DocxHiddenStyleInfo = {
   styleHiddenById: new Map(),
 };
 
-export const isHiddenWordProperty = (local: string) =>
+const isHiddenWordProperty = (local: string) =>
   local === 'vanish' || local === 'webHidden';
 
 export const collectWordAttr = (
@@ -467,4 +473,155 @@ export const computeDocxIdSeeds = (
     relIdOffset: maxRel(pkg.mainDocumentPart, 6),
     revisionId: maxAnn,
   };
+};
+
+type OmissionDiagnose = ReturnType<typeof createOmissionDiagnoser>['diagnose'];
+
+export const createRelationshipsDoc = (): X.XmlDocument => ({
+  root: X.xmlCreateElement('Relationships', PACKAGE_RELATIONSHIPS_NAMESPACE, [
+    X.xmlAttr('xmlns', PACKAGE_RELATIONSHIPS_NAMESPACE, X.XMLNS_NAMESPACE),
+  ]),
+});
+
+export const collectMainPartsMatching = (
+  src: ReadonlyMap<string, Uint8Array>,
+  mainPart: string,
+  matches: (rt: string) => boolean,
+  opts?: { includeChildRels?: boolean; seedCoreParts?: boolean }
+) => {
+  const out = new Set<string>(
+    opts?.seedCoreParts
+      ? [
+          '[Content_Types].xml',
+          '_rels/.rels',
+          mainPart,
+          relationshipPartFor(mainPart),
+        ]
+      : []
+  );
+  const queue: string[] = [];
+  for (const r of readRelationships(src, mainPart)) {
+    if (r.targetPart && matches(r.type)) queue.push(r.targetPart);
+  }
+  while (queue.length > 0) {
+    const p = queue.shift();
+    if (!p || out.has(p)) continue;
+    out.add(p);
+    const rp = relationshipPartFor(p);
+    if (src.has(rp)) {
+      out.add(rp);
+      if (opts?.includeChildRels) {
+        for (const r of readRelationships(src, p)) {
+          if (!r.external && r.targetPart) queue.push(r.targetPart);
+        }
+      }
+    }
+  }
+  return out;
+};
+
+const partExt = (p: string) => {
+  const d = p.lastIndexOf('.');
+  return d === -1 ? '' : p.slice(d + 1).toLowerCase();
+};
+
+export const buildPrunedContentTypesXml = (
+  finalEntries: ReadonlyMap<string, Uint8Array>,
+  genCt: DocxContentTypeIndex,
+  srcCt: DocxContentTypeIndex,
+  copiedCt: ReadonlyMap<string, string>
+) => {
+  const defaults = new Map(genCt.defaults);
+  for (const part of finalEntries.keys()) {
+    const ext = partExt(part);
+    if (ext && !defaults.has(ext)) {
+      const sd = srcCt.defaults.get(ext);
+      if (sd && !activeClaim(sd)) defaults.set(ext, sd);
+    }
+  }
+  let xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="${X.escapeXmlAttr(genCt.document.root.uri)}">`;
+  for (const [ext, ct] of defaults) {
+    xml += `<Default Extension="${X.escapeXmlAttr(ext)}" ContentType="${X.escapeXmlAttr(ct)}"/>`;
+  }
+  for (const part of finalEntries.keys()) {
+    if (part === '[Content_Types].xml') continue;
+    const ov =
+      copiedCt.get(part) ??
+      genCt.overrides.get(part.toLowerCase()) ??
+      srcCt.overrides.get(part.toLowerCase());
+    const ext = partExt(part);
+    if (ov && ov !== (ext ? defaults.get(ext) : undefined)) {
+      xml += `<Override PartName="/${X.escapeXmlAttr(part)}" ContentType="${X.escapeXmlAttr(ov)}"/>`;
+    }
+  }
+  return encodeXml(`${xml}</Types>`);
+};
+
+export const finalizePreservedPackageTail = (
+  entries: Map<string, Uint8Array>,
+  opts: {
+    buildContentTypes: () => Uint8Array;
+    copiedParts: ReadonlySet<string>;
+    diagnose: OmissionDiagnose;
+    displacedParts?: ReadonlySet<string>;
+    docRelsDoc?: X.XmlDocument | null;
+    droppedMainParts?: ReadonlySet<string>;
+    droppedRootParts: ReadonlySet<string>;
+    includeFinalPartKeys?: boolean;
+    regeneratedMainParts: ReadonlySet<string>;
+    regeneratedRootParts: ReadonlySet<string>;
+    reportDroppedCore?: boolean;
+    rootRelsDoc: X.XmlDocument;
+    sourceEntries: ReadonlyMap<string, Uint8Array>;
+    treatEndnotesAsInvalidated?: boolean;
+    xmlDeclaration?: boolean;
+  }
+) => {
+  const decl = opts.xmlDeclaration ?? false;
+  entries.set(
+    '_rels/.rels',
+    encodeXml(X.serializeXmlTree(opts.rootRelsDoc, decl))
+  );
+  if (opts.docRelsDoc) {
+    entries.set(
+      'word/_rels/document.xml.rels',
+      encodeXml(X.serializeXmlTree(opts.docRelsDoc, decl))
+    );
+  }
+  entries.set('[Content_Types].xml', opts.buildContentTypes());
+  const finalKeys = opts.includeFinalPartKeys
+    ? new Set([...entries.keys()].map((p) => p.toLowerCase()))
+    : undefined;
+  if (opts.displacedParts && finalKeys) {
+    for (const p of opts.displacedParts) {
+      if (!finalKeys.has(p.toLowerCase())) opts.diagnose(p, 'conflict');
+    }
+  }
+  for (const p of opts.sourceEntries.keys()) {
+    const low = p.toLowerCase();
+    if (
+      opts.copiedParts.has(low) ||
+      finalKeys?.has(low) ||
+      opts.regeneratedRootParts.has(p) ||
+      opts.regeneratedMainParts.has(p) ||
+      opts.displacedParts?.has(p)
+    ) {
+      continue;
+    }
+    const inv =
+      opts.droppedRootParts.has(p) ||
+      Boolean(opts.droppedMainParts?.has(p)) ||
+      (Boolean(opts.treatEndnotesAsInvalidated) &&
+        /^word\/endnotes\.xml$/i.test(p));
+    opts.diagnose(
+      p,
+      inv ? 'invalidated' : activePart(p) ? 'active-content' : 'unreachable'
+    );
+  }
+  if (
+    opts.reportDroppedCore &&
+    opts.droppedRootParts.has('docProps/core.xml')
+  ) {
+    opts.diagnose('docProps/core.xml', 'invalidated');
+  }
 };

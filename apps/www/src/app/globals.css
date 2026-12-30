@@ -75,6 +75,7 @@
   --color-editor-suggestion-5: var(--editor-suggestion-5);
   --color-editor-suggestion-6: var(--editor-suggestion-6);
   --color-editor-suggestion-7: var(--editor-suggestion-7);
+  --color-editor-suggestion-8: var(--editor-suggestion-8);
   --color-highlight: var(--highlight);
 
   --font-heading:
@@ -158,6 +159,7 @@
   --editor-suggestion-5: oklch(0.47 0.157 37.304);
   --editor-suggestion-6: oklch(0.45 0.085 224.283);
   --editor-suggestion-7: oklch(0.398 0.195 277.366);
+  --editor-suggestion-8: oklch(0.448 0.119 131.328);
 
   --syntax-keyword: #d13344;
   --syntax-constant: #005cc5;
@@ -226,6 +228,7 @@
   --editor-suggestion-5: oklch(0.837 0.128 66.29);
   --editor-suggestion-6: oklch(0.865 0.127 207.078);
   --editor-suggestion-7: oklch(0.785 0.115 274.713);
+  --editor-suggestion-8: oklch(0.841 0.138 128.85);
 
   --syntax-keyword: #ee6960;
   --syntax-constant: #6596cf;

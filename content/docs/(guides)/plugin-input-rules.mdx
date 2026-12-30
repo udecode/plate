@@ -32,8 +32,8 @@ rule can declare `followUp` instead of `apply` to run after the paste lands, as
 Ownership splits cleanly into three lanes:
 
 - **Core.** Owns dispatch, selection helpers, and the low-level authoring
-  surfaces: `createMarkInputRule`, `createBlockFenceInputRule`,
-  `createTextSubstitutionInputRule`, `matchBlockStart`, `matchDelimitedInline`,
+  surfaces: `createMarkInputRule`, `defineInputRule`,
+  `createTextSubstitutionInputRule`, `defineInputRule`, `defineInputRule`,
   `inputRuleVeto`, and `defineInputRule`.
 - **Feature packages.** Own semantic rule families like `HeadingRules`,
   `BlockquoteRules`, `CodeBlockRules`, `BulletedListRules`, `MathRules`,
@@ -68,7 +68,7 @@ You can use one, both, or neither.
 Use the same kits you already use for nodes and marks. Each kit registers its own markdown rules on the right plugins, so you don't wire anything by hand:
 
 ```tsx showLineNumbers
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/components/editor/basic-marks';
@@ -101,7 +101,7 @@ which rules it registers and on which plugins.
 the patterns.
 
 ```tsx showLineNumbers
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { AutoformatKit } from '@/components/editor/autoformat';
 
@@ -142,7 +142,7 @@ gives the heading that `level`. Pass it once, on `HeadingPlugin`.
 
 ```tsx showLineNumbers
 import { HeadingRules } from 'platejs';
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin } from 'platejs';
 
 export const HeadingInputRulesKit = [
   HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
@@ -156,7 +156,7 @@ paragraph in place.
 
 ```tsx showLineNumbers
 import { BlockquoteRules } from 'platejs';
-import { BlockquotePlugin } from 'platejs/react';
+import { BlockquotePlugin } from 'platejs';
 
 export const BlockquoteInputRulesPlugin = BlockquotePlugin.configure({
   inputRules: [BlockquoteRules.markdown()],
@@ -167,7 +167,7 @@ export const BlockquoteInputRulesPlugin = BlockquotePlugin.configure({
 
 ```tsx showLineNumbers
 import { HorizontalRuleRules } from 'platejs';
-import { HorizontalRulePlugin } from 'platejs/react';
+import { HorizontalRulePlugin } from 'platejs';
 
 export const HorizontalRuleInputRulesPlugin = HorizontalRulePlugin.configure({
   inputRules: [HorizontalRuleRules.markdown()],
@@ -184,7 +184,7 @@ Mark rules live in the same package. Each factory returns a single rule, so regi
 
 ```tsx showLineNumbers
 import { BoldRules, ItalicRules } from 'platejs';
-import { BoldPlugin, ItalicPlugin } from 'platejs/react';
+import { BoldPlugin, ItalicPlugin } from 'platejs';
 
 export const BasicMarkInputRulesKit = [
   BoldPlugin.configure({
@@ -210,7 +210,7 @@ single-mark rules on the plugin that owns the dominant mark.
 
 ```tsx showLineNumbers
 import { BoldRules, MarkComboRules } from 'platejs';
-import { BoldPlugin } from 'platejs/react';
+import { BoldPlugin } from 'platejs';
 
 export const ComboInputRulesPlugin = BoldPlugin.configure({
   inputRules: [
@@ -240,7 +240,7 @@ import {
   HighlightPlugin,
   ScriptPlugin,
   StrikethroughPlugin,
-} from 'platejs/react';
+} from 'platejs';
 
 export const AdditionalMarkInputRulesKit = [
   CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
@@ -278,7 +278,7 @@ Code blocks are fenced, which makes them different from simple marks or block pr
 
 ```tsx showLineNumbers
 import { CodeBlockRules } from 'platejs';
-import { CodeBlockPlugin } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
 
 export const FencedCodeBlockPlugin = CodeBlockPlugin.configure({
   inputRules: [
@@ -305,12 +305,17 @@ export const ImmediateCodeBlockPlugin = CodeBlockPlugin.configure({
 If you need to suppress code blocks inside a specific context, pass `enabled`:
 
 ```tsx
-import { CodeBlockRules, type Editor, isElementNode, nodesSome } from 'platejs';
+import {
+  CodeBlockRules,
+  type Editor,
+  isElementNode,
+  allBlocks,
+} from 'platejs';
 
 const isInsideSomeCustomContainer = (editor: Editor) =>
-  nodesSome(editor, {
-    match: (node) => isElementNode(node) && node.type === 'customContainer',
-  });
+  allBlocks(editor).some(
+    (entry) => isElementNode(entry.node) && entry.node.type === 'customContainer'
+  );
 
 const codeBlockRule = CodeBlockRules.markdown({
   on: 'space',
@@ -329,7 +334,7 @@ import {
   OrderedListRules,
   TaskListRules,
 } from 'platejs';
-import { ListPlugin } from 'platejs/react';
+import { ListPlugin } from 'platejs';
 
 export const ListInputRulesPlugin = ListPlugin.configure({
   inputRules: [
@@ -375,7 +380,7 @@ Link rules wrap text in a link node instead of substituting characters. The auto
 
 ```tsx showLineNumbers
 import { LinkRules } from 'platejs';
-import { LinkPlugin } from 'platejs/react';
+import { LinkPlugin } from 'platejs';
 
 export const LinkInputRulesPlugin = LinkPlugin.configure({
   inputRules: [
@@ -409,15 +414,19 @@ trademarks) that don't belong to any feature package. Use
 The helper takes a `patterns` array and builds a single `insertText` rule. Each pattern has a `match` (what you type) and a `format` (what you end up with).
 
 ```tsx showLineNumbers
-import { createTextSubstitutionInputRule, definePlugin, inputRuleFacet, provide } from 'platejs';
+import {
+  createTextSubstitutionInputRule,
+  definePlugin,
+  inputRuleFacet,
+  provide,
+} from 'platejs';
 
 const arrowsRule = createTextSubstitutionInputRule({
-  patterns: [
-    { format: '→', match: '->' },
-    { format: '←', match: '<-' },
-    { format: '⇒', match: '=>' },
-    { format: '⇐', match: ['<==', '≤='] },
-  ],
+  '->': '→',
+  '<-': '←',
+  '<==': '⇐',
+  '=>': '⇒',
+  '≤=': '⇐',
 });
 
 export const ArrowsShortcutsPlugin = definePlugin({ key: 'arrowsShortcuts', build() { return [provide(inputRuleFacet, arrowsRule)]; } });
@@ -438,21 +447,25 @@ quotes and the degree sign. None of them runs inside a code block, since
 no input rule runs there. Copy it into your app and edit the patterns.
 
 ```tsx showLineNumbers title="autoformat.tsx"
-import { createTextSubstitutionInputRule, definePlugin, inputRuleFacet, provide } from 'platejs';
+import {
+  createTextSubstitutionInputRule,
+  definePlugin,
+  inputRuleFacet,
+  provide,
+} from 'platejs';
 
 const legalRule = createTextSubstitutionInputRule({
-  patterns: [
-    { format: '™', match: ['(tm)', '(TM)'] },
-    { format: '®', match: ['(r)', '(R)'] },
-    { format: '©', match: ['(c)', '(C)'] },
-  ],
+  '(C)': '©',
+  '(R)': '®',
+  '(TM)': '™',
+  '(c)': '©',
+  '(r)': '®',
+  '(tm)': '™',
 });
 
 const smartQuotesRule = createTextSubstitutionInputRule({
-  patterns: [
-    { format: ['“', '”'], match: '"' },
-    { format: ['‘', '’'], match: "'" },
-  ],
+  '<<': '«',
+  '>>': '»',
 });
 
 const AutoformatShortcutsPlugin = definePlugin({ key: 'autoformatShortcuts', build() { return [provide(inputRuleFacet, legalRule), provide(inputRuleFacet, smartQuotesRule)]; } });
@@ -479,7 +492,7 @@ Everything above is built from two low-level authoring surfaces:
 
 - `defineInputRule`, which types a raw rule inline and can bind it to an owning
   plugin descriptor for owner-specific transaction inference.
-- The specialized builders: `createMarkInputRule`, `createBlockFenceInputRule`,
+- The specialized builders: `createMarkInputRule`, `defineInputRule`,
   `createTextSubstitutionInputRule`.
 
 Use this section when none of the shipped families fit your need or when you're authoring your own reusable rule family.
@@ -493,8 +506,8 @@ rule and replace the field:
 ```tsx showLineNumbers
 import { HeadingRules } from 'platejs';
 import { LinkRules } from 'platejs';
-import { HeadingPlugin } from 'platejs/react';
-import { LinkPlugin } from 'platejs/react';
+import { HeadingPlugin } from 'platejs';
+import { LinkPlugin } from 'platejs';
 
 export const CustomInputRulesKit = [
   HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
@@ -519,13 +532,13 @@ import {
   BlockquoteRules,
   type Editor,
   isElementNode,
-  nodesSome,
+  allBlocks,
 } from 'platejs';
 
 const isInsideCallout = (editor: Editor) =>
-  nodesSome(editor, {
-    match: (node) => isElementNode(node) && node.type === 'callout',
-  });
+  allBlocks(editor).some(
+    (entry) => isElementNode(entry.node) && entry.node.type === 'callout'
+  );
 
 const gatedBlockquoteRule = {
   ...BlockquoteRules.markdown(),
@@ -543,36 +556,28 @@ group.
 
 ```tsx showLineNumbers
 import {
-  defineInputRule,
-  type InsertTextInputRuleReadContext,
-  ListPlugin,
+  type Editor,
+  type InputRule,
+  createBlockInputRule,
   listSet,
-  matchBlockStart,
-  pathParent,
-  textDelete,
 } from 'platejs';
 
-export const BulletedListRules = {
+export const CustomBulletedListRules = {
   markdown: ({
     enabled,
     priority,
     variant = '-',
   }: {
-    enabled?: (context: InsertTextInputRuleReadContext) => boolean;
+    enabled?: (context: { editor: Editor }) => boolean;
     priority?: number;
     variant?: '*' | '-';
-  } = {}) =>
-    defineInputRule(ListPlugin, {
-      target: 'insertText',
-      trigger: [' ', '\u00A0'],
+  } = {}): InputRule =>
+    createBlockInputRule({
       enabled,
+      match: variant === '*' ? /\*[ \u00A0]/ : /-[ \u00A0]/,
+      pluginKey: 'list',
       priority,
-      resolve: (context) => matchBlockStart(context, { match: variant }),
-      apply: ({ decline, tx }, match) => {
-        const blockPath = pathParent(match.range.anchor.path);
-        textDelete(tx, { at: match.range });
-        if (!listSet(tx, { at: blockPath, type: 'bulleted' })) return decline();
-      },
+      run: ({ tx }) => listSet(tx, { type: 'bulleted' }),
     }),
 };
 ```
@@ -612,15 +617,14 @@ To keep rules out of another literal element or mark, contribute it to
 import {
   definePlugin,
   inputRuleVeto,
-  schema,
   schemaContribution,
 } from 'platejs';
 
 export const LiteralPlugin = definePlugin({
   key: 'literal',
   build: () => [
-    schemaContribution({ element: schema.element.textBlock() }, 'literal'),
-    inputRuleVeto.of({ element: 'literal' }),
+    schemaContribution({ element: { content: '(text|inline)*' } }, 'literal'),
+    inputRuleVeto({ element: 'literal' }),
   ],
 });
 ```
@@ -641,7 +645,7 @@ A rule's `target` field picks which lane it runs in.
 The high-level factories set `target` for you:
 
 - `createMarkInputRule` always produces `insertText` rules.
-- `createBlockFenceInputRule` produces an `insertText` rule when `on: 'match'` and an `insertBreak` rule when `on: 'break'`.
+- `defineInputRule` produces an `insertText` rule when `on: 'match'` and an `insertBreak` rule when `on: 'break'`.
 - `createTextSubstitutionInputRule` always produces an `insertText` rule.
 
 `defineInputRule` lets you pick any target by setting the `target` field directly.
@@ -657,7 +661,7 @@ Matching cannot mutate the editor.
 | `editor` | A read-only editor projection with `read`, `key` and read-only plugin portals; `editor.key(node)` returns a node's stable key, as the full editor's `editor.key` does |
 | `isCollapsed` | Whether the selection is collapsed |
 | `plugin` | The plugin that owns the rule; use `pluginElementType(editor, plugin)` for persisted identity. |
-| `getBlockEntry()` | The current block's `NodeEntry`, or `undefined` |
+| `getBlockEntry()` | The current block's `Block`, or `undefined` |
 | `getBlockStartRange()` | The range from block start to current selection |
 | `getBlockStartText()` | The text from block start to current selection |
 | `getCharBefore()` | The character immediately before the cursor |
@@ -725,18 +729,22 @@ paste when history saved nothing between the two. `MediaEmbedRules.autoEmbed`
 from `platejs/media` is one; see [Media](/docs/media#mediaembedrulesautoembed).
 
 ```ts
-import { defineInputRule, nodeText, nodesBlock, pointsEnd, textInsert } from 'platejs';
+import {
+  blockOf,
+  defineInputRule,
+  insertText,
+  span,
+  textOf,
+} from 'platejs';
 
-const spaceAfterPastedLink = defineInputRule({
-  target: 'insertData',
-  resolve: ({ text }) =>
-    text && /^https?:\/\/\S+$/.test(text) ? text : undefined,
-  followUp: ({ tx }, link) => {
-    const block = nodesBlock(tx);
+const spaceAfterTypedLink = defineInputRule({
+  match: /https?:\/\/\S+$/,
+  run: ({ match, tx }) => {
+    const block = blockOf(tx);
+    if (!block || !textOf(tx, block.key).endsWith(match[0])) return false;
 
-    if (!block || !nodeText(block[0]).endsWith(link)) return;
-
-    textInsert(tx, ' ', { at: pointsEnd(tx, block[1]) });
+    insertText(tx, ' ', span(block.end, block.end, block.root));
+    return true;
   },
 });
 ```
@@ -787,31 +795,23 @@ Types a rule inline. Pass an owner descriptor when the rule needs that plugin's
 transaction group, reads, store, or schema identity.
 
 ```ts
-import { defineInputRule, ListPlugin } from 'platejs';
+import { defineInputRule, type InputRule } from 'platejs';
 
-type StandaloneRule = Parameters<typeof defineInputRule>[0];
-type OwnedRule = Parameters<typeof defineInputRule>[1];
-
-export function registerRules(standalone: StandaloneRule, owned: OwnedRule) {
-  return [defineInputRule(standalone), defineInputRule(ListPlugin, owned)];
+export function registerRules(rules: readonly InputRule[]) {
+  return rules.flatMap((rule) => defineInputRule(rule));
 }
 ```
 
 ```ts
-import { defineInputRule, textDelete, textInsert } from 'platejs';
+import { defineInputRule, ends, point, replace, select } from 'platejs';
 
 const copyrightRule = defineInputRule({
-  target: 'insertText',
-  trigger: ')',
-  resolve: (context) => {
-    if (context.text !== ')') return;
-    if (!(context.getBlockStartText() ?? '').endsWith('(c')) return;
-
-    return { replacement: '©' };
-  },
-  apply: ({ tx }, match) => {
-    textDelete(tx, { distance: 2, reverse: true, unit: 'character' });
-    textInsert(tx, match.replacement);
+  match: /\(c\)$/,
+  run: ({ range, tx }) => {
+    const { from, to, root } = ends(range);
+    replace(tx, from, to, root, [{ text: '©' }], 'precise');
+    select(tx, point(from + 1, root));
+    return true;
   },
 });
 ```
@@ -829,7 +829,7 @@ Delimited inline marks (`**bold**`, `` `code` ``, `~~strike~~`).
 ```ts
 import type {
   createMarkInputRule,
-  InsertTextInputRuleReadContext,
+  InputRule,
   PluginHandle,
 } from 'platejs';
 
@@ -840,7 +840,7 @@ type MarkInputRuleConfig = {
   mark?: PluginHandle | string;
   marks?: readonly (PluginHandle | string)[];
   trim?: 'allow' | 'reject';
-  enabled?: (context: InsertTextInputRuleReadContext) => boolean;
+  enabled?: (context: { editor: Editor }) => boolean;
   priority?: number;
 };
 
@@ -851,9 +851,8 @@ type MarkInputRuleResult = ReturnType<typeof createMarkInputRule>;
 import { createMarkInputRule } from 'platejs';
 
 createMarkInputRule({
+  marks: ['bold'],
   start: '**',
-  end: '*',
-  trigger: '*',
 });
 ```
 
@@ -863,47 +862,41 @@ trigger. `trigger` is the character that commits the match. `trim: 'reject'`
 refuses spans with leading or trailing whitespace. `mark` and `marks` restrict
 which mark(s) the rule applies.
 
-### createBlockFenceInputRule
+### defineInputRule
 
 Fenced block patterns like triple-backtick code fences or `$$` math fences.
 
 ```ts
 import type {
-  createBlockFenceInputRule,
-  Path,
+  defineInputRule,
+  Point,
   PluginHandle,
-  Range,
+  Span,
 } from 'platejs';
 
-type BlockFenceConfig = Parameters<typeof createBlockFenceInputRule>[0];
-type BlockFenceResult = ReturnType<typeof createBlockFenceInputRule>;
+type BlockFenceConfig = Parameters<typeof defineInputRule>[0];
+type BlockFenceResult = ReturnType<typeof defineInputRule>;
 ```
 
 ```ts
 import {
   CodeBlockPlugin,
-  createBlockFenceInputRule,
-  nodesReplace,
+  createBlockInputRule,
   pluginElementType,
+  setBlock,
+  span,
 } from 'platejs';
 
-createBlockFenceInputRule({
-  block: CodeBlockPlugin,
-  fence: '```',
-  on: 'match',
-  apply: ({ editor, tx }, match) => {
-    const at =
-      match && typeof match === 'object' && 'path' in match
-        ? (match as { path: readonly number[] }).path
-        : undefined;
-    nodesReplace(
+createBlockInputRule({
+  match: '```',
+  on: 'break',
+  run: ({ block, tx }) => {
+    setBlock(
       tx,
-      {
-        type: pluginElementType(editor, CodeBlockPlugin),
-        children: [{ text: '' }],
-      },
-      at ? { at } : undefined
+      { type: pluginElementType(tx, CodeBlockPlugin) },
+      span(block.start, block.start, block.root)
     );
+    return true;
   },
 });
 ```
@@ -926,7 +919,7 @@ Glyph-for-glyph substitutions.
 ```ts
 import type {
   createTextSubstitutionInputRule,
-  InsertTextInputRuleReadContext,
+  InputRule,
 } from 'platejs';
 
 type TextSubstitutionConfig = {
@@ -935,7 +928,7 @@ type TextSubstitutionConfig = {
     match: readonly string[] | string;
     trigger?: readonly string[] | string;
   }>;
-  enabled?: (context: InsertTextInputRuleReadContext) => boolean;
+  enabled?: (context: { editor: Editor }) => boolean;
   priority?: number;
 };
 
@@ -948,10 +941,8 @@ type TextSubstitutionResult = ReturnType<
 import { createTextSubstitutionInputRule } from 'platejs';
 
 createTextSubstitutionInputRule({
-  patterns: [
-    { format: '→', match: '->' },
-    { format: ['«', '»'], match: '<<' },
-  ],
+  '->': '→',
+  '<<': '«',
 });
 ```
 
@@ -975,8 +966,8 @@ import { definePlugin, inputRuleVeto } from 'platejs';
 export const VetoExamplesPlugin = definePlugin({
   key: 'vetoExamples',
   build: () => [
-    inputRuleVeto.of({ element: 'codeBlock' }),
-    inputRuleVeto.of({ mark: 'code' }),
+    inputRuleVeto({ element: 'codeBlock' }),
+    inputRuleVeto({ mark: 'code' }),
   ],
 });
 ```
@@ -984,7 +975,7 @@ export const VetoExamplesPlugin = definePlugin({
 See [Where rules run](#where-rules-run) for a custom element that contributes
 it.
 
-### matchDelimitedInline
+### defineInputRule
 
 Low-level matcher for delimited inline spans such as inline math (`$x$`).
 Returns a `{ content, deleteRange }` match across text leaves within the same
@@ -992,38 +983,47 @@ inline parent, refusing spans that cross inline elements, voids, or vetoed
 marks, or `undefined`.
 
 ```ts
-import { matchDelimitedInline } from 'platejs';
+import { defineInputRule, ends, point, replace, select } from 'platejs';
 
-type DelimitedContext = Parameters<typeof matchDelimitedInline>[0];
-
-export function matchInlineMath(context: DelimitedContext) {
-  return matchDelimitedInline(context, {
-    open: '$',
-    requireClosingDelimiter: false,
-    trim: 'reject',
-  });
-}
+export const inlineMathRule = defineInputRule({
+  match: /\$([^$\s][^$]*)\$$/,
+  run: ({ match, range, tx }) => {
+    const { from, to, root } = ends(range);
+    replace(
+      tx,
+      from,
+      to,
+      root,
+      [{ children: [{ text: '' }], texExpression: match[1] ?? '', type: 'inlineEquation' }],
+      'precise'
+    );
+    select(tx, point(from + 1, root));
+    return true;
+  },
+});
 ```
 
 Use it when authoring a custom `insertText` rule that replaces a delimited
 inline span with a node or text.
 
-### matchBlockStart
+### defineInputRule
 
 The block-start matcher takes the current context plus a matcher config and
 returns a `{ range, text }` payload (plus any fields returned by
 `resolveMatch`) or `undefined`. Use it inside `defineInputRule` to build
 block-start rules like `# ` or `> `. Fence matching stays owned by
-`createBlockFenceInputRule`.
+`defineInputRule`.
 
 ```ts
-import { matchBlockStart } from 'platejs';
+import { createBlockInputRule, span, wrap } from 'platejs';
 
-type BlockStartContext = Parameters<typeof matchBlockStart>[0];
-
-export function matchQuoteStart(context: BlockStartContext) {
-  return matchBlockStart(context, { match: '>' });
-}
+export const quoteStartRule = createBlockInputRule({
+  match: '> ',
+  run: ({ block, tx }) => {
+    wrap(tx, { type: 'blockquote' }, span(block.start, block.end, block.root));
+    return true;
+  },
+});
 ```
 
 ### Package rule families
@@ -1065,7 +1065,7 @@ Install `@plate/autoformat` for ready-made text substitutions (arrows, em-dashes
 <ComponentSource name="autoformat" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { AutoformatKit } from '@/components/editor/autoformat';
 

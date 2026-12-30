@@ -1,13 +1,29 @@
 'use client';
 
 import { cn } from 'cn';
-import { rangeIsBackward, rangeIsExpanded, selectionRoot } from 'platejs';
-import type { EditableSiblingProps } from 'platejs/react';
+import {
+  contributionFacet,
+  decorationFacet,
+  definePlugin,
+  type Editor,
+  facet,
+  getPluginStore,
+  isCollapsed,
+  provide,
+  span,
+} from 'platejs';
+import { resolveRangeRect } from 'platejs/dom';
+import { type SlotProps, slotView } from 'platejs/react';
+import {
+  type SyncOptions,
+  type SyncPeer,
+  syncPeerSelection,
+  SyncPlugin,
+} from 'platejs/sync';
 import {
   SyncReactPlugin,
-  useSyncRemoteCursor,
-  useSyncRemoteCursorGeometry,
-  useSyncRemoteCursorIds,
+  useSyncPeers,
+  useSyncSelection,
 } from 'platejs/sync/react';
 import React from 'react';
 import { createPortal } from 'react-dom';
@@ -16,8 +32,6 @@ import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useUser } from '@/registry/components/editor/user-directory';
 import { observeResize } from '@/registry/lib/resize-observer';
-
-type CursorEditor = Parameters<typeof useSyncRemoteCursor>[1];
 
 const AI_STATE_LABELS: Readonly<Record<string, string>> = {
   idle: 'Online',
@@ -29,6 +43,13 @@ const AI_STATE_LABELS: Readonly<Record<string, string>> = {
 const AI_TOOL_LABELS: Readonly<Record<string, string>> = {
   read_ink: 'Reviewing ink',
 };
+
+const peerMetaOf = (
+  peer: SyncPeer
+): Readonly<Record<string, unknown>> | undefined =>
+  peer.data && typeof peer.data === 'object' && !Array.isArray(peer.data)
+    ? (peer.data as Readonly<Record<string, unknown>>)
+    : undefined;
 
 const resolveAIStatus = (
   meta: Readonly<Record<string, unknown>> | undefined
@@ -63,9 +84,6 @@ const CURSOR_PALETTE = [
   '#047857',
   '#B45309',
 ] as const;
-
-const COMPACT_LABEL_MAX_WIDTH = 440;
-const COMPACT_REVEAL_MS = 2200;
 
 const LABEL_LUMINANCE_THRESHOLD = Math.sqrt(1.05 * 0.05) - 0.05;
 
@@ -105,427 +123,122 @@ export const resolveRemoteCursorStyle = (
   };
 };
 
-/** Creates native sync collaboration with copied selection, caret, and label UI. */
-export const CollaborationPlugin = SyncReactPlugin.map(
-  ({
-    api,
-    editor,
-  }: {
-    readonly api: {
-      readonly remoteCursor: (peer: string) =>
-        | {
-            readonly actor?: string;
-            readonly meta?: Readonly<Record<string, unknown>>;
-          }
-        | null
-        | undefined;
-    };
-    readonly editor: CursorEditor;
-  }) => ({
-    decorate: {
-      attributes: ({
-        decoration,
-      }: {
-        readonly decoration: {
-          readonly attributes?: Readonly<Record<string, unknown>>;
-          readonly key: string;
-        };
-      }) => {
-        const peerAttr = decoration.attributes?.['data-remote-peer'];
-        const peer = typeof peerAttr === 'string' ? peerAttr : decoration.key;
-        const cursor = api.remoteCursor(peer);
-
-        return {
-          style: {
-            backgroundColor: resolveRemoteCursorStyle(cursor?.actor ?? peer, {
-              isAI: resolveAIStatus(cursor?.meta).isAI,
-            }).selectionBackground,
-          },
-        };
-      },
-    },
-    slots: {
-      afterEditable: ({ editableRef }: EditableSiblingProps) => (
-        <RemoteCursorOverlay
-          editableRef={editableRef}
-          editor={editor ?? undefined}
-        />
-      ),
-    },
-  })
-);
-
-const LABEL_INSET = 4;
-
 const CURSOR_KEYFRAMES =
   '@keyframes remote-caret-blink{0%,55%{opacity:1}62%,93%{opacity:0.2}100%{opacity:1}}';
-
-const CURSOR_GLIDE =
-  'motion-safe:group-data-motion/cursor:transition-[transform,height] motion-safe:group-data-motion/cursor:duration-[90ms] motion-safe:group-data-motion/cursor:ease-[cubic-bezier(0.22,1,0.36,1)]';
-
 const CURSOR_PULSE = 'motion-safe:animate-pulse';
+const CARET_BLINK_CLASS =
+  'motion-safe:[animation:remote-caret-blink_1.1s_linear_infinite]';
 
-const getSelectionKey = (
-  selection: NonNullable<ReturnType<typeof useSyncRemoteCursor>>['selection']
-): string | null => {
-  if (!selection) return null;
+type SyncPresenceContribution = (editor: Editor) => Readonly<{
+  subscribeRemotePointers: (listener: () => void) => () => void;
+}>;
 
-  return `${selectionRoot(selection) ?? ''}:${selection.anchor.path.join(',')}:${selection.anchor.offset}-${selection.focus.path.join(',')}:${selection.focus.offset}`;
-};
-
-function RemoteCursor({
-  editableRef,
-  editor,
-  peer,
-}: EditableSiblingProps & {
-  readonly editor: CursorEditor;
-  readonly peer: string;
-}) {
-  const cursor = useSyncRemoteCursor(peer, editor);
-  const geometry = useSyncRemoteCursorGeometry(peer, {
-    editableRef,
-    editor,
-  });
-  const user = useUser(cursor?.actor);
-  const clipRef = React.useRef<HTMLDivElement>(null);
-  const lastMotionRef = React.useRef<{
-    pendingGlide: boolean;
-    posKey: string | null;
-    selectionKey: string | null;
-  }>({
-    pendingGlide: false,
-    posKey: null,
-    selectionKey: null,
-  });
-  const [compactExpanded, setCompactExpanded] = React.useState(false);
-  const [prevIsCompact, setPrevIsCompact] = React.useState(false);
-  const revealTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
-    null
+const subscribeSyncPresence = (
+  editor: Editor,
+  listener: () => void
+): (() => void) => {
+  const stops: Array<() => void> = [
+    getPluginStore(editor, SyncPlugin).subscribe(listener),
+  ];
+  const presenceEntry = facet(editor, contributionFacet).find(
+    (entry) => entry.id === 'sync.presence'
   );
-  const prevSelectionKeyRef = React.useRef<string | null>(null);
-  const name = user?.name?.trim() || cursor?.actor || peer;
-  const { isAI, state: aiState, statusLabel } = resolveAIStatus(cursor?.meta);
-  const isStreaming = isAI && aiState === 'writing';
-  const isWorking = isAI && (aiState === 'thinking' || aiState === 'reading');
-  const focusRect = geometry?.focusRect ?? null;
-  const clipRect =
-    cursor?.selection && geometry?.visible?.focusRect
-      ? geometry.clipRect
-      : null;
-  const isCompact = Boolean(
-    clipRect && clipRect.width < COMPACT_LABEL_MAX_WIDTH && !isAI
-  );
-
-  if (prevIsCompact !== isCompact) {
-    setPrevIsCompact(isCompact);
-    if (!isCompact && compactExpanded) {
-      setCompactExpanded(false);
+  if (typeof presenceEntry?.value === 'function') {
+    const api = (presenceEntry.value as SyncPresenceContribution)(editor);
+    if (typeof api?.subscribeRemotePointers === 'function') {
+      stops.push(api.subscribeRemotePointers(listener));
     }
   }
+  return () => {
+    for (const stop of stops) stop();
+  };
+};
 
-  const showLabel = !isCompact || compactExpanded;
-  const selectionKey =
-    clipRect && focusRect ? getSelectionKey(cursor?.selection ?? null) : null;
-  const caretPosKey =
-    clipRect && focusRect
-      ? `${focusRect.left - clipRect.left}:${focusRect.top - clipRect.top}:${focusRect.height}`
-      : null;
+type CaretLayout = Readonly<{
+  height: number;
+  left: number;
+  peer: SyncPeer;
+  top: number;
+}>;
 
-  const scheduleCompactCollapse = React.useCallback(() => {
-    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
-    setCompactExpanded(true);
-    revealTimerRef.current = setTimeout(() => {
-      revealTimerRef.current = null;
-      setCompactExpanded(false);
-    }, COMPACT_REVEAL_MS);
-  }, []);
-
-  React.useEffect(() => {
-    if (!isCompact && revealTimerRef.current) {
-      clearTimeout(revealTimerRef.current);
-      revealTimerRef.current = null;
-    }
-  }, [isCompact]);
-
-  React.useEffect(() => {
-    const prev = prevSelectionKeyRef.current;
-    prevSelectionKeyRef.current = selectionKey;
-
-    if (!isCompact || !selectionKey || prev === null || prev === selectionKey) {
-      return undefined;
-    }
-
-    scheduleCompactCollapse();
-    return undefined;
-  }, [isCompact, scheduleCompactCollapse, selectionKey]);
-
-  React.useEffect(
-    () => () => {
-      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
-    },
-    []
-  );
-
-  // Glide only on remote selection changes; initial paint and local scroll/resize snap in place.
-  React.useLayoutEffect(() => {
-    const clip = clipRef.current;
-    const prev = lastMotionRef.current;
-
-    if (!clip || !selectionKey || !caretPosKey) {
-      lastMotionRef.current = {
-        pendingGlide: false,
-        posKey: null,
-        selectionKey: null,
-      };
-      return undefined;
-    }
-
-    let shouldGlide = false;
-    let nextPending = false;
-
-    if (prev.selectionKey === null) {
-      shouldGlide = false;
-    } else if (prev.selectionKey !== selectionKey) {
-      shouldGlide = true;
-      nextPending = prev.posKey === caretPosKey;
-    } else if (prev.posKey !== caretPosKey) {
-      shouldGlide = prev.pendingGlide;
-    } else {
-      shouldGlide = 'motion' in clip.dataset;
-    }
-
-    if (shouldGlide) {
-      clip.dataset.motion = '';
-    } else {
-      delete clip.dataset.motion;
-    }
-
-    lastMotionRef.current = {
-      pendingGlide: nextPending,
-      posKey: caretPosKey,
-      selectionKey,
-    };
-
-    if (!nextPending) return undefined;
-
-    const frame = requestAnimationFrame(() => {
-      lastMotionRef.current.pendingGlide = false;
-    });
-
-    return () => cancelAnimationFrame(frame);
-  }, [caretPosKey, selectionKey]);
-
-  if (!cursor || !clipRect || !focusRect) return null;
-
-  const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor, {
-    isAI,
-  });
-  const caretTop = focusRect.top - clipRect.top;
-  const caretLeft = focusRect.left - clipRect.left;
-  const caretHeight = Math.max(focusRect.height, 16);
-  const isForwardSelection =
-    cursor.selection !== null &&
-    rangeIsExpanded(cursor.selection) &&
-    !rangeIsBackward(cursor.selection);
-  const capSize = 6;
-  const capLeft = Math.min(
-    Math.max(caretLeft - (capSize - 2) / 2, 1),
-    Math.max(1, clipRect.width - capSize - 1)
-  );
-  const capTop = Math.max(0, caretTop - capSize + 2);
-
-  return (
-    <div
-      ref={clipRef}
-      className="group/cursor pointer-events-none fixed overflow-hidden"
-      data-remote-cursor-clip=""
-      style={{
-        height: clipRect.height,
-        left: clipRect.left,
-        top: clipRect.top,
-        width: clipRect.width,
-      }}
-    >
-      <span
-        className={cn(
-          'absolute top-0 left-0 rounded-full',
-          CURSOR_GLIDE,
-          isStreaming
-            ? 'w-[2.5px]'
-            : 'w-0.5 motion-safe:animate-[remote-caret-blink_1.05s_linear_infinite]'
-        )}
-        data-ai-cursor={isAI ? '' : undefined}
-        data-ai-state={aiState}
-        data-remote-actor={cursor.actor}
-        data-remote-caret=""
-        data-remote-peer={peer}
-        data-streaming={isStreaming ? '' : undefined}
-        style={{
-          backgroundColor: color,
-          boxShadow: isStreaming ? `0 0 8px 1px ${color}88` : undefined,
-          height: caretHeight,
-          transform: `translate3d(${caretLeft}px, ${caretTop}px, 0)`,
-        }}
-      />
-      {showLabel ? (
-        <RemoteCursorLabel
-          actor={cursor.actor}
-          aiState={aiState}
-          avatarUrl={user?.avatarUrl}
-          caretHeight={caretHeight}
-          caretLeft={caretLeft}
-          caretTop={caretTop}
-          clipHeight={clipRect.height}
-          clipWidth={clipRect.width}
-          color={color}
-          isAI={isAI}
-          isStreaming={isStreaming}
-          isWorking={isWorking}
-          labelColor={labelColor}
-          name={name}
-          peer={peer}
-          preferBelow={isForwardSelection || isAI}
-          statusLabel={statusLabel}
-        />
-      ) : (
-        <button
-          aria-label={name}
-          className={cn(
-            'pointer-events-auto absolute top-0 left-0 size-1.5 rounded-full border-0 p-0 shadow-xs extend-touch-target',
-            CURSOR_GLIDE
-          )}
-          data-remote-actor={cursor.actor}
-          data-remote-cursor-cap=""
-          data-remote-peer={peer}
-          onClick={scheduleCompactCollapse}
-          style={{
-            backgroundColor: color,
-            transform: `translate3d(${capLeft}px, ${capTop}px, 0)`,
-          }}
-          tabIndex={-1}
-          title={name}
-          type="button"
-        />
-      )}
-    </div>
-  );
-}
-
-function RemoteCursorLabel({
-  actor,
-  aiState,
-  avatarUrl,
-  caretHeight,
-  caretLeft,
-  caretTop,
-  clipHeight,
-  clipWidth,
-  color,
-  isAI,
-  isStreaming,
-  isWorking,
-  labelColor,
-  name,
+function CollaborationPeerCaret({
+  caret,
+  editableRect,
   peer,
-  preferBelow,
-  statusLabel,
 }: Readonly<{
-  actor: string;
-  aiState?: string;
-  avatarUrl?: string | null;
-  caretHeight: number;
-  caretLeft: number;
-  caretTop: number;
-  clipHeight: number;
-  clipWidth: number;
-  color: string;
-  isAI: boolean;
-  isStreaming: boolean;
-  isWorking: boolean;
-  labelColor: string;
-  name: string;
-  peer: string;
-  preferBelow: boolean;
-  statusLabel?: string;
+  caret: Readonly<{ height: number; left: number; top: number }>;
+  editableRect: Readonly<{ left: number; top: number; width: number }>;
+  peer: SyncPeer;
 }>) {
-  const labelRef = React.useRef<HTMLSpanElement>(null);
-  const [labelSize, setLabelSize] = React.useState({ height: 0, width: 0 });
-
-  React.useLayoutEffect(() => {
-    const label = labelRef.current;
-
-    if (!label) return undefined;
-
-    const measure = () => {
-      const { height, width } = label.getBoundingClientRect();
-
-      setLabelSize((current) =>
-        current.height === height && current.width === width
-          ? current
-          : { height, width }
-      );
-    };
-
-    measure();
-
-    return observeResize(label, measure);
-  }, [name, avatarUrl, clipWidth, isAI, statusLabel]);
-
-  const canPlaceBelow = caretTop + caretHeight + labelSize.height <= clipHeight;
-  // Place labels below the focus caret on forward selections and AI cursors so
-  // the badge never covers the highlighted or preceding lines being edited.
-  const labelAbove =
-    preferBelow && canPlaceBelow ? false : caretTop >= labelSize.height;
-  const labelLeft = Math.min(
-    Math.max(caretLeft, LABEL_INSET),
-    Math.max(LABEL_INSET, clipWidth - labelSize.width - LABEL_INSET)
-  );
-  const labelTop = labelAbove
-    ? caretTop - labelSize.height
-    : caretTop + caretHeight;
+  const user = useUser(peer.user);
+  const meta = peerMetaOf(peer);
+  const { isAI, state: aiState, statusLabel } = resolveAIStatus(meta);
+  const isStreaming = isAI && aiState === 'writing';
+  const isWorking = isAI && (aiState === 'thinking' || aiState === 'reading');
+  const metaName =
+    typeof meta?.name === 'string' && meta.name.trim()
+      ? meta.name.trim()
+      : undefined;
+  const name = user?.name?.trim() || metaName || peer.user || peer.writer;
+  const { color, labelColor } = resolveRemoteCursorStyle(peer.user, { isAI });
+  const caretHeight = Math.max(caret.height, 16);
+  const isRight = caret.left - editableRect.left > editableRect.width / 2;
+  const labelBelow = caret.top - editableRect.top < 24;
 
   return (
     <span
-      ref={labelRef}
       className={cn(
-        'absolute top-0 left-0 inline-flex items-center gap-1 truncate px-1.5 py-0.5 text-xs font-medium',
-        CURSOR_GLIDE,
-        labelAbove
-          ? 'rounded-t-sm [border-bottom-right-radius:var(--radius-sm)]'
-          : 'rounded-b-sm [border-top-right-radius:var(--radius-sm)]'
+        'pointer-events-none fixed left-0 top-0 rounded-full',
+        !isStreaming && CARET_BLINK_CLASS
       )}
       data-ai-cursor={isAI ? '' : undefined}
-      data-ai-state={aiState}
-      data-remote-actor={actor}
-      data-remote-cursor-label=""
-      data-remote-peer={peer}
+      data-ai-state={isAI ? aiState : undefined}
+      data-remote-actor={peer.user}
+      data-remote-caret={peer.writer}
+      data-remote-peer={peer.writer}
+      data-streaming={isStreaming ? '' : undefined}
       style={{
         backgroundColor: color,
-        color: labelColor,
-        maxWidth: clipWidth - 2 * LABEL_INSET,
-        transform: `translate3d(${labelLeft}px, ${labelTop}px, 0)`,
+        ...(isStreaming ? { boxShadow: `0 0 8px 1px ${color}` } : {}),
+        height: caretHeight,
+        transform: `translate3d(${caret.left}px, ${caret.top}px, 0)`,
+        width: 2,
       }}
     >
-      {avatarUrl ? (
-        <Avatar className="size-3.5 shrink-0">
-          <AvatarImage alt="" src={avatarUrl} />
-        </Avatar>
-      ) : isAI ? (
-        <PlateAiIcon
-          aria-hidden
-          className="size-3 shrink-0"
-          state={isStreaming ? 'writing' : isWorking ? 'thinking' : 'idle'}
-        />
-      ) : null}
-      <span className="truncate">{name}</span>
-      {statusLabel && (
-        <span
-          className={cn('shrink-0 opacity-90', isWorking && CURSOR_PULSE)}
-          data-remote-cursor-status=""
-        >
-          · {statusLabel}
-        </span>
-      )}
+      <span
+        className="absolute inline-flex max-w-44 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap shadow-xs"
+        data-ai-cursor={isAI ? '' : undefined}
+        data-ai-state={isAI ? aiState : undefined}
+        data-remote-actor={peer.user}
+        data-remote-cursor-label=""
+        style={{
+          backgroundColor: color,
+          ...(labelBelow ? { top: '100%' } : { bottom: '100%' }),
+          color: labelColor,
+          ...(isRight ? { right: 0 } : { left: 0 }),
+        }}
+      >
+        {user?.avatarUrl && !isAI ? (
+          <Avatar className="size-3.5 shrink-0">
+            <AvatarImage alt={name} src={user.avatarUrl} />
+          </Avatar>
+        ) : isAI ? (
+          <PlateAiIcon
+            aria-hidden
+            className="size-3 shrink-0"
+            state={isStreaming ? 'writing' : isWorking ? 'thinking' : 'idle'}
+          />
+        ) : null}
+        <span className="truncate">{name}</span>
+        {statusLabel && (
+          <span
+            className={cn('shrink-0 opacity-90', isWorking && CURSOR_PULSE)}
+            data-remote-cursor-status=""
+          >
+            · {statusLabel}
+          </span>
+        )}
+      </span>
     </span>
   );
 }
@@ -533,21 +246,23 @@ function RemoteCursorLabel({
 function RemoteOnlinePill({
   editor,
   peer,
-}: {
-  readonly editor: CursorEditor;
-  readonly peer: string;
-}) {
-  const cursor = useSyncRemoteCursor(peer, editor);
-  const user = useUser(cursor?.actor);
+}: Readonly<{
+  editor: Editor;
+  peer: SyncPeer;
+}>) {
+  const selection = useSyncSelection(peer.writer, editor);
+  const user = useUser(peer.user);
+  const meta = peerMetaOf(peer);
+  const { isAI, state: aiState, statusLabel } = resolveAIStatus(meta);
 
-  if (!cursor || cursor.selection !== null) return null;
+  if (selection !== null || !isAI) return null;
 
-  const { isAI, state: aiState, statusLabel } = resolveAIStatus(cursor.meta);
-
-  if (!isAI) return null;
-
-  const name = user?.name?.trim() || cursor.actor || peer;
-  const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor, {
+  const metaName =
+    typeof meta?.name === 'string' && meta.name.trim()
+      ? meta.name.trim()
+      : undefined;
+  const name = user?.name?.trim() || metaName || peer.user || peer.writer;
+  const { color, labelColor } = resolveRemoteCursorStyle(peer.user, {
     isAI: true,
   });
   const isWorking = aiState === 'thinking' || aiState === 'reading';
@@ -557,9 +272,9 @@ function RemoteOnlinePill({
       className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs shadow-xs"
       data-ai-cursor=""
       data-ai-state={aiState}
-      data-remote-actor={cursor.actor}
+      data-remote-actor={peer.user}
       data-remote-cursor-pill=""
-      data-remote-peer={peer}
+      data-remote-peer={peer.writer}
       style={{
         backgroundColor: color,
         color: labelColor,
@@ -649,11 +364,8 @@ const resolveFixedPortalTarget = (
   return doc.body ?? null;
 };
 
-export function RemoteCursorOverlay({
-  editableRef,
-  editor,
-}: EditableSiblingProps & { readonly editor?: CursorEditor }) {
-  const peerIds = useSyncRemoteCursorIds(editor);
+export function RemoteCursorOverlay({ editor, mounted }: SlotProps) {
+  const peers = useSyncPeers(editor);
   const [portalTarget, setPortalTarget] = React.useState<
     Element | DocumentFragment | null
   >(null);
@@ -662,11 +374,12 @@ export function RemoteCursorOverlay({
     top: number;
     width: number;
   }> | null>(null);
+  const [carets, setCarets] = React.useState<readonly CaretLayout[]>([]);
 
   React.useLayoutEffect(() => {
-    const element = editableRef.current;
+    const element = mounted?.host ?? null;
 
-    if (!element || peerIds.length === 0) {
+    if (!element || peers.length === 0) {
       return undefined;
     }
 
@@ -682,6 +395,7 @@ export function RemoteCursorOverlay({
 
       if (rect.width <= 0 || rect.height <= 0) {
         setEditableRect(null);
+        setCarets((current) => (current.length === 0 ? current : []));
 
         return;
       }
@@ -694,12 +408,48 @@ export function RemoteCursorOverlay({
           ? current
           : { left: rect.left, top: rect.top, width: rect.width }
       );
+
+      const nextCarets: CaretLayout[] = [];
+      for (const peer of peers) {
+        const at = syncPeerSelection(editor, peer.writer)?.caret;
+        if (!at || at.root !== mounted?.root) continue;
+        const box = resolveRangeRect(editor, span(at.pos, undefined, at.root));
+        if (!box) continue;
+        const middle = box.top + box.height / 2;
+        if (
+          middle < rect.top ||
+          middle > rect.bottom ||
+          box.left < rect.left - 1 ||
+          box.left > rect.right + 1
+        ) {
+          continue;
+        }
+        nextCarets.push({
+          height: box.height,
+          left: box.left,
+          peer,
+          top: box.top,
+        });
+      }
+      setCarets((current) =>
+        current.length === nextCarets.length &&
+        current.every(
+          (item, index) =>
+            item.peer === nextCarets[index]?.peer &&
+            item.left === nextCarets[index]?.left &&
+            item.top === nextCarets[index]?.top &&
+            item.height === nextCarets[index]?.height
+        )
+          ? current
+          : nextCarets
+      );
     };
 
     measure();
     const stopResize = observeResize(element, measure);
+    const stopPresence = subscribeSyncPresence(editor, measure);
+    const stopView = mounted?.view.subscribe(measure);
 
-    // Ancestor transforms (such as zoom wrappers) trap `position: fixed` without resizing `element`.
     const mutationObserver =
       typeof MutationObserver === 'function'
         ? new MutationObserver(syncPortalTarget)
@@ -728,11 +478,13 @@ export function RemoteCursorOverlay({
 
     return () => {
       stopResize();
+      stopPresence();
+      stopView?.();
       mutationObserver?.disconnect();
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
     };
-  }, [editableRef, peerIds.length]);
+  }, [editor, mounted, peers]);
 
   const overlay = (
     <div
@@ -740,16 +492,18 @@ export function RemoteCursorOverlay({
       className="pointer-events-none fixed inset-0 print:hidden"
       data-remote-cursor-overlay=""
     >
-      {peerIds.length > 0 && <style>{CURSOR_KEYFRAMES}</style>}
-      {peerIds.map((peer) => (
-        <RemoteCursor
-          editableRef={editableRef}
-          editor={editor}
-          key={peer}
-          peer={peer}
-        />
-      ))}
-      {editableRect && peerIds.length > 0 && (
+      {peers.length > 0 && <style>{CURSOR_KEYFRAMES}</style>}
+      {editableRect &&
+        peers.length > 0 &&
+        carets.map(({ height, left, peer, top }) => (
+          <CollaborationPeerCaret
+            caret={{ height, left, top }}
+            editableRect={editableRect}
+            key={peer.writer}
+            peer={peer}
+          />
+        ))}
+      {editableRect && peers.length > 0 && (
         <div
           className="pointer-events-none fixed flex flex-wrap justify-end gap-1.5 p-2"
           data-remote-cursor-pills=""
@@ -759,17 +513,77 @@ export function RemoteCursorOverlay({
             width: editableRect.width,
           }}
         >
-          {peerIds.map((peer) => (
-            <RemoteOnlinePill editor={editor} key={peer} peer={peer} />
+          {peers.map((peer) => (
+            <RemoteOnlinePill editor={editor} key={peer.writer} peer={peer} />
           ))}
         </div>
       )}
     </div>
   );
 
-  const activePortalTarget = peerIds.length > 0 ? portalTarget : null;
+  const activePortalTarget = peers.length > 0 ? portalTarget : null;
 
   return activePortalTarget
     ? createPortal(overlay, activePortalTarget)
     : overlay;
 }
+
+export type CollaborationPluginOptions = SyncOptions &
+  Readonly<{
+    delegatedActors?: readonly string[];
+  }>;
+
+const BaseCollaborationOverlayPlugin = definePlugin({
+  key: 'collaborationOverlay',
+  requires: [SyncReactPlugin],
+  build: () => [
+    provide(decorationFacet, {
+      pluginKey: 'collaborationOverlay',
+      *decorate({ editor }) {
+        const peers = getPluginStore(editor, SyncPlugin).get('peers');
+        for (const peer of peers) {
+          const selection = syncPeerSelection(editor, peer.writer);
+          if (!selection) continue;
+          const meta = peerMetaOf(peer);
+          const { isAI } = resolveAIStatus(meta);
+          const { selectionBackground } = resolveRemoteCursorStyle(peer.user, {
+            isAI,
+          });
+          for (const range of selection.ranges) {
+            if (isCollapsed(range)) continue;
+            yield {
+              kind: 'mark',
+              range,
+              spec: {
+                attrs: {
+                  'data-remote-actor': peer.user,
+                  'data-remote-peer': peer.writer,
+                  'data-remote-selection': '',
+                  style: `background-color: ${selectionBackground}`,
+                },
+                tag: 'span',
+              },
+            };
+          }
+        }
+      },
+      observe: ({ editor, refresh }) => subscribeSyncPresence(editor, refresh),
+    }),
+    slotView('afterEditable', RemoteCursorOverlay),
+  ],
+});
+
+/** Creates native sync collaboration with copied selection, caret, and label UI. */
+export const CollaborationPlugin = Object.assign(
+  BaseCollaborationOverlayPlugin,
+  {
+    create: (options: CollaborationPluginOptions = {}) => {
+      const { delegatedActors: _delegatedActors, ...syncOptions } = options;
+      return [
+        SyncPlugin.configure(syncOptions),
+        SyncReactPlugin.configure({ caret: null }),
+        BaseCollaborationOverlayPlugin,
+      ];
+    },
+  }
+);

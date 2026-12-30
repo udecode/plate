@@ -1,4 +1,4 @@
-import type { Descendant } from '../../core';
+import type { NodeJSON } from '../../core';
 import type { InkCopy, InkMark, InkSample } from '../types';
 import {
   effectiveInkBrushOpacity,
@@ -167,7 +167,7 @@ const safeMediaBasename = (rawUrl: unknown): string => {
 };
 
 export const voidLabelOf = (
-  element: Descendant,
+  element: NodeJSON,
   fallback = 'item',
   keys: readonly string[] = ['label', 'value', 'name', 'title', 'alt', 'type']
 ): string => {

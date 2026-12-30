@@ -3,23 +3,22 @@
 import { cn } from 'cn';
 import { CheckIcon, XIcon } from 'lucide-react';
 import {
-  type Descendant,
   type ElementNode,
-  PLUGINS,
+  ends,
+  hasPlugin,
   isElementNode,
   isTextNode,
-  scrollEditorIntoView,
-  hasPlugin,
+  type NodeJSON,
+  PLUGINS,
+  span,
+  widthOf,
 } from 'platejs';
-import type {
-  AuthoredChangeGroup,
-  AuthoredGroupDetails,
-  AuthoredGroupPart,
-} from 'platejs/authored';
+import type { AuthoredChange, AuthoredPart } from 'platejs/authored';
 import {
-  authoredGroupDetails,
-  authoredGroupMembers,
-  authoredGroupOf,
+  AuthoredPlugin,
+  authoredChange,
+  authoredEditor,
+  authoredSetView,
 } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import {
@@ -28,8 +27,8 @@ import {
   commentsSetActive,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { scrollEditorIntoView } from 'platejs/dom';
 import { useEditor, useEditorSelector } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -63,6 +62,10 @@ import {
   type SuggestionDecisionAction,
   type SuggestionDecisionOutcome,
 } from '@/registry/lib/suggestion-review';
+import {
+  getOptionalSyncApi,
+  useOptionalSyncStatus,
+} from '@/registry/lib/sync-status';
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
@@ -90,28 +93,20 @@ const voidText = (node: ElementNode) => {
   }
 };
 
-const readContentText = (node: Descendant): string => {
+const readContentText = (node: NodeJSON): string => {
   if (isTextNode(node)) return node.text;
 
   return voidText(node) ?? node.children.map(readContentText).join('');
 };
 
-const contentText = (
-  content: Extract<AuthoredGroupPart, { kind: 'content' }>['after']
-) => {
-  if (!content) return '';
-
-  // Only a line break between two blocks; inline content runs on.
-  return content.content
+const sliceText = (nodes: readonly NodeJSON[]) =>
+  nodes
     .map((node, index) =>
-      index > 0 &&
-      isElementNode(node) &&
-      isElementNode(content.content[index - 1])
+      index > 0 && isElementNode(node) && isElementNode(nodes[index - 1])
         ? `\n${readContentText(node)}`
         : readContentText(node)
     )
     .join('');
-};
 
 const textPreview = (text: string) => {
   const preview = text.trim();
@@ -119,154 +114,598 @@ const textPreview = (text: string) => {
   return preview.length > 80 ? `${preview.slice(0, 77)}…` : preview;
 };
 
-const contentPreview = (
-  content: Extract<AuthoredGroupPart, { kind: 'content' }>['after']
-) => textPreview(contentText(content));
-
-const formatPropertyName = (key: string) =>
-  `${key[0]?.toUpperCase() ?? ''}${key.slice(1)}`
-    .replaceAll(/[_-]+/g, ' ')
-    .replaceAll(/([a-z0-9])([A-Z])/g, '$1 $2');
-
-const formatPropertyValue = (value: unknown) => {
-  if (value === undefined) return 'none';
-  if (typeof value === 'boolean') return value ? 'on' : 'off';
-  if (typeof value === 'string' || typeof value === 'number') {
-    return String(value);
-  }
-
-  return JSON.stringify(value);
+const MARK_LABELS: Readonly<Record<string, string>> = {
+  bold: 'bold',
+  code: 'code',
+  italic: 'italic',
+  strikethrough: 'strikethrough',
+  subscript: 'subscript',
+  superscript: 'superscript',
+  underline: 'underline',
 };
 
-const describeSuggestionPart = (part: AuthoredGroupPart): readonly string[] => {
-  const { kind } = part;
+const formatPropertyLabel = (key: string) =>
+  key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/^./, (ch) => ch.toUpperCase());
 
-  switch (kind) {
-    case 'boundary': {
-      return [
-        part.action === 'split'
-          ? 'Add paragraph break'
-          : 'Delete paragraph break',
-      ];
+const isTableCellType = (type: string) =>
+  type === 'tableCell' ||
+  type === 'tableHeaderCell' ||
+  type === 'td' ||
+  type === 'th';
+
+const isTableRowType = (type: string) => type === 'tableRow' || type === 'tr';
+
+const isTableType = (type: string) => type === 'table';
+
+const collectTextMarks = (
+  nodes: readonly NodeJSON[],
+  out = new Set<string>()
+) => {
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      for (const [key, value] of Object.entries(node)) {
+        if (
+          key !== 'text' &&
+          value !== undefined &&
+          value !== null &&
+          value !== false
+        ) {
+          out.add(key);
+        }
+      }
+    } else if (isElementNode(node)) {
+      collectTextMarks(node.children, out);
     }
-    case 'content': {
-      const before = contentPreview(part.before);
-      const after = contentPreview(part.after);
-      const { action } = part;
+  }
+  return out;
+};
 
-      switch (action) {
-        case 'delete': {
-          return [before ? `Delete “${before}”` : 'Delete content'];
-        }
-        case 'insert': {
-          return [after ? `Add “${after}”` : 'Add content'];
-        }
-        case 'replace': {
-          return [
-            before || after
-              ? `Replace ${before ? `“${before}”` : 'content'} with ${
-                  after ? `“${after}”` : 'content'
-                }`
-              : 'Replace content',
-          ];
-        }
-        default: {
-          const unsupportedAction: never = action;
+const formatChangeDetails = (
+  editor: RuntimeEditor,
+  part: AuthoredPart
+): Readonly<
+  | { kind: 'columnWidths'; line: string; tableKey: string | null }
+  | { kind: 'marks'; marks: readonly string[] }
+  | { kind: 'other'; line: string }
+> => {
+  if (part.node !== null) {
+    const beforeNode = editor.state.doc.node(part.node)?.value;
+    const afterNode = part.content.value.children[0];
+    if (
+      beforeNode &&
+      afterNode &&
+      isElementNode(beforeNode) &&
+      isElementNode(afterNode)
+    ) {
+      const beforeWidths = beforeNode.columnWidths;
+      const afterWidths = afterNode.columnWidths;
+      if (
+        JSON.stringify(beforeWidths ?? null) !==
+        JSON.stringify(afterWidths ?? null)
+      ) {
+        return {
+          kind: 'columnWidths',
+          line: `${formatPropertyLabel('columnWidths')}: ${JSON.stringify(beforeWidths ?? [])} → ${JSON.stringify(afterWidths ?? [])}`,
+          tableKey: part.node,
+        };
+      }
+    }
+  }
 
-          throw new Error(
-            `Unsupported content action: ${String(unsupportedAction)}`
-          );
+  const baseRange = ends(part.base);
+  const beforeSlice =
+    baseRange.to > baseRange.from
+      ? editor.state.doc.slice(
+          span(baseRange.from, baseRange.to, baseRange.root)
+        ).value.children
+      : [];
+  const beforeMarks = collectTextMarks(beforeSlice);
+  const afterMarks = collectTextMarks(part.content.value.children);
+  const changedMarks = [...new Set([...beforeMarks, ...afterMarks])]
+    .filter((key) => beforeMarks.has(key) !== afterMarks.has(key))
+    .sort();
+  if (changedMarks.length > 0) {
+    return {
+      kind: 'marks',
+      marks: changedMarks.map((key) => MARK_LABELS[key] ?? key),
+    };
+  }
+
+  const preview = textPreview(sliceText(part.content.value.children));
+  return {
+    kind: 'other',
+    line: preview ? `Format “${preview}”` : 'Change formatting',
+  };
+};
+
+interface TableCellCoords {
+  readonly colSpan: number;
+  readonly colStart: number;
+  readonly rowIndex: number;
+  readonly rowSpan: number;
+  readonly tableKey: string;
+}
+
+const buildTableGridIndex = (
+  editor: RuntimeEditor,
+  root: string | undefined
+): Readonly<{
+  byCellPos: ReadonlyMap<number, TableCellCoords>;
+  byTableKey: ReadonlyMap<
+    string,
+    Readonly<{ rowCount: number; tableAt: number; tableEnd: number }>
+  >;
+}> => {
+  const byCellPos = new Map<number, TableCellCoords>();
+  const byTableKey = new Map<
+    string,
+    Readonly<{ rowCount: number; tableAt: number; tableEnd: number }>
+  >();
+  const size = editor.state.doc.size(root);
+  if (size <= 0) return { byCellPos, byTableKey };
+
+  for (const [tableKey, tableAtPoint, node] of editor.state.doc.nodes(
+    span(0, size, root)
+  )) {
+    if (!isElementNode(node) || !isTableType(node.type)) continue;
+    const rows = node.children.filter(
+      (child): child is ElementNode =>
+        isElementNode(child) && isTableRowType(child.type)
+    );
+    const tableAt = tableAtPoint.pos;
+    const tableEnd = tableAt + widthOf(editor.state, node);
+    byTableKey.set(tableKey, {
+      rowCount: rows.length,
+      tableAt,
+      tableEnd,
+    });
+    const occupied: boolean[][] = [];
+    let rowCursor = tableAt + 1;
+    for (let r = 0; r < rows.length; r += 1) {
+      const row = rows[r];
+      occupied[r] ??= [];
+      let col = 0;
+      let cellCursor = rowCursor + 1;
+      for (const child of row.children) {
+        const w = widthOf(editor.state, child);
+        if (isElementNode(child) && isTableCellType(child.type)) {
+          while (occupied[r][col]) col += 1;
+          const colSpan =
+            typeof child.colSpan === 'number' && child.colSpan > 1
+              ? child.colSpan
+              : 1;
+          const rowSpan =
+            typeof child.rowSpan === 'number' && child.rowSpan > 1
+              ? child.rowSpan
+              : 1;
+          for (let dr = 0; dr < rowSpan; dr += 1) {
+            occupied[r + dr] ??= [];
+            for (let dc = 0; dc < colSpan; dc += 1) {
+              occupied[r + dr][col + dc] = true;
+            }
+          }
+          byCellPos.set(cellCursor, {
+            colSpan,
+            colStart: col,
+            rowIndex: r,
+            rowSpan,
+            tableKey,
+          });
+          col += colSpan;
+        }
+        cellCursor += w;
+      }
+      rowCursor += widthOf(editor.state, row);
+    }
+  }
+  return { byCellPos, byTableKey };
+};
+
+const partsTouch = (
+  editor: RuntimeEditor,
+  del: AuthoredPart,
+  ins: AuthoredPart
+): boolean => {
+  const d = ends(del.base);
+  const i = ends(ins.base);
+  if (d.root !== i.root) return false;
+  if (i.from >= d.from && i.from <= d.to) return true;
+  if (i.from > d.to && i.from <= d.to + 2) {
+    const gap = editor.state.doc.slice(span(d.to, i.from, d.root)).value
+      .children;
+    if (sliceText(gap).length === 0) return true;
+  }
+  if (d.from > i.from && d.from <= i.from + 2) {
+    const gap = editor.state.doc.slice(span(i.from, d.from, d.root)).value
+      .children;
+    if (sliceText(gap).length === 0) return true;
+  }
+  return false;
+};
+
+const describeSinglePart = (
+  editor: RuntimeEditor,
+  part: AuthoredPart
+): string => {
+  const { children } = part.content.value;
+  if (
+    children.length === 1 &&
+    isElementNode(children[0]) &&
+    isTableType(children[0].type)
+  ) {
+    if (part.kind === 'delete') return 'Delete table';
+    if (part.kind === 'insert') return 'Add table';
+  }
+  const preview = textPreview(sliceText(children));
+  switch (part.kind) {
+    case 'delete': {
+      return preview ? `Delete “${preview}”` : 'Delete content';
+    }
+    case 'insert': {
+      return preview ? `Add “${preview}”` : 'Add content';
+    }
+    case 'format': {
+      const details = formatChangeDetails(editor, part);
+      return details.kind === 'marks'
+        ? `Format: ${details.marks.join(', ')}`
+        : details.line;
+    }
+    case 'move': {
+      return preview ? `Move “${preview}”` : 'Move content';
+    }
+    default: {
+      return preview ? `Edit “${preview}”` : 'Edit content';
+    }
+  }
+};
+
+const describeSuggestion = (
+  rawEditor: RuntimeEditor,
+  change: AuthoredChange | null,
+  limit: number
+) => {
+  const editor = hasPlugin(rawEditor, AuthoredPlugin)
+    ? authoredEditor(rawEditor, 'original')
+    : rawEditor;
+  const allParts = [...(change?.parts ?? [])].sort((a, b) => {
+    const ae = ends(a.base);
+    const be = ends(b.base);
+    const ra = ae.root ?? '';
+    const rb = be.root ?? '';
+    if (ra !== rb) return ra < rb ? -1 : 1;
+    if (ae.from !== be.from) return ae.from - be.from;
+    return a.kind === 'delete' && b.kind !== 'delete'
+      ? -1
+      : b.kind === 'delete' && a.kind !== 'delete'
+        ? 1
+        : 0;
+  });
+  if (allParts.length === 0) return ['Edit content'];
+  const visibleParts = allParts.slice(0, limit);
+  const allRoots = new Set(
+    allParts.map((part) => ends(part.base).root ?? 'main')
+  );
+  const singleRoot = allRoots.size === 1;
+
+  // Detect full-column deletes/inserts and whole-row deletes/inserts on tables.
+  const consumed = new Set<number>();
+  const prefixLines: string[] = [];
+
+  if (singleRoot) {
+    const { root } = ends(visibleParts[0].base);
+    const grid = buildTableGridIndex(editor, root);
+
+    // Group whole-cell deletions by table and grid column.
+    const deletedColsByTable = new Map<
+      string,
+      Map<number, { indices: number[]; rows: Set<number> }>
+    >();
+    const insertedCellsByTable = new Map<
+      string,
+      Array<{ colIndex: number; index: number; rowIndex: number }>
+    >();
+
+    for (let idx = 0; idx < visibleParts.length; idx += 1) {
+      const part = visibleParts[idx];
+      const { children } = part.content.value;
+      if (
+        part.kind === 'delete' &&
+        children.length > 0 &&
+        children.every((c) => isElementNode(c) && isTableCellType(c.type))
+      ) {
+        const d = ends(part.base);
+        let cur = d.from;
+        for (const cellNode of children) {
+          const coords = grid.byCellPos.get(cur);
+          if (coords && coords.colSpan === 1 && coords.rowSpan === 1) {
+            let tableMap = deletedColsByTable.get(coords.tableKey);
+            if (!tableMap) {
+              tableMap = new Map();
+              deletedColsByTable.set(coords.tableKey, tableMap);
+            }
+            let entry = tableMap.get(coords.colStart);
+            if (!entry) {
+              entry = { indices: [], rows: new Set() };
+              tableMap.set(coords.colStart, entry);
+            }
+            if (!entry.indices.includes(idx)) entry.indices.push(idx);
+            entry.rows.add(coords.rowIndex);
+          }
+          cur += widthOf(editor.state, cellNode);
+        }
+      } else if (
+        part.kind === 'insert' &&
+        children.length > 0 &&
+        children.every((c) => isElementNode(c) && isTableCellType(c.type))
+      ) {
+        const pos = ends(part.base).from;
+        for (const [tableKey, info] of grid.byTableKey) {
+          if (pos > info.tableAt && pos < info.tableEnd) {
+            let rowIdx = 0;
+            for (const [cellPos, coords] of grid.byCellPos) {
+              if (coords.tableKey === tableKey && cellPos <= pos) {
+                rowIdx = Math.max(rowIdx, coords.rowIndex);
+              }
+            }
+            const list = insertedCellsByTable.get(tableKey) ?? [];
+            list.push({
+              colIndex: children.length,
+              index: idx,
+              rowIndex: rowIdx,
+            });
+            insertedCellsByTable.set(tableKey, list);
+            break;
+          }
         }
       }
     }
-    case 'properties': {
-      const keys = [
-        ...new Set([...Object.keys(part.before), ...Object.keys(part.after)]),
-      ].sort();
 
-      return keys.map((key) => {
-        const before = part.before[key];
-        const after = part.after[key];
-        const label = formatPropertyName(key);
-
-        if ((before === undefined || before === false) && after === true) {
-          return `Format: ${label.toLowerCase()}`;
+    for (const [tableKey, colMap] of deletedColsByTable) {
+      const info = grid.byTableKey.get(tableKey);
+      if (!info || info.rowCount === 0) continue;
+      let fullColCount = 0;
+      for (const [, entry] of colMap) {
+        if (entry.rows.size === info.rowCount) {
+          fullColCount += 1;
+          for (const i of entry.indices) consumed.add(i);
         }
-        if (before === true && (after === undefined || after === false)) {
-          return `Remove ${label.toLowerCase()}`;
+      }
+      if (fullColCount > 0) {
+        // Absorb matching columnWidths format on this table.
+        for (let idx = 0; idx < visibleParts.length; idx += 1) {
+          const part = visibleParts[idx];
+          if (part.kind !== 'format') continue;
+          const details = formatChangeDetails(editor, part);
+          if (
+            details.kind === 'columnWidths' &&
+            details.tableKey === tableKey
+          ) {
+            consumed.add(idx);
+          }
         }
-
-        return `${label}: ${formatPropertyValue(before)} → ${formatPropertyValue(after)}`;
-      });
+        prefixLines.push(
+          fullColCount === 1
+            ? 'Delete column'
+            : `Delete ${fullColCount} columns`
+        );
+      }
     }
-    case 'enclosure': {
-      return [
-        `${part.action === 'wrap' ? 'Wrap in' : 'Unwrap'} ${formatPropertyName(
-          part.type
-        )}`,
-      ];
-    }
-    case 'grid': {
-      const noun =
-        part.unit === 'grid'
-          ? part.type === 'table' || !part.type
-            ? 'table'
-            : formatPropertyName(part.type).toLowerCase()
-          : part.unit;
-      const verb =
-        part.action === 'insert'
-          ? 'Add'
-          : part.action === 'move'
-            ? 'Move'
-            : part.action === 'merge'
-              ? 'Merge'
-              : part.action === 'split'
-                ? 'Split'
-                : 'Delete';
 
-      return [`${verb} ${part.count === 1 ? noun : `${part.count} ${noun}s`}`];
-    }
-    case 'move': {
-      const preview = contentPreview(part.content);
-
-      return [preview ? `Move “${preview}”` : 'Move content'];
-    }
-    default: {
-      const unsupportedKind: never = kind;
-
-      throw new Error(
-        `Unsupported suggestion part: ${String(unsupportedKind)}`
-      );
+    for (const [tableKey, list] of insertedCellsByTable) {
+      const info = grid.byTableKey.get(tableKey);
+      if (!info || info.rowCount === 0) continue;
+      const rowsTouched = new Set(list.map((item) => item.rowIndex));
+      if (rowsTouched.size === info.rowCount) {
+        const colCount = list[0]?.colIndex ?? 1;
+        for (const item of list) consumed.add(item.index);
+        for (let idx = 0; idx < visibleParts.length; idx += 1) {
+          const part = visibleParts[idx];
+          if (part.kind !== 'format') continue;
+          const details = formatChangeDetails(editor, part);
+          if (
+            details.kind === 'columnWidths' &&
+            details.tableKey === tableKey
+          ) {
+            consumed.add(idx);
+          }
+        }
+        prefixLines.push(
+          colCount === 1 ? 'Add column' : `Add ${colCount} columns`
+        );
+      }
     }
   }
+
+  const lines: string[] = [...prefixLines];
+  const hasWidthFormat = visibleParts.some(
+    (part, idx) =>
+      !consumed.has(idx) &&
+      part.kind === 'format' &&
+      formatChangeDetails(editor, part).kind === 'columnWidths'
+  );
+
+  // Pre-scan for whole-row insertions/deletions.
+  const isEmptyWrapperToken = (part: AuthoredPart): boolean =>
+    part.kind === 'delete' &&
+    part.node === null &&
+    sliceText(part.content.value.children).length === 0;
+
+  for (let i = 0; i < visibleParts.length; i += 1) {
+    if (consumed.has(i)) continue;
+    const part = visibleParts[i];
+    if (isEmptyWrapperToken(part)) {
+      consumed.add(i);
+      continue;
+    }
+    const { children } = part.content.value;
+
+    // Whole row(s) inserted or deleted (unless row delete is paired with columnWidths resize).
+    if (
+      (part.kind === 'insert' || (part.kind === 'delete' && !hasWidthFormat)) &&
+      children.length > 0 &&
+      children.every((c) => isElementNode(c) && isTableRowType(c.type))
+    ) {
+      consumed.add(i);
+      const count = children.length;
+      if (part.kind === 'insert') {
+        lines.push(count === 1 ? 'Add row' : `Add ${count} rows`);
+      } else {
+        lines.push(count === 1 ? 'Delete row' : `Delete ${count} rows`);
+      }
+      continue;
+    }
+
+    // Merge touching format parts with identical marks.
+    if (part.kind === 'format') {
+      const details = formatChangeDetails(editor, part);
+      if (details.kind === 'marks') {
+        consumed.add(i);
+        const markKey = details.marks.join(',');
+        for (let j = i + 1; j < visibleParts.length; j += 1) {
+          if (consumed.has(j)) continue;
+          const next = visibleParts[j];
+          if (next.kind !== 'format') continue;
+          const nextDetails = formatChangeDetails(editor, next);
+          if (
+            nextDetails.kind === 'marks' &&
+            nextDetails.marks.join(',') === markKey
+          ) {
+            consumed.add(j);
+          }
+        }
+        lines.push(`Format: ${details.marks.join(', ')}`);
+        continue;
+      }
+      consumed.add(i);
+      lines.push(details.line);
+      continue;
+    }
+
+    // Pair touching delete + insert into a Replace line.
+    if (part.kind === 'delete') {
+      const isWholeTableDelete =
+        children.length === 1 &&
+        isElementNode(children[0]) &&
+        isTableType(children[0].type);
+      let pairedIdx = -1;
+      for (let j = i + 1; j < visibleParts.length; j += 1) {
+        if (consumed.has(j)) continue;
+        const candidate = visibleParts[j];
+        if (
+          candidate.kind === 'insert' &&
+          partsTouch(editor, part, candidate)
+        ) {
+          if (
+            isWholeTableDelete &&
+            textPreview(sliceText(candidate.content.value.children)).length ===
+              0
+          ) {
+            consumed.add(j);
+            continue;
+          }
+          pairedIdx = j;
+          break;
+        }
+      }
+      if (pairedIdx !== -1) {
+        consumed.add(i);
+        consumed.add(pairedIdx);
+        const delText = textPreview(sliceText(part.content.value.children));
+        const insText = textPreview(
+          sliceText(visibleParts[pairedIdx].content.value.children)
+        );
+        if (delText && insText) {
+          lines.push(`Replace “${delText}” with “${insText}”`);
+        } else if (insText) {
+          lines.push(`Replace content with “${insText}”`);
+        } else if (delText) {
+          lines.push(`Delete “${delText}”`);
+        } else {
+          lines.push('Replace content');
+        }
+        continue;
+      }
+    } else if (part.kind === 'insert') {
+      let pairedIdx = -1;
+      for (let j = i + 1; j < visibleParts.length; j += 1) {
+        if (consumed.has(j)) continue;
+        const candidate = visibleParts[j];
+        if (
+          candidate.kind === 'delete' &&
+          !isEmptyWrapperToken(candidate) &&
+          partsTouch(editor, candidate, part)
+        ) {
+          pairedIdx = j;
+          break;
+        }
+      }
+      if (pairedIdx !== -1) {
+        consumed.add(i);
+        consumed.add(pairedIdx);
+        const delText = textPreview(
+          sliceText(visibleParts[pairedIdx].content.value.children)
+        );
+        const insText = textPreview(sliceText(part.content.value.children));
+        if (delText && insText) {
+          lines.push(`Replace “${delText}” with “${insText}”`);
+        } else if (insText) {
+          lines.push(`Replace content with “${insText}”`);
+        } else if (delText) {
+          lines.push(`Delete “${delText}”`);
+        } else {
+          lines.push('Replace content');
+        }
+        continue;
+      }
+
+      // Merge contiguous inline insertions across an inline element boundary.
+      const mergedTexts: string[] = [];
+      const firstText = sliceText(part.content.value.children);
+      if (firstText.length > 0) {
+        consumed.add(i);
+        mergedTexts.push(firstText);
+        let tail = part;
+        for (let j = i + 1; j < visibleParts.length; j += 1) {
+          if (consumed.has(j)) continue;
+          const next = visibleParts[j];
+          if (next.kind !== 'insert') continue;
+          const nextText = sliceText(next.content.value.children);
+          if (nextText.length === 0) continue;
+          const te = ends(tail.base);
+          const ne = ends(next.base);
+          if (te.root !== ne.root || ne.from < te.to || ne.from > te.to + 2) {
+            continue;
+          }
+          if (ne.from > te.to) {
+            const gap = editor.state.doc.slice(span(te.to, ne.from, te.root))
+              .value.children;
+            if (sliceText(gap).length > 0) continue;
+          }
+          consumed.add(j);
+          mergedTexts.push(nextText);
+          tail = next;
+        }
+        const preview = textPreview(mergedTexts.join(''));
+        lines.push(preview ? `Add “${preview}”` : 'Add content');
+        continue;
+      }
+    }
+
+    consumed.add(i);
+    lines.push(describeSinglePart(editor, part));
+  }
+
+  return lines.length > 0 ? lines : ['Edit content'];
 };
 
-const describeSuggestion = (details: AuthoredGroupDetails | null) => {
-  const descriptions = (details?.parts ?? []).flatMap(describeSuggestionPart);
+const suggestionReasons = (change: AuthoredChange | null) => {
+  const reason =
+    typeof change?.data?.reason === 'string' ? change.data.reason.trim() : '';
 
-  if (descriptions.length > 0) return descriptions;
-
-  return [
-    {
-      delete: 'Delete content',
-      format: 'Change formatting',
-      insert: 'Add content',
-      mixed: 'Edit content',
-      move: 'Move content',
-      structure: 'Change structure',
-    }[details?.changes[0]?.kind ?? 'mixed'],
-  ];
+  return reason ? [reason] : [];
 };
-
-const suggestionReasons = (details: AuthoredGroupDetails | null) => [
-  ...new Set(
-    (details?.changes ?? []).flatMap(({ data }) => {
-      const reason = typeof data?.reason === 'string' ? data.reason.trim() : '';
-
-      return reason ? [reason] : [];
-    })
-  ),
-];
 
 const sameLines = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length &&
@@ -287,7 +726,7 @@ export function SuggestionDiscussionCard({
   threadIds,
 }: {
   createdAt: Date;
-  group: AuthoredChangeGroup;
+  group: AuthoredChange;
   onDecisionApplied: () => void;
   onInteractionChange?: (blocked: boolean) => void;
   threadIds: readonly string[];
@@ -322,20 +761,23 @@ export function SuggestionDiscussionCard({
     []
   );
   const editor = useEditor();
-  const readOnly = useEditorSelector((current) => current.state.readOnly, {
-    dependsOn: 'readOnly',
+  const readOnly = useEditorSelector((current) => current.readOnly, {
+    dependsOn: 'configuration',
   });
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
-  const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
+  const syncApi = getOptionalSyncApi(editor);
+  const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
+  const syncOpening =
+    syncApi !== null &&
+    (syncStatus.connection === 'joining' ||
+      syncStatus.connection === 'loading');
   const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
   const isOwnGroup =
-    editor.userId !== undefined && group.authorId === editor.userId;
+    editor.userId !== undefined && group.author === editor.userId;
   const canAccept = !readOnly && !syncOpening && !syncDecideDenied;
   const canReject =
     !readOnly && !syncOpening && (!syncDecideDenied || isOwnGroup);
-  const user = useUser(group.authorId);
-  const groupKey = `${group.id}:${group.revision}`;
+  const user = useUser(group.author);
+  const groupKey = `${group.id}:${group.edits.length}`;
   const [outcomeState, setOutcomeState] = React.useState<{
     groupKey: string;
     result: SuggestionDecisionOutcome;
@@ -350,14 +792,14 @@ export function SuggestionDiscussionCard({
     shownState.groupId === group.id ? shownState.count : DISCUSSION_PAGE_SIZE;
   const readText = React.useCallback(
     (current: RuntimeEditor) => {
-      const details = authoredGroupDetails(current, group.id, { limit: shown });
+      const live = authoredChange(current, group.id) ?? group;
 
       return {
-        descriptions: describeSuggestion(details),
-        reasons: suggestionReasons(details),
+        descriptions: describeSuggestion(current, live, shown),
+        reasons: suggestionReasons(live),
       };
     },
-    [group.id, shown]
+    [group, shown]
   );
   const { descriptions, reasons } = useEditorSelector(readText, {
     equalityFn: sameSuggestionText,
@@ -409,16 +851,16 @@ export function SuggestionDiscussionCard({
     relatedDenied: syncDecideDenied && !canRejectRelated,
   });
 
-  const avatarStyle = getAuthorAvatarStyle(group.authorId, editor.userId);
+  const avatarStyle = getAuthorAvatarStyle(group.author, editor.userId);
 
   return (
     <article className="relative" data-suggestion-review={group.id}>
       <CommentCardHeader
         as="header"
         authorAs="span"
-        authorName={user?.name ?? group.authorId}
+        authorName={user?.name ?? group.author}
         avatar={
-          isAIAuthorId(group.authorId) && !user?.avatarUrl ? (
+          isAIAuthorId(group.author) && !user?.avatarUrl ? (
             <PlateAiIcon
               blink
               className="size-5 shrink-0 text-foreground"
@@ -469,7 +911,7 @@ export function SuggestionDiscussionCard({
             ))}
           </div>
         )}
-        {group.changeCount > shown && (
+        {group.parts.length > shown && (
           <Button
             className="self-start"
             onClick={() =>
@@ -481,7 +923,7 @@ export function SuggestionDiscussionCard({
             size="sm"
             variant="ghost"
           >
-            Show {Math.min(DISCUSSION_PAGE_SIZE, group.changeCount - shown)}{' '}
+            Show {Math.min(DISCUSSION_PAGE_SIZE, group.parts.length - shown)}{' '}
             more changes
           </Button>
         )}
@@ -580,23 +1022,26 @@ export function SuggestionDiscussionCard({
           setComposerDirty(blocked);
           setChildInteraction('composer', blocked);
         }}
-        onSubmit={(body) => {
-          const members =
-            authoredGroupMembers(editor, group.id)?.map((member) => ({
-              id: member.id,
-              incarnations: [...member.incarnations],
-            })) ?? [];
-
-          return commentsCreateThread(editor, {
+        onSubmit={(body) =>
+          commentsCreateThread(editor, {
             body,
             excerpt: descriptions[0] ?? 'Suggestion',
             target: {
               id: group.id,
-              ...(members.length > 0 ? { members } : {}),
+              ...(group.edits.length > 0
+                ? {
+                    members: [
+                      {
+                        id: group.id,
+                        incarnations: [...group.edits],
+                      },
+                    ],
+                  }
+                : undefined),
               type: 'change',
             },
-          });
-        }}
+          })
+        }
         placeholder="Write a reply..."
         variant="inline"
       />
@@ -612,15 +1057,22 @@ export function DiscussionPanelSuggestion({
 }: {
   className?: string;
   createdAt: Date;
-  group: AuthoredChangeGroup;
+  group: AuthoredChange;
   threadIds: readonly string[];
 }) {
   const editor = useEditor();
-  const { activeId, setActiveId } = useActiveAuthored();
+  const activeChange = useActiveAuthored();
+  const activeId = activeChange?.id ?? null;
+  const setActiveId = React.useCallback(
+    (nextId: string | null) => {
+      authoredSetView(editor, { activeId: nextId });
+    },
+    [editor]
+  );
   const resolvedActiveGroupId = useEditorSelector(
     (current) =>
-      activeId ? (authoredGroupOf(current, activeId)?.id ?? activeId) : null,
-    { dependsOn: 'authored' }
+      activeId ? (authoredChange(current, activeId)?.id ?? activeId) : null,
+    { dependsOn: ['document', 'configuration'] }
   );
   const active = activeId === group.id || resolvedActiveGroupId === group.id;
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -641,11 +1093,7 @@ export function DiscussionPanelSuggestion({
     }
     const range = firstSuggestionGroupRange(editor, group.id);
     if (range) {
-      scrollEditorIntoView(editor, range, {
-        block: 'nearest',
-        scrollMargin: 72,
-        scrollMode: 'if-needed',
-      });
+      void scrollEditorIntoView(editor, range.anchor);
     }
   };
 

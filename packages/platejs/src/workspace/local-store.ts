@@ -1,4 +1,4 @@
-import { cloneValue } from '../core/clone';
+import { cloneValue } from './value-utils.internal';
 
 /** Hierarchical tuple key identifying one stored entry in a `LocalWorkspaceStorageAdapter`. */
 export type LocalWorkspaceStorageKey = readonly string[];

@@ -41,7 +41,7 @@ docs:
 ### 添加套件
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { FixedToolbarKit } from '@/components/editor/fixed-toolbar-buttons';
 import { FloatingToolbarKit } from '@/components/editor/floating-toolbar-buttons';
 
@@ -63,7 +63,7 @@ const editor = createEditor({
 ### 创建插件
 
 ```tsx
-import { definePlugin } from 'platejs/react';
+import { definePlugin } from 'platejs';
 import { FixedToolbar } from '@/components/editor/fixed-toolbar';
 import { FixedToolbarButtons } from '@/components/editor/fixed-toolbar-buttons';
 import { FloatingToolbar } from '@/components/editor/floating-toolbar';
@@ -88,6 +88,7 @@ const editor = createEditor({
 将编辑器容器放在 `EditorFrame` 中。固定工具栏和滚动容器会在同一个有界布局中占据不同的行。
 
 ```tsx
+import { EditorContainer } from '@/components/editor/editor';
 <EditorFrame className="h-[650px]">
   <EditorContainer>
     <Editor />
@@ -100,12 +101,15 @@ const editor = createEditor({
 自定义浮动控件可以将复制的 `useFloatingRect` hook 与 `useSelectionGeometry({ editableRef })` 配合使用，将弹出层定位在选区旁并遵循相同的裁剪规则（`hideWhenClipped` 默认为 `true`）：
 
 ```tsx
-import { useEditableRef, useSelectionGeometry } from 'platejs/react';
+import { getEditableElement } from 'platejs/dom';
+import { useEditor, useSelectionGeometry } from 'platejs/react';
 
-import { useFloatingRect } from '@/hooks/use-floating-rect';
+import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
 function SelectionPopover({ keepShown = false }: { keepShown?: boolean }) {
-  const editableRef = useEditableRef();
+  const editor = useEditor();
+  const editableRef = React.useRef<HTMLElement | null>(null);
+  editableRef.current = getEditableElement(editor);
   const geometry = useSelectionGeometry({ editableRef });
   const floating = useFloatingRect(geometry, {
     hideWhenClipped: !keepShown,
@@ -144,15 +148,15 @@ function SelectionPopover({ keepShown = false }: { keepShown?: boolean }) {
 - 在编辑区域内部，其他 slot（例如 `afterEditable`）保持该区域的视图。
 
 ```tsx
-import { definePlugin } from 'platejs/react';
+import { definePlugin } from 'platejs';
 import { FloatingToolbar } from '@/components/editor/floating-toolbar';
 import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
 const FloatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
 ```
 
-在 `caret` slot 中，持有光标的视图挂载在该 slot 的编辑区域内时，`useEditor()`、`useEditableRef()`、
-`useEditorFocused()` 和 `useFocusedLast()` 对应该视图，否则对应 slot 自己的视图。
+在 `caret` slot 中，持有光标的视图挂载在该 slot 的编辑区域内时，`useEditor()`、`getEditableElement()`、
+`useEditorFocused()` 和 `useEditorFocused()` 对应该视图，否则对应 slot 自己的视图。
 所以光标在正文中时，页眉 `PlateView` 的浮动工具栏仍留在页眉。
 
 ### 创建自定义按钮
@@ -163,7 +167,7 @@ const FloatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { r
 import { useEditor } from 'platejs/react';
 import { CustomIcon } from 'lucide-react';
 import { ToolbarButton } from '@/components/editor/toolbar';
-import { textInsert } from 'platejs';
+import { insertText } from 'platejs';
 
 export function CustomToolbarButton() {
   const editor = useEditor();
@@ -173,7 +177,7 @@ export function CustomToolbarButton() {
       onClick={() => {
         // 自定义操作
         editor.update((tx) => {
-          textInsert(tx, '自定义文本');
+          insertText(tx, '自定义文本');
         });
       }}
       tooltip="自定义操作"
@@ -192,7 +196,7 @@ export function CustomToolbarButton() {
 
 ```tsx
 import { BoldIcon } from 'lucide-react';
-import { BoldPlugin } from 'platejs/react';
+import { BoldPlugin } from 'platejs';
 
 import { MarkToolbarButton } from '@/components/editor/mark-toolbar-button';
 

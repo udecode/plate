@@ -1,16 +1,14 @@
 import {
-  historySnapshot,
-  nodeText,
-  nodesById,
-  pathCompare,
+  type Editor,
+  type Editor as RuntimeAnyEditor,
+  historyOf,
+  type Json,
+  type Props,
   recordDelete,
   recordPatch,
   recordSet,
-  type Editor,
-  type Editor as RuntimeAnyEditor,
   type Transaction,
 } from '../../core';
-import { recordInkDigitization } from '../../core/ink-admission';
 import { nanoid } from '../../core/nanoid';
 import type {
   InkBrush,
@@ -23,6 +21,7 @@ import type {
   InkMarkInput,
   InkPassage,
   InkPassageMark,
+  InkPassageSvgOptions,
   InkRoundRecord,
   InkRoundStatus,
   InkSample,
@@ -71,17 +70,20 @@ import {
   ROUNDS,
   cached,
   canRemoveMarkAuthor,
+  collectNodeText,
   copiesOf,
+  docValueOf,
+  findBlockById,
   getValueRecords,
   isVoidOrObjectBlock,
   normalizeDigitizedMeta,
+  pathCompare,
   pruneUnreferencedCopies,
   readEditorAuthor,
   readEffectiveDigitized,
   readRecord,
   recordSetIds,
   stringListOf,
-  type InkSchemaLike,
   type RecordSetVersion,
   type SavedRecord,
 } from './inkRecords.internal';
@@ -108,15 +110,13 @@ const encodeTxMark = (
   encoded: encodeMark(input, author, (block, text) => {
     if (text.length > 0 && !text.includes(INK_VOID)) return undefined;
 
-    const holder = nodesById(tx, block);
-    const now = holder ? inkText(tx.schema, holder.node) : undefined;
+    const holder = findBlockById(tx, block);
+    const now = holder ? inkText(tx.state.schema, holder.node) : undefined;
 
     return now?.text === text ? now.voids : undefined;
   }),
   points: encodeSamples(input.samples),
 });
-
-export const addedInkSteps = new WeakSet<object>();
 
 const addTxMark = (
   tx: Transaction,
@@ -126,17 +126,13 @@ const addTxMark = (
   const { encoded, points } = encodeTxMark(tx, input, readEditorAuthor(editor));
   const id = `m_${nanoid()}`;
 
-  const start = editor.state.readOnly ? tx.steps.length : undefined;
   writeEncodedMark(tx, id, encoded, points, false);
-  if (start !== undefined) {
-    for (const step of tx.steps.slice(start)) addedInkSteps.add(step);
-  }
 
   return id;
 };
 
 const readTxInkSets = (tx: Transaction) => {
-  const store = getValueRecords(tx.getValue());
+  const store = getValueRecords(docValueOf(tx));
 
   return {
     copies: readRecord(store, COPIES),
@@ -396,7 +392,7 @@ const buildInkRead = (editor: Editor) => {
         path: readonly number[] | undefined;
       }> = [];
       const digitizedSet = version(DIGITIZED);
-      const schema = editor.state.schema as InkSchemaLike;
+      const { schema } = editor.state;
 
       for (const [blockId, items] of byBlock) {
         const holder = readShownElementById(editor, blockId);
@@ -550,7 +546,7 @@ const buildInkRead = (editor: Editor) => {
     },
     place: (copyId: string): InkCopyPlace | undefined =>
       readInkPlace(placeRead, copyId),
-    renderPassageSvg: (passage: InkPassage, options?: any) =>
+    renderPassageSvg: (passage: InkPassage, options?: InkPassageSvgOptions) =>
       renderInkPassageSvgFor(editor, read, passage, options),
     round: (id: string): InkRoundRecord | undefined => {
       const digitized = version(DIGITIZED);
@@ -624,7 +620,7 @@ export const createBaseInkUpdate = (
       throw new RangeError('bindStrokeText requires finite startMs and endMs.');
     }
 
-    const entry = nodesById(tx, input.blockId);
+    const entry = findBlockById(tx, input.blockId);
 
     if (!entry) {
       throw new Error(
@@ -632,7 +628,7 @@ export const createBaseInkUpdate = (
       );
     }
 
-    const textSnapshot = input.textSnapshot ?? nodeText(entry.node);
+    const textSnapshot = input.textSnapshot ?? collectNodeText(entry.node);
     const id = input.id ?? input.blockId;
 
     recordSet(tx, INK_STROKE_TEXT_RECORD_SET, id, {
@@ -661,8 +657,6 @@ export const createBaseInkUpdate = (
     });
 
     if (toDrop.length === 0) return [];
-
-    tx.history.skip();
 
     const dropSet = new Set(toDrop);
     const candidateCopies = new Set<string>();
@@ -732,7 +726,7 @@ export const createBaseInkUpdate = (
       const nextId = `m_${nanoid()}`;
 
       recordSet(tx, MARKS, nextId, {
-        ...record,
+        ...(record as Props),
         at: Date.now(),
         author,
         points: encodeSamples(shiftedSamples),
@@ -764,7 +758,7 @@ export const createBaseInkUpdate = (
 
       if (
         !canMutateLiveMark(editor, digitized, id, record) ||
-        !input.blocks.every((block) => nodesById(tx, block.block))
+        !input.blocks.every((block) => findBlockById(tx, block.block))
       ) {
         continue;
       }
@@ -794,8 +788,8 @@ export const createBaseInkUpdate = (
     }
 
     if (supersededCopies.size > 0) {
-      const { undos, redos } = historySnapshot(editor);
-      if (!undos.length && !redos.length) {
+      const history = historyOf(editor);
+      if (!history?.canUndo && !history?.canRedo) {
         pruneUnreferencedCopies(tx, supersededCopies);
       }
     }
@@ -828,8 +822,7 @@ export const createBaseInkUpdate = (
       const has = readRecord(digitized, id) !== undefined;
 
       if (metaPayload !== null) {
-        recordSet(tx, DIGITIZED, id, metaPayload);
-        recordInkDigitization(tx.getValue(), id);
+        recordSet(tx, DIGITIZED, id, metaPayload as Props);
       } else if (value === true) {
         if (
           !has ||
@@ -843,16 +836,14 @@ export const createBaseInkUpdate = (
     }
   },
   setStrokeTextMode: (blockId: string, mode: InkStrokeTextMode): boolean => {
-    const store = getValueRecords(tx.getValue());
+    const store = getValueRecords(docValueOf(tx));
     const set = readRecord(store, INK_STROKE_TEXT_RECORD_SET);
     const ids = readStrokeTextRecordIdsByBlock(set, blockId);
     const recordId = ids[0];
 
     if (!recordId) return false;
 
-    recordPatch(tx, INK_STROKE_TEXT_RECORD_SET, recordId, {
-      set: { mode },
-    });
+    recordPatch(tx, INK_STROKE_TEXT_RECORD_SET, recordId, { mode });
 
     return true;
   },
@@ -862,7 +853,7 @@ export const createBaseInkUpdate = (
   ): InkRoundRecord | null => {
     const status: 'approved' | 'pending' =
       options?.status === 'approved' ? 'approved' : 'pending';
-    const store = getValueRecords(tx.getValue());
+    const store = getValueRecords(docValueOf(tx));
     const marks = readRecord(store, MARKS);
     const validMarkIds = [...new Set(markIds)].filter(
       (id) => readRecord(marks, id) !== undefined
@@ -890,7 +881,7 @@ export const createBaseInkUpdate = (
     });
   },
   unbindStrokeText: (blockId: string): boolean => {
-    const store = getValueRecords(tx.getValue());
+    const store = getValueRecords(docValueOf(tx));
     const set = readRecord(store, INK_STROKE_TEXT_RECORD_SET);
     const ids = readStrokeTextRecordIdsByBlock(set, blockId);
 
@@ -910,15 +901,20 @@ export const createBaseInkUpdate = (
     const { set, unset } = parsed;
     const { digitized, marks } = readTxInkSets(tx);
     const updated: string[] = [];
+    const flatPatch: Record<string, Json> = {};
+
+    for (const [k, v] of Object.entries(set)) {
+      flatPatch[k] = v as Json;
+    }
+    for (const k of unset) {
+      flatPatch[k] = null;
+    }
 
     for (const id of new Set(ids)) {
       if (!canMutateLiveMark(editor, digitized, id, readRecord(marks, id))) {
         continue;
       }
-      recordPatch(tx, MARKS, id, {
-        ...(Object.keys(set).length > 0 ? { set } : {}),
-        ...(unset.length > 0 ? { unset } : {}),
-      });
+      recordPatch(tx, MARKS, id, flatPatch);
       updated.push(id);
     }
 

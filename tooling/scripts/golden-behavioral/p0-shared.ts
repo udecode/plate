@@ -1,65 +1,62 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import {
+  createEditor,
+  definePlugin,
+  getLinkHref,
+  type NodeJSON,
+} from 'platejs';
+import { mountEditor } from 'platejs/dom';
+import { LockPlugin } from 'platejs/lock';
+import { nodeView, Plate, PlateView, usePluginStore } from 'platejs/react';
+import { renderStaticHtml } from 'platejs/static';
 
 export type RegisterP0Case = (
   name: string,
   fn: () => Promise<void> | void
 ) => void;
 
-const CWD = process.cwd();
-const isFinal =
-  !existsSync(resolve(CWD, 'packages/plitejs/package.json')) &&
-  !existsSync(resolve(CWD, 'packages/platejs/src/vnext/core/index.ts'));
-const vnextBase = isFinal
-  ? resolve(CWD, 'packages/platejs/src')
-  : resolve(CWD, 'packages/platejs/src/vnext');
-
-const core = await import(resolve(vnextBase, 'core/index.ts'));
-const renderSpec = await import(resolve(vnextBase, 'core/render-spec.ts'));
-const history = await import(resolve(vnextBase, 'history/index.ts'));
-const dom = await import(resolve(vnextBase, 'dom/index.ts'));
-const domCreateDom = await import(resolve(vnextBase, 'dom/create-dom.ts'));
-const domHtmlRender = await import(resolve(vnextBase, 'html/engine/render.ts'));
-const domHighlights = await import(resolve(vnextBase, 'dom/decorations.ts'));
-const react = await import(resolve(vnextBase, 'react/index.ts'));
-const staticMod = await import(resolve(vnextBase, 'static/index.ts'));
-const lockMod = await import(resolve(vnextBase, 'features/lock/index.ts'));
-
-export const {
-  cloneValue,
-  createDocumentSession,
+export {
   createEditor,
   definePlugin,
-  extractSlice,
-  HistoryReplayPort,
-  HOOK_BEFORE_COMMIT,
-  transformTextSplice,
-} = core;
-
-export const { sanitizeUrl } = renderSpec;
-
-export const { HistoryPlugin } = history;
-
-export const { mountEditor } = dom;
-export const { createBlockElement } = domCreateDom;
-export const { renderNodesBatchHtml } = domHtmlRender;
-export const { createHighlightDecorationDriver } = domHighlights;
-
-export const {
-  bindWidget,
-  getBoundWidget,
-  getBoundWidgetMap,
+  LockPlugin,
+  mountEditor,
+  nodeView,
   Plate,
   PlateView,
-  usePluginState,
-} = react;
+  renderStaticHtml,
+  usePluginStore,
+};
 
-export const { renderStaticHtml } = staticMod;
-export const { LockPlugin } = lockMod;
+export const sanitizeUrl = (url: string): string | null =>
+  getLinkHref(url) ?? null;
 
-export const p = (text: string) => ({
+export const p = (text: string): NodeJSON => ({
   children: [{ text }],
   type: 'paragraph',
 });
+
+export const mustPoint = <
+  D extends {
+    point(
+      path: readonly number[],
+      offset: number,
+      root?: string
+    ): {
+      readonly pos: number;
+      readonly root?: string;
+      readonly assoc: -1 | 1;
+    } | null;
+  },
+>(
+  doc: D,
+  path: readonly number[],
+  offset: number,
+  root?: string
+) => {
+  const pt = doc.point(path, offset, root);
+  if (!pt) {
+    throw new Error(`Missing point at [${path.join(',')}]:${offset}`);
+  }
+  return pt;
+};
 
 export const jsScheme = 'javascript';

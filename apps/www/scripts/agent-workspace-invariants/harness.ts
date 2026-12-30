@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 
 export type Violation = Readonly<{
   caseId: string;
@@ -39,7 +39,7 @@ export const createInvariantRunner = (caseFilter: string | null) => {
   return { check, lawCounts, violations };
 };
 
-export const makeDoc = (text: string, id = 'p1'): EditorDocumentValue => ({
+export const makeDoc = (text: string, id = 'p1'): DocumentJSON => ({
   children: [{ children: [{ text }], id, type: 'paragraph' }],
 });
 

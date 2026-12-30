@@ -110,7 +110,7 @@ export function openBlockNoteDocument(rawBlocks: unknown) {
 BlockNote blocks carry two separate child slots: inline `content` and nested block `children`. `ctx.convertChildren(node.content)` runs inline conversion and `ctx.convertChildren(node.children)` runs block conversion. Read `props` and convert both slots when present so unread-field tracking stays lossless:
 
 ```ts showLineNumbers title="src/migrations/blocknote-custom.ts"
-import { definePlugin, nodeSchema, property } from 'platejs';
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
 import {
   importBlockNote,
   type ExternalNodeMapper,
@@ -122,8 +122,9 @@ export const AlertBlockPlugin = definePlugin({
     nodeSchema(
       {
         content: 'block+',
+        defaults: { tone: 'info' },
         properties: {
-          tone: property.string({ default: 'info' }),
+          tone: { kind: 'string' },
         },
         type: 'alertBlock',
       },

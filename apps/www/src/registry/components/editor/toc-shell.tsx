@@ -3,9 +3,9 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import {
+  elementOf,
   isElementNode,
-  isValidBookmarkSlug,
-  nodesGet,
+  nodeOf,
   tocHeadings,
   tocPageOfHeading,
   TocPlugin,
@@ -14,6 +14,7 @@ import type { LayoutIntrospector } from 'platejs/pagination';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 import { buttonVariants } from '@/components/ui/button';
+import { getHeadingAnchorId } from '@/registry/components/editor/basic-blocks-spec';
 
 const headingItemVariants = cva(
   'flex h-auto w-full items-baseline justify-between gap-2 rounded-sm px-0.5 py-1.5 text-start font-medium text-muted-foreground',
@@ -36,20 +37,18 @@ const indentLevels = [1, 2, 3, 4, 5, 6] as const;
 export function TocElementStatic({
   layoutIntrospector,
   ...props
-}: EditorElementProps<typeof TocPlugin> & {
+}: EditorElementProps & {
   layoutIntrospector?: LayoutIntrospector | null;
 }) {
   const allHeadings = tocHeadings(props.editor);
-  const leadingEntry =
+  const leadingBlock =
     allHeadings.length >= 2 &&
     allHeadings[0].level === 1 &&
     allHeadings.every((item, index) => index === 0 || item.level > 1)
-      ? nodesGet(props.editor, allHeadings[0].key)
-      : undefined;
+      ? elementOf(props.editor, allHeadings[0].key)
+      : null;
   const headingList =
-    leadingEntry && leadingEntry[1].length === 1 && leadingEntry[1][0] === 0
-      ? allHeadings.slice(1)
-      : allHeadings;
+    leadingBlock && leadingBlock.at === 0 ? allHeadings.slice(1) : allHeadings;
   const minLevel =
     headingList.length > 0
       ? Math.min(...headingList.map((item) => item.level))
@@ -60,22 +59,18 @@ export function TocElementStatic({
       <nav aria-label="Table of contents">
         {headingList.length > 0 ? (
           headingList.map((item) => {
-            const entry = nodesGet(props.editor, item.key);
-            const headingNode =
-              entry && isElementNode(entry[0]) ? entry[0] : undefined;
-            const anchorHref = isValidBookmarkSlug(headingNode?.bookmark)
-              ? `#${headingNode.bookmark}`
-              : headingNode?.id
-                ? `#heading-${encodeURIComponent(headingNode.id)}`
-                : undefined;
+            const node = nodeOf(props.editor, item.key);
+            const headingNode = node && isElementNode(node) ? node : undefined;
+            const anchorId = getHeadingAnchorId(headingNode, item.key);
+            const anchorHref = anchorId ? `#${anchorId}` : undefined;
             const levelClassName = headingItemVariants({
               level: indentLevels[item.level - minLevel] ?? 1,
             });
             const pageNumber =
-              layoutIntrospector !== undefined
-                ? (tocPageOfHeading(props.editor, item.key, layoutIntrospector)
-                    ?.displayPageNumber ?? null)
-                : (item.pageNumber ?? null);
+              tocPageOfHeading(props.editor, item.key, layoutIntrospector)
+                ?.displayPageNumber ??
+              item.pageNumber ??
+              null;
 
             return anchorHref ? (
               <a

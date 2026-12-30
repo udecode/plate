@@ -2,14 +2,14 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 
-import { useIsomorphicLayoutEffect } from '../../react/dom-state';
-import type { Editor } from '../../react/primitives';
+import type { Editor } from '../../core';
 import {
   type AIContextRecordProvider,
   type AIContextRecordRef,
@@ -51,6 +51,9 @@ import {
   type WorkspaceAiToolsField,
   type WorkspaceContextPage,
 } from '../workspace';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /** Structural Workspace AI turn request accepted by `useWorkspaceAiSession().respond`. */
 type WorkspaceAiSessionTurnRequest<

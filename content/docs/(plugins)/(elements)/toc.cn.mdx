@@ -36,7 +36,7 @@ TOC 使用 editor 作用域内的 `NodeKey` 跟踪标题，而非持久化元素
 将套件加入插件列表：
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { TocKit } from '@/components/editor/toc';
 
 const editor = createEditor({
@@ -64,7 +64,7 @@ npm install platejs
 在创建编辑器时，将 `TocPlugin` 和 `HeadingPlugin` 加入 Plate 插件数组。
 
 ```tsx
-import { createEditor, HeadingPlugin, TocPlugin } from 'platejs/react';
+import { createEditor, HeadingPlugin, TocPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -83,20 +83,31 @@ const editor = createEditor({
 import {
   createEditor,
   HeadingPlugin,
-  nodeView,
   TocPlugin,
+} from 'platejs';
+import {
+  type EditorElementProps,
+  nodeView,
 } from 'platejs/react';
 import { TocElement } from '@/components/editor/toc';
 import { HeadingElement } from '@/components/editor/heading';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     HeadingPlugin,
-        nodeView({ spec: (element) => HeadingElement.domSpec({ element }), type: HeadingPlugin.key }),
-        TocPlugin,
-        nodeView({ component: (props) => <TocElement {...props} topOffset={80} isScroll />, hydrate: 'eager', type: TocPlugin.key })
-    ],
+    nodeView({
+      component: HeadingElement,
+      type: HeadingPlugin.key,
+    }),
+    TocPlugin,
+    nodeView({
+      component: (props: EditorElementProps) => (
+        <TocElement {...props} topOffset={80} isScroll />
+      ),
+      type: TocPlugin.key,
+    }),
+  ],
 });
 ```
 
@@ -118,12 +129,13 @@ const editor = createEditor({
 
 ### 滚动容器设置
 
-使用 [EditorContainer](/docs/components/editor) 作为编辑器的滚动区域。
-对于自定义布局，在 `<EditorRoot>` 内渲染 `EditorContainer` 并为其添加滚动样式。
-`EditorContainer` 会将该区域注册到编辑器。
+使用 [Editor](/docs/components/editor) 的滚动容器 作为编辑器的滚动区域。
+对于自定义布局，在 `<EditorRoot>` 内渲染 滚动容器 并为其添加滚动样式。
+滚动容器 会将该区域注册到编辑器。
 
 ```tsx
-import { EditorContainer, PlateView } from 'platejs/react';
+import { EditorContainer } from '@/components/editor/editor';
+import { EditorRoot, PlateView } from 'platejs/react';
 
 function Layout() {
   return (
@@ -155,7 +167,7 @@ export const appTocOptions: TocPluginOptions = {
 在客户端 `toc` 文件中配置 `TocPlugin`：
 
 ```tsx title="components/editor/toc.tsx"
-import { TocPlugin } from 'platejs/react';
+import { TocPlugin } from 'platejs';
 import { appTocOptions } from '@/components/editor/app-toc-plugin';
 
 export const TocKit = [
@@ -278,7 +290,7 @@ tocInsert(editor);
   <APIItem name="editor" type="Editor | EditorTransaction">
     目标编辑器或事务。
   </APIItem>
-  <APIItem name="props" type="NodeProps<ElementOf<typeof TocPlugin>>" optional>
+  <APIItem name="props" type="Partial<ElementNode>" optional>
     初始目录元素属性。
   </APIItem>
   <APIItem name="options" type="NodeInsertNodesOptions" optional>

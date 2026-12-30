@@ -1,17 +1,21 @@
 import {
-  blockAt,
-  blockCount as plateBlockCount,
-  childrenGet,
-  type Descendant,
   type ElementNode,
   isElementNode,
-  nodeText,
-  type Path,
+  type NodeJSON,
+  valueOf,
 } from '../../core';
 import {
   type AIContextRecordRef,
   collectRecordRefsFromVisibleBlock,
 } from './aiRecords.internal';
+import {
+  type IndexPath as Path,
+  isInlineElement,
+  isVoidElement,
+  normalizeRoot,
+  plainTextOfNode,
+  readRootChildrenFromDoc,
+} from './aiTree.internal';
 import {
   createProposedBlockContext,
   DEFAULT_FIND_LIMIT,
@@ -49,7 +53,9 @@ export const runRead = (
   const {
     blockAdapters,
     editor,
+    effectiveLens,
     isRootHidden,
+    lensOption,
     makeError,
     pinnedRoot,
     readBlockRevision,
@@ -57,6 +63,7 @@ export const runRead = (
     recordProviders,
   } = ctx;
 
+  const normalizedRoot = normalizeRoot(pinnedRoot);
   const outline = input.outline === true;
   const includeSelection = input.includeSelection === true;
   const limit =
@@ -114,6 +121,12 @@ export const runRead = (
       []
     );
   }
+
+  const rawDoc = valueOf(editor);
+  const visibleDoc = effectiveLens
+    ? effectiveLens.projectValue(rawDoc)
+    : rawDoc;
+  const visibleChildren = readRootChildrenFromDoc(visibleDoc, normalizedRoot);
 
   const proposedContext = createProposedBlockContext(editor, pinnedRoot);
   const selectionInfo = includeSelection
@@ -189,7 +202,7 @@ export const runRead = (
         params.path,
         params.id,
         recordProviders,
-        resolveBlockId,
+        (ed, node) => resolveBlockId(ed, node, params.path, normalizedRoot),
         seenRecordRefKeys,
         collectedRecordRefs
       );
@@ -202,7 +215,7 @@ export const runRead = (
         ...(includedData !== undefined ? { data: includedData } : {}),
         id: params.id,
         ...(params.level !== undefined ? { level: params.level } : {}),
-        locked: isAIPathNonWritable(editor, params.path),
+        locked: isAIPathNonWritable(editor, params.path, normalizedRoot),
         markdown,
         ...(openComments > 0 ? { openComments } : {}),
         revision: params.revision,
@@ -219,12 +232,12 @@ export const runRead = (
     let nextVisibleCursor = startIndex;
     let pageDone = false;
 
-    const walkOutline = (nodes: readonly Descendant[], parentPath: Path) => {
+    const walkOutline = (nodes: readonly NodeJSON[], parentPath: Path) => {
       for (let index = 0; index < nodes.length; index += 1) {
         const child = nodes[index];
 
         if (!child || !isElementNode(child)) continue;
-        if (editor.state.schema.isInline(child)) continue;
+        if (isInlineElement(editor.state, child)) continue;
 
         const path: Path = [...parentPath, index];
         const dirty = isBlockPotentiallyDirty(child, path, proposedContext);
@@ -233,7 +246,7 @@ export const runRead = (
           : resolveHeadingLevel(editor, child);
         const recurse = () => {
           if (
-            !editor.state.schema.isVoid(child) &&
+            !isVoidElement(editor.state, child) &&
             child.children.some((item) => isElementNode(item))
           ) {
             walkOutline(child.children, path);
@@ -246,7 +259,14 @@ export const runRead = (
         }
 
         const proposed = dirty
-          ? getProposedBlock(editor, child, path, pinnedRoot, proposedContext)
+          ? getProposedBlock(
+              editor,
+              child,
+              path,
+              pinnedRoot,
+              proposedContext,
+              lensOption
+            )
           : child;
 
         if (!proposed) continue;
@@ -262,10 +282,20 @@ export const runRead = (
               pageDone = true;
               nextVisibleCursor = visibleIndex;
             } else {
-              const blockId = resolveBlockId(editor, child);
+              const blockId = resolveBlockId(
+                editor,
+                child,
+                path,
+                normalizedRoot
+              );
               const status = tryPushBlock({
                 allowData: false,
-                fullMarkdown: serializeBlockMarkdown(editor, proposed).markdown,
+                fullMarkdown: serializeBlockMarkdown(
+                  editor,
+                  proposed,
+                  lensOption,
+                  normalizedRoot
+                ).markdown,
                 id: blockId,
                 level,
                 path,
@@ -290,7 +320,7 @@ export const runRead = (
       }
     };
 
-    walkOutline(childrenGet(editor), []);
+    walkOutline(visibleChildren, []);
     const more = Math.max(0, visibleCount - nextVisibleCursor);
 
     return makeReadResult(
@@ -304,14 +334,15 @@ export const runRead = (
 
   if (blockIds) {
     for (const blockId of blockIds) {
-      const entry = findBlockById(editor, blockId);
+      const entry = findBlockById(editor, blockId, normalizedRoot, lensOption);
       const proposed = entry
         ? getProposedBlock(
             editor,
             entry[0],
             entry[1],
             pinnedRoot,
-            proposedContext
+            proposedContext,
+            lensOption
           )
         : null;
 
@@ -331,7 +362,12 @@ export const runRead = (
         break;
       }
 
-      const fullMarkdown = serializeBlockMarkdown(editor, proposed).markdown;
+      const fullMarkdown = serializeBlockMarkdown(
+        editor,
+        proposed,
+        lensOption,
+        normalizedRoot
+      ).markdown;
       const projectedData = safeReadBlockData(editor, proposed, blockAdapters);
       const dataChars = projectedData
         ? JSON.stringify(projectedData).length
@@ -361,7 +397,12 @@ export const runRead = (
       }
 
       totalChars += sliced.length + (includedData ? dataChars : 0);
-      const resolvedBlockId = resolveBlockId(editor, node);
+      const resolvedBlockId = resolveBlockId(
+        editor,
+        node,
+        path,
+        normalizedRoot
+      );
 
       if (hasRecordProviders && recordProviders) {
         collectRecordRefsFromVisibleBlock(
@@ -370,7 +411,7 @@ export const runRead = (
           path,
           resolvedBlockId,
           recordProviders,
-          resolveBlockId,
+          (ed, n) => resolveBlockId(ed, n, path, normalizedRoot),
           seenRecordRefKeys,
           collectedRecordRefs
         );
@@ -382,7 +423,7 @@ export const runRead = (
         Object.freeze({
           ...(includedData !== undefined ? { data: includedData } : {}),
           id: resolvedBlockId,
-          locked: isAIPathNonWritable(editor, path),
+          locked: isAIPathNonWritable(editor, path, normalizedRoot),
           markdown: sliced,
           ...(openComments > 0 ? { openComments } : {}),
           revision: readBlockRevision(node, blockId),
@@ -402,25 +443,39 @@ export const runRead = (
   }
 
   const startIndex = parseCursorIndex(input.cursor) ?? 0;
-  const blockCount = plateBlockCount(editor);
+  const blockCount = visibleChildren.length;
+
+  const resolveRawPath = (child: ElementNode, fallbackIndex: number): Path => {
+    if (typeof child.id === 'string' && child.id.length > 0) {
+      const found = findBlockById(editor, child.id, normalizedRoot, lensOption);
+      if (found) return found[1];
+    }
+    return [fallbackIndex];
+  };
 
   if (proposedContext.dirtyTopLevelIndices === null) {
     let nextIndex = Math.min(startIndex, blockCount);
 
     for (; nextIndex < blockCount; nextIndex += 1) {
       if (blocks.length >= limit) break;
-      const child = blockAt(editor, nextIndex);
+      const child = visibleChildren[nextIndex];
 
       if (!child || !isElementNode(child)) continue;
 
-      const blockId = resolveBlockId(editor, child);
+      const rawPath = resolveRawPath(child, nextIndex);
+      const blockId = resolveBlockId(editor, child, rawPath, normalizedRoot);
       const status = tryPushBlock({
         allowData: true,
         collectNode: child,
-        fullMarkdown: serializeBlockMarkdown(editor, child).markdown,
+        fullMarkdown: serializeBlockMarkdown(
+          editor,
+          child,
+          lensOption,
+          normalizedRoot
+        ).markdown,
         id: blockId,
         nodeForData: child,
-        path: [nextIndex],
+        path: rawPath,
         revision: readBlockRevision(child, blockId),
         sliceOffset: offset,
         type: child.type,
@@ -445,60 +500,77 @@ export const runRead = (
     );
   }
 
+  const projectedDoc = proposedContext.projectedDoc
+    ? effectiveLens
+      ? effectiveLens.projectValue(proposedContext.projectedDoc)
+      : proposedContext.projectedDoc
+    : visibleDoc;
+  const projectedChildren = readRootChildrenFromDoc(
+    projectedDoc,
+    normalizedRoot
+  );
+  const rawById = new Map<string, ElementNode>();
+  const visibleById = new Map<string, ElementNode>();
+  if (effectiveLens) {
+    for (const child of readRootChildrenFromDoc(rawDoc, normalizedRoot)) {
+      if (isElementNode(child) && typeof child.id === 'string' && child.id) {
+        rawById.set(child.id, child);
+      }
+    }
+    for (const child of visibleChildren) {
+      if (isElementNode(child) && typeof child.id === 'string' && child.id) {
+        visibleById.set(child.id, child);
+      }
+    }
+  }
+
   let visibleCount = 0;
   let nextVisibleCursor = startIndex;
   let pageDone = false;
 
-  for (let index = 0; index < blockCount; index += 1) {
-    const child = blockAt(editor, index);
+  for (let index = 0; index < projectedChildren.length; index += 1) {
+    const rawProjected = projectedChildren[index];
 
-    if (!child || !isElementNode(child)) continue;
+    if (!rawProjected || !isElementNode(rawProjected)) continue;
 
-    const path: Path = [index];
-    const proposed = getProposedBlock(
-      editor,
-      child,
-      path,
-      pinnedRoot,
-      proposedContext
-    );
+    let projected = rawProjected;
+    if (
+      effectiveLens &&
+      typeof rawProjected.id === 'string' &&
+      rawProjected.id.length > 0 &&
+      rawById.has(rawProjected.id)
+    ) {
+      const visibleBase = visibleById.get(rawProjected.id);
+      if (!visibleBase) continue;
+      const rawBase = rawById.get(rawProjected.id);
+      if (
+        rawBase &&
+        plainTextOfNode(rawBase) !== plainTextOfNode(visibleBase)
+      ) {
+        // Keep base-masked text fail-closed so pending proposals cannot split a masked PII span.
+        projected = visibleBase;
+      }
+    }
 
-    if (!proposed) continue;
+    const baseEntry =
+      typeof projected.id === 'string' && projected.id.length > 0
+        ? findBlockById(editor, projected.id, normalizedRoot, lensOption)
+        : null;
+    if (
+      effectiveLens &&
+      typeof projected.id === 'string' &&
+      rawById.has(projected.id) &&
+      !baseEntry
+    ) {
+      continue;
+    }
+    const rawPath = baseEntry ? baseEntry[1] : [index];
+    const baseNode = baseEntry ? baseEntry[0] : projected;
 
     const visibleIndex = visibleCount;
-
     visibleCount += 1;
 
     if (visibleIndex < startIndex || pageDone) {
-      if (pageDone) {
-        let remaining = blockCount - (index + 1);
-        const dirty = proposedContext.dirtyTopLevelIndices;
-
-        if (dirty) {
-          for (const dirtyIndex of dirty) {
-            if (dirtyIndex <= index || dirtyIndex >= blockCount) {
-              continue;
-            }
-            const dirtyChild = blockAt(editor, dirtyIndex);
-
-            if (
-              !dirtyChild ||
-              !isElementNode(dirtyChild) ||
-              !getProposedBlock(
-                editor,
-                dirtyChild,
-                [dirtyIndex],
-                pinnedRoot,
-                proposedContext
-              )
-            ) {
-              remaining -= 1;
-            }
-          }
-        }
-        visibleCount += Math.max(0, remaining);
-        break;
-      }
       continue;
     }
 
@@ -508,17 +580,22 @@ export const runRead = (
       continue;
     }
 
-    const blockId = resolveBlockId(editor, child);
+    const blockId = resolveBlockId(editor, baseNode, rawPath, normalizedRoot);
     const status = tryPushBlock({
       allowData: true,
-      collectNode: proposed,
-      fullMarkdown: serializeBlockMarkdown(editor, proposed).markdown,
+      collectNode: projected,
+      fullMarkdown: serializeBlockMarkdown(
+        editor,
+        projected,
+        lensOption,
+        normalizedRoot
+      ).markdown,
       id: blockId,
-      nodeForData: proposed,
-      path,
-      revision: readBlockRevision(child, blockId),
+      nodeForData: projected,
+      path: rawPath,
+      revision: readBlockRevision(baseNode, blockId),
       sliceOffset: offset,
-      type: child.type,
+      type: projected.type,
     });
 
     if (status === 'full') {
@@ -551,7 +628,9 @@ export const runFind = (
 ): EditorFindResult => {
   const {
     editor,
+    effectiveLens,
     isRootHidden,
+    lensOption,
     pinnedRoot,
     readBlockRevision,
     readCurrentRevision,
@@ -569,11 +648,17 @@ export const runFind = (
     });
   }
 
+  const normalizedRoot = normalizeRoot(pinnedRoot);
+  const rawDoc = valueOf(editor);
+  const visibleDoc = effectiveLens
+    ? effectiveLens.projectValue(rawDoc)
+    : rawDoc;
+  const visibleChildren = readRootChildrenFromDoc(visibleDoc, normalizedRoot);
+
   const query = input.query as string;
   const limit = (input.limit as number | undefined) ?? DEFAULT_FIND_LIMIT;
   const lowerQuery = query.toLowerCase();
-  const isReadOnly = editor.state.readOnly;
-  const blockCount = plateBlockCount(editor);
+  const isReadOnly = editor.readOnly;
   const proposedContext = createProposedBlockContext(editor, pinnedRoot);
   const matches: Array<
     Readonly<{
@@ -585,24 +670,29 @@ export const runFind = (
   > = [];
   let truncated = false;
 
-  for (let index = 0; index < blockCount; index += 1) {
-    const child = blockAt(editor, index);
+  for (let index = 0; index < visibleChildren.length; index += 1) {
+    const child = visibleChildren[index];
 
     if (!child || !isElementNode(child)) continue;
 
-    const path: Path = [index];
+    const found =
+      typeof child.id === 'string' && child.id.length > 0
+        ? findBlockById(editor, child.id, normalizedRoot, lensOption)
+        : null;
+    const path: Path = found ? found[1] : [index];
 
     const proposed = getProposedBlock(
       editor,
       child,
       path,
       pinnedRoot,
-      proposedContext
+      proposedContext,
+      lensOption
     );
 
     if (!proposed) continue;
 
-    const text = nodeText(proposed);
+    const text = plainTextOfNode(proposed);
     const hitIndex = text.toLowerCase().indexOf(lowerQuery);
 
     if (hitIndex === -1) continue;
@@ -617,14 +707,15 @@ export const runFind = (
       text.length,
       hitIndex + query.length + FIND_EXCERPT_RADIUS
     );
-    const blockId = resolveBlockId(editor, child);
+    const blockId = resolveBlockId(editor, child, path, normalizedRoot);
 
     matches.push(
       Object.freeze({
         blockId,
         excerpt: text.slice(excerptStart, excerptEnd),
         revision: readBlockRevision(child, blockId),
-        writable: !isReadOnly && !isAIPathNonWritable(editor, path),
+        writable:
+          !isReadOnly && !isAIPathNonWritable(editor, path, normalizedRoot),
       })
     );
   }

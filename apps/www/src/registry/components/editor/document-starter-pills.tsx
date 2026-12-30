@@ -2,20 +2,27 @@
 
 import { cn } from 'cn';
 import {
-  ParagraphPlugin,
+  hasEdits,
+  hasPlugin,
   isElementNode,
   isTextNode,
-  nodeText,
-  childrenGet,
-  getEditableElement,
-  rootGet,
-  rootsGet,
+  type NodeJSON,
+  ParagraphPlugin,
   pluginElementType,
-  hasPlugin,
+  valueOf,
 } from 'platejs';
-import { AuthoredPlugin, authoredGroups } from 'platejs/authored';
-import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
+import { AuthoredPlugin, authoredChanges } from 'platejs/authored';
+import { getEditableElement } from 'platejs/dom';
+import {
+  type Editor,
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
+} from 'platejs/react';
 import * as React from 'react';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export type DocumentStarterItem = Readonly<{
   icon?: React.ReactNode;
@@ -30,17 +37,17 @@ export type DocumentStarterItem = Readonly<{
  * instead of the primary one.
  */
 export function isBlankDocumentEditor(editor: Editor, root?: string): boolean {
-  if (editor.state.readOnly) return false;
-  if (hasPlugin(editor, AuthoredPlugin) && authoredGroups(editor).length > 0) {
+  if (editor.readOnly) return false;
+  if (hasPlugin(editor, AuthoredPlugin) && authoredChanges(editor).length > 0) {
     return false;
   }
 
   const children =
     root && root !== 'main'
-      ? rootsGet(editor).some((entry) => entry.root === root)
-        ? rootGet(editor, root)
+      ? editor.doc.roots().includes(root)
+        ? (valueOf(editor).roots?.[root] ?? null)
         : null
-      : childrenGet(editor);
+      : valueOf(editor).children;
 
   if (children?.length !== 1) return false;
 
@@ -65,19 +72,21 @@ export const DOCUMENT_STARTER_PILL_CLASS_NAME =
  */
 export function useBlankDocumentStarters(root?: string): boolean {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const blank = useEditorSelector(
     (current) => isBlankDocumentEditor(current, root),
-    { dependsOn: ['document', 'readOnly', 'authored'] }
+    {}
   );
   const [typing, setTyping] = React.useState(false);
 
   React.useEffect(() => {
+    const viewChoice = root ? { root } : undefined;
     const ownerDocument =
-      getEditableElement(editor, root)?.ownerDocument ?? document;
+      getEditableElement(editor, viewChoice)?.ownerDocument ?? document;
     const ownerView = ownerDocument.defaultView;
     const insideEditable = (event: Event) =>
       event.target instanceof Node &&
-      Boolean(getEditableElement(editor, root)?.contains(event.target));
+      Boolean(getEditableElement(editor, viewChoice)?.contains(event.target));
     let composing = false;
     let resetHandle: number | null = null;
 
@@ -132,8 +141,8 @@ export function useBlankDocumentStarters(root?: string): boolean {
         setTyping(false);
       }
     };
-    const unsubscribe = editor.subscribeCommit((commit) => {
-      if (commit.changed.hasAny('document')) {
+    const unsubscribe = editor.subscribe((commit) => {
+      if (hasEdits(commit)) {
         cancelPendingReset();
         setTyping(false);
       }
@@ -166,7 +175,7 @@ export function useBlankDocumentStarters(root?: string): boolean {
     };
   }, [editor, root]);
 
-  return blank && !typing;
+  return !readOnly && blank && !typing;
 }
 
 /**

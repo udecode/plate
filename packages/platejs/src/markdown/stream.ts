@@ -1,21 +1,19 @@
 import {
-  ContentSlice,
-  type Descendant,
   type Editor,
   type ElementNode,
   hasPlugin,
   isElementNode,
   isTextNode,
-  sameValue,
+  type NodeJSON as Descendant,
   type TextNode,
 } from '../core';
-import { countWork } from '../core/ports';
 import {
   assertErrorFirstDiagnostics,
   assertOptionsObject,
   resolveLossPolicy,
   resolveTextParseLimits,
 } from '../interchange/conversion-laws';
+import { sameValue } from '../interchange/json-helpers';
 import {
   MarkdownDiagnostics,
   reportMarkdownByteLimit,
@@ -218,15 +216,13 @@ const fillGap = (
   [block, ...rest]: readonly Descendant[],
   { content }: Gap
 ): readonly Descendant[] => {
-  const [first, ...others] = (block as ElementNode).children;
+  const el = block as ElementNode;
+  const [first, ...others] = el.children;
   const children =
     typeof content === 'string'
       ? [Object.freeze({ text: content + (first as TextNode).text })]
       : [first, ...content, ...others];
-  return [
-    Object.freeze({ ...block, children: Object.freeze(children) }),
-    ...rest,
-  ];
+  return [Object.freeze({ ...el, children: Object.freeze(children) }), ...rest];
 };
 
 /** Creates a stateful incremental Markdown stream bound to `editor`. */
@@ -314,8 +310,6 @@ export const markdownStream = <V extends Value = Value>(
   ) => {
     const { gap, offset } = how.place;
     const at = malformed ? offsetOf(malformed) - offset : -1;
-    countWork('markdown.streamRead');
-    countWork('markdown.streamReadCharacter', part.length);
     if (malformed && at >= 0 && at < part.length + (gap?.offset ?? 0)) {
       diags.report(malformed);
     }
@@ -329,7 +323,7 @@ export const markdownStream = <V extends Value = Value>(
     { parts }: Read,
     diags: MarkdownDiagnostics
   ) => {
-    const { content } = ContentSlice.closed(
+    const content = Object.freeze(
       normalizeDocumentChildren(codec, nodesOf(parts))
     );
     const isValid = (nodes: readonly Descendant[]) => {
@@ -436,7 +430,7 @@ export const markdownStream = <V extends Value = Value>(
       parts && nodesOf(parts).length
         ? deliverInlineNodes(codec, parts, diags)
         : parts && [];
-    const { content } = ContentSlice.closed([...start, ...(nodes ?? [])]);
+    const content = Object.freeze([...start, ...(nodes ?? [])]);
     if (!nodes || diags.failure() || !checkFragment(codec, content, diags)) {
       return publish(diags.all(), false);
     }

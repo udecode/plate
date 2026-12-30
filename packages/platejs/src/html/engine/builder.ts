@@ -1,10 +1,10 @@
-import type { Descendant, ElementNode } from '../../core/types';
+import type { ElementNode, Json, NodeJSON as Descendant } from '../../core';
 
 export type Props = Readonly<Record<string, unknown>>;
 export type Place = (block: ElementNode, isHead: boolean) => ElementNode;
 
 interface Leaf {
-  [mark: string]: unknown;
+  [mark: string]: Json | undefined;
   text: string;
 }
 interface Line {

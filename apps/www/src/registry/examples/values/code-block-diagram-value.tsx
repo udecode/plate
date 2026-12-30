@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const codeBlockDiagramValue: Value = (
+export const codeBlockDiagramValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>Checkout Service Architecture</hheading>
     <hp>

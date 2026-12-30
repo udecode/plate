@@ -9,7 +9,7 @@ import {
   type EpochMembershipOp,
   type RatchetEpochLike,
   type RatchetEpochMember,
-  type RatchetTreeUpdatePayload,
+  type RatchetTreeUpdate,
   type ReconstructedRatchetTree,
   signRatchetEpoch,
   validateEpochDag,
@@ -39,7 +39,7 @@ const EPOCH_S = ['docId', 'spaceId', 'membersHash'] as const;
 const EPOCH_SA = ['parentEpochIds', 'revokedDeviceIds'] as const;
 const ALG = 'ed25519-x25519' as const;
 
-const SYNTHETIC_TREE: RatchetTreeUpdatePayload = {
+const SYNTHETIC_TREE: RatchetTreeUpdate = {
   activeRootIndex: 0,
   capacity: 1,
   path: [],
@@ -64,7 +64,7 @@ export const isObj = (v: unknown): v is Record<string, unknown> =>
 export const isNonNegInt = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
-export const isValidCutoff = (v: unknown): v is VersionVector =>
+const isValidCutoff = (v: unknown): v is VersionVector =>
   isObj(v) &&
   Object.entries(v).every(([k, n]) => isSafeObjectKey(k) && isNonNegInt(n));
 
@@ -135,8 +135,6 @@ function isValidEpochShape(ep: unknown): ep is KeyEpochRecord {
         (ep[k] as unknown[]).every((id) => typeof id === 'string')
     ) &&
     Array.isArray(ep.ops) &&
-    (ep.checkpointEnvelopeId === undefined ||
-      typeof ep.checkpointEnvelopeId === 'string') &&
     (ep.revokedCutoff === undefined || isValidCutoff(ep.revokedCutoff)) &&
     (ep.conflictResolutions === undefined ||
       (Array.isArray(ep.conflictResolutions) &&
@@ -162,7 +160,6 @@ async function finalizeEpoch(
   revoked: readonly string[],
   revOrExcl: readonly string[],
   createdAt?: number,
-  checkpointEnvelopeId?: string,
   revokedCutoff?: VersionVector,
   conflictResolutions?: readonly EpochConflictResolution[]
 ): Promise<KeyEpochResult> {
@@ -192,7 +189,6 @@ async function finalizeEpoch(
     parents
   );
   const base = {
-    ...(checkpointEnvelopeId !== undefined ? { checkpointEnvelopeId } : {}),
     ...(conflictResolutions?.length ? { conflictResolutions } : {}),
     createdAt: ts,
     depth,
@@ -215,7 +211,8 @@ async function finalizeEpoch(
   };
 }
 
-export async function createGenesisKeyEpochCore(
+/** Creates and signs the first epoch of the key of a document. */
+export async function createGenesisKeyEpoch(
   options: Readonly<{
     adminIdentity: DeviceIdentity;
     createdAt?: number;
@@ -264,11 +261,11 @@ export async function createGenesisKeyEpochCore(
   );
 }
 
-export async function rotateKeyEpochCore(
+/** Changes who has the key. A device that is taken out gets a last number in `revokedCutoff`. */
+export async function rotateKeyEpoch(
   options: Readonly<{
     addMembers?: readonly E2eeMemberInput[];
     adminIdentity: DeviceIdentity;
-    checkpointEnvelopeId?: string;
     createdAt?: number;
     currentMembers?: readonly E2eeEpochMember[];
     parentEpochIds?: readonly KeyEpochId[];
@@ -276,14 +273,12 @@ export async function rotateKeyEpochCore(
     previousEpochs?: readonly KeyEpochRecord[];
     revokeDeviceIds?: readonly string[];
     revokedCutoff?: VersionVector;
-    rotateLeafKeys?: Readonly<Record<string, string>>;
     trustedGenesisEpochId?: KeyEpochId;
     updateRoles?: Readonly<Record<string, E2eeMemberRole>>;
   }>
 ): Promise<KeyEpochResult> {
   const {
     adminIdentity,
-    checkpointEnvelopeId,
     createdAt,
     revokedCutoff,
     trustedGenesisEpochId: tGen,
@@ -337,13 +332,6 @@ export async function rotateKeyEpochCore(
       kind: 'set-role' as const,
       role,
     })),
-    ...Object.entries(options.rotateLeafKeys ?? {}).map(
-      ([deviceId, agreementPublicKey]) => ({
-        agreementPublicKey,
-        deviceId,
-        kind: 'rotate-leaf-key' as const,
-      })
-    ),
     ...rev.map((deviceId) => ({ deviceId, kind: 'revoke' as const })),
   ];
 
@@ -381,7 +369,6 @@ export async function rotateKeyEpochCore(
     rev,
     excludedAndRevoked(rev, res, cand),
     createdAt,
-    checkpointEnvelopeId,
     revokedCutoff,
     res.conflictResolutions
   );
@@ -513,7 +500,7 @@ export async function verifyKeyEpochGraph(
   if (!heads.length) return bad('No epoch heads');
 
   const fullRes =
-    heads.length === 1 && heads[0].epochId === lastEpId && lastRes
+    heads.length === 1 && heads[0]?.epochId === lastEpId && lastRes
       ? lastRes
       : await runDag(heads.map((h) => h.epochId));
   if ('ok' in fullRes) return fullRes;

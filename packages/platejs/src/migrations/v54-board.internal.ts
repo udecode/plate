@@ -1,12 +1,12 @@
+import type { ElementNode } from '../core';
+import type { AuthoredMark } from './authored.internal';
 import {
-  MAIN_ROOT_KEY,
-  isElementNode,
   type Descendant,
-  type ElementNode,
+  isElementNode,
+  MAIN_ROOT_KEY,
   type Path,
   type Point,
-} from '../core';
-import type { AuthoredMark } from './authored.internal';
+} from './detached.internal';
 import type { DocumentMigrationTarget } from './document-migrations';
 import { deriveDocumentValue, type Value } from './envelope.internal';
 import {
@@ -404,7 +404,7 @@ const convertScene = (
         const b = bound.get(rawId(el));
         const node: Draft = {
           children: textBlocks(b?.text ?? '', gLbl),
-          geo: el.type,
+          geo: String(el.type),
           place: placeFor(el, it.box.x + dx, it.box.y + dy),
           shapeId,
           size: { height: it.box.height, width: it.box.width },

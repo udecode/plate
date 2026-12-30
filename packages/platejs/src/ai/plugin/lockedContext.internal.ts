@@ -1,52 +1,64 @@
 import {
-  type Descendant,
+  blockOf,
+  blocksIn,
+  copySlice,
   type Editor,
+  elementOf,
   type ElementNode,
-  type Path,
-  type Range,
-  type Selection,
+  ends,
+  isCollapsed,
   isElementNode,
   isTextNode,
-  pathCommon,
-  pathCompare,
-  pathEquals,
-  pathIsAncestor,
-  pathNext,
-  pathParent,
-  pointEquals,
-  rangeEdges,
-  rangeIsExpanded,
-  selectionNodes,
-  fragmentGet,
-  nodesBlock,
-  nodesBlocks,
-  nodesGet,
-  pointsEnd,
-  pointsStart,
-  selectionGet,
-  selectionNodeEntries,
+  type NodeJSON,
+  point,
+  rangeOf,
+  type Selection,
+  selectionOf,
+  span,
+  type Span,
+  textOf,
 } from '../../core';
 import {
   getParagraphType,
   hasNonWritableAt,
   isLensPathPrunedContainer,
 } from './aiDraftRuntime.internal';
+import type { AIVisibilityLens } from './aiPolicy.internal';
+import {
+  blockAtPath,
+  type IndexPath as Path,
+  isInlineElement,
+  isNodeSelection,
+  isSpan,
+  isVoidElement,
+  normalizeRoot,
+  pathCompare,
+  pathEquals,
+  pathIsAncestor,
+  pathNext,
+  pathOfBlock,
+  pathParent,
+  selectionRootOf,
+} from './aiTree.internal';
 
 /**
  * Return `true` when the block at `path` is non-writable via a contributor
- * (such as `BaseLockPlugin`) on itself, an ancestor, an owned root, or any
- * descendant, excluding static `schema.isReadOnly` atoms.
+ * (such as `LockPlugin`) on itself, an ancestor, an owned root, or any
+ * descendant, excluding static `editor.readOnly`.
  *
  * @internal
  */
-export const isAIPathNonWritable = (editor: Editor, path: Path): boolean => {
-  const { root } = editor.state;
-
-  return hasNonWritableAt(
-    editor,
-    selectionNodes([path], { mode: 'block', ...(root ? { root } : {}) }),
-    { includeReadOnly: false }
-  );
+export const isAIPathNonWritable = (
+  editor: Editor,
+  path: Path,
+  root?: string
+): boolean => {
+  const effectiveRoot =
+    normalizeRoot(root) ?? selectionRootOf(editor.selection);
+  return hasNonWritableAt(editor, path, {
+    includeReadOnly: false,
+    ...(effectiveRoot ? { root: effectiveRoot } : {}),
+  });
 };
 
 /**
@@ -58,15 +70,17 @@ export const isAIPathNonWritable = (editor: Editor, path: Path): boolean => {
  */
 export const isAIParentPathNonWritable = (
   editor: Editor,
-  path: Path
+  path: Path,
+  root?: string
 ): boolean => {
-  const { root } = editor.state;
+  const effectiveRoot =
+    normalizeRoot(root) ?? selectionRootOf(editor.selection);
   const parentPath = path.length > 0 ? pathParent(path) : [];
 
   return hasNonWritableAt(editor, parentPath, {
     includeDescendants: false,
     includeReadOnly: false,
-    ...(root ? { root } : {}),
+    ...(effectiveRoot ? { root: effectiveRoot } : {}),
   });
 };
 
@@ -84,30 +98,14 @@ export type AISelectedBlocksResult = Readonly<{
   partialLockedContainer: boolean;
 }>;
 
-const isElementAt = (
-  editor: Editor,
-  path: Path
-): readonly [ElementNode, Path] | null => {
-  const entry = nodesGet(editor, path, { match: isElementNode });
-
-  return entry && isElementNode(entry[0]) ? [entry[0], entry[1]] : null;
-};
-
-const isContainerFullyCoveredByRange = (
-  editor: Editor,
-  containerPath: Path,
-  startPath: Path,
-  endPath: Path
-): boolean => {
-  const firstLeaf = pointsStart(editor, containerPath);
-  const lastLeaf = pointsEnd(editor, containerPath);
-
-  if (!firstLeaf || !lastLeaf) return true;
-
-  const startsAtOrBeforeFirst = pathCompare(startPath, firstLeaf.path) <= 0;
-  const endsAtOrAfterLast = pathCompare(endPath, lastLeaf.path) >= 0;
-
-  return startsAtOrBeforeFirst && endsAtOrAfterLast;
+const pathCommon = (a: Path, b: Path): number[] => {
+  const out: number[] = [];
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    if (a[i] !== b[i]) break;
+    out.push(a[i]);
+  }
+  return out;
 };
 
 /**
@@ -118,66 +116,74 @@ const isContainerFullyCoveredByRange = (
  */
 export const resolveAISelectedBlocks = (
   editor: Editor,
-  explicitSelection?: Selection | null
+  explicitSelection?: Selection | Span | null
 ): AISelectedBlocksResult => {
-  const selectedNodes =
-    explicitSelection === undefined ? selectionNodeEntries(editor) : [];
+  const rawSelection =
+    explicitSelection === undefined ? selectionOf(editor) : explicitSelection;
 
-  if (selectedNodes.length > 0) {
-    const entries: Array<readonly [ElementNode, Path]> = [];
-
-    for (const [node, path] of selectedNodes) {
-      if (isElementNode(node)) {
-        entries.push([node, path]);
-      }
-    }
-    entries.sort(([, left], [, right]) => pathCompare(left, right));
-
-    return { entries, partialLockedContainer: false };
-  }
-
-  const selection =
-    explicitSelection === undefined ? selectionGet(editor) : explicitSelection;
-
-  if (!selection) {
+  if (!rawSelection) {
     return { entries: [], partialLockedContainer: false };
   }
 
-  const [start, end] = rangeEdges(selection);
+  if (!isSpan(rawSelection) && isNodeSelection(rawSelection)) {
+    const entries: Array<readonly [ElementNode, Path]> = [];
+    for (const key of rawSelection.keys) {
+      const blk = elementOf(editor, key);
+      if (!blk) continue;
+      const path = pathOfBlock(editor, blk);
+      if (path.length > 0) entries.push([blk.node, path]);
+    }
+    entries.sort(([, left], [, right]) => pathCompare(left, right));
+    return { entries, partialLockedContainer: false };
+  }
 
-  if (pathEquals(start.path, end.path)) {
-    const block = nodesBlock(editor, { at: start });
+  const range = isSpan(rawSelection) ? rawSelection : rangeOf(rawSelection);
 
+  if (!range) {
+    return { entries: [], partialLockedContainer: false };
+  }
+
+  const { from, root, to } = ends(range);
+  const startBlock = blockOf(editor, point(from, root));
+  const endBlock = blockOf(editor, point(to, root));
+
+  if (!startBlock || !endBlock) {
+    return { entries: [], partialLockedContainer: false };
+  }
+
+  if (startBlock.key === endBlock.key) {
+    const path = pathOfBlock(editor, startBlock);
     return {
-      entries: block ? [block] : [],
+      entries: path.length > 0 ? [[startBlock.node, path]] : [],
       partialLockedContainer: false,
     };
   }
 
-  let containerPath = pathCommon(start.path, end.path);
+  const startPath = pathOfBlock(editor, startBlock);
+  const endPath = pathOfBlock(editor, endBlock);
+
+  let containerPath = pathCommon(startPath, endPath);
 
   while (containerPath.length > 0) {
-    const entry = nodesGet(editor, containerPath);
-
+    const blk = blockAtPath(editor, containerPath, root);
     if (
-      entry &&
-      isElementNode(entry[0]) &&
-      !editor.state.schema.isInline(entry[0]) &&
-      entry[0].children.every((child) => isElementNode(child))
+      blk &&
+      !isInlineElement(editor.state, blk.node) &&
+      blk.node.children.every((child) => isElementNode(child))
     ) {
       break;
     }
-
     containerPath = pathParent(containerPath);
   }
 
   const depth = containerPath.length;
-  const startIndex = start.path[depth];
-  const endIndex = end.path[depth];
+  const startIndex = startPath[depth];
+  const endIndex = endPath[depth];
 
   if (startIndex === undefined || endIndex === undefined) {
-    const lowest = [...nodesBlocks(editor, { at: selection, mode: 'lowest' })];
-
+    const lowest = blocksIn(editor, range)
+      .map((blk) => [blk.node, pathOfBlock(editor, blk)] as const)
+      .filter(([, p]) => p.length > 0);
     return { entries: lowest, partialLockedContainer: false };
   }
 
@@ -185,9 +191,8 @@ export const resolveAISelectedBlocks = (
 
   for (let index = startIndex; index <= endIndex; index += 1) {
     const path = [...containerPath, index];
-    const entry = isElementAt(editor, path);
-
-    if (entry) siblings.push(entry);
+    const blk = blockAtPath(editor, path, root);
+    if (blk) siblings.push([blk.node, path]);
   }
 
   if (siblings.length === 0) {
@@ -201,14 +206,13 @@ export const resolveAISelectedBlocks = (
     const isContainer =
       node.children.length > 0 &&
       node.children.every((child) => isElementNode(child));
-
     if (!isContainer) continue;
-    if (isContainerFullyCoveredByRange(editor, path, start.path, end.path)) {
-      continue;
-    }
+    const blk = blockAtPath(editor, path, root);
+    if (!blk) continue;
+    if (from <= blk.start && to >= blk.end) continue;
 
     hasPartial = true;
-    if (isAIPathNonWritable(editor, path)) {
+    if (isAIPathNonWritable(editor, path, root)) {
       partialLockedContainer = true;
     }
   }
@@ -218,9 +222,9 @@ export const resolveAISelectedBlocks = (
   }
 
   if (hasPartial) {
-    const rawBlocks = [
-      ...nodesBlocks(editor, { at: selection, mode: 'lowest' }),
-    ];
+    const rawBlocks = blocksIn(editor, range)
+      .map((blk) => [blk.node, pathOfBlock(editor, blk)] as const)
+      .filter(([, p]) => p.length > 0);
     const lowestOnly = rawBlocks.filter(
       ([, path]) =>
         !rawBlocks.some(
@@ -228,10 +232,7 @@ export const resolveAISelectedBlocks = (
             other.length > path.length && pathIsAncestor(path, other)
         )
     );
-    return {
-      entries: lowestOnly,
-      partialLockedContainer: false,
-    };
+    return { entries: lowestOnly, partialLockedContainer: false };
   }
 
   return { entries: siblings, partialLockedContainer: false };
@@ -246,7 +247,8 @@ export const resolveAISelectedBlocks = (
  */
 export const areAIBlockTargetsContiguous = (
   editor: Editor,
-  entries: ReadonlyArray<readonly [ElementNode, Path]>
+  entries: ReadonlyArray<readonly [ElementNode, Path]>,
+  root?: string
 ): boolean => {
   if (entries.length <= 1) return true;
 
@@ -255,29 +257,30 @@ export const areAIBlockTargetsContiguous = (
 
   if (!first || !last) return true;
 
-  const startPoint = pointsStart(editor, first[1]);
-  const endPoint = pointsEnd(editor, last[1]);
+  const normalizedRoot =
+    normalizeRoot(root) ?? selectionRootOf(editor.selection);
+  const firstBlk = blockAtPath(editor, first[1], normalizedRoot);
+  const lastBlk = blockAtPath(editor, last[1], normalizedRoot);
 
-  if (!startPoint || !endPoint) {
+  if (!firstBlk || !lastBlk) {
     return entries.every(([, path], index) => {
       if (index === 0) return true;
-
       const prev = entries[index - 1];
-
       return prev !== undefined && pathEquals(path, pathNext(prev[1]));
     });
   }
 
-  const rawBetween = [
-    ...nodesBlocks(editor, {
-      at: { anchor: startPoint, focus: endPoint },
-      mode: 'lowest',
-    }),
-  ];
-  for (const [, blockPath] of rawBetween) {
+  const rawBetween = blocksIn(
+    editor,
+    span(firstBlk.start, lastBlk.end, normalizedRoot)
+  )
+    .map((blk) => pathOfBlock(editor, blk))
+    .filter((p) => p.length > 0);
+
+  for (const blockPath of rawBetween) {
     if (
       rawBetween.some(
-        ([, other]) =>
+        (other) =>
           other.length > blockPath.length && pathIsAncestor(blockPath, other)
       )
     ) {
@@ -288,7 +291,6 @@ export const areAIBlockTargetsContiguous = (
         pathEquals(targetPath, blockPath) ||
         pathIsAncestor(targetPath, blockPath)
     );
-
     if (!covered) return false;
   }
 
@@ -304,31 +306,31 @@ export const areAIBlockTargetsContiguous = (
 export type AIPartialBlockSelection = Readonly<{
   block: ElementNode;
   blockPath: Path;
-  range: Range;
+  range: Span;
   slicedBlock: ElementNode;
-  trimmedRange: Range;
+  trimmedRange: Span;
 }>;
 
 const unwrapSingleInlineBlock = (
   editor: Editor,
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   openStart: number,
   openEnd: number
-): readonly Descendant[] | null => {
+): readonly NodeJSON[] | null => {
   if (nodes.length !== 1) return null;
 
-  let current: Descendant = nodes[0];
+  let current: NodeJSON = nodes[0];
   let remainingStart = openStart;
   let remainingEnd = openEnd;
 
   while (
     isElementNode(current) &&
-    !editor.state.schema.isVoid(current) &&
-    !editor.state.schema.isInline(current)
+    !isVoidElement(editor.state, current) &&
+    !isInlineElement(editor.state, current)
   ) {
     if (
       current.children.every(
-        (child) => isTextNode(child) || editor.state.schema.isInline(child)
+        (child) => isTextNode(child) || isInlineElement(editor.state, child)
       )
     ) {
       return current.children;
@@ -349,51 +351,13 @@ const unwrapSingleInlineBlock = (
   return null;
 };
 
-const trimRangeWhitespace = (editor: Editor, range: Range): Range => {
-  const [start, end] = rangeEdges(range);
-  const startEntry = nodesGet(editor, start.path, {
-    match: isTextNode,
-  });
-  const endEntry = pathEquals(start.path, end.path)
-    ? startEntry
-    : nodesGet(editor, end.path, { match: isTextNode });
-
-  if (
-    !startEntry ||
-    !endEntry ||
-    !isTextNode(startEntry[0]) ||
-    !isTextNode(endEntry[0])
-  ) {
-    return { anchor: start, focus: end };
-  }
-
-  if (pathEquals(start.path, end.path)) {
-    const from = Math.min(start.offset, startEntry[0].text.length);
-    const to = Math.min(end.offset, startEntry[0].text.length);
-    const slice = startEntry[0].text.slice(from, to);
-    const leading = /^\s*/.exec(slice)?.[0].length ?? 0;
-
-    if (leading === slice.length) return { anchor: start, focus: end };
-
-    const trailing = /\s*$/.exec(slice)?.[0].length ?? 0;
-
-    return {
-      anchor: { ...start, offset: from + leading },
-      focus: { ...end, offset: to - trailing },
-    };
-  }
-
-  const startFrom = Math.min(start.offset, startEntry[0].text.length);
-  const startLeading =
-    /^\s*/.exec(startEntry[0].text.slice(startFrom))?.[0].length ?? 0;
-  const endTo = Math.min(end.offset, endEntry[0].text.length);
-  const endTrailing =
-    /\s*$/.exec(endEntry[0].text.slice(0, endTo))?.[0].length ?? 0;
-
-  return {
-    anchor: { ...start, offset: startFrom + startLeading },
-    focus: { ...end, offset: endTo - endTrailing },
-  };
+const trimSpanWhitespace = (editor: Editor, range: Span): Span => {
+  const { from, root, to } = ends(range);
+  const text = textOf(editor, span(from, to, root));
+  const leading = /^\s*/.exec(text)?.[0].length ?? 0;
+  if (leading === text.length) return span(from, to, root);
+  const trailing = /\s*$/.exec(text)?.[0].length ?? 0;
+  return span(from + leading, to - trailing, root);
 };
 
 /**
@@ -405,37 +369,39 @@ const trimRangeWhitespace = (editor: Editor, range: Range): Range => {
  */
 export const resolvePartialBlockSelection = (
   editor: Editor,
-  explicitSelection?: Selection | null
+  explicitSelection?: Selection | Span | null,
+  lens?: AIVisibilityLens
 ): AIPartialBlockSelection | null => {
+  const rawSelection =
+    explicitSelection === undefined ? selectionOf(editor) : explicitSelection;
+
   if (
-    explicitSelection === undefined &&
-    selectionNodeEntries(editor).length > 0
+    !rawSelection ||
+    (!isSpan(rawSelection) && isNodeSelection(rawSelection))
   ) {
     return null;
   }
 
-  const selection =
-    explicitSelection === undefined ? selectionGet(editor) : explicitSelection;
+  const range = isSpan(rawSelection) ? rawSelection : rangeOf(rawSelection);
 
-  if (!selection || !rangeIsExpanded(selection)) return null;
+  if (!range || isCollapsed(range)) return null;
 
-  const resolved = resolveAISelectedBlocks(editor, explicitSelection);
+  const resolved = resolveAISelectedBlocks(editor, rawSelection);
 
   if (resolved.partialLockedContainer || resolved.entries.length !== 1) {
     return null;
   }
 
   const target = resolved.entries[0];
-
   if (!target) return null;
 
   const [block, blockPath] = target;
-  const { root } = editor.state;
+  const { from, root, to } = ends(range);
 
   if (
-    editor.state.schema.isVoid(block) ||
-    isLensPathPrunedContainer(editor, blockPath, root) ||
-    isAIPathNonWritable(editor, blockPath)
+    isVoidElement(editor.state, block) ||
+    isLensPathPrunedContainer(editor, blockPath, root, lens) ||
+    isAIPathNonWritable(editor, blockPath, root)
   ) {
     return null;
   }
@@ -443,45 +409,32 @@ export const resolvePartialBlockSelection = (
   const isTextBearingBlock =
     block.children.length > 0 &&
     block.children.every(
-      (child) => isTextNode(child) || editor.state.schema.isInline(child)
+      (child) => isTextNode(child) || isInlineElement(editor.state, child)
     );
 
   if (!isTextBearingBlock) return null;
 
-  const [start, end] = rangeEdges(selection);
+  const blk = blockAtPath(editor, blockPath, root);
+  if (!blk) return null;
+  if (from < blk.start || to > blk.end) return null;
+  if (from === blk.start && to === blk.end) return null;
 
-  if (
-    !pathIsAncestor(blockPath, start.path) ||
-    !pathIsAncestor(blockPath, end.path)
-  ) {
-    return null;
-  }
-
-  const blockStart = pointsStart(editor, blockPath);
-  const blockEnd = pointsEnd(editor, blockPath);
-
-  if (
-    blockStart &&
-    blockEnd &&
-    pointEquals(start, blockStart) &&
-    pointEquals(end, blockEnd)
-  ) {
-    return null;
-  }
-
-  const range: Range = { anchor: start, focus: end };
-  const trimmedRange = trimRangeWhitespace(editor, range);
-  const fragment = fragmentGet(editor, {
-    ...trimmedRange,
-    kind: 'text',
-  });
+  const normalizedRange = span(from, to, root);
+  const trimmedRange = trimSpanWhitespace(editor, normalizedRange);
+  const slice = copySlice(editor, trimmedRange);
+  const fragment = slice.value.children;
   const inlineChildren =
     fragment.length > 0 &&
     fragment.every(
-      (node) => isTextNode(node) || editor.state.schema.isInline(node)
+      (node) => isTextNode(node) || isInlineElement(editor.state, node)
     )
       ? fragment
-      : unwrapSingleInlineBlock(editor, fragment, 1, 1);
+      : unwrapSingleInlineBlock(
+          editor,
+          fragment,
+          slice.openStart,
+          slice.openEnd
+        );
 
   if (!inlineChildren || inlineChildren.length === 0) return null;
 
@@ -490,7 +443,7 @@ export const resolvePartialBlockSelection = (
   return {
     block,
     blockPath,
-    range,
+    range: normalizedRange,
     slicedBlock: {
       children: [...inlineChildren],
       type: paragraphType,

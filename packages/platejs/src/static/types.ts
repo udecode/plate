@@ -1,34 +1,47 @@
-import type { Editor } from '../core/editor-types';
-import type { SchemaIdentityConfig } from '../core/schema';
 import type {
-  Descendant,
-  DocumentValue,
+  DocumentJSON,
+  Editor,
   ElementNode,
+  NodeJSON,
   NodeKey,
-  Path,
-  Point,
   TextNode,
-} from '../core/types';
+} from '../core';
+
+export type StaticPath = readonly number[];
+
+export type StaticPoint = Readonly<{
+  offset: number;
+  path: StaticPath;
+  root?: string;
+}>;
+
+export type StaticSchemaConfig = Readonly<{
+  readonly root?: unknown;
+  readonly [key: string]: unknown;
+}>;
 
 export interface StaticDecoration {
-  readonly at?: Path | Point;
+  readonly at?: StaticPath | StaticPoint;
   readonly attributes?: Readonly<Record<string, unknown>>;
   readonly attrs?: Readonly<Record<string, unknown>>;
   readonly block?: boolean;
   readonly className?: string;
-  readonly from?: Path;
+  readonly from?: StaticPath;
   readonly key?: string;
   readonly kind: 'replace' | 'widget';
-  readonly range?: { readonly anchor: Point; readonly focus: Point };
+  readonly range?: {
+    readonly anchor: StaticPoint;
+    readonly focus: StaticPoint;
+  };
   readonly render?: unknown;
   readonly side?: number;
-  readonly to?: Path;
+  readonly to?: StaticPath;
 }
 
 export interface StaticInterval {
-  readonly end: Point;
+  readonly end: StaticPoint;
   readonly item: StaticDecoration;
-  readonly start: Point;
+  readonly start: StaticPoint;
 }
 
 export interface SerializeStaticOptions {
@@ -44,11 +57,12 @@ export interface SerializeStaticOptions {
     element: ElementNode,
     childrenHtml: string
   ) => string | undefined;
-  readonly resolveKey?: (node: Descendant) => NodeKey;
+  readonly resolveKey?: (node: NodeJSON) => NodeKey;
   readonly root?: string;
   readonly widgetTypes?: ReadonlySet<string>;
 }
 
+/** Diagnostic emitted while rendering static HTML output. */
 export interface StaticHtmlDiagnostic {
   readonly code: string;
   readonly impact?: 'lossless' | 'lossy' | (string & {});
@@ -56,11 +70,15 @@ export interface StaticHtmlDiagnostic {
   readonly plugin?: string;
   readonly severity: 'error' | 'warning';
 }
+
+/** Serialized static HTML string paired with any render diagnostics. */
 export interface StaticHtmlResult {
   readonly data: string;
   readonly diagnostics: readonly StaticHtmlDiagnostic[];
 }
+
 type StyleProp = Readonly<Record<string, string | number | undefined>> | object;
+
 export interface StaticReactElement<
   TProps = Record<string, unknown>,
   TType extends string = string,
@@ -69,42 +87,47 @@ export interface StaticReactElement<
   readonly props: TProps;
   readonly type: TType;
 }
+
+/** Light React node union emitted by `EditorStatic` without requiring React DOM. */
 export type StaticReactNode =
   | bigint
   | boolean
   | Iterable<StaticReactNode>
   | number
-  | StaticReactElement<any, any>
+  | StaticReactElement
   | string
   | null
   | undefined;
+
 export type StaticReactChildInput =
   | Iterable<StaticReactChildInput>
-  | PromiseLike<any>
+  | PromiseLike<unknown>
   | StaticReactNode;
+
 type Unwrap<T, B> = T extends { readonly __nodeType?: infer N }
   ? N extends B
     ? B extends N
-      ? any
+      ? B
       : N
-    : any
+    : B
   : T extends B
     ? B extends T
-      ? any
+      ? B
       : T
-    : any;
+    : B;
 
 /** Props passed to static element components rendered by `EditorStatic`. */
 export interface EditorElementProps<TElement = ElementNode, TPlugin = unknown> {
   readonly as?: string;
-  readonly attributes: any;
+  readonly attributes: Readonly<Record<string, unknown>>;
   readonly children?: StaticReactNode;
   readonly className?: string;
   readonly editor: Editor;
   readonly element: Unwrap<TElement, ElementNode>;
-  readonly path: Path;
+  readonly nodeKey?: NodeKey;
+  readonly path: StaticPath;
   readonly plugin?: TPlugin;
-  readonly slots: any;
+  readonly slots: Readonly<Record<string, unknown>>;
   readonly style?: StyleProp;
 }
 
@@ -132,9 +155,9 @@ interface BaseOpts {
   readonly kit?: unknown;
   readonly presentation?: unknown;
   readonly projectDocument?: (
-    doc: DocumentValue,
+    doc: DocumentJSON,
     projection: 'accepted' | 'proposed'
-  ) => DocumentValue;
+  ) => DocumentJSON;
   readonly projection?: 'accepted' | 'proposed' | (string & {});
   readonly props?: Readonly<Record<string, unknown>> & {
     readonly document?: never;
@@ -154,15 +177,16 @@ interface BaseOpts {
 
 /** Options for rendering a live editor via `renderStaticHtml`. */
 export interface RenderStaticHtmlOptions extends BaseOpts {
-  readonly document?: DocumentValue | readonly Descendant[];
+  readonly document?: DocumentJSON | readonly NodeJSON[];
   readonly plugins?: never;
   readonly schema?: never;
 }
+
 /** Options for rendering a detached document or node list via `renderStaticHtml`. */
 export interface RenderStaticHtmlDocumentOptions extends BaseOpts {
   readonly document?: never;
   readonly plugins?: readonly unknown[];
-  readonly schema?: SchemaIdentityConfig;
+  readonly schema?: StaticSchemaConfig;
   readonly title?: string;
 }
 
@@ -171,13 +195,13 @@ export interface EditorStaticProps extends BaseOpts {
   readonly children?: StaticReactNode;
   readonly className?: string;
   readonly dir?: string;
-  readonly document?: DocumentValue | readonly Descendant[];
-  readonly fragment?: readonly Descendant[];
+  readonly document?: DocumentJSON | readonly NodeJSON[];
+  readonly fragment?: readonly NodeJSON[];
   readonly id?: string;
   readonly includeStringSpan?: boolean;
   readonly lang?: string;
   readonly role?: string;
   readonly style?: StyleProp;
   readonly title?: string;
-  readonly value?: DocumentValue | readonly Descendant[];
+  readonly value?: DocumentJSON | readonly NodeJSON[];
 }

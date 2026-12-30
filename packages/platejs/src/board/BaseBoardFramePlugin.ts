@@ -1,14 +1,13 @@
 import {
+  definePlugin,
   type Editor,
   type ElementNode,
   type NodeKey,
   nodeSchema,
-  nodesSet,
-  rootGet,
+  setProps,
   type Transaction,
 } from '../core';
 import { nanoid } from '../core/nanoid';
-import { defineBuiltinPlugin } from '../core/plugin';
 import {
   BOARD_FRAME_SIZE,
   BOARD_FRAME_TYPE,
@@ -22,6 +21,7 @@ import {
 } from './boardFrame.internal';
 import {
   appendBoardMember,
+  boardRootEntries,
   boardShapesRootOf,
   type BoardSize,
   createBoardNode,
@@ -72,12 +72,13 @@ const insertFrameInTx = (
 
   if (!root) return undefined;
 
-  const shapes = rootGet(tx, root) ?? [];
+  const entries = boardRootEntries(tx, root);
+  const shapes = entries.map((entry) => entry[2]);
   const frames = boardFramesIn(shapes, type);
   const shapeId = nanoid();
   const origin = { x, y };
   const box = { place: origin, size: { height, width } };
-  const taken = shapes.flatMap((node, idx) => {
+  const taken = entries.flatMap(([key, , node]) => {
     if (!isFrameable(node, type)) return [];
 
     const { frame, point } = boardPointOf(node.place, (id) => frames.get(id));
@@ -91,7 +92,7 @@ const insertFrameInTx = (
     })
       ? [
           {
-            path: [idx] as const,
+            key,
             place: framedPlace({ id: shapeId, origin }, point),
           },
         ]
@@ -113,7 +114,7 @@ const insertFrameInTx = (
   appendBoardMember(
     tx,
     root,
-    createBoardNode(tx.schema, type, {
+    createBoardNode(tx.state, type, {
       ...(name === undefined ? {} : { name }),
       place: { origin, x, y },
       shapeId,
@@ -121,8 +122,8 @@ const insertFrameInTx = (
       zIndex: stackingKeyAboveLayer(shapes, boardLayerOf(type, type), type),
     })
   );
-  for (const { path, place } of taken) {
-    nodesSet(tx, { place }, { at: path, root });
+  for (const { key, place } of taken) {
+    setProps(tx, key, { place });
   }
 
   return shapeId;
@@ -132,7 +133,7 @@ const insertFrameInTx = (
  * A frame on a board: a void that holds the shapes whose places name it.
  * Frames paint behind every other shape and hold no frame.
  */
-export const BoardFramePlugin = defineBuiltinPlugin<BoardMemberOptions>({
+export const BoardFramePlugin = definePlugin<BoardMemberOptions>({
   key: BOARD_FRAME_TYPE,
   options: {},
   build: ({ options }) =>

@@ -14,33 +14,24 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
+import { hasPlugin, isCollapsed, rangeOf, selectionOf } from 'platejs';
 import {
-  rangeIsExpanded,
-  selectionGet,
-  hasPlugin,
-  provide,
-  slotFacet,
-} from 'platejs';
-import {
-  AUTHORED_COLOR_COUNT,
-  type AuthoredChangeGroup,
+  type AuthoredChange,
+  authoredChange,
   AuthoredPlugin,
-  suggestionColorOf,
-  authoredChanges,
-  authoredGroupOf,
-  authoredSubscribeRefusals,
+  authoredSetView,
   authoredView,
 } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
-  type EditableSiblingProps,
+  slotView,
+  type SlotProps,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useIsomorphicLayoutEffect,
-  reactRenderFacet,
 } from 'platejs/react';
+import { USER_COLOR_COUNT, userColorOf } from 'platejs/sync';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
@@ -57,6 +48,7 @@ import {
   areRelatedSuggestionsOwnedByEditor,
   buildActiveSuggestionCss,
   canRewindSuggestionDecision,
+  collectDroppedSuggestions,
   decideSuggestionGroup,
   escapeSuggestionCssString,
   formatConflictAuthorsLabel,
@@ -73,23 +65,20 @@ import {
   useOptionalSyncStatus,
 } from '@/registry/lib/sync-status';
 
-const HOVER_REASON_LIMIT = 16;
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 const readHoverReason = (
   editor: ReturnType<typeof useEditor>,
   groupId: string
 ): string | null => {
-  const changes = authoredChanges(editor, {
-    group: groupId,
-    limit: HOVER_REASON_LIMIT,
-  }).items;
+  const change = authoredChange(editor, groupId);
+  const reason = change?.data?.reason;
 
-  for (const { data } of changes) {
-    if (typeof data?.reason === 'string') {
-      const trimmed = data.reason.trim();
+  if (typeof reason === 'string') {
+    const trimmed = reason.trim();
 
-      if (trimmed) return trimmed;
-    }
+    if (trimmed) return trimmed;
   }
 
   return null;
@@ -106,47 +95,46 @@ const restingDeclarations = (slot: number) => {
   return `--suggestion-bg:${tint(color, 14)};--suggestion-fg:${color};--suggestion-hover:${tint(color, 22)};`;
 };
 
-function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
+function SuggestionColorStyles({ mounted }: SlotProps) {
   const scopeId = React.useId();
-  const { activeId } = useActiveAuthored();
-  // The active change's card, read again after each review commit, so the
-  // active rule follows the card through a merge or a new oldest change.
-  const activeCard = useEditorSelector((editor) => {
-    const card = activeId ? authoredGroupOf(editor, activeId) : null;
-
-    return card
-      ? {
-          color: suggestionColorOf(card.authorId, { userId: editor.userId }),
-          id: card.id,
-        }
-      : null;
-  });
+  const editor = useEditor();
+  const activeChange = useActiveAuthored();
+  const activeId = activeChange?.id ?? null;
+  const activeCard = activeChange
+    ? {
+        color: userColorOf(activeChange.author, { self: editor.userId }),
+        id: activeChange.id,
+      }
+    : null;
 
   useIsomorphicLayoutEffect(() => {
-    const root = editableRef.current;
+    const root = mounted?.host ?? null;
     if (!root) return undefined;
 
     root.setAttribute('data-editor-suggestion-scope', scopeId);
+    const classes = SUGGESTION_CONTENT_CLASSES;
+    root.classList.add(...classes);
 
     return () => {
       if (root.getAttribute('data-editor-suggestion-scope') === scopeId) {
         root.removeAttribute('data-editor-suggestion-scope');
       }
+      root.classList.remove(...classes);
     };
-  }, [editableRef, scopeId]);
+  }, [mounted, scopeId]);
 
   const scope = `[data-editor-suggestion-scope="${escapeSuggestionCssString(scopeId)}"]`;
   const rules = [
-    `${scope} :where([data-editor-authored-change]){${restingDeclarations(0)}}`,
+    `${scope} :where([data-suggestion]){${restingDeclarations(0)}}`,
     ...Array.from(
-      { length: AUTHORED_COLOR_COUNT },
+      { length: USER_COLOR_COUNT },
       (_, slot) =>
-        `${scope} [data-editor-authored-color="${slot}"]{${restingDeclarations(slot)}}`
+        `${scope} [data-suggestion-color="${slot}"]{${restingDeclarations(slot)}}`
     ),
     // The `ai` author hashes to the rust slot, which reads as an error beside a
     // strikethrough; its edits take the indigo slot. Agent authors take emerald.
-    `${scope} [data-editor-authored-author="ai"]{--editor-suggestion-5:var(--editor-suggestion-7);}`,
-    `${scope} [data-editor-authored-author^="agent:"]{--editor-suggestion-5:var(--editor-suggestion-1);}`,
+    `${scope} [data-suggestion-author="ai"]{--editor-suggestion-5:var(--editor-suggestion-7);}`,
+    `${scope} [data-suggestion-author^="agent:"]{--editor-suggestion-5:var(--editor-suggestion-1);}`,
     activeCard
       ? buildActiveSuggestionCss({
           colorSlot: activeCard.color,
@@ -168,42 +156,6 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
   );
 }
 
-const refusedPlaces = new Intl.ListFormat('en');
-
-function vetoMessage(reasons: readonly string[]) {
-  return reasons.length > 0
-    ? `Suggesting is off in ${refusedPlaces.format(reasons)} for now. Switch to Editing to change them.`
-    : 'Suggesting cannot record this change yet. Switch to Editing to make it.';
-}
-
-function SuggestionRefusals() {
-  const editor = useEditor();
-
-  React.useEffect(
-    () =>
-      authoredSubscribeRefusals(editor, (refusal) => {
-        const view = authoredView(editor);
-        const unrecorded =
-          'intent' in view && view.intent === 'edit'
-            ? 'Editing cannot record this change next to a pending suggestion yet. Accept or reject that suggestion first.'
-            : refusal.message ||
-              'Suggesting cannot record this change yet. Switch to Editing to make it.';
-
-        toast.error(
-          refusal.code === 'veto'
-            ? vetoMessage(refusal.reasons)
-            : refusal.code === 'generated-values'
-              ? 'Suggesting is off in this editor.'
-              : unrecorded,
-          { id: 'suggestion-refusal' }
-        );
-      }),
-    [editor]
-  );
-
-  return null;
-}
-
 const HOVER_INTENT_DELAY_MS = 250;
 const HOVER_LEAVE_DELAY_MS = 250;
 // A pointer must travel this far before a typing or click suppression lifts,
@@ -219,8 +171,7 @@ const BLOCK_SELECTOR = '[data-editor-node="element"]:not([data-editor-inline])';
 const VOID_OR_BOX_SELECTOR = 'table, hr, img, svg, canvas, [data-editor-void]';
 const CLIPPING_OVERFLOW_RE = /(?:auto|clip|hidden|overlay|scroll)/;
 const GUTTER_HANDLE_SELECTOR = '[data-dnd-gutter-for]';
-const HOVER_SPAN_SELECTOR =
-  '[data-editor-authored-change][data-editor-authored-groups]';
+const HOVER_SPAN_SELECTOR = '[data-suggestion]';
 const MODIFIER_KEYS = new Set([
   'Alt',
   'AltGraph',
@@ -436,9 +387,7 @@ const collectGroupSpanRects = (
   editable: Element,
   groupId: string
 ): BoxRect[] => {
-  const selector = `[data-editor-authored-change][data-editor-authored-groups~="${escapeSuggestionCssString(
-    groupId
-  )}"]`;
+  const selector = `[data-suggestion~="${escapeSuggestionCssString(groupId)}"]`;
   const rects: BoxRect[] = [];
 
   for (const el of editable.querySelectorAll(selector)) {
@@ -546,10 +495,19 @@ const hasVisibleGutterObstacle = (
     if (intersectionArea(box, contentRect, PILL_CLEARANCE_PX) > 0) return true;
   }
 
-  const host =
-    editable.closest('[data-slot="editor-container"]') ??
-    editable.parentElement ??
-    editable;
+  let host: Element | null = editable.closest('[data-slot="editor-container"]');
+  if (!host) {
+    host = editable.parentElement;
+    while (
+      host &&
+      host !== doc.body &&
+      host !== doc.documentElement &&
+      view.getComputedStyle(host).display === 'contents'
+    ) {
+      host = host.parentElement;
+    }
+  }
+  host ??= editable;
 
   for (const handle of host.querySelectorAll(GUTTER_HANDLE_SELECTOR)) {
     const style = view.getComputedStyle(handle);
@@ -892,7 +850,7 @@ function SuggestionHoverPill({
   onPointerMove,
   target,
 }: {
-  group: AuthoredChangeGroup;
+  group: AuthoredChange;
   onClose: () => void;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
@@ -901,18 +859,30 @@ function SuggestionHoverPill({
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { activeId, setActiveId } = useActiveAuthored();
+  const activeChange = useActiveAuthored();
+  const activeId = activeChange?.id ?? null;
+  const setActiveId = React.useCallback(
+    (nextId: string | null) => {
+      authoredSetView(editor, { activeId: nextId });
+    },
+    [editor]
+  );
   const commentsInstalled = hasPlugin(editor, CommentsPlugin);
   const syncApi = getOptionalSyncApi(editor);
   const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
-  const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
+  const syncOpening =
+    syncApi !== null &&
+    (syncStatus.connection === 'opening' ||
+      syncStatus.connection === 'loading' ||
+      syncStatus.connection === 'joining' ||
+      syncStatus.connection === 'offline');
   const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
   const isOwnGroup =
-    editor.userId !== undefined && group.authorId === editor.userId;
+    editor.userId !== undefined && group.author === editor.userId;
   const canAccept = !readOnly && !syncOpening && !syncDecideDenied;
   const canReject =
     !readOnly && !syncOpening && (!syncDecideDenied || isOwnGroup);
-  const groupKey = `${group.id}:${group.revision}`;
+  const groupKey = `${group.id}:${group.edits.join(',')}`;
   const [blockedState, setBlockedState] = React.useState<{
     groupKey: string;
     related: readonly string[];
@@ -923,22 +893,21 @@ function SuggestionHoverPill({
     (current) =>
       !syncDecideDenied ||
       areRelatedSuggestionsOwnedByEditor(current, relatedIds),
-    { dependsOn: ['document', 'authored'] }
+    {}
   );
   const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
   const userDirectory = useUserDirectory();
   const resolveAuthorName = (id: string) => userDirectory.getUser(id)?.name;
-  const authorProfile = useUser(group.authorId);
-  const isAI = isAIAuthorId(group.authorId);
+  const authorProfile = useUser(group.author);
+  const isAI = isAIAuthorId(group.author);
   const authorName =
-    authorProfile?.name ?? (group.authorId !== 'local' ? group.authorId : null);
+    authorProfile?.name ?? (group.author !== 'local' ? group.author : null);
   const authorColor = slotColor(
-    suggestionColorOf(group.authorId, { userId: editor.userId })
+    userColorOf(group.author, { self: editor.userId })
   );
   const conflictAuthors = useEditorSelector(
     (current) => readGroupConflictAuthors(current, group.id),
     {
-      dependsOn: ['document', 'authored'],
       equalityFn: sameStringArray,
     }
   );
@@ -948,7 +917,7 @@ function SuggestionHoverPill({
   );
   const reason = useEditorSelector(
     (current) => readHoverReason(current, group.id),
-    { dependsOn: ['document', 'authored'] }
+    {}
   );
   const authorTooltip = [authorName, conflictLabel, reason]
     .filter(Boolean)
@@ -997,19 +966,27 @@ function SuggestionHoverPill({
     });
 
     if (result.status === 'applied' || result.status === 'unchanged') {
-      if (activeId && !authoredGroupOf(editor, activeId)) setActiveId(null);
+      if (activeId && !authoredChange(editor, activeId)) setActiveId(null);
       if (result.status === 'applied') {
-        const rewindChangeId = result.ids[0];
+        const rewindChangeId = group.id;
         const canUndoDecision = canRewindSuggestionDecision(
           editor,
           rewindChangeId
         );
 
+        const dropped =
+          action === 'accept'
+            ? collectDroppedSuggestions(editor, conflictAuthorById, [
+                group.id,
+                ...related,
+              ])
+            : [];
+
         toast(
           formatSuggestionAppliedMessage({
             action,
             conflictAuthorById,
-            dropped: result.dropped,
+            dropped,
             resolveAuthorName,
           }),
           {
@@ -1203,28 +1180,29 @@ function SuggestionHoverPill({
  * away.
  */
 export function SuggestionHoverActions({
-  editableRef,
+  mounted,
   enabled = true,
-}: EditableSiblingProps & { enabled?: boolean }) {
+}: SlotProps & { enabled?: boolean }) {
   const readOnly = useEditorReadOnly();
-  const { activeId } = useActiveAuthored();
-  const quiet = useEditorSelector(
-    (editor) => {
-      const selection = selectionGet(editor);
+  const activeChange = useActiveAuthored();
+  const activeId = activeChange?.id ?? null;
+  const quiet = useEditorSelector((editor) => {
+    const range = rangeOf(selectionOf(editor));
+    const view = hasPlugin(editor, AuthoredPlugin)
+      ? authoredView(editor)
+      : null;
 
-      return (
-        (hasPlugin(editor, AuthoredPlugin) &&
-          'preview' in authoredView(editor)) ||
-        (!!selection && rangeIsExpanded(selection))
-      );
-    },
-    { dependsOn: ['selection', 'authored'] }
-  );
+    return (
+      view?.mode === 'accepted' ||
+      view?.mode === 'original' ||
+      (!!range && !isCollapsed(range))
+    );
+  }, {});
   const active = enabled && !readOnly && !quiet;
   const [target, setTarget] = React.useState<HoverTarget | null>(null);
   const group = useEditorSelector(
-    (editor) => (target ? authoredGroupOf(editor, target.groupId) : null),
-    { dependsOn: ['document', 'authored'] }
+    (editor) => (target ? authoredChange(editor, target.groupId) : null),
+    { dependsOn: ['document', 'configuration'] }
   );
   const targetRef = React.useRef(target);
   const intentRef = React.useRef<{
@@ -1318,7 +1296,7 @@ export function SuggestionHoverActions({
   }, [activeId, close, target]);
 
   React.useEffect(() => {
-    const root = editableRef.current;
+    const root = mounted?.host ?? null;
     if (!active || !root) {
       suppressedAtRef.current = null;
       return undefined;
@@ -1334,9 +1312,10 @@ export function SuggestionHoverActions({
     const leaveSpans = (event?: PointerEvent) => {
       cancelIntent();
       const ElementCtor = view?.Element ?? Element;
+      const related = event?.relatedTarget;
       if (
-        event?.relatedTarget instanceof ElementCtor &&
-        event.relatedTarget.closest('[data-slot="suggestion-hover-pill"]')
+        related instanceof ElementCtor &&
+        related.closest('[data-slot="suggestion-hover-pill"]')
       ) {
         return;
       }
@@ -1364,16 +1343,14 @@ export function SuggestionHoverActions({
       }
 
       const ElementCtor = view?.Element ?? Element;
+      const eventTarget = event.target;
       const span =
-        event.target instanceof ElementCtor
-          ? event.target.closest<HTMLElement>(HOVER_SPAN_SELECTOR)
+        eventTarget instanceof ElementCtor
+          ? eventTarget.closest<HTMLElement>(HOVER_SPAN_SELECTOR)
           : null;
       const groupId =
         span && root.contains(span)
-          ? span
-              .getAttribute('data-editor-authored-groups')
-              ?.trim()
-              .split(/\s+/)[0]
+          ? span.getAttribute('data-suggestion')?.trim().split(/\s+/)[0]
           : undefined;
 
       if (!span || !groupId) {
@@ -1383,7 +1360,7 @@ export function SuggestionHoverActions({
 
       cancelLeave();
       const open = targetRef.current;
-      if (open?.groupId === groupId && open.span.isConnected) {
+      if (open && open.groupId === groupId && open.span.isConnected) {
         cancelIntent();
         if (isReviewCardOpen(ownerDocument, groupId)) close();
         return;
@@ -1391,7 +1368,7 @@ export function SuggestionHoverActions({
 
       const next = { groupId, span, x, y };
       const pending = intentRef.current;
-      if (pending?.target.groupId === groupId) {
+      if (pending && pending.target.groupId === groupId) {
         pending.target = next;
         return;
       }
@@ -1433,7 +1410,7 @@ export function SuggestionHoverActions({
       suppressedAtRef.current = null;
       close();
     };
-  }, [active, cancelIntent, cancelLeave, close, editableRef, scheduleLeave]);
+  }, [active, cancelIntent, cancelLeave, close, mounted, scheduleLeave]);
 
   if (!active || !target || !group) return null;
 
@@ -1453,13 +1430,20 @@ export function SuggestionHoverActions({
 // Deletions read as muted strikethrough and insertions carry the author tint,
 // so adjacent replaced and inserted words never fuse into one colored run.
 const SUGGESTED_TEXT =
-  '[&_[data-editor-node=text][data-editor-authored-change]:not([data-editor-authored-kind~=delete])]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,transparent))] [&_[data-editor-node=text][data-editor-authored-change]:not([data-editor-authored-kind~=delete])]:text-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-editor-node=text][data-editor-authored-change]:not([data-editor-authored-kind~=delete]):hover]:bg-[var(--suggestion-hover,color-mix(in_oklab,var(--editor-suggestion-1)_22%,transparent))] [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:rounded-xs [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:underline [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:decoration-2 [&_[data-editor-node=text][data-editor-authored-kind~=insert]:not([data-editor-authored-kind~=delete])]:underline-offset-2 [&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:ms-1 [&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:ms-1 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:me-1 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-transparent [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-foreground/75 dark:[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-muted-foreground [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:line-through [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-foreground/55 dark:[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-muted-foreground/70 [&_[data-editor-node=text][data-editor-authored-kind~=delete]:hover]:bg-muted/60';
+  '[&_[data-suggestion]:not([data-editor-node=element]):not([data-suggestion-kind~=delete])]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,transparent))] [&_[data-suggestion]:not([data-editor-node=element]):not([data-suggestion-kind~=delete])]:text-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-suggestion]:not([data-editor-node=element]):not([data-suggestion-kind~=delete]):hover]:bg-[var(--suggestion-hover,color-mix(in_oklab,var(--editor-suggestion-1)_22%,transparent))] [&_[data-suggestion-kind~=insert]:not([data-editor-node=element]):not([data-suggestion-kind~=delete])]:rounded-xs [&_[data-suggestion-kind~=insert]:not([data-editor-node=element]):not([data-suggestion-kind~=delete])]:underline [&_[data-suggestion-kind~=insert]:not([data-editor-node=element]):not([data-suggestion-kind~=delete])]:decoration-2 [&_[data-suggestion-kind~=insert]:not([data-editor-node=element]):not([data-suggestion-kind~=delete])]:underline-offset-2 [&_[data-suggestion-kind~=insert]:not([data-editor-node=element])+[data-suggestion-kind~=delete]:not([data-editor-node=element])]:ms-1 [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])+[data-suggestion-kind~=insert]:not([data-editor-node=element])]:ms-1 [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:me-1 [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:bg-transparent [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:text-foreground/75 dark:[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:text-muted-foreground [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:line-through [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:decoration-foreground/55 dark:[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:decoration-muted-foreground/70 [&_[data-suggestion-kind~=delete]:not([data-editor-node=element]):hover]:bg-muted/60';
 const CHANGED_BLOCK_BAR =
-  '[&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:relative [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:pointer-events-none [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:absolute [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:inset-y-1 [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(0.5rem+var(--editor-indent-start,0px)))] sm:[&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(2.75rem+var(--editor-indent-start,0px)))] [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:w-0.5 [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:rounded-full [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:bg-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-editor-node=element][data-editor-authored-change]:not([data-editor-inline])]:after:content-[""]';
+  '[&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:relative [&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:after:pointer-events-none [&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:after:absolute [&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:after:inset-y-1 [&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:after:start-[calc(-1*(0.5rem+var(--editor-indent-start,0px)))] sm:[&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:after:start-[calc(-1*(2.75rem+var(--editor-indent-start,0px)))] [&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:after:w-0.5 [&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:after:rounded-full [&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:after:bg-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-editor-node=element][data-suggestion]:not([data-editor-inline])]:after:content-[""]';
 const LINE_BREAK_PILCROW =
-  '[&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:top-[0.55rem] [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:bottom-auto [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:start-[calc(-1*(1.1rem+var(--editor-indent-start,0px)))] sm:[&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:start-[calc(-1*(1.85rem+var(--editor-indent-start,0px)))] [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:w-auto [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:bg-transparent [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:text-xs sm:[&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:text-sm [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:leading-[1.25] [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:font-semibold [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:text-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join]):not([data-editor-inline])]:after:content-["¶"] [&_[data-editor-node=element][data-editor-authored-change][data-editor-authored-kind~=join]:not([data-editor-inline])]:after:line-through';
+  '[&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:top-[0.55rem] [&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:bottom-auto [&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:start-[calc(-1*(1.1rem+var(--editor-indent-start,0px)))] sm:[&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:start-[calc(-1*(1.85rem+var(--editor-indent-start,0px)))] [&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:w-auto [&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:bg-transparent [&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:text-xs sm:[&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:text-sm [&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:leading-[1.25] [&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:font-semibold [&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:text-[var(--suggestion-fg,var(--editor-suggestion-1))] [&_[data-editor-node=element][data-suggestion]:is([data-suggestion-kind~=split],[data-suggestion-kind~=join]):not([data-editor-inline])]:after:content-["¶"] [&_[data-editor-node=element][data-suggestion][data-suggestion-kind~=join]:not([data-editor-inline])]:after:line-through';
 const WHOLE_TABLE_TINT =
-  '[&_:is(td,th)[data-editor-authored-kind~=insert]]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,transparent))] [&_tr[data-editor-authored-kind~=insert]>:is(td,th)]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,transparent))] [&_:is(td,th)[data-editor-authored-kind~=delete]]:bg-[color-mix(in_oklab,var(--destructive)_8%,transparent)] [&_:is(td,th)[data-editor-authored-kind~=delete]]:text-foreground/75 dark:[&_:is(td,th)[data-editor-authored-kind~=delete]]:text-muted-foreground [&_:is(td,th)[data-editor-authored-kind~=delete]]:line-through [&_:is(td,th)[data-editor-authored-kind~=delete]]:decoration-foreground/55 dark:[&_:is(td,th)[data-editor-authored-kind~=delete]]:decoration-muted-foreground/70 [&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:bg-[color-mix(in_oklab,var(--destructive)_8%,transparent)] [&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:text-foreground/75 dark:[&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:text-muted-foreground [&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:line-through [&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:decoration-foreground/55 dark:[&_tr[data-editor-authored-kind~=delete]>:is(td,th)]:decoration-muted-foreground/70 [&_tr[data-editor-authored-kind~=delete]:hover>:is(td,th)]:bg-[color-mix(in_oklab,var(--destructive)_13%,transparent)] [&_:is(tr,td,th)[data-editor-node=element]:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete]):not([data-editor-inline],[data-editor-authored-kind~=format])]:after:content-none [&_:is(td,th):is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])_[data-editor-node=element][data-editor-authored-change]:not([data-editor-authored-kind~=split],[data-editor-authored-kind~=join],[data-editor-authored-kind~=format])]:after:content-none';
+  '[&_:is(td,th)[data-suggestion-kind~=insert]]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,transparent))] [&_tr[data-suggestion-kind~=insert]>:is(td,th)]:bg-[var(--suggestion-bg,color-mix(in_oklab,var(--editor-suggestion-1)_14%,transparent))] [&_:is(td,th)[data-suggestion-kind~=delete]]:bg-[color-mix(in_oklab,var(--destructive)_8%,transparent)] [&_:is(td,th)[data-suggestion-kind~=delete]]:text-foreground/75 dark:[&_:is(td,th)[data-suggestion-kind~=delete]]:text-muted-foreground [&_:is(td,th)[data-suggestion-kind~=delete]]:line-through [&_:is(td,th)[data-suggestion-kind~=delete]]:decoration-foreground/55 dark:[&_:is(td,th)[data-suggestion-kind~=delete]]:decoration-muted-foreground/70 [&_tr[data-suggestion-kind~=delete]>:is(td,th)]:bg-[color-mix(in_oklab,var(--destructive)_8%,transparent)] [&_tr[data-suggestion-kind~=delete]>:is(td,th)]:text-foreground/75 dark:[&_tr[data-suggestion-kind~=delete]>:is(td,th)]:text-muted-foreground [&_tr[data-suggestion-kind~=delete]>:is(td,th)]:line-through [&_tr[data-suggestion-kind~=delete]>:is(td,th)]:decoration-foreground/55 dark:[&_tr[data-suggestion-kind~=delete]>:is(td,th)]:decoration-muted-foreground/70 [&_tr[data-suggestion-kind~=delete]:hover>:is(td,th)]:bg-[color-mix(in_oklab,var(--destructive)_13%,transparent)] [&_:is(tr,td,th)[data-editor-node=element]:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete]):not([data-editor-inline],[data-suggestion-kind~=format])]:after:content-none [&_:is(td,th):is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])_[data-editor-node=element][data-suggestion]:not([data-suggestion-kind~=split],[data-suggestion-kind~=join],[data-suggestion-kind~=format])]:after:content-none';
+
+const SUGGESTION_CONTENT_CLASSES = [
+  ...SUGGESTED_TEXT.split(/\s+/),
+  ...CHANGED_BLOCK_BAR.split(/\s+/),
+  ...LINE_BREAK_PILCROW.split(/\s+/),
+  ...WHOLE_TABLE_TINT.split(/\s+/),
+].filter(Boolean);
 
 /**
  * Build the suggestion kit. Hover quick actions are on by default; pass
@@ -1468,11 +1452,10 @@ const WHOLE_TABLE_TINT =
 export function createSuggestionKit({
   hoverActions = true,
 }: { hoverActions?: boolean } = {}) {
-  function SuggestionSiblings(props: EditableSiblingProps) {
+  function SuggestionSiblings(props: SlotProps) {
     return (
       <>
         <SuggestionColorStyles {...props} />
-        <SuggestionRefusals />
         {hoverActions && <SuggestionHoverActions {...props} />}
       </>
     );
@@ -1480,25 +1463,7 @@ export function createSuggestionKit({
 
   return [
     AuthoredReactPlugin,
-    provide(reactRenderFacet, {
-      pluginKey: AuthoredReactPlugin.key,
-      render: {
-        contentAttributes: {
-          className: [
-            SUGGESTED_TEXT,
-            CHANGED_BLOCK_BAR,
-            LINE_BREAK_PILCROW,
-            WHOLE_TABLE_TINT,
-          ].join(' '),
-        },
-      },
-      type: AuthoredReactPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: SuggestionSiblings,
-      name: 'afterEditable',
-      pluginKey: AuthoredReactPlugin.key,
-    }),
+    slotView('afterEditable', SuggestionSiblings),
   ] as const;
 }
 

@@ -4,7 +4,7 @@ description: "Track live paths, points, and ranges as document edits shift posit
 ---
 
 An anchor keeps a path, point, or range mapped through canonical
-`DocumentChange` values. Choose its API by lifetime: `editor.anchor` is
+`Change` values. Choose its API by lifetime: `editor.anchor` is
 persistent, while `tx.anchor` is limited to one transaction callback.
 
 ## Persistent anchors
@@ -12,17 +12,14 @@ persistent, while `tx.anchor` is limited to one transaction callback.
 #### `editor.anchor(value, options) => Anchor`
 
 ```typescript
-import { type Editor, selectionGet } from "platejs";
+import { type Editor, rangeOf, selectionOf } from "platejs";
 
 export function captureSelectionAnchor(editor: Editor) {
-  const selection = selectionGet(editor);
+  const range = rangeOf(selectionOf(editor));
 
-  if (!selection) return null;
+  if (!range) return null;
 
-  return editor.anchor(selection, {
-    association: "inward",
-    deletion: "drop",
-  });
+  return editor.doc.anchor(range);
 }
 ```
 
@@ -64,17 +61,17 @@ different locations, or be unavailable, across projected views; resolving it
 does not create another anchor or change either view's projection.
 
 ```typescript
-import type { Anchor, Editor, Selection } from "platejs";
+import type { Anchor, Editor } from "platejs";
 
-export function resolveAndRelease(
-  target: Anchor<Selection>,
+export function locateAnchor(
+  target: Anchor,
+  editor: Editor,
   otherView: Editor
 ) {
-  const current = target.resolve();
-  const inOtherView = target.resolve(otherView);
-  const finalValue = target.release();
+  const current = editor.doc.locate(target);
+  const inOtherView = otherView.doc.locate(target);
 
-  return { current, finalValue, inOtherView };
+  return { current, inOtherView };
 }
 ```
 
@@ -96,23 +93,21 @@ Create an anchor with `editor.anchor(value)` before running mutations, resolve i
 ```typescript
 import {
   type Editor,
-  type TextSelection,
-  selectionSet,
-  textDelete,
+  type Span,
+  deleteRange,
+  select,
 } from "platejs";
 
-export function trackRange(editor: Editor, range: TextSelection) {
-  const target = editor.anchor(range);
+export function trackRange(editor: Editor, range: Span) {
+  const target = editor.doc.anchor(range);
 
   editor.update((tx) => {
-    textDelete(tx, { at: range });
+    deleteRange(tx, range);
 
-    const mapped = target.resolve();
+    const mapped = tx.state.doc.locate(target).pieces[0];
 
-    if (mapped) selectionSet(tx, mapped);
+    if (mapped) select(tx, mapped);
   });
-
-  target.release();
 }
 ```
 
@@ -127,8 +122,8 @@ the application owns a durable serialization policy, or capture a resilient
 `maxErrorRatio: 0` for fail-closed exact matching (such as agent or legal
 citations), or leave the default (`0.25`) to recover quotes across small edits.
 See the [Pins demo](/blocks/pins-demo) for out-of-band quote pinning over
-`TextQuoteAnchor`, `editor.anchor`, and `DecorationSource`.
+`TextQuoteAnchor`, `editor.anchor`, and `decorationFacet`.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['captureTextQuoteAnchor', 'captureTextQuoteAnchorInNodes', 'relocateTextQuoteAnchor', 'relocateTextQuoteAnchorInNodes', 'TextQuoteAnchor', 'TextQuoteRelocateOptions', 'locateAt', 'txLocate', 'txOnly', 'txSelection', 'revealTarget', 'revealEditorTarget']} />
+<ApiReference entrypoint="platejs" symbols={['captureTextQuoteAnchor', 'relocateTextQuoteAnchor', 'TextQuoteAnchor']} />

@@ -1,10 +1,10 @@
-import type { Descendant } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 const text = (value: string, marks: Record<string, boolean> = {}) => ({
   ...marks,
   text: value,
 });
-const p = (...children: Descendant[]) => ({ children, type: 'paragraph' });
+const p = (...children: NodeJSON[]) => ({ children, type: 'paragraph' });
 const h = (value: string, props: object = {}) => ({
   children: [text(value)],
   level: 2,

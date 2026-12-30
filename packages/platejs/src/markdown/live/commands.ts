@@ -1,26 +1,25 @@
 import {
+  type Block,
+  deleteRange,
   type Editor,
-  type ElementNode,
-  getEditorReadOnlyState,
-  getEditorViewingState,
-  nodesInsert,
-  pathEquals,
+  editorOf,
+  ends,
+  insertText,
+  isCollapsed,
+  point,
   type Point,
-  pointEquals,
-  rangeEdges,
-  rangeIsCollapsed,
-  selectionGet,
-  selectionSet,
-  textDelete,
-  textInsertAt,
+  rangeOf,
+  replace,
+  select,
+  selectionOf,
+  span,
   type Transaction,
+  type Unit,
 } from '../../core';
-import type { DeleteInput, InsertBreakInput } from '../../core/commands';
-import { resolveEditorFromTarget } from '../../core/tx-internal';
 import { type Cell, splitRow } from '../grammar/blocks';
 import { type LivePrefix, type LiveRow, readFence } from '../grammar/live';
 import {
-  blockElementAt,
+  blockIndexAt,
   type Live,
   liveMarkdownGetMode,
   liveOptions,
@@ -31,33 +30,29 @@ import {
 
 const canEdit = (editor: Editor, isLiveOnly = false): boolean => {
   const mode = liveMarkdownGetMode(editor);
-  return (
-    (isLiveOnly ? mode === 'live' : mode !== 'read') &&
-    !getEditorReadOnlyState(editor) &&
-    !getEditorViewingState(editor)
-  );
+  return (isLiveOnly ? mode === 'live' : mode !== 'read') && !editor.readOnly;
 };
 
 const readCaret = (tx: Transaction) => {
-  const selection = tx.selection();
-  if (selection?.kind !== 'text' || !rangeIsCollapsed(selection)) return null;
-  const { anchor: point, root } = selection;
-  const [index = 0] = point.path;
-  const live = readLive(
-    resolveEditorFromTarget(tx),
-    root,
-    tx.steps.length ? tx : undefined
-  );
-  const block = live.nodes[index];
-  if (!block) return null;
-  const { rows, source } = live.doc.blocks[index];
-  const at = positionOf(block, point);
+  const range = rangeOf(selectionOf(tx));
+  if (!range || !isCollapsed(range)) return null;
+  const { anchor } = range;
+  const { root } = anchor;
+  const editor = editorOf(tx);
+  const live = readLive(editor, root, tx);
+  const index = blockIndexAt(live.blocks, anchor.pos);
+  if (index < 0) return null;
+  const block = live.blocks[index];
+  const docBlock = live.doc.blocks[index];
+  if (!block || !docBlock) return null;
+  const { rows, source } = docBlock;
+  const at = positionOf(tx.state, block, anchor);
   return {
     at,
     block,
     index,
     live,
-    point,
+    point: anchor,
     root,
     row: rows.findLast(({ from }) => from <= at) ?? rows[0],
     rows,
@@ -66,27 +61,17 @@ const readCaret = (tx: Transaction) => {
 };
 type Caret = NonNullable<ReturnType<typeof readCaret>>;
 
-const setCaret = (tx: Transaction, point: Point, root?: string) => {
-  selectionSet(tx, { anchor: point, focus: point, root });
+const setCaret = (tx: Transaction, at: Point) => {
+  select(tx, at);
 };
-const remove = (
-  tx: Transaction,
-  {
-    block,
-    index,
-    root,
-  }: Readonly<{ block: ElementNode | null; index: number; root?: string }>,
-  from: number,
-  to: number
-) => {
-  textDelete(tx, {
-    at: {
-      anchor: pointAt(block, index, from),
-      focus: pointAt(block, index, to),
-    },
-    root,
-  });
+
+const remove = (tx: Transaction, block: Block, from: number, to: number) => {
+  if (from >= to) return;
+  const start = pointAt(tx.state, block, from);
+  const end = pointAt(tx.state, block, to);
+  deleteRange(tx, { anchor: start, focus: end });
 };
+
 const outdentOf = (indent: string): number =>
   indent.startsWith('\t') ? 1 : Math.min(2, indent.search(/[^ ]|$/));
 
@@ -98,7 +83,7 @@ const stripMarker = (
 ) => {
   remove(
     tx,
-    caret,
+    caret.block,
     from + (kind === 'blockquote' && level > 1 ? text.search(/>[ \t]?$/) : 0),
     from + (outdentOf(indent) || text.length)
   );
@@ -128,56 +113,86 @@ const tableRowAt = ({ doc }: Live, index: number): LiveRow | null => {
   const { rows = [] } = doc.blocks[index] ?? {};
   return rows.length === 1 && rows[0].kind.startsWith('table') ? rows[0] : null;
 };
+
 const isDelimiter = (live: Live, index: number): boolean =>
   tableRowAt(live, index)?.kind === 'table-delimiter';
+
 const cellsAt = ({ doc }: Live, index: number): readonly Cell[] =>
   splitRow(doc.blocks[index].source);
+
 const cellAt = (cells: readonly Cell[], pos: number): number => {
   const i = cells.findIndex(({ left, right }) => left <= pos && pos <= right);
   return i === -1 && pos > cells[0].left ? cells.length - 1 : Math.max(i, 0);
 };
+
 const caretOf = ({ from, left, right, text }: Cell): number =>
   text ? from + text.length : right - left > 1 ? left + 1 : left;
-const pointIn = (live: Live, index: number, cell?: Cell): Point =>
-  pointAt(live.nodes[index], index, cell ? caretOf(cell) : 0);
+
+const pointIn = (
+  state: Editor['state'],
+  live: Live,
+  index: number,
+  cell?: Cell
+): Point => {
+  const block = live.blocks[index];
+  if (!block) return point(0);
+  return pointAt(state, block, cell ? caretOf(cell) : 0);
+};
+
+const insertPosAt = (live: Live, index: number): number => {
+  if (index < live.blocks.length) return live.blocks[index].at;
+  const last = live.blocks.at(-1);
+  return last ? last.end + 1 : 0;
+};
 
 const insertRow = (
   tx: Transaction,
-  { type }: ElementNode,
+  type: string,
+  live: Live,
   index: number,
   columns: number,
   root?: string
 ) => {
-  nodesInsert(
-    tx,
+  const pos = insertPosAt(live, index);
+  replace(tx, pos, pos, root, [
     { children: [{ text: `|${'  |'.repeat(columns)}` }], type },
-    { at: [index], root }
-  );
-  setCaret(tx, { offset: 2, path: [index, 0] }, root);
+  ]);
+  setCaret(tx, point(pos + 3, root));
 };
 
 const breakRow = (tx: Transaction, caret: Caret, { kind }: LiveRow) => {
   const { block, index, live, root, source } = caret;
   const cells = cellsAt(live, index);
   if (kind === 'table-row' && cells.every((c) => !c.text)) {
-    remove(tx, caret, 0, source.length);
+    remove(tx, block, 0, source.length);
     return;
   }
   const below = index + (kind === 'table-header' ? 2 : 1);
   if (kind !== 'table-row' && tableRowAt(live, below)) {
-    setCaret(tx, pointIn(live, below, cellsAt(live, below)[0]), root);
-  } else insertRow(tx, block, below, cells.length, root);
+    setCaret(tx, pointIn(tx.state, live, below, cellsAt(live, below)[0]));
+  } else {
+    insertRow(tx, block.node.type, live, below, cells.length, root);
+  }
 };
 
 export const insertLiveBreak = (
   tx: Transaction,
-  input: InsertBreakInput | undefined,
+  input: Readonly<{ soft: boolean }> | undefined,
   next: () => boolean
 ): boolean => {
-  const caret =
-    canEdit(resolveEditorFromTarget(tx)) && !input?.at ? readCaret(tx) : null;
+  const caret = canEdit(editorOf(tx)) && !input?.soft ? readCaret(tx) : null;
   if (!caret) return next();
-  const { at, block, index, live, point, root, row, rows, source } = caret;
+  const {
+    at,
+    block,
+    index,
+    live,
+    point: before,
+    root,
+    row,
+    rows,
+    source,
+  } = caret;
   const table = tableRowAt(live, index);
   if (table) {
     breakRow(tx, caret, table);
@@ -186,12 +201,18 @@ export const insertLiveBreak = (
   if (row.kind === 'code-fence' && row.fence === 'open') {
     const isOpen = at === source.length && !isClosed(live, index);
     if (!next()) return false;
-    if (isOpen && tx.selection()?.anchor?.path[0] === index + 1) {
-      nodesInsert(
-        tx,
-        { children: [{ text: row.state.fence }], type: block.type },
-        { at: [index + 2], root }
-      );
+    if (isOpen) {
+      const after = readLive(editorOf(tx), root, tx);
+      const nextAnchor = rangeOf(selectionOf(tx))?.anchor;
+      if (
+        nextAnchor &&
+        blockIndexAt(after.blocks, nextAnchor.pos) === index + 1
+      ) {
+        const pos = insertPosAt(after, index + 2);
+        replace(tx, pos, pos, root, [
+          { children: [{ text: row.state.fence }], type: block.node.type },
+        ]);
+      }
     }
     return true;
   }
@@ -210,112 +231,104 @@ export const insertLiveBreak = (
     return true;
   }
   if (!next()) return false;
-  const { anchor } = tx.selection() ?? {};
-  if (at >= start && anchor && !pointEquals(anchor, point)) {
-    textInsertAt(tx, anchor, nextMarker(owner.prefix), root);
+  const anchor = rangeOf(selectionOf(tx))?.anchor;
+  if (at >= start && anchor && anchor.pos !== before.pos) {
+    insertText(tx, nextMarker(owner.prefix), { anchor, focus: anchor });
   }
   return true;
 };
 
-const isBackspace = (
-  caret: Point,
-  { at, direction, unit = 'character' }: DeleteInput = {}
-): boolean => {
-  if (direction === 'forward' || unit !== 'character') return false;
-  if (at === undefined) return true;
-  const { anchor, focus } = (at ?? {}) as {
-    readonly anchor?: Point;
-    readonly focus?: Point;
-  };
-  if (!anchor || !focus) return false;
-  const [start, end] = rangeEdges({ anchor, focus });
-  return (
-    pointEquals(end, caret) &&
-    pathEquals(start.path, end.path) &&
-    start.offset < end.offset
-  );
-};
-
 export const deleteLiveMarker = (
   tx: Transaction,
-  input: DeleteInput | undefined,
+  input: Readonly<{ backward: boolean; unit?: Unit }> | undefined,
   next: () => boolean
 ): boolean => {
-  const caret = canEdit(resolveEditorFromTarget(tx), true)
-    ? readCaret(tx)
-    : null;
+  const caret = canEdit(editorOf(tx), true) ? readCaret(tx) : null;
   if (!caret) return next();
-  const { at, point, row } = caret;
-  if (
-    !row.prefix ||
-    at !== row.from + row.prefix.text.length ||
-    point.path.length !== 2 ||
-    !isBackspace(point, input)
-  ) {
+  const { at, row } = caret;
+  const isBackspace = Boolean(
+    input?.backward && (input.unit ?? 'character') === 'character'
+  );
+  if (!row.prefix || at !== row.from + row.prefix.text.length || !isBackspace) {
     return next();
   }
   stripMarker(tx, caret, row.from, row.prefix);
   return true;
 };
 
-const moveCaret = (editor: Editor, point: Point, root?: string): true => {
-  editor.tx((tx) => setCaret(tx, point, root));
+const moveCaret = (editor: Editor, at: Point): true => {
+  editor.update((tx) => setCaret(tx, at));
   return true;
 };
 
 const moveCell = (
   editor: Editor,
   live: Live,
-  point: Point,
+  at: Point,
   isBack: boolean,
   root?: string
 ): boolean => {
-  const [index = 0] = point.path;
+  const index = blockIndexAt(live.blocks, at.pos);
+  if (index < 0) return false;
   const step = isBack ? -1 : 1;
   const row = tableRowAt(live, index);
-  const block = live.nodes[index];
+  const block = live.blocks[index];
   const cells = row ? cellsAt(live, index) : [];
   if (!block || !cells.length || row?.kind === 'table-delimiter') return false;
-  const near = cells[cellAt(cells, positionOf(block, point)) + step];
-  if (near) return moveCaret(editor, pointIn(live, index, near), root);
+  const near = cells[cellAt(cells, positionOf(editor.state, block, at)) + step];
+  if (near) return moveCaret(editor, pointIn(editor.state, live, index, near));
   const other = index + (isDelimiter(live, index + step) ? 2 * step : step);
   if (isBack && row?.kind === 'table-header') return true;
   if (tableRowAt(live, other)) {
     return moveCaret(
       editor,
-      pointIn(live, other, cellsAt(live, other).at(isBack ? -1 : 0)),
-      root
+      pointIn(
+        editor.state,
+        live,
+        other,
+        cellsAt(live, other).at(isBack ? -1 : 0)
+      )
     );
   }
   if (!isBack) {
-    editor.tx((tx) => insertRow(tx, block, other, cells.length, root));
+    editor.update((tx) =>
+      insertRow(tx, block.node.type, live, other, cells.length, root)
+    );
   }
   return true;
 };
 
 export const indentLive = (editor: Editor, isBack: boolean): boolean => {
-  const selection = selectionGet(editor);
-  if (selection?.kind !== 'text' || !canEdit(editor)) return false;
-  const { anchor, root } = selection;
+  const range = rangeOf(selectionOf(editor));
+  if (!range || !canEdit(editor)) return false;
+  const { from, to, root } = ends(range);
   const live = readLive(editor, root);
   if (
-    rangeIsCollapsed(selection) &&
-    moveCell(editor, live, anchor, isBack, root)
+    isCollapsed(range) &&
+    moveCell(editor, live, range.anchor, isBack, root)
   ) {
     return true;
   }
-  const [start, end] = rangeEdges(selection);
+  const startIndex = blockIndexAt(live.blocks, from);
+  const endIndex = blockIndexAt(live.blocks, to);
+  if (startIndex < 0 || endIndex < 0) return false;
   const items: Array<{ from: number; index: number; indent: string }> = [];
-  for (let index = start.path[0]; index <= end.path[0]; index += 1) {
-    const block = live.nodes[index];
+  for (let index = startIndex; index <= endIndex; index += 1) {
+    const block = live.blocks[index];
     const { rows = [], source = '' } = live.doc.blocks[index] ?? {};
     if (!block) continue;
-    const from = index === start.path[0] ? positionOf(block, start) : 0;
-    const to = index === end.path[0] ? positionOf(block, end) : source.length;
+    const blockFrom =
+      index === startIndex
+        ? positionOf(editor.state, block, point(from, root))
+        : 0;
+    const blockTo =
+      index === endIndex
+        ? positionOf(editor.state, block, point(to, root))
+        : source.length;
     let item: LiveRow | null = null;
     for (const row of rows) {
       if (row.prefix) item = row;
-      if (!item?.prefix || row.from > to || row.to < from) continue;
+      if (!item?.prefix || row.from > blockTo || row.to < blockFrom) continue;
       const { indent, kind } = item.prefix;
       const last = items.at(-1);
       if (
@@ -329,13 +342,19 @@ export const indentLive = (editor: Editor, isBack: boolean): boolean => {
   }
   if (!items.length) return false;
   items.reverse();
-  editor.tx(
+  editor.update(
     (tx) => {
-      for (const { from, indent, index } of items) {
-        const block = blockElementAt(tx, index, root);
+      for (const { from: offset, indent, index } of items) {
+        const curLive = readLive(editor, root, tx);
+        const block = curLive.blocks[index];
+        if (!block) continue;
         const size = outdentOf(indent);
-        if (!isBack) textInsertAt(tx, pointAt(block, index, from), '  ', root);
-        else if (size) remove(tx, { block, index, root }, from, from + size);
+        if (!isBack) {
+          const at = pointAt(tx.state, block, offset);
+          insertText(tx, '  ', span(at.pos, at.pos, root));
+        } else if (size) {
+          remove(tx, block, offset, offset + size);
+        }
       }
     },
     { merge: false }
@@ -384,15 +403,17 @@ export const moveLiveLine = (
   isExtending: boolean,
   event?: unknown
 ): boolean => {
-  const selection = selectionGet(editor);
-  if (selection?.kind !== 'text' || !canEdit(editor, true)) return false;
-  const { root } = selection;
+  const range = rangeOf(selectionOf(editor));
+  if (!range || !canEdit(editor, true)) return false;
+  const { from, to, root } = ends(range);
   const live = readLive(editor, root);
   const { blocks } = live.doc;
-  const [start, end] = rangeEdges(selection);
-  const origin = isExtending ? selection.focus : direction > 0 ? end : start;
-  const [index = 0] = origin.path;
-  const block = live.nodes[index];
+  const origin = isExtending
+    ? range.focus
+    : point(direction > 0 ? to : from, root);
+  const index = blockIndexAt(live.blocks, origin.pos);
+  if (index < 0) return false;
+  const block = live.blocks[index];
   const isHidden = liveOptions(editor).reveal !== 'always';
   const row = tableRowAt(live, index);
   const isSkipped = (at: number) => isHidden && isDelimiter(live, at);
@@ -401,7 +422,7 @@ export const moveLiveLine = (
   }
   if (
     row?.kind !== 'table-delimiter' &&
-    (isExtending || rangeIsCollapsed(selection)) &&
+    (isExtending || isCollapsed(range)) &&
     hasVisualLine(
       event,
       row
@@ -414,42 +435,45 @@ export const moveLiveLine = (
   }
   const cells = row ? cellsAt(live, index) : [];
   if (row && !cells.length) return false;
-  const position = positionOf(block, origin);
+  const position = positionOf(editor.state, block, origin);
   const column = row ? cellAt(cells, position) : 0;
-  const { from, text } = cells[column] ?? { from: 0, text: null };
-  const offset = Math.max(position - from, 0);
+  const { from: cellFrom, text } = cells[column] ?? { from: 0, text: null };
+  const offset = Math.max(position - cellFrom, 0);
   const inner =
     row?.kind === 'table-delimiter'
       ? 0
       : Math.min(offset, text?.length ?? offset);
-  let to = index + direction;
-  while (isSkipped(to)) to += direction;
-  const other = live.nodes[to];
-  let point: Point;
-  if (to < 0 || to >= blocks.length) {
+  let targetIndex = index + direction;
+  while (isSkipped(targetIndex)) targetIndex += direction;
+  const other = live.blocks[targetIndex];
+  let nextPoint: Point;
+  if (targetIndex < 0 || targetIndex >= blocks.length) {
     if (!row) return false;
-    point = pointAt(
+    nextPoint = pointAt(
+      editor.state,
       block,
-      index,
       direction > 0 ? blocks[index].source.length : 0
     );
   } else if (!other) return false;
-  else if (tableRowAt(live, to)) {
-    const targets = cellsAt(live, to);
+  else if (tableRowAt(live, targetIndex)) {
+    const targets = cellsAt(live, targetIndex);
     const cell = targets[Math.min(column, targets.length - 1)];
-    point = pointAt(
+    nextPoint = pointAt(
+      editor.state,
       other,
-      to,
       cell?.text ? cell.from + Math.min(inner, cell.text.length) : caretOf(cell)
     );
   } else {
-    point = pointAt(other, to, direction > 0 ? 0 : blocks[to].source.length);
+    nextPoint = pointAt(
+      editor.state,
+      other,
+      direction > 0 ? 0 : blocks[targetIndex].source.length
+    );
   }
-  editor.tx((tx) => {
-    selectionSet(tx, {
-      anchor: isExtending ? selection.anchor : point,
-      focus: point,
-      root,
+  editor.update((tx) => {
+    select(tx, {
+      anchor: isExtending ? range.anchor : nextPoint,
+      focus: nextPoint,
     });
   });
   return true;

@@ -1,4 +1,4 @@
-import type { EditorApplicationSchema, EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import {
   type AgentPermissionTier,
   type ArtifactCheckpoint,
@@ -10,6 +10,7 @@ import type {
   AgentWorkspaceArtifact,
   AgentWorkspaceMessage,
   CheckpointHistory,
+  EditorApplicationSchema,
 } from './agent-workspace-types';
 import {
   createBrowserLruCache,
@@ -25,7 +26,7 @@ export type CachedWorkspaceVersion = Readonly<{
 
 export type ArtifactHydrationSaved = Readonly<{
   checkpoints?: readonly ArtifactCheckpoint[];
-  document?: EditorDocumentValue;
+  document?: DocumentJSON;
   version: number;
 }>;
 
@@ -93,9 +94,7 @@ const MAX_WORKSPACE_SNAPSHOT_CACHE_BYTES = 524_288;
 const MAX_WORKSPACE_VERSION_CACHE_BYTES = 131_072;
 const MAX_WORKSPACE_VERSION_INLINE_DOC_BYTES = 65_536;
 
-const cloneWorkspaceSnapshot = (
-  value: EditorDocumentValue
-): EditorDocumentValue | null => {
+const cloneWorkspaceSnapshot = (value: DocumentJSON): DocumentJSON | null => {
   if (isBlankArtifactDocument(value)) return null;
   return {
     children: value.children,
@@ -108,7 +107,7 @@ const cloneWorkspaceSnapshot = (
   };
 };
 
-const workspaceSnapshotCache = createBrowserLruCache<EditorDocumentValue>({
+const workspaceSnapshotCache = createBrowserLruCache<DocumentJSON>({
   indexKey: 'artifact-workspace-snapshot:v1:index',
   maxBytes: MAX_WORKSPACE_SNAPSHOT_CACHE_BYTES,
   maxEntries: MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES,
@@ -124,7 +123,7 @@ export const readCachedWorkspaceArtifact = (
   cacheScope: string | undefined,
   artifactId: string,
   schema?: EditorApplicationSchema
-): EditorDocumentValue | undefined => {
+): DocumentJSON | undefined => {
   if (!cacheScope) return undefined;
   return workspaceSnapshotCache.get(
     formatSchemaCacheKey(`${cacheScope}:${artifactId}`, schema)
@@ -136,7 +135,7 @@ export const writeCachedWorkspaceArtifact = (
   cacheScope: string | undefined,
   artifactId: string,
   schema: EditorApplicationSchema | undefined,
-  value: EditorDocumentValue
+  value: DocumentJSON
 ) => {
   if (!cacheScope) return;
   const snapshot = cloneWorkspaceSnapshot(value);
@@ -464,7 +463,7 @@ export const buildInitialWorkspaceDocs = (
   artifacts: readonly AgentWorkspaceArtifact[],
   cacheScope: string | undefined,
   schema: EditorApplicationSchema | undefined
-): Readonly<Record<string, EditorDocumentValue>> =>
+): Readonly<Record<string, DocumentJSON>> =>
   Object.fromEntries(
     artifacts.map((item) => [
       item.id,
@@ -474,7 +473,7 @@ export const buildInitialWorkspaceDocs = (
 
 export const buildInitialWorkspaceHistory = (
   artifacts: readonly AgentWorkspaceArtifact[],
-  docs: Readonly<Record<string, EditorDocumentValue>>,
+  docs: Readonly<Record<string, DocumentJSON>>,
   options: Readonly<{
     cacheScope?: string;
     cap: AgentPermissionTier;
@@ -569,7 +568,7 @@ export const mergeHydratedWorkspaceHistory = (
   saved: ArtifactHydrationSaved
 ): CheckpointHistory => {
   if (saved.checkpoints?.length) {
-    const nextSnapshots: Record<string, EditorDocumentValue> = {};
+    const nextSnapshots: Record<string, DocumentJSON> = {};
     let maxSavedVersion = 0;
     for (const entry of saved.checkpoints) {
       if (entry.version > maxSavedVersion) maxSavedVersion = entry.version;
@@ -689,10 +688,10 @@ export const reconcileMessageCheckpoints = (
 
 export const resolveHydratedWorkspaceDocument = (
   saved: ArtifactHydrationSaved,
-  currentDoc: EditorDocumentValue | undefined,
-  initialDoc: EditorDocumentValue | undefined,
+  currentDoc: DocumentJSON | undefined,
+  initialDoc: DocumentJSON | undefined,
   hydration: ArtifactHydrationState | undefined
-): EditorDocumentValue | null => {
+): DocumentJSON | null => {
   if (
     !saved.document ||
     isBlankArtifactDocument(saved.document) ||

@@ -7,13 +7,14 @@ import {
 } from 'react';
 
 import {
-  historyRecord,
-  historyRegister,
-  nodesSet,
-  type PluginHandle,
+  definePlugin,
+  type ElementNode,
+  isElementNode,
   pluginStoreFacet,
   provide,
   renderStaticFacet,
+  setProps,
+  type TextNode,
 } from '../../../core';
 import {
   applyViewQuery,
@@ -38,7 +39,6 @@ import {
   type DatabaseView,
   type DatabaseViewPatch,
   type DatabaseWriteStep,
-  databaseWriteEffect,
   defaultRowValuesForFilters,
   type FilterOperator,
   type FilterRule,
@@ -48,14 +48,17 @@ import {
   type ViewConfig,
   type ViewConfigPatch,
 } from '../../../features/database';
+import {
+  recordDatabaseWriteStep,
+  registerDatabaseWriteReplay,
+} from '../../../features/database/lib/databaseHistory';
 import { renderDatabaseStatic } from '../../../features/database/plugin';
 import {
   useEditor,
   useEditorReadOnly,
+  useNodeKey,
   useOptionalEditor,
-} from '../../../react/primitives';
-import { withReactExtensions } from '../../../react/react-facets';
-import { usePath } from '../../../subpaths/nodes/react/hooks';
+} from '../../../react';
 
 const MISSING_DATABASE: DatabaseData = { status: 'missing' };
 const useNoDatabase: (databaseId: string) => DatabaseData = () =>
@@ -87,12 +90,8 @@ export interface DatabasePluginOptions {
  */
 export const DatabasePlugin =
   /*#__PURE__*/
-  withReactExtensions(
-    CoreDatabasePlugin as unknown as PluginHandle<
-      DatabasePluginOptions,
-      DatabasePluginState
-    >,
-    () => [
+  definePlugin<DatabasePluginOptions>({
+    build: ({ options }) => [
       provide(
         pluginStoreFacet,
         {
@@ -109,13 +108,17 @@ export const DatabasePlugin =
         { precedence: 'high' }
       ),
       provide(renderStaticFacet, {
-        options: {},
-        render: (node: any, _childrenHtml: string, options: any) => {
-          const { databaseId } = node;
-          const rawInitialState = options?.initialState;
+        options: { ...options },
+        render: (
+          node: ElementNode | TextNode,
+          _childrenHtml: string,
+          renderOptions: Readonly<Record<string, unknown>>
+        ) => {
+          const databaseId = isElementNode(node) ? node.databaseId : undefined;
+          const rawInitialState = renderOptions?.initialState;
           const initialState = (
             typeof rawInitialState === 'function'
-              ? rawInitialState()
+              ? (rawInitialState as () => unknown)()
               : rawInitialState
           ) as
             | {
@@ -132,8 +135,10 @@ export const DatabasePlugin =
         },
         type: CoreDatabasePlugin.key,
       }),
-    ]
-  );
+    ],
+    key: CoreDatabasePlugin.key,
+    requires: [CoreDatabasePlugin],
+  });
 
 const GROUPABLE_LAYOUTS = new Set<DatabaseLayout>([
   'board',
@@ -281,7 +286,7 @@ export function useDatabaseView({
 }: UseDatabaseViewOptions) {
   const readOnly = useEditorReadOnly();
   const editor = useEditor();
-  const path = usePath();
+  const nodeKey = useNodeKey();
   const readyId = data.status === 'ready' ? data.database.id : null;
   const [lastReadyId, setLastReadyId] = useState<string | null>(readyId);
   const [localViewId, setLocalViewId] = useState<string | null>(null);
@@ -318,7 +323,7 @@ export function useDatabaseView({
     data.status === 'ready' &&
     edit &&
     !readOnly &&
-    path &&
+    nodeKey &&
     !data.onSelectRouteView
   );
   const preferredViewId =
@@ -342,13 +347,15 @@ export function useDatabaseView({
     setPinnedRowIds(new Set());
     if (data.onSelectRouteView) {
       data.onSelectRouteView(viewId);
-    } else if (canPersistViewId && path) {
+    } else if (canPersistViewId && nodeKey) {
       setLocalViewId(null);
       if (elementViewId !== viewId) {
-        editor.update((tx) => {
-          tx.history?.skip?.();
-          nodesSet(tx, { viewId }, { at: path });
-        });
+        editor.update(
+          (tx) => {
+            setProps(tx, nodeKey, { viewId });
+          },
+          { save: false }
+        );
       }
     } else {
       setLocalViewId(viewId);
@@ -734,22 +741,20 @@ function acquireMemoryDatabaseHistory(
       notify,
       unregister: noop,
     };
-    entry.unregister = historyRegister(editor, databaseWriteEffect, {
-      replay: (step) => {
-        try {
-          store.replay?.(buildMemoryReplayRequest(step));
-          return { status: 'applied', value: step };
-        } catch (error) {
-          const reason =
-            error instanceof Error
-              ? error.message
-              : 'Could not save the database.';
-          entry.notify(
-            `Skipped a change that can no longer be ${step.target === 'before' ? 'undone' : 'redone'}: ${reason}`
-          );
-          return { reason, status: 'skipped' };
-        }
-      },
+    entry.unregister = registerDatabaseWriteReplay(editor, (step) => {
+      try {
+        store.replay?.(buildMemoryReplayRequest(step));
+        return { status: 'applied', value: step };
+      } catch (error) {
+        const reason =
+          error instanceof Error
+            ? error.message
+            : 'Could not save the database.';
+        entry.notify(
+          `Skipped a change that can no longer be ${step.target === 'before' ? 'undone' : 'redone'}: ${reason}`
+        );
+        return { reason, status: 'skipped' };
+      }
     });
     binding = entry;
     byStore.set(store, binding);
@@ -849,7 +854,7 @@ export function useMemoryDatabase(
             target: 'after',
             writeId: createDatabaseKey(),
           };
-          historyRecord(editor, databaseWriteEffect, step);
+          recordDatabaseWriteStep(editor, step);
         }
         return true;
       } catch (error) {

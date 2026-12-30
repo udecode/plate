@@ -1,15 +1,20 @@
 import {
-  type Descendant,
+  type DocumentJSON,
   type Editor,
   type ElementNode,
   isElementNode,
   isTextNode,
-  valueGet,
+  type NodeJSON,
+  valueOf,
 } from '../../core';
-import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { createView } from '../../core/scope';
-import { type EditorLens, EditorLensError } from '../../lens';
+import {
+  composeLenses,
+  type EditorLens,
+  EditorLensError,
+  lensesOf,
+} from '../../lens';
 import { stripAsciiControlChars } from '../blocks/text-safety';
+import { normalizeRoot, selectionRootOf } from './aiTree.internal';
 
 const AI_PLUGINS = Object.freeze({
   audio: 'audio',
@@ -21,115 +26,28 @@ const AI_PLUGINS = Object.freeze({
   video: 'video',
 });
 
-export const isEditorLensView = (editor: Editor): boolean =>
-  Boolean(
-    EDITOR_INTERNALS.get(editor)
-      ?.getViewScopeChain?.()
-      ?.some((s) => Boolean(s.lens))
-  );
+const BOUND_EDITOR_LENSES = new WeakMap<Editor, EditorLens>();
 
-const memoizeLensForEditor = (editor: Editor, lens: EditorLens): EditorLens => {
-  const lensAny = lens as unknown as {
-    readonly capability?: {
-      readonly create?: (...args: unknown[]) => Record<string, unknown>;
-      readonly [key: string]: unknown;
-    };
-    readonly definition?: {
-      readonly prepare?: unknown;
-    };
-    readonly project?: (...args: unknown[]) => unknown;
-    readonly projectValue?: (value: unknown, ...rest: unknown[]) => unknown;
-    readonly [key: string]: unknown;
-  };
-  if (typeof lensAny.definition?.prepare !== 'function') {
-    return {
-      ...lensAny,
-      createLensError: (msg: string, code: string) =>
-        new EditorLensError(msg, code),
-    } as unknown as EditorLens;
+export const getEditorEffectiveLens = (
+  editor: Editor,
+  explicitLens?: AIVisibilityLens
+): EditorLens | null => {
+  const installed = lensesOf(editor);
+  const bound = BOUND_EDITOR_LENSES.get(editor);
+  const extra =
+    explicitLens && explicitLens !== 'allow-all' ? [explicitLens] : [];
+  const all: EditorLens[] = [...installed];
+  if (bound && !all.includes(bound)) all.push(bound);
+  for (const item of extra) {
+    if (!all.includes(item)) all.push(item);
   }
-  const origProjectValue = lensAny.projectValue;
-  let cachedPVRev: number | string | null = null;
-  let cachedPVResult: unknown;
-  let hasPVCache = false;
-  const currentCacheKey = (): number | string => {
-    const rawTx = EDITOR_INTERNALS.get(editor)?.getRawActiveTransaction?.();
-    return rawTx
-      ? `${editor.state.version}:tx:${rawTx.steps.length}`
-      : editor.state.version;
-  };
-
-  const origCapability = lensAny.capability;
-  let cachedReadRev: number | string | null = null;
-  let cachedReadResult: unknown;
-  let hasReadCache = false;
-
-  const origCreate = origCapability?.create;
-  const memoizedCapability =
-    origCapability && typeof origCreate === 'function'
-      ? {
-          ...origCapability,
-          create: (...args: unknown[]) => {
-            const inst = origCreate.apply(origCapability, args);
-            const origProjectRead = inst.projectRead as
-              | ((view: unknown, ...rest: unknown[]) => unknown)
-              | undefined;
-            if (typeof origProjectRead !== 'function') return inst;
-            return {
-              ...inst,
-              projectRead: (view: unknown, ...rest: unknown[]) => {
-                const rev = editor.state.version;
-                if (hasReadCache && cachedReadRev === rev) {
-                  return cachedReadResult;
-                }
-                const res = origProjectRead(view, ...rest);
-                cachedReadRev = rev;
-                cachedReadResult = res;
-                hasReadCache = true;
-                return res;
-              },
-            };
-          },
-        }
-      : origCapability;
-
-  return {
-    ...lensAny,
-    ...(memoizedCapability ? { capability: memoizedCapability } : {}),
-    createLensError: (msg: string, code: string) =>
-      new EditorLensError(msg, code),
-    ...(typeof origProjectValue === 'function'
-      ? {
-          projectValue: (value: unknown, ...rest: unknown[]) => {
-            const rev = currentCacheKey();
-            if (rest.length === 0 && hasPVCache && cachedPVRev === rev) {
-              return cachedPVResult;
-            }
-            const res = origProjectValue(value, ...rest);
-            if (rest.length === 0) {
-              cachedPVRev = rev;
-              cachedPVResult = res;
-              hasPVCache = true;
-            }
-            return res;
-          },
-        }
-      : {}),
-  } as unknown as EditorLens;
+  if (all.length === 0) return null;
+  if (all.length === 1) return all[0];
+  return composeLenses('ai-effective', all);
 };
 
-const createMemoizedLensView = (
-  editor: Editor,
-  options: Readonly<{ lens?: EditorLens; readOnly?: boolean; root?: string }>
-): Editor =>
-  createView(editor, {
-    ...options,
-    ...(options.lens
-      ? {
-          lens: memoizeLensForEditor(editor, options.lens),
-        }
-      : {}),
-  });
+export const isEditorLensView = (editor: Editor): boolean =>
+  lensesOf(editor).length > 0 || BOUND_EDITOR_LENSES.has(editor);
 
 /** Visibility policy option accepted by Plate AI entrypoints. */
 export type AIVisibilityLens = 'allow-all' | EditorLens;
@@ -146,20 +64,43 @@ export const isAIVisibilityLens = (value: unknown): value is AIVisibilityLens =>
     value !== null &&
     (value as Readonly<{ '~lens.handle'?: unknown }>)['~lens.handle'] === true);
 
+const isLensRootAllowed = (
+  lens: EditorLens | null | undefined,
+  rootName: string,
+  doc?: DocumentJSON
+): boolean => {
+  if (!lens) return true;
+  const def = lens.definition;
+  if (!def.roots) return true;
+  try {
+    const prepared =
+      typeof def.prepare === 'function' && doc ? def.prepare(doc) : undefined;
+    if (typeof def.roots === 'function') {
+      return Boolean(def.roots(rootName));
+    }
+    if (typeof def.roots.allow === 'function') {
+      return Boolean(def.roots.allow(rootName, { prepared }));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
- * Resolve a lens-confined view for an AI entrypoint. Fails closed when an
- * unconfined editor omits `lens`; accepts `lens: undefined` when `editor` is
- * already a lens-confined `EditorView`.
+ * Resolve and validate the effective lens for an AI entrypoint. Fails closed
+ * when an unconfined editor omits `lens`; accepts `lens: undefined` when
+ * `editor` already carries an installed lens.
  *
  * @internal
  */
-export const resolveAILensView = (
+export const resolveAILens = (
   editor: Editor,
   lens: AIVisibilityLens | undefined,
   apiName: string
-): Editor => {
+): EditorLens | null => {
   if (lens === undefined) {
-    if (isEditorLensView(editor)) return editor;
+    if (isEditorLensView(editor)) return getEditorEffectiveLens(editor);
 
     throw new TypeError(
       `${apiName} requires lens to be "allow-all" or an EditorLens when given an unconfined editor.`
@@ -170,72 +111,31 @@ export const resolveAILensView = (
       `${apiName} requires lens to be "allow-all" or an EditorLens.`
     );
   }
-  if (lens === 'allow-all') return editor;
-
-  const currentRoot = editor.state.root;
-
-  return createMemoizedLensView(editor, {
-    lens,
-    ...(currentRoot && currentRoot !== 'main' ? { root: currentRoot } : {}),
-  });
+  return getEditorEffectiveLens(editor, lens);
 };
 
 /**
- * Same as `resolveAILensView`, except returns `null` when the active root is
- * hidden by `lens` (still throwing `TypeError` on invalid or missing `lens`).
+ * Validate `lens` and verify the active root is visible under it, returning
+ * `editor` when visible or `null` when the active root is hidden.
  *
  * @internal
  */
-const isLensRootAllowedForEditor = (
-  lens: EditorLens,
-  rootName: string
-): boolean => {
-  const def = (
-    lens as unknown as {
-      readonly definition?: {
-        readonly prepare?: (value: unknown) => unknown;
-        readonly roots?:
-          | ((root: string) => boolean)
-          | {
-              readonly allow?: (
-                root: string,
-                ctx: { readonly prepared?: unknown }
-              ) => boolean;
-            };
-      };
-    }
-  ).definition;
-  if (!def?.roots) return true;
-  // When a lens uses `prepare` / `forDocument`, root visibility is computed
-  // lazily inside the memoized lens projection (avoiding extra `prepare()` calls).
-  if (typeof def.prepare === 'function') return true;
-  try {
-    if (typeof def.roots === 'function') {
-      return Boolean(def.roots(rootName));
-    }
-    if (typeof def.roots.allow === 'function') {
-      return Boolean(def.roots.allow(rootName, {}));
-    }
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 export const tryResolveAILensView = (
   editor: Editor,
   lens: AIVisibilityLens | undefined,
-  apiName: string
+  apiName: string,
+  root?: string
 ): Editor | null => {
   try {
-    const view = resolveAILensView(editor, lens, apiName);
-    if (lens && lens !== 'allow-all') {
-      const activeRoot = editor.state.root ?? 'main';
-      if (!isLensRootAllowedForEditor(lens, activeRoot)) {
+    const effective = resolveAILens(editor, lens, apiName);
+    if (effective) {
+      const activeRoot =
+        normalizeRoot(root) ?? selectionRootOf(editor.selection) ?? 'main';
+      if (!isLensRootAllowed(effective, activeRoot, valueOf(editor))) {
         return null;
       }
     }
-    return view;
+    return editor;
   } catch (error) {
     if (error instanceof EditorLensError && error.code === 'hidden-target') {
       return null;
@@ -288,11 +188,15 @@ const URL_PROP_KEYS = ['url', 'src', 'poster'] as const;
 export const buildSerializeDocument = (
   editor: Editor,
   nodes: readonly ElementNode[],
-  options?: Readonly<{ includeRecords?: boolean }>
+  options?: Readonly<{
+    includeRecords?: boolean;
+    lens?: AIVisibilityLens;
+    root?: string;
+  }>
 ) => {
   const includeRecords = options?.includeRecords !== false;
   const references = new Set<string>();
-  const collect = (items: readonly Descendant[]) => {
+  const collect = (items: readonly NodeJSON[]) => {
     for (const item of items) {
       if (!isElementNode(item)) continue;
       const { childRoots } = item;
@@ -308,8 +212,12 @@ export const buildSerializeDocument = (
 
   if (!includeRecords && references.size === 0) return { children: [...nodes] };
 
-  const value = valueGet(editor);
-  const { root } = editor.state;
+  const effectiveLens = getEditorEffectiveLens(editor, options?.lens);
+  const rawValue = valueOf(editor);
+  const value = effectiveLens ? effectiveLens.projectValue(rawValue) : rawValue;
+  const root = normalizeRoot(
+    options?.root ?? selectionRootOf(editor.selection)
+  );
   let roots: Record<string, ElementNode[]> | undefined;
   if (value.roots) {
     // Set iteration visits newly referenced roots once, including cycles.
@@ -325,9 +233,7 @@ export const buildSerializeDocument = (
 
   return {
     children: [...nodes],
-    ...(includeRecords &&
-    value.records &&
-    (root === undefined || root === 'main')
+    ...(includeRecords && value.records && root === undefined
       ? { records: value.records }
       : {}),
     ...(roots ? { roots } : {}),
@@ -510,12 +416,12 @@ export const findDisallowedRemoteMediaUrlsInStructuredBlock = (
  * @internal
  */
 export const findDisallowedRemoteMediaUrls = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   allowRemoteMediaUrl?: (url: string) => boolean
 ): string[] => {
   const found: string[] = [];
 
-  const walk = (items: readonly Descendant[]) => {
+  const walk = (items: readonly NodeJSON[]) => {
     for (const item of items) {
       if (!isElementNode(item)) continue;
 
@@ -622,16 +528,16 @@ const stripDisallowedUrlsDeep = (
  * @internal
  */
 export const sanitizeRemoteMediaNodes = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   allowRemoteMediaUrl?: (url: string) => boolean
-): Readonly<{ nodes: Descendant[]; removedUrls: readonly string[] }> => {
+): Readonly<{ nodes: NodeJSON[]; removedUrls: readonly string[] }> => {
   const removedUrls: string[] = [];
 
   const sanitizeList = (
-    items: readonly Descendant[]
-  ): Readonly<{ changed: boolean; nodes: Descendant[] }> => {
+    items: readonly NodeJSON[]
+  ): Readonly<{ changed: boolean; nodes: NodeJSON[] }> => {
     let changed = false;
-    const output: Descendant[] = [];
+    const output: NodeJSON[] = [];
 
     for (const item of items) {
       if (!isElementNode(item)) {

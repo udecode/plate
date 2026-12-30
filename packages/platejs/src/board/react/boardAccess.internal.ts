@@ -1,97 +1,52 @@
 import { BoardImagePlugin } from '..';
 import {
-  AuthoredPolicyPort,
-  createView,
-  type Descendant,
+  byId,
   type Editor,
   type ElementNode,
   hasPlugin,
   isElementNode,
-  LockPolicyPort,
-  nodeKey,
   type NodeKey,
-  nodesGet,
-  nodesPath,
-  type Path,
+  nodeOf,
   pluginOptions,
-  rootsGet,
-  valueGet,
+  span,
 } from '../../core';
-import { getEditorViewAuthored } from '../../core/scope';
 import { BOARD_SHAPES_SLOT } from '../boardGeometry.internal';
 import type { BoardIndex } from '../boardIndex.internal';
 
 export const hasNonWritableContributors = (editor: Editor): boolean =>
-  editor.getPort(LockPolicyPort) !== undefined;
+  hasPlugin(editor, 'lock');
 
 const isBoardRootNonWritable = (
   editor: Editor,
-  root: string,
+  _root: string,
   boardKey: NodeKey
 ): boolean => {
-  const lock = editor.getPort(LockPolicyPort);
-
-  if (!lock) return false;
-  if (lock.isRootLocked(root)) return true;
-  const boardPath = nodesPath(editor, boardKey);
-
-  return Boolean(boardPath && lock.isPathLocked(boardPath));
+  if (!hasPlugin(editor, 'lock')) return false;
+  const node = nodeOf(editor, boardKey);
+  return Boolean(
+    isElementNode(node) && (node as { locked?: boolean }).locked === true
+  );
 };
 
-const hasNonWritableAt = (
-  editor: Editor,
-  target: NodeKey | Readonly<{ paths: readonly Path[]; root?: string }>
-): boolean => {
-  const lock = editor.getPort(LockPolicyPort);
-
-  if (!lock) return false;
-  if (typeof target !== 'string' && typeof target !== 'number') {
-    return target.paths.some((path) =>
-      lock.isPathLocked(path, target.root, { includeDescendants: true })
-    );
-  }
-  const roots = ['main', ...Object.keys(valueGet(editor).roots ?? {})];
-
-  for (const rootName of roots) {
-    const hit = nodesGet(editor, target, rootName);
-
-    if (!hit) continue;
-    const [node, path] = hit;
-
-    return (
-      (isElementNode(node) && (node as { locked?: boolean }).locked === true) ||
-      lock.isPathLocked(path, rootName)
-    );
-  }
-
-  return false;
+const hasNonWritableAt = (editor: Editor, target: NodeKey): boolean => {
+  if (!hasPlugin(editor, 'lock')) return false;
+  const node = nodeOf(editor, target);
+  return Boolean(
+    isElementNode(node) && (node as { locked?: boolean }).locked === true
+  );
 };
 
 export const readAuthoredView = (
-  editor: Editor
+  _editor: Editor
 ):
   | Readonly<{
       intent?: 'edit' | 'propose';
       preview?: 'accepted' | 'proposed';
     }>
-  | undefined => {
-  const viewAuthored = getEditorViewAuthored(editor);
-
-  if (viewAuthored) return viewAuthored;
-  try {
-    const view = editor.getPort(AuthoredPolicyPort)?.getView();
-    if (view && (view.preview !== undefined || view.intent === 'propose')) {
-      return view;
-    }
-  } catch {
-    // ignore
-  }
-
-  return undefined;
-};
+  | undefined => undefined;
 
 export const resolveBoardElementRoot = (
-  editor: Editor,
+  _editor: Editor,
   element: ElementNode
 ): string => {
   const fromChildRoots = element.childRoots?.[BOARD_SHAPES_SLOT];
@@ -108,17 +63,6 @@ export const resolveBoardElementRoot = (
     return fromContentRoots;
   }
 
-  const fromSchema =
-    editor.state.schema.getElementContentRoots(element)[BOARD_SHAPES_SLOT];
-
-  if (
-    typeof fromSchema === 'string' &&
-    fromSchema.length > 0 &&
-    fromSchema !== BOARD_SHAPES_SLOT
-  ) {
-    return fromSchema;
-  }
-
   return '';
 };
 
@@ -128,67 +72,31 @@ export const findBoardOwnerKey = (
   shownBoard: NodeKey,
   element: ElementNode
 ): NodeKey => {
-  const ownerBoard = rootsGet(editor).find((entry) => entry.root === root)
-    ?.owners[0];
-
-  if (ownerBoard) {
-    const foundKey = (
-      ownerBoard.root ? createView(editor, { root: ownerBoard.root }) : editor
-    ).key(ownerBoard.path);
-
-    if (foundKey) return foundKey;
-  }
-  if (shownBoard && nodesGet(editor, shownBoard)) {
+  if (shownBoard && nodeOf(editor, shownBoard)) {
     return shownBoard;
   }
-  const directKey = nodeKey(editor, element);
-
-  if (directKey && nodesGet(editor, directKey)) {
-    return directKey;
+  if (typeof element.id === 'string' && element.id.length > 0) {
+    const found = byId(editor, element.id);
+    if (found) return found;
   }
-
-  const doc = valueGet(editor);
-  const findInList = (
-    nodes: readonly Descendant[],
-    pathPrefix: readonly number[],
-    rootName?: string
-  ): NodeKey | undefined => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-
+  const { doc } = editor.state;
+  const rootsToScan: Array<string | undefined> = [undefined, ...doc.roots()];
+  for (const rName of rootsToScan) {
+    if (rName === root) continue;
+    const size = doc.size(rName);
+    if (size <= 0) continue;
+    for (const [key, , node] of doc.nodes(span(0, size, rName))) {
       if (!isElementNode(node)) continue;
-
-      const path = [...pathPrefix, i];
-
       if (
         (root && resolveBoardElementRoot(editor, node) === root) ||
         (element.id && node.id === element.id)
       ) {
-        const view = rootName ? createView(editor, { root: rootName }) : editor;
-
-        return view.key(path);
+        return key;
       }
-
-      const nested = findInList(node.children, path, rootName);
-
-      if (nested) return nested;
-    }
-
-    return undefined;
-  };
-  const inMain = findInList(doc.children, []);
-
-  if (inMain) return inMain;
-  if (doc.roots) {
-    for (const [rName, children] of Object.entries(doc.roots)) {
-      if (rName === root) continue;
-      const found = findInList(children, [], rName);
-
-      if (found) return found;
     }
   }
 
-  return shownBoard || directKey || '';
+  return shownBoard;
 };
 
 export const boardAccess = (
@@ -202,9 +110,7 @@ export const boardAccess = (
     const authored = readAuthoredView(shapes);
 
     return (
-      !readOnly() &&
-      !shapes.state.readOnly &&
-      !(authored && 'preview' in authored)
+      !readOnly() && !shapes.readOnly && !(authored && 'preview' in authored)
     );
   };
 
@@ -243,7 +149,7 @@ export const boardAccess = (
 
   const canRemove = (
     index: BoardIndex,
-    rootView: Editor,
+    _rootView: Editor,
     ids: readonly string[]
   ) => {
     if (!writable() || ids.length === 0) return false;
@@ -260,22 +166,7 @@ export const boardAccess = (
     if (keys.size === 0) return false;
     if (!hasNonWritableContributors(editor)) return true;
 
-    const paths = [...keys].flatMap((key) => {
-      const entry = nodesGet(rootView, key);
-
-      return entry ? [entry[1]] : [];
-    });
-
-    return (
-      paths.length === keys.size &&
-      paths.every(
-        (path) =>
-          !hasNonWritableAt(editor, {
-            paths: [path],
-            root,
-          })
-      )
-    );
+    return [...keys].every((key) => !hasNonWritableAt(editor, key));
   };
   return {
     canRemove,

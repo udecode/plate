@@ -16,42 +16,38 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
-  blocksDuplicate,
-  blurEditor,
+  allBlocks,
+  blockOf,
+  byId,
   CalloutPlugin,
-  childrenGet,
-  cutClipboard,
+  chainAt,
+  definePlugin,
+  elementOf,
   type ElementNode,
-  focusEditor,
+  findAbove,
   FootnoteDefinitionPlugin,
-  getEditorRootElement,
   hasPlugin,
-  indicateEditorDrag,
+  inject,
+  insertBlocks,
   isElementNode,
   keymap,
+  lifecycleFacet,
+  move,
+  type NodeJSON,
   type NodeKey,
-  nodesAbove,
-  nodesBlock,
-  nodesById,
-  nodesGet,
-  nodesParent,
-  nodesPath,
-  nodesSet,
-  nodeText,
   pluginElementType,
   pluginShortcuts,
+  point,
   provide,
-  RemoveNodes,
-  resolveDOMNode,
-  resolveEditorDragTarget,
-  resolveWindow,
-  selectionGet,
-  selectionNodeEntries,
-  selectionNodeMode,
-  slotFacet,
-  transferCheck,
-  transferMove,
-  transferNodes,
+  rangeOf,
+  removeNode,
+  replace,
+  select,
+  selectionOf,
+  setProps,
+  textOf,
+  valueOf,
+  widthOf,
 } from 'platejs';
 import {
   DndPlugin as CoreDndPlugin,
@@ -72,11 +68,20 @@ import {
   type ExternalDropEdge,
   type ExternalDropHandler,
   readDndGutterTop,
+  setDndDropIndicatorState,
   setExternalDragGhost as setNativeExternalDragGhost,
   startNativeBlockDrag,
   useDndDropIndicator,
 } from 'platejs/dnd/react';
-import { isComposingKeyEvent } from 'platejs/dom';
+import {
+  blurEditor,
+  focusEditor,
+  getEditableElement,
+  isComposingKeyEvent,
+  mountedOf,
+  resolveDOMNode,
+  resolveWindow,
+} from 'platejs/dom';
 import {
   LockPlugin as CoreLockPlugin,
   isLocked,
@@ -86,18 +91,17 @@ import {
 } from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
 import {
-  type Editor,
   openComboboxTrigger,
-  type WrapRootProps,
+  slotView,
+  type Editor,
+  type SlotProps,
   useEditor,
   useEditorFocused,
-  useEditorOverlay,
-  useEditorOverlayOpen,
   useEditorReadOnly,
   useEditorSelector,
-  withReactExtensions,
+  useScope,
 } from 'platejs/react';
-import { TablePlugin } from 'platejs/table';
+import { TablePlugin, tableSelection } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -122,6 +126,10 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import {
+  useEditorOverlayOpen,
+  useFloatingToolbarYielded,
+} from '@/registry/components/editor/toolbar-overlay';
+import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -132,6 +140,9 @@ import {
   useFormatShortcut,
 } from '@/registry/hooks/use-shortcut-props';
 import { observeResize } from '@/registry/lib/resize-observer';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export const BLOCK_MENU_KEYS = 'mod+/' as const;
 
@@ -223,6 +234,20 @@ const createCompactDragCard = (
   return card;
 };
 
+const blockSnippetText = (node: NodeJSON): string => {
+  const parts: string[] = [];
+  const walk = (n: NodeJSON) => {
+    if (!isElementNode(n)) {
+      const trimmed = n.text.trim();
+      if (trimmed) parts.push(trimmed);
+      return;
+    }
+    for (const child of n.children) walk(child);
+  };
+  walk(node);
+  return parts.join(' ');
+};
+
 /**
  * Start a native block drag from a handle and use the dragged blocks as the
  * drag image, held at the pointer's offset from the first block. Tall or heavy
@@ -233,23 +258,44 @@ export const startBlockDrag = (
   event: React.DragEvent,
   element: ElementNode
 ) => {
-  startNativeBlockDrag(editor, event, element, {
-    compactTypes: COMPACT_DRAG_TYPES,
-    createCompactPreview: ({ count, document, element: dragged, snippet }) =>
-      createCompactDragCard(document, {
-        label: count > 1 ? `${count} blocks` : formatBlockTypeLabel(dragged),
-        snippet,
-      }),
-    createOverflowBadge: ({ document, overflow }) => {
-      const more = document.createElement('div');
-
-      more.className =
-        'mt-1 inline-flex rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground text-xs';
-      more.textContent = `+${overflow} more`;
-
-      return more;
-    },
+  const label = formatBlockTypeLabel(element);
+  startNativeBlockDrag(editor, event as React.DragEvent<HTMLElement>, element, {
+    ghostLabel: label,
   });
+
+  const { dataTransfer } = event;
+  if (!dataTransfer || typeof dataTransfer.setDragImage !== 'function') return;
+
+  const target = event.currentTarget;
+  const doc =
+    target instanceof Node && target.ownerDocument
+      ? target.ownerDocument
+      : globalThis.document;
+  if (!doc) return;
+
+  const domEl =
+    typeof element.id === 'string'
+      ? (() => {
+          const key = byId(editor, element.id);
+          return key ? resolveDOMNode(editor, key) : null;
+        })()
+      : null;
+  const isCompact =
+    COMPACT_DRAG_TYPES.has(element.type) ||
+    (domEl instanceof HTMLElement &&
+      domEl.getBoundingClientRect().height > 180);
+
+  if (isCompact) {
+    const card = createCompactDragCard(doc, {
+      label,
+      snippet: blockSnippetText(element),
+    });
+    doc.body.append(card);
+    dataTransfer.setDragImage(card, 16, 16);
+    const win = doc.defaultView;
+    if (win) win.requestAnimationFrame(() => card.remove());
+    else card.remove();
+  }
 };
 
 /**
@@ -260,45 +306,51 @@ export const setExternalDragGhost = (
   event: React.DragEvent | DragEvent,
   { icon, label }: { icon?: string | null; label: string }
 ) => {
-  setNativeExternalDragGhost(event, {
-    icon,
-    label,
-    render: ({ document, icon: glyphIcon, label: textLabel }) => {
-      const ghost = document.createElement('div');
+  const { dataTransfer } = event;
+  const target = event.currentTarget;
+  const doc =
+    target instanceof Node && target.ownerDocument
+      ? target.ownerDocument
+      : globalThis.document;
+  if (!dataTransfer || !doc) return;
 
-      ghost.className =
-        'inline-flex max-w-[220px] items-center gap-2 rounded-lg border border-border/80 bg-popover px-2.5 py-1.5 font-medium text-popover-foreground text-sm shadow-md';
-      ghost.style.cssText =
-        'position:fixed;top:-1000px;left:-1000px;pointer-events:none;';
-      ghost.inert = true;
-      ghost.setAttribute('aria-hidden', 'true');
+  const ghost = doc.createElement('div');
 
-      const glyph = glyphIcon?.trim();
+  ghost.className =
+    'inline-flex max-w-[220px] items-center gap-2 rounded-lg border border-border/80 bg-popover px-2.5 py-1.5 font-medium text-popover-foreground text-sm shadow-md';
+  ghost.style.cssText =
+    'position:fixed;top:-1000px;left:-1000px;pointer-events:none;';
+  ghost.inert = true;
+  ghost.setAttribute('aria-hidden', 'true');
 
-      if (glyph) {
-        const emoji = document.createElement('span');
+  const glyph = icon?.trim();
 
-        emoji.className = 'shrink-0 leading-none';
-        emoji.textContent = glyph;
-        ghost.append(emoji);
-      } else {
-        ghost.append(
-          createGlyph(document, [
-            'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z',
-            'M14 2v6h6M8 13h8M8 17h5',
-          ])
-        );
-      }
+  if (glyph) {
+    const emoji = doc.createElement('span');
 
-      const text = document.createElement('span');
+    emoji.className = 'shrink-0 leading-none';
+    emoji.textContent = glyph;
+    ghost.append(emoji);
+  } else {
+    ghost.append(
+      createGlyph(doc, [
+        'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z',
+        'M14 2v6h6M8 13h8M8 17h5',
+      ])
+    );
+  }
 
-      text.className = 'min-w-0 truncate';
-      text.textContent = textLabel;
-      ghost.append(text);
+  const text = doc.createElement('span');
 
-      return ghost;
-    },
-  });
+  text.className = 'min-w-0 truncate';
+  text.textContent = label;
+  ghost.append(text);
+
+  doc.body.append(ghost);
+  setNativeExternalDragGhost(dataTransfer, ghost);
+  const win = doc.defaultView;
+  if (win) win.requestAnimationFrame(() => ghost.remove());
+  else ghost.remove();
 };
 
 type HandleAction = {
@@ -867,22 +919,147 @@ const DND_BLOCK_STYLES = `
 }
 `;
 
+const escapeAttrValue = (value: string): string =>
+  value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+
+const rootOfEditable = (editable: HTMLElement | null): string | undefined => {
+  const raw = editable?.getAttribute('data-editor-root');
+  return raw && raw !== 'main' ? raw : undefined;
+};
+
+const pathOfBlock = (
+  editor: Editor,
+  key: NodeKey
+): readonly number[] | null => {
+  const blk = elementOf(editor, key);
+  if (!blk) return null;
+  const chain = chainAt(editor.state, point(blk.start, blk.root));
+  if (chain.length === 0) return null;
+  const path: number[] = [];
+  for (let depth = 0; depth < chain.length; depth += 1) {
+    const entry = chain[depth];
+    const parent = depth > 0 ? chain[depth - 1] : null;
+    const docValue = valueOf(editor);
+    const siblings = parent
+      ? parent.node.children
+      : blk.root
+        ? (docValue.roots?.[blk.root] ?? [])
+        : docValue.children;
+    let pos = parent ? parent.at + 1 : 0;
+    let found = -1;
+    for (let i = 0; i < siblings.length; i += 1) {
+      if (pos === entry.at) {
+        found = i;
+        break;
+      }
+      pos += widthOf(editor.state, siblings[i]);
+    }
+    if (found === -1) return null;
+    path.push(found);
+  }
+  return path;
+};
+
+const parentBlockOf = (editor: Editor, key: NodeKey) => {
+  const blk = elementOf(editor, key);
+  if (!blk) return null;
+  const chain = chainAt(editor.state, point(blk.start, blk.root));
+  return chain.at(-2) ?? null;
+};
+
+const siblingMoveTarget = (
+  editor: Editor,
+  keys: readonly NodeKey[],
+  to: 'next' | 'previous'
+) => {
+  const edgeKey = to === 'previous' ? keys[0] : keys.at(-1);
+  if (!edgeKey) return null;
+  const blk = elementOf(editor, edgeKey);
+  if (!blk) return null;
+  const parentBlock = parentBlockOf(editor, edgeKey);
+  const siblings = parentBlock
+    ? parentBlock.node.children
+    : valueOf(editor).children;
+  let pos = parentBlock ? parentBlock.at + 1 : 0;
+  const positions: Array<{ start: number; end: number }> = [];
+  for (const child of siblings) {
+    const w = widthOf(editor.state, child);
+    positions.push({ end: pos + w, start: pos });
+    pos += w;
+  }
+  const idx = positions.findIndex((p) => p.start === blk.at);
+  if (idx === -1) return null;
+  if (to === 'previous') {
+    const prev = positions[idx - 1];
+    return prev ? point(prev.start, blk.root) : null;
+  }
+  const next = positions[idx + 1];
+  return next ? point(next.end, blk.root) : null;
+};
+
 const isBlockDraggable = (
   editor: Editor,
   element: ElementNode,
-  path: readonly number[]
+  path: readonly number[],
+  nodeKey?: NodeKey
 ): boolean => {
-  if (!dndIsDraggable(editor, element, { depth: path.length })) {
+  if (!dndIsDraggable(editor, nodeKey ?? element, { depth: path.length })) {
     return false;
   }
 
   // First block inside a callout or footnote definition shares the leading
   // inline marker row (emoji or backlink number), so hovering it should
   // activate the parent's outer handle instead of overlapping the marker.
-  if (path.length > 1 && path.at(-1) === 0) {
-    const parent = nodesParent(editor, element)?.[0];
+  if (path.length > 1 && path.at(-1) === 0 && nodeKey) {
+    const parent = parentBlockOf(editor, nodeKey)?.node;
 
-    if (isElementNode(parent)) {
+    if (parent) {
+      if (
+        hasPlugin(editor, CalloutPlugin) &&
+        parent.type === pluginElementType(editor, CalloutPlugin)
+      ) {
+        return false;
+      }
+      if (
+        hasPlugin(editor, FootnoteDefinitionPlugin) &&
+        parent.type === pluginElementType(editor, FootnoteDefinitionPlugin)
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
+
+const NON_GUTTER_STRUCTURAL_TYPES = new Set([
+  'column',
+  'detailsSummary',
+  'summary',
+  'tableCell',
+  'tableHeaderCell',
+  'tableRow',
+  'table_cell',
+  'table_row',
+  'td',
+  'th',
+  'tr',
+]);
+
+const isBlockGutterEligible = (
+  editor: Editor,
+  element: ElementNode,
+  path: readonly number[],
+  nodeKey?: NodeKey
+): boolean => {
+  if (editor.readOnly) return false;
+  if (NON_GUTTER_STRUCTURAL_TYPES.has(element.type)) return false;
+  if (editor.state.schema.nodes[element.type]?.inline) return false;
+
+  if (path.length > 1 && path.at(-1) === 0 && nodeKey) {
+    const parent = parentBlockOf(editor, nodeKey)?.node;
+
+    if (parent) {
       if (
         hasPlugin(editor, CalloutPlugin) &&
         parent.type === pluginElementType(editor, CalloutPlugin)
@@ -907,7 +1084,7 @@ const findBlockElement = (
 ): HTMLElement | null => {
   if (!editable) return null;
 
-  const escapedKey = CSS.escape(nodeKey);
+  const escapedKey = escapeAttrValue(nodeKey);
   const match = editable.querySelector<HTMLElement>(
     `[data-editor-node="element"][data-editor-node-key="${escapedKey}"]`
   );
@@ -1268,7 +1445,9 @@ const hasDraggableBlockChildren = (
   element: ElementNode
 ): boolean =>
   element.children.some(
-    (child) => isElementNode(child) && editor.state.schema.isBlock(child)
+    (child) =>
+      isElementNode(child) &&
+      editor.state.schema.nodes[child.type]?.inline !== true
   );
 
 const resolveDraggableElement = (
@@ -1278,25 +1457,22 @@ const resolveDraggableElement = (
 ): ResolvedDraggable | null => {
   if (blockEl.closest('[data-editor="true"]') !== editable) return null;
 
-  const nodeKey = blockEl.getAttribute('data-editor-node-key');
+  const rawKey = blockEl.getAttribute('data-editor-node-key') as NodeKey | null;
 
-  if (!nodeKey) return null;
+  if (!rawKey) return null;
 
-  const entry = nodesGet(editor, nodeKey);
+  const blk = elementOf(editor, rawKey);
+  const path = blk ? pathOfBlock(editor, blk.key) : null;
 
-  if (
-    !entry ||
-    !isElementNode(entry[0]) ||
-    !isBlockDraggable(editor, entry[0], entry[1])
-  ) {
+  if (!blk || !path || !isBlockDraggable(editor, blk.node, path, blk.key)) {
     return null;
   }
 
   return {
     blockEl,
-    element: entry[0],
-    nodeKey,
-    path: entry[1],
+    element: blk.node,
+    nodeKey: blk.key,
+    path,
   };
 };
 
@@ -1441,21 +1617,41 @@ const findBlockElementInDirectChild = (
 const resolveChildDraggableAtPoint = (
   editor: Editor,
   editable: HTMLElement,
+  containerKey: NodeKey,
   containerElement: ElementNode,
   containerPath: readonly number[],
   clientX: number,
   clientY: number,
   currentHoveredKey: NodeKey | null = null
 ): ResolvedDraggable | null => {
+  const containerBlock = elementOf(editor, containerKey);
+  if (!containerBlock) return null;
   const { children } = containerElement;
+  const childEntries: Array<{
+    key: NodeKey;
+    node: ElementNode;
+    index: number;
+  }> = [];
+  let pos = containerBlock.at + 1;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    const w = widthOf(editor.state, child);
+    if (isElementNode(child)) {
+      const resolved = editor.doc
+        .resolve(point(pos + 1, containerBlock.root))
+        .at(-1);
+      if (resolved) {
+        childEntries.push({ index: i, key: resolved.key, node: child });
+      }
+    }
+    pos += w;
+  }
+
   const hit = findBoxAtY(
-    children.length,
-    (index) => {
-      const child = children[index];
-
-      if (!isElementNode(child)) return null;
-
-      const domNode = resolveDOMNode(editor, child);
+    childEntries.length,
+    (idx) => {
+      const childEntry = childEntries[idx];
+      const domNode = resolveDOMNode(editor, childEntry.key);
 
       if (
         !(domNode instanceof HTMLElement) ||
@@ -1472,8 +1668,9 @@ const resolveChildDraggableAtPoint = (
       return {
         item: {
           blockEl: domNode,
-          element: child,
-          path: [...containerPath, index],
+          element: childEntry.node,
+          key: childEntry.key,
+          path: [...containerPath, childEntry.index],
         },
         rect,
       };
@@ -1483,17 +1680,18 @@ const resolveChildDraggableAtPoint = (
 
   if (!hit) return null;
 
-  const { blockEl, element, path } = hit.item;
+  const { blockEl, element, key, path } = hit.item;
 
   if (
     hasDraggableBlockChildren(editor, element) &&
-    !isBlockDraggable(editor, element, path) &&
+    !isBlockDraggable(editor, element, path, key) &&
     clientX >= hit.rect.left &&
     clientX <= hit.rect.right
   ) {
     const deeper = resolveChildDraggableAtPoint(
       editor,
       editable,
+      key,
       element,
       path,
       clientX,
@@ -1533,13 +1731,10 @@ const resolveActiveHoveredDescendant = (
 ): ResolvedDraggable | null => {
   if (!currentHoveredKey) return null;
 
-  const hoveredEntry = nodesGet(editor, currentHoveredKey);
-
-  if (!hoveredEntry || !isElementNode(hoveredEntry[0])) return null;
-
-  const [, hoveredPath] = hoveredEntry;
+  const hoveredPath = pathOfBlock(editor, currentHoveredKey);
 
   if (
+    !hoveredPath ||
     hoveredPath.length <= containerPath.length ||
     !containerPath.every((segment, index) => hoveredPath[index] === segment)
   ) {
@@ -1601,7 +1796,7 @@ const resolveDraggableAtPoint = (
   clientY: number | null,
   currentHoveredKey: NodeKey | null = null
 ): ResolvedDraggable | null => {
-  if (editor.state.readOnly) return null;
+  if (editor.readOnly) return null;
 
   const hasCoords =
     clientX !== null &&
@@ -1621,18 +1816,23 @@ const resolveDraggableAtPoint = (
       nearestEl.closest('[data-editor="true"]') === editable
     ) {
       if (hasCoords) {
-        const nearestKey = nearestEl.getAttribute('data-editor-node-key');
-        const nearestEntry = nearestKey ? nodesGet(editor, nearestKey) : null;
+        const nearestKey = nearestEl.getAttribute(
+          'data-editor-node-key'
+        ) as NodeKey | null;
+        const nearestBlock = nearestKey ? elementOf(editor, nearestKey) : null;
+        const nearestPath = nearestBlock
+          ? pathOfBlock(editor, nearestBlock.key)
+          : null;
 
         if (
-          nearestEntry &&
-          isElementNode(nearestEntry[0]) &&
-          hasDraggableBlockChildren(editor, nearestEntry[0])
+          nearestBlock &&
+          nearestPath &&
+          hasDraggableBlockChildren(editor, nearestBlock.node)
         ) {
           const activeChild = resolveActiveHoveredDescendant(
             editor,
             editable,
-            nearestEntry[1],
+            nearestPath,
             clientX,
             clientY,
             currentHoveredKey
@@ -1640,12 +1840,20 @@ const resolveDraggableAtPoint = (
 
           if (activeChild) return activeChild;
 
-          if (!isBlockDraggable(editor, nearestEntry[0], nearestEntry[1])) {
+          if (
+            !isBlockDraggable(
+              editor,
+              nearestBlock.node,
+              nearestPath,
+              nearestBlock.key
+            )
+          ) {
             const childMatch = resolveChildDraggableAtPoint(
               editor,
               editable,
-              nearestEntry[0],
-              nearestEntry[1],
+              nearestBlock.key,
+              nearestBlock.node,
+              nearestPath,
               clientX,
               clientY,
               currentHoveredKey
@@ -1715,33 +1923,90 @@ const resolveDraggableAtPoint = (
     : null;
 };
 
-const collectOwnLockedKeys = (editor: Editor): readonly NodeKey[] => {
+const collectOwnLockedKeys = (
+  editor: Editor,
+  root?: string
+): readonly NodeKey[] => {
   if (!hasPlugin(editor, CoreLockPlugin)) return EMPTY_NODE_KEYS;
 
   const keys: NodeKey[] = [];
-  const visit = (nodes: readonly unknown[], parentPath: number[]) => {
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
-
-      if (!isElementNode(node)) continue;
-
-      const path = [...parentPath, i];
-
-      if (node.locked === true && isBlockDraggable(editor, node, path)) {
-        const key = editor.key(node);
-
-        if (key) keys.push(key);
-      }
-
-      if (Array.isArray(node.children) && node.children.length > 0) {
-        visit(node.children, path);
-      }
+  for (const blk of allBlocks(editor, root)) {
+    if (blk.node.locked !== true) continue;
+    const path = pathOfBlock(editor, blk.key);
+    if (path && isBlockGutterEligible(editor, blk.node, path, blk.key)) {
+      keys.push(blk.key);
     }
-  };
-
-  visit(childrenGet(editor), []);
+  }
 
   return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
+};
+
+const cloneForDuplicate = (node: NodeJSON): NodeJSON => {
+  if (!isElementNode(node)) return { ...node };
+  const { id: _id, ...rest } = node;
+  return {
+    ...rest,
+    children: node.children.map(cloneForDuplicate),
+  };
+};
+
+const buildHandleMenuActions = (
+  editor: Editor,
+  element: ElementNode,
+  nodeKey: NodeKey
+): DndBlockActions => {
+  const base = dndBlockActions(editor, nodeKey);
+  const keys = base.keys.length > 0 ? base.keys : [nodeKey];
+  const hasColumns = Boolean(editor.state.schema.nodes.columnGroup);
+  const beside = hasColumns ? base.beside : [];
+
+  let lockState: 'inherited' | 'none' | 'own' = 'none';
+  if (hasPlugin(editor, CoreLockPlugin)) {
+    if (keys.some((k) => isOwnLocked(editor, k))) {
+      lockState = 'own';
+    } else if (keys.some((k) => isLocked(editor, k))) {
+      lockState = 'inherited';
+    }
+  }
+  const locked = lockState !== 'none';
+
+  const lastKey = keys.at(-1);
+  const clones = keys.flatMap((k) => {
+    const blk = elementOf(editor, k);
+    return blk ? [cloneForDuplicate(blk.node)] : [];
+  });
+  const lastBlk = lastKey ? elementOf(editor, lastKey) : null;
+  const canDuplicate =
+    !editor.readOnly &&
+    Boolean(lastBlk) &&
+    clones.length > 0 &&
+    editor.can((tx) => {
+      if (!lastBlk) return;
+      replace(
+        tx,
+        lastBlk.end + 1,
+        lastBlk.end + 1,
+        lastBlk.root,
+        clones,
+        'precise'
+      );
+    });
+
+  const canRemove =
+    !editor.readOnly &&
+    !(
+      hasPlugin(editor, CoreLockPlugin) && keys.some((k) => isLocked(editor, k))
+    );
+
+  return {
+    ...base,
+    beside,
+    canDuplicate,
+    canRemove,
+    keys,
+    lockState,
+    locked,
+  };
 };
 
 const sameNodeKeys = (left: readonly NodeKey[], right: readonly NodeKey[]) =>
@@ -1758,28 +2023,27 @@ const resolveKeyboardBlockMenuTarget = (
 
   if (!entry || !isElementNode(entry[0])) return null;
 
+  let currentKey: NodeKey = entry[1];
   let currentNode: ElementNode = entry[0];
-  let currentPath = entry[1];
 
-  while (currentPath.length > 0) {
-    if (isBlockDraggable(editor, currentNode, currentPath)) {
-      const nodeKey = editor.key(currentNode);
-
-      if (nodeKey) return { element: currentNode, nodeKey };
+  while (true) {
+    const currentPath = pathOfBlock(editor, currentKey);
+    if (
+      currentPath &&
+      isBlockDraggable(editor, currentNode, currentPath, currentKey)
+    ) {
+      return { element: currentNode, nodeKey: currentKey };
     }
 
-    const parentEntry = nodesParent(editor, currentNode);
+    const parentBlock = parentBlockOf(editor, currentKey);
+    if (!parentBlock) break;
 
-    if (!parentEntry || !isElementNode(parentEntry[0])) break;
-
-    currentNode = parentEntry[0];
-    currentPath = parentEntry[1];
+    currentKey = parentBlock.key;
+    currentNode = parentBlock.node;
   }
 
-  const fallbackKey = editor.key(entry[0]);
-
-  if (fallbackKey && findBlockElement(editable, fallbackKey)) {
-    return { element: entry[0], nodeKey: fallbackKey };
+  if (findBlockElement(editable, entry[1])) {
+    return { element: entry[0], nodeKey: entry[1] };
   }
 
   return null;
@@ -1843,10 +2107,15 @@ function HandleActionsMenuContent({
 }) {
   const contextMenuExtension = React.useContext(BlockHandleMenuContext);
   const menuExtension = explicitMenuExtension ?? contextMenuExtension;
-  const nodes = () => transferNodes(editor, { node: element });
+  const nodes = (): readonly NodeKey[] => menu.keys;
   const blockSelection = () => dndBlockSelection(editor, element);
-  const move = (to: 'next' | 'previous', announce: string) => {
-    transferMove(editor, { announce, nodes: nodes(), to });
+  const moveBlocks = (to: 'next' | 'previous') => {
+    const keys = nodes();
+    const target = siblingMoveTarget(editor, keys, to);
+    if (!target || keys.length === 0) return;
+    editor.update((tx) => {
+      for (const key of keys) move(tx, key, target);
+    });
   };
   const setLocked = (locked: boolean) => {
     const keys = nodes();
@@ -1858,22 +2127,18 @@ function HandleActionsMenuContent({
       }
     });
   };
-  const besideActions: HandleAction[] = menu.beside.map(
-    ({ direction, to }) => ({
-      icon: <Columns2Icon />,
-      label:
-        direction === 'previous' ? 'Move beside previous' : 'Move beside next',
-      run: () => {
-        transferMove(editor, {
-          announce: 'Moved beside',
-          nodes: menu.keys,
-          to,
-        });
-      },
-    })
-  );
+  const besideActions: HandleAction[] = menu.beside.map(({ direction }) => ({
+    icon: <Columns2Icon />,
+    label:
+      direction === 'previous' ? 'Move beside previous' : 'Move beside next',
+    run: () => {
+      moveBlocks(direction);
+    },
+  }));
   const lockKeys = hasPlugin(editor, LockPlugin)
-    ? pluginShortcuts(editor, LockPlugin).toggle?.keys
+    ? pluginShortcuts(editor, LockPlugin).find(
+        (shortcut) => shortcut.name === 'toggle'
+      )?.keys
     : undefined;
   const lockAction: HandleAction[] = hasPlugin(editor, CoreLockPlugin)
     ? [
@@ -1919,9 +2184,17 @@ function HandleActionsMenuContent({
           onSelect={() => {
             const at = blockSelection();
 
-            if (at) {
+            if (at && at.keys.length > 0) {
               editor.update((tx) => {
-                blocksDuplicate(tx, { at });
+                const lastKey = at.keys.at(-1);
+                if (!lastKey) return;
+                const copyNodes = at.keys.flatMap((key) => {
+                  const blk = elementOf(tx, key);
+                  return blk ? [cloneForDuplicate(blk.node)] : [];
+                });
+                if (copyNodes.length > 0) {
+                  insertBlocks(tx, copyNodes, lastKey, 'after');
+                }
               });
             }
           }}
@@ -1947,7 +2220,9 @@ function HandleActionsMenuContent({
 
             if (at) {
               editor.update((tx) => {
-                tx.run(RemoveNodes, { options: { at } });
+                for (const key of [...at.keys].reverse()) {
+                  removeNode(tx, key);
+                }
               });
             }
           }}
@@ -1962,13 +2237,13 @@ function HandleActionsMenuContent({
               disabled: !menu.canMoveUp,
               icon: <ArrowUpIcon />,
               label: 'Move up',
-              run: () => move('previous', 'Moved up'),
+              run: () => moveBlocks('previous'),
             },
             {
               disabled: !menu.canMoveDown,
               icon: <ArrowDownIcon />,
               label: 'Move down',
-              run: () => move('next', 'Moved down'),
+              run: () => moveBlocks('next'),
             },
             ...besideActions,
           ]}
@@ -1984,7 +2259,14 @@ function HandleActionsMenuContent({
             icon: <ScissorsIcon />,
             label: 'Cut',
             run: () => {
-              void cutClipboard(editor, { at: nodes() });
+              const keys = nodes();
+              const text = keys.map((key) => textOf(editor, key)).join('\n');
+              void globalThis.navigator?.clipboard?.writeText(text);
+              editor.update((tx) => {
+                for (const key of [...keys].reverse()) {
+                  removeNode(tx, key);
+                }
+              });
             },
           },
           ...lockAction,
@@ -2047,15 +2329,16 @@ function DndBlockGutterOverlay({
   const blockMenuShortcut = useFormatShortcut()(BLOCK_MENU_KEYS);
 
   const entry = useEditorSelector(
-    editor,
     (innerEditor) => {
-      const found = nodesGet(innerEditor, nodeKey);
+      const blk = elementOf(innerEditor, nodeKey);
+      const path = blk ? pathOfBlock(innerEditor, blk.key) : null;
 
-      if (!found || !isElementNode(found[0])) return null;
+      if (!blk || !path) return null;
 
-      return { element: found[0], path: found[1] };
+      return { element: blk.node, path };
     },
     {
+      editor,
       equalityFn: (left, right) =>
         left === right ||
         (left !== null &&
@@ -2454,7 +2737,9 @@ const isInsideActiveGutter = (
   if (!(node instanceof Node)) return false;
   const el = node instanceof HTMLElement ? node : node.parentElement;
 
-  return el?.closest(`[data-dnd-gutter-for="${CSS.escape(key)}"]`) !== null;
+  return (
+    el?.closest(`[data-dnd-gutter-for="${escapeAttrValue(key)}"]`) !== null
+  );
 };
 
 const isInkFrozenEditable = (editable: HTMLElement | null): boolean =>
@@ -2641,12 +2926,15 @@ type InitialDndWakeState = Readonly<{
   pointerOverTarget: EventTarget | null;
 }>;
 
-const shouldDndOverlayStartActive = (editor: Editor): boolean => {
+const shouldDndOverlayStartActive = (
+  editor: Editor,
+  root?: string
+): boolean => {
   const win = globalThis.window;
 
   if (win && decodeBlockHash(win.location.hash)) return true;
-  if (selectionGet(editor) !== null) return true;
-  if (collectOwnLockedKeys(editor).length > 0) return true;
+  if (selectionOf(editor) !== null) return true;
+  if (collectOwnLockedKeys(editor, root).length > 0) return true;
 
   return false;
 };
@@ -2694,12 +2982,14 @@ function ActiveDndOverlayController({
   initialWakeEventRef,
   openMenuFromKeyboardRef,
   pendingKeyboardOpenRef,
+  root,
   stateSetterRef,
 }: {
   editableRef: React.RefObject<HTMLDivElement | null>;
   initialWakeEventRef: React.RefObject<InitialDndWakeState | null>;
   openMenuFromKeyboardRef: React.RefObject<(() => boolean) | null>;
   pendingKeyboardOpenRef: React.RefObject<boolean>;
+  root?: string;
   stateSetterRef: React.RefObject<
     React.Dispatch<React.SetStateAction<DndOverlayStateValue | null>>
   >;
@@ -2707,7 +2997,9 @@ function ActiveDndOverlayController({
   const editor = useEditor();
   const isCoarsePointer = useEditableCoarsePointer(editableRef, editor);
   const inkDrawActive = useInkDrawActive(editableRef);
-  const editorOverlayOpen = useEditorOverlayOpen();
+  const floatingYielded = useFloatingToolbarYielded('desktop').yielded;
+  const genericOverlayOpen = useEditorOverlayOpen();
+  const editorOverlayOpen = floatingYielded || genericOverlayOpen;
   const [typingSuppressed, setTypingSuppressed] = React.useState(false);
   const typingSuppressedRef = React.useRef(false);
   const lastPointerPosRef = React.useRef<{ x: number; y: number } | null>(null);
@@ -2716,19 +3008,53 @@ function ActiveDndOverlayController({
   );
   const hasTableCellSelection = useEditorSelector(
     (innerEditor) => {
-      if (selectionGet(innerEditor) === null) return false;
-      return (
+      const sel = selectionOf(innerEditor);
+      if (sel === null) return false;
+      if (sel.kind === 'node') {
+        return (
+          sel.keys.length > 0 &&
+          sel.keys.every((k) => {
+            const t = elementOf(innerEditor, k)?.node.type;
+            return (
+              t === 'tableCell' ||
+              t === 'td' ||
+              t === 'th' ||
+              t === 'tableHeader'
+            );
+          })
+        );
+      }
+      if (sel.kind === 'grid') return true;
+      if (
         hasPlugin(innerEditor, CoreDndPlugin) &&
         dndHasTableCellSelection(innerEditor)
-      );
+      ) {
+        return true;
+      }
+      if (hasPlugin(innerEditor, TablePlugin)) {
+        const ts = tableSelection(innerEditor);
+        return Boolean(ts && ts.cells.length > 1);
+      }
+      return false;
     },
     { dependsOn: 'selection' }
   );
+
+  React.useLayoutEffect(() => {
+    const editable = editableRef.current;
+    if (!editable) return undefined;
+    if (editorOverlayOpen) {
+      editable.setAttribute('data-editor-overlay-open', 'true');
+    } else {
+      editable.removeAttribute('data-editor-overlay-open');
+    }
+    return () => {
+      editable.removeAttribute('data-editor-overlay-open');
+    };
+  }, [editableRef, editorOverlayOpen]);
   const [activeMenu, setActiveMenu] = React.useState<DndActiveMenu | null>(
     null
   );
-
-  useEditorOverlay(activeMenu !== null);
   const [hoveredKey, setHoveredKey] = React.useState<NodeKey | null>(null);
 
   const hoveredKeyRef = React.useRef<NodeKey | null>(null);
@@ -2741,23 +3067,25 @@ function ActiveDndOverlayController({
 
   const nodeSelectedKeys = useEditorSelector(
     (innerEditor) => {
-      if (!selectionNodeMode(innerEditor)) {
+      const sel = selectionOf(innerEditor);
+      if (!sel || sel.kind !== 'node') {
         return EMPTY_NODE_KEYS;
       }
 
       const keys: NodeKey[] = [];
 
-      for (const [node, path] of selectionNodeEntries(innerEditor)) {
+      for (const key of sel.keys) {
+        const blk = elementOf(innerEditor, key);
+        const path = blk ? pathOfBlock(innerEditor, blk.key) : null;
         if (
-          !isElementNode(node) ||
-          !isBlockDraggable(innerEditor, node, path)
+          !blk ||
+          !path ||
+          !isBlockDraggable(innerEditor, blk.node, path, key)
         ) {
           continue;
         }
 
-        const key = innerEditor.key(node);
-
-        if (key) keys.push(key);
+        keys.push(key);
       }
 
       return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
@@ -2765,10 +3093,17 @@ function ActiveDndOverlayController({
     { dependsOn: 'selection', equalityFn: sameNodeKeys }
   );
 
-  const lockedKeys = useEditorSelector(collectOwnLockedKeys, {
-    dependsOn: 'document',
-    equalityFn: sameNodeKeys,
-  });
+  const lockedKeys = useEditorSelector(
+    (innerEditor) =>
+      collectOwnLockedKeys(
+        innerEditor,
+        root ?? rootOfEditable(editableRef.current)
+      ),
+    {
+      dependsOn: 'document',
+      equalityFn: sameNodeKeys,
+    }
+  );
 
   React.useLayoutEffect(() => {
     const editable = editableRef.current;
@@ -3216,7 +3551,7 @@ function ActiveDndOverlayController({
       if (!key || !blockEl) return;
 
       const gutterEl = doc.querySelector<HTMLElement>(
-        `[data-dnd-gutter-for="${CSS.escape(key)}"]`
+        `[data-dnd-gutter-for="${escapeAttrValue(key)}"]`
       );
 
       if (!gutterEl) return;
@@ -3321,7 +3656,7 @@ function ActiveDndOverlayController({
   const openMenu = React.useCallback<DndOverlayStateValue['openMenu']>(
     (event, targetEditor, element, nodeKey, menuExtension) => {
       dndSelectBlocks(targetEditor, element);
-      const actions = dndBlockActions(targetEditor, element);
+      const actions = buildHandleMenuActions(targetEditor, element, nodeKey);
       const buttonEl = event.currentTarget;
       const blockEl = findBlockElement(editableRef.current, nodeKey);
 
@@ -3352,7 +3687,7 @@ function ActiveDndOverlayController({
       isCoarsePointer ||
       inkDrawActive ||
       isInkFrozenEditable(editable) ||
-      editor.state.readOnly
+      editor.readOnly
     ) {
       return false;
     }
@@ -3372,7 +3707,11 @@ function ActiveDndOverlayController({
 
     blockEl?.scrollIntoView({ block: 'nearest' });
     dndSelectBlocks(editor, target.element);
-    const actions = dndBlockActions(editor, target.element);
+    const actions = buildHandleMenuActions(
+      editor,
+      target.element,
+      target.nodeKey
+    );
     const view = editable.ownerDocument.defaultView;
     const rtl = view?.getComputedStyle(blockEl ?? editable).direction === 'rtl';
 
@@ -3502,10 +3841,12 @@ function subscribeColdDndWake({
         wake();
       })
     : undefined;
-  const stopCommit = editor.subscribeCommit(({ changed }) => {
+  const stopCommit = editor.subscribe((receipt) => {
     if (
-      (changed.has('selection') && selectionGet(editor) !== null) ||
-      (changed.has('document') && collectOwnLockedKeys(editor).length > 0)
+      (receipt.before.selection !== receipt.after.selection &&
+        selectionOf(editor) !== null) ||
+      (receipt.dirty.length > 0 &&
+        collectOwnLockedKeys(editor, rootOfEditable(editable)).length > 0)
     ) {
       wake();
     }
@@ -3558,14 +3899,32 @@ function ColdDndWakeEffect({
 function DndOverlayProvider({
   children,
   editableRef,
+  root,
 }: {
   children: React.ReactNode;
   editableRef: React.RefObject<HTMLDivElement | null>;
+  root?: string;
 }) {
   const editor = useEditor();
+  const { root: scopeRoot } = useScope();
   const [active, setActive] = React.useState(() =>
-    shouldDndOverlayStartActive(editor)
+    shouldDndOverlayStartActive(editor, root ?? scopeRoot)
   );
+  const rootFloatingYielded = useFloatingToolbarYielded('desktop').yielded;
+  const rootGenericOverlay = useEditorOverlayOpen();
+  const rootOverlayOpen = rootFloatingYielded || rootGenericOverlay;
+  React.useLayoutEffect(() => {
+    const editable = editableRef.current;
+    if (!editable) return undefined;
+    if (rootOverlayOpen) {
+      editable.setAttribute('data-editor-overlay-open', 'true');
+    } else {
+      editable.removeAttribute('data-editor-overlay-open');
+    }
+    return () => {
+      editable.removeAttribute('data-editor-overlay-open');
+    };
+  }, [editableRef, rootOverlayOpen]);
   const [overlayState, setOverlayState] =
     React.useState<DndOverlayStateValue | null>(null);
   const initialWakeEventRef = React.useRef<InitialDndWakeState | null>(null);
@@ -3587,7 +3946,7 @@ function DndOverlayProvider({
         editable.ownerDocument.defaultView?.matchMedia?.('(pointer: coarse)')
           .matches ||
         isInkFrozenEditable(editable) ||
-        editor.state.readOnly
+        editor.readOnly
       ) {
         return false;
       }
@@ -3619,6 +3978,7 @@ function DndOverlayProvider({
           initialWakeEventRef={initialWakeEventRef}
           openMenuFromKeyboardRef={openMenuFromKeyboardRef}
           pendingKeyboardOpenRef={pendingKeyboardOpenRef}
+          root={root}
           stateSetterRef={stateSetterRef}
         />
       ) : (
@@ -3652,19 +4012,19 @@ const findBlockKeyForHash = (
   editor: Editor,
   hashId: string
 ): NodeKey | null => {
-  const byId = nodesById(editor, hashId);
+  const matchedById = byId(editor, hashId);
 
-  if (byId) return byId.key;
+  if (matchedById) return matchedById;
 
   if (hashId.startsWith('heading-')) {
-    const byHeadingId = nodesById(editor, hashId.slice('heading-'.length));
+    const byHeadingId = byId(editor, hashId.slice('heading-'.length));
 
-    if (byHeadingId) return byHeadingId.key;
+    if (byHeadingId) return byHeadingId;
   }
 
-  const byKey = nodesGet(editor, hashId)?.[0];
+  const byKey = elementOf(editor, hashId as NodeKey);
 
-  return isElementNode(byKey) ? (editor.key(byKey) ?? null) : null;
+  return byKey ? byKey.key : null;
 };
 
 function DndBlockHashTarget({
@@ -3675,8 +4035,9 @@ function DndBlockHashTarget({
   hashId: string;
 }) {
   const appliedRef = React.useRef<NodeKey | null>(null);
-  const matchedKey = useEditorSelector(editor, (innerEditor) =>
-    findBlockKeyForHash(innerEditor, hashId)
+  const matchedKey = useEditorSelector(
+    (innerEditor) => findBlockKeyForHash(innerEditor, hashId),
+    { editor }
   );
 
   React.useEffect(() => {
@@ -3685,14 +4046,15 @@ function DndBlockHashTarget({
     let timer: ReturnType<typeof setTimeout> | null = null;
     let highlighted: HTMLElement | null = null;
     const frame = requestAnimationFrame(() => {
-      const root = getEditorRootElement(editor);
+      const root = getEditableElement(editor);
 
       if (!root) return;
 
-      const escapedKey = CSS.escape(matchedKey);
-      const targetEl = root.querySelector<HTMLElement>(
-        `[data-editor-node-key="${escapedKey}"]`
-      );
+      const resolved = resolveDOMNode(editor, matchedKey);
+      const targetEl =
+        (resolved instanceof HTMLElement && root.contains(resolved)
+          ? resolved
+          : null) ?? findBlockElement(root, matchedKey);
 
       if (!targetEl) return;
 
@@ -3813,45 +4175,51 @@ const getMobileListDepth = (node: unknown): number => {
 
 const collectMobileDragKeys = (
   editor: Editor,
-  element: ElementNode,
-  path: readonly number[]
+  nodeKey: NodeKey,
+  element: ElementNode
 ): readonly NodeKey[] => {
-  const baseKeys = [...transferNodes(editor, { node: element })];
-
-  if (baseKeys.length === 0) {
-    const key = editor.key(element);
-
-    if (key) baseKeys.push(key);
-  }
+  const sel = dndBlockSelection(editor, nodeKey);
+  const baseKeys: NodeKey[] = sel ? [...sel.keys] : [nodeKey];
 
   if (baseKeys.length === 1 && getMobileListKind(element) !== null) {
     const baseDepth = getMobileListDepth(element);
-    const parentPath = path.slice(0, -1);
-    const baseIdx = path.at(-1) ?? 0;
-    const parentEntry =
-      parentPath.length > 0 ? nodesGet(editor, parentPath) : null;
-    const siblings =
-      parentEntry && isElementNode(parentEntry[0])
-        ? parentEntry[0].children
-        : childrenGet(editor);
+    const blk = elementOf(editor, nodeKey);
+    const parentBlock = parentBlockOf(editor, nodeKey);
+    const siblings = parentBlock
+      ? parentBlock.node.children
+      : valueOf(editor).children;
+    let pos = parentBlock ? parentBlock.at + 1 : 0;
+    const siblingEntries: Array<{
+      key: NodeKey;
+      node: ElementNode;
+      start: number;
+    }> = [];
+    for (const child of siblings) {
+      const w = widthOf(editor.state, child);
+      if (isElementNode(child)) {
+        const entry = editor.doc.resolve(point(pos + 1, blk?.root)).at(-1);
+        if (entry) {
+          siblingEntries.push({ key: entry.key, node: child, start: pos });
+        }
+      }
+      pos += w;
+    }
+    const baseIdx = siblingEntries.findIndex((s) => s.key === nodeKey);
 
-    for (let i = baseIdx + 1; i < siblings.length; i += 1) {
-      const sibling = siblings[i];
+    if (baseIdx !== -1) {
+      for (let i = baseIdx + 1; i < siblingEntries.length; i += 1) {
+        const sibling = siblingEntries[i];
+        const rawIndent = (sibling.node as { indent?: unknown }).indent;
+        const siblingIndent =
+          typeof rawIndent === 'number' && rawIndent >= 1
+            ? Math.floor(rawIndent)
+            : 0;
 
-      if (!isElementNode(sibling)) break;
+        if (siblingIndent <= baseDepth) break;
 
-      const rawIndent = (sibling as { indent?: unknown }).indent;
-      const siblingIndent =
-        typeof rawIndent === 'number' && rawIndent >= 1
-          ? Math.floor(rawIndent)
-          : 0;
-
-      if (siblingIndent <= baseDepth) break;
-
-      const siblingKey = editor.key(sibling);
-
-      if (siblingKey && !baseKeys.includes(siblingKey)) {
-        baseKeys.push(siblingKey);
+        if (!baseKeys.includes(sibling.key)) {
+          baseKeys.push(sibling.key);
+        }
       }
     }
   }
@@ -3916,7 +4284,7 @@ const createMobileDragGhost = (
   };
 
   if (
-    editor.state.schema.isVoid(element) ||
+    editor.state.schema.nodes[element.type]?.void === true ||
     COMPACT_DRAG_TYPES.has(element.type)
   ) {
     return buildCompact();
@@ -3992,16 +4360,62 @@ const createMobileDragGhost = (
   };
 };
 
+type MobileDragTarget = Readonly<{
+  axis: 'x' | 'y';
+  edge: 'after' | 'before';
+  key: NodeKey;
+  line: Readonly<{ height: number; width: number; x: number; y: number }>;
+}>;
+
 type MobileDropResolution = {
   desiredIndent: number | null;
-  indicatedTarget: NonNullable<ReturnType<typeof resolveEditorDragTarget>>;
-  rawTarget: NonNullable<ReturnType<typeof resolveEditorDragTarget>>;
+  indicatedTarget: MobileDragTarget;
+  rawTarget: MobileDragTarget;
+};
+
+const hitMobileDragTarget = (
+  editor: Editor,
+  editable: HTMLElement,
+  probeX: number,
+  clientY: number,
+  dragKeys: readonly NodeKey[]
+): MobileDragTarget | null => {
+  const pt = mountedOf(editor)?.view.hit(probeX, clientY);
+  let blk = pt ? blockOf(editor, pt) : null;
+  if (!blk) {
+    const hitEl = editable.ownerDocument
+      .elementFromPoint(probeX, clientY)
+      ?.closest<HTMLElement>('[data-editor-node="element"]');
+    const hitKey = hitEl?.getAttribute(
+      'data-editor-node-key'
+    ) as NodeKey | null;
+    if (hitKey) {
+      blk = elementOf(editor, hitKey);
+    }
+  }
+  if (!blk || dragKeys.includes(blk.key)) return null;
+  const domEl = findBlockElement(editable, blk.key);
+  if (!domEl) return null;
+  const rect = domEl.getBoundingClientRect();
+  const edge: 'after' | 'before' =
+    clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+  return {
+    axis: 'y',
+    edge,
+    key: blk.key,
+    line: {
+      height: 2,
+      width: rect.width,
+      x: rect.left,
+      y: edge === 'before' ? rect.top : rect.bottom,
+    },
+  };
 };
 
 const resolveMobileDropWithIndent = (
   editor: Editor,
   editable: HTMLElement,
-  rawTarget: ReturnType<typeof resolveEditorDragTarget>,
+  rawTarget: MobileDragTarget | null,
   baseListKind: 'bulleted' | 'numbered' | 'task' | null,
   baseListDepth: number,
   startX: number,
@@ -4017,20 +4431,24 @@ const resolveMobileDropWithIndent = (
     };
   }
 
-  const edge = rawTarget.dropEdge ?? rawTarget.edge;
-  const targetEntry = nodesGet(editor, rawTarget.targetPath);
-  const targetNode = targetEntry?.[0];
+  const { edge } = rawTarget;
+  const targetBlk = elementOf(editor, rawTarget.key);
   let prevBlock: unknown = null;
 
   if (edge === 'after') {
-    prevBlock = targetNode;
-  } else if (edge === 'before') {
-    const idx = rawTarget.targetPath.at(-1) ?? 0;
-
-    if (idx > 0) {
-      const prevPath = [...rawTarget.targetPath.slice(0, -1), idx - 1];
-
-      prevBlock = nodesGet(editor, prevPath)?.[0] ?? null;
+    prevBlock = targetBlk?.node ?? null;
+  } else if (edge === 'before' && targetBlk) {
+    const parentBlock = parentBlockOf(editor, targetBlk.key);
+    const siblings = parentBlock
+      ? parentBlock.node.children
+      : valueOf(editor).children;
+    let pos = parentBlock ? parentBlock.at + 1 : 0;
+    for (let i = 0; i < siblings.length; i += 1) {
+      if (pos === targetBlk.at && i > 0) {
+        prevBlock = siblings[i - 1] ?? null;
+        break;
+      }
+      pos += widthOf(editor.state, siblings[i]);
     }
   }
 
@@ -4115,7 +4533,7 @@ const commitMobileBlockDrop = (
   baseListDepth: number
 ) => {
   const { desiredIndent, rawTarget } = resolution;
-  const edge = rawTarget.dropEdge ?? rawTarget.edge;
+  const { edge } = rawTarget;
   const indentDelta =
     baseListKind !== null &&
     desiredIndent !== null &&
@@ -4124,21 +4542,26 @@ const commitMobileBlockDrop = (
       : 0;
   let donorListId: string | undefined;
 
+  const targetBlk = elementOf(editor, rawTarget.key);
+  if (!targetBlk) return;
+
   if (baseListKind !== null) {
-    const targetEntry = nodesGet(editor, rawTarget.targetPath);
     let prevSib: unknown = null;
 
     if (edge === 'after') {
-      prevSib = targetEntry?.[0] ?? null;
+      prevSib = targetBlk.node;
     } else if (edge === 'before') {
-      const idx = rawTarget.targetPath.at(-1) ?? 0;
-
-      if (idx > 0) {
-        prevSib =
-          nodesGet(editor, [
-            ...rawTarget.targetPath.slice(0, -1),
-            idx - 1,
-          ])?.[0] ?? null;
+      const parentBlock = parentBlockOf(editor, targetBlk.key);
+      const siblings = parentBlock
+        ? parentBlock.node.children
+        : valueOf(editor).children;
+      let pos = parentBlock ? parentBlock.at + 1 : 0;
+      for (let i = 0; i < siblings.length; i += 1) {
+        if (pos === targetBlk.at && i > 0) {
+          prevSib = siblings[i - 1] ?? null;
+          break;
+        }
+        pos += widthOf(editor.state, siblings[i]);
       }
     }
 
@@ -4154,56 +4577,56 @@ const commitMobileBlockDrop = (
     }
   }
 
-  editor.update({ history: 'new-batch' }, (tx) => {
-    const canMove = transferCheck(editor, {
-      nodes: dragKeys,
-      to: {
-        edge,
-        key: rawTarget.key,
-        path: rawTarget.targetPath,
-      },
-    });
-
-    if (!canMove.admitted) return;
-
+  editor.update((tx) => {
     if (indentDelta !== 0 || donorListId !== undefined) {
       for (const key of dragKeys) {
-        const preMovePath = nodesPath(editor, key);
-        const preMoveNode = preMovePath
-          ? nodesGet(editor, preMovePath)?.[0]
-          : null;
+        const preMoveBlk = elementOf(tx, key);
 
-        if (!preMovePath || !isElementNode(preMoveNode)) continue;
+        if (!preMoveBlk) continue;
 
-        const props: Record<string, unknown> = {};
+        const props: Record<string, number | string> = {};
 
-        if (indentDelta !== 0 && getMobileListKind(preMoveNode) !== null) {
+        if (indentDelta !== 0 && getMobileListKind(preMoveBlk.node) !== null) {
           props.indent = Math.max(
             1,
-            getMobileListDepth(preMoveNode) + indentDelta
+            getMobileListDepth(preMoveBlk.node) + indentDelta
           );
         }
         if (
           donorListId !== undefined &&
-          getMobileListKind(preMoveNode) === baseListKind
+          getMobileListKind(preMoveBlk.node) === baseListKind
         ) {
           props.listId = donorListId;
         }
 
         if (Object.keys(props).length > 0) {
-          nodesSet(tx, props, { at: preMovePath });
+          setProps(tx, key, props);
         }
       }
     }
 
-    transferMove(editor, {
-      nodes: dragKeys,
-      to: {
-        edge,
-        key: rawTarget.key,
-        path: rawTarget.targetPath,
-      },
-    });
+    for (let i = 0; i < dragKeys.length; i += 1) {
+      const key = dragKeys[i];
+      if (i === 0) {
+        const curTarget = elementOf(tx, rawTarget.key);
+        if (!curTarget) break;
+        const firstDest = point(
+          edge === 'before'
+            ? curTarget.at
+            : curTarget.at + widthOf(tx.state, curTarget.node),
+          curTarget.root
+        );
+        move(tx, key, firstDest);
+      } else {
+        const prevMoved = elementOf(tx, dragKeys[i - 1]);
+        if (!prevMoved) break;
+        const nextDest = point(
+          prevMoved.at + widthOf(tx.state, prevMoved.node),
+          prevMoved.root
+        );
+        move(tx, key, nextDest);
+      }
+    }
   });
 };
 
@@ -4261,9 +4684,12 @@ function MobileRightBlockHandle({
     (currentEditor) => {
       if (readOnly) return null;
       if (pinnedKey) {
-        const pinnedEntry = nodesGet(currentEditor, pinnedKey);
+        const pinnedBlk = elementOf(currentEditor, pinnedKey);
+        const pinnedPath = pinnedBlk
+          ? pathOfBlock(currentEditor, pinnedBlk.key)
+          : null;
 
-        if (pinnedEntry && isElementNode(pinnedEntry[0])) {
+        if (pinnedBlk && pinnedPath) {
           const ownLocked =
             hasPlugin(currentEditor, CoreLockPlugin) &&
             isOwnLocked(currentEditor, pinnedKey);
@@ -4273,72 +4699,67 @@ function MobileRightBlockHandle({
             !ownLocked;
 
           return {
-            element: pinnedEntry[0],
+            element: pinnedBlk.node,
             inheritedLocked,
             nodeKey: pinnedKey,
             ownLocked,
-            path: pinnedEntry[1],
+            path: pinnedPath,
           };
         }
       }
 
       if (!editorFocused) return null;
 
-      const selection = selectionGet(currentEditor);
-      const selectedNodes = selectionNodeEntries(currentEditor);
-      const blockEntry = selection?.focus
-        ? nodesBlock(currentEditor, {
-            at: selection.focus.path,
-            mode: 'lowest',
-          })
-        : selectedNodes[0] && isElementNode(selectedNodes[0][0])
-          ? ([selectedNodes[0][0], selectedNodes[0][1]] as const)
+      const selection = selectionOf(currentEditor);
+      const range = rangeOf(selection);
+      let currentKey: NodeKey | null = range
+        ? (blockOf(currentEditor, range.focus)?.key ?? null)
+        : selection?.kind === 'node'
+          ? (selection.keys[0] ?? null)
           : null;
 
-      if (!blockEntry) return null;
+      let candidate: {
+        element: ElementNode;
+        nodeKey: NodeKey;
+        path: readonly number[];
+      } | null = null;
 
-      let candidate: readonly [ElementNode, readonly number[]] | null = null;
-      let currentPath = blockEntry[1];
-
-      while (currentPath.length > 0) {
-        const found = nodesGet(currentEditor, currentPath);
+      while (currentKey) {
+        const blk = elementOf(currentEditor, currentKey);
+        const path = blk ? pathOfBlock(currentEditor, blk.key) : null;
 
         if (
-          found &&
-          isElementNode(found[0]) &&
-          isBlockDraggable(currentEditor, found[0], found[1])
+          blk &&
+          path &&
+          isBlockDraggable(currentEditor, blk.node, path, blk.key)
         ) {
-          candidate = [found[0], found[1]];
+          candidate = { element: blk.node, nodeKey: blk.key, path };
           break;
         }
 
-        currentPath = currentPath.slice(0, -1);
+        currentKey = parentBlockOf(currentEditor, currentKey)?.key ?? null;
       }
 
       if (!candidate) return null;
 
-      const nodeKey = currentEditor.key(candidate[0]);
-
-      if (!nodeKey) return null;
-
       const ownLocked =
         hasPlugin(currentEditor, CoreLockPlugin) &&
-        isOwnLocked(currentEditor, nodeKey);
+        isOwnLocked(currentEditor, candidate.nodeKey);
       const inheritedLocked =
         hasPlugin(currentEditor, CoreLockPlugin) &&
-        isLocked(currentEditor, nodeKey) &&
+        isLocked(currentEditor, candidate.nodeKey) &&
         !ownLocked;
 
       return {
-        element: candidate[0],
+        element: candidate.element,
         inheritedLocked,
-        nodeKey,
+        nodeKey: candidate.nodeKey,
         ownLocked,
-        path: candidate[1],
+        path: candidate.path,
       };
     },
     {
-      dependsOn: ['selection', 'structure', 'properties', 'configuration'],
+      dependsOn: ['selection', 'document', 'configuration'],
       equalityFn: (left, right) =>
         left === right ||
         (left !== null &&
@@ -4459,7 +4880,7 @@ function MobileRightBlockHandle({
 
   if (!activeBlock) return null;
 
-  const { element, inheritedLocked, nodeKey, ownLocked, path } = activeBlock;
+  const { element, inheritedLocked, nodeKey, ownLocked } = activeBlock;
   const actionsOpen = activeMenu?.nodeKey === nodeKey;
   const showLockHandle = ownLocked || inheritedLocked;
   const canDrag = !ownLocked && !inheritedLocked;
@@ -4526,10 +4947,12 @@ function MobileRightBlockHandle({
           ? Math.min(Math.max(clientX, minProbeX), maxProbeX)
           : editableRect.left + editableRect.width / 2;
 
-      const rawTarget = resolveEditorDragTarget(
+      const rawTarget = hitMobileDragTarget(
         editor,
-        { clientX: probeX, clientY },
-        { nodes: dragKeys }
+        editable,
+        probeX,
+        clientY,
+        dragKeys
       );
       const resolution = resolveMobileDropWithIndent(
         editor,
@@ -4542,7 +4965,18 @@ function MobileRightBlockHandle({
       );
 
       lastResolution = resolution;
-      indicateEditorDrag(editor, resolution?.indicatedTarget ?? null);
+      if (resolution) {
+        const { axis, line } = resolution.indicatedTarget;
+        setDndDropIndicatorState(editor, {
+          height: line.height,
+          left: line.x,
+          orientation: axis === 'x' ? 'vertical' : 'horizontal',
+          top: line.y,
+          width: line.width,
+        });
+      } else {
+        setDndDropIndicatorState(editor, null);
+      }
     };
 
     const tickAutoScroll = () => {
@@ -4605,7 +5039,7 @@ function MobileRightBlockHandle({
         el.removeAttribute('data-editor-dragging');
       }
       draggedDomEls = [];
-      indicateEditorDrag(editor, null);
+      setDndDropIndicatorState(editor, null);
       setDraggingNodeKey(null);
       tryReleasePointer(button, pointerId);
       if (cleanupDragRef.current === teardown) {
@@ -4630,7 +5064,7 @@ function MobileRightBlockHandle({
         onMenuOpenChange(false);
         blurEditor(editor);
 
-        dragKeys = collectMobileDragKeys(editor, element, path);
+        dragKeys = collectMobileDragKeys(editor, nodeKey, element);
         draggedDomEls = [];
 
         for (const key of dragKeys) {
@@ -4811,7 +5245,6 @@ function DndAfterEditableActive({
   }
 
   const gutterOverlayInfo = useEditorSelector(
-    editor,
     (currentEditor) => {
       if (checkInheritedKeys.length === 0) {
         return { inherited: [] as NodeKey[], suppressed: [] as NodeKey[] };
@@ -4828,21 +5261,24 @@ function DndAfterEditableActive({
 
       for (const key of checkInheritedKeys) {
         let isSuppressed = false;
+        const blk = elementOf(currentEditor, key);
 
         // Leading table cells already display the row drag handle along their
         // start border, so a nested block handle would sit side-by-side with it.
-        if (hasPlugin(currentEditor, TablePlugin)) {
-          const cellEntry = nodesAbove(currentEditor, {
-            at: key,
-            match: (node) => isElementNode(node) && node.type === 'tableCell',
-          });
+        if (blk && hasPlugin(currentEditor, TablePlugin)) {
+          const cellBlk = findAbove(
+            currentEditor,
+            (node) => node.type === 'tableCell',
+            point(blk.at, blk.root)
+          );
+          const cellPath = cellBlk
+            ? pathOfBlock(currentEditor, cellBlk.key)
+            : null;
 
-          if (cellEntry && cellEntry[1].at(-1) === 0) {
-            const blockNode = nodesGet(currentEditor, key)?.[0];
+          if (cellPath && cellPath.at(-1) === 0) {
             const isIndentedOrList =
-              isElementNode(blockNode) &&
-              (Boolean((blockNode as { listType?: unknown }).listType) ||
-                Number((blockNode as { indent?: unknown }).indent ?? 0) > 0);
+              Boolean((blk.node as { listType?: unknown }).listType) ||
+              Number((blk.node as { indent?: unknown }).indent ?? 0) > 0;
 
             if (!isIndentedOrList) {
               isSuppressed = true;
@@ -4862,14 +5298,15 @@ function DndAfterEditableActive({
           // the blockquote left rule or cell text.
           if (
             !isSuppressed &&
+            blk &&
             Boolean(
-              nodesAbove(currentEditor, {
-                at: key,
-                match: (node) =>
-                  isElementNode(node) &&
+              findAbove(
+                currentEditor,
+                (node) =>
                   (node as { locked?: boolean }).locked === true &&
                   (node.type === 'blockquote' || node.type === 'tableCell'),
-              })
+                point(blk.at, blk.root)
+              )
             )
           ) {
             isSuppressed = true;
@@ -4886,8 +5323,9 @@ function DndAfterEditableActive({
     {
       dependsOn:
         checkInheritedKeys.length > 0
-          ? (['configuration', 'properties', 'structure', 'replace'] as const)
+          ? (['configuration', 'document'] as const)
           : (['configuration'] as const),
+      editor,
       equalityFn: (left, right) => {
         if (left === right) return true;
         if (
@@ -5037,9 +5475,10 @@ function ExternalEdgeDropOverlay({
 }
 
 function DropIndicator(): React.ReactElement | null {
+  const { root } = useScope();
   const { active, activeEdgeDrop, indicator, win } = useDndDropIndicator();
 
-  if (!active || !win) return null;
+  if (root !== undefined || !active || !win) return null;
   if (activeEdgeDrop) {
     return createPortal(
       <ExternalEdgeDropOverlay edgeDrop={activeEdgeDrop} />,
@@ -5048,7 +5487,8 @@ function DropIndicator(): React.ReactElement | null {
   }
   if (!indicator) return null;
 
-  const { axis, line } = indicator;
+  const isHorizontal = indicator.orientation === 'horizontal';
+  const axis = isHorizontal ? 'y' : 'x';
 
   return createPortal(
     <div
@@ -5056,15 +5496,15 @@ function DropIndicator(): React.ReactElement | null {
       className="pointer-events-none fixed top-0 [left:0] z-50 rounded-full bg-editor-primary/50 print:hidden"
       data-drop-indicator={axis}
       style={
-        axis === 'y'
+        isHorizontal
           ? {
               height: 2,
-              transform: `translate(${line.x}px, ${line.y - 1}px)`,
-              width: line.width,
+              transform: `translate(${indicator.left}px, ${indicator.top - 1}px)`,
+              width: indicator.width,
             }
           : {
-              height: line.height,
-              transform: `translate(${line.x - 1}px, ${line.y}px)`,
+              height: indicator.height,
+              transform: `translate(${indicator.left - 1}px, ${indicator.top}px)`,
               width: 2,
             }
       }
@@ -5072,7 +5512,7 @@ function DropIndicator(): React.ReactElement | null {
       <div
         className={cn(
           'absolute size-2 rounded-full border-2 border-editor-primary bg-background',
-          axis === 'y'
+          isHorizontal
             ? '-start-1 -translate-y-1/2 top-1/2'
             : '-top-1 -translate-x-1/2 left-1/2'
         )}
@@ -5083,10 +5523,20 @@ function DropIndicator(): React.ReactElement | null {
   );
 }
 
-function DndRoot({ children, editableRef }: WrapRootProps) {
+function DndRoot({ children, mounted }: SlotProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   return (
     <TooltipProvider>
-      <DndOverlayProvider editableRef={editableRef}>
+      <DndOverlayProvider editableRef={editableRef} root={mounted?.root}>
         {children}
       </DndOverlayProvider>
     </TooltipProvider>
@@ -5097,50 +5547,100 @@ function DndRoot({ children, editableRef }: WrapRootProps) {
  * Block handles, the drop indicator, the keyboard block move and drops from
  * outside the editor (see `DndExternalDropProvider`).
  */
-export const DndPlugin = withReactExtensions(BaseReactDndPlugin, () => [
-  keymap(BaseReactDndPlugin.key, {
-    copyBlockLink: {
-      keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],
-      handler: ({ editor }) => {
-        const block = readMenuBlocks(editor)[0]?.[0];
+export const DndPlugin = BaseReactDndPlugin;
 
-        if (!isElementNode(block)) return false;
+let blockIdCounter = 0;
+const nextBlockId = (): string => {
+  blockIdCounter += 1;
+  return (
+    globalThis.crypto?.randomUUID?.().replaceAll('-', '').slice(0, 10) ??
+    `blk_${Date.now().toString(36)}_${blockIdCounter}`
+  );
+};
 
-        void copyBlockLink(editor, block);
-
-        return true;
+const ensureBlockIdsPlugin = definePlugin({
+  key: 'dnd-block-ids',
+  build: () => [
+    provide(lifecycleFacet, {
+      mount({ editor }) {
+        if (editor.readOnly || hasPlugin(editor, 'sync')) return;
+        const docVal = valueOf(editor);
+        const needsId = docVal.children.some(
+          (child) =>
+            isElementNode(child) &&
+            (typeof child.id !== 'string' || child.id.length === 0)
+        );
+        if (!needsId) return;
+        const prevSel = selectionOf(editor);
+        editor.update(
+          (tx) => {
+            const { children } = valueOf(tx);
+            let pos = 0;
+            for (const child of children) {
+              const w = widthOf(tx.state, child);
+              if (
+                isElementNode(child) &&
+                (typeof child.id !== 'string' || child.id.length === 0)
+              ) {
+                replace(tx, pos, pos + w, undefined, [
+                  { ...child, id: nextBlockId() },
+                ]);
+              }
+              pos += w;
+            }
+            if (prevSel) select(tx, prevSel);
+          },
+          { save: false }
+        );
       },
-    },
-    openBlockMenu: {
-      keys: BLOCK_MENU_KEYS,
-      handler: ({ editor }) => {
-        if (editor.state.readOnly) return false;
+    }),
+  ],
+});
 
-        const win = resolveWindow(editor);
-        const active = win?.document.activeElement ?? null;
-        const ElementCtor = win?.Element ?? Element;
+const dndUiPlugin = definePlugin({
+  key: 'dnd-ui',
+  build: () => [
+    inject((node) =>
+      node.type === 'callout'
+        ? { attrs: { 'data-node-type': 'callout' } }
+        : null
+    ),
+    keymap(BaseReactDndPlugin.key, {
+      copyBlockLink: {
+        keys: [BLOCK_LINK_KEYS.apple, BLOCK_LINK_KEYS.other],
+        handler: ({ editor }) => {
+          const block = readMenuBlocks(editor)[0]?.[0];
 
-        if (
-          active instanceof ElementCtor &&
-          active.closest('.cm-editor, input, textarea, select')
-        ) {
-          return false;
-        }
+          if (!isElementNode(block)) return false;
 
-        return dndBlockMenuOpeners.get(editor)?.() ?? false;
+          void copyBlockLink(editor, block);
+
+          return true;
+        },
       },
-    },
-  }),
-  provide(slotFacet, {
-    component: DndAfterEditable,
-    name: 'afterEditable',
-    pluginKey: BaseReactDndPlugin.key,
-  }),
-  provide(slotFacet, {
-    component: DndRoot,
-    name: 'wrapRoot',
-    pluginKey: BaseReactDndPlugin.key,
-  }),
-]);
+      openBlockMenu: {
+        keys: BLOCK_MENU_KEYS,
+        handler: ({ editor }) => {
+          if (editor.readOnly) return false;
 
-export const DndKit = [DndPlugin];
+          const win = resolveWindow(editor);
+          const active = win?.document.activeElement ?? null;
+          const ElementCtor = win?.Element ?? Element;
+
+          if (
+            active instanceof ElementCtor &&
+            active.closest('.cm-editor, input, textarea, select')
+          ) {
+            return false;
+          }
+
+          return dndBlockMenuOpeners.get(editor)?.() ?? false;
+        },
+      },
+    }),
+    slotView('afterEditable', DndAfterEditable),
+    slotView('wrapRoot', DndRoot),
+  ],
+});
+
+export const DndKit = [BaseReactDndPlugin, ensureBlockIdsPlugin, dndUiPlugin];

@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const listValue: Value = (
+export const listValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>缩进列表</hheading>
 

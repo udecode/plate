@@ -1,24 +1,21 @@
 import {
-  AuthoredPolicyPort,
-  SyncPolicyPort,
+  byId,
+  contributionFacet,
+  type Doc,
+  type DocumentJSON,
+  type Editor,
+  type EditorState,
+  type ElementNode,
   hasPlugin,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
+  type NodeJSON,
+  type NodeKey,
+  type Reader,
   recordDelete,
-  type Descendant,
-  type Editor,
+  stateOf,
   type Transaction,
 } from '../../core';
-import {
-  getRawDocumentValue,
-  unwrapParentEditor,
-} from '../../core/commit-pipeline';
-import {
-  getEditorViewAuthored,
-  isEditorViewProposeOnly,
-} from '../../core/scope';
-import { getActiveViewCaretActor } from '../../core/view-carets';
 import type { InkDigitizedMeta, InkViewState } from '../types';
 
 export function createInitialInkViewState(): InkViewState {
@@ -35,51 +32,152 @@ export function createInitialInkViewState(): InkViewState {
   };
 }
 
-export type InkSchemaLike = Readonly<{
-  identity?: () => object;
-  isInline: (node: any) => boolean;
-  isObject?: (node: any) => boolean;
-  isVoid: (node: any) => boolean;
-  property?: (query: any) => any;
-}>;
-
+export type InkPath = readonly number[];
+export type InkSchemaLike = EditorState['schema'];
 export type RecordSetVersion = Readonly<Record<string, unknown>> | undefined;
+export type SavedRecord = Readonly<Record<string, unknown>>;
+
+const isSafeObjectKey = (key: string): boolean =>
+  key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+
+const isPlainRecord = (
+  value: unknown
+): value is Readonly<Record<string, unknown>> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+export const isSafeStructuredValue = (
+  value: unknown,
+  maxDepth = 64,
+  maxNodes = 100_000,
+  allowUndefined = false
+): boolean => {
+  let visited = 0;
+  const walk = (item: unknown, depth: number): boolean => {
+    if (depth > maxDepth) return false;
+    visited += 1;
+    if (visited > maxNodes) return false;
+    if (item === null) return true;
+    if (item === undefined) return allowUndefined;
+    const kind = typeof item;
+    if (kind === 'string' || kind === 'boolean') return true;
+    if (kind === 'number') return Number.isFinite(item);
+    if (kind !== 'object') return false;
+    if (Array.isArray(item)) {
+      return item.every((child) => walk(child, depth + 1));
+    }
+    if (!isPlainRecord(item)) return false;
+    for (const [key, child] of Object.entries(item)) {
+      if (!isSafeObjectKey(key)) return false;
+      if (child === undefined && !allowUndefined) return false;
+      if (!walk(child, depth + 1)) return false;
+    }
+    return true;
+  };
+  return walk(value, 0);
+};
+
+export const collectNodeText = (node: NodeJSON): string => {
+  if (isTextNode(node)) return node.text;
+  let out = '';
+  for (const child of node.children) out += collectNodeText(child);
+  return out;
+};
+
+export const pathCompare = (a: InkPath, b: InkPath): number => {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  return a.length - b.length;
+};
+
+export const pathEquals = (a: InkPath, b: InkPath): boolean =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+
+export const pathIsAncestor = (ancestor: InkPath, path: InkPath): boolean =>
+  ancestor.length < path.length && ancestor.every((v, i) => v === path[i]);
+
+export const pathIsDescendant = (path: InkPath, ancestor: InkPath): boolean =>
+  pathIsAncestor(ancestor, path);
+
+export const pathNext = (path: InkPath): InkPath => {
+  if (path.length === 0) return [];
+  const last = path.at(-1);
+  return last === undefined ? [] : [...path.slice(0, -1), last + 1];
+};
+
+const docJsonCache = new WeakMap<Doc, DocumentJSON>();
+
+export const docValueOf = (reader: Reader): DocumentJSON => {
+  const { doc } = stateOf(reader);
+  let json = docJsonCache.get(doc);
+  if (!json) {
+    json = doc.toJSON();
+    docJsonCache.set(doc, json);
+  }
+  return json;
+};
+
+export const findBlockById = (
+  reader: Reader,
+  id: string,
+  root?: string
+):
+  | Readonly<{
+      element: ElementNode;
+      key: NodeKey;
+      node: ElementNode;
+      path: InkPath;
+      root?: string;
+    }>
+  | undefined => {
+  const { doc } = stateOf(reader);
+  const tryRoot = (targetRoot?: string) => {
+    const key = byId(reader, id, targetRoot);
+    if (!key) return undefined;
+    const hit = doc.node(key);
+    if (!hit || !isElementNode(hit.value)) return undefined;
+    const resolved = doc.path(hit.at);
+    return {
+      element: hit.value,
+      key,
+      node: hit.value,
+      path: resolved?.path ?? [],
+      ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+    };
+  };
+  if (root !== undefined) return tryRoot(root);
+  const inMain = tryRoot(undefined);
+  if (inMain) return inMain;
+  for (const r of doc.roots()) {
+    const inRoot = tryRoot(r);
+    if (inRoot) return inRoot;
+  }
+  return undefined;
+};
 
 export const schemaIsInline = (
   schema: InkSchemaLike,
-  node: Descendant
-): boolean => isElementNode(node) && Boolean(schema.isInline(node));
+  node: NodeJSON
+): boolean => isElementNode(node) && Boolean(schema.nodes[node.type]?.inline);
 
-export const schemaIsVoid = (
-  schema: InkSchemaLike,
-  node: Descendant
-): boolean => isElementNode(node) && Boolean(schema.isVoid(node));
+export const schemaIsVoid = (schema: InkSchemaLike, node: NodeJSON): boolean =>
+  isElementNode(node) && Boolean(schema.nodes[node.type]?.void);
 
 export const schemaIsObject = (
-  schema: InkSchemaLike,
-  node: Descendant
-): boolean => isElementNode(node) && Boolean(schema.isObject?.(node));
+  _schema: InkSchemaLike,
+  _node: NodeJSON
+): boolean => false;
 
-export const getInternalEditorRuntimeOwner = (editor: Editor): Editor => {
-  let cur: unknown = unwrapParentEditor(editor);
-  for (let depth = 0; depth < 8; depth += 1) {
-    const next =
-      cur && typeof cur === 'object' && 'editor' in cur
-        ? (cur as { readonly editor?: unknown }).editor
-        : undefined;
-    if (!next || next === cur) break;
-    cur = next;
-  }
-  return cur as Editor;
-};
-
-const inkActor = (editor: Editor) =>
-  editor === getInternalEditorRuntimeOwner(editor)
-    ? getActiveViewCaretActor(editor)
-    : editor;
+export const getInternalEditorRuntimeOwner = (editor: Editor): Editor => editor;
 
 export const readEditorAuthor = (editor: Editor): string =>
-  inkActor(editor).userId || 'local';
+  editor.userId || 'local';
 
 export const getValueRecords = (
   value: unknown
@@ -125,25 +223,10 @@ export const recordSetChanges = (
 };
 
 export const readShownPreview = (
-  editor: Editor
-): 'accepted' | 'proposed' | undefined => {
-  try {
-    return (
-      getEditorViewAuthored(editor)?.preview ??
-      editor.getPort(AuthoredPolicyPort)?.getView().preview
-    );
-  } catch {
-    return undefined;
-  }
-};
+  _editor: Editor
+): 'accepted' | 'proposed' | undefined => undefined;
 
-export const isProposeOnlyView = (editor: Editor): boolean => {
-  try {
-    return isEditorViewProposeOnly(inkActor(editor));
-  } catch {
-    return false;
-  }
-};
+export const isProposeOnlyView = (_editor: Editor): boolean => false;
 
 const normalizeOutcomeValue = (
   raw: unknown
@@ -174,9 +257,28 @@ const readAuthoredChangeBridge = (
     }>
   | undefined => {
   try {
-    const owner = getInternalEditorRuntimeOwner(editor);
-    const hasAuthored = hasPlugin(owner, 'authored');
-    const rawRecords = getRawDocumentValue(owner).records;
+    const contributions = editor.plugins.getFacet(contributionFacet);
+    for (const entry of contributions) {
+      if (entry.id !== 'authored.changes') continue;
+      const provided =
+        typeof entry.value === 'function'
+          ? (
+              entry.value as (ed: Editor) => Readonly<{
+                outcome?: (changeId: string) => unknown;
+              }>
+            )(editor)
+          : (entry.value as Readonly<{
+              outcome?: (changeId: string) => unknown;
+            }>);
+      if (typeof provided?.outcome === 'function') {
+        return {
+          outcome: (changeId: string) =>
+            normalizeOutcomeValue(provided.outcome?.(changeId)),
+        };
+      }
+    }
+    const hasAuthored = hasPlugin(editor, 'authored');
+    const rawRecords = docValueOf(editor).records;
     if (
       !hasAuthored &&
       !(
@@ -189,18 +291,8 @@ const readAuthoredChangeBridge = (
     }
     return {
       outcome: (changeId: string) => {
-        const port = owner.getPort(AuthoredPolicyPort) as
-          | {
-              readonly reviewBridge?: {
-                readonly outcome?: (id: string) => unknown;
-              };
-            }
-          | undefined;
-        const direct = hasAuthored
-          ? normalizeOutcomeValue(port?.reviewBridge?.outcome?.(changeId))
-          : undefined;
-        if (direct !== undefined || !isSafeObjectKey(changeId)) return direct;
-        const recs = getRawDocumentValue(owner).records;
+        if (!isSafeObjectKey(changeId)) return undefined;
+        const recs = docValueOf(editor).records;
         for (const colKey of ['authored-verdicts', 'authored-outcomes']) {
           const bucket = readRecord(recs, colKey);
           if (bucket && Object.hasOwn(bucket, changeId)) {
@@ -218,27 +310,13 @@ const readAuthoredChangeBridge = (
 
 export const readEditorSyncAccess = (
   editor: Editor
-): 'edit' | 'read' | 'suggest' | undefined => {
-  try {
-    const syncPort =
-      getInternalEditorRuntimeOwner(editor).getPort(SyncPolicyPort);
-    if (!syncPort) return undefined;
-    const access = syncPort.getActorAccess?.();
-    if (access === 'edit' || access === 'read' || access === 'suggest') {
-      return access;
-    }
-    return syncPort.isReadOnly() ? 'read' : 'edit';
-  } catch {
-    return undefined;
-  }
-};
+): 'edit' | 'read' | 'suggest' | undefined =>
+  editor.readOnly ? 'read' : undefined;
 
 export const COPIES = 'ink-copies';
 export const DIGITIZED = 'ink-digitized';
 export const MARKS = 'ink-marks';
 export const ROUNDS = 'ink-rounds';
-
-export type SavedRecord = Readonly<Record<string, unknown>>;
 
 export const recordSetIds = (version: RecordSetVersion) =>
   version ? Object.keys(version) : [];
@@ -261,34 +339,36 @@ export const cached = <K extends object, V>(
   return value;
 };
 
-export const isTextBlock = (schema: InkSchemaLike, node: Descendant): boolean =>
+export const isTextBlock = (schema: InkSchemaLike, node: NodeJSON): boolean =>
   isElementNode(node) &&
-  !schema.isInline(node) &&
-  !schema.isVoid(node) &&
-  !schema.isObject?.(node) &&
-  node.children.every((child) => isTextNode(child) || schema.isInline(child));
+  !schemaIsInline(schema, node) &&
+  !schemaIsVoid(schema, node) &&
+  !schemaIsObject(schema, node) &&
+  node.children.every(
+    (child) => isTextNode(child) || schemaIsInline(schema, child)
+  );
 
 export const isVoidOrObjectBlock = (
   schema: InkSchemaLike,
-  node: Descendant
+  node: NodeJSON
 ): boolean =>
   isElementNode(node) &&
-  !schema.isInline(node) &&
-  (schema.isVoid(node) || Boolean(schema.isObject?.(node)));
+  !schemaIsInline(schema, node) &&
+  (schemaIsVoid(schema, node) || schemaIsObject(schema, node));
 
 export const isLeafInkBlock = (
   schema: InkSchemaLike,
-  node: Descendant
+  node: NodeJSON
 ): boolean => isVoidOrObjectBlock(schema, node) || isTextBlock(schema, node);
 
 export const isLiveVoidBlock = (
   schema: InkSchemaLike,
-  node: Descendant | null | undefined,
+  node: NodeJSON | null | undefined,
   savedVoids: string | undefined,
   liveVoids: () => string | undefined
 ): boolean =>
   Boolean(node) &&
-  isVoidOrObjectBlock(schema, node as Descendant) &&
+  isVoidOrObjectBlock(schema, node as NodeJSON) &&
   (savedVoids === undefined || liveVoids() === savedVoids);
 
 export const stringListOf = (value: unknown): readonly string[] | undefined => {
@@ -405,7 +485,7 @@ export const pruneUnreferencedCopies = (
   tx: Transaction,
   candidates?: Iterable<string>
 ) => {
-  const store = getValueRecords(tx.getValue());
+  const store = getValueRecords(docValueOf(tx));
   const finalCopies = readRecord(store, COPIES);
 
   if (!finalCopies) return;

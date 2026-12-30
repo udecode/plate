@@ -1,8 +1,8 @@
 'use client';
 
 import { LockIcon, ShieldCheckIcon } from 'lucide-react';
-import type { Descendant, Value } from 'platejs';
-import { valueReplace } from 'platejs';
+import type { NodeJSON } from 'platejs';
+import { rootsReplace } from 'platejs';
 import { createAudioButtonNode } from 'platejs/labs/doc-audio';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -28,7 +28,7 @@ const text = (value: string, marks: Record<string, boolean> = {}) => ({
   ...marks,
   text: value,
 });
-const p = (id: string, ...children: Descendant[]) => ({
+const p = (id: string, ...children: NodeJSON[]) => ({
   children,
   id,
   type: 'paragraph',
@@ -47,7 +47,7 @@ const li = (id: string, lead: string, rest: string) => ({
   type: 'paragraph',
 });
 const audio = (props: Parameters<typeof createAudioButtonNode>[0]) =>
-  createAudioButtonNode(props) as unknown as Descendant;
+  createAudioButtonNode(props) as unknown as NodeJSON;
 
 type TabKey = 'exec' | 'overview' | 'restricted';
 
@@ -68,7 +68,7 @@ const INTERNAL_ONLY_IDS = new Set([
   'ov-board',
 ]);
 
-const TAB_CONTENT: Record<TabKey, Value> = {
+const TAB_CONTENT: Record<TabKey, readonly NodeJSON[]> = {
   exec: [
     h('exec-h1', 'Executive Summary', 1),
     p(
@@ -233,7 +233,7 @@ export default function DocAudioDemo() {
   const showTab = (tab: TabKey, external: boolean) => {
     setActiveTab(tab);
     editor.update((tx) => {
-      valueReplace(tx, { children: projectTab(tab, external) });
+      rootsReplace(tx, undefined, projectTab(tab, external));
     });
   };
 

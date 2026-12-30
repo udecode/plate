@@ -1,4 +1,4 @@
-import { isSafeObjectKey } from '../core/clone';
+import { isSafeObjectKey } from './detached.internal';
 import { IMPORT_META, diagnose } from './import-core.internal';
 import { customMarkFor } from './import-custom-mappers.internal';
 import type { Fields, ImportState } from './import-types.internal';

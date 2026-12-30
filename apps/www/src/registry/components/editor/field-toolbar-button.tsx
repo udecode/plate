@@ -1,7 +1,8 @@
 'use client';
 
 import { BracesIcon } from 'lucide-react';
-import { focusEditor, hasPlugin } from 'platejs';
+import { hasPlugin } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import { FieldPlugin, fieldInsert, fieldList } from 'platejs/field';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import * as React from 'react';
@@ -72,7 +73,7 @@ function FieldToolbarButtonInner({ label }: { label?: React.ReactNode }) {
             key={kind}
             className="min-w-[180px]"
             onSelect={() => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
               const role = fieldList(editor)[0]?.node.role ?? 'signer';
 
               editor.update((tx) => {

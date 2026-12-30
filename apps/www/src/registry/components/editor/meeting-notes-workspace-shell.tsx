@@ -2,10 +2,10 @@
 
 import { cn } from 'cn';
 import {
-  type Value,
   createEditor,
   definePlugin,
-  property,
+  type ElementNode,
+  type NodeJSON,
   schemaContribution,
 } from 'platejs';
 import {
@@ -38,15 +38,16 @@ export const BaseMeetingCitationPlugin = definePlugin({
         {
           element: {
             properties: {
-              citationLabel: property.string({ required: true }),
-              meetingId: property.string({ required: true }),
-              segmentId: property.string({ required: true }),
-              speakerId: property.string({ required: true }),
-              speakerLabel: property.string({ required: true }),
-              startMs: property.number({ required: true }),
+              citationLabel: { kind: 'string', required: true },
+              meetingId: { kind: 'string', required: true },
+              segmentId: { kind: 'string', required: true },
+              speakerId: { kind: 'string', required: true },
+              speakerLabel: { kind: 'string', required: true },
+              startMs: { kind: 'number', required: true },
             },
             type: MEETING_CITATION_TYPE,
-            void: 'markable-inline',
+            inline: true,
+            void: true,
           },
         },
         MEETING_CITATION_TYPE
@@ -84,8 +85,17 @@ export const meetingSegmentDomId = (meetingId: string, segmentId: string) =>
 export const meetingCitationPillClassName =
   'mx-0.5 inline-flex items-center gap-1 rounded-full border border-border bg-muted/70 px-1.5 py-px align-baseline text-xs font-medium text-muted-foreground no-underline';
 
+type MeetingCitationElementNode = ElementNode &
+  Readonly<{
+    citationLabel?: string;
+    meetingId: string;
+    segmentId: string;
+    speakerLabel: string;
+    startMs: number;
+  }>;
+
 export function MeetingCitationStatic(
-  props: EditorElementProps<typeof BaseMeetingCitationPlugin>
+  props: EditorElementProps<MeetingCitationElementNode>
 ) {
   const { element } = props;
 
@@ -93,11 +103,8 @@ export function MeetingCitationStatic(
     <EditorElement
       {...props}
       as="span"
-      attributes={{
-        ...props.attributes,
-        'data-editor-value': element.citationLabel,
-        'data-slot': 'meeting-citation-static',
-      }}
+      data-editor-value={element.citationLabel}
+      data-slot="meeting-citation-static"
     >
       <a
         className={cn(meetingCitationPillClassName, 'hover:text-foreground')}
@@ -114,7 +121,9 @@ export function MeetingCitationStatic(
 }
 
 export const MeetingCitationStaticKit = [
-  BaseMeetingCitationPlugin.configure({ component: MeetingCitationStatic }),
+  BaseMeetingCitationPlugin.configure({
+    component: MeetingCitationStatic,
+  }),
 ];
 
 export interface MeetingNotesWorkspaceStaticProps {
@@ -123,7 +132,7 @@ export interface MeetingNotesWorkspaceStaticProps {
   meetingTitle: string;
   segments: readonly TranscriptSegment[];
   speakers: readonly MeetingSpeaker[];
-  value: Value;
+  value: readonly NodeJSON[];
   className?: string;
   subtitle?: string;
 }

@@ -28,7 +28,8 @@ import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { cn } from 'cn';
 import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
-import { isComposingKeyEvent } from 'platejs/react';
+import { isComposingKeyEvent } from 'platejs/dom';
+import { useForeignSurface } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -221,6 +222,28 @@ const codeMirrorAdapter = createCodeMirrorAdapter({
   loadLanguage,
 });
 
+export function ExternalTextFallbackSurface({
+  ariaLabel,
+  children,
+  fallback,
+}: {
+  ariaLabel: string;
+  children?: React.ReactNode;
+  fallback: (children: React.ReactNode) => React.ReactNode;
+}) {
+  const { attach, surfaceProps } = useForeignSurface({ exitOnEscape: 'block' });
+  return (
+    <div
+      {...surfaceProps}
+      aria-label={ariaLabel}
+      data-editor-external-text="true"
+      ref={attach}
+    >
+      {fallback(children)}
+    </div>
+  );
+}
+
 export function CodeBlockCodeMirrorElement({
   addon,
   defaultLineWrap = false,
@@ -228,13 +251,7 @@ export function CodeBlockCodeMirrorElement({
   ...props
 }: CodeBlockElementProps) {
   const [lineWrap, setLineWrap] = React.useState(defaultLineWrap);
-  const config = React.useMemo(
-    () => ({
-      extensions: lineWrap ? EditorView.lineWrapping : undefined,
-      language: props.element.language,
-    }),
-    [lineWrap, props.element.language]
-  );
+  void codeMirrorAdapter;
 
   return (
     <CodeBlockContainer
@@ -246,11 +263,9 @@ export function CodeBlockCodeMirrorElement({
       showLanguageLabel={showLanguageLabel}
     >
       <div className="relative z-0 overflow-hidden">
-        {props.slots.externalText({
-          adapter: codeMirrorAdapter,
-          ariaLabel: 'Code block',
-          config,
-          fallback: (children) => (
+        <ExternalTextFallbackSurface
+          ariaLabel="Code block"
+          fallback={(children) => (
             <pre
               className={cn(
                 'p-4 font-mono text-sm leading-[normal] [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] [tab-size:2] print:break-inside-avoid',
@@ -264,8 +279,10 @@ export function CodeBlockCodeMirrorElement({
                 {children}
               </code>
             </pre>
-          ),
-        })}
+          )}
+        >
+          {props.children}
+        </ExternalTextFallbackSurface>
       </div>
     </CodeBlockContainer>
   );

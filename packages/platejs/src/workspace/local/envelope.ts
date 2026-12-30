@@ -1,14 +1,13 @@
-import {
-  cloneValue,
-  type DocumentValue,
-  type Editor,
-  persistedGet,
-} from '../../core';
-import { validateSharedStateRecords } from '../../core/persistence';
+import type { DocumentJSON, Editor } from '../../core';
 import type { CreateWorkspaceOptions, DocUrl } from '../client';
 import { WorkspaceError } from '../index';
 import type { LocalWorkspaceStorageKey } from '../local-store';
 import type { DocId, DocSummary } from '../types';
+import {
+  cloneValue,
+  readPersistedEnvelope,
+  validateSharedStateRecords,
+} from '../value-utils.internal';
 
 export const textEncoder = new TextEncoder();
 const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -51,7 +50,7 @@ interface StoredCohortManifest {
 }
 
 export interface StoredPersistedEnvelope {
-  readonly document: DocumentValue;
+  readonly document: DocumentJSON;
   readonly schema?: Readonly<{
     readonly fingerprint?: string;
     readonly id?: string;
@@ -112,14 +111,14 @@ function parsePersistedEnvelopeBytes(
     Array.isArray((rec.document as Readonly<Record<string, unknown>>).children)
   ) {
     return {
-      document: rec.document as DocumentValue,
+      document: rec.document as DocumentJSON,
       ...(rec.schema && typeof rec.schema === 'object'
         ? { schema: rec.schema }
         : {}),
     };
   }
   if (Array.isArray(rec.children)) {
-    return { document: rec as unknown as DocumentValue };
+    return { document: rec as unknown as DocumentJSON };
   }
   throw new WorkspaceError(
     'corrupt-storage',
@@ -138,12 +137,10 @@ export function isSchemaMismatchError(error: unknown): boolean {
 
 export function readPersistedFromEditor(
   editor: unknown,
-  fallbackDoc: DocumentValue
+  fallbackDoc: DocumentJSON
 ): StoredPersistedEnvelope {
   const ed = editor as Editor | null | undefined;
-  const persisted = (ed ? persistedGet(ed) : undefined) as
-    | StoredPersistedEnvelope
-    | undefined;
+  const persisted = ed ? readPersistedEnvelope(ed) : undefined;
   if (persisted?.document) {
     return {
       document: cloneValue(persisted.document),

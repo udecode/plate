@@ -2,15 +2,15 @@
 
 import {
   defineInputRule,
-  matchDelimitedInline,
-  textDelete,
-  textInsert,
-  editOnlyFacet,
-  inputRuleFacet,
-  provide,
-  slotFacet,
+  definePlugin,
+  deleteRange,
+  ends,
+  type InputRule,
+  insertText,
+  span,
 } from 'platejs';
-import { type EditableSiblingProps, definePlugin } from 'platejs/react';
+import { type SlotProps, slotView } from 'platejs/react';
+import * as React from 'react';
 
 import {
   findExactShortcodeEmoji,
@@ -29,44 +29,43 @@ import {
 } from './inline-combobox';
 
 const EMOJI_QUERY_PATTERN = /^[\p{L}\p{N}_+\-:]$/u;
-const EMOJI_SHORTCODE_PATTERN = /^[\p{L}\p{N}_+-]+$/u;
+const EMOJI_SHORTCODE_RE = /(?:^|\s):([\p{L}\p{N}_+-]+):$/u;
 
-const emojiShortcodeRule = defineInputRule({
-  target: 'insertText',
-  trigger: ':',
-  resolve: (context) => {
-    const match = matchDelimitedInline(context, {
-      boundaryRe: /\s/,
-      close: ':',
-      open: ':',
-      requireClosingDelimiter: false,
-    });
-
-    if (!match || !EMOJI_SHORTCODE_PATTERN.test(match.content)) {
-      return undefined;
-    }
-
-    const emoji = findExactShortcodeEmoji(match.content);
-
-    return emoji ? { deleteRange: match.deleteRange, emoji } : undefined;
+const emojiShortcodeRule: InputRule = {
+  match: EMOJI_SHORTCODE_RE,
+  pluginKey: 'emoji',
+  run: ({ match, range, tx }) => {
+    const shortcode = match[1];
+    if (!shortcode) return false;
+    const emoji = findExactShortcodeEmoji(shortcode);
+    if (!emoji) return false;
+    const { to, root } = ends(range);
+    const tokenLen = shortcode.length + 2;
+    deleteRange(tx, span(to - tokenLen, to, root));
+    insertText(tx, emoji.emoji);
+    recordFrequentEmoji(emoji);
+    return true;
   },
-  apply: ({ tx }, match) => {
-    textDelete(tx, { at: match.deleteRange });
-    textInsert(tx, match.emoji.emoji);
-    recordFrequentEmoji(match.emoji);
-
-    return undefined;
-  },
-});
+};
 
 export function EmojiCombobox({
-  editableRef,
+  mounted,
   placement,
-}: EditableSiblingProps & {
+}: SlotProps & {
   /** Preferred Floating UI placement for the popover. */
   placement?: React.ComponentProps<typeof InlineComboboxContent>['placement'];
 }) {
   useEmojiSearch(null);
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
 
   return (
     <InlineCombobox
@@ -112,7 +111,7 @@ function EmojiComboboxContent({
               });
             }}
             onSelect={(tx) => {
-              textInsert(tx, emoji.emoji);
+              insertText(tx, emoji.emoji);
             }}
           >
             <span className="shrink-0">{emoji.emoji}</span>
@@ -132,18 +131,11 @@ function EmojiComboboxContent({
 export const EmojiPlugin = definePlugin({
   key: 'emoji',
   build() {
-    return [
-      provide(editOnlyFacet, { key: 'emoji', policy: true }),
-      provide(inputRuleFacet, emojiShortcodeRule),
-    ];
+    return [...defineInputRule(emojiShortcodeRule)];
   },
 });
 
 export const EmojiKit = [
   EmojiPlugin,
-  provide(slotFacet, {
-    component: EmojiCombobox,
-    name: 'afterEditable',
-    pluginKey: EmojiPlugin.key,
-  }),
-];
+  slotView('afterEditable', EmojiCombobox),
+] as const;

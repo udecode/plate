@@ -35,7 +35,7 @@ Date 在文本中添加显示日期标签的内联空元素。单个必填 `valu
 <ComponentSource name="date" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { DateKit } from '@/components/editor/date';
 
@@ -94,12 +94,13 @@ npm install platejs
 
 ```tsx
 import { DatePlugin } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import { DateElement } from '@/components/editor/date';
 
 export const editor = createEditor({
-  plugins: [DatePlugin, nodeView({ component: DateElement, hydrate: 'eager', type: DatePlugin.key })],
+  plugins: [DatePlugin, nodeView({ component: DateElement, type: DatePlugin.key })],
 });
 ```
 

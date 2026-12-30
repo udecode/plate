@@ -43,12 +43,10 @@ import {
 } from 'lucide-react';
 import {
   type Anchor,
+  blockOf,
   BlockquotePlugin,
   blockquoteToggle,
   blockquoteUpsert,
-  blocksDuplicate,
-  blocksInsert,
-  blocksReset,
   CalloutPlugin,
   calloutToggle,
   calloutUpsert,
@@ -63,23 +61,25 @@ import {
   ColumnItemPlugin,
   dateInsert,
   DatePlugin,
+  definePlugin,
+  deleteRange,
   DetailsPlugin,
   DetailsSummaryPlugin,
   detailsToggle,
   detailsUpsert,
   detailsWrap,
-  editOnlyFacet,
+  elementOf,
   type ElementNode,
+  ends,
   EquationPlugin,
   equationUpsert,
-  focusEditor as plateFocusEditor,
+  findAbove,
   FontBackgroundColorPlugin,
   fontBackgroundColorValue,
   FontColorPlugin,
   fontColorValue,
   footnoteInsert,
   FootnotePlugin,
-  getEditableElement,
   getPluginStore,
   getPluginViewStore,
   hasPlugin,
@@ -90,55 +90,45 @@ import {
   horizontalRuleUpsert,
   inlineEquationInsert,
   InlineEquationPlugin,
+  insertBlocks,
   InsertText,
+  insertText,
+  isCollapsed,
   isElementNode,
-  isElementType,
-  isNodeSelection,
-  isPoint,
-  isRange,
   isTextNode,
   listClear,
   ListPlugin,
   listUpsert,
-  marksAdd,
-  marksGet,
-  marksRemove,
-  nodesAbove,
-  nodesBlock,
-  nodesGet,
-  nodesRemove,
-  nodesSet,
-  nodesSome,
+  marksAt,
   override,
   ParagraphPlugin,
   paragraphUpsert,
-  type Path,
-  pathCompare,
-  pathNext,
   pluginElementType,
   pluginStoreFacet,
-  type PluginTransaction,
-  pointEquals,
+  point,
   provide,
-  type Range,
-  rangeEquals,
-  rangeIsCollapsed,
-  rangesGet,
-  rangeStart,
-  resolveDOMPoint,
-  resolveRangeRect,
-  schemaCanPlace,
-  selectionGet,
-  selectionRoot,
-  selectionSet,
-  slotFacet,
-  textDelete,
-  textInsert,
-  textString,
+  rangeOf,
+  removeNode,
+  replace,
+  select,
+  selectionOf,
+  setMark,
+  setProps,
+  span,
+  type Span,
+  textOf,
   TocPlugin,
   tocUpsert,
+  type Transaction,
+  widthOf,
 } from 'platejs';
 import { AIPlugin, aiShow } from 'platejs/ai/react';
+import {
+  focusEditor as plateFocusEditor,
+  getEditableElement,
+  mountedOf,
+  resolveRangeRect,
+} from 'platejs/dom';
 import {
   FieldPlugin,
   type FieldKind,
@@ -156,16 +146,20 @@ import {
   imageNormalizeUrl,
 } from 'platejs/media';
 import {
-  type EditableSiblingProps,
+  slotView,
   type Editor,
-  definePlugin,
+  type SlotProps,
   useEditor,
-  useModelEditor,
   usePluginStore,
   useViewStore,
 } from 'platejs/react';
 import { TablePlugin, tableUpsert } from 'platejs/table';
-import { type UploadKind, UploadPlugin, uploadUpsert } from 'platejs/upload';
+import {
+  type UploadKind,
+  UploadPlugin,
+  type UploadPluginState,
+  uploadUpsert,
+} from 'platejs/upload';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
@@ -220,7 +214,7 @@ const BREADCRUMB_BLOCK_TYPE = 'breadcrumb';
 const INLINE_TAB_GROUP_TYPE = 'inline_tab_group';
 const INLINE_TAB_ITEM_TYPE = 'inline_tab_item';
 
-type CanTransaction = PluginTransaction;
+type CanTransaction = Transaction;
 
 export type SlashMenuItem = {
   arguments?: readonly CommandArgument[];
@@ -270,6 +264,44 @@ const withProbe = (item: Item, probe: BuiltInSchemaProbe): Item => {
   return item;
 };
 
+const isAboveType = (editor: Editor, type: string): boolean => {
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return false;
+  return Boolean(findAbove(editor, (node) => node.type === type, range.anchor));
+};
+
+const insertOrReplaceBlock = (
+  tx: Transaction,
+  node: ElementNode,
+  options?: { replaceEmpty?: boolean; select?: boolean }
+): boolean => {
+  const block = blockOf(tx);
+  if (!block) {
+    const end = tx.state.doc.size();
+    insertBlocks(tx, [node], point(end));
+    if (options?.select) select(tx, point(end + 1));
+    return true;
+  }
+  const isEmpty =
+    textOf(tx, block.key).length === 0 &&
+    block.node.children.every((c) => isTextNode(c));
+  if (options?.replaceEmpty && isEmpty) {
+    replace(
+      tx,
+      block.at,
+      block.at + widthOf(tx.state, block.node),
+      block.root,
+      [node]
+    );
+    if (options?.select) select(tx, point(block.at + 1, block.root));
+    return true;
+  }
+  const insertPos = block.at + widthOf(tx.state, block.node);
+  insertBlocks(tx, [node], block.key, 'after');
+  if (options?.select) select(tx, point(insertPos + 1, block.root));
+  return true;
+};
+
 const columnsItem = (columns: 2 | 3): Item =>
   withProbe(
     {
@@ -277,7 +309,7 @@ const columnsItem = (columns: 2 | 3): Item =>
       // Column groups do not nest, so the insert is a no-op inside a column.
       isAvailable: (editor) =>
         hasPlugin(editor, ColumnGroupPlugin) &&
-        !nodesAbove(editor, { type: ColumnItemPlugin }),
+        !isAboveType(editor, pluginElementType(editor, ColumnItemPlugin)),
       keywords: ['col', 'layout'],
       label: `${columns} columns`,
       onSelect: (_editor, tx) =>
@@ -305,10 +337,11 @@ const RASTER_DATA_URL_RE =
 
 const BUILT_IN_IMAGE_FALLBACK_ITEMS = new WeakSet<SlashMenuItem>();
 
-const acceptsUpload = (editor: Editor, kind: UploadKind) =>
-  hasPlugin(editor, UploadPlugin) &&
-  getPluginStore(editor, UploadPlugin).get('upload') !== null &&
-  getPluginStore(editor, UploadPlugin).get('accept', kind) !== null;
+const acceptsUpload = (editor: Editor, kind: UploadKind) => {
+  if (!hasPlugin(editor, UploadPlugin)) return false;
+  const state = getPluginStore(editor, UploadPlugin).get() as UploadPluginState;
+  return state.upload !== null && state.accept?.(kind) !== null;
+};
 
 const resolveImageFallbackUrl = (
   editor: Editor,
@@ -324,10 +357,12 @@ const resolveImageFallbackUrl = (
     return { kind: 'normalized', url: normalized.url };
   }
 
-  const { isUrl: customIsUrl, transformUrl } = getPluginStore(
-    editor,
-    ImagePlugin
-  ).get();
+  const imageState = getPluginStore(editor, ImagePlugin).get() as {
+    isUrl?: ((url: string) => boolean) | null;
+    transformUrl?: ((url: string) => string) | null;
+  };
+  const customIsUrl = imageState.isUrl ?? null;
+  const transformUrl = imageState.transformUrl ?? null;
   const candidate = transformUrl ? transformUrl(trimmed) : trimmed;
 
   if (
@@ -398,7 +433,7 @@ const mediaUrlBlock = (
 // The completion has already removed the query, so the media replaces the
 // paragraph it leaves empty.
 const openMediaUrl = (editor: Editor, plugin: MediaUrlTarget) => {
-  if (!hasPlugin(editor, MediaUrlPlugin) || editor.state.readOnly) return;
+  if (!hasPlugin(editor, MediaUrlPlugin) || editor.readOnly) return;
 
   openMediaUrlDialog(editor, plugin, { replaceEmpty: true, select: true });
 };
@@ -425,7 +460,7 @@ const builtInImageItem = (): Item => {
         } else {
           openMediaUrl(editor, ImagePlugin);
         }
-      } else if (!editor.state.readOnly) {
+      } else if (!editor.readOnly) {
         plateFocusEditor(editor);
       }
     },
@@ -472,7 +507,7 @@ const mediaItem = ({
       onClick: (editor) => {
         if (!acceptsUpload(editor, kind)) {
           openMediaUrl(editor, plugin);
-        } else if (!editor.state.readOnly) {
+        } else if (!editor.readOnly) {
           plateFocusEditor(editor);
         }
       },
@@ -504,19 +539,23 @@ export type SlashItem = Omit<Item, 'icon'> & {
   icon: () => React.ReactNode;
 };
 
-const isTitle = (editor: Editor, tx: CanTransaction) =>
+const isTitle = (editor: Editor, tx: Transaction) =>
   hasPlugin(editor, DetailsSummaryPlugin) &&
-  nodesBlock(tx)?.[0].type === pluginElementType(editor, DetailsSummaryPlugin);
+  blockOf(tx)?.node.type === pluginElementType(editor, DetailsSummaryPlugin);
 
 type SlashHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
-const hasHeadingLevel = (editor: Editor, level: SlashHeadingLevel) =>
-  hasPlugin(editor, HeadingPlugin) &&
-  getPluginStore(editor, HeadingPlugin).get().levels.includes(level);
+const hasHeadingLevel = (editor: Editor, level: SlashHeadingLevel) => {
+  if (!hasPlugin(editor, HeadingPlugin)) return false;
+  const { levels } = getPluginStore(editor, HeadingPlugin).get() as {
+    levels?: readonly number[];
+  };
+  return Array.isArray(levels) ? levels.includes(level) : true;
+};
 
 const upsertHeading = (
   editor: Editor,
-  tx: CanTransaction,
+  tx: Transaction,
   level: SlashHeadingLevel
 ) =>
   isTitle(editor, tx)
@@ -529,11 +568,11 @@ const hasToggleHeading = (editor: Editor, level: SlashHeadingLevel) =>
   hasHeadingLevel(editor, level);
 
 const summaryLevelAtSelection = (editor: Editor) => {
-  const block = selectionGet(editor) ? nodesBlock(editor) : undefined;
+  const block = selectionOf(editor) ? blockOf(editor) : null;
 
   return hasPlugin(editor, DetailsSummaryPlugin) &&
-    block?.[0].type === pluginElementType(editor, DetailsSummaryPlugin)
-    ? ((block[0].level as number | undefined) ?? 0)
+    block?.node.type === pluginElementType(editor, DetailsSummaryPlugin)
+    ? ((block.node.level as number | undefined) ?? 0)
     : undefined;
 };
 
@@ -545,27 +584,23 @@ const summaryLevelAtSelection = (editor: Editor) => {
  */
 export const applyToggleHeading = (
   editor: Editor,
-  tx: CanTransaction,
+  tx: Transaction,
   level: SlashHeadingLevel,
   mode: 'insert' | 'turn-into'
 ): boolean => {
   const summaryType = pluginElementType(editor, DetailsSummaryPlugin);
-  const block = nodesBlock(tx);
+  const block = blockOf(tx);
 
-  if (block?.[0].type === summaryType) {
-    if (block[0].level === level) return false;
+  if (block?.node.type === summaryType) {
+    if (block.node.level === level) {
+      tx.refuse('same-toggle-level');
+    }
 
-    nodesSet(tx, { level }, { at: block[1] });
+    setProps(tx, block.key, { level });
 
     return true;
   }
 
-  const before = tx.selection();
-  // Wrapping selected blocks puts the details block where the first one was.
-  const firstSelectedPath =
-    before && isNodeSelection(before)
-      ? [...before.paths].sort(pathCompare)[0]
-      : undefined;
   const applied =
     mode === 'insert'
       ? detailsUpsert(tx, {}, { select: true })
@@ -574,27 +609,20 @@ export const applyToggleHeading = (
   if (!applied) return false;
 
   const detailsType = pluginElementType(editor, DetailsPlugin);
-  const after = tx.selection();
-  const detailsPath = firstSelectedPath
-    ? isElementType(nodesGet(tx, firstSelectedPath)?.[0], detailsType)
-      ? firstSelectedPath
-      : undefined
-    : after && !isNodeSelection(after)
-      ? nodesAbove(tx, {
-          at: rangeStart(after),
-          type: DetailsPlugin,
-        })?.[1]
-      : undefined;
+  const range = rangeOf(tx.state.selection);
+  const detailsBlock = range
+    ? findAbove(tx, (node) => node.type === detailsType, range.anchor)
+    : null;
 
-  if (!detailsPath) return false;
+  if (!detailsBlock) return false;
 
-  const summaryPath: Path = [...detailsPath, 0];
+  const summaryEntry = tx.state.doc
+    .resolve(point(detailsBlock.at + 2, detailsBlock.root))
+    .find((e) => elementOf(tx, e.key)?.node.type === summaryType);
 
-  if (!isElementType(nodesGet(tx, summaryPath)?.[0], summaryType)) {
-    return false;
-  }
+  if (!summaryEntry) return false;
 
-  nodesSet(tx, { level }, { at: summaryPath });
+  setProps(tx, summaryEntry.key, { level });
 
   return true;
 };
@@ -704,7 +732,7 @@ const turnIntoLeafItem = ({
           isLeafFormatActive(editor, format) &&
           (format !== 'text' ||
             !hasPlugin(editor, CodeBlockPlugin) ||
-            !nodesSome(editor, { type: CodeBlockPlugin }))
+            !isAboveType(editor, pluginElementType(editor, CodeBlockPlugin)))
         ),
       keywords: ['convert', ...keywords],
       label: `${TURN_INTO_PREFIX}${target}`,
@@ -732,7 +760,7 @@ const turnIntoColumnsItem = (columns: 2 | 3): Item =>
       icon: columns === 2 ? <Columns2Icon /> : <Columns3Icon />,
       isAvailable: (editor) =>
         hasPlugin(editor, ColumnGroupPlugin) &&
-        !nodesAbove(editor, { type: ColumnItemPlugin }),
+        !isAboveType(editor, pluginElementType(editor, ColumnItemPlugin)),
       keywords: [
         'convert',
         `turn ${columns} col`,
@@ -810,38 +838,25 @@ const SLASH_BACKGROUND_COLORS = [
 ] as const;
 
 const applyBlockMarkColor = (
-  tx: CanTransaction,
+  tx: Transaction,
   key: 'backgroundColor' | 'color',
   value?: string
 ) => {
-  const entry = nodesBlock(tx);
+  const block = blockOf(tx);
 
-  if (!entry) return false;
+  if (!block) return false;
 
-  const [, blockPath] = entry;
-  const savedSelection = tx.selection();
-  const hasText = textString(tx, blockPath).length > 0;
+  const hasText = textOf(tx, block.key).length > 0;
 
   if (hasText) {
-    const blockRange = rangesGet(tx, blockPath);
-
-    if (blockRange) {
-      selectionSet(tx, blockRange);
-      if (value) {
-        marksAdd(tx, key, value);
-      } else {
-        marksRemove(tx, key);
-      }
-      if (savedSelection) {
-        selectionSet(tx, savedSelection);
-      }
-    }
-  }
-
-  if (value) {
-    marksAdd(tx, key, value);
+    const start = block.at + 1;
+    const end = block.at + widthOf(tx.state, block.node) - 1;
+    setMark(tx, key, value ?? null, {
+      anchor: point(start, block.root),
+      focus: point(end, block.root),
+    });
   } else {
-    marksRemove(tx, key);
+    setMark(tx, key, value ?? null);
   }
 
   return true;
@@ -967,7 +982,7 @@ const groups: Group[] = [
         keywords: ['ask', 'assistant'],
         label: 'AI',
         onClick: (editor) => {
-          if (!hasPlugin(editor, AIPlugin) || editor.state.readOnly) return;
+          if (!hasPlugin(editor, AIPlugin) || editor.readOnly) return;
 
           aiShow(editor);
         },
@@ -1010,10 +1025,14 @@ const groups: Group[] = [
           isAvailable: (editor) => hasPlugin(editor, ParagraphPlugin),
           keywords: ['paragraph'],
           label: 'Text',
-          onSelect: (editor, tx) =>
-            isTitle(editor, tx)
-              ? blocksReset(tx, { unset: ['level'] })
-              : paragraphUpsert(tx, {}, { select: true }),
+          onSelect: (editor, tx) => {
+            if (isTitle(editor, tx)) {
+              const blk = blockOf(tx);
+              if (blk) setProps(tx, blk.key, { level: null });
+              return true;
+            }
+            return paragraphUpsert(tx, {}, { select: true });
+          },
         },
         {
           kind: 'insert',
@@ -1191,22 +1210,15 @@ const groups: Group[] = [
           focusEditor: false,
           icon: <BookmarkIcon />,
           isAvailable: (editor) =>
-            Boolean(editor.state.schema.element(WEB_BOOKMARK_TYPE)),
+            Boolean(editor.state.schema.nodes[WEB_BOOKMARK_TYPE]),
           keywords: ['bookmark', 'web', 'link', 'card', 'preview', 'url'],
           label: 'Web bookmark',
-          onSelect: (_editor, tx) => {
-            const block = nodesBlock(tx);
-
-            if (!block) return false;
-
-            return (
-              blocksInsert(
-                tx,
-                { children: [{ text: '' }], type: WEB_BOOKMARK_TYPE },
-                { after: block[1], replaceEmpty: true, select: true }
-              ) !== undefined
-            );
-          },
+          onSelect: (_editor, tx) =>
+            insertOrReplaceBlock(
+              tx,
+              { children: [{ text: '' }], type: WEB_BOOKMARK_TYPE },
+              { replaceEmpty: true, select: true }
+            ),
         },
         {
           kind: 'insert',
@@ -1235,7 +1247,7 @@ const groups: Group[] = [
         {
           icon: <ChevronsRightIcon />,
           isAvailable: (editor) =>
-            Boolean(editor.state.schema.element(BREADCRUMB_BLOCK_TYPE)),
+            Boolean(editor.state.schema.nodes[BREADCRUMB_BLOCK_TYPE]),
           keywords: [
             'breadcrumb',
             'path',
@@ -1246,22 +1258,18 @@ const groups: Group[] = [
           label: 'Breadcrumb',
           // A page keeps one breadcrumb; choosing it again just closes the menu.
           onSelect: (_editor, tx) => {
-            if (
-              nodesSome(tx, {
-                at: [],
-                match: (node) => isElementType(node, BREADCRUMB_BLOCK_TYPE),
-              })
-            ) {
-              return;
+            for (const entry of tx.state.doc.nodes(
+              span(0, tx.state.doc.size())
+            )) {
+              const node = entry[2];
+              if (isElementNode(node) && node.type === BREADCRUMB_BLOCK_TYPE) {
+                return;
+              }
             }
-            const block = nodesBlock(tx);
-
-            if (!block) return;
-
-            blocksInsert(
+            insertOrReplaceBlock(
               tx,
               { children: [{ text: '' }], type: BREADCRUMB_BLOCK_TYPE },
-              { after: block[1], replaceEmpty: true, select: true }
+              { replaceEmpty: true, select: true }
             );
           },
         },
@@ -1277,46 +1285,47 @@ const groups: Group[] = [
           icon: <Columns2Icon />,
           // Tab groups never nest, even through a details or a callout.
           isAvailable: (editor) =>
-            Boolean(editor.state.schema.element(INLINE_TAB_GROUP_TYPE)) &&
-            !nodesAbove(editor, { type: INLINE_TAB_ITEM_TYPE }),
+            Boolean(editor.state.schema.nodes[INLINE_TAB_GROUP_TYPE]) &&
+            !isAboveType(editor, INLINE_TAB_ITEM_TYPE),
           keywords: ['tabs', 'tabbed', 'segmented'],
           label: 'Inline tabs',
           onSelect: (editor, tx) => {
-            const block = nodesBlock(tx);
-
+            const range = rangeOf(tx.state.selection);
             if (
-              !block ||
-              nodesAbove(tx, { at: block[1], type: INLINE_TAB_ITEM_TYPE })
+              range &&
+              findAbove(
+                tx,
+                (node) => node.type === INLINE_TAB_ITEM_TYPE,
+                range.anchor
+              )
             ) {
               return false;
             }
 
             const paragraphType = pluginElementType(editor, ParagraphPlugin);
 
-            return (
-              blocksInsert(
-                tx,
-                {
-                  children: [
-                    {
-                      children: [
-                        { children: [{ text: '' }], type: paragraphType },
-                      ],
-                      title: 'Tab 1',
-                      type: INLINE_TAB_ITEM_TYPE,
-                    },
-                    {
-                      children: [
-                        { children: [{ text: '' }], type: paragraphType },
-                      ],
-                      title: 'Tab 2',
-                      type: INLINE_TAB_ITEM_TYPE,
-                    },
-                  ],
-                  type: INLINE_TAB_GROUP_TYPE,
-                },
-                { after: block[1], replaceEmpty: true, select: true }
-              ) !== undefined
+            return insertOrReplaceBlock(
+              tx,
+              {
+                children: [
+                  {
+                    children: [
+                      { children: [{ text: '' }], type: paragraphType },
+                    ],
+                    title: 'Tab 1',
+                    type: INLINE_TAB_ITEM_TYPE,
+                  },
+                  {
+                    children: [
+                      { children: [{ text: '' }], type: paragraphType },
+                    ],
+                    title: 'Tab 2',
+                    type: INLINE_TAB_ITEM_TYPE,
+                  },
+                ],
+                type: INLINE_TAB_GROUP_TYPE,
+              },
+              { replaceEmpty: true, select: true }
             );
           },
         },
@@ -1332,7 +1341,7 @@ const groups: Group[] = [
           icon: <PlateAiIcon still />,
           isAvailable: (editor) =>
             hasPlugin(editor, BaseAiBlockPlugin) &&
-            !nodesAbove(editor, { type: BaseAiBlockPlugin }),
+            !isAboveType(editor, pluginElementType(editor, BaseAiBlockPlugin)),
           keywords: ['ai', 'ai block', 'prompt', 'refresh', 'summary'],
           label: 'AI block',
           onSelect: (_editor, tx) => insertAiBlock(tx, {}, { select: true }),
@@ -1583,7 +1592,7 @@ const groups: Group[] = [
           icon: <ChevronRightIcon className="[&:dir(rtl)]:rotate-180" />,
           isAvailable: (editor) =>
             hasPlugin(editor, DetailsPlugin) &&
-            !nodesAbove(editor, { type: DetailsPlugin }),
+            !isAboveType(editor, pluginElementType(editor, DetailsPlugin)),
           keywords: [
             'convert',
             'turn toggle',
@@ -1608,7 +1617,7 @@ const groups: Group[] = [
           icon: <Code2 />,
           isAvailable: (editor) =>
             hasPlugin(editor, CodeBlockPlugin) &&
-            !nodesSome(editor, { type: CodeBlockPlugin }),
+            !isAboveType(editor, pluginElementType(editor, CodeBlockPlugin)),
           keywords: [
             'convert',
             'turn code',
@@ -1631,7 +1640,7 @@ const groups: Group[] = [
           icon: <Quote />,
           isAvailable: (editor) =>
             hasPlugin(editor, BlockquotePlugin) &&
-            !nodesAbove(editor, { type: BlockquotePlugin }),
+            !isAboveType(editor, pluginElementType(editor, BlockquotePlugin)),
           keywords: [
             'convert',
             'turn quote',
@@ -1660,7 +1669,7 @@ const groups: Group[] = [
           icon: <LightbulbIcon />,
           isAvailable: (editor) =>
             hasPlugin(editor, CalloutPlugin) &&
-            !nodesAbove(editor, { type: CalloutPlugin }),
+            !isAboveType(editor, pluginElementType(editor, CalloutPlugin)),
           keywords: ['convert', 'turn callout', 'turncallout', 'turn note'],
           label: `${TURN_INTO_PREFIX}Callout`,
           onSelect: (_editor, tx) => calloutToggle(tx),
@@ -1683,11 +1692,13 @@ const groups: Group[] = [
           keywords: ['dup', 'clone', 'copy block'],
           label: 'Duplicate',
           onSelect: (_editor, tx) => {
-            const entry = nodesBlock(tx);
+            const blk = blockOf(tx);
 
-            if (!entry) return false;
+            if (!blk) return false;
 
-            blocksDuplicate(tx, { at: entry[1], select: true });
+            const insertPos = blk.at + widthOf(tx.state, blk.node);
+            insertBlocks(tx, [blk.node], blk.key, 'after');
+            select(tx, point(insertPos + 1, blk.root));
 
             return true;
           },
@@ -1700,11 +1711,11 @@ const groups: Group[] = [
           keywords: ['del', 'remove', 'trash'],
           label: 'Delete',
           onSelect: (_editor, tx) => {
-            const entry = nodesBlock(tx);
+            const blk = blockOf(tx);
 
-            if (!entry) return false;
+            if (!blk) return false;
 
-            nodesRemove(tx, { at: entry[1] });
+            removeNode(tx, blk.key);
 
             return true;
           },
@@ -1721,7 +1732,7 @@ const groups: Group[] = [
 
 export const isNotInCode = (editor: Editor) =>
   (!hasPlugin(editor, CodeBlockPlugin) ||
-    !nodesSome(editor, { type: CodeBlockPlugin })) &&
+    !isAboveType(editor, pluginElementType(editor, CodeBlockPlugin))) &&
   (!hasPlugin(editor, CodePlugin) || !codeIsActive(editor));
 
 const SLASH_BLOCKING_MARKS = [
@@ -1758,7 +1769,8 @@ const FORMATTING_MARKS = [
 export const canTriggerSlash = (editor: Editor) => {
   if (!isNotInCode(editor)) return false;
 
-  const marks = marksGet(editor);
+  const range = rangeOf(selectionOf(editor));
+  const marks = range ? marksAt(editor.state, range.anchor) : null;
 
   return !marks || !SLASH_BLOCKING_MARKS.some((key) => Boolean(marks[key]));
 };
@@ -1819,20 +1831,19 @@ const SLASH_RUN_REFUSED = new Error('slash-run-refused');
 
 const isBlockEmptyAfterDelete = (
   editor: Editor,
-  block: ElementNode,
-  blockPath: Path,
-  matchRange?: Range | null
+  block: NonNullable<ReturnType<typeof blockOf>>,
+  matchRange?: Span | null
 ) => {
-  if (block.children.some((child) => isElementNode(child))) {
+  if (block.node.children.some((child) => isElementNode(child))) {
     return false;
   }
 
-  const blockTextLength = textString(editor, blockPath).length;
+  const blockTextLength = textOf(editor, block.key).length;
 
   if (blockTextLength === 0) return true;
   if (!matchRange) return false;
 
-  const matchTextLength = textString(editor, matchRange).length;
+  const matchTextLength = textOf(editor, matchRange).length;
 
   return blockTextLength <= matchTextLength;
 };
@@ -1840,11 +1851,11 @@ const isBlockEmptyAfterDelete = (
 const computeRefusedSlashLabels = (
   allGroups: readonly Group[],
   editor: Editor,
-  matchRange?: Range | null
+  matchRange?: Span | null
 ) => {
-  const selection = selectionGet(editor);
-  const entry = selection ? nodesBlock(editor) : undefined;
-  const { readOnly } = editor.state;
+  const selection = selectionOf(editor);
+  const block = selection ? blockOf(editor) : null;
+  const { readOnly } = editor;
   const refused = new Set<string>();
 
   if (readOnly) {
@@ -1865,19 +1876,24 @@ const computeRefusedSlashLabels = (
   // `SlashCombobox` passes `matchRange` right after typing `/`, which
   // `ComboboxOwner` already proved writable. Callers without `matchRange`
   // (such as `EditorCommandBar`) check writability once up front.
+  const range = rangeOf(selection);
   const blockWritable =
-    !entry ||
+    !block ||
     Boolean(matchRange) ||
     !selection ||
     editor.can((tx) => {
-      if (!isNodeSelection(selection)) {
-        textInsert(tx, ' ', { at: rangeStart(selection) });
+      if (range) {
+        const start = ends(range);
+        insertText(tx, ' ', {
+          anchor: point(start.from, start.root),
+          focus: point(start.from, start.root),
+        });
       } else {
-        nodesRemove(tx, { at: entry[1] });
+        removeNode(tx, block.key);
       }
     });
 
-  if (entry && !blockWritable) {
+  if (block && !blockWritable) {
     for (const { items } of allGroups) {
       for (const item of items) {
         if (
@@ -1892,37 +1908,114 @@ const computeRefusedSlashLabels = (
     return refused;
   }
 
-  const root = selection ? selectionRoot(selection) : undefined;
-  const blockNode = entry?.[0];
-  const blockPath = entry?.[1];
-  const nextPath = blockPath ? pathNext(blockPath) : undefined;
+  const blockNode = block?.node;
   const inSummary = Boolean(
     blockNode &&
     hasPlugin(editor, DetailsSummaryPlugin) &&
     blockNode.type === pluginElementType(editor, DetailsSummaryPlugin)
   );
-  const emptyAfterDelete =
-    blockNode && blockPath
-      ? isBlockEmptyAfterDelete(editor, blockNode, blockPath, matchRange)
-      : false;
+  const emptyAfterDelete = block
+    ? isBlockEmptyAfterDelete(editor, block, matchRange)
+    : false;
+  const buildProbeNode = (type: string): ElementNode => {
+    const spec = editor.state.schema.nodes[type];
+    const paragraphType = hasPlugin(editor, ParagraphPlugin)
+      ? pluginElementType(editor, ParagraphPlugin)
+      : 'paragraph';
+    const emptyParagraph: ElementNode = {
+      children: [{ text: '' }],
+      type: paragraphType,
+    };
+    if (!spec || spec.void) {
+      return { children: [{ text: '' }], type };
+    }
+    const content = spec.content ?? '';
+    if (content.includes('summary')) {
+      const summaryType = hasPlugin(editor, DetailsSummaryPlugin)
+        ? pluginElementType(editor, DetailsSummaryPlugin)
+        : 'summary';
+      return {
+        children: [
+          { children: [{ text: '' }], type: summaryType },
+          emptyParagraph,
+        ],
+        type,
+      };
+    }
+    if (
+      content.includes('block') &&
+      !content.includes('text') &&
+      !content.includes('inline')
+    ) {
+      return { children: [emptyParagraph], type };
+    }
+    if (content.includes('tableRow') || content.includes('tr')) {
+      const rowType = editor.state.schema.nodes.tableRow ? 'tableRow' : 'tr';
+      const cellType = editor.state.schema.nodes.tableCell ? 'tableCell' : 'td';
+      return {
+        children: [
+          {
+            children: [{ children: [emptyParagraph], type: cellType }],
+            type: rowType,
+          },
+        ],
+        type,
+      };
+    }
+    if (content.includes('column')) {
+      const itemType = hasPlugin(editor, ColumnItemPlugin)
+        ? pluginElementType(editor, ColumnItemPlugin)
+        : 'column';
+      return {
+        children: [
+          { children: [emptyParagraph], type: itemType },
+          { children: [emptyParagraph], type: itemType },
+        ],
+        type,
+      };
+    }
+    if (type === INLINE_TAB_GROUP_TYPE) {
+      return {
+        children: [
+          {
+            children: [emptyParagraph],
+            title: 'Tab 1',
+            type: INLINE_TAB_ITEM_TYPE,
+          },
+        ],
+        type,
+      };
+    }
+    return { children: [{ text: '' }], type };
+  };
+
   const placeCache = new Map<string, boolean>();
   const canPlaceType = (type: string, mode: 'after' | 'replace') => {
-    if (!blockPath || !nextPath) return false;
+    if (!block) return false;
 
     const cacheKey = `${mode}:${type}`;
     const cached = placeCache.get(cacheKey);
 
     if (cached !== undefined) return cached;
 
-    const allowed = schemaCanPlace(
-      editor,
-      [{ children: [{ text: '' }], type }],
-      {
-        at: mode === 'replace' ? blockPath : nextPath,
-        replace: mode === 'replace',
-        ...(root ? { root } : {}),
-      }
-    );
+    const probeNode = buildProbeNode(type);
+    const allowed =
+      Boolean(editor.state.schema.nodes[type]) &&
+      editor.can((tx) => {
+        if (mode === 'replace') {
+          replace(
+            tx,
+            block.at,
+            block.at + widthOf(tx.state, block.node),
+            block.root,
+            [probeNode],
+            'precise'
+          );
+        } else {
+          const insertPos = block.at + widthOf(tx.state, block.node);
+          replace(tx, insertPos, insertPos, block.root, [probeNode], 'precise');
+        }
+      });
 
     placeCache.set(cacheKey, allowed);
 
@@ -1931,7 +2024,7 @@ const computeRefusedSlashLabels = (
   let canResetToList: boolean | undefined;
   const checkTurnIntoList = () => {
     if (canResetToList !== undefined) return canResetToList;
-    if (!blockPath) {
+    if (!block) {
       canResetToList = false;
 
       return false;
@@ -1941,12 +2034,7 @@ const computeRefusedSlashLabels = (
       ? pluginElementType(editor, ParagraphPlugin)
       : 'paragraph';
 
-    canResetToList =
-      canPlaceType(paragraphType, 'replace') &&
-      editor.state.schema.createDefaultChild({
-        at: blockPath,
-        ...(root ? { root } : {}),
-      }) !== null;
+    canResetToList = canPlaceType(paragraphType, 'replace');
 
     return canResetToList;
   };
@@ -1957,18 +2045,18 @@ const computeRefusedSlashLabels = (
     for (const item of items) {
       if (!(item.isAvailable?.(editor) ?? true)) continue;
 
-      const { block, canRun, label, onSelect } = item;
-      const placeholder = block?.(editor);
+      const { block: buildBlock, canRun, label, onSelect } = item;
+      const placeholder = buildBlock?.(editor);
 
       if (placeholder) {
-        if (!blockNode) {
+        if (!blockNode || !block) {
           refused.add(label);
-        } else if (editor.state.schema.isInline(placeholder)) {
+        } else if (
+          editor.state.schema.nodes[placeholder.type]?.inline === true
+        ) {
           if (
-            !editor.state.schema.allowsElementType(
-              blockNode.type,
-              placeholder.type
-            )
+            editor.state.schema.nodes[blockNode.type]?.void === true ||
+            editor.state.schema.nodes[blockNode.type]?.content === 'text*'
           ) {
             refused.add(label);
           }
@@ -1988,7 +2076,7 @@ const computeRefusedSlashLabels = (
       if (probe) {
         let allowed = true;
 
-        if (!blockNode || !blockPath || !nextPath) {
+        if (!blockNode || !block) {
           allowed = false;
         } else if (probe.kind === 'insert') {
           if (inSummary && probe.summarySafe) {
@@ -2011,37 +2099,43 @@ const computeRefusedSlashLabels = (
         } else if (probe.kind === 'turn-into-list') {
           allowed = inSummary ? true : checkTurnIntoList();
         } else if (probe.kind === 'inline') {
-          allowed = editor.state.schema.allowsElementType(
-            blockNode.type,
-            probe.type(editor)
-          );
+          allowed =
+            Boolean(editor.state.schema.nodes[probe.type(editor)]) &&
+            editor.state.schema.nodes[blockNode.type]?.void !== true &&
+            editor.state.schema.nodes[blockNode.type]?.content !== 'text*';
         } else if (probe.kind === 'mark') {
           const plugin =
             probe.key === 'color' ? FontColorPlugin : FontBackgroundColorPlugin;
 
           allowed =
             hasPlugin(editor, plugin) &&
-            !editor.state.schema.isVoid(blockNode) &&
+            editor.state.schema.nodes[blockNode.type]?.void !== true &&
             (!hasPlugin(editor, CodeBlockPlugin) ||
               (blockNode.type !== pluginElementType(editor, CodeBlockPlugin) &&
-                !nodesSome(editor, { type: CodeBlockPlugin })));
+                !isAboveType(
+                  editor,
+                  pluginElementType(editor, CodeBlockPlugin)
+                )));
         } else if (probe.kind === 'duplicate') {
-          canDuplicate ??= inSummary
-            ? true
-            : schemaCanPlace(editor, [blockNode], {
-                at: nextPath,
-                replace: false,
-                ...(root ? { root } : {}),
-              });
+          canDuplicate ??=
+            inSummary ||
+            editor.can((tx) => {
+              const insertPos = block.at + widthOf(tx.state, block.node);
+              replace(
+                tx,
+                insertPos,
+                insertPos,
+                block.root,
+                [blockNode],
+                'precise'
+              );
+            });
           allowed = canDuplicate;
         } else if (probe.kind === 'delete') {
           canDelete ??=
             inSummary ||
-            blockPath.length === 1 ||
-            schemaCanPlace(editor, [], {
-              at: blockPath,
-              replace: true,
-              ...(root ? { root } : {}),
+            editor.can((tx) => {
+              removeNode(tx, block.key);
             });
           allowed = canDelete;
         }
@@ -2095,7 +2189,7 @@ export function getAvailableSlashGroups(
 }
 
 type PendingSlashCommand = {
-  anchor: Anchor<Range>;
+  anchor: Anchor;
   anchorRect: DOMRect;
   inlineArg: string;
   item: SlashMenuItem;
@@ -2103,37 +2197,32 @@ type PendingSlashCommand = {
 
 type SlashImageFallbackRequest = {
   host: HTMLElement | null;
-  queryAnchor: Anchor<Range> | null;
+  queryAnchor: Anchor | null;
   replaceEmpty: boolean;
-  selectionAnchor: Anchor<Range> | null;
+  selectionAnchor: Anchor | null;
 };
 
 type SlashImageFallbackOptions = {
-  queryRange?: Range | null;
+  queryRange?: Span | null;
   replaceEmpty?: boolean;
 };
 
-const captureSelectionAnchor = (editor: Editor): Anchor<Range> | null => {
-  const selection = selectionGet(editor);
+const captureSelectionAnchor = (editor: Editor): Anchor | null => {
+  const range = rangeOf(selectionOf(editor));
 
-  return selection
-    ? editor.anchor(selection, { association: 'inward', deletion: 'nearest' })
-    : null;
+  return range ? editor.doc.anchor(range) : null;
 };
 
 const releaseImageFallbackAnchors = (
-  request: SlashImageFallbackRequest | null | undefined
-) => {
-  request?.queryAnchor?.release();
-  request?.selectionAnchor?.release();
-};
+  _request: SlashImageFallbackRequest | null | undefined
+) => {};
 
 const insertImageFallback = (
   editor: Editor,
   request: SlashImageFallbackRequest,
   rawUrl: string
 ): boolean => {
-  if (editor.state.readOnly || !hasPlugin(editor, ImagePlugin)) {
+  if (editor.readOnly || !hasPlugin(editor, ImagePlugin)) {
     return false;
   }
 
@@ -2148,43 +2237,48 @@ const insertImageFallback = (
   }
 
   try {
-    editor.update({ history: 'new-batch' }, (tx) => {
+    editor.update((tx) => {
       if (request.queryAnchor) {
-        const queryRange = request.queryAnchor.resolve(editor);
+        const queryRange = tx.state.doc.locate(request.queryAnchor).pieces[0];
 
         if (queryRange) {
-          if (!rangeIsCollapsed(queryRange)) {
-            textDelete(tx, { at: queryRange });
+          const { from, root } = ends(queryRange);
+          if (!isCollapsed(queryRange)) {
+            deleteRange(tx, queryRange);
           }
-          selectionSet(tx, rangeStart(queryRange));
+          select(tx, point(from, root));
         }
       } else if (request.selectionAnchor) {
-        const selectionRange = request.selectionAnchor.resolve(editor);
+        const selectionRange = tx.state.doc.locate(request.selectionAnchor)
+          .pieces[0];
 
         if (selectionRange) {
-          selectionSet(tx, selectionRange);
+          select(tx, selectionRange);
         }
       }
 
-      const hasSelection = Boolean(tx.selection());
+      const hasSelection = Boolean(tx.state.selection);
       const insertOptions = hasSelection
         ? request.replaceEmpty
           ? { replaceEmpty: true as const, select: true as const }
           : { select: true as const }
-        : { at: [tx.children().length], select: true as const };
+        : { at: point(tx.state.doc.size()), select: true as const };
 
       const inserted =
         resolved.kind === 'normalized'
           ? imageInsert(tx, { url: rawUrl.trim() }, insertOptions)
-          : blocksInsert(
+          : insertOrReplaceBlock(
               tx,
               {
                 children: [{ text: '' }],
                 type: pluginElementType(editor, ImagePlugin),
                 url: resolved.url,
               },
-              insertOptions
-            ) !== undefined;
+              {
+                replaceEmpty: Boolean(hasSelection && request.replaceEmpty),
+                select: true,
+              }
+            );
 
       if (!inserted) {
         throw SLASH_RUN_REFUSED;
@@ -2203,41 +2297,37 @@ const insertImageFallback = (
   return true;
 };
 
-export function SlashCombobox({ editableRef }: EditableSiblingProps) {
+export function SlashCombobox(slotProps: SlotProps) {
+  const { mounted } = slotProps;
   const editor = useEditor();
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   const [pending, setPending] = React.useState<PendingSlashCommand | null>(
     null
   );
 
-  const pendingRef = React.useRef<PendingSlashCommand | null>(null);
-
-  React.useLayoutEffect(() => {
-    pendingRef.current = pending;
-  });
-
-  React.useEffect(
-    () => () => {
-      pendingRef.current?.anchor.release();
-    },
-    []
-  );
-
   const openParameterized = React.useCallback(
-    (item: SlashMenuItem, matchRange: Range, inlineArg: string) => {
+    (item: SlashMenuItem, matchRange: Span, inlineArg: string) => {
       const anchorRect =
         resolveRangeRect(editor, matchRange) ??
-        editableRef.current?.getBoundingClientRect() ??
+        mounted?.host.getBoundingClientRect() ??
         new DOMRect(0, 0, 0, 0);
-      const anchor = editor.anchor(matchRange, { deletion: 'drop' });
+      const anchor = editor.doc.anchor(matchRange);
 
-      pendingRef.current?.anchor.release();
       setPending({ anchor, anchorRect, inlineArg, item });
     },
-    [editableRef, editor]
+    [editor, mounted]
   );
 
   const cancelPending = React.useCallback(() => {
-    pendingRef.current?.anchor.release();
     setPending(null);
     plateFocusEditor(editor);
   }, [editor]);
@@ -2251,7 +2341,7 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
         triggerQuery={canTriggerSlash}
       >
         <SlashComboboxContent onOpenParameterized={openParameterized} />
-        <SlashQueryHint editableRef={editableRef} />
+        <SlashQueryHint {...slotProps} />
       </InlineCombobox>
 
       {pending?.item.arguments ? (
@@ -2267,16 +2357,16 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
             const current = pending;
 
             setPending(null);
-            const range = current.anchor.resolve(editor);
+            const range = editor.doc.locate(current.anchor).pieces[0];
 
-            current.anchor.release();
-            if (range && !editor.state.readOnly) {
+            if (range && !editor.readOnly) {
               try {
-                editor.update({ history: 'new-batch' }, (tx) => {
-                  if (!rangeIsCollapsed(range)) {
-                    textDelete(tx, { at: range });
+                editor.update((tx) => {
+                  const { from, root } = ends(range);
+                  if (!isCollapsed(range)) {
+                    deleteRange(tx, range);
                   }
-                  selectionSet(tx, rangeStart(range));
+                  select(tx, point(from, root));
 
                   if (current.item.onRun?.(editor, tx, values) === false) {
                     throw SLASH_RUN_REFUSED;
@@ -2293,35 +2383,34 @@ export function SlashCombobox({ editableRef }: EditableSiblingProps) {
         />
       ) : null}
 
-      <SlashImageFallbackDialog editableRef={editableRef} />
+      <SlashImageFallbackDialog {...slotProps} />
     </>
   );
 }
 
-function SlashImageFallbackDialog({ editableRef }: EditableSiblingProps) {
+function SlashImageFallbackDialog({ mounted }: SlotProps) {
   const editor = useEditor();
+  const host = mounted?.host ?? null;
   const open = useViewStore(
     SlashPlugin,
     (state) =>
-      state.imageFallback?.host != null &&
-      editableRef.current === state.imageFallback.host
+      state.imageFallback?.host != null && host === state.imageFallback.host
   );
   const restoreFocusRef = React.useRef(false);
 
-  React.useEffect(() => {
-    const mounted = editableRef.current;
-
-    return () => {
+  React.useEffect(
+    () => () => {
       if (
-        mounted !== null &&
+        host !== null &&
         hasPlugin(editor, SlashPlugin) &&
         getPluginViewStore(editor, SlashPlugin).get('imageFallback')?.host ===
-          mounted
+          host
       ) {
         closeSlashImageFallback(editor);
       }
-    };
-  }, [editableRef, editor]);
+    },
+    [editor, host]
+  );
 
   const handleOpenChange = (value: boolean) => {
     restoreFocusRef.current = !value;
@@ -2336,7 +2425,7 @@ function SlashImageFallbackDialog({ editableRef }: EditableSiblingProps) {
 
       restoreFocusRef.current = false;
 
-      if (!editor.state.readOnly) plateFocusEditor(editor);
+      if (!editor.readOnly) plateFocusEditor(editor);
     });
   }, [editor]);
 
@@ -2492,7 +2581,7 @@ function SlashImageFallbackDialogContent({
   );
 }
 
-function SlashQueryHint({ editableRef }: EditableSiblingProps) {
+function SlashQueryHint({ mounted }: SlotProps) {
   const editor = useEditor();
   const match = useInlineComboboxMatch();
   const query = useInlineComboboxQuery();
@@ -2505,7 +2594,7 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
   } | null>(null);
 
   React.useLayoutEffect(() => {
-    const editable = editableRef.current;
+    const editable = mounted?.host ?? null;
     const view = editable?.ownerDocument.defaultView;
 
     if (!range || !editable || !view) {
@@ -2538,15 +2627,8 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
         retryFrame = undefined;
       }
 
-      const domPoint = resolveDOMPoint(editor, range.anchor) as
-        | readonly [Node, number]
-        | { readonly node: Node; readonly offset: number }
-        | null;
-      const anchorNode = domPoint
-        ? 'node' in domPoint
-          ? domPoint.node
-          : domPoint[0]
-        : undefined;
+      const domPoint = mountedOf(editor)?.view.toDOM(range.anchor) ?? null;
+      const anchorNode = domPoint ? domPoint[0] : undefined;
       const typographyElement =
         anchorNode instanceof view.Element
           ? anchorNode
@@ -2592,7 +2674,7 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
       view.removeEventListener('scroll', measure, true);
       view.removeEventListener('resize', measure);
     };
-  }, [editableRef, editor, empty, range]);
+  }, [editor, empty, mounted, range]);
 
   if (!range || !hint) return null;
 
@@ -2614,7 +2696,7 @@ function SlashComboboxContent({
 }: {
   onOpenParameterized: (
     item: SlashMenuItem,
-    matchRange: Range,
+    matchRange: Span,
     inlineArg: string
   ) => void;
 }) {
@@ -2642,7 +2724,7 @@ function UploadAwareSlashComboboxContent({
 }: {
   onOpenParameterized: (
     item: SlashMenuItem,
-    matchRange: Range,
+    matchRange: Span,
     inlineArg: string
   ) => void;
 }) {
@@ -2669,20 +2751,20 @@ function SlashComboboxContentView({
   hasUploadHandler: boolean;
   onOpenParameterized: (
     item: SlashMenuItem,
-    matchRange: Range,
+    matchRange: Span,
     inlineArg: string
   ) => void;
   uploadRules: unknown;
 }) {
   const editor = useEditor();
-  const modelEditor = useModelEditor();
+  const modelEditor = useEditor();
   const query = useInlineComboboxQuery();
   const match = useInlineComboboxMatch();
   const dismiss = useInlineComboboxDismiss();
   const appItems = usePluginStore(SlashPlugin, 'items');
   const allGroups = React.useMemo(() => mergeGroups(appItems), [appItems]);
   const initialMatchRange = match?.range ?? null;
-  const initialMatchRangeRef = React.useRef<Range | null>(initialMatchRange);
+  const initialMatchRangeRef = React.useRef<Span | null>(initialMatchRange);
   // This content mounts when the menu opens, so each item's insert is dry-run
   // once per open (and when upload state or app items change) rather than on
   // every query keystroke.
@@ -2936,14 +3018,14 @@ export function openSlashImageFallback(
   editor: Editor,
   options: SlashImageFallbackOptions = {}
 ): boolean {
-  if (editor.state.readOnly || !hasPlugin(editor, ImagePlugin)) {
+  if (editor.readOnly || !hasPlugin(editor, ImagePlugin)) {
     return false;
   }
   if (!hasPlugin(editor, SlashPlugin)) return false;
 
   closeSlashImageFallback(editor);
   const queryAnchor = options.queryRange
-    ? editor.anchor(options.queryRange, { deletion: 'drop' })
+    ? editor.doc.anchor(options.queryRange)
     : null;
 
   getPluginViewStore(editor, SlashPlugin).set({
@@ -2975,11 +3057,10 @@ export function submitSlashImageFallback(
   return true;
 }
 
-export const SlashPlugin = definePlugin({
+const SlashPluginBase = definePlugin({
   key: 'slashCommand',
   build() {
     return [
-      provide(editOnlyFacet, { key: 'slashCommand', policy: true }),
       provide(pluginStoreFacet, {
         key: 'slashCommand',
         initialState: (): { items: readonly SlashItem[] } => ({
@@ -2991,67 +3072,49 @@ export const SlashPlugin = definePlugin({
           imageFallback: null,
         }),
       }),
-      provide(slotFacet, {
-        component: SlashCombobox,
-        name: 'afterEditable',
-        pluginKey: 'slashCommand',
-      }),
+      slotView('afterEditable', SlashCombobox),
       override(InsertText, ({ input, next, tx }) => {
-        if (input.text !== '/') return next();
+        if (input !== '/') return next();
 
-        const selection = tx.selection();
+        const range = rangeOf(tx.state.selection);
 
-        if (
-          !selection ||
-          selection.kind !== 'text' ||
-          !rangeIsCollapsed(selection)
-        ) {
-          return next();
-        }
-
-        const { at } = input;
-
-        if (
-          at !== undefined &&
-          !(
-            (isRange(at) && rangeEquals(at, selection)) ||
-            (isPoint(at) && pointEquals(at, selection.anchor))
-          )
-        ) {
+        if (!range || !isCollapsed(range)) {
           return next();
         }
         if (
           hasPlugin(tx, CodeBlockPlugin) &&
-          nodesSome(tx, { at: selection, type: CodeBlockPlugin })
+          findAbove(
+            tx,
+            (node) => node.type === pluginElementType(tx, CodeBlockPlugin),
+            range.anchor
+          )
         ) {
           return next();
         }
 
-        const block = nodesBlock(tx, { at: selection });
+        const block = blockOf(tx, range.anchor);
 
         if (!block) return next();
-
-        const [blockNode, blockPath] = block;
 
         // Clear lingering formatting marks (for example after Cmd+A + Backspace)
         // when `/` starts an empty block, while keeping non-empty prose like
         // `**and/**` formatted and closed.
         if (
-          textString(tx, blockPath) !== '' ||
-          !blockNode.children.every((child) => isTextNode(child))
+          textOf(tx, block.key) !== '' ||
+          !block.node.children.every((child) => isTextNode(child))
         ) {
           return next();
         }
 
-        const marks = marksGet(tx);
-        const activeMarks = marks
-          ? FORMATTING_MARKS.filter((key) => Boolean(marks[key]))
-          : [];
+        const marks = marksAt(tx.state, range.anchor);
+        const activeMarks = FORMATTING_MARKS.filter((key) =>
+          Boolean(marks[key])
+        );
 
         if (activeMarks.length === 0) return next();
 
         for (const key of activeMarks) {
-          marksRemove(tx, key);
+          setMark(tx, key, null);
         }
 
         return next();
@@ -3059,5 +3122,10 @@ export const SlashPlugin = definePlugin({
     ];
   },
 });
+
+export const SlashPlugin = SlashPluginBase as typeof SlashPluginBase & {
+  readonly __store?: { items: readonly SlashItem[] };
+  readonly __viewStore?: { imageFallback: SlashImageFallbackRequest | null };
+};
 
 export const SlashKit = [SlashPlugin];

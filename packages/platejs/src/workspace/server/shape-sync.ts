@@ -1,4 +1,4 @@
-import type { DocumentValue } from '../../core';
+import type { DocumentJSON } from '../../core';
 import {
   type DocId,
   type DocSummary,
@@ -28,10 +28,10 @@ import type {
 } from './types';
 
 export interface ShapeLogRecord {
-  readonly doc?: DocumentValue;
+  readonly doc?: DocumentJSON;
   readonly docId: DocId;
   readonly op: 'delete' | 'upsert';
-  readonly prevDoc?: DocumentValue;
+  readonly prevDoc?: DocumentJSON;
   readonly prevSummary?: DocSummary;
   readonly seq: number;
   readonly summary?: DocSummary;
@@ -146,7 +146,7 @@ export function createShapeSyncRuntime(params: {
   const projectForGrant = (
     grant: WorkspaceGrant,
     rawSummary: DocSummary,
-    doc?: DocumentValue
+    doc?: DocumentJSON
   ): DocSummary | null =>
     authorizeAndRedactForGrant(
       rawSummary.id,
@@ -253,7 +253,7 @@ export function createShapeSyncRuntime(params: {
     op: 'delete' | 'upsert',
     summary: DocSummary | undefined,
     entrySeq: number,
-    doc?: DocumentValue
+    doc?: DocumentJSON
   ): void => {
     notifyPeersOnMutation(
       {

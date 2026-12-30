@@ -170,29 +170,26 @@ export const buildAxW11BasePluginRenames = (): Record<
   return result;
 };
 
-export const AX_W11_HTML_RENAMES = mapSubpathRenames(
-  'platejs/html',
-  [
-    'compileHtmlToNodes',
-    'htmlDeserialize',
-    'htmlParse',
-    'htmlParseDocument',
-    'htmlParseSlice',
-    'htmlSerialize',
-  ],
-  [
-    'HtmlAuthoredProjectionDiagnostic',
-    'HtmlDiagnostic',
-    'HtmlDocumentParseResult',
-    'HtmlErrorDiagnostic',
-    'HtmlModelLocation',
-    'HtmlParseLimits',
-    'HtmlSerializeResult',
-    'HtmlSliceParseResult',
-    'HtmlSourceLocation',
-    'HtmlWarningDiagnostic',
-  ]
-);
+export const AX_W11_HTML_RENAMES: Readonly<
+  Record<string, V53SymbolRenameRule>
+> = {
+  ...mapSubpathRenames(
+    'platejs/html',
+    [],
+    [
+      'HtmlDiagnostic',
+      'HtmlDocumentParseResult',
+      'HtmlParseLimits',
+      'HtmlSerializeResult',
+      'HtmlSliceParseResult',
+    ]
+  ),
+  htmlDeserialize: { targetModule: 'platejs/html', targetName: 'parseHtml' },
+  htmlParse: { targetModule: 'platejs/html', targetName: 'parseHtml' },
+  htmlParseDocument: { targetModule: 'platejs/html', targetName: 'parseHtml' },
+  htmlParseSlice: { targetModule: 'platejs/html', targetName: 'parseHtml' },
+  htmlSerialize: { targetModule: 'platejs/html', targetName: 'serializeHtml' },
+};
 
 const AX_W11_LENS_RENAMES = mapSubpathRenames(
   'platejs/labs/lens',
@@ -260,8 +257,6 @@ const AX_W11_NON_PRINTING_RENAMES: Readonly<
     'platejs',
     [
       'DEFAULT_NON_PRINTING_SYMBOLS',
-      'collectNonPrintingEntryDecorations',
-      'collectNonPrintingTextDecorations',
       'getNonPrintingBreakElementKind',
       'getNonPrintingSessionStore',
       'getNonPrintingViewStore',
@@ -271,7 +266,6 @@ const AX_W11_NON_PRINTING_RENAMES: Readonly<
       'resolveNonPrintingSymbols',
     ],
     [
-      'NonPrintingDecoration',
       'NonPrintingMarkKind',
       'NonPrintingState',
       'NonPrintingSymbols',
@@ -312,16 +306,6 @@ export const AX_W11_REACT_ALIAS_RENAMES: Readonly<
     targetModule: 'platejs/react',
     targetName: 'EditorElementProps',
   },
-  RenderLeafProps: {
-    isTypeOnly: true,
-    targetModule: 'platejs/react',
-    targetName: 'EditorLeafProps',
-  },
-  RenderTextProps: {
-    isTypeOnly: true,
-    targetModule: 'platejs/react',
-    targetName: 'EditorTextProps',
-  },
   RenderUnknownElementProps: {
     isTypeOnly: true,
     targetModule: 'platejs/react',
@@ -332,7 +316,7 @@ export const AX_W11_REACT_ALIAS_RENAMES: Readonly<
     targetModule: 'platejs/react',
     targetName: 'EditorElementProps',
   },
-  createEditorView: { targetModule: 'platejs', targetName: 'createView' },
+  createEditorView: { targetModule: 'platejs/dom', targetName: 'mountEditor' },
 };
 
 export const AX_W11_ROOT_RENAMES: Readonly<
@@ -341,70 +325,12 @@ export const AX_W11_ROOT_RENAMES: Readonly<
   ...AX_W11_HTML_RENAMES,
   ...AX_W11_LENS_RENAMES,
   ...AX_W11_NON_PRINTING_RENAMES,
-  ...mapSubpathRenames('platejs/core', [
-    'authoredDirectProperties',
-    'authoredVeto',
-    'definePluginPoint',
-    'documentAdmission',
-    'documentProjection',
-    'editorSlot',
-    'formatting',
-    'locateAt',
-    'nodeWriteVeto',
-    'nonWritableContent',
-    'nonWritableRoot',
-    'revealTarget',
-    'setEditorTargetRuntime',
-    'target',
-    'transferAccept',
-    'transferVeto',
-    'txLocate',
-    'txSelection',
-  ]),
-  ...mapSubpathRenames('platejs/react', [
-    'formatPainterArm',
-    'formatPainterCapture',
-    'formatPainterCopy',
-    'formatPainterDisarm',
-    'formatPainterPaintFromPointer',
-    'formatPainterPaste',
-  ]),
-  ...mapSubpathRenames(
-    'platejs/history',
-    ['HistoryPlugin'],
-    ['EditorEffectHistoryReplayContext', 'EditorEffectHistoryReplayResult']
-  ),
+  ...mapSubpathRenames('platejs/history', ['HistoryPlugin']),
   ...mapSubpathRenames(
     'platejs/labs/compiler',
     [],
     ['SchemaPropertyKey', 'SchemaTarget']
   ),
-  BaseFormatPainterPlugin: {
-    diagnostic: {
-      code: 'v54-format-painter-react-only',
-      hint: 'FormatPainterPlugin relies on browser pointer/DOM events and lives in platejs/react.',
-      kind: 'warning',
-      message:
-        'BaseFormatPainterPlugin moved to FormatPainterPlugin in platejs/react (browser/DOM-only).',
-    },
-    targetModule: 'platejs/react',
-    targetName: 'FormatPainterPlugin',
-  },
-  CanTransaction: {
-    isTypeOnly: true,
-    targetModule: 'platejs',
-    targetName: 'EditorCanTransaction',
-  },
-  DecorationSourceObject: {
-    isTypeOnly: true,
-    targetModule: 'platejs',
-    targetName: 'DecorationSource',
-  },
-  DocxImportInline: {
-    isTypeOnly: true,
-    targetModule: 'platejs',
-    targetName: 'DocxInline',
-  },
   EditorRuntimeCarrier: {
     isTypeOnly: true,
     targetModule: 'platejs',
@@ -416,6 +342,5 @@ export const AX_W11_ROOT_RENAMES: Readonly<
     targetModule: 'platejs',
     targetName: 'ElementNode',
   },
-  Slice: { targetModule: 'platejs', targetName: 'ContentSlice' },
-  createEditorView: { targetModule: 'platejs', targetName: 'createView' },
+  createEditorView: { targetModule: 'platejs/dom', targetName: 'mountEditor' },
 };

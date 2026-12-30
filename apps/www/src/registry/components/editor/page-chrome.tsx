@@ -14,25 +14,28 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import {
-  focusEditor,
-  getEditableElement,
-  nodesInsert,
-  resolveEventRange,
+  allBlocks,
+  getPluginStore,
+  hasPlugin,
+  insertSlice,
+  type NodeJSON,
+  PageFlowPlugin as PlatePageFlowPlugin,
+  rangeOf,
   rootsCreate,
   rootsReplace,
-  selectionSet,
-  fieldGet,
-  indexGet,
-  valueGet,
-  hasPlugin,
-  getPluginStore,
-  provide,
-  injectFacet,
-  slotFacet,
+  selectionOf,
+  sliceOf,
+  valueOf,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
-import { getActiveElement, isComposingKeyEvent } from 'platejs/dom';
 import {
+  focusEditor,
+  getActiveElement,
+  getEditableElement,
+  isComposingKeyEvent,
+} from 'platejs/dom';
+import {
+  type CrossRefFormat,
   type PageChromeConfig,
   type PageLineNumbersConfig,
   type PagelessWidthPreset,
@@ -61,7 +64,6 @@ import {
   type PageSettings,
   normalizePageMargins,
   pageSettingsCodec,
-  paginationPageField,
   paginationGetPage,
   paginationSetPage,
 } from 'platejs/pagination';
@@ -81,22 +83,17 @@ import {
   paginationSetPageGap,
 } from 'platejs/pagination/react';
 import {
-  BookmarkPlugin as PlateBookmarkPlugin,
-  PageFlowPlugin as PlatePageFlowPlugin,
+  EditorElement,
+  PlateView,
+  nodeView,
+  slotView,
   type Editor,
   type EditorElementProps,
-  PlateView,
-  EditorElement,
   useEditor,
-  useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
   useForeignSurface,
-  useModelEditor,
-  usePath,
-  reactRenderFacet,
-  withReactExtensions,
-  nodeView,
+  useNodeKey,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -134,14 +131,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { editorViewFeatures } from '@/registry/components/editor/editor';
 
 import {
+  BaseBookmarkPlugin,
   BaseCrossRefPlugin,
   BaseInlineCaptionPlugin,
   BaseSectionBreakPlugin,
   BaseTableOfCaptionsPlugin,
-  PAGE_CHROME_BOOKMARK_TARGET_PLUGINS,
   PAGE_CHROME_PRINT_CSS,
   applyPageNumberSettings,
   createPageChromeFieldNode,
@@ -149,16 +145,20 @@ import {
   getCaptionNumber,
   hasPageNumberField,
   insertSectionBreak,
-  pageChromePrintRootsIndex,
-  pageChromeSectionBreaksIndex,
-  pageChromeStoryRootIndex,
   readPageChromeIndex,
+  readPageChromePrintRoots,
+  readPageChromeSectionBreaks,
+  readPageChromeStoryRoot,
+  readPaginationPageRecord,
+  readSectionBreakProps,
   refreshPageChrome,
   removePageNumbers,
   removeStoryArea,
+  samePrintRoots,
+  sameSectionBreakEntries,
   sectionLineNumbersFromBreaks,
-  transformPageChromeBookmarkProps,
   updateSectionBreak,
+  writePaginationPageRecord,
 } from './page-chrome-plugin';
 import {
   StoryPreview,
@@ -168,58 +168,13 @@ import {
 
 export const SectionBreakPlugin = BaseSectionBreakPlugin;
 export const PageFlowPlugin = PlatePageFlowPlugin;
-export const BookmarkPlugin = withReactExtensions(PlateBookmarkPlugin, () => [
-  PlateBookmarkPlugin.configure({
-    targetPlugins: [...PAGE_CHROME_BOOKMARK_TARGET_PLUGINS],
-  }),
-  provide(injectFacet, {
-    inject: {
-      isBlock: true,
-      nodeProps: {
-        nodeKey: 'bookmark',
-        transformProps: transformPageChromeBookmarkProps,
-      },
-    },
-    pluginKey: PlateBookmarkPlugin.key,
-  }),
-  provide(reactRenderFacet, {
-    pluginKey: PlateBookmarkPlugin.key,
-    render: { readsDocument: true },
-    type: PlateBookmarkPlugin.key,
-  }),
-  provide(slotFacet, {
-    component: BookmarkOverlay,
-    name: 'afterEditable',
-    pluginKey: PlateBookmarkPlugin.key,
-  }),
-]);
-export const InlineCaptionPlugin = withReactExtensions(
-  BaseInlineCaptionPlugin,
-  () => [
-    provide(reactRenderFacet, {
-      pluginKey: BaseInlineCaptionPlugin.key,
-      render: { readsDocument: true },
-      type: BaseInlineCaptionPlugin.key,
-    }),
-  ]
-);
-export const CrossRefPlugin = withReactExtensions(BaseCrossRefPlugin, () => [
-  provide(reactRenderFacet, {
-    pluginKey: BaseCrossRefPlugin.key,
-    render: { readsDocument: true },
-    type: BaseCrossRefPlugin.key,
-  }),
-]);
-export const TableOfCaptionsPlugin = withReactExtensions(
-  BaseTableOfCaptionsPlugin,
-  () => [
-    provide(reactRenderFacet, {
-      pluginKey: BaseTableOfCaptionsPlugin.key,
-      render: { readsDocument: true },
-      type: BaseTableOfCaptionsPlugin.key,
-    }),
-  ]
-);
+export const BookmarkPlugin = [
+  BaseBookmarkPlugin,
+  slotView('afterEditable', BookmarkOverlay),
+];
+export const InlineCaptionPlugin = BaseInlineCaptionPlugin;
+export const CrossRefPlugin = BaseCrossRefPlugin;
+export const TableOfCaptionsPlugin = BaseTableOfCaptionsPlugin;
 
 type StoryArea = 'footer' | 'header';
 export type StoryActivationPoint = Readonly<{
@@ -343,13 +298,9 @@ const usePageSettings = (): PageSettings => {
   const persisted = useEditorSelector(
     (e) => {
       if (!hasPlugin(e, PaginationPlugin)) return null;
-      try {
-        return fieldGet(e, paginationPageField);
-      } catch {
-        return null;
-      }
+      return readPaginationPageRecord(e);
     },
-    { dependsOn: paginationPageField }
+    { dependsOn: 'document' }
   );
   const storePage = React.useSyncExternalStore(
     hasPlugin(editor, PaginationPlugin)
@@ -376,16 +327,16 @@ export function ensureStoryRoots(
   if (!hasPlugin(editor, PaginationPlugin)) return;
   const fallback = paginationGetPage(editor);
   editor.update((tx) => {
-    const page = tx.getField(paginationPageField) ?? fallback;
-    const roots = tx.getValue().roots ?? {};
+    const page = readPaginationPageRecord(tx) ?? fallback;
+    const roots = valueOf(tx).roots ?? {};
     for (const area of ['header', 'footer'] as const) {
       const key = `${area}:${slot}` as const;
       if (roots[key] === undefined) {
         rootsCreate(tx, key, [{ children: [{ text: '' }], type: 'paragraph' }]);
       }
     }
-    tx.setField(
-      paginationPageField,
+    writePaginationPageRecord(
+      tx,
       pageSettingsCodec.decode({
         ...page,
         ...patch,
@@ -416,7 +367,7 @@ export function PageChromeStoryEditor({
   slot?: 'default' | 'even' | 'first';
 }) {
   const editor = useEditor();
-  const modelEditor = useModelEditor();
+  const modelEditor = useEditor();
   const { active, setActive, setPageNumbersOpen } = usePageChrome();
   const ref = React.useRef<HTMLDivElement>(null);
   const initialPoint =
@@ -439,12 +390,12 @@ export function PageChromeStoryEditor({
     );
 
     modelEditor.update((tx) => {
-      const selection = tx.selection();
-      if (selection && (selection.root ?? tx['~state'].root) === rootKey) {
-        nodesInsert(tx, token);
+      const range = rangeOf(selectionOf(tx));
+      if (range && range.anchor.root === rootKey) {
+        insertSlice(tx, sliceOf([token]));
         return;
       }
-      const existing = tx.getValue().roots?.[rootKey];
+      const existing = valueOf(tx).roots?.[rootKey];
       const next = Array.isArray(existing)
         ? (structuredClone(existing) as Array<Record<string, unknown>>)
         : [];
@@ -457,10 +408,10 @@ export function PageChromeStoryEditor({
           type: 'paragraph',
         });
       }
-      rootsReplace(tx, rootKey, next);
+      rootsReplace(tx, rootKey, next as unknown as readonly NodeJSON[]);
     });
     const editable =
-      getEditableElement(modelEditor, rootKey) ??
+      getEditableElement(modelEditor, { root: rootKey }) ??
       ref.current?.querySelector<HTMLElement>('[data-editor="true"]');
     editable?.focus({ preventScroll: true });
   };
@@ -478,47 +429,15 @@ export function PageChromeStoryEditor({
       consumedPointRef.current = initialPoint;
 
       const editable =
-        getEditableElement(modelEditor, rootKey) ??
+        getEditableElement(modelEditor, { root: rootKey }) ??
         ref.current?.querySelector<HTMLElement>('[data-editor="true"]') ??
         null;
       if (!editable || !editable.isConnected) return;
 
-      const rect = editable.getBoundingClientRect();
-      const style = getComputedStyle(editable);
-      const scaleX =
-        editable.offsetWidth > 0 ? rect.width / editable.offsetWidth : 1;
-      const scaleY =
-        editable.offsetHeight > 0 ? rect.height / editable.offsetHeight : 1;
-      const padLeft = (Number.parseFloat(style.paddingLeft) || 0) * scaleX;
-      const padTop = (Number.parseFloat(style.paddingTop) || 0) * scaleY;
-      const clientX = Math.min(
-        rect.right - 1,
-        Math.max(rect.left + 1, rect.left + padLeft + initialPoint.offsetX)
-      );
-      const clientY = Math.min(
-        rect.bottom - 1,
-        Math.max(rect.top + 1, rect.top + padTop + initialPoint.offsetY)
-      );
-      const range = resolveEventRange(modelEditor, {
-        clientX,
-        clientY,
-        target: editable,
-      });
-
-      if (range) {
-        if (!modelEditor.state.readOnly) {
-          modelEditor.update((tx) => {
-            selectionSet(tx, range);
-          });
-        }
-        focusEditor(modelEditor, { preventScroll: true, root: rootKey });
-        if (getActiveElement(editable.ownerDocument) !== editable) {
-          editable.focus({ preventScroll: true });
-        }
-        return;
+      focusEditor(modelEditor, { root: rootKey });
+      if (getActiveElement(editable.ownerDocument) !== editable) {
+        editable.focus({ preventScroll: true });
       }
-
-      editable.focus({ preventScroll: true });
     });
 
     return () => {
@@ -679,17 +598,15 @@ export function PageChromeStoryEditor({
         </div>
       </div>
       <PlateView
-        features={editorViewFeatures}
         aria-label={label}
         autoFocus={!initialPoint}
         className="rounded-sm border border-primary/50 bg-background px-2 py-0.5 text-base/6 text-muted-foreground ring-2 ring-primary/20 outline-none sm:text-xs/5 pointer-coarse:text-base/6 [&_p]:m-0"
         root={rootKey}
         onKeyDown={(event) => {
-          if (event.key !== 'Escape') return false;
+          if (event.key !== 'Escape') return;
           event.preventDefault();
           setActive(null);
           focusEditor(editor);
-          return true;
         }}
         onMouseDown={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
@@ -706,16 +623,13 @@ export function PageChromeStoryBand({
   props: ChromeRenderProps;
 }) {
   const editor = useEditor();
-  const isAuthoredPreview = useEditorSelector(
-    (current) => {
-      const view = hasPlugin(current, AuthoredPlugin)
-        ? authoredView(current)
-        : null;
+  const isAuthoredPreview = useEditorSelector((current) => {
+    const view = hasPlugin(current, AuthoredPlugin)
+      ? authoredView(current)
+      : null;
 
-      return view !== null && 'preview' in view;
-    },
-    { dependsOn: 'authored' }
-  );
+    return view !== null && 'preview' in view;
+  }, {});
   const readOnly = useEditorReadOnly() || isAuthoredPreview;
   const introspector = useLayoutIntrospector();
   const { active, setActive } = usePageChrome();
@@ -738,7 +652,10 @@ export function PageChromeStoryBand({
     sectionPageIndex,
   });
   const rootKey = area === 'header' ? resolved.headerRoot : resolved.footerRoot;
-  const nodes = useEditorIndex(pageChromeStoryRootIndex, rootKey ?? '');
+  const nodes = useEditorSelector(
+    (e) => readPageChromeStoryRoot(e, rootKey ?? ''),
+    { dependsOn: 'document' }
+  );
   const margins = normalizePageMargins(section?.margins ?? settings.margins);
   const label =
     resolved.slot === 'first'
@@ -950,7 +867,7 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
 
   const existingRoots = useEditorSelector(
     (e) => {
-      const { roots } = valueGet(e);
+      const { roots } = valueOf(e);
       const hasHeaderNum = hasPageNumberField(
         roots?.[page.headerRoots?.default ?? 'header:default']
       );
@@ -1195,7 +1112,7 @@ export function PageChromeContent({
   ...rest
 }: PageChromeContentProps) {
   const insidePagination = useIsInsidePagination();
-  const currentRoot = useEditorSelector((e) => e.state.root ?? 'main');
+  const currentRoot = 'main';
   const isMatched = matchRoot ? matchRoot(currentRoot) : currentRoot === 'main';
 
   if (insidePagination || !isMatched) {
@@ -1237,12 +1154,8 @@ function PageChromeMainContent({
   const { active, chrome } = usePageChrome();
   const base = usePageSettings();
   const breaks = useEditorSelector(
-    editor,
-    (e) => indexGet(e, pageChromeSectionBreaksIndex, currentRoot),
-    {
-      dependsOn: { index: pageChromeSectionBreaksIndex, key: currentRoot },
-      equalityFn: Object.is,
-    }
+    (e) => readPageChromeSectionBreaks(e, currentRoot),
+    { dependsOn: 'document', editor, equalityFn: sameSectionBreakEntries }
   );
   const page = React.useMemo(() => {
     if (currentRoot === 'main') {
@@ -1256,12 +1169,8 @@ function PageChromeMainContent({
     [page]
   );
   const printRoots = useEditorSelector(
-    editor,
-    (e) => indexGet(e, pageChromePrintRootsIndex, printRootKeys),
-    {
-      dependsOn: { index: pageChromePrintRootsIndex, key: printRootKeys },
-      equalityFn: Object.is,
-    }
+    (e) => readPageChromePrintRoots(e, printRootKeys),
+    { dependsOn: 'document', editor, equalityFn: samePrintRoots }
   );
   const printCss = React.useMemo(
     () =>
@@ -1701,9 +1610,7 @@ export function PageSetupPopover({
   );
 }
 
-export function PageBreakElement(
-  props: EditorElementProps<typeof PageBreakPlugin>
-) {
+export function PageBreakElement(props: EditorElementProps) {
   return (
     <EditorElement
       {...props}
@@ -1728,22 +1635,28 @@ export function PageBreakElement(
   );
 }
 
-export function SectionBreakElement(
-  props: EditorElementProps<typeof SectionBreakPlugin>
-) {
+export function SectionBreakElement(props: EditorElementProps) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const currentRoot = useEditorSelector((e) => e.state.root ?? 'main');
-  const path = usePath();
+  const nodeKey = useNodeKey();
+  const currentRoot = 'main';
+  const blockIndex = useEditorSelector(
+    (e) => allBlocks(e).findIndex((block) => block.key === nodeKey),
+    { dependsOn: 'document' }
+  );
+  const path = React.useMemo(
+    () => (blockIndex >= 0 ? [blockIndex] : []),
+    [blockIndex]
+  );
   const { element } = props;
-  const lineNumbers = element.lineNumbers ?? DEFAULT_LINE_NUMBERS_CONFIG;
+  const breakProps = readSectionBreakProps(element);
+  const lineNumbers = breakProps.lineNumbers ?? DEFAULT_LINE_NUMBERS_CONFIG;
   const {
     attach: attachSectionBreakSurface,
     surfaceProps: sectionBreakSurfaceProps,
   } = useForeignSurface({
-    at: element,
     exitOnEscape: readOnly ? false : 'block',
-    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    undo: readOnly ? undefined : 'host',
   });
 
   return (
@@ -1756,7 +1669,7 @@ export function SectionBreakElement(
       >
         <span className="h-px flex-1 border-t border-dashed group-data-[editor-selected=true]/selected:border-primary" />
         <span className="rounded-full border bg-background px-2.5 py-0.5 tracking-wide uppercase">
-          Section break · {describeSectionBreak(element)}
+          Section break · {describeSectionBreak(breakProps)}
         </span>
         {!readOnly && (
           <span className="flex gap-1">
@@ -1770,7 +1683,7 @@ export function SectionBreakElement(
                   path,
                   {
                     orientation:
-                      element.orientation === 'landscape'
+                      breakProps.orientation === 'landscape'
                         ? 'portrait'
                         : 'landscape',
                   },
@@ -1778,7 +1691,9 @@ export function SectionBreakElement(
                 )
               }
             >
-              {element.orientation === 'landscape' ? 'Portrait' : 'Landscape'}
+              {breakProps.orientation === 'landscape'
+                ? 'Portrait'
+                : 'Landscape'}
             </Button>
             <Button
               className="h-6 px-2 text-[11px]"
@@ -1790,15 +1705,15 @@ export function SectionBreakElement(
                   path,
                   {
                     linkFooterToPrevious:
-                      element.linkHeaderToPrevious === false,
+                      breakProps.linkHeaderToPrevious === false,
                     linkHeaderToPrevious:
-                      element.linkHeaderToPrevious === false,
+                      breakProps.linkHeaderToPrevious === false,
                   },
                   { root: currentRoot }
                 )
               }
             >
-              {element.linkHeaderToPrevious === false
+              {breakProps.linkHeaderToPrevious === false
                 ? 'Link to previous'
                 : 'Unlink header/footer'}
             </Button>
@@ -1831,16 +1746,17 @@ export function SectionBreakElement(
   );
 }
 
-export function InlineCaptionElement(
-  props: EditorElementProps<typeof InlineCaptionPlugin>
-) {
-  const path = usePath();
+export function InlineCaptionElement(props: EditorElementProps) {
+  const nodeKey = useNodeKey();
   const { element } = props;
   const kind = isInlineCaptionKind(element.captionKind)
     ? element.captionKind
     : 'figure';
   const number = useEditorSelector(
-    (e) => getCaptionNumber(valueGet(e).children, path),
+    (e) => {
+      const idx = allBlocks(e).findIndex((block) => block.key === nodeKey);
+      return idx !== -1 ? getCaptionNumber(valueOf(e).children, [idx]) : 1;
+    },
     {
       dependsOn: 'document',
     }
@@ -1850,19 +1766,15 @@ export function InlineCaptionElement(
   const bookmark = getCaptionBookmark(element, kind, number);
   const { attach: attachBadgeSurface, surfaceProps: badgeSurfaceProps } =
     useForeignSurface({
-      at: element,
       exitOnEscape: false,
     });
 
   return (
     <EditorElement
       {...props}
-      attributes={{
-        ...props.attributes,
-        'data-bookmark': bookmark,
-        'data-slot': 'inline-caption',
-        id: bookmark,
-      }}
+      data-bookmark={bookmark}
+      data-slot="inline-caption"
+      id={bookmark}
       className="group/caption my-3 text-center text-sm text-muted-foreground"
     >
       <span
@@ -1871,8 +1783,7 @@ export function InlineCaptionElement(
         className="me-1.5 inline-flex items-center gap-1 align-baseline"
       >
         <span className="rounded-md bg-foreground px-1.5 py-px text-xs font-semibold text-background tabular-nums">
-          {INLINE_CAPTION_LABELS[kind as keyof typeof INLINE_CAPTION_LABELS]}{' '}
-          {number}
+          {INLINE_CAPTION_LABELS[kind]} {number}
         </span>
         {explicit && (
           <span
@@ -1889,30 +1800,48 @@ export function InlineCaptionElement(
   );
 }
 
-export function CrossRefElement(
-  props: EditorElementProps<typeof CrossRefPlugin>
-) {
+export function CrossRefElement(props: EditorElementProps) {
   const readOnly = useEditorReadOnly();
   const { element } = props;
+  const targetId = typeof element.targetId === 'string' ? element.targetId : '';
+  const cachedLabel =
+    typeof element.label === 'string' ? element.label : undefined;
+  const format: CrossRefFormat =
+    element.format === 'full' ||
+    element.format === 'label-and-number' ||
+    element.format === 'page-number' ||
+    element.format === 'text'
+      ? element.format
+      : 'label-and-number';
   const { attach: attachRefSurface, surfaceProps: refSurfaceProps } =
     useForeignSurface({
-      at: element,
-      exitOnEscape: readOnly ? false : 'forward',
-      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+      exitOnEscape: readOnly ? false : 'block',
+      undo: readOnly ? undefined : 'host',
     });
   const { target, targetBlockKey } = useEditorSelector(
     (e) => {
-      const doc = valueGet(e);
-      const viewRoot = e.state.root;
-      const children = viewRoot?.startsWith('tab:')
-        ? (doc.roots?.[viewRoot] ?? doc.children)
-        : doc.children;
+      const doc = valueOf(e);
+      const { children } = doc;
       const entry =
-        readPageChromeIndex(children).bookmarksById[element.targetId] ?? null;
-      const block = entry ? children[entry.blockIndex] : undefined;
+        readPageChromeIndex(children).bookmarksById[targetId] ?? null;
+      let targetKey: string | null = null;
+      if (entry) {
+        const pt = e.doc.point([entry.blockIndex], 0);
+        if (pt) {
+          for (const [key, at] of e.doc.nodes({
+            anchor: pt,
+            focus: { assoc: -1, pos: pt.pos + 1 },
+          })) {
+            if (at.pos === pt.pos) {
+              targetKey = key;
+              break;
+            }
+          }
+        }
+      }
       return {
         target: entry,
-        targetBlockKey: block ? e.key(block) : null,
+        targetBlockKey: targetKey,
       };
     },
     {
@@ -1924,7 +1853,6 @@ export function CrossRefElement(
         a.target?.sectionIndex === b.target?.sectionIndex,
     }
   );
-  const format = element.format ?? 'label-and-number';
   const blockLocation = usePageOfBlock(
     format === 'page-number' ? targetBlockKey : null
   );
@@ -1939,7 +1867,7 @@ export function CrossRefElement(
     <EditorElement
       {...props}
       as="span"
-      attributes={{ ...props.attributes, 'data-slot': 'cross-ref' }}
+      data-slot="cross-ref"
       className="group/selected"
     >
       <button
@@ -1951,25 +1879,23 @@ export function CrossRefElement(
             ? 'bg-primary/15 text-foreground hover:bg-primary/25'
             : 'border border-dashed border-amber-500/70 bg-amber-500/10 text-amber-800 dark:text-amber-300'
         )}
-        title={label ? `Go to ${label}` : `Missing target: ${element.targetId}`}
+        title={label ? `Go to ${label}` : `Missing target: ${targetId}`}
         type="button"
         onClick={() =>
           document
-            .getElementById(element.targetId)
+            .getElementById(targetId)
             ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
         }
       >
         {!label && <TriangleAlertIcon className="size-3" />}
-        {label ?? element.label ?? UNRESOLVED_CROSS_REF_LABEL}
+        {label ?? cachedLabel ?? UNRESOLVED_CROSS_REF_LABEL}
       </button>
       {props.children}
     </EditorElement>
   );
 }
 
-export function TableOfCaptionsElement(
-  props: EditorElementProps<typeof TableOfCaptionsPlugin>
-) {
+export function TableOfCaptionsElement(props: EditorElementProps) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const page = usePageSettings();
@@ -1981,7 +1907,7 @@ export function TableOfCaptionsElement(
     : 'all';
   const entries = useEditorSelector(
     (e) =>
-      readPageChromeIndex(valueGet(e).children).captions.filter(
+      readPageChromeIndex(valueOf(e).children).captions.filter(
         (caption) => kind === 'all' || caption.captionKind === kind
       ),
     {
@@ -1996,23 +1922,18 @@ export function TableOfCaptionsElement(
     }
   );
   const title =
-    element.title ??
+    (typeof element.title === 'string' ? element.title : undefined) ??
     (kind === 'all'
       ? 'List of Figures & Tables'
       : `List of ${INLINE_CAPTION_LABELS[kind]}s`);
   const { attach: attachNavSurface, surfaceProps: navSurfaceProps } =
     useForeignSurface({
-      at: element,
       exitOnEscape: readOnly ? false : 'block',
-      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+      undo: readOnly ? undefined : 'host',
     });
 
   return (
-    <EditorElement
-      {...props}
-      attributes={{ ...props.attributes, 'data-slot': 'table-of-captions' }}
-      className="my-5"
-    >
+    <EditorElement {...props} data-slot="table-of-captions" className="my-5">
       <nav
         {...navSurfaceProps}
         ref={attachNavSurface}
@@ -2074,13 +1995,11 @@ export const PageChromeKit = [
   SectionBreakPlugin,
   nodeView({
     component: SectionBreakElement,
-    hydrate: 'eager',
     type: SectionBreakPlugin.key,
   }),
   PageBreakPlugin,
   nodeView({
     component: PageBreakElement,
-    hydrate: 'eager',
     type: PageBreakPlugin.key,
   }),
   PageFlowPlugin,
@@ -2088,19 +2007,16 @@ export const PageChromeKit = [
   InlineCaptionPlugin,
   nodeView({
     component: InlineCaptionElement,
-    hydrate: 'eager',
     type: InlineCaptionPlugin.key,
   }),
   CrossRefPlugin,
   nodeView({
     component: CrossRefElement,
-    hydrate: 'eager',
     type: CrossRefPlugin.key,
   }),
   TableOfCaptionsPlugin,
   nodeView({
     component: TableOfCaptionsElement,
-    hydrate: 'eager',
     type: TableOfCaptionsPlugin.key,
   }),
 ];

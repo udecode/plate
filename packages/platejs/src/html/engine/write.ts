@@ -1,14 +1,10 @@
 import {
-  resolveSanitizedAttrs,
-  SAFE_HTML_TAGS,
-  VOID_TAGS,
-} from '../../core/render-spec';
-import {
   decodeHtmlEntities,
   escapeHtmlAttr,
   escapeHtmlText,
   words,
 } from '../../core/render-values';
+import { resolveSanitizedAttrs, SAFE_HTML_TAGS, VOID_TAGS } from './spec';
 
 type HtmlAttributes = Readonly<Record<string, string | true | undefined>>;
 export type HtmlCss = Readonly<Record<string, string>>;

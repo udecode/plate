@@ -1,6 +1,6 @@
 import type {
-  DocumentValue as EditorDocumentValue,
-  EditorJsonValue,
+  DocumentJSON as EditorDocumentValue,
+  Json as EditorJsonValue,
 } from '../core';
 import { sha256HexSync } from '../internal/edge-crypto';
 import {
@@ -407,7 +407,14 @@ export const inspectDocumentMetaCloudSafe = (
   if (!frontmatterEval.ok) return frontmatterEval;
 
   if (resolved.maxSensitivity) {
-    const summary = readDocumentSensitivity(document, {
+    const readSensitivity = readDocumentSensitivity as unknown as (
+      doc: EditorDocumentValue,
+      options: Readonly<{
+        labelProperty: string;
+        lattice: typeof resolved.sensitivityLattice;
+      }>
+    ) => ReturnType<typeof readDocumentSensitivity>;
+    const summary = readSensitivity(document, {
       labelProperty: resolved.labelProperty,
       lattice: resolved.sensitivityLattice,
     });

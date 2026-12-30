@@ -1,19 +1,15 @@
 'use client';
 
 import {
-  childrenGet,
+  blockOf,
   type Editor as BaseEditor,
-  focusEditor,
   getPluginStore,
+  isCollapsed,
   MentionPlugin,
-  nodesBlock,
-  nodesIsEmpty,
-  provide,
-  rangeIsCollapsed,
-  selectionGet,
-  selectionIsAtBlockEnd,
-  selectionIsCollapsed,
-  slotFacet,
+  rangeOf,
+  selectionOf,
+  textOf,
+  valueOf,
 } from 'platejs';
 import type { PromptEditorItem } from 'platejs/ai/prompt';
 import {
@@ -25,9 +21,9 @@ import {
   copilotStop,
   copilotTriggerSuggestion,
 } from 'platejs/ai/react';
+import { focusEditor } from 'platejs/dom';
 import { HtmlPlugin } from 'platejs/html';
 import {
-  defaultParseValue,
   PromptEditorPlugin,
   promptEditorInsertCite,
   promptEditorInsertMention,
@@ -44,11 +40,12 @@ import {
   liveMarkdownSetMode,
 } from 'platejs/markdown';
 import {
-  type Editor,
   getActiveCombobox,
-  openComboboxTrigger,
-  useCreateEditor,
   nodeView,
+  openComboboxTrigger,
+  slotView,
+  type Editor,
+  useCreateEditor,
 } from 'platejs/react';
 import * as React from 'react';
 // oxlint-disable-next-line react-doctor/no-flush-sync -- Enter presses Send in the same keydown, so a form that reads its own state must have rendered the text first.
@@ -91,26 +88,26 @@ const canTriggerPromptCompletion = (editor: Editor) => {
   if (
     !getPluginStore(editor, CopilotPlugin).get('completeOptions') ||
     getPluginStore(editor, PromptEditorPlugin).get('isReceiving') ||
-    editor.state.readOnly ||
+    editor.readOnly ||
     promptEditorIsTriggerActive(editor) ||
     isLiveMarkdownCodeContext(editor)
   ) {
     return false;
   }
 
-  const selection = selectionGet(editor);
+  const selRange = rangeOf(selectionOf(editor));
 
-  if (
-    !selection ||
-    !selectionIsCollapsed(editor) ||
-    !selectionIsAtBlockEnd(editor)
-  ) {
+  if (!selRange || !isCollapsed(selRange)) {
     return false;
   }
 
-  const block = nodesBlock(editor, { at: selection });
+  const block = blockOf(editor, selRange.focus);
 
-  return Boolean(block && !nodesIsEmpty(editor, block[0]));
+  if (!block || selRange.focus.pos < block.end) {
+    return false;
+  }
+
+  return textOf(editor, block.key).length > 0;
 };
 
 export function usePromptEditorController({
@@ -143,33 +140,33 @@ export function usePromptEditorController({
         MentionPlugin,
         nodeView({
           component: PromptMentionElement,
-          hydrate: 'eager',
           type: MentionPlugin.key,
         }),
-        provide(slotFacet, {
-          component: PromptEditorCombobox,
-          name: 'afterEditable',
-          pluginKey: MentionPlugin.key,
-        }),
+        slotView('afterEditable', PromptEditorCombobox),
         PromptCitePlugin,
         nodeView({
           component: PromptCiteElement,
-          hydrate: 'eager',
           type: PromptCitePlugin.key,
         }),
         CopilotPlugin.configure({
           initialState: {
-            autoTriggerQuery: ({ editor: ed }: { readonly editor: Editor }) =>
-              getPluginStore(ed, CopilotPlugin).get('suggestionNodes')
-                .length === 0 && canTriggerPromptCompletion(ed),
+            autoTriggerQuery: ({ editor: ed }: { readonly editor: Editor }) => {
+              const suggestionNodes = getPluginStore(ed, CopilotPlugin).get(
+                'suggestionNodes'
+              );
+              return (
+                Array.isArray(suggestionNodes) &&
+                suggestionNodes.length === 0 &&
+                canTriggerPromptCompletion(ed)
+              );
+            },
             debounceDelay: DEFAULT_COMPLETION_DEBOUNCE_MS,
             getPrompt: ({ editor: ed }: { readonly editor: Editor }) => {
-              const sel = selectionGet(ed);
-              if (sel?.kind !== 'text' || !rangeIsCollapsed(sel)) return '';
+              const selRange = rangeOf(selectionOf(ed));
+              if (!selRange || !isCollapsed(selRange)) return '';
               const { prefix, suffix } = splitPromptMessageAtPoint(
-                childrenGet(ed),
-                sel.anchor,
-                ed
+                ed,
+                selRange.anchor
               );
               if (!prefix.trim()) return '';
               return suffix
@@ -224,8 +221,6 @@ export function usePromptEditorController({
           },
         }),
       ],
-      initialValue: ({ editor: created }) =>
-        defaultParseValue(value ?? '', created),
     },
     []
   );
@@ -242,16 +237,15 @@ export function usePromptEditorController({
 
         if (!provider) return null;
 
-        const selection = selectionGet(currentEditor);
+        const selRange = rangeOf(selectionOf(currentEditor));
 
-        if (selection?.kind !== 'text' || !rangeIsCollapsed(selection)) {
+        if (!selRange || !isCollapsed(selRange)) {
           return null;
         }
 
         const { message, prefix, suffix } = splitPromptMessageAtPoint(
-          childrenGet(currentEditor),
-          selection.anchor,
-          currentEditor
+          currentEditor,
+          selRange.anchor
         );
 
         return provider({ message, prefix, signal, suffix });
@@ -419,13 +413,13 @@ export function usePromptEditorController({
         return true;
       },
       insertText: (text, options) => {
-        if (disabled || editor.state.readOnly || text.length === 0) {
+        if (disabled || editor.readOnly || text.length === 0) {
           return false;
         }
         if (options?.typed) {
-          const before = childrenGet(editor);
+          const before = valueOf(editor).children;
           if (openComboboxTrigger(editor, text)) return true;
-          if (childrenGet(editor) !== before) {
+          if (valueOf(editor).children !== before) {
             if (options.focus !== false) focusEditor(editor);
             return true;
           }

@@ -6,8 +6,7 @@ import {
   MessagesSquareIcon,
   MoreHorizontalIcon,
 } from 'lucide-react';
-import type { InitialValue } from 'platejs';
-import { valueGet } from 'platejs';
+import { type EditorOptions, hasEdits, valueOf } from 'platejs';
 import {
   type CommentAnchors,
   type CommentsPluginState,
@@ -91,7 +90,7 @@ export const formatCommentCounts = (
   ].join(' · ');
 
 export function useCommentDemoEditor(
-  initialValue: InitialValue,
+  initialValue: EditorOptions['initialValue'],
   initialComments: SavedComments,
   options?: {
     deps?: React.DependencyList;
@@ -250,12 +249,12 @@ export function CommentDemoShell({
 
 type Revision = {
   commentAnchors: CommentAnchors;
-  document: InitialValue;
+  document: EditorOptions['initialValue'];
   version: number;
 };
 type SnapshotPreview = {
   comments: SavedComments;
-  document: InitialValue;
+  document: EditorOptions['initialValue'];
   version: number;
 };
 
@@ -353,7 +352,7 @@ export function CommentPersistenceTab() {
         setSaved(
           structuredClone({
             commentAnchors: commentsAnchors(editor),
-            document: valueGet(editor),
+            document: valueOf(editor),
             version,
           })
         );
@@ -464,9 +463,17 @@ export function CommentPersistenceTab() {
     </>
   );
 
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) markDirty();
+      }),
+    [editor, markDirty]
+  );
+
   return (
     <UserDirectoryProvider initialUsers={commentUsers}>
-      <EditorRoot editor={editor} key={editor.id} onValueChange={markDirty}>
+      <EditorRoot editor={editor} key={editor.id}>
         {preview ? (
           <SavedVersionPreview
             snapshot={preview}

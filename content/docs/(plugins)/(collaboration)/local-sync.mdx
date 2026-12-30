@@ -1,6 +1,6 @@
 ---
 title: Local Sync
-description: Persist documents offline with oplogs, three-way merge, and E2EE.
+description: Persist documents offline with browser storage, reconnect catch-up, and E2EE vault tools.
 toc: true
 docs:
   - route: /docs/sync
@@ -11,288 +11,81 @@ docs:
     title: Collaboration
 ---
 
-<ComponentPreview name="local-sync-demo" caption="Edit offline on either device, click Sync via E2EE relay to send signed ciphertext envelopes with zero plaintext on the relay, resolve the cold-merge conflict, and rotate the key epoch." />
+<ComponentPreview name="local-sync-demo" caption="Edit offline on either device, click Sync via E2EE relay to send signed ciphertext envelopes with zero plaintext on the relay, resolve the conflict, and rotate the key epoch." />
 
-Use `platejs/sync` to persist Plate documents locally across reloads and offline sessions, merge diverged offline copies deterministically, and optionally encrypt every oplog chunk end-to-end before it touches a zero-knowledge relay.
+Use `platejs/sync` to persist Plate documents locally across reloads and offline sessions, catch up cleanly when a room reconnects, and pair with `platejs/labs/e2ee-vault` for end-to-end encrypted vault backups and device pairing.
 
-Use [Sync](/docs/sync) for online-first authoritative WebSocket rooms, or [Workspace](/docs/workspace) to manage a multi-document graph and Shape partial sync.
+Use [Sync](/docs/sync) for authoritative WebSocket rooms, or [Workspace](/docs/workspace) to manage a multi-document graph and partial sync.
 
 ## Features
 
-- **Lock-free storage adapters:** Persist chunks across IndexedDB (`indexedDbStorageAdapter`, zero WebLocks), Origin Private File System (`opfsStorageAdapter`, zero `COOP`/`COEP` headers), SQLite (`sqliteStorageAdapter` for `better-sqlite3`, `bun:sqlite`, `expo-sqlite`, Durable Objects SQLite, or `wa-sqlite`), or memory (`memoryStorageAdapter`).
-- **Hydration safety:** `LocalSyncPlugin` keeps the editor read-only while `status().phase === 'hydrating'` so early writes never collide with persisted snapshots.
-- **Causal oplog and four-mode export:** Track Lamport peer coordinates (`OpId`, `Frontiers`, `VersionVector`), export `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` payloads, and compact history on demand or after `compactAfterOps`.
-- **Cold three-way merge:** Import diverged offline batches (`importBatch`) with `'auto'` or `'keep-conflicts'` policies and resolve explicit branch conflicts via `resolveConflicts`.
-- **WebCrypto causal group E2EE and blind relay:** Encrypt oplog and blob envelopes with Ed25519 + X25519 + HKDF-SHA256 + AES-256-GCM over a BeeKEM `O(log N)` ratchet-tree `KeyEpochRecord` DAG (`createGenesisKeyEpoch`, `rotateKeyEpoch`, `verifyKeyEpochGraph`), merge concurrent offline admin rotations deterministically, and forward signed ciphertext through `createBlindRelay` or `blindRelayRoom` (`platejs/sync/server`) without giving the server decryption keys.
-- **Signed provenance, offline capabilities, and audit chains:** Sign oplog commits with W3C `did:key` Ed25519 keys (`generateSigningIdentity`, `didKeyOf`) and C2PA-shaped `CommitProvenance` claims (`human`, `agent`, `tool`, `system`), verify attenuated `CapabilityToken` chains and causal `revokedCutoff` revocations offline during `importBatch`, and export Ed25519-sealed `OplogAuditChain` digests (`exportAuditChain`, `verifyOplogAuditChain`).
+- **Local persistence stores:** Pass `browserStore` (IndexedDB in the browser) or `memoryStore` (tests and ephemeral sessions) to `SyncPlugin.configure(...)` so offline edits survive reloads and flush automatically on reconnect.
+- **Offline toggle and reconnect catch-up:** Call `syncSetOnline(editor, false)` to pause transport while continuing to edit locally, `syncSetOnline(editor, true)` to reconnect, and `await syncWhenSynced(editor)` to wait until all pending changes land.
+- **Kept edits on refusal:** When a room refuses an offline edit, `useSyncKept` exposes kept items and `syncDismiss(editor, id)` clears resolved ones.
+- **Sovereign E2EE vault:** Pair `platejs/labs/e2ee-vault` with `@plate/e2ee-room-console` and `@plate/recovery-kit-sheet` for BIP-39 recovery phrases, SAS/QR device pairing, Shamir trustee shares, and `.platevault.enc` archives.
 
 ## Quickstart
 
-Install `platejs` and attach `LocalSyncPlugin.create(...)` with any `StorageAdapter`:
+Install `platejs` and attach `SyncPlugin.configure(...)` with `browserStore` or `memoryStore`:
 
 ```bash
 npm install platejs
 ```
 
-Add the copied `LocalSyncStatusBar` component for hydration, saved/offline state, E2EE key epochs, flush/compact controls, and cold-merge conflict resolution:
+Add the copied `LocalSyncStatusBar` component for connection, offline, and conflict controls:
 
 ```bash
 npx shadcn@latest add @plate/local-sync-status
 ```
 
 ```ts title="offline-editor.ts"
-import { createEditor, textInsert } from "platejs";
+import { createEditor, insertText, span } from "platejs";
 import {
-  indexedDbStorageAdapter,
-  LocalSyncPlugin,
-  localSyncFlush,
-  localSyncWhenReady,
-} from "platejs/sync/local";
+  browserStore,
+  loopbackTransport,
+  SyncPlugin,
+  syncSetOnline,
+  syncWhenSynced,
+} from "platejs/sync";
+import { createSyncServer } from "platejs/sync/server";
 
-const storage = indexedDbStorageAdapter({ dbName: "my-notes" });
+const room = createSyncServer();
+const store = browserStore();
 
 const editor = createEditor({
   initialValue: [
     { children: [{ text: "Offline draft" }], id: "p1", type: "paragraph" },
   ],
   plugins: [
-    LocalSyncPlugin.create({
-      docId: "note-1",
-      storage,
+    SyncPlugin.configure({
+      room: "note-1",
+      store,
+      transport: loopbackTransport(room),
     }),
   ],
 });
 
-await localSyncWhenReady(editor);
+await syncWhenSynced(editor);
+
+syncSetOnline(editor, false);
 
 editor.update((tx) => {
-  textInsert(tx, " (saved locally)", { at: { offset: 13, path: [0, 0] } });
+  insertText(tx, " (saved locally)", span(14, 14));
 });
 
-await localSyncFlush(editor);
+syncSetOnline(editor, true);
+await syncWhenSynced(editor);
 editor.destroy();
 ```
 
-Always await `localSyncWhenReady(editor)` before programmatic writes, and await `localSyncFlush(editor)` before `editor.destroy()` so pending chunks finish writing to storage.
+Always await `syncWhenSynced(editor)` before destroying an editor when you want pending local edits to finish syncing.
 
-## Storage adapters
+## Local stores (`platejs/sync`)
 
-All adapters implement the 5-method `StorageAdapter` contract (`load`, `loadRange`, `save`, `remove`, `removeRange`) with hierarchical keys validated by `validateStorageKey` (max 32 segments, 1,024 UTF-8 bytes per segment, no NUL bytes or lone surrogates):
-
-| Adapter | Environment | Defaults and notes |
+| Store | Environment | Notes |
 | --- | --- | --- |
-| `indexedDbStorageAdapter(options?)` | Browser | Zero WebLocks; defaults `dbName: 'editor-local-storage'`, `storeName: 'chunks'`. |
-| `opfsStorageAdapter(options?)` | Browser | Zero `COOP`/`COEP` headers; hex-encodes key segments (`s_<hex>`) with `_v` leaf files. |
-| `sqliteStorageAdapter(driver, options?)` | Node, Bun, React Native, Workers | Runtime-neutral driver wrapper using `COLLATE BINARY` range queries; default `tableName: 'local_sync_chunks'`. |
-| `memoryStorageAdapter()` | Tests, ephemeral sessions | In-memory map with defensive byte cloning. |
-
-## Exporting, importing, and cold merge
-
-Exchange binary oplog payloads between peers, devices, or files using `localSyncExport` / `localSyncImportBatch` from `platejs/sync/local` (or directly via `createLocalOplog`):
-
-```ts
-import type { Editor } from "platejs";
-import {
-  type LocalSyncConflict,
-  localSyncExport,
-  localSyncImportBatch,
-  localSyncResolveConflicts,
-  localSyncVersionVector,
-} from "platejs/sync/local";
-
-export async function exchangeDeltas(editorA: Editor, editorB: Editor) {
-  const delta = await localSyncExport(editorA, {
-    from: localSyncVersionVector(editorB),
-    mode: "update",
-  });
-
-  const result = await localSyncImportBatch(editorB, [delta], {
-    strategy: "keep-conflicts",
-  });
-
-  if (result.status === "conflict") {
-    const resolutions = Object.fromEntries(
-      result.conflicts.map((conflict) => [
-        (conflict as LocalSyncConflict).id,
-        "parent" as const,
-      ])
-    );
-    await localSyncResolveConflicts(editorB, resolutions);
-  }
-}
-```
-
-Supported `export(mode)` selectors:
-
-- `{ mode: 'update', from? }`: Incremental ops missing from `from` (`VersionVector`).
-- `{ mode: 'updates-in-range', spans }`: Exact `OpSpan[]` ranges returned by `versionVectorDiff`.
-- `{ mode: 'snapshot' }`: Full document snapshot with full causal history.
-- `{ mode: 'shallow-snapshot', frontiers? }`: Truncated snapshot anchored at `frontiers` to bound cold-start payload size.
-
-Call `await localSyncCompact(editor, { shallow: true })` to collapse older chunks in storage and reclaim space.
-
-## End-to-end encryption and blind relay
-
-Enable `e2ee` on `LocalSyncPlugin.create(...)` (or `createLocalOplog(...)`) to sign and encrypt every persisted and relayed envelope using WebCrypto (`Ed25519` device signatures, `X25519` epoch key wrapping, `HKDF-SHA256`, and `AES-256-GCM`).
-
-```ts title="e2ee-sync.ts"
-import { createEditor } from "platejs";
-import {
-  createBlindRelay,
-  createGenesisKeyEpoch,
-  generateDeviceIdentity,
-  loopbackBlindRelayTransport,
-} from "platejs/labs/e2ee-vault";
-import {
-  LocalSyncPlugin,
-  localSyncWhenReady,
-  memoryStorageAdapter,
-} from "platejs/sync/local";
-
-const device = await generateDeviceIdentity();
-const genesis = await createGenesisKeyEpoch({
-  adminIdentity: device,
-  docId: "secret-doc",
-  members: [
-    {
-      ...device.publicIdentity,
-      role: "admin",
-    },
-  ],
-  spaceId: "space-1",
-});
-
-const relay = createBlindRelay();
-await relay.publishEpoch(genesis.epochRecord);
-const transport = loopbackBlindRelayTransport(relay, {
-  docId: "secret-doc",
-  spaceId: "space-1",
-});
-
-const editor = createEditor({
-  plugins: [
-    LocalSyncPlugin.create({
-      docId: "secret-doc",
-      e2ee: {
-        identity: device,
-        initialEpochs: [genesis.epochRecord],
-        relay: transport,
-        spaceId: "space-1",
-        trustedGenesisEpochId: genesis.epochRecord.epochId,
-      },
-      storage: memoryStorageAdapter(),
-    }),
-  ],
-});
-
-await localSyncWhenReady(editor);
-```
-
-Key E2EE and relay contracts:
-
-- **Non-extractable keys by default:** `generateDeviceIdentity()` creates non-extractable `CryptoKey` objects safe for IndexedDB structured clone. Pass `{ extractable: true }` only when exporting a backup via `exportDeviceIdentity`.
-- **Causal `O(log N)` key rotation and concurrent merge:** Admins rotate or merge keys with `rotateKeyEpoch({ adminIdentity, previousEpochs, addMembers?, revokeDeviceIds?, revokedCutoff? })` and apply the new record with `await localSyncRotateEpoch(editor, next.epochRecord)` or converge concurrent heads with `await localSyncMergeEpochs(editor)`. Revoked devices cannot unwrap subsequent epoch keys even if they created genesis.
-- **Zero-knowledge relay verification:** `createBlindRelay()` (and `blindRelayRoom` / `BlindRelayRoomHost` in `platejs/sync/server`) verifies the signed causal epoch DAG, Merkle `treeHash`, writer roles, and Ed25519 envelope signatures while rejecting stale writes past `maxStaleEpochLag` (default `0`) and writes targeting a revoked member without holding decryption keys.
-- **Lagging-writer audit metadata:** `localSyncLaggingWriters(editor)` surfaces verified envelopes authored under older epochs alongside `localSyncStatus(editor).needsEpochMerge` and `localSyncStatus(editor).headEpochIds`.
-- **Unreadable envelopes:** Envelopes encrypted under an epoch this device cannot unwrap are preserved in `localSyncUnreadable(editor)` instead of crashing hydration.
-
-## Signed provenance and offline capabilities
-
-Configure `signer`, `provenance`, `capability`, `trustedSigners`, `capabilityTrustRoots`, `revocations`, and `signaturePolicy` on `LocalSyncPlugin.create(...)` (or `createLocalOplog(...)`) to cryptographically authenticate commits, bind parent Merkle hashes (`depHashes`), enforce capability scope lenses offline, and distinguish human from agent or tool edits.
-
-```ts title="signed-provenance.ts"
-import { createEditor } from "platejs";
-import {
-  generateSigningIdentity,
-  issueCapability,
-  LocalSyncPlugin,
-  localSyncExport,
-  localSyncFlush,
-  localSyncWhenReady,
-  memoryStorageAdapter,
-  verifyOplogAuditChain,
-} from "platejs/sync/local";
-
-const owner = await generateSigningIdentity();
-const agent = await generateSigningIdentity();
-
-const agentCap = await issueCapability({
-  audience: agent.did,
-  expiresAt: Date.now() + 300_000,
-  issuer: owner,
-  scope: {
-    access: "edit",
-    allowedActorKinds: ["agent"],
-    blocks: ["p2"],
-    resource: "doc:note-1",
-    roots: ["main"],
-  },
-});
-
-const editor = createEditor({
-  initialValue: [
-    { children: [{ text: "Locked header" }], id: "p1", type: "paragraph" },
-    { children: [{ text: "Editable section" }], id: "p2", type: "paragraph" },
-  ],
-  plugins: [
-    LocalSyncPlugin.create({
-      docId: "note-1",
-      signaturePolicy: "require-valid",
-      storage: memoryStorageAdapter(),
-    }),
-  ],
-});
-
-await localSyncWhenReady(editor);
-await localSyncFlush(editor);
-
-const snapshot = await localSyncExport(editor, { mode: "snapshot" });
-const auditResult = verifyOplogAuditChain([
-  { digest: "sha256:01", prevDigest: null },
-  { digest: "sha256:02", prevDigest: "sha256:01" },
-]);
-```
-
-- **Device identity interoperability:** `didKeyOf(deviceIdentity)` converts an existing E2EE `DeviceIdentity` or `DevicePublicIdentity` directly into a W3C `did:key:z6Mk...` string without modifying `KeyEpochRecord` wire hashes.
-- **Publication barrier:** Local commits sign asynchronously behind a serialized barrier; `localSyncFlush(editor)`, `localSyncExport(editor)`, and `localSyncCompact(editor)` drain pending signatures automatically so unsigned copies never leak to storage or peers.
-- **Causal verification and historical audits:** Under `signaturePolicy: 'require-valid'`, `localSyncImportBatch` verifies Ed25519 signatures, Merkle `depHashes`, snapshot `baseAttestation` signatures, capability chains (including optional `clearance` under `sensitivityLattice`), causal `revokedCutoff` version vectors, and capability scope lens confinement. `verifyOplogAuditChain` verifies that consecutive exported audit entries link matching digest hashes.
-
-## Legal holds, crypto-shredding, and e-discovery
-
-Enable `e2ee.useShreddableDek: true` (with an optional `e2ee.retentionBucket`) to wrap each write-once envelope DEK (`EncryptedEnvelopeV2`) under the active key epoch. Destroying the DEK renders targeted ciphertext permanently unreadable while preserving payload-free `ShreddedEntryHeader` commitments and audit chain hashes.
-
-- **Non-shortenable WORM legal holds:** Issue, extend, and release Ed25519-signed holds with `issueLegalHold`, `extendLegalHold`, and `releaseLegalHold`, configure `holdTrustRoots` on `createLocalOplog` or `createBlindRelay`, and persist transitions via `applyHoldRecord(record)`. Active holds veto `compact()` (`'legal-hold-active'`) and `cryptoShred()` while letting `flush()` skip auto-compaction without dropping edits. Compliance holds cannot be shortened, downgraded to governance mode, or released before expiry.
-- **Cryptographic erasure (`cryptoShred`):** Call `oplog.cryptoShred({ signer, bucketIds?, epochIds?, reason? })` (or `relay.cryptoShred(spaceId, docId, options)`) to destroy matching write-once DEK slots, record anti-resurrection tombstones (`'crypto-shredded'`), purge warm in-memory state, and mint an Ed25519-signed NIST SP 800-88 Rev. 2 `ErasureCertificate` in the document compliance ledger. Plaintext oplogs refuse `cryptoShred` unless `allowPlaintextPurge: true` is passed explicitly, and bucket-scoped erasure refuses when a compacted snapshot mixes buckets (`'mixed-bucket-snapshot'`).
-- **Offline-verifiable e-discovery manifests:** Export a sealed `EDiscoveryManifest` via `oplog.exportEDiscoveryManifest({ matterId, signer })` and verify it offline with `verifyEDiscoveryManifest(manifest, { holdTrustRoots, erasureTrustRoots, expectedSealSigner, knownHolds })`. Verification catches signature forgery, missing `knownHolds`, and ledger-order or wall-clock spoliation conflicts. Note that client-side storage holds are advisory against local disk tampering; authoritative WORM enforcement lives on server or blind-relay storage.
-
-## P2P RBSR mesh sync and multi-region room federation
-
-Use `platejs/sync/local` to reconcile local oplogs, blobs, E2EE epochs/envelopes, and multi-region `SyncServer` rooms over WebRTC `RTCDataChannel`, LAN, or BLE links without a central relay.
-
-```ts title="p2p-mesh-sync.ts"
-import {
-  createOplogMeshSource,
-  dataChannelMeshTransport,
-  MESH_FRAME_LIMITS,
-  type OplogMeshSource,
-  syncMeshPeer,
-} from "platejs/sync/local";
-
-export async function runMeshSync(
-  oplogSource: OplogMeshSource,
-  rtcDataChannel: Parameters<typeof dataChannelMeshTransport>[0]
-) {
-  const source = createOplogMeshSource(oplogSource);
-  const transport = dataChannelMeshTransport(rtcDataChannel);
-
-  const stats = await syncMeshPeer(source, transport);
-  return { maxFrameBytes: MESH_FRAME_LIMITS.maxFrameBytes, stats };
-}
-```
-
-- **Negentropy V1 RBSR and bounded framing:** `syncMeshPeer` runs additive `mod 2^256` Range-Based Set Reconciliation over reliable, ordered `MeshTransport` links down to 244-byte BLE GATT MTUs (`MESH_FRAME_LIMITS`: `min: 200`, `ble: 244`, `webrtc: 16_384`, `lan: 65_536`).
-- **Metadata-before-payload gating and resumable transfers:** Peers authenticate with a challenge-bound `CapabilityInvocation` handshake, reconcile legal holds, capabilities, revocations, key epochs, and erasure certificates before data entries, skip erased or revoked payloads before reading bytes, and resume interrupted payload streams from peer-bound staging that purges immediately on SHA-256 mismatch or erasure.
-- **Multi-region `SyncServer` peering:** Use `createRoomFederationPeer` (`platejs/sync`) to peer regional `SyncServer` rooms over `MeshTransport` while keeping transactional outbox triggers origin-only, enforcing causal revocation cutoffs across partitions, and preserving WORM legal holds.
+| `browserStore(options?)` | Browser | Persists room state and unsent edits in IndexedDB across reloads. |
+| `memoryStore()` | Tests, ephemeral sessions | In-memory store with no external dependencies. |
 
 ## Sovereign E2EE Vault, Pairing & Recovery
 
@@ -312,42 +105,24 @@ Plate Pro ships [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for a zero-
 
 ## API Reference
 
-### `LocalSyncPlugin.create(options)`
+### `SyncPlugin.configure(options)`
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `docId` | `string` | Document identifier scoped under `namespace`. |
-| `storage` | `StorageAdapter` | Durable or in-memory chunk store. |
-| `namespace` | `string` | Optional storage key prefix (default `'oplog'`). |
-| `peerId` | `PeerId` | Optional stable peer coordinate (`generatePeerId()`). |
-| `mergeStrategy` | `'auto' \| 'keep-conflicts'` | Conflict policy for concurrent imports. |
-| `compactAfterOps` | `number` | Automatic compaction threshold. |
-| `e2ee` | `LocalE2eeConfig` | Optional WebCrypto identity, genesis/epoch chain, and `BlindRelayTransport`. |
-| `signer` | `SigningInput` | Optional Ed25519 `SigningIdentity` (or `DeviceIdentity`) used to sign commits and base attestations. |
-| `provenance` | `CommitProvenance \| ((ctx) => CommitProvenance)` | Optional C2PA-shaped `actorKind` (`'human' \| 'agent' \| 'tool' \| 'system'`), `model`, `tool`, `delegatedBy`, and `assertions`. |
-| `capability` | `CapabilityToken` | Optional attenuated capability token attached to signed commits. |
-| `signaturePolicy` | `'off' \| 'verify-if-present' \| 'require-valid'` | Signature verification mode on `importBatch` (default `'off'`). |
-| `trustedSigners` | `Iterable<DidKey>` | Directly trusted `did:key` signers accepted without a capability chain. |
-| `capabilityTrustRoots` | `Iterable<DidKey>` | Root authority `did:key`s trusted to originate capability chains. |
-| `revocations` | `Iterable<CapabilityRevocation> \| (() => ...)` | Convergent signed revocations (with optional causal `revokedCutoff`) checked on import and provenance verification. |
+| `room` | `string` | Room identifier shared with the sync server. |
+| `transport` | `Transport` | Transport connecting the editor to the room (`webSocketTransport` or `loopbackTransport`). |
+| `store` | `StoreOpener \| Store` | Optional local persistence store (`browserStore(...)` or `memoryStore()`). |
 
-### Local sync functions (`platejs/sync`)
+### Sync helpers (`platejs/sync`)
 
 | Function | Description |
 | --- | --- |
-| `localSyncStatus(editor)` | Returns `LocalSyncStatus` (`phase`, `activeEpochId`, `conflictCount`, `headEpochIds`, `laggingWriterCount`, `needsEpochMerge`, `frontiers`, `pendingDepsCount`, `unreadableCount`, `error?`). |
-| `localSyncSubscribe(editor, listener)` | Subscribes to status changes. Returns an unsubscribe function. |
-| `localSyncWhenReady(editor)` | Resolves once initial storage hydration finishes and writes unlock. |
-| `localSyncFlush(editor)` | Drains pending signatures and flushes queued local oplog writes to `storage` (and relay if configured). |
-| `localSyncFrontiers(editor)` / `localSyncVersionVector(editor)` | Returns current causal `Frontiers` or `VersionVector`. |
-| `localSyncExport(editor, mode)` | Serializes `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` bytes. |
-| `localSyncImportBatch(editor, payloads, options?)` | Imports binary oplog payloads and returns a discriminated `OplogImportResult`. |
-| `localSyncConflicts(editor)` / `localSyncResolveConflicts(editor, resolutions)` | Inspects or resolves pending cold-merge conflicts. |
-| `localSyncCompact(editor, options?)` | Compacts stored oplog chunks and returns `OplogCompactResult`. |
-| `localSyncRotateEpoch(editor, record)` | Installs a verified successor or merge `KeyEpochRecord` for E2EE rotation. |
-| `localSyncMergeEpochs(editor)` | Publishes and installs a merge `KeyEpochRecord` when concurrent offline admin heads exist. |
-| `localSyncLaggingWriters(editor)` | Lists `LaggingWriterRecord[]` for verified envelopes authored under older epochs. |
-| `localSyncUnreadable(editor)` | Lists `UnreadableEnvelope[]` that could not be decrypted with current keys. |
+| `syncStatus(editor)` | Returns current `SyncState` (`connection`, `peers`, `kept`, `unsent`, `issue`). |
+| `syncSetOnline(editor, online)` | Switches the client offline (`false`) or online (`true`). |
+| `syncWhenSynced(editor)` | Resolves when live and all unsent edits are acknowledged. |
+| `syncRestart(editor)` | Restarts a stopped sync connection. |
+| `syncDismiss(editor, id)` | Dismisses a kept conflict entry after review. |
+| `syncSetPresence(editor, data)` | Publishes ephemeral presence metadata to connected peers. |
 
 ## Related
 

@@ -5,7 +5,7 @@ import {
   FontColorPlugin,
   FontFamilyPlugin,
   FontSizePlugin,
-} from 'platejs/react';
+} from 'platejs';
 
 export const FontKit = [
   FontColorPlugin,

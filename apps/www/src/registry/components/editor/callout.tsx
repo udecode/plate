@@ -20,16 +20,14 @@ import {
   type CalloutAction,
   type CalloutElement as CalloutNode,
   CalloutPlugin,
-  focusEditor,
-  nodesUnset,
-  selectionGet,
-  SetNodes,
+  type NodeKey,
+  selectionOf,
+  setProps,
 } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import {
   type EditorElementProps,
   EditorElement,
-  useComposedRef,
-  useEditorOverlay,
   useEditorReadOnly,
   useForeignSurface,
   nodeView,
@@ -53,6 +51,23 @@ import {
   ColorDropdownMenuItems,
   DEFAULT_BACKGROUND_COLORS,
 } from './font-color-toolbar-button';
+
+function useComposedRef<T>(
+  refA?: React.Ref<T>,
+  refB?: React.Ref<T>,
+  refC?: React.Ref<T>
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      for (const ref of [refA, refB, refC]) {
+        if (!ref) continue;
+        if (typeof ref === 'function') ref(node);
+        else ref.current = node;
+      }
+    },
+    [refA, refB, refC]
+  );
+}
 
 const EMOJI_FONT_FAMILY =
   '"Apple Color Emoji", "Segoe UI Emoji", NotoColorEmoji, "Noto Color Emoji", "Segoe UI Symbol", "Android Emoji", EmojiSymbols';
@@ -342,10 +357,8 @@ function useCalloutFirstLineAlign(
   return { bodyRef, iconRef };
 }
 
-export function CalloutElement(
-  props: EditorElementProps<typeof CalloutPlugin>
-) {
-  const { editor, element } = props;
+export function CalloutElement(props: EditorElementProps<CalloutNode>) {
+  const { editor, element, nodeKey } = props;
   const readOnly = useEditorReadOnly();
   const actionCtx = React.useContext(CalloutActionContext);
   const hideAuthorChrome = readOnly || actionCtx?.mode === 'run';
@@ -353,13 +366,9 @@ export function CalloutElement(
   const actionLabelInputRef = React.useRef<HTMLInputElement>(null);
   const { bodyRef, iconRef } = useCalloutFirstLineAlign(element.children[0]);
   const iconSurface = useForeignSurface({
-    at: element,
     exitOnEscape: hideAuthorChrome ? false : 'block',
-    onExit: () =>
-      Boolean(iconRef.current?.querySelector('[aria-expanded="true"]')),
-    undo: hideAuthorChrome
-      ? undefined
-      : { focusPolicy: 'preserve', mode: 'host' },
+    onExit: () => !iconRef.current?.querySelector('[aria-expanded="true"]'),
+    undo: hideAuthorChrome ? undefined : 'host',
   });
   const setIconRef = useComposedRef(iconRef, iconSurface.attach);
   const variant = element.variant
@@ -374,12 +383,10 @@ export function CalloutElement(
         'group/callout relative my-2 rounded-md p-4 ps-3',
         variant ? variant.className : 'bg-muted'
       )}
+      data-editor-open-context-menu=""
+      data-node-type="callout"
       style={{
         backgroundColor: element.backgroundColor,
-      }}
-      attributes={{
-        ...props.attributes,
-        'data-editor-open-context-menu': true,
       }}
     >
       <div className="group/callout-row flex w-full items-start gap-[0.625em]">
@@ -392,6 +399,7 @@ export function CalloutElement(
             editor={editor}
             element={element}
             hideAuthorChrome={hideAuthorChrome}
+            nodeKey={nodeKey}
             variant={variant}
           />
         </div>
@@ -418,6 +426,7 @@ export function CalloutElement(
               element={element}
               hideAuthorChrome={hideAuthorChrome}
               labelInputRef={actionLabelInputRef}
+              nodeKey={nodeKey}
               setAddingAction={setAddingAction}
             />
           )}
@@ -429,6 +438,7 @@ export function CalloutElement(
           actionsCount={actions.length}
           editor={editor}
           element={element}
+          nodeKey={nodeKey}
           onAddAction={() => setAddingAction(true)}
           onFocusActionInput={() => actionLabelInputRef.current?.focus()}
           variant={variant}
@@ -442,11 +452,13 @@ function CalloutIconPickerButton({
   editor,
   element,
   hideAuthorChrome,
+  nodeKey,
   variant,
 }: {
-  editor: EditorElementProps<typeof CalloutPlugin>['editor'];
+  editor: EditorElementProps['editor'];
   element: CalloutNode;
   hideAuthorChrome: boolean;
+  nodeKey: NodeKey;
   variant: CalloutVariant | undefined;
 }) {
   const [mounted, setMounted] = React.useState(false);
@@ -481,7 +493,7 @@ function CalloutIconPickerButton({
       defaultOpen
       onEmojiSelect={(icon) => {
         editor.update((tx) => {
-          tx.run(SetNodes, { options: { at: element }, props: { icon } });
+          setProps(tx, nodeKey, { icon });
         });
       }}
     >
@@ -498,15 +510,17 @@ function CalloutActionsSection({
   element,
   hideAuthorChrome,
   labelInputRef,
+  nodeKey,
   setAddingAction,
 }: {
   actionCtx: CalloutActionContextValue | null;
   actions: readonly CalloutAction[];
   addingAction: boolean;
-  editor: EditorElementProps<typeof CalloutPlugin>['editor'];
+  editor: EditorElementProps['editor'];
   element: CalloutNode;
   hideAuthorChrome: boolean;
   labelInputRef: React.RefObject<HTMLInputElement | null>;
+  nodeKey: NodeKey;
   setAddingAction: (value: boolean) => void;
 }) {
   const sectionRef = React.useRef<HTMLDivElement>(null);
@@ -559,25 +573,22 @@ function CalloutActionsSection({
     !actionCtx?.onAction
   );
   const actionsSurface = useForeignSurface({
-    at: element,
     exitOnEscape: hideAuthorChrome && !pendingConfirmAction ? false : 'block',
     onExit: () => {
       if (pendingConfirmAction) {
         const actionId = pendingConfirmAction.id;
         setPendingConfirmId(null);
         restoreActionFocus(actionId);
-        return true;
+        return false;
       }
       if (addingAction) {
         setAddingAction(false);
         focusEditor(editor);
-        return true;
+        return false;
       }
-      return false;
+      return true;
     },
-    undo: hideAuthorChrome
-      ? undefined
-      : { focusPolicy: 'preserve', mode: 'host' },
+    undo: hideAuthorChrome ? undefined : 'host',
   });
   const setSectionRef = useComposedRef(sectionRef, actionsSurface.attach);
 
@@ -585,16 +596,13 @@ function CalloutActionsSection({
     try {
       if (next.length === 0) {
         editor.update((tx) => {
-          nodesUnset(tx, 'actions', { at: element });
+          setProps(tx, nodeKey, { actions: null });
         });
         return true;
       }
 
       editor.update((tx) => {
-        tx.run(SetNodes, {
-          options: { at: element },
-          props: { actions: next },
-        });
+        setProps(tx, nodeKey, { actions: next });
       });
       return true;
     } catch {
@@ -654,6 +662,7 @@ function CalloutActionsSection({
       {...actionsSurface.surfaceProps}
       ref={setSectionRef}
       className="mt-3 flex flex-col gap-2 outline-none select-none"
+      data-foreign-surface=""
       data-slot="callout-actions"
       tabIndex={-1}
     >
@@ -866,26 +875,25 @@ function CalloutAppearanceMenu({
   actionsCount,
   editor,
   element,
+  nodeKey,
   onAddAction,
   onFocusActionInput,
   variant,
 }: {
   actionsCount: number;
-  editor: EditorElementProps<typeof CalloutPlugin>['editor'];
+  editor: EditorElementProps['editor'];
   element: CalloutNode;
+  nodeKey: NodeKey;
   onAddAction: () => void;
   onFocusActionInput: () => void;
   variant: CalloutVariant | undefined;
 }) {
   const [open, setOpen] = React.useState(false);
   const picked = React.useRef(false);
-
-  useEditorOverlay(open);
   const { attach: attachMenuSurface, surfaceProps: menuSurfaceProps } =
     useForeignSurface({
-      at: element,
       exitOnEscape: open ? false : 'block',
-      undo: { focusPolicy: 'preserve', mode: 'host' },
+      undo: 'host',
     });
 
   return (
@@ -936,7 +944,7 @@ function CalloutAppearanceMenu({
             className="min-w-0"
             align="end"
             onFinalFocus={(event) => {
-              if (!picked.current || !selectionGet(editor)) return;
+              if (!picked.current || !selectionOf(editor)) return;
 
               event.preventDefault();
               focusEditor(editor);
@@ -952,14 +960,11 @@ function CalloutAppearanceMenu({
 
                 if (next) {
                   editor.update((tx) => {
-                    tx.run(SetNodes, {
-                      options: { at: element },
-                      props: { variant: next.value },
-                    });
+                    setProps(tx, nodeKey, { variant: next.value });
                   });
                 } else {
                   editor.update((tx) => {
-                    nodesUnset(tx, 'variant', { at: element });
+                    setProps(tx, nodeKey, { variant: null });
                   });
                 }
               }}
@@ -992,10 +997,7 @@ function CalloutAppearanceMenu({
               updateColor={(backgroundColor) => {
                 picked.current = true;
                 editor.update((tx) => {
-                  tx.run(SetNodes, {
-                    options: { at: element },
-                    props: { backgroundColor },
-                  });
+                  setProps(tx, nodeKey, { backgroundColor });
                 });
                 setOpen(false);
               }}
@@ -1021,7 +1023,7 @@ function CalloutAppearanceMenu({
                 onSelect={() => {
                   picked.current = true;
                   editor.update((tx) => {
-                    nodesUnset(tx, 'icon', { at: element });
+                    setProps(tx, nodeKey, { icon: null });
                   });
                 }}
               >
@@ -1034,9 +1036,7 @@ function CalloutAppearanceMenu({
                 onSelect={() => {
                   picked.current = true;
                   editor.update((tx) => {
-                    nodesUnset(tx, 'backgroundColor', {
-                      at: element,
-                    });
+                    setProps(tx, nodeKey, { backgroundColor: null });
                   });
                 }}
               >
@@ -1049,7 +1049,7 @@ function CalloutAppearanceMenu({
                 onSelect={() => {
                   picked.current = true;
                   editor.update((tx) => {
-                    nodesUnset(tx, 'actions', { at: element });
+                    setProps(tx, nodeKey, { actions: null });
                   });
                 }}
               >
@@ -1068,7 +1068,6 @@ export const CalloutKit = [
   CalloutPlugin,
   nodeView({
     component: CalloutElement,
-    hydrate: 'eager',
     type: CalloutPlugin.key,
   }),
 ];

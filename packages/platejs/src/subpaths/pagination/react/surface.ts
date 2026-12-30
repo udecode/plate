@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 
+import { getPluginStore, hasPlugin } from '../../../core';
 import {
   formatPaginationPrintCss,
   type PageFlowSource,
@@ -22,7 +23,7 @@ import {
   findVisiblePageRange,
   totalPagesHeight,
 } from '../../../pagination/layout-adapter';
-import { useOptionalEditor } from '../../../react/controller';
+import { useOptionalEditor } from '../../../react/context';
 import { clearEditablePaginationAttrs } from './dom-helpers';
 import { attachPaginationController } from './layout-controller';
 import { PaginationLayoutContext } from './pagination-layout.internal';
@@ -135,12 +136,18 @@ export function PaginationSurface({
       nextIntro: InternalLayoutIntrospector | null = null
     ) => {
       publishHostLayoutState(host, next, nextIntro);
+      if (editor && hasPlugin(editor, 'toc')) {
+        const toc = getPluginStore(editor, 'toc');
+        if (toc.get('layoutIntrospector') !== nextIntro) {
+          toc.set({ layoutIntrospector: nextIntro });
+        }
+      }
       setSnapshot((p) => (samePageLayoutSnapshot(p, next) ? p : next));
       setIntrospector((p) =>
         sameLayoutIntrospector(p, nextIntro) ? p : nextIntro
       );
     },
-    []
+    [editor]
   );
 
   const { internalHostRef: effectiveHostRef, mountedHost } =
@@ -156,23 +163,17 @@ export function PaginationSurface({
 
   const pageCount = snapshot?.pageCount ?? 1;
   const pages = useMemo(() => snapshot?.pages ?? [], [snapshot?.pages]);
-  const visibleRange = useMemo(
-    () =>
-      findVisiblePageRange(
-        pages,
-        scrollWindow.scrollTop,
-        scrollWindow.viewportHeight,
-        PAGE_OVERLAY_OVERSCAN
-      ),
-    [pages, scrollWindow.scrollTop, scrollWindow.viewportHeight]
-  );
-  const visiblePages = useMemo(
-    () =>
-      visibleRange.endIndex < visibleRange.startIndex
-        ? []
-        : pages.slice(visibleRange.startIndex, visibleRange.endIndex + 1),
-    [pages, visibleRange.endIndex, visibleRange.startIndex]
-  );
+  const visiblePages = useMemo(() => {
+    const range = findVisiblePageRange(
+      pages,
+      scrollWindow.scrollTop,
+      scrollWindow.viewportHeight,
+      PAGE_OVERLAY_OVERSCAN
+    );
+    return range.endIndex < range.startIndex
+      ? []
+      : pages.slice(range.startIndex, range.endIndex + 1);
+  }, [pages, scrollWindow.scrollTop, scrollWindow.viewportHeight]);
 
   const chromeInsets = useChromeBandInsets({
     breaksRef,
@@ -339,6 +340,15 @@ export function PaginationSurface({
       }
     : { display: 'contents', ...style };
 
+  const commonOverlay = {
+    enabled,
+    introspector,
+    pageCount,
+    settings,
+    surfaceWidth,
+    totalHeight,
+    visiblePages,
+  };
   const shellElement = React.createElement(
     'div',
     {
@@ -350,31 +360,16 @@ export function PaginationSurface({
       ref: surfaceRef,
       style: shellStyle,
     },
-    React.createElement(PageSurfacesOverlay, {
-      enabled,
-      introspector,
-      pageCount,
-      renderPage,
-      settings,
-      surfaceWidth,
-      totalHeight,
-      visiblePages,
-    }),
+    React.createElement(PageSurfacesOverlay, { ...commonOverlay, renderPage }),
     children,
     React.createElement(PageBreaksOverlay, {
+      ...commonOverlay,
       breaksRef,
       effectivePageGap,
-      enabled,
-      introspector,
-      pageCount,
       printPageTops,
       renderFooter,
       renderFootnotes,
       renderHeader,
-      settings,
-      surfaceWidth,
-      totalHeight,
-      visiblePages,
     })
   );
 

@@ -82,7 +82,7 @@ const ir = compileDocumentIR([
 ]);
 ```
 
-`compileDocumentIR` 接受 `DocumentValue` 或 `readonly Descendant[]`，返回 `CompiledDocumentIR`（`{ blockCount, elementTypes, textLength, version: 1 }`）。
+`compileDocumentIR` 接受 `DocumentJSON` 或 `readonly NodeJSON[]`，返回 `CompiledDocumentIR`（`{ blockCount, elementTypes, textLength, version: 1 }`）。
 
 ## 属性 ID 与描述符检查
 

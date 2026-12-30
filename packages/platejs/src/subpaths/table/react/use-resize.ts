@@ -1,7 +1,7 @@
 import type * as React from 'react';
 import { useCallback, useRef } from 'react';
 
-import { nodeGet, nodeKey } from '../../../core';
+import { elementOf } from '../../../core';
 import {
   type TableElement,
   TableMap,
@@ -9,17 +9,18 @@ import {
   tableCreateResize,
   tableResize,
 } from '../../../features/table';
-import { isTableGridLocked } from '../../../features/table/presentation.internal';
 import { readStoredTableWidths } from '../../../features/table/table-map';
 import {
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
-} from '../../../react/primitives';
+} from '../../../react';
 import {
-  findTablePathByKeyOrElement,
   isRtlDomElement,
+  isTableGridLocked,
+  keyOfElement,
   readAuthoredViewState,
+  resolveTableByKeyOrElement,
   useIsomorphicLayoutEffect,
 } from './dom-utils';
 import {
@@ -42,13 +43,13 @@ export function useResizeGesture({
 }: Omit<TableResizeOptions, 'element'> & { element: TableElement | null }) {
   const editor = useOptionalEditor();
   const readOnly = useEditorReadOnly();
-  const key = element && (editor ? nodeKey(editor, element) : undefined);
+  const key = element && (editor ? keyOfElement(editor, element) : undefined);
   const intent = useEditorSelector(
     (ed) => {
       const state = readAuthoredViewState(ed);
       return state.previewMode ?? (state.suggesting ? 'suggesting' : 'editing');
     },
-    { dependsOn: ['authored'] }
+    { dependsOn: ['configuration', 'document'] }
   );
   const cancel = useRef<(() => void) | null>(null);
   useIsomorphicLayoutEffect(
@@ -65,7 +66,7 @@ export function useResizeGesture({
         !editor ||
         !key ||
         readOnly ||
-        editor.state.readOnly ||
+        editor.readOnly ||
         event.defaultPrevented ||
         !event.isPrimary ||
         event.button !== 0 ||
@@ -75,15 +76,15 @@ export function useResizeGesture({
       ) {
         return false;
       }
-      const entry = findTablePathByKeyOrElement(editor, key);
+      const entry = resolveTableByKeyOrElement(editor, key);
       if (
         !entry ||
-        isTableGridLocked(entry[0]) ||
+        isTableGridLocked(entry.element) ||
         readAuthoredViewState(editor).authoredPreview
       ) {
         return false;
       }
-      const [current, path] = entry;
+      const { element: current, key: tableKey } = entry;
       const isRow = handle.rowIndex !== undefined;
       const scale = getElementTransformScale(table);
       const rawHeight = isRow
@@ -141,8 +142,8 @@ export function useResizeGesture({
       const valid = () =>
         tableRef.current === table &&
         table.isConnected &&
-        !editor.state.readOnly &&
-        nodeGet(editor, path) === current &&
+        !editor.readOnly &&
+        elementOf(editor, tableKey) !== null &&
         !readAuthoredViewState(editor).authoredPreview;
       const { pointerId } = event;
       const move = (ev: PointerEvent) => {
@@ -173,7 +174,7 @@ export function useResizeGesture({
         cancel.current = null;
         try {
           if (ev && valid() && (isRow ? ev.clientY : ev.clientX) !== start) {
-            tableResize(editor, { at: path, ...computeValue(ev) });
+            tableResize(editor, { at: tableKey, ...computeValue(ev) });
           }
         } finally {
           onResizeEnd();

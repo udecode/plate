@@ -1,105 +1,40 @@
 import {
+  compilePlugins,
+  createEditor,
+  type DocumentJSON,
+  type Editor,
+  facet,
+  isElementNode,
+  isTextNode,
+  type NodeJSON,
+  plainTextFacet,
+  type PlainTextEntry,
+  type Plugin,
+  valueOf,
+} from '../../core';
+import {
+  hasLivePendingAuthored,
   hasPendingAuthoredDocument,
   projectAuthoredDocument,
-} from '../../authored/projection';
-import {
-  compilePlugins,
-  type Descendant,
-  type DocumentValue,
-  type Editor,
-  type ElementNode,
-  facet,
-  formatFacet,
-  getPlainText,
-  getPluginStore,
-  isElementNode,
-  isPlugin,
-  isTextNode,
-  type Path,
-  type Plugin,
-  pluginStoreFacet,
-  valueGet,
-} from '../../core';
-import type {
-  PlainTextDocumentOptions,
-  PlainTextSerializeResult,
-} from '../../core/public-types';
+  projectLiveAuthoredDocument,
+} from '../../interchange/authored-projection.internal';
 import {
   assertOptionsObject,
   FORMAT_PROJECTION_REQUIRED_MESSAGE,
-  isLiveEditor,
   resolveFormatProjection,
 } from '../../interchange/conversion-laws';
 
-interface ResolvedPlainTextEncoder {
-  readonly encode: (ctx: {
-    readonly document: DocumentValue;
-    readonly editor?: Editor;
-    readonly node: ElementNode;
-    readonly parent: ElementNode | null;
-    readonly path: Path;
-    readonly pluginState: unknown;
-    readonly root: string;
-  }) => unknown;
-  readonly pluginState: unknown;
+/** Options for serializing a document or editor to plain text. */
+export interface PlainTextDocumentOptions {
+  readonly blockSeparator?: string;
+  readonly plugins?: readonly Plugin[];
+  readonly projection?: 'accepted' | 'proposed' | 'raw';
 }
 
-function resolvePlainTextEncoders(
-  editorSource: Editor | undefined,
-  extraPlugins: readonly unknown[] | undefined
-): Map<string, ResolvedPlainTextEncoder> {
-  const encoders = new Map<string, ResolvedPlainTextEncoder>();
-
-  const registerFromMap = (
-    codecMap: ReadonlyMap<string, unknown> | undefined,
-    ed?: Editor,
-    storeSpecs?: ReadonlyMap<
-      string,
-      {
-        readonly initialState?:
-          | Readonly<Record<string, unknown>>
-          | (() => Readonly<Record<string, unknown>>);
-      }
-    >
-  ) => {
-    if (!codecMap) return;
-    for (const [nodeType, rawCodec] of codecMap) {
-      const codec = rawCodec as
-        | { readonly __key?: string; readonly encode?: unknown }
-        | undefined;
-      if (typeof codec?.encode !== 'function') continue;
-      const storeKey = codec.__key ?? nodeType;
-      const rawInit = !ed ? storeSpecs?.get(storeKey)?.initialState : undefined;
-      const pluginState = ed
-        ? getPluginStore(ed, storeKey).snapshot()
-        : typeof rawInit === 'function'
-          ? rawInit()
-          : rawInit;
-      encoders.set(nodeType, {
-        encode: codec.encode as ResolvedPlainTextEncoder['encode'],
-        pluginState,
-      });
-    }
-  };
-
-  if (editorSource) {
-    registerFromMap(
-      facet(editorSource, formatFacet).get('plainText'),
-      editorSource
-    );
-  }
-  if (Array.isArray(extraPlugins) && extraPlugins.length > 0) {
-    const valid = extraPlugins.filter((p): p is Plugin => isPlugin(p));
-    if (valid.length > 0) {
-      const compiled = compilePlugins(valid);
-      registerFromMap(
-        compiled.getFacet(formatFacet).get('plainText'),
-        undefined,
-        compiled.getFacet(pluginStoreFacet)
-      );
-    }
-  }
-  return encoders;
+/** Result of serializing a document or editor to plain text. */
+export interface PlainTextSerializeResult {
+  readonly data: string;
+  readonly diagnostics: readonly never[];
 }
 
 const PLAIN_TEXT_INLINE_TYPES = new Set([
@@ -121,64 +56,96 @@ const PLAIN_TEXT_INLINE_TYPES = new Set([
   'tag',
 ]);
 
-/** Serializes an editor, document value, or node array into plain text with diagnostics. */
+const isEditorSource = (source: unknown): source is Editor =>
+  typeof source === 'object' &&
+  source !== null &&
+  !Array.isArray(source) &&
+  'doc' in source &&
+  'update' in source &&
+  'state' in source;
+
+function resolvePlainTextRules(
+  editorSource: Editor | undefined,
+  extraPlugins: readonly Plugin[] | undefined
+): ReadonlyMap<string, PlainTextEntry> {
+  const rules = new Map<string, PlainTextEntry>();
+  if (editorSource) {
+    for (const [type, entry] of facet(editorSource, plainTextFacet)) {
+      rules.set(type, entry);
+    }
+  }
+  if (extraPlugins && extraPlugins.length > 0) {
+    const compiled = compilePlugins(extraPlugins);
+    for (const [type, entry] of compiled.getFacet(plainTextFacet)) {
+      rules.set(type, entry);
+    }
+  }
+  return rules;
+}
+
+/** Serializes an editor, document JSON, or node array into plain text without legacy authored bridges. */
 export function serializePlainText(
-  source: Editor | DocumentValue | readonly Descendant[],
+  source: Editor | DocumentJSON | readonly NodeJSON[],
   options?: PlainTextDocumentOptions
 ): PlainTextSerializeResult {
   assertOptionsObject('Plain text serialize', options, true);
+  const rawProjection = options?.projection;
   const projection =
-    options?.projection === 'raw'
-      ? 'raw'
-      : resolveFormatProjection(options?.projection);
-  const editorSource = isLiveEditor(source) ? source : undefined;
-  const doc: DocumentValue | readonly Descendant[] = editorSource
-    ? valueGet(editorSource)
-    : (source as DocumentValue | readonly Descendant[]);
-  const rawDocValue: DocumentValue = Array.isArray(doc)
-    ? { children: doc }
-    : (doc as DocumentValue);
-  if (!projection && hasPendingAuthoredDocument(rawDocValue)) {
+    rawProjection === 'raw' ? 'raw' : resolveFormatProjection(rawProjection);
+  const editorSource = isEditorSource(source) ? source : undefined;
+  const rawDoc: DocumentJSON = editorSource
+    ? valueOf(editorSource)
+    : Array.isArray(source)
+      ? { children: source }
+      : (source as DocumentJSON);
+  const hasLivePending = editorSource
+    ? hasLivePendingAuthored(editorSource)
+    : false;
+  if (!projection && (hasLivePending || hasPendingAuthoredDocument(rawDoc))) {
     throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
   }
-  const docValue: DocumentValue =
-    projection === 'accepted' || projection === 'proposed'
-      ? projectAuthoredDocument(rawDocValue, {
-          projection,
-        }).document
-      : rawDocValue;
-  const list = docValue.children;
+  let docValue = rawDoc;
+  if (projection === 'accepted' || projection === 'proposed') {
+    const base =
+      editorSource && hasLivePending
+        ? projectLiveAuthoredDocument(editorSource, projection)
+        : rawDoc;
+    docValue = projectAuthoredDocument(base, { projection }).document;
+  }
   const sep = options?.blockSeparator ?? '\n';
-  const encoders = resolvePlainTextEncoders(editorSource, options?.plugins);
+  const rules = resolvePlainTextRules(editorSource, options?.plugins);
+  let fallbackState: Editor['state'] | undefined;
+  const resolveState = (): Editor['state'] => {
+    if (editorSource) return editorSource.state;
+    if (!fallbackState) {
+      fallbackState = createEditor({
+        initialValue: docValue,
+        plugins: options?.plugins,
+      }).state;
+    }
+    return fallbackState;
+  };
   const seen = new WeakSet<object>();
-  function serialize(
-    node: Descendant,
-    parent: ElementNode | null,
-    path: Path
-  ): string {
+
+  const serialize = (node: NodeJSON): string => {
     if (isTextNode(node)) return node.text;
     if (!isElementNode(node) || seen.has(node)) return '';
-    const encoder = encoders.get(node.type);
-    if (encoder) {
+    const rule = rules.get(node.type);
+    if (rule) {
       try {
-        const encoded = encoder.encode({
-          document: docValue,
-          ...(editorSource ? { editor: editorSource } : {}),
+        const encoded = rule.encode({
           node,
-          parent,
-          path,
-          pluginState: encoder.pluginState,
-          root: 'main',
+          state: resolveState(),
         });
         if (typeof encoded === 'string') return encoded;
       } catch {
-        // Fall through to child traversal
+        // Fall through to structural text traversal.
       }
     }
     seen.add(node);
     const inline = node.children.some(isTextNode);
     let text = '';
-    for (const [index, child] of node.children.entries()) {
+    for (const child of node.children) {
       if (isTextNode(child)) {
         text += child.text;
         continue;
@@ -192,16 +159,14 @@ export function serializePlainText(
       ) {
         text += '\n';
       }
-      text += serialize(child, node, [...path, index]);
+      text += serialize(child);
     }
     seen.delete(node);
     return text;
-  }
-  const parts = list.map((node, index) =>
-    encoders.size ? serialize(node, null, [index]) : getPlainText([node])
-  );
+  };
+
   return Object.freeze({
-    data: parts.join(sep),
+    data: docValue.children.map(serialize).join(sep),
     diagnostics: Object.freeze([]),
   });
 }

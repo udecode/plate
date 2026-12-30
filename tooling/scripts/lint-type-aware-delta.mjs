@@ -71,7 +71,7 @@ const GENERIC_STEMS = new Set([
   'types',
   'utils',
 ]);
-const ROOT_PACKAGE_SPECS = new Set(['platejs', '@platejs/playwright']);
+const ROOT_PACKAGE_SPECS = new Set(['platejs']);
 const PACKAGE_SUBPATH_INDEX_RE =
   /^packages\/[^/]+\/src\/.+\/index\.[cm]?[jt]sx?$/u;
 const MAX_DELTA_CHANGED = 250;

@@ -1,5 +1,9 @@
-import { type Descendant, isElementNode, isTextNode } from '../../core';
-import { isUnsafeCssValue, isUnsafeStyleAttr } from '../../core/render-spec';
+import {
+  isElementNode,
+  isTextNode,
+  type NodeJSON as Descendant,
+} from '../../core';
+import { isUnsafeCssValue, isUnsafeStyleAttr } from '../../html/engine/spec';
 import { findTopLevelCssColon, splitCssDeclarations } from '../../interchange';
 import { unsafeDiag, unsupportedDiag } from '../diagnostics';
 import {
@@ -223,7 +227,7 @@ const runDecodeRule = (
           ...marks,
           [targetKey]: declaration.value ?? true,
           text: node.value ?? '',
-        },
+        } as Descendant,
       ];
     }
     if (declaration.style) return undefined;
@@ -282,6 +286,36 @@ const runDecodeRule = (
           paragraphType: getMarkdownParagraphType(session.codec.registry),
         }
       );
+    }
+    if (session.mdx && isInline && !isVoid) {
+      const leaves = children.flatMap(leavesOf);
+      if (
+        leaves.length > 0 &&
+        Object.keys(marks).length > 0 &&
+        Object.entries(marks).some(([k, v]) =>
+          leaves.some((l) => !Object.is(l[k], v))
+        )
+      ) {
+        drop(
+          `Markdown tag <${node.name}> cannot carry surrounding marks; they were omitted.`
+        );
+      }
+      const hasVisibleText = leaves.some((l) => l.text.trim().length > 0);
+      if (
+        leaves.length > 0 &&
+        !hasVisibleText &&
+        Object.keys(leaves[0]).some(
+          (k) =>
+            k !== 'text' &&
+            !(k in marks) &&
+            leaves[0][k] !== undefined &&
+            leaves.every((l) => Object.is(l[k], leaves[0][k]))
+        )
+      ) {
+        drop(
+          `Markdown tag <${node.name}> cannot keep inner marks separate from the tag.`
+        );
+      }
     }
     return [
       {
@@ -480,7 +514,7 @@ const decodeIrNode = (
           .map((p) => (p === '\n' ? { text: p } : { ...marks, text: p }))
       : [{ ...marks, text: val }];
   }
-  if (node.type === 'break') return [{ text: '\n' }];
+  if (node.type === 'break') return [{ ...marks, text: '\n' }];
   if (node.type === 'paragraph') {
     const filtered = stripEmptyParagraphMarkers(
       withoutTrailingBr(

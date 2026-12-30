@@ -41,7 +41,7 @@ Plate 先解析插件，再安装 Plate schema 以及这些插件贡献的插件
 | 层级 | 所有者 | 职责 |
 | --- | --- | --- |
 | 结构规则运行时 | 核心运行时 | Break 规则、delete 规则、merge 规则和 normalize 规则。 |
-| `AffinityPlugin` | 核心运行时 | 用于 mark 与内联边界的 `rules.selection`。 |
+| `createEditor` | 核心运行时 | 用于 mark 与内联边界的 `rules.selection`。 |
 | 功能插件 | 功能包 | 标题、提示框、列表、链接、表格、mark 及其他节点的默认规则。 |
 | 应用插件 | 你的应用 | 本地规则、显式事务命令以及 Plate 命令或修正插件。 |
 
@@ -77,25 +77,53 @@ Plate 按以下顺序检查当前块并处理各种情况：
 对于常规拆分后不应保留原类型的块，使用 `splitReset`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  HeadingPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  override,
+  setBlock,
+} from 'platejs';
 
-export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: {
-      splitReset: true,
-    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+export const AppHeadingPlugin = definePlugin({
+  key: 'appHeading',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      const result = next();
+      if (blockOf(tx)?.node.type === HeadingPlugin.key) {
+        setBlock(tx, { type: 'paragraph' });
+      }
+      return result;
+    }),
+  ],
+});
 ```
 
 对于需要在退出前插入软换行的容器类块，使用 `lineBreak` 和 `deleteExit`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
-import { withReactExtensions } from 'platejs/react';
+import {
+  CalloutPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  override,
+} from 'platejs';
 
-export const AppCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { break: {
-      default: 'lineBreak',
-      empty: 'reset',
-      emptyLineEnd: 'deleteExit',
-    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
+export const AppCalloutPlugin = definePlugin({
+  key: 'appCallout',
+  requires: [CalloutPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      if (blockOf(tx)?.node.type === CalloutPlugin.key) {
+        return next({ soft: true });
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
 该提示框在提示框内部保持常规 Enter 换行，空提示框会重置为段落，并在末尾空行后退出。
@@ -116,39 +144,76 @@ Plate 按以下顺序检查折叠选区的 `deleteBackward`：
 对于在合并到前一个块之前应先变为段落的格式化文本块，使用 `start: 'reset'`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  Delete,
+  HeadingPlugin,
+  blockOf,
+  definePlugin,
+  override,
+  setBlock,
+} from 'platejs';
 
-export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { delete: {
-      start: 'reset',
-    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+export const AppHeadingPlugin = definePlugin({
+  key: 'appHeadingDelete',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(Delete, ({ input, next, tx }) => {
+      if (
+        input.backward &&
+        blockOf(tx)?.node.type === HeadingPlugin.key
+      ) {
+        setBlock(tx, { type: 'paragraph' });
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
 对于需要向父级提升一层的嵌套块，使用 `start: 'lift'`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { schema, editingRuleFacet, provide, schemaContribution } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import {
+  Delete,
+  blockOf,
+  definePlugin,
+  lift,
+  override,
+  schemaContribution,
+} from 'platejs';
 
-export const QuoteItemPlugin = definePlugin({ key: 'quoteItem', build() { return [schemaContribution({
-    element: {
-      content: schema.content.text({ default: 'text', min: 1 }),
-      type: 'quote_item',
-    },
-  }, 'quoteItem'), provide(editingRuleFacet, { pluginKey: 'quoteItem', rules: {
-    delete: {
-      start: 'lift',
-    },
-  }, type: 'quoteItem' })]; } });
+export const QuoteItemPlugin = definePlugin({
+  key: 'quoteItem',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text*',
+          type: 'quote_item',
+        },
+      },
+      'quoteItem'
+    ),
+    override(Delete, ({ input, next, tx }) => {
+      const block = blockOf(tx);
+      if (input.backward && block?.node.type === 'quote_item') {
+        lift(tx, block);
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
-当选区跨越多个块时，Plate 会删除选中的内容，然后在末尾边界调用 `nodesMerge(tx, ...)`。这意味着跨块删除仍会进入下方的合并流水线。
+当选区跨越多个块时，Plate 会删除选中的内容，然后在末尾边界调用 `replace(tx, ...)`。这意味着跨块删除仍会进入下方的合并流水线。
 
 ## 合并行为
 
 合并行为决定两个节点是否可以连接，以及边界处的空节点是否应该消失。
 
-`nodesMerge(tx, ...)` 在应用合并前会先评估 Plate 的 `editingRuleFacet` 合并规则（`rules.merge.removeEmpty`）。当满足以下条件时，它会跳过移除空块：前一个块为空且填充了必需的 `schema.content.prefix` 插槽（例如标题）；下一个兄弟节点的内容原样即可匹配该插槽且无需构建必需的块；且本次更新没有把空块移入或替换进该插槽。下一个兄弟节点只能包含文本和内联元素，不能拥有内容根，两个块都不能是 void、atom 或只读，并且空的下一个兄弟节点必须携带该空块的文本属性。此时空块会保留其插槽并接管内容。安装有 [`AuthoredPlugin`](/cn/docs/authored-changes) 的编辑器仍会评估合并规则。Plate 的合并规则策略还添加了三条重要守卫：
+`replace(tx, ...)` 在应用合并前会先评估 Plate 的 `commandFacet` 合并规则（`rules.merge.removeEmpty`）。当满足以下条件时，它会跳过移除空块：前一个块为空且填充了必需的 `schema.content.prefix` 插槽（例如标题）；下一个兄弟节点的内容原样即可匹配该插槽且无需构建必需的块；且本次更新没有把空块移入或替换进该插槽。下一个兄弟节点只能包含文本和内联元素，不能拥有内容根，两个块都不能是 void、atom 或只读，并且空的下一个兄弟节点必须携带该空块的文本属性。此时空块会保留其插槽并接管内容。安装有 [`AuthoredPlugin`](/cn/docs/authored-changes) 的编辑器仍会评估合并规则。Plate 的合并规则策略还添加了三条重要守卫：
 
 | 情况 | 行为 |
 | --- | --- |
@@ -159,23 +224,25 @@ export const QuoteItemPlugin = definePlugin({ key: 'quoteItem', build() { return
 对于段落和标题等文本类块，使用 `removeEmpty: true`。位于必需标题插槽中的标题会保留该插槽。在标题开头按 Enter 后，按一次 `Backspace` 即可将拆分出的标题重新合并回标题中。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import { Delete, HeadingPlugin, definePlugin, override } from 'platejs';
 
-export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { merge: {
-      removeEmpty: true,
-    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+export const AppHeadingMergePlugin = definePlugin({
+  key: 'appHeadingMerge',
+  requires: [HeadingPlugin],
+  build: () => [override(Delete, ({ next }) => next())],
+});
 ```
 
 对于拥有布局、子节点或包装器的结构化节点，保持 `removeEmpty: false`。表格、行、单元格、列和提示框不应因为合并跨越其边界而消失。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
-import { withReactExtensions } from 'platejs/react';
+import { CalloutPlugin, Delete, definePlugin, override } from 'platejs';
 
-export const StableCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { merge: {
-      removeEmpty: false,
-    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
+export const StableCalloutPlugin = definePlugin({
+  key: 'stableCallout',
+  requires: [CalloutPlugin],
+  build: () => [override(Delete, ({ next }) => next())],
+});
 ```
 
 <Callout>
@@ -189,12 +256,19 @@ export const StableCalloutPlugin = withReactExtensions(CalloutPlugin, () => [pro
 对于没有文本内容就不应存在的元素，使用 `normalize.removeEmpty`。链接采用这种配置，因为空链接没有可编辑的意义。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { LinkPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import { LinkPlugin, correctionFacet, definePlugin, provide } from 'platejs';
 
-export const AppLinkPlugin = withReactExtensions(LinkPlugin, () => [provide(editingRuleFacet, { normalize: {
-      removeEmpty: true,
-    }, pluginKey: LinkPlugin.key, type: LinkPlugin.key })]);
+export const AppLinkPlugin = definePlugin({
+  key: 'appLinkNormalize',
+  requires: [LinkPlugin],
+  build: () => [
+    provide(correctionFacet, {
+      check: () => [],
+      id: 'app-link-normalize',
+      type: LinkPlugin.key,
+    }),
+  ],
+});
 ```
 
 保持规范化规则简单明了。如果节点需要更丰富的结构修复，编写收敛的 Plate 修正函数（correction），并通过构造器的根字段 `corrections` 贡献它，使行为显式且可测试。
@@ -237,8 +311,8 @@ export const AppLinkPlugin = withReactExtensions(LinkPlugin, () => [provide(edit
 | `rules.merge` | 核心规则引擎与功能插件定义 | [插件规则](/cn/docs/plugin-rules#rulesmerge) |
 | `rules.normalize` | 核心规则引擎与功能插件定义 | [插件规则](/cn/docs/plugin-rules#rulesnormalize) |
 | `rules.selection` | Affinity 核心插件与功能插件定义 | [插件规则](/cn/docs/plugin-rules#rulesselection) |
-| `nodesMerge(tx, ...)` | Plate 事务动词 | [Transforms](/cn/docs/api/editor-transforms#动词分组) |
-| `editingRuleFacet` | 收集声明式换行、合并、规范化与选区规则的 facet | [插件规则](/cn/docs/plugin-rules#rulesmerge) |
+| `replace(tx, ...)` | Plate 事务动词 | [Transforms](/cn/docs/api/editor-transforms#动词分组) |
+| `commandFacet` | 收集声明式换行、合并、规范化与选区规则的 facet | [插件规则](/cn/docs/plugin-rules#rulesmerge) |
 | `tableMerge(tx)` | 表格功能包 | [表格](/cn/docs/table#编辑行为) |
 
 ## 修正时机
@@ -247,12 +321,16 @@ export const AppLinkPlugin = withReactExtensions(LinkPlugin, () => [provide(edit
 
 每个修正函数都声明可能使规则失效的节点事件：`children`、`content` 或 `properties`。修正从变更范围开始。后续相关写入会将受影响的条目加入有界工作列表，因此局部编辑无需全文档扫描。每个修正都必须收敛，并使用事务方法修复具体违规。
 
-使用 `nodesUnset(tx, 'url', { at })` 删除可选字段。合法的属性值由已安装的 schema 决定。导入的 `DocumentChange` 值必须通过该 schema 的校验，不会被接收用于后续延迟修复。
+使用 `setProps(tx, 'url', { at })` 删除可选字段。合法的属性值由已安装的 schema 决定。导入的 `Change` 值必须通过该 schema 的校验，不会被接收用于后续延迟修复。
 
 ### 全文档修复
 
 ```ts
-editor.update((tx) => { valueRepair(tx); });
+import { rootsReplace, valueOf } from 'platejs';
+
+editor.update((tx) => {
+  rootsReplace(tx, undefined, valueOf(editor).children);
+});
 ```
 
 当加载的数据或已安装的修正函数需要全根（all-root）维护扫描时调用该方法。它会启动一次跳过历史记录的更新，扫描主文档和命名根，若值已处于规范状态则不发布任何提交。它不能在另一个更新内部运行。常规功能命令使用变更范围收尾机制。

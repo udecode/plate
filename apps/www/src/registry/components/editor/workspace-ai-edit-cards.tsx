@@ -418,7 +418,7 @@ export function AppliedEditStaticSummary({
 
 export function AppliedEditLiveSummary({
   activePageId,
-  agentId,
+  agentId: _agentId,
   blocks,
   editor,
   isLatestForPage,
@@ -433,25 +433,19 @@ export function AppliedEditLiveSummary({
 }) {
   const onPage = activePageId === (outcome.pageId ?? activePageId);
   const hasPendingChanges = useEditorSelector(
-    editor,
     (current) =>
-      hasPlugin(current, AuthoredPlugin) &&
-      authoredChanges(current, { limit: 1 }).items.length > 0,
-    { dependsOn: 'authored' }
+      hasPlugin(current, AuthoredPlugin) && authoredChanges(current).length > 0,
+    { dependsOn: ['document', 'configuration'], editor }
   );
   const view = useEditorSelector(
-    editor,
     (current) =>
       hasPlugin(current, AuthoredPlugin) ? authoredView(current) : null,
-    { dependsOn: 'authored' }
+    { editor }
   );
   const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');
   const viewIntent = view && 'intent' in view ? view.intent : null;
   const [showPanel, setShowPanel] = React.useState(false);
-  const { canUndo, undo } = useEditorHistory({
-    editor,
-    filter: { authors: [agentId] },
-  });
+  const { canUndo, undo } = useEditorHistory({ editor });
 
   React.useEffect(() => {
     if (viewIntent) lastIntentRef.current = viewIntent;
@@ -465,7 +459,9 @@ export function AppliedEditLiveSummary({
     hasPendingChanges &&
     view !== null;
   const edits = liveView ? [] : (outcome.edits ?? []);
-  const showingChanges = liveView ? !('preview' in view) : showPanel;
+  const showingChanges = liveView
+    ? view.mode === 'all' || view.mode === 'active'
+    : showPanel;
   const toggleChanges = () => {
     if (!liveView) {
       setShowPanel((current) => !current);
@@ -476,8 +472,8 @@ export function AppliedEditLiveSummary({
     authoredSetView(
       editor,
       showingChanges
-        ? { preview: 'proposed' }
-        : { intent: lastIntentRef.current }
+        ? { mode: 'accepted' }
+        : { intent: lastIntentRef.current, mode: 'all' }
     );
   };
   const canToggle = liveView || edits.length > 0;

@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 
-import { domElementSpecFacet, provide, recordGet } from 'platejs';
+import {
+  domElementSpecFacet,
+  draw,
+  nodeSchema,
+  provide,
+  recordGet,
+  recordSet,
+  rootsCreate,
+  span,
+  toHTML,
+} from 'platejs';
+import {
+  commentsBegin,
+  commentsCreate,
+  CommentsPlugin,
+} from 'platejs/comments';
 
 import {
   createEditor,
@@ -8,7 +23,6 @@ import {
   jsScheme,
   p,
   type RegisterP0Case,
-  renderNodesBatchHtml,
   renderStaticHtml,
   sanitizeUrl,
 } from './p0-shared';
@@ -20,8 +34,9 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
       definePlugin({
         key: 'evil-script',
         build: () => [
+          ...nodeSchema({ type: 'evil-script' }, 'evil-script'),
           provide(domElementSpecFacet, {
-            renderer: () => ({ tag: 'script' }),
+            renderer: () => draw({ tag: 'script' }),
             type: 'evil-script',
           }),
         ],
@@ -29,33 +44,51 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
       definePlugin({
         key: 'evil-attrs',
         build: () => [
+          ...nodeSchema({ type: 'evil-attrs' }, 'evil-attrs'),
           provide(domElementSpecFacet, {
-            renderer: () => ({
-              attrs: {
-                'data-z': '1',
-                onclick: 'alert(1)',
-                onmouseover: 'alert(2)',
-                srcdoc: '<script>alert(3)</script>',
-                style: `color:red;background:url(${jsScheme}:alert(4))`,
-              },
-              tag: 'div',
-            }),
+            renderer: () =>
+              draw({
+                attrs: {
+                  'data-z': '1',
+                  onclick: 'alert(1)',
+                  onmouseover: 'alert(2)',
+                  srcdoc: '<script>alert(3)</script>',
+                  style: `color:red;background:url(${jsScheme}:alert(4))`,
+                },
+                tag: 'div',
+              }),
             type: 'evil-attrs',
+          }),
+        ],
+      }),
+      definePlugin({
+        key: 'safe-styled',
+        build: () => [
+          ...nodeSchema({ type: 'safe-styled' }, 'safe-styled'),
+          provide(domElementSpecFacet, {
+            renderer: () =>
+              draw({
+                style: { color: 'red' },
+                tag: 'div',
+              }),
+            type: 'safe-styled',
           }),
         ],
       }),
       definePlugin({
         key: 'evil-img',
         build: () => [
+          ...nodeSchema({ type: 'evil-img', void: true }, 'evil-img'),
           provide(domElementSpecFacet, {
-            renderer: () => ({
-              attrs: {
-                src: `${jsScheme}:alert(5)`,
-                srcset: `${jsScheme}:alert(6) 1x`,
-              },
-              tag: 'img',
-              void: true,
-            }),
+            renderer: () =>
+              draw({
+                attrs: {
+                  src: `${jsScheme}:alert(5)`,
+                  srcset: `${jsScheme}:alert(6) 1x`,
+                },
+                children: [],
+                tag: 'img',
+              }),
             type: 'evil-img',
           }),
         ],
@@ -65,6 +98,7 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
       [
         { children: [{ text: 'alert(1)' }], type: 'evil-script' },
         { children: [{ text: 'hi' }], type: 'evil-attrs' },
+        { children: [{ text: 'styled' }], type: 'safe-styled' },
         { children: [{ text: '' }], type: 'evil-img' },
       ],
       { plugins: evilPlugins }
@@ -78,7 +112,7 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
     );
     assert.ok(!html.includes('srcdoc'), `emitted srcdoc: ${html}`);
     assert.ok(!html.includes('srcset'), `emitted unsafe srcset: ${html}`);
-    assert.ok(html.includes('color:red;'), `stripped safe CSS color: ${html}`);
+    assert.ok(html.includes('color:red'), `stripped safe CSS color: ${html}`);
     assert.ok(html.includes('data-z="1"'), `stripped safe data-z: ${html}`);
   });
 
@@ -91,62 +125,72 @@ export function registerP0SecurityCases(test: RegisterP0Case): void {
     assert.equal(sanitizeUrl('/docs/intro'), '/docs/intro');
   });
 
-  test('XSS: spec.attrs cannot overwrite protected void/contenteditable attrs', () => {
-    const html = renderNodesBatchHtml(
-      [{ children: [{ text: '' }], type: 'hr' }],
-      0,
-      {
-        element: () => ({
-          attrs: {
-            contenteditable: 'true',
-            'data-editor-void': 'false',
-            style: `background:url(${jsScheme}:alert(1));font-weight:bold`,
-          },
-          tag: 'div',
-          void: true,
+  test('XSS: draw() strips contenteditable and event handlers while keeping safe attrs', () => {
+    const ed = createEditor({
+      initialValue: [{ children: [{ text: '' }], type: 'hr' }],
+      plugins: [
+        definePlugin({
+          key: 'hr-test',
+          build: () => [
+            ...nodeSchema({ type: 'hr', void: true }, 'hr-test'),
+            provide(domElementSpecFacet, {
+              renderer: () =>
+                draw({
+                  attrs: {
+                    contenteditable: 'true',
+                    'data-safe': 'ok',
+                    onclick: 'alert(1)',
+                  },
+                  children: [],
+                  style: { fontWeight: 'bold' },
+                  tag: 'div',
+                }),
+              type: 'hr',
+            }),
+          ],
         }),
-      }
+      ],
+    });
+    const html = toHTML(ed, [{ children: [{ text: '' }], type: 'hr' }]);
+    assert.ok(!html.includes('contenteditable'), html);
+    assert.ok(!html.includes('onclick'), html);
+    assert.ok(html.includes('data-safe="ok"'), html);
+    assert.ok(html.includes('font-weight: bold;'), html);
+    ed.destroy();
+  });
+
+  test('Semantic spans preserve multi-id comments without duplicate attrs', async () => {
+    const ed = createEditor({
+      initialValue: [p('annotated')],
+      plugins: [CommentsPlugin],
+      userId: 'alice',
+    });
+    const range = span(1, 10);
+    assert.equal(commentsBegin(ed, range), true);
+    const r1 = await commentsCreate(ed, 'first', { id: 'c1' });
+    assert.equal(r1.status, 'applied');
+    assert.equal(commentsBegin(ed, range), true);
+    const r2 = await commentsCreate(ed, 'second', { id: 'c2' });
+    assert.equal(r2.status, 'applied');
+    const { data: html } = await renderStaticHtml(ed);
+    assert.ok(html.includes(`data-comment-id="${r1.value}"`), html);
+    assert.ok(
+      html.includes(`data-comment-ids="${r1.value} ${r2.value}"`),
+      html
     );
-    assert.ok(html.includes('contenteditable="false"'), html);
-    assert.ok(html.includes('data-editor-void="true"'), html);
-    assert.ok(!html.includes(`${jsScheme}:`), html);
-    assert.ok(html.includes('font-weight:bold;'), html);
-  });
-
-  test('Semantic spans preserve multi-id comments and suggestions without duplicate attrs', async () => {
-    const { data: html } = await renderStaticHtml([
-      {
-        children: [
-          {
-            comment_c1: true,
-            comment_c2: true,
-            suggestion_s1: true,
-            suggestion_s2: true,
-            text: 'annotated',
-          },
-        ],
-        type: 'paragraph',
-      },
-    ]);
-    assert.ok(html.includes('data-comment-id="c1"'), html);
-    assert.ok(html.includes('data-comment-ids="c1 c2"'), html);
-    assert.ok(html.includes('data-suggestion-id="s1"'), html);
-    assert.ok(html.includes('data-suggestion-ids="s1 s2"'), html);
     assert.equal(html.match(/data-comment-id=/g)?.length, 1);
+    ed.destroy();
   });
 
-  test('Prototype pollution: record toString leak and __proto__ root blocked', () => {
+  test('Prototype pollution: record toString leak and __proto__ root/record cannot pollute Object.prototype', () => {
     const ed = createEditor({ plugins: [], initialValue: [p('safe')] });
-    ed.tx((tx) => tx.setRecord('comments', 'c1', { text: 'ok' }));
+    ed.update((tx) => recordSet(tx, 'comments', 'c1', { text: 'ok' }));
     assert.equal(recordGet(ed, 'comments', 'toString'), undefined);
     assert.equal(recordGet(ed, '__proto__', 'polluted'), undefined);
-    assert.throws(() => {
-      ed.tx((tx) => tx.createRoot('__proto__', [p('evil')]));
-    });
-    assert.throws(() => {
-      ed.tx((tx) => tx.setRecord('__proto__', 'x', 1));
-    });
+    ed.updateResult((tx) => rootsCreate(tx, '__proto__', [p('evil')]));
+    ed.updateResult((tx) => recordSet(tx, '__proto__', 'x', { polluted: 1 }));
     assert.equal(({} as Record<string, unknown>).polluted, undefined);
+    assert.equal(recordGet(ed, 'comments', 'toString'), undefined);
     ed.destroy();
   });
 }

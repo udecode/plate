@@ -4,20 +4,22 @@ import { type AddGoldenCase, p } from './helpers';
 
 export function registerCollabReactGoldenCases(add: AddGoldenCase): void {
   // GROUP 7: React Portals, Static Serialization & Sync/Collab Convergence (25 tests)
-  add('static', 'serializes plain paragraph to HTML', (d) => {
-    const html = d.serializeStaticHtml([p('Hello Static')]);
+  add('static', 'serializes plain paragraph to HTML', async (d) => {
+    const html = await d.serializeStaticHtml([p('Hello Static')]);
     assert.ok(html.includes('Hello Static'));
     assert.ok(html.includes('<p'));
   });
 
-  add('static', 'escapes XSS script tags in static HTML', (d) => {
-    const html = d.serializeStaticHtml([p('<script>alert("xss")</script>')]);
+  add('static', 'escapes XSS script tags in static HTML', async (d) => {
+    const html = await d.serializeStaticHtml([
+      p('<script>alert("xss")</script>'),
+    ]);
     assert.equal(html.includes('<script>'), false);
     assert.ok(html.includes('&lt;script&gt;'));
   });
 
-  add('static', 'serializes bold and italic marks', (d) => {
-    const html = d.serializeStaticHtml([
+  add('static', 'serializes bold and italic marks', async (d) => {
+    const html = await d.serializeStaticHtml([
       {
         children: [
           { bold: true, text: 'Strong' },
@@ -30,14 +32,18 @@ export function registerCollabReactGoldenCases(add: AddGoldenCase): void {
     assert.ok(html.includes('Em'));
   });
 
-  add('static', 'serializes multiple blocks in document order', (d) => {
-    const html = d.serializeStaticHtml([p('Alpha'), p('Beta'), p('Gamma')]);
+  add('static', 'serializes multiple blocks in document order', async (d) => {
+    const html = await d.serializeStaticHtml([
+      p('Alpha'),
+      p('Beta'),
+      p('Gamma'),
+    ]);
     assert.ok(html.indexOf('Alpha') < html.indexOf('Beta'));
     assert.ok(html.indexOf('Beta') < html.indexOf('Gamma'));
   });
 
-  add('static', 'serializes named root independently', (d) => {
-    const html = d.serializeStaticHtml(
+  add('static', 'serializes named root independently', async (d) => {
+    const html = await d.serializeStaticHtml(
       {
         children: [p('Main Body')],
         roots: { footer: [p('Footer Note')] },
@@ -49,9 +55,9 @@ export function registerCollabReactGoldenCases(add: AddGoldenCase): void {
   });
 
   for (let i = 0; i < 5; i += 1) {
-    add('static', `static HTML escape fuzz #${i + 1}`, (d) => {
+    add('static', `static HTML escape fuzz #${i + 1}`, async (d) => {
       const dangerous = `a < b & c > d "quote" 'apos' #${i}`;
-      const html = d.serializeStaticHtml([p(dangerous)]);
+      const html = await d.serializeStaticHtml([p(dangerous)]);
       assert.ok(html.includes('&lt;'));
       assert.ok(html.includes('&amp;'));
       assert.ok(html.includes('&gt;'));

@@ -46,7 +46,7 @@ npm install platejs
 ### React
 
 ```tsx
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import {
   BoldPlugin,
   ItalicPlugin,
@@ -56,7 +56,7 @@ import {
   useCreateEditor,
 } from 'platejs/react';
 
-const initialValue: Value = [
+const initialValue: NodeJSON[] = [
   {
     type: 'paragraph',
     children: [

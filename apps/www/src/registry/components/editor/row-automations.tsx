@@ -9,13 +9,13 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type Descendant,
+  byId,
+  elementOf,
   isElementNode,
-  nodeText,
-  childrenGet,
-  nodesById,
-  nodesReplaceChildren,
-  updateResult,
+  type NodeJSON,
+  type NodeKey,
+  replace,
+  valueOf,
 } from 'platejs';
 import {
   evaluateCronRules,
@@ -50,6 +50,9 @@ import {
   RUN_STATUS_TONE,
 } from './row-automations-shell';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 export type { RowAutomationColumnDef } from './row-automations-shell';
 
 type RowValues = Readonly<Record<string, RowScalarValue>>;
@@ -77,10 +80,10 @@ const parseCell = (
   return trimmed;
 };
 
-const findTable = (children: readonly Descendant[]) =>
+const findTable = (children: readonly NodeJSON[]) =>
   children.find((node) => isElementNode(node) && node.type === 'table');
 
-const isHeaderRow = (tr: Descendant): boolean =>
+const isHeaderRow = (tr: NodeJSON): boolean =>
   isElementNode(tr) &&
   tr.children.length > 0 &&
   tr.children.every(
@@ -91,7 +94,7 @@ const isHeaderRow = (tr: Descendant): boolean =>
 
 // Reads the table's data rows by their durable `tr.id`, one value per column.
 const readTableValues = (
-  table: Descendant | undefined,
+  table: NodeJSON | undefined,
   columns: readonly RowAutomationColumnDef[]
 ) => {
   const values = new Map<string, RowValues>();
@@ -522,7 +525,7 @@ export function RowAutomationsWorkbench({
   tableTitle?: string;
 }) {
   const editor = useEditor();
-  const table = useEditorSelector((ed) => findTable(childrenGet(ed)), {
+  const table = useEditorSelector((ed) => findTable(valueOf(ed).children), {
     dependsOn: 'document',
   });
   const [meta, setMeta] = React.useState(initialRows);
@@ -583,15 +586,15 @@ export function RowAutomationsWorkbench({
 
     if (unlocks.length > 0) {
       let missingUnlockTarget = false;
-      const unlocked = updateResult(editor, (tx) => {
+      const unlocked = editor.updateResult((tx) => {
         for (const [, after] of unlocks) {
-          const entry = nodesById(tx, after.id);
+          const key = byId(tx, after.id);
 
-          if (!entry) {
+          if (!key) {
             missingUnlockTarget = true;
             return;
           }
-          unlockNodes(tx, { at: entry.key });
+          unlockNodes(tx, { at: key });
         }
       });
 
@@ -603,16 +606,28 @@ export function RowAutomationsWorkbench({
 
     let mutatedEditor = false;
     let missingTarget = false;
-    const written = updateResult(editor, (tx) => {
+    const written = editor.updateResult((tx) => {
       for (const [before, after] of pairs) {
-        const entry = nodesById(tx, after.id);
+        const rowKey = byId(tx, after.id);
+        const entry = rowKey ? elementOf(tx, rowKey) : null;
 
         if (!entry || !isElementNode(entry.node)) {
           missingTarget = true;
           return;
         }
+        const cellKeys: NodeKey[] = [];
+        for (const [key, at] of tx.state.doc.nodes({
+          anchor: { assoc: 1, pos: entry.at, root: entry.root },
+          focus: { assoc: -1, pos: entry.end, root: entry.root },
+        })) {
+          if (key === entry.key) continue;
+          if (tx.state.doc.resolve(at).at(-1)?.key === entry.key) {
+            cellKeys.push(key);
+          }
+        }
         columns.forEach((column, index) => {
-          if (index >= entry.node.children.length) return;
+          const cellKey = cellKeys[index];
+          if (!cellKey || index >= entry.node.children.length) return;
           const text = formatRowCellValue(
             column.kind,
             after.values[column.key]
@@ -623,11 +638,15 @@ export function RowAutomationsWorkbench({
           ) {
             return;
           }
+          const cell = elementOf(tx, cellKey);
+          if (!cell) return;
           mutatedEditor = true;
-          nodesReplaceChildren(
+          replace(
             tx,
-            [{ children: [{ text }], type: 'paragraph' }],
-            { at: [...entry.path, index] }
+            cell.at + 1,
+            Math.max(cell.at + 1, cell.end - 1),
+            cell.root,
+            [{ children: [{ text }], type: 'paragraph' }]
           );
         });
         if (!before.locked && after.locked) {
@@ -637,7 +656,10 @@ export function RowAutomationsWorkbench({
       }
     });
 
-    seenRef.current = readTableValues(findTable(childrenGet(editor)), columns);
+    seenRef.current = readTableValues(
+      findTable(valueOf(editor).children),
+      columns
+    );
     if (
       missingTarget ||
       written.status === 'refused' ||
@@ -646,9 +668,9 @@ export function RowAutomationsWorkbench({
       if (unlocks.length > 0) {
         editor.update((tx) => {
           for (const [, after] of unlocks) {
-            const entry = nodesById(tx, after.id);
+            const key = byId(tx, after.id);
 
-            if (entry) lockNodes(tx, { at: entry.key });
+            if (key) lockNodes(tx, { at: key });
           }
         });
       }

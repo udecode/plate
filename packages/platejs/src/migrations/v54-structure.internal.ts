@@ -1,13 +1,13 @@
+import type { ElementNode } from '../core';
 import {
-  MAIN_ROOT_KEY,
+  type Descendant,
   isElementNode,
   isTextNode,
-  pathEquals,
-  type Descendant,
-  type ElementNode,
+  MAIN_ROOT_KEY,
   type Path,
+  pathEquals,
   type Point,
-} from '../core';
+} from './detached.internal';
 import type { Value } from './envelope.internal';
 import { parseLegacyDateValue } from './schema-plugins.internal';
 import {
@@ -84,8 +84,12 @@ const normColGroup = (
           : undefined;
       const cw = parseColWidth(c.width);
       if (cw !== undefined && lw !== undefined && Math.abs(cw - lw) > 1e-6) {
+        const widthDesc =
+          typeof c.width === 'string' || typeof c.width === 'number'
+            ? String(c.width)
+            : JSON.stringify(c.width);
         v54Fail(
-          `collision at ${loc}.children.${i}: layout width "${lw}%" conflicts with property "width" value "${String(c.width)}".`
+          `collision at ${loc}.children.${i}: layout width "${lw}%" conflicts with property "width" value "${widthDesc}".`
         );
       }
       return cw ?? lw ?? fb;
@@ -133,7 +137,7 @@ const normBorders = (el: ElementNode): ElementNode => {
       return [[dir, nb]];
     })
   );
-  return changed ? { ...el, borders: out } : el;
+  return changed ? ({ ...el, borders: out } as ElementNode) : el;
 };
 
 const migrateLineHeight = (v: unknown) => {
@@ -301,7 +305,7 @@ const createNormalizer = (
         }
         return;
       }
-      el = { ...el, [key]: val };
+      el = { ...el, [key]: val } as ElementNode;
     };
 
     if (dateType && el.type === dateType) {
@@ -437,10 +441,12 @@ const createNormalizer = (
     }
     if (
       declares(declared.textAlign, el.type, 'textAlign', ctx) &&
-      Object.hasOwn(el, 'textAlign') &&
-      !TEXT_ALIGNS.has(String(Reflect.get(el, 'textAlign')))
+      Object.hasOwn(el, 'textAlign')
     ) {
-      drop('textAlign');
+      const align = Reflect.get(el, 'textAlign');
+      if (typeof align !== 'string' || !TEXT_ALIGNS.has(align)) {
+        drop('textAlign');
+      }
     }
     if (
       declares(declared.lineHeight, el.type, 'lineHeight', ctx) &&

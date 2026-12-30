@@ -27,11 +27,12 @@ import {
   TableOfContentsIcon,
 } from 'lucide-react';
 import {
+  blockOf,
   blockquoteInsert,
   BlockquotePlugin,
-  blocksInsert,
   calloutInsert,
   CalloutPlugin,
+  caretInto,
   codeBlockInsert,
   CodeBlockPlugin,
   columnGroupInsert,
@@ -42,7 +43,6 @@ import {
   DetailsPlugin,
   equationInsert,
   EquationPlugin,
-  focusEditor as plateFocusEditor,
   footnoteInsert,
   FootnotePlugin,
   hasPlugin,
@@ -52,20 +52,18 @@ import {
   HorizontalRulePlugin,
   inlineEquationInsert,
   InlineEquationPlugin,
+  insertBlocks,
   listInsert,
   ListPlugin,
-  nodesBlock,
   ParagraphPlugin,
-  pathNext,
   pluginElementType,
   PLUGINS,
-  type PluginTransaction,
-  schemaCanPlace,
-  selectionGet,
-  selectionRoot,
+  selectionOf,
   tocInsert,
   TocPlugin,
+  type Transaction,
 } from 'platejs';
+import { focusEditor as plateFocusEditor } from 'platejs/dom';
 import { BoardPlugin, boardInsert } from 'platejs/labs/board';
 import {
   ImagePlugin,
@@ -110,7 +108,7 @@ import {
   useLocalMediaUrlDialog,
 } from './media-url-dialog';
 
-type CanTransaction = PluginTransaction;
+type CanTransaction = Transaction;
 
 type Item = {
   icon: React.ReactNode;
@@ -147,15 +145,24 @@ function getGroups(
       icon: <PilcrowIcon />,
       label: 'Paragraph',
       value: PLUGINS.paragraph,
-      insert: (tx) =>
-        blocksInsert(
+      insert: (tx) => {
+        const current = blockOf(tx);
+        if (!current) return false;
+        const nextPos = current.end + 1;
+        insertBlocks(
           tx,
-          {
-            children: [{ text: '' }],
-            type: pluginElementType(editor, ParagraphPlugin),
-          },
-          { select: true }
-        ),
+          [
+            {
+              children: [{ text: '' }],
+              type: pluginElementType(editor, ParagraphPlugin),
+            },
+          ],
+          current.key,
+          'after'
+        );
+        caretInto(tx, nextPos, current.root, 1);
+        return true;
+      },
     });
   }
 
@@ -353,7 +360,7 @@ function getGroups(
       label: 'Link',
       value: PLUGINS.link,
       onSelect: () => {
-        if (!hasLinkForm(editor) || editor.state.readOnly) {
+        if (!hasLinkForm(editor) || editor.readOnly) {
           return;
         }
 
@@ -410,40 +417,17 @@ const getNoRefusedItems = () => noRefusedItems;
 // Each check is a dry run of the item's own insert, so this runs only while
 // the menu is open.
 const getRefusedItems = (editor: Editor) => {
-  const selection = selectionGet(editor);
+  const selection = selectionOf(editor);
 
   if (!selection) return noRefusedItems;
 
-  const activeRoot = selectionRoot(selection);
-  const blockEntry =
-    activeRoot && activeRoot !== 'main'
-      ? nodesBlock(editor, { at: selection })
-      : undefined;
-  const nextNestedPath = blockEntry ? pathNext(blockEntry[1]) : undefined;
-
   return getGroups(editor, () => {}).flatMap(({ items }) =>
-    items.flatMap(({ blockType, insert, preflight, value }) => {
-      if (
-        blockType &&
-        activeRoot &&
-        activeRoot !== 'main' &&
-        nextNestedPath &&
-        !schemaCanPlace(
-          editor,
-          [{ children: [{ text: '' }], type: blockType }],
-          { at: nextNestedPath, replace: false, root: activeRoot }
-        )
-      ) {
-        return [value];
-      }
-
+    items.flatMap(({ insert, preflight, value }) => {
       const probe = insert ?? preflight;
 
       return probe &&
         !editor.can((tx) => {
-          if (probe(tx) === false) return false;
-
-          return undefined;
+          if (probe(tx) === false) tx.refuse('insert-disabled');
         })
         ? [value]
         : [];
@@ -485,7 +469,7 @@ export function MobileBottomSheet({
     if (open || !pendingFocusRef.current) return;
 
     pendingFocusRef.current = false;
-    if (!editor.state.readOnly) {
+    if (!editor.readOnly) {
       plateFocusEditor(editor);
     }
   }, [editor, open]);
@@ -494,7 +478,7 @@ export function MobileBottomSheet({
     ({ focusEditor = false } = {}) => {
       if (focusEditor) pendingFocusRef.current = true;
       onOpenChange(false);
-      if (focusEditor && !editor.state.readOnly) {
+      if (focusEditor && !editor.readOnly) {
         plateFocusEditor(editor);
       }
     },
@@ -580,7 +564,7 @@ function InsertBlockSheetBody({
                     disabled={disabled}
                     type="button"
                     onClick={() => {
-                      if (editor.state.readOnly) return;
+                      if (editor.readOnly) return;
 
                       if (insert) {
                         close({ focusEditor });
@@ -679,7 +663,7 @@ export function InsertToolbarButton() {
           className="flex max-h-[min(500px,var(--available-height,var(--radix-dropdown-menu-content-available-height,500px)))] min-w-0 flex-col overflow-y-auto"
           align="start"
           onFinalFocus={(event) => {
-            if (!editor.state.readOnly) {
+            if (!editor.readOnly) {
               event.preventDefault();
               plateFocusEditor(editor);
             }
@@ -702,7 +686,7 @@ export function InsertToolbarButton() {
                     disabled={refused.includes(value)}
                     finalFocus={focusEditor ? undefined : false}
                     onSelect={() => {
-                      if (editor.state.readOnly) return;
+                      if (editor.readOnly) return;
                       if (insert) {
                         editor.update((tx) => {
                           insert(tx);

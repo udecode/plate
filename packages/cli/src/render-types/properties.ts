@@ -26,7 +26,12 @@ export const needsJsonMaterialization = (
   descriptor: ContractPropertyDescriptor
 ): boolean =>
   descriptor.kind === 'json' ||
-  (descriptor.kind === 'set' && descriptor.item?.kind === 'json');
+  descriptor.kind === 'object' ||
+  descriptor.kind === 'array' ||
+  (descriptor.kind === 'set' &&
+    (descriptor.item?.kind === 'json' ||
+      descriptor.item?.kind === 'object' ||
+      descriptor.item?.kind === 'array'));
 
 export const propertyTypeFromContract = (
   descriptor: ContractPropertyDescriptor
@@ -44,8 +49,10 @@ export const propertyTypeFromContract = (
         'string';
       break;
     }
-    case 'json': {
-      type = 'EditorJsonValue';
+    case 'array':
+    case 'json':
+    case 'object': {
+      type = 'Json';
       break;
     }
     case 'number': {

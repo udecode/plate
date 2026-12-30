@@ -1,6 +1,10 @@
 'use no memo';
 
-import { FieldPlugin, fillsField } from 'platejs/field';
+import {
+  type FieldElement as FieldElementNode,
+  FieldPlugin,
+  fillsField,
+} from 'platejs/field';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
@@ -23,9 +27,9 @@ const optionLabel = (
   return label.trim().length > 0 ? label : `Option ${index + 1}`;
 };
 
-export type FieldElementStaticProps = EditorElementProps<typeof FieldPlugin> & {
+export type FieldElementStaticProps = EditorElementProps & {
   renderFieldStatic?: (
-    element: EditorElementProps<typeof FieldPlugin>['element']
+    element: EditorElementProps['element']
   ) => React.ReactNode | undefined;
 };
 
@@ -34,7 +38,8 @@ export function FieldElementStatic({
   ...props
 }: FieldElementStaticProps) {
   const { element } = props;
-  const { kind, options, value, wordInstruction } = element;
+  const fieldElement = element as unknown as FieldElementNode;
+  const { kind, options, value, wordInstruction } = fieldElement;
   const custom = renderFieldStatic?.(element);
   let shown: React.ReactNode = custom;
 
@@ -70,7 +75,7 @@ export function FieldElementStatic({
           )}
         </span>
       );
-    } else if (fillsField(element, value)) {
+    } else if (fillsField(fieldElement, value)) {
       shown = Array.isArray(value) ? (
         value.map((entry) => optionLabel(options, entry) ?? entry).join(', ')
       ) : kind === 'choice' ? (
@@ -89,7 +94,7 @@ export function FieldElementStatic({
 
   return (
     <EditorElement as="span" className="inline-block" {...props}>
-      {shown}
+      <span>{shown}</span>
       {props.children}
     </EditorElement>
   );

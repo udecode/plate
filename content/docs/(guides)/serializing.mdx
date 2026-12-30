@@ -10,7 +10,7 @@ Use a format parser or serializer when content crosses an application boundary.
 
 | Task | Surface |
 | --- | --- |
-| Persist the complete editor document, pending proposals included | `valueGet(editor)` |
+| Persist the complete editor document, pending proposals included | `valueOf(editor)` |
 | Export a clean accepted or proposed document | `projectAuthoredDocument` from `platejs/authored` |
 | Extract plain text | `serializePlainText` from `platejs` or `platejs/react` |
 | Convert semantic HTML | `platejs/html` |
@@ -25,28 +25,27 @@ diagnostics, loss policy, limits, and retained source.
 
 ## Save Plate JSON
 
-`valueGet(editor)` includes the primary children, named roots, and persistent
+`valueOf(editor)` includes the primary children, named roots, and persistent
 metadata.
 
 ```ts
 import {
-  type DocumentValue,
+  type DocumentJSON,
   type Editor,
-  type SchemaIdentity,
-  valueGet,
+  valueOf,
 } from 'platejs';
 
 export async function saveEditorDocument(
   editor: Editor,
   saveDocument: (payload: {
-    document: DocumentValue;
-    schema: SchemaIdentity;
+    document: DocumentJSON;
+    schemaId: string;
   }) => Promise<void>
 ) {
-  const document = valueGet(editor);
-  const schema = editor.state.schema.identity();
+  const document = valueOf(editor);
+  const schemaId = editor.state.schema.id;
 
-  await saveDocument({ document, schema });
+  await saveDocument({ document, schemaId });
 }
 ```
 
@@ -61,11 +60,8 @@ the pending proposals. To save a clean document instead, project it:
 
 ```ts
 import { projectAuthoredDocument } from 'platejs/authored';
-import { valueGet } from 'platejs';
 
-const accepted = projectAuthoredDocument(valueGet(editor), {
-  projection: 'accepted',
-});
+const accepted = projectAuthoredDocument(editor, 'accepted');
 ```
 
 HTML and Markdown carry no review. Every HTML, Markdown, plain-text and static
@@ -83,27 +79,35 @@ Pass a live `editor` to serialize the current editor state, such as inside
 `<EditorRoot onValueChange>`:
 
 ```tsx
-import { EditorRoot, serializePlainText } from 'platejs/react';
+import { hasEdits, serializePlainText } from 'platejs';
+import { EditorRoot, PlateView } from 'platejs/react';
 
 export function PlainTextPreviewEditor({
   setPlainText,
 }: {
   setPlainText: (text: string) => void;
 }) {
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          setPlainText(serializePlainText(editor).data);
+        }
+      }),
+    [setPlainText]
+  );
+
   return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={({ editor }) => {
-        setPlainText(serializePlainText(editor).data);
-      }}
-    />
+    <EditorRoot editor={editor}>
+      <PlateView />
+    </EditorRoot>
   );
 }
 ```
 
 Pass `projection: 'accepted'` or `'proposed'` when the document has pending
 authored changes. Outside a mounted editor, pass a detached
-`EditorDocumentValue` with `plugins`, plus optional `schema` and `projection`:
+`DocumentJSON` with `plugins`, plus optional `schema` and `projection`:
 
 ```ts
 import { serializePlainText } from 'platejs';
@@ -131,14 +135,26 @@ serialized children and owned content roots automatically, so declare
 a `plainTextRule` only when an element needs custom text:
 
 ```ts
-import { definePlugin, property, schema, schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const MentionPlugin = definePlugin({ key: 'mention', build() { return [schemaContribution({
-    element: {
-      properties: { label: property.string(), ref: property.string({ required: true }) },
-      void: 'inline',
-    },
-  }, 'mention')]; } });
+const MentionPlugin = definePlugin({
+  key: 'mention',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: {
+            label: { kind: 'string' },
+            ref: { kind: 'string', required: true },
+          },
+          void: true,
+        },
+      },
+      'mention'
+    ),
+  ],
+});
 ```
 
 `encode` receives `{ children, node, rootText, document, parent, path, previousSibling, root, pluginState, registry, schema }` and returns a string, or `undefined` to fall through to lower-priority mappings (higher `priority` runs first) or default serialization. Mark-only plugins cannot declare `plainText` mappings.
@@ -195,7 +211,7 @@ DOCX import is detached. Supply the complete plugin target before the operation
 starts, then publish a successful document explicitly.
 
 ```ts
-import { type Editor, valueReplace } from 'platejs';
+import { type Editor, rootsReplace } from 'platejs';
 import { importDocx } from 'platejs/docx';
 import { EditorKit } from '@/components/editor/plugins';
 
@@ -206,7 +222,9 @@ export async function importDocxFile(
   const result = await importDocx(file, { plugins: EditorKit });
 
   if (result.ok) {
-    editor.update((tx) => valueReplace(tx, result.document));
+    editor.update((tx) =>
+      rootsReplace(tx, undefined, result.document.children)
+    );
   }
 }
 ```
@@ -242,7 +260,7 @@ source.
 ## Render static HTML
 
 `renderStaticHtml` renders component-styled HTML from either a detached
-`EditorDocumentValue` (with `plugins` and optional `schema`) or a live editor:
+`DocumentJSON` (with `plugins` and optional `schema`) or a live editor:
 
 ```ts
 import { renderStaticHtml } from 'platejs/static';
@@ -298,12 +316,12 @@ edges and detached roots. See [Plugin Methods](/docs/plugin-methods) and
 
 ## Document and slice authority
 
-A complete parse returns `EditorDocumentValue`. Direct syntax slice or inline
-parsing returns a closed, rootless `ContentSlice`. The insertion owner fits that
+A complete parse returns `DocumentJSON`. Direct syntax slice or inline
+parsing returns a closed, rootless `Slice`. The insertion owner fits that
 slice once the destination is known.
 
 ```ts
-import { type Editor, ReplaceSlice } from 'platejs';
+import { type Editor, InsertSlice, sliceOf } from 'platejs';
 import { parseMarkdown } from 'platejs/markdown';
 
 export function insertMarkdownSlice(editor: Editor, source: string) {
@@ -311,7 +329,14 @@ export function insertMarkdownSlice(editor: Editor, source: string) {
 
   if (result.ok) {
     editor.update((tx) => {
-      tx.run(ReplaceSlice, { slice: result.slice });
+      tx.run(
+        InsertSlice,
+        sliceOf(
+          result.slice.content,
+          result.slice.openStart,
+          result.slice.openEnd
+        )
+      );
     });
   }
 }

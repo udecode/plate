@@ -102,16 +102,10 @@ If your interactive editor uses client-side components (e.g., with `use client` 
 ```tsx title="components/editor/paragraph-static.tsx"
 import React from 'react';
 import { ParagraphPlugin } from 'platejs';
-import { EditorElement, type EditorElementProps } from 'platejs/static';
+import { EditorElement, type EditorElementProps } from 'platejs/react';
 
-export function ParagraphElementStatic(
-  props: EditorElementProps<typeof ParagraphPlugin>
-) {
-  return (
-    <EditorElement {...props}>
-      {props.children}
-    </EditorElement>
-  );
+export function ParagraphElementStatic(props: EditorElementProps) {
+  return <EditorElement {...props}>{props.children}</EditorElement>;
 }
 ```
 Create similar static components for headings, images, links, etc.
@@ -123,9 +117,7 @@ Configure each server-safe component on its owning base plugin.
 ```ts title="components/static-editor-kit.ts"
 import { HeadingPlugin } from 'platejs';
 
-export function HeadingElementStatic(
-  props: EditorElementProps<typeof HeadingPlugin>
-) {
+export function HeadingElementStatic(props: EditorElementProps) {
   return (
     <EditorElement {...props} as="h1">
       {props.children}
@@ -189,14 +181,14 @@ editing the editor: no transaction, history or selection change. One configured
 editor can render a stored revision or preview this way:
 
 ```tsx
-import type { Editor, Value } from 'platejs';
+import type { Editor, NodeJSON } from 'platejs';
 import { EditorStatic } from 'platejs/static';
 
 export function StoredRevisionPreview({
   blocks,
   editor,
 }: {
-  blocks: Value;
+  blocks: readonly NodeJSON[];
   editor: Editor;
 }) {
   return <EditorStatic editor={editor} document={{ children: blocks }} />;
@@ -215,7 +207,7 @@ live editor keeps the document, schema, and plugin settings. Pass
 checking `isInertRemoteMedia` keep remote URLs inert:
 
 ```tsx
-import type { Editor, Value } from 'platejs';
+import type { Editor, NodeJSON } from 'platejs';
 import { EditorStatic } from 'platejs/static';
 import { BaseEditorKit } from '@/components/editor/plugins-static';
 
@@ -223,7 +215,7 @@ export function StreamedDraftPreview({
   draftNodes,
   editor,
 }: {
-  draftNodes: Value;
+  draftNodes: readonly NodeJSON[];
   editor: Editor;
 }) {
   return (
@@ -240,7 +232,7 @@ export function StreamedDraftPreview({
 `EditorPreview` accepts the same `document`, `fragment`, `presentation`, and
 `inertRemoteMedia` props, and copying from it copies the rendered content.
 Pass a stable `presentation` array, because each new array compiles again.
-The editor validates a document from `valueGet(editor)` once and any other
+The editor validates a document from `valueOf(editor)` once and any other
 document or fragment object on first projection per object reference.
 
 Each render reads the decorations of every top-level block, so rendering again
@@ -259,7 +251,7 @@ const preview = useMemo(
 ```
 
 Everything read through the rendered editor sees the document: standalone reads
-such as `valueGet(editor)`, plugin reads such as `tocHeadings(editor)`, and
+such as `valueOf(editor)`, plugin reads such as `tocHeadings(editor)`, and
 plugin helpers. Plugins get that editor from their render, decorate, or helper
 context. An editor captured outside that render or read context is the editor
 you passed and still holds its own value. Reading it from plugin code that
@@ -276,11 +268,11 @@ For cases where you need **minimal interactivity** with static content, use `<Ed
 ```tsx title="app/document/interactive-viewer.tsx"
 'use client';
 
-import type { Value } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import { EditorPreview, useCreateEditor } from 'platejs/react';
 import { BaseEditorKit } from '@/components/editor/plugins-static';
 
-export function InteractiveViewer({ value }: { value: Value }) {
+export function InteractiveViewer({ value }: { value: DocumentJSON }) {
   const editor = useCreateEditor({
     plugins: BaseEditorKit,
     initialValue: value,
@@ -296,7 +288,7 @@ export function InteractiveViewer({ value }: { value: Value }) {
 import { createEditor } from 'platejs';
 import { EditorStatic } from 'platejs/static';
 
-declare function fetchDocument(): Promise<Value>;
+declare function fetchDocument(): Promise<DocumentJSON>;
 
 export default async function DocumentPage() {
   const content = await fetchDocument();
@@ -393,17 +385,17 @@ application presentation when the exported document needs an outer shell.
 
 ### Render a detached document
 
-Pass a stored `EditorDocumentValue` with `plugins` (and optional `schema`) to
+Pass a stored `DocumentJSON` with `plugins` (and optional `schema`) to
 render without creating or managing a live editor. Each detached call builds a
 dormant owner without running plugin `activate` hooks and disposes it when
 rendering finishes, keeping renders isolated across requests:
 
 ```ts title="lib/html-serializer.ts"
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
 import { BaseBasicBlocksKit } from '@/components/editor/basic-blocks-spec';
 
-async function getDocumentAsHtml(document: EditorDocumentValue) {
+async function getDocumentAsHtml(document: DocumentJSON) {
   const result = await renderStaticHtml(document, {
     plugins: BaseBasicBlocksKit,
     projection: 'accepted',
@@ -484,7 +476,7 @@ import {
   ItalicPlugin,
   LinkPlugin,
   ParagraphPlugin,
-  type Value,
+  type DocumentJSON,
 } from 'platejs';
 import { serializeHtml } from 'platejs/html';
 import { serializeMarkdown } from 'platejs/markdown';
@@ -498,7 +490,7 @@ const WorkerPlugins = [
   LinkPlugin,
 ] as const;
 
-export async function exportDocument(value: Value) {
+export async function exportDocument(value: DocumentJSON) {
   const staticResult = await renderStaticHtml(value, { plugins: WorkerPlugins });
   const semanticHtml = serializeHtml(value, {
     lossPolicy: 'reject',
@@ -539,10 +531,9 @@ export async function exportDocument(value: Value) {
 ```ts
 import type React from 'react';
 import type {
-  BasePluginInput,
+  Plugin,
   Editor,
-  EditorDocumentValue,
-  Value,
+  DocumentJSON,
 } from 'platejs';
 
 interface EditorStaticProps<E = Editor>
@@ -551,7 +542,7 @@ interface EditorStaticProps<E = Editor>
    * A document to render instead of the editor's own. The editor supplies
    * the plugins and is not edited. Mutually exclusive with `fragment`.
    */
-  document?: EditorDocumentValue;
+  document?: DocumentJSON;
 
   /**
    * The Plate editor instance, created via `createEditor` or `useCreateEditor`.
@@ -563,7 +554,7 @@ interface EditorStaticProps<E = Editor>
    * `assertFragment` without enforcing root-prefix rules. Mutually exclusive
    * with `document`.
    */
-  fragment?: Value;
+  fragment?: readonly import('platejs').NodeJSON[];
 
   /**
    * Stamps `data-editor-inert-media` onto rendered element attributes so static
@@ -575,7 +566,7 @@ interface EditorStaticProps<E = Editor>
    * Static plugins that draw the render when `editor` is a live editor.
    * Unmatched editing components render plainly. Pass a stable array.
    */
-  presentation?: readonly BasePluginInput[];
+  presentation?: readonly Plugin[];
 
   /** Inline CSS styles for the root `div` element. */
   style?: React.CSSProperties;
@@ -592,18 +583,18 @@ interface EditorStaticProps<E = Editor>
 
 ### `renderStaticHtml(editor, options?)` and `renderStaticHtml(document, options)`
 
-Renders one document snapshot to an HTML string and returns `{ data, diagnostics }`. Pass either a live editor (`RenderStaticHtmlOptions`) or a detached `EditorDocumentValue` with `plugins` (`RenderStaticHtmlDocumentOptions`).
+Renders one document snapshot to an HTML string and returns `{ data, diagnostics }`. Pass either a live editor (`RenderStaticHtmlOptions`) or a detached `DocumentJSON` with `plugins` (`RenderStaticHtmlDocumentOptions`).
 
 | Option | Type | Description |
 | --- | --- | --- |
 | `component` | `React.ComponentType<T>` | Static root component. Defaults to `EditorStatic`. |
 | `renderToStaticMarkup` | `(element: StaticReactElement) => string` | Renders static components through React DOM Server for this call. |
-| `document` | `EditorDocumentValue` | Live-editor mode only. Document snapshot to render instead of `valueGet(editor)`. Throws `TypeError` in detached mode. |
+| `document` | `DocumentJSON` | Live-editor mode only. Document snapshot to render instead of `valueOf(editor)`. Throws `TypeError` in detached mode. |
 | `plugins` | `readonly RuntimePluginReference[]` | Detached mode only (required). Plugins used to validate and render the document on a dormant per-call owner. Throws `TypeError` in live-editor mode. |
-| `presentation` | `readonly BasePluginInput[]` | Static plugins supplying element, mark, and wrapper drawings while the owner keeps the document and plugin settings. |
+| `presentation` | `readonly Plugin[]` | Static plugins supplying element, mark, and wrapper drawings while the owner keeps the document and plugin settings. |
 | `projection` | `'accepted' \| 'proposed'` | Required when pending authored changes exist; `'accepted'` drops pending changes and `'proposed'` applies them as plain content. |
 | `props` | `Partial<Omit<T, 'document' \| 'editor' \| 'fragment' \| 'inertRemoteMedia' \| 'presentation'>>` | Appearance props forwarded to `component` (`editor`, `document`, `fragment`, `inertRemoteMedia`, and `presentation` throw a `TypeError`). |
-| `schema` | `EditorApplicationSchema` | Detached mode only. Optional application schema validated alongside `plugins`. Throws `TypeError` in live-editor mode. |
+| `plugins` | `readonly Plugin[]` | Detached mode only. Plugin list supplying static node renderers and schema rules. |
 
 `diagnostics` contains `authored-lossy-projection` warnings (when projecting pending changes) and `missing-static-presentation` warnings naming any `plugin` omitted from `presentation`.
 

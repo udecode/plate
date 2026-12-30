@@ -1,5 +1,5 @@
 import type { BoardSize } from '..';
-import { type Editor, subscribeEditorViewState } from '../../core';
+import { type Editor, hasEdits } from '../../core';
 import { activeElementOf } from './boardVoice.internal';
 
 const LONGEST_SIDE = 480;
@@ -105,22 +105,21 @@ export const createPendingPictures = ({
       stopCommits();
       stopViewState();
     };
-    const stopCommits = editor.subscribeCommit((commit) => {
-      const origin = commit.meta?.origin;
-      const { tags } = commit as { readonly tags?: readonly string[] };
+    const stopCommits = editor.subscribe((receipt) => {
+      const { origin, tags } = receipt.change;
       const isUploadCommit =
-        origin === 'upload:complete' ||
-        origin === 'upload:cancel' ||
-        (Array.isArray(tags) && tags.includes('upload'));
+        tags.includes('upload:complete') ||
+        tags.includes('upload:cancel') ||
+        tags.includes('upload');
+      const selectionChanged =
+        receipt.before.selection !== receipt.after.selection;
 
-      if (
-        !isUploadCommit &&
-        (commit.changed.document || commit.changed.selection)
-      ) {
+      if (!isUploadCommit && (hasEdits(receipt) || selectionChanged)) {
         drop();
       }
+      void origin;
     });
-    const stopViewState = subscribeEditorViewState(shapes, () => {
+    const stopViewState = shapes.onConfigure(() => {
       if (!writable()) drop();
     });
 

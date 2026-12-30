@@ -7,7 +7,7 @@ import {
   deriveParentSecret,
   isDescendantOrEqual,
   type RatchetEpochLike,
-  type RatchetPathEntry,
+  type RatchetTreePathEntry,
   type ReconstructedRatchetTree,
   unwrapSecretWithPrivateKey,
 } from './ratchet-geometry';
@@ -53,7 +53,7 @@ export async function unwrapRatchetEpochKey(params: {
 
   const verifyAndStage = async (
     ep: RatchetEpochLike,
-    entry: RatchetPathEntry,
+    entry: RatchetTreePathEntry,
     secret: Uint8Array<ArrayBuffer>
   ) => {
     const [kp, commit] = await Promise.all([
@@ -120,7 +120,7 @@ export async function unwrapRatchetEpochKey(params: {
       ...ancestorsUpTo(leafNode, stopIdx, u.capacity),
     ];
     const lowPos = pathNodes.findIndex((idx, i) => i > 0 && byNode.has(idx));
-    const lowEntry = lowPos > 0 ? byNode.get(pathNodes[lowPos]) : undefined;
+    const lowEntry = byNode.get(pathNodes[lowPos] ?? -1);
     const below = lowEntry ? new Set(pathNodes.slice(0, lowPos)) : undefined;
     const entryCt = lowEntry?.ciphertexts.find((ct) =>
       below?.has(ct.targetNodeIndex)
@@ -191,8 +191,7 @@ export async function unwrapRatchetEpochKey(params: {
     let kp = await verifyAndStage(ep, lowEntry, sec);
     let curIdx = lowEntry.nodeIndex;
 
-    for (let i = lowPos + 1; i < pathNodes.length; i += 1) {
-      const idx = pathNodes[i];
+    for (const idx of pathNodes.slice(lowPos + 1)) {
       const entry = byNode.get(idx);
       if (!entry) continue;
       if (entry.derivedFromChild === curIdx) {

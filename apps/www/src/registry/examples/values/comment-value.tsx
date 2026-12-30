@@ -1,10 +1,4 @@
-import {
-  createEditor,
-  type Descendant,
-  type Range,
-  type Value,
-  valueGet,
-} from 'platejs';
+import { createEditor, type NodeJSON, valueOf } from 'platejs';
 import {
   type CommentMessage,
   type CommentResolution,
@@ -80,7 +74,12 @@ const thread = (
   userId,
 });
 
-const textRange = (path: number[], text: string, quote: string): Range => {
+type PathRange = Readonly<{
+  anchor: Readonly<{ offset: number; path: readonly number[] }>;
+  focus: Readonly<{ offset: number; path: readonly number[] }>;
+}>;
+
+const textRange = (path: number[], text: string, quote: string): PathRange => {
   const offset = text.indexOf(quote);
   if (offset === -1) throw new Error(`Missing comment quote: ${quote}`);
   return {
@@ -90,8 +89,8 @@ const textRange = (path: number[], text: string, quote: string): Range => {
 };
 
 const buildAnchoredDocument = (
-  document: Value,
-  ranges: Record<string, Range>
+  document: readonly NodeJSON[],
+  ranges: Record<string, PathRange>
 ) => {
   const fixture = createEditor({
     initialValue: document,
@@ -99,12 +98,15 @@ const buildAnchoredDocument = (
   });
   const anchors = Object.fromEntries(
     Object.entries(ranges).map(([id, range]) => {
-      const anchor = encodeCommentAnchor(fixture, range);
+      const a = fixture.doc.point(range.anchor.path, range.anchor.offset);
+      const f = fixture.doc.point(range.focus.path, range.focus.offset);
+      const anchor =
+        a && f ? encodeCommentAnchor(fixture, { anchor: a, focus: f }) : null;
       if (!anchor) throw new Error(`Failed to encode comment anchor: ${id}`);
       return [id, anchor];
     })
   );
-  return { anchors, document: valueGet(fixture) };
+  return { anchors, document: valueOf(fixture) };
 };
 
 const leadText =
@@ -117,14 +119,14 @@ const reviewText =
 const rolloutText =
   'Customer migration runs in three weekly cohorts starting October 1 so Support can monitor invoice accuracy and ticket volume before enabling self-serve workspaces.';
 
-const bullet = (...children: Descendant[]) => ({
+const bullet = (...children: NodeJSON[]) => ({
   children,
   indent: 1,
   listType: 'bulleted',
   type: 'paragraph',
 });
 
-export const commentValue: Value = [
+export const commentValue: readonly NodeJSON[] = [
   {
     type: 'heading',
     level: 2,
@@ -279,7 +281,7 @@ const signatureParagraph =
 const rawBodyTail =
   ' against the signing secret and timestamp before parsing JSON.';
 
-const overlapValue: Value = [
+const overlapValue: readonly NodeJSON[] = [
   { type: 'heading', level: 2, children: [{ text: 'Webhook delivery' }] },
   { type: 'paragraph', children: [{ text: overlapParagraph }] },
   {
@@ -370,7 +372,7 @@ const overlapThreads: CommentThread[] = [
   ),
 ];
 
-const overlapRanges: Record<string, Range> = {
+const overlapRanges: Record<string, PathRange> = {
   backoff: textRange(
     [1, 0],
     overlapParagraph,

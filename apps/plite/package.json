@@ -9,33 +9,18 @@
     "lint:fix": "bun fmt --no-script --write . && bun lint --no-script --fix .",
     "serve": "node scripts/serve.mjs",
     "serve:lan": "PLITE_SERVE_HOST=0.0.0.0 node scripts/serve.mjs",
-    "test:plite-browser": "node scripts/run-plite-browser.mjs matrix",
-    "test:plite-browser:chromium": "node scripts/run-plite-browser.mjs chromium",
-    "test:plite-browser:dev": "pnpm test:plite-browser:smoke",
-    "test:plite-browser:project": "node scripts/run-plite-browser.mjs project",
-    "test:plite-browser:shard": "node scripts/run-plite-browser.mjs shard",
-    "test:plite-browser:smoke": "node scripts/run-plite-browser.mjs smoke",
     "test:runner": "node --test scripts/*.test.mjs",
+    "test:sync-m3": "playwright test --config playwright.config.ts",
     "typecheck": "../../node_modules/.bin/bun check --no-script -i -p tsconfig.json --no-pretty",
     "typecheck:device": "../../node_modules/.bin/bun check --no-script -i -p tests/device/tsconfig.json --no-pretty"
   },
   "dependencies": {
-    "@codemirror/commands": "6.11.2",
-    "@codemirror/view": "6.44.3",
     "@playwright/test": "1.61.0",
-    "class-variance-authority": "0.7.1",
-    "image-extensions": "^1.1.0",
-    "is-url": "^1.2.4",
-    "lucide-react": "0.514.0",
     "next": "16.5.3",
-    "nuqs": "2.10.3",
-    "prismjs": "1.30.0",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
   "devDependencies": {
-    "@faker-js/faker": "10.6.0",
-    "@platejs/playwright": "workspace:*",
     "platejs": "workspace:*",
     "typescript": "7.1.2"
   }

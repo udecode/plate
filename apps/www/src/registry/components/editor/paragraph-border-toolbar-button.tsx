@@ -3,29 +3,29 @@
 import { cn } from 'cn';
 import { CheckIcon, FrameIcon, RotateCcwIcon } from 'lucide-react';
 import {
+  blocksIn,
+  hasPlugin,
+  isElementNode,
   isParagraphBorder,
   isParagraphShading,
   normalizeParagraphBorder,
   type ParagraphBorder,
-  type ParagraphBorderStyle,
-  isElementNode,
-  selectionRoot,
-  focusEditor,
-  nodesBlocks,
-  selectionGet,
-  hasPlugin,
-} from 'platejs';
-import {
+  paragraphBorderClear,
   ParagraphBorderPlugin,
+  paragraphBorderSet,
+  type ParagraphBorderStyle,
+  paragraphShadingClear,
   ParagraphShadingPlugin,
+  paragraphShadingSet,
+  rangeOf,
+  selectionOf,
+} from 'platejs';
+import { focusEditor } from 'platejs/dom';
+import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
-  paragraphBorderClear,
-  paragraphBorderSet,
-  paragraphShadingClear,
-  paragraphShadingSet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -232,14 +232,11 @@ function MountedParagraphBorderToolbarButton(
 
   const selectionState = useEditorSelector(
     (current): ParagraphStyleState => {
-      const selection = selectionGet(current);
+      const selRange = rangeOf(selectionOf(current));
 
-      if (!selection) return NO_PARAGRAPH_STYLE;
+      if (!selRange) return NO_PARAGRAPH_STYLE;
 
-      const firstBlock = nodesBlocks(current, {
-        mode: 'lowest',
-        root: selectionRoot(selection),
-      })[0]?.[0];
+      const firstBlock = blocksIn(current, selRange)[0]?.node;
 
       if (!firstBlock || !isElementNode(firstBlock)) {
         return NO_PARAGRAPH_STYLE;
@@ -283,8 +280,7 @@ function MountedParagraphBorderToolbarButton(
     }
   };
 
-  const canApply = () =>
-    !editor.state.readOnly && selectionGet(editor) !== null;
+  const canApply = () => !editor.readOnly && selectionOf(editor) !== null;
 
   const applyBorder = (next: ParagraphBorder | undefined) => {
     if (!canApply() || !installed.border) return;

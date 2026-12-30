@@ -6,15 +6,12 @@ import { cn } from 'cn';
 import { hasPlugin } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
-  hiddenBoundaries,
-  nestedRoots,
-  type PlateViewProps,
+  EditorPreview,
   type EditorPreviewProps,
   NodeSelectionDrag,
   NodeSelectionHighlight,
-  EditorContainer as EditorContainerPrimitive,
   PlateView,
-  EditorPreview,
+  type PlateViewProps,
   useEditorReadOnly,
   useEditorSelector,
   useGlobalHistoryShortcuts,
@@ -91,7 +88,7 @@ export function EditorContainer({
   ...props
 }: React.ComponentProps<'div'> & VariantProps<typeof editorContainerVariants>) {
   return (
-    <EditorContainerPrimitive
+    <div
       className={cn(
         'ignore-click-outside/toolbar',
         editorContainerVariants({ variant }),
@@ -144,39 +141,47 @@ const editorVariants = cva(
   }
 );
 
-export const editorViewFeatures = [nestedRoots(), hiddenBoundaries()] as const;
+export const editorViewFeatures = [] as const;
 
 export function Editor({
   className,
   disabled,
-  features,
   focused,
+  onMount,
+  readOnly: readOnlyProp,
+  ref,
   spellCheck,
   variant,
-  ref,
   ...props
-}: (PlateViewProps & VariantProps<typeof editorVariants>) & {
-  ref?: React.Ref<HTMLDivElement>;
-}) {
-  const readOnly = useEditorReadOnly();
-  const isAuthoredPreview = useEditorSelector(
-    (current) => {
-      const view = hasPlugin(current, AuthoredPlugin)
-        ? authoredView(current)
-        : null;
+}: PlateViewProps &
+  VariantProps<typeof editorVariants> & {
+    ref?: React.Ref<HTMLDivElement>;
+  }) {
+  const editorReadOnly = useEditorReadOnly();
+  const readOnly = readOnlyProp ?? (editorReadOnly || Boolean(disabled));
+  const isAuthoredPreview = useEditorSelector((current) => {
+    const view = hasPlugin(current, AuthoredPlugin)
+      ? authoredView(current)
+      : null;
 
-      return view !== null && 'preview' in view;
+    return view !== null && view.mode !== 'all';
+  });
+  const handleMount = React.useCallback(
+    (mounted: Parameters<NonNullable<PlateViewProps['onMount']>>[0]) => {
+      const host = (mounted?.host ?? null) as HTMLDivElement | null;
+      if (typeof ref === 'function') {
+        ref(host);
+      } else if (ref) {
+        ref.current = host;
+      }
+      onMount?.(mounted);
     },
-    { dependsOn: 'authored' }
+    [onMount, ref]
   );
 
   return (
     <>
       <PlateView
-        features={
-          features ? [...editorViewFeatures, ...features] : editorViewFeatures
-        }
-        ref={ref}
         className={cn(
           editorVariants({
             disabled,
@@ -185,9 +190,10 @@ export function Editor({
           }),
           className
         )}
+        data-editor="true"
         data-variant={variant ?? 'default'}
-        disabled={disabled}
-        disableDefaultStyles
+        onMount={handleMount}
+        readOnly={readOnly}
         spellCheck={readOnly || isAuthoredPreview ? false : spellCheck}
         {...props}
       />

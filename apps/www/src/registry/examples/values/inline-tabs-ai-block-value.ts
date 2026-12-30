@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 type TextPart = string | { code: true; text: string };
 
@@ -27,7 +27,7 @@ const tab = (title: string, children: Array<ReturnType<typeof p>>) => ({
 
 export const LAUNCH_SPEC_TITLE = 'Checkout API v2 launch spec';
 
-export const inlineTabsAiBlockValue: Value = [
+export const inlineTabsAiBlockValue: readonly NodeJSON[] = [
   { children: [{ text: LAUNCH_SPEC_TITLE }], level: 1, type: 'heading' },
   p('Owner: Maya Chen · Target: April 14 · Status: In review'),
   {

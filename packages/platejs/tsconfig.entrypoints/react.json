@@ -20,18 +20,13 @@
   "extends": "../tsconfig.json",
   "include": [
     "../src/react/index.*",
-    "../src/features/footnote/react/FootnotePlugin.spec.*",
     "../src/features/footnote/react/index.*",
-    "../src/features/non-printing/react/NonPrintingPlugin.spec.*",
     "../src/features/non-printing/react/index.*",
-    "../src/features/toc/react/TocPlugin.spec.*",
     "../src/features/toc/react/index.*",
     "../src/subpaths/anchors/react/clip.*",
     "../src/subpaths/anchors/react/geometry.*",
     "../src/subpaths/anchors/react/hooks.*",
-    "../src/subpaths/anchors/react/tracking.*",
     "../src/subpaths/anchors/react/types.*",
-    "../src/subpaths/authored/react/view.*",
     "../src/subpaths/basic/react/placeholder.*",
     "../src/subpaths/basic/react/plugins.*",
     "../src/subpaths/code-block/react/external-text.*",
@@ -41,10 +36,6 @@
     "../src/subpaths/combobox/react/owner.internal.*",
     "../src/subpaths/dnd/react/drop-indicator.*",
     "../src/subpaths/dnd/react/node-selection.*",
-    "../src/subpaths/editor/react/index.*",
-    "../src/subpaths/editor/react/scoped-root.*",
-    "../src/subpaths/foreign-surface/react/contains.*",
-    "../src/subpaths/foreign-surface/react/hooks.*",
     "../src/subpaths/format-painter/react/index.*",
     "../src/subpaths/history/react/hooks.*",
     "../src/subpaths/history/react/port.*",
@@ -59,15 +50,11 @@
     "../src/subpaths/stats/react/hooks.*",
     "../src/subpaths/store/react/hooks.*",
     "../src/subpaths/tabbable/react/index.*",
-    "../src/subpaths/timeline/react/hooks.*",
-    "../src/subpaths/virtualized/react/unmounted-boundary-runtime.*"
+    "../src/subpaths/timeline/react/hooks.*"
   ],
   "references": [
     {
       "path": "./core.json"
-    },
-    {
-      "path": "./details.json"
     },
     {
       "path": "./dom.json"
@@ -77,15 +64,6 @@
     },
     {
       "path": "./non-printing.json"
-    },
-    {
-      "path": "./outline.json"
-    },
-    {
-      "path": "./pagination-core.json"
-    },
-    {
-      "path": "./pagination-react.json"
     },
     {
       "path": "./react-core.json"
@@ -98,9 +76,6 @@
     },
     {
       "path": "./toc.json"
-    },
-    {
-      "path": "./virtualized.json"
     }
   ]
 }

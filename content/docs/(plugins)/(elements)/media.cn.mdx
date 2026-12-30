@@ -90,7 +90,7 @@ docs:
 将套件添加到你的插件中:
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { MediaKit } from '@/components/editor/media';
 import { UploadKit } from '@/components/editor/upload';
 
@@ -125,8 +125,14 @@ npm install platejs
 在创建编辑器时将媒体插件包含到Plate插件数组中。
 
 ```tsx
-import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media';
-import { createEditor } from 'platejs/react';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
+} from 'platejs/media';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -145,8 +151,15 @@ const editor = createEditor({
 使用自定义渲染组件配置媒体插件。
 
 ```tsx
-import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media';
-import { createEditor, nodeView } from 'platejs/react';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
+} from 'platejs/media';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { AudioElement } from '@/components/editor/media-audio';
 import { FileElement } from '@/components/editor/media-file';
 import { ImageElement } from '@/components/editor/media-image';
@@ -155,17 +168,17 @@ import { VideoElement } from '@/components/editor/media-video';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ImagePlugin,
-        nodeView({ component: ImageElement, hydrate: 'eager', type: ImagePlugin.key }),
-        VideoPlugin,
-        nodeView({ component: VideoElement, hydrate: 'eager', type: VideoPlugin.key }),
-        AudioPlugin,
-        nodeView({ component: AudioElement, hydrate: 'eager', type: AudioPlugin.key }),
-        FilePlugin,
-        nodeView({ component: FileElement, hydrate: 'eager', type: FilePlugin.key }),
-        MediaEmbedPlugin,
-        nodeView({ component: MediaEmbedElement, hydrate: 'eager', type: MediaEmbedPlugin.key })
+    nodeView({ component: ImageElement, type: ImagePlugin.key }),
+    VideoPlugin,
+    nodeView({ component: VideoElement, type: VideoPlugin.key }),
+    AudioPlugin,
+    nodeView({ component: AudioElement, type: AudioPlugin.key }),
+    FilePlugin,
+    nodeView({ component: FileElement, type: FilePlugin.key }),
+    MediaEmbedPlugin,
+    nodeView({ component: MediaEmbedElement, type: MediaEmbedPlugin.key }),
     ],
 });
 ```
@@ -185,17 +198,18 @@ const editor = createEditor({
 ```tsx
 import { ImageRules, MediaEmbedRules } from 'platejs/media';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { MediaEmbedElement } from '@/components/editor/media-embed';
 import { ImageElement } from '@/components/editor/media-image';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     ImagePlugin.configure({ inputRules: [ImageRules.autoImage({ variant: 'paste' })] }),
-        nodeView({ component: ImageElement, hydrate: 'eager', type: ImagePlugin.key }),
-        MediaEmbedPlugin.configure({ inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })] }),
-        nodeView({ component: MediaEmbedElement, hydrate: 'eager', type: MediaEmbedPlugin.key })
+    nodeView({ component: ImageElement, type: ImagePlugin.key }),
+    MediaEmbedPlugin.configure({ inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })] }),
+    nodeView({ component: MediaEmbedElement, type: MediaEmbedPlugin.key }),
     ],
 });
 ```
@@ -212,7 +226,7 @@ const editor = createEditor({
 - 在 `EditorKit` 中，链接前后有空格或制表符，因为套件的 Markdown 或 HTML 粘贴会替换该行。开头的制表符或四个空格会成为代码块。
 
 如果剪贴板的 HTML 只包含该链接，即一个只有 `href` 属性、文本就是该 URL 的锚点，HTML 粘贴会去掉链接两侧的空格或制表符，链接会嵌入。
-引用、表格单元格、分栏或折叠内容中的空段落也会嵌入。在另一个根中，通过该根的视图（用 `createView(editor, { root })` 创建）粘贴会嵌入到该根中；通过主编辑器粘贴到另一个根则保持为链接。
+引用、表格单元格、分栏或折叠内容中的空段落也会嵌入。在另一个根中，通过该根的视图（用 `createEditor(editor, { root })` 创建）粘贴会嵌入到该根中；通过主编辑器粘贴到另一个根则保持为链接。
 
 ### 标题
 
@@ -230,7 +244,7 @@ import { nodeView } from 'platejs/react';
 
 export const MediaKit = [
   ImagePlugin,
-    nodeView({ component: ImageElement, hydrate: 'eager', type: ImagePlugin.key })
+  nodeView({ component: ImageElement, type: ImagePlugin.key }),
 ];
 ```
 
@@ -287,9 +301,9 @@ imageInsert(editor, {
 
 | Selection | 行为 |
 | --- | --- |
-| 媒体路径上的对象 `NodeSelection`，来自点击或用方向键移到资源上，或聚焦其原生控件 | 聚焦资源并显示选中边框和媒体工具栏，空标题保持隐藏；页面显示标题时，前进方向键或 `ArrowDown` 进入标题，Delete 删除整个媒体节点。 |
-| 包含媒体的区块 `NodeSelection`，来自框选、拖拽手柄、Block Menu 或区块方向键 | 绘制共享的蓝色区块高亮，不显示选中边框和工具栏；方向键越过媒体，不进入标题。 |
-| 媒体 children 内的 Plate `TextSelection` | 编辑标题；光标位于标题开头时，后退方向键或 `ArrowUp` 返回资源焦点。 |
+| 媒体路径上的对象 `Selection`，来自点击或用方向键移到资源上，或聚焦其原生控件 | 聚焦资源并显示选中边框和媒体工具栏，空标题保持隐藏；页面显示标题时，前进方向键或 `ArrowDown` 进入标题，Delete 删除整个媒体节点。 |
+| 包含媒体的区块 `Selection`，来自框选、拖拽手柄、Block Menu 或区块方向键 | 绘制共享的蓝色区块高亮，不显示选中边框和工具栏；方向键越过媒体，不进入标题。 |
+| 媒体 children 内的 Plate `Selection` | 编辑标题；光标位于标题开头时，后退方向键或 `ArrowUp` 返回资源焦点。 |
 
 在从左到右的文本中，从媒体块前面的文本按 `ArrowRight` 会先选中资源，再按一次才
 进入标题。反向移动依次经过标题、选中的资源和前面的文本。默认标题组件会隐藏空标题，
@@ -303,7 +317,7 @@ imageInsert(editor, {
 会进入该标题。
 媒体工具栏的 Caption 按钮会把光标放进空标题。
 
-复制或剪切媒体 `NodeSelection` 会连同标题传输整个资源；只选择标题文本时，
+复制或剪切媒体 `Selection` 会连同标题传输整个资源；只选择标题文本时，
 粘贴不会重建资源。在标题中按 Enter 会把光标后的文本移到资源之后的新块，
 即资源所在容器在该位置声明的块，多数编辑器中是段落；资源节点仍保持原有身份。
 
@@ -606,7 +620,13 @@ const inserted = await imageInsertUrl(editor, getUrlFromDialog, { caption: 'An o
 ### 媒体元素类型
 
 ```tsx
-import type { AudioElement, FileElement, ImageElement, MediaEmbedElement, VideoElement } from 'platejs/media';
+import type {
+  AudioElement,
+  FileElement,
+  ImageElement,
+  MediaEmbedElement,
+  VideoElement,
+} from 'platejs/media';
 ```
 
 每个别名都从其所属插件的 schema 派生。`Element.children` 存储标题的直接行内内容。标题缺失时使用

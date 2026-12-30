@@ -49,7 +49,7 @@ pnpm dlx shadcn@latest add @plate/table @plate/dnd
 ### 添加套件
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { DndKit } from '@/components/editor/dnd';
 import { TableKit } from '@/components/editor/table';
@@ -78,7 +78,7 @@ pnpm dlx shadcn@latest add @plate/records
 ```
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import {
   LedgerTableKit,
@@ -115,12 +115,17 @@ pnpm dlx shadcn@latest add @plate/row-automations
 通过已安装的表格描述符插入表格、读取选区和修改内容：
 
 ```tsx
-import { createEditor } from 'platejs/react';
-import { TablePlugin } from 'platejs/table/react';
-import { tableCanMerge, tableInsert, tableInsertColumn, tableMerge } from 'platejs/table';
+import { createEditor } from 'platejs';
+import { TablePlugin } from 'platejs/table';
+import {
+  tableCanMerge,
+  tableInsert,
+  tableInsertColumn,
+  tableMerge,
+} from 'platejs/table';
 
 const editor = createEditor({ plugins: [TablePlugin] });
-tableInsert(editor, { rows: 3, columns: 4, header: true }, { select: true });
+tableInsert(editor, { rows: 3, cols: 4, header: true }, { select: true });
 tableInsertColumn(editor, { before: true });
 
 if (tableCanMerge(editor)) {
@@ -135,19 +140,26 @@ if (tableCanMerge(editor)) {
 省略 `at` 时，操作使用调用方编辑器视图的选区。传入 `at` 可指定独立于当前选区的目标：
 
 ```tsx
-const selected = selectionGet(table);
+import { rangeOf, selectionOf } from 'platejs';
+import {
+  tableCell,
+  tableInsertRow,
+  tableSetCellBackground,
+} from 'platejs/table';
+
+const selected = rangeOf(selectionOf(editor));
 
 if (selected) {
-  table.update.insertRow({ at: selected.focus, before: true });
+  tableInsertRow(editor, { at: selected, before: true });
 
-  const cell = table.read.cell({ at: selected.anchor });
+  const cell = tableCell(editor, selected);
   if (cell) {
-    table.update.setCellBackground({ at: cell.entry[0], color: '#fef9c3' });
+    tableSetCellBackground(editor, { at: cell.entry[1], color: '#fef9c3' });
   }
 }
 ```
 
-`TableTargetOptions.at` 接受表格、行或单元格目标，也接受 `NodeSelection`。节点目标可以是路径、点、范围、当前文档中的节点或 `NodeKey`。已删除的键或不属于当前文档的节点不会回退到当前选区。路径相对于调用方的根；带根信息的目标保留该根。
+`TableTargetOptions.at` 接受表格、行或单元格目标，也接受 `Selection`。节点目标可以是路径、点、范围、当前文档中的节点或 `NodeKey`。已删除的键或不属于当前文档的节点不会回退到当前选区。路径相对于调用方的根；带根信息的目标保留该根。
 
 `read.cell` 接受单元格目标，仅在目标解析为一个单元格时返回结果，否则返回 `null`。多单元格选区使用 `read.selection`。返回的 `cells` 精确保留所选节点；`bounds` 不会填补非矩形选区中的空隙。
 
@@ -184,30 +196,40 @@ npm install platejs
 `TablePlugin` 会安装必需的行和单元格描述符。需要配置组件时，直接添加这些描述符。添加 `DndKit` 以绘制复制的行拖拽手柄的放置指示线。
 
 ```tsx
-import { createEditor, nodeView } from 'platejs/react';
-import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
 
 import { DndKit } from '@/components/editor/dnd';
 import {
+  TableActiveOverlay,
   TableCellElement,
   TableElement,
   TableRowElement,
 } from '@/components/editor/table';
+import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     ...DndKit,
-    TablePlugin.configure({ initialState: {
-              allowCellSpanEditing: true,
-              defaultTableWidth: null,
-              expandOnPaste: true,
-              minColumnWidth: 48,
-            } }),
-        nodeView({ component: TableElement, hydrate: 'eager', spec: (element) => TableElement.domSpec({ element }), type: TablePlugin.key }),
-        TableRowPlugin,
-        nodeView({ component: TableRowElement, hydrate: 'eager', spec: (element) => TableRowElement.domSpec({ element }), type: TableRowPlugin.key }),
-        TableCellPlugin,
-        nodeView({ component: TableCellElement, hydrate: 'eager', spec: (element) => TableCellElement.domSpec({ element }), type: TableCellPlugin.key })
+    TablePlugin.configure({
+      initialState: {
+        allowCellSpanEditing: true,
+        defaultTableWidth: null,
+        expandOnPaste: true,
+        minColumnWidth: 48,
+      },
+    }),
+    nodeView({ component: TableElement, type: TablePlugin.key }),
+    provide(slotFacet, {
+      component: TableActiveOverlay,
+      name: 'afterEditable',
+      pluginKey: TablePlugin.key,
+    }),
+    TableRowPlugin,
+    nodeView({ component: TableRowElement, type: TableRowPlugin.key }),
+    TableCellPlugin,
+    nodeView({ component: TableCellElement, type: TableCellPlugin.key }),
     ],
 });
 ```
@@ -222,15 +244,21 @@ const editor = createEditor({
 
 将 `initialState.allowCellSpanEditing` 设置为 `false` 可同时禁用这两项操作。已有的跨行或跨列单元格仍可显示和粘贴。
 
-<ComponentPreview name="table-nomerge-demo" />
+```tsx
+import { TablePlugin } from 'platejs/table';
+
+const NoMergeTablePlugin = TablePlugin.configure({
+  initialState: { allowCellSpanEditing: false },
+});
+```
 
 ## 编辑行为
 
-`TablePlugin` 处理键盘导航、选区、删除和剪贴板输入。`Tab` 和 `Shift+Tab` 在单元格间移动；在最后一个单元格按 `Tab` 可插入行。在多单元格 `NodeSelection` 上，`Escape` 折叠到焦点单元格末尾，`Enter` 折叠到锚点单元格末尾，`ArrowUp` 与 `ArrowDown` 跳出表格上方或下方，`Tab` 或 `Shift+Tab` 从锚点单元格继续移动。`Cmd+A` 分三阶段递增选中：先选中当前单元格文本，再选中整张表格，最后选中整篇文档。同一单元格内的文本拖选使用原生文本选区。清空结构化单元格选区会保留其精确成员和方向。
+`TablePlugin` 处理键盘导航、选区、删除和剪贴板输入。`Tab` 和 `Shift+Tab` 在单元格间移动；在最后一个单元格按 `Tab` 可插入行。在多单元格 `Selection` 上，`Escape` 折叠到焦点单元格末尾，`Enter` 折叠到锚点单元格末尾，`ArrowUp` 与 `ArrowDown` 跳出表格上方或下方，`Tab` 或 `Shift+Tab` 从锚点单元格继续移动。`Cmd+A` 分三阶段递增选中：先选中当前单元格文本，再选中整张表格，最后选中整篇文档。同一单元格内的文本拖选使用原生文本选区。清空结构化单元格选区会保留其精确成员和方向。
 
 合并按行优先顺序保留所选单元格的完整富文本内容，包括只有媒体的内容及其拥有的根。目标单元格和保留节点的身份不变。拆分将原始内容留在锚点单元格中，其余位置创建空单元格。
 
-结构化表格粘贴要求 `ContentSlice` 两端闭合，且顶层恰好包含一个表格。开放切片、行或单元格列表、带兄弟节点的表格均作为完整普通内容进行适配。普通内容可以分别粘贴到每个选中的单元格。
+结构化表格粘贴要求 `Slice` 两端闭合，且顶层恰好包含一个表格。开放切片、行或单元格列表、带兄弟节点的表格均作为完整普通内容进行适配。普通内容可以分别粘贴到每个选中的单元格。
 
 将表格粘贴到矩形选区时，只允许完整重复的源区域。不完整的重复区域，以及跨出目标覆盖范围的已有合并单元格都会被拒绝；被完整覆盖的跨行或跨列单元格可以替换。`expandOnPaste: false` 时，超出表格范围的粘贴会被拒绝，而不是裁剪。适配失败不会修改文档或选区，paste 随后尝试剪贴板的下一个 format，例如纯文本。该 format 插入时，`onPasteResult` 会报告部分内容被遗漏。
 
@@ -247,7 +275,7 @@ const editor = createEditor({
 `api.createResize(table, target)` 捕获起始尺寸，返回一个把像素偏移转换为 `TableResize` 的函数。计算预览不会修改文档：
 
 ```tsx
-import { TablePlugin } from 'platejs/table/react';
+import { TablePlugin } from 'platejs/table';
 import { tableCreateResize, tableResize, tableSelection } from 'platejs/table';
 
 const selected = tableSelection(editor);
@@ -335,7 +363,7 @@ if (selected) {
 | --- | --- | --- |
 | `tableInsert(target, options?, placement?)` | `TableCreateOptions`、`BlockInsertOptions` | 插入表格，默认为两行两列。 |
 | `tableUpsert(target, options?, placement?)` | `TableCreateOptions`、`BlockUpsertOptions` | 插入表格或替换空目标块。 |
-| `tableSelect(target, options)` | `TableSelectOptions` | 按 `{ scope, at? }`、`{ colIndex, at? }`、`{ rowIndex, at? }` 或 `{ anchor, focus }` 设置标准单元格 `NodeSelection` 并自动补全跨度。 |
+| `tableSelect(target, options)` | `TableSelectOptions` | 按 `{ scope, at? }`、`{ colIndex, at? }`、`{ rowIndex, at? }` 或 `{ anchor, focus }` 设置标准单元格 `Selection` 并自动补全跨度。 |
 | `tableInsertColumn(target, options?)` | `TableAxisInsertOptions` | 在逻辑列边界插入列。 |
 | `tableInsertRow(target, options?)` | `TableAxisInsertOptions` | 在逻辑行边界插入行。 |
 | `tableDuplicateColumn(target, options?)` | `TableAxisDuplicateOptions` | 在目标列之后复制列并原子扩展 `columnWidths`。 |

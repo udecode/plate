@@ -1,23 +1,25 @@
 import {
-  blocksInsert,
-  type ContentSlice,
-  contentSliceFromJSON,
-  type Descendant,
+  byId,
   type Editor,
+  hasRoot,
   isElementNode,
+  type NodeJSON,
   type NodeKey,
-  nodesGet,
-  nodesReplaceChildren,
-  nodesSet,
-  type Path,
+  type Props,
   recordGet,
-  recordsGet,
-  rootGet,
-  selectionSetNodes,
-  sliceReplace,
+  recordSet,
+  removeNode,
+  replace,
+  rootsCreate,
+  select,
+  selectionOf,
+  setProps,
+  type Slice,
   type Transaction,
+  valueOf,
 } from '../core';
 import { nanoid } from '../core/nanoid';
+import { selectionRoot } from '../core/tree-selection';
 import type { SpatialRect } from '../spatial';
 import type { BoardElement } from './BaseBoardPlugin';
 import {
@@ -47,6 +49,8 @@ import {
   BOARD_SHAPES_SLOT,
   type BoardPlace,
   type BoardRestackDirection,
+  boardRootChildren,
+  boardRootEntries,
   boardShapesRootOf,
   resolveBoardTarget,
   restackKeys,
@@ -89,10 +93,10 @@ export interface BoardCard extends SpatialRect {
 export type BoardPluginCommands = Readonly<{
   insert: (
     props?: Readonly<{ height?: number; id?: string; [key: string]: unknown }>,
-    opts?: Readonly<{ at?: Path; root?: string; select?: boolean }>
+    opts?: Readonly<{ at?: readonly number[]; root?: string; select?: boolean }>
   ) => NodeKey | null;
   insertCopy: (
-    slice: ContentSlice,
+    slice: Slice,
     options: Readonly<{ board: NodeKey | string; place?: BoardPlace }>
   ) => string[] | undefined;
   move: (ids: readonly string[], delta: BoardPlace) => boolean;
@@ -123,7 +127,7 @@ export type BoardPluginApi = Readonly<{
   listCards: (boardId: string) => BoardCard[];
   shape: (id: string) => BoardMemberEntry | null;
   shapes: (board: NodeKey | string) => BoardMemberEntry[];
-  slice: (ids: readonly string[]) => ContentSlice | null;
+  slice: (ids: readonly string[]) => Slice | null;
   strokePath: (id: string) => BoardStrokePath | null;
 }>;
 
@@ -199,26 +203,20 @@ const removeEntries = (
         loose.length > 0 ? resolveBoardArrow(arrow, targetOnBoard) : null;
 
       if (!drawn) continue;
-      nodesSet(
+      setProps(
         tx,
+        arrow.key,
         Object.fromEntries(
           loose.map((side) => [side, { ...arrow[side], ...drawn[side] }])
-        ),
-        { at: arrow.path, root: arrow.root }
+        )
       );
     }
   }
 
-  // Remove in descending index order per root so indices stay valid.
-  for (const [root, list] of groups) {
+  for (const [, list] of groups) {
     const sorted = list.sort((a, b) => b.path[0] - a.path[0]);
     for (const entry of sorted) {
-      nodesReplaceChildren(tx, [], {
-        at: [],
-        count: 1,
-        index: entry.path[0],
-        root,
-      });
+      removeNode(tx, entry.key);
     }
   }
 };
@@ -245,7 +243,7 @@ export const boardListCards = (
   editor: Editor,
   boardId: string
 ): BoardCard[] => {
-  const recs = recordsGet(editor);
+  const recs = valueOf(editor).records ?? {};
   const key = `board:${boardId}`;
   const col = Object.hasOwn(recs, key) ? recs[key] : {};
 
@@ -281,11 +279,11 @@ export const boardShapes = (
     : entries;
 };
 
-/** Builds a closed transferable `ContentSlice` containing the board shapes with `ids` on `editor`. */
+/** Builds a closed transferable `Slice` containing the board shapes with `ids` on `editor`. */
 export const boardSlice = (
   editor: Editor,
   ids: readonly string[]
-): ContentSlice | null => {
+): Slice | null => {
   const { members, resolvedTypes } = boardContext(editor);
 
   const found = entriesOf(members, ids);
@@ -319,12 +317,12 @@ export const boardSlice = (
     held.length > 0
       ? [...found, ...held].toSorted((a, b) => a.path[0] - b.path[0])
       : found;
-  const roots: Record<string, readonly Descendant[]> = Object.create(null);
-  const collect = (node: Descendant) => {
+  const roots: Record<string, readonly NodeJSON[]> = Object.create(null);
+  const collect = (node: NodeJSON) => {
     if (!isElementNode(node)) return;
     for (const childRoot of Object.values(node.childRoots ?? {})) {
       if (!childRoot || Object.hasOwn(roots, childRoot)) continue;
-      const children = rootGet(editor, childRoot) ?? [];
+      const children = boardRootChildren(editor, childRoot);
       roots[childRoot] = children;
       children.forEach(collect);
     }
@@ -332,12 +330,14 @@ export const boardSlice = (
   };
   const content = sources.map(({ node }) => node);
   content.forEach(collect);
-  const base = contentSliceFromJSON({
-    content,
+  const base: Slice = {
     openEnd: 0,
     openStart: 0,
-    ...(Object.keys(roots).length ? { roots } : {}),
-  });
+    value: {
+      children: content,
+      ...(Object.keys(roots).length ? { roots } : {}),
+    },
+  };
 
   return withSourcePaintOrder(
     base,
@@ -370,7 +370,7 @@ export const boardStrokePath = (
 export const boardInsert = (
   target: Editor | Transaction,
   props?: Readonly<{ height?: number; id?: string; [key: string]: unknown }>,
-  opts?: Readonly<{ at?: Path; root?: string; select?: boolean }>
+  opts?: Readonly<{ at?: readonly number[]; root?: string; select?: boolean }>
 ): NodeKey | null =>
   writeBoard(
     target,
@@ -393,25 +393,28 @@ export const boardInsert = (
         id: boardId,
         type,
       };
-      const selection = tx.selection();
+      const selection = selectionOf(tx);
       const targetRoot =
         opts?.root ??
-        (!opts?.at && selection?.kind === 'text' ? selection.root : undefined);
-      const path = blocksInsert(tx, boardNode, {
-        at: opts?.at,
-        root: targetRoot,
-        replaceEmpty: false,
-      });
-      if (!path) return null;
-      tx.createRoot(rootName, []);
-      const inserted = nodesGet(tx, path, targetRoot)?.[0];
-      const boardKey = inserted ? (tx.key(inserted) as NodeKey) : null;
+        (!opts?.at && selection?.kind === 'text'
+          ? selectionRoot(selection.range)
+          : undefined);
+      let insertPos = tx.state.doc.size(targetRoot);
+      if (opts?.at && opts.at.length > 0) {
+        const atIdx = opts.at[0];
+        const pt = tx.state.doc.point([atIdx], 0, targetRoot);
+        if (pt) {
+          insertPos = Math.max(0, pt.pos - 1);
+        }
+      }
+      rootsCreate(tx, rootName, []);
+      replace(tx, insertPos, insertPos, targetRoot, [boardNode]);
+      const boardKey = byId(tx, boardId, targetRoot);
 
-      if (opts?.select) {
-        tx.setSelection({
+      if (opts?.select && boardKey) {
+        select(tx, {
+          keys: [boardKey],
           kind: 'node',
-          paths: [path],
-          ...(targetRoot !== undefined ? { root: targetRoot } : {}),
         });
       }
 
@@ -424,7 +427,7 @@ export const boardInsert = (
 /** Inserts copies of board shapes from `slice` onto `options.board` on `target`, returning fresh shape IDs. */
 export const boardInsertCopy = (
   target: Editor | Transaction,
-  slice: ContentSlice,
+  slice: Slice,
   options: Readonly<{ board: NodeKey | string; place?: BoardPlace }>
 ): string[] | undefined =>
   writeBoard(
@@ -434,8 +437,7 @@ export const boardInsertCopy = (
       const { members, resolvedTypes } = boardContext(editor, tx);
       const { isShape, shapesOf } = boardSliceMembers(editor);
       const root = boardShapesRootOf(tx, board);
-      const normalized = contentSliceFromJSON(slice);
-      const shapes = shapesOf(normalized);
+      const shapes = shapesOf(slice);
 
       if (!root || !shapes) return undefined;
 
@@ -448,11 +450,11 @@ export const boardInsertCopy = (
         members.arrowEnds,
         resolvedTypes
       );
-      const count = (rootGet(tx, root) ?? []).length;
+      const count = boardRootEntries(tx, root).length;
 
       const copies = landed.map((shape) => {
         const lists = new Map<string, string>();
-        const copy = (node: Descendant): Descendant => {
+        const copy = (node: NodeJSON): NodeJSON => {
           if (!isElementNode(node)) return node;
           const { listId } = node;
           if (typeof listId === 'string' && !lists.has(listId)) {
@@ -469,29 +471,33 @@ export const boardInsertCopy = (
         return { ...shape, children: shape.children.map(copy) };
       });
       const sliceToInsert = withFreshRootShapeIds(
-        withSliceContent(normalized, copies),
+        withSliceContent(slice, copies),
         isShape,
         resolvedTypes
       );
-      if (
-        !sliceReplace(tx, sliceToInsert, {
-          at: { kind: 'node', paths: [], root },
-          root,
-        })
-      ) {
-        return undefined;
+      if (sliceToInsert.value.roots) {
+        for (const [childRoot, childNodes] of Object.entries(
+          sliceToInsert.value.roots
+        )) {
+          if (!hasRoot(tx, childRoot)) {
+            rootsCreate(tx, childRoot, childNodes);
+          }
+        }
       }
-      const inserted = (rootGet(tx, root) ?? [])
-        .slice(count)
-        .filter(isElementNode);
-      const paths = inserted.map((_, offset) => [count + offset] as Path);
+      const end = tx.state.doc.size(root);
+      replace(tx, end, end, root, sliceToInsert.value.children);
+      const inserted = boardRootEntries(tx, root).slice(count);
+      const keys = inserted.map(([key]) => key);
 
-      selectionSetNodes(tx, paths, {
-        mode: shapeSelectionMode(tx.schema, landed),
-        root,
-      });
+      if (keys.length > 0) {
+        select(tx, {
+          keys,
+          kind: 'node',
+          mode: shapeSelectionMode(tx.state, landed),
+        });
+      }
 
-      return inserted.map((node) => shapeIdOf(node));
+      return inserted.map((entry) => shapeIdOf(entry[2]));
     },
     undefined
   );
@@ -533,31 +539,23 @@ export const boardMove = (
 
       for (const entry of entries) {
         if (entry.kind === 'frame') {
-          nodesSet(
-            tx,
-            {
-              place: {
-                ...shift(entry.place),
-                origin: shift(entry.origin),
-              },
+          setProps(tx, entry.key, {
+            place: {
+              ...shift(entry.place),
+              origin: shift(entry.origin),
             },
-            { at: entry.path, root: entry.root }
-          );
+          });
         } else if (entry.kind === 'shape') {
           if (entry.frame !== undefined && moved.has(entry.frame)) continue;
           const current = entry.node.place as BoardShapePlace | undefined;
 
-          nodesSet(
-            tx,
-            {
-              place: placeAmong(
-                framesAfter.get(entry.root) ?? [],
-                { place: shift(entry.place), size: entry.size },
-                { current: isBoardShapePlace(current) ? current : undefined }
-              ),
-            },
-            { at: entry.path, root: entry.root }
-          );
+          setProps(tx, entry.key, {
+            place: placeAmong(
+              framesAfter.get(entry.root) ?? [],
+              { place: shift(entry.place), size: entry.size },
+              { current: isBoardShapePlace(current) ? current : undefined }
+            ),
+          });
         } else {
           const targetOnBoard = boardTargetsOn(members.member, entry.root);
           const ends = Object.fromEntries(
@@ -571,7 +569,7 @@ export const boardMove = (
           );
 
           if (Object.keys(ends).length > 0) {
-            nodesSet(tx, ends, { at: entry.path, root: entry.root });
+            setProps(tx, entry.key, ends);
           }
         }
       }
@@ -597,7 +595,11 @@ export const boardMoveCard = (
         | undefined;
 
       if (!existing) return;
-      tx.setRecord(`board:${boardId}`, cardId, { ...existing, x, y });
+      recordSet(tx, `board:${boardId}`, cardId, {
+        ...existing,
+        x,
+        y,
+      });
     },
     undefined
   );
@@ -642,11 +644,7 @@ export const boardRemoveFrame = (
 
       if (frame?.kind !== 'frame') return false;
       for (const member of membersOf(members, frame)) {
-        nodesSet(
-          tx,
-          { place: member.place },
-          { at: member.path, root: member.root }
-        );
+        setProps(tx, member.key, { place: member.place });
       }
       removeEntries(editor, tx, members, types, [frame]);
 
@@ -687,38 +685,26 @@ export const boardResize = (
           : box;
         const current = entry.node.place as BoardShapePlace | undefined;
 
-        nodesSet(
-          tx,
-          {
-            ...(isAutoSizeBoardText(entry.node, types.text())
-              ? { autoSize: false }
-              : {}),
-            place: placeAmong(members.framesIn(entry.root), shape, {
-              current: isBoardShapePlace(current) ? current : undefined,
-            }),
-            size: shape.size,
-          },
-          { at: entry.path, root: entry.root }
-        );
+        setProps(tx, entry.key, {
+          ...(isAutoSizeBoardText(entry.node, types.text())
+            ? { autoSize: false }
+            : {}),
+          place: placeAmong(members.framesIn(entry.root), shape, {
+            current: isBoardShapePlace(current) ? current : undefined,
+          }),
+          size: shape.size,
+        });
 
         return true;
       }
 
-      nodesSet(
-        tx,
-        {
-          place: { ...box.place, origin: entry.origin },
-          size: box.size,
-        },
-        { at: entry.path, root: entry.root }
-      );
+      setProps(tx, entry.key, {
+        place: { ...box.place, origin: entry.origin },
+        size: box.size,
+      });
       for (const member of membersOf(members, entry)) {
         if (!boxesOverlap(box, member)) {
-          nodesSet(
-            tx,
-            { place: member.place },
-            { at: member.path, root: member.root }
-          );
+          setProps(tx, member.key, { place: member.place });
         }
       }
 
@@ -744,17 +730,17 @@ export const boardRestack = (
           .membersIn(root)
           .map((member) => ({
             ...paintKeyOf(member, resolvedTypes.frame),
-            path: member.path,
+            key: member.key,
           }))
           .sort(paintOrder);
 
         for (const layer of [0, 1] as const) {
-          for (const [{ path }, zIndex] of restackKeys(
+          for (const [{ key }, zIndex] of restackKeys(
             order.filter((member) => member.layer === layer),
             targetIds,
             direction
           )) {
-            nodesSet(tx, { zIndex }, { at: path, root });
+            setProps(tx, key, { zIndex });
             changed = true;
           }
         }
@@ -774,7 +760,7 @@ export const boardUpsertCard = (
   writeBoard(
     target,
     (_editor, tx) => {
-      tx.setRecord(`board:${boardId}`, card.id, card);
+      recordSet(tx, `board:${boardId}`, card.id, card as unknown as Props);
     },
     undefined
   );

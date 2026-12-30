@@ -1,12 +1,12 @@
 import {
   contributionFacet,
-  type Descendant,
+  type DocumentJSON,
   type Editor,
   facet,
   isElementNode,
+  type NodeJSON,
 } from '../../../core';
-import type { EditorDocumentValue } from '../../internal/plateAdapter.internal';
-import type { CompiledBlock } from './compileAst';
+import type { DocxBlock } from '../../internal/docxCodec';
 
 export type DocxInkPassage = Readonly<{
   block: string;
@@ -31,7 +31,7 @@ export const collectDocxInkPassages = (
 };
 
 const collectIds = (
-  node: Descendant,
+  node: NodeJSON,
   topIdx: number,
   out: Map<string, number>
 ) => {
@@ -43,18 +43,18 @@ const collectIds = (
 };
 
 export const insertDocxInkBlocks = (
-  blocks: readonly CompiledBlock[],
-  document: EditorDocumentValue,
+  blocks: readonly DocxBlock[],
+  document: DocumentJSON,
   passages: readonly DocxInkPassage[]
-): readonly CompiledBlock[] => {
+): readonly DocxBlock[] => {
   if (passages.length === 0) return blocks;
   const topById = new Map<string, number>();
   document.children.forEach((child, idx) => collectIds(child, idx, topById));
-  const byTop = new Map<number, CompiledBlock[]>();
-  const trailing: CompiledBlock[] = [];
+  const byTop = new Map<number, DocxBlock[]>();
+  const trailing: DocxBlock[] = [];
   for (const p of passages) {
     const scale = Math.min(1, MAX_DOCX_INK_WIDTH_PX / Math.max(1, p.width));
-    const inkBlock: CompiledBlock = {
+    const inkBlock: DocxBlock = {
       alt: 'Ink annotation',
       heightPx: Math.max(1, Math.round(p.height * scale)),
       image: {
@@ -79,7 +79,7 @@ export const insertDocxInkBlocks = (
   blocks.forEach((b, i) => {
     if (b.mainBlockIndex !== undefined) lastIdx.set(b.mainBlockIndex, i);
   });
-  const result: CompiledBlock[] = [];
+  const result: DocxBlock[] = [];
   const emitted = new Set<number>();
   blocks.forEach((b, i) => {
     result.push(b);

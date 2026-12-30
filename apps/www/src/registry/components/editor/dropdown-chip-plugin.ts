@@ -1,27 +1,26 @@
 import {
-  type CodecEntry,
-  type ElementOf,
-  type NodeInsertOptions,
-  type Path,
+  chainAt,
   definePlugin,
   docxRule,
+  elementOf,
+  type ElementNode,
   htmlRule,
-  markdownRule,
-  plainTextRule,
-  property,
-  schemaContribution,
-  type Transaction,
-  isElementNode,
+  insertSlice,
+  insertText,
   isTextNode,
-  pathEquals,
-  nodesAbove,
-  nodesGet,
-  nodesInsert,
-  nodesSet,
-  pointsAfter,
-  pointsEnd,
-  selectionSet,
-  textInsert,
+  type Json,
+  markdownRule,
+  type NodeKey,
+  plainTextRule,
+  point,
+  rangeOf,
+  schemaContribution,
+  select,
+  selectionOf,
+  setProps,
+  sliceOf,
+  type Span,
+  type Transaction,
 } from 'platejs';
 import {
   type DropdownChipNodeData,
@@ -41,10 +40,12 @@ const HTML_DROPDOWN_CHIP_DATA_ATTR = 'data-editor-dropdown-chip-data';
 const MARKDOWN_URL_PREFIX = 'dropdown:';
 const PRESET_ID_PATTERN = /^[a-zA-Z0-9._:-]{1,80}$/u;
 
-export type DropdownChipInsertOptions = NodeInsertOptions & {
+export type DropdownChipInsertOptions = Readonly<{
+  at?: Span;
+  select?: boolean;
   /** Insert a trailing space when the chip lands at the end of a block. */
   trailingSpace?: boolean;
-};
+}>;
 
 export type ResolvedDropdownChip = Readonly<{
   label?: string;
@@ -178,30 +179,34 @@ export function insertDropdownChip(
 ): boolean {
   const data = parseDropdownChipNodeData(input);
   if (!data) return false;
-  const { trailingSpace, ...insertOptions } = options;
-  nodesInsert(tx, { ...data, children: [{ text: '' }], type }, insertOptions);
+  const { at, select: shouldSelect, trailingSpace } = options;
+  insertSlice(
+    tx,
+    sliceOf([
+      {
+        ...(data as unknown as Record<string, Json>),
+        children: [{ text: '' }],
+        type,
+      },
+    ]),
+    at
+  );
 
-  if (insertOptions.at !== undefined || insertOptions.select === false) {
+  if (at !== undefined || shouldSelect === false) {
     return true;
   }
-  const caret = tx.selection();
-  const chip = caret && nodesAbove(tx, { at: caret.focus, type });
-  const after = chip && pointsAfter(tx, chip[0]);
-  if (!after) return true;
-  selectionSet(tx, after);
+  const selRange = rangeOf(selectionOf(tx));
+  if (!selRange) return true;
+  const ancestors = chainAt(tx, selRange.focus);
+  const chip = [...ancestors].reverse().find((blk) => blk.node.type === type);
+  const after = chip ? point(chip.end + 1, chip.root) : selRange.focus;
+  select(tx, after);
 
-  const block = nodesAbove(tx, {
-    at: after,
-    match: (node) => isElementNode(node) && tx.schema.isBlock(node),
-  });
-  const blockEnd = block && pointsEnd(tx, block[0]);
-  if (
-    trailingSpace &&
-    blockEnd &&
-    pathEquals(after.path, blockEnd.path) &&
-    after.offset === blockEnd.offset
-  ) {
-    textInsert(tx, ' ');
+  const block = [...ancestors]
+    .reverse()
+    .find((blk) => tx.state.schema.nodes[blk.node.type]?.inline !== true);
+  if (trailingSpace && block && after.pos >= block.end) {
+    insertText(tx, ' ');
   }
 
   return true;
@@ -211,13 +216,12 @@ export function insertDropdownChip(
 export function setDropdownChipValue(
   tx: Transaction,
   selectedValue: string,
-  options: Readonly<{ at: Path }>,
+  options: Readonly<{ at: NodeKey }>,
   type: string = DROPDOWN_CHIP_TYPE
 ): boolean {
-  const entry = nodesGet(tx, options.at, { type });
-  if (!entry) return false;
-  const [node] = entry;
-  const data = readChipData(node);
+  const blk = elementOf(tx, options.at);
+  if (!blk || blk.node.type !== type) return false;
+  const data = readChipData(blk.node);
   if (!data || data.selectedValue === selectedValue) return false;
   if (
     !isPresetBoundDropdownChip(data) &&
@@ -225,7 +229,7 @@ export function setDropdownChipValue(
   ) {
     return false;
   }
-  nodesSet(tx, { selectedValue }, { at: options.at });
+  setProps(tx, options.at, { selectedValue });
 
   return true;
 }
@@ -238,31 +242,29 @@ export const BaseDropdownChipPlugin = definePlugin({
         {
           element: {
             properties: {
-              label: property.string({
+              label: {
+                kind: 'string',
                 validate: (value): value is string =>
                   typeof value === 'string' && value.length <= 64,
-                validationVersion: 1,
-              }),
-              options: property.json({
-                validate: isDropdownOptionList,
-                validationVersion: 1,
-              }),
-              presetId: property.string({
+              },
+              options: { kind: 'json', validate: isDropdownOptionList },
+              presetId: {
+                kind: 'string',
                 validate: (value): value is string =>
                   typeof value === 'string' && PRESET_ID_PATTERN.test(value),
-                validationVersion: 1,
-              }),
-              selectedValue: property.string({
+              },
+              selectedValue: {
+                kind: 'string',
                 required: true,
                 validate: (value): value is string =>
                   typeof value === 'string' &&
                   value.trim().length > 0 &&
                   value.length <= 64,
-                validationVersion: 1,
-              }),
+              },
             },
             type: DROPDOWN_CHIP_TYPE,
-            void: 'markable-inline',
+            inline: true,
+            void: true,
           },
         },
         DROPDOWN_CHIP_TYPE
@@ -272,7 +274,7 @@ export const BaseDropdownChipPlugin = definePlugin({
           kind: 'text' as const,
           text: formatDropdownChipText(resolveDropdownChip(node)),
         }),
-      } as unknown as CodecEntry),
+      }),
       htmlRule(DROPDOWN_CHIP_TYPE, {
         decode: ({ element, preserve }: { element: any; preserve: any }) => {
           const data = decodeUntrustedDropdownChip(
@@ -313,7 +315,7 @@ export const BaseDropdownChipPlugin = definePlugin({
           { attributes: { [HTML_DROPDOWN_CHIP_ATTR]: true }, tag: 'span' },
         ],
         priority: 16,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(DROPDOWN_CHIP_TYPE, {
         decode: ({ marks, node }: { marks: any; node: any }) => {
           if (!node.url.startsWith(MARKDOWN_URL_PREFIX)) return undefined;
@@ -356,14 +358,20 @@ export const BaseDropdownChipPlugin = definePlugin({
         },
         node: 'link',
         priority: 13,
-      } as unknown as CodecEntry),
+      }),
       plainTextRule(DROPDOWN_CHIP_TYPE, {
         encode: ({ node }: { node: any }) =>
           formatDropdownChipText(resolveDropdownChip(node)),
-      } as unknown as CodecEntry),
+      }),
     ];
   },
 });
 
 /** Dropdown chip element shape derived from {@link BaseDropdownChipPlugin}. */
-export type DropdownChipElementNode = ElementOf<typeof BaseDropdownChipPlugin>;
+export type DropdownChipElementNode = ElementNode & {
+  readonly label?: string;
+  readonly options?: readonly DropdownOption[];
+  readonly presetId?: string;
+  readonly selectedValue?: string;
+  readonly type: typeof DROPDOWN_CHIP_TYPE;
+};

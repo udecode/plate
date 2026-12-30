@@ -52,7 +52,7 @@ export function AudioButtonElementStatic(props: AudioButtonElementStaticProps) {
     <EditorElement
       {...elementProps}
       as="span"
-      attributes={{
+      {...{
         ...elementProps.attributes,
         'data-mode': sanitized.mode,
         'data-slot': 'audio-button-static',

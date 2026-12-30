@@ -1,15 +1,10 @@
-import {
-  childrenGet,
-  type Descendant,
-  type Editor,
-  nodeKey,
-  type Path,
-} from '../../core';
+import { chainAt, type Editor, elementOf, point } from '../../core';
 import {
   type PagedFlowIndex,
+  type PagedFlowSnapshot,
   sameStringSet,
 } from '../../pagination/footnote-host';
-import { collectFootnoteIndexFromNodes, extractFootnoteRef } from './model';
+import { collectFootnoteIndex, extractFootnoteRef } from './model';
 
 export {
   clearPendingPagedFootnoteFocus,
@@ -63,8 +58,8 @@ const EMPTY_FOOTNOTE_PAGE_FLOW: FootnotePageFlowSnapshot = Object.freeze({
 });
 
 const sameFootnotePageFlow = (
-  prev: FootnotePageFlowSnapshot,
-  next: FootnotePageFlowSnapshot
+  prev: PagedFlowSnapshot,
+  next: PagedFlowSnapshot
 ): boolean => {
   if (prev === next) return true;
   if (
@@ -75,14 +70,13 @@ const sameFootnotePageFlow = (
   if (prev.blocks.size !== next.blocks.size) return false;
   for (const [blockKey, prevHint] of prev.blocks) {
     const nextHint = next.blocks.get(blockKey);
-    if (!nextHint || prevHint.footnotes.length !== nextHint.footnotes.length) {
+    const prevFootnotes = prevHint.footnotes ?? [];
+    const nextFootnotes = nextHint?.footnotes ?? [];
+    if (!nextHint || prevFootnotes.length !== nextFootnotes.length) {
       return false;
     }
-    for (let i = 0; i < prevHint.footnotes.length; i += 1) {
-      if (
-        prevHint.footnotes[i].definitionKey !==
-        nextHint.footnotes[i].definitionKey
-      ) {
+    for (let i = 0; i < prevFootnotes.length; i += 1) {
+      if (prevFootnotes[i].definitionKey !== nextFootnotes[i].definitionKey) {
         return false;
       }
     }
@@ -92,87 +86,60 @@ const sameFootnotePageFlow = (
 
 /**
  * Reactive flow index projecting top-level footnote citations and canonical
- * root `footnoteDefinition` keys into pagination's `PageFlowSource` contract
- * without mutating stored document nodes.
+ * root `footnoteDefinition` keys into pagination's `PageFlowSource` contract.
  */
-export const footnotePageFlowIndex: PagedFlowIndex<FootnotePageFlowSnapshot> =
-  Object.freeze({
-    compute: (
-      ctx:
-        | Editor
-        | {
-            readonly children: () => readonly Descendant[];
-            readonly key: (at: Path | Descendant) => string | null;
-          }
-    ): FootnotePageFlowSnapshot => {
-      const readChildren =
-        'children' in ctx && typeof ctx.children === 'function'
-          ? () => ctx.children()
-          : () => childrenGet(ctx as Editor);
-      const readKey =
-        'key' in ctx && typeof ctx.key === 'function'
-          ? (at: Path | Descendant) => ctx.key(at)
-          : (at: Path | Descendant) => nodeKey(ctx as Editor, at);
-      const children = readChildren();
-      const index = collectFootnoteIndexFromNodes(children);
-      if (index.definitions.length === 0) return EMPTY_FOOTNOTE_PAGE_FLOW;
+export const footnotePageFlowIndex: PagedFlowIndex = Object.freeze({
+  compute: (ctx: Editor): FootnotePageFlowSnapshot => {
+    const index = collectFootnoteIndex(ctx);
+    if (index.definitions.length === 0) return EMPTY_FOOTNOTE_PAGE_FLOW;
 
-      const canonicalDefKeyByRef = new Map<string, string>();
-      const footnoteDefinitionKeys = new Set<string>();
+    const canonicalDefKeyByRef = new Map<string, string>();
+    const footnoteDefinitionKeys = new Set<string>();
 
-      for (const [defNode, defPath] of index.definitions) {
-        if (defPath.length !== 1) continue;
-        const ref = extractFootnoteRef(defNode);
-        if (!ref || canonicalDefKeyByRef.has(ref)) continue;
-        const rawDefKey = readKey(defNode);
-        if (rawDefKey === null || rawDefKey === undefined) continue;
-        const defKey = String(rawDefKey);
-        if (!defKey) continue;
-        canonicalDefKeyByRef.set(ref, defKey);
-        footnoteDefinitionKeys.add(defKey);
+    for (const def of index.definitions) {
+      const ref = extractFootnoteRef(def.node);
+      if (!ref || canonicalDefKeyByRef.has(ref)) continue;
+      canonicalDefKeyByRef.set(ref, def.key);
+      footnoteDefinitionKeys.add(def.key);
+    }
+
+    if (footnoteDefinitionKeys.size === 0) return EMPTY_FOOTNOTE_PAGE_FLOW;
+
+    const citationsByBlock = new Map<string, FootnotePageFlowCitation[]>();
+    const seenByBlock = new Map<string, Set<string>>();
+
+    for (const refEntry of index.references) {
+      const ref = extractFootnoteRef(refEntry.node);
+      if (!ref) continue;
+      const defKey = canonicalDefKeyByRef.get(ref);
+      if (!defKey) continue;
+      const topBlock = chainAt(ctx, point(refEntry.pos, refEntry.root))[0];
+      const blockKey = topBlock?.key ?? elementOf(ctx, refEntry.key)?.key;
+      if (!blockKey || blockKey === defKey) continue;
+
+      let seen = seenByBlock.get(blockKey);
+      if (!seen) {
+        seen = new Set<string>();
+        seenByBlock.set(blockKey, seen);
       }
+      if (seen.has(defKey)) continue;
+      seen.add(defKey);
 
-      if (footnoteDefinitionKeys.size === 0) return EMPTY_FOOTNOTE_PAGE_FLOW;
-
-      const citationsByBlock = new Map<string, FootnotePageFlowCitation[]>();
-      const seenByBlock = new Map<string, Set<string>>();
-
-      for (const [refNode, refPath] of index.references) {
-        const ref = extractFootnoteRef(refNode);
-        if (!ref) continue;
-        const defKey = canonicalDefKeyByRef.get(ref);
-        if (!defKey) continue;
-        const topIndex = refPath[0];
-        const topNode = topIndex !== undefined ? children[topIndex] : undefined;
-        if (!topNode) continue;
-        const rawBlockKey = readKey(topNode);
-        if (rawBlockKey === null || rawBlockKey === undefined) continue;
-        const blockKey = String(rawBlockKey);
-        if (!blockKey || blockKey === defKey) continue;
-
-        let seen = seenByBlock.get(blockKey);
-        if (!seen) {
-          seen = new Set<string>();
-          seenByBlock.set(blockKey, seen);
-        }
-        if (seen.has(defKey)) continue;
-        seen.add(defKey);
-
-        let list = citationsByBlock.get(blockKey);
-        if (!list) {
-          list = [];
-          citationsByBlock.set(blockKey, list);
-        }
-        list.push(Object.freeze({ definitionKey: defKey, id: defKey }));
+      let list = citationsByBlock.get(blockKey);
+      if (!list) {
+        list = [];
+        citationsByBlock.set(blockKey, list);
       }
+      list.push(Object.freeze({ definitionKey: defKey, id: defKey }));
+    }
 
-      const blocks = new Map<string, FootnotePageFlowBlockHint>();
-      for (const [blockKey, list] of citationsByBlock) {
-        blocks.set(blockKey, Object.freeze({ footnotes: Object.freeze(list) }));
-      }
+    const blocks = new Map<string, FootnotePageFlowBlockHint>();
+    for (const [blockKey, list] of citationsByBlock) {
+      blocks.set(blockKey, Object.freeze({ footnotes: Object.freeze(list) }));
+    }
 
-      return Object.freeze({ blocks, footnoteDefinitionKeys });
-    },
-    equals: sameFootnotePageFlow,
-    name: 'footnote.pageFlow',
-  });
+    return Object.freeze({ blocks, footnoteDefinitionKeys });
+  },
+  equals: sameFootnotePageFlow,
+  name: 'footnote.pageFlow',
+});

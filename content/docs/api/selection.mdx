@@ -1,269 +1,112 @@
 ---
 title: Selection
-description: "Read active ranges, check node membership, and run semantic selection writes."
+description: "Read active ranges, inspect selection kinds, and write selections inside transactions."
 ---
 
-`selectionGet(editor)` returns the active selection (`EditorSelection | null`), and `selectionRange(editor)` returns its representative range. Plate owns the
-complete serializable selection state: text selection, directional exact node
-selection, canonical multi-range text selection, 2D grid cell selection, or
-rootless record selection. Plugins cannot add selection kinds.
+`selectionOf(editor)` returns the active `Selection | null`, and `rangeOf(selection)` returns its primary text `Span | null`. Plate owns five built-in serializable selection kinds: `text`, `multi-range`, `node`, `grid`, and `record`.
 
 ```typescript
-import type {
-  GridSelection,
-  MultiRangeSelection,
-  NodeSelection,
-  RecordSelection,
-  TextSelection,
-} from "platejs";
+import type { NodeKey, Span } from "platejs";
 
-type EditorSelection =
-  | GridSelection
-  | MultiRangeSelection
-  | NodeSelection
-  | RecordSelection
-  | TextSelection;
-type Selection<TSelection extends EditorSelection = EditorSelection> =
-  | TSelection
-  | null;
+type Selection =
+  | Readonly<{ kind: "text"; range: Span }>
+  | Readonly<{ kind: "multi-range"; ranges: readonly Span[]; primary: number }>
+  | Readonly<{ kind: "node"; keys: readonly NodeKey[]; mode?: string }>
+  | Readonly<{ kind: "grid"; table: NodeKey; anchor: NodeKey; focus: NodeKey }>
+  | Readonly<{ kind: "record"; collection: string; ids: readonly string[] }>;
 ```
 
-Import the flat selection helpers (`isSelection`, `isTextSelection`,
-`isNodeSelection`, `isGridSelection`, `isMultiRangeSelection`,
-`isRecordSelection`, `selectionRoot`, `selectionNodes`, `selectionGrid`,
-`selectionText`, `selectionEquals`) directly from `platejs`.
+## Reading selection
 
-## Editor reads
+#### `selectionOf(reader) => Selection | null`
 
-#### `selectionRange(reader) => Range | null`
+Read the active selection from an `Editor`, `EditorState`, or `Transaction`.
 
-Read the active representative range or `null` from `editor` or a transaction `tx`. The
-returned object contains only `anchor` and `focus`; it has no selection-kind tag
-or plugin payload.
+#### `rangeOf(selection: Selection | null) => Span | null`
 
-Use it directly wherever a `Range` is expected.
+Return the text `Span` for a `text` selection or the primary `Span` for a `multi-range` selection. Returns `null` for `node`, `grid`, `record`, or `null` selections.
 
 ```typescript
-import { rangeIsExpanded, selectionGet } from "platejs";
+import { ends, isCollapsed, rangeOf, selectionOf } from "platejs";
 
-const selection = selectionGet(editor);
+const selection = selectionOf(editor);
+const range = rangeOf(selection);
 
-if (selection) {
-  const { anchor, focus } = selection;
-  const expanded = rangeIsExpanded(selection);
+if (range) {
+  const collapsed = isCollapsed(range);
+  const { from, to, root } = ends(range);
 }
 ```
 
-For a node selection, `selectionRange(editor)` returns the directed representative range
-between its anchor and focus nodes. Read exact disjoint membership with
-`selectionNodeEntries(editor)` and one exact range per node with `selectionRanges(editor)`.
-Range predicates such as `selectionIsExpanded(editor)`, `selectionIsWithinBlock(editor)`, and
-`selectionIsAcrossBlocks(editor)` inspect that same representative range. Use `selectionNodeEntries(editor)` for
-exact node-selection membership instead of treating those predicates as a
-selection-kind test.
+#### `point(pos: number, root?: string, assoc?: -1 | 1) => Point`
 
-#### `selectionGet(reader) => Selection`
+Create a document position with optional named `root` and affinity `assoc` (`1` default).
 
-Read the complete serializable selection (`GridCellSelection | MultiRangeSelection | NodeSelection | RecordSelection | TextSelection | null`) from `editor` or `tx`.
-On a model editor, this returns the active selection in any root, preserving
-named roots and exact structured selection fields. On a root-scoped view editor, it
-returns the selection for that view's root or `null`.
+#### `span(from: number, to?: number, root?: string) => Span`
 
-#### `selectionGridCells(reader, selection?: GridCellSelection) => ResolvedGridSelection | null`
+Create a text range from `from` to `to` (defaults to `from` for a collapsed caret).
 
-Resolve the active `GridCellSelection` (or an explicit `GridCellSelection`) against
-the schema-declared grid structure into its span-closed 2D bounds, `gridPath`,
-and row-major `cellPaths`. Returns `null` when no grid selection is active or
-the endpoints do not resolve inside one grid.
+#### `ends(range: Span) => { from: number; to: number; root: string | undefined }`
 
-#### `selectionNodeMode(reader) => NodeSelectionMode | null`
+Return ordered numeric bounds `{ from, to, root }` for a forward or backward `Span`.
 
-Read how the current node selection was made: `'block'` for block gestures or
-`'object'` for one selected object. Text selections and a missing
-selection return `null`.
+#### `isCollapsed(range: Span) => boolean`
 
-```typescript
-type NodeSelectionMode = "block" | "object";
-```
+Return `true` when `range.anchor.pos === range.focus.pos`.
 
-#### `selectionRanges(reader) => readonly Range[]`
+#### `blockOf(reader, at?: Point | NodeKey) => Block | null`
 
-Read every exact range in the current selection. Text selections return one
-range, multi-range selections return their ascending disjoint ranges, and node
-or grid selections return one range per selected node or cell. Each result is a
-plain `Range`. A missing selection returns an empty array.
+Return the text block at the current selection focus, at a `Point`, or for a `NodeKey`. For a `node` selection, resolves the first selected node key.
 
-## Editor updates
+#### `blocksIn(reader, range?: Span) => readonly Block[]`
 
-#### `selectionSetNodes(tx, targets, options?)`
+Return all text blocks covered by `range` or by the current selection in document order.
 
-Select live nodes by `Path`, `NodeKey`, or live descendant inside `editor.update((tx) => { ... })`. The editor resolves
-every target in one root, sorts and deduplicates the paths, and drops descendants
-of selected ancestors. An empty collection clears the selection. A missing or
-foreign target rejects the whole update.
+## Writing selection
 
-Pass `{ anchor, focus }` when gesture direction matters. Both endpoints must be
-members of the exact selected targets. Omit them for deterministic
-document-order endpoints.
+#### `select(tx, target: Selection | Span | Point | null)`
 
-`mode` defaults to `'block'`. Pass `{ mode: 'object' }` when the user selected one
-object itself, such as an image or focused media controls. An object selection
-must hold one selectable element that is not void and whose schema marks it
-`object` or `atom`; any other target rejects the update.
+Update the selection inside `editor.update((tx) => ...)`. Accepts a `Point`, a `Span`, a structured `Selection`, or `null` to clear.
 
 ```typescript
-import { type Editor, type ElementNode, selectionSetNodes } from "platejs";
+import { type Editor, type NodeKey, point, select, span } from "platejs";
 
-export function selectObject(editor: Editor, image: ElementNode) {
+export function selectTextRange(editor: Editor, from: number, to: number) {
   editor.update((tx) => {
-    selectionSetNodes(tx, [image], { mode: "object" });
+    select(tx, span(from, to));
+  });
+}
+
+export function selectBlockKeys(editor: Editor, keys: readonly NodeKey[]) {
+  editor.update((tx) => {
+    select(tx, { keys, kind: "node", mode: "block" });
+  });
+}
+
+export function collapseAtStart(editor: Editor) {
+  editor.update((tx) => {
+    const start = tx.state.doc.point([0, 0], 0);
+    if (start) select(tx, start);
   });
 }
 ```
 
-## Static helpers
+## Anchors across edits
 
-#### `selectionEquals(left: Selection, right: Selection) => boolean`
-
-Compare complete text, node, multi-range, grid, or record selection values.
-
-#### `isSelection(value: unknown) => value is EditorSelection`
-
-Strictly check any built-in serializable selection shape (`text`, `node`,
-`multi-range`, `grid`, or `record`). This predicate does not verify whether its
-points, paths, or record IDs exist in a document.
-
-#### `isTextSelection(value: unknown) => value is TextSelection`
-
-Strictly check the built-in text-selection shape. Insertion marks are valid only
-on a collapsed text selection.
-
-#### `isNodeSelection(value: unknown) => value is NodeSelection`
-
-Strictly check the built-in node-selection shape and canonical path membership.
-
-#### `isMultiRangeSelection(value: unknown) => value is MultiRangeSelection`
-
-Strictly check the built-in multi-range selection shape (`>= 2` ascending,
-disjoint ranges in one root with a valid `primaryIndex`).
-
-#### `isGridSelection(value: unknown) => value is GridCellSelection`
-
-Strictly check the built-in 2D grid cell selection shape (`anchorCellPath` and
-`focusCellPath` sharing one grid ancestor path).
-
-#### `isRecordSelection(value: unknown) => value is RecordSelection`
-
-Strictly check the built-in rootless record selection shape (non-empty sorted
-unique `ids`, `recordSet` name, and member `anchorId` / `focusId`).
-
-#### `selectionRoot(selection) => NamedRootKey | undefined`
-
-Read the named root declared by a text, node, multi-range, or grid selection. A
-primary-root or record selection returns `undefined`.
-
-#### `selectionText(range: Range, options?) => Range`
-
-Create a range-backed text selection value from a range and optional named `root`.
-
-#### `selectionGrid(input: GridCellSelectionInput) => GridCellSelection`
-
-Create a 2D grid cell selection from `anchorCellPath`, `focusCellPath`, and an
-optional named `root`. Both cell paths must share the same grid ancestor path.
-
-#### `selectionNodes(paths: readonly Path[], options?) => NodeSelection`
-
-Create a detached node selection. `options.mode` is required: `'block'` or
-`'object'`. Paths are non-empty, deduplicated, and sorted in document order.
-Descendants of selected ancestors are removed. An `'object'` selection holds
-exactly one path after that. `anchorPath` and `focusPath` preserve direction and
-must both be exact members. Live editor code uses
-`selectionSetNodes(tx, targets, { anchor, focus, mode })` instead.
+Pin a `Point` or `Span` across subsequent edits, sync updates, or history steps using `doc.anchor(target)` and `doc.locate(anchor)`:
 
 ```typescript
-import { selectionNodes } from "platejs";
+import { type Editor, rangeOf, selectionOf } from "platejs";
 
-const blockSelection = selectionNodes([[0], [2]], { mode: "block" });
-const objectSelection = selectionNodes([[1]], { mode: "object", root: "header" });
-```
+export function pinCurrentRange(editor: Editor) {
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return null;
 
-Mapping keeps an object selection while its node survives as an object, and
-turns it into a block selection when the node stops being one.
-
-Read exact selected entries with `selectionNodeEntries(editor)` or
-`selectionNodeEntries(tx)`. Use `nodesBlocks(editor)` to project the active
-selection to schema blocks. `selectionRanges(editor)` projects one range per selected node,
-while `selectionContains` and `selectionIntersects` evaluate those exact projections.
-
-## Selection bookmarks
-
-Create pure-JSON bookmarks (without embedded document copies) for any
-`EditorSelection` arm, map them forward through `DocumentChange` transactions
-(including sync, branches, and history undo/redo), and resolve them back to a
-validated `EditorSelection | null`.
-
-```typescript
-import {
-  type Commit,
-  type Editor,
-  createSelectionBookmark,
-  mapSelectionBookmark,
-  resolveSelectionBookmark,
-  selectionGet,
-} from "platejs";
-
-export function restoreSelectionAfterCommit(editor: Editor, commit: Commit) {
-  const bookmark = createSelectionBookmark(selectionGet(editor));
-
-  if (!bookmark) return null;
-
-  const mapped = mapSelectionBookmark(bookmark, commit.steps);
-  return mapped ? resolveSelectionBookmark(editor, mapped) : null;
+  const anchor = editor.doc.anchor(range);
+  return () => editor.doc.locate(anchor);
 }
 ```
 
-Pass `{ base }` to `mapSelectionBookmark` when mapping through an unbound
-`DocumentChange` loaded via `DocumentChange.fromJSON`.
+## React selection components
 
-## Editor validation
-
-#### `selectionIsValid(reader, value: unknown) => value is Selection`
-
-Validate a complete built-in selection against the current document.
-
-```typescript
-import {
-  type Editor,
-  isSelection,
-  selectionIsValid,
-  selectionSet,
-} from "platejs";
-
-export function applyValidatedSelection(editor: Editor, input: unknown) {
-  if (isSelection(input) && selectionIsValid(editor, input)) {
-    editor.update((tx) => {
-      selectionSet(tx, input);
-    });
-  }
-}
-```
-
-This check accepts `null`, rejects unknown kinds, and verifies every text point,
-exact node path, disjoint multi-range endpoint, grid cell path, or document
-record ID against the active view.
-
-In Plate React, `node`, `grid`, and `record` selections are model-only: the
-native browser selection has no range. For `node` and `grid`, `selection()`
-still exposes a representative range; for `record`, `selection()` returns `null`
-and text-editing keystrokes do not overwrite document blocks. A `multi-range`
-selection projects its primary range (`ranges[primaryIndex]`) to the native
-browser selection while keeping all secondary ranges in editor state. See
-[Object elements with editable children](/docs/selection#object-elements-with-editable-children)
-for asset focus, child-content navigation, and deletion.
-
-Plate React apps can render selected-block highlights and blank-space drag
-selection with the [Node Selection components](/docs/api/core/plate-components#node-selection).
-
-## Exports
-
-<ApiReference entrypoint="platejs" symbols={['isSelection', 'isTextSelection', 'isNodeSelection', 'isGridSelection', 'isMultiRangeSelection', 'isRecordSelection', 'isRangeSelection', 'isSelectionCollapsed', 'selectionEquals', 'selectionRoot', 'selectionText', 'selectionGrid', 'selectionNodes', 'createSelectionBookmark', 'mapSelectionBookmark', 'resolveSelectionBookmark']} />
+In Plate React, `node`, `grid`, and `record` selections are model-only. Render selected-block highlights and drag selection with `NodeSelectionHighlight` and `NodeSelectionDrag` from `platejs/react`, and measure DOM selection geometry with `useSelectionGeometry`.

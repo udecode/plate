@@ -1,20 +1,20 @@
-import {
-  MAIN_ROOT_KEY,
-  isElementNode,
-  type Descendant,
-  type DocumentValue,
-  type ElementNode,
-  type Path,
-  type Range,
-  type SchemaIdentity,
-  type Selection,
-} from '../core';
+import type { ElementNode } from '../core';
 import {
   isCanonicalBlobUri,
   isSafeInterchangeCssValue,
   sanitizeInterchangeUrl,
   type InterchangeUrlRole,
 } from '../interchange';
+import {
+  type Descendant,
+  type DocumentValue,
+  isElementNode,
+  MAIN_ROOT_KEY,
+  type Path,
+  type Range,
+  type SchemaIdentity,
+  type Selection,
+} from './detached.internal';
 import { isPlainRecord } from './envelope.internal';
 
 export type BoardStyleSize = 'l' | 'm' | 's' | 'xl';

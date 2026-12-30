@@ -35,7 +35,7 @@ npx shadcn@latest add @plate/lint
 ### Add Kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { LintKit } from '@/components/editor/lint';
 
@@ -68,7 +68,13 @@ dropped so fixes cannot delete void elements. `check` also receives the block
 and the editor, so a rule can skip code:
 
 ```ts
-import { CodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
+import {
+  CodeBlockPlugin,
+  type Editor,
+  type ElementNode,
+  hasPlugin,
+  pluginElementType,
+} from 'platejs';
 import type { LintRule } from 'platejs/labs/lint';
 
 const isProse = (editor: Editor, block: ElementNode) => {
@@ -227,7 +233,7 @@ export function useLintFindingsAt() {
   const subscribe = React.useCallback(
     (onChange: () => void) => {
       const offStore = lintStore.subscribe(onChange);
-      const offCommit = editor.subscribeCommit(onChange);
+      const offCommit = editor.subscribe(onChange);
 
       return () => {
         offStore();
@@ -291,22 +297,18 @@ const [first] = lintFindings(editor);
 if (first) lintFix(editor, first.id);
 ```
 
-In React, extend it with `withReactExtensions` and style its decorations through
+In React, extend it with `createEditor` and style its decorations through
 `decorate.attributes`. Overlapping findings flatten into disjoint spans per leaf
 carrying `data-lint-rule` and `data-lint-severity` for the highest-severity
 finding:
 
 ```tsx
+import { createEditor } from 'platejs';
 import { LintPlugin as CoreLintPlugin } from 'platejs/labs/lint';
-import { withReactExtensions } from 'platejs/react';
-import { provide, decorationFacet } from 'platejs';
 
-const LintPlugin = withReactExtensions(CoreLintPlugin, () => [CoreLintPlugin.configure({ initialState: { rules: [commaSpacing] } }), provide(decorationFacet, { decorate: {
-    attributes: {
-      className:
-        'underline decoration-wavy data-[lint-severity=error]:decoration-destructive',
-    },
-  }, pluginKey: CoreLintPlugin.key })]);
+const lintEditor = createEditor({
+  plugins: [CoreLintPlugin.configure({ initialState: { rules: [commaSpacing] } })],
+});
 ```
 
 The plugin checks the main document only, not text in nested editable areas

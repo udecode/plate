@@ -2,30 +2,10 @@ import type {
   E2eeMemberRole,
   EpochMembershipOp,
   RatchetConflictResolution,
-  RatchetTreeUpdatePayload,
+  RatchetTreeUpdate,
 } from './ratchet-geometry';
 
-/** Hierarchical tuple key identifying a persisted local sync storage chunk. */
-export type StorageKey = readonly string[];
-
-/** Binary chunk paired with its hierarchical storage key. */
-export interface StorageChunk {
-  readonly data: Uint8Array;
-  readonly key: StorageKey;
-}
-
-/** Async binary key-value storage adapter supporting prefix range queries. */
-export interface StorageAdapter {
-  readonly load: (key: StorageKey) => Promise<Uint8Array | null>;
-  readonly loadRange: (
-    keyPrefix: StorageKey
-  ) => Promise<readonly StorageChunk[]>;
-  readonly remove: (key: StorageKey) => Promise<void>;
-  readonly removeRange: (keyPrefix: StorageKey) => Promise<void>;
-  readonly save: (key: StorageKey, data: Uint8Array) => Promise<void>;
-}
-
-/** Map of peer identifiers to their highest observed sequence counters. */
+/** The last number in the log that counts for a device, by device. */
 export type VersionVector = Readonly<Record<string, number>>;
 
 /** Content-addressed identifier for an end-to-end encrypted key epoch. */
@@ -63,9 +43,9 @@ export interface E2eeEpochMember extends DevicePublicIdentity {
 }
 
 export type {
-  RatchetPathCiphertext as TreePathCiphertext,
-  RatchetPathEntry as RatchetTreePathEntry,
-  RatchetTreeUpdatePayload as RatchetTreeUpdate,
+  RatchetTreePathEntry,
+  RatchetTreeUpdate,
+  TreePathCiphertext,
 } from './ratchet-geometry';
 
 /** Recorded conflict resolution decision for a device during epoch convergence. */
@@ -77,7 +57,6 @@ export interface EpochConflictResolution {
 
 /** Signed v2 E2EE key epoch record containing membership ops and ratchet update. */
 export interface KeyEpochRecord {
-  readonly checkpointEnvelopeId?: string;
   readonly conflictResolutions?: readonly EpochConflictResolution[];
   readonly createdAt: number;
   readonly depth: number;
@@ -91,7 +70,7 @@ export interface KeyEpochRecord {
   readonly sig: string;
   readonly signerDeviceId: string;
   readonly spaceId: string;
-  readonly tree: RatchetTreeUpdatePayload;
+  readonly tree: RatchetTreeUpdate;
   readonly version: 2;
 }
 
@@ -129,25 +108,23 @@ export type VerifyKeyEpochGraphResult =
       reason: 'invalid';
     }>;
 
-/** Payload classification for encrypted envelopes stored on a blind relay. */
-export type EnvelopeKind =
-  | 'blob'
-  | 'inc'
-  | 'shallow'
-  | 'snap'
-  | 'snap-chunk'
-  | 'snap-manifest';
+/**
+ * `inc` has edits. A `snap` closes a snapshot that `snap-chunk` envelopes before it have. A relay passes a `signal` on
+ * and does not keep it.
+ */
+export type EnvelopeKind = 'inc' | 'signal' | 'snap' | 'snap-chunk';
 
-/** Base-version anchor metadata linking an E2EE blind-relay envelope to a causal DAG checkpoint. */
-export interface RelayBaseVersionAnchor {
-  readonly baseFrontiers?: readonly string[];
-  readonly dagDigest?: string;
-  readonly revision?: number;
+/** What the writer of an envelope had read of the log. A relay that shows two devices two logs gives itself away. */
+export interface EnvelopeBase {
+  /** Stands for every envelope up to `revision`. */
+  readonly digest: string;
+  /** The number of the last envelope. */
+  readonly revision: number;
 }
 
-interface EncryptedEnvelopeBase {
-  readonly algorithm: 'aes-256-gcm+hkdf+ed25519';
-  readonly baseAnchor?: RelayBaseVersionAnchor;
+/** A sealed and signed message. A relay sees who wrote it, for which document, and how large it is. */
+export interface EncryptedEnvelope {
+  readonly base?: EnvelopeBase;
   readonly ciphertext: string;
   readonly docId: string;
   readonly epochId: KeyEpochId;
@@ -156,27 +133,13 @@ interface EncryptedEnvelopeBase {
   readonly salt: string;
   readonly sig: string;
   readonly spaceId: string;
+  /** 3 is AES-256-GCM with a key for each envelope from HKDF, signed with Ed25519. */
+  readonly version: 3;
   readonly writerDeviceId: string;
 }
 
-/** Version 1 AES-256-GCM encrypted envelope bound to a key epoch. */
-export interface EncryptedEnvelopeV1 extends EncryptedEnvelopeBase {
-  readonly version: 1;
-}
-
-/** Version 2 encrypted envelope using a shreddable retention-bucket DEK. */
-export interface EncryptedEnvelopeV2 extends EncryptedEnvelopeBase {
-  readonly dekId: string;
-  readonly retentionBucket: string;
-  readonly version: 2;
-}
-
-/** Union of supported v1 and v2 encrypted blind-relay envelope formats. */
-export type EncryptedEnvelope = EncryptedEnvelopeV1 | EncryptedEnvelopeV2;
-
-/** Reason code explaining why an encrypted envelope could not be decrypted. */
+/** Why an envelope does not count. */
 export type UnreadableEnvelopeReason =
-  | 'crypto-shredded'
   | 'invalid-ciphertext'
   | 'invalid-signature'
   | 'key-pending'
@@ -185,153 +148,86 @@ export type UnreadableEnvelopeReason =
   | 'unauthorized'
   | 'unsupported-version';
 
-/** Metadata for an encrypted envelope that failed decryption or authorization. */
-export interface UnreadableEnvelope {
-  readonly docId: string;
-  readonly envelopeId: string;
-  readonly epochId: KeyEpochId;
-  readonly reason: UnreadableEnvelopeReason;
-  readonly writerDeviceId: string;
+/** One envelope with its number in the log. Numbers start at 1 and have no gaps. */
+export interface RelayRecord {
+  readonly envelope: EncryptedEnvelope;
+  readonly seq: number;
 }
-
-/** Freshness classification of an envelope relative to the latest epoch heads. */
-export type EnvelopeLagStatus =
-  | 'concurrent-branch'
-  | 'current'
-  | 'lagging'
-  | 'revoked-cutoff';
-
-/** Epoch depth, lag, and writer authorization audit metadata for an envelope. */
-export interface EnvelopeAuditMetadata {
-  readonly epochDepth: number;
-  readonly epochId: KeyEpochId;
-  readonly epochLag: number;
-  readonly headEpochIds: readonly KeyEpochId[];
-  readonly status: EnvelopeLagStatus;
-  readonly writerAuthorizedAtHead: boolean;
-  readonly writerDeviceId: string;
+/** Page of sealed envelopes returned by a blind relay log read. */
+export interface RelayPage {
+  /** The number before the first of these. It differs from the one asked for when the relay dropped what was there. */
+  readonly after: number;
+  /** The newest number in the log. */
+  readonly last: number;
+  readonly records: readonly RelayRecord[];
 }
-
-/** Aggregated audit summary tracking envelopes written under lagging epochs. */
-export interface LaggingWriterSummary extends EnvelopeAuditMetadata {
-  readonly count: number;
-  readonly docId: string;
-  readonly firstRecordedAt: number;
-  readonly lastRecordedAt: number;
-  readonly latestEnvelopeId: string;
-  readonly outcome: 'accepted' | 'rejected';
-  readonly reason?:
-    | UnreadableEnvelopeReason
-    | 'delivery-failed'
-    | 'rotation-check-failed';
-}
-
-/** Outcome returned when publishing an encrypted envelope to a blind relay. */
+type Refused<Reason extends string> = Readonly<{
+  message: string;
+  ok: false;
+  reason: Reason;
+}>;
+/** Result of publishing an encrypted envelope to a blind relay log. */
 export type BlindRelayPublishResult =
-  | Readonly<{ audit: EnvelopeAuditMetadata; envelopeId: string; ok: true }>
-  | Readonly<{
-      headEpochIds?: readonly KeyEpochId[];
-      message: string;
-      ok: false;
-      reason:
-        | 'crypto-shredded'
-        | 'invalid-epoch-chain'
-        | 'invalid-signature'
-        | 'key-pending'
-        | 'size'
-        | 'stale-epoch'
-        | 'unauthorized'
-        | 'unsupported-version';
-    }>;
-
-/** Outcome returned when publishing a signed key epoch to a blind relay. */
+  | Readonly<{ ok: true; seq: number }>
+  | Refused<
+      | 'invalid-signature'
+      | 'key-pending'
+      | 'malformed'
+      | 'size'
+      | 'stale-epoch'
+      | 'unauthorized'
+      | 'unsupported-version'
+    >;
+/** Result of publishing a signed key epoch record to a blind relay log. */
 export type BlindRelayEpochResult =
-  | Readonly<{
-      hasConcurrentHeads: boolean;
-      headEpochIds: readonly KeyEpochId[];
-      ok: true;
-    }>
-  | Readonly<{
-      headDepth?: number;
-      headEpochIds?: readonly KeyEpochId[];
-      message: string;
-      ok: false;
-      reason:
-        | 'epoch-conflict'
-        | 'invalid-epoch-chain'
-        | 'size'
-        | 'stale-heads'
-        | 'too-many-heads'
-        | 'unauthorized';
-    }>;
-
-/** Live relay notification emitted when an envelope or epoch is appended. */
+  /** `last` is the newest number in the log. Everything up to it has an older key. */
+  | Readonly<{ last: number; ok: true }>
+  | Refused<
+      | 'epoch-conflict'
+      | 'invalid-epoch-chain'
+      | 'size'
+      /** Somebody else was faster. Read the log and the epochs again. */
+      | 'stale-heads'
+      | 'unauthorized'
+    >;
+/** Real-time envelope, ephemeral signal, or key epoch event pushed by a blind relay. */
 export type BlindRelayEvent =
-  | Readonly<{ envelope: EncryptedEnvelope; id: string; type: 'envelope' }>
+  | Readonly<{ record: RelayRecord; type: 'envelope' }>
+  | Readonly<{ envelope: EncryptedEnvelope; type: 'signal' }>
   | Readonly<{ record: KeyEpochRecord; type: 'epoch' }>;
 
-/** Paginated list of encrypted envelopes returned by a blind relay. */
-export interface BlindRelayEnvelopePage {
-  readonly envelopes: ReadonlyArray<
-    Readonly<{ envelope: EncryptedEnvelope; id: string }>
-  >;
-  readonly nextCursor: string | null;
+/** Space and document identifiers scoping a blind relay connection. */
+export interface BlindRelayScope {
+  readonly docId: string;
+  readonly spaceId: string;
 }
-
-/** Configuration options and safety limits for creating a blind relay. */
-export interface BlindRelayOptions {
-  readonly allowBootstrapGenesis?: boolean;
-  readonly maxConcurrentHeads?: number;
-  readonly maxEnvelopeBytes?: number;
-  readonly maxEpochBytes?: number;
-  readonly maxStaleEpochLag?: number;
-  readonly storage?: StorageAdapter;
-  readonly trustedGenesisEpochId?: KeyEpochId;
-}
-
-type BlindRelayListOptions = Readonly<{
-  cursor?: string;
-  limit?: number;
-  maxResponseBytes?: number;
-}>;
-
-/** Multi-document blind relay storing and serving verified encrypted epochs and envelopes. */
-export interface BlindRelay {
-  readonly listEnvelopes: (
-    spaceId: string,
-    docId: string,
-    options?: BlindRelayListOptions
-  ) => Promise<BlindRelayEnvelopePage>;
-  readonly listEpochs: (
-    spaceId: string,
-    docId: string
-  ) => Promise<readonly KeyEpochRecord[]>;
-  readonly publishEnvelope: (
+/** The sealed log of one document, and the epochs of its key. */
+export interface BlindRelayLog {
+  /** The log after a number, one page at a time. Without a number it starts with the newest snapshot. */
+  readonly envelopes: (after?: number) => Promise<RelayPage>;
+  readonly epochs: () => Promise<readonly KeyEpochRecord[]>;
+  readonly publish: (
     envelope: EncryptedEnvelope
   ) => Promise<BlindRelayPublishResult>;
   readonly publishEpoch: (
     record: KeyEpochRecord
   ) => Promise<BlindRelayEpochResult>;
-  readonly subscribe: (
-    spaceId: string,
-    docId: string,
-    listener: (event: BlindRelayEvent) => void
-  ) => () => void;
 }
-
-/** Document-scoped client transport connected to a blind relay backend. */
-export interface BlindRelayTransport {
-  readonly listEnvelopes: (
-    options?: BlindRelayListOptions
-  ) => Promise<BlindRelayEnvelopePage>;
-  readonly listEpochs: () => Promise<readonly KeyEpochRecord[]>;
-  readonly publishEnvelope: (
-    envelope: EncryptedEnvelope
-  ) => Promise<BlindRelayPublishResult>;
-  readonly publishEpoch: (
-    record: KeyEpochRecord
-  ) => Promise<BlindRelayEpochResult>;
-  readonly subscribe: (
-    listener: (event: BlindRelayEvent) => void
-  ) => () => void;
+/** What a device asks for over a connection: the name of a method, and its argument. */
+export type RelayCall = {
+  [Name in keyof BlindRelayLog]: readonly [
+    Name,
+    ...Parameters<BlindRelayLog[Name]>,
+  ];
+}[keyof BlindRelayLog];
+/** Connection lifecycle and event callbacks registered with a blind relay transport. */
+export interface BlindRelayHandlers {
+  readonly close: (code?: number, reason?: string) => void;
+  readonly event: (event: BlindRelayEvent) => void;
+  readonly open: () => void;
 }
+/** Opens one connection to the log of a document. */
+export type BlindRelayTransport = (
+  scope: BlindRelayScope,
+  handlers: BlindRelayHandlers
+) => BlindRelayLog & Readonly<{ close: () => void }>;

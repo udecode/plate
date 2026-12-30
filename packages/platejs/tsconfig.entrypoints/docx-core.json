@@ -24,9 +24,6 @@
   "include": ["../src/docx/**/*"],
   "references": [
     {
-      "path": "./authored.json"
-    },
-    {
       "path": "./core.json"
     },
     {
@@ -37,12 +34,6 @@
     },
     {
       "path": "./interchange.json"
-    },
-    {
-      "path": "./page-chrome.json"
-    },
-    {
-      "path": "./pagination-core.json"
     }
   ]
 }

@@ -1,26 +1,30 @@
-import type * as React from 'react';
 import { useCallback, useRef } from 'react';
 
 import {
   type Editor,
-  nodeKey,
-  pathEquals,
-  rangeIsCollapsed,
+  hasEdits,
+  isCollapsed,
+  type NodeKey,
   type Selection,
-  selectionGet,
+  selectionOf,
 } from '../../../core';
-import { subscribeEditableDomMutations } from '../../../dom/observer';
-import { TableMap, type TableSelection } from '../../../features/table';
 import {
-  useEditorEditableElement,
-  useOptionalEditor,
-} from '../../../react/primitives';
+  openTableGrid,
+  TableMap,
+  type TableSelection,
+} from '../../../features/table';
+import { findCellSlotInGrid } from '../../../features/table/grid';
+import { type SlotProps, useOptionalEditor } from '../../../react';
 import {
   escapeTableAttrValue,
   getEditorEditable,
+  getTableRowKeys,
+  keyOfElement,
+  observeTableDomMutations,
   readActiveTableSelection,
   resolveTableDomNode,
   useIsomorphicLayoutEffect,
+  useTableEditableElement,
 } from './dom-utils';
 import { useTablePointerDragSelection } from './selection-drag';
 
@@ -91,31 +95,26 @@ function computeTableSelectionAttrs(
   selection: Selection,
   tableSel: TableSelection
 ) {
-  const [tableNode, tablePath] = tableSel.table;
+  const [tableNode, tableKey] = tableSel.table;
   const isBlockSel =
     selection.kind === 'node' &&
-    selection.paths.length > 0 &&
-    selection.paths.every((p) => pathEquals(p, tablePath));
+    selection.keys.length > 0 &&
+    selection.keys.every((k) => k === tableKey);
+  const grid = openTableGrid(editor, tableKey);
   const map = TableMap.get(tableNode);
   const { minRow, maxRow, minCol, maxCol } = tableSel.bounds;
-  const selectedOrds = tableSel.rectangular ? null : new Set<number>();
+  const selectedKeys = tableSel.rectangular ? null : new Set<NodeKey>();
 
-  const selectedMeta = tableSel.cells.map(([cellNode, cellPath]) => {
-    const physRow = cellPath[tablePath.length] ?? 0;
-    const physCol = cellPath[tablePath.length + 1] ?? 0;
-    const ord = map.ordinalAtPhysical(physRow, physCol);
-    if (selectedOrds && ord >= 0) selectedOrds.add(ord);
+  const selectedMeta = tableSel.cells.map(([cellNode, cellKey]) => {
+    const slot = grid ? findCellSlotInGrid(grid, cellKey) : null;
+    if (selectedKeys) selectedKeys.add(cellKey);
     return {
-      cellKey:
-        nodeKey(editor, cellNode, tableSel.root) ??
-        nodeKey(editor, cellPath, tableSel.root),
+      cellKey,
       cellNode,
-      col: ord >= 0 ? map.cellCols[ord] : physCol,
-      colSpan: ord >= 0 ? map.cellColSpans[ord] : 1,
-      physCol,
-      physRow,
-      row: ord >= 0 ? map.cellRows[ord] : physRow,
-      rowSpan: ord >= 0 ? map.cellRowSpans[ord] : 1,
+      col: slot?.col ?? 0,
+      colSpan: slot?.colSpan ?? 1,
+      row: slot?.row ?? 0,
+      rowSpan: slot?.rowSpan ?? 1,
     };
   });
 
@@ -130,26 +129,26 @@ function computeTableSelectionAttrs(
         ? cell.col === minCol
         : cell.col + cell.colSpan - 1 === maxCol;
     }
+    if (!grid) return true;
     if (side === 'top' || side === 'bottom') {
       const nr = side === 'top' ? cell.row - 1 : cell.row + cell.rowSpan;
       for (let c = cell.col; c < cell.col + cell.colSpan; c += 1) {
-        if (!selectedOrds?.has(map.ordinalAt(nr, c))) return true;
+        const neighbor =
+          nr >= 0 && nr < grid.rows ? grid.cell(nr, c)?.key : undefined;
+        if (!neighbor || !selectedKeys?.has(neighbor)) return true;
       }
       return false;
     }
     const nc = side === 'start' ? cell.col - 1 : cell.col + cell.colSpan;
     for (let r = cell.row; r < cell.row + cell.rowSpan; r += 1) {
-      if (!selectedOrds?.has(map.ordinalAt(r, nc))) return true;
+      const neighbor =
+        nc >= 0 && nc < grid.columns ? grid.cell(r, nc)?.key : undefined;
+      if (!neighbor || !selectedKeys?.has(neighbor)) return true;
     }
     return false;
   };
 
-  const tableEl = resolveTableDomNode(
-    editor,
-    editable,
-    tableSel.tableKey,
-    tableNode
-  );
+  const tableEl = resolveTableDomNode(editor, editable, tableKey, tableNode);
   const htmlTable =
     tableEl instanceof HTMLTableElement
       ? tableEl
@@ -163,13 +162,13 @@ function computeTableSelectionAttrs(
   let missingDom = false;
   for (const cell of selectedMeta) {
     let cellEl: HTMLElement | null = null;
-    if (tableRows && cell.cellKey) {
-      const cand = tableRows[cell.physRow]?.cells[cell.physCol];
+    if (tableRows) {
+      const cand = tableRows[cell.row]?.cells[cell.col];
       if (cand?.getAttribute('data-editor-node-key') === cell.cellKey) {
         cellEl = cand;
       }
     }
-    if (!cellEl && cell.cellKey) {
+    if (!cellEl) {
       cellEl = resolveTableDomNode(
         editor,
         editable,
@@ -215,7 +214,7 @@ function computeTableSelectionAttrs(
       tableEl.hasAttribute('data-widget-key') &&
       Object.keys(sharedAttrs).length
     ) {
-      const esc = escapeTableAttrValue(String(tableSel.tableKey));
+      const esc = escapeTableAttrValue(String(tableKey));
       const portalInnerEl =
         tableEl.querySelector<HTMLElement>(
           `:scope > [data-widget-portal="true"] [data-node-key="${esc}"]`
@@ -243,11 +242,14 @@ function computeTableSelectionAttrs(
     maxCol >= map.width - 1
   ) {
     const rowNode = tableNode.children[minRow];
-    const rowKey = rowNode ? nodeKey(editor, rowNode, tableSel.root) : null;
+    const rowKey =
+      (rowNode ? keyOfElement(editor, rowNode, tableSel.root) : null) ??
+      getTableRowKeys(editor, tableKey)[minRow] ??
+      null;
+    const domRow = tableRows?.[minRow] ?? null;
     let rowEl: HTMLElement | null =
-      rowKey &&
-      tableRows?.[minRow]?.getAttribute('data-editor-node-key') === rowKey
-        ? tableRows[minRow]
+      rowKey && domRow?.getAttribute('data-editor-node-key') === rowKey
+        ? domRow
         : null;
     if (!rowEl && rowKey) {
       rowEl = resolveTableDomNode(editor, editable, rowKey, rowNode);
@@ -259,15 +261,12 @@ function computeTableSelectionAttrs(
 }
 
 export function TableSelectionAttributesSync({
-  editableRef,
   editor: slotEditor,
-}: Readonly<{
-  editableRef?: React.RefObject<HTMLDivElement | null>;
-  editor?: Editor;
-}>): null {
+  mounted,
+}: Partial<SlotProps> = {}): null {
   const ctxEditor = useOptionalEditor();
-  const editableFromHook = useEditorEditableElement();
   const editor = slotEditor ?? ctxEditor;
+  const editableFromHook = useTableEditableElement(editor);
   const appliedRef = useRef<Map<HTMLElement, AppliedAttrs>>(new Map());
   const missingDomRef = useRef(false);
   const activeTableElRef = useRef<HTMLElement | null>(null);
@@ -276,10 +275,10 @@ export function TableSelectionAttributesSync({
 
   const resolveEditable = useCallback(
     (): HTMLElement | null =>
-      editableRef?.current ??
+      mounted?.host ??
       editableFromHook ??
       (editor ? getEditorEditable(editor) : null),
-    [editableFromHook, editableRef, editor]
+    [editableFromHook, editor, mounted]
   );
 
   const clearApplied = useCallback(() => {
@@ -295,12 +294,12 @@ export function TableSelectionAttributesSync({
 
   const syncSelectionAttributes = useCallback((): boolean => {
     if (!editor) return false;
-    const sel = selectionGet(editor);
+    const sel = selectionOf(editor);
     const clear = () => {
       if (appliedRef.current.size || missingDomRef.current) clearApplied();
       return false;
     };
-    if (!sel || (sel.kind === 'text' && rangeIsCollapsed(sel))) return clear();
+    if (!sel || (sel.kind === 'text' && isCollapsed(sel.range))) return clear();
     const tableSel = readActiveTableSelection(editor);
     if (
       !tableSel?.cells.length ||
@@ -355,7 +354,7 @@ export function TableSelectionAttributesSync({
       if (stopDomWatch && watchedEditable === editable) return;
       stopDomWatch?.();
       watchedEditable = editable;
-      stopDomWatch = subscribeEditableDomMutations(
+      stopDomWatch = observeTableDomMutations(
         editable,
         (records) => {
           if (disposed) return;
@@ -396,21 +395,14 @@ export function TableSelectionAttributesSync({
 
     syncObserverRef.current = syncObserver;
     if (syncSelectionAttributes()) scheduleResync();
-    const stopCommit = editor.subscribeCommit((commit) => {
-      if (
-        !appliedRef.current.size &&
-        !missingDomRef.current &&
-        !commit.selectionChanged &&
-        !commit.changed.hasAny('selection')
-      ) {
+    const stopCommit = editor.subscribe((receipt) => {
+      const selChanged = receipt.before.selection !== receipt.after.selection;
+      const docChanged = hasEdits(receipt);
+      if (!appliedRef.current.size && !missingDomRef.current && !selChanged) {
         return;
       }
       const missingDom = syncSelectionAttributes();
-      if (
-        missingDom ||
-        (appliedRef.current.size > 0 &&
-          (commit.changed.has('structure') || commit.changed.has('properties')))
-      ) {
+      if (missingDom || (appliedRef.current.size > 0 && docChanged)) {
         pendingPostCommitSyncRef.current = true;
         scheduleResync();
       }

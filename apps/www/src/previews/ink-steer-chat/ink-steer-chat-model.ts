@@ -1,19 +1,20 @@
 import {
-  createView,
+  byId,
   definePlugin,
   type Editor,
+  elementOf,
   isElementNode,
-  nodeText,
-  nodesById,
-  nodesSet,
-  property,
+  type Json,
+  type NodeJSON,
   schemaContribution,
-  type Value,
+  setProps,
 } from 'platejs';
 import {
+  authoredAccept,
   authoredChanges,
-  authoredDecide,
   authoredPropose,
+  authoredReject,
+  authoredReviewOf,
 } from 'platejs/authored';
 import { inkSetDigitized } from 'platejs/labs/ink';
 import { z } from 'zod';
@@ -23,6 +24,9 @@ import {
   diffWordHunks,
   type WordDiffHunk,
 } from '../preview-utils';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export const INK_STEER_CARD_ID = 'plan-card';
 const CUT_NOTE =
@@ -155,18 +159,15 @@ export const BaseInkSteerCardPlugin = definePlugin({
       {
         element: {
           properties: {
-            card: property.json({
-              required: true,
-              validate: isCardData,
-              validationVersion: 1,
-            }),
-            pendingSteer: property.json({
+            card: { kind: 'json', required: true, validate: isCardData },
+            pendingSteer: {
+              kind: 'json',
               validate: (value): value is InkSteerCardData | null =>
                 value === null || isCardData(value),
-              validationVersion: 1,
-            }),
+            },
           },
-          void: 'block',
+          group: 'block',
+          void: true,
         },
       },
       'inkSteerCard'
@@ -271,7 +272,7 @@ const draftBlock = ({ draft, id }: (typeof PROSE)[number]) => ({
   type: 'paragraph',
 });
 
-export const createInitialInkSteerPlanValue = (): Value => [
+export const createInitialInkSteerPlanValue = (): readonly NodeJSON[] => [
   {
     children: [{ text: 'Q2 Self-Serve Billing Plan' }],
     id: 'plan-title',
@@ -312,14 +313,15 @@ export const diffInkSteerWords = (before: string, after: string) => {
 };
 
 export const readInkSteerCard = (editor: Editor) => {
-  const entry = nodesById(editor, INK_STEER_CARD_ID);
-  if (!entry || !isElementNode(entry.node)) return null;
+  const key = byId(editor, INK_STEER_CARD_ID);
+  const entry = key ? elementOf(editor, key) : null;
+  if (!entry) return null;
   const { card, pendingSteer } = entry.node;
   if (!isCardData(card)) return null;
 
   return {
     card,
-    path: entry.path,
+    key: entry.key,
     pending: isCardData(pendingSteer) ? pendingSteer : null,
   };
 };
@@ -344,56 +346,71 @@ export const applyScopedInkSteer = (
   const markIds = [...new Set(targets.flatMap((target) => target.markIds))];
   const card = sections.has('card') ? readInkSteerCard(editor) : null;
   const nextCard = steerCard(instruction);
-  const proposedRoots = new Set(
-    authoredChanges(editor).items.flatMap((change) =>
-      change.ranges.map((range) => range.anchor.path[0])
-    )
-  );
   const blocks = PROSE.flatMap(({ id, section, steered }) => {
-    const entry = sections.has(section) ? nodesById(editor, id) : null;
+    const key = sections.has(section) ? byId(editor, id) : null;
+    const entry = key ? elementOf(editor, key) : null;
     if (!entry) return [];
     const next = cut ? '' : steered;
-    const proposed = proposedRoots.has(entry.path[0]);
+    const pendingChanges = authoredReviewOf(editor, entry.key);
+    const proposed = pendingChanges.length > 0;
 
     return proposed || nodeText(entry.node) !== next
-      ? [{ id, next, path: entry.path, proposed, section }]
+      ? [{ id, key: entry.key, next, pendingChanges, proposed, section }]
       : [];
   });
-  const aiView = createView(editor, { authorId: 'ai' });
-  const direct =
-    card !== null ||
-    blocks.some(({ proposed }) => proposed || markIds.length > 0);
+  const toReject = blocks.flatMap(({ pendingChanges }) => pendingChanges);
+  if (!card && toReject.length === 0 && blocks.length === 0) {
+    return {
+      editedBlockIds: [],
+      scriptedFallback: false,
+      summary:
+        'Circle or scratch out what should change and send it. I only touch what you mark.',
+      untouchedSections: SECTIONS.length,
+    };
+  }
+  if (toReject.length > 0) {
+    authoredReject(editor, toReject);
+  }
 
-  if (direct) {
-    aiView.update((tx) => {
-      tx.history.newBatch();
-      for (const { path, proposed } of blocks) {
-        if (proposed) authoredDecide(tx, { action: 'reject', at: path });
-      }
-      if (card) nodesSet(tx, { pendingSteer: nextCard }, { at: card.path });
-      inkSetDigitized(tx, markIds, { at: Date.now(), by: 'ai' });
-    });
+  const direct = card !== null || toReject.length > 0 || markIds.length > 0;
+
+  if (card || markIds.length > 0) {
+    editor.update(
+      (tx) => {
+        if (card) setProps(tx, card.key, { pendingSteer: nextCard });
+        if (markIds.length > 0) {
+          inkSetDigitized(tx, markIds, { at: Date.now(), by: 'ai' });
+        }
+      },
+      { merge: false }
+    );
   }
 
   // Diffed after the commit above, because rejecting restores the drafted text.
   const edits = blocks.flatMap(({ id, next, section }) => {
-    const entry = nodesById(editor, id);
+    const key = byId(editor, id);
+    const entry = key ? elementOf(editor, key) : null;
     const hunks = diffInkSteerWords(entry ? nodeText(entry.node) : '', next);
 
     return hunks.length > 0 ? [{ hunks, id, section }] : [];
   });
 
   if (edits.length > 0) {
-    aiView.update((tx) => {
-      if (direct) tx.history.merge();
-      else tx.history.newBatch();
-      authoredPropose(tx, {
-        data: { reason: instruction.trim() || 'Steered by ink' },
-      });
-      for (const { hunks, id } of edits) {
-        applyWordDiffHunks(tx, id, hunks);
+    authoredPropose(
+      editor,
+      (tx) => {
+        for (const { hunks, id } of edits) {
+          applyWordDiffHunks(tx, id, hunks);
+        }
+      },
+      {
+        data: {
+          authorId: 'ai',
+          reason: instruction.trim() || 'Steered by ink',
+        },
+        merge: direct,
       }
-    });
+    );
   }
 
   const parts = SECTIONS.flatMap((section) => {
@@ -429,13 +446,24 @@ export const decideSteer = (
 ) => {
   const card = readInkSteerCard(editor);
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    if (scope === 'all') authoredDecide(tx, { action, all: true });
-    if (!card?.pending) return;
-    const accepted = action === 'accept' ? { card: card.pending } : {};
-    nodesSet(tx, { ...accepted, pendingSteer: null }, { at: card.path });
-  });
+  if (scope === 'all') {
+    const pending = authoredChanges(editor);
+    if (pending.length > 0) {
+      if (action === 'accept') authoredAccept(editor, pending);
+      else authoredReject(editor, pending);
+    }
+  }
+  if (!card?.pending) return;
+  const patch: Readonly<Record<string, Json>> =
+    action === 'accept'
+      ? { card: card.pending, pendingSteer: null }
+      : { pendingSteer: null };
+  editor.update(
+    (tx) => {
+      setProps(tx, card.key, patch);
+    },
+    { merge: false }
+  );
 };
 
 export const updateInkSteerCard = (
@@ -446,12 +474,13 @@ export const updateInkSteerCard = (
   const next = { ...current?.card, ...patch };
 
   if (!current || !isCardData(next)) return;
-  editor.update((tx) => {
-    tx.history.newBatch();
-    nodesSet(tx, { card: next }, { at: current.path });
-  });
+  editor.update(
+    (tx) => {
+      setProps(tx, current.key, { card: next });
+    },
+    { merge: false }
+  );
 };
 
 export const countPendingSteer = (editor: Editor) =>
-  authoredChanges(editor).items.length +
-  (readInkSteerCard(editor)?.pending ? 1 : 0);
+  authoredChanges(editor).length + (readInkSteerCard(editor)?.pending ? 1 : 0);

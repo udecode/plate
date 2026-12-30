@@ -40,7 +40,7 @@ docs:
 <ComponentSource name="mention" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { MentionKit } from '@/components/editor/mention';
 
@@ -92,7 +92,8 @@ npm install platejs
 
 ```tsx
 import { MentionPlugin, provide, slotFacet } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import {
   MentionCombobox,
@@ -102,7 +103,7 @@ import {
 export const editor = createEditor({
   plugins: [
     MentionPlugin,
-        nodeView({ component: MentionElement, hydrate: 'eager', type: MentionPlugin.key }),
+    nodeView({ component: MentionElement, type: MentionPlugin.key }),
         provide(slotFacet, { component: MentionCombobox, name: 'afterEditable', pluginKey: MentionPlugin.key })
     ],
 });
@@ -189,7 +190,7 @@ const value = [
 | API | 包 | 用途 |
 |-----|----|------|
 | `MentionPlugin` | `platejs/mention` | 无状态无头行内可标记 void 提及插件，提供插入和格式映射。 |
-| `MentionInsertOptions` | `platejs/mention` | 扩展 `NodeInsertOptions`，增加 `trailingSpace?: boolean`。 |
+| `MentionInsertOptions` | `platejs/mention` | 扩展 `{ at?: Point \| Span; select?: boolean }`，增加 `trailingSpace?: boolean`。 |
 | `MentionDefinition`、`MentionElement` | `platejs/mention` | `MentionPlugin` 派生的定义与元素类型。 |
 | `MentionPlugin` | `platejs/mention` | React 提及插件。 |
 | `mentionInsert(target, { ref, label? }, options?)` | `platejs/mention` | 在当前选区（或 `options.at`）插入提及节点；当 `options.trailingSpace` 为 `true` 且位于块末尾时追加空格。 |

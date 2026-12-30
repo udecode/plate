@@ -1,7 +1,9 @@
-import type { BatchSpliceGroup, NodeId } from '../../core/contracts';
-import { type PluginNode, provide } from '../../core/facet';
-import { slotFacet } from '../../core/facets';
-import type { ElementNode, NodeKey } from '../../core/types';
+import {
+  contributionFacet,
+  type NodeKey,
+  type PluginNode,
+  provide,
+} from '../../core';
 
 /** Rectangular cell span coordinates inside a compiled table topology map. */
 export interface TableCellSpanRect {
@@ -11,10 +13,7 @@ export interface TableCellSpanRect {
   readonly top: number;
 }
 
-/**
- * Flat Int32Array table topology contract shared by dense CoW and sparse column-ID
- * implementations with zero path arrays or anchor objects on rectangular tables.
- */
+/** Flat Int32Array table topology contract for fast read-only layout inspection. */
 export interface TableMapContract {
   readonly cellCols: Int32Array;
   readonly cellColSpans: Int32Array;
@@ -25,43 +24,6 @@ export interface TableMapContract {
   readonly hasSpans: boolean;
   readonly height: number;
   readonly width: number;
-}
-
-/** Pilot storage strategy evaluated by Wave 1 Table before cutover. */
-export type TableStorageStrategy = 'dense-cow' | 'sparse-column-id';
-
-/** Column descriptor used by the sparse column-ID table pilot arm. */
-export interface SparseTableColumn {
-  readonly id: NodeId;
-  readonly width?: number;
-}
-
-/** Row descriptor storing non-empty cells keyed by column ID in the sparse pilot arm. */
-export interface SparseTableRow {
-  readonly cellsByColumnId: Readonly<Record<string, ElementNode>>;
-  readonly id: NodeId;
-}
-
-/** Axis mutation descriptor compiled into a single atomic BatchSpliceGroup. */
-export type TableAxisMutation =
-  | Readonly<{ readonly colIndex: number; readonly kind: 'delete-col' }>
-  | Readonly<{ readonly colIndex: number; readonly kind: 'insert-col' }>
-  | Readonly<{
-      readonly fromCol: number;
-      readonly kind: 'move-col';
-      readonly toCol: number;
-    }>
-  | Readonly<{ readonly kind: 'delete-row'; readonly rowIndex: number }>
-  | Readonly<{ readonly kind: 'insert-row'; readonly rowIndex: number }>;
-
-/** Pilot boundary decoupling TableKit and consumers from sparse-vs-dense row storage. */
-export interface TablePilotBoundary {
-  readonly buildAxisBatch: (
-    table: ElementNode,
-    mutation: TableAxisMutation
-  ) => BatchSpliceGroup;
-  readonly mapOf: (table: ElementNode) => TableMapContract;
-  readonly strategy: TableStorageStrategy;
 }
 
 /** Decoupled table extension slot kinds contributed via `slotFacet` without eager imports. */
@@ -95,10 +57,10 @@ const makeTableSlotToken = <TKind extends TableSlotExtensionKind>(
   return Object.freeze({
     kind,
     of: (pluginKey: string, extension: Omit<TableSlotExtension, 'kind'>) =>
-      provide(slotFacet, {
-        component: Object.freeze({ ...extension, kind }),
-        name: slotName,
+      provide(contributionFacet, {
+        id: slotName,
         pluginKey,
+        value: Object.freeze({ ...extension, kind }),
       }),
     slotName,
   });

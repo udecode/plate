@@ -7,7 +7,6 @@ import {
 } from 'react';
 
 import type { Editor } from '../../../core';
-import { fieldGet } from '../../../core';
 import {
   type ChromeMarginInsets,
   DEFAULT_PAGE_GAP,
@@ -19,6 +18,7 @@ import {
 } from '../../../pagination';
 import { isPageSettingsStateField } from '../../../pagination/flow-source';
 import {
+  paginationGetPage,
   readPaginationPluginState,
   subscribePaginationPluginStore,
 } from '../../../pagination/plugin-state';
@@ -82,21 +82,14 @@ export function usePaginationSurfaceSettings(
   const subPage = useCallback(
     (cb: () => void) =>
       editor && isPageSettingsStateField(pageProp)
-        ? editor.subscribe((c) => {
-            if (
-              c.changed.hasAny('state', 'configuration', 'records') ||
-              c.dirtyStateKeys?.includes(pageProp.key)
-            ) {
-              cb();
-            }
-          })
+        ? editor.subscribe(() => cb())
         : NOOP,
     [editor, pageProp]
   );
   const readPage = useCallback((): PageSettings => {
     const resolved = isPageSettingsStateField(pageProp)
       ? editor
-        ? fieldGet(editor, pageProp)
+        ? paginationGetPage(editor)
         : pageProp.initial()
       : typeof pageProp === 'function'
         ? pageProp()

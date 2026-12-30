@@ -9,18 +9,16 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
+  byId,
   type CalloutAction,
   detailsSetOpen,
-  type Editor as PlateEditor,
-  type EditorDocumentValue,
-  type ElementNode,
-  injectFacet,
+  type DocumentJSON,
+  inject,
   listMarker,
-  nodesById,
+  ListPlugin,
+  type NodeJSON,
   PLUGINS,
-  provide,
-  slotFacet,
-  type Value,
+  wrapNode,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
@@ -31,15 +29,13 @@ import {
 } from 'platejs/field';
 import { FieldPlugin } from 'platejs/field/react';
 import {
-  type EditorElementProps,
   EditorElement,
+  type EditorElementProps,
   EditorRoot,
-  ListPlugin,
-  type RenderNodeWrapper,
+  nodeView,
   useCreateEditor,
   useEditor,
   useForeignSurface,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -240,7 +236,7 @@ const stripNodeMutableState = (node: unknown): unknown => {
 };
 
 const normalizeTemplateDoc = (
-  template: EditorDocumentValue | Value
+  template: DocumentJSON | readonly NodeJSON[]
 ): Record<string, unknown> => {
   if (!('children' in template)) {
     return { children: stripNodeMutableState(template) };
@@ -308,7 +304,7 @@ const canonicalizeProcedureRules = (rules?: ProcedureRules) => ({
 
 /** Compute the canonical SHA-256 revision pin over both the normalized template and its rules. */
 export async function computeProcedureRevisionHash(
-  template: EditorDocumentValue | Value,
+  template: DocumentJSON | readonly NodeJSON[],
   rules?: ProcedureRules
 ): Promise<string> {
   const canonical = canonicalProcedureJson({
@@ -333,7 +329,9 @@ const extractText = (node: unknown): string => {
   return '';
 };
 
-const getRootBlocks = (template: EditorDocumentValue | Value): unknown[] => {
+const getRootBlocks = (
+  template: DocumentJSON | readonly NodeJSON[]
+): unknown[] => {
   if (!('children' in template)) return [...template];
   const blocks: unknown[] = [...template.children];
   if (template.roots) {
@@ -347,7 +345,7 @@ const getRootBlocks = (template: EditorDocumentValue | Value): unknown[] => {
 
 /** Extract task steps, workflow callout actions, details branches, and inline fields from a template. */
 export function extractProcedureOutline(
-  template: EditorDocumentValue | Value
+  template: DocumentJSON | readonly NodeJSON[]
 ): ProcedureOutline {
   const steps: ProcedureStepSummary[] = [];
   const actions: ProcedureActionSummary[] = [];
@@ -550,7 +548,7 @@ const overlayFieldValues = (
 
 /** Determine whether a workflow callout action is currently enabled under step, field, and role gates. */
 export function getActionGateState(
-  template: EditorDocumentValue | Value,
+  template: DocumentJSON | readonly NodeJSON[],
   outline: ProcedureOutline,
   run: ProcedureRunState,
   rules: ProcedureRules | undefined,
@@ -598,13 +596,13 @@ export function getActionGateState(
 
   if (gate.requiredFieldIds && gate.requiredFieldIds.length > 0) {
     const docWithValues = overlayFieldValues(template, run.fieldValues) as
-      | EditorDocumentValue
-      | Value;
+      | DocumentJSON
+      | readonly NodeJSON[];
     const fields = readFields(docWithValues);
-    const byId = new Map(fields.map((entry) => [entry.fieldId, entry]));
+    const fieldById = new Map(fields.map((entry) => [entry.fieldId, entry]));
 
     for (const reqFieldId of gate.requiredFieldIds) {
-      const entry = byId.get(reqFieldId);
+      const entry = fieldById.get(reqFieldId);
       if (entry && entry.applies === false) {
         continue;
       }
@@ -689,7 +687,7 @@ export function toggleProcedureStep(
 /** Write a validated field answer into external `ProcedureRunState` and append an audit event. */
 export function setProcedureFieldValue(
   run: ProcedureRunState,
-  template: EditorDocumentValue | Value,
+  template: DocumentJSON | readonly NodeJSON[],
   input: Readonly<{
     actor: string;
     fieldId: string;
@@ -800,14 +798,10 @@ type ProcedureRunViewContextValue = Readonly<{
 const ProcedureRunViewContext =
   React.createContext<ProcedureRunViewContextValue | null>(null);
 
-type ListWrapper = RenderNodeWrapper<typeof ListPlugin>;
-
 function ProcedureStepCallout({
-  at,
   children,
-}: Readonly<{ at: unknown; children: React.ReactNode }>) {
+}: Readonly<{ at?: unknown; children: React.ReactNode }>) {
   const { attach, surfaceProps } = useForeignSurface({
-    at,
     exitOnEscape: false,
   });
 
@@ -823,25 +817,23 @@ function ProcedureStepCallout({
   );
 }
 
-const ProcedureBlockList: ListWrapper = (props) => {
+const wrapProcedureBlockList = (props: EditorElementProps) => {
   const { listStyle, listType } = props.element;
 
   if (!listType || listType === 'bulleted') return undefined;
 
-  return function ProcedureBlockListWrapper(innerProps) {
+  return function ProcedureBlockListWrapper(innerProps: EditorElementProps) {
     const ctx = React.useContext(ProcedureRunViewContext);
     const {
       attach: attachCheckboxSurface,
       surfaceProps: checkboxSurfaceProps,
     } = useForeignSurface({
-      at: innerProps.element,
       exitOnEscape: false,
     });
     const {
       attach: attachStopBadgeSurface,
       surfaceProps: stopBadgeSurfaceProps,
     } = useForeignSurface({
-      at: innerProps.element,
       exitOnEscape: false,
     });
     const isTask = listType === 'task';
@@ -852,8 +844,11 @@ const ProcedureBlockList: ListWrapper = (props) => {
     const markerStyle =
       isNumbered && listStart === undefined
         ? 'none'
-        : (marker?.cssStyle ?? listStyle ?? (isNumbered ? 'decimal' : 'none'));
-    const stepId = innerProps.element.id ?? '';
+        : (marker?.cssStyle ??
+          (typeof listStyle === 'string' ? listStyle : undefined) ??
+          (isNumbered ? 'decimal' : 'none'));
+    const stepId =
+      typeof innerProps.element.id === 'string' ? innerProps.element.id : '';
     const checked = ctx?.run.steps[stepId]?.checked === true;
     const isStop = Boolean(ctx?.rules?.stopStepIds?.includes(stepId));
     const gate = ctx
@@ -958,18 +953,25 @@ const ProcedureBlockList: ListWrapper = (props) => {
 const getRunInstanceKey = (run: ProcedureRunState): string =>
   `${run.runId}:${run.startedAt}:${run.events[0]?.id ?? ''}:${run.revisionHash}`;
 
-function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
+function ProcedureFieldElement(props: EditorElementProps) {
   const { element } = props;
+  const fieldId = typeof element.fieldId === 'string' ? element.fieldId : '';
+  const fieldLabel = typeof element.label === 'string' ? element.label : '';
+  const fieldKind = typeof element.kind === 'string' ? element.kind : 'text';
+  const fieldRole = typeof element.role === 'string' ? element.role : undefined;
+  const fieldRequired = element.required === true;
+  const fieldOptions = (
+    Array.isArray(element.options) ? element.options : []
+  ) as ReadonlyArray<{ readonly label: string; readonly value: string }>;
   const ctx = React.useContext(ProcedureRunViewContext);
   const { attach: attachFieldSurface, surfaceProps: fieldSurfaceProps } =
     useForeignSurface({
-      at: element,
       exitOnEscape: false,
     });
-  const value = ctx?.run.fieldValues[element.fieldId];
-  const applies = ctx ? ctx.fieldApplies.get(element.fieldId) === true : true;
+  const value = ctx?.run.fieldValues[fieldId];
+  const applies = ctx ? ctx.fieldApplies.get(fieldId) === true : true;
   const skipped = !applies;
-  const roleAllowed = !ctx?.actorRole || element.role === ctx.actorRole;
+  const roleAllowed = !ctx?.actorRole || fieldRole === ctx.actorRole;
   const disabled = skipped || !roleAllowed;
   const runKey = ctx ? getRunInstanceKey(ctx.run) : '';
   const serializedValue =
@@ -994,22 +996,22 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
     setDraftState(null);
     if (raw === serializedValue) return;
     if (!raw) {
-      ctx?.onFieldChange(element.fieldId, undefined);
+      ctx?.onFieldChange(fieldId, undefined);
       return;
     }
-    if (element.kind === 'number') {
+    if (fieldKind === 'number') {
       const parsed = Number(raw);
       if (Number.isFinite(parsed) && parsed !== value) {
-        ctx?.onFieldChange(element.fieldId, parsed);
+        ctx?.onFieldChange(fieldId, parsed);
       }
       return;
     }
-    ctx?.onFieldChange(element.fieldId, raw);
+    ctx?.onFieldChange(fieldId, raw);
   };
 
   const suggestions =
-    element.kind === 'text' && !disabled && !draft
-      ? ctx?.fieldSuggestions?.[element.fieldId]
+    fieldKind === 'text' && !disabled && !draft
+      ? ctx?.fieldSuggestions?.[fieldId]
       : undefined;
 
   return (
@@ -1017,11 +1019,8 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
       {...props}
       as="span"
       className="m-0.5 inline-block max-w-full align-baseline select-none"
-      attributes={{
-        ...props.attributes,
-        'data-procedure-field-id': element.fieldId,
-        'data-slot': 'procedure-field',
-      }}
+      data-procedure-field-id={fieldId}
+      data-slot="procedure-field"
     >
       <span
         {...fieldSurfaceProps}
@@ -1035,11 +1034,11 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
         data-slot="procedure-field-pill"
       >
         <span className="font-medium text-muted-foreground">
-          {element.label}
-          {element.required && !skipped ? '*' : ''}:
+          {fieldLabel}
+          {fieldRequired && !skipped ? '*' : ''}:
         </span>
         <span className="inline-flex max-w-full items-center">
-          {element.kind === 'choice' ? (
+          {fieldKind === 'choice' ? (
             <Select
               disabled={disabled}
               value={typeof value === 'string' ? value : EMPTY_OPTION}
@@ -1047,52 +1046,37 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
                 if (next == null) return;
 
                 ctx?.onFieldChange(
-                  element.fieldId,
+                  fieldId,
                   next === EMPTY_OPTION ? undefined : next
                 );
               }}
             >
               <SelectTrigger
-                aria-label={element.label}
+                aria-label={fieldLabel}
                 className="h-6 gap-1 bg-background px-2 text-xs data-[size=sm]:h-6 [&_svg]:size-3.5"
                 size="sm"
               >
                 <SelectValue>
-                  {(
-                    (element.options ?? []) as ReadonlyArray<{
-                      readonly label: string;
-                      readonly value: string;
-                    }>
-                  ).find((option) => option.value === value)?.label ??
-                    'Select…'}
+                  {fieldOptions.find((option) => option.value === value)
+                    ?.label ?? 'Select…'}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={EMPTY_OPTION}>Select…</SelectItem>
-                {(
-                  (element.options ?? []) as ReadonlyArray<{
-                    readonly label: string;
-                    readonly value: string;
-                  }>
-                ).map((option) => (
+                {fieldOptions.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          ) : element.kind === 'multiple' ? (
+          ) : fieldKind === 'multiple' ? (
             <span
-              aria-label={element.label}
+              aria-label={fieldLabel}
               className="inline-flex flex-wrap items-center gap-1.5"
               role="group"
             >
-              {(
-                (element.options ?? []) as ReadonlyArray<{
-                  readonly label: string;
-                  readonly value: string;
-                }>
-              ).map((option) => {
+              {fieldOptions.map((option) => {
                 const selected = Array.isArray(value)
                   ? value.includes(option.value)
                   : false;
@@ -1112,7 +1096,7 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
                           ? [...new Set([...current, option.value])]
                           : current.filter((item) => item !== option.value);
                         ctx?.onFieldChange(
-                          element.fieldId,
+                          fieldId,
                           next.length > 0 ? next : undefined
                         );
                       }}
@@ -1122,26 +1106,26 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
                 );
               })}
             </span>
-          ) : element.kind === 'checkbox' ? (
+          ) : fieldKind === 'checkbox' ? (
             <input
-              aria-label={element.label}
+              aria-label={fieldLabel}
               checked={value === true}
               disabled={disabled}
               type="checkbox"
               onChange={(event) => {
-                ctx?.onFieldChange(element.fieldId, event.target.checked);
+                ctx?.onFieldChange(fieldId, event.target.checked);
               }}
             />
           ) : (
             <input
-              aria-label={element.label}
+              aria-label={fieldLabel}
               className="h-6 w-32 max-w-full rounded-md border border-input bg-background px-2 text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
               disabled={disabled}
-              placeholder={skipped ? 'Not applicable' : element.label}
+              placeholder={skipped ? 'Not applicable' : fieldLabel}
               type={
-                element.kind === 'number'
+                fieldKind === 'number'
                   ? 'number'
-                  : element.kind === 'date'
+                  : fieldKind === 'date'
                     ? 'date'
                     : 'text'
               }
@@ -1170,7 +1154,7 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
             size="xs"
             type="button"
             variant="secondary"
-            onClick={() => ctx?.onFieldChange(element.fieldId, suggestion)}
+            onClick={() => ctx?.onFieldChange(fieldId, suggestion)}
           >
             Use {suggestion}
           </Button>
@@ -1182,12 +1166,12 @@ function ProcedureFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
 }
 
 const buildRunFieldAppliesMap = (
-  template: EditorDocumentValue | Value,
+  template: DocumentJSON | readonly NodeJSON[],
   fieldValues: Readonly<Record<string, FieldValue>>
 ): ReadonlyMap<string, boolean | null> => {
   const docWithValues = overlayFieldValues(template, fieldValues) as
-    | EditorDocumentValue
-    | Value;
+    | DocumentJSON
+    | readonly NodeJSON[];
   const evaluated = readFields(docWithValues);
 
   return new Map(evaluated.map((entry) => [entry.fieldId, entry.applies]));
@@ -1205,9 +1189,8 @@ function ProcedureBranchRevealer({
   React.useEffect(() => {
     for (const branch of rules?.branchRules ?? []) {
       if (fieldValues[branch.fieldId] === branch.equals) {
-        const match = nodesById(editor, branch.detailsId);
-        const key = match ? editor.key(match.node) : undefined;
-        if (key !== undefined) {
+        const key = byId(editor, branch.detailsId);
+        if (key !== null) {
           detailsSetOpen(editor, key, true);
         }
       }
@@ -1256,7 +1239,7 @@ export function ProcedureRunView({
   renderStepCallout?: (step: ProcedureStepSummary) => React.ReactNode;
   rules?: ProcedureRules;
   run: ProcedureRunState;
-  template: Value;
+  template: readonly NodeJSON[];
 }>) {
   const [showAudit, setShowAudit] = React.useState(defaultShowAudit);
   const frozenTemplate = React.useMemo(
@@ -1290,55 +1273,63 @@ export function ProcedureRunView({
             PLUGINS.upload,
           ],
         }),
-        provide(injectFacet, {
-          inject: {
-            isElement: true,
-            nodeProps: {
-              nodeKey: 'listType',
-              query: ({
-                nodeProps,
-              }: {
-                readonly nodeProps: { readonly element?: ElementNode };
-              }) => nodeProps.element?.listType === 'bulleted',
-              transformProps: ({
-                editor,
-                element,
-                props,
-              }: {
-                readonly editor: PlateEditor;
-                readonly element?: ElementNode;
-                readonly props: React.HTMLAttributes<HTMLElement>;
-              }) => {
-                const marker = element
-                  ? listMarker(editor, element)
-                  : undefined;
-
-                return {
-                  ...props,
-                  'data-list-marker': marker?.label,
-                  role: 'listitem',
-                  style: {
-                    ...props.style,
-                    display: 'list-item',
-                    listStyleType: marker?.cssStyle ?? element?.listStyle,
-                  },
-                };
-              },
-            },
+        wrapNode(
+          (props) => {
+            const Wrapper = wrapProcedureBlockList({
+              ...props,
+              children: props.children as React.ReactNode,
+            });
+            return Wrapper
+              ? (inner) =>
+                  Wrapper({
+                    ...inner,
+                    children: inner.children as React.ReactNode,
+                  })
+              : undefined;
           },
-          pluginKey: ListPlugin.key,
-        }),
-        provide(slotFacet, {
-          component: ProcedureBlockList,
-          name: 'wrapNodeChildren',
-          pluginKey: ListPlugin.key,
-        }),
+          {
+            key: 'procedureList',
+            targets: [
+              PLUGINS.heading,
+              PLUGINS.paragraph,
+              PLUGINS.blockquote,
+              PLUGINS.codeBlock,
+              PLUGINS.details,
+              PLUGINS.image,
+              PLUGINS.upload,
+            ],
+          }
+        ),
+        inject(
+          (node) => {
+            if (node.listType !== 'bulleted') return null;
+
+            return {
+              attrs: { role: 'listitem' },
+              style: {
+                display: 'list-item',
+                listStyleType:
+                  typeof node.listStyle === 'string'
+                    ? node.listStyle
+                    : undefined,
+              },
+            };
+          },
+          [
+            PLUGINS.heading,
+            PLUGINS.paragraph,
+            PLUGINS.blockquote,
+            PLUGINS.codeBlock,
+            PLUGINS.details,
+            PLUGINS.image,
+            PLUGINS.upload,
+          ]
+        ),
         ...DetailsKit,
         ...CalloutKit,
         FieldPlugin,
         nodeView({
           component: ProcedureFieldElement,
-          hydrate: 'eager',
           type: FieldPlugin.key,
         }),
       ],

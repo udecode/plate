@@ -11,19 +11,21 @@ import {
   SquareIcon,
 } from 'lucide-react';
 import {
-  type Path,
-  type Point,
+  type Block,
+  byId,
+  deleteRange,
+  type Editor as PlateEditor,
+  type ElementNode,
+  elementOf,
+  insertBlocks,
+  insertText,
   isElementNode,
-  isTextNode,
-  nodeText,
-  nodesById,
-  nodesGet,
-  nodesInsert,
-  nodesSet,
-  pointsEnd,
-  textDelete,
-  textInsert,
-  valueGet,
+  type NodeJSON,
+  replace,
+  setMark,
+  span,
+  type Transaction,
+  valueOf,
 } from 'platejs';
 import { authoredPropose } from 'platejs/authored';
 import {
@@ -68,6 +70,26 @@ import {
   parseSpokenFeedback,
 } from '@/registry/lib/spoken-feedback';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const blocksOf = (
+  reader: PlateEditor | Transaction,
+  root?: string
+): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
 type MeetingCitationContextValue = Readonly<{
   activeSegmentId: string | null;
   selectSegment: (segmentId: string) => void;
@@ -78,8 +100,17 @@ const MeetingCitationContext =
 
 export const MeetingCitationPlugin = BaseMeetingCitationPlugin;
 
+type MeetingCitationElementNode = ElementNode &
+  Readonly<{
+    citationLabel?: string;
+    meetingId: string;
+    segmentId: string;
+    speakerLabel: string;
+    startMs: number;
+  }>;
+
 export function MeetingCitationElement(
-  props: EditorElementProps<typeof MeetingCitationPlugin>
+  props: EditorElementProps<MeetingCitationElementNode>
 ) {
   const { element } = props;
   const context = React.useContext(MeetingCitationContext);
@@ -90,13 +121,10 @@ export function MeetingCitationElement(
       {...props}
       as="span"
       className={cn('inline-block align-baseline', inlineSuggestionVariants())}
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-        'data-editor-value': element.citationLabel,
-        'data-slot': 'meeting-citation',
-        'data-state': active ? 'active' : 'inactive',
-      }}
+      contentEditable={false}
+      data-editor-value={element.citationLabel}
+      data-slot="meeting-citation"
+      data-state={active ? 'active' : 'inactive'}
     >
       <button
         aria-label={`Jump to ${element.speakerLabel} at ${formatTimestampMs(element.startMs)}`}
@@ -124,7 +152,6 @@ export const MeetingCitationKit = [
   MeetingCitationPlugin,
   nodeView({
     component: MeetingCitationElement,
-    hydrate: 'eager',
     type: MeetingCitationPlugin.key,
   }),
 ];
@@ -172,32 +199,6 @@ const COMMAND_TARGET: VoiceTarget = {
   preview: '',
 };
 
-type TextRun = Readonly<{ end: number; path: Path; start: number }>;
-
-const collectRuns = (node: unknown, path: Path, runs: TextRun[] = []) => {
-  if (isTextNode(node)) {
-    const start = runs.at(-1)?.end ?? 0;
-    runs.push({ end: start + node.text.length, path, start });
-  } else if (isElementNode(node)) {
-    node.children.forEach((child, index) => {
-      collectRuns(child, [...path, index], runs);
-    });
-  }
-
-  return runs;
-};
-
-const pointAt = (node: unknown, path: Path, offset: number): Point | null => {
-  const runs = collectRuns(node, path);
-  const run =
-    runs.find((item) => offset >= item.start && offset < item.end) ??
-    [...runs]
-      .reverse()
-      .find((item) => offset >= item.start && offset <= item.end);
-
-  return run ? { offset: offset - run.start, path: run.path } : null;
-};
-
 const capitalize = (text: string) =>
   text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -239,10 +240,10 @@ export function MeetingNotesWorkspace({
   wikilinkTargets,
 }: MeetingNotesWorkspaceProps) {
   const editor = useEditor();
-  const [baseline] = React.useState(() => valueGet(editor));
+  const [baseline] = React.useState(() => valueOf(editor));
   const anchors = useEditorSelector(
     (current) => {
-      const result = verifyBoldAnchorsPreserved(baseline, valueGet(current));
+      const result = verifyBoldAnchorsPreserved(baseline, valueOf(current));
 
       return `${result.beforeAnchorCount - result.missingAnchors.length}/${result.missingAnchors.length}`;
     },
@@ -295,7 +296,7 @@ export function MeetingNotesWorkspace({
 
   const enhance = () => {
     const plan = planBoldAnchoredEnhancement({
-      document: valueGet(editor),
+      document: valueOf(editor),
       meetingId,
       segments,
       speakers,
@@ -305,22 +306,19 @@ export function MeetingNotesWorkspace({
 
     // One update per block keeps one propose() and one provenance per card.
     for (const item of plan.enhancements) {
-      editor.update((tx) => {
-        const entry = nodesById(tx, item.blockId);
-        if (!entry || !isElementNode(entry.node)) return;
-        const cited = entry.node.children.some(
-          (child) =>
-            isElementNode(child) && child.type === MEETING_CITATION_TYPE
-        );
-        const end = pointsEnd(tx, entry.path);
-        if (cited || !end) return;
+      authoredPropose(
+        editor,
+        (tx) => {
+          const key = byId(tx, item.blockId);
+          const blk = key ? elementOf(tx, key) : null;
+          if (!blk) return;
+          const cited = blk.node.children.some(
+            (child) =>
+              isElementNode(child) && child.type === MEETING_CITATION_TYPE
+          );
+          if (cited) return;
 
-        authoredPropose(tx, {
-          data: buildMeetingAuthoredData(item.provenance),
-        });
-        nodesInsert(
-          tx,
-          [
+          replace(tx, blk.end, blk.end, blk.root, [
             { text: ` — ${item.expandedDetail} ` },
             {
               ...item.citation,
@@ -339,11 +337,13 @@ export function MeetingNotesWorkspace({
                 ]
               : []),
             { text: '' },
-          ],
-          { at: end }
-        );
-        proposed += 1;
-      });
+          ]);
+          proposed += 1;
+        },
+        {
+          data: buildMeetingAuthoredData(item.provenance),
+        }
+      );
     }
 
     const locked = plan.skippedLockedBlockIds.length;
@@ -360,7 +360,7 @@ export function MeetingNotesWorkspace({
     let applied = 0;
 
     for (const action of parseSpokenFeedback(transcript, COMMAND_TARGET)) {
-      const blocks = valueGet(editor).children;
+      const blocks = valueOf(editor).children;
       commandSeqRef.current += 1;
       const data = buildMeetingAuthoredData({
         citationLabel: `Voice · ${actorName}`,
@@ -381,20 +381,29 @@ export function MeetingNotesWorkspace({
           }
         }
         const previous = blocks[index];
-        if (!previous) continue;
-        editor.update((tx) => {
-          authoredPropose(tx, { data });
-          nodesInsert(
-            tx,
-            {
+        if (!previous || !isElementNode(previous)) continue;
+        authoredPropose(
+          editor,
+          (tx) => {
+            const node: NodeJSON = {
               children: [{ text: capitalize(action.text) }],
-              indent: previous.indent,
-              listType: previous.listType,
+              ...(previous.indent !== undefined
+                ? { indent: previous.indent }
+                : {}),
+              ...(previous.listType !== undefined
+                ? { listType: previous.listType }
+                : {}),
               type: previous.type,
-            },
-            { at: [index + 1] }
-          );
-        });
+            };
+            const target = blocksOf(tx)[index];
+            if (target) {
+              insertBlocks(tx, [node], target.key, 'after');
+            } else {
+              replace(tx, 0, 0, 'main', [node]);
+            }
+          },
+          { data }
+        );
         applied += 1;
         continue;
       }
@@ -413,38 +422,43 @@ export function MeetingNotesWorkspace({
       );
       const block = blocks[index];
       const blockText = block ? nodeText(block) : '';
-      const span = block && findSpokenSpanInText(blockText, action.find);
-      if (!block || !span) continue;
+      const foundSpan = block && findSpokenSpanInText(blockText, action.find);
+      if (!block || !foundSpan) continue;
       // A spoken delete takes its leading space so no double space remains.
       const start =
-        action.kind === 'delete' && blockText[span.start - 1] === ' '
-          ? span.start - 1
-          : span.start;
+        action.kind === 'delete' && blockText[foundSpan.start - 1] === ' '
+          ? foundSpan.start - 1
+          : foundSpan.start;
 
-      editor.update((tx) => {
-        const anchor = pointAt(block, [index], start);
-        const focus = pointAt(block, [index], span.end);
-        if (!anchor || !focus) return;
-        authoredPropose(tx, { data });
-        if (action.kind === 'format') {
-          nodesSet(
-            tx,
-            action.mark === 'bold' ? { bold: true } : { italic: true },
-            {
-              at: { anchor, focus },
-              match: isTextNode,
-              split: true,
-            }
-          );
-          return;
-        }
-        textDelete(tx, { at: { anchor, focus } });
-        if (action.kind === 'replace') {
-          const updated = nodesGet(tx, [index])?.[0];
-          const at = updated && pointAt(updated, [index], span.start);
-          if (at) textInsert(tx, action.replacement, { at });
-        }
-      });
+      authoredPropose(
+        editor,
+        (tx) => {
+          const blk = blocksOf(tx)[index];
+          if (!blk) return;
+          const fromPos = Math.min(blk.end, blk.start + start);
+          const toPos = Math.min(blk.end, blk.start + foundSpan.end);
+          if (action.kind === 'format') {
+            setMark(
+              tx,
+              action.mark === 'bold' ? 'bold' : 'italic',
+              true,
+              span(fromPos, toPos, blk.root)
+            );
+            return;
+          }
+          if (toPos > fromPos) {
+            deleteRange(tx, span(fromPos, toPos, blk.root));
+          }
+          if (action.kind === 'replace') {
+            insertText(
+              tx,
+              action.replacement,
+              span(fromPos, fromPos, blk.root)
+            );
+          }
+        },
+        { data }
+      );
       applied += 1;
     }
 

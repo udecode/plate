@@ -1,13 +1,11 @@
 import type { InkLine } from '..';
 import {
-  type Descendant,
   type Editor,
   isElementNode,
   isTextNode,
+  type NodeJSON,
   type NodeKey,
-  nodesBlocks,
-  type Path,
-  schemaGet,
+  span as docSpan,
 } from '../../core';
 import {
   INK_VOID,
@@ -18,6 +16,7 @@ import {
   inkWords,
 } from '../lib/inkMatch.internal';
 import {
+  type InkPath,
   type InkSchemaLike,
   schemaIsInline,
   schemaIsObject,
@@ -92,53 +91,56 @@ export type InkTextBlock = InkText &
     element: HTMLElement;
     id: string;
     key: NodeKey;
-    path: Path;
+    path: InkPath;
   }>;
 
-const isInkObjectOrVoid = (schema: InkSchemaLike, node: Descendant) =>
+const isInkObjectOrVoid = (schema: InkSchemaLike, node: NodeJSON) =>
   !schemaIsInline(schema, node) &&
   (schemaIsVoid(schema, node) || schemaIsObject(schema, node));
 
 export const inkTextBlockOf = (
   schema: Editor['state']['schema'],
-  node: Descendant
+  node: NodeJSON
 ): (InkText & Readonly<{ id: string }>) | undefined =>
   isElementNode(node) &&
   typeof node.id === 'string' &&
   !isInkObjectOrVoid(schema, node) &&
-  node.children.every((child) => isTextNode(child) || schema.isInline(child))
+  node.children.every(
+    (child) => isTextNode(child) || schemaIsInline(schema, child)
+  )
     ? { id: node.id, ...inkText(schema, node) }
     : undefined;
 
 export const inkTextBlocks = (view: Editor): InkTextBlock[] => {
-  const schema = schemaGet(view);
+  const { doc, schema } = view.state;
+  const out: InkTextBlock[] = [];
 
-  return nodesBlocks(view, { at: [], mode: 'lowest' }).flatMap(
-    ([node, path]) => {
-      const block = inkTextBlockOf(schema, node);
+  for (const [key, at, node] of doc.nodes(docSpan(0, doc.size()))) {
+    const block = inkTextBlockOf(schema, node);
 
-      if (!block) return [];
+    if (!block) continue;
 
-      const key = view.key(node);
-      const element = resolveInkDOMNode(view, key, path);
+    const path = doc.path(at)?.path ?? [];
+    const element = resolveInkDOMNode(view, key, path);
 
-      return element ? [{ element, key, path, ...block }] : [];
-    }
-  );
+    if (element) out.push({ element, key, path, ...block });
+  }
+
+  return out;
 };
 
 export type InkVoidBlock = Readonly<{
   element: HTMLElement;
   id: string;
   key: NodeKey;
-  path: Path;
+  path: InkPath;
   text: '';
   voids?: string;
 }>;
 
 export const inkVoidBlockOf = (
   schema: Editor['state']['schema'],
-  node: Descendant
+  node: NodeJSON
 ): Readonly<{ id: string; text: ''; voids?: string }> | undefined => {
   if (
     !isElementNode(node) ||
@@ -156,20 +158,21 @@ export const inkVoidBlockOf = (
 };
 
 export const inkVoidBlocks = (view: Editor): InkVoidBlock[] => {
-  const { schema } = view.state;
+  const { doc, schema } = view.state;
+  const out: InkVoidBlock[] = [];
 
-  return nodesBlocks(view, { at: [], mode: 'lowest' }).flatMap(
-    ([node, path]) => {
-      const block = inkVoidBlockOf(schema, node);
+  for (const [key, at, node] of doc.nodes(docSpan(0, doc.size()))) {
+    const block = inkVoidBlockOf(schema, node);
 
-      if (!block) return [];
+    if (!block) continue;
 
-      const key = view.key(node);
-      const element = resolveInkDOMNode(view, key, path);
+    const path = doc.path(at)?.path ?? [];
+    const element = resolveInkDOMNode(view, key, path);
 
-      return element ? [{ element, key, path, ...block }] : [];
-    }
-  );
+    if (element) out.push({ element, key, path, ...block });
+  }
+
+  return out;
 };
 
 export const inkVoidBoxOf = (

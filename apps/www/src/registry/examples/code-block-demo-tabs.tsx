@@ -1,16 +1,17 @@
 'use client';
 
 import {
-  type Descendant,
-  type Path,
-  TrailingBlockPlugin,
-  isTextNode,
+  allBlocks,
+  CodeBlockPlugin,
   decorationFacet,
+  definePlugin,
+  draw,
+  innerText,
+  point,
   provide,
+  TrailingBlockPlugin,
 } from 'platejs';
 import {
-  CodeBlockPlugin,
-  definePlugin,
   type EditorElementProps,
   EditorRoot,
   useCreateEditor,
@@ -89,7 +90,7 @@ export const codeMirrorPlugins = [
 
 const NativeCode = React.createContext(false);
 
-function CodeElement(props: EditorElementProps<typeof CodeBlockPlugin>) {
+function CodeElement(props: EditorElementProps) {
   return React.useContext(NativeCode) ? (
     <CodeBlockElement {...props} />
   ) : (
@@ -102,40 +103,41 @@ const RangeHighlights = definePlugin({
   build() {
     return [
       provide(decorationFacet, {
-        decorate: {
-          read: ({
-            entry: [node, path],
-          }: {
-            entry: readonly [Descendant, Path];
-          }) => {
-            if (!isTextNode(node) || node.text.length < 12) return [];
-            return [
-              {
-                key: 'note',
-                range: {
-                  anchor: { path, offset: 0 },
-                  focus: { path, offset: 12 },
-                },
-                attributes: {
-                  'data-code-note': '',
-                  style: { backgroundColor: '#facc1540' },
-                },
-              },
-              {
-                key: 'search',
-                range: {
-                  anchor: { path, offset: 3 },
-                  focus: { path, offset: 8 },
-                },
-                attributes: {
-                  'data-code-search': '',
-                  style: { textDecoration: 'underline' },
-                },
-              },
-            ];
-          },
-        },
         pluginKey: 'codeRangeHighlights',
+        decorate: ({ editor }) => {
+          const out = [];
+          for (const block of allBlocks(editor)) {
+            const text = innerText(editor.state, block);
+            if (text.length < 12) continue;
+            out.push(
+              {
+                kind: 'mark' as const,
+                range: {
+                  anchor: point(block.start, block.root),
+                  focus: point(block.start + 12, block.root),
+                },
+                spec: draw({
+                  tag: 'span',
+                  attrs: { 'data-code-note': '' },
+                  style: { backgroundColor: '#facc1540' },
+                }),
+              },
+              {
+                kind: 'mark' as const,
+                range: {
+                  anchor: point(block.start + 3, block.root),
+                  focus: point(block.start + 8, block.root),
+                },
+                spec: draw({
+                  tag: 'span',
+                  attrs: { 'data-code-search': '' },
+                  style: { textDecoration: 'underline' },
+                }),
+              }
+            );
+          }
+          return out;
+        },
       }),
     ];
   },
@@ -148,6 +150,7 @@ const viewsPlugins = [
       : plugin
   ),
   RangeHighlights,
+  externalText(),
 ];
 
 export function CodeBlockViewsTab() {
@@ -170,11 +173,7 @@ export function CodeBlockViewsTab() {
             CodeMirror
           </p>
           <EditorContainer className="h-auto">
-            <Editor
-              features={[externalText()]}
-              id="code-codemirror-view"
-              variant="none"
-            />
+            <Editor id="code-codemirror-view" variant="none" />
           </EditorContainer>
         </section>
         <section aria-label="Native view" className="space-y-2">

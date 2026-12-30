@@ -7,8 +7,6 @@ import {
 import {
   ABSOLUTE_URL_REGEX,
   assert,
-  getDependencyPackageName,
-  getImportPackageName,
   PLATE_PUBLIC_REGISTRY_BASE_URL,
   type RegistrySourceContext,
 } from './context.mts';
@@ -121,23 +119,9 @@ export function checkNormalizedAndPublicRegistry(
 
   for (const item of normalizedRegistry.items) {
     if (item.meta?.registry !== false) {
-      for (const dependency of item.dependencies ?? []) {
-        if (getDependencyPackageName(dependency) === '@platejs/playwright') {
-          violations.publicHyperscriptViolations.push(
-            `${item.name} declares dev/test dependency ${dependency}`
-          );
-        }
-      }
-
       for (const file of item.files ?? []) {
         const imports = getRegistryFileImportSources(file.path);
-        if (
-          imports.some(
-            (specifier) =>
-              specifier === 'platejs/test' ||
-              getImportPackageName(specifier) === '@platejs/playwright'
-          )
-        ) {
+        if (imports.some((specifier) => specifier === 'platejs/test')) {
           violations.publicHyperscriptViolations.push(
             `${item.name}:${file.path} imports test-only helpers`
           );

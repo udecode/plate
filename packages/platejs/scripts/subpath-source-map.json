@@ -79,7 +79,7 @@
   "./react/external-text": "subpaths/code-block-codemirror/react/external-text-stage.ts",
   "./static": "static/index.ts",
   "./sync": "sync/index.ts",
-  "./sync/local": "sync/local/index.ts",
+  "./sync/e2ee": "sync/e2ee/index.ts",
   "./sync/react": "subpaths/sync/react/index.ts",
   "./sync/server": "sync/server/index.ts",
   "./table": "features/table/index.ts",

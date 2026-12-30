@@ -3,45 +3,49 @@
 import { cn } from 'cn';
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import {
+  type Block,
+  byId,
   CodeBlockPlugin,
-  ParagraphPlugin,
-  type DecorationAttributes,
-  defineIndex,
-  definePlugin,
-  type Editor,
-  type EditorDocumentValue,
-  type Point,
-  type Range,
-  type Value,
-  isElementNode,
-  isRange,
-  isTextNode,
-  nodeGet,
-  nodeTexts,
-  rangeEquals,
-  rangeIsCollapsed,
-  focusEditor,
-  isEditorFocused,
-  nodesGet,
-  nodesInsert,
-  nodeText,
-  resolveDOMRange,
-  scrollEditorIntoView,
-  selectionGet,
-  selectionSet,
-  valueGet,
   decorationFacet,
-  lifecycleFacet,
-  pluginStoreFacet,
-  provide,
+  definePlugin,
+  type DocumentJSON,
+  type Editor,
+  elementOf,
+  ends,
   getPluginStore,
+  hasEdits,
   hasPlugin,
-  pluginElementType,
-  type Commit,
+  insertBlocks,
+  isCollapsed,
+  isElementNode,
   keymap,
-  slotFacet,
+  lifecycleFacet,
+  type NodeJSON,
+  nodeOf,
+  ParagraphPlugin,
+  pluginElementType,
+  pluginStoreFacet,
+  point,
+  type Point,
+  provide,
+  rangeOf,
+  type Receipt,
+  replace,
+  select,
+  selectionOf,
+  span,
+  type Span,
+  type Transaction,
+  valueOf,
 } from 'platejs';
-import { projectAuthoredDocument } from 'platejs/authored';
+import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  focusEditor,
+  getEditableElement,
+  isEditorFocused,
+  mountedOf,
+  scrollEditorIntoView,
+} from 'platejs/dom';
 import {
   type ApplyDiagnosticActionOptions,
   applyDiagnosticAction,
@@ -74,15 +78,13 @@ import {
 } from 'platejs/labs/guardrails';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
-  type EditableSiblingProps,
+  type SlotProps,
+  slotView,
   useEditor,
-  useEditorEditableElement,
   useEditorFocused,
-  useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
   usePluginStore,
-  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -95,6 +97,28 @@ import {
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 import { observeResize } from '@/registry/lib/resize-observer';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
+const sameSpan = (a: Span, b: Span): boolean =>
+  a.anchor.root === b.anchor.root &&
+  a.anchor.pos === b.anchor.pos &&
+  a.focus.pos === b.focus.pos;
 
 export const GUARDRAILS_DIAGNOSTIC_OWNER = 'guardrails';
 
@@ -467,7 +491,7 @@ export type EditorGuardrailReport = GuardrailDocumentReport &
   }>;
 
 function evaluateDocumentValueGuardrails(
-  rawDoc: EditorDocumentValue,
+  rawDoc: DocumentJSON,
   compiled: CompiledGuardrailRulepack,
   editor: Editor
 ): EditorGuardrailReport {
@@ -475,12 +499,14 @@ function evaluateDocumentValueGuardrails(
 
   let projectionRefused = false;
   const views: GuardrailDocumentReport[] = [baseReport];
-  for (const projection of ['accepted', 'proposed'] as const) {
-    const projected = projectAuthoredDocument(rawDoc, { editor, projection });
-    if (projected.ok) {
-      views.push(evaluateGuardrailDocument(compiled, projected.document));
-    } else {
-      projectionRefused = true;
+  if (hasPlugin(editor, AuthoredPlugin)) {
+    for (const projection of ['accepted', 'original'] as const) {
+      try {
+        const projected = projectAuthoredDocument(editor, projection);
+        views.push(evaluateGuardrailDocument(compiled, projected));
+      } catch {
+        projectionRefused = true;
+      }
     }
   }
 
@@ -540,7 +566,7 @@ export function evaluateEditorGuardrails(
   pack: CompiledGuardrailRulepack | GuardrailRulepack
 ): EditorGuardrailReport {
   return evaluateDocumentValueGuardrails(
-    valueGet(editor),
+    valueOf(editor),
     ensureCompiled(pack),
     editor
   );
@@ -645,11 +671,17 @@ export function createGuardrailAnalyzers(
                     ? pluginElementType(plateEditor, ParagraphPlugin)
                     : 'paragraph';
 
-                nodesInsert(
-                  tx,
-                  { children: [{ text: disclosureText }], type: paragraphType },
-                  { at: [tx.children().length] }
-                );
+                const disclosureNode = {
+                  children: [{ text: disclosureText }],
+                  type: paragraphType,
+                };
+                const topBlocks = blocksOf(tx);
+                const lastBlock = topBlocks.at(-1);
+                if (lastBlock) {
+                  insertBlocks(tx, [disclosureNode], lastBlock.key, 'after');
+                } else {
+                  replace(tx, 0, 0, 'main', [disclosureNode]);
+                }
               },
               kind: 'custom',
             },
@@ -680,7 +712,7 @@ const GUARDRAIL_UNDERLINE_CLASS =
 
 const guardrailDecorationAttributes = (
   diagnostic: Diagnostic
-): DecorationAttributes => ({
+): Readonly<Record<string, string>> => ({
   className: GUARDRAIL_UNDERLINE_CLASS,
   'data-diagnostic-owner': diagnostic.owner,
   'data-diagnostic-severity': diagnostic.severity,
@@ -689,9 +721,24 @@ const guardrailDecorationAttributes = (
     : {}),
 });
 
-const guardrailsDocValueIndex = defineIndex('guardrails.docValue', {
-  compute: (ctx) => valueGet(ctx),
-});
+const resolveSpanDOMRange = (
+  editor: Editor,
+  target: Span
+): globalThis.Range | null => {
+  const mounted = mountedOf(editor);
+  if (!mounted) return null;
+  try {
+    const start = mounted.view.toDOM(target.anchor);
+    const end = mounted.view.toDOM(target.focus);
+    if (!start || !end) return null;
+    const domRange = document.createRange();
+    domRange.setStart(start[0], start[1]);
+    domRange.setEnd(end[0], end[1]);
+    return domRange;
+  } catch {
+    return null;
+  }
+};
 
 const defaultCompiledPack = compileGuardrailRulepack(FINTECH_GUARDRAIL_PACK);
 
@@ -726,7 +773,7 @@ interface GuardrailsRuntime {
   readonly dismiss: (id: string) => boolean;
   readonly docId: () => string;
   readonly move: (delta: -1 | 1) => boolean;
-  readonly range: (id: string) => Range | null;
+  readonly range: (id: string) => Span | null;
   readonly rulepack: () => CompiledGuardrailRulepack;
   readonly run: () => void;
   readonly select: (id: string) => boolean;
@@ -739,10 +786,14 @@ interface GuardrailsRuntime {
 interface GuardrailsInstance {
   readonly acquire: () => () => void;
   readonly beforePublish: () => void;
+  readonly decorate: (
+    view: Editor
+  ) => ReturnType<
+    ReturnType<typeof createDiagnosticDecorationSource>['decorate']
+  >;
   readonly dispose: () => void;
-  readonly observe: (refresh: any) => () => void;
-  readonly onCommit: (commit: Commit) => void;
-  readonly read: (view: Editor, entry: any) => any;
+  readonly observe: (refresh: () => void) => () => void;
+  readonly onCommit: (commit: Receipt) => void;
   readonly runtime: GuardrailsRuntime;
 }
 
@@ -802,12 +853,17 @@ function buildTrimmedEmptyRemovalOverrides(
   for (const { actionOrIndex, diagnostic } of entries) {
     if (diagnostic.target.kind !== 'block-text') continue;
     const { blockId, blockKey, end, quote, root, start } = diagnostic.target;
-    const found =
-      nodesGet(editor, blockKey, root) ??
-      (blockId !== undefined ? nodesGet(editor, blockId, root) : undefined);
-    if (!found || !isElementNode(found[0])) continue;
+    const blockNode =
+      nodeOf(editor, blockKey) ??
+      (blockId !== undefined
+        ? (() => {
+            const key = byId(editor, blockId, root);
+            return key ? nodeOf(editor, key) : null;
+          })()
+        : null);
+    if (!blockNode || !isElementNode(blockNode)) continue;
 
-    const blockText = nodeText(found[0]);
+    const blockText = nodeText(blockNode);
     let startOff = Math.max(0, Math.min(blockText.length, start));
     let endOff = Math.max(startOff, Math.min(blockText.length, end));
     if (quote?.exact && blockText.slice(startOff, endOff) !== quote.exact) {
@@ -940,17 +996,14 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
   const existing = GUARDRAILS_INSTANCES.get(instanceKey);
   if (existing) return existing;
 
-  const pluginStore = getPluginStore<typeof initialGuardrailsState>(
-    editor,
-    BaseGuardrailsPlugin
-  );
+  const pluginStore = getPluginStore(editor, BaseGuardrailsPlugin);
   const diagnosticStore =
     pluginStore.get('getStore')?.() ??
     pluginStore.get('store') ??
     createDiagnosticStore();
   let currentRulepack = pluginStore.get('rulepack');
   let lastDisclosures: ReadonlySet<string> | null = null;
-  let cachedDocValue: EditorDocumentValue | null = null;
+  let cachedDocValue: DocumentJSON | null = null;
   let cachedDisclosurePack: CompiledGuardrailRulepack | null = null;
 
   const canWrite: DiagnosticActionWriteGuard = (_currentEditor, target) => {
@@ -963,7 +1016,7 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
   ): ReadonlySet<string> => {
     if (pack.documentDisclosureRuleIds.length === 0) return EMPTY_DISCLOSURES;
 
-    const docValue = valueGet(editor);
+    const docValue = valueOf(editor);
     if (
       lastDisclosures !== null &&
       cachedDocValue === docValue &&
@@ -1151,6 +1204,8 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
     beforePublish: () => {
       controller.beforePublish();
     },
+    decorate: (view) =>
+      pluginStore.get('active') ? decorationSource.decorate(view) : [],
     dispose: () => {
       GUARDRAILS_RUNTIMES.delete(instanceKey);
       GUARDRAILS_INSTANCES.delete(instanceKey);
@@ -1162,7 +1217,7 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
     onCommit: (commit) => {
       if (!pluginStore.get('active')) return;
       if (
-        commit.changed.has('document') &&
+        hasEdits(commit) &&
         currentRulepack.documentDisclosureRuleIds.length > 0
       ) {
         const previousDisclosures = lastDisclosures;
@@ -1178,10 +1233,6 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
       }
       controller.handleCommit(commit);
     },
-    read: (view, entry) =>
-      pluginStore.get('active')
-        ? decorationSource.read({ editor: view, entry })
-        : [],
     runtime,
   };
 
@@ -1191,18 +1242,25 @@ function ensureGuardrailsInstance(editor: Editor): GuardrailsInstance {
 
 const BaseGuardrailsPlugin = definePlugin({
   key: 'guardrails',
-  build() {
+  options: initialGuardrailsState,
+  build({ options }) {
     return [
       provide(pluginStoreFacet, {
+        initialState: {
+          active: options.active,
+          getStore: options.getStore,
+          rulepack: options.rulepack,
+          store: options.store,
+          version: options.version,
+        },
         key: 'guardrails',
-        initialState: initialGuardrailsState,
       }),
       provide(lifecycleFacet, {
-        key: 'guardrails',
-        beforePublish: ({ editor }) => {
+        beforePublish: ({ editor }: { editor: Editor }) => {
           ensureGuardrailsInstance(editor).beforePublish();
         },
-        mount: ({ editor }) => {
+        key: 'guardrails',
+        mount: ({ editor }: { editor: Editor }) => {
           const instance = ensureGuardrailsInstance(editor);
           const release = instance.acquire();
           return () => {
@@ -1210,20 +1268,66 @@ const BaseGuardrailsPlugin = definePlugin({
             instance.dispose();
           };
         },
-        onCommit: ({ commit, editor }) => {
-          ensureGuardrailsInstance(editor).onCommit(commit);
+        onCommit: ({
+          editor,
+          receipt,
+        }: {
+          editor: Editor;
+          receipt: Receipt;
+        }) => {
+          ensureGuardrailsInstance(editor).onCommit(receipt);
         },
       }),
       provide(decorationFacet, {
-        decorate: {
-          observe: ({ editor, refresh }: { editor: Editor; refresh: any }) =>
-            ensureGuardrailsInstance(editor).observe(refresh),
-          read: ({ editor: view, entry }: { editor: Editor; entry: any }) =>
-            ensureGuardrailsInstance(view).read(view, entry),
-          static: false,
-        },
+        decorate: ({ editor }) =>
+          ensureGuardrailsInstance(editor).decorate(editor),
+        observe: ({ editor, refresh }) =>
+          ensureGuardrailsInstance(editor).observe(refresh),
         pluginKey: 'guardrails',
       }),
+      keymap('guardrails', {
+        fix: {
+          handler: ({ editor }) => {
+            if (!hasPlugin(editor, BaseGuardrailsPlugin)) return false;
+
+            const candidates = guardrailsAt(editor).filter(
+              (diag) => diag.actions.length > 0 || diag.hasLazyActions
+            );
+
+            if (candidates.length === 0) return false;
+
+            const seq = nextPrimaryFixSeq(editor);
+            const first = candidates[0];
+
+            if (first.actions.length > 0) {
+              return (
+                guardrailsApplyAction(editor, first.id, first.actions[0])
+                  .status === 'applied'
+              );
+            }
+
+            void applyLazyPrimaryGuardrailFix(editor, candidates, seq).catch(
+              () => undefined
+            );
+
+            return true;
+          },
+          keys: 'alt+enter',
+        },
+        next: {
+          handler: ({ editor }) => {
+            guardrailsMove(editor, 1);
+          },
+          keys: 'f8',
+        },
+        previous: {
+          handler: ({ editor }) => {
+            guardrailsMove(editor, -1);
+          },
+          keys: 'shift+f8',
+        },
+      }),
+      slotView('afterEditable', GuardrailsPopover),
     ];
   },
 });
@@ -1293,7 +1397,7 @@ export function guardrailsMove(editor: Editor, delta: -1 | 1): boolean {
   return GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.move(delta) ?? false;
 }
 
-export function guardrailsRange(editor: Editor, id: string): Range | null {
+export function guardrailsRange(editor: Editor, id: string): Span | null {
   return GUARDRAILS_RUNTIMES.get(guardrailsKey(editor))?.range(id) ?? null;
 }
 
@@ -1444,7 +1548,7 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
       const offStore = getPluginStore(editor, BaseGuardrailsPlugin).subscribe(
         onChange
       );
-      const offCommit = editor.subscribeCommit(onChange);
+      const offCommit = editor.subscribe(onChange);
 
       return () => {
         offStore();
@@ -1474,7 +1578,17 @@ export function useGuardrailDiagnosticsAt(): readonly Diagnostic[] {
   );
 }
 
-export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
+export function GuardrailsPopover({ mounted }: SlotProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   const editor = useEditor();
   const caretDiagnostics = useGuardrailDiagnosticsAt();
   const allDiagnostics = useGuardrailDiagnostics();
@@ -1482,7 +1596,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   const activeRulepack = usePluginStore(BaseGuardrailsPlugin, 'rulepack');
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const editableElement = useEditorEditableElement(editor);
+  const editableElement = getEditableElement(editor);
 
   const [closed, setClosed] = React.useState<Readonly<{
     code: string | undefined;
@@ -1531,17 +1645,14 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
 
   const { manualRange, matchesDiagnostic } = useEditorSelector(
     (current) => {
-      const selection = selectionGet(current);
-      const expanded =
-        selection !== null &&
-        isRange(selection) &&
-        !rangeIsCollapsed(selection);
+      const range = rangeOf(selectionOf(current));
+      const expanded = range !== null && !isCollapsed(range);
       const matched =
         expanded &&
         guardrailsAt(current).some((item) => {
           const itemRange = guardrailsRange(current, item.id);
 
-          return itemRange !== null && rangeEquals(selection, itemRange);
+          return itemRange !== null && sameSpan(range, itemRange);
         });
 
       return {
@@ -1571,11 +1682,13 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
 
     const closedIds =
       closed !== null ? new Set(caretDiagnostics.map((diag) => diag.id)) : null;
-    const byId = new Map(allDiagnostics.map((diag) => [diag.id, diag]));
+    const diagnosticById = new Map(
+      allDiagnostics.map((diag) => [diag.id, diag])
+    );
 
     return hoveredIds
       .filter((id) => !closedIds?.has(id))
-      .map((id) => byId.get(id))
+      .map((id) => diagnosticById.get(id))
       .filter((diag): diag is Diagnostic => diag !== undefined);
   }, [
     allDiagnostics,
@@ -1622,24 +1735,24 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
 
     if (!editable || readOnly) return undefined;
 
-    const resolveSpanDiagnostics = (span: HTMLElement): readonly string[] => {
+    const resolveSpanDiagnostics = (spanEl: HTMLElement): readonly string[] => {
       const spanRange = document.createRange();
 
-      if (span.firstChild?.nodeType === Node.TEXT_NODE) {
-        spanRange.setStart(span.firstChild, 0);
+      if (spanEl.firstChild?.nodeType === Node.TEXT_NODE) {
+        spanRange.setStart(spanEl.firstChild, 0);
         spanRange.setEnd(
-          span.firstChild,
-          span.firstChild.textContent?.length ?? 0
+          spanEl.firstChild,
+          spanEl.firstChild.textContent?.length ?? 0
         );
       } else {
-        spanRange.selectNodeContents(span);
+        spanRange.selectNodeContents(spanEl);
       }
 
       const matched: Diagnostic[] = [];
 
       for (const diagnostic of guardrailsDiagnostics(editor)) {
         const range = guardrailsRange(editor, diagnostic.id);
-        const diagnosticDom = range && resolveDOMRange(editor, range);
+        const diagnosticDom = range && resolveSpanDOMRange(editor, range);
 
         if (!diagnosticDom) continue;
         if (
@@ -1700,7 +1813,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
 
       const target = event.target instanceof HTMLElement ? event.target : null;
-      const span =
+      const spanEl =
         target?.closest<HTMLElement>(
           `[data-diagnostic-owner="${GUARDRAILS_DIAGNOSTIC_OWNER}"][data-diagnostic-severity]`
         ) ?? null;
@@ -1709,15 +1822,15 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       if (
         event.pointerType === 'touch' ||
         event.button !== 0 ||
-        !span ||
-        !editable.contains(span) ||
+        !spanEl ||
+        !editable.contains(spanEl) ||
         activeHoveredIds === null
       ) {
         resetHover();
         return;
       }
 
-      const matchesHovered = resolveSpanDiagnostics(span).some((id) =>
+      const matchesHovered = resolveSpanDiagnostics(spanEl).some((id) =>
         activeHoveredIds.includes(id)
       );
 
@@ -1743,12 +1856,12 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
     const onPointerMove = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
       const target = event.target instanceof HTMLElement ? event.target : null;
-      const span =
+      const spanEl =
         target?.closest<HTMLElement>(
           `[data-diagnostic-owner="${GUARDRAILS_DIAGNOSTIC_OWNER}"][data-diagnostic-severity]`
         ) ?? null;
 
-      if (!span || !editable.contains(span)) {
+      if (!spanEl || !editable.contains(spanEl)) {
         if (hoveredSpanRef.current !== null) {
           hoveredSpanRef.current = null;
           queueClose();
@@ -1756,22 +1869,22 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
         return;
       }
 
-      if (span === hoveredSpanRef.current) {
+      if (spanEl === hoveredSpanRef.current) {
         if (hoverTimerKindRef.current === 'close') {
           clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
         }
         return;
       }
 
-      hoveredSpanRef.current = span;
+      hoveredSpanRef.current = spanEl;
       restartHoverTimer(
         hoverTimerRef,
         hoverTimerKindRef,
         'open',
         HOVER_OPEN_DELAY_MS,
         () => {
-          if (!span.isConnected) return;
-          const ids = resolveSpanDiagnostics(span);
+          if (!spanEl.isConnected) return;
+          const ids = resolveSpanDiagnostics(spanEl);
 
           setHoveredIds(ids.length > 0 ? ids : null);
         }
@@ -1783,20 +1896,16 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       queueClose();
     };
 
-    const offCommit = editor.subscribeCommit((commit) => {
+    const offCommit = editor.subscribe((commit) => {
       if (
-        commit.changed.has('document') ||
+        hasEdits(commit) ||
         (!holdingHoverClick && guardrailsAt(editor).length > 0)
       ) {
         resetHover();
         return;
       }
-      const selection = selectionGet(editor);
-      if (
-        selection !== null &&
-        isRange(selection) &&
-        !rangeIsCollapsed(selection)
-      ) {
+      const range = rangeOf(selectionOf(editor));
+      if (range !== null && !isCollapsed(range)) {
         resetHover();
       }
     });
@@ -1849,18 +1958,14 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       setClosed(null);
     };
     const onStore = () => reconcileEdited(guardrailsAt(editor));
-    const onCommit = (
-      commit: Readonly<{
-        changed: Readonly<{ has: (kind: 'document') => boolean }>;
-      }>
-    ) => {
+    const onCommit = (commit: Receipt) => {
       const current = guardrailsAt(editor);
 
       if (current.length === 0) {
         setClosed(null);
         return;
       }
-      if (commit.changed.has('document')) {
+      if (hasEdits(commit)) {
         reconcileEdited(current);
         return;
       }
@@ -1879,7 +1984,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
     const offStore = getPluginStore(editor, BaseGuardrailsPlugin).subscribe(
       onStore
     );
-    const offCommit = editor.subscribeCommit(onCommit);
+    const offCommit = editor.subscribe(onCommit);
 
     editable?.addEventListener('keydown', onKeyDown);
     editable?.addEventListener('focusout', onFocusOut);
@@ -1931,8 +2036,8 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   React.useEffect(() => {
     if (!isOpen) return undefined;
 
-    return editor.subscribeCommit((commit) => {
-      if (commit.changed.has('document')) setLayoutTick((tick) => tick + 1);
+    return editor.subscribe((commit) => {
+      if (hasEdits(commit)) setLayoutTick((tick) => tick + 1);
     });
   }, [editor, isOpen]);
 
@@ -1944,7 +2049,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
             void layoutTick;
             void version;
             const range = guardrailsRange(editor, primaryId);
-            const domRange = range && resolveDOMRange(editor, range);
+            const domRange = range && resolveSpanDOMRange(editor, range);
 
             if (domRange) {
               const rects = Array.from(domRange.getClientRects()).filter(
@@ -1958,8 +2063,9 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
 
             if (liveHoverStateRef.current.isHoverMode) return [];
 
-            const selection = selectionGet(editor);
-            const caretRange = selection && resolveDOMRange(editor, selection);
+            const selRange = rangeOf(selectionOf(editor));
+            const caretRange =
+              selRange && resolveSpanDOMRange(editor, selRange);
 
             return caretRange ? [caretRange.getBoundingClientRect()] : [];
           },
@@ -2209,58 +2315,7 @@ export async function applyPrimaryGuardrailFix(
  * `#5` decoration bridging) with `GuardrailsPopover`, `Alt+Enter`, and F8
  * navigation.
  */
-export const GuardrailsPlugin = withReactExtensions(
-  BaseGuardrailsPlugin,
-  () => [
-    keymap(BaseGuardrailsPlugin.key, {
-      fix: {
-        handler: ({ editor }) => {
-          if (!hasPlugin(editor, BaseGuardrailsPlugin)) return false;
-
-          const candidates = guardrailsAt(editor).filter(
-            (diag) => diag.actions.length > 0 || diag.hasLazyActions
-          );
-
-          if (candidates.length === 0) return false;
-
-          const seq = nextPrimaryFixSeq(editor);
-          const first = candidates[0];
-
-          if (first.actions.length > 0) {
-            return (
-              guardrailsApplyAction(editor, first.id, first.actions[0])
-                .status === 'applied'
-            );
-          }
-
-          void applyLazyPrimaryGuardrailFix(editor, candidates, seq).catch(
-            () => undefined
-          );
-
-          return true;
-        },
-        keys: 'alt+enter',
-      },
-      next: {
-        handler: ({ editor }) => {
-          guardrailsMove(editor, 1);
-        },
-        keys: 'f8',
-      },
-      previous: {
-        handler: ({ editor }) => {
-          guardrailsMove(editor, -1);
-        },
-        keys: 'shift+f8',
-      },
-    }),
-    provide(slotFacet, {
-      component: GuardrailsPopover,
-      name: 'afterEditable',
-      pluginKey: BaseGuardrailsPlugin.key,
-    }),
-  ]
-);
+export const GuardrailsPlugin = BaseGuardrailsPlugin;
 
 /**
  * Create a copied Plate plugin kit configured with a guardrail rulepack and an
@@ -2273,12 +2328,10 @@ export function createGuardrailsKit(
   const sharedStore = options?.store;
   return [
     GuardrailsPlugin.configure({
-      initialState: {
-        rulepack: ensureCompiled(pack),
-        ...(sharedStore
-          ? { getStore: () => sharedStore, store: sharedStore }
-          : {}),
-      },
+      rulepack: ensureCompiled(pack),
+      ...(sharedStore
+        ? { getStore: () => sharedStore, store: sharedStore }
+        : {}),
     }),
   ] as const;
 }
@@ -2295,7 +2348,7 @@ export function GuardrailsDraftBanner({
   pack,
   satisfiedDocumentDisclosures,
 }: Readonly<{
-  draftNodes: Value;
+  draftNodes: readonly NodeJSON[];
   onApply?: () => void;
   onInsertUnchecked?: () => void;
   pack: CompiledGuardrailRulepack | GuardrailRulepack;
@@ -2396,16 +2449,17 @@ export function resolveGuardrailDiagnosticMatches(
   violations: readonly GuardrailDocumentViolation[],
   diagnostics: readonly Diagnostic[]
 ): ReadonlyArray<Diagnostic | undefined> {
+  const topBlocks = blocksOf(editor);
+  const topIndexByKey = new Map(topBlocks.map((blk, idx) => [blk.key, idx]));
   const entries = diagnostics.flatMap((diagnostic) => {
     if (diagnostic.target.kind !== 'block-text') return [];
-    const found = nodesGet(editor, diagnostic.target.blockKey);
-    const path = found?.[1];
+    const topIdx = topIndexByKey.get(diagnostic.target.blockKey);
 
     return [
       {
         blockId: diagnostic.target.blockId,
-        blockIndex: path?.at(-1),
-        blockPath: path?.join('.'),
+        blockIndex: topIdx,
+        blockPath: topIdx !== undefined ? String(topIdx) : undefined,
         diagnostic,
         end: diagnostic.target.end,
         start: diagnostic.target.start,
@@ -2476,7 +2530,7 @@ const latestReportByEditor = new WeakMap<
   object,
   Readonly<{
     compiled: CompiledGuardrailRulepack;
-    docValue: EditorDocumentValue;
+    docValue: DocumentJSON;
     report: EditorGuardrailReport;
   }>
 >();
@@ -2485,7 +2539,7 @@ const latestReportByEditor = new WeakMap<
 const readSharedReport = (
   editor: Editor,
   compiled: CompiledGuardrailRulepack,
-  docValue: EditorDocumentValue
+  docValue: DocumentJSON
 ): EditorGuardrailReport => {
   const key = guardrailsKey(editor);
   const latest = latestReportByEditor.get(key);
@@ -2501,22 +2555,19 @@ const readSharedReport = (
 
 function resolveGuardrailsFocusPoint(
   editor: Editor,
-  preferredRange?: Range | null
+  preferredRange?: Span | null
 ): Point | null {
   if (preferredRange) {
-    const targetNode = nodeGet(editor, preferredRange.anchor.path);
-
-    if (isTextNode(targetNode)) {
-      return {
-        offset: Math.min(preferredRange.anchor.offset, targetNode.text.length),
-        path: preferredRange.anchor.path,
-      };
+    const { from, root } = ends(preferredRange);
+    const size = editor.doc.size(root);
+    if (size > 0) {
+      const clamped = Math.max(0, Math.min(from, size));
+      return point(clamped, root);
     }
   }
-
-  const firstText = nodeTexts(valueGet(editor)).next();
-
-  return firstText.done ? null : { offset: 0, path: firstText.value[1] };
+  return editor.doc.size() > 0
+    ? (editor.doc.point([0, 0], 0) ?? point(1))
+    : null;
 }
 
 const isCoarsePointer = () =>
@@ -2524,14 +2575,14 @@ const isCoarsePointer = () =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(pointer: coarse)').matches;
 
-function focusGuardrailsEditor(editor: Editor, preferredRange?: Range | null) {
-  if (!selectionGet(editor)) {
-    const point = resolveGuardrailsFocusPoint(editor, preferredRange);
+function focusGuardrailsEditor(editor: Editor, preferredRange?: Span | null) {
+  if (!selectionOf(editor)) {
+    const focusPoint = resolveGuardrailsFocusPoint(editor, preferredRange);
 
-    if (point) {
-      editor.tx(
+    if (focusPoint) {
+      editor.update(
         (tx) => {
-          selectionSet(tx, { anchor: point, focus: point });
+          select(tx, focusPoint);
         },
         { save: false }
       );
@@ -2548,7 +2599,7 @@ function useGuardrailsReview(
   const editor = useEditor();
   const diagnostics = useGuardrailDiagnostics();
   const compiled = React.useMemo(() => ensureCompiled(pack), [pack]);
-  const docValue = useEditorIndex(guardrailsDocValueIndex);
+  const docValue = useEditorSelector((current) => valueOf(current));
 
   const report = React.useMemo(
     () => readSharedReport(editor, compiled, docValue),
@@ -2847,9 +2898,7 @@ export function GuardrailsPanel({
 
                       guardrailsSelect(editor, matchingDiag.id);
                       if (range) {
-                        scrollEditorIntoView(editor, range, {
-                          scrollMode: 'if-needed',
-                        });
+                        void scrollEditorIntoView(editor, range.anchor);
                       }
                       focusEditor(editor);
                     }}
@@ -2870,20 +2919,20 @@ export function GuardrailsPanel({
                       const range = guardrailsRange(editor, matchingDiag.id);
 
                       if (primaryAction) {
-                        guardrailsApplyAction(
+                        const outcome = guardrailsApplyAction(
                           editor,
                           matchingDiag.id,
                           primaryAction
                         );
-                        focusGuardrailsEditor(editor, range);
+                        if (outcome.status === 'applied') {
+                          focusGuardrailsEditor(editor, range);
+                        }
                         return;
                       }
 
                       guardrailsSelect(editor, matchingDiag.id);
                       if (range) {
-                        scrollEditorIntoView(editor, range, {
-                          scrollMode: 'if-needed',
-                        });
+                        void scrollEditorIntoView(editor, range.anchor);
                       }
                       focusEditor(editor);
                     }}

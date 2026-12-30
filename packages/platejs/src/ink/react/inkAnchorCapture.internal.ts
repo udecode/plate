@@ -1,6 +1,6 @@
 import type { InkBox, InkBrush, InkMarkInput, InkRun, InkSample } from '..';
-import { getEditableElement, getEditorRootElement } from '../../core';
 import type { Editor } from '../../core';
+import { getEditableElement } from '../../dom';
 import {
   avgLineHeightOf,
   boundsOfSamples,
@@ -694,8 +694,7 @@ export const createDocumentAnchorResolver = (
   view: Editor,
   origin: InkLayerOrigin
 ) => {
-  const mounted =
-    getEditableElement(view) ?? getEditorRootElement(view) ?? null;
+  const mounted = getEditableElement(view);
   const editable = mounted instanceof HTMLElement ? mounted : null;
   const clipCache = new Map<Element, InkElementBoxes>();
   const voidTargets = inkVoidBlocks(view).flatMap((block) => {

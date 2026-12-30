@@ -153,6 +153,7 @@ const PACKAGES_STEPS = new Set([
   'hook-generics',
   'index-invariants',
   'ink-invariants',
+  'kernel-browser-gauntlet',
   'interchange-invariants',
   'knip',
   'vnext-behavioral',

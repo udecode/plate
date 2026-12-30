@@ -2,25 +2,20 @@ import { useEffect } from 'react';
 
 import {
   type Editor,
-  isElementNode,
-  nodeGet,
   type NodeKey,
-  nodesGet,
-  type Path,
-  pathCompare,
-  pathEquals,
-  pointsEnd,
-  pointsStart,
+  select,
   type Selection,
-  selectionGet,
+  selectionOf,
 } from '../../../core';
-import type { TableElement } from '../../../features/table';
+import { openTableGrid } from '../../../features/table';
 import {
-  buildGridSelection,
-  clearNativeSelectionPreservingFocus,
-  expandRectangularCellPaths,
+  findCellSlotInGrid,
+  resolveTableBlock,
+} from '../../../features/table/grid';
+import {
+  caretPointForKey,
+  preserveTableEditorFocus,
   readActiveTableSelection,
-  resolveSelectionAnchorFocusPaths,
 } from './dom-utils';
 
 const DRAG_IGNORE_SELECTOR =
@@ -42,11 +37,10 @@ export function useTablePointerDragSelection(
 
     let drag: {
       readonly anchorCellKey: NodeKey;
-      readonly anchorCellPath: Path;
       crossedCell: boolean;
       currentCellKey: NodeKey;
-      currentCellPath: Path;
-      readonly tablePath: Path;
+      readonly root?: string;
+      readonly tableKey: NodeKey;
     } | null = null;
 
     const findCell = (event: MouseEvent): HTMLTableCellElement | null => {
@@ -70,13 +64,12 @@ export function useTablePointerDragSelection(
       win?.removeEventListener('blur', handleBlur);
     };
 
-    const commitGrid = (gridSel: Selection) => {
-      clearNativeSelectionPreservingFocus(editable);
-      editor.tx((tx) => tx.setSelection(gridSel), {
-        origin: 'table:selection',
+    const commitGrid = (gridSel: Selection, root?: string) => {
+      editor.update((tx) => select(tx, gridSel), {
         save: false,
+        tags: ['table:selection'],
       });
-      clearNativeSelectionPreservingFocus(editable);
+      preserveTableEditorFocus(editor, root);
       syncSelectionAttributes();
     };
 
@@ -87,46 +80,36 @@ export function useTablePointerDragSelection(
       if (!active || !commit) return;
 
       if (active.currentCellKey !== active.anchorCellKey) {
-        const tableNode = nodeGet(editor, active.tablePath);
-        if (isElementNode(tableNode) && tableNode.type === 'table') {
-          const depth = active.tablePath.length;
-          const paths = expandRectangularCellPaths(
-            tableNode as TableElement,
-            active.tablePath,
-            active.anchorCellPath[depth] ?? 0,
-            active.anchorCellPath[depth + 1] ?? 0,
-            active.currentCellPath[depth] ?? 0,
-            active.currentCellPath[depth + 1] ?? 0
+        const grid = openTableGrid(editor, active.tableKey);
+        if (
+          grid &&
+          findCellSlotInGrid(grid, active.anchorCellKey) &&
+          findCellSlotInGrid(grid, active.currentCellKey)
+        ) {
+          commitGrid(
+            {
+              anchor: active.anchorCellKey,
+              focus: active.currentCellKey,
+              kind: 'grid',
+              table: active.tableKey,
+            },
+            active.root
           );
-          if (paths.length > 1) {
-            commitGrid(
-              buildGridSelection(
-                active.tablePath,
-                paths,
-                active.anchorCellPath,
-                active.currentCellPath
-              )
-            );
-            return;
-          }
+          return;
         }
       }
 
-      if (selectionGet(editor)?.kind !== 'text') return;
+      if (selectionOf(editor)?.kind !== 'text') return;
       const tableSel = readActiveTableSelection(editor);
-      const pair =
-        tableSel && tableSel.cells.length > 1
-          ? resolveSelectionAnchorFocusPaths(editor, tableSel)
-          : null;
-      if (tableSel && pair) {
+      if (tableSel && tableSel.cells.length > 1) {
         commitGrid(
-          buildGridSelection(
-            tableSel.table[1],
-            tableSel.cells.map(([, p]) => p),
-            pair[0],
-            pair[1],
-            tableSel.root
-          )
+          {
+            anchor: tableSel.anchor,
+            focus: tableSel.focus,
+            kind: 'grid',
+            table: tableSel.tableKey,
+          },
+          tableSel.root
         );
       }
     };
@@ -137,38 +120,33 @@ export function useTablePointerDragSelection(
         finishDrag(true);
         return;
       }
-      const hoveredKey = findCell(event)?.getAttribute('data-editor-node-key');
+      const hoveredKey = findCell(event)?.getAttribute(
+        'data-editor-node-key'
+      ) as NodeKey | null;
       if (!hoveredKey || hoveredKey === drag.currentCellKey) return;
-      const hoveredPath = nodesGet(editor, hoveredKey)?.[1];
-      if (
-        !hoveredPath ||
-        hoveredPath.length < 3 ||
-        !pathEquals(hoveredPath.slice(0, -2), drag.tablePath)
-      ) {
-        return;
-      }
+      const grid = openTableGrid(editor, drag.tableKey);
+      const anchorSlot = grid
+        ? findCellSlotInGrid(grid, drag.anchorCellKey)
+        : null;
+      const hoveredSlot = grid ? findCellSlotInGrid(grid, hoveredKey) : null;
+      if (!grid || !anchorSlot || !hoveredSlot) return;
+
       drag.currentCellKey = hoveredKey;
-      drag.currentCellPath = hoveredPath;
 
       if (hoveredKey !== drag.anchorCellKey) {
         drag.crossedCell = true;
-        const backward = pathCompare(drag.anchorCellPath, hoveredPath) > 0;
-        const anchor = backward
-          ? pointsEnd(editor, drag.anchorCellPath)
-          : pointsStart(editor, drag.anchorCellPath);
-        const focus = backward
-          ? pointsStart(editor, hoveredPath)
-          : pointsEnd(editor, hoveredPath);
+        const backward =
+          anchorSlot.row > hoveredSlot.row ||
+          (anchorSlot.row === hoveredSlot.row &&
+            anchorSlot.col > hoveredSlot.col);
+        const anchor = caretPointForKey(editor, drag.anchorCellKey, backward);
+        const focus = caretPointForKey(editor, hoveredKey, !backward);
         if (anchor && focus) {
-          editor.tx((tx) => tx.setSelection({ anchor, focus, kind: 'text' }));
+          editor.update((tx) => select(tx, { anchor, focus }));
         }
       } else if (drag.crossedCell) {
-        const pt = pointsStart(editor, drag.anchorCellPath);
-        if (pt) {
-          editor.tx((tx) =>
-            tx.setSelection({ anchor: pt, focus: pt, kind: 'text' })
-          );
-        }
+        const pt = caretPointForKey(editor, drag.anchorCellKey, false);
+        if (pt) editor.update((tx) => select(tx, pt));
       }
     };
 
@@ -190,39 +168,32 @@ export function useTablePointerDragSelection(
       const cellEl = event.target.closest<HTMLTableCellElement>(CELL_SELECTOR);
       const cellKey =
         cellEl && editable.contains(cellEl)
-          ? cellEl.getAttribute('data-editor-node-key')
+          ? (cellEl.getAttribute('data-editor-node-key') as NodeKey | null)
           : null;
-      const cellPath = cellKey ? nodesGet(editor, cellKey)?.[1] : null;
-      if (!cellKey || !cellPath || cellPath.length < 3) return;
-      const tablePath = cellPath.slice(0, -2);
-      const tableNode = nodeGet(editor, tablePath);
-      if (!isElementNode(tableNode) || tableNode.type !== 'table') return;
+      if (!cellKey) return;
+      const tableBlock = resolveTableBlock(editor, cellKey);
+      if (!tableBlock) return;
+      const grid = openTableGrid(editor, tableBlock.key);
+      if (!grid || !findCellSlotInGrid(grid, cellKey)) return;
 
-      const curSel = selectionGet(editor);
+      const curSel = selectionOf(editor);
       if (curSel?.kind === 'grid') {
-        const pt = pointsStart(editor, cellPath, curSel.root);
+        const pt = caretPointForKey(editor, cellKey, false);
         if (pt) {
-          editor.tx(
-            (tx) =>
-              tx.setSelection({
-                anchor: pt,
-                focus: pt,
-                kind: 'text',
-                ...(curSel.root !== undefined ? { root: curSel.root } : {}),
-              }),
-            { origin: 'table:selection', save: false }
-          );
+          editor.update((tx) => select(tx, pt), {
+            save: false,
+            tags: ['table:selection'],
+          });
           syncSelectionAttributes();
         }
       }
 
       drag = {
         anchorCellKey: cellKey,
-        anchorCellPath: cellPath,
         crossedCell: false,
         currentCellKey: cellKey,
-        currentCellPath: cellPath,
-        tablePath,
+        ...(tableBlock.root ? { root: tableBlock.root } : {}),
+        tableKey: tableBlock.key,
       };
       targetWin.addEventListener('mousemove', handleMouseMove as EventListener);
       targetWin.addEventListener('mouseup', handleMouseUp);

@@ -27,9 +27,7 @@ export const manualOnly = {
   'check:plate-feature':
     'Validates the feature plan passed as its argument; the Build playbook runs it on that plan.',
   'check:plite':
-    'Plans and runs Plite browser proof, which the plite-browser-* shard steps cover.',
-  'check:plite:browser-matrix':
-    'Runs the full browser matrix across every engine; run it by hand before a release.',
+    'Plans and runs Plite browser proof, which the kernel-browser-gauntlet step covers.',
   'check:plite:contracts':
     'Runs tooling contract tests that the test step already runs.',
   'check:plite:dev': 'Plans Plite proof from changed paths, for local use.',
@@ -43,21 +41,16 @@ export const manualOnly = {
     'Template that each package lint script calls; pnpm check covers formatting in lint and all lint rules in lint-type-aware.',
   'p:test': 'Template that each package test script calls.',
   test: 'Runs every root test file, which the test and test-slow-* shard steps split between them.',
-  'plite:browser:test':
-    'Runs the @platejs/playwright package tests, which the test-package-test step runs.',
   'plite:test':
-    'Runs plitejs, platejs and @platejs/playwright together, which the plitejs-test-* shard, platejs-test-* shard and test-package-test steps cover.',
-  'plite:typecheck':
-    'Typechecks plitejs, platejs and @platejs/playwright, which the typecheck step covers.',
+    'Runs platejs tests together, which the platejs-test-* shard steps cover.',
+  'plite:typecheck': 'Typechecks platejs, which the typecheck step covers.',
   'test:coverage': 'Reports coverage for the root suite; it gates nothing.',
   'test:deferred':
     'Runs quarantined __deferred__ specs, which are kept out of every gate.',
   'test:plite':
-    'Alias for plite:test, which the plitejs-test-* shard, platejs-test-* shard and test-package-test steps cover.',
-  'test:plite:browser':
-    'Runs Plite browser proof, which the plite-browser-* shard steps cover.',
+    'Alias for plite:test, which the platejs-test-* shard steps cover.',
   'test:plite:full':
-    'Runs plite:test and Plite browser proof, which the plitejs-test-* shard, platejs-test-* shard, test-package-test and plite-browser-* shard steps cover.',
+    'Runs plite:test and kernel browser gauntlet, which the platejs-test-* shard and kernel-browser-gauntlet steps cover.',
   'test:profile':
     'Timing report; the owner keeps aggregate timing out of the gate.',
   'test:slow':

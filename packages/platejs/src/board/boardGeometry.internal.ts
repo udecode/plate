@@ -5,26 +5,28 @@ import {
 } from 'fractional-indexing';
 
 import {
-  type CompiledSchema,
-  type Descendant,
-  type DocumentValue,
+  type DocumentJSON,
   type Editor,
+  editorOf,
+  type EditorState,
   type ElementNode,
   hasPlugin,
   isElementNode,
-  nodeKey,
+  isTextNode,
+  type Json,
+  type NodeJSON,
   type NodeKey,
-  nodesGet,
-  nodesInsert,
+  nodeOf,
   pluginElementType,
   pluginOptions,
   type Reader,
-  readStateOf,
-  rootGet,
+  replace,
+  span,
+  stateOf,
   type Transaction,
+  valueOf,
+  widthOf,
 } from '../core';
-import { getTxScope } from '../core/scope-coords';
-import { getTxDraft, TX_DRAFT, TX_SURFACE_EDITOR } from '../core/tx-internal';
 
 /** A point on a board, in board coordinates. */
 export type BoardPlace = Readonly<{ x: number; y: number }>;
@@ -67,21 +69,58 @@ export const boardLayerOf = (
   frameType: string | undefined
 ): 0 | 1 => (frameType !== undefined && type === frameType ? 0 : 1);
 
+export const collectNodeText = (node: NodeJSON): string => {
+  if (isTextNode(node)) return node.text;
+  if (isElementNode(node)) {
+    return node.children.map(collectNodeText).join('');
+  }
+  return '';
+};
+
+export const boardRootChildren = (
+  reader: Reader,
+  root: string
+): readonly NodeJSON[] => {
+  const { roots } = valueOf(reader);
+  return roots && Object.hasOwn(roots, root) ? roots[root] : [];
+};
+
+export const boardRootEntries = (
+  reader: Reader,
+  root: string
+): Array<readonly [NodeKey, number, ElementNode]> => {
+  const state = stateOf(reader);
+  const { doc } = state;
+  if (!doc.roots().includes(root)) return [];
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Array<readonly [NodeKey, number, ElementNode]> = [];
+  let nextPos = 0;
+  let index = 0;
+  for (const [key, at, node] of doc.nodes(span(0, size, root))) {
+    if (at.pos !== nextPos) continue;
+    if (isElementNode(node)) {
+      out.push([key, index, node] as const);
+    }
+    nextPos = at.pos + widthOf(state, node);
+    index += 1;
+  }
+  return out;
+};
+
 /**
  * How a selection of board members selects them. An object selection applies
  * to a single non-void object node; otherwise a block selection is used.
  */
 export const shapeSelectionMode = (
-  rules: CompiledSchema,
-  nodes: readonly Descendant[]
+  state: EditorState,
+  nodes: readonly NodeJSON[]
 ) => {
   const first = nodes[0];
 
   return nodes.length === 1 &&
     isElementNode(first) &&
-    (rules.element(first.type) as { readonly object?: boolean } | undefined)
-      ?.object === true &&
-    !rules.isVoid(first.type)
+    state.schema.nodes[first.type]?.void !== true
     ? ('object' as const)
     : ('block' as const);
 };
@@ -113,15 +152,10 @@ export const isBoardSize = (value: unknown): value is BoardSize =>
   (value as BoardSize).height > 0 &&
   (value as BoardSize).width > 0;
 
-const shapesSlotOf = (
-  node: Descendant,
-  schema: CompiledSchema
-): string | undefined => {
+const shapesSlotOf = (node: NodeJSON): string | undefined => {
   if (!isElementNode(node)) return undefined;
 
-  const slot =
-    node.childRoots?.[BOARD_SHAPES_SLOT] ??
-    schema.getElementContentRoots(node)[BOARD_SHAPES_SLOT];
+  const slot = node.childRoots?.[BOARD_SHAPES_SLOT];
 
   return typeof slot === 'string' &&
     slot.length > 0 &&
@@ -131,15 +165,14 @@ const shapesSlotOf = (
 };
 
 const scanDocShapesRoot = (
-  doc: DocumentValue,
-  schema: CompiledSchema,
+  doc: DocumentJSON,
   matches: (node: ElementNode, slot: string) => boolean
 ): string | undefined => {
-  const visit = (nodes: readonly Descendant[]): string | undefined => {
+  const visit = (nodes: readonly NodeJSON[]): string | undefined => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
 
-      const slot = shapesSlotOf(node, schema);
+      const slot = shapesSlotOf(node);
 
       if (slot && matches(node, slot)) return slot;
       if (node.children.length > 0) {
@@ -172,34 +205,19 @@ export const boardShapesRootOf = (
   board: NodeKey | string
 ): string | undefined => {
   const target = String(board);
-  const { doc, schema } = readStateOf(reader);
-  const owner = nodesGet(reader, board as NodeKey)?.[0];
-  const ownerSlot = owner ? shapesSlotOf(owner, schema) : undefined;
+  const state = stateOf(reader);
+  const owner = nodeOf(state, board as NodeKey);
+  const ownerSlot = owner ? shapesSlotOf(owner) : undefined;
 
-  if (owner && ownerSlot) {
-    const ownerKey = nodeKey(reader, owner);
+  if (ownerSlot) return ownerSlot;
 
-    if (ownerKey && String(ownerKey) === target) {
-      return ownerSlot;
-    }
-  }
-
-  if (doc.roots && Object.hasOwn(doc.roots, target)) {
+  if (state.doc.roots().includes(target)) {
     return target;
   }
 
-  const byKey = scanDocShapesRoot(doc, schema, (node) => {
-    const key = nodeKey(reader, node);
-
-    return Boolean(key && String(key) === target);
-  });
-
-  if (byKey) return byKey;
-  if (ownerSlot) return ownerSlot;
-
+  const json = valueOf(state);
   return scanDocShapesRoot(
-    doc,
-    schema,
+    json,
     (node, slot) => node.id === target || slot === target
   );
 };
@@ -210,44 +228,33 @@ export const appendBoardMember = (
   root: string,
   node: ElementNode
 ) => {
-  const index = (rootGet(tx, root) ?? []).length;
+  const end = tx.state.doc.size(root);
 
-  nodesInsert(tx, [node], { at: [index], root });
+  replace(tx, end, end, root, [node]);
 };
 
 export const createBoardNode = (
-  schema: CompiledSchema,
+  state: EditorState,
   type: string,
   props: Readonly<Record<string, unknown>>,
-  children?: readonly Descendant[]
+  children?: readonly NodeJSON[]
 ): ElementNode => {
-  const elDef = schema.element(type) as
-    | {
-        readonly properties?: Readonly<Record<string, unknown>>;
-        readonly void?: boolean;
-      }
-    | undefined;
-  const defaults: Record<string, unknown> = {};
+  const elDef = state.schema.nodes[type];
+  const defaults: Record<string, Json> = {};
 
-  for (const [key, spec] of Object.entries(elDef?.properties ?? {})) {
-    if (props[key] !== undefined || !spec || typeof spec !== 'object') continue;
-    const rec = spec as Record<string, unknown>;
-    const def =
-      'default' in rec
-        ? rec.default
-        : rec.value && typeof rec.value === 'object'
-          ? (rec.value as Record<string, unknown>).default
-          : undefined;
-    if (def !== undefined) defaults[key] = def;
+  for (const [key, def] of Object.entries(elDef?.defaults ?? {})) {
+    if (props[key] === undefined && def !== undefined) {
+      defaults[key] = def;
+    }
   }
 
   return {
     ...defaults,
-    ...props,
+    ...(props as Readonly<Record<string, Json | undefined>>),
     children:
       children && children.length > 0
         ? [...children]
-        : schema.isVoid(type) || elDef?.void === true
+        : elDef?.void === true
           ? [{ text: '' }]
           : [{ children: [{ text: '' }], type: 'paragraph' }],
     type,
@@ -256,22 +263,12 @@ export const createBoardNode = (
 
 export const resolveBoardTarget = (
   target: Editor | Transaction
-): { readonly editor: Editor; readonly tx?: Transaction } => {
-  if (!(TX_DRAFT in target)) {
-    return { editor: target as Editor };
-  }
-  const tx = target as Transaction;
-  const editor =
-    getTxScope(tx)?.txEditor ??
-    (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
-    (getTxDraft(tx)?.params.editor as Editor | undefined);
-  if (!editor) {
-    throw new Error('Transaction is not bound to an editor.');
-  }
-  return { editor, tx };
-};
+): { readonly editor: Editor; readonly tx?: Transaction } =>
+  'step' in target
+    ? { editor: editorOf(target), tx: target }
+    : { editor: target };
 
-const DEFAULT_BOARD_MEMBER_KEYS = [
+export const DEFAULT_BOARD_MEMBER_KEYS = [
   'boardNote',
   'boardText',
   'boardGeo',
@@ -286,11 +283,7 @@ export const readInstalledBoardNodeType = (
   key: string
 ): string | undefined => {
   if (!hasPlugin(editor, key)) return undefined;
-  const schemaType = editor.state.schema.element({ key } as any)?.type;
-  if (typeof schemaType === 'string' && schemaType.length > 0) {
-    return schemaType;
-  }
-  return pluginElementType(editor, key) ?? key;
+  return pluginElementType(editor, key);
 };
 
 export const getBoardMemberTypes = (editor: Editor): readonly string[] => {
@@ -380,7 +373,7 @@ export const stackingKeysBetween = (
 };
 
 const topKeyInLayer = (
-  members: readonly Descendant[],
+  members: readonly NodeJSON[],
   layer: 0 | 1,
   frameType: string | undefined
 ) => {
@@ -404,7 +397,7 @@ const topKeyInLayer = (
 
 /** A stacking key above every member of `members` that paints in `layer`. */
 export const stackingKeyAboveLayer = (
-  members: readonly Descendant[],
+  members: readonly NodeJSON[],
   layer: 0 | 1,
   frameType: string | undefined
 ) =>
@@ -477,7 +470,7 @@ export const writeBoard = <T>(
   const type = key ? (readInstalledBoardNodeType(editor, key) ?? key) : 'board';
   if (tx) return change(editor, tx, type);
   let result = fallback;
-  editor.tx((inner) => {
+  editor.update((inner) => {
     result = change(editor, inner, type);
   });
   return result;

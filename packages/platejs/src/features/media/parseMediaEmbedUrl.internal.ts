@@ -1,31 +1,14 @@
 import { sanitizeInterchangeUrl } from '../../interchange';
 import type { MediaEmbedProvider, ParsedMediaEmbed } from './index';
 
-export type StrictProviderLink = {
-  embedUrl: string;
-  id: string;
-  provider: MediaEmbedProvider;
-  url: string;
-};
-
 type VideoProvider = Exclude<MediaEmbedProvider, 'twitter'>;
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
-const PREFIXED_HOSTS = new Set([
-  'coub.com',
-  'dailymotion.com',
-  'twitter.com',
-  'vimeo.com',
-  'x.com',
-  'youtube.com',
-]);
 const YOUTUBE_ID = /^[\w-]{11}$/;
 const YOUTUBE_TIME = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/;
 const NUMERIC_ID = /^\d+$/;
 const ALPHANUMERIC_ID = /^[a-z\d]+$/i;
 const VIMEO_HASH = /^[a-z\d]+$/i;
-const SCHEME = /[a-z][a-z\d+.-]*:/gi;
-const LEADING_SCHEME = /^[a-z][a-z\d+.-]*:/i;
 const IFRAME_SRC_REGEX = /<iframe\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')/i;
 const TWITTER_SNIPPET_REGEX =
   /https?:\/\/(?:(?:m|mobile|www)\.)?(?:twitter|x)\.com\/(?:#!\/)?(?:i\/web|\w+)\/status(?:es)?\/\d+/i;
@@ -36,32 +19,6 @@ const PROVIDER_EMBED_BASES: Record<VideoProvider, string> = {
   vimeo: 'https://player.vimeo.com/video/',
   youku: 'https://player.youku.com/embed/',
   youtube: 'https://www.youtube.com/embed/',
-};
-
-const schemesIn = (text: string) => text.match(SCHEME)?.length ?? 0;
-
-const isOneLink = (text: string) =>
-  schemesIn(text) === 1 && LEADING_SCHEME.test(text);
-
-export const holdsOneLink = (url: string) => {
-  const [beforeFragment, ...fragment] = url.split('#');
-  const [address, ...query] = beforeFragment.split('?');
-
-  return (
-    isOneLink(address) &&
-    schemesIn(fragment.join('#')) === 0 &&
-    query
-      .join('?')
-      .split('&')
-      .every((param) => {
-        const [key, ...rest] = param.split('=');
-        const value = rest.join('=');
-
-        return (
-          schemesIn(key) === 0 && (schemesIn(value) === 0 || isOneLink(value))
-        );
-      })
-  );
 };
 
 export const extractMediaEmbedInput = (url: string) => {
@@ -156,22 +113,6 @@ const parseYoutubeIdPermissive = (url: URL): string | undefined => {
   const queryId = url.searchParams.get('v') ?? url.searchParams.get('ci');
 
   return queryId !== null && isValidYoutubeId(queryId) ? queryId : undefined;
-};
-
-const readStrictYoutubeId = (
-  host: string,
-  path: readonly string[],
-  url: URL
-) => {
-  if (host === 'youtu.be') return path.length === 1 ? path[0] : undefined;
-  if (host !== 'youtube.com') return undefined;
-  if (path.length === 1 && path[0] === 'watch') {
-    return url.searchParams.get('v') ?? undefined;
-  }
-
-  return path.length === 2 && ['embed', 'live', 'shorts'].includes(path[0])
-    ? path[1]
-    : undefined;
 };
 
 const readVimeoHashParam = (
@@ -358,20 +299,6 @@ const parseTwitterIdPermissive = (url: URL): string | undefined => {
   return undefined;
 };
 
-const readStrictTweetId = (path: readonly string[]) => {
-  const status =
-    path[0] === 'i' && path[1] === 'web' ? path.slice(2) : path.slice(1);
-
-  return /^\w+$/.test(path[0] ?? '') &&
-    status[0] === 'status' &&
-    (status.length === 2 ||
-      (status.length === 4 &&
-        ['photo', 'video'].includes(status[2]) &&
-        NUMERIC_ID.test(status[3])))
-    ? status[1]
-    : undefined;
-};
-
 const formatVimeoEmbedUrl = (id: string, hash?: string) =>
   `${PROVIDER_EMBED_BASES.vimeo}${id}${hash ? `?h=${encodeURIComponent(hash)}` : ''}`;
 
@@ -462,138 +389,6 @@ export const parseMediaEmbedUrl = (
       provider: 'coub',
       sourceUrl: embedUrl === url ? undefined : url,
       url: embedUrl,
-    };
-  }
-
-  return undefined;
-};
-
-export const parseExactProviderLink = (
-  text: string
-): StrictProviderLink | undefined => {
-  let url: URL;
-
-  try {
-    url = new URL(text);
-  } catch {
-    return undefined;
-  }
-  if (
-    url.href.toLowerCase() !== text.toLowerCase() ||
-    !ALLOWED_PROTOCOLS.has(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.port
-  ) {
-    return undefined;
-  }
-
-  const bareHost = url.hostname.replace(/^(?:m|mobile|www)\./, '');
-  const host = PREFIXED_HOSTS.has(bareHost) ? bareHost : url.hostname;
-  const path = url.pathname.slice(1).replace(/\/$/, '').split('/');
-
-  if (path.includes('')) return undefined;
-
-  const youtube = readStrictYoutubeId(host, path, url);
-
-  if (youtube !== undefined) {
-    if (!isValidYoutubeId(youtube)) return undefined;
-
-    const rawStart =
-      url.searchParams.get('t') ??
-      url.searchParams.get('start') ??
-      new URLSearchParams(url.hash.slice(1)).get('t');
-    const startSeconds = parseYoutubeStartSeconds(url);
-
-    return {
-      embedUrl: `${PROVIDER_EMBED_BASES.youtube}${youtube}${startSeconds ? `?start=${startSeconds}` : ''}`,
-      id: youtube,
-      provider: 'youtube',
-      url: `https://www.youtube.com/watch?v=${youtube}${rawStart ? `&t=${encodeURIComponent(rawStart)}` : ''}`,
-    };
-  }
-
-  const [first, second, third] = path;
-
-  if (host === 'vimeo.com' || host === 'player.vimeo.com') {
-    const queryHash = readVimeoHashParam(url, true);
-    const vimeo =
-      host === 'vimeo.com'
-        ? parseVimeoTail(first, second, third, queryHash, true)
-        : first === 'video'
-          ? parseVimeoTail(second, undefined, third, queryHash, true)
-          : undefined;
-
-    if (vimeo) {
-      return {
-        embedUrl: formatVimeoEmbedUrl(vimeo.id, vimeo.hash),
-        id: vimeo.id,
-        provider: 'vimeo',
-        url: `https://vimeo.com/${vimeo.id}${vimeo.hash ? `/${encodeURIComponent(vimeo.hash)}` : ''}`,
-      };
-    }
-
-    return undefined;
-  }
-
-  if (
-    (host === 'dailymotion.com' &&
-      path.length === 2 &&
-      first === 'video' &&
-      ALPHANUMERIC_ID.test(second)) ||
-    (host === 'dai.ly' && path.length === 1 && ALPHANUMERIC_ID.test(first))
-  ) {
-    const id = host === 'dai.ly' ? first : second;
-
-    return {
-      embedUrl: `${PROVIDER_EMBED_BASES.dailymotion}${id}`,
-      id,
-      provider: 'dailymotion',
-      url: `https://www.dailymotion.com/video/${id}`,
-    };
-  }
-
-  const youku =
-    host === 'v.youku.com' && path.length === 2 && first === 'v_show'
-      ? /^id_([a-z\d]+)(?:==)?\.html$/i.exec(second)?.[1]
-      : undefined;
-
-  if (youku) {
-    return {
-      embedUrl: `${PROVIDER_EMBED_BASES.youku}${youku}`,
-      id: youku,
-      provider: 'youku',
-      url: `https://v.youku.com/v_show/id_${youku}.html`,
-    };
-  }
-
-  if (
-    host === 'coub.com' &&
-    path.length === 2 &&
-    (first === 'view' || first === 'embed') &&
-    ALPHANUMERIC_ID.test(second)
-  ) {
-    return {
-      embedUrl: `${PROVIDER_EMBED_BASES.coub}${second}`,
-      id: second,
-      provider: 'coub',
-      url: `https://coub.com/view/${second}`,
-    };
-  }
-
-  const tweet =
-    host === 'x.com' || host === 'twitter.com'
-      ? readStrictTweetId(path)
-      : undefined;
-
-  if (tweet !== undefined && NUMERIC_ID.test(tweet)) {
-    const canonical = `https://x.com/i/status/${tweet}`;
-
-    return {
-      embedUrl: canonical,
-      id: tweet,
-      provider: 'twitter',
-      url: canonical,
     };
   }
 

@@ -1,14 +1,18 @@
 import {
-  type Commit,
   type Editor,
   type ElementNode,
+  hasEdits,
+  type NodeKey,
   type Point,
-  selectionGet,
+  type Receipt,
+  select,
+  selectionOf,
+  span,
 } from '../core';
-import { comparePoints } from '../core/clone';
 import {
   type CollectedDiagnosticBlock,
   collectDiagnosticBlocks,
+  comparePoints,
   DIAGNOSTICS_CONTROLLERS,
   orderRangePoints,
   resolveDiagnosticTarget,
@@ -163,7 +167,7 @@ export function createDiagnosticStore(): DiagnosticStore {
       });
     });
 
-  const getDiagnosticBlockKey = (diag: Diagnostic): string | undefined =>
+  const getDiagnosticBlockKey = (diag: Diagnostic): NodeKey | undefined =>
     diag.target.kind === 'block-text' || diag.target.kind === 'node'
       ? diag.target.blockKey
       : undefined;
@@ -199,7 +203,7 @@ export function createDiagnosticStore(): DiagnosticStore {
   const setBlockBucket = (
     owner: string,
     docId: string,
-    blockKey: string,
+    blockKey: NodeKey,
     inputs: readonly DiagnosticInput[]
   ): readonly Diagnostic[] => {
     const key = `${owner}\0${docId}`;
@@ -215,7 +219,7 @@ export function createDiagnosticStore(): DiagnosticStore {
   const deleteBlockBucket = (
     owner: string,
     docId: string,
-    blockKey: string
+    blockKey: NodeKey
   ): boolean => {
     const key = `${owner}\0${docId}`;
     const existing = buckets.get(key);
@@ -396,7 +400,7 @@ export function createDiagnosticsController(
   let actionProviderCleanups: Array<() => void> = [];
   let knownOwners = new Set<string>();
   type BlockSnapshot = { readonly block: ElementNode; readonly text: string };
-  let lastBlocksByKey = new Map<string, BlockSnapshot>();
+  let lastBlocksByKey = new Map<NodeKey, BlockSnapshot>();
   const evaluatedBlockOwners = new Set<string>();
 
   const notifyState = () => {
@@ -486,7 +490,7 @@ export function createDiagnosticsController(
     }
   };
 
-  const runEvaluation = (commit?: Commit): void => {
+  const runEvaluation = (receipt?: Receipt): void => {
     if (disposed) return;
     initialized = true;
     runAbort?.abort();
@@ -504,9 +508,9 @@ export function createDiagnosticsController(
     }
 
     const blocks = collectDiagnosticBlocks(editor, targetRoot);
-    const isIncremental = commit !== undefined && lastBlocksByKey.size > 0;
-    const dirtyBlockKeySet = new Set<string>();
-    const currentBlockKeys = new Set<string>();
+    const isIncremental = receipt !== undefined && lastBlocksByKey.size > 0;
+    const dirtyBlockKeySet = new Set<NodeKey>();
+    const currentBlockKeys = new Set<NodeKey>();
     for (const blk of blocks) {
       currentBlockKeys.add(blk.blockKey);
       const prev = lastBlocksByKey.get(blk.blockKey);
@@ -519,13 +523,13 @@ export function createDiagnosticsController(
         dirtyBlockKeySet.add(blk.blockKey);
       }
     }
-    const removedBlockKeys: string[] = [];
+    const removedBlockKeys: NodeKey[] = [];
     if (isIncremental) {
       for (const prevKey of lastBlocksByKey.keys()) {
         if (!currentBlockKeys.has(prevKey)) removedBlockKeys.push(prevKey);
       }
     }
-    const nextBlocksByKey = new Map<string, BlockSnapshot>();
+    const nextBlocksByKey = new Map<NodeKey, BlockSnapshot>();
     for (const blk of blocks) {
       nextBlocksByKey.set(blk.blockKey, { block: blk.block, text: blk.text });
     }
@@ -555,8 +559,8 @@ export function createDiagnosticsController(
     const incrementalBlockUpdates = new Map<
       string,
       {
-        readonly removed: readonly string[];
-        readonly updated: ReadonlyMap<string, readonly DiagnosticInput[]>;
+        readonly removed: readonly NodeKey[];
+        readonly updated: ReadonlyMap<NodeKey, readonly DiagnosticInput[]>;
       }
     >();
     const asyncOwners: Array<{
@@ -565,7 +569,7 @@ export function createDiagnosticsController(
       readonly syncSeed: DiagnosticInput[];
     }> = [];
     const asyncIncrementalBlocks: Array<{
-      readonly blockKey: string;
+      readonly blockKey: NodeKey;
       readonly owner: string;
       readonly promises: Array<Promise<readonly DiagnosticInput[]>>;
       readonly syncSeed: DiagnosticInput[];
@@ -574,7 +578,7 @@ export function createDiagnosticsController(
     for (const [owner, ownerAnalyzers] of byOwner.entries()) {
       const allBlockScope = ownerAnalyzers.every((a) => a.scope === 'block');
       if (isIncremental && allBlockScope && evaluatedBlockOwners.has(owner)) {
-        const updated = new Map<string, DiagnosticInput[]>();
+        const updated = new Map<NodeKey, DiagnosticInput[]>();
         for (const blk of blocks) {
           if (!dirtyBlockKeySet.has(blk.blockKey)) continue;
           const blkSync: DiagnosticInput[] = [];
@@ -625,7 +629,7 @@ export function createDiagnosticsController(
         } else {
           try {
             const raw = analyzer.check({
-              ...(commit ? { changed: commit.changed } : {}),
+              ...(receipt ? { receipt } : {}),
               dirtyBlockKeys,
               docId,
               editor,
@@ -758,9 +762,9 @@ export function createDiagnosticsController(
     at: () => {
       const list = getActiveDiagnostics();
       if (!editor) return list;
-      const sel = selectionGet(editor);
+      const sel = selectionOf(editor);
       if (!sel || sel.kind !== 'text') return [];
-      const [selStart, selEnd] = orderRangePoints(sel);
+      const [selStart, selEnd] = orderRangePoints(sel.range);
       const hits: Diagnostic[] = [];
       for (const diag of list) {
         const resolved = resolveDiagnosticTarget(editor, diag);
@@ -811,23 +815,21 @@ export function createDiagnosticsController(
       ensureInitialized();
       return store.query({ docId });
     },
-    handleCommit: (commit) => {
+    handleCommit: (receipt) => {
       if (!active || disposed) return;
-      const docChanged =
-        commit.docChanged || Boolean(commit.changed?.has?.('document'));
-      if (docChanged) {
-        runEvaluation(commit);
+      if (hasEdits(receipt)) {
+        runEvaluation(receipt);
       }
     },
     moveInTx: (targetEditor, tx, delta) => {
       const items = resolveOrderedRangeDiagnostics(targetEditor);
       if (items.length === 0) return false;
-      const sel = selectionGet(targetEditor);
+      const sel = selectionOf(targetEditor);
       let target: (typeof items)[number] | undefined;
       if (!sel || sel.kind !== 'text') {
         target = delta > 0 ? items[0] : items.at(-1);
       } else {
-        const [selStart, selEnd] = orderRangePoints(sel);
+        const [selStart, selEnd] = orderRangePoints(sel.range);
         const exactIdx = items.findIndex(
           (item) =>
             comparePoints(item.start, selStart) === 0 &&
@@ -850,12 +852,10 @@ export function createDiagnosticsController(
         }
       }
       if (!target) return false;
-      tx.setSelection({
-        anchor: { offset: target.start.offset, path: target.start.path },
-        focus: { offset: target.end.offset, path: target.end.path },
-        kind: 'text',
-        ...(target.root !== undefined ? { root: target.root } : {}),
-      });
+      select(
+        tx,
+        span(target.start.pos, target.end.pos, target.root ?? target.start.root)
+      );
       return true;
     },
     range: (id) => {
@@ -888,12 +888,7 @@ export function createDiagnosticsController(
       const resolved = resolveDiagnosticTarget(targetEditor, diag);
       if (resolved.kind !== 'range') return false;
       const [start, end] = orderRangePoints(resolved.range);
-      tx.setSelection({
-        anchor: { offset: start.offset, path: start.path },
-        focus: { offset: end.offset, path: end.path },
-        kind: 'text',
-        ...(resolved.root !== undefined ? { root: resolved.root } : {}),
-      });
+      select(tx, span(start.pos, end.pos, resolved.root ?? start.root));
       return true;
     },
     state: () => ({

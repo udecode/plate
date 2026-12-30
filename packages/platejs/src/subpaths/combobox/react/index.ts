@@ -10,7 +10,7 @@ import {
 } from 'react';
 
 import type { Editor } from '../../../core';
-import { useEditor } from '../../../react/controller';
+import { useEditor } from '../../../react/context';
 import {
   type ComboboxPolicy,
   DEFAULT_MAX_QUERY_LENGTH,

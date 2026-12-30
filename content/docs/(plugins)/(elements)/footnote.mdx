@@ -45,7 +45,7 @@ Use `FootnoteKit` for the reference and definition components and the `[^` picke
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { FootnoteKit } from '@/components/editor/footnote';
 import { MarkdownKit } from '@/components/editor/markdown';
 
@@ -79,7 +79,7 @@ import {
   createEditor,
   FootnoteDefinitionPlugin,
   FootnotePlugin,
-} from 'platejs/react';
+} from 'platejs';
 import { MarkdownPlugin } from 'platejs/markdown';
 
 const editor = createEditor({
@@ -95,18 +95,20 @@ const editor = createEditor({
 Mount `FootnoteCombobox` in the plugin's `afterEditable` slot to open the picker when the reader types `[^`:
 
 ```tsx
-import { provide, slotFacet } from 'platejs';
-import { FootnotePlugin, withReactExtensions } from 'platejs/react';
+import { createEditor, FootnotePlugin, provide, slotFacet } from 'platejs';
 
 import { FootnoteCombobox } from '@/components/editor/footnote';
 
-withReactExtensions(FootnotePlugin, () => [
-  provide(slotFacet, {
-    component: FootnoteCombobox,
-    name: 'afterEditable',
-    pluginKey: FootnotePlugin.key,
-  }),
-]);
+createEditor({
+  plugins: [
+    FootnotePlugin,
+    provide(slotFacet, {
+      component: FootnoteCombobox,
+      name: 'afterEditable',
+      pluginKey: FootnotePlugin.key,
+    }),
+  ],
+});
 ```
 
 ### Insert a footnote
@@ -139,7 +141,7 @@ Configure `numbering` (`'literal' | 'document' | 'page'`) and `numberingFormat` 
 
 ```tsx
 import { getPluginStore } from 'platejs';
-import { FootnotePlugin } from 'platejs/react';
+import { FootnotePlugin } from 'platejs';
 
 FootnotePlugin.configure({
   initialState: {
@@ -241,12 +243,12 @@ show the `Duplicate` badge in read-only views without the renumber button.
 When definitions share a ref, the first definition in document order stays canonical; later ones are flagged as duplicates. Renumber a later duplicate with:
 
 ```tsx
-import { footnoteNormalizeDuplicateDefinition, type Path } from 'platejs';
+import { footnoteNormalizeDuplicateDefinition, type NodeKey } from 'platejs';
 
-export function normalizeDuplicateFootnote(duplicatePath: Path) {
+export function normalizeDuplicateFootnote(duplicateKey: NodeKey) {
   editor.update((tx) =>
     footnoteNormalizeDuplicateDefinition(tx, {
-      path: duplicatePath,
+      key: duplicateKey,
     })
   );
 }
@@ -333,18 +335,21 @@ Swap in your own React components with `component`:
 ```tsx
 import {
   createEditor,
-  type EditorElementProps,
   FootnoteDefinitionPlugin,
   FootnotePlugin,
+} from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
   nodeView,
 } from 'platejs/react';
 
-function MyFootnoteReference({ attributes, children }: EditorElementProps) {
-  return <sup {...attributes}>{children}</sup>;
+function MyFootnoteReference(props: EditorElementProps) {
+  return <EditorElement as="sup" {...props} />;
 }
 
-function MyFootnoteDefinition({ attributes, children }: EditorElementProps) {
-  return <div {...attributes}>{children}</div>;
+function MyFootnoteDefinition(props: EditorElementProps) {
+  return <EditorElement as="div" {...props} />;
 }
 
 const editor = createEditor({
@@ -352,13 +357,11 @@ const editor = createEditor({
     FootnotePlugin,
     nodeView({
       component: MyFootnoteReference,
-      hydrate: 'eager',
       type: FootnotePlugin.key,
     }),
     FootnoteDefinitionPlugin,
     nodeView({
       component: MyFootnoteDefinition,
-      hydrate: 'eager',
       type: FootnoteDefinitionPlugin.key,
     }),
   ],
@@ -385,7 +388,7 @@ Block node for footnote definitions. Lives at the bottom of the document and car
 
 ## Reads
 
-Import standalone footnote read helpers from `platejs`. Each helper accepts an `editor`, `ReadState`, or `EditorTransaction` as its first argument and evaluates the active snapshot directly.
+Import standalone footnote read helpers from `platejs`. Each helper accepts an `Editor` or `Transaction` as its first argument and evaluates the active snapshot directly.
 
 ### `footnoteDefinition`
 
@@ -402,7 +405,7 @@ Get the first definition entry in document order for a ref.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `return` | `NodeEntry<ElementNode> \| undefined` | Canonical definition entry, or `undefined` when nothing matches. |
+| `return` | `Block<ElementNode> \| undefined` | Canonical definition entry, or `undefined` when nothing matches. |
 
 ### `footnoteDefinitions`
 
@@ -419,7 +422,7 @@ Get definition entries in document order. Pass `ref` to filter to one ref; omit 
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `return` | `NodeEntry<ElementNode>[]` | Definition entries in document order. |
+| `return` | `Block<ElementNode>[]` | Definition entries in document order. |
 
 ### `footnoteReferences`
 
@@ -436,7 +439,7 @@ Get every reference entry that points at a ref, in document order.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `return` | `NodeEntry<ElementNode>[]` | Reference entries in document order. |
+| `return` | `Block<ElementNode>[]` | Reference entries in document order. |
 
 ### `footnoteRefs`
 
@@ -511,7 +514,7 @@ When the selection is expanded, the expanded fragment seeds the new definition b
 | `input` | `object` *(optional)* | Footnote insertion options. |
 | `input.ref` | `string` *(optional)* | Reuse an existing ref. Defaults to `footnoteNextRef(editor)`. |
 | `input.focusDefinition` | `boolean` *(optional)* | Focus the definition body after insertion. Pass `false` to keep the caret inline after the reference. |
-| `options` | `NodeInsertOptions` *(optional)* | Standard reference insertion options such as `at` and `select`. |
+| `options` | `{ at?: Point \| Span; select?: boolean }` *(optional)* | Standard reference insertion options such as `at` and `select`. |
 
 ### `footnoteCreateDefinition`
 
@@ -525,7 +528,7 @@ Create the missing definition for an existing ref without inserting another refe
 
   Focus the definition body after creation.
   - **Default:** `true`
-- `fragment` (`readonly Descendant[]` *(optional)*): Initial block or inline nodes used to seed the new definition body.
+- `fragment` (`readonly NodeJSON[]` *(optional)*): Initial block or inline nodes used to seed the new definition body.
 
 **Returns**
 

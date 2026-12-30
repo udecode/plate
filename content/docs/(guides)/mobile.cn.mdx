@@ -85,7 +85,8 @@ export default defineConfig({
 ```tsx title="editor-bundle/src/main.tsx"
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { createEditor, EditorRoot } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { EditorRoot } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/components/editor/basic-marks';
@@ -147,13 +148,13 @@ npx expo install react-native-webview
 import * as React from 'react';
 import { Keyboard, Pressable, Text, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import type { Value } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 
 import {
   createMobileBridgeHostController,
   encodeHostMessageForInjectJavaScript,
   type MobileEditorStateSnapshot,
-} from './mobile-webview-bridge';
+} from '@/components/editor/mobile-webview-bridge';
 
 export function PlateWebViewEditor({
   authToken,
@@ -164,8 +165,8 @@ export function PlateWebViewEditor({
 }: {
   authToken?: string;
   editorHtml: string;
-  initialValue: Value;
-  onChange?: (value: Value) => void;
+  initialValue: readonly import('platejs').NodeJSON[];
+  onChange?: (value: readonly import('platejs').NodeJSON[]) => void;
   readOnly?: boolean;
 }) {
   const webViewRef = React.useRef<WebView | null>(null);
@@ -390,7 +391,7 @@ struct PlateWebView: UIViewRepresentable {
 | 消息 | 负载 | 行为 |
 | --- | --- | --- |
 | `ready` | `{ type: 'ready' }` | 每个挂载的 WebView 在绑定监听器后触发一次。用于触发初始 `init`，或在 `WKWebView` Jetsam 重载后自动重放 `lastContent`。 |
-| `state` | `{ type: 'state', selection, active, canUndo, canRedo, readOnly }` | 在 10ms 窗口（`stateCoalesceMs`）内合并并去重，避免快速打字淹没原生线程。 |
+| `state` | `{ type: 'state', selection, active, historyOf, historyOf, readOnly }` | 在 10ms 窗口（`stateCoalesceMs`）内合并并去重，避免快速打字淹没原生线程。 |
 | `change` | `{ type: 'change', value }` | 每次文档提交时发出，便于宿主更新 `lastContent` 并持久化编辑。 |
 | `result` | `{ type: 'result', id, ok, error? }` | 按 `id` 结算对应的 `command` 请求。 |
 
@@ -399,20 +400,34 @@ struct PlateWebView: UIViewRepresentable {
 `attachEditorMobileBridge` 内置支持 `bold`、`italic`、`underline`、`strikethrough`、`code`、`highlight`、`paragraph`、`heading`（`{ level: 1..6 }`）、`h1` 到 `h6`、`blockquote`、`bulletedList`、`numberedList`、`todoList`、`undo`、`redo`、`focus`、`blur` 和 `setValue`。通过 `options.commands` 扩展或覆盖命令，并通过 `options.readActive` 暴露自定义激活状态标记：
 
 ```ts
-const customCommands = {
-  insertDivider: (currentEditor) => {
-    currentEditor.update((tx) => {
-      nodesInsert(tx, { children: [{ text: '' }], type: 'hr' });
-    });
-  },
-};
+import { type Editor, blockOf, insertBlocks } from 'platejs';
+import { attachEditorMobileBridge } from '@/components/editor/mobile-webview-bridge';
 
-attachEditorMobileBridge(editor, {
-  commands: customCommands,
-  onAuthToken: (token) => {
-    setBearerToken(token);
-  },
-});
+export function attachCustomMobileBridge(
+  editor: Editor,
+  setBearerToken: (token: string | undefined) => void
+) {
+  const customCommands = {
+    insertDivider: (currentEditor: Editor) => {
+      currentEditor.update((tx) => {
+        const block = blockOf(tx);
+        if (!block) return;
+        insertBlocks(
+          tx,
+          [{ children: [{ text: '' }], type: 'horizontalRule' }],
+          block.key
+        );
+      });
+    },
+  };
+
+  return attachEditorMobileBridge(editor, {
+    commands: customCommands,
+    onAuthToken: (token) => {
+      setBearerToken(token);
+    },
+  });
+}
 ```
 
 ## 限制

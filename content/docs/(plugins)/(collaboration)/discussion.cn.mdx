@@ -41,9 +41,9 @@ npx shadcn@latest add @plate/discussion @plate/comment-toolbar-button
 ```tsx title="components/editor/discussion-editor.tsx" showLineNumbers
 'use client';
 
-import type { InitialValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import type { CommentAnchors, CommentThread } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
+import { CommentsPlugin } from 'platejs/comments';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { AllCommentsButton } from '@/components/editor/comment-toolbar-button';
@@ -63,7 +63,7 @@ export function DiscussionEditor({
   users,
   userId,
 }: {
-  initialValue: InitialValue;
+  initialValue: DocumentJSON;
   anchors: CommentAnchors;
   threads: readonly CommentThread[];
   users: Record<string, UserProfile>;
@@ -110,16 +110,19 @@ Discussion 按区块组合未解决的记录，并在每个区块内按时间排
 - 文档 undo 撤销接受或拒绝决定，保留消息和 thread 的解决状态；
 - 解决或重新打开 thread 不进入文档 undo。
 
-`useAuthoredGroups(blockKey)` 为每个区块提供它的审阅卡片。在 preview 下，这些是该区块所显示内容上的卡片，详见[建议](/docs/suggestion)。卡片正文用 `read.groupDetails(card.id, { limit })` 读取它显示的 change 及其 part，每次文档变化后重新读取，并把这些 part 写成卡片的文字行。Discussion 在复制的 registry 代码中派生日期、标签、range 和卡片文本，再关联来自 Comments 的 change-targeted thread。
+`useAuthoredChanges(blockKey)` 为每个区块提供它的审阅卡片。在 preview 下，这些是该区块所显示内容上的卡片，详见[建议](/docs/suggestion)。卡片正文用 `read.groupDetails(card.id, { limit })` 读取它显示的 change 及其 part，每次文档变化后重新读取，并把这些 part 写成卡片的文字行。Discussion 在复制的 registry 代码中派生日期、标签、range 和卡片文本，再关联来自 Comments 的 change-targeted thread。
 
 审阅卡片决定它所显示的卡片：
 
 ```tsx
-import { AuthoredPlugin, authoredDecide } from 'platejs/authored';
-const result = authoredDecide(editor, {
-  action: 'accept',
-  groups: [card],
-});
+import {
+  type AuthoredChange,
+  authoredAccept,
+} from 'platejs/authored';
+
+export function acceptReviewCard(card: AuthoredChange) {
+  return authoredAccept(editor, card);
+}
 ```
 
 使用 `action: 'reject'` 拒绝卡片。当结果为 `stale` 或 `blocked` 时，请保持卡片打开，让审阅者重新读取，或把 `result.with` 列出的相关 change 与它一起决定。
@@ -141,7 +144,7 @@ const result = authoredDecide(editor, {
 以 authored change ID 为 target，即可附加对话：
 
 ```tsx
-import { CommentsPlugin } from 'platejs/comments/react';
+import { CommentsPlugin } from 'platejs/comments';
 import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
 
 const result = await commentsCreateThread(editor, {
@@ -159,7 +162,7 @@ if (result.status === 'applied') {
 
 ## 不使用 Comments
 
-`AuthoredReactPlugin` 不依赖 Comments。编辑器无需安装 `CommentsPlugin` 或 `DiscussionKit`，也可以通过 `AuthoredPlugin` 的 `api.setView` 在编辑和建议之间切换，并使用语义 decoration、活动卡片状态（`useActiveAuthored`）和 `useAuthoredGroups(blockKey)`。
+`AuthoredReactPlugin` 不依赖 Comments。编辑器无需安装 `CommentsPlugin` 或 `DiscussionKit`，也可以通过 `AuthoredPlugin` 的 `api.setView` 在编辑和建议之间切换，并使用语义 decoration、活动卡片状态（`useActiveAuthored`）和 `useAuthoredChanges(blockKey)`。
 
 只有产品需要卡片、回复、作者、日期或 popover 时才添加 Discussion。这些展示和 thread 关联逻辑保留在复制的 registry 代码中。
 
@@ -167,7 +170,7 @@ if (result.status === 'applied') {
 
 将 `initialComments` 传给各个新编辑器，锚点须与文档值一起保存。只读 React 编辑器使用 `CommentsPlugin`；`EditorStatic` 使用 `CommentsPlugin` 和复制的静态评论样式。每个编辑器绑定自己的附着位置和 suggestion view 状态，本地 undo stack 从空开始。
 
-保存时，将 `commentsAnchors(editor)` 与 `valueGet(editor)` 按同一版本持久化，线程行保存在应用的表中。通过 `subscribeThreads` 观察对话数据，通过 `subscribeAttachments` 观察位置。加载、保存、加载问题、孤立锚点、自动保存、远程同步、历史目标关联和异步操作请参阅[评论](/cn/docs/comment#保存和加载)，模式和 authored decision 请参阅[建议](/cn/docs/suggestion)。
+保存时，将 `commentsAnchors(editor)` 与 `valueOf(editor)` 按同一版本持久化，线程行保存在应用的表中。通过 `subscribeThreads` 观察对话数据，通过 `subscribeAttachments` 观察位置。加载、保存、加载问题、孤立锚点、自动保存、远程同步、历史目标关联和异步操作请参阅[评论](/cn/docs/comment#保存和加载)，模式和 authored decision 请参阅[建议](/cn/docs/suggestion)。
 
 ## API 参考
 
@@ -177,4 +180,4 @@ if (result.status === 'applied') {
 
 ### `DiscussionSlots`
 
-自定义组合时，将 `DiscussionSlots` 的每一项通过 `provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })` 与 `CommentsPlugin` 一起注册（或使用 `withReactExtensions`）。它一起管理共享 discussion index、区块触发器、审阅卡片和 Floating Discussion。
+自定义组合时，将 `DiscussionSlots` 的每一项通过 `provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })` 与 `CommentsPlugin` 一起注册（或使用 `createEditor`）。它一起管理共享 discussion index、区块触发器、审阅卡片和 Floating Discussion。

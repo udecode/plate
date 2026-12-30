@@ -1,17 +1,15 @@
 import * as React from 'react';
 
 import { inkMark, type InkDigitizedMode, type InkTool } from '..';
-import { focusEditor } from '../../core';
-import { clearDOMSelection } from '../../dom/selection-writes';
+import { hasEdits, select } from '../../core';
+import { blurEditor, focusEditor, getEditableElement } from '../../dom';
 import {
-  useEditableRef,
+  type SlotProps,
   useEditor,
   useEditorSelector,
-  useModelEditor,
-  type WrapContentProps,
-} from '../../react/primitives';
+  useViewStore,
+} from '../../react';
 import { requestMeasure } from '../../subpaths/anchors/react/geometry';
-import { useViewStore } from '../../subpaths/store/react/hooks';
 import { readShownPreview } from '../lib/inkRecords.internal';
 import { registerInkLayerHost } from './inkAnchor.internal';
 import { InkHoverCard } from './InkHoverCard.internal';
@@ -54,16 +52,6 @@ import {
 import { InkRuler } from './InkRuler.internal';
 import { InkSelectionBox } from './InkSelectionBox.internal';
 import { observeInkLayout } from './inkWatch.internal';
-
-const clearEditableDOMSelection = (editable: HTMLElement | null): void => {
-  if (!editable) return;
-  const selection = editable.ownerDocument?.defaultView?.getSelection?.();
-
-  if (!selection || selection.rangeCount === 0) return;
-  if (selection.anchorNode && editable.contains(selection.anchorNode)) {
-    clearDOMSelection(selection);
-  }
-};
 
 const ARRIVE_MS = 50;
 const SETTLE_MS = 250;
@@ -277,7 +265,8 @@ function InkBrushCursorSvg({
 }
 
 /** Props for the ink overlay wrapper component. */
-export type InkContentProps = WrapContentProps & {
+export type InkContentProps = Partial<SlotProps> & {
+  readonly children?: React.ReactNode;
   readonly className?: string;
   readonly style?: React.CSSProperties;
 };
@@ -290,7 +279,12 @@ const EMPTY_PICKED: readonly string[] = [];
  * props on, as in `wrapContent: (props) => <InkContent {...props} />`, so the
  * layer comes right after the Editable and before every `afterEditable` slot.
  */
-export function InkContent({ children, className, style }: InkContentProps) {
+export function InkContent({
+  children,
+  className,
+  mounted,
+  style,
+}: InkContentProps) {
   const view = useEditor();
   const tool = useViewStore(InkPlugin, (s) => s.tool);
   const hidden = useViewStore(InkPlugin, (s) => s.hidden);
@@ -299,10 +293,8 @@ export function InkContent({ children, className, style }: InkContentProps) {
   const picked = useViewStore(InkPlugin, (s) => s.picked) ?? EMPTY_PICKED;
   const printInk = useViewStore(InkPlugin, (s) => s.printInk) ?? true;
   const readOnly = useEditorSelector(
-    view,
-    (current) =>
-      current.state.readOnly || readShownPreview(current) !== undefined,
-    { dependsOn: ['readOnly', 'authored'] }
+    (current) => current.readOnly || readShownPreview(current) !== undefined,
+    { dependsOn: 'configuration', editor: view }
   );
   const activeTool = tool && !readOnly && !hidden ? tool : null;
 
@@ -315,6 +307,7 @@ export function InkContent({ children, className, style }: InkContentProps) {
         digitizedMode={digitizedMode}
         fingerDraws={fingerDraws}
         hidden={hidden}
+        mounted={mounted}
         picked={picked}
         printInk={printInk}
         readOnly={readOnly}
@@ -330,6 +323,7 @@ function InkLayer({
   digitizedMode,
   fingerDraws,
   hidden,
+  mounted,
   picked,
   printInk,
   readOnly,
@@ -340,14 +334,22 @@ function InkLayer({
   digitizedMode: InkDigitizedMode;
   fingerDraws: boolean;
   hidden: boolean;
+  mounted?: SlotProps['mounted'];
   picked: readonly string[];
   printInk: boolean;
   readOnly: boolean;
   style?: React.CSSProperties;
 }) {
-  const editableRef = useEditableRef();
   const view = useEditor();
-  const editor = useModelEditor();
+  const editor = view;
+  const editableRef = React.useMemo<React.RefObject<HTMLElement | null>>(
+    () => ({
+      get current() {
+        return mounted?.host ?? getEditableElement(view);
+      },
+    }),
+    [mounted, view]
+  );
   const [layer, setLayerState] = React.useState<HTMLDivElement | null>(null);
   const mountedLayerRef = React.useRef<HTMLDivElement | null>(null);
   const setLayer = React.useCallback(
@@ -439,7 +441,7 @@ function InkLayer({
 
     wasDrawingRef.current = isDrawing;
     wasLassoRef.current = isLasso && layer !== null;
-    applyInkFreezeToEditable(editable, isDrawing, Boolean(view.state.readOnly));
+    applyInkFreezeToEditable(editable, isDrawing, Boolean(view.readOnly));
     if (!doc) return;
     if (isDrawing) {
       markActiveInkView(doc, view);
@@ -448,9 +450,9 @@ function InkLayer({
           doc.activeElement instanceof HTMLElement &&
           editable.contains(doc.activeElement)
         ) {
-          doc.activeElement.blur();
+          blurEditor(view);
         }
-        clearEditableDOMSelection(editable);
+        view.update((tx) => select(tx, null), { save: false });
       }
       if (
         isLasso &&
@@ -485,7 +487,7 @@ function InkLayer({
       const editable = editableRef.current;
 
       if (editable) {
-        applyInkFreezeToEditable(editable, false, Boolean(view.state.readOnly));
+        applyInkFreezeToEditable(editable, false, Boolean(view.readOnly));
       }
       const doc =
         mountedLayerRef.current?.ownerDocument ??
@@ -574,8 +576,6 @@ function InkLayer({
     const placer = createInkPlacer({ editable, layer, view });
     const page = layer.ownerDocument;
     const win = page.defaultView;
-    const paintKey = {};
-    const moveKey = {};
     let cancelPaint: (() => void) | undefined;
     let cancelMove: (() => void) | undefined;
     let stopSettle: (() => void) | undefined;
@@ -682,21 +682,14 @@ function InkLayer({
     const schedule = () => {
       cancelMove?.();
       cancelMove = undefined;
-      cancelPaint ??= requestMeasure(view, {
-        key: paintKey,
-        read: placeNow,
-        write: (next) => {
-          cancelPaint = undefined;
-          show(next);
-        },
+      cancelPaint ??= requestMeasure(placeNow, (next) => {
+        cancelPaint = undefined;
+        show(next);
       });
       if (placer.hasMarks() || painted.ink.length > 0) settleLater();
     };
-    const unsubscribe = editor.subscribeCommit((commit) => {
-      if (
-        commit.changed.hasAny('document', 'records') &&
-        placer.commitAffectsInk(commit)
-      ) {
+    const unsubscribe = editor.subscribe((receipt) => {
+      if (hasEdits(receipt) && placer.commitAffectsInk(receipt)) {
         schedule();
       }
     });
@@ -729,17 +722,16 @@ function InkLayer({
             stopArrival = whenIdle(arrive, ARRIVE_MS);
           }
           if (!cancelPaint) {
-            cancelMove ??= requestMeasure(view, {
-              key: moveKey,
-              read: () => placer.follow(painted),
-              write: (ink) => {
+            cancelMove ??= requestMeasure(
+              () => placer.follow(painted),
+              (ink) => {
                 cancelMove = undefined;
                 if (ink !== surface.painted()) {
                   surface.paint(ink);
                   if (tools.get('picked').length > 0) setSelectionPainted(ink);
                 }
-              },
-            });
+              }
+            );
           }
           settleLater();
         },
@@ -802,7 +794,7 @@ function InkLayer({
     });
     const stopViewState = subscribeInkViewState(view, (change) => {
       if (
-        (change === 'readOnly' && view.state.readOnly) ||
+        (change === 'readOnly' && view.readOnly) ||
         (change === 'authored' && readShownPreview(view) !== undefined)
       ) {
         end();

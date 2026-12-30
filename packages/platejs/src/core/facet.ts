@@ -1,114 +1,58 @@
-import { type CompiledPlugins, PLUGIN_NODE } from './plugin-core';
-import { type Reader, readStateOf } from './read-state';
+import type { CompiledPlugins } from './plugin';
+import { compiledOf, type Reader } from './reader';
 
-export const FACET_RUNNER =
-  /*#__PURE__*/
-  Symbol('platejs.facetRunner');
+/** Where a value goes among the others: `highest` first, `lowest` last. */
+export type Precedence = 'highest' | 'high' | 'default' | 'low' | 'lowest';
 
-let nextFacetSlot = 0;
-
-/** Returns total allocated facet slots for dense array sizing. */
-export const getFacetSlotCount = (): number => nextFacetSlot;
-
-/** Ordering tier for facet values and command overrides (`highest > high > default > low > lowest`). */
-export type Precedence = 'default' | 'high' | 'highest' | 'low' | 'lowest';
-
-/** Opaque leaf plugin node produced by `provide`, `override`, or `definePlugin`. */
-export interface PluginNode {
-  readonly [PLUGIN_NODE]: string;
-  readonly key?: string;
-}
-
-/** Declarative editor plugin value or nested array of plugins. */
-export type Plugin = PluginNode | readonly Plugin[];
-
-/** Typed facet token combining zero or more plugin contributions into one value. */
+/** Something plugins add values to. `combine` makes one value of them, in the order of their precedence. */
 export interface Facet<In, Out = readonly In[]> {
-  readonly combine: (values: readonly In[], compiled?: CompiledPlugins) => Out;
-  readonly id?: number;
   readonly name: string;
-  readonly validate?: (values: readonly In[], compiled: unknown) => void;
+  combine(values: readonly In[], plugins: CompiledPlugins): Out;
 }
-
-export interface FacetPluginNode<
-  In = unknown,
-  Out = unknown,
-> extends PluginNode {
-  readonly [PLUGIN_NODE]: 'facet';
-  readonly facet: Facet<In, Out>;
+/** Atomic facet provision node emitted by `provide(...)`. */
+export interface FacetNode {
+  readonly kind: 'facet';
+  readonly facet: Facet<unknown, unknown>;
+  readonly value: unknown;
   readonly precedence: Precedence;
-  readonly value: In;
 }
-
-function defaultCombine<In, Out>(values: readonly In[]): Out {
-  return Object.freeze(values.slice()) as unknown as Out;
-}
-
-/** Defines a typed facet token with a dense flat-slot index. */
-export function defineFacet<In, Out = readonly In[]>(
-  name: string,
-  combine?: (values: readonly In[], compiled?: CompiledPlugins) => Out,
-  validate?: (values: readonly In[], compiled: unknown) => void
-): Facet<In, Out> {
-  if (!name) throw new Error('Empty facet name.');
-  const id = nextFacetSlot;
-  nextFacetSlot += 1;
-  return Object.freeze({
-    combine: combine ?? defaultCombine,
-    id,
-    name,
-    validate,
-  });
-}
-
-export function defineRunnerFacet<In, Out = readonly In[]>(
-  name: string,
-  runner: (...args: any[]) => unknown,
-  combine?: (values: readonly In[], compiled?: CompiledPlugins) => Out
-): Facet<In, Out> {
-  const id = nextFacetSlot;
-  nextFacetSlot += 1;
-  return Object.freeze({
-    [FACET_RUNNER]: runner,
-    combine: combine ?? defaultCombine,
-    id,
-    name,
-  });
-}
-
-type StoreVal<T> = T extends (...args: any[]) => infer R ? R : T;
-type StoreHint<In, V> = In extends {
-  readonly initialState?: unknown;
+/** Unconfigured plugin definition node emitted by `definePlugin(...)`. */
+export interface DefinitionNode {
+  readonly kind: 'plugin';
   readonly key: string;
 }
-  ? {
-      readonly __storeState?: V extends { readonly initialState: infer S }
-        ? StoreVal<S>
-        : never;
-      readonly __storeViewState?: V extends {
-        readonly initialViewState: infer VS;
-      }
-        ? StoreVal<VS>
-        : never;
-    }
-  : unknown;
+/** Configured plugin node created by calling `.configure(...)` on a plugin. */
+export interface ConfiguredNode {
+  readonly kind: 'configured';
+  readonly key: string;
+  readonly plugin: DefinitionNode;
+  readonly options: Readonly<Record<string, unknown>>;
+}
+/** Union of single plugin graph nodes accepted by `compilePlugins`. */
+export type PluginNode = FacetNode | DefinitionNode | ConfiguredNode;
+/** What an editor takes: a plugin, a value for a facet, or a list of them. */
+export type Plugin = PluginNode | readonly Plugin[];
 
-/** Contributes `value` to `facet` at the given precedence (`default` when omitted). */
-export function provide<In, Out, V extends In = In>(
-  token: Facet<In, Out>,
+/** Makes a facet. Without `combine` its value is the list. */
+export const defineFacet = <In, Out = readonly In[]>(
+  name: string,
+  combine: (values: readonly In[], plugins: CompiledPlugins) => Out = (
+    values
+  ) => values as unknown as Out
+): Facet<In, Out> => ({ name, combine });
+
+/** Adds a value to a facet. One that several plugins bring along counts once. */
+export const provide = <In, Out, const V extends In = In>(
+  facet: Facet<In, Out>,
   value: V,
-  options?: { readonly precedence?: Precedence }
-): PluginNode & StoreHint<In, V> {
-  return Object.freeze({
-    [PLUGIN_NODE]: 'facet' as const,
-    facet: token,
-    precedence: options?.precedence ?? 'default',
-    value,
-  } satisfies FacetPluginNode<In, Out>);
-}
+  options?: Readonly<{ precedence?: Precedence }>
+): FacetNode & Readonly<{ __value?: V }> => ({
+  kind: 'facet',
+  facet,
+  value,
+  precedence: options?.precedence ?? 'default',
+});
 
-/** Reads the combined value of `token` from any `Reader` (`Editor`, `EditorView`, `Tx`, `EditorState`). */
-export function facet<In, Out>(reader: Reader, token: Facet<In, Out>): Out {
-  const { getFacet } = readStateOf(reader);
-  return getFacet ? getFacet(token) : token.combine([]);
-}
+/** Reads what the plugins of an editor gave a facet. */
+export const facet = <In, Out>(reader: Reader, token: Facet<In, Out>): Out =>
+  compiledOf(reader).getFacet(token);

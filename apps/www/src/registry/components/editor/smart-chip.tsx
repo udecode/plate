@@ -22,27 +22,24 @@ import {
 } from 'lucide-react';
 import {
   type Editor,
-  type Path,
-  LinkPlugin,
-  createView,
+  elementOf,
+  findAbove,
   getLinkHref,
-  IS_APPLE,
-  nodeText,
-  pathNext,
-  selectionRoot as plateSelectionRoot,
-  nodesAbove,
-  nodesGet,
-  nodesInsert,
-  nodesRemove,
-  nodesReplaceChildren,
-  pointsAfter,
-  rootsGet,
-  selectionGet,
-  selectionSet,
-  linkUpsert,
+  getPluginStore,
   hasPlugin,
+  isElementNode,
+  LinkPlugin,
+  type NodeJSON,
+  type NodeKey,
+  point,
+  rangeOf,
+  replace,
+  select,
+  selectionOf,
+  widthOf,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
+import { usesAppleDOMHotkeys } from 'platejs/dom';
 import {
   type ParsedSmartChipUrl,
   type SmartChipActionInput,
@@ -59,14 +56,14 @@ import {
 } from 'platejs/labs/smart-chip';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
-  type EditableSiblingProps,
-  type EditorElementProps,
   EditorElement,
+  type EditorElementProps,
+  nodeView,
+  type SlotProps,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  usePath,
-  nodeView,
+  useNodeKey,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -100,8 +97,12 @@ import {
   insertSmartChip,
   setSmartChipAppearance,
   SMART_CHIP_TYPE,
+  type SmartChipElementNode,
   SmartChipRules,
 } from './smart-chip-plugin';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 200;
@@ -507,20 +508,15 @@ export function SmartChipProvider({
   );
 }
 
-function canMutateAt(editor: Editor, at: Path, root?: string): boolean {
-  if (editor.state.readOnly) return false;
-  const rootedAt = root ? { offset: 0, path: [...at, 0], root } : at;
-  if (hasPlugin(editor, LockPlugin) && isLocked(editor, rootedAt)) {
+function canMutateAt(editor: Editor, key: NodeKey): boolean {
+  if (editor.readOnly) return false;
+  if (hasPlugin(editor, LockPlugin) && isLocked(editor, key)) {
     return false;
   }
   if (hasPlugin(editor, AuthoredPlugin)) {
     const view = authoredView(editor);
     if (view.intent === 'propose') return false;
-    if (
-      'projection' in view &&
-      view.projection !== undefined &&
-      view.projection !== 'working'
-    ) {
+    if (view.mode === 'accepted' || view.mode === 'original') {
       return false;
     }
   }
@@ -533,49 +529,41 @@ function canMutateAt(editor: Editor, at: Path, root?: string): boolean {
  * `smartChip` when its destination is a supported GitHub, Linear, HubSpot, or
  * Salesforce URL.
  */
-export function convertLinkToSmartChip(
-  editor: Editor,
-  at?: Path,
-  explicitRoot?: string
-): boolean {
+export function convertLinkToSmartChip(editor: Editor, at?: NodeKey): boolean {
   if (!hasPlugin(editor, LinkPlugin)) return false;
 
-  const selection = selectionGet(editor);
-  const root = explicitRoot ?? (at ? undefined : plateSelectionRoot(selection));
-  const view = root ? createView(editor, { root }) : editor;
-  const lookupAt = at ?? selection?.anchor;
-  if (!lookupAt) return false;
-
-  const linkEntry =
-    (at ? nodesGet(view, at, { type: LinkPlugin }) : undefined) ??
-    nodesAbove(view, {
-      at: lookupAt,
-      type: LinkPlugin,
-    });
-  if (!linkEntry) return false;
-
-  const [linkNode, linkPath] = linkEntry;
-  if (!canMutateAt(editor, linkPath, root)) return false;
+  const range = rangeOf(selectionOf(editor));
+  const linkBlock =
+    at !== undefined
+      ? elementOf(editor, at)
+      : range
+        ? findAbove(
+            editor,
+            (node) => node.type === LinkPlugin.key,
+            range.anchor
+          )
+        : null;
+  if (!linkBlock || linkBlock.node.type !== LinkPlugin.key) return false;
+  if (!canMutateAt(editor, linkBlock.key)) return false;
 
   const parsed =
-    typeof linkNode.url === 'string' ? parseSmartChipUrl(linkNode.url) : null;
+    typeof linkBlock.node.url === 'string'
+      ? parseSmartChipUrl(linkBlock.node.url)
+      : null;
   if (!parsed) return false;
 
-  view.update((tx) => {
-    nodesRemove(tx, { at: linkPath });
-    nodesInsert(
-      tx,
+  editor.update((tx) => {
+    const live = elementOf(tx, linkBlock.key);
+    if (!live) return;
+    const endPos = live.at + widthOf(tx.state, live.node);
+    replace(tx, live.at, endPos, live.root, [
       {
         children: [{ text: '' }],
         type: SMART_CHIP_TYPE,
         url: parsed.canonicalUrl,
       },
-      { at: linkPath }
-    );
-    const afterPoint = pointsAfter(tx, linkPath);
-    if (afterPoint) {
-      selectionSet(tx, afterPoint);
-    }
+    ]);
+    select(tx, point(live.at + 1, live.root));
   });
 
   return true;
@@ -583,36 +571,43 @@ export function convertLinkToSmartChip(
 
 /**
  * Converts a `smartChip` node at `at` (or the current caret) back into a plain
- * `link` element, falling back to plain URL text when `BaseLinkPlugin` is not installed.
- * Leaves the chip intact and returns `false` if the link plugin refuses the URL.
+ * `link` element, falling back to plain URL text when `LinkPlugin` is not installed.
  */
-export function convertSmartChipToLink(
-  editor: Editor,
-  at?: Path,
-  explicitRoot?: string
-): boolean {
-  const selection = selectionGet(editor);
-  const root = explicitRoot ?? (at ? undefined : plateSelectionRoot(selection));
-  const view = root ? createView(editor, { root }) : editor;
-  const chipEntry = at
-    ? nodesGet(view, at, { type: BaseSmartChipPlugin })
-    : selection
-      ? nodesAbove(view, {
-          at: selection.anchor,
-          type: BaseSmartChipPlugin,
-        })
-      : undefined;
+export function convertSmartChipToLink(editor: Editor, at?: NodeKey): boolean {
+  const range = rangeOf(selectionOf(editor));
+  const chipBlock =
+    at !== undefined
+      ? elementOf(editor, at)
+      : range
+        ? findAbove(
+            editor,
+            (node) => node.type === SMART_CHIP_TYPE,
+            range.anchor
+          )
+        : null;
 
-  if (!chipEntry) return false;
+  if (!chipBlock || chipBlock.node.type !== SMART_CHIP_TYPE) return false;
+  if (!canMutateAt(editor, chipBlock.key)) return false;
 
-  const [chipNode, chipPath] = chipEntry;
-  if (!canMutateAt(editor, chipPath, root)) return false;
-
-  const url = typeof chipNode.url === 'string' ? chipNode.url : '';
+  const url = typeof chipBlock.node.url === 'string' ? chipBlock.node.url : '';
   const parsed = parseSmartChipUrl(url);
   const label = parsed?.fallbackLabel ?? url;
-  const chipLeaf = chipNode.children[0];
+  if (hasPlugin(editor, LinkPlugin)) {
+    const { allowedSchemes } = getPluginStore(editor, LinkPlugin).get() as {
+      readonly allowedSchemes?: readonly string[];
+    };
+    if (!getLinkHref(url, allowedSchemes ? { allowedSchemes } : undefined)) {
+      return false;
+    }
+  }
   const preservedMarks: Record<string, boolean> = {};
+  const schemaMarks = editor.state.schema.marks;
+  for (const [key, val] of Object.entries(chipBlock.node)) {
+    if (Object.hasOwn(schemaMarks, key) && typeof val === 'boolean') {
+      preservedMarks[key] = val;
+    }
+  }
+  const chipLeaf = chipBlock.node.children[0];
   if (chipLeaf && typeof chipLeaf === 'object') {
     for (const [key, val] of Object.entries(chipLeaf)) {
       if (key !== 'text' && typeof val === 'boolean') {
@@ -622,36 +617,23 @@ export function convertSmartChipToLink(
   }
 
   let converted = false;
-  view.update((tx) => {
+  editor.update((tx) => {
+    const live = elementOf(tx, chipBlock.key);
+    if (!live) return;
+    const endPos = live.at + widthOf(tx.state, live.node);
     if (hasPlugin(editor, LinkPlugin)) {
-      const afterPoint = pointsAfter(tx, chipPath);
-      if (!afterPoint) return;
-      const result = linkUpsert(tx, {
-        at: afterPoint,
-        text: label,
-        url,
-      });
-      if (!result) return;
-      nodesRemove(tx, { at: chipPath });
-      const candidatePaths = [chipPath, pathNext(chipPath)];
-      for (const candidatePath of candidatePaths) {
-        const insertedLink = nodesGet(tx, candidatePath, {
-          type: LinkPlugin,
-        });
-        if (insertedLink && insertedLink[0].url === url) {
-          const [, insertedLinkPath] = insertedLink;
-          nodesReplaceChildren(tx, [{ ...preservedMarks, text: label }], {
-            at: insertedLinkPath,
-          });
-          break;
-        }
-      }
+      replace(tx, live.at, endPos, live.root, [
+        {
+          children: [{ ...preservedMarks, text: label }],
+          type: LinkPlugin.key,
+          url,
+        },
+      ]);
       converted = true;
       return;
     }
 
-    nodesRemove(tx, { at: chipPath });
-    nodesInsert(tx, { ...preservedMarks, text: url }, { at: chipPath });
+    replace(tx, live.at, endPos, live.root, [{ ...preservedMarks, text: url }]);
     converted = true;
   });
 
@@ -786,20 +768,6 @@ function renderCiBadge(state: SmartChipCiState, label?: string) {
       return null;
     }
   }
-}
-
-/** Finds the content root that owns the chip rendered at `path`. */
-function findChipRoot(
-  editor: Editor,
-  path: Path,
-  element: unknown
-): string | undefined {
-  const holdsChip = (root: string) =>
-    nodesGet(createView(editor, { root }), path)?.[0] === element;
-  const selectionRoot = plateSelectionRoot(selectionGet(editor));
-  if (selectionRoot && holdsChip(selectionRoot)) return selectionRoot;
-
-  return rootsGet(editor).find((entry) => holdsChip(entry.root))?.root;
 }
 
 function renderSummaryFeedback(state: SmartChipSummaryState) {
@@ -989,11 +957,11 @@ function SmartChipActionSlot({
 }
 
 export function SmartChipElement(
-  props: EditorElementProps<typeof SmartChipPlugin>
+  props: EditorElementProps<SmartChipElementNode>
 ) {
   const { element } = props;
   const editor = useEditor();
-  const path = usePath();
+  const nodeKey = useNodeKey();
   const readOnly = useEditorReadOnly();
   const mounted = useMounted();
   const context = React.useContext(SmartChipContext);
@@ -1138,10 +1106,9 @@ export function SmartChipElement(
 
   const switchAppearance = (next: SmartChipAppearance) => {
     setOpenMode('closed');
-    const root = findChipRoot(editor, path, element);
-    if (next === appearance || !canMutateAt(editor, path, root)) return;
-    (root ? createView(editor, { root }) : editor).update((tx) => {
-      setSmartChipAppearance(tx, next, { at: path });
+    if (next === appearance || !canMutateAt(editor, nodeKey)) return;
+    editor.update((tx) => {
+      setSmartChipAppearance(tx, next, { at: nodeKey });
     });
   };
 
@@ -1358,11 +1325,7 @@ export function SmartChipElement(
             {!readOnly && (
               <DropdownMenuItem
                 onSelect={() => {
-                  convertSmartChipToLink(
-                    editor,
-                    path,
-                    findChipRoot(editor, path, element)
-                  );
+                  convertSmartChipToLink(editor, nodeKey);
                   setOpenMode('closed');
                 }}
               >
@@ -1376,26 +1339,22 @@ export function SmartChipElement(
     </span>
   );
 
-  const attributes = {
-    ...props.attributes,
-    contentEditable: false,
-    'data-editor-smart-chip-provider': parsed?.provider,
-    'data-editor-smart-chip-url': element.url,
-    'data-slot': 'smart-chip',
-  } as const;
-
   if (appearance !== 'inline') {
     return (
       <EditorElement
         {...props}
         as="span"
-        attributes={{ ...attributes, draggable: !readOnly }}
+        contentEditable={false}
+        data-editor-smart-chip-provider={parsed?.provider}
+        data-editor-smart-chip-url={element.url}
+        data-slot="smart-chip"
+        draggable={!readOnly}
         className={cn(
           'group/selected my-1 align-top select-none',
           appearance === 'embed' ? 'flex w-full' : 'inline-flex max-w-full'
         )}
       >
-        {mounted && IS_APPLE ? props.children : null}
+        {mounted && usesAppleDOMHotkeys() ? props.children : null}
         <span
           className={cn(
             'flex min-w-0 flex-col gap-2.5 rounded-lg border bg-card p-3 text-xs text-card-foreground shadow-xs in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selected=true]/selected:ring-ring',
@@ -1409,7 +1368,7 @@ export function SmartChipElement(
           {details}
           {footer}
         </span>
-        {mounted && IS_APPLE ? null : props.children}
+        {mounted && usesAppleDOMHotkeys() ? null : props.children}
       </EditorElement>
     );
   }
@@ -1516,10 +1475,10 @@ export function SmartChipElement(
     <EditorElement
       {...props}
       as="span"
-      attributes={{ ...attributes, draggable: !readOnly && !open }}
+      draggable={!readOnly && !open}
       className="group/selected inline-block max-w-full align-baseline select-none"
     >
-      {mounted && IS_APPLE ? props.children : null}
+      {mounted && usesAppleDOMHotkeys() ? props.children : null}
       <FloatingPopover
         insideElement={anchor}
         onOpenChange={(nextOpen) => {
@@ -1546,7 +1505,7 @@ export function SmartChipElement(
           {footer}
         </FloatingPopoverContent>
       </FloatingPopover>
-      {mounted && IS_APPLE ? null : props.children}
+      {mounted && usesAppleDOMHotkeys() ? null : props.children}
     </EditorElement>
   );
 }
@@ -1561,17 +1520,17 @@ export function SmartChipToolbarButton() {
   const convertibleUrl = useEditorSelector(
     (currentEditor) => {
       if (!hasPlugin(currentEditor, LinkPlugin)) return null;
-      const selection = selectionGet(currentEditor);
-      if (!selection) return null;
-      const entry = nodesAbove(currentEditor, {
-        at: selection.anchor,
-        type: LinkPlugin,
-      });
-      if (!entry) return null;
-      const [linkNode] = entry;
+      const range = rangeOf(selectionOf(currentEditor));
+      if (!range) return null;
+      const link = findAbove(
+        currentEditor,
+        (node) => node.type === LinkPlugin.key,
+        range.anchor
+      );
+      if (!link) return null;
       const parsed =
-        typeof linkNode.url === 'string'
-          ? parseSmartChipUrl(linkNode.url)
+        typeof link.node.url === 'string'
+          ? parseSmartChipUrl(link.node.url)
           : null;
       return parsed?.canonicalUrl ?? null;
     },
@@ -1602,7 +1561,7 @@ export type SmartChipCatalogItem = Readonly<{
   url: string;
 }>;
 
-export type SmartChipComboboxProps = EditableSiblingProps &
+export type SmartChipComboboxProps = SlotProps &
   Readonly<{
     items: readonly SmartChipCatalogItem[];
     trigger?: string;
@@ -1664,10 +1623,21 @@ function SmartChipComboboxContent({
 }
 
 export function SmartChipCombobox({
-  editableRef,
+  mounted,
   items,
   trigger = '@',
 }: SmartChipComboboxProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
+
   return (
     <InlineCombobox editableRef={editableRef} trigger={trigger}>
       <SmartChipComboboxContent items={items} />
@@ -1679,7 +1649,6 @@ export const SmartChipKit = [
   SmartChipPlugin.configure({ inputRules: [SmartChipRules.paste()] }),
   nodeView({
     component: SmartChipElement,
-    hydrate: 'eager',
     type: SmartChipPlugin.key,
   }),
 ] as const;

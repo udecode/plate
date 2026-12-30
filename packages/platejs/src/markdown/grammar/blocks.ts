@@ -90,7 +90,7 @@ const MARKS = /(?:#{1,6}|\*{1,3}|_{1,3}|\+|([-=`~])\1?)(?![^\r\n])/y;
 const CELLS = /(?:^\|)?[ \t]*:?-+:?[ \t]*(?:\||$)/gy;
 const SIDES: readonly Side[] = [null, 'left', 'right', 'center'];
 /** Nothing has to follow, so an item may hold a check and no text yet. */
-const TASK = /^\[([ xX])\](?:[ \t\n]+|$)/;
+const TASK = /^\[([ \txX])\](?:[ \t\n]+|$)/;
 
 /** HTML names that start a block in CommonMark. */
 const BLOCK_NAMES =
@@ -347,7 +347,7 @@ export const parseBlocks = (
 
       if (task) {
         cut(head, task[0].length);
-        block.checked = task[1] !== ' ';
+        block.checked = task[1] === 'x' || task[1] === 'X';
       }
     } else if (kind === 'quote') {
       block.to = lastEol;

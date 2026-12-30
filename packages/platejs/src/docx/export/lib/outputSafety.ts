@@ -1,6 +1,13 @@
 import { throwIfDocxAborted } from '../../internal/abort';
 import { docxUnsupportedContent } from '../../internal/diagnostics';
 import {
+  decideUrl,
+  isCanonicalBlobUri,
+  isScriptCapableUrl,
+  isScriptUrl,
+  type ResolvedDocxImage,
+} from '../../internal/docxCodec';
+import {
   type BoundedDocxPackage,
   DEFAULT_DOCX_IMPORT_LIMITS,
   DocxPackageError,
@@ -8,31 +15,24 @@ import {
   resolveDocxImportLimits,
 } from '../../internal/docxPackage';
 import {
-  decideUrl,
-  isCanonicalBlobUri,
-  isScriptCapableUrl,
-  isScriptUrl,
-} from '../../internal/listAndTableHelpers.internal';
-import {
   contentTypeFor,
   decodeXml,
   DocxParts,
   readContentTypes,
 } from '../../internal/packageParts';
 import {
+  collectHiddenStyleInfo,
   describeDocxSourceViolation,
   detectRasterType,
+  elementHasHiddenText,
   findDocxSourceViolations,
   isDocxHyperlinkTarget,
-} from '../../internal/sourceEligibility';
-import {
-  collectHiddenStyleInfo,
-  elementHasHiddenText,
-} from '../../internal/sourceEnvelope';
+  isHiddenWordProperty,
+} from '../../internal/source';
 import type { DocxDiagnostic, DocxErrorDiagnostic } from '../../internal/types';
 import * as X from '../../internal/xmlTree';
+import type { DocxBlobSource } from './exportDocx';
 import { fetchSafeRemoteDocxImage } from './remoteImageFetch.internal';
-import { isHiddenWordProperty } from './sourceXmlHelpers.internal';
 
 const WORD_RASTER_EXTENSIONS = new Map<string, string>([
   ['image/bmp', 'bmp'],
@@ -125,23 +125,9 @@ const getImageDimensions = (
   return { height: 100, width: 100 };
 };
 
-export type ResolvedDocxImage = Readonly<{
-  bytes: Uint8Array;
-  extension: string;
-  height: number;
-  mimeType: string;
-  width: number;
-}>;
 export type DocxImageResolution =
   | Readonly<{ image: ResolvedDocxImage; ok: true }>
   | Readonly<{ ok: false; reason: string; unsafeScript: boolean }>;
-/** Reader for resolving stored media URIs during DOCX export. */
-export type DocxBlobSource = Readonly<{
-  read(
-    uri: string,
-    options?: Readonly<{ signal?: AbortSignal }>
-  ): Promise<Uint8Array | null>;
-}>;
 
 const imageFail = (
   reason: string,

@@ -8,7 +8,7 @@ import {
   ExternalLinkIcon,
   ShieldCheckIcon,
 } from 'lucide-react';
-import { nodeText, valueGet, hasPlugin } from 'platejs';
+import { hasPlugin, isElementNode, type NodeJSON, valueOf } from 'platejs';
 import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
 import { useEditor } from 'platejs/react';
 import type * as React from 'react';
@@ -31,6 +31,9 @@ import {
 } from '@/registry/components/editor/page-ai-menu-model';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 export type { PageAiMenuProps };
 
 type PageAiEditor = ReturnType<typeof useEditor>;
@@ -42,7 +45,7 @@ const serializePage = (editor: PageAiEditor): string => {
     if (result.ok) return result.data;
   }
 
-  return valueGet(editor)
+  return valueOf(editor)
     .children.map((node) => nodeText(node))
     .filter(Boolean)
     .join('\n\n');

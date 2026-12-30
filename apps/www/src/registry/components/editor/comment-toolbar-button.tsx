@@ -8,27 +8,16 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  createView,
-  getEditorRuntimeOwner,
-  type NamedRootKey,
-  type NodeKey,
-  type Range,
-  rangeStart,
-  selectionRoot,
-  focusEditor,
-  getEditableElement,
-  resolveDOMNode,
-  scrollEditorIntoView,
-  selectionGet,
-  selectionSet,
+  ends,
+  getPluginStore,
   hasPlugin,
+  type NodeKey,
   pluginShortcuts,
+  select,
+  selectionOf,
+  type Span,
 } from 'platejs';
-import {
-  AuthoredPlugin,
-  authoredView,
-  authoredViewBlocks,
-} from 'platejs/authored';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import type { CommentThread } from 'platejs/comments';
 import {
   commentsAttachment,
@@ -45,11 +34,16 @@ import {
   usePendingComment,
 } from 'platejs/comments/react';
 import {
+  focusEditor,
+  getEditableElement,
+  resolveDOMNode,
+  scrollEditorIntoView,
+} from 'platejs/dom';
+import {
   type Editor,
   Plate,
   useEditor,
   useEditorSelector,
-  useRootEditor,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -81,11 +75,11 @@ type CommentFilter = 'all' | 'mine' | 'open' | 'resolved';
 type CommentTarget =
   | Readonly<{
       blockKey: NodeKey;
-      range: Range | null;
+      range: Span | null;
       status: 'attached';
       type: 'preview-block';
     }>
-  | Readonly<{ range: Range; status: 'attached'; type: 'change' | 'range' }>
+  | Readonly<{ range: Span; status: 'attached'; type: 'change' | 'range' }>
   | Readonly<{
       status: 'accepted' | 'contested' | 'deleted' | 'rejected' | 'unavailable';
     }>;
@@ -99,9 +93,11 @@ const TARGET_LABELS: Record<CommentTarget['status'], string> = {
   unavailable: 'Target unavailable in this view',
 };
 
-const isPreviewing = (editor: Editor) =>
-  hasPlugin(editor, AuthoredPlugin) &&
-  authoredView(editor).preview !== undefined;
+const isPreviewing = (editor: Editor) => {
+  if (!hasPlugin(editor, AuthoredPlugin)) return false;
+  const view = authoredView(editor);
+  return view.mode === 'accepted' || view.mode === 'original';
+};
 
 const readCommentTarget = (
   editor: Editor,
@@ -117,27 +113,6 @@ const readCommentTarget = (
   if (attachment?.type === 'change') {
     if (attachment.status === 'pending') {
       if (previewing) {
-        if (hasPlugin(editor, AuthoredPlugin)) {
-          const blocks = authoredViewBlocks(
-            editor,
-            attachment.activeChangeId
-              ? { changeId: attachment.activeChangeId }
-              : attachment.groupId
-                ? { groupId: attachment.groupId }
-                : { changeId: attachment.id }
-          );
-          const block = blocks.find((item) => item.ranges.length > 0);
-
-          if (block) {
-            return {
-              blockKey: block.key,
-              range: block.ranges[0] ?? null,
-              status: 'attached',
-              type: 'preview-block',
-            };
-          }
-        }
-
         return { status: 'unavailable' };
       }
       const range = attachment.ranges[0];
@@ -145,7 +120,10 @@ const readCommentTarget = (
         ? { range, status: 'attached', type: 'change' }
         : { status: 'unavailable' };
     }
-    return { status: attachment.status };
+    return {
+      status:
+        attachment.status === 'withdrawn' ? 'unavailable' : attachment.status,
+    };
   }
   return { status: 'unavailable' };
 };
@@ -154,22 +132,10 @@ const readStoredRange = (editor: Editor, id: string, target: CommentTarget) => {
   if (target.status !== 'attached') return undefined;
   if (target.type === 'preview-block') return undefined;
   if (target.type === 'change') return target.range;
-  let owner: Editor;
-  try {
-    owner = getEditorRuntimeOwner(editor);
-  } catch {
-    return target.range;
-  }
-  const storedView = isPreviewing(owner)
-    ? createView(owner, {
-        authored: { intent: 'edit' },
-        readOnly: true,
-      })
-    : owner;
-  const attachment = commentsAttachment(storedView, id);
+  const attachment = commentsAttachment(editor, id);
   return attachment?.type === 'range' && attachment.status === 'attached'
     ? attachment.range
-    : undefined;
+    : target.range;
 };
 
 /** Starts a comment on the selection; renders the comment icon when given no children. */
@@ -185,7 +151,7 @@ export function CommentToolbarButton({
   const syncApi = getOptionalSyncApi(editor);
   const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const hasSelection = useEditorSelector(
-    (innerEditor) => selectionGet(innerEditor) !== null,
+    (innerEditor) => selectionOf(innerEditor) !== null,
     { dependsOn: 'selection' }
   );
   const syncReadOnly =
@@ -195,7 +161,9 @@ export function CommentToolbarButton({
   const shortcutProps = useShortcutProps(
     { tooltip: 'Comment' },
     hasPlugin(editor, CommentsPlugin)
-      ? pluginShortcuts(editor, CommentsPlugin).comment?.keys
+      ? pluginShortcuts(editor, CommentsPlugin).find(
+          (shortcut) => shortcut.name === 'comment'
+        )?.keys
       : undefined
   );
 
@@ -226,18 +194,7 @@ export function AllCommentsButton({
   children?: React.ReactNode;
   className?: string;
 } = {}) {
-  const current = useEditor();
-  const readsPage = useEditorSelector(
-    (viewed) => viewed.state.root === undefined,
-    { dependsOn: 'readOnly' }
-  );
-  // A nested root's view, such as a board note's, reads the page's threads as
-  // unavailable, so the dialog reads every thread through the page in the
-  // same presentation.
-  const editor = React.useMemo(
-    () => (readsPage ? current : createView(current, { readOnly: true })),
-    [current, readsPage]
-  );
+  const editor = useEditor();
   if (!hasPlugin(editor, CommentsPlugin)) return null;
 
   return (
@@ -261,8 +218,8 @@ function AllCommentsButtonImpl({
   const [blocked, setBlocked] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
   const [revealing, setRevealing] = React.useState<Readonly<{
-    range: Range;
-    root: NamedRootKey | undefined;
+    range: Span;
+    root: string | undefined;
   }> | null>(null);
   const handleRevealed = React.useCallback(() => {
     setRevealing(null);
@@ -295,18 +252,12 @@ function AllCommentsButtonImpl({
           setOpen(true);
           return;
         }
-        let model: Editor;
-        try {
-          model = getEditorRuntimeOwner(editor);
-        } catch {
-          return;
-        }
-        if (!model.state.readOnly) {
-          model.update((tx) => {
-            selectionSet(tx, range);
+        if (!editor.readOnly) {
+          editor.update((tx) => {
+            select(tx, range);
           });
         }
-        const root = selectionRoot(range) ?? rangeStart(range).root;
+        const { root } = ends(range);
         setRevealing({
           range,
           root: root && root !== 'main' ? root : undefined,
@@ -366,10 +317,10 @@ function RevealSelection({
   root,
 }: {
   onRevealed: () => void;
-  range: Range;
-  root: NamedRootKey | undefined;
+  range: Span;
+  root: string | undefined;
 }) {
-  const editor = useRootEditor(root);
+  const editor = useEditor();
 
   React.useEffect(() => {
     const focusAndSelect = () => {
@@ -387,12 +338,12 @@ function RevealSelection({
         focusEditor(editor);
       }
 
-      if (!editor.state.readOnly) {
+      if (!editor.readOnly) {
         editor.update((tx) => {
-          selectionSet(tx, range);
+          select(tx, range);
         });
       }
-      scrollEditorIntoView(editor, range);
+      void scrollEditorIntoView(editor, range.anchor);
     };
 
     focusAndSelect();
@@ -676,6 +627,17 @@ function AllCommentsDialog({
   );
 }
 
+const subscribeChangeTarget = (editor: Editor, listener: () => void) => {
+  const stopCommit = editor.subscribe(listener);
+  const stopAuthored = hasPlugin(editor, AuthoredPlugin)
+    ? getPluginStore(editor, AuthoredPlugin.key).subscribe(listener)
+    : null;
+  return () => {
+    stopCommit();
+    stopAuthored?.();
+  };
+};
+
 function AllCommentsRow({
   blocked,
   editor,
@@ -695,17 +657,19 @@ function AllCommentsRow({
     (listener: () => void) => {
       const stopAttachments = commentsSubscribeAttachments(editor, listener);
       if (!isChangeTarget) return stopAttachments;
-      const stopCommit = editor.subscribeCommit(listener);
+      const stopTarget = subscribeChangeTarget(editor, listener);
       return () => {
         stopAttachments();
-        stopCommit();
+        stopTarget();
       };
     },
     [editor, isChangeTarget]
   );
-  const previewing = useEditorSelector(editor, isPreviewing, {
-    dependsOn: 'authored',
-  });
+  const previewing = React.useSyncExternalStore(
+    subscribe,
+    () => isPreviewing(editor),
+    () => isPreviewing(editor)
+  );
   const getSnapshot = React.useCallback(
     () => readCommentTarget(editor, id, previewing).status,
     [editor, id, previewing]

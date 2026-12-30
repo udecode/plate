@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const tocValue: Value = (
+export const tocValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={1}>
       <htext>Table of Contents</htext>
@@ -66,7 +66,7 @@ export const tocValue: Value = (
   </fragment>
 );
 
-export const tocPlaygroundValue: Value = (
+export const tocPlaygroundValue: readonly NodeJSON[] = (
   <fragment>
     <htoc>
       <htext />

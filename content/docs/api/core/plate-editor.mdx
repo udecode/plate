@@ -26,11 +26,11 @@ The editor owns document reads, transactions, typed plugin access, DOM services,
 | Name | Type | Description |
 | --- | --- | --- |
 | `id` | `string` | Unique editor instance id. `createEditor` uses the provided `id` or creates one. |
-| `state` | `EditorState` | Current immutable `EditorState` holding document children, roots, selection, schema, and compiled plugins. Read values through flat query helpers (`childrenGet(editor)`, `selectionGet(editor)`, `lastCommitGet(editor)`). |
+| `state` | `EditorState` | Current immutable `EditorState` holding document children, roots, selection, schema, and compiled plugins. Read values through flat query helpers (`valueOf(editor)`, `selectionOf(editor)`, `editor.subscribe(editor)`). |
 | `update` | `Editor['update']` | Transaction entrypoint for document, selection, history, and feature commands. |
 | `can` | `Editor['can']` | Dry-run a transaction callback without mutating state; returns whether a commit would succeed. |
 | `subscribe` | `Editor['subscribe']` | Subscribe to published `Commit` snapshots and receive an unsubscribe function. |
-| `userId` | `string` | The user this editor writes and comments as. It is the `createEditor` `userId`, or the local user, `'local'`, without one, and it stays fixed for the editor's life. On a view made with `createView(editor, { authorId })`, it reads that author. |
+| `userId` | `string` | The user this editor writes and comments as. It is the `createEditor` `userId`, or the local user, `'local'`, without one, and it stays fixed for the editor's life. On a view made with `createEditor(editor, { authorId })`, it reads that author. |
 
 ## Runtime state
 
@@ -38,9 +38,8 @@ React and DOM runtime state is read through Plate runtime APIs. Compiled plugin 
 
 | State       | Read path                                                          | Set by                                                |
 | ----------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
-| composition | `isEditorComposing(editor)`                                   | Plate React composition runtime.                      |
 | focus       | `isEditorFocused(editor)`                                     | Plate React focus runtime.                            |
-| read-only   | `isReadOnly(editor)` | `createEditor`, `<EditorRoot>`, and `<PlateView>`. |
+| read-only   | `editor.readOnly` | `createEditor`, `<EditorRoot>`, and `<PlateView>`. |
 
 ## Plugin access
 
@@ -65,7 +64,7 @@ const PanelPlugin = definePlugin({
   options: { placement: 'right' as 'left' | 'right' },
   build: () => [
     provide(pluginStoreFacet, {
-      initialState: { open: false } satisfies PanelState,
+      initialState: (): PanelState => ({ open: false }),
       key: 'panel',
     }),
   ],
@@ -75,7 +74,7 @@ const editor = createEditor({ plugins: [PanelPlugin] });
 
 if (hasPlugin(editor, PanelPlugin)) {
   const opts = pluginOptions(editor, PanelPlugin);
-  const store = getPluginStore<PanelState>(editor, PanelPlugin);
+  const store = getPluginStore(editor, PanelPlugin);
   const open = store.get('open');
   store.set('open', !open);
 }
@@ -110,7 +109,7 @@ core plugins before user plugins.
 
 ```tsx title="Create a typed editor"
 import { useCreateEditor } from "platejs/react";
-import { BoldPlugin } from "platejs/react";
+import { BoldPlugin } from "platejs";
 
 export function useBasicEditor() {
   return useCreateEditor({
@@ -150,12 +149,8 @@ uses the mounted editor returned by `useEditor()`.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `debugLog` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Log a debug message when debug logging is enabled. |
-| `debugInfo` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Log an info message when the configured log level allows it. |
-| `debugWarn` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Log a warning when the configured log level allows it. |
-| `debugError` | `(editor: Editor, message: string, type?: string, detail?: unknown) => void` | Throw an `EditorError` by default. Configure `DebugPlugin` to change logging or `throwErrors`. |
 | `parseHtml` | `(source: string, editor: Editor, options?: HtmlParseOptions) => HtmlDocumentParseResult \| HtmlSliceParseResult` | Parse one complete semantic HTML document (or one closed insertion slice with `{ slice: true }`) with the installed target. Slices carry `roots` only for content roots a mapping decodes. |
-| `serializeHtml` | `(source: Editor \| DocumentValue \| readonly Descendant[], options?: HtmlSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
+| `serializeHtml` | `(source: Editor \| DocumentJSON \| readonly NodeJSON[], options?: HtmlSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
 | `navigationFeedbackFlashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | Flash a live element or non-collapsed inline range in the calling mounted React view without a document or selection change. |
 | `navigationFeedbackClear` | `() => boolean` | Clear this mounted view's feedback and return whether a target was active. |
 
@@ -169,9 +164,9 @@ the `update` field of `definePlugin`.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `editor.update((tx) => valueReplace(tx, input), policy)` | `(tx: Transaction, input: SnapshotInput) => void` | Replace primary children, named roots, persisted meta, and optionally the selection through one configured Plate update, and add the input's records to the editor's. It refuses any other top-level field. |
-| `editor.update((tx) => nodesInsert(tx, node, options))` | `(tx: Transaction, node: Descendant, options?: NodeInsertNodesOptions) => void` | Insert a node or fragment inside a Plate transaction. |
-| `editor.update((tx) => nodesSet(tx, props, options))` | `(tx: Transaction, props: Partial<Descendant>, options?: NodeSetNodesOptions) => void` | Update matching nodes inside a Plate transaction. |
+| `editor.update((tx) => rootsReplace(tx, input), policy)` | `(tx: Transaction, input: DocumentJSON) => void` | Replace primary children, named roots, persisted meta, and optionally the selection through one configured Plate update, and add the input's records to the editor's. It refuses any other top-level field. |
+| `editor.update((tx) => insertBlocks(tx, node, options))` | `(tx: Transaction, node: NodeJSON, options?: NodeInsertNodesOptions) => void` | Insert a node or fragment inside a Plate transaction. |
+| `editor.update((tx) => setProps(tx, props, options))` | `(tx: Transaction, props: Partial<NodeJSON>, options?: NodeSetNodesOptions) => void` | Update matching nodes inside a Plate transaction. |
 | `editor.update((tx) => marksToggle(tx, key, value))` | `(tx: Transaction, key: string, value?: unknown) => void` | Toggle an inline mark inside a Plate transaction. |
 | `editor.update((tx) => selectionSelect(tx, location))` | `(tx: Transaction, location: Location) => void` | Update the current selection inside a Plate transaction. |
 
@@ -181,7 +176,7 @@ Some core behavior is exposed by routing browser/editor events into the Plate tr
 
 | Surface                | Effect                                                                                                                                                                                                                 |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Product format registry | Compiles codec rules registered with `htmlRule`, `markdownRule`, `docxRule`, and `plainTextRule` into `formatFacet`, then delegates exact `ContentSlice` decoding and encoding to the generic clipboard runtime. |
+| Product format registry | Compiles codec rules registered with `htmlRule`, `markdownRule`, `docxRule`, and `plainTextRule` into `formatFacet`, then delegates exact `Slice` decoding and encoding to the generic clipboard runtime. |
 | Plate change events    | Emits committed node and text change contexts through Plate `on.nodeChange` and `on.textChange`.                                                                                                                       |
 | Plate React runtime    | Handles editable keyboard, composition, focus, read-only, DOM selection export, and decoration refresh behavior.                                                                                                       |
 | `HtmlPlugin`           | Registers HTML codec parsing and serialization used by `parseHtml` and `serializeHtml`. Whole `text/html` browser payload policy stays in `DataTransferFormat`. |
@@ -194,7 +189,7 @@ type returned by your editor factory. Its plugin APIs come from the installed
 plugin tuple, and its document type is `Value`.
 
 ```ts title="Typed editor helper"
-import { BoldPlugin, createEditor } from "platejs/react";
+import { BoldPlugin, createEditor } from "platejs";
 
 const BasicKit = [BoldPlugin] as const;
 
@@ -211,7 +206,7 @@ type BasicEditor = ReturnType<typeof createBasicEditor>;
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'createView', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'facet', 'getEditorRuntimeOwner', 'setEditorReadOnly', 'setEditorViewing', 'EditorError']} />
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'facet']} />
 
 ## Related APIs
 

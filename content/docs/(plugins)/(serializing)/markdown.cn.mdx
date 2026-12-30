@@ -16,8 +16,14 @@ Editor 内转换使用 `MarkdownPlugin`。detached browser、server、worker 与
 ### 已安装的 editor
 
 ```ts
+import {
+  BoldPlugin,
+  createEditor,
+  HeadingPlugin,
+  ParagraphPlugin,
+  rootsReplace,
+} from 'platejs';
 import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
-import { createEditor, valueReplace } from 'platejs';
 
 const editor = createEditor({
   plugins: [ParagraphPlugin, HeadingPlugin, BoldPlugin, MarkdownPlugin],
@@ -26,22 +32,49 @@ const editor = createEditor({
 const result = parseMarkdown('# Hello\n\n**Plate** document', editor);
 
 if (result.ok) {
-  editor.update((tx) => valueReplace(tx, result.document));
+  editor.update((tx) =>
+    rootsReplace(tx, undefined, result.document.children)
+  );
 }
-showDiagnostics(result.diagnostics);
+if (result.diagnostics.length > 0) console.warn(result.diagnostics);
 ```
 
-`parse` 返回完整 `EditorDocumentValue`，包括 mapping 读取的 root，以及 `meta`
+`parse` 返回完整 `DocumentJSON`，包括 mapping 读取的 root，以及 `meta`
 中开头的 [front matter](#front-matter) block。
 Block insertion 使用 `parseSlice`，inline insertion 使用 `parseInline`。两者都返回
-闭合、无 root 的 `ContentSlice`。
+闭合、无 root 的 `Slice`。
 
 ```ts
+import { insertSlice, sliceOf } from 'platejs';
+import { parseMarkdown } from 'platejs/markdown';
+
 const blocks = parseMarkdown('- One\n- Two', editor, { mode: 'slice' });
 const inline = parseMarkdown('Hello **world**', editor, { mode: 'inline' });
 
-if (blocks.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: blocks.slice }); });
-if (inline.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: inline.slice }); });
+if (blocks.ok) {
+  editor.update((tx) =>
+    insertSlice(
+      tx,
+      sliceOf(
+        blocks.slice.content,
+        blocks.slice.openStart,
+        blocks.slice.openEnd
+      )
+    )
+  );
+}
+if (inline.ok) {
+  editor.update((tx) =>
+    insertSlice(
+      tx,
+      sliceOf(
+        inline.slice.content,
+        inline.slice.openStart,
+        inline.slice.openEnd
+      )
+    )
+  );
+}
 ```
 
 `parseInline` 只接受一个 paragraph 的内容；block content 会以
@@ -78,7 +111,7 @@ if (result.ok) downloadMarkdown(result.data);
 
 ```ts
 const result = serializeMarkdown(editor, {
-  document: valueGet(editor),
+  document: valueOf(editor),
   projection: 'accepted',
 });
 ```
@@ -343,9 +376,9 @@ editor 的 value 会重置它的 caret、undo history 与 local field。用 `yam
 ```ts
 import { getMarkdownFrontmatter, serializeMarkdown } from 'platejs/markdown';
 import { parseDocument } from 'yaml';
-import { valueGet } from 'platejs';
+import { valueOf } from 'platejs';
 
-const document = valueGet(editor);
+const document = valueOf(editor);
 const frontmatter = getMarkdownFrontmatter(document);
 
 if (frontmatter?.format === 'yaml') {
@@ -449,7 +482,7 @@ revision 时使用 DOCX review export。参阅
 <ComponentPreview name="vault-bridge-workbench-demo" caption="在 Plate 中输入并观察右侧原始 .md 文件：仅改动所编辑的块，wikilink 保持纯文本写法，且不会向文件写入任何块 ID。" />
 
 ```ts
-import { HeadingPlugin, type EditorDocumentValue } from 'platejs';
+import { HeadingPlugin, type DocumentJSON } from 'platejs';
 import {
   parseMarkdownWithSpans,
   serializeMarkdownPreservingSpans,
@@ -463,15 +496,20 @@ const plugins = [
   }),
 ] as const;
 
-const parsed = parseMarkdownWithSpans(baseText, { plugins });
+export function roundtripMarkdownFile(
+  baseText: string,
+  nextDoc: DocumentJSON
+) {
+  const parsed = parseMarkdownWithSpans(baseText, { plugins });
 
-if (parsed.ok) {
-  const baseDoc: EditorDocumentValue = {
-    ...parsed.document,
+  if (!parsed.ok) return null;
+
+  const baseDoc: DocumentJSON = {
     children: parsed.document.children.map((block, index) => ({
       ...block,
       id: `blk-${index}`,
     })),
+    ...(parsed.document.roots && { roots: parsed.document.roots }),
   };
   const baseSpans = Object.fromEntries(
     parsed.blockSpans.map((span, index) => [
@@ -480,7 +518,7 @@ if (parsed.ok) {
     ])
   );
 
-  const out = serializeMarkdownPreservingSpans({
+  return serializeMarkdownPreservingSpans({
     baseDoc,
     baseSpans,
     baseText,
@@ -525,13 +563,22 @@ Mapping 声明在拥有 node 或 mark 的 plugin 上。大多数 mapping 只是�
 根据 plugin 的 schema 构建 node、转换其 property，并读写其 children。
 
 ```ts
-import { definePlugin, property, schema, schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const CalloutPlugin = definePlugin({ key: 'callout', build() { return [schemaContribution({
-    element: schema.element.textBlock({
-      properties: { tone: property.string() },
-    }),
-  }, 'callout')]; } });
+const CalloutPlugin = definePlugin({
+  key: 'callout',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+          properties: { tone: { kind: 'string' } },
+        },
+      },
+      'callout'
+    ),
+  ],
+});
 ```
 
 这个 mapping 读写 `<callout tone="info">Text</callout>`。
@@ -662,22 +709,24 @@ root 的 block。`encode` 可以返回 Markdown node 数组，这些 node 会作
 写在该 element 的位置。
 
 ```ts
-import { definePlugin, schema, schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const AsidePlugin = definePlugin({ key: 'aside', build() { return [schemaContribution({
-    element: {
-      contentRoots: {
-        body: {
-          content: schema.content.type('paragraph', {
-            default: { type: 'paragraph' },
-            min: 1,
-          }),
-          ownership: 'exclusive',
+const AsidePlugin = definePlugin({
+  key: 'aside',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          void: true,
+        },
+        roots: {
+          body: 'paragraph+',
         },
       },
-      void: 'block',
-    },
-  }, 'aside')]; } });
+      'aside'
+    ),
+  ],
+});
 ```
 
 Markdown 没有表示独立 root 的语法，因此解析这段输出时，这些 block 会被读取为
@@ -809,8 +858,8 @@ violation 会抛出。
 
 | API | Result |
 | --- | --- |
-| `parseMarkdown(source, editorOrOptions, options?)` | 完整 `EditorDocumentValue`，或在 `mode: 'slice'` / `'inline'` 时返回 `ContentSlice`。 |
-| `parseMarkdownWithSpans(source, options)` | 完整 `EditorDocumentValue`，以及 UTF-16 `blockSpans`、`frontmatterSpan` 与 `rawLineEnding`。 |
+| `parseMarkdown(source, editorOrOptions, options?)` | 完整 `DocumentJSON`，或在 `mode: 'slice'` / `'inline'` 时返回 `Slice`。 |
+| `parseMarkdownWithSpans(source, options)` | 完整 `DocumentJSON`，以及 UTF-16 `blockSpans`、`frontmatterSpan` 与 `rawLineEnding`。 |
 | `serializeMarkdown(editorOrDocument, options?)` | `data` 中的 Markdown string。 |
 | `serializeMarkdownPreservingSpans(input)` | 保留未改动源码范围的 Markdown `text`、更新后的 `blockSpans`、`preservedSpanCount`、`rewrittenSpanCount` 与 `fellBackToFresh`。 |
 | `markdownStream(editor, options?)` | 有状态 `MarkdownStream`（`append`、`set`、`finish`、`reset`），用于流式预览与严格最终切片。 |

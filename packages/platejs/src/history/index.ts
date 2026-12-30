@@ -1,19 +1,18 @@
-export * from './coordinator';
 export {
-  createHistoryCapability,
-  history,
-  HistoryPlugin,
-} from './history-plugin';
-export * from './lazy';
-export { History } from './snapshot';
+  createHistoryCoordinator,
+  type HistoryCoordinator,
+  type HistoryCoordinatorAction,
+  type HistoryCoordinatorEntry,
+  type HistoryCoordinatorOptions,
+  type HistoryCoordinatorResult,
+  type HistoryRevealHandler,
+  type HistoryRevealInfo,
+  type HistoryRevealResult,
+} from './coordinator';
+export { HistoryPlugin } from './plugin';
 export {
-  type EditorEffectHistoryReplayContext,
-  type EditorEffectHistoryReplayResult,
-  HISTORY_CAPABILITY_ID,
-  type HistoryConfig,
-  type HistoryJSON,
-  type HistoryOptions,
-  type HistoryReplayOutcomeEvent,
-  type HistorySnapshot,
-  type HistoryState,
-} from './types';
+  createCrossPageRevealHandler,
+  type HistoryAttachmentTarget,
+  waitForHistoryCoordinatorAttachment,
+} from './reveal';
+export type { EditorHistory, HistoryOptions } from '../core/history';

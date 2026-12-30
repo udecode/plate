@@ -1,22 +1,22 @@
 'use client';
 
 import {
+  blockOf,
   definePlugin,
   type Editor,
+  elementOf,
   type ElementNode,
+  ends,
   getPluginStore,
-  isElementNode,
   lifecycleFacet,
   type NodeKey,
-  type Path,
   pluginStoreFacet,
+  point,
   provide,
-  type Range,
-  rangeEdges,
-  nodeGet,
-  nodesBlock,
-  selectionGet,
-  selectionNodeEntries,
+  rangeOf,
+  selectionOf,
+  type Span,
+  type StateStore,
 } from '../../core';
 import { getRootOwner } from '../plugin/aiDraftRuntime.internal';
 import {
@@ -30,6 +30,7 @@ import {
   type AIPluginStatus,
   createAIDraftSession,
 } from '../plugin/aiDraftSession';
+import { isNodeSelection } from '../plugin/aiTree.internal';
 
 type Value = readonly ElementNode[];
 
@@ -107,53 +108,27 @@ const initialState: AIPluginState = {
 };
 
 const resolveAnchorKey = (targetEditor: Editor): NodeKey | null => {
-  const selectedNodes = selectionNodeEntries(targetEditor);
-  const lastSelected = selectedNodes.at(-1);
-
-  if (lastSelected) {
-    return targetEditor.key(lastSelected[0]) ?? null;
+  const selection = selectionOf(targetEditor);
+  if (isNodeSelection(selection)) {
+    return selection.keys.at(-1) ?? null;
   }
-
-  const selection = selectionGet(targetEditor);
 
   if (selection?.kind === 'grid') {
-    const root = selection.root ?? undefined;
-    const paths: readonly Path[] | undefined =
-      'paths' in selection &&
-      Array.isArray((selection as { readonly paths?: unknown }).paths)
-        ? (selection as { readonly paths: readonly Path[] }).paths
-        : undefined;
-    const lastCellPath =
-      paths && paths.length > 0
-        ? paths.at(-1)
-        : [
-            ...selection.tablePath,
-            Math.max(selection.anchorCell[0], selection.focusCell[0]),
-            Math.max(selection.anchorCell[1], selection.focusCell[1]),
-          ];
-    const lastCell = lastCellPath
-      ? nodeGet(targetEditor, lastCellPath, root)
-      : null;
-    if (lastCell && isElementNode(lastCell)) {
-      return targetEditor.key(lastCell) ?? null;
-    }
+    const focusBlk = elementOf(targetEditor, selection.focus);
+    if (focusBlk) return focusBlk.key;
   }
 
-  if (selection) {
-    const [, end] = rangeEdges(selection);
-    const endBlock = nodesBlock(targetEditor, { at: end });
-
-    if (endBlock) {
-      return targetEditor.key(endBlock[0]) ?? null;
-    }
+  const range = rangeOf(selection);
+  if (range) {
+    const { root, to } = ends(range);
+    const endBlock = blockOf(targetEditor, point(to, root));
+    if (endBlock) return endBlock.key;
   }
 
-  const block = nodesBlock(targetEditor);
-
-  return block ? (targetEditor.key(block[0]) ?? null) : null;
+  return blockOf(targetEditor)?.key ?? null;
 };
 
-type AIStore = ReturnType<typeof getPluginStore<AIPluginState>>;
+type AIStore = StateStore<AIPluginState>;
 
 interface AIPluginRuntime {
   activeSessionId: number;
@@ -194,7 +169,7 @@ const getAIPluginRuntime = (editor: Editor): AIPluginRuntime => {
 };
 
 const rootStore = (rt: AIPluginRuntime): AIStore =>
-  (rt.rootStore ??= getPluginStore<AIPluginState>(rt.owner, 'ai'));
+  (rt.rootStore ??= getPluginStore(rt.owner, 'ai') as unknown as AIStore);
 
 /** Reads the current reactive state snapshot for `AIPlugin` on `editor`. */
 export function getAIPluginState(editor: Editor): AIPluginState {
@@ -291,7 +266,7 @@ function reviewDraft(
   editor: Editor,
   action: (session: AIDraftSession) => AIDraftActionResult
 ): AIDraftActionResult {
-  if (editor.state.readOnly) return READ_ONLY_ACTION_RESULT;
+  if (editor.readOnly) return READ_ONLY_ACTION_RESULT;
   const rt = getAIPluginRuntime(editor);
   if (!rt.session) return EMPTY_ACTION_RESULT;
   const result = action(rt.session);
@@ -306,7 +281,7 @@ function reviewDraft(
 
 function closeDraft(editor: Editor, reset: boolean): AIDraftActionResult {
   const rt = getAIPluginRuntime(editor);
-  if (editor.state.readOnly) {
+  if (editor.readOnly) {
     if (rt.session && rt.sessionEditor !== editor) {
       return READ_ONLY_ACTION_RESULT;
     }
@@ -344,7 +319,7 @@ export const aiApply = (
 export const aiDiscard = (editor: Editor): AIDraftActionResult => {
   const rt = getAIPluginRuntime(editor);
 
-  if (editor.state.readOnly) {
+  if (editor.readOnly) {
     return READ_ONLY_ACTION_RESULT;
   }
 
@@ -366,7 +341,7 @@ export const aiDiscard = (editor: Editor): AIDraftActionResult => {
 export const aiFindCommentRange = (
   editor: Editor,
   match: AIDraftCommentMatch
-): Range | null =>
+): Span | null =>
   getAIPluginRuntime(editor).session?.findCommentRange(match) ?? null;
 
 /** Finalizes the active AI stream and lands a reviewable draft or suggestion on `editor`. */
@@ -374,7 +349,7 @@ export const aiFinish = (
   editor: Editor,
   sessionId?: number
 ): AIDraftActionResult => {
-  if (editor.state.readOnly) return READ_ONLY_ACTION_RESULT;
+  if (editor.readOnly) return READ_ONLY_ACTION_RESULT;
   const rt = getAIPluginRuntime(editor);
   const session = activeStream(rt, sessionId);
   if (!session) return EMPTY_ACTION_RESULT;
@@ -393,7 +368,7 @@ export const aiPush = (
   markdownDelta: string,
   sessionId?: number
 ): AIDraftSnapshot | null =>
-  editor.state.readOnly
+  editor.readOnly
     ? null
     : (activeStream(getAIPluginRuntime(editor), sessionId)?.push(
         markdownDelta
@@ -405,7 +380,7 @@ export const aiPushTableCell = (
   record: AIDraftTableCellRecord,
   sessionId?: number
 ): AIDraftActionResult =>
-  editor.state.readOnly
+  editor.readOnly
     ? READ_ONLY_ACTION_RESULT
     : (activeStream(getAIPluginRuntime(editor), sessionId)?.pushTableCell(
         record
@@ -425,7 +400,7 @@ export const aiSet = (
   accumulatedMarkdown: string,
   sessionId?: number
 ): AIDraftSnapshot | null =>
-  editor.state.readOnly
+  editor.readOnly
     ? null
     : (activeStream(getAIPluginRuntime(editor), sessionId)?.set(
         accumulatedMarkdown
@@ -464,7 +439,7 @@ export const aiShow = (
 ): boolean => {
   const rt = getAIPluginRuntime(editor);
 
-  if (editor.state.readOnly) return false;
+  if (editor.readOnly) return false;
 
   const anchorKey =
     options?.anchorKey ??
@@ -490,7 +465,7 @@ export const aiStart = (
 ): AIPluginStartResult => {
   const rt = getAIPluginRuntime(editor);
 
-  if (editor.state.readOnly) {
+  if (editor.readOnly) {
     return READ_ONLY_START_RESULT;
   }
 
@@ -551,12 +526,10 @@ export const aiStop = (
   const rt = getAIPluginRuntime(editor);
   const session = activeStream(rt, sessionId);
   if (!session) return EMPTY_ACTION_RESULT;
-  if (editor.state.readOnly && rt.sessionEditor !== editor) {
+  if (editor.readOnly && rt.sessionEditor !== editor) {
     return READ_ONLY_ACTION_RESULT;
   }
-  const result = editor.state.readOnly
-    ? READ_ONLY_ACTION_RESULT
-    : session.stop();
+  const result = editor.readOnly ? READ_ONLY_ACTION_RESULT : session.stop();
   syncAfterFinalize(rt, result);
   return result;
 };
@@ -592,7 +565,7 @@ export const AIPlugin = definePlugin({
       mount: ({ editor }) => {
         const rt = getAIPluginRuntime(editor);
         if (editor !== rt.owner) return undefined;
-        const state = getPluginStore<AIPluginState>(editor, 'ai');
+        const state = getPluginStore(editor, 'ai') as unknown as AIStore;
         if (rt.rootStore && rt.rootStore !== state) {
           state.set(rt.rootStore.get());
         }

@@ -6,14 +6,17 @@ import {
   ItalicIcon,
   MoreHorizontalIcon,
 } from 'lucide-react';
-import type { Descendant, Editor as PlateEditor, Value } from 'platejs';
+import {
+  BoldPlugin,
+  type Editor as PlateEditor,
+  ItalicPlugin,
+  type NodeJSON,
+} from 'platejs';
 import { authoredSetView, authoredView } from 'platejs/authored';
 import { commentsApplyRemote, encodeCommentAnchor } from 'platejs/comments';
 import {
-  BoldPlugin,
   createEditor,
   EditorRoot,
-  ItalicPlugin,
   useEditor,
   useEditorSelector,
 } from 'platejs/react';
@@ -77,7 +80,7 @@ function MoreMenu() {
   const { browse, disabled, input } = useImportFilePicker();
   const suggesting = useEditorSelector(
     (current) => authoredView(current).intent === 'propose',
-    { dependsOn: 'authored' }
+    {}
   );
   const [open, setOpen] = React.useState(false);
 
@@ -167,7 +170,7 @@ export default function ExportDemo() {
   );
 }
 
-const paragraph = (...children: Descendant[]) => ({
+const paragraph = (...children: NodeJSON[]) => ({
   children,
   type: 'paragraph',
 });
@@ -176,7 +179,7 @@ const heading = (level: number, text: string) => ({
   level,
   type: 'heading',
 });
-const bullet = (...children: Descendant[]) => ({
+const bullet = (...children: NodeJSON[]) => ({
   ...paragraph(...children),
   indent: 1,
   listType: 'bulleted',
@@ -202,7 +205,7 @@ const mayaEdit = (kind: 'delete' | 'insert', text: string) => ({
 });
 
 const residency = 'EU data residency';
-const launchBrief: Value = [
+const launchBrief: readonly NodeJSON[] = [
   heading(1, 'Q3 Launch Brief'),
   paragraph(
     { text: 'Launch moves to ' },
@@ -262,14 +265,16 @@ function createBriefEditor() {
   const path = [3, 0];
   const createdAt = '2026-12-18T10:05:00.000Z';
 
+  const anchor = editor.doc.point(path, 0);
+  const focus = editor.doc.point(path, residency.length);
+
   commentsApplyRemote(editor, {
     upserts: [
       {
         anchor:
-          encodeCommentAnchor(editor, {
-            anchor: { offset: 0, path },
-            focus: { offset: residency.length, path },
-          }) ?? undefined,
+          (anchor && focus
+            ? encodeCommentAnchor(editor, { anchor, focus })
+            : null) ?? undefined,
         thread: {
           createdAt,
           excerpt: residency,

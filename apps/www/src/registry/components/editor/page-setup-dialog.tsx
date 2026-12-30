@@ -7,7 +7,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
 } from 'lucide-react';
-import { hasPlugin, indexGet } from 'platejs';
+import { hasPlugin } from 'platejs';
 import type {
   LineNumberRestartMode,
   PageColumns,
@@ -43,7 +43,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 import {
-  pageChromeSectionBreaksIndex,
+  readPageChromeSectionBreaks,
   refreshPageChrome,
 } from './page-chrome-plugin';
 
@@ -280,8 +280,7 @@ export function PageSetupDialogContent({
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const disabled = saving || readOnly;
   const hasSections = Boolean(
-    editor &&
-    indexGet(editor, pageChromeSectionBreaksIndex, root ?? 'main').length > 0
+    editor && readPageChromeSectionBreaks(editor, root ?? 'main').length > 0
   );
 
   // Move initial dialog auto-focus off the first segmented tab onto the dialog

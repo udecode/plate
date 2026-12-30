@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const nodeSelectionValue: Value = (
+export const nodeSelectionValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>节点选择</hheading>
     <hp>

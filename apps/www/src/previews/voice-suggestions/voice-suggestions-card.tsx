@@ -15,7 +15,7 @@ import {
   TypeIcon,
   XIcon,
 } from 'lucide-react';
-import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
+import { useActiveAuthored, useAuthoredChanges } from 'platejs/authored/react';
 import type { DocId } from 'platejs/labs/workspace';
 import { useEditorSelector } from 'platejs/react';
 import * as React from 'react';
@@ -643,8 +643,8 @@ export function VoiceNoteCard({
   note: VoiceNoteRecord;
   onReveal: (changeId: string) => void;
 }>) {
-  const { activeId } = useActiveAuthored();
-  const groups = useAuthoredGroups();
+  const activeId = useActiveAuthored()?.id ?? null;
+  const groups = useAuthoredChanges();
   const currentGroupId = highlightCurrent
     ? activeId && groups.some((group) => group.id === activeId)
       ? activeId
@@ -656,7 +656,6 @@ export function VoiceNoteCard({
         readVoiceSuggestionStatus(editor, suggestion)
       ),
     {
-      dependsOn: ['document', 'authored'],
       equalityFn: (left, right) => left.join(',') === right.join(','),
     }
   );
@@ -704,7 +703,7 @@ export function VoiceNoteCard({
   const speakingCss = speakingChangeIds
     .map((id) => {
       const escaped = id.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
-      return `[data-slot="voice-suggestions-demo"] [data-editor-authored-change][data-editor-authored-groups~="${escaped}"]{background-color:color-mix(in oklab,var(--color-red-500) 20%,var(--background))!important;box-shadow:0 0 0 1.5px color-mix(in oklab,var(--color-red-500) 55%,transparent);border-radius:3px;}`;
+      return `[data-slot="voice-suggestions-demo"] [data-suggestion~="${escaped}"]{background-color:color-mix(in oklab,var(--color-red-500) 20%,var(--background))!important;box-shadow:0 0 0 1.5px color-mix(in oklab,var(--color-red-500) 55%,transparent);border-radius:3px;}`;
     })
     .join('');
 

@@ -2,13 +2,20 @@
 
 import { cn } from 'cn';
 import { ChevronRightIcon } from 'lucide-react';
-import { DetailsPlugin, DetailsSummaryPlugin, detailsSetOpen } from 'platejs';
+import {
+  type BaseDetailsViewState,
+  DetailsPlugin,
+  type DetailsSummaryElement as DetailsSummaryElementNode,
+  DetailsSummaryPlugin,
+  detailsSetOpen,
+} from 'platejs';
 import {
   type EditorElementProps,
   EditorElement,
-  useEditor,
-  useViewStore,
   nodeView,
+  SlotSlice,
+  useScope,
+  useViewStore,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -16,18 +23,15 @@ import { Button } from '@/components/ui/button';
 import { headingVariants } from '@/registry/components/editor/heading';
 import { observeResize } from '@/registry/lib/resize-observer';
 
-export function DetailsElement(
-  props: EditorElementProps<typeof DetailsPlugin>
-) {
-  const { element, slots } = props;
-  const editor = useEditor();
-  const detailsKey = editor.key(element);
-  const open = useViewStore(
-    DetailsPlugin,
-    (state) =>
-      detailsKey !== undefined &&
-      (state.openKeys.has(detailsKey) || state.openKeys.has(String(detailsKey)))
-  );
+export function DetailsElement(props: EditorElementProps) {
+  const { element, nodeKey: detailsKey } = props;
+  const scope = useScope();
+  const open = useViewStore(DetailsPlugin, (state) => {
+    const { openKeys } = state as Partial<BaseDetailsViewState>;
+    return Boolean(
+      openKeys?.has(detailsKey) || openKeys?.has(String(detailsKey))
+    );
+  });
   const bodyId = React.useId();
   const { titleRef, toggleRef } = useToggleOnFirstLine();
 
@@ -54,10 +58,7 @@ export function DetailsElement(
               variant="ghost"
               onClick={(event) => {
                 event.preventDefault();
-
-                if (detailsKey !== undefined) {
-                  detailsSetOpen(editor, detailsKey, !open);
-                }
+                detailsSetOpen(scope, detailsKey, !open);
               }}
               onMouseDown={(event) => {
                 event.preventDefault();
@@ -73,29 +74,11 @@ export function DetailsElement(
             </Button>
           </span>
 
-          {slots.children({ from: 0, to: 0 })}
+          <SlotSlice from={0} to={1} />
         </div>
 
         <div hidden={!open} id={bodyId}>
-          {element.children.length > 1
-            ? slots.contentBoundary({
-                copyPolicy: 'model',
-                mounted: open,
-                onMaterialize: () => {
-                  if (detailsKey !== undefined) {
-                    detailsSetOpen(editor, detailsKey, true);
-                  }
-                },
-                reason: 'app-collapse',
-                renderPlaceholder: () => null,
-                scope: {
-                  from: 1,
-                  to: element.children.length - 1,
-                  type: 'children',
-                },
-                selectionPolicy: 'skip',
-              })
-            : null}
+          {element.children.length > 1 ? <SlotSlice from={1} /> : null}
         </div>
       </div>
     </EditorElement>
@@ -173,13 +156,13 @@ function firstLineExtent(container: HTMLElement) {
 }
 
 export function DetailsSummaryElement(
-  props: EditorElementProps<typeof DetailsSummaryPlugin>
+  props: EditorElementProps<DetailsSummaryElementNode>
 ) {
   const { level } = props.element;
   return (
     <EditorElement
       {...props}
-      as={level ? `h${level}` : 'div'}
+      as={level ? (`h${level}` as const) : 'div'}
       className={cn(
         'editor-detailsSummary min-h-6 font-medium',
         level && headingVariants({ level }),
@@ -195,13 +178,11 @@ export const DetailsKit = [
   DetailsSummaryPlugin,
   nodeView({
     component: DetailsSummaryElement,
-    hydrate: 'eager',
     type: DetailsSummaryPlugin.key,
   }),
   DetailsPlugin,
   nodeView({
     component: DetailsElement,
-    hydrate: 'eager',
     type: DetailsPlugin.key,
   }),
 ] as const;

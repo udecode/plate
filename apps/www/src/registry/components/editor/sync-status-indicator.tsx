@@ -7,13 +7,14 @@ import {
   RefreshCwIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
+import { hasPlugin } from 'platejs';
 import { PlateView, useEditor, useOptionalEditor } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
+import { SyncPlugin, syncRestart } from 'platejs/sync';
+import { useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { editorViewFeatures } from '@/registry/components/editor/editor';
 
 import {
   ArtifactStatusDot,
@@ -52,11 +53,13 @@ export function SyncStatusIndicator({
 }: SyncStatusIndicatorProps) {
   const contextEditor = useOptionalEditor();
   const resolvedEditor = editor ?? contextEditor ?? undefined;
-  const syncApi = useSyncApi(resolvedEditor);
-  const status = useSyncStatus(syncApi ? (resolvedEditor ?? null) : null);
+  const hasSync = Boolean(
+    resolvedEditor && hasPlugin(resolvedEditor, SyncPlugin)
+  );
+  const status = useSyncStatus(hasSync ? (resolvedEditor ?? null) : null);
   const [recovering, setRecovering] = React.useState(false);
 
-  if (!syncApi) {
+  if (!hasSync || !resolvedEditor) {
     return (
       <div
         className={cn('inline-flex flex-wrap items-center gap-1.5', className)}
@@ -91,31 +94,27 @@ export function SyncStatusIndicator({
     );
   }
 
-  const connected = status.connection === 'connected';
+  const connected = status.connection === 'live';
   const stopped = status.connection === 'stopped';
-  const isProtocolStop = stopped && status.stoppedReason === 'protocol';
-  const isUnservableStop = stopped && status.stoppedReason === 'unservable';
+  const isProtocolStop = stopped && status.error === 'protocol';
+  const isUnservableStop = stopped && status.error === 'unservable';
   const destructive =
-    (stopped && !isProtocolStop) ||
-    status.connection === 'offline' ||
-    (connected && status.stalled);
+    (stopped && !isProtocolStop) || status.connection === 'offline';
   const statusLabel =
-    status.connection === 'connected'
-      ? status.stalled
-        ? 'Stalled'
-        : status.unsent > 0
-          ? `Syncing (${status.unsent})`
-          : 'Synced'
+    status.connection === 'live'
+      ? status.pending > 0
+        ? `Syncing (${status.pending})`
+        : 'Synced'
       : status.connection === 'offline'
         ? 'Offline'
-        : status.connection === 'opening'
+        : status.connection === 'loading'
           ? 'Opening'
           : status.connection === 'stopped'
             ? isProtocolStop
               ? 'Update available'
               : isUnservableStop
                 ? 'Read-only'
-                : `Stopped (${status.stoppedReason})`
+                : `Stopped (${status.error ?? 'unknown'})`
             : 'Connecting';
   const accessLabel =
     status.access === 'read'
@@ -128,7 +127,7 @@ export function SyncStatusIndicator({
     if (recovering) return;
     setRecovering(true);
     try {
-      await syncApi.recover();
+      await syncRestart(resolvedEditor);
     } finally {
       setRecovering(false);
     }
@@ -148,7 +147,7 @@ export function SyncStatusIndicator({
             ? 'danger'
             : isProtocolStop || isUnservableStop
               ? 'warning'
-              : connected && status.unsent === 0
+              : connected && status.pending === 0
                 ? 'success'
                 : 'neutral'
         }
@@ -237,40 +236,39 @@ export function SyncCanvasViewport({
   syncEnabled,
 }: SyncCanvasViewportProps) {
   const editor = useEditor();
-  const syncApi = useSyncApi(editor);
-  const status = useSyncStatus(syncApi ? editor : null);
+  const hasSync = hasPlugin(editor, SyncPlugin);
+  const status = useSyncStatus(hasSync ? editor : null);
   const [recovering, setRecovering] = React.useState(false);
 
   const isStopped = Boolean(
-    syncEnabled && syncApi && status.connection === 'stopped'
+    syncEnabled && hasSync && status.connection === 'stopped'
   );
-  const isUnservable = isStopped && status.stoppedReason === 'unservable';
+  const isUnservable = isStopped && status.error === 'unservable';
   const isBlockingStop = isStopped && !isUnservable;
   const isWaiting = Boolean(
     syncEnabled &&
-    syncApi &&
+    hasSync &&
     !isStopped &&
     !hasContent &&
-    status.connection !== 'connected'
+    status.connection !== 'live'
   );
 
   const handleRecover = async () => {
-    if (!syncApi || recovering) return;
+    if (!hasSync || recovering) return;
     setRecovering(true);
     try {
-      await syncApi.recover();
+      await syncRestart(editor);
     } finally {
       setRecovering(false);
     }
   };
 
   const message =
-    messages[status.stoppedReason ?? ''] ??
+    messages[status.error ?? ''] ??
     'Live sync stopped unexpectedly. Recover to reconnect.';
 
   const editorNode = (
     <PlateView
-      features={editorViewFeatures}
       aria-label={ariaLabel}
       className={cn(
         contentClassName,
@@ -320,7 +318,7 @@ export function SyncCanvasViewport({
             cardClassName
           )}
           data-slot={recoverySlot}
-          data-sync-stopped={status.stoppedReason}
+          data-sync-stopped={status.error ?? undefined}
           role="status"
         >
           <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-xl border bg-card p-6 text-center shadow-xs">
@@ -335,7 +333,7 @@ export function SyncCanvasViewport({
                 {message}
               </p>
             </div>
-            {status.stoppedReason === 'protocol' ? (
+            {status.error === 'protocol' ? (
               <Button
                 className="extend-touch-target gap-1.5"
                 data-sync-action="canvas-refresh"

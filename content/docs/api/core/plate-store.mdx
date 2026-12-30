@@ -21,11 +21,11 @@ Hooks use the editor selected by the nearest `PlateView`, `EditorRoot`, or `Plat
 
 ```tsx
 import { useEditorSelector } from 'platejs/react';
-import { childrenGet } from 'platejs';
+import { valueOf } from 'platejs';
 
 export function EditorStatus() {
   const count = useEditorSelector(
-    (editor) => childrenGet(editor).length,
+    (editor) => valueOf(editor).children.length,
     { dependsOn: 'document' }
   );
 
@@ -35,11 +35,10 @@ export function EditorStatus() {
 
 ## Container and lifetime
 
-`useEditorContainerRef()` returns the matching `EditorContainer` ref. Its
-`current` value is `null` before mount and after unmount. Use it to anchor
-editor UI to its container; it does not identify the editable DOM element.
+Use `getEditableElement(editor)` from `platejs/dom` to read the mounted editable
+DOM element. It returns `null` before mount and after unmount.
 
-`useEditableRef()` returns the matching view's `PlateView` element ref. Its
+`getEditableElement()` returns the matching view's `PlateView` element ref. Its
 `current` value is `null` before mount. Use it to read the DOM selection or position UI against the text,
 as the copied floating toolbar does. In a plugin's
 [`caret` slot](/docs/toolbar#act-where-the-caret-is) it is the `PlateView` of the view that
@@ -56,7 +55,8 @@ descriptor infer the state keys and selector result.
 
 ```tsx
 import { pluginStoreFacet, provide } from 'platejs';
-import { definePlugin, usePluginStore } from 'platejs/react';
+import { definePlugin } from 'platejs';
+import { usePluginStore } from 'platejs/react';
 
 export const PanelPlugin = definePlugin({ key: 'panel', build() { return [provide(pluginStoreFacet, { key: 'panel', initialState: { open: false } })]; } });
 
@@ -80,17 +80,17 @@ reads the current value.
 ## Focus history
 
 `useEditorFocused()` reads whether the current editable has focus.
-`useFocusedLast()` reads whether the provider's editor was last focused in its
+`useEditorFocused()` reads whether the provider's editor was last focused in its
 owning document. It stays `true` while a toolbar input has focus and becomes
 `false` when another editor in that document receives focus or the focused view
 unmounts. Editors in separate documents keep independent focus history, and
 matching editor IDs do not make their instances equivalent.
 
 ```tsx
-import { useFocusedLast } from 'platejs/react';
+import { useEditorFocused } from 'platejs/react';
 
 export function EditorTools() {
-  const focusedLast = useFocusedLast();
+  const focusedLast = useEditorFocused();
 
   return <div hidden={!focusedLast}>Editor tools</div>;
 }
@@ -103,10 +103,10 @@ active editor.
 
 ## Explicit editors
 
-Use `<Plate editor={editor}>` to bind UI to an existing editor; `editor={null}` represents no target. This provider creates no document, history, or editable view. When `editor` is a mounted view from `useEditor()` inside an `EditorRoot`, `useEditorContainerRef()`, `useEditableRef()`, and `useRootEditor(root?)` read that mounted target live. To retain a concrete editor type in selectors without subscribing to provider context, use `useEditorSelector(editor, selector, options?)`, `usePluginStore(editor, Plugin, keyOrSelector, options?)`, or `useViewStore(editor, Plugin, keyOrSelector, options?)`. Pass the mounted view from `useEditor()` when external UI must share an `EditorRoot`'s view store; a headless model editor reads the base view store.
+Use `<Plate editor={editor}>` to bind UI to an existing editor; `editor={null}` represents no target. This provider creates no document, history, or editable view. When `editor` is a mounted view from `useEditor()` inside an `EditorRoot`, `useEditor()` reads that mounted target live. To retain a concrete editor type in selectors without subscribing to provider context, use `useEditorSelector(selector, { editor })`, `usePluginStore(editor, Plugin, keyOrSelector, options?)`, or `useViewStore(editor, Plugin, keyOrSelector, options?)`. Pass the mounted view from `useEditor()` when external UI must share an `EditorRoot`'s view store; a headless model editor reads the base view store.
 
 `useEditorReadOnly()` reads the selected view's current permission. A captured view rejects writes after unmount. Views of one model share document content, plugin stores, and undo history.
 
 ## Exports
 
-<ApiReference entrypoint="platejs/react" symbols={['useEditor', 'useOptionalEditor', 'useEditorSelector', 'usePluginStore', 'useViewStore', 'useStateFieldValue', 'useSetStateField', 'useFocusedLast']} />
+<ApiReference entrypoint="platejs/react" symbols={['useEditor', 'useOptionalEditor', 'useEditorSelector', 'usePluginStore', 'useViewStore', 'usePluginStore', 'getPluginStore', 'useEditorFocused']} />

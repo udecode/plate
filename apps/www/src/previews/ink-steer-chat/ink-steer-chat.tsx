@@ -11,7 +11,7 @@ import {
   RotateCcwIcon,
   Undo2Icon,
 } from 'lucide-react';
-import { historySnapshot, undo } from 'platejs';
+import { type Editor, historyOf } from 'platejs';
 import { inkRemove } from 'platejs/labs/ink';
 import {
   InkPlugin,
@@ -77,6 +77,15 @@ const MODE_ACTION: Readonly<Record<CanvasMode, string>> = {
   select: 'Switch to Draw',
 };
 
+const readUndoIds = (editor: Editor): readonly string[] => {
+  const saved = historyOf(editor)?.save();
+  if (!saved) return [];
+  const parsed = JSON.parse(saved) as {
+    undo?: ReadonlyArray<Readonly<{ id: string }>>;
+  };
+  return (parsed.undo ?? []).map((entry) => entry.id);
+};
+
 function InkSteerChat({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
   const { canUndo } = useEditorHistory({ editor });
@@ -96,10 +105,9 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     equalityFn: (a, b) => JSON.stringify(a) === JSON.stringify(b),
   });
   const pendingCount = useEditorSelector(countPendingSteer);
-  const undoIds = useEditorSelector(
-    (current) => historySnapshot(current).undos.map((entry) => entry.id),
-    { equalityFn: (a, b) => a.join(',') === b.join(',') }
-  );
+  const undoIds = useEditorSelector(readUndoIds, {
+    equalityFn: (a, b) => a.join(',') === b.join(','),
+  });
 
   const mode: CanvasMode = tool ? 'draw' : commenting ? 'comment' : 'select';
   const erasing = tool?.type === 'erase';
@@ -151,7 +159,11 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     const markIds = cleared.flatMap((target) => target.markIds);
     const sections = new Set(cleared.map((target) => target.section));
 
-    inkRemove(editor, markIds);
+    if (markIds.length > 0) {
+      editor.update((tx) => {
+        inkRemove(tx, markIds);
+      });
+    }
     setComments((current) => current.filter((it) => !sections.has(it)));
     if (cleared.length === targets.length && note === DEFAULT_STEER_NOTE) {
       setNote('');
@@ -224,7 +236,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
         note: activeNote,
         outcome,
         targets,
-        undoEntryId: historySnapshot(editor).undos.at(-1)?.id,
+        undoEntryId: readUndoIds(editor).at(-1),
       },
     ]);
     if (!outcome.scriptedFallback) setComments([]);
@@ -268,7 +280,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
             className={ICON_BTN}
             disabled={!canUndo}
             type="button"
-            onClick={() => undo(editor)}
+            onClick={() => historyOf(editor)?.undo()}
           >
             <Undo2Icon className="size-3.5" />
           </button>
@@ -488,7 +500,7 @@ export function InkSteerChatDemo() {
 
   return (
     <div className="h-full overflow-hidden" data-slot="ink-steer-chat-demo">
-      <EditorRoot key={run} authored={{ intent: 'edit' }} editor={editor}>
+      <EditorRoot key={run} editor={editor}>
         <InkSteerChat onReset={reset} />
       </EditorRoot>
     </div>

@@ -1,12 +1,11 @@
 import {
-  type CodecEntry,
   definePlugin,
   docxRule,
-  type ElementOf,
+  type ElementNode,
   htmlRule,
+  type Json,
   markdownRule,
   plainTextRule,
-  property,
   schemaContribution,
 } from 'platejs';
 
@@ -103,26 +102,17 @@ export const BaseWebBookmarkPlugin = definePlugin<{
       schemaContribution(
         {
           element: {
-            blockContent: true,
             properties: {
-              description: property.string(),
-              favicon: property.string({
-                validate: isSafeUrl,
-                validationVersion: 1,
-              }),
-              image: property.string({
-                validate: isSafeUrl,
-                validationVersion: 1,
-              }),
-              siteName: property.string(),
-              title: property.string(),
-              url: property.string({
-                validate: isSafeUrl,
-                validationVersion: 1,
-              }),
+              description: { kind: 'string' },
+              favicon: { kind: 'string', validate: isSafeUrl },
+              image: { kind: 'string', validate: isSafeUrl },
+              siteName: { kind: 'string' },
+              title: { kind: 'string' },
+              url: { kind: 'string', validate: isSafeUrl },
             },
             type: WEB_BOOKMARK_TYPE,
-            void: 'block',
+            group: 'block',
+            void: true,
           },
         },
         'webBookmark'
@@ -146,7 +136,7 @@ export const BaseWebBookmarkPlugin = definePlugin<{
             kind: 'paragraph',
           };
         },
-      } as unknown as CodecEntry),
+      }),
       htmlRule(WEB_BOOKMARK_TYPE, {
         decode: ({
           element,
@@ -209,7 +199,7 @@ export const BaseWebBookmarkPlugin = definePlugin<{
         },
         match: [{ attributes: { 'data-web-bookmark': true }, tag: 'a' }],
         priority: 28,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(WEB_BOOKMARK_TYPE, {
         decode: ({
           readTagAttributes,
@@ -239,13 +229,18 @@ export const BaseWebBookmarkPlugin = definePlugin<{
         }),
         priority: 0,
         tag: WEB_BOOKMARK_TYPE,
-      } as unknown as CodecEntry),
+      }),
       plainTextRule(WEB_BOOKMARK_TYPE, {
-        encode: ({ node }: Readonly<{ node: Readonly<{ url?: string }> }>) =>
-          sanitizeBookmarkUrl(node.url) ?? '',
-      } as unknown as CodecEntry),
+        encode: ({ node }) =>
+          sanitizeBookmarkUrl(
+            typeof node.url === 'string' ? node.url : undefined
+          ) ?? '',
+      }),
     ];
   },
 });
 
-export type WebBookmarkElement = ElementOf<typeof BaseWebBookmarkPlugin>;
+export type WebBookmarkElement = ElementNode &
+  Readonly<Partial<Record<keyof WebBookmarkProps, Json>>> & {
+    readonly type: typeof WEB_BOOKMARK_TYPE;
+  };

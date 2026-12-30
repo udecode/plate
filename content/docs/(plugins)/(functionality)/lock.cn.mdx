@@ -76,7 +76,7 @@ npm install platejs
 在 React 编辑器中从 `platejs/lock/react` 导入 `LockPlugin`，在无头环境中从 `platejs/lock` 导入 `LockPlugin`。
 
 ```tsx
-import { LockPlugin } from 'platejs/lock/react';
+import { LockPlugin } from 'platejs/lock';
 import { useCreateEditor } from 'platejs/react';
 
 const editor = useCreateEditor({
@@ -96,33 +96,60 @@ const editor = useCreateEditor({
 在 `editor.update` 中调用 `lock`、`unlock` 或 `toggle`。省略 `at` 时作用于当前选区，也可以传入位置或 `NodeKey`。
 
 ```tsx
-import { LockPlugin, lockNodes, toggleLock, unlockNodes } from 'platejs/lock';
+import { allBlocks } from 'platejs';
+import {
+  lockNodes,
+  toggleLock,
+  unlockNodes,
+} from 'platejs/lock';
 
 editor.update((tx) => {
   lockNodes(tx);
-  unlockNodes(tx, { at: [0] });
-  toggleLock(tx, { at: blockKey });
+  const firstBlock = allBlocks(tx)[0];
+  if (firstBlock) {
+    unlockNodes(tx, { at: firstBlock.key });
+    toggleLock(tx, { at: firstBlock.key });
+  }
 });
 ```
 
-直接通过 `nodesSet(tx, { locked: true })` 或 `nodesUnset(tx, 'locked')` 修改已有区块会被拒绝，锁定状态只能通过插件命令、整篇文档替换或远端协作同步变更。
+直接通过 `setProps(tx, { locked: true })` 或 `setProps(tx, 'locked')` 修改已有区块会被拒绝，锁定状态只能通过插件命令、整篇文档替换或远端协作同步变更。
 
 ### 读取生效锁定与自身锁定
 
 判断某个操作是否允许修改区块时使用 `isLocked`（包含祖先和父级内容根的锁定）。判断移除、移动或剪切容器或多区块选区是否会触及自身、祖先、后代或所属内容根中的任何锁定节点时使用 `containsLocked`。渲染切换按钮和自身锁定徽章时使用 `isOwnLocked`，以便锁定容器内的子区块显示**已被父级锁定**，而不是提供无效的解锁按钮。
 
 ```tsx
-import { LockPlugin, containsLocked, isLocked, isOwnLocked } from 'platejs/lock';
+import type { NodeKey } from 'platejs';
+import {
+  LockPlugin,
+  containsLocked,
+  isLocked,
+  isOwnLocked,
+} from 'platejs/lock';
 import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
 
-// 命令式读取
+// Imperative reads
 const effective = isLocked(editor);
-const subtreeLocked = containsLocked(editor, [0]);
-const own = isOwnLocked(editor, [0]);
+const firstKey = allBlocks(editor)[0]?.key;
+const subtreeLocked = firstKey ? containsLocked(editor, firstKey) : false;
+const own = firstKey ? isOwnLocked(editor, firstKey) : false;
 
-// React Hook（传入 NodeKey 可将重渲染限定在单个节点）
-const isSelectionLocked = useIsLocked();
-const isBlockOwnLocked = useIsOwnLocked(elementKey);
+// React hooks (pass a NodeKey to scope re-renders to that block)
+export function LockBadge({ elementKey }: { elementKey: NodeKey }) {
+  const isSelectionLocked = useIsLocked();
+  const isBlockOwnLocked = useIsOwnLocked(elementKey);
+
+  return (
+    <span>
+      {isBlockOwnLocked
+        ? 'Locked'
+        : isSelectionLocked
+          ? 'Locked by parent'
+          : 'Unlocked'}
+    </span>
+  );
+}
 ```
 
 ### 自定义写入豁免
@@ -176,18 +203,16 @@ const selectionMarkdown = serializeAISelectionMarkdown(editor, {
 在传给 `platejs/sync/server` 中 `createSyncServer` 的 `editor` 工厂里同时注册 `LockPlugin`，即可在服务端拦截过期或绕过客户端 UI 的对端提交。
 
 ```ts
-import { createEditor } from 'platejs';
 import { FieldPlugin } from 'platejs/field';
 import { LockPlugin } from 'platejs/lock';
-import { createSyncServer, memoryStorage } from 'platejs/sync/server';
+import { createSyncServer } from 'platejs/sync/server';
+import { memoryStore } from 'platejs/sync';
 
 const server = createSyncServer({
-  authorize: ({ token }) => ({ access: 'edit', actor: token, decide: true }),
-  editor: () =>
-    createEditor({
-      plugins: [FieldPlugin, LockPlugin],
-    }),
-  storage: memoryStorage(),
+  authorize: ({ token }) =>
+    token ? { access: 'edit', actor: token, decide: true } : null,
+  plugins: [FieldPlugin, LockPlugin],
+  store: () => memoryStore(),
 });
 ```
 

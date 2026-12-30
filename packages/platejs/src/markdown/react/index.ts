@@ -11,27 +11,28 @@ import {
 } from 'react';
 
 import { MarkdownPlugin, serializeMarkdown } from '..';
-import type { DocumentValue } from '../../core';
 import {
+  definePlugin,
+  type DocumentJSON,
+  hasEdits,
   hasPlugin,
-  provide,
-  slotFacet,
-  valueGet,
-  valueReplace,
+  rootsReplace,
+  valueOf,
 } from '../../core';
 import {
-  type EditableSiblingProps,
   type Editor,
+  type SlotProps,
+  slotView,
+  useCreateEditor,
   useEditor,
-} from '../../react/primitives';
-import { withReactExtensions } from '../../react/react-facets';
-import { useCreateEditor } from '../../subpaths/editor/react/index';
+} from '../../react';
 import {
   LiveMarkdownPlugin as CoreLiveMarkdownPlugin,
   liveMarkdownGetMode,
 } from '../live/plugin';
 import {
   flushDeferred,
+  LIVE_KEY,
   observeReadLock,
   setPointerDragging,
   subscribeMode,
@@ -59,11 +60,11 @@ const findScroller = (host: HTMLElement): HTMLElement | null => {
   return host.ownerDocument.scrollingElement as HTMLElement | null;
 };
 
-function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
+function LiveMarkdownViewSync({ mounted }: SlotProps) {
   const editor = useEditor();
+  const host = mounted?.host ?? null;
   useIsoLayoutEffect(() => {
     syncReadLock(editor, syncViewStore(editor));
-    const host = editableRef.current;
     let rafId = 0;
     const stopView = subscribeMode(editor, () => {
       const nextMode = liveMarkdownGetMode(editor);
@@ -127,20 +128,21 @@ function LiveMarkdownViewSync({ editableRef }: EditableSiblingProps) {
       setPointerDragging(editor, false);
       syncReadLock(editor, 'live');
     };
-  }, [editableRef, editor]);
+  }, [editor, host]);
   return null;
 }
 
 /** React-mounted live Markdown preview plugin with view sync and drag reveal guard. */
 export const LiveMarkdownPlugin =
   /*#__PURE__*/
-  withReactExtensions(CoreLiveMarkdownPlugin, () => [
-    provide(slotFacet, {
-      component: LiveMarkdownViewSync,
-      name: 'afterEditable',
-      pluginKey: CoreLiveMarkdownPlugin.key,
-    }),
-  ]);
+  definePlugin({
+    build: ({ options }) => [
+      CoreLiveMarkdownPlugin.configure(options),
+      slotView('afterEditable', LiveMarkdownViewSync),
+    ],
+    key: `${LIVE_KEY}_react`,
+    options: {},
+  });
 
 const SYNC_TAG = 'markdown-span-session-sync';
 
@@ -244,9 +246,8 @@ export function useMarkdownSpanSession(
   const editor = useCreateEditor(
     {
       ...(id !== undefined ? { id } : {}),
-      initialValue: session.getBase().doc as DocumentValue,
+      initialValue: session.getBase().doc as DocumentJSON,
       plugins,
-      ...(schema !== undefined ? { schema } : {}),
       ...(userId !== undefined ? { userId } : {}),
     },
     deps
@@ -286,26 +287,20 @@ export function useMarkdownSpanSession(
     const nextBase = session.parse(current);
     sync.editorMarkdown = current;
     sync.pendingEmits.length = 0;
-    editor.tx(
+    editor.update(
       (tx) => {
-        valueReplace(tx, nextBase.doc);
+        rootsReplace(tx, undefined, nextBase.doc.children);
       },
-      { origin: SYNC_TAG, save: false, tags: [SYNC_TAG] }
+      { save: false, tags: [SYNC_TAG] }
     );
   }, [current, editor, isControlled, session, syncToEditor, tick]);
 
   useIsoLayoutEffect(() => {
     const sync = getSync(editor, session.getBase().text);
-    return editor.subscribeCommit((commit) => {
-      const rec = commit as unknown as {
-        changed?: ReadonlySet<string>;
-        docChanged?: boolean;
-        meta?: { origin?: string };
-        tags?: readonly string[];
-      };
-      if (rec.tags?.includes(SYNC_TAG) || rec.meta?.origin === SYNC_TAG) return;
-      if (rec.changed ? !rec.changed.has('document') : !rec.docChanged) return;
-      const nextDoc = valueGet(editor);
+    return editor.subscribe((receipt) => {
+      if (receipt.change.tags.includes(SYNC_TAG)) return;
+      if (!hasEdits(receipt)) return;
+      const nextDoc = valueOf(editor);
       const span = session.serialize(nextDoc);
       let nextMd: string;
       if (span.ok) nextMd = span.text;

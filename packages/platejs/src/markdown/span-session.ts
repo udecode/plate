@@ -1,9 +1,7 @@
 import {
-  type Descendant,
   isElementNode,
   isTextNode,
-  sameValue,
-  type SchemaIdentityConfig,
+  type NodeJSON as Descendant,
   type TextNode,
 } from '../core';
 import {
@@ -12,6 +10,7 @@ import {
   resolveLossPolicy,
   resolveTextParseLimits,
 } from '../interchange/conversion-laws';
+import { sameValue } from '../interchange/json-helpers';
 import { sha256HexSync } from '../internal/edge-crypto';
 import {
   BYTE_ORDER_MARK,
@@ -23,6 +22,7 @@ import {
   compileDetachedCodec,
   projectDocumentForMarkdown,
 } from './rules/codec';
+import type { SchemaConfig as SchemaIdentityConfig } from './rules/schema';
 import {
   contentOf,
   type MarkdownSource,

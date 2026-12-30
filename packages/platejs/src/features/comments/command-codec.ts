@@ -1,5 +1,4 @@
-import { sameValue } from '../../core';
-import { isPlainCommentBody, isPlainRecord } from './admission';
+import { isPlainCommentBody, isPlainRecord, sameJsonValue } from './admission';
 import type {
   CommentCommand,
   CommentCommandContext,
@@ -58,7 +57,7 @@ export function parseCommentCommand(
       if (!previous || !proposed || !isSameCommentThread(previous, proposed)) {
         return null;
       }
-      let change: CommentCommand | null = sameValue(
+      let change: CommentCommand | null = sameJsonValue(
         previous.data,
         proposed.data
       )
@@ -66,7 +65,7 @@ export function parseCommentCommand(
         : { data: proposed.data, kind: 'setThreadData', previous };
       for (const [index, message] of previous.messages.entries()) {
         const { data } = proposed.messages[index];
-        if (sameValue(message.data, data)) continue;
+        if (sameJsonValue(message.data, data)) continue;
         if (change) return null;
         change = { data, kind: 'setMessageData', previous: message };
       }
@@ -94,7 +93,7 @@ export function isSameCommentMessage(
     a.userId === b.userId &&
     a.createdAt === b.createdAt &&
     a.editedAt === b.editedAt &&
-    sameValue(a.body, b.body)
+    sameJsonValue(a.body, b.body)
   );
 }
 
@@ -107,8 +106,8 @@ export function isSameCommentThread(
     a.id === b.id &&
     a.userId === b.userId &&
     a.createdAt === b.createdAt &&
-    sameValue(a.resolution, b.resolution) &&
-    sameValue(a.target, b.target) &&
+    sameJsonValue(a.resolution, b.resolution) &&
+    sameJsonValue(a.target, b.target) &&
     a.messages.length === b.messages.length &&
     a.messages.every((msg, idx) => isSameCommentMessage(msg, b.messages[idx]))
   );
@@ -125,7 +124,7 @@ function isSelfReactionOnlyDiff(
     ...Object.keys(prevObj),
     ...Object.keys(nextObj),
   ])) {
-    if (key !== 'reactions' && !sameValue(prevObj[key], nextObj[key])) {
+    if (key !== 'reactions' && !sameJsonValue(prevObj[key], nextObj[key])) {
       return false;
     }
   }
@@ -148,7 +147,7 @@ function isSelfReactionOnlyDiff(
     if (
       !prevList.every((v) => typeof v === 'string') ||
       !nextList.every((v) => typeof v === 'string') ||
-      !sameValue(
+      !sameJsonValue(
         prevList.filter((u) => u !== actorId),
         nextList.filter((u) => u !== actorId)
       )
@@ -279,7 +278,7 @@ export function decideCommentCommand(
       }
       if (
         !isSameCommentMessage(stored, command.previous) ||
-        !sameValue(stored.data ?? null, command.previous.data ?? null)
+        !sameJsonValue(stored.data ?? null, command.previous.data ?? null)
       ) {
         return rejectComment('stale');
       }
@@ -297,7 +296,7 @@ export function decideCommentCommand(
       ) {
         return rejectComment('forbidden');
       }
-      if (!sameValue(current.data ?? null, command.previous.data ?? null)) {
+      if (!sameJsonValue(current.data ?? null, command.previous.data ?? null)) {
         return rejectComment('stale');
       }
       return { ok: true };

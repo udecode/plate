@@ -1,6 +1,5 @@
 import { boardRemove, boardShape, type BoardSize } from '..';
-import { type Editor, type ElementNode, selectionSet } from '../../core';
-import { runHistoryMeta } from '../../core/queries/editor';
+import { type Editor, type ElementNode, select } from '../../core';
 import type { BoardIndex, BoardShapeLayout } from '../boardIndex.internal';
 import type {
   BoardCamera,
@@ -234,12 +233,13 @@ export const createBoardTextFit = ({
     const onlySelf =
       keepSelection && selected.length === 1 && selected[0]?.id === pending.id;
 
-    runHistoryMeta(mounted, { save: false }, () => {
-      mounted.update((tx) => {
+    mounted.update(
+      (tx) => {
         boardRemove(tx, [pending.id]);
-        if (onlySelf) selectionSet(tx, null);
-      });
-    });
+        if (onlySelf) select(tx, null);
+      },
+      { save: false }
+    );
     if (onlySelf) deselectOnBoard();
   };
 

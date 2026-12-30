@@ -23,24 +23,11 @@ export const TEST_FILE_PATTERNS = [
   'packages/**/*.spec.{ts,tsx}',
   'tooling/device/**/*.test.{ts,mjs}',
   'tooling/e2e/laws/**/*.test.ts',
-  'tooling/e2e/playwright/**/*.test.ts',
   'tooling/scripts/**/*.test.mjs',
   'tooling/oxlint/**/*.test.mjs',
 ];
 
-export const vitestSuites = {
-  '@platejs/playwright': [
-    {
-      args: ['--project', 'browser'],
-      browser: true,
-      config: 'vitest.config.ts',
-      folder: 'test/browser/',
-      includes: (_partitionName, filename) =>
-        filename.startsWith('test/browser/') ||
-        filename.endsWith('.browser.test.ts'),
-    },
-  ],
-};
+export const vitestSuites = {};
 
 export const vitestSuiteOf = (packageName, partitionName, filename) =>
   vitestSuites[packageName]?.find((suite) =>

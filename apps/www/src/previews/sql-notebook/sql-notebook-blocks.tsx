@@ -6,7 +6,6 @@ import {
   definePlugin,
   type ElementNode,
   pluginStoreFacet,
-  property,
   provide,
   schemaContribution,
 } from 'platejs';
@@ -346,7 +345,8 @@ function Charts() {
 
 function QueryCell({ element }: { element: ElementNode }) {
   const { controls, results, table } = useNotebook();
-  const [cellId, sql] = [String(element.cellId), String(element.sql)];
+  const cellId = typeof element.cellId === 'string' ? element.cellId : '';
+  const sql = typeof element.sql === 'string' ? element.sql : '';
   const [draft, setDraft] = React.useState({ base: sql, text: sql });
   const [toggled, setToggled] = React.useState<boolean | null>(null);
   const open = toggled ?? !element.collapsed;
@@ -444,17 +444,19 @@ const voidBlock = (
   definePlugin({
     key,
     build: () => [
-      schemaContribution({ element: { properties, void: 'block' } }, key),
+      schemaContribution(
+        { element: { properties, group: 'block', void: true } },
+        key
+      ),
       nodeView({
         component: (p: React.ComponentProps<typeof EditorElement>) => (
           <EditorElement {...p} className="my-2">
             <div contentEditable={false}>
-              <Body element={p.element} />
+              <Body element={p.element as ElementNode} />
             </div>
             {p.children}
           </EditorElement>
         ),
-        hydrate: 'eager',
         type: key,
       }),
     ],
@@ -466,7 +468,7 @@ const blk = (type: string, text = '', p = {}) => ({
   ...p,
 });
 export const NOTEBOOK_EDITOR = {
-  initialValue: () => [
+  initialValue: [
     blk('heading', data.PRESETS.parquet.title, { level: 1 }),
     blk('sqlInsight'),
     blk('sqlFilterBar'),
@@ -484,9 +486,9 @@ export const NOTEBOOK_EDITOR = {
     voidBlock('sqlFilterBar', FilterBar),
     voidBlock('sqlChart', Charts),
     voidBlock('sqlQueryCell', QueryCell, {
-      cellId: property.string({ required: true }),
-      collapsed: property.boolean(),
-      sql: property.string({ required: true }),
+      cellId: { kind: 'string', required: true },
+      collapsed: { kind: 'boolean' },
+      sql: { kind: 'string', required: true },
     }),
   ],
 };

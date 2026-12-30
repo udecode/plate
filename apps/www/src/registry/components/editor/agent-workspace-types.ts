@@ -1,9 +1,4 @@
-import type {
-  EditorApplicationSchema,
-  EditorDocumentValue,
-  HistoryReadSnapshot,
-  PluginReference,
-} from 'platejs';
+import type { DocumentJSON, Plugin } from 'platejs';
 import type {
   AgentArtifactDescriptor,
   AgentArtifactKind,
@@ -20,18 +15,23 @@ import type * as React from 'react';
 import type { ArtifactWorkspaceStore } from './artifact-workspace-store';
 import type { UserProfile } from './user-directory';
 
+export type EditorApplicationSchema = Readonly<{
+  readonly id: string;
+  readonly version: number;
+}>;
+
 export type ArtifactFileFormat = 'docx' | 'html' | 'markdown' | 'pdf';
 
 /** One artifact in the workspace: its descriptor plus its Plate document. */
 export type AgentWorkspaceArtifact = AgentArtifactDescriptor &
   Readonly<{
-    document: EditorDocumentValue;
+    document: DocumentJSON;
     /** Version history to seed, oldest first; defaults to one `Turn 0`. */
     initialCheckpoints?: ReadonlyArray<
       Readonly<{
         bookmarked?: boolean;
         createdAt?: number;
-        document: EditorDocumentValue;
+        document: DocumentJSON;
         label: string;
         version: number;
       }>
@@ -187,7 +187,7 @@ export type AgentWorkspaceSlot =
 /** A durable save acknowledged by the host, at its server version. */
 export type AgentWorkspaceSaved = Readonly<{
   checkpoints?: readonly ArtifactCheckpoint[];
-  document?: EditorDocumentValue;
+  document?: DocumentJSON;
   version: number;
 }>;
 
@@ -205,7 +205,7 @@ export type AgentWorkspaceShareRenderContext = Readonly<{
   activeShare: AgentWorkspaceShare | null;
   copied: boolean;
   copyShareLink: () => Promise<void>;
-  liveDoc: EditorDocumentValue;
+  liveDoc: DocumentJSON;
   managedPolicyCap: AgentPermissionTier;
   open: boolean;
   remix: () => Promise<void>;
@@ -213,7 +213,7 @@ export type AgentWorkspaceShareRenderContext = Readonly<{
   revokeShare: () => Promise<void>;
   setOpen: (open: boolean) => void;
   shareBusy: boolean;
-  snapshotDocument: EditorDocumentValue;
+  snapshotDocument: DocumentJSON;
   tier: AgentPermissionTier;
   version: number;
 }>;
@@ -242,7 +242,7 @@ export type AgentWorkspacePersistence = Readonly<{
   onCheckpoint?: (
     input: Readonly<{
       artifact: AgentArtifactDescriptor;
-      document: EditorDocumentValue;
+      document: DocumentJSON;
       expectedVersion: number;
       label: string;
       mutationId: string;
@@ -254,19 +254,19 @@ export type AgentWorkspacePersistence = Readonly<{
     input: Readonly<{
       artifactId: string;
       checkpointId: string;
-      document: EditorDocumentValue;
+      document: DocumentJSON;
     }>
   ) => Promise<AgentWorkspaceSaved | null>;
   onRemix?: (
     input: Readonly<{
-      document: EditorDocumentValue;
+      document: DocumentJSON;
       kind: AgentArtifactKind;
       language?: string;
       sourceArtifactId: string;
       title: string;
     }>
   ) => Promise<Readonly<{
-    document?: EditorDocumentValue;
+    document?: DocumentJSON;
     id: string;
     title?: string;
     version?: number;
@@ -292,7 +292,7 @@ export type AgentWorkspacePersistence = Readonly<{
   ) => Promise<AgentWorkspaceSaved | null>;
   /** Resolves the `?share=` token of the current URL into a snapshot. */
   onShareResolve?: (token: string) => Promise<Readonly<{
-    document: EditorDocumentValue;
+    document: DocumentJSON;
     kind: AgentArtifactKind;
     shareId: string;
     title: string;
@@ -302,7 +302,7 @@ export type AgentWorkspacePersistence = Readonly<{
 
 export type CheckpointHistory = Readonly<{
   checkpoints: readonly ArtifactCheckpoint[];
-  snapshots: Readonly<Record<string, EditorDocumentValue>>;
+  snapshots: Readonly<Record<string, DocumentJSON>>;
 }>;
 
 export type VersionPreview = Readonly<{
@@ -312,7 +312,7 @@ export type VersionPreview = Readonly<{
   compare: boolean;
 }>;
 
-export type DesignStep = HistoryReadSnapshot['undos'][number];
+export type DesignStep = string;
 
 export const ARTIFACT_FRAME_ID = 'artifact-frame';
 
@@ -423,9 +423,9 @@ export type AgentArtifactWorkspaceProps = Readonly<{
   defaultTabId?: string;
   defaultTier?: AgentPermissionTier;
   /** Plugins added to the artifact editor, turn diff and version compare. */
-  extraPlugins?: readonly PluginReference[];
+  extraPlugins?: readonly Plugin[];
   /** Plugins added to one artifact's live editor only; memoize it. */
-  extraPluginsForArtifact?: (artifactId: string) => readonly PluginReference[];
+  extraPluginsForArtifact?: (artifactId: string) => readonly Plugin[];
   /** Prompt and quoted block chips prefilled in the composer. */
   initialComposer?: AgentWorkspaceComposer;
   initialMessages?: readonly AgentWorkspaceMessage[];
@@ -439,10 +439,7 @@ export type AgentArtifactWorkspaceProps = Readonly<{
   onClosePanel?: () => void;
   /** With `renderComposerInput`, sends the host draft through `api.sendPrompt`. */
   onComposerSubmit?: (api: AgentWorkspaceApi) => void;
-  onDocumentChange?: (
-    artifactId: string,
-    document: EditorDocumentValue
-  ) => void;
+  onDocumentChange?: (artifactId: string, document: DocumentJSON) => void;
   onPanelModeChange?: (mode: AgentPanelMode) => void;
   /** Built-in textarea draft changes, for hosts that persist drafts. */
   onPromptChange?: (prompt: string) => void;

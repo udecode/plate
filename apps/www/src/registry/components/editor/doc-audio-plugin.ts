@@ -1,26 +1,25 @@
 import {
-  type CodecEntry,
-  type Editor,
-  type EditorDocumentValue,
-  type ElementNode,
-  type MarkDecoration,
-  type Point,
-  definePlugin,
-  htmlRule,
-  markdownRule,
-  plainTextRule,
-  property,
-  schemaContribution,
-  isElementNode,
-  isTextNode,
-  childrenGet,
+  type Block,
   decorationFacet,
-  pluginStoreFacet,
-  provide,
+  definePlugin,
+  type DocumentJSON,
+  draw,
+  type Editor,
+  elementOf,
   getPluginStore,
   hasPlugin,
+  htmlRule,
+  isElementNode,
+  markdownRule,
+  plainTextRule,
+  pluginStoreFacet,
+  provide,
+  schemaContribution,
+  span,
+  type Span,
+  type Transaction,
 } from 'platejs';
-import { projectAuthoredDocument } from 'platejs/authored';
+import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import {
   AUDIO_BUTTON_TYPE,
   type AudioButtonProps,
@@ -39,6 +38,20 @@ import {
 export { AUDIO_BUTTON_TYPE } from 'platejs/labs/doc-audio';
 
 export const DOC_AUDIO_SPECULATIVE_LANE_PREFIX = 'doc-audio-dictation:';
+
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
 
 export type DocAudioPlaybackStatus = 'idle' | 'paused' | 'playing';
 
@@ -60,87 +73,27 @@ const createInitialDocAudioViewState = (): DocAudioViewState => ({
   status: 'idle',
 });
 
-const buildDocAudioRange = (
-  path: readonly number[],
-  textLength: number,
-  rootKey: string
-) => {
-  const anchor: Point =
-    rootKey === 'main'
-      ? { offset: 0, path: [...path] }
-      : { offset: 0, path: [...path], root: rootKey };
-  const focus: Point =
-    rootKey === 'main'
-      ? { offset: textLength, path: [...path] }
-      : { offset: textLength, path: [...path], root: rootKey };
-  return { anchor, focus };
-};
-
-const collectMatchingBlockIds = (
-  children: readonly unknown[],
-  path: readonly number[],
-  rootKey: string
-): readonly string[] => {
-  const ids: string[] = [];
-  const topIndex = path[0];
-  if (typeof topIndex !== 'number') return ids;
-  const topNode = children[topIndex];
-  if (isElementNode(topNode)) {
-    const rawId = (topNode as ElementNode & { id?: unknown }).id;
-    if (typeof rawId === 'string' && rawId.trim()) {
-      ids.push(rawId.trim());
-    }
-    ids.push(`${rootKey}:${topIndex}`);
-    // Walk down along path for nested table rows / callouts / toggles
-    let current: unknown = topNode;
-    for (let depth = 1; depth < path.length - 1; depth++) {
-      const idx = path[depth];
-      if (
-        typeof idx === 'number' &&
-        isElementNode(current) &&
-        Array.isArray(current.children) &&
-        idx < current.children.length
-      ) {
-        current = current.children[idx];
-        if (isElementNode(current)) {
-          const nestedId = (current as ElementNode & { id?: unknown }).id;
-          if (typeof nestedId === 'string' && nestedId.trim()) {
-            ids.push(nestedId.trim());
-          }
-          if (current.type === 'tableRow' || current.type === 'tr') {
-            const parentId =
-              typeof rawId === 'string' && rawId.trim()
-                ? rawId.trim()
-                : `${rootKey}:${topIndex}`;
-            ids.push(`${parentId}:r${idx}`);
-          }
-        }
-      }
-    }
-  }
-  return ids;
-};
-
 /**
  * Projects a Plate document through `AuthoredPlugin`'s accepted view before
  * speech extraction so pending insertions and pending deletions never leak
  * into read-aloud or audio overviews.
  */
 export function projectDocAudioDocument(
-  document: EditorDocumentValue
+  document: DocumentJSON,
+  editor?: Editor
 ):
-  | { readonly document: EditorDocumentValue; readonly ok: true }
+  | { readonly document: DocumentJSON; readonly ok: true }
   | { readonly ok: false; readonly reason: string } {
   try {
-    const projected = projectAuthoredDocument(document, {
-      projection: 'accepted',
-    });
-    if (projected.ok) {
-      return { document: projected.document, ok: true };
+    if (editor && hasPlugin(editor, AuthoredPlugin)) {
+      return {
+        document: projectAuthoredDocument(editor, 'original'),
+        ok: true,
+      };
     }
-    return { ok: false, reason: 'authored-projection-failed' };
-  } catch {
     return { document, ok: true };
+  } catch {
+    return { ok: false, reason: 'authored-projection-failed' };
   }
 }
 
@@ -148,10 +101,11 @@ export function projectDocAudioDocument(
  * Extracts speakable blocks from the accepted projection of a Plate document.
  */
 export function extractAcceptedDocSpeechBlocks(
-  document: EditorDocumentValue,
-  options?: ExtractDocSpeechOptions
+  document: DocumentJSON,
+  options?: ExtractDocSpeechOptions,
+  editor?: Editor
 ): readonly DocSpeechBlock[] {
-  const projected = projectDocAudioDocument(document);
+  const projected = projectDocAudioDocument(document, editor);
   if (!projected.ok) return [];
   return extractDocSpeechBlocks(projected.document, options);
 }
@@ -171,33 +125,22 @@ export const BaseAudioButtonPlugin = definePlugin({
         {
           element: {
             properties: {
-              label: property.string({ required: true }),
-              mode: property.string({
-                default: 'summary',
-                validate: isDocAudioMode,
-                validationVersion: 1,
-              }),
-              speed: property.number({
-                default: 1,
+              label: { kind: 'string', required: true },
+              mode: { kind: 'string', validate: isDocAudioMode },
+              speed: {
+                kind: 'number',
                 validate: (v): v is number =>
                   typeof v === 'number' &&
                   Number.isFinite(v) &&
                   v >= 0.5 &&
                   v <= 2,
-                validationVersion: 1,
-              }),
-              targetTabId: property.string({
-                validate: isValidDocAudioTabId,
-                validationVersion: 1,
-              }),
-              voiceStyle: property.string({
-                default: 'narrator',
-                validate: isDocAudioVoiceStyle,
-                validationVersion: 1,
-              }),
+              },
+              targetTabId: { kind: 'string', validate: isValidDocAudioTabId },
+              voiceStyle: { kind: 'string', validate: isDocAudioVoiceStyle },
             },
             type: AUDIO_BUTTON_TYPE,
-            void: 'inline',
+            inline: true,
+            void: true,
           },
         },
         AUDIO_BUTTON_TYPE
@@ -254,7 +197,7 @@ export const BaseAudioButtonPlugin = definePlugin({
         },
         match: [{ attributes: { 'data-audio-button': true }, tag: 'span' }],
         priority: 25,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(AUDIO_BUTTON_TYPE, {
         decode: ({ marks, node }: { marks: any; node: any }) => {
           if (!node.url.startsWith(AUDIO_BUTTON_MARKDOWN_PREFIX)) {
@@ -295,7 +238,7 @@ export const BaseAudioButtonPlugin = definePlugin({
         node: 'link',
         // Priority 14 stays distinct from BaseDropdownChipPlugin (13), citation (12), reference (11), mention (10), and link (0).
         priority: 14,
-      } as unknown as CodecEntry),
+      }),
       plainTextRule(AUDIO_BUTTON_TYPE, {
         encode: () => '',
       }),
@@ -317,64 +260,89 @@ export const BaseDocAudioPlugin = definePlugin({
         initialState: () => ({ ...createInitialDocAudioViewState() }),
       }),
       provide(decorationFacet, {
-        decorate: {
-          observe: ({ refresh, store }: { refresh: any; store: any }) =>
-            store.subscribe(() => {
-              refresh({ nodeKeys: 'all' });
-            }),
-          read: ({
-            editor: view,
-            entry,
-            store,
-          }: {
-            editor: Editor;
-            entry: any;
-            store: any;
-          }) => {
-            const decorations: MarkDecoration[] = [];
-            const [node, path] = entry;
-            if (!isTextNode(node) || node.text.length === 0) {
-              return decorations;
-            }
+        decorate: ({ editor: view }) => {
+          const audioState = getPluginStore(view, BaseDocAudioPlugin).get();
+          if (
+            audioState.status === 'idle' ||
+            audioState.activeBlockIds.length === 0
+          ) {
+            return [];
+          }
 
-            const audioState = store.get();
+          const activeSet = new Set(audioState.activeBlockIds);
+          const viewRoot = audioState.activeRootKey || 'main';
+          const topBlocks = blocksOf(view, viewRoot);
+          const decorations: Array<{
+            readonly kind: 'mark';
+            readonly range: Span;
+            readonly spec: ReturnType<typeof draw>;
+          }> = [];
+          const highlightSpec = draw({
+            attrs: {
+              'data-doc-audio-active': 'true',
+              'data-doc-audio-cue': String(audioState.activeCueIndex),
+            },
+            className:
+              'rounded-[2px] bg-amber-200/70 transition-colors dark:bg-amber-400/25',
+            tag: 'span',
+          });
+
+          for (let topIndex = 0; topIndex < topBlocks.length; topIndex += 1) {
+            const topBlk = topBlocks[topIndex];
+            const topId =
+              typeof topBlk.node.id === 'string' && topBlk.node.id.trim()
+                ? topBlk.node.id.trim()
+                : null;
             if (
-              audioState.status === 'idle' ||
-              audioState.activeBlockIds.length === 0
+              (topId !== null && activeSet.has(topId)) ||
+              activeSet.has(`${viewRoot}:${topIndex}`)
             ) {
-              return decorations;
+              if (topBlk.end > topBlk.start) {
+                decorations.push({
+                  kind: 'mark',
+                  range: span(topBlk.start, topBlk.end, topBlk.root),
+                  spec: highlightSpec,
+                });
+              }
+              continue;
             }
 
-            const viewRoot = view.state.root ?? 'main';
-            if (viewRoot !== audioState.activeRootKey) {
-              return decorations;
+            const parentId = topId ?? `${viewRoot}:${topIndex}`;
+            let rowIndex = 0;
+            for (const [nestedKey, , nestedNode] of view.state.doc.nodes(
+              span(topBlk.start, topBlk.end, viewRoot)
+            )) {
+              if (!isElementNode(nestedNode)) continue;
+              const nestedId =
+                typeof nestedNode.id === 'string' && nestedNode.id.trim()
+                  ? nestedNode.id.trim()
+                  : null;
+              const isRow =
+                nestedNode.type === 'tableRow' || nestedNode.type === 'tr';
+              const rowKey = isRow ? `${parentId}:r${rowIndex}` : null;
+              if (isRow) rowIndex += 1;
+              if (
+                (nestedId !== null && activeSet.has(nestedId)) ||
+                (rowKey !== null && activeSet.has(rowKey))
+              ) {
+                const nestedBlk = elementOf(view, nestedKey);
+                if (nestedBlk && nestedBlk.end > nestedBlk.start) {
+                  decorations.push({
+                    kind: 'mark',
+                    range: span(nestedBlk.start, nestedBlk.end, nestedBlk.root),
+                    spec: highlightSpec,
+                  });
+                }
+              }
             }
+          }
 
-            const candidateIds = collectMatchingBlockIds(
-              childrenGet(view),
-              path,
-              viewRoot
-            );
-            const isActive = candidateIds.some((id) =>
-              audioState.activeBlockIds.includes(id)
-            );
-            if (!isActive) return decorations;
-
-            const highlight: MarkDecoration = {
-              attributes: {
-                className:
-                  'rounded-[2px] bg-amber-200/70 transition-colors dark:bg-amber-400/25',
-                'data-doc-audio-active': 'true',
-                'data-doc-audio-cue': String(audioState.activeCueIndex),
-              },
-              key: `doc-audio:${viewRoot}:${path.join('.')}`,
-              range: buildDocAudioRange(path, node.text.length, viewRoot),
-            };
-            decorations.push(highlight);
-            return decorations;
-          },
-          static: false,
+          return decorations;
         },
+        observe: ({ editor: view, refresh }) =>
+          getPluginStore(view, BaseDocAudioPlugin).subscribe(() => {
+            refresh();
+          }),
         pluginKey: 'docAudio',
       }),
     ];

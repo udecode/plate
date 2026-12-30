@@ -4,9 +4,7 @@ import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import type * as React from 'react';
 
-export function ColumnElementStatic(
-  props: EditorElementProps<typeof ColumnItemPlugin>
-) {
+export function ColumnElementStatic(props: EditorElementProps) {
   return (
     <div
       className="group/column relative min-w-0 flex-(--column-weight)"
@@ -23,9 +21,7 @@ export function ColumnElementStatic(
   );
 }
 
-export function ColumnGroupElementStatic(
-  props: EditorElementProps<typeof ColumnGroupPlugin>
-) {
+export function ColumnGroupElementStatic(props: EditorElementProps) {
   return (
     <EditorElement className="my-4" {...props}>
       <div className="flex size-full gap-4 rounded">{props.children}</div>

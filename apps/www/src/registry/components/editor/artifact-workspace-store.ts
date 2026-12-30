@@ -1,12 +1,13 @@
 'use client';
 
-import type { EditorApplicationSchema, EditorDocumentValue } from 'platejs';
+import type { DocumentJSON, NodeJSON } from 'platejs';
 import {
-  historySnapshot,
-  undo,
-  valueGet,
-  valueReplace,
   hasPlugin,
+  historyOf,
+  isElementNode,
+  recordSet,
+  rootsReplace,
+  valueOf,
 } from 'platejs';
 import {
   type AgentPermissionTier,
@@ -23,14 +24,13 @@ import {
 } from 'platejs/ai/artifacts';
 import {
   AuthoredPlugin,
-  projectAuthoredDocument,
-  authoredDecide,
-  authoredChange,
   authoredChanges,
   authoredOutcome,
+  authoredReject,
+  rewriteContent,
 } from 'platejs/authored';
 import type { Editor } from 'platejs/react';
-import type { SyncApi } from 'platejs/sync';
+import { SyncPlugin } from 'platejs/sync';
 import * as React from 'react';
 
 import { sha256Hex } from './agent-workspace-io';
@@ -50,6 +50,7 @@ import {
   ARTIFACT_FRAME_ID,
   type CheckpointHistory,
   type DesignStep,
+  type EditorApplicationSchema,
   isWorkspaceModalityItem,
   TIER_LABEL,
   type VersionPreview,
@@ -76,14 +77,20 @@ import {
   projectArtifactShareSnapshot,
 } from './artifact-ux';
 
+const readLastUndoId = (editor: Editor): string | undefined => {
+  const saved = historyOf(editor)?.save();
+  if (!saved) return undefined;
+  const parsed = JSON.parse(saved) as {
+    undo?: ReadonlyArray<Readonly<{ id: string }>>;
+  };
+  return parsed.undo?.at(-1)?.id;
+};
+
 export type ArtifactWorkspaceHostConfig = Readonly<{
   cap: AgentPermissionTier;
   items: readonly AgentWorkspaceItem[];
   onActiveArtifactChange?: (artifactId: string) => void;
-  onDocumentChange?: (
-    artifactId: string,
-    document: EditorDocumentValue
-  ) => void;
+  onDocumentChange?: (artifactId: string, document: DocumentJSON) => void;
   onPanelModeChange?: (mode: AgentPanelMode) => void;
   onPromptChange?: (prompt: string) => void;
   onTierChange?: (tier: AgentPermissionTier) => void;
@@ -110,16 +117,16 @@ export type ArtifactWorkspaceState = Readonly<{
   activeDocId: string;
   activeEditor: Editor | null;
   activeShare: AgentWorkspaceShare | null;
-  activeSyncApi: SyncApi | null;
+  activeSyncEditor: Editor | null;
   activeTabId: string;
-  baselines: Readonly<Record<string, EditorDocumentValue>>;
+  baselines: Readonly<Record<string, DocumentJSON>>;
   comments: readonly ArtifactReviewComment[];
   composer: AgentWorkspaceComposer;
   copied: boolean;
   designOpen: boolean;
   designSteps: readonly DesignStep[];
   diffInitialScrollTop: number;
-  docs: Readonly<Record<string, EditorDocumentValue>>;
+  docs: Readonly<Record<string, DocumentJSON>>;
   forks: readonly AgentWorkspaceArtifact[];
   history: CheckpointHistory;
   hydration: ArtifactHydrationMap;
@@ -140,15 +147,15 @@ export type ArtifactWorkspaceDerived = Readonly<{
   activeDoc: AgentWorkspaceArtifact | undefined;
   activeModality: AgentWorkspaceModalityDescriptor | null;
   activePreview: VersionPreview | null;
-  againstSnapshot: EditorDocumentValue | undefined;
+  againstSnapshot: DocumentJSON | undefined;
   allDocArtifacts: readonly AgentWorkspaceArtifact[];
   hydratedRevision: number;
   hydratingVersion: boolean;
   liveCheckpoint: ArtifactCheckpoint | undefined;
-  liveDoc: EditorDocumentValue | undefined;
+  liveDoc: DocumentJSON | undefined;
   modalities: readonly AgentWorkspaceModalityDescriptor[];
   previewCheckpoint: ArtifactCheckpoint | undefined;
-  previewSnapshot: EditorDocumentValue | undefined;
+  previewSnapshot: DocumentJSON | undefined;
   proposedCheckpointIds: ReadonlySet<string>;
   rejectedCheckpointIds: ReadonlySet<string>;
   savedVersion: number | undefined;
@@ -169,7 +176,7 @@ const splitItems = (items: readonly AgentWorkspaceItem[]) => {
 
 const computeTargetLabels = (
   artifacts: readonly AgentWorkspaceArtifact[],
-  docs: Readonly<Record<string, EditorDocumentValue>>
+  docs: Readonly<Record<string, DocumentJSON>>
 ): Readonly<Record<string, string>> => {
   const merged: Record<string, string> = {};
   for (const item of artifacts) {
@@ -232,7 +239,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     activeDocId: firstDocId,
     activeEditor: null,
     activeShare: null,
-    activeSyncApi: null,
+    activeSyncEditor: null,
     activeTabId: initialModalityId ?? firstDocId,
     baselines: Object.fromEntries(initDocs.map((i) => [i.id, i.document])),
     comments: init.reviewComments,
@@ -420,7 +427,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
 
   const setDoc = (
     artifactId: string,
-    document: EditorDocumentValue,
+    document: DocumentJSON,
     options?: Readonly<{ markDirty?: boolean }>
   ) => {
     update((prev) => {
@@ -441,10 +448,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     host.onDocumentChange?.(artifactId, document);
   };
 
-  const handleEditorDocChange = (
-    artifactId: string,
-    value: EditorDocumentValue
-  ) => {
+  const handleEditorDocChange = (artifactId: string, value: DocumentJSON) => {
     const prevDoc = state.docs[artifactId];
     setDoc(artifactId, value, {
       markDirty: Boolean(
@@ -454,7 +458,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     });
   };
 
-  const setBaseline = (artifactId: string, document: EditorDocumentValue) =>
+  const setBaseline = (artifactId: string, document: DocumentJSON) =>
     update((prev) => ({
       baselines: { ...prev.baselines, [artifactId]: document },
     }));
@@ -504,7 +508,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
           );
         }
         const isLiveSynced =
-          state.activeSyncApi !== null && state.activeDocId === artifactId;
+          state.activeSyncEditor !== null && state.activeDocId === artifactId;
         const hydratedDoc =
           staleVersion || isLiveSynced
             ? null
@@ -621,7 +625,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     ) + 1;
 
   const recordCheckpointFromDoc = (
-    document: EditorDocumentValue,
+    document: DocumentJSON,
     artifact: AgentWorkspaceArtifact,
     options: Readonly<{
       label: string;
@@ -869,7 +873,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     if (host.persist?.onRemix) {
       update({ notice: null, shareBusy: true });
       let remixed: Readonly<{
-        document?: EditorDocumentValue;
+        document?: DocumentJSON;
         id: string;
         title?: string;
         version?: number;
@@ -911,7 +915,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     const snapshotSha256 = await sha256Hex(canonicalizeWorkspaceJson(document));
     if (disposed) return;
     const fork = buildLocalArtifactFork({
-      document,
+      document: document as unknown as Readonly<Record<string, unknown>>,
       forkedAt: Date.now(),
       forkedBy: host.userId,
       kind: active.kind,
@@ -953,6 +957,30 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     host.onActiveArtifactChange?.(id);
   };
 
+  const stripLegacyAuthoredNodes = (nodes: readonly NodeJSON[]): NodeJSON[] => {
+    const out: NodeJSON[] = [];
+    for (const node of nodes) {
+      const raw = node as Record<string, unknown>;
+      const marks = Array.isArray(raw.authored)
+        ? (raw.authored as ReadonlyArray<Readonly<{ kind?: string }>>)
+        : null;
+      if (marks?.some((entry) => entry?.kind === 'insert')) {
+        continue;
+      }
+      const { authored: _drop, ...rest } = raw;
+      if (isElementNode(node)) {
+        const nextChildren = stripLegacyAuthoredNodes(node.children);
+        out.push({
+          ...rest,
+          children: nextChildren.length > 0 ? nextChildren : [{ text: '' }],
+        } as unknown as NodeJSON);
+      } else {
+        out.push(rest as unknown as NodeJSON);
+      }
+    }
+    return out;
+  };
+
   const rewind = (editor: Editor, checkpointId: string) => {
     const active = getActiveDoc();
     if (!active) return null;
@@ -964,31 +992,46 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       ? state.history.snapshots[found.checkpoint.id]
       : undefined;
     if (!found || !snapshot) return null;
-    const projection = getDerived().rejectedCheckpointIds.has(
-      found.checkpoint.id
-    )
-      ? 'accepted'
-      : 'proposed';
-    const cleanSnapshot = projectAuthoredDocument(structuredClone(snapshot), {
-      projection,
-    }).document;
+    const cloned = structuredClone(snapshot);
+    const cleanSnapshot: DocumentJSON = {
+      ...cloned,
+      children: stripLegacyAuthoredNodes(cloned.children),
+      ...(cloned.roots
+        ? {
+            roots: Object.fromEntries(
+              Object.entries(cloned.roots).map(([name, children]) => [
+                name,
+                stripLegacyAuthoredNodes(children),
+              ])
+            ),
+          }
+        : {}),
+    };
     const pendingChanges = hasPlugin(editor, AuthoredPlugin)
-      ? authoredChanges(editor).items
+      ? authoredChanges(editor)
       : [];
     update({ designSteps: [], preview: null });
     if (pendingChanges.length > 0) {
-      editor.update((tx) => {
-        tx.history.newBatch();
-        authoredDecide(tx, [{ action: 'reject', changes: pendingChanges }]);
-      });
+      authoredReject(
+        editor,
+        pendingChanges.map((item) => item.id)
+      );
     }
-    editor.update((tx) => {
-      tx.history.newBatch();
-      valueReplace(tx, structuredClone(cleanSnapshot));
-    });
+    editor.update(
+      (tx) => {
+        rewriteContent(tx, structuredClone(cleanSnapshot.children));
+        for (const [name, children] of Object.entries(
+          cleanSnapshot.roots ?? {}
+        )) {
+          rootsReplace(tx, name, structuredClone(children));
+        }
+      },
+      { merge: false }
+    );
     const turnIndex = nextTurnIndex(active.id);
     setDoc(active.id, cleanSnapshot);
     setBaseline(active.id, cleanSnapshot);
+    host.onDocumentChange?.(active.id, cleanSnapshot);
     writeCachedWorkspaceArtifact(
       host.persist?.cacheScope,
       active.id,
@@ -1058,7 +1101,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
 
   const updateCheckpointSnapshot = (
     checkpointId: string,
-    document: EditorDocumentValue,
+    document: DocumentJSON,
     label?: string
   ) => {
     const matchedCp = state.history.checkpoints.find(
@@ -1131,11 +1174,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       if (outcomes.every((outcome) => outcome === 'rejected')) {
         return 'rejected';
       }
-      if (
-        outcomes.some(
-          (outcome) => outcome === 'accepted' || outcome === 'contested'
-        )
-      ) {
+      if (outcomes.some((outcome) => outcome === 'accepted')) {
         return 'approved';
       }
       if (outcomes.some((outcome) => outcome === 'rejected')) {
@@ -1143,6 +1182,29 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       }
       return null;
     };
+    const pendingIdSet = new Set(
+      authoredChanges(editor).map((change) => change.id)
+    );
+    const persistedVerdicts = valueOf(editor).records?.['authored-verdicts'] as
+      | Readonly<Record<string, unknown>>
+      | undefined;
+    const readOutcome = (id: string): ReturnType<typeof authoredOutcome> => {
+      const live = authoredOutcome(editor, id);
+      if (live) return live;
+      const saved = persistedVerdicts?.[id];
+      const raw =
+        typeof saved === 'string'
+          ? saved
+          : saved && typeof saved === 'object' && 'outcome' in saved
+            ? (saved as { outcome?: unknown }).outcome
+            : undefined;
+      return raw === 'accepted' || raw === 'rejected' || raw === 'withdrawn'
+        ? raw
+        : null;
+    };
+    const newlySettledVerdicts: Array<
+      readonly [string, 'accepted' | 'rejected']
+    > = [];
     const nextMessages = state.messages.map((item) => {
       if (!item.turn || item.turn.artifactId !== artifactId) return item;
       const pending = isPendingStatus(item.turn.status);
@@ -1152,7 +1214,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         item.turn.changeIds && item.turn.changeIds.length > 0
           ? item.turn.changeIds
           : [item.turn.changeId];
-      const hasPending = ids.some((id) => Boolean(authoredChange(editor, id)));
+      const hasPending = ids.some((id) => pendingIdSet.has(id));
       if (pending) {
         if (hasPending) {
           seenPendingChanges.add(item.turn.changeId);
@@ -1160,11 +1222,15 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
           return item;
         }
         const wasPending = seenPendingChanges.has(item.turn.changeId);
-        const outcomes = ids.map((id) => authoredOutcome(editor, id));
+        const outcomes = ids.map(readOutcome);
         const nextStatus =
           resolveSettledOutcome(outcomes) ??
           (options?.settledSync || wasPending ? 'approved' : null);
         if (!nextStatus) return item;
+        if (wasPending) {
+          const verdict = nextStatus === 'rejected' ? 'rejected' : 'accepted';
+          for (const id of ids) newlySettledVerdicts.push([id, verdict]);
+        }
         pendingStatusByChangeId.set(item.turn.changeId, item.turn.status);
         seenPendingChanges.delete(item.turn.changeId);
         const isLiveSessionTurn = liveSessionChangeIds.delete(
@@ -1198,7 +1264,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         }
         return { ...item, turn: { ...item.turn, status: restoredStatus } };
       }
-      const outcomes = ids.map((id) => authoredOutcome(editor, id));
+      const outcomes = ids.map(readOutcome);
       const settledOutcome = resolveSettledOutcome(outcomes);
       if (
         settledOutcome &&
@@ -1215,10 +1281,20 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       }
       return item;
     });
+    if (newlySettledVerdicts.length > 0 && !hasPlugin(editor, SyncPlugin)) {
+      editor.update(
+        (tx) => {
+          for (const [id, outcome] of newlySettledVerdicts) {
+            recordSet(tx, 'authored-verdicts', id, { outcome });
+          }
+        },
+        { save: false }
+      );
+    }
     if (changed) {
       if (liveSettledCheckpointId) {
         const checkpointId = liveSettledCheckpointId;
-        const settledDoc = structuredClone(valueGet(editor));
+        const settledDoc = structuredClone(valueOf(editor));
         const documentJson = canonicalizeWorkspaceJson(settledDoc);
         update((prev) => ({
           docs: { ...prev.docs, [artifactId]: settledDoc },
@@ -1245,7 +1321,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
         }
         host.onDocumentChange?.(artifactId, settledDoc);
       } else if (hasDocSync) {
-        const settledDoc = structuredClone(valueGet(editor));
+        const settledDoc = structuredClone(valueOf(editor));
         update((prev) => ({
           docs: { ...prev.docs, [artifactId]: settledDoc },
           messages: nextMessages,
@@ -1469,16 +1545,16 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
     revokeShare,
     rewind,
     selectTab,
-    setActiveEditor: (
-      activeEditor: Editor | null,
-      activeSyncApi?: SyncApi | null
-    ) => {
-      const nextSyncApi = activeEditor ? (activeSyncApi ?? null) : null;
+    setActiveEditor: (activeEditor: Editor | null, hasLiveSync?: boolean) => {
+      const nextSyncEditor =
+        activeEditor && (hasLiveSync ?? hasPlugin(activeEditor, SyncPlugin))
+          ? activeEditor
+          : null;
       if (
         state.activeEditor !== activeEditor ||
-        state.activeSyncApi !== nextSyncApi
+        state.activeSyncEditor !== nextSyncEditor
       ) {
-        update({ activeEditor, activeSyncApi: nextSyncApi });
+        update({ activeEditor, activeSyncEditor: nextSyncEditor });
       }
     },
     setBaseline,
@@ -1536,10 +1612,10 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       });
     },
     undoDesign: (editor: Editor) => {
-      if (historySnapshot(editor).undos.at(-1) !== state.designSteps.at(-1)) {
+      if (readLastUndoId(editor) !== state.designSteps.at(-1)) {
         return;
       }
-      undo(editor);
+      historyOf(editor)?.undo();
       update((prev) => ({ designSteps: prev.designSteps.slice(0, -1) }));
     },
     updateCheckpointSnapshot,
@@ -1547,7 +1623,7 @@ export function createArtifactWorkspaceStore(init: ArtifactWorkspaceInit) {
       if (!applyArtifactDesignRecordUpdate(editor, ARTIFACT_FRAME_ID, patch)) {
         return;
       }
-      const step = historySnapshot(editor).undos.at(-1);
+      const step = readLastUndoId(editor);
       if (step) {
         update((prev) => ({ designSteps: [...prev.designSteps, step] }));
       }

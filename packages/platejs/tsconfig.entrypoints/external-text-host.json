@@ -12,7 +12,6 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/external-text-host.tsbuildinfo"
   },
   "exclude": [
-    "../src/subpaths/code-block-codemirror/react/external-text-stage.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -20,18 +19,7 @@
   ],
   "extends": "../tsconfig.json",
   "include": [
-    "../src/subpaths/code-block-codemirror/react/**/*",
     "../src/subpaths/code-block-codemirror/react/external-text-host.*"
   ],
-  "references": [
-    {
-      "path": "./core.json"
-    },
-    {
-      "path": "./dom.json"
-    },
-    {
-      "path": "./react-core.json"
-    }
-  ]
+  "references": []
 }

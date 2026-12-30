@@ -11,7 +11,7 @@ reset, and externally owned loading.
 ## Value ownership
 
 <Callout type="warning" title="Do not control every keystroke">
-  Do not mirror `childrenGet(editor)` into React state and pass it back on every
+  Do not mirror `valueOf(editor)` into React state and pass it back on every
   change. That fights Plate selection/history and turns normal typing into a
   full-document replacement loop.
 </Callout>
@@ -33,12 +33,12 @@ initializer can read the compiled editor when decoding HTML or another
 model-aware format.
 
 ```tsx title="components/editor.tsx" showLineNumbers
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
 
-const initialValue: Value = [
+const initialValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Initial value' }],
     type: 'paragraph',
@@ -66,10 +66,10 @@ Use `onValueChange` when you only need the document value.
 
 ```tsx title="components/editor.tsx" showLineNumbers {15-20,25-33,39-41}
 import {
-  type EditorDocumentValue,
-  type EditorSchemaIdentity,
-  type Value,
-  isPersistedDocument,
+  type DocumentJSON,
+  type NodeJSON,
+  hasEdits,
+  valueOf,
 } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
@@ -77,40 +77,49 @@ import { Editor, EditorContainer } from '@/components/editor/editor';
 
 const STORAGE_KEY = 'plate-value';
 
-const initialValue: Value = [
+const initialValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Autosaved value' }],
     type: 'paragraph',
   },
 ];
 
-function saveValue(value: EditorDocumentValue, schema: EditorSchemaIdentity) {
+function saveValue(value: DocumentJSON, schemaId: string) {
   localStorage.setItem(
     STORAGE_KEY,
-    JSON.stringify({ document: value, schema })
+    JSON.stringify({ document: value, schemaId })
   );
+}
+
+function loadInitialValue(): DocumentJSON | readonly NodeJSON[] {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (!saved) return initialValue;
+  const parsed: unknown = JSON.parse(saved);
+  return typeof parsed === 'object' &&
+    parsed !== null &&
+    'children' in parsed &&
+    Array.isArray(parsed.children)
+    ? (parsed as DocumentJSON)
+    : initialValue;
 }
 
 export function MyEditor() {
   const editor = useCreateEditor({
-    initialValue: () => {
-      const saved = localStorage.getItem(STORAGE_KEY);
-
-      if (!saved) return initialValue;
-
-      const parsed: unknown = JSON.parse(saved);
-
-      return isPersistedDocument(parsed) ? parsed : initialValue;
-    },
+    initialValue: loadInitialValue(),
   });
 
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          saveValue(valueOf(editor), editor.state.schema.id);
+        }
+      }),
+    [editor]
+  );
+
   return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={({ editor, value }) =>
-        saveValue(value, editor.state.schema.identity())
-      }
-    >
+    <EditorRoot editor={editor}>
       <EditorContainer>
         <Editor />
       </EditorContainer>
@@ -122,38 +131,45 @@ export function MyEditor() {
 `onValueChange` receives the canonical commit context and the complete
 serializable document. Durable storage should persist `{ document, schema }`
 so primary `children`, named `roots`, persisted `meta`, and source schema
-identity stay together. Validate unknown JSON from storage with
-`isPersistedDocument(value)` from `platejs` before passing it to `initialValue`,
-`valueReplace(tx, ...)`, or `migrateDocument`.
+identity stay together. Validate unknown JSON from storage before passing it to `initialValue`,
+`rootsReplace(tx, ...)`, or `migrateDocument`.
 
 ```tsx title="components/editor.tsx"
-<EditorRoot
-  editor={editor}
-  onValueChange={({ editor, value }) => {
-    console.info(editor.id, value);
-  }}
-/>
+import { hasEdits, valueOf } from 'platejs';
+import { EditorRoot } from 'platejs/react';
+
+editor.subscribe((receipt) => {
+  if (hasEdits(receipt)) {
+    console.info(editor.id, valueOf(editor));
+  }
+});
+
+<EditorRoot editor={editor} />;
 ```
 
-To extract plain text inside `onValueChange`, pass the live `editor` to
+To extract plain text on document changes, pass the live `editor` to
 `serializePlainText` and read `.data`:
 
 ```tsx title="components/editor.tsx"
-import { EditorRoot, serializePlainText } from 'platejs/react';
+import { hasEdits, serializePlainText } from 'platejs';
+import { EditorRoot } from 'platejs/react';
 
 export function PlainTextEditor({
   onPlainTextChange,
 }: {
   onPlainTextChange: (text: string) => void;
 }) {
-  return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={({ editor }) => {
-        onPlainTextChange(serializePlainText(editor).data);
-      }}
-    />
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          onPlainTextChange(serializePlainText(editor).data);
+        }
+      }),
+    [onPlainTextChange]
   );
+
+  return <EditorRoot editor={editor} />;
 }
 ```
 
@@ -168,27 +184,26 @@ every change, use `useDocumentStats` from `platejs/react`. See
 ### Replace or reset content
 
 Use a transaction group for external changes. `tx.value.replace(input, options?)`
-accepts either a `PersistedDocument` envelope (`{ document, schema, selection? }`)
+accepts either a `DocumentJSON` envelope (`{ document, schema, selection? }`)
 or a snapshot object with `children`, `roots`, `meta`, `records`, and an optional
 `selection`, and rejects any other field. Pass `{ records: 'replace' }` to
 replace stored plugin records; by default (`'merge'`), omitting `records` leaves
 existing records intact.
 
 ```tsx title="components/replace-controls.tsx" showLineNumbers
-import type { Value } from 'platejs';
+import { type NodeJSON, rootsReplace } from 'platejs';
 import { useEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
-import { valueReplace } from 'platejs';
 
-const initialValue: Value = [
+const initialValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Initial value' }],
     type: 'paragraph',
   },
 ];
 
-const replacementValue: Value = [
+const replacementValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Replaced value' }],
     type: 'paragraph',
@@ -203,7 +218,7 @@ export function ReplaceControls() {
       <Button
         onClick={() => {
           editor.update((tx) => {
-            valueReplace(tx, { children: replacementValue });
+            rootsReplace(tx, undefined, replacementValue);
           });
         }}
       >
@@ -212,7 +227,7 @@ export function ReplaceControls() {
       <Button
         onClick={() => {
           editor.update((tx) => {
-            valueReplace(tx, { children: initialValue });
+            rootsReplace(tx, undefined, initialValue);
           });
         }}
       >
@@ -224,7 +239,7 @@ export function ReplaceControls() {
 ```
 
 <Callout type="info">
-  `valueReplace(tx, ...)` replaces the complete serializable document. A
+  `rootsReplace(tx, ...)` replaces the complete serializable document. A
   children-only input removes named roots and resets persisted meta, while
   keeping existing plugin records unless `{ records: 'replace' }` is passed. Use
   it for explicit outside-editor changes, not for every `onValueChange`.
@@ -240,12 +255,12 @@ initial document.
 
 ```tsx title="components/async-editor.tsx" showLineNumbers
 import * as React from 'react';
-import type { Value } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
 
-function LoadedEditor({ initialValue }: { initialValue: Value }) {
+function LoadedEditor({ initialValue }: { initialValue: DocumentJSON }) {
   const editor = useCreateEditor({
     initialValue,
   });
@@ -260,7 +275,9 @@ function LoadedEditor({ initialValue }: { initialValue: Value }) {
 }
 
 export function AsyncEditor() {
-  const [initialValue, setInitialValue] = React.useState<Value | null>(null);
+  const [initialValue, setInitialValue] = React.useState<DocumentJSON | null>(
+    null
+  );
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -293,7 +310,7 @@ import * as React from 'react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
-import { pointsEnd, selectionSet, valueReplace } from 'platejs';
+import { point, select, rootsReplace } from 'platejs';
 
 export function ManualInitEditor() {
   const editor = useCreateEditor();
@@ -303,10 +320,10 @@ export function ManualInitEditor() {
       .then((response) => response.json())
       .then((data) => {
         editor.update((tx) => {
-          valueReplace(tx, data.persistedDocument);
-          const end = pointsEnd(tx, []);
+          rootsReplace(tx, undefined, data.persistedDocument.children);
+          const end = point(tx.state.doc.size());
 
-          if (end) selectionSet(tx, end);
+          select(tx, end);
         });
       });
   }, [editor]);

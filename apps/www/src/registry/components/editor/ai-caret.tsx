@@ -1,13 +1,13 @@
 'use client';
 
 import { cn } from 'cn';
-import { SyncApiPort, SyncApiResolverPort } from 'platejs';
 import type { EditorAgent } from 'platejs/ai';
 import {
   useEditorAgentCaretGeometry,
   useEditorAgentPresence,
 } from 'platejs/ai/react';
-import { type Editor, useEditor } from 'platejs/react';
+import { useEditor } from 'platejs/react';
+import { useSyncPeers, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
@@ -26,51 +26,6 @@ const AI_TOOL_LABELS: Readonly<Record<string, string>> = {
 };
 
 const LABEL_INSET = 4;
-
-type OptionalSyncApi = Readonly<{
-  remoteCursors?: () => ReadonlyArray<Readonly<{ actor: string }>>;
-  status?: () => Readonly<{ connection: string }>;
-  subscribeRemoteCursors?: (listener: () => void) => () => void;
-  subscribeStatus?: (listener: () => void) => () => void;
-}>;
-
-const readOptionalSyncApi = (editor: Editor): OptionalSyncApi | null => {
-  const sync =
-    editor.getPort(SyncApiResolverPort)?.(editor) ??
-    editor.getPort(SyncApiPort);
-
-  return (sync as OptionalSyncApi | null | undefined) ?? null;
-};
-
-const isSyncCursorActive = (editor: Editor, actor: string): boolean => {
-  const syncApi = readOptionalSyncApi(editor);
-
-  if (
-    !syncApi?.remoteCursors ||
-    syncApi.status?.().connection !== 'connected'
-  ) {
-    return false;
-  }
-
-  return syncApi.remoteCursors().some((cursor) => cursor.actor === actor);
-};
-
-const subscribeOptionalSync = (
-  editor: Editor,
-  listener: () => void
-): (() => void) => {
-  const syncApi = readOptionalSyncApi(editor);
-
-  if (!syncApi) return () => {};
-
-  const stopCursors = syncApi.subscribeRemoteCursors?.(listener);
-  const stopStatus = syncApi.subscribeStatus?.(listener);
-
-  return () => {
-    stopCursors?.();
-    stopStatus?.();
-  };
-};
 
 /**
  * Renders a live AI caret and activity status pill for an `EditorAgent` in a
@@ -99,14 +54,12 @@ export function AiCaret({
   }> | null>(null);
 
   const actor = presence?.actor ?? '';
-  const syncedCursorActive = React.useSyncExternalStore(
-    React.useCallback(
-      (onChange) => subscribeOptionalSync(editor, onChange),
-      [editor]
-    ),
-    () => (actor ? isSyncCursorActive(editor, actor) : false),
-    () => false
-  );
+  const syncState = useSyncStatus(editor);
+  const syncPeers = useSyncPeers(editor);
+  const syncedCursorActive =
+    Boolean(actor) &&
+    syncState.connection === 'live' &&
+    syncPeers.some((peer) => peer.user === actor);
 
   const name = user?.name?.trim() || presence?.actor || 'AI';
   const rawLabel =

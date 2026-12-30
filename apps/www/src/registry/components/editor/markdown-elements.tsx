@@ -1,17 +1,9 @@
 'use client';
 
 import { cn } from 'cn';
-import type { ImagePlugin } from 'platejs/media';
 import { type EditorElementProps, EditorElement } from 'platejs/react';
-import type {
-  TableCellPlugin,
-  TablePlugin,
-  TableRowPlugin,
-} from 'platejs/table/react';
 
-export function MarkdownTableElement(
-  props: EditorElementProps<typeof TablePlugin>
-) {
+export function MarkdownTableElement(props: EditorElementProps) {
   return (
     <EditorElement
       {...props}
@@ -25,9 +17,7 @@ export function MarkdownTableElement(
   );
 }
 
-export function MarkdownTableRowElement(
-  props: EditorElementProps<typeof TableRowPlugin>
-) {
+export function MarkdownTableRowElement(props: EditorElementProps) {
   return (
     <EditorElement
       {...props}
@@ -37,9 +27,7 @@ export function MarkdownTableRowElement(
   );
 }
 
-export function MarkdownTableCellElement(
-  props: EditorElementProps<typeof TableCellPlugin>
-) {
+export function MarkdownTableCellElement(props: EditorElementProps) {
   const isHeader = Boolean(props.element.header);
 
   return (
@@ -54,10 +42,11 @@ export function MarkdownTableCellElement(
   );
 }
 
-export function MarkdownImageElement(
-  props: EditorElementProps<typeof ImagePlugin>
-) {
-  const { alt, url } = props.element;
+export function MarkdownImageElement(props: EditorElementProps) {
+  const alt =
+    typeof props.element.alt === 'string' ? props.element.alt : undefined;
+  const url =
+    typeof props.element.url === 'string' ? props.element.url : undefined;
 
   return (
     <EditorElement {...props} as="figure" className="my-4">

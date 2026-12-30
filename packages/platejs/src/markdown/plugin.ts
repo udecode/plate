@@ -2,27 +2,14 @@ import {
   dataTransferFormatFacet,
   definePlugin,
   type Editor,
-  EditorMarkdownApiPort,
-  type EditorMarkdownPortApi,
   getPluginStore,
-  type InternalSession,
   lifecycleFacet,
   pluginStoreFacet,
   provide,
 } from '../core';
-import { getRawSession } from '../core/commit-pipeline';
 import { markdownDataTransferFormats } from './clipboard';
-import { parseMarkdown } from './parse';
 import { compileEditorCodec, type MarkdownPluginState } from './rules/codec';
-import { serializeMarkdown } from './serialize';
-import { markdownStream } from './stream';
-import type {
-  MarkdownFormatOptions,
-  MarkdownParseOptions,
-  MarkdownSerializeOptions,
-  MarkdownStreamOptions,
-  MarkdownSyntaxOptions,
-} from './types';
+import type { MarkdownFormatOptions, MarkdownSyntaxOptions } from './types';
 
 export interface MarkdownPluginOptions {
   readonly format?: MarkdownFormatOptions | null;
@@ -71,30 +58,14 @@ export const MarkdownPlugin =
       provide(lifecycleFacet, {
         key: 'markdown',
         mount: ({ editor }: { editor: Editor }) => {
-          const state = getPluginStore<MarkdownPluginState>(editor, 'markdown');
-          if (!VALIDATED.has(editor.state.plugins)) {
-            compileEditorCodec(editor, state.get());
-            VALIDATED.add(editor.state.plugins);
+          const state = getPluginStore(editor, 'markdown');
+          if (!VALIDATED.has(editor.plugins)) {
+            compileEditorCodec(
+              editor,
+              state.get() as unknown as MarkdownPluginState
+            );
+            VALIDATED.add(editor.plugins);
           }
-          const raw = getRawSession(editor) as InternalSession | undefined;
-          if (!raw) return undefined;
-          const api: EditorMarkdownPortApi = {
-            parse: (s, o) =>
-              parseMarkdown(
-                s,
-                editor,
-                o as Omit<MarkdownParseOptions, 'mode' | 'plugins' | 'schema'>
-              ),
-            parseInline: (s, o) =>
-              parseMarkdown(s, editor, { ...(o as object), mode: 'inline' }),
-            parseSlice: (s, o) =>
-              parseMarkdown(s, editor, { ...(o as object), mode: 'slice' }),
-            serialize: (o) =>
-              serializeMarkdown(editor, o as MarkdownSerializeOptions),
-            stream: (o) => markdownStream(editor, o as MarkdownStreamOptions),
-          };
-          raw.registerPort(EditorMarkdownApiPort, api);
-          return () => raw.unregisterPort(EditorMarkdownApiPort, api);
         },
       }),
     ],

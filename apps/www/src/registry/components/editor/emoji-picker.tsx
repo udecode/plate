@@ -23,8 +23,8 @@ import {
   SmileIcon,
   TrophyIcon,
 } from 'lucide-react';
-import { focusEditor, selectionGet } from 'platejs';
-import { isComposingKeyEvent } from 'platejs/dom';
+import { selectionOf } from 'platejs';
+import { focusEditor, isComposingKeyEvent } from 'platejs/dom';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -100,7 +100,7 @@ export function EmojiPicker({
     recordFrequentEmoji(pick);
     picked.current = true;
     onEmojiSelect(pick.emoji);
-    if (editor && selectionGet(editor)) {
+    if (editor && selectionOf(editor)) {
       focusEditor(editor);
     }
     setOpen(false);
@@ -123,7 +123,7 @@ export function EmojiPicker({
           if (isComposingKeyEvent(event)) event.preventDefault();
         }}
         onFinalFocus={(event) => {
-          if (!picked.current || !editor || !selectionGet(editor)) return;
+          if (!picked.current || !editor || !selectionOf(editor)) return;
 
           event.preventDefault();
           focusEditor(editor);

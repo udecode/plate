@@ -1,6 +1,6 @@
 'use client';
 
-import type { Descendant } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -59,7 +59,7 @@ const bullet = (...parts: DemoInline[]) => ({
   listType: 'bulleted',
   type: 'paragraph',
 });
-const column = (...children: Descendant[]) => ({
+const column = (...children: NodeJSON[]) => ({
   children,
   type: 'column',
   width: 1,

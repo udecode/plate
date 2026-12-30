@@ -1,20 +1,7 @@
-import {
-  cmpStr,
-  createAsyncQueue,
-  encodeInjectiveFields,
-  UTF8_DECODER,
-  UTF8_ENCODER,
-} from './utf8';
+import { cmpStr, encodeInjectiveFields } from './utf8';
 
-export { cmpStr, createAsyncQueue, encodeInjectiveFields };
+export { cmpStr, encodeInjectiveFields };
 
-interface AsyncE2EECipher {
-  readonly decrypt: (ciphertext: string, aad: string) => Promise<string>;
-  readonly encrypt: (plaintext: string, aad: string) => Promise<string>;
-}
-
-const DOMAIN_AEAD_KEY = 'local-sync-aead-v2';
-const DOMAIN_AEAD_SIG = 'local-sync-aead-sig-v2';
 const B64URL_RE = /^[A-Za-z0-9_-]*$/;
 const B64URL_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -47,16 +34,14 @@ export function randomBytes(len: number): Uint8Array<ArrayBuffer> {
 
 export function isAllZero(bytes: Uint8Array): boolean {
   let acc = 0;
-  for (let i = 0; i < bytes.byteLength; i += 1) acc |= bytes[i];
+  for (const byte of bytes) acc |= byte;
   return acc === 0;
 }
 
 /** Encodes raw bytes as an unpadded base64url string. */
 export function toBase64Url(bytes: Uint8Array): string {
   let bin = '';
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    bin += String.fromCharCode(bytes[i]);
-  }
+  for (const byte of bytes) bin += String.fromCharCode(byte);
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
@@ -102,34 +87,6 @@ export function isValidX25519PubKey(encoded: string): boolean {
   }
 }
 
-/** Creates an Ed25519 payload signer adapter for signed branch DAG oplogs. */
-export function createEd25519BranchSigner(
-  privateKey: CryptoKey,
-  publicKey: string
-): Readonly<{
-  publicKey: string;
-  sign: (payload: Uint8Array) => Promise<string>;
-}> {
-  return {
-    publicKey,
-    sign: (payload) => signEd25519(privateKey, toBytes(payload)),
-  };
-}
-
-/** Creates an Ed25519 payload verifier adapter for signed branch DAG oplogs. */
-export function createEd25519BranchVerifier(): Readonly<{
-  verify: (
-    publicKey: string,
-    signature: string,
-    payload: Uint8Array
-  ) => Promise<boolean>;
-}> {
-  return {
-    verify: (publicKey, signature, payload) =>
-      verifyEd25519(publicKey, signature, toBytes(payload)),
-  };
-}
-
 export function decodeAeadParams(
   ivB64: string,
   saltB64: string,
@@ -164,9 +121,7 @@ export function encodeInjectiveKey(fields: readonly string[]): string {
 async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = new Uint8Array(await getSubtle().digest('SHA-256', bytes));
   let out = '';
-  for (let i = 0; i < digest.byteLength; i += 1) {
-    out += digest[i].toString(16).padStart(2, '0');
-  }
+  for (const byte of digest) out += byte.toString(16).padStart(2, '0');
   return out;
 }
 
@@ -205,8 +160,8 @@ export async function deriveX25519KeyPairFromSecret(
   const pkcs8 = new Uint8Array(new ArrayBuffer(pLen + 32));
   pkcs8.set(X25519_PKCS8_PREFIX);
   pkcs8.set(secret, pLen);
-  pkcs8[pLen] &= 248;
-  pkcs8[pLen + 31] = (pkcs8[pLen + 31] & 127) | 64;
+  pkcs8[pLen] = (secret[0] ?? 0) & 248;
+  pkcs8[pLen + 31] = ((secret[31] ?? 0) & 127) | 64;
 
   const subtle = getSubtle();
   const privateKey = await subtle.importKey(
@@ -251,15 +206,6 @@ export async function generateKeyPairRaw(
 }
 
 /** Generates an Ed25519 signing key pair with raw base64url public key export. */
-export async function generateEd25519KeyPair(): Promise<{
-  readonly privateKey: CryptoKey;
-  readonly publicKey: CryptoKey;
-  readonly publicKeyRaw: string;
-}> {
-  const [kp, publicKeyRaw] = await generateKeyPairRaw('Ed25519');
-  return { privateKey: kp.privateKey, publicKey: kp.publicKey, publicKeyRaw };
-}
-
 export async function signEd25519(
   privateKey: CryptoKey,
   data: Uint8Array<ArrayBuffer>
@@ -336,106 +282,4 @@ export async function aesGcmHkdf(
       ? await subtle.encrypt(p, aesKey, data)
       : await subtle.decrypt(p, aesKey, data)
   );
-}
-
-/** Encrypted AES-GCM envelope payload with salt, IV, and optional signature. */
-export interface AeadEnvelopePayload {
-  readonly ciphertext: string;
-  readonly iv: string;
-  readonly salt: string;
-  readonly signature?: string;
-}
-
-/** Encrypts plaintext with AES-256-GCM, random salt/IV, injective AAD, and optional Ed25519 signature. */
-export async function encryptAeadPayload(
-  epochKey: CryptoKey,
-  aad: string,
-  plaintext: string,
-  signingPrivateKey?: CryptoKey
-): Promise<AeadEnvelopePayload> {
-  const salt = randomBytes(16);
-  if (isAllZero(salt)) salt[0] = 1;
-  const iv = randomBytes(12);
-  const ciphertext = toBase64Url(
-    await aesGcmHkdf(
-      'encrypt',
-      epochKey,
-      encodeInjectiveFields([DOMAIN_AEAD_KEY, aad]),
-      salt,
-      iv,
-      toBytes(UTF8_ENCODER.encode(plaintext))
-    )
-  );
-  const ivB64 = toBase64Url(iv);
-  const saltB64 = toBase64Url(salt);
-  if (!signingPrivateKey) return { ciphertext, iv: ivB64, salt: saltB64 };
-  const signature = await signEd25519(
-    signingPrivateKey,
-    encodeInjectiveFields([DOMAIN_AEAD_SIG, aad, saltB64, ivB64, ciphertext])
-  );
-  return { ciphertext, iv: ivB64, salt: saltB64, signature };
-}
-
-/** Decrypts an AES-256-GCM payload enforcing 12-byte IV, 16-byte non-zero salt, and optional Ed25519 signature. */
-export async function decryptAeadPayload(
-  epochKey: CryptoKey,
-  aad: string,
-  payload: AeadEnvelopePayload,
-  expectedSignerPublicKey?: string
-): Promise<string> {
-  const [iv, salt, ct] = decodeAeadParams(
-    payload.iv,
-    payload.salt,
-    payload.ciphertext
-  );
-  if (
-    expectedSignerPublicKey &&
-    (!payload.signature ||
-      !(await verifyEd25519(
-        expectedSignerPublicKey,
-        payload.signature,
-        encodeInjectiveFields([
-          DOMAIN_AEAD_SIG,
-          aad,
-          payload.salt,
-          payload.iv,
-          payload.ciphertext,
-        ])
-      )))
-  ) {
-    throw new Error('Invalid AEAD signature');
-  }
-  return UTF8_DECODER.decode(
-    await aesGcmHkdf(
-      'decrypt',
-      epochKey,
-      encodeInjectiveFields([DOMAIN_AEAD_KEY, aad]),
-      salt,
-      iv,
-      ct
-    )
-  );
-}
-
-/** Wires an epoch CryptoKey and optional Ed25519 signing keys to `AsyncE2EECipher`. */
-export function createEpochAeadCipher(
-  epochKey: CryptoKey,
-  signing?: {
-    readonly expectedSignerPublicKey?: string;
-    readonly signingPrivateKey?: CryptoKey;
-  }
-): AsyncE2EECipher {
-  return {
-    decrypt: (ct, aad) =>
-      decryptAeadPayload(
-        epochKey,
-        aad,
-        JSON.parse(ct) as AeadEnvelopePayload,
-        signing?.expectedSignerPublicKey
-      ),
-    encrypt: async (pt, aad) =>
-      JSON.stringify(
-        await encryptAeadPayload(epochKey, aad, pt, signing?.signingPrivateKey)
-      ),
-  };
 }

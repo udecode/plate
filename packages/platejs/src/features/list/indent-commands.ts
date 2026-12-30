@@ -1,18 +1,21 @@
 import {
-  type Editor,
-  type Descendant,
-  type Path,
-  type Transaction,
+  allBlocks,
+  type Block,
+  blocksIn,
+  chainAt,
+  elementOf,
   type ElementNode,
-  countWork,
-  sameValue,
-  type Selection as CoreSelection,
+  facet,
   isElementNode,
-  nodesBlocks,
-  nodesGet,
-  nodesPath,
-  nodesSet,
-  selectionGet,
+  type Json,
+  type NodeJSON,
+  type NodeKey,
+  point,
+  type Props,
+  schemaFacet,
+  setProps,
+  type Span,
+  type Transaction,
 } from '../../core';
 import {
   indentTargetTypes,
@@ -20,21 +23,13 @@ import {
   resolveIndentOptions,
 } from '../../html/engine/list';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
-import { getSelectionRoot } from '../basic-styles/selection';
 
 export { indentTargetTypes };
 
-export type BlockCorrection = {
-  editor: Editor;
-  node: Descendant;
-  path: Path;
-  tx: Transaction;
-  root?: string;
-};
-/** Flat options for targeting blocks in `BaseIndentPlugin` updates. */
+/** Flat options for targeting blocks in `IndentPlugin` updates. */
 export type IndentChangeOptions = Readonly<{
-  readonly at?: unknown;
-  readonly match?: (node: ElementNode, path: Path) => boolean;
+  readonly at?: NodeKey | Span;
+  readonly match?: (node: ElementNode, key: NodeKey) => boolean;
   readonly mode?: 'all' | 'highest' | 'lowest';
   readonly root?: string;
 }>;
@@ -46,31 +41,19 @@ export type ParagraphIndentInput = Readonly<{
   readonly indentStart?: number | null;
 }>;
 
-export const isIndentListBlock = (block: ElementNode): boolean => {
-  countWork('indent.listScan');
-  return block.listType !== undefined || block.listStyleType !== undefined;
-};
-
-const resolveIndentRoot = (
-  opts: IndentChangeOptions | undefined,
-  sel: CoreSelection | null
-): string | undefined => {
-  if (opts?.root !== undefined) return opts.root;
-  const at = opts?.at;
-  if (at && typeof at === 'object' && !Array.isArray(at) && 'root' in at) {
-    const atRoot = (at as { readonly root?: unknown }).root;
-    if (typeof atRoot === 'string') return atRoot;
-  }
-  return getSelectionRoot(sel);
-};
+export const isIndentListBlock = (block: ElementNode): boolean =>
+  block.listType !== undefined || block.listStyleType !== undefined;
 
 const isIndentTargetBlock = (
   tx: Transaction,
   block: ElementNode,
   rawOptions: unknown
 ): boolean => {
-  if (tx.schema.property(block.type, 'indent')) return true;
-  if (tx.schema.element(block.type)) return false;
+  const schema = facet(tx, schemaFacet);
+  const propSpecs = schema.properties.get('indent');
+  if (propSpecs?.some((s) => !s.targets || s.targets.includes(block.type))) {
+    return true;
+  }
   const optsObj =
     rawOptions && typeof rawOptions === 'object'
       ? (rawOptions as Record<string, unknown>)
@@ -80,144 +63,76 @@ const isIndentTargetBlock = (
   );
 };
 
-const resolveIndentTargets = (
-  tx: Transaction,
-  opts?: IndentChangeOptions
-): Readonly<{
-  root: string | undefined;
-  targets: ReadonlyArray<readonly [ElementNode, Path]>;
-}> => {
-  const sel = selectionGet(tx);
-  const root = resolveIndentRoot(opts, sel);
-  let at = opts?.at ?? sel ?? undefined;
-  if (typeof at === 'string' || typeof at === 'number') {
-    const resolvedPath = nodesPath(tx, at as unknown as string, root);
-    if (!resolvedPath) return { root, targets: [] };
-    at = resolvedPath;
-  }
-  if (at !== undefined) {
-    const rawTargets = nodesBlocks(tx, {
-      at: at as any,
-      mode: opts?.mode ?? 'lowest',
-      ...(root !== undefined ? { root } : {}),
-    });
-    const targets = rawTargets.filter(
-      (entry): entry is readonly [ElementNode, Path] => isElementNode(entry[0])
-    );
-    if (targets.length > 0 || opts?.at !== undefined) {
-      const normalized = targets.map((entry) => {
-        const [node, path] = entry;
-        if (node.type === 'summary' && path.length > 1) {
-          const parent = nodesGet(tx, path.slice(0, -1), root);
-          if (
-            parent &&
-            isElementNode(parent[0]) &&
-            parent[0].type === 'details'
-          ) {
-            return [parent[0], parent[1]] as const;
-          }
-        }
-        return entry;
-      });
-      const match = opts?.match;
-      return {
-        root,
-        targets: match
-          ? normalized.filter(([node, path]) => match(node, path))
-          : normalized,
-      };
-    }
-  }
-  return { root, targets: [] };
-};
-
-export const indentSiblings = (tx: Transaction, path: Path, root?: string) => {
-  if (path.length === 1) return tx.children(root);
-  const parent = nodesGet(tx, path.slice(0, -1), root)?.[0];
-  return parent && isElementNode(parent) ? parent.children : [];
-};
-const listFamilyCache = new WeakMap<
-  readonly Descendant[],
-  readonly boolean[]
->();
-
-const computeListFamilyFlags = (
-  siblings: readonly Descendant[]
-): readonly boolean[] => {
-  const flags: boolean[] = new Array(siblings.length);
-  const stack: Array<{ readonly depth: number; readonly isList: boolean }> = [];
-  for (let i = 0; i < siblings.length; i += 1) {
-    const sibling = siblings[i];
-    if (!isElementNode(sibling)) {
-      stack.length = 0;
-      flags[i] = false;
-      continue;
-    }
-    const depth = num(sibling.indent);
-    while (stack.length > 0 && (stack.at(-1)?.depth ?? -1) >= depth) {
-      stack.pop();
-    }
-    const isMember =
-      isIndentListBlock(sibling) ||
-      (depth > 1 && Boolean(stack.at(-1)?.isList));
-    flags[i] = isMember;
-    stack.push({ depth, isList: isMember });
-  }
-  return flags;
-};
-
-export const inListFamily = (
-  tx: Transaction,
-  node: ElementNode,
-  path: Path,
-  root?: string
-) => {
-  if (isIndentListBlock(node)) return true;
-  if (num(node.indent) <= 1) return false;
-  const siblings = indentSiblings(tx, path, root);
-  let flags = listFamilyCache.get(siblings);
-  if (!flags) {
-    flags = computeListFamilyFlags(siblings);
-    listFamilyCache.set(siblings, flags);
-  }
-  const index = path.at(-1) ?? 0;
-  return Boolean(flags[index]);
-};
-export const lockedIndentTarget = (node: Descendant): boolean =>
+export const lockedIndentTarget = (node: NodeJSON): boolean =>
   isElementNode(node) &&
   (node.locked === true || node.children.some(lockedIndentTarget));
+
 export const indentSchemaTargets = (
   options: Record<string, unknown>,
   listOptions?: Record<string, unknown>
-) => {
+): string[] => {
   if (options.targetPlugins || !listOptions) return indentTargetTypes(options);
   return listOptions.targetPlugins
     ? indentTargetTypes(listOptions)
     : ['paragraph', 'image'];
 };
-const listExitProps = {
-  checked: undefined,
-  indent: undefined,
-  listId: undefined,
-  listLevels: undefined,
-  listRestart: undefined,
-  listStart: undefined,
-  listStyle: undefined,
-  listStyleType: undefined,
-  listType: undefined,
+
+const listExitProps: Props = {
+  checked: null,
+  indent: null,
+  listId: null,
+  listLevels: null,
+  listRestart: null,
+  listStart: null,
+  listStyle: null,
+  listStyleType: null,
+  listType: null,
 };
+
+export function resolveIndentSiblings(
+  tx: Transaction,
+  block: Block
+): { readonly index: number; readonly siblings: readonly Block[] } {
+  const chain = chainAt(tx, point(block.at, block.root));
+  const parent = chain.at(-1);
+  const all = allBlocks(tx, block.root);
+  const siblings = parent
+    ? all.filter((b) => {
+        const c = chainAt(tx, point(b.at, b.root));
+        return c.at(-1)?.key === parent.key;
+      })
+    : all.filter((b) => chainAt(tx, point(b.at, b.root)).length === 0);
+  const index = siblings.findIndex((b) => b.key === block.key);
+  return { index, siblings };
+}
+
+function inListFamily(tx: Transaction, block: Block): boolean {
+  if (isIndentListBlock(block.node)) return true;
+  const depth = num(block.node.indent);
+  if (depth <= 1) return false;
+  const { index, siblings } = resolveIndentSiblings(tx, block);
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const prev = siblings[i];
+    if (!prev) break;
+    const prevDepth = num(prev.node.indent);
+    if (prevDepth < depth) {
+      return isIndentListBlock(prev.node);
+    }
+  }
+  return false;
+}
+
 const siblingListStyle = (
   node: ElementNode,
-  siblings: readonly Descendant[],
+  siblings: readonly Block[],
   at: number,
   depth: number
-) => {
-  for (let distance = 1; distance < siblings.length; distance++) {
+): Json | undefined => {
+  for (let distance = 1; distance < siblings.length; distance += 1) {
     for (const i of [at - distance, at + distance]) {
-      const sibling = siblings[i];
+      const sibling = siblings[i]?.node;
       if (
         sibling &&
-        isElementNode(sibling) &&
         sibling.listType === node.listType &&
         sibling.listId === node.listId &&
         num(sibling.indent, 1) === depth
@@ -229,168 +144,193 @@ const siblingListStyle = (
   return undefined;
 };
 
+function resolveIndentTargets(
+  tx: Transaction,
+  opts?: IndentChangeOptions
+): readonly Block[] {
+  let raw: readonly Block[];
+  if (typeof opts?.at === 'string') {
+    const b = elementOf(tx, opts.at);
+    raw = b ? [b] : [];
+  } else {
+    raw = blocksIn(tx, opts?.at);
+  }
+  const normalized = raw.map((block) => {
+    if (block.node.type === 'summary') {
+      const parent = chainAt(tx, point(block.at, block.root)).at(-1);
+      if (parent && parent.node.type === 'details') return parent;
+    }
+    return block;
+  });
+  const matchFn = opts?.match;
+  return matchFn
+    ? normalized.filter((b) => matchFn(b.node, b.key))
+    : normalized;
+}
+
 export const createIndentTxActions = (tx: Transaction, options: unknown) => {
   const rawSettings = () =>
     typeof options === 'function' ? options() : options;
   const settings = () => resolveIndentOptions(rawSettings());
+
   const set = (level: number, opts?: IndentChangeOptions): boolean => {
     if (!Number.isSafeInteger(level)) return false;
-    const { root, targets } = resolveIndentTargets(tx, opts);
+    const targets = resolveIndentTargets(tx, opts);
     const rawOpts = rawSettings();
-    const indent =
-      Math.min(settings().indentMax, Math.max(0, level)) || undefined;
-    const pathsToUpdate: Path[] = [];
-    for (const [block, path] of targets) {
+    const indent = Math.min(settings().indentMax, Math.max(0, level)) || null;
+    let changed = false;
+    for (const block of targets) {
       if (
-        !isIndentTargetBlock(tx, block, rawOpts) ||
-        lockedIndentTarget(block) ||
-        inListFamily(tx, block, path, root)
+        !isIndentTargetBlock(tx, block.node, rawOpts) ||
+        lockedIndentTarget(block.node) ||
+        inListFamily(tx, block)
       ) {
         continue;
       }
-      if (block.indent === indent && block.indentStart === undefined) continue;
-      pathsToUpdate.push(path);
+      if (
+        (block.node.indent ?? null) === indent &&
+        block.node.indentStart === undefined
+      ) {
+        continue;
+      }
+      setProps(tx, block.key, { indent, indentStart: null });
+      changed = true;
     }
-    for (const path of pathsToUpdate) {
-      nodesSet(tx, { indent, indentStart: undefined }, { at: path, root });
-    }
-    return pathsToUpdate.length > 0;
+    return changed;
   };
+
   const clear = (opts?: IndentChangeOptions): boolean => {
-    const { root, targets } = resolveIndentTargets(tx, opts);
-    const updates: Array<readonly [Path, Record<string, undefined>]> = [];
-    for (const [block, path] of targets) {
-      if (lockedIndentTarget(block)) continue;
-      const inList = inListFamily(tx, block, path, root);
+    const targets = resolveIndentTargets(tx, opts);
+    let changed = false;
+    for (const block of targets) {
+      if (lockedIndentTarget(block.node)) continue;
+      const inList = inListFamily(tx, block);
       if (
-        block.firstLineIndent === undefined &&
-        (inList || block.indent === undefined) &&
-        block.indentEnd === undefined &&
-        block.indentStart === undefined
+        block.node.firstLineIndent === undefined &&
+        (inList || block.node.indent === undefined) &&
+        block.node.indentEnd === undefined &&
+        block.node.indentStart === undefined
       ) {
         continue;
       }
-      updates.push([
-        path,
-        {
-          firstLineIndent: undefined,
-          ...(inList ? {} : { indent: undefined }),
-          indentEnd: undefined,
-          indentStart: undefined,
-        },
-      ]);
+      setProps(tx, block.key, {
+        firstLineIndent: null,
+        ...(inList ? {} : { indent: null }),
+        indentEnd: null,
+        indentStart: null,
+      });
+      changed = true;
     }
-    for (const [path, patch] of updates) {
-      nodesSet(tx, patch, { at: path, root });
-    }
-    return updates.length > 0;
+    return changed;
   };
+
   const shift = (delta: 1 | -1, opts?: IndentChangeOptions): boolean => {
-    const { root, targets } = resolveIndentTargets(tx, opts);
+    const targets = resolveIndentTargets(tx, opts);
     const rawOpts = rawSettings();
     const { indentMax, offset } = settings();
-    const seen = new Set<string>();
+    const seen = new Set<NodeKey>();
     let changed = false;
-    for (const [block, path] of targets) {
+
+    for (const block of targets) {
       if (
-        seen.has(path.join(',')) ||
-        !isIndentTargetBlock(tx, block, rawOpts) ||
-        lockedIndentTarget(block)
+        seen.has(block.key) ||
+        !isIndentTargetBlock(tx, block.node, rawOpts) ||
+        lockedIndentTarget(block.node)
       ) {
         continue;
       }
-      const listed = isIndentListBlock(block);
+      const listed = isIndentListBlock(block.node);
       if (
         !listed &&
         delta > 0 &&
-        typeof block.indentStart === 'number' &&
+        typeof block.node.indentStart === 'number' &&
         indentMax < Number.MAX_SAFE_INTEGER &&
-        block.indentStart >= indentMax * offset
+        block.node.indentStart >= indentMax * offset
       ) {
         continue;
       }
       const current =
-        typeof block.indentStart === 'number'
-          ? (delta === 1 ? Math.floor : Math.ceil)(block.indentStart / offset)
-          : Math.max(listed ? 1 : 0, num(block.indent));
+        typeof block.node.indentStart === 'number'
+          ? (delta === 1 ? Math.floor : Math.ceil)(
+              block.node.indentStart / offset
+            )
+          : Math.max(listed ? 1 : 0, num(block.node.indent));
       if (!listed && current === 0 && delta < 0) continue;
       if (
         !listed &&
         delta > 0 &&
         current >= indentMax &&
-        inListFamily(tx, block, path, root)
+        inListFamily(tx, block)
       ) {
         continue;
       }
-      const family: Array<readonly [ElementNode, Path, number]> = [
-        [block, path, current],
+
+      const { index, siblings } = resolveIndentSiblings(tx, block);
+      const family: Array<readonly [Block, number, number]> = [
+        [block, index, current],
       ];
-      const siblings = indentSiblings(tx, path, root);
-      if (listed) {
-        for (let i = (path.at(-1) ?? 0) + 1; i < siblings.length; i++) {
-          countWork('list.siblingWalk');
+      if (listed && index >= 0) {
+        for (let i = index + 1; i < siblings.length; i += 1) {
           const child = siblings[i];
-          if (!isElementNode(child) || num(child.indent) <= current) break;
-          family.push([child, [...path.slice(0, -1), i], num(child.indent)]);
+          if (!child || num(child.node.indent) <= current) break;
+          family.push([child, i, num(child.node.indent)]);
         }
       }
-      for (const [, p] of family) seen.add(p.join(','));
+      for (const [member] of family) seen.add(member.key);
       if (
         listed &&
         family.some(
           ([member, , level]) =>
-            lockedIndentTarget(member) || (delta > 0 && level >= indentMax)
+            lockedIndentTarget(member.node) || (delta > 0 && level >= indentMax)
         )
       ) {
         continue;
       }
-      for (const [member, p, level] of family) {
+      for (const [member, sibIdx, level] of family) {
         const next = Math.max(
           0,
           delta === 1 ? Math.min(indentMax, level + 1) : level - 1
         );
-        if (next === level && member.indentStart === undefined) continue;
-        const patch: Record<string, unknown> =
-          next === 0 && isIndentListBlock(member)
-            ? listExitProps
-            : { indent: next || undefined, indentStart: undefined };
-        if (next && isIndentListBlock(member) && !member.listLevels) {
-          patch.listStyle = siblingListStyle(
-            member,
-            siblings,
-            p.at(-1) ?? 0,
-            next
-          );
+        if (next === level && member.node.indentStart === undefined) continue;
+        const patch: Record<string, Json> =
+          next === 0 && isIndentListBlock(member.node)
+            ? { ...listExitProps }
+            : { indent: next || null, indentStart: null };
+        if (next && isIndentListBlock(member.node) && !member.node.listLevels) {
+          const style = siblingListStyle(member.node, siblings, sibIdx, next);
+          patch.listStyle = style ?? null;
         }
-        nodesSet(tx, patch, { at: p, root });
+        setProps(tx, member.key, patch);
         changed = true;
       }
     }
     return changed;
   };
+
   const increase = (opts?: IndentChangeOptions) => shift(1, opts);
   const decrease = (opts?: IndentChangeOptions) => shift(-1, opts);
+
   const setParagraphIndent = (
     patch: ParagraphIndentInput,
     opts?: IndentChangeOptions
   ): boolean => {
-    const { root, targets } = resolveIndentTargets(tx, opts);
-    if (targets.length === 0) return false;
+    const targets = resolveIndentTargets(tx, opts);
+    if (!targets.length) return false;
     const rawOpts = rawSettings();
     const { indentMax, offset } = settings();
     const maxStartPx =
       indentMax < Number.MAX_SAFE_INTEGER ? indentMax * offset : Infinity;
-    const updates: Array<readonly [Path, Record<string, unknown>]> = [];
+    let changed = false;
 
-    for (const [block, path] of targets) {
+    for (const block of targets) {
       if (
-        !isIndentTargetBlock(tx, block, rawOpts) ||
-        lockedIndentTarget(block)
+        !isIndentTargetBlock(tx, block.node, rawOpts) ||
+        lockedIndentTarget(block.node)
       ) {
         continue;
       }
-      const inList = inListFamily(tx, block, path, root);
-      const nextPatch: Record<string, unknown> = {};
+      const inList = inListFamily(tx, block);
+      const nextPatch: Record<string, Json> = {};
 
       if (patch.indentStart !== undefined) {
         const isClear =
@@ -399,8 +339,8 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
             Number.isFinite(patch.indentStart) &&
             patch.indentStart <= 0);
         if (isClear) {
-          nextPatch.indentStart = undefined;
-          if (!inList) nextPatch.indent = undefined;
+          nextPatch.indentStart = null;
+          if (!inList) nextPatch.indent = null;
         } else if (
           !inList &&
           typeof patch.indentStart === 'number' &&
@@ -408,8 +348,8 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
           patch.indentStart > 0
         ) {
           const clamped = Math.min(patch.indentStart, maxStartPx);
-          nextPatch.indentStart = clamped > 0 ? clamped : undefined;
-          nextPatch.indent = undefined;
+          nextPatch.indentStart = clamped > 0 ? clamped : null;
+          nextPatch.indent = null;
         }
       }
 
@@ -419,9 +359,8 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
           (typeof patch.indentEnd === 'number' &&
             Number.isFinite(patch.indentEnd) &&
             patch.indentEnd <= 0);
-        if (isClear) {
-          nextPatch.indentEnd = undefined;
-        } else if (
+        if (isClear) nextPatch.indentEnd = null;
+        else if (
           typeof patch.indentEnd === 'number' &&
           Number.isFinite(patch.indentEnd) &&
           patch.indentEnd > 0
@@ -432,7 +371,7 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
 
       if (patch.firstLineIndent !== undefined) {
         if (patch.firstLineIndent === null || patch.firstLineIndent === 0) {
-          nextPatch.firstLineIndent = undefined;
+          nextPatch.firstLineIndent = null;
         } else if (
           !inList &&
           typeof patch.firstLineIndent === 'number' &&
@@ -445,35 +384,31 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
 
       if (
         Object.entries(nextPatch).some(
-          ([key, value]) => !sameValue(block[key], value)
+          ([key, value]) => (block.node[key] ?? null) !== value
         )
       ) {
-        updates.push([path, nextPatch]);
+        setProps(tx, block.key, nextPatch);
+        changed = true;
       }
     }
-
-    for (const [path, nextPatch] of updates) {
-      nodesSet(tx, nextPatch, { at: path, root });
-    }
-
-    return updates.length > 0;
+    return changed;
   };
 
   const setTabStops = (stops: unknown, opts?: IndentChangeOptions): boolean => {
-    const { root, targets } = resolveIndentTargets(tx, opts);
-    if (targets.length === 0) return false;
+    const targets = resolveIndentTargets(tx, opts);
+    if (!targets.length) return false;
     const rawOpts = rawSettings();
     const normalized = normalizeParagraphTabStops(stops);
     let changed = false;
 
-    for (const [block, path] of targets) {
+    for (const block of targets) {
       if (
-        !isIndentTargetBlock(tx, block, rawOpts) ||
-        lockedIndentTarget(block)
+        !isIndentTargetBlock(tx, block.node, rawOpts) ||
+        lockedIndentTarget(block.node)
       ) {
         continue;
       }
-      const existing = normalizeParagraphTabStops(block.tabStops);
+      const existing = normalizeParagraphTabStops(block.node.tabStops);
       const unchanged =
         existing.length === normalized.length &&
         existing.every(
@@ -483,18 +418,16 @@ export const createIndentTxActions = (tx: Transaction, options: unknown) => {
         );
       if (
         unchanged &&
-        (normalized.length > 0 || block.tabStops === undefined)
+        (normalized.length > 0 || block.node.tabStops === undefined)
       ) {
         continue;
       }
-      nodesSet(
-        tx,
-        { tabStops: normalized.length > 0 ? normalized : undefined },
-        { at: path, root }
-      );
+      setProps(tx, block.key, {
+        tabStops:
+          normalized.length > 0 ? (normalized as unknown as Json) : null,
+      });
       changed = true;
     }
-
     return changed;
   };
 

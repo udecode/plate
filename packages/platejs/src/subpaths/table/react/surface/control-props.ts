@@ -2,26 +2,24 @@ import type * as React from 'react';
 
 import {
   type Editor,
+  elementOf,
   isElementNode,
-  type Path,
-  getEditableElement,
-  nodesGet,
-  pointsStart,
-  selectionSet,
+  type NodeKey,
+  select,
 } from '../../../../core';
 import {
-  type TableElement,
-  TableMap,
+  openTableGrid,
   tableInsertColumn,
   tableInsertRow,
   tableRemoveColumn,
   tableRemoveRow,
 } from '../../../../features/table';
 import {
-  buildGridSelection,
-  clearNativeSelectionPreservingFocus,
-  getRowEntriesFromMap,
+  caretPointForKey,
+  getGridColumnSlots,
+  getGridRowSlots,
   isRtlDomElement,
+  preserveTableEditorFocus,
 } from '../dom-utils';
 import type {
   ResolvedTableLocation,
@@ -32,7 +30,6 @@ import type {
 import { setDismissedTableToolbar } from '../use-toolbar';
 import type { SurfaceRefs } from './context';
 import {
-  getColumnEntriesFromMap,
   getContentTableRowsDom,
   getElementTransformScale,
   isTableColumnSpanFree,
@@ -52,28 +49,29 @@ export function extendTableAxisInEditor(
   isAxisLocked?: TableControlsOptions['isAxisLocked']
 ): boolean {
   const count = Math.abs(Math.trunc(delta));
-  const { tablePath } = loc;
-  const committed = editor.tx(
+  const { tableKey } = loc;
+  let mutated = false;
+  editor.update(
     (tx) => {
       for (let i = 0; i < count; i++) {
-        const table = nodesGet(tx, tablePath)?.[0];
-        if (!table || !isElementNode(table)) break;
-        const grid = TableMap.get(table);
-        const size = axis === 'row' ? grid.height : grid.width;
+        const grid = openTableGrid(tx, tableKey);
+        if (!grid) break;
+        const size = axis === 'row' ? grid.rows : grid.columns;
         if (delta < 0) {
           if (size <= 1 || isAxisLocked?.(axis, size - 1)) break;
-          const entries = (
-            axis === 'row' ? getRowEntriesFromMap : getColumnEntriesFromMap
-          )(table as TableElement, tablePath, size - 1);
+          const entries =
+            axis === 'row'
+              ? getGridRowSlots(tx, tableKey, size - 1)
+              : getGridColumnSlots(tx, tableKey, size - 1);
           if (
             entries.some((entry) => {
-              const cell = nodesGet(tx, entry.path)?.[0];
+              const cell = elementOf(tx, entry.key)?.node;
               return (
                 entry.colSpan > 1 ||
                 entry.rowSpan > 1 ||
                 !cell ||
                 !isElementNode(cell) ||
-                cell.locked ||
+                Boolean((cell as { readonly locked?: unknown }).locked) ||
                 cell.children.some(
                   (block) =>
                     !isElementNode(block) ||
@@ -91,46 +89,50 @@ export function extendTableAxisInEditor(
         const ok =
           axis === 'row'
             ? delta > 0
-              ? tableInsertRow(tx, tablePath, size)
-              : tableRemoveRow(tx, tablePath, size - 1)
+              ? tableInsertRow(tx, { at: tableKey, index: size })
+              : tableRemoveRow(tx, { at: tableKey, index: size - 1 })
             : delta > 0
-              ? tableInsertColumn(tx, tablePath, size)
-              : tableRemoveColumn(tx, tablePath, size - 1);
+              ? tableInsertColumn(tx, { at: tableKey, index: size })
+              : tableRemoveColumn(tx, { at: tableKey, index: size - 1 });
         if (!ok) break;
+        mutated = true;
         if (delta > 0) {
-          const point = pointsStart(tx, [
-            ...tablePath,
+          const afterGrid = openTableGrid(tx, tableKey);
+          const cell = afterGrid?.cell(
             axis === 'row' ? size : 0,
-            axis === 'column' ? size : 0,
-          ]);
-          if (point) selectionSet(tx, point);
+            axis === 'column' ? size : 0
+          );
+          const pt = cell ? caretPointForKey(tx, cell.key) : null;
+          if (pt) select(tx, pt);
         }
       }
     },
     { merge: false }
   );
-  return committed !== null;
+  return mutated;
 }
 
 export function buildColumnTargetHelpers(
+  editor: Editor | null,
   getTableLocation: () => ResolvedTableLocation | null,
   columnCount: number
 ): Readonly<{
-  getColumnCellPaths: (colIndex: number) => Path[];
-  getColumnDeleteTarget: (colIndex: number) => Path | null;
-  getColumnInsertTarget: (colIndex: number, before: boolean) => Path | null;
+  getColumnCellKeys: (colIndex: number) => NodeKey[];
+  getColumnDeleteTarget: (colIndex: number) => NodeKey | null;
+  getColumnInsertTarget: (colIndex: number, before: boolean) => NodeKey | null;
 }> {
   return {
-    getColumnCellPaths: (colIndex) => {
+    getColumnCellKeys: (colIndex) => {
       const loc = getTableLocation();
-      if (!loc) return [];
-      return getColumnEntriesFromMap(loc.element, loc.tablePath, colIndex).map(
-        (e) => e.path
+      if (!editor || !loc) return [];
+      return getGridColumnSlots(editor, loc.tableKey, colIndex).map(
+        (e) => e.key
       );
     },
     getColumnDeleteTarget: (colIndex) => {
       const loc = getTableLocation();
       if (
+        !editor ||
         !loc ||
         columnCount <= 1 ||
         colIndex < 0 ||
@@ -139,15 +141,18 @@ export function buildColumnTargetHelpers(
       ) {
         return null;
       }
-      return (
-        getColumnEntriesFromMap(loc.element, loc.tablePath, colIndex)[0]
-          ?.path ?? null
-      );
+      return getGridColumnSlots(editor, loc.tableKey, colIndex)[0]?.key ?? null;
     },
     getColumnInsertTarget: (colIndex, before) => {
       const loc = getTableLocation();
-      if (!loc || colIndex < 0) return null;
-      return [...loc.tablePath, 0, before ? colIndex : colIndex + 1];
+      if (!editor || !loc || colIndex < 0) return null;
+      const grid = openTableGrid(editor, loc.tableKey);
+      if (!grid) return null;
+      const targetCol = Math.min(
+        grid.columns - 1,
+        before ? colIndex : colIndex + 1
+      );
+      return grid.cell(0, targetCol)?.key ?? null;
     },
   };
 }
@@ -157,18 +162,18 @@ export function buildColumnHandleProps(params: {
   readonly columnMenuOpen: boolean;
   readonly custom?: TableControlsOptions;
   readonly dragColumn: (event: React.PointerEvent<HTMLButtonElement>) => void;
-  readonly editor: Editor | null;
   readonly endColumnDrag: (
     event: React.PointerEvent<HTMLButtonElement>,
     commit: boolean
   ) => void;
+  readonly editor: Editor | null;
   readonly getAxisAnchor: TableControlsResult['getAxisAnchor'];
-  readonly getColumnCellPaths: (colIndex: number) => Path[];
-  readonly getColumnDeleteTarget: (colIndex: number) => Path | null;
+  readonly getColumnCellKeys: (colIndex: number) => NodeKey[];
+  readonly getColumnDeleteTarget: (colIndex: number) => NodeKey | null;
   readonly getColumnInsertTarget: (
     colIndex: number,
     before: boolean
-  ) => Path | null;
+  ) => NodeKey | null;
   readonly getTableLocation: () => ResolvedTableLocation | null;
   readonly readOnly: boolean;
   readonly refs: SurfaceRefs;
@@ -185,7 +190,7 @@ export function buildColumnHandleProps(params: {
     editor,
     endColumnDrag,
     getAxisAnchor,
-    getColumnCellPaths,
+    getColumnCellKeys,
     getColumnDeleteTarget,
     getColumnInsertTarget,
     getTableLocation,
@@ -209,22 +214,19 @@ export function buildColumnHandleProps(params: {
       setActiveColIndex(colIndex);
       const loc = getTableLocation();
       if (editor && loc) {
-        const entries = getColumnEntriesFromMap(
-          loc.element,
-          loc.tablePath,
-          colIndex
-        );
-        const paths = entries.map((e) => e.path);
-        if (paths.length > 0) {
-          const lastPath = paths.at(-1) ?? paths[0];
-          editor.tx((tx) => {
-            tx.setSelection(
-              buildGridSelection(loc.tablePath, paths, paths[0], lastPath)
-            );
-          });
-          clearNativeSelectionPreservingFocus(
-            getEditableElement(editor) ?? null
+        const entries = getGridColumnSlots(editor, loc.tableKey, colIndex);
+        const firstKey = entries[0]?.key;
+        const lastKey = entries.at(-1)?.key ?? firstKey;
+        if (firstKey && lastKey) {
+          editor.update((tx) =>
+            select(tx, {
+              anchor: firstKey,
+              focus: lastKey,
+              kind: 'grid',
+              table: loc.tableKey,
+            })
           );
+          preserveTableEditorFocus(editor, loc.root);
         }
       }
       if (editor) {
@@ -233,7 +235,7 @@ export function buildColumnHandleProps(params: {
       if (custom?.onColumnHandleClick) {
         custom.onColumnHandleClick({
           anchor: getAxisAnchor('column', colIndex),
-          cellPaths: getColumnCellPaths(colIndex),
+          cellKeys: getColumnCellKeys(colIndex),
           colIndex,
           deleteTarget: getColumnDeleteTarget(colIndex),
           insertAfter: getColumnInsertTarget(colIndex, false),
@@ -517,7 +519,7 @@ export function buildExtendAndInsertPropFactories(params: {
               ? gap.colIndex
               : gap.colIndex + 1
             : activeColIndex + 1;
-          tableInsertColumn(editor, loc.tablePath, insertAt);
+          tableInsertColumn(editor, { at: loc.tableKey, index: insertAt });
         } else {
           const gap = refs.get('insertGap').row;
           const insertAt = gap
@@ -525,7 +527,7 @@ export function buildExtendAndInsertPropFactories(params: {
               ? gap.rowIndex
               : gap.rowIndex + 1
             : activeRowIndex + 1;
-          tableInsertRow(editor, loc.tablePath, insertAt);
+          tableInsertRow(editor, { at: loc.tableKey, index: insertAt });
         }
         refs.set('focusWithin', false);
         hideControls();

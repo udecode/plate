@@ -2,7 +2,7 @@
 
 import { Redo2Icon, Undo2Icon } from 'lucide-react';
 import {
-  type UseEditorHistoryOptions,
+  type Editor,
   useEditorHistory,
   useEditorReadOnly,
 } from 'platejs/react';
@@ -15,20 +15,16 @@ import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 const REDO_KEYS = { apple: 'cmd+shift+z', other: ['ctrl+y', 'ctrl+shift+z'] };
 const UNDO_KEYS = 'mod+z';
 
+export type HistoryToolbarButtonOptions = Readonly<{
+  editor?: Editor;
+}>;
+
 export function RedoToolbarButton({
   editor,
-  filter,
-  focusPolicy,
-  onMissingParent,
-  root,
   ...props
-}: React.ComponentProps<typeof ToolbarButton> & UseEditorHistoryOptions) {
+}: React.ComponentProps<typeof ToolbarButton> & HistoryToolbarButtonOptions) {
   const readOnly = useEditorReadOnly();
-  const { canRedo, pending, redo } = useEditorHistory(
-    editor
-      ? { editor, filter, focusPolicy, onMissingParent }
-      : { filter, focusPolicy, onMissingParent, root }
-  );
+  const { canRedo, redo } = useEditorHistory(editor ? { editor } : {});
   const buttonProps = { tooltip: 'Redo', ...props };
   const shortcutProps = useShortcutProps(buttonProps, REDO_KEYS);
 
@@ -36,7 +32,6 @@ export function RedoToolbarButton({
     <ToolbarButton
       {...buttonProps}
       {...shortcutProps}
-      aria-busy={pending === 'redo'}
       disabled={props.disabled || readOnly || !canRedo}
       onClick={redo}
     >
@@ -47,18 +42,10 @@ export function RedoToolbarButton({
 
 export function UndoToolbarButton({
   editor,
-  filter,
-  focusPolicy,
-  onMissingParent,
-  root,
   ...props
-}: React.ComponentProps<typeof ToolbarButton> & UseEditorHistoryOptions) {
+}: React.ComponentProps<typeof ToolbarButton> & HistoryToolbarButtonOptions) {
   const readOnly = useEditorReadOnly();
-  const { canUndo, pending, undo } = useEditorHistory(
-    editor
-      ? { editor, filter, focusPolicy, onMissingParent }
-      : { filter, focusPolicy, onMissingParent, root }
-  );
+  const { canUndo, undo } = useEditorHistory(editor ? { editor } : {});
   const buttonProps = { tooltip: 'Undo', ...props };
   const shortcutProps = useShortcutProps(buttonProps, UNDO_KEYS);
 
@@ -66,7 +53,6 @@ export function UndoToolbarButton({
     <ToolbarButton
       {...buttonProps}
       {...shortcutProps}
-      aria-busy={pending === 'undo'}
       disabled={props.disabled || readOnly || !canUndo}
       onClick={undo}
     >

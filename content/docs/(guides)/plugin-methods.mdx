@@ -64,7 +64,12 @@ Export standalone helper functions alongside the plugin so callers can import
 only what they use and compose directly inside transactions:
 
 ```ts title="counter-helpers.ts" showLineNumbers
-import { type Editor, type Transaction, textInsert, getPluginStore } from 'platejs';
+import {
+  type Editor,
+  type Transaction,
+  insertText,
+  getPluginStore,
+} from 'platejs';
 
 export function counterIsEmpty(editor: Editor): boolean {
   return getPluginStore(editor, CounterPlugin).get('value') === 0;
@@ -74,13 +79,13 @@ export function counterInsertLabel(editor: Editor): void {
   const count = getPluginStore(editor, CounterPlugin).get('value');
 
   editor.update((tx) => {
-    textInsert(tx, `Count: ${count}`);
+    insertText(tx, `Count: ${count}`);
   });
 }
 
 export function counterInsertPair(tx: Transaction, count: number): void {
-  textInsert(tx, `Count: ${count}`);
-  textInsert(tx, `Count: ${count}`);
+  insertText(tx, `Count: ${count}`);
+  insertText(tx, `Count: ${count}`);
 }
 ```
 
@@ -109,22 +114,21 @@ for a state field) and delegate with `next()`:
 import {
   InsertBreak,
   definePlugin,
-  defineStateField,
+  getPluginStore,
   override,
+  pluginStoreFacet,
+  provide,
 } from 'platejs';
-
-const triggerEnabled = defineStateField({
-  key: 'trigger.enabled',
-  history: 'ignore',
-  initial: () => true,
-});
 
 export const TriggerPlugin = definePlugin({
   key: 'trigger',
   build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): { enabled: boolean } => ({ enabled: true }),
+      key: 'trigger',
+    }),
     override(InsertBreak, ({ next, tx }) => {
-      if (!tx.getField(triggerEnabled)) return next();
-
+      if (!getPluginStore(tx, TriggerPlugin).get('enabled')) return next();
       return true;
     }),
   ],
@@ -158,11 +162,11 @@ import {
   definePlugin,
   keymap,
   override,
-  textInsert,
+  insertText,
 } from 'platejs';
 
 export const InsertStamp = defineCommand<void>('stamp.insert', (tx) => {
-  textInsert(tx, '[STAMP] ');
+  insertText(tx, '[STAMP] ');
   return true;
 });
 
@@ -173,7 +177,7 @@ export const StampPlugin = definePlugin({
     keymap('stamp', {
       insert: {
         handler: ({ editor }) => {
-          editor.update((tx) => tx.run(InsertStamp));
+          editor.update((tx) => tx.run(InsertStamp, undefined));
           return true;
         },
         keys: 'mod+shift+k',
@@ -202,20 +206,19 @@ Use `updateResult(editor, fn)` or `updateResult(editor, meta, fn)` when a caller
 listeners:
 
 ```ts title="refusal-handling.ts" showLineNumbers
-import { isLockRefusal } from 'platejs/lock';
-import { textInsert, updateResult } from 'platejs';
+import { insertText } from 'platejs';
 
-const outcome = updateResult(editor, (tx) => {
-  textInsert(tx, 'Updated');
+const outcome = editor.updateResult((tx) => {
+  insertText(tx, 'Updated');
 });
 
-if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
-  // Present an inline message for the locked block.
+if (outcome.status === 'refused') {
+  console.warn(outcome.code);
 }
 ```
 
-Use `editor.can(fn)` or `canCommand(editor, command, ...input)` to preflight
-availability before enabling a control or opening a dialog. Both run an isolated
+Use `editor.can(fn)` to preflight
+availability before enabling a control or opening a dialog. It runs an isolated
 dry run through corrections, schema admission, and pure admission checks without
 committing, mutating live state, or notifying listeners. `editor.can(fn)` works
 inside `useEditorSelector(...)`, catches only editor refusals
@@ -223,9 +226,8 @@ inside `useEditorSelector(...)`, catches only editor refusals
 programming errors. Pass pure transaction callbacks only.
 
 ```ts title="preflight.ts" showLineNumbers
-import { InsertBreak, canCommand, toggleMark } from 'platejs';
+import { InsertBreak, toggleMark } from 'platejs';
 
-const canBreak = canCommand(editor, InsertBreak);
 const canBold = editor.can((tx) => {
   toggleMark(tx, 'bold');
 });
@@ -241,25 +243,29 @@ or a root-scoped point or range), the transaction targets that root. Under
 `SuggestionKit`, commands operate in the active view's coordinates.
 
 ```ts title="clear-highlight.ts" showLineNumbers
-import { type Editor, type Location, defineCommand, nodesUnset } from 'platejs';
+import {
+  type Editor,
+  type NodeKey,
+  blockOf,
+  defineCommand,
+  setProps,
+} from 'platejs';
 
-export const clearHighlight = defineCommand<{ at?: Location } | undefined>(
+export const clearHighlight = defineCommand<{ at?: NodeKey } | undefined>(
   'highlight.clear',
   (tx, input) => {
-    nodesUnset(tx, 'highlight', {
-      at: input?.at ?? [],
-      match: (node) => Boolean(Reflect.get(node, 'highlight')),
-    });
-
+    const key = input?.at ?? blockOf(tx)?.key;
+    if (!key) return false;
+    setProps(tx, key, { highlight: null });
     return true;
   }
 );
 
 // The caret sits in the `header` root.
-export function clearHeaderAndBody(editor: Editor, bodyBlock: Location) {
+export function clearHeaderAndBody(editor: Editor, bodyBlockKey: NodeKey) {
   editor.update((tx) => {
-    tx.run(clearHighlight);
-    tx.run(clearHighlight, { at: bodyBlock });
+    tx.run(clearHighlight, undefined);
+    tx.run(clearHighlight, { at: bodyBlockKey });
   });
 }
 ```
@@ -271,13 +277,13 @@ describe how one plugin's schema maps to semantic HTML, Markdown, structural
 plain text, and DOCX inside `definePlugin({ key, build })`.
 
 ```ts title="strong-plugin.ts" showLineNumbers
-import { definePlugin, htmlRule, property, schemaContribution } from 'platejs';
+import { definePlugin, htmlRule, markSchema } from 'platejs';
 
 export const StrongPlugin = definePlugin({
   key: 'strong',
   build: () => [
-    schemaContribution({ mark: property.boolean() }, 'strong'),
-    htmlRule(
+    ...markSchema('strong', { kind: 'boolean' }),
+    ...htmlRule(
       'strong',
       {
         decode: () => true,
@@ -294,24 +300,27 @@ Return format rules directly from `build()` alongside the plugin's schema contri
 
 ## Bind a component
 
-Use `nodeView({ type, spec })` for styled blocks and
-`nodeView({ type, component })` for interactive blocks. See
+Use `nodeView({ type, component })` for interactive blocks and
+`domElementSpecFacet` for pure DOM specs. See
 [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier).
 
 When binding an ordinary component on an existing descriptor, put `component`
 and every other consumer override in one terminal `.configure()` call.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { keymap } from 'platejs';
-import { ParagraphPlugin, withReactExtensions } from 'platejs/react';
+import { ParagraphPlugin, definePlugin, keymap } from 'platejs';
 
 import { ParagraphElement } from '@/components/editor/paragraph';
 
-export const AppParagraphPlugin = withReactExtensions(ParagraphPlugin, () => [
-  keymap(ParagraphPlugin.key, {
-    toggle: { keys: 'mod+alt+digit0' },
-  }),
-]).configure({ component: ParagraphElement });
+export const AppParagraphPlugin = definePlugin({
+  key: 'appParagraph',
+  requires: [ParagraphPlugin.configure({ component: ParagraphElement })],
+  build: () => [
+    keymap(ParagraphPlugin.key, {
+      toggle: { keys: 'mod+alt+digit0' },
+    }),
+  ],
+});
 ```
 
 Copied passive components such as `ParagraphElement` attach `.domSpec`, so live
@@ -325,7 +334,7 @@ Use `.configure()` once, where an app or registry installs a plugin, to change
 fields already declared by the author.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { LinkPlugin } from 'platejs/react';
+import { LinkPlugin } from 'platejs';
 
 export const AppLinkPlugin = LinkPlugin.configure({
   initialState: {
@@ -380,25 +389,32 @@ and divergent authoring branches cannot share a name.
 
 ## Add React bindings
 
-Use `withReactExtensions()` (with `nodeView()`, `keymap()`, and `provide(...)`) in the owning React entrypoint to add React behavior to a reusable
+Use `createEditor()` (with `nodeView()`, `keymap()`, and `provide(...)`) in the owning React entrypoint to add React behavior to a reusable
 headless plugin. App consumers do not insert a
 conversion merely to set a component.
 
 ```tsx title="script-plugin.tsx" showLineNumbers
 import {
   ScriptPlugin as CoreScriptPlugin,
+  definePlugin,
   domLeafSpecFacet,
+  draw,
   provide,
 } from 'platejs';
-import { withReactExtensions } from 'platejs/react';
 
-export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [
-  provide(domLeafSpecFacet, (marks) =>
-    marks.script === 'sub' || marks.script === 'sup'
-      ? { className: 'script-mark' }
-      : {}
-  ),
-]);
+export const ScriptPlugin = definePlugin({
+  key: 'scriptReact',
+  requires: [CoreScriptPlugin],
+  build: () => [
+    provide(domLeafSpecFacet, {
+      renderer: (value) =>
+        value === 'sub' || value === 'sup'
+          ? draw({ className: 'script-mark', tag: value })
+          : null,
+      type: 'script',
+    }),
+  ],
+});
 ```
 
 The core plugin supplies the `sub` and `sup` tags. The React extension adds a

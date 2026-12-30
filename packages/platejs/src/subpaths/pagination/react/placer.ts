@@ -1,6 +1,19 @@
-import type { Point } from '../../../core/types';
-import type { BlockPlacer, BlockRect } from '../../../dom/contracts';
+import type { Point } from '../../../core';
 import type { FlowSolverResult } from '../../../pagination/solver';
+
+interface BlockRect {
+  readonly height: number;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+}
+
+export interface BlockPlacer {
+  readonly rangeFor: (top: number, bottom: number) => readonly [number, number];
+  readonly rectOf: (index: number) => BlockRect;
+  readonly reveal: (point: Point) => BlockRect | null;
+  readonly totalHeight: () => number;
+}
 
 /**
  * Creates a `BlockPlacer` from a pure headless `FlowSolverResult` (`solvePages`).
@@ -41,7 +54,7 @@ export function createSolverBlockPlacer(result: FlowSolverResult): BlockPlacer {
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
       const p = pages[mid];
-      if (p.top + p.height < top) lo = mid + 1;
+      if (p && p.top + p.height < top) lo = mid + 1;
       else hi = mid;
     }
 
@@ -49,7 +62,7 @@ export function createSolverBlockPlacer(result: FlowSolverResult): BlockPlacer {
     let maxBlock = -1;
     for (let pi = lo; pi < pages.length; pi += 1) {
       const page = pages[pi];
-      if (page.top > bottom) break;
+      if (!page || page.top > bottom) break;
       for (const bi of page.blockIndices) {
         const pl = getPlacement(bi);
         if (!pl) continue;
@@ -62,11 +75,9 @@ export function createSolverBlockPlacer(result: FlowSolverResult): BlockPlacer {
 
     if (maxBlock < 0) {
       const firstPage = pages[Math.min(lo, pages.length - 1)];
-      if (!firstPage?.blockIndices.length) return [0, -1];
-      return [
-        firstPage.blockIndices[0],
-        firstPage.blockIndices.at(-1) ?? firstPage.blockIndices[0],
-      ];
+      const firstIdx = firstPage?.blockIndices[0];
+      if (firstIdx === undefined) return [0, -1];
+      return [firstIdx, firstPage?.blockIndices.at(-1) ?? firstIdx];
     }
     return [minBlock, maxBlock];
   };
@@ -74,10 +85,7 @@ export function createSolverBlockPlacer(result: FlowSolverResult): BlockPlacer {
   return {
     rangeFor,
     rectOf,
-    reveal: (point: Point) => {
-      const idx = point.path[0];
-      return typeof idx === 'number' && getPlacement(idx) ? rectOf(idx) : null;
-    },
+    reveal: (_pt: Point) => (placements[0] ? rectOf(0) : null),
     totalHeight: () => totalHeight,
   };
 }

@@ -11,19 +11,19 @@ import {
   Radical,
   TableIcon,
 } from 'lucide-react';
-import type { Editor } from 'platejs';
+import type { Editor, NodeKey } from 'platejs';
 import {
-  focusEditor,
+  blocksIn,
+  byId,
+  caretInto,
+  chainAt,
+  elementOf,
   hasPlugin,
-  indexGet,
-  nodesById,
-  nodesGet,
-  nodesPath,
-  pointsEnd,
-  pointsStart,
-  provide,
-  selectionSet,
-  slotFacet,
+  isElementNode,
+  nodeOf,
+  point,
+  select,
+  span,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -39,18 +39,24 @@ import {
   ledgerEvaluationToRecords,
   type LedgerTableNodeLike,
 } from 'platejs/database/records';
+import { focusEditor } from 'platejs/dom';
 import {
-  type EditorElementProps,
   nodeView,
+  slotView,
+  type EditorElementProps,
   useEditor,
   useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
-  useElementSelected,
-  useElementSelector,
   useForeignSurface,
+  useNodeKey,
+  useSelected,
 } from 'platejs/react';
-import { tableCell } from 'platejs/table';
+import {
+  tableCell,
+  type TableCellElement as TableCellElementNode,
+  type TableElement as TableElementNode,
+} from 'platejs/table';
 import {
   TableCellPlugin,
   TablePlugin,
@@ -68,10 +74,10 @@ import {
   RecordsTimelineView,
 } from './records-dataviz';
 import {
-  documentWorkbookIndex,
   formatLedgerDisplayValue,
   formatShortIsoDate,
   isCurrencyLedgerColumn,
+  readDocumentWorkbook,
 } from './records-workbook';
 import {
   TableActiveOverlay,
@@ -83,9 +89,9 @@ import {
 
 export {
   type DocumentWorkbook,
-  documentWorkbookIndex,
   type LedgerCellWriteResult,
   type LedgerCellWriteTarget,
+  readDocumentWorkbook,
   writeLedgerTableCell,
 } from './records-workbook';
 
@@ -172,7 +178,7 @@ type LedgerView = (typeof LEDGER_VIEWS)[number]['value'];
  */
 function LedgerViewsPanel({
   copiedCsv,
-  element,
+  element: _element,
   evaluation,
   onExportCsv,
   onViewChange,
@@ -182,7 +188,7 @@ function LedgerViewsPanel({
   view,
 }: {
   copiedCsv?: boolean;
-  element: EditorElementProps<typeof TablePlugin>['element'];
+  element: EditorElementProps['element'];
   evaluation: LedgerEvaluation;
   onExportCsv?: (event: React.MouseEvent) => void;
   onViewChange: (view: LedgerView) => void;
@@ -193,9 +199,8 @@ function LedgerViewsPanel({
 }) {
   const { attach: attachViewsSurface, surfaceProps: viewsSurfaceProps } =
     useForeignSurface({
-      at: element,
       exitOnEscape: readOnly ? false : 'block',
-      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+      undo: readOnly ? undefined : 'host',
     });
   const projected = React.useMemo(
     () => ledgerEvaluationToRecords(evaluation),
@@ -349,33 +354,81 @@ function LedgerViewsPanel({
   );
 }
 
+function resolveLedgerTableSheet(
+  ed: Editor,
+  tableKey: NodeKey | null,
+  fallbackElement: LedgerTableNodeLike,
+  authoredMode: 'accepted' | 'original'
+): Readonly<{
+  evaluation: LedgerEvaluation;
+  sheetName: string | null;
+}> {
+  const liveTable =
+    (tableKey
+      ? (nodeOf(ed, tableKey) as LedgerTableNodeLike | undefined)
+      : undefined) ?? fallbackElement;
+  const workbook = readDocumentWorkbook(ed, authoredMode);
+  if (workbook) {
+    const id = typeof liveTable.id === 'string' ? liveTable.id : undefined;
+    const tableKeys: NodeKey[] = [];
+    for (const [key, , node] of ed.doc.nodes(span(0, ed.doc.size()))) {
+      if (isElementNode(node) && node.type === 'table') {
+        tableKeys.push(key);
+      }
+    }
+    const tableIdx = tableKey ? tableKeys.indexOf(tableKey) : -1;
+    const sheetInput =
+      (id
+        ? workbook.extraction.sheets.find((s) => s.table.id === id)
+        : undefined) ??
+      (tableIdx >= 0 ? workbook.extraction.sheets[tableIdx] : undefined);
+    const sheetEvaluation = sheetInput
+      ? workbook.evaluation.sheets[sheetInput.id]
+      : undefined;
+    if (sheetInput && sheetEvaluation) {
+      return {
+        evaluation: sheetEvaluation,
+        sheetName:
+          workbook.extraction.sheets.length > 1
+            ? (workbook.extraction.sheetNameById[sheetInput.id] ??
+              sheetInput.id)
+            : null,
+      };
+    }
+  }
+  return {
+    evaluation: evaluateLedgerTable(
+      liveTable,
+      authoredMode === 'original' ? { authoredMode } : undefined
+    ),
+    sheetName: null,
+  };
+}
+
 export function LedgerTableElement(
-  props: EditorElementProps<typeof TablePlugin>
+  props: EditorElementProps<TableElementNode>
 ) {
-  const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const tableKey = editor.key(props.element);
+  const tableKey = useNodeKey();
   const authoredView = useEditorSelector(
     (innerEditor) =>
       hasPlugin(innerEditor, AuthoredPlugin)
         ? plateAuthoredView(innerEditor)
         : null,
-    { dependsOn: 'authored' }
+    {}
   );
-  const authoredPreview = authoredView !== null && 'preview' in authoredView;
-  // Plate's 'accepted' preview rejects pending suggestions (original document).
+  const authoredPreview =
+    authoredView !== null &&
+    (authoredView.mode === 'accepted' || authoredView.mode === 'original');
   const authoredMode: 'accepted' | 'original' =
-    authoredPreview && authoredView.preview === 'accepted'
-      ? 'original'
-      : 'accepted';
+    authoredView?.mode === 'original' ? 'original' : 'accepted';
   const hasControls = !readOnly && !authoredPreview;
   const {
     attach: attachSummaryRowSurface,
     surfaceProps: summaryRowSurfaceProps,
   } = useForeignSurface({
-    at: props.element,
     exitOnEscape: hasControls ? 'block' : false,
-    undo: hasControls ? { focusPolicy: 'preserve', mode: 'host' } : undefined,
+    undo: hasControls ? 'host' : undefined,
   });
 
   // Subscribe to live table content changes because Plate's element memo equality
@@ -383,40 +436,12 @@ export function LedgerTableElement(
   const { evaluation, sheetName } = useEditorSelector(
     (ed) => {
       const { id } = props.element;
-      const liveTable =
-        (id
-          ? (nodesById(ed, id)?.node as LedgerTableNodeLike | undefined)
-          : undefined) ?? props.element;
-      const workbook = indexGet(ed, documentWorkbookIndex, authoredMode);
-      const sheetId = workbook?.extraction.sheetIdByTableNode.get(liveTable);
-      const sheetEvaluation = sheetId
-        ? workbook?.evaluation.sheets[sheetId]
-        : undefined;
-      if (workbook && sheetId && sheetEvaluation) {
-        return {
-          evaluation: sheetEvaluation,
-          sheetName:
-            workbook.extraction.sheets.length > 1
-              ? (workbook.extraction.sheetNameById[sheetId] ?? sheetId)
-              : null,
-        };
-      }
-      return {
-        evaluation: evaluateLedgerTable(
-          liveTable,
-          authoredMode === 'original' ? { authoredMode } : undefined
-        ),
-        sheetName: null,
-      };
+      const liveKey =
+        tableKey ?? (typeof id === 'string' ? byId(ed, id) : null);
+      return resolveLedgerTableSheet(ed, liveKey, props.element, authoredMode);
     },
     {
-      dependsOn: tableKey
-        ? [
-            { index: documentWorkbookIndex, key: authoredMode },
-            { nodeKey: tableKey },
-            'authored',
-          ]
-        : [{ index: documentWorkbookIndex, key: authoredMode }, 'authored'],
+      dependsOn: tableKey ? [tableKey, 'document'] : ['document'],
       equalityFn: (next, previous) =>
         next.evaluation === previous.evaluation &&
         next.sheetName === previous.sheetName,
@@ -497,6 +522,7 @@ export function LedgerTableElement(
             {...summaryRowSurfaceProps}
             ref={attachSummaryRowSurface}
             className="text-xs text-muted-foreground select-none"
+            data-editor-foreign-surface="true"
             data-editor-root-chrome-ignore="true"
             data-ledger-summary-row="true"
           >
@@ -653,40 +679,45 @@ const LEDGER_STATUS_CHIP_STYLES: Readonly<
 
 function selectLedgerCell(
   editor: Editor,
-  element: EditorElementProps<typeof TableCellPlugin>['element'],
+  cellKey: NodeKey | null,
   readOnly: boolean,
   options?: { selectAll?: boolean }
 ) {
-  if (readOnly) return;
-  const path = nodesPath(editor, element);
-  if (!path) return;
-  const start = pointsStart(editor, path);
-  const end = pointsEnd(editor, path);
-  if (!end) return;
+  if (readOnly || !cellKey) return;
+  const found = elementOf(editor, cellKey);
+  if (!found) return;
+  const blocks = blocksIn(editor, span(found.start, found.end, found.root));
   editor.update((tx) => {
-    selectionSet(
-      tx,
-      options?.selectAll && start ? { anchor: start, focus: end } : end
-    );
+    const last = blocks.at(-1);
+    if (options?.selectAll && blocks.length > 0 && last) {
+      const first = blocks[0];
+      select(tx, {
+        anchor: point(first.start, first.root, 1),
+        focus: point(last.end, last.root, -1),
+      });
+    } else if (last) {
+      caretInto(tx, last.end, last.root, -1);
+    } else {
+      caretInto(tx, found.end, found.root, -1);
+    }
   });
-  focusEditor(editor, { preventScroll: true });
+  focusEditor(editor);
 }
 
 function LedgerStatusChipDisplay({
+  cellKey,
   display,
-  element,
   isEditing,
   style,
 }: {
+  cellKey: NodeKey | null;
   display: string;
-  element: EditorElementProps<typeof TableCellPlugin>['element'];
   isEditing: boolean;
   style: { badge: string; dot: string };
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { attach, surfaceProps } = useForeignSurface({
-    at: element,
     exitOnEscape: false,
   });
 
@@ -694,7 +725,7 @@ function LedgerStatusChipDisplay({
     if (readOnly || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    selectLedgerCell(editor, element, readOnly, { selectAll: true });
+    selectLedgerCell(editor, cellKey, readOnly, { selectAll: true });
   };
 
   return (
@@ -727,18 +758,17 @@ function LedgerStatusChipDisplay({
 }
 
 function LedgerCurrencyDisplay({
+  cellKey,
   display,
-  element,
   isEditing,
 }: {
+  cellKey: NodeKey | null;
   display: string;
-  element: EditorElementProps<typeof TableCellPlugin>['element'];
   isEditing: boolean;
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { attach, surfaceProps } = useForeignSurface({
-    at: element,
     exitOnEscape: false,
   });
 
@@ -746,7 +776,7 @@ function LedgerCurrencyDisplay({
     if (readOnly || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    selectLedgerCell(editor, element, readOnly, { selectAll: true });
+    selectLedgerCell(editor, cellKey, readOnly, { selectAll: true });
   };
 
   return (
@@ -768,18 +798,17 @@ function LedgerCurrencyDisplay({
 }
 
 function LedgerDateDisplay({
+  cellKey,
   display,
-  element,
   isEditing,
 }: {
+  cellKey: NodeKey | null;
   display: string;
-  element: EditorElementProps<typeof TableCellPlugin>['element'];
   isEditing: boolean;
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { attach, surfaceProps } = useForeignSurface({
-    at: element,
     exitOnEscape: false,
   });
 
@@ -787,7 +816,7 @@ function LedgerDateDisplay({
     if (readOnly || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    selectLedgerCell(editor, element, readOnly, { selectAll: true });
+    selectLedgerCell(editor, cellKey, readOnly, { selectAll: true });
   };
 
   return (
@@ -809,20 +838,19 @@ function LedgerDateDisplay({
 }
 
 function LedgerFormulaResultBadge({
+  cellKey,
   cellResult,
   currency,
-  element,
   isEditing,
 }: {
+  cellKey: NodeKey | null;
   cellResult: LedgerCellResult;
   currency?: boolean;
-  element: EditorElementProps<typeof TableCellPlugin>['element'];
   isEditing: boolean;
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { attach, surfaceProps } = useForeignSurface({
-    at: element,
     exitOnEscape: false,
   });
 
@@ -834,7 +862,7 @@ function LedgerFormulaResultBadge({
     if (readOnly || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    selectLedgerCell(editor, element, readOnly);
+    selectLedgerCell(editor, cellKey, readOnly);
   };
 
   return (
@@ -850,6 +878,7 @@ function LedgerFormulaResultBadge({
           : cn('text-foreground', isEditing && 'bg-primary/15'),
         !readOnly && 'cursor-text transition-colors hover:bg-accent/60'
       )}
+      data-editor-foreign-surface="true"
       data-ledger-error={cellResult.error ?? undefined}
       data-ledger-result={cellResult.display}
       role="presentation"
@@ -863,25 +892,43 @@ function LedgerFormulaResultBadge({
 }
 
 export function LedgerTableCellElement(
-  props: EditorElementProps<typeof TableCellPlugin>
+  props: EditorElementProps<TableCellElementNode>
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const editorFocused = useEditorFocused();
-  const cellSelected = useElementSelected({ mode: 'text' });
+  const cellSelected = useSelected() === 'text';
+  const cellKey = useNodeKey();
   const isEditingCell = !readOnly && editorFocused && cellSelected;
-  const evaluation = React.useContext(LedgerTableContext);
-  const { element } = props;
-
-  const cellCoords = useElementSelector(
-    TablePlugin,
-    () => {
-      const direct = tableCell(editor, { at: element });
-      if (direct) return direct;
-      const entry = nodesGet(editor, element);
-      return entry ? tableCell(editor, entry[1]) : null;
+  const contextEvaluation = React.useContext(LedgerTableContext);
+  const resolvedEvaluation = useEditorSelector(
+    (ed) => {
+      if (contextEvaluation || !cellKey) return null;
+      const cellEl = elementOf(ed, cellKey);
+      if (!cellEl) return null;
+      const tableBlock = chainAt(ed, point(cellEl.at, cellEl.root)).find(
+        (b) => b.node.type === 'table'
+      );
+      if (!tableBlock) return null;
+      const authored = hasPlugin(ed, AuthoredPlugin)
+        ? plateAuthoredView(ed)
+        : null;
+      const mode: 'accepted' | 'original' =
+        authored?.mode === 'original' ? 'original' : 'accepted';
+      return resolveLedgerTableSheet(ed, tableBlock.key, tableBlock.node, mode)
+        .evaluation;
     },
     {
+      dependsOn: cellKey ? [cellKey, 'document'] : ['document'],
+    }
+  );
+  const evaluation = contextEvaluation ?? resolvedEvaluation;
+  const { element } = props;
+
+  const cellCoords = useEditorSelector(
+    (ed) => (cellKey ? tableCell(ed, cellKey) : null),
+    {
+      dependsOn: cellKey ? [cellKey, 'document'] : ['document'],
       equalityFn: (next, previous) =>
         next?.col === previous?.col && next?.row === previous?.row,
     }
@@ -922,15 +969,15 @@ export function LedgerTableCellElement(
       ? formatShortIsoDate(cellResult?.display ?? '')
       : null;
 
-  const editingAttrs = isEditingCell
-    ? { ...props.attributes, 'data-ledger-editing': 'true' }
-    : props.attributes;
+  const editingDataAttr = isEditingCell
+    ? { 'data-ledger-editing': 'true' }
+    : {};
 
   if (statusStyle && cellResult) {
     return (
       <TableCellElement
         {...props}
-        attributes={editingAttrs}
+        {...editingDataAttr}
         className={cn(
           'overflow-hidden',
           !isEditingCell && '[&>div:not([data-ledger-status])]:sr-only'
@@ -938,8 +985,8 @@ export function LedgerTableCellElement(
       >
         {props.children}
         <LedgerStatusChipDisplay
+          cellKey={cellKey}
           display={cellResult.display.trim()}
-          element={element}
           isEditing={isEditingCell}
           style={statusStyle}
         />
@@ -951,7 +998,7 @@ export function LedgerTableCellElement(
     return (
       <TableCellElement
         {...props}
-        attributes={editingAttrs}
+        {...editingDataAttr}
         className={cn(
           'overflow-hidden text-right tabular-nums',
           !isEditingCell && '[&>div:not([data-ledger-currency])]:sr-only'
@@ -959,8 +1006,8 @@ export function LedgerTableCellElement(
       >
         {props.children}
         <LedgerCurrencyDisplay
+          cellKey={cellKey}
           display={formatLedgerDisplayValue(cellResult.display, true)}
-          element={element}
           isEditing={isEditingCell}
         />
       </TableCellElement>
@@ -971,7 +1018,7 @@ export function LedgerTableCellElement(
     return (
       <TableCellElement
         {...props}
-        attributes={editingAttrs}
+        {...editingDataAttr}
         className={cn(
           'overflow-hidden whitespace-nowrap tabular-nums',
           !isEditingCell && '[&>div:not([data-ledger-date])]:sr-only'
@@ -979,8 +1026,8 @@ export function LedgerTableCellElement(
       >
         {props.children}
         <LedgerDateDisplay
+          cellKey={cellKey}
           display={formattedShortDate}
-          element={element}
           isEditing={isEditingCell}
         />
       </TableCellElement>
@@ -992,22 +1039,20 @@ export function LedgerTableCellElement(
     return (
       <TableCellElement
         {...props}
-        attributes={{
-          ...editingAttrs,
-          ...(isEditableNumericCell && !isEditingCell
-            ? {
-                onMouseDown: (event: React.MouseEvent) => {
-                  if (event.button !== 0 || event.shiftKey) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  selectLedgerCell(editor, element, readOnly, {
-                    selectAll: true,
-                  });
-                },
-              }
-            : {}),
-        }}
+        {...editingDataAttr}
         className={isNumericCol ? 'text-right tabular-nums' : undefined}
+        onMouseDown={
+          isEditableNumericCell && !isEditingCell
+            ? (event: React.MouseEvent) => {
+                if (event.button !== 0 || event.shiftKey) return;
+                event.preventDefault();
+                event.stopPropagation();
+                selectLedgerCell(editor, cellKey, readOnly, {
+                  selectAll: true,
+                });
+              }
+            : undefined
+        }
       />
     );
   }
@@ -1015,21 +1060,19 @@ export function LedgerTableCellElement(
   return (
     <TableCellElement
       {...props}
-      attributes={{
-        ...editingAttrs,
-        title: cellResult.formula,
-      }}
+      {...editingDataAttr}
       className={cn(
         'overflow-hidden [&>div:not([data-ledger-result])]:truncate [&>div:not([data-ledger-result])]:font-mono [&>div:not([data-ledger-result])]:text-[11px] [&>div:not([data-ledger-result])]:text-muted-foreground sm:[&>div:not([data-ledger-result])]:text-xs',
         !isEditingCell && '[&>div:not([data-ledger-result])]:sr-only',
         isNumericCol && 'text-right'
       )}
+      title={cellResult.formula}
     >
       {props.children}
       <LedgerFormulaResultBadge
+        cellKey={cellKey}
         cellResult={cellResult}
         currency={currencyCol}
-        element={element}
         isEditing={isEditingCell}
       />
     </TableCellElement>
@@ -1045,27 +1088,20 @@ export function LedgerTableActiveOverlay() {
 }
 
 export const LedgerTableKit = [
-  TablePlugin.configure({ initialState: { defaultTableWidth: null } }),
+  TablePlugin,
   nodeView({
     component: LedgerTableElement,
-    hydrate: 'eager',
     type: TablePlugin.key,
   }),
-  provide(slotFacet, {
-    component: LedgerTableActiveOverlay,
-    name: 'afterEditable',
-    pluginKey: TablePlugin.key,
-  }),
+  slotView('afterEditable', LedgerTableActiveOverlay),
   TableRowPlugin,
   nodeView({
     component: TableRowElement,
-    hydrate: 'eager',
     type: TableRowPlugin.key,
   }),
   TableCellPlugin,
   nodeView({
     component: LedgerTableCellElement,
-    hydrate: 'eager',
     type: TableCellPlugin.key,
   }),
 ];

@@ -1,15 +1,20 @@
 'use client';
 
 import {
-  getEditorRuntimeOwner,
-  type NodeKey,
-  type Range,
-  rangeEquals,
-  childrenGet,
+  allBlocks,
+  getPluginStore,
   hasPlugin,
+  isElementNode,
+  type NodeKey,
+  span,
+  type Span,
 } from 'platejs';
-import type { AuthoredChangeGroup } from 'platejs/authored';
-import { AuthoredPlugin, authoredGroups, authoredView } from 'platejs/authored';
+import type { AuthoredChange } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  authoredReviewOf,
+  authoredView,
+} from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import {
   commentsCancel,
@@ -25,14 +30,11 @@ import {
   usePendingComment,
 } from 'platejs/comments/react';
 import { isComposingKeyEvent } from 'platejs/dom';
-import {
-  type EditableSiblingProps,
-  useEditor,
-  useEditorSelector,
-  useIsomorphicLayoutEffect,
-  type WrapRootProps,
-} from 'platejs/react';
+import { type SlotProps, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
@@ -45,7 +47,7 @@ export type DiscussionItem =
     }>
   | Readonly<{
       createdAt: Date;
-      group: AuthoredChangeGroup;
+      group: AuthoredChange;
       id: string;
       kind: 'suggestion';
       threadIds: readonly string[];
@@ -57,7 +59,7 @@ export type SuggestionItem = Extract<DiscussionItem, { kind: 'suggestion' }>;
 
 export type CommentAnchor = Readonly<{
   changeId: string | null;
-  range: Range | null;
+  range: Span | null;
 }>;
 
 export type DiscussionBlockSnapshot = Readonly<{
@@ -85,10 +87,7 @@ const EMPTY_DISCUSSION_SNAPSHOT: DiscussionSnapshot = Object.freeze({
 });
 
 export const DISCUSSION_PAGE_SIZE = 20;
-export const DISCUSSION_DOCUMENT_DEPENDENCIES = [
-  'document',
-  'authored',
-] as const;
+export const DISCUSSION_DOCUMENT_DEPENDENCIES = ['document'] as const;
 
 type CommentsPanelState = Readonly<{
   composer: boolean;
@@ -111,11 +110,10 @@ const EMPTY_COMMENTS_PANEL_STATE: CommentsPanelState = Object.freeze({
 const commentsPanelByOwner = new WeakMap<object, CommentsPanelRegistry>();
 
 const getCommentsPanelOwner = (editor: RuntimeEditor): object => {
-  try {
-    return getEditorRuntimeOwner(editor);
-  } catch {
-    return editor;
+  if (hasPlugin(editor, CommentsPlugin)) {
+    return getPluginStore(editor, CommentsPlugin.key);
   }
+  return editor;
 };
 
 const getOrCreateCommentsPanelRegistry = (
@@ -242,18 +240,29 @@ export const useCommentsPanelState = (
   );
 };
 
-export const NO_GROUPS: readonly AuthoredChangeGroup[] = Object.freeze([]);
+export const NO_GROUPS: readonly AuthoredChange[] = Object.freeze([]);
 export const NO_IDS: readonly string[] = Object.freeze([]);
 const NO_THREADS: ReadonlyMap<string, readonly string[]> = new Map();
 
+const sameSpan = (a: Span | null, b: Span | null) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.anchor.pos === b.anchor.pos &&
+    a.anchor.root === b.anchor.root &&
+    a.focus.pos === b.focus.pos &&
+    a.focus.root === b.focus.root);
+
 export const sameGroups = (
-  left: readonly AuthoredChangeGroup[],
-  right: readonly AuthoredChangeGroup[]
+  left: readonly AuthoredChange[],
+  right: readonly AuthoredChange[]
 ) =>
   left.length === right.length &&
   left.every(
     (group, index) =>
-      group.id === right[index]?.id && group.revision === right[index].revision
+      group.id === right[index]?.id &&
+      group.edits.length === right[index].edits.length &&
+      group.edits.every((e, i) => e === right[index].edits[i])
   );
 
 export const sameCommentAnchor = (
@@ -261,13 +270,13 @@ export const sameCommentAnchor = (
   right: CommentAnchor | null
 ) =>
   left?.changeId === right?.changeId &&
-  rangeEquals(left?.range ?? null, right?.range ?? null);
+  sameSpan(left?.range ?? null, right?.range ?? null);
 
 export const suggestionItemOf = (
   threads: ReadonlyMap<string, readonly string[]>,
-  group: AuthoredChangeGroup
+  group: AuthoredChange
 ): SuggestionItem => ({
-  createdAt: new Date(group.createdAt),
+  createdAt: new Date(group.createdAt ?? 0),
   group,
   id: group.id,
   kind: 'suggestion',
@@ -424,7 +433,9 @@ const createDiscussionStore = () => {
       const nextCounts = new Map<NodeKey, number>();
 
       index.blockThreads.forEach((ids, blockKey) => {
-        if (ids.length > 0) nextCounts.set(blockKey, ids.length);
+        if (ids.length > 0) {
+          nextCounts.set(blockKey as NodeKey, ids.length);
+        }
       });
       blockCounts = nextCounts;
       if (suggestionThreads !== index.groupThreads) {
@@ -514,19 +525,37 @@ export const readAuthoredViewMode = (editor: RuntimeEditor) => {
 
   if (!current) return null;
 
-  return current.intent !== undefined
-    ? current.intent
-    : `preview:${current.preview}`;
+  return current.mode === 'accepted' || current.mode === 'original'
+    ? `preview:${current.mode}`
+    : current.intent;
 };
 
 export const resolveBlockPath = (
   editor: RuntimeEditor,
-  blockKey: NodeKey
+  blockKey: NodeKey,
+  root?: string
 ): readonly [number] | null => {
-  const children = childrenGet(editor);
+  const roots =
+    root !== undefined ? [root] : [undefined, ...editor.state.doc.roots()];
+  for (const currentRoot of roots) {
+    const size = editor.state.doc.size(currentRoot);
+    if (size <= 0) continue;
+    for (const [key, at, node] of editor.state.doc.nodes(
+      span(0, size, currentRoot)
+    )) {
+      if (!isElementNode(node)) continue;
+      const loc = editor.state.doc.path(at);
+      if (!loc || loc.path.length !== 1) continue;
+      if (key === blockKey) {
+        return [loc.path[0] ?? 0];
+      }
+    }
+  }
 
-  for (let index = 0; index < children.length; index += 1) {
-    if (editor.key(children[index]) === blockKey) {
+  const blocks = allBlocks(editor);
+
+  for (let index = 0; index < blocks.length; index += 1) {
+    if (blocks[index]?.key === blockKey) {
       return [index];
     }
   }
@@ -534,10 +563,16 @@ export const resolveBlockPath = (
   return null;
 };
 
-const useDiscussionController = () => {
+const useDiscussionController = (mounted: SlotProps['mounted']) => {
   const editor = useEditor();
   const owner = getCommentsPanelOwner(editor);
-  const threadIndex = useCommentThreadIndex();
+  const isNested = Boolean(
+    mounted?.host.parentElement?.closest('[data-editor="true"]')
+  );
+  const areaRoot = mounted ? (mounted.root ?? 'main') : undefined;
+  const threadIndex = useCommentThreadIndex(
+    mounted && !isNested ? { areaRoot, scope: mounted.scope } : undefined
+  );
   const [store] = React.useState(createDiscussionStore);
 
   useIsomorphicLayoutEffect(() => {
@@ -546,23 +581,24 @@ const useDiscussionController = () => {
 
   useIsomorphicLayoutEffect(
     () =>
-      editor.subscribeCommit(({ changed }) => {
-        if (!changed.has('document') && !changed.has('replace')) return;
+      editor.subscribe((receipt) => {
+        if (receipt.before.doc === receipt.after.doc) return;
 
         const currentTarget = store.getSnapshot().target;
         if (!currentTarget) return;
 
-        const targetPath = resolveBlockPath(editor, currentTarget.blockKey);
+        const targetPath = resolveBlockPath(
+          editor,
+          currentTarget.blockKey,
+          mounted?.root
+        );
         if (!currentTarget.anchor.isConnected || !targetPath) {
           store.clearTarget();
           return;
         }
         const hasGroups =
           hasPlugin(editor, AuthoredPlugin) &&
-          authoredGroups(editor, {
-            anchored: true,
-            at: targetPath,
-          }).length > 0;
+          authoredReviewOf(editor, currentTarget.blockKey).length > 0;
         const hasComments =
           store.getBlockSnapshot(currentTarget.blockKey).comments > 0;
 
@@ -570,10 +606,11 @@ const useDiscussionController = () => {
           store.clearTarget();
         }
       }),
-    [editor, store]
+    [editor, mounted?.root, store]
   );
 
   useIsomorphicLayoutEffect(() => {
+    if (isNested) return undefined;
     const registry = getOrCreateDiscussionStoreRegistry(owner);
     const previous = registry.store;
     registry.store = store;
@@ -588,17 +625,19 @@ const useDiscussionController = () => {
         discussionStoreByOwner.delete(owner);
       }
     };
-  }, [owner, store]);
+  }, [isNested, owner, store]);
 
-  return { store, threadIndex };
+  return { isNested, store, threadIndex };
 };
 
-export function DiscussionRoot({ children }: WrapRootProps) {
-  const { store, threadIndex } = useDiscussionController();
+export function DiscussionRoot({ children, mounted }: SlotProps) {
+  const { isNested, store, threadIndex } = useDiscussionController(mounted);
   const suggestions = useEditorSelector(
     (current) => hasPlugin(current, AuthoredReactPlugin),
     { dependsOn: 'configuration' }
   );
+
+  if (isNested) return <>{children}</>;
 
   return (
     <DiscussionContext value={store}>
@@ -759,7 +798,7 @@ function PendingCommentFocusCapture({
   editableRef,
   pendingId,
 }: {
-  editableRef: EditableSiblingProps['editableRef'];
+  editableRef: React.RefObject<HTMLElement | null>;
   pendingId: string;
 }) {
   const editor = useEditor();
@@ -846,7 +885,7 @@ const PendingCommentFocusGuardContext = React.createContext(false);
 function PendingCommentFocusGuard({
   editableRef,
 }: {
-  editableRef: EditableSiblingProps['editableRef'];
+  editableRef: React.RefObject<HTMLElement | null>;
 }) {
   const editor = useEditor();
   const pending = usePendingComment();
@@ -871,7 +910,7 @@ export function PendingCommentFocusGuardProvider({
   children,
   editableRef,
 }: React.PropsWithChildren<{
-  editableRef: EditableSiblingProps['editableRef'];
+  editableRef: React.RefObject<HTMLElement | null>;
 }>) {
   const hasOuterGuard = React.useContext(PendingCommentFocusGuardContext);
 

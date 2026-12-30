@@ -284,12 +284,3 @@ export const classifyUploadFile = (
 
   return 'file';
 };
-
-export const refusedWhateverFollows = (
-  count: number,
-  rule: UploadRule,
-  maxFiles: number
-) =>
-  count > maxFiles ||
-  (maxFiles === Number.POSITIVE_INFINITY &&
-    count > (rule.maxFiles ?? Number.POSITIVE_INFINITY));

@@ -3,26 +3,18 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import {
+  elementOf,
   type ElementNode,
-  type Path,
-  isRange,
-  nodeText,
-  pathIsDescendant,
-  focusEditor,
-  nodesGet,
-  pointsStart,
-  selectionGet,
-  selectionNodeEntries,
-  selectionSet,
+  type NodeKey,
+  point,
+  rangeOf,
+  select,
+  selectionOf,
+  textOf,
 } from 'platejs';
-import {
-  type EditorElementProps,
-  useEditor,
-  useEditorSelector,
-  useElement,
-  usePath,
-} from 'platejs/react';
-import * as React from 'react';
+import { focusEditor } from 'platejs/dom';
+import { useEditor, useEditorSelector, useNodeKey } from 'platejs/react';
+import type * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 
@@ -45,19 +37,21 @@ const captionVariants = cva('max-w-full', {
   },
 });
 
-function useCaptionFocused(path: Path) {
-  return useEditorSelector((editor) => {
-    // A media NodeSelection also reads as a caret at the caption start.
-    if (selectionNodeEntries(editor).length > 0) return false;
-
-    const selection = selectionGet(editor);
-
-    return (
-      isRange(selection) &&
-      (pathIsDescendant(selection.anchor.path, path) ||
-        pathIsDescendant(selection.focus.path, path))
-    );
-  });
+function useCaptionFocused(nodeKey: NodeKey) {
+  return useEditorSelector(
+    (editor) => {
+      const selection = selectionOf(editor);
+      if (selection?.kind === 'node') return false;
+      const range = rangeOf(selection);
+      const block = range ? elementOf(editor, nodeKey) : null;
+      if (!range || !block || range.focus.root !== block.root) return false;
+      return (
+        (range.anchor.pos >= block.start && range.anchor.pos <= block.end) ||
+        (range.focus.pos >= block.start && range.focus.pos <= block.end)
+      );
+    },
+    { dependsOn: 'selection' }
+  );
 }
 
 export function Caption({
@@ -66,24 +60,20 @@ export function Caption({
   className,
   element,
   placeholder = 'Write a caption...',
-  slots: _slots,
   style,
   ...props
 }: React.ComponentProps<'figcaption'> & {
   align?: ReturnType<typeof getMediaTextAlign>;
   element: ElementNode;
   placeholder?: string;
-  slots: EditorElementProps['slots'];
 }) {
-  const editor = useEditor();
-  const path = usePath();
-  const nodeKey = editor.key(element);
+  const nodeKey = useNodeKey();
   const width = 'width' in element ? element.width : undefined;
   const empty = useEditorSelector(
-    (current) => nodeText(nodesGet(current, path)?.[0] ?? element).length === 0,
-    { dependsOn: { nodeKey } }
+    (current) => textOf(current, nodeKey).length === 0,
+    { dependsOn: nodeKey }
   );
-  const focused = useCaptionFocused(path);
+  const focused = useCaptionFocused(nodeKey);
   const hidden = !focused && empty;
 
   return (
@@ -117,7 +107,7 @@ export function CaptionButton({
   ...props
 }: React.ComponentProps<typeof Button>) {
   const editor = useEditor();
-  const element = useElement();
+  const nodeKey = useNodeKey();
 
   return (
     <Button
@@ -128,16 +118,15 @@ export function CaptionButton({
 
         if (event.defaultPrevented) return;
 
-        const point = pointsStart(editor, element);
+        const block = elementOf(editor, nodeKey);
+        if (!block) return;
 
-        if (!point) return;
-
-        if (!editor.state.readOnly) {
+        if (!editor.readOnly) {
           editor.update((tx) => {
-            selectionSet(tx, point);
+            select(tx, point(block.start, block.root));
           });
         }
-        focusEditor(editor);
+        focusEditor(editor, block.root ? { root: block.root } : undefined);
       }}
     />
   );

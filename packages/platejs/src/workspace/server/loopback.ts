@@ -1,4 +1,4 @@
-import type { DocumentValue } from '../../core';
+import type { DocumentJSON } from '../../core';
 import type { WorkspaceGrant } from './acl';
 import type { WorkspaceAuthRequest, WorkspaceSyncServer } from './types';
 
@@ -27,13 +27,13 @@ export function loopbackWorkspaceTransport<TEditor = unknown>(
         const entry = await server.getDocument(docId, request.grant);
         return entry?.document ?? null;
       }
-      let result: DocumentValue | null = null;
+      let result: DocumentJSON | null = null;
       const reqId = `loopback_fetch_${docId}_${Date.now()}`;
       const peer = server.connect(request, {
         onClose: () => {},
         onMessage: (msg) => {
           if (msg.type === 'doc-snapshot' && msg.requestId === reqId) {
-            result = (msg.document as DocumentValue | undefined) ?? null;
+            result = (msg.document as DocumentJSON | undefined) ?? null;
           }
         },
       });

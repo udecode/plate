@@ -405,6 +405,20 @@ const V53_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
  */
 export const AX_W11_REMOVED_EXPORTS: Readonly<Record<string, string>> = {
   ...V53_REMOVED_EXPORTS,
+  'platejs/react#PlateContainer':
+    '"PlateContainer" was removed in v54; use slotView("wrapRoot", ...) or wrap <PlateView /> in your own container element.',
+  'platejs/react#PlateLeaf':
+    '"PlateLeaf" was removed in v54; style marks via domLeafSpecFacet in definePlugin or copied UI components.',
+  'platejs/react#PlateLeafProps':
+    '"PlateLeafProps" was removed in v54; style marks via domLeafSpecFacet in definePlugin.',
+  'platejs/react#PlateText':
+    '"PlateText" was removed in v54; style text marks via domLeafSpecFacet in definePlugin.',
+  'platejs/react#PlateTextProps':
+    '"PlateTextProps" was removed in v54; style text marks via domLeafSpecFacet in definePlugin.',
+  'platejs/react#RenderLeafProps':
+    '"RenderLeafProps" was removed in v54; style marks via domLeafSpecFacet in definePlugin.',
+  'platejs/react#RenderTextProps':
+    '"RenderTextProps" was removed in v54; style text marks via domLeafSpecFacet in definePlugin.',
   'platejs/react#RenderPlaceholderProps':
     "RenderPlaceholderProps was removed from platejs/react; use Parameters<NonNullable<PlateViewProps['renderPlaceholder']>>[0] or type your renderPlaceholder callback inline.",
   ...Object.fromEntries(

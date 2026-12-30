@@ -7,14 +7,8 @@ import {
   type StateStore,
 } from '@json-render/core';
 import type { SetState } from '@json-render/react';
-import type { Editor } from 'platejs';
-import {
-  hasPlugin,
-  indexGet,
-  recordGet,
-  recordPatch,
-  updateResult,
-} from 'platejs';
+import type { Editor, Json } from 'platejs';
+import { recordGet, recordPatch, recordSet as setRecordValue } from 'platejs';
 import {
   buildExplainerWorkbookSnapshot,
   type ExplainerWhatIfCellOverride,
@@ -27,7 +21,6 @@ import {
   resolveExplainerRecordBindings,
   sanitizeStatePath,
 } from 'platejs/labs/explainer';
-import { HistoryPlugin } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -41,7 +34,7 @@ import {
 import { formatCell, isSameJson } from './live-block-shared';
 import {
   type DocumentWorkbook,
-  documentWorkbookIndex,
+  readDocumentWorkbook,
   writeLedgerTableCell,
 } from './records-workbook';
 
@@ -179,9 +172,13 @@ export function createLiveBlockStore({
   const readBound = (): BoundSnapshot => {
     if (boundPaths.size === 0) return EMPTY_BOUND;
 
-    const workbook = indexGet(editor, documentWorkbookIndex, authoredMode);
+    const workbook = readDocumentWorkbook(editor, authoredMode);
 
-    if (boundCache?.workbook === workbook && boundCache.whatIf === whatIf) {
+    if (
+      boundCache &&
+      boundCache.workbook === workbook &&
+      boundCache.whatIf === whatIf
+    ) {
       return boundCache.bound;
     }
 
@@ -300,12 +297,7 @@ export function createLiveBlockStore({
       previewing.delete(path);
     }
 
-    if (
-      target &&
-      !target.isFormula &&
-      canCommitCells &&
-      !editor.state.readOnly
-    ) {
+    if (target && !target.isFormula && canCommitCells && !editor.readOnly) {
       const result = writeLedgerTableCell(
         editor,
         {
@@ -362,7 +354,7 @@ export function createLiveBlockStore({
 
     if (Object.keys(changes).length === 0 && unset.length === 0) return;
 
-    if (mode === 'local' || editor.state.readOnly) {
+    if (mode === 'local' || editor.readOnly) {
       overlay = Object.fromEntries(
         Object.entries({ ...overlay, ...changes }).filter(
           ([path]) => !unset.includes(path)
@@ -380,25 +372,27 @@ export function createLiveBlockStore({
 
     lastText = textPath === undefined ? undefined : { at: now, path: textPath };
 
-    const result = updateResult(editor, (tx) => {
-      if (hasPlugin(editor, HistoryPlugin)) {
-        if (mergeText) {
-          tx.history.merge();
+    const result = editor.updateResult(
+      (tx) => {
+        const existing = recordGet(tx, recordSet, blockId);
+        const recordVersion =
+          typeof existing?.$v === 'number' && Number.isFinite(existing.$v)
+            ? existing.$v
+            : 1;
+        const jsonChanges = changes as Readonly<Record<string, Json>>;
+        if (!existing || recordVersion !== stateVersion) {
+          setRecordValue(tx, recordSet, blockId, {
+            $v: stateVersion,
+            ...jsonChanges,
+          });
         } else {
-          tx.history.newBatch();
+          const patch: Record<string, Json | null> = { ...jsonChanges };
+          for (const key of unset) patch[key] = null;
+          recordPatch(tx, recordSet, blockId, patch);
         }
-      }
-      const existing = recordGet(tx, recordSet, blockId);
-      const recordVersion =
-        typeof existing?.$v === 'number' && Number.isFinite(existing.$v)
-          ? existing.$v
-          : 1;
-      if (!existing || recordVersion !== stateVersion) {
-        tx.setRecord(recordSet, blockId, { $v: stateVersion, ...changes });
-      } else {
-        recordPatch(tx, recordSet, blockId, { set: changes, unset });
-      }
-    });
+      },
+      { merge: mergeText }
+    );
     if (result.status === 'committed') notify();
   };
 

@@ -1,19 +1,21 @@
+import { isElementNode, isTextNode, type NodeJSON } from '../../../core';
 import {
-  type Descendant,
-  isElementNode,
-  isTextNode,
-  type Path,
+  type IndexPath as Path,
   pathCompare,
   pathEquals,
-  type Point,
-} from '../../../core';
+} from '../aiTree.internal';
+
+export type PathOffsetPoint = Readonly<{
+  offset: number;
+  path: Path;
+}>;
 
 export function spliceMarkerIntoNode(
-  node: Descendant,
+  node: NodeJSON,
   relativePath: Path,
   offset: number,
   marker: string
-): Descendant {
+): NodeJSON {
   if (relativePath.length === 0) {
     if (!isTextNode(node)) return node;
     const clamped = Math.max(0, Math.min(offset, node.text.length));
@@ -42,11 +44,11 @@ export function spliceMarkerIntoNode(
 }
 
 export function sliceNodeTextRange(
-  node: Descendant,
+  node: NodeJSON,
   basePath: Path,
-  start: Point,
-  end: Point
-): Descendant | null {
+  start: PathOffsetPoint,
+  end: PathOffsetPoint
+): NodeJSON | null {
   if (isTextNode(node)) {
     if (
       pathCompare(basePath, start.path) < 0 ||
@@ -63,7 +65,7 @@ export function sliceNodeTextRange(
     return { ...node, text: node.text.slice(lo, hi) };
   }
   if (isElementNode(node)) {
-    const nextChildren: Descendant[] = [];
+    const nextChildren: NodeJSON[] = [];
     for (let i = 0; i < node.children.length; i += 1) {
       const sliced = sliceNodeTextRange(
         node.children[i],
@@ -80,10 +82,10 @@ export function sliceNodeTextRange(
 }
 
 function getRelativeDescendant(
-  node: Descendant,
+  node: NodeJSON,
   relativePath: Path
-): Descendant | null {
-  let cur: Descendant = node;
+): NodeJSON | null {
+  let cur: NodeJSON = node;
   for (const seg of relativePath) {
     if (!isElementNode(cur) || seg < 0 || seg >= cur.children.length) {
       return null;
@@ -210,20 +212,20 @@ function mapRawOffsetInSlice(
 }
 
 export function mapSelectionPointToProjected(
-  point: Point,
-  sourceNode: Descendant,
-  projectedNode: Descendant,
+  pt: PathOffsetPoint,
+  sourceNode: NodeJSON,
+  projectedNode: NodeJSON,
   isEnd: boolean
-): Point {
-  const rel = point.path.slice(1);
+): PathOffsetPoint {
+  const rel = pt.path.slice(1);
   const srcLeaf = getRelativeDescendant(sourceNode, rel);
   const projLeaf = getRelativeDescendant(projectedNode, rel);
   if (!srcLeaf || !projLeaf || !isTextNode(srcLeaf) || !isTextNode(projLeaf)) {
-    return point;
+    return pt;
   }
-  const clamped = Math.max(0, Math.min(point.offset, srcLeaf.text.length));
+  const clamped = Math.max(0, Math.min(pt.offset, srcLeaf.text.length));
   if (srcLeaf.text === projLeaf.text) {
-    return clamped === point.offset ? point : { ...point, offset: clamped };
+    return clamped === pt.offset ? pt : { ...pt, offset: clamped };
   }
   const mappedOffset = mapRawOffsetInSlice(
     srcLeaf.text,
@@ -235,5 +237,5 @@ export function mapSelectionPointToProjected(
     clamped,
     isEnd
   );
-  return { ...point, offset: mappedOffset };
+  return { ...pt, offset: mappedOffset };
 }

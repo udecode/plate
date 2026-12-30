@@ -1,9 +1,8 @@
 import {
-  type Descendant,
   type ElementNode,
   isElementNode,
   isTextNode,
-  sameValue,
+  type NodeJSON,
 } from '../core';
 import { DiffOp, semanticWordDiff } from '../core/word-diff';
 import {
@@ -12,9 +11,10 @@ import {
   type ComparisonSpan,
   nodeIdOf,
   readRootNodes,
+  sameValue,
 } from './diff-types';
 
-export function tokenSizeOf(node: Descendant): number {
+export function tokenSizeOf(node: NodeJSON): number {
   if (isTextNode(node)) return node.text.length + 2;
   let total = 2;
   for (const child of node.children) {
@@ -23,9 +23,7 @@ export function tokenSizeOf(node: Descendant): number {
   return total;
 }
 
-export function computeBlockTokenOffsets(
-  nodes: readonly Descendant[]
-): number[] {
+export function computeBlockTokenOffsets(nodes: readonly NodeJSON[]): number[] {
   const offsets: number[] = new Array(nodes.length + 1);
   let pos = 0;
   offsets[0] = 0;
@@ -45,7 +43,7 @@ interface TextLeafSpan {
   readonly text: string;
 }
 
-function extractLeafMarks(node: Descendant): Readonly<Record<string, unknown>> {
+function extractLeafMarks(node: NodeJSON): Readonly<Record<string, unknown>> {
   const marks: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     if (k !== 'text' && v !== undefined) {
@@ -56,7 +54,7 @@ function extractLeafMarks(node: Descendant): Readonly<Record<string, unknown>> {
 }
 
 export function extractElementProps(
-  node: Descendant
+  node: NodeJSON
 ): Readonly<Record<string, unknown>> {
   const props: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
@@ -98,13 +96,13 @@ const TEXT_TOKEN = new RegExp(
 );
 
 export function collectTextLeaves(
-  node: Descendant,
+  node: NodeJSON,
   startOffset: number
 ): readonly TextLeafSpan[] {
   const leaves: TextLeafSpan[] = [];
   let pos = startOffset;
   let flat = 0;
-  const visit = (n: Descendant): void => {
+  const visit = (n: NodeJSON): void => {
     pos += 1;
     if (isTextNode(n)) {
       const contentFrom = pos;
@@ -178,9 +176,9 @@ function flatPointToTokenSpan(
 
 export function buildModifiedBlockEffects(
   nextId: () => string,
-  beforeNode: Descendant,
+  beforeNode: NodeJSON,
   beforeSpan: readonly ComparisonSpan[],
-  afterNode: Descendant,
+  afterNode: NodeJSON,
   afterSpan: readonly ComparisonSpan[],
   root: string | null,
   includeStructureFallback = true
@@ -377,7 +375,7 @@ export function stripEphemeralIds(value: unknown): unknown {
   return value;
 }
 
-export function sameNodeIgnoringId(a: Descendant, b: Descendant): boolean {
+export function sameNodeIgnoringId(a: NodeJSON, b: NodeJSON): boolean {
   if (sameValue(a, b)) return true;
   return sameValue(stripEphemeralIds(a), stripEphemeralIds(b));
 }
@@ -385,7 +383,7 @@ export function sameNodeIgnoringId(a: Descendant, b: Descendant): boolean {
 type ElementIdCoverage = 'all' | 'none' | 'partial';
 
 export function scanElementIds(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   onElement: (id: string | null) => void
 ): void {
   for (const node of nodes) {
@@ -415,19 +413,19 @@ export function documentElementIdCoverage(
 }
 
 function stripElementIdsFromNodes(
-  nodes: readonly Descendant[]
-): readonly Descendant[] {
+  nodes: readonly NodeJSON[]
+): readonly NodeJSON[] {
   return Object.freeze(
     nodes.map((node) => {
       if (!isElementNode(node)) return node;
       const children = stripElementIdsFromNodes(node.children);
       const { id: _id, ...rest } = node as Record<string, unknown>;
-      return Object.freeze({ ...rest, children }) as unknown as Descendant;
+      return Object.freeze({ ...rest, children }) as unknown as NodeJSON;
     })
   );
 }
 
-export function stripDocumentElementIds<V extends readonly Descendant[]>(
+export function stripDocumentElementIds<V extends readonly NodeJSON[]>(
   doc: ComparisonDocument<V>
 ): ComparisonDocument<V> {
   const { roots } = doc;
@@ -451,13 +449,13 @@ export function stripDocumentElementIds<V extends readonly Descendant[]>(
 }
 
 function reconcileNodeChildren(
-  beforeChildren: readonly Descendant[],
-  afterChildren: readonly Descendant[],
+  beforeChildren: readonly NodeJSON[],
+  afterChildren: readonly NodeJSON[],
   used: Set<string>,
   claimedMatched: Set<string>,
   mintMissing: boolean,
   draw: () => string
-): readonly Descendant[] {
+): readonly NodeJSON[] {
   const beforeElements: Array<{ index: number; node: ElementNode }> = [];
   beforeChildren.forEach((child, index) => {
     if (isElementNode(child)) beforeElements.push({ index, node: child });
@@ -516,7 +514,7 @@ function reconcileElementNode(
   claimedMatched: Set<string>,
   mintMissing: boolean,
   draw: () => string
-): Descendant {
+): NodeJSON {
   const nextChildren = beforeNode
     ? reconcileNodeChildren(
         beforeNode.children,
@@ -535,7 +533,7 @@ function reconcileElementNode(
       return Object.freeze({
         ...rest,
         children: nextChildren,
-      }) as unknown as Descendant;
+      }) as unknown as NodeJSON;
     }
     if (!claimedMatched.has(beforeId)) {
       claimedMatched.add(beforeId);
@@ -561,7 +559,7 @@ function reconcileElementNode(
     return Object.freeze({
       ...rest,
       children: nextChildren,
-    }) as unknown as Descendant;
+    }) as unknown as NodeJSON;
   }
   return Object.freeze({
     ...afterNode,
@@ -571,11 +569,11 @@ function reconcileElementNode(
 }
 
 export function reconcileUnmatchedChildren(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   used: Set<string>,
   mintMissing: boolean,
   draw: () => string
-): readonly Descendant[] {
+): readonly NodeJSON[] {
   return Object.freeze(
     nodes.map((node) => {
       if (!isElementNode(node)) return node;
@@ -595,7 +593,7 @@ export function reconcileUnmatchedChildren(
       }
       if (!mintMissing && existing === null) {
         const { id: _id, ...rest } = node as Record<string, unknown>;
-        return Object.freeze({ ...rest, children }) as unknown as Descendant;
+        return Object.freeze({ ...rest, children }) as unknown as NodeJSON;
       }
       return Object.freeze({
         ...node,
@@ -607,14 +605,14 @@ export function reconcileUnmatchedChildren(
 }
 
 export function reconcileRootNodes(
-  beforeNodes: readonly Descendant[],
-  afterNodes: readonly Descendant[],
+  beforeNodes: readonly NodeJSON[],
+  afterNodes: readonly NodeJSON[],
   matchedPairs: ReadonlyArray<readonly [number, number]>,
   used: Set<string>,
   claimedMatched: Set<string>,
   mintMissing: boolean,
   draw: () => string
-): readonly Descendant[] {
+): readonly NodeJSON[] {
   const beforeByAfter = new Map<number, number>();
   for (const [bIdx, aIdx] of matchedPairs) {
     if (!beforeByAfter.has(aIdx)) beforeByAfter.set(aIdx, bIdx);

@@ -1,13 +1,17 @@
 import {
-  cloneValue,
-  type Descendant,
-  type DocumentValue,
+  contributionFacet,
+  type DocumentJSON,
+  type Editor,
   type ElementNode,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
+  type NodeJSON,
+  reviewFacet,
+  type ReviewSource,
   type TextNode,
+  valueOf,
 } from '../core';
+import { cloneValue, isSafeObjectKey } from './json-helpers';
 
 type ProjectionMode = 'accepted' | 'proposed';
 type Rec = Record<string, unknown>;
@@ -95,7 +99,7 @@ const readEntries = (rec: Rec): Entry[] => {
 };
 
 const hasInlinePending = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   verdicts: Readonly<Rec> | undefined
 ): boolean =>
   nodes.some((node) => {
@@ -113,8 +117,45 @@ const hasInlinePending = (
     return isElementNode(node) && hasInlinePending(node.children, verdicts);
   });
 
+const getLiveReview = (editor: Editor) => {
+  const source: ReviewSource | undefined =
+    editor.plugins.getFacet(reviewFacet) ??
+    (editor.plugins
+      .getFacet(contributionFacet)
+      .find(({ id }) => id === 'authored.changes')?.value as
+      | ReviewSource
+      | undefined);
+  return source?.(editor);
+};
+
+/** Checks whether a live editor's Model B review ledger has unsettled pending proposals. */
+export function hasLivePendingAuthored(editor: Editor): boolean {
+  const review = getLiveReview(editor);
+  if (!review) return false;
+  for (const proposal of review.ledger.proposals()) {
+    if (proposal.status === 'pending' && proposal.changes.length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Projects a live editor's Model B review ledger into `'accepted'` (base) or `'proposed'` DocumentJSON. */
+export function projectLiveAuthoredDocument(
+  editor: Editor,
+  projection: ProjectionMode
+): DocumentJSON {
+  const review = getLiveReview(editor);
+  if (!review) return valueOf(editor);
+  const lens =
+    projection === 'accepted'
+      ? ({ kind: 'base' } as const)
+      : ({ kind: 'proposed' } as const);
+  return review.ledger.project(lens).doc.toJSON();
+}
+
 /** Checks whether a document has unsettled pending authored suggestions without importing `authored/`. */
-export function hasPendingAuthoredDocument(doc: DocumentValue): boolean {
+export function hasPendingAuthoredDocument(doc: DocumentJSON): boolean {
   const rawVerdicts = doc.records?.['authored-verdicts'];
   const verdicts = isObj(rawVerdicts) ? rawVerdicts : undefined;
   const changes = doc.records?.['authored-changes'];
@@ -161,11 +202,11 @@ const applyReverts = (target: Rec, entries: readonly Entry[]) => {
 };
 
 const resolveNodes = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   mode: ProjectionMode,
   verdicts: Readonly<Rec> | undefined
-): Descendant[] => {
-  const out: Descendant[] = [];
+): NodeJSON[] => {
+  const out: NodeJSON[] = [];
   for (const node of nodes) {
     const rec = node as Rec;
     const entries = readEntries(rec);
@@ -223,7 +264,7 @@ const resolveNodes = (
   return out;
 };
 
-const collectOwnedRoots = (nodes: readonly Descendant[], out: Set<string>) => {
+const collectOwnedRoots = (nodes: readonly NodeJSON[], out: Set<string>) => {
   for (const n of nodes) {
     if (!isElementNode(n)) continue;
     if (n.childRoots) {
@@ -237,17 +278,17 @@ const collectOwnedRoots = (nodes: readonly Descendant[], out: Set<string>) => {
 
 /** Purely projects a document into `'accepted'` or `'proposed'` form without importing `authored/`. */
 export function projectAuthoredDocument(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   options: Readonly<{ readonly projection: ProjectionMode }>
-): Readonly<{ readonly document: DocumentValue }> {
+): Readonly<{ readonly document: DocumentJSON }> {
   const mode = options.projection;
   const rawVerdicts = doc.records?.['authored-verdicts'];
   const verdicts = isObj(rawVerdicts) ? rawVerdicts : undefined;
   const cloned = cloneValue(doc) as {
-    children: Descendant[];
-    meta?: DocumentValue['meta'];
+    children: NodeJSON[];
+    meta?: DocumentJSON['meta'];
     records?: Record<string, Record<string, Readonly<Rec>>>;
-    roots?: Record<string, Descendant[]>;
+    roots?: Record<string, NodeJSON[]>;
   };
 
   cloned.children = resolveNodes(cloned.children, mode, verdicts);
@@ -301,5 +342,5 @@ export function projectAuthoredDocument(
     if (kept > 0) cloned.records = nextRecs;
     else delete cloned.records;
   }
-  return { document: cloned };
+  return { document: cloned as unknown as DocumentJSON };
 }

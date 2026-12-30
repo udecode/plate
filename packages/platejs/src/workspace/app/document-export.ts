@@ -1,5 +1,4 @@
-import { valueGet } from '../../core';
-import type { Editor, EditorDocumentValue } from '../../subpaths/root';
+import { type DocumentJSON, type Editor, valueOf } from '../../core';
 import {
   type WorkspaceCsvSerializeOptions,
   type WorkspaceExportFilenameOptions,
@@ -127,7 +126,7 @@ const errorMessage = (error: unknown, fallback: string) =>
 
 /** Extracts deduplicated `databaseId` values referenced across document children and named roots. */
 export const extractWorkspaceDatabaseIds = (
-  document: EditorDocumentValue
+  document: DocumentJSON
 ): string[] => {
   const ids = new Set<string>();
   const stack: unknown[] = [];
@@ -189,7 +188,7 @@ export const withWorkspaceDatabaseExportSnapshots = async <TSnapshot, TResult>(
   }>,
   run: () => Promise<TResult> | TResult
 ): Promise<TResult> => {
-  const dbIds = extractWorkspaceDatabaseIds(valueGet(editor));
+  const dbIds = extractWorkspaceDatabaseIds(valueOf(editor));
 
   if (dbIds.length === 0) return await run();
 

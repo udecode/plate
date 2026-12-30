@@ -27,28 +27,30 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  createView,
-  type Descendant,
-  type EditorDocumentValue,
-  type Path,
-  type PersistedDocument,
-  type Point,
+  type Block,
+  deleteRange,
+  type DocumentJSON,
+  type Editor as PlateEditor,
   type ElementNode,
+  elementOf,
+  hasEdits,
+  insertBlocks,
+  insertText,
   isElementNode,
-  nodeText,
-  nodeTexts,
-  nodesInsert,
-  nodesRemove,
-  nodesReplaceChildren,
-  textDelete,
-  textInsert,
-  valueGet,
-  valueReplace,
+  type NodeJSON,
+  ParagraphPlugin,
+  removeNode,
+  replace,
+  rootsReplace,
+  span,
+  type Transaction,
+  valueOf,
 } from 'platejs';
 import {
   AuthoredPlugin,
-  authoredDecide,
+  authoredAccept,
   authoredPropose,
+  authoredReject,
 } from 'platejs/authored';
 import {
   createPlateDocProjection,
@@ -76,14 +78,7 @@ import {
   parseMarkdownWithSpans,
   serializeMarkdownPreservingSpans,
 } from 'platejs/markdown';
-import {
-  createEditor,
-  EditorRoot,
-  ParagraphPlugin,
-  useCreateEditor,
-  nodeView,
-} from 'platejs/react';
-import { memoryStorageAdapter } from 'platejs/sync';
+import { createEditor, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -107,10 +102,12 @@ import { ListKit } from '@/registry/components/editor/list';
 import { LiveMarkdownKit } from '@/registry/components/editor/live-markdown';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
-import { ParagraphElement } from '@/registry/components/editor/paragraph';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ReferenceKit } from '@/registry/components/editor/reference';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 /** A coding agent's whole-file rewrite, staged as tracked suggestions until accepted. */
 export type VaultAgentProposal = Readonly<{
@@ -220,7 +217,7 @@ const BASE_PLUGINS = [
 ];
 const CODEC_PLUGINS = [...BASE_PLUGINS, AuthoredPlugin];
 const NOTE_PLUGINS = [...BASE_PLUGINS, ...SuggestionKit];
-const EMPTY_NOTE: EditorDocumentValue = {
+const EMPTY_NOTE: DocumentJSON = {
   children: [{ children: [{ text: '' }], type: 'paragraph' }],
 };
 const CONFLICT_SIBLING = /\.conflict-[0-9a-f]{6,16}\.md$/iu;
@@ -262,7 +259,7 @@ const codec = {
     const { diagnostics: _, ...rest } = res;
     return rest;
   },
-  serializeFresh: (document: EditorDocumentValue) => {
+  serializeFresh: (document: DocumentJSON) => {
     const res = serializeMarkdownPreservingSpans({
       baseDoc: document,
       baseSpans: [],
@@ -277,12 +274,12 @@ const codec = {
     return rest;
   },
   serializePreservingSpans: (input: {
-    baseDoc: EditorDocumentValue;
+    baseDoc: DocumentJSON;
     baseSpans: Parameters<
       typeof serializeMarkdownPreservingSpans
     >[0]['baseSpans'];
     baseText: string;
-    nextDoc: EditorDocumentValue;
+    nextDoc: DocumentJSON;
   }) => {
     const res = serializeMarkdownPreservingSpans({
       ...input,
@@ -296,10 +293,7 @@ const codec = {
   },
 };
 
-const createNoteEditor = (
-  id: DocId,
-  initialValue?: EditorDocumentValue | PersistedDocument
-) =>
+const createNoteEditor = (id: DocId, initialValue?: DocumentJSON) =>
   createEditor({
     id,
     initialValue: initialValue ?? EMPTY_NOTE,
@@ -356,86 +350,146 @@ const readText = async (fs: FileSystemAdapter, path: VaultPath) => {
   return bytes ? decoder.decode(bytes) : '';
 };
 
-const pointIn = (block: ElementNode, path: Path, offset: number) => {
-  let remaining = offset;
-  let last: Point | null = null;
+const createMemoryFsStorage = () => {
+  const entries = new Map<
+    string,
+    { data: Uint8Array; key: readonly string[] }
+  >();
+  const keyOf = (key: readonly string[]) => JSON.stringify(key);
+  const matchesPrefix = (key: readonly string[], prefix: readonly string[]) =>
+    prefix.length <= key.length &&
+    prefix.every((part, idx) => key[idx] === part);
 
-  for (const [leaf, rel] of nodeTexts(block)) {
-    const at = [...path, ...rel];
+  return {
+    load: (key: readonly string[]) => {
+      const hit = entries.get(keyOf(key));
+      return Promise.resolve(hit ? new Uint8Array(hit.data) : null);
+    },
+    loadRange: (keyPrefix: readonly string[]) =>
+      Promise.resolve(
+        [...entries.values()]
+          .filter((entry) => matchesPrefix(entry.key, keyPrefix))
+          .map((entry) => ({
+            data: new Uint8Array(entry.data),
+            key: entry.key,
+          }))
+      ),
+    remove: (key: readonly string[]) => {
+      entries.delete(keyOf(key));
+      return Promise.resolve();
+    },
+    removeRange: (keyPrefix: readonly string[]) => {
+      for (const [k, entry] of entries) {
+        if (matchesPrefix(entry.key, keyPrefix)) entries.delete(k);
+      }
+      return Promise.resolve();
+    },
+    save: (key: readonly string[], data: Uint8Array) => {
+      entries.set(keyOf(key), { data: new Uint8Array(data), key: [...key] });
+      return Promise.resolve();
+    },
+  };
+};
 
-    if (remaining <= leaf.text.length) return { offset: remaining, path: at };
-    remaining -= leaf.text.length;
-    last = { offset: leaf.text.length, path: at };
+const blocksOf = (
+  reader: PlateEditor | Transaction,
+  root?: string
+): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
   }
-
-  return last;
+  return out;
 };
 
 // Aligns blocks by position: changed text becomes a tracked hunk, changed block
 // types replace the block, extra proposed blocks insert, and dropped tail blocks delete.
 const stageProposal = (
   editor: NoteEditor,
-  proposed: readonly Descendant[],
+  proposed: readonly NodeJSON[],
   proposal: VaultAgentProposal
 ) => {
-  const live = valueGet(editor).children;
+  const live = valueOf(editor).children;
 
-  createView(editor, { authorId: proposal.authorId }).update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, {
-      changeId: proposal.id,
-      data: { reason: proposal.summary },
-    });
-    for (let index = live.length - 1; index >= proposed.length; index -= 1) {
-      nodesRemove(tx, { at: [index] });
-    }
-    let offset = 0;
-
-    proposed.forEach((block, index) => {
-      const at = index + offset;
-      const current = live[index];
-
-      if (!current) {
-        nodesInsert(tx, block, { at: [at] });
-
-        return;
-      }
-      if (!isElementNode(current) || !isElementNode(block)) {
-        return;
-      }
-      if (current.type !== block.type) {
-        nodesRemove(tx, { at: [at] });
-        nodesInsert(tx, block, { at: [at] });
-        offset += 1;
-
-        return;
-      }
-      const before = nodeText(current);
-      const after = nodeText(block);
-      let start = 0;
-      let end = 0;
-
-      while (start < before.length && before[start] === after[start]) {
-        start += 1;
-      }
-      while (
-        end < before.length - start &&
-        end < after.length - start &&
-        before.at(-1 - end) === after.at(-1 - end)
+  authoredPropose(
+    editor,
+    (tx) => {
+      const initialBlocks = blocksOf(tx);
+      for (
+        let index = initialBlocks.length - 1;
+        index >= proposed.length;
+        index -= 1
       ) {
-        end += 1;
+        const blk = initialBlocks[index];
+        if (blk) removeNode(tx, blk.key);
       }
-      const anchor = pointIn(current, [at], start);
-      const focus = pointIn(current, [at], before.length - end);
-      const insert = after.slice(start, after.length - end);
 
-      if (!anchor || !focus || before === after) return;
-      if (before.length - end > start) {
-        textDelete(tx, { at: { anchor, focus } });
-      }
-      if (insert) textInsert(tx, insert, { at: anchor });
-    });
-  });
+      proposed.forEach((block, index) => {
+        const liveBlocks = blocksOf(tx);
+        const currentBlk = liveBlocks[index];
+        const current = live[index];
+
+        if (!currentBlk || !current) {
+          const lastBlk = liveBlocks.at(-1);
+          if (lastBlk) {
+            insertBlocks(tx, [block], lastBlk.key, 'after');
+          } else {
+            replace(tx, 0, 0, 'main', [block]);
+          }
+          return;
+        }
+        if (!isElementNode(current) || !isElementNode(block)) {
+          return;
+        }
+        if (current.type !== block.type) {
+          replace(tx, currentBlk.at, currentBlk.end + 1, currentBlk.root, [
+            block,
+          ]);
+          return;
+        }
+        const before = nodeText(current);
+        const after = nodeText(block);
+        let start = 0;
+        let end = 0;
+
+        while (start < before.length && before[start] === after[start]) {
+          start += 1;
+        }
+        while (
+          end < before.length - start &&
+          end < after.length - start &&
+          before.at(-1 - end) === after.at(-1 - end)
+        ) {
+          end += 1;
+        }
+        const insert = after.slice(start, after.length - end);
+
+        if (before === after) return;
+        const fromPos = Math.min(currentBlk.end, currentBlk.start + start);
+        const toPos = Math.min(
+          currentBlk.end,
+          currentBlk.start + before.length - end
+        );
+        if (toPos > fromPos) {
+          deleteRange(tx, span(fromPos, toPos, currentBlk.root));
+        }
+        if (insert) {
+          insertText(tx, insert, span(fromPos, fromPos, currentBlk.root));
+        }
+      });
+    },
+    {
+      data: { authorId: proposal.authorId, reason: proposal.summary },
+      id: proposal.id,
+      save: false,
+    }
+  );
 };
 
 const headingAbove = (lines: readonly string[], index: number) => {
@@ -514,19 +568,23 @@ const mergeSidecar = (noteText: string, sidecarText: string) => {
   const theirs = codec.parseWithSpans(sidecarText);
 
   if (!mine.ok || !theirs.ok) return null;
-  const known = new Set(mine.blockSpans.map((span) => span.rawHash));
-  const extras = theirs.blockSpans.filter((span) => !known.has(span.rawHash));
+  const known = new Set(mine.blockSpans.map((blockSpan) => blockSpan.rawHash));
+  const extras = theirs.blockSpans.filter(
+    (blockSpan) => !known.has(blockSpan.rawHash)
+  );
 
-  return extras.reduceRight((text, span) => {
+  return extras.reduceRight((text, blockSpan) => {
     const anchor =
-      mine.blockSpans[Math.min(span.blockIndex, mine.blockSpans.length - 1)];
+      mine.blockSpans[
+        Math.min(blockSpan.blockIndex, mine.blockSpans.length - 1)
+      ];
     const at = anchor?.endOffset ?? text.length;
     const inList =
       !!anchor &&
       anchor.groupEndOffset - anchor.groupStartOffset >
         anchor.endOffset - anchor.startOffset;
 
-    return `${text.slice(0, at)}${inList ? '\n' : '\n\n'}${sidecarText.slice(span.startOffset, span.endOffset)}${text.slice(at)}`;
+    return `${text.slice(0, at)}${inList ? '\n' : '\n\n'}${sidecarText.slice(blockSpan.startOffset, blockSpan.endOffset)}${text.slice(at)}`;
   }, noteText);
 };
 
@@ -576,7 +634,7 @@ const boot = async (fs: FileSystemAdapter) => {
     conflictWinner: 'crdt',
     fs,
     pathToDocId,
-    storage: memoryStorageAdapter(),
+    storage: createMemoryFsStorage(),
   });
 
   if (!opened.ok) {
@@ -669,7 +727,7 @@ const findClashTarget = (editor: NoteEditor, disk: string) => {
   const diskLines = disk
     .split('\n')
     .map((line) => line.replace(LIST_MARKER, '').trim());
-  const targets = valueGet(editor).children.flatMap((block, blockIndex) => {
+  const targets = valueOf(editor).children.flatMap((block, blockIndex) => {
     if (!isElementNode(block) || block.type !== 'paragraph') return [];
     const text = nodeText(block).trim();
     const lineIndex = text ? diskLines.indexOf(text) : -1;
@@ -1434,7 +1492,10 @@ export function VaultBridgeWorkbench({
     const handle = note.local ? null : await runtime.workspace.open(note.docId);
     const editor =
       handle?.editor() ??
-      createNoteEditor(note.docId, parsed.ok ? parsed.document : undefined);
+      createNoteEditor(
+        note.docId,
+        parsed.ok ? (parsed.document as unknown as DocumentJSON) : undefined
+      );
     let refusal: string | undefined;
 
     if (stage && !note.local && note.relPath === draftProposal?.relPath) {
@@ -1543,6 +1604,62 @@ export function VaultBridgeWorkbench({
     return () => clearInterval(timer);
   }, [groundingRunning]);
 
+  const flushSoon = React.useEffectEvent(() => {
+    clearTimeout(flushTimer.current);
+    if (!rt || !view) return;
+    const currentNote = view.note;
+    const isRawDirty = draft !== view.disk;
+    if (
+      currentNote.local ||
+      isRawDirty ||
+      stagedPath.current === currentNote.relPath
+    ) {
+      return;
+    }
+    flushTimer.current = setTimeout(() => {
+      void rt.bridge
+        .flushDoc(currentNote.docId)
+        .then(async (next) => {
+          const disk = await readText(rt.fs, currentNote.relPath);
+
+          dispatchGrounding({
+            notes: [
+              {
+                localOnly: currentNote.local,
+                relPath: currentNote.relPath,
+                text: disk,
+              },
+            ],
+            prune: false,
+            type: 'vault',
+          });
+          setResult(next);
+          setView((prev) =>
+            prev?.note.relPath === currentNote.relPath
+              ? { ...prev, disk }
+              : prev
+          );
+          // Keep a raw edit typed while the flush was in flight.
+          setDraft((prev) => (prev === view.disk ? disk : prev));
+        })
+        .catch((error: unknown) => {
+          setNotice(
+            error instanceof Error ? error.message : 'Auto-flush failed'
+          );
+        });
+    }, 500);
+  });
+
+  const activeViewEditor = view?.editor ?? null;
+
+  React.useEffect(() => {
+    if (!activeViewEditor) return undefined;
+
+    return activeViewEditor.subscribe((receipt) => {
+      if (hasEdits(receipt)) flushSoon();
+    });
+  }, [activeViewEditor]);
+
   if (!rt || !view) {
     return (
       <div
@@ -1635,57 +1752,15 @@ export function VaultBridgeWorkbench({
     staged: VaultAgentProposal,
     action: 'accept' | 'reject'
   ) => {
-    let applied = false;
-
-    view.editor.update((tx) => {
-      tx.history.skip();
-      const decision = authoredDecide(tx, {
-        action,
-        all: true,
-        authorId: staged.authorId,
-      });
-
-      applied =
-        decision?.status === 'applied' || decision?.status === 'unchanged';
-    });
+    const decision =
+      action === 'accept'
+        ? authoredAccept(view.editor, staged.id)
+        : authoredReject(view.editor, staged.id);
+    const applied =
+      decision.status === 'committed' || decision.status === 'unchanged';
     if (!applied) throw new Error('Could not resolve the staged proposal');
     stagedPath.current = null;
     setProposal(null);
-  };
-
-  const flushSoon = () => {
-    clearTimeout(flushTimer.current);
-    if (note.local || rawDirty || stagedPath.current === note.relPath) return;
-    flushTimer.current = setTimeout(() => {
-      void rt.bridge
-        .flushDoc(note.docId)
-        .then(async (next) => {
-          const disk = await readText(rt.fs, note.relPath);
-
-          dispatchGrounding({
-            notes: [
-              {
-                localOnly: note.local,
-                relPath: note.relPath,
-                text: disk,
-              },
-            ],
-            prune: false,
-            type: 'vault',
-          });
-          setResult(next);
-          setView((prev) =>
-            prev?.note.relPath === note.relPath ? { ...prev, disk } : prev
-          );
-          // Keep a raw edit typed while the flush was in flight.
-          setDraft((prev) => (prev === view.disk ? disk : prev));
-        })
-        .catch((error: unknown) => {
-          setNotice(
-            error instanceof Error ? error.message : 'Auto-flush failed'
-          );
-        });
-    }, 500);
   };
 
   const reconcile = () => run(async () => settle(await syncNote()));
@@ -1707,9 +1782,9 @@ export function VaultBridgeWorkbench({
       const sides = clashSides(target.text);
 
       editor.update((tx) => {
-        nodesReplaceChildren(tx, [{ text: sides.editor }], {
-          at: [target.blockIndex],
-        });
+        const blk = blocksOf(tx)[target.blockIndex];
+        if (!blk) return;
+        replace(tx, blk.start, blk.end, blk.root, [{ text: sides.editor }]);
       });
       // The edit above scheduled an auto-flush; both sides must stay diverged until the bridge compares them.
       clearTimeout(flushTimer.current);
@@ -2328,7 +2403,6 @@ export function VaultBridgeWorkbench({
           <EditorRoot
             editor={view.editor}
             key={`${note.docId}-${note.local}-${view.rev}`}
-            onValueChange={flushSoon}
             readOnly={note.local}
           >
             <EditorContainer>
@@ -3061,7 +3135,7 @@ export function splitRawMarkdownPreservingBytes(source: string): Readonly<{
 }
 
 export function joinRawMarkdownPreservingBytes(
-  blocks: readonly Descendant[],
+  blocks: readonly NodeJSON[],
   meta: RawMarkdownByteMeta
 ): string {
   let out = '';
@@ -3101,44 +3175,43 @@ function VaultLiveMarkdownPane({
 
   const liveEditor = useCreateEditor({
     initialValue: initial.blocks,
-    plugins: [
-      ParagraphPlugin,
-      nodeView({
-        spec: () => ParagraphElement.domSpec(),
-        type: ParagraphPlugin.key,
-      }),
-      ...LiveMarkdownKit,
-    ],
+    plugins: [ParagraphPlugin, ...LiveMarkdownKit],
   });
+
+  const handleLiveChange = React.useEffectEvent(() => {
+    const nextDraft = joinRawMarkdownPreservingBytes(
+      valueOf(liveEditor).children,
+      metaRef.current
+    );
+    if (nextDraft !== lastEmittedRef.current) {
+      lastEmittedRef.current = nextDraft;
+      onChange(nextDraft);
+    }
+  });
+
+  React.useEffect(
+    () =>
+      liveEditor.subscribe((receipt) => {
+        if (hasEdits(receipt)) handleLiveChange();
+      }),
+    [liveEditor]
+  );
 
   React.useEffect(() => {
     if (draft === lastEmittedRef.current) return;
     const next = splitRawMarkdownPreservingBytes(draft);
     metaRef.current = next.meta;
     lastEmittedRef.current = draft;
-    liveEditor.tx(
+    liveEditor.update(
       (tx) => {
-        valueReplace(tx, { children: next.blocks });
+        rootsReplace(tx, 'main', next.blocks);
       },
-      { origin: 'vault-live-sync', save: false }
+      { save: false, tags: ['vault-live-sync'] }
     );
   }, [draft, liveEditor]);
 
   return (
-    <EditorRoot
-      editor={liveEditor}
-      onValueChange={() => {
-        const nextDraft = joinRawMarkdownPreservingBytes(
-          valueGet(liveEditor).children,
-          metaRef.current
-        );
-        if (nextDraft !== lastEmittedRef.current) {
-          lastEmittedRef.current = nextDraft;
-          onChange(nextDraft);
-        }
-      }}
-      readOnly={readOnly}
-    >
+    <EditorRoot editor={liveEditor} readOnly={readOnly}>
       <EditorContainer className="min-h-0 flex-1 overflow-y-auto">
         <Editor
           aria-label={`${relPath} live preview`}

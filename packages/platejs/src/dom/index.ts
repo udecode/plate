@@ -1,34 +1,31 @@
-export { domAutoScroll, domIsAutoScrolling, DOMPlugin } from './auto-scroll';
-export { isComposingKeyEvent } from './composing-key';
+export { androidKeys } from './android';
+export { domEvents, viewFacet } from './facets';
+export {
+  blurEditor,
+  focusEditor,
+  getActiveElement,
+  getEditableElement,
+  isEditorFocused,
+  type Mounted,
+  mountedOf,
+  mountsOf,
+  resolveCaretRect,
+  resolveDOMNode,
+  resolveRangeRect,
+  resolveWindow,
+  scrollEditorIntoView,
+  type ViewChoice,
+} from './focus';
 export {
   ariaKeyShortcuts,
-  domCommands,
-  type DOMDropEdge,
-  getActiveElement,
-  type HotkeyEventLike,
-  type HotkeyMatcher,
-  type HotkeyMatchOptions,
+  combosOf,
+  type HotkeyOptions,
   type HotkeyPlatform,
-  type HotkeySpec,
+  isComposingKeyEvent,
   isHotkey,
-  registerClosedShadowRoot,
+  type KeyPress,
   usesAppleDOMHotkeys,
 } from './hotkeys';
-export { writeDataTransferFragment } from './html-clipboard-write';
-export type { Intent, IntentBinding } from './intents';
-export { mountEditor } from './mount';
-export { drawCursor, highlights, peerViews } from './options';
-export {
-  type CaretHitPoint,
-  caretPointFromCoords,
-  posAtCoords,
-} from './pointer';
-export type {
-  DecorationDriver,
-  DOMSpec,
-  HighlightHitResult,
-  HighlightRange,
-  MountedEditorHandle,
-  MountInspection,
-  MountOptions,
-} from './types';
+export { lineKeys } from './keys';
+export { mountEditor, type MountOptions } from './mount';
+export { writeDataTransferFragment } from './transfer';

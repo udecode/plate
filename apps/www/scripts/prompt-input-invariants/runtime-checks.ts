@@ -3,10 +3,10 @@ import { resolve } from 'node:path';
 
 import {
   createEditor,
+  insertText,
   MentionPlugin,
-  selectionSet,
-  textInsert,
-  valueReplace,
+  rootsReplace,
+  select,
 } from 'platejs';
 import {
   createPromptQueueState,
@@ -93,8 +93,10 @@ export const runRuntimeChecks = (check: CheckFn) => {
     plugins: [MentionPlugin, PromptEditorPlugin],
   });
   editor.update((tx) => {
-    textInsert(tx, 'Check @sp', { at: { offset: 0, path: [0, 0] } });
-    selectionSet(tx, { offset: 9, path: [0, 0] });
+    const start = tx.state.doc.point([0, 0], 0);
+    if (start) insertText(tx, 'Check @sp', { anchor: start, focus: start });
+    const caret = tx.state.doc.point([0, 0], 9);
+    if (caret) select(tx, caret);
   });
   const activeHit = promptEditorIsTriggerActive(editor);
   check(
@@ -106,10 +108,11 @@ export const runRuntimeChecks = (check: CheckFn) => {
   );
 
   editor.update((tx) => {
-    valueReplace(tx, {
-      children: [{ children: [{ text: 'a@b.com' }], type: 'paragraph' }],
-    });
-    selectionSet(tx, { offset: 7, path: [0, 0] });
+    rootsReplace(tx, undefined, [
+      { children: [{ text: 'a@b.com' }], type: 'paragraph' },
+    ]);
+    const caret = tx.state.doc.point([0, 0], 7);
+    if (caret) select(tx, caret);
   });
   check(
     'PRM-RUNTIME-HEADLESS',

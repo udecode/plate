@@ -6,7 +6,7 @@ description: 控制初始值、持久化、替换和异步初始化。
 Plate 不是普通的受控文本输入。编辑器拥有内容、选择、历史、插件状态和规范化。本指南关注安全的控制点：初始值、变更持久化、显式替换、重置和延迟初始化。
 
 <Callout type="warning" title="不要控制每一次按键">
-  不要把 `childrenGet(editor)` 镜像到 React state 后在每次变更时再传回编辑器。
+  不要把 `valueOf(editor)` 镜像到 React state 后在每次变更时再传回编辑器。
   这会和 Plate 的选择、历史和规范化相冲突，把普通输入变成整篇文档替换。
 </Callout>
 
@@ -24,14 +24,27 @@ Plate 不是普通的受控文本输入。编辑器拥有内容、选择、历�
 并读取 `.data`：
 
 ```tsx title="components/editor.tsx"
-import { EditorRoot, serializePlainText } from 'platejs/react';
+import * as React from 'react';
+import { hasEdits, serializePlainText } from 'platejs';
+import { EditorRoot } from 'platejs/react';
 
-<EditorRoot
-  editor={editor}
-  onValueChange={({ editor }) => {
-    onPlainTextChange(serializePlainText(editor).data);
-  }}
-/>
+export function PlainTextEditor({
+  onPlainTextChange,
+}: {
+  onPlainTextChange: (text: string) => void;
+}) {
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          onPlainTextChange(serializePlainText(editor).data);
+        }
+      }),
+    [onPlainTextChange]
+  );
+
+  return <EditorRoot editor={editor} />;
+}
 ```
 
 `serializePlainText` 从 `platejs` 和 `platejs/react` 导出，返回
@@ -45,6 +58,7 @@ import { EditorRoot, serializePlainText } from 'platejs/react';
 当协作层、多步骤加载器或异步请求拥有启动时机时，省略 `initialValue`。数据准备好后，用一次事务替换内容并设置选择。完整文档替换只对当前输入执行 schema 适配。历史持久化数据必须先通过 `migrateDocument` 转换，再进入替换事务。
 
 ```tsx
+import { EditorContainer } from '@/components/editor/editor';
 function AsyncControlledEditor() {
   const [initialValue, setInitialValue] = React.useState();
   const [loading, setLoading] = React.useState(true);
@@ -66,10 +80,8 @@ function AsyncControlledEditor() {
   React.useEffect(() => {
     if (!loading && initialValue) {
       editor.update((tx) => {
-        valueReplace(tx, { children: initialValue });
-        const end = pointsEnd(tx, []);
-
-        if (end) selectionSet(tx, end);
+        rootsReplace(tx, undefined, initialValue);
+        select(tx, point(0));
       });
     }
   }, [loading, initialValue, editor]);

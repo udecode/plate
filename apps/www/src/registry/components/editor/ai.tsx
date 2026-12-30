@@ -1,7 +1,7 @@
 'use client';
 
-import type { BasePluginInput } from 'platejs';
-import type { WrapRootProps } from 'platejs/react';
+import type { Plugin } from 'platejs';
+import type { SlotProps } from 'platejs/react';
 
 import {
   createInlineAIKit,
@@ -18,7 +18,7 @@ import {
   useInlineAIChat,
 } from '@/registry/components/editor/use-chat';
 
-function AIIntegration({ children }: WrapRootProps) {
+function AIIntegration({ children }: SlotProps) {
   const chat = useInlineAIChat();
 
   return (
@@ -35,9 +35,7 @@ function AIIntegration({ children }: WrapRootProps) {
  * static components instead of falling back to plain elements. Call at module
  * scope or memoize the result.
  */
-export const createAIKit = (options?: {
-  presentation?: readonly BasePluginInput[];
-}) =>
+export const createAIKit = (options?: { presentation?: readonly Plugin[] }) =>
   createInlineAIKit({
     components: {
       ChatEditor: AIChatEditor,

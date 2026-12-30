@@ -1,5 +1,4 @@
-import type { Editor } from '../core';
-import { recordsGet } from '../core';
+import { type Editor, valueOf } from '../core';
 import { getTimelineInternalController } from './clock';
 import { isValidStoredEasing } from './math';
 import type {
@@ -90,10 +89,11 @@ export function bindTimelineRecordTrack<
   const { filter, toKeyframe } = options;
 
   const projectFromView = () => {
-    const allRecords = recordsGet(editor);
-    const collection = Object.hasOwn(allRecords, setName)
-      ? allRecords[setName]
-      : undefined;
+    const allRecords = valueOf(editor).records;
+    const collection =
+      allRecords && Object.hasOwn(allRecords, setName)
+        ? allRecords[setName]
+        : undefined;
     const entries = collection ? Object.entries(collection) : [];
 
     const nextKeyframes: Array<TimelineKeyframe<unknown>> = [];
@@ -128,7 +128,7 @@ export function bindTimelineRecordTrack<
 
   projectFromView();
 
-  const unsubscribeCommit = editor.subscribeCommit(() => {
+  const unsubscribeCommit = editor.subscribe(() => {
     projectFromView();
   });
 

@@ -1,15 +1,17 @@
 import {
-  type Range,
+  allBlocks,
+  deleteRange,
+  insertBlocks,
+  insertText,
+  point,
+  setMark,
+  span,
+  type Span,
   type Transaction,
-  createView,
-  nodesInsert,
-  nodesSet,
-  textDelete,
-  textInsert,
-  valueGet,
+  valueOf,
 } from 'platejs';
 import { authoredPropose } from 'platejs/authored';
-import { createEditor } from 'platejs/react';
+import { createEditor, type Editor } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
@@ -29,7 +31,11 @@ type Proposal = {
   authorId: keyof typeof suggestionUsers;
   /** Fixed IDs render the same on the server and the client. */
   changeId: string;
-  edit: (tx: Transaction, find: (phrase: string) => Range) => void;
+  edit: (
+    tx: Transaction,
+    find: (phrase: string) => Span,
+    editor: Editor
+  ) => void;
   reason: string;
 };
 
@@ -67,20 +73,23 @@ type Block =
   | ReturnType<typeof paragraph>
   | typeof readinessTable;
 
-const findPhrase = (blocks: readonly Block[], phrase: string): Range => {
+const findPhrase = (
+  editor: Editor,
+  blocks: readonly Block[],
+  phrase: string
+): Span => {
   for (const [index, block] of blocks.entries()) {
     const offset =
       block.type === 'table' ? -1 : block.children[0].text.indexOf(phrase);
 
     if (offset !== -1) {
-      return {
-        anchor: { offset, path: [index, 0] },
-        focus: { offset: offset + phrase.length, path: [index, 0] },
-      };
+      const a = editor.doc.point([index, 0], offset);
+      const f = editor.doc.point([index, 0], offset + phrase.length);
+      if (a && f) return { anchor: a, focus: f };
     }
   }
 
-  throw new Error(`No block contains “${phrase}”.`);
+  throw new Error(`No block contains "${phrase}".`);
 };
 
 function createProposedDocument(
@@ -99,22 +108,29 @@ function createProposedDocument(
   });
 
   for (const { authorId, changeId, edit, reason } of proposals) {
-    createView(editor, { authorId }).update((tx) => {
-      authoredPropose(tx, { changeId, data: { reason } });
-      edit(tx, (phrase) => findPhrase(blocks, phrase));
-    });
+    authoredPropose(
+      editor,
+      (tx) => {
+        edit(tx, (phrase) => findPhrase(editor, blocks, phrase), editor);
+      },
+      { data: { authorId, reason }, id: changeId }
+    );
   }
 
-  return valueGet(editor);
+  return valueOf(editor);
 }
 
-const proposeReadinessRow = (table: number): Proposal => ({
+const proposeReadinessRow = (tableIndex: number): Proposal => ({
   authorId: 'user-maya',
   changeId: 'support-row',
-  edit: (tx) => {
-    nodesInsert(tx, tableRow(['Support playbook', 'Maya Chen', 'On track']), {
-      at: [table, 3],
-    });
+  edit: (tx, _find, editor) => {
+    const pt = editor.doc.point([tableIndex, 2], 0);
+    if (!pt) return;
+    insertBlocks(
+      tx,
+      [tableRow(['Support playbook', 'Maya Chen', 'On track'])],
+      pt
+    );
   },
   reason: 'Support needs an owner.',
 });
@@ -150,9 +166,8 @@ export function createSuggestionDocument() {
         edit: (tx, find) => {
           const removed = find('for new signups');
 
-          // Inserting after the removed words first keeps their offsets valid.
-          textInsert(tx, 'on every workspace plan', { at: removed.focus });
-          textDelete(tx, { at: removed });
+          insertText(tx, 'on every workspace plan', span(removed.focus.pos));
+          deleteRange(tx, removed);
         },
         reason: 'Sales confirmed all plans.',
       },
@@ -160,9 +175,11 @@ export function createSuggestionDocument() {
         authorId: 'user-elena',
         changeId: 'teammate-invites',
         edit: (tx, find) => {
-          textInsert(tx, ' and invites their teammates', {
-            at: find('imports their templates').focus,
-          });
+          insertText(
+            tx,
+            ' and invites their teammates',
+            span(find('imports their templates').focus.pos)
+          );
         },
         reason: 'Now part of the same setup.',
       },
@@ -170,7 +187,7 @@ export function createSuggestionDocument() {
         authorId: 'user-david',
         changeId: 'review-caveat',
         edit: (tx, find) => {
-          textDelete(tx, { at: find('pending one more review ') });
+          deleteRange(tx, find('pending one more review '));
         },
         reason: 'Both leads approved Monday.',
       },
@@ -178,11 +195,7 @@ export function createSuggestionDocument() {
         authorId: 'user-elena',
         changeId: 'uptime-emphasis',
         edit: (tx, find) => {
-          nodesSet(
-            tx,
-            { bold: true },
-            { at: find('99.9% uptime'), split: true }
-          );
+          setMark(tx, 'bold', true, find('99.9% uptime'));
         },
         reason: 'Procurement asks for this.',
       },
@@ -207,11 +220,7 @@ export function createFormattingDocument() {
         authorId: 'user-elena',
         changeId: 'history-emphasis',
         edit: (tx, find) => {
-          nodesSet(
-            tx,
-            { bold: true },
-            { at: find('version history'), split: true }
-          );
+          setMark(tx, 'bold', true, find('version history'));
         },
         reason: 'This is the headline feature.',
       },
@@ -219,12 +228,17 @@ export function createFormattingDocument() {
         authorId: 'user-david',
         changeId: 'plan-availability',
         edit: (tx) => {
-          nodesInsert(
+          const target = allBlocks(tx)[1];
+          if (!target) return;
+          insertBlocks(
             tx,
-            paragraph(
-              'Enterprise admins can extend the window to a full year in workspace settings.'
-            ),
-            { at: [2] }
+            [
+              paragraph(
+                'Enterprise admins can extend the window to a full year in workspace settings.'
+              ),
+            ],
+            target.key,
+            'after'
           );
         },
         reason: 'Enterprise asks about this.',
@@ -239,7 +253,7 @@ export function createTableDocument() {
       heading(3, 'Launch readiness'),
       readinessTable,
       paragraph(
-        'Owners update their status before Thursday’s go/no-go review.'
+        "Owners update their status before Thursday's go/no-go review."
       ),
     ],
     [proposeReadinessRow(1)]
@@ -283,38 +297,46 @@ export function createProjectionDocument() {
     ],
   });
 
-  // Fixed IDs render the same on the server and the client. Each insertion
-  // lands before the deletion in its block so the offsets stay in one leaf.
-  editor.update((tx) => {
-    authoredPropose(tx, { changeId: 'added-words' });
-    textInsert(tx, 'for all workspace plans ', {
-      at: { path: [1, 0], offset: 40 },
-    });
-  });
-  editor.update((tx) => {
-    authoredPropose(tx, { changeId: 'removed-word' });
-    textDelete(tx, {
-      at: {
-        anchor: { path: [1, 0], offset: 13 },
-        focus: { path: [1, 0], offset: 19 },
-      },
-    });
-  });
-  editor.update((tx) => {
-    authoredPropose(tx, { changeId: 'added-rollout' });
-    textInsert(tx, 'guided two-step setup ', {
-      at: { path: [2, 0], offset: 44 },
-    });
-  });
-  editor.update((tx) => {
-    authoredPropose(tx, { changeId: 'removed-caveat' });
-    textDelete(tx, {
-      at: {
-        anchor: { path: [2, 0], offset: 27 },
-        focus: { path: [2, 0], offset: 44 },
-      },
-    });
-  });
+  const pt = (block: number, offset: number) =>
+    editor.doc.point([block, 0], offset);
 
-  return valueGet(editor);
+  authoredPropose(
+    editor,
+    (tx) => {
+      const p1 = pt(1, 40);
+      if (p1) insertText(tx, 'for all workspace plans ', span(p1.pos));
+    },
+    { id: 'added-words' }
+  );
+  authoredPropose(
+    editor,
+    (tx) => {
+      const a = pt(1, 13);
+      const f = pt(1, 19);
+      if (a && f) deleteRange(tx, span(a.pos, f.pos));
+    },
+    { id: 'removed-word' }
+  );
+  authoredPropose(
+    editor,
+    (tx) => {
+      const p2 = pt(2, 44);
+      if (p2) insertText(tx, 'guided two-step setup ', span(p2.pos));
+    },
+    { id: 'added-rollout' }
+  );
+  authoredPropose(
+    editor,
+    (tx) => {
+      const a = pt(2, 27);
+      const f = pt(2, 44);
+      if (a && f) deleteRange(tx, span(a.pos, f.pos));
+    },
+    { id: 'removed-caveat' }
+  );
+
+  // Keep point helper referenced for type parity
+  void point;
+
+  return valueOf(editor);
 }

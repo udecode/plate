@@ -1,9 +1,13 @@
 import {
-  type Descendant,
+  isElementNode,
+  isTextNode,
+  type NodeJSON as Descendant,
+} from '../../core';
+import {
   isPersistedDocument,
-  type PersistedDocument,
-  type Value,
-} from '../../subpaths/root';
+  type WorkspacePersistedDocument as PersistedDocument,
+  type WorkspaceValue as Value,
+} from '../value-utils.internal';
 import type { WorkspaceTemplateKind } from './default-template';
 import { deriveDocumentValue } from './document-records';
 
@@ -144,13 +148,13 @@ const resolveNodes = (
   nodes: readonly Descendant[],
   ctx: WorkspaceTemplateVariableContext
 ): Descendant[] =>
-  nodes.map((node) => {
-    if ('text' in node && typeof node.text === 'string') {
+  nodes.map((node): Descendant => {
+    if (isTextNode(node)) {
       const nextText = resolveWorkspaceTemplateText(node.text, ctx);
 
       return nextText === node.text ? node : { ...node, text: nextText };
     }
-    if ('children' in node && Array.isArray(node.children)) {
+    if (isElementNode(node)) {
       return { ...node, children: resolveNodes(node.children, ctx) };
     }
 

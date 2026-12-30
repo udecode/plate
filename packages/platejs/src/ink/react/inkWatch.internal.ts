@@ -1,4 +1,3 @@
-import { subscribeEditableDomMutations } from '../../dom/observer';
 import type { InkBox } from '../lib/inkMatch.internal';
 import {
   INK_MOVE_TOLERANCE,
@@ -471,11 +470,15 @@ export const observeInkLayout = (
 
     node = parent instanceof ShadowRoot ? parent.host : node.parentElement;
   }
-  const stopEditableMutations = subscribeEditableDomMutations(
-    editable,
-    onEditableMutations,
-    { attributeFilter: INK_LAYOUT_ATTRIBUTES }
-  );
+  const editableObserver = new MutationObserver(onEditableMutations);
+  editableObserver.observe(editable, {
+    attributeFilter: INK_LAYOUT_ATTRIBUTES,
+    attributes: true,
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+  const stopEditableMutations = () => editableObserver.disconnect();
   if (document.head) {
     styleSheets.observe(document.head, {
       attributeFilter: ['disabled', 'media'],

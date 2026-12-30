@@ -8,8 +8,7 @@ import {
   type InkRulerState,
   type InkTool,
 } from '..';
-import { hasPlugin, redo, type Editor, undo } from '../../core';
-import { HistoryPlugin } from '../../history';
+import { type Editor, historyOf } from '../../core';
 import type { InkPointXY as Point } from '../lib/inkGeometry.internal';
 import { readShownPreview } from '../lib/inkRecords.internal';
 import { inkPickWork } from '../lib/inkWork.internal';
@@ -544,8 +543,7 @@ export const attachInkRouter = ({
   view: Editor;
 }>) => {
   const tools = getInkViewStore(view);
-  const readOnly = () =>
-    view.state.readOnly || readShownPreview(view) !== undefined;
+  const readOnly = () => view.readOnly || readShownPreview(view) !== undefined;
   const tool =
     customTool ??
     (() => (readOnly() || tools.get('hidden') ? null : tools.get('tool')));
@@ -964,12 +962,13 @@ export const attachInkRouter = ({
         ) {
           return;
         }
-        if (!hasPlugin(editor, HistoryPlugin)) return;
+        const history = historyOf(editor);
+        if (!history) return;
         if (tap.maxFingers === 2) {
-          undo(editor);
+          history.undo();
           onGesture?.('undo');
         } else {
-          redo(editor);
+          history.redo();
           onGesture?.('redo');
         }
       },

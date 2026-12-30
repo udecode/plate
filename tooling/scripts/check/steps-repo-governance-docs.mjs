@@ -16,7 +16,6 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
       'business/src/registry/',
       'content/docs/',
       'packages/platejs/src/',
-      'packages/playwright/src/',
       'skills/plate/',
       'tooling/config/doc-code-ambient.d.ts',
       'tooling/config/doc-code-external-modules.d.ts',
@@ -139,7 +138,6 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
       'Behavior scenario catalogs, Tour worlds (without W5 manual demo bloat), and L3 route inventories form one valid generated verification index.',
     affected: (files) =>
       touches(
-        'apps/plite/src/app/examples/plite/plite-example-loaders.tsx',
         'apps/www/scripts/registry-cache.mjs',
         'apps/www/scripts/registry-cache/',
         'apps/www/scripts/www-browser-prod/routes.mjs',

@@ -1,29 +1,24 @@
 import {
-  hasPendingAuthoredDocument,
-  projectAuthoredDocument,
-} from '../../authored/projection';
-import {
   type CompiledPlugins,
-  type CompiledSchema,
   compilePlugins,
-  compileSchema,
-  type Descendant,
   type Editor,
-  EditorSchemaValidationError,
+  type EditorSchema,
   type ElementNode,
+  facet,
   getPluginStore,
   isElementNode,
   isTextNode,
+  type NodeJSON,
+  type NodeSchema,
   type Plugin,
   pluginElementType,
-  type PluginFormatRegistry,
   schemaFacet,
-  type SchemaIdentityConfig,
   type TextNode,
 } from '../../core';
-import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { normalizeElementChildren } from '../../core/schema';
-import { collectSchemaContributions } from '../../core/validate';
+import {
+  hasPendingAuthoredDocument,
+  projectAuthoredDocument,
+} from '../../interchange/authored-projection.internal';
 import {
   FORMAT_PROJECTION_REQUIRED_MESSAGE,
   type FormatProjection,
@@ -37,6 +32,20 @@ import type {
 } from '../types';
 
 export const UNLANDED_PARAGRAPH_TYPE = '__markdown_unlanded_paragraph__';
+
+export class MarkdownSchemaValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MarkdownSchemaValidationError';
+  }
+}
+
+export interface PluginFormatRegistry {
+  readonly has: (key: string) => boolean;
+  readonly type: (key: string) => string | undefined;
+}
+
+export type SchemaConfig = Readonly<Record<string, unknown>>;
 
 export type PropertySpec = Readonly<{
   default?: unknown;
@@ -61,8 +70,8 @@ type SchemaRepair = Readonly<{
 export type MarkdownKit = Readonly<{
   aliases: ReadonlyMap<string, string>;
   plugins: CompiledPlugins;
-  schema: CompiledSchema;
-  schemaConfig?: SchemaIdentityConfig;
+  schema: EditorSchema;
+  schemaConfig?: SchemaConfig;
 }>;
 
 const BLOCK_CONTAINERS = new Set(
@@ -105,13 +114,76 @@ const sameMarks = (a: TextNode, b: TextNode) => {
     ak.every((k) => k === 'text' || Object.is(a[k], b[k]))
   );
 };
-const textsIn = (n: Descendant): Descendant[] =>
+const textsIn = (n: NodeJSON): NodeJSON[] =>
   isTextNode(n) ? (n.text ? [n] : []) : n.children.flatMap(textsIn);
 
-export const augmentPlugins = (kit: MarkdownKit): Set<string> => {
-  const keys = new Set<string>(kit.plugins.pluginKeys);
+const isNodeInline = (schema: EditorSchema, type: string): boolean =>
+  schema.nodes.get(type)?.inline === true;
+
+const isNodeVoid = (schema: EditorSchema, type: string): boolean =>
+  schema.nodes.get(type)?.void === true;
+
+const isNodeBlock = (schema: EditorSchema, type: string): boolean => {
+  const spec = schema.nodes.get(type);
+  if (!spec) return !BLOCK_CONTAINERS.has(type) ? type === 'paragraph' : true;
+  return !spec.inline;
+};
+
+const allowsChildType = (
+  schema: EditorSchema,
+  parentType: string,
+  childType: string
+): boolean => {
+  const parent: NodeSchema | undefined = schema.nodes.get(parentType);
+  if (!parent) return true;
+  if (parent.void) return false;
+  const expr = parent.content ?? '(text|inline)*';
+  const child = schema.nodes.get(childType);
+  const tokens: readonly string[] =
+    expr.match(/[A-Za-z_][A-Za-z0-9_-]*/g) ?? [];
+  if (tokens.includes(childType)) return true;
+  const childGroups = (child?.group ?? (child?.inline ? 'inline' : 'block'))
+    .split(/\s+/)
+    .filter(Boolean);
+  return childGroups.some((g) => tokens.includes(g));
+};
+
+function normalizeInlineChildren(
+  children: readonly NodeJSON[],
+  schema: EditorSchema
+): NodeJSON[] {
+  const flat: NodeJSON[] = [];
+  for (const child of children) {
+    const prev = flat.at(-1);
+    if (isTextNode(prev) && isTextNode(child) && sameMarks(prev, child)) {
+      flat[flat.length - 1] = { ...prev, text: prev.text + child.text };
+    } else {
+      flat.push(child);
+    }
+  }
+  const out: NodeJSON[] = [];
+  for (const child of flat) {
+    const isInlineEl = isElementNode(child) && isNodeInline(schema, child.type);
+    if (isInlineEl && !isTextNode(out.at(-1))) {
+      out.push({ text: '' });
+    }
+    out.push(child);
+  }
   if (
-    !kit.plugins.disabledPluginKeys?.includes('paragraph') &&
+    out.length === 0 ||
+    (isElementNode(out.at(-1)) &&
+      isNodeInline(schema, (out.at(-1) as ElementNode).type))
+  ) {
+    out.push({ text: '' });
+  }
+  return out;
+}
+
+export const augmentPlugins = (kit: MarkdownKit): Set<string> => {
+  const keys = new Set<string>(kit.plugins.keys);
+  const pOpts = kit.plugins.options.get('paragraph');
+  if (
+    pOpts?.enabled !== false &&
     ![...keys].some(
       (k) => k !== 'paragraph' && kit.aliases.get(k) === 'paragraph'
     )
@@ -130,22 +202,22 @@ export const buildRegistry = (
 ): PluginFormatRegistry => ({
   has: (k: string) => active.has(k),
   type: (key: string): string | undefined => {
-    if (!active.has(key) || kit.plugins.disabledPluginKeys?.includes(key)) {
+    if (!active.has(key) || kit.plugins.options.get(key)?.enabled === false) {
       return undefined;
     }
-    const optsType = kit.plugins.pluginOptions.get(key)?.type;
+    const optsType = kit.plugins.options.get(key)?.type;
     if (kit.aliases.get(key)) return kit.aliases.get(key);
     if (typeof optsType === 'string' && optsType) return optsType;
-    if (!kit.plugins.pluginKeys.has(key)) {
+    if (!kit.plugins.keys.has(key)) {
       if (key === 'paragraph') return 'paragraph';
       const imp = IMPLICIT[key];
-      return imp && kit.plugins.pluginKeys.has(imp[0]) ? imp[1] : undefined;
+      return imp && kit.plugins.keys.has(imp[0]) ? imp[1] : undefined;
     }
-    if (kit.schema.element(key)) return key;
-    if (key === 'detailsSummary' && kit.schema.element('summary')) {
+    if (kit.schema.nodes.has(key)) return key;
+    if (key === 'detailsSummary' && kit.schema.nodes.has('summary')) {
       return 'summary';
     }
-    if (key === 'footnote' && kit.schema.element('footnoteReference')) {
+    if (key === 'footnote' && kit.schema.nodes.has('footnoteReference')) {
       return 'footnoteReference';
     }
     return undefined;
@@ -159,8 +231,8 @@ export const createSchemaView = (
   fallbackMath = false
 ) => {
   const { schema: s, schemaConfig } = kit;
-  const listOpts = kit.plugins.pluginOptions.get('list')?.targetPlugins;
-  const listTargets = kit.plugins.pluginKeys.has('list')
+  const listOpts = kit.plugins.options.get('list')?.targetPlugins;
+  const listTargets = kit.plugins.keys.has('list')
     ? new Set([
         ...(Array.isArray(listOpts)
           ? (listOpts as unknown[]).flatMap((p) => {
@@ -168,7 +240,7 @@ export const createSchemaView = (
               return n ? [registry.type(n) ?? n] : [];
             })
           : [registry.type('paragraph') ?? 'paragraph']),
-        ...(kit.plugins.pluginKeys.has('image')
+        ...(kit.plugins.keys.has('image')
           ? [registry.type('image') ?? 'image']
           : []),
       ])
@@ -178,12 +250,7 @@ export const createSchemaView = (
     : undefined;
 
   const element = (type: string) => {
-    const raw = s.element(type) as
-      | {
-          behavior?: { inline?: boolean; void?: boolean };
-          content?: { expression?: unknown; min?: number };
-        }
-      | undefined;
+    const raw = s.nodes.get(type);
     if (!raw) {
       if (fallbackMath && (type === 'equation' || type === 'inlineEquation')) {
         return {
@@ -196,26 +263,25 @@ export const createSchemaView = (
         };
       }
       const imp = IMPLICIT[type];
-      return type === 'paragraph' || (imp && s.element(imp[0]))
+      return type === 'paragraph' || (imp && s.nodes.has(imp[0]))
         ? {
             behavior: { inline: false, object: false, void: false },
             content: { allowsText: type === 'paragraph' ? true : imp[2] },
           }
         : undefined;
     }
-    const expr =
-      typeof raw.content?.expression === 'string'
-        ? raw.content.expression
-        : undefined;
+    const expr = raw.content;
     return {
       behavior: {
-        inline: Boolean(raw.behavior?.inline),
-        object: Boolean(s.isObject(type)),
-        void: Boolean(raw.behavior?.void),
+        inline: Boolean(raw.inline),
+        object: Boolean(
+          raw.void || (raw.isolating && !BLOCK_CONTAINERS.has(type))
+        ),
+        void: Boolean(raw.void),
       },
       content: {
         allowsText:
-          !(raw.content?.expression !== undefined && s.isBlockContent(type)) &&
+          !raw.void &&
           !BLOCK_CONTAINERS.has(type) &&
           !(expr && /(?:block|column|tableRow|tableCell)/.test(expr)),
       },
@@ -227,26 +293,37 @@ export const createSchemaView = (
     placement: 'element' | 'text';
     type?: string;
   }) => {
-    const direct = s.property(q) as
-      | (Record<string, unknown> & {
-          id?: string;
-          owner?: string;
-          role?: string;
-          value?: Record<string, unknown>;
-        })
-      | null
-      | undefined;
+    if (q.placement === 'text') {
+      const mark = s.marks.get(q.key);
+      if (!mark) return undefined;
+      return {
+        id: `schema:text:${q.key}`,
+        owner: q.key,
+        role: 'mark',
+        value: {
+          kind: mark.kind ?? 'boolean',
+          ...(mark.required ? { required: true } : {}),
+          ...(mark.validate ? { validate: mark.validate } : {}),
+          ...(mark.values ? { values: mark.values } : {}),
+        } as PropertySpec,
+      };
+    }
+
+    const nodeProp = q.type
+      ? s.nodes.get(q.type)?.properties?.[q.key]
+      : undefined;
+    const globalProps = s.properties.get(q.key);
+    const matchedGlobal = globalProps?.find(
+      (p) => !p.targets || !q.type || p.targets.includes(q.type)
+    );
+    const direct = nodeProp ?? matchedGlobal;
     const fb =
-      q.placement !== 'element'
-        ? undefined
-        : listTargets &&
-            (!q.type || listTargets.has(q.type)) &&
-            LIST_PROPS[q.key]
-          ? { owner: 'list', value: LIST_PROPS[q.key] }
-          : q.key === 'level' && summaryType && q.type === summaryType
-            ? { owner: 'detailsSummary', value: { kind: 'number' } }
-            : undefined;
-    if (!direct || typeof direct !== 'object') {
+      listTargets && (!q.type || listTargets.has(q.type)) && LIST_PROPS[q.key]
+        ? { owner: 'list', value: LIST_PROPS[q.key] }
+        : q.key === 'level' && summaryType && q.type === summaryType
+          ? { owner: 'detailsSummary', value: { kind: 'number' } }
+          : undefined;
+    if (!direct) {
       return fb
         ? {
             id: `${fb.owner}:element:${q.key}`,
@@ -256,47 +333,24 @@ export const createSchemaView = (
           }
         : undefined;
     }
-    const own =
-      direct.owner && direct.owner !== 'schema'
-        ? direct.owner
-        : (fb?.owner ?? 'schema');
-    const dv = direct.value ?? {};
+    const own = fb?.owner ?? q.type ?? 'schema';
     return {
-      id:
-        direct.id && direct.owner && direct.owner !== 'schema'
-          ? direct.id
-          : `${own}:${q.placement}:${q.key}`,
+      id: `${own}:element:${q.key}`,
       owner: own,
-      role:
-        typeof direct.role === 'string'
-          ? direct.role
-          : q.placement === 'text'
-            ? 'mark'
-            : 'property',
+      role: 'property',
       value: {
         ...fb?.value,
-        ...direct,
-        ...dv,
-        kind:
-          typeof dv.kind === 'string'
-            ? dv.kind
-            : typeof direct.kind === 'string'
-              ? direct.kind
-              : (fb?.value.kind ?? 'string'),
+        kind: direct.kind ?? fb?.value.kind ?? 'string',
+        ...(direct.required ? { required: true } : {}),
+        ...(direct.validate ? { validate: direct.validate } : {}),
+        ...(direct.values ? { values: direct.values } : {}),
       } as PropertySpec,
     };
   };
 
-  const isInline = (n: Descendant) =>
+  const isInline = (n: NodeJSON) =>
     isElementNode(n) &&
-    (s.isInline(n) || (fallbackMath && n.type === 'inlineEquation'));
-  const hasImplicit = (nodes: readonly Descendant[]): boolean =>
-    nodes.some(
-      (n) =>
-        isElementNode(n) &&
-        ((n.type !== 'paragraph' && !s.nodes.has(n.type)) ||
-          hasImplicit(n.children))
-    );
+    (isNodeInline(s, n.type) || (fallbackMath && n.type === 'inlineEquation'));
 
   const createDefaultChild = (opts?: {
     at?: readonly number[];
@@ -318,48 +372,62 @@ export const createSchemaView = (
           }
         | undefined
     )?.root;
-    const rc = s.rootConstraint as
-      | { prefix?: readonly Slot[]; remainderDefault?: Slot }
-      | undefined;
-    const slot = (rc?.prefix ?? rootCfg?.prefix)?.[opts?.at?.[0] ?? 0];
-    const rem =
-      rc?.remainderDefault ?? rootCfg?.remainder?.default ?? rootCfg?.default;
+    const slot = rootCfg?.prefix?.[opts?.at?.[0] ?? 0];
+    const rem = rootCfg?.remainder?.default ?? rootCfg?.default;
     const slotType =
       slot?.type ?? slot?.element?.spec?.node?.type ?? slot?.element?.key;
     if (slotType) {
-      return { ...slot?.properties, children: [{ text: '' }], type: slotType };
+      return {
+        ...(slot?.properties as Record<string, never>),
+        children: [{ text: '' }],
+        type: slotType,
+      };
     }
     if (rem?.type) {
-      return { ...rem.properties, children: [{ text: '' }], type: rem.type };
+      return {
+        ...(rem.properties as Record<string, never>),
+        children: [{ text: '' }],
+        type: rem.type,
+      };
     }
     if (rootCfg?.defaultType) {
       return { children: [{ text: '' }], type: rootCfg.defaultType };
     }
-    const ch = s.createDefaultChild('root');
-    return isElementNode(ch) ? ch : null;
+    return { children: [{ text: '' }], type: 'paragraph' };
   };
 
-  const defaultChildFor = (type: string): Descendant => {
-    const raw = s.createDefaultChild(type);
-    const col = {
-      children: [{ children: [{ text: '' }], type: 'paragraph' }],
-      type: 'column',
-    };
-    if (isElementNode(raw)) {
-      return raw.type === 'column' && !raw.children.some(isElementNode)
-        ? col
-        : raw;
+  const defaultChildFor = (type: string): NodeJSON => {
+    if (type === 'columnGroup') {
+      return {
+        children: [{ children: [{ text: '' }], type: 'paragraph' }],
+        type: 'column',
+      };
     }
-    return type === 'columnGroup'
-      ? col
-      : { children: [{ text: '' }], type: 'paragraph' };
+    if (type === 'table') {
+      return {
+        children: [
+          {
+            children: [{ children: [{ text: '' }], type: 'paragraph' }],
+            type: 'tableCell',
+          },
+        ],
+        type: 'tableRow',
+      };
+    }
+    if (type === 'tableRow') {
+      return {
+        children: [{ children: [{ text: '' }], type: 'paragraph' }],
+        type: 'tableCell',
+      };
+    }
+    return { children: [{ text: '' }], type: 'paragraph' };
   };
 
   const fitNode = (
-    node: Descendant,
+    node: NodeJSON,
     path: readonly number[],
     repairs: SchemaRepair[]
-  ): Descendant => {
+  ): NodeJSON => {
     if (!isElementNode(node)) return node;
     const el = element(node.type);
     const pushR = (
@@ -389,14 +457,14 @@ export const createSchemaView = (
             isElementNode(c) &&
             s.nodes.has(node.type) &&
             s.nodes.has(c.type) &&
-            !s.allowsElementType(node.type, c.type)
+            !allowsChildType(s, node.type, c.type)
         );
         if (bad && isElementNode(bad)) {
           children = children.flatMap((c) =>
             isElementNode(c) &&
             s.nodes.has(node.type) &&
             s.nodes.has(c.type) &&
-            !s.allowsElementType(node.type, c.type)
+            !allowsChildType(s, node.type, c.type)
               ? textsIn(c)
               : [c]
           );
@@ -418,9 +486,9 @@ export const createSchemaView = (
         }
       }
       if (!el?.behavior.inline) {
-        return { ...node, children: normalizeElementChildren(children, s) };
+        return { ...node, children: normalizeInlineChildren(children, s) };
       }
-      const merged: Descendant[] = [];
+      const merged: NodeJSON[] = [];
       for (const c of children.length ? children : [{ text: '' }]) {
         const p = merged.at(-1);
         if (isTextNode(p) && isTextNode(c) && sameMarks(p, c)) {
@@ -429,31 +497,31 @@ export const createSchemaView = (
       }
       return { ...node, children: merged };
     }
-    const ok = (c: Descendant) =>
-      isElementNode(c) && s.allowsElementType(node.type, c.type);
+    const ok = (c: NodeJSON) =>
+      isElementNode(c) && allowsChildType(s, node.type, c.type);
     if (!children.every(ok)) {
       const def = defaultChildFor(node.type);
       const wType = isElementNode(def) ? def.type : 'paragraph';
       const wText = element(wType)?.content.allowsText !== false;
-      const out: Descendant[] = [];
-      let pend: Descendant[] = [];
+      const out: NodeJSON[] = [];
+      let pend: NodeJSON[] = [];
       let wrappedAny = false;
       const flush = () => {
         if (!pend.length) return;
-        let wrapped: Descendant[] = [...pend];
+        let wrapped: NodeJSON[] = [...pend];
         if (wText && pend.every((x) => isTextNode(x) || isInline(x))) {
           wrapped = [
-            { children: normalizeElementChildren(pend, s), type: wType },
+            { children: normalizeInlineChildren(pend, s), type: wType },
           ];
         } else if (!wText) {
-          const blks: Descendant[] = [];
-          let run: Descendant[] = [];
+          const blks: NodeJSON[] = [];
+          let run: NodeJSON[] = [];
           for (const x of [...pend, null]) {
             if (x && (isTextNode(x) || isInline(x))) run.push(x);
             else {
               if (run.length) {
                 blks.push({
-                  children: normalizeElementChildren(run, s),
+                  children: normalizeInlineChildren(run, s),
                   type: 'paragraph',
                 });
                 run = [];
@@ -463,7 +531,7 @@ export const createSchemaView = (
           }
           if (
             blks.every(
-              (b) => isElementNode(b) && s.allowsElementType(wType, b.type)
+              (b) => isElementNode(b) && allowsChildType(s, wType, b.type)
             )
           ) {
             wrapped = [{ children: blks, type: wType }];
@@ -490,16 +558,13 @@ export const createSchemaView = (
       }
       children = out;
     }
-    const rawEl = s.element(node.type) as
-      | { content?: { expression?: string; min?: number } }
-      | undefined;
+    const rawEl = s.nodes.get(node.type);
     const min =
-      rawEl?.content?.min ??
-      (node.type === 'columnGroup'
+      node.type === 'columnGroup'
         ? 2
-        : rawEl?.content?.expression?.endsWith('+')
+        : rawEl?.content?.trimEnd().endsWith('+')
           ? 1
-          : 0);
+          : 0;
     if (children.length < min) {
       children = [
         ...children,
@@ -540,9 +605,7 @@ export const createSchemaView = (
     if (
       wrap &&
       children.some((c) => c.type !== wrap) &&
-      children.every(
-        (c) => c.type === wrap || s.allowsElementType(wrap, c.type)
-      )
+      children.every((c) => c.type === wrap || allowsChildType(s, wrap, c.type))
     ) {
       const wrapped: ElementNode[] = [];
       let pend: ElementNode[] = [];
@@ -565,21 +628,24 @@ export const createSchemaView = (
     return { document: deepFreeze({ ...doc, children }), repairs };
   };
 
-  const checkNodes = (nodes: readonly Descendant[], checkProps: boolean) => {
+  const checkNodes = (nodes: readonly NodeJSON[], checkProps: boolean) => {
     for (const n of nodes) {
       if (!isElementNode(n)) continue;
       if (!element(n.type)) {
-        throw new EditorSchemaValidationError(
+        throw new MarkdownSchemaValidationError(
           `Unknown element type "${n.type}".`
         );
       }
-      if (checkProps && s.validateNodeProps && !s.validateNodeProps(n)) {
-        throw new EditorSchemaValidationError(
-          `Invalid node properties on "${n.type}".`
-        );
+      if (checkProps && s.nodes.has(n.type)) {
+        const bad = s.invalid(s, n);
+        if (bad.length > 0) {
+          throw new MarkdownSchemaValidationError(
+            `Invalid node properties on "${n.type}": ${bad.join(', ')}.`
+          );
+        }
       }
       if (!checkProps && n.type === 'columnGroup' && n.children.length < 2) {
-        throw new EditorSchemaValidationError(
+        throw new MarkdownSchemaValidationError(
           'Element "columnGroup" requires at least 2 "column" children.'
         );
       }
@@ -588,44 +654,40 @@ export const createSchemaView = (
   };
 
   return {
-    allowsElementType: (p: string, c: string) => s.allowsElementType(p, c),
+    allowsElementType: (p: string, c: string) => allowsChildType(s, p, c),
     assertDocument: (doc: EditorDocumentValue) => {
       if (!doc || !Array.isArray(doc.children)) {
-        throw new EditorSchemaValidationError(
+        throw new MarkdownSchemaValidationError(
           'Document must have a children array.'
         );
       }
       if (s.nodes.size > 0) {
         checkNodes(doc.children, true);
-        s.assertDocument(
-          doc,
-          hasImplicit(doc.children) ? { unknown: 'preserve' } : undefined
-        );
       }
     },
-    assertFragment: (nodes: readonly Descendant[]) => {
+    assertFragment: (nodes: readonly NodeJSON[]) => {
       if (!Array.isArray(nodes)) {
-        throw new EditorSchemaValidationError('Fragment must be an array.');
+        throw new MarkdownSchemaValidationError('Fragment must be an array.');
       }
       if (s.nodes.size > 0) {
         checkNodes(nodes, false);
-        if (!hasImplicit(nodes)) s.assertFragment(nodes);
       }
     },
     createDefaultChild,
     element,
-    fitBlock: (b: Descendant) => deepFreeze(fitNode(b, [0], []) as ElementNode),
-    fitDocument: (d: { children: readonly Descendant[] }) =>
+    fitBlock: (b: NodeJSON) => deepFreeze(fitNode(b, [0], []) as ElementNode),
+    fitDocument: (d: { children: readonly NodeJSON[] }) =>
       fitDocumentWithReport(d).document,
     fitDocumentWithReport,
-    isBlock: (n: Descendant) =>
+    isBlock: (n: NodeJSON) =>
       isElementNode(n) &&
       ((fallbackMath && n.type === 'equation') ||
-        (!(fallbackMath && n.type === 'inlineEquation') && s.isBlock(n.type))),
+        (!(fallbackMath && n.type === 'inlineEquation') &&
+          isNodeBlock(s, n.type))),
     isInline,
-    isVoid: (n: Descendant) =>
+    isVoid: (n: NodeJSON) =>
       isElementNode(n) &&
-      (s.isVoid(n) ||
+      (isNodeVoid(s, n.type) ||
         (fallbackMath &&
           (n.type === 'equation' || n.type === 'inlineEquation'))),
     property,
@@ -639,25 +701,8 @@ export const getClipboardUnwrapTypes = (
   kit: MarkdownKit
 ): ReadonlySet<string> => {
   const types = new Set<string>();
-  const boardType = editor ? pluginElementType(editor, 'board') : 'board';
-  const allowed = (
-    boardType
-      ? (kit.schema.element(boardType) as {
-          contentRoots?: {
-            shapes?: {
-              content?: {
-                allowed?: { kind?: string; types?: readonly string[] };
-              };
-            };
-          };
-        })
-      : undefined
-  )?.contentRoots?.shapes?.content?.allowed;
-  if (allowed?.kind === 'types' && Array.isArray(allowed.types)) {
-    for (const t of allowed.types) types.add(t);
-  }
   const targets = (
-    kit.plugins.pluginOptions.get('board') as
+    kit.plugins.options.get('board') as
       | { targetPlugins?: readonly unknown[] }
       | undefined
   )?.targetPlugins;
@@ -665,7 +710,7 @@ export const getClipboardUnwrapTypes = (
     for (const target of targets) {
       const name = resolveTargetKey(target);
       const t =
-        name && kit.plugins.pluginKeys.has(name)
+        name && kit.plugins.keys.has(name)
           ? pluginElementType(editor, name)
           : undefined;
       if (t) types.add(t);
@@ -681,7 +726,7 @@ export const readPluginRuntimeState = (
   kit: MarkdownKit,
   key: string
 ): unknown =>
-  !kit.plugins.pluginKeys.has(key)
+  !kit.plugins.keys.has(key)
     ? EMPTY_PLUGIN_STATE
     : editor
       ? getPluginStore(editor, key).get()
@@ -696,29 +741,31 @@ const DETACHED_CACHE =
 
 const buildKit = (
   plugins: CompiledPlugins,
-  schema: CompiledSchema | null,
-  schemaConfig?: SchemaIdentityConfig
+  schema: EditorSchema | null,
+  schemaConfig?: SchemaConfig
 ): MarkdownKit => {
-  const inputs = collectSchemaContributions(
-    plugins.getFacet(schemaFacet),
-    schemaConfig,
-    plugins.pluginKeys,
-    plugins.pluginOptions
-  );
+  const effectiveSchema = schema ?? plugins.getFacet(schemaFacet);
+  const aliases = new Map<string, string>();
+  for (const [type, spec] of effectiveSchema.nodes) {
+    if (spec.pluginKey) aliases.set(spec.pluginKey, type);
+  }
+  for (const [key, opts] of plugins.options) {
+    if (typeof opts.type === 'string' && opts.type) aliases.set(key, opts.type);
+  }
   return {
-    aliases: inputs.aliases,
+    aliases,
     plugins,
-    schema: schema ?? compileSchema(inputs.defs, inputs.schemaConfig),
-    ...(inputs.schemaConfig ? { schemaConfig: inputs.schemaConfig } : {}),
+    schema: effectiveSchema,
+    ...(schemaConfig ? { schemaConfig } : {}),
   };
 };
 
 export const getEditorKit = (editor: Editor): MarkdownKit => {
-  const { plugins, schema } = editor.state;
-  const schemaCfg = EDITOR_INTERNALS.get(editor)?.getSchemaConfig?.();
+  const { plugins } = editor;
+  const schema = facet(editor, schemaFacet);
   let kit = EDITOR_KIT_CACHE.get(plugins);
-  if (!kit || kit.schema !== schema || kit.schemaConfig !== schemaCfg) {
-    kit = buildKit(plugins, schema, schemaCfg);
+  if (!kit || kit.schema !== schema) {
+    kit = buildKit(plugins, schema);
     EDITOR_KIT_CACHE.set(plugins, kit);
   }
   return kit;
@@ -726,7 +773,7 @@ export const getEditorKit = (editor: Editor): MarkdownKit => {
 
 export const getDetachedKit = (
   plugins: readonly MarkdownPluginReference[],
-  schemaConfig?: SchemaIdentityConfig
+  schemaConfig?: SchemaConfig
 ): MarkdownKit => {
   let kit = schemaConfig ? undefined : DETACHED_CACHE.get(plugins);
   if (!kit) {
@@ -746,13 +793,14 @@ export const projectDocumentForMarkdown = (
   document: EditorDocumentValue,
   projection: FormatProjection | undefined
 ) => {
-  if (!hasPendingAuthoredDocument(document)) {
+  const docJson = document as unknown as import('../../core').DocumentJSON;
+  if (!hasPendingAuthoredDocument(docJson)) {
     return { diagnostics: [] as readonly MarkdownDiagnostic[], document };
   }
   if (!projection) throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
-  const res = projectAuthoredDocument(document, { projection });
-  if (!res.ok) throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
-  const projected = res.document as EditorDocumentValue;
+  const { document: projected } = projectAuthoredDocument(docJson, {
+    projection,
+  });
   return {
     diagnostics: [
       Object.freeze({
@@ -764,7 +812,7 @@ export const projectDocumentForMarkdown = (
       }),
     ] as readonly MarkdownDiagnostic[],
     document: {
-      ...projected,
+      ...(projected as unknown as EditorDocumentValue),
       ...(document.meta ? { meta: document.meta } : {}),
       ...(document.roots ? { roots: document.roots } : {}),
     },

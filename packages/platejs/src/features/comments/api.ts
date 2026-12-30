@@ -1,12 +1,4 @@
-import {
-  CommentsPort,
-  type Editor,
-  type NodeKey,
-  type Path,
-  type Point,
-  type Range,
-  type Selection,
-} from '../../core';
+import type { Editor, NodeKey, Point, Selection, Span } from '../../core';
 import {
   addCommentOnEditor,
   getCommentsEditorRuntime,
@@ -15,8 +7,8 @@ import {
 } from './plugin';
 import type {
   AttachmentChange,
-  CommentAttachment,
   CommentAnchors,
+  CommentAttachment,
   CommentBodyValue,
   CommentCreateOptions,
   CommentData,
@@ -47,18 +39,12 @@ export const commentsApplyRemote = (
 export const commentsAttachment = (
   editor: Editor,
   id: string
-): CommentAttachment | null => {
-  const port = editor.getPort(CommentsPort);
-  if (typeof port?.attachment === 'function') {
-    return (port.attachment(editor, id) as CommentAttachment | null) ?? null;
-  }
-  return getCommentsEditorRuntime(editor).attachment(id);
-};
+): CommentAttachment | null => getCommentsEditorRuntime(editor).attachment(id);
 
 /** Begins a pending comment draft anchored to `opts` or the active selection on `editor`. */
 export const commentsBegin = (
   editor: Editor,
-  opts?: Range | Readonly<{ range?: Range }>
+  opts?: Span | Readonly<{ range?: Span }>
 ): boolean => getCommentsEditorRuntime(editor).begin(opts);
 
 /** Cancels any active pending comment draft on `editor`. */
@@ -112,11 +98,11 @@ export const commentsGetThreads = (editor: Editor): readonly CommentThread[] =>
 /** Returns comment thread IDs anchored at `location` on `editor`. */
 export const commentsIdsAt = (
   editor: Editor,
-  location: Path | Point | Range | Selection | NodeKey | string | null
+  location: Point | Span | Selection | NodeKey | string | null
 ): readonly string[] => getCommentsEditorRuntime(editor).idsAt(location);
 
 /** Returns the document range of the active pending comment draft, or `null` if none. */
-export const commentsPendingRange = (editor: Editor): Range | null =>
+export const commentsPendingRange = (editor: Editor): Span | null =>
   getCommentsEditorRuntime(editor).pendingRange();
 
 /** Removes `messageId` from `threadId` on `editor`. */
@@ -217,23 +203,23 @@ export const commentsSubscribeThreads = (
   listener: (change: CommentsChange) => void
 ): (() => void) => getCommentsEditorRuntime(editor).subscribeThreads(listener);
 
-/** Adds a simple mark-backed comment thread at `leafPath` on `editor`. */
+/** Adds a simple mark-backed comment thread at `target` on `editor`. */
 export const commentsAddComment = (
   editor: Editor,
-  leafPath: Path,
+  target: Span | Point | NodeKey,
   id: string,
   body: string
 ): void => {
-  addCommentOnEditor(editor, leafPath, id, body);
+  addCommentOnEditor(editor, target, id, body);
 };
 
 /** Removes a comment thread record and its marks for `id` on `editor`. */
 export const commentsRemoveComment = (
   editor: Editor,
-  leafPath: Path,
+  target: Span | Point | NodeKey | null,
   id: string
 ): void => {
-  removeCommentOnEditor(editor, leafPath, id);
+  removeCommentOnEditor(editor, target, id);
 };
 
 /** Resolves the stored comment thread record for `id` on `editor`. */

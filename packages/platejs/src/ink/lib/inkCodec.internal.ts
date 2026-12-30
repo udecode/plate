@@ -1,4 +1,10 @@
-import { recordPatch, recordSet, type Transaction } from '../../core';
+import {
+  type Json,
+  type Props,
+  recordPatch,
+  recordSet,
+  type Transaction,
+} from '../../core';
 import { nanoid } from '../../core/nanoid';
 import type {
   InkBrush,
@@ -17,6 +23,7 @@ import {
   COPIES,
   MARKS,
   copiesOf,
+  docValueOf,
   getValueRecords,
   readRecord,
   type RecordSetVersion,
@@ -38,7 +45,7 @@ class InkRefusalError extends TypeError {
 export const isInkRefusal = (error: unknown) =>
   error instanceof InkRefusalError;
 
-export const refuse = (message: string): never => {
+const refuse = (message: string): never => {
   throw new InkRefusalError(`Ink mark refused: ${message}.`);
 };
 
@@ -418,7 +425,7 @@ const validateRun = (
   };
 };
 
-export const validateInkMarkInput = (
+const validateInkMarkInput = (
   input: unknown,
   voidsOf: (block: string, text: string) => string | undefined
 ) => {
@@ -723,7 +730,7 @@ export const writeEncodedMark = (
   points: string,
   replaceExisting: boolean
 ) => {
-  const existingCopies = readRecord(getValueRecords(tx.getValue()), COPIES);
+  const existingCopies = readRecord(getValueRecords(docValueOf(tx)), COPIES);
   const copyIds: string[] = [];
 
   for (const copy of encoded.copies) {
@@ -739,11 +746,13 @@ export const writeEncodedMark = (
       existing = readRecord(existingCopies, copyId);
     }
     copyIds.push(copyId);
-    if (existing === undefined) recordSet(tx, COPIES, copyId, copy.record);
+    if (existing === undefined) {
+      recordSet(tx, COPIES, copyId, copy.record as Props);
+    }
   }
   if (!replaceExisting) {
     recordSet(tx, MARKS, id, {
-      ...encoded.mark,
+      ...(encoded.mark as Props),
       copies: copyIds.join(' '),
       points,
     });
@@ -751,21 +760,21 @@ export const writeEncodedMark = (
     return;
   }
 
-  const set: Record<string, unknown> = {
+  const patch: Record<string, Json> = {
     copies: copyIds.join(' '),
-    direction: encoded.mark.direction,
-    origins: encoded.mark.origins,
+    direction: encoded.mark.direction as Json,
+    origins: encoded.mark.origins as Json,
     points,
   };
-  let unset: readonly string[] | undefined;
 
   if (typeof encoded.mark.runs === 'string') {
-    set.runs = encoded.mark.runs;
-    unset = ['reach', 'side'];
+    patch.runs = encoded.mark.runs;
+    patch.reach = null;
+    patch.side = null;
   } else if (typeof encoded.mark.side === 'string') {
-    set.side = encoded.mark.side;
-    set.reach = encoded.mark.reach;
-    unset = ['runs'];
+    patch.side = encoded.mark.side;
+    patch.reach = encoded.mark.reach as Json;
+    patch.runs = null;
   }
-  recordPatch(tx, MARKS, id, { set, ...(unset ? { unset } : {}) });
+  recordPatch(tx, MARKS, id, patch);
 };

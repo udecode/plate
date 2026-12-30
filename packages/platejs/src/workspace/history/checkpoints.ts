@@ -1,13 +1,11 @@
-import {
-  type DocumentValue,
-  type Editor,
-  cloneValue,
-  persistedGet,
-  valueGet,
-  valueReplace,
-} from '../../core';
+import { type DocumentJSON, type Editor, valueOf } from '../../core';
 import type { Workspace } from '../client-types';
 import type { DocId } from '../types';
+import {
+  cloneValue,
+  readPersistedEnvelope,
+  replaceEditorDocument,
+} from '../value-utils.internal';
 
 /** Structural key-value storage adapter used to persist checkpoints. */
 export interface CheckpointStorageAdapter {
@@ -73,7 +71,7 @@ export interface CreateCheckpointOptions {
 /** Result returned when reading a saved workspace checkpoint. */
 export type WorkspaceCheckpointReadResult =
   | Readonly<{
-      documents: Readonly<Record<DocId, DocumentValue>>;
+      documents: Readonly<Record<DocId, DocumentJSON>>;
       id: string;
       label: string;
       status: 'ok';
@@ -83,7 +81,7 @@ export type WorkspaceCheckpointReadResult =
 /** Result returned when reading a saved single-document checkpoint. */
 export type DocumentCheckpointReadResult =
   | Readonly<{
-      document: DocumentValue;
+      document: DocumentJSON;
       id: string;
       label: string;
       status: 'ok';
@@ -135,7 +133,7 @@ export interface DocumentCheckpoints {
 interface StoredCheckpointEnvelope {
   readonly createdAt: number;
   readonly docIds: readonly DocId[];
-  readonly documents: Readonly<Record<string, DocumentValue>>;
+  readonly documents: Readonly<Record<string, DocumentJSON>>;
   readonly id: string;
   readonly label: string;
   readonly schema?: CheckpointSchemaIdentity;
@@ -149,10 +147,7 @@ function readEditorSchemaIdentity(
   editor: Editor | null | undefined
 ): CheckpointSchemaIdentity | undefined {
   if (!editor) return undefined;
-  const persisted = persistedGet(editor) as
-    | { readonly schema?: CheckpointSchemaIdentity }
-    | undefined;
-  return persisted?.schema;
+  return readPersistedEnvelope(editor).schema;
 }
 
 function isCheckpointSchemaCompatible(
@@ -171,7 +166,7 @@ function isCheckpointSchemaCompatible(
   return true;
 }
 
-function unwrapStoredDocument(raw: unknown): DocumentValue | null {
+function unwrapStoredDocument(raw: unknown): DocumentJSON | null {
   if (!raw || typeof raw !== 'object') return null;
   const rec = raw as Readonly<Record<string, unknown>>;
   if (
@@ -180,11 +175,11 @@ function unwrapStoredDocument(raw: unknown): DocumentValue | null {
     typeof rec.document === 'object' &&
     Array.isArray((rec.document as Readonly<Record<string, unknown>>).children)
   ) {
-    return cloneValue(rec.document as DocumentValue);
+    return cloneValue(rec.document as DocumentJSON);
   }
   if (Array.isArray(rec.children)) {
     const { schema: _ignoredSchema, ...rest } = rec;
-    return cloneValue(rest as unknown as DocumentValue);
+    return cloneValue(rest as unknown as DocumentJSON);
   }
   return null;
 }
@@ -205,7 +200,7 @@ function parseStoredCheckpointEnvelope(
     ) {
       return null;
     }
-    const cleanDocs: Record<string, DocumentValue> = {};
+    const cleanDocs: Record<string, DocumentJSON> = {};
     for (const [docId, rawDoc] of Object.entries(
       rec.documents as Readonly<Record<string, unknown>>
     )) {
@@ -322,13 +317,13 @@ export function createWorkspaceCheckpoints<TEditor = Editor>(
         createOpts?.docIds && createOpts.docIds.length > 0
           ? [...createOpts.docIds]
           : workspace.list().map((s) => s.id);
-      const documents: Record<string, DocumentValue> = {};
+      const documents: Record<string, DocumentJSON> = {};
       let schema = resolveWorkspaceSchema();
 
       for (const docId of targetDocIds) {
         const ed = workspace.doc(docId).editor() as unknown as Editor | null;
         if (ed) {
-          documents[docId] = cloneValue(valueGet(ed));
+          documents[docId] = cloneValue(valueOf(ed));
           schema ??= readEditorSchemaIdentity(ed);
         } else {
           const docVal =
@@ -353,7 +348,7 @@ export function createWorkspaceCheckpoints<TEditor = Editor>(
     read: async (id) => {
       const env = store.get(id) ?? (await store.loadOne(id));
       if (!env) return { status: 'not-found' as const };
-      const documents: Record<DocId, DocumentValue> = {};
+      const documents: Record<DocId, DocumentJSON> = {};
       for (const [docId, doc] of Object.entries(env.documents)) {
         documents[docId as DocId] = cloneValue(doc);
       }
@@ -383,12 +378,12 @@ export function createWorkspaceCheckpoints<TEditor = Editor>(
         if (!doc) continue;
         const cloned = cloneValue(doc);
         const ed = workspace.doc(docId).editor() as unknown as Editor | null;
-        if (ed?.tx) {
-          ed.tx(
+        if (ed?.update) {
+          ed.update(
             (tx) => {
-              valueReplace(tx, cloned);
+              replaceEditorDocument(tx, cloned);
             },
-            { merge: false, origin: 'workspace:checkpoint-restore' }
+            { merge: false, tags: ['workspace:checkpoint-restore'] }
           );
         } else {
           workspace.openDocument(docId, cloned);
@@ -422,7 +417,7 @@ export function createDocumentCheckpoints(
       return store.save({
         createdAt: Date.now(),
         docIds: [docId],
-        documents: { [docId]: cloneValue(valueGet(editor)) },
+        documents: { [docId]: cloneValue(valueOf(editor)) },
         id,
         label,
         ...(schema ? { schema } : {}),
@@ -458,11 +453,11 @@ export function createDocumentCheckpoints(
         ? env.documents[docId]
         : undefined;
       if (!doc) return { status: 'not-found' as const };
-      editor.tx(
+      editor.update(
         (tx) => {
-          valueReplace(tx, cloneValue(doc));
+          replaceEditorDocument(tx, cloneValue(doc));
         },
-        { merge: false, origin: 'document:checkpoint-restore' }
+        { merge: false, tags: ['document:checkpoint-restore'] }
       );
       return {
         docIds: [docId],

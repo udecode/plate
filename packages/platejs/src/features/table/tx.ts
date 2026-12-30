@@ -1,10 +1,12 @@
-import { definePlugin, hasPlugin } from '../../core';
-import { getTxDraft } from '../../core/tx';
-import { assertOpen } from '../../core/tx-operations';
-import type { Transaction } from '../../core/tx-types';
-import type { Path, Point, Selection } from '../../core/types';
 import {
-  resolveTableTxEditor,
+  definePlugin,
+  editorOf,
+  hasPlugin,
+  type NodeKey,
+  type Span,
+  type Transaction,
+} from '../../core';
+import {
   tableInsertColumn,
   tableInsertRow,
   tableRemoveColumn,
@@ -14,30 +16,21 @@ import {
 } from './api';
 import type { TableAxisCommandOptions, TableResize } from './types';
 
-type TableAxisOpts = {
-  readonly at?: Path | Point | Selection | null;
-  readonly before?: boolean;
-  readonly index?: number;
-  readonly root?: string;
-};
-
-/** Binds row, column and cell commands to the current transaction. */
+/** Binds row, column, and cell commands to the current transaction. */
 export function tableCommands(tx: Transaction) {
-  const draft = getTxDraft(tx);
   const bindAxis =
     (
       fn: (
         target: Transaction,
-        opts?: Path | TableAxisCommandOptions,
+        opts?: TableAxisCommandOptions,
         index?: number
       ) => boolean
     ) =>
-    (opts?: Path | TableAxisOpts, index?: number) =>
-      fn(tx, opts as Path | TableAxisCommandOptions | undefined, index);
+    (opts?: TableAxisCommandOptions, index?: number) =>
+      fn(tx, opts, index);
   const runGuarded = (fn: () => boolean) => {
-    assertOpen(draft);
-    const ed = resolveTableTxEditor(tx);
-    return Boolean(ed && hasPlugin(ed, 'table') && fn());
+    const ed = editorOf(tx);
+    return hasPlugin(ed, 'table') && fn();
   };
   const removeColumn = bindAxis(tableRemoveColumn);
   const removeRow = bindAxis(tableRemoveRow);
@@ -48,17 +41,11 @@ export function tableCommands(tx: Transaction) {
     insertRow: bindAxis(tableInsertRow),
     removeColumn,
     removeRow,
-    resize: (input: unknown) =>
-      runGuarded(() =>
-        tableResize(tx, input as TableResize & { readonly at?: unknown })
-      ),
-    setCellBackground: (input: unknown) =>
-      runGuarded(() =>
-        tableSetCellBackground(
-          tx,
-          input as Readonly<{ at?: unknown; color: string | null }>
-        )
-      ),
+    resize: (input: TableResize & { readonly at?: NodeKey | Span }) =>
+      runGuarded(() => tableResize(tx, input)),
+    setCellBackground: (
+      input: Readonly<{ at?: NodeKey | Span; color: string | null }>
+    ) => runGuarded(() => tableSetCellBackground(tx, input)),
   };
 }
 

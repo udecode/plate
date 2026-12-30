@@ -23,7 +23,7 @@ import {
   SmileIcon,
   X,
 } from 'lucide-react';
-import { focusEditor, hasPlugin, isElementList } from 'platejs';
+import { hasPlugin, isElementNode } from 'platejs';
 import {
   type AIDraftActionResult,
   aiAccept,
@@ -34,6 +34,7 @@ import {
 } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { focusEditor } from 'platejs/dom';
 import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
@@ -110,7 +111,9 @@ export function AIAskAnswer({
       mode: 'slice',
     });
 
-    return parsed.ok && isElementList(parsed.slice.content)
+    return parsed.ok &&
+      Array.isArray(parsed.slice.content) &&
+      parsed.slice.content.every(isElementNode)
       ? parsed.slice.content
       : null;
   });

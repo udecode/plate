@@ -110,7 +110,7 @@ Unmapped block tools with a non-empty `data.text` string fall back to a `paragra
 `customNodes` receives the full Editor.js block (`{ id?, type, data, tunes? }`). Pass string arrays to `ctx.convertChildren([htmlString])` to parse inline HTML strings, or pass nested Editor.js block arrays to `ctx.convertChildren(nestedBlocks)` to recurse into blocks. `customMarks` intercepts inline HTML tags by lowercase tag name with `{ type: tag, attrs }`:
 
 ```ts showLineNumbers title="src/migrations/editorjs-custom.ts"
-import { definePlugin, nodeSchema, property } from 'platejs';
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
 import {
   importEditorJs,
   type ExternalMarkMapper,
@@ -123,8 +123,9 @@ export const HeroBannerPlugin = definePlugin({
     nodeSchema(
       {
         content: 'inline*',
+        defaults: { theme: 'light' },
         properties: {
-          theme: property.string({ default: 'light' }),
+          theme: { kind: 'string' },
         },
         type: 'heroBanner',
       },

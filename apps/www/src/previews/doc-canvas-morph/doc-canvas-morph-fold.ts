@@ -1,19 +1,24 @@
 import {
-  createView,
+  byId,
   type Editor,
   isElementNode,
-  nodesById,
-  nodesInsert,
-  nodesMove,
-  nodesSet,
-  nodeText,
+  type Json,
+  move,
+  type NodeJSON,
+  point,
   recordSet,
-  valueGet,
+  replace,
+  setProps,
+  valueOf,
+  widthOf,
 } from 'platejs';
 import {
+  authoredAccept,
   authoredChanges,
-  authoredDecide,
   authoredPropose,
+  authoredReject,
+  authoredReviewOf,
+  projectAuthoredDocument,
 } from 'platejs/authored';
 import { boardMove, boardResize } from 'platejs/labs/board';
 
@@ -26,6 +31,9 @@ import {
 import { applyWordDiffHunks, diffWordHunks } from '../preview-utils';
 import * as model from './doc-canvas-morph-model';
 import * as wire from './doc-canvas-morph-wire';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export const MORPH_AGENT_ID = 'agent-wire';
 
@@ -83,16 +91,22 @@ export const promoteItemToShipNow = (editor: Editor, itemId: string) => {
   if (!ship || !card || card.frame === ship.id) return false;
   const slot = notes.filter((note) => note.frame === ship.id).length;
   const height = model.frameHeight(slot + 1);
-  editor.update((tx) => {
-    tx.history.newBatch();
-    if (height > ship.box.height) {
-      boardResize(tx, ship.id, { ...ship.box, height });
-    }
-    boardMove(tx, [shapeId], {
-      x: ship.box.x + model.CARD_INSET - card.place.x,
-      y: ship.box.y + model.CARD_INSET + slot * model.CARD_PITCH - card.place.y,
-    });
-  });
+  editor.update(
+    (tx) => {
+      if (height > ship.box.height) {
+        boardResize(tx, ship.id, { ...ship.box, height });
+      }
+      boardMove(tx, [shapeId], {
+        x: ship.box.x + model.CARD_INSET - card.place.x,
+        y:
+          ship.box.y +
+          model.CARD_INSET +
+          slot * model.CARD_PITCH -
+          card.place.y,
+      });
+    },
+    { merge: false }
+  );
   return true;
 };
 
@@ -118,7 +132,7 @@ export const foldSpatialEditsIntoDoc = (
 ) => {
   const { addedNotes, moves, quote, quoteChanged, textEdits } = summary;
   const embed =
-    spec && (quoteChanged || !nodesById(editor, model.MORPH_LIVE_BLOCK_ID))
+    spec && (quoteChanged || !byId(editor, model.MORPH_LIVE_BLOCK_ID))
       ? { ...spec, state: { ...spec.state, quote } }
       : null;
   if (summary.totalCount === 0 && !embed) return;
@@ -129,82 +143,121 @@ export const foldSpatialEditsIntoDoc = (
   if (quoteChanged) {
     rewrites.push({ after: model.describeQuote(quote), id: 'spec-intro' });
   }
-  const superseded = rewrites.flatMap(({ id }) => {
-    const at = nodesById(editor, id)?.path;
-    return at
-      ? authoredChanges(editor, { at, authorId: MORPH_AGENT_ID }).items.filter(
-          (change) => change.kind !== 'move' && change.kind !== 'structure'
-        )
-      : [];
-  });
-  createView(editor, { authorId: MORPH_AGENT_ID }).update((tx) => {
-    tx.history.newBatch();
-    if (superseded.length > 0) {
-      authoredDecide(tx, { action: 'reject', changes: superseded });
+  const rewriteKeys = new Set(
+    rewrites
+      .map(({ id }) => byId(editor, id))
+      .filter((key): key is NonNullable<typeof key> => key !== null)
+  );
+  const superseded = new Set(
+    [...rewriteKeys].flatMap((key) =>
+      authoredReviewOf(editor, key).filter(
+        (change) =>
+          change.author === MORPH_AGENT_ID &&
+          change.parts.some((part) => part.kind !== 'move')
+      )
+    )
+  );
+  if (superseded.size > 0) {
+    authoredReject(editor, [...superseded]);
+  }
+  const hasPendingFold = authoredChanges(editor).length > 0;
+  const acceptedBlocks = hasPendingFold
+    ? projectAuthoredDocument(editor, 'accepted').children
+    : valueOf(editor).children;
+  const acceptedHasId = (id: string) =>
+    acceptedBlocks.some((node) => isElementNode(node) && node.id === id);
+  const posAtIndex = (
+    tx: Parameters<Parameters<typeof authoredPropose>[1]>[0],
+    index: number
+  ) => {
+    let pos = 0;
+    const { children } = valueOf(tx);
+    for (let i = 0; i < index && i < children.length; i += 1) {
+      pos += widthOf(tx.state, children[i]);
     }
-    authoredPropose(tx, { data: { reason: 'Folded from Board + Quote' } });
-    for (const { after, id } of rewrites) {
-      const node = model.elementById(tx, id)?.node;
-      if (!node) continue;
-      const before =
-        id === 'spec-intro' ? nodeText(node) : model.titleOf(editor, node);
-      applyWordDiffHunks(tx, id, diffWordHunks(before, after));
-    }
-    for (const { itemId, toLane } of moves) {
-      const blocks = valueGet(tx).children;
-      const from = indexOfBlock(blocks, itemId);
-      const end = laneEnd(blocks, toLane);
-      if (from !== -1 && end !== -1) {
-        nodesMove(tx, { at: [from], to: [from < end ? end - 1 : end] });
+    return pos;
+  };
+  authoredPropose(
+    editor,
+    (tx) => {
+      for (const { after, id } of rewrites) {
+        const node = model.elementById(tx, id)?.node;
+        if (!node) continue;
+        const before =
+          id === 'spec-intro' ? nodeText(node) : model.titleOf(editor, node);
+        applyWordDiffHunks(tx, id, diffWordHunks(before, after));
       }
-    }
-    for (const { laneId, shapeId, text } of addedNotes) {
-      const id = model.itemIdForShape(shapeId);
-      const end = laneEnd(valueGet(tx).children, laneId);
-      if (end !== -1 && !nodesById(tx, id)) {
-        nodesInsert(tx, model.itemParagraph(id, text), { at: [end] });
+      for (const { itemId, toLane } of moves) {
+        const blocks = valueOf(tx).children;
+        const from = indexOfBlock(blocks, itemId);
+        const end = laneEnd(blocks, toLane);
+        const key = byId(tx, itemId);
+        if (from !== -1 && end !== -1 && key) {
+          move(tx, key, point(posAtIndex(tx, end)));
+        }
       }
-    }
-    if (!embed) return;
-    const live = model.elementById(tx, model.MORPH_LIVE_BLOCK_ID);
-    if (live) {
-      const version = live.node.stateVersion;
-      const stateVersion = typeof version === 'number' ? version + 1 : 2;
-      nodesSet(tx, { spec: embed, stateVersion }, { at: live.path });
-      return;
-    }
-    const blocks = valueGet(tx).children;
-    const at =
-      indexOfBlock(blocks, 'spec-intro') + 1 ||
-      indexOfBlock(blocks, 'spec-title') + 1 ||
-      Math.max(0, indexOfBlock(blocks, model.MORPH_BOARD_ID));
-    nodesInsert(
-      tx,
-      {
-        children: [{ text: '' }],
-        id: model.MORPH_LIVE_BLOCK_ID,
-        spec: embed,
-        stateMode: 'document',
-        stateVersion: 1,
-        title: embed.title,
-        type: LIVE_BLOCK_TYPE,
+      for (const { laneId, shapeId, text } of addedNotes) {
+        const id = model.itemIdForShape(shapeId);
+        const end = laneEnd(valueOf(tx).children, laneId);
+        if (end !== -1 && !byId(tx, id) && !acceptedHasId(id)) {
+          const at = posAtIndex(tx, end);
+          replace(tx, at, at, undefined, [model.itemParagraph(id, text)]);
+        }
+      }
+      if (!embed) return;
+      const live = model.elementById(tx, model.MORPH_LIVE_BLOCK_ID);
+      if (live) {
+        const version = live.node.stateVersion;
+        const stateVersion = typeof version === 'number' ? version + 1 : 2;
+        setProps(tx, live.key, {
+          spec: embed as unknown as Json,
+          stateVersion,
+        });
+        return;
+      }
+      const blocks = valueOf(tx).children;
+      const index =
+        indexOfBlock(blocks, 'spec-intro') + 1 ||
+        indexOfBlock(blocks, 'spec-title') + 1 ||
+        Math.max(0, indexOfBlock(blocks, model.MORPH_BOARD_ID));
+      const at = posAtIndex(tx, index);
+      replace(tx, at, at, undefined, [
+        {
+          children: [{ text: '' }],
+          id: model.MORPH_LIVE_BLOCK_ID,
+          spec: embed as unknown as Json,
+          stateMode: 'document',
+          stateVersion: 1,
+          title: embed.title,
+          type: LIVE_BLOCK_TYPE,
+        },
+      ]);
+      recordSet(tx, liveBlockDocStateSet.name, model.MORPH_LIVE_BLOCK_ID, {
+        $v: 1,
+      });
+    },
+    {
+      data: {
+        authorId: MORPH_AGENT_ID,
+        reason: 'Folded from Board + Quote',
       },
-      { at: [at] }
-    );
-    recordSet(tx, liveBlockDocStateSet, model.MORPH_LIVE_BLOCK_ID, { $v: 1 });
-  });
+      lens: hasPendingFold ? { kind: 'proposed' } : { kind: 'base' },
+      merge: false,
+    }
+  );
 };
 
 export const decideTrackedDiffs = (
   editor: Editor,
   action: 'accept' | 'reject'
-) =>
-  editor.update((tx) => {
-    tx.history.newBatch();
-    authoredDecide(tx, { action, all: true });
-  });
+) => {
+  const pending = authoredChanges(editor);
+  if (pending.length === 0) return;
+  if (action === 'accept') authoredAccept(editor, pending);
+  else authoredReject(editor, pending);
+};
 export const countTrackedDiffs = (editor: Editor) =>
-  authoredChanges(editor).items.length;
+  authoredChanges(editor).length;
 
 /** Reads everything the morph UI shows, in one pass over the board and the doc. */
 export const readMorphSnapshot = (
@@ -221,7 +274,7 @@ export const readMorphSnapshot = (
   return {
     canPromote: Boolean(prorationLane) && prorationLane !== 'lane-ship',
     cardByKey: model.readSpecCards(editor),
-    docHasLiveBlock: Boolean(nodesById(editor, model.MORPH_LIVE_BLOCK_ID)),
+    docHasLiveBlock: Boolean(byId(editor, model.MORPH_LIVE_BLOCK_ID)),
     emptyFrames: model.LANE_IDS.filter((id) => !lanes.includes(id))
       .map(model.frameIdOf)
       .join(' '),

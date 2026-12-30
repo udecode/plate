@@ -120,7 +120,7 @@ The fastest way to add the callout plugin is with the `CalloutKit`, which includ
 Add the kit to your plugins:
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { CalloutKit } from '@/components/editor/callout';
 
 const editor = createEditor({
@@ -149,7 +149,7 @@ Include `CalloutPlugin` in your Plate plugins array when creating the editor.
 
 ```tsx
 import { CalloutPlugin } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -165,14 +165,15 @@ You can configure the `CalloutPlugin` with a custom component to render callout 
 
 ```tsx
 import { CalloutPlugin } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { CalloutElement } from '@/components/editor/callout';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     CalloutPlugin,
-        nodeView({ component: CalloutElement, hydrate: 'eager', type: CalloutPlugin.key })
+    nodeView({ component: CalloutElement, type: CalloutPlugin.key }),
     ],
 });
 ```

@@ -1,14 +1,14 @@
 'use client';
 
 import { RemoveFormattingIcon } from 'lucide-react';
-import { focusEditor, hasPlugin, pluginShortcuts } from 'platejs';
 import {
-  FormattingPlugin,
-  useEditor,
-  useEditorReadOnly,
-  useOptionalEditor,
   formattingClear,
-} from 'platejs/react';
+  FormattingPlugin,
+  hasPlugin,
+  pluginShortcuts,
+} from 'platejs';
+import { focusEditor } from 'platejs/dom';
+import { useEditor, useEditorReadOnly, useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -40,7 +40,11 @@ function MountedClearFormattingToolbarButton(
   const tooltipProps = { tooltip: 'Clear formatting', ...props };
   const shortcutProps = useShortcutProps(
     tooltipProps,
-    disabled ? undefined : pluginShortcuts(editor, FormattingPlugin).clear?.keys
+    disabled
+      ? undefined
+      : pluginShortcuts(editor, FormattingPlugin).find(
+          (shortcut) => shortcut.name === 'clear'
+        )?.keys
   );
 
   return (
@@ -51,7 +55,7 @@ function MountedClearFormattingToolbarButton(
       onClick={(event) => {
         props.onClick?.(event);
         if (event.defaultPrevented) return;
-        if (editor.state.readOnly) return;
+        if (editor.readOnly) return;
         formattingClear(editor);
         focusEditor(editor);
       }}

@@ -41,7 +41,7 @@ docs:
 <ComponentSource name="reference" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import {
   BacklinksPanel,
@@ -87,7 +87,8 @@ npm install platejs
 
 ```tsx
 import { ReferencePlugin as CoreReferencePlugin } from 'platejs/labs/reference';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import {
   ReferenceCombobox,
@@ -100,7 +101,7 @@ const ReferencePlugin = CoreReferencePlugin;
 export const editor = createEditor({
   plugins: [
     ReferencePlugin,
-        nodeView({ component: ReferenceElement, hydrate: 'eager', type: ReferencePlugin.key }),
+    nodeView({ component: ReferenceElement, type: ReferencePlugin.key }),
         provide(slotFacet, { component: ReferenceCombobox, name: 'afterEditable', pluginKey: ReferencePlugin.key })
     ],
 });
@@ -130,7 +131,7 @@ editor.update((tx) => {
 
 ### 提取反向链接并检查引文漂移
 
-直接对独立的 `EditorDocumentValue` 载荷使用 `extractDocumentReferences` 和 `evaluateReferenceDrift`，无需构造实时编辑器。
+直接对独立的 `DocumentJSON` 载荷使用 `extractDocumentReferences` 和 `evaluateReferenceDrift`，无需构造实时编辑器。
 
 ```ts
 import {

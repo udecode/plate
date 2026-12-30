@@ -23,7 +23,7 @@ Import `createPlaywrightRenderer` and `renderCompliancePdf` from your installed 
 
 ```ts
 import { BoldPlugin, HeadingPlugin, ParagraphPlugin } from 'platejs';
-import type { SyncGrant, SyncServer } from 'platejs/sync/server';
+import type { SyncGrant } from 'platejs/sync';
 
 import {
   createPlaywrightRenderer,
@@ -33,6 +33,7 @@ import {
 import type {
   AuditStore,
   RedactionPolicy,
+  SyncServerDocumentReader,
 } from '@/server/plate-security/security-kernel';
 
 const editorPlugins = [ParagraphPlugin, HeadingPlugin, BoldPlugin] as const;
@@ -45,7 +46,7 @@ export async function exportContractPdf(params: {
     readonly profile: { readonly policyVersion: string };
     readonly redactionPolicy?: RedactionPolicy;
   };
-  readonly syncServer: SyncServer;
+  readonly syncServer: SyncServerDocumentReader;
 }) {
   return renderCompliancePdf({
     attestationKey: {

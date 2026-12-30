@@ -3,24 +3,24 @@ title: 调试
 description: Plate 中的调试。
 ---
 
-## 使用 DebugPlugin
+## 使用 createEditor
 
-当你创建 Plate 编辑器时，`DebugPlugin` 会自动包含在内。你可以通过编辑器的 API 访问其方法：
+当你创建 Plate 编辑器时，`createEditor` 会自动包含在内。你可以通过编辑器的 API 访问其方法：
 
 ```ts
 const editor = createEditor({
   plugins: [/* your plugins */],
 });
 
-debugLog(editor, 'This is a log message');
-debugInfo(editor, 'This is an info message');
-debugWarn(editor, 'This is a warning');
-debugError(editor, 'This is an error');
+console.log('This is a log message');
+editor.state(editor, 'This is an info message');
+console.warn('This is a warning');
+editor.state(editor, 'This is an error');
 ```
 
 ### 日志级别
 
-`DebugPlugin` 支持四种日志级别：
+`createEditor` 支持四种日志级别：
 
 1. `log`：用于一般日志记录
 2. `info`：用于信息性消息
@@ -32,7 +32,7 @@ debugError(editor, 'This is an error');
 ```ts
 const editor = createEditor({
   plugins: [
-    DebugPlugin.configure({
+    createEditor.configure({
       initialState: {
         logLevel: 'warn', // 仅显示警告和错误
       },
@@ -43,7 +43,7 @@ const editor = createEditor({
 
 ### 初始 State
 
-在 `DebugPlugin` store 中设置以下初始字段：
+在 `createEditor` store 中设置以下初始字段：
 
 - `logLevel`：设置最小日志级别（`'error'`、`'warn'`、`'info'` 或 `'log'`；默认：`'error'`）。
 - `logger`：为每个日志级别提供自定义日志记录函数。
@@ -54,7 +54,7 @@ const editor = createEditor({
 ```ts
 const editor = createEditor({
   plugins: [
-    DebugPlugin.configure({
+    createEditor.configure({
       initialState: {
         logLevel: 'info',
         logger: {
@@ -73,13 +73,13 @@ const editor = createEditor({
 
 ### 错误处理
 
-默认情况下，当调用 `error` 时，`DebugPlugin` 会抛出错误。你可以捕获这些错误并按需处理：
+默认情况下，当调用 `error` 时，`createEditor` 会抛出错误。你可以捕获这些错误并按需处理：
 
 ```ts
 try {
-  debugError(editor, 'An error occurred', 'CUSTOM_ERROR', { details: 'Additional information' });
+  editor.state(editor, 'An error occurred', 'CUSTOM_ERROR', { details: 'Additional information' });
 } catch (error) {
-  if (error instanceof EditorError) {
+  if (error instanceof Error) {
     console.debug(error.type); // 'CUSTOM_ERROR'
     console.debug(error.message); // '[CUSTOM_ERROR] An error occurred'
   }
@@ -98,17 +98,17 @@ try {
 
 ## 其他调试策略
 
-除了使用 DebugPlugin，还有其他有效的方法来调试你的 Plate 编辑器：
+除了使用 createEditor，还有其他有效的方法来调试你的 Plate 编辑器：
 
 ### 1. 记录已提交的变更
 
 使用插件根级 `on.commit` 观察已发布的规范变更：
 
 ```ts
-import { domEventFacet, provide } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { keyFacet, provide } from 'platejs';
+import { definePlugin } from 'platejs';
 
-const LoggingPlugin = definePlugin({ key: 'logging', build() { return [provide(domEventFacet, { on: {
+const LoggingPlugin = definePlugin({ key: 'logging', build() { return [provide(keyFacet, { on: {
     commit({ commit }) {
       console.debug('Document change:', commit.changes);
     },
@@ -167,8 +167,8 @@ React DevTools 对于调试 Plate 组件非常有用：
 
 ## 调试错误类型
 
-`debugError(editor, message, type, details)` 使用传入的类型（`DebugErrorType`：`'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`）作为日志前缀。
-当 `throwErrors` 为 `true`（默认值）时会抛出 `EditorError`，默认类型为 `DEFAULT`。
+`editor.state(editor, message, type, details)` 使用传入的类型（`DebugErrorType`：`'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`）作为日志前缀。
+当 `throwErrors` 为 `true`（默认值）时会抛出 `Error`，默认类型为 `DEFAULT`。
 应用可以传入自己的字符串来标记诊断信息。
 
 插件配置还会校验描述符、依赖关系和 schema 所有权：
@@ -189,9 +189,9 @@ Plate 默认隐去错误详情中的文本字段。其他文档字段也需要�
 调试值处理函数：
 
 ```ts
-import { setDebugValueScrubber } from 'platejs';
 
-setDebugValueScrubber((key, value) => {
+
+const scrubValue = (key: string, value: unknown) => {
   if (key === 'text' || key === 'src') return '[redacted]';
   return value;
 });

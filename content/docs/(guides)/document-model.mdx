@@ -15,7 +15,7 @@ type ElementNode = {
   children: Array<ElementNode | TextNode>;
 };
 
-type EditorDocumentValue = {
+type DocumentJSON = {
   children: ElementNode[];
   roots?: Record<string, ElementNode[]>;
   meta?: Record<string, unknown>;
@@ -29,13 +29,13 @@ A document's top level holds only `children`, `roots`, `meta` and `records`. `re
 
 ## Application schema
 
-Persistence uses a named envelope read from `persistedGet(editor)`. Validate unknown JSON at persistence boundaries with `isPersistedDocument(value)` from `platejs`:
+Persistence uses a document snapshot read from `valueOf(editor)`. Validate unknown JSON at persistence boundaries before hydrating an editor:
 
 ~~~ts
 import type { Selection } from 'platejs';
 
-type PersistedDocument = {
-  document: EditorDocumentValue;
+type DocumentJSON = {
+  document: DocumentJSON;
   schema:
     | { kind: 'derived'; fingerprint: string }
     | { kind: 'named'; id: string; version: number; fingerprint: string };
@@ -46,13 +46,13 @@ type PersistedDocument = {
 The application schema decides which element types, marks, properties, content, roots, and unknown-node policy (`unknown?: 'preserve' | 'reject'`) are valid. Named schemas (`id` and `version`) default to `unknown: 'preserve'` so unrecognized remote nodes round-trip opaquely while local writes stay closed; unnamed derived schemas default to `unknown: 'reject'`. Omit `root` for Plate's standard nonempty paragraph grammar. Declare a custom primary root with the existing descriptor-aware content builders:
 
 ~~~ts
-import { definePlugin, schema } from 'platejs';
+import { defineEditorSchema, definePlugin } from 'platejs';
 
 const SectionPlugin = definePlugin({ key: 'section', build: () => [] });
 
-const EditorSchema = {
-  root: schema.content.element(SectionPlugin, { min: 1 }),
-} as const;
+const SectionRootSchema = defineEditorSchema('sectionRoot', {
+  root: `${SectionPlugin.key}+`,
+});
 ~~~
 
 The minimum is required and must be a positive integer. The descriptor must match an installed plugin, and the first descriptor in `schema.content.elements` is the default. Root grammar participates in the schema fingerprint and generated `Value`; cardinality remains runtime validation law.
@@ -403,18 +403,23 @@ corrections after schema-valid writes.
 
 ## Pure tree and location helpers
 
-Import flat helpers such as `isElementNode`, `isTextNode`, `nodeText`, `nodeAt`,
-`pathParent`, `pointCompare`, `rangeEdges`, and `selectionRoot` from `platejs`
+Import flat helpers such as `isElementNode`, `isTextNode`, `textOf`, `elementOf`,
+`chainAt`, `samePoint`, `ends`, and `rangeOf` from `platejs`
 for pure tree checks and location math. Inside editor callbacks, grouped `state`
 and `tx` methods also understand the active root, schema, and draft.
 
 ```ts
-import { isElementNode, nodesAbove, nodesBlock, nodeText } from 'platejs';
+import {
+  blockOf,
+  findAbove,
+  isElementNode,
+  textOf,
+} from 'platejs';
 
-const block = nodesBlock(editor)?.[0];
-const label = block ? nodeText(block) : '';
-const isElement = isElementNode(value);
-const link = nodesAbove(editor, { type: 'link' });
+const block = blockOf(editor);
+const label = block ? textOf(editor, block.key) : '';
+const isElement = block ? isElementNode(block.node) : false;
+const link = findAbove(editor, 'link');
 ```
 
 Use a live node directly as a supported `at` target when a component already

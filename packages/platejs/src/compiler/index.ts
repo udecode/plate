@@ -1,10 +1,9 @@
 import {
   type CompiledPlugins,
   createEditor,
-  type Descendant,
-  type DocumentValue,
+  type DocumentJSON,
   type Editor,
-  isPlugin,
+  type NodeJSON,
   type Plugin,
 } from '../core';
 import {
@@ -15,28 +14,37 @@ import { parseJsonSchemaContract } from './diff';
 import { isRecord } from './properties';
 import type { CompiledPluginBinding, EditorSchemaContract } from './types';
 
+export { diffEditorSchemaContracts } from './diff';
+export { type CompiledDocumentIR, compileDocumentIR } from './ir';
 export {
   computeSchemaPropertyId,
   type EditorSchemaContractIdentity,
   type SchemaPropertyKey,
   type SchemaTarget,
-} from '../core/schema-targets';
-export { diffEditorSchemaContracts } from './diff';
-export { type CompiledDocumentIR, compileDocumentIR } from './ir';
+} from './schema-targets';
 export type * from './types';
+
+function isPluginValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.every(isPluginValue);
+  if (typeof value !== 'object' || value === null) return false;
+  const rec = value as { readonly kind?: unknown };
+  return (
+    rec.kind === 'plugin' || rec.kind === 'configured' || rec.kind === 'facet'
+  );
+}
 
 /** Compiled editor bundle containing its plugins, schema contract, bindings, and factory. */
 export interface CompiledEditorResult {
   readonly bindings: readonly CompiledPluginBinding[];
   readonly contract: EditorSchemaContract;
-  readonly create: (value?: DocumentValue | readonly Descendant[]) => Editor;
+  readonly create: (value?: DocumentJSON | readonly NodeJSON[]) => Editor;
   readonly plugins: CompiledPlugins;
   readonly schema: EditorSchemaContract;
 }
 
 /** Checks whether a value is a nominal or configured Plate plugin descriptor. */
 export function isNominalPluginDescriptor(value: unknown): boolean {
-  if (isPlugin(value)) return true;
+  if (isPluginValue(value)) return true;
   if (typeof value !== 'object' || value === null) return false;
   const rec = value as {
     readonly __configured?: unknown;
@@ -73,11 +81,11 @@ export function readEditorSchemaContract(
 /** Compiles a plugin list and optional initial value into a reusable editor factory. */
 export function compileEditor(
   plugins: readonly Plugin[],
-  initialValue?: DocumentValue | readonly Descendant[]
+  initialValue?: DocumentJSON | readonly NodeJSON[]
 ): CompiledEditorResult;
 /** Compiles an options object with plugins and optional schema into a reusable editor factory. */
 export function compileEditor(options: {
-  readonly initialValue?: DocumentValue | readonly Descendant[];
+  readonly initialValue?: DocumentJSON | readonly NodeJSON[];
   readonly plugins: readonly Plugin[];
   readonly schema?: unknown;
 }): CompiledEditorResult;
@@ -85,11 +93,11 @@ export function compileEditor(
   pluginsOrOptions:
     | readonly Plugin[]
     | {
-        readonly initialValue?: DocumentValue | readonly Descendant[];
+        readonly initialValue?: DocumentJSON | readonly NodeJSON[];
         readonly plugins: readonly Plugin[];
         readonly schema?: unknown;
       },
-  initialValueArg?: DocumentValue | readonly Descendant[]
+  initialValueArg?: DocumentJSON | readonly NodeJSON[]
 ): CompiledEditorResult {
   const isOptionsObj =
     !Array.isArray(pluginsOrOptions) &&
@@ -111,9 +119,6 @@ export function compileEditor(
     contract,
     plugins: compiledPlugins,
   } = buildContractFromPlugins(plugins, schemaConfig);
-  const resolvedSchema = schemaConfig
-    ? { ...schemaConfig, fingerprint: contract.fingerprint }
-    : undefined;
   return {
     bindings,
     contract,
@@ -122,7 +127,6 @@ export function compileEditor(
         initialValue: value ??
           initialValue ?? [{ children: [{ text: '' }], type: 'paragraph' }],
         plugins,
-        ...(resolvedSchema ? { schema: resolvedSchema } : {}),
       }),
     plugins: compiledPlugins,
     schema: contract,

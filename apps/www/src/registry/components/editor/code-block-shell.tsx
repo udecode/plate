@@ -1,7 +1,12 @@
 'use no memo';
 
 import { cn } from 'cn';
-import { CodeBlockPlugin, CodeHighlightPlugin, nodeText } from 'platejs';
+import {
+  CodeBlockPlugin,
+  CodeHighlightPlugin,
+  isElementNode,
+  type NodeJSON,
+} from 'platejs';
 import {
   renderMermaidFlowchartSvg,
   svgToSafeDataUrl,
@@ -17,7 +22,10 @@ import {
 import { createCodeBlockLowlight } from '@/registry/components/editor/code-block-lowlight';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
-type CodeBlockStaticProps = EditorElementProps<typeof CodeBlockPlugin>;
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+type CodeBlockStaticProps = EditorElementProps;
 
 export function CodeBlockElementStatic({
   lineWrap = false,
@@ -27,16 +35,22 @@ export function CodeBlockElementStatic({
   lineWrap?: boolean;
   showLanguageLabel?: boolean;
 }) {
+  const language =
+    typeof props.element.language === 'string'
+      ? props.element.language
+      : undefined;
+  const meta =
+    typeof props.element.meta === 'string' ? props.element.meta : undefined;
   const languageLabel = showLanguageLabel
-    ? getCodeBlockLanguageLabel(props.element.language)
+    ? getCodeBlockLanguageLabel(language)
     : undefined;
-  const title = extractCodeFenceTitle(props.element.meta);
+  const title = extractCodeFenceTitle(meta);
 
   return (
     <EditorElement
       className={`py-1 ${codeSyntaxClassName}`}
       {...props}
-      attributes={{ ...props.attributes, dir: 'ltr' }}
+      dir="ltr"
     >
       <div className="relative rounded-md bg-muted/50">
         {(title || languageLabel) && (
@@ -116,7 +130,11 @@ export function CodeBlockDiagramStatic({
 }: CodeBlockStaticProps & {
   Element?: React.ComponentType<CodeBlockStaticProps>;
 }) {
-  const language = (props.element.language ?? '').trim().toLowerCase();
+  const language = (
+    typeof props.element.language === 'string' ? props.element.language : ''
+  )
+    .trim()
+    .toLowerCase();
   const source = nodeText(props.element);
   const picture = source.trim() ? pictureOf(language, source) : null;
 

@@ -44,7 +44,7 @@ The fastest way to add list support is `ListKit`, which includes `IndentKit`, `L
 
 ~~~tsx
 import { ListKit } from '@/components/editor/list';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [...ListKit],
@@ -94,7 +94,7 @@ The third block does not store 5. Plate derives its marker with `listMarker(edit
 Configure default per-depth styles on `ListPlugin` (or `ListPlugin`) with `initialState.defaultLevelStyles`:
 
 ~~~ts
-import { ListPlugin } from 'platejs/react';
+import { ListPlugin } from 'platejs';
 
 ListPlugin.configure({
   initialState: {
@@ -172,7 +172,7 @@ listIsActive(editor, { style: 'upper-roman', type: 'numbered' });
 `set` applies list semantics without toggling an existing list off. Omitting `style`
 preserves an item's current `listStyle` when it already has the same `listType`,
 and `style: null` resets to the default marker. Passing `levels` applies a plain
-`ListLevels` record across matching `(listId, listType)` members (splitting into a
+level-override record across matching `(listId, listType)` members (splitting into a
 fresh `listId` when peers are locked or have another kind, and scoping id-less runs
 to the contiguous list run); passing `levels: null` clears `listLevels`. For tasks,
 `checked` sets the task state explicitly and `style: 'no-strikethrough'` disables checked
@@ -201,7 +201,7 @@ item together with the blocks under it, such as nested items and continuation
 paragraphs, up to the next block at its depth or shallower. Decreasing an outer
 list item clears its list fields; Shift+Tab keeps an outer item outside a quote
 and lifts one inside a quote. Drag and Cut take the same blocks through
-`transferNodes(editor)`.
+`sliceOf(editor)`.
 
 `set` and `toggle` on a Details title turn the title into an item and put the
 body one level under it. They return `false` and change nothing when a body block
@@ -210,7 +210,7 @@ blocks stay unchanged too.
 
 ## Pasting lists
 
-Native paste and the one-shot `tx.run(ReplaceSlice, ...)` method apply List's
+Native paste and the one-shot `tx.run(insertSlice, ...)` method apply List's
 depth, numbering and empty-target rules. Callback transaction replacements and
 detached fitting bypass this command policy.
 
@@ -275,7 +275,6 @@ The parse reports either change, so `lossPolicy: 'reject'` refuses it.
 | --- | --- |
 | `ListType` | Type union `'bulleted' \| 'numbered' \| 'task'`. |
 | `ListStyle` | Type union for CSS `list-style-type` markers and task `'no-strikethrough'` styling. |
-| `ListLevel` / `ListLevels` | Per-level `start`, `restartAfter`, `style`, and `label` rule types for multi-level and Word-compatible lists. |
 | `ListStyleScheme` | Editor-wide `defaultLevelStyles` configuration with `bulleted` and `numbered` style arrays. |
 | `ListMarker` | Resolved marker object returned by `read.marker(at)` (`type`, `style`, `cssStyle`, optional `ordinal`, optional `label`). |
 | `ListDefinition` | Typed list-definition interface. |

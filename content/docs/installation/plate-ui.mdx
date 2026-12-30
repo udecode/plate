@@ -150,7 +150,8 @@ npx shadcn@latest add @plate/editor @plate/fixed-toolbar @plate/mark-toolbar-but
 Import and use them in your editor:
 
 ```tsx showLineNumbers title="components/editor.tsx"
-import { BoldPlugin, EditorRoot } from "platejs/react";
+import { BoldPlugin } from "platejs";
+import { EditorRoot } from "platejs/react";
 import { Editor, EditorContainer, EditorFrame } from "@/components/editor/editor";
 import { FixedToolbar } from "@/components/editor/fixed-toolbar";
 import { MarkToolbarButton } from "@/components/editor/mark-toolbar-button";

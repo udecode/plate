@@ -48,7 +48,7 @@ pnpm dlx shadcn@latest add @plate/table @plate/dnd
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { DndKit } from '@/components/editor/dnd';
 import { TableKit } from '@/components/editor/table';
@@ -77,7 +77,7 @@ pnpm dlx shadcn@latest add @plate/records
 ```
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { LedgerTableKit } from '@/components/editor/records';
 import {
@@ -114,12 +114,17 @@ pnpm dlx shadcn@latest add @plate/row-automations
 Use the installed table descriptor for insertion, selection reads, and updates:
 
 ```tsx
-import { createEditor } from 'platejs/react';
-import { TablePlugin } from 'platejs/table/react';
-import { tableCanMerge, tableInsert, tableInsertColumn, tableMerge } from 'platejs/table';
+import { createEditor } from 'platejs';
+import { TablePlugin } from 'platejs/table';
+import {
+  tableCanMerge,
+  tableInsert,
+  tableInsertColumn,
+  tableMerge,
+} from 'platejs/table';
 
 const editor = createEditor({ plugins: [TablePlugin] });
-tableInsert(editor, { rows: 3, columns: 4, header: true }, { select: true });
+tableInsert(editor, { rows: 3, cols: 4, header: true }, { select: true });
 tableInsertColumn(editor, { before: true });
 
 if (tableCanMerge(editor)) {
@@ -134,26 +139,26 @@ For headless use, import `createEditor` from `platejs` and `TablePlugin` from `p
 Omit `at` to use the invoking editor view's selection. Pass `at` to address a specific target independently of that selection:
 
 ```tsx
-import { selectionGet } from 'platejs';
+import { rangeOf, selectionOf } from 'platejs';
 import {
   tableCell,
   tableInsertRow,
   tableSetCellBackground,
 } from 'platejs/table';
 
-const selected = selectionGet(editor);
+const selected = rangeOf(selectionOf(editor));
 
 if (selected) {
-  tableInsertRow(editor, { at: selected.focus.path, before: true });
+  tableInsertRow(editor, { at: selected, before: true });
 
-  const cell = tableCell(editor, { at: selected.anchor });
+  const cell = tableCell(editor, selected);
   if (cell) {
-    tableSetCellBackground(editor, { at: cell.entry[0], color: '#fef9c3' });
+    tableSetCellBackground(editor, { at: cell.entry[1], color: '#fef9c3' });
   }
 }
 ```
 
-`TableTargetOptions.at` accepts a table, row, or cell target, or a `GridCellSelection` / `NodeSelection`. A node target can be a path, point, range, live node, or `NodeKey`. A deleted key or detached node does not fall back to the current selection. Paths are local to the invoking root; root-bearing targets retain their root.
+`TableTargetOptions.at` accepts a table, row, or cell target, or a `GridCellSelection` / `Selection`. A node target can be a path, point, range, live node, or `NodeKey`. A deleted key or detached node does not fall back to the current selection. Paths are local to the invoking root; root-bearing targets retain their root.
 
 `read.cell` accepts a cell target and returns `null` unless it resolves to one cell. Use `read.selection` for a multi-cell selection. Its `cells` contain the exact selected entries; `bounds` does not fill gaps in a nonrectangular selection.
 
@@ -192,8 +197,9 @@ npm install platejs
 `TablePlugin` installs the row and cell descriptors as required dependencies. Add those descriptors directly when configuring their components. Add `DndKit` to paint the drop indicator for the copied row drag handle.
 
 ```tsx
-import { createEditor, nodeView } from 'platejs/react';
-import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
 
 import { DndKit } from '@/components/editor/dnd';
 import {
@@ -207,18 +213,24 @@ import { provide, slotFacet } from 'platejs';
 const editor = createEditor({
   plugins: [
     ...DndKit,
-    TablePlugin.configure({ initialState: {
-              allowCellSpanEditing: true,
-              defaultTableWidth: null,
-              expandOnPaste: true,
-              minColumnWidth: 48,
-            } }),
-        nodeView({ component: TableElement, hydrate: 'eager', spec: (element) => TableElement.domSpec({ element }), type: TablePlugin.key }),
-        provide(slotFacet, { component: TableActiveOverlay, name: 'afterEditable', pluginKey: TablePlugin.key }),
-        TableRowPlugin,
-        nodeView({ component: TableRowElement, hydrate: 'eager', spec: (element) => TableRowElement.domSpec({ element }), type: TableRowPlugin.key }),
-        TableCellPlugin,
-        nodeView({ component: TableCellElement, hydrate: 'eager', spec: (element) => TableCellElement.domSpec({ element }), type: TableCellPlugin.key })
+    TablePlugin.configure({
+      initialState: {
+        allowCellSpanEditing: true,
+        defaultTableWidth: null,
+        expandOnPaste: true,
+        minColumnWidth: 48,
+      },
+    }),
+    nodeView({ component: TableElement, type: TablePlugin.key }),
+    provide(slotFacet, {
+      component: TableActiveOverlay,
+      name: 'afterEditable',
+      pluginKey: TablePlugin.key,
+    }),
+    TableRowPlugin,
+    nodeView({ component: TableRowElement, type: TableRowPlugin.key }),
+    TableCellPlugin,
+    nodeView({ component: TableCellElement, type: TableCellPlugin.key }),
     ],
 });
 ```
@@ -234,7 +246,7 @@ Add [`TableToolbarButton`](/docs/components/table-toolbar-button) to your [Toolb
 Set `initialState.allowCellSpanEditing` to `false` to disable both operations. Existing spans can still be displayed and pasted.
 
 ```tsx
-import { TablePlugin } from 'platejs/table/react';
+import { TablePlugin } from 'platejs/table';
 
 const NoMergeTablePlugin = TablePlugin.configure({
   initialState: { allowCellSpanEditing: false },
@@ -243,11 +255,11 @@ const NoMergeTablePlugin = TablePlugin.configure({
 
 ## Editing behavior
 
-`TablePlugin` handles keyboard navigation, selection, deletion, and clipboard input. `Tab` and `Shift+Tab` move between cells; `Tab` in the last cell can insert a row. On a multi-cell selection (`GridCellSelection` or `NodeSelection`), `Escape` collapses to the focus cell end, `Enter` collapses to the anchor cell end, `ArrowUp` and `ArrowDown` exit above or below the table, and `Tab` or `Shift+Tab` moves from the anchor cell. `Cmd+A` escalates in three stages: the current cell's text, then all cells in the table, then the whole document. Same-cell text drags retain native text selection. Clearing a structural cell selection preserves its exact membership and direction.
+`TablePlugin` handles keyboard navigation, selection, deletion, and clipboard input. `Tab` and `Shift+Tab` move between cells; `Tab` in the last cell can insert a row. On a multi-cell selection (`GridCellSelection` or `Selection`), `Escape` collapses to the focus cell end, `Enter` collapses to the anchor cell end, `ArrowUp` and `ArrowDown` exit above or below the table, and `Tab` or `Shift+Tab` moves from the anchor cell. `Cmd+A` escalates in three stages: the current cell's text, then all cells in the table, then the whole document. Same-cell text drags retain native text selection. Clearing a structural cell selection preserves its exact membership and direction.
 
 Merge combines the complete rich content of the selected cells in row-major order, including media-only content and owned roots. It retains the destination cell and surviving node identities. Calling `update.split()` without `rows` or `columns` unmerges every merged cell in the targeted single-cell or multi-cell selection in one atomic transaction, keeping original content in each anchor cell, creating empty peer cells, and keeping body rows as `<td>` cells when unmerging a span that crossed header and body rows. Passing `{ rows, columns }` (with `rows > 1` or `columns > 1`) splits one unmerged `1x1` cell into the requested grid, expanding sibling `rowSpan` and `colSpan` values and dividing explicit `columnWidths` in one undo step. The copied table floating toolbar and `TableToolbarButton` expose both **Unmerge cells** and the **Split cell** preset and stepper menu (`TableSplitCellPicker`).
 
-Structural table paste requires a closed `ContentSlice` containing exactly one table. Open slices, row or cell lists, and tables with siblings are fitted as complete ordinary content. Ordinary content can be broadcast to each selected cell.
+Structural table paste requires a closed `Slice` containing exactly one table. Open slices, row or cell lists, and tables with siblings are fitted as complete ordinary content. Ordinary content can be broadcast to each selected cell.
 
 Pasting a table into a selected rectangle requires complete tiles. Partial tiles and destination spans crossing the intended coverage are rejected; fully covered spans can be replaced. With `expandOnPaste: false`, overflow is rejected rather than cropped. An unsuccessful fit leaves the document and selection unchanged, and the paste tries the clipboard's next format, such as plain text. When that format inserts, `onPasteResult` reports that some content was left out.
 
@@ -264,7 +276,7 @@ Table widths are stored in `columnWidths`; `null` means an unknown imported widt
 `api.createResize(table, target)` captures starting sizes and returns a function from pixel delta to `TableResize`. Preview calculation does not change the document:
 
 ```tsx
-import { TablePlugin } from 'platejs/table/react';
+import { TablePlugin } from 'platejs/table';
 import { tableCreateResize, tableResize, tableSelection } from 'platejs/table';
 
 const selected = tableSelection(editor);
@@ -345,7 +357,7 @@ Every table transform accepts `editor` or an active `tx` and returns `boolean`: 
 | --- | --- | --- |
 | `tableInsert(target, options?, placement?)` | `TableCreateOptions`, `BlockInsertOptions` | Insert a table; defaults to two rows and two columns. |
 | `tableUpsert(target, options?, placement?)` | `TableCreateOptions`, `BlockUpsertOptions` | Insert a table or replace an empty target block. |
-| `tableSelect(target, options)` | `TableSelectOptions` | Set a canonical cell selection (`GridCellSelection` for rectangular targets, `NodeSelection` for sparse selections) by `{ scope, at? }`, `{ colIndex, at? }`, `{ rowIndex, at? }`, or `{ anchor, focus }` with automatic span closure. |
+| `tableSelect(target, options)` | `TableSelectOptions` | Set a canonical cell selection (`GridCellSelection` for rectangular targets, `Selection` for sparse selections) by `{ scope, at? }`, `{ colIndex, at? }`, `{ rowIndex, at? }`, or `{ anchor, focus }` with automatic span closure. |
 | `tableInsertColumn(target, options?)` | `TableAxisInsertOptions` | Insert at a logical column boundary. |
 | `tableInsertRow(target, options?)` | `TableAxisInsertOptions` | Insert at a logical row boundary. |
 | `tableDuplicateColumn(target, options?)` | `TableAxisDuplicateOptions` | Duplicate targeted columns after their trailing boundary and slice `columnWidths` atomically. |

@@ -2,13 +2,13 @@ import * as React from 'react';
 
 import type { BoardMemberEntry, BoardPlace, BoardRestackDirection } from '..';
 import type {
-  ContentSlice,
   Editor,
   ElementNode,
   NodeKey,
+  Plugin,
+  Slice,
   Transaction,
 } from '../../core';
-import type { BasePluginInput } from '../../subpaths/root';
 import type { BoardIndex, BoardShapeLayout } from '../boardIndex.internal';
 import type { BoardBox, BoardCorner } from '../lib/boardBounds.internal';
 import type { BoardCamera } from './boardCamera.internal';
@@ -112,7 +112,7 @@ export type BoardPictureOptions = Readonly<{
    * as a dynamic import. The export reads the selection before it waits for
    * the promise.
    */
-  kit: Promise<readonly BasePluginInput[]> | readonly BasePluginInput[];
+  kit: Promise<readonly Plugin[]> | readonly Plugin[];
 }>;
 
 /**
@@ -245,7 +245,7 @@ export type BoardViewCore = Readonly<{
     after?: (id: string) => void
   ) => boolean;
   deselectOnBoard: () => boolean;
-  land: (slice: ContentSlice, place?: BoardPlace) => boolean;
+  land: (slice: Slice, place?: BoardPlace) => boolean;
   landPictureFiles: (
     files: readonly File[],
     point: BoardPlace,
@@ -295,7 +295,7 @@ export type BoardViewCore = Readonly<{
   shapeLocked: (key: NodeKey) => boolean;
   shapeWritable: (key: NodeKey) => boolean;
   shapesAlong: (from: BoardPlace, to: BoardPlace) => readonly string[];
-  slice: (ids: readonly string[]) => ContentSlice | null;
+  slice: (ids: readonly string[]) => Slice | null;
   state: () => BoardViewState;
   styleFor: (type: string | undefined, style: BoardStyle) => BoardStyle;
   syncTextSize: (id: string) => void;

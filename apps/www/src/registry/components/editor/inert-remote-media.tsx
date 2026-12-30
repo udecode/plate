@@ -5,8 +5,10 @@ import { EyeOffIcon } from 'lucide-react';
 import {
   type Editor,
   type ElementNode,
+  type NodeKey,
   definePlugin,
   hasPlugin,
+  span,
 } from 'platejs';
 import { AuthoredPlugin, authoredReviewOf } from 'platejs/authored';
 
@@ -91,16 +93,33 @@ export const isPendingRemoteMedia = (
   if (!isRemoteMediaUrl(url) || !attributes) return false;
 
   const pendingUrl =
-    tokensOf(attributes['data-editor-authored-kind']).includes('insert') ||
+    tokensOf(attributes['data-suggestion-kind']).includes('insert') ||
     attributes['data-editor-authored-url-after'] !== undefined;
 
   return (
     pendingUrl &&
     hasUntrustedAuthor(
-      tokensOf(attributes['data-editor-authored-author']),
+      tokensOf(attributes['data-suggestion-author']),
       localUserId
     )
   );
+};
+
+const resolveMediaNodeKey = (
+  editor: Editor,
+  nodeOrKey: ElementNode | NodeKey
+): NodeKey | null => {
+  if (typeof nodeOrKey === 'string') return nodeOrKey;
+  if (typeof nodeOrKey.id === 'string') {
+    const byId = editor.doc.byId(nodeOrKey.id);
+    if (byId) return byId;
+  }
+  for (const [key, , candidate] of editor.doc.nodes(
+    span(0, editor.doc.size())
+  )) {
+    if (candidate === nodeOrKey) return key;
+  }
+  return null;
 };
 
 /**
@@ -116,9 +135,14 @@ export const isPendingRemoteMediaNode = (
   if (!('url' in node) || !isRemoteMediaUrl(node.url)) return false;
   if (!hasPlugin(editor, AuthoredPlugin)) return false;
 
-  const authors = authoredReviewOf(editor, node).marks.flatMap((mark) =>
-    mark.kind === 'insert' || (mark.kind === 'format' && mark.key === 'url')
-      ? [mark.author]
+  const key = resolveMediaNodeKey(editor, node);
+  if (!key) return false;
+
+  const authors = authoredReviewOf(editor, key).flatMap((change) =>
+    change.parts.some(
+      (part) => part.kind === 'insert' || part.kind === 'format'
+    )
+      ? [change.author]
       : []
   );
 

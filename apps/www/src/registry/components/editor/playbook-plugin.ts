@@ -1,11 +1,9 @@
 import {
-  ParagraphPlugin,
-  type CodecEntry,
   definePlugin,
   docxRule,
   htmlRule,
   markdownRule,
-  property,
+  ParagraphPlugin,
   schemaContribution,
 } from 'platejs';
 
@@ -26,25 +24,17 @@ export const BaseClausePlugin = definePlugin({
   requires: [ParagraphPlugin],
   build: () => [
     schemaContribution(
-      ({
-        plugins,
-      }: {
-        readonly plugins: {
-          readonly blockContent: (opts: unknown) => unknown;
-        };
-      }) => ({
+      {
         element: {
-          content: plugins.blockContent({
-            default: ParagraphPlugin,
-            min: 1,
-          }),
+          content: 'block+',
+          group: 'block',
           properties: {
-            clauseId: property.string(),
-            clauseOccurrenceId: property.string(),
-            clauseVersion: property.string(),
+            clauseId: { kind: 'string' },
+            clauseOccurrenceId: { kind: 'string' },
+            clauseVersion: { kind: 'string' },
           },
         },
-      }),
+      },
       CLAUSE_TYPE
     ),
     docxRule(CLAUSE_TYPE, {
@@ -73,7 +63,7 @@ export const BaseClausePlugin = definePlugin({
           kind: 'group' as const,
         };
       },
-    } as unknown as CodecEntry),
+    }),
     htmlRule(CLAUSE_TYPE, {
       decode: ({
         element,
@@ -129,7 +119,7 @@ export const BaseClausePlugin = definePlugin({
         { attributes: { 'data-editor-html-clause': true }, tag: 'section' },
       ],
       priority: 24,
-    } as unknown as CodecEntry),
+    }),
     markdownRule(CLAUSE_TYPE, {
       encode: ({
         encodeFlow,
@@ -139,6 +129,6 @@ export const BaseClausePlugin = definePlugin({
         node: Readonly<{ children?: unknown }>;
       }>) => encodeFlow(node.children),
       priority: 0,
-    } as unknown as CodecEntry),
+    }),
   ],
 });

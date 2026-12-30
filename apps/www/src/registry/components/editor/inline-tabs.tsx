@@ -9,13 +9,12 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
+  elementOf,
   type NodeKey,
-  type Path,
-  isElementNode,
-  nodesGet,
-  nodesPath,
-  selectionGet,
-  selectionSet,
+  rangeOf,
+  select,
+  selectionOf,
+  span,
 } from 'platejs';
 import {
   canAddInlineTab,
@@ -28,6 +27,7 @@ import {
   EditorElement,
   useEditor,
   useEditorSelector,
+  useNodeKey,
   useViewStore,
   nodeView,
 } from 'platejs/react';
@@ -54,70 +54,63 @@ import {
 export const InlineTabItemPlugin = BaseInlineTabItemPlugin;
 export const InlineTabGroupPlugin = BaseInlineTabGroupPlugin;
 
-type InlineTabsEditor = ReturnType<typeof useEditor>;
-
-const firstTextPath = (
-  editor: InlineTabsEditor,
-  path: Path
-): Path | undefined => {
-  const current = [...path];
-
-  for (let entry = nodesGet(editor, current); entry;) {
-    const [node] = entry;
-
-    if (!isElementNode(node)) return current;
-    if (node.children.length === 0) return undefined;
-    current.push(0);
-    entry = nodesGet(editor, [...current]);
-  }
-
-  return undefined;
-};
-
-export function InlineTabGroupElement(
-  props: EditorElementProps<typeof InlineTabGroupPlugin>
-) {
-  const { element, slots } = props;
+export function InlineTabGroupElement(props: EditorElementProps) {
+  const { element } = props;
   const editor = useEditor();
-  const groupKey = editor.key(element);
-  const readOnly = useEditorSelector((current) => current.state.readOnly, {
-    dependsOn: 'readOnly',
+  const groupKey = useNodeKey();
+  const readOnly = useEditorSelector((current) => current.readOnly, {
+    dependsOn: 'configuration',
   });
   const storedKey = useViewStore(BaseInlineTabGroupPlugin, (state) =>
     groupKey === undefined ? undefined : state.activeTabs.get(groupKey)
   );
-  const tabKeys = element.children.map((tab: any) => editor.key(tab));
+  const tabKeys: NodeKey[] = [];
+  const groupEl = groupKey ? elementOf(editor, groupKey) : null;
+  if (groupKey && groupEl) {
+    for (const [key, at] of editor.doc.nodes(
+      span(groupEl.at, groupEl.end, groupEl.root)
+    )) {
+      if (key === groupKey) continue;
+      const chain = editor.doc.resolve(at);
+      if (chain.at(-1)?.key === groupKey) tabKeys.push(key);
+    }
+  }
   const storedIndex = storedKey === undefined ? -1 : tabKeys.indexOf(storedKey);
   const activeIndex = storedIndex === -1 ? 0 : storedIndex;
   const baseId = React.useId();
   const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const canAdd = canAddInlineTab(element.children.length);
+  const childPanels = React.Children.toArray(props.children);
 
   const activate = (index: number, options: { focus?: boolean } = {}) => {
     const tabKey = tabKeys[index];
 
     if (groupKey === undefined || tabKey === undefined) return;
 
-    const groupPath = nodesPath(editor, groupKey);
-    const selection = selectionGet(editor);
-    const hiddenPath = groupPath ? [...groupPath, activeIndex] : undefined;
+    const activeTabKey = tabKeys[activeIndex];
+    const hiddenEl =
+      activeTabKey !== undefined ? elementOf(editor, activeTabKey) : null;
+    const selRange = rangeOf(selectionOf(editor));
     const caretInHiddenTab =
-      !!hiddenPath &&
-      !!selection &&
+      !!hiddenEl &&
+      !!selRange &&
       index !== activeIndex &&
-      [selection.anchor.path, selection.focus.path].some((path) =>
-        hiddenPath.every((segment, depth) => path[depth] === segment)
-      );
+      selRange.anchor.root === hiddenEl.root &&
+      ((selRange.anchor.pos >= hiddenEl.at &&
+        selRange.anchor.pos <= hiddenEl.end) ||
+        (selRange.focus.pos >= hiddenEl.at &&
+          selRange.focus.pos <= hiddenEl.end));
 
     inlineTabGroupSetActiveTab(editor, groupKey, tabKey);
 
     // A caret left in a hidden tab would keep typing into content nobody sees.
-    if (caretInHiddenTab && groupPath) {
-      const textPath = firstTextPath(editor, [...groupPath, index]);
+    if (caretInHiddenTab) {
+      const nextTab = elementOf(editor, tabKey);
 
-      if (textPath && !editor.state.readOnly) {
+      if (nextTab && !editor.readOnly) {
+        const pos = Math.min(nextTab.at + 1, nextTab.end);
         editor.update((tx) => {
-          selectionSet(tx, { offset: 0, path: textPath });
+          select(tx, span(pos, pos, nextTab.root));
         });
       }
     }
@@ -283,7 +276,7 @@ export function InlineTabGroupElement(
         )}
       </div>
 
-      {element.children.map((_tab: any, index: number) => {
+      {element.children.map((_tab: unknown, index: number) => {
         const isActive = index === activeIndex;
         const tabKey = tabKeys[index];
 
@@ -292,23 +285,10 @@ export function InlineTabGroupElement(
             aria-labelledby={`${baseId}-tab-${index}`}
             className={cn('px-4 py-2', !isActive && 'hidden')}
             id={`${baseId}-panel-${index}`}
-            key={String(tabKey)}
+            key={String(tabKey ?? index)}
             role="tabpanel"
           >
-            {slots.contentBoundary({
-              boundaryId: `${baseId}-panel-${index}`,
-              copyPolicy: 'model',
-              mounted: isActive,
-              onMaterialize: () => {
-                if (groupKey !== undefined && tabKey !== undefined) {
-                  inlineTabGroupSetActiveTab(editor, groupKey, tabKey);
-                }
-              },
-              reason: 'app-collapse',
-              renderPlaceholder: () => null,
-              scope: { from: index, to: index, type: 'children' },
-              selectionPolicy: 'materialize',
-            })}
+            {childPanels[index] ?? null}
           </div>
         );
       })}
@@ -414,9 +394,7 @@ function InlineTabMenu({
   );
 }
 
-export function InlineTabItemElement(
-  props: EditorElementProps<typeof InlineTabItemPlugin>
-) {
+export function InlineTabItemElement(props: EditorElementProps) {
   return (
     <EditorElement {...props} data-slot="inline-tab">
       {props.children}
@@ -428,13 +406,11 @@ export const InlineTabsKit = [
   InlineTabItemPlugin,
   nodeView({
     component: InlineTabItemElement,
-    hydrate: 'eager',
     type: InlineTabItemPlugin.key,
   }),
   InlineTabGroupPlugin,
   nodeView({
     component: InlineTabGroupElement,
-    hydrate: 'eager',
     type: InlineTabGroupPlugin.key,
   }),
 ] as const;

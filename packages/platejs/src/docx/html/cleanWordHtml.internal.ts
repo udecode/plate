@@ -9,17 +9,76 @@ import {
   traverseHtmlNode,
 } from '../../html/engine/dom';
 import {
-  decideInterchangeUrl,
-  isSafeStyleValue,
+  decideUrl as decideInterchangeUrl,
+  hasAsciiControl,
   isScriptCapableUrl,
-  splitCssDeclarations,
-} from '../../interchange';
-import {
-  parseCssDeclaration,
-  splitCssTopLevel,
-} from '../../interchange/css-safety';
-import { hasAsciiControl } from '../../interchange/url-policy';
+} from '../internal/docxCodec';
 import { bytesToBase64 } from '../internal/units';
+
+const UNSAFE_CSS_RE =
+  /(?:expression\s*\(|javascript\s*:|vbscript\s*:|behavior\s*:|-moz-binding|@import|\burl\s*\()/i;
+const isSafeStyleValue = (v: string): boolean => !UNSAFE_CSS_RE.test(v);
+
+const splitCssTopLevel = (input: string, sep: string): string[] => {
+  const out: string[] = [];
+  let cur = '';
+  let depth = 0;
+  let quote = '';
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && i + 1 < input.length) {
+        i += 1;
+        cur += input[i];
+      } else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === '(') {
+      depth += 1;
+      cur += ch;
+    } else if (ch === ')') {
+      depth = Math.max(0, depth - 1);
+      cur += ch;
+    } else if (depth === 0 && ch === sep) {
+      out.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+};
+
+const splitCssDeclarations = (
+  raw: string,
+  options?: Readonly<{ stripComments?: boolean }>
+): string[] =>
+  splitCssTopLevel(
+    options?.stripComments ? raw.replace(/\/\*[\s\S]*?\*\//g, '') : raw,
+    ';'
+  )
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+const parseCssDeclaration = (
+  decl: string
+): Readonly<{ important: boolean; property: string; value: string }> | null => {
+  const colon = decl.indexOf(':');
+  if (colon <= 0) return null;
+  const property = decl.slice(0, colon).trim().toLowerCase();
+  let value = decl.slice(colon + 1).trim();
+  let important = false;
+  if (/!important$/i.test(value)) {
+    important = true;
+    value = value.replace(/!important$/i, '').trim();
+  }
+  return property && value ? { important, property, value } : null;
+};
 
 type RtfImage = { hex: string; mimeType: string; spid: string };
 type BorderField = 'color' | 'style' | 'width';
@@ -291,11 +350,11 @@ const isAllowedUploadBlobUrl = (rawSrc: string): boolean => {
     typeof globalThis.location?.origin === 'string'
       ? globalThis.location.origin
       : undefined;
-  if (pageOrigin && /^https?:\/\//i.test(pageOrigin)) {
-    return decideInterchangeUrl('image', trimmed, { origin: pageOrigin }).ok;
-  }
   try {
     const parsed = new URL(trimmed.slice('blob:'.length));
+    if (pageOrigin && /^https?:\/\//i.test(pageOrigin)) {
+      return parsed.origin === pageOrigin;
+    }
     return (
       (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
       parsed.host.length > 0

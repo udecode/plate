@@ -567,8 +567,8 @@ export const runPass2 = (
           walk.ancestors,
           'manual',
           'editor-children-removed',
-          'editor.children was removed in v54; use valueGet(editor).children from platejs instead.',
-          'Import valueGet from "platejs" and read valueGet(editor).children.'
+          'editor.children was removed in v54; use valueOf(editor).children from platejs instead.',
+          'Import valueOf from "platejs" and read valueOf(editor).children.'
         );
       } else {
         scheduleTodo(

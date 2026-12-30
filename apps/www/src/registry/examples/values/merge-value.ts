@@ -1,9 +1,12 @@
 import {
-  type EditorDocumentValue,
-  type InitialValue,
-  nodeText,
-  type Value,
+  type DocumentJSON,
+  type EditorOptions,
+  isElementNode,
+  type NodeJSON,
 } from 'platejs';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 /** Replacement text keyed by block id. */
 export type BlockEdits = Readonly<Record<string, string>>;
@@ -22,7 +25,7 @@ const heading = (id: string, level: number, text: string) => ({
   type: 'heading',
 });
 
-const task = (id: string, checked: boolean, children: Value) => ({
+const task = (id: string, checked: boolean, children: readonly NodeJSON[]) => ({
   checked,
   children,
   id,
@@ -32,7 +35,7 @@ const task = (id: string, checked: boolean, children: Value) => ({
 });
 
 /** The live brief, after the edits people made since the first draft began. */
-export const launchBriefValue: Value = [
+export const launchBriefValue: readonly NodeJSON[] = [
   heading('title', 1, 'Field Sync v2.4 launch brief'),
   {
     children: [
@@ -190,14 +193,11 @@ const followUpRounds: readonly RoundOptions[] = [
   },
 ];
 
-const blockId = (block: Value[number]) =>
+const blockId = (block: NodeJSON) =>
   'id' in block && typeof block.id === 'string' ? block.id : '';
 
-const replaceBlockText = (
-  block: Value[number],
-  text: string
-): Value[number] => {
-  if (!('children' in block) || !Array.isArray(block.children)) return block;
+const replaceBlockText = (block: NodeJSON, text: string): NodeJSON => {
+  if (!isElementNode(block)) return block;
 
   const link = block.children.find(
     (child) =>
@@ -231,9 +231,9 @@ const replaceBlockText = (
 
 /** Returns `document` with the text of every block named in `edits` replaced. */
 export const editBlocks = (
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   edits: BlockEdits
-): EditorDocumentValue => ({
+): DocumentJSON => ({
   ...document,
   children: document.children.map((block) => {
     const id = blockId(block);
@@ -244,19 +244,19 @@ export const editBlocks = (
 
 /** An ID-less draft of `base`, shaped like model or Markdown output. */
 export const createDraft = (
-  base: EditorDocumentValue,
+  base: DocumentJSON,
   edits: BlockEdits
-): InitialValue =>
+): EditorOptions['initialValue'] =>
   editBlocks(base, edits).children.map((block) =>
     Object.fromEntries(Object.entries(block).filter(([key]) => key !== 'id'))
-  ) as unknown as Value;
+  ) as unknown as readonly NodeJSON[];
 
 /** The draft as far as it is written, `progress` running from 0 to 1. */
 export const createPartialDraft = (
-  base: EditorDocumentValue,
+  base: DocumentJSON,
   edits: BlockEdits,
   progress: number
-): InitialValue => {
+): EditorOptions['initialValue'] => {
   const drafts = Object.entries(edits).map(
     ([id, text]) => [id, text.split(' ')] as const
   );
@@ -275,7 +275,7 @@ export const createPartialDraft = (
 
 /** The next round's edits, each one different from the text now in `base`. */
 export const createFollowUpRound = (
-  base: EditorDocumentValue,
+  base: DocumentJSON,
   round: number
 ): DraftRound => {
   const texts = new Map(
@@ -294,8 +294,8 @@ export const createFollowUpRound = (
 
 /** The live edits whose blocks still hold the text captured in `base`. */
 export const untouchedEdits = (
-  document: EditorDocumentValue,
-  base: EditorDocumentValue,
+  document: DocumentJSON,
+  base: DocumentJSON,
   edits: BlockEdits
 ) => {
   const captured = new Map(

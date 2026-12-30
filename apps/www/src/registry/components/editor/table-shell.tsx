@@ -1,10 +1,18 @@
 'use no memo';
 
 import { cn } from 'cn';
-import { nodesGet } from 'platejs';
+import {
+  type Editor,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  span,
+  valueOf,
+} from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import {
   TableCellPlugin,
+  type TableElement,
   TablePlugin,
   TableRowPlugin,
   countTableLeadingHeaderRows,
@@ -13,12 +21,37 @@ import {
 } from 'platejs/table';
 import * as React from 'react';
 
-export function TableElementStatic({
-  children,
-  ...props
-}: EditorElementProps<typeof TablePlugin>) {
+function getElementAtPath(
+  nodes: readonly NodeJSON[],
+  path: readonly number[]
+): NodeJSON | undefined {
+  let current: NodeJSON | undefined;
+  let children: readonly NodeJSON[] = nodes;
+  for (const index of path) {
+    current = children[index];
+    if (!current) return undefined;
+    children = isElementNode(current) ? current.children : [];
+  }
+  return current;
+}
+
+function nodeKeyAtStaticPath(
+  editor: Editor,
+  path: readonly number[]
+): NodeKey | undefined {
+  for (const [key, at] of editor.doc.nodes(span(0, editor.doc.size()))) {
+    const p = editor.doc.path(at)?.path;
+    if (p && p.length === path.length && p.every((n, i) => n === path[i])) {
+      return key;
+    }
+  }
+  return undefined;
+}
+
+export function TableElementStatic({ children, ...props }: EditorElementProps) {
   const { element } = props;
-  const columnCount = tableColumnWidths(props.editor, element).length;
+  const tableEl = element as unknown as TableElement;
+  const columnCount = tableColumnWidths(props.editor, tableEl).length;
   const columnWidths: readonly unknown[] | undefined = Array.isArray(
     element.columnWidths
   )
@@ -123,9 +156,7 @@ export function TableElementStatic({
   );
 }
 
-export function TableRowElementStatic(
-  props: EditorElementProps<typeof TableRowPlugin>
-) {
+export function TableRowElementStatic(props: EditorElementProps) {
   return (
     <EditorElement {...props} as="tr" className="h-full">
       {props.children}
@@ -133,14 +164,16 @@ export function TableRowElementStatic(
   );
 }
 
-export function TableCellElementStatic(
-  props: EditorElementProps<typeof TableCellPlugin>
-) {
+export function TableCellElementStatic(props: EditorElementProps) {
   const { editor, element, path } = props;
   const isHeader = element.header === true;
-  const tableElement =
+  const rawTable =
     path.length >= 2
-      ? nodesGet(editor, path.slice(0, -2), { type: TablePlugin })?.[0]
+      ? getElementAtPath(valueOf(editor).children, path.slice(0, -2))
+      : undefined;
+  const tableElement =
+    rawTable && isElementNode(rawTable) && rawTable.type === TablePlugin.key
+      ? (rawTable as unknown as TableElement)
       : undefined;
   const compact = tableElement?.density === 'compact';
   const striped = tableElement?.striped === true;
@@ -149,7 +182,8 @@ export function TableCellElementStatic(
     ? countTableLeadingHeaderRows(tableElement)
     : 0;
 
-  const info = tableCell(editor, { at: path });
+  const cellKey = nodeKeyAtStaticPath(editor, path);
+  const info = cellKey ? tableCell(editor, cellKey) : null;
   const { borders, size } = info ?? {
     borders: undefined,
     size: { minHeight: 0, width: 0 },
@@ -160,6 +194,10 @@ export function TableCellElementStatic(
   const isFrozen = stickyColumn && info?.col === 0;
   const isLocked = (element as { locked?: boolean }).locked === true;
   const { verticalAlign } = element;
+
+  const borderStyle = tableElement?.borderStyle;
+  const hideAllBorders = borderStyle === 'none';
+  const hideVerticalBorders = hideAllBorders || borderStyle === 'horizontal';
 
   return (
     <EditorElement
@@ -191,12 +229,21 @@ export function TableCellElementStatic(
         verticalAlign === 'top' && 'align-top',
         verticalAlign === 'middle' && 'align-middle',
         verticalAlign === 'bottom' && 'align-bottom',
-        'before:size-full',
-        "before:absolute before:box-border before:select-none before:content-['']",
-        borders?.bottom?.width && 'before:border-b before:border-b-border',
-        borders?.right?.width && 'before:border-e before:border-e-border',
-        borders?.left?.width && 'before:border-s before:border-s-border',
-        borders?.top?.width && 'before:border-t before:border-t-border'
+        !hideAllBorders && 'before:size-full',
+        !hideAllBorders &&
+          "before:absolute before:box-border before:select-none before:content-['']",
+        !hideAllBorders &&
+          borders?.bottom?.width &&
+          'before:border-b before:border-b-border',
+        !hideVerticalBorders &&
+          borders?.right?.width &&
+          'before:border-e before:border-e-border',
+        !hideVerticalBorders &&
+          borders?.left?.width &&
+          'before:border-s before:border-s-border',
+        !hideAllBorders &&
+          borders?.top?.width &&
+          'before:border-t before:border-t-border'
       )}
       style={{
         '--cellBackground': element.backgroundColor,
@@ -207,13 +254,10 @@ export function TableCellElementStatic(
             }
           : {}),
       }}
-      attributes={{
-        ...props.attributes,
-        colSpan: info?.colSpan ?? element.colSpan ?? 1,
-        'data-locked': isLocked ? 'true' : undefined,
-        'data-table-col': isFrozen ? '0' : undefined,
-        rowSpan: info?.rowSpan ?? element.rowSpan ?? 1,
-      }}
+      colSpan={info?.colSpan ?? element.colSpan ?? 1}
+      data-locked={isLocked ? 'true' : undefined}
+      data-table-col={isFrozen ? '0' : undefined}
+      rowSpan={info?.rowSpan ?? element.rowSpan ?? 1}
     >
       <div
         className={cn(

@@ -1,13 +1,10 @@
 import {
-  blockCount,
-  cloneValue,
-  type Descendant,
-  getPlainText,
-  isSafeObjectKey,
-  nodesInsert,
-  nodesReplaceChildren,
-  sameValue,
-  valueGet,
+  hasRoot,
+  type NodeJSON,
+  rootsCreate,
+  rootsDelete,
+  rootsReplace,
+  valueOf,
 } from '../core';
 import { buildBlockDiffSteps } from './diff-blocks';
 import { computeBlockTokenOffsets, spansToBlockRange } from './diff-inline';
@@ -16,15 +13,19 @@ import {
   type ApplyDiffResult,
   type ChangeBlockMeta,
   changeBlockMeta,
+  cloneValue,
   type ComparedChange,
   type ComparisonDocument,
   createPreparedDiffHandle,
   type DiffHunk,
+  getPlainText,
+  isSafeObjectKey,
   nodeIdOf,
   preparedDiffPayloads,
   type PrepareDiffInput,
   type PrepareDiffResult,
   readRootNodes,
+  sameValue,
   type ThreeWayConflictHunk,
 } from './diff-types';
 
@@ -71,8 +72,8 @@ export type {
 
 /** Computes block-level diff hunks between two document node lists. */
 export function diffDocumentBlocks(
-  before: readonly Descendant[],
-  after: readonly Descendant[]
+  before: readonly NodeJSON[],
+  after: readonly NodeJSON[]
 ): DiffHunk[] {
   const hunks: DiffHunk[] = [];
   const { regions } = buildBlockDiffSteps(before, after, sameValue, true);
@@ -118,9 +119,9 @@ export function diffDocumentBlocks(
 
 /** Detects block-level three-way conflicts across base, left, and right node lists. */
 export function detectThreeWayConflicts(
-  base: readonly Descendant[],
-  left: readonly Descendant[],
-  right: readonly Descendant[]
+  base: readonly NodeJSON[],
+  left: readonly NodeJSON[],
+  right: readonly NodeJSON[]
 ): ThreeWayConflictHunk[] {
   const conflicts: ThreeWayConflictHunk[] = [];
   const max = Math.max(base.length, left.length, right.length);
@@ -143,10 +144,10 @@ export function detectThreeWayConflicts(
 }
 
 function applySelectedRootChanges(
-  beforeNodes: readonly Descendant[],
-  afterNodes: readonly Descendant[],
+  beforeNodes: readonly NodeJSON[],
+  afterNodes: readonly NodeJSON[],
   selectedChanges: readonly ComparedChange[]
-): Descendant[] {
+): NodeJSON[] {
   if (selectedChanges.length === 0) {
     return beforeNodes.map((node) => cloneValue(node));
   }
@@ -179,9 +180,9 @@ function applySelectedRootChanges(
     };
   };
 
-  const slots: Descendant[][] = beforeNodes.map((node) => [cloneValue(node)]);
+  const slots: NodeJSON[][] = beforeNodes.map((node) => [cloneValue(node)]);
   const gaps: Array<
-    Array<{ readonly afterIndex: number; readonly nodes: Descendant[] }>
+    Array<{ readonly afterIndex: number; readonly nodes: NodeJSON[] }>
   > = Array.from({ length: beforeNodes.length + 1 }, () => []);
 
   for (const change of selectedChanges) {
@@ -235,7 +236,7 @@ function applySelectedRootChanges(
     }
   }
 
-  const result: Descendant[] = [];
+  const result: NodeJSON[] = [];
   for (let i = 0; i <= beforeNodes.length; i += 1) {
     const gapItems = gaps[i];
     if (gapItems.length > 1) {
@@ -253,7 +254,7 @@ function applySelectedRootChanges(
 
 /** Validates selected comparison changes and builds an applicable prepared diff. */
 export function prepareDiff<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 >(input: PrepareDiffInput<V>): PrepareDiffResult<V> {
   const { comparison, groupIds } = input;
   if (!comparison || typeof comparison !== 'object') {
@@ -279,9 +280,9 @@ export function prepareDiff<
     const afterChildren = comparison.after.document.children;
     const beforeRoots = comparison.before.document.roots ?? {};
     const afterRoots = comparison.after.document.roots ?? {};
-    const nextRoots: Record<string, readonly Descendant[]> = Object.create(
+    const nextRoots: Record<string, readonly NodeJSON[]> = Object.create(
       null
-    ) as Record<string, readonly Descendant[]>;
+    ) as Record<string, readonly NodeJSON[]>;
     for (const [k, v] of Object.entries(beforeRoots)) {
       if (!isSafeObjectKey(k)) continue;
       nextRoots[k] = v.map((n) => cloneValue(n));
@@ -356,9 +357,9 @@ export function prepareDiff<
 }
 
 /** Applies a prepared diff to an editor while checking freshness and write policy. */
-export function applyDiff<
-  V extends readonly Descendant[] = readonly Descendant[],
->(input: ApplyDiffInput<V>): Promise<ApplyDiffResult> {
+export function applyDiff<V extends readonly NodeJSON[] = readonly NodeJSON[]>(
+  input: ApplyDiffInput<V>
+): Promise<ApplyDiffResult> {
   const payload = preparedDiffPayloads.get(input.diff);
   if (!payload) {
     return Promise.resolve(
@@ -369,12 +370,12 @@ export function applyDiff<
     return Promise.resolve(Object.freeze({ kind: 'unchanged' }));
   }
   const { editor } = input;
-  if (editor.state.readOnly) {
+  if (editor.readOnly) {
     return Promise.resolve(
       Object.freeze({ kind: 'blocked', reason: 'write-policy' })
     );
   }
-  const liveValue = valueGet(editor);
+  const liveValue = valueOf(editor);
   if (
     !sameValue(liveValue.children, payload.before.document.children) ||
     !sameValue(liveValue.roots ?? {}, payload.before.document.roots ?? {})
@@ -384,17 +385,13 @@ export function applyDiff<
     );
   }
   const nextChildren = payload.after.children.map((n) => cloneValue(n));
-  const curLen = blockCount(editor);
   const prevRoots = liveValue.roots ?? {};
   const nextRoots = payload.after.roots ?? {};
-  const commit = editor.tx((tx) => {
-    if (curLen > 0) {
-      nodesReplaceChildren(tx, [], { at: [], count: curLen, index: 0 });
-    }
-    if (nextChildren.length > 0) nodesInsert(tx, nextChildren, { at: [0] });
+  const commit = editor.update((tx) => {
+    rootsReplace(tx, undefined, nextChildren);
     for (const rootName of Object.keys(prevRoots)) {
       if (!Object.hasOwn(nextRoots, rootName)) {
-        tx.deleteRoot(rootName);
+        rootsDelete(tx, rootName);
       }
     }
     for (const [rootName, nodes] of Object.entries(nextRoots)) {
@@ -402,10 +399,12 @@ export function applyDiff<
         ? prevRoots[rootName]
         : undefined;
       if (!sameValue(prevRoot, nodes)) {
-        tx.createRoot(
-          rootName,
-          nodes.map((n) => cloneValue(n))
-        );
+        const cloned = nodes.map((n) => cloneValue(n));
+        if (hasRoot(tx, rootName)) {
+          rootsReplace(tx, rootName, cloned);
+        } else {
+          rootsCreate(tx, rootName, cloned);
+        }
       }
     }
   });

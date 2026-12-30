@@ -1,4 +1,4 @@
-import type { Descendant, DocumentValue } from '../../core';
+import type { DocumentJSON, NodeJSON } from '../../core';
 import type { CloudSafePolicy } from '../frontmatter-cloud-safe';
 import type { DocId, DocSummary } from '../types';
 import type { FileSystemAdapter } from './adapters';
@@ -163,7 +163,7 @@ export type CloudSafeResult<T = CloudSafeFilePayload> =
 export interface VerifyCloudSafeFileOptions {
   readonly docId?: DocId;
   readonly expectedDiskSha256?: string;
-  readonly liveDocument?: DocumentValue;
+  readonly liveDocument?: DocumentJSON;
   readonly now?: () => number;
   readonly policy?: CloudSafePolicy;
 }
@@ -261,7 +261,7 @@ export interface FileBridgeRecord {
   readonly lastDiskSize?: number;
   readonly lastDocHash: string;
   readonly lastFrontiers: FsFrontiers;
-  readonly lastProjectedDoc: DocumentValue;
+  readonly lastProjectedDoc: DocumentJSON;
   readonly relPath: VaultPath;
   readonly version: 1;
 }
@@ -346,19 +346,19 @@ export type OpenWorkspaceFilesystemBridgeResult =
 
 /** Options for preserving or minting stable block IDs across reparsed documents. */
 export interface RebindDocumentIdsOptions {
-  readonly baseDoc?: DocumentValue | readonly Descendant[];
+  readonly baseDoc?: DocumentJSON | readonly NodeJSON[];
   readonly baseSpans?: readonly unknown[] | Readonly<Record<string, unknown>>;
   readonly mintId?: (
     index: number,
-    block: Descendant,
+    block: NodeJSON,
     occupied: ReadonlySet<string>
   ) => string;
-  readonly nextDoc: DocumentValue | readonly Descendant[];
+  readonly nextDoc: DocumentJSON | readonly NodeJSON[];
   readonly nextSpans?: readonly unknown[] | Readonly<Record<string, unknown>>;
 }
 
 /** Result of `rebindDocumentIds` containing the rebound document and span map. */
 export interface RebindDocumentIdsResult {
   readonly blockIdSpanMap: BlockIdSpanMap;
-  readonly document: DocumentValue;
+  readonly document: DocumentJSON;
 }

@@ -37,7 +37,7 @@ docs:
 将套件添加到你的插件中：
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { CodeBlockKit } from '@/components/editor/code-block';
 
 const editor = createEditor({
@@ -107,7 +107,7 @@ Word 导出使用 `docx-export.tsx` 中自己的类型化样式预设（`DOCX_EX
 `config: { language }`。此可选入口需要 `@codemirror/language`、
 `@codemirror/state` 和 `@codemirror/view`。
 
-`extensions` 配置主题、自动换行（`EditorView.lineWrapping`，支持按视觉行上下移动和列对齐进入）、搜索与编辑命令；`FindKit`（`FindBar`）和 `scrollEditorIntoView` 也会将匹配滚动到粘性工具栏下方。`loadLanguage(language)` 返回语言扩展或
+`extensions` 配置主题、自动换行（CodeMirror 的自动换行扩展，支持按视觉行上下移动和列对齐进入）、搜索与编辑命令；`FindKit`（`FindBar`）和 `scrollEditorIntoView` 也会将匹配滚动到粘性工具栏下方。`loadLanguage(language)` 返回语言扩展或
 对应的 Promise。配置变更和卸载会使过期加载失效。不要启用 CodeMirror 历史扩展，
 撤销与重做由编辑器共享历史管理。组件中的 Tab 使用两个空格缩进行，Enter 根据语法缩进。
 
@@ -140,7 +140,7 @@ npx shadcn@latest add @plate/code-block-diagram @plate/code-block-diagram-mermai
 包装代码块组件，并替换套件中的代码块插件：
 
 ```tsx title="components/editor/diagram-editor-kit.tsx"
-import { CodeBlockPlugin } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
 
 import { CodeBlockElement } from '@/components/editor/code-block';
 import { createCodeBlockPlugin } from '@/components/editor/code-block-container';
@@ -204,6 +204,7 @@ Preview 模式中的图片会切换到 Both 以便编辑源码。视图保存在
 图表的应用在自己的插入菜单副本中添加一个条目：
 
 ```tsx
+import { WorkflowIcon } from 'lucide-react';
 import { CodeBlockPlugin, codeBlockInsert, hasPlugin } from 'platejs';
 
 const insertItem = {
@@ -211,7 +212,7 @@ const insertItem = {
   label: 'Diagram',
   value: 'diagram',
   onSelect: () => {
-    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
 
     codeBlockInsert(editor, { language: 'mermaid' }, { select: true });
   },
@@ -238,8 +239,8 @@ npm install platejs lowlight
 加入 `CodeBlockPlugin` 即可获得代码块编辑行为；需要 Lowlight 语法高亮时，再单独加入 `CodeHighlightPlugin`。
 
 ```tsx
-import { CodeBlockPlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -257,7 +258,8 @@ const editor = createEditor({
 
 ```tsx
 import { CodeBlockRules, keymap } from 'platejs';
-import { CodeBlockPlugin, CodeHighlightPlugin, createEditor, nodeView } from 'platejs/react';
+import { CodeBlockPlugin, CodeHighlightPlugin, createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { CodeBlockElement } from '@/components/editor/code-block';
 import { resolveCodeBlockLanguage } from '@/components/editor/code-block-languages';
 import { createCodeBlockLowlight } from '@/components/editor/code-block-lowlight';
@@ -266,7 +268,7 @@ const lowlight = createCodeBlockLowlight();
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     CodeBlockPlugin.configure({ inputRules: [
               CodeBlockRules.markdown({
                 normalizeLanguage: resolveCodeBlockLanguage,
@@ -277,7 +279,7 @@ const editor = createEditor({
                 on: 'break',
               }),
             ] }),
-        nodeView({ component: CodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key }),
+        nodeView({ component: CodeBlockElement, type: CodeBlockPlugin.key }),
         keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
         CodeHighlightPlugin.configure({
       initialState: { lowlight },
@@ -299,10 +301,10 @@ import html from 'highlight.js/lib/languages/xml';
 import { nodeView } from 'platejs/react';
 import { keymap } from 'platejs';
 
-// 创建 lowlight 实例
+// Create a lowlight instance
 const lowlight = createLowlight();
 
-// 只注册需要的语言
+// Register only the languages you need
 lowlight.register('html', html);
 lowlight.register('css', css);
 lowlight.register('js', js);
@@ -310,17 +312,17 @@ lowlight.register('ts', ts);
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     CodeBlockPlugin.configure({ inputRules: [
               CodeBlockRules.markdown({ on: 'space' }),
               CodeBlockRules.markdown({ on: 'break' }),
             ] }),
-        nodeView({ component: CodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key }),
+        nodeView({ component: CodeBlockElement, type: CodeBlockPlugin.key }),
         keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
         CodeHighlightPlugin.configure({
       initialState: {
         lowlight,
-        defaultLanguage: 'js', // 设置默认语言（可选）
+        defaultLanguage: 'js', // Set default language (optional)
       },
     }),
   ],
@@ -343,8 +345,8 @@ const editor = createEditor({
 需要纯文本代码块时，省略 `CodeHighlightPlugin`：
 
 ```tsx
-import { CodeBlockPlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [CodeBlockPlugin],
@@ -358,14 +360,20 @@ const editor = createEditor({
 添加一个直接调用`CodeBlockPlugin`的结构化操作。只有连续的同级选择具有一致的激活状态时才启用它。
 
 ```tsx
-import { CodeBlockPlugin, PLUGINS, codeBlockToggle, hasPlugin } from 'platejs';
+import { FileCodeIcon } from 'lucide-react';
+import {
+  CodeBlockPlugin,
+  PLUGINS,
+  codeBlockToggle,
+  hasPlugin,
+} from 'platejs';
 
 const turnIntoItem = {
   icon: <FileCodeIcon />,
-  label: '代码',
+  label: 'Code',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
 
     codeBlockToggle(editor);
   },
@@ -377,14 +385,20 @@ const turnIntoItem = {
 添加一个回调直接调用已安装代码块功能的菜单项：
 
 ```tsx
-import { CodeBlockPlugin, PLUGINS, codeBlockInsert, hasPlugin } from 'platejs';
+import { FileCodeIcon } from 'lucide-react';
+import {
+  CodeBlockPlugin,
+  PLUGINS,
+  codeBlockInsert,
+  hasPlugin,
+} from 'platejs';
 
 const insertItem = {
   icon: <FileCodeIcon />,
-  label: '代码',
+  label: 'Code',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
 
     codeBlockInsert(editor, {}, { select: true });
   },

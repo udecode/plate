@@ -123,7 +123,7 @@ Unknown block nodes with children or text fall back to paragraphs with `fallback
 `customNodes` receives each raw Tiptap node (`{ type, attrs?, content? }`) and is also consulted on list items, table rows, and table cells. Read every meaningful key in `attrs` and convert `node.content` via `ctx.convertChildren` so unread-field tracking stays lossless:
 
 ```ts showLineNumbers title="src/migrations/tiptap-custom.ts"
-import { definePlugin, nodeSchema, property } from 'platejs';
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
 import {
   importTiptap,
   type ExternalMarkMapper,
@@ -135,9 +135,10 @@ export const TicketCardPlugin = definePlugin({
   build: () => [
     nodeSchema(
       {
+        defaults: { status: 'open' },
         properties: {
-          status: property.string({ default: 'open' }),
-          ticketId: property.string({ required: true }),
+          status: { kind: 'string' },
+          ticketId: { kind: 'string', required: true },
         },
         type: 'ticketCard',
         void: true,

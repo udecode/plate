@@ -32,7 +32,7 @@ Basic Blocks is the registry kit for the common structural blocks in a Plate edi
 <ComponentSource name="basic-blocks" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 
@@ -113,20 +113,25 @@ npm install platejs
 import {
   BlockquoteRules,
   HeadingRules,
-  HorizontalRuleRules, provide, editingRuleFacet, keymap } from 'platejs';
+  HorizontalRuleRules,
+  provide,
+  commandFacet,
+  keymap,
+} from 'platejs';
 import {
   BlockquotePlugin,
   createEditor,
   HeadingPlugin,
   HorizontalRulePlugin,
-  ParagraphPlugin, headingToggle } from 'platejs/react';
+  ParagraphPlugin,
+  headingToggle,
+} from 'platejs';
 
 export const editor = createEditor({
   plugins: [
     ParagraphPlugin,
     HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
-        provide(editingRuleFacet, { break: { empty: 'reset' }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key }),
-        keymap(HeadingPlugin.key, {
+    keymap(HeadingPlugin.key, {
                 toggleHeading1: {
                   handler: ({ editor }) => {
                     headingToggle(editor, { level: 1 });

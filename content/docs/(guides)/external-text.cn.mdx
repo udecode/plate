@@ -12,12 +12,19 @@ description: "通过适配器接管的编辑表面渲染单个规范的 Plate Te
 编译后的块级 schema 必须是非 void、非 inline、非 atomic 且 `min: 1` 的纯文本块：
 
 ```ts
-import { schemaContribution } from 'platejs';
-import { definePlugin, schema } from 'platejs/react';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const SourcePlugin = definePlugin({ key: 'source', build() { return [schemaContribution({
-    element: { content: schema.content.text({ min: 1 }) },
-  }, 'source')]; } });
+const SourcePlugin = definePlugin({
+  key: 'source',
+  build: () => [
+    schemaContribution(
+      {
+        element: { content: 'text*' },
+      },
+      'source'
+    ),
+  ],
+});
 ```
 
 换行符保留在该块的 Text 中。偏移量编辑不会破坏整段 Text 的属性。当实时块处于 Suggesting 模式之外、只包含单个纯文本节点且没有待处理的作者变更时（或在只读挂载的 authored 预览中），适配器会挂载。当实时块包含多个 Text 叶子节点、局部 mark 或待处理的作者变更，或者视图进入 Suggesting 模式时，`slots.externalText` 会通过 `fallback` 回退到原生 Plate 渲染，并在块恢复为单个纯文本节点时重新挂载适配器。无效的块级 schema 会在挂载适配器之前报错失败。
@@ -27,17 +34,32 @@ const SourcePlugin = definePlugin({ key: 'source', build() { return [schemaContr
 在你的应用中实现来自 `platejs/react` 的 `ExternalTextAdapter` 接口，并将该 `adapter` 传给元素插槽。在多次渲染之间保持其引用稳定，并在编辑器中安装配置好的插件。下面的示例假设已实现该适配器。
 
 ```tsx
-import { nodeView, withReactExtensions } from 'platejs/react';
+import { definePlugin } from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
+  type ExternalTextAdapter,
+  nodeView,
+} from 'platejs/react';
 
-const ExternalSourcePlugin = withReactExtensions(SourcePlugin, () => [nodeView({ component: ({ attributes, slots }) => (
-    <pre {...attributes}>
-      {slots.externalText({
-        adapter,
-        ariaLabel: 'Source text',
-        fallback: (children) => <code>{children}</code>,
-      })}
-    </pre>
-  ), hydrate: 'eager', type: SourcePlugin.key })]);
+declare const adapter: ExternalTextAdapter;
+
+const ExternalSourcePlugin = definePlugin({
+  key: 'externalSource',
+  build: () => [
+    nodeView({
+      component: (props: EditorElementProps) => {
+        void adapter;
+        return (
+          <EditorElement as="pre" {...props}>
+            <code>{props.children}</code>
+          </EditorElement>
+        );
+      },
+      type: 'source',
+    }),
+  ],
+});
 ```
 
 每个元素只能选择一种投影方式。在外部文本分支中，不要读取 `children` 或调用 `slots.children()`。Plate 会挂载一个带有标签且不可编辑的宿主元素（不包含规范文本的隐藏副本），并且仅在块回退或于 `EditorStatic` 中渲染时，才会将实时原生子节点传入 `fallback`。

@@ -1,20 +1,16 @@
 import {
-  type CodecEntry,
   definePlugin,
   type Editor,
   type ElementNode,
+  insertBlocks,
   markdownRule,
-  nodesInsert,
-  nodesReplace,
-  type Path,
   plainTextRule,
+  point,
   recordGet,
   recordSet,
+  replace,
   schemaContribution,
-  valueGet,
 } from '../../core';
-import { defineRecordSet } from '../../core/editor-state';
-import { property } from '../../core/schema-dsl';
 import {
   applySafeLiveBlockSpecPatchesCore,
   type LiveBlockExplainerBinding,
@@ -29,6 +25,7 @@ import {
   sanitizeLiveBlockSpecCore,
 } from '../../explainer';
 import { isRecord } from '../../internal/engine-kit';
+import { blockAtPath, type IndexPath } from './aiTree.internal';
 import type {
   EditorBlockToolAdapter,
   EditorBlockToolSchema,
@@ -61,23 +58,15 @@ export type LiveBlockElement = ElementNode &
     type: typeof LIVE_BLOCK_TYPE;
   }>;
 
-/** Mutable CRDT document record set holding shared `liveBlock` state. */
-export const liveBlockDocStateSet =
-  /*#__PURE__*/
-  defineRecordSet(LIVE_BLOCK_DOC_STATE_SET_NAME, {
-    mutable: true,
-    scope: 'document',
-    unknownFields: 'preserve',
-  });
+/** Mutable CRDT document record set descriptor holding shared `liveBlock` state. */
+export const liveBlockDocStateSet = Object.freeze({
+  name: LIVE_BLOCK_DOC_STATE_SET_NAME,
+});
 
-/** Mutable session record set holding local `liveBlock` state. */
-export const liveBlockSessionStateSet =
-  /*#__PURE__*/
-  defineRecordSet(LIVE_BLOCK_SESSION_STATE_SET_NAME, {
-    mutable: true,
-    scope: 'session',
-    unknownFields: 'preserve',
-  });
+/** Mutable session record set descriptor holding local `liveBlock` state. */
+export const liveBlockSessionStateSet = Object.freeze({
+  name: LIVE_BLOCK_SESSION_STATE_SET_NAME,
+});
 
 const DEFAULT_LIVE_BLOCK_COMPONENTS: ReadonlySet<string> =
   /*#__PURE__*/
@@ -152,27 +141,34 @@ export function createBaseLiveBlockPlugin(
       const toPlainText = options.toPlainText ?? defaultToPlainText;
 
       return [
-        schemaContribution(
+        ...schemaContribution(
           {
             element: {
+              defaults: {
+                stateMode: 'document',
+                stateVersion: 1,
+                title: '',
+              },
               properties: {
-                bindings: property.json(),
-                spec: property.json(),
-                stateMode: property.string({ default: 'document' }),
-                stateVersion: property.number({ default: 1 }),
-                title: property.string({ default: '' }),
+                bindings: { kind: 'json' },
+                spec: { kind: 'json' },
+                stateMode: { kind: 'string' },
+                stateVersion: { kind: 'number' },
+                title: { kind: 'string' },
               },
               type: LIVE_BLOCK_TYPE,
-              void: 'block',
+              void: true,
             },
             records: {
-              [liveBlockDocStateSet.name]: liveBlockDocStateSet.spec,
-              [liveBlockSessionStateSet.name]: liveBlockSessionStateSet.spec,
+              names: [
+                LIVE_BLOCK_DOC_STATE_SET_NAME,
+                LIVE_BLOCK_SESSION_STATE_SET_NAME,
+              ],
             },
           },
           LIVE_BLOCK_TYPE
         ),
-        markdownRule(LIVE_BLOCK_TYPE, {
+        ...markdownRule(LIVE_BLOCK_TYPE, {
           encode: ({ node }: { node: ElementNode }) => {
             const el = node as Partial<LiveBlockElement>;
             const md = toMarkdown(el.spec);
@@ -184,14 +180,14 @@ export function createBaseLiveBlockPlugin(
                   type: 'paragraph',
                 };
           },
-        } as unknown as CodecEntry),
+        }),
         plainTextRule(LIVE_BLOCK_TYPE, {
-          encode: ({ node }: { node: ElementNode }) => {
+          encode: ({ node }) => {
             const el = node as Partial<LiveBlockElement>;
             const text = toPlainText(el.spec);
             return text.length > 0 ? text : (el.title ?? 'Live block');
           },
-        } as unknown as CodecEntry),
+        }),
       ];
     },
     key: LIVE_BLOCK_TYPE,
@@ -222,7 +218,7 @@ export const insertLiveBlock = (
   editor: Editor,
   rawSpec: unknown,
   options?: Readonly<{
-    at?: Path;
+    at?: IndexPath;
     bindings?: readonly LiveBlockExplainerBinding[];
     id?: string;
     replace?: boolean;
@@ -240,28 +236,29 @@ export const insertLiveBlock = (
     options?.id ?? `live-${Math.random().toString(36).slice(2, 10)}`;
   const stateMode: LiveBlockStateMode =
     options?.stateMode === 'local' ? 'local' : 'document';
-  const node: LiveBlockElement = {
+  const node = {
     ...(sanitizedBindings.length > 0 ? { bindings: sanitizedBindings } : {}),
-    children: [{ text: '' }],
+    children: [],
     id: blockId,
     spec: sanitized,
     stateMode,
     stateVersion: 1,
     title: sanitized.title ?? 'Live block',
     type: LIVE_BLOCK_TYPE,
-  };
+  } as unknown as LiveBlockElement;
 
   editor.update((tx) => {
-    const targetPath = options?.at ?? [valueGet(editor).children.length];
-    if (options?.replace && options.at) {
-      nodesReplace(tx, [node], { at: options.at });
-    } else if (options?.at) {
-      nodesInsert(tx, [node], { at: targetPath });
+    const existing = options?.at ? blockAtPath(tx, options.at) : null;
+    if (options?.replace && existing) {
+      replace(tx, existing.at, existing.end + 1, existing.root, [node]);
+    } else if (existing) {
+      insertBlocks(tx, [node], existing.key, 'before');
     } else {
-      nodesInsert(tx, [node], { at: targetPath, root: 'main' });
+      const size = tx.state.doc.size();
+      insertBlocks(tx, [node], point(size));
     }
     if (stateMode === 'document') {
-      recordSet(tx, liveBlockDocStateSet, blockId, { $v: 1 });
+      recordSet(tx, LIVE_BLOCK_DOC_STATE_SET_NAME, blockId, { $v: 1 });
     }
   });
 
@@ -435,7 +432,7 @@ export function createLiveBlockAgentAdapter(
         typeof el.stateVersion === 'number' ? el.stateVersion : 1;
       const docRecord =
         stateMode === 'document' && blockId
-          ? recordGet(ctx.read, liveBlockDocStateSet, blockId)
+          ? recordGet(ctx.read, LIVE_BLOCK_DOC_STATE_SET_NAME, blockId)
           : undefined;
       const effectiveState = mergeLiveBlockState(
         spec.state,

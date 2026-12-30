@@ -2,19 +2,19 @@
 
 import { isToolUIPart, type UIMessage } from 'ai';
 import {
+  blocksIn,
   type Editor,
-  type Range,
-  isElementNode,
-  isTextNode,
-  nodeText,
-  pathEquals,
-  rangeEdges,
-  rangeIsCollapsed,
-  selectionRoot,
-  childrenGet,
-  nodesEntries,
-  selectionGet,
+  ends,
   hasPlugin,
+  isCollapsed,
+  isElementNode,
+  type NodeJSON,
+  rangeOf,
+  selectionOf,
+  span,
+  type Span,
+  textOf,
+  valueOf,
 } from 'platejs';
 import type { EditorAgent } from 'platejs/ai';
 import {
@@ -31,6 +31,9 @@ import { useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { resolveAIVisibleView } from '@/registry/components/editor/ai-config';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export const HOSTED_CHAT_MAX_MESSAGES = 50;
 export const HOSTED_CHAT_PREPAID_BODY_LIMIT_BYTES = 128 * 1024;
@@ -275,7 +278,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
         const stopActive = commentsSubscribeActive(editor, onChange);
         const stopSnapshot = commentsSubscribeSnapshot(editor, onChange);
         const stopAttachments = commentsSubscribeAttachments(editor, onChange);
-        const stopCommit = editor.subscribeCommit(onChange);
+        const stopCommit = editor.subscribe(onChange);
 
         return () => {
           stopActive();
@@ -291,7 +294,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
       if (!hasPlugin(editor, CommentsPlugin)) return null;
 
       const activeIds = commentsActiveIds(editor);
-      const selection = selectionGet(editor);
+      const selection = selectionOf(editor);
       const selectionIds = selection ? commentsIdsAt(editor, selection) : [];
       const candidates =
         activeIds.length > 0
@@ -305,9 +308,10 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
       const view = resolveAIVisibleView(editor);
 
       if (!view) return null;
-      const viewRoot = view.state.root ?? 'main';
-      const isVisibleCommentRange = (range: Range): boolean =>
-        (selectionRoot(range) ?? 'main') === viewRoot;
+      const sel = rangeOf(selectionOf(view));
+      const viewRoot = (sel ? ends(sel).root : undefined) ?? 'main';
+      const isVisibleCommentRange = (range: Span): boolean =>
+        (ends(range).root ?? 'main') === viewRoot;
 
       for (const candidateId of candidates) {
         const thread = commentsGetThread(view, candidateId);
@@ -347,7 +351,7 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
       if (!view) return [];
 
-      return childrenGet(view).flatMap((node, index) => {
+      return valueOf(view).children.flatMap((node, index) => {
         if (!isElementNode(node)) {
           return [];
         }
@@ -384,27 +388,19 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
       if (!view) return null;
 
-      const selection = selectionGet(view);
+      const selection = selectionOf(view);
+      const selRange = rangeOf(selection);
 
-      if (!selection || rangeIsCollapsed(selection)) return null;
+      if (!selRange || isCollapsed(selRange)) return null;
 
-      const [start, end] = rangeEdges(selection);
-      const startIndex = start.path[0];
-      const endIndex = end.path[0];
+      const selectedBlocks = blocksIn(view, selRange);
+      if (selectedBlocks.length === 0) return null;
 
-      if (startIndex === undefined || endIndex === undefined) return null;
-
-      const children = childrenGet(view);
       const blockIds: string[] = [];
       const textParts: string[] = [];
 
-      for (let index = startIndex; index <= endIndex; index += 1) {
-        const node = children[index];
-
-        if (!node || !isElementNode(node)) {
-          continue;
-        }
-
+      for (const blk of selectedBlocks) {
+        const { node } = blk;
         if (typeof node.id === 'string' && node.id.length > 0) {
           blockIds.push(node.id);
         }
@@ -418,44 +414,26 @@ export function useAgentChatEditorContext(editor: Editor, agent: EditorAgent) {
 
       if (!preview && blockIds.length === 0) return null;
 
-      const selectedParts: string[] = [];
-      let lastBlockIndex: number | undefined;
+      const { from: fromPos, root: selRoot, to: toPos } = ends(selRange);
+      const selectedText = textOf(view, span(fromPos, toPos, selRoot))
+        .replaceAll(/\s+/g, ' ')
+        .trim()
+        .slice(0, 400);
 
-      for (const [node, path] of nodesEntries(view, {
-        at: selection,
-        match: isTextNode,
-      })) {
-        if (!isTextNode(node)) {
-          continue;
-        }
-
-        const from = pathEquals(path, start.path) ? start.offset : 0;
-        const to = pathEquals(path, end.path) ? end.offset : node.text.length;
-
-        if (lastBlockIndex !== undefined && lastBlockIndex !== path[0]) {
-          selectedParts.push('\n');
-        }
-        lastBlockIndex = path[0];
-        selectedParts.push(node.text.slice(from, to));
-      }
-
-      const firstBlock = children[startIndex];
+      const firstBlock = selectedBlocks[0]?.node;
+      const firstIndex = view.doc.path(selRange.anchor)?.path[0] ?? 0;
 
       return {
         blockCount: Math.max(blockIds.length, textParts.length > 0 ? 1 : 0),
         firstBlockId: blockIds[0] ?? null,
         label:
           firstBlock && isElementNode(firstBlock)
-            ? formatBlockDescription(firstBlock, startIndex)
+            ? formatBlockDescription(firstBlock, firstIndex)
             : 'Selection',
         preview:
           preview ||
           `${blockIds.length} selected block${blockIds.length === 1 ? '' : 's'}`,
-        selectedText: selectedParts
-          .join('')
-          .replaceAll(/\s+/g, ' ')
-          .trim()
-          .slice(0, 400),
+        selectedText,
       };
     },
     {

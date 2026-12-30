@@ -1,32 +1,25 @@
 import {
-  childrenGet,
-  cloneValue,
-  type ContentSlice,
-  contentSliceFromJSON,
-  type Descendant,
+  chainAt,
   type Editor,
+  elementOf,
   type ElementNode,
   hasPlugin,
+  insertBlocks,
+  isCollapsed,
   isElementNode,
   isTextNode,
+  type NodeJSON,
   type NodeKey,
-  nodesGet,
-  nodesInsert,
-  nodesIsEmpty,
-  nodesReplace,
-  nodeTexts,
   openSpeculativeLane,
-  type Path,
-  pathCompare,
-  pathNext,
-  pathParent,
+  point,
   type Point,
-  pointsEnd,
-  pointsStart,
-  type Range,
-  selectionSet,
+  replace,
+  select,
+  sliceOf,
+  type Slice,
+  span,
+  type Span,
   type SpeculativeLane,
-  type SpeculativeLaneAnchor as SpeculativeAnchorInput,
   type Transaction,
 } from '../../core';
 import type { MarkdownStream } from '../../markdown';
@@ -40,6 +33,19 @@ import {
 } from './aiDraftRuntime.internal';
 import { fillEmptyListItem, landAIOutput } from './aiOutputLanding.internal';
 import type { AIVisibilityLens } from './aiPolicy.internal';
+import {
+  blockAtPath,
+  cloneJsonValue,
+  collectTextLeavesWithPositions,
+  type IndexPath as Path,
+  isInlineElement,
+  isVoidElement,
+  normalizeRoot,
+  pathCompare,
+  pathOfBlock,
+  plainTextOfNode,
+  topLevelBlocks,
+} from './aiTree.internal';
 import type { AILockedBlockRef } from './contracts/selection-context';
 import type { resolvePartialBlockSelection } from './lockedContext.internal';
 
@@ -102,7 +108,7 @@ export type AIDraftSession = Readonly<{
   ) => AIDraftActionResult;
   discard: () => void;
   dispose: () => void;
-  findCommentRange: (match: AIDraftCommentMatch) => Range | null;
+  findCommentRange: (match: AIDraftCommentMatch) => Span | null;
   finish: () => AIDraftActionResult;
   getSnapshot: () => AIDraftSnapshot;
   push: (markdownDelta: string) => AIDraftSnapshot;
@@ -126,16 +132,40 @@ export interface AIDraftMutableState {
 
 export type AIDraftRangeAnchor = Readonly<{
   release: () => void;
-  resolve: (view?: Editor) => Range | null;
+  resolve: () => Span | null;
 }>;
 
+export const createDraftRangeAnchor = (
+  editor: Editor,
+  initial: Span
+): AIDraftRangeAnchor => {
+  let current: Span | null = initial;
+  const unsub = editor.subscribe((receipt) => {
+    if (!current) return;
+    const mapped = receipt.map(current);
+    const next = mapped.pieces[0] ?? null;
+    if (!next || isCollapsed(next)) {
+      current = null;
+    } else {
+      current = next;
+    }
+  });
+  return {
+    release: () => {
+      unsub();
+      current = null;
+    },
+    resolve: () => current,
+  };
+};
+
 export type AIDraftSpeculativeLane = SpeculativeLane<
-  readonly Descendant[],
+  readonly NodeJSON[],
   Readonly<{ authorId: string; kind: 'ai-draft'; mode: AIDraftMode }>
 >;
 
 export const openDetachedDraftSpeculativeLane = (
-  rootView: Editor,
+  editor: Editor,
   targetNodeKeys: readonly NodeKey[],
   pinnedRoot: RootKey | undefined,
   authorId: string,
@@ -143,50 +173,25 @@ export const openDetachedDraftSpeculativeLane = (
 ): AIDraftSpeculativeLane | null => {
   if (mode !== 'detached') return null;
 
-  const targetEntries: Array<readonly [ElementNode, Path]> = [];
+  const blocks = targetNodeKeys
+    .map((key) => elementOf(editor, key))
+    .filter((b): b is NonNullable<typeof b> => b !== null)
+    .toSorted((a, b) => a.at - b.at);
 
-  for (const key of targetNodeKeys) {
-    const entry = nodesGet(rootView, key, {
-      match: isElementNode,
-    });
+  const first = blocks[0];
+  const last = blocks.at(-1);
+  if (!first || !last) return null;
 
-    if (entry && isElementNode(entry[0])) {
-      targetEntries.push([entry[0], entry[1]]);
-    }
-  }
-  targetEntries.sort(([, left], [, right]) => pathCompare(left, right));
-
-  const first = targetEntries[0];
-  const last = targetEntries.at(-1);
-  let anchor: SpeculativeAnchorInput | null = null;
-
-  if (first && last && targetEntries.length > 1) {
-    anchor = {
-      from: first[1],
-      kind: 'blocks',
-      ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
-      to: last[1],
-    };
-  } else if (first) {
-    anchor = {
-      at: first[1],
-      kind: 'block',
-      ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
-    };
-  }
-
-  if (!anchor) return null;
-
+  const root = normalizeRoot(pinnedRoot) ?? first.root;
   try {
     return openSpeculativeLane<
-      readonly Descendant[],
+      readonly NodeJSON[],
       Readonly<{ authorId: string; kind: 'ai-draft'; mode: AIDraftMode }>
-    >(rootView, {
-      anchor,
-      hypothesisTail: [],
+    >(editor, {
+      at: span(first.at, last.end + 1, root),
       meta: Object.freeze({ authorId, kind: 'ai-draft', mode }),
-      onConflict: 'remap',
-      stablePrefix: [],
+      onEdit: 'move',
+      tail: [],
     });
   } catch {
     return null;
@@ -198,18 +203,14 @@ export interface AIDraftSessionCtx {
   readonly anchorKey: NodeKey | null;
   readonly authorId: string;
   readonly baselinePartialBlock: ElementNode | null;
-  readonly baselinePartialRelRange: Readonly<{
-    anchorOffset: number;
-    anchorRelPath: Path;
-    focusOffset: number;
-    focusRelPath: Path;
+  readonly baselinePartialOffsets: Readonly<{
+    end: number;
+    start: number;
   }> | null;
   readonly confinedEditor: Editor | null;
   readonly editor: Editor;
   readonly emit: (patch: Partial<AIDraftSnapshot>) => AIDraftSnapshot;
   readonly expectedLockedRefs: readonly string[];
-  readonly getProposeView: () => Editor | null;
-  readonly getRootView: () => Editor;
   readonly getSnapshot: () => AIDraftSnapshot;
   readonly getStream: () => MarkdownStream | null;
   readonly hasHiddenEditableTarget: (
@@ -217,7 +218,7 @@ export interface AIDraftSessionCtx {
   ) => boolean;
   readonly isCellAnchorCurrent: (cellKey: NodeKey) => boolean;
   readonly isRevisionCurrent: () => boolean;
-  readonly isTargetAnchorCurrent: (view?: Editor) => boolean;
+  readonly isTargetAnchorCurrent: () => boolean;
   readonly lockedBlockKeys: ReadonlyMap<string, NodeKey>;
   readonly mode: AIDraftMode;
   readonly options: AIDraftSessionOptions;
@@ -232,29 +233,14 @@ export interface AIDraftSessionCtx {
   ) => void;
   readonly resetDetachedBuffers: () => void;
   readonly resolveOrderedTargets: (
-    view: Editor
-  ) => Array<readonly [ElementNode, Path]> | null;
-  readonly resolveOrderedTargetsFromNodes: (
-    host: Editor | Transaction
+    host?: Editor | Transaction
   ) => Array<readonly [ElementNode, Path]> | null;
   readonly reviseSpeculativeLane: (
     nodes: Value,
     phase: 'final' | 'streaming'
   ) => void;
-  readonly runProposeUpdate: <T>(
-    proposeView: Editor,
-    fn: (tx: Transaction) => T
-  ) =>
-    | Readonly<{ commit?: unknown; status: 'committed'; value: T }>
-    | Readonly<{ refusal?: unknown; status: 'refused' }>
-    | Readonly<{ status: 'unchanged' }>;
-  readonly runWithOptionalLanePromote: (
-    tx: Transaction,
-    targetView: Editor,
-    performMutation: (activeTx: Transaction) => void
-  ) => void;
   readonly sanitizeDraftOutput: (
-    rawNodes: readonly Descendant[]
+    rawNodes: readonly NodeJSON[]
   ) => Readonly<{ nodes: Value; removedUrls: readonly string[] }>;
   readonly selectionAnchor: AIDraftRangeAnchor | null;
   readonly selectionContainsHiddenBlocks: boolean;
@@ -267,7 +253,6 @@ export interface AIDraftSessionCtx {
     | Readonly<{ entries: Array<readonly [ElementNode, Path]>; ok: true }>
     | Readonly<{ ok: false; result: AIDraftActionResult }>;
   readonly withdrawOwnedChangeGuarded: (
-    proposeView: Editor,
     currentChangeId: string
   ) => 'applied' | 'refused' | 'stale';
 }
@@ -277,7 +262,7 @@ export const EMPTY_DRAFT_NODES: Value = Object.freeze([]);
 export const AI_INTERNAL_REFUSAL_STALE = 'ai-session-internal-stale';
 export const AI_INTERNAL_REFUSAL_HIDDEN = 'ai-session-internal-hidden';
 export const AI_INTERNAL_REFUSAL_LOCKED = 'ai-session-internal-locked';
-export const AI_INTERNAL_REFUSAL_WITHDRAW = 'ai-session-internal-withdraw';
+const AI_INTERNAL_REFUSAL_WITHDRAW = 'ai-session-internal-withdraw';
 
 export type SessionBlockAnchor = Readonly<{
   key: NodeKey;
@@ -285,12 +270,13 @@ export type SessionBlockAnchor = Readonly<{
   revision: string;
 }>;
 
-const readRefusalReason = (record: unknown): string | null =>
-  record &&
-  typeof record === 'object' &&
-  typeof (record as { reason?: unknown }).reason === 'string'
-    ? (record as { reason: string }).reason
-    : null;
+const readRefusalReason = (record: unknown): string | null => {
+  if (!record || typeof record !== 'object') return null;
+  const r = record as { code?: unknown; reason?: unknown };
+  if (typeof r.reason === 'string') return r.reason;
+  if (typeof r.code === 'string') return r.code;
+  return null;
+};
 
 export const mapUpdateRefusal = (
   refusal: unknown,
@@ -401,95 +387,51 @@ export const isInlineBearingBlock = (
   view: Editor,
   node: ElementNode
 ): boolean =>
-  !view.state.schema.isVoid(node) &&
-  !view.state.schema.isInline(node) &&
+  !isVoidElement(view.state, node) &&
+  !isInlineElement(view.state, node) &&
   node.children.length > 0 &&
   node.children.every(
-    (child) => isTextNode(child) || view.state.schema.isInline(child)
+    (child) => isTextNode(child) || isInlineElement(view.state, child)
   );
 
 export const buildPartialReplacementSlice = (
   view: Editor,
   nodes: readonly ElementNode[]
-): ContentSlice => {
+): Slice => {
   const first = nodes[0];
   const last = nodes.at(-1);
   const openStart = first && isInlineBearingBlock(view, first) ? 1 : 0;
   const openEnd = last && isInlineBearingBlock(view, last) ? 1 : 0;
 
-  return contentSliceFromJSON({
-    content: cloneValue(nodes),
-    openEnd,
-    openStart,
-  });
+  return sliceOf(cloneJsonValue(nodes), openStart, openEnd);
 };
 
 export const resolveBlockTextPoint = (
-  view: Editor,
   tx: Transaction,
-  block: ElementNode,
-  blockPath: Path,
+  blockKey: NodeKey,
   targetOffset: number
 ): Point | null => {
-  const textEntries = [...nodeTexts(block)];
+  const blk = elementOf(tx, blockKey);
+  if (!blk) return null;
+  const leaves = collectTextLeavesWithPositions(tx.state, blk);
+  if (leaves.length === 0) return point(blk.start, blk.root);
 
-  if (textEntries.length === 0) return null;
-
-  let remaining = Math.max(0, targetOffset);
-
-  for (let index = 0; index < textEntries.length; index += 1) {
-    const entry = textEntries[index];
-
-    if (!entry) continue;
-
-    const [textNode, relPath] = entry;
-    const path = [...blockPath, ...relPath];
-
-    if (remaining < textNode.text.length) {
-      return { offset: remaining, path };
+  const clamped = Math.max(0, targetOffset);
+  for (const leaf of leaves) {
+    if (clamped >= leaf.start && clamped <= leaf.end) {
+      return point(leaf.pos + (clamped - leaf.start), blk.root);
     }
-    if (remaining === textNode.text.length) {
-      const nextEntry = textEntries[index + 1];
-
-      if (nextEntry) {
-        const nextPath = [...blockPath, ...nextEntry[1]];
-        const parentEntry =
-          nextPath.length > 0 ? nodesGet(tx, pathParent(nextPath)) : undefined;
-        const parentIsVoid =
-          parentEntry &&
-          isElementNode(parentEntry[0]) &&
-          view.state.schema.isVoid(parentEntry[0]);
-
-        if (!parentIsVoid) {
-          return { offset: 0, path: nextPath };
-        }
-      }
-
-      return { offset: textNode.text.length, path };
-    }
-
-    remaining -= textNode.text.length;
   }
-
-  const last = textEntries.at(-1);
-
+  const last = leaves.at(-1);
   return last
-    ? { offset: last[0].text.length, path: [...blockPath, ...last[1]] }
-    : null;
-};
-
-export const extractTextMarks = (
-  node: Readonly<{ text: string }> & Record<string, unknown>
-): Record<string, unknown> => {
-  const { text: _text, ...marks } = node;
-
-  return marks;
+    ? point(last.pos + (last.end - last.start), blk.root)
+    : point(blk.end, blk.root);
 };
 
 const BLANK_DRAFT_TEXT_RE = /^[\s\u00A0\u200B\uFEFF]*$/;
 const TRAILING_LINE_BREAK_RE = /[\r\n]+$/;
 
-export const toElementValue = (nodes: readonly Descendant[]): Value =>
+export const toElementValue = (nodes: readonly NodeJSON[]): Value =>
   nodes.filter((node): node is ElementNode => isElementNode(node));
 
 export const trimTrailingEmptyParagraphs = (
@@ -503,7 +445,7 @@ export const trimTrailingEmptyParagraphs = (
   const isPlainParagraph = (node: ElementNode): boolean =>
     node.type === paragraphType &&
     !isListItem(node) &&
-    !editor.state.schema.isVoid(node);
+    !isVoidElement(editor.state, node);
 
   const isBlankPlainParagraph = (node: ElementNode): boolean =>
     isPlainParagraph(node) &&
@@ -568,19 +510,12 @@ export const readNodeAnchor = (
   view: Editor,
   key: NodeKey
 ): SessionBlockAnchor | null => {
-  const entry = nodesGet(view, key, { match: isElementNode });
+  const blk = elementOf(view, key);
+  if (!blk) return null;
 
-  if (!entry) return null;
-
-  const [node, path] = entry;
-  const revision = JSON.stringify(node);
-  const parentEntry =
-    path.length > 1
-      ? nodesGet(view, pathParent(path), {
-          match: isElementNode,
-        })
-      : undefined;
-  const parentKey = parentEntry ? (view.key(parentEntry[0]) ?? null) : null;
+  const revision = JSON.stringify(blk.node);
+  const ancestors = chainAt(view, point(blk.at, blk.root));
+  const parentKey = ancestors.at(-1)?.key ?? null;
 
   return { key, parentKey, revision };
 };
@@ -594,10 +529,9 @@ export const captureTargetAnchor = (
   const entries: Array<readonly [ElementNode, Path, NodeKey]> = [];
 
   for (const key of targetNodeKeys) {
-    const entry = nodesGet(view, key, { match: isElementNode });
-
-    if (!entry || !isElementNode(entry[0])) return null;
-    entries.push([entry[0], entry[1], key]);
+    const blk = elementOf(view, key);
+    if (!blk) return null;
+    entries.push([blk.node, pathOfBlock(view, blk), key]);
   }
   entries.sort(([, left], [, right]) => pathCompare(left, right));
 
@@ -605,7 +539,6 @@ export const captureTargetAnchor = (
 
   for (const entry of entries) {
     const anchor = readNodeAnchor(view, entry[2]);
-
     if (!anchor) return null;
     anchors.push(anchor);
   }
@@ -615,12 +548,13 @@ export const captureTargetAnchor = (
 
 export const insertAtAnchorInTx = (
   editor: Editor,
-  view: Editor,
   tx: Transaction,
   sanitizedNodes: readonly ElementNode[],
   anchorEntry: readonly [ElementNode, Path] | undefined,
-  selectInserted: boolean
+  selectInserted: boolean,
+  root?: string
 ): void => {
+  const normalizedRoot = normalizeRoot(root);
   const paragraphType = getParagraphType(editor);
   const selectInsertedRange = (firstPath: Path, count: number) => {
     if (!selectInserted || count <= 0) return;
@@ -629,58 +563,62 @@ export const insertAtAnchorInTx = (
       ...firstPath.slice(0, -1),
       (firstPath.at(-1) ?? 0) + count - 1,
     ];
-    const startPoint = pointsStart(tx, firstPath);
-    const endPoint = pointsEnd(tx, lastPath) ?? pointsEnd(tx, firstPath);
+    const firstBlk = blockAtPath(tx, firstPath, normalizedRoot);
+    const lastBlk = blockAtPath(tx, lastPath, normalizedRoot) ?? firstBlk;
 
-    if (startPoint && endPoint) {
-      selectionSet(tx, { anchor: startPoint, focus: endPoint });
-    } else if (endPoint) {
-      selectionSet(tx, { anchor: endPoint, focus: endPoint });
+    if (firstBlk && lastBlk) {
+      select(tx, span(firstBlk.start, lastBlk.end, firstBlk.root));
     }
   };
 
   if (anchorEntry) {
     const [node, path] = anchorEntry;
-    const replaceEmpty =
-      node.type === paragraphType &&
-      nodesIsEmpty(view, node) &&
-      !hasNonWritableAt(view, path);
+    const anchorBlk = blockAtPath(tx, path, normalizedRoot);
+    if (anchorBlk) {
+      const replaceEmpty =
+        node.type === paragraphType &&
+        plainTextOfNode(node).length === 0 &&
+        !hasNonWritableAt(editor, anchorBlk.key);
 
-    if (replaceEmpty) {
-      const landed = cloneValue(
-        isListItem(node)
-          ? landAIOutput(editor, tx, fillEmptyListItem(sanitizedNodes, node), {
-              block: node,
-              kind: 'replaced',
-            })
-          : landAIOutput(editor, tx, sanitizedNodes, {
-              kind: 'line',
-              line: anchorEntry,
-            })
+      if (replaceEmpty) {
+        const landed = cloneJsonValue(
+          isListItem(node)
+            ? landAIOutput(
+                editor,
+                tx,
+                fillEmptyListItem(sanitizedNodes, node),
+                {
+                  block: node,
+                  kind: 'replaced',
+                }
+              )
+            : landAIOutput(editor, tx, sanitizedNodes, {
+                kind: 'line',
+                line: anchorEntry,
+              })
+        );
+
+        replace(tx, anchorBlk.at, anchorBlk.end + 1, anchorBlk.root, landed);
+        selectInsertedRange(path, landed.length);
+        return;
+      }
+
+      const landed = cloneJsonValue(
+        landAIOutput(editor, tx, sanitizedNodes, {
+          block: node,
+          kind: 'kept',
+        })
       );
-
-      nodesReplace(tx, landed, { at: path });
-      selectInsertedRange(path, landed.length);
-
+      const insertPath: Path = [...path.slice(0, -1), (path.at(-1) ?? 0) + 1];
+      insertBlocks(tx, landed, anchorBlk.key, 'after');
+      selectInsertedRange(insertPath, landed.length);
       return;
     }
-
-    const landed = cloneValue(
-      landAIOutput(editor, tx, sanitizedNodes, {
-        block: node,
-        kind: 'kept',
-      })
-    );
-    const insertAt = pathNext(path);
-
-    nodesInsert(tx, landed, { at: insertAt });
-    selectInsertedRange(insertAt, landed.length);
-
-    return;
   }
 
-  const insertAt: Path = [childrenGet(view).length];
-
-  nodesInsert(tx, cloneValue(sanitizedNodes), { at: insertAt });
-  selectInsertedRange(insertAt, sanitizedNodes.length);
+  const tops = topLevelBlocks(tx, normalizedRoot);
+  const insertAtPath: Path = [tops.length];
+  const size = tx.state.doc.size(normalizedRoot);
+  replace(tx, size, size, normalizedRoot, cloneJsonValue(sanitizedNodes));
+  selectInsertedRange(insertAtPath, sanitizedNodes.length);
 };

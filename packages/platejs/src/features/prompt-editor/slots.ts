@@ -1,109 +1,72 @@
 import { extractPromptSlots } from '../../ai/prompt';
 import {
-  childrenGet,
   decorationFacet,
-  type Descendant,
+  type DecorationEntry,
   type Editor,
+  ends,
   getPluginStore,
-  isElementNode,
   isTextNode,
-  type Path,
+  point,
   provide,
-  type Range,
-  rangeEnd,
-  rangeStart,
-  selectionGet,
-  selectionSet,
+  rangeOf,
+  select,
+  selectionOf,
+  span,
+  type Span,
   type StateStore,
 } from '../../core';
-import { comparePoints } from '../../core/clone';
 import type { PromptEditorPluginState } from './runtime';
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 /** Builds the `decorationFacet` highlighting declared `{{slot}}` tokens outside code contexts. */
 export const createPromptSlotDecoration = () =>
   provide(decorationFacet, {
-    pluginKey: 'prompt_editor',
-    decorate: {
-      observe: ({
+    decorate: ({ editor, state, visible }) => {
+      const store = getPluginStore(
         editor,
-        refresh,
-        store,
-      }: {
-        readonly editor: Editor;
-        readonly refresh: (opts?: {
-          readonly nodeKeys?: readonly string[] | 'all';
-        }) => void;
-        readonly store: StateStore<Record<string, unknown>>;
-      }) => {
-        const stopStore = store.subscribe(() => {
-          refresh({ nodeKeys: 'all' });
-        });
-        const stopCommit = editor.subscribe((commit) => {
-          if (!commit.docChanged) return;
-          const currentSlots = store.get('slots') as
-            | readonly unknown[]
-            | undefined;
-          if (currentSlots && currentSlots.length > 0) {
-            refresh({ nodeKeys: 'all' });
+        'prompt_editor'
+      ) as unknown as StateStore<PromptEditorPluginState>;
+      const { isCodeContext, slots } = store.get();
+      if (!slots || slots.length === 0) return [];
+
+      const ranges = visible.length > 0 ? visible : [span(0, state.doc.size())];
+      const decorations: Decoration[] = [];
+      for (const range of ranges) {
+        for (const [, at, node] of state.doc.nodes(range)) {
+          if (!isTextNode(node) || node.text.length === 0) continue;
+          const foundSlots = extractPromptSlots(node.text, slots);
+          for (const slot of foundSlots) {
+            const startPt = point(at.pos + slot.start, at.root);
+            if (isCodeContext(editor, startPt)) continue;
+            decorations.push({
+              kind: 'mark',
+              range: span(at.pos + slot.start, at.pos + slot.end, at.root),
+              spec: {
+                attrs: {
+                  'data-slot-name': slot.name,
+                  'data-slot-token': 'true',
+                },
+                tag: 'span',
+              },
+            });
           }
-        });
-
-        return () => {
-          stopStore();
-          stopCommit();
-        };
-      },
-      read: ({
-        editor,
-        entry: [node, path],
-      }: {
-        readonly editor: Editor;
-        readonly entry: readonly [Descendant, Path];
-      }) => {
-        if (!isTextNode(node) || node.text.length === 0) return [];
-
-        const { isCodeContext, slots } =
-          getPluginStore<PromptEditorPluginState>(
-            editor,
-            'prompt_editor'
-          ).get();
-
-        if (slots.length === 0) return [];
-
-        const foundSlots = extractPromptSlots(node.text, slots);
-
-        if (foundSlots.length === 0) return [];
-
-        const ranges: Array<{
-          attributes: Record<string, string>;
-          key: string;
-          range: Range;
-        }> = [];
-        const pathKey = path.join(',');
-
-        for (let i = 0; i < foundSlots.length; i += 1) {
-          const slot = foundSlots[i];
-
-          if (isCodeContext(editor, { offset: slot.start, path })) {
-            continue;
-          }
-
-          ranges.push({
-            attributes: {
-              'data-slot-name': slot.name,
-              'data-slot-token': 'true',
-            },
-            key: `slot:${pathKey}:${i}:${slot.start}`,
-            range: {
-              anchor: { offset: slot.start, path },
-              focus: { offset: slot.end, path },
-            },
-          });
         }
-
-        return ranges;
-      },
+      }
+      return decorations;
     },
+    observe: ({ editor, refresh }) => {
+      const store = getPluginStore(
+        editor,
+        'prompt_editor'
+      ) as unknown as StateStore<PromptEditorPluginState>;
+      const stopStore = store.subscribe(refresh);
+      return () => {
+        stopStore();
+      };
+    },
+    pluginKey: 'prompt_editor',
   });
 
 /**
@@ -113,68 +76,50 @@ export const createPromptSlotDecoration = () =>
 export function promptEditorJumpSlot(
   editor: Editor,
   options?: Readonly<{ direction?: 'next' | 'prev' }>
-): Readonly<{ name: string; range: Range }> | null {
-  const { isCodeContext, slots } = getPluginStore<PromptEditorPluginState>(
+): Readonly<{ name: string; range: Span }> | null {
+  const store = getPluginStore(
     editor,
     'prompt_editor'
-  ).get();
+  ) as unknown as StateStore<PromptEditorPluginState>;
+  const { isCodeContext, slots } = store.get();
+  if (!slots || slots.length === 0) return null;
 
-  if (slots.length === 0) return null;
-
-  const sel = selectionGet(editor);
-
+  const sel = rangeOf(selectionOf(editor));
   if (!sel) return null;
 
-  const children = childrenGet(editor);
-  const slotRanges: Array<{ name: string; range: Range }> = [];
-
-  for (let b = 0; b < children.length; b += 1) {
-    const block = children[b];
-
-    if (!block || !isElementNode(block)) continue;
-    for (let c = 0; c < block.children.length; c += 1) {
-      const child = block.children[c];
-
-      if (!child || !isTextNode(child)) continue;
-
-      for (const slot of extractPromptSlots(child.text, slots)) {
-        if (isCodeContext(editor, { offset: slot.start, path: [b, c] })) {
-          continue;
-        }
-        slotRanges.push({
-          name: slot.name,
-          range: {
-            anchor: { offset: slot.start, path: [b, c] },
-            focus: { offset: slot.end, path: [b, c] },
-          },
-        });
-      }
+  const slotRanges: Array<{ name: string; range: Span }> = [];
+  for (const [, at, node] of editor.doc.nodes(span(0, editor.doc.size()))) {
+    if (!isTextNode(node) || node.text.length === 0) continue;
+    for (const slot of extractPromptSlots(node.text, slots)) {
+      const startPt = point(at.pos + slot.start, at.root);
+      if (isCodeContext(editor, startPt)) continue;
+      slotRanges.push({
+        name: slot.name,
+        range: span(at.pos + slot.start, at.pos + slot.end, at.root),
+      });
     }
   }
 
   if (slotRanges.length === 0) return null;
 
+  const { from, to } = ends(sel);
   const reverse = options?.direction === 'prev';
-  const caret = reverse ? rangeStart(sel) : rangeEnd(sel);
   const target = reverse
-    ? [...slotRanges]
-        .reverse()
-        .find((s) => comparePoints(s.range.focus, caret) <= 0)
-    : slotRanges.find(
-        (s) =>
-          comparePoints(s.range.anchor, caret) >= 0 &&
-          !(
-            comparePoints(s.range.anchor, rangeStart(sel)) === 0 &&
-            comparePoints(s.range.focus, rangeEnd(sel)) === 0
-          )
-      );
+    ? [...slotRanges].reverse().find((s) => ends(s.range).to <= from)
+    : slotRanges.find((s) => {
+        const se = ends(s.range);
+        return se.from >= to && !(se.from === from && se.to === to);
+      });
 
   if (!target) return null;
 
-  if (!editor.state.readOnly) {
-    editor.update({ history: 'skip' }, (tx) => {
-      selectionSet(tx, target.range);
-    });
+  if (!editor.readOnly) {
+    editor.update(
+      (tx) => {
+        select(tx, target.range);
+      },
+      { save: false }
+    );
   }
 
   return target;

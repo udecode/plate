@@ -1,17 +1,11 @@
-import type { ChangeSet } from '../../../core/contracts';
-import type { Commit, Descendant, NodeKey, Point } from '../../../core/types';
-import type {
-  BlockBreak,
-  BreakSlot,
-  FragmentPort,
-  VerticalCrossContext,
-} from '../../../dom/contracts';
-import { setRuntimeStyle } from '../../../dom/dom-tree';
-import { fromDOMPoint } from '../../../dom/input/points';
-import { caretPointFromCoords } from '../../../dom/pointer';
-import { readDOMSelectionRange } from '../../../dom/selection-writes';
+import type { Editor, NodeJSON, NodeKey, Point, Receipt } from '../../../core';
+import { mountedOf } from '../../../dom';
 import type { FlowLineBreakPlan } from '../../../pagination/solver';
-import { resolveZoom } from './dom-helpers';
+import {
+  readSelectionRangeSafe,
+  resolveZoom,
+  setRuntimeStyle,
+} from './dom-helpers';
 import {
   CHILD_GAP_ATTR,
   CUT_ATTR,
@@ -23,6 +17,39 @@ import {
 } from './line-metrics';
 
 export { probeBlockLineMetrics, type ProbedBlockLines } from './line-metrics';
+
+interface BlockBreak {
+  readonly advance: number;
+  readonly hyphen: boolean;
+  readonly offset: number;
+}
+
+interface BreakSlot {
+  readonly breaks: readonly BlockBreak[];
+  readonly host: HTMLElement;
+  readonly key: string;
+}
+
+interface VerticalCrossContext {
+  readonly editable: HTMLElement;
+  readonly forward: boolean;
+  readonly goalX: number;
+  readonly point: Point;
+  readonly root: string;
+}
+
+interface FragmentPort {
+  readonly breaksOf: (key: string) => readonly BlockBreak[] | undefined;
+  readonly crossVertical: (ctx: VerticalCrossContext) => Point | null;
+  readonly destroy: () => void;
+  readonly mapCommit: (receipt: Receipt) => void;
+  readonly write: (
+    next: ReadonlyMap<string, readonly BlockBreak[]>,
+    docVersion: number
+  ) =>
+    | Readonly<{ deferred: readonly string[]; status: 'applied' }>
+    | Readonly<{ status: 'stale' }>;
+}
 
 interface ActiveBand {
   cutY: number;
@@ -60,6 +87,17 @@ const clearLeafExclusion = (el: HTMLElement) => {
 const clearChildGap = (el: HTMLElement) => {
   el.removeAttribute(CHILD_GAP_ATTR);
   setRuntimeStyle(el, 'pagination', { '--editor-child-gap': null });
+};
+
+const mapOffset = (
+  offset: number,
+  editAt: number,
+  removedLen: number,
+  insertedLen: number
+): number => {
+  if (offset <= editAt) return offset;
+  if (offset >= editAt + removedLen) return offset + insertedLen - removedLen;
+  return editAt + insertedLen;
 };
 
 const writeBandPolygon = (
@@ -282,11 +320,12 @@ function applyExclusionsToDom(
 }
 
 interface CreateFragmentPortOptions {
-  readonly getBlock?: (index: number) => Descendant | null;
-  readonly getBlockElement?: (key: NodeKey) => HTMLElement | null;
-  readonly getBlockTextLength?: (key: NodeKey) => number | undefined;
+  readonly editor?: Editor | null;
+  readonly getBlock?: (index: number) => NodeJSON | null;
+  readonly getBlockElement?: (key: string) => HTMLElement | null;
+  readonly getBlockTextLength?: (key: string) => number | undefined;
   readonly getDocVersion?: () => number;
-  readonly isBlockComposing?: (key: NodeKey) => boolean;
+  readonly isBlockComposing?: (key: string) => boolean;
   readonly resolveBlockKeyByIndex?: (index: number) => NodeKey | undefined;
   readonly root?: string;
 }
@@ -317,15 +356,12 @@ export interface FragmentPortRuntime extends FragmentPort {
   ) => void;
   readonly clearAll: () => void;
   readonly consumeDeferredKeys: () => readonly string[];
-  readonly getTotalBreakHeight: (key: NodeKey) => number;
+  readonly getTotalBreakHeight: (key: string) => number;
   readonly hasActiveExclusions: () => boolean;
   readonly releaseBlock: (key: string) => void;
   readonly reprojectSlot: (key: string, blockEl: HTMLElement) => boolean;
   readonly slots: () => readonly BreakSlot[];
 }
-
-const mapOffset = (off: number, at: number, rem: number, ins: number) =>
-  off <= at ? off : rem > 0 && off < at + rem ? at + ins : off - rem + ins;
 
 const sanitizeBreaks = (
   breaks: readonly BlockBreak[],
@@ -342,11 +378,10 @@ const sanitizeBreaks = (
 export function createFragmentPort(
   options: CreateFragmentPortOptions = {}
 ): FragmentPortRuntime {
-  const breaksByKey = new Map<NodeKey, readonly BlockBreak[]>();
+  const breaksByKey = new Map<string, readonly BlockBreak[]>();
   const projections = new Map<string, ActiveBlockProjection>();
   const cachedPlans = new Map<string, CachedExclusionPlan>();
   const deferredKeys = new Set<string>();
-  const rootName = options.root ?? 'main';
   let localDocVersion = 0;
 
   const clearProj = (keyStr: string) => {
@@ -357,89 +392,68 @@ export function createFragmentPort(
     projections.delete(keyStr);
   };
 
-  const setKeyBreaks = (key: NodeKey, next: readonly BlockBreak[]) => {
+  const setKeyBreaks = (key: string, next: readonly BlockBreak[]) => {
     const cleaned = sanitizeBreaks(next, options.getBlockTextLength?.(key));
     if (cleaned.length === 0) {
       breaksByKey.delete(key);
-      cachedPlans.delete(String(key));
-      clearProj(String(key));
+      cachedPlans.delete(key);
+      clearProj(key);
     } else breaksByKey.set(key, cleaned);
   };
 
-  const mapCommit = (commit: Commit | ChangeSet) => {
+  const mapCommit = (receipt: Receipt) => {
     localDocVersion += 1;
     if (breaksByKey.size === 0) return;
-    if ('effects' in commit && !('steps' in commit)) {
-      for (const eff of commit.effects) {
-        if ('tombstones' in eff && eff.tombstones) {
-          for (const k of eff.tombstones) {
-            breaksByKey.delete(k);
-            clearProj(String(k));
-          }
-        }
+    const raw = receipt as unknown as Readonly<{
+      after?: Receipt['after'];
+      dirty?: Receipt['dirty'];
+      steps?: ReadonlyArray<
+        Readonly<{
+          insert?: string;
+          kind?: string;
+          offset?: number;
+          path?: readonly number[];
+          removed?: string;
+        }>
+      >;
+    }>;
+    if (Array.isArray(raw.steps)) {
+      for (const step of raw.steps) {
         if (
-          eff.unit === 'utf16' &&
-          eff.before &&
-          eff.after &&
-          typeof eff.owner !== 'string'
+          step.kind === 'spliceText' &&
+          Array.isArray(step.path) &&
+          step.path.length >= 1 &&
+          typeof step.offset === 'number'
         ) {
-          const cur = breaksByKey.get(eff.owner);
-          if (cur) {
-            const beforeFrom = eff.before.from;
-            const rem = Math.max(0, eff.before.to - beforeFrom);
-            const ins = Math.max(0, eff.after.to - eff.after.from);
+          const key = options.resolveBlockKeyByIndex?.(step.path[0]);
+          const cur = key ? breaksByKey.get(key) : undefined;
+          if (key && cur) {
+            const removedLen =
+              typeof step.removed === 'string' ? step.removed.length : 0;
+            const insertedLen =
+              typeof step.insert === 'string' ? step.insert.length : 0;
             setKeyBreaks(
-              eff.owner,
+              key,
               cur.map((b) => ({
                 ...b,
-                offset: mapOffset(b.offset, beforeFrom, rem, ins),
+                offset: mapOffset(
+                  b.offset,
+                  step.offset,
+                  removedLen,
+                  insertedLen
+                ),
               }))
             );
           }
-        } else if (eff.unit === 'children' || eff.unit === 'move') {
-          for (const [k, v] of Array.from(breaksByKey)) setKeyBreaks(k, v);
         }
       }
-      return;
     }
-    for (const step of commit.steps) {
-      if ('root' in step && step.root !== undefined && step.root !== rootName) {
-        continue;
-      }
-      const key =
-        'path' in step && step.path.length >= 1
-          ? options.resolveBlockKeyByIndex?.(step.path[0])
-          : undefined;
-      if (step.kind === 'spliceText' && key) {
-        const cur = breaksByKey.get(key);
-        if (cur) {
-          setKeyBreaks(
-            key,
-            cur.map((b) => ({
-              ...b,
-              offset: mapOffset(
-                b.offset,
-                step.offset,
-                step.removed.length,
-                step.insert.length
-              ),
-            }))
-          );
-        }
-      } else if (step.kind === 'splitNode' && key) {
-        const cur = breaksByKey.get(key);
-        const splitPos =
-          step.path.length === 1 ? step.position : Number.POSITIVE_INFINITY;
-        if (cur) {
-          setKeyBreaks(
-            key,
-            cur.filter((b) => b.offset < splitPos)
-          );
-        }
-      } else if (step.kind === 'joinNodes' && key) {
-        setKeyBreaks(key, []);
-      } else if (step.kind === 'spliceChildren' && step.path.length === 0) {
-        for (const [k, v] of Array.from(breaksByKey)) setKeyBreaks(k, v);
+    if (!raw.dirty || !raw.after) return;
+    for (const key of raw.dirty) {
+      if (!raw.after.doc.node(key)) {
+        breaksByKey.delete(String(key));
+        cachedPlans.delete(String(key));
+        clearProj(String(key));
       }
     }
   };
@@ -587,7 +601,7 @@ export function createFragmentPort(
         onBeforeBlock(Number.POSITIVE_INFINITY, carry);
       }
     },
-    breaksOf: (key: NodeKey) => breaksByKey.get(key),
+    breaksOf: (key: string) => breaksByKey.get(key),
     clearAll,
     consumeDeferredKeys: () => {
       if (deferredKeys.size === 0) return [];
@@ -596,9 +610,9 @@ export function createFragmentPort(
       return out;
     },
     crossVertical: (ctx: VerticalCrossContext): Point | null => {
-      if (projections.size === 0 || !options.getBlock) return null;
+      if (projections.size === 0 || !options.editor) return null;
       const win = ctx.editable.ownerDocument?.defaultView ?? null;
-      const range = readDOMSelectionRange(win?.getSelection() ?? null, 0);
+      const range = readSelectionRangeSafe(win?.getSelection() ?? null);
       if (!range) return null;
       const caretRect = range.getBoundingClientRect();
       if (
@@ -636,21 +650,16 @@ export function createFragmentPort(
         }
       }
       if (!found) return null;
-      const hit = caretPointFromCoords(
-        ctx.editable.ownerDocument,
-        ctx.goalX,
-        ctx.forward
-          ? targetBottom + lineStep * 0.5
-          : targetTop - lineStep * 0.5,
-        ctx.editable
-      );
-      return hit
-        ? fromDOMPoint(ctx.editable, options.getBlock, hit.node, hit.offset)
-        : null;
+      const root = ctx.root === 'main' ? undefined : ctx.root;
+      const mounted = mountedOf(options.editor, { root });
+      const targetY = ctx.forward
+        ? targetBottom + lineStep * 0.5
+        : targetTop - lineStep * 0.5;
+      return mounted?.view.hit(ctx.goalX, targetY) ?? null;
     },
     destroy: clearAll,
-    getTotalBreakHeight: (key: NodeKey): number => {
-      const proj = projections.get(String(key));
+    getTotalBreakHeight: (key: string): number => {
+      const proj = projections.get(key);
       if (proj) return proj.totalAdvance;
       const list = breaksByKey.get(key);
       return list
@@ -713,7 +722,7 @@ export function createFragmentPort(
       ) {
         return { status: 'stale' as const };
       }
-      const deferred: NodeKey[] = [];
+      const deferred: string[] = [];
       for (const [k, raw] of next) {
         if (options.isBlockComposing?.(k)) deferred.push(k);
         else setKeyBreaks(k, raw);

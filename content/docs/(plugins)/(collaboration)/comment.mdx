@@ -50,9 +50,9 @@ Load thread rows from your tables and the anchors saved with the matching docume
 ```tsx title="components/editor/comments-editor.tsx" showLineNumbers
 "use client";
 
-import type { InitialValue } from "platejs";
+import type { DocumentJSON } from "platejs";
 import type { CommentAnchors, CommentThread } from "platejs/comments";
-import { CommentsPlugin } from "platejs/comments/react";
+import { CommentsPlugin } from "platejs/comments";
 import { EditorRoot, useCreateEditor } from "platejs/react";
 
 import { BasicBlocksKit } from "@/components/editor/basic-blocks";
@@ -67,7 +67,7 @@ import {
 } from "@/components/editor/user-directory";
 
 export function CommentsEditor({ value, anchors, threads, users, userId }: {
-  value: InitialValue;
+  value: DocumentJSON;
   anchors: CommentAnchors;
   threads: readonly CommentThread[];
   users: Record<string, UserProfile>;
@@ -155,7 +155,7 @@ Thread records and private anchors belong to the shared editor model. Each view 
 Read placement through the exact view's plugin API. In this example, `editor` is the view that will use the returned coordinates; React UI can obtain its mounted editor with `useEditor()`:
 
 ```ts
-import { selectionSet } from 'platejs';
+import { select } from 'platejs';
 import { commentsAttachment, commentsGetThread } from 'platejs/comments';
 
 export function selectCommentThread(threadId: string) {
@@ -164,7 +164,7 @@ export function selectCommentThread(threadId: string) {
 
   if (attachment?.type === 'range' && attachment.status === 'attached') {
     editor.update((tx) => {
-      selectionSet(tx, attachment.range);
+      select(tx, attachment.range);
     });
   }
 
@@ -233,7 +233,7 @@ Only the mounted page resolves targets. **Show in document** works only for an a
 Comments keeps each conversation in two parts. The thread row holds what people wrote. Store it in your own tables and change it through `mutate`. The anchor describes where the thread sits using stable block IDs, character offsets, quote text with surrounding context, and the document revision. Save `commentsAnchors(editor)` alongside the document revision:
 
 ```ts
-import { type EditorDocumentValue, valueGet } from 'platejs';
+import { type DocumentJSON, valueOf } from 'platejs';
 import { type CommentAnchors, commentsAnchors } from 'platejs/comments';
 
 export async function saveRevision(
@@ -243,7 +243,7 @@ export async function saveRevision(
     put: (
       revision: {
         commentAnchors: CommentAnchors;
-        document: EditorDocumentValue;
+        document: DocumentJSON;
         revisionId: string;
       },
       options: { ifMatch: string }
@@ -252,7 +252,7 @@ export async function saveRevision(
 ) {
   const revision = {
     commentAnchors: commentsAnchors(editor),
-    document: valueGet(editor),
+    document: valueOf(editor),
     revisionId,
   };
 
@@ -333,14 +333,14 @@ Anchors stay readable in every React layout and passive effect cleanup when the 
 export function useSaveCommentsOnUnmount(
   queueSave: (payload: {
     commentAnchors: CommentAnchors;
-    document: EditorDocumentValue;
+    document: DocumentJSON;
   }) => void
 ) {
   React.useEffect(
     () => () => {
       queueSave({
         commentAnchors: commentsAnchors(editor),
-        document: valueGet(editor),
+        document: valueOf(editor),
       });
     },
     [queueSave]
@@ -355,7 +355,7 @@ For an explicit full-document import, construct the complete replacement editor 
 ```ts
 import {
   type Editor,
-  type EditorDocumentValue,
+  type DocumentJSON,
   type Plugin,
   createEditor,
 } from 'platejs';
@@ -366,7 +366,7 @@ import {
 } from 'platejs/comments';
 
 export function importDocumentWithComments(
-  importedDocument: EditorDocumentValue,
+  importedDocument: DocumentJSON,
   documentPlugins: readonly Plugin[],
   upserts: readonly CommentRemoteUpsert[],
   setEditor: (next: Editor) => void
@@ -426,11 +426,11 @@ Comments publishes only after commit. Rejection, abort, or a thrown error preser
 Comments records each thread, reply, edit, and resolution as the author of the editor or view the action runs through. To comment as someone other than the editor's user, such as an AI, run the action through a view that names that author:
 
 ```ts
-import { type Range, createView } from 'platejs';
+import { type Span, createBranch } from 'platejs';
 import { type CommentBodyValue, commentsCreateThread } from 'platejs/comments';
 
-export async function commentAsAi(body: CommentBodyValue, range: Range) {
-  const ai = createView(editor, { authorId: 'ai' });
+export async function commentAsAi(body: CommentBodyValue, range: Span) {
+  const ai = createBranch(editor, { userId: 'ai' });
 
   await commentsCreateThread(ai, {
     body,
@@ -496,7 +496,7 @@ export function applyServerCommentUpdate(
 
 - **Monotonic versions and tombstones:** Assign an increasing integer `version` per thread on the server. `applyRemote` ignores stale upserts and stale deletes whose `version` is older than local state or a recorded delete tombstone.
 - **Echo reconciliation:** Include the initiating `mutationId` on echoed broadcasts. If the local `mutate` call is still in flight, `applyRemote` buffers the matching echo so local completion applies cleanly without tripping stale checks or breaking undo replay.
-- **Snapshot hydration and re-verification:** If an upsert's anchor references blocks that have not yet arrived over sync, Comments keeps the raw anchor and attaches it lazily when its block IDs, a `replace` commit, or a sync snapshot commit (`collaboration-snapshot`) arrives. On a sync snapshot commit, Comments also re-verifies touched live anchors against their saved quotes, rebinding moved blocks and demoting unmatched anchors to unresolved rather than painting them onto unrelated text. Applications using `platejs/sync` with external storage can push comment upserts and deletes from `mutate` through `server.broadcast` and feed them into `applyRemote` through `syncSubscribeEvent`, including for peers with read-only document access.
+- **Snapshot hydration and re-verification:** If an upsert's anchor references blocks that have not yet arrived over sync, Comments keeps the raw anchor and attaches it lazily when its block IDs, a `replace` commit, or a sync snapshot commit (`collaboration-snapshot`) arrives. On a sync snapshot commit, Comments also re-verifies touched live anchors against their saved quotes, rebinding moved blocks and demoting unmatched anchors to unresolved rather than painting them onto unrelated text. Applications using `platejs/sync` with external storage can push comment upserts and deletes from `mutate` through room broadcasts and feed them into `applyRemote`, including for peers with read-only document access.
 
 #### Built-in CRDT sync
 
@@ -504,7 +504,7 @@ Configure `CommentsPlugin` on the client editor and `CommentsPlugin` on the `Syn
 
 ```tsx
 import { CommentsPlugin as CoreCommentsPlugin } from "platejs/comments";
-import { CommentsPlugin } from "platejs/comments/react";
+import { CommentsPlugin } from "platejs/comments";
 
 const clientComments = CommentsPlugin.configure({
   initialState: {
@@ -544,7 +544,7 @@ npm install platejs
 
 ```ts
 import {
-  type EditorDocumentValue,
+  type DocumentJSON,
   ParagraphPlugin,
   createEditor,
 } from 'platejs';
@@ -555,7 +555,7 @@ import {
 } from 'platejs/comments';
 
 export function createHeadlessCommentEditor(
-  revision: { commentAnchors: CommentAnchors; document: EditorDocumentValue },
+  revision: { commentAnchors: CommentAnchors; document: DocumentJSON },
   threads: readonly CommentThread[]
 ) {
   return createEditor({
@@ -580,7 +580,7 @@ For stored documents with inline comment properties, see [Import comment annotat
 Before loading documents that contain `comment`, `comment_*`, `comment_draft`, or `commentTransient` properties, run `extractLegacyCommentRanges` and pass its document and ranges to one `migrateDocument` call:
 
 ```ts
-import type { Descendant } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import {
   type DocumentMigrations,
   extractLegacyCommentRanges,
@@ -588,7 +588,7 @@ import {
 } from 'platejs/migrations';
 
 export function migrateLegacyComments(
-  legacyDocument: readonly Descendant[],
+  legacyDocument: readonly NodeJSON[],
   storedThreads: readonly { id: string }[],
   migrations: DocumentMigrations
 ) {

@@ -1,25 +1,26 @@
 import {
-  childrenGet,
+  type Block,
+  blocksIn,
+  defineCommand,
   type Editor,
+  editorOf,
+  elementOf,
   type ElementNode,
   getPluginStore,
   isElementNode,
-  ListSet,
-  lastCommitGet,
-  type Location,
-  nodeGet,
+  type Json,
   type NodeKey,
-  nodesBlocks,
-  type Path,
   pluginOptions,
-  type Selection as CoreSelection,
-  selectionGet,
+  selectionOf,
+  type Span,
   type Transaction,
+  valueOf,
 } from '../../core';
-import { runCommandWithBase } from '../../core/command';
-import { EDITOR_INTERNALS, getRawSession } from '../../core/commit-pipeline';
-import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
-import { getSelectionRoot } from '../basic-styles/selection';
+import {
+  type BlockUpsertOptions,
+  isTransactionTarget,
+  runBlockUpdate,
+} from '../basic/block-utils';
 import { createIndentTxActions } from './indent-commands';
 import { createListUpdateActions } from './list-update';
 import {
@@ -27,7 +28,7 @@ import {
   type ListMarker,
   normalizeElementListKind,
 } from './markers';
-import { advanceListIndex, listMarkerCache, readListMarker } from './numbering';
+import { readListMarker, readListMarkerInDoc } from './numbering';
 
 /** Options for querying whether the active selection is inside a list item. */
 export interface ListActiveOptions {
@@ -37,13 +38,13 @@ export interface ListActiveOptions {
 
 /** Options for clearing list metadata from targeted blocks. */
 export interface ListClearOptions {
-  readonly at?: unknown;
+  readonly at?: NodeKey | Span;
   readonly preserveProps?: boolean;
 }
 
 /** Options for continuing a numbered list from its preceding sibling run. */
 export interface ListContinueOptions {
-  readonly at?: unknown;
+  readonly at?: NodeKey | Span;
 }
 
 /** Node properties accepted when inserting a new list block. */
@@ -51,7 +52,7 @@ export interface ListInsertProps {
   readonly checked?: boolean;
   readonly indent?: number;
   readonly type?: string;
-  readonly [key: string]: unknown;
+  readonly [key: string]: Json | undefined;
 }
 
 /** Node properties accepted when upserting a list block. */
@@ -60,27 +61,21 @@ export interface ListUpsertProps {
   readonly indent?: number;
   readonly listType?: 'bulleted' | 'numbered' | 'task' | (string & {});
   readonly type?: 'bulleted' | 'numbered' | 'task' | (string & {});
-  readonly [key: string]: unknown;
+  readonly [key: string]: Json | undefined;
 }
 
 /** Placement options for inserting or upserting a list block. */
-export interface ListInsertOptions {
-  readonly after?: Location | NodeKey;
-  readonly at?: Location | NodeKey;
-  readonly before?: Location | NodeKey;
-  readonly replaceEmpty?: boolean;
-  readonly root?: string;
-  readonly select?: boolean;
-}
+export interface ListInsertOptions extends BlockUpsertOptions {}
 
 /** Options for restarting numbering on targeted ordered list blocks. */
 export interface ListRestartOptions {
-  readonly at?: unknown;
+  readonly at?: NodeKey | Span;
   readonly start?: number;
 }
 
 /** Properties accepted when updating list formatting on targeted blocks. */
 export interface ListSetProps {
+  readonly at?: NodeKey | Span;
   readonly checked?: boolean;
   readonly indent?: number;
   readonly levels?: unknown;
@@ -91,7 +86,7 @@ export interface ListSetProps {
 
 /** Options for toggling list membership on targeted blocks. */
 export interface ListToggleOptions {
-  readonly at?: Path | CoreSelection;
+  readonly at?: NodeKey | Span;
   readonly type?: string;
 }
 
@@ -99,24 +94,22 @@ type ListStoreSnapshot = Readonly<{
   defaultLevelStyles?: DefaultListStyleScheme;
 }>;
 
-const LIST_STORE_GETTERS =
-  /*#__PURE__*/
-  new WeakMap<object, () => ListStoreSnapshot | undefined>();
+const LIST_STORE_GETTERS = new WeakMap<
+  Editor,
+  () => ListStoreSnapshot | undefined
+>();
 
-const INDENT_STORE_GETTERS =
-  /*#__PURE__*/
-  new WeakMap<object, () => unknown>();
+const INDENT_STORE_GETTERS = new WeakMap<Editor, () => unknown>();
 
 /** Registers a live list store getter for `editor` during plugin activation. */
 export function registerListStoreGetter(
   editor: Editor,
   getter: () => ListStoreSnapshot | undefined
 ): () => void {
-  const session = getRawSession(editor);
-  LIST_STORE_GETTERS.set(session, getter);
+  LIST_STORE_GETTERS.set(editor, getter);
   return () => {
-    if (LIST_STORE_GETTERS.get(session) === getter) {
-      LIST_STORE_GETTERS.delete(session);
+    if (LIST_STORE_GETTERS.get(editor) === getter) {
+      LIST_STORE_GETTERS.delete(editor);
     }
   };
 }
@@ -126,29 +119,22 @@ export function registerIndentStoreGetter(
   editor: Editor,
   getter: () => unknown
 ): () => void {
-  const session = getRawSession(editor);
-  INDENT_STORE_GETTERS.set(session, getter);
+  INDENT_STORE_GETTERS.set(editor, getter);
   return () => {
-    if (INDENT_STORE_GETTERS.get(session) === getter) {
-      INDENT_STORE_GETTERS.delete(session);
+    if (INDENT_STORE_GETTERS.get(editor) === getter) {
+      INDENT_STORE_GETTERS.delete(editor);
     }
   };
 }
 
 /** Resolves the active indent store/options snapshot for `editor`. */
 export function getIndentStoreOptions(editor: Editor): unknown {
-  const fromStore = INDENT_STORE_GETTERS.get(getRawSession(editor))?.();
+  const fromStore = INDENT_STORE_GETTERS.get(editor)?.();
   if (fromStore !== undefined) return fromStore;
-  const liveStore = getPluginStore<Record<string, unknown>>(
-    editor,
-    'indent'
-  ).get();
-  const opts = pluginOptions<Record<string, unknown>>(editor, 'indent');
+  const liveStore = getPluginStore(editor, 'indent').get();
+  const opts = pluginOptions(editor, 'indent');
   return {
     ...opts,
-    ...(opts?.initialState && typeof opts.initialState === 'object'
-      ? opts.initialState
-      : {}),
     ...liveStore,
   };
 }
@@ -156,116 +142,99 @@ export function getIndentStoreOptions(editor: Editor): unknown {
 /** Decreases indentation on the current selection or target block in `target`. */
 export function indentDecrease(
   target: Editor | Transaction,
-  opts?: Readonly<{ at?: unknown; root?: string }>
+  opts?: Readonly<{ at?: NodeKey | Span; root?: string }>
 ): boolean {
-  const decreaseArg = opts;
-  if (!('tx' in target)) {
-    const editor = resolveListTxEditor(target);
-    if (!editor) return false;
-    return createIndentTxActions(target, () =>
-      getIndentStoreOptions(editor)
-    ).decrease(decreaseArg);
-  }
-  let ok = false;
-  const committed = target.tx((tx) => {
-    ok = createIndentTxActions(tx, () =>
-      getIndentStoreOptions(target)
-    ).decrease(decreaseArg);
-  });
-  return committed !== null && ok;
+  return runBlockUpdate(target, (tx, editor) =>
+    createIndentTxActions(tx, () => getIndentStoreOptions(editor)).decrease(
+      opts
+    )
+  );
 }
 
 function resolveListDefaultLevelStyles(
   editor: Editor
 ): DefaultListStyleScheme | undefined {
   const fromStore =
-    LIST_STORE_GETTERS.get(getRawSession(editor))?.() ??
-    getPluginStore<ListStoreSnapshot>(editor, 'list').get();
+    LIST_STORE_GETTERS.get(editor)?.() ?? getPluginStore(editor, 'list').get();
   if (fromStore && 'defaultLevelStyles' in fromStore) {
-    return fromStore.defaultLevelStyles;
+    return fromStore.defaultLevelStyles as DefaultListStyleScheme | undefined;
   }
   const opts = pluginOptions<
-    Readonly<{
-      defaultLevelStyles?: DefaultListStyleScheme;
-      initialState?: ListStoreSnapshot;
-    }>
+    Readonly<{ defaultLevelStyles?: DefaultListStyleScheme }>
   >(editor, 'list');
-  return opts?.initialState?.defaultLevelStyles ?? opts?.defaultLevelStyles;
+  return opts?.defaultLevelStyles;
 }
 
-const resolveListTxEditor = (tx: Transaction): Editor | undefined =>
-  (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
-  (getTxDraft(tx)?.params.editor as Editor | undefined);
-
 function buildListTxActions(tx: Transaction, editor: Editor) {
-  const storeShim = {
-    get: (): ListStoreSnapshot => ({
-      defaultLevelStyles: resolveListDefaultLevelStyles(editor),
-    }),
-  };
-  return createListUpdateActions({ editor, store: storeShim, tx });
+  return createListUpdateActions({
+    editor,
+    store: {
+      get: () => ({
+        defaultLevelStyles: resolveListDefaultLevelStyles(editor),
+      }),
+    },
+    tx,
+  });
 }
 
 function runListTxOp(
   target: Editor | Transaction,
   op: (actions: ReturnType<typeof createListUpdateActions>) => boolean
 ): boolean {
-  if (!('tx' in target)) {
-    const editor = resolveListTxEditor(target);
-    if (!editor) return false;
-    return op(buildListTxActions(target, editor));
-  }
-  let result = false;
-  const commit = target.tx((tx) => {
-    result = op(buildListTxActions(tx, target));
-  });
-  if (
-    commit === null &&
-    EDITOR_INTERNALS.get(target)?.getLastRefusal?.() !== undefined
-  ) {
-    return false;
-  }
-  return result;
+  return runBlockUpdate(target, (tx, editor) =>
+    op(buildListTxActions(tx, editor))
+  );
 }
+
+/** Command applying list formatting properties to targeted blocks. */
+const ListSet =
+  /*#__PURE__*/
+  defineCommand<ListSetProps | undefined>('list.set', (tx, props) =>
+    buildListTxActions(tx, editorOf(tx)).set(props)
+  );
 
 /** Resolves the computed list marker (label, ordinal, CSS style) for a list block in `target`. */
 export function listMarker(
   target: Editor | Transaction,
-  at: unknown,
+  at: NodeKey | ElementNode,
   root?: string,
   defaultLevelStylesOverride?: DefaultListStyleScheme
 ): ListMarker | undefined {
-  let targetEl: ElementNode | null = null;
-  if (Array.isArray(at)) {
-    const n = nodeGet(target, at as Path, root);
-    if (n && isElementNode(n)) targetEl = n;
-  } else if (at && typeof at === 'object' && isElementNode(at)) {
-    targetEl = at;
-  }
+  const editor = isTransactionTarget(target) ? editorOf(target) : target;
+  const defaultLevelStyles =
+    defaultLevelStylesOverride ?? resolveListDefaultLevelStyles(editor);
+  const direct = readListMarkerInDoc(
+    target.state.doc,
+    at,
+    root,
+    defaultLevelStyles
+  );
+  if (direct) return direct;
+
+  const targetEl =
+    typeof at === 'string'
+      ? (elementOf(target, at)?.node ?? null)
+      : isElementNode(at)
+        ? at
+        : null;
   if (!targetEl) return undefined;
   const kind = normalizeElementListKind(targetEl);
   if (!kind) return undefined;
 
-  const editor =
-    typeof (target as Transaction).setNodeProps === 'function'
-      ? ((target as unknown as Record<symbol, Editor | undefined>)[
-          TX_SURFACE_EDITOR
-        ] ?? (getTxDraft(target as Transaction).params.editor as Editor))
-      : (target as Editor);
-  const children = childrenGet(target, root);
-  if (!listMarkerCache.has(children)) {
-    const commit = lastCommitGet(editor);
-    if (commit?.after.children === children) advanceListIndex(commit);
-  }
-  const defaultLevelStyles =
-    defaultLevelStylesOverride ?? resolveListDefaultLevelStyles(editor);
+  const doc = valueOf(target);
+  const children =
+    root && doc.roots && Object.hasOwn(doc.roots, root)
+      ? (doc.roots[root] ?? [])
+      : root
+        ? []
+        : doc.children;
   return readListMarker(children, targetEl, defaultLevelStyles);
 }
 
 /** Returns the 1-based list ordinal for a list block in `target`, if numbered. */
 export function listOrdinal(
   target: Editor | Transaction,
-  at: unknown,
+  at: NodeKey | ElementNode,
   root?: string
 ): number | undefined {
   return listMarker(target, at, root)?.ordinal;
@@ -277,21 +246,14 @@ export function listIsActive(
   opts?: ListActiveOptions,
   defaultLevelStylesOverride?: DefaultListStyleScheme
 ): boolean {
-  const sel = selectionGet(editor);
-  if (!sel) return false;
-  const root = getSelectionRoot(sel);
-  const blocks: readonly ElementNode[] =
-    sel.kind === 'node'
-      ? sel.paths
-          .map((p) => nodeGet(editor, p, root))
-          .filter((n): n is ElementNode => Boolean(n && isElementNode(n)))
-      : nodesBlocks(editor, {
-          at: sel,
-          mode: 'lowest',
-          root,
-        })
-          .map(([block]) => block)
-          .filter((n): n is ElementNode => isElementNode(n));
+  const sel = selectionOf(editor);
+  const nodeBlocks: Block[] =
+    sel?.kind === 'node'
+      ? sel.keys
+          .map((key) => elementOf(editor, key))
+          .filter((b): b is Block => b !== null)
+      : [];
+  const blocks = [...nodeBlocks, ...blocksIn(editor)];
   if (blocks.length === 0) return false;
   const wantedType = opts?.type
     ? opts.type === 'task' || opts.type === 'todo'
@@ -303,7 +265,8 @@ export function listIsActive(
           : opts.type
     : undefined;
   return blocks.some((block) => {
-    const kind = normalizeElementListKind(block);
+    const el = block.node;
+    const kind = normalizeElementListKind(el);
     if (!kind) return false;
     if (wantedType) {
       if (
@@ -312,21 +275,21 @@ export function listIsActive(
         wantedType === 'numbered'
       ) {
         if (kind !== wantedType) return false;
-      } else if ((block.listStyleType ?? block.listType) !== wantedType) {
+      } else if ((el.listStyleType ?? el.listType) !== wantedType) {
         return false;
       }
     }
     if (opts?.style !== undefined) {
       const marker = listMarker(
         editor,
-        block,
-        root,
+        el,
+        block.root,
         defaultLevelStylesOverride
       );
       if (
         marker?.style !== opts.style &&
-        block.listStyle !== opts.style &&
-        block.listStyleType !== opts.style
+        el.listStyle !== opts.style &&
+        el.listStyleType !== opts.style
       ) {
         return false;
       }
@@ -364,33 +327,7 @@ export const listRestart = (
 export const listSet = (
   target: Editor | Transaction,
   props?: ListSetProps
-): boolean => {
-  const runBase = (tx: Transaction) =>
-    runCommandWithBase(
-      tx,
-      ListSet,
-      props,
-      getTxDraft(tx)?.params.plugins?.commandOverrides,
-      () => {
-        const editor = resolveListTxEditor(tx);
-        return editor ? buildListTxActions(tx, editor).set(props) : false;
-      }
-    );
-  if (!('tx' in target)) {
-    return runBase(target);
-  }
-  let result = false;
-  const commit = target.tx((tx) => {
-    result = runBase(tx);
-  });
-  if (
-    commit === null &&
-    EDITOR_INTERNALS.get(target)?.getLastRefusal?.() !== undefined
-  ) {
-    return false;
-  }
-  return result;
-};
+): boolean => runBlockUpdate(target, (tx) => tx.run(ListSet, props));
 
 /** Toggles list formatting on the targeted blocks in `target`. */
 export const listToggle = (
@@ -403,4 +340,12 @@ export const listUpsert = (
   target: Editor | Transaction,
   props?: ListUpsertProps,
   opts?: ListInsertOptions
-): boolean => runListTxOp(target, (actions) => actions.upsert(props, opts));
+): boolean => {
+  if (isTransactionTarget(target)) {
+    return buildListTxActions(target, editorOf(target)).upsert(props, opts);
+  }
+  const res = target.updateResult((tx) =>
+    buildListTxActions(tx, target).upsert(props, opts)
+  );
+  return res.status !== 'refused' && res.value;
+};

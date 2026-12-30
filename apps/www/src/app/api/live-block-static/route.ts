@@ -1,4 +1,4 @@
-import { ParagraphPlugin, createEditor } from 'platejs';
+import { createEditor, type Json, ParagraphPlugin } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
 
 import {
@@ -26,7 +26,7 @@ export async function GET() {
         {
           children: [{ text: '' }],
           id: 'static-pricing',
-          spec: pricing,
+          spec: JSON.parse(JSON.stringify(pricing)) as Json,
           stateMode: 'document',
           stateVersion: 1,
           title: pricing.title ?? 'Pricing calculator',

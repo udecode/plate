@@ -23,7 +23,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { nodesSet, getPluginStore } from 'platejs';
+import { getPluginStore, setProps } from 'platejs';
 import {
   type BasesViewType,
   evaluateBasesQuery,
@@ -50,6 +50,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useForeignSurface,
+  useNodeKey,
   usePluginStore,
   nodeView,
 } from 'platejs/react';
@@ -226,10 +227,9 @@ function RecordsEmptyState({
   );
 }
 
-export function RecordsQueryElement(
-  props: EditorElementProps<typeof RecordsQueryPlugin>
-) {
+export function RecordsQueryElement(props: EditorElementProps) {
   const editor = useEditor();
+  const nodeKey = useNodeKey();
   const readOnly = useEditorReadOnly();
   const records =
     usePluginStore(RecordsQueryPlugin, 'records') ?? EMPTY_RECORDS;
@@ -237,7 +237,8 @@ export function RecordsQueryElement(
     usePluginStore(RecordsQueryPlugin, 'currentRecord') ?? null;
   const highlightedRecordId =
     usePluginStore(RecordsQueryPlugin, 'highlightedRecordId') ?? null;
-  const source = props.element.source ?? '';
+  const source =
+    typeof props.element.source === 'string' ? props.element.source : '';
 
   const parsed = React.useMemo(() => parseBasesQuerySpec(source), [source]);
   const tabsId = React.useId();
@@ -268,7 +269,6 @@ export function RecordsQueryElement(
     exit: exitQuerySurface,
     surfaceProps: querySurfaceProps,
   } = useForeignSurface({
-    at: props.element,
     exitOnEscape: readOnly ? false : 'block',
     onExit: () => {
       if (editingSource) {
@@ -276,7 +276,7 @@ export function RecordsQueryElement(
       }
       return false;
     },
-    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    undo: readOnly ? undefined : 'host',
   });
 
   if (source !== lastSource) {
@@ -432,12 +432,12 @@ export function RecordsQueryElement(
 
   const updateSource = React.useCallback(
     (nextSource: string) => {
-      if (readOnly) return;
+      if (readOnly || !nodeKey) return;
       editor.update((tx) => {
-        nodesSet(tx, { source: nextSource }, { at: props.element });
+        setProps(tx, nodeKey, { source: nextSource });
       });
     },
-    [editor, props.element, readOnly]
+    [editor, nodeKey, readOnly]
   );
 
   const commitRecords = React.useCallback(
@@ -446,8 +446,7 @@ export function RecordsQueryElement(
     ) => {
       if (readOnly) return;
       const store = getPluginStore(editor, RecordsQueryPlugin);
-      const current = (store.get('records') ??
-        EMPTY_RECORDS) as typeof EMPTY_RECORDS;
+      const current = store.get('records') ?? EMPTY_RECORDS;
       const next = updater(current);
       if (next === current) return;
       store.set({ records: next });
@@ -492,8 +491,7 @@ export function RecordsQueryElement(
   const createCalendarRecord = React.useCallback(
     (draft: CalendarRecordCreateDraft): string => {
       const store = getPluginStore(editor, RecordsQueryPlugin);
-      const current = (store.get('records') ??
-        EMPTY_RECORDS) as typeof EMPTY_RECORDS;
+      const current = store.get('records') ?? EMPTY_RECORDS;
       const folder = current[0]?.file.folder ?? '';
       const slugBase =
         draft.title
@@ -606,7 +604,7 @@ export function RecordsQueryElement(
   const viewRows = result.projectionRows ?? result.rows;
   const calendarRows = React.useMemo(() => {
     if (result.view.type !== 'calendar') return viewRows;
-    const typedRecords = records as typeof EMPTY_RECORDS;
+    const typedRecords = records;
     const byId = new Map(typedRecords.map((record) => [record.id, record]));
     return viewRows.map((row) => {
       const sourceRecord = byId.get(row.id);
@@ -738,7 +736,8 @@ export function RecordsQueryElement(
                       e.preventDefault();
                       e.stopPropagation();
                       setSearch('');
-                    } else if (!readOnly && exitQuerySurface('block')) {
+                    } else if (!readOnly) {
+                      exitQuerySurface('block');
                       e.preventDefault();
                       e.stopPropagation();
                     }
@@ -1440,7 +1439,6 @@ export const RecordsQueryKit = [
   RecordsQueryPlugin,
   nodeView({
     component: RecordsQueryElement,
-    hydrate: 'eager',
     type: RecordsQueryPlugin.key,
   }),
 ];

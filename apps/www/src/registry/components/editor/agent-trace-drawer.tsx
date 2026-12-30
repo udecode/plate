@@ -9,16 +9,17 @@ import {
   LockIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import type { Editor } from 'platejs';
 import {
-  nodesById,
-  pointsStart,
-  revealEditorTarget,
-  scrollEditorIntoView,
+  byId,
+  contributionFacet,
+  type Editor,
+  elementOf,
+  facet,
+  point,
 } from 'platejs';
 import type { EditorAgentTraceEvent } from 'platejs/ai';
+import { scrollEditorIntoView } from 'platejs/dom';
 import { useOptionalEditor } from 'platejs/react';
-import { useSyncApi } from 'platejs/sync/react';
 import React from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -45,6 +46,69 @@ type AgentTraceDrawerProps = Readonly<{
 }>;
 
 const DEFAULT_MAX_ENTRIES = 50;
+
+type SyncRoomEvent = Readonly<{
+  name: string;
+  payload: unknown;
+}>;
+
+type SyncEventSubscriber = (
+  editor: Editor,
+  listener: (event: SyncRoomEvent) => void
+) => () => void;
+
+const VALID_TRACE_STATUSES = new Set<EditorAgentTraceEvent['status']>([
+  'running',
+  'done',
+  'denied',
+  'error',
+]);
+
+function parseAgentTraceEvent(payload: unknown): EditorAgentTraceEvent | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const record = payload as Record<string, unknown>;
+  if (
+    typeof record.actor !== 'string' ||
+    typeof record.tool !== 'string' ||
+    typeof record.status !== 'string' ||
+    !VALID_TRACE_STATUSES.has(
+      record.status as EditorAgentTraceEvent['status']
+    ) ||
+    typeof record.ts !== 'number'
+  ) {
+    return null;
+  }
+
+  return {
+    actor: record.actor,
+    ...(Array.isArray(record.affectedBlockIds)
+      ? {
+          affectedBlockIds: record.affectedBlockIds.filter(
+            (id): id is string => typeof id === 'string'
+          ),
+        }
+      : {}),
+    ...(typeof record.durationMs === 'number'
+      ? { durationMs: record.durationMs }
+      : {}),
+    ...(typeof record.errorCode === 'string'
+      ? {
+          errorCode: record.errorCode as EditorAgentTraceEvent['errorCode'],
+        }
+      : {}),
+    inputKeys: Array.isArray(record.inputKeys)
+      ? record.inputKeys.filter((key): key is string => typeof key === 'string')
+      : [],
+    ...(typeof record.policyCode === 'string'
+      ? { policyCode: record.policyCode }
+      : {}),
+    ...(typeof record.reason === 'string' ? { reason: record.reason } : {}),
+    status: record.status as EditorAgentTraceEvent['status'],
+    ...(typeof record.summary === 'string' ? { summary: record.summary } : {}),
+    tool: record.tool,
+    ts: record.ts,
+  };
+}
 
 const TRACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   comment: 'Comment',
@@ -80,104 +144,6 @@ const formatToolLabel = (tool: string): string => {
   }
 
   return tool;
-};
-
-const isStringArray = (value: unknown): value is readonly string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string');
-
-/** Validate an incoming `server.broadcast` `agent-trace` payload. */
-const parseAgentTraceEvent = (
-  payload: unknown
-): EditorAgentTraceEvent | null => {
-  if (
-    typeof payload !== 'object' ||
-    payload === null ||
-    Array.isArray(payload)
-  ) {
-    return null;
-  }
-
-  const record = payload as Readonly<Record<string, unknown>>;
-  const { actor, status, tool, ts } = record;
-
-  if (
-    typeof actor !== 'string' ||
-    actor.length === 0 ||
-    typeof tool !== 'string' ||
-    tool.length === 0 ||
-    typeof ts !== 'number' ||
-    !Number.isFinite(ts)
-  ) {
-    return null;
-  }
-
-  if (
-    status !== 'running' &&
-    status !== 'done' &&
-    status !== 'denied' &&
-    status !== 'error'
-  ) {
-    return null;
-  }
-
-  return {
-    actor,
-    ...(isStringArray(record.affectedBlockIds)
-      ? { affectedBlockIds: record.affectedBlockIds }
-      : {}),
-    ...(typeof record.changeId === 'string'
-      ? { changeId: record.changeId }
-      : {}),
-    ...(typeof record.durationMs === 'number' &&
-    Number.isFinite(record.durationMs)
-      ? { durationMs: record.durationMs }
-      : {}),
-    ...(typeof record.errorCode === 'string'
-      ? { errorCode: record.errorCode as EditorAgentTraceEvent['errorCode'] }
-      : {}),
-    inputKeys: isStringArray(record.inputKeys) ? record.inputKeys : [],
-    ...(typeof record.policyCode === 'string'
-      ? { policyCode: record.policyCode }
-      : {}),
-    ...(typeof record.reason === 'string' ? { reason: record.reason } : {}),
-    status,
-    ...(typeof record.summary === 'string' ? { summary: record.summary } : {}),
-    ...(typeof record.threadId === 'string'
-      ? { threadId: record.threadId }
-      : {}),
-    tool,
-    ts,
-  };
-};
-
-const mergeTraceEntry = (
-  prev: readonly AgentTraceEntry[],
-  incoming: EditorAgentTraceEvent,
-  nextId: string,
-  maxEntries: number
-): readonly AgentTraceEntry[] => {
-  if (incoming.status !== 'running') {
-    for (let index = prev.length - 1; index >= 0; index -= 1) {
-      const candidate = prev[index];
-
-      if (
-        candidate &&
-        candidate.status === 'running' &&
-        candidate.actor === incoming.actor &&
-        candidate.tool === incoming.tool
-      ) {
-        const updated = [...prev];
-
-        updated[index] = { ...incoming, id: candidate.id };
-
-        return updated;
-      }
-    }
-  }
-
-  const next = [...prev, { ...incoming, id: nextId }];
-
-  return next.length > maxEntries ? next.slice(next.length - maxEntries) : next;
 };
 
 function TraceActorBadge({
@@ -263,32 +229,54 @@ export function AgentTraceDrawer({
 }: AgentTraceDrawerProps): React.ReactNode {
   const contextEditor = useOptionalEditor();
   const editor = explicitEditor ?? contextEditor;
-  const syncApi = useSyncApi(editor);
   const [liveTraces, setLiveTraces] = React.useState<
     readonly AgentTraceEntry[]
   >([]);
+  const nextIdRef = React.useRef(0);
   const [open, setOpen] = React.useState(defaultOpen);
   const [selectedActor, setSelectedActor] = React.useState<string | null>(null);
-  const nextIdRef = React.useRef(1);
 
   React.useEffect(() => {
-    if (controlledTraces !== undefined || !syncApi) return undefined;
+    if (controlledTraces || !editor) return undefined;
 
-    return syncApi.subscribeEvent((event) => {
+    const subscribe = facet(editor, contributionFacet).find(
+      (entry) => entry.id === 'sync.events'
+    )?.value as SyncEventSubscriber | undefined;
+    if (typeof subscribe !== 'function') return undefined;
+
+    return subscribe(editor, (event) => {
       if (event.name !== 'agent-trace') return;
+      const trace = parseAgentTraceEvent(event.payload);
+      if (!trace) return;
 
-      const parsed = parseAgentTraceEvent(event.payload);
+      setLiveTraces((current) => {
+        if (trace.status !== 'running') {
+          for (let i = current.length - 1; i >= 0; i -= 1) {
+            const existing = current[i];
+            if (
+              existing.status === 'running' &&
+              existing.actor === trace.actor &&
+              existing.tool === trace.tool
+            ) {
+              const updated = [...current];
+              updated[i] = { ...trace, id: existing.id };
+              return updated;
+            }
+          }
+        }
 
-      if (!parsed) return;
-
-      nextIdRef.current += 1;
-      const id = `trace-${nextIdRef.current}`;
-
-      setLiveTraces((current) =>
-        mergeTraceEntry(current, parsed, id, maxEntries)
-      );
+        nextIdRef.current += 1;
+        const appended: AgentTraceEntry = {
+          ...trace,
+          id: `${trace.actor}:${trace.tool}:${trace.ts}:${nextIdRef.current}`,
+        };
+        const next = [...current, appended];
+        return next.length > maxEntries
+          ? next.slice(next.length - maxEntries)
+          : next;
+      });
     });
-  }, [controlledTraces, maxEntries, syncApi]);
+  }, [controlledTraces, editor, maxEntries]);
 
   const allTraces = controlledTraces ?? liveTraces;
 
@@ -315,28 +303,11 @@ export function AgentTraceDrawer({
     (blockId: string) => {
       if (!editor) return;
 
-      const target = nodesById(editor, blockId);
-
+      const targetKey = byId(editor, blockId);
+      const target = targetKey ? elementOf(editor, targetKey) : null;
       if (!target) return;
 
-      const scrollTarget =
-        pointsStart(editor, target.key) ??
-        (target.root && target.root !== 'main' ? null : target.path);
-      const scroll = () => {
-        if (!scrollTarget) return;
-        scrollEditorIntoView(editor, scrollTarget, {
-          scrollMode: 'if-needed',
-        });
-      };
-
-      if (
-        revealEditorTarget(editor, target.key) &&
-        typeof requestAnimationFrame === 'function'
-      ) {
-        requestAnimationFrame(scroll);
-      } else {
-        scroll();
-      }
+      void scrollEditorIntoView(editor, point(target.at, target.root));
     },
     [editor]
   );

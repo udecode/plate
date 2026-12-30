@@ -1,15 +1,11 @@
-import type { HtmlRenderSpec } from '../core/dom-html-shared';
-import type { Editor } from '../core/editor-types';
-import { domLeafSpecFacet } from '../core/facets';
+import { domLeafSpecFacet, type Editor, type TextNode } from '../core';
+import type { HtmlRenderSpec } from '../html/engine/render';
 import {
-  forEachInjectProp,
   isUnsafeCssValue,
-  isUnsafeReactAttr,
   resolveSanitizedAttrs,
   sanitizeTag,
   VOID_TAGS,
-} from '../core/render-spec';
-import type { Path, TextNode } from '../core/types';
+} from '../html/engine/spec';
 import { renderStaticDecoratedText } from './decorate';
 import { createStaticElement } from './element-writer';
 import {
@@ -20,9 +16,12 @@ import {
 } from './kit';
 import type {
   StaticInterval,
+  StaticPath,
   StaticReactElement,
   StaticReactNode,
 } from './types';
+
+type Path = StaticPath;
 
 interface MarkConfig {
   readonly attributes?:
@@ -54,7 +53,7 @@ export function collectMarkConfigs(
 ): Map<string, MarkConfig> {
   const configs = new Map<string, MarkConfig>();
   if (!kit) return configs;
-  for (const key of kit.plugins.pluginOrder) {
+  for (const key of kit.plugins.keys) {
     const r = staticRender(kit.plugins, key);
     const m =
       r.mark && typeof r.mark === 'object'
@@ -120,7 +119,9 @@ export function renderStaticLeaf(opts: {
     decoratedSpans?.length || inline?.length
       ? renderStaticDecoratedText(
           leaf.text,
-          decoratedSpans ?? [],
+          (decoratedSpans as
+            | ReadonlyArray<import('./decorate').LeafDecorationSpan>
+            | undefined) ?? [],
           key,
           includeStringSpan,
           inline,
@@ -156,25 +157,23 @@ export function renderStaticLeaf(opts: {
   };
 
   const leafSpecByTag = new Map<string, Record<string, unknown>>();
-  for (const resolve of injectKit?.plugins.getFacet(domLeafSpecFacet) ?? []) {
-    const owner = (resolve as { __ownerKey?: string }).__ownerKey;
-    const hasOwner = Boolean(owner && componentRenderers?.has(owner));
-    const hint = resolve(leaf, leaf, path, true);
-    if (!hint || typeof hint !== 'object') continue;
-    const hintTags = hint.tags ?? [];
-    if (hasOwner && hintTags.length) continue;
-    mergeAttributes(leafAttrs, sanitized(hint));
+  for (const [markName, { renderer }] of injectKit?.plugins.getFacet(
+    domLeafSpecFacet
+  ) ?? []) {
+    const value = leaf[markName];
+    if (value === undefined || value === null || value === false) continue;
+    const hasOwner = Boolean(componentRenderers?.has(markName));
+    const drawn = renderer(value, leaf);
+    if (!drawn) continue;
+    const safeTag = sanitizeTag(drawn.tag, 'span');
     if (hasOwner) continue;
-    for (const t of hintTags) {
-      const safeTag = sanitizeTag(typeof t === 'string' ? t : t.tag, 'span');
-      if (VOID_TAGS.has(safeTag)) continue;
-      const tp = typeof t === 'string' ? {} : (sanitized(t) ?? {});
-      if (
-        !(safeTag === 'span' && !Object.keys(tp).length) &&
-        !leafSpecByTag.has(safeTag)
-      ) {
-        leafSpecByTag.set(safeTag, tp);
-      }
+    if (VOID_TAGS.has(safeTag)) continue;
+    const tp = sanitized({ attrs: drawn.attrs }) ?? {};
+    if (
+      !(safeTag === 'span' && !Object.keys(tp).length) &&
+      !leafSpecByTag.has(safeTag)
+    ) {
+      leafSpecByTag.set(safeTag, tp);
     }
   }
 
@@ -217,7 +216,7 @@ export function renderStaticLeaf(opts: {
       v === false ||
       k === 'text' ||
       BUILTIN_MARKS.has(k) ||
-      effectiveKit?.schema?.element?.(k)
+      effectiveKit?.schema?.nodes.has(k)
     ) {
       continue;
     }
@@ -314,7 +313,6 @@ export function renderStaticLeaf(opts: {
     return Object.keys(out).length ? out : undefined;
   };
 
-  let deferredStrTag: string | null = null;
   for (const item of active) {
     if (item.cfg?.leafComponent) {
       leafInner = wrap(
@@ -326,36 +324,33 @@ export function renderStaticLeaf(opts: {
         'lc'
       );
     }
-    if (item.comp && item.fallbackTag) leafSpecByTag.delete(item.fallbackTag);
+    const existing =
+      !item.comp && item.fallbackTag
+        ? leafSpecByTag.get(item.fallbackTag)
+        : undefined;
+    if (item.fallbackTag) leafSpecByTag.delete(item.fallbackTag);
     if (item.cfg?.placement !== 'text') {
-      const existing =
-        !item.comp && item.fallbackTag
-          ? leafSpecByTag.get(item.fallbackTag)
-          : undefined;
-      if (existing) {
-        if (item === directStr) deferredStrTag = item.fallbackTag;
-        mergeAttributes(existing, markAttrs(item.cfg?.attributes));
-      } else {
-        leafInner = wrap(
-          leafInner,
-          item.markKey,
-          item.comp,
-          item.fallbackTag,
-          markAttrs(
-            item.cfg?.attributes,
-            item === directStr ? { 'data-editor-string': 'true' } : undefined
-          ),
-          'm'
-        );
-      }
+      const baseProps: Record<string, unknown> = {
+        ...(item === directStr ? { 'data-editor-string': 'true' } : undefined),
+        ...existing,
+      };
+      leafInner = wrap(
+        leafInner,
+        item.markKey,
+        item.comp,
+        item.fallbackTag,
+        markAttrs(
+          item.cfg?.attributes,
+          Object.keys(baseProps).length > 0 ? baseProps : undefined
+        ),
+        'm'
+      );
     }
   }
   for (const [tag, rawProps] of leafSpecByTag) {
     leafInner = createStaticElement(
       tag,
-      deferredStrTag === tag
-        ? { 'data-editor-string': 'true', ...rawProps }
-        : rawProps,
+      rawProps,
       leafInner,
       `${key}.ds.${tag}`
     );
@@ -365,23 +360,6 @@ export function renderStaticLeaf(opts: {
   for (const prop of ['color', 'backgroundColor'] as const) {
     const v = leaf[prop];
     if (typeof v === 'string' && !isUnsafeCssValue(v)) style[prop] = v;
-  }
-  if (injectKit) {
-    forEachInjectProp(
-      injectKit.plugins,
-      injectKit.schema,
-      leaf,
-      path,
-      false,
-      true,
-      readEditor,
-      () => textAttrs,
-      (k, v) => {
-        if (k !== 'ref' && !isUnsafeReactAttr(k)) {
-          mergeAttributes(textAttrs, { [k]: v }, true);
-        }
-      }
-    );
   }
   const outerStyle = { ...(textAttrs.style as object), ...style };
   if (leafAttrs.style && typeof leafAttrs.style === 'object') {

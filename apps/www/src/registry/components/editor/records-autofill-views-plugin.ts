@@ -1,13 +1,10 @@
 import {
-  type CodecEntry,
-  type DocxTableRow,
   definePlugin,
   docxRule,
   htmlRule,
   markdownRule,
   plainTextRule,
   pluginStoreFacet,
-  property,
   provide,
   schemaContribution,
 } from 'platejs';
@@ -17,6 +14,11 @@ import {
   type LinkedViewSpec,
   resolveLinkedView,
 } from 'platejs/database/records';
+
+type DocxTableRow = Readonly<{
+  cells: readonly unknown[];
+  header?: boolean;
+}>;
 
 export const LINKED_VIEW_TYPE = 'linkedDatabaseView' as const;
 
@@ -87,17 +89,21 @@ export const BaseLinkedViewPlugin = definePlugin({
       {
         element: {
           properties: {
-            spec: property.string({ default: '' }),
+            spec: { kind: 'string' },
           },
-          void: 'block',
+          group: 'block',
+          void: true,
         },
       },
       LINKED_VIEW_TYPE
     ),
     provide(pluginStoreFacet, {
-      initialState: {
+      initialState: (
+        opts: Readonly<{ initialState?: Partial<LinkedViewPluginState> }>
+      ): LinkedViewPluginState => ({
         sources: [] as readonly DataSourceDefinition[],
-      },
+        ...opts?.initialState,
+      }),
       key: LINKED_VIEW_TYPE,
     }),
     docxRule(LINKED_VIEW_TYPE, {
@@ -135,7 +141,7 @@ export const BaseLinkedViewPlugin = definePlugin({
           ],
         };
       },
-    } as unknown as CodecEntry),
+    }),
     htmlRule(LINKED_VIEW_TYPE, {
       decode: ({
         element,
@@ -211,7 +217,7 @@ export const BaseLinkedViewPlugin = definePlugin({
           tag: 'div',
         },
       ],
-    } as unknown as CodecEntry),
+    }),
     markdownRule(LINKED_VIEW_TYPE, {
       decode: ({
         node,
@@ -239,21 +245,16 @@ export const BaseLinkedViewPlugin = definePlugin({
       },
       node: 'code',
       priority: 10,
-    } as unknown as CodecEntry),
+    }),
     plainTextRule(LINKED_VIEW_TYPE, {
-      encode: ({
-        node,
-        pluginState,
-      }: Readonly<{
-        node: Readonly<{ spec?: string }>;
-        pluginState?: LinkedViewPluginState;
-      }>) => {
-        const grid = projectLinkedViewToGrid(node.spec ?? '', pluginState);
+      encode: ({ node }) => {
+        const spec = typeof node.spec === 'string' ? node.spec : '';
+        const grid = projectLinkedViewToGrid(spec, undefined);
         return [grid.header, ...grid.rows]
           .map((row) => row.join('\t'))
           .join('\n');
       },
-    } as unknown as CodecEntry),
+    }),
   ],
 });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import { Plate } from 'platejs/react';
 
 import {
@@ -35,7 +35,7 @@ function WorkspaceAiScheduledTasksSlot({
     const draft = await produce(input);
 
     return {
-      blocks: draft.blocks as Value,
+      blocks: draft.blocks as readonly NodeJSON[],
       toolCalls: (draft.toolCalls ?? []) as [],
     };
   };

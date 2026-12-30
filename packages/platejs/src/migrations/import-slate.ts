@@ -1,4 +1,5 @@
-import type { Descendant, ElementNode } from '../core/types';
+import type { ElementNode } from '../core/types';
+import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
 import { dispatchNode } from './import-custom-mappers.internal';
 import { readTextMarks } from './import-marks.internal';

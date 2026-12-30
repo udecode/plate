@@ -8,15 +8,9 @@ import {
   RotateCcwIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue } from 'platejs';
-import {
-  focusEditor,
-  nodesById,
-  pointsStart,
-  scrollEditorIntoView,
-  selectionSet,
-  valueGet,
-} from 'platejs';
+import type { DocumentJSON } from 'platejs';
+import { byId, elementOf, hasEdits, point, select, valueOf } from 'platejs';
+import { focusEditor, scrollEditorIntoView } from 'platejs/dom';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -61,7 +55,7 @@ function DocumentEditor({
   doc: ReferenceWorkspaceDocument;
   focusBlockId?: string;
   focusSeq: number;
-  onChange: (value: EditorDocumentValue) => void;
+  onChange: (value: DocumentJSON) => void;
 }) {
   const editor = useCreateEditor({
     initialValue: doc.document.children,
@@ -71,21 +65,28 @@ function DocumentEditor({
   // Backlink clicks land the caret on the citing block.
   React.useEffect(() => {
     if (!focusBlockId || focusSeq === 0) return undefined;
-    const entry = nodesById(editor, focusBlockId);
-    const start = entry && pointsStart(editor, entry.path);
-    if (!start) return undefined;
+    const key = byId(editor, focusBlockId);
+    const block = key ? elementOf(editor, key) : null;
+    if (!block) return undefined;
+    const start = point(block.start, block.root);
     editor.update((tx) => {
-      selectionSet(tx, { anchor: start, focus: start, kind: 'text' });
+      select(tx, start);
     });
     focusEditor(editor);
-    return scrollEditorIntoView(editor, start, { scrollMode: 'if-needed' });
+    void scrollEditorIntoView(editor, start);
+    return undefined;
   }, [editor, focusBlockId, focusSeq]);
 
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onChange(valueOf(editor));
+      }),
+    [editor, onChange]
+  );
+
   return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={() => onChange(valueGet(editor))}
-    >
+    <EditorRoot editor={editor}>
       <EditorFrame className="h-auto max-h-none flex-none @2xl:h-full @2xl:max-h-full @2xl:min-h-0 @2xl:flex-1 [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold">
         <EditorContainer className="flex-none overflow-visible @2xl:min-h-0 @2xl:flex-1 @2xl:overflow-y-auto">
           <Editor

@@ -1,6 +1,6 @@
 'use client';
 
-import { suggestionColorOf } from 'platejs/authored';
+import { userColorOf } from 'platejs/sync';
 import * as React from 'react';
 
 export type UserProfile = Readonly<{
@@ -110,7 +110,7 @@ export function getAuthorAvatarStyle(
       ? 6
       : authorId.startsWith('agent:')
         ? 0
-        : suggestionColorOf(authorId, { userId: currentUserId });
+        : userColorOf(authorId, { self: currentUserId });
   const token = `var(--editor-suggestion-${slot + 1}, var(--foreground))`;
 
   return {

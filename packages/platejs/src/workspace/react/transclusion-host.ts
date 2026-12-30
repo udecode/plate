@@ -6,8 +6,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import { persistedGet } from '../../core';
-import type { Editor, PersistedDocument, Value } from '../../subpaths/root';
+import type { Editor } from '../../core';
 import type { SyncedRootCache } from '../app/synced-root-cache';
 import {
   createWorkspaceTransclusionHost,
@@ -20,6 +19,11 @@ import {
   stripTransclusionRoots,
   type TransclusionNodeConfig,
 } from '../transclusion';
+import {
+  readPersistedEnvelope,
+  type WorkspacePersistedDocument as PersistedDocument,
+  type WorkspaceValue as Value,
+} from '../value-utils.internal';
 
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
@@ -107,7 +111,7 @@ export function useWorkspaceTransclusionHost(
         isTransclusionEditorMutable(editor)
       ) {
         current.onUnmountSnapshot(
-          stripTransclusionRoots(persistedGet(editor), stableConfig)
+          stripTransclusionRoots(readPersistedEnvelope(editor), stableConfig)
         );
       }
       unbind();

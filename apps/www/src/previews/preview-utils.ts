@@ -1,11 +1,12 @@
 import {
-  isElementNode,
-  nodesById,
-  textDelete,
-  textInsert,
+  byId,
+  deleteRange,
+  elementOf,
+  insertText,
+  point,
   type Transaction,
 } from 'platejs';
-import { diffWords, pointAtOffset, spansToHunks } from 'platejs/ai/artifacts';
+import { diffWords, spansToHunks } from 'platejs/ai/artifacts';
 
 export type PreviewViewTx = Transaction;
 
@@ -35,13 +36,9 @@ export function applyWordDiffHunks(
 ): void {
   const insertAt = options?.insertAt ?? 'start';
   const pointAt = (offset: number) => {
-    const entry = nodesById(tx, blockId);
-    const point =
-      entry && isElementNode(entry.node)
-        ? pointAtOffset(entry.node, entry.path, offset)
-        : null;
-
-    return point ? { offset: point.offset, path: [...point.path] } : null;
+    const key = byId(tx, blockId);
+    const block = key ? elementOf(tx, key) : null;
+    return block ? point(block.start + offset, block.root) : null;
   };
 
   for (const hunk of [...hunks].reverse()) {
@@ -50,11 +47,13 @@ export function applyWordDiffHunks(
 
     if (!start || !end) continue;
     if (hunk.end > hunk.start) {
-      textDelete(tx, { at: { anchor: start, focus: end } });
+      deleteRange(tx, { anchor: start, focus: end });
     }
     if (hunk.insert) {
       const target = pointAt(insertAt === 'end' ? hunk.end : hunk.start);
-      if (target) textInsert(tx, hunk.insert, { at: target });
+      if (target) {
+        insertText(tx, hunk.insert, { anchor: target, focus: target });
+      }
     }
   }
 }

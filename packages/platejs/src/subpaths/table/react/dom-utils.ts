@@ -7,45 +7,266 @@ import {
 } from 'react';
 
 import {
-  AuthoredPolicyPort,
-  childrenGet,
+  allBlocks,
+  blocksIn,
+  byId,
   type Editor,
-  getEditableElement,
+  elementOf,
+  getPluginStore,
+  getPluginViewStore,
+  hasEdits,
   isElementNode,
-  nodeGet,
+  isTextblock,
+  type NodeJSON,
   type NodeKey,
-  nodeKey as plateNodeKey,
-  nodesGet,
-  type Path,
-  resolveDOMNode,
-  type Selection,
-  selectionGet,
+  point,
+  type Point,
+  type Reader,
+  span,
+  stateOf,
 } from '../../../core';
-import { getEditorViewAuthored } from '../../../core/scope';
-import { observeElementResizeSet } from '../../../dom/clip-rect';
-import { clearDOMSelection } from '../../../dom/selection-writes';
 import {
+  focusEditor,
+  getEditableElement,
+  mountedOf,
+  resolveDOMNode,
+} from '../../../dom';
+import {
+  openTableGrid,
   type TableCellElement,
+  type TableCellSlot,
   type TableElement,
   type TableLockState,
   TableMap,
   type TableSelection,
   tableSelection,
 } from '../../../features/table';
-import { getPendingColumnWidthsBefore } from '../../../features/table/presentation.internal';
+import {
+  collectGridCellsInRect,
+  findCellSlotInGrid,
+  resolveCellBlock,
+  resolveTableBlock,
+} from '../../../features/table/grid';
 import { readStoredTableWidths } from '../../../features/table/table-map';
 import type { ResolvedTableLocation, TableNodeKey } from './types';
+
+interface AuthoredMarkLike {
+  readonly before?: unknown;
+  readonly change?: unknown;
+  readonly key?: unknown;
+  readonly kind?: unknown;
+}
+
+function getNodeAuthoredMarks(node: unknown): readonly AuthoredMarkLike[] {
+  if (!node || typeof node !== 'object') return [];
+  const raw = (node as { readonly authored?: unknown }).authored;
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  return raw as readonly AuthoredMarkLike[];
+}
+
+function isPositiveWidthArray(value: unknown): value is readonly number[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((w) => typeof w === 'number' && Number.isFinite(w) && w > 0)
+  );
+}
+
+function getPendingColumnWidthsBefore(
+  element: TableElement,
+  renderedColumnCount: number
+): readonly number[] | null {
+  const marks = getNodeAuthoredMarks(element);
+  if (marks.length === 0) return null;
+  let fallback: readonly number[] | null = null;
+  for (const mark of marks) {
+    if (
+      mark.kind !== 'format' ||
+      (mark.key !== 'columnWidths' && mark.key !== 'colSizes')
+    ) {
+      continue;
+    }
+    if (isPositiveWidthArray(mark.before)) {
+      if (
+        renderedColumnCount > 0 &&
+        mark.before.length === renderedColumnCount
+      ) {
+        return mark.before;
+      }
+      if (fallback === null) fallback = mark.before;
+    }
+  }
+  return fallback;
+}
+
+export function isTableGridLocked(
+  table: TableElement | null | undefined,
+  skipDeletedRows = false
+): boolean {
+  if (!table) return false;
+  const tableMarks = getNodeAuthoredMarks(table);
+  const own = new Set<string>();
+  for (const mark of tableMarks) {
+    if (mark.kind === 'delete') return true;
+    if (mark.kind === 'insert' && typeof mark.change === 'string') {
+      own.add(mark.change);
+    }
+  }
+  for (const mark of tableMarks) {
+    if (
+      mark.kind === 'format' &&
+      (typeof mark.change !== 'string' || !own.has(mark.change))
+    ) {
+      return true;
+    }
+  }
+  const hasForeignPendingMark = (node: unknown): boolean => {
+    const marks = getNodeAuthoredMarks(node);
+    for (const mark of marks) {
+      if (
+        mark.kind !== 'insert' &&
+        mark.kind !== 'delete' &&
+        mark.kind !== 'format'
+      ) {
+        continue;
+      }
+      if (typeof mark.change !== 'string' || !own.has(mark.change)) return true;
+    }
+    return false;
+  };
+  for (const row of table.children) {
+    if (!isElementNode(row)) continue;
+    if (
+      skipDeletedRows &&
+      getNodeAuthoredMarks(row).some((mark) => mark.kind === 'delete')
+    ) {
+      continue;
+    }
+    if (hasForeignPendingMark(row)) return true;
+    for (const cell of row.children) {
+      if (!isElementNode(cell)) continue;
+      if (hasForeignPendingMark(cell)) return true;
+    }
+  }
+  return false;
+}
 
 export const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-export const getEditorEditable = (editor: Editor): HTMLElement | null =>
-  getEditableElement(editor) ?? null;
+export const getEditorEditable = (
+  editor: Editor,
+  root?: string
+): HTMLElement | null =>
+  mountedOf(editor, root ? { root } : undefined)?.host ??
+  getEditableElement(editor) ??
+  null;
+
+export function useTableEditableElement(
+  editor: Editor | null
+): HTMLElement | null {
+  return useSyncExternalStore(
+    (cb) => (editor ? editor.subscribe(cb) : NOOP_UNSUB),
+    () => (editor ? getEditorEditable(editor) : null),
+    () => null
+  );
+}
 
 export const isRtlDomElement = (el: HTMLElement | null | undefined): boolean =>
   Boolean(
     el?.ownerDocument?.defaultView?.getComputedStyle?.(el)?.direction === 'rtl'
   );
+
+export function pointEquals(a: Point, b: Point): boolean {
+  return a.pos === b.pos && a.root === b.root;
+}
+
+export function keyOfElement(
+  reader: Reader,
+  node: NodeJSON | null | undefined,
+  root?: string
+): NodeKey | null {
+  if (!node || !isElementNode(node)) return null;
+  if (typeof node.id === 'string') {
+    const byNodeId = byId(reader, node.id, root);
+    if (byNodeId) return byNodeId;
+  }
+  const { doc } = stateOf(reader);
+  const size = doc.size(root);
+  if (size <= 0) return null;
+  for (const [key, , candidate] of doc.nodes(span(0, size, root))) {
+    if (candidate === node) return key;
+  }
+  return null;
+}
+
+export function caretPointForKey(
+  reader: Reader,
+  key: NodeKey,
+  end = false
+): Point | null {
+  const state = stateOf(reader);
+  const block = elementOf(reader, key);
+  if (!block) return null;
+  if (isTextblock(state, block.node.type)) {
+    return point(end ? block.end : block.start, block.root);
+  }
+  const inner = blocksIn(reader, span(block.start, block.end, block.root));
+  const target = end ? inner.at(-1) : inner[0];
+  return target ? point(end ? target.end : target.start, target.root) : null;
+}
+
+export function caretPointForRoot(
+  reader: Reader,
+  end = false,
+  root?: string
+): Point | null {
+  const blocks = allBlocks(reader, root);
+  const target = end ? blocks.at(-1) : blocks[0];
+  return target ? point(end ? target.end : target.start, target.root) : null;
+}
+
+export function getTableRowKeys(reader: Reader, tableKey: NodeKey): NodeKey[] {
+  const tableBlock = elementOf(reader, tableKey);
+  if (!tableBlock || tableBlock.node.type !== 'table') return [];
+  const { doc } = stateOf(reader);
+  const keys: NodeKey[] = [];
+  let skipUntil = -1;
+  for (const [key, at, node] of doc.nodes(
+    span(tableBlock.start, tableBlock.end, tableBlock.root)
+  )) {
+    if (at.pos < skipUntil) continue;
+    if (
+      isElementNode(node) &&
+      (node.type === 'tableRow' || node.type === 'tr')
+    ) {
+      keys.push(key);
+      const rowBlock = elementOf(reader, key);
+      if (rowBlock) skipUntil = rowBlock.end + 1;
+    }
+  }
+  return keys;
+}
+
+export function getGridRowSlots(
+  reader: Reader,
+  tableKey: NodeKey,
+  rowIndex: number
+): TableCellSlot[] {
+  const grid = openTableGrid(reader, tableKey);
+  if (!grid || rowIndex < 0 || rowIndex >= grid.rows) return [];
+  return collectGridCellsInRect(grid, rowIndex, rowIndex, 0, grid.columns - 1);
+}
+
+export function getGridColumnSlots(
+  reader: Reader,
+  tableKey: NodeKey,
+  colIndex: number
+): TableCellSlot[] {
+  const grid = openTableGrid(reader, tableKey);
+  if (!grid || colIndex < 0 || colIndex >= grid.columns) return [];
+  return collectGridCellsInRect(grid, 0, grid.rows - 1, colIndex, colIndex);
+}
 
 export function tableLockStateEqual(
   a: TableLockState,
@@ -58,10 +279,76 @@ export function tableLockStateEqual(
   return true;
 }
 
-export const observeTableElementResize = (
+const SHARED_RESIZE_OBSERVERS = new WeakMap<
+  Window,
+  Readonly<{
+    listeners: WeakMap<Element, Set<() => void>>;
+    observer: ResizeObserver;
+  }>
+>();
+
+export function observeTableElementResize(
   targets: ReadonlyArray<Element | null | undefined>,
   listener: () => void
-): (() => void) => observeElementResizeSet(targets, listener);
+): () => void {
+  const valid = targets.filter((el): el is Element => el != null);
+  if (!valid.length) return NOOP_UNSUB;
+  const win = valid[0].ownerDocument.defaultView;
+  const ObserverCtor =
+    win?.ResizeObserver ??
+    (typeof ResizeObserver !== 'undefined' ? ResizeObserver : undefined);
+  if (!win || !ObserverCtor) return NOOP_UNSUB;
+  let shared = SHARED_RESIZE_OBSERVERS.get(win);
+  if (!shared) {
+    const listeners = new WeakMap<Element, Set<() => void>>();
+    const observer = new ObserverCtor((entries) => {
+      const fired = new Set<() => void>();
+      for (const entry of entries) {
+        for (const fn of listeners.get(entry.target) ?? []) fired.add(fn);
+      }
+      for (const fn of fired) fn();
+    });
+    shared = { listeners, observer };
+    SHARED_RESIZE_OBSERVERS.set(win, shared);
+  }
+  const { listeners, observer } = shared;
+  for (const el of valid) {
+    let set = listeners.get(el);
+    if (!set) {
+      set = new Set();
+      listeners.set(el, set);
+      observer.observe(el);
+    }
+    set.add(listener);
+  }
+  return () => {
+    for (const el of valid) {
+      const set = listeners.get(el);
+      if (!set) continue;
+      set.delete(listener);
+      if (set.size === 0) {
+        listeners.delete(el);
+        observer.unobserve(el);
+      }
+    }
+  };
+}
+
+export function observeTableDomMutations(
+  root: HTMLElement,
+  listener: (records: MutationRecord[]) => void,
+  options?: MutationObserverInit
+): () => void {
+  if (typeof MutationObserver === 'undefined') return NOOP_UNSUB;
+  const observer = new MutationObserver((records) => listener(records));
+  observer.observe(root, {
+    attributes: Boolean(options?.attributeFilter),
+    childList: true,
+    subtree: true,
+    ...options,
+  });
+  return () => observer.disconnect();
+}
 
 export function readActiveTableSelection(
   editor: Editor
@@ -84,90 +371,36 @@ export function findTableHostFromEl(el: Element) {
   return wrapperEl && rawKey ? { hostEl, rawKey, wrapperEl } : null;
 }
 
-export function resolveSelectionAnchorFocusPaths(
-  editor: Editor,
-  view: TableSelection
-): readonly [Path, Path] | null {
-  let anchorPath: Path | null = null;
-  let focusPath: Path | null = null;
-  for (const [cell, cellPath] of view.cells) {
-    const k =
-      plateNodeKey(editor, cell, view.root) ??
-      plateNodeKey(editor, cellPath, view.root);
-    if (k === view.anchor) anchorPath = cellPath;
-    if (k === view.focus) focusPath = cellPath;
-  }
-  anchorPath ??= view.cells[0]?.[1] ?? null;
-  focusPath ??= view.cells.at(-1)?.[1] ?? anchorPath;
-  return anchorPath && focusPath ? [anchorPath, focusPath] : null;
-}
-
-export function expandRectangularCellPaths(
-  table: TableElement,
-  tablePath: Path,
-  r1: number,
-  c1: number,
-  r2: number,
-  c2: number
-): Path[] {
-  const map = TableMap.get(table);
-  if (!map.cellCount) return [];
-  const ord1 = map.ordinalAtPhysical(r1, c1);
-  const ord2 = map.ordinalAtPhysical(r2, c2);
-  if (ord1 < 0 || ord2 < 0) return [];
-  const paths: Path[] = [];
-  map.forEachCellInRect(map.expandCellPair(ord1, ord2), (_, r, physCol) =>
-    paths.push([...tablePath, r, physCol])
-  );
-  return paths;
-}
-
-export function collectAllTableCellPaths(
-  table: TableElement,
-  tablePath: Path
-): Path[] {
-  const paths: Path[] = [];
-  for (let r = 0; r < table.children.length; r += 1) {
-    const row = table.children[r];
-    if (!isElementNode(row)) continue;
-    for (let c = 0; c < row.children.length; c += 1) {
-      if (isElementNode(row.children[c])) paths.push([...tablePath, r, c]);
+export function preserveTableEditorFocus(editor: Editor, root?: string): void {
+  const choice = root ? { root } : undefined;
+  const mounted = mountedOf(editor, choice);
+  if (mounted) {
+    const doc = mounted.host.ownerDocument;
+    if (!mounted.host.contains(doc.activeElement)) {
+      focusEditor(editor, choice);
     }
+    mounted.view.flush();
+    return;
   }
-  return paths;
-}
-
-export function clearNativeSelectionPreservingFocus(
-  editable: HTMLElement | null
-): void {
-  if (!editable) return;
-  const doc = editable.ownerDocument;
-  if (!editable.contains(doc.activeElement)) {
-    editable.focus({ preventScroll: true });
-  }
-  const domSel = doc.defaultView?.getSelection();
-  if (domSel && domSel.rangeCount > 0) clearDOMSelection(domSel);
+  focusEditor(editor, choice);
 }
 
 export const escapeTableAttrValue = (value: string): string =>
-  typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-    ? CSS.escape(value)
-    : value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 
 export function resolveTableDomNode(
   editor: Editor,
   editable: HTMLElement | null,
-  nodeKey: NodeKey,
-  node?: unknown
+  nodeKey: TableNodeKey,
+  node?: NodeJSON | null
 ): HTMLElement | null {
-  const resolved =
-    (node ? resolveDOMNode(editor, node) : null) ??
-    resolveDOMNode(editor, nodeKey) ??
-    null;
+  const key =
+    (node ? keyOfElement(editor, node) : null) ?? (nodeKey as NodeKey);
+  const resolved = resolveDOMNode(editor, key);
   if (
     resolved instanceof HTMLElement &&
     resolved.isConnected &&
-    resolved.getAttribute('data-editor-node-key') === nodeKey &&
+    resolved.getAttribute('data-editor-node-key') === String(key) &&
     (!editable || editable.contains(resolved))
   ) {
     return resolved;
@@ -179,53 +412,28 @@ export function resolveTableDomNode(
   );
 }
 
-export function buildGridSelection(
-  tablePath: Path,
-  paths: readonly Path[],
-  anchorPath: Path,
-  focusPath: Path,
-  root?: string
-): Selection {
-  const depth = tablePath.length;
-  return {
-    anchorCell: [anchorPath[depth] ?? 0, anchorPath[depth + 1] ?? 0] as const,
-    anchorCellPath: anchorPath,
-    anchorPath,
-    focusCell: [focusPath[depth] ?? 0, focusPath[depth + 1] ?? 0] as const,
-    focusCellPath: focusPath,
-    focusPath,
-    kind: 'grid',
-    paths,
-    tablePath,
-    ...(root ? { root } : {}),
-  } as unknown as Selection;
-}
-
 const DEFAULT_AUTHORED_VIEW = {
   authoredPreview: false,
-  previewMode: null,
+  previewMode: null as string | null,
   suggesting: false,
 } as const;
 
 export function readAuthoredViewState(editor: Editor | null | undefined) {
   if (!editor) return DEFAULT_AUTHORED_VIEW;
   try {
-    const port = editor.getPort(AuthoredPolicyPort);
-    const viewAuthored = getEditorViewAuthored(editor);
-    if (!port && !viewAuthored) return DEFAULT_AUTHORED_VIEW;
-    const av = viewAuthored ?? port?.getView() ?? { intent: 'edit' };
-    const rawPreview =
-      'preview' in av
-        ? (av as { readonly preview?: unknown }).preview
-        : undefined;
+    const viewRaw = getPluginViewStore(editor, 'authored')?.get() as
+      | Readonly<{ readonly intent?: unknown; readonly preview?: unknown }>
+      | undefined;
+    const storeRaw = getPluginStore(editor, 'authored')?.get() as
+      | Readonly<{ readonly intent?: unknown; readonly preview?: unknown }>
+      | undefined;
+    const av = viewRaw ?? storeRaw;
+    if (!av) return DEFAULT_AUTHORED_VIEW;
     const previewMode =
-      typeof rawPreview === 'string' && rawPreview.length > 0
-        ? rawPreview
+      typeof av.preview === 'string' && av.preview.length > 0
+        ? av.preview
         : null;
-    const intent =
-      previewMode === null && 'intent' in av
-        ? (av as { readonly intent?: unknown }).intent
-        : undefined;
+    const intent = previewMode === null ? av.intent : undefined;
     return {
       authoredPreview: previewMode !== null,
       previewMode,
@@ -344,42 +552,57 @@ export function sameTableSummary(
   return true;
 }
 
-export function findTablePathByKeyOrElement(
-  editor: Editor,
+export function resolveTableByKeyOrElement(
+  reader: Reader,
   targetKey?: TableNodeKey | null,
   targetElement?: TableElement | null
-): readonly [TableElement, Path] | null {
+): Readonly<{
+  element: TableElement;
+  key: NodeKey;
+  root?: string;
+}> | null {
   if (targetKey !== undefined && targetKey !== null) {
-    const entry = nodesGet(editor, targetKey);
-    if (entry && isElementNode(entry[0]) && entry[0].type === 'table') {
-      return [entry[0] as TableElement, entry[1]];
+    const direct = elementOf(reader, targetKey as NodeKey);
+    if (direct && direct.node.type === 'table') {
+      return {
+        element: direct.node as TableElement,
+        key: direct.key,
+        ...(direct.root ? { root: direct.root } : {}),
+      };
+    }
+    const byNodeId = byId(reader, String(targetKey));
+    if (byNodeId) {
+      const found = elementOf(reader, byNodeId);
+      if (found && found.node.type === 'table') {
+        return {
+          element: found.node as TableElement,
+          key: found.key,
+          ...(found.root ? { root: found.root } : {}),
+        };
+      }
     }
   }
   const keyStr =
     targetKey !== undefined && targetKey !== null ? String(targetKey) : null;
-  const walk = (
-    nodes: readonly unknown[],
-    prefix: Path
-  ): readonly [TableElement, Path] | null => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-      if (!isElementNode(node)) continue;
-      const path = [...prefix, i];
-      if (
-        node.type === 'table' &&
-        ((targetElement && node === targetElement) ||
-          (keyStr !== null &&
-            (String(plateNodeKey(editor, path)) === keyStr ||
-              (typeof node.id === 'string' && node.id === keyStr))))
-      ) {
-        return [node as TableElement, path];
-      }
-      const nested = walk(node.children, path);
-      if (nested) return nested;
+  const { doc } = stateOf(reader);
+  const size = doc.size();
+  if (size <= 0) return null;
+  for (const [key, at, node] of doc.nodes(span(0, size))) {
+    if (!isElementNode(node) || node.type !== 'table') continue;
+    if (
+      (targetElement && node === targetElement) ||
+      (keyStr !== null &&
+        (String(key) === keyStr ||
+          (typeof node.id === 'string' && node.id === keyStr)))
+    ) {
+      return {
+        element: node as TableElement,
+        key,
+        ...(at.root ? { root: at.root } : {}),
+      };
     }
-    return null;
-  };
-  return walk(childrenGet(editor), []);
+  }
+  return null;
 }
 
 export function resolveTableLocation(
@@ -387,102 +610,79 @@ export function resolveTableLocation(
   tableNodeKey?: TableNodeKey | null,
   elementHint?: TableElement | null
 ): ResolvedTableLocation | null {
-  const sel = selectionGet(editor);
-  const selPath = !sel
-    ? null
-    : 'anchor' in sel && Array.isArray(sel.anchor?.path)
-      ? sel.anchor.path
-      : 'paths' in sel && Array.isArray(sel.paths) && sel.paths.length > 0
-        ? sel.paths[0]
-        : sel.kind === 'grid'
-          ? [...sel.tablePath, sel.anchorCell[0], sel.anchorCell[1]]
-          : null;
+  const fromSelection = resolveTableBlock(editor);
+  const keyStr =
+    tableNodeKey !== undefined && tableNodeKey !== null
+      ? String(tableNodeKey)
+      : null;
 
-  let tableEntry: readonly [TableElement, Path] | null = null;
+  let resolved: Readonly<{
+    element: TableElement;
+    key: NodeKey;
+    root?: string;
+  }> | null = null;
+  let cellKey: NodeKey | null = null;
+  let cellElement: TableCellElement | null = null;
   let rowIndex = 0;
   let colIndex = 0;
-  if (selPath) {
-    for (let depth = selPath.length; depth >= 1; depth -= 1) {
-      const prefix = selPath.slice(0, depth);
-      const node = nodeGet(editor, prefix);
-      if (!isElementNode(node) || node.type !== 'table') continue;
-      const key = plateNodeKey(editor, prefix);
-      if (
-        tableNodeKey == null ||
-        String(key) === String(tableNodeKey) ||
-        (typeof node.id === 'string' && node.id === String(tableNodeKey))
-      ) {
-        tableEntry = [node as TableElement, prefix];
-        if (selPath.length > depth) rowIndex = selPath[depth];
-        if (selPath.length > depth + 1) colIndex = selPath[depth + 1];
-        break;
+
+  if (
+    fromSelection &&
+    (keyStr === null ||
+      String(fromSelection.key) === keyStr ||
+      (typeof fromSelection.node.id === 'string' &&
+        fromSelection.node.id === keyStr))
+  ) {
+    resolved = {
+      element: fromSelection.node,
+      key: fromSelection.key,
+      ...(fromSelection.root ? { root: fromSelection.root } : {}),
+    };
+    const cellBlock = resolveCellBlock(editor);
+    if (cellBlock) {
+      const grid = openTableGrid(editor, fromSelection.key);
+      const slot = grid ? findCellSlotInGrid(grid, cellBlock.key) : null;
+      if (slot) {
+        rowIndex = slot.row;
+        colIndex = slot.col;
+        cellKey = cellBlock.key;
+        cellElement = cellBlock.node;
       }
     }
   }
-  if (!tableEntry && (tableNodeKey !== undefined || elementHint)) {
-    tableEntry = findTablePathByKeyOrElement(editor, tableNodeKey, elementHint);
+
+  if (!resolved && (tableNodeKey !== undefined || elementHint)) {
+    resolved = resolveTableByKeyOrElement(editor, tableNodeKey, elementHint);
   }
-  if (!tableEntry) return null;
+  if (!resolved) return null;
 
-  const [element, tablePath] = tableEntry;
-  const rowNode = element.children[rowIndex];
-  const cellNode = isElementNode(rowNode) ? rowNode.children[colIndex] : null;
-  return {
-    cellElement: isElementNode(cellNode)
-      ? (cellNode as TableCellElement)
-      : null,
-    colIndex,
-    element,
-    rowIndex,
-    tableKey: plateNodeKey(editor, tablePath),
-    tablePath,
-  };
-}
-
-export function getRowEntriesFromMap(
-  element: TableElement,
-  tablePath: Path,
-  rowIndex: number
-) {
-  const map = TableMap.get(element);
-  if (rowIndex < 0 || rowIndex >= map.height) return [];
-  const rect = map.expandRect(rowIndex, 0, rowIndex + 1, map.width);
-  const seen = new Set<number>();
-  const out: Array<{
-    readonly col: number;
-    readonly colSpan: number;
-    readonly path: Path;
-    readonly physCol: number;
-    readonly physRow: number;
-    readonly row: number;
-    readonly rowSpan: number;
-  }> = [];
-  for (let r = rect.startRow; r < rect.endRow; r += 1) {
-    for (let c = 0; c < map.width; c += 1) {
-      const ord = map.ordinalAt(r, c);
-      if (ord < 0 || seen.has(ord)) continue;
-      seen.add(ord);
-      const physRow = map.cellRows[ord];
-      const physCol = map.cellPhysCols[ord];
-      out.push({
-        col: map.cellCols[ord],
-        colSpan: map.cellColSpans[ord],
-        path: [...tablePath, physRow, physCol],
-        physCol,
-        physRow,
-        row: physRow,
-        rowSpan: map.cellRowSpans[ord],
-      });
+  if (!cellKey) {
+    const grid = openTableGrid(editor, resolved.key);
+    const first = grid?.cell(rowIndex, colIndex);
+    if (first) {
+      const cb = elementOf(editor, first.key);
+      cellKey = first.key;
+      cellElement =
+        cb && isElementNode(cb.node) ? (cb.node as TableCellElement) : null;
     }
   }
-  return out;
+
+  return {
+    cellElement,
+    cellKey,
+    colIndex,
+    element: resolved.element,
+    ...(resolved.root ? { root: resolved.root } : {}),
+    rowIndex,
+    tableKey: resolved.key,
+  };
 }
 
 const NOOP_UNSUB = () => {};
 
 export function useTableCommitVersion(
   editor: Editor | null,
-  kinds: readonly string[]
+  kinds: ReadonlyArray<'document' | 'selection'>
 ): number {
   const versionRef = useRef(0);
   const kindsRef = useRef(kinds);
@@ -492,8 +692,13 @@ export function useTableCommitVersion(
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
       editor
-        ? editor.subscribeCommit(({ changed }) => {
-            if (changed.hasAny(...kindsRef.current)) {
+        ? editor.subscribe((receipt) => {
+            const watchDoc = kindsRef.current.includes('document');
+            const watchSel = kindsRef.current.includes('selection');
+            const docChanged = hasEdits(receipt);
+            const selChanged =
+              receipt.before.selection !== receipt.after.selection;
+            if ((watchDoc && docChanged) || (watchSel && selChanged)) {
               versionRef.current += 1;
               onStoreChange();
             }

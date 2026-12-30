@@ -6,46 +6,46 @@ import {
   type BoardSize,
 } from '..';
 import {
-  type ContentSlice,
-  type Descendant,
+  applyInputRules,
+  decodeSlice,
   type Editor,
   type ElementNode,
-  facet,
+  elementOf,
   hasPlugin,
-  indicateEditorDrag,
-  inputRuleFacet,
-  insertClipboardData,
+  insertSlice,
+  insertText,
   isElementNode,
+  type NodeJSON,
   type NodeKey,
-  nodesInsert,
-  nodesReplaceChildren,
-  readClipboardSlice,
-  selectionSet,
+  point as makePoint,
+  replace,
+  select,
+  type Slice,
+  SLICE_FORMAT,
+  span,
   type Transaction,
 } from '../../core';
-import { htmlParseSlice } from '../../core/api-html';
-import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
 import { uploadAdmit, UploadPlugin } from '../../features/upload';
 import { findUniqueShapeHolder } from '../boardMember.internal';
 import { BOARD_PLACE_SIZE } from '../lib/boardPick.internal';
 import { createPendingPictures } from './boardPictures.internal';
 import type { BoardStyle } from './boardStyleView.internal';
 
-const runWithHistoryMerge = <T>(editor: Editor, fn: () => T): T => {
-  const controls = EDITOR_INTERNALS.get(editor);
-  const stack =
-    controls?.historyMetaStack ??
-    (controls?.parentEditor
-      ? EDITOR_INTERNALS.get(controls.parentEditor)?.historyMetaStack
-      : undefined);
-
-  if (!stack) return fn();
-  stack.push({ merge: true });
-  try {
-    return fn();
-  } finally {
-    stack.pop();
+const readDataTransferMap = (
+  data: Pick<DataTransfer, 'getData' | 'types'>
+): Map<string, string> => {
+  const out = new Map<string, string>();
+  for (const type of Array.from(data.types ?? [])) {
+    const val = data.getData(type);
+    if (val) out.set(type, val);
   }
+  for (const mime of [SLICE_FORMAT, 'text/html', 'text/plain']) {
+    if (!out.has(mime)) {
+      const val = data.getData(mime);
+      if (val) out.set(mime, val);
+    }
+  }
+  return out;
 };
 
 const PICTURE_GAP = 16;
@@ -62,7 +62,7 @@ export const createBoardLanding = ({
   measure,
   mounted,
   noteStyle,
-  root,
+  root: _root,
   selectIds,
   selectedKeys,
   setShapeSelection,
@@ -106,7 +106,7 @@ export const createBoardLanding = ({
     writable,
   });
 
-  const land = (slice: ContentSlice, place?: BoardPlace) => {
+  const land = (slice: Slice, place?: BoardPlace) => {
     const ids = write((tx) =>
       boardInsertCopy(tx, slice, { board, ...(place ? { place } : {}) })
     );
@@ -181,10 +181,14 @@ export const createBoardLanding = ({
 
         const draftKeys = landed.flatMap((id) => {
           const found = findUniqueShapeHolder(tx, id);
-          const shape = found?.[1];
-          const draft = shape && isElementNode(shape) && shape.children[0];
-
-          return (draft && tx.key(draft)) || [];
+          const block = found ? elementOf(tx, found[0].key) : null;
+          if (!block || block.start >= block.end) return [];
+          for (const [childKey, at] of tx.state.doc.nodes(
+            span(block.start, block.end, block.root)
+          )) {
+            if (at.pos === block.start) return [childKey];
+          }
+          return [];
         });
 
         if (draftKeys.length > 0) batch.fill(draftKeys);
@@ -207,7 +211,7 @@ export const createBoardLanding = ({
     if (!host) return;
     pendingPictures.load(
       host,
-      images.map(({ url }) => String(url)),
+      images.flatMap(({ url }) => (typeof url === 'string' ? [url] : [])),
       (sizes, failed) => {
         const landLinks = () => {
           const ids = write((tx) => landRow(tx, images, sizes, point));
@@ -225,12 +229,17 @@ export const createBoardLanding = ({
   const paste = (data: DataTransfer) => {
     if (!writable()) return false;
 
+    const decoded = decodeSlice(editor, readDataTransferMap(data));
+    if (!decoded) return false;
     const view = shownView();
     const keys = selectedKeys();
 
-    view.update((tx) => setShapeSelection(tx, keys));
-
-    return insertClipboardData(view, data);
+    return (
+      view.update((tx) => {
+        setShapeSelection(tx, keys);
+        insertSlice(tx, decoded);
+      }) !== null
+    );
   };
 
   const pasteNote = (data: DataTransfer, point: BoardPlace) => {
@@ -241,71 +250,33 @@ export const createBoardLanding = ({
       .replaceAll('\r\n', '\n')
       .replaceAll('\r', '\n');
 
-    const matchingPasteRules =
-      normalized.length > 0 && !normalized.includes('\n')
-        ? facet(editor, inputRuleFacet).flatMap((rule) => {
-            if (
-              !rule ||
-              !(rule.match instanceof RegExp) ||
-              typeof rule.run !== 'function'
-            ) {
-              return [];
-            }
-            const trigger = (rule as { readonly on?: string }).on ?? 'insert';
+    const fillNote = (tx: Transaction, holderKey: NodeKey) => {
+      const block = elementOf(tx, holderKey);
+      if (!block) return;
 
-            if (trigger !== 'paste') return [];
-            const match = normalized.match(rule.match);
-
-            return match ? [{ match, run: rule.run }] : [];
-          })
-        : [];
-
-    const fillNote = (tx: Transaction, holderPath: readonly number[]) => {
       if (html) {
-        const parsed = htmlParseSlice(editor, html, {
-          lossPolicy: 'allow',
-        });
+        const parsedSlice = decodeSlice(editor, new Map([['text/html', html]]));
 
-        if (parsed?.ok && parsed.slice && parsed.slice.content.length > 0) {
-          const blocks = parsed.slice.content.map((item: Descendant) =>
+        if (parsedSlice && parsedSlice.value.children.length > 0) {
+          const blocks: NodeJSON[] = parsedSlice.value.children.map((item) =>
             isElementNode(item) ? item : { children: [item], type: 'paragraph' }
           );
 
-          nodesReplaceChildren(tx, [], {
-            at: holderPath,
-            count: 1,
-            index: 0,
-            root,
-          });
-          nodesInsert(tx, blocks, { at: [...holderPath, 0], root });
+          replace(tx, block.start, block.end, block.root, blocks);
 
           return;
         }
       }
 
       if (normalized.length > 0) {
-        const paragraphs = normalized.split('\n').map((line) => ({
+        const paragraphs: NodeJSON[] = normalized.split('\n').map((line) => ({
           children: [{ text: line }],
           type: 'paragraph',
         }));
 
-        nodesReplaceChildren(tx, [], {
-          at: holderPath,
-          count: 1,
-          index: 0,
-          root,
-        });
-        nodesInsert(tx, paragraphs, { at: [...holderPath, 0], root });
+        replace(tx, block.start, block.end, block.root, paragraphs);
       }
     };
-
-    let pendingPoint:
-      | Readonly<{
-          offset: number;
-          path: readonly number[];
-          root: string;
-        }>
-      | undefined;
 
     return insertAndSelect(
       (tx) => {
@@ -323,42 +294,23 @@ export const createBoardLanding = ({
         const holder = id ? findUniqueShapeHolder(tx, id)?.[0] : undefined;
 
         if (!holder) return id;
-
-        if (matchingPasteRules.length > 0) {
-          const at = { offset: 0, path: [...holder.path, 0, 0], root };
-
-          selectionSet(tx, { anchor: at, focus: at });
-          pendingPoint = at;
-
-          return id;
-        }
-
-        fillNote(tx, holder.path);
+        fillNote(tx, holder.key);
 
         return id;
       },
-      matchingPasteRules.length > 0
+      normalized.length > 0 && !normalized.includes('\n') && !html
         ? (id) => {
-            if (!pendingPoint) return;
-            const at = pendingPoint;
-            const view = shownView();
-            const handled = runWithHistoryMerge(mounted, () => {
-              for (const { match, run } of matchingPasteRules) {
-                if (run(view, match, at)) return true;
-              }
-
-              return false;
-            });
-
-            if (!handled) {
-              write((tx) => {
-                const holder = findUniqueShapeHolder(tx, id)?.[0];
-
-                if (!holder) return;
-                fillNote(tx, holder.path);
-                setShapeSelection(tx, [holder.key]);
-              }, 'merge');
-            }
+            const holder = findUniqueShapeHolder(mounted, id)?.[0];
+            const block = holder ? elementOf(mounted, holder.key) : null;
+            if (!holder || !block) return;
+            mounted.update(
+              (tx) => {
+                select(tx, makePoint(block.end - 1, block.root));
+              },
+              { save: false }
+            );
+            applyInputRules(mounted);
+            void insertText;
           }
         : undefined
     );
@@ -377,7 +329,7 @@ export const createBoardLanding = ({
       !hasFiles &&
       writable() &&
       (types.has('text/html') ||
-        types.has('application/x-editor-fragment') ||
+        types.has(SLICE_FORMAT) ||
         Array.from(types).some(
           (mime) =>
             mime.startsWith('application/x-') &&
@@ -389,12 +341,12 @@ export const createBoardLanding = ({
     }
     if (hasHtmlSlice) {
       if (event.type === 'drop') {
-        const read = readClipboardSlice(editor, data);
+        const decoded = decodeSlice(editor, readDataTransferMap(data));
 
-        if (read.kind !== 'slice' || !('slice' in read)) return;
+        if (!decoded) return;
         measure();
         const landed = land(
-          read.slice,
+          decoded,
           boardPointAt({ x: event.clientX, y: event.clientY })
         );
 
@@ -411,7 +363,6 @@ export const createBoardLanding = ({
     event.preventDefault();
     event.stopPropagation();
     data.dropEffect = 'copy';
-    indicateEditorDrag(mounted, null);
     if (event.type !== 'drop') return;
     measure();
     landPictureFiles(

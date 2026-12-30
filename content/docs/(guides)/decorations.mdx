@@ -10,15 +10,8 @@ Use decorations for transient text paint and annotations for ranges with durable
 The [Find plugin](/docs/find) supplies search ranges and refreshes them as the query or document changes. Configure its appearance on the owning plugin:
 
 ```tsx title="search-editor.tsx" showLineNumbers
-import {
-  decorationFacet,
-  FindPlugin as CoreFindPlugin,
-  findSearch,
-  provide,
-} from 'platejs';
-import { PlateView, EditorRoot, useCreateEditor, withReactExtensions } from 'platejs/react';
-
-const FindPlugin = withReactExtensions(CoreFindPlugin, () => [provide(decorationFacet, { decorate: { attributes: { className: 'rounded bg-yellow-200' } }, pluginKey: CoreFindPlugin.key })]);
+import { FindPlugin, findSearch } from 'platejs';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
 
 export function SearchEditor() {
   const editor = useCreateEditor({ plugins: [FindPlugin] });
@@ -68,7 +61,7 @@ ranges and selection geometry are view data. Keep annotations in their
 application-owned store, and resolve their ranges through each anchor in the
 exact mounted view. See the [Pins demo](/blocks/pins-demo) for an out-of-band
 reading-highlight and agent-citation kit built on `TextQuoteAnchor`,
-`editor.anchor`, and `DecorationSource`, and [React Hooks](/docs/api/react-hooks)
+`editor.anchor`, and `decorationFacet`, and [React Hooks](/docs/api/react-hooks)
 for exact hook contracts.
 
 ## Pro and Business

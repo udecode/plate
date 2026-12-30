@@ -1,6 +1,10 @@
-import { isSafeObjectKey } from '../core/clone';
-import { isElementNode, isTextNode } from '../core/tree';
-import type { Descendant, DocumentValue, ElementNode } from '../core/types';
+import {
+  type DocumentJSON,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+  type NodeJSON,
+} from '../core';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
   DEFAULT_SENSITIVITY_PROPERTY,
@@ -12,6 +16,7 @@ import {
   type SensitivityLabel,
   type SensitivityLattice,
 } from './sensitivity';
+import { isSafeObjectKey } from './text-mask';
 
 /**
  * Safely extract a sensitivity label, failing closed to `lattice.top` when a
@@ -49,7 +54,7 @@ export const readExplicitSensitivityLabelFailClosed = (
  * with every descendant element and text leaf mark (failing closed on malformed labels).
  */
 export const computeNodeSubtreeSensitivity = (
-  node: Descendant,
+  node: NodeJSON,
   lattice: SensitivityLattice = DEFAULT_SENSITIVITY_LATTICE,
   labelProperty = DEFAULT_SENSITIVITY_PROPERTY
 ): SensitivityLabel => {
@@ -220,7 +225,7 @@ const computeRecordSensitivity = (
  * and `#1` records in a document.
  */
 export const readDocumentSensitivity = (
-  doc: Pick<DocumentValue, 'children' | 'records' | 'roots'> &
+  doc: Pick<DocumentJSON, 'children' | 'records' | 'roots'> &
     Readonly<{ meta?: Readonly<Record<string, unknown>> }>,
   options: ReadDocumentSensitivityOptions = {}
 ): DocumentSensitivitySummary => {
@@ -234,7 +239,7 @@ export const readDocumentSensitivity = (
     lattice.bottom;
 
   const visitTree = (
-    nodes: readonly Descendant[],
+    nodes: readonly NodeJSON[],
     inherited: SensitivityLabel
   ): void => {
     for (const node of nodes) {

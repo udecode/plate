@@ -31,9 +31,6 @@
     },
     {
       "path": "./html-engine.json"
-    },
-    {
-      "path": "./interchange.json"
     }
   ]
 }

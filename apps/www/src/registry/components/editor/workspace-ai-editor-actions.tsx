@@ -2,15 +2,17 @@
 
 import { FileTextIcon, PilcrowIcon, ScrollTextIcon, XIcon } from 'lucide-react';
 import {
-  type Value,
+  blockOf,
+  ends,
+  insertBlocks,
+  isCollapsed,
   isElementNode,
-  rangeEdges,
-  rangeIsCollapsed,
-  childrenGet,
-  nodesBlock,
-  nodesInsert,
-  selectionGet,
-  textString,
+  type NodeJSON,
+  point,
+  rangeOf,
+  selectionOf,
+  span,
+  textOf,
 } from 'platejs';
 import { createEditorAgent } from 'platejs/ai';
 import type { AgentSkillSpec } from 'platejs/ai/automations';
@@ -247,15 +249,19 @@ export function buildWorkspacePromptCatalog({
   return { actionModes, promptCommands, promptSkills, promptSources };
 }
 
-function insertBlocksIntoEditor(editor: Editor | null, blocks: Value) {
+function insertBlocksIntoEditor(
+  editor: Editor | null,
+  blocks: readonly NodeJSON[]
+) {
   if (!editor || blocks.length === 0) return false;
 
-  const block = nodesBlock(editor);
-  const at = [block ? (block[1][0] ?? 0) + 1 : childrenGet(editor).length];
+  const sel = rangeOf(selectionOf(editor));
+  const block = sel ? blockOf(editor, sel.anchor) : null;
+  const target = point(block ? block.end : editor.doc.size(), block?.root);
 
   try {
     editor.update((tx) => {
-      nodesInsert(tx, blocks, { at });
+      insertBlocks(tx, [...blocks], target);
     });
   } catch {
     return false;
@@ -276,19 +282,20 @@ function insertTextIntoEditor(
   }
   if (!editor) return;
 
-  const block = nodesBlock(editor);
-  const at = [block ? (block[1][0] ?? 0) + 1 : childrenGet(editor).length];
+  const sel = rangeOf(selectionOf(editor));
+  const block = sel ? blockOf(editor, sel.anchor) : null;
+  const target = point(block ? block.end : editor.doc.size(), block?.root);
   const parsedBlocks = parseReplyMarkdownBlocks(markdownEditor, text);
 
   if (parsedBlocks.length === 0) return;
 
   try {
     editor.update((tx) => {
-      nodesInsert(tx, parsedBlocks, { at });
+      insertBlocks(tx, [...parsedBlocks], target);
     });
   } catch {
     editor.update((tx) => {
-      nodesInsert(
+      insertBlocks(
         tx,
         text
           .split(/\n{2,}/)
@@ -297,7 +304,7 @@ function insertTextIntoEditor(
             children: [{ text: paragraph }],
             type: 'paragraph',
           })),
-        { at }
+        target
       );
     });
   }
@@ -330,7 +337,8 @@ export function useWorkspaceAiEditorActions({
     const entityTerms = workspaceEntityTerms(entityLabel);
 
     return {
-      insertBlocks: (blocks: Value) => insertBlocksIntoEditor(editor, blocks),
+      insertBlocks: (blocks: readonly NodeJSON[]) =>
+        insertBlocksIntoEditor(editor, blocks),
       insertText: (text: string) =>
         insertTextIntoEditor(editor, markdownEditor, text, onInsertText),
       jumpToCitation: (citation: PromptInlineCitation) => {
@@ -375,15 +383,15 @@ export function useWorkspaceAiEditorActions({
         scrollAndHighlightCite(threadRef.current, cite);
       },
       quotePageSelection: () => {
-        const selection = editor ? selectionGet(editor) : undefined;
+        const selRange = editor ? rangeOf(selectionOf(editor)) : null;
 
         setToolsOpen(false);
-        if (!editor || !selection || rangeIsCollapsed(selection)) return;
+        if (!editor || !selRange || isCollapsed(selRange)) return;
 
-        const text = textString(editor, selection).trim();
+        const { from, root, to } = ends(selRange);
+        const text = textOf(editor, span(from, to, root)).trim();
         const selector = createPromptCiteSelector(text, 0, text.length);
-        const block =
-          childrenGet(editor)[rangeEdges(selection)[0].path[0] ?? -1];
+        const block = blockOf(editor, point(from, root))?.node;
 
         if (!selector) return;
         promptEditorRef.current?.cite({

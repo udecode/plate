@@ -1,309 +1,266 @@
 import {
-  type CompiledSchema,
+  blockOf,
+  blocksIn,
+  chainAt,
   contributionFacet,
   correctionFacet,
+  definePlugin,
   Delete,
   type Editor,
-  type ElementNode,
+  editorOf,
   facet,
   getPluginStore,
-  injectFacet,
+  inject,
+  isCollapsed,
   isElementNode,
   keymap,
   lifecycleFacet,
-  nodesBlocks,
-  nodesGet,
-  nodesSet,
-  nodesUnwrap,
+  type NodeKey,
   override,
-  type Path,
-  pathEquals,
   pluginOptions,
   pluginStoreFacet,
-  pointsStart,
+  point,
   provide,
+  rangeOf,
   schemaContribution,
-  selectionGet,
+  selectionOf,
+  span,
+  type Step,
+  unwrap,
 } from '../../core';
-import { defineBuiltinPlugin } from '../../core/plugin';
-import { resolveEditorFromTarget } from '../../core/tx-internal';
 import { LIST_MARKER, num, resolveIndentOptions } from '../../html/engine/list';
 import { normalizeParagraphTabStops } from '../basic-styles/paragraph';
-import { getSelectionRoot } from '../basic-styles/selection';
 import { getIndentStoreOptions, registerIndentStoreGetter } from './api';
 import {
   createIndentTxActions,
   indentSchemaTargets,
-  type BlockCorrection,
-  lockedIndentTarget,
   indentTargetTypes,
-  inListFamily,
   isIndentListBlock,
-  indentSiblings,
+  lockedIndentTarget,
+  resolveIndentSiblings,
 } from './indent-commands';
 import { readListMarker } from './numbering';
 
 /** Configuration options for the indent plugin. */
 export interface IndentPluginOptions {
   readonly indentMax?: number | null;
-  readonly initialState?: Readonly<Record<string, unknown>>;
   readonly offset?: number;
   readonly targetPlugins?: readonly unknown[];
   readonly unit?: string;
-  readonly [key: string]: unknown;
 }
 
 /** Core plugin for block indentation and first-line indent properties. */
 export const IndentPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<IndentPluginOptions>({
-    build: ({ options }) => [
-      provide(pluginStoreFacet, {
-        initialState: () => ({
-          indentMax: options.indentMax ?? null,
-          offset: options.offset ?? 24,
-          unit: options.unit ?? 'px',
-          ...options.initialState,
+  definePlugin<IndentPluginOptions>({
+    build: ({ options }) => {
+      const { initialState } = options as Readonly<{
+        initialState?: Partial<IndentPluginOptions>;
+      }>;
+      const configuredIndentMax =
+        initialState?.indentMax ?? options.indentMax ?? null;
+      const { offset, unit } = resolveIndentOptions({
+        ...options,
+        ...initialState,
+      });
+      const targets = options.targetPlugins
+        ? indentTargetTypes(options as Record<string, unknown>)
+        : undefined;
+      return [
+        provide(pluginStoreFacet, {
+          initialState: () => ({
+            indentMax: configuredIndentMax,
+            offset: initialState?.offset ?? options.offset ?? 24,
+            unit: initialState?.unit ?? options.unit ?? 'px',
+          }),
+          key: 'indent',
         }),
-        key: 'indent',
-      }),
-      provide(injectFacet, {
-        inject: {
-          nodeProps: {
-            nodeKey: 'indent',
-            styleKey: 'marginInlineStart',
-            transformNodeValue: ({
-              nodeValue,
-              store,
-            }: {
-              nodeValue: number;
-              store: { get: () => unknown };
-            }) => {
-              const { offset, unit } = resolveIndentOptions(store.get());
-              return String(nodeValue * offset) + unit;
-            },
-            transformProps: () => undefined,
-          },
-        },
-        options,
-        pluginKey: 'indent',
-        targetPlugins: options.targetPlugins
-          ? indentTargetTypes(options)
-          : ['paragraph'],
-      }),
-      provide(injectFacet, {
-        inject: {
-          nodeProps: {
-            transformProps: ({
-              editor,
-              element,
-              options: injectOptions,
-              schema,
-            }: {
-              readonly editor?: Editor;
-              readonly element?: ElementNode;
-              readonly options?: Record<string, unknown>;
-              readonly schema?: CompiledSchema;
-            }) => {
-              if (!element) return undefined;
-              const liveState = editor
-                ? getPluginStore<Record<string, unknown>>(
-                    editor,
-                    'indent'
-                  ).get()
+        inject((element) => {
+          const indentLevel =
+            typeof element.indent === 'number' && element.indent > 0
+              ? element.indent
+              : 0;
+          const indentStart =
+            typeof element.indentStart === 'number' &&
+            Number.isFinite(element.indentStart)
+              ? element.indentStart
+              : undefined;
+          const indentEnd =
+            typeof element.indentEnd === 'number' &&
+            Number.isFinite(element.indentEnd)
+              ? element.indentEnd
+              : undefined;
+          const firstLineIndent =
+            typeof element.firstLineIndent === 'number' &&
+            Number.isFinite(element.firstLineIndent) &&
+            element.firstLineIndent !== 0
+              ? element.firstLineIndent
+              : undefined;
+          if (
+            indentLevel === 0 &&
+            indentStart === undefined &&
+            indentEnd === undefined &&
+            firstLineIndent === undefined
+          ) {
+            return null;
+          }
+          const startPx =
+            indentStart !== undefined
+              ? `${indentStart}${unit}`
+              : indentLevel > 0
+                ? `${indentLevel * offset}${unit}`
                 : undefined;
-              const { offset, unit } = resolveIndentOptions({
-                ...injectOptions,
-                ...liveState,
-              });
-              const indentLevel =
-                typeof element.indent === 'number' && element.indent > 0
-                  ? element.indent
-                  : 0;
-              const indentStart =
-                typeof element.indentStart === 'number' &&
-                Number.isFinite(element.indentStart)
-                  ? element.indentStart
-                  : undefined;
-              const indentEnd =
-                typeof element.indentEnd === 'number' &&
-                Number.isFinite(element.indentEnd)
-                  ? element.indentEnd
-                  : undefined;
-              const firstLineIndent =
-                typeof element.firstLineIndent === 'number' &&
-                Number.isFinite(element.firstLineIndent) &&
-                element.firstLineIndent !== 0
-                  ? element.firstLineIndent
-                  : undefined;
-              if (
-                indentLevel === 0 &&
-                indentStart === undefined &&
-                indentEnd === undefined &&
-                firstLineIndent === undefined
-              ) {
-                return undefined;
-              }
-              const activeSchema = editor?.state?.schema ?? schema;
-              const hasBlockChild = element.children.some(
-                (child) =>
-                  isElementNode(child) && !activeSchema?.isInline(child.type)
-              );
-              const startPx =
-                indentStart !== undefined
-                  ? `${indentStart}${unit}`
-                  : indentLevel > 0
-                    ? `${indentLevel * offset}${unit}`
-                    : undefined;
-              return {
-                ...(indentLevel > 0
-                  ? { 'data-indent': String(indentLevel) }
-                  : {}),
-                style: {
-                  ...(startPx
-                    ? {
-                        marginInlineStart: startPx,
-                      }
-                    : {}),
-                  ...(indentEnd !== undefined
-                    ? { marginInlineEnd: `${indentEnd}${unit}` }
-                    : {}),
-                  ...(firstLineIndent !== undefined &&
-                  !activeSchema?.isInline(element.type) &&
-                  !hasBlockChild
-                    ? { textIndent: `${firstLineIndent}${unit}` }
-                    : {}),
-                },
-              };
-            },
-          },
-        },
-        options,
-        pluginKey: 'indent',
-      }),
-      provide(lifecycleFacet, {
-        key: 'indent',
-        mount: ({ editor }) => {
-          const store = getPluginStore(editor, 'indent');
-          return registerIndentStoreGetter(editor, () => store.get());
-        },
-      }),
-      provide(contributionFacet, {
-        id: LIST_MARKER,
-        pluginKey: 'indent',
-        value: readListMarker,
-      }),
-      schemaContribution(
-        ({
-          options: schemaOptions,
-          plugins,
-        }: {
-          options: Record<string, unknown>;
-          plugins: {
-            options: (key: string) => Record<string, unknown> | undefined;
+          const style: Record<string, string> = {};
+          if (startPx) style.marginInlineStart = startPx;
+          if (indentEnd !== undefined) {
+            style.marginInlineEnd = `${indentEnd}${unit}`;
+          }
+          if (firstLineIndent !== undefined) {
+            style.textIndent = `${firstLineIndent}${unit}`;
+          }
+          return {
+            ...(indentLevel > 0
+              ? { attrs: { 'data-indent': String(indentLevel) } }
+              : {}),
+            ...(Object.keys(style).length > 0 ? { style } : {}),
           };
-        }) => ({
-          properties: {
-            firstLineIndent: { kind: 'number' },
-            indent: {
-              placement: 'element',
-              target: {
-                kind: 'types',
-                types: indentSchemaTargets(
-                  schemaOptions,
-                  plugins.options('list')
-                ),
-              },
-              value: {
-                kind: 'number',
-                validate: (v: number) => Number.isSafeInteger(v) && v > 0,
-              },
-            },
-            indentEnd: { kind: 'number' },
-            indentStart: { kind: 'number' },
-            tabStops: {
-              kind: 'array',
-              validate: (v: unknown[]) =>
-                normalizeParagraphTabStops(v).length === v.length,
-            },
+        }, targets),
+        provide(lifecycleFacet, {
+          key: 'indent',
+          mount: ({ editor }) => {
+            const store = getPluginStore(editor, 'indent');
+            return registerIndentStoreGetter(editor, () => store.get());
           },
         }),
-        'indent'
-      ),
-      provide(correctionFacet, {
-        correct: ({ editor, node, path, root, tx }: BlockCorrection) => {
+        provide(contributionFacet, {
+          id: LIST_MARKER,
+          pluginKey: 'indent',
+          value: readListMarker,
+        }),
+        ...(typeof configuredIndentMax === 'number' &&
+        Number.isFinite(configuredIndentMax) &&
+        configuredIndentMax >= 0
+          ? [
+              provide(correctionFacet, {
+                check: (_old, next) => {
+                  const steps: Step[] = [];
+                  const scanRoot = (root?: string) => {
+                    const size = next.size(root);
+                    if (size <= 0) return;
+                    const stacks = new Map<
+                      string,
+                      Array<{ depth: number; isList: boolean }>
+                    >();
+                    for (const [, at, node] of next.nodes(
+                      span(0, size, root)
+                    )) {
+                      if (!isElementNode(node)) continue;
+                      const ancestors = next.resolve(at);
+                      const parentKey = ancestors.at(-1)?.key ?? '';
+                      let stack = stacks.get(parentKey);
+                      if (!stack) {
+                        stack = [];
+                        stacks.set(parentKey, stack);
+                      }
+                      const depth = num(node.indent);
+                      const listed = isIndentListBlock(node);
+                      while (
+                        stack.length > 0 &&
+                        (stack.at(-1)?.depth ?? -1) >= depth
+                      ) {
+                        stack.pop();
+                      }
+                      const inFamily =
+                        listed || (depth > 1 && Boolean(stack.at(-1)?.isList));
+                      if (
+                        typeof node.indent === 'number' &&
+                        node.indent > configuredIndentMax &&
+                        !inFamily &&
+                        !lockedIndentTarget(node)
+                      ) {
+                        steps.push({
+                          at,
+                          kind: 'props',
+                          set:
+                            configuredIndentMax > 0
+                              ? { indent: configuredIndentMax }
+                              : {},
+                          unset: configuredIndentMax > 0 ? [] : ['indent'],
+                        });
+                      }
+                      stack.push({ depth, isList: inFamily });
+                    }
+                  };
+                  scanRoot(undefined);
+                  for (const name of next.roots()) {
+                    if (name !== 'main') scanRoot(name);
+                  }
+                  return steps;
+                },
+                id: 'indent-max-clamp',
+                type: '*',
+              }),
+            ]
+          : []),
+        schemaContribution(
+          {
+            properties: {
+              firstLineIndent: { kind: 'number' },
+              indent: {
+                kind: 'number',
+                targets: indentSchemaTargets(
+                  options as Record<string, unknown>
+                ),
+                validate: (v) =>
+                  typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
+              },
+              indentEnd: { kind: 'number' },
+              indentStart: { kind: 'number' },
+              tabStops: {
+                kind: 'array',
+                validate: (v) =>
+                  Array.isArray(v) &&
+                  normalizeParagraphTabStops(v).length === v.length,
+              },
+            },
+          },
+          'indent'
+        ),
+        keymap('indent', {
+          'Shift+Tab': {
+            handler: ({ editor }) => handleIndentKey(editor, true),
+            keys: 'shift+tab',
+          },
+          Tab: {
+            handler: ({ editor }) => handleIndentKey(editor, false),
+            keys: 'tab',
+          },
+        }),
+        override(Delete, ({ input, next, tx }) => {
+          if (!input.backward) return next();
+          const range = rangeOf(tx.state.selection);
+          if (!range || !isCollapsed(range)) return next();
+          const block = blockOf(tx);
           if (
-            !isElementNode(node) ||
-            typeof node.indent !== 'number' ||
-            lockedIndentTarget(node)
+            !block ||
+            range.focus.pos !== block.start ||
+            isIndentListBlock(block.node) ||
+            (!block.node.indent && !block.node.indentStart)
           ) {
-            return;
+            return next();
           }
-          const indentOpts = pluginOptions<Record<string, unknown>>(
-            editor,
-            'indent'
-          );
-          const { indentMax } = resolveIndentOptions(indentOpts);
-          if (
-            node.indent <= indentMax ||
-            !indentTargetTypes(indentOpts ?? {}).includes(node.type)
-          ) {
-            return;
-          }
-          const name = typeof root === 'string' ? root : undefined;
-          if (!inListFamily(tx, node, path, name)) {
-            nodesSet(
-              tx,
-              { indent: indentMax || undefined },
-              { at: path, root: name }
-            );
-          }
-        },
-        pluginKey: 'indent',
-      }),
-      keymap('indent', {
-        'Shift+Tab': ({ editor }: { editor: Editor }) =>
-          handleIndentKey(editor, true),
-        Tab: ({ editor }: { editor: Editor }) => handleIndentKey(editor, false),
-      }),
-      override(Delete, ({ input, next, tx }) => {
-        const editor = resolveEditorFromTarget(tx);
-        const sel = tx.selection() ?? selectionGet(editor);
-        if (
-          input?.at !== undefined ||
-          input?.direction === 'forward' ||
-          sel?.kind !== 'text' ||
-          sel.anchor.offset ||
-          sel.focus.offset ||
-          !pathEquals(sel.anchor.path, sel.focus.path)
-        ) {
-          return next();
-        }
-        const path = sel.anchor.path.slice(0, -1);
-        const block = nodesGet(tx, path, sel.root)?.[0];
-        if (
-          !block ||
-          !isElementNode(block) ||
-          isIndentListBlock(block) ||
-          (!block.indent && !block.indentStart) ||
-          !pathEquals(
-            pointsStart(tx, path, sel.root)?.path ?? [],
-            sel.anchor.path
-          )
-        ) {
-          return next();
-        }
-        return createIndentTxActions(
-          tx,
-          pluginOptions(editor, 'indent')
-        ).decrease();
-      }),
-    ],
+          const editor = editorOf(tx);
+          return createIndentTxActions(
+            tx,
+            getIndentStoreOptions(editor)
+          ).decrease({ at: block.key });
+        }),
+      ];
+    },
     key: 'indent',
     options: {
       indentMax: null,
       offset: 24,
-      targetPlugins: undefined,
       unit: 'px',
     },
   });
@@ -312,72 +269,56 @@ export const handleIndentKey = (
   editor: Editor,
   backwards: boolean,
   options?: { readonly listOnly?: boolean }
-) => {
-  const sel = selectionGet(editor);
-  if (!sel || sel.kind !== 'text') return false;
-  const root = getSelectionRoot(sel);
-  const blocks = nodesBlocks(editor, { at: sel, mode: 'lowest', root });
-  if (
-    blocks.some(([node]) => isElementNode(node) && node.type === 'codeBlock')
-  ) {
+): boolean => {
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return false;
+  const blocks = blocksIn(editor, range);
+  if (blocks.some((b) => b.node.type === 'codeBlock')) return false;
+  if (options?.listOnly && !blocks.some((b) => isIndentListBlock(b.node))) {
     return false;
   }
-  if (
-    options?.listOnly &&
-    !blocks.some(([node]) => isElementNode(node) && isIndentListBlock(node))
-  ) {
-    return false;
-  }
-  const targets = indentTargetTypes(
-    pluginOptions<Record<string, unknown>>(editor, 'indent') ?? {}
-  );
+  const targets = indentTargetTypes(pluginOptions(editor, 'indent') ?? {});
   const canLift = facet(editor, contributionFacet).some(
     (c) => c.id === 'indent.blockquote-lift'
   );
-  const selected = blocks.filter(
-    ([node]) =>
-      isElementNode(node) &&
-      (options?.listOnly
-        ? isIndentListBlock(node)
-        : targets.includes(node.type) ||
-          node.type === 'summary' ||
-          isIndentListBlock(node))
+  const selected = blocks.filter((b) =>
+    options?.listOnly
+      ? isIndentListBlock(b.node)
+      : targets.includes(b.node.type) ||
+        b.node.type === 'summary' ||
+        isIndentListBlock(b.node)
   );
   if (!selected.length) return false;
-  editor.tx((tx) => {
+
+  editor.update((tx) => {
     const actions = createIndentTxActions(tx, getIndentStoreOptions(editor));
-    const lifted = new Map<string, Path>();
-    const visited = new Set<string>();
-    for (const [block, path] of selected) {
-      if (!isElementNode(block) || visited.has(path.join(','))) continue;
-      const listed = isIndentListBlock(block);
-      const depth = Math.max(1, num(block.indent));
-      const parentPath = path.slice(0, -1);
-      const parent = parentPath.length
-        ? nodesGet(tx, parentPath, root)?.[0]
-        : undefined;
-      const lift =
+    const lifted = new Set<NodeKey>();
+    const visited = new Set<NodeKey>();
+    for (const block of selected) {
+      if (visited.has(block.key)) continue;
+      const listed = isIndentListBlock(block.node);
+      const depth = Math.max(1, num(block.node.indent));
+      const parent = chainAt(tx, point(block.at, block.root)).at(-1);
+      const shouldLift =
         backwards &&
         canLift &&
-        parent &&
-        isElementNode(parent) &&
-        parent.type === 'blockquote' &&
+        parent?.node.type === 'blockquote' &&
         depth === 1;
-      if (lift) lifted.set(parentPath.join(','), parentPath);
-      if (backwards && listed && depth === 1 && !lift) continue;
+      if (shouldLift && parent) lifted.add(parent.key);
+      if (backwards && listed && depth === 1 && !shouldLift) continue;
       if (listed) {
-        const siblings = indentSiblings(tx, path, root);
-        for (let i = (path.at(-1) ?? 0) + 1; i < siblings.length; i++) {
+        const { index, siblings } = resolveIndentSiblings(tx, block);
+        for (let i = index + 1; i < siblings.length; i += 1) {
           const child = siblings[i];
-          if (!isElementNode(child) || num(child.indent) <= depth) break;
-          visited.add([...parentPath, i].join(','));
+          if (!child || num(child.node.indent) <= depth) break;
+          visited.add(child.key);
         }
       }
-      if (backwards) actions.decrease({ at: path, root });
-      else actions.increase({ at: path, root });
+      if (backwards) actions.decrease({ at: block.key });
+      else actions.increase({ at: block.key });
     }
-    for (const at of [...lifted.values()].reverse()) {
-      nodesUnwrap(tx, { at, root });
+    for (const key of [...lifted].reverse()) {
+      unwrap(tx, key);
     }
   });
   return true;

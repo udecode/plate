@@ -8,722 +8,269 @@ Transforms are transaction helpers used inside `editor.update(...)`.
 ## Basic usage
 
 ```typescript
-import { textInsert } from "platejs";
+import { insertText } from "platejs";
 
 editor.update((tx) => {
-  textInsert(tx, "Hello");
+  insertText(tx, "Hello");
 });
 ```
 
 ## On this page
 
-- [Node options](/docs/api/editor-transforms#node-options)
-- [Node methods](/docs/api/editor-transforms#node-methods)
-- [Block methods](/docs/api/editor-transforms#block-methods)
-- [Break methods](/docs/api/editor-transforms#break-methods)
-- [Fragment methods](/docs/api/editor-transforms#fragment-methods)
-- [Slice methods](/docs/api/editor-transforms#slice-methods)
 - [Text methods](/docs/api/editor-transforms#text-methods)
-- [Selection methods](/docs/api/editor-transforms#selection-methods)
+- [Block and node methods](/docs/api/editor-transforms#block-and-node-methods)
 - [Mark methods](/docs/api/editor-transforms#mark-methods)
+- [Selection methods](/docs/api/editor-transforms#selection-methods)
+- [Slice methods](/docs/api/editor-transforms#slice-methods)
 - [Value and root methods](/docs/api/editor-transforms#value-and-root-methods)
-- [State field methods](/docs/api/editor-transforms#state-field-methods)
-- [Correction methods](/docs/api/editor-transforms#correction-methods)
-- [Effect methods](/docs/api/editor-transforms#effect-methods)
-- [Canonical change methods](/docs/api/editor-transforms#canonical-change-methods)
-
-## Node options
-
-Node methods accept method-specific `options` objects. These options appear
-across most node methods:
-
-```typescript
-import type { Descendant, NodeTarget, Path } from "platejs";
-
-type NodeTypeSelector = string | readonly string[];
-type NodeMatch<N extends Descendant = Descendant> = (
-  node: N,
-  path: Path
-) => boolean;
-
-type NodeSelectorOptions = {
-  at?: NodeTarget;
-  type?: NodeTypeSelector;
-  match?: NodeMatch<Descendant>;
-  mode?: "highest" | "lowest" | "all";
-  voids?: boolean;
-};
-```
-
-- `at?: NodeTarget`: An explicit location or live descendant to change. When omitted inside
-  `editor.update(...)`, selection-sensitive methods use the transaction target.
-- `type?: NodeTypeSelector`: Select one structural type or any type in an array.
-- `match?: NodeMatch<Descendant>`: A predicate that adds computed conditions. The
-  selected `type` determines the predicate's node type.
-- `mode?: 'highest' | 'lowest'`: Controls which matching node level is used.
-  Methods documented with `mode?: 'highest' | 'lowest' | 'all'` also accept
-  `all`.
-- `voids?: boolean`: Includes void elements when `true`.
-
-## Node methods
-
-Import pure node verbs directly from `platejs` and pass `tx` as the first argument.
-
-#### `nodesInsert(tx, nodes: Descendant | Descendant[], options?)`
-
-Insert nodes at `options.at` or the transaction target. Use `tx.run(InsertNodes, { nodes, options })` when installed plugin command overrides must also run.
-
-Options: `at`, `mode`, `hanging`, `select`, `split`, `voids`.
-
-- `hanging?: boolean`: Preserve hanging range edges.
-- `select?: boolean`: Select the inserted nodes.
-- `split?: { type?, match? }`: Select which ancestor to split before insertion.
-
-```typescript
-import { type Editor, nodesInsert } from "platejs";
-
-export function insertEmptyBlock(editor: Editor, targetType: string) {
-  editor.update((tx) => {
-    nodesInsert(tx, { type: targetType, children: [{ text: "" }] }, { at: [0] });
-  });
-}
-```
-
-#### `nodesRemove(tx, options?)`
-
-Remove nodes at `options.at` or the transaction target. Use `tx.run(RemoveNodes, { options })` when installed plugin command overrides must also run.
-
-Options: `at`, `type`, `match`, `mode`, `hanging`, `voids`.
-
-#### `nodesMerge(tx, options?)`
-
-Merge a node with the previous node at the same depth.
-
-Options: `at`, `type`, `match`, `mode`, `hanging`, `voids`.
-
-#### `nodesSplit(tx, options?)`
-
-Split nodes at a location.
-
-Options: `at`, `type`, `match`, `mode`, `always`, `height`, `position`, `voids`.
-
-- `always?: boolean`: Split even when the target is already at an edge.
-- `height?: number`: Split at an ancestor height.
-- `position?: number`: Split at an explicit child position.
-
-#### `nodesWrap(tx, element: ElementNode, options?)`
-
-Wrap matching nodes in `element`. Returns whether the document changed. With no `match` or `type`, an inline `element` over a range wraps only where the element that would hold the wrapper accepts it and the wrapper accepts the nodes it would move. It returns `false` when it can wrap nowhere in the range. With `split`, it runs from the first character or inline void the range holds to the last. It leaves out an inline element the range only touches at its edge and every block whose part of the range holds none. It also stops short of a read-only inline at either end, though an inline element around one can still move into the wrapper whole. That wrap ignores `voids`, so it never wraps anything inside a void or read-only element. In that wrap, an inline element the range crosses into or out of moves into the wrapper whole, and a range inside one inline element wraps inside it. With `split`, a wrap with `match` or `type` splits at the range's edges. When one match holds another, as `mode: 'all'` allows, the wrapper goes around the outer one, even when it holds text outside the range.
-
-Options: `at`, `type`, `match`, `mode`, `split`, `voids`.
-
-#### `nodesUnwrap(tx, options?)`
-
-Unwrap matching nodes. Returns whether the document changed. With `split`, it cuts an inline element that holds text, such as a link, at the range's edges and unwraps only the selected part; at a caret or a point it unwraps the whole element.
-
-Options: `at`, `type`, `match`, `mode`, `split`, `voids`.
-
-#### `nodesSet(tx, props, options?)`
-
-Set properties on matching nodes. Use `tx.run(SetNodes, { props, options })` when installed plugin command overrides must also run.
-
-```ts
-import { nodesSet } from "platejs";
-
-editor.update((tx) => {
-  nodesSet(tx, { textAlign: "center" }, { at: [0] });
-});
-```
-
-Options: `at`, `type`, `match`, `mode`, `hanging`, `split`, `voids`, `compare`,
-`merge`.
-
-- `compare?: PropsCompare`: Decide whether a property should be written.
-- `merge?: PropsMerge`: Merge incoming and existing property values.
-
-Pass an exact node as `at` to preserve its property inference.
-
-```typescript
-import { type Editor, type ElementNode, nodesSet } from "platejs";
-
-export function setCalloutIcon(editor: Editor, calloutElement: ElementNode) {
-  editor.update((tx) => {
-    nodesSet(tx, { icon: "🔥" }, { at: calloutElement });
-  });
-}
-```
-
-Set one or several properties in the same patch. Their values are inferred from
-the editor's closed `Value` type:
-
-```ts
-import { nodesSet } from "platejs";
-
-editor.update((tx) => {
-  nodesSet(tx, { indent: 2 });
-});
-```
-
-Use `undefined` to remove a property in the same atomic patch:
-
-```ts
-import { nodesSet } from "platejs";
-
-editor.update((tx) => {
-  nodesSet(tx, { indent: undefined, listType: undefined });
-});
-```
-
-For an aliased persisted property, use its exact schema key as a computed object
-key. Prefix handles cannot address one property.
-
-#### `nodesUnset(tx, props, options?)`
-
-Unset properties on matching nodes.
-
-```ts
-import { nodesUnset } from "platejs";
-
-editor.update((tx) => {
-  nodesUnset(tx, ["indent", "textAlign"], { at: [0] });
-});
-```
-
-Options: `at`, `type`, `match`, `mode`, `hanging`, `split`, `voids`.
-
-#### `nodesMove(tx, options)`
-
-Move nodes from `options.at` to `options.to`.
-
-Options: `at`, `type`, `match`, `mode`, `to`, `voids`.
-
-- `to: Path`: Destination path for the moved nodes.
-
-## Block methods
-
-Import semantic block verbs (`blocksInsert`, `blocksDuplicate`, `blocksReset`, `blocksSet`) from `platejs` and call them inside `editor.update((tx) => ...)`.
-
-#### `blocksInsert(tx, blocks, options?)`
-
-Insert one or more block elements after a block, before a block or at a path,
-and return the keys of the top-level blocks that landed, in order. Without a
-placement, the blocks land after the selection's block: a range uses its
-document-order end and a node selection its final selected block. An absent
-selection appends to the current root.
-
-Act on what landed through the returned keys, not the nodes you passed. A key
-resolves its block from any root for as long as the block exists. When the
-editor's length limit cuts the batch, the result leaves out each block it
-dropped, and each non-empty block it admits lands as a copy under its own key.
-Any other block that is live in another root lands under its source's key, so
-its returned key can resolve to that source.
-
-The insert checks the parent the blocks land in. When they do not fit, because
-that parent already holds as many children as it allows or does not allow their
-type, nothing changes and the method returns `undefined`. It also returns
-`undefined` when an `after` or `before` target does not resolve. An `at` path
-past its parent's last child throws. The update keeps its other changes after a
-refusal, so check the result before you act on the inserted blocks.
-
-The options take one of `after`, `before` and `at`, and `replaceEmpty` only
-with `after` or no placement. The type refuses other combinations, and passing
-one throws.
-
-Options:
-
-- `after?: NodeSelectionTarget`: Insert after this block, given as a location,
-  live descendant, node key or node selection.
-- `before?: NodeTarget`: Insert before this block.
-- `at?: Path`: Insert at this path, a slot among its parent's children.
-- `select?: boolean`: Select the inserted blocks.
-- `replaceEmpty?: boolean`: Replace the empty editable, non-atomic text block
-  the blocks land after, in the same transaction. Applies only to an `after` or
-  selection landing. Nonempty sources and empty structural or atomic blocks
-  remain intact.
-
-```typescript
-import {
-  type Editor,
-  type Path,
-  blocksInsert,
-  nodesSet,
-} from "platejs";
-
-export function insertCalloutAfter(editor: Editor, targetPath: Path) {
-  const inserted = editor.update((tx) =>
-    blocksInsert(
-      tx,
-      {
-        type: "callout",
-        children: [{ type: "paragraph", children: [{ text: "" }] }],
-      },
-      { after: targetPath, select: true }
-    )
-  );
-
-  if (inserted) {
-    editor.update((tx) => {
-      nodesSet(tx, { icon: "💡" }, { at: inserted });
-    });
-  }
-}
-```
-
-#### `blocksDuplicate(tx, options?)`
-
-Duplicate the targeted blocks after the last matching block. The copy runs
-`sliceExportFacet`, then `sliceLandingFacet` with a `beside`
-target, so landing hooks shape it as they shape a paste.
-
-#### `blocksReset(tx, options?)`
-
-Reset each targeted block to the default element declared by its immediate
-parent, or by its document root for a top-level block. The mutation preserves
-the block's children, selection, and live node key. Element properties survive
-only when their schema lifecycle uses `typeChange: "preserve-if-allowed"` and
-the destination element accepts them. A surviving property keeps its value, and
-its generator does not run. A block already of the default type also keeps the
-values its schema has no default or generator for.
-
-Reset checks every target before it writes. It returns `false` and changes
-nothing when one target has no default it can become:
-
-- its parent or root declares no element default, or declares text;
-- the default needs a required property that neither the schema nor the block
-  supplies;
-- changing the block to the default's type leaves its content without a
-  required property;
-- the default is not allowed at the target's position, such as a heading the
-  parent requires first.
-
-Otherwise it returns `true`. Any other failure to build a default throws. The
-update does not roll back on `false`, so check the result before composing
-other edits.
-
-Options:
-
-- `at`: A document location, live node or key, or exact node selection.
-  Defaults to the active text or exact node selection.
-- `unset`: Property names or a schema property handle to remove when the
-  default does not set them, such as a level a block keeps when it is already
-  its parent's default.
-
-```typescript
-import { blocksReset, listClear } from "platejs";
-
-editor.update((tx) => {
-  if (!blocksReset(tx, { unset: ["level"] })) return;
-  listClear(tx);
-});
-```
-
-#### `blocksSet(tx, props, options?)`
-
-Set properties on the targeted schema blocks. When `at` is omitted, the active
-selection is the target. Use `nodesSet(tx, props, options)` when the target is not specifically
-a block.
-
-`props` can also be a function that receives each targeted block and returns
-its own patch. Every patch is resolved and checked before any is written, so
-the selection changes as a whole or not at all. Returns `false` when a patch is
-not allowed or nothing changes.
-
-```typescript
-import { blocksSet } from "platejs";
-
-editor.update((tx) => {
-  blocksSet(tx, { level: 2, type: "heading" });
-});
-```
-
-Pass `{ wrap: true }` to wrap or unwrap the targeted blocks instead. Adjacent
-targeted blocks with the same parent share one wrapper.
-
-## Break methods
-
-Import `breakExit` and `breakInsert` (or `InsertBreak` for overridable breaks) from `platejs`.
-
-#### `breakExit(tx, options?)`
-
-Leave the nearest structure around the selected block and insert the default
-block that the structure's parent declares at that position.
-
-The selected block is the structure when it owns its exit: a void, an object,
-or a text block whose schema declares `ownsExit`, such as a code block. It
-stays the structure only when its parent can build a default beside it that
-does not put the caret inside another block that owns its exit.
-
-Otherwise the walk starts at the selected block's parent. It stops at the first
-ancestor that sits directly in a root, sits in a parent that declares no
-content, or sits in a parent whose content after any required leading blocks
-admits a text block, such as a paragraph. A table row holds only cells, so the
-walk passes a cell and its row and stops at the table. The walk also passes an
-ancestor that does not sit directly in a root when its default would put the
-caret back inside an element of the ancestor's own type. With no such ancestor, the selected block
-is the structure.
-
-The method inserts the new block after the structure, or before it with
-`before: true`, and selects it.
-
-```typescript
-import { breakExit } from "platejs";
-
-editor.update((tx) => {
-  breakExit(tx);
-});
-```
-
-Returns `false` without changing the document when the selection is not a
-collapsed caret, or when the structure's parent declares no default block, has
-no room for it, cannot fill a required property of that default, or would give
-the caret no text to land in. Any other failure to build the default throws.
-
-Options:
-
-- `before?: boolean`: Insert before the structure instead of after it.
-- `match?: (node, path) => boolean`: Limit which levels can be the structure:
-  the selected block when it owns its exit, then its ancestors. The selected
-  block is the fallback.
-
-#### `breakInsert(tx, options?)`
-
-Insert a block break at the transaction target. Use `tx.run(InsertBreak, options)` when installed plugin command overrides must also run.
-
-## Fragment methods
-
-Use `fragmentGet(reader, at?)` to read the visible descendant fragment at a path, selection, or the current selection.
-
-#### `fragmentGet(reader, at?: Selection | Path)`
-
-Returns a cloned fragment array for `at` (a `Path`, a `Selection`, or the active selection when omitted; returns root children when `at` is an empty path or no selection is active).
-
-## Slice methods
-
-Within a callback transaction, use `sliceReplace` or `sliceDelete` to fit parsed or imported content
-at its replacement range or delete the selected slice directly. Use
-`tx.run(ReplaceSlice, { slice, ...options })` or `tx.run(DeleteSlice, options)` when installed
-command policy must also run.
-
-#### `sliceDelete(tx, options?)`
-
-Delete the slice at `options.at` or the transaction target.
-
-Options:
-
-- `at?: NodeTarget`: Location or live descendant to delete. Defaults to the transaction target.
-- `direction?: 'forward' | 'backward'`: Direction used for collapsed deletion.
-
-#### `sliceReplace(tx, slice: ContentSlice, options?)`
-
-Fit and atomically replace content at `options.at` or the transaction target.
-The slice's optional `roots` map carries detached transitive secondary roots.
-Insertion gives each copied exclusive root a new key and keeps a shared root's
-key, as [Roots](/docs/roots#copy-paste-and-drag) describes.
-The method returns `false` without mutating when the target cannot be resolved,
-is a protected void, or a well-formed slice cannot fit. Malformed slice shapes
-are programmer errors and throw. The method returns `true` once a fitted
-replacement is accepted, including a valid replacement whose canonical change
-is empty.
-
-Options:
-
-- `at?: NodeTarget`: Replacement range, point, path, or live descendant.
-- `hanging?: boolean`: Preserve hanging range edges instead of un-hanging first.
-- `voids?: boolean`: Allow replacement inside void elements.
-
-Running `tx.run(ReplaceSlice, { slice, ...options })` executes command handlers and the
-[paste landing read](/docs/api/core/plate-plugin).
-The direct `sliceReplace(tx, slice, options)` verb fits content directly and bypasses command
-policy, as does `sliceFitContent(editor, slice, options)`.
+- [Record methods](/docs/api/editor-transforms#record-methods)
+- [Overridable commands](/docs/api/editor-transforms#overridable-commands)
 
 ## Text methods
 
-#### `textInsert(tx, text: string, options?)`
+Import text verbs from `platejs` and pass `tx` as the first argument.
 
-Insert text at `options.at` or the transaction target. Use `tx.run(InsertText, { text, ...options })` when installed plugin command overrides must also run.
+#### `insertText(tx, text: string, target?: Span)`
 
-Options:
-
-- `at?: NodeTarget`: Where to insert. Defaults to the transaction target.
-- `voids?: boolean`: Allow insertion into void elements.
-
-When `at` is an expanded range, the inserted text replaces the range and the
-selection moves after the inserted text.
-
-#### `textDelete(tx, options?)`
-
-Delete text at `options.at` or the transaction target. Use `tx.run(Delete, options)` when installed plugin command overrides must also run.
-
-Options:
-
-- `at?: NodeTarget`: Location or live descendant to delete from. Defaults to the transaction target.
-- `distance?: number`: Number of units to delete. Defaults to one unit.
-- `unit?: 'character' | 'word' | 'line' | 'block'`: Unit used for collapsed
-  deletion.
-- `reverse?: boolean`: Delete before the target instead of after it.
-- `hanging?: boolean`: Preserve hanging range edges instead of un-hanging first.
-- `voids?: boolean`: Allow deletion inside void elements.
+Insert `text` at `target` or the current selection. When the selection is expanded, the inserted text replaces it and inherits surrounding marks.
 
 ```typescript
-import { textDelete } from "platejs";
+import { insertText } from "platejs";
 
 editor.update((tx) => {
-  textDelete(tx, { reverse: true, unit: "word" });
+  insertText(tx, "Hello");
 });
 ```
 
-#### `textDeleteBackward(tx, options?)`
+#### `deleteRange(tx, target?: Span)`
 
-Delete before the transaction target. Use `tx.run(Delete, { ...options, direction: 'backward' })` when installed plugin command overrides must also run.
+Delete content across `target` or the current selection.
 
-Options:
+#### `deleteUnit(tx, side: -1 | 1, unit?: 'character' | 'word' | 'block')`
 
-- `unit?: 'character' | 'word' | 'line' | 'block'`: Unit to delete. Defaults
-  to one character.
-
-#### `textDeleteForward(tx, options?)`
-
-Delete after the transaction target. Use `tx.run(Delete, { ...options, direction: 'forward' })` when installed plugin command overrides must also run.
-
-Options:
-
-- `unit?: 'character' | 'word' | 'line' | 'block'`: Unit to delete. Defaults
-  to one character.
-
-## Selection methods
-
-Import pure selection query helpers (`selectionGet`, `selectionContains`,
-`selectionIntersects`, `selectionIsCollapsed`, `selectionIsExpanded`,
-`selectionIsWithinBlock`, `selectionIsAcrossBlocks`,
-`selectionIsAtBlockStart`, `selectionIsAtBlockEnd`) and verbs (`selectionSet`, `selectionSetNodes`, `selectionCollapse`, `selectionMove`) from `platejs`.
-
-#### `selectionSet(tx, target: EditorSelection | Location | null)`
-
-Set the selection to a new target.
+Delete one `character`, `word`, or `block` backward (`-1`) or forward (`1`) from a collapsed selection.
 
 ```typescript
-import { selectionSet } from "platejs";
+import { deleteUnit } from "platejs";
 
 editor.update((tx) => {
-  selectionSet(tx, {
-    anchor: { path: [0, 0], offset: 0 },
-    focus: { path: [1, 0], offset: 0 },
-  });
+  deleteUnit(tx, -1, "word");
 });
 ```
 
-#### `selectionSetNodes(tx, targets: readonly (Path | NodeKey | Descendant)[], options?)`
+## Block and node methods
 
-Select live nodes in the transaction draft. The transaction resolves every
-target in one root and canonicalizes exact membership. An empty collection
-clears the selection.
+#### `insertBlocks(tx, nodes: readonly NodeJSON[], beside: NodeKey | Point, side?: 'before' | 'after')`
+
+Insert one or more blocks before or after `beside` (default `'after'`).
 
 ```typescript
-import {
-  type Descendant,
-  type Editor,
-  nodesInsert,
-  selectionSetNodes,
-} from "platejs";
+import { type Editor, blockOf, insertBlocks } from "platejs";
 
-export function insertAndSelectBlocks(
-  editor: Editor,
-  blocks: readonly Descendant[]
-) {
+export function insertParagraphAfter(editor: Editor) {
   editor.update((tx) => {
-    nodesInsert(tx, blocks, { at: [2] });
-    selectionSetNodes(tx, blocks);
+    const block = blockOf(tx);
+    if (!block) return;
+    insertBlocks(tx, [{ type: "paragraph", children: [{ text: "" }] }], block.key);
   });
 }
 ```
 
-`options` takes `{ anchor, focus }` to keep direction and `mode`, which
-defaults to `'block'`; pass `'object'` when the user selected one object itself.
+#### `setBlock(tx, props: Readonly<{ type: string }> & Props, target?: Span)`
 
-#### `selectionSet(tx, null)`
+Change the type and properties of every text block touched by `target` or the current selection. Pass `null` for a property to unset it.
 
-Clear the selection.
+```typescript
+import { setBlock } from "platejs";
 
-#### `selectionCollapse(tx, options?)`
+editor.update((tx) => {
+  setBlock(tx, { level: 2, type: "heading" });
+});
+```
 
-Collapse the selection to a single point.
+#### `setProps(tx, key: NodeKey, props: Props)`
 
-Options:
+Set properties on a single element identified by `NodeKey`. Pass `null` to remove a property.
 
-- `edge?: 'anchor' | 'focus' | 'start' | 'end'`: Edge to collapse to.
+```typescript
+import { type Editor, type NodeKey, setProps } from "platejs";
 
-#### `selectionMove(tx, options?)`
+export function setCalloutIcon(editor: Editor, key: NodeKey) {
+  editor.update((tx) => {
+    setProps(tx, key, { icon: "🔥" });
+  });
+}
+```
 
-Move the selection by offset, character, word, or line. Use `tx.run(MoveSelection, options)` when installed plugin command overrides must also run.
+#### `setEach(tx, blocks: readonly Block[], props: Props)`
 
-Options:
+Apply the same property patch to multiple resolved blocks in one transaction.
 
-- `distance?: number`: Number of units to move.
-- `unit?: 'offset' | 'character' | 'word' | 'line'`: Unit used for movement.
-- `reverse?: boolean`: Move backward.
-- `edge?: 'anchor' | 'focus' | 'start' | 'end'`: Selection edge to move.
+#### `split(tx, props?: Props, target?: Span)`
+
+Split the text block at `target` or the active selection. `props` sets properties on the trailing block.
+
+#### `merge(tx, block: Block, side: -1 | 1)`
+
+Merge `block` with the adjacent sibling on `side` (`-1` previous, `1` next).
+
+#### `move(tx, key: NodeKey, to: Point)`
+
+Move the node identified by `key` to `to`.
+
+#### `removeNode(tx, key: NodeKey)`
+
+Remove the node identified by `key`.
+
+#### `replace(tx, options?)`
+
+Replace positions `[from, to)` inside `root` with `children` via `replace(tx, from, to, root, children, fit?)`. `'fit'` fits nodes to the destination schema; `'precise'` refuses invalid placements.
+
+#### `exitBlock(tx, options?)`
+
+Leave an enclosing container block by calling `lift(tx, block)` or inserting a sibling block after the container with `insertBlocks(tx, [node], containerKey, 'after')`.
+
+#### `wrap(tx, shell: Readonly<{ type: string }> & Props, target?: Span)`
+
+Wrap the blocks in `target` or the current selection inside `shell`.
+
+#### `unwrap(tx, type: string | NodeKey, target?: Span)`
+
+Unwrap an ancestor matching `type` or `NodeKey` around `target` or the current selection.
+
+#### `lift(tx, block: Block)`
+
+Lift `block` out of its immediate container parent.
 
 ## Mark methods
 
-#### `marksGet(reader)`
+#### `setMark(tx, name: string, value: Json, target?: Span)`
 
-Return the active marks for the editor or transaction.
-
-#### `marksAdd(tx, key: string, value: unknown)`
-
-Add a mark to the current selection or pending marks.
-
-#### `marksRemove(tx, key: string)`
-
-Remove a mark from the current selection or pending marks.
-
-#### `marksSetStored(tx, marks: Record<string, unknown> | null)`
-
-Replace the pending insertion marks. Use `{}` to force plain inserted text at a
-collapsed selection, or `null` to let inserted text inherit from the selected
-text position.
-
-#### `toggleMark(tx, key: string, value?)`
-
-Toggle a mark for the current selection or pending marks. Use `tx.run(ToggleMark, { key, value })` when installed plugin command overrides must also run.
-Mutual exclusion belongs to the text-property declarations in the editor
-schema.
-
-## Value and root methods
-
-Use value and root verbs for whole-root or whole-document replacement. Normal
-typing commands should use `textInsert`, `nodesInsert`, `fragmentGet`, or
-`selectionSet`.
-
-For one-shot snapshot imports, call `valueReplace` inside `editor.update(...)`:
+Set mark `name` to `value` on `target` or the current selection. Pass `null` to remove the mark. At a collapsed caret, updates pending stored marks for the next typed text.
 
 ```typescript
-import { valueReplace } from "platejs";
-
-editor.update({ save: false }, (tx) => {
-  valueReplace(tx, {
-    document: {
-      children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
-    },
-    selection: null,
-  });
-});
-```
-
-`selection` accepts a range, `null`, `"start"`, or `"end"`. Configure history
-and tags through the commit meta argument of `editor.update(meta, (tx) => ...)`.
-
-#### `valueReplace(tx, input: SnapshotInput)`
-
-Replace the complete serializable document inside a larger transaction.
-
-```typescript
-import { valueReplace } from "platejs";
+import { setMark } from "platejs";
 
 editor.update((tx) => {
-  valueReplace(tx, {
-    document: {
-      children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
-    },
-    selection: null,
-  });
+  setMark(tx, "bold", true);
 });
 ```
 
-The input is complete: omitted named roots are deleted and omitted persisted
-meta fields reset to their declared initial values. It holds `children`,
-`roots`, `meta` and `selection`, or a persisted envelope of `document`, `schema`
-and `selection`, and `valueReplace` refuses any other field. Omitted selection is
-cleared. Invalid combined content returns `false` and publishes nothing. Use
-`rootsCreate`/`rootsReplace`/`rootsDelete` for partial named-root changes and `tx.setField` for one metadata
-field.
+#### `toggleMark(tx, name: string, value?: Json)`
 
-#### `rootsCreate(tx, root: NamedRootKey, children: Descendant[])`
-
-Create a named root.
-
-#### `rootsFork(tx, root: NamedRootKey, options: { at: NodeTarget; slot: string })`
-
-Give the element at `at` its own root, named `root`, from the root its `slot`
-shows. When no other slot on any surviving element holds the old root, `rootsFork`
-moves that root under `root` and keeps nested exclusive roots and element
-properties intact. When another holder remains, `rootsFork` copies the root and any
-nested exclusive roots, renews `unique` properties and their references
-together, drops `copy: 'drop'` properties, and keeps nested shared roots
-linked. A text or node selection shown through that slot (or in a copied nested
-exclusive root) moves into the fork at the same path and offset, while a
-selection in a nested shared root stays put; without a carry host (such as a
-headless editor), selection moves only when no holder remains on the old root.
-Throws without changing the document if `root` is invalid or already exists,
-`at` does not resolve to an element, `slot` has no declared content root, or
-the slot's root is missing from the document.
-
-#### `rootsReplace(tx, root: NamedRootKey, children: Descendant[])`
-
-Replace an existing named root.
-
-#### `rootsDelete(tx, root: NamedRootKey)`
-
-Delete an extra root. The primary document is not deleted through `rootsDelete`.
-
-## State field methods
-
-#### `tx.setField(field, value)`
-
-Write a registered state field.
+Toggle mark `name` across the active selection or pending stored marks (default `value` is `true`).
 
 ```typescript
-import { defineStateField } from "platejs";
-
-const documentTitle = defineStateField({
-  key: "document.title",
-  initial: () => "Untitled",
-});
+import { toggleMark } from "platejs";
 
 editor.update((tx) => {
-  tx.setField(documentTitle, "Q3 Launch Brief");
+  toggleMark(tx, "italic");
 });
 ```
 
-Local state-field writes emit the field's typed effect; shared state-field
-writes (`collab: 'shared'`) record a canonical `set_register` change in
-`records['shared-state']`. Both list the field key in `commit.dirtyStateKeys`.
+## Selection methods
 
-## Effect methods
+#### `select(tx, target: Selection | Span | Point | null)`
 
-#### `tx.effects.emit(type, value)`
+Set the selection to a `Point` (collapsed caret), `Span` (text range), full `Selection` (`text`, `multi-range`, `node`, `grid`, or `record`), or `null` to clear.
 
-Emit a typed `push` or `skip` effect. Installed state fields reduce effects
-during the same transaction. Effect descriptors define history policy,
-inversion, and mapping through canonical document changes. An effect defined
-with `history: "session"` binds its replay owner through
-`historyRegister(editor, ...)` and records through `historyRecord(editor, ...)`
-outside any update; `emit` throws on it.
+```typescript
+import { point, select, span } from "platejs";
 
-## Correction methods
+editor.update((tx) => {
+  // Collapse caret at position 1
+  select(tx, point(1));
 
-#### `valueRepair(tx)`
+  // Select text positions 1..6
+  select(tx, span(1, 6));
 
-Repair every document root with the installed corrections inside `editor.update({ history: 'skip' }, (tx) => { valueRepair(tx); })`. This maintenance
-helper cannot run inside another update and publishes no commit when the value is already canonical. Ordinary grouped
-updates run deterministic corrections over ranges changed by the transaction.
+  // Clear selection
+  select(tx, null);
+});
+```
 
-## Canonical change methods
+Select blocks by `NodeKey`:
 
-#### `editor.applySteps(steps, meta?)`
+```typescript
+import { type NodeKey, select } from "platejs";
 
-Apply a batch of canonical document steps to the editor. This is the adapter
-and history boundary for serialized or remote changes; ordinary editing uses
-direct transaction verbs inside `editor.update((tx) => ...)`.
-
-```ts
-import type { Editor, Step } from "platejs";
-
-export function applyRemoteSteps(editor: Editor, steps: readonly Step[]) {
-  editor.applySteps(steps, { origin: "remote-import" });
+export function selectBlocks(editor: { update: (fn: (tx: any) => void) => void }, keys: readonly NodeKey[]) {
+  editor.update((tx) => {
+    select(tx, { keys, kind: "node", mode: "block" });
+  });
 }
 ```
 
-## Exports
+## Slice methods
 
-<ApiReference entrypoint="platejs" symbols={['InsertText', 'InsertBreak', 'ReplaceSlice', 'defineCommand', 'transformTextCapitalization', 'nodeWriteVeto', 'authoredVeto']} />
+#### `insertSlice(tx, content: Slice, target?: Span)`
+
+Fit and insert a `Slice` at `target` or the current selection.
+
+```typescript
+import { type Slice, insertSlice } from "platejs";
+
+export function pasteSlice(editor: { update: (fn: (tx: any) => void) => void }, slice: Slice) {
+  editor.update((tx) => {
+    insertSlice(tx, slice);
+  });
+}
+```
+
+## Value and root methods
+
+#### `rootsReplace(tx, name: string | undefined, children: readonly NodeJSON[])`
+
+Replace all children of a named root, or of the primary document when `name` is `undefined`.
+
+```typescript
+import { rootsReplace } from "platejs";
+
+editor.update((tx) => {
+  rootsReplace(tx, undefined, [
+    { type: "paragraph", children: [{ text: "Fresh content" }] },
+  ]);
+});
+```
+
+#### `rootsCreate(tx, name: string, children: readonly NodeJSON[])`
+
+Create a named secondary root with initial `children`.
+
+#### `rootsDelete(tx, name: string)`
+
+Delete a named secondary root.
+
+## Record methods
+
+#### `recordSet(tx, collection: string, id: string, value: Props)`
+
+Write a document record in `collection` under `id`.
+
+#### `recordPatch(tx, collection: string, id: string, patch: Props)`
+
+Merge `patch` into an existing record in `collection` under `id`.
+
+#### `recordDelete(tx, collection: string, id: string)`
+
+Delete a record from `collection`.
+
+## Overridable commands
+
+Use `tx.run(Command, input)` when installed plugin overrides must run before the default transform:
+
+| Command       | Input                                              | Default behavior                 |
+| ------------- | -------------------------------------------------- | -------------------------------- |
+| `InsertText`  | `string`                                           | Calls `insertText(tx, text)`     |
+| `InsertBreak` | `{ soft: boolean }`                                | Inserts `'\n'` or calls `split`  |
+| `Delete`      | `{ backward: boolean; unit?: Unit }`               | Deletes range or unit            |
+| `InsertSlice` | `Slice`                                            | Calls `insertSlice(tx, slice)`   |
+
+```typescript
+import { InsertBreak, InsertText } from "platejs";
+
+editor.update((tx) => {
+  tx.run(InsertText, "Title");
+  tx.run(InsertBreak, { soft: false });
+});
+```

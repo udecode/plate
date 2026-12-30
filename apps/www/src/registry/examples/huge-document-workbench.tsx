@@ -1,20 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import type { Value } from 'platejs';
+import { HeadingPlugin, type NodeJSON, ParagraphPlugin } from 'platejs';
 import {
-  PlateView,
   EditorElement,
   type EditorElementProps,
   EditorRoot,
-  HeadingPlugin,
-  hiddenBoundaries,
-  ParagraphPlugin,
-  useCreateEditor,
-  useElementSelected,
   nodeView,
+  PlateView,
+  useCreateEditor,
+  useSelected,
 } from 'platejs/react';
-import { virtualized } from 'platejs/virtualized';
 import React, {
   type Dispatch,
   StrictMode,
@@ -61,34 +57,29 @@ const PLATE_SCROLL_BOX = 'h-[560px] overflow-y-auto p-4';
 
 const PARAGRAPH_DOM_SPEC = Object.freeze({ tag: 'p' });
 
-function HugeDocumentPlateParagraph(
-  props: EditorElementProps<typeof ParagraphPlugin>
-) {
+function HugeDocumentPlateParagraph(props: EditorElementProps) {
   return <EditorElement {...props} as="p" />;
 }
 HugeDocumentPlateParagraph.domSpec = () => PARAGRAPH_DOM_SPEC;
 
-function HugeDocumentPlateHeading(
-  props: EditorElementProps<typeof HeadingPlugin>
-) {
-  return <EditorElement {...props} as={`h${props.element.level}` as const} />;
+function HugeDocumentPlateHeading(props: EditorElementProps) {
+  const tag = `h${Number(props.element.level ?? 1)}` as React.ElementType;
+  return <EditorElement {...props} as={tag} />;
 }
 HugeDocumentPlateHeading.domSpec = ({
   element,
 }: {
-  element: EditorElementProps<typeof HeadingPlugin>['element'];
-}) => ({ tag: `h${element.level ?? 1}` });
+  element: EditorElementProps['element'];
+}) => ({ tag: `h${Number(element.level ?? 1)}` });
 
-function SelectedPlateHeading(props: EditorElementProps<typeof HeadingPlugin>) {
-  const selected = useElementSelected();
+function SelectedPlateHeading(props: EditorElementProps) {
+  const selected = useSelected();
+  const tag = `h${Number(props.element.level ?? 1)}` as React.ElementType;
   return (
     <EditorElement
       {...props}
-      as={`h${props.element.level}` as const}
-      attributes={{
-        ...props.attributes,
-        'data-selected': selected ? '' : undefined,
-      }}
+      as={tag}
+      {...{ 'data-selected': selected ? '' : undefined }}
       style={{ color: selected ? 'green' : undefined }}
     />
   );
@@ -97,12 +88,12 @@ function SelectedPlateHeading(props: EditorElementProps<typeof HeadingPlugin>) {
 const DEFAULT_PLATE_PLUGINS = [
   ParagraphPlugin,
   nodeView({
-    spec: () => HugeDocumentPlateParagraph.domSpec(),
+    component: HugeDocumentPlateParagraph,
     type: ParagraphPlugin.key,
   }),
   HeadingPlugin,
   nodeView({
-    spec: (element) => HugeDocumentPlateHeading.domSpec({ element }),
+    component: HugeDocumentPlateHeading,
     type: HeadingPlugin.key,
   }),
 ];
@@ -110,13 +101,12 @@ const DEFAULT_PLATE_PLUGINS = [
 const SELECTED_HEADING_PLATE_PLUGINS = [
   ParagraphPlugin,
   nodeView({
-    spec: () => HugeDocumentPlateParagraph.domSpec(),
+    component: HugeDocumentPlateParagraph,
     type: ParagraphPlugin.key,
   }),
   HeadingPlugin,
   nodeView({
     component: SelectedPlateHeading,
-    hydrate: 'eager',
     type: HeadingPlugin.key,
   }),
 ];
@@ -184,7 +174,7 @@ function PlatePaneContent({
   onCommit,
 }: {
   config: HugeDocumentConfig;
-  initialValue: Value;
+  initialValue: readonly NodeJSON[];
   onCommit: () => void;
 }) {
   const editor = useCreateEditor({
@@ -197,21 +187,15 @@ function PlatePaneContent({
     config.contentVisibilityMode === 'element'
       ? `${PLATE_SCROLL_BOX} [&_[data-editor-node=element]]:[content-visibility:auto]`
       : PLATE_SCROLL_BOX;
-  const features = useMemo(
-    () =>
-      config.chunking
-        ? [virtualized({ estimatedBlockSize: 72, overscan: 6 })]
-        : [hiddenBoundaries()],
-    [config.chunking]
-  );
+  useEffect(() => editor.subscribe(() => onCommit()), [editor, onCommit]);
   return (
-    <EditorRoot editor={editor} onCommit={onCommit}>
+    <EditorRoot editor={editor}>
       <EditorContainer className={PANE_FRAME}>
         <PlateView
           className={viewClass}
           placeholder="Enter some text…"
           spellCheck
-          features={features}
+          virtual={config.chunking ? { overscan: 6 } : undefined}
         />
       </EditorContainer>
     </EditorRoot>
@@ -224,7 +208,7 @@ function SlatePaneContent({
   onChange,
 }: {
   config: HugeDocumentConfig;
-  initialValue: Value;
+  initialValue: readonly NodeJSON[];
   onChange: () => void;
 }) {
   const [editor] = useState(() => {

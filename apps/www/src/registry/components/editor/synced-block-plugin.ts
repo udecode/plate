@@ -1,51 +1,48 @@
 import {
-  LinkPlugin,
-  ParagraphPlugin,
-  type CodecEntry,
-  type ContentSlice,
+  allBlocks,
+  blockOf,
   definePlugin,
-  type Descendant,
   type Editor,
+  editorOf,
   type ElementNode,
+  elementOf,
+  encodeSlice,
+  ends,
+  findAbove,
+  getPluginStore,
+  hasPlugin,
   htmlRule,
-  InsertData,
+  InsertSlice,
+  insertBlocks,
+  insertSlice,
+  invariantFacet,
+  isElementNode,
   lifecycleFacet,
+  LinkPlugin,
   markdownRule,
+  type NodeJSON,
   override,
+  ParagraphPlugin,
   plainTextRule,
   PLUGINS,
-  property,
-  rootGet,
-  schema,
-  sliceExportFacet,
-  sliceLandingFacet,
-  type Transaction,
-  type Value,
-  isElementNode,
-  isNodeSelection,
-  nodeText,
-  selectionRoot,
-  nodesAbove,
-  nodesGet,
-  nodesInsert,
-  nodesReplaceChildren,
-  readClipboardSlice,
-  ReplaceSlice,
-  rootsCreate,
-  rootsGet,
-  rootsReplace,
-  selectionGet,
-  sliceReplace,
-  valueGet,
-  writeClipboardSlice,
-  hasPlugin,
   pluginStoreFacet,
+  point,
   provide,
+  rangeOf,
+  type Reader,
+  replace,
+  rootsCreate,
+  rootsReplace,
   schemaContribution,
-  getPluginStore,
+  selectionOf,
+  type Slice,
+  span,
+  stateOf,
+  type Transaction,
+  transferFacet,
+  valueOf,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
-import { target } from 'platejs/core';
 import { ReferencePlugin } from 'platejs/labs/reference';
 import {
   type DocId,
@@ -89,6 +86,9 @@ import {
   type WorkspaceTransclusionHost,
 } from 'platejs/labs/workspace';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 export {
   extractTransclusionIdsFromSlice as extractSyncedBlockIdsFromSlice,
   replaceTransclusionSliceRoots as replaceSyncedSliceRoots,
@@ -101,7 +101,7 @@ export type SyncedBlockEditor = NonNullable<
 export type SyncedBlockStatus = 'cycle' | 'loading' | 'ready' | 'unavailable';
 
 export type SyncedBlockSnapshot = Readonly<{
-  content: Value;
+  content: readonly NodeJSON[];
   detached?: boolean;
   id: string;
   revision: number;
@@ -126,7 +126,7 @@ export type SyncedComponentStateElementNode = Readonly<{
 
 export type AttachSyncedBlockPortalInput = Readonly<{
   at?: readonly number[];
-  content?: Value;
+  content?: readonly NodeJSON[];
   docUrl?: string;
   sourceTitle?: string;
   syncedId: string;
@@ -135,7 +135,7 @@ export type AttachSyncedBlockPortalInput = Readonly<{
 }>;
 
 export type SyncedBlockAttachedPortal = Readonly<{
-  content: Value;
+  content: readonly NodeJSON[];
   docUrl?: string;
   sourceTitle?: string;
   syncedId: string;
@@ -157,7 +157,7 @@ type SyncedBlockPluginState = {
   onPasteError: ((message: string) => void) | null;
   onPortalAttached: ((portal: SyncedBlockAttachedPortal) => void) | null;
   onRowLoaded:
-    | ((snapshot: SyncedBlockSnapshot, rootValue: Value) => void)
+    | ((snapshot: SyncedBlockSnapshot, rootValue: readonly NodeJSON[]) => void)
     | null;
   readSyncedBlock: ((id: string) => Promise<SyncedBlockSnapshot | null>) | null;
 };
@@ -194,7 +194,7 @@ const cloneJsonValue = <T>(value: T): T => {
   return value;
 };
 
-const emptyParagraph = (): Descendant[] => [
+const emptyParagraph = (): NodeJSON[] => [
   { children: [{ text: '' }], type: PLUGINS.paragraph },
 ];
 
@@ -202,10 +202,10 @@ const getSyncedBlockId = (node: unknown): string | null =>
   readTransclusionPortal(node)?.id ?? null;
 
 export function unwrapSyncedBlocksInSlice(
-  slice: ContentSlice,
+  slice: Slice,
   idsToUnwrap: ReadonlySet<string>,
-  fallbackRoot?: (rootKey: string) => Value | undefined
-): ContentSlice {
+  fallbackRoot?: (rootKey: string) => readonly NodeJSON[] | undefined
+): Slice {
   return unwrapTransclusionsInSlice(slice, idsToUnwrap, {
     fallbackRoot,
     paragraphType: PLUGINS.paragraph,
@@ -215,18 +215,20 @@ export function unwrapSyncedBlocksInSlice(
 export function buildSyncedBlockCopySlice(
   editor: Editor,
   element: ElementNode
-): ContentSlice {
+): Slice {
   const childRoots =
     'childRoots' in element && isPlainObject(element.childRoots)
       ? element.childRoots
       : null;
   const bodyKey = typeof childRoots?.body === 'string' ? childRoots.body : null;
-  const bodyRoot = bodyKey ? valueGet(editor).roots?.[bodyKey] : undefined;
-  const baseSlice: ContentSlice = {
-    content: [element],
+  const bodyRoot = bodyKey ? valueOf(editor).roots?.[bodyKey] : undefined;
+  const baseSlice: Slice = {
     openEnd: 0,
     openStart: 0,
-    roots: bodyKey && bodyRoot ? { [bodyKey]: bodyRoot } : {},
+    value: {
+      children: [element],
+      ...(bodyKey && bodyRoot ? { roots: { [bodyKey]: bodyRoot } } : {}),
+    },
   };
   const sourceDoc = hasPlugin(editor, BaseSyncedBlockPlugin)
     ? getPluginStore(editor, BaseSyncedBlockPlugin).get('getSourceDocument')?.()
@@ -243,7 +245,9 @@ export function writeSyncedBlockSlice(
   element: ElementNode
 ): void {
   const slice = buildSyncedBlockCopySlice(editor, element);
-  const bodyRoot = slice.roots ? Object.values(slice.roots)[0] : undefined;
+  const bodyRoot = slice.value.roots
+    ? Object.values(slice.value.roots)[0]
+    : undefined;
   const state = bodyRoot ? extractComponentStateFromRoot(bodyRoot) : null;
   const plainText = state
     ? state.componentKind === 'voting_table'
@@ -260,10 +264,16 @@ export function writeSyncedBlockSlice(
           .join('')}</div>`
       : '<span></span>';
 
-  writeClipboardSlice(editor, transfer, {
-    formats: { 'text/html': html },
-    slice,
-  });
+  const encoded = encodeSlice(editor, slice);
+  for (const [format, data] of encoded) {
+    transfer.setData(format, data);
+  }
+  if (!encoded.get('text/html')) {
+    transfer.setData('text/html', html);
+  }
+  if (!encoded.get('text/plain')) {
+    transfer.setData('text/plain', plainText);
+  }
 }
 
 const isTableNode = (node: ElementNode): boolean =>
@@ -278,30 +288,50 @@ export function isEditorProposing(editor: SyncedBlockEditor): boolean {
   return 'intent' in view && view.intent === 'propose';
 }
 
-const mustUnwrapAtSelection = (
-  editor: Editor,
-  selection: ReturnType<typeof selectionGet>,
-  hasTableAbove: (at: NonNullable<ReturnType<typeof selectionGet>>) => boolean
-): boolean => {
-  if (isEditorProposing(editor)) return true;
+const readSelectionRoot = (
+  reader: Reader,
+  selection: NonNullable<ReturnType<typeof selectionOf>>
+): string | undefined => {
+  if (selection.kind === 'node') {
+    const firstKey = selection.keys[0];
+    return firstKey ? elementOf(reader, firstKey)?.root : undefined;
+  }
+  const range = rangeOf(selection);
+  return range ? ends(range).root : undefined;
+};
+
+const hasTableAboveSelection = (reader: Reader): boolean => {
+  const selection = selectionOf(reader);
   if (!selection) return false;
-  const root = selectionRoot(selection);
+  if (selection.kind === 'node') {
+    const firstKey = selection.keys[0];
+    if (!firstKey) return false;
+    const block = elementOf(reader, firstKey);
+    return block
+      ? Boolean(findAbove(reader, isTableNode, point(block.at, block.root)))
+      : false;
+  }
+  const range = rangeOf(selection);
+  return range ? Boolean(findAbove(reader, isTableNode, range.anchor)) : false;
+};
+
+const mustUnwrapAtSelection = (editor: Editor, reader: Reader): boolean => {
+  if (isEditorProposing(editor)) return true;
+  const selection = selectionOf(reader);
+  if (!selection) return false;
+  const root = readSelectionRoot(reader, selection);
   if (root !== undefined && parseTransclusionRootKey(root) !== null) {
     return true;
   }
-  return hasTableAbove(selection);
+  return hasTableAboveSelection(reader);
 };
 
 const mustUnwrapInEditor = (editor: Editor): boolean =>
-  mustUnwrapAtSelection(editor, selectionGet(editor), (selection) => {
-    const at = isNodeSelection(selection) ? selection.paths[0] : selection;
-    if (!at) return false;
-    return Boolean(nodesAbove(editor, { at, match: isTableNode }));
-  });
+  mustUnwrapAtSelection(editor, editor);
 
 const transformDetachedSyncedBody = (
-  replacements: readonly Descendant[]
-): readonly Descendant[] => {
+  replacements: readonly NodeJSON[]
+): readonly NodeJSON[] => {
   const state = extractComponentStateFromRoot(replacements);
   if (state) {
     return state.componentKind === 'voting_table'
@@ -459,38 +489,26 @@ export const BaseSyncedComponentStatePlugin = definePlugin<{
   build() {
     return [
       schemaContribution(
-        () => ({
+        {
           element: {
-            type: SYNCED_COMPONENT_STATE_TYPE,
-            void: 'block',
-          },
-          properties: {
-            componentData: schema.elementProperty(
-              property.json({
+            group: 'block',
+            properties: {
+              componentData: {
+                kind: 'json',
                 validate: (
                   value
                 ): value is StatusTrackerData | VotingTableData =>
                   isVotingTableData(value) || isStatusTrackerData(value),
-                validationVersion: 1,
-              }),
-              {
-                copy: 'preserve',
-                split: 'drop',
-                target: target.types([SYNCED_COMPONENT_STATE_TYPE]),
-                typeChange: 'preserve-if-allowed',
-              }
-            ),
-            componentKind: schema.elementProperty(
-              property.enum(['voting_table', 'status_tracker']),
-              {
-                copy: 'preserve',
-                split: 'drop',
-                target: target.types([SYNCED_COMPONENT_STATE_TYPE]),
-                typeChange: 'preserve-if-allowed',
-              }
-            ),
+              },
+              componentKind: {
+                kind: 'enum',
+                values: ['voting_table', 'status_tracker'],
+              },
+            },
+            type: SYNCED_COMPONENT_STATE_TYPE,
+            void: true,
           },
-        }),
+        },
         'syncedComponentState'
       ),
       htmlRule(SYNCED_COMPONENT_STATE_TYPE, {
@@ -548,12 +566,12 @@ export const BaseSyncedComponentStatePlugin = definePlugin<{
           { attributes: { [HTML_COMPONENT_STATE_ATTR]: true }, tag: 'div' },
         ],
         priority: 20,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(SYNCED_COMPONENT_STATE_TYPE, {
         tag: SYNCED_COMPONENT_STATE_TYPE,
-      } as unknown as CodecEntry),
+      }),
       plainTextRule(SYNCED_COMPONENT_STATE_TYPE, {
-        encode: ({ node }: Readonly<{ node: unknown }>) => {
+        encode: ({ node }) => {
           const kind = (node as Record<string, unknown>).componentKind;
           const data = (node as Record<string, unknown>).componentData;
           if (kind === 'voting_table' && isVotingTableData(data)) {
@@ -566,7 +584,7 @@ export const BaseSyncedComponentStatePlugin = definePlugin<{
           }
           return '';
         },
-      } as unknown as CodecEntry),
+      }),
     ];
   },
 });
@@ -596,9 +614,9 @@ const defaultSyncedBlockState: SyncedBlockPluginState = {
 
 const activeSyncedBlockEditors = new WeakSet<Editor>();
 
-const isSingleSyncedPortalSlice = (slice: ContentSlice): string | null => {
-  if (slice.content.length !== 1) return null;
-  return getSyncedBlockId(slice.content[0]);
+const isSingleSyncedPortalSlice = (slice: Slice): string | null => {
+  if (slice.value.children.length !== 1) return null;
+  return getSyncedBlockId(slice.value.children[0]);
 };
 
 const extractPortalMeta = (
@@ -640,14 +658,14 @@ const findPortalNode = (
 
 const applyMixedSyncedSlice = (
   tx: Transaction,
-  slice: ContentSlice,
+  slice: Slice,
   existingRoots: ReadonlySet<string>
 ): void => {
-  const remainingRoots: Record<string, readonly Descendant[]> = {};
+  const remainingRoots: Record<string, readonly NodeJSON[]> = {};
   let hasRemainingRoots = false;
 
-  if (slice.roots) {
-    for (const [key, rootNodes] of Object.entries(slice.roots)) {
+  if (slice.value.roots) {
+    for (const [key, rootNodes] of Object.entries(slice.value.roots)) {
       if (parseTransclusionRootKey(key) !== null) {
         if (!existingRoots.has(key)) {
           rootsCreate(
@@ -665,47 +683,52 @@ const applyMixedSyncedSlice = (
     }
   }
 
-  const sanitizedSlice: ContentSlice = hasRemainingRoots
-    ? {
-        content: slice.content,
-        openEnd: slice.openEnd,
-        openStart: slice.openStart,
-        roots: remainingRoots,
-      }
-    : {
-        content: slice.content,
-        openEnd: slice.openEnd,
-        openStart: slice.openStart,
-      };
+  const sanitizedSlice: Slice = {
+    openEnd: slice.openEnd,
+    openStart: slice.openStart,
+    value: {
+      children: slice.value.children,
+      ...(hasRemainingRoots ? { roots: remainingRoots } : {}),
+    },
+  };
 
-  sliceReplace(tx, sanitizedSlice);
+  insertSlice(tx, sanitizedSlice);
 };
 
-export const BaseSyncedBlockPlugin = definePlugin({
+const SYNCED_BLOCK_STORE_REF = {
+  key: 'syncedBlock',
+} as Readonly<{ key: 'syncedBlock'; __store?: SyncedBlockPluginState }>;
+
+const RawSyncedBlockPlugin = definePlugin<
+  Readonly<{
+    initialState?: Partial<SyncedBlockPluginState>;
+    type?: string;
+  }>
+>({
   key: 'syncedBlock',
   options: { type: SYNCED_BLOCK_TYPE },
   requires: [ParagraphPlugin, BaseSyncedComponentStatePlugin],
-  build() {
+  build({ options }) {
     const getSyncedStore = (editor: Editor) =>
-      getPluginStore<SyncedBlockPluginState>(editor, 'syncedBlock');
+      getPluginStore(editor, SYNCED_BLOCK_STORE_REF);
 
     const getActiveDocId = (editor: Editor): string | undefined =>
       getSyncedStore(editor).get('getSourceDocument')?.()?.documentId;
 
     const notifyPortalsAttached = (
       editor: Editor,
-      slice: ContentSlice,
+      slice: Slice,
       syncedIds: readonly string[]
     ): void => {
       if (syncedIds.length === 0) return;
       const store = getSyncedStore(editor);
       const onPortalAttached = store.get('onPortalAttached');
-      const landedRoots = valueGet(editor).roots;
+      const landedRoots = valueOf(editor).roots;
       for (const syncedId of syncedIds) {
         const content = landedRoots?.[toTransclusionRootKey(syncedId)];
         if (!onPortalAttached || content === undefined) continue;
         const info = readTransclusionPortal(
-          findPortalNode(slice.content, syncedId),
+          findPortalNode(slice.value.children, syncedId),
           getActiveDocId(editor)
         );
         onPortalAttached({
@@ -721,7 +744,7 @@ export const BaseSyncedBlockPlugin = definePlugin({
 
     const resolveCrossPagePaste = async (
       editor: Editor,
-      slice: ContentSlice,
+      slice: Slice,
       sliceIds: readonly string[],
       missingIds: readonly string[],
       readSyncedBlock: NonNullable<SyncedBlockPluginState['readSyncedBlock']>
@@ -744,13 +767,13 @@ export const BaseSyncedBlockPlugin = definePlugin({
 
       if (
         !activeSyncedBlockEditors.has(editor) ||
-        editor.state.readOnly ||
-        !selectionGet(editor)
+        editor.readOnly ||
+        !selectionOf(editor)
       ) {
         return;
       }
 
-      const fetchedRows = new Map<string, Value>();
+      const fetchedRows = new Map<string, readonly NodeJSON[]>();
       const loadedSnapshots: SyncedBlockSnapshot[] = [];
       const nullIds = new Set<string>();
 
@@ -772,10 +795,10 @@ export const BaseSyncedBlockPlugin = definePlugin({
         const unwrapped = unwrapSyncedBlocksInSlice(
           withFetchedRoots,
           new Set(sliceIds),
-          (key) => valueGet(editor).roots?.[key]
+          (key) => valueOf(editor).roots?.[key]
         );
         editor.update((tx) => {
-          tx.run(ReplaceSlice, { slice: unwrapped });
+          insertSlice(tx, unwrapped);
         });
         return;
       }
@@ -784,9 +807,11 @@ export const BaseSyncedBlockPlugin = definePlugin({
       if (singleId !== null && !nullIds.has(singleId)) {
         const canonicalContent =
           fetchedRows.get(singleId) ??
-          withFetchedRoots.roots?.[toTransclusionRootKey(singleId)];
-        const existingBefore = new Set(rootsGet(editor).map((e) => e.root));
-        const portalMeta = extractPortalMeta(withFetchedRoots.content[0]);
+          withFetchedRoots.value.roots?.[toTransclusionRootKey(singleId)];
+        const existingBefore = new Set(editor.doc.roots());
+        const portalMeta = extractPortalMeta(
+          withFetchedRoots.value.children[0]
+        );
         const attached = attachSyncedBlockPortal(editor, {
           ...portalMeta,
           content: canonicalContent,
@@ -799,7 +824,7 @@ export const BaseSyncedBlockPlugin = definePlugin({
           const onRowLoaded = store.get('onRowLoaded');
           const snapshot = loadedSnapshots.find((s) => s.id === singleId);
           const landedRoot =
-            valueGet(editor).roots?.[toTransclusionRootKey(singleId)];
+            valueOf(editor).roots?.[toTransclusionRootKey(singleId)];
           if (onRowLoaded && snapshot && landedRoot !== undefined) {
             onRowLoaded(snapshot, landedRoot);
           }
@@ -813,11 +838,11 @@ export const BaseSyncedBlockPlugin = definePlugin({
           ? unwrapSyncedBlocksInSlice(
               withFetchedRoots,
               nullIds,
-              (key) => valueGet(editor).roots?.[key]
+              (key) => valueOf(editor).roots?.[key]
             )
           : withFetchedRoots;
 
-      const existingBefore = new Set(rootsGet(editor).map((e) => e.root));
+      const existingBefore = new Set(editor.doc.roots());
       const newlyAttached = loadedSnapshots.filter(
         (snapshot) => !existingBefore.has(toTransclusionRootKey(snapshot.id))
       );
@@ -827,7 +852,7 @@ export const BaseSyncedBlockPlugin = definePlugin({
       });
 
       const onRowLoaded = store.get('onRowLoaded');
-      const landedRoots = valueGet(editor).roots;
+      const landedRoots = valueOf(editor).roots;
       for (const snapshot of newlyAttached) {
         const landedRoot = landedRoots?.[toTransclusionRootKey(snapshot.id)];
         if (onRowLoaded && landedRoot !== undefined) {
@@ -846,89 +871,39 @@ export const BaseSyncedBlockPlugin = definePlugin({
 
     return [
       schemaContribution(
-        ({
-          initialState,
-          plugins,
-        }: {
-          readonly initialState?: Partial<SyncedBlockPluginState>;
-          readonly plugins: { readonly blockContent: () => unknown };
-        }) => ({
+        {
           element: {
-            contentRoots: {
-              body: {
-                content: schema.content.all(
-                  [
-                    plugins.blockContent(),
-                    schema.content.not(
-                      schema.content.types([
-                        SYNCED_BLOCK_TYPE,
-                        ...(initialState?.excludedBodyTypes ?? []),
-                      ])
-                    ),
-                  ],
-                  { default: { type: PLUGINS.paragraph }, min: 1 }
-                ),
-                ownership: 'shared',
+            group: 'block',
+            properties: {
+              docUrl: {
+                kind: 'string',
+                validate: (value): value is string =>
+                  typeof value === 'string' && parseDocUrl(value) !== null,
+              },
+              htmlSyncedRoot: { kind: 'string' },
+              sourceTitle: { kind: 'string' },
+              transclusionRole: {
+                kind: 'enum',
+                values: ['source', 'embed'],
+              },
+              transclusionScope: {
+                kind: 'enum',
+                values: ['block', 'section', 'document'],
               },
             },
             type: SYNCED_BLOCK_TYPE,
-            void: 'block',
+            void: true,
           },
-          properties: {
-            docUrl: schema.elementProperty(
-              property.string({
-                validate: (value): value is string =>
-                  typeof value === 'string' && parseDocUrl(value) !== null,
-                validationVersion: 1,
-              }),
-              {
-                copy: 'preserve',
-                role: 'metadata',
-                split: 'drop',
-                target: target.types([SYNCED_BLOCK_TYPE]),
-                typeChange: 'drop',
-              }
-            ),
-            htmlSyncedRoot: schema.elementProperty(property.string(), {
-              copy: 'drop',
-              role: 'metadata',
-              split: 'drop',
-              target: target.types([SYNCED_BLOCK_TYPE]),
-              typeChange: 'drop',
-            }),
-            sourceTitle: schema.elementProperty(property.string(), {
-              copy: 'preserve',
-              role: 'metadata',
-              split: 'drop',
-              target: target.types([SYNCED_BLOCK_TYPE]),
-              typeChange: 'drop',
-            }),
-            transclusionRole: schema.elementProperty(
-              property.enum(['source', 'embed']),
-              {
-                copy: 'preserve',
-                role: 'metadata',
-                split: 'drop',
-                target: target.types([SYNCED_BLOCK_TYPE]),
-                typeChange: 'drop',
-              }
-            ),
-            transclusionScope: schema.elementProperty(
-              property.enum(['block', 'section', 'document']),
-              {
-                copy: 'preserve',
-                role: 'metadata',
-                split: 'drop',
-                target: target.types([SYNCED_BLOCK_TYPE]),
-                typeChange: 'drop',
-              }
-            ),
-          },
-        }),
+        },
         'syncedBlock'
       ),
       provide(pluginStoreFacet, {
-        initialState: defaultSyncedBlockState,
+        initialState: {
+          ...defaultSyncedBlockState,
+          ...(typeof options.initialState === 'function'
+            ? (options.initialState as () => Partial<SyncedBlockPluginState>)()
+            : options.initialState),
+        },
         key: 'syncedBlock',
       }),
       htmlRule(SYNCED_BLOCK_TYPE, {
@@ -1016,59 +991,111 @@ export const BaseSyncedBlockPlugin = definePlugin({
           { attributes: { [HTML_SYNCED_ROOT_ATTR]: true }, tag: 'section' },
         ],
         priority: 20,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(SYNCED_BLOCK_TYPE, {
         tag: SYNCED_BLOCK_TYPE,
-      } as unknown as CodecEntry),
+      }),
+      provide(invariantFacet, {
+        check: (_start, next) => {
+          const storeExcluded =
+            getPluginStore(next, SYNCED_BLOCK_STORE_REF).get(
+              'excludedBodyTypes'
+            ) ?? [];
+          const blocked = new Set<string>([
+            SYNCED_BLOCK_TYPE,
+            ...(options.initialState?.excludedBodyTypes ?? []),
+            ...storeExcluded,
+          ]);
+          for (const rootKey of next.doc.roots()) {
+            if (parseTransclusionRootKey(rootKey) === null) continue;
+            const size = next.doc.size(rootKey);
+            for (const entry of next.doc.nodes(span(0, size, rootKey))) {
+              const node = entry[2];
+              if (isElementNode(node) && blocked.has(node.type)) {
+                return `Synced block body cannot contain "${node.type}".`;
+              }
+            }
+          }
+          return null;
+        },
+        pluginKey: 'syncedBlock',
+      }),
       provide(lifecycleFacet, {
         mount: ({ editor }) => {
           activeSyncedBlockEditors.add(editor);
+          const existingRoots = new Set<string>(editor.doc.roots());
+          const missingRoots: string[] = [];
+          for (const entry of editor.doc.nodes(span(0, editor.doc.size()))) {
+            const node = entry[2];
+            if (!isElementNode(node) || node.type !== SYNCED_BLOCK_TYPE) {
+              continue;
+            }
+            const bodyKey =
+              'childRoots' in node &&
+              isPlainObject(node.childRoots) &&
+              typeof node.childRoots.body === 'string'
+                ? node.childRoots.body
+                : null;
+            if (
+              bodyKey &&
+              parseTransclusionRootKey(bodyKey) !== null &&
+              !existingRoots.has(bodyKey) &&
+              !missingRoots.includes(bodyKey)
+            ) {
+              missingRoots.push(bodyKey);
+            }
+          }
+          if (missingRoots.length > 0) {
+            editor.update(
+              (tx) => {
+                for (const bodyKey of missingRoots) {
+                  rootsCreate(tx, bodyKey, emptyParagraph());
+                }
+              },
+              { save: false }
+            );
+          }
           return () => {
             activeSyncedBlockEditors.delete(editor);
           };
         },
       }),
-      override(InsertData, ({ input, next, tx }) => {
-        const { editor } = tx['~state'];
+      override(InsertSlice, ({ input: rawSlice, next, tx }) => {
+        const editor = editorOf(tx);
         if (!editor) return next();
 
-        const read = readClipboardSlice(editor, input);
-        if (read.kind !== 'slice') return next();
-
-        const sliceIds = extractTransclusionIdsFromSlice(read.slice);
+        const sliceIds = extractTransclusionIdsFromSlice(rawSlice);
         if (sliceIds.length === 0) return next();
 
-        const existingRoots = new Set(rootsGet(tx).map((entry) => entry.root));
-        const readExistingRoot = (key: string): Value | undefined =>
-          existingRoots.has(key) ? rootGet(tx, key) : undefined;
+        const existingRoots = new Set<string>(stateOf(tx).doc.roots());
+        const readExistingRoot = (
+          key: string
+        ): readonly NodeJSON[] | undefined =>
+          existingRoots.has(key) ? valueOf(tx).roots?.[key] : undefined;
 
-        const unwrapTarget = mustUnwrapAtSelection(
-          editor,
-          selectionGet(tx),
-          (selection) => {
-            const at = isNodeSelection(selection)
-              ? selection.paths[0]
-              : selection;
-            if (!at) return false;
-            return Boolean(nodesAbove(editor, { at, match: isTableNode }));
-          }
-        );
-
-        if (unwrapTarget) {
+        if (mustUnwrapAtSelection(editor, tx)) {
           const unwrapped = unwrapSyncedBlocksInSlice(
-            read.slice,
+            rawSlice,
             new Set(sliceIds),
             readExistingRoot
           );
-          sliceReplace(tx, unwrapped);
-          return true;
+          const openSingleParagraph =
+            unwrapped.openStart === 0 &&
+            unwrapped.openEnd === 0 &&
+            unwrapped.value.children.length === 1 &&
+            isElementNode(unwrapped.value.children[0]) &&
+            unwrapped.value.children[0].type === PLUGINS.paragraph
+              ? { ...unwrapped, openEnd: 1, openStart: 1 }
+              : unwrapped;
+          return next(openSingleParagraph);
         }
 
         const missingIds = sliceIds.filter(
           (id) => !existingRoots.has(toTransclusionRootKey(id))
         );
-        const slice = normalizeTransclusionPasteSlice(read.slice, {
-          activeDocId: getActiveDocId(editor),
+        const activeDocId = getActiveDocId(editor);
+        const slice = normalizeTransclusionPasteSlice(rawSlice, {
+          ...(activeDocId ? { activeDocId } : {}),
           missingIds: new Set(missingIds),
         });
 
@@ -1076,13 +1103,20 @@ export const BaseSyncedBlockPlugin = definePlugin({
           const singleId = isSingleSyncedPortalSlice(slice);
           if (singleId !== null) {
             const rootKey = toTransclusionRootKey(singleId);
-            const portalMeta = extractPortalMeta(slice.content[0]);
-            nodesInsert(tx, {
+            const portalMeta = extractPortalMeta(slice.value.children[0]);
+            const block = blockOf(tx);
+            const portalNode: ElementNode = {
               ...portalMeta,
               childRoots: { body: rootKey },
               children: [{ text: '' }],
               type: SYNCED_BLOCK_TYPE,
-            });
+            };
+            if (block) {
+              insertBlocks(tx, [portalNode], block.key, 'after');
+            } else {
+              const endPos = stateOf(tx).doc.size();
+              replace(tx, endPos, endPos, undefined, [portalNode]);
+            }
             return true;
           }
           applyMixedSyncedSlice(tx, slice, existingRoots);
@@ -1110,47 +1144,56 @@ export const BaseSyncedBlockPlugin = definePlugin({
 
         return true;
       }),
-      provide(sliceExportFacet, ({ editor, next }) => {
-        const slice = next();
-        const sourceDoc = getSyncedStore(editor).get('getSourceDocument')?.();
-        if (!sourceDoc?.documentId) return slice;
-        return stampTransclusionSliceOrigin(slice, sourceDoc);
-      }),
-      provide(sliceLandingFacet, ({ editor, input, next }) => {
-        const landing = next();
-        if (input.intent !== 'copy') return landing;
-        const activeDocId = getActiveDocId(editor);
-        const nextSlice = normalizeTransclusionPasteSlice(landing.slice, {
-          activeDocId,
-        });
-        const nextReplaceEmpty = landing.replaceEmpty
-          ? (() => {
-              const normalizedEmpty = normalizeTransclusionPasteSlice(
-                landing.replaceEmpty.slice,
-                { activeDocId }
-              );
-              return normalizedEmpty === landing.replaceEmpty.slice
-                ? landing.replaceEmpty
-                : { ...landing.replaceEmpty, slice: normalizedEmpty };
-            })()
-          : undefined;
-        if (
-          nextSlice === landing.slice &&
-          nextReplaceEmpty === landing.replaceEmpty
-        ) {
-          return landing;
-        }
-        return {
-          ...landing,
-          ...(nextReplaceEmpty !== undefined
-            ? { replaceEmpty: nextReplaceEmpty }
-            : {}),
-          slice: nextSlice,
-        };
+      provide(transferFacet, {
+        onCopy: (slice, state) => {
+          const syncedIds = extractTransclusionIdsFromSlice(slice);
+          if (syncedIds.length === 0) return slice;
+          let enriched = slice;
+          const docRoots = valueOf(state).roots;
+          if (docRoots) {
+            const nextRoots: Record<string, readonly NodeJSON[]> = {
+              ...slice.value.roots,
+            };
+            let added = false;
+            for (const id of syncedIds) {
+              const rootKey = toTransclusionRootKey(id);
+              if (!nextRoots[rootKey] && docRoots[rootKey]) {
+                nextRoots[rootKey] = docRoots[rootKey];
+                added = true;
+              }
+            }
+            if (added) {
+              enriched = {
+                ...slice,
+                value: { ...slice.value, roots: nextRoots },
+              };
+            }
+          }
+          const sourceDoc = getPluginStore(state, SYNCED_BLOCK_STORE_REF).get(
+            'getSourceDocument'
+          )?.();
+          return sourceDoc?.documentId
+            ? stampTransclusionSliceOrigin(enriched, sourceDoc)
+            : enriched;
+        },
+        onPaste: (slice, state) => {
+          const activeDocId = getPluginStore(state, SYNCED_BLOCK_STORE_REF).get(
+            'getSourceDocument'
+          )?.()?.documentId;
+          return normalizeTransclusionPasteSlice(slice, {
+            ...(activeDocId ? { activeDocId } : {}),
+          });
+        },
+        pluginKey: 'syncedBlock',
       }),
     ];
   },
 });
+
+export const BaseSyncedBlockPlugin =
+  RawSyncedBlockPlugin as typeof RawSyncedBlockPlugin & {
+    readonly __store?: SyncedBlockPluginState;
+  };
 
 export type AttachWorkspaceTransclusionInput = Readonly<{
   at?: readonly number[];
@@ -1176,7 +1219,7 @@ export type AttachWorkspaceTransclusionResult =
     }>;
 
 const findTopLevelBlockById = (
-  children: readonly Descendant[],
+  children: readonly NodeJSON[],
   blockId: string
 ): Readonly<{ index: number; node: ElementNode }> | null => {
   for (let i = 0; i < children.length; i += 1) {
@@ -1241,7 +1284,7 @@ export function syncWorkspaceSyncedRoot(
   workspace: Workspace,
   sourceDocId: DocId,
   syncedId: string,
-  content: Value
+  content: readonly NodeJSON[]
 ): readonly DocId[] {
   const controller = createWorkspaceTransclusion(workspace, {
     config: { paragraphType: PLUGINS.paragraph },
@@ -1315,7 +1358,7 @@ export function scanWorkspaceUnlinkedMentions(
     const editor = workspace.doc(summary.id).editor();
     if (!editor) continue;
     documents.push({
-      document: valueGet(editor),
+      document: valueOf(editor),
       documentId: summary.id,
       title: summary.title || summary.id,
     });
@@ -1355,11 +1398,11 @@ export type ConvertUnlinkedMentionOptions = Readonly<{
 const LINK_LIKE_TYPES = new Set(['a', 'link', 'mention', 'reference']);
 
 const replacePlainTextSpanInChildren = (
-  children: readonly Descendant[],
+  children: readonly NodeJSON[],
   matchedText: string,
   preferredStart: number,
-  buildNode: (actualText: string) => Descendant
-): { changed: boolean; nextChildren: Descendant[] } => {
+  buildNode: (actualText: string) => NodeJSON
+): { changed: boolean; nextChildren: NodeJSON[] } => {
   const leafRuns: Array<{
     end: number;
     index: number;
@@ -1430,7 +1473,7 @@ const replacePlainTextSpanInChildren = (
   const actualText = text.slice(localStart, localStart + matchedText.length);
   const afterText = text.slice(localStart + matchedText.length);
 
-  const replacement: Descendant[] = [];
+  const replacement: NodeJSON[] = [];
   if (beforeText.length > 0) {
     replacement.push({ ...marks, text: beforeText });
   }
@@ -1454,7 +1497,7 @@ export function convertUnlinkedMentionToLink(
   candidate: UnlinkedMentionCandidate,
   options?: ConvertUnlinkedMentionOptions
 ): boolean {
-  if (editor.state.readOnly || isEditorProposing(editor)) return false;
+  if (editor.readOnly || isEditorProposing(editor)) return false;
 
   const targetDocId = parseDocId(candidate.targetDocId);
   if (!targetDocId) return false;
@@ -1466,7 +1509,7 @@ export function convertUnlinkedMentionToLink(
     options?.mode ??
     (hasLinkPlugin ? 'link' : hasRefPlugin ? 'reference' : 'link');
 
-  const buildInlineNode = (actualText: string): Descendant => {
+  const buildInlineNode = (actualText: string): NodeJSON => {
     if (mode === 'reference' && hasRefPlugin) {
       return {
         children: [{ text: '' }],
@@ -1485,8 +1528,8 @@ export function convertUnlinkedMentionToLink(
     return { text: actualText, url };
   };
 
-  if (candidate.rootKey) {
-    const rootNodes = valueGet(editor).roots?.[candidate.rootKey];
+  if (candidate.rootKey && candidate.rootKey !== 'main') {
+    const rootNodes = valueOf(editor).roots?.[candidate.rootKey];
     if (!rootNodes || rootNodes.length === 0) return false;
     const clonedRoot = cloneJsonValue([...rootNodes]);
 
@@ -1526,34 +1569,35 @@ export function convertUnlinkedMentionToLink(
     return true;
   }
 
-  let blockPath: readonly number[] | null = null;
+  let blockIndex: number | null = null;
   if (candidate.blockId) {
-    const byId = findTopLevelBlockById(
-      valueGet(editor).children,
+    const byIdMatch = findTopLevelBlockById(
+      valueOf(editor).children,
       candidate.blockId
     );
-    if (byId) blockPath = [byId.index];
+    if (byIdMatch) blockIndex = byIdMatch.index;
   }
   const { blockPath: candidatePath } = candidate;
-  if (!blockPath && candidatePath.length > 0) {
-    blockPath = candidatePath;
+  if (blockIndex === null && candidatePath.length > 0) {
+    blockIndex = candidatePath[0] ?? null;
   }
-  if (!blockPath) return false;
+  if (blockIndex === null) return false;
 
-  const entry = nodesGet(editor, blockPath);
-  if (!entry || !isElementNode(entry[0])) return false;
+  const block = allBlocks(editor)[blockIndex];
+  if (!block || !isElementNode(block.node)) return false;
 
   const replaced = replacePlainTextSpanInChildren(
-    entry[0].children,
+    block.node.children,
     candidate.matchedText,
     candidate.startOffset,
     buildInlineNode
   );
   if (!replaced.changed) return false;
 
-  const targetPath = [...blockPath];
   editor.update((tx) => {
-    nodesReplaceChildren(tx, replaced.nextChildren, { at: targetPath });
+    replace(tx, block.at, block.end + 1, block.root, [
+      { ...block.node, children: replaced.nextChildren },
+    ]);
   });
   return true;
 }

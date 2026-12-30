@@ -1,4 +1,4 @@
-import type { Editor, Value } from 'platejs';
+import type { Editor, NodeJSON } from 'platejs';
 import { encodeCommentAnchor, type SavedComments } from 'platejs/comments';
 
 import { createCommentValue } from '@/registry/components/editor/comment';
@@ -30,7 +30,7 @@ const row = (cells: string[], header = false) => ({
   type: 'tableRow',
 });
 
-export const proposalValue: Value = [
+export const proposalValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Q4 Platform Renewal Proposal' }],
     level: 1,
@@ -241,10 +241,12 @@ export const proposalValue: Value = [
 
 /** Anchors Elena's review thread to the highlighted uptime guarantee. */
 export const createProposalComments = (editor: Editor): SavedComments => {
-  const anchor = encodeCommentAnchor(editor, {
-    anchor: { offset: 0, path: [1, 3] },
-    focus: { offset: reviewedText.length, path: [1, 3] },
-  });
+  const start = editor.doc.point([1, 3], 0);
+  const end = editor.doc.point([1, 3], reviewedText.length);
+  const anchor =
+    start && end
+      ? encodeCommentAnchor(editor, { anchor: start, focus: end })
+      : null;
   if (!anchor) {
     throw new Error('Failed to encode the proposal review anchor');
   }

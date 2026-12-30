@@ -34,7 +34,7 @@ The fastest way to add slash command functionality is with the `SlashKit`, which
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { SlashKit } from '@/components/editor/slash';
 
 const editor = createEditor({
@@ -63,7 +63,7 @@ npx shadcn@latest add @plate/slash
 The copied `slash` file defines `SlashPlugin`, which mounts `SlashCombobox` in its `afterEditable` slot and holds the items your app adds, and `SlashCombobox`, which configures the `/` trigger on `InlineCombobox`:
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { SlashPlugin } from '@/components/editor/slash';
 
@@ -87,10 +87,10 @@ Pass your own items through `initialState.items` instead of editing the copied f
 
 ```tsx
 import { PenLineIcon } from 'lucide-react';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { SlashPlugin } from '@/components/editor/slash';
-import { type Editor, type Transaction, textInsert } from 'platejs';
+import { type Editor, type Transaction, insertText } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -104,7 +104,7 @@ const editor = createEditor({
             keywords: ['sign'],
             label: 'Signature',
             onSelect: (_editor: Editor, tx: Transaction) => {
-              textInsert(tx, 'Signed by the review team.');
+              insertText(tx, 'Signed by the review team.');
             },
           },
         ],
@@ -122,11 +122,11 @@ Add `arguments` (`text` or `select`) and `onRun(editor, tx, args)` to any `Slash
 
 ```tsx
 import { BookOpenCheck } from 'lucide-react';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { CommandBarPlugin } from '@/components/editor/command-bar';
 import { SlashPlugin } from '@/components/editor/slash';
-import { type Editor, type Transaction, textInsert } from 'platejs';
+import { type Editor, type Transaction, insertText } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -155,7 +155,7 @@ const editor = createEditor({
               tx: Transaction,
               args: Record<string, string>
             ) => {
-              textInsert(tx, `[Translate -> ${args.language}] `);
+              insertText(tx, `[Translate -> ${args.language}] `);
             },
           },
         ],

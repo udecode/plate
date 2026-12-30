@@ -1,7 +1,7 @@
 import React, { type ReactElement } from 'react';
 
 import { isComposingKeyEvent } from '../../../dom';
-import { useEditorReadOnly } from '../../../react/selectors';
+import { useOptionalEditor } from '../../../react/context';
 
 /** Edge direction along which a resizable container can be dragged. */
 export type ResizeDirection = 'bottom' | 'left' | 'right' | 'top';
@@ -248,7 +248,23 @@ export function ResizeHandle({
     throw new Error('ResizeHandle must be rendered inside Resizable');
   }
 
-  const readOnly = useEditorReadOnly();
+  const editor = useOptionalEditor();
+  const readOnly = React.useSyncExternalStore(
+    React.useCallback(
+      (listener) => {
+        if (!editor) return () => {};
+        const unsubEdit = editor.subscribe(() => listener());
+        const unsubCfg = editor.onConfigure(() => listener());
+        return () => {
+          unsubEdit();
+          unsubCfg();
+        };
+      },
+      [editor]
+    ),
+    () => editor?.readOnly ?? false,
+    () => editor?.readOnly ?? false
+  );
   const onResize = onResizeProp ?? context.onResize;
   const [isResizing, setIsResizing] = React.useState(false);
   const cancelRef = React.useRef<(() => void) | null>(null);

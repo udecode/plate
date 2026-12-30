@@ -1,5 +1,5 @@
 import cloneDeep from 'lodash/cloneDeep.js';
-import type { InitialValue } from 'platejs';
+import type { EditorOptions } from 'platejs';
 
 import { calloutValue } from './callout-value';
 import { playgroundValue } from './playground-value';
@@ -111,7 +111,7 @@ export const DEMO_VALUES = values;
 export function createValue<const TId extends keyof typeof DEMO_VALUES>(
   id: TId
 ): (typeof DEMO_VALUES)[TId];
-export function createValue(id: string): InitialValue;
-export function createValue(id: string): InitialValue {
+export function createValue(id: string): EditorOptions['initialValue'];
+export function createValue(id: string): EditorOptions['initialValue'] {
   return cloneDeep(DEMO_VALUES[id as keyof typeof DEMO_VALUES]);
 }

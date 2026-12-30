@@ -1,4 +1,4 @@
-import type { Descendant } from '../core/types';
+import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
 import { customMarkFor, dispatchNode } from './import-custom-mappers.internal';
 import { applyStandardMark } from './import-marks.internal';

@@ -1,27 +1,28 @@
 import {
-  type CodecEntry,
+  definePlugin,
   domElementSpecFacet,
+  draw,
   type Editor,
   type ElementNode,
+  ends,
   htmlRule,
   nodeSchema,
-  nodesInsert,
-  type Path,
   plainTextRule,
   type Point,
+  point,
   provide,
+  rangeOf,
   renderStaticFacet,
-  textInsert,
+  replace,
+  select,
+  type Span,
   type Transaction,
 } from '../../core';
-import { defineBuiltinPlugin } from '../../core/plugin';
 import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
-import { runBlockUpdate } from '../../core/tx-internal';
 
 /** Target location options when inserting an inline date node. */
 export interface DateInsertOptions {
-  readonly at?: Path | Point;
-  readonly root?: string;
+  readonly at?: Point | Span;
   readonly select?: boolean;
 }
 
@@ -68,8 +69,6 @@ export function parseCanonicalDateValue(value: string): Date | null {
   return parsed;
 }
 
-const defaultDateOptions: DatePluginOptions = {};
-
 function googleDocsDate(raw: string): string | undefined {
   let chip: {
     type?: string;
@@ -95,99 +94,68 @@ function googleDocsDate(raw: string): string | undefined {
   return Number.isFinite(date.getTime()) ? formatDateValue(date) : undefined;
 }
 
+function insertDateInTx(
+  tx: Transaction,
+  stored: string,
+  opts?: DateInsertOptions
+): boolean {
+  const target =
+    opts?.at !== undefined
+      ? 'pos' in opts.at
+        ? { anchor: opts.at, focus: opts.at }
+        : opts.at
+      : rangeOf(tx.state.selection);
+  if (!target) return false;
+  const { from, to, root } = ends(target);
+  const dateNode: DateElement = {
+    children: [],
+    type: 'date',
+    value: stored,
+  };
+  replace(tx, from, to, root, [dateNode, { text: ' ' }]);
+  if (opts?.select !== false) {
+    select(tx, point(from + 2, root));
+  }
+  return true;
+}
+
 /** Inserts an inline date element followed by a trailing space on `target`. */
 export function dateInsert(
   target: Editor | Transaction,
   { value = new Date() }: Readonly<{ value?: Date | string }> = {},
   opts?: DateInsertOptions
 ): boolean {
-  return runBlockUpdate(target, (tx) => {
-    const stored =
-      value instanceof Date
-        ? Number.isNaN(value.getTime())
-          ? undefined
-          : formatDateValue(value)
-        : value.trim();
-    if (!stored) return false;
-    const sel = tx.selection();
-    const root =
-      opts?.root ??
-      (sel && typeof sel.root === 'string' ? sel.root : undefined);
-    const dateNode: DateElement = {
-      children: [{ text: '' }],
-      type: 'date',
-      value: stored,
-    };
-
-    if (Array.isArray(opts?.at)) {
-      if (opts.at.length < 2) return false;
-      const parentPath = opts.at.slice(0, -1);
-      const idx = opts.at.at(-1) ?? 0;
-      nodesInsert(tx, [dateNode, { text: ' ' }], {
-        at: [...parentPath, idx],
-        root,
-        select: false,
-      });
-      if (opts?.select !== false) {
-        const afterPath = [...parentPath, idx + 1];
-        tx.setSelection({
-          anchor: { offset: 1, path: afterPath },
-          focus: { offset: 1, path: afterPath },
-          kind: 'text',
-          ...(root !== undefined ? { root } : {}),
-        });
-      }
-      return true;
-    }
-
-    const isPointAt =
-      opts?.at !== undefined &&
-      typeof opts.at === 'object' &&
-      'path' in opts.at &&
-      'offset' in opts.at;
-    if (isPointAt) {
-      if (opts.at.path.length < 2) return false;
-    } else if (!sel || sel.kind !== 'text' || sel.anchor.path.length < 2) {
-      return false;
-    }
-
-    if (isPointAt) {
-      const before = tx.getValue();
-      nodesInsert(tx, [dateNode, { text: ' ' }], {
-        at: opts.at,
-        ...(root !== undefined ? { root } : {}),
-        select: opts?.select ?? true,
-      });
-      return tx.getValue() !== before;
-    }
-
-    const before = tx.getValue();
-    nodesInsert(tx, dateNode, {
-      ...(root !== undefined ? { root } : {}),
-      select: false,
-    });
-    if (tx.getValue() === before) return false;
-    textInsert(tx, ' ', root !== undefined ? { root } : undefined);
-    return true;
-  });
+  const stored =
+    value instanceof Date
+      ? Number.isNaN(value.getTime())
+        ? undefined
+        : formatDateValue(value)
+      : value.trim();
+  if (!stored) return false;
+  if ('step' in target && 'start' in target) {
+    return insertDateInTx(target, stored, opts);
+  }
+  let ok = false;
+  return (
+    target.update((tx) => {
+      ok = insertDateInTx(tx, stored, opts);
+    }) !== null && ok
+  );
 }
 
 /** Headless plugin providing inline date elements and HTML codecs. */
 export const DatePlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<DatePluginOptions>({
+  definePlugin<DatePluginOptions>({
     build: ({ options }) => [
       nodeSchema(
         {
           inline: true,
           properties: {
             value: {
-              placement: 'element',
-              value: {
-                kind: 'string',
-                required: true,
-                validate: (value: string) => value.trim().length > 0,
-              },
+              kind: 'string',
+              required: true,
+              validate: (v) => typeof v === 'string' && v.trim().length > 0,
             },
           },
           selectable: false,
@@ -197,20 +165,21 @@ export const DatePlugin =
         'date'
       ),
       provide(domElementSpecFacet, {
-        renderer: (el) => ({
-          attrs: {
-            'data-editor-html-date': 'true',
-            'data-editor-html-date-value':
-              typeof el.value === 'string' ? el.value : undefined,
-            dateTime:
-              typeof el.value === 'string' &&
-              parseCanonicalDateValue(el.value) !== null
-                ? el.value
-                : undefined,
-          },
-          tag: 'time',
-          void: true,
-        }),
+        renderer: (el) =>
+          draw({
+            attrs: {
+              'data-editor-html-date': 'true',
+              'data-editor-html-date-value':
+                typeof el.value === 'string' ? el.value : undefined,
+              datetime:
+                typeof el.value === 'string' &&
+                parseCanonicalDateValue(el.value) !== null
+                  ? el.value
+                  : undefined,
+            },
+            children: [],
+            tag: 'time',
+          }),
         type: 'date',
       }),
       htmlRule('date', {
@@ -218,10 +187,7 @@ export const DatePlugin =
           element,
           preserve,
         }: Readonly<{
-          element: Readonly<{
-            getAttribute: (name: string) => string | null;
-            hasAttribute?: (name: string) => boolean;
-          }>;
+          element: Readonly<{ getAttribute: (name: string) => string | null }>;
           preserve?: (...attrs: string[]) => void;
         }>) => {
           const chip = element.getAttribute('data-rich-links');
@@ -239,11 +205,7 @@ export const DatePlugin =
             'data-editor-html-date-value',
             'datetime'
           );
-          return {
-            children: [{ text: '' }],
-            type: 'date',
-            value: val,
-          };
+          return { children: [], type: 'date', value: val };
         },
         encode: ({
           content,
@@ -286,11 +248,11 @@ export const DatePlugin =
               : '';
           return `<time data-editor-html-date="true" data-editor-html-date-value="${escapeHtmlAttr(val)}"${dtPart}>${escapeHtmlText(val)}</time>`;
         },
-      } as unknown as CodecEntry),
+      }),
       plainTextRule('date', {
-        encode: ({ node }: { readonly node: DateElement }) =>
+        encode: ({ node }) =>
           typeof node.value === 'string' ? node.value : '',
-      } as unknown as CodecEntry),
+      }),
       provide(renderStaticFacet, {
         options,
         render: (node) => {
@@ -308,5 +270,5 @@ export const DatePlugin =
       }),
     ],
     key: 'date',
-    options: defaultDateOptions,
+    options: {},
   });

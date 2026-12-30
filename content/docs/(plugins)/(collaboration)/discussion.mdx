@@ -45,9 +45,9 @@ Pass thread rows from your tables and the anchors saved with the document revisi
 ```tsx title="components/editor/discussion-editor.tsx" showLineNumbers
 'use client';
 
-import type { InitialValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import type { CommentAnchors, CommentThread } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
+import { CommentsPlugin } from 'platejs/comments';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { AllCommentsButton } from '@/components/editor/comment-toolbar-button';
@@ -67,7 +67,7 @@ export function DiscussionEditor({
   users,
   userId,
 }: {
-  initialValue: InitialValue;
+  initialValue: DocumentJSON;
   anchors: CommentAnchors;
   threads: readonly CommentThread[];
   users: Record<string, UserProfile>;
@@ -116,21 +116,18 @@ Discussion groups unresolved records by block and sorts each block chronological
 - document undo reverses an accept or reject decision without changing messages or thread resolution;
 - resolving or reopening a thread stays outside document undo.
 
-`useAuthoredGroups({ at: blockKey })` supplies each block's review cards. Under a preview they are the cards of the content the block shows, as [Suggestions](/docs/suggestion) describes. A card's body reads the changes and parts it shows with `read.groupDetails(card.id, { limit })`, rereads them after each document change, and turns the parts into lines. Discussion derives dates, labels, ranges, and card text in copied registry code, then joins change-targeted threads from Comments.
+`useAuthoredChanges({ at: blockKey })` supplies each block's review cards. Under a preview they are the cards of the content the block shows, as [Suggestions](/docs/suggestion) describes. A card's body reads the changes and parts it shows with `read.groupDetails(card.id, { limit })`, rereads them after each document change, and turns the parts into lines. Discussion derives dates, labels, ranges, and card text in copied registry code, then joins change-targeted threads from Comments.
 
 Review cards decide the card they show:
 
 ```tsx
 import {
-  type AuthoredChangeGroup,
-  authoredDecide,
+  type AuthoredChange,
+  authoredAccept,
 } from 'platejs/authored';
 
-export function acceptReviewCard(card: AuthoredChangeGroup) {
-  return authoredDecide(editor, {
-    action: 'accept',
-    groups: [card],
-  });
+export function acceptReviewCard(card: AuthoredChange) {
+  return authoredAccept(editor, card);
 }
 ```
 
@@ -179,7 +176,7 @@ Preserve input for non-applied results and thrown errors. Replies use the change
 
 ## Without Comments
 
-`AuthoredReactPlugin` does not depend on Comments. Without installing `CommentsPlugin` or `DiscussionKit`, an editor can switch between Editing and Suggesting with `AuthoredPlugin`'s `api.setView`, and use semantic decorations, active-card state (`useActiveAuthored`), and `useAuthoredGroups(query?)`.
+`AuthoredReactPlugin` does not depend on Comments. Without installing `CommentsPlugin` or `DiscussionKit`, an editor can switch between Editing and Suggesting with `AuthoredPlugin`'s `api.setView`, and use semantic decorations, active-card state (`useActiveAuthored`), and `useAuthoredChanges(query?)`.
 
 Add Discussion only when the product needs cards, replies, authors, dates, or popovers. Those presentation and thread-joining choices remain in copied registry code.
 
@@ -187,7 +184,7 @@ Add Discussion only when the product needs cards, replies, authors, dates, or po
 
 Pass each fresh editor an `initialComments` whose anchors were saved with its document value. Use `CommentsPlugin` for a read-only React editor and `CommentsPlugin` with copied static comment styling for `EditorStatic`. Each editor binds its own attachments and suggestion view state; local undo starts empty.
 
-Save `commentsAnchors(editor)` alongside `valueGet(editor)` under the same revision, and keep thread rows in your tables. Observe conversation data through `subscribeThreads` and placement through `subscribeAttachments`. See [Comments](/docs/comment#save-and-load) for loading, saving, load issues, orphan anchors, autosave, remote sync, historical target joins, and awaited actions, and [Suggestions](/docs/suggestion) for modes and authored decisions.
+Save `commentsAnchors(editor)` alongside `valueOf(editor)` under the same revision, and keep thread rows in your tables. Observe conversation data through `subscribeThreads` and placement through `subscribeAttachments`. See [Comments](/docs/comment#save-and-load) for loading, saving, load issues, orphan anchors, autosave, remote sync, historical target joins, and awaited actions, and [Suggestions](/docs/suggestion) for modes and authored decisions.
 
 ## API Reference
 
@@ -197,7 +194,7 @@ Install the copied kit in the editor plugin list. It includes `CommentKit` and t
 
 ### `DiscussionSlots`
 
-For custom composition, contribute every entry of `DiscussionSlots` to `slotFacet` alongside `CommentsPlugin` (using `Object.entries(DiscussionSlots).map(([name, component]) => provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key }))`, or `withReactExtensions`). It owns the shared discussion index, block triggers, review cards, and Floating Discussion together.
+For custom composition, contribute every entry of `DiscussionSlots` to `slotFacet` alongside `CommentsPlugin` (using `Object.entries(DiscussionSlots).map(([name, component]) => provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key }))`, or `createEditor`). It owns the shared discussion index, block triggers, review cards, and Floating Discussion together.
 
 ## Pro and Business
 

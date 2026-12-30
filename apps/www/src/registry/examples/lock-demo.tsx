@@ -2,24 +2,18 @@
 
 import { LockIcon, LockOpenIcon } from 'lucide-react';
 import {
+  blocksIn,
+  covered,
   type ElementNode,
-  type Location,
-  type NodeKey,
-  isElementNode,
-  isGridSelection,
-  isMultiRangeSelection,
-  isRange,
-  rangeIsExpanded,
-  nodesGet,
-  nodeKey,
-  nodesAbove,
-  nodesBlocks,
-  schemaGet,
-  selectionGet,
-  selectionGridCells,
-  selectionNodeEntries,
+  findAbove,
   hasPlugin,
+  isElementNode,
+  type NodeKey,
+  nodeOf,
   pluginShortcuts,
+  point,
+  select,
+  selectionOf,
 } from 'platejs';
 import {
   LockPlugin as CoreLockPlugin,
@@ -35,6 +29,7 @@ import {
   useEditor,
   useEditorSelector,
 } from 'platejs/react';
+import * as React from 'react';
 
 import { AIKit } from '@/registry/components/editor/ai';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -57,15 +52,12 @@ import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
 import { lockValue } from './values/lock-value';
 
-const INITIAL_LOCK_SELECTION = {
-  anchor: { offset: 0, path: [2, 0] },
-  focus: { offset: 0, path: [2, 0] },
-};
-
 function LockToolbar() {
   const editor = useEditor();
   const lockKeys = hasPlugin(editor, LockPlugin)
-    ? pluginShortcuts(editor, LockPlugin).toggle?.keys
+    ? pluginShortcuts(editor, LockPlugin).find(
+        (shortcut) => shortcut.name === 'toggle'
+      )?.keys
     : undefined;
   const state = useEditorSelector(
     (currentEditor) => {
@@ -80,7 +72,7 @@ function LockToolbar() {
 
       const targetKeys = (() => {
         const view = currentEditor;
-        const selection = selectionGet(view);
+        const selection = selectionOf(view);
 
         if (!selection) return [] as NodeKey[];
 
@@ -88,23 +80,18 @@ function LockToolbar() {
         const promotedCellKeys = new Set<NodeKey>();
         const innerLockedCellKeys = new Set<NodeKey>();
         const addBlockEntry = (
+          blockKey: NodeKey,
           blockNode: ElementNode,
-          blockPath: readonly number[]
+          blockPoint: ReturnType<typeof point>
         ) => {
-          const blockKey = nodeKey(view, blockNode);
           const cellEntry =
             blockNode.type === 'tableCell'
-              ? ([blockNode, blockPath] as const)
-              : nodesAbove(view, {
-                  at: blockPath,
-                  match: (node): node is ElementNode =>
-                    isElementNode(node) && node.type === 'tableCell',
-                  mode: 'lowest',
-                });
-          const cellKey = cellEntry ? nodeKey(view, cellEntry[0]) : null;
+              ? { key: blockKey, node: blockNode }
+              : findAbove(view, 'tableCell', blockPoint);
+          const cellKey = cellEntry?.key ?? null;
 
           if ((blockNode as { locked?: boolean }).locked === true) {
-            if (blockKey) keys.add(blockKey);
+            keys.add(blockKey);
             if (cellKey && cellKey !== blockKey) {
               innerLockedCellKeys.add(cellKey);
             }
@@ -112,103 +99,35 @@ function LockToolbar() {
             return;
           }
 
-          if (cellEntry) {
-            const lockingAncestor = nodesAbove(view, {
-              at: blockPath,
-              match: (node): node is ElementNode =>
-                isElementNode(node) &&
-                (node as { locked?: boolean }).locked === true,
-              mode: 'lowest',
-            });
-
-            if (
-              lockingAncestor &&
-              lockingAncestor[1].length > cellEntry[1].length
-            ) {
-              if (blockKey) keys.add(blockKey);
-              if (cellKey) innerLockedCellKeys.add(cellKey);
-
-              return;
-            }
-
-            if (cellKey) {
-              keys.add(cellKey);
-              promotedCellKeys.add(cellKey);
-            }
-
+          if (cellKey) {
+            keys.add(cellKey);
+            promotedCellKeys.add(cellKey);
             return;
           }
 
-          if (blockKey) keys.add(blockKey);
-        };
-        const addBlock = (at: Location) => {
-          const entry = nodesAbove(view, {
-            at,
-            match: (node): node is ElementNode =>
-              isElementNode(node) && schemaGet(view).isBlock(node),
-            mode: 'lowest',
-          });
-
-          if (entry) addBlockEntry(entry[0], entry[1]);
+          keys.add(blockKey);
         };
 
-        if (isGridSelection(selection)) {
-          const grid = selectionGridCells(view, selection);
-
-          if (!grid) return [] as NodeKey[];
-
-          for (const cellPath of grid.cellPaths) {
-            const entry = nodesGet(view, cellPath);
-
-            if (
-              entry &&
-              isElementNode(entry[0]) &&
-              schemaGet(view).isBlock(entry[0])
-            ) {
-              const key = nodeKey(view, entry[0]);
-
-              if (key) keys.add(key);
-            }
+        if (selection.kind === 'grid') {
+          const spans = covered(view.state);
+          for (const cellSpan of spans) {
+            const cell = findAbove(view, 'tableCell', cellSpan.anchor);
+            if (cell) keys.add(cell.key);
           }
 
           return [...keys];
         }
 
-        const selectedNodes = selectionNodeEntries(view);
-
-        if (selectedNodes.length > 0) {
-          for (const [node, path] of selectedNodes) {
-            if (isElementNode(node) && schemaGet(view).isBlock(node)) {
-              const key = nodeKey(view, node);
-
-              if (key) keys.add(key);
-            } else {
-              addBlock(path);
-            }
+        if (selection.kind === 'node') {
+          for (const key of selection.keys) {
+            keys.add(key);
           }
 
           return [...keys];
         }
 
-        const addRangeBlocks = (range: Location) => {
-          if (isRange(range) && rangeIsExpanded(range)) {
-            for (const [node, path] of nodesBlocks(view, {
-              at: range,
-              mode: 'lowest',
-            })) {
-              addBlockEntry(node, path);
-            }
-          } else {
-            addBlock(range);
-          }
-        };
-
-        if (isMultiRangeSelection(selection)) {
-          for (const range of selection.ranges) {
-            addRangeBlocks(range);
-          }
-        } else if (isRange(selection)) {
-          addRangeBlocks(selection);
+        for (const block of blocksIn(view)) {
+          addBlockEntry(block.key, block.node, point(block.start, block.root));
         }
 
         for (const cellKey of innerLockedCellKeys) {
@@ -235,12 +154,10 @@ function LockToolbar() {
       const allCells =
         eligibleKeys.length > 0 &&
         eligibleKeys.every((key) => {
-          const entry = nodesGet(currentEditor, key);
+          const node = nodeOf(currentEditor, key);
 
           return (
-            entry !== undefined &&
-            isElementNode(entry[0]) &&
-            entry[0].type === 'tableCell'
+            node !== null && isElementNode(node) && node.type === 'tableCell'
           );
         });
 
@@ -252,13 +169,7 @@ function LockToolbar() {
       };
     },
     {
-      dependsOn: [
-        'configuration',
-        'properties',
-        'structure',
-        'replace',
-        'selection',
-      ],
+      dependsOn: ['configuration', 'document', 'selection'],
       equalityFn: (left, right) =>
         left.allCells === right.allCells &&
         left.allOwnLocked === right.allOwnLocked &&
@@ -325,8 +236,6 @@ function LockToolbar() {
 
 export default function LockDemo() {
   const editor = useCreateEditor({
-    // Target §1 on load so the primary CTA starts active without focusing the DOM or opening mobile keyboards.
-    initialSelection: INITIAL_LOCK_SELECTION,
     initialValue: lockValue,
     plugins: [
       ...AIKit,
@@ -343,8 +252,14 @@ export default function LockDemo() {
     ],
   });
 
+  // Target §1 on load so the primary CTA starts active without focusing the DOM or opening mobile keyboards.
+  React.useLayoutEffect(() => {
+    const pt = editor.doc.point([2, 0], 0);
+    if (pt) editor.update((tx) => select(tx, pt), { save: false });
+  }, [editor]);
+
   return (
-    <EditorRoot authored={{ intent: 'edit' }} editor={editor}>
+    <EditorRoot editor={editor}>
       <EditorFrame className="h-[540px]">
         <LockToolbar />
         <EditorContainer>

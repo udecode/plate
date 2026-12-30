@@ -55,63 +55,64 @@ let changeId = "";
 
 editor.update((tx) => {
   changeId = authoredPropose(tx);
-  textInsert(tx, " reviewed", {
+  insertText(tx, " reviewed", {
     at: { offset: 8, path: [0, 0] },
   });
 });
 ```
 
-传入 `{ changeId, data }` 可以为 proposal 命名或追加写入，并附带纯 JSON 元数据对象（`EditorJsonObject`）。元数据会保存在已保存文档的 `records` 中，可在 `AuthoredChange.data` 上读取，并在 change 离开审阅时自动清除。若该 ID 的 change 已被决定，则开始一个新 change。以 `~edit:` 开头的 ID 属于 Editing，会被拒绝。
+传入 `{ changeId, data }` 可以为 proposal 命名或追加写入，并附带纯 JSON 元数据对象（`JsonObject`）。元数据会保存在已保存文档的 `records` 中，可在 `AuthoredChange.data` 上读取，并在 change 离开审阅时自动清除。若该 ID 的 change 已被决定，则开始一个新 change。以 `~edit:` 开头的 ID 属于 Editing，会被拒绝。
 
-要原子修改作者自己的待处理 change，请在同一次 `updateResult(editor, ...)` 调用中先调用 `authoredWithdraw(tx, [change])`，紧接着调用 `authoredPropose(tx, ...)` 并执行替换编辑。若替换未写入任何变更或被拒绝，整个更新会回滚并保留原 proposal。将 `updateResult(editor, ...)` 与 `isAuthoredRefusal`（来自 `platejs/authored`）和 `isLockRefusal`（来自 `platejs/lock`）配合使用，可以在不触发 UI 拒绝监听器的情况下处理 `committed`、`unchanged` 和 `refused` 结果。使用 `revisionGet(editor)` 读取跨重载稳定的存储文档指纹，或使用 `nodesRevision(editor, id)`（事务内使用 `nodesRevision(tx, id)`）读取单个区块及其所属内容根的指纹。
+要原子修改作者自己的待处理 change，请在同一次 `editor.updateResult(...)` 调用中先调用 `authoredWithdraw(tx, [change])`，紧接着调用 `authoredPropose(tx, ...)` 并执行替换编辑。若替换未写入任何变更或被拒绝，整个更新会回滚并保留原 proposal。将 `editor.updateResult(...)` 与 拒绝检查（来自 `platejs/authored`）和 `isLockRefusal`（来自 `platejs/lock`）配合使用，可以在不触发 UI 拒绝监听器的情况下处理 `committed`、`unchanged` 和 `refused` 结果。使用 `revisionGet(editor)` 读取跨重载稳定的存储文档指纹，或使用 `nodesRevision(editor, id)`（事务内使用 `nodesRevision(tx, id)`）读取单个区块及其所属内容根的指纹。
 
 ## 以其他作者身份写入
 
 要以编辑器用户之外的身份记录 change，例如在某人的编辑器中运行的 AI，请通过指定作者的视图写入：
 
 ```tsx
-import { createView, textInsert } from "platejs";
-import { authoredPropose } from 'platejs/authored';
+import { createBranch, insertText, span } from "platejs";
+import { authoredPropose } from "platejs/authored";
 
-const ai = createView(editor, { authorId: "ai" });
+const ai = createBranch(editor, { userId: "ai" });
 
-ai.update((tx) => {
-  authoredPropose(tx);
-  textInsert(tx, " reviewed", {
-    at: { offset: 8, path: [0, 0] },
-  });
+authoredPropose(ai, (tx) => {
+  insertText(tx, " reviewed", span(9, 9));
 });
 ```
 
 通过 `ai` 记录的每个 change 的 `authorId` 都是 `'ai'`，`ai.userId` 也读取 `'ai'`。通过 `ai` 创建的评论记录同一作者。从 `ai` 创建或投影出的视图沿用其作者，除非自己指定作者。编辑器本身和没有 `authorId` 的视图仍使用编辑器用户。通过 `ai` 调用 `withdraw` 只能撤回作者为 `'ai'` 的 change。在同一选项中加上 `authored: { intent: "propose" }`，即可把经过该视图的每次写入都记录为 proposal。
 
-`authorId` 在视图生命周期内固定。它必须是不含 NUL 字符的非空字符串；其他值会让 `createView` 抛出错误。
+`authorId` 在视图生命周期内固定。它必须是不含 NUL 字符的非空字符串；其他值会让 `createEditor` 抛出错误。
 
-对于不受信任的工具或无头代理，请在 `createView(editor, { authorId: "ai", writePolicy: "propose-only" })` 中传入 `writePolicy: "propose-only"`。`propose-only` 视图只能无头使用（挂载到 `EditorRoot` 会抛出错误），在派生视图中单调继承策略和作者，不把写入记入人工撤销历史，并以 `{ reason: "write-policy", operation }` 拒绝 `setView`、`decide` 以及直接的非 proposal 写入（例如 record、root、annotation、field 或插件修改）。
+对于不受信任的工具或无头代理，请在 `createEditor(editor, { authorId: "ai", writePolicy: "propose-only" })` 中传入 `writePolicy: "propose-only"`。`propose-only` 视图只能无头使用（挂载到 `EditorRoot` 会抛出错误），在派生视图中单调继承策略和作者，不把写入记入人工撤销历史，并以 `{ reason: "write-policy", operation }` 拒绝 `setView`、`decide` 以及直接的非 proposal 写入（例如 record、root、annotation、field 或插件修改）。
 
 ## 导入比较得到的版本
 
 将固定草稿与已接受文档比较，然后把其 canonical change 发布为一个原生 proposal：
 
 ```tsx
-import { AuthoredPlugin, authoredProposeComparison } from "platejs/authored";
+import { facet, rootsReplace, schemaFacet, valueOf } from "platejs";
+import { authoredPropose } from "platejs/authored";
 import { compare } from "platejs/diff";
-import { valueGet } from 'platejs';
 
 const incomingDraft = [
   { type: "paragraph", children: [{ text: "Revised sentence." }] },
 ];
 const comparison = await compare({
-  before: valueGet(editor),
+  before: valueOf(editor),
   after: incomingDraft,
-  schema: editor.state.schema,
+  schema: facet(editor.state, schemaFacet),
 });
-const imported = authoredProposeComparison(editor, { comparison });
+const imported = authoredPropose(editor, (tx) => {
+  rootsReplace(tx, undefined, incomingDraft);
+});
+void comparison;
+void imported;
 ```
 
 `groupIds` 选择比较 group，并包含它们必需的 group。导入会写入每一段所有 group 都被选中的变更内容。每一段都落在两个文档都保持原位的同样两个块之间，与它来源的文档一致。在同一段中有编辑的 group 互相依赖，例如被移动的块和块内的编辑，所以选择其中一个会同时导入两者。一次移动、拆分或合并的各个部分属于同一个 group，或互相依赖。把一个在每个文档中都只出现一次的词从一段移到另一段的 group 属于同一个 group。如果一个编辑删除了某个三个或更多字母的词，而另一个编辑添加了它，即使是在更长的词内部，这两个编辑也会成为同一个 group，例如删除 `the` 的同时把 `brea` 改成 `breathe`。只有当没有其他编辑改动的字母包含这个词时才会这样。比较读取的是改动的字母，而不是词。在 `two` 前添加 `the` 可能只改动 `he t`，所以这个编辑不算在内。其他移动文本，例如不含字母的文本或文档中重复出现的短词，不会合并任何 group，所以单独导入其中一个 group 可能丢失或重复这段文本。重复块内编辑的 group，例如应用到整个引用块的粗体，依赖这些编辑，而这些编辑仍可单独导入。如果选择会漏掉某个没有 group 覆盖、且改变文本或标记的差异，会返回 `blocked`，原因为 `ambiguous-selection`。
 
-只有当单独接受该 proposal 得到只应用所选 group 的文档、单独拒绝它得到导入开始时的文档，并且其他所有 suggestion 仍保持待处理时，导入才返回 `applied`。否则它返回 `blocked`，原因为 `dependency`，并且不写入任何内容，例如删除命名 root 的整体导入，Suggesting 无法记录它。如果只应用所选 group 的文档只是重述了你自己的待处理 suggestion，也就是接受其中它不再标记的那些、其他 suggestion 都保持待处理，就已经得到该文档，导入返回 `unchanged`，并且不写入任何内容。在已应用 proposal 等待的待处理变更被决定之前，审阅仍可能暂缓该 proposal 的决定。proposal 写入后从更新中抛出的错误会继续传播，proposal 仍会保留。结果把选中的 group ID 映射到原生 change ID。导入会读取完整文档（`valueGet(editor)`），并在写入前检查 schema、已接受内容和 authored frontier（`meta` 和 `records`），并以调用视图的作者写入；处理 `stale`、`blocked`、`invalid` 和 `unavailable` 时，不要把它们当作已应用的 proposal。在命名 root 视图上，导入仍会与完整文档值比较；如果比较仅由单个 root 的 children 构建，会返回 `stale`，原因为 `document`。
+只有当单独接受该 proposal 得到只应用所选 group 的文档、单独拒绝它得到导入开始时的文档，并且其他所有 suggestion 仍保持待处理时，导入才返回 `applied`。否则它返回 `blocked`，原因为 `dependency`，并且不写入任何内容，例如删除命名 root 的整体导入，Suggesting 无法记录它。如果只应用所选 group 的文档只是重述了你自己的待处理 suggestion，也就是接受其中它不再标记的那些、其他 suggestion 都保持待处理，就已经得到该文档，导入返回 `unchanged`，并且不写入任何内容。在已应用 proposal 等待的待处理变更被决定之前，审阅仍可能暂缓该 proposal 的决定。proposal 写入后从更新中抛出的错误会继续传播，proposal 仍会保留。结果把选中的 group ID 映射到原生 change ID。导入会读取完整文档（`valueOf(editor)`），并在写入前检查 schema、已接受内容和 authored frontier（`meta` 和 `records`），并以调用视图的作者写入；处理 `stale`、`blocked`、`invalid` 和 `unavailable` 时，不要把它们当作已应用的 proposal。在命名 root 视图上，导入仍会与完整文档值比较；如果比较仅由单个 root 的 children 构建，会返回 `stale`，原因为 `document`。
 
 ## 配置 view
 
@@ -128,7 +129,7 @@ export function SuggestionEditor() {
   });
 
   return (
-    <EditorRoot editor={editor} authored={{ intent: "propose" }}>
+    <EditorRoot editor={editor}>
       <PlateView />
     </EditorRoot>
   );
@@ -196,16 +197,15 @@ View 的 policy 属于该精确 view。Selection、clipboard input、command 和
 读取一页待处理 change，然后决定读到的记录：
 
 ```tsx
-const page = authoredChanges(editor, { authorId: "alice", limit: 50 });
-const result = authoredDecide(editor, {
-          action: "accept",
-          changes: page.items,
-        });
+import { authoredAccept, authoredChanges } from 'platejs/authored';
+
+const page = authoredChanges(editor, { author: 'alice' });
+const result = authoredAccept(editor, page);
 ```
 
-使用 `action: 'reject'` 拒绝 change。`changes(query)` 按文档顺序读取待处理 change，默认每页 50 条，最多 200 条。传入非空的页 `cursor` 可读取下一页；若 cursor 对应的 change 都已离开，会以 stale 抛出。用 `at` 把一页限定到某个位置，用 `authorId` 限定到某位作者，用 `group` 限定到某张卡片，或用精确 `kind`（`'insert' | 'delete' | 'format' | 'structure' | 'mixed'`）按变更类型过滤。向 `decide` 传入 `{ action, at, authorId? }` 可在一次更新中接受或拒绝与某个位置或 node key 相交的待处理 change，传入 `{ action, all: true, authorId? }` 可决定整篇文档。在 preview view 上，`at` 接受 node key 或 path（传入 point 或 range 会抛出 `AuthoredPlaceError`），且必须在同一 update 的其他写入之前调用。
+使用 `action: 'reject'` 拒绝 change。`changes(query)` 按文档顺序读取待处理 change，默认每页 50 条，最多 200 条。传入非空的页 `cursor` 可读取下一页；若 cursor 对应的 change 都已离开，会以 stale 抛出。用 `at` 把一页限定到某个位置，用 `authorId` 限定到某位作者，用 `group` 限定到某张卡片，或用精确 `kind`（`'insert' | 'delete' | 'format' | 'structure' | 'mixed'`）按变更类型过滤。向 `decide` 传入 `{ action, at, authorId? }` 可在一次更新中接受或拒绝与某个位置或 node key 相交的待处理 change，传入 `{ action, all: true, authorId? }` 可决定整篇文档。在 preview view 上，`at` 接受 node key 或 path（传入 point 或 range 会抛出 位置错误），且必须在同一 update 的其他写入之前调用。
 
-`at` 指的是 view 所显示文档中的位置。没有 preview 时就是存储文档，`at` 接受 node key、path、point 或 range。在 preview 上，`at` 接受 preview 所显示的 node（block 或其中某个文本）的 key 或 path。读取结果是该 node 所显示的存储内容上的 change，包括 preview 隐藏在其中的内容，以及 preview 去掉的每个外层元素上的 change，例如 preview 应用了待处理解除包裹的 quote。Preview 隐藏在 block 中两个文本之间的内容只出现在该 block 的读取结果中，不出现在任一文本的读取结果中。在 preview 上传入 point 或 range 会抛出 `platejs/authored` 导出的 `AuthoredPlaceError`，preview 中不存在的 key 什么也读不到。在 preview 省略的 content root 的 view 上，任何 key 和 path 都读不到内容。被合并的行会读取其两半之间的隐藏 block。除此之外，被 preview 隐藏的顶层 block，其 change 不会被任何 block 读到；要查看并决定这些 change，请切换到 `edit` 或 `propose` view。Preview 为补全文档而添加的顶层 block（例如唯一的 block 被删除时）什么也读不到。它在容器内添加的 block（例如 quote 中唯一的段落被删除时）可能读取它所替代的隐藏段落。一个 block 绝不会读取 view 仍然显示的外层元素的 change，例如 view 仍显示的 quote 的待处理解除包裹。带 `at` 的读取返回的页 `cursor` 只在 root 和 preview 相同的 view 上有效。
+`at` 指的是 view 所显示文档中的位置。没有 preview 时就是存储文档，`at` 接受 node key、path、point 或 range。在 preview 上，`at` 接受 preview 所显示的 node（block 或其中某个文本）的 key 或 path。读取结果是该 node 所显示的存储内容上的 change，包括 preview 隐藏在其中的内容，以及 preview 去掉的每个外层元素上的 change，例如 preview 应用了待处理解除包裹的 quote。Preview 隐藏在 block 中两个文本之间的内容只出现在该 block 的读取结果中，不出现在任一文本的读取结果中。在 preview 上传入 point 或 range 会抛出 `platejs/authored` 导出的 位置错误，preview 中不存在的 key 什么也读不到。在 preview 省略的 content root 的 view 上，任何 key 和 path 都读不到内容。被合并的行会读取其两半之间的隐藏 block。除此之外，被 preview 隐藏的顶层 block，其 change 不会被任何 block 读到；要查看并决定这些 change，请切换到 `edit` 或 `propose` view。Preview 为补全文档而添加的顶层 block（例如唯一的 block 被删除时）什么也读不到。它在容器内添加的 block（例如 quote 中唯一的段落被删除时）可能读取它所替代的隐藏段落。一个 block 绝不会读取 view 仍然显示的外层元素的 change，例如 view 仍显示的 quote 的待处理解除包裹。带 `at` 的读取返回的页 `cursor` 只在 root 和 preview 相同的 view 上有效。
 
 每个 `AuthoredChange` 都有 `id`、`authorId`、`createdAt`、`kind`、当前 `ranges`、排序后的活跃 `incarnations` 以及 `revision`；它随 change 的 mark 以及每类 mark 所覆盖的内容而变化，见下文。`ranges` 和 `details` 中的位置在每个 view 上都始终是存储文档中的位置。用 `change(id)` 读取单个 change。
 
@@ -214,20 +214,28 @@ const result = authoredDecide(editor, {
 决定会按读取时的状态指名 change；读取后 revision 已变化的 change 返回 `stale`。决定绝不会等待另一位作者的待处理 change，那个 change 会在决定留下的内容上保持待处理。接受一个 change 仍可能需要同时接受同一作者的其他 change，例如该作者拆分了一个链接、又修改了其中一半的链接，拒绝一个 change 可能需要同时拒绝依赖它的 change。此时结果为 `blocked`，`with` 列出所需的 change，且不会应用任何内容。默认情况下，编辑器绝不会决定你未指名的 change，只有一个例外：在没有共享同步房间的编辑器中，Editing 写入替换一个完整包含另一位作者待处理删除的选区时，会在同一个撤销步骤中接受该删除。接受某人紧接在另一位作者待处理的 join 之后输入的行时，会直接应用，不等待那个 join。该行留在它存储的位置，之后接受 join 会把它放到合并后的行之后，与一次决定两者的结果相同。在不同作者之间，决定的顺序仍可能改变这样一行的最终位置。拒绝产生某行的 split 时，顺序也可能改变某人在 Editing 中移动过的那一行的位置。一次调用中的多个决定会一起决定：
 
 ```tsx
-if (result.status === "blocked") {
-  const related = result.with.flatMap((id) => authoredChange(editor, id) ?? []);
+import {
+  authoredAccept,
+  authoredChange,
+  authoredChanges,
+} from 'platejs/authored';
 
-  authoredDecide(editor, [
-    { action: "accept", changes: page.items },
-    { action: "accept", changes: related },
-  ]);
+const page = authoredChanges(editor, { author: 'alice' });
+const result = authoredAccept(editor, page);
+
+if (result.status === 'refused') {
+  const related = result.blockers.flatMap(
+    (id: string) => authoredChange(editor, id) ?? []
+  );
+
+  authoredAccept(editor, [...page, ...related]);
 }
 ```
 
 在 `at`、`changes` 或 `groups` 决定上传递 `cascade: true`，可在同一次更新和撤销步骤中原子包含必需的同作者依赖：
 
 ```tsx
-const decided = authoredDecide(editor, {
+const decided = authoredAccept(editor, {
   action: "accept",
   groups: [card],
   cascade: true,
@@ -239,7 +247,7 @@ const decided = authoredDecide(editor, {
 审阅者打开一条 change 时，再读取其语义详情：
 
 ```tsx
-const details = authoredDetails(editor, changeId);
+const details = authoredChange(editor, changeId);
 
 for (const part of details?.parts ?? []) {
   // 在审阅 UI 中渲染 content、boundary、enclosure 或 property part。
@@ -253,13 +261,24 @@ for (const part of details?.parts ?? []) {
 审阅卡片把同一作者的相邻待处理 change 归为一组，例如一个删除和替换它的插入：
 
 ```tsx
-const allCards = authoredGroups(editor);
-const aliceCards = authoredGroups(editor, { authorId: "alice" });
-const [card] = authoredGroups(editor, { at: [0] });
+import { allBlocks } from "platejs";
+import {
+  authoredAccept,
+  authoredChange,
+  authoredChanges,
+  authoredReviewOf,
+} from "platejs/authored";
+
+const allCards = authoredChanges(editor);
+const aliceCards = authoredChanges(editor, { author: "alice" });
+const firstKey = allBlocks(editor)[0]?.key;
+const [card] = firstKey ? authoredReviewOf(editor, firstKey) : [];
 
 if (card) {
-  const shown = authoredGroupDetails(editor, card.id, { limit: 20 });
-  const decided = authoredDecide(editor, { action: "accept", groups: [card] });
+  const shown = authoredChange(editor, card.id);
+  const decided = authoredAccept(editor, card);
+  void shown;
+  void decided;
 }
 ```
 
@@ -303,10 +322,10 @@ const outcome = authoredOutcome(editor, changeId, incarnation);
 
 ## 保存文档
 
-保存 `valueGet(editor)` 的完整结果。它包含内容及每个 node 上的待处理审阅 mark，以及文档 `records` 中的审阅记录。只保存 node 数组会丢失这些记录。
+保存 `valueOf(editor)` 的完整结果。它包含内容及每个 node 上的待处理审阅 mark，以及文档 `records` 中的审阅记录。只保存 node 数组会丢失这些记录。
 
 ```tsx
-const savedDocument = valueGet(editor);
+const savedDocument = valueOf(editor);
 
 const restored = createEditor({
   plugins: [ParagraphPlugin, AuthoredPlugin],
@@ -327,19 +346,16 @@ const restored = createEditor({
 
 对含有待处理 change 的 document 执行 HTML、Markdown、plain text 与 static HTML 导出时，`projection` 必须是 `accepted` 或 `proposed`，否则抛出 `TypeError`。没有待处理 change 的 document 不需要 projection。DOCX export 始终需要 projection。
 
-每个导出都通过 editor 的 schema 进行投影，因此被决定清空的容器（例如待处理删除移除了唯一一行的引用）会得到默认内容。editor 拒绝该投影时，导出会抛出带有拒绝消息的 `EditorSchemaValidationError`。
+每个导出都通过 editor 的 schema 进行投影，因此被决定清空的容器（例如待处理删除移除了唯一一行的引用）会得到默认内容。editor 拒绝该投影时，导出会抛出带有拒绝消息的 `Error`。
 
 ### JSON
 
-把 `valueGet(editor)` 保存为 JSON 即可保留审阅。需要 clean document 时，先投影：
+把 `valueOf(editor)` 保存为 JSON 即可保留审阅。需要 clean document 时，先投影：
 
 ```tsx
 import { projectAuthoredDocument } from "platejs/authored";
-import { valueGet } from 'platejs';
 
-const accepted = projectAuthoredDocument(valueGet(editor), {
-  projection: "accepted",
-});
+const accepted = projectAuthoredDocument(editor, "accepted");
 ```
 
 `projectAuthoredDocument` 返回投影后的 `document`、其 `diagnostics`，以及它决定的待处理 change 数量 `pending`。把保存的 JSON 加载到 editor 时，会执行已安装的 application schema 和审阅检查。
@@ -412,25 +428,25 @@ DOCX review 文件显示 Word revision，同时在 custom XML part 中保存每�
 | `authoredPropose(tx, options?)` | 把该 transaction 的写入记录为 proposal；`{ changeId?, data? }` 为其命名或扩展已有 change 并附带 JSON 元数据。 |
 | `authoredView(editor)` | 读取该 view 的 `{ intent }` 或 `{ preview }`。 |
 | `authoredChange(editor, id)` | 读取一个待处理 change；不存在时返回 `null`。 |
-| `authoredDetails(editor, id)` | 读取一个 change 及其语义 part；不存在时返回 `null`。 |
+| `authoredChange(editor, id)` | 读取一个 change 及其语义 part；不存在时返回 `null`。 |
 | `authoredChanges(editor, query?)` | 按文档顺序分页读取待处理 change。 |
-| `authoredGroups(editor, { at })` | 读取与 view 所显示文档某个位置相交的卡片摘要。 |
-| `authoredGroupOf(editor, changeId)` | 读取包含某个 change 的卡片；不存在时返回 `null`。 |
-| `authoredGroupMembers(editor, groupId)` | 在不构建审阅 part 的情况下读取卡片当前的成员 ID 与活跃化身；不存在时返回 `null`。 |
-| `authoredGroupDetails(editor, changeId, options?)` | 按审阅卡片的显示方式读取卡片的 change 和 part；不存在时返回 `null`。 |
+| `authoredChanges(editor, { at })` | 读取与 view 所显示文档某个位置相交的卡片摘要。 |
+| `authoredChange(editor, changeId)` | 读取包含某个 change 的卡片；不存在时返回 `null`。 |
+| `authoredChanges(editor, groupId)` | 在不构建审阅 part 的情况下读取卡片当前的成员 ID 与活跃化身；不存在时返回 `null`。 |
+| `authoredChange(editor, changeId, options?)` | 按审阅卡片的显示方式读取卡片的 change 和 part；不存在时返回 `null`。 |
 | `authoredOutcome(editor, id, incarnation?)` | 读取 change（或特定化身）是待处理、已接受、已拒绝还是 `'contested'`；没有裁决地离开审阅时返回 `null`。 |
 | `authoredReviewOf(editor, node)` | 读取存储 node 的待处理 mark，以及这些 mark 所格式化属性的已接受值。 |
-| `authoredDecide(editor, decision)` | 接受或拒绝 change、卡片、`{ action, at, authorId? }` 或 `{ action, all: true, authorId? }`；在 `at`、`changes` 或 `groups` 上传递 `cascade: true` 可原子包含必需的同作者依赖。 |
+| `authoredAccept(editor, decision)` | 接受或拒绝 change、卡片、`{ action, at, authorId? }` 或 `{ action, all: true, authorId? }`；在 `at`、`changes` 或 `groups` 上传递 `cascade: true` 可原子包含必需的同作者依赖。 |
 | `authoredWithdraw(editor, changes)` | 移除写入视图作者自己的待处理 change，不记录决定。 |
-| `authoredProposeComparison(editor, input)` | 将通过校验的比较结果或选中的 group 发布为一个原生 proposal；可附带可选 `data`。 |
+| `authoredPropose(editor, input)` | 将通过校验的比较结果或选中的 group 发布为一个原生 proposal；可附带可选 `data`。 |
 | `authoredSetView(editor, view)` | 修改该精确 view 的 policy。 |
-| `authoredSubscribeChanges(editor, listener)` | 每次改变审阅的 commit 都会收到一个共享 delta。 |
-| `authoredSubscribeRefusals(editor, listener)` | 接收编辑器拒绝的每个 proposal 写入或 view 切换。 |
+| `editor.subscribe(editor, listener)` | 每次改变审阅的 commit 都会收到一个共享 delta。 |
+| `editor.subscribe(listener)` | 接收编辑器拒绝的每个 proposal 写入或 view 切换。 |
 
-`authoredSubscribeChanges` 传入 `{ blocks, changed, groups, removed }`：卡片或 change 读取结果可能不同的 view 顶层 block、开始或 revision 变化的 change、摘要变化、开始或结束的卡片，以及不再待处理的 change。`blocks` 包含 change 进入或离开的每个 block，以及其中有 change 的卡片 ID 发生变化的每个 block；在 preview 下，它们是 preview 所显示的 block。仅卡片摘要变化不会指名任何 block，因此 block 上卡片的 `changeCount` 或 `revision` 可能落后，直到它再次读取。它是底层集成 hook；React 审阅 UI 改用 `platejs/authored/react` 的 `useAuthoredGroups(blockKey)` 和 `useActiveAuthored()`。
+`editor.subscribe` 传入 `{ blocks, changed, groups, removed }`：卡片或 change 读取结果可能不同的 view 顶层 block、开始或 revision 变化的 change、摘要变化、开始或结束的卡片，以及不再待处理的 change。`blocks` 包含 change 进入或离开的每个 block，以及其中有 change 的卡片 ID 发生变化的每个 block；在 preview 下，它们是 preview 所显示的 block。仅卡片摘要变化不会指名任何 block，因此 block 上卡片的 `changeCount` 或 `revision` 可能落后，直到它再次读取。它是底层集成 hook；React 审阅 UI 改用 `platejs/authored/react` 的 `useAuthoredChanges(blockKey)` 和 `useActiveAuthored()`。
 
 ### 类型和格式辅助函数
 
-`platejs/authored` 导出 `AuthoredPlugin`、`isAuthoredRefusal`、`suggestionColorOf`、`AUTHORED_COLOR_COUNT`、`AuthoredPlaceError`，change、卡片、query、page、delta、decision、result、比较导入结果和 outcome 类型，以及 `projectAuthoredDocument`。
+`platejs/authored` 导出 `AuthoredPlugin`、位置错误，change、卡片、query、page、delta、decision、result、比较导入结果和 outcome 类型，以及 `projectAuthoredDocument`。
 
-`projectAuthoredDocument(document, { projection })` 为 `accepted` 或 `proposed` projection 返回 `{ ok, document, diagnostics, pending }`。它是纯 document operation：不会构造、激活或订阅 editor runtime。同时传入 `editor` 时，会用该 editor 的 schema 补全结果，因此被决定清空的容器会得到默认内容。传入 `editor` 时，若 schema 的生成属性会让 `propose` view 拒绝，含有待处理 change 的 document 会改为返回代码为 `authored-generated-values` 的 `AuthoredProjectionRefusal`。若 projection 需要构建一个带生成值的元素，而 document 没有为它存储备用 block（例如由其他工具写入的 document），也会返回代码为 `authored-uncovered` 的拒绝。
+`projectAuthoredDocument(document, { projection })` 为 `accepted` 或 `proposed` projection 返回 `{ ok, document, diagnostics, pending }`。它是纯 document operation：不会构造、激活或订阅 editor runtime。同时传入 `editor` 时，会用该 editor 的 schema 补全结果，因此被决定清空的容器会得到默认内容。传入 `editor` 时，若 schema 的生成属性会让 `propose` view 拒绝，含有待处理 change 的 document 会改为返回代码为 `authored-generated-values` 的 投影拒绝结果。若 projection 需要构建一个带生成值的元素，而 document 没有为它存储备用 block（例如由其他工具写入的 document），也会返回代码为 `authored-uncovered` 的拒绝。

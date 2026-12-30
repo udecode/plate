@@ -1,9 +1,8 @@
 import {
-  type Descendant,
-  type EditorDocumentValue,
+  type DocumentJSON,
   isElementNode,
   isTextNode,
-  type Value,
+  type NodeJSON,
 } from 'platejs';
 import {
   applyFieldValues,
@@ -36,12 +35,12 @@ const field = (
   ...settings,
 });
 
-const paragraph = (...children: Descendant[]) => ({
+const paragraph = (...children: NodeJSON[]) => ({
   children,
   type: 'paragraph',
 });
 
-const cell = (header: boolean, ...children: Descendant[]) => ({
+const cell = (header: boolean, ...children: NodeJSON[]) => ({
   children: [paragraph(...children)],
   header,
   type: 'tableCell',
@@ -110,7 +109,7 @@ export const leaseValue = (
   t: LeaseText,
   roles: Roles,
   answers: LeaseAnswers
-): Value => {
+): readonly NodeJSON[] => {
   const tenantName = (fieldId: string) =>
     field(fieldId, 'text', t.tenantName, roles.tenant, {
       name: 'tenant_name',
@@ -324,7 +323,7 @@ export type SubmitLease = Readonly<{
   sample: Readonly<Record<string, FieldValue>>;
   separator: string;
   tenant: string;
-  value: Value;
+  value: readonly NodeJSON[];
 }>;
 
 const roles = { app: 'app', landlord: 'landlord', tenant: 'tenant' };
@@ -454,26 +453,26 @@ export const submitLease: SubmitLease = {
   ),
 };
 
-const stripFieldValues = (nodes: readonly Descendant[]): Descendant[] =>
+const stripFieldValues = (nodes: readonly NodeJSON[]): NodeJSON[] =>
   nodes.map((node) => {
     if (!isElementNode(node)) return node;
     if (node.type === 'field') {
       const { value: _, ...rest } = node as Record<string, unknown>;
-      return rest as Descendant;
+      return rest as NodeJSON;
     }
     return { ...node, children: stripFieldValues(node.children) };
   });
 
 const withoutAnswers = (
-  document: EditorDocumentValue | Value
-): EditorDocumentValue => ({
+  document: DocumentJSON | readonly NodeJSON[]
+): DocumentJSON => ({
   children: stripFieldValues(
     'children' in document ? document.children : document
   ),
 });
 
 const roleSubmission = (
-  document: EditorDocumentValue | Value,
+  document: DocumentJSON | readonly NodeJSON[],
   role: string
 ): FieldSubmission => {
   const values: Record<string, FieldValue> = {};
@@ -514,12 +513,12 @@ const sameSubmission = (left: FieldSubmission, right: FieldSubmission) =>
 
 type Accepted = Readonly<{
   submissions: readonly FieldSubmission[];
-  template: EditorDocumentValue | null;
+  template: DocumentJSON | null;
 }>;
 
 export const seededSubmissions = (
   lease: SubmitLease,
-  initialDocument: EditorDocumentValue | Value = lease.value
+  initialDocument: DocumentJSON | readonly NodeJSON[] = lease.value
 ): Accepted => ({
   submissions: [
     roleSubmission(initialDocument, lease.app),
@@ -535,7 +534,7 @@ export const seededSubmissions = (
  */
 export const replaySubmission = (
   accepted: Accepted,
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   role: string,
   answers: (role: string) => FieldSubmission,
   lease: SubmitLease
@@ -629,7 +628,7 @@ type Issue = Readonly<{
 /** One labeled issue per distinct refusal, in refusal order. */
 const refused = (
   refusals: readonly FieldRefusal[],
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   lease: SubmitLease
 ) => {
   const byId = new Map(
@@ -780,7 +779,7 @@ const formatAnswer = (node: FieldElement, lease: SubmitLease) => {
  * share a name hold one answer.
  */
 export const summaryGroups = (
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   lease: SubmitLease,
   submitted = false
 ) => {
@@ -847,7 +846,7 @@ export const invalidFieldIds = (
 };
 
 const formatWordInline = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   lease: SubmitLease
 ): string =>
   nodes
@@ -874,7 +873,7 @@ const formatWordInline = (
     .join('');
 
 export const formatLeasePlainText = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   lease: SubmitLease
 ) =>
   nodes
@@ -959,7 +958,7 @@ export const templateFieldGroups = (
 };
 
 export const submissionViewModel = (
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   role: string,
   issues: readonly Issue[],
   submitted: boolean,

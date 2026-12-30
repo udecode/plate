@@ -1,18 +1,11 @@
 import {
-  isElementNode,
-  nodeKey,
-  nodesById,
-  recordsGet,
-  type Commit as EditorCommit,
-  type Descendant,
-  type DocumentValue,
   type Editor,
   type ElementNode,
+  isElementNode,
+  type NodeJSON,
   type NodeKey,
-  type Path,
-  valueGet,
+  type Receipt,
 } from '../../core';
-import { getRawDocumentValue } from '../../core/commit-pipeline';
 import type { InkCopy, InkCopyPlace, InkMark } from '../types';
 import { matchMarkBlock } from './inkAnchor.internal';
 import { markIn } from './inkCodec.internal';
@@ -22,58 +15,26 @@ import {
   DIGITIZED,
   MARKS,
   cached,
+  docValueOf,
+  findBlockById,
   getInternalEditorRuntimeOwner,
   getValueRecords,
   hasChangeLinkedDigitized,
+  type InkPath,
+  type InkSchemaLike,
   isLiveVoidBlock,
   readEffectiveDigitized,
   readRecord,
   recordSetChanges,
   recordSetIds,
   referencedCopyIds,
-  type InkSchemaLike,
   type RecordSetVersion,
 } from './inkRecords.internal';
-
-type RuntimeAnyEditor = Editor;
-
-const STORED_AUTHORED_READ_DEPTH = new WeakMap<Editor, number>();
-
-const isInStoredAuthoredRead = (editor: Editor): boolean =>
-  (STORED_AUTHORED_READ_DEPTH.get(editor) ?? 0) > 0 ||
-  (STORED_AUTHORED_READ_DEPTH.get(getInternalEditorRuntimeOwner(editor)) ?? 0) >
-    0;
-
-const findElementByIdInNodes = (
-  nodes: readonly Descendant[],
-  id: string,
-  prefix: Path = []
-): Readonly<{ node: ElementNode; path: Path }> | undefined => {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const child = nodes[i];
-    if (!isElementNode(child)) continue;
-    const path = [...prefix, i];
-    if (child.id === id) return { node: child, path };
-    const nested = findElementByIdInNodes(child.children, id, path);
-    if (nested) return nested;
-  }
-  return undefined;
-};
-
-const readShownDocument = (editor: Editor): DocumentValue | undefined => {
-  if (isInStoredAuthoredRead(editor)) return undefined;
-  const shown = valueGet(editor);
-  return shown === getRawDocumentValue(getInternalEditorRuntimeOwner(editor))
-    ? undefined
-    : shown;
-};
 
 export const readShownRecords = (
   editor: Editor
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> =>
-  isInStoredAuthoredRead(editor)
-    ? (getRawDocumentValue(getInternalEditorRuntimeOwner(editor)).records ?? {})
-    : recordsGet(editor);
+  docValueOf(editor).records ?? {};
 
 export const readShownElementById = (
   editor: Editor,
@@ -83,61 +44,9 @@ export const readShownElementById = (
       element: ElementNode;
       key: NodeKey;
       node: ElementNode;
-      path: Path;
+      path: InkPath;
     }>
-  | undefined => {
-  if (isInStoredAuthoredRead(editor)) {
-    const owner = getInternalEditorRuntimeOwner(editor);
-    const rawDoc = getRawDocumentValue(owner);
-    let hit = findElementByIdInNodes(rawDoc.children, id);
-    if (!hit) {
-      for (const nodes of Object.values(rawDoc.roots ?? {})) {
-        hit = findElementByIdInNodes(nodes, id);
-        if (hit) break;
-      }
-    }
-    if (!hit) return undefined;
-    const shown = nodesById(editor, id);
-    const key =
-      shown?.key ?? nodeKey(owner, hit.node) ?? nodeKey(owner, hit.path) ?? id;
-    return {
-      element: hit.node,
-      key,
-      node: hit.node,
-      path: hit.path,
-    };
-  }
-  let found = nodesById(editor, id);
-  if (!found) {
-    for (const root of Object.keys(valueGet(editor).roots ?? {})) {
-      found = nodesById(editor, id, root);
-      if (found) break;
-    }
-  }
-
-  if (!found || !isElementNode(found.node)) return undefined;
-
-  return {
-    element: found.node,
-    key: found.key,
-    node: found.node,
-    path: found.path,
-  };
-};
-
-const withStoredAuthoredRead = <T>(editor: Editor, fn: () => T): T => {
-  const prev = STORED_AUTHORED_READ_DEPTH.get(editor) ?? 0;
-  STORED_AUTHORED_READ_DEPTH.set(editor, prev + 1);
-  try {
-    return fn();
-  } finally {
-    if (prev <= 0) {
-      STORED_AUTHORED_READ_DEPTH.delete(editor);
-    } else {
-      STORED_AUTHORED_READ_DEPTH.set(editor, prev);
-    }
-  }
-};
+  | undefined => findBlockById(editor, id);
 
 const getSnapshotVersion = (editor: Editor): number => {
   try {
@@ -150,9 +59,7 @@ const getSnapshotVersion = (editor: Editor): number => {
 const isInkMarkShown = (digitized: RecordSetVersion | undefined, id: string) =>
   digitized === undefined || readRecord(digitized, id) === undefined;
 
-export const idOf = (
-  node: Descendant | null | undefined
-): string | undefined =>
+export const idOf = (node: NodeJSON | null | undefined): string | undefined =>
   node && isElementNode(node) && typeof node.id === 'string'
     ? node.id
     : undefined;
@@ -172,7 +79,7 @@ type InkPlaces = {
   copies: Map<string, InkCopy>;
   derivedShownMarks?: readonly InkMark[];
   held: Map<string, InkCopyPlace>;
-  identity: object;
+  identity: string;
   indexed: Map<InkMark, InkIndexedMark>;
   liveMarks?: readonly InkMark[];
   liveMarksListed?: readonly InkMark[];
@@ -196,7 +103,7 @@ type CommittedPlaces = {
 
 export type InkPlaceRead = Readonly<{
   copy: (id: string) => InkCopy | undefined;
-  editor: RuntimeAnyEditor;
+  editor: Editor;
 }>;
 
 export type InkIndexedMark = Readonly<{
@@ -205,10 +112,6 @@ export type InkIndexedMark = Readonly<{
 }>;
 
 const committed = new WeakMap<object, CommittedPlaces>();
-const shownPlaces = new WeakMap<
-  object,
-  Readonly<{ places: InkPlaces; version: number }>
->();
 const markSetIndexes = new WeakMap<object, WeakMap<object, MarkSetIndex>>();
 const EMPTY_SET = {} as NonNullable<RecordSetVersion>;
 
@@ -261,18 +164,11 @@ export const readInkShownMarks = (
 ): readonly InkMark[] => {
   if (!digitized) return readInkMarks(marks, copies);
   if (hasChangeLinkedDigitized(digitized)) {
-    const build = () =>
-      collectDecodedMarks(
-        marks,
-        copies,
-        (id) => readEffectiveDigitized(read.editor, digitized, id) === undefined
-      );
-
-    if (readShownDocument(read.editor)) {
-      return build();
-    }
-
-    return (placesOf(read).derivedShownMarks ??= build());
+    return (placesOf(read).derivedShownMarks ??= collectDecodedMarks(
+      marks,
+      copies,
+      (id) => readEffectiveDigitized(read.editor, digitized, id) === undefined
+    ));
   }
 
   const index = getMarkSetIndex(marks, copies);
@@ -293,7 +189,7 @@ const emptyPlaces = (schema: InkSchemaLike): InkPlaces => ({
   blocks: new Map(),
   copies: new Map(),
   held: new Map(),
-  identity: schema.identity?.() ?? schema,
+  identity: schema.id,
   indexed: new Map(),
   schema,
 });
@@ -302,29 +198,13 @@ const placesOf = (read: InkPlaceRead): InkPlaces => {
   const owner = getInternalEditorRuntimeOwner(read.editor);
   const version = getSnapshotVersion(owner);
   const { schema } = read.editor.state;
-  const identity = schema.identity?.() ?? schema;
-  const document = readShownDocument(read.editor);
-
-  if (document) {
-    const shown = shownPlaces.get(document);
-
-    if (shown?.version === version && shown.places.identity === identity) {
-      return shown.places;
-    }
-    const places = emptyPlaces(schema);
-
-    shownPlaces.set(document, { places, version });
-
-    return places;
-  }
-
   const sets = setsOf(readShownRecords(read.editor));
   const kept = committed.get(owner);
 
   if (
     kept &&
     kept.version === version &&
-    kept.places.identity === identity &&
+    kept.places.identity === schema.id &&
     kept.sets[COPIES] === sets[COPIES] &&
     kept.sets[DIGITIZED] === sets[DIGITIZED] &&
     kept.sets[MARKS] === sets[MARKS]
@@ -414,19 +294,15 @@ const untrackCopy = (places: InkPlaces, copyId: string) => {
   }
 };
 
-export const advanceInkPlaces = (
-  editor: RuntimeAnyEditor,
-  commit: EditorCommit
-) => {
+export const advanceInkPlaces = (editor: Editor, receipt: Receipt) => {
   const owner = getInternalEditorRuntimeOwner(editor);
   const kept = committed.get(owner);
 
-  if (!kept || commit.version <= kept.version) return;
+  if (!kept || receipt.after.version <= kept.version) return;
   if (
-    commit.version - 1 !== kept.version ||
-    commit.changed.hasAny('replace') ||
-    (kept.places.schema.identity?.() ?? kept.places.identity) !==
-      kept.places.identity
+    receipt.after.version - 1 !== kept.version ||
+    receipt.changes.length === 0 ||
+    receipt.after.schema.id !== kept.places.identity
   ) {
     committed.delete(owner);
 
@@ -434,8 +310,7 @@ export const advanceInkPlaces = (
   }
 
   const { places, sets } = kept;
-  const { changed } = commit;
-  const store = getValueRecords(commit.after);
+  const store = getValueRecords(docValueOf(receipt.after));
   const changedIn = (set: keyof typeof sets) => {
     const before = sets[set];
 
@@ -468,59 +343,67 @@ export const advanceInkPlaces = (
     }
   }
 
-  const moved = changed.hasAny('structure') || changed.hasAny('properties');
-  const dirty = new Set(moved ? places.blocks.keys() : []);
-  if (!moved) {
-    const trackKey = (key: NodeKey) => {
+  const allSteps = [
+    ...receipt.change.steps,
+    ...receipt.changes.flatMap((c) => c.steps),
+  ];
+  const structural = allSteps.some(
+    (s) =>
+      s.kind === 'split' ||
+      s.kind === 'join' ||
+      s.kind === 'move' ||
+      s.kind === 'wrap' ||
+      s.kind === 'unwrap' ||
+      s.kind === 'root' ||
+      s.kind === 'props'
+  );
+  const dirty = new Set<string>(structural ? places.blocks.keys() : []);
+  if (!structural) {
+    for (const key of receipt.dirty) {
       const block = places.blockOfKey.get(key);
       if (block !== undefined) dirty.add(block);
-    };
-    for (const key of commit.changed?.nodeKeys?.() ?? []) trackKey(key);
-    // Text steps can name only the leaf. The placement index keys its block.
-    for (const step of commit.steps) {
-      if (step.kind !== 'spliceText' && step.kind !== 'setLeafMarks') continue;
-      for (let depth = 1; depth < step.path.length; depth++) {
-        const key = nodeKey(editor, step.path.slice(0, depth), step.root);
-        if (key) trackKey(key);
-      }
+    }
+    if (
+      dirty.size === 0 &&
+      allSteps.some((s) => s.kind === 'replace' || s.kind === 'mark')
+    ) {
+      for (const block of places.blocks.keys()) dirty.add(block);
     }
   }
 
   let anyBlockChanged = false;
 
   if (dirty.size > 0) {
-    withStoredAuthoredRead(editor, () => {
-      for (const blockId of dirty) {
-        const entry = places.blocks.get(blockId);
+    for (const blockId of dirty) {
+      const entry = places.blocks.get(blockId);
 
-        if (!entry) continue;
-        const prevKey = entry.holder?.key;
-        const prevNode = entry.holder?.node;
+      if (!entry) continue;
+      const prevKey = entry.holder?.key;
+      const prevNode = entry.holder?.node;
 
-        if (entry.holder) places.blockOfKey.delete(entry.holder.key);
-        const next = readShownElementById(editor, blockId);
+      if (entry.holder) places.blockOfKey.delete(entry.holder.key);
+      const next = readShownElementById(editor, blockId);
 
-        entry.holder = next ?? null;
-        if (next) places.blockOfKey.set(next.key, blockId);
-        if (prevKey === next?.key && prevNode === next?.node) continue;
+      entry.holder = next ?? null;
+      if (next) places.blockOfKey.set(next.key, blockId);
+      if (prevKey === next?.key && prevNode === next?.node) continue;
 
-        anyBlockChanged = true;
-        entry.text = undefined;
-        for (const copy of entry.copies.values()) {
-          if (next) {
-            const now = holderText(places, entry);
+      anyBlockChanged = true;
+      entry.text = undefined;
+      for (const copy of entry.copies.values()) {
+        if (next) {
+          const now = holderText(places, entry);
 
-            places.held.set(copy.id, {
-              key: next.key,
-              kind: now && inkHolds(copy, now) ? 'live' : 'changed',
-            });
-          } else {
-            places.held.delete(copy.id);
-          }
+          places.held.set(copy.id, {
+            key: next.key,
+            kind: now && inkHolds(copy, now) ? 'live' : 'changed',
+          });
+        } else {
+          places.held.delete(copy.id);
         }
-        invalidateBlockMarks(places, entry);
       }
-    });
+      invalidateBlockMarks(places, entry);
+    }
   }
 
   const recordInvalidated =
@@ -536,7 +419,7 @@ export const advanceInkPlaces = (
     places.liveMarksListed = undefined;
   }
 
-  kept.version = commit.version;
+  kept.version = receipt.after.version;
 };
 
 export const readInkPlace = (

@@ -1,18 +1,17 @@
 import {
+  byId,
   type Editor,
-  type Path,
-  defineIndex,
-  nodeText,
-  indexGet,
-  nodesById,
-  nodesByType,
-  nodesEntries,
-  nodesGet,
-  nodesRemove,
-  nodesReplace,
-  textDelete,
-  textInsert,
+  elementOf,
   hasPlugin,
+  historyOf,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  type Reader,
+  replace,
+  span,
+  stateOf,
+  valueOf,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import {
@@ -45,14 +44,10 @@ import {
   createSumReducer,
 } from 'platejs/labs/calc';
 import { LockPlugin, isLocked } from 'platejs/lock';
-import { HistoryPlugin } from 'platejs/react';
-import { TablePlugin } from 'platejs/table/react';
 
-type DocumentWorkbookInput = Readonly<{
-  authoredMode: 'accepted' | 'original';
-  extraction: DocumentWorkbookExtraction;
-  fingerprint: readonly unknown[];
-}>;
+type Path = readonly number[];
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export type DocumentWorkbook = Readonly<{
   authoredMode: 'accepted' | 'original';
@@ -734,7 +729,7 @@ function evaluateWorkbookWithCalcGraph(
   return { evaluation };
 }
 
-const WORKBOOK_BLOCK_TYPES = [
+const WORKBOOK_BLOCK_TYPE_SET = new Set<string>([
   'table',
   'heading',
   'h1',
@@ -743,82 +738,53 @@ const WORKBOOK_BLOCK_TYPES = [
   'h4',
   'h5',
   'h6',
-] as const;
+]);
 
-const documentWorkbookInputIndex = defineIndex(
-  'records.documentWorkbookInput',
-  {
-    compute: (
-      ctx,
-      authoredMode: 'accepted' | 'original'
-    ): DocumentWorkbookInput | null => {
-      const topLevelNodes: unknown[] = [];
+const workbookCache = new WeakMap<
+  object,
+  Map<'accepted' | 'original', DocumentWorkbook | null>
+>();
 
-      for (const entry of nodesByType(ctx, WORKBOOK_BLOCK_TYPES, {
-        paths: true,
-      })) {
-        if (entry.path.length === 1) {
-          topLevelNodes.push(entry.node);
-        }
-      }
-
-      const extraction = extractDocumentWorkbook(topLevelNodes, {
-        authoredMode,
-      });
-
-      if (extraction.sheets.length === 0) return null;
-
-      const fingerprint = extraction.sheets.flatMap((sheet) => [
-        sheet.table,
-        sheet.name,
-        sheet.aliases?.join('\n') ?? '',
-      ]);
-
-      return {
-        authoredMode,
-        extraction,
-        fingerprint,
-      };
-    },
-    equals: (previous, next) => {
-      if (previous === next) return true;
-      if (!previous || !next) return false;
-
-      return (
-        previous.authoredMode === next.authoredMode &&
-        previous.fingerprint.length === next.fingerprint.length &&
-        previous.fingerprint.every(
-          (part, index) => part === next.fingerprint[index]
-        )
-      );
-    },
-    keyed: true,
+/** Evaluates the document workbook for `authoredMode`, cached per `doc` revision. */
+export function readDocumentWorkbook(
+  reader: Reader,
+  authoredMode: 'accepted' | 'original' = 'accepted'
+): DocumentWorkbook | null {
+  const { doc } = stateOf(reader);
+  let byMode = workbookCache.get(doc);
+  if (byMode?.has(authoredMode)) {
+    return byMode.get(authoredMode) ?? null;
   }
-);
 
-export const documentWorkbookIndex = defineIndex('records.documentWorkbook', {
-  compute: (
-    ctx,
-    authoredMode: 'accepted' | 'original'
-  ): DocumentWorkbook | null => {
-    const input = indexGet(ctx, documentWorkbookInputIndex, authoredMode);
+  const topLevelNodes = valueOf(reader).children.filter(
+    (node) => isElementNode(node) && WORKBOOK_BLOCK_TYPE_SET.has(node.type)
+  );
+  const extraction = extractDocumentWorkbook(topLevelNodes, {
+    authoredMode,
+  });
+  const computed: DocumentWorkbook | null =
+    extraction.sheets.length === 0
+      ? null
+      : (() => {
+          const result = evaluateWorkbookWithCalcGraph(
+            authoredMode,
+            extraction
+          );
+          return {
+            authoredMode,
+            evaluation: result.evaluation,
+            extraction,
+            incrementalFormulaEvaluations: result.incrementalFormulaEvaluations,
+          };
+        })();
 
-    if (!input) return null;
-
-    const result = evaluateWorkbookWithCalcGraph(
-      authoredMode,
-      input.extraction
-    );
-
-    return {
-      authoredMode,
-      evaluation: result.evaluation,
-      extraction: input.extraction,
-      incrementalFormulaEvaluations: result.incrementalFormulaEvaluations,
-    };
-  },
-  keyed: true,
-});
+  if (!byMode) {
+    byMode = new Map();
+    workbookCache.set(doc, byMode);
+  }
+  byMode.set(authoredMode, computed);
+  return computed;
+}
 
 export type LedgerCellWriteTarget = Readonly<{
   column?: string;
@@ -837,7 +803,7 @@ export type LedgerCellWriteResult =
  * Commit a single non-formula `LedgerTable` cell update inside one atomic,
  * undoable transaction. Resolves stable `tableId` + `rowId` + column identity
  * inside the transaction and refuses read-only, propose-only, locked
- * (`BaseLockPlugin`), formula (`=...`), header, and spanned cells.
+ * (`LockPlugin`), formula (`=...`), header, and spanned cells.
  */
 export const writeLedgerTableCell = (
   editor: Editor,
@@ -847,18 +813,18 @@ export const writeLedgerTableCell = (
   if (nextRawText.trim().startsWith('=')) {
     return { ok: false, reason: 'Formula writes are disallowed.' };
   }
-  if (editor.state.readOnly) {
+  if (editor.readOnly) {
     return { ok: false, reason: 'Editor is read-only.' };
   }
   if (hasPlugin(editor, AuthoredPlugin)) {
     const view = authoredView(editor);
-    if ('intent' in view && view.intent === 'propose') {
+    if (view.intent === 'propose') {
       return {
         ok: false,
         reason: 'Direct table writes are disabled in propose mode.',
       };
     }
-    if ('preview' in view) {
+    if (view.mode === 'accepted' || view.mode === 'original') {
       return {
         ok: false,
         reason: 'Direct table writes are disabled in authored preview mode.',
@@ -866,7 +832,7 @@ export const writeLedgerTableCell = (
     }
   }
 
-  const workbook = indexGet(editor, documentWorkbookIndex, 'accepted');
+  const workbook = readDocumentWorkbook(editor, 'accepted');
   if (!workbook) {
     return { ok: false, reason: 'No workbook tables found in document.' };
   }
@@ -897,23 +863,43 @@ export const writeLedgerTableCell = (
     return { ok: false, reason: 'Sheet evaluation unavailable.' };
   }
 
-  const tableEntry =
-    typeof sheetInput.table.id === 'string' && sheetInput.table.id.length > 0
-      ? nodesById(editor, sheetInput.table.id)
-      : undefined;
-  let tablePath: Path | null = tableEntry ? tableEntry.path : null;
-  if (!tablePath) {
-    for (const [node, path] of nodesEntries(editor, {
-      at: [],
-      type: TablePlugin,
-    })) {
-      if (node === sheetInput.table) {
-        tablePath = path;
+  const topLevelNodes: Array<Readonly<{ key: NodeKey; type: string }>> = [];
+  const docSize = editor.doc.size();
+  let cursor = 0;
+  while (cursor < docSize) {
+    let matched = false;
+    for (const [key, at, node] of editor.doc.nodes(span(cursor, cursor + 1))) {
+      if (at.pos === cursor && isElementNode(node)) {
+        const el = elementOf(editor, key);
+        topLevelNodes.push({ key, type: node.type });
+        cursor = el ? el.end + 1 : cursor + 1;
+        matched = true;
         break;
       }
     }
+    if (!matched) cursor += 1;
   }
-  if (!tablePath) {
+
+  let tableIndex = -1;
+  let tableKey: NodeKey | null =
+    typeof sheetInput.table.id === 'string' && sheetInput.table.id.length > 0
+      ? byId(editor, sheetInput.table.id)
+      : null;
+
+  if (tableKey !== null) {
+    tableIndex = topLevelNodes.findIndex((b) => b.key === tableKey);
+  }
+  if (tableIndex < 0) {
+    const tableBlocks = topLevelNodes.filter((b) => b.type === 'table');
+    const sheetIdx = workbook.extraction.sheets.indexOf(sheetInput);
+    const candidate = tableBlocks[sheetIdx];
+    if (candidate) {
+      tableKey = candidate.key;
+      tableIndex = topLevelNodes.indexOf(candidate);
+    }
+  }
+  const tableBlock = tableKey !== null ? elementOf(editor, tableKey) : null;
+  if (!tableBlock || tableIndex < 0) {
     return { ok: false, reason: 'Target table path could not be resolved.' };
   }
 
@@ -994,15 +980,15 @@ export const writeLedgerTableCell = (
   let targetCellChildIdx = -1;
   for (let ci = 0; ci < rawCells.length; ci += 1) {
     const cellNode = rawCells[ci] as LedgerTableNodeLike | undefined;
-    const span =
+    const colSpan =
       typeof cellNode?.colSpan === 'number' && cellNode.colSpan > 1
         ? cellNode.colSpan
         : 1;
-    if (visualCol === targetColIdx && span === 1) {
+    if (visualCol === targetColIdx && colSpan === 1) {
       targetCellChildIdx = ci;
       break;
     }
-    visualCol += span;
+    visualCol += colSpan;
   }
   if (targetCellChildIdx < 0) {
     return {
@@ -1011,76 +997,54 @@ export const writeLedgerTableCell = (
     };
   }
 
-  const cellPath: Path = [...tablePath, targetRawRowIdx, targetCellChildIdx];
-  if (hasPlugin(editor, LockPlugin) && isLocked(editor, cellPath)) {
-    return { ok: false, reason: 'Target cell is locked.' };
+  // Locate target cell block inside tableBlock
+  const rowBlocks: Array<NonNullable<ReturnType<typeof elementOf>>> = [];
+  for (const [key, , node] of editor.doc.nodes(
+    span(tableBlock.at + 1, tableBlock.end, tableBlock.root)
+  )) {
+    if (isElementNode(node) && node.type === 'tableRow') {
+      const el = elementOf(editor, key);
+      if (el) rowBlocks.push(el);
+    }
   }
-
-  const cellNode = nodesGet(editor, cellPath)?.[0] as
-    | LedgerTableNodeLike
-    | undefined;
-  if (!cellNode) {
+  const targetRowBlock = rowBlocks[targetRawRowIdx];
+  if (!targetRowBlock) {
+    return { ok: false, reason: 'Target row missing in document.' };
+  }
+  const cellBlocks: Array<NonNullable<ReturnType<typeof elementOf>>> = [];
+  for (const [key, , node] of editor.doc.nodes(
+    span(targetRowBlock.at + 1, targetRowBlock.end, targetRowBlock.root)
+  )) {
+    if (
+      isElementNode(node) &&
+      (node.type === 'tableCell' || node.type === 'tableHeaderCell')
+    ) {
+      const el = elementOf(editor, key);
+      if (el) cellBlocks.push(el);
+    }
+  }
+  const targetCellBlock = cellBlocks[targetCellChildIdx];
+  if (!targetCellBlock) {
     return { ok: false, reason: 'Target cell missing at resolved path.' };
   }
 
-  const currentText = nodeText(cellNode as never);
+  const cellPath: Path = [tableIndex, targetRawRowIdx, targetCellChildIdx];
+  if (hasPlugin(editor, LockPlugin) && isLocked(editor, targetCellBlock.key)) {
+    return { ok: false, reason: 'Target cell is locked.' };
+  }
+
+  const currentText = nodeText(targetCellBlock.node);
   if (currentText === nextRawText) {
     return { cellPath, ok: true };
   }
 
-  const hasHistory = hasPlugin(editor, HistoryPlugin);
-  const firstBlockPath: Path = [...cellPath, 0];
-  const firstBlock = nodesGet(editor, firstBlockPath)?.[0] as
-    | LedgerTableNodeLike
-    | undefined;
-  const cellChildCount = Array.isArray(cellNode.children)
-    ? cellNode.children.length
-    : 1;
-  const firstBlockChildCount = Array.isArray(firstBlock?.children)
-    ? firstBlock.children.length
-    : 0;
-  const textPath: Path = [...firstBlockPath, 0];
-  const existingLeaf =
-    firstBlockChildCount > 0
-      ? (nodesGet(editor, textPath)?.[0] as { text?: string } | undefined)
-      : undefined;
-  const existingLen =
-    typeof existingLeaf?.text === 'string' ? existingLeaf.text.length : 0;
-
+  historyOf(editor)?.boundary();
   editor.update((tx) => {
-    if (hasHistory) {
-      tx.history.newBatch();
-    }
-
-    if (firstBlock && firstBlockChildCount > 0) {
-      for (let extra = cellChildCount - 1; extra >= 1; extra -= 1) {
-        nodesRemove(tx, { at: [...cellPath, extra] });
-      }
-      for (
-        let extraLeaf = firstBlockChildCount - 1;
-        extraLeaf >= 1;
-        extraLeaf -= 1
-      ) {
-        nodesRemove(tx, { at: [...firstBlockPath, extraLeaf] });
-      }
-      if (existingLen > 0) {
-        textDelete(tx, {
-          at: {
-            anchor: { offset: 0, path: textPath },
-            focus: { offset: existingLen, path: textPath },
-          },
-        });
-      }
-      if (nextRawText.length > 0) {
-        textInsert(tx, nextRawText, {
-          at: { offset: 0, path: textPath },
-        });
-      }
-    } else {
-      nodesReplace(tx, [{ children: [{ text: nextRawText }], type: 'p' }], {
-        at: firstBlockPath,
-      });
-    }
+    const liveCell = elementOf(tx, targetCellBlock.key);
+    if (!liveCell) return;
+    replace(tx, liveCell.at + 1, liveCell.end, liveCell.root, [
+      { children: [{ text: nextRawText }], type: 'paragraph' },
+    ]);
   });
 
   return { cellPath, ok: true };

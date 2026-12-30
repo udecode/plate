@@ -37,7 +37,7 @@ The fastest way to add code blocks is with `CodeBlockKit`. It composes `CodeBloc
 Add the kit to your plugins:
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { CodeBlockKit } from '@/components/editor/code-block';
 
 const editor = createEditor({
@@ -137,7 +137,7 @@ export const LargeCodeEditorKit = [
 If your app already installs `EditorKit`, swap the code-block plugin and drop `CodeHighlightPlugin`:
 
 ```tsx
-import { CodeBlockPlugin, CodeHighlightPlugin } from 'platejs/react';
+import { CodeBlockPlugin, CodeHighlightPlugin } from 'platejs';
 import {
   CodeBlockCodeMirrorElement,
   resolveCodeMirrorLanguage,
@@ -211,7 +211,7 @@ const adapter = createCodeMirrorAdapter({
 
 The optional entrypoint requires `@codemirror/language`, `@codemirror/state`
 and `@codemirror/view`. `extensions` configures presentation, line wrapping
-(`EditorView.lineWrapping`, including visual-row vertical navigation and column
+(CodeMirror's line-wrapping extension, including visual-row vertical navigation and column
 entry), search and native editing commands. `loadLanguage(language)` returns a
 CodeMirror extension or a promise for one; obsolete loads are ignored after
 configuration changes or disposal. Omit it for plain text. Keep CodeMirror
@@ -253,7 +253,7 @@ npx shadcn@latest add @plate/code-block-diagram @plate/code-block-diagram-mermai
 Wrap the code block component and replace the kit's code-block plugin:
 
 ```tsx title="components/editor/diagram-editor-kit.tsx"
-import { CodeBlockPlugin } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
 
 import { CodeBlockElement } from '@/components/editor/code-block';
 import { createCodeBlockPlugin } from '@/components/editor/code-block-container';
@@ -340,7 +340,7 @@ const insertItem = {
   label: 'Diagram',
   value: 'diagram',
   onSelect: () => {
-    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
 
     codeBlockInsert(editor, { language: 'mermaid' }, { select: true });
   },
@@ -368,8 +368,8 @@ npm install platejs lowlight highlight.js
 Add `CodeBlockPlugin` for code-block editing. Add `CodeHighlightPlugin` separately when you want Lowlight syntax highlighting.
 
 ```tsx
-import { CodeBlockPlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -387,7 +387,8 @@ Configure each capability where it is owned. `CodeBlockPlugin` owns the multilin
 
 ```tsx
 import { CodeBlockRules, keymap } from 'platejs';
-import { CodeBlockPlugin, CodeHighlightPlugin, createEditor, nodeView } from 'platejs/react';
+import { CodeBlockPlugin, CodeHighlightPlugin, createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { CodeBlockElement } from '@/components/editor/code-block';
 import { resolveCodeBlockLanguage } from '@/components/editor/code-block-languages';
 import { createCodeBlockLowlight } from '@/components/editor/code-block-lowlight';
@@ -407,7 +408,7 @@ const editor = createEditor({
                 on: 'break',
               }),
             ] }),
-        nodeView({ component: CodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key }),
+        nodeView({ component: CodeBlockElement, type: CodeBlockPlugin.key }),
         keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
         CodeHighlightPlugin.configure({
       initialState: { lowlight },
@@ -445,7 +446,7 @@ const editor = createEditor({
               CodeBlockRules.markdown({ on: 'space' }),
               CodeBlockRules.markdown({ on: 'break' }),
             ] }),
-        nodeView({ component: CodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key }),
+        nodeView({ component: CodeBlockElement, type: CodeBlockPlugin.key }),
         keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
         CodeHighlightPlugin.configure({
       initialState: {
@@ -476,8 +477,8 @@ Inside a code block no [input rule](/docs/plugin-input-rules#where-rules-run) ru
 For plain code blocks, omit `CodeHighlightPlugin`:
 
 ```tsx
-import { CodeBlockPlugin } from 'platejs/react';
-import { createEditor } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [CodeBlockPlugin],
@@ -492,14 +493,19 @@ Add a structural action that calls `CodeBlockPlugin` directly. Enable it only fo
 
 ```tsx
 import { FileCodeIcon } from 'lucide-react';
-import { CodeBlockPlugin, PLUGINS, codeBlockToggle, hasPlugin } from 'platejs';
+import {
+  CodeBlockPlugin,
+  PLUGINS,
+  codeBlockToggle,
+  hasPlugin,
+} from 'platejs';
 
 const turnIntoItem = {
   icon: <FileCodeIcon />,
   label: 'Code',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
 
     codeBlockToggle(editor);
   },
@@ -512,14 +518,19 @@ Add an item whose callback calls the installed code-block feature:
 
 ```tsx
 import { FileCodeIcon } from 'lucide-react';
-import { CodeBlockPlugin, PLUGINS, codeBlockInsert, hasPlugin } from 'platejs';
+import {
+  CodeBlockPlugin,
+  PLUGINS,
+  codeBlockInsert,
+  hasPlugin,
+} from 'platejs';
 
 const insertItem = {
   icon: <FileCodeIcon />,
   label: 'Code',
   value: PLUGINS.codeBlock,
   onSelect: () => {
-    if (!hasPlugin(editor, CodeBlockPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, CodeBlockPlugin) || editor.readOnly) return;
 
     codeBlockInsert(editor, {}, { select: true });
   },

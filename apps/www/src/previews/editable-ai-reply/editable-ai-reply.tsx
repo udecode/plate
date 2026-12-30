@@ -10,12 +10,11 @@ import {
   RotateCcwIcon,
   Undo2Icon,
 } from 'lucide-react';
-import { valueReplace } from 'platejs';
+import { rootsReplace } from 'platejs';
 import type { HistoryCoordinator } from 'platejs/history';
 import {
   EditorRoot,
   useEditor,
-  useEditorHistory,
   useEditorSelector,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
@@ -416,15 +415,22 @@ function HeaderHistoryControls({
   disabled: boolean;
   history: HistoryCoordinator;
 }>) {
-  const {
-    canRedo,
-    canUndo,
-    redo: runRedo,
-    undo: runUndo,
-  } = useEditorHistory({
-    coordinator: history,
-    focusPolicy: 'preserve',
-  });
+  const canUndo = React.useSyncExternalStore(
+    (notify) => history.subscribe(notify),
+    () => history.canUndo(),
+    () => false
+  );
+  const canRedo = React.useSyncExternalStore(
+    (notify) => history.subscribe(notify),
+    () => history.canRedo(),
+    () => false
+  );
+  const runUndo = () => {
+    void history.undo();
+  };
+  const runRedo = () => {
+    void history.redo();
+  };
 
   return (
     <div className="flex items-center gap-0.5">
@@ -505,8 +511,8 @@ function EditableAiReplyWorkspace({
         }
       }
     };
-    const unsubLeft = room.leftEditor.subscribeCommit(syncRev);
-    const unsubRight = room.rightEditor.subscribeCommit(syncRight);
+    const unsubLeft = room.leftEditor.subscribe(syncRev);
+    const unsubRight = room.rightEditor.subscribe(syncRight);
     syncRev();
 
     return () => {
@@ -598,13 +604,14 @@ function EditableAiReplyWorkspace({
     room.clearHistory();
 
     // Clear the shared document before streaming chunks in via Plate's markdownStream.
-    room.leftEditor.update({ history: 'skip' }, (tx) => {
-      valueReplace(tx, {
-        children: [
+    room.leftEditor.update(
+      (tx) => {
+        rootsReplace(tx, undefined, [
           { children: [{ text: '' }], id: 'stream-empty', type: 'paragraph' },
-        ],
-      });
-    });
+        ]);
+      },
+      { save: false }
+    );
 
     const parser = createMarkdownParserEditor();
     let applyState = EMPTY_STREAM_APPLY_STATE;

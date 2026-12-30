@@ -4,7 +4,7 @@ import ts from 'typescript5';
 // Other factories must declare purity at the call site.
 const factories = new Set(
   `
-  Annotation.define Array.from BigInt DiffMatchPatch EditorView.baseTheme Error HANDLE_POS
+  Annotation.define Array.from ArrayBuffer BigInt DataView DiffMatchPatch EditorView.baseTheme Error HANDLE_POS
   Float64Array Int32Array Intl.Collator Intl.Segmenter Map Math.abs Math.floor
   Math.max Math.sin Math.tan Object.create Object.entries Object.fromEntries
   Object.getPrototypeOf Object.keys Object.values Promise.resolve
@@ -21,13 +21,13 @@ const factories = new Set(
   createHyperscript createInkStrokeTextDecoration createMediaPluginApi
   createMediaPluginUpdate createNativeAuthoredCapability createPlateDocProjection
   createPluginPoint createPortToken createRemoteCursorDecorate createSyncReactPlugin
-  customAlphabet defineBoardShape defineBuiltinPlugin defineLens definePlugin definePluginPoint defineTxExtension
-  highlights inputRuleVeto.of inputStages inputSurfaces isApplePlatform isFunction
-  isStoredInterchangeUrl lockWriteExemption makeAround makeStandaloneBlock
+  customAlphabet defineBoardShape defineBuiltinPlugin defineCommand defineContributionPoint defineFacet defineLens definePlugin definePluginPoint defineSchema defineStore defineTxExtension
+  domEvents highlights inputRules inputRuleVeto inputRuleVeto.of inputStages inputSurfaces isApplePlatform isFunction
+  isStoredInterchangeUrl keymap lockWriteExemption makeAround makeStandaloneBlock
   makeStandaloneMark mediaFormats mediaNode nestedRoots oneOf paginationFlowSource.of
-  paginationFootnotesRenderer.of peerViews pluginNodeType relSet
+  paginationFootnotesRenderer.of peerViews pluginNodeType provide recordSetSchema relSet
   sBool sEnum sInt sStr sStrArr sStrRecord sha256HexSync tableInputSlots tagMap
-  transferVeto.of withoutPrototype words wrapReactHandle
+  transferVeto transferVeto.of withoutPrototype words wrapReactHandle
 `
     .trim()
     .split(/\s+/u)

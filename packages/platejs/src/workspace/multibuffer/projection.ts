@@ -1,18 +1,21 @@
 import {
-  type Descendant,
-  type DocumentValue,
+  type DocumentJSON,
   type Editor,
-  type EditorLensPort,
   type ElementNode,
-  type Point,
-  cloneValue,
   isElementNode,
-  isSafeObjectKey,
-  valueGet,
+  type NodeJSON,
+  type Point,
+  point as makePoint,
+  valueOf,
 } from '../../core';
 import type { Workspace } from '../client-types';
 import type { DocUrl } from '../documents';
 import type { DocId } from '../types';
+import {
+  cloneValue,
+  isSafeObjectKey,
+  type WorkspaceLensLike,
+} from '../value-utils.internal';
 import type {
   ExcerptInput,
   ExcerptRange,
@@ -29,7 +32,7 @@ export interface InternalExcerptState {
   endBlockIndex: number;
   excerptIndex: number;
   readonly id: string;
-  lens?: EditorLensPort;
+  lens?: WorkspaceLensLike;
   meta: Readonly<Record<string, unknown>>;
   range: ExcerptRange;
   readOnly: boolean;
@@ -56,7 +59,7 @@ export type LensRuntimeLike = {
   readonly blocks?: {
     readonly canRemove?: (block: ElementNode) => boolean;
     readonly select?: (
-      children: readonly Descendant[]
+      children: readonly NodeJSON[]
     ) => readonly number[] | undefined;
     readonly writable?: (block: ElementNode) => boolean;
   };
@@ -64,15 +67,15 @@ export type LensRuntimeLike = {
     readonly blocks?: {
       readonly canRemove?: (block: ElementNode) => boolean;
       readonly select?: (
-        children: readonly Descendant[]
+        children: readonly NodeJSON[]
       ) => readonly number[] | undefined;
       readonly writable?: (block: ElementNode) => boolean;
     };
   };
   readonly project?: (
-    nodes: readonly Descendant[]
-  ) => readonly Descendant[] | DocumentValue;
-  readonly projectValue?: (doc: DocumentValue) => DocumentValue;
+    nodes: readonly NodeJSON[]
+  ) => readonly NodeJSON[] | DocumentJSON;
+  readonly projectValue?: (doc: DocumentJSON) => DocumentJSON;
   readonly readOnly?: boolean;
 };
 
@@ -82,22 +85,22 @@ export function normalizeDocId(doc: DocId | DocUrl): DocId {
     .split(/[?#]/)[0] as DocId;
 }
 
-export function getBlockId(node: Descendant | undefined): string | null {
+export function getBlockId(node: NodeJSON | undefined): string | null {
   if (!node || !isElementNode(node)) return null;
   return typeof node.id === 'string' && node.id.length > 0 ? node.id : null;
 }
 
 export function getRootChildren(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   root: string
-): readonly Descendant[] {
+): readonly NodeJSON[] {
   if (root === 'main' || !root) return doc.children;
   return isSafeObjectKey(root) && doc.roots && Object.hasOwn(doc.roots, root)
     ? doc.roots[root]
     : [];
 }
 
-export function setNodeId(node: Descendant, id: string | null): Descendant {
+export function setNodeId(node: NodeJSON, id: string | null): NodeJSON {
   if (!isElementNode(node)) return node;
   if (id === null) {
     const next = { ...node } as Record<string, unknown>;
@@ -131,11 +134,11 @@ export function computeMultiBufferProjection<TSourceEditor>(
   workspace: Workspace<TSourceEditor> | null,
   excerptStates: readonly InternalExcerptState[]
 ): {
-  readonly blocks: Descendant[];
+  readonly blocks: NodeJSON[];
   readonly idMap: Map<string, string>;
   readonly map: CompositeBlockMapping[];
 } {
-  const blocks: Descendant[] = [];
+  const blocks: NodeJSON[] = [];
   const map: CompositeBlockMapping[] = [];
   const idMap = new Map<string, string>();
   const usedCompositeIds = new Set<string>();
@@ -160,7 +163,7 @@ export function computeMultiBufferProjection<TSourceEditor>(
 
     const handle = workspace.doc(st.docId);
     const srcEd = handle.editor() as unknown as Editor | null;
-    if (!srcEd || !('~state' in srcEd)) {
+    if (!srcEd || !('state' in srcEd)) {
       st.blockCount = 0;
       st.endBlockIndex = st.startBlockIndex;
       st.sourceStartIndex = 0;
@@ -170,15 +173,15 @@ export function computeMultiBufferProjection<TSourceEditor>(
       continue;
     }
 
-    const rawDoc = valueGet(srcEd);
-    let rootKids: readonly Descendant[];
+    const rawDoc = valueOf(srcEd);
+    let rootKids: readonly NodeJSON[];
     if (typeof lens?.projectValue === 'function') {
       rootKids = getRootChildren(lens.projectValue(rawDoc), st.root);
     } else if (typeof lens?.project === 'function') {
       const projected = lens.project(getRootChildren(rawDoc, st.root));
       rootKids = Array.isArray(projected)
-        ? (projected as readonly Descendant[])
-        : getRootChildren(projected as DocumentValue, st.root);
+        ? (projected as readonly NodeJSON[])
+        : getRootChildren(projected as DocumentJSON, st.root);
     } else {
       rootKids = getRootChildren(rawDoc, st.root);
     }
@@ -285,21 +288,26 @@ export function locateCompositeBlock(
 }
 
 export function locateCompositePoint(
+  compEd: Editor,
+  getSourceEditor: (docId: DocId) => Editor | null,
   blockMap: readonly CompositeBlockMapping[],
   publicExcerpts: readonly MultiBufferExcerpt[],
-  point: Point
+  at: Point
 ): MultiBufferPointLocation | null {
-  const blockIdx = point.path[0];
-  if (typeof blockIdx !== 'number') return null;
+  const located = compEd.doc.path(at);
+  const blockIdx = located?.path[0];
+  if (typeof blockIdx !== 'number' || !located) return null;
   const loc = locateCompositeBlock(blockMap, publicExcerpts, blockIdx);
   if (!loc) return null;
+  const srcRoot = loc.root !== 'main' ? loc.root : undefined;
+  const srcPath = [loc.sourcePath[0], ...located.path.slice(1)];
+  const srcEd = getSourceEditor(loc.docId);
+  const sourcePoint =
+    srcEd?.doc.point(srcPath, located.offset, srcRoot, at.assoc) ??
+    makePoint(at.pos, srcRoot, at.assoc);
   return {
     ...loc,
-    sourcePoint: {
-      offset: point.offset,
-      path: [loc.sourcePath[0], ...point.path.slice(1)],
-      ...(loc.root !== 'main' ? { root: loc.root } : {}),
-    },
+    sourcePoint,
   };
 }
 
@@ -322,18 +330,26 @@ export function findCompositeBlockIndex(
 }
 
 export function findCompositePoint(
+  compEd: Editor,
+  getSourceEditor: (docId: DocId) => Editor | null,
   blockMap: readonly CompositeBlockMapping[],
   excerptId: string,
   sourcePoint: Point
 ): Point | null {
-  const srcBlockIdx = sourcePoint.path[0];
-  if (typeof srcBlockIdx !== 'number') return null;
+  const firstMapping = blockMap.find((m) => m.excerptId === excerptId);
+  if (!firstMapping) return null;
+  const srcEd = getSourceEditor(firstMapping.docId);
+  const located = srcEd?.doc.path(sourcePoint);
+  const srcBlockIdx = located?.path[0];
+  if (typeof srcBlockIdx !== 'number' || !located) return null;
   const hit = blockMap.find(
     (m) => m.excerptId === excerptId && m.sourceBlockIndex === srcBlockIdx
   );
   if (!hit) return null;
-  return {
-    offset: sourcePoint.offset,
-    path: [hit.compositeBlockIndex, ...sourcePoint.path.slice(1)],
-  };
+  return compEd.doc.point(
+    [hit.compositeBlockIndex, ...located.path.slice(1)],
+    located.offset,
+    undefined,
+    sourcePoint.assoc
+  );
 }

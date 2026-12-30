@@ -1,6 +1,6 @@
 'use client';
 
-import { IndentPlugin } from 'platejs/react';
+import { IndentPlugin } from 'platejs';
 
 import { indentConfig } from './indent-config';
 

@@ -1,8 +1,8 @@
 'use client';
 
 import { FileTextIcon, ShieldCheckIcon } from 'lucide-react';
-import { detailsSetOpen, valueGet } from 'platejs';
-import { useAuthoredGroups } from 'platejs/authored/react';
+import { allBlocks, detailsSetOpen } from 'platejs';
+import { useAuthoredChanges } from 'platejs/authored/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -69,7 +69,7 @@ const RISK_DIGESTS = [
 
 // Single AI-block updates review inline inside the block; mount the global bar only for 2+ changes.
 function MultiChangeReviewBar() {
-  const groups = useAuthoredGroups();
+  const groups = useAuthoredChanges();
 
   if (groups.length < 2) return null;
 
@@ -80,16 +80,12 @@ function OpenFirstDetails() {
   const editor = useEditor();
 
   React.useLayoutEffect(() => {
-    const detailsIndex = valueGet(editor).children.findIndex(
-      (node) => 'type' in node && node.type === 'details'
+    const details = allBlocks(editor).find(
+      ({ node }) => node.type === 'details'
     );
 
-    if (detailsIndex === -1) return;
-
-    const detailsKey = editor.key([detailsIndex]);
-
-    if (detailsKey !== undefined) {
-      detailsSetOpen(editor, detailsKey, true);
+    if (details) {
+      detailsSetOpen(editor, details.key, true);
     }
   }, [editor]);
 

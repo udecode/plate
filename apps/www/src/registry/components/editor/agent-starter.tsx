@@ -22,7 +22,12 @@ import {
   UnplugIcon,
   XIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue, InitialValue, Value } from 'platejs';
+import {
+  type DocumentJSON,
+  type EditorOptions,
+  type NodeJSON,
+  valueOf,
+} from 'platejs';
 import {
   classifyPromptChipKind,
   expandPromptCitations,
@@ -54,7 +59,7 @@ import {
   type StarterTableRow,
   toAskUserToolOutput,
 } from 'platejs/ai/starter';
-import { authoredGroups } from 'platejs/authored';
+import { authoredChanges, authoredSetView } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
@@ -266,16 +271,16 @@ const toNumber = (value: unknown) =>
 
 const toText = (value: unknown) => (typeof value === 'string' ? value : '');
 
-const isDocValue = (value: unknown): value is Value =>
+const isDocValue = (value: unknown): value is readonly NodeJSON[] =>
   Array.isArray(value) &&
   value.length > 0 &&
   value.every((node) => isRecord(node) && Array.isArray(node.children));
 
 /** A saved document keeps its proposal records beside `children`. */
-const isDocDocument = (value: unknown): value is EditorDocumentValue =>
+const isDocDocument = (value: unknown): value is DocumentJSON =>
   isRecord(value) && isDocValue(value.children);
 
-const readDoc = (payload: string): InitialValue => {
+const readDoc = (payload: string): EditorOptions['initialValue'] => {
   const raw = parseJson(payload);
 
   return isDocValue(raw) || isDocDocument(raw)
@@ -564,9 +569,7 @@ function scrollAuthoredGroupIntoView(
 ) {
   const escaped = groupId.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
   const matches = [
-    ...docRoot.querySelectorAll<HTMLElement>(
-      `[data-editor-authored-groups~="${escaped}"]`
-    ),
+    ...docRoot.querySelectorAll<HTMLElement>(`[data-suggestion~="${escaped}"]`),
   ];
 
   if (matches.length === 0) return;
@@ -625,12 +628,19 @@ function ActiveProposalFocus({
   preferredChangeId?: string | null;
 }) {
   const editor = useEditor();
-  const { activeId, setActiveId } = useActiveAuthored();
+  const active = useActiveAuthored();
+  const activeId = active?.id ?? null;
+  const setActiveId = React.useCallback(
+    (nextId: string | null) => {
+      authoredSetView(editor, { activeId: nextId });
+    },
+    [editor]
+  );
   const initializedEditorRef = React.useRef<typeof editor | null>(null);
   const lastScrolledKeyRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    const groups = authoredGroups(editor);
+    const groups = authoredChanges(editor);
 
     if (groups.length === 0) return;
 
@@ -695,8 +705,28 @@ function ActiveProposalFocus({
   const escaped = activeId.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 
   return (
-    <style>{`[data-slot="agent-starter-doc"] [data-editor-suggestion-scope] [data-editor-authored-change]:not([data-editor-authored-groups~="${escaped}"]){--suggestion-bg:transparent;}`}</style>
+    <style>{`[data-slot="agent-starter-doc"] [data-editor-suggestion-scope] [data-suggestion]:not([data-suggestion~="${escaped}"]){--suggestion-bg:transparent;}`}</style>
   );
+}
+
+function subscribeDebouncedDocCommit(
+  editor: ReturnType<typeof useCreateEditor>,
+  delayMs: number,
+  onSave: (payload: string) => void
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const unsubscribe = editor.subscribe(({ change }) => {
+    if (change.steps.length === 0) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      onSave(JSON.stringify(valueOf(editor)));
+    }, delayMs);
+  });
+  return () => {
+    unsubscribe();
+    clearTimeout(timer);
+  };
 }
 
 function DocPane({
@@ -717,13 +747,13 @@ function DocPane({
     userId: 'user',
   });
   const docRef = React.useRef<HTMLDivElement | null>(null);
-  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const commitDoc = React.useEffectEvent((payload: string) => {
+    onCommit(payload);
+  });
 
   React.useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    },
-    []
+    () => subscribeDebouncedDocCommit(editor, DOC_SAVE_MS, commitDoc),
+    [editor]
   );
 
   return (
@@ -733,16 +763,7 @@ function DocPane({
       }}
     >
       <AgentAuthorName name={agentName} />
-      <EditorRoot
-        editor={editor}
-        onValueChange={({ value }) => {
-          if (timerRef.current) clearTimeout(timerRef.current);
-          timerRef.current = setTimeout(
-            () => onCommit(JSON.stringify(value)),
-            DOC_SAVE_MS
-          );
-        }}
-      >
+      <EditorRoot editor={editor}>
         <div
           ref={docRef}
           className="flex h-full min-h-0 flex-col"

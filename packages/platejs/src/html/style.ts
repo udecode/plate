@@ -1,11 +1,11 @@
 import { getOrInit, isObj, isString } from '../core/plugin-utils';
-import { isUnsafeCssValue } from '../core/render-spec';
 import { words } from '../core/render-values';
 import { DEFAULT_TEXT_PARSE_LIMITS } from '../interchange/conversion-laws';
 import * as CS from '../interchange/css-safety';
 import { getHtmlByteLength, real } from './engine/dom';
 import type { Css } from './engine/read';
 import { createMatcher, parseSelector, type Selector } from './engine/selector';
+import { isUnsafeCssValue } from './engine/spec';
 import type { HtmlParseLimits } from './types';
 
 export {

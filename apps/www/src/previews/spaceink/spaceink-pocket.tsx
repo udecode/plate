@@ -123,9 +123,7 @@ function PocketCanvas({ node }: { node: M.SpaceInkPocketElementNode }) {
   );
 }
 
-export function SpaceInkPocketElement(
-  props: EditorElementProps<typeof M.BaseSpaceInkPocketPlugin>
-) {
+export function SpaceInkPocketElement(props: EditorElementProps) {
   const { clean, pockets } = React.useContext(SpaceInkContext);
   const node = props.element;
   if (!M.isSpaceInkPocket(node)) return null;
@@ -134,14 +132,11 @@ export function SpaceInkPocketElement(
     <EditorElement
       {...props}
       as="span"
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-        'data-ink-ui': '',
-        'data-pocket-id': pocketId,
-        'data-pocket-layout': layout,
-        'data-pocket-state': clean ? 'rail' : 'inline',
-      }}
+      contentEditable={false}
+      data-ink-ui=""
+      data-pocket-id={pocketId}
+      data-pocket-layout={layout}
+      data-pocket-state={clean ? 'rail' : 'inline'}
       className={`group/pocket relative select-none ${clean ? 'mx-1 inline-flex align-baseline data-[pocket-layout=wrapped]:mr-0' : LAYOUT_CLASS[layout]}`}
       style={clean ? undefined : { height, width }}
     >

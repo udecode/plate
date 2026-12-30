@@ -9,53 +9,64 @@ import {
 } from 'lucide-react';
 import {
   type CodeHighlightLowlight,
+  CodeHighlightPlugin,
   type CodeHighlightPluginState,
-  createView,
-  type Decoration,
-  definePlugin,
-  type Descendant,
-  type EditorDocumentValue,
-  type ElementNode,
-  type InitialValue,
-  type Path,
-  type PluginReference,
-  nodeAt,
-  nodeText,
-  childrenGet,
-  valueGet,
+  componentFacet,
+  contributionFacet,
+  type DecorationEntry,
   decorationFacet,
-  injectFacet,
-  provide,
+  definePlugin,
+  type DocumentJSON,
+  type EditorOptions,
+  type ElementNode,
+  facet,
   getPluginStore,
   hasPlugin,
-  slotFacet,
+  injectFacet,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  type Plugin,
+  provide,
+  span as docSpan,
+  toHTML,
+  valueOf,
 } from 'platejs';
 import {
   AuthoredPlugin,
-  type AuthoredReview,
-  projectAuthoredDocument,
+  type AuthoredViewMode,
   authoredChanges,
-  authoredDecide,
-  authoredProposeComparison,
+  authoredEditor,
+  authoredPropose,
+  authoredReject,
   authoredReviewOf,
   authoredView,
+  authoredWidget,
+  projectAuthoredDocument,
+  rewriteContent,
+  suggestionAttributes,
 } from 'platejs/authored';
+import { AuthoredReactPlugin } from 'platejs/authored/react';
 import {
   type ComparedChange,
   type Comparison,
   type ComparisonEffect,
+  type DiffSchemaInput,
   compare,
 } from 'platejs/diff';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import {
-  CodeHighlightPlugin,
-  type CreateEditorOptions,
   createEditor,
   type Editor,
-  PlateView,
+  EditorElement,
   EditorRoot,
-  type RenderNodeWrapper,
+  type NodeViewProps,
+  nodeView,
+  PlateView,
   useEditorSelector,
+  usePluginStore,
+  type WidgetProps,
+  widgetView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -68,8 +79,30 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { editorViewFeatures } from '@/registry/components/editor/editor';
 import { observeResize } from '@/registry/lib/resize-observer';
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
+
+const TypedCodeHighlightPlugin =
+  CodeHighlightPlugin as typeof CodeHighlightPlugin & {
+    readonly __store?: CodeHighlightPluginState;
+  };
+
+const nodeAt = (
+  root: NodeJSON,
+  path: readonly number[]
+): NodeJSON | undefined => {
+  let current: NodeJSON | undefined = root;
+  for (const index of path) {
+    if (!current || !isElementNode(current)) return undefined;
+    current = current.children[index];
+  }
+  return current;
+};
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const urlChangeClassName = [
   '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:ml-1',
@@ -158,31 +191,31 @@ const codeRowsClassName = [
 
 const inlineCodeDiffClassName = [
   codeRowsClassName,
-  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:underline',
-  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:decoration-emerald-800',
-  'dark:[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:decoration-emerald-300',
-  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:decoration-[1.5px]',
-  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:underline-offset-2',
-  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-[color-mix(in_oklab,var(--editor-insert)_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
-  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
-  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-keyword:#a61d2e]',
-  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-constant:#0049a3]',
-  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-built-in:#8a3c00]',
-  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-bullet:#665008]',
-  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-comment:#525b64]',
-  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-tag:#16652c]',
-  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-string:#032f62]',
-  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-section:#0049a3]',
-  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-title:#5c31ab]',
-  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-keyword:#ff8a80]',
-  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-constant:#8ec0ff]',
-  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-built-in:#e3a56b]',
-  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-bullet:#c9b05a]',
-  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-comment:#a0abb5]',
-  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-tag:#62d17a]',
-  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-string:#7dbbff]',
-  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-section:#8ec0ff]',
-  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-title:#c5a6ff]',
+  '[&_pre_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:underline',
+  '[&_pre_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:decoration-emerald-800',
+  'dark:[&_pre_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:decoration-emerald-300',
+  '[&_pre_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:decoration-[1.5px]',
+  '[&_pre_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:underline-offset-2',
+  '[&_pre_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:bg-[color-mix(in_oklab,var(--editor-insert)_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
+  '[&_pre_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
+  '[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-keyword:#a61d2e]',
+  '[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-constant:#0049a3]',
+  '[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-built-in:#8a3c00]',
+  '[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-bullet:#665008]',
+  '[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-comment:#525b64]',
+  '[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-tag:#16652c]',
+  '[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-string:#032f62]',
+  '[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-section:#0049a3]',
+  '[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-title:#5c31ab]',
+  'dark:[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-keyword:#ff8a80]',
+  'dark:[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-constant:#8ec0ff]',
+  'dark:[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-built-in:#e3a56b]',
+  'dark:[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-bullet:#c9b05a]',
+  'dark:[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-comment:#a0abb5]',
+  'dark:[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-tag:#62d17a]',
+  'dark:[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-string:#7dbbff]',
+  'dark:[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-section:#8ec0ff]',
+  'dark:[&_:is([data-suggestion-kind~=insert],[data-suggestion-kind~=delete])]:[--syntax-title:#c5a6ff]',
 ].join(' ');
 
 const splitCodeDiffClassName = [
@@ -209,107 +242,107 @@ const splitCodeDiffClassName = [
 ].join(' ');
 
 export const inlineDiffClassName = [
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-xs',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-editor-insert/22',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-foreground',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-editor-delete/22',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-foreground',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:line-through',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:ml-1',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:ml-1',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-dotted',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-editor-insert',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline-offset-4',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]]:bg-editor-insert/22!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=insert]]:text-foreground!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:bg-editor-delete/22!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:text-foreground!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=delete]]:line-through',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:bg-editor-insert/22!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:px-0.5',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:text-foreground!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=wrap]]:decoration-editor-insert',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:bg-editor-delete/22!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:px-0.5',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:text-foreground!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:decoration-editor-delete',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=unwrap]]:decoration-dashed',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:rounded-xs',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:bg-editor-insert/12!',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-dotted',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:decoration-editor-insert',
-  '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline-offset-4',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:rounded-xs',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:bg-editor-insert/22',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:text-foreground',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:rounded-xs',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:bg-editor-delete/22',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:text-foreground',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:line-through',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])+[data-suggestion-kind~=insert]:not([data-editor-node=element])]:ml-1',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])+[data-suggestion-kind~=delete]:not([data-editor-node=element])]:ml-1',
+  '[&_[data-suggestion-kind~=format]:not([data-editor-node=element])]:underline',
+  '[&_[data-suggestion-kind~=format]:not([data-editor-node=element])]:decoration-dotted',
+  '[&_[data-suggestion-kind~=format]:not([data-editor-node=element])]:decoration-editor-insert',
+  '[&_[data-suggestion-kind~=format]:not([data-editor-node=element])]:underline-offset-4',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=insert]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=insert]]:bg-editor-insert/22!',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=insert]]:text-foreground!',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=delete]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=delete]]:bg-editor-delete/22!',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=delete]]:text-foreground!',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=delete]]:line-through',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=wrap]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=wrap]]:bg-editor-insert/22!',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=wrap]]:px-0.5',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=wrap]]:text-foreground!',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=wrap]]:decoration-editor-insert',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=unwrap]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=unwrap]]:bg-editor-delete/22!',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=unwrap]]:px-0.5',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=unwrap]]:text-foreground!',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=unwrap]]:decoration-editor-delete',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=unwrap]]:decoration-dashed',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=format]]:rounded-xs',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=format]]:bg-editor-insert/12!',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=format]]:underline',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=format]]:decoration-dotted',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=format]]:decoration-editor-insert',
+  '[&_[data-editor-node=element][data-editor-inline][data-suggestion-kind~=format]]:underline-offset-4',
   // Inserted/deleted text blocks match the active-hunk band geometry
   // (-10px left, +6px right, rounded-md) so text stays on the shared left edge.
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:rounded-md',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:-ml-[10px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:-mr-[6px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:border-l-2',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:border-l-editor-insert/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:bg-editor-insert/8',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:pl-[8px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:pr-[6px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=insert]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=insert]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=insert]]:outline-editor-insert',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-transparent',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:ml-0!',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:mr-0!',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:border-l-0!',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:px-0!',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=insert]]:bg-editor-insert/22!',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]_a[data-editor-node=element][data-editor-authored-kind~=insert]]:bg-transparent!',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-md',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:-ml-[10px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:-mr-[6px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:border-l-2',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:border-l-editor-delete/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:bg-editor-delete/8',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:pl-[8px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:pr-[6px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:opacity-70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=delete]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=delete]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=delete]]:outline-editor-delete',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-transparent',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:ml-0!',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:mr-0!',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:border-l-0!',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:px-0!',
-  '[&_a[data-editor-node=element][data-editor-authored-kind~=delete]]:bg-editor-delete/22!',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]_a[data-editor-node=element][data-editor-authored-kind~=delete]]:bg-transparent!',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-dotted',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-editor-insert/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-dashed',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-editor-insert/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-1',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-dashed',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-editor-delete/70',
-  '[&_[data-editor-node=element][data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind]]:outline-offset-2',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=insert]]:rounded-md',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=insert]]:-ml-[10px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=insert]]:-mr-[6px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=insert]]:border-l-2',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=insert]]:border-l-editor-insert/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=insert]]:bg-editor-insert/8',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=insert]]:pl-[8px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=insert]]:pr-[6px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-suggestion-kind~=insert]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-suggestion-kind~=insert]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-suggestion-kind~=insert]]:outline-editor-insert',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=insert]_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:bg-transparent',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=insert]]:ml-0!',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=insert]]:mr-0!',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=insert]]:border-l-0!',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=insert]]:px-0!',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=insert]]:bg-editor-insert/22!',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=insert]_a[data-editor-node=element][data-suggestion-kind~=insert]]:bg-transparent!',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=delete]]:rounded-md',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=delete]]:-ml-[10px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=delete]]:-mr-[6px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=delete]]:border-l-2',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=delete]]:border-l-editor-delete/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=delete]]:bg-editor-delete/8',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=delete]]:pl-[8px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-suggestion-kind~=delete]]:pr-[6px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=delete]]:opacity-70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-suggestion-kind~=delete]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-suggestion-kind~=delete]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-suggestion-kind~=delete]]:outline-editor-delete',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=delete]_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:bg-transparent',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=delete]]:ml-0!',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=delete]]:mr-0!',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=delete]]:border-l-0!',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=delete]]:px-0!',
+  '[&_a[data-editor-node=element][data-suggestion-kind~=delete]]:bg-editor-delete/22!',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=delete]_a[data-editor-node=element][data-suggestion-kind~=delete]]:bg-transparent!',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=format]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=format]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=format]]:outline-dotted',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=format]]:outline-editor-insert/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=wrap]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=wrap]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=wrap]]:outline-dashed',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=wrap]]:outline-editor-insert/70',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=unwrap]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=unwrap]]:outline-1',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=unwrap]]:outline-dashed',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-suggestion-kind~=unwrap]]:outline-editor-delete/70',
+  '[&_[data-editor-node=element][data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind]]:outline-offset-2',
   // Void blocks keep a semantic left bar, subtle fill, and summary pill even
   // under the active-hunk ring; LiveBlockElement renders its own card chrome.
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=format]]:outline-amber-500/60',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=insert]]:border-l-[3px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=insert]]:border-l-editor-insert',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=delete]]:border-l-[3px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=delete]]:border-l-editor-delete',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=format]]:border-l-[3px]',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=format]]:border-l-amber-500',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-editor-authored-kind~=format]]:bg-amber-500/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=format]]:outline-amber-500/60',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=insert]]:border-l-[3px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=insert]]:border-l-editor-insert',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=insert]]:bg-editor-insert/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=delete]]:border-l-[3px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=delete]]:border-l-editor-delete',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=delete]]:bg-editor-delete/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=format]]:border-l-[3px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=format]]:border-l-amber-500',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-suggestion-kind~=format]]:bg-amber-500/10',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-diff-change-badge]]:before:mb-1.5',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-diff-change-badge]]:before:inline-flex',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not([data-diff-live-block=true])[data-diff-change-badge]]:before:max-w-full',
@@ -1570,20 +1603,39 @@ const isInlineZeroWidth = (node: Node) =>
   (node.textContent ?? '').replaceAll('\uFEFF', '').length === 0;
 
 const inlineSiblings = (left: HTMLElement, right: HTMLElement) => {
-  const outer = (node: HTMLElement) =>
-    node.parentElement?.matches('[data-editor-node="text"]') &&
-    node.parentElement.childNodes.length === 1
-      ? node.parentElement
-      : node;
-  const target = outer(right);
-  let sibling = outer(left).nextSibling;
-  while (sibling && sibling !== target && isInlineZeroWidth(sibling)) {
-    sibling = sibling.nextSibling;
+  const isInlineWrapper = (el: HTMLElement) =>
+    el.matches('[data-editor-node="text"]') ||
+    (el.tagName === 'SPAN' && el.getAttribute('contenteditable') === 'false');
+  const nextSignificant = (node: Node | null) => {
+    let cur = node;
+    while (cur && isInlineZeroWidth(cur)) cur = cur.nextSibling;
+    return cur;
+  };
+  const prevSignificant = (node: Node | null) => {
+    let cur = node;
+    while (cur && isInlineZeroWidth(cur)) cur = cur.previousSibling;
+    return cur;
+  };
+  let cur: Node = left;
+  while (
+    cur.parentElement &&
+    isInlineWrapper(cur.parentElement) &&
+    !nextSignificant(cur.nextSibling)
+  ) {
+    cur = cur.parentElement;
   }
-  return sibling === target;
+  let target: Node = right;
+  while (
+    target.parentElement &&
+    isInlineWrapper(target.parentElement) &&
+    !prevSignificant(target.previousSibling)
+  ) {
+    target = target.parentElement;
+  }
+  return nextSignificant(cur.nextSibling) === target;
 };
 
-// Change IDs are joined with spaces in `data-editor-authored-change`, and a
+// Change IDs are joined with spaces in `data-suggestion`, and a
 // caller-supplied `userId` may itself contain spaces.
 const hasChangeId = (attr: string | null, changeIds: ReadonlySet<string>) => {
   if (!attr) return false;
@@ -1610,23 +1662,38 @@ const hasChangeId = (attr: string | null, changeIds: ReadonlySet<string>) => {
 // Inline hunks are the outermost marked inline or leaf-block nodes of one
 // proposal, with directly adjacent marked siblings (such as a deleted word
 // followed by its replacement) merged into one stop.
+const INLINE_SUGGESTION_TAGS = new Set(['A', 'DEL', 'INS', 'MARK', 'SPAN']);
+
 const collectInlineHunks = (
   container: HTMLElement,
   changeIds: ReadonlySet<string>
 ) => {
   const marked = Array.from(
-    container.querySelectorAll<HTMLElement>('[data-editor-authored-kind]')
+    container.querySelectorAll<HTMLElement>(
+      '[data-suggestion-kind], [data-suggestion-kind]'
+    )
   ).filter((element) =>
-    hasChangeId(element.getAttribute('data-editor-authored-change'), changeIds)
+    hasChangeId(
+      element.getAttribute('data-suggestion') ??
+        element.getAttribute('data-suggestion'),
+      changeIds
+    )
   );
   const markedSet = new Set(marked);
   const hasMarkedDescendant = new Set<HTMLElement>();
   const hasMarkedBlockDescendant = new Set<HTMLElement>();
-  const isBlockElement = (element: HTMLElement) =>
-    element.getAttribute('data-editor-node') === 'element' &&
-    !element.hasAttribute('data-editor-inline');
+  const isBlockElement = (element: HTMLElement) => {
+    if (element.hasAttribute('data-editor-inline')) return false;
+    if (element.getAttribute('data-editor-node') === 'element') return true;
+    if (element.getAttribute('data-editor-node') === 'text') return false;
+    return !INLINE_SUGGESTION_TAGS.has(element.tagName);
+  };
   const isWholeBlockChange = (element: HTMLElement) => {
-    const kinds = (element.getAttribute('data-editor-authored-kind') ?? '')
+    const kinds = (
+      element.getAttribute('data-suggestion-kind') ??
+      element.getAttribute('data-suggestion-kind') ??
+      ''
+    )
       .trim()
       .split(/\s+/u);
 
@@ -1720,7 +1787,14 @@ type PaintedNode = Readonly<{
   text?: unknown;
 }>;
 
-type SplitTextDecoration = Extract<Decoration, Readonly<{ kind?: 'mark' }>>;
+type SplitTextDecoration = Readonly<{
+  attributes: Readonly<Record<string, string>>;
+  key: string;
+  range: Readonly<{
+    anchor: Readonly<{ offset: number; path: readonly number[] }>;
+    focus: Readonly<{ offset: number; path: readonly number[] }>;
+  }>;
+}>;
 
 type SplitPaint = Readonly<{
   blocks: ReadonlyMap<
@@ -2741,10 +2815,7 @@ const useCodeHighlightState = (
   );
   const read = () =>
     hasPlugin(editor, CodeHighlightPlugin)
-      ? getPluginStore<CodeHighlightPluginState>(
-          editor,
-          CodeHighlightPlugin
-        ).get()
+      ? getPluginStore(editor, TypedCodeHighlightPlugin).get()
       : null;
 
   return React.useSyncExternalStore(subscribe, read, read);
@@ -3101,8 +3172,8 @@ function SplitCodeBlockLines({
     () => syntaxTokensOf(lowlight, language, layout.text),
     [language, layout.text, lowlight]
   );
-  const children = useEditorSelector(editor, (view) => childrenGet(view), {
-    dependsOn: ['document', 'authored'],
+  const children = useEditorSelector((view) => valueOf(view).children, {
+    editor,
   });
   const { texts } = splitPaintOf(children, comparison, pane);
   const ranges = codeDiffRangesOf(element, blockIndex, texts);
@@ -3177,247 +3248,457 @@ function UnifiedCodeBlockLines({
 // One instance per preview editor, told its comparison once it exists.
 // Paints Split panes from `comparison` and attaches semantic void/block change
 // kind and concise property summaries in both Unified and Split views.
-const paneOfPreview = (
-  preview: 'accepted' | 'proposed' | undefined
-): DiffPane | null =>
-  preview === 'accepted' ? 'before' : preview === 'proposed' ? 'after' : null;
+const paneOfMode = (mode: AuthoredViewMode | undefined): DiffPane | null =>
+  mode === 'original' ? 'before' : mode === 'accepted' ? 'after' : null;
 
 const createSplitDiffHighlight = () => {
   let comparison: Comparison | null = null;
-  let codeLayouts = noCodeLayouts;
+  let codeLayouts: CodeLayouts = noCodeLayouts;
   let effectSummaries = new Map<string, string>();
   let nodeSummaries = new Map<string, string>();
+  const emptyDecorations: readonly Decoration[] = Object.freeze([]);
 
-  const paintOf = (
-    preview: 'accepted' | 'proposed' | undefined,
-    children: readonly PaintedNode[]
-  ) => {
-    const pane = paneOfPreview(preview);
+  const blockInfoById = new Map<
+    string,
+    Readonly<{
+      effectId: string;
+      hunkId: string;
+      kind: DiffChangeKind;
+      pane: DiffPane;
+    }>
+  >();
 
-    return comparison && pane
-      ? { paint: splitPaintOf(children, comparison, pane), pane }
-      : null;
-  };
-
-  const codeLayoutOf = (
-    pane: DiffPane | null,
-    path: readonly number[] | undefined,
-    element: ElementNode
-  ) => {
-    if (!pane || path?.length !== 1 || !isCodeBlockType(element.type)) {
-      return undefined;
-    }
-
-    const layout = codeLayouts.split[pane].get(path[0]);
-
-    return layout?.text === nodeText(element) ? layout : undefined;
-  };
-
-  // Matches a Unified code block to its comparison layout: a whole inserted
-  // or deleted block by its own review mark, a modified one by the before and
-  // after text its leaves project to. An id match wins over equal text.
-  const unifiedCodeLayoutOf = (
-    reviewOf: (node: unknown) => AuthoredReview,
-    path: readonly number[] | undefined,
-    element: ElementNode
-  ) => {
-    if (path?.length !== 1 || !isCodeBlockType(element.type)) return undefined;
-
-    const kindsOf = (node: unknown) =>
-      reviewOf(node).marks.map(({ kind }) => kind);
-    const blockKinds = kindsOf(element);
-    const kind = blockKinds.includes('insert')
-      ? 'insert'
-      : blockKinds.includes('delete')
-        ? 'delete'
-        : 'modify';
-    const text = { after: '', before: '' };
-    const visit = (node: PaintedNode) => {
-      if (typeof node.text !== 'string') {
-        childrenOf(node).forEach(visit);
-        return;
-      }
-
-      const leafKinds = kind === 'modify' ? kindsOf(node) : [];
-
-      if (kind !== 'insert' && !leafKinds.includes('insert')) {
-        text.before += node.text;
-      }
-      if (kind !== 'delete' && !leafKinds.includes('delete')) {
-        text.after += node.text;
-      }
-    };
-
-    childrenOf(element).forEach(visit);
-
-    const matches = codeLayouts.unified.filter(
-      (layout) =>
-        layout.kind === kind &&
-        layout.text.before === text.before &&
-        layout.text.after === text.after
+  function DiffCodeBlock(props: NodeViewProps) {
+    const { editor, element } = props;
+    const activeComparison = comparison;
+    const view =
+      activeComparison && hasPlugin(editor, AuthoredPlugin)
+        ? authoredView(editor)
+        : null;
+    const mode = view && 'mode' in view ? view.mode : undefined;
+    const pane = paneOfMode(mode);
+    const id = typeof element.id === 'string' ? element.id : null;
+    const topChildren = valueOf(editor).children;
+    const blockIndex = topChildren.findIndex(
+      (child) =>
+        isElementNode(child) &&
+        (child === element || (id !== null && child.id === id))
     );
-
-    return (
-      matches.find(
-        ({ ids }) => ids.after === element.id || ids.before === element.id
-      ) ?? matches[0]
-    );
-  };
-
-  // Unpaired Split blocks and unchanged Unified blocks return `undefined`,
-  // keeping Plate's own code rendering.
-  const wrapDiffCode: RenderNodeWrapper = ({ editor, element, renderPath }) => {
-    if (!comparison || !hasPlugin(editor, AuthoredPlugin)) return undefined;
-
-    const { preview } = authoredView(editor);
-    const pane = paneOfPreview(preview);
-    const splitLayout = codeLayoutOf(pane, renderPath, element);
+    const splitLayout =
+      pane && blockIndex !== -1
+        ? codeLayouts.split[pane].get(blockIndex)
+        : undefined;
     const unifiedLayout =
-      preview === undefined
-        ? unifiedCodeLayoutOf(
-            (node) => authoredReviewOf(editor, node),
-            renderPath,
-            element
+      !pane && activeComparison
+        ? codeLayouts.unified.find(
+            (layout) =>
+              (id !== null &&
+                (layout.ids.after === id || layout.ids.before === id)) ||
+              layout.text.after === nodeText(element) ||
+              layout.text.before === nodeText(element)
           )
         : undefined;
 
-    const activeComparison = comparison;
-    const renderRows =
-      pane && splitLayout
-        ? (rowsEditor: Editor, rowsElement: ElementNode) => (
-            <SplitCodeBlockLines
-              blockIndex={renderPath[0]}
-              comparison={activeComparison}
-              editor={rowsEditor}
-              element={rowsElement}
-              layout={splitLayout}
-              pane={pane}
-            />
-          )
-        : unifiedLayout
-          ? (rowsEditor: Editor, rowsElement: ElementNode) => (
+    if (activeComparison && pane && splitLayout && blockIndex !== -1) {
+      return (
+        <EditorElement
+          {...props}
+          as="div"
+          data-diff-code-split={String(splitLayout.pairIndex)}
+          data-diff-code-split-wrap="true"
+        >
+          <pre className='font-mono [font-feature-settings:"liga"_0,"calt"_0] text-xs leading-5 wrap-break-word whitespace-pre-wrap [font-variant-ligatures:none]'>
+            <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+              <SplitCodeBlockLines
+                blockIndex={blockIndex}
+                comparison={activeComparison}
+                editor={editor}
+                element={element}
+                layout={splitLayout}
+                pane={pane}
+              />
+            </code>
+          </pre>
+        </EditorElement>
+      );
+    }
+
+    if (activeComparison && unifiedLayout) {
+      return (
+        <EditorElement {...props} as="div" data-diff-code-unified="true">
+          <pre className='font-mono [font-feature-settings:"liga"_0,"calt"_0] text-xs leading-5 wrap-break-word whitespace-pre-wrap [font-variant-ligatures:none]'>
+            <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
               <UnifiedCodeBlockLines
-                editor={rowsEditor}
-                element={rowsElement}
+                editor={editor}
+                element={element}
                 layout={unifiedLayout}
               />
-            )
-          : null;
+            </code>
+          </pre>
+        </EditorElement>
+      );
+    }
 
-    if (!renderRows) return undefined;
+    return (
+      <EditorElement
+        {...props}
+        as="pre"
+        className='font-mono [font-feature-settings:"liga"_0,"calt"_0] text-xs leading-5 wrap-break-word whitespace-pre-wrap [font-variant-ligatures:none]'
+      >
+        <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+          {props.children}
+        </code>
+      </EditorElement>
+    );
+  }
 
-    // The rows replace Plate's text leaves, so a coverage boundary declares
-    // the code text as intentionally unmounted; copying reads the model.
-    return (props) =>
-      props.slots.contentBoundary({
-        copyPolicy: 'model',
-        mounted: false,
-        reason: 'app-hidden',
-        renderPlaceholder: () => renderRows(props.editor, props.element),
-        scope: { type: 'self' },
-        selectionPolicy: 'skip',
+  function DiffSuggestionWidget({ editor, widget }: WidgetProps) {
+    usePluginStore(AuthoredPlugin, 'activeId');
+    const found = authoredWidget(editor, widget);
+    if (!found) return null;
+    const { change, part, html } = found;
+    const attrs = suggestionAttributes(editor, change, part.kind);
+    const isSchemaTextblock = (type: string) => {
+      const spec = editor.state.schema.nodes[type];
+      return (
+        !!spec &&
+        !spec.inline &&
+        !spec.void &&
+        /\b(?:text|inline)\b/.test(spec.content ?? 'text')
+      );
+    };
+    const inTextblock = editor.state.doc
+      .resolve(part.base.anchor)
+      .some(({ key }) => {
+        const entry = editor.state.doc.node(key)?.value;
+        return !!entry && isElementNode(entry) && isSchemaTextblock(entry.type);
       });
+    const { children } = part.content.value;
+    const isBlockWidget =
+      !inTextblock &&
+      children.length > 0 &&
+      children.every(
+        (child) =>
+          isElementNode(child) && !editor.state.schema.nodes[child.type]?.inline
+      );
+
+    if (isBlockWidget) {
+      const components = facet(editor, componentFacet);
+
+      return (
+        <>
+          {children.map((child, index) => {
+            if (!isElementNode(child)) return null;
+            const childId = typeof child.id === 'string' ? child.id : null;
+            if (isCodeBlockType(child.type) && comparison) {
+              const unifiedLayout = codeLayouts.unified.find(
+                (layout) =>
+                  (childId !== null &&
+                    (layout.ids.after === childId ||
+                      layout.ids.before === childId)) ||
+                  layout.text.after === nodeText(child) ||
+                  layout.text.before === nodeText(child)
+              );
+              if (unifiedLayout) {
+                return (
+                  <div
+                    key={
+                      childId ??
+                      `${widget}:code:${child.type}:${nodeText(child)}`
+                    }
+                    {...attrs}
+                    data-diff-code-unified="true"
+                    data-editor-node="element"
+                  >
+                    <pre className='font-mono [font-feature-settings:"liga"_0,"calt"_0] text-xs leading-5 wrap-break-word whitespace-pre-wrap [font-variant-ligatures:none]'>
+                      <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+                        <UnifiedCodeBlockLines
+                          editor={editor}
+                          element={child}
+                          layout={unifiedLayout}
+                        />
+                      </code>
+                    </pre>
+                  </div>
+                );
+              }
+            }
+
+            if (editor.state.schema.nodes[child.type]?.void) {
+              const VoidComp = components.get(child.type) as
+                | React.ComponentType<NodeViewProps & Record<string, unknown>>
+                | undefined;
+              if (VoidComp) {
+                const changeKind: DiffChangeKind =
+                  part.kind === 'delete' ? 'delete' : 'insert';
+                const summary = childId
+                  ? (nodeSummaries.get(childId) ?? null)
+                  : null;
+                return (
+                  <VoidComp
+                    key={
+                      childId ??
+                      `${widget}:void:${child.type}:${JSON.stringify(child)}`
+                    }
+                    {...attrs}
+                    data-diff-change-badge={formatChangeBadge(
+                      changeKind,
+                      summary
+                    )}
+                    data-diff-change-kind={changeKind}
+                    data-diff-change-summary={summary ?? undefined}
+                    data-diff-view="true"
+                    editor={editor}
+                    element={child}
+                    nodeKey={`diff-widget:${widget}:${index}` as NodeKey}
+                  >
+                    {null}
+                  </VoidComp>
+                );
+              }
+            }
+
+            const blockHtml = toHTML(editor.state, child.children);
+            return (
+              <div
+                key={`${widget}:block:${childId ?? child.type}:${index}`}
+                {...attrs}
+                data-editor-node="element"
+                // oxlint-disable-next-line react/no-danger -- `toHTML` escapes text content.
+                dangerouslySetInnerHTML={{ __html: blockHtml }}
+              />
+            );
+          })}
+        </>
+      );
+    }
+
+    const inlineNodes = children.flatMap((child) =>
+      isElementNode(child) && isSchemaTextblock(child.type)
+        ? child.children
+        : [child]
+    );
+    const hasWrappedInline =
+      part.kind === 'insert' &&
+      inlineNodes.some(
+        (child) =>
+          isElementNode(child) &&
+          !!editor.state.schema.nodes[child.type]?.inline
+      ) &&
+      change.parts.some(
+        (sibling) =>
+          sibling.kind === 'delete' &&
+          inlineNodes.some(
+            (child) =>
+              isElementNode(child) &&
+              !!editor.state.schema.nodes[child.type]?.inline &&
+              nodeText(child).length > 0 &&
+              sibling.content.value.children
+                .map(nodeText)
+                .join('')
+                .includes(nodeText(child))
+          )
+      );
+
+    if (hasWrappedInline) {
+      return (
+        <>
+          {inlineNodes.map((child, index) => {
+            if (
+              isElementNode(child) &&
+              editor.state.schema.nodes[child.type]?.inline
+            ) {
+              return (
+                <span
+                  key={`${widget}:wrap:${child.type}:${nodeText(child)}`}
+                  {...attrs}
+                  data-editor-inline="true"
+                  data-editor-node="element"
+                  data-suggestion-kind="wrap"
+                >
+                  {nodeText(child)}
+                </span>
+              );
+            }
+            const chunk = toHTML(editor.state, [child]);
+            return (
+              <ins
+                key={`${widget}:ins:${chunk}:${index}`}
+                {...attrs}
+                // oxlint-disable-next-line react/no-danger -- `toHTML` escapes text content.
+                dangerouslySetInnerHTML={{ __html: chunk }}
+              />
+            );
+          })}
+        </>
+      );
+    }
+
+    const Tag = part.kind === 'delete' ? 'del' : 'ins';
+    return (
+      <Tag
+        {...attrs}
+        // oxlint-disable-next-line react/no-danger -- `toHTML` escapes text content.
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    );
+  }
+
+  const resolveBlockMeta = (
+    currentEditor: Editor,
+    element: ElementNode,
+    nodeKey: NodeKey
+  ) => {
+    if (!comparison) return null;
+    const view = hasPlugin(currentEditor, AuthoredPlugin)
+      ? authoredView(currentEditor)
+      : null;
+    const mode = view && 'mode' in view ? view.mode : undefined;
+    const pane = paneOfMode(mode);
+    const id = typeof element.id === 'string' ? element.id : null;
+
+    if (pane) {
+      const topChildren = valueOf(currentEditor).children;
+      const paint = splitPaintOf(topChildren, comparison, pane);
+      const blockIndex = topChildren.findIndex(
+        (child) =>
+          isElementNode(child) &&
+          (child === element || (id !== null && child.id === id))
+      );
+      const block =
+        blockIndex !== -1 ? paint.blocks.get(String(blockIndex)) : undefined;
+      if (!block) {
+        return {
+          diffChangeKind: null,
+          diffChangeSummary: null,
+          diffSide: pane,
+          inDiffView: true,
+        };
+      }
+      const changeKind: DiffChangeKind =
+        block.kind === 'insert'
+          ? 'insert'
+          : block.kind === 'delete'
+            ? 'delete'
+            : 'edit';
+      return {
+        diffChangeKind: changeKind,
+        diffChangeSummary:
+          changeKind === 'edit'
+            ? (effectSummaries.get(block.effectId) ?? null)
+            : null,
+        diffSide: pane,
+        inDiffView: true,
+      };
+    }
+
+    const changes = hasPlugin(currentEditor, AuthoredPlugin)
+      ? authoredReviewOf(currentEditor, nodeKey)
+      : [];
+    const kinds = changes.flatMap((c) =>
+      c.parts.filter((p) => p.node === nodeKey).map((p) => p.kind)
+    );
+    const info = id ? blockInfoById.get(id) : undefined;
+    const changeKind: DiffChangeKind | null =
+      kinds.length > 0
+        ? kinds.includes('insert')
+          ? 'insert'
+          : kinds.includes('delete')
+            ? 'delete'
+            : 'edit'
+        : (info?.kind ?? null);
+    const summary =
+      changeKind === 'edit' && id ? (nodeSummaries.get(id) ?? null) : null;
+
+    return {
+      diffChangeKind: changeKind,
+      diffChangeSummary: summary,
+      diffSide: null,
+      inDiffView: true,
+    };
   };
 
-  // Only code blocks need the React wrapper; every other block keeps the
-  // native render path.
-  wrapDiffCode.domSpec = ({ element }) =>
-    isCodeBlockType(element.type) ? null : [];
-
   return {
-    plugin: [
-      definePlugin({
-        key: 'splitDiffHighlight',
-        build() {
-          return [
-            provide(decorationFacet, {
-              decorate: {
-                static: false,
-                read: ({
-                  editor,
-                  entry: [node, path],
-                }: {
-                  editor: Editor;
-                  entry: readonly [Descendant, Path];
-                }) =>
-                  'text' in node && hasPlugin(editor, AuthoredPlugin)
-                    ? (paintOf(
-                        authoredView(editor).preview,
-                        childrenGet(editor)
-                      )?.paint.texts.get(path.join(',')) ?? [])
-                    : [],
-              },
-              pluginKey: 'splitDiffHighlight',
-            }),
-            provide(injectFacet, {
-              inject: {
-                isElement: true,
-                nodeProps: {
-                  transformProps: ({
-                    editor,
-                    element,
-                    path,
-                    props,
-                  }: {
-                    editor: Editor;
-                    element: any;
-                    path: Path;
-                    props: any;
-                  }) => {
-                    if (!element || !hasPlugin(editor, AuthoredPlugin)) {
-                      return props;
-                    }
+    plugin: definePlugin({
+      key: 'splitDiffHighlight',
+      build() {
+        return [
+          nodeView({
+            component: DiffCodeBlock,
+            type: 'codeBlock',
+          }),
+          widgetView({
+            component: DiffSuggestionWidget,
+            name: AuthoredPlugin.key,
+          }),
+          provide(contributionFacet, {
+            id: 'diff.blockMeta',
+            pluginKey: 'splitDiffHighlight',
+            value: resolveBlockMeta,
+          }),
+          provide(decorationFacet, {
+            decorate: ({ editor, state }) => {
+              if (!comparison || !hasPlugin(editor, AuthoredPlugin)) {
+                return emptyDecorations;
+              }
+              const view = authoredView(editor);
+              const mode = 'mode' in view ? view.mode : undefined;
+              const pane = paneOfMode(mode);
+              const size = state.doc.size();
+              if (size <= 0) return emptyDecorations;
 
-                    const { preview } = authoredView(editor);
-                    const painted = paintOf(preview, childrenGet(editor));
-                    const codeLayout = codeLayoutOf(
-                      painted?.pane ?? null,
-                      path,
-                      element
+              const out: Decoration[] = [];
+
+              if (pane) {
+                const paint = splitPaintOf(
+                  valueOf(editor).children,
+                  comparison,
+                  pane
+                );
+                for (const decs of paint.texts.values()) {
+                  for (const dec of decs) {
+                    const a = state.doc.point(
+                      dec.range.anchor.path,
+                      dec.range.anchor.offset
                     );
-                    const unifiedCode =
-                      preview === undefined
-                        ? unifiedCodeLayoutOf(
-                            (node) => authoredReviewOf(editor, node),
-                            path,
-                            element
-                          )
-                        : undefined;
-                    const baseDiffProps = {
-                      ...props,
-                      ...(codeLayout
-                        ? {
-                            'data-diff-code-split': String(
-                              codeLayout.pairIndex
-                            ),
-                            'data-diff-code-split-wrap': 'true',
-                          }
-                        : {}),
-                      ...(unifiedCode
-                        ? { 'data-diff-code-unified': 'true' }
-                        : {}),
-                      'data-diff-view': 'true',
-                    };
-
-                    if (painted) {
-                      const block = painted.paint.blocks.get(
-                        path?.join(',') ?? ''
-                      );
-                      if (!block) return baseDiffProps;
-
-                      const changeKind: DiffChangeKind =
-                        block.kind === 'insert'
-                          ? 'insert'
-                          : block.kind === 'delete'
-                            ? 'delete'
-                            : 'edit';
-                      const summary =
-                        changeKind === 'edit'
-                          ? (effectSummaries.get(block.effectId) ?? null)
-                          : null;
-
-                      return {
-                        ...baseDiffProps,
+                    const f = state.doc.point(
+                      dec.range.focus.path,
+                      dec.range.focus.offset
+                    );
+                    if (a && f && a.pos < f.pos) {
+                      out.push({
+                        kind: 'mark',
+                        range: docSpan(a.pos, f.pos, a.root),
+                        spec: {
+                          attrs: dec.attributes,
+                          children: [0],
+                          tag: 'span',
+                        },
+                      });
+                    }
+                  }
+                }
+                if (paint.blocks.size > 0) {
+                  for (const [key, at, node] of state.doc.nodes(
+                    docSpan(0, size)
+                  )) {
+                    if (!isElementNode(node)) continue;
+                    const loc = state.doc.path(at);
+                    if (!loc) continue;
+                    const block = paint.blocks.get(loc.path.join(','));
+                    if (!block) continue;
+                    const changeKind: DiffChangeKind =
+                      block.kind === 'insert'
+                        ? 'insert'
+                        : block.kind === 'delete'
+                          ? 'delete'
+                          : 'edit';
+                    const summary =
+                      changeKind === 'edit'
+                        ? (effectSummaries.get(block.effectId) ?? null)
+                        : null;
+                    out.push({
+                      attrs: {
                         'data-diff-block-kind': block.kind,
                         'data-diff-change-badge': formatChangeBadge(
                           changeKind,
@@ -3429,91 +3710,74 @@ const createSplitDiffHighlight = () => {
                           : {}),
                         'data-diff-effect-id': block.effectId,
                         'data-diff-hunk-id': block.hunkId,
-                        'data-diff-side': painted.pane,
-                      };
-                    }
+                        'data-diff-side': pane,
+                        'data-diff-view': 'true',
+                      },
+                      kind: 'node',
+                      node: key,
+                    });
+                  }
+                }
+                return out;
+              }
 
-                    if (preview !== undefined) return baseDiffProps;
-
-                    const review = authoredReviewOf(editor, element);
-                    if (review.marks.length === 0) return baseDiffProps;
-
-                    const changeKind: DiffChangeKind = review.marks.some(
-                      (mark) => mark.kind === 'insert'
-                    )
-                      ? 'insert'
-                      : review.marks.some((mark) => mark.kind === 'delete')
-                        ? 'delete'
-                        : 'edit';
-                    let summary: string | null = null;
-
-                    if (changeKind === 'edit') {
-                      const keys = new Set<string>(
-                        Object.keys(review.accepted)
-                      );
-                      for (const mark of review.marks) {
-                        if (
-                          mark.kind === 'format' &&
-                          'key' in mark &&
-                          typeof mark.key === 'string'
-                        ) {
-                          keys.add(mark.key);
-                        }
-                      }
-
-                      if (keys.size > 0) {
-                        const beforeRecord: Record<string, unknown> = {};
-                        const afterRecord: Record<string, unknown> = {};
-                        const elementRecord = element as Record<
-                          string,
-                          unknown
-                        >;
-
-                        for (const key of keys) {
-                          beforeRecord[key] = review.accepted[key];
-                          afterRecord[key] = elementRecord[key];
-                        }
-                        summary = summarizeBlockPropertyDiff(
-                          beforeRecord,
-                          afterRecord
-                        );
-                      }
-
-                      if (!summary && typeof element.id === 'string') {
-                        summary = nodeSummaries.get(element.id) ?? null;
-                      }
-                    }
-
-                    return {
-                      ...baseDiffProps,
-                      'data-diff-change-badge': formatChangeBadge(
-                        changeKind,
-                        summary
-                      ),
-                      'data-diff-change-kind': changeKind,
-                      ...(summary
-                        ? { 'data-diff-change-summary': summary }
-                        : {}),
-                    };
+              // Unified view: attach semantic block change metadata for
+              // elements carrying authored review entries.
+              for (const [key, , node] of state.doc.nodes(docSpan(0, size))) {
+                if (!isElementNode(node)) continue;
+                const changes = authoredReviewOf(editor, key);
+                if (changes.length === 0) continue;
+                const kinds = changes.flatMap((c) =>
+                  c.parts.filter((p) => p.node === key).map((p) => p.kind)
+                );
+                if (kinds.length === 0) continue;
+                const changeKind: DiffChangeKind = kinds.includes('insert')
+                  ? 'insert'
+                  : kinds.includes('delete')
+                    ? 'delete'
+                    : 'edit';
+                const id = typeof node.id === 'string' ? node.id : undefined;
+                const summary =
+                  changeKind === 'edit' && id
+                    ? (nodeSummaries.get(id) ?? null)
+                    : null;
+                out.push({
+                  attrs: {
+                    'data-diff-change-badge': formatChangeBadge(
+                      changeKind,
+                      summary
+                    ),
+                    'data-diff-change-kind': changeKind,
+                    ...(summary ? { 'data-diff-change-summary': summary } : {}),
+                    'data-diff-view': 'true',
                   },
-                },
+                  kind: 'node',
+                  node: key,
+                });
+              }
+              return out;
+            },
+            pluginKey: 'splitDiffHighlight',
+          }),
+          provide(injectFacet, (_node, spec) => {
+            if (!comparison) return spec;
+            return {
+              ...spec,
+              attrs: {
+                ...spec.attrs,
+                'data-diff-view': 'true',
               },
-              pluginKey: 'splitDiffHighlight',
-            }),
-          ];
-        },
-      }),
-      provide(slotFacet, {
-        component: wrapDiffCode,
-        name: 'wrapNodeChildren',
-        pluginKey: 'splitDiffHighlight',
-      }),
-    ],
+            };
+          }),
+        ];
+      },
+    }),
     setComparison: (next: Comparison) => {
       comparison = next;
       codeLayouts = codeLayoutsOf(next);
       effectSummaries = new Map();
       nodeSummaries = new Map();
+      blockInfoById.clear();
 
       const afterTopLevel = splitPaintOf(
         next.after.document.children,
@@ -3525,6 +3789,28 @@ const createSplitDiffHighlight = () => {
         next,
         'before'
       ).topLevel;
+
+      for (const pane of ['before', 'after'] as const) {
+        const { children } = next[pane].document;
+        const paint = splitPaintOf(children, next, pane);
+        children.forEach((child, idx) => {
+          if (!isElementNode(child) || typeof child.id !== 'string') return;
+          const painted = paint.blocks.get(String(idx));
+          if (!painted) return;
+          const kind: DiffChangeKind =
+            painted.kind === 'insert'
+              ? 'insert'
+              : painted.kind === 'delete'
+                ? 'delete'
+                : 'edit';
+          blockInfoById.set(child.id, {
+            effectId: painted.effectId,
+            hunkId: painted.hunkId,
+            kind,
+            pane,
+          });
+        });
+      }
 
       for (const change of next.changes) {
         for (const effect of change.effects) {
@@ -3615,6 +3901,40 @@ const pairSplitBlocks = (
       candidates.set(index, match);
       pairedAfter.add(match);
     });
+  }
+
+  // Pair remaining untouched (unchanged) top-level blocks 1-to-1 in document
+  // order when blocks do not carry explicit IDs.
+  const allBeforeSpans = comparison.changes.flatMap((c) => c.before);
+  const allAfterSpans = comparison.changes.flatMap((c) => c.after);
+  const isUntouched = (
+    block: SplitPaint['topLevel'][number],
+    spans: ComparedChange['before']
+  ) => {
+    const [from, to] = block.span;
+    return !spans.some((s) => s.root === null && s.from < to && from < s.to);
+  };
+  const untouchedBefore = before
+    .map((block, index) => ({ block, index }))
+    .filter(
+      ({ block, index }) =>
+        !candidates.has(index) && isUntouched(block, allBeforeSpans)
+    );
+  const untouchedAfter = after
+    .map((block, index) => ({ block, index }))
+    .filter(
+      ({ block, index }) =>
+        !pairedAfter.has(index) && isUntouched(block, allAfterSpans)
+    );
+  const untouchedCount = Math.min(
+    untouchedBefore.length,
+    untouchedAfter.length
+  );
+  for (let i = 0; i < untouchedCount; i += 1) {
+    const bIdx = untouchedBefore[i].index;
+    const aIdx = untouchedAfter[i].index;
+    candidates.set(bIdx, aIdx);
+    pairedAfter.add(aIdx);
   }
 
   const anchors: Array<readonly [number, number]> = [];
@@ -3799,21 +4119,27 @@ const topLevelBlocksOf = (content: HTMLElement): HTMLElement[] => {
 
   for (const child of Array.from(root.children)) {
     if (!(child instanceof HTMLElement)) continue;
-    if (child.matches('[data-editor-node=element]')) {
-      blocks.push(child);
-    } else if (
-      child.matches('[data-editor-widget=element], [data-widget-key]')
-    ) {
-      const element = child.querySelector<HTMLElement>(
-        '[data-editor-node=element]'
-      );
+    if (child.matches('[data-diff-spacer], [data-slot="document-diff-fold"]')) {
+      continue;
+    }
+    if (child.matches('[data-editor-widget=element], [data-widget-key]')) {
+      const element =
+        child.querySelector<HTMLElement>('[data-editor-node=element]') ??
+        child.querySelector<HTMLElement>('[data-node-type]') ??
+        child;
 
-      if (element) blocks.push(element);
+      blocks.push(element);
+    } else {
+      blocks.push(child);
     }
   }
 
   return blocks;
 };
+
+const isSplitCodeWrap = (block: HTMLElement | undefined) =>
+  block?.getAttribute('data-diff-code-split-wrap') === 'true' ||
+  Boolean(block?.querySelector('[data-diff-code-split-wrap="true"]'));
 
 // Pushes each anchor row down to the lower of its two blocks, then measures
 // where each spacer's gap ends up. Resets, reads, then writes, so layout runs
@@ -3826,7 +4152,7 @@ const alignSplitBlocks = (
 
   for (const block of blocks.flat()) {
     block.style.marginTop = '';
-    if (block.getAttribute('data-diff-code-split-wrap') === 'true') {
+    if (isSplitCodeWrap(block)) {
       for (const row of block.querySelectorAll<HTMLElement>(
         '[data-slot="diff-code-row"]'
       )) {
@@ -3841,10 +4167,7 @@ const alignSplitBlocks = (
     const beforeBlock = blocks[0]?.[beforeIndex];
     const afterBlock = blocks[1]?.[afterIndex];
 
-    if (
-      beforeBlock?.getAttribute('data-diff-code-split-wrap') !== 'true' ||
-      afterBlock?.getAttribute('data-diff-code-split-wrap') !== 'true'
-    ) {
+    if (!isSplitCodeWrap(beforeBlock) || !isSplitCodeWrap(afterBlock)) {
       continue;
     }
 
@@ -3958,7 +4281,7 @@ const resetBlocks = (contents: readonly HTMLElement[]) => {
   for (const block of contents.flatMap(topLevelBlocksOf)) {
     block.style.marginTop = '';
     block.removeAttribute(foldAttribute);
-    if (block.getAttribute('data-diff-code-split-wrap') === 'true') {
+    if (isSplitCodeWrap(block)) {
       for (const row of block.querySelectorAll<HTMLElement>(
         '[data-slot="diff-code-row"]'
       )) {
@@ -3976,7 +4299,7 @@ const unifiedRowsOf = (contents: readonly HTMLElement[]): FoldRow[] =>
     blocks: [[block]],
     changed: isTouchedBlock(
       block,
-      '[data-editor-authored-kind], [data-diff-hunk-id]'
+      '[data-suggestion-kind], [data-diff-hunk-id]'
     ),
   }));
 
@@ -4301,7 +4624,7 @@ const hasPeerHunkOnVisualRow = (
   maxBottom: number
 ): boolean => {
   const peers = block.querySelectorAll<HTMLElement>(
-    '[data-editor-authored-kind], [data-diff-hunk-id]'
+    '[data-suggestion-kind], [data-diff-hunk-id]'
   );
 
   for (const peer of peers) {
@@ -4848,43 +5171,56 @@ const touchesNamedRoot = ({ change, changes }: Comparison) =>
     [...before, ...after].some(({ root }) => root !== null)
   );
 
-const unwrapDocumentValue = (value: InitialValue) => {
-  if ('children' in value) {
-    return value;
-  }
-
-  if ('document' in value) {
-    return value.document;
-  }
-
+const unwrapDocumentValue = (
+  value: EditorOptions['initialValue']
+): DocumentJSON | readonly NodeJSON[] => {
+  if (!value) return { children: [] };
+  if ('children' in value) return value;
   return value;
 };
 
-const toDocumentValue = (value: InitialValue): EditorDocumentValue => {
+const toDocumentValue = (
+  value: EditorOptions['initialValue']
+): DocumentJSON => {
   const unwrapped = unwrapDocumentValue(value);
 
   return 'children' in unwrapped ? unwrapped : { children: unwrapped };
 };
 
-const projectAcceptedDocument = (
-  editor: Editor,
-  value: InitialValue
-): EditorDocumentValue => {
+const stripReviewProposalRecords = (doc: DocumentJSON): DocumentJSON => {
+  if (!doc.records || !('review-proposals' in doc.records)) return doc;
+  const { 'review-proposals': _, ...rest } = doc.records;
+  return Object.keys(rest).length > 0
+    ? { ...doc, records: rest }
+    : { children: doc.children, ...(doc.roots ? { roots: doc.roots } : {}) };
+};
+
+const projectAfterDocument = (
+  value: EditorOptions['initialValue'],
+  plugins: readonly Plugin[],
+  userId: string
+): DocumentJSON => {
   const document = toDocumentValue(value);
-  const projected = projectAuthoredDocument(document, {
-    editor,
-    projection: 'accepted',
-  });
-
-  if (projected.ok) {
-    return projected.pending > 0 ? projected.document : document;
+  if (!document.records || !('review-proposals' in document.records)) {
+    return document;
   }
-
-  const fallback = projectAuthoredDocument(document, {
-    projection: 'accepted',
+  const scratch = createEditor({
+    initialValue: document,
+    plugins,
+    userId,
   });
-
-  return fallback.pending > 0 ? fallback.document : document;
+  try {
+    const pending = authoredChanges(scratch);
+    if (pending.length > 0) {
+      authoredReject(
+        scratch,
+        pending.map((item) => item.id)
+      );
+    }
+    return stripReviewProposalRecords(valueOf(scratch));
+  } finally {
+    destroyEditor(scratch);
+  }
 };
 
 const destroyedEditors = new WeakSet<Editor>();
@@ -4911,7 +5247,7 @@ const destroyEditor = (editor: Editor | null | undefined) => {
   editor.destroy();
 };
 
-const emptyPlugins: readonly PluginReference[] = [];
+const emptyPlugins: readonly Plugin[] = [];
 const SPLIT_MIN_WIDTH = 560;
 const noFoldKeys: ReadonlySet<string> = new Set();
 
@@ -4942,35 +5278,19 @@ function SplitDiffView({
   onFoldRuns: (runs: readonly FoldRun[]) => void;
   onLayout?: () => void;
 }) {
-  // The accepted preview is the original document and the proposed preview
-  // the modified one, each with its own marks, types, URLs and structure.
-  const splitViews = React.useMemo(() => {
-    // `plugins` is an erased list, but every preview editor installs
-    // `AuthoredPlugin` (`resolvedPlugins` adds it), and only an applied or
-    // unchanged import reaches here.
-    const reviewed = editor;
-
-    return {
-      after: createView(reviewed, {
-        authored: { preview: 'proposed' },
-        readOnly: true,
-      }),
-      before: createView(reviewed, {
-        authored: { preview: 'accepted' },
-        readOnly: true,
-      }),
-    };
-  }, [editor]);
-  const beforeChildren = useEditorSelector(
-    splitViews.before,
-    (view) => childrenGet(view),
-    { dependsOn: ['document', 'authored'] }
+  const splitViews = React.useMemo(
+    () => ({
+      after: authoredEditor(editor, 'accepted'),
+      before: authoredEditor(editor, 'original'),
+    }),
+    [editor]
   );
-  const afterChildren = useEditorSelector(
-    splitViews.after,
-    (view) => childrenGet(view),
-    { dependsOn: ['document', 'authored'] }
-  );
+  const beforeChildren = useEditorSelector((view) => valueOf(view).children, {
+    editor: splitViews.before,
+  });
+  const afterChildren = useEditorSelector((view) => valueOf(view).children, {
+    editor: splitViews.after,
+  });
   const splitLayout = React.useMemo(
     () =>
       pairSplitBlocks(
@@ -5056,7 +5376,6 @@ function SplitDiffView({
             >
               <EditorRoot editor={splitViews[pane]} readOnly>
                 <PlateView
-                  features={editorViewFeatures}
                   aria-label={`${label} document`}
                   className={cn(
                     'overflow-x-auto',
@@ -5064,6 +5383,7 @@ function SplitDiffView({
                     splitDiffClassName,
                     contentClassName
                   )}
+                  data-editor-root=""
                 />
               </EditorRoot>
               {splitLayout.spacers.flatMap((spacer) =>
@@ -5102,8 +5422,8 @@ type DocumentDiffProps = (
       identity?: undefined;
     }>
   | Readonly<{
-      after: InitialValue;
-      before: InitialValue;
+      after: EditorOptions['initialValue'];
+      before: EditorOptions['initialValue'];
       comparison?: undefined;
       identity?: 'authoritative' | 'reconcile';
     }>
@@ -5144,8 +5464,8 @@ type DocumentDiffProps = (
     ) => void;
     onViewChange?: (view: 'split' | 'unified') => void;
     /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */
-    plugins?: readonly PluginReference[];
-    schema?: CreateEditorOptions['schema'];
+    plugins?: readonly Plugin[];
+    schema?: DiffSchemaInput;
     /** Scroll the first change into view on mount. Defaults to `true`. */
     scrollOnMount?: boolean;
     showInspector?: boolean;
@@ -5269,15 +5589,24 @@ export function DocumentDiff({
     setStablePlugins(plugins);
   }
 
-  const resolvedPlugins = React.useMemo(
-    () =>
-      stablePlugins.some(
+  const resolvedPlugins = React.useMemo(() => {
+    const next = [...stablePlugins];
+    if (
+      !next.some(
         (p) => (p as { readonly key?: string }).key === AuthoredPlugin.key
       )
-        ? stablePlugins
-        : [...stablePlugins, AuthoredPlugin],
-    [stablePlugins]
-  );
+    ) {
+      next.push(AuthoredPlugin);
+    }
+    if (
+      !next.some(
+        (p) => (p as { readonly key?: string }).key === AuthoredReactPlugin.key
+      )
+    ) {
+      next.push(AuthoredReactPlugin);
+    }
+    return next;
+  }, [stablePlugins]);
   const [retryCount, setRetryCount] = React.useState(0);
   const [result, setResult] = React.useState<Readonly<{
     comparison: Comparison | null;
@@ -5290,13 +5619,13 @@ export function DocumentDiff({
   const handedOffRef = React.useRef<Editor | null>(null);
   const committedEditorRef = React.useRef<Editor | null>(null);
   const completedInputsRef = React.useRef<Readonly<{
-    after: InitialValue | undefined;
-    before: InitialValue | undefined;
+    after: EditorOptions['initialValue'] | undefined;
+    before: EditorOptions['initialValue'] | undefined;
     comparison: Comparison | undefined;
     identity: 'authoritative' | 'reconcile' | undefined;
-    resolvedPlugins: readonly PluginReference[];
+    resolvedPlugins: readonly Plugin[];
     retryCount: number;
-    schema: CreateEditorOptions['schema'];
+    schema: DiffSchemaInput;
     userId: string;
   }> | null>(null);
 
@@ -5326,7 +5655,11 @@ export function DocumentDiff({
 
     const controller = new AbortController();
     const highlight = createSplitDiffHighlight();
-    const previewPlugins = [...resolvedPlugins, highlight.plugin];
+    const previewPlugins = [
+      highlight.plugin,
+      ...resolvedPlugins,
+      AuthoredPlugin.configure({ insertAfterDelete: true }),
+    ];
     let previewEditor: Editor | null = null;
     let handedOff = false;
 
@@ -5354,43 +5687,63 @@ export function DocumentDiff({
             ? providedComparison.before.document
             : unwrapDocumentValue(before),
           plugins: previewPlugins,
-          ...(schema ? { schema } : {}),
           userId,
         });
 
         let authoredInstalled = hasPlugin(previewEditor, AuthoredPlugin);
 
         if (!providedComparison && authoredInstalled) {
-          if (authoredChanges(previewEditor, { limit: 1 }).items.length > 0) {
-            authoredDecide(previewEditor, { action: 'reject', all: true });
+          const pending = authoredChanges(previewEditor);
+          if (pending.length > 0) {
+            authoredReject(
+              previewEditor,
+              pending.map((item) => item.id)
+            );
           }
 
-          if (authoredChanges(previewEditor, { limit: 1 }).items.length > 0) {
-            const cleanBefore = projectAcceptedDocument(
-              previewEditor,
-              valueGet(previewEditor)
+          if (authoredChanges(previewEditor).length > 0) {
+            const cleanBefore = stripReviewProposalRecords(
+              projectAuthoredDocument(previewEditor, 'accepted')
             );
 
             destroyEditor(previewEditor);
             previewEditor = createEditor({
               initialValue: cleanBefore,
               plugins: previewPlugins,
-              ...(schema ? { schema } : {}),
               userId,
             });
             authoredInstalled = hasPlugin(previewEditor, AuthoredPlugin);
           }
         }
 
+        const resolvedAfter = !providedComparison
+          ? authoredInstalled
+            ? projectAfterDocument(after, previewPlugins, userId)
+            : unwrapDocumentValue(after)
+          : undefined;
+        if (resolvedAfter) {
+          const knownTypes = previewEditor.state.schema.nodes;
+          const validateNodes = (nodes: readonly NodeJSON[]) => {
+            for (const node of nodes) {
+              if (!isElementNode(node)) continue;
+              if (!knownTypes[node.type] && !knownTypes['*']) {
+                throw new Error(`Unknown element type "${node.type}".`);
+              }
+              validateNodes(node.children);
+            }
+          };
+          validateNodes(
+            'children' in resolvedAfter ? resolvedAfter.children : resolvedAfter
+          );
+        }
+
         const comparison =
           providedComparison ??
           (await compare({
-            after: authoredInstalled
-              ? projectAcceptedDocument(previewEditor, after)
-              : unwrapDocumentValue(after),
-            before: valueGet(previewEditor),
+            after: resolvedAfter ?? valueOf(previewEditor),
+            before: stripReviewProposalRecords(valueOf(previewEditor)),
             ...(identity ? { identity } : {}),
-            schema: previewEditor.state.schema,
+            ...(schema ? { schema } : {}),
             signal: controller.signal,
           }));
 
@@ -5405,10 +5758,12 @@ export function DocumentDiff({
         // named root would be invisible inline.
         const imported =
           authoredInstalled && !touchesNamedRoot(comparison)
-            ? authoredProposeComparison(previewEditor, { comparison })
+            ? authoredPropose(previewEditor, (tx) => {
+                rewriteContent(tx, comparison.after.document.children);
+              })
             : null;
         const inline =
-          imported?.status === 'applied' || imported?.status === 'unchanged';
+          imported?.status === 'committed' || imported?.status === 'unchanged';
 
         releaseUncommittedHandOff();
 
@@ -5433,7 +5788,7 @@ export function DocumentDiff({
           comparison,
           editor: inline ? previewEditor : null,
           error: null,
-          importedIds: new Set(inline ? imported.ids : []),
+          importedIds: new Set(inline && imported ? [imported.id] : []),
         });
       } catch (error) {
         destroyEditor(previewEditor);
@@ -5601,7 +5956,7 @@ export function DocumentDiff({
 
         const domBlocks = topLevelBlocksOf(hunkContainer);
         const editorChildren =
-          (previewEditor ? childrenGet(previewEditor) : undefined) ?? [];
+          (previewEditor ? valueOf(previewEditor).children : undefined) ?? [];
         const seenPerBlock = new Map<string, number>();
 
         return groups.map((group, index) => {
@@ -5639,7 +5994,11 @@ export function DocumentDiff({
       const inlineGroups = collectInlineHunks(container, importedIds)
         .map((group) =>
           group.filter(
-            (element) => !element.closest('[data-diff-code-unified]')
+            (element) =>
+              !element.closest('[data-diff-code-unified]') &&
+              !element
+                .closest('[data-editor-node="element"]')
+                ?.querySelector('[data-diff-code-unified]')
           )
         )
         .filter((group) => group.length > 0);
@@ -6274,11 +6633,10 @@ export function DocumentDiff({
           >
             <EditorRoot
               key={editorKeyOf(committedEditor)}
-              editor={committedEditor}
+              editor={authoredEditor(committedEditor)}
               readOnly
             >
               <PlateView
-                features={editorViewFeatures}
                 aria-label="Document diff"
                 className={cn(
                   isFrameless
@@ -6288,6 +6646,7 @@ export function DocumentDiff({
                   contentClassName,
                   unifiedContentClassName
                 )}
+                data-editor-root=""
               />
             </EditorRoot>
             <ActiveHunkOutlines

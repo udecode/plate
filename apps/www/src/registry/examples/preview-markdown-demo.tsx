@@ -2,28 +2,29 @@
 
 import { cn } from 'cn';
 import {
-  childrenGet,
+  allBlocks,
   decorationFacet,
-  type Descendant,
+  definePlugin,
+  draw,
   getPluginStore,
-  isTextNode,
-  nodeText,
-  type Path,
+  innerText,
+  isElementNode,
+  type NodeJSON,
+  ParagraphPlugin,
   pluginStoreFacet,
+  point,
   provide,
-  type StateStore,
+  valueOf,
 } from 'platejs';
 import {
-  definePlugin,
   EditorElement,
   type EditorElementProps,
   EditorRoot,
-  ParagraphPlugin,
+  nodeView,
   useCreateEditor,
   useEditor,
   useEditorSelector,
   usePluginStore,
-  nodeView,
 } from 'platejs/react';
 import Prism, { type TokenStream } from 'prismjs';
 
@@ -37,6 +38,9 @@ import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 import { previewMdValue } from './values/preview-md-value';
 
 import 'prismjs/components/prism-markdown.js';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const PLACEHOLDER = 'Type ## heading, **bold**, or `code`...';
 
@@ -180,53 +184,59 @@ type PreviewMarkdownState = {
   mode: 'preview' | 'raw';
 };
 
-const PreviewMarkdownPlugin = definePlugin({
+const BasePreviewMarkdownPlugin = definePlugin({
   build: () => [
     provide(pluginStoreFacet, {
-      initialState: { mode: 'preview' as const },
+      initial: (): PreviewMarkdownState => ({ mode: 'preview' }),
       key: 'previewMarkdown',
     }),
     provide(decorationFacet, {
-      decorate: {
-        observe: ({
-          refresh,
-          store,
-        }: {
-          readonly refresh: (opts?: { readonly nodeKeys?: 'all' }) => void;
-          readonly store: StateStore<PreviewMarkdownState>;
-        }) => store.subscribe(() => refresh({ nodeKeys: 'all' })),
-        read: ({
-          entry: [node, path],
-          store,
-        }: {
-          readonly entry: readonly [Descendant, Path];
-          readonly store: StateStore<PreviewMarkdownState>;
-        }) =>
-          isTextNode(node) && store.get('mode') === 'preview'
-            ? getMarkdownRanges(node.text).map(
-                ({ className, end, start, type }) => ({
-                  attributes: { className, 'data-preview-markdown': type },
-                  key: `${path.join('.')}:${start}`,
-                  range: {
-                    anchor: { offset: start, path },
-                    focus: { offset: end, path },
-                  },
-                })
-              )
-            : [],
-      },
       pluginKey: 'previewMarkdown',
+      observe: ({ editor, refresh }) =>
+        getPluginStore(editor, PreviewMarkdownPlugin).subscribe(refresh),
+      decorate: ({ editor }) => {
+        if (
+          getPluginStore(editor, PreviewMarkdownPlugin).get('mode') !==
+          'preview'
+        ) {
+          return [];
+        }
+        const out = [];
+        for (const block of allBlocks(editor)) {
+          const text = innerText(editor.state, block);
+          for (const { className, end, start, type } of getMarkdownRanges(
+            text
+          )) {
+            out.push({
+              kind: 'mark' as const,
+              range: {
+                anchor: point(block.start + start, block.root),
+                focus: point(block.start + end, block.root),
+              },
+              spec: draw({
+                tag: 'span',
+                className,
+                attrs: { 'data-preview-markdown': type },
+              }),
+            });
+          }
+        }
+        return out;
+      },
     }),
   ],
   key: 'previewMarkdown',
 });
 
-function PreviewMarkdownParagraph(
-  props: EditorElementProps<typeof ParagraphPlugin>
-) {
+const PreviewMarkdownPlugin =
+  BasePreviewMarkdownPlugin as typeof BasePreviewMarkdownPlugin & {
+    readonly __store?: PreviewMarkdownState;
+  };
+
+function PreviewMarkdownParagraph(props: EditorElementProps) {
   const isPreview = usePluginStore(PreviewMarkdownPlugin, 'mode') === 'preview';
   const isLast = useEditorSelector(
-    (editor) => childrenGet(editor).at(-1) === props.element,
+    (editor) => valueOf(editor).children.at(-1) === props.element,
     { dependsOn: 'document' }
   );
   const text = nodeText(props.element);
@@ -234,8 +244,7 @@ function PreviewMarkdownParagraph(
   return (
     <EditorElement
       {...props}
-      attributes={{
-        ...props.attributes,
+      {...{
         'data-placeholder':
           isPreview && isLast && !text ? PLACEHOLDER : undefined,
       }}
@@ -266,10 +275,7 @@ function PreviewMarkdownModeToggle() {
           className="h-6 rounded-md px-2.5 text-xs font-medium text-foreground/75 hover:bg-transparent hover:text-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs dark:data-[state=on]:bg-input/60"
           pressed={mode === value}
           onClick={() =>
-            getPluginStore<PreviewMarkdownState>(
-              editor,
-              PreviewMarkdownPlugin
-            ).set({ mode: value })
+            getPluginStore(editor, PreviewMarkdownPlugin).set({ mode: value })
           }
         >
           {value === 'preview' ? 'Preview' : 'Raw'}
@@ -286,7 +292,6 @@ export default function PreviewMdDemo() {
       ParagraphPlugin,
       nodeView({
         component: PreviewMarkdownParagraph,
-        hydrate: 'eager',
         type: ParagraphPlugin.key,
       }),
       PreviewMarkdownPlugin,

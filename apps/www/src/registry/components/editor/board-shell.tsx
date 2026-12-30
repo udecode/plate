@@ -2,10 +2,10 @@
 
 import { cn } from 'cn';
 import {
-  type ElementWith,
+  type ElementNode,
   hasPlugin,
   isElementNode,
-  nodeText,
+  type NodeJSON,
   pluginElementType,
 } from 'platejs';
 import {
@@ -47,6 +47,9 @@ import { createBaseListKit } from '@/registry/components/editor/list-shell';
 import { ImageElementStatic } from '@/registry/components/editor/media-shell';
 import { BaseMentionKit } from '@/registry/components/editor/mention-shell';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 type Box = Readonly<{ height: number; width: number; x: number; y: number }>;
 
 const SHADOW_REACH = 8;
@@ -54,21 +57,45 @@ const SHADOW_REACH = 8;
 const boxOf = (entry: BoardMemberEntry | null): Box | null =>
   entry && entry.kind !== 'arrow' ? { ...entry.place, ...entry.size } : null;
 
-const placed = <
-  TProps extends Readonly<{
-    attributes: EditorElementProps<typeof BoardPlugin>['attributes'];
-    element: ElementWith<typeof BoardPlugin>;
-  }>,
->(
+type BoardGeo = 'diamond' | 'ellipse' | 'rectangle' | 'triangle';
+
+const readBoardProps = (element: ElementNode) => ({
+  autoSize: element.autoSize === true,
+  dash:
+    element.dash === 'dashed' ||
+    element.dash === 'dotted' ||
+    element.dash === 'solid'
+      ? element.dash
+      : undefined,
+  fill: typeof element.fill === 'string' ? element.fill : undefined,
+  geo:
+    element.geo === 'diamond' ||
+    element.geo === 'ellipse' ||
+    element.geo === 'rectangle' ||
+    element.geo === 'triangle'
+      ? element.geo
+      : ('rectangle' as BoardGeo),
+  height:
+    typeof element.height === 'number' || typeof element.height === 'string'
+      ? element.height
+      : undefined,
+  name: typeof element.name === 'string' ? element.name : '',
+  opacity: typeof element.opacity === 'number' ? element.opacity : undefined,
+  shapeId: typeof element.shapeId === 'string' ? element.shapeId : '',
+  strokeColor:
+    typeof element.strokeColor === 'string' ? element.strokeColor : undefined,
+  strokeWidth:
+    typeof element.strokeWidth === 'string' ? element.strokeWidth : undefined,
+  textSize: typeof element.textSize === 'string' ? element.textSize : undefined,
+});
+
+const placed = <TProps extends EditorElementProps>(
   props: TProps,
   box: Box
 ) => ({
   ...props,
-  attributes: {
-    ...props.attributes,
-    'data-board-box': `${box.x} ${box.y} ${box.width} ${box.height}`,
-    'data-board-picture': props.element.shapeId ?? '',
-  },
+  'data-board-box': `${box.x} ${box.y} ${box.width} ${box.height}`,
+  'data-board-picture': readBoardProps(props.element).shapeId,
   style: {
     height: box.height,
     left: box.x,
@@ -78,26 +105,28 @@ const placed = <
   } as const,
 });
 
-export function BoardElementStatic(
-  props: EditorElementProps<typeof BoardPlugin>
-) {
+export function BoardElementStatic(props: EditorElementProps) {
+  const { height } = readBoardProps(props.element);
+  const contentRoot = props.slots.contentRoot as
+    | ((name: string) => React.ReactNode)
+    | undefined;
+
   return (
     <EditorElement
       {...props}
       className={cn('overflow-hidden', BOARD_COLORS)}
-      style={{ height: props.element.height }}
+      style={{ height }}
     >
-      {props.slots.contentRoot('shapes')}
+      <div>{contentRoot?.('shapes')}</div>
       {props.children}
     </EditorElement>
   );
 }
 
-export function BoardNoteElementStatic(
-  props: EditorElementProps<typeof BoardNotePlugin, typeof BoardPlugin>
-) {
+export function BoardNoteElementStatic(props: EditorElementProps) {
   const { editor, element } = props;
-  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
+  const bp = readBoardProps(element);
+  const box = boxOf(boardShape(editor, bp.shapeId));
 
   if (!box) return <EditorElement {...props} />;
 
@@ -122,7 +151,7 @@ export function BoardNoteElementStatic(
             style={{
               boxSizing: 'border-box',
               fontSize:
-                TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+                TEXT_SIZES[bp.textSize as keyof typeof TEXT_SIZES] ??
                 TEXT_SIZES.m,
               height: box.height,
               margin: SHADOW_REACH,
@@ -133,16 +162,16 @@ export function BoardNoteElementStatic(
               className="absolute inset-0 rounded-sm shadow-md"
               style={{
                 backgroundColor:
-                  !element.fill || element.fill === 'none'
+                  !bp.fill || bp.fill === 'none'
                     ? 'var(--background)'
-                    : tint(element.fill),
-                opacity: element.opacity,
+                    : tint(bp.fill),
+                opacity: bp.opacity,
               }}
             />
             <div
               className={cn('relative flow-root', SHAPE_HEADINGS)}
               data-board-text=""
-              style={{ opacity: element.opacity }}
+              style={{ opacity: bp.opacity }}
             >
               {props.children}
             </div>
@@ -153,11 +182,10 @@ export function BoardNoteElementStatic(
   );
 }
 
-export function BoardTextElementStatic(
-  props: EditorElementProps<typeof BoardTextPlugin, typeof BoardPlugin>
-) {
+export function BoardTextElementStatic(props: EditorElementProps) {
   const { editor, element } = props;
-  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
+  const bp = readBoardProps(element);
+  const box = boxOf(boardShape(editor, bp.shapeId));
 
   if (!box) return <EditorElement {...props} />;
 
@@ -175,7 +203,7 @@ export function BoardTextElementStatic(
             style={{
               boxSizing: 'border-box',
               fontSize:
-                TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+                TEXT_SIZES[bp.textSize as keyof typeof TEXT_SIZES] ??
                 TEXT_SIZES.m,
               height: box.height,
               width: box.width,
@@ -185,8 +213,8 @@ export function BoardTextElementStatic(
               className={cn('relative flow-root', SHAPE_HEADINGS)}
               data-board-text=""
               style={{
-                opacity: element.opacity,
-                ...(element.autoSize
+                opacity: bp.opacity,
+                ...(bp.autoSize
                   ? { minWidth: '100%', width: 'max-content' }
                   : {}),
               }}
@@ -200,18 +228,17 @@ export function BoardTextElementStatic(
   );
 }
 
-export function BoardGeoElementStatic(
-  props: EditorElementProps<typeof BoardGeoPlugin, typeof BoardPlugin>
-) {
+export function BoardGeoElementStatic(props: EditorElementProps) {
   const { editor, element } = props;
-  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
+  const bp = readBoardProps(element);
+  const box = boxOf(boardShape(editor, bp.shapeId));
 
   if (!box) return <EditorElement {...props} />;
 
   const width =
-    STROKE_WIDTHS[element.strokeWidth as keyof typeof STROKE_WIDTHS] ??
+    STROKE_WIDTHS[bp.strokeWidth as keyof typeof STROKE_WIDTHS] ??
     STROKE_WIDTHS.m;
-  const geo = element.geo ?? 'rectangle';
+  const { geo } = bp;
 
   return (
     <EditorElement {...placed(props, box)}>
@@ -223,20 +250,20 @@ export function BoardGeoElementStatic(
       >
         <svg
           height="100%"
-          opacity={element.opacity}
+          opacity={bp.opacity}
           overflow="visible"
-          strokeDasharray={dashArray(element.dash, width)}
+          strokeDasharray={dashArray(
+            bp.dash === 'dashed' || bp.dash === 'dotted' || bp.dash === 'solid'
+              ? bp.dash
+              : undefined,
+            width
+          )}
           strokeLinecap="round"
           strokeLinejoin="round"
           strokeWidth={width}
           style={{
-            fill:
-              !element.fill || element.fill === 'none'
-                ? 'none'
-                : tint(element.fill),
-            stroke: element.strokeColor
-              ? paint(element.strokeColor)
-              : 'currentColor',
+            fill: !bp.fill || bp.fill === 'none' ? 'none' : tint(bp.fill),
+            stroke: bp.strokeColor ? paint(bp.strokeColor) : 'currentColor',
           }}
           width="100%"
         >
@@ -247,10 +274,10 @@ export function BoardGeoElementStatic(
             className="flex flex-col justify-center p-3 text-center leading-snug"
             style={{
               fontSize:
-                TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+                TEXT_SIZES[bp.textSize as keyof typeof TEXT_SIZES] ??
                 TEXT_SIZES.m,
               height: box.height,
-              opacity: element.opacity,
+              opacity: bp.opacity,
               width: box.width,
             }}
           >
@@ -264,12 +291,11 @@ export function BoardGeoElementStatic(
   );
 }
 
-export function BoardFrameElementStatic(
-  props: EditorElementProps<typeof BoardFramePlugin, typeof BoardPlugin>
-) {
+export function BoardFrameElementStatic(props: EditorElementProps) {
   const { editor, element } = props;
-  const clipId = `board-frame-clip-${(element.shapeId || 'frame').replaceAll(/[^A-Za-z0-9_-]/g, '_')}-${props.path.join('-')}`;
-  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
+  const bp = readBoardProps(element);
+  const clipId = `board-frame-clip-${(bp.shapeId || 'frame').replaceAll(/[^A-Za-z0-9_-]/g, '_')}-${props.path.join('-')}`;
+  const box = boxOf(boardShape(editor, bp.shapeId));
 
   if (!box) return <EditorElement {...props} />;
 
@@ -301,7 +327,7 @@ export function BoardFrameElementStatic(
           dominantBaseline="text-after-edge"
           y={-4}
         >
-          {element.name || 'Frame'}
+          {bp.name || 'Frame'}
         </text>
       </svg>
       {props.children}
@@ -309,11 +335,10 @@ export function BoardFrameElementStatic(
   );
 }
 
-export function BoardArrowElementStatic(
-  props: EditorElementProps<typeof BoardArrowPlugin, typeof BoardPlugin>
-) {
+export function BoardArrowElementStatic(props: EditorElementProps) {
   const { editor, element } = props;
-  const ends = boardArrowEnds(editor, element.shapeId ?? '');
+  const bp = readBoardProps(element);
+  const ends = boardArrowEnds(editor, bp.shapeId);
 
   if (!ends) return <EditorElement {...props} />;
 
@@ -327,7 +352,7 @@ export function BoardArrowElementStatic(
   const end = { x: ends.end.x - box.x, y: ends.end.y - box.y };
   const angle = (Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI;
   const width =
-    STROKE_WIDTHS[element.strokeWidth as keyof typeof STROKE_WIDTHS] ??
+    STROKE_WIDTHS[bp.strokeWidth as keyof typeof STROKE_WIDTHS] ??
     STROKE_WIDTHS.m;
 
   return (
@@ -341,18 +366,23 @@ export function BoardArrowElementStatic(
         width={1}
       >
         <g
-          opacity={element.opacity}
+          opacity={bp.opacity}
           style={{
-            color: element.strokeColor
-              ? paint(element.strokeColor)
-              : 'currentColor',
+            color: bp.strokeColor ? paint(bp.strokeColor) : 'currentColor',
           }}
         >
           <path
             d={`M${start.x} ${start.y}L${end.x} ${end.y}`}
             fill="none"
             stroke="currentColor"
-            strokeDasharray={dashArray(element.dash, width)}
+            strokeDasharray={dashArray(
+              bp.dash === 'dashed' ||
+                bp.dash === 'dotted' ||
+                bp.dash === 'solid'
+                ? bp.dash
+                : undefined,
+              width
+            )}
             strokeLinecap="round"
             strokeWidth={width}
           />
@@ -367,10 +397,10 @@ export function BoardArrowElementStatic(
           data-board-arrow-label=""
           style={{
             fontSize:
-              TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
+              TEXT_SIZES[bp.textSize as keyof typeof TEXT_SIZES] ??
               TEXT_SIZES.s,
             left: (start.x + end.x) / 2,
-            opacity: element.opacity,
+            opacity: bp.opacity,
             top: (start.y + end.y) / 2,
           }}
         >
@@ -381,11 +411,10 @@ export function BoardArrowElementStatic(
   );
 }
 
-export function BoardStrokeElementStatic(
-  props: EditorElementProps<typeof BoardStrokePlugin, typeof BoardPlugin>
-) {
+export function BoardStrokeElementStatic(props: EditorElementProps) {
   const { editor, element } = props;
-  const id = element.shapeId ?? '';
+  const bp = readBoardProps(element);
+  const id = bp.shapeId;
   const box = boxOf(boardShape(editor, id));
   const drawn = boardStrokePath(editor, id);
 
@@ -395,13 +424,11 @@ export function BoardStrokeElementStatic(
     <EditorElement {...placed(props, box)} className="text-foreground">
       <svg
         height={box.height}
-        opacity={element.opacity}
+        opacity={bp.opacity}
         overflow="visible"
         preserveAspectRatio="none"
         style={{
-          color: element.strokeColor
-            ? paint(element.strokeColor)
-            : 'currentColor',
+          color: bp.strokeColor ? paint(bp.strokeColor) : 'currentColor',
           inset: 0,
           position: 'absolute',
         }}
@@ -415,11 +442,10 @@ export function BoardStrokeElementStatic(
   );
 }
 
-export function BoardImageElementStatic(
-  props: EditorElementProps<typeof BoardImagePlugin, typeof BoardPlugin>
-) {
+export function BoardImageElementStatic(props: EditorElementProps) {
   const { editor, element } = props;
-  const box = boxOf(boardShape(editor, element.shapeId ?? ''));
+  const bp = readBoardProps(element);
+  const box = boxOf(boardShape(editor, bp.shapeId));
   const [child] = element.children;
   const uploaded =
     hasPlugin(editor, ImagePlugin) &&

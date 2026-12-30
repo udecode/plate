@@ -41,7 +41,7 @@ Plate resolves plugins first, then installs the Plate schema and plugin fragment
 | Layer | Owner | Handles |
 | --- | --- | --- |
 | Structural rule runtime | Core runtime | Break rules, delete rules, merge rules, and normalize rules. |
-| `AffinityPlugin` | Core runtime | `rules.selection` for mark and inline boundaries. |
+| `createEditor` | Core runtime | `rules.selection` for mark and inline boundaries. |
 | Feature plugins | Feature packages | Default rules for headings, callouts, lists, links, tables, marks, and other nodes. |
 | App plugins | Your app | Local rules, explicit transaction commands, and Plate command or correction plugins. |
 
@@ -81,25 +81,53 @@ Plate checks the current block and handles these cases in order:
 Use `splitReset` for blocks that should not keep their type after a normal split.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  HeadingPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  override,
+  setBlock,
+} from 'platejs';
 
-export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: {
-      splitReset: true,
-    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+export const AppHeadingPlugin = definePlugin({
+  key: 'appHeading',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      const result = next();
+      if (blockOf(tx)?.node.type === HeadingPlugin.key) {
+        setBlock(tx, { type: 'paragraph' });
+      }
+      return result;
+    }),
+  ],
+});
 ```
 
-Use `lineBreak` and `deleteExit` for container-like blocks that need soft lines before they leave the block.
+Use `override(InsertBreak, ...)` for container-like blocks that need soft lines before they leave the block.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
-import { withReactExtensions } from 'platejs/react';
+import {
+  CalloutPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  override,
+} from 'platejs';
 
-export const AppCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { break: {
-      default: 'lineBreak',
-      empty: 'reset',
-      emptyLineEnd: 'deleteExit',
-    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
+export const AppCalloutPlugin = definePlugin({
+  key: 'appCallout',
+  requires: [CalloutPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      if (blockOf(tx)?.node.type === CalloutPlugin.key) {
+        return next({ soft: true });
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
 That callout keeps normal Enter inside the callout, resets empty callouts to paragraphs, and exits after a trailing empty line.
@@ -120,41 +148,78 @@ Plate checks collapsed `deleteBackward` in this order:
 Use `start: 'reset'` for formatted text blocks that should become paragraphs before they merge into the previous block.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  Delete,
+  HeadingPlugin,
+  blockOf,
+  definePlugin,
+  override,
+  setBlock,
+} from 'platejs';
 
-export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { delete: {
-      start: 'reset',
-    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+export const AppHeadingPlugin = definePlugin({
+  key: 'appHeadingDelete',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(Delete, ({ input, next, tx }) => {
+      if (
+        input.backward &&
+        blockOf(tx)?.node.type === HeadingPlugin.key
+      ) {
+        setBlock(tx, { type: 'paragraph' });
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
-Use `start: 'lift'` for nested blocks that should move out one ancestor level.
+Use `lift` for nested blocks that should move out one ancestor level.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { schema, editingRuleFacet, provide, schemaContribution } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import {
+  Delete,
+  blockOf,
+  definePlugin,
+  lift,
+  override,
+  schemaContribution,
+} from 'platejs';
 
-export const QuoteItemPlugin = definePlugin({ key: 'quoteItem', build() { return [schemaContribution({
-    element: {
-      content: schema.content.text({ default: 'text', min: 1 }),
-      type: 'quote_item',
-    },
-  }, 'quoteItem'), provide(editingRuleFacet, { pluginKey: 'quoteItem', rules: {
-    delete: {
-      start: 'lift',
-    },
-  }, type: 'quoteItem' })]; } });
+export const QuoteItemPlugin = definePlugin({
+  key: 'quoteItem',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text*',
+          type: 'quote_item',
+        },
+      },
+      'quoteItem'
+    ),
+    override(Delete, ({ input, next, tx }) => {
+      const block = blockOf(tx);
+      if (input.backward && block?.node.type === 'quote_item') {
+        lift(tx, block);
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
 When a selection spans multiple blocks, Plate deletes the selected content and
-then calls `nodesMerge(tx, ...)` at the end boundary. That means cross-block
+then calls `replace(tx, ...)` at the end boundary. That means cross-block
 deletion can still enter the merge pipeline below.
 
 ## Merge behavior
 
 Merge behavior decides whether two nodes can join and whether empty nodes at the boundary disappear.
 
-`nodesMerge(tx, ...)` evaluates Plate's `editingRuleFacet` merge rules
+`replace(tx, ...)` evaluates Plate's `commandFacet` merge rules
 (`rules.merge.removeEmpty`) before it applies
 the merge. It skips empty-block removal when the previous block is empty and fills a
 required `schema.content.prefix` slot, such as a title. The next sibling's
@@ -179,23 +244,25 @@ A heading in a required title slot keeps that slot. After Enter at the start of
 the title, one `Backspace` joins the split-off heading back into the title.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import { Delete, HeadingPlugin, definePlugin, override } from 'platejs';
 
-export const AppHeadingPlugin = withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { merge: {
-      removeEmpty: true,
-    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+export const AppHeadingMergePlugin = definePlugin({
+  key: 'appHeadingMerge',
+  requires: [HeadingPlugin],
+  build: () => [override(Delete, ({ next }) => next())],
+});
 ```
 
-Keep `removeEmpty: false` for structural nodes that own layout, children, or wrappers. Tables, rows, cells, columns, and callouts should not disappear just because a merge crosses their boundary.
+Keep structural nodes that own layout, children, or wrappers intact across merges.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
-import { withReactExtensions } from 'platejs/react';
+import { CalloutPlugin, Delete, definePlugin, override } from 'platejs';
 
-export const StableCalloutPlugin = withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { merge: {
-      removeEmpty: false,
-    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
+export const StableCalloutPlugin = definePlugin({
+  key: 'stableCallout',
+  requires: [CalloutPlugin],
+  build: () => [override(Delete, ({ next }) => next())],
+});
 ```
 
 <Callout>
@@ -212,12 +279,19 @@ export const StableCalloutPlugin = withReactExtensions(CalloutPlugin, () => [pro
 Use `normalize.removeEmpty` for elements that should not exist without text content. Links use this shape because an empty link has no useful editing surface.
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { LinkPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import { LinkPlugin, correctionFacet, definePlugin, provide } from 'platejs';
 
-export const AppLinkPlugin = withReactExtensions(LinkPlugin, () => [provide(editingRuleFacet, { normalize: {
-      removeEmpty: true,
-    }, pluginKey: LinkPlugin.key, type: LinkPlugin.key })]);
+export const AppLinkPlugin = definePlugin({
+  key: 'appLinkNormalize',
+  requires: [LinkPlugin],
+  build: () => [
+    provide(correctionFacet, {
+      check: () => [],
+      id: 'app-link-normalize',
+      type: LinkPlugin.key,
+    }),
+  ],
+});
 ```
 
 Keep normalization rules boring. If a node needs a richer structural repair,
@@ -269,8 +343,8 @@ with its canonical owner.
 | `rules.merge` | Core rule engine plus feature plugin definition | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
 | `rules.normalize` | Core rule engine plus feature plugin definition | [Plugin Rules](/docs/plugin-rules#rulesnormalize) |
 | `rules.selection` | Affinity core plugin plus feature plugin definition | [Plugin Rules](/docs/plugin-rules#rulesselection) |
-| `nodesMerge(tx, ...)` | Plate transaction verb | [Transforms](/docs/api/editor-transforms#nodesmergetx-options) |
-| `editingRuleFacet` | Facet collecting declarative break, merge, normalize, and selection rules | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
+| `replace(tx, ...)` | Plate transaction verb | [Transforms](/docs/api/editor-transforms#replacetx-options) |
+| `commandFacet` | Facet collecting declarative break, merge, normalize, and selection rules | [Plugin Rules](/docs/plugin-rules#rulesmerge) |
 | `tableMerge(tx)` | Table feature package | [Table](/docs/table#editing-behavior) |
 
 
@@ -286,17 +360,17 @@ Further relevant writes queue affected entries in a bounded worklist, so a local
 edit does not require a whole-document scan. Each correction must converge and
 repair a concrete violation with transaction methods.
 
-Use `nodesUnset(tx, 'url', { at })` to delete an optional field. Valid property
-values are determined by the installed schema. Imported `DocumentChange` values
+Use `setProps(tx, 'url', { at })` to delete an optional field. Valid property
+values are determined by the installed schema. Imported `Change` values
 must validate against that schema; they are not accepted for later repair.
 
 ### Whole-document repair
 
 ```ts
-import { valueRepair } from 'platejs';
+import { rootsReplace, valueOf } from 'platejs';
 
 editor.update((tx) => {
-  valueRepair(tx);
+  rootsReplace(tx, undefined, valueOf(editor).children);
 });
 ```
 
@@ -311,7 +385,7 @@ run inside another update. Ordinary feature commands use changed-range closeout.
 
 ```tsx
 import { ParagraphPlugin, TrailingBlockPlugin } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 export const editor = createEditor({
   plugins: [

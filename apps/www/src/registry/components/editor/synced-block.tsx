@@ -18,8 +18,15 @@ import {
   UsersIcon,
   XIcon,
 } from 'lucide-react';
-import type { Editor, ElementNode, Value } from 'platejs';
-import { componentFacet, nodesSet, provide, rootGet, valueGet } from 'platejs';
+import type { Editor, ElementNode, NodeJSON } from 'platejs';
+import {
+  componentFacet,
+  elementOf,
+  point,
+  provide,
+  setProps,
+  valueOf,
+} from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type DocId,
@@ -53,14 +60,13 @@ import { useWorkspaceTransclusion } from 'platejs/labs/workspace/react';
 import {
   EditorElement,
   type EditorElementProps,
-  type LinkPlugin,
+  NestedContentRootSlot,
+  nodeView,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useForeignSurface,
-  usePath,
   usePluginStore,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -99,7 +105,7 @@ export type SyncedBlockHostInfo = Readonly<{
 
 export type SyncedBlockWorkspaceEntry = Readonly<{
   allowedActors?: readonly string[];
-  content: Value;
+  content: readonly NodeJSON[];
   detached?: boolean;
   hosts: readonly SyncedBlockHostInfo[];
   revision: number;
@@ -117,7 +123,7 @@ export type SyncedBlockWorkspaceContextValue = Readonly<{
   onNavigateHost?: (documentId: string) => void;
   onPublishRoot: (
     syncedId: string,
-    content: Value,
+    content: readonly NodeJSON[],
     sourceDocId?: string
   ) => void;
   onStatusTrackerMutate?: (
@@ -147,7 +153,7 @@ export type SyncedBlockWorkspaceProviderProps = Readonly<{
   onNavigateHost?: (documentId: string) => void;
   onPublishRoot: (
     syncedId: string,
-    content: Value,
+    content: readonly NodeJSON[],
     sourceDocId?: string
   ) => void;
   onStatusTrackerMutate?: (
@@ -341,7 +347,7 @@ function VotingTableCard({
   activeActor,
   canManageQuorum,
   data,
-  element,
+  element: _element,
   onMutate,
 }: Readonly<{
   activeActor: string;
@@ -352,9 +358,8 @@ function VotingTableCard({
 }>) {
   const readOnly = useEditorReadOnly();
   const { attach: attachSurface, surfaceProps } = useForeignSurface({
-    at: element,
     exitOnEscape: readOnly ? false : 'block',
-    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    undo: readOnly ? undefined : 'host',
   });
   const [newLabel, setNewLabel] = React.useState('');
   const [errorText, setErrorText] = React.useState<string | null>(null);
@@ -618,7 +623,7 @@ function VotingTableCard({
 function StatusTrackerCard({
   activeActor,
   data,
-  element,
+  element: _element,
   onMutate,
 }: Readonly<{
   activeActor: string;
@@ -628,9 +633,8 @@ function StatusTrackerCard({
 }>) {
   const readOnly = useEditorReadOnly();
   const { attach: attachSurface, surfaceProps } = useForeignSurface({
-    at: element,
     exitOnEscape: readOnly ? false : 'block',
-    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    undo: readOnly ? undefined : 'host',
   });
   const [newTitle, setNewTitle] = React.useState('');
   const summary = summarizeStatusTracker(data);
@@ -770,16 +774,13 @@ function StatusTrackerCard({
   );
 }
 
-export function SyncedComponentStateElement(
-  props: EditorElementProps<typeof BaseSyncedComponentStatePlugin>
-) {
+export function SyncedComponentStateElement(props: EditorElementProps) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const { attach: attachFallbackSurface, surfaceProps: fallbackSurfaceProps } =
     useForeignSurface({
-      at: props.element,
       exitOnEscape: readOnly ? false : 'block',
-      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+      undo: readOnly ? undefined : 'host',
     });
   const workspace = useSyncedBlockWorkspace();
   const rootStack = React.useContext(LiveRootStackContext);
@@ -795,12 +796,14 @@ export function SyncedComponentStateElement(
   const data = (props.element as Record<string, unknown>).componentData;
 
   const updateSharedData = (nextData: StatusTrackerData | VotingTableData) => {
-    if (editor.state.readOnly || isEditorProposing(editor)) return;
+    if (editor.readOnly || isEditorProposing(editor)) return;
     editor.update((tx) => {
-      nodesSet(tx, { componentData: nextData }, { at: props.element });
+      setProps(tx, props.nodeKey, {
+        componentData: nextData,
+      });
     });
     if (syncedId && currentRootKey && workspace) {
-      const updatedRoot = valueGet(editor).roots?.[currentRootKey];
+      const updatedRoot = valueOf(editor).roots?.[currentRootKey];
       if (updatedRoot) {
         workspace.onPublishRoot(
           syncedId,
@@ -866,12 +869,13 @@ const findScrollParent = (el: HTMLElement | null): HTMLElement | null => {
   return null;
 };
 
-export function SyncedBlockElement(
-  props: EditorElementProps<typeof BaseSyncedBlockPlugin>
-) {
+export function SyncedBlockElement(props: EditorElementProps) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const path = usePath();
+  const resolvePortalPath = () => {
+    const blk = elementOf(editor, props.nodeKey);
+    return blk ? editor.doc.path(point(blk.at, blk.root))?.path : undefined;
+  };
   const workspace = useSyncedBlockWorkspace();
   const visitedRoots = React.useContext(LiveRootStackContext);
 
@@ -940,7 +944,7 @@ export function SyncedBlockElement(
   const isStructured = useEditorSelector(
     (currentEditor) => {
       if (typeof bodyKey !== 'string') return false;
-      const rootNodes = rootGet(currentEditor, bodyKey);
+      const rootNodes = valueOf(currentEditor).roots?.[bodyKey];
       return (
         Array.isArray(rootNodes) &&
         extractComponentStateFromRoot(rootNodes) !== null
@@ -1002,7 +1006,6 @@ export function SyncedBlockElement(
 
   const { attach: attachChromeSurface, surfaceProps: chromeSurfaceProps } =
     useForeignSurface({
-      at: props.element,
       exitOnEscape:
         status === 'ready' && (hostsOpen || accessOpen || moreOpen)
           ? 'block'
@@ -1018,8 +1021,7 @@ export function SyncedBlockElement(
         }
         return false;
       },
-      onFocusChange: () => {},
-      undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+      undo: readOnly ? undefined : 'host',
     });
 
   const handleCopyAndSync = async () => {
@@ -1041,15 +1043,17 @@ export function SyncedBlockElement(
   };
 
   const handleUnsync = () => {
+    const path = resolvePortalPath();
     if (!path || proposing) return;
     setMoreOpen(false);
     unsyncSyncedBlockPortal(editor, path);
   };
 
   const handleUnsyncAll = () => {
-    if (!syncedId || proposing || editor.state.readOnly) return;
+    if (!syncedId || proposing || editor.readOnly) return;
     setMoreOpen(false);
     workspace?.onUnsyncAll(syncedId);
+    const path = resolvePortalPath();
     if (path) {
       unsyncSyncedBlockPortal(editor, path);
     }
@@ -1061,44 +1065,41 @@ export function SyncedBlockElement(
   return (
     <EditorElement
       {...props}
-      attributes={{
-        ...props.attributes,
-        'data-synced-active': isSyncedActive ? 'true' : undefined,
-        'data-synced-block-id': syncedId ?? undefined,
-        'data-synced-block-status': status,
-        'data-synced-flash': isFlashing ? 'true' : undefined,
-        onBlurCapture: (event: React.FocusEvent<HTMLDivElement>) => {
-          props.attributes?.onBlurCapture?.(event);
-          if (
-            !(event.relatedTarget instanceof Node) ||
-            !event.currentTarget.contains(event.relatedTarget)
-          ) {
-            deactivateSync();
-          }
-        },
-        onFocusCapture: (event: React.FocusEvent<HTMLDivElement>) => {
-          props.attributes?.onFocusCapture?.(event);
+      data-synced-active={isSyncedActive ? 'true' : undefined}
+      data-synced-block-id={syncedId ?? undefined}
+      data-synced-block-status={status}
+      data-synced-flash={isFlashing ? 'true' : undefined}
+      onBlurCapture={(event) => {
+        props.onBlurCapture?.(event);
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          deactivateSync();
+        }
+      }}
+      onFocusCapture={(event) => {
+        props.onFocusCapture?.(event);
+        activateSync(event.currentTarget);
+      }}
+      onPointerDown={(event) => {
+        props.onPointerDown?.(event);
+        activateSync(event.currentTarget);
+      }}
+      onPointerEnter={(event) => {
+        props.onPointerEnter?.(event);
+        if (event.pointerType === 'mouse') {
           activateSync(event.currentTarget);
-        },
-        onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
-          props.attributes?.onPointerDown?.(event);
-          activateSync(event.currentTarget);
-        },
-        onPointerEnter: (event: React.PointerEvent<HTMLDivElement>) => {
-          props.attributes?.onPointerEnter?.(event);
-          if (event.pointerType === 'mouse') {
-            activateSync(event.currentTarget);
-          }
-        },
-        onPointerLeave: (event: React.PointerEvent<HTMLDivElement>) => {
-          props.attributes?.onPointerLeave?.(event);
-          if (
-            event.pointerType === 'mouse' &&
-            !event.currentTarget.contains(document.activeElement)
-          ) {
-            deactivateSync();
-          }
-        },
+        }
+      }}
+      onPointerLeave={(event) => {
+        props.onPointerLeave?.(event);
+        if (
+          event.pointerType === 'mouse' &&
+          !event.currentTarget.contains(document.activeElement)
+        ) {
+          deactivateSync();
+        }
       }}
       className={cn(
         'mt-2 mb-1.5 sm:mb-2 [&_[contenteditable]]:outline-none',
@@ -1365,15 +1366,14 @@ export function SyncedBlockElement(
 
           {typeof bodyKey === 'string' ? (
             <LiveRootStackContext.Provider value={nextVisitedRoots}>
-              {props.slots.contentRoot(
-                'body',
-                isStructured
-                  ? { ariaLabel: 'Synced component content' }
-                  : {
-                      ariaLabel: 'Synced component content',
-                      placeholder: 'Type shared content...',
-                    }
-              )}
+              <NestedContentRootSlot
+                editor={editor}
+                placeholder={
+                  isStructured ? undefined : 'Type shared content...'
+                }
+                rootKey={bodyKey}
+                slotName="body"
+              />
             </LiveRootStackContext.Provider>
           ) : null}
         </>
@@ -1417,7 +1417,7 @@ export function SyncedBlockToolbarButton() {
       content: buildComponentStateRoot(
         'voting_table',
         data
-      ) as unknown as Value,
+      ) as unknown as readonly NodeJSON[],
       syncedId: id,
     });
   };
@@ -1440,7 +1440,7 @@ export function SyncedBlockToolbarButton() {
       content: buildComponentStateRoot(
         'status_tracker',
         data
-      ) as unknown as Value,
+      ) as unknown as readonly NodeJSON[],
       syncedId: id,
     });
   };
@@ -1489,7 +1489,6 @@ export const SyncedBlockKit = [
   SyncedComponentStatePlugin,
   nodeView({
     component: SyncedComponentStateElement,
-    hydrate: 'eager',
     type: SyncedComponentStatePlugin.key,
   }),
   provide(componentFacet, {
@@ -1500,7 +1499,6 @@ export const SyncedBlockKit = [
   SyncedBlockPlugin,
   nodeView({
     component: SyncedBlockElement,
-    hydrate: 'eager',
     type: SyncedBlockPlugin.key,
   }),
   provide(componentFacet, {
@@ -1516,7 +1514,11 @@ export type WorkspaceSyncedTransclusionState = Readonly<{
   dismissMention: (candidateId: string) => void;
   entries: ReadonlyMap<string, SyncedBlockWorkspaceEntry>;
   mentions: readonly UnlinkedMentionCandidate[];
-  publishRoot: (syncedId: string, content: Value, sourceDocId?: string) => void;
+  publishRoot: (
+    syncedId: string,
+    content: readonly NodeJSON[],
+    sourceDocId?: string
+  ) => void;
   refresh: () => void;
   unsyncAll: (syncedId: string) => void;
 }>;
@@ -1603,7 +1605,7 @@ export function useWorkspaceSyncedTransclusion(
   }, [controller, workspace]);
 
   const publishRoot = React.useCallback(
-    (syncedId: string, content: Value, sourceDocId?: string) => {
+    (syncedId: string, content: readonly NodeJSON[], sourceDocId?: string) => {
       if (sourceDocId) {
         controller.syncRoot(sourceDocId as DocId, syncedId, content);
       } else {
@@ -1859,29 +1861,31 @@ export function UnlinkedMentionsDrawer({
   );
 }
 
-export function WorkspaceDocLinkElement(
-  props: EditorElementProps<typeof LinkPlugin>
-) {
+export function WorkspaceDocLinkElement(props: EditorElementProps) {
   const synced = useSyncedBlockWorkspace();
   const url = typeof props.element.url === 'string' ? props.element.url : '';
   const parsed = parseDocUrl(url);
 
+  const linkClassName =
+    'cursor-pointer rounded-xs bg-primary/15 px-1 py-0.5 font-medium text-foreground underline decoration-foreground/40 underline-offset-2 transition-colors hover:bg-primary/25 hover:decoration-foreground';
+
   return (
-    <EditorElement
-      {...props}
-      as="a"
-      attributes={{
-        ...props.attributes,
-        href: parsed ? `#${parsed.id}` : url,
-        onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
-          if (!parsed) return;
-          event.preventDefault();
-          synced?.onNavigateHost?.(parsed.id);
-        },
-      }}
-      className="cursor-pointer rounded-xs bg-primary/15 px-1 py-0.5 font-medium text-foreground underline decoration-foreground/40 underline-offset-2 transition-colors hover:bg-primary/25 hover:decoration-foreground"
-    >
-      {props.children}
+    <EditorElement {...props} as="span" className="inline">
+      {parsed ? (
+        <button
+          className={linkClassName}
+          type="button"
+          onClick={() => {
+            synced?.onNavigateHost?.(parsed.id);
+          }}
+        >
+          {props.children}
+        </button>
+      ) : (
+        <a className={linkClassName} href={url}>
+          {props.children}
+        </a>
+      )}
     </EditorElement>
   );
 }

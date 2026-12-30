@@ -2,45 +2,44 @@
 
 import { cn } from 'cn';
 import {
-  type NodeKey,
-  PLUGINS,
+  type Block,
+  chainAt,
+  type Editor,
   type ElementNode,
-  isElementNode,
-  childrenGet,
-  focusEditor,
-  getEditableElement,
-  nodesAbove,
-  nodesBlocks,
-  resolveDOMNode,
-  selectionGet,
-  nodeKey,
+  elementOf,
+  ends,
   getPluginStore,
   hasPlugin,
+  indentDecrease,
+  indentIncrease,
+  IndentPlugin,
+  indentSetParagraphIndent,
+  indentSetTabStops,
+  isElementNode,
+  type NodeKey,
+  PLUGINS,
+  rangeOf,
+  selectionOf,
+  span,
+  type Span,
+  type Transaction,
 } from 'platejs';
+import { focusEditor, getEditableElement, resolveDOMNode } from 'platejs/dom';
 import {
   DEFAULT_PAGE_SETTINGS,
   normalizePageMargins,
   type PageSettings,
   pageSettingsCodec,
-  paginationPageField,
+  paginationSetPage,
 } from 'platejs/pagination';
 import {
   PaginationPlugin,
+  paginationGetPage,
   usePageBox,
   usePageLayout,
   usePageOfBlock,
-  paginationGetPage,
 } from 'platejs/pagination/react';
-import {
-  IndentPlugin,
-  useEditor,
-  useEditorReadOnly,
-  useEditorSelector,
-  indentSetTabStops,
-  indentDecrease,
-  indentIncrease,
-  indentSetParagraphIndent,
-} from 'platejs/react';
+import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -204,10 +203,27 @@ const commitPageMargin = (
         };
   const validated = pageSettingsCodec.decode(nextPage);
 
-  editor.update({ history: 'new-batch' }, (tx) => {
-    tx.setField(paginationPageField, validated);
-  });
+  paginationSetPage(editor, validated);
 };
+
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
+const resolveIndentTarget = (
+  editor: ReturnType<typeof useEditor>
+): NodeKey | Span | undefined =>
+  rangeOf(selectionOf(editor)) ?? blocksOf(editor)[0]?.key;
 
 const focusEditorFromRuler = (
   editor: ReturnType<typeof useEditor>,
@@ -296,34 +312,40 @@ export function PageRuler({
 
   const paragraph = useEditorSelector(
     (current): ParagraphIndentSnapshot => {
-      const selection = selectionGet(current);
-      const blocks = selection ? nodesBlocks(current, { mode: 'lowest' }) : [];
-      const fallbackChild = childrenGet(current)[0];
-      const targetBlock =
-        blocks[0]?.[0] ?? (isElementNode(fallbackChild) ? fallbackChild : null);
-      const cellEntry = selection
-        ? nodesAbove(current, { match: isTableCellNode })
-        : undefined;
-      const tableCellKey =
-        cellEntry && isElementNode(cellEntry[0])
-          ? current.key(cellEntry[0])
-          : null;
-      const targetBlockKey =
-        targetBlock && isElementNode(targetBlock)
-          ? current.key(targetBlock)
-          : null;
-      const topIndex = selection?.focus?.path?.[0];
-      const topLevelBlockKey =
-        typeof topIndex === 'number'
-          ? (nodeKey(current, [topIndex]) ?? null)
-          : isElementNode(fallbackChild)
-            ? current.key(fallbackChild)
-            : null;
+      const selRange = rangeOf(selectionOf(current));
+      const topBlocks = blocksOf(
+        current,
+        selRange ? ends(selRange).root : undefined
+      );
+      const ancestors = selRange ? chainAt(current, selRange.focus) : [];
+      const lowestBlock =
+        [...ancestors]
+          .reverse()
+          .find(
+            (blk) => current.state.schema.nodes[blk.node.type]?.inline !== true
+          ) ??
+        topBlocks[0] ??
+        null;
+      const cellBlock =
+        [...ancestors].reverse().find((blk) => isTableCellNode(blk.node)) ??
+        null;
+      const topBlock = ancestors[0] ?? topBlocks[0] ?? null;
+      const targetBlock = lowestBlock?.node ?? null;
+      const tableCellKey = cellBlock?.key ?? null;
+      const targetBlockKey = lowestBlock?.key ?? null;
+      const topLevelBlockKey = topBlock?.key ?? null;
       const hasIndent = hasPlugin(current, IndentPlugin);
-      const { indentMax = null, offset = 24 } = hasIndent
+      const indentState = hasIndent
         ? getPluginStore(current, IndentPlugin).get()
-        : { indentMax: null, offset: 24 };
-      const offsetPx = typeof offset === 'number' && offset > 0 ? offset : 24;
+        : null;
+      const indentMax =
+        typeof indentState?.indentMax === 'number'
+          ? indentState.indentMax
+          : null;
+      const offsetPx =
+        typeof indentState?.offset === 'number' && indentState.offset > 0
+          ? indentState.offset
+          : 24;
 
       if (!targetBlock || !isElementNode(targetBlock)) {
         return {
@@ -646,7 +668,7 @@ export function PageRuler({
       rightIndentPx: number;
     }>,
     startListLevel: number,
-    targetAt: ReturnType<typeof selectionGet> | [number] | undefined
+    targetAt: NodeKey | Span | undefined
   ) => {
     if (readOnly || !indentInstalled || !targetAt) return;
 
@@ -654,7 +676,7 @@ export function PageRuler({
       const deltaLevels = next.listLevel - startListLevel;
 
       if (deltaLevels === 0) return;
-      editor.update({ history: 'new-batch' }, (tx) => {
+      editor.update((tx) => {
         const steps = Math.abs(deltaLevels);
 
         for (let i = 0; i < steps; i += 1) {
@@ -670,7 +692,7 @@ export function PageRuler({
 
     if (handle === 'first-line' && paragraph.isList) return;
 
-    editor.update({ history: 'new-batch' }, (tx) => {
+    editor.update((tx) => {
       if (handle === 'left-indent') {
         indentSetParagraphIndent(
           tx,
@@ -734,10 +756,7 @@ export function PageRuler({
 
     const dragScale = scale;
     const startClientX = event.clientX;
-    const savedSelection = selectionGet(editor);
-    const targetAt =
-      savedSelection ??
-      (childrenGet(editor).length > 0 ? ([0] as [number]) : undefined);
+    const targetAt = resolveIndentTarget(editor);
     const startLeftMargin = pageMarginLeftPx;
     const startRightMargin = pageMarginRightPx;
     const startParagraph = {
@@ -977,9 +996,7 @@ export function PageRuler({
       return;
     }
 
-    const targetAt =
-      selectionGet(editor) ??
-      (childrenGet(editor).length > 0 ? ([0] as [number]) : undefined);
+    const targetAt = resolveIndentTarget(editor);
     const next = computeParagraphIndentDrag({
       bandWidthPx,
       deltaPx,
@@ -996,12 +1013,10 @@ export function PageRuler({
 
   const commitTabStops = (next: readonly RulerTabStop[]) => {
     if (readOnly || !indentInstalled) return;
-    const targetAt =
-      selectionGet(editor) ??
-      (childrenGet(editor).length > 0 ? ([0] as [number]) : undefined);
+    const targetAt = resolveIndentTarget(editor);
 
     if (!targetAt) return;
-    editor.update({ history: 'new-batch' }, (tx) => {
+    editor.update((tx) => {
       indentSetTabStops(tx, next, { at: targetAt });
     });
   };

@@ -4,17 +4,11 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const ts = require('@typescript/typescript6');
 
-export const FOLDERS = [
-  'apps/plite/tests/plite-browser',
-  'apps/www/tests/browser',
-];
-export const HARNESS_FOLDERS = [
-  'packages/playwright/src',
-  'tooling/e2e/playwright',
-];
+export const FOLDERS = ['apps/www/tests/browser', 'apps/plite/tests/sync-m3'];
+export const HARNESS_FOLDERS = [];
 export const SPEC_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$/u;
 export const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/u;
-export const PACKAGE = '#plate-e2e';
+export const PACKAGE = '@playwright/test';
 
 const PLAYWRIGHT = new Set(['@playwright/test', 'playwright/test']);
 const MOVED = new Set(['expect', 'test']);
@@ -114,7 +108,7 @@ const isStatementListItem = (node) =>
 export const findProblems = (
   fileName,
   text,
-  { allowPlainPlaywright = false } = {}
+  { allowPlainPlaywright = true } = {}
 ) => {
   const file = ts.createSourceFile(
     fileName,
@@ -272,7 +266,7 @@ export const findProblems = (
       if (match) {
         at(
           node,
-          `a React internal probe (${match[0]}); use BROWSER_HANDLE_KEY from ${PACKAGE} instead`
+          `a React internal probe (${match[0]}); avoid React fiber/props internals in browser tests`
         );
       }
     } else if (ts.isIdentifier(node)) {
@@ -280,7 +274,7 @@ export const findProblems = (
       if (match) {
         at(
           node,
-          `a React internal probe (${match[0]}); use BROWSER_HANDLE_KEY from ${PACKAGE} instead`
+          `a React internal probe (${match[0]}); avoid React fiber/props internals in browser tests`
         );
       }
     }

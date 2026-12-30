@@ -46,7 +46,7 @@ docs:
 ### 添加套件
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BoardKit } from '@/components/editor/board';
 
@@ -77,6 +77,26 @@ const editor = createEditor({
 复制的 `board.tsx` 在画板表面的 `toolbar` 中渲染面板，放在 `BoardToolbar` 旁边，并使用来自 `board.tsx` 和 `board-styles.tsx` 的类名常量（例如 `BOARD_COLORS`）：
 
 ```tsx
+import { cn } from 'cn';
+import { BoardPlugin } from 'platejs/labs/board';
+import { BoardSurface } from 'platejs/labs/board/react';
+import type { EditorElementProps } from 'platejs/react';
+
+import {
+  BoardStylePanel,
+  BoardToolbar,
+  boardMessages,
+} from '@/components/editor/board';
+import { BOARD_COLORS } from '@/components/editor/board-styles';
+
+const BOARD_ERASING = '[&_[data-board-shape][data-erasing]]:opacity-30';
+const BOARD_FOCUS_RING =
+  'has-[[data-board-focus]:focus-visible]:not-has-[[data-board-shape][data-selected]]:ring-[3px] has-[[data-board-focus]:focus-visible]:not-has-[[data-board-shape][data-selected]]:ring-ring/50';
+const BOARD_GRID =
+  'bg-muted/40 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]';
+const BOARD_RESIZE_HANDLE =
+  '[&_[data-board-handle]]:z-10 [&_[data-board-handle]]:border [&_[data-board-handle]]:border-ring [&_[data-board-handle]]:bg-background';
+
 const boardToolbar = (
   <>
     <BoardToolbar />
@@ -84,21 +104,18 @@ const boardToolbar = (
   </>
 );
 
-export function BoardElement(props: EditorElementProps<typeof BoardPlugin>) {
+export function BoardElement(props: EditorElementProps) {
   return (
     <BoardSurface
       {...props}
-      attributes={{
-        ...props.attributes,
-        className: cn(
-          '@container my-4 rounded-lg border data-selected:ring-2 data-selected:ring-ring',
-          BOARD_COLORS,
-          BOARD_ERASING,
-          BOARD_FOCUS_RING,
-          BOARD_GRID,
-          BOARD_RESIZE_HANDLE
-        ),
-      }}
+      className={cn(
+        '@container my-4 rounded-lg border data-selected:ring-2 data-selected:ring-ring',
+        BOARD_COLORS,
+        BOARD_ERASING,
+        BOARD_FOCUS_RING,
+        BOARD_GRID,
+        BOARD_RESIZE_HANDLE
+      )}
       messages={boardMessages}
       toolbar={boardToolbar}
     />
@@ -156,7 +173,7 @@ function TextSizeRow() {
 `BoardImageKit` 添加图片图形，即容纳一张图片的方框。它唯一的子节点是文档自己的图片元素，因此由 `ImagePlugin` 保存图片的链接、替代文字、HTML 和 Markdown。请在安装了 `ImagePlugin` 的编辑器中安装这个套件，例如使用了[媒体套件](/docs/media)的编辑器。本页顶部的示例通过 `EditorKit` 获得它。
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BoardImageKit, BoardKit } from '@/components/editor/board';
 import { MediaKit } from '@/components/editor/media';
@@ -207,7 +224,7 @@ editor.update((tx) => {
 在 `ImagePlugin` 之外再安装 `UploadPlugin`，白板就会接收图片文件。每个文件落在自己的图片图形中：文件上传完成之前，图形容纳一个上传草稿，之后容纳图片。[上传文件](/cn/docs/upload)说明如何配置这个插件、它的上传处理函数和规则。`EditorKit` 包含这两个插件，因此本页顶部的示例接收文件。该示例把每个上传的文件保存在浏览器标签页中。
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BoardImageKit, BoardKit } from '@/components/editor/board';
 import { MediaKit } from '@/components/editor/media';
@@ -316,8 +333,9 @@ import {
   BoardPlugin,
   BoardStrokePlugin,
   BoardTextPlugin,
-} from 'platejs/labs/board/react';
-import { createEditor, nodeView } from 'platejs/react';
+} from 'platejs/labs/board';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import {
   BoardArrowElement,
@@ -332,20 +350,20 @@ import {
 const editor = createEditor({
   plugins: [
     BoardPlugin,
-        nodeView({ component: BoardElement, hydrate: 'eager', type: BoardPlugin.key }),
-        BoardNotePlugin,
-        nodeView({ component: BoardNoteElement, hydrate: 'eager', type: BoardNotePlugin.key }),
-        BoardTextPlugin,
-        nodeView({ component: BoardTextElement, hydrate: 'eager', type: BoardTextPlugin.key }),
-        BoardGeoPlugin,
-        nodeView({ component: BoardGeoElement, hydrate: 'eager', type: BoardGeoPlugin.key }),
-        BoardArrowPlugin,
-        nodeView({ component: BoardArrowElement, hydrate: 'eager', type: BoardArrowPlugin.key }),
-        BoardFramePlugin,
-        nodeView({ component: BoardFrameElement, hydrate: 'eager', type: BoardFramePlugin.key }),
-        BoardStrokePlugin,
-        nodeView({ component: BoardStrokeElement, hydrate: 'eager', type: BoardStrokePlugin.key })
-    ],
+    nodeView({ component: BoardElement, type: BoardPlugin.key }),
+    BoardNotePlugin,
+    nodeView({ component: BoardNoteElement, type: BoardNotePlugin.key }),
+    BoardTextPlugin,
+    nodeView({ component: BoardTextElement, type: BoardTextPlugin.key }),
+    BoardGeoPlugin,
+    nodeView({ component: BoardGeoElement, type: BoardGeoPlugin.key }),
+    BoardArrowPlugin,
+    nodeView({ component: BoardArrowElement, type: BoardArrowPlugin.key }),
+    BoardFramePlugin,
+    nodeView({ component: BoardFrameElement, type: BoardFramePlugin.key }),
+    BoardStrokePlugin,
+    nodeView({ component: BoardStrokeElement, type: BoardStrokePlugin.key }),
+  ],
 });
 ```
 
@@ -468,7 +486,12 @@ import {
   BoardArrowPlugin,
   BoardGeoPlugin,
   BoardNotePlugin,
-  BoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/labs/board';
+  BoardPlugin,
+  boardArrowInsert,
+  boardGeoInsert,
+  boardInsert,
+  boardNoteInsert,
+} from 'platejs/labs/board';
 
 editor.update((tx) => {
   const board = boardInsert(tx, { height: 480 }, { at: [1] });
@@ -502,13 +525,18 @@ editor.update((tx) => {
 修改样式就是在图形的 key 上写普通属性，写入的样式须是该图形类型接受的，见[值结构](#值结构)：
 
 ```ts
-editor.update((tx) => {
-  const shape = boardShape(tx, rectId);
+import { setProps } from 'platejs';
+import { boardShape } from 'platejs/labs/board';
 
-  if (shape) {
-    nodesSet(tx, { fill: 'blue', strokeWidth: 'l' }, { at: shape.key });
-  }
-});
+export function styleShape(rectId: string) {
+  editor.update((tx) => {
+    const shape = boardShape(tx, rectId);
+
+    if (shape) {
+      setProps(tx, shape.key, { fill: 'blue', strokeWidth: 'l' });
+    }
+  });
+}
 ```
 
 在工具栏中，`setStyle` 写入选中的图形，见[样式面板](#样式面板)。
@@ -518,7 +546,7 @@ editor.update((tx) => {
 `defineBoardShape` 定义一种容纳文字的图形，带有自己的属性和默认尺寸。把它和你保留的图形类型一起列入白板的 `targetPlugins`。这样它就从白板获得 id、位置和尺寸、层级、框架、箭头端点、复制粘贴、建议和同步。
 
 ```tsx
-import { property } from 'platejs';
+import { schemaContribution } from 'platejs';
 import {
   BoardGeoPlugin,
   BoardNotePlugin,
@@ -527,7 +555,9 @@ import {
 } from 'platejs/labs/board';
 
 const BaseCardPlugin = defineBoardShape('card', {
-  properties: { status: property.enum(['todo', 'doing', 'done'], { default: 'todo' }) },
+  properties: {
+    status: { default: 'todo', kind: 'enum', values: ['todo', 'doing', 'done'] },
+  },
   size: { height: 160, width: 240 },
   styles: { fill: 'blue', opacity: 1, textSize: 'm' },
 });
@@ -635,16 +665,18 @@ export const EditorMigrations = defineDocumentMigrations({
 从绑定到旧房间、使用旧插件和旧 schema 的编辑器读取文档及其 schema identity，然后迁移。
 
 ```ts
+import { type Editor, valueOf } from 'platejs';
 import { migrateDocument } from 'platejs/migrations';
-import { valueGet } from 'platejs';
 
-const current = migrateDocument(
-  {
-    document: valueGet(oldEditor),
-    schema: oldEditor.state.schema.identity(),
-  },
-  { migrations: EditorMigrations }
-).output;
+export function migrateRoomDocument(oldEditor: Editor) {
+  return migrateDocument(
+    {
+      document: valueOf(oldEditor),
+      schema: { id: 'acme-document', version: 3 },
+    },
+    { migrations: EditorMigrations }
+  ).output;
+}
 ```
 
 ### 启动新房间
@@ -652,25 +684,40 @@ const current = migrateDocument(
 使用迁移后的文档、新插件和 `EditorSchema` 配置新同步房间的服务端 `editor` 工厂，然后用 `SyncReactPlugin` 连接各协作者：
 
 ```tsx
-import { createEditor } from 'platejs/react';
-import { webSocketTransport } from 'platejs/sync';
+import type { DocumentJSON } from 'platejs';
+import { createEditor } from 'platejs';
+import { SyncPlugin, webSocketTransport } from 'platejs/sync';
 import { SyncReactPlugin } from 'platejs/sync/react';
 
-const editor = createEditor({
-  initialValue: current,
-  plugins: [
-    ...EditorPlugins,
-    SyncReactPlugin.create({
-      room: newRoomId,
-      transport: webSocketTransport({
-        token: () => fetchSyncToken(newRoomId),
-        url: `wss://sync.example.com/rooms/${newRoomId}`,
+export function createSyncedBoardEditor({
+  current,
+  currentUser,
+  fetchSyncToken,
+  newRoomId,
+}: {
+  current: DocumentJSON;
+  currentUser: { id: string };
+  fetchSyncToken: (roomId: string) => Promise<string>;
+  newRoomId: string;
+}) {
+  return createEditor({
+    initialValue: current,
+    plugins: [
+      ...EditorPlugins,
+      SyncPlugin.configure({
+        room: newRoomId,
+        transport: webSocketTransport(
+          `wss://sync.example.com/rooms/${newRoomId}`,
+          {
+            token: () => fetchSyncToken(newRoomId),
+          }
+        ),
       }),
-    }),
-  ],
-  schema: EditorSchema,
-  userId: currentUser.id,
-});
+      SyncReactPlugin,
+    ],
+    userId: currentUser.id,
+  });
+}
 ```
 
 </Steps>

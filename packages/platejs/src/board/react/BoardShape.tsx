@@ -1,27 +1,50 @@
 import * as React from 'react';
 
 import type { BoardStrokePath } from '..';
-import { type ElementNode, selectionNodeEntries } from '../../core';
+import { type ElementNode, selectionOf } from '../../core';
 import {
   EditorElement,
   type EditorElementProps,
-  useComposedRef,
   useEditorSelector,
-} from '../../react/primitives';
-import { useElementSelected } from '../../subpaths/nodes/react/hooks';
+  useSelected,
+} from '../../react';
 import { shapeIdOf } from '../boardCopy.internal';
 import type { BoardShapeGrow } from '../boardIndex.internal';
 import type { BoardCorner } from '../lib/boardBounds.internal';
-import type {
-  BoardArrowPlugin,
-  BoardGeoPlugin,
-  BoardImagePlugin,
-  BoardNotePlugin,
-  BoardTextPlugin,
-} from './BoardPlugin';
 import { useBoardView } from './BoardSurface';
 import { BoardViewContext, useBoardViewContext } from './boardView.internal';
 import type { BoardArrowPath as ArrowPath } from './boardViewTypes.internal';
+
+const assignRef = <T,>(
+  ref: React.Ref<T> | undefined,
+  node: T | null
+): (() => void) | undefined => {
+  if (!ref) return undefined;
+  if (typeof ref === 'function') {
+    const res = ref(node);
+    return typeof res === 'function' ? res : undefined;
+  }
+  (ref as { current: T | null }).current = node;
+  return undefined;
+};
+
+function useComposedRef<T>(
+  refA: React.Ref<T> | undefined,
+  refB: React.Ref<T> | undefined
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      const cleanupA = assignRef(refA, node);
+      const cleanupB = assignRef(refB, node);
+      if (!cleanupA && !cleanupB) return undefined;
+      return () => {
+        cleanupA?.();
+        cleanupB?.();
+      };
+    },
+    [refA, refB]
+  );
+}
 
 const CORNERS: ReadonlyArray<readonly [BoardCorner, React.CSSProperties]> = [
   ['topLeft', { cursor: 'nwse-resize', left: -4, top: -4 }],
@@ -64,9 +87,10 @@ function Handles({ id }: { id: string }) {
 }
 
 function AloneHandles({ id }: { id: string }) {
-  const alone = useEditorSelector(
-    (editor) => selectionNodeEntries(editor).length === 1
-  );
+  const alone = useEditorSelector((editor) => {
+    const sel = selectionOf(editor);
+    return sel?.kind === 'node' && sel.keys.length === 1;
+  });
 
   return alone && <Handles id={id} />;
 }
@@ -222,15 +246,8 @@ const rootStyle = (
   };
 };
 
-type BoardShapeProps = EditorElementProps<
-  | typeof BoardArrowPlugin
-  | typeof BoardGeoPlugin
-  | typeof BoardImagePlugin
-  | typeof BoardNotePlugin
-  | typeof BoardTextPlugin
-> & {
+type BoardShapeProps = EditorElementProps & {
   className?: string;
-  ref?: React.Ref<HTMLDivElement>;
   style?: React.CSSProperties;
 };
 
@@ -284,11 +301,11 @@ function BoardMountedShape({
     readErasing,
     readErasing
   );
-  const selected = useElementSelected({ mode: 'node' });
+  const selected = useSelected() === 'node';
   const arrow = props.element.type === view.arrowType();
   const grow: BoardShapeGrow = placement?.grow ?? 'none';
   const rootRef = React.useRef<HTMLDivElement>(null);
-  const composedRef = useComposedRef(rootRef, ref);
+  const composedRef = useComposedRef<HTMLElement>(rootRef, ref);
   const observedRef = React.useRef<{
     element: HTMLElement;
     grow: BoardShapeGrow;
@@ -358,18 +375,14 @@ function BoardMountedShape({
         zIndex: placement?.rank,
       }}
     >
-      <EditorElement<BoardShapeProps['element']>
+      <EditorElement
         {...props}
-        ref={composedRef}
-        attributes={{
-          ...props.attributes,
-          'data-board-shape': placement?.id,
-          'data-erasing': erasing || undefined,
-          'data-selected': selected || undefined,
-          style: undefined,
-        }}
         className={className}
-        style={rootStyle(props.attributes?.style, style, grow)}
+        data-board-shape={placement?.id}
+        data-erasing={erasing || undefined}
+        data-selected={selected || undefined}
+        ref={composedRef}
+        style={rootStyle(undefined, style, grow)}
       >
         {arrowChannel ? (
           <ArrowContext value={arrowChannel}>{props.children}</ArrowContext>

@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import { formatPromptCite, formatPromptMention } from 'platejs/ai/prompt';
 
 import type { PromptChatMessage } from '@/registry/blocks/editor-prompt/components/editor/prompt-composer';
@@ -180,7 +180,7 @@ export const HOME_COMMENT_THREAD: readonly HomeThreadMessage[] = [
   },
 ];
 
-export const HOME_BASIC_VALUE: Value = [
+export const HOME_BASIC_VALUE: readonly NodeJSON[] = [
   {
     children: [{ text: 'Halcyon Bank: MSA renewal' }],
     level: 2,

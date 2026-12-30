@@ -1,5 +1,4 @@
-import type { CompiledSchema, EditorJsonValue, NodeSchema } from '../core';
-import { parseContentExpression } from '../core/content-expression';
+import type { EditorSchema, Json, NodeSchema } from '../core';
 import {
   canTargetMatchElement,
   type ElementMeta,
@@ -15,6 +14,45 @@ import type {
   EditorSchemaContractElementBehavior,
   EditorSchemaContractProperty,
 } from './types';
+
+interface ParsedContentExpression {
+  readonly allowBlocks: boolean;
+  readonly allowInline: boolean;
+  readonly allowText: boolean;
+  readonly explicitTokens: readonly string[];
+  readonly max: number | null;
+  readonly min: number | null;
+}
+
+function parseContentExpression(raw: string): ParsedContentExpression {
+  const trimmed = raw.trim();
+  let allowBlocks = false;
+  let allowInline = false;
+  let allowText = false;
+  const explicitTokens: string[] = [];
+  for (const token of trimmed.match(/[A-Za-z_][A-Za-z0-9_-]*/g) ?? []) {
+    if (token === 'block') allowBlocks = true;
+    else if (token === 'inline') allowInline = true;
+    else if (token === 'text') allowText = true;
+    else explicitTokens.push(token);
+  }
+  const rangeMatch = /\{(\d+)(?:,(\d*))?\}$/.exec(trimmed);
+  let min: number | null = null;
+  let max: number | null = null;
+  if (rangeMatch) {
+    min = Number(rangeMatch[1]);
+    if (rangeMatch[2] === undefined) max = min;
+    else if (rangeMatch[2].length > 0) max = Number(rangeMatch[2]);
+  } else if (trimmed.endsWith('+')) {
+    min = 1;
+  } else if (trimmed.endsWith('?')) {
+    min = 0;
+    max = 1;
+  } else if (trimmed.endsWith('*')) {
+    min = 0;
+  }
+  return { allowBlocks, allowInline, allowText, explicitTokens, max, min };
+}
 
 export interface ContentCompileEnv {
   readonly allElementTypes: readonly string[];
@@ -160,7 +198,7 @@ function compileDefaultPlan(
   if (rawDefault === 'text') return { kind: 'text' };
   if (isRecord(rawDefault) && typeof rawDefault.type === 'string') {
     const props = isRecord(rawDefault.properties)
-      ? (rawDefault.properties as Readonly<Record<string, EditorJsonValue>>)
+      ? (rawDefault.properties as Readonly<Record<string, Json>>)
       : undefined;
     return {
       kind: 'element',
@@ -178,9 +216,9 @@ function compileDefaultPlan(
 export function compileContentProgram(
   rawContent: unknown,
   env: ContentCompileEnv,
-  node?: NodeSchema
+  _node?: NodeSchema
 ): EditorSchemaContractContentProgram {
-  const slots = isRecord(rawContent) ? rawContent.prefix : node?.contentPrefix;
+  const slots = isRecord(rawContent) ? rawContent.prefix : undefined;
   const rawPrefix = Array.isArray(slots)
     ? slots
         .map((slot) => {
@@ -191,7 +229,7 @@ export function compileContentProgram(
               : resolveSourceElementType(slot.element);
           if (!type) return null;
           const properties = isRecord(slot.properties)
-            ? (slot.properties as Readonly<Record<string, EditorJsonValue>>)
+            ? (slot.properties as Readonly<Record<string, Json>>)
             : {};
           return { properties, type };
         })
@@ -199,13 +237,59 @@ export function compileContentProgram(
           (
             slot
           ): slot is {
-            properties: Readonly<Record<string, EditorJsonValue>>;
+            properties: Readonly<Record<string, Json>>;
             type: string;
           } => slot !== null
         )
     : undefined;
 
   if (typeof rawContent === 'string') {
+    const trimmed = rawContent.trim();
+    if (
+      (!rawPrefix || rawPrefix.length === 0) &&
+      !trimmed.includes('|') &&
+      !trimmed.includes('(') &&
+      !trimmed.includes(')')
+    ) {
+      const parts = trimmed.split(/\s+/);
+      const inferredPrefix: Array<{
+        properties: Readonly<Record<string, Json>>;
+        type: string;
+      }> = [];
+      let idx = 0;
+      while (
+        idx < parts.length - 1 &&
+        /^[A-Za-z_][A-Za-z0-9_-]*$/.test(parts[idx]) &&
+        parts[idx] !== 'block' &&
+        parts[idx] !== 'inline' &&
+        parts[idx] !== 'text' &&
+        env.allElementTypes.includes(parts[idx])
+      ) {
+        inferredPrefix.push({ properties: {}, type: parts[idx] });
+        idx += 1;
+      }
+      if (inferredPrefix.length > 0) {
+        const remainderExpr = parts.slice(idx).join(' ');
+        const remainder = compileContentProgram(remainderExpr, env);
+        const allowed = new Set<string>(remainder.allowedElementTypes);
+        for (const slot of inferredPrefix) allowed.add(slot.type);
+        const allowedElementTypes = [...allowed].sort();
+        return {
+          allowedElementTypes,
+          allowsText: remainder.allowsText,
+          allowsUnknownElements: remainder.allowsUnknownElements,
+          defaultPlan: remainder.defaultPlan,
+          expression: rawContent,
+          max:
+            remainder.max === null
+              ? null
+              : inferredPrefix.length + remainder.max,
+          min: inferredPrefix.length + remainder.min,
+          prefix: inferredPrefix,
+          remainder,
+        };
+      }
+    }
     const rule = parseContentExpression(rawContent);
     const allowed = new Set<string>();
     if (rule.allowBlocks) {
@@ -218,11 +302,8 @@ export function compileContentProgram(
       if (env.allElementTypes.includes(token)) allowed.add(token);
       for (const type of env.groupsMap.get(token) ?? []) allowed.add(type);
     }
-    for (const type of node?.excludedChildren ?? []) allowed.delete(type);
     const allowedElementTypes = [...allowed].sort();
-    const defaultType =
-      node?.defaultChild ??
-      (allowed.has('paragraph') ? 'paragraph' : undefined);
+    const defaultType = allowed.has('paragraph') ? 'paragraph' : undefined;
     const program = {
       allowedElementTypes,
       allowsText: rule.allowText,
@@ -235,11 +316,8 @@ export function compileContentProgram(
         rule.allowText
       ),
       expression: rawContent,
-      max: node?.contentMax ?? rule.max ?? null,
-      min:
-        node?.contentMin ??
-        rule.min ??
-        (rawContent.trimEnd().endsWith('+') ? 1 : 0),
+      max: rule.max ?? null,
+      min: rule.min ?? (rawContent.trimEnd().endsWith('+') ? 1 : 0),
     };
     return rawPrefix?.length
       ? { ...program, prefix: rawPrefix, remainder: program }
@@ -294,7 +372,7 @@ export function compileContentProgram(
 
 export function compileElementContracts(opts: {
   readonly compileEnv: ContentCompileEnv;
-  readonly compiledSchema: CompiledSchema;
+  readonly compiledSchema: EditorSchema;
   readonly elementDrafts: readonly RawPluginElementDraft[];
   readonly elementMaterializedIds: ReadonlyMap<string, string[]>;
   readonly elementMetaMap: ReadonlyMap<string, ElementMeta>;
@@ -367,12 +445,12 @@ export function compileElementContracts(opts: {
       atom: Boolean(rawEl?.atom ?? meta.isVoid),
       ...(contentMarksDisabled ? { contentMarks: false as const } : {}),
       inline: meta.inline,
-      isolating: Boolean(rawEl?.isolating ?? false),
+      isolating: Boolean(rawEl?.isolating ?? rawNode?.isolating ?? false),
       markableVoid: Boolean(rawEl?.markableVoid ?? false),
       object: Boolean(rawEl?.object ?? meta.isVoid),
       ...(rawEl?.ownsExit === true ? { ownsExit: true as const } : {}),
       readOnly: Boolean(rawEl?.readOnly ?? false),
-      selectable: rawEl?.selectable !== false,
+      selectable: (rawEl?.selectable ?? rawNode?.selectable) !== false,
       void: meta.isVoid,
       voidKind: meta.voidKind,
     };

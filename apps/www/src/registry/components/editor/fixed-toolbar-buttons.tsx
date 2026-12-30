@@ -13,13 +13,6 @@ import {
   SuperscriptIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { isEditorViewing, provide, slotFacet } from 'platejs';
-import {
-  AudioPlugin,
-  FilePlugin,
-  ImagePlugin,
-  VideoPlugin,
-} from 'platejs/media';
 import {
   BoldPlugin,
   CodePlugin,
@@ -32,10 +25,19 @@ import {
   ScriptPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
+} from 'platejs';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  VideoPlugin,
+} from 'platejs/media';
+import {
+  Plate,
+  slotView,
+  useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  Plate,
-  useEditor,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -88,12 +90,12 @@ export function FixedToolbarButtons({
 } = {}) {
   const editor = useEditor();
   const page = React.useContext(FixedToolbarPage) ?? editor;
-  const viewing = useEditorSelector(
-    page,
-    (current) => isEditorViewing(current),
-    { dependsOn: 'readOnly' }
-  );
+  const pageReadOnly = useEditorSelector((current) => current.readOnly, {
+    dependsOn: 'configuration',
+    editor: page,
+  });
   const readOnly = useEditorReadOnly();
+  const viewing = page === editor ? readOnly || pageReadOnly : pageReadOnly;
 
   return (
     <>
@@ -248,15 +250,11 @@ export const FixedToolbarPlugin = definePlugin({
   key: 'fixedToolbar',
   build() {
     return [
-      provide(slotFacet, {
-        component: () => (
-          <FixedToolbar>
-            <FixedToolbarButtons />
-          </FixedToolbar>
-        ),
-        name: 'beforeContainer',
-        pluginKey: 'fixedToolbar',
-      }),
+      slotView('beforeEditable', () => (
+        <FixedToolbar>
+          <FixedToolbarButtons />
+        </FixedToolbar>
+      )),
     ];
   },
 });

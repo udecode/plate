@@ -15,19 +15,17 @@ import {
   X,
   ZapIcon,
 } from 'lucide-react';
-import {
-  type Editor,
-  getEditorRuntimeOwner,
-  focusEditor,
-  isEditorFocused,
-  getPluginViewStore,
-  hasPlugin,
-} from 'platejs';
+import { type Editor, getPluginViewStore, hasPlugin } from 'platejs';
 import {
   AuthoredPlugin,
   authoredView as plateAuthoredView,
 } from 'platejs/authored';
-import { isComposingKeyEvent } from 'platejs/dom';
+import {
+  focusEditor,
+  getEditableElement,
+  isComposingKeyEvent,
+  isEditorFocused,
+} from 'platejs/dom';
 import {
   type InkBrush,
   inkCanRemoveMark,
@@ -51,12 +49,7 @@ import {
   inkSetRuler,
   inkSetTool,
 } from 'platejs/labs/ink/react';
-import {
-  useEditableRef,
-  useEditor,
-  useEditorSelector,
-  useViewStore,
-} from 'platejs/react';
+import { useEditor, useEditorSelector, useViewStore } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -114,15 +107,8 @@ type HandlerSlots<Handler> = WeakMap<object, HandlerSlot<Handler>>;
 const inkSendSlots: HandlerSlots<InkSendHandler> = new WeakMap();
 const inkApproveSlots: HandlerSlots<InkApproveHandler> = new WeakMap();
 
-const resolveOwner = (editor: Editor): object => {
-  let current: Editor;
-
-  try {
-    current = getEditorRuntimeOwner(editor);
-  } catch {
-    return editor;
-  }
-
+const resolveOwner = (editor: Editor): Editor => {
+  let current = editor;
   const seen = new Set<Editor>([current]);
 
   while (true) {
@@ -1108,9 +1094,9 @@ function InkLassoBar({
   const remove = () => {
     if (!canEdit) return;
     const shown = new Set(inkShownMarks(editor).map((mark) => mark.id));
-    const ids = (
-      getPluginViewStore(editor, InkPlugin).get('picked') as readonly string[]
-    ).filter((id) => shown.has(id) && inkCanRemoveMark(editor, id));
+    const ids = getPluginViewStore(editor, InkPlugin)
+      .get('picked')
+      .filter((id) => shown.has(id) && inkCanRemoveMark(editor, id));
 
     if (ids.length === 0) return;
     editor.update((tx) => {
@@ -1807,27 +1793,45 @@ function InkToolPill({
  * an addressed-ink mode cycle, 1-tap non-blocking Send to an agent, and an
  * Approve action when the host registers one.
  */
+function createEditableRef(
+  editor: Editor
+): React.RefObject<HTMLDivElement | null> {
+  const ref = { current: null } as React.RefObject<HTMLDivElement | null>;
+  Object.defineProperty(ref, 'current', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      const el = getEditableElement(editor);
+      return typeof HTMLDivElement !== 'undefined' &&
+        el instanceof HTMLDivElement
+        ? el
+        : null;
+    },
+  });
+  return ref;
+}
+
 export function InkDock() {
   const editor = useEditor();
-  const editableRef = useEditableRef();
-  const owner = React.useMemo(() => resolveOwner(editor), [editor]);
+  const editableRef = React.useMemo(() => createEditableRef(editor), [editor]);
+  const owner = editor;
   const hasSendHandler = useHasHandler(inkSendSlots, owner);
   const hasApproveHandler = useHasHandler(inkApproveSlots, owner);
   const tool = useViewStore(InkPlugin, (state) => state.tool);
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
   const picked = useViewStore(InkPlugin, (state) => state.picked);
-  const canEdit = useEditorSelector(
-    (current) => {
-      if (current.state.readOnly) return false;
-      const authoredView = hasPlugin(current, AuthoredPlugin)
-        ? plateAuthoredView(current)
-        : null;
+  const canEdit = useEditorSelector((current) => {
+    if (current.readOnly) return false;
+    const authoredView = hasPlugin(current, AuthoredPlugin)
+      ? plateAuthoredView(current)
+      : null;
 
-      return !(authoredView !== null && authoredView.preview !== undefined);
-    },
-    { dependsOn: ['readOnly', 'authored'] }
-  );
+    return !(
+      authoredView !== null &&
+      (authoredView.mode === 'accepted' || authoredView.mode === 'original')
+    );
+  }, {});
 
   const marks = useEditorSelector(
     (current): InkDockMarksSnapshot => {
@@ -1907,7 +1911,6 @@ export function InkDock() {
       };
     },
     {
-      dependsOn: ['document', 'records', 'authored'],
       equalityFn: sameInkDockMarks,
     }
   );
@@ -2176,9 +2179,11 @@ export function InkDock() {
       inkSetDigitizedMode(editor, 'dim');
     }
 
-    const round = editor.update((tx) =>
-      inkSubmitRound(tx, markIds, { status: 'pending' })
-    );
+    let round: ReturnType<typeof inkSubmitRound> = null;
+    editor.update((tx) => {
+      round = inkSubmitRound(tx, markIds, { status: 'pending' });
+    });
+    const submittedRound = round as ReturnType<typeof inkSubmitRound>;
 
     if (sentFlashTimerRef.current) clearTimeout(sentFlashTimerRef.current);
     setSentFlash(true);
@@ -2186,7 +2191,10 @@ export function InkDock() {
       sentFlashTimerRef.current = null;
       setSentFlash(false);
     }, SENT_FLASH_MS);
-    void handler({ markIds, ...(round ? { roundId: round.id } : {}) });
+    void handler({
+      markIds,
+      ...(submittedRound ? { roundId: submittedRound.id } : {}),
+    });
   };
 
   const handleSendOwn = () => {
@@ -2205,15 +2213,17 @@ export function InkDock() {
 
     if (!handler) return;
 
-    const round = editor.update((tx) =>
-      inkSubmitRound(tx, [], { status: 'approved' })
-    );
+    let round: ReturnType<typeof inkSubmitRound> = null;
+    editor.update((tx) => {
+      round = inkSubmitRound(tx, [], { status: 'approved' });
+    });
+    const approvedRound = round as ReturnType<typeof inkSubmitRound>;
 
-    void handler(round ? { roundId: round.id } : {});
+    void handler(approvedRound ? { roundId: approvedRound.id } : {});
   };
 
   const handleCycleDigitizedMode = () => {
-    const next = NEXT_DIGITIZED_MODE[digitizedMode as InkDigitizedMode];
+    const next = NEXT_DIGITIZED_MODE[digitizedMode];
 
     userMutedDimRef.current = next === 'hide';
     inkSetDigitizedMode(editor, next);

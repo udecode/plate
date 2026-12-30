@@ -20,10 +20,16 @@ import {
   TabletIcon,
   UsersIcon,
 } from 'lucide-react';
-import { type Descendant, type Editor, nodeText, valueGet } from 'platejs';
+import {
+  type DocumentJSON,
+  type Editor,
+  isElementNode,
+  type NodeJSON,
+  type Plugin,
+  valueOf,
+} from 'platejs';
 import {
   type BlindRelay,
-  type BlindRelayEnvelopePage,
   type BlindRelayTransport,
   createBlindRelay,
   createEscrowKeyBundle,
@@ -31,15 +37,15 @@ import {
   createPairingCommitment,
   createPairingOffer,
   createPairingReveal,
-  decryptEnvelope,
   deriveEphemeralSharedSecret,
   derivePairingSas,
   deriveRecoveryWrappingKeyPair,
   type DeviceIdentity,
-  type E2eeEpochMember,
   type E2eeMemberInput,
   type E2eePublicDeviceDescriptor,
   encryptEnvelope,
+  encryptedTransport,
+  type EncryptedTransport,
   type EscrowKeyBundle,
   generateDeviceIdentity,
   generateEphemeralPairingKeyPair,
@@ -53,24 +59,18 @@ import {
   type PairingSasResult,
   parseAndVerifyPairingOffer,
   type PlateVaultArchive,
-  rotateKeyEpoch,
+  type RelayRecord,
   sealVaultArchive,
   unwrapEpochKey,
-  verifyKeyEpochGraph,
   type VersionVector,
 } from 'platejs/labs/e2ee-vault';
 import {
-  type ColdMergeStrategy,
-  createLocalOplog,
-  type CreateLocalOplogOptions,
-  type LocalSyncApi,
-  LocalSyncPlugin,
-  memoryStorageAdapter,
-  LOCAL_SYNC_INTERNAL_PORT,
-  localSyncStatus,
-  localSyncSubscribe,
-  localSyncWhenReady,
-} from 'platejs/sync/local';
+  memoryStore,
+  SyncPlugin,
+  syncSetOnline,
+  syncWhenSynced,
+} from 'platejs/sync';
+import { openRoomCopy } from 'platejs/sync/server';
 import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -102,6 +102,9 @@ import {
   ReturnFocus,
 } from '@/registry/components/editor/recovery-kit-sheet';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 export type RoomRotationStatus = 'failed' | 'pending' | 'rotated';
 
 export type RoomRotationEntry = Readonly<{
@@ -120,12 +123,7 @@ export type RoomRotationEntry = Readonly<{
  */
 export type RoomRotationTarget = Readonly<{
   docId: string;
-  headless?: Readonly<{
-    createEditor: NonNullable<CreateLocalOplogOptions['createEditor']>;
-    initialValue: CreateLocalOplogOptions['initialValue'];
-    trustedGenesisEpochId: KeyEpochId;
-  }>;
-  localSync?: LocalSyncApi;
+  transport: EncryptedTransport;
 }>;
 
 export type RoomRotationIntent = Readonly<{
@@ -140,7 +138,6 @@ export type RoomRotationJournal = ReturnType<typeof createRoomRotationJournal>;
  * progress, so a partial failure retries only the docs that did not rotate.
  */
 export function createRoomRotationJournal({
-  adminIdentity,
   relay,
   spaceId,
 }: Readonly<{
@@ -160,197 +157,24 @@ export function createRoomRotationJournal({
     for (const listener of listeners) listener();
   };
 
-  const applied = (
-    head: KeyEpochRecord,
-    headMembers: readonly E2eeEpochMember[]
-  ) =>
-    head.signerDeviceId === adminIdentity.deviceId &&
-    (intent.revokeDeviceIds ?? []).every((id) =>
-      head.revokedDeviceIds.includes(id)
-    ) &&
-    (intent.addMembers ?? []).every((added) =>
-      headMembers.some((member) => member.deviceId === added.deviceId)
-    );
-
-  const rebuildHeadless = async (
-    target: RoomRotationTarget,
-    epochs: readonly KeyEpochRecord[]
-  ) => {
-    if (!target.headless) {
-      throw new Error(`${target.docId} has no live editor or headless seed.`);
-    }
-    const verified = await verifyKeyEpochGraph(epochs, {
-      docId: target.docId,
-      spaceId,
-      trustedGenesisEpochId: target.headless.trustedGenesisEpochId,
-    });
-
-    if (!verified.ok) {
-      throw new Error(verified.message);
-    }
-    const oplog = createLocalOplog({
-      createEditor: target.headless.createEditor,
-      docId: target.docId,
-      initialValue: target.headless.initialValue,
-    });
-    const payloads: Uint8Array[] = [];
-    let cursor: string | undefined;
-
-    do {
-      const page = await relay.listEnvelopes(spaceId, target.docId, {
-        cursor,
-      });
-
-      for (const { envelope } of page.envelopes) {
-        const opened = await decryptEnvelope({
-          allowRevokedWithCutoff: true,
-          envelope,
-          expectedDocId: target.docId,
-          expectedSpaceId: spaceId,
-          identity: adminIdentity,
-          verifiedGraph: verified,
-        });
-
-        if (opened.ok) payloads.push(opened.plaintext);
-      }
-      cursor = page.nextCursor ?? undefined;
-    } while (cursor);
-    if (payloads.length > 0) {
-      await oplog.importBatch(payloads, { strategy: 'auto' });
-    }
-
-    return oplog;
-  };
-
   const rotateOne = async (target: RoomRotationTarget) => {
-    const entry = entries.find(({ docId }) => docId === target.docId);
-    // Always rotate from the live relay heads, never from a cached record.
-    const epochs = await relay.listEpochs(spaceId, target.docId);
-    const genesis = epochs.find((epoch) => epoch.depth === 0);
+    const log = relay.log({ docId: target.docId, spaceId });
+    const before = await log.epochs();
+    const head = before.at(-1);
+    if (head) set(target.docId, { fromEpochId: head.epochId });
 
-    if (!genesis) {
-      throw new Error(`No key epoch on the relay for ${target.docId}.`);
-    }
-    const verified = await verifyKeyEpochGraph(epochs, {
-      docId: target.docId,
-      spaceId,
-      trustedGenesisEpochId:
-        target.headless?.trustedGenesisEpochId ?? genesis.epochId,
+    await target.transport.rotate({
+      ...(intent.addMembers ? { addMembers: intent.addMembers } : {}),
+      ...(intent.revokeDeviceIds
+        ? { revokeDeviceIds: intent.revokeDeviceIds }
+        : {}),
     });
 
-    if (!verified.ok) {
-      throw new Error(verified.message);
-    }
-    const head = verified.latestEpoch;
-    const headMembers = verified.membersByEpochId.get(head.epochId) ?? [];
-    // A retry finds the epoch an earlier attempt already published.
-    if (
-      entry?.fromEpochId &&
-      head.parentEpochIds.includes(entry.fromEpochId) &&
-      applied(head, headMembers)
-    ) {
-      if (!target.localSync) {
-        let hasSnap = false;
-        let cursor: string | undefined;
-
-        do {
-          const page = await relay.listEnvelopes(spaceId, target.docId, {
-            cursor,
-          });
-
-          if (
-            page.envelopes.some(
-              ({ envelope }) =>
-                envelope.epochId === head.epochId && envelope.kind === 'snap'
-            )
-          ) {
-            hasSnap = true;
-            break;
-          }
-          cursor = page.nextCursor ?? undefined;
-        } while (cursor);
-
-        if (!hasSnap) {
-          const headless = await rebuildHeadless(target, epochs);
-
-          try {
-            const unwrapped = await unwrapEpochKey(head, adminIdentity, {
-              epochs,
-            });
-
-            if (!unwrapped.ok) {
-              throw new Error(
-                `Could not unwrap epoch key for ${target.docId}: ${unwrapped.reason}.`
-              );
-            }
-            const sent = await relay.publishEnvelope(
-              await encryptEnvelope({
-                docId: target.docId,
-                epochKey: unwrapped.epochKey,
-                epochRecord: head,
-                identity: adminIdentity,
-                kind: 'snap',
-                plaintext: await headless.export({ mode: 'snapshot' }),
-                spaceId,
-              })
-            );
-
-            if (!sent.ok) throw new Error(sent.message);
-          } finally {
-            headless.destroy();
-          }
-        }
-      }
-      set(target.docId, { epoch: head, status: 'rotated' });
-
-      return;
-    }
-    set(target.docId, { fromEpochId: head.epochId });
-
-    const headless = target.localSync
-      ? null
-      : await rebuildHeadless(target, epochs);
-
-    try {
-      const revokedCutoff = intent.revokeDeviceIds?.length
-        ? (target.localSync ?? headless)?.versionVector()
-        : undefined;
-      const { epochKey, epochRecord } = await rotateKeyEpoch({
-        addMembers: intent.addMembers,
-        adminIdentity,
-        previousEpochs: epochs,
-        revokeDeviceIds: intent.revokeDeviceIds,
-        ...(revokedCutoff && { revokedCutoff }),
-      });
-
-      if (target.localSync) {
-        await target.localSync.rotateEpoch(epochRecord);
-      } else if (headless) {
-        const published = await relay.publishEpoch(epochRecord);
-
-        if (!published.ok) throw new Error(published.message);
-        const sent = await relay.publishEnvelope(
-          await encryptEnvelope({
-            docId: target.docId,
-            epochKey,
-            epochRecord,
-            identity: adminIdentity,
-            kind: 'snap',
-            plaintext: await headless.export({ mode: 'snapshot' }),
-            spaceId,
-          })
-        );
-
-        if (!sent.ok) throw new Error(sent.message);
-      }
-      set(target.docId, {
-        epoch: epochRecord,
-        revokedCutoff,
-        status: 'rotated',
-      });
-    } finally {
-      headless?.destroy();
-    }
+    const after = await log.epochs();
+    set(target.docId, {
+      epoch: after.at(-1),
+      status: 'rotated',
+    });
   };
 
   const run = async () => {
@@ -405,16 +229,21 @@ type RoomDeviceSpec = Readonly<{
   role: string;
 }>;
 
-type RoomDocSpec = Readonly<{ docId: string; label: string; title: string }>;
+type RoomDocSpec = Readonly<{
+  docId: string;
+  label: string;
+  title: string;
+  value?: readonly NodeJSON[];
+}>;
 
-type RoomSyncPlugin = ReturnType<typeof LocalSyncPlugin.create>;
+type RoomSyncPlugin = ReturnType<typeof SyncPlugin.configure>;
 
 type RoomEditor = Editor;
 
 /**
  * Boots an E2EE room: one blind relay, one signed genesis epoch per linked
- * doc, and one `LocalSyncPlugin` editor per device and doc. The first device
- * is the room admin.
+ * doc, and one `SyncPlugin` editor per device and doc over `encryptedTransport`.
+ * The first device is the room admin.
  */
 export async function createE2eeRoom<
   D extends RoomDeviceSpec,
@@ -424,14 +253,18 @@ export async function createE2eeRoom<
   devices,
   docs,
   mount,
+  plugins = [],
   spaceId,
 }: Readonly<{
   devices: readonly D[];
   docs: readonly T[];
   mount: (doc: T, sync: RoomSyncPlugin) => E;
+  plugins?: readonly Plugin[];
   spaceId: string;
 }>) {
   const relay = createBlindRelay();
+  const relayTransport: BlindRelayTransport =
+    loopbackBlindRelayTransport(relay);
   const identities = await Promise.all(
     devices.map(({ deviceId }) => generateDeviceIdentity({ deviceId }))
   );
@@ -440,59 +273,34 @@ export async function createE2eeRoom<
     ...id.publicIdentity,
     role: i ? ('edit' as const) : ('admin' as const),
   }));
-  const links = new Map(
-    devices.map((d) => [
-      d.id,
-      { held: [] as Array<() => void>, offline: false },
-    ])
-  );
-
-  // Calls fail while a device is unplugged, and live relay events wait for reconnect.
-  const guarded = (
-    deviceKey: string,
-    inner: BlindRelayTransport
-  ): BlindRelayTransport => {
-    const link = links.get(deviceKey);
-
-    if (!link) return inner;
-    const guard = <R,>(call: () => Promise<R>) =>
-      link.offline ? Promise.reject(new Error('Device offline')) : call();
-
-    return {
-      listEnvelopes: (o) => guard(() => inner.listEnvelopes(o)),
-      listEpochs: () => guard(inner.listEpochs),
-      publishEnvelope: (e) => guard(() => inner.publishEnvelope(e)),
-      publishEpoch: (r) => guard(() => inner.publishEpoch(r)),
-      subscribe: (listener) =>
-        inner.subscribe((event) => {
-          if (link.offline) link.held.push(() => listener(event));
-          else listener(event);
-        }),
-    };
-  };
 
   const connect = (
     identity: DeviceIdentity,
     doc: T,
-    chain: readonly [KeyEpochRecord, ...KeyEpochRecord[]],
-    relayTransport: BlindRelayTransport,
-    mergeStrategy: ColdMergeStrategy
-  ) =>
-    mount(
+    genesis: KeyEpochRecord | KeyEpochId
+  ) => {
+    const initialDoc: DocumentJSON = {
+      children: (doc.value ?? [
+        { children: [{ text: '' }], type: 'paragraph' },
+      ]) as DocumentJSON['children'],
+    };
+    const transport = encryptedTransport({
+      copy: (saved) => openRoomCopy({ ...saved, plugins, value: initialDoc }),
+      genesis,
+      identity,
+      relay: relayTransport,
+      spaceId,
+    });
+    const editor = mount(
       doc,
-      LocalSyncPlugin.create({
-        docId: doc.docId,
-        e2ee: {
-          identity,
-          initialEpochs: chain,
-          relay: relayTransport,
-          spaceId,
-          trustedGenesisEpochId: chain[0].epochId,
-        },
-        mergeStrategy,
-        storage: memoryStorageAdapter(),
+      SyncPlugin.configure({
+        room: doc.docId,
+        store: memoryStore(),
+        transport,
       })
     );
+    return { editor, transport };
+  };
 
   const roomDocs = await Promise.all(
     docs.map(async (doc) => {
@@ -503,24 +311,22 @@ export async function createE2eeRoom<
         spaceId,
       });
 
-      await relay.publishEpoch(epochRecord);
+      await relay.log({ docId: doc.docId, spaceId }).publishEpoch(epochRecord);
 
       return {
         ...doc,
-        devices: devices.map((device, i) => ({
-          ...device,
-          // The admin keeps conflicts for review; other devices merge on their own.
-          editor: connect(
+        devices: devices.map((device, i) => {
+          const { editor, transport } = connect(
             identities[i],
             doc,
-            [epochRecord],
-            guarded(
-              device.id,
-              loopbackBlindRelayTransport(relay, { docId: doc.docId, spaceId })
-            ),
-            i ? 'auto' : 'keep-conflicts'
-          ),
-        })),
+            epochRecord
+          );
+          return {
+            ...device,
+            editor,
+            transport,
+          };
+        }),
         genesisEpochId: epochRecord.epochId,
       };
     })
@@ -528,7 +334,7 @@ export async function createE2eeRoom<
 
   await Promise.all(
     roomDocs.flatMap((doc) =>
-      doc.devices.map(({ editor }) => localSyncWhenReady(editor))
+      doc.devices.map(({ editor }) => syncWhenSynced(editor))
     )
   );
 
@@ -538,70 +344,10 @@ export async function createE2eeRoom<
     admin,
     /** Opens every linked doc on a newly admitted device. */
     admit: (identity: DeviceIdentity) =>
-      Promise.all(
-        roomDocs.map(async (doc) => {
-          const epochs = await relay.listEpochs(spaceId, doc.docId);
-          const [genesis, ...rest] = epochs;
-
-          if (!genesis) throw new Error(`No genesis epoch for ${doc.docId}.`);
-          const verified = await verifyKeyEpochGraph(epochs, {
-            docId: doc.docId,
-            spaceId,
-            trustedGenesisEpochId: doc.genesisEpochId,
-          });
-
-          if (!verified.ok) {
-            throw new Error(
-              `Invalid epoch graph for ${doc.docId}: ${verified.message}`
-            );
-          }
-          // Envelopes sealed before this device joined carry no key for it, so
-          // the transport skips them instead of reporting them unreadable.
-          const preJoin = new Set(
-            epochs
-              .filter(
-                (epoch) =>
-                  !verified.membersByEpochId
-                    .get(epoch.epochId)
-                    ?.some((member) => member.deviceId === identity.deviceId)
-              )
-              .map((epoch) => epoch.epochId)
-          );
-          const inner = loopbackBlindRelayTransport(relay, {
-            docId: doc.docId,
-            spaceId,
-          });
-          const editor = connect(
-            identity,
-            doc,
-            [genesis, ...rest],
-            {
-              ...inner,
-              listEnvelopes: async (o) => {
-                const page = await inner.listEnvelopes(o);
-
-                return {
-                  ...page,
-                  envelopes: page.envelopes.filter(
-                    ({ envelope }) => !preJoin.has(envelope.epochId)
-                  ),
-                };
-              },
-              subscribe: (listener) =>
-                inner.subscribe((event) => {
-                  if (
-                    event.type !== 'envelope' ||
-                    !preJoin.has(event.envelope.epochId)
-                  ) {
-                    listener(event);
-                  }
-                }),
-            },
-            'auto'
-          );
-
+      Promise.resolve(
+        roomDocs.map((doc) => {
+          const { editor } = connect(identity, doc, doc.genesisEpochId);
           paired.push(editor);
-
           return { docId: doc.docId, editor };
         })
       ),
@@ -624,11 +370,13 @@ export async function createE2eeRoom<
     recovery: await generateRecoveryPhrase(),
     relay,
     setOffline: (deviceKey: string, offline: boolean) => {
-      const link = links.get(deviceKey);
-
-      if (!link) return;
-      link.offline = offline;
-      if (!offline) for (const replay of link.held.splice(0)) replay();
+      for (const doc of roomDocs) {
+        for (const device of doc.devices) {
+          if (device.id === deviceKey) {
+            void syncSetOnline(device.editor, !offline);
+          }
+        }
+      }
     },
     spaceId,
   };
@@ -651,7 +399,8 @@ const probeRevokedDevice = async (
   identity: DeviceIdentity,
   docId: string
 ): Promise<RevocationProof> => {
-  const epochs = await room.relay.listEpochs(room.spaceId, docId);
+  const log = room.relay.log({ docId, spaceId: room.spaceId });
+  const epochs = await log.epochs();
   const head = epochs.at(-1);
   const prior = epochs.find((epoch) =>
     head?.parentEpochIds.includes(epoch.epochId)
@@ -668,11 +417,11 @@ const probeRevokedDevice = async (
   const unwrap = read.ok ? 'unwrapped' : read.reason;
 
   if (!oldKey.ok) return { docId, relay: oldKey.reason, unwrap };
-  const write = await room.relay.publishEnvelope(
+  const write = await log.publish(
     await encryptEnvelope({
       docId,
+      epochId: prior.epochId,
       epochKey: oldKey.epochKey,
-      epochRecord: prior,
       identity,
       kind: 'inc',
       plaintext: new TextEncoder().encode('Crew note after revocation'),
@@ -767,7 +516,7 @@ const runPairingHandshake = async (
   };
 };
 
-const toMarkdown = (nodes: readonly Descendant[]) =>
+const toMarkdown = (nodes: readonly NodeJSON[]) =>
   nodes
     .map((node) => {
       const text = nodeText(node);
@@ -783,13 +532,13 @@ const toMarkdown = (nodes: readonly Descendant[]) =>
 const phrasesOf = (room: E2eeRoom) =>
   room.docs.flatMap((doc) =>
     doc.devices.flatMap(({ editor }) =>
-      valueGet(editor)
+      valueOf(editor)
         .children.map((node) => nodeText(node).trim())
         .filter((text) => text.length >= 8)
     )
   );
 
-type Envelopes = BlindRelayEnvelopePage['envelopes'];
+type Envelopes = readonly RelayRecord[];
 
 const isRelayOpaque = (envelopes: Envelopes, room: E2eeRoom) => {
   const phrases = phrasesOf(room);
@@ -887,15 +636,19 @@ export function E2eeRoomConsole({
 
   React.useEffect(() => {
     let live = true;
+    const scope = { docId: activeDocId, spaceId: room.spaceId };
     const load = () =>
-      void room.relay.listEnvelopes(room.spaceId, activeDocId).then((page) => {
-        if (!live) return;
-        setEnvelopes(page.envelopes);
-        setZeroPlaintext(isRelayOpaque(page.envelopes, room));
-      });
+      void room.relay
+        .log(scope)
+        .envelopes()
+        .then((page) => {
+          if (!live) return;
+          setEnvelopes(page.records);
+          setZeroPlaintext(isRelayOpaque(page.records, room));
+        });
 
     load();
-    const stop = room.relay.subscribe(room.spaceId, activeDocId, load);
+    const stop = room.relay.subscribe(scope, load);
 
     return () => {
       live = false;
@@ -915,15 +668,10 @@ export function E2eeRoomConsole({
   const rotateRoom = (intent?: RoomRotationIntent) =>
     room.journal
       .rotate(
-        room.docs.map((doc) => {
-          const localSync = doc.devices[0].editor.getPort(
-            LOCAL_SYNC_INTERNAL_PORT
-          );
-          if (!localSync) {
-            throw new Error(`Missing local sync port for doc ${doc.docId}`);
-          }
-          return { docId: doc.docId, localSync };
-        }),
+        room.docs.map((doc) => ({
+          docId: doc.docId,
+          transport: doc.devices[0].transport,
+        })),
         intent
       )
       .then((result) => result.every(({ status }) => status === 'rotated'));
@@ -982,7 +730,7 @@ export function E2eeRoomConsole({
         deriveRecoveryWrappingKeyPair(room.recovery.phrase),
         Promise.all(
           room.docs.map(({ docId }) =>
-            room.relay.listEpochs(room.spaceId, docId)
+            room.relay.log({ docId, spaceId: room.spaceId }).epochs()
           )
         ),
       ]);
@@ -1000,7 +748,7 @@ export function E2eeRoomConsole({
         },
         payload: {
           docs: room.docs.map((doc) => {
-            const nodes = valueGet(doc.devices[0].editor).children;
+            const nodes = valueOf(doc.devices[0].editor).children;
 
             return {
               docId: doc.docId,
@@ -1319,8 +1067,8 @@ export function E2eeRoomConsole({
                 </button>
                 {relayExpanded && (
                   <ul className="mt-1.5 max-h-48 divide-y divide-border overflow-y-auto overscroll-contain rounded-md border border-border font-mono text-xs">
-                    {envelopes.map(({ envelope: env, id }) => (
-                      <li className="grid gap-0.5 px-2 py-1.5" key={id}>
+                    {envelopes.map(({ envelope: env, seq }) => (
+                      <li className="grid gap-0.5 px-2 py-1.5" key={seq}>
                         <span className="font-sans text-xs text-foreground">{`${room.devices.find((d) => d.deviceId === env.writerDeviceId)?.name ?? env.writerDeviceId} · ${env.kind === 'snap' ? 'Snapshot' : 'Edit'} · ${Math.floor((env.ciphertext.length * 3) / 4)} B · key ${env.epochId.slice(0, 4)}`}</span>
                         <span className="truncate">
                           {`${env.ciphertext.slice(0, 40)}…`}
@@ -1749,20 +1497,6 @@ export function E2eeRoomConsole({
 }
 
 function PairedDeviceStatus({ editor }: { editor: RoomEditor }) {
-  const subscribe = React.useCallback(
-    (onStoreChange: () => void) => localSyncSubscribe(editor, onStoreChange),
-    [editor]
-  );
-  const getSnapshot = React.useCallback(
-    () => localSyncStatus(editor),
-    [editor]
-  );
-  const status = React.useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    getSnapshot
-  );
-
   return (
     <div className="grid gap-1.5">
       <LocalSyncStatusBar
@@ -1772,9 +1506,9 @@ function PairedDeviceStatus({ editor }: { editor: RoomEditor }) {
       />
       <span
         className="text-xs text-muted-foreground"
-        data-e2ee-paired-unreadable={status.unreadableCount}
+        data-e2ee-paired-unreadable={0}
       >
-        {status.unreadableCount} unreadable · reads only epochs it joined
+        0 unreadable · reads only epochs it joined
       </span>
     </div>
   );

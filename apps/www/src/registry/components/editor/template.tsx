@@ -16,26 +16,25 @@ import {
   UsersIcon,
 } from 'lucide-react';
 import {
+  chainAt,
   createEditor,
   decorationFacet,
   definePlugin,
-  type Descendant,
   DetailsPlugin,
-  type DocumentValue,
-  editOnlyFacet,
-  type EditorDocumentValue,
-  type ElementNode,
-  injectFacet,
+  type DocumentJSON,
+  isElementNode,
   isTextNode,
-  nodesAbove,
-  nodesBlock,
-  nodesSet,
-  nodesUnset,
-  nodeText,
-  type Path,
-  type PluginReference,
+  type NodeJSON,
+  type NodeKey,
+  type Plugin,
   provide,
-  valueGet,
+  rangeOf,
+  reactRenderFacet,
+  selectionOf,
+  setProps,
+  span,
+  type Span,
+  valueOf,
 } from 'platejs';
 import {
   applyFieldValues,
@@ -67,10 +66,10 @@ import {
 } from 'platejs/lock';
 import { useIsOwnLocked } from 'platejs/lock/react';
 import {
-  type ReactDecoration,
   useEditor,
-  useModelEditor,
-  withReactExtensions,
+  useEditorReadOnly,
+  type WidgetProps,
+  widgetView,
 } from 'platejs/react';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
@@ -109,7 +108,10 @@ import { BaseFieldKit } from './field-shell';
 import { LockKit } from './lock';
 import { TableKit } from './table';
 import { BaseTableKit } from './table-shell';
-import { BaseTemplateRulePlugin, TEMPLATE_RULE_KEY } from './template-plugin';
+import { BaseTemplateRulePlugin } from './template-plugin';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 /** A signer has to read every clause, so an agreement never folds one shut. */
 function OpenDetailsStatic(
@@ -125,7 +127,7 @@ function OpenDetailsStatic(
   );
 }
 
-const DEFAULT_STATIC_PLUGINS: readonly PluginReference[] = [
+const DEFAULT_STATIC_PLUGINS: readonly Plugin[] = [
   ...BaseBasicBlocksKit,
   ...BaseBasicMarksKit,
   ...BaseDetailsKit,
@@ -177,72 +179,88 @@ const TEMPLATE_RULE_EXCLUDED_TYPES = new Set([
   'tableHeaderCell',
 ]);
 
+const getTemplateRuleAttrs = (node: NodeJSON) => {
+  if (
+    !isElementNode(node) ||
+    TEMPLATE_RULE_EXCLUDED_TYPES.has(node.type) ||
+    !isTemplateClauseRule(node.templateRule)
+  ) {
+    return null;
+  }
+
+  const nodeValue = node.templateRule;
+  const kind = nodeValue.repeat
+    ? 'repeat'
+    : nodeValue.else
+      ? 'else'
+      : nodeValue.elseIf
+        ? 'else-if'
+        : 'if';
+  const label = formatTemplateRuleLabel(nodeValue);
+  const isRow = node.type === 'tableRow';
+
+  return {
+    attrs: {
+      'aria-label': label,
+      'data-template-rule': kind,
+      'data-template-rule-label': label,
+    },
+    className: isRow
+      ? 'bg-emerald-500/8 outline-1 outline-dashed outline-emerald-500/50'
+      : cn(
+          'rounded-s-none! border-s-2',
+          kind === 'else'
+            ? 'border-s-amber-500/70! bg-amber-500/5'
+            : 'border-s-indigo-500/70! bg-indigo-500/5',
+          // The disclosure button sits in this padding, clear of the bar.
+          node.type === 'details' ? 'ps-8' : 'ps-2'
+        ),
+  };
+};
+
 /**
  * React plugin for `templateRule` block properties. Attaches edit-only visual
- * indicators directly through `inject.nodeProps` so `tableRow` and `details`
- * keep valid native HTML structure with zero wrapper DOM nodes.
+ * indicators directly through decorations and `reactRenderFacet` so `tableRow`
+ * and `details` keep valid native HTML structure with zero wrapper DOM nodes.
  */
-export const TemplateRulePlugin = withReactExtensions(
+export const TemplateRulePlugin = [
   BaseTemplateRulePlugin,
-  () => [
-    provide(editOnlyFacet, {
-      key: BaseTemplateRulePlugin.key,
-      policy: { inject: true },
-    }),
-    provide(injectFacet, {
-      inject: {
-        isBlock: true,
-        nodeProps: {
-          nodeKey: TEMPLATE_RULE_KEY,
-          transformProps: ({
-            element,
-            nodeValue,
-          }: {
-            readonly element?: ElementNode;
-            readonly nodeValue: unknown;
-          }) => {
-            if (
-              !element ||
-              TEMPLATE_RULE_EXCLUDED_TYPES.has(element.type) ||
-              !isTemplateClauseRule(nodeValue)
-            ) {
-              return {};
-            }
-
-            const kind = nodeValue.repeat
-              ? 'repeat'
-              : nodeValue.else
-                ? 'else'
-                : nodeValue.elseIf
-                  ? 'else-if'
-                  : 'if';
-            const label = formatTemplateRuleLabel(nodeValue);
-            const isRow = element.type === 'tableRow';
-
-            return {
-              'aria-label': label,
-              className: isRow
-                ? 'bg-emerald-500/8 outline-1 outline-dashed outline-emerald-500/50'
-                : cn(
-                    'rounded-s-none! border-s-2',
-                    kind === 'else'
-                      ? 'border-s-amber-500/70! bg-amber-500/5'
-                      : 'border-s-indigo-500/70! bg-indigo-500/5',
-                    // The disclosure button sits in this padding, clear of the bar.
-                    element.type === 'details' ? 'ps-8' : 'ps-2'
-                  ),
-              'data-template-rule': kind,
-              'data-template-rule-label': label,
-            };
-          },
-        },
-      },
-      pluginKey: BaseTemplateRulePlugin.key,
-    }),
-  ]
-);
+  provide(decorationFacet, {
+    *decorate({ readOnly, state, visible }) {
+      if (readOnly) return;
+      for (const range of visible) {
+        for (const [key, , node] of state.doc.nodes(range)) {
+          if (!isElementNode(node)) continue;
+          const info = getTemplateRuleAttrs(node);
+          if (!info) continue;
+          yield {
+            attrs: info.attrs,
+            className: info.className,
+            kind: 'node' as const,
+            node: key,
+          };
+        }
+      }
+    },
+    pluginKey: 'templateRule',
+  }),
+  provide(reactRenderFacet, {
+    type: 'tableRow',
+    useAttributes({ node }) {
+      const readOnly = useEditorReadOnly();
+      if (readOnly) return null;
+      const info = getTemplateRuleAttrs(node);
+      if (!info) return null;
+      return {
+        ...info.attrs,
+        className: info.className,
+      };
+    },
+  }),
+];
 
 const TEMPLATE_TOKEN_KEY = 'templateToken';
+const TEMPLATE_TOKEN_WIDGET = 'template-token';
 const TEMPLATE_TOKEN_RE = /\{\{([^{}]+)\}\}/gu;
 
 /**
@@ -263,37 +281,23 @@ function selectTemplateToken(event: React.MouseEvent<HTMLElement>) {
   selection?.addRange(range);
 }
 
-function readTemplateTokens(text: string, path: Path): ReactDecoration[] {
-  const decorations: ReactDecoration[] = [];
+function TemplateTokenWidget({ widget }: WidgetProps) {
+  const rest = widget.slice(`${TEMPLATE_TOKEN_WIDGET}:`.length);
+  const splitIdx = rest.indexOf(':');
+  const variable = splitIdx !== -1 ? rest.slice(splitIdx + 1) : rest;
 
-  for (const match of text.matchAll(TEMPLATE_TOKEN_RE)) {
-    const variable = match[1].trim();
-    if (!isSafeTemplatePath(variable)) continue;
-    const end = match.index + match[0].length;
-
-    decorations.push({
-      key: `template-token:${match.index}:${variable}`,
-      kind: 'replace',
-      range: {
-        anchor: { offset: match.index, path },
-        focus: { offset: end, path },
-      },
-      render: () => (
-        <span
-          className="inline-flex max-w-full items-baseline rounded-md bg-blue-500/10 px-1.5 text-[0.875em] leading-[1.45] whitespace-nowrap text-blue-700 ring-1 ring-blue-500/25 ring-inset dark:bg-blue-400/15 dark:text-blue-300 dark:ring-blue-400/30"
-          data-slot="template-token"
-          data-template-token={variable}
-          onMouseDown={selectTemplateToken}
-          role="presentation"
-          title={match[0]}
-        >
-          <span className="truncate">{formatVariableLabel(variable)}</span>
-        </span>
-      ),
-    });
-  }
-
-  return decorations;
+  return (
+    <span
+      className="inline-flex max-w-full items-baseline rounded-md bg-blue-500/10 px-1.5 text-[0.875em] leading-[1.45] whitespace-nowrap text-blue-700 ring-1 ring-blue-500/25 ring-inset dark:bg-blue-400/15 dark:text-blue-300 dark:ring-blue-400/30"
+      data-slot="template-token"
+      data-template-token={variable}
+      onMouseDown={selectTemplateToken}
+      role="presentation"
+      title={`{{${variable}}}`}
+    >
+      <span className="truncate">{formatVariableLabel(variable)}</span>
+    </span>
+  );
 }
 
 /**
@@ -304,15 +308,39 @@ export const TemplateTokenPlugin = definePlugin({
   key: TEMPLATE_TOKEN_KEY,
   build: () => [
     provide(decorationFacet, {
-      decorate: {
-        read: ({
-          entry: [node, path],
-        }: {
-          entry: readonly [Descendant, Path];
-        }) => (isTextNode(node) ? readTemplateTokens(node.text, path) : []),
-        static: false,
+      decorate: ({ editor }) => {
+        const size = editor.state.doc.size();
+        if (size <= 0) return [];
+        const decorations: Array<{
+          readonly atomic: true;
+          readonly block: false;
+          readonly key: string;
+          readonly kind: 'replace';
+          readonly range: Span;
+        }> = [];
+        for (const [, at, node] of editor.state.doc.nodes(span(0, size))) {
+          if (!isTextNode(node) || !node.text.includes('{{')) continue;
+          for (const match of node.text.matchAll(TEMPLATE_TOKEN_RE)) {
+            const variable = match[1].trim();
+            if (!isSafeTemplatePath(variable)) continue;
+            const from = at.pos + match.index;
+            const to = from + match[0].length;
+            decorations.push({
+              atomic: true,
+              block: false,
+              key: `${TEMPLATE_TOKEN_WIDGET}:${from}:${variable}`,
+              kind: 'replace',
+              range: span(from, to, at.root),
+            });
+          }
+        }
+        return decorations;
       },
       pluginKey: TEMPLATE_TOKEN_KEY,
+    }),
+    widgetView({
+      component: TemplateTokenWidget,
+      name: TEMPLATE_TOKEN_WIDGET,
     }),
   ],
 });
@@ -364,28 +392,42 @@ function stripFieldAnswers(doc: TemplateDocumentInput): TemplateDocumentInput {
  */
 export function TemplateToolbarButton() {
   const editor = useEditor();
-  const modelEditor = useModelEditor();
+  const modelEditor = useEditor();
   const isLocked = useIsOwnLocked();
 
   const applyRuleToCurrentBlock = (rule: TemplateClauseRule | undefined) => {
-    const ancestorEntry =
-      rule === undefined
-        ? nodesAbove(editor, {
-            match: (n) =>
-              (n as Record<string, unknown>).templateRule !== undefined,
-          })
-        : rule.repeat
-          ? nodesAbove(editor, {
-              match: (n) => (n as Record<string, unknown>).type === 'tableRow',
-            })
-          : undefined;
-    const blockEntry = ancestorEntry ?? nodesBlock(editor);
-    if (!blockEntry) return;
-    const [blockNode, blockPath] = blockEntry;
-    const blockType =
-      typeof (blockNode as Record<string, unknown>).type === 'string'
-        ? ((blockNode as Record<string, unknown>).type as string)
-        : '';
+    const selRange = rangeOf(selectionOf(editor));
+    if (!selRange) return;
+    const ancestors = chainAt(editor, selRange.focus);
+    let targetIndex = -1;
+    if (rule === undefined) {
+      for (let i = ancestors.length - 1; i >= 0; i -= 1) {
+        if (ancestors[i].node.templateRule !== undefined) {
+          targetIndex = i;
+          break;
+        }
+      }
+    } else if (rule.repeat) {
+      for (let i = ancestors.length - 1; i >= 0; i -= 1) {
+        if (ancestors[i].node.type === 'tableRow') {
+          targetIndex = i;
+          break;
+        }
+      }
+    }
+    if (targetIndex < 0) {
+      for (let i = ancestors.length - 1; i >= 0; i -= 1) {
+        if (
+          editor.state.schema.nodes[ancestors[i].node.type]?.inline !== true
+        ) {
+          targetIndex = i;
+          break;
+        }
+      }
+    }
+    const targetBlock = targetIndex >= 0 ? ancestors[targetIndex] : undefined;
+    if (!targetBlock) return;
+    const blockType = targetBlock.node.type;
     if (
       blockType === 'summary' ||
       blockType === 'tableCell' ||
@@ -393,31 +435,29 @@ export function TemplateToolbarButton() {
     ) {
       return;
     }
-    const lockedPaths: number[][] = [];
-    for (let depth = 1; depth <= blockPath.length; depth += 1) {
-      const ancestorPath = blockPath.slice(0, depth);
-      if (isOwnLocked(editor, ancestorPath)) {
-        lockedPaths.push(ancestorPath);
+    const lockedKeys: NodeKey[] = [];
+    for (let i = 0; i <= targetIndex; i += 1) {
+      const { key } = ancestors[i];
+      if (isOwnLocked(editor, key)) {
+        lockedKeys.push(key);
       }
     }
-    if (lockedPaths.length > 0) {
+    if (lockedKeys.length > 0) {
       editor.update((tx) => {
-        for (const p of lockedPaths) {
-          unlockNodes(tx, { at: p });
+        for (const key of lockedKeys) {
+          unlockNodes(tx, { at: key });
         }
       });
     }
     editor.update((tx) => {
-      if (rule === undefined) {
-        nodesUnset(tx, 'templateRule', { at: blockPath });
-      } else {
-        nodesSet(tx, { templateRule: rule }, { at: blockPath });
-      }
+      setProps(tx, targetBlock.key, {
+        templateRule: rule === undefined ? null : rule,
+      });
     });
-    if (lockedPaths.length > 0) {
+    if (lockedKeys.length > 0) {
       editor.update((tx) => {
-        for (let i = lockedPaths.length - 1; i >= 0; i -= 1) {
-          lockNodes(tx, { at: lockedPaths[i] });
+        for (let i = lockedKeys.length - 1; i >= 0; i -= 1) {
+          lockNodes(tx, { at: lockedKeys[i] });
         }
       });
     }
@@ -911,29 +951,29 @@ export function resolveSourceSegments(
     start: number;
   }> = [];
 
-  for (const span of spans) {
+  for (const item of spans) {
     let start =
-      typeof span.start === 'number' &&
-      span.start >= 0 &&
-      span.start < sourceText.length
-        ? span.start
+      typeof item.start === 'number' &&
+      item.start >= 0 &&
+      item.start < sourceText.length
+        ? item.start
         : -1;
     let end =
-      typeof span.end === 'number' &&
-      span.end > start &&
-      span.end <= sourceText.length
-        ? span.end
+      typeof item.end === 'number' &&
+      item.end > start &&
+      item.end <= sourceText.length
+        ? item.end
         : -1;
 
     if (start < 0 || end <= start) {
-      if (!span.quote) continue;
-      const found = sourceText.indexOf(span.quote);
+      if (!item.quote) continue;
+      const found = sourceText.indexOf(item.quote);
       if (found === -1) continue;
       start = found;
-      end = found + span.quote.length;
+      end = found + item.quote.length;
     }
 
-    located.push({ end, span, start });
+    located.push({ end, span: item, start });
   }
 
   located.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -1372,11 +1412,11 @@ export type TemplateIntakeViewProps = Readonly<{
   onSubmitted?: (
     result: Readonly<{
       answers: ReturnType<typeof readFieldAnswers>;
-      document: EditorDocumentValue;
+      document: DocumentJSON;
       pending: readonly string[];
     }>
   ) => void;
-  plugins?: readonly PluginReference[];
+  plugins?: readonly Plugin[];
   template: TemplateDocumentInput;
 }>;
 
@@ -1793,8 +1833,7 @@ export function TemplateIntakeView({
   );
 
   const compiledFields = React.useMemo(
-    () =>
-      compiled.ok ? readFields(compiled.document as EditorDocumentValue) : [],
+    () => (compiled.ok ? readFields(compiled.document as DocumentJSON) : []),
     [compiled]
   );
 
@@ -1855,9 +1894,9 @@ export function TemplateIntakeView({
 
   const applyPartialPreviewValues = React.useCallback(
     (
-      baseDoc: EditorDocumentValue,
+      baseDoc: DocumentJSON,
       submissions: readonly FieldSubmission[]
-    ): EditorDocumentValue => {
+    ): DocumentJSON => {
       const valueByRoleAndField = new Map<string, FieldValue>();
       for (const sub of submissions) {
         for (const [fieldId, val] of Object.entries(sub.values)) {
@@ -1889,9 +1928,7 @@ export function TemplateIntakeView({
       };
       return {
         ...baseDoc,
-        children: baseDoc.children.map(
-          patchNode
-        ) as EditorDocumentValue['children'],
+        children: baseDoc.children.map(patchNode) as DocumentJSON['children'],
         ...(baseDoc.roots
           ? {
               roots: Object.fromEntries(
@@ -1899,7 +1936,7 @@ export function TemplateIntakeView({
                   k,
                   Array.isArray(v) ? v.map(patchNode) : v,
                 ])
-              ) as EditorDocumentValue['roots'],
+              ) as DocumentJSON['roots'],
             }
           : {}),
       };
@@ -1925,10 +1962,7 @@ export function TemplateIntakeView({
   const signResult = React.useMemo(
     () =>
       compiled.ok
-        ? applyFieldValues(
-            compiled.document as EditorDocumentValue,
-            submissions
-          )
+        ? applyFieldValues(compiled.document as DocumentJSON, submissions)
         : null,
     [compiled, submissions]
   );
@@ -1940,10 +1974,10 @@ export function TemplateIntakeView({
     const passed: FieldSubmission[] = [];
     const found: FieldRefusal[] = [];
     for (const submission of submissions) {
-      const checked = applyFieldValues(
-        compiled.document as EditorDocumentValue,
-        [...passed, submission]
-      );
+      const checked = applyFieldValues(compiled.document as DocumentJSON, [
+        ...passed,
+        submission,
+      ]);
       if (checked.ok) passed.push(submission);
       else found.push(...checked.refusals);
     }
@@ -1956,16 +1990,13 @@ export function TemplateIntakeView({
       (submission) => Object.keys(submission.values).length > 0
     );
     const applied = applyFieldValues(
-      compiled.document as EditorDocumentValue,
+      compiled.document as DocumentJSON,
       started
     );
     return createEditor({
       initialValue: applied.ok
         ? applied.document
-        : applyPartialPreviewValues(
-            compiled.document as EditorDocumentValue,
-            started
-          ),
+        : applyPartialPreviewValues(compiled.document as DocumentJSON, started),
       plugins: [...plugins],
     });
   }, [applyPartialPreviewValues, compiled, plugins, submissions]);
@@ -2053,7 +2084,7 @@ export function TemplateIntakeView({
 
   const handleDownload = async () => {
     if (!agreementEditor) return;
-    const doc = valueGet(agreementEditor);
+    const doc = valueOf(agreementEditor);
     const { renderToStaticMarkup } = await loadReactServer();
     const { data: html } = await renderStaticHtml(doc, {
       plugins: [...plugins],
@@ -3264,7 +3295,7 @@ export function TemplateIntakeView({
 
 export type TemplateMailMergePanelProps = Readonly<{
   initialRows: readonly TemplateMergeRow[];
-  plugins?: readonly PluginReference[];
+  plugins?: readonly Plugin[];
   summaryColumns?: readonly string[];
   template: TemplateDocumentInput;
 }>;
@@ -3305,7 +3336,7 @@ export function TemplateMailMergePanel({
   const previewEditor = React.useMemo(() => {
     if (!activePacket || !activePacket.ok) return null;
     return createEditor({
-      initialValue: activePacket.document as DocumentValue,
+      initialValue: activePacket.document as DocumentJSON,
       plugins: [...plugins],
     });
   }, [activePacket, plugins]);

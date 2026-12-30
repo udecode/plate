@@ -9,52 +9,73 @@ import {
 } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import type { Editor } from '../../../packages/platejs/src/core';
-import { getMountedViewsForEditor } from '../../../packages/platejs/src/dom/drag-registry';
+import {
+  definePlugin,
+  type Editor,
+  nodeSchema,
+  replace,
+} from '../../../packages/platejs/src/core';
+import { mountsOf } from '../../../packages/platejs/src/dom/mount';
 import { useEditor } from '../../../packages/platejs/src/react/context';
+import { EditorRoot } from '../../../packages/platejs/src/react/editor-root';
+import {
+  type EditorElementProps,
+  nodeView,
+} from '../../../packages/platejs/src/react/elements';
 import { PlateView } from '../../../packages/platejs/src/react/plate-view';
-import { EditorRoot } from '../../../packages/platejs/src/react/plate-view-root';
-import { textInsertAt } from '../../../packages/platejs/src/subpaths/root';
+import {
+  createEditor,
+  ParagraphPlugin,
+} from '../../../packages/platejs/src/subpaths/root';
 import {
   act,
   cleanupRoot,
   createParagraphEditor,
   makeContainer,
+  mustPoint,
 } from './helpers';
 
-// F-01: <Activity> hide -> reveal + <EditorRoot> retire -> remount revival
-// (never permanently readOnly, zero direct retireView/reviveEditorView calls)
-// + <StrictMode> double-mount cleanup (0 leaked views/listeners).
+// F-01: <Activity> hide -> reveal preserves editable PlateView + live nodeView
+// portals (createSlots re-publishes on re-subscribe) + <StrictMode> double-mount
+// cleanup leaves 0 leaked mounted views.
 export function checkF01(): string {
-  const editor = createParagraphEditor('activity-initial');
-  const state: {
-    capturedScoped: Editor | null;
-    commitCount: number;
-    setMode: ((mode: 'hidden' | 'visible') => void) | null;
-  } = { capturedScoped: null, commitCount: 0, setMode: null };
+  const ActivityCard = ({ children }: EditorElementProps) =>
+    createElement('div', { 'data-activity-card': 'true' }, children);
 
-  const handleCommit = () => {
-    state.commitCount += 1;
-  };
-  const handleEditor = (ed: Editor) => {
-    state.capturedScoped = ed;
-  };
+  const CardPlugin = definePlugin({
+    key: 'activity-card',
+    build: () => [
+      ...nodeSchema({ type: 'activity-card' }, 'activity-card'),
+      nodeView({ component: ActivityCard, type: 'activity-card' }),
+    ],
+  });
+
+  const editor = createEditor({
+    initialValue: [
+      { children: [{ text: 'activity-initial' }], type: 'paragraph' },
+      { children: [{ text: 'card-text' }], type: 'activity-card' },
+    ],
+    plugins: [ParagraphPlugin, CardPlugin],
+  });
+
+  const state: {
+    capturedEditor: Editor | null;
+    setMode: ((mode: 'hidden' | 'visible') => void) | null;
+  } = { capturedEditor: null, setMode: null };
 
   function Probe({ onEditor }: { readonly onEditor: (ed: Editor) => void }) {
     const scoped = useEditor();
     useLayoutEffect(() => {
       onEditor(scoped);
     }, [onEditor, scoped]);
-    return createElement(PlateView);
+    return createElement(PlateView, { 'data-formal-editable': 'true' });
   }
 
   function ActivityHarness({
-    onCommit,
     onEditor,
     onReady,
     rootEditor,
   }: {
-    readonly onCommit: () => void;
     readonly onEditor: (ed: Editor) => void;
     readonly onReady: (setter: (mode: 'hidden' | 'visible') => void) => void;
     readonly rootEditor: Editor;
@@ -70,7 +91,6 @@ export function checkF01(): string {
         EditorRoot,
         {
           editor: rootEditor,
-          onCommit,
           readOnly: false,
         },
         createElement(Probe, { onEditor })
@@ -78,15 +98,15 @@ export function checkF01(): string {
     );
   }
 
-  let retiredScoped: Editor | null = null;
   const container = makeContainer();
   const root = createRoot(container);
   try {
     act(() => {
       root.render(
         createElement(ActivityHarness, {
-          onCommit: handleCommit,
-          onEditor: handleEditor,
+          onEditor: (ed) => {
+            state.capturedEditor = ed;
+          },
           onReady: (setter) => {
             state.setMode = setter;
           },
@@ -94,182 +114,97 @@ export function checkF01(): string {
         })
       );
     });
-    assert.ok(state.capturedScoped, 'EditorRoot must provide a scoped view');
+    assert.equal(state.capturedEditor, editor);
     assert.ok(state.setMode, 'ActivityHarness must bind mode setter');
-    const scoped: Editor = state.capturedScoped;
-    retiredScoped = scoped;
     const { setMode } = state;
-    assert.notEqual(
-      scoped,
-      editor,
-      'EditorRoot with readOnly must create a scoped view'
-    );
+
     const editable1 = container.querySelector<HTMLElement>(
-      '[data-editor="true"]'
+      '[data-formal-editable="true"]'
     );
-    assert.ok(editable1, 'visible Activity PlateView must mount editable');
+    assert.ok(editable1, 'visible Activity PlateView must mount');
     assert.equal(
       editable1.getAttribute('contenteditable'),
       'true',
       'visible Activity PlateView must be editable'
     );
     assert.equal(
-      scoped.state.readOnly,
-      false,
-      'visible Activity view must be editable'
-    );
-
-    act(() => {
-      editor.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, 'A'));
-    });
-    assert.equal(
-      state.commitCount,
+      mountsOf(editor).size,
       1,
-      'visible Activity EditorRoot must receive commits'
+      'visible Activity must register 1 mounted view'
+    );
+    assert.ok(
+      editable1.querySelector('[data-activity-card="true"]'),
+      'visible Activity must mount nodeView portal'
     );
 
+    // Hide under <Activity mode="hidden">: layout cleanup detaches DOM view cleanly
     act(() => {
       setMode('hidden');
     });
-    const commitsWhileHidden = state.commitCount;
-    act(() => {
-      editor.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, 'B'));
-    });
     assert.equal(
-      state.commitCount,
-      commitsWhileHidden,
-      'hidden Activity EditorRoot must detach commit observers'
+      mountsOf(editor).size,
+      0,
+      'hidden Activity must detach mounted view cleanly'
     );
 
+    // Edit while hidden
+    act(() => {
+      editor.update((tx) => {
+        const pt = mustPoint(tx.state.doc, [0, 0], 0);
+        replace(tx, pt.pos, pt.pos, undefined, [{ text: 'B' }]);
+      });
+    });
+
+    // Reveal under <Activity mode="visible">: PlateView remounts and nodeView portal re-attaches
     act(() => {
       setMode('visible');
     });
     assert.equal(
-      scoped.state.readOnly,
-      false,
-      'revealed Activity EditorRoot must not stay permanently readOnly'
+      mountsOf(editor).size,
+      1,
+      'revealed Activity must remount exactly 1 view'
     );
     assert.equal(
       editable1.getAttribute('contenteditable'),
       'true',
       'revealed Activity PlateView must stay contenteditable="true"'
     );
-    const beforeRevealTx = scoped.state.docVersion;
+    assert.ok(
+      editable1.querySelector('[data-activity-card="true"]'),
+      'revealed Activity must restore nodeView portal'
+    );
+    assert.ok(
+      editable1.textContent?.includes('Bactivity-initial'),
+      'revealed Activity must reflect edits made while hidden'
+    );
+
+    const verBefore = editor.state.version;
     act(() => {
-      scoped.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, 'C'));
+      editor.update((tx) => {
+        const pt = mustPoint(tx.state.doc, [0, 0], 0);
+        replace(tx, pt.pos, pt.pos, undefined, [{ text: 'C' }]);
+      });
     });
     assert.ok(
-      scoped.state.docVersion > beforeRevealTx,
-      'revealed Activity scoped view must still accept edits'
+      editor.state.version > verBefore,
+      'revealed Activity editor must still accept live edits'
     );
-    assert.equal(
-      state.commitCount,
-      commitsWhileHidden + 1,
-      'revealed Activity EditorRoot must re-subscribe to commits'
+    assert.ok(
+      editable1.textContent?.includes('CBactivity-initial'),
+      'revealed Activity DOM must update on subsequent commits'
     );
   } finally {
-    // Real React unmount runs EditorRoot's useInsertionEffect cleanup -> retireView()
     cleanupRoot(root, container);
   }
-
-  assert.ok(retiredScoped, 'first EditorRoot must have produced a scoped view');
   assert.equal(
-    retiredScoped.state.readOnly,
-    true,
-    'unmounted EditorRoot must retire its scoped view (readOnly=true)'
+    mountsOf(editor).size,
+    0,
+    'unmounted Activity must leak 0 mounted views'
   );
+  editor.destroy();
 
-  // Mount a fresh <Activity><EditorRoot editor={retiredScoped}><PlateView /></EditorRoot></Activity>:
-  // EditorRoot's real useInsertionEffect must revive the retired parent view via VIEW_REVIVERS
-  // so PlateView is editable and Activity hide->reveal stays live without any direct retire/revive call.
-  const reviveState: {
-    capturedScoped: Editor | null;
-    commitCount: number;
-    setMode: ((mode: 'hidden' | 'visible') => void) | null;
-  } = { capturedScoped: null, commitCount: 0, setMode: null };
-
-  const reviveContainer = makeContainer();
-  const reviveRoot = createRoot(reviveContainer);
-  try {
-    act(() => {
-      reviveRoot.render(
-        createElement(ActivityHarness, {
-          onCommit: () => {
-            reviveState.commitCount += 1;
-          },
-          onEditor: (ed) => {
-            reviveState.capturedScoped = ed;
-          },
-          onReady: (setter) => {
-            reviveState.setMode = setter;
-          },
-          rootEditor: retiredScoped,
-        })
-      );
-    });
-    assert.ok(
-      reviveState.capturedScoped,
-      'remounted EditorRoot must provide a scoped view'
-    );
-    assert.ok(reviveState.setMode, 'remounted ActivityHarness must bind mode');
-    const revivedScoped = reviveState.capturedScoped;
-    const setReviveMode = reviveState.setMode;
-    const revivedEditable = reviveContainer.querySelector<HTMLElement>(
-      '[data-editor="true"]'
-    );
-    assert.ok(
-      revivedEditable,
-      'remounted Activity PlateView must mount [data-editor="true"]'
-    );
-    assert.equal(
-      retiredScoped.state.readOnly,
-      false,
-      'EditorRoot remount must revive retired scoped view (not stay permanently readOnly)'
-    );
-    assert.equal(
-      revivedScoped.state.readOnly,
-      false,
-      'child scoped view over revived parent must be editable'
-    );
-    assert.equal(
-      revivedEditable.getAttribute('contenteditable'),
-      'true',
-      'PlateView over revived EditorRoot view must render contenteditable="true"'
-    );
-
-    act(() => {
-      setReviveMode('hidden');
-    });
-    act(() => {
-      setReviveMode('visible');
-    });
-    assert.equal(
-      revivedEditable.getAttribute('contenteditable'),
-      'true',
-      'revealed Activity PlateView over revived view must stay contenteditable="true"'
-    );
-    const verBefore = revivedScoped.state.docVersion;
-    const commitsBefore = reviveState.commitCount;
-    act(() => {
-      revivedScoped.tx((tx) =>
-        textInsertAt(tx, { offset: 0, path: [0, 0] }, 'D')
-      );
-    });
-    assert.ok(
-      revivedScoped.state.docVersion > verBefore,
-      'revived EditorRoot view must accept edits after Activity reveal'
-    );
-    assert.equal(
-      reviveState.commitCount,
-      commitsBefore + 1,
-      'revived EditorRoot must deliver onCommit after Activity reveal'
-    );
-  } finally {
-    cleanupRoot(reviveRoot, reviveContainer);
-  }
-
+  // <StrictMode> double-mount cleanup check
   const strictEditor = createParagraphEditor('strict-cleanup');
-  let strictCommits = 0;
   const strictContainer = makeContainer();
   const strictRoot = createRoot(strictContainer);
   try {
@@ -280,48 +215,36 @@ export function checkF01(): string {
           null,
           createElement(
             EditorRoot,
-            {
-              editor: strictEditor,
-              onCommit: () => {
-                strictCommits += 1;
-              },
-              readOnly: false,
-            },
-            createElement(PlateView)
+            { editor: strictEditor, readOnly: false },
+            createElement(PlateView, { 'data-formal-editable': 'true' })
           )
         )
       );
     });
-    act(() => {
-      strictEditor.tx((tx) =>
-        textInsertAt(tx, { offset: 0, path: [0, 0] }, '!')
-      );
-    });
     assert.equal(
-      strictCommits,
-      1,
-      'StrictMode EditorRoot must attach exactly 1 commit listener'
-    );
-    assert.equal(
-      getMountedViewsForEditor(strictEditor).length,
+      mountsOf(strictEditor).size,
       1,
       'StrictMode double-mount must leave exactly 1 mounted DOM view'
+    );
+    act(() => {
+      strictEditor.update((tx) => {
+        const pt = mustPoint(tx.state.doc, [0, 0], 0);
+        replace(tx, pt.pos, pt.pos, undefined, [{ text: '!' }]);
+      });
+    });
+    assert.ok(
+      strictContainer.textContent?.includes('!strict-cleanup'),
+      'StrictMode mounted view must reflect commits'
     );
   } finally {
     cleanupRoot(strictRoot, strictContainer);
   }
-
   assert.equal(
-    getMountedViewsForEditor(strictEditor).length,
+    mountsOf(strictEditor).size,
     0,
     'unmounted StrictMode EditorRoot must leak 0 mounted views'
   );
-  strictEditor.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, '?'));
-  assert.equal(
-    strictCommits,
-    1,
-    'unmounted StrictMode EditorRoot must leak 0 commit listeners'
-  );
+  strictEditor.destroy();
 
-  return 'Activity hide->reveal + EditorRoot unmount-retire/remount-revive verified + StrictMode 0 leaked views/listeners';
+  return 'Activity hide->reveal + portal re-attach + StrictMode 0 leaked views verified';
 }

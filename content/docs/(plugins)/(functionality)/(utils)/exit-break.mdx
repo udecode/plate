@@ -28,7 +28,7 @@ The fastest way to add exit break shortcuts is `ExitBreakKit`, which binds `Mod+
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { ExitBreakKit } from '@/components/editor/exit-break';
 
 const editor = createEditor({
@@ -43,11 +43,11 @@ const editor = createEditor({
 
 ## Manual usage
 
-Bind keyboard shortcuts directly to [`breakExit(tx, options?)`](/docs/api/editor-transforms#breakexittx-options) with `definePlugin`:
+Bind keyboard shortcuts directly to [`exitBlock(tx, options?)`](/docs/api/editor-transforms#exitblocktx-options) with `definePlugin`:
 
 ```tsx showLineNumbers
-import { createEditor, definePlugin } from 'platejs/react';
-import { breakExit, editOnlyFacet, keymap, provide } from 'platejs';
+import { createEditor, definePlugin } from 'platejs';
+import { blockOf, insertBlocks, keymap } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -55,18 +55,41 @@ const editor = createEditor({
     definePlugin({
       key: 'exitBreak',
       build: () => [
-        provide(editOnlyFacet, { key: 'exitBreak', policy: true }),
         keymap('exitBreak', {
           insert: {
-            handler: ({ editor }) =>
-              !editor.state.readOnly &&
-              editor.update((tx) => breakExit(tx)) !== false,
+            handler: ({ editor }) => {
+              if (editor.readOnly) return false;
+              const block = blockOf(editor);
+              if (!block) return false;
+              return (
+                editor.update((tx) =>
+                  insertBlocks(
+                    tx,
+                    [{ children: [{ text: '' }], type: 'paragraph' }],
+                    block.key,
+                    'after'
+                  )
+                ) !== null
+              );
+            },
             keys: 'mod+enter',
           },
           insertBefore: {
-            handler: ({ editor }) =>
-              !editor.state.readOnly &&
-              editor.update((tx) => breakExit(tx, { before: true })) !== false,
+            handler: ({ editor }) => {
+              if (editor.readOnly) return false;
+              const block = blockOf(editor);
+              if (!block) return false;
+              return (
+                editor.update((tx) =>
+                  insertBlocks(
+                    tx,
+                    [{ children: [{ text: '' }], type: 'paragraph' }],
+                    block.key,
+                    'before'
+                  )
+                ) !== null
+              );
+            },
             keys: 'mod+shift+enter',
           },
         }),
@@ -76,7 +99,7 @@ const editor = createEditor({
 });
 ```
 
-`ExitBreakKit` leaves `Mod+Enter` unhandled in read-only mode or when `breakExit(tx)` returns `false` (for example, in a full container). When a locked container refuses the exit, the shortcut still consumes the key and announces the refusal.
+`ExitBreakKit` leaves `Mod+Enter` unhandled in read-only mode or when `exitBlock(tx)` returns `false` (for example, in a full container). When a locked container refuses the exit, the shortcut still consumes the key and announces the refusal.
 
 ## Keyboard shortcuts
 
@@ -91,7 +114,7 @@ const editor = createEditor({
 
 ## Transform API
 
-Call [`breakExit(tx, options?)`](/docs/api/editor-transforms#breakexittx-options) inside `editor.update((tx) => breakExit(tx, options?))`. It returns `true` when it inserts the exit block and `false` otherwise.
+Call [`exitBlock(tx, options?)`](/docs/api/editor-transforms#exitblocktx-options) inside `editor.update((tx) => exitBlock(tx, options?))`. It returns `true` when it inserts the exit block and `false` otherwise.
 
 - `before?: boolean`: Land before the exited structure instead of after it.
 - `match?: (node: ElementNode, path: Path) => boolean`: Filter which levels may be exited.
@@ -225,13 +248,21 @@ Second exit:
 Declare each custom element's allowed child content and its default. An exit passes ancestors whose parent cannot hold a paragraph, such as a cell in a row, and inserts the default that the landing parent declares:
 
 ```tsx showLineNumbers
-import { definePlugin, schema, schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const CustomTablePlugin = definePlugin({ key: 'table', build() { return [schemaContribution({
-    element: {
-      content: schema.content.type('tr', { min: 1 }),
-    },
-  }, 'table')]; } });
+const CustomTablePlugin = definePlugin({
+  key: 'table',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'tr+',
+        },
+      },
+      'table'
+    ),
+  ],
+});
 
 const CustomTableRowPlugin = definePlugin({
   key: 'tableRow',
@@ -239,10 +270,7 @@ const CustomTableRowPlugin = definePlugin({
     schemaContribution(
       {
         element: {
-          content: schema.content.types(['tableCell', 'tableHeaderCell'], {
-            default: { type: 'tableCell' },
-            min: 1,
-          }),
+          content: '(tableCell|tableHeaderCell)+',
         },
       },
       'tableRow'
@@ -256,10 +284,7 @@ const CustomTableCellPlugin = definePlugin({
     schemaContribution(
       {
         element: {
-          content: schema.content.group('block', {
-            default: { type: 'paragraph' },
-            min: 1,
-          }),
+          content: 'block+',
         },
       },
       'tableCell'
@@ -268,14 +293,30 @@ const CustomTableCellPlugin = definePlugin({
 });
 ```
 
-A text block that exit should leave before its container, such as a custom code-like block or a single-block notice, declares `ownsExit`. Without it, the text block behaves like a paragraph and exit leaves its container:
+A text block that exit should leave before its container, such as a custom code-like block or a single-block notice, can override `InsertBreak`:
 
 ```tsx
-import { definePlugin, schema, editingRuleFacet, provide, schemaContribution } from 'platejs';
+import {
+  InsertBreak,
+  definePlugin,
+  override,
+  schemaContribution,
+} from 'platejs';
 
-const NoticePlugin = definePlugin({ key: 'notice', build() { return [schemaContribution({
-    element: schema.element.textBlock({ ownsExit: true }),
-  }, 'notice'), provide(editingRuleFacet, { pluginKey: 'notice', rules: { break: { emptyLineEnd: 'deleteExit' } }, type: 'notice' })]; } });
+const NoticePlugin = definePlugin({
+  key: 'notice',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+        },
+      },
+      'notice'
+    ),
+    override(InsertBreak, ({ next }) => next()),
+  ],
+});
 ```
 
 Only a text block can declare `ownsExit`; declaring it on a non-text block throws during schema compilation. Voids and objects always own their exit.

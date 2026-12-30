@@ -8,37 +8,33 @@ import {
 
 import {
   type Editor,
-  getEditorRootElement,
+  hasEdits,
   hasPlugin,
+  isCollapsed,
   type NodeKey,
-  nodeKey,
-  nodesGet,
-  pointsStart,
-  rangeIsCollapsed,
-  selectionGet,
+  select,
+  selectionOf,
 } from '../../../core';
 import {
   resolveTableConfig,
   type TableElement,
   tableSelection,
 } from '../../../features/table';
+import { useEditorSelector, useOptionalEditor } from '../../../react';
 import {
-  useEditorEditableElement,
-  useEditorSelector,
-  useOptionalEditor,
-} from '../../../react/primitives';
-import {
+  caretPointForKey,
   findTableHostFromEl,
-  findTablePathByKeyOrElement,
   getEditorEditable,
   getLogicalFirstRowColumnCount,
   readAuthoredViewState,
   resolveDisplayTableColumnWidths,
+  resolveTableByKeyOrElement,
   resolveTableLocation,
   sameTableSummary,
   sameWidthArrays,
   useIsomorphicLayoutEffect,
   useTableCommitVersion,
+  useTableEditableElement,
 } from './dom-utils';
 import {
   notifyAllPassiveTableDomMounts,
@@ -83,10 +79,10 @@ function selectActiveTableOverlaySummary(ed: Editor) {
     };
   }
   let selectedCellCount = 1;
-  const sel = selectionGet(ed);
-  if (sel && 'paths' in sel && Array.isArray(sel.paths)) {
-    selectedCellCount = sel.paths.length;
-  } else if (!(sel?.kind === 'text' && rangeIsCollapsed(sel))) {
+  const sel = selectionOf(ed);
+  if (sel?.kind === 'node') {
+    selectedCellCount = sel.keys.length;
+  } else if (!(sel?.kind === 'text' && isCollapsed(sel.range))) {
     try {
       const tableSel = tableSelection(ed);
       if (tableSel?.cells.length) selectedCellCount = tableSel.cells.length;
@@ -110,8 +106,7 @@ function useSyncPassiveTables(
 ): void {
   useLayoutEffect(() => {
     if (!editor) return undefined;
-    const root =
-      editableRoot ?? getEditorRootElement(editor) ?? getEditorEditable(editor);
+    const root = editableRoot ?? getEditorEditable(editor);
     if (!root) return undefined;
 
     const synced = new WeakMap<
@@ -132,7 +127,7 @@ function useSyncPassiveTables(
         if (tableEl.getAttribute('data-table-passive') !== 'true') continue;
         const host = findTableHostFromEl(tableEl);
         const element = host
-          ? findTablePathByKeyOrElement(editor, host.rawKey)?.[0]
+          ? (resolveTableByKeyOrElement(editor, host.rawKey)?.element ?? null)
           : null;
         if (!host || !element) continue;
 
@@ -183,13 +178,8 @@ function useSyncPassiveTables(
     };
 
     syncTables();
-    const stopCommit = editor.subscribeCommit(({ changed }) => {
-      if (
-        changed.has('document') &&
-        (changed.has('structure') || changed.has('properties'))
-      ) {
-        syncTables();
-      }
+    const stopCommit = editor.subscribe((receipt) => {
+      if (hasEdits(receipt)) syncTables();
     });
     const stopRemount = subscribePassiveTableRemount(editor, (force) =>
       syncTables(force)
@@ -258,8 +248,7 @@ function useHoveredTableTracker(
 
   useEffect(() => {
     if (!editor) return undefined;
-    const root =
-      editableRoot ?? getEditorRootElement(editor) ?? getEditorEditable(editor);
+    const root = editableRoot ?? getEditorEditable(editor);
     if (!root) return undefined;
 
     const activate = (
@@ -269,18 +258,18 @@ function useHoveredTableTracker(
     ) => {
       const host = findTableHostFromEl(tableEl);
       if (!host) return;
-      const entry = findTablePathByKeyOrElement(editor, host.rawKey);
-      const tableNodeKey =
-        (entry ? nodeKey(editor, entry[1]) : null) ?? host.rawKey;
+      const entry = resolveTableByKeyOrElement(editor, host.rawKey);
+      const tableNodeKey = entry?.key ?? host.rawKey;
       cancelHoverClear();
       const rowEl = target.closest<HTMLTableRowElement>(
         'tr[data-editor-node-key], tr[data-node-key]'
       );
-      const initialHoveredRowKey =
+      const initialHoveredRowKey = (
         rowEl && tableEl.contains(rowEl)
           ? (rowEl.getAttribute('data-editor-node-key') ??
             rowEl.getAttribute('data-node-key'))
-          : null;
+          : null
+      ) as NodeKey | null;
       setHovered((prev) =>
         prev?.tableNodeKey === tableNodeKey &&
         prev.tableEl === tableEl &&
@@ -366,26 +355,19 @@ function useHoveredTableTracker(
       ) {
         return;
       }
-      const sel = selectionGet(editor);
-      if (
-        sel &&
-        'paths' in sel &&
-        Array.isArray(sel.paths) &&
-        sel.paths.length > 1
-      ) {
+      const sel = selectionOf(editor);
+      if (sel?.kind === 'node' && sel.keys.length > 1) {
         const cellKey = target
           .closest<HTMLTableCellElement>(
             'td[data-editor-node-key], th[data-editor-node-key]'
           )
           ?.getAttribute('data-editor-node-key') as NodeKey | null;
-        const cellPath =
-          (cellKey ? nodesGet(editor, cellKey)?.[1] : undefined) ??
-          sel.paths[0];
-        const pt = cellPath ? pointsStart(editor, cellPath) : null;
+        const targetKey = cellKey ?? sel.keys[0];
+        const pt = targetKey
+          ? caretPointForKey(editor, targetKey, false)
+          : null;
         if (pt) {
-          editor.tx((tx) =>
-            tx.setSelection({ anchor: pt, focus: pt, kind: 'text' })
-          );
+          editor.update((tx) => select(tx, pt));
         }
       }
     };
@@ -448,14 +430,14 @@ function useHoveredTableTracker(
 /** Tracks the active hovered or selected table overlay target in the editor. */
 export function useTableActiveOverlay(): TableActiveOverlayState {
   const editor = useOptionalEditor();
-  const editableRoot = useEditorEditableElement();
+  const editableRoot = useTableEditableElement(editor);
   const {
     authoredPreview,
     defaultTableWidth,
     selectedCellCount,
     selectedTableKey,
   } = useEditorSelector(selectActiveTableOverlaySummary, {
-    dependsOn: ['selection', 'structure', 'authored', 'configuration'],
+    dependsOn: ['selection', 'document', 'configuration'],
     equalityFn: (a, b) =>
       a.authoredPreview === b.authoredPreview &&
       a.defaultTableWidth === b.defaultTableWidth &&
@@ -505,15 +487,11 @@ export function useTableActiveOverlay(): TableActiveOverlayState {
         : null;
 
   const activeTableKey = activeDom?.tableNodeKey ?? null;
-  const tableDocVersion = useTableCommitVersion(editor, [
-    'structure',
-    'properties',
-    'replace',
-  ]);
+  const tableDocVersion = useTableCommitVersion(editor, ['document']);
   void tableDocVersion;
   const nextActiveElement =
     editor && activeTableKey
-      ? (findTablePathByKeyOrElement(editor, activeTableKey)?.[0] ?? null)
+      ? (resolveTableByKeyOrElement(editor, activeTableKey)?.element ?? null)
       : null;
   const [stableActiveElement, setStableActiveElement] =
     useState<TableElement | null>(nextActiveElement);

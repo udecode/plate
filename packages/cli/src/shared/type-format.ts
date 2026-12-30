@@ -1,11 +1,11 @@
-import type { EditorJsonValue } from 'platejs';
+import type { Json } from 'platejs';
 
 const CAMEL_BOUNDARY_PATTERN = /([a-z\d])([A-Z])/g;
 const LEADING_DIGIT_PATTERN = /^\d/;
 const NON_IDENTIFIER_PATTERN = /[^A-Z_a-z\d]+/;
 const PROPERTY_NAME_PATTERN = /^[$A-Z_a-z][$\w]*$/;
 
-export const EDITOR_JSON_VALUE_REF_PATTERN = /\bEditorJsonValue\b/;
+export const JSON_VALUE_REF_PATTERN = /\bJson\b/;
 
 export const propertyName = (name: string) =>
   PROPERTY_NAME_PATTERN.test(name) ? name : JSON.stringify(name);
@@ -51,7 +51,7 @@ export const mergeTypeStrings = (types: readonly string[]): string => {
 export const parenthesizeUnion = (value: string) =>
   value.includes(' | ') ? `(${value})` : value;
 
-export const renderJsonLiteralType = (value: EditorJsonValue): string => {
+export const renderJsonLiteralType = (value: Json): string => {
   if (value === null) return 'null';
   if (typeof value === 'boolean' || typeof value === 'number') {
     return String(value);
@@ -61,6 +61,7 @@ export const renderJsonLiteralType = (value: EditorJsonValue): string => {
     return `readonly [${value.map(renderJsonLiteralType).join(', ')}]`;
   }
   const fields = Object.entries(value)
+    .filter((entry): entry is [string, Json] => entry[1] !== undefined)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(
       ([key, item]) =>

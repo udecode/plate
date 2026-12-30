@@ -19,13 +19,17 @@ import {
   createMemoryBlobRemote,
   createSha256Hasher,
 } from 'platejs/labs/workspace';
-import { type Editor, useViewStore } from 'platejs/react';
-import { memoryStorageAdapter } from 'platejs/sync';
+import {
+  slotView,
+  type Editor,
+  type SlotProps,
+  useViewStore,
+} from 'platejs/react';
 import type * as React from 'react';
 
 import { InkDock } from '@/registry/components/editor/ink-dock';
 
-function InkLayerContent(props: { children: React.ReactNode }) {
+function InkLayerContent(props: SlotProps) {
   const tool = useViewStore(InkPlugin, (state) => state.tool);
 
   return (
@@ -37,7 +41,9 @@ function InkLayerContent(props: { children: React.ReactNode }) {
           ? ({ '--ink-cursor': 'none' } as React.CSSProperties)
           : undefined
       }
-    />
+    >
+      {props.children}
+    </InkContent>
   );
 }
 
@@ -54,7 +60,6 @@ export type InkStrokeTextInput = Readonly<{
 export const createInkStrokeBlobStore = (): BlobStore =>
   createBlobStore({
     remote: createMemoryBlobRemote(),
-    storage: memoryStorageAdapter(),
   });
 
 /** Stores `input.payload` in `blobStore`, then binds it to `input.blockId`. */
@@ -100,17 +105,20 @@ export function bindInkStrokeTextSync(
     return { blobUri, bytes, input };
   });
 
-  editor.update({ history: 'skip' }, (tx) => {
-    for (const { blobUri, input } of entries) {
-      inkBindStrokeText(tx, {
-        blobUri,
-        blockId: input.blockId,
-        endMs: input.endMs,
-        startMs: input.startMs,
-        textSnapshot: input.textSnapshot,
-      });
-    }
-  });
+  editor.update(
+    (tx) => {
+      for (const { blobUri, input } of entries) {
+        inkBindStrokeText(tx, {
+          blobUri,
+          blockId: input.blockId,
+          endMs: input.endMs,
+          startMs: input.startMs,
+          textSnapshot: input.textSnapshot,
+        });
+      }
+    },
+    { save: false }
+  );
 
   const stored = Promise.all(
     entries.map(async ({ blobUri, bytes }) => {
@@ -131,14 +139,6 @@ export function bindInkStrokeTextSync(
 
 export const InkKit = [
   InkPlugin,
-  provide(slotFacet, {
-    component: InkDock,
-    name: 'afterEditable',
-    pluginKey: InkPlugin.key,
-  }),
-  provide(slotFacet, {
-    component: InkLayerContent,
-    name: 'wrapContent',
-    pluginKey: InkPlugin.key,
-  }),
+  slotView('afterEditable', InkDock),
+  provide(slotFacet, InkLayerContent, { precedence: 'lowest' }),
 ];

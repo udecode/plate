@@ -8,16 +8,18 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import {
+  boldIsActive,
   boldToggle,
-  focusEditor,
+  italicIsActive,
   italicToggle,
+  underlineIsActive,
   underlineToggle,
 } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import { createTimeline, evaluateEasing } from 'platejs/labs/ink';
 import {
   type AnchorGeometry,
   EditorRoot,
-  resolveAnchorPoint,
   useAnchorGeometryFrame,
   useCreateEditor,
   useEditor,
@@ -27,9 +29,6 @@ import {
   useTimelineFrame,
   useTimelineSelector,
   useTimelineTrack,
-  boldIsActive,
-  italicIsActive,
-  underlineIsActive,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -127,8 +126,8 @@ function placeOverlay(
   ring.style.height = `${box.height}px`;
   ring.style.transform = `translate3d(${box.left}px, ${box.top}px, 0)`;
 
-  const topPoint = resolveAnchorPoint(box, 0, 0);
-  const bottomPoint = resolveAnchorPoint(box, 0, 1);
+  const topPoint = { x: box.left, y: box.top };
+  const bottomPoint = { x: box.left, y: box.top + box.height };
   const preferredX =
     BEATS[index].align === 'end'
       ? box.left + box.width - callout.offsetWidth

@@ -8,10 +8,10 @@
       "path": "./code-block-codemirror.json"
     },
     {
-      "path": "./core.json"
+      "path": "./docx.json"
     },
     {
-      "path": "./docx.json"
+      "path": "./dom.json"
     },
     {
       "path": "./field.json"

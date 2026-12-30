@@ -33,20 +33,19 @@ import {
 } from './values/deserialize-docx-value';
 
 const PROJECTIONS = [
-  { key: 'review', label: 'Review', view: { intent: 'edit' } },
-  { key: 'proposed', label: 'Final', view: { preview: 'proposed' } },
-  { key: 'accepted', label: 'Original', view: { preview: 'accepted' } },
+  { key: 'review', label: 'Review', view: { intent: 'edit', mode: 'all' } },
+  { key: 'proposed', label: 'Final', view: { mode: 'accepted' } },
+  { key: 'accepted', label: 'Original', view: { mode: 'original' } },
 ] as const;
 
 function ProjectionToggle() {
   const editor = useEditor();
-  const active = useEditorSelector(
-    (current) => {
-      const view = authoredView(current);
-      return 'preview' in view ? view.preview : 'review';
-    },
-    { dependsOn: 'authored' }
-  );
+  const active = useEditorSelector((current) => {
+    const view = authoredView(current);
+    if (view.mode === 'accepted') return 'proposed';
+    if (view.mode === 'original') return 'accepted';
+    return 'review';
+  }, {});
 
   return (
     <div

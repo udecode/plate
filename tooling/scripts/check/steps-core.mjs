@@ -2,10 +2,6 @@ import {
   PLATEJS_TEST_SHARD_NAMES,
   PLATEJS_TEST_SHARDS,
 } from '../platejs-test-shards.mjs';
-import {
-  PLITE_BROWSER_SHARDS,
-  shardAffected,
-} from '../plite-browser-shards.mjs';
 import { TEST_SLOW_SHARDS, testSlowShardOf } from '../test-slow-shards.mjs';
 import {
   directPackageTestImporters,
@@ -19,12 +15,10 @@ import {
   selectAffectedBrowserSuites,
 } from './browser-suite-map.mjs';
 import {
-  isPackageCodeOrConfig,
   lintBaselineAffected,
   lintTypeAwareAffected,
   platejsShardAffected,
   platejsShardCommand,
-  turboPackageTestCommand,
 } from './targets.mjs';
 
 const WWW_BROWSER_INFRA_FILES = [
@@ -45,8 +39,6 @@ const WWW_BROWSER_INFRA_FILES = [
   'packages/platejs/src/test/browser-handle/',
   'packages/platejs/src/test/crash-capsule.ts',
   'packages/platejs/src/test/physics.ts',
-  'packages/playwright/src/',
-  'tooling/e2e/playwright/',
 ];
 
 const WWW_BROWSER_DEV_MODE =
@@ -132,7 +124,6 @@ export const steps = [
     reads: [
       'packages/platejs/dist',
       'packages/cli/dist',
-      'packages/playwright/dist',
       'apps/www/.next',
       'apps/www/.source',
       'apps/www/.registry-build',
@@ -175,10 +166,7 @@ export const steps = [
     affected: source,
     // typecheck.mjs cleans leftover .d.ts files under .turbo/entrypoint-types
     // before running bun check -b -i so stale declarations never mask edits.
-    ignoredReads: [
-      'packages/platejs/.turbo/entrypoint-types/',
-      'packages/playwright/.turbo/entrypoint-types/',
-    ],
+    ignoredReads: ['packages/platejs/.turbo/entrypoint-types/'],
     key: [],
     filesOnly: true,
   },
@@ -241,18 +229,27 @@ export const steps = [
       return hit.filter((file) => testSlowShardOf(file)?.id === shard.id);
     },
   })),
-  ...PLITE_BROWSER_SHARDS.map((shard) => ({
-    name: shard.name,
-    cores: 8,
-    // Rebuilding Plate declarations during a shard invalidates its source snapshot.
-    reads: ['packages/platejs/dist'],
-    holds: ['packages/playwright/dist', 'apps/plite/.next', 'apps/plite/out'],
+  {
+    name: 'kernel-browser-gauntlet',
+    cores: 4,
     private: true,
-    run: `node apps/plite/scripts/run-plite-browser.mjs shard ${shard.name}`,
+    run: 'node tooling/gauntlet/kernel/browser/run.mjs',
+    fix: 'Fix the failing kernel or distilled browser law and rerun node tooling/gauntlet/kernel/browser/run.mjs',
+    invariant:
+      'All kernel and distilled black-box browser laws and planted faults pass across Chromium, WebKit, and Firefox.',
     optIn: '--browser',
-    affected: shardAffected(shard),
+    affected: touches(
+      'tooling/gauntlet/kernel/',
+      'packages/platejs/src/kernel/',
+      'packages/platejs/src/core/',
+      'packages/platejs/src/dom/',
+      'packages/platejs/src/react/',
+      'packages/platejs/src/history/',
+      'packages/platejs/src/authored/',
+      'packages/platejs/src/html/'
+    ),
     key: [],
-  })),
+  },
   ...[
     {
       name: 'www-tokens-browser',
@@ -366,26 +363,8 @@ export const steps = [
     key: [],
   })),
   {
-    name: 'test-package-test',
-    cores: 2,
-    private: true,
-    run: turboPackageTestCommand('@platejs/playwright', 2),
-    affected: (files) =>
-      touches(
-        'packages/playwright/',
-        'tooling/device/',
-        'tooling/entrypoints/',
-        'tooling/config/bun-test-shard-preload.mjs',
-        'tooling/scripts/bun-test-shard.mjs',
-        'tooling/scripts/entrypoint-task-runner.mjs',
-        'tooling/scripts/run-entrypoint-package-task.mjs',
-        'tooling/scripts/run-entrypoint-task.mjs'
-      )(files) || files.some((file) => isPackageCodeOrConfig('platejs')(file)),
-    key: [],
-  },
-  {
     name: 'package-tests',
-    partOf: [...PLATEJS_TEST_SHARD_NAMES, 'test-package-test'],
+    partOf: [...PLATEJS_TEST_SHARD_NAMES],
     onlyAffectedFiles: true,
     cores: 2,
     private: true,

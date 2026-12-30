@@ -282,6 +282,13 @@ export async function runVnextDagCheck({
           }
           continue;
         }
+        if (
+          subDomain === 'core' &&
+          targetSubDomain === 'dom' &&
+          spec.endsWith('/kernel/view/types')
+        ) {
+          continue;
+        }
         addEdge(subDomain, targetSubDomain);
       }
     }

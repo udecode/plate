@@ -17,38 +17,34 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type InitialValue,
+  BoldPlugin,
+  type EditorOptions,
   HistoryPlugin,
-  focusEditor,
-  isEditorViewing,
-  persistedGet,
-  scrollEditorIntoView,
-  setEditorViewing,
+  valueOf,
 } from 'platejs';
 import {
-  type AuthoredChangeGroup,
+  type AuthoredChange,
   type AuthoredView,
-  authoredGroupOf,
-  authoredGroups,
+  authoredChange,
+  authoredChanges,
   authoredSetView,
   authoredView,
-  suggestionColorOf,
 } from 'platejs/authored';
-import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
+import { useActiveAuthored, useAuthoredChanges } from 'platejs/authored/react';
 import {
   type SavedComments,
   commentsAnchors,
   commentsGetThreads,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { isHotkey } from 'platejs/dom';
+import { focusEditor, isHotkey, scrollEditorIntoView } from 'platejs/dom';
 import {
-  BoldPlugin,
   EditorRoot,
   useCreateEditor,
   useEditor,
   useEditorSelector,
 } from 'platejs/react';
+import { userColorOf } from 'platejs/sync';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -128,19 +124,23 @@ const MODES = {
   suggesting: {
     icon: <SquarePenIcon />,
     label: 'Suggesting',
-    view: { intent: 'propose' },
+    view: { intent: 'propose', mode: 'all' },
   },
-  editing: { icon: <PenIcon />, label: 'Editing', view: { intent: 'edit' } },
+  editing: {
+    icon: <PenIcon />,
+    label: 'Editing',
+    view: { intent: 'edit', mode: 'all' },
+  },
   viewing: { icon: <EyeIcon />, label: 'Viewing', view: null },
   final: {
     icon: <EyeIcon />,
     label: 'Final preview',
-    view: { preview: 'proposed' },
+    view: { mode: 'accepted' },
   },
   original: {
     icon: <HistoryIcon />,
     label: 'Original preview',
-    view: { preview: 'accepted' },
+    view: { mode: 'original' },
   },
 } satisfies Record<
   string,
@@ -154,9 +154,8 @@ const MODES = {
 type Mode = keyof typeof MODES;
 
 const modeOf = (view: AuthoredView): Mode => {
-  if ('preview' in view) {
-    return view.preview === 'proposed' ? 'final' : 'original';
-  }
+  if (view.mode === 'accepted') return 'final';
+  if (view.mode === 'original') return 'original';
 
   return view.intent === 'propose' ? 'suggesting' : 'editing';
 };
@@ -210,18 +209,22 @@ function useSuggestionReview(frame: HTMLElement | null) {
   const editor = useEditor();
   const userDirectory = useUserDirectory();
   const marginCards = useMarginCards(frame);
-  const { activeId, setActiveId } = useActiveAuthored();
-  const readOnly = useEditorSelector((current) => current.state.readOnly, {
-    dependsOn: 'readOnly',
+  const activeId = useActiveAuthored()?.id ?? null;
+  const setActiveId = React.useCallback(
+    (id: string | null) => {
+      authoredSetView(editor, { activeId: id });
+    },
+    [editor]
+  );
+  const readOnly = useEditorSelector((current) => current.readOnly, {
+    dependsOn: 'configuration',
   });
-  const viewing = useEditorSelector((current) => isEditorViewing(current), {
-    dependsOn: 'readOnly',
+  const viewing = useEditorSelector((current) => current.readOnly, {
+    dependsOn: 'configuration',
   });
   const authoredMode = useEditorSelector(
     (current) => modeOf(authoredView(current)),
-    {
-      dependsOn: 'authored',
-    }
+    {}
   );
   const mode: Mode =
     authoredMode === 'final' || authoredMode === 'original'
@@ -231,16 +234,16 @@ function useSuggestionReview(frame: HTMLElement | null) {
         : authoredMode;
   const isPreview = mode === 'final' || mode === 'original';
 
-  const allGroups = useAuthoredGroups();
+  const allGroups = useAuthoredChanges();
   const [selectedAuthor, setSelectedAuthor] = React.useState<string | null>(
     null
   );
-  const authorId = allGroups.some((group) => group.authorId === selectedAuthor)
+  const authorId = allGroups.some((group) => group.author === selectedAuthor)
     ? selectedAuthor
     : null;
   const activeAuthorId = allGroups.find(
     (group) => group.id === activeId
-  )?.authorId;
+  )?.author;
 
   // Opening another author's card ends the filter, so the bar and the shortcuts
   // always act on the card that is highlighted.
@@ -249,7 +252,7 @@ function useSuggestionReview(frame: HTMLElement | null) {
   }
 
   const groups = authorId
-    ? allGroups.filter((group) => group.authorId === authorId)
+    ? allGroups.filter((group) => group.author === authorId)
     : allGroups;
 
   // The place in the queue outlives the active card, so deciding a suggestion
@@ -258,7 +261,7 @@ function useSuggestionReview(frame: HTMLElement | null) {
   const activeIndex = groups.findIndex((group) => group.id === activeId);
   const index =
     activeIndex !== -1 ? activeIndex : Math.min(lastIndex, groups.length - 1);
-  const current: AuthoredChangeGroup | null = groups[index] ?? null;
+  const current: AuthoredChange | null = groups[index] ?? null;
 
   if (activeIndex !== -1 && activeIndex !== lastIndex) {
     setLastIndex(activeIndex);
@@ -285,9 +288,9 @@ function useSuggestionReview(frame: HTMLElement | null) {
   const canDecide = !readOnly && !viewing && !isPreview && current !== null;
 
   const queueOf = (author: string | null) =>
-    authoredGroups(editor, author ? { authorId: author } : undefined);
+    authoredChanges(editor, author ? { author } : undefined);
 
-  const goTo = (queue: readonly AuthoredChangeGroup[], nextIndex: number) => {
+  const goTo = (queue: readonly AuthoredChange[], nextIndex: number) => {
     const next = queue[nextIndex];
 
     setLastIndex(Math.max(0, nextIndex));
@@ -296,11 +299,7 @@ function useSuggestionReview(frame: HTMLElement | null) {
     const range = next ? firstSuggestionGroupRange(editor, next.id) : null;
 
     if (range) {
-      scrollEditorIntoView(editor, range, {
-        block: 'nearest',
-        scrollMargin: 72,
-        scrollMode: 'if-needed',
-      });
+      void scrollEditorIntoView(editor, range.anchor);
     }
   };
 
@@ -323,13 +322,12 @@ function useSuggestionReview(frame: HTMLElement | null) {
     const { count, filterName, queueAuthorId = null, retry } = options;
 
     if (result.status === 'applied') {
-      const [changeId] = result.ids;
+      const changeId = currentId ?? undefined;
 
       toast(
         formatSuggestionAppliedMessage({
           action,
           count,
-          dropped: result.dropped,
           filterName,
         }),
         {
@@ -344,7 +342,7 @@ function useSuggestionReview(frame: HTMLElement | null) {
                       return;
                     }
 
-                    const restored = authoredGroupOf(editor, changeId);
+                    const restored = authoredChange(editor, changeId);
                     const queue = queueOf(queueAuthorId);
 
                     goTo(
@@ -501,8 +499,8 @@ function SuggestionShell({
       {current && !isPreview && current.id !== activeId && (
         <style>
           {buildActiveSuggestionCss({
-            colorSlot: suggestionColorOf(current.authorId, {
-              userId: editor.userId,
+            colorSlot: userColorOf(current.author, {
+              self: editor.userId,
             }),
             groupId: current.id,
             scopeAttr: 'data-suggestion-review-scope',
@@ -693,6 +691,13 @@ function DecisionButtons({
   );
 }
 
+const setEditorReadOnly = (
+  editor: ReturnType<typeof useEditor>,
+  readOnly: boolean
+) => {
+  editor.readOnly = readOnly;
+};
+
 function ModeMenu({ expanded, mode }: { expanded: boolean; mode: Mode }) {
   const editor = useEditor();
   const [open, setOpen] = React.useState(false);
@@ -719,8 +724,8 @@ function ModeMenu({ expanded, mode }: { expanded: boolean; mode: Mode }) {
         className="min-w-44"
         onFinalFocus={(event) => {
           event.preventDefault();
-          if (!isEditorViewing(editor) && 'intent' in authoredView(editor)) {
-            focusEditor(editor, { preventScroll: true });
+          if (!editor.readOnly && 'intent' in authoredView(editor)) {
+            focusEditor(editor);
           }
         }}
       >
@@ -729,11 +734,11 @@ function ModeMenu({ expanded, mode }: { expanded: boolean; mode: Mode }) {
             const next = value as Mode;
 
             if (next === 'viewing') {
-              setEditorViewing(editor, true);
+              setEditorReadOnly(editor, true);
 
               return;
             }
-            setEditorViewing(editor, false);
+            setEditorReadOnly(editor, false);
             const targetView = MODES[next].view;
 
             if (targetView) authoredSetView(editor, targetView);
@@ -771,7 +776,7 @@ function ReviewOptionsMenu({ review }: { review: SuggestionReview }) {
   const counts = new Map<string, number>();
 
   for (const group of allGroups) {
-    counts.set(group.authorId, (counts.get(group.authorId) ?? 0) + 1);
+    counts.set(group.author, (counts.get(group.author) ?? 0) + 1);
   }
 
   const scope = authorId ? ` by ${nameOf(authorId)}` : '';
@@ -835,24 +840,25 @@ function ReviewOptionsMenu({ review }: { review: SuggestionReview }) {
 
 function ProjectionToggle() {
   const editor = useEditor();
-  const projection = useEditorSelector(
-    (current) => {
-      const view = authoredView(current);
+  const projection = useEditorSelector((current) => {
+    const view = authoredView(current);
 
-      return view.preview ?? 'markup';
-    },
-    { dependsOn: 'authored' }
-  );
+    if (view.mode === 'accepted') return 'proposed';
+    if (view.mode === 'original') return 'accepted';
+    return 'markup';
+  }, {});
 
   return (
     <ToggleGroup
       aria-label="Document projection"
       className="h-8 rounded-lg bg-muted p-0.5"
       onValueChange={(value) => {
-        if (value === 'accepted' || value === 'proposed') {
-          authoredSetView(editor, { preview: value });
+        if (value === 'accepted') {
+          authoredSetView(editor, { mode: 'original' });
+        } else if (value === 'proposed') {
+          authoredSetView(editor, { mode: 'accepted' });
         } else if (value === 'markup') {
-          authoredSetView(editor, { intent: 'edit' });
+          authoredSetView(editor, { intent: 'edit', mode: 'all' });
         }
       }}
       size="sm"
@@ -882,7 +888,7 @@ export function SuggestionWorkspace({
   tools,
 }: {
   'aria-label': string;
-  createDocument: () => InitialValue;
+  createDocument: () => EditorOptions['initialValue'];
   tools?: React.ReactNode;
 }) {
   const [initialValue] = React.useState(createDocument);
@@ -892,9 +898,13 @@ export function SuggestionWorkspace({
     userId: suggestionUserId,
   });
 
+  React.useLayoutEffect(() => {
+    authoredSetView(editor, { intent: 'propose' });
+  }, [editor]);
+
   return (
     <UserDirectoryProvider initialUsers={suggestionUsers}>
-      <EditorRoot authored={{ intent: 'propose' }} editor={editor}>
+      <EditorRoot editor={editor}>
         <SuggestionShell aria-label={ariaLabel} tools={tools} />
       </EditorRoot>
     </UserDirectoryProvider>
@@ -949,7 +959,7 @@ export function SuggestionViewTab() {
 
 type SuggestionSnapshot = {
   comments: SavedComments | null;
-  document: InitialValue;
+  document: EditorOptions['initialValue'];
 };
 
 export function SuggestionPersistenceTab() {
@@ -972,13 +982,13 @@ export function SuggestionPersistenceTab() {
     [loaded]
   );
 
+  React.useLayoutEffect(() => {
+    authoredSetView(editor, { intent: 'propose' });
+  }, [editor]);
+
   return (
     <UserDirectoryProvider initialUsers={suggestionUsers}>
-      <EditorRoot
-        key={editor.id}
-        authored={{ intent: 'propose' }}
-        editor={editor}
-      >
+      <EditorRoot key={editor.id} editor={editor}>
         <SuggestionShell
           aria-label="Saved suggestions document"
           tools={
@@ -994,7 +1004,7 @@ export function SuggestionPersistenceTab() {
                         anchors: commentsAnchors(editor),
                         threads: commentsGetThreads(editor),
                       },
-                      document: persistedGet(editor),
+                      document: valueOf(editor),
                     })
                   );
                   toast('Snapshot saved with its suggestions and replies.', {

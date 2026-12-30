@@ -1,5 +1,5 @@
 import type { InkCopy, InkMark, InkPassage } from '..';
-import { nodesById, type Descendant, type Editor } from '../../core';
+import type { Editor, NodeJSON } from '../../core';
 import type {
   InkImagesOptions,
   InkPassageImages,
@@ -23,6 +23,7 @@ import {
   type PreparedPassageMark,
   voidLabelOf,
 } from '../lib/inkPassageScene.internal';
+import { findBlockById } from '../lib/inkRecords.internal';
 import {
   SUBFRAME_DIVIDER_PX,
   drawCapturedPassage,
@@ -74,7 +75,7 @@ type OffscreenCtx = {
 
 const voidLiveOf = (
   schema: Editor['state']['schema'],
-  node: Descendant,
+  node: NodeJSON,
   element: Element,
   origin: InkLayerOrigin
 ): InkLiveBlock | undefined => {
@@ -297,7 +298,7 @@ const measureOffscreenBlock = (
 
 const captureVoidMedia = (
   element: Element,
-  node: Descendant,
+  node: NodeJSON,
   doc: Document,
   box: InkLiveBlock['box'],
   blockOrigin: InkLayerOrigin,
@@ -436,7 +437,7 @@ const capturePassage = (
 
   const read = createBaseInkRead(view);
   const blockId = passage.block;
-  const holder = nodesById(view, blockId);
+  const holder = findBlockById(view, blockId);
   const element = holder
     ? resolveInkDOMNode(view, holder.key, holder.path)
     : null;
@@ -461,7 +462,7 @@ const capturePassage = (
       copyIndex: number,
       primaryIndex: number
     ): InkLiveBlock | undefined => {
-      const sibling = nodesById(view, copy.block);
+      const sibling = findBlockById(view, copy.block);
       const siblingEl =
         sibling && resolveInkDOMNode(view, sibling.key, sibling.path);
 

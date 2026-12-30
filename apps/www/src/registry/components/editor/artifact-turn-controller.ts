@@ -1,11 +1,11 @@
 'use client';
 
 import {
-  createView,
-  type EditorDocumentValue,
-  type PluginReference,
-  valueGet,
+  type DocumentJSON,
+  getPluginStore,
   hasPlugin,
+  type Plugin,
+  valueOf,
 } from 'platejs';
 import { decideChange, writeProposal } from 'platejs/ai';
 import {
@@ -38,8 +38,7 @@ import {
   authoredWithdraw,
 } from 'platejs/authored';
 import { createEditor, type Editor } from 'platejs/react';
-import type { SyncApi } from 'platejs/sync';
-import { useSyncApi } from 'platejs/sync/react';
+import { SyncPlugin, syncStatus } from 'platejs/sync';
 import * as React from 'react';
 
 import {
@@ -278,7 +277,7 @@ const targetTokensMatch = (a: string, b: string): boolean => {
 };
 
 function inferTargetBlockId(
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   targets: readonly ArtifactBlockTarget[],
   prompt: string,
   artifactTitle?: string
@@ -342,13 +341,10 @@ const createDetachedEditorSlot = (
   };
 };
 
-const isInitialSyncPending = (syncApi: SyncApi): boolean => {
-  const status = syncApi.status();
-  return (
-    status.connection === 'opening' ||
-    status.connection === 'connecting' ||
-    (status.connection === 'connected' && status.version === null)
-  );
+const isInitialSyncPending = (editor: Editor): boolean => {
+  if (!hasPlugin(editor, SyncPlugin)) return false;
+  const status = syncStatus(editor);
+  return status.connection === 'loading' || status.connection === 'joining';
 };
 
 /**
@@ -364,7 +360,7 @@ export function useArtifactTurnController({
   userId,
 }: Readonly<{
   agentId: string;
-  extraPlugins?: readonly PluginReference[];
+  extraPlugins?: readonly Plugin[];
   onSubmitTurn: AgentTurnHandler;
   store: ArtifactWorkspaceStore;
   streamIntervalMs: number;
@@ -376,16 +372,11 @@ export function useArtifactTurnController({
     () => store.getSnapshot().activeEditor,
     () => null
   );
-  const activeSyncApi = useSyncApi(activeEditor);
-  const syncApiByEditorRef = React.useRef(new WeakMap<Editor, SyncApi>());
   const syncWaitersRef = React.useRef(new Set<() => void>());
 
   React.useLayoutEffect(() => {
-    if (activeEditor && activeSyncApi) {
-      syncApiByEditorRef.current.set(activeEditor, activeSyncApi);
-    }
     for (const wake of syncWaitersRef.current) wake();
-  }, [activeEditor, activeSyncApi]);
+  }, [activeEditor]);
 
   const stopTurn = React.useCallback((reason: ArtifactTurnStopReason) => {
     const { current } = turnRef;
@@ -441,14 +432,8 @@ export function useArtifactTurnController({
         : null;
     };
 
-    const getBoundActiveSyncApi = (editor: Editor): SyncApi | null => {
-      const snap = store.getSnapshot();
-      return (
-        (snap.activeEditor === editor ? snap.activeSyncApi : null) ??
-        syncApiByEditorRef.current.get(editor) ??
-        null
-      );
-    };
+    const getBoundActiveSyncApi = (editor: Editor): Editor | null =>
+      hasPlugin(editor, SyncPlugin) ? editor : null;
 
     const { activeModality } = derived;
     const artifact = active;
@@ -459,16 +444,16 @@ export function useArtifactTurnController({
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (signal.aborted) return;
         const editor = getBoundActiveEditor();
-        if (!editor) return;
-        const syncApi = getBoundActiveSyncApi(editor);
-        if (!syncApi || !isInitialSyncPending(syncApi)) return;
+        if (!editor || !isInitialSyncPending(editor)) return;
 
         const outcome = await new Promise<'aborted' | 'remounted' | 'settled'>(
           (resolve) => {
             let done = false;
+            let unsubSync: (() => void) | undefined;
             const finish = (next: 'aborted' | 'remounted' | 'settled') => {
               if (done) return;
               done = true;
+              unsubSync?.();
               signal.removeEventListener('abort', onAbort);
               syncWaitersRef.current.delete(onEditorUpdate);
               resolve(next);
@@ -480,14 +465,10 @@ export function useArtifactTurnController({
             };
             signal.addEventListener('abort', onAbort, { once: true });
             syncWaitersRef.current.add(onEditorUpdate);
-            syncApi.whenSynced().then(
-              () => finish('settled'),
-              () => {
-                if (signal.aborted) finish('aborted');
-                else if (getBoundActiveEditor() !== editor) finish('remounted');
-                else finish('settled');
-              }
-            );
+            unsubSync = getPluginStore(editor, SyncPlugin).subscribe(() => {
+              if (!isInitialSyncPending(editor)) finish('settled');
+            });
+            if (!isInitialSyncPending(editor)) finish('settled');
           }
         );
 
@@ -495,7 +476,7 @@ export function useArtifactTurnController({
       }
     };
 
-    const resolveTarget = (doc: EditorDocumentValue) => {
+    const resolveTarget = (doc: DocumentJSON) => {
       const targets = activeModality ? [] : listTargets(doc);
       const preferredBlockId = activeModality
         ? undefined
@@ -520,7 +501,7 @@ export function useArtifactTurnController({
     );
 
     const preSyncDoc =
-      (initialLiveEditor ? valueGet(initialLiveEditor) : undefined) ??
+      (initialLiveEditor ? valueOf(initialLiveEditor) : undefined) ??
       snapshot.docs[artifact.id] ??
       artifact.document;
     let target = waitingForSync ? null : resolveTarget(preSyncDoc);
@@ -584,7 +565,7 @@ export function useArtifactTurnController({
     const latestSnapshot = store.getSnapshot();
     const liveEditor = getBoundActiveEditor();
     const initialDoc =
-      (liveEditor ? valueGet(liveEditor) : undefined) ??
+      (liveEditor ? valueOf(liveEditor) : undefined) ??
       latestSnapshot.docs[artifact.id] ??
       artifact.document;
     target = resolveTarget(initialDoc);
@@ -624,15 +605,14 @@ export function useArtifactTurnController({
           : []
       );
       if (superseded.length > 0) {
-        createView(liveEditor, { authorId: agentId }).update((tx) => {
-          tx.history.skip();
-          authoredWithdraw(tx, superseded);
-        });
+        for (const change of superseded) {
+          authoredWithdraw(liveEditor, change.id);
+        }
       }
     }
 
     const currentDoc =
-      (liveEditor ? valueGet(liveEditor) : undefined) ?? initialDoc;
+      (liveEditor ? valueOf(liveEditor) : undefined) ?? initialDoc;
     const before = activeModality
       ? ''
       : (listTargets(currentDoc).find((item) => item.id === target.id)?.text ??
@@ -699,7 +679,7 @@ export function useArtifactTurnController({
     let editedDocument = false;
     const preTurnChangeIds = new Set<string>();
     if (liveEditor && hasPlugin(liveEditor, AuthoredPlugin)) {
-      for (const item of authoredChanges(liveEditor).items) {
+      for (const item of authoredChanges(liveEditor)) {
         preTurnChangeIds.add(item.id);
       }
     }
@@ -728,7 +708,7 @@ export function useArtifactTurnController({
       const hasChange = spans.some((span) => span.kind !== 'equal');
       if (!hasChange && !editedDocument) return true;
       const targetEditor = getOrCreateTargetEditor();
-      if (canonicalizeWorkspaceJson(valueGet(targetEditor)) !== fingerprint) {
+      if (canonicalizeWorkspaceJson(valueOf(targetEditor)) !== fingerprint) {
         stopTurn('edited');
         return false;
       }
@@ -741,7 +721,7 @@ export function useArtifactTurnController({
       });
       if (!wrote) return true;
       if (hasChange) editedDocument = true;
-      const updated = valueGet(targetEditor);
+      const updated = valueOf(targetEditor);
       fingerprint = canonicalizeWorkspaceJson(updated);
       if (detachedSlot.peek()) {
         store.setDoc(artifact.id, structuredClone(updated), {
@@ -798,7 +778,7 @@ export function useArtifactTurnController({
     const finalizeDetached = () => {
       const detached = detachedSlot.consume();
       if (!detached) return;
-      const finalValue = structuredClone(valueGet(detached));
+      const finalValue = structuredClone(valueOf(detached));
       store.setDoc(artifact.id, finalValue);
       detached.destroy();
     };
@@ -825,8 +805,8 @@ export function useArtifactTurnController({
       const boundEditor = getBoundActiveEditor();
       const detachedEditor = detachedSlot.peek();
       const stopDoc =
-        (boundEditor ? valueGet(boundEditor) : undefined) ??
-        (detachedEditor ? valueGet(detachedEditor) : undefined) ??
+        (boundEditor ? valueOf(boundEditor) : undefined) ??
+        (detachedEditor ? valueOf(detachedEditor) : undefined) ??
         store.getSnapshot().docs[artifact.id] ??
         artifact.document;
       finalizeDetached();
@@ -853,7 +833,7 @@ export function useArtifactTurnController({
       const syncedEditor = getBoundActiveEditor();
       if (syncedEditor && hasPlugin(syncedEditor, AuthoredPlugin)) {
         const readNewServerChangeIds = (): string[] => {
-          const { items } = authoredChanges(syncedEditor);
+          const items = authoredChanges(syncedEditor);
           const present = items
             .map((item) => item.id)
             .filter((id) => !preTurnChangeIds.has(id));
@@ -913,9 +893,17 @@ export function useArtifactTurnController({
 
     if (editedDocument && !activeModality && serverRoomChangeIds.length === 0) {
       const liveOrDetached = getBoundActiveEditor() ?? detachedSlot.peek();
+      const hasNewLedgerChanges = Boolean(
+        liveOrDetached &&
+        hasPlugin(liveOrDetached, AuthoredPlugin) &&
+        authoredChanges(liveOrDetached).some(
+          (item) => !preTurnChangeIds.has(item.id)
+        )
+      );
       if (
         liveOrDetached &&
-        canonicalizeWorkspaceJson(valueGet(liveOrDetached)) ===
+        !hasNewLedgerChanges &&
+        canonicalizeWorkspaceJson(valueOf(liveOrDetached)) ===
           initialFingerprint
       ) {
         editedDocument = false;
@@ -942,7 +930,7 @@ export function useArtifactTurnController({
     ) {
       status = 'review';
     }
-    const finalDoc = structuredClone(valueGet(targetEditor));
+    const finalDoc = structuredClone(valueOf(targetEditor));
     finalizeDetached();
     store.patchTurn(
       messageId,
@@ -992,7 +980,7 @@ export function useArtifactTurnController({
         derived.allDocArtifacts.find(
           (item) => item.id === message.turn?.artifactId
         ) ?? active;
-      const nextDoc = structuredClone(valueGet(editor));
+      const nextDoc = structuredClone(valueOf(editor));
       store.setDoc(targetArtifact.id, nextDoc, { markDirty: true });
       store.patchTurn(message.id, {
         status: action === 'accept' ? 'approved' : 'rejected',

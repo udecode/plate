@@ -1,7 +1,7 @@
 import type React from 'react';
 import type { RefObject } from 'react';
 
-import type { Editor } from '../../../core';
+import { type Editor, hasEdits } from '../../../core';
 import {
   type ChromeMarginInsets,
   MAX_LAYOUT_INTROSPECTION_ITERS,
@@ -28,7 +28,8 @@ export function attachChromeBandObservers({
 }): () => void {
   const doc = breaksEl.ownerDocument;
   const win = doc.defaultView;
-  if (win?.matchMedia?.('print')?.matches) return NOOP;
+  const isPrint = () => Boolean(win?.matchMedia?.('print')?.matches);
+  if (isPrint()) return NOOP;
 
   let disposed = false;
   let rafId: number | null = null;
@@ -36,7 +37,7 @@ export function attachChromeBandObservers({
   let mutObs: MutationObserver | null = null;
 
   const measureNow = () => {
-    if (disposed || measuring || win?.matchMedia?.('print')?.matches) return;
+    if (disposed || measuring || isPrint()) return;
     if (epochRef.current.changes >= MAX_LAYOUT_INTROSPECTION_ITERS) return;
     const headers = breaksEl.querySelectorAll<HTMLElement>(
       '[data-editor-page-header]'
@@ -97,14 +98,7 @@ export function attachChromeBandObservers({
   };
 
   const scheduleMeasure = () => {
-    if (
-      disposed ||
-      measuring ||
-      rafId !== null ||
-      win?.matchMedia?.('print')?.matches
-    ) {
-      return;
-    }
+    if (disposed || measuring || rafId !== null || isPrint()) return;
     if (win?.requestAnimationFrame) {
       rafId = win.requestAnimationFrame(() => {
         rafId = null;
@@ -167,14 +161,17 @@ export function attachChromeBandObservers({
 
   const unsub = editor
     ? editor.subscribe((c) => {
-        if (c.docChanged) resetAndMeasure();
+        if (hasEdits(c)) resetAndMeasure();
       })
     : NOOP;
-  for (const ev of ['input', 'keydown', 'pointerdown'] as const) {
-    breaksEl.addEventListener(ev, resetEpoch, true);
-  }
-  win?.addEventListener('resize', resetAndMeasure);
-  doc.fonts?.addEventListener?.('loadingdone', resetAndMeasure);
+  const resetEvents = ['input', 'keydown', 'pointerdown'] as const;
+  const toggleListeners = (bind: boolean) => {
+    const fn = bind ? 'addEventListener' : 'removeEventListener';
+    for (const ev of resetEvents) breaksEl[fn](ev, resetEpoch, true);
+    win?.[fn]('resize', resetAndMeasure);
+    doc.fonts?.[fn]?.('loadingdone', resetAndMeasure);
+  };
+  toggleListeners(true);
   syncBands();
   measureNow();
 
@@ -185,10 +182,6 @@ export function attachChromeBandObservers({
     mutObs?.disconnect();
     resizeObs?.disconnect();
     observed.clear();
-    for (const ev of ['input', 'keydown', 'pointerdown'] as const) {
-      breaksEl.removeEventListener(ev, resetEpoch, true);
-    }
-    win?.removeEventListener('resize', resetAndMeasure);
-    doc.fonts?.removeEventListener?.('loadingdone', resetAndMeasure);
+    toggleListeners(false);
   };
 }

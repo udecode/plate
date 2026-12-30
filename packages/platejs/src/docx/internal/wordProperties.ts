@@ -5,8 +5,8 @@ import type {
   DocxTableCell,
   DocxTableRow,
   DocxTabStop,
-} from './docxMappingTypes.internal';
-import { parsePositiveTwipsPx, pixelToTwip, twipToPixel } from './units';
+} from './docxCodec';
+import { pixelToTwip, twipToPixel } from './units';
 import {
   decodeRows,
   type DocxRow,
@@ -68,9 +68,7 @@ const readWordHighlight = (
   return hex ? colorValue(hex) : UNSUPPORTED_COLOR;
 };
 
-export const toggleState = (
-  element: XmlElement | undefined
-): boolean | undefined =>
+const toggleState = (element: XmlElement | undefined): boolean | undefined =>
   element ? !isToggleDisabled(wordAttr(element, 'val')) : undefined;
 
 export type PartialRunFormat = {
@@ -205,6 +203,8 @@ export const readRunPr = (parent: XmlElement | undefined): PartialRunFormat => {
   const out = decodeRows(runRows, parent, {});
   const vanish = toggleState(wordChild(parent, 'vanish'));
   const webHidden = toggleState(wordChild(parent, 'webHidden'));
+  if (vanish !== undefined) out.vanish = vanish;
+  if (webHidden !== undefined) out.webHidden = webHidden;
   if (vanish !== undefined || webHidden !== undefined) {
     out.hidden = Boolean(vanish || webHidden);
   }
@@ -296,138 +296,69 @@ type RowFormat = {
   header?: boolean;
   minHeightPx?: number;
 };
-const rowRows: ReadonlyArray<DocxRow<RowFormat, RowFormat>> = [
+const rowRows: ReadonlyArray<DocxRow<Record<string, never>, RowFormat>> = [
   [
     'trHeight',
-    (node, out) => {
-      const rule = wordAttr(node, 'hRule')?.toLowerCase();
-      if (rule === 'auto') return;
-      out.minHeightPx = parsePositiveTwipsPx(wordAttr(node, 'val'));
-      out.exact = rule === 'exact' && out.minHeightPx !== undefined;
-    },
+    null,
     ({ minHeightPx }, tag) =>
       minHeightPx === undefined
         ? undefined
         : el(tag, { 'w:hRule': 'atLeast', 'w:val': pixelToTwip(minHeightPx) }),
   ],
-  [
-    'cantSplit',
-    (node, out) => {
-      out.cantSplit = toggleState(node);
-    },
-    (v, tag) => (v.cantSplit ? el(tag) : undefined),
-  ],
-  [
-    'tblHeader',
-    (_, out) => {
-      out.header = true;
-    },
-    (v, tag) => (v.header ? el(tag) : undefined),
-  ],
+  ['cantSplit', null, (v, tag) => (v.cantSplit ? el(tag) : undefined)],
+  ['tblHeader', null, (v, tag) => (v.header ? el(tag) : undefined)],
 ];
-export const readRowPr = (parent: XmlElement | undefined) =>
-  decodeRows(rowRows, parent, {});
 export const writeRowPr = (
   { cantSplit, header }: Pick<DocxTableRow, 'cantSplit' | 'header'>,
   minHeightPx: number | undefined
 ) => encodeRows(rowRows, { cantSplit, header, minHeightPx });
 
 type CellGeometry = { colSpan?: number; merge?: 'continue' | 'restart' };
-const spanRows: ReadonlyArray<DocxRow<CellGeometry, CellGeometry>> = [
+const spanRows: ReadonlyArray<DocxRow<Record<string, never>, CellGeometry>> = [
   [
     'gridSpan',
-    (node, out) => {
-      const n = Number(wordAttr(node, 'val'));
-      if (Number.isInteger(n) && n > 1) out.colSpan = n;
-    },
+    null,
     (v, tag) =>
       v.colSpan && v.colSpan > 1 ? valueXml(tag, v.colSpan) : undefined,
   ],
-  [
-    'vMerge',
-    (node, out) => {
-      out.merge = wordAttr(node, 'val') === 'restart' ? 'restart' : 'continue';
-    },
-    (v, tag) => valueXml(tag, v.merge),
-  ],
+  ['vMerge', null, (v, tag) => valueXml(tag, v.merge)],
 ];
-export const readCellSpan = (parent: XmlElement | undefined) =>
-  decodeRows(spanRows, parent, {});
 export const writeCellSpan = (colSpan: number, merge?: CellGeometry['merge']) =>
   encodeRows(spanRows, { colSpan, merge });
 
-type CellFormat = {
-  shading?: WordColor;
-  verticalAlign?: DocxTableCell['verticalAlign'];
-};
 const cellRows: ReadonlyArray<
-  DocxRow<CellFormat, Pick<DocxTableCell, 'backgroundColor' | 'verticalAlign'>>
+  DocxRow<
+    Record<string, never>,
+    Pick<DocxTableCell, 'backgroundColor' | 'verticalAlign'>
+  >
 > = [
   [
     'shd',
-    (node, out) => {
-      out.shading = readWordShading(node);
-    },
+    null,
     (v, tag) =>
       v.backgroundColor
         ? el(tag, { 'w:fill': v.backgroundColor, 'w:val': 'clear' })
         : undefined,
   ],
-  [
-    'vAlign',
-    (node, out) => {
-      const val = wordAttr(node, 'val')?.trim().toLowerCase();
-      if (val === 'top' || val === 'center' || val === 'bottom') {
-        out.verticalAlign = val;
-      }
-    },
-    (v, tag) => valueXml(tag, v.verticalAlign),
-  ],
+  ['vAlign', null, (v, tag) => valueXml(tag, v.verticalAlign)],
 ];
-export const readCellPr = (
-  parent: XmlElement | undefined,
-  row: WordColor,
-  table: WordColor
-) => {
-  const { shading, verticalAlign } = decodeRows(cellRows, parent, {});
-  const effective =
-    shading && shading.kind !== 'unset'
-      ? shading
-      : row.kind !== 'unset'
-        ? row
-        : table;
-  return {
-    backgroundColor:
-      effective.kind === 'value' ? `#${effective.hex}` : undefined,
-    inherited: shading?.kind !== 'unsupported' && row.kind !== 'unsupported',
-    unsupported: effective.kind === 'unsupported',
-    verticalAlign,
-  };
-};
 export const writeCellPr = (
   backgroundColor: string | undefined,
   verticalAlign: DocxTableCell['verticalAlign']
 ) => encodeRows(cellRows, { backgroundColor, verticalAlign });
 
 const tableRows: ReadonlyArray<
-  DocxRow<{ marginLeftPx?: number }, { marginLeftPx?: number }>
+  DocxRow<Record<string, never>, { marginLeftPx?: number }>
 > = [
   [
     'tblInd',
-    (node, out) => {
-      const type = wordAttr(node, 'type')?.toLowerCase();
-      if (!type || type === 'dxa') {
-        out.marginLeftPx = parsePositiveTwipsPx(wordAttr(node, 'w'));
-      }
-    },
+    null,
     ({ marginLeftPx }, tag) =>
       marginLeftPx !== undefined && marginLeftPx > 0
         ? el(tag, { 'w:w': pixelToTwip(marginLeftPx), 'w:type': 'dxa' })
         : undefined,
   ],
 ];
-export const readTblIndPx = (parent: XmlElement | undefined) =>
-  decodeRows(tableRows, parent, {}).marginLeftPx;
 export const writeTableIndent = (marginLeftPx: number | undefined) =>
   encodeRows(tableRows, { marginLeftPx });
 

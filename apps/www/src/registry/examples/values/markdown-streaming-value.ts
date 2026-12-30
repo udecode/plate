@@ -1,13 +1,15 @@
 import {
-  type Descendant,
+  type DocumentJSON,
   type Editor as PlateEditor,
-  type EditorDocumentValue,
   type ElementNode,
-  type NodeKey,
   isElementNode,
-  childrenGet,
-  nodesReplaceChildren,
-  valueReplace,
+  type NodeJSON,
+  type NodeKey,
+  point,
+  replace,
+  rootsReplace,
+  valueOf,
+  widthOf,
 } from 'platejs';
 import type {
   MarkdownSliceParseResult,
@@ -168,7 +170,7 @@ type Stream = {
 
 type LiveAdapterState = {
   keys: NodeKey[];
-  nodes: readonly Descendant[];
+  nodes: readonly NodeJSON[];
   rowKeys: NodeKey[];
   stream: MarkdownStream | null;
 };
@@ -187,13 +189,13 @@ export const toChunks = (source: string, chunkSize: number) => {
 
 const snapshotNodes = (
   snap: MarkdownStreamSnapshot | MarkdownSliceParseResult
-): readonly Descendant[] => {
+): readonly NodeJSON[] => {
   if (!snap.ok) return [];
 
   return 'slice' in snap ? snap.slice.content : snap.nodes;
 };
 
-const toBlocks = (nodes: readonly Descendant[]) =>
+const toBlocks = (nodes: readonly NodeJSON[]) =>
   nodes.filter((node): node is ElementNode => isElementNode(node));
 
 const emptyAdapter = (): LiveAdapterState => ({
@@ -236,7 +238,7 @@ export function useMarkdownStreamPlayer({
   );
   const [status, setStatus] = useState<StreamStatus>('finished');
   const [error, setError] = useState<string | null>(null);
-  const [staticDocument, setStaticDocument] = useState<EditorDocumentValue>();
+  const [staticDocument, setStaticDocument] = useState<DocumentJSON>();
   const streamRef = useRef<Stream | null>(null);
   const liveAdapter = useRef<LiveAdapterState>(emptyAdapter());
   const pausedRef = useRef(false);
@@ -301,9 +303,12 @@ export function useMarkdownStreamPlayer({
 
   const reset = () => {
     cancel();
-    editor.update({ history: 'skip' }, (tx) => {
-      valueReplace(tx, { children: [] });
-    });
+    editor.update(
+      (tx) => {
+        rootsReplace(tx, undefined, []);
+      },
+      { save: false }
+    );
     setStaticDocument(undefined);
     liveAdapter.current = emptyAdapter();
     setPosition(0);
@@ -798,15 +803,34 @@ function sameElementProps(a: ElementNode, b: ElementNode): boolean {
   return true;
 }
 
+function childKeysOf(
+  editor: PlateEditor,
+  nodes: readonly NodeJSON[],
+  startOffset: number,
+  depth: number
+): NodeKey[] {
+  const keys: NodeKey[] = [];
+  let pos = startOffset;
+
+  for (const child of nodes) {
+    const entry = editor.doc.resolve(point(pos + 1))[depth];
+    if (entry) keys.push(entry.key);
+    pos += widthOf(editor.state, child);
+  }
+
+  return keys;
+}
+
 // Reconcile from frozen === object identity on committed blocks and table rows,
 // verifying anchored NodeKeys so concurrent edits never mutate the wrong block.
 function applyStreamSnapshot(
   editor: PlateEditor,
   prev: LiveAdapterState,
   owner: MarkdownStream,
-  nodes: readonly Descendant[]
+  nodes: readonly NodeJSON[]
 ): LiveAdapterState {
-  const currentChildren = childrenGet(editor);
+  const currentChildren = valueOf(editor).children;
+  const currentKeys = childKeysOf(editor, currentChildren, 0, 0);
   let start = 0;
 
   if (prev.stream === owner) {
@@ -814,7 +838,7 @@ function applyStreamSnapshot(
       start < nodes.length &&
       start < currentChildren.length &&
       prev.nodes[start] === nodes[start] &&
-      editor.key(currentChildren[start]) === prev.keys[start]
+      currentKeys[start] === prev.keys[start]
     ) {
       start += 1;
     }
@@ -831,11 +855,18 @@ function applyStreamSnapshot(
     start === nodes.length - 1 &&
     currentChildren.length === nodes.length &&
     currentChildren.length === prev.keys.length &&
-    editor.key(currentChildren[start]) === prev.keys[start]
+    currentKeys[start] === prev.keys[start]
   ) {
     const prevBlock = prev.nodes[start];
     const nextBlock = nodes[start];
     const currentBlock = currentChildren[start];
+    let blockStart = 0;
+    for (let i = 0; i < start; i += 1) {
+      blockStart += widthOf(editor.state, currentChildren[i]);
+    }
+    const currentRowKeys = isElementNode(currentBlock)
+      ? childKeysOf(editor, currentBlock.children, blockStart + 1, 1)
+      : [];
 
     if (
       isElementNode(prevBlock) &&
@@ -844,9 +875,7 @@ function applyStreamSnapshot(
       sameElementProps(prevBlock, nextBlock) &&
       currentBlock.type === nextBlock.type &&
       currentBlock.children.length === prev.rowKeys.length &&
-      prev.rowKeys.every(
-        (key, index) => editor.key(currentBlock.children[index]) === key
-      )
+      prev.rowKeys.every((key, index) => currentRowKeys[index] === key)
     ) {
       let rowStart = 0;
 
@@ -864,12 +893,23 @@ function applyStreamSnapshot(
           rowStart < currentBlock.children.length ||
           nextBlock.children.length > rowStart
         ) {
-          editor.update({ history: 'skip' }, (tx) => {
-            nodesReplaceChildren(tx, nextBlock.children.slice(rowStart), {
-              at: [start],
-              index: rowStart,
-            });
-          });
+          let rowOffset = blockStart + 1;
+          for (let i = 0; i < rowStart; i += 1) {
+            rowOffset += widthOf(editor.state, currentBlock.children[i]);
+          }
+          const blockEnd = blockStart + widthOf(editor.state, currentBlock) - 1;
+          editor.update(
+            (tx) => {
+              replace(
+                tx,
+                rowOffset,
+                blockEnd,
+                undefined,
+                nextBlock.children.slice(rowStart)
+              );
+            },
+            { save: false }
+          );
         }
       }
     }
@@ -877,24 +917,45 @@ function applyStreamSnapshot(
 
   if (!updatedTableInPlace) {
     if (start === 0) {
-      editor.update({ history: 'skip' }, (tx) => {
-        valueReplace(tx, { children: nodes });
-      });
+      editor.update(
+        (tx) => {
+          rootsReplace(tx, undefined, nodes);
+        },
+        { save: false }
+      );
     } else {
-      editor.update({ history: 'skip' }, (tx) => {
-        nodesReplaceChildren(tx, nodes.slice(start), { at: [], index: start });
-      });
+      let startPos = 0;
+      for (let i = 0; i < start; i += 1) {
+        startPos += widthOf(editor.state, currentChildren[i]);
+      }
+      editor.update(
+        (tx) => {
+          replace(
+            tx,
+            startPos,
+            tx.state.doc.size(),
+            undefined,
+            nodes.slice(start)
+          );
+        },
+        { save: false }
+      );
     }
   }
 
-  const nextChildren = childrenGet(editor);
+  const nextChildren = valueOf(editor).children;
+  const nextKeys = childKeysOf(editor, nextChildren, 0, 0);
   const lastChild = nextChildren.at(-1);
+  let lastBlockStart = 0;
+  for (let i = 0; i < nextChildren.length - 1; i += 1) {
+    lastBlockStart += widthOf(editor.state, nextChildren[i]);
+  }
 
   return {
-    keys: nextChildren.map((child) => editor.key(child)),
+    keys: nextKeys,
     nodes,
     rowKeys: isElementNode(lastChild)
-      ? lastChild.children.map((row) => editor.key(row))
+      ? childKeysOf(editor, lastChild.children, lastBlockStart + 1, 1)
       : [],
     stream: owner,
   };

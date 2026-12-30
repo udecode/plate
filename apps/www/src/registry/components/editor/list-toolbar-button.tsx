@@ -3,20 +3,16 @@
 import { cn } from 'cn';
 import { List, ListOrdered, ListTodoIcon } from 'lucide-react';
 import {
-  focusEditor,
+  hasPlugin,
   listContinue,
+  listIsActive,
+  ListPlugin,
   listRestart,
   listSet,
   listToggle,
-  listIsActive,
-  hasPlugin,
 } from 'platejs';
-import {
-  ListPlugin,
-  useEditor,
-  useEditorReadOnly,
-  useEditorSelector,
-} from 'platejs/react';
+import { focusEditor } from 'platejs/dom';
+import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -81,7 +77,7 @@ export function BulletedListToolbarButton() {
         aria-label="Bulleted list"
         disabled={readOnly}
         onClick={() => {
-          if (editor.state.readOnly) return;
+          if (editor.readOnly) return;
 
           listToggle(editor, {
             type: 'bulleted',
@@ -116,7 +112,7 @@ export function BulletedListToolbarButton() {
             label="Bullet presets"
             presets={BULLETED_PRESETS}
             onSelect={(preset) => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               listSet(editor, {
                 levels: preset.levels,
@@ -131,7 +127,7 @@ export function BulletedListToolbarButton() {
           <DropdownMenuRadioGroup
             value={activeStyle}
             onValueChange={(value) => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               listSet(editor, {
                 style: value,
@@ -226,7 +222,7 @@ export function NumberedListToolbarButton() {
         aria-label="Numbered list"
         disabled={readOnly}
         onClick={() => {
-          if (editor.state.readOnly) return;
+          if (editor.readOnly) return;
 
           listToggle(editor, {
             type: 'numbered',
@@ -268,7 +264,7 @@ export function NumberedListToolbarButton() {
             label="Numbering presets"
             presets={NUMBERED_PRESETS}
             onSelect={(preset) => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               listSet(editor, {
                 levels: preset.levels,
@@ -282,7 +278,7 @@ export function NumberedListToolbarButton() {
           <DropdownMenuRadioGroup
             value={activeStyle}
             onValueChange={(value) => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               listSet(editor, {
                 style: value,
@@ -317,7 +313,7 @@ export function NumberedListToolbarButton() {
             <DropdownMenuItem
               disabled={!canRestart}
               onSelect={() => {
-                if (editor.state.readOnly) return;
+                if (editor.readOnly) return;
 
                 listRestart(editor);
               }}
@@ -327,7 +323,7 @@ export function NumberedListToolbarButton() {
             <DropdownMenuItem
               disabled={!canContinue}
               onSelect={() => {
-                if (editor.state.readOnly) return;
+                if (editor.readOnly) return;
 
                 listContinue(editor);
               }}
@@ -393,7 +389,7 @@ export function TodoListToolbarButton({
         data-state={pressed ? 'on' : 'off'}
         disabled={isDisabled}
         onClick={() => {
-          if (editor.state.readOnly) return;
+          if (editor.readOnly) return;
 
           listToggle(editor, { type: 'task' });
           focusEditor(editor);
@@ -423,7 +419,7 @@ export function TodoListToolbarButton({
             activePresetId={activePresetId}
             disabled={isDisabled}
             onSelect={(preset) => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               listSet(editor, {
                 style: preset.style,

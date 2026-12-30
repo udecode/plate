@@ -85,7 +85,8 @@ Mount Plate and attach `attachEditorMobileBridge` in your entry file. Bind `--ed
 ```tsx title="editor-bundle/src/main.tsx"
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { createEditor, EditorRoot } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { EditorRoot } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/components/editor/basic-marks';
@@ -147,7 +148,7 @@ Copy `mobile-webview-bridge.ts` into your Expo app (for example `components/edit
 import * as React from 'react';
 import { Keyboard, Pressable, Text, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import type { Value } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 
 import {
   createMobileBridgeHostController,
@@ -164,8 +165,8 @@ export function PlateWebViewEditor({
 }: {
   authToken?: string;
   editorHtml: string;
-  initialValue: Value;
-  onChange?: (value: Value) => void;
+  initialValue: readonly import('platejs').NodeJSON[];
+  onChange?: (value: readonly import('platejs').NodeJSON[]) => void;
   readOnly?: boolean;
 }) {
   const webViewRef = React.useRef<WebView | null>(null);
@@ -390,7 +391,7 @@ Every message crosses the WebView boundary as serialized JSON through `window.__
 | Message | Payload | Behavior |
 | --- | --- | --- |
 | `ready` | `{ type: 'ready' }` | Emitted once per mounted WebView after attaching listeners. Triggers initial `init` or automatic `lastContent` replay after a `WKWebView` Jetsam reload. |
-| `state` | `{ type: 'state', selection, active, canUndo, canRedo, readOnly }` | Coalesced over a 10ms window (`stateCoalesceMs`) and deduplicated so rapid typing never floods the native thread. |
+| `state` | `{ type: 'state', selection, active, historyOf, historyOf, readOnly }` | Coalesced over a 10ms window (`stateCoalesceMs`) and deduplicated so rapid typing never floods the native thread. |
 | `change` | `{ type: 'change', value }` | Emitted on document commits so the host updates `lastContent` and persists edits. |
 | `result` | `{ type: 'result', id, ok, error? }` | Settles the matching `command` request by `id`. |
 
@@ -399,7 +400,7 @@ Every message crosses the WebView boundary as serialized JSON through `window.__
 `attachEditorMobileBridge` ships built-in handlers for `bold`, `italic`, `underline`, `strikethrough`, `code`, `highlight`, `paragraph`, `heading` (`{ level: 1..6 }`), `h1` through `h6`, `blockquote`, `bulletedList`, `numberedList`, `todoList`, `undo`, `redo`, `focus`, `blur`, and `setValue`. Extend or override commands with `options.commands` and expose custom active flags with `options.readActive`:
 
 ```ts
-import { type Editor, nodesInsert } from 'platejs';
+import { type Editor, blockOf, insertBlocks } from 'platejs';
 import { attachEditorMobileBridge } from '@/components/editor/mobile-webview-bridge';
 
 export function attachCustomMobileBridge(
@@ -409,7 +410,13 @@ export function attachCustomMobileBridge(
   const customCommands = {
     insertDivider: (currentEditor: Editor) => {
       currentEditor.update((tx) => {
-        nodesInsert(tx, { children: [{ text: '' }], type: 'horizontalRule' });
+        const block = blockOf(tx);
+        if (!block) return;
+        insertBlocks(
+          tx,
+          [{ children: [{ text: '' }], type: 'horizontalRule' }],
+          block.key
+        );
       });
     },
   };

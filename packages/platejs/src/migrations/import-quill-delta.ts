@@ -1,4 +1,4 @@
-import type { Descendant } from '../core/types';
+import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
 import { customNodeFor } from './import-custom-mappers.internal';
 import { readTextMarks } from './import-marks.internal';

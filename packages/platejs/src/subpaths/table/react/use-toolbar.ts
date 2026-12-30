@@ -9,10 +9,10 @@ import {
 
 import {
   type Editor,
+  elementOf,
+  hasEdits,
   hasPlugin,
-  isElementNode,
   type NodeKey,
-  nodesGet,
 } from '../../../core';
 import {
   tableCanSplit,
@@ -20,18 +20,19 @@ import {
   tableSerialize,
   UNLOCKED_TABLE_LOCK_STATE,
 } from '../../../features/table';
-import { isTableGridLocked } from '../../../features/table/presentation.internal';
 import {
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
-} from '../../../react/primitives';
+} from '../../../react';
 import {
   findTableHostFromEl,
   getEditorEditable,
   getLogicalFirstRowColumnCount,
+  isTableGridLocked,
   readActiveTableSelection,
   readAuthoredViewState,
+  resolveTableByKeyOrElement,
   resolveTableDomNode,
   resolveTableLocation,
   tableLockStateEqual,
@@ -87,17 +88,13 @@ const isInsideTableTarget = (
   tableNodeKey: TableNodeKey,
   target: Element
 ): boolean => {
-  const entry = nodesGet(editor, tableNodeKey as NodeKey);
-  const tableNode =
-    entry && isElementNode(entry[0]) && entry[0].type === 'table'
-      ? entry[0]
-      : null;
-  if (!tableNode) return false;
+  const entry = resolveTableByKeyOrElement(editor, tableNodeKey);
+  if (!entry) return false;
   const hostEl = resolveTableDomNode(
     editor,
     getEditorEditable(editor),
-    tableNodeKey,
-    tableNode
+    entry.key,
+    entry.element
   );
   if (!hostEl?.contains(target)) return false;
   const tableEl =
@@ -126,8 +123,8 @@ const resolveInsideTableKey = (
   ) {
     const key = cur.getAttribute('data-editor-node-key');
     if (!key) continue;
-    const entry = nodesGet(editor, key);
-    if (entry && isElementNode(entry[0]) && entry[0].type === 'table') {
+    const block = elementOf(editor, key as NodeKey);
+    if (block && block.node.type === 'table') {
       return isInsideTableTarget(editor, key, target) ? key : null;
     }
   }
@@ -232,30 +229,26 @@ function syncDismissalListeners(editor: Editor, store: DismissalStore) {
     }
   };
 
-  const stopCommit = editor.subscribeCommit((commit) => {
+  const stopCommit = editor.subscribe((receipt) => {
     const key = store.dismissedTableKey;
     if (key === null) return;
-    const entry = nodesGet(editor, key as NodeKey);
-    const liveTable =
-      entry && isElementNode(entry[0]) && entry[0].type === 'table';
-    const rawTags = commit.meta?.tags;
+    const liveTable = resolveTableByKeyOrElement(editor, key) !== null;
+    const { tags } = receipt.change;
     const isReplace =
-      commit.meta?.origin === 'value:replace' ||
-      rawTags === 'replace' ||
-      rawTags === 'value:replace' ||
-      (Array.isArray(rawTags) &&
-        (rawTags.includes('replace') || rawTags.includes('value:replace')));
+      receipt.changes.length === 0 ||
+      tags.includes('replace') ||
+      tags.includes('value:replace');
     const selKey = getSelectionTableKey(editor);
     const isDomSel =
-      commit.meta?.origin === 'dom:selection' ||
-      commit.meta?.origin === 'dom:padding-click';
+      tags.includes('dom:selection') || tags.includes('dom:padding-click');
+    const selChanged = receipt.before.selection !== receipt.after.selection;
+    const docChanged = hasEdits(receipt);
     const programmaticEntry =
-      Boolean(commit.selectionChanged) &&
+      selChanged &&
       !isDomSel &&
       selKey !== null &&
-      (selKey !== key || !commit.docChanged);
+      (selKey !== key || !docChanged);
     if (
-      commit.sessionSwapped ||
       isReplace ||
       !liveTable ||
       (store.pendingKeyboardEntry && selKey === key) ||
@@ -392,12 +385,7 @@ export function useTableToolbarState(
   const [copied, setCopied] = useState<'csv' | 'markdown' | null>(null);
   const [rtl, setRtl] = useState(readDocRtl);
   const { tableNodeKey } = options;
-  const version = useTableCommitVersion(editor, [
-    'selection',
-    'structure',
-    'properties',
-    'replace',
-  ]);
+  const version = useTableCommitVersion(editor, ['selection', 'document']);
   const location = useMemo(() => {
     void version;
     return editor ? resolveTableLocation(editor, tableNodeKey) : null;
@@ -414,8 +402,14 @@ export function useTableToolbarState(
     lockState,
   } = useEditorSelector(
     (ed) => {
-      const liveTable = resolveTableLocation(ed, tableNodeKey)?.element ?? null;
+      const liveLoc = resolveTableLocation(ed, tableNodeKey);
+      const liveTable = liveLoc?.element ?? null;
       const hasTable = hasPlugin(ed, 'table');
+      const activeSel = hasTable ? readActiveTableSelection(ed) : null;
+      const selectionInThisTable =
+        activeSel !== null &&
+        liveLoc !== null &&
+        activeSel.tableKey === liveLoc.tableKey;
       return {
         authoredPreview: readAuthoredViewState(ed).authoredPreview,
         canSubdivideSelection:
@@ -427,19 +421,15 @@ export function useTableToolbarState(
         lockState: hasTable
           ? tableLockState(
               ed,
-              isFloatingMode && liveTable ? { at: liveTable } : undefined
+              isFloatingMode && liveLoc && !selectionInThisTable
+                ? { at: liveLoc.tableKey }
+                : undefined
             )
           : UNLOCKED_TABLE_LOCK_STATE,
       };
     },
     {
-      dependsOn: [
-        'authored',
-        'selection',
-        'structure',
-        'properties',
-        'replace',
-      ],
+      dependsOn: ['selection', 'document', 'configuration'],
       equalityFn: (a, b) =>
         a.authoredPreview === b.authoredPreview &&
         a.canSubdivideSelection === b.canSubdivideSelection &&
@@ -471,9 +461,9 @@ export function useTableToolbarState(
 
   const copy = useCallback(
     (format: 'csv' | 'markdown') => {
-      if (editor && element) {
+      if (editor && location) {
         const serialized = tableSerialize(editor, {
-          at: element,
+          at: location.tableKey,
           format,
         })?.replaceAll('\r\n', '\n');
         if (serialized && typeof navigator !== 'undefined') {
@@ -482,7 +472,7 @@ export function useTableToolbarState(
       }
       setCopied(format);
     },
-    [editor, element]
+    [editor, location]
   );
 
   const runSingleCellAction = useCallback(

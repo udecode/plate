@@ -21,7 +21,7 @@ import {
   SquareSplitHorizontal,
   ZoomOutIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import {
   buildMcpAppChipRef,
   buildNestedSrcdocShellHtml,
@@ -233,7 +233,7 @@ const hostOf = (url: unknown) =>
     ? (originOf(url) ?? url).replace(/^https?:\/\//, '')
     : '';
 
-const toCodeDocument = (html: string): EditorDocumentValue => ({
+const toCodeDocument = (html: string): DocumentJSON => ({
   children: [
     {
       children: [{ text: html }],

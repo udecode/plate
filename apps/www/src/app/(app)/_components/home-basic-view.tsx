@@ -2,7 +2,7 @@
 
 import { CheckIcon, CopyIcon } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { type Value, nodeText } from 'platejs';
+import { isElementNode, type NodeJSON } from 'platejs';
 import * as React from 'react';
 
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
@@ -16,6 +16,9 @@ import {
   PanelLabel,
   REDLINE_STATUS,
 } from './home-starter-shared';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const LazyBasicEditor = dynamic(
   () =>
@@ -107,7 +110,7 @@ function MatterRecord({
   value,
 }: {
   fields: IntakeFields;
-  value: Value;
+  value: readonly NodeJSON[];
 }) {
   const blocks = value.flatMap((block) => {
     const text = nodeText(block).trim();
@@ -214,7 +217,8 @@ export function HomeBasicView() {
   const [fields, setFields] = React.useState<IntakeFields>(
     INITIAL_INTAKE_FIELDS
   );
-  const [value, setValue] = React.useState<Value>(HOME_BASIC_VALUE);
+  const [value, setValue] =
+    React.useState<readonly NodeJSON[]>(HOME_BASIC_VALUE);
   const [view, setView] = React.useState<BasicView>('form');
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const fieldIdPrefix = React.useId();

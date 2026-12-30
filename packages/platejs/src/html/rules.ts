@@ -1,14 +1,14 @@
 import {
-  type Descendant,
   type Editor,
   type ElementNode,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
-  textEquals,
+  type NodeJSON as Descendant,
+  type TextNode,
 } from '../core';
 import { isObj, isString } from '../core/plugin-utils';
 import { words } from '../core/render-values';
+import { isSafeObjectKey, sameValue } from '../interchange/json-helpers';
 import { Builder } from './engine/builder';
 import { num } from './engine/list';
 import { createWalker, tagOf } from './engine/read';
@@ -72,6 +72,16 @@ const MONOSPACE = /^['"]?(?:consolas|courier\s+new|monospace)\b/i;
 const TARGET = /^_(?:blank|parent|self|top)$/;
 
 const paragraph = (): ElementNode => ({ children: [], type: 'paragraph' });
+const textMarksEqual = (a: TextNode, b: TextNode): boolean => {
+  const aKeys = Object.keys(a).filter(
+    (k) => k !== 'text' && a[k] !== undefined
+  );
+  const bKeys = Object.keys(b).filter(
+    (k) => k !== 'text' && b[k] !== undefined
+  );
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((k) => sameValue(a[k], b[k]));
+};
 const filled = (nodes: Descendant[]): Descendant[] =>
   nodes.length ? nodes : [{ text: '' }];
 const addToLine = (kids: Descendant[], kid: Descendant): void => {
@@ -80,7 +90,7 @@ const addToLine = (kids: Descendant[], kid: Descendant): void => {
     last &&
     isTextNode(last) &&
     isTextNode(kid) &&
-    textEquals(last, kid, { loose: true })
+    textMarksEqual(last, kid)
   ) {
     kids[kids.length - 1] = { ...last, text: last.text + kid.text };
   } else kids.push(kid);
@@ -398,9 +408,9 @@ export const readHtmlContent = (
           (k) => k === 'type' || k === 'children' || !(k in props)
         );
       out.add(
-        takes
+        (takes
           ? { ...own, ...first }
-          : { ...own, children: [{ text: '' }], type }
+          : { ...own, children: [{ text: '' }], type }) as ElementNode
       );
       for (const block of takes ? blocks.slice(1) : blocks) {
         if (!isElementNode(block)) continue;
@@ -416,8 +426,9 @@ export const readHtmlContent = (
           tag,
         });
         if (!isObj(cont)) out.add(block);
-        else if (indentTypes.has(block.type)) out.add({ ...block, ...cont });
-        else {
+        else if (indentTypes.has(block.type)) {
+          out.add({ ...block, ...(cont as Own) });
+        } else {
           for (const n of contClaimed) {
             if (el.hasAttribute(n)) {
               report({
@@ -953,7 +964,7 @@ export const readHtmlContent = (
             return blocksOf(() =>
               walk(cell, {
                 ...rest,
-                marks: without(marks, 'backgroundColor'),
+                marks: without(marks as Own, 'backgroundColor'),
               })
             );
           },

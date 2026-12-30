@@ -1,7 +1,7 @@
 'use client';
 
 import { PencilLineIcon, SearchIcon, XIcon } from 'lucide-react';
-import { rootGet } from 'platejs';
+import { isElementNode, valueOf } from 'platejs';
 import { boardRemove, boardStrokeInsert } from 'platejs/labs/board';
 import {
   BoardPlugin,
@@ -15,6 +15,7 @@ import {
   useCreateEditor,
   useEditor,
   useEditorSelector,
+  useNodeKey,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -66,26 +67,30 @@ const openedEditors = new WeakSet<object>();
 const BoardDemoModeContext = React.createContext<BoardMode>('board');
 
 function BoardDemoChrome({
-  element,
+  element: _element,
 }: {
-  element: EditorElementProps<typeof BoardPlugin>['element'];
+  element: EditorElementProps['element'];
 }) {
   const editor = useEditor();
+  const boardKey = useNodeKey();
   const penArmed = useBoardView((view) => view.tool === 'pen');
   const { fit, setStyle, setTool } = useBoardActions();
   const triggerRef = React.useRef<HTMLDivElement>(null);
   const [sketch, setSketch] = React.useState<string[]>([]);
   const [touched, setTouched] = React.useState(false);
 
-  const hasSketch = useEditorSelector(
+  const shapeIds = useEditorSelector(
     (current) => {
-      if (sketch.length === 0) return false;
-      const shapes = rootGet(current, 'board:demo');
-      if (!shapes) return false;
-      return sketch.some((id) => shapes.some((node) => node.shapeId === id));
+      const shapes = valueOf(current).roots?.['board:demo'] ?? [];
+      return shapes.flatMap((node) =>
+        isElementNode(node) && typeof node.shapeId === 'string'
+          ? [node.shapeId]
+          : []
+      );
     },
-    [sketch]
+    { dependsOn: 'document' }
   );
+  const hasSketch = sketch.some((id) => shapeIds.includes(id));
 
   React.useEffect(() => {
     const host = triggerRef.current?.closest('[data-board]');
@@ -133,7 +138,7 @@ function BoardDemoChrome({
 
   const drawSketch = () => {
     setTouched(true);
-    const board = editor.key(element);
+    const board = boardKey;
     removeSketch();
     setTool('pen');
     setStyle({ opacity: 0.9, strokeColor: 'red', strokeWidth: 's' });
@@ -194,7 +199,7 @@ function BoardDemoChrome({
   );
 }
 
-function BoardDemoElement(props: EditorElementProps<typeof BoardPlugin>) {
+function BoardDemoElement(props: EditorElementProps) {
   const isPage = React.useContext(BoardDemoModeContext) === 'page';
 
   return (
@@ -229,7 +234,6 @@ function BoardEditorView({
       ...BoardKit,
       nodeView({
         component: BoardDemoElement,
-        hydrate: 'eager',
         type: BoardPlugin.key,
       }),
       ...BoardImageKit,

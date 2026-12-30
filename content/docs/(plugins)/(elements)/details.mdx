@@ -49,10 +49,10 @@ Set `level` from `1` to `6` on a Summary to render it as a heading. Omit `level`
 With `HeadingPlugin` installed, choose a heading in the formatting or slash menu, use the heading keyboard shortcuts, or type a Markdown heading prefix in the title. `SlashKit` includes `Toggle heading 1` through `Toggle heading 4` insert and `Turn into` commands whenever `DetailsPlugin` and `HeadingPlugin` enable those levels (see the [Inline tabs and AI blocks demo](/blocks/inline-tabs-ai-block-demo)). Text in the same menus removes the level. The headless equivalent is:
 
 ```tsx
-import { HeadingPlugin, blocksReset, headingSetLevel } from 'platejs';
+import { headingSetLevel, setBlock } from 'platejs';
 
 headingSetLevel(editor, 2);
-editor.update((tx) => blocksReset(tx, { unset: ['level'] }));
+editor.update((tx) => setBlock(tx, { level: null, type: 'paragraph' }));
 ```
 
 `setLevel` gives every selected block the level: a Summary keeps its type and other blocks become headings. It returns `false` and changes nothing when the schema refuses any of them. `reset` with `unset: ['level']` turns each selected block into its parent's default, so a title stays a title without its level. `toggle({ level })` removes the level when a selected block already has it and sets it otherwise. Use these operations instead of changing a Summary's `type` directly.
@@ -82,7 +82,7 @@ The kit contains `DetailsPlugin`, `DetailsSummaryPlugin`, `DetailsElement`, and 
 Add `DetailsKit` to the editor plugins:
 
 ```tsx title="editor.tsx"
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { DetailsKit } from '@/components/editor/details';
 
 const editor = createEditor({
@@ -114,7 +114,8 @@ import {
   DetailsPlugin,
   DetailsSummaryPlugin,
 } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import {
   DetailsElement,
   DetailsSummaryElement,
@@ -124,9 +125,9 @@ const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     DetailsSummaryPlugin,
-        nodeView({ component: DetailsSummaryElement, hydrate: 'eager', type: DetailsSummaryPlugin.key }),
-        DetailsPlugin,
-        nodeView({ component: DetailsElement, hydrate: 'eager', type: DetailsPlugin.key })
+    nodeView({ component: DetailsSummaryElement, type: DetailsSummaryPlugin.key }),
+    DetailsPlugin,
+    nodeView({ component: DetailsElement, type: DetailsPlugin.key }),
     ],
 });
 ```
@@ -203,24 +204,20 @@ Read and update the open state through the view editor that `useEditor()` return
 
 ```tsx
 import {
-  type DetailsElement,
   detailsIsOpen,
   detailsReveal,
   detailsSetOpen,
-  type Location,
+  type NodeKey,
+  type Point,
 } from 'platejs';
 
 export function openAndRevealDetails(
-  detailsElement: DetailsElement,
-  target: Location
+  detailsKey: NodeKey,
+  target: Point | NodeKey
 ) {
-  const key = editor.key(detailsElement);
-
-  if (key !== undefined) {
-    detailsSetOpen(editor, key, true);
-    const open = detailsIsOpen(editor, key);
-    void open;
-  }
+  detailsSetOpen(editor, detailsKey, true);
+  const open = detailsIsOpen(editor, detailsKey);
+  void open;
 
   // Open every closed ancestor Details holding a target location or NodeKey in this view.
   return detailsReveal(editor, target);
@@ -232,24 +229,22 @@ export function openAndRevealDetails(
 A component subscribes to its own view's open state with [`useViewStore`](/docs/api/core#useviewstore):
 
 ```tsx title="details-toggle.tsx" showLineNumbers
-import { DetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs';
-import { useEditor, useViewStore } from 'platejs/react';
+import { DetailsPlugin, detailsSetOpen } from 'platejs';
+import { useEditor, useNodeKey, useViewStore } from 'platejs/react';
 
-export function DetailsToggle({ element }: { element: DetailsElement }) {
+export function DetailsToggle() {
   const editor = useEditor();
-  const detailsKey = editor.key(element);
+  const detailsKey = useNodeKey();
   const open = useViewStore(
     DetailsPlugin,
-    (state) => detailsKey !== undefined && state.openKeys.has(detailsKey)
+    (state) => state.openKeys instanceof Set && state.openKeys.has(detailsKey)
   );
 
   return (
     <button
       aria-expanded={open}
       type="button"
-      onClick={() => {
-        if (detailsKey !== undefined) detailsSetOpen(editor, detailsKey, !open);
-      }}
+      onClick={() => detailsSetOpen(editor, detailsKey, !open)}
     >
       {open ? 'Collapse' : 'Expand'}
     </button>

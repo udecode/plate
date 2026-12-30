@@ -1,4 +1,4 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import { type DocId, parseDocId } from 'platejs/labs/workspace';
 import {
   SUPERTAG_PROPS_RECORD_KEY,
@@ -162,7 +162,7 @@ export interface SupertagsDemoDocSeed {
     readonly collection?: string;
     readonly title: string;
   };
-  readonly value: EditorDocumentValue;
+  readonly value: DocumentJSON;
 }
 
 interface ChecklistSeed {
@@ -181,7 +181,7 @@ const buildDocValue = (params: {
   readonly properties: Readonly<Record<string, SupertagScalarValue>>;
   readonly supertags: readonly string[];
   readonly title: string;
-}): EditorDocumentValue => ({
+}): DocumentJSON => ({
   children: [
     { children: [{ text: params.title }], level: 1, type: 'heading' },
     {

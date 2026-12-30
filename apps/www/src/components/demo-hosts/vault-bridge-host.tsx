@@ -94,16 +94,35 @@ const boot = async () => {
 
 type Runtime = Awaited<ReturnType<typeof boot>>;
 
-const readDeliverables = (runtime: Runtime, docId: DocId) => {
+type DeliverableRow = Readonly<{
+  budget: number;
+  id: string;
+  owner: string;
+  priority: number;
+  status: string;
+  title: string;
+}>;
+
+const readDeliverables = (runtime: Runtime, docId: DocId): DeliverableRow[] => {
   const editor = runtime.workspace.doc(docId).editor();
   const seed = WORKSPACE_QUERY_DOCS.find((doc) => doc.id === docId);
   return (seed?.deliverableIds ?? []).flatMap((id) => {
-    const data = editor ? recordGet(editor, deliverableRecords, id) : undefined;
-    return data ? [{ ...data, id }] : [];
+    const data = editor
+      ? recordGet(editor, deliverableRecords.collection, id)
+      : undefined;
+    if (!data) return [];
+    return [
+      {
+        budget: typeof data.budget === 'number' ? data.budget : 0,
+        id,
+        owner: typeof data.owner === 'string' ? data.owner : '',
+        priority: typeof data.priority === 'number' ? data.priority : 1,
+        status: typeof data.status === 'string' ? data.status : 'active',
+        title: typeof data.title === 'string' ? data.title : '',
+      },
+    ];
   });
 };
-
-type DeliverableRow = ReturnType<typeof readDeliverables>[number];
 
 const describeDelta = (delta: WorkspaceDelta) => {
   let ops = 0;
@@ -168,7 +187,9 @@ function WorkspaceQueryPanel() {
   };
 
   const patch = (id: string, set: Partial<Omit<DeliverableRow, 'id'>>) =>
-    editor?.update((tx) => recordPatch(tx, deliverableRecords, id, { set }));
+    editor?.update((tx) =>
+      recordPatch(tx, deliverableRecords.collection, id, set)
+    );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">

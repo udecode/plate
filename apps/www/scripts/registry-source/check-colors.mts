@@ -35,16 +35,6 @@ export async function checkRegistryColorsAndDocs(
   );
 
   await assertSourceColorReads('www globals.css', globalsCss);
-  await assertSourceColorReads(
-    'the Plite example stylesheet plite-example-styles.css',
-    readFileSync(
-      new URL(
-        '../../../plite/src/app/examples/plite/plite-example-styles.css',
-        import.meta.url
-      ),
-      'utf-8'
-    )
-  );
 
   const checkedSources = new Map<
     string,

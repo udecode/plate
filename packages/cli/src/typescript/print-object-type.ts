@@ -52,10 +52,10 @@ export const printObjectType = async (
   const symbol = await type.getSymbol();
 
   if (isLibHostSymbol(symbol)) {
-    return 'unknown';
+    return 'Json';
   }
   if (await hasCallableOrConstructableSignature(checker, type)) {
-    return 'unknown';
+    return 'Json';
   }
   const [symbols, indexInfos] = await Promise.all([
     checker.getPropertiesOfType(type),
@@ -63,7 +63,7 @@ export const printObjectType = async (
   ]);
 
   if (symbols.some((property) => (property.flags & SymbolFlags.Method) !== 0)) {
-    return 'unknown';
+    return 'Json';
   }
   const types = await checker.getTypeOfSymbol(symbols);
   const memberHasSignature = await Promise.all(
@@ -75,7 +75,7 @@ export const printObjectType = async (
   );
 
   if (memberHasSignature.some(Boolean)) {
-    return 'unknown';
+    return 'Json';
   }
   const [fields, indexFields] = await Promise.all([
     Promise.all(
@@ -86,7 +86,7 @@ export const printObjectType = async (
         return `readonly ${propertyName(property.name)}${optional ? '?' : ''}: ${
           value
             ? await printNested(checker, value, nextSeen, optional, nextDepth)
-            : 'unknown'
+            : 'Json'
         };`;
       })
     ),
@@ -105,7 +105,7 @@ export const printObjectType = async (
                   nextDepth
                 );
 
-        if (innerKey === 'unknown') return undefined;
+        if (innerKey === 'unknown' || innerKey === 'Json') return undefined;
 
         return `readonly [key: ${innerKey}]: ${await printNested(
           checker,
@@ -118,7 +118,7 @@ export const printObjectType = async (
     ),
   ]);
 
-  if (indexFields.some((field) => field === undefined)) return 'unknown';
+  if (indexFields.some((field) => field === undefined)) return 'Json';
 
   return `{ ${[...fields, ...indexFields].join(' ')} }`;
 };

@@ -3,22 +3,25 @@
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
 import {
-  property,
-  type Value,
-  nodesFind,
-  SetNodes,
+  definePlugin,
+  type ElementNode,
+  hasEdits,
+  isElementNode,
+  type NodeJSON,
   schemaContribution,
+  setProps,
+  valueOf,
 } from 'platejs';
 import {
-  type EditorElementProps,
-  definePlugin,
   EditorElement,
+  type EditorElementProps,
   EditorRoot,
+  nodeView,
   useCreateEditor,
   useEditorHistory,
   useEditorSelector,
   useForeignSurface,
-  nodeView,
+  useNodeKey,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -62,14 +65,15 @@ export const EditableVoidPlugin = definePlugin({
         {
           element: {
             properties: {
-              approved: property.boolean(),
-              approvedAt: property.string(),
-              owner: property.string(),
-              question: property.string(),
-              rationale: property.json<Value>(),
-              risk: property.enum(['low', 'medium', 'high']),
+              approved: { kind: 'boolean' },
+              approvedAt: { kind: 'string' },
+              owner: { kind: 'string' },
+              question: { kind: 'string' },
+              rationale: { kind: 'json' },
+              risk: { kind: 'enum', values: ['low', 'medium', 'high'] },
             },
-            void: 'block',
+            group: 'block',
+            void: true,
           },
         },
         'editableVoid'
@@ -78,11 +82,21 @@ export const EditableVoidPlugin = definePlugin({
   },
 });
 
+type EditableVoidElementNode = ElementNode & {
+  readonly approved?: boolean;
+  readonly approvedAt?: string;
+  readonly owner?: string;
+  readonly question?: string;
+  readonly rationale?: readonly NodeJSON[];
+  readonly risk?: 'high' | 'low' | 'medium';
+};
+
 export function EditableVoidElement({
   children,
   ...props
-}: EditorElementProps<typeof EditableVoidPlugin>) {
+}: EditorElementProps<EditableVoidElementNode>) {
   const { editor, element } = props;
+  const nodeKey = useNodeKey();
   const { approved, approvedAt, owner = '', question, risk } = element;
   const id = React.useId();
   const questionId = `${id}-question`;
@@ -91,23 +105,36 @@ export function EditableVoidElement({
   const rationaleLabelId = `${id}-rationale`;
 
   const { attach, surfaceProps } = useForeignSurface({
-    at: element,
     exitOnEscape: false,
     // Arrow keys bubble up from the nested editor and must not leave the card.
     onExit: () => true,
-    undo: { focusPolicy: 'preserve', mode: 'host' },
+    undo: 'host',
   });
   const rationaleEditor = useCreateEditor({
-    initialValue: element.rationale,
+    initialValue: Array.isArray(element.rationale)
+      ? element.rationale
+      : undefined,
     plugins: TextKit,
   });
 
+  React.useEffect(
+    () =>
+      rationaleEditor.subscribe((receipt) => {
+        if (!hasEdits(receipt) || !nodeKey) return;
+        const value = valueOf(rationaleEditor).children;
+        editor.update(
+          (tx) => {
+            setProps(tx, nodeKey, { rationale: value });
+          },
+          { save: false }
+        );
+      }),
+    [editor, nodeKey, rationaleEditor]
+  );
+
   return (
     // Firefox mishandles some input types inside a contentEditable parent.
-    <EditorElement
-      {...props}
-      attributes={{ ...props.attributes, contentEditable: false }}
-    >
+    <EditorElement {...props} contentEditable={false}>
       <div
         {...surfaceProps}
         ref={attach}
@@ -152,11 +179,9 @@ export function EditableVoidElement({
                 placeholder="Add an owner"
                 value={owner}
                 onChange={(event) => {
+                  if (!nodeKey) return;
                   editor.update((tx) => {
-                    tx.run(SetNodes, {
-                      options: { at: element },
-                      props: { owner: event.target.value },
-                    });
+                    setProps(tx, nodeKey, { owner: event.target.value });
                   });
                 }}
               />
@@ -170,13 +195,10 @@ export function EditableVoidElement({
                 onValueChange={(value) => {
                   const next = RISKS.find((option) => option.value === value);
 
-                  if (!next) return;
+                  if (!next || !nodeKey) return;
 
-                  editor.update({ history: 'new-batch' }, (tx) => {
-                    tx.run(SetNodes, {
-                      options: { at: element },
-                      props: { risk: next.value },
-                    });
+                  editor.update((tx) => {
+                    setProps(tx, nodeKey, { risk: next.value });
                   });
                 }}
               >
@@ -204,17 +226,7 @@ export function EditableVoidElement({
                 Nested editor · select text to format
               </span>
             </div>
-            <EditorRoot
-              editor={rationaleEditor}
-              onValueChange={({ value }) => {
-                editor.update({ history: 'skip' }, (tx) => {
-                  tx.run(SetNodes, {
-                    options: { at: element },
-                    props: { rationale: value },
-                  });
-                });
-              }}
-            >
+            <EditorRoot editor={rationaleEditor}>
               <EditorFrame className="h-auto rounded-md border border-input bg-background focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
                 <EditorContainer>
                   <Editor
@@ -238,13 +250,11 @@ export function EditableVoidElement({
             className="h-11 w-full sm:h-9 sm:w-auto"
             variant={approved ? 'outline' : 'default'}
             onClick={() => {
-              editor.update({ history: 'new-batch' }, (tx) => {
-                tx.run(SetNodes, {
-                  options: { at: element },
-                  props: {
-                    approved: !approved,
-                    approvedAt: approved ? undefined : 'just now',
-                  },
+              if (!nodeKey) return;
+              editor.update((tx) => {
+                setProps(tx, nodeKey, {
+                  approved: !approved,
+                  approvedAt: approved ? null : 'just now',
                 });
               });
             }}
@@ -259,19 +269,16 @@ export function EditableVoidElement({
 }
 
 function DecisionBar() {
-  const { canRedo, canUndo, redo, undo } = useEditorHistory({
-    focusPolicy: 'preserve',
-  });
+  const { canRedo, canUndo, redo, undo } = useEditorHistory();
   const status = useEditorSelector(
     (editor) => {
-      const decision = nodesFind(editor, {
-        at: [],
-        type: EditableVoidPlugin,
-      });
+      const decision = valueOf(editor).children.find(
+        (node) => isElementNode(node) && node.type === EditableVoidPlugin.key
+      );
 
-      if (!decision) return 'Removed';
+      if (!decision || !isElementNode(decision)) return 'Removed';
 
-      return decision[0].approved === true ? 'Approved' : 'Pending';
+      return decision.approved === true ? 'Approved' : 'Pending';
     },
     { dependsOn: 'document' }
   );
@@ -329,7 +336,6 @@ export default function EditableVoidsDemo() {
       EditableVoidPlugin,
       nodeView({
         component: EditableVoidElement,
-        hydrate: 'eager',
         type: EditableVoidPlugin.key,
       }),
     ],

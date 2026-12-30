@@ -245,19 +245,22 @@ export type CalcGraph<TValue, TLabel = unknown> = Readonly<{
 /** Structural editor contract accepted by `connectEditorCalc` (satisfied by `Editor`). */
 export type CalcEditorSource = Reader &
   Readonly<{
-    subscribeCommit: (
+    subscribe: (
       listener: (
-        commit: Readonly<{
-          changed: Readonly<{
-            records: (set?: string) => ReadonlyArray<
-              Readonly<{
-                action: 'drop' | 'patch' | 'put';
-                changedFields: readonly string[];
-                id: string;
-                recordSet: string;
-              }>
-            >;
-          }>;
+        receipt: Readonly<{
+          changes: ReadonlyArray<
+            Readonly<{
+              steps: ReadonlyArray<
+                | Readonly<{
+                    collection: string;
+                    id: string;
+                    kind: 'record';
+                    value: Readonly<Record<string, unknown>> | null;
+                  }>
+                | Readonly<{ kind: string }>
+              >;
+            }>
+          >;
         }>
       ) => void
     ) => () => void;

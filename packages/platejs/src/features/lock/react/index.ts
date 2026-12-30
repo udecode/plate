@@ -4,13 +4,13 @@ import {
   type LockLocation,
   LockPlugin,
 } from '../../../features/lock';
-import { useEditor, useEditorSelector } from '../../../react/primitives';
+import { useEditorSelector } from '../../../react/selectors';
 
 export { LockPlugin };
 
 /** Returns whether a document location is currently locked. */
 export function useIsLocked(at?: LockLocation | null): boolean {
-  return useEditorSelector(useEditor(), (editor) => {
+  return useEditorSelector((editor): boolean => {
     if (at === null) return false;
     try {
       return isLocked(editor, at);
@@ -20,9 +20,9 @@ export function useIsLocked(at?: LockLocation | null): boolean {
   });
 }
 
-/** Returns whether a document location is locked by the current user. */
+/** Returns whether a document location is locked directly. */
 export function useIsOwnLocked(at?: LockLocation | null): boolean {
-  return useEditorSelector(useEditor(), (editor) => {
+  return useEditorSelector((editor): boolean => {
     if (at === null) return false;
     try {
       return isOwnLocked(editor, at);

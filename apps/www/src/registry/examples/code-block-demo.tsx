@@ -133,7 +133,10 @@ function CodeBlockEditorTab({
   const largeFileValue =
     id === 'code-block-preview' ? codeBlockPreviewValue : hugeCodeBlockValue;
   const editor = useCreateEditor({
-    plugins: PLUGINS[view],
+    plugins:
+      view === 'codemirror'
+        ? [...PLUGINS[view], externalText()]
+        : PLUGINS[view],
     initialValue: view === 'basic' ? codeBlockValue : largeFileValue,
   });
 
@@ -142,9 +145,7 @@ function CodeBlockEditorTab({
       <CodeBlockDemoBar view={view} {...barProps} />
       <EditorFrame className="h-[650px] in-data-[block-preview]:h-auto in-data-[block-preview]:min-h-0 in-data-[block-preview]:flex-1">
         <EditorContainer>
-          <Editor
-            features={view === 'codemirror' ? [externalText()] : undefined}
-          />
+          <Editor />
         </EditorContainer>
       </EditorFrame>
     </EditorRoot>

@@ -2,23 +2,16 @@
 
 import React from 'react';
 
-import { type Editor, resolveDOMRange } from '../../core';
+import type { Editor } from '../../core';
+import { selectionRoot } from '../../core/tree-selection';
 import {
-  bindGeometryDOMObservers,
-  createViewportRect,
-  cutViewportRect,
-  readElementClipRect,
-  toViewportRect,
-  unionViewportRects,
-  type ViewportRect,
-} from '../../dom/geometry';
+  getEditableElement,
+  mountedOf,
+  resolveCaretRect,
+  resolveRangeRect,
+} from '../../dom';
 import { canonicalJson } from '../../internal/engine-kit';
-import {
-  useEditor,
-  useIsomorphicLayoutEffect,
-  useOptionalEditor,
-} from '../../react/primitives';
-import type { RangeGeometry } from '../../subpaths/anchors/react/types';
+import { useEditor, useOptionalEditor } from '../../react';
 import {
   type AIContextRecordProvider,
   type AIVisibilityLens,
@@ -40,8 +33,107 @@ import {
 } from '../plugin/editorAgentDispatcher.internal';
 import {
   bindInkImageRenderer,
-  INK_IMAGE_RENDERER_PORT,
+  getEditorInkImageRenderer,
 } from '../plugin/inkRuntime.internal';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+type ViewportRect = Readonly<{
+  bottom: number;
+  height: number;
+  left: number;
+  right: number;
+  top: number;
+  width: number;
+}>;
+
+type VisibleRangeGeometry = Readonly<{
+  boundingRect: ViewportRect;
+  focusRect: ViewportRect | null;
+  rects: readonly ViewportRect[];
+}>;
+
+type RangeGeometry = Readonly<{
+  boundingRect: ViewportRect;
+  clipRect: ViewportRect | null;
+  focusRect: ViewportRect;
+  rects: readonly ViewportRect[];
+  visible: VisibleRangeGeometry | null;
+}>;
+
+const createViewportRect = (
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): ViewportRect =>
+  Object.freeze({
+    bottom,
+    height: Math.max(0, bottom - top),
+    left,
+    right,
+    top,
+    width: Math.max(0, right - left),
+  });
+
+const toViewportRect = (rect: DOMRectReadOnly): ViewportRect =>
+  createViewportRect(rect.left, rect.top, rect.right, rect.bottom);
+
+const cutViewportRect = (
+  rect: ViewportRect,
+  clip: ViewportRect
+): ViewportRect | null => {
+  const left = Math.max(rect.left, clip.left);
+  const top = Math.max(rect.top, clip.top);
+  const right = Math.min(rect.right, clip.right);
+  const bottom = Math.min(rect.bottom, clip.bottom);
+  if (right < left || bottom < top) return null;
+  return createViewportRect(left, top, right, bottom);
+};
+
+const unionViewportRects = (
+  rects: readonly ViewportRect[]
+): ViewportRect | null => {
+  if (rects.length === 0) return null;
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (const r of rects) {
+    const { bottom: rBottom, left: rLeft, right: rRight, top: rTop } = r;
+    if (rLeft < left) left = rLeft;
+    if (rTop < top) top = rTop;
+    if (rRight > right) right = rRight;
+    if (rBottom > bottom) bottom = rBottom;
+  }
+  return createViewportRect(left, top, right, bottom);
+};
+
+const readElementClipRect = (el: HTMLElement): ViewportRect | null => {
+  const win = el.ownerDocument?.defaultView;
+  let clip: ViewportRect | null = null;
+  if (win && win.innerWidth > 0 && win.innerHeight > 0) {
+    clip = createViewportRect(0, 0, win.innerWidth, win.innerHeight);
+  }
+  let cur: HTMLElement | null = el;
+  while (cur) {
+    const style = win?.getComputedStyle?.(cur);
+    const clipsX =
+      style && style.overflowX !== 'visible' && style.overflowX !== '';
+    const clipsY =
+      style && style.overflowY !== 'visible' && style.overflowY !== '';
+    if (cur === el || clipsX || clipsY) {
+      const box = toViewportRect(cur.getBoundingClientRect());
+      if (box.width > 0 || box.height > 0) {
+        clip = clip ? cutViewportRect(clip, box) : box;
+        if (!clip) return null;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return clip ?? toViewportRect(el.getBoundingClientRect());
+};
 
 const isWebMCPProducerContext = (
   value: unknown
@@ -282,7 +374,7 @@ const createManagedEditorAgent = (
 
     if (config.ink) {
       bindInkImageRenderer(innerOptions, async (passages, renderOptions) => {
-        const render = editor.getPort(INK_IMAGE_RENDERER_PORT);
+        const render = getEditorInkImageRenderer(editor);
 
         if (!render) {
           return passages.map(() => null);
@@ -492,36 +584,53 @@ export function useEditorAgentPresence(
   );
 }
 
-const locateDomPoint = (
-  el: HTMLElement,
-  point: Readonly<{ offset: number; path: readonly number[] }>
-): { readonly node: Node; readonly offset: number } | null => {
-  const blocks = el.querySelectorAll(
-    '[data-editor-node="element"], [data-widget-key]'
-  );
-  const blockEl = blocks[point.path[0] ?? 0] as HTMLElement | undefined;
-  if (!blockEl || !el.ownerDocument) return null;
-  const walker = el.ownerDocument.createTreeWalker(blockEl, 4);
-  let remaining = point.offset;
-  let lastText: Node | null = null;
-  for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) {
-    const len = cur.textContent?.length ?? 0;
-    if (remaining <= len) {
-      return { node: cur, offset: Math.max(0, remaining) };
-    }
-    remaining -= len;
-    lastText = cur;
-  }
-  if (lastText) {
-    return { node: lastText, offset: lastText.textContent?.length ?? 0 };
-  }
-  return null;
-};
-
 /**
  * Resolve live DOM viewport and clipped geometry for an `EditorAgent`'s
  * ephemeral presence selection inside one mounted Editable.
  */
+const attachCaretObservers = (
+  el: HTMLElement,
+  editor: Editor | null,
+  measure: () => void
+): (() => void) => {
+  const doc = el.ownerDocument;
+  const win = doc?.defaultView;
+  const cleanups: Array<() => void> = [];
+
+  const ResizeObs = win?.ResizeObserver;
+  if (ResizeObs) {
+    const ro = new ResizeObs(measure);
+    ro.observe(el);
+    cleanups.push(() => ro.disconnect());
+  }
+  const MutationObs = win?.MutationObserver;
+  if (MutationObs) {
+    const mo = new MutationObs(measure);
+    mo.observe(el, {
+      attributes: true,
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    cleanups.push(() => mo.disconnect());
+  }
+  if (doc) {
+    doc.addEventListener('scroll', measure, true);
+    cleanups.push(() => doc.removeEventListener('scroll', measure, true));
+  }
+  if (win) {
+    win.addEventListener('resize', measure);
+    cleanups.push(() => win.removeEventListener('resize', measure));
+  }
+  if (editor) {
+    cleanups.push(editor.subscribe(measure));
+  }
+  return () => {
+    for (const cleanup of cleanups) cleanup();
+  };
+};
+
+/** Tracks viewport range geometry for the active editor agent caret. */
 export function useEditorAgentCaretGeometry(
   agent: EditorAgent | null | undefined,
   options: Readonly<{
@@ -537,7 +646,8 @@ export function useEditorAgentCaretGeometry(
   const [geometry, setGeometry] = React.useState<RangeGeometry | null>(null);
 
   useIsomorphicLayoutEffect(() => {
-    const el = editableRef.current;
+    const el =
+      editableRef.current ?? (editor ? getEditableElement(editor) : null);
     const selection = presence?.selection ?? null;
     if (!el || !selection) {
       setGeometry(null);
@@ -545,67 +655,30 @@ export function useEditorAgentCaretGeometry(
     }
 
     const measure = () => {
-      const clipRect = readElementClipRect(el, {
-        fallbackToElementRectOnZeroViewport: true,
-        includeSelf: true,
-      });
-      const doc = el.ownerDocument;
+      const clipRect = readElementClipRect(el);
       let rects: ViewportRect[] = [];
       let focusRect: ViewportRect | null = null;
 
-      const domRange = editor
-        ? (resolveDOMRange(editor, selection) ?? null)
-        : null;
-
-      let activeRange: globalThis.Range | null = domRange;
-      if (
-        !activeRange &&
-        doc?.createRange &&
-        'anchor' in selection &&
-        'focus' in selection
-      ) {
-        const anchorLoc = locateDomPoint(el, selection.anchor);
-        const focusLoc = locateDomPoint(el, selection.focus);
-        if (anchorLoc && focusLoc) {
-          const r = doc.createRange();
-          try {
-            r.setStart(anchorLoc.node, anchorLoc.offset);
-            r.setEnd(focusLoc.node, focusLoc.offset);
-            activeRange = r;
-          } catch {
-            // ignore
+      if (editor) {
+        const mounted = mountedOf(editor, { root: selectionRoot(selection) });
+        if (mounted) {
+          const rawClientRects = mounted.view
+            .rects(selection)
+            .map(toViewportRect)
+            .filter((r) => r.width > 0 || r.height > 0);
+          if (rawClientRects.length > 0) {
+            rects = rawClientRects;
           }
         }
-      }
-
-      if (activeRange) {
-        const rawClientRects = Array.from(activeRange.getClientRects())
-          .map(toViewportRect)
-          .filter((r) => r.width > 0 || r.height > 0);
-        const bounding = toViewportRect(activeRange.getBoundingClientRect());
-        rects = rawClientRects.length > 0 ? rawClientRects : [bounding];
-
-        if (activeRange.collapsed) {
-          focusRect = rawClientRects[0] ?? bounding;
-        } else if (doc?.createRange) {
-          const focusRange = doc.createRange();
-          try {
-            focusRange.setStart(
-              activeRange.endContainer,
-              activeRange.endOffset
-            );
-            focusRange.collapse(true);
-            const focusClientRect = Array.from(focusRange.getClientRects())
-              .map(toViewportRect)
-              .find((r) => r.width > 0 || r.height > 0);
-            focusRect =
-              focusClientRect ??
-              toViewportRect(focusRange.getBoundingClientRect());
-          } catch {
-            focusRect = bounding;
-          }
-        } else {
-          focusRect = bounding;
+        const rangeBox = resolveRangeRect(editor, selection);
+        if (rects.length === 0 && rangeBox) {
+          rects = [toViewportRect(rangeBox)];
+        }
+        const focusBox = resolveCaretRect(editor, selection.focus);
+        if (focusBox) {
+          focusRect = toViewportRect(focusBox);
+        } else if (rects.length > 0) {
+          focusRect = rects.at(-1) ?? null;
         }
       }
 
@@ -651,10 +724,7 @@ export function useEditorAgentCaretGeometry(
     };
 
     measure();
-    return bindGeometryDOMObservers({
-      editable: el,
-      onChange: measure,
-    });
+    return attachCaretObservers(el, editor, measure);
   }, [editableRef, editor, presence]);
 
   return geometry;

@@ -1,12 +1,13 @@
 'use client';
 
 import { PanelRightOpenIcon, RotateCcwIcon, Undo2Icon } from 'lucide-react';
-import { provide, slotFacet, valueGet } from 'platejs';
+import { valueOf } from 'platejs';
 import { inkCopy, inkShownMarks } from 'platejs/labs/ink';
 import { InkContent, InkPlugin, inkSetTool } from 'platejs/labs/ink/react';
 import {
   EditorRoot,
   nodeView,
+  slotView,
   useCreateEditor,
   useEditor,
   useEditorHistory,
@@ -25,11 +26,7 @@ import {
 import { observeResize } from '@/registry/lib/resize-observer';
 
 import { SpaceInkDock } from './spaceink-dock';
-import {
-  alignMarginStacks,
-  ProgramTargets,
-  SpaceInkBlockSlot,
-} from './spaceink-margin';
+import { alignMarginStacks, ProgramTargets } from './spaceink-margin';
 import * as M from './spaceink-model';
 import { MarginRail, SpaceInkPocketElement } from './spaceink-pocket';
 import { Btn, SpaceInkContext } from './spaceink-ui';
@@ -102,21 +99,11 @@ const SPACEINK_PLUGINS = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
   InkPlugin,
-  provide(slotFacet, {
-    component: InkContent,
-    name: 'wrapContent',
-    pluginKey: InkPlugin.key,
-  }),
+  slotView('wrapRoot', InkContent),
   M.BaseSpaceInkPocketPlugin,
   nodeView({
     component: SpaceInkPocketElement,
-    hydrate: 'eager',
     type: M.BaseSpaceInkPocketPlugin.key,
-  }),
-  provide(slotFacet, {
-    component: SpaceInkBlockSlot,
-    name: 'wrapNode',
-    pluginKey: M.BaseSpaceInkPocketPlugin.key,
   }),
 ];
 
@@ -137,11 +124,13 @@ function SpaceInkSurface({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
   const { canUndo, undo } = useEditorHistory();
   const pockets = useEditorSelector(
-    editor,
-    (ed) => M.collectSpaceInkPockets(valueGet(ed)),
-    sameItems
+    (ed) => M.collectSpaceInkPockets(valueOf(ed)),
+    { editor, equalityFn: sameItems }
   );
-  const marks = useEditorSelector(editor, inkShownMarks, sameItems);
+  const marks = useEditorSelector(inkShownMarks, {
+    editor,
+    equalityFn: sameItems,
+  });
   const kind = useViewStore(InkPlugin, (s) => M.programKindOf(s.tool));
   const stageRef = React.useRef<HTMLDivElement>(null);
   const [stageW, setStageW] = React.useState(960);

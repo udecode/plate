@@ -22,20 +22,25 @@ import {
   X,
 } from 'lucide-react';
 import {
-  canonicalDocumentDigest,
+  type Block,
   createEditor as createCoreEditor,
-  type Decoration,
-  type DecorationSource,
-  type Editor as CoreEditor,
-  type EditorDocumentValue,
-  HistoryPlugin,
-  type PluginReference,
-  type ElementNode,
-  valueGet,
-  valueReplace,
-  selectionGet,
   decorationFacet,
+  definePlugin,
+  type DocumentJSON,
+  type Editor as CoreEditor,
+  type ElementNode,
+  elementOf,
+  HistoryPlugin,
+  type NodeKey,
+  type Plugin,
+  point,
   provide,
+  rangeOf,
+  rootsReplace,
+  selectionOf,
+  span,
+  type Transaction,
+  valueOf,
 } from 'platejs';
 import { defineLens } from 'platejs/labs/lens';
 import {
@@ -85,27 +90,26 @@ import {
 } from 'platejs/labs/workspace/react';
 import {
   createEditor as createReactEditor,
-  definePlugin,
-  PlateView,
-  EditorRoot,
   type Editor as ReactEditor,
+  EditorRoot,
+  PlateView,
   useGlobalHistoryShortcuts,
+  widgetView,
 } from 'platejs/react';
 import * as React from 'react';
 import { flushSync } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { DocumentDiff } from '@/registry/components/editor/diff';
-import { editorViewFeatures } from '@/registry/components/editor/editor';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 /** One changed document in a workspace branch, as the inbox reviews it. */
 export interface BranchInboxDocSnapshot {
   /** Branch head. `null` when the branch deletes the document. */
-  readonly after: EditorDocumentValue | null;
+  readonly after: DocumentJSON | null;
   readonly baseRevision?: string;
   /** Live base. `null` when the branch creates the document. */
-  readonly before: EditorDocumentValue | null;
+  readonly before: DocumentJSON | null;
   readonly changeKind: BranchDocChangeKind;
   readonly cloudSafePrivate?: boolean;
   readonly docId: string;
@@ -159,7 +163,7 @@ export interface BranchInboxDecisionEvidenceContext {
   readonly onCloseEdit: () => void;
   readonly onUpdateDoc: (
     docId: string,
-    next: EditorDocumentValue,
+    next: DocumentJSON,
     options?: Readonly<{ notice?: string; rePin?: boolean }>
   ) => void;
   readonly snapshotsById: ReadonlyMap<string, BranchInboxDocSnapshot>;
@@ -203,7 +207,7 @@ export interface WorkspaceBranchInboxProps {
   /** Initial main-pane mode (`'multibuffer'` live excerpts by default). */
   defaultView?: BranchInboxViewMode;
   /** Plugins installed on the composite MultiBuffer editor and `<DocumentDiff>`. */
-  plugins?: readonly PluginReference[];
+  plugins?: readonly Plugin[];
   policy?: BranchWriteSetPolicy;
   /** Docs the find/replace panel scans. Defaults to every branch head. */
   refactorDocs?: readonly WorkspaceRefactorDocInput[];
@@ -212,7 +216,7 @@ export interface WorkspaceBranchInboxProps {
   onActiveDecisionChange?: (decisionId: string) => void;
   onCommentsChange?: (comments: readonly BranchReviewComment[]) => void;
   /** Called with updated branch heads after MultiBuffer edits, workspace undo/redo, or staged refactors. */
-  onEditDocs?: (updates: Readonly<Record<string, EditorDocumentValue>>) => void;
+  onEditDocs?: (updates: Readonly<Record<string, DocumentJSON>>) => void;
   onMerge?: (
     files: readonly BranchInboxFileEntry[]
   ) => Promise<SelectiveBranchMergeResult> | SelectiveBranchMergeResult;
@@ -230,10 +234,10 @@ export interface CreateBranchInboxMultiBufferOptions {
   readonly author?: string;
   readonly onActiveDocChange?: (docId: string) => void;
   readonly onEditDocs?: (
-    updates: Readonly<Record<string, EditorDocumentValue>>
+    updates: Readonly<Record<string, DocumentJSON>>
   ) => void;
   readonly onEditRefused?: (refusal: MultiBufferEditRefusal) => void;
-  readonly plugins?: readonly PluginReference[];
+  readonly plugins?: readonly Plugin[];
   readonly readOnly?: boolean;
   readonly renderExcerptHeader?: (
     excerpt: MultiBufferExcerpt
@@ -244,20 +248,30 @@ export interface BranchInboxMultiBufferSyncInput {
   readonly files: readonly BranchInboxFileEntry[];
   readonly onActiveDocChange?: (docId: string) => void;
   readonly onEditDocs?: (
-    updates: Readonly<Record<string, EditorDocumentValue>>
+    updates: Readonly<Record<string, DocumentJSON>>
   ) => void;
   readonly onEditRefused?: (refusal: MultiBufferEditRefusal) => void;
   readonly readOnly?: boolean;
   readonly snapshots: readonly BranchInboxDocSnapshot[];
 }
 
+export type BranchInboxDecorationSource = Readonly<{
+  id: string;
+  observe: (ctx: {
+    readonly editor?: ReactEditor;
+    readonly refresh: (arg?: unknown) => void;
+  }) => () => void;
+  read: (ctx?: {
+    readonly editor?: ReactEditor;
+    readonly entry?: readonly [unknown, readonly number[]];
+  }) => readonly unknown[];
+}>;
+
 export interface BranchInboxMultiBuffer {
-  readonly decorations: ReadonlyArray<
-    DecorationSource<ReactEditor, React.ReactNode>
-  >;
-  readonly diffDecorations: DecorationSource<ReactEditor, React.ReactNode>;
+  readonly decorations: readonly BranchInboxDecorationSource[];
+  readonly diffDecorations: BranchInboxDecorationSource;
   readonly dispose: () => void;
-  readonly excerptDecorations: DecorationSource<ReactEditor, React.ReactNode>;
+  readonly excerptDecorations: BranchInboxDecorationSource;
   readonly focusDoc: (docId: string, container?: HTMLElement | null) => boolean;
   readonly getRawDocId: (workspaceDocId: DocId) => string;
   readonly multiBuffer: MultiBuffer;
@@ -266,6 +280,20 @@ export interface BranchInboxMultiBuffer {
   readonly undoManager: WorkspaceUndoManager;
   readonly workspace: Workspace;
 }
+
+const blocksOf = (reader: CoreEditor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
 
 type InboxMode = 'decisions' | 'files';
 type InboxPanel = 'comments' | 'refactor';
@@ -319,7 +347,7 @@ function useDeferredDispose<T extends object>(
     };
   }, [dispose, target]);
 }
-const EMPTY_DOC: EditorDocumentValue = {
+const EMPTY_DOC: DocumentJSON = {
   children: [{ children: [{ text: '' }], type: 'paragraph' }],
 };
 const EMPTY_POLICY: BranchWriteSetPolicy = {};
@@ -363,10 +391,27 @@ const canonicalizeValue = (value: unknown): unknown => {
   return value;
 };
 
+const hashCanonicalJson = (input: string): string => {
+  let h1 = 0xde_ad_be_ef;
+  let h2 = 0x41_c6_ce_57;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2_654_435_761);
+    h2 = Math.imul(h2 ^ ch, 1_597_334_677);
+  }
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2_246_822_507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3_266_489_909);
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2_246_822_507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3_266_489_909);
+  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+};
+
 /** Stable canonical digest of a document's content, used to pin reviews. */
-export function digestBranchDocument(doc: EditorDocumentValue | null): string {
+export function digestBranchDocument(doc: DocumentJSON | null): string {
   return doc
-    ? canonicalDocumentDigest(canonicalizeValue(doc) as EditorDocumentValue)
+    ? hashCanonicalJson(JSON.stringify(canonicalizeValue(doc)))
     : 'none';
 }
 
@@ -403,13 +448,13 @@ export function readBranchInboxSnapshots({
   };
   const liveValue = (docId: DocId) => {
     const docEditor = workspace.doc(docId).editor();
-    return docEditor ? valueGet(docEditor) : null;
+    return docEditor ? valueOf(docEditor) : null;
   };
 
   for (const docId of diff.created) {
     const live = workspace.doc(docId).snapshot();
     if (live.status === 'ready') continue;
-    const after = valueGet(branch.doc(docId));
+    const after = valueOf(branch.doc(docId));
     const summary = createdSummaries[docId] ?? null;
     snapshots.push({
       ...describe(docId, summary),
@@ -516,12 +561,12 @@ export async function executeSelectiveBranchMerge({
     return { message: dryRun.message, status: 'blocked' };
   }
 
-  const heads = new Map<string, EditorDocumentValue>();
+  const heads = new Map<string, DocumentJSON>();
   for (const file of approved) {
     if (file.changeKind === 'deleted') continue;
     const head =
       file.changeKind === 'created'
-        ? valueGet(sourceBranch.doc(file.docId as DocId))
+        ? valueOf(sourceBranch.doc(file.docId as DocId))
         : diff.modified.get(file.docId as DocId)?.head;
     if (!head || digestBranchDocument(head) !== file.headDigest) {
       return {
@@ -558,7 +603,7 @@ export async function executeSelectiveBranchMerge({
       } else if (head) {
         const staged = await cohort.open(docId);
         staged.update((tx) => {
-          valueReplace(tx, head);
+          rootsReplace(tx, 'main', head.children);
         });
       }
     }
@@ -619,13 +664,17 @@ export async function executeSelectiveBranchMerge({
         const live = workspace.doc(docId).editor();
         if (!head || !live) return false;
         const isLive = () =>
-          digestBranchDocument(valueGet(live)) === digestBranchDocument(head);
+          digestBranchDocument(valueOf(live)) === digestBranchDocument(head);
         if (!isLive()) {
-          live.tx((tx) => valueReplace(tx, head), {
-            merge: false,
-            origin: 'workspace:branch-merge',
-            txid,
-          });
+          live.update(
+            (tx) => {
+              rootsReplace(tx, 'main', head.children);
+            },
+            {
+              merge: false,
+              tags: ['workspace:branch-merge', txid],
+            }
+          );
         }
         return isLive();
       });
@@ -666,12 +715,12 @@ export function rebaseBranchOntoLive<TEditor extends CoreEditor = CoreEditor>({
   workspace: Workspace<TEditor>;
 }>): WorkspaceBranch<TEditor> {
   const prevDiff = branch.diff();
-  const modifiedHeads = new Map<DocId, EditorDocumentValue>();
+  const modifiedHeads = new Map<DocId, DocumentJSON>();
   for (const [docId, docDiff] of prevDiff.modified) {
     modifiedHeads.set(docId, docDiff.head);
   }
   const createdDocs = prevDiff.created.map((docId) => ({
-    doc: valueGet(branch.doc(docId)),
+    doc: valueOf(branch.doc(docId)),
     docId,
   }));
   const deletedDocIds = [...prevDiff.deleted];
@@ -680,7 +729,7 @@ export function rebaseBranchOntoLive<TEditor extends CoreEditor = CoreEditor>({
   const nextBranch = createWorkspaceBranch(workspace);
   for (const [docId, head] of modifiedHeads) {
     nextBranch.doc(docId).update((tx) => {
-      valueReplace(tx, head);
+      rootsReplace(tx, 'main', head.children);
     });
   }
   for (const { doc, docId } of createdDocs) {
@@ -787,15 +836,15 @@ export function useWorkspaceBranchInbox<
   );
 
   const onEditDocs = React.useCallback(
-    (updates: Readonly<Record<string, EditorDocumentValue>>) => {
+    (updates: Readonly<Record<string, DocumentJSON>>) => {
       let changed = false;
       for (const [docId, next] of Object.entries(updates)) {
-        const current = valueGet(review.branch.doc(docId as DocId));
+        const current = valueOf(review.branch.doc(docId as DocId));
         if (digestBranchDocument(current) === digestBranchDocument(next)) {
           continue;
         }
         review.branch.doc(docId as DocId).update((tx) => {
-          valueReplace(tx, next);
+          rootsReplace(tx, 'main', next.children);
         });
         changed = true;
       }
@@ -886,8 +935,8 @@ const isLockedElement = (
 };
 
 const diffBranchBlocks = (
-  before: EditorDocumentValue | null,
-  after: EditorDocumentValue | null,
+  before: DocumentJSON | null,
+  after: DocumentJSON | null,
   lockedBlockIds?: readonly string[]
 ) => {
   const beforeChildren = before?.children ?? [];
@@ -1052,39 +1101,57 @@ export function createBranchInboxMultiBuffer(
     mergeWindowMs: 400,
   });
 
-  let excerptDecorationsRef: DecorationSource<
-    ReactEditor,
-    React.ReactNode
+  let excerptDecorationsRef: ReturnType<
+    typeof createMultiBufferDecorationSource<ReactEditor>
   > | null = null;
-  let diffDecorationsRef: DecorationSource<
-    ReactEditor,
-    React.ReactNode
-  > | null = null;
-
+  const BranchInboxExcerptWidgetView = ({ widget }: { widget: string }) => {
+    const src = excerptDecorationsRef;
+    const itemKey = widget.startsWith('branch-inbox-excerpt:')
+      ? widget.slice('branch-inbox-excerpt:'.length)
+      : widget;
+    const item = src?.getDecorations().find((entry) => entry.key === itemKey);
+    return item?.render?.() ?? null;
+  };
   const BranchInboxExcerptsPlugin = definePlugin({
     key: 'branchInboxExcerpts',
     build() {
-      const decorate: DecorationSource<ReactEditor, React.ReactNode> = {
-        observe: ({ editor, refresh }) => {
-          let active = true;
-          const stop =
-            excerptDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {});
-          if (multiBuffer.excerpts().length > 0) {
-            queueMicrotask(() => {
-              if (active && !disposed) refresh({ nodeKeys: 'all' });
-            });
-          }
-          return () => {
-            active = false;
-            stop();
-          };
-        },
-        read: ({ editor, entry }) =>
-          excerptDecorationsRef?.read({ editor, entry }) ?? [],
-      };
       return [
+        widgetView({
+          component: BranchInboxExcerptWidgetView,
+          name: 'branch-inbox-excerpt',
+        }),
         provide(decorationFacet, {
-          decorate,
+          decorate: ({ editor }) => {
+            const src = excerptDecorationsRef;
+            if (!src) return [];
+            const topBlocks = blocksOf(editor);
+            return src.getDecorations().flatMap((item) => {
+              const blk = topBlocks[item.blockIndex];
+              if (!blk) return [];
+              return [
+                {
+                  at: point(item.side < 0 ? blk.at : blk.end + 1, blk.root),
+                  block: true,
+                  key: `branch-inbox-excerpt:${item.key}`,
+                  kind: 'widget' as const,
+                },
+              ];
+            });
+          },
+          observe: ({ refresh }) => {
+            let active = true;
+            const stop =
+              excerptDecorationsRef?.observe({ refresh }) ?? (() => {});
+            if (multiBuffer.excerpts().length > 0) {
+              queueMicrotask(() => {
+                if (active && !disposed) refresh();
+              });
+            }
+            return () => {
+              active = false;
+              stop();
+            };
+          },
           pluginKey: 'branchInboxExcerpts',
         }),
       ];
@@ -1094,27 +1161,55 @@ export function createBranchInboxMultiBuffer(
   const BranchInboxDiffPlugin = definePlugin({
     key: 'branchInboxBlockDiff',
     build() {
-      const decorate: DecorationSource<ReactEditor, React.ReactNode> = {
-        observe: ({ editor, refresh }) => {
-          let active = true;
-          const stop =
-            diffDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {});
-          if (multiBuffer.excerpts().length > 0) {
-            queueMicrotask(() => {
-              if (active && !disposed) refresh({ nodeKeys: 'all' });
-            });
-          }
-          return () => {
-            active = false;
-            stop();
-          };
-        },
-        read: ({ editor, entry }) =>
-          diffDecorationsRef?.read({ editor, entry }) ?? [],
-      };
       return [
         provide(decorationFacet, {
-          decorate,
+          decorate: ({ editor }) => {
+            const topBlocks = blocksOf(editor);
+            const out: Array<{
+              readonly attrs: Readonly<Record<string, string>>;
+              readonly kind: 'node';
+              readonly node: NodeKey;
+            }> = [];
+            for (
+              let blockIndex = 0;
+              blockIndex < topBlocks.length;
+              blockIndex += 1
+            ) {
+              const blk = topBlocks[blockIndex];
+              const loc = multiBuffer.locateBlock(blockIndex);
+              if (!loc) continue;
+              const blockDiff = blockDiffByWsId.get(loc.docId);
+              if (!blockDiff) continue;
+              const status =
+                (loc.sourceBlockId
+                  ? blockDiff.statusById.get(loc.sourceBlockId)
+                  : undefined) ??
+                blockDiff.statusByIndex.get(loc.sourcePath[0] ?? -1);
+              if (!status) continue;
+              out.push({
+                attrs: { 'data-branch-diff': status },
+                kind: 'node',
+                node: blk.key,
+              });
+            }
+            return out;
+          },
+          observe: ({ refresh }) => {
+            let active = true;
+            const trigger = () => refresh();
+            diffListeners.add(trigger);
+            const stopMb = multiBuffer.subscribe(trigger);
+            if (multiBuffer.excerpts().length > 0) {
+              queueMicrotask(() => {
+                if (active && !disposed) refresh();
+              });
+            }
+            return () => {
+              active = false;
+              diffListeners.delete(trigger);
+              stopMb();
+            };
+          },
           pluginKey: 'branchInboxBlockDiff',
         }),
       ];
@@ -1125,24 +1220,27 @@ export function createBranchInboxMultiBuffer(
     author: options.author,
     autoOpen: false,
     createEditor: ({ plugins: bridgePlugins }): ReactEditor => {
-      const flatBridgePlugins: PluginReference[] = [];
+      const flatBridgePlugins: Plugin[] = [];
       const pushPlugin = (entry: unknown) => {
         if (Array.isArray(entry)) {
           for (const nested of entry) pushPlugin(nested);
         } else if (entry && typeof entry === 'object') {
-          flatBridgePlugins.push(entry as PluginReference);
+          flatBridgePlugins.push(entry as Plugin);
         }
       };
       for (const entry of bridgePlugins) pushPlugin(entry);
 
+      const compositePlugins = plugins.filter(
+        (plugin) => (plugin as { key?: string })?.key !== 'lock'
+      );
       return createReactEditor({
         plugins: [
-          ...plugins,
+          ...compositePlugins,
           HistoryPlugin.configure({ enabled: false }),
           ...flatBridgePlugins,
           BranchInboxExcerptsPlugin,
           BranchInboxDiffPlugin,
-        ] as readonly PluginReference[],
+        ] as readonly Plugin[],
       });
     },
     onEditRefused: (refusal) => onEditRefused?.(refusal),
@@ -1157,13 +1255,13 @@ export function createBranchInboxMultiBuffer(
 
   const stopDeltaSub = workspace.subscribeDeltas((delta) => {
     if (disposed || delta.origin === BRANCH_INBOX_SYNC_ORIGIN) return;
-    const updates: Record<string, EditorDocumentValue> = {};
+    const updates: Record<string, DocumentJSON> = {};
     let changed = false;
 
     for (const entry of delta.entries) {
       if (entry.kind !== 'upsert' || !entry.bodyChanged) continue;
       const liveEditor = workspace.doc(entry.docId).editor();
-      const liveDoc = liveEditor ? valueGet(liveEditor) : undefined;
+      const liveDoc = liveEditor ? valueOf(liveEditor) : undefined;
       if (!liveDoc) continue;
       const digest = digestBranchDocument(liveDoc);
       syncedDigests.set(entry.docId, digest);
@@ -1190,12 +1288,14 @@ export function createBranchInboxMultiBuffer(
     }
   });
 
-  const stopEditorSub = multiBuffer.editor.subscribeCommit(() => {
+  const stopEditorSub = multiBuffer.editor.subscribe(() => {
     if (disposed) return;
-    const selection = selectionGet(multiBuffer.editor);
-    if (!selection || !('focus' in selection)) return;
-    const blockIndex = selection.focus.path[0];
-    if (typeof blockIndex !== 'number') return;
+    const selRange = rangeOf(selectionOf(multiBuffer.editor));
+    if (!selRange) return;
+    const blockIndex = blocksOf(multiBuffer.editor).findIndex(
+      (blk) => selRange.focus.pos >= blk.at && selRange.focus.pos <= blk.end + 1
+    );
+    if (blockIndex === -1) return;
     const loc = multiBuffer.locateBlock(blockIndex);
     if (!loc) return;
     const rawId = wsToRawId.get(loc.docId) ?? loc.docId;
@@ -1211,43 +1311,42 @@ export function createBranchInboxMultiBuffer(
   });
   excerptDecorationsRef = excerptDecorations;
 
-  const diffDecorations: DecorationSource<ReactEditor, React.ReactNode> =
-    Object.freeze({
-      id: 'branch-inbox-block-diff',
-      observe: ({ refresh }) => {
-        const trigger = () => refresh({ nodeKeys: 'all' });
-        diffListeners.add(trigger);
-        const stopMb = multiBuffer.subscribe(trigger);
-        return () => {
-          diffListeners.delete(trigger);
-          stopMb();
-        };
-      },
-      read: ({ entry }) => {
-        if (entry[1].length !== 1) return [];
-        const [blockIndex] = entry[1];
-        if (blockIndex === undefined) return [];
-        const loc = multiBuffer.locateBlock(blockIndex);
-        if (!loc) return [];
-        const blockDiff = blockDiffByWsId.get(loc.docId);
-        if (!blockDiff) return [];
-        const status =
-          (loc.sourceBlockId
-            ? blockDiff.statusById.get(loc.sourceBlockId)
-            : undefined) ??
-          blockDiff.statusByIndex.get(loc.sourcePath[0] ?? -1);
-        if (!status) return [];
+  const diffDecorations: BranchInboxDecorationSource = Object.freeze({
+    id: 'branch-inbox-block-diff',
+    observe: ({ refresh }) => {
+      const trigger = () => refresh({ nodeKeys: 'all' });
+      diffListeners.add(trigger);
+      const stopMb = multiBuffer.subscribe(trigger);
+      return () => {
+        diffListeners.delete(trigger);
+        stopMb();
+      };
+    },
+    read: (ctx) => {
+      const entry = ctx?.entry;
+      if (!entry || entry[1].length !== 1) return [];
+      const [blockIndex] = entry[1];
+      if (blockIndex === undefined) return [];
+      const loc = multiBuffer.locateBlock(blockIndex);
+      if (!loc) return [];
+      const blockDiff = blockDiffByWsId.get(loc.docId);
+      if (!blockDiff) return [];
+      const status =
+        (loc.sourceBlockId
+          ? blockDiff.statusById.get(loc.sourceBlockId)
+          : undefined) ?? blockDiff.statusByIndex.get(loc.sourcePath[0] ?? -1);
+      if (!status) return [];
 
-        const decoration: Decoration<React.ReactNode> = {
+      return [
+        {
           at: [blockIndex],
           attributes: { 'data-branch-diff': status },
           key: `branch-diff:${loc.compositeBlockId || String(blockIndex)}`,
           kind: 'node',
-        };
-        return [decoration];
-      },
-    });
-  diffDecorationsRef = diffDecorations;
+        },
+      ];
+    },
+  });
 
   const decorations = Object.freeze([excerptDecorations, diffDecorations]);
 
@@ -1289,7 +1388,7 @@ export function createBranchInboxMultiBuffer(
         const branch = createWorkspaceBranch(workspace);
         try {
           branch.doc(wsId).update((tx) => {
-            valueReplace(tx, nextDoc);
+            rootsReplace(tx, 'main', nextDoc.children);
           });
           const merged = branch.merge({ origin: BRANCH_INBOX_SYNC_ORIGIN });
           if (merged.status === 'conflict' || merged.status === 'blocked') {
@@ -1356,13 +1455,13 @@ export function createBranchInboxMultiBuffer(
     if (disposed || !plan.ok) return [];
     const appliedDocIds: string[] = [];
     const stagedTargets: Array<
-      Readonly<{ next: EditorDocumentValue; rawId: string; wsId: DocId }>
+      Readonly<{ next: DocumentJSON; rawId: string; wsId: DocId }>
     > = [];
-    const extraUpdates: Record<string, EditorDocumentValue> = {};
+    const extraUpdates: Record<string, DocumentJSON> = {};
 
     for (const planned of plan.docs) {
       if (planned.matchCount === 0) continue;
-      const next = planned.nextDocument as EditorDocumentValue;
+      const next = planned.nextDocument as DocumentJSON;
       const wsId = rawToWsId.get(planned.docId);
       if (wsId && workspace.doc(wsId).editor()) {
         stagedTargets.push({ next, rawId: planned.docId, wsId });
@@ -1377,7 +1476,7 @@ export function createBranchInboxMultiBuffer(
       try {
         for (const target of stagedTargets) {
           branch.doc(target.wsId).update((tx) => {
-            valueReplace(tx, target.next);
+            rootsReplace(tx, 'main', target.next.children);
           });
         }
         const merged = branch.merge({
@@ -1415,11 +1514,13 @@ export function createBranchInboxMultiBuffer(
       );
       headerEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    multiBuffer.setSelection({
-      anchor: { offset: 0, path: [blockIndex, 0] },
-      focus: { offset: 0, path: [blockIndex, 0] },
-      kind: 'text',
-    });
+    const blk = blocksOf(multiBuffer.editor)[blockIndex];
+    if (blk) {
+      multiBuffer.setSelection({
+        kind: 'text',
+        range: span(blk.start, blk.start, blk.root),
+      });
+    }
     return true;
   };
 
@@ -2254,7 +2355,6 @@ function BranchMultiBufferSurface({
         <EditorRoot editor={session.multiBuffer.editor} readOnly={readOnly}>
           <PlateView
             aria-label="Branch live excerpts"
-            features={editorViewFeatures}
             className={cn(
               'min-h-full w-full space-y-1.5 text-sm leading-relaxed outline-none',
               '[&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:rounded-r-xs! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:border-l-2! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:border-l-transparent [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:pl-2.5! [&_[data-editor-node=element]:not([data-editor-inline]):not(a)]:pr-2!',
@@ -2575,7 +2675,7 @@ export function BranchDecisionRedlineEvidence({
   comments?: readonly BranchReviewComment[];
   docs: readonly BranchInboxDocSnapshot[];
   lockedBlockIds?: readonly string[];
-  plugins?: readonly PluginReference[];
+  plugins?: readonly Plugin[];
 }) {
   const [openDocId, setOpenDocId] = React.useState<string | null>(null);
   const doc = docs.find((entry) => entry.docId === openDocId) ?? docs[0];
@@ -3770,7 +3870,7 @@ export function WorkspaceBranchInbox({
   const updateDecisionDoc = (
     decisionId: string,
     docId: string,
-    nextDoc: EditorDocumentValue,
+    nextDoc: DocumentJSON,
     options?: Readonly<{ notice?: string; rePin?: boolean }>
   ) => {
     const currentSnap = snapshotById.get(docId);

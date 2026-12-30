@@ -1,27 +1,27 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import {
-  childrenGet,
   type Editor,
-  getEditorRootElement,
+  hasEdits,
   hasPlugin,
   isElementNode,
   type NodeKey,
-  nodeKey,
-  resolveDOMNode,
+  span,
 } from '../../../core';
+import { resolveDOMNode } from '../../../dom';
 import {
   resolveTableConfig,
   type TableElement,
   tableColumnWidths,
 } from '../../../features/table';
-import { useEditorSelector } from '../../../react/primitives';
+import { useEditorSelector } from '../../../react';
 import {
   escapeTableAttrValue,
   findTableHostFromEl,
-  findTablePathByKeyOrElement,
   getEditorEditable,
+  keyOfElement,
   resolveDisplayTableColumnWidths,
+  resolveTableByKeyOrElement,
 } from './dom-utils';
 import type { TableOverlayDomTarget } from './types';
 
@@ -253,9 +253,9 @@ export function bindPassiveTableElement(
   const wrapperEl = tableEl.parentElement;
   if (!(wrapperEl instanceof HTMLDivElement)) return;
   const host = findTableHostFromEl(wrapperEl);
-  const tableNodeKey = nodeKey(editor, element) ?? host?.rawKey ?? null;
+  const tableNodeKey = keyOfElement(editor, element) ?? host?.rawKey ?? null;
   if (tableNodeKey) {
-    if (host?.hostEl && resolveDOMNode(editor, element) === host.hostEl) {
+    if (host?.hostEl && resolveDOMNode(editor, tableNodeKey) === host.hostEl) {
       notifyPassiveTableDomMount(editor, tableNodeKey);
     } else {
       queueMicrotask(() => notifyPassiveTableDomMount(editor, tableNodeKey));
@@ -298,17 +298,21 @@ export function schedulePassiveTableSync(
   });
 }
 
-const containsTableElement = (nodes: readonly unknown[]): boolean =>
-  nodes.some(
-    (n) =>
-      isElementNode(n) &&
-      (n.type === 'table' || containsTableElement(n.children))
-  );
+function docContainsTable(editor: Editor): boolean {
+  const { doc } = editor.state;
+  const size = doc.size();
+  if (size <= 0) return false;
+  for (const entry of doc.nodes(span(0, size))) {
+    const node = entry[2];
+    if (isElementNode(node) && node.type === 'table') return true;
+  }
+  return false;
+}
 
 /** Returns whether the current document contains at least one table block. */
 export const useHasTables = (): boolean =>
-  useEditorSelector((ed) => containsTableElement(childrenGet(ed)), {
-    dependsOn: ['structure', 'replace'],
+  useEditorSelector(docContainsTable, {
+    dependsOn: ['document'],
   });
 
 function resolvePassiveTableDom(
@@ -317,9 +321,9 @@ function resolvePassiveTableDom(
   rootHint: HTMLElement | null
 ) {
   if (typeof HTMLElement === 'undefined') return null;
-  const entry = findTablePathByKeyOrElement(editor, tableNodeKey);
-  const tableNode = entry?.[0] ?? null;
-  const tablePath = entry?.[1] ?? null;
+  const entry = resolveTableByKeyOrElement(editor, tableNodeKey);
+  const tableNode = entry?.element ?? null;
+  const resolvedKey = entry?.key ?? tableNodeKey;
   const extract = (candidate: HTMLElement | null | undefined) => {
     if (!(candidate instanceof HTMLElement) || !candidate.isConnected) {
       return null;
@@ -336,15 +340,13 @@ function resolvePassiveTableDom(
       : null;
   };
   for (const candidate of [
-    tableNode ? resolveDOMNode(editor, tableNode) : null,
     resolveDOMNode(editor, tableNodeKey),
-    tablePath ? resolveDOMNode(editor, tablePath) : null,
+    resolvedKey !== tableNodeKey ? resolveDOMNode(editor, resolvedKey) : null,
   ]) {
     const resolved = extract(candidate);
     if (resolved) return resolved;
   }
-  const root =
-    rootHint ?? getEditorRootElement(editor) ?? getEditorEditable(editor);
+  const root = rootHint ?? getEditorEditable(editor);
   if (root) {
     const esc = escapeTableAttrValue(String(tableNodeKey));
     const resolved =
@@ -359,7 +361,7 @@ function resolvePassiveTableDom(
     if (!item.tableEl.isConnected) continue;
     if (
       (tableNode && item.element === tableNode) ||
-      String(nodeKey(editor, item.element)) === targetKeyStr
+      String(keyOfElement(editor, item.element)) === targetKeyStr
     ) {
       const wrapperEl = item.tableEl.closest<HTMLDivElement>(
         '[data-table-wrapper="true"]'
@@ -382,8 +384,8 @@ export function usePassiveTableDom(
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!editor || !tableNodeKey) return NOOP_UNSUB;
-      const stopCommit = editor.subscribeCommit(({ changed }) => {
-        if (changed.hasAny('structure', 'replace')) onStoreChange();
+      const stopCommit = editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onStoreChange();
       });
       const stopRemount = subscribePassiveTableDomMount(
         editor,

@@ -40,7 +40,7 @@ docs:
 将套件添加到插件中：
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { LinkKit } from '@/components/editor/link';
 
 const editor = createEditor({
@@ -68,7 +68,7 @@ npm install platejs
 在创建编辑器时，将 `LinkPlugin` 包含到 Plate 插件数组中。
 
 ```tsx
-import { createEditor, LinkPlugin } from 'platejs/react';
+import { createEditor, LinkPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -83,7 +83,8 @@ const editor = createEditor({
 挂载 `LinkFloatingToolbar` 时应配置复制出来的 `linkPlugin` 描述符，因为浮动工具栏会读取 `linkPlugin` 提供的浮动界面状态与操作。如果只需要渲染链接而不需要浮动工具栏，可直接使用 `LinkPlugin.configure({ component: LinkElement })`。
 
 ```tsx
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import {
   LinkElement,
   LinkFloatingToolbar,
@@ -93,9 +94,9 @@ import { provide, slotFacet } from 'platejs';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     linkPlugin,
-        nodeView({ component: LinkElement, hydrate: 'eager', type: linkPlugin.key }),
+        nodeView({ component: LinkElement, type: linkPlugin.key }),
         provide(slotFacet, { component: LinkFloatingToolbar, name: 'caret', pluginKey: linkPlugin.key })
     ],
 });
@@ -110,7 +111,7 @@ const editor = createEditor({
 
 ```tsx
 import { LinkRules } from 'platejs';
-import { createEditor, LinkPlugin } from 'platejs/react';
+import { createEditor, LinkPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -159,7 +160,7 @@ const editor = createEditor({
 URL 解析和无头交互行为共享同一个状态契约：
 
 ```tsx
-import { LinkPlugin } from 'platejs/react';
+import { LinkPlugin } from 'platejs';
 
 LinkPlugin.configure({
   initialState: {
@@ -188,7 +189,7 @@ LinkPlugin.configure({
 - **默认值：** `(text, defaultParseUrl) => defaultParseUrl(text)`
 
 ```tsx
-import { LinkPlugin } from 'platejs/react';
+import { LinkPlugin } from 'platejs';
 
 LinkPlugin.configure({
   initialState: {
@@ -243,10 +244,19 @@ if (!linkUpsert(editor, { url })) {
 
 ```tsx
 import { getLinkHref } from 'platejs';
-import { LinkPlugin, usePluginStore } from 'platejs/react';
+import { LinkPlugin } from 'platejs';
+import { usePluginStore } from 'platejs/react';
 
-const allowedSchemes = usePluginStore(LinkPlugin, 'allowedSchemes');
-const href = getLinkHref(url, { allowedSchemes });
+export function SafeLink({ url }: { url: string }) {
+  const allowedSchemes = usePluginStore(LinkPlugin, (state) =>
+    Array.isArray(state.allowedSchemes)
+      ? (state.allowedSchemes as readonly string[])
+      : undefined
+  );
+  const href = getLinkHref(url, { allowedSchemes });
+
+  return href ? <a href={href}>{url}</a> : <span>{url}</span>;
+}
 ```
 
 编辑器没有安装 `LinkPlugin` 时，`usePluginStore` 会抛出错误。可能在没有它的编辑器中运行的代码先检查 `hasPlugin(editor, LinkPlugin)`，安装时在子组件中读取 store，否则调用 `getLinkHref(url)` 使用默认协议。
@@ -270,17 +280,26 @@ const href = getLinkHref(url, { allowedSchemes });
 用于已存储导航地址的 schema 属性校验契约。在存储导航 URL 的自定义插件（例如标签 chip）上将其传给 `property.string(linkUrlValidation)`（或展开为 `{ required: true, ...linkUrlValidation }`），即可执行与 `LinkPlugin` 相同的存储安全下限与 schema `validationVersion`。
 
 ```tsx
-import { definePlugin, linkUrlValidation, property, schemaContribution } from 'platejs';
+import { definePlugin, linkUrlValidation, schemaContribution } from 'platejs';
 
-export const TagPlugin = definePlugin({ key: 'tag', build() { return [schemaContribution({
-    element: {
-      properties: {
-        url: property.string(linkUrlValidation),
-        value: property.string({ required: true }),
+export const TagPlugin = definePlugin({
+  key: 'tag',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: {
+            url: { kind: 'string', validate: linkUrlValidation.validate },
+            value: { kind: 'string', required: true },
+          },
+          void: true,
+        },
       },
-      void: 'inline',
-    },
-  }, 'tag')]; } });
+      'tag'
+    ),
+  ],
+});
 ```
 
 `linkUrlValidation.validate(value)` 接受空字符串、不以 `//` 开头的相对 URL，以及不在可执行脚本下限（`javascript:`、`vbscript:`、`data:`、`blob:`、`filesystem:`）内的有效绝对 URL，并拒绝控制字符和反斜杠。渲染时请使用 `getLinkHref` 按 `allowedSchemes` 检查。

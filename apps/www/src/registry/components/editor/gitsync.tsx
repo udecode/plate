@@ -16,23 +16,22 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import {
+  allBlocks,
   createEditor,
-  definePlugin,
-  type Descendant,
-  type Editor as PlateEditor,
-  type EditorDocumentValue,
-  isElementNode,
-  isTextNode,
-  nodeText,
-  nodeTexts,
-  type Path,
-  TrailingBlockPlugin,
-  valueGet,
-  valueReplace,
-  childrenGet,
   decorationFacet,
+  definePlugin,
+  type DocumentJSON,
+  getPluginStore,
+  isElementNode,
+  type NodeJSON,
   pluginStoreFacet,
+  point,
   provide,
+  rootsReplace,
+  span,
+  textOf,
+  TrailingBlockPlugin,
+  valueOf,
 } from 'platejs';
 import {
   type CommentThread,
@@ -76,6 +75,9 @@ import {
   UserDirectoryProvider,
   type UserProfile,
 } from '@/registry/components/editor/user-directory';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const EMPTY_REPO_FILES: Readonly<Record<string, string>> = {};
 
@@ -130,19 +132,19 @@ export type GitSyncWorkbenchProps = Readonly<{
 }>;
 
 type SpanBase = Readonly<{
-  doc: EditorDocumentValue;
+  doc: DocumentJSON;
   spans: BlockIdSpanMap;
   text: string;
 }>;
 
-const EMPTY_DOC: EditorDocumentValue = { children: [] };
+const EMPTY_DOC: DocumentJSON = { children: [] };
 const BLOCK_ID_TAG = /<block\b[^>]*\bid=/g;
 const utf8 = new TextEncoder();
 
 const parseWithStableIds = (
   text: string,
   idPrefix: string,
-  previous?: Readonly<{ doc: EditorDocumentValue; spans?: BlockIdSpanMap }>
+  previous?: Readonly<{ doc: DocumentJSON; spans?: BlockIdSpanMap }>
 ): SpanBase | null => {
   const parsed = parseMarkdownWithSpans(text, {
     lossPolicy: 'allow',
@@ -160,7 +162,7 @@ const parseWithStableIds = (
       }
       return id;
     },
-    nextDoc: parsed.document,
+    nextDoc: { children: parsed.document.children },
     nextSpans: parsed.blockSpans,
   });
   const listIdMap = new Map<string, string>();
@@ -291,34 +293,33 @@ export const mapRawSourceToUnitEdits = (
 };
 
 const anchorReviewComment = (
-  doc: EditorDocumentValue,
+  doc: DocumentJSON,
   review: GitSyncReviewComment
 ): SavedComments | null => {
-  for (const [blockIndex, block] of doc.children.entries()) {
-    if (!isElementNode(block)) continue;
-    for (const [leafIndex, leaf] of block.children.entries()) {
-      if (!isTextNode(leaf)) continue;
-      const offset = leaf.text.indexOf(review.phrase);
-      if (offset === -1) continue;
-      const anchor = encodeCommentAnchor(createEditor({ initialValue: doc }), {
-        anchor: { offset, path: [blockIndex, leafIndex] },
-        focus: {
-          offset: offset + review.phrase.length,
-          path: [blockIndex, leafIndex],
+  const ed = createEditor({ initialValue: doc });
+  for (const blk of allBlocks(ed)) {
+    const text = textOf(ed, span(blk.start, blk.end, blk.root));
+    const offset = text.indexOf(review.phrase);
+    if (offset === -1) continue;
+    const anchor = encodeCommentAnchor(
+      ed,
+      span(
+        blk.start + offset,
+        blk.start + offset + review.phrase.length,
+        blk.root
+      )
+    );
+    if (!anchor) return null;
+    return {
+      anchors: { [review.thread.id]: anchor },
+      threads: [
+        {
+          ...review.thread,
+          excerpt: review.phrase,
+          target: { type: 'range' },
         },
-      });
-      if (!anchor) return null;
-      return {
-        anchors: { [review.thread.id]: anchor },
-        threads: [
-          {
-            ...review.thread,
-            excerpt: review.phrase,
-            target: { type: 'range' },
-          },
-        ],
-      };
-    }
+      ],
+    };
   }
   return null;
 };
@@ -523,20 +524,9 @@ function pairEntries(
   });
 }
 
-const pointInBlock = (block: Descendant, blockPath: Path, offset: number) => {
-  let rest = offset;
-  for (const [leaf, path] of nodeTexts(block)) {
-    if (rest <= leaf.text.length) {
-      return { offset: rest, path: [...blockPath, ...path] };
-    }
-    rest -= leaf.text.length;
-  }
-  return null;
-};
-
 // Every block reads its own highlight, so one pairing per document version serves them all.
 const blockCounterparts = new WeakMap<
-  readonly Descendant[],
+  readonly NodeJSON[],
   ReturnType<typeof pairEntries>
 >();
 
@@ -553,102 +543,97 @@ const BranchEditsPlugin = definePlugin({
         },
       }),
       provide(decorationFacet, {
-        decorate: {
-          observe: ({
-            editor,
-            refresh,
-          }: {
-            editor: PlateEditor;
-            refresh: (opts?: { nodeKeys?: 'all' | readonly string[] }) => void;
-          }) =>
-            editor.subscribe((commit) => {
-              // Splitting or merging one block changes which default-branch block its neighbors compare against.
-              if (commit.docChanged) refresh({ nodeKeys: 'all' });
-            }),
-          read: ({
-            editor,
-            entry: [block, path],
-            store,
-          }: {
-            editor: PlateEditor;
-            entry: readonly [Descendant, Path];
-            store: any;
-          }) => {
-            if (path.length !== 1) return [];
-            const blockText = nodeText(block);
-            const ranges: Array<{
-              attributes: Record<string, string>;
-              key: string;
-              range: {
-                anchor: { offset: number; path: Path };
-                focus: { offset: number; path: Path };
-              };
-            }> = [];
+        decorate({ editor, state }) {
+          const store = getPluginStore(editor, BranchEditsPlugin);
+          const baseTexts = store.get('baseTexts');
+          const { children } = valueOf(state);
+          let counterparts: ReadonlyArray<string | undefined> | undefined;
+          if (baseTexts) {
+            counterparts = blockCounterparts.get(children);
+            if (!counterparts) {
+              counterparts = pairEntries(baseTexts, children.map(nodeText));
+              blockCounterparts.set(children, counterparts);
+            }
+          }
+          const ranges: Array<{
+            readonly kind: 'mark';
+            readonly range: ReturnType<typeof span>;
+            readonly spec: {
+              readonly attrs: Readonly<Record<string, string>>;
+              readonly tag: string;
+            };
+          }> = [];
+          let topIndex = 0;
+          for (const blk of allBlocks(state)) {
+            if (state.doc.resolve(point(blk.at, blk.root)).length !== 0) {
+              continue;
+            }
+            const blockIndex = topIndex;
+            topIndex += 1;
+            const blockText = textOf(state, span(blk.start, blk.end, blk.root));
 
             for (const match of blockText.matchAll(/( )?(@file:[^\s,)\]]+)/g)) {
               const fullStart = match.index;
               const space = match[1];
               const ref = match[2];
               if (space) {
-                const spaceAnchor = pointInBlock(block, path, fullStart);
-                const spaceFocus = pointInBlock(block, path, fullStart + 1);
-                if (spaceAnchor && spaceFocus) {
-                  ranges.push({
-                    attributes: {
-                      className: 'inline-block w-1.5',
+                ranges.push({
+                  kind: 'mark',
+                  range: span(
+                    blk.start + fullStart,
+                    blk.start + fullStart + 1,
+                    blk.root
+                  ),
+                  spec: {
+                    attrs: {
+                      class: 'inline-block w-1.5',
                       'data-gitsync-file-ref-gap': '',
                     },
-                    key: `gitsync-file-ref-gap:${path[0]}:${fullStart}`,
-                    range: { anchor: spaceAnchor, focus: spaceFocus },
-                  });
-                }
+                    tag: 'span',
+                  },
+                });
               }
               const refStart = fullStart + (space ? 1 : 0);
               const refEnd = refStart + ref.length;
-              const anchor = pointInBlock(block, path, refStart);
-              const focus = pointInBlock(block, path, refEnd);
-              if (anchor && focus) {
-                ranges.push({
-                  attributes: {
-                    className:
+              ranges.push({
+                kind: 'mark',
+                range: span(blk.start + refStart, blk.start + refEnd, blk.root),
+                spec: {
+                  attrs: {
+                    class:
                       'inline-block whitespace-nowrap rounded-xs bg-muted/70 px-1 py-0.5 font-mono text-xs leading-tight text-muted-foreground',
                     'data-gitsync-file-ref': '',
                   },
-                  key: `gitsync-file-ref:${path[0]}:${refStart}`,
-                  range: { anchor, focus },
+                  tag: 'span',
+                },
+              });
+            }
+
+            if (counterparts) {
+              const { end, start } = diffWords(
+                counterparts[blockIndex] ?? '',
+                blockText
+              ).added;
+              if (start !== end) {
+                ranges.push({
+                  kind: 'mark',
+                  range: span(blk.start + start, blk.start + end, blk.root),
+                  spec: {
+                    attrs: {
+                      class:
+                        'rounded-sm bg-emerald-500/20 box-decoration-clone ring-1 ring-emerald-500/35 text-emerald-950 dark:bg-emerald-500/22 dark:text-emerald-100',
+                      'data-gitsync-branch-edit': '',
+                    },
+                    tag: 'span',
+                  },
                 });
               }
             }
-
-            const baseTexts = store.get('baseTexts');
-            if (!baseTexts) return ranges;
-            const children = childrenGet(editor);
-            let counterparts = blockCounterparts.get(children);
-            if (!counterparts) {
-              counterparts = pairEntries(baseTexts, children.map(nodeText));
-              blockCounterparts.set(children, counterparts);
-            }
-            const { end, start } = diffWords(
-              counterparts[path[0]] ?? '',
-              blockText
-            ).added;
-            const anchor = pointInBlock(block, path, start);
-            const focus = pointInBlock(block, path, end);
-            if (start !== end && anchor && focus) {
-              ranges.push({
-                attributes: {
-                  className:
-                    'rounded-sm bg-emerald-500/20 box-decoration-clone ring-1 ring-emerald-500/35 text-emerald-950 dark:bg-emerald-500/22 dark:text-emerald-100',
-                  'data-gitsync-branch-edit': '',
-                },
-                key: `gitsync-branch-edit:${path[0]}`,
-                range: { anchor, focus },
-              });
-            }
-            return ranges;
-          },
-          static: false,
+          }
+          return ranges;
         },
+        observe: ({ editor, refresh }) =>
+          getPluginStore(editor, BranchEditsPlugin).subscribe(refresh),
         pluginKey: 'gitsyncBranchEdits',
       }),
     ];
@@ -747,7 +732,7 @@ function EditableMarkdownUnitEditor({
       `${currentValue}${referenceDefSuffix}\n`,
       unit.id,
       {
-        doc: valueGet(editor),
+        doc: valueOf(editor),
         ...(baseRef.current ? { spans: baseRef.current.spans } : {}),
       }
     );
@@ -755,7 +740,7 @@ function EditableMarkdownUnitEditor({
       hydratingRef.current = true;
       try {
         editor.update((tx) => {
-          valueReplace(tx, next.doc);
+          rootsReplace(tx, undefined, next.doc.children);
         });
       } finally {
         hydratingRef.current = false;
@@ -773,7 +758,7 @@ function EditableMarkdownUnitEditor({
       baseDoc: base.doc,
       baseSpans: base.spans,
       baseText: base.text,
-      nextDoc: valueGet(editor),
+      nextDoc: valueOf(editor),
       options: {
         format: unitStringifyOptions,
         lossPolicy: 'allow',
@@ -809,13 +794,25 @@ function EditableMarkdownUnitEditor({
     unitStringifyOptions,
   ]);
 
+  const onUnitStepChange = React.useEffectEvent(() => {
+    handleChange();
+  });
+
+  React.useEffect(
+    () =>
+      editor.subscribe(({ change }) => {
+        if (change.steps.length > 0) onUnitStepChange();
+      }),
+    [editor]
+  );
+
   return (
     <div
       className="rounded-lg border border-transparent transition-colors focus-within:border-border/80 focus-within:bg-background"
       data-slot="gitsync-markdown-unit"
       data-unit-id={unit.id}
     >
-      <EditorRoot editor={editor} onValueChange={handleChange}>
+      <EditorRoot editor={editor}>
         <EditorFrame>
           <EditorContainer className="min-h-0">
             <Editor

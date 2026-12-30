@@ -10,7 +10,7 @@ Plate 编辑器配置包括基础设置、插件管理和高级配置。
 使用 `createEditor` 创建基础 Plate 编辑器，或在 React 组件中使用 `useCreateEditor`：
 
 ```ts
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 const editor = createEditor({
   plugins: [HeadingPlugin],
@@ -33,7 +33,7 @@ const editor = createEditor({
 ```
 
 当一个编辑器拥有内容根或其他命名区域时，传入包含 `children`、`roots` 和持久化
-`meta` 的 `EditorDocumentValue`。Plate 通过 `onValueChange` 返回同一完整结构。
+`meta` 的 `DocumentJSON`。Plate 通过 `onValueChange` 返回同一完整结构。
 
 需要已编译 plugin model 才能解析初始 HTML 时，使用同步 initializer：
 
@@ -59,14 +59,27 @@ const editor = createEditor({
 `.data`：
 
 ```tsx
-import { EditorRoot, serializePlainText } from "platejs/react";
+import * as React from 'react';
+import { hasEdits, serializePlainText } from 'platejs';
+import { EditorRoot } from 'platejs/react';
 
-<EditorRoot
-  editor={editor}
-  onValueChange={({ editor }) => {
-    onPlainTextChange(serializePlainText(editor).data);
-  }}
-/>
+export function PlainTextEditor({
+  onPlainTextChange,
+}: {
+  onPlainTextChange: (text: string) => void;
+}) {
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          onPlainTextChange(serializePlainText(editor).data);
+        }
+      }),
+    [onPlainTextChange]
+  );
+
+  return <EditorRoot editor={editor} />;
+}
 ```
 
 `serializePlainText` 从 `platejs` 和 `platejs/react` 导出，返回
@@ -86,8 +99,8 @@ const editor = createEditor({
   plugins: [HeadingPlugin],
 });
 
-editor.state.schema.identity();
-// { kind: 'derived', fingerprint: '...' }
+editor.state.schema.id;
+// compiled schema identity string
 ```
 
 当文档用于持久化、历史序列化、schema 迁移或协作节点协商时，把 `id` 和
@@ -97,11 +110,7 @@ editor.state.schema.identity();
 ```ts
 const editor = createEditor({
   plugins: [HeadingPlugin],
-  schema: { id: "acme-document", version: 3 },
 });
-
-editor.state.schema.identity();
-// { kind: 'named', id: 'acme-document', version: 3, fingerprint: '...' }
 ```
 
 命名谱系的 schema 语义变化时递增 `version`。同一 ID 和版本对应不同指纹时，
@@ -113,20 +122,38 @@ Plate 的标准非空段落 root 不需要 `schema.root`。只有应用需要不
 声明该字段。
 
 ```ts
-import { schema, schemaContribution } from "platejs";
-import { createEditor, definePlugin, ParagraphPlugin } from "platejs/react";
+import {
+  createEditor,
+  defineEditorSchema,
+  definePlugin,
+  ParagraphPlugin,
+  schemaContribution,
+} from "platejs";
 
-const SectionPlugin = definePlugin({ key: "section", build() { return [schemaContribution({
-    element: {
-      content: schema.content.element(ParagraphPlugin, { min: 1 }),
-    },
-  }, "section")]; } });
+const SectionPlugin = definePlugin({
+  key: "section",
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            content: "paragraph+",
+            group: "block",
+            type: "section",
+          },
+        },
+        "section"
+      ),
+    ];
+  },
+});
+
+const SectionRootPlugin = defineEditorSchema("sectionRoot", {
+  root: "section+",
+});
 
 const editor = createEditor({
-  plugins: [SectionPlugin],
-  schema: {
-    root: schema.content.element(SectionPlugin, { min: 1 }),
-  },
+  plugins: [ParagraphPlugin, SectionPlugin, SectionRootPlugin],
 });
 ```
 
@@ -140,13 +167,13 @@ const editor = createEditor({
 
 ### 文档迁移
 
-通过 `persistedGet(editor)`（传入 `{ selection: true }` 可一并保存光标）持久化完整的
+通过 `valueOf(editor)`（传入 `{ selection: true }` 可一并保存光标）持久化完整的
 `{ document, schema, selection? }` 信封，并声明一条由应用拥有的迁移链。在创建编辑器或替换
 编辑器值之前转换存储输入。目标版本步骤按升序运行，converter 返回完整的当前
 envelope。
 
 ```ts title="src/editor.ts" showLineNumbers
-import { ListPlugin, ParagraphPlugin } from "platejs/react";
+import { ListPlugin, ParagraphPlugin } from "platejs";
 import { defineDocumentMigrations, migrateV54 } from "platejs/migrations";
 
 import { fingerprint as v53Fingerprint } from "./migrations/v54-upgrade-plate/from";
@@ -184,15 +211,13 @@ export async function loadDocument(id: string) {
 不要在组件里转换。React 每次渲染都会重新执行组件函数体，而编辑器只保留创建时的值。
 
 ```tsx title="src/document-editor.tsx" showLineNumbers
-import { EditorRoot, useCreateEditor } from "platejs/react";
+import type { DocumentJSON } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 
-import { EditorKit, EditorSchema } from "./editor";
-
-export function DocumentEditor({ initialValue }) {
+export function DocumentEditor({ initialValue }: { initialValue: DocumentJSON }) {
   const editor = useCreateEditor({
     initialValue,
     plugins: EditorKit,
-    schema: EditorSchema,
   });
 
   return <EditorRoot editor={editor} />;
@@ -289,6 +314,7 @@ console.table(report);
 如果需要异步获取初始值（例如从 API），省略 `initialValue`，并在数据就绪后用一次 `editor.update(...)` 替换内容：
 
 ```tsx
+import { EditorContainer } from '@/components/editor/editor';
 function AsyncEditor() {
   const [initialValue, setInitialValue] = React.useState();
   const [loading, setLoading] = React.useState(true);
@@ -310,10 +336,8 @@ function AsyncEditor() {
   React.useEffect(() => {
     if (!loading && initialValue) {
       editor.update((tx) => {
-        valueReplace(tx, { children: initialValue });
-        const end = pointsEnd(tx, []);
-
-        if (end) selectionSet(tx, end);
+        rootsReplace(tx, undefined, initialValue);
+        select(tx, point(0));
       });
     }
   }, [loading, initialValue, editor]);
@@ -350,27 +374,26 @@ const editor = createEditor({
 在一个源文件中导出运行时输入：
 
 ```ts title="src/editor.ts"
-import { HeadingPlugin } from "platejs/react";
-import { TablePlugin } from "platejs/table/react";
-import { property, schema as s } from "platejs";
-import { target } from 'platejs/core';
+import { HeadingPlugin, propertySchema } from 'platejs';
+import { TablePlugin } from 'platejs/table';
 
-export const EditorKit = [HeadingPlugin, TablePlugin] as const;
+export const AppEditorKit = [
+  HeadingPlugin,
+  TablePlugin,
+  ...propertySchema(
+    'reviewState',
+    {
+      kind: 'enum',
+      targets: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+      values: ['draft', 'approved'],
+    },
+    'reviewState'
+  ),
+] as const;
 
-export const EditorSchema = {
-  id: "app-document",
+export const AppEditorSchema = {
+  id: 'app-document',
   version: 1,
-  overrides: [
-    s.override(HeadingPlugin, {
-      element: { type: "headingOne" },
-    }),
-  ],
-  properties: {
-    reviewState: s.elementProperty(
-      property.enum(["draft", "approved"] as const),
-      { target: target.element(HeadingPlugin) }
-    ),
-  },
 } as const;
 ```
 
@@ -418,14 +441,15 @@ module，不复制生成的 contract。
 编译后的 schema 指纹保存在生成的 JSON 合约（`formatVersion: 2`）中。两种产物都不负责运行时插件组合：
 
 ```tsx title="src/document-editor.tsx"
-import { createEditor, EditorRoot, useCreateEditor } from "platejs/react";
+import { headingToggle, type DocumentJSON } from 'platejs';
+import { createEditor } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 
-import type { Value } from "./editor.generated";
-import { EditorKit, EditorSchema } from "./editor";
-import { headingToggle } from 'platejs';
-
-export const createDocumentEditor = (initialValue?: Value) =>
-  createEditor({ plugins: EditorKit, schema: EditorSchema, initialValue });
+export const createDocumentEditor = (initialValue?: DocumentJSON) =>
+  createEditor({
+    plugins: AppEditorKit,
+    initialValue,
+  });
 
 export type DocumentEditorInstance = ReturnType<typeof createDocumentEditor>;
 
@@ -433,10 +457,13 @@ export function insertDocumentContent(editor: DocumentEditorInstance) {
   headingToggle(editor, { level: 1 });
 }
 
-export function DocumentEditor({ initialValue }: { initialValue: Value }) {
+export function GeneratedDocumentEditor({
+  initialValue,
+}: {
+  initialValue: DocumentJSON;
+}) {
   const editor = useCreateEditor({
-    plugins: EditorKit,
-    schema: EditorSchema,
+    plugins: AppEditorKit,
     initialValue,
   });
 
@@ -515,11 +542,23 @@ writeFileSync("editor.schema.json", JSON.stringify(artifact.schema, null, 2));
 
 ### 最大长度
 
-设置编辑器的最大长度：
+使用不变量插件限制编辑器最大长度：
 
 ```ts
+import { createEditor, definePlugin, invariantFacet, provide } from 'platejs';
+
+const MaxLengthPlugin = definePlugin({
+  key: 'maxLength',
+  build: () => [
+    provide(invariantFacet, {
+      check: (_start, next) => (next.doc.size() > 100 ? 'max-length' : null),
+      pluginKey: 'maxLength',
+    }),
+  ],
+});
+
 const editor = createEditor({
-  maxLength: 100,
+  plugins: [MaxLengthPlugin],
 });
 ```
 
@@ -545,10 +584,10 @@ JSON、剪贴板 slice、历史记录或协作数据。选区、拖放、临时 
 查找都应使用它。
 
 ```ts
-const nodeKey = editor.key(element);
-const path = nodesPath(editor, nodeKey);
+const useNodeKey = editor.key(element);
+const path = elementOf(editor, useNodeKey);
 
-editor.update((tx) => { nodesRemove(tx, { at: nodeKey }); });
+editor.update((tx) => { deleteRange(tx, { at: useNodeKey }); });
 ```
 
 节点键可以定位同一 editor 的任意文档 root。路径查找仍属于当前 root：base editor
@@ -559,21 +598,21 @@ editor.update((tx) => { nodesRemove(tx, { at: nodeKey }); });
 `<scope>.<counter>` 格式的 ID。无需安装插件，schema 也不能声明名为 `id` 的元素属性。
 
 ```ts
-const block = childrenGet(editor)[0];
-const entry = nodesById(editor, block.id);
+const block = valueOf(editor)[0];
+const entry = byId(editor, block.id);
 ```
 
-`nodesById(editor, id)`（update 内用 `nodesById(tx, id)`）返回该元素的
+`byId(editor, id)`（update 内用 `byId(tx, id)`）返回该元素的
 `key`、`node` 和 `path`；元素位于命名根时还返回 `root`；没有元素持有该 ID 时
 返回 `null`。保存的 ID 是元素的地址，元素的实时身份仍是它的 key。节点读取和节点
 变换都接受 `{ id }` target，例如 `nodes.path({ id })` 或 `at: { id }`：
 
 ```ts
 // 命令在它运行的文档中查找该 ID。
-editor.update((tx) => { nodesMove(tx, { at: { id: "intro" }, to: [0] }); });
+editor.update((tx) => { replace(tx, { at: { id: "intro" }, to: [0] }); });
 
 // 原始 update 在已存储的草稿中查找该 ID。
-editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
+editor.update((tx) => deleteRange(tx, { at: { id: "intro" } }));
 ```
 
 `{ id }` target 指向持有该 ID 的元素。文本、mark、range 和 offset target
@@ -584,7 +623,7 @@ target，因此带有 `id` 的实时元素仍是节点 target。没有元素持�
 调用途径决定在哪个文档中查找该 ID：
 
 - 命令、插件 update 方法，以及 `editor.update` 上的每个一次性调用，例如
-  `nodesWrap`，都在命令的文档中查找。可写 view 的一次性调用和插件
+  `wrap`，都在命令的文档中查找。可写 view 的一次性调用和插件
   update 方法也是如此，在 view 的 root 中运行。存在其他作者待定的建议时，被移动
   元素的 ID 指向移动后的副本，只有被删除线标记的原件持有的 ID 不做任何更改。
   `to`、`after` 或 `before` 中的路径，以及子节点的 `position`，仍指向已存储文档中
@@ -601,7 +640,7 @@ ID，空字符串或非字符串 ID 会被拒绝。复制、拆分、重复和�
 元素都不会保存同一个 ID。插入或更新时若写入其他元素已有的 ID，落地的元素会得到新
 ID，因此应从落地后的元素读取 ID。协作中其他 peer 的并发编辑也可能以同样方式再次改变
 它。编辑器的读取器将返回的每个元素的 `id` 类型定义为 `string`，而游离输入
-（`ElementIn`、`InitialValue`）与元素守卫（`isElementNode`）保持 `id`
+（`DocumentJSON`）与元素守卫（`isElementNode`）保持 `id`
 为可选。建议的 Enter 会在记录时保存新元素的 ID，因此
 [preview 和决定](/cn/docs/authored-changes#配置-view)都显示这个 ID。
 
@@ -617,7 +656,6 @@ const current = migrateDocument(rawCurrentDocument, {
 
 const editor = createEditor({
   plugins: EditorKit,
-  schema: EditorSchema,
   initialValue: current,
 });
 ```
@@ -633,22 +671,21 @@ const editor = createEditor({
 身份时，应用自己生成的元素元数据也可以通过 `unique: true` 声明：
 
 ```ts
-import { definePlugin, property, schema, schemaContribution } from "platejs";
-import { target } from 'platejs/core';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const AnchorPlugin = definePlugin({ key: "anchor", build() { return [schemaContribution({
-    properties: {
-      anchorId: schema.elementProperty(
-        property.string({ generate: () => crypto.randomUUID() }),
-        {
-          role: "metadata",
-          target: target.group("element"),
-          typeChange: "preserve-if-allowed",
-          unique: true,
-        }
-      ),
-    },
-  }, "anchor")]; } });
+const AnchorPlugin = definePlugin({
+  key: 'anchor',
+  build: () => [
+    schemaContribution(
+      {
+        properties: {
+          anchorId: { kind: 'string' },
+        },
+      },
+      'anchor'
+    ),
+  ],
+});
 ```
 
 没有声明 `split` 规则的生成 element 属性会在拆分时丢弃它的值，因此后半部分会生成
@@ -667,17 +704,17 @@ const AnchorPlugin = definePlugin({ key: "anchor", build() { return [schemaContr
 `id`）会把 schema 契约的存储修订设为 2，因为建议会存储保存其值的备用 block，
 所以它同样会改变指纹。
 
-用 `uniqueHolder(editor, property, value)` 查找持有某个唯一值的元素；在
-update 内使用 `uniqueHolder`。它读取唯一值索引而不扫描文档，覆盖所有根，返回持有者的
+用 `byId(editor, id)` 查找持有某个唯一值的元素；在
+update 内使用 `byId`。它读取唯一值索引而不扫描文档，覆盖所有根，返回持有者的
 `key`、`path` 和 `root`；没有元素持有该值时返回 `null`。在 update 内，它也能找到在同一次
 update 中较早取得该值的元素。`holder("id", value)` 会抛出错误：用 `nodes.byId(id)`
 按 ID 查找元素。
 
 ```ts
-const holder = uniqueHolder(editor, "anchorId", anchorId);
+const key = byId(editor, anchorId);
 
 if (holder) {
-  editor.update((tx) => nodesRemove(tx, { at: holder.key }));
+  editor.update((tx) => deleteRange(tx, { at: holder.key }));
 }
 ```
 
@@ -688,7 +725,7 @@ if (holder) {
 ```ts
 const editor = createEditor({ initialValue });
 
-editor.update((tx) => { valueRepair(tx); });
+editor.update((tx) => { rootsReplace(tx, valueOf(editor)); });
 ```
 
 对于大型文档（如 playground 值），修复可能需要几十毫秒。
@@ -698,8 +735,13 @@ editor.update((tx) => { valueRepair(tx); });
 设置光标的初始位置：
 
 ```ts
+import { createEditor, point } from 'platejs';
+
 const editor = createEditor({
-  initialSelection: 'end', // 或 'start'、一个选区，或 null 表示不设置光标
+  initialSelection: {
+    kind: 'text',
+    range: { anchor: point(0), focus: point(0) },
+  }, // or null for no caret
 });
 ```
 
@@ -775,8 +817,8 @@ const editor = createEditor({
 ### 插件类型
 
 ```ts
-import { createEditor, LinkPlugin } from 'platejs/react';
-import { TablePlugin } from 'platejs/table/react';
+import { createEditor, LinkPlugin } from 'platejs';
+import { TablePlugin } from 'platejs/table';
 import { tableInsertRow } from 'platejs/table';
 
 const AppKit = [TablePlugin, LinkPlugin] as const;
@@ -796,8 +838,8 @@ editor.update((tx) => {
 命名编辑器类型；其他模块需要它时，使用工厂函数的 `ReturnType`。
 
 ```ts
-import { createEditor, LinkPlugin } from "platejs/react";
-import { TablePlugin } from "platejs/table/react";
+import { createEditor, LinkPlugin } from "platejs";
+import { TablePlugin } from "platejs/table";
 
 const AppKit = [TablePlugin, LinkPlugin] as const;
 
@@ -817,7 +859,7 @@ export type MyEditor = typeof editor;
 按插件读取节点，即可得到它的精确类型：
 
 ```ts
-const table = nodesGet(editor, [0], { type: TablePlugin })?.[0];
+const table = elementOf(editor, [0], { type: TablePlugin })?.[0];
 ```
 
 接收这个编辑器的辅助函数使用 `MyEditor`。只需要核心 API 的辅助函数接收 `platejs/react`
@@ -829,7 +871,7 @@ const table = nodesGet(editor, [0], { type: TablePlugin })?.[0];
 ```ts
 import { hasPlugin, pluginElementType, pluginOptions } from "platejs";
 import { useEditor } from "platejs/react";
-import { TablePlugin } from "platejs/table/react";
+import { TablePlugin } from "platejs/table";
 
 const editor = useEditor();
 const installed = hasPlugin(editor, TablePlugin);

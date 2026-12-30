@@ -1,6 +1,5 @@
 import type { InkBrush, InkSample } from '..';
-import { SyncApiPort, SyncApiResolverPort } from '../../core';
-import type { Editor } from '../../core';
+import { contributionFacet, type Editor, facet } from '../../core';
 import { inkOutline } from './inkPaint.internal';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -28,12 +27,16 @@ type InkSyncPresenceApi = Readonly<{
 }>;
 
 const readInkSyncApi = (editor: Editor): InkSyncPresenceApi | null => {
-  const sync =
-    editor.getPort?.(SyncApiResolverPort)?.(editor) ??
-    editor.getPort?.(SyncApiPort);
+  const entry = facet(editor, contributionFacet).find(
+    (item) => item.id === 'sync.presence'
+  );
+  const raw =
+    typeof entry?.value === 'function'
+      ? (entry.value as (ed: Editor) => unknown)(editor)
+      : entry?.value;
 
-  if (!sync || typeof sync !== 'object') return null;
-  const candidate = sync as Partial<InkSyncPresenceApi>;
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<InkSyncPresenceApi>;
 
   if (
     typeof candidate.remotePointers !== 'function' ||

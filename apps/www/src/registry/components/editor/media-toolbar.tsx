@@ -5,13 +5,10 @@ import {
   type ElementNode,
   type NodeKey,
   PLUGINS,
-  isNodeSelection,
-  focusEditor,
-  nodesGet,
-  resolveDOMNode,
-  selectionGet,
-  RemoveNodes,
+  removeNode,
+  selectionOf,
 } from 'platejs';
+import { focusEditor, resolveDOMNode } from 'platejs/dom';
 import { useIsLocked } from 'platejs/lock/react';
 import {
   audioSetUrl,
@@ -21,7 +18,7 @@ import {
   type MediaPlugin,
   videoSetUrl,
 } from 'platejs/media';
-import { type Editor, useEditor, useElement, usePath } from 'platejs/react';
+import { type Editor, useEditor, useElement, useNodeKey } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -76,13 +73,16 @@ function MediaToolbarContent({
   plugin: MediaPlugin;
 }) {
   const editor = useEditor();
-  const element = useElement(plugin);
+  const nodeKey = useNodeKey();
+  const element = useElement();
   const [editing, setEditing] = React.useState<'inline' | 'link' | null>(null);
   const [value, setValue] = React.useState('');
   const initialLink =
-    'sourceUrl' in element && typeof element.sourceUrl === 'string'
+    element && 'sourceUrl' in element && typeof element.sourceUrl === 'string'
       ? element.sourceUrl
-      : element.url;
+      : element && 'url' in element && typeof element.url === 'string'
+        ? element.url
+        : '';
   const reset = () => {
     setValue('');
     setEditing(null);
@@ -94,10 +94,14 @@ function MediaToolbarContent({
     } else if (
       value !== initialLink &&
       !(
-        MEDIA_SET_URL[plugin.key]?.(editor, {
-          element,
-          url: value,
-        }) ?? false
+        MEDIA_SET_URL[plugin.key]?.(
+          editor,
+          {
+            ...(element ? { element } : {}),
+            url: value,
+          },
+          { at: nodeKey }
+        ) ?? false
       )
     ) {
       toast.error('Invalid URL');
@@ -204,7 +208,7 @@ function MediaToolbarContent({
           variant="ghost"
           onClick={() => {
             editor.update((tx) => {
-              tx.run(RemoveNodes, { options: { at: element } });
+              removeNode(tx, nodeKey);
             });
             focusEditor(editor);
           }}
@@ -232,24 +236,17 @@ const objectSelectionHubs = new WeakMap<Editor, ObjectSelectionHub>();
 const EMPTY_KEY_SET: ReadonlySet<NodeKey> = new Set();
 
 function readObjectSelectedKeys(editor: Editor): ReadonlySet<NodeKey> {
-  const selection = selectionGet(editor);
+  const selection = selectionOf(editor);
 
   if (
     !selection ||
-    !isNodeSelection(selection) ||
-    selection.mode !== 'object'
+    selection.kind !== 'node' ||
+    (selection.mode !== undefined && selection.mode !== 'object')
   ) {
     return EMPTY_KEY_SET;
   }
 
-  const keys = new Set<NodeKey>();
-
-  for (const path of selection.paths) {
-    const key = editor.key(path);
-    if (key) keys.add(key);
-  }
-
-  return keys;
+  return new Set(selection.keys);
 }
 
 function getObjectSelectionHub(editor: Editor): ObjectSelectionHub {
@@ -267,89 +264,88 @@ function getObjectSelectionHub(editor: Editor): ObjectSelectionHub {
   return hub;
 }
 
+function subscribeObjectSelectionHub(
+  editor: Editor,
+  key: NodeKey,
+  listener: () => void
+): () => void {
+  const hub = getObjectSelectionHub(editor);
+  let keyListeners = hub.listeners.get(key);
+
+  if (!keyListeners) {
+    keyListeners = new Set();
+    hub.listeners.set(key, keyListeners);
+  }
+
+  keyListeners.add(listener);
+
+  if (!hub.stopCommit) {
+    hub.selectedKeys = new Set(readObjectSelectedKeys(editor));
+    hub.stopCommit = editor.subscribe((receipt) => {
+      if (
+        receipt.before.selection === receipt.after.selection &&
+        receipt.dirty.length === 0
+      ) {
+        return;
+      }
+
+      const nextKeys = readObjectSelectedKeys(editor);
+
+      if (hub.selectedKeys.size === 0 && nextKeys.size === 0) return;
+
+      const affected: NodeKey[] = [];
+
+      for (const prevKey of hub.selectedKeys) {
+        if (!nextKeys.has(prevKey)) affected.push(prevKey);
+      }
+
+      for (const nextKey of nextKeys) {
+        if (!hub.selectedKeys.has(nextKey)) affected.push(nextKey);
+      }
+
+      hub.selectedKeys = nextKeys.size === 0 ? new Set() : new Set(nextKeys);
+
+      for (const affectedKey of affected) {
+        const set = hub.listeners.get(affectedKey);
+        if (!set) continue;
+        for (const notify of set) notify();
+      }
+    });
+  }
+
+  return () => {
+    const set = hub.listeners.get(key);
+    if (set) {
+      set.delete(listener);
+      if (set.size === 0) hub.listeners.delete(key);
+    }
+
+    if (hub.listeners.size === 0 && hub.stopCommit) {
+      hub.stopCommit();
+      hub.stopCommit = null;
+    }
+  };
+}
+
 /** O(1) editor-level object-selection subscription shared by all mounted media blocks. */
-export function useObjectSelected(element: ElementNode, skip = false): boolean {
+export function useObjectSelected(key: NodeKey, skip = false): boolean {
   const editor = useEditor();
 
   const subscribe = React.useCallback(
-    (listener: () => void) => {
-      if (skip) return () => {};
-
-      const entry = nodesGet(editor, element);
-      const key = entry ? editor.key(entry[0]) : null;
-
-      if (!key) return () => {};
-
-      const hub = getObjectSelectionHub(editor);
-      let keyListeners = hub.listeners.get(key);
-
-      if (!keyListeners) {
-        keyListeners = new Set();
-        hub.listeners.set(key, keyListeners);
-      }
-
-      keyListeners.add(listener);
-
-      if (!hub.stopCommit) {
-        hub.selectedKeys = new Set(readObjectSelectedKeys(editor));
-        hub.stopCommit = editor.subscribeCommit(({ changed }) => {
-          if (!changed.has('selection') && !changed.has('structure')) return;
-
-          const nextKeys = readObjectSelectedKeys(editor);
-
-          if (hub.selectedKeys.size === 0 && nextKeys.size === 0) return;
-
-          const affected: NodeKey[] = [];
-
-          for (const prevKey of hub.selectedKeys) {
-            if (!nextKeys.has(prevKey)) affected.push(prevKey);
-          }
-
-          for (const nextKey of nextKeys) {
-            if (!hub.selectedKeys.has(nextKey)) affected.push(nextKey);
-          }
-
-          hub.selectedKeys =
-            nextKeys.size === 0 ? new Set() : new Set(nextKeys);
-
-          for (const affectedKey of affected) {
-            const set = hub.listeners.get(affectedKey);
-            if (!set) continue;
-            for (const notify of set) notify();
-          }
-        });
-      }
-
-      return () => {
-        const set = hub.listeners.get(key);
-        if (set) {
-          set.delete(listener);
-          if (set.size === 0) hub.listeners.delete(key);
-        }
-
-        if (hub.listeners.size === 0 && hub.stopCommit) {
-          hub.stopCommit();
-          hub.stopCommit = null;
-        }
-      };
-    },
-    [editor, element, skip]
+    (listener: () => void) =>
+      skip ? () => {} : subscribeObjectSelectionHub(editor, key, listener),
+    [editor, key, skip]
   );
 
   const getSnapshot = React.useCallback(() => {
     if (skip) return false;
-
-    const entry = nodesGet(editor, element);
-    const key = entry ? editor.key(entry[0]) : null;
-
-    if (!key) return false;
 
     const hub = objectSelectionHubs.get(editor);
 
     if (hub?.stopCommit) return hub.selectedKeys.has(key);
 
     return readObjectSelectedKeys(editor).has(key);
-  }, [editor, element, skip]);
+  }, [editor, key, skip]);
 
   return React.useSyncExternalStore(subscribe, getSnapshot, () => false);
 }
@@ -382,18 +378,19 @@ function ActiveMediaToolbar({
   footer,
   inlineEdit,
   keepOpen = false,
+  nodeKey,
   onPreview,
   override,
   placement = 'bottom',
   plugin,
   selected,
 }: Omit<MediaToolbarProps, 'children' | 'disabled' | 'selected'> & {
-  element: ElementNode;
+  element: ElementNode | null;
+  nodeKey: NodeKey;
   selected: boolean;
 }) {
   const editor = useEditor();
-  const path = usePath();
-  const locked = useIsLocked(path);
+  const locked = useIsLocked(nodeKey);
   // Hold the media bar open while focus sits inside its inline inputs or while
   // an active edit overlay (such as crop handles) keeps it pinned.
   const { barRef: contentRef, open } = useFloatingToolbarVisibility({
@@ -402,7 +399,7 @@ function ActiveMediaToolbar({
     holdOnBarFocusWhenYielded: true,
     holdOpen: keepOpen,
   });
-  const anchor = open ? resolveDOMNode(editor, element) : null;
+  const anchor = open ? resolveDOMNode(editor, nodeKey) : null;
 
   return (
     <FloatingPopover open={open && anchor !== null} modal={false}>
@@ -447,8 +444,9 @@ export function MediaToolbar({
   plugin,
   selected,
 }: MediaToolbarProps) {
-  const element = useElement(plugin);
-  const objectSelected = useObjectSelected(element, selected !== undefined);
+  const nodeKey = useNodeKey();
+  const element = useElement();
+  const objectSelected = useObjectSelected(nodeKey, selected !== undefined);
   const isSelected = selected ?? objectSelected;
 
   return (
@@ -461,6 +459,7 @@ export function MediaToolbar({
           footer={footer}
           inlineEdit={inlineEdit}
           keepOpen={keepOpen}
+          nodeKey={nodeKey}
           onPreview={onPreview}
           override={override}
           placement={placement}

@@ -83,6 +83,31 @@ export const recordDrained = (
 export const strProp = (value: unknown): string =>
   typeof value === 'string' ? value : '';
 
+export const mustPoint = <
+  D extends {
+    point(
+      path: readonly number[],
+      offset: number,
+      root?: string
+    ): {
+      readonly pos: number;
+      readonly root?: string;
+      readonly assoc: -1 | 1;
+    } | null;
+  },
+>(
+  doc: D,
+  path: readonly number[],
+  offset: number,
+  root?: string
+) => {
+  const pt = doc.point(path, offset, root);
+  if (!pt) {
+    throw new Error(`Missing point at [${path.join(',')}]:${offset}`);
+  }
+  return pt;
+};
+
 export const waitMicrotasks = async () => {
   await Promise.resolve();
   await Promise.resolve();

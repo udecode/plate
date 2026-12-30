@@ -1,8 +1,7 @@
 import {
-  type CodecEntry,
   definePlugin,
   docxRule,
-  type ElementOf,
+  type ElementNode,
   htmlRule,
   markdownRule,
   plainTextRule,
@@ -32,9 +31,9 @@ export const BaseBreadcrumbBlockPlugin = definePlugin({
       schemaContribution(
         {
           element: {
-            blockContent: true,
             type: BREADCRUMB_BLOCK_TYPE,
-            void: 'block',
+            group: 'block',
+            void: true,
           },
         },
         'breadcrumbBlock'
@@ -50,7 +49,7 @@ export const BaseBreadcrumbBlockPlugin = definePlugin({
         dropped:
           'Breadcrumbs show the live page path and are not written to .docx files.',
         text: () => '',
-      } as unknown as CodecEntry),
+      }),
       htmlRule(BREADCRUMB_BLOCK_TYPE, {
         decode: ({ preserve }: { preserve: any }) => {
           preserve('data-breadcrumb');
@@ -71,7 +70,7 @@ export const BaseBreadcrumbBlockPlugin = definePlugin({
           { attributes: { 'data-breadcrumb': true }, tag: 'nav' },
         ],
         priority: 28,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(BREADCRUMB_BLOCK_TYPE, {
         decode: () => ({
           children: [{ text: '' }],
@@ -85,7 +84,7 @@ export const BaseBreadcrumbBlockPlugin = definePlugin({
         }),
         priority: 0,
         tag: BREADCRUMB_BLOCK_TYPE,
-      } as unknown as CodecEntry),
+      }),
       plainTextRule(BREADCRUMB_BLOCK_TYPE, {
         encode: () => '',
       }),
@@ -93,6 +92,6 @@ export const BaseBreadcrumbBlockPlugin = definePlugin({
   },
 });
 
-export type BreadcrumbBlockElement = ElementOf<
-  typeof BaseBreadcrumbBlockPlugin
->;
+export type BreadcrumbBlockElement = ElementNode & {
+  readonly type: typeof BREADCRUMB_BLOCK_TYPE;
+};

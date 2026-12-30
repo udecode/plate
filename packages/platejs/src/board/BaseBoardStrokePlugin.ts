@@ -1,14 +1,12 @@
 import {
+  definePlugin,
   type Editor,
-  EditorSchemaValidationError,
   type ElementNode,
   type NodeKey,
   nodeSchema,
-  rootGet,
   type Transaction,
 } from '../core';
 import { nanoid } from '../core/nanoid';
-import { defineBuiltinPlugin } from '../core/plugin';
 import { BoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   boardFramesIn,
@@ -18,6 +16,7 @@ import {
 } from './boardFrame.internal';
 import {
   appendBoardMember,
+  boardRootChildren,
   boardShapesRootOf,
   type BoardSize,
   createBoardNode,
@@ -107,13 +106,13 @@ const insertStrokeInTx = (
     width: extent.width + 2 * reach,
   };
   const frameType = readInstalledBoardNodeType(editor, BoardFramePlugin.key);
-  const shapes = rootGet(tx, root) ?? [];
+  const shapes = boardRootChildren(tx, root);
   const shapeId = nanoid();
 
   appendBoardMember(
     tx,
     root,
-    createBoardNode(tx.schema, type, {
+    createBoardNode(tx.state, type, {
       ...BOARD_STROKE_STYLES,
       ...definedProps(styles),
       place: placeAmong(boardFramesIn(shapes, frameType).values(), {
@@ -143,7 +142,7 @@ const insertStrokeInTx = (
  * in its box, so a move writes only its place and a resize scales the line
  * while the box keeps its padding.
  */
-export const BoardStrokePlugin = defineBuiltinPlugin<BoardMemberOptions>({
+export const BoardStrokePlugin = definePlugin<BoardMemberOptions>({
   key: BOARD_STROKE_TYPE,
   options: {},
   build: ({ options }) =>
@@ -151,6 +150,7 @@ export const BoardStrokePlugin = defineBuiltinPlugin<BoardMemberOptions>({
       BOARD_STROKE_TYPE,
       nodeSchema(
         {
+          defaults: BOARD_STROKE_STYLES,
           properties: {
             points: {
               kind: 'json',
@@ -163,7 +163,7 @@ export const BoardStrokePlugin = defineBuiltinPlugin<BoardMemberOptions>({
                       typeof point === 'number' && !Number.isFinite(point)
                   )
                 ) {
-                  throw new EditorSchemaValidationError(
+                  throw new RangeError(
                     'Board stroke points must be JSON-compatible finite numbers.'
                   );
                 }

@@ -1,6 +1,6 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 
-export const playgroundValue: EditorDocumentValue = {
+export const playgroundValue: DocumentJSON = {
   children: [
     // Intro
     {

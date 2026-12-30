@@ -1,10 +1,10 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 import type { DocumentPin } from '@/registry/components/editor/pins';
 
 export const PINS_DEMO_STORAGE_KEY = 'plate:pins-demo:v1';
 
-export const INITIAL_PINS_DEMO_VALUE: Value = [
+export const INITIAL_PINS_DEMO_VALUE: readonly NodeJSON[] = [
   {
     children: [{ text: 'Master Services Agreement & Security Addendum' }],
     level: 1,
@@ -115,11 +115,9 @@ export const INITIAL_PINS_DEMO_VALUE: Value = [
 export const SEEDED_DEMO_PINS: readonly DocumentPin[] = [
   {
     anchor: {
-      quote: {
-        exact: 'will not train foundation models on Customer Data',
-        prefix: 'Provider ',
-        suffix: ' or share prompts, comments',
-      },
+      exact: 'will not train foundation models on Customer Data',
+      prefix: 'Provider ',
+      suffix: ' or share prompts, comments',
     },
     color: 'emerald',
     createdAt: 1_765_700_000_000,
@@ -130,11 +128,9 @@ export const SEEDED_DEMO_PINS: readonly DocumentPin[] = [
   },
   {
     anchor: {
-      quote: {
-        exact: 'within 24 hours of discovery',
-        prefix: 'and in any event ',
-        suffix: ', supplying root-cause details',
-      },
+      exact: 'within 24 hours of discovery',
+      prefix: 'and in any event ',
+      suffix: ', supplying root-cause details',
     },
     color: 'amber',
     createdAt: 1_765_700_060_000,
@@ -145,11 +141,9 @@ export const SEEDED_DEMO_PINS: readonly DocumentPin[] = [
   },
   {
     anchor: {
-      quote: {
-        exact: 'aggregate liability shall not exceed twelve months of fees',
-        prefix: 'each party’s ',
-        suffix: ' paid or payable under this Agreement',
-      },
+      exact: 'aggregate liability shall not exceed twelve months of fees',
+      prefix: 'each party’s ',
+      suffix: ' paid or payable under this Agreement',
     },
     color: 'blue',
     createdAt: 1_765_700_120_000,
@@ -160,11 +154,9 @@ export const SEEDED_DEMO_PINS: readonly DocumentPin[] = [
   },
   {
     anchor: {
-      quote: {
-        exact: 'written non-renewal notice at least 60 days prior',
-        prefix: 'unless either party gives ',
-        suffix: ' to the renewal date.',
-      },
+      exact: 'written non-renewal notice at least 60 days prior',
+      prefix: 'unless either party gives ',
+      suffix: ' to the renewal date.',
     },
     color: 'rose',
     createdAt: 1_765_700_180_000,

@@ -9,7 +9,6 @@ import { getWorkspaceSourceEntries } from '../../config/workspace-source-entries
 
 const APP_ROOT = import.meta.dirname;
 const REPO_ROOT = path.resolve(APP_ROOT, '../..');
-const WWW_ROOT = path.join(REPO_ROOT, 'apps/www');
 
 const toAppImportPath = (targetPath: string) => {
   const relativePath = path
@@ -29,11 +28,6 @@ const buildWorkspaceSourceAliases = () =>
     )
   );
 
-const buildWorkspaceDevAliases = () => ({
-  ...buildWorkspaceSourceAliases(),
-  '@': toAppImportPath(path.join(WWW_ROOT, 'src')),
-});
-
 const nextConfig: NextConfig = {
   allowedDevOrigins: [
     '127.0.0.1',
@@ -46,18 +40,9 @@ const nextConfig: NextConfig = {
   distDir: '.next',
   experimental: {
     externalDir: true,
-    instantInsights: {
-      validationLevel: 'manual-warning',
-    },
-    // Turbopack's dev disk cache pays back mostly when a server restarts on the
-    // same folder, which happens in the main checkout. In a worktree it
-    // rewrites gigabytes that a restart rarely reads back.
     turbopackFileSystemCacheForBuild: true,
     turbopackFileSystemCacheForDev: isMainCheckout(REPO_ROOT),
     turbopackRustReactCompiler: true,
-  },
-  logging: {
-    browserToTerminal: true,
   },
   output: 'export',
   reactCompiler: true,
@@ -68,7 +53,7 @@ const nextConfig: NextConfig = {
   },
   turbopack: {
     root: REPO_ROOT,
-    resolveAlias: buildWorkspaceDevAliases(),
+    resolveAlias: buildWorkspaceSourceAliases(),
   },
   typedRoutes: true,
 };

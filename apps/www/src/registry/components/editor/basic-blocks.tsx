@@ -1,21 +1,24 @@
 'use client';
 
 import {
-  BlockquoteRules,
-  HeadingRules,
-  HorizontalRuleRules,
-  domElementSpecFacet,
-  editingRuleFacet,
-  keymap,
-  provide,
-} from 'platejs';
-import {
   BlockquotePlugin,
+  BlockquoteRules,
+  blockquoteToggle,
+  domElementSpecFacet,
+  draw,
+  findAbove,
   HeadingPlugin,
-  HorizontalRulePlugin,
-  ParagraphPlugin,
+  HeadingRules,
   headingToggle,
-} from 'platejs/react';
+  HorizontalRulePlugin,
+  HorizontalRuleRules,
+  InsertBreak,
+  keymap,
+  override,
+  ParagraphPlugin,
+  provide,
+  setBlock,
+} from 'platejs';
 
 import {
   BLOCKQUOTE_DOM_SPEC,
@@ -27,18 +30,20 @@ import {
 export const BasicBlocksKit = [
   ParagraphPlugin,
   provide(domElementSpecFacet, {
-    renderer: () => PARAGRAPH_DOM_SPEC,
+    renderer: () => draw(PARAGRAPH_DOM_SPEC),
     type: ParagraphPlugin.key,
   }),
   HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
   provide(domElementSpecFacet, {
-    renderer: (element) => getHeadingDomSpec(element),
+    renderer: (element) => draw(getHeadingDomSpec(element)),
     type: HeadingPlugin.key,
   }),
-  provide(editingRuleFacet, {
-    break: { empty: 'reset' },
-    pluginKey: HeadingPlugin.key,
-    type: HeadingPlugin.key,
+  override(InsertBreak, ({ input, next, tx }) => {
+    if (input.soft) return next();
+    const heading = findAbove(tx, HeadingPlugin.key);
+    if (!heading || heading.start !== heading.end) return next();
+    setBlock(tx, { type: ParagraphPlugin.key });
+    return true;
   }),
   keymap(HeadingPlugin.key, {
     toggleHeading1: {
@@ -80,15 +85,22 @@ export const BasicBlocksKit = [
   }),
   BlockquotePlugin.configure({ inputRules: [BlockquoteRules.markdown()] }),
   provide(domElementSpecFacet, {
-    renderer: () => BLOCKQUOTE_DOM_SPEC,
+    renderer: () => draw(BLOCKQUOTE_DOM_SPEC),
     type: BlockquotePlugin.key,
   }),
-  keymap(BlockquotePlugin.key, { toggle: { keys: 'mod+shift+period' } }),
+  keymap(BlockquotePlugin.key, {
+    toggle: {
+      handler: ({ editor }) => {
+        blockquoteToggle(editor);
+      },
+      keys: 'mod+shift+.',
+    },
+  }),
   HorizontalRulePlugin.configure({
     inputRules: [HorizontalRuleRules.markdown()],
   }),
   provide(domElementSpecFacet, {
-    renderer: () => HR_DOM_SPEC,
+    renderer: () => draw(HR_DOM_SPEC),
     type: HorizontalRulePlugin.key,
   }),
 ] as const;

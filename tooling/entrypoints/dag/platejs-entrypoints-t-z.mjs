@@ -82,7 +82,7 @@ export const platejsEntrypointsTZ = {
     })
   ),
   table: headless(
-    directory('features/table', ['core', 'dom'], [], {
+    directory('features/table', ['core', 'dom', 'kernel-model'], [], {
       runtimeProof: 'plate-plugin',
     })
   ),
@@ -101,13 +101,7 @@ export const platejsEntrypointsTZ = {
     directory('test', ['core', 'dom', 'labs/compiler', 'root'], [])
   ),
   timeline: headless(privateDirectory('timeline', ['core'], [])),
-  toc: headless(
-    privateDirectory(
-      'features/toc',
-      ['core', 'outline', 'workspace/skeleton'],
-      []
-    )
-  ),
+  toc: headless(privateDirectory('features/toc', ['core', 'outline'], [])),
   upload: headless(
     directory('features/upload', ['core', 'dom', 'interchange'], [], {
       runtimeProof: 'plate-plugin',
@@ -156,9 +150,6 @@ export const platejsEntrypointsTZ = {
       ['search', 'workspace-core', 'workspace/multibuffer'],
       []
     )
-  ),
-  'workspace/skeleton': headless(
-    privateDirectory('workspace/skeleton', ['core', 'outline'], [])
   ),
   'workspace/synced-block': headless(
     privateDirectory('workspace/synced-block', ['workspace/values'], [], {

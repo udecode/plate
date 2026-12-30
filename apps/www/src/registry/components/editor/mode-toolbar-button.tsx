@@ -10,26 +10,33 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type Location,
-  type NodeKey,
-  setEditorViewing,
-  focusEditor,
-  isEditorViewing,
-  selectionGet,
-  selectionNodeEntries,
-  selectionNodeMode,
-  selectionRanges,
+  elementOf,
+  ends,
   hasPlugin,
+  type NodeKey,
+  rangeOf,
+  selectionOf,
+  type Span,
 } from 'platejs';
 import {
+  type AuthoredChange,
   type AuthoredView,
-  authoredChanges,
-  authoredGroups,
+  authoredRanges,
   authoredSetView,
   authoredView,
 } from 'platejs/authored';
-import { AuthoredReactPlugin } from 'platejs/authored/react';
-import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
+import {
+  AuthoredReactPlugin,
+  useAuthoredChanges,
+  useAuthoredView,
+} from 'platejs/authored/react';
+import { focusEditor } from 'platejs/dom';
+import {
+  type Editor,
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
+} from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -58,6 +65,24 @@ import {
   useOptionalSyncStatus,
 } from '@/registry/lib/sync-status';
 
+const viewingLockedEditors = new WeakSet<Editor>();
+
+const lockForViewing = (target: Editor) => {
+  if (!target.readOnly) {
+    viewingLockedEditors.add(target);
+    target.readOnly = true;
+  }
+};
+
+const unlockFromViewing = (target: Editor): boolean => {
+  if (target.readOnly && !viewingLockedEditors.has(target)) {
+    return false;
+  }
+  viewingLockedEditors.delete(target);
+  target.readOnly = false;
+  return true;
+};
+
 const MODE_ITEMS = {
   editing: {
     icon: <PenIcon />,
@@ -77,8 +102,10 @@ const MODE_ITEMS = {
   },
 } satisfies Record<string, { icon: React.ReactNode; label: string }>;
 
-const proposes = (view: AuthoredView) =>
-  'intent' in view && view.intent === 'propose';
+const isPreviewMode = (view: AuthoredView) =>
+  view.mode === 'accepted' || view.mode === 'original';
+
+const proposes = (view: AuthoredView) => view.intent === 'propose';
 
 export function ModeToolbarButton() {
   const suggestionsAvailable = useEditorSelector(
@@ -94,16 +121,12 @@ export function ModeToolbarButton() {
 }
 
 function SuggestionModeToolbarButton() {
-  const authoredMode = useEditorSelector(
-    (current): 'editing' | 'preview' | 'suggestion' => {
-      const view = authoredView(current);
-
-      if ('preview' in view) return 'preview';
-
-      return proposes(view) ? 'suggestion' : 'editing';
-    },
-    { dependsOn: 'authored' }
-  );
+  const view = useAuthoredView();
+  const authoredMode: 'editing' | 'preview' | 'suggestion' = isPreviewMode(view)
+    ? 'preview'
+    : proposes(view)
+      ? 'suggestion'
+      : 'editing';
 
   return <ModeToolbarButtonContent authoredMode={authoredMode} />;
 }
@@ -116,12 +139,8 @@ function ModeToolbarButtonContent({
   const editor = useEditor();
   const syncApi = getOptionalSyncApi(editor);
   const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
-  const viewing = useEditorSelector((current) => isEditorViewing(current), {
-    dependsOn: 'readOnly',
-  });
-  const readOnly = useEditorSelector((current) => current.state.readOnly, {
-    dependsOn: 'readOnly',
-  });
+  const readOnly = useEditorReadOnly();
+  const viewing = readOnly;
   const [open, setOpen] = React.useState(false);
   const suggestionsInstalled = authoredMode !== null;
   const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
@@ -161,7 +180,7 @@ function ModeToolbarButtonContent({
         align="start"
         className="min-w-[180px]"
         onFinalFocus={(event) => {
-          if (!isEditorViewing(editor)) {
+          if (!editor.readOnly) {
             event.preventDefault();
             focusEditor(editor);
           }
@@ -170,21 +189,22 @@ function ModeToolbarButtonContent({
         <DropdownMenuRadioGroup
           onValueChange={(newValue) => {
             if (newValue === 'viewing') {
-              setEditorViewing(editor, true);
+              lockForViewing(editor);
 
               return;
             }
             if (syncReadOnly) return;
             if (newValue === 'suggestion') {
+              if (editor.readOnly && !viewingLockedEditors.has(editor)) return;
               authoredSetView(editor, { intent: 'propose' });
               if (proposes(authoredView(editor))) {
-                setEditorViewing(editor, false);
+                unlockFromViewing(editor);
               }
 
               return;
             }
             if (editingDisabled) return;
-            setEditorViewing(editor, false);
+            if (!unlockFromViewing(editor)) return;
             if (suggestionsInstalled) {
               authoredSetView(editor, { intent: 'edit' });
             }
@@ -237,42 +257,58 @@ function ModeToolbarButtonContent({
   );
 }
 
-const selectionPlaces = (editor: Editor): ReadonlyArray<Location | NodeKey> => {
-  if (selectionNodeMode(editor) === 'block') {
-    return selectionNodeEntries(editor).map(([node]) => editor.key(node));
-  }
-
-  const ranges = selectionRanges(editor);
-
-  if (ranges.length > 0) return ranges;
-
-  const selection = selectionGet(editor);
-
-  return selection ? [selection] : [];
+const selectionPlaces = (editor: Editor): ReadonlyArray<Span | NodeKey> => {
+  const selection = selectionOf(editor);
+  if (!selection) return [];
+  if (selection.kind === 'node') return selection.keys;
+  const range = rangeOf(selection);
+  return range ? [range] : [];
 };
 
-const sameAuthorIds = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((id, index) => id === b[index]);
+const changeTouchesPlace = (
+  editor: Editor,
+  change: AuthoredChange,
+  place: Span | NodeKey
+): boolean => {
+  const ranges = authoredRanges(editor, change.id);
+  const spans = ranges.length > 0 ? ranges : change.parts.map((p) => p.base);
+  if (typeof place === 'string') {
+    if (change.parts.some((part) => part.node === place)) return true;
+    const block = elementOf(editor, place);
+    if (!block) return false;
+    return spans.some((s) => {
+      const e = ends(s);
+      return (
+        e.root === block.root && e.from <= block.end + 1 && e.to >= block.at
+      );
+    });
+  }
+  const target = ends(place);
+  return spans.some((s) => {
+    const e = ends(s);
+    return e.root === target.root && e.from <= target.to && e.to >= target.from;
+  });
+};
 
 function DecideItems({ readOnly }: { readOnly: boolean }) {
   const editor = useEditor();
-  const pending = useEditorSelector(
-    (current) => authoredChanges(current, { limit: 1 }).items.length > 0,
-    { dependsOn: ['document', 'authored'] }
-  );
+  const view = useAuthoredView();
+  const changes = useAuthoredChanges();
+  const pending = changes.length > 0;
   const selectionPending = useEditorSelector(
-    (current) =>
-      authoredView(current).preview === undefined &&
-      selectionPlaces(current).some(
-        (at) => authoredGroups(current, { at }).length > 0
-      ),
-    { dependsOn: ['document', 'selection', 'authored'] }
+    (current) => {
+      if (isPreviewMode(view)) return false;
+      const places = selectionPlaces(current);
+      if (places.length === 0) return false;
+      return changes.some((change) =>
+        places.some((place) => changeTouchesPlace(current, change, place))
+      );
+    },
+    { dependsOn: ['document', 'selection', 'configuration'] }
   );
-  const authorIds = useEditorSelector(
-    (current) => [
-      ...new Set(authoredGroups(current).map((group) => group.authorId)),
-    ],
-    { dependsOn: ['document', 'authored'], equalityFn: sameAuthorIds }
+  const authorIds = React.useMemo(
+    () => [...new Set(changes.map((change) => change.author))],
+    [changes]
   );
 
   const decide = (
@@ -283,7 +319,7 @@ function DecideItems({ readOnly }: { readOnly: boolean }) {
       | { kind: 'selection' }
   ) => {
     const places =
-      scope.kind === 'selection' && authoredView(editor).preview === undefined
+      scope.kind === 'selection' && !isPreviewMode(authoredView(editor))
         ? selectionPlaces(editor)
         : [];
 

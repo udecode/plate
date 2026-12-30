@@ -65,7 +65,12 @@ export function CounterValue() {
 在插件旁导出独立辅助函数，让调用方按需导入并在事务中直接组合：
 
 ```ts title="counter-helpers.ts" showLineNumbers
-import { type Editor, type Transaction, textInsert, getPluginStore } from 'platejs';
+import {
+  type Editor,
+  type Transaction,
+  insertText,
+  getPluginStore,
+} from 'platejs';
 
 import { CounterPlugin } from './counter-plugin';
 
@@ -77,13 +82,13 @@ export function counterInsertLabel(editor: Editor): void {
   const count = getPluginStore(editor, CounterPlugin).get('value');
 
   editor.update((tx) => {
-    textInsert(tx, `Count: ${count}`);
+    insertText(tx, `Count: ${count}`);
   });
 }
 
 export function counterInsertPair(tx: Transaction, count: number): void {
-  textInsert(tx, `Count: ${count}`);
-  textInsert(tx, `Count: ${count}`);
+  insertText(tx, `Count: ${count}`);
+  insertText(tx, `Count: ${count}`);
 }
 ```
 
@@ -110,22 +115,21 @@ export const SingleLinePlugin = definePlugin({
 import {
   InsertBreak,
   definePlugin,
-  defineStateField,
+  getPluginStore,
   override,
+  pluginStoreFacet,
+  provide,
 } from 'platejs';
-
-const triggerEnabled = defineStateField({
-  key: 'trigger.enabled',
-  history: 'skip',
-  initial: () => true,
-});
 
 export const TriggerPlugin = definePlugin({
   key: 'trigger',
   build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): { enabled: boolean } => ({ enabled: true }),
+      key: 'trigger',
+    }),
     override(InsertBreak, ({ next, tx }) => {
-      if (!tx.getField(triggerEnabled)) return next();
-
+      if (!getPluginStore(tx, TriggerPlugin).get('enabled')) return next();
       return true;
     }),
   ],
@@ -145,15 +149,14 @@ export const TriggerPlugin = definePlugin({
 当调用方需要区分 `committed`、`unchanged` 和 `refused`，且不想触发 UI 拒绝监听器时，使用 `updateResult(editor, fn, policy?)`：
 
 ```ts title="refusal-handling.ts" showLineNumbers
-import { isLockRefusal } from 'platejs/lock';
-import { textInsert, updateResult } from 'platejs';
+import { insertText } from 'platejs';
 
-const outcome = updateResult(editor, (tx) => {
-  textInsert(tx, 'Updated');
+const outcome = editor.updateResult((tx) => {
+  insertText(tx, 'Updated');
 });
 
-if (outcome.status === 'refused' && isLockRefusal(outcome.refusal)) {
-  // 为锁定块显示内联提示。
+if (outcome.status === 'refused') {
+  console.warn(outcome.code);
 }
 ```
 
@@ -172,7 +175,7 @@ const canBold = editor.can((tx) => {
 
 审阅树把待定的 [建议](/docs/suggestion) 保存在正在编辑的文档里。它在
 proposed 文档，也就是接受所有待定建议后的文档上运行命令和插件 update 方法，再
-把结果记录回建议。带参数的 `defineCommand<Input>` 必须在编译时声明 `locate`（或 `locate: false`）或 `selection: true`，带参数的 update 方法必须用 `txLocate`、`txSelection` 或 `txOnly` 包装。无参命令和无参 update 方法不需要位置声明，因为编辑器会自行放置选区。Plate 内置的命令和插件都已声明。
+把结果记录回建议。带参数的 `defineCommand<Input>` 必须在编译时声明 `locate`（或 `locate: false`）或 `selection: true`，带参数的 update 方法必须用 `defineCommand` 包装。无参命令和无参 update 方法不需要位置声明，因为编辑器会自行放置选区。Plate 内置的命令和插件都已声明。
 
 <Callout type="info">
   `SuggestionKit` 不会在审阅树上运行命令。在那里，命令使用视图的坐标，
@@ -183,19 +186,31 @@ proposed 文档，也就是接受所有待定建议后的文档上运行命令�
 命令接收 `(tx, input)` 并在当前事务内运行：
 
 ```ts title="clear-highlight.ts" showLineNumbers
-import { defineCommand, type Location, nodesUnset } from 'platejs';
+import {
+  type Editor,
+  type NodeKey,
+  blockOf,
+  defineCommand,
+  setProps,
+} from 'platejs';
 
-export const clearHighlight = defineCommand<{ at?: Location } | undefined>(
+export const clearHighlight = defineCommand<{ at?: NodeKey } | undefined>(
   'highlight.clear',
   (tx, input) => {
-    nodesUnset(tx, 'highlight', {
-      at: input?.at ?? [],
-      match: (node) => Boolean(Reflect.get(node, 'highlight')),
-    });
-
+    const key = input?.at ?? blockOf(tx)?.key;
+    if (!key) return false;
+    setProps(tx, key, { highlight: null });
     return true;
   }
 );
+
+// The caret sits in the `header` root.
+export function clearHeaderAndBody(editor: Editor, bodyBlockKey: NodeKey) {
+  editor.update((tx) => {
+    tx.run(clearHighlight, undefined);
+    tx.run(clearHighlight, { at: bodyBlockKey });
+  });
+}
 ```
 
 point 落在在此处输入时文字会落下的位置；range 会把两端的存储内容排除在外。
@@ -203,27 +218,30 @@ path 落在其节点的 path 上；node 或 node key 保持原样。input 不含
 `locate: false`；只移动选区的命令声明 `selection: true`。`selection: true` 命令在
 存储文档上运行并在应用 spec 前检查内容变更，修改内容时会抛错且即使调用方在事务内捕获该错误也不会提交内容写入。
 
-update 方法用 `txLocate`、`locateAt` 和 `txSelection` 做同样的声明：
+update 方法用 `defineCommand` 做同样的声明：
 
 ```ts title="highlight-plugin.ts" showLineNumbers
 import {
   definePlugin,
-  type Location, marksAdd, nodesUnset, selectionCollapse } from 'platejs';
-import { locateAt, txLocate, txSelection } from 'platejs/core';
+  type Span,
+  setProps,
+  select,
+} from 'platejs';
+
 
 export const HighlightPlugin = definePlugin({ key: 'highlight', build() { return []; } });
 ```
 
 | Helper | 用途 |
 | --- | --- |
-| `txLocate(locate, method)` | 参数中带位置的方法。`locate(args, place)` 返回每个位置都已放置的参数，或返回 `null` 表示什么也不做。 |
-| `locateAt(index, ...keys)` | 为 `index` 处的 options 参数生成 `locate`，目标位于 `keys` 下，默认是 `at`。 |
-| `txLocate(false, method)` | 参数中不含位置的方法。 |
-| `txSelection(method)` | 只移动选区的方法。它在存储文档上运行，修改内容时会抛错。 |
-| `txOnly(method)` | 只改变当前事务的控制方法，例如 `historyMerge(tx)`。在 `editor.update(tx => ...)` 的 `tx` 上调用它；脱离活动事务的一次性调用会抛错。 |
+| `defineCommand` | 参数中带位置的方法。`locate(args, place)` 返回每个位置都已放置的参数，或返回 `null` 表示什么也不做。 |
+| `defineCommand` | 为 `index` 处的 options 参数生成 `locate`，目标位于 `keys` 下，默认是 `at`。 |
+| `defineCommand` | 参数中不含位置的方法。 |
+| `select(tx, ...)` | 只移动选区的方法。它在存储文档上运行，修改内容时会抛错。 |
+| `editor.update((tx) => ...)` | 只改变当前事务的控制方法，例如 `historyMerge(tx)`。在 `editor.update(tx => ...)` 的 `tx` 上调用它；脱离活动事务的一次性调用会抛错。 |
 
-在 Plate 插件定义中（最多两层嵌套），带参数的 update 方法如果没有用 `txLocate`、
-`txSelection` 或 `txOnly` 包装，TypeScript 会在编译时拒绝它。运行时，任意嵌套层
+在 Plate 插件定义中（最多两层嵌套），带参数的 update 方法如果没有用 `defineCommand`、
+`select` 或 `editor.update` 包装，TypeScript 会在编译时拒绝它。运行时，任意嵌套层
 级下带参数调用未声明的 update 方法都会抛错。没有参数的方法不需要包装。
 
 ### 在目标的 root 中运行
@@ -241,8 +259,8 @@ editor.update((tx) => {
 });
 ```
 
-目标分属两个 root 时，方法运行前就会抛错。`txSelection` 和 `txOnly` 方法，以及传入
-函数的调用，在调用方的 root 中运行。用 `txLocate` 声明的方法，以没有任何 root 持有
+目标分属两个 root 时，方法运行前就会抛错。`select` 和事务辅助函数 方法，以及传入
+函数的调用，在调用方的 root 中运行。带位置参数的方法，以没有任何 root 持有
 的节点 key 或实时节点调用时，不做任何事并返回 `undefined`，即使调用传入了函数。
 
 ## 声明 feature format mapping
@@ -252,9 +270,12 @@ plain text 和 DOCX。它的窄 authoring callback 只暴露 `defineFormats` 与
 schema binding，可在 `build()` 的格式与 schema 贡献中使用。
 
 ```ts title="strong-plugin.ts" showLineNumbers
-import { definePlugin, property, schemaContribution } from 'platejs';
+import { definePlugin, markSchema } from 'platejs';
 
-export const StrongPlugin = definePlugin({ key: 'strong', build() { return [schemaContribution({ mark: property.boolean() }, 'strong')]; } });
+export const StrongPlugin = definePlugin({
+  key: 'strong',
+  build: () => [...markSchema('strong', { kind: 'boolean' })],
+});
 ```
 
 Self mapping 使用 `defineFormats(map)`，foreign mapping 使用
@@ -269,16 +290,19 @@ Self mapping 使用 `defineFormats(map)`，foreign mapping 使用
 普通节点组件与其他用户覆盖放进同一次终结的 `.configure()`。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { keymap } from 'platejs';
-import { ParagraphPlugin, withReactExtensions } from 'platejs/react';
+import { ParagraphPlugin, definePlugin, keymap } from 'platejs';
 
 import { ParagraphElement } from '@/components/editor/paragraph';
 
-export const AppParagraphPlugin = withReactExtensions(ParagraphPlugin, () => [
-  keymap(ParagraphPlugin.key, {
-    toggle: { keys: 'mod+alt+digit0' },
-  }),
-]).configure({ component: ParagraphElement });
+export const AppParagraphPlugin = definePlugin({
+  key: 'appParagraph',
+  requires: [ParagraphPlugin.configure({ component: ParagraphElement })],
+  build: () => [
+    keymap(ParagraphPlugin.key, {
+      toggle: { keys: 'mod+alt+digit0' },
+    }),
+  ],
+});
 ```
 
 组件绑定不会扩展插件类型。不要通过 renderer registry 字段分配节点组件。
@@ -288,7 +312,7 @@ export const AppParagraphPlugin = withReactExtensions(ParagraphPlugin, () => [
 应用或 registry 安装插件时，用一次 `.configure()` 修改作者已经声明的字段。
 
 ```tsx title="plugins.tsx" showLineNumbers
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin } from 'platejs';
 
 export const AppHeadingPlugin = HeadingPlugin.configure({
   initialState: {
@@ -330,24 +354,31 @@ export const AppGridPlugins = [
 
 ## 添加 React 绑定
 
-在所属 React entrypoint 中使用 `withReactExtensions()`（搭配 `nodeView()`、`keymap()` 和 `provide(...)`）发布可复用 Plate descriptor
+在所属 React entrypoint 中使用 `createEditor()`（搭配 `nodeView()`、`keymap()` 和 `provide(...)`）发布可复用 Plate descriptor
 或添加 Plate-only behavior。应用用户不为设置 component 而插入转换。
 
 ```tsx title="script-plugin.tsx" showLineNumbers
 import {
   ScriptPlugin as CoreScriptPlugin,
+  definePlugin,
   domLeafSpecFacet,
+  draw,
   provide,
 } from 'platejs';
-import { withReactExtensions } from 'platejs/react';
 
-export const ScriptPlugin = withReactExtensions(CoreScriptPlugin, () => [
-  provide(domLeafSpecFacet, (marks) =>
-    marks.script === 'sub' || marks.script === 'sup'
-      ? { className: 'script-mark' }
-      : {}
-  ),
-]);
+export const ScriptPlugin = definePlugin({
+  key: 'scriptReact',
+  requires: [CoreScriptPlugin],
+  build: () => [
+    provide(domLeafSpecFacet, {
+      renderer: (value) =>
+        value === 'sub' || value === 'sup'
+          ? draw({ className: 'script-mark', tag: value })
+          : null,
+      type: 'script',
+    }),
+  ],
+});
 ```
 
 package 的 React owner 发布 `ScriptPlugin`；static/RSC 代码可直接在

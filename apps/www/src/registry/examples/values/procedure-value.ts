@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 import type { ProcedureRules } from '@/registry/components/editor/procedure-runner';
 
@@ -29,7 +29,7 @@ const oncallField = (fieldId: string, label: string, props: object) => ({
   ...props,
 });
 
-export const procedureValue: Value = [
+export const procedureValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Checkout API · Production Rollback' }],
     level: 2,

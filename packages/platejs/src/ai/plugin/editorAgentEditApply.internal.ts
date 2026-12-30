@@ -1,34 +1,29 @@
-import { authoredPropose } from '../../authored';
+import { authoredPropose, ledgerOf } from '../../authored';
 import {
-  cloneValue,
-  contentSliceFromJSON,
-  type Editor,
+  byId,
+  deleteRange,
+  elementOf,
   type ElementNode,
-  hasPlugin,
-  type NodeKey,
-  type Path,
-  pluginOptions,
-  sameValue,
-  type Transaction as EditorUpdateTransaction,
+  insertBlocks,
+  insertSlice,
+  insertText,
   isElementNode,
-  nodeText,
-  pathParent,
-  nodesGet,
-  nodesInsert,
-  nodesRemove,
-  nodesReplace,
-  nodesReplaceChildren,
-  nodesSet,
-  nodesUnset,
-  pointsEnd,
-  pointsStart,
-  sliceReplace,
-  textDelete,
-  textInsert,
+  type Json,
+  type Lens,
+  type NodeKey,
+  removeNode,
+  replace,
+  setProps,
+  sliceOf,
+  span,
+  type Transaction,
 } from '../../core';
 import { canonicalJson } from '../../internal/engine-kit';
 import { EditorLensError } from '../../lens';
-import { EditorRefusalError, runAIUpdate } from './aiDraftRuntime.internal';
+import {
+  checkLensWriteAllowed,
+  EditorRefusalError,
+} from './aiDraftRuntime.internal';
 import {
   applyMinimalTextBlockEdits,
   extractCopiedBlockProps,
@@ -36,11 +31,23 @@ import {
   textEdits,
 } from './aiOutputLanding.internal';
 import {
+  blockAtPath,
+  cloneJsonValue,
+  collectTextLeavesWithPositions,
+  type IndexPath as Path,
+  isInlineElement,
+  isVoidElement,
+  normalizeRoot,
+  pathOfBlock,
+  pathParent,
+  plainTextOfNode,
+  sameJsonValue,
+} from './aiTree.internal';
+import {
   AI_EDIT_TARGET_MISSING_REFUSAL,
   findBlockById,
   isLockRefusalRecord,
   resolveBlockId,
-  resolveOffsetToLeafPoint,
 } from './editorAgentBlocks.internal';
 import type { EditorAgentRuntimeContext } from './editorAgentContext.internal';
 import type { EditDelivery } from './editorAgentDispatcher.internal';
@@ -58,28 +65,50 @@ const ensureElementId = (node: ElementNode): ElementNode => {
   };
 };
 
+const normalizeVoidChildren = (
+  state: Transaction['state'],
+  node: ElementNode
+): ElementNode => {
+  if (isVoidElement(state, node)) {
+    return node.children.length === 0 ? node : { ...node, children: [] };
+  }
+  let changed = false;
+  const nextChildren = node.children.map((child) => {
+    if (!isElementNode(child)) return child;
+    const normalized = normalizeVoidChildren(state, child);
+    if (normalized !== child) changed = true;
+    return normalized;
+  });
+  return changed ? { ...node, children: nextChildren } : node;
+};
+
 const applyPreparedEditItem = (
   ctx: EditorAgentRuntimeContext,
-  tx: EditorUpdateTransaction,
+  tx: Transaction,
   edit: PreparedEdit,
+  effectiveDelivery: EditDelivery,
   recordAffected: (id: string) => void,
-  insertedAfterCount: Map<NodeKey, number>,
-  effectiveDelivery: EditDelivery
+  insertedAfterCount: Map<NodeKey, number>
 ): void => {
-  const { editor } = ctx;
-  const liveEntry = nodesGet(tx, edit.key);
+  const { editor, pinnedRoot } = ctx;
+  const normalizedRoot = normalizeRoot(pinnedRoot);
+  const resolvedById = byId(tx, edit.blockId, normalizedRoot);
+  const liveBlk =
+    elementOf(tx, edit.key) ??
+    (resolvedById ? elementOf(tx, resolvedById) : null);
 
-  if (!liveEntry || !isElementNode(liveEntry[0])) {
+  if (!liveBlk) {
     throw new EditorRefusalError(
       { reason: AI_EDIT_TARGET_MISSING_REFUSAL },
       'Edit target block is no longer present.'
     );
   }
 
-  const [currentNode, currentPath] = liveEntry;
+  const currentNode = liveBlk.node;
+  const currentPath = pathOfBlock(tx, liveBlk);
 
   if (edit.kind === 'delete') {
-    nodesRemove(tx, { at: currentPath });
+    removeNode(tx, liveBlk.key);
     recordAffected(edit.blockId);
     return;
   }
@@ -95,26 +124,58 @@ const applyPreparedEditItem = (
       edit.kind === 'insert_before'
         ? anchorIndex
         : anchorIndex + 1 + priorAfterCount;
-    const insertPath: Path = [...parentPath, startIndex];
-    const nodesToInsert = cloneValue([...edit.blocks]).map((n) =>
-      isElementNode(n) ? ensureElementId(n) : n
+    const nodesToInsert = cloneJsonValue([...edit.blocks]).map((n) =>
+      isElementNode(n) ? normalizeVoidChildren(tx.state, ensureElementId(n)) : n
     );
 
-    nodesInsert(tx, nodesToInsert, { at: insertPath });
+    if (edit.kind === 'insert_before') {
+      insertBlocks(tx, nodesToInsert, liveBlk.key, 'before');
+    } else if (priorAfterCount > 0) {
+      const lastInsertedPath: Path = [
+        ...parentPath,
+        anchorIndex + priorAfterCount,
+      ];
+      const lastInsertedBlk = blockAtPath(tx, lastInsertedPath, normalizedRoot);
+      if (lastInsertedBlk) {
+        insertBlocks(tx, nodesToInsert, lastInsertedBlk.key, 'after');
+      } else {
+        insertBlocks(tx, nodesToInsert, liveBlk.key, 'after');
+      }
+    } else {
+      insertBlocks(tx, nodesToInsert, liveBlk.key, 'after');
+    }
+
     if (edit.kind === 'insert_after') {
       insertedAfterCount.set(edit.key, priorAfterCount + nodesToInsert.length);
     }
     for (let index = 0; index < nodesToInsert.length; index += 1) {
-      const insertedEntry = nodesGet(tx, [...parentPath, startIndex + index]);
-      if (insertedEntry && isElementNode(insertedEntry[0])) {
-        recordAffected(resolveBlockId(editor, insertedEntry[0]));
+      const inserted = blockAtPath(
+        tx,
+        [...parentPath, startIndex + index],
+        normalizedRoot
+      );
+      if (inserted) {
+        recordAffected(
+          resolveBlockId(
+            editor,
+            inserted.node,
+            [...parentPath, startIndex + index],
+            normalizedRoot
+          )
+        );
       }
     }
     return;
   }
 
   if (edit.kind === 'cell') {
-    nodesReplaceChildren(tx, cloneValue(edit.children), { at: currentPath });
+    replace(
+      tx,
+      liveBlk.start,
+      liveBlk.end,
+      liveBlk.root,
+      cloneJsonValue(edit.children)
+    );
     recordAffected(edit.blockId);
     return;
   }
@@ -122,61 +183,34 @@ const applyPreparedEditItem = (
   if (edit.kind === 'range') {
     if (edit.codeBlock) {
       const nextCodeText = `${edit.fullText.slice(0, edit.matchedStart)}${edit.newText}${edit.fullText.slice(edit.matchedEnd)}`;
-      nodesReplaceChildren(tx, [{ text: nextCodeText }], { at: currentPath });
-    } else if (
-      (ctx.ephemeral ||
-        Boolean(
-          pluginOptions<{ readonly transport?: unknown }>(editor, 'sync')
-            ?.transport
-        )) &&
-      effectiveDelivery === 'suggest' &&
-      currentNode.children.length === 1 &&
-      typeof (currentNode.children[0] as { text?: unknown }).text ===
-        'string' &&
-      edit.matchedEnd < edit.fullText.length
-    ) {
-      const leafPath = [...currentPath, 0];
-      const suffix = edit.fullText.slice(edit.matchedEnd);
-      textDelete(tx, {
-        at: {
-          anchor: { offset: edit.matchedStart, path: leafPath },
-          focus: { offset: edit.fullText.length, path: leafPath },
-        },
-      });
-      textInsert(tx, `${edit.newText}${suffix}`, {
-        at: { offset: edit.matchedStart, path: leafPath },
-      });
+      replace(tx, liveBlk.start, liveBlk.end, liveBlk.root, [
+        { text: nextCodeText },
+      ]);
     } else {
       const spanEdits = textEdits(edit.oldText, edit.newText);
-      for (const span of spanEdits.toReversed()) {
-        const absoluteFrom = edit.matchedStart + span.from;
-        const absoluteTo = edit.matchedStart + span.to;
-        const isPureInsert = span.from === span.to;
-        const startPoint = resolveOffsetToLeafPoint(
-          editor,
-          currentNode,
-          currentPath,
-          absoluteFrom,
-          isPureInsert && span.from > 0 ? 'end' : 'start'
-        );
-        const endPoint = resolveOffsetToLeafPoint(
-          editor,
-          currentNode,
-          currentPath,
-          absoluteTo,
-          'end'
-        );
-        if (!startPoint || !endPoint) continue;
-        if (span.to > span.from && span.text) {
-          textInsert(tx, span.text, { at: endPoint });
-          textDelete(tx, { at: { anchor: startPoint, focus: endPoint } });
-        } else {
-          if (span.to > span.from) {
-            textDelete(tx, { at: { anchor: startPoint, focus: endPoint } });
+      const leaves = collectTextLeavesWithPositions(tx.state, liveBlk);
+      const resolveOffset = (offset: number): number => {
+        const last = leaves.at(-1);
+        if (!last) return liveBlk.start;
+        const clamped = Math.max(0, Math.min(offset, last.end));
+        for (const leaf of leaves) {
+          if (clamped >= leaf.start && clamped <= leaf.end) {
+            return leaf.pos + (clamped - leaf.start);
           }
-          if (span.text) {
-            textInsert(tx, span.text, { at: startPoint });
-          }
+        }
+        return last.pos + (last.end - last.start);
+      };
+
+      for (const s of spanEdits.toReversed()) {
+        const fromPos = resolveOffset(edit.matchedStart + s.from);
+        const toPos =
+          s.to > s.from ? resolveOffset(edit.matchedStart + s.to) : fromPos;
+        if (s.text && toPos > fromPos) {
+          insertText(tx, s.text, span(fromPos, toPos, liveBlk.root));
+        } else if (toPos > fromPos) {
+          deleteRange(tx, span(fromPos, toPos, liveBlk.root));
+        } else if (s.text) {
+          insertText(tx, s.text, span(fromPos, fromPos, liveBlk.root));
         }
       }
     }
@@ -185,24 +219,30 @@ const applyPreparedEditItem = (
   }
 
   if (edit.kind === 'patch_block') {
-    if (Object.keys(edit.setProps).length > 0) {
-      nodesSet(tx, cloneValue(edit.setProps), { at: currentPath });
+    const propsPatch: Record<string, Json> = {};
+    for (const [k, v] of Object.entries(edit.setProps)) {
+      propsPatch[k] = cloneJsonValue(v) as Json;
     }
-    if (edit.unsetKeys.length > 0) {
-      nodesUnset(tx, [...edit.unsetKeys], { at: currentPath });
+    for (const k of edit.unsetKeys) {
+      propsPatch[k] = null;
+    }
+    if (Object.keys(propsPatch).length > 0) {
+      setProps(tx, liveBlk.key, propsPatch);
     }
     recordAffected(edit.blockId);
     return;
   }
 
   if (edit.kind === 'replace_block') {
-    const nextBlock = ensureElementId(cloneValue(edit.block));
-    nodesReplace(tx, [nextBlock], { at: currentPath });
-    const replacedEntry = nodesGet(tx, currentPath);
-    const replacedId =
-      replacedEntry && isElementNode(replacedEntry[0])
-        ? resolveBlockId(editor, replacedEntry[0])
-        : edit.blockId;
+    const nextBlock = normalizeVoidChildren(
+      tx.state,
+      ensureElementId(cloneJsonValue(edit.block))
+    );
+    replace(tx, liveBlk.at, liveBlk.end + 1, liveBlk.root, [nextBlock]);
+    const replaced = blockAtPath(tx, currentPath, normalizedRoot);
+    const replacedId = replaced
+      ? resolveBlockId(editor, replaced.node, currentPath, normalizedRoot)
+      : edit.blockId;
     recordAffected(replacedId);
     return;
   }
@@ -215,7 +255,7 @@ const applyPreparedEditItem = (
       parsedCode,
       editor.state.schema
     );
-    const nextCodeText = nodeText(parsedCode);
+    const nextCodeText = plainTextOfNode(parsedCode);
     const nextBlock: ElementNode = {
       ...extractCopiedBlockProps(currentNode, editor.state.schema, {
         preserveIdentity: true,
@@ -225,20 +265,25 @@ const applyPreparedEditItem = (
       type: currentNode.type,
     };
     if (
-      nodeText(nextBlock) !== nodeText(edit.proposed) ||
+      plainTextOfNode(nextBlock) !== plainTextOfNode(edit.proposed) ||
       canonicalJson(nextBlock) !== canonicalJson(edit.proposed)
     ) {
-      const propUpdates: Record<string, unknown> = {};
+      const propUpdates: Record<string, Json> = {};
       for (const [key, value] of Object.entries(parsedProps)) {
-        if (!sameValue((currentNode as Record<string, unknown>)[key], value)) {
-          propUpdates[key] = value;
+        if (
+          !sameJsonValue((currentNode as Record<string, unknown>)[key], value)
+        ) {
+          propUpdates[key] = value as Json;
         }
       }
       if (Object.keys(propUpdates).length > 0) {
-        nodesSet(tx, propUpdates, { at: currentPath });
+        setProps(tx, liveBlk.key, propUpdates);
       }
-      if (nextCodeText !== nodeText(edit.proposed)) {
-        nodesReplaceChildren(tx, [{ text: nextCodeText }], { at: currentPath });
+      if (nextCodeText !== plainTextOfNode(edit.proposed)) {
+        const refreshed = elementOf(tx, liveBlk.key) ?? liveBlk;
+        replace(tx, refreshed.start, refreshed.end, refreshed.root, [
+          { text: nextCodeText },
+        ]);
       }
       recordAffected(edit.blockId);
     }
@@ -250,103 +295,49 @@ const applyPreparedEditItem = (
     roundTrip: edit.roundTrip ? [...edit.roundTrip] : null,
     source: [edit.proposed],
   });
-  let minimal: boolean | null = null;
-  if (
-    (ctx.ephemeral || hasPlugin(editor, 'sync')) &&
-    effectiveDelivery === 'suggest' &&
-    fitted.length === 1 &&
-    currentNode.children.length === 1 &&
-    fitted[0].children.length === 1 &&
-    typeof (currentNode.children[0] as { text?: unknown }).text === 'string' &&
-    typeof (fitted[0].children[0] as { text?: unknown }).text === 'string' &&
-    currentNode.type === fitted[0].type
-  ) {
-    const beforeLeaf = currentNode.children[0] as { text: string };
-    const afterLeaf = fitted[0].children[0] as { text: string };
-    const beforeText = beforeLeaf.text;
-    const afterText = afterLeaf.text;
-    if (beforeText !== afterText) {
-      let prefix = 0;
-      while (
-        prefix < beforeText.length &&
-        prefix < afterText.length &&
-        beforeText[prefix] === afterText[prefix]
-      ) {
-        prefix += 1;
-      }
-      const leafPath = [...currentPath, 0];
-      if (prefix < beforeText.length) {
-        textDelete(tx, {
-          at: {
-            anchor: { offset: prefix, path: leafPath },
-            focus: { offset: beforeText.length, path: leafPath },
-          },
-        });
-      }
-      if (prefix < afterText.length) {
-        textInsert(tx, afterText.slice(prefix), {
-          at: { offset: prefix, path: leafPath },
-        });
-      }
-      minimal = true;
-    } else {
-      minimal = false;
-    }
-  } else {
-    minimal = applyMinimalTextBlockEdits(tx, [currentPath], fitted);
-  }
+
+  const minimal = applyMinimalTextBlockEdits(
+    tx,
+    [currentPath],
+    fitted,
+    normalizedRoot
+  );
+
   if (minimal === null) {
-    const anchor = pointsStart(tx, currentPath);
-    const focus = pointsEnd(tx, currentPath);
     const sameInlineBlock =
       fitted.length === 1 &&
       fitted[0].type === currentNode.type &&
-      !editor.state.schema.isVoid(currentNode) &&
+      !isVoidElement(tx.state, currentNode) &&
       fitted[0].children.every(
-        (child) => !isElementNode(child) || editor.state.schema.isInline(child)
+        (child) => !isElementNode(child) || isInlineElement(tx.state, child)
       );
-    if (anchor && focus && !editor.state.schema.isVoid(currentNode)) {
-      sliceReplace(
+
+    if (sameInlineBlock) {
+      insertSlice(
         tx,
-        contentSliceFromJSON({
-          content: cloneValue(fitted),
-          openEnd: sameInlineBlock ? 1 : 0,
-          openStart: sameInlineBlock ? 1 : 0,
-        }),
-        { at: { anchor, focus } }
+        sliceOf(cloneJsonValue(fitted), 1, 1),
+        span(liveBlk.start, liveBlk.end, liveBlk.root)
       );
-      if (sameInlineBlock) {
-        const nextProps = extractCopiedBlockProps(
-          fitted[0],
-          editor.state.schema
-        );
-        const propUpdates: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(nextProps)) {
-          if (
-            !sameValue((currentNode as Record<string, unknown>)[key], value)
-          ) {
-            propUpdates[key] = value;
-          }
-        }
-        if (Object.keys(propUpdates).length > 0) {
-          nodesSet(tx, propUpdates, { at: currentPath });
+      const nextProps = extractCopiedBlockProps(fitted[0], editor.state.schema);
+      const propUpdates: Record<string, Json> = {};
+      for (const [key, value] of Object.entries(nextProps)) {
+        if (
+          !sameJsonValue((currentNode as Record<string, unknown>)[key], value)
+        ) {
+          propUpdates[key] = value as Json;
         }
       }
+      if (Object.keys(propUpdates).length > 0) {
+        const refreshed = blockAtPath(tx, currentPath, normalizedRoot);
+        if (refreshed) setProps(tx, refreshed.key, propUpdates);
+      }
     } else {
-      nodesReplace(tx, cloneValue(fitted), { at: currentPath });
-    }
-    const afterEntry = nodesGet(tx, currentPath);
-    if (
-      afterEntry &&
-      isElementNode(afterEntry[0]) &&
-      typeof (afterEntry[0] as Record<string, unknown>).id !== 'string' &&
-      typeof (currentNode as Record<string, unknown>).id === 'string'
-    ) {
-      nodesSet(
-        tx,
-        { id: (currentNode as Record<string, unknown>).id },
-        { at: currentPath }
+      const nextNodes = cloneJsonValue(fitted).map((n) =>
+        isElementNode(n)
+          ? normalizeVoidChildren(tx.state, ensureElementId(n))
+          : n
       );
+      replace(tx, liveBlk.at, liveBlk.end + 1, liveBlk.root, nextNodes);
     }
     recordAffected(edit.blockId);
   } else if (minimal) {
@@ -361,82 +352,262 @@ export const commitPreparedEdits = (
     proposeOptions:
       | Readonly<{ data: Readonly<{ reason: string }> }>
       | undefined;
-    targetView: Editor;
   }>,
   preRevision: string,
-  effectiveDelivery: EditDelivery
+  effectiveDelivery: EditDelivery,
+  proposeLens?: Lens
 ): EditorWriteReceipt => {
   const {
     authorId,
     editor,
+    effectiveLens,
+    lensOption,
     makeError,
+    pinnedRoot,
     readBlockRevision,
     readCurrentRevision,
   } = ctx;
-  const runCommit = () =>
-    runAIUpdate(editor, authorId, prepared.targetView, (tx) => {
-      const changeId =
-        effectiveDelivery === 'suggest'
-          ? authoredPropose(prepared.targetView, prepared.proposeOptions)
-          : undefined;
-      const affectedBlockIds: string[] = [];
-      const seenAffected = new Set<string>();
-      const recordAffected = (id: string) => {
-        if (id && !seenAffected.has(id)) {
-          seenAffected.add(id);
-          affectedBlockIds.push(id);
-        }
-      };
 
-      const insertedAfterCount = new Map<NodeKey, number>();
-      const insertIndices: number[] = [];
-      const mutateIndices: number[] = [];
-      for (let index = 0; index < prepared.preparedEdits.length; index += 1) {
-        const edit = prepared.preparedEdits[index];
-        if (!edit) continue;
-        if (edit.kind === 'insert_before' || edit.kind === 'insert_after') {
-          insertIndices.push(index);
+  const applyAll = (tx: Transaction) => {
+    const affectedBlockIds: string[] = [];
+    const seenAffected = new Set<string>();
+    const recordAffected = (id: string) => {
+      if (id && !seenAffected.has(id)) {
+        seenAffected.add(id);
+        affectedBlockIds.push(id);
+      }
+    };
+
+    const normalizedRoot = normalizeRoot(pinnedRoot);
+    const remappedKeys = new Map<NodeKey, NodeKey>();
+    for (const edit of prepared.preparedEdits) {
+      if (elementOf(tx, edit.key)) continue;
+      const byIdKey = byId(tx, edit.blockId, normalizedRoot);
+      const mapped = byIdKey ?? blockAtPath(tx, edit.path, normalizedRoot)?.key;
+      if (mapped) remappedKeys.set(edit.key, mapped);
+    }
+    const editsForTx: readonly PreparedEdit[] =
+      remappedKeys.size === 0
+        ? prepared.preparedEdits
+        : prepared.preparedEdits.map((edit) => {
+            const mapped = remappedKeys.get(edit.key);
+            return mapped ? { ...edit, key: mapped } : edit;
+          });
+
+    const insertedAfterCount = new Map<NodeKey, number>();
+    const coalescedInserts: PreparedEdit[] = [];
+    const insertGroupByKey = new Map<string, number>();
+    const mutateEdits: PreparedEdit[] = [];
+    for (const edit of editsForTx) {
+      if (edit.kind === 'insert_before' || edit.kind === 'insert_after') {
+        const groupKey = `${edit.kind}:${edit.key}`;
+        const existingIdx = insertGroupByKey.get(groupKey);
+        if (existingIdx !== undefined) {
+          const prev = coalescedInserts[existingIdx];
+          if (
+            prev &&
+            (prev.kind === 'insert_before' || prev.kind === 'insert_after')
+          ) {
+            coalescedInserts[existingIdx] = {
+              ...prev,
+              blocks: [...prev.blocks, ...edit.blocks],
+            };
+            continue;
+          }
+        }
+        insertGroupByKey.set(groupKey, coalescedInserts.length);
+        coalescedInserts.push(edit);
+      } else {
+        mutateEdits.push(edit);
+      }
+    }
+
+    // Coalesce insert_before + replace + insert_after on the same anchor into
+    // a single atomic replace so kernel steps never collide at shared boundaries.
+    const replacedKeys = new Set<NodeKey>();
+    for (const edit of mutateEdits) {
+      if (edit.kind === 'replace' && !edit.codeBlock) {
+        replacedKeys.add(edit.key);
+      }
+    }
+    const beforeByKey = new Map<NodeKey, readonly ElementNode[]>();
+    const afterByKey = new Map<NodeKey, readonly ElementNode[]>();
+    const remainingInserts: PreparedEdit[] = [];
+    for (const edit of coalescedInserts) {
+      if (
+        (edit.kind === 'insert_before' || edit.kind === 'insert_after') &&
+        replacedKeys.has(edit.key)
+      ) {
+        if (edit.kind === 'insert_before') {
+          beforeByKey.set(edit.key, [
+            ...(beforeByKey.get(edit.key) ?? []),
+            ...edit.blocks,
+          ]);
         } else {
-          mutateIndices.push(index);
+          afterByKey.set(edit.key, [
+            ...(afterByKey.get(edit.key) ?? []),
+            ...edit.blocks,
+          ]);
         }
+      } else {
+        remainingInserts.push(edit);
       }
-      // Apply sibling insertions before in-place replace/delete so same-anchor
-      // inserts keep their anchor NodeKey live and land outside replaced blocks.
-      for (const index of [...insertIndices, ...mutateIndices]) {
-        const edit = prepared.preparedEdits[index];
-        if (!edit) continue;
-        applyPreparedEditItem(
-          ctx,
-          tx,
-          edit,
-          recordAffected,
-          insertedAfterCount,
-          effectiveDelivery
-        );
-      }
-      return { affectedBlockIds, changeId };
-    });
+    }
 
-  let updateResult: ReturnType<typeof runCommit>;
+    for (const edit of remainingInserts) {
+      applyPreparedEditItem(
+        ctx,
+        tx,
+        edit,
+        effectiveDelivery,
+        recordAffected,
+        insertedAfterCount
+      );
+    }
+    for (const edit of mutateEdits) {
+      const beforeBlocks = beforeByKey.get(edit.key);
+      const afterBlocks = afterByKey.get(edit.key);
+      if (
+        edit.kind === 'replace' &&
+        !edit.codeBlock &&
+        (beforeBlocks || afterBlocks)
+      ) {
+        const resolvedById = byId(tx, edit.blockId, normalizedRoot);
+        const liveBlk =
+          elementOf(tx, edit.key) ??
+          (resolvedById ? elementOf(tx, resolvedById) : null);
+        if (!liveBlk) {
+          throw new EditorRefusalError(
+            { reason: AI_EDIT_TARGET_MISSING_REFUSAL },
+            'Edit target block is no longer present.'
+          );
+        }
+        const currentPath = pathOfBlock(tx, liveBlk);
+        const parentPath = pathParent(currentPath);
+        const anchorIndex = currentPath.at(-1) ?? 0;
+        const fitted = suggestionBlocks(editor, tx, {
+          answer: [...edit.answerElements],
+          roundTrip: edit.roundTrip ? [...edit.roundTrip] : null,
+          source: [edit.proposed],
+        });
+        const combinedNodes = cloneJsonValue([
+          ...(beforeBlocks ?? []),
+          ...fitted,
+          ...(afterBlocks ?? []),
+        ]).map((n) =>
+          isElementNode(n)
+            ? normalizeVoidChildren(tx.state, ensureElementId(n))
+            : n
+        );
+        replace(tx, liveBlk.at, liveBlk.end + 1, liveBlk.root, combinedNodes);
+        for (let idx = 0; idx < combinedNodes.length; idx += 1) {
+          const placed = blockAtPath(
+            tx,
+            [...parentPath, anchorIndex + idx],
+            normalizedRoot
+          );
+          if (placed) {
+            recordAffected(
+              resolveBlockId(
+                editor,
+                placed.node,
+                [...parentPath, anchorIndex + idx],
+                normalizedRoot
+              )
+            );
+          }
+        }
+        continue;
+      }
+      applyPreparedEditItem(
+        ctx,
+        tx,
+        edit,
+        effectiveDelivery,
+        recordAffected,
+        insertedAfterCount
+      );
+    }
+    return { affectedBlockIds };
+  };
+
+  if (effectiveLens) {
+    const lensInitialValue = proposeLens
+      ? ledgerOf(editor).project(proposeLens).doc.toJSON()
+      : undefined;
+    const check = checkLensWriteAllowed(
+      editor,
+      effectiveLens,
+      (tx) => {
+        applyAll(tx);
+      },
+      lensInitialValue
+    );
+    if (!check.allow) {
+      return makeError(
+        'denied',
+        check.reason ?? 'Edit was refused by lens policy.',
+        preRevision
+      );
+    }
+  }
+
+  let changeId: string | undefined;
+  let affectedBlockIds: string[] = [];
+  let status: 'committed' | 'refused' | 'unchanged' = 'unchanged';
+  let refusalInfo: unknown;
+
   try {
-    updateResult = runCommit();
+    if (effectiveDelivery === 'suggest') {
+      const proposeRes = authoredPropose(editor, applyAll, {
+        data: {
+          authorId,
+          ...prepared.proposeOptions?.data,
+        },
+        ...(proposeLens ? { lens: proposeLens } : {}),
+      });
+      if (proposeRes.status === 'committed') {
+        status = 'committed';
+        changeId = proposeRes.id;
+        ({ affectedBlockIds } = proposeRes.value);
+      } else if (proposeRes.status === 'refused') {
+        status = 'refused';
+        refusalInfo = proposeRes;
+      }
+    } else {
+      const directRes = editor.updateResult(applyAll);
+      if (directRes.status === 'committed') {
+        status = 'committed';
+        ({ affectedBlockIds } = directRes.value);
+      } else if (directRes.status === 'refused') {
+        status = 'refused';
+        refusalInfo = directRes;
+      }
+    }
   } catch (error) {
     if (error instanceof EditorLensError) {
       return makeError('denied', error.message, preRevision);
     }
-    throw error;
+    if (error instanceof EditorRefusalError) {
+      status = 'refused';
+      refusalInfo = error.refusal;
+    } else {
+      throw error;
+    }
   }
 
-  if (updateResult.status === 'unchanged') {
+  if (status === 'unchanged') {
     return makeError('unchanged', 'Edit produced no changes.', preRevision);
   }
-  if (updateResult.status === 'refused') {
+  if (status === 'refused') {
     const refusalReason =
-      updateResult.refusal &&
-      typeof updateResult.refusal === 'object' &&
-      'reason' in updateResult.refusal
-        ? (updateResult.refusal as { reason?: unknown }).reason
-        : undefined;
+      refusalInfo && typeof refusalInfo === 'object' && 'reason' in refusalInfo
+        ? (refusalInfo as { reason?: unknown }).reason
+        : refusalInfo &&
+            typeof refusalInfo === 'object' &&
+            'code' in refusalInfo
+          ? (refusalInfo as { code?: unknown }).code
+          : undefined;
     if (refusalReason === AI_EDIT_TARGET_MISSING_REFUSAL) {
       return makeError(
         'stale',
@@ -444,35 +615,57 @@ export const commitPreparedEdits = (
         preRevision
       );
     }
-    if (isLockRefusalRecord(updateResult.refusal)) {
+    if (isLockRefusalRecord(refusalInfo)) {
       return makeError('locked', 'A target block is locked.', preRevision);
     }
+    const reasonText =
+      typeof refusalReason === 'string' && refusalReason.length > 0
+        ? ` (${refusalReason})`
+        : '';
     return makeError(
       'denied',
       effectiveDelivery === 'direct'
-        ? 'Edit was refused by editor policy.'
-        : 'Suggested edit was refused by editor policy.',
+        ? `Edit was refused by editor policy${reasonText}.`
+        : `Suggested edit was refused by editor policy${reasonText}.`,
       preRevision
     );
   }
 
   const blockRevisions: Record<string, string> = {};
-  for (const affectedBlockId of updateResult.value.affectedBlockIds) {
-    const entry = findBlockById(editor, affectedBlockId);
+  const projectedAfter = proposeLens
+    ? ledgerOf(editor).project(proposeLens).doc
+    : null;
+  const revRoot = normalizeRoot(pinnedRoot);
+  for (const affectedBlockId of affectedBlockIds) {
+    const entry = findBlockById(
+      editor,
+      affectedBlockId,
+      pinnedRoot,
+      lensOption
+    );
     if (entry) {
       blockRevisions[affectedBlockId] = readBlockRevision(
         entry[0],
         affectedBlockId
       );
+    } else if (projectedAfter) {
+      const projectedKey = projectedAfter.byId(affectedBlockId, revRoot);
+      const projectedNode = projectedKey
+        ? projectedAfter.node(projectedKey)?.value
+        : undefined;
+      if (projectedNode && isElementNode(projectedNode)) {
+        blockRevisions[affectedBlockId] = readBlockRevision(
+          projectedNode,
+          affectedBlockId
+        );
+      }
     }
   }
 
   return Object.freeze({
-    affectedBlockIds: Object.freeze(updateResult.value.affectedBlockIds),
+    affectedBlockIds: Object.freeze(affectedBlockIds),
     blockRevisions: Object.freeze(blockRevisions),
-    ...(updateResult.value.changeId !== undefined
-      ? { changeId: updateResult.value.changeId }
-      : {}),
+    ...(changeId !== undefined ? { changeId } : {}),
     code: 'applied',
     delivery: effectiveDelivery,
     kind: 'write',

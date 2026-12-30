@@ -8,35 +8,35 @@ import {
   withPromptCiteComment,
 } from '../../ai/prompt';
 import {
-  type Descendant,
+  allBlocks,
+  deleteRange,
   type Editor,
+  elementOf,
+  ends,
+  insertText,
+  isCollapsed,
   isElementNode,
-  isElementType,
-  isTextNode,
-  nodesGet,
-  nodesInsert,
-  nodesPath,
-  nodesRemove,
-  nodesSet,
-  nodeText,
-  pathEquals,
-  pathNext,
-  pathParent,
-  pathPrevious,
+  type Json,
+  type NodeJSON,
+  type NodeKey,
+  point,
   type Point,
-  pointsAfter,
-  pointsEnd,
-  rangeEnd,
-  rangeIsCollapsed,
-  selectionSet,
-  textDelete,
-  textInsert,
+  rangeOf,
+  replace,
+  runsIn,
+  select,
+  selectionOf,
+  setProps,
+  span,
+  type Transaction,
 } from '../../core';
+import { selectionRoot } from '../../core/tree-selection';
 import {
   getMentionType,
   isMentionElement,
   isPromptCiteElement,
   nextPromptCiteKey,
+  nodePlainText,
   PROMPT_CITE_TYPE,
   type PromptCiteElement,
 } from './codec';
@@ -49,7 +49,7 @@ export type PromptCiteInsertResult = Readonly<{
 }>;
 
 const serializePromptNodeCompact = (
-  node: Descendant,
+  node: NodeJSON,
   mentionType: string | null
 ): string => {
   if (isPromptCiteElement(node)) {
@@ -62,46 +62,35 @@ const serializePromptNodeCompact = (
       ref: node.ref,
     });
   }
-  return nodeText(node);
+  return nodePlainText(node);
 };
 
 /**
- * Splits a prompt document around `point` into compact `prefix`, `suffix`, and
- * combined `message` strings for inline completion providers.
+ * Splits a prompt editor document around `at` into compact `prefix`, `suffix`,
+ * and combined `message` strings for inline completion providers.
  */
 export function splitPromptMessageAtPoint(
-  children: readonly Descendant[],
-  point: Point,
-  editor: Editor
+  editor: Editor,
+  at: Point
 ): { message: string; prefix: string; suffix: string } {
   const mentionType = getMentionType(editor);
-  const blockIndex = point.path[0] ?? 0;
-  const childIndex = point.path[1] ?? 0;
+  const blocks = allBlocks(editor, at.root);
   const prefixLines: string[] = [];
   const suffixLines: string[] = [];
 
-  for (let b = 0; b < children.length; b += 1) {
-    const block = children[b];
-
-    if (!isElementNode(block)) {
-      if (b < blockIndex) prefixLines.push('');
-      else if (b > blockIndex) suffixLines.push('');
-      continue;
-    }
-
-    if (b < blockIndex) {
+  for (const block of blocks) {
+    if (block.end < at.pos) {
       prefixLines.push(
-        block.children
-          .map((node) => serializePromptNodeCompact(node, mentionType))
+        block.node.children
+          .map((n) => serializePromptNodeCompact(n, mentionType))
           .join('')
       );
       continue;
     }
-
-    if (b > blockIndex) {
+    if (block.at > at.pos) {
       suffixLines.push(
-        block.children
-          .map((node) => serializePromptNodeCompact(node, mentionType))
+        block.node.children
+          .map((n) => serializePromptNodeCompact(n, mentionType))
           .join('')
       );
       continue;
@@ -109,210 +98,161 @@ export function splitPromptMessageAtPoint(
 
     let prefixLine = '';
     let suffixLine = '';
-
-    for (let c = 0; c < block.children.length; c += 1) {
-      const child = block.children[c];
-
-      if (!child) continue;
-      if (c < childIndex) {
-        prefixLine += serializePromptNodeCompact(child, mentionType);
-      } else if (c > childIndex) {
-        suffixLine += serializePromptNodeCompact(child, mentionType);
-      } else if (
-        (mentionType && isMentionElement(child, mentionType)) ||
-        isPromptCiteElement(child)
-      ) {
-        prefixLine += serializePromptNodeCompact(child, mentionType);
+    let cursor = block.start;
+    for (const child of block.node.children) {
+      if (!isElementNode(child)) {
+        const end = cursor + child.text.length;
+        if (at.pos <= cursor) {
+          suffixLine += child.text;
+        } else if (at.pos >= end) {
+          prefixLine += child.text;
+        } else {
+          const splitOff = at.pos - cursor;
+          prefixLine += child.text.slice(0, splitOff);
+          suffixLine += child.text.slice(splitOff);
+        }
+        cursor = end;
       } else {
-        const text = nodeText(child);
-
-        prefixLine += text.slice(0, point.offset);
-        suffixLine += text.slice(point.offset);
+        const compact = serializePromptNodeCompact(child, mentionType);
+        const childWidth = editor.state.schema.nodes[child.type]?.void
+          ? 1
+          : 2 + nodePlainText(child).length;
+        if (at.pos <= cursor) suffixLine += compact;
+        else prefixLine += compact;
+        cursor += childWidth;
       }
     }
-
     prefixLines.push(prefixLine);
     suffixLines.push(suffixLine);
   }
 
   const prefix = prefixLines.join('\n');
   const suffix = suffixLines.join('\n');
-
   return { message: prefix + suffix, prefix, suffix };
 }
 
-const countDocMentions = (
-  nodes: readonly Descendant[],
-  mentionType: string
-): number => {
-  let count = 0;
-
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    if (isMentionElement(node, mentionType)) {
-      count += 1;
-    } else {
-      count += countDocMentions(node.children, mentionType);
+function charBefore(tx: Transaction, at: Point): string {
+  if (at.pos <= 0) return '';
+  for (const [, p, node] of tx.state.doc.nodes(
+    span(at.pos - 1, at.pos, at.root)
+  )) {
+    if (
+      isElementNode(node) &&
+      p.pos === at.pos - 1 &&
+      tx.state.schema.nodes[node.type]?.inline
+    ) {
+      return '\uFFFC';
     }
   }
-
-  return count;
-};
-
-const needsLeadingSpaceAt = (
-  tx: Parameters<Parameters<Editor['update']>[1]>[0],
-  target: Point
-): boolean => {
-  const leaf = nodesGet(tx, target.path)?.[0];
-
-  if (isTextNode(leaf) && target.offset > 0) {
-    return !/\s/.test(leaf.text[target.offset - 1] ?? '');
+  for (const run of runsIn(tx.state.doc, span(at.pos - 1, at.pos, at.root))) {
+    if (run.text.length > 0) return run.text.at(-1) ?? '';
   }
-  if (target.offset === 0 && (target.path.at(-1) ?? 0) > 0) {
-    const prev = nodesGet(tx, pathPrevious(target.path))?.[0];
+  return '';
+}
 
-    return isElementNode(prev) || (isTextNode(prev) && /\S$/.test(prev.text));
+function charAfter(tx: Transaction, at: Point): string {
+  const size = tx.state.doc.size(at.root);
+  if (at.pos >= size) return '';
+  for (const run of runsIn(tx.state.doc, span(at.pos, at.pos + 1, at.root))) {
+    if (run.text.length > 0) return run.text[0];
   }
+  return '';
+}
 
-  return false;
-};
+function endPoint(tx: Transaction): Point {
+  const last = allBlocks(tx).at(-1);
+  return last ? point(last.end, last.root) : point(0);
+}
 
 /** Inserts an inline `promptCite` chip with surrounding spacing at the caret or document end. */
 export function promptEditorInsertCite(
   editor: Editor,
   cite: PromptCite
 ): PromptCiteInsertResult | null {
-  if (editor.state.readOnly || !isPromptCite(cite)) return null;
+  if (editor.readOnly || !isPromptCite(cite)) return null;
 
   const citeKey = nextPromptCiteKey();
   let addedLeadingSpace = false;
   let addedTrailingSpace = false;
 
   editor.update((tx) => {
-    const selection = tx.selection();
-    const targetPoint = selection ? rangeEnd(selection) : pointsEnd(tx, []);
+    const sel = rangeOf(selectionOf(tx));
+    const target = sel ? point(ends(sel).to, selectionRoot(sel)) : endPoint(tx);
+    select(tx, target);
 
-    if (targetPoint) {
-      selectionSet(tx, { anchor: targetPoint, focus: targetPoint });
-      const leaf = nodesGet(tx, targetPoint.path)?.[0];
-
-      if (
-        isTextNode(leaf) &&
-        targetPoint.offset > 0 &&
-        !/\s/.test(leaf.text[targetPoint.offset - 1] ?? '')
-      ) {
-        textInsert(tx, ' ');
-        addedLeadingSpace = true;
-      }
+    const prevCh = charBefore(tx, target);
+    let insertPos = target.pos;
+    if (prevCh && !/\s/.test(prevCh)) {
+      insertText(tx, ' ');
+      insertPos += 1;
+      addedLeadingSpace = true;
     }
 
-    nodesInsert(tx, {
-      children: [{ text: '' }],
-      cite,
+    const citeNode: NodeJSON = {
+      children: [],
+      cite: cite as unknown as Json,
       citeKey,
       type: PROMPT_CITE_TYPE,
-    });
+    };
+    replace(tx, insertPos, insertPos, target.root, [citeNode]);
+    const afterPos = insertPos + 1;
+    select(tx, point(afterPos, target.root));
 
-    const caret = tx.selection();
-
-    if (!caret || caret.kind !== 'text') return;
-
-    const inlinePath = pathParent(caret.anchor.path);
-    const inlineNode = nodesGet(tx, inlinePath)?.[0];
-
-    if (isElementType(inlineNode, PROMPT_CITE_TYPE)) {
-      const after = pointsAfter(tx, inlinePath);
-
-      if (after && pathEquals(pathParent(after.path), pathParent(inlinePath))) {
-        selectionSet(tx, { anchor: after, focus: after });
-        const afterLeaf = nodesGet(tx, after.path)?.[0];
-
-        if (
-          !isTextNode(afterLeaf) ||
-          !/^\s/.test(afterLeaf.text.slice(after.offset))
-        ) {
-          textInsert(tx, ' ');
-          addedTrailingSpace = true;
-        }
-      } else {
-        const point = { offset: 0, path: pathNext(inlinePath) };
-
-        nodesInsert(tx, { text: ' ' }, { at: point.path });
-        selectionSet(tx, {
-          anchor: { offset: 1, path: point.path },
-          focus: { offset: 1, path: point.path },
-        });
-        addedTrailingSpace = true;
-      }
-    } else if (
-      (caret.anchor.path.at(-1) ?? 0) > 0 &&
-      isElementType(
-        nodesGet(tx, pathPrevious(caret.anchor.path))?.[0],
-        PROMPT_CITE_TYPE
-      )
-    ) {
-      const afterLeaf = nodesGet(tx, caret.anchor.path)?.[0];
-
-      if (
-        !isTextNode(afterLeaf) ||
-        !/^\s/.test(afterLeaf.text.slice(caret.anchor.offset))
-      ) {
-        textInsert(tx, ' ');
-        addedTrailingSpace = true;
-      }
+    const nextCh = charAfter(tx, point(afterPos, target.root));
+    if (!nextCh || !/\s/.test(nextCh)) {
+      insertText(tx, ' ');
+      addedTrailingSpace = true;
     }
   });
 
   return { addedLeadingSpace, addedTrailingSpace, citeKey };
 }
 
+function findCiteKey(
+  editor: Editor,
+  target: PromptCiteElement | NodeKey
+): NodeKey | null {
+  if (typeof target === 'string') return elementOf(editor, target)?.key ?? null;
+  for (const [k, , node] of editor.doc.nodes(span(0, editor.doc.size()))) {
+    if (isPromptCiteElement(node) && node.citeKey === target.citeKey) {
+      return k;
+    }
+  }
+  return null;
+}
+
 /** Removes an inline `promptCite` element and any auto-inserted spacing around it. */
 export function promptEditorRemoveCite(
   editor: Editor,
-  element: PromptCiteElement,
+  element: PromptCiteElement | NodeKey,
   removeSurrounding?: Readonly<{
     addedLeadingSpace?: boolean;
     addedTrailingSpace?: boolean;
   }>
 ): boolean {
-  if (editor.state.readOnly) return false;
-
-  const path = nodesPath(editor, element);
-
-  if (!path) return false;
+  if (editor.readOnly) return false;
+  const key = findCiteKey(editor, element);
+  if (!key) return false;
 
   editor.update((tx) => {
-    if (removeSurrounding?.addedTrailingSpace) {
-      const afterPath = pathNext(path);
-      const afterNode = nodesGet(tx, afterPath)?.[0];
-
-      if (isTextNode(afterNode) && afterNode.text.startsWith(' ')) {
-        textDelete(tx, {
-          at: {
-            anchor: { offset: 0, path: afterPath },
-            focus: { offset: 1, path: afterPath },
-          },
-        });
-      }
+    const blk = elementOf(tx, key);
+    if (!blk) return;
+    let from = blk.at;
+    let to = blk.end + 1;
+    if (
+      removeSurrounding?.addedTrailingSpace &&
+      charAfter(tx, point(to, blk.root)) === ' '
+    ) {
+      to += 1;
     }
-    nodesRemove(tx, { at: path });
-    if (removeSurrounding?.addedLeadingSpace && (path.at(-1) ?? 0) > 0) {
-      const beforePath = pathPrevious(path);
-      const beforeNode = nodesGet(tx, beforePath)?.[0];
-
-      if (isTextNode(beforeNode) && beforeNode.text.endsWith(' ')) {
-        const len = beforeNode.text.length;
-
-        textDelete(tx, {
-          at: {
-            anchor: { offset: len - 1, path: beforePath },
-            focus: { offset: len, path: beforePath },
-          },
-        });
-      }
+    if (
+      removeSurrounding?.addedLeadingSpace &&
+      charBefore(tx, point(from, blk.root)) === ' '
+    ) {
+      from -= 1;
     }
+    replace(tx, from, to, blk.root, []);
   });
-
   return true;
 }
 
@@ -322,20 +262,15 @@ export function promptEditorUpdateCiteComment(
   element: PromptCiteElement,
   comment: string
 ): boolean {
-  if (editor.state.readOnly) return false;
-
+  if (editor.readOnly) return false;
   const nextCite = withPromptCiteComment(element.cite, comment);
-
   if (nextCite.comment === element.cite.comment) return false;
-
-  const path = nodesPath(editor, element);
-
-  if (!path) return false;
+  const key = findCiteKey(editor, element);
+  if (!key) return false;
 
   editor.update((tx) => {
-    nodesSet(tx, { cite: nextCite }, { at: path });
+    setProps(tx, key, { cite: nextCite });
   });
-
   return true;
 }
 
@@ -346,7 +281,7 @@ export function promptEditorInsertMention(
   options?: Readonly<{ trailingSpace?: boolean }>
 ): boolean {
   if (
-    editor.state.readOnly ||
+    editor.readOnly ||
     typeof item.ref !== 'string' ||
     item.ref.trim().length === 0
   ) {
@@ -354,96 +289,78 @@ export function promptEditorInsertMention(
   }
 
   const mentionType = getMentionType(editor);
-
   if (!mentionType) return false;
 
-  let inserted = false;
   const addTrailingSpace = options?.trailingSpace !== false;
+  const res = editor.updateResult(
+    (tx) => {
+      const sel = rangeOf(selectionOf(tx));
+      if (!sel) {
+        select(tx, endPoint(tx));
+      } else if (!isCollapsed(sel)) {
+        deleteRange(tx, sel);
+      }
+      const caret = rangeOf(selectionOf(tx))?.anchor;
+      if (!caret) return false;
 
-  editor.update({ history: 'new-batch' }, (tx) => {
-    const selection = tx.selection();
+      let insertPos = caret.pos;
+      const prevCh = charBefore(tx, caret);
+      if (prevCh && !/\s/.test(prevCh)) {
+        insertText(tx, ' ');
+        insertPos += 1;
+      }
 
-    if (!selection) {
-      const end = pointsEnd(tx, []);
+      const mentionNode: NodeJSON = {
+        children: [],
+        ...(item.kind && item.kind.trim().length > 0
+          ? { kind: item.kind }
+          : {}),
+        ...(item.label && item.label.trim().length > 0
+          ? { label: item.label }
+          : {}),
+        ref: item.ref,
+        type: mentionType,
+      };
+      replace(tx, insertPos, insertPos, caret.root, [mentionNode]);
+      const afterPos = insertPos + 1;
+      select(tx, point(afterPos, caret.root));
 
-      if (!end) return;
-      selectionSet(tx, { anchor: end, focus: end });
-    } else if (!rangeIsCollapsed(selection)) {
-      textDelete(tx, { at: selection });
-    }
+      if (addTrailingSpace) {
+        const nextCh = charAfter(tx, point(afterPos, caret.root));
+        if (!nextCh || !/\s/.test(nextCh)) {
+          insertText(tx, ' ');
+        }
+      }
+      return true;
+    },
+    { merge: false }
+  );
 
-    const target = tx.selection()?.anchor;
-
-    if (!target) return;
-
-    if (needsLeadingSpaceAt(tx, target)) {
-      textInsert(tx, ' ');
-    }
-
-    const mentionCountBefore = countDocMentions(tx.children(), mentionType);
-
-    nodesInsert(tx, {
-      children: [{ text: '' }],
-      ...(item.kind && item.kind.trim().length > 0 ? { kind: item.kind } : {}),
-      ...(item.label && item.label.trim().length > 0
-        ? { label: item.label }
-        : {}),
-      ref: item.ref,
-      type: mentionType,
-    });
-
-    if (countDocMentions(tx.children(), mentionType) <= mentionCountBefore) {
-      return;
-    }
-
-    inserted = true;
-
-    if (!addTrailingSpace) return;
-
-    const afterCaret = tx.selection()?.anchor;
-
-    if (!afterCaret) return;
-
-    const afterLeaf = nodesGet(tx, afterCaret.path)?.[0];
-    const remainingText = isTextNode(afterLeaf)
-      ? afterLeaf.text.slice(afterCaret.offset)
-      : '';
-
-    if (!/^\s/.test(remainingText)) {
-      textInsert(tx, ' ');
-    }
-  });
-
-  return inserted;
+  return res.status !== 'refused' && res.value;
 }
 
 /** Inserts plain text at the caret (or document end), spacing it from preceding content. */
 export function promptEditorInsertText(editor: Editor, text: string): boolean {
-  if (editor.state.readOnly || text.length === 0) return false;
+  if (editor.readOnly || text.length === 0) return false;
 
-  let inserted = false;
+  const res = editor.updateResult(
+    (tx) => {
+      const sel = rangeOf(selectionOf(tx));
+      if (!sel) {
+        select(tx, endPoint(tx));
+      } else if (!isCollapsed(sel)) {
+        deleteRange(tx, sel);
+      }
+      const caret = rangeOf(selectionOf(tx))?.anchor;
+      if (!caret) return false;
 
-  editor.update({ history: 'new-batch' }, (tx) => {
-    const selection = tx.selection();
+      const prevCh = charBefore(tx, caret);
+      const needsSpace = prevCh !== '' && !/\s/.test(prevCh);
+      insertText(tx, needsSpace ? ` ${text}` : text);
+      return true;
+    },
+    { merge: false }
+  );
 
-    if (!selection) {
-      const end = pointsEnd(tx, []);
-
-      if (!end) return;
-      selectionSet(tx, { anchor: end, focus: end });
-    } else if (!rangeIsCollapsed(selection)) {
-      textDelete(tx, { at: selection });
-    }
-
-    const target = tx.selection()?.anchor;
-
-    if (!target) return;
-
-    const space = needsLeadingSpaceAt(tx, target);
-
-    textInsert(tx, space ? ` ${text}` : text);
-    inserted = true;
-  });
-
-  return inserted;
+  return res.status !== 'refused' && res.value;
 }

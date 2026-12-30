@@ -1,15 +1,4 @@
-import { HistoryReplayPort } from '../../core';
-import {
-  canRedo,
-  canUndo,
-  hasPlugin,
-  historyRegister,
-} from '../../core/queries/editor';
-import {
-  type Editor,
-  type EditorEffectType,
-  HistoryPlugin,
-} from '../../subpaths/root';
+import { type Editor, historyOf } from '../../core';
 import type { DocumentReplayResult } from './document-mutations';
 
 /** Minimal sync status snapshot consumed by workspace session controllers. */
@@ -111,8 +100,10 @@ export const attachSyncedEditorHistory = ({
   editor: Editor;
   sync?: WorkspaceSyncApiLike;
 }>): (() => void) => {
-  const hasLiveHistory = () =>
-    hasPlugin(editor, HistoryPlugin) && (canUndo(editor) || canRedo(editor));
+  const hasLiveHistory = () => {
+    const history = historyOf(editor);
+    return Boolean(history && (history.canUndo || history.canRedo));
+  };
 
   if (
     !sync ||
@@ -169,11 +160,11 @@ export const attachSyncedEditorHistory = ({
     }
   };
 
-  unsubscribeCommit = editor.subscribeCommit((commit) => {
+  unsubscribeCommit = editor.subscribe((receipt) => {
     if (
-      !commit.tags.includes('history-skip') &&
-      !commit.tags.includes('collaboration') &&
-      !commit.tags.includes('collaboration-snapshot') &&
+      !receipt.change.tags.includes('history-skip') &&
+      !receipt.change.tags.includes('collaboration') &&
+      !receipt.change.tags.includes('collaboration-snapshot') &&
       hasLiveHistory()
     ) {
       attachNow();
@@ -203,43 +194,38 @@ export type DocumentHistoryEffectHandler = Readonly<{
   ) => Promise<DocumentReplayResult> | DocumentReplayResult;
 }>;
 
+/** Effect descriptor accepted by `createDocumentHistoryEffectHandler`. */
+export type DocumentHistoryEffectDescriptor<TStep = unknown> = Readonly<{
+  readonly key: string;
+  readonly '~step'?: TStep;
+}>;
+
 /**
- * Wraps a typed `EditorEffectType` replay callback with unified read-only gating
+ * Wraps a typed effect replay callback with unified read-only gating
  * and `'applied' | 'skipped' | 'blocked'` mapping.
  */
 export const createDocumentHistoryEffectHandler = <TStep>(
-  effect: EditorEffectType<TStep, 'session'>,
+  effect: DocumentHistoryEffectDescriptor<TStep>,
   replay: (step: TStep) => Promise<DocumentReplayResult> | DocumentReplayResult
 ): DocumentHistoryEffectHandler => ({
   key: effect.key,
   register: (editor, isReadOnly, getLatest) => {
-    if (!hasPlugin(editor, HistoryPlugin)) return () => {};
-    const port = editor.getPort(HistoryReplayPort);
-    if (
-      !port ||
-      !('register' in port) ||
-      typeof (port as { readonly register?: unknown }).register !== 'function'
-    ) {
-      throw new Error('Document history effect replay requires HistoryPlugin.');
-    }
-
-    return historyRegister(editor, effect, {
-      replay: async (step, { editor: replayEditor }) => {
-        if (isReadOnly() || replayEditor.state.readOnly) {
-          return { reason: 'read-only', status: 'blocked' };
-        }
-
+    if (!historyOf(editor)) return () => {};
+    return editor.subscribe((receipt) => {
+      if (
+        receipt.change.origin !== 'undo' &&
+        receipt.change.origin !== 'redo'
+      ) {
+        return;
+      }
+      if (isReadOnly() || editor.readOnly) return;
+      for (const item of receipt.change.effects) {
+        if (item.key !== effect.key) continue;
         const latest = getLatest?.();
-        const outcome = latest
-          ? await latest.replayStep(step)
-          : await replay(step);
-
-        if (outcome === 'applied') return { status: 'applied', value: step };
-        if (outcome === 'skipped') {
-          return { reason: 'not-found', status: 'skipped' };
-        }
-        return { reason: 'save-failed', status: 'blocked' };
-      },
+        void (latest
+          ? latest.replayStep(item.value)
+          : replay(item.value as TStep));
+      }
     });
   },
   replayStep: (step) => replay(step as TStep),

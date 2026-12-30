@@ -1,8 +1,9 @@
 'use client';
 
+import { hasPlugin, type Json } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { useEditor } from 'platejs/react';
-import { useSyncApi } from 'platejs/sync/react';
+import { SyncPlugin, syncSetPresence } from 'platejs/sync';
 import * as React from 'react';
 
 import {
@@ -38,7 +39,38 @@ export function useCursorChat({
   target?: React.RefObject<HTMLElement | null>;
 }) {
   const editor = useEditor();
-  const syncApi = useSyncApi(editor);
+  const hasSync = hasPlugin(editor, SyncPlugin);
+  const pointerRef = React.useRef<{
+    surface: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const chatMetaRef = React.useRef<Record<string, Json> | null>(null);
+  const publishPresence = React.useCallback(() => {
+    if (!hasSync) return;
+    const payload: Record<string, Json> = {};
+    if (chatMetaRef.current) Object.assign(payload, chatMetaRef.current);
+    if (pointerRef.current) payload.pointer = pointerRef.current;
+    syncSetPresence(editor, Object.keys(payload).length > 0 ? payload : null);
+  }, [editor, hasSync]);
+  const syncApi = React.useMemo(
+    () =>
+      hasSync
+        ? {
+            setPresenceMeta: (meta: Record<string, Json> | null) => {
+              chatMetaRef.current = meta;
+              publishPresence();
+            },
+            setPresencePointer: (
+              pointer: { surface: string; x: number; y: number } | null
+            ) => {
+              pointerRef.current = pointer;
+              publishPresence();
+            },
+          }
+        : null,
+    [hasSync, publishPresence]
+  );
   const script = React.useContext(CursorChatScriptContext);
   const composerRef = React.useRef<HTMLDivElement>(null);
   const firedRef = React.useRef(new Set<string>());

@@ -321,6 +321,7 @@ export const toolingReach = (file) => {
         hit !== 'package.json' &&
         !isPrivateApp(hit) &&
         !isFormalInvariantScript(hit) &&
+        !hit.startsWith('tooling/gauntlet/') &&
         (CODE.test(hit) || BUILD_CONFIG.test(hit))
       ) {
         reach.product = first ? named(hit) : carriesTypes(hit);

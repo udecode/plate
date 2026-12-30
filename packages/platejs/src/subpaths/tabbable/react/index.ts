@@ -1,38 +1,32 @@
 import React from 'react';
 
 import {
+  caretInto,
   definePlugin,
-  type Descendant,
   type Editor,
+  elementOf,
+  ends,
   getPluginStore,
   isElementNode,
-  type Path,
+  type NodeJSON,
+  type NodeKey,
   pluginStoreFacet,
   type Point,
   provide,
-  slotFacet,
-  isNode,
-  pathCompare,
-  pathEquals,
-  pathIsAfter,
-  pathIsBefore,
-  rangeEnd,
-  rangeStart,
-  focusEditor,
-  getEditableElement,
-  nodeGet,
-  nodesIsVoid,
-  nodesPath,
-  pointsAfter,
-  pointsBefore,
-  pointsStart,
-  resolveNode,
-  selectionGet,
-  selectionNodeEntries,
+  rangeOf,
+  select,
+  selectionOf,
+  widthOf,
 } from '../../../core';
-import { getActiveElement } from '../../../dom';
-import { useEditor, useEditorReadOnly } from '../../../react/primitives';
-import { usePluginStore } from '../../store/react/hooks';
+import {
+  focusEditor,
+  getActiveElement,
+  getEditableElement,
+  mountedOf,
+} from '../../../dom';
+import { useEditor } from '../../../react/context';
+import { slotView } from '../../../react/elements';
+import { useEditorReadOnly, usePluginStore } from '../../../react/selectors';
 
 type FocusableElement = HTMLElement | SVGElement;
 
@@ -62,10 +56,7 @@ const isElementHiddenForTab = (el: Element): boolean => {
   return false;
 };
 
-const isTabbableElement = (
-  el: FocusableElement,
-  _opts?: { readonly getShadowRoot?: boolean }
-): boolean => {
+const isTabbableElement = (el: FocusableElement): boolean => {
   if (!el.isConnected) return false;
   if ((el as HTMLButtonElement).disabled) return false;
   const rawTabIndex = el.getAttribute('tabindex');
@@ -82,7 +73,7 @@ const isTabbableElement = (
   return true;
 };
 
-const tabbable = (
+const collectTabbable = (
   root: Element,
   opts?: { readonly getShadowRoot?: boolean }
 ): FocusableElement[] => {
@@ -95,7 +86,7 @@ const tabbable = (
     for (const node of nodes) {
       if (
         (node instanceof HTMLElement || node instanceof SVGElement) &&
-        isTabbableElement(node, opts)
+        isTabbableElement(node)
       ) {
         const raw = node.getAttribute('tabindex');
         const parsed = raw !== null ? Number.parseInt(raw, 10) : 0;
@@ -117,15 +108,17 @@ const tabbable = (
   return [...ordered.map((entry) => entry.el), ...regular];
 };
 
-/** Focusable DOM element compatible with `tabbable`'s `FocusableElement`. */
+/** Focusable DOM element compatible with tabbable navigation. */
 export type TabbableFocusableElement = HTMLElement | SVGElement;
 
-/** A focusable DOM stop and its owning editor node and path. */
-export type TabbableEntry = {
+/** A focusable DOM stop and its owning editor node key and document position. */
+export type TabbableEntry = Readonly<{
+  at: number;
   domNode: TabbableFocusableElement;
-  node: Descendant;
-  path: Path;
-};
+  key: NodeKey;
+  node: NodeJSON;
+  root?: string;
+}>;
 
 /** The Tab keydown and the editor of the view Tabbable runs in. */
 export type TabbableEventContext = Readonly<{
@@ -138,7 +131,7 @@ export type TabbablePluginState = {
   globalEventListener: boolean;
   insertTabbableEntries: (
     context: TabbableEventContext
-  ) => Array<{ domNode: TabbableFocusableElement; path: Path }>;
+  ) => Array<{ at: number; domNode: TabbableFocusableElement; key?: NodeKey }>;
   isTabbable: (
     context: TabbableEventContext & { entry: TabbableEntry }
   ) => boolean;
@@ -148,16 +141,12 @@ export type TabbablePluginState = {
 const FOREIGN_CONTENTEDITABLE_SELECTOR =
   '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
 
-type TabbableStop = {
+type TabbableStop = Readonly<{
+  at: number;
   domNode: FocusableElement;
-  path: Path;
-};
-
-type TabbableDOMNode = ReturnType<typeof tabbable>[number];
-
-const DOCUMENT_POSITION_DISCONNECTED = 1;
-const DOCUMENT_POSITION_PRECEDING = 2;
-const DOCUMENT_POSITION_FOLLOWING = 4;
+  key?: NodeKey;
+  root?: string;
+}>;
 
 const isDOMNode = (value: unknown): value is Node =>
   typeof Node !== 'undefined' && value instanceof Node;
@@ -203,85 +192,22 @@ const closestShadowAware = (
   return null;
 };
 
-const compareShadowAwareDOMOrder = (a: Element, b: Element): number => {
-  if (a === b) return 0;
-
-  const chain = (el: Element) => {
-    const nodes: Element[] = [];
-    let current: Element | null = el;
-
-    while (current) {
-      nodes.push(current);
-      const root = current.getRootNode();
-      current =
-        root.nodeType === 11 && 'host' in root
-          ? (root as ShadowRoot).host
-          : null;
-    }
-
-    return nodes;
-  };
-
-  const chainA = chain(a);
-  const chainB = chain(b);
-  let ia = chainA.length - 1;
-  let ib = chainB.length - 1;
-
-  while (ia > 0 && ib > 0 && chainA[ia] === chainB[ib]) {
-    ia -= 1;
-    ib -= 1;
-  }
-
-  const nodeA = chainA[ia];
-  const nodeB = chainB[ib];
-
-  if (!nodeA || !nodeB) return 0;
-  if (nodeA === nodeB) {
-    return chainA.length - chainB.length;
-  }
-
-  const pos = nodeA.compareDocumentPosition(nodeB);
-
-  if (pos & DOCUMENT_POSITION_DISCONNECTED) return 0;
-  if (pos & DOCUMENT_POSITION_FOLLOWING) return -1;
-  if (pos & DOCUMENT_POSITION_PRECEDING) return 1;
-
-  return 0;
-};
-
-function findEnclosingVoid(
+function selectionPosition(
   editor: Editor,
-  point: Point
-): readonly [Descendant, Path] | undefined {
-  for (let len = point.path.length; len >= 1; len -= 1) {
-    const ancestorPath = point.path.slice(0, len);
-    const node = nodeGet(editor, ancestorPath, point.root);
-    if (node && isElementNode(node) && nodesIsVoid(editor, node)) {
-      return [node, ancestorPath];
-    }
-  }
-  return undefined;
-}
-
-function caretPointOutsideVoids(
-  editor: Editor,
-  path: Path,
   direction: 'backward' | 'forward'
-): Point | null {
-  const forward = direction === 'forward';
-  let point: Point | null = forward
-    ? (pointsAfter(editor, path) ?? null)
-    : (pointsStart(editor, path) ?? null);
-  let voidEntry = point ? findEnclosingVoid(editor, point) : undefined;
-
-  while (voidEntry) {
-    point = forward
-      ? (pointsAfter(editor, voidEntry[1]) ?? null)
-      : (pointsBefore(editor, voidEntry[1]) ?? null);
-    voidEntry = point ? findEnclosingVoid(editor, point) : undefined;
+): number {
+  const sel = selectionOf(editor);
+  const range = rangeOf(sel);
+  if (range) {
+    const { from, to } = ends(range);
+    return direction === 'forward' ? to : from;
   }
-
-  return point;
+  if (sel?.kind === 'node' && sel.keys.length > 0) {
+    const key = direction === 'forward' ? sel.keys.at(-1) : sel.keys[0];
+    const block = key ? elementOf(editor, key) : null;
+    if (block) return block.at;
+  }
+  return 0;
 }
 
 function findTabDestination(
@@ -297,62 +223,42 @@ function findTabDestination(
   }
 ):
   | { domNode: FocusableElement; type: 'dom-node' }
-  | { point: Point; type: 'point' }
+  | { edge: number; root?: string; side: -1 | 1; type: 'caret' }
   | null {
+  const forward = direction === 'forward';
   if (activeTabbableEntry) {
-    const forward = direction === 'forward';
     const activeIndex = tabbableEntries.indexOf(activeTabbableEntry);
     const nextEntry = tabbableEntries[activeIndex + (forward ? 1 : -1)];
-
-    if (nextEntry && pathEquals(activeTabbableEntry.path, nextEntry.path)) {
-      return { domNode: nextEntry.domNode, type: 'dom-node' };
-    }
-
-    const point = caretPointOutsideVoids(
-      editor,
-      activeTabbableEntry.path,
-      direction
-    );
-
     if (
       nextEntry &&
-      (!point ||
-        (forward
-          ? pathIsBefore(nextEntry.path, point.path)
-          : pathIsAfter(nextEntry.path, point.path)))
+      activeTabbableEntry.key &&
+      nextEntry.key === activeTabbableEntry.key
     ) {
       return { domNode: nextEntry.domNode, type: 'dom-node' };
     }
-
-    return point ? { point, type: 'point' } : null;
+    const block = activeTabbableEntry.key
+      ? elementOf(editor, activeTabbableEntry.key)
+      : null;
+    const edge = block
+      ? forward
+        ? block.at + widthOf(editor.state, block.node)
+        : block.at
+      : activeTabbableEntry.at;
+    if (nextEntry && (forward ? nextEntry.at < edge : nextEntry.at > edge)) {
+      return { domNode: nextEntry.domNode, type: 'dom-node' };
+    }
+    return {
+      edge,
+      root: block?.root ?? activeTabbableEntry.root,
+      side: forward ? 1 : -1,
+      type: 'caret',
+    };
   }
 
-  const selection = selectionGet(editor);
-  const selectedNodes = selectionNodeEntries(editor);
-  const rawSelectionPath: Path =
-    (direction === 'forward'
-      ? selectedNodes.at(-1)?.[1]
-      : selectedNodes[0]?.[1]) ??
-    (selection && selection.kind === 'text'
-      ? (direction === 'forward' ? rangeEnd(selection) : rangeStart(selection))
-          .path
-      : selection && selection.kind === 'node'
-        ? ((direction === 'forward'
-            ? selection.paths.at(-1)
-            : selection.paths[0]) ?? [])
-        : []);
-  const selectionPath: Path =
-    (rawSelectionPath.length > 0
-      ? findEnclosingVoid(editor, { offset: 0, path: rawSelectionPath })?.[1]
-      : undefined) ?? rawSelectionPath;
-  const nextEntry =
-    direction === 'forward'
-      ? tabbableEntries.find(
-          (entry) => !pathIsBefore(entry.path, selectionPath)
-        )
-      : [...tabbableEntries]
-          .reverse()
-          .find((entry) => pathIsBefore(entry.path, selectionPath));
+  const pos = selectionPosition(editor, direction);
+  const nextEntry = forward
+    ? tabbableEntries.find((entry) => entry.at >= pos)
+    : [...tabbableEntries].reverse().find((entry) => entry.at < pos);
 
   return nextEntry ? { domNode: nextEntry.domNode, type: 'dom-node' } : null;
 }
@@ -363,7 +269,7 @@ function createTabIndexRestorationQueue(
   editorDOMNode: HTMLElement,
   ownerDocument: Document
 ) {
-  const pending = new Map<TabbableDOMNode, string | null>();
+  const pending = new Map<FocusableElement, string | null>();
   let fallbackTimeout: ReturnType<typeof setTimeout> | null = null;
   let listenersAttached = false;
   let generation = 0;
@@ -396,9 +302,7 @@ function createTabIndexRestorationQueue(
   };
 
   const handleKeyUp = (event: KeyboardEvent) => {
-    if (event.key === 'Tab') {
-      restoreAll();
-    }
+    if (event.key === 'Tab') restoreAll();
   };
 
   const handleFocusIn = (event: FocusEvent) => {
@@ -406,7 +310,6 @@ function createTabIndexRestorationQueue(
       (typeof event.composedPath === 'function'
         ? event.composedPath()[0]
         : null) ?? event.target;
-
     if (isDOMNode(target) && !containsShadowAware(editorDOMNode, target)) {
       restoreAll();
     }
@@ -432,7 +335,7 @@ function createTabIndexRestorationQueue(
   };
 
   return {
-    deferAll(domNodes: readonly TabbableDOMNode[], skip: Element | null) {
+    deferAll(domNodes: readonly FocusableElement[], skip: Element | null) {
       let deferred = false;
       for (const domNode of domNodes) {
         if (domNode === skip) continue;
@@ -462,9 +365,8 @@ function TabbableEffects(): null {
 
   React.useEffect(() => {
     if (readOnly) return undefined;
-
-    const editorDOMNode = getEditableElement(editor);
-
+    const mounted = mountedOf(editor);
+    const editorDOMNode = mounted?.host ?? getEditableElement(editor);
     if (!editorDOMNode) return undefined;
 
     const { ownerDocument } = editorDOMNode;
@@ -475,11 +377,7 @@ function TabbableEffects(): null {
 
     const handleTab = (
       event: KeyboardEvent,
-      {
-        externalOnly,
-      }: {
-        externalOnly: boolean;
-      }
+      { externalOnly }: { externalOnly: boolean }
     ): boolean => {
       if (
         event.key !== 'Tab' ||
@@ -491,10 +389,12 @@ function TabbableEffects(): null {
         return false;
       }
 
-      const { insertTabbableEntries, isTabbable, query } =
-        getPluginStore<TabbablePluginState>(editor, TabbablePlugin).get();
+      const { insertTabbableEntries, isTabbable, query } = getPluginStore(
+        editor,
+        TabbablePlugin
+      ).get();
       const context: TabbableEventContext = { editor, event };
-      const activeElement = getActiveElement(editorDOMNode.ownerDocument);
+      const activeElement = getActiveElement(ownerDocument);
       const focusInText = activeElement === editorDOMNode;
 
       if (
@@ -503,14 +403,13 @@ function TabbableEffects(): null {
       ) {
         return false;
       }
-      if (focusInText && !query?.(context)) return false;
+      if (focusInText && !query(context)) return false;
 
       const getEnclosingForeignEditable = (domNode: Element) => {
         const foreignEditable = closestShadowAware(
           domNode,
           FOREIGN_CONTENTEDITABLE_SELECTOR
         );
-
         return foreignEditable &&
           foreignEditable !== editorDOMNode &&
           containsShadowAware(editorDOMNode, foreignEditable)
@@ -519,28 +418,26 @@ function TabbableEffects(): null {
       };
 
       const toTabbableEntry = (
-        domNode: TabbableDOMNode
+        domNode: FocusableElement
       ): TabbableEntry | null => {
         const foreignEditable = getEnclosingForeignEditable(domNode);
-
-        if (foreignEditable && foreignEditable !== domNode) {
-          return null;
-        }
-
-        const node = resolveNode(editor, domNode);
-
-        if (!node || !isNode(node)) return null;
-
-        const path = nodesPath(editor, node);
-
-        if (!path) return null;
-
-        const entry: TabbableEntry = { domNode, node, path };
-
-        return isTabbable?.({ ...context, entry }) ? entry : null;
+        if (foreignEditable && foreignEditable !== domNode) return null;
+        const resolved = mounted?.closest(domNode);
+        if (!resolved) return null;
+        const [key] = resolved;
+        const block = elementOf(editor, key);
+        if (!block) return null;
+        const entry: TabbableEntry = {
+          at: block.at,
+          domNode,
+          key,
+          node: block.node,
+          root: block.root,
+        };
+        return isTabbable({ ...context, entry }) ? entry : null;
       };
 
-      const insertedTabbableEntries = insertTabbableEntries?.(context) ?? [];
+      const insertedTabbableEntries = insertTabbableEntries(context);
       const focusableActive = isFocusableDOMElement(activeElement)
         ? activeElement
         : null;
@@ -557,7 +454,6 @@ function TabbableEffects(): null {
         ) {
           return false;
         }
-
         const composedPath =
           typeof event.composedPath === 'function' ? event.composedPath() : [];
         const eventTarget = event.target;
@@ -565,7 +461,6 @@ function TabbableEffects(): null {
           composedPath.includes(activeInsertedEntry.domNode) ||
           (isDOMNode(eventTarget) &&
             containsShadowAware(activeInsertedEntry.domNode, eventTarget));
-
         if (!targetInEntry) return false;
       }
 
@@ -576,7 +471,7 @@ function TabbableEffects(): null {
         activeInsertedEntry === null &&
         containsShadowAware(editorDOMNode, focusableActive) &&
         getEnclosingForeignEditable(focusableActive) === null &&
-        isTabbableElement(focusableActive, { getShadowRoot: true })
+        isTabbableElement(focusableActive)
           ? toTabbableEntry(focusableActive)
           : null;
 
@@ -587,7 +482,7 @@ function TabbableEffects(): null {
 
       if (!focusInText && !focusOnAdmittedStop) return false;
 
-      const tabbableDOMNodes = tabbable(editorDOMNode, {
+      const tabbableDOMNodes = collectTabbable(editorDOMNode, {
         getShadowRoot: true,
       });
 
@@ -603,28 +498,13 @@ function TabbableEffects(): null {
           (entry) => entry.domNode === activeInEditorEntry.domNode
         )
       ) {
-        const insertIndex = defaultTabbableEntries.findIndex(
-          (entry) =>
-            pathEquals(entry.path, activeInEditorEntry.path) &&
-            compareShadowAwareDOMOrder(
-              activeInEditorEntry.domNode,
-              entry.domNode
-            ) < 0
-        );
-
-        if (insertIndex !== -1) {
-          defaultTabbableEntries.splice(insertIndex, 0, activeInEditorEntry);
-        } else {
-          defaultTabbableEntries.push(activeInEditorEntry);
-        }
+        defaultTabbableEntries.push(activeInEditorEntry);
       }
 
       const tabbableEntries: TabbableStop[] = [
         ...insertedTabbableEntries,
         ...defaultTabbableEntries,
-      ].sort(
-        (a, b) => pathCompare(a.path, b.path) || a.path.length - b.path.length
-      );
+      ].sort((a, b) => a.at - b.at);
 
       const activeTabbableEntry =
         (focusableActive &&
@@ -638,35 +518,37 @@ function TabbableEffects(): null {
       });
 
       if (tabDestination) {
-        // native-override: Tab or Shift+Tab resolved an explicit editor or void stop so native browser tab order must not also advance focus
+        // native-override: tabbable plugin moves focus between registered interactive void stops and editor carets
         event.preventDefault();
-
-        switch (tabDestination.type) {
-          case 'dom-node': {
-            tabDestination.domNode.focus();
-            break;
-          }
-          case 'point': {
-            editor.tx(
-              (tx) => {
-                tx.setSelection({
-                  anchor: tabDestination.point,
-                  focus: tabDestination.point,
-                  kind: 'text',
-                });
-              },
-              { origin: 'tabbable:focus', save: false }
-            );
-            focusEditor(editor);
-            break;
-          }
+        if (tabDestination.type === 'dom-node') {
+          tabDestination.domNode.focus();
+        } else {
+          editor.update(
+            (tx) => {
+              if (
+                !caretInto(
+                  tx,
+                  tabDestination.edge,
+                  tabDestination.root,
+                  tabDestination.side
+                )
+              ) {
+                const pt: Point = {
+                  assoc: tabDestination.side,
+                  pos: tabDestination.edge,
+                  ...(tabDestination.root ? { root: tabDestination.root } : {}),
+                };
+                select(tx, pt);
+              }
+            },
+            { save: false }
+          );
+          focusEditor(editor, { root: tabDestination.root });
         }
-
         return true;
       }
 
       tabIndexRestorationQueue.deferAll(tabbableDOMNodes, activeElement);
-
       return false;
     };
 
@@ -678,7 +560,6 @@ function TabbableEffects(): null {
     const externalHandler = (event: KeyboardEvent) => {
       handleTab(event, { externalOnly: true });
     };
-
     if (globalEventListener) {
       ownerDocument.addEventListener('keydown', externalHandler, false);
     }
@@ -699,20 +580,21 @@ function TabbableEffects(): null {
   return null;
 }
 
-const BaseTabbablePlugin = definePlugin({
+/**
+ * Moves focus on unhandled Tab and Shift+Tab keys between editor text, admitted
+ * void controls, and optional external entries without intercepting plugin
+ * shortcuts or nested editors.
+ */
+export const TabbablePlugin = definePlugin({
   build: () => [
-    provide(slotFacet, {
-      component: TabbableEffects,
-      name: 'afterEditable',
-      pluginKey: 'tabbable',
-    }),
+    slotView('afterEditable', TabbableEffects),
     provide(pluginStoreFacet, {
       initialState: (): TabbablePluginState => ({
         globalEventListener: false,
         insertTabbableEntries: () => [],
         isTabbable: ({ editor, entry }) =>
           isElementNode(entry.node) &&
-          Boolean(editor.state.schema?.isVoid?.(entry.node.type)),
+          Boolean(editor.state.schema.nodes[entry.node.type]?.void),
         query: () => true,
       }),
       key: 'tabbable',
@@ -720,14 +602,6 @@ const BaseTabbablePlugin = definePlugin({
   ],
   key: 'tabbable',
 });
-
-/**
- * Moves focus on unhandled Tab and Shift+Tab keys between editor text, admitted
- * void controls, and optional external entries without intercepting plugin
- * shortcuts or nested editors.
- */
-// oxlint-disable-next-line plate/no-second-name -- v54 compatibility React plugin alias kept under v54 scope freeze; expires 2027-02-28; approved zbeyens
-export const TabbablePlugin = BaseTabbablePlugin;
 
 /** Compiled plugin definition for `TabbablePlugin`. */
 export type TabbableDefinition = typeof TabbablePlugin;

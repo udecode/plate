@@ -24,10 +24,9 @@ return (
   <EditorRoot editor={editor}>
     <PlateView
       style={{ height: 480, overflowY: "auto" }}
-      virtualized={{
-        estimatedBlockSize: 32,
+      virtual={{
+        estimate: 32,
         overscan: 4,
-        threshold: 500,
       }}
     />
   </EditorRoot>

@@ -68,7 +68,7 @@ const value = [
 将套件添加到你的插件中：
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { CalloutKit } from '@/components/editor/callout';
 
 const editor = createEditor({
@@ -97,7 +97,7 @@ npm install platejs
 
 ```tsx
 import { CalloutPlugin } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -113,14 +113,15 @@ const editor = createEditor({
 
 ```tsx
 import { CalloutPlugin } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { CalloutElement } from '@/components/editor/callout';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件
+    // ...otherPlugins,
     CalloutPlugin,
-        nodeView({ component: CalloutElement, hydrate: 'eager', type: CalloutPlugin.key })
+    nodeView({ component: CalloutElement, type: CalloutPlugin.key }),
     ],
 });
 ```

@@ -41,9 +41,14 @@ export function Editor() {
 为安装了 [authored changes](/docs/authored-changes) 的编辑器传入 `authored`，选择初始 view：
 
 ```tsx
-<EditorRoot editor={editor} authored={{ intent: 'propose' }}>
+import { authoredSetView } from 'platejs/authored';
+import { EditorRoot, PlateView } from 'platejs/react';
+
+authoredSetView(editor, { intent: 'propose' });
+
+<EditorRoot editor={editor}>
   <PlateView />
-</EditorRoot>
+</EditorRoot>;
 ```
 
 | `authored` 值 | 行为 |
@@ -80,15 +85,15 @@ export function ReadOnlyEditor() {
 
 ## 编辑器布局
 
-`EditorFrame` 和 `EditorContainer` 都是可选的。最小编辑器只需要 `EditorRoot`
+`EditorFrame` 和 滚动容器 都是可选的。最小编辑器只需要 `EditorRoot`
 和一个可编辑区域：`platejs/react` 提供的 `PlateView`，或
 [Editor registry 组件](/docs/components/editor)提供的带样式的 `Editor`。
 
 | 布局 | 组件结构 | 高度设置位置 |
 | --- | --- | --- |
 | 随内容增长、类似 textarea 的编辑器 | `Editor` | 在 `Editor` 上设置最小高度。 |
-| 有独立滚动区域的编辑器 | `EditorContainer` → `Editor` | 在 `EditorContainer` 上设置高度。 |
-| 固定工具栏与滚动内容共享一个面板 | `EditorFrame` → 工具栏 + `EditorContainer` → `Editor` | 在 `EditorFrame` 上设置面板总高度。 |
+| 有独立滚动区域的编辑器 | 滚动容器 → `Editor` | 在 滚动容器 上设置高度。 |
+| 固定工具栏与滚动内容共享一个面板 | `EditorFrame` → 工具栏 + 滚动容器 → `Editor` | 在 `EditorFrame` 上设置面板总高度。 |
 
 三种结构都放在 `EditorRoot` 内。`EditorFrame` 是复制到项目中的 UI 布局组件，
 不是 `platejs/react` 的导出。它提供 flex 列布局，也可以用具有相同尺寸行为的自定义布局替代。
@@ -121,7 +126,7 @@ export function MessageEditor() {
 
 ### 可滚动编辑器
 
-如果需要有界的编辑区域而不需要固定工具栏，添加 `EditorContainer` 并直接在它上面
+如果需要有界的编辑区域而不需要固定工具栏，添加 滚动容器 并直接在它上面
 设置高度即可，无需 `EditorFrame`：
 
 ```tsx
@@ -134,7 +139,7 @@ import { Editor, EditorContainer } from '@/components/editor/editor';
 </EditorRoot>
 ```
 
-`EditorContainer` 将其 `div` 注册为编辑器的滚动元素，并将 `beforeContainer`
+滚动容器 将其 `div` 注册为编辑器的滚动元素，并将 `beforeContainer`
 和 `afterContainer` 插件 slot 渲染为兄弟元素。如果安装的 kit 使用这些 slot，
 即使不需要固定高度，也要保留容器；省略容器也会省略这些 UI。没有注册的容器时，
 滚动元素查询会回退到编辑器根元素或可编辑元素。
@@ -142,7 +147,7 @@ import { Editor, EditorContainer } from '@/components/editor/editor';
 ### 固定工具栏与滚动内容
 
 固定工具栏与内部滚动的编辑器可以通过 `EditorFrame` 共享有界高度。
-工具栏独占一行，`EditorContainer` 在剩余空间内滚动：
+工具栏独占一行，滚动容器 在剩余空间内滚动：
 
 ```tsx
 import {
@@ -161,7 +166,7 @@ import {
 ```
 
 此结构要求编辑器包含 [FixedToolbarKit](/docs/toolbar)，由它通过 `beforeContainer`
-渲染工具栏。手动渲染时，将 `FixedToolbar` 放在 frame 内、`EditorContainer` 之前。
+渲染工具栏。手动渲染时，将 `FixedToolbar` 放在 frame 内、滚动容器 之前。
 为 frame 设置明确的高度，或为父元素设置明确的高度以供 `h-full` 填满。
 frame 本身不会强制指定一个固定高度。
 
@@ -172,10 +177,10 @@ frame 本身不会强制指定一个固定高度。
 | `EditorRoot`          | 单个编辑器实例的 context provider。                                                   |
 | `PlateView`   | 可编辑 Plate 区域，支持插件事件、Decoration、renderer、快捷键和编辑器 effect。      |
 | `EditorPreview`      | 支持 Plate fragment 复制的静态只读渲染。                                            |
-| `EditorContainer` | 编辑器容器 `div`，并提供 `beforeContainer` 和 `afterContainer` 插件 slot。          |
+| 滚动容器 | 编辑器容器 `div`，并提供 `beforeContainer` 和 `afterContainer` 插件 slot。          |
 | `EditorElement`   | block 和 inline 元素的默认 renderer。                                               |
 | `EditorLeaf`      | 文本片段的默认持久 mark renderer。                                                    |
-| `EditorText`      | 单个文本节点全部渲染片段的默认外层 wrapper。                                         |
+| `TextNode`      | 单个文本节点全部渲染片段的默认外层 wrapper。                                         |
 
 ## 渲染管线
 
@@ -193,18 +198,15 @@ frame 本身不会强制指定一个固定高度。
 
 ## 节点原语
 
-在插件组件中使用 `EditorElement`、`EditorLeaf` 和 `EditorText`。它们会将 Plate attributes 与你的 `className`、`style` 和 `ref` 合并。
+在插件组件中使用 `EditorElement`、`EditorLeaf` 和 `TextNode`。它们会将 Plate attributes 与你的 `className`、`style` 和 `ref` 合并。
 
 ```tsx title="components/paragraph-element.tsx"
 import {
-  ParagraphPlugin,
   EditorElement,
   type EditorElementProps,
 } from "platejs/react";
 
-export function ParagraphElement(
-  props: EditorElementProps<typeof ParagraphPlugin>
-) {
+export function ParagraphElement(props: EditorElementProps) {
   return <EditorElement as="p" className="leading-7" {...props} />;
 }
 ```
@@ -229,7 +231,7 @@ import type { EditorElementProps } from "platejs/react";
 export function TypedElement<TElement extends ElementNode>(
   props: EditorElementProps<TElement>
 ) {
-  return <div {...props.attributes}>{props.children}</div>;
+  return <EditorElement {...props} />;
 }
 ```
 
@@ -257,7 +259,7 @@ export function FigureElement({
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `EditorElement`      | 添加 `data-editor-node="element"`，保留 Plate 的 `data-editor-node-key`，提供类型化的元素自有 content-root slot，并在需要时添加 directional-affinity spacer。 |
 | `EditorLeaf`         | 在文本片段外渲染持久 mark，并在需要时添加 hard-affinity spacer。                                                                                                                              |
-| `EditorText`         | 在所有 mark 和 Decoration 片段外渲染单个文本节点 wrapper。                                                                                                                                                  |
+| `TextNode`         | 在所有 mark 和 Decoration 片段外渲染单个文本节点 wrapper。                                                                                                                                                  |
 
 ## API 参考
 
@@ -273,7 +275,7 @@ export function FigureElement({
     <APIItem name="children" type="React.ReactNode">
       可读取 Plate store 的 React 子节点。
     </APIItem>
-    <APIItem name="authored" type="EditorViewOptions['authored']" optional>
+    <APIItem name="authored" type="AuthoredView" optional>
       设置当前已挂载的 authored view：`edit` 或 `propose` intent，或
       `accepted` 或 `proposed` preview。Preview 遇到普通编辑会抛出错误，但部分其他写入仍会修改文档，例如带决定的 update、撤销和重做，以及远程协作变更。切换 view 不会接受或拒绝待处理 change。
     </APIItem>
@@ -292,7 +294,7 @@ export function FigureElement({
     </APIItem>
     <APIItem
       name="onValueChange"
-      type="({ commit, editor, snapshot, value: EditorDocumentValue }) => void"
+      type="({ commit, editor, snapshot, value: DocumentJSON }) => void"
       optional
     >
       观察改变可序列化文档的 commit。`value` 包含主 `children`、命名 `roots`
@@ -361,8 +363,8 @@ export function FigureElement({
     >
       编辑器文字里的每次鼠标选区结束时调用一次，参数是最终的范围，在浏览器和编辑器写完选区之后调用。它在插件的 `on.pointerSelectionEnd` 处理函数之后运行。
     </APIItem>
-    <APIItem name="features" type="readonly ViewFeature[]" optional>
-      在首个输入事件前安装按需视图特性。可从 `platejs/react` 导入 `nestedRoots()`（跨 root 编辑）、`decorations()`（视图装饰）和 `hiddenBoundaries()`（虚拟化内容）。嵌入式文本编辑器需从 `platejs/react/external-text` 导入 `externalText()`。
+    <APIItem name="features" type="boolean" optional>
+      在首个输入事件前安装按需视图特性。可从 `platejs/react` 导入 `virtual` 属性（虚拟化内容）。嵌入式文本编辑器需从 `platejs/react/external-text` 导入 `externalText()`。
     </APIItem>
     <APIItem
       name="scrollSelectionIntoView"
@@ -424,14 +426,14 @@ export function FigureElement({
   </APIProps>
 </API>
 
-### `EditorContainer`
+### 滚动容器
 
 可选的容器 `div`，用于注册编辑器的滚动元素并渲染插件容器 slot。
 `PlateView` 可以独立使用。包内组件不带滚动样式；请自行添加，或使用带样式的
 [Editor registry 组件](/docs/components/editor)。最小编辑器、可滚动编辑器和固定工具栏
 的组合方式见[编辑器布局](#编辑器布局)。
 
-<API name="EditorContainer">
+<API name="PlateView">
   <APIProps>
     <APIItem name="children" type="React.ReactNode" optional>
       渲染在容器内的内容。
@@ -452,4 +454,4 @@ export function FigureElement({
 | -------------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
 | `EditorElement` | `div`              | 接受 `as`、`attributes`、`className`、`style`、`ref`、`element`、`path`、`editor`、`plugin` 和 `insetProp`。 |
 | `EditorLeaf`    | `span`             | 接受 `as`、`attributes`、`className`、`style`、`ref`、`leaf`、`text`、`editor`、`plugin` 和 `inset`。        |
-| `EditorText`    | `span`             | 接受 `as`、`attributes`、`className`、`style`、`ref`、`text`、`editor` 和 `plugin`。                         |
+| `TextNode`    | `span`             | 接受 `as`、`attributes`、`className`、`style`、`ref`、`text`、`editor` 和 `plugin`。                         |

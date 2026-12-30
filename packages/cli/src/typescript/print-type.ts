@@ -44,11 +44,11 @@ const readTypePropertiesCache = new WeakMap<
   Map<string, Promise<NativeTypeProperties>>
 >();
 
-const isEditorJsonValueAlias = (
+const isJsonValueAlias = (
   aliasSymbol: Awaited<ReturnType<Type['getAliasSymbol']>>
 ): boolean =>
   Boolean(
-    aliasSymbol?.name === 'EditorJsonValue' &&
+    (aliasSymbol?.name === 'Json' || aliasSymbol?.name === 'EditorJsonValue') &&
     aliasSymbol.declarations.some((declaration) =>
       PLATE_PACKAGE_PATH_PATTERN.test(declaration.path)
     )
@@ -61,7 +61,7 @@ export const printNamedType = async (
   excludeUndefined = false,
   depth = 0
 ): Promise<string> => {
-  if (depth > MAX_PRINT_DEPTH) return 'unknown';
+  if (depth > MAX_PRINT_DEPTH) return 'Json';
   let cache = printedNamedTypes.get(checker);
 
   if (!cache) {
@@ -75,12 +75,12 @@ export const printNamedType = async (
   if (cached !== undefined) return cached;
   const aliasSymbol = await type.getAliasSymbol();
 
-  if (isEditorJsonValueAlias(aliasSymbol)) {
-    if (cacheable) cache.set(key, 'EditorJsonValue');
+  if (isJsonValueAlias(aliasSymbol)) {
+    if (cacheable) cache.set(key, 'Json');
 
-    return 'EditorJsonValue';
+    return 'Json';
   }
-  if (seen.has(type.id)) return 'unknown';
+  if (seen.has(type.id)) return 'Json';
   const nextSeen = new Set(seen).add(type.id);
   const nextDepth = depth + 1;
 
@@ -89,13 +89,13 @@ export const printNamedType = async (
       if (type.isStringLiteralType()) return JSON.stringify(type.value);
       if (type.isNumberLiteralType()) return String(type.value);
       if (type.isBooleanLiteralType()) return type.value ? 'true' : 'false';
-      if (type.flags & TypeFlags.Any) return 'unknown';
+      if (type.flags & TypeFlags.Any) return 'Json';
       if (type.flags & TypeFlags.Never) {
         throw new Error(
           'Generated editor property types cannot contain `never`.'
         );
       }
-      if (type.flags & TypeFlags.Unknown) return 'unknown';
+      if (type.flags & TypeFlags.Unknown) return 'Json';
       if (type.isTemplateLiteralType()) {
         const types = await type.getTypes();
         const nestedPrinted = await Promise.all(
@@ -104,7 +104,12 @@ export const printNamedType = async (
           )
         );
 
-        if (nestedPrinted.includes('unknown')) return 'unknown';
+        if (
+          nestedPrinted.includes('unknown') ||
+          nestedPrinted.includes('Json')
+        ) {
+          return 'Json';
+        }
         const segments = type.texts.map(
           (text, index) =>
             `${escapeTemplateLiteralText(text)}${
@@ -121,7 +126,7 @@ export const printNamedType = async (
         ]);
 
         if (!symbol || !STRING_MAPPING_INTRINSICS.has(symbol.name)) {
-          return 'unknown';
+          return 'Json';
         }
         const printedTarget = await printNamedType(
           checker,
@@ -131,8 +136,8 @@ export const printNamedType = async (
           nextDepth
         );
 
-        return printedTarget === 'unknown'
-          ? 'unknown'
+        return printedTarget === 'unknown' || printedTarget === 'Json'
+          ? 'Json'
           : `${symbol.name}<${printedTarget}>`;
       }
       if (type.flags & TypeFlags.StringLike) return 'string';
@@ -163,9 +168,15 @@ export const printNamedType = async (
 
         if (
           printedUnion ===
-          'boolean | null | number | readonly (EditorJsonValue)[] | string | { readonly [key: string]: EditorJsonValue; }'
+            'boolean | null | number | readonly (Json)[] | string | { readonly [key: string]: Json | undefined; }' ||
+          printedUnion ===
+            'boolean | null | number | readonly (Json)[] | string | { readonly [key: string]: Json; }' ||
+          printedUnion ===
+            'boolean | null | number | readonly (Json)[] | string | { readonly [key: string]: Json | boolean | null | number | readonly (Json)[] | string | undefined; }' ||
+          printedUnion ===
+            'boolean | null | number | readonly (Json)[] | string | { readonly [key: string]: unknown; }'
         ) {
-          return 'EditorJsonValue';
+          return 'Json';
         }
 
         return printedUnion;
@@ -186,12 +197,12 @@ export const printNamedType = async (
         );
         const values = printedTypes.flatMap(
           ({ item, printed: innerPrinted }) =>
-            innerPrinted === 'unknown'
+            innerPrinted === 'unknown' || innerPrinted === 'Json'
               ? []
               : [item.isUnionType() ? `(${innerPrinted})` : innerPrinted]
         );
 
-        return [...new Set(values)].join(' & ') || 'unknown';
+        return [...new Set(values)].join(' & ') || 'Json';
       }
       const tupleRef = type.isTypeReference() ? type : undefined;
       const tupleTarget = type.isTupleTypeTarget()
@@ -254,14 +265,14 @@ export const printNamedType = async (
           (index) => index.keyType.flags & TypeFlags.NumberLike
         )?.valueType;
 
-        return `readonly (${item ? await printNamedType(checker, item, nextSeen, false, nextDepth) : 'unknown'})[]`;
+        return `readonly (${item ? await printNamedType(checker, item, nextSeen, false, nextDepth) : 'Json'})[]`;
       }
       if (type.isTypeParameter()) {
         const constraint = await checker.getBaseConstraintOfType(type);
 
         return constraint
           ? printNamedType(checker, constraint, nextSeen, false, nextDepth)
-          : 'unknown';
+          : 'Json';
       }
       if (!type.isObjectType()) {
         throw new Error(

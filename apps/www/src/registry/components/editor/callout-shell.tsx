@@ -89,10 +89,18 @@ const VARIANT_BY_NAME = new Map<string, CalloutStaticVariant>([
 export function CalloutElementStatic({
   children,
   ...props
-}: EditorElementProps<typeof CalloutPlugin>) {
+}: EditorElementProps) {
   const { element } = props;
-  const variant = element.variant
-    ? VARIANT_BY_NAME.get(element.variant)
+  const variantName =
+    typeof element.variant === 'string' ? element.variant : undefined;
+  const variant = variantName ? VARIANT_BY_NAME.get(variantName) : undefined;
+  const backgroundColor =
+    typeof element.backgroundColor === 'string'
+      ? element.backgroundColor
+      : undefined;
+  const iconText = typeof element.icon === 'string' ? element.icon : undefined;
+  const actions = Array.isArray(element.actions)
+    ? (element.actions as ReadonlyArray<{ id: string; label: string }>)
     : undefined;
 
   return (
@@ -103,7 +111,7 @@ export function CalloutElementStatic({
         variant ? variant.className : 'bg-muted'
       )}
       style={{
-        backgroundColor: element.backgroundColor,
+        backgroundColor,
       }}
     >
       <div className="group/callout-row flex w-full items-start gap-[0.625em]">
@@ -126,7 +134,7 @@ export function CalloutElementStatic({
                 '"Apple Color Emoji", "Segoe UI Emoji", NotoColorEmoji, "Noto Color Emoji", "Segoe UI Symbol", "Android Emoji", EmojiSymbols',
             }}
           >
-            {element.icon || (variant ? variant.icon : '💡')}
+            {iconText || (variant ? variant.icon : '💡')}
           </span>
         </div>
         <div className="not-prose min-w-0 flex-1 pe-6">
@@ -136,12 +144,12 @@ export function CalloutElementStatic({
           >
             {children}
           </div>
-          {element.actions && element.actions.length > 0 && (
+          {actions && actions.length > 0 && (
             <div
               className="mt-3 flex flex-wrap items-center gap-2"
               data-slot="callout-actions"
             >
-              {element.actions.map((action: { id: string; label: string }) => (
+              {actions.map((action) => (
                 <span
                   key={action.id}
                   className="inline-flex h-7 items-center rounded-md border bg-background/80 px-2.5 text-xs font-medium text-foreground"

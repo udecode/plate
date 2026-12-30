@@ -1,4 +1,4 @@
-import type { Editor } from 'platejs';
+import { createEditor, type Editor } from 'platejs';
 import {
   type DeckSlide,
   type DeckSlideLensTarget,
@@ -147,7 +147,26 @@ export function createDeckMultiBuffer<
     })
   );
 
+  const defaultCreateEditor = (() => {
+    if (options.createEditor) return undefined;
+    for (const source of sources) {
+      const ed = workspace.doc(source.doc).editor();
+      if (ed) {
+        const plugins = ed.plugins.input;
+        return () =>
+          createEditor({
+            initialValue: {
+              children: [{ children: [{ text: '' }], type: 'paragraph' }],
+            },
+            plugins,
+          }) as unknown as TCompositeEditor;
+      }
+    }
+    return undefined;
+  })();
+
   return createMultiBuffer(workspace, {
+    ...(defaultCreateEditor ? { createEditor: defaultCreateEditor } : {}),
     ...options,
     excerpts,
   });

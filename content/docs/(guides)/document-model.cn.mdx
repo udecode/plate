@@ -13,7 +13,7 @@ type ElementNode = {
   type: string;
   children: Array<ElementNode | TextNode>;
 };
-type EditorDocumentValue = {
+type DocumentJSON = {
   children: ElementNode[];
   roots?: Record<string, ElementNode[]>;
   meta?: Record<string, unknown>;
@@ -27,11 +27,11 @@ type EditorDocumentValue = {
 
 ## 应用 Schema
 
-持久化通过 `persistedGet(editor)` 读取命名信封：
+持久化通过 `valueOf(editor)` 读取命名信封：
 
 ~~~ts
-type PersistedDocument = {
-  document: EditorDocumentValue;
+type DocumentJSON = {
+  document: DocumentJSON;
   schema:
     | { kind: 'derived'; fingerprint: string }
     | { kind: 'named'; id: string; version: number; fingerprint: string };

@@ -89,12 +89,10 @@ export const inputClassName =
 
 export type GridCellAriaProps = Pick<
   GridCellDOMProps,
-  | 'aria-colindex'
-  | 'aria-colspan'
-  | 'aria-rowindex'
-  | 'aria-rowspan'
-  | 'data-editor-grid-cell'
->;
+  'aria-colindex' | 'aria-rowindex'
+> & {
+  'data-editor-grid-cell'?: string;
+};
 
 type Property = DatabaseSnapshot['properties'][number];
 

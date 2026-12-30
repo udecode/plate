@@ -1,21 +1,23 @@
 import { boardArrowEnds, boardShape } from '..';
 import {
-  childrenGet,
   compilePlugins,
   componentFacet,
-  createView,
   type ElementNode as EditorElement,
   facet,
   isElementNode,
+  type Plugin,
   pluginElementType,
   slotFacet,
 } from '../../core';
 import { EditorStatic } from '../../static';
 import { renderStaticElementToHtml } from '../../static/element-writer';
-import type { BasePluginInput } from '../../subpaths/root';
 import { arrowEndsOf, isBoundArrowEnd } from '../boardArrow.internal';
 import { shapeIdOf } from '../boardCopy.internal';
-import { type BoardSize, isBoardSize } from '../boardGeometry.internal';
+import {
+  boardRootChildren,
+  type BoardSize,
+  isBoardSize,
+} from '../boardGeometry.internal';
 import {
   bindBoardPictureHeights,
   type BoardPictureMeasuredSize,
@@ -788,18 +790,15 @@ export const drawBoardPicture = async (
   view: Pick<BoardView, 'pictureSource'>,
   selected: readonly string[],
   format: BoardPictureOptions['format'],
-  kit: readonly BasePluginInput[]
+  kit: readonly Plugin[]
 ): Promise<BoardPicture | null> => {
   const source = view.pictureSource(selected);
 
   if (!source) throw new Error(OFF_PAGE);
 
-  const { editor, host, ids, projection, root } = source;
-  const picture = createView(editor, {
-    readOnly: true,
-    ...(projection ? { projection } : {}),
-  });
-  const shapes = createView(picture, { root });
+  const { editor, host, ids, root } = source;
+  const picture = editor;
+  const shapes = editor;
   const presentation = compilePlugins(kit);
   const missing = new Map<string, 'node' | 'slots'>();
   const types = boardTypesOf(picture);
@@ -809,7 +808,7 @@ export const drawBoardPicture = async (
   const document = host.ownerDocument;
   const { baseURI } = document;
   const nodesById = new Map<string, EditorElement>();
-  for (const node of childrenGet(shapes)) {
+  for (const node of boardRootChildren(shapes, root)) {
     if (!isElementNode(node)) continue;
 
     const id = shapeIdOf(node);
@@ -901,14 +900,8 @@ export const drawBoardPicture = async (
   }
   const editorSlots = facet(editor, slotFacet);
   const presSlots = presentation.getFacet(slotFacet);
-  for (const name of ['afterNodeChildren', 'wrapNodeChildren']) {
-    for (const slot of editorSlots.get(name) ?? []) {
-      if (
-        !presSlots.get(name)?.some((peer) => peer.pluginKey === slot.pluginKey)
-      ) {
-        missing.set(slot.pluginKey, 'slots');
-      }
-    }
+  if (editorSlots.length > presSlots.length) {
+    missing.set('slots', 'slots');
   }
 
   const drawnIds = new Set(drawings.map(({ id }) => id));

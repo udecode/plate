@@ -3,11 +3,11 @@
 import { cn } from 'cn';
 import {
   type Editor,
-  type PluginReference,
-  type Value,
-  isElementList,
+  type ElementNode,
+  isElementNode,
   isTextNode,
-  nodeLast,
+  type NodeJSON,
+  type Plugin,
 } from 'platejs';
 import {
   MarkdownPlugin,
@@ -19,6 +19,23 @@ import * as React from 'react';
 import { EditorStatic } from './editor-shell';
 import { InertRemoteMediaPlugin } from './inert-remote-media';
 import { BaseEditorKit } from './plugins-static';
+
+const isElementList = (value: unknown): value is readonly ElementNode[] =>
+  Array.isArray(value) && value.every(isElementNode);
+
+const findLastNode = (
+  nodes: readonly NodeJSON[],
+  prefix: readonly number[] = []
+): readonly [NodeJSON, readonly number[]] | null => {
+  if (nodes.length === 0) return null;
+  const idx = nodes.length - 1;
+  const last = nodes[idx];
+  const path = [...prefix, idx];
+  if (isElementNode(last) && last.children.length > 0) {
+    return findLastNode(last.children, path) ?? [last, path];
+  }
+  return [last, path];
+};
 
 const STREAM_DOC_WIDE_SYNTAX_RE = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)|\[\^/m;
 const STREAM_REFERENCE_DEF_RE =
@@ -242,8 +259,8 @@ export function splitStreamingMarkdownBlocks(text: string): string[] | null {
  * `InertRemoteMediaPlugin` installed (so untrusted reply URLs never fetch).
  */
 export function createStreamingMarkdownPlugins(
-  basePlugins: readonly PluginReference[] = BaseEditorKit
-): readonly PluginReference[] {
+  basePlugins: readonly Plugin[] = BaseEditorKit
+): readonly Plugin[] {
   return [
     ...basePlugins,
     MarkdownPlugin.configure({
@@ -302,7 +319,7 @@ function StreamingMarkdownStaticBlock({
   editorClassName?: string;
   fallbackClassName: string;
 }>) {
-  const fragment = React.useMemo<Value | undefined>(() => {
+  const fragment = React.useMemo<readonly NodeJSON[] | undefined>(() => {
     const parsed = parseMarkdown(block, editor, {
       lossPolicy: 'allow',
       mode: 'slice',
@@ -374,7 +391,7 @@ export function StreamingMarkdown({
   const tailSource =
     blocks && blocks.length > 1 ? (blocks.at(-1) ?? '') : source;
 
-  const fragment = React.useMemo<Value | undefined>(() => {
+  const fragment = React.useMemo<readonly NodeJSON[] | undefined>(() => {
     if (stream) {
       const preview = stream.set(tailSource);
 
@@ -396,8 +413,7 @@ export function StreamingMarkdown({
   const resolvedTailSlot = tailSlot ?? `${dataSlot}-tail`;
   const wrapperRef = React.useRef<HTMLDivElement>(null);
   const showDot = streaming && streamingDot !== 'none';
-  const lastEntry =
-    showDot && fragment ? nodeLast({ children: fragment, type: '' }, []) : null;
+  const lastEntry = showDot && fragment ? findLastNode(fragment) : null;
   const lastNode = lastEntry?.[0] ?? null;
   const lastPathKey =
     lastEntry && isTextNode(lastNode) && lastNode.text.length > 0

@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 
 import type { Editor } from '../../../core';
+import { mountedOf } from '../../../dom';
 import {
   resolveContributedFootnotesRenderer,
   resolveContributedPaginationFlow,
@@ -18,9 +19,9 @@ import {
   readPaginationPluginState,
   subscribePaginationPluginStore,
 } from '../../../pagination/plugin-state';
-import { useOptionalEditor } from '../../../react/controller';
-import { useEditableRef } from '../../../react/refs';
+import { useOptionalEditor } from '../../../react/context';
 import { usePageLayout } from './hooks';
+import { useEditableRef } from './pagination-layout.internal';
 import { PaginationContentNestingContext } from './stores';
 import { PaginationSurface } from './surface';
 import {
@@ -40,11 +41,10 @@ function resolveWrappedRootKey(
     React.Children.forEach(children, (child) => {
       if (found !== null || !React.isValidElement(child)) return;
       const p = child.props as Readonly<Record<string, unknown>> | null;
-      if (p && typeof p['data-editor-root'] === 'string') {
-        found = p['data-editor-root'];
-        return;
-      }
-      if (p && 'children' in p && p.children !== undefined) {
+      const rootKey = p?.['data-editor-root'] ?? p?.root;
+      if (typeof rootKey === 'string') {
+        found = rootKey;
+      } else if (p && 'children' in p && p.children !== undefined) {
         const nested = resolveWrappedRootKey(
           p.children as ReactNode,
           null,
@@ -55,7 +55,7 @@ function resolveWrappedRootKey(
     });
     if (found !== null) return found;
   }
-  return editor ? (editor.state.root ?? 'main') : '';
+  return editor ? (mountedOf(editor)?.root ?? 'main') : '';
 }
 
 function PaginationFootnoteOrdinalsBridge({

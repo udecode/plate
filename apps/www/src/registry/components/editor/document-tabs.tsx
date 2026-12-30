@@ -20,13 +20,11 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type EditorDocumentValue,
+  type DocumentJSON,
   hasPlugin,
   type Heading,
-  provide,
-  slotFacet,
-  type Value,
-  valueGet,
+  type NodeJSON,
+  valueOf,
 } from 'platejs';
 import {
   buildTabBundlePath,
@@ -57,12 +55,12 @@ import {
 } from 'platejs/pagination/react';
 import {
   PlateView,
+  type SlotProps,
+  slotView,
+  useEditor,
   useEditorSelector,
-  useModelEditor,
-  useRootEditor,
   useTocActiveHeading,
   useTocHeadings,
-  type WrapContentProps,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -79,7 +77,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { editorViewFeatures } from '@/registry/components/editor/editor';
 
 import {
   BaseDocumentTabMainPlugin,
@@ -145,18 +142,19 @@ export function useDocumentTabs(): DocumentTabsContextValue {
  * inside `<DocumentTabsWorkspace>`. Keeps `<Editable>` mounted across
  * Pageless <-> Paged switches and paginates only `'main'` and `'tab:*'` roots.
  */
-export function DocumentTabPaginationContent(props: WrapContentProps) {
+export function DocumentTabPaginationContent({ children }: SlotProps) {
   const tabsCtx = React.useContext(DocumentTabsContext);
   const activeTab = tabsCtx?.activeTab;
 
   return (
     <PaginationContent
-      {...props}
       enabled={activeTab ? activeTab.layout === 'paged' : undefined}
       fitToContainer
       matchRoot={isDocumentTabRoot}
       page={activeTab?.page}
-    />
+    >
+      {children}
+    </PaginationContent>
   );
 }
 
@@ -171,11 +169,7 @@ export const DocumentTabsKit = [
       pageGap: 24,
     },
   }),
-  provide(slotFacet, {
-    component: DocumentTabPaginationContent,
-    name: 'wrapContent',
-    pluginKey: PaginationPlugin.key,
-  }),
+  slotView('wrapRoot', DocumentTabPaginationContent),
 ];
 
 function escapeHtml(text: string): string {
@@ -305,7 +299,7 @@ function triggerDownload(blob: Blob, filename: string): void {
  * document (with cross-tab `?tab=` links rewritten to relative bundle paths).
  */
 export function buildScopedTabExport(
-  editor: ReturnType<typeof useModelEditor>,
+  editor: ReturnType<typeof useEditor>,
   options: Readonly<{
     activeTabId: string;
     format: 'html' | 'markdown';
@@ -315,7 +309,7 @@ export function buildScopedTabExport(
   files: readonly TabBundleFile[];
   zipBytes?: Uint8Array;
 }> {
-  const doc = valueGet(editor);
+  const doc = valueOf(editor);
   const extracted = extractDocumentTabs(doc);
   const targets =
     options.scope === 'current'
@@ -348,9 +342,9 @@ export function buildScopedTabExport(
           })
         : projected.children;
 
-    const rewrittenDoc: EditorDocumentValue = {
+    const rewrittenDoc: DocumentJSON = {
       ...projected,
-      children: rewrittenChildren as Value,
+      children: rewrittenChildren as readonly NodeJSON[],
     };
 
     if (options.format === 'markdown') {
@@ -436,10 +430,10 @@ export function DocumentTabsWorkspace({
   ) => void;
   syncUrl?: boolean;
 }>) {
-  const model = useModelEditor();
+  const model = useEditor();
   const manifestSnapshot = useEditorSelector(
     (editor) => {
-      const doc = valueGet(editor);
+      const doc = valueOf(editor);
       const { roots } = doc;
       const hasManifest =
         roots !== undefined &&
@@ -544,9 +538,6 @@ export function DocumentTabsWorkspace({
     [activeTab, effectiveActiveTabId, extracted, selectTab]
   );
 
-  const activeRoot =
-    activeTab && activeTab.rootKey !== 'main' ? activeTab.rootKey : undefined;
-  const activeEditor = useRootEditor(activeRoot);
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
   const [renameDraft, setRenameDraft] = React.useState('');
   const [statusMessage, setStatusMessage] = React.useState<{
@@ -556,7 +547,11 @@ export function DocumentTabsWorkspace({
   const [canvasElement, setCanvasElement] =
     React.useState<HTMLDivElement | null>(null);
 
-  const rawHeadings = useTocHeadings(activeEditor);
+  const activeTabRoot =
+    activeTab?.rootKey && activeTab.rootKey !== 'main'
+      ? activeTab.rootKey
+      : undefined;
+  const rawHeadings = useTocHeadings(model, activeTabRoot);
   const activeHeadings = React.useMemo(
     () => (activeTab ? omitTitleHeading(rawHeadings) : EMPTY_OUTLINE_HEADINGS),
     [activeTab, rawHeadings]
@@ -567,7 +562,7 @@ export function DocumentTabsWorkspace({
 
   const { activeKey: activeHeadingKey, navigate: navigateToOutlineHeading } =
     useTocActiveHeading(rawHeadings, {
-      editor: activeEditor,
+      editor: model,
       enabled: showOutline,
       flashAttributes: OUTLINE_FLASH_ATTRIBUTES,
       scrollContainer: canvasElement,
@@ -1359,12 +1354,15 @@ export function DocumentTabsWorkspace({
           >
             {children ?? (
               <PlateView
-                features={editorViewFeatures}
                 className={cn(
                   'min-h-[480px] outline-none [&>:first-child]:mt-0',
                   activeLayout === 'pageless' && 'mx-auto max-w-3xl'
                 )}
-                root={activeRoot}
+                root={
+                  activeTab?.rootKey && activeTab.rootKey !== 'main'
+                    ? activeTab.rootKey
+                    : undefined
+                }
               />
             )}
           </div>

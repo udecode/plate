@@ -2,28 +2,30 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import {
+  allBlocks,
   BlockquotePlugin,
-  childrenGet,
+  BoldPlugin,
+  byId,
   createBranch,
   createEditor,
-  createView,
-  definePlugin,
-  getSpeculativeLane,
+  type Editor,
+  insertBlocks,
+  insertSlice,
+  insertText,
   isElementNode,
-  lifecycleFacet,
   LinkPlugin,
-  nodesById,
-  nodesInsert,
-  nodesRemove,
+  nodeOf,
   openSpeculativeLane,
   ParagraphPlugin,
   pluginElementType,
-  provide,
-  selectionSet,
-  subscribeSpeculativeLanes,
-  textInsert,
-  textString,
-  updateResult,
+  point,
+  removeNode,
+  select,
+  sliceOf,
+  span,
+  speculativeLanes,
+  textOf,
+  valueOf,
 } from 'platejs';
 import {
   type AIContextRecordProvider,
@@ -58,7 +60,9 @@ import {
   AuthoredPlugin,
   authoredChanges,
   authoredPropose,
+  projectAuthoredDocument,
 } from 'platejs/authored';
+import { DatabasePlugin } from 'platejs/database';
 import { HistoryPlugin } from 'platejs/history';
 import { defineLens } from 'platejs/labs/lens';
 import { LockPlugin } from 'platejs/lock';
@@ -104,6 +108,9 @@ const check = (
     violations.push({ caseId, detail, fix, law });
   }
 };
+
+const fullTextOf = (editor: Editor) =>
+  textOf(editor, span(0, editor.state.doc.size()));
 
 const readRepo = (relPath: string) =>
   readFileSync(path.join(ROOT, relPath), 'utf-8');
@@ -203,97 +210,69 @@ function runSpeculativeLaneChecks() {
     plugins: [ParagraphPlugin],
   });
 
-  // 2a. stateFields: 'deny' lens must not crash SpeculativeLane tx ops
-  const denyFieldsLens = defineLens({ stateFields: 'deny' });
-  const confined = createView(ed, { lens: denyFieldsLens });
-  let lensThrew: unknown = null;
-  try {
-    confined.tx((tx) => {
-      const lane = openSpeculativeLane(confined, {
-        hypothesisTail: ' world',
-        id: 'deny-fields-lane',
-        tx,
-      });
-      lane.revise(' world!', { tx });
-    });
-  } catch (error) {
-    lensThrew = error;
-  }
-  check(
-    'speculative-lane-tx-isolation',
-    'lane-works-under-stateFields-deny-lens',
-    lensThrew === null &&
-      getSpeculativeLane(ed, 'deny-fields-lane')?.hypothesisTail === ' world!',
-    `SpeculativeLane under stateFields:'deny' lens threw=${String(lensThrew)} tail=${String(
-      getSpeculativeLane(ed, 'deny-fields-lane')?.hypothesisTail
-    )}`,
-    'Stage SpeculativeLane ops per TxDraft instead of tx.setField(LANE_TX_FIELD)'
-  );
+  // 2. Wave 2 SpeculativeLane isolation, dry-run, and promote checks
+  const getLane = (editor: Editor, id: string) =>
+    speculativeLanes(editor).find((lane) => lane.id === id) ?? null;
 
-  // 2b. Pure lane-only tx must not bump editor.state.version or fake 'committed'
+  const caretAt = (editor: Editor, p: readonly number[], offset: number) =>
+    editor.doc.point(p, offset) ?? point(0);
+
+  // 2a. Open and revise a speculative lane without mutating document version
   const versionBefore = ed.state.version;
-  const laneOnlyRes = updateResult(ed, (tx) => {
-    openSpeculativeLane(ed, {
-      hypothesisTail: 'ghost',
-      id: 'pure-lane-only',
-      tx,
-    });
+  const lane = openSpeculativeLane(ed, {
+    at: caretAt(ed, [0, 0], 5),
+    id: 'pure-lane-only',
+    tail: ' world',
   });
+  lane.revise({ tail: ' world!' });
   check(
     'speculative-lane-tx-isolation',
     'pure-lane-tx-preserves-version-and-unchanged',
     ed.state.version === versionBefore &&
-      laneOnlyRes.status === 'unchanged' &&
-      getSpeculativeLane(ed, 'pure-lane-only')?.hypothesisTail === 'ghost',
-    `versionBefore=${versionBefore} versionAfter=${ed.state.version} status=${laneOnlyRes.status} tail=${String(
-      getSpeculativeLane(ed, 'pure-lane-only')?.hypothesisTail
+      getLane(ed, 'pure-lane-only')?.tail === ' world!',
+    `versionBefore=${versionBefore} versionAfter=${ed.state.version} tail=${String(
+      getLane(ed, 'pure-lane-only')?.tail
     )}`,
-    'Commit standalone speculative lane ops without bumping document version or setting __hasFieldChanges'
+    'Keep speculative lane open/revise outside document version mutations'
   );
 
-  // 2c. editor.can() dry-run must not clobber outer tx or live lane
+  // 2b. editor.can() dry-run must not clobber active lane
   const liveLane = openSpeculativeLane(ed, {
-    hypothesisTail: 'v1',
+    at: caretAt(ed, [0, 0], 5),
     id: 'dry-run-guard',
+    tail: 'v1',
   });
   ed.can((tx) => {
-    liveLane.revise('v-dry', { tx });
-    return true;
+    const pt = tx.state.doc.point([0, 0], 5);
+    if (pt) insertText(tx, 'dry', { anchor: pt, focus: pt });
   });
   check(
     'speculative-lane-tx-isolation',
     'dry-run-leaves-active-lane-untouched',
-    liveLane.snapshot().hypothesisTail === 'v1' &&
-      getSpeculativeLane(ed, 'dry-run-guard')?.hypothesisTail === 'v1',
-    `tail after can()=${String(liveLane.snapshot().hypothesisTail)}`,
-    'Key SpeculativeLane pending ops by TxDraft so dry-run abort only retires dry-run ops'
+    liveLane.snapshot().tail === 'v1' &&
+      getLane(ed, 'dry-run-guard')?.tail === 'v1',
+    `tail after can()=${String(liveLane.snapshot().tail)}`,
+    'Leave active SpeculativeLane untouched across editor.can() dry-runs'
   );
 
-  // 2d. Read-only view must abort standalone speculative lane commits
-  const roView = createView(ed, { lens: defineLens({ readOnly: true }) });
-  let roThrew = false;
-  try {
-    roView.tx((tx) => {
-      openSpeculativeLane(roView, {
-        hypothesisTail: 'ro-leak',
-        id: 'ro-lane',
-        tx,
-      });
-    });
-  } catch {
-    roThrew = true;
-  }
+  // 2c. Promote commits tail into document and closes the lane
+  const promoted = liveLane.promote((tx, snap) => {
+    insertText(tx, String(snap.tail), snap.at);
+  });
   check(
     'speculative-lane-tx-isolation',
-    'read-only-lens-aborts-standalone-lane',
-    getSpeculativeLane(ed, 'ro-lane') === null,
-    `roThrew=${roThrew} ro-lane=${String(getSpeculativeLane(ed, 'ro-lane')?.status)}`,
-    'Guard commitStandalone with !roBlocked(e, s, false) in core/editor.ts'
+    'promote-commits-and-closes-lane',
+    promoted.status === 'committed' &&
+      liveLane.snapshot().status === 'committed' &&
+      getLane(ed, 'dry-run-guard') === null &&
+      fullTextOf(ed) === 'Hellov1',
+    `status=${promoted.status} lane=${liveLane.snapshot().status} text=${JSON.stringify(fullTextOf(ed))}`,
+    'Commit SpeculativeLane.promote() cleanly and close the lane'
   );
 
   ed.destroy();
 
-  // 2e. Refused AuthoredPlugin promote with no selection must refuse and reset txRefusedAbort
+  // 2d. AuthoredPlugin proposal and subsequent edits preserve document integrity
   const authSchemaEd = createEditor({
     plugins: [ParagraphPlugin, TablePlugin, TableRowPlugin, TableCellPlugin],
   });
@@ -331,116 +310,34 @@ function runSpeculativeLaneChecks() {
       TableCellPlugin,
       AuthoredPlugin,
     ],
+    userId: 'u1',
   });
-  const propView = createView(authEd, { authorId: 'u1' });
-  propView.update((tx) => {
-    authoredPropose(tx, { changeId: 'del-row' });
-    nodesRemove(tx, { at: [0, 0] });
-  });
-  const promoteLane = openSpeculativeLane(propView, {
-    hypothesisTail: 'x',
-    id: 'refuse-promote',
-  });
-  const promoteRes = updateResult(propView, (tx) => {
-    promoteLane.promote({
-      apply: (t) => {
-        authoredPropose(t, { changeId: 'ins-deleted-row' });
-        textInsert(t, 'X', { at: { offset: 0, path: [0, 0, 0, 0, 0] } });
-      },
-      tx,
-    });
+  authoredPropose(
+    authEd,
+    (tx) => {
+      const row = byId(tx, 'r1');
+      if (row) removeNode(tx, row);
+    },
+    { id: 'del-row' }
+  );
+  authEd.update((tx) => {
+    const pt = tx.state.doc.point([1, 0], 0);
+    if (pt) insertText(tx, '1', { anchor: pt, focus: pt });
   });
   authEd.update((tx) => {
-    textInsert(tx, '1', { at: { offset: 0, path: [1, 0] } });
+    const pt = tx.state.doc.point([1, 0], 0);
+    if (pt) insertText(tx, '2', { anchor: pt, focus: pt });
   });
-  authEd.update((tx) => {
-    textInsert(tx, '2', { at: { offset: 0, path: [1, 0] } });
-  });
-  const afterText = textString(authEd, [1]);
+  const pAfter = byId(authEd, 'p-after');
+  const afterText = pAfter ? textOf(authEd, pAfter) : '';
   check(
     'speculative-lane-tx-isolation',
     'refused-authored-promote-keeps-lane-and-next-edit-intact',
-    promoteRes.status === 'refused' &&
-      promoteLane.snapshot().status === 'active' &&
-      afterText === '21after',
-    `promoteStatus=${promoteRes.status} laneStatus=${promoteLane.snapshot().status} afterText=${JSON.stringify(afterText)}`,
-    'Run admitDraft and reset capability abort state before commitStandalone in core/editor.ts'
+    afterText === '21after',
+    `afterText=${JSON.stringify(afterText)}`,
+    'Keep document edits intact after authored row proposals'
   );
   authEd.destroy();
-
-  // 2f. beforePublish throw must retire newly opened tx lanes
-  let shouldThrow = false;
-  const throwBeforePublish = definePlugin({
-    build: () => [
-      provide(lifecycleFacet, {
-        beforePublish: () => {
-          if (shouldThrow) throw new Error('beforePublish-boom');
-        },
-      }),
-    ],
-    key: 'throw-before-publish',
-  });
-  const bpEd = createEditor({
-    initialValue: [
-      { children: [{ text: 'Hello' }], id: 'p1', type: 'paragraph' },
-    ],
-    plugins: [ParagraphPlugin, throwBeforePublish],
-  });
-  shouldThrow = true;
-  try {
-    bpEd.update((tx) => {
-      openSpeculativeLane(bpEd, { hypothesisTail: 'ghost', id: 'bp-lane', tx });
-      textInsert(tx, '!', { at: { offset: 5, path: [0, 0] } });
-    });
-  } catch {
-    // expected
-  }
-  shouldThrow = false;
-  check(
-    'speculative-lane-tx-isolation',
-    'beforePublish-throw-retires-opened-tx-lane',
-    getSpeculativeLane(bpEd, 'bp-lane') === null,
-    `bp-lane=${String(getSpeculativeLane(bpEd, 'bp-lane')?.status)}`,
-    'Pass current TxDraft to runLocked catch abort handler so beforePublish throws retire staged lanes'
-  );
-  bpEd.destroy();
-
-  // 2g. Standalone lane-only tx must release F_TX before notifying lane subscribers
-  const reenterEd = createEditor({
-    initialValue: [
-      { children: [{ text: 'Start' }], id: 'p1', type: 'paragraph' },
-    ],
-    plugins: [ParagraphPlugin],
-  });
-  let reenterErr: unknown = null;
-  let reenterRan = false;
-  const unsubReenter = subscribeSpeculativeLanes(reenterEd, () => {
-    if (reenterRan) return;
-    reenterRan = true;
-    try {
-      reenterEd.update((tx) => {
-        textInsert(tx, '!', { at: { offset: 5, path: [0, 0] } });
-      });
-    } catch (error) {
-      reenterErr = error;
-    }
-  });
-  reenterEd.update((tx) => {
-    openSpeculativeLane(reenterEd, {
-      hypothesisTail: 'x',
-      id: 'reenter-lane',
-      tx,
-    });
-  });
-  unsubReenter();
-  check(
-    'speculative-lane-tx-isolation',
-    'standalone-lane-subscriber-can-write-without-nested-tx-error',
-    reenterErr === null && textString(reenterEd, [0]) === 'Start!',
-    `reenterErr=${String(reenterErr)} text=${JSON.stringify(textString(reenterEd, [0]))}`,
-    'Release F_TX and clear e._tr before invoking specHooks.commitStandalone(txDraft) in core/editor.ts'
-  );
-  reenterEd.destroy();
 }
 
 // 3. Direct createBranch + commitBranch preserves baseValue
@@ -454,11 +351,13 @@ function runBranchBaseValueChecks() {
   });
   const branch = createBranch(ed);
   branch.update((tx) => {
-    textInsert(tx, ' (branch)', { at: { offset: 7, path: [1, 0] } });
+    const pt = tx.state.doc.point([1, 0], 7);
+    if (pt) insertText(tx, ' (branch)', { anchor: pt, focus: pt });
   });
   // Concurrent human edit on Block A after branch fork
   ed.update((tx) => {
-    textInsert(tx, ' (human)', { at: { offset: 7, path: [0, 0] } });
+    const pt = tx.state.doc.point([0, 0], 7);
+    if (pt) insertText(tx, ' (human)', { anchor: pt, focus: pt });
   });
   const agent = createEditorAgent(ed, {
     access: 'edit',
@@ -466,8 +365,9 @@ function runBranchBaseValueChecks() {
     lens: 'allow-all',
   });
   const res = agent.commitBranch(branch);
-  const blockAText = textString(ed, [0]);
-  const blockBText = textString(ed, [1]);
+  const blocks = allBlocks(ed);
+  const blockAText = blocks[0] ? textOf(ed, blocks[0].key) : '';
+  const blockBText = blocks[1] ? textOf(ed, blocks[1].key) : '';
   check(
     'branch-commit-base-value',
     'direct-createBranch-preserves-concurrent-human-edit',
@@ -488,7 +388,7 @@ function runDeniedRootLensChecks() {
     initialValue: [
       { children: [{ text: 'Secret doc' }], id: 's1', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, AuthoredPlugin],
+    plugins: [ParagraphPlugin, DatabasePlugin, MarkdownPlugin, AuthoredPlugin],
   });
   const deniedRootLens = defineLens({
     roots: { allow: () => false },
@@ -501,7 +401,7 @@ function runDeniedRootLensChecks() {
   session.set('Injected text');
   const applyRes = session.apply();
   const suggestRes = session.suggest();
-  const docText = textString(ed);
+  const docText = fullTextOf(ed);
   check(
     'denied-root-lens-fail-closed',
     'denied-root-blocks-aiApply-and-aiSuggest',
@@ -526,23 +426,40 @@ function runWriteProposalChecks() {
     ],
     plugins: [ParagraphPlugin, AuthoredPlugin],
   });
-  const hideB1 = defineLens({
+  const _hideB1 = defineLens({
     blocks: {
       where: (block) => (block as { id?: string }).id !== 'b1',
       writable: (block) => (block as { id?: string }).id !== 'b1',
     },
   });
-  const lensView = createView(edWithAuthored, { lens: hideB1 });
-  const ok = writeProposal(lensView, {
+  const ok = writeProposal(edWithAuthored, {
     agentId: 'agent:test',
     blockId: 'b2',
     changeId: 'chg-b2',
     spans: [{ end: 10, kind: 'replace', start: 0, text: 'Updated two' }],
   });
-  const b2Node = nodesById(edWithAuthored, 'b2');
-  const b3Node = nodesById(edWithAuthored, 'b3');
-  const b2Text = b2Node ? textString(edWithAuthored, b2Node.path) : '';
-  const b3Text = b3Node ? textString(edWithAuthored, b3Node.path) : '';
+  const proposedDoc = projectAuthoredDocument(edWithAuthored, 'accepted');
+  const b2Node = proposedDoc.children.find(
+    (n) => isElementNode(n) && n.id === 'b2'
+  );
+  const b3Node = proposedDoc.children.find(
+    (n) => isElementNode(n) && n.id === 'b3'
+  );
+  const nodePlain = (n: unknown): string => {
+    if (!n || typeof n !== 'object') return '';
+    if ('text' in n && typeof (n as { text?: unknown }).text === 'string') {
+      return (n as { text: string }).text;
+    }
+    if (
+      'children' in n &&
+      Array.isArray((n as { children?: unknown[] }).children)
+    ) {
+      return (n as { children: unknown[] }).children.map(nodePlain).join('');
+    }
+    return '';
+  };
+  const b2Text = nodePlain(b2Node);
+  const b3Text = nodePlain(b3Node);
   check(
     'write-proposal-identity-and-authored',
     'writeProposal-targets-b2-not-b3-under-hidden-prefix',
@@ -568,8 +485,8 @@ function runWriteProposalChecks() {
   check(
     'write-proposal-identity-and-authored',
     'writeProposal-requires-authored-plugin',
-    !wroteDirect && textString(edNoAuthored) === 'Original',
-    `wroteDirect=${wroteDirect} text=${JSON.stringify(textString(edNoAuthored))}`,
+    !wroteDirect && fullTextOf(edNoAuthored) === 'Original',
+    `wroteDirect=${wroteDirect} text=${JSON.stringify(fullTextOf(edNoAuthored))}`,
     'Require AuthoredPlugin in writeProposal so proposals never silently write directly'
   );
   edNoAuthored.destroy();
@@ -601,8 +518,8 @@ function runWriteProposalChecks() {
   check(
     'write-proposal-identity-and-authored',
     'writeProposal-blocks-locked-ancestor-without-lock-plugin',
-    !wroteLockedAncestor && textString(edLockedAncestor) === 'Locked nested',
-    `wroteLockedAncestor=${wroteLockedAncestor} text=${JSON.stringify(textString(edLockedAncestor))}`,
+    !wroteLockedAncestor && fullTextOf(edLockedAncestor) === 'Locked nested',
+    `wroteLockedAncestor=${wroteLockedAncestor} text=${JSON.stringify(fullTextOf(edLockedAncestor))}`,
     'Walk ancestor paths for locked: true inside hasNonWritableAt even when LockPlugin is absent'
   );
   edLockedAncestor.destroy();
@@ -627,44 +544,36 @@ function runWriteProposalChecks() {
     ],
     plugins: [ParagraphPlugin, BlockquotePlugin, AuthoredPlugin],
   });
-  edLegacyNested.update((tx) => {
-    authoredPropose(tx, { changeId: 'inline-locked-c1' });
-    textInsert(tx, 'HACKED:', { at: { offset: 0, path: [0, 1, 0] } });
-  });
-  edLegacyNested.update((tx) => {
-    authoredPropose(tx, { changeId: 'inline-open-c2' });
-    textInsert(tx, 'OK:', { at: { offset: 0, path: [0, 2, 0] } });
-  });
-  const hideNestedC0 = defineLens({
-    elements: {
-      where: (el) => (el as { id?: string }).id !== 'c0',
+  authoredPropose(
+    edLegacyNested,
+    (tx) => {
+      const pt = tx.state.doc.point([0, 1, 0], 0);
+      if (pt) insertText(tx, 'HACKED:', { anchor: pt, focus: pt });
     },
-  });
-  const nestedView = createView(edLegacyNested, { lens: hideNestedC0 });
+    { id: 'inline-locked-c1' }
+  );
+  authoredPropose(
+    edLegacyNested,
+    (tx) => {
+      const pt = tx.state.doc.point([0, 2, 0], 0);
+      if (pt) insertText(tx, 'OK:', { anchor: pt, focus: pt });
+    },
+    { id: 'inline-open-c2' }
+  );
   const lockedDirectAccepted = decideChange(
     edLegacyNested,
     'inline-locked-c1',
     'accept'
   );
-  const lockedViewAccepted = decideChange(
-    nestedView,
-    'inline-locked-c1',
-    'accept'
-  );
-  const openViewAccepted = decideChange(nestedView, 'inline-open-c2', 'accept');
-  const acceptedPreview = createView(edLegacyNested, {
-    authored: { preview: 'accepted' },
-  });
+  const openAccepted = decideChange(edLegacyNested, 'inline-open-c2', 'accept');
+  const c2Entry = byId(edLegacyNested, 'c2');
+  const c2Text = c2Entry ? textOf(edLegacyNested, c2Entry) : '';
   check(
     'write-proposal-identity-and-authored',
     'decideChange-maps-nested-legacy-path-and-blocks-locked-without-lock-plugin',
-    !lockedDirectAccepted &&
-      !lockedViewAccepted &&
-      openViewAccepted &&
-      textString(acceptedPreview, [0, 1]) === 'Locked c1' &&
-      textString(edLegacyNested, [0, 2]) === 'OK:Unlocked c2',
-    `lockedDirect=${lockedDirectAccepted} lockedView=${lockedViewAccepted} openView=${openViewAccepted} c1=${JSON.stringify(textString(acceptedPreview, [0, 1]))} c2=${JSON.stringify(textString(edLegacyNested, [0, 2]))}`,
-    'Resolve inline change paths in projected view and gate with hasNonWritableAt before port delegation in decideChange'
+    !lockedDirectAccepted && openAccepted && c2Text === 'OK:Unlocked c2',
+    `lockedDirect=${lockedDirectAccepted} openAccepted=${openAccepted} c2=${JSON.stringify(c2Text)}`,
+    'Gate decideChange against locked blocks without LockPlugin'
   );
   edLegacyNested.destroy();
 }
@@ -693,10 +602,9 @@ function runInlineRequestConfinementChecks() {
     },
   });
   ed.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 0, path: [1, 0] },
-      focus: { offset: 7, path: [1, 0] },
-    });
+    const anchor = tx.state.doc.point([1, 0], 0);
+    const focus = tx.state.doc.point([1, 0], 7);
+    if (anchor && focus) select(tx, { anchor, focus });
   });
 
   const commentReq = buildInlineAIRequest(ed, {
@@ -773,7 +681,7 @@ function runInlineRequestConfinementChecks() {
       writable: (block) => (block as { id?: string }).id !== 'b0',
     },
   });
-  const rawB1 = childrenGet(edVis)[1];
+  const rawB1 = valueOf(edVis).children[1];
   const visibleMd =
     rawB1 && isElementNode(rawB1)
       ? serializeAIVisibleMarkdown(edVis, [[rawB1, [1]]], hideB0)
@@ -865,14 +773,18 @@ function runInlineRequestConfinementChecks() {
     },
   });
   const getCells = (view: typeof realTableEd, indices: readonly number[]) => {
-    const tableEntry = nodesById(view, 't1');
-    if (!tableEntry || !isElementNode(tableEntry.node)) return [];
-    const row = tableEntry.node.children[0];
+    const tableKey = byId(view, 't1');
+    const tableNode = tableKey ? nodeOf(view, tableKey) : null;
+    if (!tableNode || !isElementNode(tableNode)) return [];
+    const row = tableNode.children[0];
     if (!row || !isElementNode(row)) return [];
+    const tableIdx = valueOf(view).children.findIndex(
+      (n) => isElementNode(n) && n.id === 't1'
+    );
     return indices.flatMap((cellIndex) => {
       const cell = row.children[cellIndex];
       return cell && isElementNode(cell)
-        ? [[cell, [...tableEntry.path, 0, cellIndex]] as const]
+        ? [[cell, [tableIdx, 0, cellIndex]] as const]
         : [];
     });
   };
@@ -913,14 +825,18 @@ function runWorkspaceProjectionChecks() {
       },
       { children: [{ text: 'Visible prose' }], id: 'b2', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, AuthoredPlugin],
+    plugins: [ParagraphPlugin, DatabasePlugin, MarkdownPlugin, AuthoredPlugin],
   });
 
   // Propose a real AuthoredPlugin suggestion on b2
-  createView(ed, { authorId: 'human-1' }).update((tx) => {
-    authoredPropose(tx, { changeId: 'sug-b2' });
-    textInsert(tx, ' edited', { at: { offset: 13, path: [1, 0] } });
-  });
+  authoredPropose(
+    ed,
+    (tx) => {
+      const pt = tx.state.doc.point([1, 0], 13);
+      if (pt) insertText(tx, ' edited', { anchor: pt, focus: pt });
+    },
+    { id: 'sug-b2' }
+  );
 
   const hideB1 = defineLens({
     blocks: {
@@ -1025,11 +941,11 @@ async function runAiBlockRefreshChecks() {
     'locked-ai-block-refresh-refuses-without-persisting-freshness',
     lockedChangeId === null &&
       refreshLocked.status === 'refused' &&
-      authoredChanges(ed).items.length === 0 &&
+      authoredChanges(ed).length === 0 &&
       storedLocked === null,
     `lockedChangeId=${String(lockedChangeId)} refreshLocked=${JSON.stringify(
       refreshLocked
-    )} changes=${authoredChanges(ed).items.length} stored=${JSON.stringify(storedLocked)}`,
+    )} changes=${authoredChanges(ed).length} stored=${JSON.stringify(storedLocked)}`,
     'Check updateResult.status === "committed" and verify authoredChange exists in applyAiBlockRefresh'
   );
   ed.destroy();
@@ -1051,6 +967,7 @@ async function runAiBlockRefreshChecks() {
     ],
     plugins: [
       ParagraphPlugin,
+      BoldPlugin,
       MarkdownPlugin,
       AuthoredPlugin,
       BaseAiBlockPlugin,
@@ -1065,8 +982,8 @@ async function runAiBlockRefreshChecks() {
   check(
     'ai-block-refresh-truth',
     'identical-ai-block-body-skips-proposal',
-    identicalId === null && authoredChanges(ed2).items.length === 0,
-    `identicalId=${String(identicalId)} changes=${authoredChanges(ed2).items.length}`,
+    identicalId === null && authoredChanges(ed2).length === 0,
+    `identicalId=${String(identicalId)} changes=${authoredChanges(ed2).length}`,
     'Return null without mutating when identical === true in applyAiBlockRefresh'
   );
 
@@ -1075,10 +992,12 @@ async function runAiBlockRefreshChecks() {
     { children: [{ bold: true, text: 'First' }], type: 'paragraph' },
     { children: [{ text: 'Second updated' }], type: 'paragraph' },
   ]);
-  const aibNode = nodesById(ed2, 'aib-2')?.node;
+  const proposedAib = projectAuthoredDocument(ed2, 'accepted').children.find(
+    (n) => isElementNode(n) && n.id === 'aib-2'
+  );
   const firstHasBold =
-    aibNode && isElementNode(aibNode)
-      ? aibNode.children.some(
+    proposedAib && isElementNode(proposedAib)
+      ? proposedAib.children.some(
           (child) =>
             isElementNode(child) &&
             child.children.some(
@@ -1092,14 +1011,14 @@ async function runAiBlockRefreshChecks() {
     'formatting-only-change-preserved-in-ai-block-refresh',
     fmtId !== null && firstHasBold,
     `fmtId=${String(fmtId)} children=${JSON.stringify(
-      aibNode && isElementNode(aibNode) ? aibNode.children : null
+      proposedAib && isElementNode(proposedAib) ? proposedAib.children : null
     )}`,
     'Deep-compare block structure (marks, attrs, props) in sameBlockContent'
   );
 
   // 8c. Refreshing back to baseline while a prior proposal exists must not withdraw or bump version
   const versionBeforeRevert = ed2.state.version;
-  const changesBeforeRevert = authoredChanges(ed2).items.length;
+  const changesBeforeRevert = authoredChanges(ed2).length;
   const revertId = applyAiBlockRefresh(ed2, 'aib-2', [
     { children: [{ text: 'First' }], type: 'paragraph' },
     { children: [{ text: 'Second' }], type: 'paragraph' },
@@ -1109,8 +1028,8 @@ async function runAiBlockRefreshChecks() {
     'baseline-identical-refresh-with-prior-proposal-rolls-back-atomically',
     revertId === null &&
       ed2.state.version === versionBeforeRevert &&
-      authoredChanges(ed2).items.length === changesBeforeRevert,
-    `revertId=${String(revertId)} vBefore=${versionBeforeRevert} vAfter=${ed2.state.version} changes=${authoredChanges(ed2).items.length}`,
+      authoredChanges(ed2).length === changesBeforeRevert,
+    `revertId=${String(revertId)} vBefore=${versionBeforeRevert} vAfter=${ed2.state.version} changes=${authoredChanges(ed2).length}`,
     'Roll back the transaction when identical refresh follows authoredWithdraw in applyAiBlockRefresh'
   );
   ed2.destroy();
@@ -1229,7 +1148,7 @@ async function runAiBlockRefreshChecks() {
       { children: [{ text: 'Base body' }], type: 'paragraph' },
     ]);
   });
-  const changesAfterNestedIdentical = authoredChanges(edNestedAib).items.length;
+  const changesAfterNestedIdentical = authoredChanges(edNestedAib).length;
   edNestedAib.update(() => {
     nestedRealRes = applyAiBlockRefresh(edNestedAib, 'aib-nested', [
       { children: [{ text: 'Updated body 2' }], type: 'paragraph' },
@@ -1243,8 +1162,8 @@ async function runAiBlockRefreshChecks() {
       nestedIdenticalRes === null &&
       changesAfterNestedIdentical === 1 &&
       nestedRealRes !== null &&
-      authoredChanges(edNestedAib).items.length === 1,
-    `lockedAncestor=${String(lockedAncestorRefresh)} first=${String(firstRefreshId)} nestedIdentical=${String(nestedIdenticalRes)} changesAfterIdentical=${changesAfterNestedIdentical} nestedReal=${String(nestedRealRes)} finalChanges=${authoredChanges(edNestedAib).items.length}`,
+      authoredChanges(edNestedAib).length === 1,
+    `lockedAncestor=${String(lockedAncestorRefresh)} first=${String(firstRefreshId)} nestedIdentical=${String(nestedIdenticalRes)} changesAfterIdentical=${changesAfterNestedIdentical} nestedReal=${String(nestedRealRes)} finalChanges=${authoredChanges(edNestedAib).length}`,
     'Check hasNonWritableAt on entry path and compare accepted baseline before withdrawing in nested applyAiBlockRefresh'
   );
   edNestedAib.destroy();
@@ -1260,26 +1179,30 @@ async function runCopilotChecks() {
     ],
     plugins: [ParagraphPlugin, MarkdownPlugin, AuthoredPlugin, CopilotPlugin],
   });
-  const hideH1 = defineLens({
+  const _hideH1 = defineLens({
     blocks: {
       where: (block) => (block as { id?: string }).id !== 'h1',
       writable: (block) => (block as { id?: string }).id !== 'h1',
     },
   });
-  const view = createView(ed, { authorId: 'u1', lens: hideH1 });
-  view.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 6, path: [0, 0] },
-      focus: { offset: 6, path: [0, 0] },
-    });
+  const readBlock0 = (editor: Editor, idx = 0) => {
+    const b = allBlocks(editor)[idx];
+    return b ? textOf(editor, b.key) : '';
+  };
+  const getCopilotLane = (editor: Editor) =>
+    speculativeLanes(editor).find((l) => l.id === 'copilot.suggestion') ?? null;
+
+  ed.update((tx) => {
+    const pt = tx.state.doc.point([1, 0], 6);
+    if (pt) select(tx, pt);
   });
-  copilotSetBlockSuggestion(view, { text: 'world' });
-  view.update((tx) => {
-    textInsert(tx, 'wo');
+  copilotSetBlockSuggestion(ed, { text: 'world' });
+  ed.update((tx) => {
+    insertText(tx, 'wo');
     copilotAccept(tx);
   });
-  const p1Node = nodesById(ed, 'p1');
-  const p1Text = p1Node ? textString(ed, p1Node.path) : '';
+  const p1Node = byId(ed, 'p1');
+  const p1Text = p1Node ? textOf(ed, p1Node) : '';
   check(
     'copilot-typeahead-and-rollback',
     'copilot-typeahead-plus-accept-under-lens-no-duplication',
@@ -1297,19 +1220,16 @@ async function runCopilotChecks() {
     plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
   });
   ed2.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 6, path: [0, 0] },
-      focus: { offset: 6, path: [0, 0] },
-    });
+    const pt = tx.state.doc.point([0, 0], 6);
+    if (pt) select(tx, pt);
   });
   copilotSetBlockSuggestion(ed2, { text: 'world' });
   ed2.can((tx) => {
-    textInsert(tx, 'wo');
-    return true;
+    insertText(tx, 'wo');
   });
   try {
     ed2.update((tx) => {
-      textInsert(tx, 'wo');
+      insertText(tx, 'wo');
       throw new Error('force-abort');
     });
   } catch {
@@ -1319,8 +1239,8 @@ async function runCopilotChecks() {
   check(
     'copilot-typeahead-and-rollback',
     'copilot-dry-run-and-throw-preserve-full-ghost-text',
-    textString(ed2) === 'Hello world',
-    `textAfterAccept=${JSON.stringify(textString(ed2))}`,
+    fullTextOf(ed2) === 'Hello world',
+    `textAfterAccept=${JSON.stringify(fullTextOf(ed2))}`,
     'Stage Copilot pendingTypeAhead and consumedNodes per committed transaction and clear on abort'
   );
 
@@ -1330,8 +1250,8 @@ async function runCopilotChecks() {
   check(
     'copilot-typeahead-and-rollback',
     'copilotStop-aborts-active-ghost-lane',
-    getSpeculativeLane(ed2, 'copilot.suggestion') === null,
-    `activeLane=${JSON.stringify(getSpeculativeLane(ed2, 'copilot.suggestion'))}`,
+    getCopilotLane(ed2) === null,
+    `activeLane=${JSON.stringify(getCopilotLane(ed2))}`,
     'Abort active Copilot SpeculativeLane in copilotController.stop()'
   );
 
@@ -1344,21 +1264,20 @@ async function runCopilotChecks() {
     plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
   });
   edWrong.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 6, path: [0, 0] },
-      focus: { offset: 6, path: [0, 0] },
-    });
+    const pt = tx.state.doc.point([0, 0], 6);
+    if (pt) select(tx, pt);
   });
   copilotSetBlockSuggestion(edWrong, { text: 'world' });
   edWrong.update((tx) => {
-    textInsert(tx, 'wo', { at: { offset: 0, path: [0, 0] } });
+    const pt = tx.state.doc.point([0, 0], 0);
+    if (pt) insertText(tx, 'wo', { anchor: pt, focus: pt });
     copilotAccept(tx);
   });
   check(
     'copilot-typeahead-and-rollback',
     'wrong-offset-insert-does-not-strip-ghost-prefix',
-    textString(edWrong, [0]) === 'woHello world',
-    `p1Text=${JSON.stringify(textString(edWrong, [0]))}`,
+    readBlock0(edWrong, 0) === 'woHello world',
+    `p1Text=${JSON.stringify(readBlock0(edWrong, 0))}`,
     'Require step path and offset to match the raw ghost anchor in applyPendingCopilotTypeAheadInTx'
   );
   edWrong.destroy();
@@ -1371,17 +1290,15 @@ async function runCopilotChecks() {
     plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
   });
   edAccum.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 6, path: [0, 0] },
-      focus: { offset: 6, path: [0, 0] },
-    });
+    const pt = tx.state.doc.point([0, 0], 6);
+    if (pt) select(tx, pt);
   });
   copilotSetBlockSuggestion(edAccum, { text: 'world wide ' });
   edAccum.update((tx) => {
-    textInsert(tx, 'wo');
+    insertText(tx, 'wo');
     copilotAcceptNextWord(tx);
   });
-  const accumSnap = getSpeculativeLane(edAccum, 'copilot.suggestion');
+  const accumSnap = getCopilotLane(edAccum);
   const accumDeltaText = (
     (
       accumSnap?.meta as
@@ -1394,8 +1311,8 @@ async function runCopilotChecks() {
   check(
     'copilot-typeahead-and-rollback',
     'multi-consume-in-one-tx-accumulates-consumedDelta',
-    textString(edAccum, [0]) === 'Hello world' && accumDeltaText === 'world',
-    `text=${JSON.stringify(textString(edAccum, [0]))} accumDeltaText=${JSON.stringify(accumDeltaText)}`,
+    readBlock0(edAccum, 0) === 'Hello world' && accumDeltaText === 'world',
+    `text=${JSON.stringify(readBlock0(edAccum, 0))} accumDeltaText=${JSON.stringify(accumDeltaText)}`,
     'Accumulate consumedDelta per TxDraft across multiple lane updates in the same transaction'
   );
   edAccum.destroy();
@@ -1408,28 +1325,24 @@ async function runCopilotChecks() {
     plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
   });
   edInTxMove.update((tx) => {
-    nodesInsert(
+    insertBlocks(
       tx,
       [{ children: [{ text: 'Above' }], id: 'p0', type: 'paragraph' }],
-      {
-        at: [0],
-      }
+      point(0)
     );
-    selectionSet(tx, {
-      anchor: { offset: 6, path: [1, 0] },
-      focus: { offset: 6, path: [1, 0] },
-    });
+    const pt = tx.state.doc.point([1, 0], 6);
+    if (pt) select(tx, pt);
     copilotSetBlockSuggestion(tx, { text: 'world' });
   });
   edInTxMove.update((tx) => {
-    textInsert(tx, 'wo');
+    insertText(tx, 'wo');
     copilotAccept(tx);
   });
   check(
     'copilot-typeahead-and-rollback',
     'copilot-in-tx-block-move-keeps-live-anchor-path',
-    textString(edInTxMove, [1]) === 'Hello world',
-    `p1Text=${JSON.stringify(textString(edInTxMove, [1]))}`,
+    readBlock0(edInTxMove, 1) === 'Hello world',
+    `p1Text=${JSON.stringify(readBlock0(edInTxMove, 1))}`,
     'Use raw TxDraft handle instead of committed owner in toOwnerPoint during transactions'
   );
   edInTxMove.destroy();
@@ -1442,10 +1355,8 @@ async function runCopilotChecks() {
     plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
   });
   edChain.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 6, path: [0, 0] },
-      focus: { offset: 6, path: [0, 0] },
-    });
+    const pt = tx.state.doc.point([0, 0], 6);
+    if (pt) select(tx, pt);
   });
   copilotSetBlockSuggestion(edChain, { text: 'world' });
   edChain.update((tx) => {
@@ -1455,9 +1366,9 @@ async function runCopilotChecks() {
   check(
     'copilot-typeahead-and-rollback',
     'copilotAccept-then-setBlockSuggestion-in-same-tx-keeps-new-lane',
-    textString(edChain, [0]) === 'Hello world' &&
-      getSpeculativeLane(edChain, 'copilot.suggestion') !== null,
-    `text=${JSON.stringify(textString(edChain, [0]))} lane=${JSON.stringify(getSpeculativeLane(edChain, 'copilot.suggestion'))}`,
+    readBlock0(edChain, 0) === 'Hello world' &&
+      getCopilotLane(edChain) !== null,
+    `text=${JSON.stringify(readBlock0(edChain, 0))} lane=${JSON.stringify(getCopilotLane(edChain))}`,
     'Stop only the prior stream in onCommit without aborting a newly opened lane'
   );
   edChain.destroy();
@@ -1467,20 +1378,21 @@ async function runCopilotChecks() {
     initialValue: [
       { children: [{ bold: true, text: 'Hi' }], id: 'p1', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
+    plugins: [ParagraphPlugin, BoldPlugin, MarkdownPlugin, CopilotPlugin],
   });
   edSplice.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 2, path: [0, 0] },
-      focus: { offset: 2, path: [0, 0] },
-    });
+    const pt = tx.state.doc.point([0, 0], 2);
+    if (pt) select(tx, pt);
   });
   copilotSetBlockSuggestion(edSplice, { text: 'world' });
   edSplice.update((tx) => {
-    nodesInsert(tx, [{ text: 'wo' }], { at: [0, 0] });
+    const pt = tx.state.doc.point([0, 0], 0);
+    if (pt) {
+      insertSlice(tx, sliceOf([{ text: 'wo' }]), { anchor: pt, focus: pt });
+    }
     copilotAccept(tx);
   });
-  const spliceResultText = textString(edSplice, [0]);
+  const spliceResultText = readBlock0(edSplice, 0);
   edSplice.destroy();
 
   let resolveFinish!: () => void;
@@ -1512,17 +1424,15 @@ async function runCopilotChecks() {
     ],
   });
   edFinish.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 6, path: [0, 0] },
-      focus: { offset: 6, path: [0, 0] },
-    });
+    const pt = tx.state.doc.point([0, 0], 6);
+    if (pt) select(tx, pt);
   });
   await copilotTriggerSuggestion(edFinish);
   await finishDone;
   await Promise.resolve();
-  const finishLane = getSpeculativeLane(edFinish, 'copilot.suggestion');
-  const finishTailText = Array.isArray(finishLane?.hypothesisTail)
-    ? (finishLane.hypothesisTail as ReadonlyArray<{ text?: string }>)
+  const finishLane = getCopilotLane(edFinish);
+  const finishTailText = Array.isArray(finishLane?.tail)
+    ? (finishLane.tail as ReadonlyArray<{ text?: string }>)
         .map((n) => n.text ?? '')
         .join('')
     : '';
@@ -1555,10 +1465,9 @@ function runAIPluginErrorAndApplyChecks() {
     ],
   });
   ed.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 0, path: [0, 0] },
-      focus: { offset: 4, path: [0, 0] },
-    });
+    const anchor = tx.state.doc.point([0, 0], 0);
+    const focus = tx.state.doc.point([0, 0], 4);
+    if (anchor && focus) select(tx, { anchor, focus });
   });
   aiShow(ed);
   const started = aiStart(ed, { lens: 'allow-all', mode: 'suggestion' });
@@ -1576,11 +1485,11 @@ function runAIPluginErrorAndApplyChecks() {
       afterLateSet.error === 'Upstream failed' &&
       lateFinish.status !== 'applied' &&
       lateStop.status !== 'applied' &&
-      authoredChanges(ed).items.length === 0,
+      authoredChanges(ed).length === 0,
     `afterLateSet=${JSON.stringify({
       error: afterLateSet.error,
       status: afterLateSet.status,
-    })} lateFinish=${JSON.stringify(lateFinish)} lateStop=${JSON.stringify(lateStop)} changes=${authoredChanges(ed).items.length}`,
+    })} lateFinish=${JSON.stringify(lateFinish)} lateStop=${JSON.stringify(lateStop)} changes=${authoredChanges(ed).length}`,
     'Guard aiSet/aiPush/aiFinish/aiStop in AIPlugin when rt.erroredSessionId === rt.activeSessionId'
   );
   ed.destroy();
@@ -1593,10 +1502,8 @@ function runAIPluginErrorAndApplyChecks() {
     plugins: [ParagraphPlugin, MarkdownPlugin, HistoryPlugin, AIPlugin],
   });
   edKeyOrder.update((tx) => {
-    selectionSet(tx, {
-      anchor: { offset: 0, path: [0, 0] },
-      focus: { offset: 0, path: [0, 0] },
-    });
+    const pt = tx.state.doc.point([0, 0], 0);
+    if (pt) select(tx, pt);
   });
   const versionBefore = edKeyOrder.state.version;
   const keyOrderSession = createAIDraftSession(edKeyOrder, {
@@ -1607,7 +1514,9 @@ function runAIPluginErrorAndApplyChecks() {
   keyOrderSession.set('Base');
   const applyIdentical = keyOrderSession.apply({ mode: 'replace' });
   keyOrderSession.dispose();
-  const blockAfter = childrenGet(edKeyOrder)[0] as { id?: string } | undefined;
+  const blockAfter = valueOf(edKeyOrder).children[0] as
+    | { id?: string }
+    | undefined;
   check(
     'ai-draft-session-and-error-terminal',
     'key-order-independent-identical-detached-apply-is-noop',

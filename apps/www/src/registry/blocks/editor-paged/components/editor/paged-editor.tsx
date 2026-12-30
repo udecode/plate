@@ -15,13 +15,20 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import {
-  type EditorDocumentValue,
-  indexGet,
-  provide,
-  selectionGet,
-  slotFacet,
+  allBlocks,
+  BoldPlugin,
+  definePlugin,
+  type DocumentJSON,
+  FontBackgroundColorPlugin,
+  FontColorPlugin,
+  HighlightPlugin,
+  ItalicPlugin,
+  rangeOf,
+  selectionOf,
+  StrikethroughPlugin,
   tocInsert,
   TrailingBlockPlugin,
+  UnderlinePlugin,
 } from 'platejs';
 import { HtmlPlugin } from 'platejs/html';
 import type { PagePreset } from 'platejs/pagination';
@@ -35,15 +42,9 @@ import {
   paginationSetEnabled,
 } from 'platejs/pagination/react';
 import {
-  BoldPlugin,
-  definePlugin,
   EditorRoot,
-  FontBackgroundColorPlugin,
-  FontColorPlugin,
-  HighlightPlugin,
-  ItalicPlugin,
-  StrikethroughPlugin,
-  UnderlinePlugin,
+  type SlotProps,
+  slotView,
   useCreateEditor,
   useDocumentStats,
   useEditor,
@@ -118,7 +119,6 @@ import {
 import {
   insertSectionBreak,
   pageBreakInsert,
-  pageChromeSectionBreaksIndex,
   refreshPageChrome,
   updateSectionBreak,
 } from '@/registry/components/editor/page-chrome-plugin';
@@ -203,21 +203,13 @@ const PagedEditorKit = [
       pageGap: 24,
     },
   }),
-  provide(slotFacet, {
-    component: PagedEditorChromeContent,
-    name: 'wrapContent',
-    pluginKey: PaginationPlugin.key,
-  }),
+  slotView('wrapRoot', (props: SlotProps) => (
+    <PagedEditorChromeContent {...props} />
+  )),
   definePlugin({
     key: 'pagedFloatingToolbar',
     build() {
-      return [
-        provide(slotFacet, {
-          component: PagedFloatingToolbar,
-          name: 'caret',
-          pluginKey: 'pagedFloatingToolbar',
-        }),
-      ];
+      return [slotView('afterEditable', PagedFloatingToolbar)];
     },
   }),
 ] as const;
@@ -555,27 +547,25 @@ function PagedEditorSurface({
     }
     paginationSetEnabled(editor, payload.mode === 'paged');
     if (payload.applyTo === 'section') {
-      const breaks = indexGet(editor, pageChromeSectionBreaksIndex, 'main');
-      const sel = selectionGet(editor);
-      const focusIdx = sel?.kind === 'text' ? (sel.focus.path[0] ?? 0) : 0;
-      const activeBreak = [...breaks]
-        .reverse()
-        .find((entry) => entry.index <= focusIdx);
-      if (activeBreak) {
-        updateSectionBreak(
-          editor,
-          [activeBreak.index],
-          {
-            columns: payload.columns,
-            differentFirstPage: payload.differentFirstPage,
-            footerMarginPx: payload.footerMarginPx,
-            headerMarginPx: payload.headerMarginPx,
-            margins: payload.margins,
-            orientation: payload.orientation,
-            preset: payload.preset,
-          },
-          { root: 'main' }
-        );
+      const range = rangeOf(selectionOf(editor));
+      const focusPos = range?.focus.pos ?? 0;
+      const blocks = allBlocks(editor);
+      let activeBreakIndex: number | null = null;
+      for (let i = 0; i < blocks.length; i += 1) {
+        const block = blocks[i];
+        if (block.at > focusPos) break;
+        if (block.node.type === 'sectionBreak') activeBreakIndex = i;
+      }
+      if (activeBreakIndex !== null) {
+        updateSectionBreak(editor, [activeBreakIndex], {
+          columns: payload.columns,
+          differentFirstPage: payload.differentFirstPage,
+          footerMarginPx: payload.footerMarginPx,
+          headerMarginPx: payload.headerMarginPx,
+          margins: payload.margins,
+          orientation: payload.orientation,
+          preset: payload.preset,
+        });
       } else {
         paginationSetPage(editor, {
           ...currentPage,
@@ -618,9 +608,9 @@ function PagedEditorSurface({
   };
 
   const handleExportDocx = async () => {
-    const { exportPagedDocx } = await import('platejs/docx');
-    const result = await exportPagedDocx(editor, {
-      fallbackPage: paginationGetPage(editor),
+    const { exportDocx } = await import('platejs/docx');
+    const result = await exportDocx(editor, {
+      projection: 'accepted',
       styles: DOCX_EXPORT_STYLES,
     });
     if (!result.ok) return;
@@ -867,7 +857,7 @@ export function PagedEditor({
   footer?: React.ReactNode;
   /** Replaces the default menubar above the toolbar. */
   header?: React.ReactNode;
-  initialValue?: EditorDocumentValue;
+  initialValue?: DocumentJSON;
   serif?: boolean;
   showMenubar?: boolean;
   showStatusBar?: boolean;

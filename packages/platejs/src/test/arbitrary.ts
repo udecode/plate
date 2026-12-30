@@ -3,18 +3,13 @@ import type {
   EditorSchemaContractContentProgram,
   EditorSchemaContractElement,
 } from '../compiler';
-import {
-  cloneValue,
-  type Descendant,
-  type EditorJsonValue,
-  type ElementNode,
-} from '../core';
-import type { Value } from '../core/public-types';
+import type { ElementNode, Json, NodeJSON } from '../core';
 import {
   type ContractProperty,
   type EditorArbitraryOptions,
   type GenerationState,
   applyProperties,
+  cloneJson,
   createContractIndex,
   createSeededRandom,
   gridRole,
@@ -30,11 +25,11 @@ export type {
 /** Deterministic schema-derived Plate document generator. */
 export type EditorArbitrary = Readonly<{
   /** Generate one deterministic schema-valid document for an integer seed. */
-  generate: (seed: number) => Value;
+  generate: (seed: number) => ElementNode[];
   /** Generate one deterministic schema-valid block of a specific contract type. */
   generateBlock: (type: string, seed?: number) => ElementNode | null;
   /** Generate one schema-valid document using a caller-supplied `[0, 1)` PRNG. */
-  next: (random: () => number) => Value;
+  next: (random: () => number) => ElementNode[];
 }>;
 
 /**
@@ -59,8 +54,8 @@ export const createEditorArbitrary = (
     state: GenerationState,
     fixedCount: number | undefined,
     gridColumns: number | undefined
-  ): Descendant[] => {
-    const children: Descendant[] = [];
+  ): NodeJSON[] => {
+    const children: NodeJSON[] = [];
 
     if (program.prefix && program.prefix.length > 0) {
       for (const slot of program.prefix) {
@@ -187,7 +182,7 @@ export const createEditorArbitrary = (
     type: string,
     depth: number,
     state: GenerationState,
-    seedProperties: Readonly<Record<string, EditorJsonValue>> | undefined,
+    seedProperties: Readonly<Record<string, Json>> | undefined,
     inheritedGridColumns: number | undefined
   ): ElementNode | null => {
     const spec = elementsByType.get(type);
@@ -195,7 +190,7 @@ export const createEditorArbitrary = (
     if (!spec) return null;
 
     const node: Record<string, unknown> = {
-      ...(seedProperties ? cloneValue(seedProperties) : {}),
+      ...(seedProperties ? cloneJson(seedProperties) : {}),
       type,
     };
 
@@ -273,7 +268,7 @@ export const createEditorArbitrary = (
     };
   };
 
-  const next = (random: () => number): Value => {
+  const next = (random: () => number): ElementNode[] => {
     const children = generateChildrenForProgram(
       null,
       contract.primaryRoot.content,

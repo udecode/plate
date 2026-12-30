@@ -1,36 +1,49 @@
-import { type AuthoredChange, authoredChanges } from '../../authored';
 import {
-  type Descendant,
-  type DocumentValue,
+  type AuthoredChange,
+  authoredChanges,
+  projectAuthoredDocument,
+} from '../../authored';
+import {
+  blocksIn,
+  byId,
+  type DocumentJSON,
   type Editor,
-  EditorMarkdownApiPort,
+  elementOf,
   type ElementNode,
   hasPlugin,
   isElementNode,
-  nodesById,
-  nodesEntries,
-  nodesGet,
-  nodeText,
-  nodeTexts,
-  type Path,
-  pathEquals,
-  pathIsAncestor,
-  pathParent,
+  type NodeKey,
   pluginElementType,
-  rangeEdges,
-  selectionRoot,
-  valueGet,
 } from '../../core';
+import { branchKeyAlias } from '../../core/branch';
+import { selectionRoot } from '../../core/tree-selection';
 import { canonicalJson } from '../../internal/engine-kit';
 import { serializeMarkdown } from '../../markdown';
 import {
   AI_CORE_PLUGINS as PLUGINS,
-  getCompiledEditorSchema,
-  getEditorAuthoredDocumentCapability,
+  cachedLensView,
   getHeadingLevel,
   hashBlock,
 } from './aiDraftRuntime.internal';
-import { buildSerializeDocument } from './aiPolicy.internal';
+import {
+  type AIVisibilityLens,
+  buildSerializeDocument,
+  getEditorEffectiveLens,
+} from './aiPolicy.internal';
+import {
+  blockAtPath,
+  blocksByMatch,
+  collectTextLeavesWithPositions,
+  type IndexPath as Path,
+  nodeAtDocPath,
+  normalizeRoot,
+  pathEquals,
+  pathIsAncestor,
+  pathOfBlock,
+  pathParent,
+  plainTextOfNode,
+  readRootChildrenFromDoc,
+} from './aiTree.internal';
 import { hashString } from './editorAgentDispatcher.internal';
 import type { EditorBlockToolAdapter } from './editorAgentTypes.internal';
 import {
@@ -39,12 +52,9 @@ import {
 } from './editorToolSchema.internal';
 
 export {
-  doesCommentTouchPath,
-  inspectCommentThreadVisibility,
   isChangeVisible,
   isRangeTouchingPath,
   resolveChangeGroup,
-  serializeCommentMessageBody,
   summarizeAuthoredChange,
 } from './editorAgentAuthoredBlocks.internal';
 
@@ -60,10 +70,23 @@ export const MAX_INK_PASSAGES = 6;
 export const DEFAULT_INK_MAX_SIDE = 1600;
 export const FIND_EXCERPT_RADIUS = 60;
 
-export const resolveBlockId = (editor: Editor, node: ElementNode): string => {
-  if (typeof node.id === 'string' && node.id.length > 0) return node.id;
+const stableNodeKey = (key: string): string => {
+  const sep = key.indexOf('\0');
+  return sep > 0 ? key.slice(sep) : key;
+};
 
-  return editor.key(node) ?? '';
+export const resolveBlockId = (
+  editor: Editor,
+  node: ElementNode,
+  path?: Path,
+  root?: string
+): string => {
+  if (typeof node.id === 'string' && node.id.length > 0) return node.id;
+  if (path) {
+    const blk = blockAtPath(editor, path, root);
+    if (blk) return stableNodeKey(blk.key);
+  }
+  return '';
 };
 
 export const safeReadBlockData = (
@@ -103,52 +126,75 @@ export const getBlockRevision = (
 
 export const findBlockById = (
   editor: Editor,
-  blockId: string
+  blockId: string,
+  root?: string,
+  lens?: AIVisibilityLens
 ): readonly [ElementNode, Path] | null => {
-  const activeRoot = editor.state.root ?? 'main';
-  const byId = nodesById(editor, blockId);
-
-  if (
-    byId &&
-    isElementNode(byId.node) &&
-    (byId.root ?? 'main') === activeRoot
-  ) {
-    return [byId.node, byId.path];
-  }
-
-  for (const [node, path] of nodesEntries(editor, {
-    at: [],
-    match: isElementNode,
-  })) {
-    if (editor.key(node) === blockId) {
-      return [node, path];
+  const normalizedRoot = normalizeRoot(root);
+  const key = byId(editor, blockId, normalizedRoot);
+  let blk = key ? elementOf(editor, key) : null;
+  if (!blk) {
+    const aliased = branchKeyAlias(editor, blockId);
+    if (aliased) {
+      const mapped = elementOf(editor, aliased);
+      if (mapped && normalizeRoot(mapped.root) === normalizedRoot) {
+        blk = mapped;
+      }
     }
   }
-
-  return null;
-};
-
-const hasAuthoredMarksInSubtree = (node: Descendant): boolean => {
-  if (
-    'authored' in node &&
-    Array.isArray((node as { authored?: unknown }).authored) &&
-    ((node as { authored?: readonly unknown[] }).authored?.length ?? 0) > 0
-  ) {
-    return true;
-  }
-
-  if (isElementNode(node)) {
-    for (const child of node.children) {
-      if (hasAuthoredMarksInSubtree(child)) return true;
+  if (!blk) {
+    const direct = elementOf(editor, blockId as NodeKey);
+    if (direct && normalizeRoot(direct.root) === normalizedRoot) {
+      blk = direct;
     }
   }
+  if (!blk) {
+    const targetStable = stableNodeKey(blockId);
+    const matchKeySuffix = targetStable.startsWith('\0');
+    blk =
+      blocksByMatch(
+        editor,
+        (node, b) =>
+          node.id === blockId ||
+          b.key === blockId ||
+          (matchKeySuffix && stableNodeKey(b.key) === targetStable),
+        normalizedRoot
+      ).at(0) ?? null;
+  }
+  if (!blk) return null;
 
-  return false;
+  const path = pathOfBlock(editor, blk);
+  if (path.length === 0) return null;
+
+  const effectiveLens = getEditorEffectiveLens(editor, lens);
+  if (effectiveLens) {
+    const { doc: projectedDoc, visibleById } = cachedLensView(
+      editor,
+      effectiveLens,
+      normalizedRoot
+    );
+    const visible = visibleById.get(blockId) ?? null;
+    if (!visible) {
+      // Check if block has no id (key-addressed) and still survived projection by path
+      const atPath = nodeAtDocPath(projectedDoc, path, normalizedRoot);
+      if (
+        !atPath ||
+        !isElementNode(atPath) ||
+        (typeof blk.node.id === 'string' && blk.node.id.length > 0)
+      ) {
+        return null;
+      }
+      return [atPath, path];
+    }
+    return [visible, path];
+  }
+
+  return [blk.node, path];
 };
 
 export type ProposedBlockContext = {
   dirtyTopLevelIndices: ReadonlySet<number> | null;
-  rawValue?: DocumentValue;
+  projectedDoc?: DocumentJSON;
 };
 
 export const createProposedBlockContext = (
@@ -159,209 +205,42 @@ export const createProposedBlockContext = (
     return { dirtyTopLevelIndices: null };
   }
 
-  const firstPage = authoredChanges(editor, { limit: 200 });
-
-  if (firstPage.items.length === 0) {
+  const changes = authoredChanges(editor, { state: 'pending' });
+  if (changes.length === 0) {
     return { dirtyTopLevelIndices: null };
   }
 
-  const targetRoot = root ?? 'main';
+  const normalizedRoot = normalizeRoot(root);
   const dirty = new Set<number>();
-  const collectPage = (items: readonly AuthoredChange[]) => {
-    for (const change of items) {
-      for (const range of change.ranges) {
-        const rangeRoot = selectionRoot(range) ?? 'main';
 
-        if (rangeRoot !== targetRoot) continue;
-
-        const a = range.anchor.path[0];
-        const b = range.focus.path[0];
-
-        if (a === undefined || b === undefined) continue;
-
-        const from = Math.min(a, b);
-        const to = Math.max(a, b);
-
-        for (let index = from; index <= to; index += 1) {
-          dirty.add(index);
-        }
+  for (const change of changes) {
+    for (const part of change.parts) {
+      if (normalizeRoot(selectionRoot(part.base)) !== normalizedRoot) continue;
+      const touched = part.node
+        ? [elementOf(editor, part.node)].filter(
+            (b): b is NonNullable<typeof b> => b !== null
+          )
+        : blocksIn(editor, part.base);
+      for (const blk of touched) {
+        const p = pathOfBlock(editor, blk);
+        if (p[0] !== undefined) dirty.add(p[0]);
       }
     }
-  };
-
-  collectPage(firstPage.items);
-
-  let { cursor } = firstPage;
-
-  while (cursor) {
-    const page = authoredChanges(editor, { cursor, limit: 200 });
-
-    collectPage(page.items);
-    ({ cursor } = page);
   }
 
-  return { dirtyTopLevelIndices: dirty };
+  return {
+    dirtyTopLevelIndices: dirty,
+    projectedDoc: projectAuthoredDocument(editor, 'accepted'),
+  };
 };
 
 export const isBlockPotentiallyDirty = (
-  block: ElementNode,
+  _block: ElementNode,
   path: Path,
   context: ProposedBlockContext
 ): boolean => {
   if (context.dirtyTopLevelIndices === null) return false;
-  if (path.length > 0 && context.dirtyTopLevelIndices.has(path[0])) {
-    return true;
-  }
-
-  return hasAuthoredMarksInSubtree(block);
-};
-
-const MAX_LOCAL_PROJECTION_CLUSTER = 64;
-
-const tryProjectLocalMainBlock = (
-  editor: Editor,
-  capability: NonNullable<
-    ReturnType<typeof getEditorAuthoredDocumentCapability>
-  >,
-  rawValue: DocumentValue,
-  block: ElementNode,
-  topIndex: number,
-  context?: ProposedBlockContext
-):
-  | Readonly<{ block: ElementNode | null; ok: true }>
-  | Readonly<{ ok: false }> => {
-  const { children } = rawValue;
-
-  if (topIndex < 0 || topIndex >= children.length) {
-    return { ok: false };
-  }
-
-  let lo = topIndex;
-  let hi = topIndex;
-  const dirty = context?.dirtyTopLevelIndices;
-
-  if (dirty) {
-    while (lo > 0 && dirty.has(lo - 1)) lo -= 1;
-    while (hi + 1 < children.length && dirty.has(hi + 1)) hi += 1;
-  }
-
-  const clusterSize = hi - lo + 1;
-
-  if (clusterSize > MAX_LOCAL_PROJECTION_CLUSTER) {
-    return { ok: false };
-  }
-
-  const localChildren: ElementNode[] = [];
-  let prepended = false;
-
-  if (hi + 1 >= children.length && lo > 0) {
-    const before = children[lo - 1];
-
-    if (before && isElementNode(before)) {
-      localChildren.push(before);
-      prepended = true;
-    }
-  }
-
-  for (let index = lo; index <= hi; index += 1) {
-    const entry = index === topIndex ? block : children[index];
-
-    if (!entry || !isElementNode(entry)) return { ok: false };
-    localChildren.push(entry);
-  }
-
-  if (!prepended && hi + 1 < children.length) {
-    const after = children[hi + 1];
-
-    if (after && isElementNode(after)) {
-      localChildren.push(after);
-    }
-  }
-
-  const localTargetIndex = topIndex - lo + (prepended ? 1 : 0);
-  const localDoc = {
-    children: localChildren,
-    ...(rawValue.records ? { records: rawValue.records } : {}),
-    ...(rawValue.roots ? { roots: rawValue.roots } : {}),
-  };
-  const projected = capability.projectBlocks(
-    localDoc,
-    'proposed',
-    getCompiledEditorSchema(editor),
-    'main',
-    [[localTargetIndex]]
-  );
-
-  if (!projected.ok) {
-    return { ok: false };
-  }
-
-  return {
-    block:
-      projected.blocks.length > 0 && isElementNode(projected.blocks[0])
-        ? projected.blocks[0]
-        : null,
-    ok: true,
-  };
-};
-
-const changeTouchesPath = (
-  change: AuthoredChange,
-  path: Path,
-  root?: string
-): boolean => {
-  const normalizedTargetRoot = root && root !== 'main' ? root : undefined;
-  const matchesPath = (candidate: Path | undefined, candRoot?: string) => {
-    if (!candidate || candidate.length === 0) return false;
-    const normCandRoot = candRoot && candRoot !== 'main' ? candRoot : undefined;
-    if (normCandRoot !== normalizedTargetRoot) return false;
-    return (
-      pathEquals(candidate, path) ||
-      pathIsAncestor(path, candidate) ||
-      pathIsAncestor(candidate, path)
-    );
-  };
-  const changeAny = change as unknown as {
-    readonly path?: Path;
-    readonly ranges?: readonly Range[];
-    readonly root?: string;
-    readonly targets?: ReadonlyArray<{
-      readonly path?: Path;
-      readonly root?: string;
-    }>;
-  };
-  if (
-    Array.isArray(changeAny.targets) &&
-    changeAny.targets.length > 0 &&
-    changeAny.targets.some((t) => matchesPath(t.path, t.root))
-  ) {
-    return true;
-  }
-  if (Array.isArray(changeAny.ranges) && changeAny.ranges.length > 0) {
-    for (const r of changeAny.ranges) {
-      const rRoot = selectionRoot(r);
-      if (
-        matchesPath(r.anchor.path, rRoot) ||
-        matchesPath(r.focus.path, rRoot)
-      ) {
-        return true;
-      }
-      const [start, end] = rangeEdges(r);
-      const normRangeRoot = rRoot && rRoot !== 'main' ? rRoot : undefined;
-      if (
-        normRangeRoot === normalizedTargetRoot &&
-        path.length > 0 &&
-        start.path.length > 0 &&
-        end.path.length > 0 &&
-        path[0] >= start.path[0] &&
-        path[0] <= end.path[0]
-      ) {
-        return true;
-      }
-    }
-  }
-  if (matchesPath(changeAny.path, changeAny.root)) return true;
-  return false;
+  return path.length > 0 && context.dirtyTopLevelIndices.has(path[0]);
 };
 
 export const listAuthoredChangesAtPath = (
@@ -370,9 +249,30 @@ export const listAuthoredChangesAtPath = (
   root?: string
 ): readonly AuthoredChange[] => {
   if (!hasPlugin(editor, 'authored')) return [];
-  const all = authoredChanges(editor).items;
-  const effectiveRoot = root ?? editor.state.root;
-  return all.filter((change) => changeTouchesPath(change, path, effectiveRoot));
+  const normalizedRoot = normalizeRoot(root);
+  const changes = authoredChanges(editor, { state: 'pending' });
+  if (changes.length === 0) return [];
+
+  return changes.filter((change) =>
+    change.parts.some((part) => {
+      if (normalizeRoot(selectionRoot(part.base)) !== normalizedRoot) {
+        return false;
+      }
+      const touched = part.node
+        ? [elementOf(editor, part.node)].filter(
+            (b): b is NonNullable<typeof b> => b !== null
+          )
+        : blocksIn(editor, part.base);
+      return touched.some((blk) => {
+        const blkPath = pathOfBlock(editor, blk);
+        return (
+          pathEquals(blkPath, path) ||
+          pathIsAncestor(path, blkPath) ||
+          pathIsAncestor(blkPath, path)
+        );
+      });
+    })
+  );
 };
 
 export const getProposedBlock = (
@@ -380,7 +280,8 @@ export const getProposedBlock = (
   block: ElementNode,
   path: Path,
   root?: RootKey,
-  context?: ProposedBlockContext
+  context?: ProposedBlockContext,
+  lens?: AIVisibilityLens
 ): ElementNode | null => {
   if (!hasPlugin(editor, 'authored')) return block;
 
@@ -388,94 +289,74 @@ export const getProposedBlock = (
     return block;
   }
 
-  if (
-    !context &&
-    listAuthoredChangesAtPath(editor, path, root).length === 0 &&
-    !hasAuthoredMarksInSubtree(block)
-  ) {
+  if (!context && listAuthoredChangesAtPath(editor, path, root).length === 0) {
     return block;
   }
 
-  const capability = getEditorAuthoredDocumentCapability(editor);
+  const normalizedRoot = normalizeRoot(root);
+  const projectedDoc =
+    context?.projectedDoc ?? projectAuthoredDocument(editor, 'accepted');
+  const effectiveLens = getEditorEffectiveLens(editor, lens);
+  const doc = effectiveLens
+    ? effectiveLens.projectValue(projectedDoc)
+    : projectedDoc;
 
-  if (!capability) return block;
-
-  const rawValue = context
-    ? (context.rawValue ??= valueGet(editor))
-    : valueGet(editor);
-  const targetRoot = root ?? 'main';
-
-  if (targetRoot === 'main' && path.length === 1 && !rawValue.roots) {
-    const localResult = tryProjectLocalMainBlock(
-      editor,
-      capability,
-      rawValue,
-      block,
-      path[0],
-      context
-    );
-
-    if (localResult.ok) {
-      return localResult.block;
-    }
+  if (typeof block.id === 'string' && block.id.length > 0) {
+    const children = readRootChildrenFromDoc(doc, normalizedRoot);
+    const findById = (
+      nodes: ReadonlyArray<import('../../core').NodeJSON>
+    ): ElementNode | null => {
+      for (const n of nodes) {
+        if (!isElementNode(n)) continue;
+        if (n.id === block.id) return n;
+        const nested = findById(n.children);
+        if (nested) return nested;
+      }
+      return null;
+    };
+    return findById(children);
   }
 
-  const projected = capability.projectBlocks(
-    rawValue,
-    'proposed',
-    getCompiledEditorSchema(editor),
-    targetRoot,
-    [path]
-  );
-
-  if (projected.ok) {
-    return projected.blocks.length > 0 && isElementNode(projected.blocks[0])
-      ? projected.blocks[0]
-      : null;
-  }
-
-  return block;
+  const candidate = nodeAtDocPath(doc, path, normalizedRoot);
+  return candidate && isElementNode(candidate) ? candidate : null;
 };
 
 export const serializeBlocksMarkdown = (
   editor: Editor,
-  blocks: readonly ElementNode[]
+  blocks: readonly ElementNode[],
+  lens?: AIVisibilityLens,
+  root?: string
 ): Readonly<{
   markdown: string;
   omittedTextMark?: string;
 }> => {
   if (blocks.length === 0) return { markdown: '' };
 
-  if (
-    !editor.getPort(EditorMarkdownApiPort) &&
-    !hasPlugin(editor, 'markdown')
-  ) {
+  if (!hasPlugin(editor, 'markdown')) {
     return {
-      markdown: blocks.map((block) => nodeText(block)).join('\n'),
+      markdown: blocks.map((block) => plainTextOfNode(block)).join('\n'),
     };
   }
 
-  const hasAuthored = hasPlugin(editor, 'authored');
-  const needsAuthoredProjection =
-    hasAuthored && blocks.some((block) => hasAuthoredMarksInSubtree(block));
   let result: ReturnType<typeof serializeMarkdown>;
   try {
     result = serializeMarkdown(editor, {
       document: buildSerializeDocument(editor, blocks, {
-        includeRecords: needsAuthoredProjection,
+        includeRecords: false,
+        lens,
+        root,
       }),
       lossPolicy: 'allow',
-      ...(needsAuthoredProjection ? { projection: 'proposed' as const } : {}),
     });
   } catch {
     return {
-      markdown: blocks.map((block) => nodeText(block)).join('\n'),
+      markdown: blocks.map((block) => plainTextOfNode(block)).join('\n'),
     };
   }
 
   if (!result.ok) {
     return {
-      markdown: blocks.map((block) => nodeText(block)).join('\n'),
+      markdown: blocks.map((block) => plainTextOfNode(block)).join('\n'),
     };
   }
 
@@ -499,21 +380,21 @@ export const serializeBlocksMarkdown = (
 
 export const serializeBlockMarkdown = (
   editor: Editor,
-  block: ElementNode
+  block: ElementNode,
+  lens?: AIVisibilityLens,
+  root?: string
 ): Readonly<{
   markdown: string;
   omittedTextMark?: string;
-}> => serializeBlocksMarkdown(editor, [block]);
+}> => serializeBlocksMarkdown(editor, [block], lens, root);
 
 export const isCodeBlockElement = (
   editor: Editor,
   node: ElementNode
 ): boolean => {
   if (node.type === PLUGINS.codeBlock) return true;
-
-  const elementSchema = editor.state.schema.element(node.type);
-
-  return elementSchema?.behavior?.contentMarks === false;
+  const spec = editor.state.schema.nodes[node.type];
+  return spec?.allowMarks !== undefined && spec.allowMarks.length === 0;
 };
 
 export { isLockRefusalRecord } from './aiDraftRuntime.internal';
@@ -575,65 +456,24 @@ export const findTextOccurrence = (
   return { end: start + needle.length, ok: true, start };
 };
 
-const isInsideVoidDescendant = (
+export const resolveOffsetToDocPos = (
   editor: Editor,
-  rootNode: ElementNode,
-  relativePath: Path
-): boolean => {
-  let current: ElementNode = rootNode;
-
-  for (let depth = 0; depth < relativePath.length - 1; depth += 1) {
-    const index = relativePath[depth];
-
-    if (index === undefined) break;
-
-    const child = current.children[index];
-
-    if (!child || !isElementNode(child)) break;
-    if (editor.state.schema.isVoid(child)) return true;
-
-    current = child;
-  }
-
-  return false;
-};
-
-export const resolveOffsetToLeafPoint = (
-  editor: Editor,
-  node: ElementNode,
-  blockPath: Path,
-  charOffset: number,
-  affinity: 'end' | 'start' = 'start'
-): Readonly<{ offset: number; path: Path }> | null => {
-  const texts = [...nodeTexts(node)].filter(
-    ([, relativePath]) => !isInsideVoidDescendant(editor, node, relativePath)
-  );
-  let remaining = charOffset;
-
-  for (let index = 0; index < texts.length; index += 1) {
-    const entry = texts[index];
-
-    if (!entry) continue;
-
-    const [textNode, relativePath] = entry;
-    const isLast = index === texts.length - 1;
-    const matches =
-      affinity === 'end'
-        ? remaining <= textNode.text.length
-        : remaining < textNode.text.length ||
-          (isLast && remaining <= textNode.text.length);
-
-    if (matches) {
-      return {
-        offset: Math.max(0, Math.min(remaining, textNode.text.length)),
-        path: [...blockPath, ...relativePath],
-      };
+  blockKey: NodeKey,
+  charOffset: number
+): number | null => {
+  const blk = elementOf(editor, blockKey);
+  if (!blk) return null;
+  const leaves = collectTextLeavesWithPositions(editor.state, blk);
+  if (leaves.length === 0) return blk.start;
+  const last = leaves.at(-1);
+  if (!last) return blk.start;
+  const clamped = Math.max(0, Math.min(charOffset, last.end));
+  for (const leaf of leaves) {
+    if (clamped >= leaf.start && clamped <= leaf.end) {
+      return leaf.pos + (clamped - leaf.start);
     }
-
-    remaining -= textNode.text.length;
   }
-
-  return null;
+  return last.pos + (last.end - last.start);
 };
 
 export const isTableCellElement = (
@@ -676,16 +516,15 @@ export const isTableRowElement = (
 export const isCodeLineElement = (
   editor: Editor,
   node: ElementNode,
-  path: Path
+  path: Path,
+  root?: string
 ): boolean => {
   if (node.type === 'code_line' || node.type === 'codeLine') return true;
   if (path.length <= 1) return false;
 
-  const parent = nodesGet(editor, pathParent(path));
+  const parent = blockAtPath(editor, pathParent(path), root);
 
-  return Boolean(
-    parent && isElementNode(parent[0]) && isCodeBlockElement(editor, parent[0])
-  );
+  return Boolean(parent && isCodeBlockElement(editor, parent.node));
 };
 
 const HEADING_TYPE_RE = /^h([1-6])$/i;

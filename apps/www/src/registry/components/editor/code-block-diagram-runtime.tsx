@@ -1,12 +1,7 @@
 'use client';
 
-import { getPluginStore, hasPlugin } from 'platejs';
-import {
-  type CodeBlockPlugin,
-  CodeHighlightPlugin,
-  type EditorElementProps,
-  useEditor,
-} from 'platejs/react';
+import { CodeHighlightPlugin, getPluginStore, hasPlugin } from 'platejs';
+import { type EditorElementProps, useEditor } from 'platejs/react';
 import { useEffect } from 'react';
 
 import { CodeBlockElement } from './code-block';
@@ -30,20 +25,18 @@ const getLowlight = () => {
   return cachedLowlight;
 };
 
-export function DiagramCodeBlockElement(
-  props: EditorElementProps<typeof CodeBlockPlugin>
-) {
+export function DiagramCodeBlockElement(props: EditorElementProps) {
   const editor = useEditor();
 
   useEffect(() => {
     if (
       hasPlugin(editor, CodeHighlightPlugin) &&
-      !getPluginStore<{ lowlight?: unknown }>(editor, CodeHighlightPlugin).get()
-        .lowlight
+      !getPluginStore(editor, CodeHighlightPlugin).get('lowlight')
     ) {
-      getPluginStore<{ lowlight?: unknown }>(editor, CodeHighlightPlugin).set(
-        (prev) => ({ ...prev, lowlight: getLowlight() })
-      );
+      getPluginStore(editor, CodeHighlightPlugin).set((prev) => ({
+        ...prev,
+        lowlight: getLowlight(),
+      }));
     }
   }, [editor]);
 

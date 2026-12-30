@@ -1,11 +1,15 @@
 import {
-  cloneValue,
-  nodeParent,
-  nodeText,
-  nodeTexts,
-  type Value,
+  type ElementNode,
+  isElementNode,
+  type NodeJSON,
+  type TextNode,
 } from 'platejs';
 import { sha256HexSync } from 'platejs/ai/memory';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+const nodesText = (nodes: readonly NodeJSON[]): string =>
+  nodes.map(nodeText).join('');
 
 export type AuthorshipOrigin = 'ai' | 'pasted' | 'typed';
 
@@ -40,7 +44,7 @@ export type ReplayEvent = SignedFields &
     provenance: DocumentProvenance;
     signature: string;
     summary: string;
-    value: Value;
+    value: readonly NodeJSON[];
   }>;
 
 export type ReplayVerification = ReturnType<typeof verifyReplayChain>;
@@ -81,12 +85,28 @@ type TextBlock = Readonly<{
   text: string;
 }>;
 
+function* walkTextLeaves(
+  nodes: readonly NodeJSON[],
+  parent: ElementNode | null = null,
+  prefix: readonly number[] = []
+): Generator<readonly [TextNode, readonly number[], ElementNode | null]> {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    const path = [...prefix, i];
+    if (isElementNode(node)) {
+      yield* walkTextLeaves(node.children, node, path);
+    } else {
+      yield [node, path, parent];
+    }
+  }
+}
+
 /** Groups text nodes by block, so formatting a word never splits its history. */
-const collectBlocks = (value: Value) => {
+const collectBlocks = (value: readonly NodeJSON[]) => {
   const blocks = new Map<string, TextBlock>();
 
-  for (const [{ text }, path] of nodeTexts(value)) {
-    const key = String(nodeParent(value, path).id ?? path.slice(0, -1));
+  for (const [{ text }, path, parent] of walkTextLeaves(value)) {
+    const key = String(parent?.id ?? path.slice(0, -1));
     const block = blocks.get(key) ?? { leaves: [], text: '' };
 
     blocks.set(key, {
@@ -152,9 +172,9 @@ export const advanceProvenance = ({
   ...source
 }: SpanSource &
   Readonly<{
-    nextValue: Value;
+    nextValue: readonly NodeJSON[];
     prevProvenance: DocumentProvenance;
-    prevValue: Value;
+    prevValue: readonly NodeJSON[];
   }>): DocumentProvenance => {
   const prevBlocks = collectBlocks(prevValue);
   const sourcesOf = (block?: TextBlock) =>
@@ -221,7 +241,7 @@ export const computeAuthorshipBreakdown = (provenance: DocumentProvenance) => {
 };
 
 /** Computes a deterministic SHA-256 digest of a document value's structure and text. */
-export const hashDocumentValue = (value: Value) =>
+export const hashDocumentValue = (value: readonly NodeJSON[]) =>
   sha256HexSync(JSON.stringify(value));
 
 const chainHashOf = (fields: SignedFields) =>
@@ -246,15 +266,15 @@ export const appendReplayEvent = (
     signingKey: string;
     summary?: string;
     timestampMs?: number;
-    value: Value;
+    value: readonly NodeJSON[];
   }>
 ): readonly ReplayEvent[] => {
   const prev = events.at(-1);
   const index = events.length;
   const id = `ev-${String(index + 1).padStart(3, '0')}`;
-  const value = cloneValue(input.value);
+  const value = structuredClone(input.value);
   const prevValue = prev?.value ?? [];
-  const charDelta = nodeText(value).length - nodeText(prevValue).length;
+  const charDelta = nodesText(value).length - nodesText(prevValue).length;
   const { flag, origin } = classifyLiveEdit({
     charDelta,
     explicitOrigin: input.origin,

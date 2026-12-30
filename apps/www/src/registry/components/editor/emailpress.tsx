@@ -13,29 +13,23 @@ import {
   MoonIcon,
   SmartphoneIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue, ElementNode, NodeTarget } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import {
-  nodesGet,
-  nodesInsert,
-  nodesSet,
-  nodesUnset,
-  selectionGet,
-  valueGet,
+  blockOf,
+  decorationFacet,
+  insertBlocks,
+  isElementNode,
+  point,
   provide,
-  editOnlyFacet,
-  injectFacet,
-  slotFacet,
+  setProps,
 } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type BentoCardStyle,
-  type BentoCardSurface,
   type EmailPressAudience,
   type EmailPressAudienceChannels,
   GMAIL_CLIP_LIMIT_BYTES,
-  isBentoCardStyle,
   isEmailPressAudience,
-  sanitizeCssColor,
   sanitizeEmailUrl,
 } from 'platejs/labs/emailpress';
 import {
@@ -44,7 +38,6 @@ import {
   useEditor,
   useEditorReadOnly,
   useForeignSurface,
-  withReactExtensions,
   nodeView,
 } from 'platejs/react';
 import * as React from 'react';
@@ -73,15 +66,6 @@ import {
   createPaywallNode,
 } from './emailpress-plugin';
 
-const SURFACE_EDITOR_CLASSES: Record<BentoCardSurface, string> = {
-  accent:
-    'rounded-xl border border-blue-200 bg-blue-50 p-3 dark:border-blue-800 dark:bg-blue-950/40',
-  dark: 'rounded-xl border border-slate-800 bg-slate-900 p-3 text-slate-50',
-  default: 'rounded-xl border border-border bg-background p-3',
-  outline: 'rounded-xl border border-dashed border-border p-3',
-  subtle: 'rounded-xl border border-border/80 bg-muted/40 p-3',
-};
-
 function formatAudienceLabel(audience: EmailPressAudience): string {
   const parts: string[] = [];
   if (audience.channels === 'web') parts.push('Web only');
@@ -101,145 +85,68 @@ const AUDIENCE_EXCLUDED_TYPES = new Set([
   'tableRow',
 ]);
 
-export const EmailPressAudiencePlugin = withReactExtensions(
+export const EmailPressAudiencePlugin = [
   BaseEmailPressAudiencePlugin,
-  () => [
-    provide(editOnlyFacet, {
-      key: BaseEmailPressAudiencePlugin.key,
-      policy: { inject: true },
-    }),
-    provide(injectFacet, {
-      inject: {
-        isBlock: true,
-        nodeProps: {
-          nodeKey: 'audience',
-          transformProps: ({
-            element,
-            nodeValue,
-          }: {
-            element?: { type: string };
-            nodeValue?: unknown;
-          }) => {
-            if (
-              !element ||
-              AUDIENCE_EXCLUDED_TYPES.has(element.type) ||
-              !isEmailPressAudience(nodeValue)
-            ) {
-              return {};
-            }
+  provide(decorationFacet, {
+    *decorate({ readOnly, state, visible }) {
+      if (readOnly) return;
+      for (const range of visible) {
+        for (const [key, , node] of state.doc.nodes(range)) {
+          if (
+            !isElementNode(node) ||
+            AUDIENCE_EXCLUDED_TYPES.has(node.type) ||
+            !isEmailPressAudience(node.audience)
+          ) {
+            continue;
+          }
 
-            const label = formatAudienceLabel(nodeValue);
-            const isPaid = nodeValue.minTier && nodeValue.minTier !== 'public';
+          const label = formatAudienceLabel(node.audience);
+          const isPaid =
+            node.audience.minTier && node.audience.minTier !== 'public';
 
-            return {
+          yield {
+            attrs: {
               'aria-label': `Audience: ${label}`,
-              className: cn(
-                'my-3 rounded-r-md py-1.5 pr-2.5 pl-2.5 before:mb-0.5 before:block before:text-[10px] before:font-semibold before:tracking-wider before:uppercase before:select-none before:content-[attr(data-audience-label)]',
-                isPaid
-                  ? 'border-l-2 border-amber-500/70 bg-amber-500/5 before:text-amber-700 dark:before:text-amber-300'
-                  : nodeValue.channels === 'email'
-                    ? 'border-l-2 border-blue-500/70 bg-blue-500/5 before:text-blue-700 dark:before:text-blue-300'
-                    : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 before:text-emerald-700 dark:before:text-emerald-300'
-              ),
               'data-audience-label': label,
-            };
-          },
-        },
-      },
-      pluginKey: BaseEmailPressAudiencePlugin.key,
-    }),
-  ]
-);
-
-function BentoCardBadge({
-  accent,
-  badge,
-  element,
-  surface,
-}: {
-  accent: string | null;
-  badge: string;
-  element: NodeTarget;
-  surface: BentoCardSurface;
-}) {
-  const { attach, surfaceProps } = useForeignSurface({
-    at: element,
-    exitOnEscape: false,
-  });
-
-  return (
-    <div {...surfaceProps} ref={attach} className="mb-1.5">
-      <span
-        className={cn(
-          'inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase',
-          surface === 'accent' ? 'bg-blue-600 text-white' : 'bg-foreground/10'
-        )}
-        style={
-          accent ? { backgroundColor: accent, color: '#ffffff' } : undefined
+            },
+            className: cn(
+              'my-3 rounded-r-md py-1.5 pr-2.5 pl-2.5 before:mb-0.5 before:block before:text-[10px] before:font-semibold before:tracking-wider before:uppercase before:select-none before:content-[attr(data-audience-label)]',
+              isPaid
+                ? 'border-l-2 border-amber-500/70 bg-amber-500/5 before:text-amber-700 dark:before:text-amber-300'
+                : node.audience.channels === 'email'
+                  ? 'border-l-2 border-blue-500/70 bg-blue-500/5 before:text-blue-700 dark:before:text-blue-300'
+                  : 'border-l-2 border-emerald-500/70 bg-emerald-500/5 before:text-emerald-700 dark:before:text-emerald-300'
+            ),
+            kind: 'node' as const,
+            node: key,
+          };
         }
-      >
-        {badge}
-      </span>
-    </div>
-  );
-}
-
-function BentoCardChildren({
-  children,
-  element,
-}: {
-  readonly children?: React.ReactNode;
-  readonly element: ElementNode;
-}) {
-  const raw = (element as Record<string, unknown>).bentoCard;
-  if (!isBentoCardStyle(raw)) return children;
-  const surface = raw.surface ?? 'default';
-  const accent = sanitizeCssColor(raw.accentColor);
-  return (
-    <div
-      className={cn(
-        'h-full [&_h1]:mt-2! [&_h2]:mt-2! [&_h3]:mt-2! [&_h4]:mt-2!',
-        SURFACE_EDITOR_CLASSES[surface]
-      )}
-      data-slot="bento-card"
-      style={accent ? { borderColor: accent } : undefined}
-    >
-      {raw.badge ? (
-        <BentoCardBadge
-          accent={accent}
-          badge={raw.badge}
-          element={element}
-          surface={surface}
-        />
-      ) : null}
-      {children}
-    </div>
-  );
-}
-
-export const BentoCardPlugin = withReactExtensions(BaseBentoCardPlugin, () => [
-  provide(slotFacet, {
-    component: {
-      component: BentoCardChildren,
-      match: ({ element }: { readonly element: ElementNode }) =>
-        isBentoCardStyle((element as Record<string, unknown>).bentoCard),
+      }
     },
-    name: 'wrapNodeChildren',
-    pluginKey: BaseBentoCardPlugin.key,
+    pluginKey: 'emailPressAudience',
   }),
-]);
+];
 
-function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
+export const BentoCardPlugin = [BaseBentoCardPlugin];
+
+function PaywallElement(props: EditorElementProps) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [editing, setEditing] = React.useState(false);
-  const { body, ctaLabel, ctaUrl, heading, minTier } = props.element;
+  const body = typeof props.element.body === 'string' ? props.element.body : '';
+  const ctaLabel =
+    typeof props.element.ctaLabel === 'string' ? props.element.ctaLabel : '';
+  const ctaUrl =
+    typeof props.element.ctaUrl === 'string' ? props.element.ctaUrl : '';
+  const heading =
+    typeof props.element.heading === 'string' ? props.element.heading : '';
+  const minTier =
+    typeof props.element.minTier === 'string' ? props.element.minTier : '';
   const {
     attach: attachSurface,
     exit: exitSurface,
     surfaceProps,
   } = useForeignSurface({
-    at: props.element,
     exitOnEscape: readOnly ? false : 'block',
     onExit: () => {
       if (editing) {
@@ -247,18 +154,13 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
       }
       return false;
     },
-    onFocusChange: (focused) => {
-      if (!focused) setEditing(false);
-    },
-    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    undo: readOnly ? undefined : 'host',
   });
 
   const updateField = (patch: Record<string, string>) => {
     if (readOnly) return;
-    const entry = nodesGet(editor, props.element);
-    if (!entry) return;
     editor.update((tx) => {
-      nodesSet(tx, patch, { at: entry[1] });
+      setProps(tx, props.nodeKey, patch);
     });
   };
 
@@ -418,19 +320,22 @@ function PaywallElement(props: EditorElementProps<typeof BasePaywallPlugin>) {
   );
 }
 
-function CtaButtonElement(
-  props: EditorElementProps<typeof BaseCtaButtonPlugin>
-) {
+function CtaButtonElement(props: EditorElementProps) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [editing, setEditing] = React.useState(false);
-  const { align, label, url, variant } = props.element;
+  const align =
+    typeof props.element.align === 'string' ? props.element.align : '';
+  const label =
+    typeof props.element.label === 'string' ? props.element.label : '';
+  const url = typeof props.element.url === 'string' ? props.element.url : '';
+  const variant =
+    typeof props.element.variant === 'string' ? props.element.variant : '';
   const {
     attach: attachSurface,
     exit: exitSurface,
     surfaceProps,
   } = useForeignSurface({
-    at: props.element,
     exitOnEscape: readOnly ? false : 'block',
     onExit: () => {
       if (editing) {
@@ -438,18 +343,13 @@ function CtaButtonElement(
       }
       return false;
     },
-    onFocusChange: (focused) => {
-      if (!focused) setEditing(false);
-    },
-    undo: readOnly ? undefined : { focusPolicy: 'preserve', mode: 'host' },
+    undo: readOnly ? undefined : 'host',
   });
 
   const updateField = (patch: Record<string, string>) => {
     if (readOnly) return;
-    const entry = nodesGet(editor, props.element);
-    if (!entry) return;
     editor.update((tx) => {
-      nodesSet(tx, patch, { at: entry[1] });
+      setProps(tx, props.nodeKey, patch);
     });
   };
 
@@ -525,21 +425,21 @@ function CtaButtonElement(
   );
 }
 
-export const PaywallPlugin = withReactExtensions(BasePaywallPlugin, () => [
+export const PaywallPlugin = [
+  BasePaywallPlugin,
   nodeView({
     component: PaywallElement,
-    hydrate: 'eager',
     type: BasePaywallPlugin.key,
   }),
-]);
+];
 
-export const CtaButtonPlugin = withReactExtensions(BaseCtaButtonPlugin, () => [
+export const CtaButtonPlugin = [
+  BaseCtaButtonPlugin,
   nodeView({
     component: CtaButtonElement,
-    hydrate: 'eager',
     type: BaseCtaButtonPlugin.key,
   }),
-]);
+];
 
 export const EmailPressKit = [
   EmailPressAudiencePlugin,
@@ -633,43 +533,55 @@ export function EmailPressToolbar() {
             }));
 
     editor.update((tx) => {
-      nodesInsert(tx, { children: columns, type: 'columnGroup' });
+      const current = blockOf(tx);
+      insertBlocks(
+        tx,
+        [{ children: columns, type: 'columnGroup' }],
+        current ? current.key : point(tx.state.doc.size())
+      );
     });
   };
 
   const setSelectedAudience = (
     patch: { channels?: EmailPressAudienceChannels; minTier?: string } | null
   ) => {
-    const selection = selectionGet(editor);
-    if (!selection) return;
-    const blockIndex = selection.anchor.path[0] ?? 0;
-    const blockPath = [blockIndex];
-    const currentBlock = valueGet(editor).children[blockIndex] as
-      | { audience?: EmailPressAudience; type?: string }
-      | undefined;
-    if (currentBlock?.type === PAYWALL_TYPE) return;
+    const current = blockOf(editor);
+    if (!current || current.node.type === PAYWALL_TYPE) return;
+    const prevAudience = isEmailPressAudience(current.node.audience)
+      ? current.node.audience
+      : undefined;
     editor.update((tx) => {
       if (patch === null) {
-        nodesUnset(tx, 'audience', { at: blockPath });
+        setProps(tx, current.key, { audience: null });
       } else {
         const merged: EmailPressAudience = {
-          ...currentBlock?.audience,
+          ...prevAudience,
           ...patch,
         };
-        nodesSet(tx, { audience: merged }, { at: blockPath });
+        setProps(tx, current.key, { audience: merged });
       }
     });
   };
 
   const insertPaywall = () => {
     editor.update((tx) => {
-      nodesInsert(tx, createPaywallNode());
+      const current = blockOf(tx);
+      insertBlocks(
+        tx,
+        [createPaywallNode()],
+        current ? current.key : point(tx.state.doc.size())
+      );
     });
   };
 
   const insertCta = () => {
     editor.update((tx) => {
-      nodesInsert(tx, createCtaButtonNode());
+      const current = blockOf(tx);
+      insertBlocks(
+        tx,
+        [createCtaButtonNode()],
+        current ? current.key : point(tx.state.doc.size())
+      );
     });
   };
 
@@ -815,7 +727,7 @@ export function EmailPressPreviewPanel({
 }: Readonly<{
   canonicalUrl?: string;
   className?: string;
-  document: EditorDocumentValue;
+  document: DocumentJSON;
   footerAddress?: string;
   onTierChange?: (tier: 'free' | 'paid' | 'public') => void;
   publicationName: string;

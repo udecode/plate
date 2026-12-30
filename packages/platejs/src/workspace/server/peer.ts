@@ -1,4 +1,4 @@
-import type { DocumentValue } from '../../core';
+import type { DocumentJSON } from '../../core';
 import type {
   DocId,
   DocSummary,
@@ -47,7 +47,7 @@ export function createConnectedPeerHandle(params: {
     grant: WorkspaceGrant
   ) => Promise<{
     readonly entry: WorkspaceServerStorageEntry;
-    readonly rawDoc?: DocumentValue;
+    readonly rawDoc?: DocumentJSON;
     readonly rawSummary: DocSummary;
   } | null>;
   readonly peerId: string;

@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 import type { FormatExemplar } from '@/registry/components/editor/format-blocks';
 
@@ -22,7 +22,7 @@ const statusLine = (label: string, presetId: string, value: string) => ({
   type: 'paragraph',
 });
 
-export const formatBlocksValue: Value = [
+export const formatBlocksValue: readonly NodeJSON[] = [
   { children: [{ text: FORMAT_SPEC_TITLE }], level: 1, type: 'heading' },
   {
     children: [

@@ -329,10 +329,11 @@ export const materializePropertyGroups = async (
             byPropertyId: Object.freeze(
               Object.fromEntries(
                 request.groups.flatMap((group) =>
-                  group.properties.map(({ key, propertyId }) => [
-                    propertyId,
-                    properties[group.aliasName][key],
-                  ])
+                  group.properties.flatMap(({ key, propertyId }) => {
+                    const resolved = properties[group.aliasName]?.[key];
+
+                    return resolved ? ([[propertyId, resolved]] as const) : [];
+                  })
                 )
               )
             ),

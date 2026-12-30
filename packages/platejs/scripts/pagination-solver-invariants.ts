@@ -4,7 +4,6 @@ import {
   assertCalibration,
   assertReached,
 } from '../../../tooling/scripts/oracle-assertions';
-import { blockFlow, createEditor, definePlugin, indexGet } from '../src/core';
 import type { NodeKey } from '../src/core/types';
 import {
   compilePageChromeBrowserPrintCss,
@@ -16,7 +15,11 @@ import {
   estimateBlockHeight,
   measureWeightedTextUnits,
 } from '../src/pagination/estimate';
-import { resolveContributedPaginationFlow } from '../src/pagination/footnote-host';
+import {
+  type PagedFlowBlockHint,
+  paginationFlowSource,
+  resolveContributedPaginationFlow,
+} from '../src/pagination/footnote-host';
 import {
   buildSnapshotFromSliceState,
   solveLayoutToSliceState,
@@ -35,6 +38,13 @@ import { createFragmentPort } from '../src/subpaths/pagination/react/fragment-po
 import { createSolverBlockPlacer } from '../src/subpaths/pagination/react/placer';
 import { createIdleSettlementController } from '../src/subpaths/pagination/react/settle';
 import { sameLayoutIntrospector } from '../src/subpaths/pagination/react/stores';
+import {
+  allBlocks,
+  createEditor,
+  definePlugin,
+  HeadingPlugin,
+  ParagraphPlugin,
+} from '../src/subpaths/root';
 
 const light = process.argv.includes('--light');
 
@@ -637,7 +647,7 @@ function runInv3(): void {
   );
 
   console.log(
-    '[PASS] PAG-INV-3 pushed multi-page tables + checkpoint resume + multi-column margins'
+    '[PASS] [PAG-02] [PAG-09] PAG-INV-3 pushed multi-page tables + checkpoint resume + multi-column margins'
   );
 }
 
@@ -901,7 +911,6 @@ async function runInv7(): Promise<void> {
   }
 
   // 3. DOCX round-trip parity: w:cantSplit on table rows + pageBreakAfter on paragraphs
-  const { ParagraphPlugin } = await import('../src/core');
   const { PageFlowPlugin } =
     await import('../src/features/basic-styles/page-flow');
   const { TablePlugin } = await import('../src/features/table');
@@ -1418,24 +1427,30 @@ runInv10();
 // PAG-INV-11: Third-eye P0 regressions (blockFlow memoization + real blocks, CSS cut collision / <ol>,
 // ensureSettled sync flush + concurrent abort isolation, Typst cyclic footnotes, CSS Paged Media footnote fallback, DOCX pageBreakAfter)
 async function runInv11(): Promise<void> {
-  // 1. P0 #3: blockFlow adapter reads live editor blocks via childrenGet/nodeKey and preserves WeakMap identity
+  // 1. P0 #3: paginationFlowSource adapter reads live editor blocks via allBlocks and preserves WeakMap identity
   const bfPlugin = definePlugin({
     build: () => [
-      blockFlow.of({
-        flowOf: (node) =>
-          (node as { type?: string }).type === 'h2'
-            ? { keepWithNext: true }
-            : undefined,
+      paginationFlowSource.provide({
+        compute: (ed) => {
+          const blocks = new Map<string, PagedFlowBlockHint>();
+          for (const block of allBlocks(ed)) {
+            if (block.node.type === 'heading' && block.node.level === 2) {
+              blocks.set(block.key, { keepWithNext: true });
+            }
+          }
+          return { blocks };
+        },
+        name: 'inv11-bf',
       }),
     ],
     key: 'inv11-bf',
   });
   const editor = createEditor({
     initialValue: [
-      { children: [{ text: 'Ch 1' }], type: 'h2' },
-      { children: [{ text: 'Body' }], type: 'p' },
+      { children: [{ text: 'Ch 1' }], level: 2, type: 'heading' },
+      { children: [{ text: 'Body' }], type: 'paragraph' },
     ],
-    plugins: [bfPlugin],
+    plugins: [ParagraphPlugin, HeadingPlugin, bfPlugin],
   });
   const idxA = resolveContributedPaginationFlow(editor);
   const idxB = resolveContributedPaginationFlow(editor);
@@ -1444,10 +1459,10 @@ async function runInv11(): Promise<void> {
       'PAG-INV-11[1] resolveContributedPaginationFlow lost stable WeakMap identity'
     );
   }
-  const snap = indexGet(editor, idxA);
+  const snap = idxA.compute(editor);
   if (!snap || snap.blocks.size !== 1) {
     throw new Error(
-      `PAG-INV-11[1] blockFlow resolved ${snap?.blocks.size ?? 0} blocks (expected 1)`
+      `PAG-INV-11[1] paginationFlowSource resolved ${snap?.blocks.size ?? 0} blocks (expected 1)`
     );
   }
 
@@ -1553,7 +1568,6 @@ async function runInv11(): Promise<void> {
   }
 
   // 4. P0 #7b: DOCX pageBreakAfter round-trips without injecting literal '\n'
-  const { ParagraphPlugin } = await import('../src/core');
   const { PageFlowPlugin } =
     await import('../src/features/basic-styles/page-flow');
   const docxEditor = createEditor({
@@ -1831,7 +1845,7 @@ async function runInv13(): Promise<void> {
   }
 
   console.log(
-    '[PASS] PAG-INV-13 11 paper presets + multi-col geometry/separators + tall row cellSplits vs cantSplit + link-to-previous + multi-section @page'
+    '[PASS] [PAG-07] PAG-INV-13 11 paper presets + multi-col geometry/separators + tall row cellSplits vs cantSplit + link-to-previous + multi-section @page'
   );
 }
 

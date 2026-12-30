@@ -1,7 +1,6 @@
 'use client';
 
 import { cn } from 'cn';
-import { useComposedRef } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -21,6 +20,22 @@ import {
   handleRadixMenuCloseAutoFocus,
   outsideFinalFocus,
 } from '@/registry/components/editor/menu-close-focus';
+
+function useComposedRef<T>(
+  ...refs: Array<React.Ref<T> | undefined>
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      for (const ref of refs) {
+        if (!ref) continue;
+        if (typeof ref === 'function') ref(node);
+        else ref.current = node;
+      }
+    },
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- refs tuple matches caller arity
+    refs
+  );
+}
 
 export {
   ContextMenuGroup,

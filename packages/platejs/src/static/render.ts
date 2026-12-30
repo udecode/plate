@@ -1,36 +1,27 @@
 import {
-  BLOCK_PHRASING_TAGS,
-  type HtmlRenderSpec,
-  isPlainTextLeaf,
-  LEAF_MARK_TAGS,
-} from '../core/dom-html-shared';
-import { editOnly } from '../core/edit-only';
-import type { Editor } from '../core/editor-types';
-import { facet, type Plugin } from '../core/facet';
-import {
   contributionFacet,
   decorationFacet,
+  type DocumentJSON,
   domElementSpecFacet,
   domLeafSpecFacet,
-  editOnlyFacet,
+  type DOMSpec,
+  type Editor,
+  facet,
   injectFacet,
-  renderStaticFacet,
-  slotFacet,
-} from '../core/facets';
-import { isObj, isString } from '../core/plugin-utils';
-import { AuthoredPolicyPort } from '../core/ports';
-import * as RS from '../core/render-spec';
-import { escapeHtmlAttr, escapeHtmlText } from '../core/render-values';
-import { EditorSchemaValidationError } from '../core/schema';
-import {
-  type Descendant,
-  type DocumentValue,
   isElementNode,
   isTextNode,
+  type NodeJSON,
   type NodeKey,
-  type Path,
+  type Plugin,
+  renderStaticFacet,
+  reviewFacet,
+  type ReviewSource,
   type TextNode,
-} from '../core/types';
+} from '../core';
+import { isObj, isString } from '../core/plugin-utils';
+import { escapeHtmlAttr, escapeHtmlText } from '../core/render-values';
+import type { HtmlRenderSpec } from '../html/engine/render';
+import * as RS from '../html/engine/spec';
 import { sanitizeHtmlFragment, serializeHtmlAttrs } from '../html/engine/write';
 import {
   collectStaticPendingMedia,
@@ -41,6 +32,7 @@ import {
 import {
   createStaticDecorateNode,
   createStaticDecorateTextLeaf,
+  type LeafDecorationSpan,
   renderStaticDecoratedHtml,
 } from './decorate';
 import {
@@ -53,6 +45,7 @@ import {
   compileStaticKit,
   createStaticNodeKeyResolver,
   createStaticReadEditor,
+  EditorSchemaValidationError,
   emptyStaticCompilation,
   isLiveEditor,
   isReactHookContextError,
@@ -68,6 +61,7 @@ import {
   type StaticKit,
   staticKitFromEditor,
   staticRender,
+  staticRootOf,
   staticSources,
   staticView,
   stripEditOnlyInjects,
@@ -83,8 +77,14 @@ import type {
   SerializeStaticOptions,
   StaticHtmlDiagnostic,
   StaticHtmlResult,
+  StaticPath,
   StaticReactElement,
 } from './types';
+
+type Descendant = NodeJSON;
+type DocumentValue = DocumentJSON;
+type Path = StaticPath;
+const { BLOCK_PHRASING_TAGS, isPlainTextLeaf, LEAF_MARK_TAGS } = RS;
 
 interface HeadlessOpts {
   readonly domSpec?: HtmlRenderSpec;
@@ -106,16 +106,14 @@ function renderHeadlessLeaf(
   const raw = leaf.text;
   const { domSpec, includeEditorAttrs, kit } = opts;
   const plugins = kit?.plugins;
-  const schema = kit?.schema;
-  const leafFns = plugins?.getFacet(domLeafSpecFacet) ?? [];
+  const leafDrawMap = plugins?.getFacet(domLeafSpecFacet);
   const deco = domSpec?.decorateTextLeaf?.(leaf, path);
   let inner =
     deco?.length && domSpec?.renderText
       ? domSpec.renderText(raw, deco, new Set())
       : escapeHtmlText(raw);
-  const hasCustom = Boolean(domSpec?.leaf || leafFns.length);
-  const hasInject = Boolean(plugins?.getFacet(injectFacet).length);
-  if (isPlainTextLeaf(leaf) && !hasCustom && !hasInject) {
+  const hasCustom = Boolean(domSpec?.leaf || leafDrawMap?.size);
+  if (isPlainTextLeaf(leaf) && !hasCustom) {
     if (!includeEditorAttrs) return inner;
     const key = opts.resolveKey?.(leaf);
     const kAttr =
@@ -128,41 +126,30 @@ function renderHeadlessLeaf(
   for (const k of ['color', 'backgroundColor'] as const) {
     if (isString(leaf[k])) (style ??= {})[k] = leaf[k];
   }
-  let customAttrs: Record<string, string | undefined> | undefined;
-  let customClass = '';
   const tags: Array<{ attrs: string; tag: string }> = [];
   const seen = new Set<string>();
-  for (const fn of domSpec?.leaf ? [domSpec.leaf, ...leafFns] : leafFns) {
-    const sp = fn(leaf, leaf, path, opts.readOnly ?? true);
-    for (const t of sp.tags ?? []) {
-      const safe = RS.sanitizeTag(isString(t) ? t : t.tag, 'span');
+  if (leafDrawMap) {
+    for (const [markName, { renderer }] of leafDrawMap) {
+      const val = leaf[markName];
+      if (val === undefined || val === null || val === false) continue;
+      const drawn = renderer(val, leaf);
+      if (!drawn) continue;
+      const safe = RS.sanitizeTag(drawn.tag, 'span');
       if (!RS.VOID_TAGS.has(safe) && !seen.has(safe)) {
         seen.add(safe);
-        tags.push({
-          attrs: isString(t)
-            ? ''
-            : serializeHtmlAttrs(t.attrs, t.className, t.style),
-          tag: safe,
-        });
+        tags.push({ attrs: serializeHtmlAttrs(drawn.attrs), tag: safe });
       }
     }
-    if (sp.attrs) customAttrs = Object.assign(customAttrs ?? {}, sp.attrs);
-    customClass = RS.joinCls(customClass, sp.className);
-    if (sp.style) style = Object.assign(style ?? {}, sp.style);
   }
-  if (hasInject && plugins && schema) {
-    const inj = RS.injectProps(
-      { attrs: customAttrs, className: customClass, style },
-      leaf,
-      path,
-      plugins,
-      schema,
-      opts.editor,
-      true
-    );
-    customAttrs = inj.attrs ?? customAttrs;
-    customClass = inj.className ?? '';
-    style = inj.style ?? style;
+  if (domSpec?.leaf) {
+    const drawn = domSpec.leaf(leaf, leaf, path, opts.readOnly ?? true);
+    if (drawn) {
+      const safe = RS.sanitizeTag(drawn.tag, 'span');
+      if (!RS.VOID_TAGS.has(safe) && !seen.has(safe)) {
+        seen.add(safe);
+        tags.push({ attrs: serializeHtmlAttrs(drawn.attrs), tag: safe });
+      }
+    }
   }
   for (let i = LEAF_MARK_TAGS.length - 1; i >= 0; i -= 1) {
     const [k, tag] = LEAF_MARK_TAGS[i];
@@ -188,10 +175,10 @@ function renderHeadlessLeaf(
   for (const { attrs, tag } of tags) {
     inner = `<${tag}${attrs}>${inner}</${tag}>`;
   }
-  if (style || customAttrs || customClass) {
+  if (style) {
     inner = `<span${serializeHtmlAttrs(
-      customAttrs,
-      customClass || undefined,
+      undefined,
+      undefined,
       style,
       includeEditorAttrs ? { 'data-editor-leaf': 'true' } : undefined
     )}>${inner}</span>`;
@@ -223,36 +210,28 @@ function renderHeadlessNode(
       typeof node.alt === 'string' && node.alt ? node.alt : remoteUrl;
     return `<span data-inert-remote-media="true" data-inert-src="${escapeHtmlAttr(remoteUrl)}" data-node-type="${escapeHtmlAttr(node.type)}">${escapeHtmlText(label)}</span>`;
   }
-  const kitFn =
-    plugins && editOnly(plugins.getFacet(editOnlyFacet), node.type, 'render')
-      ? undefined
-      : plugins?.getFacet(domElementSpecFacet).get(node.type);
-  const base =
-    (domSpec?.element ?? kitFn)?.(node, path) ??
+  const ownDraw = plugins?.getFacet(domElementSpecFacet).get(node.type);
+  const base: DOMSpec =
+    domSpec?.element?.(node, path) ??
+    ownDraw?.renderer(node) ??
     RS.defaultElementSpec(node, {
       includeEditorAttrs,
       insideInline,
       schema,
     });
-  const spec =
-    plugins?.getFacet(injectFacet).length && schema
-      ? RS.applyInjectsToSpec(
-          base,
-          node,
-          path,
-          plugins,
-          schema,
-          opts.editor,
-          true
-        )
-      : base;
-  const fb = insideInline || schema?.isInline(node.type) ? 'span' : 'div';
+  const spec = (plugins?.getFacet(injectFacet) ?? []).reduce<DOMSpec>(
+    (acc, change) => change(node, acc),
+    base
+  );
+  const nodeIsInline = schema?.nodes.get(node.type)?.inline === true;
+  const nodeIsVoid = schema?.nodes.get(node.type)?.void === true;
+  const fb = insideInline || nodeIsInline ? 'span' : 'div';
   const tag = RS.sanitizeTag(spec.tag, fb);
   const childInline =
     insideInline ||
     BLOCK_PHRASING_TAGS.has(tag) ||
     RS.INLINE_CONTENT_TAGS.has(tag) ||
-    schema?.isInline(node.type) === true;
+    nodeIsInline;
   const kids = node.children
     .map((c, i) => renderHeadlessNode(c, [...path, i], opts, childInline))
     .join('');
@@ -269,13 +248,12 @@ function renderHeadlessNode(
   }
 
   const key = includeEditorAttrs ? opts.resolveKey?.(node) : undefined;
-  const isVoid = spec.void === true || schema?.isVoid(node.type) === true;
   const prot: Record<string, string | undefined> | undefined =
     includeEditorAttrs
       ? {
           'data-editor-node': 'element',
           ...(key != null && { 'data-editor-node-key': String(key) }),
-          ...(isVoid && { 'data-editor-void': 'true' }),
+          ...(nodeIsVoid && { 'data-editor-void': 'true' }),
           'data-node-type': node.type,
         }
       : undefined;
@@ -284,22 +262,11 @@ function renderHeadlessNode(
     const safeHref = RS.sanitizeUrl(node.url);
     if (safeHref !== null) extraAttrs.href = safeHref;
   }
-  const attrs = serializeHtmlAttrs(
-    extraAttrs,
-    spec.className,
-    spec.style,
-    prot,
-    { inertRemoteMedia }
-  );
+  const attrs = serializeHtmlAttrs(extraAttrs, undefined, undefined, prot, {
+    inertRemoteMedia,
+  });
   if (RS.VOID_TAGS.has(tag)) return `<${tag}${attrs}>`;
-  let inner = kids;
-  for (const w of [...(spec.wrappers ?? [])].reverse()) {
-    const wTag = RS.sanitizeTag(w.tag, 'div');
-    if (!RS.VOID_TAGS.has(wTag)) {
-      inner = `<${wTag}${serializeHtmlAttrs(w.attrs, w.className, w.style, undefined, { inertRemoteMedia })}>${inner}</${wTag}>`;
-    }
-  }
-  return `<${tag}${attrs}>${inner}</${tag}>`;
+  return `<${tag}${attrs}>${kids}</${tag}>`;
 }
 
 function serializeStaticHeadless(
@@ -324,10 +291,10 @@ function serializeStaticHeadless(
     docForRead = readEditorDoc(source);
     nodes = readEditorRootNodes(source, options.root);
     kit ??= staticKitFromEditor(source);
-    readOnly ??= source.state.readOnly;
+    readOnly ??= source.readOnly;
     if (options.includeEditorAttrs && !resolveKey) {
       resolveKey = (n) =>
-        readEditorNodeKey(source, n) ?? (0 as unknown as NodeKey);
+        readEditorNodeKey(source, n) ?? (`static_0` as NodeKey);
     }
   } else {
     docForRead = source as DocumentValue;
@@ -340,21 +307,35 @@ function serializeStaticHeadless(
     options.presentation,
     kit
   );
-  const wrapSlots = kit?.plugins.getFacet(slotFacet).get('wrapNodeChildren');
   const staticKit = stripEditOnlyInjects(kit);
   const markConfigs = collectMarkConfigs(staticKit);
   const inertRemoteMedia = options.inertRemoteMedia === true;
 
-  if (!componentRenderers.size && !wrapSlots?.length && !markConfigs.size) {
-    const staticDecorateTextLeaf = createStaticDecorateTextLeaf(editorRef, kit);
-    const staticDecorateNode = createStaticDecorateNode(editorRef, kit);
+  if (!componentRenderers.size && !markConfigs.size) {
+    const staticDecorateTextLeaf = createStaticDecorateTextLeaf(
+      editorRef,
+      kit,
+      undefined,
+      options.root
+    );
+    const staticDecorateNode = createStaticDecorateNode(
+      editorRef,
+      kit,
+      undefined,
+      options.root
+    );
     const domSpec: HtmlRenderSpec | undefined =
       staticDecorateTextLeaf || staticDecorateNode
         ? {
             ...(staticDecorateTextLeaf
               ? {
                   decorateTextLeaf: staticDecorateTextLeaf,
-                  renderText: renderStaticDecoratedHtml,
+                  renderText: (raw, decos, seen) =>
+                    renderStaticDecoratedHtml(
+                      raw,
+                      decos as readonly LeafDecorationSpan[],
+                      seen
+                    ),
                 }
               : {}),
             ...(staticDecorateNode
@@ -365,7 +346,7 @@ function serializeStaticHeadless(
                       el,
                       includeEditorAttrs: options.includeEditorAttrs === true,
                       insideInline: Boolean(
-                        staticKit?.schema.isInline(el.type)
+                        staticKit?.schema.nodes.get(el.type)?.inline
                       ),
                       kit: staticKit,
                       nodeDeco: staticDecorateNode(el, path),
@@ -435,7 +416,7 @@ export function EditorStatic({
   if (fragment && docProp) {
     throw new TypeError('Pass either fragment or document');
   }
-  const rootName = root ?? editor?.state?.root ?? 'main';
+  const rootName = root ?? staticRootOf(editor);
   let activeKit =
     (kitProp as StaticKit | undefined) ??
     (editor ? staticKitFromEditor(editor) : undefined);
@@ -478,8 +459,8 @@ export function EditorStatic({
     className: drawingKit ? 'editor-editor' : undefined,
   };
   if (drawingKit) {
-    for (const key of drawingKit.plugins.pluginOrder) {
-      if (drawingKit.plugins.pluginOptions.get(key)?.enabled !== false) {
+    for (const key of drawingKit.plugins.keys) {
+      if (drawingKit.plugins.options.get(key)?.enabled !== false) {
         mergeAttributes(
           contentAttrs,
           staticRender(drawingKit.plugins, key).contentAttributes
@@ -575,37 +556,18 @@ function findMissingPresentation(
   };
   scan(doc.children);
   for (const root of Object.values(doc.roots ?? {})) scan(root);
-  const editOnlyParts = plugins.getFacet(editOnlyFacet);
   const components = staticComponents(plugins);
-  const slots = plugins.getFacet(slotFacet);
   const peerComponents = peers ? staticComponents(peers.plugins) : undefined;
-  const peerSlots = peers?.plugins.getFacet(slotFacet);
 
-  return [...plugins.pluginOrder]
+  return [...plugins.keys]
     .filter((key) => {
-      const given = plugins.pluginOptions.get(key)?.type;
+      const given = plugins.options.get(key)?.type;
       const names = [key, typeof given === 'string' ? given : key];
-      const lacksComponent =
-        !editOnly(editOnlyParts, key, 'component') &&
+      return (
         names.some((name) => used.has(name)) &&
         names.some((name) => components.has(name)) &&
-        !names.some((name) => peerComponents?.has(name));
-      const lacksSlot =
-        !editOnly(editOnlyParts, key, 'slots') &&
-        ['afterNodeChildren', 'wrapNodeChildren'].some(
-          (name) =>
-            slots.get(name)?.some(({ pluginKey }) => pluginKey === key) &&
-            !(
-              peers?.plugins.pluginKeys.has(key) &&
-              peerSlots
-                ?.get(name)
-                ?.some(
-                  ({ component, pluginKey }) =>
-                    pluginKey === key && typeof component === 'function'
-                )
-            )
-        );
-      return lacksComponent || lacksSlot;
+        !names.some((name) => peerComponents?.has(name))
+      );
     })
     .map((key) => ({
       code: 'missing-static-presentation',
@@ -638,7 +600,30 @@ function renderStaticHtmlSync(
       : (effectiveSource as DocumentValue);
 
   if (effectiveKit && !live) validateStaticDocument(effectiveKit, resolvedDoc);
-  const hasPending = hasPendingAuthoredSuggestions(resolvedDoc);
+  const sourceEditor = live ? source : undefined;
+  const reviewSource = sourceEditor
+    ? (sourceEditor.plugins.getFacet(reviewFacet) ??
+      (sourceEditor.plugins
+        .getFacet(contributionFacet)
+        .find(({ id }) => id === 'authored.changes')?.value as
+        | ReviewSource
+        | undefined))
+    : undefined;
+  const liveLedger =
+    sourceEditor && reviewSource
+      ? reviewSource(sourceEditor)?.ledger
+      : undefined;
+  let hasLedgerPending = false;
+  if (liveLedger) {
+    for (const proposal of liveLedger.proposals()) {
+      if (proposal.status === 'pending' && proposal.changes.length > 0) {
+        hasLedgerPending = true;
+        break;
+      }
+    }
+  }
+  const hasPending =
+    hasPendingAuthoredSuggestions(resolvedDoc) || hasLedgerPending;
   const proj =
     options?.projection === 'accepted'
       ? 'accepted'
@@ -650,23 +635,26 @@ function renderStaticHtmlSync(
       'renderStaticHtml requires an explicit projection ("accepted" or "proposed") when the document has pending authored suggestions.'
     );
   }
-  const sourceEditor = live ? source : undefined;
   if (proj) {
     if (typeof options?.projectDocument === 'function') {
       effectiveSource = options.projectDocument(resolvedDoc, proj);
+    } else if (liveLedger && hasLedgerPending) {
+      effectiveSource = liveLedger
+        .project({ kind: proj === 'proposed' ? 'proposed' : 'base' })
+        .doc.toJSON();
     } else {
-      const port = sourceEditor?.getPort?.(AuthoredPolicyPort);
-      const projected = port?.project?.(resolvedDoc, proj);
-      effectiveSource =
-        projected && !hasPendingAuthoredSuggestions(projected)
-          ? projected
-          : projectStaticInlineAuthoredDoc(projected ?? resolvedDoc, proj);
+      effectiveSource = projectStaticInlineAuthoredDoc(resolvedDoc, proj);
     }
   }
 
   const pendingMediaMap =
     proj === 'proposed'
-      ? collectStaticPendingMedia(sourceEditor, resolvedDoc, effectiveKit)
+      ? collectStaticPendingMedia(
+          sourceEditor,
+          resolvedDoc,
+          effectiveKit,
+          liveLedger
+        )
       : null;
   const diagnostics: StaticHtmlDiagnostic[] = [];
   if (hasPending && proj) {
@@ -685,23 +673,22 @@ function renderStaticHtmlSync(
     );
   }
 
-  const effSlots = effectiveKit?.plugins.getFacet(slotFacet);
   const effComps = effectiveKit
     ? staticComponents(effectiveKit.plugins)
     : undefined;
   const effDecor = effectiveKit?.plugins.getFacet(decorationFacet);
   const effRenderStatic = effectiveKit?.plugins.getFacet(renderStaticFacet);
   const rich =
-    effectiveKit?.plugins.pluginKeys.has('paragraphBorder') ||
+    effectiveKit?.plugins.keys.has('paragraphBorder') ||
     options?.presentation !== undefined ||
     options?.props !== undefined ||
     Boolean(effComps?.size) ||
     Boolean(effDecor?.length) ||
-    effectiveKit?.plugins.pluginOrder.some(
-      (k) => Object.keys(staticRender(effectiveKit.plugins, k)).length > 0
-    ) ||
-    effSlots?.has('wrapNodeChildren') ||
-    effSlots?.has('afterNodeChildren');
+    [...(effectiveKit?.plugins.keys ?? [])].some(
+      (k) =>
+        effectiveKit &&
+        Object.keys(staticRender(effectiveKit.plugins, k)).length > 0
+    );
 
   const peerComps = peers ? staticComponents(peers.plugins) : undefined;
   const component =

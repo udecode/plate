@@ -1,17 +1,20 @@
 import {
-  childrenGet,
-  type DocumentValue,
+  byId,
+  type DocumentJSON,
   type Editor,
   type ElementNode,
+  insertSlice,
   isElementNode,
   isTextNode,
-  nodeNodes,
-  nodesById,
-  nodesInsert,
-  nodesRemove,
-  nodesSet,
-  selectionGet,
-  selectionSet,
+  type Json,
+  type NodeJSON,
+  nodeOf,
+  removeNode,
+  select,
+  selectionOf,
+  setProps,
+  sliceOf,
+  valueOf,
 } from 'platejs';
 import {
   type InkBrush,
@@ -145,7 +148,8 @@ export const outlineText = (ed: Editor, target: TextTarget) =>
   measureText(ed, target)?.segmentBoxes ?? [];
 
 const lineRangesOf = (ed: Editor, { blockId, text }: TextTarget) => {
-  const block = nodesById(ed, blockId)?.node;
+  const key = byId(ed, blockId);
+  const block = key ? nodeOf(ed, key) : null;
   const anchor = measureText(ed, { blockId, text });
   if (!anchor?.lineBoxes || !isElementNode(block)) return [];
   // Ink offsets count an inline pocket as one character.
@@ -200,7 +204,7 @@ export const paintSeedMarks = (ed: Editor): boolean => {
   const pen = { ...D.PEN_BRUSH, size: 2 };
   const amber = { color: '#f59e0b', opacity: 0.32, size: 14 };
   if (lineRangesOf(ed, p1).length === 0) return false;
-  ed.update({ history: 'skip' }, (tx) => inkRemove(tx, stale));
+  ed.update((tx) => inkRemove(tx, stale), { save: false });
   seededMarkIds.set(ed, [
     ...addMark(ed, p1, pen, wave(24, 0.94, 0.04, 0.58), 'skip'),
     ...addMark(ed, p3, amber, undefined, 'skip'),
@@ -213,27 +217,46 @@ export const highlightProgramTarget = (ed: Editor, id: string) => {
   if (card) addMark(ed, card, D.PROGRAM_HIGHLIGHTERS[card.kind]);
 };
 
-export const collectSpaceInkPockets = (value: DocumentValue) =>
-  [...nodeNodes(value)].map(([node]) => node).filter(isSpaceInkPocket);
+const walkNodes = (
+  nodes: readonly NodeJSON[],
+  out: NodeJSON[] = []
+): NodeJSON[] => {
+  for (const node of nodes) {
+    out.push(node);
+    if (isElementNode(node)) walkNodes(node.children, out);
+  }
+  return out;
+};
+
+export const collectSpaceInkPockets = (
+  value: DocumentJSON
+): readonly D.SpaceInkPocketElementNode[] =>
+  walkNodes(value.children).filter(
+    isSpaceInkPocket
+  ) as unknown as readonly D.SpaceInkPocketElementNode[];
 
 export const updateSpaceInkPocket = (
   ed: Editor,
   pocketId: string,
   patch: Partial<D.SpaceInkPocketElementNode>
 ) => {
-  const at = nodesById(ed, pocketId)?.path;
-  if (at) ed.update((tx) => nodesSet(tx, patch, { at }));
-  return Boolean(at);
+  const key = byId(ed, pocketId);
+  if (key) {
+    ed.update((tx) =>
+      setProps(tx, key, patch as unknown as Readonly<Record<string, Json>>)
+    );
+  }
+  return Boolean(key);
 };
 
 export const removeSpaceInkPocket = (ed: Editor, pocketId: string) => {
-  const at = nodesById(ed, pocketId)?.path;
-  if (at) ed.update((tx) => nodesRemove(tx, { at }));
-  return Boolean(at);
+  const key = byId(ed, pocketId);
+  if (key) ed.update((tx) => removeNode(tx, key));
+  return Boolean(key);
 };
 
 const proseBlocks = (ed: Editor) =>
-  childrenGet(ed).filter(
+  valueOf(ed).children.filter(
     (block): block is ElementNode & { id: string } =>
       isElementNode(block) &&
       block.type === 'paragraph' &&
@@ -267,7 +290,7 @@ const partingPoint = (ed: Editor, layout: D.PocketLayout, blockId: string) => {
   const stop = leaf.text.search(/[.?!] \S/);
   return {
     offset: stop === -1 ? leaf.text.length : stop + 2,
-    path: [childrenGet(ed).indexOf(block), index],
+    path: [valueOf(ed).children.indexOf(block), index],
   };
 };
 
@@ -277,11 +300,16 @@ export function insertSpaceInkPocket(
   coldBlockId = 'spaceink-p1'
 ) {
   const id = `pocket-user-${Date.now()}`;
-  const cold = selectionGet(ed) === null;
+  const cold = selectionOf(ed) === null;
   const at = cold ? partingPoint(ed, layout, coldBlockId) : undefined;
   ed.update((tx) => {
-    nodesInsert(tx, D.createPocket(id, layout), at && { at });
-    if (cold) selectionSet(tx, null);
+    const pt = at ? tx.state.doc.point(at.path, at.offset) : null;
+    insertSlice(
+      tx,
+      sliceOf([D.createPocket(id, layout) as unknown as NodeJSON]),
+      pt ? { anchor: pt, focus: pt } : undefined
+    );
+    if (cold) select(tx, null);
   });
   return id;
 }

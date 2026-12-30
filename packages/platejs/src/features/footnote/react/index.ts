@@ -3,43 +3,37 @@ import React, {
   type ReactElement,
   useCallback,
   useEffect,
-  useLayoutEffect,
-  useMemo,
   useRef,
   useSyncExternalStore,
 } from 'react';
 
 import {
+  caretInto,
+  definePlugin,
+  type Editor,
+  elementOf,
   type ElementNode,
+  findAbove,
   getPluginStore,
-  hasPlugin,
   isElementNode,
-  isTextNode,
   keymap,
   type NodeKey,
-  type Path,
-  pluginOptions,
-  childrenGet,
+  point,
+  rangeOf,
+  select,
+  selectionOf,
+} from '../../../core';
+import {
+  blurEditor,
   focusEditor,
-  getEditableElement,
-  getEditorRootElement,
-  isEditorViewing,
-  nodeGet,
-  nodeKey,
   resolveDOMNode,
   scrollEditorIntoView,
-  selectionGet,
-} from '../../../core';
-import { getMountedViewsForEditor } from '../../../dom/drag-registry';
-import {
-  adjustVirtualHideSuppress,
-  clearDOMSelection,
-} from '../../../dom/selection-writes';
+} from '../../../dom';
 import {
   FootnotePlugin as CoreFootnotePlugin,
-  clearPendingPagedFootnoteFocus,
-  createPageFootnotesLens,
+  FootnoteDefinitionPlugin,
   footnoteDefinition,
+  footnoteDefinitions,
   footnoteInsert,
   footnoteLabel,
   footnoteNextRef,
@@ -49,43 +43,19 @@ import {
   formatFootnoteOrdinal,
   getPagedFootnoteHostEditor,
   getPagedFootnoteOrdinals,
-  getPendingPagedFootnoteFocus,
   getProjectedFootnoteTarget,
-  isPagedFootnoteHostActive,
   type PagedFootnoteRenderContext,
   paginationFlowSource,
   paginationFootnotesRenderer,
-  registerPagedFootnoteHostLink,
-  registerProjectedFootnoteTargets,
-  setPendingPagedFootnoteFocus,
   subscribePagedFootnoteOrdinals,
 } from '../../../features/footnote';
-import type {
-  LayoutIntrospector,
-  PageLayoutPage,
-  PagePlacedFootnote,
-  PageRect,
-  PageSectionSettings,
-  PageSettings,
-} from '../../../pagination';
-import {
-  type Editor,
-  EditorRoot,
-  PlateView,
-  type PlateViewProps,
-  useEditor,
-  useEditorReadOnly,
-  useEditorSelector,
-  useModelEditor,
-  useOptionalEditor,
-} from '../../../react/primitives';
-import { withReactExtensions } from '../../../react/react-facets';
-import {
-  navigationFeedbackFlashTarget,
-  NavigationFeedbackPlugin,
-} from '../../../subpaths/navigation/react/feedback';
+import { useEditor, useOptionalEditor } from '../../../react/context';
+import { EditorRoot } from '../../../react/editor-root';
+import { PlateView, type PlateViewProps } from '../../../react/plate-view';
+import { useEditorReadOnly, useEditorSelector } from '../../../react/selectors';
 
-const MAIN_ROOT_KEY = 'main';
+export { FootnoteDefinitionPlugin };
+
 const NOOP = () => {};
 const NOOP_SUBSCRIBE = () => NOOP;
 
@@ -94,43 +64,6 @@ function escapeCssAttrValue(value: string): string {
     return CSS.escape(value);
   }
   return value.replace(/["\\\n\r\f]/gu, '\\$&');
-}
-
-function isLensEditorView(editor: Editor | null | undefined): boolean {
-  if (!editor) return false;
-  const opts = (
-    editor as unknown as {
-      readonly options?: { readonly lens?: unknown };
-    }
-  ).options;
-  return Boolean(opts?.lens && opts.lens !== 'allow-all');
-}
-
-function unwrapModelEditorSafe(editor: Editor | null): Editor | null {
-  let cur = editor;
-  for (let depth = 0; depth < 16 && cur; depth += 1) {
-    const parent = (cur as unknown as { readonly editor?: unknown }).editor;
-    if (typeof parent === 'object' && parent !== null && parent !== cur) {
-      cur = parent as Editor;
-    } else {
-      break;
-    }
-  }
-  return cur;
-}
-
-function resolveFirstTextPath(editor: Editor, basePath: Path): Path {
-  const node = nodeGet(editor, basePath);
-  if (!isElementNode(node)) return basePath;
-  let cur: ElementNode = node;
-  const path = [...basePath];
-  while (cur.children.length > 0) {
-    const first = cur.children[0];
-    path.push(0);
-    if (!isElementNode(first)) return path;
-    cur = first;
-  }
-  return path;
 }
 
 function extractNodeRef(node: ElementNode): string {
@@ -178,15 +111,18 @@ export function resolveFootnoteTargetDOMNode(
   const isEditorArg =
     typeof editorOrId === 'object' &&
     editorOrId !== null &&
-    ('state' in editorOrId || '~state' in editorOrId);
+    'state' in editorOrId;
   if (isEditorArg && key !== undefined) {
     const hostEditor = getPagedFootnoteHostEditor(editorOrId);
     const projected = getProjectedFootnoteTarget(hostEditor, String(key));
     if (projected) {
-      const projectedNode = resolveDOMNode(projected.lensEditor, key);
+      const projectedNode = resolveDOMNode(
+        projected.lensEditor,
+        key as NodeKey
+      );
       if (projectedNode instanceof HTMLElement) return projectedNode;
     }
-    const resolved = resolveDOMNode(hostEditor, key);
+    const resolved = resolveDOMNode(hostEditor, key as NodeKey);
     if (resolved instanceof HTMLElement) return resolved;
   }
   const rawTarget = isEditorArg ? (key ?? '') : editorOrId;
@@ -199,687 +135,22 @@ export function resolveFootnoteTargetDOMNode(
   return document.querySelector(`[data-footnote-def="${escaped}"]`);
 }
 
-type ExitingFootnoteBandState = {
-  timer: ReturnType<typeof setTimeout> | null;
-};
-
-const EXITING_FOOTNOTE_BAND = new WeakMap<Editor, ExitingFootnoteBandState>();
-const EXITING_FOOTNOTE_BAND_MS = 120;
-const ACTIVE_PROJECTED_FOCUS_CLEANUPS = new WeakMap<Editor, Set<() => void>>();
-
-function resolveFootnoteExitKey(editor: Editor): Editor {
-  const host = getPagedFootnoteHostEditor(editor);
-  return unwrapModelEditorSafe(host) ?? host;
-}
-
-function registerProjectedFocusCleanup(
-  editor: Editor,
-  cleanup: () => void
-): () => void {
-  const key = resolveFootnoteExitKey(editor);
-  let set = ACTIVE_PROJECTED_FOCUS_CLEANUPS.get(key);
-  if (!set) {
-    set = new Set();
-    ACTIVE_PROJECTED_FOCUS_CLEANUPS.set(key, set);
-  }
-  set.add(cleanup);
-  return () => {
-    set.delete(cleanup);
-    if (set.size === 0) ACTIVE_PROJECTED_FOCUS_CLEANUPS.delete(key);
-  };
-}
-
-function cancelActiveProjectedFocusCleanups(editor: Editor): void {
-  const key = resolveFootnoteExitKey(editor);
-  const set = ACTIVE_PROJECTED_FOCUS_CLEANUPS.get(key);
-  if (!set) return;
-  for (const cleanup of [...set]) {
-    cleanup();
-  }
-}
-
-function isExitingFootnoteBand(editor: Editor): boolean {
-  return EXITING_FOOTNOTE_BAND.has(resolveFootnoteExitKey(editor));
-}
-
-function clearExitingFootnoteBand(editor: Editor): void {
-  const key = resolveFootnoteExitKey(editor);
-  const existing = EXITING_FOOTNOTE_BAND.get(key);
-  if (existing?.timer !== null && existing?.timer !== undefined) {
-    clearTimeout(existing.timer);
-  }
-  EXITING_FOOTNOTE_BAND.delete(key);
-}
-
-function markExitingFootnoteBand(editor: Editor): void {
-  const key = resolveFootnoteExitKey(editor);
-  cancelActiveProjectedFocusCleanups(key);
-  clearExitingFootnoteBand(key);
-  const state: ExitingFootnoteBandState = { timer: null };
-  EXITING_FOOTNOTE_BAND.set(key, state);
-
-  const scheduleClear = () => {
-    state.timer = setTimeout(() => {
-      if (EXITING_FOOTNOTE_BAND.get(key) === state) {
-        EXITING_FOOTNOTE_BAND.delete(key);
-      }
-    }, EXITING_FOOTNOTE_BAND_MS);
-  };
-
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => {
-      if (EXITING_FOOTNOTE_BAND.get(key) !== state) return;
-      scheduleClear();
-    });
-  } else {
-    scheduleClear();
-  }
-}
-
-function blurActiveProjectedFootnoteBand(): void {
-  if (typeof document === 'undefined') return;
-  const active = document.activeElement;
-  if (!(active instanceof HTMLElement)) return;
-  const band = active.closest('[data-slot="page-footnotes"]');
-  if (!band) return;
-
-  const domSel = active.ownerDocument.getSelection?.();
-  if (
-    domSel &&
-    domSel.rangeCount > 0 &&
-    ((domSel.anchorNode && band.contains(domSel.anchorNode)) ||
-      (domSel.focusNode && band.contains(domSel.focusNode)))
-  ) {
-    clearDOMSelection(domSel);
-  }
-  active.blur();
-}
-
-function mountedFootnoteView(editor: Editor) {
-  const views = getMountedViewsForEditor(editor);
-  const own = views.find((view) => view.editor === editor);
-  if (own) return own;
-  if (!('options' in editor)) return undefined;
-  return views.find((view) => view.editable === getEditableElement(editor));
-}
-
-function isFootnoteHostReadOnly(
-  hostEditor: Editor,
-  explicitReadOnly?: boolean
-): boolean {
-  if (explicitReadOnly === true) return true;
-  if (hostEditor?.state.readOnly || isEditorViewing(hostEditor)) {
-    return true;
-  }
-  const editable =
-    (getEditableElement(hostEditor) as HTMLElement | null | undefined) ??
-    getEditorRootElement(hostEditor);
-  return Boolean(
-    editable &&
-    typeof editable.getAttribute === 'function' &&
-    (editable.getAttribute('aria-readonly') === 'true' ||
-      editable.getAttribute('contenteditable') === 'false' ||
-      editable.contentEditable === 'false')
-  );
-}
-
-type IntraDefinitionSelection = Readonly<{
-  anchorOffset: number;
-  anchorTail: readonly number[];
-  focusOffset: number;
-  focusTail: readonly number[];
-}>;
-
-const resolveHostSelectionInDefinition = (
-  hostEditor: Editor,
-  definitionKey: string
-): IntraDefinitionSelection | null => {
-  const hostEditable =
-    (getEditableElement(hostEditor) as HTMLElement | null | undefined) ??
-    getEditorRootElement(hostEditor);
-  const activeEl = hostEditable?.ownerDocument.activeElement;
-
-  if (!hostEditable || !activeEl || !hostEditable.contains(activeEl)) {
-    return null;
-  }
-
-  const selection = selectionGet(hostEditor);
-  if (!selection || selection.kind !== 'text') return null;
-
-  const anchorTop = selection.anchor.path[0];
-  const focusTop = selection.focus.path[0];
-  if (anchorTop === undefined || anchorTop !== focusTop) return null;
-
-  const rawTopKey = nodeKey(hostEditor, [anchorTop]);
-  const topKey =
-    rawTopKey === null || rawTopKey === undefined ? null : String(rawTopKey);
-  if (topKey !== definitionKey) return null;
-
-  return {
-    anchorOffset: selection.anchor.offset,
-    anchorTail: selection.anchor.path.slice(1),
-    focusOffset: selection.focus.offset,
-    focusTail: selection.focus.path.slice(1),
-  };
-};
-
-interface HostProjectedState {
-  activeDepth: number;
-  prevProjected: unknown;
-}
-
-const HOST_PROJECTED_STATES = new WeakMap<object, HostProjectedState>();
-
-const acquireHostSelectionExportSuppression = (
-  hostEditor: Editor,
-  lensEditor: Editor | null
-): (() => void) => {
-  const hostEditable =
-    (getEditableElement(hostEditor) as HTMLElement | null | undefined) ??
-    getEditorRootElement(hostEditor) ??
-    null;
-  if (hostEditable) {
-    adjustVirtualHideSuppress(hostEditable, 1);
-  }
-
-  const guardHostProjected = hostEditor !== lensEditor;
-  const hostProjectedTarget = hostEditor as unknown as {
-    __projectedViewSelection?: unknown;
-  };
-  let projectedState: HostProjectedState | null = null;
-  if (guardHostProjected) {
-    projectedState = HOST_PROJECTED_STATES.get(hostEditor) ?? {
-      activeDepth: 0,
-      prevProjected: hostProjectedTarget.__projectedViewSelection,
-    };
-    projectedState.activeDepth += 1;
-    HOST_PROJECTED_STATES.set(hostEditor, projectedState);
-    hostProjectedTarget.__projectedViewSelection = {
-      owner: 'footnote:focus-definition',
-    };
-  }
-
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    if (hostEditable) {
-      adjustVirtualHideSuppress(hostEditable, -1);
-    }
-    if (guardHostProjected && projectedState) {
-      projectedState.activeDepth -= 1;
-      if (projectedState.activeDepth <= 0) {
-        hostProjectedTarget.__projectedViewSelection =
-          projectedState.prevProjected;
-        HOST_PROJECTED_STATES.delete(hostEditor);
-      }
-    }
-  };
-};
-
-const withSuppressedHostSelectionExport = <T>(
-  hostEditor: Editor,
-  lensEditor: Editor | null,
-  fn: () => T
-): T => {
-  const release = acquireHostSelectionExportSuppression(hostEditor, lensEditor);
-  try {
-    return fn();
-  } finally {
-    release();
-  }
-};
-
-const focusProjectedDefinition = (
-  lensEditor: Editor,
-  ref: string,
-  definitionKey: string,
-  readOnly: boolean,
-  containerEl: HTMLElement | null,
-  preservedSelection: IntraDefinitionSelection | null = null
-): boolean => {
-  const lensDomRoot =
-    getEditorRootElement(lensEditor) ?? getEditableElement(lensEditor);
-  if (!lensDomRoot) return false;
-
-  const entry = footnoteDefinition(lensEditor, { ref });
-  if (!entry) return false;
-
-  const [, defPath] = entry;
-
-  if (!readOnly) {
-    const hostEditor = getPagedFootnoteHostEditor(lensEditor);
-    const applyLensFocus = () => {
-      focusEditor(lensEditor);
-    };
-    const releaseSuppression = acquireHostSelectionExportSuppression(
-      hostEditor,
-      lensEditor
-    );
-    let committed = false;
-    try {
-      committed = (() => {
-        applyLensFocus();
-
-        const lensTopIndex = defPath[0];
-        let selected = false;
-
-        if (preservedSelection && lensTopIndex !== undefined) {
-          const anchorPath: Path = [
-            lensTopIndex,
-            ...preservedSelection.anchorTail,
-          ];
-          const focusPath: Path = [
-            lensTopIndex,
-            ...preservedSelection.focusTail,
-          ];
-          const anchorNode = nodeGet(lensEditor, anchorPath);
-          const focusNode = nodeGet(lensEditor, focusPath);
-
-          if (
-            isTextNode(anchorNode) &&
-            preservedSelection.anchorOffset <= anchorNode.text.length &&
-            isTextNode(focusNode) &&
-            preservedSelection.focusOffset <= focusNode.text.length
-          ) {
-            const commit = lensEditor.tx(
-              (tx) => {
-                tx.setSelection({
-                  anchor: {
-                    offset: preservedSelection.anchorOffset,
-                    path: anchorPath,
-                  },
-                  focus: {
-                    offset: preservedSelection.focusOffset,
-                    path: focusPath,
-                  },
-                  kind: 'text',
-                });
-              },
-              { origin: 'footnote:focus-definition', save: false }
-            );
-            selected = commit !== null;
-          }
-        }
-
-        if (!selected) {
-          const textPath = resolveFirstTextPath(lensEditor, defPath);
-          const commit = lensEditor.tx(
-            (tx) => {
-              tx.setSelection({
-                anchor: { offset: 0, path: textPath },
-                focus: { offset: 0, path: textPath },
-                kind: 'text',
-              });
-            },
-            { origin: 'footnote:focus-definition', save: false }
-          );
-          if (commit === null) {
-            const curSel = selectionGet(lensEditor);
-            const alreadyAtTarget =
-              curSel?.kind === 'text' &&
-              curSel.anchor.offset === 0 &&
-              curSel.focus.offset === 0 &&
-              curSel.anchor.path.length === textPath.length &&
-              curSel.focus.path.length === textPath.length &&
-              curSel.anchor.path.every((seg, i) => seg === textPath[i]) &&
-              curSel.focus.path.every((seg, i) => seg === textPath[i]);
-            if (!alreadyAtTarget) return false;
-          }
-        }
-
-        return true;
-      })();
-    } catch (error) {
-      releaseSuppression();
-      throw error;
-    }
-    if (!committed) {
-      releaseSuppression();
-      return false;
-    }
-
-    const lensEditable =
-      (getEditableElement(lensEditor) as HTMLElement | null | undefined) ??
-      (lensDomRoot instanceof HTMLElement ? lensDomRoot : null);
-    const ownerDoc = lensEditable?.ownerDocument;
-    const ownerWin = ownerDoc?.defaultView;
-    if (
-      lensEditable &&
-      ownerDoc &&
-      ownerDoc.activeElement !== lensEditable &&
-      !lensEditable.contains(ownerDoc.activeElement)
-    ) {
-      applyLensFocus();
-    }
-    if (lensEditable && ownerDoc && ownerWin) {
-      const hostEditable =
-        (getEditableElement(hostEditor) as HTMLElement | null | undefined) ??
-        getEditorRootElement(hostEditor) ??
-        null;
-      let disarmed = false;
-      let cancelled = false;
-      let releaseFallbackTimer: ReturnType<
-        typeof globalThis.setTimeout
-      > | null = null;
-      let unregisterCleanup: (() => void) | null = null;
-      const finishSuppression = () => {
-        unregisterCleanup?.();
-        unregisterCleanup = null;
-        if (releaseFallbackTimer !== null) {
-          globalThis.clearTimeout(releaseFallbackTimer);
-          releaseFallbackTimer = null;
-        }
-        releaseSuppression();
-      };
-      const disarmListeners = () => {
-        if (disarmed) return;
-        disarmed = true;
-        ownerWin.removeEventListener('mousedown', onNewPointer, true);
-        ownerWin.removeEventListener('mouseup', onPointerDone, true);
-        ownerWin.removeEventListener('click', onPointerDone, true);
-        globalThis.clearTimeout(cleanupTimer);
-      };
-      const cleanup = (releaseNow = true) => {
-        disarmListeners();
-        if (releaseNow) {
-          cancelled = true;
-          finishSuppression();
-        }
-      };
-      const onNewPointer = () => cleanup(true);
-      const refocusIfStolen = () => {
-        if (
-          cancelled ||
-          !lensEditable.isConnected ||
-          isExitingFootnoteBand(hostEditor)
-        ) {
-          cleanup(true);
-          return;
-        }
-        const active = ownerDoc.activeElement;
-        if (active === lensEditable || lensEditable.contains(active)) return;
-        if (
-          active === null ||
-          active === ownerDoc.body ||
-          active === ownerDoc.documentElement ||
-          (hostEditable !== null &&
-            (active === hostEditable || hostEditable.contains(active)))
-        ) {
-          applyLensFocus();
-        }
-      };
-      const onPointerDone = () => {
-        cleanup(false);
-        releaseFallbackTimer = globalThis.setTimeout(() => {
-          releaseFallbackTimer = null;
-          finishSuppression();
-        }, 100);
-        queueMicrotask(() => {
-          refocusIfStolen();
-          ownerWin.requestAnimationFrame(() => {
-            finishSuppression();
-          });
-        });
-      };
-      const cleanupTimer = globalThis.setTimeout(() => cleanup(true), 400);
-      unregisterCleanup = registerProjectedFocusCleanup(hostEditor, () =>
-        cleanup(true)
-      );
-      ownerWin.addEventListener('mousedown', onNewPointer, {
-        capture: true,
-        once: true,
-      });
-      ownerWin.addEventListener('mouseup', onPointerDone, {
-        capture: true,
-        once: true,
-      });
-      ownerWin.addEventListener('click', onPointerDone, {
-        capture: true,
-        once: true,
-      });
-      ownerWin.requestAnimationFrame(refocusIfStolen);
-    } else {
-      releaseSuppression();
-    }
-  }
-
-  const definitionNodeKey = definitionKey as NodeKey;
-  const domNode =
-    (resolveDOMNode(lensEditor, definitionNodeKey) as
-      | HTMLElement
-      | null
-      | undefined) ??
-    (resolveDOMNode(lensEditor, defPath) as HTMLElement | null | undefined) ??
-    containerEl;
-
-  if (domNode && typeof domNode.scrollIntoView === 'function') {
-    domNode.scrollIntoView({ block: 'nearest' });
-  } else {
-    scrollEditorIntoView(lensEditor, defPath);
-  }
-
-  if (hasPlugin(lensEditor, NavigationFeedbackPlugin)) {
-    navigationFeedbackFlashTarget(lensEditor, {
-      key: definitionNodeKey,
-      path: defPath,
-    });
-  }
-
-  return true;
-};
-
 type PagedFootnoteEntry = Readonly<{
-  blockIndex: number;
-  definitionKey: string;
+  definitionKey: NodeKey;
   ref: string;
 }>;
 
 const samePagedEntries = (
   left: readonly PagedFootnoteEntry[],
   right: readonly PagedFootnoteEntry[]
-): boolean => {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    if (
-      left[i].blockIndex !== right[i].blockIndex ||
-      left[i].definitionKey !== right[i].definitionKey ||
-      left[i].ref !== right[i].ref
-    ) {
-      return false;
-    }
-  }
-  return true;
-};
-
-function PagedFootnoteLensBridge({
-  containerRef,
-  entries,
-  hostEditor,
-  readOnly,
-}: Readonly<{
-  containerRef: React.RefObject<HTMLElement | null>;
-  entries: readonly PagedFootnoteEntry[];
-  hostEditor: Editor;
-  readOnly: boolean;
-}>): null {
-  const lensEditor = useEditor();
-  const entriesSignature = entries
-    .map((entry) => `${entry.definitionKey}:${entry.ref}`)
-    .join('\0');
-
-  useLayoutEffect(() => {
-    const definitionKeys = entries.map((entry) => entry.definitionKey);
-    const refByKey = new Map(
-      entries.map((entry) => [entry.definitionKey, entry.ref] as const)
-    );
-    const keySet = new Set(definitionKeys);
-
-    const unlinkHost = registerPagedFootnoteHostLink(lensEditor, hostEditor);
-    const unregisterTargets = registerProjectedFootnoteTargets(
-      hostEditor,
-      lensEditor,
-      definitionKeys,
-      containerRef.current
-    );
-
-    let handingOff = false;
-
-    const handoffHostSelectionIfNeeded = () => {
-      if (readOnly || handingOff || isExitingFootnoteBand(hostEditor)) return;
-      const hostEditable =
-        (getEditableElement(hostEditor) as HTMLElement | null | undefined) ??
-        getEditorRootElement(hostEditor);
-      const activeEl = hostEditable?.ownerDocument.activeElement;
-
-      if (!hostEditable || !activeEl || !hostEditable.contains(activeEl)) {
-        return;
-      }
-
-      const selection = selectionGet(hostEditor);
-      if (!selection || selection.kind !== 'text') return;
-
-      const topIndex = selection.anchor.path[0];
-      if (topIndex === undefined) return;
-
-      const rawTopKey = nodeKey(hostEditor, [topIndex]);
-      const topKey =
-        rawTopKey === null || rawTopKey === undefined
-          ? null
-          : String(rawTopKey);
-      if (!topKey || !keySet.has(topKey)) return;
-
-      const ref = refByKey.get(topKey);
-      if (!ref) return;
-
-      handingOff = true;
-      try {
-        focusProjectedDefinition(
-          lensEditor,
-          ref,
-          topKey,
-          false,
-          containerRef.current,
-          selection.focus.path[0] === topIndex
-            ? {
-                anchorOffset: selection.anchor.offset,
-                anchorTail: selection.anchor.path.slice(1),
-                focusOffset: selection.focus.offset,
-                focusTail: selection.focus.path.slice(1),
-              }
-            : null
-        );
-      } finally {
-        handingOff = false;
-      }
-    };
-
-    const pending = getPendingPagedFootnoteFocus(hostEditor, keySet);
-    if (pending) {
-      if (
-        focusProjectedDefinition(
-          lensEditor,
-          pending.ref,
-          pending.definitionKey,
-          pending.readOnly,
-          containerRef.current,
-          resolveHostSelectionInDefinition(hostEditor, pending.definitionKey)
-        )
-      ) {
-        clearPendingPagedFootnoteFocus(hostEditor, pending);
-      }
-    } else {
-      handoffHostSelectionIfNeeded();
-    }
-
-    const unsubCommit = hostEditor.subscribe((commit) => {
-      if (
-        commit.meta?.origin === 'footnote:focus-definition' ||
-        commit.meta?.origin === 'footnote:focus-reference' ||
-        isExitingFootnoteBand(hostEditor)
-      ) {
-        return;
-      }
-      if (!commit.selectionChanged && !commit.docChanged) return;
-      handoffHostSelectionIfNeeded();
-    });
-
-    return () => {
-      unsubCommit();
-      unregisterTargets();
-      unlinkHost();
-    };
-  }, [
-    containerRef,
-    entries,
-    entriesSignature,
-    hostEditor,
-    lensEditor,
-    readOnly,
-  ]);
-
-  return null;
-}
-
-function PagedFootnoteRun({
-  containerRef,
-  editorClassName,
-  entries,
-  hostEditor,
-  hostRoot,
-  modelEditor,
-  pageIndex,
-  readOnly,
-  runIndex,
-}: Readonly<{
-  containerRef: React.RefObject<HTMLElement | null>;
-  editorClassName?: string;
-  entries: readonly PagedFootnoteEntry[];
-  hostEditor: Editor;
-  hostRoot: string;
-  modelEditor: Editor;
-  pageIndex: number;
-  readOnly: boolean;
-  runIndex: number;
-}>): ReactElement {
-  const refsKey = entries.map((entry) => entry.ref).join('\0');
-  const lens = useMemo(
-    () =>
-      createPageFootnotesLens(refsKey ? refsKey.split('\0') : [], {
-        name: `footnote:page:${pageIndex}:${runIndex}:${refsKey}`,
-        readOnly,
-        root: hostRoot,
-      }),
-    [hostRoot, pageIndex, readOnly, refsKey, runIndex]
-  );
-
-  return React.createElement(
-    EditorRoot,
-    {
-      editor: modelEditor,
-      lens,
-      readOnly,
-    },
-    React.createElement(PlateView, {
-      'aria-label': `Page ${pageIndex + 1} footnotes`,
-      className: editorClassName,
-      'data-slot': 'page-footnotes-editor',
-      onMouseDown: (event: React.MouseEvent) => event.stopPropagation(),
-      onPointerDown: (event: React.PointerEvent) => event.stopPropagation(),
-      readOnly,
-      root: hostRoot === MAIN_ROOT_KEY ? undefined : hostRoot,
-      style: editorClassName ? undefined : { outline: 'none' },
-    } as PlateViewProps),
-    // Render after EditorContent so getEditorRootElement(lensEditor) is mounted before the bridge layout effect hands off focus.
-    React.createElement(PagedFootnoteLensBridge, {
-      containerRef,
-      entries,
-      hostEditor,
-      readOnly,
-    })
-  );
-}
+): boolean =>
+  left === right ||
+  (left.length === right.length &&
+    left.every(
+      (item, i) =>
+        item.definitionKey === right[i].definitionKey &&
+        item.ref === right[i].ref
+    ));
 
 /** Props for `PagedFootnotesBand`, the live page-bottom footnote band rendered above each page footer. */
 export interface PagedFootnotesBandProps extends Omit<
@@ -890,114 +161,76 @@ export interface PagedFootnotesBandProps extends Omit<
   readonly className?: string;
   readonly dividerClassName?: string;
   readonly editorClassName?: string;
-  readonly footnotes?: readonly PagePlacedFootnote[];
-  readonly introspector?: LayoutIntrospector;
-  readonly page?: PageLayoutPage;
-  readonly pageCount?: number;
+  readonly footnotes?: ReadonlyArray<Readonly<{ id?: string; ref?: string }>>;
+  readonly page?: Readonly<{
+    footnotes?: ReadonlyArray<Readonly<{ id?: string; ref?: string }>>;
+    index?: number;
+  }>;
   readonly pageIndex?: number;
-  readonly rect?: PageRect;
-  readonly section?: PageSectionSettings;
-  readonly sectionIndex?: number;
-  readonly sectionPageIndex?: number;
-  readonly settings?: PageSettings;
 }
 
-/**
- * Live page-bottom footnote band projecting one paginated page's cited
- * `footnoteDefinition` blocks via a writable `EditorLens` without changing
- * the stored document schema.
- */
+/** Live page-bottom footnote band displaying the footnotes cited on one paginated page. */
 export function PagedFootnotesBand({
   children,
   className,
   dividerClassName,
   editorClassName,
   footnotes,
-  introspector: _introspector,
   page,
-  pageCount: _pageCount,
   pageIndex,
-  rect: _rect,
-  section: _section,
-  sectionIndex: _sectionIndex,
-  sectionPageIndex: _sectionPageIndex,
-  settings: _settings,
   style,
   ...props
 }: PagedFootnotesBandProps): ReactElement | null {
   const hostEditor = useEditor();
-  const modelEditor = useModelEditor();
   const readOnly = useEditorReadOnly();
   const containerRef = useRef<HTMLElement | null>(null);
-  const items = footnotes ?? page?.footnotes ?? [];
+  const rawItems = footnotes ?? page?.footnotes;
+  const items = React.useMemo(() => rawItems ?? [], [rawItems]);
   const resolvedPageIndex = pageIndex ?? page?.index ?? 0;
 
-  const hostRoot = useEditorSelector(
-    hostEditor,
-    (current) => current.state.root ?? MAIN_ROOT_KEY,
-    { dependsOn: ['state'] }
-  );
-
-  const entries = useEditorSelector(
-    hostEditor,
-    (current): readonly PagedFootnoteEntry[] => {
+  const selectEntries = useCallback(
+    (current: Editor): readonly PagedFootnoteEntry[] => {
       if (items.length === 0) return [];
-      const topChildren = childrenGet(current);
-      const byKey = new Map<string, { blockIndex: number; ref: string }>();
-      const byRef = new Map<string, { blockIndex: number; key: string }>();
-
-      for (let i = 0; i < topChildren.length; i += 1) {
-        const child = topChildren[i];
-        if (!isFootnoteDefinitionNode(child)) continue;
-        const ref = extractNodeRef(child);
-        if (!ref) continue;
-        const rawKey = nodeKey(current, child);
-        if (rawKey === null || rawKey === undefined) continue;
-        const key = String(rawKey);
-        if (!key) continue;
-        byKey.set(key, { blockIndex: i, ref });
-        if (!byRef.has(ref)) {
-          byRef.set(ref, { blockIndex: i, key });
-        }
+      const defs = footnoteDefinitions(current);
+      const byKey = new Map(defs.map((d) => [String(d.key), d] as const));
+      const byRef = new Map<string, (typeof defs)[number]>();
+      for (const d of defs) {
+        const ref = extractNodeRef(d.node);
+        if (ref && !byRef.has(ref)) byRef.set(ref, d);
       }
 
       const resolved: PagedFootnoteEntry[] = [];
       const seen = new Set<string>();
-
       for (const item of items) {
-        const raw = item as { readonly id?: string; readonly ref?: string };
-        const lookupKey = raw.id ?? '';
+        const lookupKey = item.id ?? '';
         const matchedByKey = lookupKey ? byKey.get(lookupKey) : undefined;
-        if (matchedByKey && !seen.has(lookupKey)) {
-          seen.add(lookupKey);
+        if (matchedByKey && !seen.has(String(matchedByKey.key))) {
+          seen.add(String(matchedByKey.key));
           resolved.push({
-            blockIndex: matchedByKey.blockIndex,
-            definitionKey: lookupKey,
-            ref: matchedByKey.ref,
+            definitionKey: matchedByKey.key,
+            ref: extractNodeRef(matchedByKey.node),
           });
           continue;
         }
-        const refCandidate = raw.ref ?? lookupKey;
+        const refCandidate = item.ref ?? lookupKey;
         const matchedByRef = refCandidate ? byRef.get(refCandidate) : undefined;
-        if (matchedByRef && !seen.has(matchedByRef.key)) {
-          seen.add(matchedByRef.key);
+        if (matchedByRef && !seen.has(String(matchedByRef.key))) {
+          seen.add(String(matchedByRef.key));
           resolved.push({
-            blockIndex: matchedByRef.blockIndex,
             definitionKey: matchedByRef.key,
             ref: refCandidate,
           });
         }
       }
-
       return resolved;
     },
-    { dependsOn: ['document'], equalityFn: samePagedEntries }
+    [items]
   );
 
-  const runs = useMemo<ReadonlyArray<readonly PagedFootnoteEntry[]>>(
-    () => (entries.length > 0 ? [entries] : []),
-    [entries]
-  );
+  const entries = useEditorSelector(selectEntries, {
+    dependsOn: ['document'],
+    equalityFn: samePagedEntries,
+  });
 
   useEffect(() => {
     const el = containerRef.current;
@@ -1011,38 +244,16 @@ export function PagedFootnotesBand({
       ) {
         return;
       }
-
-      // native-override: Escape exits projected footnote band back to the body citation
+      // native-override: Escape exits footnote band back to the body citation.
       event.preventDefault();
       event.stopPropagation();
 
-      const activeRef =
-        entries.find((entry) => {
-          const projected = getProjectedFootnoteTarget(
-            hostEditor,
-            entry.definitionKey
-          );
-          const lensEditor = projected?.lensEditor;
-          if (!lensEditor) return false;
-          const sel = selectionGet(lensEditor);
-          const topIndex =
-            sel && sel.kind === 'text' ? sel.anchor.path[0] : undefined;
-          const block =
-            topIndex !== undefined
-              ? nodeGet(lensEditor, [topIndex])
-              : undefined;
-          return (
-            isFootnoteDefinitionNode(block) &&
-            extractNodeRef(block) === entry.ref
-          );
-        })?.ref ?? entries[0]?.ref;
-
+      const activeRef = entries[0]?.ref;
       if (
         !activeRef ||
         !footnoteFocusReference(hostEditor, { ref: activeRef })
       ) {
-        markExitingFootnoteBand(hostEditor);
-        blurActiveProjectedFootnoteBand();
+        blurEditor(hostEditor);
         focusEditor(hostEditor);
       }
     };
@@ -1091,19 +302,18 @@ export function PagedFootnotesBand({
     React.createElement(
       FootnoteHostContext.Provider,
       { value: hostEditor },
-      runs.map((runEntries, runIndex) =>
-        React.createElement(PagedFootnoteRun, {
-          containerRef,
-          editorClassName,
-          entries: runEntries,
-          hostEditor,
-          hostRoot,
-          key: runEntries.map((entry) => entry.definitionKey).join('\0'),
-          modelEditor,
-          pageIndex: resolvedPageIndex,
+      React.createElement(
+        EditorRoot,
+        { editor: hostEditor, nested: true, readOnly },
+        React.createElement(PlateView, {
+          'aria-label': `Page ${resolvedPageIndex + 1} footnotes`,
+          className: editorClassName,
+          'data-slot': 'page-footnotes-editor',
+          onMouseDown: (event: React.MouseEvent) => event.stopPropagation(),
+          onPointerDown: (event: React.PointerEvent) => event.stopPropagation(),
           readOnly,
-          runIndex,
-        })
+          style: editorClassName ? undefined : { outline: 'none' },
+        } as PlateViewProps)
       ),
       children
     )
@@ -1126,98 +336,27 @@ export function footnoteFocusDefinition(
 ): boolean {
   if (!ref) return false;
   const hostEditor = getPagedFootnoteHostEditor(editor);
-  const mount = mountedFootnoteView(hostEditor);
-  if (!mount) return false;
-
-  clearExitingFootnoteBand(hostEditor);
-
   const defEntry = footnoteDefinition(hostEditor, { ref });
   if (!defEntry) return false;
 
-  const [, defPath] = defEntry;
-  const isReadOnly = isFootnoteHostReadOnly(hostEditor, explicitReadOnly);
-  const rawDefKey = nodeKey(hostEditor, defPath);
-  const defKey =
-    rawDefKey === null || rawDefKey === undefined ? null : String(rawDefKey);
-
-  if (defKey) {
-    const projected = getProjectedFootnoteTarget(hostEditor, defKey);
-    if (projected) {
-      return focusProjectedDefinition(
-        projected.lensEditor,
-        ref,
-        defKey,
-        isReadOnly,
-        (projected.containerEl as HTMLElement | null) ?? null
-      );
-    }
-
-    if (
-      isPagedFootnoteHostActive(hostEditor) &&
-      footnoteReferences(hostEditor, { ref }).length > 0
-    ) {
-      setPendingPagedFootnoteFocus(hostEditor, {
-        definitionKey: defKey,
-        readOnly: isReadOnly,
-        ref,
-      });
-      if (!isReadOnly) {
-        const textPath = resolveFirstTextPath(hostEditor, defPath);
-        withSuppressedHostSelectionExport(hostEditor, null, () => {
-          hostEditor.tx(
-            (tx) => {
-              tx.setSelection({
-                anchor: { offset: 0, path: textPath },
-                focus: { offset: 0, path: textPath },
-                kind: 'text',
-              });
-            },
-            { origin: 'footnote:focus-definition', save: false }
-          );
-        });
-      }
-      return true;
-    }
-  }
+  const isReadOnly = explicitReadOnly === true || hostEditor.readOnly;
+  const targetPoint = point(defEntry.pos + 1, defEntry.root);
 
   if (!isReadOnly) {
-    const textPath = resolveFirstTextPath(hostEditor, defPath);
-    const commit = hostEditor.tx(
-      (tx) => {
-        tx.setSelection({
-          anchor: { offset: 0, path: textPath },
-          focus: { offset: 0, path: textPath },
-          kind: 'text',
-        });
-      },
-      { origin: 'footnote:focus-definition', save: false }
+    const res = hostEditor.updateResult(
+      (tx) => caretInto(tx, defEntry.pos + 1, defEntry.root, 1),
+      { save: false }
     );
-    if (commit === null) return false;
+    if (res.status === 'refused') return false;
+    focusEditor(hostEditor, { root: defEntry.root });
   }
 
-  if (!isReadOnly) focusEditor(hostEditor);
-  if (mount.reveal) {
-    mount.reveal(
-      { path: resolveFirstTextPath(hostEditor, defPath), offset: 0 },
-      {
-        behavior: 'instant',
-        block: 'center',
-        scrollMode: 'if-needed',
-      }
-    );
+  const domNode = resolveFootnoteTargetDOMNode(hostEditor, defEntry.key);
+  if (domNode && typeof domNode.scrollIntoView === 'function') {
+    domNode.scrollIntoView({ block: 'nearest' });
+  } else {
+    void scrollEditorIntoView(hostEditor, targetPoint);
   }
-
-  if (
-    hasPlugin(hostEditor, NavigationFeedbackPlugin) &&
-    pluginOptions<{ enabled?: boolean }>(hostEditor, NavigationFeedbackPlugin)
-      ?.enabled !== false
-  ) {
-    navigationFeedbackFlashTarget(hostEditor, {
-      ...(defKey !== null && defKey !== undefined ? { key: defKey } : {}),
-      path: defPath,
-    });
-  }
-
   return true;
 }
 
@@ -1236,64 +375,29 @@ export function footnoteFocusReference(
 ): boolean {
   if (!ref) return false;
   const hostEditor = getPagedFootnoteHostEditor(editor);
-  const mount = mountedFootnoteView(hostEditor);
-  if (!mount) return false;
-
   const refs = footnoteReferences(hostEditor, { ref });
   const target = refs[index] ?? refs[0];
   if (!target) return false;
 
-  const [, refPath] = target;
-  const isReadOnly = isFootnoteHostReadOnly(hostEditor, explicitReadOnly);
-
-  markExitingFootnoteBand(hostEditor);
-  blurActiveProjectedFootnoteBand();
+  const isReadOnly = explicitReadOnly === true || hostEditor.readOnly;
+  const afterPoint = point(target.pos + 1, target.root);
 
   if (!isReadOnly) {
-    const parentPath = refPath.slice(0, -1);
-    const refIdx = refPath.at(-1) ?? 0;
-    const afterPath = [...parentPath, refIdx + 1];
-    const afterNode = nodeGet(hostEditor, afterPath);
-    hostEditor.tx(
+    hostEditor.update(
       (tx) => {
-        if (afterNode && !isElementNode(afterNode)) {
-          tx.setSelection({
-            anchor: { offset: 0, path: afterPath },
-            focus: { offset: 0, path: afterPath },
-            kind: 'text',
-          });
+        const blk = elementOf(tx, target.key);
+        if (blk) {
+          select(tx, point(blk.end + 1, blk.root));
         } else {
-          tx.setSelection({ kind: 'node', paths: [refPath] });
+          select(tx, afterPoint);
         }
       },
-      { origin: 'footnote:focus-reference', save: false }
+      { save: false }
     );
+    focusEditor(hostEditor, { root: target.root });
   }
 
-  if (!isReadOnly) focusEditor(hostEditor);
-  if (mount.reveal) {
-    mount.reveal(
-      { path: resolveFirstTextPath(hostEditor, refPath), offset: 0 },
-      {
-        behavior: 'instant',
-        block: 'center',
-        scrollMode: 'if-needed',
-      }
-    );
-  }
-
-  if (
-    hasPlugin(hostEditor, NavigationFeedbackPlugin) &&
-    pluginOptions<{ enabled?: boolean }>(hostEditor, NavigationFeedbackPlugin)
-      ?.enabled !== false
-  ) {
-    const key = nodeKey(hostEditor, refPath);
-    navigationFeedbackFlashTarget(hostEditor, {
-      ...(key !== null && key !== undefined ? { key } : {}),
-      path: refPath,
-    });
-  }
-
+  void scrollEditorIntoView(hostEditor, afterPoint);
   return true;
 }
 
@@ -1303,154 +407,104 @@ export interface FootnoteReactPluginConfigOptions {
   readonly initialState?: Partial<FootnotePluginState>;
 }
 
-/** Typed plugin handle for the React footnote plugin. */
-export type FootnoteReactPluginHandle = import('../../../core').PluginHandle<
-  FootnoteReactPluginConfigOptions,
-  FootnotePluginState
->;
-
 /** React plugin for inline footnote reference markers. */
-export const FootnotePlugin: FootnoteReactPluginHandle =
-  /*#__PURE__*/
-  withReactExtensions(
-    CoreFootnotePlugin as unknown as FootnoteReactPluginHandle,
-    () => [
-      paginationFlowSource.of(footnotePageFlowIndex),
-      paginationFootnotesRenderer.of(renderDefaultPagedFootnotes),
-      keymap(CoreFootnotePlugin.key, {
-        exitDefinition: {
-          handler: ({ editor }): boolean => {
-            if (editor?.state.readOnly || isEditorViewing(editor)) {
-              return false;
-            }
-            if (
-              isLensEditorView(editor) ||
-              getPagedFootnoteHostEditor(editor) !== editor
-            ) {
-              return false;
-            }
-            const sel = selectionGet(editor);
-            if (!sel || sel.kind !== 'text' || sel.anchor.path.length === 0) {
-              return false;
-            }
-            const topNode = nodeGet(editor, [sel.anchor.path[0]]);
-            if (!isFootnoteDefinitionNode(topNode)) {
-              return false;
-            }
-            const ref = extractNodeRef(topNode);
-            if (!ref) return false;
-            return footnoteFocusReference(editor, { ref });
-          },
-          keys: 'escape',
-          priority: -10,
+export const FootnotePlugin = definePlugin<FootnoteReactPluginConfigOptions>({
+  build: () => [
+    paginationFlowSource.provide(footnotePageFlowIndex, CoreFootnotePlugin.key),
+    paginationFootnotesRenderer.provide(
+      renderDefaultPagedFootnotes,
+      CoreFootnotePlugin.key
+    ),
+    keymap(CoreFootnotePlugin.key, {
+      exitDefinition: {
+        handler: ({ editor }): boolean => {
+          if (editor.readOnly) return false;
+          const sel = rangeOf(selectionOf(editor));
+          if (!sel) return false;
+          const def = findAbove(editor, isFootnoteDefinitionNode, sel.anchor);
+          if (!def) return false;
+          const ref = extractNodeRef(def.node);
+          if (!ref) return false;
+          return footnoteFocusReference(editor, { ref });
         },
-        insert: {
-          handler: ({ editor }): boolean => {
-            if (editor?.state.readOnly || isEditorViewing(editor)) {
-              return false;
-            }
-            if (
-              isLensEditorView(editor) ||
-              getPagedFootnoteHostEditor(editor) !== editor
-            ) {
-              return false;
-            }
-            if (!selectionGet(editor)) return false;
-            const nextRef = footnoteNextRef(editor);
-            if (!nextRef) return false;
-            const inserted = footnoteInsert(editor, {
-              focusDefinition: false,
-              ref: nextRef,
-            });
-            if (!inserted) return false;
-            if (!footnoteDefinition(editor, { ref: nextRef })) {
-              return false;
-            }
-            footnoteFocusDefinition(editor, { ref: nextRef });
-            return true;
-          },
-          keys: ['mod+alt+keyf', 'mod+alt+f'],
+        keys: 'escape',
+        priority: -10,
+      },
+      insert: {
+        handler: ({ editor }): boolean => {
+          if (editor.readOnly || !selectionOf(editor)) return false;
+          const nextRef = footnoteNextRef(editor);
+          if (!nextRef) return false;
+          const inserted = footnoteInsert(editor, {
+            focusDefinition: false,
+            ref: nextRef,
+          });
+          if (!inserted || !footnoteDefinition(editor, { ref: nextRef })) {
+            return false;
+          }
+          footnoteFocusDefinition(editor, { ref: nextRef });
+          return true;
         },
-      }),
-    ]
-  );
-/** React plugin for footnote definition blocks. */
-export { FootnoteDefinitionPlugin } from '../../../features/footnote';
+        keys: ['mod+alt+keyf', 'mod+alt+f'],
+      },
+    }),
+  ],
+  key: CoreFootnotePlugin.key,
+  requires: [CoreFootnotePlugin],
+});
 
-function computeFootnoteLabel(
-  hostEditor: Editor | null,
-  documentEditor: Editor | null,
-  ref: string
-): string {
+function computeFootnoteLabel(hostEditor: Editor | null, ref: string): string {
   if (!ref) return '';
-  if (documentEditor) {
-    try {
-      const state = getPluginStore<Partial<FootnotePluginState>>(
-        documentEditor,
-        CoreFootnotePlugin
-      ).get();
-      const numbering = state?.numbering ?? 'document';
-      const numberingFormat = state?.numberingFormat ?? 'decimal';
+  if (!hostEditor) return ref;
+  try {
+    const state = getPluginStore(
+      hostEditor,
+      CoreFootnotePlugin
+    ).get() as Partial<FootnotePluginState>;
+    const numbering = state?.numbering ?? 'document';
+    const numberingFormat = state?.numberingFormat ?? 'decimal';
 
-      if (numbering === 'literal') return ref;
-
-      if (numbering === 'page' && hostEditor) {
-        const pagedOrdinals = getPagedFootnoteOrdinals(hostEditor);
-        if (pagedOrdinals !== null) {
-          const canonicalDef = footnoteDefinition(documentEditor, { ref });
-          if (canonicalDef && canonicalDef[1].length === 1) {
-            const rawDefKey = nodeKey(documentEditor, canonicalDef[1]);
-            const defKey =
-              rawDefKey === null || rawDefKey === undefined
-                ? null
-                : String(rawDefKey);
-            const pageOrdinal = defKey ? pagedOrdinals.get(defKey) : undefined;
-            if (pageOrdinal !== undefined) {
-              return formatFootnoteOrdinal(pageOrdinal, numberingFormat);
-            }
-          }
-          return ref;
-        }
-      }
-
-      const computed = footnoteLabel(documentEditor, { ref }, state);
-      if (computed !== undefined) return computed;
-    } catch {
-      // Fall through to direct tree ordinal computation.
-    }
-    const seenRefs: string[] = [];
-    const seenSet = new Set<string>();
-    const walk = (nodes: readonly unknown[]) => {
-      for (const node of nodes) {
-        if (!isElementNode(node)) continue;
-        if (node.type === 'footnoteReference' || node.type === 'footnote') {
-          const r = extractNodeRef(node);
-          if (r && !seenSet.has(r)) {
-            seenSet.add(r);
-            seenRefs.push(r);
+    if (numbering === 'literal') return ref;
+    if (numbering === 'page') {
+      const pagedOrdinals = getPagedFootnoteOrdinals(hostEditor);
+      if (pagedOrdinals !== null) {
+        const canonicalDef = footnoteDefinition(hostEditor, { ref });
+        if (canonicalDef) {
+          const pageOrdinal = pagedOrdinals.get(canonicalDef.key);
+          if (pageOrdinal !== undefined) {
+            return formatFootnoteOrdinal(pageOrdinal, numberingFormat);
           }
         }
-        walk(node.children);
+        return ref;
       }
-    };
-    walk(childrenGet(documentEditor));
-    const idx = seenRefs.indexOf(ref);
-    if (idx !== -1) {
-      return formatFootnoteOrdinal(idx + 1, 'decimal');
     }
+    const computed = footnoteLabel(hostEditor, { ref }, state);
+    if (computed !== undefined) return computed;
+  } catch {
+    // Fall through to literal ref.
   }
   return ref;
 }
 
-function getFootnoteStore(
-  editor: Editor
-): { readonly subscribe: (onChange: () => void) => () => void } | null {
+function subscribeFootnoteLabelChanges(
+  hostEditor: Editor,
+  onChange: () => void
+): () => void {
+  const unsubDoc = hostEditor.subscribe(onChange);
+  const unsubOrdinals = subscribePagedFootnoteOrdinals(hostEditor, onChange);
+  let unsubStore = NOOP;
   try {
-    return getPluginStore(editor, CoreFootnotePlugin);
+    unsubStore = getPluginStore(hostEditor, CoreFootnotePlugin).subscribe(
+      onChange
+    );
   } catch {
-    // Plugin store unavailable.
+    // Store unavailable.
   }
-  return null;
+  return () => {
+    unsubDoc();
+    unsubStore();
+    unsubOrdinals();
+  };
 }
 
 /** Resolves the rendered display label for a footnote reference or index. */
@@ -1462,44 +516,21 @@ export function useFootnoteLabel(
   const hostEditor =
     ctxHost ??
     (currentEditor ? getPagedFootnoteHostEditor(currentEditor) : null);
-  const documentEditor =
-    hostEditor && isLensEditorView(hostEditor)
-      ? (unwrapModelEditorSafe(hostEditor) ?? hostEditor)
-      : hostEditor;
   const numeric = typeof input === 'number' ? String(input) : null;
   const ref =
     numeric === null ? ((input as Readonly<{ ref: string }>).ref ?? '') : '';
 
   const subscribe = useCallback(
     (onChange: () => void) => {
-      if (numeric !== null || !documentEditor) return NOOP_SUBSCRIBE();
-      const unsubDoc = documentEditor.subscribe(onChange);
-      const unsubOrdinals = hostEditor
-        ? subscribePagedFootnoteOrdinals(hostEditor, onChange)
-        : NOOP;
-      const footnoteStore = getFootnoteStore(documentEditor);
-      if (!footnoteStore) {
-        return () => {
-          unsubDoc();
-          unsubOrdinals();
-        };
-      }
-      const unsubStore = footnoteStore.subscribe(onChange);
-      return () => {
-        unsubDoc();
-        unsubStore();
-        unsubOrdinals();
-      };
+      if (numeric !== null || !hostEditor) return NOOP_SUBSCRIBE();
+      return subscribeFootnoteLabelChanges(hostEditor, onChange);
     },
-    [documentEditor, hostEditor, numeric]
+    [hostEditor, numeric]
   );
 
   const getSnapshot = useCallback(
-    () =>
-      numeric !== null
-        ? numeric
-        : computeFootnoteLabel(hostEditor, documentEditor, ref),
-    [documentEditor, hostEditor, numeric, ref]
+    () => (numeric !== null ? numeric : computeFootnoteLabel(hostEditor, ref)),
+    [hostEditor, numeric, ref]
   );
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

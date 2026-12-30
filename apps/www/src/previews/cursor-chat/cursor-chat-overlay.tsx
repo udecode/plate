@@ -1,18 +1,16 @@
 'use client';
 
 import { cn } from 'cn';
-import { InsertText, provide, slotFacet } from 'platejs';
+import { definePlugin, insertText } from 'platejs';
+import { mountedOf } from 'platejs/dom';
 import {
-  definePlugin,
-  type EditableSiblingProps,
+  slotView,
+  type SlotProps,
   useEditor,
   useSelectionGeometry,
 } from 'platejs/react';
-import {
-  useSyncRemoteCursor,
-  useSyncRemoteCursorGeometry,
-  useSyncRemoteCursorIds,
-} from 'platejs/sync/react';
+import type { SyncPeer } from 'platejs/sync';
+import { useSyncPeers, useSyncSelection } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { resolveRemoteCursorStyle } from '@/registry/components/editor/remote-cursor-overlay';
@@ -29,11 +27,7 @@ const EDGE_PAD = 4;
 // `RemoteCursorOverlay` folds a peer's name into a dot below this editor width.
 const FOLDED_NAME_WIDTH = 440;
 
-const resolveCaret = (
-  geometry: ReturnType<
-    typeof useSelectionGeometry | typeof useSyncRemoteCursorGeometry
-  >
-) =>
+const resolveCaret = (geometry: ReturnType<typeof useSelectionGeometry>) =>
   geometry?.clipRect && geometry.focusRect
     ? { clip: geometry.clipRect, focus: geometry.focusRect }
     : null;
@@ -71,14 +65,51 @@ function RemoteCaretChat({
   editableRef,
   onBurst,
   peer,
-}: EditableSiblingProps & { onBurst: EmoteBurst; peer: string }) {
+}: {
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  onBurst: EmoteBurst;
+  peer: SyncPeer;
+}) {
   const editor = useEditor();
-  const cursor = useSyncRemoteCursor(peer, editor);
-  const geometry = useSyncRemoteCursorGeometry(peer, { editableRef, editor });
-  const caret = geometry?.visible?.focusRect ? resolveCaret(geometry) : null;
-  if (!cursor || !caret) return null;
+  const selection = useSyncSelection(peer.writer, editor);
+  const [caret, setCaret] = React.useState<{
+    clip: DOMRect;
+    focus: DOMRect;
+  } | null>(null);
 
-  const chat = parseCursorChatMeta(cursor.meta);
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const host = editableRef.current;
+      const pt = selection?.caret;
+      if (!host || !pt) {
+        setCaret(null);
+        return;
+      }
+      const dom = mountedOf(editor)?.view.toDOM(pt);
+      if (!dom) {
+        setCaret(null);
+        return;
+      }
+      const range = host.ownerDocument.createRange();
+      range.setStart(dom[0], dom[1]);
+      range.collapse(true);
+      const focusRect = range.getBoundingClientRect();
+      const clipRect = host.getBoundingClientRect();
+      if (focusRect.height === 0 && focusRect.top === 0) {
+        setCaret(null);
+        return;
+      }
+      setCaret({ clip: clipRect, focus: focusRect });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editableRef, editor, selection]);
+  if (!caret) return null;
+
+  const meta =
+    peer.data && typeof peer.data === 'object' && !Array.isArray(peer.data)
+      ? (peer.data as Record<string, unknown>)
+      : undefined;
+  const chat = parseCursorChatMeta(meta);
   const chatting = Boolean(chat?.text || chat?.phase === 'typing');
   const nameFolded = caret.clip.width < FOLDED_NAME_WIDTH;
 
@@ -86,11 +117,11 @@ function RemoteCaretChat({
     <AtCaret
       caret={caret}
       data-cursor-chat-phase={chat?.phase}
-      data-remote-actor={cursor.actor}
+      data-remote-actor={peer.user}
       data-slot="cursor-chat-remote-bubble"
     >
       <CursorChatBubble
-        actor={cursor.actor}
+        actor={peer.user}
         chat={chat}
         // The 2px offset covers the folded dot, which overhangs the caret.
         className={cn(
@@ -103,21 +134,27 @@ function RemoteCaretChat({
 }
 
 /** Local and remote cursor chat pinned to live carets in a Plate editor. */
-export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
+export function CursorChatOverlay({ mounted }: SlotProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current: mounted?.host instanceof HTMLDivElement ? mounted.host : null,
+    }),
+    [mounted]
+  );
   const caret = resolveCaret(useSelectionGeometry({ editableRef }));
   const chat = useCursorChat({
     canOpen: () => caret !== null,
     onClose: () => editableRef.current?.focus({ preventScroll: true }),
     target: editableRef,
   });
-  const peers = useSyncRemoteCursorIds(chat.editor);
+  const peers = useSyncPeers(chat.editor);
 
   return (
     <>
       {peers.map((peer) => (
         <RemoteCaretChat
           editableRef={editableRef}
-          key={peer}
+          key={peer.writer}
           onBurst={chat.burst}
           peer={peer}
         />
@@ -154,7 +191,7 @@ export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
             chat={chat}
             onDoubleSlash={() =>
               chat.editor.update((tx) => {
-                tx.run(InsertText, { text: '/' });
+                insertText(tx, '/');
               })
             }
           />
@@ -167,13 +204,7 @@ export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
 
 /** Plate plugin attaching `/` cursor chat and emoji bursts to a Plate editor. */
 export const CursorChatPlugin = definePlugin({
-  build: () => [
-    provide(slotFacet, {
-      component: CursorChatOverlay,
-      name: 'afterEditable',
-      pluginKey: 'cursorChat',
-    }),
-  ],
+  build: () => [slotView('afterEditable', CursorChatOverlay)],
   key: 'cursorChat',
 });
 

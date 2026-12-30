@@ -1,17 +1,13 @@
 import {
-  type Descendant,
   type ElementNode,
-  isSafeObjectKey,
   isTextNode,
-  type ProjectedMaskSegment,
-  recordProjectedMaskSegments,
-  recordProjectedNodeOrigin,
+  type NodeJSON,
   type TextNode,
 } from '../core';
-import {
-  getProjectedCoalescedLeaves,
-  recordProjectedCoalescedLeaves,
-} from '../core/clone';
+
+export function isSafeObjectKey(key: string): boolean {
+  return key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+}
 
 /** Mask span returned by an EditorLensTextSpec mask callback. */
 export interface EditorLensTextMask {
@@ -57,7 +53,6 @@ const BLOCK_ELEMENT_TYPES = new Set([
 ]);
 
 export function toGlobalRegex(pattern: RegExp): RegExp {
-  // Strip sticky 'y' flag so matches past index 0 cannot be missed.
   const cleanFlags = pattern.flags.replace(/y/g, '');
   const flags = cleanFlags.includes('g') ? cleanFlags : `${cleanFlags}g`;
   return new RegExp(pattern.source, flags);
@@ -195,12 +190,12 @@ export function mergeDisjointSpans(
   return merged;
 }
 
-export function isInlineFlowNode(node: Descendant): boolean {
+export function isInlineFlowNode(node: NodeJSON): boolean {
   return isTextNode(node) || !BLOCK_ELEMENT_TYPES.has(node.type);
 }
 
 export function inlineRunEnd(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   start: number
 ): number {
   let end = start;
@@ -226,22 +221,16 @@ function redactTextNodeProps(
       out[k] = next;
     }
   }
-  if (!changed) return leaf;
-  const nextLeaf = out as unknown as TextNode;
-  recordProjectedNodeOrigin(nextLeaf, leaf);
-  return nextLeaf;
+  return changed ? (out as unknown as TextNode) : leaf;
 }
 
 function redactElementOwnProps(
   el: ElementNode,
-  children: readonly Descendant[],
+  children: readonly NodeJSON[],
   propRedactor?: (value: unknown) => unknown
 ): ElementNode {
   if (!propRedactor) {
-    if (children === el.children) return el;
-    const nextEl: ElementNode = { ...el, children };
-    recordProjectedNodeOrigin(nextEl, el);
-    return nextEl;
+    return children === el.children ? el : { ...el, children };
   }
   const nextEl: Record<string, unknown> = {};
   for (const k of Object.keys(el)) {
@@ -253,13 +242,11 @@ function redactElementOwnProps(
     }
   }
   nextEl.children = children;
-  const result = nextEl as unknown as ElementNode;
-  recordProjectedNodeOrigin(result, el);
-  return result;
+  return nextEl as unknown as ElementNode;
 }
 
 function collectRunLeaves(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   leaves: TextNode[]
 ): void {
   for (const node of nodes) {
@@ -272,39 +259,25 @@ function collectRunLeaves(
 }
 
 function rebuildRunNodes(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   maskedTexts: readonly string[],
-  maskedSegments: ReadonlyArray<readonly ProjectedMaskSegment[] | undefined>,
   cursor: { index: number },
   maskFn: (text: string) => readonly EditorLensTextMask[],
   defaultReplacement: string,
   propRedactor?: (value: unknown) => unknown
-): Descendant[] {
-  const out: Descendant[] = [];
+): NodeJSON[] {
+  const out: NodeJSON[] = [];
   for (const node of nodes) {
     if (isTextNode(node)) {
       const idx = cursor.index;
       const nextText = maskedTexts[idx] ?? node.text;
-      const leafSegments = maskedSegments[idx];
       cursor.index += 1;
       const base = redactTextNodeProps(node, propRedactor);
-      if (nextText === base.text && !leafSegments?.length) {
-        out.push(base);
-      } else {
-        const nextLeaf: TextNode = { ...base, text: nextText };
-        recordProjectedNodeOrigin(nextLeaf, node);
-        const coalesced = getProjectedCoalescedLeaves(node);
-        if (coalesced) recordProjectedCoalescedLeaves(nextLeaf, coalesced);
-        if (leafSegments?.length) {
-          recordProjectedMaskSegments(nextLeaf, leafSegments, node);
-        }
-        out.push(nextLeaf);
-      }
+      out.push(nextText === base.text ? base : { ...base, text: nextText });
     } else if (isInlineFlowNode(node)) {
       const nextChildren = rebuildRunNodes(
         node.children,
         maskedTexts,
-        maskedSegments,
         cursor,
         maskFn,
         defaultReplacement,
@@ -325,17 +298,15 @@ function rebuildRunNodes(
 }
 
 /**
- * Masks text across contiguous inline leaf runs (including split leaves across
- * nested/custom inline elements) while optionally redacting non-text props and
- * preserving raw-node provenance for stable NodeKeys.
+ * Masks text across contiguous inline leaf runs while optionally redacting non-text props.
  */
 export function maskInlineLeavesInNodes(
-  children: readonly Descendant[],
+  children: readonly NodeJSON[],
   maskFn: (text: string) => readonly EditorLensTextMask[],
   defaultReplacement: string,
   propRedactor?: (value: unknown) => unknown
-): Descendant[] {
-  const out: Descendant[] = [];
+): NodeJSON[] {
+  const out: NodeJSON[] = [];
   let i = 0;
   while (i < children.length) {
     const child = children[i];
@@ -367,13 +338,8 @@ export function maskInlineLeavesInNodes(
     );
 
     const maskedTexts: string[] = [];
-    const maskedSegments: Array<readonly ProjectedMaskSegment[] | undefined> =
-      [];
     if (spans.length === 0) {
-      for (const leaf of leaves) {
-        maskedTexts.push(leaf.text);
-        maskedSegments.push(undefined);
-      }
+      for (const leaf of leaves) maskedTexts.push(leaf.text);
     } else {
       let offset = 0;
       for (const leaf of leaves) {
@@ -382,28 +348,21 @@ export function maskInlineLeavesInNodes(
         offset = leafEnd;
         let nextText = '';
         let pos = leafStart;
-        const segments: ProjectedMaskSegment[] = [];
         for (const hit of spans) {
           if (hit.end <= leafStart) continue;
           if (hit.start >= leafEnd) break;
           if (hit.start > pos) {
             nextText += leaf.text.slice(pos - leafStart, hit.start - leafStart);
           }
-          const rawStart = Math.max(pos, hit.start) - leafStart;
-          const rawEnd = Math.min(leafEnd, hit.end) - leafStart;
-          const projStart = nextText.length;
           if (hit.start >= leafStart && hit.start < leafEnd) {
             nextText += hit.replacement;
           }
-          const projEnd = nextText.length;
-          segments.push({ projEnd, projStart, rawEnd, rawStart });
           pos = Math.max(pos, Math.min(leafEnd, hit.end));
         }
         if (pos < leafEnd) {
           nextText += leaf.text.slice(pos - leafStart);
         }
         maskedTexts.push(nextText);
-        maskedSegments.push(segments.length > 0 ? segments : undefined);
       }
     }
 
@@ -411,7 +370,6 @@ export function maskInlineLeavesInNodes(
     const rebuilt = rebuildRunNodes(
       runNodes,
       maskedTexts,
-      maskedSegments,
       cursor,
       maskFn,
       defaultReplacement,

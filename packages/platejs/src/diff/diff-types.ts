@@ -1,18 +1,78 @@
 import {
-  cloneValue,
-  type CompiledSchema,
-  type ContentSlice,
-  type Descendant,
   type Editor,
+  type EditorSchema,
   isElementNode,
+  isTextNode,
+  type NodeJSON,
+  type Slice,
+  sliceOf,
 } from '../core';
+
+export function isSafeObjectKey(key: string): boolean {
+  return key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+}
+
+export function cloneValue<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneValue(item)) as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (!isSafeObjectKey(k)) continue;
+    out[k] = cloneValue(v);
+  }
+  return out as T;
+}
+
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== 'object' ||
+    typeof b !== 'object'
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i += 1) {
+      if (!sameValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const aRec = a as Record<string, unknown>;
+  const bRec = b as Record<string, unknown>;
+  const aKeys = Object.keys(aRec);
+  const bKeys = Object.keys(bRec);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (!Object.hasOwn(bRec, k) || !sameValue(aRec[k], bRec[k])) return false;
+  }
+  return true;
+}
+
+function nodePlainText(node: NodeJSON): string {
+  if (isTextNode(node)) return node.text;
+  if (isElementNode(node)) {
+    return node.children.map(nodePlainText).join('');
+  }
+  return '';
+}
+
+export function getPlainText(nodes: readonly NodeJSON[]): string {
+  return nodes.map(nodePlainText).join('\n');
+}
 
 /** Single block-level addition, removal, or modification between two node lists. */
 export interface DiffHunk {
   readonly afterIndex: number;
-  readonly afterNode?: Descendant;
+  readonly afterNode?: NodeJSON;
   readonly beforeIndex: number;
-  readonly beforeNode?: Descendant;
+  readonly beforeNode?: NodeJSON;
   readonly kind: 'added' | 'modified' | 'removed';
 }
 
@@ -40,15 +100,15 @@ export type EditorSchemaIdentity = Readonly<{
 
 /** Normalized document payload containing primary children and optional named roots. */
 export type ComparisonDocument<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 > = Readonly<{
   children: V;
-  roots?: Readonly<Record<string, readonly Descendant[]>>;
+  roots?: Readonly<Record<string, readonly NodeJSON[]>>;
 }>;
 
 /** Immutable document snapshot paired with its schema and envelope fingerprint. */
 export type ComparisonSnapshot<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 > = Readonly<{
   document: ComparisonDocument<V>;
   envelopeFingerprint: string | null;
@@ -171,31 +231,29 @@ export type ComparisonDocumentChange = Readonly<{
 }>;
 
 /** Structured diff result comparing two document snapshots. */
-export type Comparison<
-  V extends readonly Descendant[] = readonly Descendant[],
-> = Readonly<{
-  after: ComparisonSnapshot<V>;
-  before: ComparisonSnapshot<V>;
-  change: ComparisonDocumentChange;
-  changes: readonly ComparedChange[];
-  diagnostics: readonly ComparisonDiagnostic[];
-  id: string;
-}>;
+export type Comparison<V extends readonly NodeJSON[] = readonly NodeJSON[]> =
+  Readonly<{
+    after: ComparisonSnapshot<V>;
+    before: ComparisonSnapshot<V>;
+    change: ComparisonDocumentChange;
+    changes: readonly ComparedChange[];
+    diagnostics: readonly ComparisonDiagnostic[];
+    id: string;
+  }>;
 
 declare const preparedDiffBrand: unique symbol;
 
 /** Validated, opaque diff payload ready to be applied to an editor. */
-export type PreparedDiff<
-  V extends readonly Descendant[] = readonly Descendant[],
-> = Readonly<{
-  [preparedDiffBrand]: true;
-  after: ComparisonSnapshot<V>['document'];
-  before: ComparisonSnapshot<V>;
-}>;
+export type PreparedDiff<V extends readonly NodeJSON[] = readonly NodeJSON[]> =
+  Readonly<{
+    [preparedDiffBrand]: true;
+    after: ComparisonSnapshot<V>['document'];
+    before: ComparisonSnapshot<V>;
+  }>;
 
 /** Result union reporting either a ready prepared diff or a blocking reason. */
 export type PrepareDiffResult<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 > =
   | Readonly<{ diff: PreparedDiff<V>; kind: 'ready' }>
   | Readonly<{
@@ -236,18 +294,17 @@ export type MergeConflictReason =
   | 'text-overlap';
 
 /** Content slice and placement metadata representing one side of a merge conflict. */
-export type MergeRegion<
-  _V extends readonly Descendant[] = readonly Descendant[],
-> = Readonly<{
-  content: ContentSlice;
-  placement: Readonly<{
-    namespace: 'base' | 'current' | 'incoming';
-    nextId: string | null;
-    parentId: string | null;
-    previousId: string | null;
+export type MergeRegion<_V extends readonly NodeJSON[] = readonly NodeJSON[]> =
+  Readonly<{
+    content: Slice;
+    placement: Readonly<{
+      namespace: 'base' | 'current' | 'incoming';
+      nextId: string | null;
+      parentId: string | null;
+      previousId: string | null;
+    }>;
+    span: ComparisonSpan;
   }>;
-  span: ComparisonSpan;
-}>;
 
 /** Conflicting property values across base, current, and incoming documents. */
 export type MergeConflictProperty = Readonly<{
@@ -258,22 +315,21 @@ export type MergeConflictProperty = Readonly<{
 }>;
 
 /** Detailed three-way merge conflict with base, current, and incoming regions. */
-export type MergeConflict<
-  V extends readonly Descendant[] = readonly Descendant[],
-> = Readonly<{
-  base: ReadonlyArray<MergeRegion<V>>;
-  choices: ReadonlyArray<'both' | 'current' | 'custom' | 'incoming'>;
-  current: ReadonlyArray<MergeRegion<V>>;
-  id: string;
-  incoming: ReadonlyArray<MergeRegion<V>>;
-  previewSpans: readonly ComparisonSpan[];
-  properties?: readonly MergeConflictProperty[];
-  reason: MergeConflictReason;
-}>;
+export type MergeConflict<V extends readonly NodeJSON[] = readonly NodeJSON[]> =
+  Readonly<{
+    base: ReadonlyArray<MergeRegion<V>>;
+    choices: ReadonlyArray<'both' | 'current' | 'custom' | 'incoming'>;
+    current: ReadonlyArray<MergeRegion<V>>;
+    id: string;
+    incoming: ReadonlyArray<MergeRegion<V>>;
+    previewSpans: readonly ComparisonSpan[];
+    properties?: readonly MergeConflictProperty[];
+    reason: MergeConflictReason;
+  }>;
 
 /** User choice resolving a specific merge conflict with an existing or custom slice. */
 export type MergeResolution<
-  _V extends readonly Descendant[] = readonly Descendant[],
+  _V extends readonly NodeJSON[] = readonly NodeJSON[],
 > = Readonly<{
   conflictId: string;
 }> &
@@ -281,14 +337,12 @@ export type MergeResolution<
     | Readonly<{ choice: 'both' | 'current' | 'incoming' }>
     | Readonly<{
         choice: 'custom';
-        content: ContentSlice;
+        content: Slice;
       }>
   );
 
 /** Result union returned by a three-way document merge operation. */
-export type MergeResult<
-  V extends readonly Descendant[] = readonly Descendant[],
-> =
+export type MergeResult<V extends readonly NodeJSON[] = readonly NodeJSON[]> =
   | Readonly<{ diff: PreparedDiff<V>; kind: 'ready' }>
   | Readonly<{
       conflicts: readonly [MergeConflict<V>, ...Array<MergeConflict<V>>];
@@ -309,32 +363,31 @@ export type MergeResult<
 export type ConflictHunkChoice = 'both' | 'current' | 'custom' | 'incoming';
 
 /** Display-ready conflict hunk enriching a merge conflict with plain text and block IDs. */
-export type ConflictHunk<
-  V extends readonly Descendant[] = readonly Descendant[],
-> = Readonly<{
-  base: ReadonlyArray<MergeRegion<V>>;
-  baseText: string;
-  blockIds: readonly string[];
-  choices: readonly ConflictHunkChoice[];
-  current: ReadonlyArray<MergeRegion<V>>;
-  currentText: string;
-  id: string;
-  incoming: ReadonlyArray<MergeRegion<V>>;
-  incomingText: string;
-  previewSpans: readonly ComparisonSpan[];
-  properties?: readonly MergeConflictProperty[];
-  reason: MergeConflictReason;
-  root: string | null;
-}>;
+export type ConflictHunk<V extends readonly NodeJSON[] = readonly NodeJSON[]> =
+  Readonly<{
+    base: ReadonlyArray<MergeRegion<V>>;
+    baseText: string;
+    blockIds: readonly string[];
+    choices: readonly ConflictHunkChoice[];
+    current: ReadonlyArray<MergeRegion<V>>;
+    currentText: string;
+    id: string;
+    incoming: ReadonlyArray<MergeRegion<V>>;
+    incomingText: string;
+    previewSpans: readonly ComparisonSpan[];
+    properties?: readonly MergeConflictProperty[];
+    reason: MergeConflictReason;
+    root: string | null;
+  }>;
 
 /** Alias for a merge resolution targeting a conflict hunk. */
 export type ConflictHunkResolution<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 > = MergeResolution<V>;
 
 /** Outcome union returned after rebasing a change-request branch onto current content. */
 export type RebaseChangeRequestBranchResult<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 > =
   | Readonly<{
       diff: PreparedDiff<V>;
@@ -353,25 +406,24 @@ export type RebaseChangeRequestBranchResult<
 
 /** Schema input accepted by comparison, diff preparation, and merge operations. */
 export type DiffSchemaInput =
-  | CompiledSchema
+  | EditorSchema
   | Readonly<Record<string, unknown>>
   | undefined;
 
 /** Input options for computing a structured comparison between two documents. */
-export type CompareInput<
-  _V extends readonly Descendant[] = readonly Descendant[],
-> = Readonly<{
-  after: unknown;
-  before: unknown;
-  identity?: 'authoritative' | 'reconcile';
-  schema?: DiffSchemaInput;
-  signal?: AbortSignal;
-  unknownRecords?: 'preserve' | 'reject';
-}>;
+export type CompareInput<_V extends readonly NodeJSON[] = readonly NodeJSON[]> =
+  Readonly<{
+    after: unknown;
+    before: unknown;
+    identity?: 'authoritative' | 'reconcile';
+    schema?: DiffSchemaInput;
+    signal?: AbortSignal;
+    unknownRecords?: 'preserve' | 'reject';
+  }>;
 
 /** Input options for preparing an applicable diff from a comparison. */
 export type PrepareDiffInput<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 > = Readonly<{
   comparison: Comparison<V>;
   editor?: Editor;
@@ -381,25 +433,24 @@ export type PrepareDiffInput<
 
 /** Input options for applying a prepared diff to an editor instance. */
 export type ApplyDiffInput<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 > = Readonly<{
   diff: PreparedDiff<V>;
   editor: Editor;
 }>;
 
 /** Input options for performing a three-way merge across base, current, and incoming docs. */
-export type MergeInput<
-  V extends readonly Descendant[] = readonly Descendant[],
-> = Readonly<{
-  base: unknown;
-  current: unknown;
-  editor?: Editor;
-  incoming: unknown;
-  resolutions?: ReadonlyArray<MergeResolution<V>>;
-  schema?: DiffSchemaInput;
-  signal?: AbortSignal;
-  workLimit?: number;
-}>;
+export type MergeInput<V extends readonly NodeJSON[] = readonly NodeJSON[]> =
+  Readonly<{
+    base: unknown;
+    current: unknown;
+    editor?: Editor;
+    incoming: unknown;
+    resolutions?: ReadonlyArray<MergeResolution<V>>;
+    schema?: DiffSchemaInput;
+    signal?: AbortSignal;
+    workLimit?: number;
+  }>;
 
 export type PreparedDiffPayload = Readonly<{
   after: ComparisonDocument;
@@ -420,7 +471,7 @@ export const preparedDiffPayloads = new WeakMap<object, PreparedDiffPayload>();
 export const changeBlockMeta = new WeakMap<ComparedChange, ChangeBlockMeta>();
 
 export function toComparisonDocument<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 >(input: unknown): ComparisonDocument<V> {
   if (Array.isArray(input)) {
     return Object.freeze({
@@ -438,7 +489,7 @@ export function toComparisonDocument<
     const roots =
       rec.roots && typeof rec.roots === 'object'
         ? (cloneValue(rec.roots) as Readonly<
-            Record<string, readonly Descendant[]>
+            Record<string, readonly NodeJSON[]>
           >)
         : undefined;
     return Object.freeze({
@@ -472,7 +523,7 @@ export function hashKey(raw: string): string {
   return (h >>> 0).toString(36);
 }
 
-export function createPreparedDiffHandle<V extends readonly Descendant[]>(
+export function createPreparedDiffHandle<V extends readonly NodeJSON[]>(
   before: ComparisonSnapshot<V>,
   after: ComparisonDocument<V>,
   empty: boolean
@@ -489,18 +540,14 @@ export function createPreparedDiffHandle<V extends readonly Descendant[]>(
   return handle;
 }
 
-export function makeRegion<V extends readonly Descendant[]>(
-  nodes: readonly Descendant[],
+export function makeRegion<V extends readonly NodeJSON[]>(
+  nodes: readonly NodeJSON[],
   namespace: 'base' | 'current' | 'incoming',
   index: number,
   root: string | null = null
 ): MergeRegion<V> {
   return Object.freeze({
-    content: Object.freeze({
-      content: nodes.map((n) => cloneValue(n)),
-      openEnd: 0,
-      openStart: 0,
-    }),
+    content: sliceOf(nodes.map((n) => cloneValue(n))),
     placement: Object.freeze({
       namespace,
       nextId: null,
@@ -511,7 +558,7 @@ export function makeRegion<V extends readonly Descendant[]>(
   });
 }
 
-export function nodeIdOf(node: Descendant | undefined): string | null {
+export function nodeIdOf(node: NodeJSON | undefined): string | null {
   if (!node || !isElementNode(node)) return null;
   const { id } = node as Record<string, unknown>;
   return typeof id === 'string' && id.length > 0 ? id : null;
@@ -524,8 +571,8 @@ export function createAbortError(message: string): Error {
 }
 
 export function readRootNodes(
-  roots: Readonly<Record<string, readonly Descendant[]>> | undefined,
+  roots: Readonly<Record<string, readonly NodeJSON[]>> | undefined,
   root: string
-): readonly Descendant[] {
+): readonly NodeJSON[] {
   return roots && Object.hasOwn(roots, root) ? (roots[root] ?? []) : [];
 }

@@ -34,7 +34,7 @@ Use `AlignKit` for live and static Plate UI setups. The server-safe kit targets 
 <ComponentSource name="align" />
 
 ```tsx
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 import { AlignKit } from "@/components/editor/align";
 
@@ -79,7 +79,7 @@ Configure the blocks that can store alignment.
 
 ```tsx
 import { TextAlignPlugin, PLUGINS } from "platejs";
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 export const editor = createEditor({
   plugins: [
@@ -98,10 +98,10 @@ export const editor = createEditor({
 Use the bound update methods. `set` saves every value it receives, `start` included, and `clear` removes the property.
 
 ```tsx
-import { textAlignClear, textAlignSet } from "platejs";
+import { span, textAlignClear, textAlignSet } from "platejs";
 
 textAlignSet(editor, "center");
-textAlignClear(editor, { at: [] });
+textAlignClear(editor, { at: span(0, editor.doc.size()) });
 ```
 
 </Steps>

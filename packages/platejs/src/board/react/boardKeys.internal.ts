@@ -2,13 +2,13 @@ import type * as React from 'react';
 
 import type { BoardPlace, BoardRestackDirection, BoardSize } from '..';
 import {
+  blocksIn,
   type Editor,
+  elementOf,
   hasPlugin,
-  isElementNode,
-  nodesGet,
-  nodesSet,
   pluginOptions,
-  selectionGet,
+  selectionOf,
+  setProps,
 } from '../../core';
 import {
   usesAppleDOMHotkeys as isApple,
@@ -42,7 +42,7 @@ import {
 } from './boardWindow.internal';
 
 const usesAppleDOMHotkeys = (event: KeyboardEvent) =>
-  isApple(event.view ?? event.target);
+  isApple(event.view ?? undefined);
 
 const Hotkeys = {
   isRedo: (event: KeyboardEvent) =>
@@ -937,63 +937,44 @@ export const takeTextTab = (
     edited.kind === 'shape' &&
     core.shapeWritable(edited.key)
   ) {
-    const sel = selectionGet(editor);
+    const sel = selectionOf(editor);
     if (sel?.kind === 'text') {
-      const selRoot = 'root' in sel ? sel.root : undefined;
-      const shapeEntry = nodesGet(editor, edited.key, selRoot);
-      if (shapeEntry && isElementNode(shapeEntry[0])) {
-        const shapePath = shapeEntry[1];
-        const aPath = sel.anchor.path;
-        const fPath = sel.focus.path;
-        const inShape =
-          aPath.length > shapePath.length &&
-          fPath.length > shapePath.length &&
-          shapePath.every((n, i) => aPath[i] === n && fPath[i] === n);
-        if (inShape) {
-          const startIdx = Math.min(
-            aPath[shapePath.length] ?? 0,
-            fPath[shapePath.length] ?? 0
-          );
-          const endIdx = Math.max(
-            aPath[shapePath.length] ?? 0,
-            fPath[shapePath.length] ?? 0
-          );
-          const opts =
-            pluginOptions<{ readonly indentMax?: number }>(editor, 'indent') ??
-            {};
-          const indentMax =
-            typeof opts.indentMax === 'number' &&
-            Number.isFinite(opts.indentMax)
-              ? opts.indentMax
-              : 8;
-          const delta = event.shiftKey ? -1 : 1;
-          const changed = core.write((tx) => {
-            let didChange = false;
-            for (let idx = startIdx; idx <= endIdx; idx += 1) {
-              const blockPath = [...shapePath, idx];
-              const block = nodesGet(tx, blockPath, selRoot)?.[0];
-              if (!block || !isElementNode(block)) continue;
-              const cur =
-                typeof (block as { indent?: unknown }).indent === 'number' &&
-                Number.isFinite((block as { indent?: number }).indent)
-                  ? ((block as { indent?: number }).indent as number)
-                  : 0;
-              const next = Math.max(0, Math.min(indentMax, cur + delta));
-              if (next === cur) continue;
-              nodesSet(
-                tx,
-                { indent: next > 0 ? next : undefined },
-                { at: blockPath, root: selRoot }
-              );
-              didChange = true;
-            }
-            return didChange;
-          });
-          if (changed) {
-            // native-override: consume Tab after updating block indentation inside shape text
-            event.preventDefault();
-            return;
+      const shapeBlock = elementOf(editor, edited.key);
+      if (
+        shapeBlock &&
+        sel.range.anchor.root === shapeBlock.root &&
+        sel.range.anchor.pos >= shapeBlock.start &&
+        sel.range.anchor.pos <= shapeBlock.end &&
+        sel.range.focus.pos >= shapeBlock.start &&
+        sel.range.focus.pos <= shapeBlock.end
+      ) {
+        const opts =
+          pluginOptions<{ readonly indentMax?: number }>(editor, 'indent') ??
+          {};
+        const indentMax =
+          typeof opts.indentMax === 'number' && Number.isFinite(opts.indentMax)
+            ? opts.indentMax
+            : 8;
+        const delta = event.shiftKey ? -1 : 1;
+        const changed = core.write((tx) => {
+          let didChange = false;
+          for (const block of blocksIn(tx, sel.range)) {
+            const cur =
+              typeof block.node.indent === 'number' &&
+              Number.isFinite(block.node.indent)
+                ? block.node.indent
+                : 0;
+            const next = Math.max(0, Math.min(indentMax, cur + delta));
+            if (next === cur) continue;
+            setProps(tx, block.key, { indent: next > 0 ? next : null });
+            didChange = true;
           }
+          return didChange;
+        });
+        if (changed) {
+          // native-override: consume Tab after updating block indentation inside shape text
+          event.preventDefault();
+          return;
         }
       }
     }

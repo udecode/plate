@@ -3,15 +3,18 @@
 import { cn } from 'cn';
 import { Copy, KeyboardIcon } from 'lucide-react';
 import {
-  type Decoration,
+  type DecorationEntry,
   decorationFacet,
   definePlugin,
-  type Descendant,
-  isTextNode,
-  type Path,
+  draw,
+  getPluginStore,
+  isElementNode,
+  type NodeJSON,
   pluginStoreFacet,
   provide,
-  type StateStore,
+  span,
+  valueOf,
+  widthOf,
 } from 'platejs';
 import * as React from 'react';
 
@@ -25,6 +28,9 @@ import type {
   DocumentProvenance,
   ReplayEvent,
 } from './writing-replay-model';
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 export const ORIGINS: readonly AuthorshipOrigin[] = ['typed', 'pasted', 'ai'];
 
@@ -102,10 +108,9 @@ type PaintState = {
   filter: ReplayState['filter'];
   provenance: DocumentProvenance;
 };
-type PaintStore = StateStore<PaintState>;
 
 /** Paints character-level authorship without mutating the document. */
-export const WritingReplayPlugin = definePlugin({
+const BaseWritingReplayPlugin = definePlugin({
   key: 'writingReplay',
   build: () => [
     provide(pluginStoreFacet, {
@@ -118,63 +123,70 @@ export const WritingReplayPlugin = definePlugin({
       }),
     }),
     provide(decorationFacet, {
-      decorate: {
-        observe: (context: {
-          refresh: (options: { nodeKeys: 'all' }) => void;
-          store: PaintStore;
-        }) =>
-          context.store.subscribe(() => context.refresh({ nodeKeys: 'all' })),
-        read: ({
-          entry: [node, path],
-          store,
-        }: {
-          entry: readonly [Descendant, Path];
-          store: PaintStore;
-        }): Decoration[] => {
-          if (!isTextNode(node)) return [];
-
-          const paint = store.get();
-          const pathKey = path.join(',');
-
-          return (paint.provenance[pathKey] ?? []).flatMap((span) => {
-            const { eventId, origin, start } = span;
-            const end = Math.min(span.end, node.text.length);
-
-            if (end <= start) return [];
-
-            const active = eventId === paint.activeEventId;
-            const broken = eventId === paint.brokenEventId;
-            const muted =
-              !broken && paint.filter !== 'all' && paint.filter !== origin;
-            const { active: activeClass, span: spanClass } =
-              ORIGIN_META[origin];
-
-            return {
-              attributes: {
-                className: cn(
-                  'rounded-[3px] transition-colors duration-150',
-                  !muted && !broken && [spanClass, active && activeClass],
-                  muted && 'text-neutral-500 dark:text-neutral-400',
-                  broken &&
-                    'bg-red-500/20 ring-1 ring-red-600/75 dark:bg-red-500/28 dark:ring-red-400/75'
-                ),
-                'data-replay-muted': muted ? '' : undefined,
-                'data-replay-origin': origin,
-              },
-              key: `${pathKey}:${start}-${end}:${origin}:${broken}`,
-              range: {
-                anchor: { offset: start, path },
-                focus: { offset: end, path },
-              },
-            };
-          });
-        },
-        static: false,
+      decorate: ({ editor, state }) => {
+        const paint = getPluginStore(editor, WritingReplayPlugin).get();
+        const decorations: Decoration[] = [];
+        const walk = (
+          nodes: readonly NodeJSON[],
+          startPos: number,
+          prefix: readonly number[]
+        ) => {
+          let pos = startPos;
+          for (let i = 0; i < nodes.length; i += 1) {
+            const node = nodes[i];
+            const path = [...prefix, i];
+            const width = widthOf(state, node);
+            if (isElementNode(node)) {
+              walk(node.children, pos + 1, path);
+            } else {
+              const pathKey = path.join(',');
+              for (const item of paint.provenance[pathKey] ?? []) {
+                const { eventId, origin, start } = item;
+                const end = Math.min(item.end, node.text.length);
+                if (end <= start) continue;
+                const active = eventId === paint.activeEventId;
+                const broken = eventId === paint.brokenEventId;
+                const muted =
+                  !broken && paint.filter !== 'all' && paint.filter !== origin;
+                const { active: activeClass, span: spanClass } =
+                  ORIGIN_META[origin];
+                decorations.push({
+                  kind: 'mark',
+                  range: span(pos + start, pos + end),
+                  spec: draw({
+                    attrs: {
+                      ...(muted ? { 'data-replay-muted': '' } : {}),
+                      'data-replay-origin': origin,
+                    },
+                    className: cn(
+                      'rounded-[3px] transition-colors duration-150',
+                      !muted && !broken && [spanClass, active && activeClass],
+                      muted && 'text-neutral-500 dark:text-neutral-400',
+                      broken &&
+                        'bg-red-500/20 ring-1 ring-red-600/75 dark:bg-red-500/28 dark:ring-red-400/75'
+                    ),
+                    tag: 'span',
+                  }),
+                });
+              }
+            }
+            pos += width;
+          }
+        };
+        walk(valueOf(state).children, 0, []);
+        return decorations;
       },
+      observe: ({ editor, refresh }) =>
+        getPluginStore(editor, WritingReplayPlugin).subscribe(refresh),
       pluginKey: 'writingReplay',
     }),
   ],
 });
+
+export const WritingReplayPlugin =
+  BaseWritingReplayPlugin as typeof BaseWritingReplayPlugin & {
+    readonly __store?: PaintState;
+  };
 
 export const WritingReplayKit = [
   ...BasicBlocksKit,

@@ -20,35 +20,36 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import {
+  BoldPlugin,
   BoldRules,
+  CodePlugin,
   CodeRules,
+  definePlugin,
   domLeafSpecFacet,
+  draw,
+  horizontalRuleInsert,
+  ItalicPlugin,
   ItalicRules,
+  keymap,
   MarkComboRules,
   provide,
-  slotFacet,
+  StrikethroughPlugin,
   StrikethroughRules,
   TrailingBlockPlugin,
-  focusEditor,
-  keymap,
 } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import { HtmlPlugin } from 'platejs/html';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { useMarkdownSpanSession } from 'platejs/markdown/react';
 import { ImageRules, ImagePlugin, imageInsert } from 'platejs/media';
 import {
-  BoldPlugin,
-  CodePlugin,
-  definePlugin,
   EditorRoot,
-  ItalicPlugin,
-  StrikethroughPlugin,
+  nodeView,
+  slotView,
   useDocumentStats,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  horizontalRuleInsert,
-  nodeView,
 } from 'platejs/react';
 import {
   tableInsert,
@@ -258,9 +259,10 @@ const MarkdownEditorKit = [
   }),
   keymap(StrikethroughPlugin.key, { toggle: { keys: 'mod+shift+x' } }),
   CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
-  provide(domLeafSpecFacet, (marks) =>
-    marks[CodePlugin.key] ? CodeLeaf.domSpec() : {}
-  ),
+  provide(domLeafSpecFacet, {
+    renderer: (value) => (value ? draw(CodeLeaf.domSpec().tags[0]) : null),
+    type: CodePlugin.key,
+  }),
   keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
   ...ListKit,
   ...LinkKit,
@@ -268,19 +270,16 @@ const MarkdownEditorKit = [
   TablePlugin,
   nodeView({
     component: MarkdownTableElement,
-    hydrate: 'eager',
     type: TablePlugin.key,
   }),
   TableRowPlugin,
   nodeView({
     component: MarkdownTableRowElement,
-    hydrate: 'eager',
     type: TableRowPlugin.key,
   }),
   TableCellPlugin,
   nodeView({
     component: MarkdownTableCellElement,
-    hydrate: 'eager',
     type: TableCellPlugin.key,
   }),
   ImagePlugin.configure({
@@ -288,7 +287,6 @@ const MarkdownEditorKit = [
   }),
   nodeView({
     component: MarkdownImageElement,
-    hydrate: 'eager',
     type: ImagePlugin.key,
   }),
   ...ExitBreakKit,
@@ -298,13 +296,7 @@ const MarkdownEditorKit = [
   definePlugin({
     key: 'markdownFloatingToolbar',
     build() {
-      return [
-        provide(slotFacet, {
-          component: MarkdownFloatingToolbar,
-          name: 'caret',
-          pluginKey: 'markdownFloatingToolbar',
-        }),
-      ];
+      return [slotView('afterEditable', MarkdownFloatingToolbar)];
     },
   }),
   MarkdownPlugin.configure({
@@ -337,7 +329,7 @@ function MarkdownTableToolbarButton({ disabled }: { disabled?: boolean }) {
           onSelect={() => {
             tableInsert(
               editor,
-              { columns: 3, header: true, rows: 3 },
+              { cols: 3, header: true, rows: 3 },
               { select: true }
             );
           }}

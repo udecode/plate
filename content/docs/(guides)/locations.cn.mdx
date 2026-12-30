@@ -31,18 +31,19 @@ const children = [
 使用 `[]` 表示 root 本身。例如，下面的代码会选中当前 root。
 
 ```ts
+import { select, span } from 'platejs';
+
 editor.update((tx) => {
-  selectionSet(tx, []);
+  select(tx, span(0, tx.state.doc.size()));
 });
 ```
 
-使用扁平路径辅助函数（如 `pathParent`、`pathCommon`、`pathNext`、`pathEquals`）进行路径计算。
+使用扁平路径辅助函数（如 `chainAt`、`chainAt`、`point`、`samePoint`）进行路径计算。
 
 ```ts
-import { pathCommon, pathParent } from "platejs";
+import { chainAt, point } from 'platejs';
 
-const parent = pathParent([0, 0]);
-const common = pathCommon([0, 0], [0, 2]);
+const ancestors = chainAt(editor, point(1));
 ```
 
 ## 节点目标
@@ -50,24 +51,45 @@ const common = pathCommon([0, 0], [0, 2]);
 节点目标（Node target）既可以是位置，也可以是当前编辑器中的后代节点。
 
 ```ts
-type NodeTarget<N extends Descendant = Descendant> = Location | N;
+type NodeTarget<N extends NodeJSON = NodeJSON> = Location | N;
 ```
 
 当组件代码已经持有该元素时，可直接传入节点。Plate 会在执行读取或更新前解析其当前路径。
 
 ```ts
-editor.update((tx) => { nodesSet(tx, { icon: "🔥" }, { at: calloutElement }); });
+import {
+  type Editor,
+  type NodeKey,
+  byId,
+  setProps,
+} from 'platejs';
+
+export function updateCallout(editor: Editor, calloutKey: NodeKey) {
+  editor.update((tx) => {
+    setProps(tx, calloutKey, { icon: 'info' });
+  });
+  const byStoredId = byId(editor, 'callout-1');
+  if (byStoredId) {
+    editor.update((tx) => {
+      setProps(tx, byStoredId, { icon: 'info' });
+    });
+  }
+}
 ```
 
 即使经过属性更新和节点移动，该目标仍会跟踪同一个逻辑节点。只有当该节点属于当前编辑器 root 时它才能解析成功。已移除、游离、属于其他编辑器或不同 root 的节点无法解析，因此写入操作不会生效。
 
-当你需要的返回值就是路径本身时，使用 `nodesPath(editor, ...)`。当目标无法解析时，它返回 `undefined`。
+当你需要的返回值就是路径本身时，使用 `elementOf(editor, ...)`。当目标无法解析时，它返回 `undefined`。
 
 ```ts
-const path = nodesPath(editor, calloutElement);
+import { type Editor, type NodeKey, elementOf } from 'platejs';
+
+export function getCalloutBlock(editor: Editor, calloutKey: NodeKey) {
+  return elementOf(editor, calloutKey);
+}
 ```
 
-`Location` 仍然只是 `Path | Point | Range`。节点仅在公开编辑器生命周期边界处被接受；纯位置工具函数仍只操作结构化位置。诸如 `nodesMove(tx, { to })` 中的目标字段仍须使用显式路径。
+`Location` 仍然只是 `Path | Point | Range`。节点仅在公开编辑器生命周期边界处被接受；纯位置工具函数仍只操作结构化位置。诸如 `replace(tx, { to })` 中的目标字段仍须使用显式路径。
 
 ## Point
 
@@ -115,14 +137,21 @@ interface Range {
 
 `anchor` 是用户开始选区的位置，`focus` 是用户结束选区的位置。在反向选区中，按文档顺序 `anchor` 可能出现在 `focus` 之后。
 
-当需要按顺序排列的端点或方向检查时，使用扁平范围辅助函数（如 `rangeEdges`、`rangeIsCollapsed`、`rangeIsBackward`）。
+当需要按顺序排列的端点或方向检查时，使用扁平范围辅助函数（如 `ends`、`isCollapsed`、`ends`）。
 
 ```ts
-import { rangeEdges, rangeIsBackward, rangeIsCollapsed } from "platejs";
+import {
+  type Span,
+  ends,
+  isCollapsed,
+} from 'platejs';
 
-const [start, end] = rangeEdges(range);
-const collapsed = rangeIsCollapsed(range);
-const backward = rangeIsBackward(range);
+export function inspectRange(range: Span) {
+  const { from, to } = ends(range);
+  const collapsed = isCollapsed(range);
+  const backward = range.anchor.pos > range.focus.pos;
+  return { backward, collapsed, end: to, start: from };
+}
 ```
 
 一个范围中的两个点必须在同一个 root 内解析。对于命名 root，需要在两个点上都设置相同的 `root`。
@@ -139,17 +168,16 @@ const headerRange = {
 编辑器选区类型为 `EditorSelection | null`：表示单个文本选区或单个带方向的精确节点选区。核心层负责映射、序列化和 DOM 投影。
 
 ```ts
-import { selectionGet } from "platejs";
+import { selectionOf } from "platejs";
 
-const selection = selectionGet(editor);
+const selection = selectionOf(editor);
 ```
 
 ```ts
+import { select, span } from 'platejs';
+
 editor.update((tx) => {
-  selectionSet(tx, {
-    anchor: { path: [0, 0], offset: 0 },
-    focus: { path: [0, 0], offset: 15 },
-  });
+  select(tx, span(1, 16));
 });
 ```
 
@@ -157,18 +185,18 @@ editor.update((tx) => {
 
 ```ts
 editor.update((tx) => {
-  selectionSet(tx, null);
+  select(tx, null);
 });
 ```
 
 使用读取辅助方法获取常见的编辑器派生点与范围。
 
 ```ts
-import { pointsEnd, pointsStart, rangesGet } from "platejs";
+import { point, rangeOf } from "platejs";
 
-const start = pointsStart(editor, [0]);
-const end = pointsEnd(editor, [0]);
-const blockRange = rangesGet(editor, [0]);
+const start = point(editor, [0]);
+const end = point(editor, [0]);
+const blockRange = span(0, editor.doc.size());
 ```
 
 查看 [Path API](/cn/docs/api/path)、[Point API](/cn/docs/api/point) 和 [Range API](/cn/docs/api/range) 获取完整辅助函数列表。
@@ -178,33 +206,30 @@ const blockRange = rangesGet(editor, [0]);
 对于需要随规范文档变更而映射的运行时位置，使用锚点（Anchor）。你需要显式选择关联策略（association）和删除策略（deletion）。`editor.anchor` 创建一个持久化句柄，所有者必须在用完后释放它。
 
 ```ts
-const anchor = editor.anchor(
-  {
-    anchor: { path: [0, 0], offset: 2 },
-    focus: { path: [0, 0], offset: 8 },
-  },
-  { association: "inward", deletion: "drop" }
-);
+import { span } from 'platejs';
 
-const range = anchor.resolve();
-anchor.release();
+const anchor = editor.doc.anchor(span(2, 8));
+const located = editor.doc.locate(anchor);
+const range = located.pieces[0];
 ```
 
 当映射位置仅属于单次更新或独立事务构造器时，使用 `tx.anchor`。它支持路径、点和范围，并在回调结束时自动过期。
 
 ```ts
-editor.update((tx) => {
-  const target = tx.anchor(range, {
-    association: "inward",
-    deletion: "nearest",
+import { blockOf, select, unwrap } from 'platejs';
+
+if (range) {
+  const target = editor.doc.anchor(range);
+
+  editor.update((tx) => {
+    const block = blockOf(tx);
+    if (block) unwrap(tx, block.key);
+
+    const mapped = tx.state.doc.locate(target).pieces[0];
+
+    if (mapped) select(tx, mapped);
   });
-
-  nodesUnwrap(tx);
-
-  const mapped = target.resolve();
-
-  if (mapped) selectionSet(tx, mapped);
-});
+}
 ```
 
 关于这两种句柄合约，请参阅 [Anchor API](/cn/docs/api/anchor)。

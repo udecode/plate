@@ -27,7 +27,8 @@ description: 在目录、脚注、搜索或自定义跳转后高亮目标元素�
 在 `plugins` 中配置该插件，配置后的插件会替换默认插件：
 
 ```tsx
-import { createEditor, NavigationFeedbackPlugin } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { NavigationFeedbackPlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
@@ -45,7 +46,12 @@ const editor = createEditor({
 获取元素的 `NodeKey`，然后传入本次操作的样式：
 
 ```tsx title="flash-first-block.tsx" showLineNumbers
-import { useEditor, navigationFeedbackFlashTarget } from 'platejs/react';
+import { allBlocks, hasPlugin } from 'platejs';
+import {
+  NavigationFeedbackPlugin,
+  navigationFeedbackFlashTarget,
+  useEditor,
+} from 'platejs/react';
 
 export function FlashFirstBlock() {
   const editor = useEditor();
@@ -54,17 +60,19 @@ export function FlashFirstBlock() {
     <button
       type="button"
       onClick={() => {
-        const key = editor.key([0]);
+        if (!hasPlugin(editor, NavigationFeedbackPlugin)) return;
+
+        const key = allBlocks(editor)[0]?.key;
         if (!key) return;
 
         navigationFeedbackFlashTarget(editor, {
-          key,
           attributes: { className: 'rounded-md bg-yellow-100' },
           duration: 1200,
+          key,
         });
       }}
     >
-      高亮第一个区块
+      Highlight first block
     </button>
   );
 }

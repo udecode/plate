@@ -158,6 +158,7 @@ export const PLATE_EDITOR_THEME_TOKENS = {
     'editor-suggestion-5': 'oklch(0.837 0.128 66.29)',
     'editor-suggestion-6': 'oklch(0.865 0.127 207.078)',
     'editor-suggestion-7': 'oklch(0.785 0.115 274.713)',
+    'editor-suggestion-8': 'oklch(0.841 0.138 128.85)',
   },
   light: {
     'editor-insert': 'oklch(0.508 0.118 165.612)',
@@ -168,6 +169,7 @@ export const PLATE_EDITOR_THEME_TOKENS = {
     'editor-suggestion-5': 'oklch(0.47 0.157 37.304)',
     'editor-suggestion-6': 'oklch(0.45 0.085 224.283)',
     'editor-suggestion-7': 'oklch(0.398 0.195 277.366)',
+    'editor-suggestion-8': 'oklch(0.448 0.119 131.328)',
   },
   theme: {
     'color-editor-delete': 'var(--editor-delete, var(--destructive))',
@@ -180,6 +182,7 @@ export const PLATE_EDITOR_THEME_TOKENS = {
     'color-editor-suggestion-5': 'var(--editor-suggestion-5)',
     'color-editor-suggestion-6': 'var(--editor-suggestion-6)',
     'color-editor-suggestion-7': 'var(--editor-suggestion-7)',
+    'color-editor-suggestion-8': 'var(--editor-suggestion-8)',
   },
 } as const;
 

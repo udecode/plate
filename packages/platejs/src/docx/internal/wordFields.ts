@@ -1,6 +1,5 @@
 import {
   el,
-  isWordElement,
   relIdAttr,
   wordAttr,
   wordVal,
@@ -98,13 +97,6 @@ export const referenceRun = (tag: keyof typeof references, id: Id) =>
     el('w:rPr', undefined, [wordVal('rStyle', references[tag])]),
     el(`w:${tag}`, { 'w:id': id }),
   ]);
-export const commentBoundary = (node: XmlElement) => {
-  if (!isWordElement(node)) return undefined;
-  if (node.local === 'commentRangeStart') return 'commentStart';
-  if (node.local === 'commentRangeEnd') return 'commentEnd';
-  return undefined;
-};
-
 export const hyperlinkDestination = (
   node: XmlElement,
   links: ReadonlyMap<string, string>

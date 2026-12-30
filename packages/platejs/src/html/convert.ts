@@ -1,8 +1,9 @@
 import * as C from '../core';
-import type { ContentSlice } from '../core/public';
 import {
+  hasLivePendingAuthored,
   hasPendingAuthoredDocument,
   projectAuthoredDocument,
+  projectLiveAuthoredDocument,
 } from '../interchange/authored-projection.internal';
 import * as CL from '../interchange/conversion-laws';
 import { MAX_NODES, TooManyNodesError } from './engine/builder';
@@ -40,7 +41,11 @@ type HtmlReadOptions = T.HtmlParseOptions &
     skipMaxBytes?: boolean;
   }>;
 type SerializeOptions = T.HtmlSerializeOptions &
-  Readonly<{ compiledPlugins?: C.CompiledPlugins; editor?: C.Editor }>;
+  Readonly<{
+    compiledPlugins?: C.CompiledPlugins;
+    editor?: C.Editor;
+    liveSource?: C.Editor;
+  }>;
 
 const isWarning = (d: T.HtmlDiagnostic): d is T.HtmlWarningDiagnostic =>
   d.severity === 'warning';
@@ -106,47 +111,60 @@ const prepare = (
 
 const fitContent = (
   { nodes, roots, ...rest }: HtmlContent,
-  schema: C.CompiledSchema,
-  isSlice: boolean,
+  schema: C.EditorSchema,
+  _isSlice: boolean,
   report: (d: T.HtmlDiagnostic) => void
 ): HtmlContent => {
   let root = 'main';
   const fitNodes = (
-    given: readonly C.Descendant[],
-    parent?: string,
+    given: readonly C.NodeJSON[],
     path: number[] = []
-  ): readonly C.Descendant[] =>
+  ): readonly C.NodeJSON[] =>
     given.map((node, i) => {
       const nextPath = [...path, i];
       let fitted = node;
       if (Object.keys(node).length > 1) {
-        const own = { ...node };
-        C.dropRefusedProperties(schema, own, parent, (property) => {
-          fitted = own;
-          report({
-            action: 'dropped',
-            code: 'html-unsupported-content',
-            impact: 'lossy',
-            kind: 'attribute',
-            message: `HTML omitted property "${property}" on "${C.isElementNode(node) ? node.type : 'text'}": the schema does not allow it.`,
-            model: { path: nextPath, property, root },
-            owner: property,
-            phase: 'parse',
-            severity: 'warning',
-          });
-        });
+        const bad = schema.invalid(schema, node);
+        if (bad.length > 0) {
+          const own: Record<string, C.Json | undefined> = { ...node };
+          let mutated = false;
+          for (const property of bad) {
+            if (
+              property === 'type' ||
+              property === 'children' ||
+              property === 'text' ||
+              !Object.hasOwn(own, property)
+            ) {
+              continue;
+            }
+            delete own[property];
+            mutated = true;
+            report({
+              action: 'dropped',
+              code: 'html-unsupported-content',
+              impact: 'lossy',
+              kind: 'attribute',
+              message: `HTML omitted property "${property}" on "${C.isElementNode(node) ? node.type : 'text'}": the schema does not allow it.`,
+              model: { path: nextPath, property, root },
+              owner: property,
+              phase: 'parse',
+              severity: 'warning',
+            });
+          }
+          if (mutated) fitted = own as unknown as C.NodeJSON;
+        }
       }
-      if (!C.isElementNode(node)) return fitted;
-      const children = fitNodes(node.children, node.type, nextPath);
-      return fitted === node && children === node.children
+      if (!C.isElementNode(fitted)) return fitted;
+      const children = fitNodes(fitted.children, nextPath);
+      return fitted === node && children === fitted.children
         ? node
         : { ...fitted, children };
     });
-  const top = fitNodes(nodes, isSlice ? undefined : 'root');
-  const others: Record<string, readonly C.Descendant[]> = {};
+  const top = fitNodes(nodes);
+  const others: Record<string, readonly C.NodeJSON[]> = {};
   for (const [name, content] of Object.entries(roots)) {
     root = name;
-    others[name] = fitNodes(content, 'root');
+    others[name] = fitNodes(content);
   }
   return { ...rest, nodes: top, roots: others };
 };
@@ -166,10 +184,7 @@ export const readHtml = (
     isSlice && PAGE.test(source) ? 'document' : kind,
     {
       admitsMathml: codecs?.admitsMathml ?? false,
-      allowUploadBlobs: Boolean(
-        codecs?.known.has('upload') &&
-        editor?.getPort(C.AuthoredPolicyPort)?.getView().intent !== 'propose'
-      ),
+      allowUploadBlobs: Boolean(codecs?.known.has('upload')),
       limits,
       lossPolicy,
       plainText:
@@ -231,14 +246,16 @@ export const readHtml = (
 
 const rootsOf = ({ roots }: HtmlContent) =>
   Object.keys(roots).length ? { roots } : undefined;
-export const toSlice = (content: HtmlContent): ContentSlice => ({
-  content:
-    content.inlineOnly && C.isElementNode(content.nodes[0])
-      ? content.nodes[0].children
-      : content.nodes,
+export const toSlice = (content: HtmlContent): C.Slice => ({
   openEnd: 0,
   openStart: 0,
-  ...rootsOf(content),
+  value: {
+    children:
+      content.inlineOnly && C.isElementNode(content.nodes[0])
+        ? content.nodes[0].children
+        : content.nodes,
+    ...rootsOf(content),
+  },
 });
 export const parseHtmlDocument = (
   source: string,
@@ -266,16 +283,14 @@ export const parseHtmlSlice = (
     : {
         diagnostics: r.diagnostics,
         ok: true,
-        slice: r.content
-          ? toSlice(r.content)
-          : { content: [], openEnd: 0, openStart: 0 },
+        slice: r.content ? toSlice(r.content) : C.sliceOf([]),
       };
 };
 const documentOf = (
-  source: C.DocumentValue | readonly C.Descendant[]
-): C.DocumentValue => ('children' in source ? source : { children: source });
+  source: C.DocumentJSON | readonly C.NodeJSON[]
+): C.DocumentJSON => ('children' in source ? source : { children: source });
 export const toHtml = (
-  source: C.DocumentValue | readonly C.Descendant[],
+  source: C.DocumentJSON | readonly C.NodeJSON[],
   options: SerializeOptions = {}
 ): string =>
   writeHtml(documentOf(source), {
@@ -287,20 +302,25 @@ export const toHtml = (
   });
 
 export const serializeDocument = (
-  source: C.DocumentValue | readonly C.Descendant[],
+  source: C.DocumentJSON | readonly C.NodeJSON[],
   options: SerializeOptions
 ): T.HtmlSerializeResult => {
   const lossPolicy = CL.resolveLossPolicy(options.lossPolicy);
   const projection = CL.resolveFormatProjection(options.projection);
   const given = documentOf(source);
-  if (!projection && hasPendingAuthoredDocument(given)) {
+  const hasLivePending = options.liveSource
+    ? hasLivePendingAuthored(options.liveSource)
+    : false;
+  if (!projection && (hasLivePending || hasPendingAuthoredDocument(given))) {
     throw new TypeError(CL.FORMAT_PROJECTION_REQUIRED_MESSAGE);
   }
-  const policy = options.editor?.getPort(C.AuthoredPolicyPort);
+  const baseDoc =
+    projection && options.liveSource && hasLivePending
+      ? projectLiveAuthoredDocument(options.liveSource, projection)
+      : given;
   const document = projection
-    ? (policy?.project?.(given, projection) ??
-      projectAuthoredDocument(given, { projection }).document)
-    : given;
+    ? projectAuthoredDocument(baseDoc, { projection }).document
+    : baseDoc;
   const diagnostics: T.HtmlDiagnostic[] = [];
   const data = writeHtml(document, {
     codecs: resolveCodecs(options),

@@ -1,7 +1,7 @@
 'use client';
 
 import { PencilLineIcon } from 'lucide-react';
-import { isEditorViewing, hasPlugin } from 'platejs';
+import { hasPlugin } from 'platejs';
 import { authoredView, authoredSetView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
@@ -30,11 +30,9 @@ function SuggestionToolbarButtonContent({ className }: { className?: string }) {
   const syncApi = getOptionalSyncApi(editor);
   const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const guard = useEditorActionGuard();
-  const view = useEditorSelector((current) => authoredView(current), {
-    dependsOn: 'authored',
-  });
-  const viewing = useEditorSelector((current) => isEditorViewing(current), {
-    dependsOn: 'readOnly',
+  const view = useEditorSelector((current) => authoredView(current), {});
+  const viewing = useEditorSelector((current) => current.readOnly, {
+    dependsOn: 'configuration',
   });
   const syncReadOnly =
     syncApi !== null &&

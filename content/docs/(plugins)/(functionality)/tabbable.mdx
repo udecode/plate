@@ -27,7 +27,7 @@ The fastest way to add tabbable focus navigation is `TabbableKit`. When `IndentP
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { TabbableKit } from '@/components/editor/tabbable';
 
 const editor = createEditor({
@@ -53,7 +53,8 @@ npm install platejs tabbable
 ### Add plugin
 
 ```tsx
-import { createEditor, TabbablePlugin } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { TabbablePlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
@@ -66,9 +67,14 @@ const editor = createEditor({
 ### Configure plugin
 
 ```tsx showLineNumbers
-import { isElementNode, selectionIsExpanded } from 'platejs';
 import {
   createEditor,
+  isCollapsed,
+  isElementNode,
+  rangeOf,
+  selectionOf,
+} from 'platejs';
+import {
   type TabbableEntry,
   type TabbableEventContext,
   TabbablePlugin,
@@ -79,14 +85,17 @@ const editor = createEditor({
     // ...otherPlugins,
     TabbablePlugin.configure({
       initialState: {
-        query: ({ editor }: TabbableEventContext) =>
-          !selectionIsExpanded(editor),
+        query: ({ editor }: TabbableEventContext) => {
+          const range = rangeOf(selectionOf(editor));
+          return !!range && !isCollapsed(range);
+        },
         globalEventListener: true,
         isTabbable: ({
           editor,
           entry,
         }: TabbableEventContext & { entry: TabbableEntry }) =>
-          isElementNode(entry.node) && editor.state.schema.isVoid(entry.node),
+          isElementNode(entry.node) &&
+          editor.state.schema.nodes[entry.node.type]?.void === true,
       },
     }),
   ],
@@ -118,7 +127,10 @@ import type { TabbableEventContext } from 'platejs/react';
 
 TabbablePlugin.configure({
   initialState: {
-    query: ({ editor }: TabbableEventContext) => !selectionIsExpanded(editor),
+    query: ({ editor }: TabbableEventContext) => {
+      const range = rangeOf(selectionOf(editor));
+      return !!range && !isCollapsed(range);
+    },
   },
 });
 ```
@@ -126,16 +138,17 @@ TabbablePlugin.configure({
 If you keep Indent's shortcuts enabled, restrict Tabbable to selections containing specific node types such as voids:
 
 ```tsx
-import { isElementNode, nodesSome } from 'platejs';
+import { isElementNode, allBlocks } from 'platejs';
 import type { TabbableEventContext } from 'platejs/react';
 
 TabbablePlugin.configure({
   initialState: {
     query: ({ editor }: TabbableEventContext) =>
-      nodesSome(editor, {
-        match: (node) =>
-          isElementNode(node) && editor.state.schema.isVoid(node),
-      }),
+      allBlocks(editor).some(
+        (entry) =>
+          isElementNode(entry.node) &&
+          editor.state.schema.nodes[entry.node.type]?.void === true
+      ),
   },
 });
 ```
@@ -160,7 +173,7 @@ TabbablePlugin.configure({
     }: TabbableEventContext & { entry: TabbableEntry }) =>
       isElementNode(entry.node) &&
       (entry.node.type === CUSTOM_ELEMENT ||
-        editor.state.schema.isVoid(entry.node)),
+        editor.state.schema.nodes[entry.node.type]?.void === true),
   },
 });
 ```
@@ -172,25 +185,24 @@ To let users tab from the editor to a DOM element rendered outside it (such as a
 Set `initialState.globalEventListener` to `true` so Tabbable can return focus from the external DOM element back into the editor. For a popover tied to a selected link, pass the link's path:
 
 ```tsx showLineNumbers
-import { nodesAbove } from 'platejs';
+import { findAbove } from 'platejs';
 import type { TabbableEventContext } from 'platejs/react';
 
 TabbablePlugin.configure({
   initialState: {
     globalEventListener: true,
     insertTabbableEntries: ({ editor }: TabbableEventContext) => {
-      const selectedEntry = nodesAbove(editor);
+      const selectedEntry = findAbove(editor, () => true);
 
       if (!selectedEntry) return [];
 
-      const [, selectedNodePath] = selectedEntry;
-
-      return [...document.querySelectorAll<HTMLElement>('.my-popover > button')].map(
-        (domNode) => ({
-          domNode,
-          path: selectedNodePath,
-        })
-      );
+      return [
+        ...document.querySelectorAll<HTMLElement>('.my-popover > button'),
+      ].map((domNode) => ({
+        at: selectedEntry.at,
+        domNode,
+        key: selectedEntry.key,
+      }));
     },
   },
 });
@@ -231,5 +243,5 @@ Defines the properties of a tabbable entry.
 | Name | Type | Description |
 | --- | --- | --- |
 | `domNode` | `FocusableElement` | Focusable HTML or SVG element representing the tabbable entry. |
-| `node` | `Descendant` | Corresponding Plate node. |
+| `node` | `NodeJSON` | Corresponding Plate node. |
 | `path` | `Path` | Path to the Plate node in the document. |

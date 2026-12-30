@@ -1,10 +1,11 @@
-import type { LayoutAbortSignal } from '../../../core/ports';
 import {
   DEFAULT_PAGE_GAP,
   DEFAULT_PAGE_SETTINGS,
   type PageLayoutSnapshot,
 } from '../../../pagination';
 import { getHostLayoutSnapshot } from './stores';
+
+type LayoutAbortSignal = Readonly<{ aborted: boolean }>;
 
 const EMPTY_SETTLED_SNAPSHOT: PageLayoutSnapshot = Object.freeze({
   converged: true,

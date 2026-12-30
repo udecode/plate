@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const tocValue: Value = (
+export const tocValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={1}>
       <htext>目录</htext>

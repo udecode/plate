@@ -1,5 +1,4 @@
-import { sameValue, valueGet } from '../../core';
-import type { Editor, ElementNode, Path, Value } from '../../subpaths/root';
+import { type Editor, type ElementNode, valueOf } from '../../core';
 import {
   DEFAULT_TRANSCLUSION_ELEMENT_TYPE,
   DEFAULT_TRANSCLUSION_ROOT_PREFIX,
@@ -9,6 +8,10 @@ import {
   type TransclusionNodeConfig,
   type WorkspaceTransclusionHost,
 } from '../transclusion';
+import {
+  sameValue,
+  type WorkspaceValue as Value,
+} from '../value-utils.internal';
 import { isRecord } from '../values';
 import type {
   SyncedRootCache,
@@ -122,15 +125,23 @@ export const findTransclusionPortals = (
   named: boolean
 ) => {
   const type = cfg?.elementType ?? DEFAULT_TRANSCLUSION_ELEMENT_TYPE;
-  const out: Array<{ node: ElementNode; path: Path; root?: string }> = [];
-  const walk = (nodes: readonly unknown[], base: Path, root?: string) =>
+  const out: Array<{
+    node: ElementNode;
+    path: readonly number[];
+    root?: string;
+  }> = [];
+  const walk = (
+    nodes: readonly unknown[],
+    base: readonly number[],
+    root?: string
+  ) =>
     nodes.forEach((n, i) => {
       if (!isRecord(n)) return;
       const path = [...base, i];
       if (n.type === type) out.push({ node: n as ElementNode, path, root });
       else if (Array.isArray(n.children)) walk(n.children, path, root);
     });
-  const val = valueGet(ed);
+  const val = valueOf(ed);
   walk(val.children, []);
   if (named && val.roots) {
     for (const [k, nodes] of Object.entries(val.roots)) {

@@ -37,7 +37,7 @@ Install `LinkKit` to get pre-configured `linkPlugin`, floating toolbar UI, autol
 Add the kit to your plugins:
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { LinkKit } from '@/components/editor/link';
 
 const editor = createEditor({
@@ -65,7 +65,7 @@ npm install platejs
 Include `LinkPlugin` in your Plate plugins array when creating the editor.
 
 ```tsx
-import { createEditor, LinkPlugin } from 'platejs/react';
+import { createEditor, LinkPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -80,7 +80,8 @@ const editor = createEditor({
 Configure the copied `linkPlugin` descriptor when attaching `LinkFloatingToolbar`, because the toolbar reads the floating UI state and actions owned by `linkPlugin`. Use `LinkPlugin.configure({ component: LinkElement })` when you only need link rendering without the floating toolbar.
 
 ```tsx
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import {
   LinkElement,
   LinkFloatingToolbar,
@@ -92,7 +93,7 @@ const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     linkPlugin,
-        nodeView({ component: LinkElement, hydrate: 'eager', type: linkPlugin.key }),
+        nodeView({ component: LinkElement, type: linkPlugin.key }),
         provide(slotFacet, { component: LinkFloatingToolbar, name: 'caret', pluginKey: linkPlugin.key })
     ],
 });
@@ -107,7 +108,7 @@ Configure `LinkPlugin` (or `linkPlugin`) to enable the built-in link input prese
 
 ```tsx
 import { LinkRules } from 'platejs';
-import { createEditor, LinkPlugin } from 'platejs/react';
+import { createEditor, LinkPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -156,7 +157,7 @@ Plugin for link formatting.
 URL parsing and headless interaction behavior share one state contract:
 
 ```tsx
-import { LinkPlugin } from 'platejs/react';
+import { LinkPlugin } from 'platejs';
 
 LinkPlugin.configure({
   initialState: {
@@ -185,7 +186,7 @@ LinkPlugin.configure({
   - **Default:** `(text, defaultParseUrl) => defaultParseUrl(text)`
 
   ```tsx
-  import { LinkPlugin } from 'platejs/react';
+  import { LinkPlugin } from 'platejs';
 
   LinkPlugin.configure({
     initialState: {
@@ -246,10 +247,15 @@ Returns the href a link may navigate to. The link feature runs the same check be
 
 ```tsx
 import { getLinkHref } from 'platejs';
-import { LinkPlugin, usePluginStore } from 'platejs/react';
+import { LinkPlugin } from 'platejs';
+import { usePluginStore } from 'platejs/react';
 
 export function SafeLink({ url }: { url: string }) {
-  const allowedSchemes = usePluginStore(LinkPlugin, 'allowedSchemes');
+  const allowedSchemes = usePluginStore(LinkPlugin, (state) =>
+    Array.isArray(state.allowedSchemes)
+      ? (state.allowedSchemes as readonly string[])
+      : undefined
+  );
   const href = getLinkHref(url, { allowedSchemes });
 
   return href ? <a href={href}>{url}</a> : <span>{url}</span>;
@@ -270,17 +276,26 @@ export function SafeLink({ url }: { url: string }) {
 Schema property validation contract for a stored navigation destination. Pass it to `property.string(linkUrlValidation)` (or spread it with `{ required: true, ...linkUrlValidation }`) on custom plugins that store a navigation URL, such as a tag chip, so they enforce the same storage floor and schema `validationVersion` as `LinkPlugin`.
 
 ```tsx
-import { definePlugin, linkUrlValidation, property, schemaContribution } from 'platejs';
+import { definePlugin, linkUrlValidation, schemaContribution } from 'platejs';
 
-export const TagPlugin = definePlugin({ key: 'tag', build() { return [schemaContribution({
-    element: {
-      properties: {
-        url: property.string(linkUrlValidation),
-        value: property.string({ required: true }),
+export const TagPlugin = definePlugin({
+  key: 'tag',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: {
+            url: { kind: 'string', validate: linkUrlValidation.validate },
+            value: { kind: 'string', required: true },
+          },
+          void: true,
+        },
       },
-      void: 'inline',
-    },
-  }, 'tag')]; } });
+      'tag'
+    ),
+  ],
+});
 ```
 
 `linkUrlValidation.validate(value)` accepts the empty string, relative URLs outside `//`, and valid absolute URLs outside the script-capable floor (`javascript:`, `vbscript:`, `data:`, `blob:`, `filesystem:`), rejecting control characters and backslashes. Use `getLinkHref` when rendering to enforce `allowedSchemes`.

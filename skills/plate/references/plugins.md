@@ -4,23 +4,23 @@ Docs: `dist/docs/plugin.md`, `plugin-methods.md`, `plugin-components.md`, `api/r
 
 ## Choose a node view (`platejs/react`)
 
-- For styled blocks, use `nodeView({ type, spec: () => ({ tag, className }) })`. Plate renders the DOM directly.
-- For interactive blocks, use `nodeView({ type, component: ChartElement })`. Plate mounts an eager React portal for each mounted block. Use `renderStatic` for static HTML.
-- For marks, provide `domLeafSpecFacet` from `platejs`. Return `tags` for wrappers and `className`, `attrs`, or `style` for styling.
-- Copied components such as `ParagraphElement` use `.domSpec` during live editing. Keep the JSX and `.domSpec` in sync or remove `.domSpec` to mount the component.
+- For styled blocks without React state, provide `domElementSpecFacet` with `draw({ tag, className, attrs })` from `platejs`. Plate renders the DOM directly.
+- For interactive blocks, register `nodeView({ type, component: ChartElement })` from `platejs/react` in `plugins`. Use `renderStatic` in plugin `.configure(...)` for static HTML.
+- For marks, provide `domLeafSpecFacet` from `platejs` returning `draw({ tag, className, attrs, style })` (or `null`).
+- Always render `{children}` once inside a React node view component and wrap the outer element in `<EditorElement {...props}>`.
 
 
 ## Zero-bridge plugin authoring (`platejs`)
 
-- **Define:** `definePlugin({ key, options?, requires?, conflicts?, build })` returning `schemaContribution` / `nodeSchema` / `markSchema` / `propertySchema`, `override(Command, ({ tx, input, next }) => ...)` (e.g. `InsertBreak`, `InsertText`, `defineCommand(name, (tx, input) => ...)`), `keymap(key, { action: { keys: 'mod+shift+k', handler: ({ editor }) => ... } })` (fail-closed; `readOnly: true` only on viewer-safe handlers), `htmlRule`/`markdownRule`/`docxRule`, `provide(pluginStoreFacet, ...)`.
-- **Configure:** single terminal `.configure({ ... })` (non-chainable; no `.extend()`). Attach React views via `withReactExtensions(MyPlugin, () => [nodeView(...)])` (`platejs/react`). Use `.create(opts)` for per-editor resources (`SyncPlugin.create`).
-- **Read & mutate:** `editor.update((tx) => ...)` with verbs/commands (`textInsert`, `toggleMark`, `tx.run(Cmd, input)`). Headless reads: `valueGet`, `childrenGet`, `selectionGet`, `hasPlugin`, `pluginOptions`, `getPluginStore`.
+- **Define:** `definePlugin({ key, options?, requires?, build })` returning `schemaContribution` / `nodeSchema` / `markSchema` / `propertySchema`, `override(Command, ({ tx, input, next }) => ...)` (e.g. `InsertBreak`, `InsertText`, `Delete`, `InsertSlice`, `defineCommand(name, (tx, input) => ...)`), `keymap(key, { action: { keys: 'mod+shift+k', handler: ({ editor }) => ... } })` (fail-closed; `readOnly: true` only on viewer-safe handlers), `htmlRule`/`markdownRule`/`docxRule`, `provide(pluginStoreFacet, ...)`.
+- **Configure:** single terminal `.configure({ ... })` (non-chainable; no `.extend()`). Register React views directly in `plugins` via `nodeView(...)`, `widgetView(...)`, and `slotView(...)` (`platejs/react`).
+- **Read & mutate:** `editor.update((tx) => ...)` with verbs/commands (`insertText`, `setBlock`, `setProps`, `toggleMark`, `tx.run(Cmd, input)`). Headless reads: `valueOf`, `allBlocks`, `blockOf`, `blocksIn`, `selectionOf`, `hasPlugin`, `pluginOptions`, `getPluginStore`.
 
 ## React subscription discipline (`platejs/react`)
 
-- **`useEditorSelector(fn, { dependsOn })`:** always pass `dependsOn` (`'selection'`, `'document'`, `'marks'`, `'readOnly'`, `'focused'`, `stateField`, `{ nodeKey }`, or non-empty tuple `['selection', 'marks']`; `[]` throws `TypeError`) so typing skips toolbar re-renders.
-- **`useElementSelected({ at?, mode })`:** pass `mode` (`'intersects' | 'collapsed' | 'node' | 'object' | 'text'`).
-- **Stores & state:** `usePluginStore` (`initialState`, per-editor) vs `useViewStore` (`initialViewState`, per-view); `defineStateField` + `useStateFieldValue` / `tx.getField`; `useElement(MyPlugin)`, `useElementSelector`.
+- **`useEditorSelector(fn, { dependsOn })`:** pass `dependsOn` (`'selection'`, `'document'`, `'marks'`, `'configuration'`, a `NodeKey`, a `CapabilitySlot`, or a non-empty array) so typing skips toolbar re-renders.
+- **`useSelected()`:** returns whether the current element is selected.
+- **Stores & state:** `usePluginStore(MyPlugin, 'key')` (`initialState`, per-editor) vs `useViewStore(MyPlugin, 'key')` (`initialViewState`, per-view); `capabilityFacet` for document-derived state; `useElement()` (takes no argument, returns `null` after deletion); `useNodeKey()`.
 
 ## Subpaths (full list in `package.json` `exports`)
 

@@ -1,12 +1,12 @@
 import {
-  type Descendant,
   type ElementNode,
   isElementNode,
   isTextNode,
-  nodeText,
+  type NodeJSON as Descendant,
 } from '../../core';
-import { isUnsafeCssValue, isUnsafeStyleAttr } from '../../core/render-spec';
+import { isUnsafeCssValue, isUnsafeStyleAttr } from '../../html/engine/spec';
 import { writeCss } from '../../html/engine/write';
+import { nodePlainText as nodeText } from '../../interchange/json-helpers';
 import { isEscapedIn } from '../read';
 import { markGfmAlertText } from '../safety';
 import type { IrNode, IrTagAttr } from '../types';

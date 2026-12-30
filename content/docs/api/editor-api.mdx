@@ -3,788 +3,222 @@ title: "Editor API"
 description: "Use the core editor runtime for reads, transactions, roots, state, schema, and plugin APIs."
 ---
 
-Plate editors expose grouped reads, atomic updates, runtime services, and commit subscriptions. Import `createEditor` from `platejs` for headless work or from `platejs/react` for a mounted editor.
+Plate editors expose pure read helpers, atomic `editor.update(...)` transactions, commit subscriptions, and plugin stores. Import `createEditor` from `platejs` for headless work or from `platejs/react` for React editors.
 
-The [Editor reference](/docs/api/core/plate-editor) covers typed plugin access and editor configuration. This page describes document operations shared by those editors.
+The [Editor reference](/docs/api/core/plate-editor) covers React hooks and editor configuration. This page covers core document operations shared by headless and mounted editors.
 
 ## Creating an editor
 
 #### `createEditor(options?) => Editor`
 
-Create an editor.
+Create an editor with plugins and optional initial document content.
 
 ```ts
-import { createEditor } from "platejs";
+import { createEditor, ParagraphPlugin } from "platejs";
 
 const editor = createEditor({
   initialValue: [{ type: "paragraph", children: [{ text: "Body" }] }],
-  maxLength: 1000,
+  plugins: [ParagraphPlugin],
 });
 ```
 
-Plugins define schema, corrections, commit listeners, owner-local read and
-update groups, and optional runtime APIs.
-
-`maxLength` limits user-facing text, fragment, and node insertions. Adapter-owned
-canonical change application remains outside user insertion policy.
-
 ## Reading state
 
-#### Pure query functions
-
-Run committed-state reads directly against `editor` (or a `tx` inside `editor.update(...)`).
+Pass `editor`, `editor.state`, or a transaction `tx` to pure read functions from `platejs`:
 
 ```typescript
 import {
   type Editor,
-  type ElementNode,
-  selectionContains,
-  selectionGet,
-  selectionIsAcrossBlocks,
-  selectionIsAtBlockEnd,
-  selectionIsAtBlockStart,
-  selectionIsExpanded,
-  textString,
+  allBlocks,
+  blockOf,
+  ends,
+  isCollapsed,
+  marksAt,
+  rangeOf,
+  selectionOf,
+  textOf,
+  valueOf,
 } from "platejs";
 
-export function inspectSelection(editor: Editor, element: ElementNode) {
-  const selection = selectionGet(editor);
-  const isExpanded = selectionIsExpanded(editor);
-  const spansBlocks = selectionIsAcrossBlocks(editor);
-  const startsBlock = selectionIsAtBlockStart(editor);
-  const endsBlock = selectionIsAtBlockEnd(editor);
-  const containsTitle = selectionContains(editor, [0]);
-  const text = textString(editor, []);
-  const isInline = editor.state.schema.isInline(element);
+export function inspectEditor(editor: Editor) {
+  const selection = selectionOf(editor);
+  const range = rangeOf(selection);
+  const block = blockOf(editor);
+  const collapsed = range ? isCollapsed(range) : false;
+  const marks = range ? marksAt(editor.state, range.focus) : {};
+  const text = block ? textOf(editor, block.key) : "";
+  const blocks = allBlocks(editor);
+  const json = valueOf(editor);
 
   return {
-    containsTitle,
-    endsBlock,
-    isExpanded,
-    isInline,
+    block,
+    blocks,
+    collapsed,
+    edges: range ? ends(range) : null,
+    json,
+    marks,
     selection,
-    spansBlocks,
-    startsBlock,
     text,
   };
 }
 ```
 
-Combine selection predicates with `nodesAbove` when a command needs to inspect
-the surrounding block type:
+### Core read helpers
 
-```typescript
-import {
-  type Editor,
-  nodesAbove,
-  selectionIsAtBlockStart,
-} from "platejs";
-
-export function isAtHeadingStart(editor: Editor) {
-  return (
-    selectionIsAtBlockStart(editor) &&
-    Boolean(nodesAbove(editor, { type: "heading" }))
-  );
-}
-```
-
-#### Direct editor queries
-
-Pass `editor` (or `tx` inside an update) directly to query helpers from
-`platejs`:
-
-```javascript
-import {
-  marksGet,
-  nodesChildren,
-  nodesGet,
-  pointsStart,
-  rangesGet,
-  selectionGet,
-  selectionIsCollapsed,
-} from "platejs";
-
-const selection = selectionGet(editor);
-const children = nodesChildren(editor);
-const marks = marksGet(editor);
-const first = nodesGet(editor, [0]);
-const isCollapsed = selectionIsCollapsed(editor);
-const start = pointsStart(editor, []);
-const range = rangesGet(editor, []);
-```
-
-Schema policy is available through `editor.state.schema` or `schemaGet(editor)`:
-
-```ts
-import { type Editor, type ElementNode, schemaGet } from "platejs";
-
-export function isInlineElement(editor: Editor, element: ElementNode) {
-  const direct = editor.state.schema.isInline(element);
-  const viaHelper = schemaGet(editor).isInline(element);
-  return direct && viaHelper;
-}
-```
+| Helper | Description |
+| --- | --- |
+| `valueOf(reader)` | Serialize the document (`DocumentJSON`). |
+| `selectionOf(reader)` | Read the active `Selection \| null`. |
+| `rangeOf(selection)` | Extract the primary text `Span \| null`. |
+| `blockOf(reader, at?)` | Resolve the text block at the selection focus, a `Point`, or a `NodeKey`. |
+| `blocksIn(reader, range?)` | List text blocks covered by `range` or the current selection. |
+| `allBlocks(reader, root?)` | List all text blocks in the document or a named root. |
+| `elementOf(reader, key)` | Resolve a `Block` by `NodeKey`. |
+| `nodeOf(reader, key)` | Read the `NodeJSON` for a `NodeKey`, or `null`. |
+| `byId(reader, id, root?)` | Find the `NodeKey` of an element with matching `id`. |
+| `chainAt(reader, at)` | List ancestor blocks enclosing `Point`, outermost first. |
+| `textOf(reader, target?)` | Extract plain text of a `NodeKey`, `Span`, or current block. |
+| `marksAt(state, at)` | Read active text marks at a `Point`. |
+| `hasMark(reader, name)` | Check whether mark `name` covers the active selection. |
+| `isInline(state, node)` | Check whether `node` is text or an inline element in `state.schema`. |
+| `isTextblock(state, type)` | Check whether `type` is a text block in `state.schema`. |
 
 ## Locating nodes
 
-Public read and update methods with an `at` option accept a `NodeTarget`: a
-`Path`, `Point`, `Range`, or live descendant.
+`editor.doc` maps between flat integer positions, tree paths, and stable `NodeKey` handles:
 
 ```typescript
-import type { Descendant, Location } from "platejs";
+import { type Editor, byId, elementOf, span } from "platejs";
 
-type NodeTarget<N extends Descendant = Descendant> = Location | N;
-```
+export function locateHeading(editor: Editor, id: string) {
+  const key = byId(editor, id);
+  if (!key) return null;
 
-Resolve a node when the path itself matters:
+  const block = elementOf(editor, key);
+  const startPoint = editor.doc.point([0, 0], 0);
+  const entries = [...editor.doc.nodes(span(0, editor.doc.size()))];
 
-```typescript
-import { type Editor, type ElementNode, nodesPath } from "platejs";
-
-export function getElementPath(editor: Editor, element: ElementNode) {
-  return nodesPath(editor, element);
-}
-```
-
-The read returns `undefined` for an unresolved node. `nodesPath` is scoped to
-the editor or view root, so it returns `undefined` for a node from another
-editor or another root. As an `at` target, a live node from another root of the
-same editor still resolves, and reads and writes reach it in its own root. A
-`NodeSelection` passed without a `root` means the root of the editor or view
-you call.
-Strict static helpers keep their non-optional contracts and treat a missing
-result as an internal invariant failure.
-
-Node queries use `type` for structural selection and `match` for an optional
-predicate.
-
-```typescript
-import { nodesFind } from "platejs";
-
-const callout = nodesFind(editor, { type: "callout" });
-const tableNode = nodesFind(editor, {
-  type: ["table", "table_cell"],
-});
-```
-
-An array selects any listed type. Add `match: (node, path) => ...` for computed
-conditions and static type narrowing.
-
-`nodesIsContent(editor, node)` answers `false` for a node that a capability keeps in
-the document but out of its content, such as text a pending suggestion deletes.
-Without such a capability every node is content. Code that derives a value from
-an element's children skips those nodes and still writes at each child's real
-path:
-
-```typescript
-import {
-  type Editor,
-  type Path,
-  nodesChildren,
-  nodesIsContent,
-  nodesSet,
-} from "platejs";
-
-export function normalizeColumnWidths(editor: Editor, groupPath: Path) {
-  editor.update((tx) => {
-    nodesChildren(tx, groupPath).forEach((column, index) => {
-      if (!nodesIsContent(tx, column)) return;
-      nodesSet(tx, { width: 1 }, { at: [...groupPath, index] });
-    });
-  });
+  return { block, entries, startPoint };
 }
 ```
 
 ## Updating state
 
-#### Overridable commands and direct verbs
+#### `editor.update(fn, meta?) => Receipt`
 
-Run one transaction write inside `editor.update((tx) => ...)`. Use `tx.run(Command, input)` for overridable user-facing actions (`InsertText`, `InsertBreak`, `Delete`, `DeleteSlice`, `ReplaceSlice`, `MoveSelection`, `ToggleMark`, `InsertNodes`, `SetNodes`, `RemoveNodes`) so installed plugin overrides run, or call direct verbs (`nodesSet`, `blocksInsert`, `textInsert`, etc.) when writing directly inside a transaction.
-
-```typescript
-import {
-  type Editor,
-  type ElementNode,
-  InsertText,
-  MoveSelection,
-  SetNodes,
-  ToggleMark,
-  blocksInsert,
-} from "platejs";
-
-export function runCommonUpdates(editor: Editor, calloutElement: ElementNode) {
-  editor.update((tx) => {
-    tx.run(ToggleMark, { key: "bold" });
-  });
-  editor.update((tx) => {
-    tx.run(InsertText, { text: "Title" });
-  });
-  editor.update((tx) => {
-    tx.run(MoveSelection, { distance: 1 });
-  });
-  editor.update((tx) => {
-    tx.run(SetNodes, { at: calloutElement, props: { icon: "🔥" } });
-  });
-  editor.update((tx) =>
-    blocksInsert(tx, { type: "paragraph", children: [{ text: "Next" }] })
-  );
-}
-```
-
-Block verbs (`blocksInsert`, `blocksDuplicate`, `blocksReset`, `blocksSet`) provide high-level block operations.
-
-#### Configuring update policy
-
-Pass commit policy metadata as the first argument to `editor.update(policy, fn)`.
+Run one atomic transaction. Inside `fn(tx)`, read draft state through `tx` and mutate through direct verbs or `tx.run(Command, input)`.
 
 ```typescript
 import {
-  type ContentSlice,
-  type Editor,
+  InsertBreak,
   InsertText,
-  ReplaceSlice,
+  insertBlocks,
+  setBlock,
+  toggleMark,
 } from "platejs";
-
-export function runWithPolicy(editor: Editor, importedSlice: ContentSlice) {
-  editor.update({ history: "skip" }, (tx) => {
-    tx.run(InsertText, { text: "Imported" });
-  });
-  editor.update({ tags: ["paste", "html"] }, (tx) => {
-    tx.run(ReplaceSlice, { slice: importedSlice });
-  });
-}
-```
-
-An update returns the callback's value, or `undefined` when the editor
-refuses the update, as Suggesting does for a write it cannot record. A refused
-update rolls back whole and publishes one refusal.
-
-#### `editor.update(fn) => R | undefined`
-
-Run one atomic update with the default policy. The callback receives `tx`, which
-owns reads and writes for the active transaction. The update returns the
-callback's value, or `undefined` when the editor refuses the update. Inside the
-callback, passing `editor` to a query still reads the committed state; pass
-`tx` to read the draft.
-
-```typescript
-import { nodesSet, selectionMove, textInsert } from "platejs";
 
 editor.update((tx) => {
-  nodesSet(tx, { type: "heading" });
-  textInsert(tx, "Title");
-  selectionMove(tx, { distance: 1 });
+  setBlock(tx, { level: 2, type: "heading" });
+  tx.run(InsertText, "Title");
+  tx.run(InsertBreak, { soft: false });
+  toggleMark(tx, "bold");
 });
 ```
 
-#### `editor.update(policy, fn) => R | undefined`
-
-Run one atomic update with a semantic policy.
+Pass `UpdateMeta` to tag commits or control undo batching:
 
 ```typescript
-import {
-  type ContentSlice,
-  type Editor,
-  selectionCollapse,
-  sliceReplace,
-} from "platejs";
+import { insertText } from "platejs";
 
-export function replaceWithSlice(editor: Editor, importedSlice: ContentSlice) {
-  editor.update({ history: "new-batch", tags: "paste" }, (tx) => {
-    sliceReplace(tx, importedSlice);
-    selectionCollapse(tx, { edge: "end" });
-  });
-}
-```
-
-#### `updateResult(editor, policy?, fn) => EditorUpdateResult<R>`
-
-Run one atomic update and inspect whether it committed, changed nothing, or was
-refused without publishing the refusal to UI refusal listeners.
-
-```typescript
-import { textInsert, updateResult } from "platejs";
-
-declare function showInlineError(refusal: unknown): void;
-
-type EditorUpdateResult<R = void> =
-  | Readonly<{ status: "committed"; value: R }>
-  | Readonly<{ status: "unchanged"; value: R }>
-  | Readonly<{ refusal: unknown; status: "refused" }>;
-
-const outcome = updateResult(editor, { history: "new-batch" }, (tx) =>
-  textInsert(tx, "Saved")
-);
-
-if (outcome.status === "refused") {
-  showInlineError(outcome.refusal);
-}
-```
-
-Use `updateResult(...)` when UI or programmatic callers present their
-own refusal state or distinguish a refused write from a no-op.
-
-```typescript
-type EditorUpdateTag = string;
-
-type EditorUpdatePolicy = Readonly<{
-  history?: "isolate" | "merge" | "new-batch" | "skip";
-  tags?: EditorUpdateTag | readonly EditorUpdateTag[];
-}>;
-```
-
-A `history` policy throws unless the History plugin is installed. Plate installs History by default. Tags are applied in input order before `history`; only the last history mode remains.
-
-Inside the callback, `tx.tags.add(tag)` updates the final tag set and
-`tx.tags.has(tag)` inspects it. History adds `tx.history.skip()`,
-`tx.history.merge()`, and `tx.history.newBatch()` as transaction-only controls
-for decisions made after the update starts.
-
-The update callback also receives a context object for local post-commit hooks:
-
-```typescript
-import { textInsert } from "platejs";
-
-declare const analytics: {
-  track(event: string, data: { tags: readonly string[] }): void;
-};
-
-editor.update((tx, { afterCommit }) => {
-  textInsert(tx, "Saved");
-
-  afterCommit((change) => {
-    analytics.track("editor-change", { tags: change.tags });
-  });
-});
-```
-
-Read what landed from the update's answer, not from a value the callback
-assigns to an outer variable. A `tx` method answers for its draft, and the
-editor can still refuse the whole update.
-
-```typescript
-import { type ContentSlice, type Editor, sliceReplace } from "platejs";
-
-export function tryReplaceSlice(editor: Editor, importedSlice: ContentSlice) {
-  const inserted = editor.update((tx) => sliceReplace(tx, importedSlice));
-
-  if (inserted === undefined) {
-    return false;
-  }
-
-  return inserted;
-}
-```
-
-Callbacks must finish synchronously, and `tx` is invalid once they return. Update callbacks, plugin write methods, and transaction
-spec callbacks must not return a Promise or other thenable. An uncaught failure
-discards the draft without publishing a commit. Escaped transactions are rejected.
-A public update cannot be nested; pass the active `tx` into helpers instead.
-
-## Document roots
-
-A plain block array initializes the primary document. Pass
-`initialValue.children` plus `initialValue.roots` when one editor owns extra
-roots.
-
-```javascript
-const editor = createEditor({
-  initialValue: {
-    children: [{ type: "paragraph", children: [{ text: "Body" }] }],
-    roots: {
-      header: [{ type: "paragraph", children: [{ text: "Draft" }] }],
-      footer: [{ type: "paragraph", children: [{ text: "Internal" }] }],
-    },
+editor.update(
+  (tx) => {
+    insertText(tx, "Imported");
   },
-});
+  { group: "import", save: false, tags: ["paste"] }
+);
 ```
 
-Read the primary document with `childrenGet(editor)`. Read an extra root by key with `rootGet(editor, key)`.
+| Field | Type | Description |
+| --- | --- | --- |
+| `tags` | `readonly string[]` | Semantic tags attached to the commit receipt. |
+| `group` | `string` | Consecutive commits sharing a group merge into one undo step. |
+| `save` | `boolean` | Pass `false` to exclude the commit from undo history. |
+| `merge` | `boolean` | Pass `true` to join the previous undo step, `false` to force a new batch. |
+
+Check whether a commit changed the document (not just selection or stored marks) with `hasEdits(receipt)`:
 
 ```typescript
-import { childrenGet, rootGet } from "platejs";
+import { hasEdits, insertText } from "platejs";
 
-const body = childrenGet(editor);
-const footer = rootGet(editor, "footer");
-```
-
-Read the current draft root list inside a transaction with `rootsGet(tx)`, and create, fork, replace, or delete extra roots with `rootsCreate`, `rootsFork`, `rootsReplace`, and `rootsDelete`.
-
-```typescript
-import { rootsCreate, rootsGet } from "platejs";
-
-editor.update((tx) => {
-  rootsCreate(tx, "aside:1", [
-    { type: "paragraph", children: [{ text: "Aside" }] },
-  ]);
-  const draftRoots = rootsGet(tx);
-});
-```
-
-Use normal node and text transforms for the primary document. See
-[Roots](/docs/roots) for React rendering, root chrome, and
-content roots.
-
-Plugin update methods run in their target's root. A live node, a node key, or
-a point or range that names its root picks that root. A bare path addresses
-the root of the editor or view you call. A call on the editor with no target
-runs in the root that holds the caret.
-
-```ts
-import { indentIncrease } from "platejs";
-
-// The caret is in the footer.
-indentIncrease(editor); // indents the selected footer blocks
-```
-
-## Document meta
-
-`valueGet(editor)` returns the persisted document value.
-
-```ts
-import type { Descendant, EditorDocumentRecords } from "platejs";
-
-type EditorDocumentValue = {
-  children: Descendant[];
-  meta?: Readonly<Record<string, unknown>>;
-  records?: EditorDocumentRecords;
-  roots?: Readonly<Record<string, Descendant[]>>;
-};
-```
-
-Use it for database persistence because it includes the primary document, extra
-roots, persistent meta fields and records. Loading refuses any other top-level field.
-
-```typescript
-import { persistedGet, valueGet } from "platejs";
-
-const documentValue = valueGet(editor);
-const envelope = persistedGet(editor);
-const envelopeWithSelection = persistedGet(editor, { selection: true });
-```
-
-Use `persistedGet(editor)` when saving `{ document, schema, selection? }` envelopes for versioned storage or `migrateDocument`. Pass `{ selection: true }` to include the canonical stored selection (including named roots, `NodeSelection`, and pending marks).
-
-State fields are registered with `defineStateField` and read through
-`fieldGet(editor, field)` (or `tx.getField(field)` inside an update).
-
-```ts
-import { type Editor, defineStateField, fieldGet } from "platejs";
-
-const documentTitle = defineStateField({
-  key: "document.title",
-  initial: () => "Untitled",
+const receipt = editor.update((tx) => {
+  insertText(tx, "Saved");
 });
 
-export function readDocumentTitle(editor: Editor) {
-  return fieldGet(editor, documentTitle);
+if (receipt && hasEdits(receipt)) {
+  // Persist document
 }
 ```
 
-Write state fields with `tx.setField`.
+## Subscriptions and history
 
-```javascript
-editor.update((tx) => {
-  tx.setField(documentTitle, "Q3 Launch Brief");
+Subscribe to committed updates with `editor.subscribe(listener)`:
+
+```typescript
+import { hasEdits, valueOf } from "platejs";
+
+declare function saveDraft(doc: ReturnType<typeof valueOf>): void;
+
+const unsubscribe = editor.subscribe((receipt) => {
+  if (!hasEdits(receipt)) return;
+  saveDraft(valueOf(editor));
 });
 ```
 
-Local state-field writes emit an internal typed effect in `commit.effects`, and
-shared state-field writes (`collab: "shared"`) record a `set_register` step in
-`commit.changes`. In both cases, the commit lists the changed field key in
-`commit.dirtyStateKeys`, and history records fields whose policy is `"push"`.
+Access undo/redo state through `historyOf(editor)`:
 
-See [Document Meta](/docs/document-meta) for persistence
-patterns and comments ownership.
+```typescript
+import { historyOf } from "platejs";
+
+const history = historyOf(editor);
+if (history?.canUndo) history.undo();
+if (history?.canRedo) history.redo();
+```
+
+## Roots and records
+
+Read and update secondary roots or rootless records inside transactions:
+
+```typescript
+import {
+  hasRoot,
+  recordDelete,
+  recordGet,
+  recordSet,
+  rootsCreate,
+  rootsDelete,
+  rootsReplace,
+} from "platejs";
+
+editor.update((tx) => {
+  if (!hasRoot(tx, "header")) {
+    rootsCreate(tx, "header", [
+      { type: "paragraph", children: [{ text: "Header" }] },
+    ]);
+  }
+  rootsReplace(tx, "header", [
+    { type: "paragraph", children: [{ text: "Updated header" }] },
+  ]);
+  recordSet(tx, "meta", "doc", { status: "draft" });
+});
+
+const meta = recordGet(editor, "meta", "doc");
+
+editor.update((tx) => {
+  recordDelete(tx, "meta", "doc");
+  rootsDelete(tx, "header");
+});
+```
 
 ## Schema behavior
 
-Plugins declare element and property policy. Read the compiled schema through `schemaGet(editor)` or `schemaGet(tx)` (or `editor.state.schema`).
-
-```ts
-import { type Editor, type ElementNode, schemaGet } from "platejs";
-
-export function readElementBehavior(editor: Editor, element: ElementNode) {
-  const schema = schemaGet(editor);
-  const meta = schema.getElementBehavior(element);
-  return {
-    atom: meta.atom,
-    inline: meta.inline,
-    isolating: meta.isolating,
-    readOnly: meta.readOnly,
-    selectable: meta.selectable,
-    void: meta.void,
-  };
-}
-```
-
-Use [Schema](/docs/schema) for declarations, validation, fitting, and persisted identity.
-
-Common schema checks include:
-
-- `state.schema.allowsElementType(parentType, childType)`
-- `state.schema.canInsert(parentType, childType, root?)`
-- `state.schema.canPlace(nodes, options?)`
-- `state.schema.canWrap(wrapperType, childType?)`
-- `state.schema.create(type, properties?)`
-- `state.schema.createDefaultChild(parentType?)`
-- `state.schema.element(type)`
-- `state.schema.getElementBehavior(element)`
-- `state.schema.getElementContentRoots(element)`
-- `state.schema.getElementSlicePolicy(element)`
-- `state.schema.getVocabulary()`
-- `state.schema.identity()`
-- `state.schema.isBlock(element)`
-- `state.schema.isBlockContent(element)`
-- `state.schema.isElementTypeInGroup(type, group)`
-- `state.schema.isInline(element)`
-- `state.schema.isObject(element)`
-- `state.schema.isVoid(element)`
-- `state.schema.property({ key, placement, type? })`
-- `state.schema.assertDocument(document)`
-- `state.schema.assertFragment(children)`
-
-`state.schema.identity()` always returns either a derived identity or a named
-identity. Derived schemas omit `id` and `version`; named schemas provide both
-for a durable lineage.
-
-Resolved properties expose their value descriptor, target, placement, and
-lifecycle. Value descriptors provide canonical defaults and structural JSON
-equality. Resolved element content exposes `allowedElementTypes`, `allowsText`,
-`allowsUnknownElements`, cardinality, and its canonical default.
-
-Those compiled content facts also guard React projections. For example,
-`slots.externalText` accepts only a non-void, text-only block whose resolved
-content has `min: 1`, and falls back to native rendering through `fallback`
-when the live block holds multiple Text leaves or authored suggestions. The
-renderer cannot opt an invalid schema into that runtime.
-
-Pass installed plugin descriptors to descriptor-aware schema APIs. Use a raw property query only for property keys discovered at runtime.
-Reading a default does not write that property into the document. The Plate
-value remains plain JSON until a transaction writes a field. See
-[Schema](/docs/schema) for declaration, validation, and fitting.
-
-## Runtime APIs
-
-Mounted host, DOM, clipboard, and format services are exported as standalone helpers taking `editor` as their first argument.
-
-```typescript
-import {
-  type ClipboardDataReader,
-  type Editor,
-  focusEditor,
-  insertClipboardData,
-} from "platejs";
-
-export function pasteIntoEditor(
-  editor: Editor,
-  dataTransfer: ClipboardDataReader
-) {
-  focusEditor(editor);
-  insertClipboardData(editor, dataTransfer);
-}
-```
-
-Keep transaction-scoped document mutations in verbs and standalone helpers that accept `editor` or `tx`; keep non-mutating DOM/React bridges, clipboard ingress, mounted overlay handles, measurements, and format helpers separate from editing transactions.
-
-### Installed format APIs
-
-HTML and Markdown plugins expose convenience APIs that reuse the editor's
-compiled schema, mappings, and frozen plugin state for one operation.
-
-```ts
-import { type Editor, valueGet } from "platejs";
-import { parseHtml } from "platejs/html";
-import {
-  parseMarkdown,
-  serializeMarkdown,
-} from "platejs/markdown";
-
-export function parseAndSerialize(editor: Editor, source: string) {
-  const html = parseHtml(source, editor);
-  const markdown = parseMarkdown(source, editor);
-  const inline = parseMarkdown(source, editor, { mode: "inline" });
-
-  const output = serializeMarkdown(editor, {
-    document: valueGet(editor),
-    projection: "accepted",
-  });
-
-  return { html, inline, markdown, output };
-}
-```
-
-`parseMarkdown` returns a complete `EditorDocumentValue` by default, or a
-closed, rootless `ContentSlice` when `mode` is `'slice'` or `'inline'`. Serialization uses the
-current document unless `document` is supplied. Every expected source or format
-failure is a diagnosed result; callers branch on `ok` before reading the
-carrier.
-
-Use standalone `parseHtml`, `parseMarkdown`, and matching serialize functions
-when no installed editor owns the operation. DOCX import and export remain standalone package
-workflows rather than editor APIs.
-
-## Subscribing to commits
-
-#### `editor.subscribeCommit(listener) => () => void`
-
-Subscribe to committed changes. The listener receives each commit and the
-snapshot published with it.
-
-```typescript
-import {
-  type DocumentValue,
-  type Editor,
-  type Selection,
-  valueGet,
-} from "platejs";
-
-declare function save(document: DocumentValue): void;
-declare function syncSelection(selection: Selection | null): void;
-
-export function watchCommits(editor: Editor) {
-  return editor.subscribeCommit((commit) => {
-    if (commit.changed.has("document") || commit.dirtyStateKeys.length) {
-      save(valueGet(editor));
-    }
-
-    if (commit.selectionChanged) {
-      syncSelection(commit.selectionAfter);
-    }
-  });
-}
-```
-
-The listener runs synchronously once the editor publishes the commit. It can run
-before a mounted editor updates its DOM, so read rendered DOM from a React effect
-instead. Call the returned function to unsubscribe.
-
-## Installing and reconfiguring plugins
-
-Install Plate plugins when the editor is created, or swap them later through
-`setPlugins` or named compartments with `reconfigurePlugins`. To switch a
-plugin's reactive state after creation, update its store with
-`getPluginStore(editor, MyPlugin).set({ ... })`.
-
-```typescript
-import { type Plugin, createEditor } from "platejs";
-
-export function createEditorWithPlugin(myPlugin: Plugin) {
-  return createEditor({ plugins: [myPlugin] as const });
-}
-```
-
-#### `editor.install(...plugins) => () => void`
-
-Install a host-selected runtime plugin after creation. Plate compiles and
-validates the updated plugin list and emits one commit. The returned disposer
-removes each plugin this call added in a commit of its own.
-
-```typescript
-import type { Editor, Plugin } from "platejs";
-
-export function toggleRuntimePlugin(editor: Editor, runtimePlugin: Plugin) {
-  const removePlugin = editor.install(runtimePlugin);
-
-  removePlugin();
-}
-```
-
-Call `editor.install` and the returned disposer outside `editor.update`. Both
-throw while a transaction is active. Check `hasPlugin(editor, runtimePlugin)`
-before calling optional runtime plugin helpers.
-
-Use a named compartment with `reconfigurePlugins` (or `setPlugins` to replace
-the full plugin list) to swap runtime plugins:
-
-```ts
-import {
-  type Plugin,
-  createEditor,
-  definePluginCompartment,
-  reconfigurePlugins,
-} from "platejs";
-
-export function createSwappableEditor(
-  readModeRuntimePlugin: Plugin,
-  writeModeRuntimePlugin: Plugin
-) {
-  const feature = definePluginCompartment("feature");
-  const editor = createEditor({
-    plugins: [feature.of(readModeRuntimePlugin)] as const,
-  });
-
-  reconfigurePlugins(editor, feature, writeModeRuntimePlugin);
-  return editor;
-}
-```
-
-To remove a compartment's plugin, pass an empty array:
-`reconfigurePlugins(editor, feature, [])`.
-
-Standalone feature helpers accept either `editor` for a one-shot update or `tx`
-inside an existing `editor.update((tx) => ...)` transaction.
-
-```typescript
-import { type Editor, linkUpsert } from "platejs";
-
-export function applyLink(editor: Editor, url: string) {
-  linkUpsert(editor, { url });
-
-  editor.update((tx) => {
-    linkUpsert(tx, { url });
-  });
-}
-```
-
-Commands executed inside `editor.update((tx) => tx.run(Command, input))`
-inherit the caller's view or selection root unless an explicit root-scoped
-target is passed. See [Plugin Methods](/docs/plugin-methods#target-roots-and-suggestions)
-for root targeting and suggestions behavior.
-
-## Immutable node and location utilities
-
-Read-only utilities stay on their own frozen namespaces because they never
-mutate the editor. They operate on the immutable node, editor, and location
-values passed to them.
-
-```typescript
-import {
-  type Descendant,
-  type Path,
-  type Point,
-  type Range,
-  type Step,
-  invertSteps,
-  isElementNode,
-  isTextNode,
-  nodeText,
-  pathNext,
-  pointEquals,
-  rangeIsCollapsed,
-} from "platejs";
-
-export function inspectValues(
-  node: Descendant,
-  path: Path,
-  point: Point,
-  other: Point,
-  range: Range,
-  steps: readonly Step[]
-) {
-  nodeText(node);
-  isElementNode(node);
-  isTextNode(node);
-  pathNext(path);
-  pointEquals(point, other);
-  rangeIsCollapsed(range);
-  invertSteps(steps);
-}
-```
-
-Use direct query helpers for state reads and `editor.update((tx) => ...)` for
-document changes.
-
-## Exports
-
-<ApiReference entrypoint="platejs" symbols={['createEditor', 'sliceLandingFacet', 'getFragmentProp', 'getInjectMatch', 'serializePlainText', 'canonicalDocumentDigest']} />
+Read plugin state with `getPluginStore(editor, plugin)` and check plugin presence with `hasPlugin(editor, plugin)`. Read compiled node and mark definitions from `editor.state.schema`, and check element roles with `isInline(editor.state, node)`, `isTextblock(editor.state, type)`, `isTextOnly(editor.state, type)`, and `allowsMark(editor.state, type, name)`.

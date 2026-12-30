@@ -1,11 +1,4 @@
-import {
-  type Value,
-  createBranch,
-  createView,
-  type EditorBranch,
-  hasPlugin,
-  isElementList,
-} from 'platejs';
+import { createBranch, hasPlugin, isElementNode, type NodeJSON } from 'platejs';
 import {
   type AIVisibilityLens,
   createEditorAgent,
@@ -16,7 +9,7 @@ import {
   computeMemoryPayloadSha256,
 } from 'platejs/ai/memory';
 import type { WorkspaceAiApprovalMode } from 'platejs/ai/workspace';
-import { AuthoredPlugin, authoredGroups } from 'platejs/authored';
+import { AuthoredPlugin, authoredChanges } from 'platejs/authored';
 import { parseMarkdown } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
@@ -42,7 +35,7 @@ import { formatWorkspaceAiBlockedReason } from '@/registry/components/editor/wor
 import { requestSuggestionGroupFocus } from '@/registry/lib/suggestion-review';
 
 export type StagedBranchEntry = Readonly<{
-  branch: EditorBranch;
+  branch: ReturnType<typeof createBranch>;
   editor: Editor;
   expectedRevisions: Readonly<Record<string, string>>;
 }>;
@@ -127,7 +120,7 @@ const snapshotAuthoredGroupIds = (
   delivery: 'direct' | 'suggest'
 ): ReadonlySet<string> | null =>
   delivery === 'suggest' && hasPlugin(editor, AuthoredPlugin)
-    ? new Set(authoredGroups(editor).map((group) => group.id))
+    ? new Set(authoredChanges(editor).map((group) => group.id))
     : null;
 
 const focusNewestSuggestedGroup = (
@@ -136,11 +129,11 @@ const focusNewestSuggestedGroup = (
   authorId: string
 ): void => {
   if (!beforeGroupIds) return;
-  const afterGroups = authoredGroups(editor);
+  const afterGroups = authoredChanges(editor);
   let createdGroup = afterGroups.find((group) => !beforeGroupIds.has(group.id));
   if (!createdGroup) {
     for (let i = afterGroups.length - 1; i >= 0; i -= 1) {
-      if (afterGroups[i]?.authorId === authorId) {
+      if (afterGroups[i]?.author === authorId) {
         createdGroup = afterGroups[i];
         break;
       }
@@ -201,7 +194,7 @@ export function applyWorkspaceAiEdits(
 export const parseReplyMarkdownBlocks = (
   markdownEditor: Editor,
   raw: string
-): Value => {
+): readonly NodeJSON[] => {
   const trimmed = raw.trim();
 
   if (!trimmed) return [];
@@ -213,8 +206,8 @@ export const parseReplyMarkdownBlocks = (
 
   if (
     parsed.ok &&
-    isElementList(parsed.slice.content) &&
-    parsed.slice.content.length > 0
+    parsed.slice.content.length > 0 &&
+    parsed.slice.content.every(isElementNode)
   ) {
     return parsed.slice.content;
   }
@@ -410,19 +403,7 @@ export const applyOrBlockDrawerEdits = ({
 
   if (requiresPreToolApproval || !targetMounted) {
     if (targetMounted) {
-      let confinedTarget: Editor | null = target;
-
-      if (editLens !== 'allow-all') {
-        try {
-          const { root } = target.state;
-          confinedTarget = createView(target, {
-            lens: editLens,
-            ...(root && root !== 'main' ? { root } : {}),
-          });
-        } catch {
-          confinedTarget = null;
-        }
-      }
+      const confinedTarget: Editor | null = target;
 
       if (confinedTarget) {
         const branch = createBranch(confinedTarget);

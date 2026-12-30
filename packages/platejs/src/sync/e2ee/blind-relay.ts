@@ -1,91 +1,88 @@
 import {
-  BlindRelayCore,
-  createMemoryRelayStore,
-  createStorageAdapterRelayStore,
-  mapRelayErrorToFailure,
+  type BlindRelayOptions,
+  memoryRelayStore,
+  RelayDocument,
+  type RelayStore,
 } from './blind-relay-core';
 import type {
-  BlindRelay,
-  BlindRelayEpochResult,
   BlindRelayEvent,
-  BlindRelayOptions,
-  BlindRelayPublishResult,
+  BlindRelayHandlers,
+  BlindRelayLog,
+  BlindRelayScope,
   BlindRelayTransport,
-} from './e2ee';
+} from './types';
 
-/** Creates an in-process blind relay storing and validating encrypted epochs and envelopes. */
-export function createBlindRelay(options: BlindRelayOptions = {}): BlindRelay {
-  const core = new BlindRelayCore({
-    ...options,
-    store: options.storage
-      ? createStorageAdapterRelayStore(options.storage)
-      : createMemoryRelayStore(),
-  });
-  const listeners = new Map<string, Set<(ev: BlindRelayEvent) => void>>();
-  const sk = (s: string, d: string) =>
-    `${JSON.stringify(s)}:${JSON.stringify(d)}`;
-  const emit = (k: string, ev: BlindRelayEvent) => {
-    for (const l of listeners.get(k) ?? []) l(ev);
+/** Many sealed documents in one process. */
+export interface BlindRelay {
+  readonly log: (scope: BlindRelayScope) => BlindRelayLog;
+  readonly subscribe: (
+    scope: BlindRelayScope,
+    listener: (event: BlindRelayEvent) => void
+  ) => () => void;
+}
+interface Opened {
+  readonly listeners: Set<(event: BlindRelayEvent) => void>;
+  readonly log: RelayDocument;
+}
+
+/** A relay in this process, for a server of your own, for tests and for demos. Without a store it forgets with the process. */
+export function createBlindRelay({
+  store = memoryRelayStore,
+  ...options
+}: BlindRelayOptions &
+  Readonly<{
+    store?: (scope: BlindRelayScope) => RelayStore;
+  }> = {}): BlindRelay {
+  const documents = new Map<string, Opened>();
+  const open = ({ docId, spaceId }: BlindRelayScope): Opened => {
+    const key = JSON.stringify([spaceId, docId]);
+    const known = documents.get(key);
+    if (known) return known;
+    const listeners: Opened['listeners'] = new Set();
+    const scope = { docId, spaceId };
+    const emit = (event: BlindRelayEvent) => {
+      for (const listener of listeners) listener(event);
+    };
+    const opened = {
+      listeners,
+      log: new RelayDocument(scope, store(scope), emit, options),
+    };
+    documents.set(key, opened);
+    return opened;
   };
-
   return {
-    listEnvelopes: (s, d, o) => core.listEnvelopes(sk(s, d), o),
-    listEpochs: (s, d) => core.getEpochs(sk(s, d)),
-    publishEnvelope: async (env) => {
-      const k = sk(env?.spaceId ?? '', env?.docId ?? '');
-      try {
-        const r = await core.appendEnvelopeWithAudit(k, env);
-        const id = `env-${r.seq}`;
-        emit(k, { envelope: r.envelope, id, type: 'envelope' });
-        return { audit: r.audit, envelopeId: id, ok: true };
-      } catch (error) {
-        return mapRelayErrorToFailure<
-          Extract<BlindRelayPublishResult, { readonly ok: false }>['reason']
-        >(error);
-      }
-    },
-    publishEpoch: async (rec) => {
-      const k = sk(rec?.spaceId ?? '', rec?.docId ?? '');
-      try {
-        const r = await core.appendEpochWithResult(k, rec);
-        if (r.inserted) emit(k, { record: r.epoch, type: 'epoch' });
-        return {
-          hasConcurrentHeads: r.hasConcurrentHeads,
-          headEpochIds: r.headEpochIds,
-          ok: true,
-        };
-      } catch (error) {
-        return mapRelayErrorToFailure<
-          Extract<BlindRelayEpochResult, { readonly ok: false }>['reason']
-        >(error);
-      }
-    },
-    subscribe: (s, d, l) => {
-      const k = sk(s, d);
-      let set = listeners.get(k);
-      if (!set) {
-        set = new Set();
-        listeners.set(k, set);
-      }
-      set.add(l);
+    log: (scope) => open(scope).log,
+    subscribe: (scope, listener) => {
+      const { listeners } = open(scope);
+      const own = (event: BlindRelayEvent) => listener(event);
+      listeners.add(own);
       return () => {
-        set?.delete(l);
-        if (!set?.size) listeners.delete(k);
+        listeners.delete(own);
       };
     },
   };
 }
 
-/** Creates a scoped in-memory `BlindRelayTransport` backed by a `BlindRelay`. */
-export function loopbackBlindRelayTransport(
-  relay: BlindRelay,
-  { docId, spaceId }: Readonly<{ docId: string; spaceId: string }>
-): BlindRelayTransport {
-  return {
-    listEnvelopes: (o) => relay.listEnvelopes(spaceId, docId, o),
-    listEpochs: () => relay.listEpochs(spaceId, docId),
-    publishEnvelope: (e) => relay.publishEnvelope(e),
-    publishEpoch: (r) => relay.publishEpoch(r),
-    subscribe: (l) => relay.subscribe(spaceId, docId, l),
+/** Connects without a network. */
+export const loopbackBlindRelayTransport =
+  (relay: BlindRelay): BlindRelayTransport =>
+  (scope: BlindRelayScope, handlers: BlindRelayHandlers) => {
+    const log = relay.log(scope);
+    let isOver = false;
+    const stop = relay.subscribe(scope, (event) => {
+      queueMicrotask(() => isOver || handlers.event(event));
+    });
+    queueMicrotask(() => isOver || handlers.open());
+    return {
+      close: () => {
+        if (isOver) return;
+        isOver = true;
+        stop();
+        queueMicrotask(() => handlers.close());
+      },
+      envelopes: (after) => log.envelopes(after),
+      epochs: () => log.epochs(),
+      publish: (envelope) => log.publish(envelope),
+      publishEpoch: (record) => log.publishEpoch(record),
+    };
   };
-}

@@ -39,7 +39,7 @@ Typing `@` opens a popup that filters on the text typed after it. Selecting an i
 <ComponentSource name="mention" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { MentionKit } from '@/components/editor/mention';
 
@@ -91,7 +91,8 @@ Mount the popup in the plugin's `afterEditable` slot:
 
 ```tsx
 import { MentionPlugin, provide, slotFacet } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import {
   MentionCombobox,
@@ -101,7 +102,7 @@ import {
 export const editor = createEditor({
   plugins: [
     MentionPlugin,
-        nodeView({ component: MentionElement, hydrate: 'eager', type: MentionPlugin.key }),
+    nodeView({ component: MentionElement, type: MentionPlugin.key }),
         provide(slotFacet, { component: MentionCombobox, name: 'afterEditable', pluginKey: MentionPlugin.key })
     ],
 });
@@ -208,7 +209,7 @@ Exports with a fixed `@` prefix (`@${label ?? ref}`). DOCX export carries instal
 | API | Package | Use |
 |-----|---------|-----|
 | `MentionPlugin` | `platejs` | Stateless headless inline markable void mention plugin with insertion and format mappings. |
-| `MentionInsertOptions` | `platejs` | Extends `NodeInsertOptions` with `trailingSpace?: boolean`. |
+| `MentionInsertOptions` | `platejs` | Insertion options with `at?`, `select?`, and `trailingSpace?: boolean`. |
 | `MentionDefinition`, `MentionElement` | `platejs` | Derived definition and element types for `MentionPlugin`. |
 | `MentionPlugin` | `platejs` | React mention plugin. |
 | `mentionInsert(target, { ref, label? }, options?)` | `platejs` | Inserts the mention node at the current selection (or `options.at`), optionally adding a trailing space at block end when `options.trailingSpace` is `true`. |

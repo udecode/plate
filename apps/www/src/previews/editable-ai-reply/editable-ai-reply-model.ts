@@ -1,22 +1,26 @@
 import {
   BlockquotePlugin,
-  childrenGet,
+  byId,
   createEditor,
-  type Descendant,
   type Editor,
   type ElementNode,
+  elementOf,
+  hasEdits,
   HeadingPlugin,
-  historyClear,
+  historyOf,
   HorizontalRulePlugin,
   isElementNode,
   ListPlugin,
-  nodesById,
-  nodesReplaceChildren,
-  nodesSet,
-  nodeText,
+  type NodeJSON,
+  type NodeKey,
   ParagraphPlugin,
   type Plugin,
-  valueReplace,
+  replace,
+  rootsReplace,
+  setProps,
+  span,
+  valueOf,
+  widthOf,
 } from 'platejs';
 import {
   createHistoryCoordinator,
@@ -28,13 +32,11 @@ import {
   markdownStream,
   type MarkdownStream,
 } from 'platejs/markdown';
-import { SyncPlugin } from 'platejs/sync';
-import {
-  createSyncServer,
-  loopbackTransport,
-  memoryStorage,
-  type SyncServer,
-} from 'platejs/sync/server';
+import { loopbackTransport, memoryStore, SyncPlugin } from 'platejs/sync';
+import { createSyncServer, type SyncServer } from 'platejs/sync/server';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export const INITIAL_PROMPT = 'Make our festival poster';
 
@@ -106,11 +108,10 @@ export const CORE_PLUGINS: readonly Plugin[] = [
 export function createMarkdownParserEditor(): Editor {
   return createEditor({
     plugins: CORE_PLUGINS,
-    schema: EDITABLE_AI_REPLY_SCHEMA,
   });
 }
 
-function assignStableSeedIds(nodes: readonly Descendant[]): ElementNode[] {
+function assignStableSeedIds(nodes: readonly NodeJSON[]): ElementNode[] {
   let taskIndex = 0;
 
   return nodes
@@ -168,12 +169,16 @@ export function extractLineupSnapshot(
   editor: Editor,
   originalOptionIds: ReadonlySet<string>
 ): LineupReplySnapshot {
-  const children = childrenGet(editor);
+  const { children } = valueOf(editor);
   let heading = '';
   let hasEmptyDraftRow = false;
   const options: LineupOption[] = [];
 
+  let pos = 0;
   for (const node of children) {
+    const width = widthOf(editor.state, node);
+    const [hit] = editor.doc.nodes(span(pos, pos + 1));
+    pos += width;
     if (!isElementNode(node)) continue;
 
     if (node.type === 'heading') {
@@ -185,10 +190,12 @@ export function extractLineupSnapshot(
     if (node.listType !== 'task') continue;
 
     const label = nodeText(node).trim();
+    const rawKey = hit ? String(hit[0]) : '';
+    const crdtSuffix = rawKey.includes('\u0000')
+      ? rawKey.slice(rawKey.lastIndexOf('\u0000') + 1)
+      : rawKey;
     const id =
-      typeof node.id === 'string' && node.id.length > 0
-        ? node.id
-        : String(editor.key(node));
+      typeof node.id === 'string' && node.id.length > 0 ? node.id : crdtSuffix;
 
     if (!label) {
       hasEmptyDraftRow = true;
@@ -216,18 +223,35 @@ export function toggleLineupOptionById(
   optionId: string,
   nextChecked?: boolean
 ): boolean | null {
-  if (editor.state.readOnly) return null;
+  if (editor.readOnly) return null;
 
-  const entry = nodesById(editor, optionId);
-  if (!entry || !isElementNode(entry.node) || entry.node.listType !== 'task') {
+  let key: NodeKey | null = byId(editor, optionId);
+  if (!key) {
+    const direct = elementOf(editor, optionId as NodeKey);
+    if (direct) {
+      ({ key } = direct);
+    } else {
+      for (const [candidateKey] of editor.doc.nodes(
+        span(0, editor.doc.size())
+      )) {
+        const s = String(candidateKey);
+        if (s === optionId || s.endsWith(`\u0000${optionId}`)) {
+          key = candidateKey;
+          break;
+        }
+      }
+    }
+  }
+  const entry = key ? elementOf(editor, key) : null;
+  if (!entry || entry.node.listType !== 'task') {
     return null;
   }
 
   const target = nextChecked ?? entry.node.checked !== true;
   if (entry.node.checked === target) return target;
 
-  editor.update({ history: 'new-batch' }, (tx) => {
-    nodesSet(tx, { checked: target }, { at: entry.path });
+  editor.update((tx) => {
+    setProps(tx, entry.key, { checked: target });
   });
 
   return target;
@@ -252,9 +276,7 @@ export const EMPTY_STREAM_APPLY_STATE: StreamApplyState = {
 
 const PARTIAL_TASK_PREFIX_RE = /^\[[ xX]?$/;
 
-function normalizeStreamedNodes(
-  rawNodes: readonly Descendant[]
-): ElementNode[] {
+function normalizeStreamedNodes(rawNodes: readonly NodeJSON[]): ElementNode[] {
   const normalized: ElementNode[] = [];
 
   for (const node of rawNodes) {
@@ -301,12 +323,12 @@ function normalizeStreamedNodes(
 export function applyStreamedNodesToEditor(
   editor: Editor,
   prev: StreamApplyState,
-  rawNodes: readonly Descendant[]
+  rawNodes: readonly NodeJSON[]
 ): StreamApplyState {
   const incoming = normalizeStreamedNodes(rawNodes);
   if (incoming.length === 0) return prev;
 
-  const currentChildren = childrenGet(editor);
+  const currentChildren = valueOf(editor).children;
   let common = 0;
 
   while (
@@ -336,25 +358,41 @@ export function applyStreamedNodesToEditor(
     return prev;
   }
 
-  editor.update({ history: 'skip' }, (tx) => {
-    if (common === 0) {
-      valueReplace(tx, { children: incoming });
-    } else {
-      nodesReplaceChildren(tx, incoming.slice(common), {
-        at: [],
-        index: common,
-      });
-    }
+  editor.update(
+    (tx) => {
+      if (common === 0) {
+        rootsReplace(tx, undefined, incoming);
+      } else {
+        let startPos = 0;
+        const liveChildren = valueOf(tx).children;
+        for (let i = 0; i < common && i < liveChildren.length; i += 1) {
+          startPos += widthOf(tx.state, liveChildren[i]);
+        }
+        replace(
+          tx,
+          startPos,
+          tx.state.doc.size(),
+          undefined,
+          incoming.slice(common)
+        );
+      }
+    },
+    { save: false }
+  );
+
+  const updatedChildren = valueOf(editor).children;
+  let updatedPos = 0;
+  const ids = updatedChildren.map((child) => {
+    const width = widthOf(editor.state, child);
+    const [hit] = editor.doc.nodes(span(updatedPos, updatedPos + 1));
+    updatedPos += width;
+    return isElementNode(child) && typeof child.id === 'string'
+      ? child.id
+      : String(hit?.[0] ?? '');
   });
 
-  const updatedChildren = childrenGet(editor);
-
   return {
-    ids: updatedChildren.map((child) =>
-      isElementNode(child) && typeof child.id === 'string'
-        ? child.id
-        : String(editor.key(child))
-    ),
+    ids,
     nodes: incoming,
   };
 }
@@ -375,8 +413,8 @@ export function chunkMarkdownForStream(
 }
 
 export type StreamDriverCallbacks = Readonly<{
-  onChunk: (nodes: readonly Descendant[], draft: string) => void;
-  onFinish: (nodes: readonly Descendant[]) => void;
+  onChunk: (nodes: readonly NodeJSON[], draft: string) => void;
+  onFinish: (nodes: readonly NodeJSON[]) => void;
 }>;
 
 /**
@@ -498,7 +536,7 @@ export function createEditableAiReplyRoom(
         room: string;
         transport: ReturnType<typeof loopbackTransport>;
       }>
-    ) => SyncPlugin.create(syncOpts));
+    ) => SyncPlugin.configure(syncOpts));
 
   const server = createSyncServer({
     authorize: ({ token }) => ({
@@ -506,14 +544,9 @@ export function createEditableAiReplyRoom(
       actor: token ?? 'anon',
       decide: false,
     }),
-    editor: () =>
-      createEditor({
-        id: `${room}-server`,
-        initialValue: structuredClone(seed),
-        plugins: CORE_PLUGINS,
-        schema: EDITABLE_AI_REPLY_SCHEMA,
-      }),
-    storage: memoryStorage(),
+    plugins: CORE_PLUGINS,
+    store: () => memoryStore(),
+    value: () => ({ children: structuredClone(seed) }),
   });
 
   const leftPlugins = options.leftPlugins ?? CORE_PLUGINS;
@@ -526,10 +559,9 @@ export function createEditableAiReplyRoom(
       ...leftPlugins,
       makeSync({
         room,
-        transport: loopbackTransport(server, { room, token: 'you' }),
+        transport: loopbackTransport(server, { token: 'you' }),
       }),
     ],
-    schema: EDITABLE_AI_REPLY_SCHEMA,
     userId: 'you',
   });
 
@@ -540,11 +572,15 @@ export function createEditableAiReplyRoom(
       ...rightPlugins,
       makeSync({
         room,
-        transport: loopbackTransport(server, { room, token: 'maya' }),
+        transport: loopbackTransport(server, { token: 'maya' }),
       }),
     ],
-    schema: EDITABLE_AI_REPLY_SCHEMA,
     userId: 'maya',
+  });
+
+  let revision = 0;
+  const unsubRev = leftEditor.subscribe((receipt) => {
+    if (hasEdits(receipt)) revision += 1;
   });
 
   const history = createHistoryCoordinator({
@@ -559,19 +595,20 @@ export function createEditableAiReplyRoom(
 
   return {
     clearHistory: () => {
-      historyClear(leftEditor);
-      historyClear(rightEditor);
+      historyOf(leftEditor)?.clear();
+      historyOf(rightEditor)?.clear();
       history.clear();
     },
     destroy: () => {
+      unsubRev();
       detachLeft();
       detachRight();
       history.destroy();
       leftEditor.destroy();
       rightEditor.destroy();
-      server.close();
+      void server.close(room);
     },
-    getRevision: () => server.getRoom(room).getRevision(),
+    getRevision: () => revision,
     history,
     leftEditor,
     originalOptionIds: new Set(INITIAL_OPTION_IDS),

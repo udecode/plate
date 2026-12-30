@@ -1,8 +1,8 @@
 'use client';
 
-import type { PluginReference } from 'platejs';
+import { CodeBlockPlugin, type Plugin } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import { CodeBlockPlugin, nodeView } from 'platejs/react';
+import { nodeView } from 'platejs/react';
 
 import { ArtifactDesignPlugin } from './artifact-ux';
 import { BasicNodesKit } from './basic-nodes';
@@ -15,15 +15,14 @@ export function DiffCodeBlockElement(props: CodeBlockElementProps) {
 }
 
 /** Shared Plate plugin stack for Docs turn/version diffs and Sandbox HTML diffs. */
-export const DIFF_PLUGINS: readonly PluginReference[] = [
+export const DIFF_PLUGINS: readonly Plugin[] = [
+  nodeView({
+    component: DiffCodeBlockElement,
+    type: CodeBlockPlugin.key,
+  }),
   ...BasicNodesKit,
   ...CodeBlockKit,
   CodeBlockPlugin,
-  nodeView({
-    component: DiffCodeBlockElement,
-    hydrate: 'eager',
-    type: CodeBlockPlugin.key,
-  }),
   AuthoredPlugin,
   ArtifactDesignPlugin,
 ];

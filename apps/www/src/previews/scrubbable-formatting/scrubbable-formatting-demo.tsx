@@ -10,26 +10,27 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import {
-  type Descendant,
+  allBlocks,
+  blocksIn,
+  type DecorationEntry,
+  decorationFacet,
   definePlugin,
   domLeafSpecFacet,
+  draw,
   type Editor as PlateEditor,
-  type Path,
-  property,
-  isElementNode,
+  ends,
+  isCollapsed,
   isTextNode,
-  pathEquals,
-  rangeEdges,
-  rangeIsCollapsed,
-  nodesEntries,
-  nodesSet,
-  nodesUnset,
-  selectionGet,
-  valueGet,
-  valueReplace,
-  decorationFacet,
+  type Json,
   provide,
+  rangeOf,
+  rootsReplace,
   schemaContribution,
+  selectionOf,
+  setEach,
+  setMark,
+  span,
+  valueOf,
 } from 'platejs';
 import {
   EditorRoot,
@@ -125,10 +126,9 @@ const clamp = (v: number, lo: number, hi: number) =>
 const round = (v: number, d: number) => Math.round(v * 10 ** d) / 10 ** d;
 const num = (v: unknown, def: number) =>
   typeof v === 'number' && Number.isFinite(v) ? v : def;
-const textNumber = (d: number) => ({
-  placement: 'text' as const,
-  value: property.number({ default: d, omitDefault: true }),
-});
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 export const ScrubFormattingPlugin = definePlugin({
   key: 'scrubFormatting',
@@ -136,56 +136,68 @@ export const ScrubFormattingPlugin = definePlugin({
     return [
       schemaContribution(
         {
-          properties: {
-            scrubSlant: textNumber(DEFAULTS.slant),
-            scrubUnderline: textNumber(DEFAULTS.underline),
-            scrubWeight: textNumber(DEFAULTS.weight),
+          marks: {
+            scrubSlant: { kind: 'number' },
+            scrubUnderline: { kind: 'number' },
+            scrubWeight: { kind: 'number' },
           },
         },
         'scrubFormatting'
       ),
-      provide(
-        domLeafSpecFacet,
-        ({ scrubUnderline: u, scrubWeight: w }: Record<string, unknown>) => {
-          const s: Record<string, string | number> = {};
-          if (typeof w === 'number') s['--sw'] = `${(s.fontWeight = w)}`;
-          if (typeof u === 'number' && u > 0) {
-            s['--su'] = `${u}px`;
-            s['--su-n'] = `${u}`;
-          }
-          return s['--sw'] || s['--su'] ? { style: s, tags: ['span'] } : {};
-        }
-      ),
+      provide(domLeafSpecFacet, {
+        renderer: (w) =>
+          typeof w === 'number'
+            ? draw({
+                attrs: { style: `--sw:${w};font-weight:${w}` },
+                tag: 'span',
+              })
+            : null,
+        type: 'scrubWeight',
+      }),
+      provide(domLeafSpecFacet, {
+        renderer: (u) =>
+          typeof u === 'number' && u > 0
+            ? draw({
+                attrs: { style: `--su:${u}px;--su-n:${u}` },
+                tag: 'span',
+              })
+            : null,
+        type: 'scrubUnderline',
+      }),
       provide(decorationFacet, {
-        decorate: {
-          read: ({
-            entry: [n, path],
-          }: {
-            entry: readonly [Descendant, Path];
-          }) => {
-            const deg = isTextNode(n) ? num(n.scrubSlant, 0) : 0;
-            return deg
-              ? [...(n as { text: string }).text.matchAll(/\S+/gu)].map(
-                  (m) => ({
-                    attributes: {
+        decorate: ({ state, visible }) => {
+          const ranges =
+            visible.length > 0 ? visible : [span(0, state.doc.size())];
+          const out: Decoration[] = [];
+          for (const range of ranges) {
+            for (const [, at, n] of state.doc.nodes(range)) {
+              if (!isTextNode(n)) continue;
+              const deg = num(n.scrubSlant, 0);
+              if (!deg) continue;
+              for (const m of n.text.matchAll(/\S+/gu)) {
+                if (m.index === undefined) continue;
+                out.push({
+                  kind: 'mark',
+                  range: span(
+                    at.pos + m.index,
+                    at.pos + m.index + m[0].length,
+                    at.root
+                  ),
+                  spec: draw({
+                    attrs: {
                       'data-scrub-slant': `${deg}`,
                       style:
                         deg > 0
-                          ? {
-                              '--ss': `${-deg}deg`,
-                              '--sx': `${round(-deg * 0.0038, 4)}em`,
-                            }
-                          : { '--ss': `${-deg}deg` },
+                          ? `--ss:${-deg}deg;--sx:${round(-deg * 0.0038, 4)}em`
+                          : `--ss:${-deg}deg`,
                     },
-                    key: `s:${path.join(',')}:${m.index}`,
-                    range: {
-                      anchor: { offset: m.index, path },
-                      focus: { offset: m.index + m[0].length, path },
-                    },
-                  })
-                )
-              : [];
-          },
+                    tag: 'span',
+                  }),
+                });
+              }
+            }
+          }
+          return out;
         },
         pluginKey: 'scrubFormatting',
       }),
@@ -277,21 +289,19 @@ const summarize = <T,>(rows: ReadonlyArray<readonly [T, number]>, def: T) => {
 };
 
 export const readScrubFormatting = (editor: PlateEditor) => {
-  const sel = selectionGet(editor);
-  const range = sel && !rangeIsCollapsed(sel) ? sel : null;
-  const at = range ?? [];
-  const [start, end] = range ? rangeEdges(range) : [];
+  const sel = selectionOf(editor);
+  const selRange = rangeOf(sel);
+  const range = selRange && !isCollapsed(selRange) ? selRange : null;
+  const targetSpan = range ?? span(0, editor.doc.size());
+  const { from: rangeFrom, to: rangeTo } = ends(targetSpan);
 
   const weights: Array<readonly [number, number]> = [];
   const slants: Array<readonly [number, number]> = [];
   const underlines: Array<readonly [number, number]> = [];
-  for (const [leaf, path] of nodesEntries(editor, {
-    at,
-    match: isTextNode,
-  })) {
-    const from = start && pathEquals(path, start.path) ? start.offset : 0;
-    const to =
-      end && pathEquals(path, end.path) ? end.offset : leaf.text.length;
+  for (const [, at, leaf] of editor.doc.nodes(targetSpan)) {
+    if (!isTextNode(leaf)) continue;
+    const from = Math.max(at.pos, rangeFrom);
+    const to = Math.min(at.pos + leaf.text.length, rangeTo);
     if (to <= from) continue;
     weights.push([num(leaf.scrubWeight, DEFAULTS.weight), to - from]);
     slants.push([num(leaf.scrubSlant, DEFAULTS.slant), to - from]);
@@ -301,10 +311,8 @@ export const readScrubFormatting = (editor: PlateEditor) => {
   const aligns: Array<readonly [Align, number]> = [];
   const leadings: Array<readonly [number, number]> = [];
   let releaded = false;
-  for (const [block] of nodesEntries(editor, {
-    at,
-    match: isElementNode,
-  })) {
+  const blocks = range ? blocksIn(editor, range) : [...allBlocks(editor)];
+  for (const { node: block } of blocks) {
     const seeded = blockLeading(block);
     const leading = num(block.lineHeight, seeded);
     aligns.push([ALIGNS.find((a) => a === block.textAlign) ?? 'left', 1]);
@@ -383,26 +391,30 @@ export const applyScrubPatch = (
   patch: Patch,
   history: 'merge' | 'new-batch' = 'new-batch'
 ) =>
-  editor.update({ history }, (tx) => {
-    const sel = selectionGet(editor);
-    const at = sel && !rangeIsCollapsed(sel) ? sel : [];
-    const o = { at, match: isTextNode, split: true };
-    for (const [k, v, d] of [
-      ['scrubWeight', patch.weight, DEFAULTS.weight],
-      ['scrubSlant', patch.slant, DEFAULTS.slant],
-      ['scrubUnderline', patch.underline, DEFAULTS.underline],
-    ] as const) {
-      if (v === undefined) continue;
-      if (v === d) nodesUnset(tx, k, o);
-      else nodesSet(tx, { [k]: v }, o);
-    }
-    const block: Record<string, unknown> = {};
-    if (patch.align) block.textAlign = patch.align;
-    if (patch.lineHeight !== undefined) block.lineHeight = patch.lineHeight;
-    if (Object.keys(block).length > 0) {
-      nodesSet(tx, block, { at, match: isElementNode });
-    }
-  });
+  editor.update(
+    (tx) => {
+      const sel = selectionOf(editor);
+      const selRange = rangeOf(sel);
+      const range = selRange && !isCollapsed(selRange) ? selRange : null;
+      const targetSpan = range ?? span(0, tx.state.doc.size());
+      for (const [k, v, d] of [
+        ['scrubWeight', patch.weight, DEFAULTS.weight],
+        ['scrubSlant', patch.slant, DEFAULTS.slant],
+        ['scrubUnderline', patch.underline, DEFAULTS.underline],
+      ] as const) {
+        if (v === undefined) continue;
+        setMark(tx, k, v === d ? null : v, targetSpan);
+      }
+      const block: Record<string, Json> = {};
+      if (patch.align) block.textAlign = patch.align;
+      if (patch.lineHeight !== undefined) block.lineHeight = patch.lineHeight;
+      if (Object.keys(block).length > 0) {
+        const blocks = range ? blocksIn(tx, range) : [...allBlocks(tx)];
+        setEach(tx, blocks, block);
+      }
+    },
+    { merge: history === 'merge' }
+  );
 
 /**
  * One drag, one undo step. The batch opens on the first move that changes the
@@ -412,13 +424,13 @@ export const startScrub = (editor: PlateEditor, kind: Kind) => {
   const start = readScrubFormatting(editor);
   let opened = false;
   return (dx: number, dy: number) => {
-    const before = valueGet(editor);
+    const before = valueOf(editor);
     applyScrubPatch(
       editor,
       dragScrubPatch(kind, start, dx, dy),
       opened ? 'merge' : 'new-batch'
     );
-    opened ||= valueGet(editor) !== before;
+    opened ||= valueOf(editor) !== before;
   };
 };
 
@@ -671,10 +683,10 @@ export default function ScrubbableFormattingDemo() {
   });
   const { canRedo, canUndo, redo, undo } = useEditorHistory({
     editor,
-    focusPolicy: 'preserve',
   });
-  const state = useEditorSelector(editor, readScrubFormatting, {
+  const state = useEditorSelector(readScrubFormatting, {
     equalityFn: sameState,
+    editor,
   });
   const [active, setActive] = React.useState<{
     anchor: DOMRect;
@@ -945,10 +957,8 @@ export default function ScrubbableFormattingDemo() {
                     className="sm:w-auto sm:gap-1.5 sm:px-2.5"
                     icon={RotateCcwIcon}
                     onClick={() =>
-                      editor.update({ history: 'new-batch' }, (tx) =>
-                        valueReplace(tx, {
-                          children: createInitialScrubValue(),
-                        })
+                      editor.update((tx) =>
+                        rootsReplace(tx, undefined, createInitialScrubValue())
                       )
                     }
                   >

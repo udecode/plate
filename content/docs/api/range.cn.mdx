@@ -3,18 +3,18 @@ title: Range
 description: Plate 范围类型和编辑器范围读取。
 ---
 
-范围包含锚点和焦点。纯扁平辅助函数从 `platejs` 直接导出（`rangeEdges`、`rangeStart`、`rangeEnd`、`rangeIsCollapsed`、`rangeIsBackward`、`rangeEquals` 等），编辑器读取使用独立辅助函数（`rangesSpan`、`rangesStart`、`rangesEnd` 等）。
+范围包含锚点和焦点。纯扁平辅助函数从 `platejs` 直接导出（`ends`、`ends`、`ends`、`isCollapsed`、`ends`、`samePoint` 等），编辑器读取使用独立辅助函数（`rangesSpan`、`rangesStart`、`rangesEnd` 等）。
 
 ## 类型与方法
 
 ```ts
-import { type Range, rangeEdges } from 'platejs';
+import { type Span, ends } from 'platejs';
 
 const range: Range = {
   anchor: { path: [0, 0], offset: 0 },
   focus: { path: [0, 0], offset: 5 },
 };
-const [start, end] = rangeEdges(range);
+const [start, end] = ends(range);
 ```
 
 `anchor` 和 `focus` 保留选择方向；`start`、`end` 和 `edges` 按文档顺序
@@ -29,5 +29,5 @@ const [start, end] = rangeEdges(range);
 `rangesIsEmpty(editor, range)` 判断范围是否不覆盖读者可见的内容：其中没有字母，也没有完整位于其中的 void 元素，例如提及。折叠的范围为空，只跨过文本叶子或容器边缘的范围也为空。它只读取范围自身的节点。
 
 ```ts
-const covers = !rangeIsCollapsed(range) && textString(editor, range).length > 0;
+const covers = !isCollapsed(range) && textOf(editor, range).length > 0;
 ```

@@ -1,14 +1,14 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
 export const AI_VALUE_RESULTS =
   'Beta teams cut weekly CRM reconciliation from about six hours to under one, and support tickets about stale pipeline data dropped by half. The announcement leads with that time saved, not the integration list.';
 
-export const aiValue: Value = (
+export const aiValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>Q4 Launch Brief: Meridian Sync</hheading>
     <hp>

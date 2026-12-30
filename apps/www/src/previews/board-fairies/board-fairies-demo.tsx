@@ -11,28 +11,31 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  createView,
+  byId,
   definePlugin,
+  deleteRange,
   type Editor as PlateEditor,
-  type NodeKey,
-  isElementNode,
-  nodeText,
-  nodesById,
-  pointsEnd,
-  pointsStart,
-  textDelete,
-  textInsert,
-  valueReplace,
+  elementOf,
   getPluginStore,
+  hasPlugin,
+  HeadingPlugin,
+  innerText,
+  insertText,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  nodeOf,
   pluginStoreFacet,
   provide,
-  hasPlugin,
+  rootsReplace,
+  span,
 } from 'platejs';
 import {
   AuthoredPlugin,
+  authoredAccept,
   authoredChange,
-  authoredDecide,
   authoredPropose,
+  authoredReject,
 } from 'platejs/authored';
 import {
   type BoardMemberEntry,
@@ -52,16 +55,15 @@ import {
   useBoardView,
 } from 'platejs/labs/board/react';
 import {
-  type EditorElementProps,
   EditorElement,
+  type EditorElementProps,
   EditorRoot,
-  HeadingPlugin,
+  nodeView,
   useCreateEditor,
   useEditor,
   useEditorHistory,
   useEditorSelector,
   usePluginStore,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -83,6 +85,9 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export type BoardFairyId = 'milo' | 'pip' | 'sera';
 type Phase = 'done' | 'flying' | 'idle';
@@ -151,7 +156,7 @@ const initState = (fitSeq = 0) => ({
   streaming: false,
 });
 
-export const BoardFairiesPlugin = definePlugin({
+const BaseBoardFairiesPlugin = definePlugin({
   key: 'boardFairies',
   build() {
     return [
@@ -162,6 +167,11 @@ export const BoardFairiesPlugin = definePlugin({
     ];
   },
 });
+
+export const BoardFairiesPlugin =
+  BaseBoardFairiesPlugin as typeof BaseBoardFairiesPlugin & {
+    readonly __store?: ReturnType<typeof initState>;
+  };
 
 const initialDoc = () => ({
   children: [
@@ -232,10 +242,7 @@ const anchors = (a: BoardShapeEntry, b: BoardShapeEntry) => {
   return { endAnchor: [1 - s[0], 1 - s[1]] as const, startAnchor: s };
 };
 
-export const findBoardBlockKey = (ed: PlateEditor) => {
-  const n = nodesById(ed, 'fairies-board')?.node;
-  return n && isElementNode(n) ? ed.key(n) : null;
-};
+export const findBoardBlockKey = (ed: PlateEditor) => byId(ed, 'fairies-board');
 export const readBoardNotes = (ed: PlateEditor, k: NodeKey) =>
   shapesOf(ed, k).filter(isNote);
 
@@ -271,7 +278,7 @@ export const planFairyArrows = (
   focus: Pt | null = null
 ) => {
   if (notes.length < 2) return [];
-  const byId = new Map(notes.map((n) => [n.id, n]));
+  const noteById = new Map(notes.map((n) => [n.id, n]));
   const seen = new Set<string>();
   const extras = notes
     .filter((n) => !CURATED_ARROWS.some(([s, e]) => s === n.id || e === n.id))
@@ -284,8 +291,8 @@ export const planFairyArrows = (
       const k = a < b ? `${a}:${b}` : `${b}:${a}`;
       if (
         a === b ||
-        !byId.has(a) ||
-        !byId.has(b) ||
+        !noteById.has(a) ||
+        !noteById.has(b) ||
         seen.has(k) ||
         hasArrow(members, a, b)
       ) {
@@ -295,7 +302,9 @@ export const planFairyArrows = (
       return [{ endNoteId: b, label, startNoteId: a, strokeColor }];
     }
   );
-  return sortByPt(out, focus, (p) => ptOf(byId.get(p.startNoteId) ?? notes[0]));
+  return sortByPt(out, focus, (p) =>
+    ptOf(noteById.get(p.startNoteId) ?? notes[0])
+  );
 };
 
 export const planFairySummary = (
@@ -334,10 +343,13 @@ export const upsertClusterFrame = (
     (e) => e.kind === 'frame' && e.node.name === f.name
   );
   let id = cur?.kind === 'frame' ? cur.id : null;
-  ed.update({ history: 'merge' }, (tx) => {
-    if (id) boardResize(tx, id, f);
-    else id = boardFrameInsert(tx, f, { board: k }) ?? null;
-  });
+  ed.update(
+    (tx) => {
+      if (id) boardResize(tx, id, f);
+      else id = boardFrameInsert(tx, f, { board: k }) ?? null;
+    },
+    { merge: true }
+  );
   return id;
 };
 
@@ -351,7 +363,7 @@ export const commitFairyArrow = (
     return null;
   }
   let id: string | null = null;
-  ed.update({ history: 'new-batch' }, (tx) => {
+  ed.update((tx) => {
     id =
       boardArrowInsert(
         tx,
@@ -377,9 +389,8 @@ export const decideFairySummary = (
     ? authoredChange(ed, FAIRY_SUMMARY_CHANGE_ID)
     : null;
   if (!c) return false;
-  ed.update({ history: 'new-batch' }, (tx) =>
-    authoredDecide(tx, [{ action, changes: [c] }])
-  );
+  if (action === 'accept') authoredAccept(ed, c);
+  else authoredReject(ed, c);
   return true;
 };
 
@@ -391,28 +402,31 @@ export const writeSummaryDraft = (
 ) => {
   if (token === null) {
     decideFairySummary(ed, 'reject');
-    const cur = nodesById(ed, FAIRY_SUMMARY_BLOCK_ID);
-    const a = cur && pointsStart(ed, cur.path);
-    const f = cur && pointsEnd(ed, cur.path);
-    if (cur && nodeText(cur.node) && a && f) {
-      ed.update({ history: 'new-batch' }, (tx) =>
-        textDelete(tx, { at: { anchor: a, focus: f } })
-      );
-    }
-    return Boolean(cur);
-  }
-  const entry = nodesById(ed, FAIRY_SUMMARY_BLOCK_ID);
-  const at = entry && isElementNode(entry.node) && pointsEnd(ed, entry.path);
-  if (!at) return false;
-  const reason = `Synthesized from ${noteCount} board stickies`;
-  createView(ed, { authorId: 'fairy-sera' }).update(
-    { history: merge ? 'merge' : 'new-batch' },
-    (tx) => {
-      authoredPropose(tx, {
-        changeId: FAIRY_SUMMARY_CHANGE_ID,
-        data: { reason },
+    const key = byId(ed, FAIRY_SUMMARY_BLOCK_ID);
+    const blk = key ? elementOf(ed, key) : null;
+    if (blk && innerText(ed.state, blk)) {
+      ed.update((tx) => {
+        deleteRange(tx, span(blk.start, blk.end, blk.root));
       });
-      textInsert(tx, token, { at });
+    }
+    return Boolean(blk);
+  }
+  const key = byId(ed, FAIRY_SUMMARY_BLOCK_ID);
+  const blk = key ? elementOf(ed, key) : null;
+  if (!key || !blk) return false;
+  const reason = `Synthesized from ${noteCount} board stickies`;
+  authoredPropose(
+    ed,
+    (tx) => {
+      const liveBlk = elementOf(tx, key);
+      if (!liveBlk) return;
+      insertText(tx, token, span(liveBlk.end, liveBlk.end, liveBlk.root));
+    },
+    {
+      data: { authorId: 'ai', reason },
+      id: FAIRY_SUMMARY_CHANGE_ID,
+      lens: { ids: [FAIRY_SUMMARY_CHANGE_ID], kind: 'proposed' },
+      merge,
     }
   );
   return true;
@@ -487,7 +501,6 @@ async function runFlight(
     let doneStatus = 'grouped';
     if (id === 'pip') {
       const plan = planFairyCluster(notes, start);
-      let merged = false;
       for (const [i, mv] of plan.moves.entries()) {
         const n = readNote(ed, mv.noteId);
         if (!n) continue;
@@ -502,10 +515,7 @@ async function runFlight(
         };
         await fly(to, lane, 220, n);
         const delta = { x: mv.to.x - n.place.x, y: mv.to.y - n.place.y };
-        ed.update({ history: merged ? 'merge' : 'new-batch' }, (tx) =>
-          boardMove(tx, [n.id], delta)
-        );
-        merged = true;
+        ed.update((tx) => boardMove(tx, [n.id], delta));
       }
       for (const f of plan.frames) {
         const pt = { x: f.x + f.width - 14, y: f.y + 8 };
@@ -876,9 +886,9 @@ function SummaryHeaderControls() {
   const streaming = usePluginStore(BoardFairiesPlugin, 'streaming');
   const seraPhase = usePluginStore(BoardFairiesPlugin, (s) => s.poses.sera[2]);
   const status = useEditorSelector(
-    editor,
     (cur) => {
-      const block = nodesById(cur, FAIRY_SUMMARY_BLOCK_ID)?.node;
+      const key = byId(cur, FAIRY_SUMMARY_BLOCK_ID);
+      const block = key ? nodeOf(cur, key) : null;
       const text = block ? nodeText(block).trim() : '';
       return authoredChange(cur, FAIRY_SUMMARY_CHANGE_ID)
         ? 'Tracked suggestion'
@@ -888,7 +898,7 @@ function SummaryHeaderControls() {
             ? 'Live Plate block'
             : 'Accepted into doc';
     },
-    { dependsOn: ['document', 'authored'] }
+    { editor }
   );
   const busy = streaming || seraPhase === 'flying';
 
@@ -936,9 +946,7 @@ function SummaryHeaderControls() {
   );
 }
 
-function SummaryHeadingElement(
-  props: EditorElementProps<typeof HeadingPlugin>
-) {
+function SummaryHeadingElement(props: EditorElementProps) {
   if (props.element.id !== 'fairies-summary-heading') {
     return <HeadingElement {...props} />;
   }
@@ -963,13 +971,12 @@ const BoardFairiesKit = [
   ...SuggestionKit,
   nodeView({
     component: SummaryHeadingElement,
-    hydrate: 'eager',
     type: HeadingPlugin.key,
   }),
   BoardFairiesPlugin,
   BoardPlugin,
   nodeView({
-    component: (props: EditorElementProps<typeof BoardPlugin>) => (
+    component: (props: EditorElementProps) => (
       <BoardSurface
         {...props}
         className={cn(
@@ -983,7 +990,6 @@ const BoardFairiesKit = [
         <FairiesOverlay />
       </BoardSurface>
     ),
-    hydrate: 'eager',
     type: BoardPlugin.key,
   }),
   ...BoardShapeKit,
@@ -997,7 +1003,6 @@ export default function BoardFairiesDemo() {
   });
   const { canUndo, undo } = useEditorHistory({ editor });
   const stats = useEditorSelector(
-    editor,
     (cur) => {
       const k = findBoardBlockKey(cur);
       const ss = k ? shapesOf(cur, k) : [];
@@ -1006,7 +1011,7 @@ export default function BoardFairiesDemo() {
       const a = ss.filter((s) => s.kind === 'arrow').length;
       return `${n} notes${f ? ` · ${f} frames` : ''}${a ? ` · ${a} arrows` : ''}`;
     },
-    { dependsOn: ['document'] }
+    { dependsOn: ['document'], editor }
   );
 
   React.useEffect(() => {
@@ -1047,9 +1052,13 @@ export default function BoardFairiesDemo() {
               className="h-7"
               onClick={() => {
                 stopFairies(editor, true, true);
-                editor.update({ history: 'new-batch' }, (tx) =>
-                  valueReplace(tx, initialDoc())
-                );
+                const next = initialDoc();
+                editor.update((tx) => {
+                  rootsReplace(tx, undefined, next.children);
+                  for (const [name, children] of Object.entries(next.roots)) {
+                    rootsReplace(tx, name, children);
+                  }
+                });
               }}
             >
               <RotateCcwIcon className="size-3.5" />

@@ -1,4 +1,8 @@
-import { type Descendant, type ElementNode, isElementNode } from '../../core';
+import {
+  type ElementNode,
+  isElementNode,
+  type NodeJSON as Descendant,
+} from '../../core';
 import type { IrNode } from '../types';
 import { type RuleCollector, withPreservedProperties } from './codec';
 

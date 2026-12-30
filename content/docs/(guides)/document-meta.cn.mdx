@@ -9,12 +9,12 @@ Plate 将文档持久化为主 `children`、可选的额外 `roots`、可选的 
 
 ## 值结构
 
-完整的持久化值类型为 `EditorDocumentValue`。
+完整的持久化值类型为 `DocumentJSON`。
 
 ```ts
-type EditorDocumentValue = {
-  children: Descendant[];
-  roots?: Record<string, Descendant[]>;
+type DocumentJSON = {
+  children: NodeJSON[];
+  roots?: Record<string, NodeJSON[]>;
   meta?: Record<string, unknown>;
   records?: Record<string, Record<string, unknown>>;
 };
@@ -22,7 +22,7 @@ type EditorDocumentValue = {
 
 `children` 是主要的可编辑正文。额外的 `roots` 用于存储页眉、页脚、内容根、同步块、题注以及由同一编辑器持有的其他可编辑区域。
 
-`meta` 存储那些描述符定义了带版本的 `persist` codec 的本地字段。Plate 会在 `valueGet(editor)` 中编码这些字段，并在加载 `initialValue` 时校验其 codec 版本。未声明的 `meta` 键会作为普通 JSON 保留，因此不带状态字段的应用数据也应存放在这里。
+`meta` 存储那些描述符定义了带版本的 `persist` codec 的本地字段。Plate 会在 `valueOf(editor)` 中编码这些字段，并在加载 `initialValue` 时校验其 codec 版本。未声明的 `meta` 键会作为普通 JSON 保留，因此不带状态字段的应用数据也应存放在这里。
 
 `records` 按记录集和记录 ID 存储插件持有的记录，并将 `collab: "shared"` 的状态字段存储在 `records["shared-state"]` 下。
 
@@ -30,32 +30,28 @@ type EditorDocumentValue = {
 
 ## 保存文档
 
-通过 `valueGet(editor)` 读取完整的文档值。
+通过 `valueOf(editor)` 读取完整的文档值。
 
 ```tsx
-const documentValue = valueGet(editor);
+const documentValue = valueOf(editor);
 
 await saveDocument(JSON.stringify(documentValue));
 ```
 
-`EditorRoot` 会将完整的 `EditorDocumentValue` 传给 `onValueChange`，包括命名根和持久化元数据的变更。当消费方还需要提交标签、选区变更或已变更字段信息时，请使用 `onCommit`。
+`EditorRoot` 会将完整的 `DocumentJSON` 传给 `onValueChange`，包括命名根和持久化元数据的变更。当消费方还需要提交标签、选区变更或已变更字段信息时，请使用 `onCommit`。
 
 ```tsx
-<EditorRoot
-  editor={editor}
-  onCommit={({ commit, editor }) => {
-    if (!commit.changed.has("document") && commit.dirtyStateKeys.length === 0) {
-      return;
-    }
+import { hasEdits, valueOf } from 'platejs';
+import { EditorRoot, PlateView } from 'platejs/react';
 
-    localStorage.setItem(
-      "editor.document",
-      JSON.stringify(valueGet(editor))
-    );
-  }}
->
+editor.subscribe((receipt) => {
+  if (!hasEdits(receipt)) return;
+  localStorage.setItem('editor.document', JSON.stringify(valueOf(editor)));
+});
+
+<EditorRoot editor={editor}>
   <PlateView />
-</EditorRoot>
+</EditorRoot>;
 ```
 
 ## 加载文档
@@ -85,9 +81,11 @@ const editor = useCreateEditor({
 文档值本身不内嵌其 schema。当文档可能在不同 schema 部署之间流转时，读取已编译的身份信息。
 
 ```ts
+import { valueOf } from 'platejs';
+
 const persisted = {
-  document: valueGet(editor),
-  schema: editor.state.schema.identity(),
+  document: valueOf(editor),
+  schemaId: editor.state.schema.id,
 };
 ```
 
@@ -97,72 +95,95 @@ const persisted = {
 
 ## 状态字段
 
-对于属于编辑器模型的文档元数据和设置，请使用 `defineStateField`。
+对于属于编辑器模型的文档元数据和设置，请使用 `pluginStoreFacet`。
 
 ```tsx
-import { defineStateField } from "platejs";
+import { definePlugin, pluginStoreFacet, provide } from "platejs";
 
-const documentTitle = defineStateField({
+const DocumentTitlePlugin = definePlugin({
   key: "document.title",
-  collab: "shared",
-  history: "push",
-  initial: () => "Untitled",
-  persist: {
-    decode: (value) => {
-      if (typeof value !== "string") throw new Error("Expected a string title.");
-      return value;
-    },
-    encode: (value) => value,
-    version: 1,
-  },
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: "document.title",
+      initialState: (): { title: string } => ({ title: "Untitled" }),
+    }),
+  ],
 });
 ```
 
 通过编辑器读写状态字段。
 
 ```tsx
-import { fieldGet } from "platejs";
+import { getPluginStore, recordSet } from "platejs";
 
-const title = fieldGet(editor, documentTitle);
+const title = getPluginStore(editor, DocumentTitlePlugin).get("title");
 
 editor.update((tx) => {
-  tx.setField(documentTitle, "Q3 Launch Brief");
+  recordSet(tx, "meta", "document.title", { title: "Q3 Launch Brief" });
 });
 ```
 
-在 React 中，使用 `useStateFieldValue` 和 `useSetStateField` 驱动 UI 控件。
+在 React 中，使用 `usePluginStore` 和 `getPluginStore` 驱动 UI 控件。
 
 ```tsx
-import { useSetStateField, useStateFieldValue } from "platejs/react";
+import { getPluginStore } from 'platejs';
+import { useEditor, usePluginStore } from 'platejs/react';
 
-const title = useStateFieldValue(documentTitle);
-const setTitle = useSetStateField(documentTitle);
+export function DocumentTitleInput() {
+  const editor = useEditor();
+  const title = usePluginStore(DocumentTitlePlugin, 'title');
 
-return (
-  <input value={title} onChange={(event) => setTitle(event.target.value)} />
-);
+  return (
+    <input
+      value={title}
+      onChange={(event) =>
+        getPluginStore(editor, DocumentTitlePlugin).set(
+          'title',
+          event.target.value
+        )
+      }
+    />
+  );
+}
 ```
 
 setter 接受与其编辑器相同的类型化更新策略。它始终会附带 Plate React 的选区保留标签，因此外部输入框可以控制历史记录而不会从自身抢走焦点。
 
 ```tsx
-setTitle("Imported title", {
-  history: "skip",
-  tags: "import",
-});
+import { getPluginStore } from 'platejs';
+import { useEditor } from 'platejs/react';
+
+export function ImportTitleButton() {
+  const editor = useEditor();
+
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        getPluginStore(editor, DocumentTitlePlugin).set('title', 'Imported title')
+      }
+    >
+      Import title
+    </button>
+  );
+}
 ```
 
 请将状态字段用于标题、布局设置、拼写检查、页面设置或文档级模式标志。除非应当随文档一起持久化，否则不要在其中存储临时 UI 状态。
 
 ## 持久化字段与本地字段
 
-省略 `persist` 即可定义本地运行时字段。Plate 会使该值可通过 `state.getField(field)` 读取，并在 `valueGet(editor)` 中省略它。
+省略 `persist` 即可定义本地运行时字段。Plate 会使该值可通过 `state.getField(field)` 读取，并在 `valueOf(editor)` 中省略它。
 
 ```tsx
-const sidePanel = defineStateField({
+const SidePanelPlugin = definePlugin({
   key: "ui.side-panel",
-  history: "skip",
-  initial: () => "closed",
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: "ui.side-panel",
+      initialState: (): { status: "open" | "closed" } => ({ status: "closed" }),
+    }),
+  ],
 });
 ```
 
@@ -173,16 +194,16 @@ const sidePanel = defineStateField({
 共享字段（`collab: "shared"`）将其规范值存储在 `records["shared-state"]` 中，并通过 `platejs/sync` 使用原子寄存器步骤进行同步。并发写入按房间顺序收敛，且撤销操作会保护其写入身份，因此一个协作者的撤销绝不会覆盖另一个协作者更新的值。
 
 ```tsx
-editor.update((tx) => {
-  tx.setField(documentTitle, "Remote Q2 Brief");
-});
+import { recordSet } from 'platejs';
 
-const commit = lastCommitGet(editor);
+const receipt = editor.update((tx) => {
+  recordSet(tx, 'meta', 'document.title', { title: 'Remote Q2 Brief' });
+});
 ```
 
 每次共享字段变更都会将其键名列入 `commit.dirtyStateKeys`，包括来自 `tx.setField`、`tx.value.replace`、历史撤销/重做以及远程同步更新的写入。从 `getField` 读取到的值与实时编辑器状态隔离，因此修改返回的 `Date`、`Map`、`Set` 或类型化数组绝不会破坏编辑器。
 
-通过 `tx.setField` 设置共享字段，协作者和后加入的用户都会收到它的值。`defineStateField` 会拒绝定义了 `reduce` 的共享字段，因为房间永远不会收到归约后的值。只有本地字段才可以从其他副作用计算其值。请为共享字段使用确定性的 `initial` 值，使新建文档与重新打开的文档在首次写入前保持一致。大型共享值请保存在应用或协作服务中，字段里只存储其 ID。
+通过 `tx.setField` 设置共享字段，协作者和后加入的用户都会收到它的值。`pluginStoreFacet` 会拒绝定义了 `reduce` 的共享字段，因为房间永远不会收到归约后的值。只有本地字段才可以从其他副作用计算其值。请为共享字段使用确定性的 `initial` 值，使新建文档与重新打开的文档在首次写入前保持一致。大型共享值请保存在应用或协作服务中，字段里只存储其 ID。
 
 在单次事务中，如果 `compare` 将最终值视为与基线值相等，Plate 不会发出寄存器步骤并保留基线字节。当远程协作者的写入到达时，Plate 会采纳房间中的规范寄存器字节。
 

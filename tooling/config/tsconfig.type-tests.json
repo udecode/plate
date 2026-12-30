@@ -14,8 +14,6 @@
       "@/styles/*": ["../../apps/www/src/styles/*"],
       "@/types/*": ["../../apps/www/src/types/*"],
       "#plate-device": ["../../tooling/device/index.ts"],
-      "#plate-e2e": ["../../tooling/e2e/playwright/index.ts"],
-      "@platejs/playwright": ["../../packages/playwright/src/index.ts"],
       "#html-parser": ["../../packages/platejs/src/html/server-parser.ts"],
       "platejs": ["../../packages/platejs/src/subpaths/root/index.ts"],
       "platejs/ai": ["../../packages/platejs/src/ai/plugin/index.ts"],
@@ -191,7 +189,7 @@
       ],
       "platejs/static": ["../../packages/platejs/src/static/index.ts"],
       "platejs/sync": ["../../packages/platejs/src/sync/index.ts"],
-      "platejs/sync/local": ["../../packages/platejs/src/sync/local/index.ts"],
+      "platejs/sync/e2ee": ["../../packages/platejs/src/sync/e2ee/index.ts"],
       "platejs/sync/react": [
         "../../packages/platejs/src/subpaths/sync/react/index.ts"
       ],

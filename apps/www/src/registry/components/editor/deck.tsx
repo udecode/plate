@@ -1,31 +1,35 @@
 'use client';
 
 import {
-  type Descendant,
-  type Editor,
+  type Block,
   BoldPlugin,
   CodePlugin,
-  HighlightPlugin,
-  ItalicPlugin,
-  LinkPlugin,
-  ParagraphPlugin,
-  StrikethroughPlugin,
-  UnderlinePlugin,
   createEditor,
-  createView,
-  isElementList,
+  type Editor,
+  elementOf,
+  hasPlugin,
+  HighlightPlugin,
+  insertBlocks,
   isElementNode,
   isTextNode,
-  nodesInsert,
-  nodesReplaceChildren,
-  hasPlugin,
+  ItalicPlugin,
+  LinkPlugin,
+  type NodeJSON,
+  ParagraphPlugin,
+  replace,
+  rootsReplace,
+  span,
+  StrikethroughPlugin,
+  type Transaction,
+  UnderlinePlugin,
 } from 'platejs';
 import {
   AuthoredPlugin,
+  authoredAccept,
   authoredChange,
-  authoredDecide,
   authoredChanges,
   authoredPropose,
+  authoredReject,
   authoredWithdraw,
 } from 'platejs/authored';
 import {
@@ -43,6 +47,20 @@ import {
   checkDeckDesignContrast,
 } from '@/registry/components/editor/deck-design';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
+
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
 
 export type DeckSlideLayoutKind =
   | 'bullets'
@@ -605,7 +623,7 @@ function getDeckInlineMarkdownEditor(): Editor {
 }
 
 function collectInlineNodes(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   out: DeckJsonNode[],
   editor: Editor
 ): void {
@@ -616,7 +634,7 @@ function collectInlineNodes(
     }
 
     if (isElementNode(node)) {
-      if (editor.state.schema.isInline(node)) {
+      if (editor.state.schema.nodes[node.type]?.inline === true) {
         out.push(node);
       } else {
         if (out.length > 0) out.push({ text: ' ' });
@@ -1713,7 +1731,7 @@ export function hasPendingDeckLayoutProposal(
 ): boolean {
   if (!hasPlugin(editor, AuthoredPlugin)) return false;
 
-  return Boolean(authoredChange(editor, changeId));
+  return authoredChange(editor, changeId)?.state === 'pending';
 }
 
 /**
@@ -1730,13 +1748,10 @@ export function applyDeckLayoutPlan(
     mode?: DeckLayoutApplyMode;
   }> = {}
 ): DeckLayoutApplyResult {
-  const allowLiveBlock = editor.state.schema.isVoid({
-    children: [{ text: '' }],
-    type: 'liveBlock',
-  });
+  const allowLiveBlock = editor.state.schema.nodes.liveBlock?.void === true;
   const blocks = compileSlidePlanToPlateBlocks(plan, { allowLiveBlock });
 
-  if (!blocks.length || !isElementList(blocks)) {
+  if (!blocks.length || !blocks.every(isElementNode)) {
     return {
       appliedMode: options.mode ?? 'propose',
       blockCount: 0,
@@ -1756,29 +1771,30 @@ export function applyDeckLayoutPlan(
 
   if (effectiveMode === 'propose') {
     const existing = authoredChange(editor, changeId);
+    if (existing?.state === 'pending') {
+      authoredWithdraw(editor, existing.id);
+    }
 
-    createView(editor, { authorId }).update((tx) => {
-      tx.history.newBatch();
-
-      if (existing) {
-        authoredWithdraw(tx, [existing]);
-      }
-
-      authoredPropose(tx, {
-        changeId,
+    authoredPropose(
+      editor,
+      (tx) => {
+        const topBlocks = blocksOf(tx);
+        const last = topBlocks.at(-1);
+        if (last) {
+          insertBlocks(tx, blocks, last.key, 'after');
+        } else {
+          replace(tx, 0, 0, 'main', blocks);
+        }
+      },
+      {
         data: {
+          authorId,
           reason: `Deck layout (${plan.slides.length} slides · ${plan.source})`,
         },
-      });
-
-      const insertStart = tx.getValue().children.length;
-
-      for (let idx = 0; idx < blocks.length; idx += 1) {
-        nodesInsert(tx, blocks[idx], {
-          at: [insertStart + idx],
-        });
+        id: changeId,
+        merge: false,
       }
-    });
+    );
 
     return {
       appliedMode: 'propose',
@@ -1788,22 +1804,23 @@ export function applyDeckLayoutPlan(
     };
   }
 
-  editor.update((tx) => {
-    tx.history.newBatch();
+  editor.update(
+    (tx) => {
+      if (effectiveMode === 'replace') {
+        rootsReplace(tx, undefined, blocks);
+        return;
+      }
 
-    if (effectiveMode === 'replace') {
-      nodesReplaceChildren(tx, blocks, { at: [] });
-      return;
-    }
-
-    const insertStart = tx.getValue().children.length;
-
-    for (let idx = 0; idx < blocks.length; idx += 1) {
-      nodesInsert(tx, blocks[idx], {
-        at: [insertStart + idx],
-      });
-    }
-  });
+      const topBlocks = blocksOf(tx);
+      const last = topBlocks.at(-1);
+      if (last) {
+        insertBlocks(tx, blocks, last.key, 'after');
+      } else {
+        replace(tx, 0, 0, 'main', blocks);
+      }
+    },
+    { merge: false }
+  );
 
   return {
     appliedMode: effectiveMode,
@@ -1823,12 +1840,13 @@ export function decideDeckLayoutProposal(
 
   const existing = authoredChange(editor, changeId);
 
-  if (!existing) return false;
+  if (!existing || existing.state !== 'pending') return false;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    authoredDecide(tx, [{ action, changes: [existing] }]);
-  });
+  if (action === 'accept') {
+    authoredAccept(editor, existing.id);
+  } else {
+    authoredReject(editor, existing.id);
+  }
 
   return true;
 }
@@ -1840,14 +1858,16 @@ export function decideAllPendingDeckProposals(
 ): number {
   if (!hasPlugin(editor, AuthoredPlugin)) return 0;
 
-  const pending = authoredChanges(editor).items;
+  const pending = authoredChanges(editor, { state: 'pending' });
 
   if (pending.length === 0) return 0;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    authoredDecide(tx, [{ action, changes: [...pending] }]);
-  });
+  const ids = pending.map((change) => change.id);
+  if (action === 'accept') {
+    authoredAccept(editor, ids);
+  } else {
+    authoredReject(editor, ids);
+  }
 
   return pending.length;
 }

@@ -1,4 +1,4 @@
-import type { DocumentValue } from '../../core';
+import type { DocumentJSON } from '../../core';
 import type { SensitivityLabel } from '../../lens/sensitivity';
 import type {
   DocId,
@@ -20,7 +20,7 @@ export interface WorkspacePutDocumentInput {
   readonly aliases?: readonly string[];
   readonly bodyText?: string;
   readonly docId?: string;
-  readonly document?: DocumentValue;
+  readonly document?: DocumentJSON;
   readonly id?: string;
   readonly properties?: Readonly<Record<string, unknown>>;
   readonly sensitivity?: SensitivityLabel;
@@ -73,7 +73,7 @@ export interface CreateWorkspaceSyncServerOptions<TEditor = unknown> {
   ) => WorkspaceGrant | null | Promise<WorkspaceGrant | null>;
   readonly createEditor?: (ctx: {
     readonly docId: DocId;
-    readonly initialValue?: DocumentValue;
+    readonly initialValue?: DocumentJSON;
   }) => TEditor;
   readonly createId?: () => DocId;
   readonly maxLogEntries?: number;
@@ -89,15 +89,12 @@ export interface CreateWorkspaceSyncServerOptions<TEditor = unknown> {
   readonly projection?: {
     readonly compute?: (
       ctx: {
-        readonly value: () => DocumentValue;
+        readonly value: () => DocumentJSON;
         readonly [key: string]: unknown;
       },
       docId: DocId
     ) => Partial<DocSummary>;
-    readonly project?: (
-      doc: DocumentValue,
-      docId: DocId
-    ) => Partial<DocSummary>;
+    readonly project?: (doc: DocumentJSON, docId: DocId) => Partial<DocSummary>;
   };
   readonly storage?: WorkspaceServerStorage;
 }
@@ -117,9 +114,9 @@ export interface WorkspaceSyncServer<_TEditor = unknown> {
   ) => WorkspacePeerHandle;
   readonly createDoc: (
     input: {
-      readonly document?: DocumentValue;
+      readonly document?: DocumentJSON;
       readonly id: string;
-      readonly initialValue?: DocumentValue;
+      readonly initialValue?: DocumentJSON;
       readonly summary?: Readonly<Record<string, unknown>>;
     },
     grant?: WorkspaceGrant

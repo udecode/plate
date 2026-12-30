@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import {
   decimal,
   formatFormulaScalar,
@@ -72,7 +72,7 @@ export function syncRecordsToNotes(
 }
 
 export type RecordsSectorPreset = Readonly<{
-  document: Value;
+  document: readonly NodeJSON[];
   id: 'deal-quote' | 'finance-expenses' | 'hiring-pipeline' | 'product-launch';
   label: string;
   notes: readonly RecordsWorkspaceNote[];

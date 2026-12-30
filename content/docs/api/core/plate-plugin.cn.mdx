@@ -20,15 +20,15 @@ React 组件通过 `usePluginStore` 和 `useViewStore` 订阅状态。
 import {
   type Editor,
   type Transaction,
+  blockOf,
   definePlugin,
   getPluginStore,
-  nodesInsert,
+  insertBlocks,
   pluginElementType,
   pluginStoreFacet,
   provide,
-  schema,
   schemaContribution,
-  selectionGet,
+  selectionOf,
 } from 'platejs';
 
 export type UploadPluginState = {
@@ -46,7 +46,7 @@ export const UploadPlugin = definePlugin({
       {
         elements: {
           upload: {
-            content: schema.content.text({ default: 'text', min: 1 }),
+            content: 'text*',
           },
         },
       },
@@ -60,15 +60,24 @@ export const UploadPlugin = definePlugin({
 });
 
 export const isUploadActive = (editor: Editor) =>
-  getPluginStore<UploadPluginState>(editor, UploadPlugin).get('active');
+  getPluginStore(editor, UploadPlugin).get('active');
 
-export const isUploadReady = (editor: Editor) => Boolean(selectionGet(editor));
+export const isUploadReady = (editor: Editor) => Boolean(selectionOf(editor));
 
-export const insertUpload = (tx: Transaction) =>
-  nodesInsert(tx, {
-    children: [{ text: '' }],
-    type: pluginElementType(tx, UploadPlugin) ?? 'upload',
-  });
+export const insertUpload = (tx: Transaction) => {
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [
+      {
+        children: [{ text: '' }],
+        type: pluginElementType(tx, UploadPlugin) ?? 'upload',
+      },
+    ],
+    block.key
+  );
+};
 ```
 
 在运行时通过 `getPluginStore(editor, Plugin)`、`getPluginViewStore(editor, Plugin)`、
@@ -99,7 +108,7 @@ Plate 用于去重插件、合并 `.configure()` 选项并解析 `hasPlugin`、`
 纯构建函数，返回 facet 贡献（`provide(facet, value)`）、schema 辅助函数（`schemaContribution`、`nodeSchema`、`markSchema`）、命令覆盖（`override(cmd, handler)`）或嵌套插件。
 </APIItem>
 
-<APIItem name="targetPlugins" type="readonly (PluginReference | string)[]">
+<APIItem name="targetPlugins" type="readonly (Plugin | string)[]">
 插件的 schema 声明和注入行为所针对的插件句柄或 key。
 
 - **默认值:** `[]`
@@ -132,9 +141,9 @@ initialViewState: (): BaseDetailsViewState => ({
 ```
 </APIItem>
 
-<APIItem name="component" type="NodeComponent | keyof HTMLElementTagNameMap" optional>
+<APIItem name="component" type="ComponentType<NodeViewProps> | keyof HTMLElementTagNameMap" optional>
   插件普通节点使用的组件或原生 HTML 标签。通过 `componentFacet` 或 `.configure({ component })` 声明，用于 static/RSC 和 live rendering。
-  静态/RSC 渲染可通过 `componentFacet` 或 `.configure({ component })` 提供组件，实时 React 渲染请使用 `nodeView()` / `markView()` 或 `withReactExtensions(base, () => [...])`。
+  静态/RSC 渲染可通过 `componentFacet` 或 `.configure({ component })` 提供组件，实时 React 渲染请使用 `nodeView()` / `markView()` 或 `createEditor(base, () => [...])`。
 </APIItem>
 
 <APIItem
@@ -144,9 +153,9 @@ initialViewState: (): BaseDetailsViewState => ({
   通过 `formatFacet` 辅助函数（`htmlRule`、`markdownRule`、`docxRule`、`plainTextRule`）注册的 Schema 感知 HTML、Markdown、纯文本与 DOCX 节点映射。
 </APIItem>
 
-<APIItem name="on" type="domEventFacet / lifecycleFacet">
+<APIItem name="on" type="keyFacet / lifecycleFacet">
 生命周期与 DOM 事件处理器。DOM 处理器（`keyDown`、`paste`、`click`、`pointerSelectionEnd`
-及 capture 变体）通过 `provide(domEventFacet, { pluginKey, on })` 注册；编辑器生命周期钩子
+及 capture 变体）通过 `provide(keyFacet, { pluginKey, on })` 注册；编辑器生命周期钩子
 （`mount`、`beforePublish`、`afterPublish`、`onCommit`、`onNodeChange`、`onTextChange`）
 通过 `provide(lifecycleFacet, { ... })` 注册。
 
@@ -192,12 +201,12 @@ handler 使用 `keyDownCapture` 等名称。
 <APISubListItem parent="inject" name="nodeProps" type="InjectNodeProps<D>" optional>
 按编译后的插件顺序，向匹配的 element、text 或 leaf 节点注入 DOM 属性。query 和 transform 都是纯同步函数，不能调用 React hook。
 
-- `nodeKey`：从 element 或 text 节点读取的属性名（声明 schema 属性时默认使用该编译后的属性键）。
+- `useNodeKey`：从 element 或 text 节点读取的属性名（声明 schema 属性时默认使用该编译后的属性键）。
 - `styleKey`：显式指定的 CSS 样式键，仅在显式设置且解析值已定义时写入内联 `style`。
-- `query`：纯判断函数，接收插件上下文、`nodeKey`、`styleKey` 和 `nodeProps`。
+- `query`：纯判断函数，接收插件上下文、`useNodeKey`、`styleKey` 和 `nodeProps`。
 - `transformNodeValue`：在写入 `styleKey` 或传入 `transformProps` 之前转换节点属性值。
 - `transformProps`：返回要合并到节点 `attributes` 中的额外 DOM 属性（`className` 拼接，`style` 浅合并），并同时接收累积的 `attributes` 与当前插件的 `props`。
-- `textScope`：带 transform 或 node key 为 `text` 的 text 注入会在每个 text 上运行，输入时会触发重渲染。设置 `textScope: 'nodeKey'` 可仅在 `nodeKey` 值已定义的 text 上运行（如 `AuthoredPlugin`）；扩展该类插件并绘制其他 text 时可设置 `textScope: 'all'`。
+- `textScope`：带 transform 或 node key 为 `text` 的 text 注入会在每个 text 上运行，输入时会触发重渲染。设置 `textScope: 'useNodeKey'` 可仅在 `useNodeKey` 值已定义的 text 上运行（如 `AuthoredPlugin`）；扩展该类插件并绘制其他 text 时可设置 `textScope: 'all'`。
 </APISubListItem>
 
 <APISubListItem parent="inject" name="isBlock" type="boolean" optional>
@@ -222,8 +231,8 @@ handler 使用 `keyDownCapture` 等名称。
 property；consumer portal 不公开该映射。Behavior 和 aggregate-property portal
 不包含 `schema`。
 布尔文本属性使用 `property.boolean({ default: false, omitDefault: true })`。
-元素属性的 `landing` 选项为 `'preserve' | 'rebase' | 'adopt'`，默认 `preserve`，说明内容的落点能否改变它；移动文本的拖拽只能改变 `rebase` 和 `adopt` 属性，`transferAccept` / `sliceLandingFacet` 只能设置 `adopt` 属性。
-在 `editor.update` 中，`nodesSet(tx, props, options)` 接受 typed property patch，
+元素属性的 `landing` 选项为 `'preserve' | 'rebase' | 'adopt'`，默认 `preserve`，说明内容的落点能否改变它；移动文本的拖拽只能改变 `rebase` 和 `adopt` 属性，`insertSlice` / `insertSlice` 只能设置 `adopt` 属性。
+在 `editor.update` 中，`setProps(tx, props, options)` 接受 typed property patch，
 `unset(key, options)` 删除 exact property。Alias 在 computed patch 中使用精确的
 authored property handle key。Prefix family 和 cross-node behavior 使用语义
 update method。
@@ -326,21 +335,26 @@ update method。
 定义主 `component` 和 mounted view 的渲染行为。
 
 <APISubList>
-<APISubListItem parent="render" name="contentAttributes" type="DecorationAttributes | null" optional>
+<APISubListItem parent="render" name="contentAttributes" type="Record<string, unknown> | null" optional>
 为现有 `PlateView` 或 `EditorStatic` 根节点添加渲染安全的属性。
 接受 `className`、`style` 以及值为基本类型的 `data-*` 或 `aria-*`。
 功能可以直接配置内容样式，无需包裹节点：
 
 ```tsx
-import { AuthoredReactPlugin } from 'platejs/authored/react';
-import { reactRenderFacet, withReactExtensions } from 'platejs/react';
-import { provide } from 'platejs';
+  import { createEditor, provide, reactRenderFacet } from 'platejs';
+  import { AuthoredPlugin } from 'platejs/authored';
 
-withReactExtensions(AuthoredReactPlugin, () => [provide(reactRenderFacet, { pluginKey: AuthoredReactPlugin.key, render: {
-    contentAttributes: {
-      className: '[&_[data-editor-authored-kind~=delete]]:line-through',
-    },
-  }, type: AuthoredReactPlugin.key })]);
+  createEditor({
+    plugins: [
+      AuthoredPlugin,
+      provide(reactRenderFacet, {
+        type: 'paragraph',
+        useAttributes: () => ({
+          className: '[&_[data-editor-authored-kind~=delete]]:line-through',
+        }),
+      }),
+    ],
+  });
 ```
 
 已启用的 plugin 按顺序组合。类名拼接，style 浅合并，后面的属性覆盖前面的值。
@@ -365,7 +379,8 @@ callback 通过 `view` 获取当前 Plate root，并返回作用于整个 elemen
 
 ```tsx
 import { pluginStoreFacet, provide } from "platejs";
-import { definePlugin, usePluginStore } from "platejs/react";
+import { definePlugin } from "platejs";
+import { usePluginStore } from "platejs/react";
 
 const ActiveFirstBlockPlugin = definePlugin({ key: "activeFirstBlock", build() { return [provide(pluginStoreFacet, { key: "activeFirstBlock", initialState: { active: false } })]; } });
 ```
@@ -396,7 +411,7 @@ component 或 slot。
 <APISubListItem parent="slots" name="wrapRoot" type="({ children, editableRef }) => ReactNode" optional>
 包裹当前 Plate 视图的整个 Plate root，并接收 `{ children, editableRef }`。`editableRef` 指向该视图的实际 Editable；挂载前和卸载后为 `null`。
 </APISubListItem>
-<APISubListItem parent="slots" name="wrapContent" type="NodeComponent" optional>
+<APISubListItem parent="slots" name="wrapContent" type="ComponentType<SlotProps>" optional>
 在 Plate root 内包裹 Editable content 和 Plate lifecycle effect。
 </APISubListItem>
 <APISubListItem parent="slots" name="beforeEditable" type="EditableSiblingComponent" optional>
@@ -409,18 +424,18 @@ component 或 slot。
 在 Editable 后渲染。持有光标的视图是当前视图或挂载在其 Editable 内（例如白板便签的文字）时，slot 内的 hook 和 `editableRef` prop 都对应该视图；否则对应当前视图。见[作用于光标所在的视图](/docs/toolbar#act-where-the-caret-is)。
 </APISubListItem>
 <APISubListItem parent="slots" name="beforeContainer" type="ContainerSiblingComponent" optional>
-在 `EditorContainer` 前渲染并接收 `{ containerRef }`。
+在 滚动容器 前渲染并接收 `{ containerRef }`。
 </APISubListItem>
 <APISubListItem parent="slots" name="afterContainer" type="ContainerSiblingComponent" optional>
-在 `EditorContainer` 后渲染并接收 `{ containerRef }`。
+在 滚动容器 后渲染并接收 `{ containerRef }`。
 </APISubListItem>
 <APISubListItem parent="slots" name="wrapNode" type="RenderNodeWrapperConfig<D>" optional>
 包裹完整的 rendered node。
 </APISubListItem>
-<APISubListItem parent="slots" name="wrapNodeChildren" type="RenderNodeWrapper<D>" optional>
+<APISubListItem parent="slots" name="wrapNodeChildren" type="ComponentType<SlotProps>" optional>
 在主 component 内包裹 rendered node 的 children。
 </APISubListItem>
-<APISubListItem parent="slots" name="afterNodeChildren" type="(props: RenderNodeWrapperProps<D>) => React.ReactNode" optional>
+<APISubListItem parent="slots" name="afterNodeChildren" type="(props: SlotProps) => React.ReactNode" optional>
 在主 component 内、node children 之后渲染。
 </APISubListItem>
 </APISubList>
@@ -435,17 +450,17 @@ component 或 slot。
   feature 旁边。
 </APIItem>
 
-<APIItem name="dependencies" type="readonly PluginReference[]">
+<APIItem name="dependencies" type="readonly Plugin[]">
   必须在当前插件之前安装的 plugin 或 plugin descriptor。直接传入
   descriptor 对象，以保留依赖身份和类型推断。
 </APIItem>
 
-<APIItem name="conflicts" type="readonly PluginReference[]">
+<APIItem name="conflicts" type="readonly Plugin[]">
   不能与当前插件同时安装的 plugin 或 plugin descriptor。两种 reference type 都从 `platejs` 导入。
 </APIItem>
 
-<APIItem name="sliceLandingFacet / sliceExportFacet / sliceImportFacet / nodeSelectableFacet" type="Facet<ReadHookFn>">
-  通过 `provide(sliceLandingFacet, ({ editor, input, next }) => ...)` 注册的类型化读取钩子。
+<APIItem name="transferFacet" type="Facet">
+  通过 `provide(insertSlice, ({ editor, input, next }) => ...)` 注册的类型化读取钩子。
 
   处理器按插件安装顺序执行，最先安装的插件作为最外层包裹后续处理器和默认实现。
   每个处理器在读取边界内接收 `{ editor, input, next, state }`，在此期间写入会抛出
@@ -453,8 +468,8 @@ component 或 slot。
   实现；调用 `next()` 或 `next(overrideInput)` 最多只能执行一次，第二次调用会抛出
   异常。
 
-  命令处理器委托默认替换实现后，`sliceLandingFacet` 决定粘贴落地的内容。
-  区块副本也会在 `sliceExportFacet` 之后运行它，`intent` 为 `copy`，`target` 为不指向任何块的 `beside`。
+  命令处理器委托默认替换实现后，`insertSlice` 决定粘贴落地的内容。
+  区块副本也会在 `transferFacet` 之后运行它，`intent` 为 `copy`，`target` 为不指向任何块的 `beside`。
   钩子读取当前命令草稿中粘贴落入的根，所以 `target.block` 中的路径属于该根。
   输入中的 `source` 是处理器给出的切片，`slice` 是符合 `maxLength` 的部分，`target` 是编辑器解析出的目标，`intent` 在粘贴或复制文本的拖拽时为 `copy`，在移动文本的拖拽时为 `move`。钩子改变了被移动内容的文本或标记，或移动携带的区块的类型或属性（声明为 `landing: 'rebase'` 或 `'adopt'` 的属性除外）时，移动以 `lossy` 拒绝。移动不检查被移动文本在落点处并入的区块及其外层区块，但会检查它携带的其他所有区块，包括空的最后一个区块。封闭区块（例如标题）不会并入任何区块；移动落在空区块中时，被移动的区块可以继承被替换区块的属性。粘贴替换
   掉的文本不计入限制。空块中的折叠光标得到 `empty`，其他情况得到 `context`，并带有
@@ -467,33 +482,33 @@ component 或 slot。
   void 块不保留任何属性，并去掉 `omitTargetProperties`。
   [剪贴板指南](/cn/docs/clipboard#粘贴落在哪里)有示例。改写 `slice`
   的钩子必须同时改写或移除 `replaceEmpty`。终结命令的处理器会跳过它。
-  原始 `sliceReplace` 和 `sliceFit` 不运行它。
+  原始 `insertSlice` 和 `sliceFit` 不运行它。
 
-  `transferAccept` 用于自定义区块复制、移动和侧边放置；[拖放页面](/cn/docs/dnd#塑造落地区块)有示例。
+  `insertSlice` 用于自定义区块复制、移动和侧边放置；[拖放页面](/cn/docs/dnd#塑造落地区块)有示例。
 </APIItem>
 
 <APIItem name="override(Command, handler, options?)" type="PluginNode">
-  为通过 `defineCommand` 创建的命令令牌（例如 `InsertData`、`InsertText`、`InsertBreak` 或 `ReplaceSlice`）注册按优先级排序的拦截器。处理器接收 `{ tx, input, next }`，调用 `next()` 即可继续委派。
+  为通过 `defineCommand` 创建的命令令牌（例如 `insertSlice`、`InsertText`、`InsertBreak` 或 `insertSlice`）注册按优先级排序的拦截器。处理器接收 `{ tx, input, next }`，调用 `next()` 即可继续委派。
 </APIItem>
 
-<APIItem name="correctionFacet" type="Facet<CorrectionEntry>">
+<APIItem name="correctionFacet" type="Facet">
   事务提交时执行的确定性结构修复钩子。
 </APIItem>
 
-<APIItem name="defineStateField" type="EditorStateField<T>">
+<APIItem name="pluginStoreFacet" type="Facet">
   类型化的持久或运行时 state field 描述符。
 </APIItem>
 
-<APIItem name="defineEffect" type="EditorEffectType<TPayload>">
-  类型化的 commit effect 描述符，配合 `historyRegister` 注册历史回放行为。
+<APIItem name="pluginStoreFacet" type="Facet">
+  类型化的 commit effect 描述符，配合 `historyOf` 注册历史回放行为。
 </APIItem>
 
 <APIItem name="contributionFacet" type="Facet<ContributionEntry>">
   绑定到类型化 plugin point 的有序值，用于由特定 plugin owner 收集的声明式值。
-  Clipboard ingress 通过 `domCommands.insertData` command 组合。
+  Clipboard ingress 通过 `commandFacet.insertData` command 组合。
 
-  `transferVeto` 拒绝拖拽、键盘移动或 `transferMove` 的落点。
-  `nodeWriteVeto` 拒绝节点的类型变更、包裹或解除包裹，见
+  `transferFacet` 拒绝拖拽、键盘移动或 `replace` 的落点。
+  `invariantFacet` 拒绝节点的类型变更、包裹或解除包裹，见
   [Roots](/cn/docs/roots#content-roots)。两者都从 `platejs` 导入。
 </APIItem>
 
@@ -534,7 +549,7 @@ component 或 slot。
   一次读取取决于其 entry、entry 内部的节点以及来源观察的状态，因此 element entry
   可以返回其后代的范围。
 
-  `attributes` 接受 `DecorationAttributes` 对象、纯函数，或用于清除继承样式的
+  `attributes` 接受 属性对象 对象、纯函数，或用于清除继承样式的
   `null`。回调接收推断的插件上下文，以及 `entry` 和 `decoration`。
   已有装饰来源可单独配置 `attributes`，无需重复 `read` 或 `observe`；新来源必须提供 `read`。
 
@@ -598,22 +613,23 @@ editOnly: {
 `.configure()` 调用按顺序组合，后面定义的字段优先。
 
 ```ts
-import { withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+  import { HeadingPlugin, createEditor } from 'platejs';
 
-withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: { empty: 'reset' }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+  createEditor({
+    plugins: [HeadingPlugin.configure({ levels: [1, 2, 3] })],
+  });
 ```
 
 </APIItem>
 
-<APIItem name="override" type="<In, Out>(command: Command<In, Out>, handler: CommandOverrideHandler<In, Out>, options?: { precedence?: Precedence }) => PluginNode">
+<APIItem name="override" type="<In, Out>(command: Command<In, Out>, handler: (ctx: { input: In; next: () => Out; tx: Transaction }) => Out, options?: { precedence?: Precedence }) => PluginNode">
 为通过 `defineCommand` 创建的命令注册按优先级排序的拦截器。处理器接收 `{ tx, input, next }`，
 可改写输入、短路返回或通过 `next()` 委托给下游处理器。
 </APIItem>
 
 <APIItem name="provide" type="<In, Out>(token: Facet<In, Out>, value: In, options?: { precedence?: Precedence }) => PluginNode">
 向通过 `defineFacet` 创建的 `Facet` 或内置 facet（`schemaFacet`、`pluginStoreFacet`、
-`domEventFacet`、`lifecycleFacet`、`correctionFacet`、`invariantFacet`、`keymapFacet`、
+`keyFacet`、`lifecycleFacet`、`correctionFacet`、`invariantFacet`、`keymapFacet`、
 `inputRuleFacet`、`formatFacet`、`contributionFacet`、`componentFacet`、`injectFacet`、
 `decorationFacet`、`slotFacet`）贡献值。
 </APIItem>
@@ -670,6 +686,16 @@ withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: { e
 使用示例：
 
 ```typescript
+import {
+  type Editor,
+  type Transaction,
+  definePlugin,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
+  select,
+} from 'platejs';
+
 export type MyPluginState = {
   customOption: boolean;
 };
@@ -687,7 +713,10 @@ export const MyPlugin = definePlugin({
 });
 
 export const getMyPluginData = (editor: Editor) =>
-  String(getPluginStore<MyPluginState>(editor, MyPlugin).get('customOption'));
+  String(getPluginStore(editor, MyPlugin).get('customOption'));
 
-export const runMyPlugin = (tx: Transaction) => selectionCollapse(tx);
+export const runMyPlugin = (tx: Transaction) => {
+  const start = tx.state.doc.point([0, 0], 0);
+  if (start) select(tx, start);
+};
 ```

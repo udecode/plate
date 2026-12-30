@@ -27,9 +27,6 @@
       "path": "./edge-csv.json"
     },
     {
-      "path": "./root.json"
-    },
-    {
       "path": "./workspace-blobs.json"
     },
     {

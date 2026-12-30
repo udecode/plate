@@ -1,14 +1,21 @@
 'use client';
 
 import { QuoteIcon } from 'lucide-react';
-import { focusEditor, nodesAbove, hasPlugin, pluginShortcuts } from 'platejs';
 import {
   BlockquotePlugin,
+  blockquoteToggle,
+  findAbove,
+  hasPlugin,
+  pluginShortcuts,
+  rangeOf,
+  selectionOf,
+} from 'platejs';
+import { focusEditor } from 'platejs/dom';
+import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
-  blockquoteToggle,
 } from 'platejs/react';
 import type * as React from 'react';
 
@@ -41,14 +48,23 @@ function MountedBlockquoteToolbarButton(
     buttonProps,
     disabled
       ? undefined
-      : pluginShortcuts(editor, BlockquotePlugin).toggle?.keys
+      : pluginShortcuts(editor, BlockquotePlugin).find(
+          (shortcut) => shortcut.name === 'toggle'
+        )?.keys
   );
   const pressed = useEditorSelector(
-    (current) =>
-      hasPlugin(current, BlockquotePlugin) &&
-      nodesAbove(current, {
-        match: (node) => 'type' in node && node.type === BlockquotePlugin.key,
-      }) !== undefined,
+    (current) => {
+      if (!hasPlugin(current, BlockquotePlugin)) return false;
+      const range = rangeOf(selectionOf(current));
+      return (
+        range !== null &&
+        findAbove(
+          current,
+          (node) => node.type === BlockquotePlugin.key,
+          range.anchor
+        ) !== null
+      );
+    },
     { dependsOn: ['document', 'selection'] }
   );
 
@@ -61,7 +77,7 @@ function MountedBlockquoteToolbarButton(
       onClick={(event) => {
         props.onClick?.(event);
         if (event.defaultPrevented) return;
-        if (editor.state.readOnly || !hasPlugin(editor, BlockquotePlugin)) {
+        if (editor.readOnly || !hasPlugin(editor, BlockquotePlugin)) {
           return;
         }
 

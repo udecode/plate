@@ -2,24 +2,19 @@
 
 import { cn } from 'cn';
 import {
-  type Decoration,
+  allBlocks,
   decorationFacet,
   definePlugin,
-  type Descendant,
   domLeafSpecFacet,
-  type Editor,
-  isTextNode,
-  nodeTexts,
-  type Path,
+  draw,
+  getPluginStore,
+  type NodeJSON,
   pluginStoreFacet,
+  point,
   provide,
-  slotFacet,
-  type StateStore,
-  type Value,
-  valueGet,
 } from 'platejs';
 import { InkContent, InkPlugin } from 'platejs/labs/ink/react';
-import { useViewStore } from 'platejs/react';
+import { type SlotProps, slotView, useViewStore } from 'platejs/react';
 import {
   EditorLeaf as EditorStaticLeaf,
   type EditorLeafProps as EditorStaticLeafProps,
@@ -31,7 +26,7 @@ import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-sp
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
 
-import { isRedacted, RedactionPlugin } from './blackout-redaction-model';
+import { RedactionPlugin } from './blackout-redaction-model';
 import type { SensitiveSpan } from './blackout-redaction-scan';
 
 const MARKER_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
@@ -44,7 +39,7 @@ const paragraph = (id: string, text: string, redacted?: true) => ({
   type: 'paragraph',
 });
 
-export const createOfferLetter = (): Value => [
+export const createOfferLetter = (): readonly NodeJSON[] => [
   {
     children: [{ text: 'Offer of Employment — Maya Chen' }],
     id: 'offer-title',
@@ -100,7 +95,7 @@ function RedactionStaticLeaf(
   );
 }
 
-function BlackoutInkLayer(props: { children: React.ReactNode }) {
+function BlackoutInkLayer(props: SlotProps) {
   const drawing = useViewStore(InkPlugin, (state) => state.tool !== null);
 
   return (
@@ -120,7 +115,6 @@ type ScanHighlightState = {
   activeId: string | null;
   spans: readonly SensitiveSpan[];
 };
-type ScanHighlightStore = StateStore<ScanHighlightState>;
 
 const HIGHLIGHT_CLASSES = {
   high: [
@@ -134,90 +128,84 @@ const HIGHLIGHT_CLASSES = {
 } as const;
 
 /** Paints pending scan findings over the draft without changing it. */
-export const ScanHighlightPlugin = definePlugin({
+const BaseScanHighlightPlugin = definePlugin({
   key: 'blackoutScanHighlight',
   build: () => [
     provide(pluginStoreFacet, {
       key: 'blackoutScanHighlight',
-      initialState: (): ScanHighlightState => ({ activeId: null, spans: [] }),
+      initial: (): ScanHighlightState => ({ activeId: null, spans: [] }),
     }),
     provide(decorationFacet, {
-      decorate: {
-        observe: ({
-          refresh,
-          store,
-        }: {
-          refresh: (options: { nodeKeys: 'all' }) => void;
-          store: ScanHighlightStore;
-        }) => store.subscribe(() => refresh({ nodeKeys: 'all' })),
-        read: ({
+      pluginKey: 'blackoutScanHighlight',
+      observe: ({ editor, refresh }) =>
+        getPluginStore(editor, ScanHighlightPlugin).subscribe(refresh),
+      decorate: ({ editor }) => {
+        const { activeId, spans } = getPluginStore(
           editor,
-          entry: [node, path],
-          store,
-        }: {
-          editor: Editor;
-          entry: readonly [Descendant, Path];
-          store: ScanHighlightStore;
-        }): Decoration[] => {
-          const { activeId, spans } = store.get();
-          if (spans.length === 0 || !isTextNode(node) || isRedacted(node)) {
-            return [];
-          }
-          const block = valueGet(editor).children[path[0]];
-          let leafStart = 0;
-          for (const [leaf] of nodeTexts(block)) {
-            if (leaf === node) break;
-            leafStart += leaf.text.length;
-          }
-
-          return spans.flatMap((span) => {
-            const start = Math.max(0, span.start - leafStart);
-            const end = Math.min(node.text.length, span.end - leafStart);
-            if (span.blockId !== block.id || end <= start) return [];
-
-            const risk = span.highRisk ? 'high' : 'standard';
-            const active = activeId === span.id;
+          ScanHighlightPlugin
+        ).get();
+        if (spans.length === 0) return [];
+        const out = [];
+        for (const block of allBlocks(editor)) {
+          const blockId = block.node.id;
+          if (!blockId) continue;
+          for (const target of spans) {
+            if (target.blockId !== blockId || target.end <= target.start) {
+              continue;
+            }
+            const risk = target.highRisk ? 'high' : 'standard';
+            const active = activeId === target.id;
             const [baseClass, activeClass] = HIGHLIGHT_CLASSES[risk];
-
-            return {
-              attributes: {
+            out.push({
+              kind: 'mark' as const,
+              range: {
+                anchor: point(block.start + target.start, block.root),
+                focus: point(block.start + target.end, block.root),
+              },
+              spec: draw({
+                tag: 'span',
                 className: cn(
                   'rounded-[3px] underline decoration-dashed underline-offset-4 transition-colors',
                   baseClass,
                   active && activeClass
                 ),
-                'data-blackout-active': active ? '' : undefined,
-                'data-blackout-risk': risk,
-              },
-              key: `${span.id}:${path.join(',')}:${start}-${end}`,
-              range: {
-                anchor: { offset: start, path },
-                focus: { offset: end, path },
-              },
-            };
-          });
-        },
-        static: false,
+                attrs: {
+                  ...(active ? { 'data-blackout-active': '' } : {}),
+                  'data-blackout-risk': risk,
+                },
+              }),
+            });
+          }
+        }
+        return out;
       },
-      pluginKey: 'blackoutScanHighlight',
     }),
   ],
 });
+
+export const ScanHighlightPlugin =
+  BaseScanHighlightPlugin as typeof BaseScanHighlightPlugin & {
+    readonly __store?: ScanHighlightState;
+  };
 
 export const BlackoutKit = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
   RedactionPlugin,
-  provide(domLeafSpecFacet, (marks) =>
-    marks[RedactionPlugin.key] ? REDACTION_LEAF_SPEC : {}
-  ),
+  provide(domLeafSpecFacet, {
+    type: RedactionPlugin.key,
+    renderer: (value) =>
+      value
+        ? draw({
+            tag: 'span',
+            attrs: REDACTION_LEAF_SPEC.attrs,
+            className: REDACTION_LEAF_SPEC.className,
+          })
+        : null,
+  }),
   ScanHighlightPlugin,
   InkPlugin,
-  provide(slotFacet, {
-    component: BlackoutInkLayer,
-    name: 'wrapContent',
-    pluginKey: InkPlugin.key,
-  }),
+  slotView('wrapRoot', BlackoutInkLayer),
 ];
 
 export const ClientCopyKit = [

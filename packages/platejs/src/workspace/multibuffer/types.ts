@@ -1,16 +1,9 @@
-import type {
-  Editor,
-  EditorLensPort,
-  Path,
-  Plugin,
-  Point,
-  Range,
-  Selection,
-} from '../../core';
+import type { Editor, Plugin, Point, Selection, Span } from '../../core';
 import type { DocHandleStatus } from '../client-types';
 import type { DocUrl } from '../documents';
 import type { WorkspaceUndoManager } from '../history';
 import type { DocId } from '../types';
+import type { WorkspaceLensLike } from '../value-utils.internal';
 
 /** Default transaction origin tag stamped on edits committed through a multi-buffer. */
 export const WORKSPACE_MULTIBUFFER_ORIGIN = 'workspace-multibuffer';
@@ -37,7 +30,7 @@ export interface ExcerptInput {
   }>;
   readonly doc: DocId | DocUrl;
   readonly id?: string;
-  readonly lens?: EditorLensPort;
+  readonly lens?: WorkspaceLensLike;
   readonly meta?: Readonly<Record<string, unknown>>;
   readonly range?: ExcerptRange;
   readonly readOnly?: boolean;
@@ -69,7 +62,7 @@ export interface MultiBufferLocation {
   readonly localBlockIndex: number;
   readonly root: string;
   readonly sourceBlockId: string | null;
-  readonly sourcePath: Path;
+  readonly sourcePath: readonly number[];
 }
 
 /** Multi-buffer location extended with the exact translated source document point. */
@@ -113,7 +106,7 @@ export type MultiBufferEditResult =
 
 /** Single composite range replacement instruction passed to `MultiBuffer.replaceRanges`. */
 export interface MultiBufferRangeEdit {
-  readonly range: Range;
+  readonly range: Span;
   readonly text: string;
 }
 
@@ -161,7 +154,7 @@ export interface CreateMultiBufferOptions<
 /** Partial update applied to an existing excerpt's range, lens, metadata, or mutability. */
 export interface MultiBufferExcerptPatch {
   readonly authored?: ExcerptInput['authored'] | null;
-  readonly lens?: EditorLensPort | null;
+  readonly lens?: WorkspaceLensLike | null;
   readonly meta?: Readonly<Record<string, unknown>>;
   readonly range?: ExcerptRange;
   readonly readOnly?: boolean;
@@ -192,7 +185,7 @@ export interface MultiBuffer<TCompositeEditor = Editor> {
   ) => MultiBufferEditResult;
   readonly setExcerpts: (inputs: readonly ExcerptInput[]) => readonly string[];
   readonly setSelection: (
-    selection: Selection | Range | null
+    selection: Selection | Span | null
   ) => Selection | null;
   readonly snapshot: () => MultiBufferSnapshot;
   readonly subscribe: (listener: () => void) => () => void;

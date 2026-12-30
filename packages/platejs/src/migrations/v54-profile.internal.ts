@@ -1,15 +1,15 @@
+import type { ElementNode } from '../core';
 import {
-  MAIN_ROOT_KEY,
+  type Descendant,
   isElementNode,
   isTextNode,
-  pathHasPrevious,
-  pathPrevious,
-  type Descendant,
-  type ElementNode,
+  MAIN_ROOT_KEY,
   type NodeEntry,
   type Path,
+  pathHasPrevious,
+  pathPrevious,
   type Point,
-} from '../core';
+} from './detached.internal';
 import type { Value } from './envelope.internal';
 import {
   aliases,
@@ -87,7 +87,7 @@ const migrateList = (
     legacy === 'decimal' ? 'decimal' : legacy === 'disc' ? 'disc' : undefined;
   if (Object.hasOwn(el, 'listType') && el.listType !== listType) {
     throw new Error(
-      `Plate v53 migration collision at ${loc}: listStyleType "${legacy}" conflicts with listType "${String(el.listType)}".`
+      `Plate v53 migration collision at ${loc}: listStyleType "${legacy}" conflicts with listType "${describeValue(el.listType)}".`
     );
   }
   if (
@@ -368,7 +368,7 @@ export const migrateProfile = ({
     if (isTh) {
       if (Object.hasOwn(input, 'header') && input.header !== true) {
         throw new Error(
-          `Legacy table header at ${loc} conflicts with header "${String(input.header)}".`
+          `Legacy table header at ${loc} conflicts with header "${describeValue(input.header)}".`
         );
       }
       type = tableCellType;
@@ -403,7 +403,7 @@ export const migrateProfile = ({
       const level = Number(lh[1]);
       if (Object.hasOwn(el, 'level') && el.level !== level) {
         throw new Error(
-          `Plate v53 migration collision at ${loc}: heading "${input.type}" conflicts with level "${String(el.level)}".`
+          `Plate v53 migration collision at ${loc}: heading "${input.type}" conflicts with level "${describeValue(el.level)}".`
         );
       }
       if (el.level !== level) el = { ...el, level };
@@ -471,7 +471,7 @@ export const migrateProfile = ({
         el.provider !== 'file'
       ) {
         throw new Error(
-          `Plate v53 migration collision at ${loc}: isUpload conflicts with provider "${String(el.provider)}".`
+          `Plate v53 migration collision at ${loc}: isUpload conflicts with provider "${describeValue(el.provider)}".`
         );
       }
       const stripped = withoutKeys(el, ['isUpload']);

@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import type {
   RowAutomationActor,
   RowAutomationRow,
@@ -24,7 +24,7 @@ export type RowAutomationsSectorPreset = Readonly<{
   rules: readonly RowAutomationRule[];
   tableId: string;
   tableTitle: string;
-  value: Value;
+  value: readonly NodeJSON[];
 }>;
 
 export const ROW_AUTOMATIONS_PEOPLE: readonly RowAutomationsPerson[] = [
@@ -66,7 +66,7 @@ const documentFor = (
   intro: string,
   columns: readonly RowAutomationColumnDef[],
   rows: readonly RowAutomationRow[]
-): Value => [
+): readonly NodeJSON[] => [
   { children: [{ text: title }], level: 2, type: 'heading' },
   { children: [{ text: intro }], type: 'paragraph' },
   {

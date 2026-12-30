@@ -20,27 +20,50 @@ description: 运行 Plate Business 核心可组合安全内核，提供线上脱
 ## 组合扩展示例
 
 ```ts
-import { createSyncServer } from 'platejs/sync/server';
-import { withAgentSecurity } from '@/server/plate-security/agent-security';
+import {
+  createSyncServer,
+  type SyncServerOptions,
+} from 'platejs/sync/server';
+
+import {
+  type AgentPolicy,
+  withAgentSecurity,
+} from '@/server/plate-security/agent-security';
 import {
   createPlateSecurity,
   createPostgresWormAuditStore,
+  type PostgresQueryFn,
+  type SyncStorage,
 } from '@/server/plate-security/security-kernel';
 
-export const kernel = createPlateSecurity(
-  {
-    agent: { proposeOnly: true },
-    audit: { storage, store: createPostgresWormAuditStore(query) },
-    budgets: { maxChangeBytes: 65_536, maxOpsPerCommit: 100 },
-    policyVersion: '2026-01',
-  },
-  withAgentSecurity(agentPolicy)
-);
+export function createSecuredSyncServer(params: {
+  readonly agentPolicy: AgentPolicy;
+  readonly query: PostgresQueryFn;
+  readonly storage: SyncStorage;
+  readonly store: NonNullable<SyncServerOptions['store']>;
+}) {
+  const kernel = createPlateSecurity(
+    {
+      agent: { proposeOnly: true },
+      audit: {
+        storage: params.storage,
+        store: createPostgresWormAuditStore(params.query),
+      },
+      budgets: { maxChangeBytes: 65_536, maxOpsPerCommit: 100 },
+      policyVersion: '2026-01',
+      redaction: {
+        canReadBlock: ({ block, grant }) =>
+          block.visibility !== 'internal' || grant.meta?.internal === true,
+      },
+    },
+    withAgentSecurity(params.agentPolicy)
+  );
 
-export const syncServer = createSyncServer({
-  ...kernel.syncServerHooks(),
-  storage,
-});
+  return createSyncServer({
+    ...kernel.syncServerHooks(),
+    store: params.store,
+  });
+}
 ```
 
 ## 相关文档

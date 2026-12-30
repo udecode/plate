@@ -1,4 +1,6 @@
-import type { Descendant, DocumentValue, ElementNode, Path } from '../../core';
+import type { DocumentJSON, ElementNode, NodeJSON } from '../../core';
+
+type Path = readonly number[];
 
 /** Supported field input kinds available for inline form fields. */
 export const FIELD_KINDS = [
@@ -67,7 +69,7 @@ export type FieldProblem =
   | 'unsupported-test';
 
 /** A field: an inline void that collects one value of its `kind`. */
-export interface FieldElement extends ElementNode {
+export type FieldElement = ElementNode & {
   readonly condition?: FieldCondition;
   readonly fieldId: string;
   readonly kind: FieldKind;
@@ -81,7 +83,7 @@ export interface FieldElement extends ElementNode {
   readonly type: 'field';
   readonly value?: FieldValue;
   readonly wordInstruction?: string;
-}
+};
 
 /** What `insert` takes: a field's kind, role and label, with its settings. */
 export type FieldSettings = Readonly<{
@@ -178,7 +180,7 @@ export type FieldRefusal =
     }>;
 
 /** Outcome of applying or starting field submissions on a document. */
-export type FieldApplyResult<D extends DocumentValue | readonly Descendant[]> =
+export type FieldApplyResult<D extends DocumentJSON | readonly NodeJSON[]> =
   | Readonly<{ document: D; ok: true; pending: readonly string[] }>
   | Readonly<{
       ok: false;

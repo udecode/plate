@@ -1,23 +1,18 @@
 import {
-  type Descendant,
+  blockOf,
   type Editor,
+  isCollapsed,
+  type NodeJSON,
   type NodeKey,
-  nodesBlock,
+  point,
   type Point,
-  pointsEnd,
-  rangeIsCollapsed,
-  selectionGet,
-  selectionRoot as plateSelectionRoot,
+  rangeOf,
+  selectionOf,
   type SpeculativeLane,
   type StateStore,
-  type Transaction,
 } from '../../core';
-import { isEditorViewComposing } from '../../core/view-composition';
 import { markdownStream } from '../../markdown';
-import {
-  createAIEditorView,
-  hasNonWritableAt,
-} from './aiDraftRuntime.internal';
+import { hasNonWritableAt } from './aiDraftRuntime.internal';
 import {
   isSingleWordPlainMatch,
   normalizeCopilotInlineNodes,
@@ -33,6 +28,7 @@ import {
   type CopilotLaneMeta,
   debounce,
   EMPTY_COPILOT_NODES,
+  isCopilotComposing,
 } from './copilotTypes.internal';
 
 const isAsyncIterable = (value: unknown): value is AsyncIterable<string> =>
@@ -54,14 +50,12 @@ export interface CopilotStreamDeps {
   readonly openOrUpdateLane: (
     targetView: Editor,
     blockKey: NodeKey,
-    point: Point | null,
-    nodes: readonly Descendant[],
+    at: Point | null,
+    nodes: readonly NodeJSON[],
     options?: {
       allowEmpty?: boolean;
-      flush?: boolean;
-      tx?: Transaction;
     }
-  ) => SpeculativeLane<readonly Descendant[], CopilotLaneMeta> | null;
+  ) => SpeculativeLane<readonly NodeJSON[], CopilotLaneMeta> | null;
   readonly rt: CopilotEditorRuntime;
   readonly stop: () => void;
   readonly store: StateStore<BaseCopilotPluginState>;
@@ -81,8 +75,7 @@ export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
 
   const publishStreamNodes = (
     session: ActiveStreamSession,
-    fullNodes: readonly Descendant[],
-    flush = false
+    fullNodes: readonly NodeJSON[]
   ) => {
     if (rt.disposed || rt.activeStream !== session) return;
 
@@ -102,19 +95,16 @@ export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
       return;
     }
 
-    const liveSelection = selectionGet(session.rootView);
+    const liveRange = rangeOf(selectionOf(session.rootView));
     const resolvedPoint =
-      liveSelection && rangeIsCollapsed(liveSelection)
-        ? liveSelection.anchor
-        : session.point;
+      liveRange && isCollapsed(liveRange) ? liveRange.anchor : session.point;
     if (!session.blockKey || !resolvedPoint) return;
 
     openOrUpdateLane(
       session.rootView,
       session.blockKey,
       resolvedPoint,
-      remaining,
-      { flush }
+      remaining
     );
   };
 
@@ -346,7 +336,7 @@ export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
       isLoading ||
       isAIActive() ||
       isPromptEditorSuppressed() ||
-      isEditorViewComposing(commandEditor) ||
+      isCopilotComposing(commandEditor) ||
       !triggerQuery?.({ editor: commandEditor })
     ) {
       return false;
@@ -380,17 +370,12 @@ export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
 
     stop();
 
-    const selection = selectionGet(commandEditor);
-    const selectionRoot = selection ? plateSelectionRoot(selection) : undefined;
-    const rootView =
-      selectionRoot !== undefined && selectionRoot !== commandEditor.state.root
-        ? createAIEditorView(commandEditor, { root: selectionRoot })
-        : commandEditor;
-    const block = selection
-      ? nodesBlock(rootView, { at: selection })
-      : nodesBlock(rootView);
-    const blockKey = block ? rootView.key(block[1]) : null;
-    if (!blockKey || hasNonWritableAt(rootView, blockKey)) return false;
+    const range = rangeOf(selectionOf(commandEditor));
+    const block = range
+      ? blockOf(commandEditor, range.focus)
+      : blockOf(commandEditor);
+    const blockKey = block?.key ?? null;
+    if (!blockKey || hasNonWritableAt(commandEditor, blockKey)) return false;
 
     const session: ActiveStreamSession = {
       abortController: new AbortController(),
@@ -403,14 +388,14 @@ export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
         mode: 'inline',
       }),
       point:
-        selection && rangeIsCollapsed(selection)
-          ? selection.anchor
+        range && isCollapsed(range)
+          ? range.anchor
           : block
-            ? (pointsEnd(rootView, block[1]) ?? null)
+            ? point(block.end, block.root)
             : null,
       poisoned: false,
       rawAccepted: '',
-      rootView,
+      rootView: commandEditor,
       truncated: false,
     };
 
@@ -472,7 +457,7 @@ export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
       },
       onFinish: (sourcePrompt: string, completion: string) => {
         if (rt.disposed || isAIActive() || isPromptEditorSuppressed()) return;
-        if (blockKey && hasNonWritableAt(rootView, blockKey)) return;
+        if (blockKey && hasNonWritableAt(commandEditor, blockKey)) return;
 
         let finalNodes = session.lastGoodNodes;
         if (!session.poisoned && session.rawAccepted) {
@@ -491,7 +476,7 @@ export function createCopilotStreamRunner(deps: CopilotStreamDeps) {
         }
         if (finalNodes.length > 0) {
           session.lastGoodNodes = finalNodes;
-          publishStreamNodes(session, finalNodes, true);
+          publishStreamNodes(session, finalNodes);
         } else if (rt.activeStream === session) {
           abortEmptyLane();
         }

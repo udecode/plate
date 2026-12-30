@@ -3,45 +3,41 @@
 import { cn } from 'cn';
 import { HighlighterIcon } from 'lucide-react';
 import {
+  allBlocks,
+  type Block,
   CodeBlockPlugin,
-  HeadingPlugin,
-  type DecorationAttributes,
+  type DecorationEntry,
+  decorationFacet,
   definePlugin,
-  type Descendant,
   type Editor,
   type ElementNode,
-  type MarkDecoration,
-  type Path,
-  type Point,
-  type Range,
-  isElementNode,
-  isRange,
-  isTextNode,
-  pathEquals,
-  pathIsDescendant,
-  pointIsAfter,
-  rangeEnd,
-  rangeEquals,
-  rangeIsCollapsed,
-  rangeStart,
-  childrenGet,
-  focusEditor,
-  nodesIsContent,
-  resolveDOMRange,
-  scrollEditorIntoView,
-  selectionGet,
-  selectionSet,
-  decorationFacet,
-  lifecycleFacet,
-  pluginStoreFacet,
-  provide,
+  ends,
   getPluginStore,
+  hasEdits,
   hasPlugin,
-  pluginElementType,
-  type Commit,
-  slotFacet,
+  HeadingPlugin,
+  isCollapsed,
   keymap,
+  lifecycleFacet,
+  pluginElementType,
+  pluginStoreFacet,
+  type Point,
+  point,
+  provide,
+  rangeOf,
+  type Receipt,
+  runsIn,
+  select,
+  selectionOf,
+  type Span,
+  span,
 } from 'platejs';
+import {
+  focusEditor,
+  getEditableElement,
+  mountedOf,
+  scrollEditorIntoView,
+} from 'platejs/dom';
 import {
   applyDiagnosticActions,
   type Diagnostic,
@@ -61,14 +57,13 @@ import {
 } from 'platejs/labs/lint';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
-  type EditableSiblingProps,
+  slotView,
+  type SlotProps,
   useEditor,
-  useEditorEditableElement,
   useEditorFocused,
   useEditorReadOnly,
   useEditorSelector,
   usePluginStore,
-  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -81,6 +76,44 @@ import {
 } from '@/registry/components/editor/floating-popover';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
+
+const rangeStart = (range: Span): Point => {
+  const { from, root } = ends(range);
+  return point(from, root);
+};
+
+const rangeEnd = (range: Span): Point => {
+  const { to, root } = ends(range);
+  return point(to, root);
+};
+
+const rangeEquals = (a: Span, b: Span): boolean =>
+  a.anchor.pos === b.anchor.pos &&
+  a.anchor.root === b.anchor.root &&
+  a.focus.pos === b.focus.pos &&
+  a.focus.root === b.focus.root;
+
+const pointIsAfter = (a: Point, b: Point): boolean =>
+  a.root === b.root ? a.pos > b.pos : (a.root ?? '') > (b.root ?? '');
+
+const resolveDOMRange = (editor: Editor, range: Span): Range | null => {
+  const mounted = mountedOf(editor, { root: ends(range).root });
+  if (!mounted) return null;
+  const start = mounted.view.toDOM(rangeStart(range));
+  const end = mounted.view.toDOM(rangeEnd(range));
+  if (!start || !end) return null;
+  const domRange = mounted.host.ownerDocument.createRange();
+  try {
+    domRange.setStart(start[0], start[1]);
+    domRange.setEnd(end[0], end[1]);
+    return domRange;
+  } catch {
+    return null;
+  }
+};
 
 export const isProse = (editor: Editor, block: ElementNode) =>
   !hasPlugin(editor, CodeBlockPlugin) ||
@@ -258,7 +291,7 @@ export function useLintFindingsAt() {
   const subscribe = React.useCallback(
     (onChange: () => void) => {
       const offStore = lintStore.subscribe(onChange);
-      const offCommit = editor.subscribeCommit(onChange);
+      const offCommit = editor.subscribe(onChange);
 
       return () => {
         offStore();
@@ -273,10 +306,19 @@ export function useLintFindingsAt() {
 }
 
 export function LintPopover({
-  editableRef,
+  mounted,
   nonDismissableRuleIds,
-}: EditableSiblingProps &
-  Readonly<{ nonDismissableRuleIds?: ReadonlySet<string> }>) {
+}: SlotProps & Readonly<{ nonDismissableRuleIds?: ReadonlySet<string> }>) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   const editor = useEditor();
   const lintStore = getPluginStore(editor, LintPlugin);
   const caretFindings = useLintFindingsAt();
@@ -284,7 +326,7 @@ export function LintPopover({
   const version = usePluginStore(LintPlugin, 'version');
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const editableElement = useEditorEditableElement(editor);
+  const editableElement = getEditableElement(editor);
   const [closed, setClosed] = React.useState<Readonly<{
     id: string;
     ruleId: string;
@@ -329,12 +371,9 @@ export function LintPopover({
 
   const { manualRange, matchesFinding } = useEditorSelector(
     (current) => {
-      const selection = selectionGet(current);
+      const selection = rangeOf(selectionOf(current));
       const currentFindings = lintAt(current);
-      const expanded =
-        selection !== null &&
-        isRange(selection) &&
-        !rangeIsCollapsed(selection);
+      const expanded = selection !== null && !isCollapsed(selection);
       const matched =
         expanded &&
         currentFindings.some((item) => {
@@ -416,17 +455,17 @@ export function LintPopover({
 
     if (!editable || readOnly) return undefined;
 
-    const resolveSpanFindings = (span: HTMLElement): readonly string[] => {
+    const resolveSpanFindings = (spanEl: HTMLElement): readonly string[] => {
       const spanRange = document.createRange();
 
-      if (span.firstChild?.nodeType === Node.TEXT_NODE) {
-        spanRange.setStart(span.firstChild, 0);
+      if (spanEl.firstChild?.nodeType === Node.TEXT_NODE) {
+        spanRange.setStart(spanEl.firstChild, 0);
         spanRange.setEnd(
-          span.firstChild,
-          span.firstChild.textContent?.length ?? 0
+          spanEl.firstChild,
+          spanEl.firstChild.textContent?.length ?? 0
         );
       } else {
-        spanRange.selectNodeContents(span);
+        spanRange.selectNodeContents(spanEl);
       }
 
       const matched: LintFinding[] = [];
@@ -494,21 +533,22 @@ export function LintPopover({
       clearTimer(hoverTimerRef, hoverTimerKindRef);
 
       const target = event.target instanceof HTMLElement ? event.target : null;
-      const span = target?.closest<HTMLElement>('[data-lint-severity]') ?? null;
+      const spanEl =
+        target?.closest<HTMLElement>('[data-lint-severity]') ?? null;
       const activeHoveredIds = liveHoverStateRef.current.hoveredIds;
 
       if (
         event.pointerType === 'touch' ||
         event.button !== 0 ||
-        !span ||
-        !editable.contains(span) ||
+        !spanEl ||
+        !editable.contains(spanEl) ||
         activeHoveredIds === null
       ) {
         resetHover();
         return;
       }
 
-      const matchesHovered = resolveSpanFindings(span).some((id) =>
+      const matchesHovered = resolveSpanFindings(spanEl).some((id) =>
         activeHoveredIds.includes(id)
       );
 
@@ -534,9 +574,10 @@ export function LintPopover({
     const onPointerMove = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
       const target = event.target instanceof HTMLElement ? event.target : null;
-      const span = target?.closest<HTMLElement>('[data-lint-severity]') ?? null;
+      const spanEl =
+        target?.closest<HTMLElement>('[data-lint-severity]') ?? null;
 
-      if (!span || !editable.contains(span)) {
+      if (!spanEl || !editable.contains(spanEl)) {
         if (hoveredSpanRef.current !== null) {
           hoveredSpanRef.current = null;
           queueClose();
@@ -544,22 +585,22 @@ export function LintPopover({
         return;
       }
 
-      if (span === hoveredSpanRef.current) {
+      if (spanEl === hoveredSpanRef.current) {
         if (hoverTimerKindRef.current === 'close') {
           clearTimer(hoverTimerRef, hoverTimerKindRef);
         }
         return;
       }
 
-      hoveredSpanRef.current = span;
+      hoveredSpanRef.current = spanEl;
       restartTimer(
         hoverTimerRef,
         hoverTimerKindRef,
         'open',
         HOVER_OPEN_DELAY_MS,
         () => {
-          if (!span.isConnected) return;
-          const ids = resolveSpanFindings(span);
+          if (!spanEl.isConnected) return;
+          const ids = resolveSpanFindings(spanEl);
 
           setHoveredIds(ids.length > 0 ? ids : null);
         }
@@ -571,20 +612,16 @@ export function LintPopover({
       queueClose();
     };
 
-    const offCommit = editor.subscribeCommit((commit) => {
+    const offCommit = editor.subscribe((receipt) => {
       if (
-        commit.changed.has('document') ||
+        hasEdits(receipt) ||
         (!holdingHoverClick && lintAt(editor).length > 0)
       ) {
         resetHover();
         return;
       }
-      const selection = selectionGet(editor);
-      if (
-        selection !== null &&
-        isRange(selection) &&
-        !rangeIsCollapsed(selection)
-      ) {
+      const selection = rangeOf(selectionOf(editor));
+      if (selection !== null && !isCollapsed(selection)) {
         resetHover();
       }
     });
@@ -641,18 +678,14 @@ export function LintPopover({
       setClosed(null);
     };
     const onStore = () => reconcileEdited(lintAt(editor));
-    const onCommit = (
-      commit: Readonly<{
-        changed: Readonly<{ has: (kind: 'document') => boolean }>;
-      }>
-    ) => {
+    const onCommit = (receipt: Receipt) => {
       const current = lintAt(editor);
 
       if (current.length === 0) {
         setClosed(null);
         return;
       }
-      if (commit.changed.has('document')) {
+      if (hasEdits(receipt)) {
         reconcileEdited(current);
         return;
       }
@@ -669,7 +702,7 @@ export function LintPopover({
     };
     const editable = editableElement ?? editableRef.current;
     const offStore = lintStore.subscribe(onStore);
-    const offCommit = editor.subscribeCommit(onCommit);
+    const offCommit = editor.subscribe(onCommit);
 
     editable?.addEventListener('keydown', onKeyDown);
     editable?.addEventListener('focusout', onFocusOut);
@@ -692,8 +725,8 @@ export function LintPopover({
   React.useEffect(() => {
     if (!isOpen) return undefined;
 
-    return editor.subscribeCommit((commit) => {
-      if (commit.changed.has('document')) {
+    return editor.subscribe((receipt) => {
+      if (hasEdits(receipt)) {
         setLayoutTick((tick) => tick + 1);
       }
     });
@@ -725,7 +758,7 @@ export function LintPopover({
 
             if (liveHoverStateRef.current.isHoverMode) return [];
 
-            const selection = selectionGet(editor);
+            const selection = rangeOf(selectionOf(editor));
             const caretUntilPainted =
               selection && resolveDOMRange(editor, selection);
 
@@ -1669,12 +1702,14 @@ const isSentenceProseBlock = (editor: Editor, block: ElementNode): boolean => {
 
 type ProjectedSentenceLeaf = Readonly<{
   end: number;
-  relativePath: Path;
+  from: number;
   start: number;
+  to: number;
 }>;
 
 type ProjectedSentenceBlock = Readonly<{
   leaves: readonly ProjectedSentenceLeaf[];
+  root: string | undefined;
   text: string;
 }>;
 
@@ -1692,83 +1727,53 @@ type CachedBlockSentences = Readonly<{
   rolePreset: SentenceRolePresetId;
 }>;
 
-const isInlineSubtree = (editor: Editor, node: Descendant): boolean => {
-  if (isTextNode(node)) return true;
-  if (!editor.state.schema.isInline(node)) return false;
-  if (editor.state.schema.isVoid(node)) return true;
-
-  return node.children.every((child) => isInlineSubtree(editor, child));
+const isProseTextElement = (editor: Editor, block: ElementNode): boolean => {
+  const spec = editor.state.schema.nodes[block.type];
+  return !spec?.inline && !spec?.void && isSentenceProseBlock(editor, block);
 };
-
-const isProseTextElement = (editor: Editor, block: ElementNode): boolean =>
-  !editor.state.schema.isInline(block) &&
-  !editor.state.schema.isVoid(block) &&
-  block.children.length > 0 &&
-  block.children.every((child) => isInlineSubtree(editor, child)) &&
-  isSentenceProseBlock(editor, block);
 
 const projectSentenceBlock = (
   editor: Editor,
-  block: ElementNode
+  block: Block
 ): ProjectedSentenceBlock => {
   const chunks: string[] = [];
   const leaves: ProjectedSentenceLeaf[] = [];
   let offset = 0;
 
-  const walk = (children: readonly Descendant[], parent: Path) => {
-    for (let index = 0; index < children.length; index += 1) {
-      const child = children[index];
-      const relativePath = [...parent, index];
-
-      if (isTextNode(child)) {
-        if (!nodesIsContent(editor, child)) continue;
-
-        const start = offset;
-
-        offset += child.text.length;
-        chunks.push(child.text);
-        leaves.push({ end: offset, relativePath, start });
-        continue;
-      }
-
-      if (editor.state.schema.isVoid(child)) {
-        chunks.push('\uFFFC');
-        offset += 1;
-        continue;
-      }
-
-      walk(child.children, relativePath);
+  if (block.end - block.at > 2) {
+    for (const run of runsIn(
+      editor.doc,
+      span(block.at + 1, block.end - 1, block.root)
+    )) {
+      if (run.text.length === 0) continue;
+      const start = offset;
+      offset += run.text.length;
+      chunks.push(run.text);
+      leaves.push({ end: offset, from: run.from, start, to: run.to });
     }
-  };
+  }
 
-  walk(block.children, []);
-
-  return { leaves, text: chunks.join('') };
+  return { leaves, root: block.root, text: chunks.join('') };
 };
 
 const rangeFromSentenceProjection = (
   projection: ProjectedSentenceBlock,
-  blockPath: Path,
   start: number,
   end: number
-): Range | null => {
-  let anchor: Point | null = null;
-  let focus: Point | null = null;
+): Span | null => {
+  let fromPos: number | null = null;
+  let toPos: number | null = null;
 
   for (const leaf of projection.leaves) {
-    if (!anchor && leaf.start <= start && start < leaf.end) {
-      anchor = {
-        offset: start - leaf.start,
-        path: [...blockPath, ...leaf.relativePath],
-      };
+    if (fromPos === null && leaf.start <= start && start < leaf.end) {
+      fromPos = leaf.from + (start - leaf.start);
     }
-    if (!focus && leaf.start < end && end <= leaf.end) {
-      focus = {
-        offset: end - leaf.start,
-        path: [...blockPath, ...leaf.relativePath],
-      };
+    if (toPos === null && leaf.start < end && end <= leaf.end) {
+      toPos = leaf.from + (end - leaf.start);
     }
-    if (anchor && focus) return { anchor, focus };
+    if (fromPos !== null && toPos !== null) {
+      return span(fromPos, toPos, projection.root);
+    }
   }
 
   return null;
@@ -1776,42 +1781,48 @@ const rangeFromSentenceProjection = (
 
 const offsetInSentenceProjection = (
   projection: ProjectedSentenceBlock,
-  blockPath: Path,
-  point: Point
+  pt: Point
 ): number | null => {
-  if (!pathIsDescendant(point.path, blockPath)) return null;
-
-  const relative = point.path.slice(blockPath.length);
+  if (pt.root !== projection.root) return null;
 
   for (const leaf of projection.leaves) {
-    if (pathEquals(leaf.relativePath, relative)) {
-      return leaf.start + point.offset;
+    if (pt.pos >= leaf.from && pt.pos <= leaf.to) {
+      return leaf.start + (pt.pos - leaf.from);
     }
   }
 
   return null;
 };
 
+type SentenceDecorationAttrs = Readonly<{
+  attrs: Readonly<Record<string, string>>;
+  className: string;
+}>;
+
 const sentenceItemAttributes = (
   mode: SentenceLensMode,
   item: SentenceLensItem
-): DecorationAttributes => {
+): SentenceDecorationAttrs => {
   if (mode === 'roles' && item.primaryRole) {
     const role = ROLE_SPECS[item.primaryRole];
 
     return {
+      attrs: {
+        'data-sentence-id': item.id,
+        'data-sentence-lens': 'roles',
+        'data-sentence-role': role.id,
+      },
       className: role.highlightClass,
-      'data-sentence-id': item.id,
-      'data-sentence-lens': 'roles',
-      'data-sentence-role': role.id,
     };
   }
 
   return {
+    attrs: {
+      'data-sentence-bucket': item.bucket,
+      'data-sentence-id': item.id,
+      'data-sentence-lens': 'length',
+    },
     className: BUCKET_META[item.bucket].highlightClass,
-    'data-sentence-bucket': item.bucket,
-    'data-sentence-id': item.id,
-    'data-sentence-lens': 'length',
   };
 };
 
@@ -1820,7 +1831,7 @@ const EMPTY_LENGTH_REPORT: SentenceLengthReport = computeSentenceLengthReport(
   []
 );
 const NO_ROLE_SUMMARY: readonly SentenceRoleSummaryItem[] = Object.freeze([]);
-const EMPTY_SENTENCE_DECORATIONS: readonly MarkDecoration[] = Object.freeze([]);
+const EMPTY_SENTENCE_DECORATIONS: readonly Decoration[] = Object.freeze([]);
 
 const sentenceLensInitialState: SentenceLensPluginState = {
   active: false,
@@ -1834,7 +1845,7 @@ type SentenceLensRuntime = Readonly<{
   at: (view: Editor) => SentenceLensItem | null;
   lengthReport: () => SentenceLengthReport;
   mode: () => SentenceLensMode;
-  range: (id: string) => Range | null;
+  range: (id: string) => Span | null;
   rolePreset: () => SentenceRolePresetId;
   roleSummary: () => readonly SentenceRoleSummaryItem[];
   select: (view: Editor, id: string) => boolean;
@@ -1871,7 +1882,7 @@ export function sentenceLensMode(editor: Editor): SentenceLensMode {
 }
 
 /** Document range for a sentence lens item ID, or null. */
-export function sentenceLensRange(editor: Editor, id: string): Range | null {
+export function sentenceLensRange(editor: Editor, id: string): Span | null {
   return getSentenceLensRuntime(editor)?.range(id) ?? null;
 }
 
@@ -1944,29 +1955,18 @@ export function sentenceLensStepRole(
  * Paints transient decorations with `static: false` (zero canonical document mutation)
  * and keeps its own per-block cache independent of `platejs/diagnostics` action bridges.
  */
-type SentenceLensRefresh = (hint?: {
-  readonly clear?: boolean;
-  readonly nodeKeys?: 'all' | readonly unknown[];
-}) => void;
-
 interface SentenceLensInstance {
+  readonly decorate: (view: Editor) => readonly Decoration[];
   readonly dispose: () => void;
-  readonly observe: (refresh: SentenceLensRefresh) => () => void;
-  readonly onCommit: (commit: Commit) => void;
-  readonly read: (
-    view: Editor,
-    entry: readonly [Descendant, Path]
-  ) => readonly MarkDecoration[];
+  readonly observe: (refresh: () => void) => () => void;
+  readonly onCommit: (receipt: Receipt) => void;
   readonly runtime: SentenceLensRuntime;
 }
 
 const sentenceLensInstances = new WeakMap<object, SentenceLensInstance>();
 
 function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
-  const pluginStore = getPluginStore<SentenceLensPluginState>(
-    editor,
-    BaseSentenceLensPlugin
-  );
+  const pluginStore = getPluginStore(editor, BaseSentenceLensPlugin);
   const existing = sentenceLensInstances.get(pluginStore);
   if (existing) return existing;
 
@@ -1981,12 +1981,11 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
     byId: ReadonlyMap<
       string,
       Readonly<{
-        blockPath: Path;
         entry: CachedSentenceEntry;
         projection: ProjectedSentenceBlock;
       }>
     >;
-    children: readonly Descendant[] | null;
+    doc: object | null;
     classifier: SentenceRoleClassifier | null;
     items: readonly SentenceLensItem[];
     mode: SentenceLensMode;
@@ -1996,7 +1995,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
     roleSummary: readonly SentenceRoleSummaryItem[];
   }> = {
     byId: new Map(),
-    children: null,
+    doc: null,
     classifier: null,
     items: NO_SENTENCE_ITEMS,
     mode: 'off',
@@ -2009,7 +2008,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
   let atCache: Readonly<{
     item: SentenceLensItem | null;
     revision: number;
-    selection: Range | null;
+    selection: Span | null;
   }> = {
     item: null,
     revision: -1,
@@ -2085,7 +2084,8 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
     block: ElementNode,
     mode: SentenceLensMode,
     rolePreset: SentenceRolePresetId,
-    classifier: SentenceRoleClassifier | null
+    classifier: SentenceRoleClassifier | null,
+    projection: ProjectedSentenceBlock
   ): CachedBlockSentences => {
     const cached = blockCache.get(block);
 
@@ -2093,12 +2093,12 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
       cached &&
       cached.mode === mode &&
       cached.rolePreset === rolePreset &&
-      cached.classifier === classifier
+      cached.classifier === classifier &&
+      cached.projection.text === projection.text
     ) {
-      return cached;
+      return { ...cached, projection };
     }
 
-    const projection = projectSentenceBlock(editor, block);
     const sentences = segmentSentences(projection.text);
 
     if (sentences.length === 0) {
@@ -2253,13 +2253,13 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
     const mode = pluginStore.get('mode');
     const rolePreset = pluginStore.get('rolePreset');
     const classifier = pluginStore.get('classifier');
-    const children = childrenGet(editor);
+    const { doc } = editor;
 
     if (mode === 'off') {
       if (indexCache.mode !== 'off') {
         indexCache = {
           byId: new Map(),
-          children,
+          doc,
           classifier,
           items: NO_SENTENCE_ITEMS,
           mode: 'off',
@@ -2274,7 +2274,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
     }
 
     if (
-      indexCache.children === children &&
+      indexCache.doc === doc &&
       indexCache.mode === mode &&
       indexCache.rolePreset === rolePreset &&
       indexCache.classifier === classifier &&
@@ -2286,47 +2286,31 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
     const byId = new Map<
       string,
       Readonly<{
-        blockPath: Path;
         entry: CachedSentenceEntry;
         projection: ProjectedSentenceBlock;
       }>
     >();
     const items: SentenceLensItem[] = [];
 
-    const walkBlocks = (nodes: readonly Descendant[], parentPath: Path) => {
-      for (let index = 0; index < nodes.length; index += 1) {
-        const node = nodes[index];
+    for (const block of allBlocks(editor)) {
+      if (!isProseTextElement(editor, block.node)) continue;
+      const projection = projectSentenceBlock(editor, block);
+      const analyzed = analyzeBlock(
+        block.node,
+        mode,
+        rolePreset,
+        classifier,
+        projection
+      );
 
-        if (!isElementNode(node)) continue;
-
-        const path = [...parentPath, index];
-
-        const element: ElementNode = node;
-
-        if (isProseTextElement(editor, element)) {
-          const analyzed = analyzeBlock(element, mode, rolePreset, classifier);
-
-          for (const entry of analyzed.entries) {
-            items.push(entry.item);
-            byId.set(entry.item.id, {
-              blockPath: path,
-              entry,
-              projection: analyzed.projection,
-            });
-          }
-          continue;
-        }
-
-        if (
-          !editor.state.schema.isVoid(element) &&
-          element.children.length > 0
-        ) {
-          walkBlocks(element.children, path);
-        }
+      for (const entry of analyzed.entries) {
+        items.push(entry.item);
+        byId.set(entry.item.id, {
+          entry,
+          projection: analyzed.projection,
+        });
       }
-    };
-
-    walkBlocks(children, []);
+    }
 
     const frozenItems = Object.freeze(items);
     const report = computeSentenceLengthReport(frozenItems);
@@ -2346,7 +2330,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
 
     indexCache = {
       byId,
-      children,
+      doc,
       classifier,
       items: frozenItems,
       mode,
@@ -2359,14 +2343,13 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
     return indexCache;
   };
 
-  const resolveRange = (id: string): Range | null => {
+  const resolveRange = (id: string): Span | null => {
     const found = ensureIndex().byId.get(id);
 
     if (!found) return null;
 
     return rangeFromSentenceProjection(
       found.projection,
-      found.blockPath,
       found.entry.start,
       found.entry.end
     );
@@ -2375,7 +2358,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
   const resolveMatchingRanges = (
     predicate: (item: SentenceLensItem) => boolean
   ) => {
-    const matches: Array<Readonly<{ id: string; range: Range }>> = [];
+    const matches: Array<Readonly<{ id: string; range: Span }>> = [];
 
     for (const item of ensureIndex().items) {
       if (!predicate(item)) continue;
@@ -2389,8 +2372,8 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
   };
 
   const pickNextRange = (
-    selection: Range | null,
-    matches: ReadonlyArray<Readonly<{ id: string; range: Range }>>
+    selection: Span | null,
+    matches: ReadonlyArray<Readonly<{ id: string; range: Span }>>
   ) => {
     if (matches.length === 0) return null;
     if (!selection) return matches[0];
@@ -2417,7 +2400,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
 
       if (mode === 'off') return null;
 
-      const selection = selectionGet(view);
+      const selection = rangeOf(selectionOf(view));
 
       if (!selection) return null;
 
@@ -2435,11 +2418,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
       let matched: SentenceLensItem | null = null;
 
       for (const info of current.byId.values()) {
-        const offset = offsetInSentenceProjection(
-          info.projection,
-          info.blockPath,
-          focus
-        );
+        const offset = offsetInSentenceProjection(info.projection, focus);
 
         if (
           offset !== null &&
@@ -2461,7 +2440,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
     },
     lengthReport: (): SentenceLengthReport => ensureIndex().report,
     mode: (): SentenceLensMode => pluginStore.get('mode'),
-    range: (id: string): Range | null => resolveRange(id),
+    range: (id: string): Span | null => resolveRange(id),
     rolePreset: (): SentenceRolePresetId => pluginStore.get('rolePreset'),
     roleSummary: (): readonly SentenceRoleSummaryItem[] =>
       pluginStore.get('mode') === 'roles'
@@ -2473,9 +2452,9 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
       const range = resolveRange(id);
 
       if (!range) return false;
-      if (!view.state.readOnly) {
+      if (!view.readOnly) {
         view.update((tx) => {
-          selectionSet(tx, range);
+          select(tx, range);
         });
       }
 
@@ -2512,14 +2491,14 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
       if (pluginStore.get('mode') === 'off') return false;
 
       const target = pickNextRange(
-        selectionGet(view),
+        rangeOf(selectionOf(view)),
         resolveMatchingRanges((item) => item.bucket === bucket)
       );
 
       if (!target) return false;
-      if (!view.state.readOnly) {
+      if (!view.readOnly) {
         view.update((tx) => {
-          selectionSet(tx, target.range);
+          select(tx, target.range);
         });
       }
 
@@ -2529,14 +2508,14 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
       if (pluginStore.get('mode') !== 'roles') return false;
 
       const target = pickNextRange(
-        selectionGet(view),
+        rangeOf(selectionOf(view)),
         resolveMatchingRanges((item) => item.primaryRole === roleId)
       );
 
       if (!target) return false;
-      if (!view.state.readOnly) {
+      if (!view.readOnly) {
         view.update((tx) => {
-          selectionSet(tx, target.range);
+          select(tx, target.range);
         });
       }
 
@@ -2547,6 +2526,36 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
   sentenceLensRuntimes.set(pluginStore, runtime);
 
   const instance: SentenceLensInstance = {
+    decorate: () => {
+      const mode = pluginStore.get('mode');
+      if (mode === 'off') return EMPTY_SENTENCE_DECORATIONS;
+
+      const current = ensureIndex();
+      if (current.items.length === 0) return EMPTY_SENTENCE_DECORATIONS;
+
+      const decorations: Decoration[] = [];
+
+      for (const info of current.byId.values()) {
+        const { attrs, className } = sentenceItemAttributes(
+          mode,
+          info.entry.item
+        );
+        const range = rangeFromSentenceProjection(
+          info.projection,
+          info.entry.start,
+          info.entry.end
+        );
+        if (!range) continue;
+
+        decorations.push({
+          kind: 'mark',
+          range,
+          spec: { attrs: { ...attrs, class: className }, tag: 'span' },
+        });
+      }
+
+      return decorations;
+    },
     dispose: () => {
       abortAllInflight();
       listeners.clear();
@@ -2554,76 +2563,19 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
       sentenceLensInstances.delete(pluginStore);
     },
     observe: (refresh) => {
-      const trigger = () => {
-        if (pluginStore.get('mode') === 'off') {
-          refresh({ clear: true, nodeKeys: [] });
-        } else {
-          refresh({ nodeKeys: 'all' });
-        }
-      };
-
-      listeners.add(trigger);
-      const offStore = pluginStore.subscribe(trigger);
+      listeners.add(refresh);
+      const offStore = pluginStore.subscribe(refresh);
 
       return () => {
-        listeners.delete(trigger);
+        listeners.delete(refresh);
         offStore();
       };
     },
-    onCommit: (commit) => {
+    onCommit: (receipt) => {
       if (pluginStore.get('mode') === 'off') return;
-      if (!commit.changed.has('document')) return;
+      if (!hasEdits(receipt)) return;
       revision += 1;
       pluginStore.set({ version: revision });
-    },
-    read: (view, [node, path]) => {
-      const mode = pluginStore.get('mode');
-
-      if (mode === 'off') return EMPTY_SENTENCE_DECORATIONS;
-      if (!isElementNode(node) || !isProseTextElement(view, node)) {
-        return EMPTY_SENTENCE_DECORATIONS;
-      }
-
-      const analyzed = analyzeBlock(
-        node,
-        mode,
-        pluginStore.get('rolePreset'),
-        pluginStore.get('classifier')
-      );
-
-      if (analyzed.entries.length === 0) return EMPTY_SENTENCE_DECORATIONS;
-
-      const decorations: MarkDecoration[] = [];
-
-      for (const entry of analyzed.entries) {
-        const attributes = sentenceItemAttributes(mode, entry.item);
-
-        for (
-          let leafIndex = 0;
-          leafIndex < analyzed.projection.leaves.length;
-          leafIndex += 1
-        ) {
-          const leaf = analyzed.projection.leaves[leafIndex];
-          const from = Math.max(entry.start, leaf.start);
-          const to = Math.min(entry.end, leaf.end);
-
-          if (from >= to) continue;
-
-          const leafPath = [...path, ...leaf.relativePath];
-
-          decorations.push({
-            attributes,
-            key: `${SENTENCE_LENS_OWNER}:${entry.item.id}:${leafIndex}`,
-            kind: 'mark',
-            range: {
-              anchor: { offset: from - leaf.start, path: leafPath },
-              focus: { offset: to - leaf.start, path: leafPath },
-            },
-          });
-        }
-      }
-
-      return decorations;
     },
     runtime,
   };
@@ -2632,7 +2584,7 @@ function ensureSentenceLensInstance(editor: Editor): SentenceLensInstance {
   return instance;
 }
 
-export const BaseSentenceLensPlugin = definePlugin({
+const RawSentenceLensPlugin = definePlugin({
   key: 'sentenceLens',
   build() {
     return [
@@ -2646,33 +2598,25 @@ export const BaseSentenceLensPlugin = definePlugin({
           const instance = ensureSentenceLensInstance(editor);
           return () => instance.dispose();
         },
-        onCommit: ({ commit, editor }) => {
-          ensureSentenceLensInstance(editor).onCommit(commit);
+        onCommit: ({ editor, receipt }) => {
+          ensureSentenceLensInstance(editor).onCommit(receipt);
         },
       }),
       provide(decorationFacet, {
-        decorate: {
-          observe: ({
-            editor,
-            refresh,
-          }: {
-            editor: Editor;
-            refresh: SentenceLensRefresh;
-          }) => ensureSentenceLensInstance(editor).observe(refresh),
-          read: ({
-            editor: view,
-            entry,
-          }: {
-            editor: Editor;
-            entry: readonly [Descendant, Path];
-          }) => ensureSentenceLensInstance(view).read(view, entry),
-          static: false,
-        },
+        decorate: ({ editor }) =>
+          ensureSentenceLensInstance(editor).decorate(editor),
+        observe: ({ editor, refresh }) =>
+          ensureSentenceLensInstance(editor).observe(refresh),
         pluginKey: 'sentenceLens',
       }),
     ];
   },
 });
+
+export const BaseSentenceLensPlugin =
+  RawSentenceLensPlugin as typeof RawSentenceLensPlugin & {
+    readonly __store?: SentenceLensPluginState;
+  };
 
 /** Current view-local sentence highlight lens mode (`off` | `length` | `roles`). */
 export function useSentenceLensMode(): SentenceLensMode {
@@ -2706,7 +2650,7 @@ export function useSentenceLensAt(): SentenceLensItem | null {
   const subscribe = React.useCallback(
     (onChange: () => void) => {
       const offStore = lensStore.subscribe(onChange);
-      const offCommit = editor.subscribeCommit(onChange);
+      const offCommit = editor.subscribe(onChange);
 
       return () => {
         offStore();
@@ -2766,7 +2710,7 @@ const isCaretInsideDiagnosticSpan = (
   }
   if (!editable) return false;
 
-  const selection = selectionGet(editor);
+  const selection = rangeOf(selectionOf(editor));
 
   if (!selection) return false;
 
@@ -2784,7 +2728,17 @@ const isCaretInsideDiagnosticSpan = (
   );
 };
 
-export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
+export function SentenceLensTooltip({ mounted }: SlotProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   const editor = useEditor();
   const mode = useSentenceLensMode();
   const caretSentence = useSentenceLensAt();
@@ -2792,7 +2746,7 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
   const version = usePluginStore(BaseSentenceLensPlugin, 'version');
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
-  const editableElement = useEditorEditableElement(editor);
+  const editableElement = getEditableElement(editor);
   const [closed, setClosed] = React.useState<Readonly<{
     mode: SentenceLensMode;
     sentenceKey: string;
@@ -2841,12 +2795,9 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
         };
       }
 
-      const selection = selectionGet(current);
+      const selection = rangeOf(selectionOf(current));
       const activeSentence = sentenceLensAt(current);
-      const expanded =
-        selection !== null &&
-        isRange(selection) &&
-        !rangeIsCollapsed(selection);
+      const expanded = selection !== null && !isCollapsed(selection);
       const sentenceRange = activeSentence
         ? sentenceLensRange(current, activeSentence.id)
         : null;
@@ -2885,7 +2836,7 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
     const onFocusOut = () => {
       setClosed(null);
     };
-    const offCommit = editor.subscribeCommit(onCommit);
+    const offCommit = editor.subscribe(onCommit);
 
     editable?.addEventListener('focusout', onFocusOut);
 
@@ -2948,9 +2899,9 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
         return;
       }
 
-      const span = target?.closest<HTMLElement>('[data-sentence-id]') ?? null;
+      const spanEl = target?.closest<HTMLElement>('[data-sentence-id]') ?? null;
 
-      if (!span || !editable.contains(span)) {
+      if (!spanEl || !editable.contains(spanEl)) {
         if (hoveredSpanRef.current !== null) {
           hoveredSpanRef.current = null;
           scheduleHoverClose();
@@ -2958,22 +2909,22 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
         return;
       }
 
-      if (span === hoveredSpanRef.current) {
+      if (spanEl === hoveredSpanRef.current) {
         if (hoverTimerKindRef.current === 'close') {
           clearTimer(hoverTimerRef, hoverTimerKindRef);
         }
         return;
       }
 
-      hoveredSpanRef.current = span;
+      hoveredSpanRef.current = spanEl;
       restartTimer(
         hoverTimerRef,
         hoverTimerKindRef,
         'open',
         HOVER_OPEN_DELAY_MS,
         () => {
-          if (!span.isConnected) return;
-          const id = span.dataset.sentenceId ?? null;
+          if (!spanEl.isConnected) return;
+          const id = spanEl.dataset.sentenceId ?? null;
 
           setHovered(id ? { id, mode } : null);
         }
@@ -3006,8 +2957,8 @@ export function SentenceLensTooltip({ editableRef }: EditableSiblingProps) {
   React.useEffect(() => {
     if (!isOpen) return undefined;
 
-    return editor.subscribeCommit((commit) => {
-      if (commit.changed.has('document')) {
+    return editor.subscribe((receipt) => {
+      if (hasEdits(receipt)) {
         setLayoutTick((tick) => tick + 1);
       }
     });
@@ -3183,7 +3134,7 @@ export function SentenceLensAssist({
   className?: string;
 }> = {}) {
   const editor = useEditor();
-  const editableElement = useEditorEditableElement(editor);
+  const editableElement = getEditableElement(editor);
   const mode = useSentenceLensMode();
   const rolePreset = useSentenceLensRolePreset();
   const lengthReport = useSentenceLengthReport();
@@ -3191,10 +3142,10 @@ export function SentenceLensAssist({
   const [open, setOpen] = React.useState(false);
 
   const scrollSelectionIntoView = () => {
-    const selection = selectionGet(editor);
+    const selection = rangeOf(selectionOf(editor));
 
     if (selection) {
-      scrollEditorIntoView(editor, selection, { scrollMode: 'if-needed' });
+      void scrollEditorIntoView(editor, rangeStart(selection));
     }
     focusEditor(editor);
   };
@@ -3483,29 +3434,14 @@ export function SentenceLensAssist({
   );
 }
 
-export const SentenceLensPlugin = withReactExtensions(
+export const SentenceLensPlugin = [
   BaseSentenceLensPlugin,
-  () => [
-    provide(slotFacet, {
-      component: SentenceLensTooltip,
-      name: 'afterEditable',
-      pluginKey: BaseSentenceLensPlugin.key,
-    }),
-  ]
-);
+  slotView('afterEditable', SentenceLensTooltip),
+] as const;
 
 export const LintKit = [
   LintPlugin.configure({
     initialState: { rules: [fillerWords, commaSpacing] },
-  }),
-  provide(decorationFacet, {
-    decorate: {
-      attributes: {
-        className:
-          'underline decoration-wavy decoration-from-font underline-offset-4 data-[lint-severity=error]:decoration-destructive data-[lint-severity=info]:decoration-sky-600 dark:data-[lint-severity=info]:decoration-sky-400 data-[lint-severity=warning]:decoration-amber-600 dark:data-[lint-severity=warning]:decoration-amber-400',
-      },
-    },
-    pluginKey: LintPlugin.key,
   }),
   keymap(LintPlugin.key, {
     fix: {
@@ -3525,10 +3461,6 @@ export const LintKit = [
       },
     },
   }),
-  provide(slotFacet, {
-    component: LintPopover,
-    name: 'afterEditable',
-    pluginKey: LintPlugin.key,
-  }),
+  slotView('afterEditable', LintPopover),
   SentenceLensPlugin,
 ] as const;

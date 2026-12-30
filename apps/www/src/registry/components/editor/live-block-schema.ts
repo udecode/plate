@@ -8,7 +8,7 @@ import {
   type Spec,
   type StateModel,
 } from '@json-render/core';
-import type { Editor, ElementNode, Path } from 'platejs';
+import type { Editor, ElementNode } from 'platejs';
 import {
   createBaseLiveBlockPlugin,
   createLiveBlockAgentAdapter,
@@ -512,13 +512,10 @@ export const BaseLiveBlockPlugin = createBaseLiveBlockPlugin({
 export const insertLiveBlock = (
   editor: Editor,
   rawSpec: unknown,
-  options?: Readonly<{
-    at?: Path;
-    bindings?: readonly LiveBlockExplainerBinding[];
-    id?: string;
-    replace?: boolean;
-    stateMode?: LiveBlockStateMode;
-  }>
+  options?: Omit<
+    NonNullable<Parameters<typeof insertHeadlessLiveBlock>[2]>,
+    'sanitizeSpec'
+  >
 ): string | null =>
   insertHeadlessLiveBlock(editor, rawSpec, {
     ...options,

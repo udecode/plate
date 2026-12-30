@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowDownIcon, CheckIcon } from 'lucide-react';
-import { focusEditor, scrollEditorIntoView } from 'platejs';
+import { focusEditor, scrollEditorIntoView } from 'platejs/dom';
 import {
   type LintRule,
   lintMove,
@@ -172,9 +172,7 @@ function LintBar() {
                       setOpen(false);
                       lintSelect(editor, finding.id);
                       if (range) {
-                        scrollEditorIntoView(editor, range, {
-                          scrollMode: 'if-needed',
-                        });
+                        void scrollEditorIntoView(editor, range.focus);
                       }
                       focusEditor(editor);
                     }}

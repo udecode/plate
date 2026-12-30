@@ -15,27 +15,30 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type Editor,
-  type PluginReference,
-  type Value,
-  childrenGet,
+  allBlocks,
   decorationFacet,
+  definePlugin,
+  type Editor,
   getPluginStore,
   hasPlugin,
-  isTextNode,
-  nodeText,
+  isElementNode,
+  type NodeJSON,
+  type Plugin,
   pluginStoreFacet,
   provide,
-  valueGet,
+  span,
+  textOf,
+  valueOf,
 } from 'platejs';
 import {
   AuthoredPlugin,
-  authoredChanges,
-  authoredDecide,
-  authoredProposeComparison,
+  authoredAccept,
+  authoredPropose,
+  authoredReject,
+  authoredSetView,
+  rewriteContent,
 } from 'platejs/authored';
-import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
-import { compare } from 'platejs/diff';
+import { useActiveAuthored, useAuthoredChanges } from 'platejs/authored/react';
 import {
   type DocCommentTaskRecord,
   type DocMemberRecord,
@@ -61,7 +64,7 @@ import {
   hashShareLinkTokenSha256,
   minDocShareRole,
 } from 'platejs/labs/doc-share';
-import { definePlugin, useEditor, useEditorSelector } from 'platejs/react';
+import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -103,6 +106,9 @@ import {
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
 import { getUserInitials } from '@/registry/components/editor/user-directory';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const PRESENCE_TONES = [
   'bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-100',
@@ -1505,36 +1511,52 @@ export const CommentTaskAnchorsPlugin = definePlugin({
       key: 'commentTaskAnchors',
     }),
     provide(decorationFacet, {
-      decorate: {
-        observe: ({ refresh, store }: any) =>
-          store.subscribe(() => refresh({ nodeKeys: 'all' })),
-        read: ({ entry: [node, path], store }: any) =>
-          isTextNode(node)
-            ? Object.entries(
-                store.get('anchors') as Record<string, string>
-              ).flatMap(([threadId, quote]) => {
-                const start = node.text.indexOf(quote);
-                if (start === -1) return [];
-                return [
-                  {
-                    attributes: {
-                      className:
-                        'cursor-pointer rounded-t-xs rounded-b-none border-b-2 border-highlight/60 bg-highlight/20 transition-colors data-thread-active:border-highlight data-thread-active:bg-highlight/45',
-                      'data-thread-active':
-                        store.get('activeId') === threadId ? '' : undefined,
-                      'data-thread-id': threadId,
-                    },
-                    key: `${threadId}:${path.join('.')}`,
-                    range: {
-                      anchor: { offset: start, path },
-                      focus: { offset: start + quote.length, path },
-                    },
-                  },
-                ];
-              })
-            : [],
-        static: false,
+      decorate({ editor, state }) {
+        const store = getPluginStore(editor, CommentTaskAnchorsPlugin);
+        const anchors = store.get('anchors') as Record<string, string>;
+        const activeId = store.get('activeId');
+        const entries = Object.entries(anchors);
+        if (entries.length === 0) return [];
+        const result: Array<{
+          readonly kind: 'mark';
+          readonly range: ReturnType<typeof span>;
+          readonly spec: {
+            readonly attrs: Readonly<Record<string, string>>;
+            readonly tag: string;
+          };
+        }> = [];
+        for (const blk of allBlocks(state)) {
+          const text = textOf(state, span(blk.start, blk.end, blk.root));
+          if (!text) continue;
+          for (const [threadId, quote] of entries) {
+            if (!quote) continue;
+            const start = text.indexOf(quote);
+            if (start === -1) continue;
+            result.push({
+              kind: 'mark',
+              range: span(
+                blk.start + start,
+                blk.start + start + quote.length,
+                blk.root
+              ),
+              spec: {
+                attrs: {
+                  class:
+                    'cursor-pointer rounded-t-xs rounded-b-none border-b-2 border-highlight/60 bg-highlight/20 transition-colors data-thread-active:border-highlight data-thread-active:bg-highlight/45',
+                  ...(activeId === threadId
+                    ? { 'data-thread-active': '' }
+                    : {}),
+                  'data-thread-id': threadId,
+                },
+                tag: 'span',
+              },
+            });
+          }
+        }
+        return result;
       },
+      observe: ({ editor, refresh }) =>
+        getPluginStore(editor, CommentTaskAnchorsPlugin).subscribe(refresh),
       pluginKey: 'commentTaskAnchors',
     }),
   ],
@@ -1599,17 +1621,19 @@ export function DocPresenceStack({
 
 /** Keeps the active pending suggestion synced and highlighted on the canvas. */
 export function DocActiveSuggestionSync() {
-  const groups = useAuthoredGroups();
-  const { activeId, setActiveId } = useActiveAuthored();
+  const editor = useEditor();
+  const groups = useAuthoredChanges();
+  const active = useActiveAuthored();
+  const activeId = active?.id ?? null;
 
   React.useEffect(() => {
     if (
       groups.length > 0 &&
       (!activeId || !groups.some((g) => g.id === activeId))
     ) {
-      setActiveId(groups[0].id);
+      authoredSetView(editor, { activeId: groups[0].id });
     }
-  }, [activeId, groups, setActiveId]);
+  }, [activeId, editor, groups]);
 
   const activeGroup =
     groups.find((g) => g.id === activeId) ?? groups[0] ?? null;
@@ -1618,7 +1642,7 @@ export function DocActiveSuggestionSync() {
   if (!safeGroupId) return null;
 
   return (
-    <style>{`[data-doc-share-canvas] [data-editor-authored-change][data-editor-authored-kind~=delete]{background:transparent!important;box-shadow:none!important;color:var(--muted-foreground)!important;text-decoration:line-through!important;text-decoration-thickness:1.5px;border-bottom:none!important;}[data-doc-share-canvas] [data-editor-authored-change][data-editor-authored-kind~=insert]{background:transparent!important;color:var(--suggestion-fg);text-decoration:underline;text-decoration-color:var(--suggestion-fg);text-decoration-thickness:2px;text-underline-offset:3px;}[data-doc-share-canvas] [data-editor-authored-change][data-editor-authored-kind~=insert][data-editor-authored-groups~="${safeGroupId}"]{background:color-mix(in oklab,var(--suggestion-fg) 12%,transparent)!important;border-radius:2px;padding-inline:2px;}[data-doc-share-canvas] [data-editor-authored-change][data-editor-authored-kind~=delete]+[data-editor-authored-change][data-editor-authored-kind~=insert]{margin-inline-start:0.25em;}`}</style>
+    <style>{`[data-doc-share-canvas] [data-suggestion][data-suggestion-kind~=delete]{background:transparent!important;box-shadow:none!important;color:var(--muted-foreground)!important;text-decoration:line-through!important;text-decoration-thickness:1.5px;border-bottom:none!important;}[data-doc-share-canvas] [data-suggestion][data-suggestion-kind~=insert]{background:transparent!important;color:var(--suggestion-fg);text-decoration:underline;text-decoration-color:var(--suggestion-fg);text-decoration-thickness:2px;text-underline-offset:3px;}[data-doc-share-canvas] [data-suggestion][data-suggestion-kind~=insert][data-suggestion~="${safeGroupId}"]{background:color-mix(in oklab,var(--suggestion-fg) 12%,transparent)!important;border-radius:2px;padding-inline:2px;}[data-doc-share-canvas] [data-suggestion][data-suggestion-kind~=delete]+[data-suggestion][data-suggestion-kind~=insert]{margin-inline-start:0.25em;}`}</style>
   );
 }
 
@@ -1634,37 +1658,31 @@ export function DocReviewSuggestionCard({
   readOnly?: boolean;
 }) {
   const editor = useEditor();
-  const groups = useAuthoredGroups();
-  const { activeId } = useActiveAuthored();
+  const groups = useAuthoredChanges();
+  const active = useActiveAuthored();
+  const activeId = active?.id ?? null;
 
   const activeIndex = activeId
     ? groups.findIndex((group) => group.id === activeId)
     : -1;
   const activeGroup = groups[Math.max(activeIndex, 0)] ?? null;
 
-  const reason = useEditorSelector(
-    (current) => {
-      if (!activeGroup) return null;
-      const item = authoredChanges(current, {
-        group: activeGroup.id,
-        limit: 8,
-      }).items.find((c) => typeof c.data?.reason === 'string');
-
-      return typeof item?.data?.reason === 'string' ? item.data.reason : null;
-    },
-    { dependsOn: 'document' }
-  );
-
   if (!activeGroup) return null;
 
+  const reason =
+    typeof activeGroup.data?.reason === 'string'
+      ? activeGroup.data.reason
+      : null;
+
   const authorName =
-    members.find((m) => m.actorId === activeGroup.authorId)?.name ??
-    activeGroup.authorId;
+    members.find((m) => m.actorId === activeGroup.author)?.name ??
+    activeGroup.author;
   const decide = (action: 'accept' | 'reject') => {
-    authoredDecide(editor, {
-      action,
-      groups: [activeGroup],
-    });
+    if (action === 'accept') {
+      authoredAccept(editor, activeGroup.id);
+    } else {
+      authoredReject(editor, activeGroup.id);
+    }
   };
 
   return (
@@ -1937,8 +1955,8 @@ export function DocumentExportButton({
   const decision = evaluateDocExport({ access, format: 'plain-text', policy });
 
   const download = () => {
-    const text = childrenGet(editor)
-      .map((node) => nodeText(node))
+    const text = valueOf(editor)
+      .children.map((node) => nodeText(node))
       .join('\n\n');
     const href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     Object.assign(document.createElement('a'), {
@@ -1983,14 +2001,6 @@ export interface CompareDocument {
   title: string;
 }
 
-const IMPORT_FAILURES: Readonly<Record<string, string>> = {
-  blocked:
-    'Decide the pending suggestions in this document first, then try again.',
-  invalid: 'This comparison cannot be applied to the current document.',
-  stale: 'The document changed while comparing. Try again.',
-  unavailable: 'Suggestions need a signed-in author.',
-};
-
 /**
  * Previews a workspace document against the active document and inserts the
  * difference as tracked suggestions. Render it inside the target `EditorRoot`.
@@ -2007,12 +2017,12 @@ export function TwoDocCompareDialog({
   open: boolean;
   orgCeiling?: DocShareOrgCeiling;
   /** Render plugins for the preview; omit live sync kits. */
-  plugins?: readonly PluginReference[];
-  sources: ReadonlyArray<CompareDocument & { value: Value }>;
+  plugins?: readonly Plugin[];
+  sources: ReadonlyArray<CompareDocument & { value: readonly NodeJSON[] }>;
   target: CompareDocument;
 }) {
   const editor = useEditor();
-  const targetValue = useEditorSelector((current) => valueGet(current), {
+  const targetValue = useEditorSelector((current) => valueOf(current), {
     dependsOn: 'document',
   });
   const [sourceId, setSourceId] = React.useState(sources[0]?.docId ?? '');
@@ -2051,27 +2061,22 @@ export function TwoDocCompareDialog({
       : propose
     : preview;
 
-  const insert = async () => {
+  const insert = () => {
     setPending(true);
     setFailure(null);
     try {
       if (!hasPlugin(editor, AuthoredPlugin)) {
         throw new Error('This editor does not have suggestions enabled.');
       }
-      const comparison = await compare({
-        after: source.value,
-        before: valueGet(editor),
-        schema: editor.state.schema,
-      });
-      const result = authoredProposeComparison(editor, { comparison });
-      if (result.status === 'applied') {
-        onOpenChange(false);
-      } else if ('reason' in result) {
-        setFailure(
-          `${IMPORT_FAILURES[result.status]} (${result.status}: ${result.reason})`
-        );
-      } else {
+      const before = JSON.stringify(valueOf(editor).children);
+      const after = JSON.stringify(source.value);
+      if (before === after) {
         setFailure('This document already matches the source.');
+      } else {
+        authoredPropose(editor, (tx) => {
+          rewriteContent(tx, source.value);
+        });
+        onOpenChange(false);
       }
     } catch (error) {
       setFailure(
@@ -2154,7 +2159,7 @@ export function TwoDocCompareDialog({
           </Button>
           <Button
             disabled={!propose.allowed || pending}
-            onClick={() => void insert()}
+            onClick={() => insert()}
           >
             Insert as suggestions
           </Button>

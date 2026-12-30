@@ -25,30 +25,32 @@ Node 安全的 `@platejs/test` 根入口提供无头 fixture 和 JSX 测试构�
 import { PlateView } from "platejs/react";
 import { browserHandle } from "platejs/test";
 
-<PlateView inspect={browserHandle} />
+<PlateView
+  onMount={(mounted) => {
+    if (mounted) browserHandle(mounted);
+  }}
+/>;
 ```
 
-`PlateView` 也接受此属性。要检查测试应用中的所有编辑器，请用 `platejs/react` 导出的 `<EditorInspectorContext.Provider value={browserHandle}>` 包裹应用。直接挂载 DOM 时，请使用 `mountEditor(host, editor, { inspect: browserHandle })`。
+`PlateView` 也接受此属性。直接挂载 DOM 时，请使用 `mountEditor(host, editor, { inspect: browserHandle })`。
 
 每个 Playwright 项目都会指定剪贴板粘贴辅助函数如何投递粘贴操作。`'native'` 会写入剪贴板并按下粘贴快捷键，`'event'` 会派发合成的 paste 事件，而 `'handle'` 则作为带标签的替代方式直接调用编辑器。当所选传输方式未能应用粘贴时，粘贴操作即告失败。
 
 ```ts
-import type { BrowserTestOptions } from "@platejs/test/playwright";
 import { defineConfig, devices } from "@playwright/test";
 
-export default defineConfig<BrowserTestOptions>({
+export default defineConfig({
   projects: [
     {
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
-        clipboardTransport: "native",
         permissions: ["clipboard-read", "clipboard-write"],
       },
     },
     {
       name: "webkit",
-      use: { ...devices["Desktop Safari"], clipboardTransport: "event" },
+      use: { ...devices["Desktop Safari"] },
     },
   ],
 });
@@ -57,19 +59,17 @@ export default defineConfig<BrowserTestOptions>({
 ## 第一个测试
 
 ```ts
-import { expect, openExample, test } from "@platejs/test/playwright";
+import { expect, test } from "@playwright/test";
 
 test("types through the Browser path", async ({ page }) => {
-  const editor = await openExample(page, "plaintext", {
-    ready: { editor: "visible" },
-  });
+  await page.goto("/editor");
+  const editable = page.locator('[contenteditable="true"]').first();
 
-  await editor.focus();
-  await editor.type("Hello from @platejs/test");
+  await editable.waitFor({ state: "visible" });
+  await editable.click();
+  await page.keyboard.type("Hello from Playwright");
 
-  await editor.assert.text("Hello from @platejs/test");
-  await editor.assert.noDoubleSelectionHighlight();
-  expect(await editor.get.selectedText()).toBe("");
+  await expect(editable).toContainText("Hello from Playwright");
 });
 ```
 
@@ -115,11 +115,12 @@ test("types through the Browser path", async ({ page }) => {
 当测试需要定位可编辑区域或按路径检查已渲染节点时，可以使用底层辅助函数。编辑器操作保留在经过筛选的测试套件接口上，从而避免易变的浏览器句柄方法名成为公共 API。
 
 ```ts
-import {
-  getBrowserEditable,
-  locateBrowserBlock,
-  locateBrowserText,
-} from "@platejs/test/playwright";
+import { expect, type Page } from "@playwright/test";
+
+export function getEditorLocator(page: Page) {
+  return page.locator('[contenteditable="true"]').first();
+}
+export { expect };
 ```
 
 | 辅助函数 | 用途 |

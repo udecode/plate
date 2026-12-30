@@ -76,7 +76,8 @@ S3 配方使用 `FILES_S3_BUCKET` 和 `FILES_S3_REGION`，凭证由 AWS 凭证�
 ```tsx
 import { createFilesClient } from 'files-sdk/client';
 import { UploadPlugin } from 'platejs/upload';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import { UploadElement } from '@/components/editor/upload';
 import { MediaKit } from '@/components/editor/media';
@@ -112,7 +113,7 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
                     return url.href;
                   },
                 } }),
-          nodeView({ component: UploadElement, hydrate: 'eager', type: UploadPlugin.key })
+          nodeView({ component: UploadElement, type: UploadPlugin.key }),
     ],
   });
 }
@@ -134,15 +135,33 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
 ## 提交、重试和查看任务
 
 ```tsx
-import { getPluginStore } from 'platejs';
+import {
+  type Editor,
+  getPluginStore,
+  type NodeKey,
+} from 'platejs';
+import {
+  uploadCancel,
+  uploadFitsAfter,
+  UploadPlugin,
+  uploadRetry,
+  uploadSubmit,
+} from 'platejs/upload';
 
-uploadSubmit(editor, files, { after: blockKey });
-uploadSubmit(editor, files, { kind: 'image' });
-uploadSubmit(editor, files, { slot: draftKey });
-uploadRetry(editor, draftKey);
-uploadCancel(editor, draftKey);
-getPluginStore(editor, UploadPlugin).get('accept', 'image');
-uploadFitsAfter(editor, draftKey);
+export function manageUploads(
+  editor: Editor,
+  files: FileList | File[],
+  blockKey: NodeKey,
+  draftKey: NodeKey
+) {
+  uploadSubmit(editor, files, { after: blockKey });
+  uploadSubmit(editor, files, { kind: 'image' });
+  uploadSubmit(editor, files, { slot: draftKey });
+  uploadRetry(editor, draftKey);
+  uploadCancel(editor, draftKey);
+  getPluginStore(editor, UploadPlugin).get('rules');
+  uploadFitsAfter(editor, draftKey);
+}
 ```
 
 `submit` 接受 `File[]` 或 `FileList`。它在修改文档前验证整个批次，在提交后
@@ -161,19 +180,26 @@ uploadFitsAfter(editor, draftKey);
 `submit` 把草稿作为块插入。如果容器要把每个草稿包在自己的元素中，例如图库卡片或白板的[图片图形](/cn/docs/board#图片文件)，就由容器自己插入草稿。在同一次更新中，先用 `admit` 检查批次，插入它返回的草稿，再用 `fill` 指明每个文件的草稿：
 
 ```ts
-import { blocksInsert } from 'platejs';
-import { uploadAdmit, UploadPlugin } from 'platejs/upload';
+import { allBlocks, insertBlocks, point, type Editor } from 'platejs';
+import { uploadAdmit } from 'platejs/upload';
 
-editor.update((tx) => {
-  const batch = uploadAdmit(tx, files, { kind: 'image' });
+export function insertImageCards(editor: Editor, files: FileList | File[]) {
+  editor.update((tx) => {
+    const batch = uploadAdmit(tx, files, { kind: 'image' });
 
-  if (!batch || 'failure' in batch) return;
+    if (!batch || 'failure' in batch) return;
 
-  blocksInsert(tx, batch.drafts.map((draft) => ({ children: [draft], type: 'card' })), { at: [0] });
-  batch.fill(
-    batch.drafts.flatMap((_draft, index) => tx.key([index, 0]) ?? [])
-  );
-});
+    insertBlocks(
+      tx,
+      batch.drafts.map((draft) => ({ children: [draft], type: 'card' })),
+      point(0)
+    );
+    const blocks = allBlocks(tx);
+    batch.fill(
+      batch.drafts.flatMap((_draft, index) => blocks[index]?.key ?? [])
+    );
+  });
+}
 ```
 
 这里的 `card` 是你的应用中的一个元素，其内容接受一个 `image` 或 `upload` 元素。示例把每个草稿放进文档顶部的一张卡片，然后从草稿所在的位置读取它的 key。
@@ -208,8 +234,8 @@ React 版 `UploadPlugin` 会把拖入编辑器的文件放在指针所在区块�
 要保留上传、但拒绝拖入的文件，就否决文件的放置。否决需要 React 版 `UploadPlugin`：
 
 ```tsx
-import { definePlugin } from 'platejs/react';
-import { transferVeto } from 'platejs/core';
+import { definePlugin } from 'platejs';
+
 
 export const RefuseFileDropsPlugin = definePlugin({ key: 'refuseFileDrops', build() { return []; } });
 ```
@@ -218,26 +244,17 @@ export const RefuseFileDropsPlugin = definePlugin({ key: 'refuseFileDrops', buil
 插件处理器按插件顺序运行，第一个返回 `true` 的处理器会阻止后面的处理器：
 
 ```tsx
-import { domEventFacet, provide } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { definePlugin, provide, transferFacet } from 'platejs';
 
-const carriesFiles = (event: React.DragEvent) =>
-  event.dataTransfer.types.includes('Files');
-
-export const MyFileDropPlugin = definePlugin({ key: 'myFileDrop', build() { return [provide(domEventFacet, { on: {
-    dragOver: ({ event }) => {
-      if (!carriesFiles(event)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
-      return true;
-    },
-    drop: ({ event }) => {
-      if (!carriesFiles(event)) return;
-      event.preventDefault();
-      // 在这里处理 event.dataTransfer.files。
-      return true;
-    },
-  }, pluginKey: 'myFileDrop' })]; } });
+export const MyFileDropPlugin = definePlugin({
+  key: 'myFileDrop',
+  build: () => [
+    provide(transferFacet, {
+      allow: (operation) => operation !== 'drop',
+      pluginKey: 'myFileDrop',
+    }),
+  ],
+});
 ```
 
 ## 粘贴的图片
@@ -263,8 +280,9 @@ export const MyFileDropPlugin = definePlugin({ key: 'myFileDrop', build() { retu
 在本地优先或多文档工作区应用中，可将 `platejs/workspace` 中的 `createBlobUploadHandler` 直接用作 `UploadPlugin` 的 `upload` 处理函数。它会带实时字节进度和 `AbortSignal` 取消支持将浏览器 `File` 流式写入内容寻址 `BlobStore`，并在完成后的媒体节点中保存规范 `blob:<sha256>` URI，而不是临时的标签页对象 URL 或外部存储桶链接。超过 `BLOB_INLINE_THRESHOLD_BYTES`（`65_536` 字节）的二进制资源应保存在 Blob 存储中，而不是内联进 CRDT 文档。
 
 ```tsx title="blob-upload-editor.tsx" showLineNumbers
-import { createEditor, nodeView } from 'platejs/react';
-import { indexedDbStorageAdapter } from 'platejs/sync';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { browserStore } from 'platejs/sync';
 import { UploadPlugin } from 'platejs/upload';
 import {
   createBlobStore,
@@ -278,20 +296,21 @@ import { UploadElement } from '@/components/editor/upload';
 
 export function createLocalBlobEditor() {
   const store = createBlobStore({
-    storage: indexedDbStorageAdapter(),
+    storage: browserStore(),
   });
   const blobUrls = createBlobUrlCache(store);
 
   const editor = createEditor({
     plugins: [
       ...MediaKit,
-      UploadPlugin.configure({ initialState: {
-                  upload: createBlobUploadHandler(store, {
-                    maxBytes: 16 * 1024 * 1024,
-                    push: false,
-                  }),
-                } }),
-          nodeView({ component: UploadElement, hydrate: 'eager', type: UploadPlugin.key })
+      UploadPlugin.configure({
+        initialState: {
+          upload: createBlobUploadHandler(store, {
+            push: false,
+          }),
+        },
+      }),
+          nodeView({ component: UploadElement, type: UploadPlugin.key }),
     ],
   });
 

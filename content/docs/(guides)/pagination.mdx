@@ -33,7 +33,11 @@ the editable host.
 
 import {
   PaginationPlugin,
-  usePageLayout, paginationToggle } from 'platejs/pagination/react';
+} from 'platejs/pagination';
+import {
+  usePageLayout,
+  paginationToggle,
+} from 'platejs/pagination/react';
 import {
   PlateView,
   EditorRoot,
@@ -92,15 +96,17 @@ headers, and footers:
 ```tsx title="pagination-kit.tsx" showLineNumbers
 import {
   PaginationContent,
-  PaginationPlugin,
 } from 'platejs/pagination/react';
+import {
+  PaginationPlugin,
+} from 'platejs/pagination';
 import { provide, slotFacet } from 'platejs';
-import type { WrapContentProps } from 'platejs/react';
+import type { SlotProps } from 'platejs/react';
 
 export const PaginationKit = [
   PaginationPlugin,
   provide(slotFacet, {
-    component: (props: WrapContentProps) => (
+    component: (props: SlotProps) => (
       <PaginationContent
         {...props}
         renderFooter={({ page, pageCount, sectionIndex, sectionPageIndex }) => (
@@ -292,10 +298,10 @@ instead of mounting eager React components for every block:
    `nodeView({ type, component, spec, hydrate: 'viewport' | 'interact' })`, and
    reserve `hydrate: 'eager'` for always-interactive widgets (see
    [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier)).
-3. **DOM windowing:** pair `features={[hiddenBoundaries()]}` with
+3. **DOM windowing:** pair `features={[EditorRoot()]}` with
    `virtualized={{ threshold: 500, estimatedBlockSize: 32, overscan: 4 }}` on
    bare `<PlateView>` (copied Plate UI `<Editor>` already includes
-   `hiddenBoundaries()`) so small documents mount whole while 500+ block paged
+   `EditorRoot()`) so small documents mount whole while 500+ block paged
    documents window off-screen DOM cleanly with `PaginationPlugin` (do not
    combine `features={[virtualized()]}` with `threshold`, because
    `virtualized()` forces virtualization on for all block counts; see
@@ -306,24 +312,31 @@ instead of mounting eager React components for every block:
 ```tsx title="large-paged-editor.tsx" showLineNumbers
 'use client';
 
-import type { Value } from 'platejs';
-import { PaginationPlugin } from 'platejs/pagination/react';
+import {
+  type DocumentJSON,
+  ParagraphPlugin,
+  domElementSpecFacet,
+  draw,
+  provide,
+} from 'platejs';
+import { PaginationPlugin } from 'platejs/pagination';
 import {
   EditorRoot,
-  ParagraphPlugin,
   PlateView,
-  hiddenBoundaries,
-  nodeView,
   useCreateEditor,
 } from 'platejs/react';
 
-export function LargePagedEditor({ initialValue }: { initialValue: Value }) {
+export function LargePagedEditor({
+  initialValue,
+}: {
+  initialValue: DocumentJSON;
+}) {
   const editor = useCreateEditor({
     initialValue,
     plugins: [
       ParagraphPlugin,
-      nodeView({
-        spec: () => ({ className: 'my-1 leading-7', tag: 'p' }),
+      provide(domElementSpecFacet, {
+        renderer: () => draw({ className: 'my-1 leading-7', tag: 'p' }),
         type: ParagraphPlugin.key,
       }),
       PaginationPlugin.configure({
@@ -339,12 +352,10 @@ export function LargePagedEditor({ initialValue }: { initialValue: Value }) {
   return (
     <EditorRoot editor={editor}>
       <PlateView
-        features={[hiddenBoundaries()]}
         style={{ height: 720, overflowY: 'auto' }}
-        virtualized={{
-          estimatedBlockSize: 32,
+        virtual={{
+          estimate: 32,
           overscan: 4,
-          threshold: 500,
         }}
       />
     </EditorRoot>

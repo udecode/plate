@@ -1,17 +1,15 @@
 import {
   definePlugin,
-  defineRecordSet,
-  type EditorJsonValue,
-  property,
+  type Json,
+  type NodeJSON,
   type Reader,
   recordDelete,
-  recordEntries,
   recordGet,
   recordPatch,
   recordSet,
-  schemaContribution,
+  recordSetSchema,
   type Transaction,
-  type Value,
+  valueOf,
 } from 'platejs';
 import {
   type Cell,
@@ -34,39 +32,15 @@ import {
 export const SHEET_DATABASE_RECORD_SET = 'sheet-database';
 export const DEFAULT_SHEET_DATABASE_ID = 'pilot-pipeline';
 
-export const sheetDatabaseRecordSet = defineRecordSet(
-  SHEET_DATABASE_RECORD_SET,
-  {
-    fields: {
-      cells: property.json(),
-      createdAt: property.number(),
-      databaseId: property.string(),
-      formulas: property.json(),
-      kind: property.enum(['meta', 'row'] as const),
-      notes: property.string(),
-      order: property.number(),
-      people: property.json(),
-      properties: property.json(),
-      templates: property.json(),
-      title: property.string(),
-      updatedAt: property.number(),
-      views: property.json(),
-    },
-    mutable: true,
-    scope: 'document',
-    unknownFields: 'reject',
-  }
-);
+export const sheetDatabaseRecordSet = SHEET_DATABASE_RECORD_SET;
 
 /** Headless plugin owning the synced Sheets database record set; shared by the client editor and the room server. */
 export const BaseSheetDatabasePlugin = definePlugin({
   key: 'sheetDatabase',
   build() {
     return [
-      schemaContribution(
-        {
-          records: { [SHEET_DATABASE_RECORD_SET]: sheetDatabaseRecordSet },
-        },
+      ...recordSetSchema(
+        { names: [SHEET_DATABASE_RECORD_SET] },
         'sheetDatabase'
       ),
     ];
@@ -105,7 +79,7 @@ const ledgerRow = (...texts: string[]) => ({
 });
 
 /** Seed document: exact-decimal pricing ledger followed by the synced pipeline database block. */
-export function createInitialSheetDocument(): Value {
+export function createInitialSheetDocument(): readonly NodeJSON[] {
   return [
     {
       children: [{ text: 'Q4 Pricing & Capacity Model' }],
@@ -612,7 +586,9 @@ export function readSheetDatabase(
   const properties = parsedProperties.value;
 
   const notes: Record<string, string> = {};
-  const rows = recordEntries(records, sheetDatabaseRecordSet)
+  const sheetRecords =
+    valueOf(records).records?.[SHEET_DATABASE_RECORD_SET] ?? {};
+  const rows = Object.entries(sheetRecords)
     .flatMap(([id, rawRecord]) => {
       const record = rawRecord as Record<string, any>;
       const prefix = `${databaseId}:`;
@@ -628,7 +604,7 @@ export function readSheetDatabase(
         title: record.title || null,
         updatedAt: new Date(record.updatedAt ?? 0),
       };
-      return [{ order: record.order ?? 0, row }];
+      return [{ order: Number(record.order ?? 0), row }];
     })
     .sort((a, b) => a.order - b.order || a.row.id.localeCompare(b.row.id))
     .map(({ row }) => row);
@@ -656,7 +632,7 @@ export const readSheetDatabaseFromEditor = (
   databaseId = DEFAULT_SHEET_DATABASE_ID
 ) => readSheetDatabase(host, databaseId);
 
-const toJson = (value: unknown): EditorJsonValue => {
+const toJson = (value: unknown): Json => {
   if (
     value === null ||
     typeof value === 'string' ||
@@ -698,7 +674,7 @@ export function writeSheetDatabaseState(
     ),
   }));
 
-  const upsert = (id: string, next: Record<string, EditorJsonValue>) => {
+  const upsert = (id: string, next: Record<string, Json>) => {
     const current = recordGet(tx, sheetDatabaseRecordSet, id);
     if (!current) {
       recordSet(tx, SHEET_DATABASE_RECORD_SET, id, next);
@@ -711,7 +687,7 @@ export function writeSheetDatabaseState(
       )
     );
     if (Object.keys(set).length > 0) {
-      recordPatch(tx, SHEET_DATABASE_RECORD_SET, id, { set });
+      recordPatch(tx, SHEET_DATABASE_RECORD_SET, id, set);
     }
   };
 
@@ -745,7 +721,9 @@ export function writeSheetDatabaseState(
     });
   });
 
-  for (const [id, rawRecord] of recordEntries(tx, sheetDatabaseRecordSet)) {
+  for (const [id, rawRecord] of Object.entries(
+    valueOf(tx).records?.[sheetDatabaseRecordSet] ?? {}
+  )) {
     const record = rawRecord as Record<string, any>;
     if (
       record.kind === 'row' &&

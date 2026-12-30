@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowDownToLineIcon, Columns2Icon, FileTextIcon } from 'lucide-react';
-import { MentionPlugin, provide, slotFacet } from 'platejs';
+import { MentionPlugin } from 'platejs';
 import {
   type BuildingBlockDefinition,
   BUILTIN_BUILDING_BLOCKS,
@@ -10,10 +10,11 @@ import {
   type FormatComposerDockMode,
 } from 'platejs/labs/format-blocks';
 import {
-  type EditableSiblingProps,
   EditorRoot,
-  useCreateEditor,
   nodeView,
+  slotView,
+  type SlotProps,
+  useCreateEditor,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -67,7 +68,7 @@ const BlocksContext = React.createContext<readonly BuildingBlockDefinition[]>(
 );
 
 // `@dropdown` inserts a status pill; `@meeting` or `@decision` inserts a block.
-function FormatMentionCombobox(props: EditableSiblingProps) {
+function FormatMentionCombobox(props: SlotProps) {
   const blocks = React.useContext(BlocksContext);
   const sources = React.useMemo(
     () => [
@@ -90,14 +91,9 @@ const FORMAT_PLUGINS = [
   MentionPlugin,
   nodeView({
     component: MentionElement,
-    hydrate: 'eager',
     type: MentionPlugin.key,
   }),
-  provide(slotFacet, {
-    component: FormatMentionCombobox,
-    name: 'afterEditable',
-    pluginKey: MentionPlugin.key,
-  }),
+  slotView('afterEditable', FormatMentionCombobox),
 ];
 
 const CONCISE_EDITS: ReadonlyArray<readonly [RegExp, string]> = [

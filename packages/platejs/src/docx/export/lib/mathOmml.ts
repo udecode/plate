@@ -10,7 +10,7 @@ import {
   XMLNS_NAMESPACE,
   xmlTextContent,
 } from '../../internal/xmlTree';
-import type { DocxExportOptions } from './exportTypes';
+import type { DocxExportOptions } from './exportDocx';
 
 const MATH_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
 class UnsupportedMathError extends Error {

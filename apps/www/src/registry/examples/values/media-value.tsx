@@ -1,4 +1,4 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 
 export const imageValue = {
   children: [
@@ -137,7 +137,7 @@ export const mediaPlaceholderValue = {
   ],
 };
 
-export const mediaValue: EditorDocumentValue = {
+export const mediaValue: DocumentJSON = {
   children: [
     ...imageValue.children,
     ...mediaPlaceholderValue.children,

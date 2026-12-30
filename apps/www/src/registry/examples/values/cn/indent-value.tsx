@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const indentValue: Value = (
+export const indentValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>主服务协议</hheading>
     <hp>2027 年 3 月 2 日生效 · 青梧设计工作室与禾屿咖啡有限公司</hp>

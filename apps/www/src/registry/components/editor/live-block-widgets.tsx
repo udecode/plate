@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import type { Editor } from 'platejs';
-import { hasPlugin, nodesById } from 'platejs';
+import { byId, hasPlugin } from 'platejs';
 import { BoardPlugin } from 'platejs/labs/board';
 import {
   explainerChartPointsToProjection,
@@ -306,7 +306,7 @@ function DiagramBoardActions({
   const { store } = React.useContext(LiveBlockRuntimeContext);
   const boardFound = useEditorSelector(
     (current) =>
-      hasPlugin(current, BoardPlugin) && nodesById(current, boardId) !== null
+      hasPlugin(current, BoardPlugin) && byId(current, boardId) !== null
   );
 
   if (!canEdit || !boardFound) return null;

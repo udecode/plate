@@ -164,12 +164,9 @@ export const strikeWord = (
     );
 
     if (runs.length > 0) {
-      const multiLine =
-        new Set(runs.map((run) => lineOfOffset(copy.lines, run.start))).size >
-        1;
       const bandXForLine = (lineIndex: number): readonly [number, number] => {
         const line = copy.lines[lineIndex];
-        if (!multiLine || !line) return [relMinX, relMaxX];
+        if (!line) return [relMinX, relMaxX];
         let lo = Number.POSITIVE_INFINITY;
         let hi = Number.NEGATIVE_INFINITY;
         for (const [sx, sy] of mark.samples) {
@@ -183,7 +180,7 @@ export const strikeWord = (
             if (lx > hi) hi = lx;
           }
         }
-        return Number.isFinite(lo) ? [lo, hi] : [relMinX, relMaxX];
+        return Number.isFinite(lo) ? [lo, hi] : [0, 0];
       };
 
       let matchedRun = false;
@@ -212,6 +209,7 @@ export const strikeWord = (
           if (lineIndex === directLineIndex) touchesDirectLine = true;
           const [bandMinX, bandMaxX] = bandXForLine(lineIndex);
           const line = copy.lines[lineIndex];
+          if (bandMaxX <= bandMinX && copy.lines.length > 1) continue;
 
           wordWidth += Math.max(0, segRight - segLeft);
           pxOverlap += Math.max(

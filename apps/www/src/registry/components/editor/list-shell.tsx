@@ -6,15 +6,14 @@ import {
   type Editor,
   type ElementNode,
   hasPlugin,
-  injectFacet,
+  inject,
   listMarker,
   ListPlugin,
   type ListType,
-  type Path,
+  type NodeKey,
   pluginElementType,
   PLUGINS,
-  provide,
-  slotFacet,
+  wrapNode,
 } from 'platejs';
 import { ImagePlugin } from 'platejs/media';
 import { UploadPlugin } from 'platejs/upload';
@@ -22,29 +21,21 @@ import type * as React from 'react';
 
 import { BaseIndentKit } from './indent-config';
 
-type ListWrapper = (props: {
+type ListWrapperProps = {
   readonly attributes?: Readonly<Record<string, unknown>>;
-  readonly children?: React.ReactNode;
+  readonly children?: unknown;
   readonly className?: string;
   readonly editor: Editor;
   readonly element: ElementNode & {
     readonly listStyle?: string;
     readonly listType?: ListType;
   };
-  readonly path: Path;
-}) =>
-  | ((props: {
-      readonly attributes?: Readonly<Record<string, unknown>>;
-      readonly children?: React.ReactNode;
-      readonly className?: string;
-      readonly editor: Editor;
-      readonly element: ElementNode & {
-        readonly listStyle?: string;
-        readonly listType?: ListType;
-      };
-      readonly path: Path;
-    }) => React.ReactNode)
-  | undefined;
+  readonly nodeKey?: NodeKey;
+};
+
+type ListWrapper = (
+  props: ListWrapperProps
+) => ((props: ListWrapperProps) => React.ReactNode) | undefined;
 
 const getMarkerOverflowPx = (
   label: string | undefined,
@@ -80,7 +71,9 @@ export function createBlockListStatic(
     }
 
     return function BlockListStaticWrapper(innerProps) {
-      const marker = listMarker(innerProps.editor, innerProps.path);
+      const marker = innerProps.nodeKey
+        ? listMarker(innerProps.editor, innerProps.nodeKey)
+        : undefined;
       const listStart = listType === 'numbered' ? marker?.ordinal : undefined;
 
       return (
@@ -101,7 +94,7 @@ export function createBlockListStatic(
 export const BlockListStatic: ListWrapper = createBlockListStatic();
 
 function List(
-  props: Parameters<NonNullable<ReturnType<ListWrapper>>>[0] & {
+  props: ListWrapperProps & {
     checkmark?: React.ReactNode;
     listMarkerLabel?: string;
     listMarkerStyle?: string;
@@ -129,7 +122,9 @@ function List(
   return (
     <InnerList
       className="relative m-0 p-0"
-      data-editor-html-list-id={props.element.listId ?? ''}
+      data-editor-html-list-id={
+        typeof props.element.listId === 'string' ? props.element.listId : ''
+      }
       data-editor-html-list-levels={
         props.element.listLevels
           ? JSON.stringify(props.element.listLevels)
@@ -148,15 +143,30 @@ function List(
         data-editor-html-checked={
           isTask ? String(props.element.checked === true) : undefined
         }
-        data-editor-html-indent={props.element.indent}
-        data-editor-html-list-id={props.element.listId ?? ''}
+        data-editor-html-indent={
+          typeof props.element.indent === 'number'
+            ? props.element.indent
+            : undefined
+        }
+        data-editor-html-list-id={
+          typeof props.element.listId === 'string' ? props.element.listId : ''
+        }
         data-editor-html-list-levels={
           props.element.listLevels
             ? JSON.stringify(props.element.listLevels)
             : undefined
         }
-        data-editor-html-list-restart={props.element.listRestart}
-        data-editor-html-list-start={props.element.listStart}
+        data-editor-html-list-restart={
+          typeof props.element.listRestart === 'number' ||
+          typeof props.element.listRestart === 'boolean'
+            ? String(props.element.listRestart)
+            : undefined
+        }
+        data-editor-html-list-start={
+          typeof props.element.listStart === 'number'
+            ? props.element.listStart
+            : undefined
+        }
         data-editor-html-list-style={listStyle}
         data-editor-html-list-type={listType}
         className={
@@ -171,14 +181,14 @@ function List(
         }
       >
         {isTask && <TodoMarkerStatic {...props} />}
-        {props.children}
+        {props.children as React.ReactNode}
       </li>
     </InnerList>
   );
 }
 
 function TodoMarkerStatic(
-  props: Parameters<NonNullable<ReturnType<ListWrapper>>>[0] & {
+  props: ListWrapperProps & {
     checkmark?: React.ReactNode;
     listStart?: number;
     listStyle?: string;
@@ -229,63 +239,28 @@ export function createBaseListKit(checkmark?: React.ReactNode) {
     PLUGINS.image,
     PLUGINS.upload,
   ];
+  const rootBulletTargets = [PLUGINS.details, PLUGINS.image, PLUGINS.upload];
 
   return [
     ...BaseIndentKit,
     ListPlugin.configure({
       targetPlugins,
     }),
-    provide(injectFacet, {
-      inject: {
-        isElement: true,
-        nodeProps: {
-          nodeKey: 'listType',
-          query: ({
-            editor,
-            nodeProps,
-          }: {
-            editor: Editor;
-            nodeProps: { readonly element?: ElementNode };
-          }) =>
-            !!nodeProps.element && drawsBulletOnRoot(editor, nodeProps.element),
-          transformProps: ({
-            editor,
-            element,
-            path,
-            props,
-          }: {
-            editor: Editor;
-            element?: ElementNode;
-            path?: Path;
-            props: Readonly<Record<string, unknown>> & {
-              readonly style?: Readonly<Record<string, unknown>>;
-            };
-          }) => {
-            const marker = element
-              ? listMarker(editor, path ?? element)
-              : undefined;
-
-            return {
-              ...props,
-              'data-list-marker': marker?.label,
-              role: 'listitem',
-              style: {
-                ...props.style,
-                display: 'list-item',
-                listStyleType: marker?.cssStyle ?? element?.listStyle,
-              },
-            };
-          },
+    wrapNode(createBlockListStatic(checkmark), {
+      key: 'list',
+      targets: targetPlugins,
+    }),
+    inject((node) => {
+      if (node.listType !== 'bulleted') return null;
+      return {
+        attrs: { role: 'listitem' },
+        style: {
+          display: 'list-item',
+          listStyleType:
+            typeof node.listStyle === 'string' ? node.listStyle : undefined,
         },
-      },
-      pluginKey: ListPlugin.key,
-      targetPlugins,
-    }),
-    provide(slotFacet, {
-      component: createBlockListStatic(checkmark),
-      name: 'wrapNodeChildren',
-      pluginKey: ListPlugin.key,
-    }),
+      };
+    }, rootBulletTargets),
   ];
 }
 

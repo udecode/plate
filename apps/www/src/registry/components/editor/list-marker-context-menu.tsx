@@ -3,24 +3,28 @@
 import { cn } from 'cn';
 import { RefreshCwIcon, RotateCcwIcon } from 'lucide-react';
 import {
-  type ListType,
-  isElementNode,
-  focusEditor,
-  getEditableElement,
-  pointsStart,
-  resolveNode,
-  resolveWindow,
-  selectionIntersects,
-  selectionNodeMode,
-  selectionSet,
+  type Block,
+  blockOf,
+  ends,
+  hasPlugin,
   listContinue,
+  ListPlugin,
   listRestart,
   listSet,
-  hasPlugin,
+  type ListType,
+  point,
+  rangeOf,
+  select,
+  selectionOf,
 } from 'platejs';
 import {
+  focusEditor,
+  getEditableElement,
+  mountedOf,
+  resolveWindow,
+} from 'platejs/dom';
+import {
   type Editor,
-  ListPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
@@ -52,8 +56,8 @@ import {
 } from '@/registry/components/editor/tooltip';
 
 type MarkerHit = Readonly<{
+  block: Block;
   listType: Exclude<ListType, 'task'>;
-  node: ReturnType<typeof resolveNode>;
 }>;
 
 const isPointInListMarker = (
@@ -124,11 +128,17 @@ const resolveListMarkerHit = (
   if (!target || !editable.contains(target)) return null;
   if (target.closest('[data-editor="true"]') !== editable) return null;
 
+  const mounted = mountedOf(editor);
+  if (!mounted) return null;
+
   const tryBlock = (blockEl: HTMLElement): MarkerHit | null => {
-    const node = resolveNode(editor, blockEl);
+    const pt = mounted.view.fromDOM(blockEl, 0, 1);
+    const block = pt ? blockOf(editor, pt) : null;
+    const node = block?.node;
 
     if (
-      !isElementNode(node) ||
+      !block ||
+      !node ||
       (node.listType !== 'bulleted' && node.listType !== 'numbered')
     ) {
       return null;
@@ -146,7 +156,7 @@ const resolveListMarkerHit = (
       return null;
     }
 
-    return { listType: node.listType, node };
+    return { block, listType: node.listType };
   };
 
   const direct = target.closest<HTMLElement>('[data-editor-node="element"]');
@@ -259,7 +269,7 @@ function ListMarkerContextMenuBody({
                     disabled={readOnly}
                     type="button"
                     onClick={() => {
-                      if (editor.state.readOnly) return;
+                      if (editor.readOnly) return;
 
                       listSet(editor, {
                         style: item.value,
@@ -292,7 +302,7 @@ function ListMarkerContextMenuBody({
         label={listType === 'bulleted' ? 'Bullet presets' : 'Numbering presets'}
         presets={listType === 'bulleted' ? BULLETED_PRESETS : NUMBERED_PRESETS}
         onSelect={(preset) => {
-          if (editor.state.readOnly) return;
+          if (editor.readOnly) return;
 
           listSet(editor, {
             levels: preset.levels,
@@ -313,7 +323,7 @@ function ListMarkerContextMenuBody({
               role="menuitem"
               type="button"
               onClick={() => {
-                if (editor.state.readOnly) return;
+                if (editor.readOnly) return;
 
                 listRestart(editor);
                 onClose(true);
@@ -328,7 +338,7 @@ function ListMarkerContextMenuBody({
               role="menuitem"
               type="button"
               onClick={() => {
-                if (editor.state.readOnly) return;
+                if (editor.readOnly) return;
 
                 listContinue(editor);
                 onClose(true);
@@ -371,7 +381,7 @@ export function ListMarkerContextMenu() {
     if (!doc) return undefined;
 
     const resolveHit = (event: MouseEvent) => {
-      if (editor.state.readOnly || !hasPlugin(editor, ListPlugin)) {
+      if (editor.readOnly || !hasPlugin(editor, ListPlugin)) {
         return null;
       }
 
@@ -387,7 +397,7 @@ export function ListMarkerContextMenu() {
 
       const hit = resolveHit(event);
 
-      if (!hit || !isElementNode(hit.node)) return;
+      if (!hit) return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -396,22 +406,24 @@ export function ListMarkerContextMenu() {
     const handleContextMenu = (event: MouseEvent) => {
       const hit = resolveHit(event);
 
-      if (!hit || !isElementNode(hit.node)) return;
+      if (!hit) return;
 
       event.preventDefault();
       event.stopPropagation();
 
-      if (
-        selectionNodeMode(editor) !== null ||
-        !selectionIntersects(editor, hit.node)
-      ) {
-        const point = pointsStart(editor, hit.node);
+      const sel = selectionOf(editor);
+      const range = rangeOf(sel);
+      const intersects =
+        sel?.kind !== 'node' &&
+        range !== null &&
+        range.anchor.root === hit.block.root &&
+        ends(range).from <= hit.block.end &&
+        ends(range).to >= hit.block.start;
 
-        if (point && !editor.state.readOnly) {
-          editor.update((tx) => {
-            selectionSet(tx, point);
-          });
-        }
+      if (!intersects && !editor.readOnly) {
+        editor.update((tx) => {
+          select(tx, point(hit.block.start, hit.block.root));
+        });
       }
 
       setMenuState({

@@ -27,19 +27,26 @@ npx shadcn@latest add @plate/diff @plate/merge-view
 向 `compare` 传入 `before`、`after` 以及编辑器编译后的 `schema`：
 
 ```ts
-import { compare } from "platejs/diff";
+import { type DocumentJSON, type Editor, facet, schemaFacet } from 'platejs';
+import { compare } from 'platejs/diff';
 
-const comparison = await compare({
-  before: previousDocument,
-  after: nextDocument,
-  identity: "authoritative",
-  schema: editor.state.schema,
-});
+export async function compareRevisions(
+  editor: Editor,
+  previousDocument: DocumentJSON,
+  nextDocument: DocumentJSON
+) {
+  return compare({
+    before: previousDocument,
+    after: nextDocument,
+    identity: 'authoritative',
+    schema: facet(editor.state, schemaFacet),
+  });
+}
 ```
 
 返回的每个 `Comparison` 包含：
 
-- `change`：从 `before` 到 `after` 的规范 `DocumentChange`。
+- `change`：从 `before` 到 `after` 的规范 `Change`。
 - `changes`：分组后的 `ComparedChange` 条目，包含范围、对应关系、效果以及 `requiredChangeIds`。
 - `diagnostics`：诊断提示，例如 `ambiguous`、`coarse-replacement`、`unsupported-structure` 或 `work-limit`。
 - `before` 与 `after`：`ComparisonSnapshot` 值，持有经校验的文档、schema 标识与非内容信封指纹。
@@ -51,27 +58,40 @@ const comparison = await compare({
 使用 `prepareDiff` 编译不透明的 `PreparedDiff`，再无需安装 `AuthoredPlugin` 即可通过 `applyDiff` 在一次可撤销更新中提交：
 
 ```ts
-import { applyDiff, compare, prepareDiff } from "platejs/diff";
-import { valueGet } from 'platejs';
+import {
+  type DocumentJSON,
+  type Editor,
+  facet,
+  schemaFacet,
+  valueOf,
+} from 'platejs';
+import { applyDiff, compare, prepareDiff } from 'platejs/diff';
 
-const comparison = await compare({
-  before: valueGet(editor),
-  after: savedRevision,
-  identity: "authoritative",
-  schema: editor.state.schema,
-});
-
-const prepared = prepareDiff({
-  comparison,
-  groupIds: selectedGroupIds,
-  schema: editor.state.schema,
-});
-
-if (prepared.kind === "ready") {
-  const outcome = await applyDiff({
-    editor,
-    diff: prepared.diff,
+export async function restoreRevision(
+  editor: Editor,
+  savedRevision: DocumentJSON,
+  selectedGroupIds?: readonly string[]
+) {
+  const schema = facet(editor.state, schemaFacet);
+  const comparison = await compare({
+    before: valueOf(editor),
+    after: savedRevision,
+    identity: 'authoritative',
+    schema,
   });
+
+  const prepared = prepareDiff({
+    comparison,
+    groupIds: selectedGroupIds,
+    schema,
+  });
+
+  if (prepared.kind === 'ready') {
+    return applyDiff({
+      editor,
+      diff: prepared.diff,
+    });
+  }
 }
 ```
 
@@ -85,19 +105,32 @@ if (prepared.kind === "ready") {
 使用 `merge` 合并共同的 `base` 快照、实时 `current` 快照与 `incoming` 草稿（包括不含 ID 的 AI 或 Markdown 输出）：
 
 ```ts
-import { applyDiff, merge, type MergeResolution } from "platejs/diff";
-import { valueGet } from 'platejs';
+import {
+  type DocumentJSON,
+  type Editor,
+  facet,
+  schemaFacet,
+  valueOf,
+} from 'platejs';
+import { applyDiff, merge, type MergeResolution } from 'platejs/diff';
 
-const result = await merge({
-  base,
-  current: valueGet(editor),
-  incoming: aiDraft,
-  resolutions: selectedResolutions as readonly MergeResolution[],
-  schema: editor.state.schema,
-});
+export async function mergeIncomingDraft(
+  editor: Editor,
+  base: DocumentJSON,
+  aiDraft: DocumentJSON,
+  selectedResolutions: readonly MergeResolution[]
+) {
+  const result = await merge({
+    base,
+    current: valueOf(editor),
+    incoming: aiDraft,
+    resolutions: selectedResolutions,
+    schema: facet(editor.state, schemaFacet),
+  });
 
-if (result.kind === "ready") {
-  await applyDiff({ diff: result.diff, editor });
+  if (result.kind === 'ready') {
+    return applyDiff({ diff: result.diff, editor });
+  }
 }
 ```
 
@@ -108,7 +141,7 @@ if (result.kind === "ready") {
 ## 在直接差异与建议之间做选择
 
 - 当用户对比已保存快照或合并分叉草稿，并希望在一次可撤销步骤中直接应用结果时，使用 `platejs/diff`。
-- 当编辑必须作为带作者归属的审阅标记保留在文档中，用于多人协作接受或拒绝工作流时，使用 [Authored Changes](/cn/docs/authored-changes)（`authoredProposeComparison(editor, ...)`）和[建议](/cn/docs/suggestion)。
+- 当编辑必须作为带作者归属的审阅标记保留在文档中，用于多人协作接受或拒绝工作流时，使用 [Authored Changes](/cn/docs/authored-changes)（`authoredPropose(editor, ...)`）和[建议](/cn/docs/suggestion)。
 
 ## Pro 与 Business
 

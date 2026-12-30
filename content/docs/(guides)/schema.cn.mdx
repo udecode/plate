@@ -8,16 +8,25 @@ Plate 将已安装的插件与应用 Schema 编译为一份文档合约。该合
 ## 声明元素
 
 ```ts title="notice-plugin.ts" showLineNumbers
-import { createEditor, definePlugin, property, schema, schemaContribution } from 'platejs';
+import { createEditor, definePlugin, schemaContribution } from 'platejs';
 
-const NoticePlugin = definePlugin({ key: 'notice', build() { return [schemaContribution({
-    element: {
-      ...schema.element.textBlock({ ownsExit: true }),
-      properties: {
-        tone: property.enum(['info', 'warning'], { default: 'info' }),
+const NoticePlugin = definePlugin({
+  key: 'notice',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+          defaults: { tone: 'info' },
+          properties: {
+            tone: { kind: 'enum', values: ['info', 'warning'] },
+          },
+        },
       },
-    },
-  }, 'notice')]; } });
+      'notice'
+    ),
+  ],
+});
 
 const editor = createEditor({
   plugins: [NoticePlugin],
@@ -31,13 +40,14 @@ const editor = createEditor({
 插件元组提供词汇表。编辑器的 `schema` 选项负责 root 语法、覆写以及可选的持久化身份。
 
 ```ts
-const EditorSchema = {
-  root: schema.content.element(NoticePlugin, { min: 1 }),
-} as const;
+import { createEditor, defineEditorSchema } from 'platejs';
+
+const NoticeRootPlugin = defineEditorSchema('noticeRoot', {
+  root: 'notice+',
+});
 
 const editor = createEditor({
-  plugins: [NoticePlugin],
-  schema: EditorSchema,
+  plugins: [NoticePlugin, NoticeRootPlugin],
 });
 ```
 
@@ -74,22 +84,19 @@ const editor = createEditor({
 当第一个块必须具备特定类型与属性值时，使用 prefix。其余块遵循常规内容规则：
 
 ```ts
-import { HeadingPlugin, schema } from 'platejs';
-import { createEditor } from 'platejs/react';
+import {
+  createEditor,
+  defineEditorSchema,
+  HeadingPlugin,
+  ParagraphPlugin,
+} from 'platejs';
 
-const ArticleSchema = {
-  root: schema.content.prefix(
-    [{ element: HeadingPlugin, properties: { level: 1 } }],
-    schema.content.group('block', {
-      default: { type: 'paragraph' },
-      min: 1,
-    })
-  ),
-} as const;
+const ArticleRootPlugin = defineEditorSchema('articleRoot', {
+  root: 'heading block+',
+});
 
 const editor = createEditor({
-  plugins: [HeadingPlugin],
-  schema: ArticleSchema,
+  plugins: [ParagraphPlugin, HeadingPlugin, ArticleRootPlugin],
 });
 ```
 
@@ -113,22 +120,21 @@ const editor = createEditor({
 
 当编辑命令不得修改元素内部或其后代时，在元素声明上设置 `readOnly: true`。使用 `editor.state.schema.isReadOnly(element)` 查询编译后的标志。
 
-- **全祖先拒绝：** 文本输入、行与块换行（包括 `tx.break.exit`）、切片编辑、`tx.blocks.*` 以及 `NodeSelection` 删除都会拒绝写入 `readOnly` 元素内部、其任意后代或 `readOnly` 元素所拥有的任何 `contentRoots`。在可写父节点内，`readOnly` 块旁边的兄弟节点插入、复制与退出仍然允许，从外部整体删除该块也同样允许。
-- **Mark：** 扩展选区的 mark 命令（`marksAdd`、`marksRemove`、`marksToggle`）会跳过 `readOnly` 祖先内的文本叶子，同时更新同一范围内的可写叶子。折叠选区下的待定 mark 写入（`marksAdd`、`marksRemove`、`marksToggle`、`marksSet`）在 `readOnly` 子树内会被拒绝。
+- **全祖先拒绝：** 文本输入、行与块换行（包括 `tx.break.exit`）、切片编辑、`tx.blocks.*` 以及 `Selection` 删除都会拒绝写入 `readOnly` 元素内部、其任意后代或 `readOnly` 元素所拥有的任何 `contentRoots`。在可写父节点内，`readOnly` 块旁边的兄弟节点插入、复制与退出仍然允许，从外部整体删除该块也同样允许。
+- **Mark：** 扩展选区的 mark 命令（`addMark`、`removeMark`、`toggleMark`）会跳过 `readOnly` 祖先内的文本叶子，同时更新同一范围内的可写叶子。折叠选区下的待定 mark 写入（`addMark`、`removeMark`、`toggleMark`）在 `readOnly` 子树内会被拒绝。
 - **只读行内元素：** 当光标或任一选区边缘位于 `readOnly` 行内元素内部时，Backspace、Delete、剪切、输入、Return 与粘贴都会被拒绝。从行内元素外部的相邻文本按 Backspace 或 Delete 会整体移除该行内元素，而严格跨过其两侧边缘的选区则会整体替换它。
 
-Schema 的 `readOnly` 是一种编辑拒绝机制（空操作或跳过叶子），而非授权边界。底层结构变换（`nodesInsert`、`nodesSet`、`nodesRemove` 等）、历史记录和远程同步仍会更新文档；需要提交时写锁请使用 `LockPlugin`。
+Schema 的 `readOnly` 是一种编辑拒绝机制（空操作或跳过叶子），而非授权边界。底层结构变换（`insertBlocks`、`setProps`、`deleteRange` 等）、历史记录和远程同步仍会更新文档；需要提交时写锁请使用 `LockPlugin`。
 
 ## 校验文档
 
 ```ts
-editor.state.schema.assertDocument(document);
-editor.state.schema.assertFragment(children);
+const errors = editor.state.schema.validate(doc);
 ```
 
 校验会根据已编译的 Schema 检查完整文档或闭合子节点，但不会发布内容。除 `children`、`roots`、`meta` 和 `records` 之外的顶层字段、未知词汇、无效属性值、非法 root 归属以及语法违规都不会成为部分接受的文档。
 
-当文档包含未注册的元素类型时，校验会抛出 `code: 'unknown-element'` 的 `EditorSchemaValidationError`。默认段落节点必须使用 `type: 'paragraph'`（例如 `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`）。如果编辑器拒绝了 `'p'` 或 `'paragraph'`，请将 `'p'` 替换为 `'paragraph'`，确认已注册 `ParagraphPlugin`（或 `ParagraphPlugin`），或者对旧版 v53 文档运行 `platejs/migrations` 中的 `migrateV54`。
+当文档包含未注册的元素类型时，校验会抛出 `code: 'unknown-element'` 的 `Error`。默认段落节点必须使用 `type: 'paragraph'`（例如 `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`）。如果编辑器拒绝了 `'p'` 或 `'paragraph'`，请将 `'p'` 替换为 `'paragraph'`，确认已注册 `ParagraphPlugin`（或 `ParagraphPlugin`），或者对旧版 v53 文档运行 `platejs/migrations` 中的 `migrateV54`。
 
 使用 `editor.state.schema.create(...)` 构造合法节点，并使用 `isMarkableVoid`、`isInline`、`isVoid`、`isIsolating` 和 `isObject` 查询行为。具体的读取方法详见 [Editor API](/docs/api/editor-api#schema-behavior)。
 
@@ -136,12 +142,12 @@ editor.state.schema.assertFragment(children);
 
 | 输入 | 操作 |
 | --- | --- |
-| 完整文档快照 | `valueReplace(tx, ...)` |
+| 完整文档快照 | `rootsReplace(tx, ...)` |
 | 定向命名 root 变更 | `tx.roots.create`、`fork`、`replace` 或 `delete` |
-| 闭合或开放切片内容 | `ContentSlice`（`ContentSlice.closed(...)`）与 `tx.slice.replace(...)` |
+| 闭合或开放切片内容 | `Slice`（`Slice.closed(...)`）与 `tx.slice.replace(...)` |
 | 游离适配预览 | `state.slice.fitContent(...)` |
 
-`ContentSlice` 会保留开放边界与游离 root 载荷。通用校验检查其 JSON 形状与开放深度；适配则会检查目标语法，并可能按该语法包裹或拒绝内容。预览不会提交。发布会在实际事务目标处完成适配。
+`Slice` 会保留开放边界与游离 root 载荷。通用校验检查其 JSON 形状与开放深度；适配则会检查目标语法，并可能按该语法包裹或拒绝内容。预览不会提交。发布会在实际事务目标处完成适配。
 
 ## 命名 root
 

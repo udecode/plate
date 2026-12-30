@@ -1,5 +1,5 @@
-import type { DocumentValue, Point, Range } from '../core';
-import { chunkedToArray, getDocMainChunks } from '../core/chunk-list';
+import type { DocumentJSON } from '../core';
+import type { TestPoint, TestRange } from './hyperscript-core';
 import type { PhysicsViolation } from './physics';
 
 /** Fixed ring-buffer capacity for zero-PII crash capsules. */
@@ -30,8 +30,8 @@ export interface CrashCapsuleEvent {
   readonly key?: string;
   readonly kind: CrashCapsuleEventKind;
   readonly modifiers?: readonly CrashCapsuleModifier[];
-  readonly selectionAfter?: Range | null;
-  readonly selectionBefore?: Range | null;
+  readonly selectionAfter?: TestRange | null;
+  readonly selectionBefore?: TestRange | null;
   readonly seq: number;
   readonly stepKinds?: readonly string[];
   readonly text?: string;
@@ -58,7 +58,7 @@ export interface CrashCapsuleV1 {
   }>;
   readonly events: readonly CrashCapsuleEvent[];
   readonly finalDocument: ReadonlyArray<Record<string, unknown>>;
-  readonly finalSelection: Range | null;
+  readonly finalSelection: TestRange | null;
   readonly formatVersion: 1;
   readonly initialDocument: ReadonlyArray<Record<string, unknown>>;
   readonly kind: 'editor-crash-capsule';
@@ -232,8 +232,8 @@ export function redactDocumentValue(
   );
 }
 
-/** Clones a Point without copying external selection-root resolution rules. */
-export function clonePointSafe(pt: Point): Point {
+/** Clones a TestPoint without sharing path array references. */
+function clonePointSafe(pt: TestPoint): TestPoint {
   const { offset, path, root } = pt;
   return {
     offset,
@@ -242,8 +242,8 @@ export function clonePointSafe(pt: Point): Point {
   };
 }
 
-/** Clones a Range or returns null when absent. */
-export function cloneRangeSafe(range: Range | null | undefined): Range | null {
+/** Clones a TestRange or returns null when absent. */
+function cloneRangeSafe(range: TestRange | null | undefined): TestRange | null {
   if (!range) return null;
   return {
     anchor: clonePointSafe(range.anchor),
@@ -306,7 +306,7 @@ function redactEvent(
 }
 
 function materializeRootBlocks(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   root: string
 ): ReadonlyArray<Record<string, unknown>> {
   if (root && root !== 'main') {
@@ -314,19 +314,19 @@ function materializeRootBlocks(
       doc.roots && Object.hasOwn(doc.roots, root) ? doc.roots[root] : undefined;
     return named ?? [];
   }
-  return chunkedToArray(getDocMainChunks(doc));
+  return doc.children;
 }
 
 export interface CrashCapsuleRecorder {
-  readonly clear: (nextInitialDoc: DocumentValue) => void;
+  readonly clear: (nextInitialDoc: DocumentJSON) => void;
   readonly exportCapsule: (
-    finalDoc: DocumentValue,
-    finalSelection: Range | null,
+    finalDoc: DocumentJSON,
+    finalSelection: TestRange | null,
     options?: CrashCapsuleOptions
   ) => CrashCapsuleV1;
   readonly push: (
     event: Omit<CrashCapsuleEvent, 'dtMs' | 'seq'>,
-    docAfter?: DocumentValue
+    docAfter?: DocumentJSON
   ) => void;
 }
 
@@ -343,17 +343,17 @@ export function createCrashCapsuleRecorder(params: {
     readonly height: number;
     readonly width: number;
   };
-  readonly initialDoc: DocumentValue;
+  readonly initialDoc: DocumentJSON;
   readonly isVirtualized: boolean;
   readonly root: string;
 }): CrashCapsuleRecorder {
   let startedAt = nowMs();
   let seq = 0;
   let droppedEvents = 0;
-  let initialDoc: DocumentValue = params.initialDoc;
-  let lastDoc: DocumentValue = params.initialDoc;
+  let initialDoc: DocumentJSON = params.initialDoc;
+  let lastDoc: DocumentJSON = params.initialDoc;
   const events: CrashCapsuleEvent[] = [];
-  const slotDocs: DocumentValue[] = [];
+  const slotDocs: DocumentJSON[] = [];
   const violations: PhysicsViolation[] = [];
 
   const push: CrashCapsuleRecorder['push'] = (rawEvent, docAfter) => {

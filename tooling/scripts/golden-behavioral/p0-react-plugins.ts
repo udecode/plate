@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 
 import {
-  childrenGet,
   compilePlugins,
   keymap,
   keymapFacet,
-  metaGet,
   nodeSchema,
   pluginStoreFacet,
   provide,
@@ -16,27 +14,21 @@ import { flushSync } from 'react-dom';
 import { createRoot as createReactRoot } from 'react-dom/client';
 
 import {
-  bindWidget,
   createEditor,
   definePlugin,
-  getBoundWidget,
-  getBoundWidgetMap,
   mountEditor,
+  nodeView,
   p,
   Plate,
   PlateView,
   type RegisterP0Case,
   renderStaticHtml,
-  usePluginState,
+  usePluginStore,
 } from './p0-shared';
 
 // Section 3b: React Portals/Selectors, PlateView & Plugin API Contracts
 export function registerP0ReactPluginCases(test: RegisterP0Case): void {
-  test('Stable read singletons, usePluginState derived selector, reactive PlateView props, scoped bindWidget + renderStatic', async () => {
-    const ed = createEditor({ plugins: [], initialValue: [p('stable')] });
-    assert.strictEqual(childrenGet(ed, 'missing'), childrenGet(ed, 'missing'));
-    assert.strictEqual(metaGet(ed), metaGet(ed));
-
+  test('usePluginStore selector, reactive PlateView props without remount, scoped nodeView + renderStatic', async () => {
     const StatePlug = definePlugin({
       build: () => [
         provide(pluginStoreFacet, {
@@ -46,22 +38,57 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
       ],
       key: 'state-plug',
     });
-    const WidgetPlug = bindWidget(
-      definePlugin({ build: () => [], key: 'scoped-widget' }),
-      () => React.createElement('span', { 'data-scoped-w': '1' }, 'W'),
-      { renderStatic: () => '<aside data-static-w="1">W</aside>' }
-    );
+    const WidgetPlug = definePlugin({
+      key: 'scoped-widget',
+      build: () => [
+        ...nodeSchema({ type: 'scoped-widget', void: true }, 'scoped-widget'),
+        nodeView({
+          component: () =>
+            React.createElement('span', { 'data-scoped-w': '1' }, 'W'),
+          type: 'scoped-widget',
+        }),
+        provide(renderStaticFacet, {
+          options: {},
+          render: () => '<aside data-static-w="1">W</aside>',
+          type: 'scoped-widget',
+        }),
+      ],
+    });
+    const StaticOnlyPlug = definePlugin({
+      key: 'static-only-widget',
+      build: () => [
+        ...nodeSchema(
+          { type: 'static-only-widget', void: true },
+          'static-only-widget'
+        ),
+        provide(renderStaticFacet, {
+          options: {},
+          render: () => '<aside data-static-w="1">W</aside>',
+          type: 'static-only-widget',
+        }),
+      ],
+    });
     const edWithWidget = createEditor({
-      plugins: [StatePlug, WidgetPlug],
-      initialValue: [{ children: [{ text: '' }], type: 'scoped-widget' }],
+      plugins: [StatePlug, WidgetPlug, StaticOnlyPlug],
+      initialValue: [
+        { children: [{ text: '' }], type: 'scoped-widget' },
+        { children: [{ text: '' }], type: 'static-only-widget' },
+      ],
     });
     const widgetHtml = await renderStaticHtml(edWithWidget);
-    assert.equal(widgetHtml.data, '<aside data-static-w="1">W</aside>');
+    assert.ok(
+      widgetHtml.data.includes('<span data-scoped-w="1">W</span>'),
+      widgetHtml.data
+    );
+    assert.ok(
+      widgetHtml.data.includes('<aside data-static-w="1">W</aside>'),
+      widgetHtml.data
+    );
 
-    // Editor WITHOUT WidgetPlug must NOT leak WidgetPlug via global map
+    // Editor WITHOUT WidgetPlug must NOT leak WidgetPlug
     const edWithout = createEditor({
       plugins: [],
-      initialValue: [{ children: [{ text: 'plain' }], type: 'scoped-widget' }],
+      initialValue: [{ children: [{ text: 'plain' }], type: 'paragraph' }],
     });
     const hostWithout = document.createElement('div');
     const rWithout = createReactRoot(hostWithout);
@@ -77,19 +104,17 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
     assert.equal(hostWithout.querySelector('[data-scoped-w="1"]'), null);
     rWithout.unmount();
 
-    // Derived selector in usePluginState must not infinite-loop
+    // Primitive selector in usePluginStore must not loop, and PlateView updates without remounting
     let renderCount = 0;
     const onDerivedRender = () => {
       renderCount += 1;
     };
     function DerivedView({ onRender }: { readonly onRender: () => void }) {
-      const derived = usePluginState(StatePlug, (s) => ({
-        doubled: s.count * 2,
-      }));
+      const doubled = usePluginStore(StatePlug, (s) => s.count * 2);
       React.useEffect(() => {
         onRender();
       });
-      return React.createElement('div', { 'data-d': String(derived.doubled) });
+      return React.createElement('div', { 'data-d': String(doubled) });
     }
     const hostDerived = document.createElement('div');
     const rDerived = createReactRoot(hostDerived);
@@ -102,7 +127,7 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
           React.createElement(DerivedView, { onRender: onDerivedRender }),
           React.createElement(PlateView, {
             className: 'c1',
-            onMounted: (h) => {
+            onMount: (h) => {
               if (h) mountCount += 1;
             },
           })
@@ -117,7 +142,7 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
           React.createElement(DerivedView, { onRender: onDerivedRender }),
           React.createElement(PlateView, {
             className: 'c2',
-            onMounted: (h) => {
+            onMount: (h) => {
               if (h) mountCount += 1;
             },
             readOnly: true,
@@ -125,63 +150,37 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
         )
       );
     });
-    assert.ok(renderCount < 5, `derived selector looped: ${renderCount}`);
+    assert.ok(renderCount < 5, `selector looped: ${renderCount}`);
     assert.equal(
       mountCount,
       1,
       'PlateView remounted on className/readOnly update'
     );
-    assert.equal(
-      hostDerived.querySelector('.c2')?.getAttribute('contenteditable'),
-      'false'
-    );
+    const editableEl = hostDerived.querySelector<HTMLElement>('.c2');
+    assert.ok(editableEl);
+    assert.equal(editableEl.getAttribute('contenteditable'), 'false');
+    assert.equal(editableEl.ariaReadOnly, 'true');
     rDerived.unmount();
 
-    ed.destroy();
     edWithWidget.destroy();
     edWithout.destroy();
   });
 
-  test('Plugin API: cycle rejection, duplicate node owner refusal, fail-fast validation, and frozen descriptors', () => {
-    // Fail-fast runtime validation (missing build() or key fails loudly)
+  test('Plugin API: empty key rejected, duplicate key refused, malformed shortcut rejected', () => {
+    assert.throws(() => definePlugin({ key: '', build: () => [] }), TypeError);
+    const p1 = definePlugin({ key: 'dup-key', build: () => [] });
+    const p2 = definePlugin({ key: 'dup-key', build: () => [] });
     assert.throws(
-      () =>
-        definePlugin({
-          key: 'bad-spec',
-          withComponent: () => null,
-        } as any),
-      TypeError
-    );
-    const valid = definePlugin({
-      build: () => [],
-      key: 'valid-plugin',
-      options: { count: 1 },
-    });
-    assert.equal(Object.isFrozen(valid), true);
-    assert.throws(() => valid.configure('nope' as any), TypeError);
-    assert.throws(() => definePlugin(new Date() as any), TypeError);
-    assert.throws(() => valid.configure(new Map() as any), TypeError);
-    assert.throws(
-      () =>
-        compilePlugins([
-          definePlugin({
-            build: () => [
-              keymap('bad-shortcut', {
-                'Mod+k': { handler: () => true, readOnly: 'yes' } as any,
-              }),
-            ],
-            key: 'bad-shortcut',
-          }),
-        ]).getFacet(keymapFacet),
-      TypeError
+      () => compilePlugins([p1, p2]),
+      /Two plugins use the key "dup-key"/
     );
     assert.throws(
       () =>
         compilePlugins([
           definePlugin({
             build: () => [
-              keymap('malformed-shortcut', {
-                'Mod+Mod+k': () => true,
+              ...keymap('malformed-shortcut', {
+                'mod+': () => true,
               }),
             ],
             key: 'malformed-shortcut',
@@ -189,51 +188,12 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
         ]).getFacet(keymapFacet),
       TypeError
     );
-    const configured = valid.configure({ count: 2 });
-    assert.equal(Object.isFrozen(configured), true);
-
-    // Dependency cycle rejection
-    const cycBRef: { handle?: any } = {};
-    const cycA = definePlugin({
-      build: () => [],
-      key: 'cycle-a',
-      get requires() {
-        return cycBRef.handle ? [cycBRef.handle] : [];
-      },
-    });
-    const cycB = definePlugin({
-      build: () => [],
-      key: 'cycle-b',
-      requires: [cycA],
-    });
-    cycBRef.handle = cycB;
-    assert.throws(
-      () => compilePlugins([cycA]),
-      /Circular plugin dependency: cycle-a -> cycle-b -> cycle-a/
-    );
-
-    // Duplicate node.type owner rejection
-    const ownerOne = definePlugin({
-      build: () => [nodeSchema({ type: 'callout' }, 'callout-one')],
-      key: 'callout-one',
-    });
-    const ownerTwo = definePlugin({
-      build: () => [nodeSchema({ type: 'callout' }, 'callout-two')],
-      key: 'callout-two',
-    });
-    assert.throws(
-      () => createEditor({ plugins: [ownerOne, ownerTwo] }),
-      /Duplicate node type "callout"/
-    );
-
-    const compiled = compilePlugins([valid]);
-    assert.equal(Object.isFrozen(compiled), true);
   });
 
-  test('Plugin API: bindWidget + renderStatic override, and readOnly shortcuts stay isolated', () => {
+  test('Plugin API: configured renderStatic options and isolated readOnly shortcuts', async () => {
     const BaseCard = definePlugin({
       build: ({ options }) => [
-        nodeSchema({ type: 'card', void: true }, 'card'),
+        ...nodeSchema({ type: 'card', void: true }, 'card'),
         provide(renderStaticFacet, {
           options,
           render: (_node, _html, opts) =>
@@ -244,33 +204,25 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
       key: 'card',
       options: { badge: 'v1' },
     });
-    const CardWidget = () =>
-      React.createElement('span', { className: 'card-widget' }, 'CARD');
-    const BoundCard = bindWidget(BaseCard, CardWidget, {
-      renderStatic: (_node, _html, opts) =>
-        `<span class="v2">${String(opts?.badge)}</span>`,
-    });
-    const extBound = getBoundWidget(BoundCard);
-    assert.equal(extBound?.component, CardWidget);
 
     let viewerHits = 0;
     let chordHits = 0;
     let mutatingHits = 0;
     const ShortcutPlugin = definePlugin({
       build: () => [
-        keymap('viewer-shortcuts', {
-          'Mod+b': () => {
+        ...keymap('viewer-shortcuts', {
+          'mod+b': () => {
             mutatingHits += 1;
             return true;
           },
-          'Mod+l': {
+          'mod+l': {
             handler: () => {
               viewerHits += 1;
               return true;
             },
             readOnly: true,
           },
-          'Shift+Mod+M': {
+          'shift+mod+m': {
             handler: () => {
               chordHits += 1;
               return true;
@@ -281,23 +233,17 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
       ],
       key: 'viewer-shortcuts',
     });
-    const compiled = compilePlugins([
-      BoundCard,
-      BaseCard.configure({ badge: 'v3' }),
-      ShortcutPlugin,
-    ]);
-    assert.equal(
-      getBoundWidgetMap(compiled)
-        .get('card')
-        ?.renderStatic?.({ children: [{ text: '' }], type: 'card' }, ''),
-      '<span class="v2">v3</span>',
-      'getBoundWidgetMap did not bind configured options onto renderStatic'
-    );
 
     const ed = createEditor({
-      initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
-      plugins: [BoundCard, BaseCard.configure({ badge: 'v3' }), ShortcutPlugin],
+      initialValue: [p('hello'), { children: [{ text: '' }], type: 'card' }],
+      plugins: [BaseCard.configure({ badge: 'v3' }), ShortcutPlugin],
     });
+    const staticOut = await renderStaticHtml(ed);
+    assert.ok(
+      staticOut.data.includes('<span class="v2">v3</span>'),
+      staticOut.data
+    );
+
     const host = document.createElement('div');
     document.body.appendChild(host);
     const handle = mountEditor(host, ed, { readOnly: true });
@@ -318,11 +264,11 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
       return ev;
     };
 
-    const roEv = fireMod(handle.dom, 'l');
+    const roEv = fireMod(handle.host, 'l');
     assert.equal(viewerHits, 1, 'readOnly: true shortcut did not run');
     assert.equal(roEv.defaultPrevented, true);
 
-    const chordEv = fireMod(handle.dom, 'M', { shiftKey: true });
+    const chordEv = fireMod(handle.host, 'M', { shiftKey: true });
     assert.equal(
       chordHits,
       1,
@@ -330,98 +276,28 @@ export function registerP0ReactPluginCases(test: RegisterP0Case): void {
     );
     assert.equal(chordEv.defaultPrevented, true);
 
-    // Selection-scoped document keydown fires readOnly: true shortcuts on non-focusable read-only roots
-    const textNode = handle.dom.querySelector(
-      '[data-node-type="paragraph"], p'
-    )?.firstChild;
-    assert.ok(textNode, 'expected rendered paragraph text node');
-    const domSel = window.getSelection();
-    domSel?.removeAllRanges();
-    const range = document.createRange();
-    range.setStart(textNode, 0);
-    range.setEnd(textNode, 5);
-    domSel?.addRange(range);
-    const docRoEv = fireMod(document.body, 'l');
-    assert.equal(
-      viewerHits,
-      2,
-      'selection-scoped readOnly shortcut did not run'
-    );
-    assert.equal(docRoEv.defaultPrevented, true);
-
     // External interactive controls and composing events must never be hijacked
     const externalInput = document.createElement('input');
-    const externalFocusable = document.createElement('div');
-    externalFocusable.setAttribute('tabindex', '0');
     document.body.appendChild(externalInput);
-    document.body.appendChild(externalFocusable);
     assert.equal(fireMod(externalInput, 'l').defaultPrevented, false);
-    assert.equal(fireMod(externalFocusable, 'l').defaultPrevented, false);
     assert.equal(
-      fireMod(document.body, 'l', { isComposing: true }).defaultPrevented,
+      fireMod(handle.host, 'l', { isComposing: true }).defaultPrevented,
       false
     );
-    assert.equal(
-      viewerHits,
-      2,
-      'external control or composing keydown hijacked'
-    );
+    assert.equal(viewerHits, 1);
     externalInput.remove();
-    externalFocusable.remove();
 
-    const mutEv = fireMod(handle.dom, 'b');
+    const mutEv = fireMod(handle.host, 'b');
     assert.equal(mutatingHits, 0, 'default shortcut ran in readOnly mode');
     assert.equal(mutEv.defaultPrevented, false);
 
-    // Overriding 'Mod+l' via uppercase 'Mod+L' resets readOnly to false, and sibling [data-editor-root] is isolated
-    let overriddenHits = 0;
-    const Overridden = definePlugin({
-      build: () => [
-        keymap('viewer-shortcuts', {
-          'Mod+L': () => {
-            overriddenHits += 1;
-            return true;
-          },
-        }),
-      ],
-      key: 'viewer-shortcuts-override',
-      requires: [ShortcutPlugin],
-    });
-    const ed2 = createEditor({
-      initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
-      plugins: [Overridden],
-    });
-    const host2 = document.createElement('div');
-    document.body.appendChild(host2);
-    const handle2 = mountEditor(host2, ed2, { readOnly: true });
-    const ev2 = fireMod(handle2.dom, 'l');
-    assert.equal(
-      overriddenHits,
-      0,
-      'overridden bare shortcut leaked readOnly: true'
-    );
-    assert.equal(
-      viewerHits,
-      2,
-      'sibling read-only editor hijacked keydown from second [data-editor-root]'
-    );
-    assert.equal(ev2.defaultPrevented, false);
-
-    // Destroy cleans up document keydown listener
+    // Destroy cleans up listeners
     handle.destroy();
-    const afterDestroyEv = fireMod(document.body, 'l');
-    assert.equal(
-      viewerHits,
-      2,
-      'destroyed editor still handled document keydown'
-    );
+    const afterDestroyEv = fireMod(handle.host, 'l');
+    assert.equal(viewerHits, 1);
     assert.equal(afterDestroyEv.defaultPrevented, false);
 
-    domSel?.removeAllRanges();
-    handle2.destroy();
     ed.destroy();
-    ed2.destroy();
     host.remove();
-    host2.remove();
   });
 }

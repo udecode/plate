@@ -10,7 +10,7 @@ import {
   PlusIcon,
   TableIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import { recordGet } from 'platejs';
 import {
   type ResolvedSupertagField,
@@ -254,16 +254,15 @@ function SupertagInfoPopover({
   );
 }
 
-export function SupertagElement(
-  props: EditorElementProps<typeof BaseSupertagPlugin>
-) {
+export function SupertagElement(props: EditorElementProps) {
   const { onSelectTag, registry } = React.useContext(SupertagsRuntimeContext);
-  const tag = normalizeSupertagId(props.element.tag) || props.element.tag;
+  const rawTag = typeof props.element.tag === 'string' ? props.element.tag : '';
+  const tag = normalizeSupertagId(rawTag) || rawTag;
 
   return (
     <EditorElement
       {...props}
-      attributes={{ ...props.attributes, contentEditable: false }}
+      contentEditable={false}
       className="my-1 me-1 inline-flex h-6 items-center align-middle"
     >
       <SupertagInfoPopover
@@ -282,13 +281,14 @@ export function SupertagElement(
   );
 }
 
-export function InlineFormulaElement(
-  props: EditorElementProps<typeof BaseInlineFormulaPlugin>
-) {
+export function InlineFormulaElement(props: EditorElementProps) {
   const { activeDocId, docs, registry } = React.useContext(
     SupertagsRuntimeContext
   );
-  const { expression } = props.element;
+  const expression =
+    typeof props.element.expression === 'string'
+      ? props.element.expression
+      : '';
   const currentDoc = docs.find((doc) => doc.docId === activeDocId);
   const result = evaluateInlineFormula(expression, {
     currentDoc,
@@ -306,7 +306,7 @@ export function InlineFormulaElement(
   return (
     <EditorElement
       {...props}
-      attributes={{ ...props.attributes, contentEditable: false }}
+      contentEditable={false}
       className="my-1 me-1 inline-flex h-6 items-center align-middle"
     >
       <Tooltip>
@@ -347,14 +347,20 @@ const completedButtonLabel = (
   return fallback;
 };
 
-export function ActionButtonElement(
-  props: EditorElementProps<typeof BaseActionButtonPlugin>
-) {
+export function ActionButtonElement(props: EditorElementProps) {
   const { activeDocId, docs, onRunButton, registry } = React.useContext(
     SupertagsRuntimeContext
   );
   const readOnly = useEditorReadOnly();
-  const { action, buttonId, disableIf, label } = props.element;
+  const { action } = props.element;
+  const buttonId =
+    typeof props.element.buttonId === 'string' ? props.element.buttonId : '';
+  const disableIf =
+    typeof props.element.disableIf === 'string'
+      ? props.element.disableIf
+      : undefined;
+  const label =
+    typeof props.element.label === 'string' ? props.element.label : '';
   const currentDoc = docs.find((doc) => doc.docId === activeDocId);
   const validAction = isButtonAction(action) ? action : null;
   const button: WorkspaceButtonDefinition | null = validAction
@@ -369,7 +375,7 @@ export function ActionButtonElement(
   return (
     <EditorElement
       {...props}
-      attributes={{ ...props.attributes, contentEditable: false }}
+      contentEditable={false}
       className="my-1 me-1 inline-flex h-6 items-center align-middle"
     >
       <button
@@ -450,7 +456,7 @@ export function createSupertagDocValue(
     readonly checked?: boolean;
     readonly text: string;
   }>
-): EditorDocumentValue {
+): DocumentJSON {
   return {
     children: [
       { children: [{ text: doc.title }], level: 1, type: 'heading' },
@@ -499,19 +505,16 @@ export const SupertagsKit = [
   SupertagPlugin,
   nodeView({
     component: SupertagElement,
-    hydrate: 'eager',
     type: SupertagPlugin.key,
   }),
   InlineFormulaPlugin,
   nodeView({
     component: InlineFormulaElement,
-    hydrate: 'eager',
     type: InlineFormulaPlugin.key,
   }),
   ActionButtonPlugin,
   nodeView({
     component: ActionButtonElement,
-    hydrate: 'eager',
     type: ActionButtonPlugin.key,
   }),
 ];

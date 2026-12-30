@@ -1,4 +1,4 @@
-import type { Descendant, DocumentValue, Path } from '../../core';
+import type { DocumentJSON, NodeJSON } from '../../core';
 import {
   conditionGraph,
   fieldLinks,
@@ -27,6 +27,10 @@ import type {
   FieldSubmission,
   FieldValue,
 } from './fieldTypes';
+
+type Descendant = NodeJSON;
+type DocumentValue = DocumentJSON;
+type Path = readonly number[];
 
 type Value = readonly Descendant[];
 

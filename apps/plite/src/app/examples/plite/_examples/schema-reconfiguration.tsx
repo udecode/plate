@@ -1,26 +1,26 @@
 'use client';
 
 import {
-  defineEditorSchema,
-  definePluginCompartment,
-  schema,
-  isElementNode,
-  lastCommitGet,
-  nodesGet,
-  valueGet,
-  reconfigurePlugins,
-} from 'platejs';
-import type { DOMSpec } from 'platejs/dom';
-import { history } from 'platejs/history';
+  definePlugin,
+  domElementSpecFacet,
+  draw,
+  invariantFacet,
+  nodeSchema,
+  type Plugin,
+  provide,
+  schemaContribution,
+  setPlugins,
+  valueOf,
+} from 'platejs/core';
+import { androidKeys, lineKeys } from 'platejs/dom';
+import { HistoryPlugin } from 'platejs/history';
 import { HtmlPlugin } from 'platejs/html';
 import {
-  nodeViews,
-  PlateView,
   EditorRoot,
-  type EditorElementProps,
+  PlateView,
+  useCreateEditor,
   useEditor,
   useEditorSelector,
-  useCreateEditor,
 } from 'platejs/react';
 
 type SchemaProfile =
@@ -30,161 +30,85 @@ type SchemaProfile =
   | 'read-only-block'
   | 'void';
 
-const profileVersions: Record<SchemaProfile, number> = {
-  block: 1,
-  'non-selectable': 5,
-  'read-only': 4,
-  'read-only-block': 2,
-  void: 3,
-};
-
-const schemaSlot = definePluginCompartment('schema-reconfiguration');
-
-const createSchema = (profile: SchemaProfile) =>
-  defineEditorSchema('schemaReconfigurationProofSchema', {
-    elements: {
-      'content-card': {
-        content: schema.content.text({ default: 'text', min: 1 }),
-        contentRoots: {
-          body: schema.content.types(['line', 'probe'], {
-            default: { type: 'probe' },
-            min: 1,
-          }),
-        },
-      },
-      guard: {
-        content: schema.content.text({ default: 'text', min: 1 }),
+const buildProfilePlugin = (profile: SchemaProfile): Plugin =>
+  definePlugin({
+    key: 'schema-reconfiguration-profile',
+    build: () => [
+      schemaContribution({ roots: { notes: 'block+' } }),
+      nodeSchema({ content: '(text|inline)*', type: 'line' }),
+      nodeSchema({
+        content: 'text*',
         inline: true,
-        readOnly: profile === 'read-only',
         selectable: profile !== 'non-selectable',
-      },
-      line: schema.element.textBlock(),
-      probe:
-        profile === 'void'
-          ? { void: 'block' }
-          : {
-              content: schema.content.text({ default: 'text', min: 1 }),
-              readOnly: profile === 'read-only-block',
-            },
-    },
-    id: 'schema-reconfiguration-browser-proof',
-    root: schema.content.types(['content-card', 'line', 'probe'], {
-      default: { type: 'probe' },
-      min: 1,
-    }),
-    roots: {
-      notes: schema.content.types(['line', 'probe'], {
-        default: { type: 'probe' },
-        min: 1,
+        type: 'guard',
       }),
-    },
-    unknown: 'reject',
-    version: profileVersions[profile],
+      nodeSchema(
+        profile === 'void'
+          ? { type: 'probe', void: true }
+          : { content: 'text*', type: 'probe' }
+      ),
+      provide(domElementSpecFacet, {
+        type: 'line',
+        renderer: () => draw({ tag: 'p' }),
+      }),
+      provide(domElementSpecFacet, {
+        type: 'guard',
+        renderer: () =>
+          draw({
+            attrs: { 'data-test-id': 'schema-reconfiguration-guard' },
+            tag: 'span',
+          }),
+      }),
+      provide(domElementSpecFacet, {
+        type: 'probe',
+        renderer: () =>
+          profile === 'void'
+            ? draw({
+                attrs: { 'data-test-id': 'schema-reconfiguration-void' },
+                children: ['void probe'],
+                tag: 'span',
+              })
+            : draw({
+                attrs: {
+                  ...(profile === 'read-only-block'
+                    ? { 'data-probe-read-only': 'true' }
+                    : {}),
+                },
+                tag: 'div',
+              }),
+      }),
+      ...(profile === 'read-only' || profile === 'read-only-block'
+        ? [
+            provide(invariantFacet, {
+              check: (start, next) =>
+                JSON.stringify(start.doc.toJSON()) ===
+                JSON.stringify(next.doc.toJSON())
+                  ? null
+                  : 'read-only-profile',
+            }),
+          ]
+        : []),
+    ],
   });
 
-const emptyProbe = () => ({ children: [{ text: '' }], type: 'probe' });
-const interactionLine = () => ({
-  children: [
-    { text: 'before' },
-    { children: [{ text: 'guard' }], type: 'guard' },
-    { text: 'after' },
-  ],
-  type: 'line',
-});
-
-const ProbeElement = ({
-  attributes,
-  children,
-  element,
-}: Pick<EditorElementProps, 'attributes' | 'children' | 'element'>) => {
-  const mode = useEditorSelector((current) => {
-    const behavior = current.state.schema.getElementBehavior(element);
-    return behavior.void
-      ? 'void'
-      : behavior.readOnly
-        ? 'read-only'
-        : 'editable';
-  });
-  if (mode === 'void') {
-    return (
-      <span {...attributes} data-test-id="schema-reconfiguration-void">
-        void probe
-      </span>
-    );
-  }
-
-  return (
-    <div
-      {...attributes}
-      data-probe-read-only={mode === 'read-only' ? 'true' : undefined}
-    >
-      <span contentEditable={false}>probe</span>
-      {children}
-    </div>
-  );
-};
-
-const ContentCard = ({ attributes, slots }: EditorElementProps) => (
-  <section {...attributes} data-test-id="schema-reconfiguration-card">
-    <span contentEditable={false}>Projected root</span>
-    {slots.contentRoot('body', {
-      ariaLabel: 'Projected root editor',
-      id: 'schema-reconfiguration-projected',
-    })}
-  </section>
-);
-
-const domSpec: DOMSpec = {
-  element: ({ type }) => {
-    if (type === 'line') return { tag: 'p' };
-    if (type === 'guard') {
-      return {
-        tag: 'span',
-        attrs: { 'data-test-id': 'schema-reconfiguration-guard' },
-      };
-    }
-    return null;
-  },
-};
-
-const stages = [
-  nodeViews({
-    components: { 'content-card': ContentCard, probe: ProbeElement },
-  }),
+const basePlugins = (profile: SchemaProfile): readonly Plugin[] => [
+  HtmlPlugin,
+  HistoryPlugin,
+  androidKeys,
+  lineKeys,
+  buildProfilePlugin(profile),
 ];
 
-const SchemaControls = () => {
+function SchemaControls() {
   const editor = useEditor();
-  const status = useEditorSelector((current) => {
-    const probe = nodesGet(current, [0])?.[0];
-    const guard = nodesGet(current, [1, 1])?.[0];
-
-    if (!isElementNode(probe) || !isElementNode(guard)) {
-      return 'missing';
-    }
-
-    const probeBehavior = current.state.schema.getElementBehavior(probe);
-    const guardBehavior = current.state.schema.getElementBehavior(guard);
-    const commit = lastCommitGet(current);
-
-    return [
-      `probeReadOnly:${probeBehavior.readOnly}`,
-      `void:${probeBehavior.void}`,
-      `readOnly:${guardBehavior.readOnly}`,
-      `selectable:${guardBehavior.selectable}`,
-      `document:${commit?.changes.empty ? 'unchanged' : 'initial'}`,
-    ].join(';');
-  });
-  const document = useEditorSelector((current) =>
-    JSON.stringify(valueGet(current))
+  const documentJson = useEditorSelector(
+    (current) => JSON.stringify(valueOf(current)),
+    { dependsOn: 'document' }
   );
-  const applyProfile = (profile: SchemaProfile) => {
-    reconfigurePlugins(editor, schemaSlot, createSchema(profile));
-  };
 
   return (
     <>
-      <div className="flex flex-wrap gap-2" contentEditable={false}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {(
           [
             ['Use block schema', 'block'],
@@ -195,77 +119,57 @@ const SchemaControls = () => {
           ] as const
         ).map(([label, profile]) => (
           <button
-            className="rounded border px-3 py-1"
             key={profile}
-            onClick={() => {
-              applyProfile(profile);
-            }}
+            onClick={() => setPlugins(editor, basePlugins(profile))}
             type="button"
           >
             {label}
           </button>
         ))}
       </div>
-      <output
-        className="wrap-anywhere"
-        data-test-id="schema-reconfiguration-status"
-      >
-        {status}
-      </output>
-      <output
-        className="sr-only"
-        data-test-id="schema-reconfiguration-document"
-      >
-        {document}
+      <output data-test-id="schema-reconfiguration-document" hidden>
+        {documentJson}
       </output>
     </>
   );
-};
+}
 
-const SchemaReconfigurationExample = () => {
+const initialBlocks = () => [
+  { children: [{ text: '' }], type: 'probe' },
+  {
+    children: [
+      { text: 'before' },
+      { children: [{ text: 'guard' }], type: 'guard' },
+      { text: 'after' },
+    ],
+    type: 'line',
+  },
+];
+
+export default function SchemaReconfigurationExample() {
   const editor = useCreateEditor({
-    plugins: [
-      HtmlPlugin,
-      history(),
-      schemaSlot.of(createSchema('block')),
-    ] as const,
     initialValue: {
-      children: [
-        emptyProbe(),
-        interactionLine(),
-        {
-          childRoots: { body: 'schema-reconfiguration:card:body' },
-          children: [{ text: '' }],
-          type: 'content-card',
-        },
-      ],
-      roots: {
-        'schema-reconfiguration:card:body': [emptyProbe(), interactionLine()],
-        notes: [emptyProbe(), interactionLine()],
-      },
+      children: initialBlocks(),
+      roots: { notes: initialBlocks() },
     },
+    plugins: basePlugins('block'),
   });
 
   return (
     <EditorRoot editor={editor}>
-      <div className="flex flex-col gap-4">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <SchemaControls />
         <PlateView
           aria-label="Primary root editor"
           id="schema-reconfiguration-main"
-          domSpec={domSpec}
-          features={stages}
         />
-        <PlateView
-          aria-label="Named root editor"
-          id="schema-reconfiguration-notes"
-          domSpec={domSpec}
-          features={stages}
-          root="notes"
-        />
+        <EditorRoot root="notes">
+          <PlateView
+            aria-label="Named root editor"
+            id="schema-reconfiguration-notes"
+          />
+        </EditorRoot>
       </div>
     </EditorRoot>
   );
-};
-
-export default SchemaReconfigurationExample;
+}

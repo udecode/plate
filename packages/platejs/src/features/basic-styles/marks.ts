@@ -1,18 +1,15 @@
 import {
-  AffinityPlugin,
+  defineInputRule,
+  definePlugin,
   domLeafSpecFacet,
-  editingRuleFacet,
+  draw,
   type Editor,
-  injectFacet,
-  inputRuleFacet,
+  type InputRule,
   inputRuleVeto,
   markSchema,
-  type PluginInputRule,
   provide,
   type Transaction,
 } from '../../core';
-import { defineBuiltinPlugin } from '../../core/plugin';
-import type { BaseInputRule } from '../../core/public-types';
 import { isSafeStyleValue } from '../../interchange/css-safety';
 import { resolveEditorFromTarget } from '../basic/block-utils';
 import {
@@ -163,30 +160,31 @@ const defineStyleMarkPlugin = <const TKey extends string>(
   key: TKey,
   format?: (v: unknown) => string | undefined
 ) =>
-  defineBuiltinPlugin({
+  definePlugin({
     build: () => [
       markSchema(key, {
-        key,
-        property: { kind: 'string', validate: isSafeStyleValue },
+        kind: 'json',
+        validate: (v) =>
+          typeof v === 'number'
+            ? Number.isFinite(v)
+            : typeof v === 'string' && isSafeStyleValue(v),
       }),
-      provide(injectFacet, {
-        inject: { nodeProps: { nodeKey: key, styleKey: key } },
-        pluginKey: key,
-      }),
-      provide(domLeafSpecFacet, (marks) => {
-        const raw = marks[key];
-        const cssVal = format
-          ? format(raw)
-          : typeof raw === 'string' && raw
-            ? raw
-            : undefined;
-        return cssVal
-          ? {
-              className: `editor-${key}`,
-              style: { [key]: cssVal },
-              tags: ['span'],
-            }
-          : {};
+      provide(domLeafSpecFacet, {
+        renderer: (raw) => {
+          const cssVal = format
+            ? format(raw)
+            : typeof raw === 'string' && raw
+              ? raw
+              : undefined;
+          return cssVal
+            ? draw({
+                className: `editor-${key}`,
+                style: { [key]: cssVal },
+                tag: 'span',
+              })
+            : null;
+        },
+        type: key,
       }),
     ],
     key,
@@ -214,55 +212,53 @@ export const FontSizePlugin =
 /** Core plugin for inline keyboard shortcut marks. */
 export const KbdPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<{
-    readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  definePlugin<{
+    readonly inputRules?: readonly InputRule[];
   }>({
     build: ({ options }) => [
-      AffinityPlugin,
-      inputRuleVeto.of({ mark: 'kbd' }),
-      provide(editingRuleFacet, {
-        pluginKey: 'kbd',
-        selection: { affinity: 'hard' },
+      markSchema('kbd'),
+      inputRuleVeto({ mark: 'kbd' }),
+      provide(domLeafSpecFacet, {
+        renderer: (value) => (value ? draw({ tag: 'kbd' }) : null),
+        type: 'kbd',
       }),
-      provide(domLeafSpecFacet, (marks) =>
-        marks.kbd ? { tags: ['kbd'] } : {}
-      ),
-      ...(options.inputRules ?? []).map((rule) =>
-        provide(inputRuleFacet, {
-          ...(rule as PluginInputRule),
-          plugin: { key: 'kbd' },
-        })
+      ...(options.inputRules ?? []).flatMap((rule) =>
+        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'kbd' })
       ),
     ],
     key: 'kbd',
-    options: { inputRules: undefined },
+    options: {},
   });
 
 /** Core plugin for subscript and superscript text marks. */
 export const ScriptPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<{
-    readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  definePlugin<{
+    readonly inputRules?: readonly InputRule[];
   }>({
     build: ({ options }) => [
-      AffinityPlugin,
-      provide(editingRuleFacet, {
-        pluginKey: 'script',
-        selection: { affinity: 'directional' },
+      markSchema('script', { kind: 'enum', values: ['sub', 'sup'] }),
+      provide(domLeafSpecFacet, {
+        renderer: (value) =>
+          value === 'sub'
+            ? draw({ tag: 'sub' })
+            : value === 'sup'
+              ? draw({ tag: 'sup' })
+              : null,
+        type: 'script',
       }),
-      provide(domLeafSpecFacet, (marks) => {
-        const tags: string[] = [];
-        if (marks.subscript || marks.script === 'sub') tags.push('sub');
-        if (marks.superscript || marks.script === 'sup') tags.push('sup');
-        return tags.length > 0 ? { tags } : {};
+      provide(domLeafSpecFacet, {
+        renderer: (value) => (value ? draw({ tag: 'sub' }) : null),
+        type: 'subscript',
       }),
-      ...(options.inputRules ?? []).map((rule) =>
-        provide(inputRuleFacet, {
-          ...(rule as PluginInputRule),
-          plugin: { key: 'script' },
-        })
+      provide(domLeafSpecFacet, {
+        renderer: (value) => (value ? draw({ tag: 'sup' }) : null),
+        type: 'superscript',
+      }),
+      ...(options.inputRules ?? []).flatMap((rule) =>
+        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'script' })
       ),
     ],
     key: 'script',
-    options: { inputRules: undefined },
+    options: {},
   });

@@ -1,18 +1,22 @@
 import {
-  type Descendant,
-  type DocumentValue,
+  type Block,
+  type DocumentJSON,
   type Editor,
   type ElementNode,
-  cloneValue,
+  elementOf,
   isElementNode,
-  nodesInsert,
-  nodesRemove,
+  type NodeJSON,
+  replace,
   rootsCreate,
   rootsDelete,
-  valueGet,
+  rootsReplace,
+  span,
+  type Transaction,
+  valueOf,
 } from '../../core';
 import { formatDocUrl, parseDocUrl } from '../documents';
 import type { DocId } from '../types';
+import { cloneValue } from '../value-utils.internal';
 import {
   isValidTransclusionRole,
   isValidTransclusionScope,
@@ -31,7 +35,33 @@ import type {
   WorkspaceTransclusionHost,
 } from './types';
 
-type EditorTx = Parameters<Parameters<Editor['tx']>[0]>[0];
+function spliceAtPath(
+  nodes: readonly NodeJSON[],
+  path: readonly number[],
+  deleteCount: number,
+  insertNodes: readonly NodeJSON[]
+): NodeJSON[] {
+  if (path.length === 0) return [...nodes, ...insertNodes];
+  const [head, ...rest] = path;
+  const idx = Math.max(0, Math.min(head, nodes.length));
+  if (rest.length === 0) {
+    return [
+      ...nodes.slice(0, idx),
+      ...insertNodes,
+      ...nodes.slice(idx + deleteCount),
+    ];
+  }
+  const target = nodes[idx];
+  if (!target || !isElementNode(target)) return [...nodes];
+  return [
+    ...nodes.slice(0, idx),
+    {
+      ...target,
+      children: spliceAtPath(target.children, rest, deleteCount, insertNodes),
+    },
+    ...nodes.slice(idx + 1),
+  ];
+}
 
 /** Checks whether a transclusion mutation is permitted on an editor instance. */
 export function isTransclusionEditorMutable(
@@ -82,9 +112,9 @@ export function readTransclusionPortal(
 }
 
 function getNodeAtLocation(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   location: TransclusionLocation
-): Descendant | null {
+): NodeJSON | null {
   const path = Array.isArray(location)
     ? location
     : (location as Readonly<{ path: readonly number[]; root?: string }>).path;
@@ -98,7 +128,7 @@ function getNodeAtLocation(
         : undefined
       : doc.children;
   if (!rootList || path.length === 0) return null;
-  let cur: Descendant | undefined = rootList[path[0]];
+  let cur: NodeJSON | undefined = rootList[path[0]];
   for (let i = 1; i < path.length; i += 1) {
     if (!cur || !isElementNode(cur)) return null;
     cur = cur.children[path[i]];
@@ -107,7 +137,7 @@ function getNodeAtLocation(
 }
 
 function countPortalsForRootKey(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   rootKey: string,
   cfg: ReturnType<typeof resolveNodeConfig>
 ): number {
@@ -130,6 +160,62 @@ function countPortalsForRootKey(
   return count;
 }
 
+function directChildBlocks(
+  tx: Transaction,
+  parent: Block | null,
+  root?: string
+): Block[] {
+  const { doc } = tx.state;
+  const blocks: Block[] = [];
+  let pos = parent ? parent.start : 0;
+  const limit = parent ? parent.end : doc.size(root);
+  while (pos < limit) {
+    const [entry] = doc.nodes(span(pos, pos + 1, root));
+    if (!entry) break;
+    const block = elementOf(tx.state, entry[0]);
+    if (!block) break;
+    blocks.push(block);
+    pos = block.end + 1;
+  }
+  return blocks;
+}
+
+function resolveBlockAtPath(
+  tx: Transaction,
+  path: readonly number[],
+  root?: string
+): Block | null {
+  if (path.length === 0) return null;
+  let parent: Block | null = null;
+  let current: Block | null = null;
+  for (const idx of path) {
+    const siblings = directChildBlocks(tx, parent, root);
+    current = siblings[idx] ?? null;
+    if (!current) return null;
+    parent = current;
+  }
+  return current;
+}
+
+function resolveInsertPosAtPath(
+  tx: Transaction,
+  path: readonly number[] | undefined,
+  root?: string
+): number | null {
+  if (!path || path.length === 0) return tx.state.doc.size(root);
+  const parentPath = path.slice(0, -1);
+  const parent =
+    parentPath.length > 0 ? resolveBlockAtPath(tx, parentPath, root) : null;
+  if (parentPath.length > 0 && !parent) return null;
+  const siblings = directChildBlocks(tx, parent, root);
+  const idx = Math.max(
+    0,
+    Math.min(path.at(-1) ?? siblings.length, siblings.length)
+  );
+  if (idx < siblings.length) return siblings[idx].at;
+  return parent ? parent.end : tx.state.doc.size(root);
+}
+
 /** Creates any missing transclusion root and inserts a portal node into an editor. */
 export function attachTransclusionPortal(
   editor: Editor,
@@ -140,7 +226,7 @@ export function attachTransclusionPortal(
   }
   const cfg = resolveNodeConfig(input.config);
   const rootKey = toTransclusionRootKey(input.id, cfg);
-  const defaultBody: Descendant[] = [
+  const defaultBody: NodeJSON[] = [
     { children: [{ text: '' }], type: cfg.paragraphType },
   ];
   const bodyNodes =
@@ -160,15 +246,20 @@ export function attachTransclusionPortal(
       : {}),
     type: cfg.elementType,
   };
-  const existingRoots = valueGet(editor).roots;
+  const currentDoc = valueOf(editor);
+  const existingRoots = currentDoc.roots;
   const commit = editor.update((tx) => {
     if (!existingRoots || !Object.hasOwn(existingRoots, rootKey)) {
       rootsCreate(tx, rootKey, bodyNodes);
     }
-    if (input.at) {
-      nodesInsert(tx, portalNode, { at: input.at });
+    const insertPos = resolveInsertPosAtPath(tx, input.at, undefined);
+    if (insertPos !== null) {
+      replace(tx, insertPos, insertPos, undefined, [portalNode]);
     } else {
-      nodesInsert(tx, portalNode);
+      const nextChildren = input.at
+        ? spliceAtPath(currentDoc.children, input.at, 0, [portalNode])
+        : [...currentDoc.children, portalNode];
+      rootsReplace(tx, undefined, nextChildren);
     }
   });
   return commit !== null;
@@ -187,7 +278,7 @@ export function detachTransclusionPortal(
     ...options?.config,
     ...(options?.paragraphType ? { paragraphType: options.paragraphType } : {}),
   });
-  const doc = valueGet(editor);
+  const doc = valueOf(editor);
   const targetNode = getNodeAtLocation(doc, location);
   if (!targetNode || !isElementNode(targetNode)) return false;
   const id = readTransclusionId(targetNode, cfg);
@@ -197,7 +288,7 @@ export function detachTransclusionPortal(
     doc.roots && Object.hasOwn(doc.roots, rootKey)
       ? doc.roots[rootKey]
       : undefined;
-  const baseBody: Descendant[] =
+  const baseBody: NodeJSON[] =
     rawBody && rawBody.length > 0
       ? cloneValue([...rawBody])
       : [{ children: [{ text: '' }], type: cfg.paragraphType }];
@@ -205,9 +296,26 @@ export function detachTransclusionPortal(
     ? [...options.transformBody(baseBody)]
     : baseBody;
   const remainingPortals = countPortalsForRootKey(doc, rootKey, cfg) - 1;
-  const runDetach = (tx: EditorTx) => {
-    nodesRemove(tx, { at: location });
-    nodesInsert(tx, finalBody, { at: location });
+  const targetPath = Array.isArray(location)
+    ? location
+    : (location as Readonly<{ path: readonly number[]; root?: string }>).path;
+  const targetRoot = Array.isArray(location)
+    ? undefined
+    : (location as Readonly<{ path: readonly number[]; root?: string }>).root;
+  const targetList =
+    targetRoot !== undefined
+      ? doc.roots && Object.hasOwn(doc.roots, targetRoot)
+        ? (doc.roots[targetRoot] ?? [])
+        : []
+      : doc.children;
+  const nextList = spliceAtPath(targetList, targetPath, 1, finalBody);
+  const runDetach = (tx: Transaction) => {
+    const portalBlock = resolveBlockAtPath(tx, targetPath, targetRoot);
+    if (portalBlock) {
+      replace(tx, portalBlock.at, portalBlock.end + 1, targetRoot, finalBody);
+    } else {
+      rootsReplace(tx, targetRoot, nextList);
+    }
     if (
       remainingPortals <= 0 &&
       doc.roots &&
@@ -217,7 +325,7 @@ export function detachTransclusionPortal(
     }
   };
   const commit = options?.skipHistory
-    ? editor.update({ save: false }, runDetach)
+    ? editor.update(runDetach, { save: false })
     : editor.update(runDetach);
   return commit !== null;
 }

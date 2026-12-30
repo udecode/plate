@@ -12,7 +12,6 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/virtualized.tsbuildinfo"
   },
   "exclude": [
-    "../src/subpaths/virtualized/react/unmounted-boundary-runtime.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
@@ -23,12 +22,6 @@
   "references": [
     {
       "path": "./core.json"
-    },
-    {
-      "path": "./dom.json"
-    },
-    {
-      "path": "./react-core.json"
     }
   ]
 }

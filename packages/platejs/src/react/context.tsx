@@ -1,428 +1,79 @@
+/** @jsxRuntime automatic */
 import {
   createContext,
-  type RefObject,
+  type ReactNode,
+  use,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
-  useRef,
   useSyncExternalStore,
 } from 'react';
 
-import {
-  type Commit,
-  type Editor,
-  facet,
-  getEditableElement,
-  getPluginStore,
-  type PluginHandle,
-  sameValue,
-  selectionGet,
-  slotFacet,
-} from '../core';
-import { failErr, getOrInit } from '../core/plugin-utils';
-import { EDITOR_PRESENTATIONS } from '../core/presentation-bindings';
-import { notifyDomRuntime } from './dom-state';
-import {
-  isValidReactComponent,
-  NOOP,
-  notifySetSafe,
-  subscribeSet,
-} from './plate-view-shared';
+import type { Editor } from '../core/editor';
+import type { ViewScope } from '../core/facets';
+import type { CompiledPlugins } from '../core/plugin';
+import { releaseViewScope } from '../core/stores';
+import type { NodeKey } from '../core/types';
+import type { Mounted } from '../dom/mount';
+import type { ContentSlice } from '../kernel/view/types';
 
-export const EditorContext =
-  /*#__PURE__*/
-  createContext<Editor | null | undefined>(undefined);
-export const EditableRefContext =
-  /*#__PURE__*/
-  createContext<RefObject<HTMLDivElement | null> | null>(null);
-export const FollowCaretContext =
-  /*#__PURE__*/
-  createContext<boolean | 'root'>(false);
-export const EditorPresentationContext =
-  /*#__PURE__*/
-  createContext<EditorPresentationStore | null>(null);
-
-export const usePlateEditableRef = () => useContext(EditableRefContext);
-export const useEditorPresentation = () =>
-  useContext(EditorPresentationContext);
-
-export interface EditorPresentationAreasSnapshot {
-  readonly isPrimaryForRoot: boolean;
-  readonly standaloneRoots: readonly string[];
+/** The editor and the root that components work on. Plugins keep the state of a view by it. */
+export interface Scope extends ViewScope {
+  readonly root?: string | undefined;
 }
-export interface EditorPresentationStandaloneEntry {
+export const ScopeContext =
+  /*#__PURE__*/
+  createContext<Scope | null>(null);
+
+/** The view around a component. */
+export interface ViewState {
+  /** Null outside of a view, and while the view is not on the page. */
+  readonly mounted: Mounted | null;
+  readonly readOnly: boolean;
+}
+export const ViewContext =
+  /*#__PURE__*/
+  createContext<ViewState | null>(null);
+
+/** The element that a component draws. */
+export interface NodeScope {
+  readonly key: NodeKey;
+  /** What holds the children of the element. Null for one without content. */
+  readonly content: HTMLElement | null;
+  readonly slices: Set<ContentSlice>;
+}
+export const NodeContext =
+  /*#__PURE__*/
+  createContext<NodeScope | null>(null);
+
+/** Props for the `<Plate>` context provider component. */
+export interface PlateProps {
   readonly editor: Editor;
-  lastUsed: number;
-  readonly order: number;
-  readonly root: string;
+  readonly children?: ReactNode;
 }
-export type EditorPresentationStore = ReturnType<
-  typeof createEditorPresentationStore
->;
-
-const NESTED_EDITORS =
-  /*#__PURE__*/
-  new WeakMap<Editor, number>();
-const PRESENTATION_STACKS =
-  /*#__PURE__*/
-  new WeakMap<Editor, EditorPresentationStore[]>();
-const normRoot = (r?: string) => r || 'main';
-
-export function createEditorPresentationStore(source?: Editor | null) {
-  const standalone = new Set<EditorPresentationStandaloneEntry>();
-  const nestedByRoot = new Map<string, Set<{ readonly editor: Editor }>>();
-  const listeners = new Set<() => void>();
-  const interacted = new Map<string, Editor>();
-  const caret = new Map<string, Editor>();
-  const lastUse = new WeakMap<Editor, number>();
-  let orderSeq = 0;
-  let useSeq = 0;
-  const notify = () => notifySetSafe(listeners);
-  const drop = (m: Map<string, Editor>, k: string, ed: Editor) =>
-    m.get(k) === ed && m.delete(k);
-  const pickPrimary = (key: string, tie = false) => {
-    let best: EditorPresentationStandaloneEntry | undefined;
-    for (const e of standalone) {
-      if (
-        e.root === key &&
-        (!best ||
-          e.lastUsed > best.lastUsed ||
-          (tie && e.lastUsed === best.lastUsed && e.order < best.order))
-      ) {
-        best = e;
-      }
-    }
-    return best;
-  };
-  return {
-    getNestedView: (root: string) =>
-      [...(nestedByRoot.get(normRoot(root)) ?? [])].at(-1)?.editor ?? null,
-    identity: {},
-    markNestedUsed(editor: Editor, content: boolean) {
-      const { root } = editor.state;
-      if (
-        !root ||
-        (interacted.get(root) === editor &&
-          (!content || caret.get(root) === editor))
-      ) {
-        return;
-      }
-      interacted.set(root, editor);
-      if (content) caret.set(root, editor);
-      notify();
-    },
-    markStandaloneUsed(
-      entry: EditorPresentationStandaloneEntry,
-      content = true
-    ) {
-      if (!standalone.has(entry)) return;
-      if (!content) interacted.set(entry.root, entry.editor);
-      else {
-        interacted.delete(entry.root);
-        useSeq += 1;
-        entry.lastUsed = useSeq;
-        lastUse.set(entry.editor, useSeq);
-      }
-      notify();
-    },
-    readSnapshot(view: Editor): EditorPresentationAreasSnapshot {
-      const roots = new Set<string>();
-      for (const e of standalone) if (e.root !== 'main') roots.add(e.root);
-      const primary =
-        (NESTED_EDITORS.get(view) ?? 0) > 0
-          ? null
-          : pickPrimary(normRoot(view.state.root), true);
-      return {
-        isPrimaryForRoot:
-          primary !== null && (!primary || primary.editor === view),
-        standaloneRoots: [...roots].sort(),
-      };
-    },
-    registerNested(editor: Editor, root: string) {
-      const k = normRoot(root);
-      NESTED_EDITORS.set(editor, (NESTED_EDITORS.get(editor) ?? 0) + 1);
-      const entry = { editor };
-      getOrInit(nestedByRoot, k, () => new Set()).add(entry);
-      notify();
-      return () => {
-        const cur = nestedByRoot.get(k);
-        if (!cur?.delete(entry)) return;
-        drop(interacted, k, editor);
-        drop(caret, k, editor);
-        const rem = (NESTED_EDITORS.get(editor) ?? 0) - 1;
-        if (rem <= 0) NESTED_EDITORS.delete(editor);
-        else NESTED_EDITORS.set(editor, rem);
-        if (!cur.size) nestedByRoot.delete(k);
-        notify();
-      };
-    },
-    registerStandalone(editor: Editor, root: string) {
-      const k = normRoot(root);
-      orderSeq += 1;
-      const entry: EditorPresentationStandaloneEntry = {
-        editor,
-        lastUsed: lastUse.get(editor) ?? 0,
-        order: orderSeq,
-        root: k,
-      };
-      standalone.add(entry);
-      notify();
-      return {
-        entry,
-        unregister: () => {
-          if (standalone.delete(entry)) {
-            drop(interacted, k, editor);
-            notify();
-          }
-        },
-      };
-    },
-    resolveView(
-      editor: Editor,
-      root?: string,
-      area?: HTMLElement | null
-    ): Editor {
-      const sel = selectionGet(source ?? editor);
-      const key =
-        root ??
-        (sel && 'root' in sel ? sel.root : undefined) ??
-        editor.state.root ??
-        'main';
-      if (!area) {
-        const primary = pickPrimary(key);
-        if (primary) {
-          return root
-            ? (interacted.get(key) ?? primary.editor)
-            : primary.editor;
-        }
-      }
-      if (key === 'main' || key === editor.state.root) return editor;
-      const target =
-        (root ? interacted : caret).get(key) ??
-        nestedByRoot.get(key)?.values().next().value?.editor;
-      if (!target) return editor;
-      if (area) {
-        let el = getEditableElement(target) as Node | null;
-        while (el && el !== area) {
-          el = el.parentNode ?? (el instanceof ShadowRoot ? el.host : null);
-        }
-        if (!el) return editor;
-      }
-      return target;
-    },
-    subscribe: (listener: () => void) => subscribeSet(listeners, listener),
-  };
+/** Gives an editor to the views, toolbars and hooks inside of it. */
+export function Plate({ editor, children }: PlateProps) {
+  const scope = useMemo(() => ({ editor }), [editor]);
+  useEffect(() => () => releaseViewScope(scope), [scope]);
+  return <ScopeContext value={scope}>{children}</ScopeContext>;
 }
-
-export function subscribeCaretView(
-  editor: Editor,
-  store: EditorPresentationStore | null,
-  notify: () => void
-) {
-  const stop = editor.subscribe(notify);
-  const detach = store?.subscribe(notify);
-  return () => {
-    stop();
-    detach?.();
-  };
+function missing(): never {
+  throw new Error('Render this inside <Plate> or <EditorRoot>');
 }
-
-export function bindEditorPresentation(
-  editor: Editor | null | undefined,
-  store: EditorPresentationStore | null | undefined,
-  direct?: boolean
-): () => void {
-  if (!editor || !store) return NOOP;
-  if (direct) {
-    EDITOR_PRESENTATIONS.set(editor, store);
-    return NOOP;
-  }
-  const stack = getOrInit(PRESENTATION_STACKS, editor, () => []);
-  const sync = () => {
-    const next = stack[0];
-    if (EDITOR_PRESENTATIONS.get(editor) !== next) {
-      if (next) EDITOR_PRESENTATIONS.set(editor, next);
-      else EDITOR_PRESENTATIONS.delete(editor);
-      notifyDomRuntime(editor);
-    }
-  };
-  stack.push(store);
-  sync();
-  let cur: EditorPresentationStore | null = store;
-  return () => {
-    const i = cur ? stack.indexOf(cur) : -1;
-    cur = null;
-    if (i !== -1) {
-      stack.splice(i, 1);
-      sync();
-    }
-  };
+/** Returns the active editor and view scope from the nearest `<Plate>` or `<EditorRoot>`. */
+export const useScope = (): Scope => useContext(ScopeContext) ?? missing();
+/** The editor of the `Plate` or `EditorRoot` around this component, unless another one is given. */
+export function useEditor(own?: Editor): Editor {
+  if (own) return own;
+  return use(ScopeContext)?.editor ?? missing();
 }
-
-export const getEditorPresentation = (
-  editor: Editor | null | undefined
-): EditorPresentationStore | null =>
-  (editor
-    ? (EDITOR_PRESENTATIONS.get(editor) as EditorPresentationStore | undefined)
-    : undefined) ?? null;
-
-export function collectPluginSlotComponents(
-  editor: Editor | null | undefined,
-  slotName: string
-): ReadonlyArray<
-  Readonly<{
-    readonly component: React.ComponentType<any>;
-    readonly key: string;
-  }>
-> {
-  if (!editor) return [];
-  const out: Array<{
-    readonly component: React.ComponentType<any>;
-    readonly key: string;
-  }> = [];
-  const seen = new Set<unknown>();
-  const list = facet(editor, slotFacet).get(slotName) ?? [];
-  for (let i = 0; i < list.length; i += 1) {
-    const { component, pluginKey } = list[i];
-    if (isValidReactComponent(component) && !seen.has(component)) {
-      seen.add(component);
-      out.push({ component, key: `slot-${slotName}-${pluginKey}-${i}` });
-    }
-  }
-  return out;
-}
-
-type CommitGroup = readonly [
-  Set<(commit: Commit) => void>,
-  (commit: Commit) => boolean,
-];
-const channels =
-  /*#__PURE__*/
-  new WeakMap<Editor, { g: Map<string, CommitGroup>; stop: () => void }>();
-
-export function subscribeReactCommits(
-  editor: Editor,
-  key: string,
-  matches: (commit: Commit) => boolean,
-  notify: (commit: Commit) => void
-) {
-  const ch = getOrInit(channels, editor, () => {
-    const g = new Map<string, CommitGroup>();
-    return {
-      g,
-      stop: editor.subscribe((c) => {
-        g.forEach(([ls, m]) => {
-          if (m(c)) ls.forEach((fn) => fn(c));
-        });
-      }),
-    };
-  });
-  const ls = getOrInit(ch.g, key, (): CommitGroup => [new Set(), matches])[0];
-  ls.add(notify);
-  return () => {
-    ls.delete(notify);
-    if (!ls.size) {
-      ch.g.delete(key);
-      if (!ch.g.size) {
-        channels.delete(editor);
-        ch.stop();
-      }
-    }
-  };
-}
-
-export function useEditorKit(editor: Editor | null | undefined) {
-  const sub = useCallback(
-    (fn: () => void) =>
-      editor
-        ? subscribeReactCommits(editor, 'kit', (c) => Boolean(c.kitChanged), fn)
-        : NOOP,
-    [editor]
-  );
-  const snap = () => editor?.state.plugins ?? null;
-  return useSyncExternalStore(sub, snap, snap);
-}
-
-export function useEditor(): Editor {
-  const editor = useContext(EditorContext);
-  if (!editor) {
-    failErr('useEditor() must be called inside <Plate editor={...}>');
-  }
-  return editor;
-}
-
+/** The editor around this component, or null outside of one. */
 export const useOptionalEditor = (): Editor | null =>
-  useContext(EditorContext) ?? null;
+  useContext(ScopeContext)?.editor ?? null;
 
-type AnyHandle = PluginHandle<any> | { readonly key: string };
-
-/** Subscribes to reactive state or a selected slice from a plugin on the active editor. */
-export function usePluginState<TState = Record<string, unknown>>(
-  handle: AnyHandle
-): TState;
-export function usePluginState<
-  TState = Record<string, unknown>,
-  TSelected = TState,
->(
-  handle: AnyHandle,
-  selector: (state: TState) => TSelected,
-  isEqual?: (a: TSelected, b: TSelected) => boolean,
-  explicitEditor?: Editor
-): TSelected;
-export function usePluginState<
-  TState = Record<string, unknown>,
-  TSelected = TState,
->(
-  handle: AnyHandle,
-  selector?: (state: TState) => TSelected,
-  isEqual: (a: TSelected, b: TSelected) => boolean = sameValue,
-  explicitEditor?: Editor
-): TSelected {
-  const ctxEditor = useContext(EditorContext);
-  const editor = explicitEditor ?? ctxEditor;
-  if (!editor) {
-    failErr('usePluginState() must be called inside <Plate editor={...}>');
-  }
-  const store = useMemo(
-    () => getPluginStore<Record<string, unknown>>(editor, handle),
-    [editor, handle]
-  );
-  const cacheRef = useRef<
-    readonly [boolean, unknown, unknown, unknown, TSelected]
-  >([false, store, null, selector ?? null, undefined as TSelected]);
-  const subscribe = useCallback(
-    (fn: () => void) => {
-      // oxlint-disable-next-line react-doctor/effect-needs-cleanup -- useSyncExternalStore subscribe callback returns cleanup unsubscribing both listeners
-      let unsubState = store.subscribe(fn);
-      const unsubEd = editor.subscribe((c) => {
-        if (c.sessionSwapped) {
-          unsubState();
-          unsubState = store.subscribe(fn);
-          fn();
-        }
-      });
-      return () => {
-        unsubState();
-        unsubEd();
-      };
-    },
-    [editor, store]
-  );
-  const getSnapshot = () => {
-    const snap = store.snapshot() as TState;
-    const [has, key, prevSnap, sel, val] = cacheRef.current;
-    if (
-      has &&
-      key === store &&
-      prevSnap === snap &&
-      sel === (selector ?? null)
-    ) {
-      return val;
-    }
-    const next = (selector ? selector(snap) : snap) as TSelected;
-    if (has && key === store && isEqual(val, next)) return val;
-    cacheRef.current = [true, store, snap, selector ?? null, next];
-    return next;
-  };
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+/** The plugins of an editor. Renders again when they change. */
+export function usePlugins(editor: Editor): CompiledPlugins {
+  const read = useCallback(() => editor.plugins, [editor]);
+  return useSyncExternalStore(editor.onConfigure, read, read);
 }

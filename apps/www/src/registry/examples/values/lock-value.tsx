@@ -1,6 +1,6 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
-export const lockValue: Value = [
+export const lockValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Master Services Agreement' }],
     level: 2,

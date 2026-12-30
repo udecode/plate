@@ -2,7 +2,7 @@ import type {
   EditorSchemaContract,
   EditorSchemaContractElement,
 } from '../compiler';
-import { cloneValue, type EditorJsonValue } from '../core';
+import type { Json } from '../core';
 
 export type ContractProperty =
   EditorSchemaContract['properties']['byId'][number];
@@ -33,7 +33,7 @@ export type EditorArbitraryOptions = Readonly<{
    * Use this to supply valid values for properties with custom runtime validators.
    */
   propertyValues?: Readonly<
-    Record<string, (context: EditorArbitraryPropertyContext) => EditorJsonValue>
+    Record<string, (context: EditorArbitraryPropertyContext) => Json>
   >;
 }>;
 
@@ -106,18 +106,28 @@ const resolvePropertyWriteKey = (
     ? property.key
     : `${property.key.prefix}k${nextSuffix()}`;
 
+export const cloneJson = <T>(value: T): T => {
+  if (Array.isArray(value)) return value.map((item) => cloneJson(item)) as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = cloneJson(v);
+    return out as T;
+  }
+  return value;
+};
+
 const generateDescriptorValue = (
   descriptor: ContractDescriptor,
   random: () => number,
   uniqueCounter: (() => number) | null,
   keyLabel: string
-): EditorJsonValue => {
+): Json => {
   if (descriptor.default !== undefined && uniqueCounter === null) {
     if (descriptor.kind === 'enum' && descriptor.values?.length) {
       return pickFrom(random, descriptor.values);
     }
 
-    return cloneValue(descriptor.default);
+    return cloneJson(descriptor.default);
   }
 
   switch (descriptor.kind) {
@@ -151,6 +161,9 @@ const generateDescriptorValue = (
       );
 
       return [first];
+    }
+    case 'object': {
+      return {};
     }
     case 'json': {
       return uniqueCounter
@@ -332,7 +345,7 @@ export const applyProperties = (
         ? () => state.nextUnique(property.id)
         : null;
 
-    let value: EditorJsonValue;
+    let value: Json;
 
     const override = state.propertyValues[keyLabel];
 

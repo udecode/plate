@@ -24,6 +24,49 @@ export const platejsEntrypointsFS = {
       edgeSafe: true,
     })
   ),
+  'kernel-engine-model': headless(
+    privateDirectory('kernel/engine/model', ['kernel-model-types'], [], {
+      edgeSafe: true,
+    })
+  ),
+  'kernel-engine-view': client(
+    privateDirectory(
+      'kernel/engine/view',
+      ['kernel-model', 'kernel-view-types'],
+      []
+    )
+  ),
+  'kernel-log': headless(
+    privateDirectory(
+      'kernel/log',
+      ['kernel-engine-model', 'kernel-model-types'],
+      []
+    )
+  ),
+  'kernel-model': headless(
+    privateDirectory(
+      'kernel/model',
+      ['kernel-engine-model', 'kernel-model-types'],
+      [],
+      { edgeSafe: true }
+    )
+  ),
+  'kernel-model-types': headless(
+    file('kernel/model/types', [], [], { edgeSafe: true, public: false })
+  ),
+  'kernel-view': client(
+    privateDirectory(
+      'kernel/view',
+      ['kernel-engine-view', 'kernel-view-types'],
+      []
+    )
+  ),
+  'kernel-view-types': headless(
+    file('kernel/view/types', ['kernel-model'], [], {
+      edgeSafe: true,
+      public: false,
+    })
+  ),
   'labs/format-blocks': headless(
     directory('format-blocks', ['engine-kit'], [], { edgeSafe: true })
   ),
@@ -190,9 +233,12 @@ export const platejsEntrypointsFS = {
     )
   ),
   'react-core': client(
-    privateDirectory('react', ['core', 'dom', 'html/engine'], [], {
-      peerDependencies: ['react', 'react-dom'],
-    })
+    privateDirectory(
+      'react',
+      ['core', 'dom', 'html/engine', 'kernel-view-types'],
+      [],
+      { peerDependencies: ['react', 'react-dom'] }
+    )
   ),
   root: headless(
     root(
@@ -228,25 +274,17 @@ export const platejsEntrypointsFS = {
       runtimeProof: 'plate-static-html',
     })
   ),
-  sync: headless(directory('sync', ['core', 'sync-e2ee'], [])),
-  'sync-e2ee': headless(
-    privateDirectory('sync/e2ee', [], [], { edgeSafe: true })
-  ),
+  sync: headless(directory('sync', ['core', 'kernel-log', 'kernel-model'], [])),
+  'sync/e2ee': headless(directory('sync/e2ee', [], [], { edgeSafe: true })),
   'sync-server-core': headless(
-    privateDirectory('sync/server', ['core', 'sync', 'sync-e2ee'], [])
+    privateDirectory('sync/server', ['core', 'kernel-log', 'sync'], [])
   ),
   'sync/cloudflare': headless(
     privateDirectory(
       'sync/cloudflare',
-      ['core', 'sync', 'sync-e2ee', 'sync-server-core'],
+      ['core', 'kernel-log', 'sync', 'sync/e2ee', 'sync-server-core'],
       []
     )
-  ),
-  'sync/local': headless(
-    file('sync/local/index', ['core', 'sync', 'sync-e2ee'], [])
-  ),
-  'sync/postgres': headless(
-    privateDirectory('sync/postgres', ['core', 'sync', 'sync-server-core'], [])
   ),
   'sync/react': client(
     directory(
@@ -259,11 +297,7 @@ export const platejsEntrypointsFS = {
     )
   ),
   'sync/server': headless(
-    file(
-      'sync/server/index',
-      ['sync-server-core', 'sync/cloudflare', 'sync/postgres'],
-      []
-    )
+    file('sync/server/index', ['sync-server-core', 'sync/cloudflare'], [])
   ),
   virtualized: client(
     directory('subpaths/virtualized/react', ['core', 'dom', 'react-core'], [], {

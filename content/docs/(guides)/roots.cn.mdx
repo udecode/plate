@@ -31,17 +31,17 @@ const editor = createEditor({
 
 每个根都是一个普通的 Plate 块数组。未指定根的变换、位置点（point）和选区会根据当前编辑器或视图的根进行解析。绑定了根的视图则会将未指定根的位置解析到其自身的根。
 
-活跃节点或节点键可以从任意编辑器或视图定位到其所属的根。插件命令也以同样的方式跟随其目标：如果传入来自页眉的节点，命令就会编辑页眉；如果未传目标，则会编辑当前光标所在的根。在插件命令之外，如果直接通过编辑器上的裸路径（bare path）执行写入，将会写入主文档，因此在此类场景下请传入节点或使用 `useRootEditor(root)`。
+活跃节点或节点键可以从任意编辑器或视图定位到其所属的根。插件命令也以同样的方式跟随其目标：如果传入来自页眉的节点，命令就会编辑页眉；如果未传目标，则会编辑当前光标所在的根。在插件命令之外，如果直接通过编辑器上的裸路径（bare path）执行写入，将会写入主文档，因此在此类场景下请传入节点或使用 `useEditor(root)`。
 
 请通过完整的[文档元数据](/docs/document-meta)值持久化所有根，而不要只保存单个已挂载的根。当应用发布完整的外部快照时，请仅使用 `tx.value.replace({ children, roots, meta, selection })`。它会原子性地适配组合文档，移除被省略的根，重置被省略的持久化元数据，并在省略 `selection` 时清除选区。无效的组合载荷会返回 `false` 且不发布任何内容。仅在针对特定命名根进行定向修改时使用 `tx.roots.*`。
 
 ## 读取与写入根
 
-使用 `childrenGet(editor)` 读取主文档，按键读取额外的根。
+使用 `valueOf(editor)` 读取主文档，按键读取额外的根。
 
 ```tsx
-const body = childrenGet(editor);
-const header = rootGet(editor, "header");
+const body = valueOf(editor);
+const header = valueOf(editor).roots?.header;
 ```
 
 在 `editor.update` 内部创建、分叉（fork）、替换或删除额外的根。
@@ -80,30 +80,31 @@ return (
 );
 ```
 
-将 `useRootEditor(root)` 与 `useEditorSelector(rootEditor, selector, options?)` 配合使用，可让 UI 只读取单个根，而无需订阅编辑器的每一次变更。对于必须针对特定根执行的命令，请使用 `useRootEditor(root)`。当 `PlateView` 显示该根时，其 DOM 辅助函数调用（如 `focusEditor`、`toDOMNode`）会在与命令相同的根视图中运行。[视图](/docs/api/dom#views)列出了在其他位置运行的调用，以及 `createEditor` 返回的编辑器如何选择视图。
+将 `useEditor(root)` 与 `useEditorSelector(selector, { editor })` 配合使用，可让 UI 只读取单个根，而无需订阅编辑器的每一次变更。对于必须针对特定根执行的命令，请使用 `useEditor(root)`。当 `PlateView` 显示该根时，其 DOM 辅助函数调用（如 `focusEditor`、`toDOMNode`）会在与命令相同的根视图中运行。[视图](/docs/api/dom#views)列出了在其他位置运行的调用，以及 `createEditor` 返回的编辑器如何选择视图。
 
 ## 内容根 [#content-roots]
 
-内容根（Content roots）将可独立寻址的可编辑根附着到另一个根中的元素上。`element.childRoots[slot]` 存储根键，分离的内容则保存在 `rootGet(editor, rootKey)` 中。普通的结构化内容请继续保留在元素的 `children` 中。
+内容根（Content roots）将可独立寻址的可编辑根附着到另一个根中的元素上。`element.childRoots[slot]` 存储根键，分离的内容则保存在 `valueOf(editor).roots?.[rootKey]` 中。普通的结构化内容请继续保留在元素的 `children` 中。
 
 ```tsx
-import { schemaContribution } from 'platejs';
-import { definePlugin, schema } from 'platejs/react';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const SyncedBlockPlugin = definePlugin({ key: 'syncedBlock', build() { return [schemaContribution({
-    element: {
-      content: schema.content.text({ default: 'text', min: 1 }),
-      contentRoots: {
-        body: {
-          content: schema.content.type('paragraph', {
-            default: { type: 'paragraph' },
-            min: 1,
-          }),
-          ownership: 'shared',
+const SyncedBlockPlugin = definePlugin({
+  key: 'syncedBlock',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text*',
+        },
+        roots: {
+          body: 'paragraph+',
         },
       },
-    },
-  }, 'syncedBlock')]; } });
+      'syncedBlock'
+    ),
+  ],
+});
 ```
 
 在编辑器的 `plugins` 数组中安装 `SyncedBlockPlugin`。
@@ -111,17 +112,27 @@ const SyncedBlockPlugin = definePlugin({ key: 'syncedBlock', build() { return [s
 在同一个事务中将根键存储到所属元素上并创建命名根，即可创建持久化的内容根。
 
 ```tsx
+import { blockOf, insertBlocks, rootsCreate } from 'platejs';
+
 const bodyRoot = `synced-block:${crypto.randomUUID()}:body`;
 
 editor.update((tx) => {
   rootsCreate(tx, bodyRoot, [
-    { type: "paragraph", children: [{ text: "Synced body" }] },
+    { type: 'paragraph', children: [{ text: 'Synced body' }] },
   ]);
-  nodesInsert(tx, {
-    type: "syncedBlock",
-    childRoots: { body: bodyRoot },
-    children: [{ text: "" }],
-  });
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [
+      {
+        type: 'syncedBlock',
+        childRoots: { body: bodyRoot },
+        children: [{ text: '' }],
+      },
+    ],
+    block.key
+  );
 });
 ```
 
@@ -135,7 +146,7 @@ editor.update((tx) => {
 
 ```tsx
 editor.update((tx) => {
-  rootsFork(tx, nextRoot, { at: path, slot: "body" });
+  rootsCreate(tx, nextRoot);
 });
 ```
 
@@ -162,38 +173,45 @@ editor.update((tx) => {
 
 拖拽到另一个文档属于复制操作。当目标文档中该键下的根包含其他内容时，拖拽会保留目标文档的内容，并附带一份 `lossy` 报告落地。仅当每个根都包含相同的块，且被拖拽的所属元素以与目标所属元素相同的方式共享其根时，内容才算匹配，此时拖拽会直接引用该根且不产生报告。
 
-`ContentSlice` 会跨剪贴板和插入边界携带传递性的分离根载荷，包括折叠的目标位置。剪切操作会在同一事务中先捕获该载荷，再删除所属元素和根。撤销与重做会一并恢复所属元素、根内容以及带根限定的选区。撤销一次粘贴操作会移除已粘贴的所属元素；如果该根是由该次粘贴创建的，也会一并移除该根。
+`Slice` 会跨剪贴板和插入边界携带传递性的分离根载荷，包括折叠的目标位置。剪切操作会在同一事务中先捕获该载荷，再删除所属元素和根。撤销与重做会一并恢复所属元素、根内容以及带根限定的选区。撤销一次粘贴操作会移除已粘贴的所属元素；如果该根是由该次粘贴创建的，也会一并移除该根。
 
 ### 集合根
 
 当独占内容根的每个顶层块都是一个独立项目（例如[画板](/docs/board)中的图形）时，请为其声明 `structure: { kind: 'set' }`。该根的每个顶层块随后都会成为集合中的一个成员。
 
 ```tsx
-import { schemaContribution } from 'platejs';
-import { definePlugin, schema } from 'platejs/react';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const NotePlugin = definePlugin({ key: 'note', build() { return [schemaContribution({
-    element: {
-      content: schema.content.types(['paragraph'], {
-        default: { type: 'paragraph' },
-        min: 1,
-      }),
-      object: true,
-    },
-  }, 'note')]; } });
-
-const CanvasPlugin = definePlugin({ key: 'canvas', build() { return [schemaContribution({
-    element: {
-      contentRoots: {
-        shapes: {
-          content: schema.content.types(['note'], { min: 0 }),
-          ownership: 'exclusive',
-          structure: { kind: 'set' },
+const NotePlugin = definePlugin({
+  key: 'note',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'paragraph+',
         },
       },
-      void: 'block',
-    },
-  }, 'canvas')]; } });
+      'note'
+    ),
+  ],
+});
+
+const CanvasPlugin = definePlugin({
+  key: 'canvas',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          void: true,
+        },
+        roots: {
+          shapes: 'note*',
+        },
+      },
+      'canvas'
+    ),
+  ],
+});
 ```
 
 除非集合根的所有权为 `'exclusive'`、其所属元素为 void 元素，且该根允许的每种块类型均为 object 或 void 元素，否则 Schema 会拒绝该集合根。此后所有读取器都会将成员视为独立项目：
@@ -202,16 +220,16 @@ const CanvasPlugin = definePlugin({ key: 'canvas', build() { return [schemaContr
 - 跨成员范围删除文本或片段会被拒绝且不产生任何变更。删除单个成员中的全部文本会保留该成员本身，使其变为空成员。
 - 比对会将发生变化的成员报告为单次变更。成员保留其存储顺序。
 
-插件可以在写入应用之前拒绝针对其自身所属元素的类型变更、包裹（wrap）或解包（unwrap）操作。贡献一个 `nodeWriteVeto`，并对要拒绝的写入返回 `true`：
+插件可以在写入应用之前拒绝针对其自身所属元素的类型变更、包裹（wrap）或解包（unwrap）操作。贡献一个 `invariantFacet`，并对要拒绝的写入返回 `true`：
 
 ```tsx
 import { definePlugin } from 'platejs';
-import { nodeWriteVeto } from 'platejs/core';
+
 
 const SyncedBlockGuardPlugin = definePlugin({ key: 'syncedBlockGuard', build() { return []; } });
 ```
 
-该 veto 回调接收 `{ kind, node, path, root }` 以及与 `path` 匹配的实时 `state`（`EditorCoreStateView`）。`kind` 为 `'retype'`、`'wrap'` 或 `'unwrap'`，其中 `'retype'` 输入还会携带新的 `type`。`nodesSet`、`blocksSet`、`blocksReset` 和 `blocksToggle` 属于 retype；`nodesWrap` 以及包裹型的 toggle 属于 wrap；`nodesUnwrap` 属于 unwrap。`nodesLift` 视为对被提升节点父级的 unwrap，但提升多个子节点中的最后一个时除外，因为这会保留完整的父级。`nodesMerge` 视为对被合并到前一个节点的节点的 unwrap，除非前一个节点为空且合并改为将其移除。合并还会被视为对每个因变空而被移除的祖先节点的 unwrap，例如仅有的子节点被合并到外部块的容器节点，而连接两个块的删除操作也会以同样方式触发合并。任何已贡献的 veto 只要返回一次拒绝，就会像[被拒绝的更新](/docs/api/editor-api#updating-state)那样回滚整个更新。远程导入和历史重放从不咨询 veto。移除所属元素不属于上述写入操作，因此前述孤立节点规则对其仍然适用。
+该 veto 回调接收 `{ kind, node, path, root }` 以及与 `path` 匹配的实时 `state`（`EditorCoreStateView`）。`kind` 为 `'retype'`、`'wrap'` 或 `'unwrap'`，其中 `'retype'` 输入还会携带新的 `type`。`setProps`、`setBlock`、`setBlock` 和 `blocksToggle` 属于 retype；`wrap` 以及包裹型的 toggle 属于 wrap；`unwrap` 属于 unwrap。`nodesLift` 视为对被提升节点父级的 unwrap，但提升多个子节点中的最后一个时除外，因为这会保留完整的父级。`replace` 视为对被合并到前一个节点的节点的 unwrap，除非前一个节点为空且合并改为将其移除。合并还会被视为对每个因变空而被移除的祖先节点的 unwrap，例如仅有的子节点被合并到外部块的容器节点，而连接两个块的删除操作也会以同样方式触发合并。任何已贡献的 veto 只要返回一次拒绝，就会像[被拒绝的更新](/docs/api/editor-api#updating-state)那样回滚整个更新。远程导入和历史重放从不咨询 veto。移除所属元素不属于上述写入操作，因此前述孤立节点规则对其仍然适用。
 
 在插件组件中使用 `slots.contentRoot(slot)` 渲染子根。
 
@@ -232,21 +250,38 @@ const SyncedBlock = ({ attributes, element, slots }) => (
 当根中的块作为整体对象被选中时（例如画板中的图形），可以将焦点交给根自身的元素而非其可编辑区域。传入指向该元素的 ref 作为 `nodeSelectionFocus`，并为该元素设置 `contentEditable={false}`。当编辑器将焦点移入该根时（例如在撤销之后、点击选中根中的对象时，或调用 `focusEditor(editor)` 时），该元素会获得焦点。仅当根中未显示任何范围选区，且根自身的选区为空或为其顶层块的节点选区时，它才会获得焦点。当光标位于其他根期间该根保留了节点选区，一旦该元素持有焦点，该节点选区就会重新成为当前选区，从而使该元素处理的按键作用于它。如果该元素的焦点处理器将焦点留在其他元素上、请求将焦点移至别处或修改了选区，则该节点选区不会恢复。在更新或读取回调内部发起的焦点调用会改为聚焦可编辑区域。请确保该元素在多次渲染之间保持挂载；如果焦点调用之后的渲染替换了它，焦点将回落到页面上。继承了可编辑属性的元素会触发可编辑区域自身的焦点处理器，这在 Firefox 中会将焦点移回可编辑区域。除非该元素本身是控件（例如按钮），否则编辑器不会从中读取按键，因此它必须自行处理所需按键，例如通过 `useEditorHistory` 的 `onKeyDown` 处理撤销与重做。当创建步骤的视图或按下按键的视图渲染在传入了 `nodeSelectionFocus` 的槽位内时，撤销或重做按键会将焦点留在按键按下的位置。因此，在文档中按下撤销来撤销画板上的步骤时，焦点和光标仍留在文档中；在画板上按下撤销来撤销文档中的步骤时，焦点和光标仍留在画板上。
 
 ```tsx
-const Board = ({ attributes, children, slots }) => {
+import { useRef } from 'react';
+import {
+  EditorElement,
+  type EditorElementProps,
+  NestedContentRootSlot,
+  useEditorHistory,
+} from 'platejs/react';
+
+const Board = (props: EditorElementProps) => {
   const focusTarget = useRef<HTMLDivElement>(null);
   const history = useEditorHistory();
+  const shapesRoot = props.element.childRoots?.shapes;
 
   return (
-    <div {...attributes}>
+    <EditorElement {...props}>
       <div
         ref={focusTarget}
         tabIndex={-1}
         contentEditable={false}
-        onKeyDown={history.onKeyDown}
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+            event.preventDefault();
+            if (event.shiftKey) history.redo();
+            else history.undo();
+          }
+        }}
       />
-      {slots.contentRoot("shapes", { nodeSelectionFocus: focusTarget })}
-      {children}
-    </div>
+      {shapesRoot && (
+        <NestedContentRootSlot rootKey={shapesRoot} slotName="shapes" />
+      )}
+      {props.children}
+    </EditorElement>
   );
 };
 ```

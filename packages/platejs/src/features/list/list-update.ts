@@ -1,31 +1,28 @@
 import {
-  blocksInsert,
+  allBlocks,
+  type Block,
+  blockOf,
   contributionFacet,
-  countWork,
-  type Descendant,
   type Editor,
   type ElementNode,
   facet,
-  getNodeAtDoc,
-  isElementNode,
-  type Location,
+  isCollapsed,
+  type Json,
   type NodeKey,
-  nodesBlock,
-  nodesSet,
-  type Path,
-  pathEquals,
-  pointsStart,
-  sameValue,
-  type Selection as CoreSelection,
+  point,
+  rangeOf,
+  schemaFacet,
+  select,
+  setProps,
+  type Span,
   type Transaction,
+  valueOf,
 } from '../../core';
 import { num } from '../../html/engine/list';
-import { getSelectionRoot } from '../basic-styles/selection';
-import { applyListReleases, prepareListReleases } from './commands';
-import { indentSiblings, lockedIndentTarget } from './indent-commands';
+import { type BlockUpsertOptions, upsertBlockInTx } from '../basic/block-utils';
+import { lockedIndentTarget, resolveIndentSiblings } from './indent-commands';
 import {
   collectSameListTargets,
-  isAncestorOrEqualPath,
   resolveListTargetBlocks,
 } from './list-targets';
 import {
@@ -46,134 +43,121 @@ const freshListId = (): string => {
     : `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 };
 
-const assignInsertedListId = (
-  tx: Transaction,
-  path: Path,
-  listType: 'bulleted' | 'numbered' | 'task',
-  root: string | undefined
-) => {
-  const siblings = indentSiblings(tx, path, root);
-  const previous = siblings[(path.at(-1) ?? 0) - 1];
-  const id =
-    previous &&
-    isElementNode(previous) &&
-    normalizeElementListKind(previous) === listType
-      ? previous.listId
-      : freshListId();
-  if (id !== undefined) nodesSet(tx, { listId: id }, { at: path, root });
+const supportsIndent = (tx: Transaction, type: string): boolean => {
+  const specs = facet(tx, schemaFacet).properties.get('indent');
+  if (!specs) return type === 'paragraph' || type === 'heading';
+  return specs.some((s) => !s.targets || s.targets.includes(type));
 };
 
-export function createListUpdateActions(ctx: Record<string, unknown>) {
-  const tx = ctx.tx as Transaction;
+const assignInsertedListId = (
+  tx: Transaction,
+  block: Block,
+  listType: 'bulleted' | 'numbered' | 'task'
+) => {
+  const { index, siblings } = resolveIndentSiblings(tx, block);
+  const previous = index > 0 ? siblings[index - 1] : undefined;
+  const id =
+    previous && normalizeElementListKind(previous.node) === listType
+      ? previous.node.listId
+      : freshListId();
+  if (id !== undefined) setProps(tx, block.key, { listId: id });
+};
+
+export function createListUpdateActions(ctx: {
+  readonly editor: Editor;
+  readonly store?: {
+    readonly get: () => { defaultLevelStyles?: DefaultListStyleScheme };
+  };
+  readonly tx: Transaction;
+}) {
+  const { editor, store, tx } = ctx;
+
   return {
-    clear: (options?: { at?: unknown; preserveProps?: boolean }) => {
-      const sel = tx.selection();
-      const root = getSelectionRoot(sel);
-      const blocks = resolveListTargetBlocks(tx, options?.at ?? sel, root);
+    clear: (options?: {
+      readonly at?: NodeKey | Span;
+      readonly preserveProps?: boolean;
+    }): boolean => {
+      const blocks = resolveListTargetBlocks(tx, options?.at);
       let changed = false;
-      for (const [node, path] of blocks) {
-        if (lockedIndentTarget(node)) continue;
-        const el = node;
+      for (const block of blocks) {
+        if (lockedIndentTarget(block.node)) continue;
+        const el = block.node;
         if (
           el.listStyleType !== undefined ||
           el.listType !== undefined ||
           el.type === 'list'
         ) {
-          if (options?.preserveProps) {
-            tx.tags.add('list:preserve-props');
-          }
-          nodesSet(
-            tx,
-            {
-              ...(options?.preserveProps ? {} : { checked: undefined }),
-              indent: undefined,
-              listId: undefined,
-              listLevels: undefined,
-              listRestart: undefined,
-              listStart: undefined,
-              listStyle: undefined,
-              listStyleType: undefined,
-              listType: undefined,
-              ...(el.type === 'list' ? { type: 'paragraph' } : {}),
-            },
-            { at: path, root }
-          );
+          setProps(tx, block.key, {
+            ...(options?.preserveProps ? {} : { checked: null }),
+            indent: null,
+            listId: null,
+            listLevels: null,
+            listRestart: null,
+            listStart: null,
+            listStyle: null,
+            listStyleType: null,
+            listType: null,
+            ...(el.type === 'list' ? { type: 'paragraph' } : {}),
+          });
           changed = true;
         }
       }
       return changed;
     },
-    continue: (opts?: { readonly at?: unknown }) => {
-      const sel = tx.selection();
-      const root = getSelectionRoot(sel);
-      const blocks = resolveListTargetBlocks(
-        tx,
-        opts?.at !== undefined ? opts.at : sel,
-        root
-      );
+
+    continue: (opts?: { readonly at?: NodeKey | Span }): boolean => {
+      const blocks = resolveListTargetBlocks(tx, opts?.at);
       let changed = false;
-      for (const [node, path] of blocks) {
-        if (!isElementNode(node) || lockedIndentTarget(node)) continue;
-        if (normalizeElementListKind(node) !== 'numbered') continue;
-        const siblings = indentSiblings(tx, path, root);
-        const idx = path.at(-1) ?? 0;
-        for (let i = idx - 1; i >= 0; i--) {
+      for (const block of blocks) {
+        if (lockedIndentTarget(block.node)) continue;
+        if (normalizeElementListKind(block.node) !== 'numbered') continue;
+        const { index, siblings } = resolveIndentSiblings(tx, block);
+        for (let i = index - 1; i >= 0; i -= 1) {
           const prev = siblings[i];
           if (
-            !isElementNode(prev) ||
-            normalizeElementListKind(prev) !== 'numbered' ||
-            prev.indent !== node.indent
+            !prev ||
+            normalizeElementListKind(prev.node) !== 'numbered' ||
+            prev.node.indent !== block.node.indent
           ) {
             continue;
           }
-          if (prev.listId !== node.listId) {
-            for (let j = idx; j < siblings.length; j++) {
+          if (prev.node.listId !== block.node.listId) {
+            for (let j = index; j < siblings.length; j += 1) {
               const next = siblings[j];
               if (
-                !isElementNode(next) ||
-                next.listId !== node.listId ||
-                !next.listType
+                !next ||
+                next.node.listId !== block.node.listId ||
+                !next.node.listType
               ) {
                 break;
               }
-              if (lockedIndentTarget(next)) continue;
-              nodesSet(
-                tx,
-                { listId: prev.listId },
-                { at: [...path.slice(0, -1), j], root }
-              );
+              if (lockedIndentTarget(next.node)) continue;
+              setProps(tx, next.key, { listId: prev.node.listId ?? null });
               changed = true;
             }
           }
           break;
         }
-        if (node.listRestart !== undefined || node.listStart !== undefined) {
-          nodesSet(
-            tx,
-            { listRestart: undefined, listStart: undefined },
-            { at: path, root }
-          );
+        if (
+          block.node.listRestart !== undefined ||
+          block.node.listStart !== undefined
+        ) {
+          setProps(tx, block.key, { listRestart: null, listStart: null });
           changed = true;
         }
       }
       return changed;
     },
+
     insert: (
       props?: {
         readonly checked?: boolean;
         readonly indent?: number;
         readonly type?: string;
-        readonly [key: string]: unknown;
+        readonly [key: string]: Json | undefined;
       },
-      opts?: {
-        readonly after?: Location | NodeKey;
-        readonly at?: Location | NodeKey;
-        readonly before?: Location | NodeKey;
-        readonly replaceEmpty?: boolean;
-        readonly root?: string;
-        readonly select?: boolean;
-      }
-    ) => {
+      opts?: BlockUpsertOptions
+    ): boolean => {
       const rawType = props?.type ?? 'bulleted';
       const listType =
         rawType === 'task' || rawType === 'todo'
@@ -188,61 +172,59 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         listType,
         type: 'paragraph',
       };
-      const root = opts?.root ?? getSelectionRoot(tx.selection());
-      const path = blocksInsert(tx, newNode, {
+      const ok = upsertBlockInTx(tx, newNode, {
         replaceEmpty: true,
         ...opts,
         reuse: false,
-        root,
       });
-      if (!Array.isArray(path)) return false;
-      assignInsertedListId(tx, path, listType, root);
+      if (!ok) return false;
+      const inserted = blockOf(tx);
+      if (inserted) assignInsertedListId(tx, inserted, listType);
       return true;
     },
+
     ordinal: (node: ElementNode) =>
-      readListMarker(tx.children(), node)?.ordinal,
-    restart: (opts?: { readonly at?: unknown; readonly start?: number }) => {
-      const sel = tx.selection();
-      const root = getSelectionRoot(sel);
+      readListMarker(valueOf(tx).children, node)?.ordinal,
+
+    restart: (opts?: {
+      readonly at?: NodeKey | Span;
+      readonly start?: number;
+    }): boolean => {
       const startVal = opts?.start ?? 1;
-      const blocks = resolveListTargetBlocks(
-        tx,
-        opts?.at !== undefined ? opts.at : sel,
-        root
-      );
+      const blocks = resolveListTargetBlocks(tx, opts?.at);
       let changed = false;
-      for (const [node, path] of blocks) {
-        if (!isElementNode(node)) continue;
-        if (normalizeElementListKind(node) !== 'numbered') continue;
+      for (const block of blocks) {
+        if (normalizeElementListKind(block.node) !== 'numbered') continue;
         if (
-          lockedIndentTarget(node) ||
-          facet(ctx.editor as Editor, contributionFacet).some(
-            (contribution) =>
-              contribution.id === 'content.non-writable' &&
-              typeof contribution.value === 'function' &&
-              (contribution.value as (node: ElementNode) => boolean)(node)
+          lockedIndentTarget(block.node) ||
+          facet(editor, contributionFacet).some(
+            (c) =>
+              c.id === 'content.non-writable' &&
+              typeof c.value === 'function' &&
+              (c.value as (node: ElementNode) => boolean)(block.node)
           )
         ) {
           continue;
         }
-        if (node.listRestart !== startVal) {
-          nodesSet(tx, { listRestart: startVal }, { at: path, root });
+        if (block.node.listRestart !== startVal) {
+          setProps(tx, block.key, { listRestart: startVal });
           changed = true;
         }
       }
       return changed;
     },
+
     set: (props?: {
+      readonly at?: NodeKey | Span;
       readonly checked?: boolean;
       readonly indent?: number;
       readonly levels?: unknown;
       readonly style?: string | null;
       readonly type?: string;
       readonly [key: string]: unknown;
-    }) => {
-      const sel = tx.selection();
-      const root = getSelectionRoot(sel);
-      const rawBlocks = resolveListTargetBlocks(tx, props?.at ?? sel, root);
+    }): boolean => {
+      const range = rangeOf(tx.state.selection);
+      const rawBlocks = resolveListTargetBlocks(tx, props?.at);
       const validLevels =
         props?.levels === null
           ? null
@@ -251,109 +233,79 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
             : undefined;
       const applyLevels = validLevels !== undefined;
       const currentTargetsAreTask = rawBlocks.some(
-        ([el]) => isElementNode(el) && normalizeElementListKind(el) === 'task'
+        (b) => normalizeElementListKind(b.node) === 'task'
       );
       const targets =
         (!props?.at &&
-          sel?.kind === 'text' &&
-          pathEquals(sel.anchor.path, sel.focus.path) &&
+          range &&
+          isCollapsed(range) &&
           props?.style !== undefined) ||
         applyLevels ||
         props?.style === 'decimal-outline' ||
         ((props?.type === 'task' || currentTargetsAreTask) &&
           props?.style !== undefined)
-          ? collectSameListTargets(tx, rawBlocks, root)
+          ? collectSameListTargets(tx, rawBlocks)
           : rawBlocks;
-      const defaultLevelStyles = (
-        (ctx.store ?? ctx.state) as
-          | {
-              get?: () => { defaultLevelStyles?: DefaultListStyleScheme };
-            }
-          | undefined
-      )?.get?.()?.defaultLevelStyles;
-      const splitIds = new Map<string, string>();
-      const anonRunIds = new Map<string, string>();
-      if (applyLevels && validLevels !== null && props?.type !== 'task') {
-        const targetPathKeys = new Set<string>();
-        const namedTargetIds = new Set<string>();
-        const anonByParent = new Map<
-          string,
-          Array<readonly [number, string]>
-        >();
-        for (const [block, path] of targets) {
-          if (lockedIndentTarget(block)) continue;
-          const targetType =
+      const defaultLevelStyles = store?.get()?.defaultLevelStyles;
+      const splitIdByOld = new Map<string, string>();
+      let freshAnonListId: string | undefined;
+      if (applyLevels && validLevels !== null) {
+        const root = targets[0]?.root;
+        const targetKeys = new Set(targets.map((b) => b.key));
+        const targetKindById = new Map<string, Set<string>>();
+        for (const b of targets) {
+          const id =
+            typeof b.node.listId === 'string' && b.node.listId.length > 0
+              ? b.node.listId
+              : undefined;
+          const kind =
             (props?.type as 'bulleted' | 'numbered' | 'task' | undefined) ??
-            normalizeElementListKind(block);
-          if (targetType !== 'bulleted' && targetType !== 'numbered') {
-            continue;
-          }
-          const pathKey = path.join(',');
-          targetPathKeys.add(pathKey);
-          if (typeof block.listId === 'string' && block.listId.length > 0) {
-            namedTargetIds.add(block.listId);
-          } else {
-            const parentKey = path.slice(0, -1).join(',');
-            const list = anonByParent.get(parentKey) ?? [];
-            list.push([path.at(-1) ?? 0, pathKey]);
-            anonByParent.set(parentKey, list);
-          }
-        }
-        if (namedTargetIds.size > 0) {
-          const checkSplit = (
-            nodes: readonly Descendant[],
-            prefix: Path
-          ): void => {
-            for (let i = 0; i < nodes.length; i += 1) {
-              const n = nodes[i];
-              if (!isElementNode(n)) continue;
-              const p = [...prefix, i];
-              if (
-                typeof n.listId === 'string' &&
-                namedTargetIds.has(n.listId) &&
-                !targetPathKeys.has(p.join(',')) &&
-                !splitIds.has(n.listId)
-              ) {
-                splitIds.set(n.listId, freshListId());
-              }
-              if (n.children.length > 0) checkSplit(n.children, p);
+            normalizeElementListKind(b.node);
+          if (id && (kind === 'bulleted' || kind === 'numbered')) {
+            let kinds = targetKindById.get(id);
+            if (!kinds) {
+              kinds = new Set();
+              targetKindById.set(id, kinds);
             }
-          };
-          checkSplit(tx.children(root), []);
+            kinds.add(kind);
+          }
         }
-        for (const entries of anonByParent.values()) {
-          entries.sort((a, b) => a[0] - b[0]);
-          let runId = '';
-          let prevIndex = -2;
-          for (const [idx, pathKey] of entries) {
-            if (idx !== prevIndex + 1) runId = freshListId();
-            anonRunIds.set(pathKey, runId);
-            prevIndex = idx;
+        if (targetKindById.size > 0) {
+          for (const other of allBlocks(tx, root)) {
+            if (targetKeys.has(other.key)) continue;
+            const otherId =
+              typeof other.node.listId === 'string' &&
+              other.node.listId.length > 0
+                ? other.node.listId
+                : undefined;
+            if (!otherId || !targetKindById.has(otherId)) continue;
+            const otherKind = normalizeElementListKind(other.node);
+            if (
+              otherKind &&
+              !targetKindById.get(otherId)?.has(otherKind) &&
+              !splitIdByOld.has(otherId)
+            ) {
+              splitIdByOld.set(otherId, freshListId());
+            }
           }
         }
       }
       let changed = false;
-      for (const [el, path] of targets) {
+
+      for (const block of targets) {
+        const el = block.node;
         if (
           (props?.type !== undefined || props?.indent !== undefined) &&
-          !tx.schema.property(el.type, 'indent')
+          !supportsIndent(tx, el.type)
         ) {
           continue;
         }
         if (lockedIndentTarget(el)) continue;
-        const patch: Record<string, unknown> = {};
-        const pathKey = path.join(',');
+        const patch: Record<string, Json> = {};
         const currentKind = normalizeElementListKind(el);
         const effectiveType =
           (props?.type as 'bulleted' | 'numbered' | 'task' | undefined) ??
           currentKind;
-        if (effectiveType === 'bulleted' || effectiveType === 'numbered') {
-          if (typeof el.listId === 'string' && splitIds.has(el.listId)) {
-            patch.listId = splitIds.get(el.listId);
-          } else if (anonRunIds.has(pathKey)) {
-            patch.listId = anonRunIds.get(pathKey);
-          }
-        }
         if (props?.type !== undefined) {
           patch.listType = props.type;
           if (typeof el.indent !== 'number' || el.indent <= 0) {
@@ -362,9 +314,21 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         }
         if (applyLevels) {
           if (effectiveType === 'bulleted' || effectiveType === 'numbered') {
-            patch.listLevels = validLevels ?? undefined;
+            patch.listLevels = (validLevels ?? null) as Json;
+            if (validLevels !== null) {
+              const curId =
+                typeof el.listId === 'string' && el.listId.length > 0
+                  ? el.listId
+                  : undefined;
+              if (curId && splitIdByOld.has(curId)) {
+                patch.listId = splitIdByOld.get(curId) ?? null;
+              } else if (!curId) {
+                freshAnonListId ??= freshListId();
+                patch.listId = freshAnonListId;
+              }
+            }
           } else if (el.listLevels !== undefined) {
-            patch.listLevels = undefined;
+            patch.listLevels = null;
           }
         } else if (
           el.listLevels !== undefined &&
@@ -373,7 +337,7 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
               currentKind !== undefined &&
               effectiveType !== currentKind))
         ) {
-          patch.listLevels = undefined;
+          patch.listLevels = null;
         }
         if (props?.indent !== undefined) {
           patch.indent = props.indent;
@@ -393,12 +357,10 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         if (props?.style !== undefined) {
           if (effectiveType === 'task') {
             patch.listStyle =
-              props.style === 'no-strikethrough'
-                ? 'no-strikethrough'
-                : undefined;
+              props.style === 'no-strikethrough' ? 'no-strikethrough' : null;
           } else if (props.style === null) {
-            patch.listStyle = undefined;
-            patch.listStyleType = undefined;
+            patch.listStyle = null;
+            patch.listStyleType = null;
           } else {
             const inheritedStyle =
               effectiveType &&
@@ -420,14 +382,14 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
                 (effectiveType === 'bulleted' && props.style === 'disc')) &&
               inheritedStyle === props.style &&
               !hasLevelLabel;
-            patch.listStyle = matchesDefault ? undefined : props.style;
+            patch.listStyle = matchesDefault ? null : props.style;
           }
         } else if (
           props?.type === 'task' &&
           el.listStyle !== undefined &&
           el.listStyle !== 'no-strikethrough'
         ) {
-          patch.listStyle = undefined;
+          patch.listStyle = null;
         }
         if (props?.checked !== undefined) {
           patch.checked = props.checked;
@@ -438,28 +400,24 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
           props.type !== 'task' &&
           el.checked !== undefined
         ) {
-          patch.checked = undefined;
+          patch.checked = null;
         }
         if (
           Object.entries(patch).some(
-            ([key, value]) => !sameValue(el[key], value)
+            ([key, value]) => (el[key] ?? null) !== value
           )
         ) {
+          setProps(tx, block.key, patch);
           changed = true;
-          nodesSet(tx, patch, { at: path, root });
         }
       }
       return changed;
     },
+
     toggle: (opts?: {
-      readonly at?: Path | CoreSelection;
+      readonly at?: NodeKey | Span;
       readonly type?: string;
-    }) => {
-      const sel = tx.selection();
-      const root =
-        opts?.at && 'kind' in opts.at
-          ? (getSelectionRoot(opts.at) ?? (ctx.editor as Editor).state.root)
-          : (getSelectionRoot(sel) ?? (ctx.editor as Editor).state.root);
+    }): boolean => {
       const rawType = opts?.type ?? 'bulleted';
       const listType =
         rawType === 'task' || rawType === 'todo'
@@ -467,150 +425,124 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
           : rawType === 'numbered' || rawType === 'decimal'
             ? 'numbered'
             : 'bulleted';
-      const blocks = resolveListTargetBlocks(tx, opts?.at ?? sel, root);
-      const ed = ctx.editor as Editor;
-      const releases = prepareListReleases(ed, tx, blocks, root);
-      if (!releases) return false;
+      const blocks = [...resolveListTargetBlocks(tx, opts?.at)];
+      if (!blocks.length) return false;
       let batchListId: string | undefined;
       const allocateBatchListId = (): string => {
-        if (!batchListId) {
-          batchListId = freshListId();
-        }
+        if (!batchListId) batchListId = freshListId();
         return batchListId;
       };
+
       if (!opts?.at && blocks.length === 1) {
-        const [node, path] = blocks[0];
-        const current = normalizeElementListKind(node);
-        const realHeading = Boolean(
-          ed &&
-          facet(ed, contributionFacet).some(
-            (contribution) => contribution.id === 'heading.canonical'
-          )
-        );
-        if (
-          current &&
-          current !== listType &&
-          !(realHeading && node.type === 'heading')
-        ) {
-          const siblings = indentSiblings(tx, path, root);
-          const at = path.at(-1) ?? 0;
-          for (const dir of [-1, 1]) {
-            for (let i = at + dir; i >= 0 && i < siblings.length; i += dir) {
-              const sib = siblings[i];
-              if (
-                !isElementNode(sib) ||
-                normalizeElementListKind(sib) !== current ||
-                sib.listId !== node.listId ||
-                sib.indent !== node.indent ||
-                (realHeading && sib.type === 'heading')
+        const block = blocks[0];
+        if (block) {
+          const current = normalizeElementListKind(block.node);
+          const realHeading = facet(editor, contributionFacet).some(
+            (c) => c.id === 'heading.canonical'
+          );
+          if (
+            current &&
+            current !== listType &&
+            !(realHeading && block.node.type === 'heading')
+          ) {
+            const { index, siblings } = resolveIndentSiblings(tx, block);
+            for (const dir of [-1, 1]) {
+              for (
+                let i = index + dir;
+                i >= 0 && i < siblings.length;
+                i += dir
               ) {
-                break;
+                const sib = siblings[i];
+                if (
+                  !sib ||
+                  normalizeElementListKind(sib.node) !== current ||
+                  sib.node.listId !== block.node.listId ||
+                  sib.node.indent !== block.node.indent ||
+                  (realHeading && sib.node.type === 'heading')
+                ) {
+                  break;
+                }
+                const boundary = dir === 1 ? sib : siblings[i + 1];
+                if (
+                  boundary &&
+                  (boundary.node.listRestart !== undefined ||
+                    boundary.node.listStart !== undefined)
+                ) {
+                  break;
+                }
+                blocks.push(sib);
               }
-              const boundary = dir === 1 ? sib : siblings[i + 1];
-              if (
-                isElementNode(boundary) &&
-                (boundary.listRestart !== undefined ||
-                  boundary.listStart !== undefined)
-              ) {
-                break;
-              }
-              blocks.push([sib, [...path.slice(0, -1), i]]);
             }
           }
         }
       }
+
       let converted = false;
-      for (const [node, path] of blocks) {
-        if (!tx.schema.property(node.type, 'indent')) continue;
-        if (releases.some((r) => isAncestorOrEqualPath(r.container[1], path))) {
+      for (const block of blocks) {
+        const { node } = block;
+        if (!supportsIndent(tx, node.type) || lockedIndentTarget(node)) {
           continue;
         }
         const curKind = normalizeElementListKind(node);
         if (curKind === listType) {
-          nodesSet(
-            tx,
-            {
-              checked: undefined,
-              indent: num(node.indent) > 1 ? num(node.indent) - 1 : undefined,
-              listId: undefined,
-              listLevels: undefined,
-              listRestart: undefined,
-              listStart: undefined,
-              listStyle: undefined,
-              listStyleType: undefined,
-              listType: undefined,
-            },
-            { at: path, root }
-          );
+          setProps(tx, block.key, {
+            checked: null,
+            indent: num(node.indent) > 1 ? num(node.indent) - 1 : null,
+            listId: null,
+            listLevels: null,
+            listRestart: null,
+            listStart: null,
+            listStyle: null,
+            listStyleType: null,
+            listType: null,
+          });
         } else {
           let resolvedListId =
             typeof node.listId === 'string' && node.listId.length > 0
               ? node.listId
               : undefined;
           if (!resolvedListId) {
-            const parentPath = path.slice(0, -1);
-            const idx = path.at(-1) ?? 0;
-            const parent =
-              parentPath.length === 0
-                ? { children: tx.children(root) }
-                : getNodeAtDoc(tx.getValue(), parentPath, root);
-            const siblings =
-              parent && 'children' in parent && Array.isArray(parent.children)
-                ? (parent.children as readonly Descendant[])
-                : [];
-            for (const sibIdx of [idx - 1, idx + 1]) {
-              countWork('list.adopt');
+            const { index, siblings } = resolveIndentSiblings(tx, block);
+            for (const sibIdx of [index - 1, index + 1]) {
               const sib = siblings[sibIdx];
               if (
                 sib &&
-                isElementNode(sib) &&
-                normalizeElementListKind(sib) === listType &&
-                typeof sib.listId === 'string' &&
-                sib.listId.length > 0
+                normalizeElementListKind(sib.node) === listType &&
+                typeof sib.node.listId === 'string' &&
+                sib.node.listId.length > 0
               ) {
-                resolvedListId = sib.listId;
+                resolvedListId = sib.node.listId;
                 break;
               }
             }
           }
-          nodesSet(
-            tx,
-            {
-              ...(listType === 'task'
-                ? { checked: Boolean(node.checked) }
-                : { checked: undefined }),
-              indent:
-                typeof node.indent === 'number' && node.indent > 0
-                  ? node.indent + (curKind ? 0 : 1)
-                  : 1,
-              listId: resolvedListId ?? allocateBatchListId(),
-              listType,
-            },
-            { at: path, root }
-          );
+          setProps(tx, block.key, {
+            ...(listType === 'task'
+              ? { checked: Boolean(node.checked) }
+              : { checked: null }),
+            indent:
+              typeof node.indent === 'number' && node.indent > 0
+                ? node.indent + (curKind ? 0 : 1)
+                : 1,
+            listId: resolvedListId ?? allocateBatchListId(),
+            listType,
+          });
         }
         converted = true;
       }
-      applyListReleases(tx, releases, listType, allocateBatchListId, root);
-      return converted || releases.length > 0;
+      return converted;
     },
+
     upsert: (
       props?: {
         readonly checked?: boolean;
         readonly indent?: number;
         readonly listType?: 'bulleted' | 'numbered' | 'task' | (string & {});
         readonly type?: 'bulleted' | 'numbered' | 'task' | (string & {});
-        readonly [key: string]: unknown;
+        readonly [key: string]: Json | undefined;
       },
-      opts?: {
-        readonly after?: Location | NodeKey;
-        readonly at?: Location | NodeKey;
-        readonly before?: Location | NodeKey;
-        readonly replaceEmpty?: boolean;
-        readonly root?: string;
-        readonly select?: boolean;
-      }
-    ) => {
+      opts?: BlockUpsertOptions
+    ): boolean => {
       const rawType = props?.type ?? props?.listType ?? 'bulleted';
       const listType =
         rawType === 'task' || rawType === 'todo'
@@ -618,6 +550,17 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
           : rawType === 'numbered' || rawType === 'decimal'
             ? 'numbered'
             : 'bulleted';
+      const currentBlock =
+        !opts?.after && !opts?.before && !opts?.at ? blockOf(tx) : null;
+      if (
+        currentBlock &&
+        normalizeElementListKind(currentBlock.node) === listType
+      ) {
+        if (opts?.select) {
+          select(tx, point(currentBlock.start, currentBlock.root));
+        }
+        return true;
+      }
       const newNode: ElementNode = {
         ...(listType === 'task' ? { checked: props?.checked ?? false } : {}),
         children: [{ text: '' }],
@@ -628,41 +571,13 @@ export function createListUpdateActions(ctx: Record<string, unknown>) {
         listType,
         type: 'paragraph',
       };
-      const selRoot = getSelectionRoot(tx.selection());
-      const root = opts?.root ?? selRoot;
-      const currentBlock =
-        !opts?.after &&
-        !opts?.before &&
-        !opts?.at &&
-        (opts?.root === undefined || opts.root === selRoot)
-          ? nodesBlock(tx)
-          : undefined;
-      if (
-        currentBlock &&
-        isElementNode(currentBlock[0]) &&
-        normalizeElementListKind(currentBlock[0]) === listType
-      ) {
-        if (opts?.select) {
-          const point = pointsStart(tx, currentBlock[1], root);
-          if (point) {
-            tx.setSelection({
-              anchor: point,
-              focus: point,
-              kind: 'text',
-              ...(root ? { root } : {}),
-            });
-          }
-        }
-        return true;
-      }
-      const inserted = blocksInsert(tx, newNode, {
-        ...(currentBlock ? { after: currentBlock[1] } : {}),
+      const ok = upsertBlockInTx(tx, newNode, {
         replaceEmpty: true,
         ...opts,
-        root,
       });
-      if (!Array.isArray(inserted)) return false;
-      assignInsertedListId(tx, inserted, listType, root);
+      if (!ok) return false;
+      const inserted = blockOf(tx) ?? allBlocks(tx, opts?.root).at(-1);
+      if (inserted) assignInsertedListId(tx, inserted, listType);
       return true;
     },
   };

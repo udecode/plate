@@ -36,7 +36,7 @@ Basic Marks covers the common inline formatting marks: bold, italic, underline, 
 <ComponentSource name="basic-marks" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BasicMarksKit } from '@/components/editor/basic-marks';
 
@@ -50,7 +50,7 @@ export const editor = createEditor({
 Use `MarkToolbarButton` for direct mark toggles.
 
 ```tsx
-import { BoldPlugin } from 'platejs/react';
+import { BoldPlugin } from 'platejs';
 import { BoldIcon } from 'lucide-react';
 
 import { MarkToolbarButton } from '@/components/editor/mark-toolbar-button';
@@ -132,7 +132,7 @@ import {
   CodePlugin,
   ItalicPlugin,
   UnderlinePlugin,
-} from 'platejs/react';
+} from 'platejs';
 
 export const markPlugins = [
   BoldPlugin,

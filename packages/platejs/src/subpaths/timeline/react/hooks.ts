@@ -1,8 +1,12 @@
-import { useCallback, useMemo, useEffect } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
 
-import { useStore } from '../../../react/dom-state';
-import { NOOP_ELEMENT_SUBSCRIBE } from '../../../react/element';
-import { useCachedExternalStore } from '../../../react/selectors';
+type TimelineSub = (fn: (snapshot: TimelineSnapshotLike) => void) => () => void;
 
 /** Playback frame, elapsed time, progress, and state snapshot of an animation timeline. */
 export interface TimelineSnapshotLike {
@@ -28,27 +32,13 @@ export interface TimelineLike<
   readonly play: () => void;
   readonly seek: (timeMs: number) => void;
   readonly setLoop: (loop: boolean) => void;
-  readonly subscribe: (
-    listener: (snapshot: TimelineSnapshotLike) => void
-  ) => () => void;
+  readonly subscribe: TimelineSub;
 }
 
-type AnyTimelineHandle = {
-  readonly getSnapshot: () => TimelineSnapshotLike;
-  readonly subscribe: (
-    listener: (snapshot: TimelineSnapshotLike) => void
-  ) => () => void;
-};
-
-const useTimelineSub = (timeline: {
-  readonly subscribe: (
-    listener: (snapshot: TimelineSnapshotLike) => void
-  ) => () => void;
-}) =>
-  useCallback(
-    (onChange: () => void) => timeline.subscribe(() => onChange()),
-    [timeline]
-  );
+type AnyTimelineHandle = Pick<TimelineLike, 'getSnapshot' | 'subscribe'>;
+const NOOP = () => () => {};
+const useSub = (t: Pick<TimelineLike, 'subscribe'>) =>
+  useCallback((fn: () => void) => t.subscribe(() => fn()), [t]);
 
 /** Creates and memoizes a timeline handle from a factory function. */
 export function useTimeline<T extends AnyTimelineHandle>(
@@ -68,11 +58,9 @@ export function useTimelineFrame(
     () => (onFrame ? timeline.subscribe(onFrame) : undefined),
     [timeline, onFrame]
   );
-  const subscribe = useTimelineSub(timeline);
-  return useStore(
-    onFrame ? NOOP_ELEMENT_SUBSCRIBE : subscribe,
-    () => timeline.getSnapshot().frame
-  );
+  const sub = useSub(timeline);
+  const get = useCallback(() => timeline.getSnapshot().frame, [timeline]);
+  return useSyncExternalStore(onFrame ? NOOP : sub, get, get);
 }
 
 /** Subscribes to a derived slice computed from a timeline's current snapshot. */
@@ -80,22 +68,40 @@ export function useTimelineSelector<R>(
   timeline: AnyTimelineHandle,
   selector: (snapshot: TimelineSnapshotLike) => R
 ): R {
-  return useCachedExternalStore(useTimelineSub(timeline), () =>
-    selector(timeline.getSnapshot())
-  );
+  const sub = useSub(timeline);
+  const ref = useRef<{
+    has: boolean;
+    snap: TimelineSnapshotLike | null;
+    val: R;
+  }>({ has: false, snap: null, val: undefined as R });
+  const get = useCallback(() => {
+    const snap = timeline.getSnapshot();
+    const cur = ref.current;
+    if (cur.has && cur.snap === snap) return cur.val;
+    const next = selector(snap);
+    if (cur.has && Object.is(cur.val, next)) {
+      cur.snap = snap;
+      return cur.val;
+    }
+    cur.has = true;
+    cur.snap = snap;
+    cur.val = next;
+    return next;
+  }, [selector, timeline]);
+  return useSyncExternalStore(sub, get, get);
 }
 
 /** Subscribes to the evaluated value of a named track on a timeline. */
 export function useTimelineTrack<K extends string, TValue>(
-  timeline: {
+  timeline: Pick<TimelineLike, 'subscribe'> & {
     readonly evaluate: (trackId: K, timeMs?: number) => TValue;
-    readonly subscribe: (
-      listener: (snapshot: TimelineSnapshotLike) => void
-    ) => () => void;
   },
   trackId: K
 ): TValue {
-  return useCachedExternalStore(useTimelineSub(timeline), () =>
-    timeline.evaluate(trackId)
+  const sub = useSub(timeline);
+  const get = useCallback(
+    () => timeline.evaluate(trackId),
+    [timeline, trackId]
   );
+  return useSyncExternalStore(sub, get, get);
 }

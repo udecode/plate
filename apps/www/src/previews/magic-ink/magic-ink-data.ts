@@ -1,17 +1,35 @@
 import {
-  type Decoration,
+  type DecorationEntry,
   decorationFacet,
   definePlugin,
-  type Descendant,
-  findTextMatches,
+  draw,
+  getPluginStore,
   isTextNode,
-  type Path,
+  type NodeJSON,
   pluginStoreFacet,
   provide,
-  type StateStore,
-  type Value,
+  span,
 } from 'platejs';
 import type { InkBrush } from 'platejs/labs/ink';
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export const findWholeWordSpans = (
+  text: string,
+  word: string
+): ReadonlyArray<readonly [number, number]> => {
+  const trimmed = word.trim();
+  if (!trimmed) return [];
+  const re = new RegExp(`\\b${escapeRegex(trimmed)}\\b`, 'giu');
+  const out: Array<readonly [number, number]> = [];
+  for (const m of text.matchAll(re)) {
+    if (m.index !== undefined) out.push([m.index, m.index + m[0].length]);
+  }
+  return out;
+};
 
 export const MAGIC_INK_COLOR = '#7c3aed';
 export const PASSIVE_INK_BRUSH: InkBrush = {
@@ -56,7 +74,7 @@ const paragraph = (id: string, text: string) => ({
   type: 'paragraph',
 });
 
-export const createInitialMagicInkValue = (): Value => [
+export const createInitialMagicInkValue = (): readonly NodeJSON[] => [
   {
     children: [{ text: 'Acme v2 Launch Spec' }],
     id: 'spec-title',
@@ -164,7 +182,7 @@ const HIGHLIGHT_CLASSES = {
     'rounded-[3px] bg-violet-100/90 text-violet-900 underline decoration-violet-500/80 decoration-2 underline-offset-2 dark:bg-violet-950/60 dark:text-violet-200',
 };
 
-export const BaseMagicHighlightPlugin = definePlugin({
+const MagicHighlightPluginBase = definePlugin({
   key: 'magicHighlight',
   build: () => [
     provide(pluginStoreFacet, {
@@ -172,43 +190,44 @@ export const BaseMagicHighlightPlugin = definePlugin({
       key: 'magicHighlight',
     }),
     provide(decorationFacet, {
-      decorate: {
-        observe: ({
-          refresh,
-          store,
-        }: {
-          refresh: (options: { nodeKeys: 'all' }) => void;
-          store: StateStore<HighlightState>;
-        }) => store.subscribe(() => refresh({ nodeKeys: 'all' })),
-        read: ({
-          entry: [node, path],
-          store,
-        }: {
-          entry: readonly [Descendant, Path];
-          store: StateStore<HighlightState>;
-        }): Decoration[] =>
-          isTextNode(node)
-            ? (['pending', 'applied'] as const).flatMap((kind) =>
-                store.get(kind).flatMap((word) =>
-                  findTextMatches([node], word, { wholeWord: true }).map(
-                    ({ anchor, focus }) => ({
-                      attributes: {
-                        className: HIGHLIGHT_CLASSES[kind],
-                        'data-magic-match': kind,
-                      },
-                      key: `magic-${kind}:${path.join(',')}:${anchor.offset}-${focus.offset}`,
-                      range: {
-                        anchor: { offset: anchor.offset, path },
-                        focus: { offset: focus.offset, path },
-                      },
-                    })
-                  )
-                )
-              )
-            : [],
-        static: false,
+      decorate: ({ editor, state, visible }) => {
+        const store = getPluginStore(editor, BaseMagicHighlightPlugin);
+        const ranges =
+          visible.length > 0 ? visible : [span(0, state.doc.size())];
+        const decorations: Decoration[] = [];
+        for (const range of ranges) {
+          for (const [, at, node] of state.doc.nodes(range)) {
+            if (!isTextNode(node) || node.text.length === 0) continue;
+            for (const kind of ['pending', 'applied'] as const) {
+              for (const word of store.get(kind)) {
+                for (const [start, end] of findWholeWordSpans(
+                  node.text,
+                  word
+                )) {
+                  decorations.push({
+                    kind: 'mark',
+                    range: span(at.pos + start, at.pos + end, at.root),
+                    spec: draw({
+                      attrs: { 'data-magic-match': kind },
+                      className: HIGHLIGHT_CLASSES[kind],
+                      tag: 'span',
+                    }),
+                  });
+                }
+              }
+            }
+          }
+        }
+        return decorations;
       },
+      observe: ({ editor, refresh }) =>
+        getPluginStore(editor, BaseMagicHighlightPlugin).subscribe(refresh),
       pluginKey: 'magicHighlight',
     }),
   ],
 });
+
+export const BaseMagicHighlightPlugin =
+  MagicHighlightPluginBase as typeof MagicHighlightPluginBase & {
+    readonly __store?: HighlightState;
+  };

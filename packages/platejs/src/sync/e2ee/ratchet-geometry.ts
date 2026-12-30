@@ -48,7 +48,7 @@ export type EpochMembershipOp =
     }>;
 
 /** Ephemeral X25519 and AES-GCM wrapped node secret targeting a copath node. */
-export interface RatchetPathCiphertext {
+export interface TreePathCiphertext {
   readonly ciphertext: string;
   readonly ephemeralPublicKey: string;
   readonly iv: string;
@@ -57,8 +57,8 @@ export interface RatchetPathCiphertext {
 }
 
 /** Updated internal ratchet node entry carrying public key, commitment, and ciphertexts. */
-export interface RatchetPathEntry {
-  readonly ciphertexts: readonly RatchetPathCiphertext[];
+export interface RatchetTreePathEntry {
+  readonly ciphertexts: readonly TreePathCiphertext[];
   readonly derivedFromChild?: number;
   readonly nodeIndex: number;
   readonly publicKey: string;
@@ -66,12 +66,12 @@ export interface RatchetPathEntry {
 }
 
 /** Complete ratchet tree direct-path update payload stored in a key epoch. */
-export interface RatchetTreeUpdatePayload {
+export interface RatchetTreeUpdate {
   readonly activeRootIndex: number;
   readonly capacity: number;
-  readonly path: readonly RatchetPathEntry[];
+  readonly path: readonly RatchetTreePathEntry[];
   readonly senderLeafIndex: number;
-  readonly senderWrap?: RatchetPathCiphertext;
+  readonly senderWrap?: TreePathCiphertext;
   readonly treeHash: string;
 }
 
@@ -104,7 +104,7 @@ export interface RatchetEpochLike {
   readonly signature?: string;
   readonly signerDeviceId: string;
   readonly spaceId: string;
-  readonly tree: RatchetTreeUpdatePayload;
+  readonly tree: RatchetTreeUpdate;
 }
 
 /** Reconstructed internal ratchet tree node with public key and setter metadata. */
@@ -175,10 +175,10 @@ export function validateEpochDag<
   if (!ordered.length) return [true, ordered, undefined, ancs];
 
   const gens = ordered.filter((e) => !e.parentEpochIds.length);
-  if (gens.length !== 1 || gens[0].depth !== 0) {
-    return [false, 'Invalid genesis epoch', gens[0]?.epochId];
+  const [gen] = gens;
+  if (gens.length !== 1 || gen?.depth !== 0) {
+    return [false, 'Invalid genesis epoch', gen?.epochId];
   }
-  const gen = gens[0];
   if (trustedGenesis !== undefined && gen.epochId !== trustedGenesis) {
     return [false, 'Untrusted genesis epoch', gen.epochId];
   }
@@ -267,8 +267,9 @@ export function computeActiveRootIndex(
   leaves: readonly number[],
   cap: number
 ): number {
-  if (!leaves.length) return -1;
-  let cur = leaves[0] * 2;
+  const [first] = leaves;
+  if (first === undefined) return -1;
+  let cur = first * 2;
   if (leaves.length === 1) return cur;
   const lastLeaf = leaves.at(-1);
   if (lastLeaf === undefined) return cur;
@@ -551,7 +552,7 @@ export async function wrapSecretToPublicKey(
   srcIdx: number,
   tgtIdx: number,
   tgtEpoch: string
-): Promise<RatchetPathCiphertext> {
+): Promise<TreePathCiphertext> {
   const tgtRaw = decodeX25519PubKey(tgtPub);
   const [eph, ephPub] = await generateKeyPairRaw('X25519', true);
   const iv = randomBytes(12);
@@ -583,7 +584,7 @@ export async function wrapSecretToPublicKey(
 }
 
 export async function unwrapSecretWithPrivateKey(
-  w: RatchetPathCiphertext,
+  w: TreePathCiphertext,
   priv: CryptoKey,
   tgtPub: string,
   ep: RatchetEpochLike,
@@ -611,10 +612,7 @@ export async function unwrapSecretWithPrivateKey(
   );
 }
 
-function pushWrap(
-  fields: string[],
-  w: RatchetTreeUpdatePayload['senderWrap']
-): void {
+function pushWrap(fields: string[], w: RatchetTreeUpdate['senderWrap']): void {
   if (!w) fields.push('0');
   else {
     fields.push(
@@ -817,8 +815,9 @@ export function collectDirtySubtreeNodes(
 
   const baseNodes = new Map<number, RatchetInternalNode>();
   const dirty = new Set<number>();
-  if (parentTrees.length >= 1) {
-    for (const [idx, node] of parentTrees[0].internalNodes) {
+  const [firstTree] = parentTrees;
+  if (firstTree) {
+    for (const [idx, node] of firstTree.internalNodes) {
       if (
         parentTrees.every((pt, i) => {
           if (i === 0) return true;

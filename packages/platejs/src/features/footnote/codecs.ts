@@ -1,12 +1,10 @@
 import {
-  type CodecEntry,
-  type Descendant,
-  type Editor,
-  EditorHtmlApiPort,
+  type DataTransferFormat,
+  type FacetNode,
   htmlRule,
   isElementNode,
-  type Plugin,
-  type PluginDataTransferFormatDeclaration,
+  type NodeJSON,
+  sliceOf,
 } from '../../core';
 import { parseLightHtml } from '../../html/engine/read';
 import {
@@ -16,8 +14,6 @@ import {
   isFootnoteDefinitionType,
   isNonBlankFootnoteRef,
 } from './model';
-
-// GitHub & Plate HTML footnote codec (headless-safe via structural DOM types)
 
 interface HtmlChildNodeLike {
   readonly childNodes?: ArrayLike<HtmlChildNodeLike>;
@@ -67,7 +63,7 @@ function getGithubFootnoteElement(
     const decoded = decodeURIComponent(fragment);
     if (decoded !== fragment) fragments.push(decoded);
   } catch {
-    // Malformed escape can still name an item by its literal id.
+    // Malformed escape can still match literal id.
   }
   for (const id of fragments) {
     const target =
@@ -246,11 +242,7 @@ const FOOTNOTE_SLICE_CODECS = new Map<string, unknown>([
       decode: ({ element }: { element: HtmlElementLike }) => {
         const ref = element.getAttribute('data-editor-html-footnote-ref');
         return isNonBlankFootnoteRef(ref)
-          ? {
-              children: [{ text: '' }],
-              ref: ref.trim(),
-              type: 'footnoteReference',
-            }
+          ? { children: [], ref: ref.trim(), type: 'footnoteReference' }
           : undefined;
       },
       match: {
@@ -280,7 +272,7 @@ const FOOTNOTE_SLICE_CODECS = new Map<string, unknown>([
 
 const FOOTNOTE_INLINE_TYPES = new Set(['footnoteReference']);
 
-const hasFootnoteNode = (nodes: readonly Descendant[]): boolean =>
+const hasFootnoteNode = (nodes: readonly NodeJSON[]): boolean =>
   nodes.some(
     (n) =>
       isElementNode(n) &&
@@ -290,58 +282,28 @@ const hasFootnoteNode = (nodes: readonly Descendant[]): boolean =>
         hasFootnoteNode(n.children))
   );
 
-function decodeGithubFootnoteHtmlToSlice(
-  html: string,
-  editor?: Editor
-): {
-  readonly content: readonly Descendant[];
-  readonly openEnd: number;
-  readonly openStart: number;
-} | null {
-  const parsed = editor
-    ?.getPort(EditorHtmlApiPort)
-    ?.parseSlice?.(html, { lossPolicy: 'allow' });
-  const slice =
-    parsed?.ok && parsed.slice && typeof parsed.slice === 'object'
-      ? (parsed.slice as {
-          readonly content?: readonly Descendant[];
-          readonly openEnd?: number;
-          readonly openStart?: number;
-        })
-      : undefined;
-  if (Array.isArray(slice?.content) && hasFootnoteNode(slice.content)) {
-    return {
-      content: slice.content,
-      openEnd: slice.openEnd ?? 0,
-      openStart: slice.openStart ?? 0,
-    };
-  }
-  const content = parseLightHtml(html, {
-    htmlCodecs: FOOTNOTE_SLICE_CODECS,
-    inlineElementTypes: FOOTNOTE_INLINE_TYPES,
-    voidElementTypes: FOOTNOTE_INLINE_TYPES,
-  });
-  return hasFootnoteNode(content)
-    ? { content, openEnd: 0, openStart: 0 }
-    : null;
-}
+export const defaultFootnoteTransferFormat: DataTransferFormat = {
+  decode: (data) => {
+    if (
+      !data.includes('data-footnote-ref') &&
+      !data.includes('data-footnotes') &&
+      !data.includes('data-editor-html-footnote-')
+    ) {
+      return null;
+    }
+    const content = parseLightHtml(data, {
+      htmlCodecs: FOOTNOTE_SLICE_CODECS,
+      inlineElementTypes: FOOTNOTE_INLINE_TYPES,
+      voidElementTypes: FOOTNOTE_INLINE_TYPES,
+    }) as readonly NodeJSON[];
+    return hasFootnoteNode(content) ? sliceOf(content, 0, 0) : null;
+  },
+  type: 'text/html',
+};
 
-export const defaultFootnoteTransferFormat: PluginDataTransferFormatDeclaration =
-  {
-    accept: ({ data }) =>
-      typeof data === 'string' &&
-      (data.includes('data-footnote-ref') ||
-        data.includes('data-footnotes') ||
-        data.includes('data-editor-html-footnote-')),
-    decode: ({ data, editor }) =>
-      typeof data === 'string'
-        ? decodeGithubFootnoteHtmlToSlice(data, editor)
-        : null,
-    mimeType: 'text/html',
-    priority: 70,
-  };
-
-export function createFootnoteReferenceHtmlRule(refType: string): Plugin {
+export function createFootnoteReferenceHtmlRule(
+  refType: string
+): readonly FacetNode[] {
   return htmlRule(refType, {
     decode: ({
       element,
@@ -353,7 +315,7 @@ export function createFootnoteReferenceHtmlRule(refType: string): Plugin {
       const ref = element.getAttribute('data-editor-html-footnote-ref');
       if (!isNonBlankFootnoteRef(ref)) return undefined;
       preserve?.('data-editor-html-footnote-ref');
-      return { children: [{ text: '' }], ref: ref.trim() };
+      return { children: [], ref: ref.trim() };
     },
     encode: ({
       content,
@@ -370,9 +332,7 @@ export function createFootnoteReferenceHtmlRule(refType: string): Plugin {
       return {
         children: [
           {
-            attributes: {
-              'data-editor-html-footnote-ref': ref,
-            },
+            attributes: { 'data-editor-html-footnote-ref': ref },
             children:
               content !== undefined
                 ? [content, { text: ref }]
@@ -388,10 +348,10 @@ export function createFootnoteReferenceHtmlRule(refType: string): Plugin {
     ],
     prepareDocument: prepareFootnotes,
     priority: 10,
-  } as unknown as CodecEntry);
+  });
 }
 
-export function createFootnoteDefinitionHtmlRule(): Plugin {
+export function createFootnoteDefinitionHtmlRule(): readonly FacetNode[] {
   return htmlRule('footnoteDefinition', {
     decode: ({
       element,
@@ -418,9 +378,7 @@ export function createFootnoteDefinitionHtmlRule(): Plugin {
       if (!ref) return null;
       preserve?.('ref');
       return {
-        attributes: {
-          'data-editor-html-footnote-definition': ref,
-        },
+        attributes: { 'data-editor-html-footnote-definition': ref },
         children: content !== undefined ? [content] : [],
         tag: 'div',
       };
@@ -433,5 +391,5 @@ export function createFootnoteDefinitionHtmlRule(): Plugin {
     ],
     prepareDocument: prepareFootnotes,
     priority: 70,
-  } as unknown as CodecEntry);
+  });
 }

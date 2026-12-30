@@ -7,13 +7,7 @@ import {
   type UIMessage,
   type UIMessageChunk,
 } from 'ai';
-import {
-  createView,
-  hasPlugin,
-  rangeStart,
-  selectionRoot,
-  textString,
-} from 'platejs';
+import { hasPlugin, textOf } from 'platejs';
 import {
   aiFindCommentRange,
   type InlineAICommentPayload,
@@ -22,8 +16,7 @@ import {
 } from 'platejs/ai/react';
 import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { type Editor, useIsomorphicLayoutEffect } from 'platejs/react';
-import { TablePlugin, tableSelection } from 'platejs/table';
+import type { Editor } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -42,6 +35,9 @@ import {
   InlineAIChatContext,
   type InlineAIIntent,
 } from './ai-toolbar-button';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 export {
   type InlineAIAsk,
@@ -105,9 +101,6 @@ export function InlineAITransportProvider({
   );
 }
 
-const getSelectedTableCells = (editor: Editor) =>
-  hasPlugin(editor, TablePlugin) ? (tableSelection(editor)?.cells ?? []) : [];
-
 const canCommentOnEditor = (editor: Editor) =>
   hasPlugin(editor, CommentsPlugin);
 
@@ -129,25 +122,19 @@ const publishInlineAIComment = (
     return;
   }
 
-  const root =
-    selectionRoot(range) ?? rangeStart(range).root ?? editor.state.root;
-  const commentView = createView(editor, {
-    authorId: aiUser.id,
-    ...(root !== undefined ? { root } : {}),
-  });
-
   void (async () => {
     try {
-      const result = await commentsCreateThread(commentView, {
+      const result = await commentsCreateThread(editor, {
         body: createCommentValue(item.comment),
         data: {
           ...(item.model ? { model: item.model } : {}),
           requestedBy: editor.userId,
         },
-        excerpt: textString(commentView, range),
+        excerpt: textOf(editor, range),
         history: 'skip',
         signal,
         target: { range, type: 'range' },
+        userId: aiUser.id,
       });
 
       if (result.status === 'aborted') return;
@@ -328,7 +315,6 @@ export function useInlineAIChat(): InlineAIChat {
     authorId: aiUser.id,
     canComment: canCommentOnEditor,
     demoMode: customTransport?.demoMode ?? false,
-    getSelectedTableCells,
     lens: aiVisibilityLens,
     onComment: publishInlineAIComment,
     onReset: () => {

@@ -1,7 +1,14 @@
 import { useEffect, useLayoutEffect } from 'react';
 
-import type { Range } from '../../../core';
-import { provide, selectionGet, slotFacet } from '../../../core';
+import {
+  allBlocks,
+  definePlugin,
+  point,
+  rangeOf,
+  selectionOf,
+  type Span,
+} from '../../../core';
+import { selectionRoot } from '../../../core/tree-selection';
 import {
   FormatPainterPlugin as CoreFormatPainterPlugin,
   formatPainterArm,
@@ -11,13 +18,11 @@ import {
   formatPainterPaintFromPointer,
   formatPainterPaste,
   getFormatPainterViewStore,
-  resolveDocumentEdgePoint,
 } from '../../../features/basic-styles/format-painter';
-import { useEditor } from '../../../react/controller';
-import type { EditableSiblingProps } from '../../../react/element';
-import { withReactExtensions } from '../../../react/react-facets';
-import { useEditorReadOnly } from '../../../react/selectors';
-import { useViewStore } from '../../store/react/hooks';
+import { useEditor } from '../../../react/context';
+import { slotView } from '../../../react/elements';
+import type { SlotProps } from '../../../react/plate-view';
+import { useEditorReadOnly, useViewStore } from '../../../react/selectors';
 
 export {
   formatPainterArm,
@@ -38,21 +43,22 @@ const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const FORMAT_PAINTER_ATTRIBUTE = 'data-editor-format-painter';
-const mountedHosts =
-  /*#__PURE__*/
-  new WeakMap<object, number>();
+const mountedHosts = new WeakMap<object, number>();
 
-function FormatPainterHostAttribute({ editableRef }: EditableSiblingProps) {
-  useFormatPainter(CoreFormatPainterPlugin, editableRef);
+function FormatPainterHostAttribute({ mounted }: SlotProps) {
+  useFormatPainter(CoreFormatPainterPlugin, mounted?.host ?? null);
   return null;
 }
 
 function useFormatPainter(
   plugin: typeof CoreFormatPainterPlugin,
-  editableRef: EditableSiblingProps['editableRef']
+  host: HTMLElement | null
 ) {
   const editor = useEditor();
-  const armed = useViewStore(plugin, (state) => state.armed);
+  const armed = useViewStore(plugin, (state) => {
+    const rec = state as Readonly<{ armed?: string }>;
+    return rec.armed ?? 'off';
+  });
   const readOnly = useEditorReadOnly();
 
   useIsomorphicLayoutEffect(() => {
@@ -70,7 +76,6 @@ function useFormatPainter(
   }, [editor]);
 
   useIsomorphicLayoutEffect(() => {
-    const host = editableRef.current;
     if (!host) return undefined;
     if (readOnly || armed === 'off') {
       host.removeAttribute(FORMAT_PAINTER_ATTRIBUTE);
@@ -109,18 +114,13 @@ function useFormatPainter(
       if (!pointerActive) return;
       pointerActive = false;
       detachWindowListeners();
+      if (paintTimer !== null) clearTimeout(paintTimer);
 
-      if (paintTimer !== null) {
-        clearTimeout(paintTimer);
-      }
-
-      // Wait for mouseup default selection collapse / browser selectionchange
-      // to settle before syncing and painting.
       paintTimer = setTimeout(() => {
         paintTimer = null;
         if (!host.isConnected) return;
         const domSel = ownerDoc.getSelection?.();
-        let overrideRange: Range | null = null;
+        let overrideRange: Span | null = null;
 
         if (domSel && domSel.anchorNode && domSel.focusNode) {
           const anchorInHost = host.contains(domSel.anchorNode);
@@ -129,19 +129,25 @@ function useFormatPainter(
             ownerDoc.dispatchEvent(new Event('selectionchange'));
           } else if (anchorInHost && !focusInHost) {
             ownerDoc.dispatchEvent(new Event('selectionchange'));
-            const curSel = selectionGet(editor);
-            if (curSel?.kind === 'text') {
+            const range = rangeOf(selectionOf(editor));
+            if (range) {
+              const rangeRoot = selectionRoot(range);
+              const blocks = allBlocks(editor, rangeRoot);
               const pos = host.compareDocumentPosition(domSel.focusNode);
-              const edgePt =
+              const edgeBlock =
                 pos & host.DOCUMENT_POSITION_FOLLOWING
-                  ? resolveDocumentEdgePoint(editor, 'end', curSel.root)
+                  ? blocks.at(-1)
                   : pos & host.DOCUMENT_POSITION_PRECEDING
-                    ? resolveDocumentEdgePoint(editor, 'start', curSel.root)
-                    : null;
-              if (edgePt) {
+                    ? blocks[0]
+                    : undefined;
+              if (edgeBlock) {
+                const edgePos =
+                  pos & host.DOCUMENT_POSITION_FOLLOWING
+                    ? edgeBlock.end
+                    : edgeBlock.start;
                 overrideRange = {
-                  anchor: curSel.anchor,
-                  focus: edgePt,
+                  anchor: range.anchor,
+                  focus: point(edgePos, rangeRoot),
                 };
               }
             }
@@ -156,7 +162,6 @@ function useFormatPainter(
     const onMouseUp = () => finishPaint();
     const onPointerCancel = (event: PointerEvent) => {
       const selection = event.pointerType === 'touch' ? selectedText() : null;
-      // Android cancels the pointer when a long press selects a word.
       if (
         selection &&
         (!touchSelection ||
@@ -184,8 +189,6 @@ function useFormatPainter(
       }
       touchSelection = event.pointerType === 'touch' ? selectedText() : null;
       pointerActive = true;
-      // For mouse input, wait for mouseup (which runs after click-collapse of
-      // an existing selection); for touch/pen, listen to pointerup.
       if (event.pointerType === 'mouse') {
         ownerWin.addEventListener('mouseup', onMouseUp, false);
       } else {
@@ -205,7 +208,7 @@ function useFormatPainter(
         return;
       }
       if (formatPainterDisarm(editor)) {
-        // native-override: consume Escape when disarming the active format painter brush
+        // native-override: Escape disarms an active format painter brush without leaving editor
         event.preventDefault();
       }
     };
@@ -223,7 +226,7 @@ function useFormatPainter(
       ownerDoc.removeEventListener('keydown', onEscapeKeyDown, false);
       detachWindowListeners();
     };
-  }, [armed, editableRef, editor, plugin, readOnly]);
+  }, [armed, editor, host, readOnly]);
 }
 
 /**
@@ -231,12 +234,8 @@ function useFormatPainter(
  * selection, then make a pointer selection: the brush paints it, or the word
  * under a click or tap, and a once brush goes down.
  */
-export const FormatPainterPlugin =
-  /*#__PURE__*/
-  withReactExtensions(CoreFormatPainterPlugin, () => [
-    provide(slotFacet, {
-      component: FormatPainterHostAttribute,
-      name: 'afterEditable',
-      pluginKey: CoreFormatPainterPlugin.key,
-    }),
-  ]);
+export const FormatPainterPlugin = definePlugin({
+  build: () => [slotView('afterEditable', FormatPainterHostAttribute)],
+  key: CoreFormatPainterPlugin.key,
+  requires: [CoreFormatPainterPlugin],
+});

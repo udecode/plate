@@ -1,29 +1,24 @@
-import { isPromptCite } from '../../ai/prompt';
 import {
-  childrenGet,
-  commitListener,
-  contentSliceFromJSON,
   dataTransferFormatFacet,
   definePlugin,
-  type Descendant,
+  domElementSpecFacet,
+  draw,
   type Editor,
+  editorOf,
   getPluginStore,
-  isEditorComposing,
+  InsertSlice,
   keymap,
   lifecycleFacet,
-  nodesSplit,
+  nodeSchema,
   override,
   pluginStoreFacet,
   provide,
-  ReplaceSlice,
-  schemaContribution,
+  sliceOf,
+  split,
+  type StateStore,
   type Transaction,
+  valueOf,
 } from '../../core';
-import { htmlParseSlice } from '../../core/api-html';
-import {
-  isTransactionTarget,
-  resolveEditorFromTarget,
-} from '../../core/tx-internal';
 import {
   collectDocMentions,
   defaultParseValue,
@@ -78,40 +73,37 @@ export {
   splitPromptMessageAtPoint,
 };
 
-const isNonEmptyString = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > 0;
+function isTx(target: Editor | Transaction): target is Transaction {
+  return 'step' in target && 'start' in target;
+}
 
 /** Headless plugin managing chat prompt messages, typed mention/cite chips, and submit behavior. */
 export const PromptEditorPlugin = definePlugin<PromptEditorPluginOptions>({
   build: ({ options }) => [
-    schemaContribution(
-      {
-        element: {
-          inline: true,
-          properties: {
-            cite: {
-              kind: 'json',
-              required: true,
-              validate: isPromptCite,
-              validationVersion: 1,
-            },
-            citeKey: {
-              kind: 'string',
-              required: true,
-              validate: isNonEmptyString,
-              validationVersion: 1,
-            },
+    nodeSchema({
+      group: 'inline',
+      inline: true,
+      type: PROMPT_CITE_TYPE,
+      void: true,
+    }),
+    provide(domElementSpecFacet, {
+      renderer: (el) =>
+        draw({
+          attrs: {
+            'data-prompt-cite':
+              typeof el.citeKey === 'string' ? el.citeKey : '',
           },
-          type: PROMPT_CITE_TYPE,
-          void: 'markable-inline',
-        },
-      },
-      'prompt_editor'
-    ),
+          children: [],
+          tag: 'span',
+        }),
+      type: PROMPT_CITE_TYPE,
+    }),
     provide(pluginStoreFacet, {
-      initialState: (): PromptEditorPluginState => ({
+      initialState: (editor): PromptEditorPluginState => ({
         ...initialPromptEditorState(),
-        ...options.initialState,
+        ...(typeof options.initialState === 'function'
+          ? options.initialState(editor)
+          : options.initialState),
       }),
       key: 'prompt_editor',
     }),
@@ -120,39 +112,28 @@ export const PromptEditorPlugin = definePlugin<PromptEditorPluginOptions>({
       mount: ({ editor }) => {
         getPromptEditorRuntime(editor);
       },
+      onCommit: ({ editor, receipt }) => {
+        getPromptEditorRuntime(editor).onCommit(receipt);
+      },
     }),
-    provide(commitListener, ({ commit, editor }) => {
-      getPromptEditorRuntime(editor).onCommit(commit);
-    }),
-    override(ReplaceSlice, ({ input, next, tx }) => {
-      const rawSlice = input?.slice as
-        | {
-            readonly content?: readonly Descendant[];
-            readonly openEnd?: number;
-            readonly openStart?: number;
-            readonly roots?: Record<string, readonly Descendant[]>;
-          }
-        | undefined;
-      const rawContent = rawSlice?.content;
-      if (!Array.isArray(rawContent) || rawContent.length === 0) return next();
+    override(InsertSlice, ({ input, next, tx }) => {
+      const rawContent = input.value.children;
+      if (rawContent.length === 0) return next(input);
 
-      const editor = resolveEditorFromTarget(tx);
-      const store = getPluginStore<PromptEditorPluginState>(
+      const editor = editorOf(tx);
+      const store = getPluginStore(
         editor,
         'prompt_editor'
-      );
+      ) as unknown as StateStore<PromptEditorPluginState>;
       const isKnownChip =
         store.get('isKnownChip') ??
         options.initialState?.isKnownChip ??
         (() => false);
       const mentionType = getMentionType(editor);
       const existingChips = collectDocMentions(
-        childrenGet(editor),
+        valueOf(tx).children,
         mentionType
       );
-      for (const chip of collectDocMentions(tx.children(), mentionType)) {
-        existingChips.add(chip);
-      }
 
       const content = sanitizePastedNodesToPromptLines(
         rawContent,
@@ -162,92 +143,37 @@ export const PromptEditorPlugin = definePlugin<PromptEditorPluginOptions>({
         isKnownChip
       );
 
-      let roots: Record<string, readonly Descendant[]> | undefined;
-      if (rawSlice?.roots) {
-        roots = {};
-        for (const [rootKey, rootNodes] of Object.entries(rawSlice.roots)) {
-          roots[rootKey] = sanitizePastedNodesToPromptLines(
-            rootNodes,
-            editor,
-            mentionType,
-            existingChips,
-            isKnownChip
-          );
-        }
-      }
-
       const openStart = Math.min(
-        typeof rawSlice?.openStart === 'number' ? rawSlice.openStart : 1,
+        input.openStart,
         maxEdgeDepth(content, 'start')
       );
-      const openEnd = Math.min(
-        typeof rawSlice?.openEnd === 'number' ? rawSlice.openEnd : 1,
-        maxEdgeDepth(content, 'end')
-      );
+      const openEnd = Math.min(input.openEnd, maxEdgeDepth(content, 'end'));
 
-      return next({
-        ...input,
-        slice: contentSliceFromJSON({
-          content,
-          openEnd,
-          openStart,
-          ...(roots ? { roots } : {}),
-        }),
-      });
+      return next(sliceOf(content, openStart, openEnd));
     }),
-    provide(dataTransferFormatFacet, {
-      decode: ({ data, editor }) => {
-        const parsed = htmlParseSlice(editor, data, {
-          lossPolicy: 'allow',
-        });
-
-        return parsed.ok ? parsed.slice : null;
+    provide(
+      dataTransferFormatFacet,
+      {
+        decode: (data) => toPlainTextSlice(data),
+        type: 'text/plain',
       },
-      mimeType: 'text/html',
-      scope: 'document',
-    }),
-    provide(dataTransferFormatFacet, {
-      accept: (ctx) => {
-        const { snapshot } = ctx as {
-          readonly snapshot?: { readonly getData: (type: string) => string };
-        };
-        return !snapshot?.getData('text/html');
+      { precedence: 'high' }
+    ),
+    provide(
+      dataTransferFormatFacet,
+      {
+        decode: (data) => toPlainTextSlice(data),
+        type: 'text/markdown',
       },
-      decode: ({ data }) => toPlainTextSlice(data),
-      mimeType: 'text/plain',
-      priority: 10,
-      scope: 'document',
-    }),
-    provide(dataTransferFormatFacet, {
-      decode: ({ data }) => toPlainTextSlice(data),
-      mimeType: 'text/markdown',
-      priority: 10,
-      scope: 'document',
-    }),
+      { precedence: 'high' }
+    ),
     createPromptSlotDecoration(),
     keymap('prompt_editor', {
       newline: {
         handler: ({ editor }) => {
-          if (editor?.state.readOnly) return false;
+          if (editor.readOnly) return false;
           editor.update((tx) => {
-            const sel = tx.selection();
-            const blockIdx =
-              sel?.kind === 'text'
-                ? Math.min(sel.anchor.path[0] ?? 0, sel.focus.path[0] ?? 0)
-                : null;
-            const root = sel?.kind === 'text' ? sel.root : undefined;
-            nodesSplit(tx);
-            if (blockIdx !== null) {
-              const nextIdx = blockIdx + 1;
-              if (tx.children()[nextIdx]) {
-                tx.setSelection({
-                  anchor: { offset: 0, path: [nextIdx, 0] },
-                  focus: { offset: 0, path: [nextIdx, 0] },
-                  kind: 'text',
-                  ...(root ? { root } : {}),
-                });
-              }
-            }
+            split(tx);
           });
           return true;
         },
@@ -255,11 +181,11 @@ export const PromptEditorPlugin = definePlugin<PromptEditorPluginOptions>({
       },
       send: {
         handler: ({ editor }) => {
-          if (isEditorComposing(editor) || editor.state.readOnly) return false;
-          const store = getPluginStore<PromptEditorPluginState>(
+          if (editor.readOnly) return false;
+          const store = getPluginStore(
             editor,
             'prompt_editor'
-          );
+          ) as unknown as StateStore<PromptEditorPluginState>;
           const isMenuOpen =
             store.get('isMenuOpen') ??
             options.initialState?.isMenuOpen ??
@@ -284,7 +210,7 @@ export const promptEditorMessage = (editor: Editor): string =>
 export const promptEditorIsTriggerActive = (editor: Editor): boolean =>
   getPromptEditorRuntime(editor).isTriggerActive(editor);
 
-/** Triggers prompt submission through `onSubmit` or the closest HTML form. */
+/** Triggers prompt submission through `onSubmit`. */
 export const promptEditorSubmit = (
   editor: Editor,
   options?: PromptEditorSubmitOptions
@@ -299,8 +225,8 @@ export const promptEditorSetMessage = (
   target: Editor | Transaction,
   message: string
 ): void => {
-  if (isTransactionTarget(target)) {
-    const editor = resolveEditorFromTarget(target);
+  if (isTx(target)) {
+    const editor = editorOf(target);
     getPromptEditorRuntime(editor).setMessage(target, editor, message);
     return;
   }

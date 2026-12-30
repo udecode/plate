@@ -2,22 +2,27 @@
 
 import { PinIcon } from 'lucide-react';
 import {
+  allBlocks,
   type Anchor,
+  deleteRange,
   type Editor,
-  focusEditor,
+  ends,
+  insertText,
   mentionInsert,
-  pointsEnd,
-  type Range,
-  rangeStart,
-  resolveRangeRect,
-  selectionGet,
-  selectionSet,
-  textDelete,
-  textInsert,
-  valueReplace,
+  point,
+  rootsReplace,
+  select,
+  selectionOf,
+  span,
+  type Span,
+  valueOf,
 } from 'platejs';
 import { isCurrencySkillQuery } from 'platejs/ai/prompt';
-import { isComposingKeyEvent } from 'platejs/dom';
+import {
+  focusEditor,
+  isComposingKeyEvent,
+  resolveRangeRect,
+} from 'platejs/dom';
 import {
   defaultParseValue,
   defaultSerializeValue,
@@ -25,8 +30,8 @@ import {
 import { isLiveMarkdownCodeContext } from 'platejs/markdown';
 import {
   type ComboboxCompletion,
-  type EditableSiblingProps,
   getActiveCombobox,
+  type SlotProps,
   useEditor,
 } from 'platejs/react';
 import * as React from 'react';
@@ -63,22 +68,35 @@ import {
 } from './prompt-editor-types';
 
 const isCodeSelection = (ed: Editor) => {
-  const sel = selectionGet(ed);
+  const sel = selectionOf(ed);
+  const start =
+    sel?.kind === 'text'
+      ? sel.range.anchor.pos <= sel.range.focus.pos
+        ? sel.range.anchor
+        : sel.range.focus
+      : undefined;
 
-  return isLiveMarkdownCodeContext(
-    ed,
-    sel?.kind === 'text' ? rangeStart(sel) : undefined
-  );
+  return isLiveMarkdownCodeContext(ed, start);
 };
 
 type PendingPromptCommand = {
-  anchor: Anchor<Range>;
+  anchor: Anchor;
   anchorRect: DOMRect;
   command: PromptCommand;
   inlineArg: string;
 };
 
-export function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
+export function PromptEditorCombobox({ mounted }: SlotProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   const editor = useEditor();
   const runtime = React.useContext(PromptEditorRuntimeContext);
   const menuPlacement = runtime?.menuPlacement ?? 'bottom';
@@ -99,13 +117,6 @@ export function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
     pendingCommandRef.current = pendingCommand;
   });
 
-  React.useEffect(
-    () => () => {
-      pendingCommandRef.current?.anchor.release();
-    },
-    []
-  );
-
   const createCommandSelect = React.useCallback(
     (
       command: PromptCommand,
@@ -118,14 +129,13 @@ export function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
             mentionInsert(tx, item, { trailingSpace: true });
           },
           insertText: (text) => {
-            textInsert(tx, text);
+            insertText(tx, text);
           },
-          message: defaultSerializeValue(tx.children(), editor),
+          message: defaultSerializeValue(valueOf(tx).children, editor),
           setMessage: (next) => {
-            valueReplace(tx, { children: defaultParseValue(next, editor) });
-            const end = pointsEnd(tx, []);
-
-            if (end) selectionSet(tx, end);
+            rootsReplace(tx, undefined, defaultParseValue(next, editor));
+            const last = allBlocks(tx).at(-1);
+            if (last) select(tx, point(last.end, last.root));
           },
         };
 
@@ -138,16 +148,20 @@ export function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
     (
       command: PromptCommand,
       args: Record<string, string>,
-      deleteAnchor: Anchor<Range>
+      deleteAnchor: Anchor
     ) => {
-      const range = deleteAnchor.resolve(editor);
+      const located = editor.doc.locate(deleteAnchor);
+      const range =
+        located.deleted.length > 0 ? null : (located.pieces[0] ?? null);
 
-      deleteAnchor.release();
-      if (!range || editor.state.readOnly) return;
+      if (!range || editor.readOnly) return;
 
-      editor.update({ history: 'new-batch' }, (tx) => {
-        textDelete(tx, { at: range });
-        selectionSet(tx, rangeStart(range));
+      const startPos = Math.min(range.anchor.pos, range.focus.pos);
+      const { root } = ends(range);
+
+      editor.update((tx) => {
+        deleteRange(tx, range);
+        select(tx, span(startPos, startPos, root));
         createCommandSelect(command, args)(tx);
       });
       focusEditor(editor);
@@ -155,22 +169,21 @@ export function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
     [createCommandSelect, editor]
   );
 
-  const openParameterizedCommand = React.useCallback(
-    (command: PromptCommand, matchRange: Range, inlineArg: string) => {
-      const caretRect =
-        resolveRangeRect(editor, matchRange) ??
-        editableRef.current?.getBoundingClientRect() ??
-        new DOMRect(0, 0, 0, 0);
-      const anchor = editor.anchor(matchRange, { deletion: 'drop' });
+  const openParameterizedCommand = (
+    command: PromptCommand,
+    matchRange: Span,
+    inlineArg: string
+  ) => {
+    const caretRect =
+      resolveRangeRect(editor, matchRange) ??
+      editableRef.current?.getBoundingClientRect() ??
+      new DOMRect(0, 0, 0, 0);
+    const anchor = editor.doc.anchor(matchRange);
 
-      pendingCommandRef.current?.anchor.release();
-      setPendingCommand({ anchor, anchorRect: caretRect, command, inlineArg });
-    },
-    [editableRef, editor]
-  );
+    setPendingCommand({ anchor, anchorRect: caretRect, command, inlineArg });
+  };
 
   const cancelPendingCommand = React.useCallback(() => {
-    pendingCommandRef.current?.anchor.release();
     setPendingCommand(null);
     focusEditor(editor);
   }, [editor]);
@@ -303,10 +316,11 @@ function PromptSkillOptions({
       if (!match || !onPinSkill) return;
 
       const { range } = match;
+      const startPos = Math.min(range.anchor.pos, range.focus.pos);
 
-      editor.update({ history: 'new-batch' }, (tx) => {
-        textDelete(tx, { at: range });
-        selectionSet(tx, rangeStart(range));
+      editor.update((tx) => {
+        deleteRange(tx, range);
+        select(tx, span(startPos, startPos, ends(range).root));
       });
       dismiss();
       onPinSkill(skill);
@@ -332,6 +346,7 @@ function PromptSkillOptions({
       return undefined;
     }
 
+    const doc = editable.ownerDocument;
     const onCaptureKeyDown = (event: KeyboardEvent) => {
       if (
         isComposingKeyEvent(event) ||
@@ -340,6 +355,12 @@ function PromptSkillOptions({
         event.ctrlKey ||
         event.metaKey ||
         event.shiftKey
+      ) {
+        return;
+      }
+      if (
+        !(event.target instanceof (doc.defaultView?.Node ?? Node)) ||
+        !editable.contains(event.target)
       ) {
         return;
       }
@@ -354,13 +375,14 @@ function PromptSkillOptions({
 
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
       onPinAtMatch(targetSkill);
     };
 
-    editable.addEventListener('keydown', onCaptureKeyDown, true);
+    doc.addEventListener('keydown', onCaptureKeyDown, true);
 
     return () => {
-      editable.removeEventListener('keydown', onCaptureKeyDown, true);
+      doc.removeEventListener('keydown', onCaptureKeyDown, true);
     };
   }, [editableRef, editor, isCurrency, match, matchedSkills, onPinSkill]);
 
@@ -392,7 +414,7 @@ function PromptSkillOptions({
                   },
                   { trailingSpace: true }
                 );
-                if (skill.template) textInsert(tx, skill.template);
+                if (skill.template) insertText(tx, skill.template);
               }}
             >
               {skill.icon ? (

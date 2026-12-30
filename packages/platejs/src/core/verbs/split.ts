@@ -1,1 +1,0 @@
-export { nodesSplit } from './resolve';

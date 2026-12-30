@@ -214,7 +214,7 @@ function buildJsonImportPrompt(
       setup === 'plate-ui'
         ? `${createStep} Render it with EditorRoot and the copied EditorContainer and Editor from components/editor/editor. Install missing kits with npx shadcn@latest add @plate/<kit>. The installed MarkdownEditor takes Markdown strings, not imported documents.`
         : `${createStep} Render it with EditorRoot, PlateView, and your own UI.`,
-      `Save valueGet(editor) from platejs through your existing save code, and load that JSON back as initialValue. Remove the ${label} packages once nothing imports them.`,
+      `Save valueOf(editor) from platejs through your existing save code, and load that JSON back as initialValue. Remove the ${label} packages once nothing imports them.`,
       AGENTS_STEP,
       'Run the project typecheck and build and make sure both pass. Then check in a browser that a converted document loads, edits, saves, and reloads without console errors.',
     ]),

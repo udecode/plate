@@ -1,4 +1,4 @@
-import type { Descendant, DocumentValue } from '../../core';
+import type { DocumentJSON, NodeJSON } from '../../core';
 import { readFields } from './applyFieldValues';
 import { sameFieldCondition } from './fieldRules.internal';
 import type {
@@ -19,7 +19,7 @@ const sameOptionValues = (
 
 /** Extracts a deduplicated manifest of all fields declared in a document. */
 export function extractFieldManifest(
-  document: DocumentValue | readonly Descendant[],
+  document: DocumentJSON | readonly NodeJSON[],
   options?: Readonly<{ type?: string }>
 ): readonly FieldManifestEntry[] {
   const fields = readFields(document, options);
@@ -49,8 +49,8 @@ export function extractFieldManifest(
 
 /** Verifies that existing field IDs and schemas are preserved across document edits. */
 export function assertPreservedFieldIds(
-  before: DocumentValue | readonly Descendant[],
-  after: DocumentValue | readonly Descendant[],
+  before: DocumentJSON | readonly NodeJSON[],
+  after: DocumentJSON | readonly NodeJSON[],
   options?: Readonly<{
     allowAdded?: boolean;
     allowRemovedFieldIds?: readonly string[];

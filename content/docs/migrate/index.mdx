@@ -26,7 +26,7 @@ Pick the entrypoint that matches your source format:
 | BlockNote JSON (`Block[]`) | `importBlockNote` from `platejs/migrations` | [BlockNote](/docs/migrate/blocknote) |
 | Quill Delta JSON (`{ ops }`) | `importQuillDelta` from `platejs/migrations` | [Quill](/docs/migrate/quill) |
 | Editor.js JSON (`{ blocks }`) | `importEditorJs` from `platejs/migrations` | [Editor.js](/docs/migrate/editorjs) |
-| Slate JSON (`Descendant[]` or `{ children }`) | `importSlate` from `platejs/migrations` | [Slate](/docs/migrate/slate) |
+| Slate JSON (`NodeJSON[]` or `{ children }`) | `importSlate` from `platejs/migrations` | [Slate](/docs/migrate/slate) |
 | Plate v53 app and stored JSON | `migrateV54` + `@platejs/cli codemod v53-to-v54` | [Upgrade to v54](/docs/migration-v54) |
 | Multi-document vaults and archives (Notion, Obsidian, Confluence, Evernote ENEX, Logseq) | `migrateWorkspace` from `platejs/labs/workspace/migrator` | [Workspace](/docs/workspace) |
 | HTML editors (TinyMCE, CKEditor, Notion HTML) | `parseHtml` (`platejs/html`) | [HTML](/docs/html) |
@@ -119,7 +119,7 @@ Set `lossPolicy` to control whether lossy conversions abort:
 Pass `customNodes` and `customMarks` to convert app-specific extensions without forking an importer:
 
 ```ts showLineNumbers title="src/migrations/custom-mappers.ts"
-import { definePlugin, nodeSchema, property } from 'platejs';
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
 import {
   importTiptap,
   type ExternalMarkMapper,
@@ -132,8 +132,9 @@ export const AlertPlugin = definePlugin({
     nodeSchema(
       {
         content: 'block+',
+        defaults: { tone: 'info' },
         properties: {
-          tone: property.string({ default: 'info' }),
+          tone: { kind: 'string' },
         },
         type: 'alert',
       },
@@ -179,31 +180,33 @@ Mapper return values follow three rules:
 
 1. Return `undefined` to decline handling and fall through to built-in conversion.
 2. Return `null` to omit the node or mark. The pipeline records a `lossy` `custom-node` or `custom-mark` diagnostic unless the mapper already called `ctx.warn(...)`.
-3. Return a Plate `Descendant` or `readonly Descendant[]` from `customNodes`, or a plain mark object from `customMarks`. Reserved keys (`text`, `children`, `type`) are stripped from custom mark results.
+3. Return a Plate `NodeJSON` or `readonly NodeJSON[]` from `customNodes`, or a plain mark object from `customMarks`. Reserved keys (`text`, `children`, `type`) are stripped from custom mark results.
 
 `customNodes` receives a property-tracked view of the raw source node. Any non-empty field (outside root `id`, `type`, `version`) or nested child array that the mapper never reads or passes to `ctx.convertChildren(...)` emits a `lossy` `custom-node` diagnostic (`Unread field "..."` or `Unconsumed children`). That catches silent data loss during `lossPolicy: 'reject'` migrations. Call `ctx.warn({ code, impact, message, sourceType })` when you intentionally drop a field and want a specific diagnostic instead of unread-field tracking.
 
 ### Schema validation and repair
 
-Pass `schema` (`CompiledSchema` from `compileSchema(...)` or `editor.state.schema`) to validate and repair imported trees against your exact editor schema:
+Pass `schema` (`facet(editor.state, schemaFacet)`) to validate and repair imported trees against your exact editor schema:
 
 ```ts title="src/migrations/schema-bounded.ts"
-import { compileSchema } from 'platejs';
+import {
+  BoldPlugin,
+  createEditor,
+  facet,
+  ItalicPlugin,
+  ParagraphPlugin,
+  schemaFacet,
+} from 'platejs';
 import { importProseMirror } from 'platejs/migrations';
 
-const commentSchema = compileSchema([
-  {
-    content: 'inline*',
-    group: 'block',
-    marks: ['bold', 'italic'],
-    type: 'paragraph',
-  },
-]);
+const commentEditor = createEditor({
+  plugins: [ParagraphPlugin, BoldPlugin, ItalicPlugin],
+});
 
 export function importStrictComment(rawDoc: unknown) {
   return importProseMirror(rawDoc, {
     lossPolicy: 'allow',
-    schema: commentSchema,
+    schema: facet(commentEditor.state, schemaFacet),
   });
 }
 ```
@@ -261,11 +264,11 @@ export function autoImportUnambiguous(
 }
 ```
 
-`detectDocumentFormat` returns `null` for **Tiptap**, **ProseMirror**, and **Slate**. Tiptap and ProseMirror share the `{ type: 'doc', content }` envelope, and Slate uses generic `Descendant[]` arrays that collide with Plate and arbitrary JSON arrays. Interactive UIs must prompt the user to select the source editor whenever `detectDocumentFormat` returns `null`.
+`detectDocumentFormat` returns `null` for **Tiptap**, **ProseMirror**, and **Slate**. Tiptap and ProseMirror share the `{ type: 'doc', content }` envelope, and Slate uses generic `NodeJSON[]` arrays that collide with Plate and arbitrary JSON arrays. Interactive UIs must prompt the user to select the source editor whenever `detectDocumentFormat` returns `null`.
 
 ### Composing with `migrateDocument`
 
-Never pass foreign editor JSON directly into a `defineDocumentMigrations` step. `migrateDocument` validates Plate `DocumentValue` containers before running versioned steps. Always run the external importer first, check `result.ok`, and pass `result.document` into `migrateDocument`:
+Never pass foreign editor JSON directly into a `defineDocumentMigrations` step. `migrateDocument` validates Plate `DocumentJSON` containers before running versioned steps. Always run the external importer first, check `result.ok`, and pass `result.document` into `migrateDocument`:
 
 ```ts showLineNumbers title="src/migrations/compose-pipeline.ts"
 import { HeadingPlugin, ParagraphPlugin } from 'platejs';

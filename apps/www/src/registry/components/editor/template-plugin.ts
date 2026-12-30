@@ -1,13 +1,4 @@
-import {
-  type CodecEntry,
-  definePlugin,
-  docxRule,
-  htmlRule,
-  property,
-  schema,
-  schemaContribution,
-} from 'platejs';
-import { target } from 'platejs/core';
+import { definePlugin, docxRule, htmlRule, schemaContribution } from 'platejs';
 import {
   type TemplateClauseRule,
   isTemplateClauseRule,
@@ -36,26 +27,12 @@ export const BaseTemplateRulePlugin = definePlugin({
     schemaContribution(
       {
         properties: {
-          templateRule: schema.elementProperty(
-            property.json({
-              validate: (value): value is TemplateClauseRule =>
-                isTemplateClauseRule(value),
-              validationVersion: 1,
-            }),
-            {
-              copy: 'preserve',
-              split: 'drop',
-              target: target.or(
-                target.group('core:block-content'),
-                target.and(
-                  target.not(target.group('inline')),
-                  target.not(target.group('textBlock')),
-                  target.parent(target.group('core:block-content'))
-                )
-              ),
-              typeChange: 'preserve-if-allowed',
-            }
-          ),
+          templateRule: {
+            exclude: ['summary', 'tableCell', 'tableHeaderCell'],
+            kind: 'json',
+            validate: (value: unknown): value is TemplateClauseRule =>
+              isTemplateClauseRule(value),
+          },
         },
       },
       TEMPLATE_RULE_KEY
@@ -63,7 +40,7 @@ export const BaseTemplateRulePlugin = definePlugin({
     docxRule(TEMPLATE_RULE_KEY, {
       dropped:
         'Template clause rules are compiled before Word export and are not written to .docx files.',
-    } as unknown as CodecEntry),
+    }),
     htmlRule(TEMPLATE_RULE_KEY, {
       decode: ({
         element,
@@ -92,7 +69,7 @@ export const BaseTemplateRulePlugin = definePlugin({
             }
           : null,
       match: [{ attributes: { [HTML_TEMPLATE_RULE_ATTR]: true } }],
-    } as unknown as CodecEntry),
+    }),
   ],
 });
 

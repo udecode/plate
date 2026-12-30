@@ -22,8 +22,8 @@ import {
   type RatchetEpochLike,
   type RatchetEpochMember,
   type RatchetInternalNode,
-  type RatchetPathEntry,
-  type RatchetTreeUpdatePayload,
+  type RatchetTreePathEntry,
+  type RatchetTreeUpdate,
   type ReconstructedRatchetTree,
   resolveSingleNode,
   rightChild,
@@ -164,7 +164,7 @@ export async function buildRatchetTreeUpdate(params: {
   readonly epochKey: CryptoKey;
   readonly pathNodeSecrets: ReadonlyMap<number, Uint8Array>;
   readonly tree: ReconstructedRatchetTree;
-  readonly update: RatchetTreeUpdatePayload;
+  readonly update: RatchetTreeUpdate;
 }> {
   const {
     depth,
@@ -189,8 +189,8 @@ export async function buildRatchetTreeUpdate(params: {
   let rootSec: Uint8Array;
   let secrets: Map<number, Uint8Array>;
   let working: Map<number, RatchetInternalNode>;
-  const path: RatchetPathEntry[] = [];
-  let senderWrap: RatchetTreeUpdatePayload['senderWrap'];
+  const path: RatchetTreePathEntry[] = [];
+  let senderWrap: RatchetTreeUpdate['senderWrap'];
   let built: ReconstructedRatchetTree | null;
 
   if (leafCount === 1) {
@@ -361,7 +361,7 @@ export async function buildRatchetTreeUpdate(params: {
   };
 }
 
-/** Verifies a RatchetTreeUpdatePayload and returns the reconstructed ratchet tree. */
+/** Verifies a RatchetTreeUpdate and returns the reconstructed ratchet tree. */
 export async function verifyAndApplyRatchetTreeUpdate(params: {
   readonly epoch: RatchetEpochLike;
   readonly hashCache?: Map<string, string>;

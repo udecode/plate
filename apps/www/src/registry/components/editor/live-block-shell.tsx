@@ -8,7 +8,7 @@ import {
   type UIElement,
 } from '@json-render/core';
 import katex from 'katex';
-import { childrenGet, recordGet } from 'platejs';
+import { recordGet, valueOf } from 'platejs';
 import {
   buildExplainerWorkbookSnapshot,
   explainerChartPointsToProjection,
@@ -720,9 +720,7 @@ export function renderLiveBlockStaticTree(
  * Zero-JS React Server Component renderer for `liveBlock` void elements inside
  * `EditorStatic` and `renderStaticHtml`. Imports zero `@json-render/react`.
  */
-export function LiveBlockStatic(
-  props: EditorElementProps<typeof BaseLiveBlockPlugin>
-) {
+export function LiveBlockStatic(props: EditorElementProps) {
   const { children, editor, element } = props;
   const el = element as unknown as Partial<LiveBlockElement>;
   const stateMode = el.stateMode === 'local' ? 'local' : 'document';
@@ -731,7 +729,7 @@ export function LiveBlockStatic(
   const blockId = typeof el.id === 'string' ? el.id : '';
   const docRecord =
     stateMode === 'document' && blockId
-      ? recordGet(editor, liveBlockDocStateSet, blockId)
+      ? recordGet(editor, liveBlockDocStateSet.name, blockId)
       : undefined;
   const rawSpec = el.spec;
   const baseState =
@@ -740,7 +738,7 @@ export function LiveBlockStatic(
       : undefined;
   const bindings = sanitizeExplainerBindings(el.bindings);
   const workbook =
-    bindings.length > 0 ? readStaticWorkbook(childrenGet(editor)) : null;
+    bindings.length > 0 ? readStaticWorkbook(valueOf(editor).children) : null;
   const boundOverlay = workbook
     ? resolveExplainerRecordBindings(
         bindings,
@@ -755,11 +753,7 @@ export function LiveBlockStatic(
   const spec = sanitizeLiveBlockSpec(rawSpec, { effectiveState });
 
   return (
-    <EditorElement
-      {...props}
-      attributes={{ ...props.attributes, 'data-diff-live-block': 'true' }}
-      className="my-3"
-    >
+    <EditorElement {...props} data-diff-live-block="true" className="my-3">
       <div
         className="@container/live-block rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs"
         data-live-block-mode={stateMode}

@@ -4,7 +4,7 @@ description: 通过分组且快照安全的 API 读取 Plate 编辑器状态。
 ---
 
 Plate 将编辑器查询导出为来自 `platejs` 的扁平辅助函数，直接接收 `editor`、
-`ReadState` 或 `tx` 作为第一个参数。
+`Editor` 或 `tx` 作为第一个参数。
 
 创建与插件上下文见[编辑器实例](/docs/api/core/plate-editor)。
 本页说明查询、快照与节点定位。
@@ -14,34 +14,34 @@ Plate 将编辑器查询导出为来自 `platejs` 的扁平辅助函数，直接
 一次读取直接调用扁平查询函数。
 
 ```ts
-const selection = selectionGet(editor);
-const block = nodesBlock(editor);
-const text = textString(editor, []);
+const selection = selectionOf(editor);
+const block = blockOf(editor);
+const text = textOf(editor, []);
 const isInline = editor.state.schema.isInline(element);
 ```
 
 | 辅助函数组 | 用途 |
 | --- | --- |
-| `nodesGet`、`nodesFind`、`nodesBlock`、`nodesBlocks`、`nodesPath` | 遍历、定位和检查文档节点。 |
-| `pointsStart`、`pointsEnd`、`pointsBefore`、`pointsAfter` | 解析和比较点。 |
-| `rangesGet` | 构造和投影范围。 |
-| `selectionGet`、`selectionRange`、`selectionIsCollapsed`、`selectionIsExpanded` | 检查当前选区或指定目标。 |
-| `textString` | 读取指定位置的文本。 |
+| `elementOf`、`blockOf`、`blockOf`、`allBlocks`、`elementOf` | 遍历、定位和检查文档节点。 |
+| `point`、`point`、`samePoint`、`point` | 解析和比较点。 |
+| `span` | 构造和投影范围。 |
+| `selectionOf`、`isCollapsed`、`isCollapsed` | 检查当前选区或指定目标。 |
+| `textOf` | 读取指定位置的文本。 |
 | `editor.state.schema` / `state.schema` | 查询块、行内、void 和可选择策略。 |
-| `isEditorFocused`、`isEditorComposing`、`editor.state.readOnly` | 读取焦点、输入法组合和只读状态。 |
-| `lastCommitGet` | 读取最近一次提交记录。 |
+| `isEditorFocused`、`isEditorFocused`、`editor.state.readOnly` | 读取焦点、输入法组合和只读状态。 |
+| `editor.subscribe` | 读取最近一次提交记录。 |
 
 ## 直接查询
 
 将 `editor`（或在更新回调中传入 `tx`）直接传给从 `platejs` 导入的查询函数。
 
 ```ts
-import { nodesBlock, selectionGet, textString } from 'platejs';
+import { blockOf, selectionOf, textOf } from 'platejs';
 
 const summary = {
-  block: nodesBlock(editor),
-  selection: selectionGet(editor),
-  text: textString(editor, []),
+  block: blockOf(editor),
+  selection: selectionOf(editor),
+  text: textOf(editor, []),
 };
 ```
 
@@ -51,10 +51,10 @@ const summary = {
 `NodeKey`。节点键可以定位任意文档 root 中的节点。
 
 ```ts
-const nodeKey = editor.key(element);
-const path = nodesPath(editor, element);
-const entry = nodesGet(editor, nodeKey);
-const parent = nodesParent(editor, nodeKey);
+const useNodeKey = editor.key(element);
+const path = elementOf(editor, element);
+const entry = elementOf(editor, useNodeKey);
+const parent = chainAt(editor, point(0));
 ```
 
 生命周期中的节点、点和范围读取在目标不可用时返回 `undefined`。对于节点
@@ -67,17 +67,17 @@ const parent = nodesParent(editor, nodeKey);
 记录或协作数据。
 
 ```ts
-const nodeKey = editor.key(element);
+const useNodeKey = editor.key(element);
 const nodeKeyAtPath = editor.key([0]);
-const currentPath = nodesPath(editor, nodeKey);
+const currentPath = elementOf(editor, useNodeKey);
 
-editor.update((tx) => { nodesRemove(tx, { at: nodeKey }); });
+editor.update((tx) => { deleteRange(tx, { at: useNodeKey }); });
 ```
 
-`nodesPath(editor, nodeKey)` 只在节点属于当前 editor 或 view root 时返回路径。
+`elementOf(editor, useNodeKey)` 只在节点属于当前 editor 或 view root 时返回路径。
 base editor 的路径输入指向 main root；view 的路径输入指向该 view 的 root。
 作为 `at` 目标时，来自同一 editor 其他 root 的实时节点仍能解析，读取和写入都会落到
-它自己的 root。未带 `root` 的 `NodeSelection` 指向你调用的 editor 或 view 的 root。
+它自己的 root。未带 `root` 的 `Selection` 指向你调用的 editor 或 view 的 root。
 
 插件 update 方法在目标所在的 root 中运行。实时节点、节点键，或指明 root 的点和范围
 决定 root；裸路径指向你调用的 editor 或 view 的 root；在 editor 上不带目标的调用
@@ -96,31 +96,31 @@ indentIncrease(editor); // 缩进 footer 中选中的块
 节点查询使用 `type` 进行结构选择，并使用可选的 `match` 谓词添加条件。
 
 ```ts
-const callout = nodesFind(editor, {
+const callout = allBlocks(editor).find((b) => Boolean(b)) /*
   type: "callout",
 });
 
-const structural = nodesToArray(editor, {
+const structural = allBlocks(editor) /*
   type: ["table", "table_cell"],
 });
 
-const currentBlock = nodesBlock(editor);
-const selectedBlocks = nodesBlocks(editor);
+const currentBlock = blockOf(editor);
+const selectedBlocks = allBlocks(editor);
 ```
 
 数组选择任一列出的类型。计算策略和 TypeScript 类型缩窄使用谓词。
-`nodesBlock(editor, options?)` 读取最近的 schema 块。`nodesBlocks(editor, options?)` 读取
+`blockOf(editor, options?)` 读取最近的 schema 块。`allBlocks(editor, options?)` 读取
 所有相关 schema 块，并默认使用当前选区，包括精确节点选区。
 
 某个能力把节点留在文档中却不算作内容时，例如待定建议删除的文本，
-`nodesIsContent(editor, node)` 对它返回 `false`。没有这样的能力时，每个节点都是内容。
+`isElementNode(node)` 对它返回 `false`。没有这样的能力时，每个节点都是内容。
 根据元素子节点推导值的代码跳过这些节点，并仍然按每个子节点的真实路径写入：
 
 ```ts
 editor.update((tx) => {
-  nodesChildren(tx, groupPath).forEach((column, index) => {
-    if (!nodesIsContent(tx, column)) return;
-    nodesSet(tx, { width: 1 }, { at: [...groupPath, index] });
+  allBlocks(tx).forEach((column, index) => {
+    if (!isElementNode(column.node)) return;
+    setProps(tx, { width: 1 }, { at: [...groupPath, index] });
   });
 });
 ```
@@ -130,12 +130,12 @@ editor.update((tx) => {
 选区检查使用明确的方法，不使用布尔查询标志。
 
 ```ts
-const isCollapsed = selectionIsCollapsed(editor);
-const spansBlocks = selectionIsAcrossBlocks(editor);
-const startsHeading = selectionIsAtBlockStart(editor, {
+const isCollapsed = isCollapsed(rangeOf(selectionOf(editor))!);
+const spansBlocks = blocksIn(editor).length > 1;
+const startsHeading = Boolean(blockOf(editor)) /*
   type: "heading",
 });
-const containsFirstBlock = selectionContains(editor, [0]);
+const containsFirstBlock = Boolean(selectionOf(editor));
 ```
 
 ## 扩展与运行时服务
@@ -150,8 +150,7 @@ editor.update({ history: "skip" }, (tx) => { tx.run(InsertText, { text: "Importe
 文档修改通过 `editor.update(...)` 配合独立动词或 `tx.run(Command)` 执行。参见
 [Editor Transforms](/docs/api/editor-transforms)。
 
-编辑器拒绝一次更新时，例如 Suggesting 无法记录的写入，整个更新会回滚并发布一次拒绝，
-`editor.update(...)` 与更新辅助函数均返回 `undefined`。请根据更新的返回值判断写入结果，不要依赖回调赋给外部变量的值。需要区分已提交、无变更和被拒绝，且不触发全局 UI 拒绝提示时，使用 `updateResult(editor, fn, policy?)`（返回 `{ status: "committed" | "unchanged", value }` 或 `{ status: "refused", refusal }`）。块级写操作可通过 `blocksInsert`、`blocksDuplicate`、`blocksReset`、`blocksSet` 调用。事务内可通过 `rootsGet(tx)` 读取当前草稿的 root 列表，并通过 `rootsCreate`、`rootsFork`、`rootsReplace`、`rootsDelete` 管理命名 root。`EditorDocumentValue` 包含 `children` 及可选的 `meta`、`records` 与 `roots`。
+编辑器拒绝一次更新时，例如 Suggesting 无法记录的写入，整个更新会回滚并抛出拒绝错误。需要以返回值形式区分已提交和被拒绝时，使用 `tryUpdate(editor, fn)`。块级写操作可通过 `insertBlocks`、`setBlock` 调用；命名 root 可通过 `rootsOf(editor)` 读取，并通过 `rootsCreate`、`rootsReplace`、`rootsDelete` 管理。`DocumentJSON` 包含 `children` 及可选的 `meta`、`records` 与 `roots`。
 
 ### 已安装的 format API
 
@@ -164,13 +163,13 @@ const markdown = parseMarkdown(source, editor);
 const inline = parseMarkdown(source, editor, { mode: 'inline' });
 
 const output = serializeMarkdown(editor, {
-  document: valueGet(editor),
+  document: valueOf(editor),
   projection: "accepted",
 });
 ```
 
-`parse` 返回完整 `EditorDocumentValue`。`parseSlice` 与 `parseInline` 返回闭合、
-无 root 的 `ContentSlice`。Serialize 在没有 `document` 时使用当前 document。
+`parse` 返回完整 `DocumentJSON`。`parseSlice` 与 `parseInline` 返回闭合、
+无 root 的 `Slice`。Serialize 在没有 `document` 时使用当前 document。
 预期内的 source 或 format failure 都通过 diagnosed result 返回；读取 carrier 前
 先判断 `ok`。
 

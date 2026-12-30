@@ -24,9 +24,11 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-blocks",
+        "source-hash:partition:authored",
         "source-hash:partition:diff",
         "source-hash:partition:labs-explainer",
         "source-hash:partition:labs-ink",
+        "source-hash:partition:labs-lens",
         "source-hash:partition:markdown",
         "source-hash:tsconfig"
       ],
@@ -187,11 +189,7 @@
     },
     "source-hash:partition:authored": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:labs-lens",
-        "source-hash:partition:sync",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:sync", "source-hash:tsconfig"],
       "inputs": [
         "src/authored/**",
         "!src/**/*.spec.*",
@@ -211,7 +209,6 @@
       ],
       "inputs": [
         "src/subpaths/authored/react/**",
-        "!src/subpaths/authored/react/view.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -236,6 +233,7 @@
     "source-hash:partition:code-block-codemirror": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:dom",
         "source-hash:partition:external-text-host",
         "source-hash:tsconfig"
       ],
@@ -269,11 +267,7 @@
     },
     "source-hash:partition:comments": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:interchange",
-        "source-hash:partition:labs-lens",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/features/comments/**",
         "!src/features/comments/react/**",
@@ -304,7 +298,10 @@
     },
     "source-hash:partition:core": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:kernel-view-types",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/core/**",
         "!src/**/*.spec.*",
@@ -413,7 +410,11 @@
     },
     "source-hash:partition:dnd": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:html", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:dom",
+        "source-hash:partition:lock",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/features/dnd/**",
         "!src/**/*.spec.*",
@@ -463,11 +464,9 @@
     "source-hash:partition:docx-core": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
         "source-hash:partition:edge-zip",
         "source-hash:partition:html-engine",
         "source-hash:partition:interchange",
-        "source-hash:partition:page-chrome",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -485,11 +484,7 @@
     },
     "source-hash:partition:docx-export": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:comments",
-        "source-hash:partition:docx-core",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:docx-core", "source-hash:tsconfig"],
       "inputs": [
         "src/docx/export/**",
         "!src/**/*.spec.*",
@@ -502,11 +497,7 @@
     },
     "source-hash:partition:docx-import": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:comments",
-        "source-hash:partition:docx-core",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:docx-core", "source-hash:tsconfig"],
       "inputs": [
         "src/docx/import/**",
         "!src/**/*.spec.*",
@@ -536,7 +527,11 @@
     },
     "source-hash:partition:dom": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:core",
+        "source-hash:partition:kernel-view",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/dom/**",
         "src/markdown/grammar/entities.browser.*",
@@ -615,11 +610,9 @@
     },
     "source-hash:partition:external-text-host": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:react-core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
-        "src/subpaths/code-block-codemirror/react/**",
         "src/subpaths/code-block-codemirror/react/external-text-host.*",
-        "!src/subpaths/code-block-codemirror/react/external-text-stage.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -631,9 +624,6 @@
     "source-hash:partition:features-basic": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
-        "source-hash:partition:dom",
-        "source-hash:partition:html-engine",
         "source-hash:partition:interchange",
         "source-hash:tsconfig"
       ],
@@ -695,13 +685,11 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:html-engine",
-        "source-hash:partition:labs-lens",
         "source-hash:partition:pagination-core",
         "source-hash:tsconfig"
       ],
       "inputs": [
         "src/features/footnote/**",
-        "!src/features/footnote/react/FootnotePlugin.spec.*",
         "!src/features/footnote/react/index.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
@@ -765,6 +753,117 @@
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/interchange/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-engine-model": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-model-types",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/engine/model/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-engine-view": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-view-types",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/engine/view/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-log": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-engine-model",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/log/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-model": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-engine-model",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/model/**",
+        "!src/kernel/model/types.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-model-types": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/kernel/model/types.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-view": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-engine-view",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/view/**",
+        "!src/kernel/view/types.*",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:kernel-view-types": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:kernel-model",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/kernel/view/types.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1193,7 +1292,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:edge-csv",
-        "source-hash:partition:root",
         "source-hash:partition:workspace-fs",
         "source-hash:partition:workspace-local",
         "source-hash:partition:workspace-multibuffer",
@@ -1377,7 +1475,6 @@
     "source-hash:partition:markdown": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
         "source-hash:partition:edge-crypto",
         "source-hash:partition:html-engine",
         "source-hash:partition:markdown-live",
@@ -1511,7 +1608,6 @@
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/features/non-printing/**",
-        "!src/features/non-printing/react/NonPrintingPlugin.spec.*",
         "!src/features/non-printing/react/index.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
@@ -1523,7 +1619,7 @@
     },
     "source-hash:partition:outline": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/outline/**",
         "!src/**/*.spec.*",
@@ -1602,26 +1698,20 @@
     "source-hash:partition:react": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:pagination-react",
+        "source-hash:partition:react-core",
         "source-hash:partition:root",
         "source-hash:partition:static",
-        "source-hash:partition:virtualized",
         "source-hash:tsconfig"
       ],
       "inputs": [
         "src/react/index.*",
-        "src/features/footnote/react/FootnotePlugin.spec.*",
         "src/features/footnote/react/index.*",
-        "src/features/non-printing/react/NonPrintingPlugin.spec.*",
         "src/features/non-printing/react/index.*",
-        "src/features/toc/react/TocPlugin.spec.*",
         "src/features/toc/react/index.*",
         "src/subpaths/anchors/react/clip.*",
         "src/subpaths/anchors/react/geometry.*",
         "src/subpaths/anchors/react/hooks.*",
-        "src/subpaths/anchors/react/tracking.*",
         "src/subpaths/anchors/react/types.*",
-        "src/subpaths/authored/react/view.*",
         "src/subpaths/basic/react/placeholder.*",
         "src/subpaths/basic/react/plugins.*",
         "src/subpaths/code-block/react/external-text.*",
@@ -1631,10 +1721,6 @@
         "src/subpaths/combobox/react/owner.internal.*",
         "src/subpaths/dnd/react/drop-indicator.*",
         "src/subpaths/dnd/react/node-selection.*",
-        "src/subpaths/editor/react/index.*",
-        "src/subpaths/editor/react/scoped-root.*",
-        "src/subpaths/foreign-surface/react/contains.*",
-        "src/subpaths/foreign-surface/react/hooks.*",
         "src/subpaths/format-painter/react/index.*",
         "src/subpaths/history/react/hooks.*",
         "src/subpaths/history/react/port.*",
@@ -1650,7 +1736,6 @@
         "src/subpaths/store/react/hooks.*",
         "src/subpaths/tabbable/react/index.*",
         "src/subpaths/timeline/react/hooks.*",
-        "src/subpaths/virtualized/react/unmounted-boundary-runtime.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1661,11 +1746,7 @@
     },
     "source-hash:partition:react-core": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:dom",
-        "source-hash:partition:html-engine",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
       "inputs": [
         "src/react/**",
         "!src/react/index.*",
@@ -1679,10 +1760,7 @@
     },
     "source-hash:partition:react-external-text": {
       "cache": true,
-      "dependsOn": [
-        "source-hash:partition:external-text-host",
-        "source-hash:tsconfig"
-      ],
+      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
       "inputs": [
         "src/subpaths/code-block-codemirror/react/external-text-stage.*",
         "!src/**/*.spec.*",
@@ -1711,20 +1789,15 @@
       ],
       "inputs": [
         "src/**",
-        "!src/features/footnote/react/FootnotePlugin.spec.*",
         "!src/features/footnote/react/index.*",
-        "!src/features/non-printing/react/NonPrintingPlugin.spec.*",
         "!src/features/non-printing/react/index.*",
-        "!src/features/toc/react/TocPlugin.spec.*",
         "!src/features/toc/react/index.*",
         "!src/markdown/grammar/entities.browser.*",
         "!src/react/index.*",
         "!src/subpaths/anchors/react/clip.*",
         "!src/subpaths/anchors/react/geometry.*",
         "!src/subpaths/anchors/react/hooks.*",
-        "!src/subpaths/anchors/react/tracking.*",
         "!src/subpaths/anchors/react/types.*",
-        "!src/subpaths/authored/react/view.*",
         "!src/subpaths/basic/react/placeholder.*",
         "!src/subpaths/basic/react/plugins.*",
         "!src/subpaths/code-block-codemirror/react/external-text-host.*",
@@ -1736,10 +1809,6 @@
         "!src/subpaths/combobox/react/owner.internal.*",
         "!src/subpaths/dnd/react/drop-indicator.*",
         "!src/subpaths/dnd/react/node-selection.*",
-        "!src/subpaths/editor/react/index.*",
-        "!src/subpaths/editor/react/scoped-root.*",
-        "!src/subpaths/foreign-surface/react/contains.*",
-        "!src/subpaths/foreign-surface/react/hooks.*",
         "!src/subpaths/format-painter/react/index.*",
         "!src/subpaths/history/react/hooks.*",
         "!src/subpaths/history/react/port.*",
@@ -1755,7 +1824,6 @@
         "!src/subpaths/store/react/hooks.*",
         "!src/subpaths/tabbable/react/index.*",
         "!src/subpaths/timeline/react/hooks.*",
-        "!src/subpaths/virtualized/react/unmounted-boundary-runtime.*",
         "!src/ai/plugin/**",
         "!src/ai/artifacts/**",
         "!src/ai/automations/**",
@@ -1818,6 +1886,13 @@
         "!src/html/**",
         "!src/html/engine/**",
         "!src/interchange/**",
+        "!src/kernel/engine/model/**",
+        "!src/kernel/engine/view/**",
+        "!src/kernel/log/**",
+        "!src/kernel/model/**",
+        "!src/kernel/model/types.*",
+        "!src/kernel/view/**",
+        "!src/kernel/view/types.*",
         "!src/format-blocks/**",
         "!src/guardrails/**",
         "!src/ink/**",
@@ -1854,8 +1929,6 @@
         "!src/sync/e2ee/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
-        "!src/sync/local/index.*",
-        "!src/sync/postgres/**",
         "!src/subpaths/sync/react/**",
         "!src/sync/server/index.*",
         "!src/subpaths/virtualized/react/**",
@@ -1882,7 +1955,6 @@
         "!src/workspace/local/**",
         "!src/workspace/multibuffer/**",
         "!src/workspace/search/**",
-        "!src/workspace/skeleton/**",
         "!src/workspace/synced-block/**",
         "!src/workspace/transclusion/**",
         "!src/workspace/values/**",
@@ -1940,7 +2012,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:core",
-        "source-hash:partition:sync-e2ee",
+        "source-hash:partition:kernel-log",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1948,8 +2020,6 @@
         "!src/sync/e2ee/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
-        "!src/sync/local/index.*",
-        "!src/sync/postgres/**",
         "!src/sync/server/index.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
@@ -1962,6 +2032,7 @@
     "source-hash:partition:sync-cloudflare": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:sync-e2ee",
         "source-hash:partition:sync-server-core",
         "source-hash:tsconfig"
       ],
@@ -1980,35 +2051,6 @@
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/sync/e2ee/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:sync-local": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:sync", "source-hash:tsconfig"],
-      "inputs": [
-        "src/sync/local/index.*",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:sync-postgres": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:sync-server-core",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/sync/postgres/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2038,7 +2080,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:sync-cloudflare",
-        "source-hash:partition:sync-postgres",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -2067,7 +2108,7 @@
     },
     "source-hash:partition:table": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:dom", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/features/table/**",
         "!src/**/*.spec.*",
@@ -2081,7 +2122,7 @@
     "source-hash:partition:table-react": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:react-core",
+        "source-hash:partition:react",
         "source-hash:partition:table",
         "source-hash:tsconfig"
       ],
@@ -2098,8 +2139,8 @@
     "source-hash:partition:test": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:dom",
         "source-hash:partition:labs-compiler",
-        "source-hash:partition:root",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -2128,12 +2169,12 @@
     "source-hash:partition:toc": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:workspace-skeleton",
+        "source-hash:partition:core",
+        "source-hash:partition:outline",
         "source-hash:tsconfig"
       ],
       "inputs": [
         "src/features/toc/**",
-        "!src/features/toc/react/TocPlugin.spec.*",
         "!src/features/toc/react/index.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
@@ -2146,7 +2187,6 @@
     "source-hash:partition:upload": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:dom",
         "source-hash:partition:interchange",
         "source-hash:tsconfig"
       ],
@@ -2162,10 +2202,9 @@
     },
     "source-hash:partition:virtualized": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:react-core", "source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/subpaths/virtualized/react/**",
-        "!src/subpaths/virtualized/react/unmounted-boundary-runtime.*",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2215,7 +2254,6 @@
         "!src/workspace/local/**",
         "!src/workspace/multibuffer/**",
         "!src/workspace/search/**",
-        "!src/workspace/skeleton/**",
         "!src/workspace/synced-block/**",
         "!src/workspace/transclusion/**",
         "!src/workspace/values/**",
@@ -2309,19 +2347,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:workspace-skeleton": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:outline", "source-hash:tsconfig"],
-      "inputs": [
-        "src/workspace/skeleton/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:partition:workspace-synced-block": {
       "cache": true,
       "dependsOn": [
@@ -2371,33 +2396,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:test-files:callout": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/callout/**",
-        "test/features/callout/**",
-        "test/features/callout.*",
-        "test/features/callout-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-files:column": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/column/**",
-        "test/features/column/**",
-        "test/features/column.*",
-        "test/features/column-*",
-        "src/authored/__tests__/authoredTestApi.ts",
-        "src/features/__tests__/featureTestUtils.ts",
-        "src/features/details/__tests__/detailsConversionFixture.ts"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:test-files:comments": {
       "cache": true,
       "dependsOn": [],
@@ -2410,21 +2408,6 @@
         "!test/features/comments/react/**",
         "!test/features/comments/react.*",
         "!test/features/comments/react-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-files:comments-react": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/comments/react/**",
-        "test/features/comments/react/**",
-        "test/features/comments/react.*",
-        "test/features/comments/react-*",
-        "src/features/__tests__/featureTestUtils.ts",
-        "src/features/comments/__tests__/commentsFixture.ts",
-        "src/react/utils/__tests__/safariTaps.ts"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2449,18 +2432,6 @@
         "!test/features/database/automations/**",
         "!test/features/database/automations.*",
         "!test/features/database/automations-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-files:database-react": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/database/react/**",
-        "test/features/database/react/**",
-        "test/features/database/react.*",
-        "test/features/database/react-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2496,24 +2467,7 @@
         "src/features/details/**",
         "test/features/details/**",
         "test/features/details.*",
-        "test/features/details-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "src/authored/__tests__/authoredTestApi.ts",
-        "src/features/__tests__/featureTestUtils.ts",
-        "test/parseHtmlSliceContent.ts"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-files:dnd": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/dnd/**",
-        "test/features/dnd/**",
-        "test/features/dnd.*",
-        "test/features/dnd-*"
+        "test/features/details-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2564,9 +2518,7 @@
         "test/docx/export/**",
         "test/docx/export.*",
         "test/docx/export-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "test/docx-zip-test-support.ts"
+        "src/docx/__tests__/test-kit.ts"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2579,9 +2531,9 @@
         "test/docx/import/**",
         "test/docx/import.*",
         "test/docx/import-*",
-        "$TURBO_ROOT$/apps/www/src/__tests__/package-integration/docx/*.docx",
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "src/docx/__tests__/test-kit.ts",
         "test/docx-zip-test-support.ts"
       ],
       "outputLogs": "errors-only",
@@ -2595,7 +2547,8 @@
         "test/docx/paste/**",
         "test/docx/paste.*",
         "test/docx/paste-*",
-        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html"
+        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
+        "src/docx/__tests__/test-kit.ts"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2616,18 +2569,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:test-files:field-react": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/field/react/**",
-        "test/features/field/react/**",
-        "test/features/field/react.*",
-        "test/features/field/react-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:test-files:find": {
       "cache": true,
       "dependsOn": [],
@@ -2635,8 +2576,7 @@
         "src/features/find/**",
         "test/features/find/**",
         "test/features/find.*",
-        "test/features/find-*",
-        "src/features/__tests__/featureTestUtils.ts"
+        "test/features/find-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2646,7 +2586,6 @@
       "dependsOn": [],
       "inputs": [
         "src/features/footnote/**",
-        "!src/features/footnote/react/FootnotePlugin.spec.*",
         "!src/features/footnote/react/index.*",
         "test/features/footnote/**",
         "test/features/footnote.*",
@@ -2691,33 +2630,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:test-files:labs-lint": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/lint/**",
-        "test/features/lint/**",
-        "test/features/lint.*",
-        "test/features/lint-*",
-        "src/authored/__tests__/authoredTestApi.ts",
-        "src/features/__tests__/featureTestUtils.ts",
-        "src/features/details/__tests__/detailsConversionFixture.ts"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-files:labs-reference": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/reference/**",
-        "test/features/reference/**",
-        "test/features/reference.*",
-        "test/features/reference-*"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:test-files:lock": {
       "cache": true,
       "dependsOn": [],
@@ -2734,19 +2646,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:test-files:lock-react": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/lock/react/**",
-        "test/features/lock/react/**",
-        "test/features/lock/react.*",
-        "test/features/lock/react-*",
-        "src/react/__tests__/TestPlate.tsx"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:test-files:math": {
       "cache": true,
       "dependsOn": [],
@@ -2754,37 +2653,7 @@
         "src/features/math/**",
         "test/features/math/**",
         "test/features/math.*",
-        "test/features/math-*",
-        "$TURBO_ROOT$/packages/platejs/src/features/math/__fixtures__/katex-docs-chrome-copy.html"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-files:mention": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/mention/**",
-        "test/features/mention/**",
-        "test/features/mention.*",
-        "test/features/mention-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "test/parseHtmlSliceContent.ts"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-files:non-printing": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/non-printing/**",
-        "!src/features/non-printing/react/NonPrintingPlugin.spec.*",
-        "!src/features/non-printing/react/index.*",
-        "test/features/non-printing/**",
-        "test/features/non-printing.*",
-        "test/features/non-printing-*"
+        "test/features/math-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2835,22 +2704,7 @@
         "src/subpaths/table/react/**",
         "test/subpaths/table/react/**",
         "test/subpaths/table/react.*",
-        "test/subpaths/table/react-*",
-        "src/features/__tests__/featureTestUtils.ts"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-files:toc": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "src/features/toc/**",
-        "!src/features/toc/react/TocPlugin.spec.*",
-        "!src/features/toc/react/index.*",
-        "test/features/toc/**",
-        "test/features/toc.*",
-        "test/features/toc-*"
+        "test/subpaths/table/react-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2915,20 +2769,10 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:test-inputs:authored-react": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": ["src/react/utils/__tests__/safariTaps.ts"],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:test-inputs:comments": {
       "cache": true,
       "dependsOn": [],
-      "inputs": [
-        "src/features/__tests__/featureTestUtils.ts",
-        "src/react/__tests__/TestPlate.tsx"
-      ],
+      "inputs": ["src/core/__tests__/kit.ts", "src/sync/__tests__/kit.ts"],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -2942,53 +2786,10 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:test-inputs:field": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": [
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "src/features/table/lib/__tests__/waitForSyncCondition.ts",
-        "test/docx-zip-test-support.ts"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-inputs:footnote": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": ["src/features/__tests__/featureTestUtils.ts"],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-inputs:labs-board": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": ["src/features/table/lib/__tests__/waitForSyncCondition.ts"],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-inputs:lock": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": ["src/features/__tests__/featureTestUtils.ts"],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:test-inputs:non-printing": {
-      "cache": true,
-      "dependsOn": [],
-      "inputs": ["src/features/__tests__/featureTestUtils.ts"],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:test-inputs:react-core": {
       "cache": true,
       "dependsOn": [],
-      "inputs": [
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
-      ],
+      "inputs": ["src/core/__tests__/kit.ts"],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -2996,16 +2797,8 @@
       "cache": true,
       "dependsOn": [],
       "inputs": [
-        "$TURBO_ROOT$/packages/platejs/src/features/list/indent-plugin.ts",
-        "$TURBO_ROOT$/packages/platejs/src/features/list/index.ts",
-        "$TURBO_ROOT$/packages/platejs/src/html/index.ts",
-        "$TURBO_ROOT$/packages/platejs/src/subpaths/root/index.ts",
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "src/authored/__tests__/authoredTestApi.ts",
-        "src/features/details/__tests__/detailsConversionFixture.ts",
-        "src/markdown/lib/__tests__/nameListIds.ts",
-        "test/docx-zip-test-support.ts"
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -3013,17 +2806,14 @@
     "source-hash:test-inputs:sync": {
       "cache": true,
       "dependsOn": [],
-      "inputs": [
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
-      ],
+      "inputs": ["src/core/__tests__/kit.ts"],
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:test-inputs:toc": {
+    "source-hash:test-inputs:sync-server-core": {
       "cache": true,
       "dependsOn": [],
-      "inputs": ["src/features/__tests__/featureTestUtils.ts"],
+      "inputs": ["src/core/__tests__/kit.ts", "src/sync/__tests__/kit.ts"],
       "outputLogs": "errors-only",
       "outputs": []
     },
@@ -3063,36 +2853,31 @@
         "test:partition:ai-workspace",
         "test:partition:authored",
         "test:partition:authored-react",
-        "test:partition:callout",
-        "test:partition:column",
         "test:partition:comments",
-        "test:partition:comments-react",
         "test:partition:core",
         "test:partition:database",
-        "test:partition:database-react",
         "test:partition:database-records",
         "test:partition:date",
         "test:partition:details",
         "test:partition:diff",
-        "test:partition:dnd",
         "test:partition:dnd-react",
         "test:partition:docx-core",
         "test:partition:docx-export",
         "test:partition:docx-import",
         "test:partition:docx-paste",
         "test:partition:dom",
+        "test:partition:features-basic",
         "test:partition:field",
-        "test:partition:field-react",
         "test:partition:find",
         "test:partition:footnote",
         "test:partition:history",
+        "test:partition:html",
         "test:partition:labs-ai-policy",
         "test:partition:labs-approvals",
         "test:partition:labs-board",
         "test:partition:labs-board-react",
         "test:partition:labs-calc",
         "test:partition:labs-database-automations",
-        "test:partition:labs-diagnostics",
         "test:partition:labs-doc-audio",
         "test:partition:labs-doc-share",
         "test:partition:labs-e2ee-vault",
@@ -3100,43 +2885,35 @@
         "test:partition:labs-format-blocks",
         "test:partition:labs-ink",
         "test:partition:labs-ink-react",
-        "test:partition:labs-lens",
-        "test:partition:labs-lint",
         "test:partition:labs-mcp-apps",
         "test:partition:labs-meeting-docs",
-        "test:partition:labs-prompt-editor",
-        "test:partition:labs-reference",
         "test:partition:labs-workspace-branch-inbox",
         "test:partition:labs-workspace-document-tabs",
         "test:partition:labs-workspace-gitsync",
         "test:partition:labs-workspace-migrator",
         "test:partition:labs-workspace-supertags",
         "test:partition:lock",
-        "test:partition:lock-react",
         "test:partition:markdown",
         "test:partition:markdown-grammar",
         "test:partition:markdown-live",
-        "test:partition:markdown-react",
         "test:partition:math",
         "test:partition:media",
-        "test:partition:mention",
         "test:partition:migrations",
-        "test:partition:non-printing",
         "test:partition:pagination-core",
         "test:partition:pagination-react",
-        "test:partition:react",
         "test:partition:react-core",
         "test:partition:root",
         "test:partition:static",
         "test:partition:sync",
         "test:partition:sync-cloudflare",
         "test:partition:sync-e2ee",
+        "test:partition:sync-react",
+        "test:partition:sync-server-core",
         "test:partition:table",
         "test:partition:table-react",
         "test:partition:test",
-        "test:partition:toc",
         "test:partition:upload",
-        "test:partition:workspace-blobs",
+        "test:partition:virtualized",
         "test:partition:workspace-core",
         "test:partition:workspace-local",
         "test:partition:workspace-synced-block"
@@ -3195,9 +2972,9 @@
         "source-hash:partition:ai-react",
         "source-hash:partition:comments",
         "source-hash:partition:field",
+        "source-hash:partition:html",
         "source-hash:partition:labs-board",
         "source-hash:partition:media",
-        "source-hash:partition:sync-server",
         "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
@@ -3225,6 +3002,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-artifacts",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3251,6 +3029,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-automations",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3277,6 +3056,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-blocks",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3303,6 +3083,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-memory",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3329,6 +3110,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-prompt",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3365,7 +3147,8 @@
         "src/ai/react/**",
         "test/ai/react/**",
         "test/ai/react.*",
-        "test/ai/react-*"
+        "test/ai/react-*",
+        "src/ai/plugin/__tests__/testHelpers.internal.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3384,6 +3167,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-research",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3410,6 +3194,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-starter",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3436,6 +3221,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-workspace",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3460,13 +3246,21 @@
     },
     "test:partition:authored": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:test", "source-hash:test-harness"],
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:migrations",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
       "inputs": [
         "src/authored/**",
         "test/authored/**",
         "test/authored.*",
         "test/authored-*",
-        "src/features/__tests__/featureTestUtils.ts"
+        "src/core/__tests__/kit.ts",
+        "src/sync/__tests__/kit.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3487,73 +3281,14 @@
         "source-hash:partition:authored-react",
         "source-hash:partition:react",
         "source-hash:partition:test",
-        "source-hash:test-harness",
-        "source-hash:test-inputs:authored-react"
+        "source-hash:test-harness"
       ],
       "inputs": [
         "src/subpaths/authored/react/**",
-        "!src/subpaths/authored/react/view.*",
         "test/subpaths/authored/react/**",
         "test/subpaths/authored/react.*",
-        "test/subpaths/authored/react-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:callout": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:lock",
-        "source-hash:partition:markdown",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/callout/**",
-        "test/features/callout/**",
-        "test/features/callout.*",
-        "test/features/callout-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:column": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:lock",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/column/**",
-        "test/features/column/**",
-        "test/features/column.*",
-        "test/features/column-*",
-        "src/authored/__tests__/authoredTestApi.ts",
-        "src/features/__tests__/featureTestUtils.ts",
-        "src/features/details/__tests__/detailsConversionFixture.ts"
+        "test/subpaths/authored/react-*",
+        "src/core/__tests__/kit.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3571,12 +3306,9 @@
     "test:partition:comments": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai",
         "source-hash:partition:comments",
-        "source-hash:partition:labs-board",
-        "source-hash:partition:react",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
         "source-hash:partition:test",
         "source-hash:test-harness",
         "source-hash:test-inputs:comments"
@@ -3604,58 +3336,14 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:comments-react": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:comments-react",
-        "source-hash:partition:react-external-text",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:table-react",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/comments/react/**",
-        "test/features/comments/react/**",
-        "test/features/comments/react.*",
-        "test/features/comments/react-*",
-        "src/features/__tests__/featureTestUtils.ts",
-        "src/features/comments/__tests__/commentsFixture.ts",
-        "src/react/utils/__tests__/safariTaps.ts"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test:partition:core": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:markdown",
-        "source-hash:partition:media",
-        "source-hash:partition:react",
-        "source-hash:partition:sync-local",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
-      "inputs": [
-        "src/core/**",
-        "test/core/**",
-        "test/core.*",
-        "test/core-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
-      ],
+      "inputs": ["src/core/**", "test/core/**", "test/core.*", "test/core-*"],
       "env": [
         "BENCH_MEASURE",
         "CI",
@@ -3673,6 +3361,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:database",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3707,36 +3396,11 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:database-react": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:database-react",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/database/react/**",
-        "test/features/database/react/**",
-        "test/features/database/react.*",
-        "test/features/database/react-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test:partition:database-records": {
       "cache": true,
       "dependsOn": [
         "source-hash:partition:database-records",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3762,7 +3426,7 @@
     "test:partition:date": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:html",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3788,26 +3452,15 @@
     "test:partition:details": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai",
-        "source-hash:partition:html",
-        "source-hash:partition:lock",
-        "source-hash:partition:media",
         "source-hash:partition:react",
-        "source-hash:partition:table",
         "source-hash:partition:test",
-        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [
         "src/features/details/**",
         "test/features/details/**",
         "test/features/details.*",
-        "test/features/details-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "src/authored/__tests__/authoredTestApi.ts",
-        "src/features/__tests__/featureTestUtils.ts",
-        "test/parseHtmlSliceContent.ts"
+        "test/features/details-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3826,7 +3479,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:diff",
-        "source-hash:partition:media",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3851,39 +3504,11 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:dnd": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:dnd",
-        "source-hash:partition:lock",
-        "source-hash:partition:table",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/dnd/**",
-        "test/features/dnd/**",
-        "test/features/dnd.*",
-        "test/features/dnd-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test:partition:dnd-react": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:dnd-react",
-        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3912,6 +3537,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:docx-paste",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness",
         "source-hash:test-inputs:docx-core"
@@ -3950,17 +3576,11 @@
     "test:partition:docx-export": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
         "source-hash:partition:docx-export",
         "source-hash:partition:docx-import",
-        "source-hash:partition:field",
-        "source-hash:partition:html",
-        "source-hash:partition:labs-board",
-        "source-hash:partition:labs-ink",
-        "source-hash:partition:markdown",
-        "source-hash:partition:media",
-        "source-hash:partition:pagination",
-        "source-hash:partition:react",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3969,9 +3589,7 @@
         "test/docx/export/**",
         "test/docx/export.*",
         "test/docx/export-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "test/docx-zip-test-support.ts"
+        "src/docx/__tests__/test-kit.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3989,11 +3607,10 @@
     "test:partition:docx-import": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:docx-export",
         "source-hash:partition:docx-import",
-        "source-hash:partition:lock",
-        "source-hash:partition:media",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4002,9 +3619,9 @@
         "test/docx/import/**",
         "test/docx/import.*",
         "test/docx/import-*",
-        "$TURBO_ROOT$/apps/www/src/__tests__/package-integration/docx/*.docx",
         "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "src/docx/__tests__/test-kit.ts",
         "test/docx-zip-test-support.ts"
       ],
       "env": [
@@ -4024,11 +3641,8 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:docx-paste",
-        "source-hash:partition:media",
-        "source-hash:partition:react",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
         "source-hash:partition:test",
-        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -4036,7 +3650,8 @@
         "test/docx/paste/**",
         "test/docx/paste.*",
         "test/docx/paste-*",
-        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html"
+        "$TURBO_ROOT$/packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html",
+        "src/docx/__tests__/test-kit.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4054,7 +3669,7 @@
     "test:partition:dom": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:react",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4078,20 +3693,41 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:features-basic": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/features/basic/**",
+        "test/features/basic/**",
+        "test/features/basic.*",
+        "test/features/basic-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:field": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:docx",
+        "source-hash:partition:dnd",
         "source-hash:partition:field",
         "source-hash:partition:html",
-        "source-hash:partition:labs-board",
-        "source-hash:partition:markdown",
-        "source-hash:partition:migrations",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
         "source-hash:partition:test",
-        "source-hash:test-harness",
-        "source-hash:test-inputs:field"
+        "source-hash:test-harness"
       ],
       "inputs": [
         "src/features/field/**",
@@ -4116,41 +3752,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:field-react": {
+    "test:partition:find": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:field-react",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
       "inputs": [
-        "src/features/field/react/**",
-        "test/features/field/react/**",
-        "test/features/field/react.*",
-        "test/features/field/react-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:find": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:test", "source-hash:test-harness"],
-      "inputs": [
         "src/features/find/**",
         "test/features/find/**",
         "test/features/find.*",
-        "test/features/find-*",
-        "src/features/__tests__/featureTestUtils.ts"
+        "test/features/find-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4169,16 +3782,12 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:html",
-        "source-hash:partition:lock",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
         "source-hash:partition:test",
-        "source-hash:test-harness",
-        "source-hash:test-inputs:footnote"
+        "source-hash:test-harness"
       ],
       "inputs": [
         "src/features/footnote/**",
-        "!src/features/footnote/react/FootnotePlugin.spec.*",
         "!src/features/footnote/react/index.*",
         "test/features/footnote/**",
         "test/features/footnote.*",
@@ -4200,7 +3809,8 @@
     "test:partition:history": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:sync-server",
+        "source-hash:partition:kernel-log",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4208,7 +3818,43 @@
         "src/history/**",
         "test/history/**",
         "test/history.*",
-        "test/history-*"
+        "test/history-*",
+        "$TURBO_ROOT$/tooling/gauntlet/kernel/harness/document.ts",
+        "$TURBO_ROOT$/tooling/gauntlet/kernel/harness/net.ts",
+        "src/core/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:html": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:html",
+        "source-hash:partition:labs-reference",
+        "source-hash:partition:media",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/html/**",
+        "!src/html/engine/**",
+        "test/html/**",
+        "test/html.*",
+        "test/html-*",
+        "!test/html/engine/**",
+        "!test/html/engine.*",
+        "!test/html/engine-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4227,6 +3873,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-ai-policy",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4253,6 +3900,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-approvals",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4278,18 +3926,10 @@
     "test:partition:labs-board": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:labs-board",
-        "source-hash:partition:lock",
-        "source-hash:partition:markdown",
+        "source-hash:partition:labs-board-react",
         "source-hash:partition:media",
-        "source-hash:partition:react",
-        "source-hash:partition:sync-react",
-        "source-hash:partition:sync-server",
         "source-hash:partition:test",
-        "source-hash:partition:upload",
-        "source-hash:test-harness",
-        "source-hash:test-inputs:labs-board"
+        "source-hash:test-harness"
       ],
       "inputs": [
         "src/board/**",
@@ -4317,13 +3957,7 @@
     "test:partition:labs-board-react": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored-react",
-        "source-hash:partition:html",
         "source-hash:partition:labs-board-react",
-        "source-hash:partition:lock",
-        "source-hash:partition:media",
-        "source-hash:partition:sync-react",
-        "source-hash:partition:sync-server",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4332,7 +3966,7 @@
         "test/board/react/**",
         "test/board/react.*",
         "test/board/react-*",
-        "src/features/table/lib/__tests__/waitForSyncCondition.ts"
+        "src/board/lib/__tests__/boardTestHelpers.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4351,6 +3985,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:database-records",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4379,6 +4014,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-database-automations",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4401,40 +4037,11 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:labs-diagnostics": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:labs-diagnostics",
-        "source-hash:partition:labs-guardrails",
-        "source-hash:partition:labs-lint",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/diagnostics/**",
-        "test/diagnostics/**",
-        "test/diagnostics.*",
-        "test/diagnostics-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test:partition:labs-doc-audio": {
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-doc-audio",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4461,6 +4068,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-doc-share",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4487,6 +4095,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-e2ee-vault",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4513,6 +4122,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-explainer",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4539,6 +4149,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-format-blocks",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4564,10 +4175,9 @@
     "test:partition:labs-ink": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:labs-ink",
-        "source-hash:partition:media",
-        "source-hash:partition:static",
-        "source-hash:partition:sync-server",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4598,8 +4208,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-ink-react",
-        "source-hash:partition:sync-react",
-        "source-hash:partition:sync-server",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4607,63 +4215,7 @@
         "src/ink/react/**",
         "test/ink/react/**",
         "test/ink/react.*",
-        "test/ink/react-*",
-        "src/ink/lib/__tests__/inkMetrics.ts",
-        "src/ink/lib/__tests__/waitForSyncCondition.ts"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:labs-lens": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:test", "source-hash:test-harness"],
-      "inputs": [
-        "src/lens/**",
-        "test/lens/**",
-        "test/lens.*",
-        "test/lens-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:labs-lint": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:labs-lint",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/lint/**",
-        "test/features/lint/**",
-        "test/features/lint.*",
-        "test/features/lint-*",
-        "src/authored/__tests__/authoredTestApi.ts",
-        "src/features/__tests__/featureTestUtils.ts",
-        "src/features/details/__tests__/detailsConversionFixture.ts"
+        "test/ink/react-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4682,6 +4234,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-mcp-apps",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4708,6 +4261,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-meeting-docs",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4730,66 +4284,11 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:labs-prompt-editor": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:labs-prompt-editor",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/prompt-editor/**",
-        "test/features/prompt-editor/**",
-        "test/features/prompt-editor.*",
-        "test/features/prompt-editor-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:labs-reference": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:docx",
-        "source-hash:partition:html",
-        "source-hash:partition:labs-reference",
-        "source-hash:partition:markdown",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/reference/**",
-        "test/features/reference/**",
-        "test/features/reference.*",
-        "test/features/reference-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test:partition:labs-workspace-branch-inbox": {
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-workspace-branch-inbox",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4816,6 +4315,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-workspace-document-tabs",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4842,6 +4342,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-workspace-gitsync",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4869,6 +4370,7 @@
       "dependsOn": [
         "source-hash:partition:labs-workspace",
         "source-hash:partition:labs-workspace-migrator",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4897,6 +4399,7 @@
         "source-hash:partition:labs-workspace",
         "source-hash:partition:labs-workspace-query",
         "source-hash:partition:labs-workspace-supertags",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -4922,13 +4425,10 @@
     "test:partition:lock": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai-react",
-        "source-hash:partition:docx",
-        "source-hash:partition:field",
-        "source-hash:partition:html",
+        "source-hash:partition:lock",
+        "source-hash:partition:root",
         "source-hash:partition:test",
-        "source-hash:test-harness",
-        "source-hash:test-inputs:lock"
+        "source-hash:test-harness"
       ],
       "inputs": [
         "src/features/lock/**",
@@ -4953,35 +4453,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:lock-react": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-react",
-        "source-hash:partition:lock-react",
-        "source-hash:partition:table-react",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/lock/react/**",
-        "test/features/lock/react/**",
-        "test/features/lock/react.*",
-        "test/features/lock/react-*",
-        "src/react/__tests__/TestPlate.tsx"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test:partition:markdown": {
       "cache": true,
       "dependsOn": [
@@ -4989,6 +4460,7 @@
         "source-hash:partition:labs-reference",
         "source-hash:partition:markdown",
         "source-hash:partition:media",
+        "source-hash:partition:root",
         "source-hash:partition:static",
         "source-hash:partition:table",
         "source-hash:partition:test",
@@ -5030,6 +4502,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:markdown-grammar",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -5056,7 +4529,9 @@
     "test:partition:markdown-live": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:markdown-react",
+        "source-hash:partition:markdown-live",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -5079,38 +4554,11 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:markdown-react": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:markdown-react",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/markdown/react/**",
-        "test/markdown/react/**",
-        "test/markdown/react.*",
-        "test/markdown/react-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test:partition:math": {
       "cache": true,
       "dependsOn": [
         "source-hash:partition:html",
-        "source-hash:partition:media",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -5118,8 +4566,7 @@
         "src/features/math/**",
         "test/features/math/**",
         "test/features/math.*",
-        "test/features/math-*",
-        "$TURBO_ROOT$/packages/platejs/src/features/math/__fixtures__/katex-docs-chrome-copy.html"
+        "test/features/math-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5137,52 +4584,16 @@
     "test:partition:media": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:lock",
-        "source-hash:partition:markdown",
         "source-hash:partition:media",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
         "source-hash:partition:test",
-        "source-hash:partition:upload",
         "source-hash:test-harness"
       ],
       "inputs": [
         "src/features/media/**",
         "test/features/media/**",
         "test/features/media.*",
-        "test/features/media-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "test/parseHtmlSliceContent.ts"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:mention": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/features/mention/**",
-        "test/features/mention/**",
-        "test/features/mention.*",
-        "test/features/mention-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
-        "test/parseHtmlSliceContent.ts"
+        "test/features/media-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5200,12 +4611,8 @@
     "test:partition:migrations": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored-react",
-        "source-hash:partition:comments",
-        "source-hash:partition:labs-board",
-        "source-hash:partition:media",
         "source-hash:partition:migrations",
-        "source-hash:partition:react",
+        "source-hash:partition:root",
         "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
@@ -5214,37 +4621,7 @@
         "src/migrations/**",
         "test/migrations/**",
         "test/migrations.*",
-        "test/migrations-*",
-        "$TURBO_ROOT$/packages/platejs/src/migrations/__fixtures__/external-import/*.json",
-        "$TURBO_ROOT$/packages/platejs/src/migrations/index.ts"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:non-printing": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:test",
-        "source-hash:test-harness",
-        "source-hash:test-inputs:non-printing"
-      ],
-      "inputs": [
-        "src/features/non-printing/**",
-        "!src/features/non-printing/react/NonPrintingPlugin.spec.*",
-        "!src/features/non-printing/react/index.*",
-        "test/features/non-printing/**",
-        "test/features/non-printing.*",
-        "test/features/non-printing-*"
+        "test/migrations-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5262,8 +4639,7 @@
     "test:partition:pagination-core": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:lock",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -5290,6 +4666,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:pagination-react",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -5312,89 +4689,10 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:react": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:pagination",
-        "source-hash:partition:react",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/react/index.*",
-        "src/features/footnote/react/FootnotePlugin.spec.*",
-        "src/features/footnote/react/index.*",
-        "src/features/non-printing/react/NonPrintingPlugin.spec.*",
-        "src/features/non-printing/react/index.*",
-        "src/features/toc/react/TocPlugin.spec.*",
-        "src/features/toc/react/index.*",
-        "src/subpaths/anchors/react/clip.*",
-        "src/subpaths/anchors/react/geometry.*",
-        "src/subpaths/anchors/react/hooks.*",
-        "src/subpaths/anchors/react/tracking.*",
-        "src/subpaths/anchors/react/types.*",
-        "src/subpaths/authored/react/view.*",
-        "src/subpaths/basic/react/placeholder.*",
-        "src/subpaths/basic/react/plugins.*",
-        "src/subpaths/code-block/react/external-text.*",
-        "src/subpaths/code-block/react/highlight.*",
-        "src/subpaths/combobox/react/index.*",
-        "src/subpaths/combobox/react/matcher.internal.*",
-        "src/subpaths/combobox/react/owner.internal.*",
-        "src/subpaths/dnd/react/drop-indicator.*",
-        "src/subpaths/dnd/react/node-selection.*",
-        "src/subpaths/editor/react/index.*",
-        "src/subpaths/editor/react/scoped-root.*",
-        "src/subpaths/foreign-surface/react/contains.*",
-        "src/subpaths/foreign-surface/react/hooks.*",
-        "src/subpaths/format-painter/react/index.*",
-        "src/subpaths/history/react/hooks.*",
-        "src/subpaths/history/react/port.*",
-        "src/subpaths/list/react/markers.*",
-        "src/subpaths/navigation/react/feedback.*",
-        "src/subpaths/nodes/react/hooks.*",
-        "src/subpaths/preview/react/index.*",
-        "src/subpaths/resizable/react/index.*",
-        "src/subpaths/roots/react/coordinator.*",
-        "src/subpaths/roots/react/hooks.*",
-        "src/subpaths/roots/react/nested-roots.*",
-        "src/subpaths/stats/react/hooks.*",
-        "src/subpaths/store/react/hooks.*",
-        "src/subpaths/tabbable/react/index.*",
-        "src/subpaths/timeline/react/hooks.*",
-        "src/subpaths/virtualized/react/unmounted-boundary-runtime.*",
-        "test/react/index/**",
-        "test/react/index.*",
-        "test/react/index-*",
-        "src/features/__tests__/featureTestUtils.ts",
-        "src/react/__tests__/TestPlate.tsx"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test:partition:react-core": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai",
-        "source-hash:partition:comments-react",
-        "source-hash:partition:dnd",
-        "source-hash:partition:field-react",
-        "source-hash:partition:labs-board",
-        "source-hash:partition:labs-workspace-react",
-        "source-hash:partition:react-external-text",
-        "source-hash:partition:sync-react",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:table-react",
+        "source-hash:partition:react",
         "source-hash:partition:test",
         "source-hash:test-harness",
         "source-hash:test-inputs:react-core"
@@ -5425,41 +4723,30 @@
     "test:partition:root": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:diff",
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
         "source-hash:partition:dnd",
-        "source-hash:partition:docx",
         "source-hash:partition:field",
-        "source-hash:partition:labs-e2ee-vault",
-        "source-hash:partition:labs-ink",
-        "source-hash:partition:labs-workspace",
-        "source-hash:partition:markdown",
+        "source-hash:partition:labs-lint",
+        "source-hash:partition:labs-reference",
         "source-hash:partition:media",
-        "source-hash:partition:migrations",
         "source-hash:partition:react",
-        "source-hash:partition:sync-local",
-        "source-hash:partition:sync-server",
         "source-hash:partition:table",
         "source-hash:partition:test",
-        "source-hash:partition:upload",
         "source-hash:test-harness",
         "source-hash:test-inputs:root"
       ],
       "inputs": [
         "src/**",
-        "!src/features/footnote/react/FootnotePlugin.spec.*",
         "!src/features/footnote/react/index.*",
-        "!src/features/non-printing/react/NonPrintingPlugin.spec.*",
         "!src/features/non-printing/react/index.*",
-        "!src/features/toc/react/TocPlugin.spec.*",
         "!src/features/toc/react/index.*",
         "!src/markdown/grammar/entities.browser.*",
         "!src/react/index.*",
         "!src/subpaths/anchors/react/clip.*",
         "!src/subpaths/anchors/react/geometry.*",
         "!src/subpaths/anchors/react/hooks.*",
-        "!src/subpaths/anchors/react/tracking.*",
         "!src/subpaths/anchors/react/types.*",
-        "!src/subpaths/authored/react/view.*",
         "!src/subpaths/basic/react/placeholder.*",
         "!src/subpaths/basic/react/plugins.*",
         "!src/subpaths/code-block-codemirror/react/external-text-host.*",
@@ -5471,10 +4758,6 @@
         "!src/subpaths/combobox/react/owner.internal.*",
         "!src/subpaths/dnd/react/drop-indicator.*",
         "!src/subpaths/dnd/react/node-selection.*",
-        "!src/subpaths/editor/react/index.*",
-        "!src/subpaths/editor/react/scoped-root.*",
-        "!src/subpaths/foreign-surface/react/contains.*",
-        "!src/subpaths/foreign-surface/react/hooks.*",
         "!src/subpaths/format-painter/react/index.*",
         "!src/subpaths/history/react/hooks.*",
         "!src/subpaths/history/react/port.*",
@@ -5490,7 +4773,6 @@
         "!src/subpaths/store/react/hooks.*",
         "!src/subpaths/tabbable/react/index.*",
         "!src/subpaths/timeline/react/hooks.*",
-        "!src/subpaths/virtualized/react/unmounted-boundary-runtime.*",
         "!src/ai/plugin/**",
         "!src/ai/artifacts/**",
         "!src/ai/automations/**",
@@ -5553,6 +4835,13 @@
         "!src/html/**",
         "!src/html/engine/**",
         "!src/interchange/**",
+        "!src/kernel/engine/model/**",
+        "!src/kernel/engine/view/**",
+        "!src/kernel/log/**",
+        "!src/kernel/model/**",
+        "!src/kernel/model/types.*",
+        "!src/kernel/view/**",
+        "!src/kernel/view/types.*",
         "!src/format-blocks/**",
         "!src/guardrails/**",
         "!src/ink/**",
@@ -5589,8 +4878,6 @@
         "!src/sync/e2ee/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
-        "!src/sync/local/index.*",
-        "!src/sync/postgres/**",
         "!src/subpaths/sync/react/**",
         "!src/sync/server/index.*",
         "!src/subpaths/virtualized/react/**",
@@ -5617,7 +4904,6 @@
         "!src/workspace/local/**",
         "!src/workspace/multibuffer/**",
         "!src/workspace/search/**",
-        "!src/workspace/skeleton/**",
         "!src/workspace/synced-block/**",
         "!src/workspace/transclusion/**",
         "!src/workspace/values/**",
@@ -5733,6 +5019,9 @@
         "!test/internal/engine-kit/**",
         "!test/internal/engine-kit.*",
         "!test/internal/engine-kit-*",
+        "!test/subpaths/code-block-codemirror/react/external-text-host/**",
+        "!test/subpaths/code-block-codemirror/react/external-text-host.*",
+        "!test/subpaths/code-block-codemirror/react/external-text-host-*",
         "!test/features/basic/**",
         "!test/features/basic.*",
         "!test/features/basic-*",
@@ -5808,6 +5097,27 @@
         "!test/interchange/**",
         "!test/interchange.*",
         "!test/interchange-*",
+        "!test/kernel/engine/model/**",
+        "!test/kernel/engine/model.*",
+        "!test/kernel/engine/model-*",
+        "!test/kernel/engine/view/**",
+        "!test/kernel/engine/view.*",
+        "!test/kernel/engine/view-*",
+        "!test/kernel/log/**",
+        "!test/kernel/log.*",
+        "!test/kernel/log-*",
+        "!test/kernel/model/**",
+        "!test/kernel/model.*",
+        "!test/kernel/model-*",
+        "!test/kernel/model/types/**",
+        "!test/kernel/model/types.*",
+        "!test/kernel/model/types-*",
+        "!test/kernel/view/**",
+        "!test/kernel/view.*",
+        "!test/kernel/view-*",
+        "!test/kernel/view/types/**",
+        "!test/kernel/view/types.*",
+        "!test/kernel/view/types-*",
         "!test/format-blocks/**",
         "!test/format-blocks.*",
         "!test/format-blocks-*",
@@ -5922,12 +5232,6 @@
         "!test/sync/cloudflare/**",
         "!test/sync/cloudflare.*",
         "!test/sync/cloudflare-*",
-        "!test/sync/local/index/**",
-        "!test/sync/local/index.*",
-        "!test/sync/local/index-*",
-        "!test/sync/postgres/**",
-        "!test/sync/postgres.*",
-        "!test/sync/postgres-*",
         "!test/subpaths/sync/react/**",
         "!test/subpaths/sync/react.*",
         "!test/subpaths/sync/react-*",
@@ -6006,9 +5310,6 @@
         "!test/workspace/search/**",
         "!test/workspace/search.*",
         "!test/workspace/search-*",
-        "!test/workspace/skeleton/**",
-        "!test/workspace/skeleton.*",
-        "!test/workspace/skeleton-*",
         "!test/workspace/synced-block/**",
         "!test/workspace/synced-block.*",
         "!test/workspace/synced-block-*",
@@ -6036,7 +5337,8 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:html",
-        "source-hash:partition:react",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -6062,13 +5364,8 @@
     "test:partition:sync": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:labs-ink",
-        "source-hash:partition:lock",
-        "source-hash:partition:react",
-        "source-hash:partition:sync-local",
-        "source-hash:partition:sync-react",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
         "source-hash:partition:test",
         "source-hash:test-harness",
         "source-hash:test-inputs:sync"
@@ -6078,8 +5375,6 @@
         "!src/sync/e2ee/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
-        "!src/sync/local/index.*",
-        "!src/sync/postgres/**",
         "!src/sync/server/index.*",
         "test/sync/**",
         "test/sync.*",
@@ -6093,12 +5388,6 @@
         "!test/sync/cloudflare/**",
         "!test/sync/cloudflare.*",
         "!test/sync/cloudflare-*",
-        "!test/sync/local/index/**",
-        "!test/sync/local/index.*",
-        "!test/sync/local/index-*",
-        "!test/sync/postgres/**",
-        "!test/sync/postgres.*",
-        "!test/sync/postgres-*",
         "!test/sync/server/index/**",
         "!test/sync/server/index.*",
         "!test/sync/server/index-*"
@@ -6119,7 +5408,8 @@
     "test:partition:sync-cloudflare": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:sync-cloudflare",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -6127,7 +5417,9 @@
         "src/sync/cloudflare/**",
         "test/sync/cloudflare/**",
         "test/sync/cloudflare.*",
-        "test/sync/cloudflare-*"
+        "test/sync/cloudflare-*",
+        "src/core/__tests__/kit.ts",
+        "src/sync/__tests__/kit.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6146,6 +5438,8 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-e2ee-vault",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -6154,8 +5448,70 @@
         "test/sync/e2ee/**",
         "test/sync/e2ee.*",
         "test/sync/e2ee-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+        "src/core/__tests__/kit.ts",
+        "src/sync/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:sync-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:react",
+        "source-hash:partition:sync-react",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/subpaths/sync/react/**",
+        "test/subpaths/sync/react/**",
+        "test/subpaths/sync/react.*",
+        "test/subpaths/sync/react-*",
+        "src/core/__tests__/kit.ts",
+        "src/sync/__tests__/kit.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:sync-server-core": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
+        "source-hash:partition:test",
+        "source-hash:test-harness",
+        "source-hash:test-inputs:sync-server-core"
+      ],
+      "inputs": [
+        "src/sync/server/**",
+        "!src/sync/server/index.*",
+        "test/sync/server/**",
+        "test/sync/server.*",
+        "test/sync/server-*",
+        "!test/sync/server/index/**",
+        "!test/sync/server/index.*",
+        "!test/sync/server/index-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6173,13 +5529,9 @@
     "test:partition:table": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:field",
         "source-hash:partition:html",
-        "source-hash:partition:markdown",
-        "source-hash:partition:migrations",
         "source-hash:partition:react",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:table-react",
+        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -6208,9 +5560,6 @@
     "test:partition:table-react": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:html",
-        "source-hash:partition:lock",
-        "source-hash:partition:react",
         "source-hash:partition:table-react",
         "source-hash:partition:test",
         "source-hash:test-harness"
@@ -6219,8 +5568,7 @@
         "src/subpaths/table/react/**",
         "test/subpaths/table/react/**",
         "test/subpaths/table/react.*",
-        "test/subpaths/table/react-*",
-        "src/features/__tests__/featureTestUtils.ts"
+        "test/subpaths/table/react-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6238,6 +5586,7 @@
     "test:partition:test": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:root",
         "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
@@ -6256,42 +5605,12 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:toc": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:pagination",
-        "source-hash:partition:test",
-        "source-hash:test-harness",
-        "source-hash:test-inputs:toc"
-      ],
-      "inputs": [
-        "src/features/toc/**",
-        "!src/features/toc/react/TocPlugin.spec.*",
-        "!src/features/toc/react/index.*",
-        "test/features/toc/**",
-        "test/features/toc.*",
-        "test/features/toc-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "test:partition:upload": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:docx-paste",
         "source-hash:partition:media",
-        "source-hash:partition:react",
-        "source-hash:partition:table",
+        "source-hash:partition:root",
+        "source-hash:partition:static",
         "source-hash:partition:test",
         "source-hash:partition:upload",
         "source-hash:test-harness"
@@ -6300,8 +5619,7 @@
         "src/features/upload/**",
         "test/features/upload/**",
         "test/features/upload.*",
-        "test/features/upload-*",
-        "src/features/__tests__/featureTestUtils.ts"
+        "test/features/upload-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6316,23 +5634,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:workspace-blobs": {
+    "test:partition:virtualized": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:docx",
-        "source-hash:partition:labs-workspace",
-        "source-hash:partition:media",
+        "source-hash:partition:root",
         "source-hash:partition:test",
-        "source-hash:partition:upload",
+        "source-hash:partition:virtualized",
         "source-hash:test-harness"
       ],
       "inputs": [
-        "src/workspace/blobs/**",
-        "test/workspace/blobs/**",
-        "test/workspace/blobs.*",
-        "test/workspace/blobs-*",
-        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
-        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
+        "src/subpaths/virtualized/react/**",
+        "test/subpaths/virtualized/react/**",
+        "test/subpaths/virtualized/react.*",
+        "test/subpaths/virtualized/react-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6350,9 +5664,8 @@
     "test:partition:workspace-core": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:labs-workspace-query",
         "source-hash:partition:labs-workspace-react",
-        "source-hash:partition:labs-workspace-server",
+        "source-hash:partition:migrations",
         "source-hash:partition:test",
         "source-hash:test-harness",
         "source-hash:test-inputs:workspace-core"
@@ -6374,7 +5687,6 @@
         "!src/workspace/local/**",
         "!src/workspace/multibuffer/**",
         "!src/workspace/search/**",
-        "!src/workspace/skeleton/**",
         "!src/workspace/synced-block/**",
         "!src/workspace/transclusion/**",
         "!src/workspace/values/**",
@@ -6426,9 +5738,6 @@
         "!test/workspace/search/**",
         "!test/workspace/search.*",
         "!test/workspace/search-*",
-        "!test/workspace/skeleton/**",
-        "!test/workspace/skeleton.*",
-        "!test/workspace/skeleton-*",
         "!test/workspace/synced-block/**",
         "!test/workspace/synced-block.*",
         "!test/workspace/synced-block-*",
@@ -6456,6 +5765,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:labs-workspace",
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -6483,6 +5793,7 @@
     "test:partition:workspace-synced-block": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:partition:workspace-synced-block",
         "source-hash:test-harness"
@@ -6509,70 +5820,37 @@
     "test:shard:features": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai",
-        "source-hash:partition:ai-react",
+        "source-hash:partition:authored",
         "source-hash:partition:comments",
-        "source-hash:partition:comments-react",
         "source-hash:partition:database",
-        "source-hash:partition:database-react",
         "source-hash:partition:database-records",
         "source-hash:partition:dnd",
         "source-hash:partition:dnd-react",
-        "source-hash:partition:docx",
         "source-hash:partition:field",
-        "source-hash:partition:field-react",
         "source-hash:partition:html",
-        "source-hash:partition:labs-board",
         "source-hash:partition:labs-database-automations",
         "source-hash:partition:labs-doc-audio",
         "source-hash:partition:labs-format-blocks",
-        "source-hash:partition:labs-lint",
-        "source-hash:partition:labs-reference",
         "source-hash:partition:lock",
-        "source-hash:partition:lock-react",
-        "source-hash:partition:markdown",
-        "source-hash:partition:media",
-        "source-hash:partition:migrations",
-        "source-hash:partition:pagination",
         "source-hash:partition:react",
-        "source-hash:partition:react-external-text",
-        "source-hash:partition:sync-server",
-        "source-hash:partition:table",
-        "source-hash:partition:table-react",
+        "source-hash:partition:root",
+        "source-hash:partition:sync-server-core",
         "source-hash:partition:test",
-        "source-hash:partition:upload",
-        "source-hash:test-files:callout",
-        "source-hash:test-files:column",
         "source-hash:test-files:comments",
-        "source-hash:test-files:comments-react",
         "source-hash:test-files:database",
-        "source-hash:test-files:database-react",
         "source-hash:test-files:database-records",
         "source-hash:test-files:date",
         "source-hash:test-files:details",
-        "source-hash:test-files:dnd",
         "source-hash:test-files:dnd-react",
         "source-hash:test-files:field",
-        "source-hash:test-files:field-react",
         "source-hash:test-files:find",
         "source-hash:test-files:footnote",
         "source-hash:test-files:labs-database-automations",
         "source-hash:test-files:labs-doc-audio",
         "source-hash:test-files:labs-format-blocks",
-        "source-hash:test-files:labs-lint",
-        "source-hash:test-files:labs-reference",
         "source-hash:test-files:lock",
-        "source-hash:test-files:lock-react",
-        "source-hash:test-files:mention",
-        "source-hash:test-files:non-printing",
-        "source-hash:test-files:toc",
         "source-hash:test-harness",
-        "source-hash:test-inputs:comments",
-        "source-hash:test-inputs:field",
-        "source-hash:test-inputs:footnote",
-        "source-hash:test-inputs:lock",
-        "source-hash:test-inputs:non-printing",
-        "source-hash:test-inputs:toc"
+        "source-hash:test-inputs:comments"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -6591,25 +5869,18 @@
     "test:shard:tables-docs": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
         "source-hash:partition:docx-export",
         "source-hash:partition:docx-import",
         "source-hash:partition:docx-paste",
-        "source-hash:partition:field",
         "source-hash:partition:html",
-        "source-hash:partition:labs-board",
-        "source-hash:partition:labs-ink",
-        "source-hash:partition:lock",
-        "source-hash:partition:markdown",
-        "source-hash:partition:media",
-        "source-hash:partition:migrations",
-        "source-hash:partition:pagination",
         "source-hash:partition:pagination-react",
         "source-hash:partition:react",
-        "source-hash:partition:sync-server",
+        "source-hash:partition:root",
         "source-hash:partition:table",
         "source-hash:partition:table-react",
         "source-hash:partition:test",
-        "source-hash:partition:upload",
         "source-hash:test-files:docx-core",
         "source-hash:test-files:docx-export",
         "source-hash:test-files:docx-import",

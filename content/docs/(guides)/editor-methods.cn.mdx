@@ -18,12 +18,12 @@ Plate 编辑器结合独立扁平查询/DOM/插件辅助函数、只读回调 `e
 
 ```ts
 import { useEditor, useEditorSelector } from 'platejs/react';
-import { selectionGet } from 'platejs';
+import { selectionOf } from 'platejs';
 
 const MyComponent = () => {
   const editor = useEditor();
-  const hasSelection = useEditorSelector((editor) => !!selectionGet(editor));
-  const selection = useEditorSelector((editor) => selectionGet(editor), {
+  const hasSelection = useEditorSelector((editor) => !!selectionOf(editor));
+  const selection = useEditorSelector((editor) => selectionOf(editor), {
     dependsOn: ['selection', 'document'],
   });
   
@@ -47,7 +47,7 @@ const MyComponent = () => {
 
 ```tsx title="components/selection-state.tsx"
 const isSelectionExpanded = useEditorSelector(
-  (editor) => selectionIsExpanded(editor),
+  (editor) => isCollapsed(editor),
   { dependsOn: 'selection' }
 );
 ```
@@ -96,17 +96,26 @@ const Toolbar = () => {
 
 ## 编辑器 API 和命令
 
-使用扁平查询辅助函数（`selectionGet`、`textString`、`nodesBlock` 与 `editor.read(fn)`）执行快照读取，使用独立 DOM 与特性辅助函数（`focusEditor`、`boldToggle`）调用服务与插件功能，使用 `editor.can(fn)` 进行无副作用的准入预检，并使用 `editor.update(fn)` 配合直接动词或 `tx.run(Command)` 执行变更。
+使用扁平查询辅助函数（`selectionOf`、`textOf`、`blockOf` 与 `editor.read(fn)`）执行快照读取，使用独立 DOM 与特性辅助函数（`focusEditor`、`boldToggle`）调用服务与插件功能，使用 `editor.can(fn)` 进行无副作用的准入预检，并使用 `editor.update(fn)` 配合直接动词或 `tx.run(Command)` 执行变更。
 
 ```ts title="editor-methods.ts" showLineNumbers
-import { InsertBreak, nodesBlock, nodesInsert, selectionGet, textString, toggleMark } from 'platejs';
-import { boldIsActive, boldToggle } from 'platejs/react';
+import {
+  InsertBreak,
+  blockOf,
+  boldIsActive,
+  boldToggle,
+  insertBlocks,
+  rangeOf,
+  selectionOf,
+  textOf,
+  toggleMark,
+} from 'platejs';
 
-const selection = selectionGet(editor);
-const selectedText = selection ? textString(editor, selection) : '';
+const range = rangeOf(selectionOf(editor));
+const selectedText = range ? textOf(editor, range) : '';
 
-const currentBlock = nodesBlock(editor);
-const canBreak = editor.can((tx) => tx.run(InsertBreak));
+const currentBlock = blockOf(editor);
+const canBreak = editor.can((tx) => tx.run(InsertBreak, { soft: false }));
 const canBold = editor.can((tx) => {
   toggleMark(tx, 'bold');
 });
@@ -116,19 +125,22 @@ if (selectedText && canBold && !boldIsActive(editor)) {
 }
 
 editor.update((tx) => {
-  nodesInsert(tx, {
-    children: [{ text: 'New paragraph' }],
-    type: 'paragraph',
-  });
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [{ children: [{ text: 'New paragraph' }], type: 'paragraph' }],
+    block.key
+  );
 });
 ```
 
 | 方法组 | 示例 | 用途 |
 | --- | --- | --- |
-| 查询与 `editor.read` | `textString`、`nodesBlock`、`marksGet`、`selectionIsExpanded` | 读取当前不可变编辑器状态。 |
+| 查询与 `editor.read` | `textOf`、`blockOf`、`marksAt`、`isCollapsed` | 读取当前不可变编辑器状态。 |
 | 特性与 DOM 辅助函数 | `focusEditor`、`boldIsActive`、`boldToggle` | DOM/runtime 服务与独立插件 API。 |
 | `editor.can` | `editor.can(fn)`、`editor.can((tx) => tx.run(Command))` | 在不修改状态的前提下预检事务或命令是否会被允许。 |
-| `editor.update` 与动词 | `nodesInsert`、`nodesSet`、`toggleMark`、`selectionSet`、`tx.run(Command)` | 修改文档或编辑器状态。 |
+| `editor.update` 与动词 | `insertBlocks`、`setProps`、`toggleMark`、`select`、`tx.run(Command)` | 修改文档或编辑器状态。 |
 
 ### 使用 `editor.can` 预检编辑
 
@@ -146,7 +158,7 @@ editor.update((tx) => {
 使用 `platejs` 导出的独立查询和更新函数与插件交互，并通过 `hasPlugin`、`pluginElementType`、`pluginOptions` 和 `getPluginStore` 读取已安装插件的元数据与状态。
 
 ```ts title="html-methods.ts" showLineNumbers
-import { boldToggle } from 'platejs/react';
+import { boldToggle } from 'platejs';
 
 boldToggle(editor);
 ```
@@ -165,7 +177,7 @@ boldToggle(editor);
 
 ```ts
 import { pluginElementType, pluginOptions } from 'platejs';
-import { CodeBlockPlugin } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
 
 const codeBlockType = pluginElementType(editor, CodeBlockPlugin);
 const codeBlockOptions = pluginOptions(editor, CodeBlockPlugin);

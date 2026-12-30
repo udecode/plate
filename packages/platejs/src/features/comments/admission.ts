@@ -1,12 +1,9 @@
 import {
-  cloneValue,
-  type Descendant,
   type ElementNode,
-  getPlainText,
   isElementNode,
   isTextNode,
+  type NodeJSON,
 } from '../../core';
-import { isPlainObj as isPlainRecord } from '../../core/plugin-utils';
 import type {
   CommentAnchor,
   CommentBodyValue,
@@ -16,7 +13,53 @@ import type {
   CommentThread,
 } from './types';
 
-export { isPlainRecord };
+export const isPlainRecord = (
+  value: unknown
+): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+export const cloneJsonValue = <T>(value: T): T => {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneJsonValue(item)) as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v !== undefined) out[k] = cloneJsonValue(v);
+  }
+  return out as T;
+};
+
+export const sameJsonValue = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (
+    typeof a !== 'object' ||
+    a === null ||
+    typeof b !== 'object' ||
+    b === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, idx) => sameJsonValue(item, b[idx]));
+  }
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  const keysA = Object.keys(recA).filter((k) => recA[k] !== undefined);
+  const keysB = Object.keys(recB).filter((k) => recB[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every(
+    (k) => Object.hasOwn(recB, k) && sameJsonValue(recA[k], recB[k])
+  );
+};
 
 export const isPlainJsonValue = (
   value: unknown,
@@ -70,13 +113,13 @@ export function snapshotComment<T>(value: T): T {
     for (const child of Object.values(item)) freeze(child);
     Object.freeze(item);
   };
-  const result = cloneValue(value);
+  const result = cloneJsonValue(value);
   freeze(result);
   return result;
 }
 
-export function snapshotThread(thread: CommentThread) {
-  const clean = <T extends { readonly data?: CommentData }>(record: T) => {
+export function snapshotThread(thread: CommentThread): CommentThread {
+  const clean = <T extends { readonly data?: CommentData }>(record: T): T => {
     if (record.data != null || !Object.hasOwn(record, 'data')) return record;
     const result = { ...record };
     Reflect.deleteProperty(result, 'data');
@@ -94,24 +137,24 @@ export function normalizeCommentBody(
   if (typeof body === 'string') {
     return [{ children: [{ text: body }], type: 'paragraph' }];
   }
-  return cloneValue(body);
+  return cloneJsonValue(body);
 }
+
+const nodePlainText = (node: unknown): string => {
+  if (!node || typeof node !== 'object') return '';
+  if (typeof (node as { text?: unknown }).text === 'string') {
+    return (node as { text: string }).text;
+  }
+  if ('children' in node && Array.isArray((node as ElementNode).children)) {
+    return (node as ElementNode).children.map(nodePlainText).join('');
+  }
+  return '';
+};
 
 /** Extracts plain newline-joined text from a comment body string or node array. */
 export function getCommentBodyText(body: string | readonly unknown[]): string {
   if (typeof body === 'string') return body;
-  return body
-    .map((node) => {
-      if (!node || typeof node !== 'object') return '';
-      if ('children' in node && Array.isArray((node as ElementNode).children)) {
-        return getPlainText([node as Descendant]);
-      }
-      if (typeof (node as { text?: unknown }).text === 'string') {
-        return (node as { text: string }).text;
-      }
-      return '';
-    })
-    .join('\n');
+  return body.map(nodePlainText).join('\n');
 }
 
 /** Type guard checking whether a comment body consists of non-empty plain paragraphs. */
@@ -120,20 +163,21 @@ export function isPlainCommentBody(body: unknown): body is CommentBodyValue {
   return (
     body.every(
       (node) =>
-        isElementNode(node) &&
-        node.type === 'paragraph' &&
-        node.children.length > 0 &&
-        node.children.every((child) => isTextNode(child))
+        isElementNode(node as NodeJSON) &&
+        (node as ElementNode).type === 'paragraph' &&
+        (node as ElementNode).children.length > 0 &&
+        (node as ElementNode).children.every((child) => isTextNode(child))
     ) && getCommentBodyText(body).trim().length > 0
   );
 }
 
 function isValidCommentTarget(value: unknown): value is CommentTarget {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const rec = value as Record<string, unknown>;
-  if (rec.type === 'range') return true;
+  if (!isPlainRecord(value)) return false;
+  if (value.type === 'range') return true;
   return (
-    rec.type === 'change' && typeof rec.id === 'string' && rec.id.length > 0
+    value.type === 'change' &&
+    typeof value.id === 'string' &&
+    value.id.length > 0
   );
 }
 
@@ -178,9 +222,7 @@ export const hasCommentBodyText = (nodes: readonly unknown[]): boolean => {
   return false;
 };
 
-export const isValidStrictCommentTarget = (
-  value: unknown
-): value is CommentTarget => {
+const isValidStrictCommentTarget = (value: unknown): value is CommentTarget => {
   if (!isPlainRecord(value)) return false;
   if (value.type === 'range') {
     return Object.keys(value).length === 1;

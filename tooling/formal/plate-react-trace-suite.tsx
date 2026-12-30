@@ -50,32 +50,32 @@ async function main() {
     {
       fn: () => checkF01(),
       id: 'F-01',
-      name: 'Activity hide->reveal reviveEditorView + StrictMode double-mount cleanup',
+      name: 'Activity hide->reveal portal re-attach + StrictMode double-mount cleanup',
     },
     {
       fn: () => checkF02(traces),
       id: 'F-02',
-      name: 'NOOP_SUB / readOnly updates across concurrent transitions',
+      name: 'editor.readOnly updates across concurrent transitions',
     },
     {
       fn: () => checkF03(),
       id: 'F-03',
-      name: 'First-publication consistency (R-408) + StrictMode SSR hydration',
+      name: 'StrictMode SSR hydration + portals + post-hydration subscriptions',
     },
     {
       fn: () => checkF05(traces),
       id: 'F-05',
-      name: 'usePluginState inline selector Object.is stability',
+      name: 'usePluginStore inline selector Object.is stability',
     },
     {
       fn: () => checkF06(),
       id: 'F-06',
-      name: 'onSyncHoles slow-path holeStore notification',
+      name: 'Portal slot notification on combined prop + structural commit',
     },
     {
       fn: () => checkF07(),
       id: 'F-07',
-      name: 'useLiveNodePath SSR getServerSnapshot parity',
+      name: 'useEditorSelector SSR getServerSnapshot parity',
     },
   ];
 

@@ -3,14 +3,15 @@
 import { cva } from 'class-variance-authority';
 import {
   BlockquotePlugin,
+  domElementSpecFacet,
+  draw,
   HeadingPlugin,
   HorizontalRulePlugin,
-  ParagraphPlugin,
-  domElementSpecFacet,
   isValidBookmarkSlug,
+  ParagraphPlugin,
   provide,
 } from 'platejs';
-import { type EditorElementProps, EditorElement } from 'platejs/static';
+import { EditorElement, type EditorElementProps } from 'platejs/static';
 
 export const PARAGRAPH_DOM_SPEC = Object.freeze({
   className: 'm-0 px-0 py-1',
@@ -39,21 +40,36 @@ const HEADING_DOM_SPECS = Object.freeze({
   6: Object.freeze({ className: headingVariants({ level: 6 }), tag: 'h6' }),
 }) as Readonly<Record<number, Readonly<{ className: string; tag: string }>>>;
 
-export const getHeadingDomSpec = (element: {
-  bookmark?: unknown;
-  id?: unknown;
-  level?: number;
-}) => {
-  const level = (element.level ?? 1) as 1 | 2 | 3 | 4 | 5 | 6;
+export const getHeadingAnchorId = (
+  element?: Readonly<{ bookmark?: unknown; id?: unknown }> | null,
+  nodeKey?: string
+): string | undefined => {
+  if (isValidBookmarkSlug(element?.bookmark)) return element.bookmark;
+  if (typeof element?.id === 'string' && element.id) {
+    return `heading-${element.id}`;
+  }
+  if (typeof nodeKey === 'string' && nodeKey) {
+    const slug = nodeKey.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '');
+    return slug ? `heading-${slug}` : undefined;
+  }
+  return undefined;
+};
+
+export const getHeadingDomSpec = (
+  element: {
+    bookmark?: unknown;
+    id?: unknown;
+    level?: unknown;
+  },
+  nodeKey?: string
+) => {
+  const rawLevel = typeof element.level === 'number' ? element.level : 1;
+  const level = rawLevel as 1 | 2 | 3 | 4 | 5 | 6;
   const base = HEADING_DOM_SPECS[level] ?? {
     className: headingVariants({ level }),
     tag: `h${level}`,
   };
-  const headingId = isValidBookmarkSlug(element.bookmark)
-    ? element.bookmark
-    : typeof element.id === 'string' && element.id
-      ? `heading-${element.id}`
-      : undefined;
+  const headingId = getHeadingAnchorId(element, nodeKey);
 
   return headingId ? { ...base, attrs: { id: headingId } } : base;
 };
@@ -71,24 +87,13 @@ export const HR_DOM_SPEC = Object.freeze({
   className:
     'editor-horizontalRule group/selected py-3 after:block after:h-0.5 after:rounded-sm after:bg-border after:transition-colors in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:after:ring-2 in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:after:ring-ring in-data-[editor-focused=true]:data-[editor-selection-mode~=text]:after:ring-offset-2 in-[[contenteditable=true]]:cursor-pointer in-[[contenteditable=true]]:hover:after:bg-muted-foreground/40',
   tag: 'div',
-  wrappers: [
-    {
-      attrs: { 'data-editor-spacer': 'true' },
-      className:
-        'h-0 overflow-hidden pointer-events-none caret-transparent text-transparent text-[0px] leading-none',
-      tag: 'div',
-    },
-  ],
 });
 
-export const ParagraphElementStatic = (
-  props: EditorElementProps<typeof ParagraphPlugin>
-) => EditorElement({ ...props, className: PARAGRAPH_DOM_SPEC.className });
+export const ParagraphElementStatic = (props: EditorElementProps) =>
+  EditorElement({ ...props, className: PARAGRAPH_DOM_SPEC.className });
 
-export const HeadingElementStatic = (
-  props: EditorElementProps<typeof HeadingPlugin>
-) => {
-  const spec = getHeadingDomSpec(props.element);
+export const HeadingElementStatic = (props: EditorElementProps) => {
+  const spec = getHeadingDomSpec(props.element, props.nodeKey);
   const id = 'attrs' in spec ? spec.attrs.id : undefined;
 
   return EditorElement({
@@ -102,9 +107,7 @@ export const HeadingElementStatic = (
   });
 };
 
-export const BlockquoteElementStatic = (
-  props: EditorElementProps<typeof BlockquotePlugin>
-) =>
+export const BlockquoteElementStatic = (props: EditorElementProps) =>
   EditorElement({
     ...props,
     as: 'blockquote',
@@ -118,14 +121,14 @@ export const BaseBasicBlocksKit = [
   }),
   /*#__PURE__*/
   provide(domElementSpecFacet, {
-    renderer: () => PARAGRAPH_DOM_SPEC,
+    renderer: () => draw(PARAGRAPH_DOM_SPEC),
     type: ParagraphPlugin.key,
   }),
   /*#__PURE__*/
   HeadingPlugin.configure({ component: HeadingElementStatic }),
   /*#__PURE__*/
   provide(domElementSpecFacet, {
-    renderer: (element) => getHeadingDomSpec(element),
+    renderer: (element) => draw(getHeadingDomSpec(element)),
     type: HeadingPlugin.key,
   }),
   /*#__PURE__*/
@@ -134,13 +137,13 @@ export const BaseBasicBlocksKit = [
   }),
   /*#__PURE__*/
   provide(domElementSpecFacet, {
-    renderer: () => BLOCKQUOTE_DOM_SPEC,
+    renderer: () => draw(BLOCKQUOTE_DOM_SPEC),
     type: BlockquotePlugin.key,
   }),
   HorizontalRulePlugin,
   /*#__PURE__*/
   provide(domElementSpecFacet, {
-    renderer: () => HR_DOM_SPEC,
+    renderer: () => draw(HR_DOM_SPEC),
     type: HorizontalRulePlugin.key,
   }),
 ] as const;

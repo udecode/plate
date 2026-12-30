@@ -8,7 +8,12 @@ import {
   FilePlus2Icon,
   LayersIcon,
 } from 'lucide-react';
-import { CodeBlockPlugin, LinkPlugin, type Value, nodeText } from 'platejs';
+import {
+  CodeBlockPlugin,
+  isElementNode,
+  LinkPlugin,
+  type NodeJSON,
+} from 'platejs';
 import { projectDeck } from 'platejs/labs/deck';
 import {
   renderMermaidFlowchartSvg,
@@ -32,7 +37,6 @@ import {
   compileSlidePlanToPlateBlocks,
 } from '@/registry/components/editor/deck';
 import { EditorStatic } from '@/registry/components/editor/editor-shell';
-import { LinkElementStatic } from '@/registry/components/editor/link-shell';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import {
   createStreamingMarkdownPlugins,
@@ -40,6 +44,9 @@ import {
 } from '@/registry/components/editor/streaming-markdown';
 import type { WorkspaceEntityLabel } from '@/registry/components/editor/workspace-ai-drawer-model';
 import type { ReplyCitations } from '@/registry/components/editor/workspace-ai-formatting';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export const ReplyCitationsContext = React.createContext<ReplyCitations | null>(
   null
@@ -74,7 +81,7 @@ function ReplyMermaidDiagram({
   props,
   source,
 }: {
-  props: EditorElementProps<typeof CodeBlockPlugin>;
+  props: EditorElementProps;
   source: string;
 }) {
   const cachedUrl = replyMermaidCache.get(source) ?? null;
@@ -120,11 +127,7 @@ function ReplyMermaidDiagram({
   if (failed) return <CodeBlockElementStatic {...props} />;
 
   return (
-    <EditorElement
-      {...props}
-      attributes={{ ...props.attributes, dir: 'ltr' }}
-      className="my-2"
-    >
+    <EditorElement {...props} dir="ltr" className="my-2">
       {url ? (
         <figure
           className="mx-auto flex w-fit max-w-full justify-center rounded-sm bg-white p-3 ring-1 ring-border/60 dark:bg-zinc-100"
@@ -155,13 +158,14 @@ function ReplyMermaidDiagram({
 }
 
 /** Draws Mermaid code blocks as sanitized diagrams once finished streaming. */
-export function ReplyCodeBlockStatic(
-  props: EditorElementProps<typeof CodeBlockPlugin>
-) {
+export function ReplyCodeBlockStatic(props: EditorElementProps) {
   'use no memo';
 
   const streaming = React.useContext(ReplyStreamingContext);
-  const language = (props.element.language ?? '').trim().toLowerCase();
+  const language =
+    typeof props.element.language === 'string'
+      ? props.element.language.trim().toLowerCase()
+      : '';
 
   if (streaming || (language !== 'mermaid' && language !== 'mmd')) {
     return <CodeBlockElementStatic {...props} />;
@@ -175,14 +179,29 @@ export function ReplyCodeBlockStatic(
 }
 
 /** Draws `prompt-cite-ref://<n>` links as citation chips, other links as usual. */
-export function ReplyLinkStatic(props: EditorElementProps<typeof LinkPlugin>) {
+export function ReplyLinkStatic(props: EditorElementProps) {
   'use no memo';
 
   const replyCitations = React.useContext(ReplyCitationsContext);
-  const index = parseInlineCitationHref(String(props.element.url ?? ''));
+  const url = typeof props.element.url === 'string' ? props.element.url : '';
+  const index = parseInlineCitationHref(url);
   const citation = index ? replyCitations?.citations[index - 1] : undefined;
 
-  if (!citation) return <LinkElementStatic {...props} />;
+  if (!citation) {
+    return (
+      <EditorElement
+        {...props}
+        as="a"
+        attributes={{
+          ...props.attributes,
+          ...(url ? { href: url } : {}),
+        }}
+        className="font-medium text-primary underline decoration-primary underline-offset-4"
+      >
+        {props.children}
+      </EditorElement>
+    );
+  }
 
   return (
     <EditorElement {...props} as="span">
@@ -303,7 +322,7 @@ export function DeckPreviewCard({
   markdownEditor: Editor;
   onCitationJump?: (citation: PromptInlineCitation) => void;
   onCreatePage?: () => void;
-  onInsert?: (blocks: Value) => boolean;
+  onInsert?: (blocks: readonly NodeJSON[]) => boolean;
   plan: DeckLayoutPlan;
 }) {
   const [slideIndex, setSlideIndex] = React.useState(0);
@@ -324,7 +343,7 @@ export function DeckPreviewCard({
           citations && citations.length > 0
             ? (text) => linkifyInlineCitations(text, citations)
             : undefined,
-      }) as Value,
+      }) as readonly NodeJSON[],
     [citations, plan]
   );
   const projected = React.useMemo(
@@ -335,7 +354,9 @@ export function DeckPreviewCard({
   const index = Math.min(slideIndex, Math.max(0, count - 1));
   const activeSlide = projected.slides[index];
   const insertBlocks = () =>
-    compileSlidePlanToPlateBlocks(plan, { allowLiveBlock: false }) as Value;
+    compileSlidePlanToPlateBlocks(plan, {
+      allowLiveBlock: false,
+    }) as readonly NodeJSON[];
 
   if (!activeSlide) return null;
 
@@ -363,7 +384,7 @@ export function DeckPreviewCard({
               '[&_[data-editor-node=element][role=listitem]]:my-0.5'
             )}
             editor={markdownEditor}
-            fragment={activeSlide.document.children as Value}
+            fragment={activeSlide.document.children as readonly NodeJSON[]}
             variant="none"
           />
         </div>

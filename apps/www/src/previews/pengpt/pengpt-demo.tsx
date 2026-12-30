@@ -7,7 +7,12 @@ import {
   SignatureIcon,
   SquareIcon,
 } from 'lucide-react';
-import { getPluginViewStore, schemaContribution, type Value } from 'platejs';
+import {
+  definePlugin,
+  getPluginViewStore,
+  type NodeJSON,
+  schemaContribution,
+} from 'platejs';
 import { inkMarks, inkRemove, inkShownMarks } from 'platejs/labs/ink';
 import {
   InkPlugin,
@@ -20,15 +25,14 @@ import {
   inkSetTool,
 } from 'platejs/labs/ink/react';
 import {
-  definePlugin,
   EditorElement,
   type EditorElementProps,
   EditorRoot,
+  nodeView,
   useCreateEditor,
   useEditor,
   useEditorSelector,
   useViewStore,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -124,7 +128,7 @@ const EDITOR_CLS =
 const PAD_CLS =
   'relative grid h-24 cursor-crosshair touch-none place-items-center rounded-lg border border-stone-200/90 bg-[#fffdf8] font-serif text-2xl text-stone-300 italic select-none dark:border-stone-800 dark:bg-[#191815] dark:text-stone-700';
 
-const INITIAL_VALUE: Value = [
+const INITIAL_VALUE: readonly NodeJSON[] = [
   {
     children: [{ text: 'Kettle Point, the night after the storm' }],
     level: 2,
@@ -146,18 +150,20 @@ const padPt = (e: React.PointerEvent): pen.PenPoint => [
 export const PenSheetPlugin = definePlugin({
   key: 'penSheet',
   build() {
-    return [schemaContribution({ element: { void: 'block' } }, 'penSheet')];
+    return [
+      schemaContribution(
+        { element: { group: 'block', void: true } },
+        'penSheet'
+      ),
+    ];
   },
 });
 
-function PenSheetElement(props: EditorElementProps<typeof PenSheetPlugin>) {
+function PenSheetElement(props: EditorElementProps) {
   const id = typeof props.element.id === 'string' ? props.element.id : SHEET_ID;
   const hasInk = useEditorSelector((ed) => inkShownMarks(ed).length > 0);
   return (
-    <EditorElement
-      {...props}
-      attributes={{ ...props.attributes, contentEditable: false }}
-    >
+    <EditorElement {...props} contentEditable={false}>
       <div
         className="relative my-3 w-full overflow-hidden rounded-xl border border-stone-200/90 bg-[#fffdf8] shadow-xs select-none dark:border-stone-800 dark:bg-[#191815]"
         data-ink-box=""
@@ -221,10 +227,12 @@ function PenGptWorkspace() {
     (advancePage: boolean) => {
       const ids = inkMarks(editor).map((m) => m.id);
       if (ids.length) {
-        editor.update((tx) => {
-          tx.history.skip();
-          inkRemove(tx, ids);
-        });
+        editor.update(
+          (tx) => {
+            inkRemove(tx, ids);
+          },
+          { save: false }
+        );
       }
       inkSetPicked(editor, []);
       rt.current.cursor = { line: 0, x: S.left };
@@ -666,7 +674,6 @@ export default function PenGptDemo() {
       PenSheetPlugin,
       nodeView({
         component: PenSheetElement,
-        hydrate: 'eager',
         type: PenSheetPlugin.key,
       }),
     ],

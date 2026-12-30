@@ -1,732 +1,1086 @@
+import type { Plugin } from '../../core/facet';
+import { compileProgram } from '../../core/program';
+import type { Change, Doc, DocumentJSON } from '../../core/types';
+import { isAllowed, isExpired, type SyncGrant } from '../access';
 import {
-  applyStepsToValue,
-  cloneValue,
-  type CompiledSchema,
-  type DocumentValue,
-  type EditorLensPort,
-  sameValue,
-  type Step,
-} from '../../core';
-import { cloneDocument } from '../../core/clone';
-import { decisionRepairs } from '../../core/element-ids';
-import { getOrInit } from '../../core/plugin-utils';
-import { validateRecordSets } from '../../core/schema';
-import { isNonNegativeSafeInt } from '../../core/step-validate';
-import { createAsyncQueue } from '../e2ee/utf8';
+  Authority,
+  BadBytesError,
+  bytesOf,
+  frames as F,
+  Held,
+  type Image,
+  In,
+  isClientName,
+  type Store,
+  type StoreError,
+} from '../log';
 import {
-  isEncryptedEnvelope,
-  validateWireSteps,
-  type WireEnvelopeV4,
-} from '../wire';
+  type Channel,
+  CLOSE,
+  grantText,
+  type Joinable,
+  type Peer,
+  type SyncRequest,
+  wordsText,
+} from '../transport';
+import { userOf } from '../writer';
 import {
-  rebasePipelinedPlaintextSteps,
-  type SymmetricCorrectionFn,
-} from './rebase';
-import {
-  isPreservedStructuralLensReason,
-  isStepBlockedByVisibleRange,
-  redactWireEnvelope,
-  validateAdmitDecisionShape,
-  validateEnvelopeHeader,
-  validateInitialLogEntry,
-} from './room-guards';
-import { areSuggestStepsAllowed, getServerDigitizations } from './room-suggest';
-import {
-  isThenable,
-  isValidAccess,
-  type PersistedSyncRoomState,
-  type SyncAdmitCallOptions,
-  type SyncAdmitHook,
-  type SyncAdmitResult,
-  type SyncGrant,
-  type SyncLensContext,
-  type SyncServerRoomOptions,
-} from './types';
+  EMPTY,
+  hasProposalEffect,
+  openAuthority,
+  readSnapshotImage,
+} from './room-open.internal';
 
-const DEFAULT_MAX_LOG_SIZE = 10_000;
+/** An edit that came in over a connection. */
+export interface RoomEdit<G extends SyncGrant = SyncGrant> {
+  readonly room: string;
+  /** Its number in the room, or the one it would get. */
+  readonly order: number;
+  readonly writer: string;
+  readonly user: string;
+  readonly grant: G | null;
+  readonly change: Change;
+  /** The document right before this edit. */
+  readonly before: Doc;
+  /** The document with this edit in it. */
+  readonly doc: Doc;
+  /** The document with pending proposals right before this edit. */
+  readonly beforeProposed: Doc;
+  /** The document with pending proposals after this edit. */
+  readonly proposedDoc: Doc;
+}
+/** Projected document shape returned by `RoomOptions.projectRead`. */
+type ProjectedRoomDocument =
+  | DocumentJSON
+  | Readonly<{
+      children: ReadonlyArray<Readonly<Record<string, unknown>>>;
+      meta?: Readonly<Record<string, unknown>> | undefined;
+      records?: Readonly<Record<string, unknown>> | undefined;
+      roots?:
+        | Readonly<
+            Record<string, ReadonlyArray<Readonly<Record<string, unknown>>>>
+          >
+        | undefined;
+    }>;
 
-interface PreparedAdmitPlan {
-  readonly after: DocumentValue;
-  readonly before: DocumentValue;
-  readonly commit: (
-    entryMeta?: Readonly<Record<string, unknown>>
-  ) => SyncAdmitResult;
+/** Configuration options for opening an authoritative server sync room. */
+export interface RoomOptions<G extends SyncGrant = SyncGrant> {
+  readonly room: string;
+  /** The same plugins as in the editors, as far as they change what a document can hold. */
+  readonly plugins?: readonly Plugin[] | undefined;
+  /** The document of a room that is new. */
+  readonly value?: DocumentJSON | undefined;
+  readonly store?: Store | undefined;
+  /** What `store` holds. */
+  readonly saved?: Image | null | undefined;
+  /** Names a room that starts anew, so that clients of an older one load it again. */
+  readonly epoch?: string | undefined;
+  /**
+   * Rewrites a stored document that the present schema does not allow. It gets the document with its last edits. The log
+   * and the suggestions are lost then.
+   */
+  readonly migrate?: ((value: DocumentJSON) => DocumentJSON) | undefined;
+  /** Refuses an edit that the grant allows. */
+  readonly allow?: ((edit: RoomEdit<G>) => boolean) | undefined;
+  /** Asynchronously decides whether an edit may enter the document and store. */
+  readonly admit?:
+    | ((edit: RoomEdit<G>) => boolean | Promise<boolean>)
+    | undefined;
+  /** Hears when an edit is refused before entering the document or store. */
+  readonly onEditRefused?:
+    | ((edit: RoomEdit<G>, code: string) => void)
+    | undefined;
+  /** Projects the canonical document for read-only connections before any frame is sent to them. */
+  readonly projectRead?:
+    | ((value: DocumentJSON, grant: G) => ProjectedRoomDocument)
+    | undefined;
+  /** Groups read-only connections that share the same projected view. */
+  readonly projectionKey?: ((grant: G) => string) | undefined;
+  /** Hears of each edit once it is in the store. */
+  readonly onEdit?: ((edit: RoomEdit<G>) => void) | undefined;
+  /** Hears why a client was disconnected. */
+  readonly onError?: ((error: unknown, writer: string) => void) | undefined;
+  /** The store has lost a write. The room has closed all connections, and only a new one on the same store goes on. */
+  readonly onLost?: ((error: StoreError) => void) | undefined;
+  /** Edits between two checkpoints. The log holds about twice as many at most. */
+  readonly every?: number | undefined;
+  /** Milliseconds that a client which left, or does not answer, holds the next checkpoint back. */
+  readonly grace?: number | undefined;
+  /** The largest message a client may send, in bytes. */
+  readonly limit?: number | undefined;
+  readonly now?: (() => number) | undefined;
+  /**
+   * Several copies of this room take the same edits in the same order, through `replay`. Each goes by that order alone,
+   * so that all of them come to the same document.
+   */
+  readonly isCopy?: boolean | undefined;
+  /** Hears of a checkpoint, with the writer of the last edit in it. */
+  readonly onCheckpoint?: ((writer: string) => void) | undefined;
+}
+/** Tells a host why somebody cannot come in. */
+export class SyncRefusalError extends Error {
+  override name = 'SyncRefusalError';
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+/** One connection, for a host that keeps it over a time without memory. */
+export interface Member<G extends SyncGrant = SyncGrant> {
+  readonly writer: string;
+  readonly grant: G | null;
+  readonly presence: string;
+}
+/** Connected peer handle inside a server room exposing its latest presence payload. */
+export interface RoomPeer extends Peer {
+  /** The last thing that this connection said about itself. */
+  readonly presence: string;
+}
+/** Authoritative document room managing peer connections, persistence, and checkpoints. */
+export interface Room<G extends SyncGrant = SyncGrant> extends Joinable<G> {
+  readonly name: string;
+  readonly doc: Doc;
+  /** The document with every pending proposal applied. Same as `doc` when no proposals are pending. */
+  readonly proposedDoc: Doc;
+  /** Events so far: edits and checkpoints. */
+  readonly order: number;
+  /** The stored checkpoint has everything up to here, and the log has the rest. */
+  readonly horizon: number;
   readonly epoch: string;
-  readonly grant: SyncGrant;
-  readonly lens: EditorLensPort | null;
-  readonly principal: string;
-  readonly resolvedRoom: string;
-  readonly source: 'peer' | 'server';
-  readonly steps: readonly Step[];
+  /** Names what the document can hold. */
+  readonly schema: string;
+  /** Whether it has closed its connections for good. */
+  readonly isClosed: boolean;
+  readonly members: ReadonlyArray<Member<G>>;
+  connect(
+    request: SyncRequest & Readonly<{ grant?: G | undefined }>,
+    channel: Channel,
+    /** What `members` said about a connection that was open all the time. */
+    known?: Member<G>
+  ): RoomPeer;
+  /**
+   * Takes the next edits that all copies of this room take, whoever wrote them. The result says why this copy refused
+   * something in them, or null.
+   */
+  replay(writer: string, message: Uint8Array): string | null;
+  /** Says for a connection to another copy what it said about itself. Null when it is gone. */
+  hear(writer: string, message: Uint8Array | null): void;
+  /** Sends a text to the connections that match. It is not part of the document, and nothing keeps it. */
+  broadcast(text: string, match?: (member: Member<G>) => boolean): void;
+  /** Ends the connections that match, as when somebody loses access. */
+  disconnect(
+    match: (member: Member<G>) => boolean,
+    code?: number,
+    reason?: string
+  ): void;
+  /** Works on a checkpoint that is on its way into the store. False when there is nothing left to do. */
+  rest(): boolean;
+  /** Settles once everything so far is in the store. */
+  saved(): Promise<void>;
+  close(code?: number, reason?: string): void;
+}
+interface Projection<G extends SyncGrant> {
+  readonly key: string;
+  grant: G;
+  authority: Authority;
+  json: string;
+  readonly seats: Set<Seat<G>>;
+}
+interface Seat<G extends SyncGrant> {
+  readonly writer: string;
+  readonly user: string;
+  readonly grant: G | null;
+  channel: Channel | null;
+  /** The last event that this client is known to have. */
+  seen: number;
+  left: number;
+  isLive: boolean;
+  /** After a refusal, edits on their way build on one that never happened. */
+  isBlocked: boolean;
+  /** The first number that an edit on this connection can have. */
+  from: number;
+  presence: string;
+  /** What goes out to this client with the end of the message at hand. */
+  box: Held[];
+  /** Projected view for read-only connections when `projectRead` is active. */
+  projection: Projection<G> | null;
 }
 
-/**
- * Authoritative room state machine enforcing monotonic revisions, bounded
- * actor/clientSeq deduplication, compacted-log floor, grant/room/lens
- * confinement, serialized async admission, explicit plaintext vs E2EE mode,
- * and pipelined OT rebase.
- */
-export class SyncServerRoom {
-  private readonly admitHook?: SyncAdmitHook;
-  private readonly correctFn?: SymmetricCorrectionFn;
-  private readonly defaultEpoch: string;
-  private encryptedMode: boolean | null;
-  private readonly enqueueAdmit = createAsyncQueue();
-  private readonly lensResolver?: (
-    grant: SyncGrant,
-    ctx: SyncLensContext
-  ) => EditorLensPort | null;
-  private log: Array<WireEnvelopeV4 | undefined> = [];
-  private logHead = 0;
-  private readonly maxLogSize: number;
-  private minLogRevision: number;
-  private revision: number;
-  private readonly roomName?: string;
-  private readonly schema?: CompiledSchema;
-  private readonly seenByActor = new Map<string, Map<number, WireEnvelopeV4>>();
-  private value: DocumentValue;
+const LIMIT = 1024 * 1024;
+type AuthorityOp = ReturnType<Authority['read']>;
+type AuthorityVerdict = ReturnType<Authority['submit']>;
+const text = (kind: number, ...parts: readonly string[]) =>
+  bytesOf((out) => {
+    out.u(kind);
+    for (const part of parts) out.s(part);
+  });
 
-  constructor(
-    initialValue: DocumentValue,
-    options?: SyncServerRoomOptions,
-    schema?: CompiledSchema
-  ) {
-    validateRecordSets(initialValue.records, schema?.validateRecord);
-    this.schema = schema;
-    this.value = cloneDocument(initialValue);
-    this.admitHook = options?.admit;
-    this.correctFn = options?.correct;
-    this.defaultEpoch = options?.epoch ?? 'epoch-1';
-    this.lensResolver = options?.lens;
-    this.roomName = options?.room;
-    const initRev = options?.initialRevision ?? 0;
-    if (!isNonNegativeSafeInt(initRev)) {
-      throw new RangeError(`Invalid initialRevision "${String(initRev)}"`);
-    }
-    this.revision = initRev;
-    const requestedMax = options?.maxLogSize ?? DEFAULT_MAX_LOG_SIZE;
-    if (!Number.isFinite(requestedMax) || requestedMax < 1) {
-      throw new RangeError(
-        `Invalid maxLogSize "${String(requestedMax)}": expected positive finite number`
-      );
-    }
-    this.maxLogSize = Math.floor(requestedMax);
-    this.minLogRevision = this.revision + 1;
-    this.encryptedMode =
-      options?.mode === 'e2ee'
-        ? true
-        : options?.mode === 'plaintext'
-          ? false
-          : null;
-
-    if (options?.initialLog) {
-      let lastRev = 0;
-      const seenInit = new Set<string>();
-      for (const env of options.initialLog) {
-        validateInitialLogEntry(env, lastRev, seenInit);
-        const cloned = cloneValue(env);
-        const envRev = cloned.revision ?? 0;
-        if (envRev > 0) lastRev = envRev;
-        const encrypted = isEncryptedEnvelope(cloned);
-        if (this.encryptedMode === null) this.encryptedMode = encrypted;
-        else if (this.encryptedMode !== encrypted) {
-          throw new TypeError(
-            'initialLog cannot mix plaintext and encrypted envelopes'
-          );
+/** The server side of one shared document. The kernel decides about edits, and the room decides who hears what. */
+export function createRoom<G extends SyncGrant = SyncGrant>(
+  options: RoomOptions<G>
+): Room<G> {
+  const {
+    room: name,
+    store,
+    allow,
+    admit,
+    onEdit,
+    onEditRefused,
+    projectRead,
+    projectionKey,
+    isCopy = false,
+  } = options;
+  const {
+    every = 256,
+    grace = 60_000,
+    limit = LIMIT,
+    now = Date.now,
+  } = options;
+  const program = compileProgram(options.plugins ?? []);
+  const seats = new Map<string, Seat<G>>();
+  const projections = new Map<string, Projection<G>>();
+  let projectionSeq = 0;
+  let isClosed = false;
+  let mayHaveProposals = Boolean(options.saved);
+  let currentOp: AuthorityOp | null = null;
+  let probeMode = false;
+  let approvedOp: AuthorityOp | null = null;
+  let queue: Promise<void> = Promise.resolve();
+  let inFlight = 0;
+  const enqueue = (run: () => Promise<void> | void): Promise<void> => {
+    inFlight += 1;
+    const next = queue.then(run, run).finally(() => {
+      inFlight -= 1;
+    });
+    queue = next.catch(() => {});
+    return next;
+  };
+  interface TrackedEdit {
+    readonly edit: RoomEdit<G>;
+    prepareCommit(): void;
+    markCommitted(): void;
+  }
+  /** The edit at hand, once it was let in or refused after authorize. */
+  let tracked: TrackedEdit | null = null;
+  let probedEdit: TrackedEdit | null = null;
+  const takeTracked = () => {
+    const made = tracked;
+    tracked = null;
+    return made;
+  };
+  const takeProbed = () => {
+    const made = probedEdit;
+    probedEdit = null;
+    return made;
+  };
+  const makeTrackedEdit = (
+    seat: Seat<G>,
+    change: Change,
+    doc: Doc,
+    op: AuthorityOp | null
+  ): TrackedEdit => {
+    const { grant, user, writer } = seat;
+    const order = authority.order + 1;
+    const before = authority.doc;
+    const hasProposals = mayHaveProposals || hasProposalEffect(change);
+    let beforeProposedCache: Doc | null = hasProposals ? null : before;
+    let proposedDocCache: Doc | null = hasProposals ? null : doc;
+    let committed = false;
+    const roomEdit: RoomEdit<G> = {
+      room: name,
+      order,
+      writer,
+      user,
+      grant,
+      change,
+      before,
+      doc,
+      get beforeProposed(): Doc {
+        if (beforeProposedCache !== null) return beforeProposedCache;
+        beforeProposedCache = committed ? before : authority.proposedDoc;
+        return beforeProposedCache;
+      },
+      get proposedDoc(): Doc {
+        if (proposedDocCache !== null) return proposedDocCache;
+        if (committed) {
+          proposedDocCache =
+            authority.order === order ? authority.proposedDoc : doc;
+          return proposedDocCache;
         }
-        if (envRev > this.revision) {
-          if (envRev !== this.revision + 1) {
-            throw new TypeError(
-              `Non-contiguous initialLog revision ${envRev}: expected ${this.revision + 1}`
-            );
-          }
-          if (!encrypted && cloned.steps.length > 0) {
-            this.value = applyStepsToValue(this.value, cloned.steps);
-          }
-          this.revision = envRev;
+        if (!op) {
+          proposedDocCache = authority.proposedDoc;
+          return proposedDocCache;
         }
-        this.recordCommitted(cloned);
-      }
-
-      // Compute minLogRevision strictly from the contiguous suffix reaching this.revision
-      // so gaps in initialLog never allow silent rebasing across missing revisions.
-      const active = this.activeLogSlice();
-      let expectedRev = this.revision;
-      for (let i = active.length - 1; i >= 0; i -= 1) {
-        if (active[i].revision === expectedRev && expectedRev > 0) {
-          expectedRev -= 1;
-        } else {
-          break;
-        }
-      }
-      this.minLogRevision = expectedRev + 1;
-    }
-  }
-
-  private activeLogLength(): number {
-    return this.log.length - this.logHead;
-  }
-
-  private activeLogSlice(): WireEnvelopeV4[] {
-    const out: WireEnvelopeV4[] = [];
-    for (let i = this.logHead; i < this.log.length; i += 1) {
-      const entry = this.log[i];
-      if (entry) out.push(entry);
-    }
-    return out;
-  }
-
-  private recordCommitted(committed: WireEnvelopeV4): void {
-    this.log.push(committed);
-    getOrInit(this.seenByActor, committed.actorId, () => new Map()).set(
-      committed.clientSeq,
-      committed
-    );
-
-    while (this.activeLogLength() > this.maxLogSize) {
-      const evicted = this.log[this.logHead];
-      this.log[this.logHead] = undefined;
-      this.logHead += 1;
-      if (evicted) {
-        const map = this.seenByActor.get(evicted.actorId);
-        if (map) {
-          map.delete(evicted.clientSeq);
-          if (!map.size) this.seenByActor.delete(evicted.actorId);
-        }
-      }
-    }
-    if (this.logHead > 256 && this.logHead * 2 >= this.log.length) {
-      this.log = this.log.slice(this.logHead);
-      this.logHead = 0;
-    }
-    if (this.activeLogLength() > 0) {
-      const firstRev = this.log[this.logHead]?.revision ?? 1;
-      if (firstRev > this.minLogRevision) this.minLogRevision = firstRev;
-    }
-  }
-
-  getNextClientSeqForActor(actorId: string): number {
-    const actorMap = this.seenByActor.get(actorId);
-    if (!actorMap?.size) return 1;
-    let maxSeq = 0;
-    for (const seq of actorMap.keys()) {
-      if (seq > maxSeq) maxSeq = seq;
-    }
-    return maxSeq + 1;
-  }
-
-  getPersistedState(): PersistedSyncRoomState {
-    return {
-      log: cloneValue(this.activeLogSlice()),
-      revision: this.revision,
-      value: cloneDocument(this.value),
+        const shadow = new Authority({
+          program,
+          room: name,
+          value: EMPTY,
+          saved: readSnapshotImage(authority),
+          epoch: '',
+        });
+        const verdict = shadow.submit(writer, op);
+        proposedDocCache =
+          verdict.status === 'applied'
+            ? shadow.proposedDoc
+            : authority.proposedDoc;
+        return proposedDocCache;
+      },
     };
-  }
+    return {
+      edit: roomEdit,
+      prepareCommit() {
+        if (hasProposals && onEdit && beforeProposedCache === null) {
+          beforeProposedCache = authority.proposedDoc;
+        }
+      },
+      markCommitted() {
+        committed = true;
+        if (hasProposalEffect(change)) mayHaveProposals = true;
+        if (hasProposals && onEdit && store && proposedDocCache === null) {
+          proposedDocCache = authority.proposedDoc;
+        }
+      },
+    };
+  };
+  const authority: Authority = openAuthority(
+    {
+      ...options,
+      program,
+      authorize(writer, change, doc) {
+        const seat = seats.get(writer);
+        if (!seat) return isCopy;
+        if (approvedOp !== null && approvedOp === currentOp) {
+          return true;
+        }
+        const made = makeTrackedEdit(seat, change, doc, currentOp);
+        tracked = made;
+        const allowed =
+          (!seat.grant || isAllowed(seat.grant, change)) &&
+          allow?.(made.edit) !== false;
+        if (!allowed) return false;
+        if (probeMode) {
+          probedEdit = made;
+          return false;
+        }
+        made.prepareCommit();
+        return true;
+      },
+      onLost(error) {
+        close(CLOSE.restart, 'restart');
+        options.onLost?.(error);
+      },
+    },
+    options.saved ?? null
+  );
+  let floorAt = now();
 
-  getRevision(): number {
-    return this.revision;
-  }
-
-  private validateGrantScope(options?: SyncAdmitCallOptions): string | null {
-    if (options?.now !== undefined && !Number.isFinite(options.now)) {
-      return 'invalid-clock';
+  const isRedacted = (grant: G | null): grant is G =>
+    Boolean(projectRead && grant?.access === 'read');
+  const normalizeProjected = (
+    projected: ProjectedRoomDocument
+  ): DocumentJSON => {
+    const doc = projected as unknown as DocumentJSON;
+    return doc.children.length > 0 ? doc : { ...doc, children: EMPTY.children };
+  };
+  const openProjectionAuthority = (
+    projected: DocumentJSON,
+    key: string
+  ): Authority => {
+    projectionSeq += 1;
+    return new Authority({
+      program,
+      room: name,
+      value: projected,
+      epoch: `${authority.identity.epoch}:read:${key}:${projectionSeq}`,
+      authorize: () => false,
+    });
+  };
+  const broadcastProjection = (
+    projection: Projection<G>,
+    held: Held,
+    except?: Seat<G>
+  ) => {
+    for (const member of projection.seats) {
+      if (member.isLive && member !== except) member.box.push(held);
     }
-    if (
-      this.roomName &&
-      options?.room !== undefined &&
-      options.room !== this.roomName
-    ) {
-      return 'room-mismatch';
-    }
-    const grant = options?.grant;
-    if (!grant) return null;
-    if (!isValidAccess(grant.access)) return 'invalid-grant-access';
-    if (grant.expiresAt !== undefined) {
-      const now = options?.now ?? Date.now();
-      if (!Number.isFinite(grant.expiresAt) || now >= grant.expiresAt) {
-        return 'grant-expired';
+  };
+  const rotateProjection = (
+    projection: Projection<G>,
+    value: DocumentJSON,
+    json: string
+  ) => {
+    projection.authority = openProjectionAuthority(value, projection.key);
+    projection.json = json;
+    for (const member of projection.seats) {
+      if (member.isLive) {
+        projection.authority.name(member.writer);
+        member.isBlocked = false;
+        member.from = projection.authority.endOf(member.writer);
       }
     }
-    const expectedRoom = this.roomName ?? options?.room;
-    if (
-      grant.room !== undefined &&
-      expectedRoom &&
-      grant.room !== expectedRoom
-    ) {
-      return 'room-mismatch';
+    const { base, after } = projection.authority.snapshot();
+    const names = projection.authority.names();
+    const live = new Held([
+      bytesOf((out) => out.u(F.LIVE).u(projection.authority.order)),
+    ]);
+    for (const member of projection.seats) {
+      if (member.isLive) {
+        member.box.push(base, names, after, live);
+      }
     }
+  };
+  const projectFor = (
+    project: (value: DocumentJSON, grant: G) => ProjectedRoomDocument,
+    grant: G
+  ): { value: DocumentJSON; json: string } => {
+    const value = normalizeProjected(project(authority.doc.toJSON(), grant));
+    return { value, json: JSON.stringify(value) };
+  };
+  const attachProjection = (seat: Seat<G>, grant: G): Projection<G> => {
+    if (!projectRead) {
+      throw new Error('attachProjection requires projectRead');
+    }
+    const key = projectionKey ? projectionKey(grant) : seat.writer;
+    const { value, json } = projectFor(projectRead, grant);
+    const existing = projections.get(key);
+    if (existing) {
+      if (json !== existing.json) {
+        existing.grant = grant;
+        rotateProjection(existing, value, json);
+      }
+      existing.seats.add(seat);
+      seat.projection = existing;
+      return existing;
+    }
+    const created: Projection<G> = {
+      key,
+      grant,
+      authority: openProjectionAuthority(value, key),
+      json,
+      seats: new Set([seat]),
+    };
+    projections.set(key, created);
+    seat.projection = created;
+    return created;
+  };
+  const detachProjection = (seat: Seat<G>) => {
+    const { projection } = seat;
+    if (!projection) return;
+    seat.projection = null;
+    projection.seats.delete(seat);
+    if (projection.seats.size === 0) projections.delete(projection.key);
+  };
+  const isOpen = (seat: Seat<G>) => {
+    if (!seat.channel) return false;
+    if (!isExpired(seat.grant, now())) return true;
+    drop(seat, CLOSE.expired, 'expired');
+    return false;
+  };
+  const broadcastCanonical = (held: Held, except?: Seat<G>) => {
+    for (const seat of seats.values()) {
+      if (seat.isLive && !seat.projection && seat !== except) {
+        seat.box.push(held);
+      }
+    }
+  };
+  const broadcastAll = (held: Held, except?: Seat<G>) => {
+    for (const seat of seats.values()) {
+      if (seat.isLive && seat !== except) seat.box.push(held);
+    }
+  };
+  function syncProjections() {
+    if (!projectRead || projections.size === 0) return;
+    const current = authority.doc.toJSON();
+    for (const projection of [...projections.values()]) {
+      if (projection.seats.size === 0) {
+        projections.delete(projection.key);
+        continue;
+      }
+      let value: DocumentJSON;
+      let json: string;
+      try {
+        value = normalizeProjected(projectRead(current, projection.grant));
+        json = JSON.stringify(value);
+      } catch {
+        for (const member of [...projection.seats]) {
+          drop(member, CLOSE.forbidden, 'revoked');
+        }
+        projections.delete(projection.key);
+        continue;
+      }
+      if (json === projection.json) continue;
+      rotateProjection(projection, value, json);
+    }
+  }
+  /** Sends what waits. Each client gets at most one message for each incoming one, unless it has a lot to catch up. */
+  function flush() {
+    for (const seat of seats.values()) {
+      const { box, channel } = seat;
+      if (!box.length) continue;
+      seat.box = [];
+      if (!channel || !isOpen(seat)) continue;
+      authority.release(box, (messages) => {
+        if (seat.channel === channel) {
+          for (const message of messages) channel.send(message);
+        }
+      });
+    }
+  }
+  function leave(seat: Seat<G>) {
+    detachProjection(seat);
+    if (!seat.channel) return;
+    seat.channel = null;
+    seat.isLive = false;
+    seat.box = [];
+    seat.left = now();
+    if (seats.get(seat.writer) !== seat || !seat.presence) return;
+    seat.presence = '';
+    broadcastAll(new Held([text(F.PRESENCE, seat.writer, '')]));
+  }
+  function drop(seat: Seat<G>, code: number, reason: string) {
+    const { channel } = seat;
+    leave(seat);
+    channel?.close(code, reason);
+  }
+  function close(code: number = CLOSE.restart, reason = 'closed') {
+    isClosed = true;
+    for (const seat of seats.values()) drop(seat, code, reason);
+    seats.clear();
+    projections.clear();
+  }
+  /** Whether no connected client can still send an edit from before the last checkpoint. */
+  function isSettled() {
+    const { floor, isSettling } = authority;
+    if (isSettling) return false;
+    const time = now();
+    for (const [writer, seat] of seats) {
+      if (!seat.channel && time - seat.left > grace) seats.delete(writer);
+      else if (
+        !seat.projection &&
+        seat.seen < floor &&
+        time - Math.max(floorAt, seat.left) <= grace
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+  function settle(writer: string) {
+    if (authority.order - authority.floor < every) return;
+    // Time and connections differ between copies, and the order does not.
+    if (!isCopy && !isSettled()) return;
+    broadcastCanonical(authority.checkpoint());
+    floorAt = now();
+    options.onCheckpoint?.(writer);
+  }
+  /** Brings a client to the present and starts its live feed. */
+  function welcome(seat: Seat<G>, input: In) {
+    const [schema, epoch, names] = [input.s(), input.s(), input.u()];
+    const at = names ? ([input.u(), F.readSum(input)] as const) : null;
+    const { identity } = authority;
+    if (schema !== identity.schema) {
+      seat.box.push(new Held([text(F.CLOSED, 'schema-mismatch')]));
+      return;
+    }
+    if (isRedacted(seat.grant)) {
+      let projection: Projection<G>;
+      try {
+        projection = seat.projection ?? attachProjection(seat, seat.grant);
+      } catch {
+        drop(seat, CLOSE.forbidden, 'revoked');
+        return;
+      }
+      const projAuthority = projection.authority;
+      broadcastProjection(projection, projAuthority.name(seat.writer));
+      const known =
+        at &&
+        epoch === projAuthority.identity.epoch &&
+        projAuthority.since(...at);
+      if (known) seat.box.push(projAuthority.names(names - 1), known);
+      else {
+        const { base, after } = projAuthority.snapshot();
+        seat.box.push(base, projAuthority.names(), after);
+      }
+      seat.seen = 0;
+      seat.isLive = true;
+      seat.isBlocked = false;
+      seat.from = projAuthority.endOf(seat.writer);
+      const live = bytesOf((out) => {
+        out.u(F.LIVE).u(projAuthority.order);
+        for (const { writer, presence } of seats.values()) {
+          if (presence && writer !== seat.writer) {
+            out.u(F.PRESENCE).s(writer).s(presence);
+          }
+        }
+      });
+      seat.box.push(new Held([live]));
+      return;
+    }
+    // In a copy, a writer has a number from the first edit on that all copies take.
+    if (!isCopy) broadcastCanonical(authority.name(seat.writer));
+    const known = at && epoch === identity.epoch && authority.since(...at);
+    if (known) seat.box.push(authority.names(names - 1), known);
+    else {
+      const { base, after } = authority.snapshot();
+      // A checkpoint can be older than the latest names.
+      seat.box.push(base, authority.names(), after);
+    }
+    // Its edits can be older than this. It says what it has seen after it has sent them.
+    seat.seen = 0;
+    seat.isLive = true;
+    seat.isBlocked = false;
+    seat.from = authority.endOf(seat.writer);
+    const live = bytesOf((out) => {
+      out.u(F.LIVE).u(authority.order);
+      for (const { writer, presence } of seats.values()) {
+        if (presence && writer !== seat.writer) {
+          out.u(F.PRESENCE).s(writer).s(presence);
+        }
+      }
+    });
+    seat.box.push(new Held([live]));
+  }
+  function submitProjected(seat: Seat<G>, input: In): string | null {
+    const { projection, writer } = seat;
+    if (!projection) return null;
+    const projAuthority = projection.authority;
+    const op = projAuthority.read(input, writer);
+    const clock = Number(op.id.slice(op.id.lastIndexOf(':') + 1));
+    const isRepeated =
+      clock < projAuthority.endOf(writer) && clock >= seat.from;
+    if (isRepeated || seat.isBlocked) return null;
+    const verdict = projAuthority.submit(writer, op);
+    if (verdict.status === 'refused') {
+      const { code } = verdict;
+      if (seat.isBlocked) return code;
+      seat.isBlocked = true;
+      const end = projAuthority.endOf(writer);
+      seat.box.push(
+        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
+      );
+      return code;
+    }
+    broadcastProjection(projection, verdict.frame, seat);
+    seat.box.push(verdict.ack);
     return null;
   }
-
-  private resolveLens(
-    options?: SyncAdmitCallOptions
-  ):
-    | { readonly lens: EditorLensPort | null; readonly ok: true }
-    | { readonly ok: false; readonly reason: string } {
-    if (!this.lensResolver) return { lens: options?.lens ?? null, ok: true };
-    if (!options?.grant) return { ok: false, reason: 'grant-required' };
+  /** Decides about an edit. The result says why it was refused, or null. */
+  function submit(seat: Seat<G>, input: In): string | null {
+    const { writer } = seat;
+    if (seat.projection) return submitProjected(seat, input);
+    const op = authority.read(input, writer);
+    const clock = Number(op.id.slice(op.id.lastIndexOf(':') + 1));
+    // A line that repeats messages changes nothing: this client has had its answer. The order of a copy can also bring
+    // what an earlier connection sent.
+    const isRepeated =
+      clock < authority.endOf(writer) && (isCopy || clock >= seat.from);
+    if (isRepeated || (seat.isBlocked && !isCopy)) return null;
+    seat.seen = Math.max(seat.seen, op.seen);
+    takeTracked();
+    currentOp = op;
+    let verdict: AuthorityVerdict;
     try {
-      return {
-        lens: this.lensResolver(options.grant, {
-          room: this.roomName ?? options.room,
-        }),
-        ok: true,
-      };
-    } catch {
-      return { ok: false, reason: 'lens-resolution-failed' };
+      verdict = authority.submit(writer, op);
+    } finally {
+      currentOp = null;
     }
-  }
-
-  getRawSnapshot(): {
-    readonly revision: number;
-    readonly value: DocumentValue;
-  } {
-    return { revision: this.revision, value: cloneDocument(this.value) };
-  }
-
-  getSnapshot(options?: SyncAdmitCallOptions): {
-    readonly revision: number;
-    readonly value: DocumentValue;
-  } {
-    const empty = () => ({ revision: this.revision, value: { children: [] } });
-    if (this.validateGrantScope(options) !== null) return empty();
-    const resolved = this.resolveLens(options);
-    if (!resolved.ok) return empty();
-    const cloned = cloneDocument(this.value);
-    if (!resolved.lens) return { revision: this.revision, value: cloned };
-    try {
-      return {
-        revision: this.revision,
-        value: resolved.lens.projectValue(cloned),
-      };
-    } catch {
-      return empty();
+    if (verdict.status === 'refused') {
+      const refused = takeTracked();
+      const { code } = verdict;
+      if (refused) onEditRefused?.(refused.edit, code);
+      if (seat.isBlocked) return code;
+      seat.isBlocked = true;
+      const end = authority.endOf(writer);
+      seat.box.push(
+        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
+      );
+      return code;
     }
-  }
-
-  getEnvelopesSince(
-    sinceRevision: number,
-    options?: SyncAdmitCallOptions
-  ): readonly WireEnvelopeV4[] {
-    if (
-      !Number.isSafeInteger(sinceRevision) ||
-      this.validateGrantScope(options) !== null
-    ) {
-      return [];
+    const made = takeTracked();
+    made?.markCommitted();
+    broadcastCanonical(verdict.frame, seat);
+    seat.box.push(verdict.ack);
+    syncProjections();
+    if (made && onEdit) {
+      if (store) {
+        store.saved().then(
+          () => onEdit(made.edit),
+          () => {}
+        );
+      } else onEdit(made.edit);
     }
-    const resolved = this.resolveLens(options);
-    if (!resolved.ok || resolved.lens !== null) return [];
-    return cloneValue(
-      this.activeLogSlice().filter((e) => (e.revision ?? 0) > sinceRevision)
-    );
+    settle(writer);
+    return null;
   }
-
-  private commitEnvelope(
-    encrypted: boolean,
-    nextValue: DocumentValue | null,
-    committed: WireEnvelopeV4
-  ): SyncAdmitResult {
-    if (this.encryptedMode === null) this.encryptedMode = encrypted;
-    if (nextValue) this.value = nextValue;
-    this.revision = committed.revision as number;
-    this.recordCommitted(committed);
-    return {
-      accepted: true,
-      committed: cloneValue(committed),
-      revision: this.revision,
-    };
-  }
-
-  private buildAdmitPlan(
-    envelope: WireEnvelopeV4,
-    options?: SyncAdmitCallOptions
-  ):
-    | { readonly kind: 'done'; readonly result: SyncAdmitResult }
-    | { readonly kind: 'plan'; readonly plan: PreparedAdmitPlan } {
-    const reject = (reason: string) => ({
-      kind: 'done' as const,
-      result: { accepted: false, reason, revision: this.revision },
-    });
-
-    const headerErr = validateEnvelopeHeader(envelope, true, this.revision);
-    if (headerErr) return reject(headerErr);
-    const grantScopeErr = this.validateGrantScope(options);
-    if (grantScopeErr) return reject(grantScopeErr);
-    const lensResolved = this.resolveLens(options);
-    if (!lensResolved.ok) return reject(lensResolved.reason);
-    const { lens } = lensResolved;
-
-    const grant = options?.grant;
-    const resolvedRoom = this.roomName ?? options?.room ?? grant?.room ?? '';
-    const principal = options?.principal ?? grant?.actor ?? envelope.actorId;
-    const effectiveEpoch = options?.epoch ?? this.defaultEpoch;
-    const effectiveSource = options?.source ?? 'peer';
-    const effectiveGrant: SyncGrant = grant ?? {
-      access: 'edit',
-      actor: principal,
-    };
-
-    if (
-      (options?.actorId !== undefined &&
-        options.actorId !== envelope.actorId) ||
-      (grant && grant.actor !== envelope.actorId)
-    ) {
-      return reject('actor-mismatch');
-    }
-
-    const makePlan = (
-      after: DocumentValue,
-      before: DocumentValue,
-      steps: readonly Step[],
-      commit: PreparedAdmitPlan['commit']
-    ) => ({
-      kind: 'plan' as const,
-      plan: {
-        after,
-        before,
-        commit,
-        epoch: effectiveEpoch,
-        grant: effectiveGrant,
-        lens,
-        principal,
-        resolvedRoom,
-        source: effectiveSource,
-        steps,
-      },
-    });
-
-    if (grant?.access === 'read') {
-      const snap = cloneDocument(this.value);
-      return makePlan(snap, snap, [], () => ({
-        accepted: false,
-        reason: 'read-only-grant',
-        revision: this.revision,
-      }));
-    }
-    if (lens?.readOnly) return reject(`lens-read-only:${lens.name}`);
-
-    const existing = this.seenByActor
-      .get(envelope.actorId)
-      ?.get(envelope.clientSeq);
-    if (existing) {
-      const existingEncrypted = isEncryptedEnvelope(existing);
-      if (existingEncrypted !== isEncryptedEnvelope(envelope)) {
-        return reject('client-seq-conflict');
+  async function submitAsync(seat: Seat<G>, input: In): Promise<string | null> {
+    const { writer } = seat;
+    if (seat.projection) return submitProjected(seat, input);
+    const op = authority.read(input, writer);
+    const clock = Number(op.id.slice(op.id.lastIndexOf(':') + 1));
+    const isRepeated =
+      clock < authority.endOf(writer) && (isCopy || clock >= seat.from);
+    if (isRepeated || (seat.isBlocked && !isCopy)) return null;
+    seat.seen = Math.max(seat.seen, op.seen);
+    if (!op.acts.length) {
+      const verdict = authority.submit(writer, op);
+      if (verdict.status === 'refused') {
+        const { code } = verdict;
+        if (seat.isBlocked) return code;
+        seat.isBlocked = true;
+        const end = authority.endOf(writer);
+        seat.box.push(
+          new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
+        );
+        return code;
       }
-      if (existingEncrypted) {
-        if (existing.encryptedPayload !== envelope.encryptedPayload) {
-          return reject('client-seq-conflict');
+      broadcastCanonical(verdict.frame, seat);
+      seat.box.push(verdict.ack);
+      syncProjections();
+      settle(writer);
+      return null;
+    }
+
+    takeTracked();
+    takeProbed();
+    probeMode = true;
+    currentOp = op;
+    let probeVerdict: AuthorityVerdict;
+    try {
+      probeVerdict = authority.submit(writer, op);
+    } finally {
+      probeMode = false;
+      currentOp = null;
+    }
+    const candidate = takeProbed();
+    const refused = takeTracked();
+    if (!candidate) {
+      const code =
+        probeVerdict.status === 'refused' ? probeVerdict.code : 'unauthorized';
+      if (refused) onEditRefused?.(refused.edit, code);
+      if (seat.isBlocked) return code;
+      seat.isBlocked = true;
+      const end = authority.endOf(writer);
+      seat.box.push(
+        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
+      );
+      return code;
+    }
+
+    let isAdmitted = false;
+    try {
+      isAdmitted = Boolean(await admit?.(candidate.edit));
+    } catch (error) {
+      options.onError?.(error, writer);
+      isAdmitted = false;
+    }
+    if (isClosed || seats.get(writer) !== seat || !isOpen(seat)) {
+      return null;
+    }
+    if (!isAdmitted) {
+      onEditRefused?.(candidate.edit, 'unauthorized');
+      if (seat.isBlocked) return 'unauthorized';
+      seat.isBlocked = true;
+      const end = authority.endOf(writer);
+      seat.box.push(
+        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s('unauthorized'))])
+      );
+      return 'unauthorized';
+    }
+
+    candidate.prepareCommit();
+    approvedOp = op;
+    currentOp = op;
+    let verdict: AuthorityVerdict;
+    try {
+      verdict = authority.submit(writer, op);
+    } finally {
+      approvedOp = null;
+      currentOp = null;
+    }
+    if (verdict.status === 'refused') {
+      const { code } = verdict;
+      onEditRefused?.(candidate.edit, code);
+      if (seat.isBlocked) return code;
+      seat.isBlocked = true;
+      const end = authority.endOf(writer);
+      seat.box.push(
+        new Held([bytesOf((out) => out.u(F.REFUSED).u(end).s(code))])
+      );
+      return code;
+    }
+    candidate.markCommitted();
+    broadcastCanonical(verdict.frame, seat);
+    seat.box.push(verdict.ack);
+    syncProjections();
+    if (onEdit) {
+      if (store) {
+        try {
+          await store.saved();
+          onEdit(candidate.edit);
+        } catch {
+          // Store lost the write; onLost handles teardown.
         }
       } else {
-        let incomingSteps: readonly Step[];
-        try {
-          incomingSteps = validateWireSteps(envelope.steps);
-        } catch (error) {
-          return reject(
-            error instanceof Error ? error.message : 'invalid-wire-steps'
-          );
-        }
-        const baselineSteps = existing.originalSteps ?? existing.steps;
-        if (
-          !sameValue(baselineSteps, incomingSteps) &&
-          !sameValue(existing.steps, incomingSteps)
-        ) {
-          return reject('client-seq-conflict');
-        }
+        onEdit(candidate.edit);
       }
-      const restricted = lens !== null || grant?.access === 'suggest';
-      const snap = cloneDocument(this.value);
-      return makePlan(snap, snap, restricted ? [] : existing.steps, () => ({
-        accepted: true,
-        committed: restricted
-          ? redactWireEnvelope(existing, 'self-ack-stripped')
-          : cloneValue(existing),
-        deduplicated: true,
-        revision: existing.revision ?? this.revision,
-      }));
     }
-
-    const encrypted = isEncryptedEnvelope(envelope);
-    if (this.encryptedMode !== null && this.encryptedMode !== encrypted) {
-      return reject(
-        this.encryptedMode
-          ? 'plaintext-rejected-in-e2ee-room'
-          : 'e2ee-rejected-in-plaintext-room'
-      );
-    }
-
-    if (encrypted) {
-      if (grant?.access === 'suggest') {
-        return reject('suggest-grant-e2ee-denied');
-      }
-      if (lens !== null) return reject('e2ee-denied-under-lens');
-      if (envelope.baseRevision !== this.revision) {
-        return reject('e2ee-cas-conflict');
-      }
-      const snap = cloneDocument(this.value);
-      return makePlan(snap, snap, [], (entryMeta) =>
-        this.commitEnvelope(true, null, {
-          actorId: envelope.actorId,
-          baseRevision: envelope.baseRevision,
-          clientSeq: envelope.clientSeq,
-          encryptedPayload: envelope.encryptedPayload,
-          ...(entryMeta && { entryMeta: cloneValue(entryMeta) }),
-          revision: this.revision + 1,
-          steps: [],
-          timestamp: envelope.timestamp,
-          version: 4,
-        })
-      );
-    }
-
-    const logFloor =
-      this.activeLogLength() > 0 ? this.minLogRevision - 1 : this.revision;
-    if (envelope.baseRevision < logFloor) {
-      return reject('base-revision-compacted');
-    }
-
-    let validatedSteps: readonly Step[];
-    try {
-      validatedSteps = cloneValue(validateWireSteps(envelope.steps));
-    } catch (error) {
-      return reject(
-        error instanceof Error ? error.message : 'invalid-wire-steps'
-      );
-    }
-
-    const rebased = rebasePipelinedPlaintextSteps(
-      this.activeLogSlice(),
-      envelope,
-      validatedSteps,
-      this.revision,
-      logFloor,
-      this.correctFn ? { correct: this.correctFn } : undefined
+    settle(writer);
+    return null;
+  }
+  function hear(seat: Seat<G>, input: In) {
+    seat.presence = input.s();
+    broadcastAll(
+      new Held([text(F.PRESENCE, seat.writer, seat.presence)]),
+      seat
     );
-    if (!rebased.ok) return reject(rebased.reason);
-    let rebasedSteps = rebased.steps;
+  }
+  function handle(seat: Seat<G>, input: In) {
+    const kind = input.u();
+    if (kind === F.HELLO) welcome(seat, input);
+    else if (!seat.isLive) throw new BadBytesError('It has not said hello');
+    else if (kind === F.EDIT) submit(seat, input);
+    else if (kind === F.SEEN) {
+      const seen = input.u();
+      const maxOrder = seat.projection
+        ? seat.projection.authority.order
+        : authority.order;
+      if (seen > maxOrder) {
+        throw new BadBytesError('Nobody has seen that yet');
+      }
+      if (!seat.projection) {
+        seat.seen = Math.max(seat.seen, seen);
+        settle(seat.writer);
+      }
+    } else if (kind === F.RESUME) seat.isBlocked = false;
+    else if (kind === F.PRESENCE) hear(seat, input);
+    else throw new BadBytesError('Unknown message');
+  }
+  async function handleAsync(seat: Seat<G>, input: In): Promise<void> {
+    const kind = input.u();
+    if (kind === F.HELLO) welcome(seat, input);
+    else if (!seat.isLive) throw new BadBytesError('It has not said hello');
+    else if (kind === F.EDIT) await submitAsync(seat, input);
+    else if (kind === F.SEEN) {
+      const seen = input.u();
+      const maxOrder = seat.projection
+        ? seat.projection.authority.order
+        : authority.order;
+      if (seen > maxOrder) {
+        throw new BadBytesError('Nobody has seen that yet');
+      }
+      if (!seat.projection) {
+        seat.seen = Math.max(seat.seen, seen);
+        settle(seat.writer);
+      }
+    } else if (kind === F.RESUME) seat.isBlocked = false;
+    else if (kind === F.PRESENCE) hear(seat, input);
+    else throw new BadBytesError('Unknown message');
+  }
+  const seatOf = (writer: string, more: Partial<Seat<G>> = {}): Seat<G> => ({
+    writer,
+    user: userOf(writer),
+    grant: null,
+    channel: null,
+    seen: authority.order,
+    left: now(),
+    isLive: false,
+    isBlocked: false,
+    from: 0,
+    presence: '',
+    box: [],
+    projection: null,
+    ...more,
+  });
+  const connected = () => [...seats.values()].filter(({ channel }) => channel);
+  const memberOf = ({ writer, grant, presence }: Seat<G>): Member<G> => ({
+    writer,
+    grant,
+    presence,
+  });
 
-    if (this.schema?.validateRecord) {
-      try {
-        for (const step of rebasedSteps) {
-          if (step.kind === 'recordOp') {
-            this.schema.validateRecord(step.collection, step.next);
+  return {
+    name,
+    get doc() {
+      return authority.doc;
+    },
+    get proposedDoc() {
+      return authority.proposedDoc;
+    },
+    get order() {
+      return authority.order;
+    },
+    get horizon() {
+      return authority.horizon;
+    },
+    get epoch() {
+      return authority.identity.epoch;
+    },
+    get schema() {
+      return authority.identity.schema;
+    },
+    get isClosed() {
+      return isClosed;
+    },
+    get members() {
+      return connected().map(memberOf);
+    },
+    connect({ writer, grant }, channel, known) {
+      if (isClosed) throw new SyncRefusalError(CLOSE.restart, 'closed');
+      if (!isClientName(writer)) {
+        throw new SyncRefusalError(CLOSE.forbidden, 'bad-writer');
+      }
+      if (isExpired(grant, now())) {
+        // A grant that ran out while the host slept is replaced like any other, and a new one was never good.
+        const code = known ? CLOSE.expired : CLOSE.unauthorized;
+        throw new SyncRefusalError(code, 'expired');
+      }
+      const user = userOf(writer);
+      if (grant && grant.actor !== user) {
+        throw new SyncRefusalError(CLOSE.forbidden, 'writer-mismatch');
+      }
+      const last = seats.get(writer);
+      const seat = seatOf(writer, {
+        grant: grant ?? null,
+        channel,
+        // A connection that was open all the time is taken to be up to date. An edit from before that is moved along.
+        seen: known ? authority.order : (last?.seen ?? authority.order),
+        isLive: !!known,
+        from: known ? authority.endOf(writer) : 0,
+        presence: known?.presence ?? '',
+      });
+      if (isRedacted(seat.grant)) {
+        try {
+          const projection = attachProjection(seat, seat.grant);
+          if (known) {
+            broadcastProjection(projection, projection.authority.name(writer));
+            seat.from = projection.authority.endOf(writer);
           }
-        }
-      } catch {
-        return reject(lens ? 'lens-write-denied' : 'invalid-record');
-      }
-    }
-    const beforeClone = cloneDocument(this.value);
-
-    const buildPlaintextCommitPlan = (nextValue: DocumentValue) =>
-      makePlan(
-        cloneDocument(nextValue),
-        beforeClone,
-        rebasedSteps,
-        (entryMeta) =>
-          this.commitEnvelope(false, nextValue, {
-            actorId: envelope.actorId,
-            baseRevision: this.revision,
-            clientBaseRevision: envelope.baseRevision,
-            clientSeq: envelope.clientSeq,
-            ...(entryMeta && { entryMeta: cloneValue(entryMeta) }),
-            originalSteps: validatedSteps,
-            revision: this.revision + 1,
-            steps: cloneValue(rebasedSteps),
-            timestamp: envelope.timestamp,
-            version: 4,
-          })
-      );
-
-    const isSuggestDenied = (): boolean => {
-      if (grant?.access !== 'suggest') return false;
-      const proofs =
-        effectiveSource === 'server'
-          ? getServerDigitizations(envelope)
-          : undefined;
-      return (
-        !areSuggestStepsAllowed(
-          validatedSteps,
-          grant,
-          this.value,
-          this.schema,
-          proofs,
-          lens
-        ) ||
-        !areSuggestStepsAllowed(
-          rebasedSteps,
-          grant,
-          this.value,
-          this.schema,
-          proofs,
-          lens
-        )
-      );
-    };
-
-    // Under a lens, enforce visible-block confinement BEFORE applying steps, never call
-    // lens.checkWrite with after=beforeClone on apply failure, and run lens record checks
-    // before suggest-grant authorship lookups to close plaintext and existence oracles.
-    if (lens) {
-      let nextValue: DocumentValue = beforeClone;
-      try {
-        for (const step of rebasedSteps) {
-          if (isStepBlockedByVisibleRange(lens, nextValue, step)) {
-            return reject('lens-write-denied');
-          }
-          nextValue = applyStepsToValue(nextValue, [step]);
-        }
-      } catch {
-        return reject('lens-write-denied');
-      }
-
-      let writeCheck: { readonly allow: boolean; readonly reason?: string };
-      try {
-        writeCheck = lens.checkWrite({
-          after: cloneDocument(nextValue),
-          before: beforeClone,
-          meta: { origin: 'sync:server', userId: principal },
-          selectionAfter: null,
-          selectionBefore: null,
-          steps: rebasedSteps,
-        });
-      } catch {
-        return reject('lens-check-failed');
-      }
-      if (!writeCheck || typeof writeCheck.allow !== 'boolean') {
-        return reject('lens-check-failed');
-      }
-      if (!writeCheck.allow) {
-        const reason = writeCheck.reason ?? 'lens-write-denied';
-        return reject(
-          reason.startsWith('lens-step-apply-failed') ||
-            (lens.definition?.allowWrite !== undefined &&
-              !isPreservedStructuralLensReason(reason))
-            ? 'lens-write-denied'
-            : reason
-        );
-      }
-      if (isSuggestDenied()) return reject('suggest-grant-direct-edit-denied');
-      return buildPlaintextCommitPlan(nextValue);
-    }
-
-    if (isSuggestDenied()) return reject('suggest-grant-direct-edit-denied');
-
-    let nextValue: DocumentValue;
-    try {
-      nextValue = applyStepsToValue(this.value, rebasedSteps);
-      if (this.schema) {
-        const repairs = decisionRepairs(nextValue, rebasedSteps, this.schema);
-        if (repairs.length) {
-          nextValue = applyStepsToValue(nextValue, repairs);
-          rebasedSteps = [...rebasedSteps, ...repairs];
+        } catch {
+          throw new SyncRefusalError(CLOSE.forbidden, 'revoked');
         }
       }
-    } catch (error) {
-      return reject(error instanceof Error ? error.message : 'apply-failed');
-    }
-
-    return buildPlaintextCommitPlan(nextValue);
-  }
-
-  private buildAdmitHookContext(
-    envelope: WireEnvelopeV4,
-    plan: PreparedAdmitPlan,
-    rev: number
-  ) {
-    return {
-      after: plan.after,
-      before: plan.before,
-      change: {
-        actorId: envelope.actorId,
-        baseRevision: rev,
-        clientSeq: envelope.clientSeq,
-        ...(envelope.encryptedPayload !== undefined && {
-          encryptedPayload: envelope.encryptedPayload,
-        }),
-        steps: plan.steps,
-        timestamp: envelope.timestamp,
-        version: 4 as const,
-      },
-      envelope,
-      epoch: plan.epoch,
-      grant: plan.grant,
-      lens: plan.lens,
-      principal: plan.principal,
-      revision: rev,
-      room: plan.resolvedRoom,
-      source: plan.source,
-      steps: plan.steps,
-      version: rev + 1,
-      writer: envelope.actorId,
-    };
-  }
-
-  admit(
-    envelope: WireEnvelopeV4,
-    options?: SyncAdmitCallOptions
-  ): SyncAdmitResult {
-    const startRev = this.revision;
-    const prep = this.buildAdmitPlan(envelope, options);
-    if (prep.kind === 'done') return prep.result;
-    let entryMeta: Readonly<Record<string, unknown>> | undefined;
-    if (this.admitHook) {
-      const raw = this.admitHook(
-        this.buildAdmitHookContext(envelope, prep.plan, this.revision)
-      );
-      if (isThenable(raw)) {
-        return {
-          accepted: false,
-          reason: 'async-admit-requires-admitAsync',
-          revision: this.revision,
-        };
-      }
-      const checked = validateAdmitDecisionShape(raw, this.revision);
-      if (!checked.allow) return checked.result;
-      ({ entryMeta } = checked);
-    }
-    return this.revision !== startRev
-      ? { accepted: false, reason: 'admit-contention', revision: this.revision }
-      : prep.plan.commit(entryMeta);
-  }
-
-  /** Serialized async admission supporting Promise-returning admit hooks without race conditions. */
-  admitAsync(
-    envelope: WireEnvelopeV4,
-    options?: SyncAdmitCallOptions,
-    validateBeforeCommit?: () => string | null
-  ): Promise<SyncAdmitResult> {
-    return this.enqueueAdmit(async (): Promise<SyncAdmitResult> => {
-      for (let attempt = 0; attempt < 8; attempt += 1) {
-        const startRev = this.revision;
-        const prep = this.buildAdmitPlan(envelope, options);
-        if (prep.kind === 'done') return prep.result;
-        let entryMeta: Readonly<Record<string, unknown>> | undefined;
-        if (this.admitHook) {
-          const raw = await this.admitHook(
-            this.buildAdmitHookContext(envelope, prep.plan, startRev)
-          );
-          const checked = validateAdmitDecisionShape(raw, this.revision);
-          if (!checked.allow) return checked.result;
-          ({ entryMeta } = checked);
-        }
-        if (this.revision !== startRev) continue;
-        const invalidReason =
-          this.validateGrantScope(options) ?? validateBeforeCommit?.() ?? null;
-        if (invalidReason !== null) {
-          return {
-            accepted: false,
-            reason: invalidReason,
-            revision: this.revision,
-          };
-        }
-        return prep.plan.commit(entryMeta);
-      }
+      if (last) drop(last, CLOSE.replaced, 'replaced');
+      seats.set(writer, seat);
+      if (grant && !known) channel.tell(grantText(grant));
       return {
-        accepted: false,
-        reason: 'admit-contention-retry-exhausted',
-        revision: this.revision,
+        get presence() {
+          return seat.presence;
+        },
+        receive(bytes) {
+          if (!admit) {
+            if (seats.get(writer) !== seat || !isOpen(seat)) return undefined;
+            try {
+              if (bytes.length > limit) {
+                drop(seat, CLOSE.tooLarge, 'too-large');
+                return undefined;
+              }
+              const input = new In(bytes);
+              while (input.more) handle(seat, input);
+            } catch (error) {
+              // What it sent before that in the same message counts.
+              drop(seat, CLOSE.restart, 'malformed');
+              options.onError?.(error, writer);
+            } finally {
+              flush();
+            }
+            return undefined;
+          }
+          return enqueue(async () => {
+            if (isClosed || seats.get(writer) !== seat || !isOpen(seat)) return;
+            try {
+              if (bytes.length > limit) {
+                drop(seat, CLOSE.tooLarge, 'too-large');
+                return;
+              }
+              const input = new In(bytes);
+              while (input.more) {
+                if (isClosed || seats.get(writer) !== seat || !isOpen(seat)) {
+                  break;
+                }
+                await handleAsync(seat, input);
+              }
+            } catch (error) {
+              // What it sent before that in the same message counts.
+              drop(seat, CLOSE.restart, 'malformed');
+              options.onError?.(error, writer);
+            } finally {
+              flush();
+            }
+          });
+        },
+        close() {
+          if (admit && inFlight > 0) {
+            void enqueue(() => {
+              leave(seat);
+              flush();
+            });
+            return;
+          }
+          leave(seat);
+          flush();
+        },
       };
-    });
-  }
+    },
+    replay(writer, message) {
+      if (!isClientName(writer)) return 'malformed';
+      const own = seats.get(writer);
+      const seat = own?.isLive ? own : seatOf(writer);
+      let code: string | null = null;
+      try {
+        const input = new In(message);
+        while (input.more) {
+          const kind = input.u();
+          if (kind === F.RESUME) seat.isBlocked = false;
+          else if (kind === F.EDIT) {
+            broadcastCanonical(authority.name(writer));
+            code ??= submit(seat, input);
+          } else throw new BadBytesError('Not an edit');
+        }
+      } catch (error) {
+        code ??= 'malformed';
+        drop(seat, CLOSE.restart, 'malformed');
+        options.onError?.(error, writer);
+      }
+      flush();
+      return code;
+    },
+    hear(writer, message) {
+      const known = seats.get(writer);
+      if (known?.channel || !isClientName(writer)) return;
+      if (message) {
+        const input = new In(message);
+        if (input.u() !== F.PRESENCE) return;
+        const seat = known ?? seatOf(writer);
+        seats.set(writer, seat);
+        hear(seat, input);
+      } else {
+        // Others can know a writer that this room does not, because the room is younger than their connections.
+        seats.delete(writer);
+        broadcastAll(new Held([text(F.PRESENCE, writer, '')]));
+      }
+      flush();
+    },
+    broadcast(message, match = () => true) {
+      const marked = wordsText(message);
+      for (const seat of connected()) {
+        if (match(memberOf(seat)) && isOpen(seat)) seat.channel?.tell(marked);
+      }
+    },
+    disconnect(match, code = CLOSE.forbidden, reason = 'access') {
+      for (const seat of connected()) {
+        if (match(memberOf(seat))) drop(seat, code, reason);
+      }
+      flush();
+    },
+    rest: () => authority.rest(),
+    saved: () => store?.saved() ?? Promise.resolve(),
+    close,
+  };
+}
+/** Opens a room on what its store has. */
+export async function openRoom<G extends SyncGrant = SyncGrant>(
+  options: Omit<RoomOptions<G>, 'saved'>
+): Promise<Room<G>> {
+  return createRoom({ ...options, saved: await options.store?.load() });
 }

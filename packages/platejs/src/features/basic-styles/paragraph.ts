@@ -1,21 +1,16 @@
 import {
   definePlugin,
   type Editor,
-  type ElementNode,
-  injectFacet,
-  isElementNode,
-  nodeGet,
-  type Path,
-  provide,
+  inject,
+  type Json,
   schemaContribution,
   type Transaction,
 } from '../../core';
-import { defineBuiltinPlugin } from '../../core/plugin';
 import { isSafeStyleValue } from '../../interchange/css-safety';
 import {
   type BlockStyleTarget,
-  setBlockProps,
   readSelectionBlockValue,
+  setBlockProps,
 } from './selection';
 
 /** CSS line style applied to a paragraph border side. */
@@ -217,13 +212,10 @@ export function normalizeParagraphTabStops(
   input: unknown
 ): readonly ParagraphTabStop[] {
   if (!Array.isArray(input)) return [];
-
   const valid: ParagraphTabStop[] = [];
-
   for (const entry of input) {
     if (typeof entry !== 'object' || entry === null) continue;
     const { alignment, positionPx } = entry as Record<string, unknown>;
-
     if (
       !isParagraphTabStopAlignment(alignment) ||
       !isParagraphTabStopPosition(positionPx)
@@ -235,7 +227,6 @@ export function normalizeParagraphTabStops(
       positionPx: Math.round(positionPx * 100) / 100,
     });
   }
-
   const ordered = valid
     .map((stop, index) => ({ index, stop }))
     .sort(
@@ -243,10 +234,8 @@ export function normalizeParagraphTabStops(
         left.stop.positionPx - right.stop.positionPx || left.index - right.index
     );
   const merged: Array<{ index: number; stop: ParagraphTabStop }> = [];
-
   for (const item of ordered) {
     const previous = merged.at(-1);
-
     if (
       previous &&
       item.stop.positionPx - previous.stop.positionPx <
@@ -257,7 +246,6 @@ export function normalizeParagraphTabStops(
     }
     merged.push(item);
   }
-
   return merged.slice(0, PARAGRAPH_TAB_STOP_MAX).map(({ stop }) => stop);
 }
 
@@ -343,8 +331,9 @@ export const paragraphBorderSet = (
   setBlockProps(
     target,
     {
-      paragraphBorder:
-        border == null ? undefined : normalizeParagraphBorder(border),
+      paragraphBorder: (border == null
+        ? undefined
+        : normalizeParagraphBorder(border)) as Json | undefined,
     },
     opts
   );
@@ -413,66 +402,60 @@ const resolveTargetKeys = (raw: readonly unknown[] | undefined): string[] =>
 /** Core plugin for paragraph line height and before/after spacing. */
 export const LineHeightPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin({
+  definePlugin({
     build: ({ options }) => {
-      const targets = resolveTargetKeys(options.targetPlugins);
+      const injectTargets = resolveTargetKeys(options.targetPlugins);
+      const schemaTargets = options.targetPlugins
+        ? resolveTargetKeys(options.targetPlugins)
+        : undefined;
       return [
         schemaContribution(
           {
             properties: {
-              lineHeight: { placement: 'element', value: { kind: 'number' } },
-              spaceAfter: { kind: 'number' },
-              spaceBefore: { kind: 'number' },
+              lineHeight: {
+                kind: 'number',
+                ...(schemaTargets ? { targets: schemaTargets } : {}),
+              },
+              spaceAfter: {
+                kind: 'number',
+                ...(schemaTargets ? { targets: schemaTargets } : {}),
+              },
+              spaceBefore: {
+                kind: 'number',
+                ...(schemaTargets ? { targets: schemaTargets } : {}),
+              },
             },
           },
           'lineHeight'
         ),
-        provide(injectFacet, {
-          inject: {
-            isBlock: true,
-            nodeProps: { nodeKey: 'lineHeight', styleKey: 'lineHeight' },
-          },
-          options,
-          pluginKey: 'lineHeight',
-          targetPlugins: targets,
-        }),
-        provide(injectFacet, {
-          inject: {
-            isBlock: true,
-            nodeProps: {
-              transformProps: ({
-                element,
-              }: {
-                readonly element?: ElementNode;
-              }) => {
-                if (!element) return undefined;
-                const style: Record<string, string> = {};
-                if (
-                  typeof element.spaceBefore === 'number' &&
-                  Number.isFinite(element.spaceBefore)
-                ) {
-                  style.marginTop = `${element.spaceBefore}px`;
-                }
-                if (
-                  typeof element.spaceAfter === 'number' &&
-                  Number.isFinite(element.spaceAfter)
-                ) {
-                  style.marginBottom = `${element.spaceAfter}px`;
-                }
-                return Object.keys(style).length > 0 ? { style } : undefined;
-              },
-            },
-          },
-          options,
-          pluginKey: 'lineHeight',
-          targetPlugins: targets,
-        }),
+        inject((element) => {
+          const style: Record<string, string | number> = {};
+          if (
+            typeof element.lineHeight === 'number' ||
+            typeof element.lineHeight === 'string'
+          ) {
+            style.lineHeight = element.lineHeight;
+          }
+          if (
+            typeof element.spaceBefore === 'number' &&
+            Number.isFinite(element.spaceBefore)
+          ) {
+            style.marginTop = `${element.spaceBefore}px`;
+          }
+          if (
+            typeof element.spaceAfter === 'number' &&
+            Number.isFinite(element.spaceAfter)
+          ) {
+            style.marginBottom = `${element.spaceAfter}px`;
+          }
+          return Object.keys(style).length > 0 ? { style } : null;
+        }, injectTargets),
       ];
     },
     key: 'lineHeight',
     options: {
       defaultLineHeight: 1.5,
-      targetPlugins: ['paragraph', 'heading'] as readonly unknown[],
+      targetPlugins: undefined as readonly unknown[] | undefined,
     },
   });
 
@@ -480,190 +463,104 @@ export const LineHeightPlugin =
 export const ParagraphBorderPlugin =
   /*#__PURE__*/
   definePlugin({
+    build: ({ options }) => {
+      const targets = options.targetPlugins?.length
+        ? resolveTargetKeys(options.targetPlugins)
+        : undefined;
+      return [
+        inject((element) => {
+          const b = normalizeParagraphBorder(
+            (element.paragraphBorder ?? element.border) as
+              | ParagraphBorder
+              | null
+              | undefined
+          );
+          if (!b) return null;
+          const width = roundParagraphCssNumber(
+            b.width ?? DEFAULT_PARAGRAPH_BORDER_WIDTH
+          );
+          const borderStyle = b.style ?? DEFAULT_PARAGRAPH_BORDER_STYLE;
+          const color = b.color?.trim() || DEFAULT_PARAGRAPH_BORDER_COLOR;
+          const stroke = `${width}px ${borderStyle} ${color}`;
+          const style: Record<string, string> = {};
+          if (b.top) style.borderTop = stroke;
+          if (b.bottom) style.borderBottom = stroke;
+          if (b.left) style.borderLeft = stroke;
+          if (b.right) style.borderRight = stroke;
+          if (b.padding !== undefined) {
+            style.padding = `${roundParagraphCssNumber(b.padding)}px`;
+          }
+          return {
+            attrs: {
+              'data-editor-paragraph-border': 'true',
+              ...(b.between
+                ? { 'data-editor-paragraph-border-between': 'true' }
+                : {}),
+            },
+            ...(Object.keys(style).length > 0 ? { style } : {}),
+          };
+        }, targets),
+      ];
+    },
+    key: 'paragraphBorder',
     options: {
       targetPlugins: undefined as readonly unknown[] | undefined,
     },
-    build: ({ options }) => [
-      provide(injectFacet, {
-        inject: {
-          nodeProps: {
-            dependsOnPath: true,
-            dependsOnSiblings: true,
-            transformProps: ({
-              editor,
-              element,
-              path,
-            }: {
-              readonly editor?: Editor;
-              readonly element?: ElementNode;
-              readonly path?: Path;
-            }) => {
-              if (!element) return undefined;
-              const b = normalizeParagraphBorder(
-                (element.paragraphBorder ?? element.border) as
-                  | ParagraphBorder
-                  | null
-                  | undefined
-              );
-              if (!b) return undefined;
-              const width = roundParagraphCssNumber(
-                b.width ?? DEFAULT_PARAGRAPH_BORDER_WIDTH
-              );
-              const borderStyle = b.style ?? DEFAULT_PARAGRAPH_BORDER_STYLE;
-              const color = b.color?.trim() || DEFAULT_PARAGRAPH_BORDER_COLOR;
-              const stroke = `${width}px ${borderStyle} ${color}`;
-              const style: Record<string, string> = {};
-              const matches = (offset: number) => {
-                if (!editor || !path?.length) return false;
-                const index = (path.at(-1) ?? 0) + offset;
-                if (index < 0) return false;
-                const other = nodeGet(editor, [...path.slice(0, -1), index]);
-                if (
-                  !other ||
-                  !isElementNode(other) ||
-                  other.type !== element.type ||
-                  (other.paragraphShading ?? other.shading) !==
-                    (element.paragraphShading ?? element.shading)
-                ) {
-                  return false;
-                }
-                const border = normalizeParagraphBorder(
-                  (other.paragraphBorder ?? other.border) as
-                    | ParagraphBorder
-                    | undefined
-                );
-                return border && JSON.stringify(border) === JSON.stringify(b);
-              };
-              if (matches(-1)) {
-                style.marginTop = '0px';
-                if (b.between) style.borderTop = stroke;
-              } else if (b.top) style.borderTop = stroke;
-              if (matches(1)) style.marginBottom = '0px';
-              else if (b.bottom) style.borderBottom = stroke;
-              if (b.left) style.borderLeft = stroke;
-              if (b.right) style.borderRight = stroke;
-              if (b.padding !== undefined) {
-                style.padding = `${roundParagraphCssNumber(b.padding)}px`;
-              }
-              return {
-                'data-editor-paragraph-border': 'true',
-                ...(b.between
-                  ? { 'data-editor-paragraph-border-between': 'true' }
-                  : {}),
-                ...(Object.keys(style).length > 0 ? { style } : {}),
-              };
-            },
-          },
-        },
-        pluginKey: 'paragraphBorder',
-        ...(options.targetPlugins?.length
-          ? { targetPlugins: resolveTargetKeys(options.targetPlugins) }
-          : {}),
-      }),
-    ],
-    key: 'paragraphBorder',
   });
 
 /** Core plugin for setting and clearing paragraph background shading. */
 export const ParagraphShadingPlugin =
   /*#__PURE__*/
   definePlugin({
+    build: ({ options }) => {
+      const targets = options.targetPlugins?.length
+        ? resolveTargetKeys(options.targetPlugins)
+        : undefined;
+      return [
+        inject((element) => {
+          const shading = element.paragraphShading ?? element.shading;
+          return isParagraphShading(shading)
+            ? { style: { backgroundColor: shading } }
+            : null;
+        }, targets),
+      ];
+    },
+    key: 'paragraphShading',
     options: {
       targetPlugins: undefined as readonly unknown[] | undefined,
     },
-    build: ({ options }) => [
-      provide(injectFacet, {
-        inject: {
-          nodeProps: {
-            transformProps: ({
-              element,
-            }: {
-              readonly element?: ElementNode;
-            }) => {
-              if (!element) return undefined;
-              const shading = element.paragraphShading ?? element.shading;
-              return isParagraphShading(shading)
-                ? { style: { backgroundColor: shading } }
-                : undefined;
-            },
-          },
-        },
-        pluginKey: 'paragraphShading',
-        ...(options.targetPlugins?.length
-          ? { targetPlugins: resolveTargetKeys(options.targetPlugins) }
-          : {}),
-      }),
-    ],
-    key: 'paragraphShading',
   });
 
 /** Core plugin for block horizontal text alignment. */
 export const TextAlignPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin({
+  definePlugin({
     build: ({ options }) => {
       const targets = resolveTargetKeys(options.targetPlugins);
       return [
         schemaContribution(
-          ({
-            targetElementTypes,
-          }: {
-            targetElementTypes: readonly string[];
-          }) => ({
+          {
             properties: {
               textAlign: {
-                placement: 'element',
-                target: {
-                  kind: 'types',
-                  types: targetElementTypes.length
-                    ? targetElementTypes
-                    : targets,
-                },
-                typeChange: 'preserve-if-allowed',
-                value: {
-                  kind: 'enum',
-                  values: [
-                    'left',
-                    'center',
-                    'right',
-                    'justify',
-                    'start',
-                    'end',
-                  ],
-                },
-              },
-            },
-          }),
-          'textAlign'
-        ),
-        provide(injectFacet, {
-          inject: {
-            isBlock: true,
-            nodeProps: {
-              nodeKey: 'textAlign',
-              styleKey: 'textAlign',
-              transformProps: ({
-                element,
-              }: {
-                readonly element?: ElementNode;
-              }) => {
-                if (!element) return undefined;
-                const align =
-                  typeof element.textAlign === 'string'
-                    ? element.textAlign
-                    : typeof element.align === 'string'
-                      ? element.align
-                      : undefined;
-                return align && TEXT_ALIGN_VALUES.has(align)
-                  ? { style: { textAlign: align } }
-                  : undefined;
+                kind: 'enum',
+                targets,
+                values: ['left', 'center', 'right', 'justify', 'start', 'end'],
               },
             },
           },
-          options,
-          pluginKey: 'textAlign',
-          targetPlugins: targets,
-        }),
+          'textAlign'
+        ),
+        inject((element) => {
+          const align =
+            typeof element.textAlign === 'string'
+              ? element.textAlign
+              : typeof element.align === 'string'
+                ? element.align
+                : undefined;
+          return align && TEXT_ALIGN_VALUES.has(align)
+            ? { style: { textAlign: align } }
+            : null;
+        }, targets),
       ];
     },
     key: 'textAlign',

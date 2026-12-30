@@ -1,11 +1,5 @@
 import type { InkCopy, InkCopyPlace, InkMark, InkSample } from '..';
-import {
-  type Commit as EditorCommit,
-  type Editor,
-  type NodeKey,
-  nodesGet,
-  schemaGet,
-} from '../../core';
+import { type Editor, type NodeKey, nodeOf, type Receipt } from '../../core';
 import { createBaseInkRead } from '../lib/baseInkRuntime.internal';
 import { alignClusterPlacements } from '../lib/inkCluster.internal';
 import {
@@ -367,16 +361,16 @@ export const createInkPlacer = ({
     readInkIndexedMark({ copy: read.copy, editor: view }, mark);
 
   const inkBlock = (key: NodeKey): ResolvedBlock | undefined => {
-    const node = nodesGet(view, key)?.[0];
+    const node = nodeOf(view, key);
 
     if (!node) return undefined;
 
-    const schema = schemaGet(view);
-    let bySchema = textBlocks.get(schema.identity());
+    const { schema } = view.state;
+    let bySchema = textBlocks.get(schema);
 
     if (!bySchema) {
       bySchema = new WeakMap();
-      textBlocks.set(schema.identity(), bySchema);
+      textBlocks.set(schema, bySchema);
     }
     if (!bySchema.has(node)) {
       const text = inkTextBlockOf(schema, node);
@@ -988,7 +982,7 @@ export const createInkPlacer = ({
         return at < pass.shown.length;
       };
     },
-    commitAffectsInk: (commit: EditorCommit): boolean => {
+    commitAffectsInk: (receipt: Receipt): boolean => {
       const current = activeMarks();
       const { marks } = current;
 
@@ -997,20 +991,31 @@ export const createInkPlacer = ({
         return true;
       }
       if (marks.length === 0) return false;
+      const allSteps = [
+        ...receipt.change.steps,
+        ...receipt.changes.flatMap((c) => c.steps),
+      ];
       if (
-        commit.changed.hasAny('replace') ||
-        commit.changed.hasAny('structure')
+        receipt.changes.length === 0 ||
+        allSteps.some(
+          (step) =>
+            step.kind === 'split' ||
+            step.kind === 'join' ||
+            step.kind === 'move' ||
+            step.kind === 'wrap' ||
+            step.kind === 'unwrap' ||
+            step.kind === 'root'
+        )
       ) {
         return true;
       }
 
       const markIndex = indexed(marks);
-      const keys = commit.changed?.nodeKeys?.() ?? [];
 
-      for (const key of keys) {
+      for (const key of receipt.dirty) {
         if (markedKeys.has(key)) return true;
 
-        const node = nodesGet(view, key)?.[0];
+        const node = nodeOf(view, key);
         const id = idOf(node);
 
         if (id !== undefined && markIndex.byBlock.has(id)) {
@@ -1119,7 +1124,7 @@ export const createInkPlacer = ({
       if (!key) return true;
 
       const markIndex = indexed(marks);
-      const id = idOf(nodesGet(view, key)?.[0]);
+      const id = idOf(nodeOf(view, key));
 
       if (
         markedKeys.has(key) ||

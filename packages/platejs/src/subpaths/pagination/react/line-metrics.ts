@@ -1,8 +1,8 @@
-import { setRuntimeStyle } from '../../../dom/dom-tree';
 import {
   createUniformLineGrid,
   type FlowLineBox,
 } from '../../../pagination/solver';
+import { setRuntimeStyle } from './dom-helpers';
 
 export const CUT_ATTR = 'data-editor-page-cut';
 export const CUT_MEASURING_ATTR = 'data-editor-page-cut-measuring';

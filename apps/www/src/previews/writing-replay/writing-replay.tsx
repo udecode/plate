@@ -1,16 +1,16 @@
 'use client';
 
 import {
-  blockCount,
-  childrenGet,
-  cloneValue,
+  byId,
   type Editor as PlateEditor,
+  elementOf,
   getPluginStore,
-  nodesById,
-  nodesInsert,
-  nodeText,
-  textInsert,
-  valueReplace,
+  hasEdits,
+  insertText,
+  replace,
+  rootsReplace,
+  span,
+  valueOf,
 } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -45,11 +45,16 @@ import { WritingReplayTimeline } from './writing-replay-timeline';
 const SESSION = createSeededWritingReplaySession();
 
 const syncFrame = (editor: PlateEditor, frame: ReplayEvent) => {
-  if (hashDocumentValue(childrenGet(editor)) === frame.documentHash) return;
+  if (hashDocumentValue(valueOf(editor).children) === frame.documentHash) {
+    return;
+  }
 
-  editor.update({ history: 'skip' }, (tx) => {
-    valueReplace(tx, { children: cloneValue(frame.value) });
-  });
+  editor.update(
+    (tx) => {
+      rootsReplace(tx, undefined, structuredClone(frame.value));
+    },
+    { save: false }
+  );
 };
 
 const frameDelay = ({ charDelta, flag, origin }: ReplayEvent) => {
@@ -68,7 +73,7 @@ export function WritingReplayPlayer() {
   const stateRef = React.useRef(state);
   const frameRef = React.useRef<HTMLDivElement>(null);
   const editor = useCreateEditor({
-    initialValue: cloneValue(state.events[state.currentIndex].value),
+    initialValue: structuredClone(state.events[state.currentIndex].value),
     plugins: WritingReplayKit,
   });
 
@@ -105,14 +110,15 @@ export function WritingReplayPlayer() {
 
   React.useEffect(
     () =>
-      editor.subscribeCommit(({ after, docChanged, tags }) => {
-        if (!docChanged || stateRef.current.mode !== 'compose') return;
+      editor.subscribe((receipt) => {
+        if (!hasEdits(receipt) || stateRef.current.mode !== 'compose') return;
 
         const { events: signed } = stateRef.current;
-        const value = after.children;
+        const value = valueOf(receipt.after).children;
 
         if (signed.at(-1)?.documentHash === hashDocumentValue(value)) return;
 
+        const { tags } = receipt.change;
         const pasted = tags.includes('paste') ? 'pasted' : undefined;
 
         patch({
@@ -147,21 +153,22 @@ export function WritingReplayPlayer() {
     const [text, ...rest] = chunks;
     const timer = window.setTimeout(
       () => {
-        editor.update({ tags: [tag] }, (tx) => {
-          const block = nodesById(tx, blockId);
+        editor.update(
+          (tx) => {
+            const key = byId(tx, blockId);
+            const block = key ? elementOf(tx, key) : null;
 
-          if (block) {
-            const offset = nodeText(block.node).length;
-
-            textInsert(tx, text, { at: { offset, path: [...block.path, 0] } });
-          } else {
-            nodesInsert(
-              tx,
-              { children: [{ text }], id: blockId, type: 'paragraph' },
-              { at: [blockCount(tx)] }
-            );
-          }
-        });
+            if (block) {
+              insertText(tx, text, span(block.end, block.end, block.root));
+            } else {
+              const end = tx.state.doc.size();
+              replace(tx, end, end, undefined, [
+                { children: [{ text }], id: blockId, type: 'paragraph' },
+              ]);
+            }
+          },
+          { tags: [tag] }
+        );
         patch({ stream: rest.length ? { blockId, chunks: rest, tag } : null });
         window.requestAnimationFrame(() => {
           frameRef.current

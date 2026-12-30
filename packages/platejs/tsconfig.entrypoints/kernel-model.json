@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": [],
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/kernel-model",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/kernel-model.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/kernel/model/types.*",
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/kernel/model/**/*"],
+  "references": [
+    {
+      "path": "./kernel-engine-model.json"
+    },
+    {
+      "path": "./kernel-model-types.json"
+    }
+  ]
+}

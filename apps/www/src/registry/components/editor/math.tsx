@@ -4,39 +4,40 @@ import { cn } from 'cn';
 import katex, { type KatexOptions } from 'katex';
 import { CornerDownLeftIcon, RadicalIcon } from 'lucide-react';
 import {
-  blocksInsert,
+  elementOf,
+  ends,
+  type EquationElement as EquationElementNode,
   EquationPlugin,
   equationSet,
-  focusEditor,
-  getEditableElement,
+  findAbove,
+  type InlineEquationElement as InlineEquationElementNode,
   InlineEquationPlugin,
   inlineEquationSet,
-  isElementNode,
-  isGridSelection,
-  isNodeSelection,
-  lastCommitGet,
+  insertBlocks,
+  isCollapsed,
   MathRules,
   type NodeKey,
-  nodesAbove,
-  nodesGet,
-  nodesPath,
-  nodesRemove,
-  pathNext,
-  pointsBefore,
-  resolveDOMNode,
-  selectionGet,
-  selectionIntersects,
-  selectionIsCollapsed,
-  selectionSet,
+  pluginElementType,
+  point,
+  rangeOf,
+  removeNode,
+  select,
+  selectionOf,
+  widthOf,
 } from 'platejs';
-import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
+import {
+  focusEditor,
+  getEditableElement,
+  isComposingKeyEvent,
+  isHotkey,
+  resolveDOMNode,
+} from 'platejs/dom';
 import {
   type Editor,
   type EditorElementProps,
   EditorElement,
   useEditor,
   useEditorReadOnly,
-  useElement,
   useForeignSurface,
   nodeView,
 } from 'platejs/react';
@@ -103,27 +104,28 @@ function readParseError(latex: string, options: KatexOptions) {
   }
 }
 
+function rangeIntersectsNode(editor: Editor, key: NodeKey): boolean {
+  const range = rangeOf(selectionOf(editor));
+  const block = range ? elementOf(editor, key) : null;
+  if (!range || !block) return false;
+  const sel = ends(range);
+  return (
+    sel.root === block.root &&
+    sel.to >= block.at &&
+    sel.from <= block.at + widthOf(editor.state, block.node)
+  );
+}
+
 function isTextSelectedOnMount(
   editor: Editor,
-  element: Parameters<typeof nodesPath>[1],
+  key: NodeKey,
   collapsedOnly = false
 ) {
-  // Undo and redo restore a selection the user did not move into an equation, so
-  // it must not open the equation's input and take focus from the editor.
-  if (lastCommitGet(editor)?.tags.includes('historic')) return false;
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return false;
+  if (collapsedOnly && !isCollapsed(range)) return false;
 
-  const selection = selectionGet(editor);
-
-  if (!selection || isNodeSelection(selection) || isGridSelection(selection)) {
-    return false;
-  }
-  if (collapsedOnly && !selectionIsCollapsed(editor)) {
-    return false;
-  }
-
-  const path = nodesPath(editor, element);
-
-  return path ? selectionIntersects(editor, path) : false;
+  return rangeIntersectsNode(editor, key);
 }
 
 type EquationEnterEntry = {
@@ -163,19 +165,27 @@ function registerEquationEnter(
       const onKeyDown = (event: KeyboardEvent) => {
         if (isComposingKeyEvent(event) || !isHotkey('enter', event)) return;
 
-        const selection = selectionGet(editor);
+        const selection = selectionOf(editor);
 
-        if (!selection || isGridSelection(selection)) return;
+        if (!selection || selection.kind === 'grid') return;
 
         let targetKey: NodeKey | null = null;
 
-        if (isNodeSelection(selection)) {
-          if (selection.paths.length !== 1) return;
+        if (selection.kind === 'node') {
+          if (selection.keys.length !== 1) return;
 
-          targetKey = editor.key(selection.paths[0]);
-        } else if (selectionIsCollapsed(editor)) {
-          const above = nodesAbove(editor, { type: EquationPlugin });
-          targetKey = above ? editor.key(above[0]) : null;
+          targetKey = selection.keys[0] ?? null;
+        } else {
+          const range = rangeOf(selection);
+          if (range && isCollapsed(range)) {
+            const eqType = pluginElementType(editor, EquationPlugin);
+            const above = findAbove(
+              editor,
+              (node) => node.type === eqType,
+              range.anchor
+            );
+            targetKey = above?.key ?? null;
+          }
         }
 
         if (!targetKey) return;
@@ -207,7 +217,6 @@ function registerEquationEnter(
 }
 
 type InlineEquationSelectionEntry = {
-  element: EditorElementProps<typeof InlineEquationPlugin>['element'];
   onCollapsedSelect: (byUser: boolean) => void;
   onDeselect: () => void;
 };
@@ -225,16 +234,10 @@ const inlineEquationSelectionHubs = new WeakMap<
   InlineEquationSelectionHub
 >();
 
-function suppressInlineEquationDragOpen(
-  editor: Editor,
-  element: EditorElementProps<typeof InlineEquationPlugin>['element']
-) {
+function suppressInlineEquationDragOpen(editor: Editor, key: NodeKey) {
   const hub = inlineEquationSelectionHubs.get(editor);
-  const entry = nodesGet(editor, element);
 
-  if (!hub || !entry) return;
-
-  const key = editor.key(entry[0]);
+  if (!hub) return;
 
   hub.dragSuppressKey = key;
   if (hub.dragSuppressTimer !== null) {
@@ -266,30 +269,31 @@ function registerInlineEquationSelection(
 
   hub.entries.set(key, entry);
 
-  if (isTextSelectedOnMount(editor, entry.element, false)) {
+  if (isTextSelectedOnMount(editor, key, false)) {
     hub.selectedKeys.add(key);
   }
 
   if (!hub.stopCommit) {
     const currentHub = hub;
-    currentHub.stopCommit = editor.subscribeCommit((commit) => {
+    currentHub.stopCommit = editor.subscribe((receipt) => {
       if (
-        !commit.changed.has('selection') &&
-        !commit.changed.has('structure')
+        receipt.before.selection === receipt.after.selection &&
+        receipt.dirty.length === 0
       ) {
         return;
       }
 
-      const selection = selectionGet(editor);
-      const isTextSelection =
-        !!selection &&
-        !isNodeSelection(selection) &&
-        !isGridSelection(selection);
-      const isCollapsed = isTextSelection && selectionIsCollapsed(editor);
+      const range = rangeOf(selectionOf(editor));
+      const collapsed = Boolean(range && isCollapsed(range));
 
-      if (isCollapsed) {
-        const above = nodesAbove(editor, { type: InlineEquationPlugin });
-        const activeKey = above ? editor.key(above[0]) : null;
+      if (range && collapsed) {
+        const inlineType = pluginElementType(editor, InlineEquationPlugin);
+        const above = findAbove(
+          editor,
+          (node) => node.type === inlineType,
+          range.anchor
+        );
+        const activeKey = above?.key ?? null;
 
         if (!activeKey && currentHub.selectedKeys.size === 0) return;
 
@@ -307,13 +311,13 @@ function registerInlineEquationSelection(
           } else {
             currentHub.entries
               .get(activeKey)
-              ?.onCollapsedSelect(!commit.tags.includes('historic'));
+              ?.onCollapsedSelect(!receipt.change.tags.includes('historic'));
           }
         }
         return;
       }
 
-      if (!isTextSelection) {
+      if (!range) {
         if (currentHub.selectedKeys.size === 0) return;
 
         const previous = [...currentHub.selectedKeys];
@@ -325,9 +329,8 @@ function registerInlineEquationSelection(
       }
 
       const nextSelected = new Set<NodeKey>();
-      for (const [candidateKey, candidate] of currentHub.entries) {
-        const path = nodesPath(editor, candidate.element);
-        if (path && selectionIntersects(editor, path)) {
+      for (const candidateKey of currentHub.entries.keys()) {
+        if (rangeIntersectsNode(editor, candidateKey)) {
           nextSelected.add(candidateKey);
         }
       }
@@ -356,26 +359,26 @@ function registerInlineEquationSelection(
 // The draft lives above the popover so the equation previews it while the
 // document keeps its stored source until a commit.
 function useEquationPopover({
+  element,
   isInline,
+  key,
   open,
   setOpen,
 }: {
+  element: EquationElementNode | InlineEquationElementNode;
   isInline: boolean;
+  key: NodeKey;
   open: boolean;
   setOpen: (open: boolean) => void;
 }) {
   const editor = useEditor();
-  const plugin = isInline ? InlineEquationPlugin : EquationPlugin;
-  const element = useElement(plugin);
-  const key = editor.key(element);
   const {
     attach: surfaceAttach,
     exit: exitSurface,
     surfaceProps,
   } = useForeignSurface({
-    at: element,
-    exitOnEscape: open ? false : isInline ? 'forward' : 'block',
-    undo: { focusPolicy: 'restore-root', mode: 'host' },
+    exitOnEscape: open ? false : isInline ? 'after' : 'block',
+    undo: 'host',
   });
   const [state, setState] = React.useState({
     open,
@@ -397,24 +400,23 @@ function useEquationPopover({
     if (open) settledRef.current = false;
   }, [open]);
 
-  const isWritable = () => !editor.state.readOnly;
+  const isWritable = () => !editor.readOnly;
 
   const save = () => {
-    const current = nodesGet(editor, key);
+    const current = elementOf(editor, key);
 
     if (
       current &&
-      isElementNode(current[0]) &&
-      current[0].type === element.type &&
-      current[0].latex === element.latex &&
+      current.node.type === element.type &&
+      current.node.latex === element.latex &&
       draft !== element.latex &&
       isWritable()
     ) {
-      editor.update({ history: 'new-batch' }, (tx) => {
+      editor.update((tx) => {
         if (isInline) {
-          inlineEquationSet(tx, { latex: draft }, { at: current[1] });
+          inlineEquationSet(tx, { latex: draft }, { at: key });
         } else {
-          equationSet(tx, { latex: draft }, { at: current[1] });
+          equationSet(tx, { latex: draft }, { at: key });
         }
       });
     }
@@ -426,16 +428,13 @@ function useEquationPopover({
     // Move the selection before saving: undoing the save restores the
     // selection from before it, and a caret inside an inline equation would
     // reopen its input.
-    const exited = exitSurface(
-      isInline ? (direction === 'before' ? 'backward' : 'forward') : 'block'
-    );
+    exitSurface(isInline ? direction : 'block');
     if (commit) save();
-    if (!exited) focusEditor(editor);
   };
 
   // Arrow keys leave toward the visual edge, so right-to-left text swaps sides.
   const leave = (edge: 'left' | 'right') => {
-    const node = resolveDOMNode(editor, element);
+    const node = resolveDOMNode(editor, key);
     const rtl = !!node && getComputedStyle(node).direction === 'rtl';
 
     close(true, (edge === 'left') === rtl ? 'after' : 'before');
@@ -445,29 +444,24 @@ function useEquationPopover({
     settledRef.current = true;
     setOpen(false);
     if (isWritable()) {
-      const point = isInline ? pointsBefore(editor, element) : null;
-
-      if (point) {
-        editor.update((tx) => {
-          selectionSet(tx, point);
-        });
-      }
-      // Removing alone would drop the caret into a neighbor; the empty block
-      // equation turns into an empty default block holding the caret instead.
       editor.update((tx) => {
-        const path = nodesGet(tx, key)?.[1];
-
-        if (!path) return;
-        if (!isInline) {
-          const block = tx.schema.createDefaultChild({
-            at: pathNext(path),
-          });
-
-          if (isElementNode(block)) {
-            blocksInsert(tx, block, { after: key, select: true });
-          }
+        const block = elementOf(tx, key);
+        if (!block) return;
+        if (isInline) {
+          select(tx, point(block.at, block.root));
+          removeNode(tx, key);
+        } else {
+          const { at } = block;
+          const { root } = block;
+          insertBlocks(
+            tx,
+            [{ children: [{ text: '' }], type: 'paragraph' }],
+            key,
+            'after'
+          );
+          removeNode(tx, key);
+          select(tx, point(at + 1, root));
         }
-        nodesRemove(tx, { at: key });
       });
     }
     focusEditor(editor);
@@ -495,15 +489,15 @@ function useEquationPopover({
 }
 
 export function EquationElement(
-  props: EditorElementProps<typeof EquationPlugin> & {
+  props: EditorElementProps<EquationElementNode> & {
     lineBreakBadge?: React.ReactNode;
   }
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const { element, lineBreakBadge } = props;
+  const { element, lineBreakBadge, nodeKey } = props;
   const [open, setOpen] = React.useState(
-    () => !readOnly && isTextSelectedOnMount(editor, element)
+    () => !readOnly && isTextSelectedOnMount(editor, nodeKey)
   );
   if (readOnly && open) {
     setOpen(false);
@@ -518,7 +512,13 @@ export function EquationElement(
     setDraft,
     surfaceAttach,
     surfaceProps,
-  } = useEquationPopover({ isInline: false, open: isOpen, setOpen });
+  } = useEquationPopover({
+    element,
+    isInline: false,
+    key: nodeKey,
+    open: isOpen,
+    setOpen,
+  });
   const [katexElement, setKatexElement] =
     React.useState<HTMLSpanElement | null>(null);
   const latex = isOpen ? draft : element.latex;
@@ -532,17 +532,15 @@ export function EquationElement(
 
   useEquation({ katexElement, latex, options: BLOCK_KATEX_OPTIONS });
 
-  React.useEffect(() => {
-    const entry = nodesGet(editor, element);
-
-    if (!entry) return undefined;
-
-    return registerEquationEnter(editor, editor.key(entry[0]), {
-      isOpen: () => openRef.current,
-      isReadOnly: () => readOnlyRef.current,
-      open: () => setOpen(true),
-    });
-  }, [editor, element]);
+  React.useEffect(
+    () =>
+      registerEquationEnter(editor, nodeKey, {
+        isOpen: () => openRef.current,
+        isReadOnly: () => readOnlyRef.current,
+        open: () => setOpen(true),
+      }),
+    [editor, nodeKey]
+  );
 
   const content = (
     <>
@@ -617,15 +615,15 @@ export function EquationElement(
 }
 
 export function InlineEquationElement(
-  props: EditorElementProps<typeof InlineEquationPlugin>
+  props: EditorElementProps<InlineEquationElementNode>
 ) {
-  const { element } = props;
+  const { element, nodeKey } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [katexElement, setKatexElement] =
     React.useState<HTMLSpanElement | null>(null);
   const [open, setOpen] = React.useState(
-    () => !readOnly && isTextSelectedOnMount(editor, element, true)
+    () => !readOnly && isTextSelectedOnMount(editor, nodeKey, true)
   );
   if (readOnly && open) {
     setOpen(false);
@@ -648,24 +646,27 @@ export function InlineEquationElement(
     setDraft,
     surfaceAttach,
     surfaceProps,
-  } = useEquationPopover({ isInline: true, open: isOpen, setOpen });
+  } = useEquationPopover({
+    element,
+    isInline: true,
+    key: nodeKey,
+    open: isOpen,
+    setOpen,
+  });
   const latex = isOpen ? draft : element.latex;
 
   useEquation({ katexElement, latex, options: INLINE_KATEX_OPTIONS });
 
-  React.useEffect(() => {
-    const entry = nodesGet(editor, element);
-
-    if (!entry) return undefined;
-
-    return registerInlineEquationSelection(editor, editor.key(entry[0]), {
-      element,
-      onCollapsedSelect: (byUser) => {
-        if (byUser && !readOnlyRef.current) setOpen(true);
-      },
-      onDeselect: () => setOpen(false),
-    });
-  }, [editor, element]);
+  React.useEffect(
+    () =>
+      registerInlineEquationSelection(editor, nodeKey, {
+        onCollapsedSelect: (byUser) => {
+          if (byUser && !readOnlyRef.current) setOpen(true);
+        },
+        onDeselect: () => setOpen(false),
+      }),
+    [editor, nodeKey]
+  );
 
   const content = (
     <>
@@ -686,11 +687,8 @@ export function InlineEquationElement(
   return (
     <EditorElement
       {...props}
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-        draggable: !readOnly && !isOpen,
-      }}
+      contentEditable={false}
+      draggable={!readOnly && !isOpen}
       className="group/selected mx-1 inline-block rounded-sm select-none"
     >
       {readOnly ? (
@@ -721,7 +719,7 @@ export function InlineEquationElement(
                 'h-6 group-data-[editor-selection-mode~=text]/selected:after:bg-editor-primary/15',
                 inlineSuggestionVariants({ on: 'parent' }),
                 latex.length > 0 &&
-                  '[[data-editor-authored-kind~=delete]>&]:before:pointer-events-none [[data-editor-authored-kind~=delete]>&]:before:absolute [[data-editor-authored-kind~=delete]>&]:before:inset-x-0 [[data-editor-authored-kind~=delete]>&]:before:top-1/2 [[data-editor-authored-kind~=delete]>&]:before:z-2 [[data-editor-authored-kind~=delete]>&]:before:h-px [[data-editor-authored-kind~=delete]>&]:before:-translate-y-1/2 [[data-editor-authored-kind~=delete]>&]:before:bg-current [[data-editor-authored-kind~=delete]>&]:before:content-[""]',
+                  '[[data-suggestion-kind~=delete]>&]:before:pointer-events-none [[data-suggestion-kind~=delete]>&]:before:absolute [[data-suggestion-kind~=delete]>&]:before:inset-x-0 [[data-suggestion-kind~=delete]>&]:before:top-1/2 [[data-suggestion-kind~=delete]>&]:before:z-2 [[data-suggestion-kind~=delete]>&]:before:h-px [[data-suggestion-kind~=delete]>&]:before:-translate-y-1/2 [[data-suggestion-kind~=delete]>&]:before:bg-current [[data-suggestion-kind~=delete]>&]:before:content-[""]',
                 latex.length > 0 && isOpen && 'after:bg-editor-primary/15',
                 latex.length === 0 &&
                   'text-muted-foreground after:bg-muted-foreground/10'
@@ -737,16 +735,20 @@ export function InlineEquationElement(
                 event.preventDefault();
                 setOpen(true);
               }}
-              onDragStart={() => {
+              onDragStart={(event) => {
                 draggedRef.current = true;
-                suppressInlineEquationDragOpen(editor, element);
+                suppressInlineEquationDragOpen(editor, nodeKey);
+                event.dataTransfer?.setData(
+                  'application/x-editor-drag-session',
+                  JSON.stringify({ key: nodeKey })
+                );
                 setOpen(false);
               }}
               onPointerDown={() => {
                 openAtPointerDownRef.current = isOpen;
                 draggedRef.current = false;
                 if (!isOpen) {
-                  suppressInlineEquationDragOpen(editor, element);
+                  suppressInlineEquationDragOpen(editor, nodeKey);
                 }
               }}
               type="button"
@@ -848,7 +850,12 @@ function EquationPopoverContent({
           value={draft}
           onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (isComposingKeyEvent(event)) return;
+            if (
+              isComposingKeyEvent(event.nativeEvent) ||
+              isComposingKeyEvent(event)
+            ) {
+              return;
+            }
             if (isHotkey('enter', event)) {
               event.preventDefault();
               onClose(true);
@@ -908,7 +915,6 @@ export const MathKit = [
   }),
   nodeView({
     component: InlineEquationElement,
-    hydrate: 'eager',
     type: InlineEquationPlugin.key,
   }),
   EquationPlugin.configure({
@@ -916,7 +922,6 @@ export const MathKit = [
   }),
   nodeView({
     component: EquationElement,
-    hydrate: 'eager',
     type: EquationPlugin.key,
   }),
 ];

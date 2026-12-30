@@ -1,27 +1,29 @@
 import type {
-  Commit,
-  Descendant,
   Editor,
-  EditorJsonValue,
   ElementNode,
+  Json,
+  NodeJSON,
   NodeKey,
-  Path,
-  Range,
+  Receipt,
+  Span,
   Transaction,
 } from '../core';
+
+/** Tree index path used by stateless node diagnostics. */
+export type DiagnosticPath = readonly number[];
 
 /** Simple path-bound diagnostic returned by stateless node rules. */
 export interface DocumentDiagnostic {
   readonly code: string;
   readonly message: string;
-  readonly path: Path;
+  readonly path: DiagnosticPath;
   readonly severity: 'error' | 'info' | 'warning';
 }
 
 /** Stateless rule inspecting a single node and path to emit diagnostics. */
 export type DiagnosticRule = (
-  node: Descendant,
-  path: Path
+  node: NodeJSON,
+  path: DiagnosticPath
 ) => readonly DocumentDiagnostic[];
 
 /** Severity level categorizing a diagnostic entry. */
@@ -31,7 +33,7 @@ export type DiagnosticSeverity = 'error' | 'hint' | 'info' | 'warning';
 export type DiagnosticTag = 'deprecated' | 'unnecessary';
 
 /** JSON-serializable metadata map attached to a diagnostic. */
-export type DiagnosticJsonObject = Readonly<Record<string, EditorJsonValue>>;
+export type DiagnosticJsonObject = Readonly<Record<string, Json>>;
 
 /** Text quote with optional surrounding context used to relocate diagnostics. */
 export type DiagnosticTextQuoteAnchor = Readonly<{
@@ -58,7 +60,7 @@ export type DiagnosticBlockTextTarget = Readonly<{
 export type DiagnosticRangeTarget = Readonly<{
   kind: 'range';
   quote?: DiagnosticTextQuoteAnchor;
-  range: Range;
+  range: Span;
   root?: string;
 }>;
 
@@ -74,21 +76,21 @@ export type DiagnosticNodeTarget =
       blockKey: NodeKey;
       kind: 'node';
       nodeId?: string;
-      path?: Path;
+      path?: DiagnosticPath;
       root?: string;
     }>
   | Readonly<{
       blockKey?: NodeKey;
       kind: 'node';
       nodeId: string;
-      path?: Path;
+      path?: DiagnosticPath;
       root?: string;
     }>
   | Readonly<{
       blockKey?: NodeKey;
       kind: 'node';
       nodeId?: string;
-      path: Path;
+      path: DiagnosticPath;
       root?: string;
     }>;
 
@@ -124,7 +126,7 @@ export type ResolvedDiagnosticTarget =
       blockKey?: NodeKey;
       distance?: number;
       kind: 'range';
-      range: Range;
+      range: Span;
       root?: string;
       status: 'exact' | 'fuzzy';
       verifiedLive: boolean;
@@ -132,7 +134,7 @@ export type ResolvedDiagnosticTarget =
   | Readonly<{
       blockKey?: NodeKey;
       kind: 'node';
-      path: Path;
+      path: DiagnosticPath;
       root?: string;
       status: 'exact';
       verifiedLive: boolean;
@@ -223,8 +225,8 @@ export type Diagnostic = Readonly<{
   matchedText?: string;
   message: string;
   owner: string;
-  path?: Path;
-  range?: Range;
+  path?: DiagnosticPath;
+  range?: Span;
   severity: DiagnosticSeverity;
   source?: string;
   tags?: readonly DiagnosticTag[];
@@ -337,7 +339,7 @@ export type BlockAnalyzerContext = Readonly<{
   blockKey: NodeKey;
   docId: string;
   editor: Editor;
-  path: Path;
+  path: DiagnosticPath;
   root?: string;
   signal: AbortSignal;
   text: string;
@@ -345,7 +347,7 @@ export type BlockAnalyzerContext = Readonly<{
 
 /** Context passed to a document-scoped diagnostic analyzer. */
 export type DocumentAnalyzerContext = Readonly<{
-  changed?: Commit['changed'];
+  receipt?: Receipt;
   dirtyBlockKeys: readonly NodeKey[];
   docId: string;
   editor: Editor;
@@ -493,13 +495,13 @@ export interface DiagnosticsController {
   readonly dispose: () => void;
   readonly docId: () => string;
   readonly getDiagnostics: () => readonly Diagnostic[];
-  readonly handleCommit: (commit: Commit) => void;
+  readonly handleCommit: (receipt: Receipt) => void;
   readonly moveInTx: (
     editor: Editor,
     tx: Transaction,
     delta: -1 | 1
   ) => boolean;
-  readonly range: (id: string) => Range | null;
+  readonly range: (id: string) => Span | null;
   readonly registerAnalyzer: (
     source: string,
     analyzer: DiagnosticAnalyzer

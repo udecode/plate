@@ -1,12 +1,20 @@
-import type { Editor, NodeKey } from '../../../core';
-import { nodesGet, pointsEnd } from '../../../core';
-import { setRuntimeStyle } from '../../../dom/dom-tree';
-import { subscribeEditableDomMutations } from '../../../dom/observer';
+import {
+  type Editor,
+  elementOf,
+  type NodeKey,
+  point,
+  select,
+} from '../../../core';
 import {
   computeTableRowSpanGroups,
   type FlowSolverResult,
 } from '../../../pagination/solver';
-import { findOwnedTable, isVirtualSpacerElement } from './dom-helpers';
+import {
+  findOwnedTable,
+  isVirtualSpacerElement,
+  setRuntimeStyle,
+  subscribeEditableDomMutations,
+} from './dom-helpers';
 import type { DesiredTableMirrors, MeasuredTableMeta } from './types';
 
 const MIRROR_STRIPPED_ATTRS = [
@@ -520,7 +528,7 @@ export function createTableHeaderMirrorManager(
       // native-override: continuation header mirror is non-editable view chrome so primary click routes selection to the real first-page header cell instead of placing a broken caret
       event.preventDefault();
       event.stopPropagation();
-      if (!editor || editor.state.readOnly) return;
+      if (!editor || editor.readOnly) return;
       const src = mirrorSource.get(mirrorTr);
       if (!src?.isConnected) return;
       const mirrorCell =
@@ -537,12 +545,11 @@ export function createTableHeaderMirrorManager(
             );
       const key = sourceCell?.getAttribute('data-editor-node-key');
       if (!key || !sourceCell) return;
-      const entry = nodesGet(editor, key as unknown as NodeKey);
-      const endPoint = entry ? pointsEnd(editor, entry[1]) : null;
-      if (endPoint) {
-        editor.tx((tx) =>
-          tx.setSelection({ anchor: endPoint, focus: endPoint, kind: 'text' })
-        );
+      const block = elementOf(editor, key as unknown as NodeKey);
+      if (block) {
+        editor.update((tx) => select(tx, point(block.end, block.root)), {
+          save: false,
+        });
       }
       editable.focus();
       sourceCell.scrollIntoView?.({ block: 'nearest' });

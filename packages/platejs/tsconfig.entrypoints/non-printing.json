@@ -12,7 +12,6 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/non-printing.tsbuildinfo"
   },
   "exclude": [
-    "../src/features/non-printing/react/NonPrintingPlugin.spec.*",
     "../src/features/non-printing/react/index.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",

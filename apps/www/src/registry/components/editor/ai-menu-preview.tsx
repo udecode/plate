@@ -2,20 +2,11 @@
 
 import { cn } from 'cn';
 import { SquareIcon } from 'lucide-react';
-import {
-  type BasePluginInput,
-  isTextNode,
-  nodeLast,
-  scrollEditor,
-} from 'platejs';
+import { isElementNode, isTextNode, type NodeJSON, type Plugin } from 'platejs';
 import { type AIDiffSegment, computeAIDraftDiff } from 'platejs/ai';
 import { AIPlugin, aiStop, aiToggleShowChanges } from 'platejs/ai/react';
-import {
-  type Editor,
-  useEditor,
-  useIsomorphicLayoutEffect,
-  usePluginStore,
-} from 'platejs/react';
+import { getEditableElement } from 'platejs/dom';
+import { type Editor, useEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -28,6 +19,9 @@ import {
 } from '@/registry/components/editor/use-chat';
 
 import { EditorStatic } from './editor-shell';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 const DEFAULT_AI_PREVIEW_PRESENTATION = [
   ...BaseBasicBlocksKit,
@@ -63,11 +57,25 @@ const isScrollableOverflowY = (el: HTMLElement | null): boolean => {
   );
 };
 
+const lastLeafEntry = (
+  nodes: readonly NodeJSON[],
+  prefix: readonly number[] = []
+): readonly [NodeJSON, readonly number[]] | null => {
+  if (nodes.length === 0) return null;
+  const index = nodes.length - 1;
+  const node = nodes[index];
+  const path = [...prefix, index];
+  if (isElementNode(node) && node.children.length > 0) {
+    return lastLeafEntry(node.children, path) ?? [node, path];
+  }
+  return [node, path];
+};
+
 const resolveAiScrollElement = (
   editor: Editor,
   draft: HTMLElement
 ): HTMLElement | null => {
-  const candidate = scrollEditor(editor);
+  const candidate = getEditableElement(editor);
   if (candidate && isScrollableOverflowY(candidate)) return candidate;
 
   let node = draft.parentElement;
@@ -214,7 +222,7 @@ function AIDiffText({
 export function AIChatEditor({
   presentation,
 }: {
-  presentation?: readonly BasePluginInput[];
+  presentation?: readonly Plugin[];
 } = {}) {
   const editor = useEditor();
   const draftRef = React.useRef<HTMLDivElement>(null);
@@ -230,9 +238,7 @@ export function AIChatEditor({
   const activeDraftNodes = streaming ? deferredDraftNodes : draftNodes;
   const previewPresentation = presentation ?? DEFAULT_AI_PREVIEW_PRESENTATION;
   const hasDraft = activeDraftNodes.length > 0;
-  const lastEntry = hasDraft
-    ? nodeLast({ children: activeDraftNodes, type: '' }, [])
-    : null;
+  const lastEntry = hasDraft ? lastLeafEntry(activeDraftNodes) : null;
   const lastNode = lastEntry?.[0] ?? null;
   const lastPathKey =
     lastEntry && isTextNode(lastNode) && lastNode.text.length > 0

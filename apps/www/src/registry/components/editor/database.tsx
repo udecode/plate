@@ -2,32 +2,35 @@
 
 import { ArrowUpRightIcon, DatabaseIcon, SearchIcon } from 'lucide-react';
 import {
-  focusEditor,
-  nodesEntries,
-  nodesSet,
-  pointsStart,
-  selectionSet,
+  elementOf,
   getPluginStore,
+  point,
+  select,
+  setProps,
+  span,
 } from 'platejs';
-import {
-  type DatabaseSummary,
-  type GridCell,
-  isDatabaseHistoryEntry,
+import type {
+  DatabaseElementNode,
+  DatabaseSummary,
+  GridCell,
 } from 'platejs/database';
-import { DatabasePlugin, useDatabaseView } from 'platejs/database/react';
-import { isComposingKeyEvent } from 'platejs/dom';
+import {
+  DatabasePlugin,
+  type DatabasePluginState,
+  useDatabaseView,
+} from 'platejs/database/react';
+import { focusEditor, isComposingKeyEvent } from 'platejs/dom';
 import {
   EditorElement,
   type EditorElementProps,
   useEditor,
   useEditorReadOnly,
   useForeignSurface,
-  usePath,
+  useNodeKey,
   usePluginStore,
   nodeView,
 } from 'platejs/react';
 import { useEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
 
@@ -157,15 +160,23 @@ const MESSAGES = {
 };
 
 export function DatabaseElement(
-  props: EditorElementProps<typeof DatabasePlugin>
+  props: EditorElementProps<DatabaseElementNode>
 ) {
-  const useDatabase = usePluginStore(DatabasePlugin, 'useDatabase');
+  const useDatabase = usePluginStore(
+    DatabasePlugin,
+    (state) => (state as unknown as DatabasePluginState).useDatabase
+  );
+  const { databaseId } = props.element;
+  const { viewId } = props.element;
   const data = useDatabase(props.element.databaseId);
-  const useDatabaseList = usePluginStore(DatabasePlugin, 'useDatabaseList');
+  const useDatabaseList = usePluginStore(
+    DatabasePlugin,
+    (state) => (state as unknown as DatabasePluginState).useDatabaseList
+  );
   const databases = useDatabaseList();
   const readOnly = useEditorReadOnly();
   const editor = useEditor();
-  const path = usePath();
+  const nodeKey = useNodeKey();
   const boundary = useRef<HTMLDivElement>(null);
   const [toolbarOpen, setToolbarOpen] = useState(false);
   const [memory] = useState(() => {
@@ -179,7 +190,10 @@ export function DatabaseElement(
     };
   });
   const entering =
-    usePluginStore(DatabasePlugin, 'entering') === editor.key(props.element);
+    usePluginStore(
+      DatabasePlugin,
+      (state) => (state as unknown as DatabasePluginState).entering
+    ) === nodeKey;
 
   const {
     activeGroupBy,
@@ -205,7 +219,7 @@ export function DatabaseElement(
     viewRows,
   } = useDatabaseView({
     data,
-    elementViewId: props.element.viewId,
+    elementViewId: viewId,
   });
 
   useEffect(() => {
@@ -259,11 +273,12 @@ export function DatabaseElement(
     }
     if (readOnly) return false;
 
-    const point = path && pointsStart(editor, path);
+    const el = nodeKey ? elementOf(editor, nodeKey) : null;
+    const pt = el ? point(el.at, el.root) : null;
 
-    if (point) {
+    if (pt) {
       editor.update((tx) => {
-        selectionSet(tx, { anchor: point, focus: point });
+        select(tx, span(pt.pos, pt.pos, pt.root));
       });
       focusEditor(editor);
     }
@@ -272,31 +287,30 @@ export function DatabaseElement(
   };
 
   const isPage = data.status === 'ready' && Boolean(data.isPage);
-  const isPendingLink = props.element.databaseId === '';
+  const isPendingLink = databaseId === '';
   const isSecondaryEmbed = (() => {
-    if (isPendingLink || !path) return false;
-    const first = nodesEntries(editor, {
-      match: (candidate) =>
-        'type' in candidate &&
-        candidate.type === props.element.type &&
-        'databaseId' in candidate &&
-        candidate.databaseId === props.element.databaseId,
-      voids: true,
-    }).next().value;
-
-    return first ? first[0] !== props.element : false;
+    if (isPendingLink || !nodeKey) return false;
+    for (const [key] of editor.doc.nodes(span(0, editor.doc.size()))) {
+      const candidate = elementOf(editor, key)?.node;
+      if (
+        candidate?.type === props.element.type &&
+        candidate.databaseId === databaseId
+      ) {
+        return key !== nodeKey;
+      }
+    }
+    return false;
   })();
   const isLinked =
     data.status === 'ready' && Boolean(data.isLinked || isSecondaryEmbed);
   const linkSource = (database: DatabaseSummary) => {
-    if (!path) return;
+    if (!nodeKey) return;
 
     editor.update((tx) =>
-      nodesSet(
-        tx,
-        { databaseId: database.id, viewId: database.views[0]?.id },
-        { at: path }
-      )
+      setProps(tx, nodeKey, {
+        databaseId: database.id,
+        viewId: database.views[0]?.id,
+      })
     );
   };
   const hasFilterOrSort =
@@ -315,42 +329,18 @@ export function DatabaseElement(
     !toolbarOpen;
 
   const foreignSurface = useForeignSurface({
-    at: path,
     exitOnEscape: 'block',
     onExit: (direction) => {
       if (readOnly) return true;
       return leave(
         direction === 'block'
           ? 'block'
-          : direction === 'backward'
+          : direction === 'before'
             ? 'previous'
             : 'next'
       );
     },
-    undo:
-      readOnly || !edit
-        ? {
-            mode: 'local',
-            redo: () => true,
-            undo: () => true,
-          }
-        : {
-            focusPolicy: 'preserve',
-            matchTopEntry: (entry) =>
-              isDatabaseHistoryEntry(entry, props.element.databaseId),
-            mode: 'host',
-            onBlocked: (direction, reason) => {
-              if (reason === 'busy') {
-                toast.error('Still saving the last change.');
-              } else if (reason === 'outside-scope') {
-                toast.error(
-                  direction === 'redo'
-                    ? 'The next redo is outside this database. Redo it from the page.'
-                    : 'The last change was outside this database. Undo it from the page.'
-                );
-              }
-            },
-          },
+    undo: readOnly || !edit ? 'local' : 'host',
   });
 
   return (
@@ -616,9 +606,7 @@ export function DatabaseElement(
           </>
         ) : (
           <p className="flex items-center gap-2 border-y border-border px-2 py-1.5 text-sm text-muted-foreground">
-            {data.status === 'ready'
-              ? MESSAGES.loading
-              : MESSAGES[data.status as keyof typeof MESSAGES]}
+            {data.status === 'ready' ? MESSAGES.loading : MESSAGES[data.status]}
             {data.status === 'error' && (
               <button
                 className="min-h-12 min-w-12 underline hover:text-foreground md:min-h-0 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:min-w-12"
@@ -640,7 +628,6 @@ export const DatabaseKit = [
   DatabasePlugin,
   nodeView({
     component: DatabaseElement,
-    hydrate: 'eager',
     type: DatabasePlugin.key,
   }),
 ];

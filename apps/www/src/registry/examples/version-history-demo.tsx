@@ -1,10 +1,11 @@
 'use client';
 
 import { CheckIcon, HistoryIcon, PencilLineIcon, XIcon } from 'lucide-react';
-import type { Editor, EditorDocumentValue } from 'platejs';
-import { focusEditor, schemaGet, undo, valueGet } from 'platejs';
+import type { DocumentJSON, Editor } from 'platejs';
+import { historyOf, valueOf } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { applyDiff, compare, type Comparison, prepareDiff } from 'platejs/diff';
+import { focusEditor } from 'platejs/dom';
 import {
   PlateView,
   EditorRoot,
@@ -46,7 +47,7 @@ type Revision = Readonly<{
   meta: string;
   summary: string;
   title: string;
-  value: EditorDocumentValue;
+  value: DocumentJSON;
 }>;
 /** The live document when `revision` is absent, else that revision's changes. */
 type View = Readonly<{ against?: number; revision?: number }>;
@@ -54,7 +55,7 @@ type View = Readonly<{ against?: number; revision?: number }>;
 type Notice = Readonly<{
   message: string;
   undoable?: boolean;
-  value: EditorDocumentValue;
+  value: DocumentJSON;
 }>;
 
 const previewPlugins = [...BasicNodesKit, AuthoredPlugin];
@@ -80,7 +81,7 @@ const spec: Readonly<Record<string, string>> = {
 
 const draft = (
   edits: Readonly<Record<string, string | null>>
-): EditorDocumentValue => ({
+): DocumentJSON => ({
   children: Object.entries(spec).flatMap(([id, source]) => {
     const line = id in edits ? edits[id] : source;
     if (!line) return [];
@@ -277,9 +278,10 @@ export default function VersionHistoryDemo() {
     initialValue: draft({}),
     plugins: BasicNodesKit,
   });
-  const schema = schemaGet(editor);
-  const current = useEditorSelector(editor, (live) => valueGet(live), {
+  const schema = editor.state.schema.nodes;
+  const current = useEditorSelector((live) => valueOf(live), {
     dependsOn: 'document',
+    editor,
   });
   const [revisions, setRevisions] = React.useState(savedRevisions);
   const [view, setView] = React.useState<View>({ revision: 2 });
@@ -287,11 +289,11 @@ export default function VersionHistoryDemo() {
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const [restored, setRestored] = React.useState<Readonly<{
     id: number;
-    value: EditorDocumentValue;
+    value: DocumentJSON;
   }> | null>(null);
   const [checked, setChecked] = React.useState<Readonly<{
-    after: EditorDocumentValue;
-    before: EditorDocumentValue;
+    after: DocumentJSON;
+    before: DocumentJSON;
     comparison: Comparison;
   }> | null>(null);
 
@@ -344,10 +346,10 @@ export default function VersionHistoryDemo() {
 
   const restore = async (
     revision: Revision,
-    target: EditorDocumentValue,
+    target: DocumentJSON,
     message: string
   ) => {
-    const live = valueGet(editor);
+    const live = valueOf(editor);
     const comparison = await compare({
       after: target,
       before: live,
@@ -356,7 +358,7 @@ export default function VersionHistoryDemo() {
     });
 
     // A double click compares twice; the first restore already landed.
-    if (valueGet(editor) !== live) return null;
+    if (valueOf(editor) !== live) return null;
 
     const prepared = prepareDiff({ comparison, editor, schema });
     const outcome =
@@ -369,7 +371,7 @@ export default function VersionHistoryDemo() {
       return 'Could not restore safely. Review the diff and try again.';
     }
 
-    const value = valueGet(editor);
+    const value = valueOf(editor);
 
     open({});
     setRestored({ id: revision.id, value });
@@ -384,7 +386,7 @@ export default function VersionHistoryDemo() {
       `Restored Revision ${revision.id}`
     );
 
-    if (error) setNotice({ message: error, value: valueGet(editor) });
+    if (error) setNotice({ message: error, value: valueOf(editor) });
   };
 
   const keepUnselected = (comparison: Comparison, ids: readonly string[]) => {
@@ -619,7 +621,7 @@ export default function VersionHistoryDemo() {
                     <Button
                       className="h-7"
                       onClick={() => {
-                        undo(editor);
+                        historyOf(editor)?.undo();
                         focusEditor(editor);
                       }}
                       size="xs"

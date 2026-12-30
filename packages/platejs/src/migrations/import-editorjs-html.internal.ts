@@ -1,5 +1,5 @@
 import { decodeHtmlEntities } from '../core/render-values';
-import type { Descendant } from '../core/types';
+import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
 import { customMarkFor } from './import-custom-mappers.internal';
 import { applyStandardMark } from './import-marks.internal';

@@ -1,9 +1,5 @@
-import {
-  type Descendant,
-  type DocumentValue,
-  cloneValue,
-  isElementNode,
-} from '../../core';
+import { type DocumentJSON, isElementNode, type NodeJSON } from '../../core';
+import { cloneValue } from '../value-utils.internal';
 import type {
   BlockIdSpanMap,
   RebindDocumentIdsOptions,
@@ -20,7 +16,7 @@ const isTextSourceSpan = (value: unknown): value is TextSourceSpan =>
   typeof value.endOffset === 'number';
 
 export const buildSpanMap = (
-  doc: DocumentValue,
+  doc: DocumentJSON,
   spans: RebindDocumentIdsOptions['nextSpans']
 ): BlockIdSpanMap => {
   const entries: Array<[string, TextSourceSpan]> = [];
@@ -39,9 +35,9 @@ export const buildSpanMap = (
 
 /** Ensures every element in a node array has a stable block ID. */
 export function rebindDocumentIds(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   idPrefix?: string
-): Descendant[];
+): NodeJSON[];
 
 /** Rebinds block IDs on a document according to options and returns the span map. */
 export function rebindDocumentIds(
@@ -49,16 +45,16 @@ export function rebindDocumentIds(
 ): RebindDocumentIdsResult;
 
 export function rebindDocumentIds(
-  nodesOrOptions: readonly Descendant[] | RebindDocumentIdsOptions,
+  nodesOrOptions: readonly NodeJSON[] | RebindDocumentIdsOptions,
   idPrefix = 'blk'
-): Descendant[] | RebindDocumentIdsResult {
+): NodeJSON[] | RebindDocumentIdsResult {
   const isOptions = 'nextDoc' in nodesOrOptions;
   const rawNext = isOptions ? nodesOrOptions.nextDoc : nodesOrOptions;
   const nodes = 'children' in rawNext ? rawNext.children : rawNext;
   const mintId = isOptions ? nodesOrOptions.mintId : undefined;
   const occupied = new Set<string>();
   let seq = 0;
-  const walk = (list: readonly Descendant[]): Descendant[] =>
+  const walk = (list: readonly NodeJSON[]): NodeJSON[] =>
     list.map((node, index) => {
       if (!isElementNode(node)) return cloneValue(node);
       seq += 1;

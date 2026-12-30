@@ -6,20 +6,20 @@ import {
 } from 'react';
 
 import {
-  decorationFacet,
-  type Descendant,
+  allBlocks,
+  definePlugin,
   type Editor,
   type ElementNode,
   hasPlugin,
   isElementNode,
+  isInline,
+  isTextblock,
   isTextNode,
-  type Path,
-  provide,
-  slotFacet,
+  type NodeJSON,
 } from '../../../core';
+import { resolveDOMNode } from '../../../dom';
 import {
   NonPrintingPlugin as CoreNonPrintingPlugin,
-  collectNonPrintingEntryDecorations,
   getNonPrintingBreakElementKind,
   getNonPrintingSessionStore,
   getNonPrintingViewStore,
@@ -28,12 +28,9 @@ import {
   nonPrintingToggle,
   resolveNonPrintingSymbols,
 } from '../../../features/non-printing';
-import {
-  type EditableSiblingProps,
-  useEditor,
-  useOptionalEditor,
-} from '../../../react/primitives';
-import { withReactExtensions } from '../../../react/react-facets';
+import { useOptionalEditor } from '../../../react/context';
+import { slotView } from '../../../react/elements';
+import type { SlotProps } from '../../../react/plate-view';
 
 export { nonPrintingIsEnabled, nonPrintingSetEnabled, nonPrintingToggle };
 
@@ -45,7 +42,7 @@ const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 function isBlockEmptyForPilcrow(node: ElementNode): boolean {
-  for (const child of node.children) {
+  for (const child of node.children ?? []) {
     if (isTextNode(child)) {
       if (child.text.length > 0) return false;
     } else if (isElementNode(child) && !isBlockEmptyForPilcrow(child)) {
@@ -79,10 +76,7 @@ function syncNonPrintingBlockWidgets(
   editor: Editor,
   enabled: boolean
 ): void {
-  const existingManaged = host.querySelectorAll(
-    `[${MANAGED_WIDGET_ATTR}="true"]`
-  );
-  for (const el of existingManaged) {
+  for (const el of host.querySelectorAll(`[${MANAGED_WIDGET_ATTR}="true"]`)) {
     el.remove();
   }
   if (!enabled) return;
@@ -92,15 +86,13 @@ function syncNonPrintingBlockWidgets(
     installed ? getNonPrintingSessionStore(editor).get('symbols') : undefined
   );
   const ownerDoc = host.ownerDocument;
-  const elements = host.querySelectorAll<HTMLElement>(
-    '[data-editor-node="element"]'
-  );
+  const { state } = editor;
 
-  for (const domEl of elements) {
-    const node = (domEl as HTMLElement & { readonly __edNode?: ElementNode })
-      .__edNode;
-    if (!node || !isElementNode(node)) continue;
-    if (editor.state.schema.isInline(node.type)) continue;
+  for (const block of allBlocks(state)) {
+    const node: NodeJSON = block.node;
+    if (!isElementNode(node) || isInline(state, node)) continue;
+    const domEl = resolveDOMNode(editor, block.key);
+    if (!domEl) continue;
 
     const breakEl = getNonPrintingBreakElementKind(node, symbols);
     if (breakEl) {
@@ -117,7 +109,7 @@ function syncNonPrintingBlockWidgets(
     }
 
     if (
-      (node as Readonly<Record<string, unknown>>).pageBreakBefore === true &&
+      node.pageBreakBefore === true &&
       !domEl.querySelector(
         '[data-editor-decoration-widget][data-non-printing="page-break"]'
       )
@@ -127,15 +119,9 @@ function syncNonPrintingBlockWidgets(
       );
     }
 
-    if (editor.state.schema.isVoid(node.type) || node.children.length === 0) {
+    if (state.schema.nodes[node.type]?.void || !isTextblock(state, node.type)) {
       continue;
     }
-
-    const hasBlockChild = node.children.some(
-      (child) =>
-        isElementNode(child) && !editor.state.schema.isInline(child.type)
-    );
-    if (hasBlockChild) continue;
 
     if (
       domEl.querySelector(
@@ -159,7 +145,6 @@ function syncNonPrintingBlockWidgets(
     pilcrow.style.pointerEvents = 'none';
 
     if (isBlockEmptyForPilcrow(node)) {
-      // The zero-width text host is replaced when inline decorations refresh.
       domEl.prepend(pilcrow);
     } else {
       domEl.append(pilcrow);
@@ -167,12 +152,11 @@ function syncNonPrintingBlockWidgets(
   }
 }
 
-function NonPrintingBlockWidgets({ editableRef }: EditableSiblingProps) {
-  const editor = useEditor();
+function NonPrintingBlockWidgets({ editor, mounted }: SlotProps) {
   const { enabled } = useNonPrinting();
 
   useIsomorphicLayoutEffect(() => {
-    const host = editableRef.current;
+    const host = mounted?.host;
     if (!host) return undefined;
 
     const sync = () => {
@@ -180,12 +164,11 @@ function NonPrintingBlockWidgets({ editableRef }: EditableSiblingProps) {
     };
 
     sync();
-
     if (!enabled) return undefined;
 
     const unsub = editor.subscribe(() => {
       queueMicrotask(() => {
-        if (editableRef.current === host) sync();
+        if (mounted?.host === host) sync();
       });
     });
 
@@ -193,75 +176,17 @@ function NonPrintingBlockWidgets({ editableRef }: EditableSiblingProps) {
       unsub();
       syncNonPrintingBlockWidgets(host, editor, false);
     };
-  }, [editableRef, editor, enabled]);
+  }, [editor, enabled, mounted]);
 
   return null;
 }
 
 /** React plugin for decorating non-printing characters such as spaces and line breaks. */
-export const NonPrintingPlugin =
-  /*#__PURE__*/
-  withReactExtensions(CoreNonPrintingPlugin, () => [
-    provide(decorationFacet, {
-      decorate: {
-        // NonPrintingBlockWidgets places break labels inside their blocks.
-        // The DOM block pass would also insert them as siblings.
-        kinds: ['mark'],
-        observe: ({
-          editor,
-          refresh,
-        }: {
-          readonly editor: Editor;
-          readonly refresh: (opts?: unknown) => void;
-        }) => {
-          const unsubView = getNonPrintingViewStore(editor).subscribe(() =>
-            refresh()
-          );
-          const unsubSession = getNonPrintingSessionStore(editor).subscribe(
-            () => refresh()
-          );
-          return () => {
-            unsubView();
-            unsubSession();
-          };
-        },
-        read: ({
-          editor,
-          entry,
-        }: {
-          readonly editor: Editor;
-          readonly entry: readonly [Descendant, Path];
-        }) => {
-          if (
-            !hasPlugin(editor, 'non_printing') ||
-            !nonPrintingIsEnabled(editor)
-          ) {
-            return [];
-          }
-          const symbols = resolveNonPrintingSymbols(
-            getNonPrintingSessionStore(editor).get('symbols')
-          );
-          const decorations = collectNonPrintingEntryDecorations(
-            editor,
-            entry,
-            symbols,
-            () => null
-          );
-          // NonPrintingBlockWidgets paints these without replacing the text DOM.
-          return isTextNode(entry[0])
-            ? decorations
-            : decorations.map(({ render: _render, ...widget }) => widget);
-        },
-        static: false,
-      },
-      pluginKey: CoreNonPrintingPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: NonPrintingBlockWidgets,
-      name: 'afterEditable',
-      pluginKey: CoreNonPrintingPlugin.key,
-    }),
-  ]);
+export const NonPrintingPlugin = definePlugin({
+  build: () => [slotView('afterEditable', NonPrintingBlockWidgets)],
+  key: CoreNonPrintingPlugin.key,
+  requires: [CoreNonPrintingPlugin],
+});
 
 /** State and toggle controls returned by the non-printing characters hook. */
 export type UseNonPrintingResult = Readonly<{

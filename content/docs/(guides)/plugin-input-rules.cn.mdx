@@ -24,8 +24,8 @@ description: 用于 Markdown 快捷方式、块围栏、自动链接和文本替
 
 所有权清晰地划分为三个层面：
 
-- **核心层。** 负责分发、选区辅助函数以及底层编写接口：`createMarkInputRule`、`createBlockFenceInputRule`、
-  `createTextSubstitutionInputRule`、`matchBlockStart`、`matchDelimitedInline`、
+- **核心层。** 负责分发、选区辅助函数以及底层编写接口：`createMarkInputRule`、`defineInputRule`、
+  `createTextSubstitutionInputRule`、`defineInputRule`、`defineInputRule`、
   `inputRuleVeto` 和 `defineInputRule`。
 - **功能包。** 负责语义规则族，例如 `HeadingRules`、
   `BlockquoteRules`、`CodeBlockRules`、`BulletedListRules`、`MathRules`、
@@ -57,7 +57,7 @@ description: 用于 Markdown 快捷方式、块围栏、自动链接和文本替
 使用您已经用于节点和标记的相同套件。每个套件都会在对应的插件上注册自己的 Markdown 规则，因此您无需手动连线：
 
 ```tsx showLineNumbers
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BasicBlocksKit } from '@/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/components/editor/basic-marks';
@@ -85,7 +85,7 @@ const editor = createEditor({
 `AutoformatKit` 是复制到您应用中的注册表代码，底层使用 `createTextSubstitutionInputRule`。您拥有这部分代码，并可以随时编辑其中的模式。
 
 ```tsx showLineNumbers
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { AutoformatKit } from '@/components/editor/autoformat';
 
@@ -116,7 +116,7 @@ const editor = createEditor({
 
 ```tsx showLineNumbers
 import { HeadingRules } from 'platejs';
-import { HeadingPlugin } from 'platejs/react';
+import { HeadingPlugin } from 'platejs';
 
 export const HeadingInputRulesKit = [
   HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
@@ -127,7 +127,7 @@ export const HeadingInputRulesKit = [
 
 ```tsx showLineNumbers
 import { BlockquoteRules } from 'platejs';
-import { BlockquotePlugin } from 'platejs/react';
+import { BlockquotePlugin } from 'platejs';
 
 export const BlockquoteInputRulesPlugin = BlockquotePlugin.configure({
   inputRules: [BlockquoteRules.markdown()],
@@ -138,7 +138,7 @@ export const BlockquoteInputRulesPlugin = BlockquotePlugin.configure({
 
 ```tsx showLineNumbers
 import { HorizontalRuleRules } from 'platejs';
-import { HorizontalRulePlugin } from 'platejs/react';
+import { HorizontalRulePlugin } from 'platejs';
 
 export const HorizontalRuleInputRulesPlugin = HorizontalRulePlugin.configure({
   inputRules: [HorizontalRuleRules.markdown()],
@@ -155,7 +155,7 @@ export const HorizontalRuleInputRulesPlugin = HorizontalRulePlugin.configure({
 
 ```tsx showLineNumbers
 import { BoldRules, ItalicRules } from 'platejs';
-import { BoldPlugin, ItalicPlugin } from 'platejs/react';
+import { BoldPlugin, ItalicPlugin } from 'platejs';
 
 export const BasicMarkInputRulesKit = [
   BoldPlugin.configure({
@@ -179,7 +179,7 @@ export const BasicMarkInputRulesKit = [
 
 ```tsx showLineNumbers
 import { BoldRules, MarkComboRules } from 'platejs';
-import { BoldPlugin } from 'platejs/react';
+import { BoldPlugin } from 'platejs';
 
 export const ComboInputRulesPlugin = BoldPlugin.configure({
   inputRules: [
@@ -209,7 +209,7 @@ import {
   HighlightPlugin,
   ScriptPlugin,
   StrikethroughPlugin,
-} from 'platejs/react';
+} from 'platejs';
 
 export const AdditionalMarkInputRulesKit = [
   CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
@@ -238,7 +238,7 @@ export const AdditionalMarkInputRulesKit = [
 
 ```tsx showLineNumbers
 import { CodeBlockRules } from 'platejs';
-import { CodeBlockPlugin } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
 
 export const FencedCodeBlockPlugin = CodeBlockPlugin.configure({
   inputRules: [
@@ -281,7 +281,7 @@ import {
   OrderedListRules,
   TaskListRules,
 } from 'platejs';
-import { ListPlugin } from 'platejs/react';
+import { ListPlugin } from 'platejs';
 
 export const ListInputRulesPlugin = ListPlugin.configure({
   inputRules: [
@@ -324,7 +324,7 @@ export const MathInputRulesKit = [
 
 ```tsx showLineNumbers
 import { LinkRules } from 'platejs';
-import { LinkPlugin } from 'platejs/react';
+import { LinkPlugin } from 'platejs';
 
 export const LinkInputRulesPlugin = LinkPlugin.configure({
   inputRules: [
@@ -356,15 +356,19 @@ export const LinkInputRulesPlugin = LinkPlugin.configure({
 该辅助函数接受一个 `patterns` 数组，并构建单条 `insertText` 规则。每个模式包含一个 `match`（输入的内容）和一个 `format`（最终得到的结果）。
 
 ```tsx showLineNumbers
-import { createTextSubstitutionInputRule, definePlugin, inputRuleFacet, provide } from 'platejs';
+import {
+  createTextSubstitutionInputRule,
+  definePlugin,
+  inputRuleFacet,
+  provide,
+} from 'platejs';
 
 const arrowsRule = createTextSubstitutionInputRule({
-  patterns: [
-    { format: '→', match: '->' },
-    { format: '←', match: '<-' },
-    { format: '⇒', match: '=>' },
-    { format: '⇐', match: ['<==', '≤='] },
-  ],
+  '->': '→',
+  '<-': '←',
+  '<==': '⇐',
+  '=>': '⇒',
+  '≤=': '⇐',
 });
 
 export const ArrowsShortcutsPlugin = definePlugin({ key: 'arrowsShortcuts', build() { return [provide(inputRuleFacet, arrowsRule)]; } });
@@ -382,21 +386,25 @@ export const ArrowsShortcutsPlugin = definePlugin({ key: 'arrowsShortcuts', buil
 Plate 注册表中的 `autoformat.tsx` 文件配置了一整套常用替换：箭头、比较符、等号、分数、法律符号、智能引号和度数符号。这些规则都不会在代码块内运行，因为代码块中不运行任何输入规则。将其复制到您的应用中并编辑模式即可。
 
 ```tsx showLineNumbers title="autoformat.tsx"
-import { createTextSubstitutionInputRule, definePlugin, inputRuleFacet, provide } from 'platejs';
+import {
+  createTextSubstitutionInputRule,
+  definePlugin,
+  inputRuleFacet,
+  provide,
+} from 'platejs';
 
 const legalRule = createTextSubstitutionInputRule({
-  patterns: [
-    { format: '™', match: ['(tm)', '(TM)'] },
-    { format: '®', match: ['(r)', '(R)'] },
-    { format: '©', match: ['(c)', '(C)'] },
-  ],
+  '(C)': '©',
+  '(R)': '®',
+  '(TM)': '™',
+  '(c)': '©',
+  '(r)': '®',
+  '(tm)': '™',
 });
 
 const smartQuotesRule = createTextSubstitutionInputRule({
-  patterns: [
-    { format: ['“', '”'], match: '"' },
-    { format: ['‘', '’'], match: "'" },
-  ],
+  '<<': '«',
+  '>>': '»',
 });
 
 const AutoformatShortcutsPlugin = definePlugin({ key: 'autoformatShortcuts', build() { return [provide(inputRuleFacet, legalRule), provide(inputRuleFacet, smartQuotesRule)]; } });
@@ -417,7 +425,7 @@ export const AutoformatKit = [AutoformatShortcutsPlugin];
 上述所有内容都建立在两个底层编写接口之上：
 
 - `defineInputRule`，用于内联定义原始规则的类型，并可将其绑定到所属插件描述符以获得所属插件专属的事务类型推导。
-- 专用构建器：`createMarkInputRule`、`createBlockFenceInputRule`、`createTextSubstitutionInputRule`。
+- 专用构建器：`createMarkInputRule`、`defineInputRule`、`createTextSubstitutionInputRule`。
 
 当内置规则族无法满足需求，或您正在编写自己的可复用规则族时，请使用本节内容。
 
@@ -428,8 +436,8 @@ export const AutoformatKit = [AutoformatShortcutsPlugin];
 ```tsx showLineNumbers
 import { HeadingRules } from 'platejs';
 import { LinkRules } from 'platejs';
-import { HeadingPlugin } from 'platejs/react';
-import { LinkPlugin } from 'platejs/react';
+import { HeadingPlugin } from 'platejs';
+import { LinkPlugin } from 'platejs';
 
 export const CustomInputRulesKit = [
   HeadingPlugin.configure({ inputRules: [HeadingRules.markdown()] }),
@@ -459,32 +467,28 @@ const gatedBlockquoteRule = {
 
 ```tsx showLineNumbers
 import {
-  ListPlugin,
-  defineInputRule,
-  matchBlockStart,
-  type InsertTextInputRuleReadContext, pathParent, textDelete } from 'platejs';
+  type Editor,
+  type InputRule,
+  createBlockInputRule,
+  listSet,
+} from 'platejs';
 
-export const BulletedListRules = {
+export const CustomBulletedListRules = {
   markdown: ({
     enabled,
     priority,
     variant = '-',
   }: {
-    enabled?: (context: InsertTextInputRuleReadContext) => boolean;
+    enabled?: (context: { editor: Editor }) => boolean;
     priority?: number;
     variant?: '*' | '-';
-  } = {}) =>
-    defineInputRule(ListPlugin, {
-      target: 'insertText',
-      trigger: [' ', '\u00A0'],
+  } = {}): InputRule =>
+    createBlockInputRule({
       enabled,
+      match: variant === '*' ? /\*[ \u00A0]/ : /-[ \u00A0]/,
+      pluginKey: 'list',
       priority,
-      resolve: (context) => matchBlockStart(context, { match: variant }),
-      apply: ({ decline, tx }, match) => {
-        const blockPath = pathParent(match.range.anchor.path);
-        textDelete(tx, { at: match.range });
-        if (!tx.list.set({ at: blockPath, type: 'bulleted' })) return decline();
-      },
+      run: ({ tx }) => listSet(tx, { type: 'bulleted' }),
     }),
 };
 ```
@@ -509,15 +513,14 @@ export const BulletedListRules = {
 import {
   definePlugin,
   inputRuleVeto,
-  schema,
   schemaContribution,
 } from 'platejs';
 
 export const LiteralPlugin = definePlugin({
   key: 'literal',
   build: () => [
-    schemaContribution({ element: schema.element.textBlock() }, 'literal'),
-    inputRuleVeto.of({ element: 'literal' }),
+    schemaContribution({ element: { content: '(text|inline)*' } }, 'literal'),
+    inputRuleVeto({ element: 'literal' }),
   ],
 });
 ```
@@ -537,7 +540,7 @@ export const LiteralPlugin = definePlugin({
 高层工厂函数会为您设置 `target`：
 
 - `createMarkInputRule` 始终生成 `insertText` 规则。
-- `createBlockFenceInputRule` 在 `on: 'match'` 时生成 `insertText` 规则，在 `on: 'break'` 时生成 `insertBreak` 规则。
+- `defineInputRule` 在 `on: 'match'` 时生成 `insertText` 规则，在 `on: 'break'` 时生成 `insertBreak` 规则。
 - `createTextSubstitutionInputRule` 始终生成 `insertText` 规则。
 
 `defineInputRule` 允许您通过直接设置 `target` 字段来选择任意目标。
@@ -551,7 +554,7 @@ export const LiteralPlugin = definePlugin({
 | `editor` | 带有 `read`、`key` 和只读插件门户的只读编辑器投影；`editor.key(node)` 返回节点的稳定键，与完整编辑器的 `editor.key` 一致 |
 | `isCollapsed` | 选区是否折叠 |
 | `plugin` | 拥有该规则的插件；使用 `pluginElementType(editor, plugin)` 获取持久化身份 |
-| `getBlockEntry()` | 当前块的 `NodeEntry`，或 `undefined` |
+| `getBlockEntry()` | 当前块的 `Block`，或 `undefined` |
 | `getBlockStartRange()` | 从块起点到当前选区的范围 |
 | `getBlockStartText()` | 从块起点到当前选区的文本 |
 | `getCharBefore()` | 紧邻光标前的字符 |
@@ -597,18 +600,22 @@ export const LiteralPlugin = definePlugin({
 `insertData` 规则可以声明 `followUp` 来替代 `apply`。后续规则不会干预粘贴本身，而是在粘贴之后作为独立的撤销步骤运行。撤销一次会撤回后续操作并保留粘贴内容；当两次操作之间历史记录未保存其他内容时，再次撤销会撤回粘贴。`platejs/media` 中的 `MediaEmbedRules.autoEmbed` 就是这样一条规则；请参阅[媒体](/cn/docs/media#mediaembedrulesautoembed)。
 
 ```ts
-import { defineInputRule, nodeText, nodesBlock, pointsEnd, textInsert } from 'platejs';
+import {
+  blockOf,
+  defineInputRule,
+  insertText,
+  span,
+  textOf,
+} from 'platejs';
 
-const spaceAfterPastedLink = defineInputRule({
-  target: 'insertData',
-  resolve: ({ text }) =>
-    text && /^https?:\/\/\S+$/.test(text) ? text : undefined,
-  followUp: ({ tx }, link) => {
-    const block = nodesBlock(tx);
+const spaceAfterTypedLink = defineInputRule({
+  match: /https?:\/\/\S+$/,
+  run: ({ match, tx }) => {
+    const block = blockOf(tx);
+    if (!block || !textOf(tx, block.key).endsWith(match[0])) return false;
 
-    if (!block || !nodeText(block[0]).endsWith(link)) return;
-
-    textInsert(tx, ' ', { at: pointsEnd(tx, block[1]) });
+    insertText(tx, ' ', span(block.end, block.end, block.root));
+    return true;
   },
 });
 ```
@@ -641,20 +648,15 @@ defineInputRule(owner, rule);
 ```
 
 ```ts
-import { defineInputRule, textDelete, textInsert } from 'platejs';
+import { defineInputRule, ends, point, replace, select } from 'platejs';
 
 const copyrightRule = defineInputRule({
-  target: 'insertText',
-  trigger: ')',
-  resolve: (context) => {
-    if (context.text !== ')') return;
-    if (!(context.getBlockStartText() ?? '').endsWith('(c')) return;
-
-    return { replacement: '©' };
-  },
-  apply: ({ tx }, match) => {
-    textDelete(tx, { distance: 2, reverse: true, unit: 'character' });
-    textInsert(tx, match.replacement);
+  match: /\(c\)$/,
+  run: ({ range, tx }) => {
+    const { from, to, root } = ends(range);
+    replace(tx, from, to, root, [{ text: '©' }], 'precise');
+    select(tx, point(from + 1, root));
+    return true;
   },
 });
 ```
@@ -670,10 +672,10 @@ function createMarkInputRule(config: {
   start: string;
   end?: string;
   trigger: string;
-  mark?: PluginReference | string;
-  marks?: readonly (PluginReference | string)[];
+  mark?: Plugin | string;
+  marks?: readonly (Plugin | string)[];
   trim?: 'allow' | 'reject';
-  enabled?: (context: InsertTextInputRuleReadContext) => boolean;
+  enabled?: (context: { editor: Editor }) => boolean;
   priority?: number;
 }): InsertTextInputRule;
 ```
@@ -682,27 +684,26 @@ function createMarkInputRule(config: {
 import { createMarkInputRule } from 'platejs';
 
 createMarkInputRule({
+  marks: ['bold'],
   start: '**',
-  end: '*',
-  trigger: '*',
 });
 ```
 
 `start` 是起始分隔符。`end` 是可选的闭合分隔符；省略时，规则不会在触发符之前查找单独的闭合分隔符。`trigger` 是提交匹配的字符。`trim: 'reject'` 会拒绝带有前导或尾随空白的片段。`mark` 和 `marks` 用于限制规则所应用的标记。
 
-### createBlockFenceInputRule
+### defineInputRule
 
 围栏块模式，例如三个反引号的代码围栏或 `$$` 数学围栏。
 
 ```ts
-function createBlockFenceInputRule<TMatch>(config: {
+function defineInputRule<TMatch>(config: {
   fence: string;
   on: 'break' | 'match';
   apply: (
     context: SelectionInputRuleContext & TransformInputRuleContext,
     match: TMatch
   ) => ReturnType<TransformInputRuleContext['decline']> | undefined;
-  block?: PluginReference | string;
+  block?: Plugin | string;
   resolveMatch?: (args: {
     fence: string;
     path: Path;
@@ -715,15 +716,20 @@ function createBlockFenceInputRule<TMatch>(config: {
 ```
 
 ```ts
-import { CodeBlockPlugin, nodesReplace, hasPlugin, pluginElementType } from 'platejs';
-import { createBlockFenceInputRule } from 'platejs';
+import {
+  CodeBlockPlugin,
+  replace,
+  hasPlugin,
+  pluginElementType,
+} from 'platejs';
+import { defineInputRule } from 'platejs';
 
-createBlockFenceInputRule({
+defineInputRule({
   fence: '```',
   on: 'match',
   enabled: ({ editor }) => hasPlugin(editor, CodeBlockPlugin),
   apply: ({ decline, editor, tx }, match) => {
-    if (!nodesReplace(tx, {
+    if (!replace(tx, 0, 0, undefined, [{
         type: pluginElementType(editor, CodeBlockPlugin),
         children: [{ text: '' }],
       }, { at: match.path })) return decline();
@@ -746,7 +752,7 @@ function createTextSubstitutionInputRule(config: {
     match: readonly string[] | string;
     trigger?: readonly string[] | string;
   }>;
-  enabled?: (context: InsertTextInputRuleReadContext) => boolean;
+  enabled?: (context: { editor: Editor }) => boolean;
   priority?: number;
 }): InsertTextInputRule;
 ```
@@ -755,10 +761,8 @@ function createTextSubstitutionInputRule(config: {
 import { createTextSubstitutionInputRule } from 'platejs';
 
 createTextSubstitutionInputRule({
-  patterns: [
-    { format: '→', match: '->' },
-    { format: ['«', '»'], match: '<<' },
-  ],
+  '->': '→',
+  '<<': '«',
 });
 ```
 
@@ -769,20 +773,27 @@ createTextSubstitutionInputRule({
 一个接收字面量元素类型（`{ element }`）或标记键（`{ mark }`）的插件扩展点。当选区位于已贡献的元素内部时，任何目标的输入规则都不会运行。当折叠光标位于已贡献的标记内部时，任何 `insertText` 或 `insertBreak` 规则都不会运行。`CodeBlockPlugin` 贡献了 `{ element: context.schema.type }`，`CodePlugin` 贡献了 `{ mark: context.schema.key }`。
 
 ```ts
-contributions: [inputRuleVeto.of({ element: context.schema.type })];
-contributions: [inputRuleVeto.of({ mark: context.schema.key })];
+import { definePlugin, inputRuleVeto } from 'platejs';
+
+export const VetoExamplesPlugin = definePlugin({
+  key: 'vetoExamples',
+  build: () => [
+    inputRuleVeto({ element: 'codeBlock' }),
+    inputRuleVeto({ mark: 'code' }),
+  ],
+});
 ```
 
 关于如何让自定义元素贡献该扩展点，请参阅[规则运行位置](#规则运行位置)。
 
-### matchDelimitedInline
+### defineInputRule
 
 用于带分隔符行内片段（例如行内数学公式 `$x$`）的底层匹配器。会在同一个行内父节点下的文本叶子之间返回 `{ content, deleteRange }` 匹配结果，若片段跨越了行内元素、空节点（void）或被否决的标记，则返回 `undefined`。
 
 ```ts
-import { matchDelimitedInline } from 'platejs';
+import { defineInputRule } from 'platejs';
 
-const match = matchDelimitedInline(context, {
+const match = defineInputRule(context, {
   open: '$',
   requireClosingDelimiter: false,
   trim: 'reject',
@@ -791,14 +802,14 @@ const match = matchDelimitedInline(context, {
 
 在编写将带分隔符行内片段替换为节点或文本的自定义 `insertText` 规则时使用它。
 
-### matchBlockStart
+### defineInputRule
 
-块起始匹配器接收当前上下文和匹配器配置，返回 `{ range, text }` 负载（加上 `resolveMatch` 返回的任何字段）或 `undefined`。在 `defineInputRule` 中使用它来构建 `# ` 或 `> ` 等块起始规则。围栏匹配仍由 `createBlockFenceInputRule` 负责。
+块起始匹配器接收当前上下文和匹配器配置，返回 `{ range, text }` 负载（加上 `resolveMatch` 返回的任何字段）或 `undefined`。在 `defineInputRule` 中使用它来构建 `# ` 或 `> ` 等块起始规则。围栏匹配仍由 `defineInputRule` 负责。
 
 ```ts
-import { matchBlockStart } from 'platejs';
+import { defineInputRule } from 'platejs';
 
-const startMatch = matchBlockStart(context, { match: '>' });
+const startMatch = defineInputRule(context, { match: '>' });
 ```
 
 ### 包规则族

@@ -1,8 +1,9 @@
 import {
-  type EditorDocumentValue,
+  type DocumentJSON,
   isElementNode,
-  nodeText,
-  nodeTexts,
+  isTextNode,
+  type NodeJSON,
+  type TextNode,
 } from 'platejs';
 import { scanMigrationDlpMatches } from 'platejs/labs/workspace/migrator';
 
@@ -11,6 +12,18 @@ import {
   INTERNAL_NOTE,
   isRedacted,
 } from './blackout-redaction-model';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const textLeaves = (node: NodeJSON, out: TextNode[] = []): TextNode[] => {
+  if (isTextNode(node)) {
+    out.push(node);
+  } else if (isElementNode(node)) {
+    for (const child of node.children) textLeaves(child, out);
+  }
+  return out;
+};
 
 type SensitiveKind =
   | 'compensation'
@@ -192,13 +205,11 @@ const scanBlock = (
 };
 
 /** Finds sensitive text that is still visible, in document order. */
-export const scanSensitiveSpans = (
-  document: EditorDocumentValue
-): SensitiveSpan[] =>
+export const scanSensitiveSpans = (document: DocumentJSON): SensitiveSpan[] =>
   document.children.flatMap((block) => {
     if (!isElementNode(block) || typeof block.id !== 'string') return [];
-    const visibleText = [...nodeTexts(block)]
-      .map(([leaf]) =>
+    const visibleText = textLeaves(block)
+      .map((leaf) =>
         isRedacted(leaf) ? ' '.repeat(leaf.text.length) : leaf.text
       )
       .join('');

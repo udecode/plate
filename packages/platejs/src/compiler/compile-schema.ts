@@ -1,13 +1,10 @@
 import {
   type CompiledPlugins,
   compilePlugins,
-  compileSchema,
+  type NodeSchema,
   type Plugin,
   schemaFacet,
 } from '../core';
-import { EditorSchemaValidationError } from '../core/schema';
-import type { EditorSchemaContractIdentity } from '../core/schema-targets';
-import { collectSchemaContributions } from '../core/validate';
 import {
   type ContentCompileEnv,
   compileContentProgram,
@@ -19,12 +16,41 @@ import {
   isRecord,
   type RawPluginElementDraft,
 } from './properties';
+import type { EditorSchemaContractIdentity } from './schema-targets';
 import type {
   CompiledPluginBinding,
   EditorSchemaContract,
   EditorSchemaContractEntry,
   EditorSchemaContractRoot,
 } from './types';
+
+function hashSchemaFingerprint(
+  types: readonly string[],
+  nodes: ReadonlyMap<string, NodeSchema>,
+  cfg?: SchemaConfigInput
+): string {
+  const { id, root, unknown, version } = cfg ?? {};
+  const specs = [...new Set(types)].sort().map((t) => {
+    const s = nodes.get(t);
+    return s
+      ? [
+          t,
+          s.group ?? (s.inline ? 'inline' : 'block'),
+          s.content ?? '',
+          s.void ? 1 : 0,
+          s.inline ? 1 : 0,
+        ]
+      : [t];
+  });
+  const raw = JSON.stringify({ id, root, specs, unknown, version });
+  let h = 0xcb_f2_9c_e4_84_22_23_25n;
+  for (let i = 0; i < raw.length; i += 1) {
+    h =
+      ((h ^ BigInt(raw.charCodeAt(i))) * 0x1_00_00_00_01_b3n) &
+      0xff_ff_ff_ff_ff_ff_ff_ffn;
+  }
+  return `fnv1a64:${h.toString(16).padStart(16, '0')}`;
+}
 
 export interface SchemaConfigInput {
   readonly id?: string;
@@ -38,16 +64,7 @@ export interface SchemaConfigInput {
 
 const STRUCTURAL_SUBBLOCK_TYPES =
   /*#__PURE__*/
-  new Set([
-    'column',
-    'summary',
-    'tableCell',
-    'tableHeader',
-    'tableRow',
-    'td',
-    'th',
-    'tr',
-  ]);
+  new Set('column,summary,tableCell,tableHeader,tableRow,td,th,tr'.split(','));
 
 export function buildContractFromPlugins(
   plugins: readonly Plugin[],
@@ -78,21 +95,7 @@ export function buildContractFromPlugins(
   }
 
   const compiledPlugins = compilePlugins(plugins);
-  const schemaItems = compiledPlugins.getFacet(schemaFacet);
-  const collected = collectSchemaContributions(
-    schemaItems,
-    schemaConfig && typeof schemaConfig === 'object' ? schemaConfig : undefined,
-    compiledPlugins.pluginKeys,
-    compiledPlugins.pluginOptions
-  );
-  if (collected.authoringError) {
-    throw new EditorSchemaValidationError(collected.authoringError);
-  }
-  const compiledSchema = compileSchema(
-    collected.defs,
-    collected.schemaConfig,
-    collected.aliases
-  );
+  const compiledSchema = compiledPlugins.getFacet(schemaFacet);
   const unknownPolicy: 'preserve' | 'reject' =
     schemaConfig?.unknown === 'reject' ? 'reject' : 'preserve';
 
@@ -106,65 +109,28 @@ export function buildContractFromPlugins(
     }
     effectiveSchemas.set(key, next);
   };
-  for (const item of schemaItems) {
-    if (item.kind === 'node') {
-      const pKey = item.pluginKey ?? item.node.type;
-      rawNodesByPlugin.set(
-        pKey,
-        item.node as unknown as Record<string, unknown>
-      );
-    } else if (item.kind === 'mark') {
-      mergeSchemaFor(item.key, { mark: { key: item.key, ...item.schema } });
-    } else if (item.kind === 'property') {
-      mergeSchemaFor(item.pluginKey ?? item.key, {
-        properties: {
-          [item.key]: {
-            ...item.property,
-            key: item.key,
-            placement: item.placement ?? 'element',
-          },
+  for (const [type, node] of compiledSchema.nodes.entries()) {
+    const pKey = node.pluginKey ?? type;
+    rawNodesByPlugin.set(pKey, node as unknown as Record<string, unknown>);
+  }
+  for (const [markKey, markSchema] of compiledSchema.marks.entries()) {
+    mergeSchemaFor(markKey, { mark: { key: markKey, ...markSchema } });
+  }
+  for (const [propKey, propSchemas] of compiledSchema.properties.entries()) {
+    const first = propSchemas[0];
+    if (!first) continue;
+    mergeSchemaFor(propKey, {
+      properties: {
+        [propKey]: {
+          ...first,
+          key: propKey,
+          placement: 'element',
+          ...(first.targets
+            ? { target: { kind: 'types', types: first.targets } }
+            : {}),
         },
-      });
-    } else if (item.kind === 'raw') {
-      const pKey = item.pluginKey ?? '<schema>';
-      let raw: Record<string, unknown> | null = null;
-      if (typeof item.schema === 'function') {
-        try {
-          const opts = compiledPlugins.pluginOptions.get(pKey) ?? {};
-          const res = (
-            item.schema as (ctx: Record<string, unknown>) => unknown
-          )({
-            initialState: isRecord(opts.initialState) ? opts.initialState : {},
-            name: pKey,
-            options: opts,
-            plugins: {
-              blockContent: () => ({ allowed: { kind: 'openBlocks' } }),
-              inlineContent: () => ({ allowed: { kind: 'inline' } }),
-              options: (k: string) => compiledPlugins.pluginOptions.get(k),
-              targetType: (k: string) =>
-                compiledPlugins.pluginKeys.has(k)
-                  ? (collected.aliases.get(k) ?? k)
-                  : undefined,
-            },
-            targetElementTypes: Array.isArray(opts.targetPlugins)
-              ? opts.targetPlugins.map((p: unknown) =>
-                  typeof p === 'string'
-                    ? p
-                    : isRecord(p) && typeof p.key === 'string'
-                      ? (collected.aliases.get(p.key) ?? p.key)
-                      : ''
-                )
-              : [],
-          });
-          raw = isRecord(res) ? res : null;
-        } catch {
-          raw = null;
-        }
-      } else if (isRecord(item.schema)) {
-        raw = item.schema;
-      }
-      if (raw) mergeSchemaFor(pKey, raw);
-    }
+      },
+    });
   }
 
   const elementDrafts: RawPluginElementDraft[] = [];
@@ -173,7 +139,7 @@ export function buildContractFromPlugins(
   let hasParagraph = false;
 
   const pluginOrder = new Set<string>([
-    ...compiledPlugins.pluginOrder,
+    ...compiledPlugins.keys,
     ...effectiveSchemas.keys(),
     ...rawNodesByPlugin.keys(),
   ]);
@@ -263,28 +229,32 @@ export function buildContractFromPlugins(
         : 'block'
       : null;
 
-    const isStructuralSubblock =
-      rawEl?.blockContent !== true &&
-      rawNode?.blockContent !== true &&
-      STRUCTURAL_SUBBLOCK_TYPES.has(draft.type);
-    const isBlockContent =
-      !isInline &&
-      !isStructuralSubblock &&
-      rawEl?.blockContent !== false &&
-      rawNode?.blockContent !== false;
-    const groupSet = new Set<string>();
-    if (isInline) groupSet.add('inline');
-    else if (isBlockContent) groupSet.add('block');
+    const explicitGroup =
+      typeof rawEl?.group === 'string'
+        ? rawEl.group
+        : typeof rawNode?.group === 'string'
+          ? rawNode.group
+          : undefined;
+    const groupSet = new Set<string>(
+      explicitGroup !== undefined
+        ? explicitGroup.split(/\s+/).filter(Boolean)
+        : isInline
+          ? ['inline']
+          : rawEl?.blockContent !== false &&
+              rawNode?.blockContent !== false &&
+              !(Array.isArray(rawEl?.groups) && rawEl.groups.length === 0) &&
+              (rawEl?.blockContent === true ||
+                rawNode?.blockContent === true ||
+                !STRUCTURAL_SUBBLOCK_TYPES.has(draft.type))
+            ? ['block']
+            : []
+    );
     if (Array.isArray(rawEl?.groups)) {
       for (const g of rawEl.groups) {
-        if (typeof g === 'string' && g.length > 0) groupSet.add(g);
+        if (typeof g === 'string' && g) groupSet.add(g);
       }
     }
-    if (typeof rawNode?.group === 'string' && rawNode.group.length > 0) {
-      for (const group of rawNode.group.split(/\s+/)) {
-        if (group) groupSet.add(group);
-      }
-    }
+    const isBlockContent = groupSet.has('block');
     const groups = [...groupSet].sort();
     for (const g of groups) {
       const set = groupsAccumulator.get(g) ?? new Set<string>();
@@ -375,27 +345,19 @@ export function buildContractFromPlugins(
           name: null,
         };
 
-  const namedRootsMap = new Map<string, EditorSchemaContractRoot>();
-  for (const pluginKey of pluginOrder) {
-    const effSchema = effectiveSchemas.get(pluginKey);
-    if (!effSchema || !isRecord(effSchema.roots)) continue;
-    for (const [rootName, rawRootContent] of Object.entries(effSchema.roots)) {
-      namedRootsMap.set(rootName, {
-        content: compileContentProgram(rawRootContent, compileEnv),
-        name: rootName,
-      });
-    }
-  }
   const roots: EditorSchemaContractRoot[] = [
     primaryRoot,
-    ...[...namedRootsMap.entries()]
+    ...Object.entries(compiledSchema.roots)
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([, rootEntry]) => rootEntry),
+      .map(([name, raw]) => ({
+        content: compileContentProgram(raw, compileEnv),
+        name,
+      })),
   ];
 
   const bindings: CompiledPluginBinding[] = [];
   const seenBindingNames = new Set<string>();
-  for (const name of compiledPlugins.pluginOrder) {
+  for (const name of compiledPlugins.keys) {
     if (seenBindingNames.has(name)) continue;
     seenBindingNames.add(name);
     const type = pluginElementType.get(name);
@@ -417,8 +379,11 @@ export function buildContractFromPlugins(
     bindings.push(Object.freeze({ name: 'paragraph', type: 'paragraph' }));
   }
 
-  const schemaIdentity = compiledSchema.identity();
-  const { fingerprint } = schemaIdentity;
+  const fingerprint = hashSchemaFingerprint(
+    allElementTypes,
+    compiledSchema.nodes,
+    schemaConfig
+  );
   const identity: EditorSchemaContractIdentity =
     typeof schemaConfig?.id === 'string' &&
     schemaConfig.id.length > 0 &&
@@ -430,9 +395,7 @@ export function buildContractFromPlugins(
           version: schemaConfig.version,
         }
       : {
-          ...(schemaIdentity.elements
-            ? { elements: schemaIdentity.elements }
-            : {}),
+          elements: allElementTypes,
           fingerprint,
           id: 'default',
           kind: 'derived',
@@ -441,7 +404,7 @@ export function buildContractFromPlugins(
 
   const contract: EditorSchemaContract = {
     elements: { byType, groups: contractGroups },
-    fingerprint: fingerprint ?? '',
+    fingerprint,
     formatVersion: 1,
     identity,
     primaryRoot,

@@ -1,8 +1,7 @@
 'use client';
 
 import { PlugIcon } from 'lucide-react';
-import type { Descendant, EditorDocumentValue } from 'platejs';
-import { provide, slotFacet } from 'platejs';
+import type { DocumentJSON, NodeJSON } from 'platejs';
 import {
   type SmartChipAppearance,
   type SmartChipProviderId,
@@ -13,7 +12,7 @@ import {
   projectSmartChipFields,
   SMART_CHIP_ALL_FIELDS,
 } from 'platejs/labs/smart-chip';
-import { EditorRoot, useCreateEditor, nodeView } from 'platejs/react';
+import { EditorRoot, nodeView, slotView, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -124,14 +123,14 @@ const chip = (url: string, appearance?: SmartChipAppearance) => ({
   url,
 });
 
-const p = (...parts: Array<Descendant | string>) => ({
+const p = (...parts: Array<NodeJSON | string>) => ({
   children: parts.map((part) =>
     typeof part === 'string' ? { text: part } : part
   ),
   type: 'paragraph',
 });
 
-const BRIEF: EditorDocumentValue = {
+const BRIEF: DocumentJSON = {
   children: [
     { ...p('Q4 Checkout Launch'), level: 1, type: 'heading' },
     p('Checkout v3 opens to enterprise accounts on November 18.'),
@@ -260,19 +259,17 @@ export default function SmartChipDemo() {
       SmartChipPlugin.configure({ inputRules: [SmartChipRules.paste()] }),
       nodeView({
         component: SmartChipElement,
-        hydrate: 'eager',
         type: SmartChipPlugin.key,
       }),
-      provide(slotFacet, {
-        component: (
+      slotView(
+        'afterEditable',
+        (
           slotProps: Omit<
             React.ComponentProps<typeof SmartChipCombobox>,
             'items'
           >
-        ) => <SmartChipCombobox {...slotProps} items={CATALOG} />,
-        name: 'afterEditable',
-        pluginKey: SmartChipPlugin.key,
-      }),
+        ) => <SmartChipCombobox {...slotProps} items={CATALOG} />
+      ),
     ],
   });
 

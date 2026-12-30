@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const aiValue: Value = (
+export const aiValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>Q4 发布简报：Meridian Sync</hheading>
     <hp>

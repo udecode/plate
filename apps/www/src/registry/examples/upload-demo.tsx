@@ -2,10 +2,14 @@
 
 import { ArrowUpToLine, SlidersHorizontalIcon } from 'lucide-react';
 import {
-  childrenGet,
+  type Editor as PlateEditor,
   getPluginStore,
   isElementNode,
-  type Value,
+  type NodeJSON,
+  type NodeKey,
+  span,
+  valueOf,
+  widthOf,
 } from 'platejs';
 import {
   AudioPlugin,
@@ -47,6 +51,21 @@ import { UploadKit } from '@/registry/components/editor/upload';
 import { createBrowserUploadKit } from '@/registry/components/editor/upload/browser';
 
 const UPLOAD_DELAYS_MS: readonly number[] = [1500, 3000, 0];
+
+const TypedUploadPlugin = UploadPlugin as typeof UploadPlugin & {
+  readonly __store?: UploadPluginState;
+};
+
+const topBlockKeys = (editor: PlateEditor): NodeKey[] => {
+  const keys: NodeKey[] = [];
+  let pos = 0;
+  for (const child of valueOf(editor).children) {
+    const [hit] = editor.doc.nodes(span(pos, pos + 1));
+    if (hit) keys.push(hit[0]);
+    pos += widthOf(editor.state, child);
+  }
+  return keys;
+};
 
 const formatDelay = (ms: number) => (ms === 0 ? 'Instant' : `${ms / 1000}s`);
 
@@ -158,7 +177,7 @@ const isUploadSlot = (node: unknown, kind: 'file' | 'image') =>
   'kind' in node &&
   node.kind === kind;
 
-const value: Value = [
+const value: readonly NodeJSON[] = [
   {
     children: [{ text: 'Horizon 2.0 launch assets' }],
     level: 1,
@@ -229,10 +248,7 @@ export default function UploadDemo({
 
   React.useEffect(() => session.browserUploads?.dispose, [session]);
   React.useEffect(() => {
-    const uploadStore = getPluginStore<UploadPluginState>(
-      session.editor,
-      UploadPlugin
-    );
+    const uploadStore = getPluginStore(session.editor, TypedUploadPlugin);
     const upload = uploadStore.get('upload');
     const onError = uploadStore.get('onError');
 
@@ -260,7 +276,7 @@ export default function UploadDemo({
       },
     });
 
-    const slot = session.editor.key([FAILED_SLOT_INDEX]);
+    const slot = topBlockKeys(session.editor)[FAILED_SLOT_INDEX];
 
     if (seededSessionRef.current !== session && slot) {
       seededSessionRef.current = session;
@@ -273,7 +289,10 @@ export default function UploadDemo({
     }
 
     return () =>
-      getPluginStore(session.editor, UploadPlugin).set({ onError, upload });
+      getPluginStore(session.editor, TypedUploadPlugin).set({
+        onError,
+        upload,
+      });
   }, [session]);
   React.useEffect(() => {
     session.browserUploads?.setSimulatedDelayMs(delayMs);
@@ -281,11 +300,12 @@ export default function UploadDemo({
 
   const trySample = async () => {
     const { editor } = session;
-    const tasks = getPluginStore(editor, UploadPlugin).get('tasks');
-    const children = childrenGet(editor);
+    const tasks = getPluginStore(editor, TypedUploadPlugin).get('tasks');
+    const { children } = valueOf(editor);
+    const keys = topBlockKeys(editor);
     const slot = children
       .map((node, index) =>
-        isUploadSlot(node, 'image') ? editor.key([index]) : undefined
+        isUploadSlot(node, 'image') ? keys[index] : undefined
       )
       .find((key) => key && !tasks[key]);
 
@@ -296,7 +316,7 @@ export default function UploadDemo({
       return;
     }
 
-    const last = editor.key([children.length - 1]);
+    const last = keys[children.length - 1];
     const pdf = createSamplePdf(
       'horizon-story-specs.pdf',
       'Story specs',

@@ -1,15 +1,11 @@
 import {
-  type DocumentValue,
+  createBranch,
+  createEditor,
+  type DocumentJSON,
   type Editor,
-  childrenGet,
-  cloneValue,
-  nodesInsert,
-  nodesReplaceChildren,
-  sameValue,
-  valueGet,
+  rootsReplace,
+  valueOf,
 } from '../../core';
-import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { createEditorInternal } from '../../core/editor-create';
 import type {
   Workspace,
   WorkspaceCreateDocOptions,
@@ -18,16 +14,17 @@ import type {
 } from '../client-types';
 import type { DocUrl } from '../documents';
 import type { DocId } from '../types';
+import { cloneValue, sameValue } from '../value-utils.internal';
 
 /** Staged document editor handle owned by an isolated workspace branch. */
 export type StagedDoc<TEditor = Editor> = TEditor;
 
 /** Base, head, and parent change summary for a single branched document. */
 export interface WorkspaceBranchDocDiff {
-  readonly base: DocumentValue;
+  readonly base: DocumentJSON;
   readonly changed: boolean;
   readonly empty: boolean;
-  readonly head: DocumentValue;
+  readonly head: DocumentJSON;
   readonly parentChanged: boolean;
 }
 
@@ -142,7 +139,7 @@ export interface WorkspaceBranchCheckpoint {
 
 /** Isolated staging branch over a workspace supporting diff, rebase, and atomic merge. */
 export interface WorkspaceBranch<TEditor = Editor> {
-  readonly baseDocs?: Readonly<Record<string, DocumentValue>>;
+  readonly baseDocs?: Readonly<Record<string, DocumentJSON>>;
   readonly checkpoint: () => WorkspaceBranchCheckpoint;
   readonly create: (
     options?: WorkspaceCreateDocOptions
@@ -151,15 +148,15 @@ export interface WorkspaceBranch<TEditor = Editor> {
   readonly destroy: () => void;
   readonly diff: () => WorkspaceBranchDiff;
   readonly doc: (idOrUrl: DocId | DocUrl) => StagedDoc<TEditor>;
-  readonly docs?: Record<string, DocumentValue>;
+  readonly docs?: Record<string, DocumentJSON>;
   readonly graph: WorkspaceGraphReader;
   readonly id?: string;
   readonly merge: (
     options?: WorkspaceBranchMergeOptions<TEditor>
   ) => WorkspaceBranchMergeResult;
-  readonly mergeInto?: (target: Record<string, DocumentValue>) => {
+  readonly mergeInto?: (target: Record<string, DocumentJSON>) => {
     readonly conflicts: readonly string[];
-    readonly mergedDocs: Readonly<Record<string, DocumentValue>>;
+    readonly mergedDocs: Readonly<Record<string, DocumentJSON>>;
     readonly ok: boolean;
   };
   readonly open: (
@@ -181,37 +178,37 @@ export function createWorkspaceBranch<TEditor = Editor>(
 /** Creates a standalone staging branch initialized from an ID and base document map. */
 export function createWorkspaceBranch(
   id: string,
-  baseDocs: Readonly<Record<string, DocumentValue>>
+  baseDocs: Readonly<Record<string, DocumentJSON>>
 ): WorkspaceBranch;
 
 export function createWorkspaceBranch<TEditor = Editor>(
   workspaceOrId: Workspace<TEditor> | string,
-  baseDocs?: Readonly<Record<string, DocumentValue>>
+  baseDocs?: Readonly<Record<string, DocumentJSON>>
 ): WorkspaceBranch<TEditor> {
   const isWorkspace = typeof workspaceOrId !== 'string';
   const workspace = isWorkspace ? workspaceOrId : undefined;
   const clonedBase = baseDocs ? cloneValue(baseDocs) : {};
-  const docs = cloneValue(clonedBase) as Record<string, DocumentValue>;
+  const docs = cloneValue(clonedBase) as Record<string, DocumentJSON>;
   const createdIds = new Set<DocId>();
   const deletedIds = new Set<DocId>();
   const stagedEditors = new Map<DocId, TEditor>();
-  const baseSnapshots = new Map<DocId, DocumentValue>();
+  const baseSnapshots = new Map<DocId, DocumentJSON>();
 
   const toDocId = (idOrUrl: DocId | DocUrl): DocId =>
     String(idOrUrl)
       .replace(/^(?:doc:\/\/|plate:\/\/doc\/)/, '')
       .split(/[?#]/)[0] as DocId;
 
-  const emptyDoc = (): DocumentValue => ({
-    children: [{ children: [{ text: '' }], type: 'p' }],
+  const emptyDoc = (): DocumentJSON => ({
+    children: [{ children: [{ text: '' }], type: 'paragraph' }],
   });
 
-  const readLiveParentDoc = (docId: DocId): DocumentValue | null => {
+  const readLiveParentDoc = (docId: DocId): DocumentJSON | null => {
     if (workspace) {
       const parentEd = workspace
         .doc(docId)
         .editor() as unknown as Editor | null;
-      if (parentEd) return valueGet(parentEd);
+      if (parentEd) return valueOf(parentEd);
       const stored = workspace.getDocument(docId);
       if (stored) return stored;
     }
@@ -220,7 +217,7 @@ export function createWorkspaceBranch<TEditor = Editor>(
 
   const spawnIsolatedEditor = (
     docId: DocId,
-    explicitInitial?: DocumentValue
+    explicitInitial?: DocumentJSON
   ): TEditor => {
     const parentEd = workspace
       ? (workspace.doc(docId).editor() as unknown as Editor | null)
@@ -231,27 +228,11 @@ export function createWorkspaceBranch<TEditor = Editor>(
     if (!createdIds.has(docId) && !baseSnapshots.has(docId)) {
       baseSnapshots.set(docId, cloneValue(clonedInitial));
     }
-    const plugins = parentEd ? parentEd.state.plugins.rawPlugins : [];
-    const readIds = (ed: Editor | null) =>
-      ed ? EDITOR_INTERNALS.get(ed)?.idService : undefined;
-    const idService =
-      readIds(parentEd) ??
-      (workspace
-        ? Object.keys(clonedBase)
-            .map((id) =>
-              readIds(
-                workspace.doc(id as DocId).editor() as unknown as Editor | null
-              )
-            )
-            .find(Boolean)
-        : undefined);
-    const isolated = createEditorInternal(
-      {
-        initialValue: cloneValue(clonedInitial),
-        plugins,
-      },
-      { elementIdServices: idService }
-    ) as unknown as TEditor;
+    const isolated = (parentEd
+      ? createBranch(parentEd, { initialValue: cloneValue(clonedInitial) })
+      : createEditor({
+          initialValue: cloneValue(clonedInitial),
+        })) as unknown as TEditor;
     stagedEditors.set(docId, isolated);
     return isolated;
   };
@@ -263,7 +244,7 @@ export function createWorkspaceBranch<TEditor = Editor>(
       if (createdIds.has(docId) || deletedIds.has(docId)) continue;
       const base = baseSnapshots.get(docId) ?? emptyDoc();
       const ed = staged as unknown as Editor | undefined;
-      const head = ed ? cloneValue(valueGet(ed)) : base;
+      const head = ed ? cloneValue(valueOf(ed)) : base;
       const liveParent = readLiveParentDoc(docId);
       const parentChanged = liveParent !== null && !sameValue(base, liveParent);
       if (parentChanged) anyParentChanged = true;
@@ -359,7 +340,7 @@ export function createWorkspaceBranch<TEditor = Editor>(
             | Editor
             | undefined;
           const initialValue = staged
-            ? cloneValue(valueGet(staged))
+            ? cloneValue(valueOf(staged))
             : emptyDoc();
           workspace.create({ id: docId, initialValue });
         }
@@ -368,24 +349,17 @@ export function createWorkspaceBranch<TEditor = Editor>(
             .doc(docId)
             .editor() as unknown as Editor | null;
           const nextDoc = cloneValue(docDiff.head);
-          if (parentEd?.tx) {
-            parentEd.tx(
+          if (parentEd?.update) {
+            parentEd.update(
               (tx) => {
-                const curLen = childrenGet(parentEd).length;
-                if (curLen > 0) {
-                  nodesReplaceChildren(tx, [], {
-                    at: [],
-                    count: curLen,
-                    index: 0,
-                  });
-                }
-                nodesInsert(tx, nextDoc.children, { at: [0] });
+                rootsReplace(tx, undefined, nextDoc.children);
               },
               {
-                ...(options?.author ? { author: options.author } : {}),
                 merge: false,
-                origin: options?.origin ?? 'workspace:branch-merge',
-                txid: mergeTxid,
+                tags: [
+                  options?.origin ?? 'workspace:branch-merge',
+                  `txid:${mergeTxid}`,
+                ],
               }
             );
           } else {
@@ -404,7 +378,7 @@ export function createWorkspaceBranch<TEditor = Editor>(
       };
     },
     mergeInto: (target) => {
-      const mergedDocs: Record<string, DocumentValue> = { ...target };
+      const mergedDocs: Record<string, DocumentJSON> = { ...target };
       for (const [docId, doc] of Object.entries(docs)) {
         mergedDocs[docId] = cloneValue(doc);
       }

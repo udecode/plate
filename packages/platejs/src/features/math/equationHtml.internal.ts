@@ -1,9 +1,10 @@
 import {
-  type Descendant,
-  EditorHtmlApiPort,
+  type DataTransferFormat,
+  facet,
   formatFacet,
   isElementNode,
-  type PluginDataTransferFormatDeclaration,
+  type NodeJSON,
+  sliceOf,
 } from '../../core';
 import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
 import {
@@ -383,7 +384,7 @@ export const decodeEquationHtml = ({
   return { children: [{ text: '' }], latex };
 };
 
-const hasEquation = (nodes: readonly Descendant[]): boolean =>
+const hasEquation = (nodes: readonly NodeJSON[]): boolean =>
   nodes.some(
     (node) =>
       isElementNode(node) &&
@@ -392,19 +393,24 @@ const hasEquation = (nodes: readonly Descendant[]): boolean =>
   );
 
 /** Pastes formulas into an editor without `HtmlPlugin`, which otherwise reads them. */
-export const equationTransferFormat: PluginDataTransferFormatDeclaration = {
-  accept: ({ data }) => /<math\b|data-editor-html-equation/i.test(data),
-  decode: ({ data, editor }) => {
-    if (editor.getPort(EditorHtmlApiPort)) return null;
-    const { plugins, schema } = editor.state;
+export const equationTransferFormat: DataTransferFormat = {
+  decode: (data, state) => {
+    if (!/<math\b|data-editor-html-equation/i.test(data)) return null;
+    const htmlCodecs = facet(state, formatFacet).get('html');
+    const inlineElementTypes = new Set<string>();
+    const voidElementTypes = new Set<string>();
+    for (const [name, spec] of Object.entries(state.schema.nodes)) {
+      if (spec.inline) inlineElementTypes.add(name);
+      if (spec.void) voidElementTypes.add(name);
+    }
     const content = parseLightHtml(data, {
-      htmlCodecs: plugins.getFacet(formatFacet).get('html'),
-      schema,
-    });
-    return hasEquation(content) ? { content, openEnd: 0, openStart: 0 } : null;
+      htmlCodecs,
+      inlineElementTypes,
+      voidElementTypes,
+    }) as readonly NodeJSON[];
+    return hasEquation(content) ? sliceOf(content, 0, 0) : null;
   },
-  mimeType: 'text/html',
-  priority: 75,
+  type: 'text/html',
 };
 
 /** Writes an equation as an element that holds its TeX, and shows it between dollar signs. */

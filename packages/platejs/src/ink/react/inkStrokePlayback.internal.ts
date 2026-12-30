@@ -1,4 +1,5 @@
-import { type Editor, getEditableElement, indexGet } from '../../core';
+import type { Editor } from '../../core';
+import { getEditableElement } from '../../dom';
 import type { AnchorGeometry } from '../../subpaths/anchors/react/types';
 import { getInternalEditorRuntimeOwner } from '../lib/inkRecords.internal';
 import {
@@ -8,8 +9,8 @@ import {
   type InkPlaybackStroke,
   type InkStrokePlaybackPayload,
   type InkStrokeTextBinding,
-  inkStrokeTextBindingIndex,
   isInkStrokeBlobUri,
+  readStrokeTextBinding,
 } from '../lib/inkStrokeText.internal';
 import {
   measureElementAnchorGeometry,
@@ -185,41 +186,6 @@ export const subscribeStrokeRuntime = (
   };
 };
 
-export const bindInkStrokeView = (
-  editor: Editor,
-  editable: HTMLElement | null
-): void => {
-  const runtime = getStrokeRuntime(editor);
-  const existing = runtime.views.get(editor);
-  const editableChanged = Boolean(editable) && existing?.editable !== editable;
-
-  if (existing) {
-    if (editable) existing.editable = editable;
-    runtime.views.delete(editor);
-    runtime.views.set(editor, existing);
-  } else {
-    runtime.views.set(editor, { blurred: false, editable, editor });
-  }
-
-  if (editableChanged) notifyStrokeRuntime(runtime);
-};
-
-export const unbindInkStrokeView = (
-  editor: Editor,
-  expectedEditable: HTMLElement | null
-): void => {
-  const runtime = getStrokeRuntime(editor);
-  const existing = runtime.views.get(editor);
-
-  if (!existing) return;
-  if (expectedEditable && existing.editable !== expectedEditable) return;
-  if (existing.editable?.isConnected) return;
-
-  existing.editable = null;
-  runtime.views.delete(editor);
-  notifyStrokeRuntime(runtime);
-};
-
 const resolveStrokeViewTarget = (
   runtime: InkStrokeRuntime,
   editor: Editor
@@ -310,7 +276,7 @@ export const storeInkStrokePayload = async (
 };
 
 /** Read a synchronously cached stroke payload for `blobUri`, triggering async hydration if needed. */
-export const readInkStrokePayload = (
+const readInkStrokePayload = (
   editor: Editor,
   blobUri: string
 ): InkStrokePlaybackPayload | null => {
@@ -381,7 +347,7 @@ export const setInkStrokePlaybackTime = (
   notifyStrokeRuntime(runtime);
 };
 
-export const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const smoothstep = (value: number) => {
   const t = clamp01(value);
 
@@ -464,100 +430,7 @@ const sampleInkPlaybackStrokePoint = (
   ];
 };
 
-/** Default variable-width calligraphic stroke painter for `InkStrokeTextWidget`. */
-export const paintInkStrokePlayback: InkStrokeTextPainter = (
-  context,
-  { dpr, height, payload, timeMs, width }
-) => {
-  const bleedY = payload.bleedY ?? 0;
-  const totalHeight = payload.height + bleedY * 2;
-
-  if (width <= 0 || height <= 0 || payload.width <= 0 || totalHeight <= 0) {
-    return;
-  }
-
-  const scaleX = (width * dpr) / payload.width;
-  const scaleY = (height * dpr) / totalHeight;
-
-  context.setTransform(1, 0, 0, 1, 0, 0);
-  context.clearRect(0, 0, width * dpr, height * dpr);
-  context.setTransform(scaleX, 0, 0, scaleY, 0, bleedY * scaleY);
-  context.lineCap = 'round';
-  context.lineJoin = 'round';
-
-  const struck = payload.strokes.some(
-    (stroke) => stroke.role === 'strike' && timeMs >= stroke.endMs
-  );
-
-  for (const stroke of payload.strokes) {
-    if (timeMs <= stroke.startMs || stroke.points.length === 0) continue;
-
-    const fraction = strokeProgressAt(stroke, timeMs);
-    const { cumulative, length } = measurePolyline(stroke);
-    const limit = fraction * length;
-
-    context.strokeStyle = stroke.brush.color;
-    context.globalAlpha =
-      stroke.role === 'strike'
-        ? stroke.brush.opacity
-        : stroke.brush.opacity * (struck ? 0.5 : 1);
-
-    if (stroke.points.length === 1 || length <= 0) {
-      const [x, y] = stroke.points[0];
-
-      context.fillStyle = stroke.brush.color;
-      context.beginPath();
-      context.arc(x, y, Math.max(0.5, stroke.brush.size / 2), 0, Math.PI * 2);
-      context.fill();
-      continue;
-    }
-
-    const { halfWidths } = stroke;
-    let currentWidth = -1;
-
-    context.beginPath();
-    context.moveTo(stroke.points[0][0], stroke.points[0][1]);
-
-    for (let i = 1; i < stroke.points.length; i += 1) {
-      const fromLen = cumulative[i - 1];
-
-      if (fromLen >= limit) break;
-
-      const [fromX, fromY] = stroke.points[i - 1];
-      let [toX, toY] = stroke.points[i];
-      const segLen = cumulative[i] - fromLen;
-
-      if (cumulative[i] > limit && segLen > 0) {
-        const ratio = (limit - fromLen) / segLen;
-
-        toX = fromX + (toX - fromX) * ratio;
-        toY = fromY + (toY - fromY) * ratio;
-      }
-
-      const targetWidth = halfWidths
-        ? Math.round((halfWidths[i - 1] + halfWidths[i]) * 4) / 4
-        : stroke.brush.size;
-
-      if (targetWidth !== currentWidth) {
-        if (currentWidth !== -1) {
-          context.stroke();
-          context.beginPath();
-          context.moveTo(fromX, fromY);
-        }
-        currentWidth = targetWidth;
-        context.lineWidth = Math.max(0.5, targetWidth);
-      }
-
-      context.lineTo(toX, toY);
-    }
-
-    context.stroke();
-  }
-
-  context.globalAlpha = 1;
-};
-
-export const currentStrokeTimeMs = (runtime: InkStrokeRuntime): number => {
+const currentStrokeTimeMs = (runtime: InkStrokeRuntime): number => {
   if (runtime.staticTimeMs !== null) return runtime.staticTimeMs;
   if (runtime.timeline) {
     const raw = runtime.timeline.getSnapshot().timeMs;
@@ -578,7 +451,7 @@ export const resolveInkStrokeTipAnchor = (
   timeMs?: number,
   container?: HTMLElement | null
 ): InkStrokeTipAnchor | null => {
-  const binding = indexGet(editor, inkStrokeTextBindingIndex, blockId);
+  const binding = readStrokeTextBinding(editor, blockId);
 
   if (!binding) return null;
 

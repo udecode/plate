@@ -4,11 +4,6 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
 import {
-  assertClientRuntimeProofGenerated,
-  clientRuntimeProofPath,
-  writeClientRuntimeProofGenerated,
-} from '../entrypoints/entrypoint-runtime.mjs';
-import {
   assertEntrypointTurboGenerated,
   entrypointPackageNames,
   repoRoot,
@@ -53,12 +48,8 @@ try {
   }
 
   if (mode === 'check') {
-    assertClientRuntimeProofGenerated();
     assertWorkspaceSourcePathsGenerated(repoRoot);
   } else {
-    if (writeClientRuntimeProofGenerated()) {
-      changedFiles.push(path.relative(repoRoot, clientRuntimeProofPath));
-    }
     changedFiles.push(...writeWorkspaceSourcePathsGenerated(repoRoot));
   }
 } finally {

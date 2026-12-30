@@ -1,19 +1,19 @@
-import {
-  selectionRoot,
-  type DocumentValue,
-  type EditorJsonValue,
-  type Range,
-  type SchemaIdentity,
-  type Selection,
-} from '../core';
+import { findAuthored, registerAuthored } from './authored.internal';
 import {
   prepareCommentAnchor,
   resolveCommentAnchor,
   type CommentAnchor,
   type CommentAnchors,
   type CommentRootStream,
-} from '../interchange/comment-anchor.internal';
-import { findAuthored, registerAuthored } from './authored.internal';
+} from './comment-anchor.internal';
+import {
+  type DocumentValue,
+  type EditorJsonValue,
+  type Range,
+  type SchemaIdentity,
+  type Selection,
+  selectionRoot,
+} from './detached.internal';
 import {
   fingerprintEditorDocumentValue,
   getEditorDocumentShapeIssueMessage,

@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { focusEditor, hasPlugin, pluginShortcuts } from 'platejs';
+import { hasPlugin, pluginShortcuts } from 'platejs';
 import {
   AIPlugin,
   aiShow,
@@ -10,6 +10,7 @@ import {
   type InlineAIChatStatus,
   type InlineAIIntent,
 } from 'platejs/ai/react';
+import { focusEditor } from 'platejs/dom';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
@@ -71,7 +72,9 @@ export function AIToolbarButton({
   const shortcutProps = useShortcutProps(
     props,
     hasPlugin(editor, AIPlugin)
-      ? pluginShortcuts(editor, AIPlugin).show?.keys
+      ? pluginShortcuts(editor, AIPlugin).find(
+          (shortcut) => shortcut.name === 'show'
+        )?.keys
       : undefined
   );
 
@@ -91,7 +94,7 @@ export function AIToolbarButton({
       onClick={() => {
         if (readOnly || (guard && !guard('ai'))) return;
 
-        focusEditor(editor, { preventScroll: true });
+        focusEditor(editor);
         aiShow(editor);
       }}
     >

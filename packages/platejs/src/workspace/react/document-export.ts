@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import type { Editor } from '../../subpaths/root';
+import type { Editor } from '../../core';
 import {
   downloadWorkspaceExport,
   exportWorkspaceDocument,

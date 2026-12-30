@@ -49,7 +49,7 @@ npx shadcn@latest add @plate/agent-chat
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { AIKit } from '@/components/editor/ai';
 
@@ -127,9 +127,9 @@ Install `AIPlugin` from `platejs/ai/react` alongside `MarkdownPlugin`. Add `Auth
 ```tsx
 import { AIPlugin } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
-import { CommentsPlugin } from 'platejs/comments/react';
+import { CommentsPlugin } from 'platejs/comments';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { setAIConfig } from '@/components/editor/ai-config';
 
@@ -158,7 +158,7 @@ For AI comments, install `DiscussionKit`, pass the current user to `createEditor
 
 ```tsx
 import type { CommentAnchors, CommentThread } from 'platejs/comments';
-import { CommentsPlugin } from 'platejs/comments/react';
+import { CommentsPlugin } from 'platejs/comments';
 import { EditorRoot } from 'platejs/react';
 
 import { aiUser } from '@/components/editor/use-chat';
@@ -333,7 +333,7 @@ Every tool includes a human-readable `title`, marks document text as untrusted d
 
 ### Executing tools headlessly
 
-Create an agent with `createEditorAgent(editor, options)`. It requires an explicit `authorId` and `lens` (or an already lens-confined `EditorView`), defaults to `access: 'suggest'` (running writes through a confined `propose-only` view when `AuthoredPlugin` is installed), denies remote media URLs by default unless `allowRemoteMediaUrl` permits them, tracks live `presence()`, and returns structured `EditorToolResult` receipts.
+Create an agent with `createEditorAgent(editor, options)`. It requires an explicit `authorId` and `lens` (or an already lens-confined `Editor`), defaults to `access: 'suggest'` (running writes through a confined `propose-only` view when `AuthoredPlugin` is installed), denies remote media URLs by default unless `allowRemoteMediaUrl` permits them, tracks live `presence()`, and returns structured `EditorToolResult` receipts.
 
 Pass `access: 'edit'` for trusted first-party agents that edit directly without pending suggestion marks:
 
@@ -411,7 +411,7 @@ When an app drives AI over a custom HTTP route, structured output response, or c
 Read visible blocks and AST-extracted record references on the client with `agent.executeSync('editor_read', ...)`, hydrate external records with `resolveAIContextRecords` (on the client or a zero-editor server route under your own ACL), share the `editor_edit` schema from `getEditorTools({ access: 'edit' })`, validate untrusted model output with `parseEditorEdits`, and either apply atomically with `agent.executeSync('editor_edit', ...)` or stage on an isolated `createBranch(confinedView)` and merge on approval with `agent.commitBranch(branch, ...)`:
 
 ```ts
-import { createBranch, createView } from 'platejs';
+import { createBranch, createEditor } from 'platejs';
 import {
   type AIContextRecordProvider,
   createEditorAgent,
@@ -481,12 +481,11 @@ export async function runStagedAgentEdit({
     const parsed = parseEditorEdits(rawOutput);
 
     if (parsed.ok) {
-      const confinedView = createView(editor, { lens: visibilityLens });
-      const branch = createBranch(confinedView);
+      const branch = createBranch(editor);
       const branchAgent = createEditorAgent(branch, {
         access: 'edit',
         authorId: 'ai',
-        lens: 'allow-all',
+        lens: visibilityLens,
       });
       const staged = branchAgent.executeSync('editor_edit', {
         delivery: 'direct',

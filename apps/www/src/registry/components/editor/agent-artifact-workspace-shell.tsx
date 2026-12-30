@@ -6,19 +6,16 @@ import {
   LockIcon,
   MessageSquareTextIcon,
 } from 'lucide-react';
-import {
-  type Descendant,
-  type EditorDocumentValue,
-  isElementNode,
-  nodeText,
-} from 'platejs';
+import { type DocumentJSON, isElementNode, type NodeJSON } from 'platejs';
 import type {
   AgentArtifactDescriptor,
   AgentArtifactKind,
   AgentPermissionTier,
   ArtifactReviewComment,
 } from 'platejs/ai/artifacts';
-import { projectAuthoredDocument } from 'platejs/authored';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const NO_COMMENTS: readonly ArtifactReviewComment[] = [];
 
@@ -56,7 +53,7 @@ const CONTAINER_BLOCK_TYPES = new Set([
 ]);
 
 function renderStaticChildren(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   pathPrefix: string
 ): React.ReactNode[] {
   const seen = new Map<string, number>();
@@ -74,10 +71,7 @@ function renderStaticChildren(
   });
 }
 
-function renderStaticBlock(
-  node: Descendant,
-  blockKey: string
-): React.ReactNode {
+function renderStaticBlock(node: NodeJSON, blockKey: string): React.ReactNode {
   if (!isElementNode(node)) {
     return node.text || null;
   }
@@ -254,6 +248,33 @@ function renderStaticBlock(
  * tracked suggestions render as their accepted state unless `projection` is
  * `'proposed'`.
  */
+function projectLegacyAuthoredNodes(
+  nodes: readonly NodeJSON[],
+  projection: 'accepted' | 'proposed'
+): NodeJSON[] {
+  const dropKind = projection === 'accepted' ? 'insert' : 'delete';
+  const out: NodeJSON[] = [];
+  for (const node of nodes) {
+    const raw = node as Record<string, unknown>;
+    const marks = Array.isArray(raw.authored)
+      ? (raw.authored as ReadonlyArray<Readonly<{ kind?: string }>>)
+      : null;
+    if (marks?.some((entry) => entry?.kind === dropKind)) {
+      continue;
+    }
+    const { authored: _drop, ...rest } = raw;
+    if (isElementNode(node)) {
+      out.push({
+        ...rest,
+        children: projectLegacyAuthoredNodes(node.children, projection),
+      } as unknown as NodeJSON);
+    } else {
+      out.push(rest as unknown as NodeJSON);
+    }
+  }
+  return out;
+}
+
 export function AgentArtifactWorkspaceStatic({
   artifact,
   className,
@@ -261,16 +282,17 @@ export function AgentArtifactWorkspaceStatic({
   projection = 'accepted',
   reviewComments = NO_COMMENTS,
 }: {
-  artifact: AgentArtifactDescriptor &
-    Readonly<{ document: EditorDocumentValue }>;
+  artifact: AgentArtifactDescriptor & Readonly<{ document: DocumentJSON }>;
   className?: string;
   permissionTier?: AgentPermissionTier;
   projection?: 'accepted' | 'proposed';
   reviewComments?: readonly ArtifactReviewComment[];
 }) {
-  const { document } = projectAuthoredDocument(artifact.document, {
-    projection,
-  });
+  const { document } = artifact;
+  const projectedChildren = projectLegacyAuthoredNodes(
+    document.children,
+    projection
+  );
   const openComments = reviewComments.filter(
     (comment) => comment.artifactId === artifact.id && !comment.resolved
   ).length;
@@ -305,7 +327,7 @@ export function AgentArtifactWorkspaceStatic({
         </span>
       </header>
       <div className="flex flex-col gap-2.5 px-4 py-3.5 text-sm leading-6">
-        {renderStaticChildren(document.children, artifact.id)}
+        {renderStaticChildren(projectedChildren, artifact.id)}
       </div>
       <footer className="flex items-center gap-1.5 border-t px-4 py-2 text-xs text-muted-foreground">
         <MessageSquareTextIcon className="size-3.5" />

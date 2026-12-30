@@ -1,488 +1,122 @@
+import { createEditor, type Editor, type EditorOptions } from '../core/editor';
+import { type Plugin, provide } from '../core/facet';
 import {
-  AuthoredPolicyPort,
-  capabilityFacet,
-  type Descendant,
-  type DocumentValue,
-  type Editor,
-  type ElementNode,
-  hasPlugin,
-  injectFacet,
-  InsertData,
+  contributionFacet,
+  decorationFacet,
   lifecycleFacet,
-  override,
-  pluginOptions,
-  propertySchema,
-  provide,
-  recordSetSchema,
-  slotFacet,
-  type TextNode,
-  valueGet,
-} from '../core';
-import { getRawDocumentValue } from '../core/commit-pipeline';
-import { inputStages } from '../core/input-stages';
-import { defineBuiltinPlugin } from '../core/plugin';
+  pluginStoreFacet,
+} from '../core/facets';
+import { definePlugin } from '../core/plugin';
+import { schemaFacet } from '../core/schema';
+import type { DocumentJSON } from '../core/types';
+import { THREADS } from '../sync/access';
 import {
-  getEditorViewAuthored,
-  isEditorViewComposing,
-  onEditorViewCompositionEnd,
-} from '../core/scope';
-import { applyAuthoredEdit, isSuggestingModeActive } from './authored-input';
-import { createAuthoredCapability } from './capability/create-capability';
-import {
-  type AuthoredApi,
-  type AuthoredOptions,
-  DEFAULT_AUTHORED_OPTIONS,
-  suggestionColorOf,
-} from './contracts';
-import { resolveAuthoredDecisions } from './decide/resolve';
-import { proposeAuthoredComparison } from './diff-propose/propose-comparison';
-import { inspectAuthoredParts } from './inspect/inspect-parts';
-import { compositionPoint, isFormatMark } from './node-helpers';
-import { authoredInsertDataOverride } from './overrides/insert-data';
-import {
-  mapSafeRoots,
-  prepareAuthoredProjection,
-  readPreAuthoredView,
-  restoreStubbedBlocks,
-  runNonAuthoredCapsAndViewLenses,
-  toDocumentValue,
-  walkOriginChain,
-} from './pre-view';
-import { createAuthoredEditorCache } from './review/cache';
-import { computeAuthoredReview } from './review/compute';
-import { getOrBuildAuthoredDocIndex } from './review/doc-index';
-import {
-  queryAuthoredGroups,
-  queryAuthoredViewBlocks,
-} from './review/groups-query';
-import { createReviewApi } from './review/review-api';
-import { subscribeAuthoredChanges } from './review/subscribe';
-import type {
-  AuthoredChange,
-  AuthoredChangeDetails,
-  AuthoredChangeGroup,
-  AuthoredChangeMember,
-  AuthoredChangesDelta,
-  AuthoredComparisonImportResult,
-  AuthoredGroupDetails,
-  AuthoredGroupQuery,
-  AuthoredMark,
-  AuthoredOutcome,
-  AuthoredRefusal,
-  AuthoredReview,
-  AuthoredView,
-  AuthoredViewBlock,
-  AuthoredViewBlockTarget,
-} from './types';
-import { readVerdictOutcomeFromMap } from './verdict-helpers';
-import {
-  authoredViewHandlersFacet,
-  authoredViewHandlersFeature,
-} from './view-handlers';
-import {
-  applyAuthoredViewImmediate,
-  AUTHORED_OUTCOMES,
-  PENDING_AUTHORED_VIEW,
-  PENDING_COMP_UNSUB,
-  resolveAuthoredOutcomeEditor,
-} from './view-state';
+  authoredChange,
+  authoredChanges,
+  authoredOutcome,
+  authoredRanges,
+  DATA,
+  projectAuthoredDocument,
+} from './changes';
+import { suggestions } from './draw';
+import { hydrateReviewProposals, REVIEW_PROPOSALS } from './hydrate-review';
+import { closeDesk, deskOf, ledgerOf, openDeskOf } from './ledger';
+import { KEY, VIEW } from './reading';
+import { authoredThreadRange, exportThreads } from './threads';
 
-const clearPendingViewListener = (editor: Editor): void => {
-  const pendingUnsub = PENDING_COMP_UNSUB.get(editor);
-  if (pendingUnsub) {
-    PENDING_COMP_UNSUB.delete(editor);
-    pendingUnsub();
-  }
-};
-
-const AUTHORED_RUNTIMES = new WeakMap<
-  Editor,
-  ReturnType<typeof createAuthoredEditorRuntime>
->();
-
-const decideAllInlineChanges = (
-  editor: Editor,
-  listAllChanges: () => readonly AuthoredChange[],
-  action: 'accept' | 'reject'
-): void => {
-  let pending = listAllChanges();
-  for (let pass = 0; pass < 8 && pending.length > 0; pass += 1) {
-    resolveAuthoredDecisions(
-      editor,
-      AuthoredPlugin,
-      { action, changes: pending },
-      'decide'
-    );
-    const next = listAllChanges();
-    if (next.length >= pending.length) break;
-    pending = next;
-  }
-};
-
-const createAuthoredEditorRuntime = (editor: Editor) => {
-  const getPort = () =>
-    editor.getPort(AuthoredPolicyPort) as AuthoredApi | undefined;
-  const cache = createAuthoredEditorCache(editor);
-  const { getGroupsCache, listAllChanges } = cache;
-  const review = createReviewApi(editor, cache);
-  return {
-    ...review,
-    acceptAll: () => {
-      decideAllInlineChanges(editor, listAllChanges, 'accept');
-    },
-    details: (id: string): AuthoredChangeDetails | null => {
-      const change = review.change(id);
-      return change
-        ? { change, parts: inspectAuthoredParts(editor, 'change', [change]) }
-        : null;
-    },
-    groupDetails: (
-      groupId: string,
-      options?: { readonly limit?: number }
-    ): AuthoredGroupDetails | null => {
-      const matches = listAllChanges().filter(
-        (c) => c.id === groupId || c.groupId === groupId
-      );
-      if (matches.length === 0) return null;
-      const changes =
-        options?.limit !== undefined
-          ? matches.slice(0, Math.max(0, options.limit))
-          : matches;
-      const parts = inspectAuthoredParts(editor, 'group', changes).map(
-        (part) =>
-          part.kind === 'properties'
-            ? { after: part.after, before: part.before, kind: part.kind }
-            : part
-      );
-      return { changes, parts };
-    },
-    groupMembers: (groupId: string): readonly AuthoredChangeMember[] | null => {
-      const matches = listAllChanges().filter(
-        (c) => c.id === groupId || c.groupId === groupId
-      );
-      return matches.length > 0
-        ? matches.map((c) => ({ id: c.id, incarnations: c.incarnations }))
-        : null;
-    },
-    groupOf: (changeId: string): AuthoredChangeGroup | null =>
-      getGroupsCache().groupByChangeId.get(changeId) ?? null,
-    groups: (query?: AuthoredGroupQuery): readonly AuthoredChangeGroup[] =>
-      queryAuthoredGroups(editor, cache, query),
-    outcome: (id: string, incarnation?: string): AuthoredOutcome | null => {
-      const found = listAllChanges().some(
-        (s) =>
-          (s.id === id || s.groupId === id) &&
-          (incarnation === undefined || s.incarnations.includes(incarnation))
-      );
-      if (found) return 'pending';
-      const rootEditor = resolveAuthoredOutcomeEditor(editor);
-      const inMemory = AUTHORED_OUTCOMES.get(rootEditor)?.get(id);
-      if (inMemory) return inMemory;
-      const rawVerdicts = getRawDocumentValue(rootEditor as Editor).records?.[
-        'authored-verdicts'
-      ];
-      if (rawVerdicts && typeof rawVerdicts === 'object') {
-        const persisted = readVerdictOutcomeFromMap(rawVerdicts, id);
-        if (persisted) return persisted;
-      }
-      return null;
-    },
-    project: (mode: 'accepted' | 'proposed'): DocumentValue => {
-      const { preView, rawDoc: raw, rawSession } = readPreAuthoredView(editor);
-      const prep = prepareAuthoredProjection(raw.children, raw.roots, preView);
-      const port = getPort();
-      const docWithAllowedRecords = toDocumentValue(
-        prep.children,
-        raw.meta,
-        preView.records,
-        prep.roots
-      );
-      const projected = port
-        ? port.project(docWithAllowedRecords, mode)
-        : docWithAllowedRecords;
-      const postView = runNonAuthoredCapsAndViewLenses(editor, rawSession, {
-        children: restoreStubbedBlocks(projected.children, prep.stubToRestore),
-        meta: projected.meta ?? {},
-        records: projected.records ?? {},
-        roots: mapSafeRoots(projected.roots, (_k, nodes) =>
-          restoreStubbedBlocks(nodes, prep.stubToRestore)
-        ),
-        selection: preView.selection,
-        storedMarks: preView.storedMarks,
-      });
-      const isNotDenied = (n: Descendant) =>
-        walkOriginChain(n, (cur) =>
-          prep.deniedRawSet.has(cur) ? true : undefined
-        ) !== true;
-      const finalRoots = mapSafeRoots(postView.roots, (rKey, nodes) =>
-        prep.permittedRoots.has(rKey) ? nodes.filter(isNotDenied) : undefined
-      );
-      return toDocumentValue(
-        postView.children.filter(isNotDenied),
-        postView.meta,
-        postView.records,
-        finalRoots
-      );
-    },
-    rejectAll: () => {
-      decideAllInlineChanges(editor, listAllChanges, 'reject');
-    },
-    subscribeChanges: (
-      listener: (delta: AuthoredChangesDelta) => void
-    ): (() => void) => subscribeAuthoredChanges(editor, cache, listener),
-    proposeComparison: (
-      input: Readonly<{
-        comparison?: unknown;
-        data?: Readonly<Record<string, unknown>>;
-        granularity?: 'block' | 'document';
-        groupIds?: readonly string[];
-      }>
-    ): AuthoredComparisonImportResult =>
-      proposeAuthoredComparison(editor, input),
-    reviewOf: (node: unknown): AuthoredReview => {
-      const readDoc = valueGet(editor);
-      const { preView, rawDoc } = readPreAuthoredView(editor);
-      const viewMode = getPort()?.getView().preview ?? 'raw';
-      const docIndex = getOrBuildAuthoredDocIndex(
-        rawDoc,
-        readDoc,
-        preView,
-        viewMode
-      );
-      return computeAuthoredReview(rawDoc, readDoc, viewMode, node, docIndex);
-    },
-    setView: (next: AuthoredView): void => {
-      if (isEditorViewComposing(editor)) {
-        PENDING_AUTHORED_VIEW.set(editor, next);
-        if (!PENDING_COMP_UNSUB.has(editor)) {
-          let fired = false;
-          const unsub = onEditorViewCompositionEnd(editor, () => {
-            fired = true;
-            clearPendingViewListener(editor);
-            const deferred = PENDING_AUTHORED_VIEW.get(editor);
-            if (deferred === undefined) return;
-            PENDING_AUTHORED_VIEW.delete(editor);
-            queueMicrotask(() => {
-              if (!isEditorViewComposing(editor)) {
-                applyAuthoredViewImmediate(editor, deferred);
-              }
-            });
+/** Configuration options for `AuthoredPlugin`. */
+export interface AuthoredOptions {
+  /** The `ledger` of what `saveAuthored` returned for this document. */
+  readonly saved?: string;
+  /** Place replacement insertion widgets after their paired deletion span (for unified diff reading order). */
+  readonly insertAfterDelete?: boolean;
+}
+const OPTIONS: AuthoredOptions = {};
+/** The suggestions of an editor, for comments and exports that do not load this module. */
+const review = (editor: Editor) => ({
+  ledger: ledgerOf(editor),
+  lens: { kind: 'base' } as const,
+  change: (id: string) => ({ ranges: authoredRanges(editor, id) }),
+  groupOf: (id: string) => authoredChange(editor, id),
+  outcome: (id: string) => authoredOutcome(editor, id),
+  threadRange: (id: string) => authoredThreadRange(editor, id),
+});
+/**
+ * Suggestions and comments next to a document. They are in the log of the document and not in its content, so nothing is
+ * written into the text until somebody accepts.
+ */
+export const AuthoredPlugin = definePlugin({
+  key: KEY,
+  options: OPTIONS,
+  build: ({ options: { saved } }) => [
+    provide(pluginStoreFacet, { key: KEY, initialState: VIEW }),
+    // Without a plugin that names collections of records, a document can have any.
+    provide(
+      schemaFacet,
+      ({ records }) => {
+        if (records.length) {
+          records.push({
+            names: [DATA, THREADS, REVIEW_PROPOSALS, 'authored-verdicts'],
           });
-          if (fired) unsub();
-          else PENDING_COMP_UNSUB.set(editor, unsub);
         }
-        return;
-      }
-      PENDING_AUTHORED_VIEW.delete(editor);
-      clearPendingViewListener(editor);
-      applyAuthoredViewImmediate(editor, next);
-    },
-    subscribeRefusals: (
-      listener: (refusal: AuthoredRefusal) => void
-    ): (() => void) => getPort()?.subscribeRefusals?.(listener) ?? (() => {}),
-    view: (): AuthoredView =>
-      getEditorViewAuthored(editor) ??
-      getPort()?.getView() ?? { intent: 'edit' },
-    viewBlocks: (
-      target: AuthoredViewBlockTarget
-    ): readonly AuthoredViewBlock[] =>
-      queryAuthoredViewBlocks(editor, cache, target),
+      },
+      { precedence: 'lowest' }
+    ),
+    provide(lifecycleFacet, {
+      key: KEY,
+      mount({ editor }) {
+        const desk = deskOf(editor, saved);
+        if (saved === undefined) hydrateReviewProposals(editor, desk);
+        return () => closeDesk(editor);
+      },
+      onCommit({ editor, receipt }) {
+        for (const run of openDeskOf(editor)?.onCommit ?? []) run(receipt);
+      },
+    }),
+    provide(decorationFacet, suggestions),
+    provide(contributionFacet, { id: 'authored.changes', value: review }),
+    provide(contributionFacet, {
+      id: 'core.exportValue',
+      value: exportThreads,
+    }),
+    provide(contributionFacet, {
+      id: 'core.branchValue',
+      value: (editor: Editor): DocumentJSON | null =>
+        authoredChanges(editor, { state: 'pending' }).length > 0
+          ? projectAuthoredDocument(editor, 'accepted')
+          : null,
+    }),
+  ],
+});
+
+/** A document with its open suggestions, to save it without a room. */
+export interface SavedAuthored {
+  readonly value: DocumentJSON;
+  readonly ledger: string;
+  readonly userId: string;
+}
+/** Saves a document with its suggestions. In a room, the log of the room has both, and this throws. */
+export function saveAuthored(editor: Editor): SavedAuthored {
+  const { ledger, editor: base } = deskOf(editor);
+  return {
+    value: base.doc.toJSON(),
+    ledger: ledger.save(),
+    userId: base.userId,
   };
-};
-
-export type AuthoredEditorRuntime = ReturnType<
-  typeof createAuthoredEditorRuntime
->;
-
-export const getAuthoredEditorRuntime = (
-  editor: Editor
-): AuthoredEditorRuntime => {
-  let rt = AUTHORED_RUNTIMES.get(editor);
-  if (!rt) {
-    rt = createAuthoredEditorRuntime(editor);
-    AUTHORED_RUNTIMES.set(editor, rt);
-  }
-  return rt;
-};
-
-const authoredInjectNodeProps = {
-  nodeProps: {
-    nodeKey: 'authored',
-    textScope: 'nodeKey',
-    transformProps: ({
-      editor,
-      element,
-      nodeValue,
-      text,
-    }: {
-      readonly editor?: Editor;
-      readonly element?: ElementNode;
-      readonly nodeValue?: unknown;
-      readonly text?: TextNode;
-    }) => {
-      if (!nodeValue || !editor) return {};
-      if (!hasPlugin(editor, AuthoredPlugin)) return {};
-      const target = element ?? text;
-      if (!target) return {};
-      const runtime = getAuthoredEditorRuntime(editor);
-      const review = runtime.reviewOf(target);
-      const { marks } = review;
-      if (marks.length === 0) return {};
-
-      const markTime = (m: AuthoredMark): number =>
-        typeof m.at === 'number'
-          ? m.at
-          : typeof m.createdAt === 'number'
-            ? m.createdAt
-            : 0;
-      const markChange = (m: AuthoredMark): string => m.change ?? m.id ?? '';
-      const joinUnique = (values: readonly string[]): string =>
-        [...new Set(values.filter((v) => v.length > 0))].join(' ');
-
-      const youngest = marks.reduce((left, right) => {
-        const lt = markTime(left);
-        const rt = markTime(right);
-        return rt > lt || (rt === lt && markChange(right) > markChange(left))
-          ? right
-          : left;
-      });
-
-      const seenChangeIds = new Set<string>();
-      const cards: string[] = [];
-      for (const mark of [youngest, ...marks]) {
-        const cid = markChange(mark);
-        if (cid) {
-          if (seenChangeIds.has(cid)) continue;
-          seenChangeIds.add(cid);
-          const groupId = runtime.groupOf(cid)?.id ?? mark.groupId ?? cid;
-          if (groupId) cards.push(groupId);
-        } else if (mark.groupId) {
-          cards.push(mark.groupId);
-        }
-      }
-
-      const elRec = element as Readonly<Record<string, unknown>> | undefined;
-      const urlBefore =
-        elRec &&
-        marks.some(
-          (mark) =>
-            isFormatMark(mark) &&
-            (mark.key === 'url' || typeof review.accepted.url === 'string')
-        ) &&
-        typeof review.accepted.url === 'string'
-          ? review.accepted.url
-          : undefined;
-      const urlAfter =
-        elRec && typeof elRec.url === 'string' ? elRec.url : undefined;
-      const urlDiff =
-        urlBefore !== undefined &&
-        urlAfter !== undefined &&
-        urlBefore !== urlAfter
-          ? {
-              'data-editor-authored-url-after': urlAfter,
-              'data-editor-authored-url-before': urlBefore,
-              title: `${urlBefore} → ${urlAfter}`,
-            }
-          : {};
-
-      const opts = pluginOptions<AuthoredOptions>(editor, AuthoredPlugin);
-      const rawAuthorOpt =
-        typeof opts?.authorId === 'function' ? opts.authorId() : opts?.authorId;
-      const userId =
-        (typeof editor.userId === 'string' && editor.userId.length > 0
-          ? editor.userId
-          : undefined) ??
-        (typeof rawAuthorOpt === 'string' && rawAuthorOpt.length > 0
-          ? rawAuthorOpt
-          : undefined);
-
-      const groups = joinUnique(cards);
-      const authors = joinUnique(marks.map((mark) => mark.author));
-      const changes = joinUnique(marks.map((mark) => markChange(mark)));
-      const kinds = joinUnique(
-        marks.flatMap((mark) =>
-          'move' in mark && mark.move !== undefined
-            ? [mark.kind, mark.kind === 'delete' ? 'moveFrom' : 'moveTo']
-            : [mark.kind]
-        )
-      );
-
-      return {
-        'data-editor-authored-color': String(
-          suggestionColorOf(youngest.author, {
-            ...(userId !== undefined ? { userId } : {}),
-          })
-        ),
-        ...(groups ? { 'data-editor-authored-groups': groups } : {}),
-        ...(authors ? { 'data-editor-authored-author': authors } : {}),
-        ...(changes ? { 'data-editor-authored-change': changes } : {}),
-        ...(kinds ? { 'data-editor-authored-kind': kinds } : {}),
-        ...urlDiff,
-      };
-    },
-  },
-};
-
-const authoredInputStages = inputStages(
-  { feature: 'compositionPoint', intent: compositionPoint },
-  { feature: 'requireModelInput', intent: isSuggestingModeActive },
-  { feature: 'applyModelEdit', intent: applyAuthoredEdit }
-).inputStages;
-
-/** Editor plugin enabling tracked authored changes and inline suggestion review. */
-export const AuthoredPlugin =
-  /*#__PURE__*/
-  defineBuiltinPlugin<AuthoredOptions>({
-    build: ({ options }) => [
-      provide(capabilityFacet, createAuthoredCapability(options)),
-      provide(lifecycleFacet, {
-        mount: ({ editor }) => {
-          const port = editor.getPort(AuthoredPolicyPort);
-          if (port) {
-            Object.assign(port, { reviewFor: getAuthoredEditorRuntime });
-            Object.defineProperty(port, 'reviewBridge', {
-              configurable: true,
-              enumerable: true,
-              get: () => getAuthoredEditorRuntime(editor),
-            });
-          }
-          return () => {
-            PENDING_AUTHORED_VIEW.delete(editor);
-            clearPendingViewListener(editor);
-            if (resolveAuthoredOutcomeEditor(editor) === editor) {
-              AUTHORED_OUTCOMES.delete(editor);
-            }
-          };
-        },
-      }),
-      override(InsertData, authoredInsertDataOverride),
-      provide(injectFacet, {
-        inject: authoredInjectNodeProps,
-        pluginKey: 'authored',
-      }),
-      provide(slotFacet, {
-        component: authoredInputStages,
-        name: 'inputStages',
-        pluginKey: 'authored',
-      }),
-      provide(authoredViewHandlersFacet, authoredViewHandlersFeature()),
-      propertySchema(
-        'authored',
-        { role: 'metadata', target: { kind: 'all' } },
-        'element',
-        'authored'
-      ),
-      propertySchema('authored', { role: 'metadata' }, 'text', 'authored'),
-      recordSetSchema({
-        pluginKey: 'authored',
-        prefixes: ['authored-'],
-      }),
-    ],
-    key: 'authored',
-    options: DEFAULT_AUTHORED_OPTIONS,
+}
+/** Opens what `saveAuthored` returned, as on a server to export or to review it. */
+export function openAuthored(
+  { value, ledger, userId }: SavedAuthored,
+  {
+    plugins = [],
+    ...options
+  }: Omit<EditorOptions, 'initialValue' | 'userId'> = {}
+): Editor {
+  const own: Plugin = AuthoredPlugin.configure({ saved: ledger });
+  return createEditor({
+    ...options,
+    userId,
+    initialValue: value,
+    plugins: [...plugins, own],
   });
-
-/** Configures `AuthoredPlugin`. */
-export function authored(options?: AuthoredOptions) {
-  return AuthoredPlugin.configure(options ?? {});
 }

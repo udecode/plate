@@ -1,5 +1,11 @@
-import { isSafeObjectKey, toWellFormed } from '../core/clone';
-import type { Descendant, ElementNode, TextNode } from '../core/types';
+import type { ElementNode, TextNode } from '../core/types';
+import {
+  type Descendant,
+  isSafeObjectKey,
+  isSchemaInline,
+  schemaHasElementProp,
+  toWellFormed,
+} from './detached.internal';
 import type {
   EmitListItemOptions,
   Fields,
@@ -154,14 +160,14 @@ export const isElementNode = (n: unknown): n is ElementNode =>
   Array.isArray(n.children);
 export const isInlineElement = (n: ElementNode, s?: S): boolean =>
   INLINE_ELEMENT_RE.test(n.type) ||
-  Boolean(s?.options?.schema?.isInline(n.type)) ||
+  Boolean(s?.options?.schema && isSchemaInline(s.options.schema, n.type)) ||
   Boolean(s?.inlineNodes.has(n));
 export const isBlockElement = (n: unknown, s?: S): n is ElementNode =>
   isElementNode(n) && !isInlineElement(n, s);
 export const acceptsIndent = (s: S, type: string): boolean => {
   const schema = s.options?.schema;
   return schema && schema.nodes.size > 0
-    ? Boolean(schema.property(type, 'indent'))
+    ? schemaHasElementProp(schema, type, 'indent')
     : DEFAULT_INDENT_RE.test(type);
 };
 

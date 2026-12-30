@@ -21,5 +21,12 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/core/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./kernel-model.json"
+    },
+    {
+      "path": "./kernel-view-types.json"
+    }
+  ]
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { isEditorFocused } from 'platejs';
+import { isEditorFocused } from 'platejs/dom';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 

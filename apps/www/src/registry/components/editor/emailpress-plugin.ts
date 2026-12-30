@@ -1,25 +1,18 @@
 import {
-  type CodecEntry,
-  type EditorDocumentValue,
   definePlugin,
+  type DocumentJSON,
   docxRule,
   htmlRule,
   markdownRule,
   plainTextRule,
-  property,
-  schema,
   schemaContribution,
 } from 'platejs';
-import { projectAuthoredDocument } from 'platejs/authored';
-import { target } from 'platejs/core';
 import {
   type BentoCardStyle,
   type CompileEmailPressIssueOptions,
   type CompiledEmailPressIssue,
   type EmailPressAudience,
-  type EmailPressDocument,
   compileEmailPressIssue,
-  hasUnprojectedAuthoredMarks,
   isBentoCardStyle,
   isEmailPressAudience,
   sanitizeCssColor,
@@ -51,27 +44,20 @@ export const BaseEmailPressAudiencePlugin = definePlugin({
       schemaContribution(
         {
           properties: {
-            audience: schema.elementProperty(
-              property.json({
-                validate: (value): value is EmailPressAudience =>
-                  isEmailPressAudience(value),
-                validationVersion: 1,
-              }),
-              {
-                copy: 'preserve',
-                target: target.group('core:block-content'),
-                typeChange: 'preserve-if-allowed',
-              }
-            ),
+            audience: {
+              kind: 'json',
+              validate: (value: unknown): value is EmailPressAudience =>
+                isEmailPressAudience(value),
+            },
           },
         },
         EMAILPRESS_AUDIENCE_KEY
       ),
-      docxRule(EMAILPRESS_AUDIENCE_KEY, {
+      docxRule('audience', {
         dropped:
           'Newsletter channel and tier audience rules are evaluated before publication and are not written to .docx files.',
-      } as unknown as CodecEntry),
-      htmlRule(EMAILPRESS_AUDIENCE_KEY, {
+      }),
+      htmlRule('audience', {
         decode: ({ element, preserve }: { element: any; preserve: any }) => {
           const raw = element.getAttribute(HTML_AUDIENCE_ATTR);
           if (!raw) return undefined;
@@ -93,7 +79,7 @@ export const BaseEmailPressAudiencePlugin = definePlugin({
               }
             : null,
         match: [{ attributes: { [HTML_AUDIENCE_ATTR]: true } }],
-      } as unknown as CodecEntry),
+      }),
     ];
   },
 });
@@ -109,28 +95,16 @@ export const BaseBentoCardPlugin = definePlugin({
   options: {
     targetPlugins: ['column', 'callout'] as readonly string[],
   },
-  build({ options }) {
-    const targetElementTypes = options.targetPlugins ?? ['column', 'callout'];
-
+  build() {
     return [
       schemaContribution(
         {
           properties: {
-            bentoCard: schema.elementProperty(
-              property.json({
-                validate: (value): value is BentoCardStyle =>
-                  isBentoCardStyle(value),
-                validationVersion: 1,
-              }),
-              {
-                copy: 'preserve',
-                target:
-                  targetElementTypes.length > 0
-                    ? target.types(targetElementTypes)
-                    : target.types(['column', 'callout']),
-                typeChange: 'preserve-if-allowed',
-              }
-            ),
+            bentoCard: {
+              kind: 'json',
+              validate: (value: unknown): value is BentoCardStyle =>
+                isBentoCardStyle(value),
+            },
           },
         },
         BENTO_CARD_KEY
@@ -138,7 +112,7 @@ export const BaseBentoCardPlugin = definePlugin({
       docxRule(BENTO_CARD_KEY, {
         dropped:
           'Bento card surface styling applies to web and email publication and is not written to .docx files.',
-      } as unknown as CodecEntry),
+      }),
       htmlRule(BENTO_CARD_KEY, {
         decode: ({ element, preserve }: { element: any; preserve: any }) => {
           const raw = element.getAttribute(HTML_BENTO_CARD_ATTR);
@@ -161,7 +135,7 @@ export const BaseBentoCardPlugin = definePlugin({
               }
             : null,
         match: [{ attributes: { [HTML_BENTO_CARD_ATTR]: true } }],
-      } as unknown as CodecEntry),
+      }),
     ];
   },
 });
@@ -179,14 +153,15 @@ export const BasePaywallPlugin = definePlugin({
         {
           element: {
             properties: {
-              body: property.string({ default: '' }),
-              ctaLabel: property.string({ default: '' }),
-              ctaUrl: property.string({ default: '' }),
-              heading: property.string({ default: '' }),
-              minTier: property.string({ default: 'paid' }),
+              body: { kind: 'string' },
+              ctaLabel: { kind: 'string' },
+              ctaUrl: { kind: 'string' },
+              heading: { kind: 'string' },
+              minTier: { kind: 'string' },
             },
             type: PAYWALL_TYPE,
-            void: 'block',
+            group: 'block',
+            void: true,
           },
         },
         PAYWALL_TYPE
@@ -202,7 +177,7 @@ export const BasePaywallPlugin = definePlugin({
           ],
           kind: 'paragraph' as const,
         }),
-      } as unknown as CodecEntry),
+      }),
       htmlRule(PAYWALL_TYPE, {
         decode: ({ element, preserve }: { element: any; preserve: any }) => {
           const raw = element.getAttribute(HTML_PAYWALL_ATTR);
@@ -252,7 +227,7 @@ export const BasePaywallPlugin = definePlugin({
         },
         match: [{ attributes: { [HTML_PAYWALL_ATTR]: true }, tag: 'hr' }],
         priority: 10,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(PAYWALL_TYPE, {
         decode: ({ node }: { node: any }) => {
           if (typeof node.value !== 'string') return undefined;
@@ -276,11 +251,11 @@ export const BasePaywallPlugin = definePlugin({
         },
         node: 'html',
         priority: 10,
-      } as unknown as CodecEntry),
+      }),
       plainTextRule(PAYWALL_TYPE, {
         encode: ({ node }: { node: any }) =>
           `--- Paywall (${node.minTier ?? 'paid'}) ---`,
-      } as unknown as CodecEntry),
+      }),
     ];
   },
 });
@@ -297,15 +272,16 @@ export const BaseCtaButtonPlugin = definePlugin({
         {
           element: {
             properties: {
-              align: property.string({ default: 'center' }),
-              backgroundColor: property.string({ default: '' }),
-              label: property.string({ default: 'Continue reading' }),
-              textColor: property.string({ default: '' }),
-              url: property.string({ default: '' }),
-              variant: property.string({ default: 'primary' }),
+              align: { kind: 'string' },
+              backgroundColor: { kind: 'string' },
+              label: { kind: 'string' },
+              textColor: { kind: 'string' },
+              url: { kind: 'string' },
+              variant: { kind: 'string' },
             },
             type: CTA_BUTTON_TYPE,
-            void: 'block',
+            group: 'block',
+            void: true,
           },
         },
         CTA_BUTTON_TYPE
@@ -323,7 +299,7 @@ export const BaseCtaButtonPlugin = definePlugin({
           ],
           kind: 'paragraph' as const,
         }),
-      } as unknown as CodecEntry),
+      }),
       htmlRule(CTA_BUTTON_TYPE, {
         decode: ({ element, preserve }: { element: any; preserve: any }) => {
           const raw = element.getAttribute(HTML_CTA_BUTTON_ATTR);
@@ -410,7 +386,7 @@ export const BaseCtaButtonPlugin = definePlugin({
         },
         match: [{ attributes: { [HTML_CTA_BUTTON_ATTR]: true }, tag: 'div' }],
         priority: 10,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(CTA_BUTTON_TYPE, {
         encode: ({ node, preserve }: { node: any; preserve: any }) => {
           preserve(
@@ -439,13 +415,13 @@ export const BaseCtaButtonPlugin = definePlugin({
             type: 'paragraph',
           };
         },
-      } as unknown as CodecEntry),
+      }),
       plainTextRule(CTA_BUTTON_TYPE, {
         encode: ({ node }: { node: any }) =>
           node.url
             ? `${node.label || 'Read more'}: ${node.url}`
             : node.label || 'Read more',
-      } as unknown as CodecEntry),
+      }),
     ];
   },
 });
@@ -506,15 +482,8 @@ export function createCtaButtonNode(
  * before delegating to the zero-import EmailPress dual-target compiler.
  */
 export function compileAcceptedEmailPressIssue(
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   options?: CompileEmailPressIssueOptions
 ): CompiledEmailPressIssue {
-  let baseDoc: EmailPressDocument = document;
-  if (hasUnprojectedAuthoredMarks(document)) {
-    const projected = projectAuthoredDocument(document, {
-      projection: 'accepted',
-    });
-    baseDoc = projected.document;
-  }
-  return compileEmailPressIssue(baseDoc, options);
+  return compileEmailPressIssue(document, options);
 }

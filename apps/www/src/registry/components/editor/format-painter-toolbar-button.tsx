@@ -1,13 +1,12 @@
 'use client';
 
 import { PaintbrushIcon } from 'lucide-react';
-import { hasPlugin, pluginShortcuts } from 'platejs';
+import { getPluginViewStore, hasPlugin, pluginShortcuts } from 'platejs';
 import {
   FormatPainterPlugin,
   useEditor,
   useEditorReadOnly,
   useOptionalEditor,
-  useViewStore,
   formatPainterArm,
   formatPainterDisarm,
 } from 'platejs/react';
@@ -42,7 +41,12 @@ function MountedFormatPainterToolbarButton(
 ) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const armed = useViewStore(FormatPainterPlugin, (state) => state.armed);
+  const store = getPluginViewStore(editor, FormatPainterPlugin);
+  const armed = React.useSyncExternalStore(
+    store.subscribe,
+    () => store.get('armed') ?? 'off',
+    () => 'off'
+  );
   // The accessible name stays "Paint format"; the tooltip teaches the modes.
   const buttonProps = {
     'aria-label': 'Paint format',
@@ -55,7 +59,9 @@ function MountedFormatPainterToolbarButton(
   // The button arms the painter; `paste` applies what `copy` picked up.
   const shortcutProps = useShortcutProps(
     buttonProps,
-    pluginShortcuts(editor, FormatPainterPlugin).copy?.keys
+    pluginShortcuts(editor, FormatPainterPlugin).find(
+      (shortcut) => shortcut.name === 'copy'
+    )?.keys
   );
 
   return (
@@ -68,7 +74,7 @@ function MountedFormatPainterToolbarButton(
         props.onClick?.(event);
         if (event.defaultPrevented) return;
         if (event.detail >= 2) {
-          if (editor.state.readOnly) return;
+          if (editor.readOnly) return;
 
           formatPainterArm(editor, { sticky: true });
 
@@ -79,7 +85,7 @@ function MountedFormatPainterToolbarButton(
 
           return;
         }
-        if (editor.state.readOnly) return;
+        if (editor.readOnly) return;
 
         formatPainterArm(editor);
       }}

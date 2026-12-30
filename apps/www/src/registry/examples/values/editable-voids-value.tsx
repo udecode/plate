@@ -1,6 +1,6 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
-export const editableVoidsValue: Value = [
+export const editableVoidsValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Checkout redesign: launch review' }],
     level: 1,

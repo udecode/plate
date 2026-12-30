@@ -2,26 +2,29 @@
 
 import { cn } from 'cn';
 import { ArrowLeft, ArrowRight, Download, Minus, Plus, X } from 'lucide-react';
-import type { Editor, ElementNode, NodeKey, Path } from 'platejs';
+import type { Editor, ElementNode, NodeKey } from 'platejs';
+import {
+  definePlugin,
+  elementOf,
+  getPluginViewStore,
+  hasPlugin,
+  isElementNode,
+  pluginElementType,
+  pluginStoreFacet,
+  provide,
+  select,
+  span,
+} from 'platejs';
 import {
   focusEditor,
   getEditableElement,
-  nodesEntries,
-  nodesGet,
+  isHotkey,
   resolveWindow,
-  selectionSetNodes,
-  pluginStoreFacet,
-  provide,
-  slotFacet,
-  getPluginViewStore,
-  hasPlugin,
-} from 'platejs';
-import { isHotkey } from 'platejs/dom';
+} from 'platejs/dom';
 import { ImagePlugin } from 'platejs/media';
 import {
-  type EditableSiblingProps,
-  definePlugin,
-  useComposedRef,
+  slotView,
+  type SlotProps,
   useEditor,
   useViewStore,
 } from 'platejs/react';
@@ -35,6 +38,37 @@ import {
   isInertRemoteMedia,
   isPendingRemoteMediaNode,
 } from './inert-remote-media';
+
+function useComposedRef<T>(
+  refA?: React.Ref<T>,
+  refB?: React.Ref<T>,
+  refC?: React.Ref<T>
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      const cleanups: Array<() => void> = [];
+      for (const ref of [refA, refB, refC]) {
+        if (!ref) continue;
+        if (typeof ref === 'function') {
+          const cleanup = ref(node);
+          if (typeof cleanup === 'function') cleanups.push(cleanup);
+        } else {
+          ref.current = node;
+          cleanups.push(() => {
+            ref.current = null;
+          });
+        }
+      }
+      if (cleanups.length > 0) {
+        return () => {
+          for (const cleanup of cleanups) cleanup();
+        };
+      }
+      return undefined;
+    },
+    [refA, refB, refC]
+  );
+}
 
 const SCROLL_SPEED = 4;
 const DEFAULT_DOWNLOAD_FILENAME = 'image';
@@ -95,7 +129,7 @@ const resetZoom = {
 };
 
 /** A full-screen preview of the images of one view, opened from an image. */
-export const MediaPreviewPlugin = definePlugin({
+const BaseMediaPreviewPlugin = definePlugin({
   key: 'mediaPreview',
   build() {
     return [
@@ -103,14 +137,15 @@ export const MediaPreviewPlugin = definePlugin({
         key: 'mediaPreview',
         initialViewState: () => createInitialPreviewState(),
       }),
-      provide(slotFacet, {
-        component: MediaPreviewDialog,
-        name: 'afterEditable',
-        pluginKey: 'mediaPreview',
-      }),
+      slotView('afterEditable', MediaPreviewDialog),
     ];
   },
 });
+
+export const MediaPreviewPlugin =
+  BaseMediaPreviewPlugin as typeof BaseMediaPreviewPlugin & {
+    readonly __viewStore?: ImagePreviewState;
+  };
 
 export function closeMediaPreview(editor: Editor): void {
   if (!hasPlugin(editor, MediaPreviewPlugin)) return;
@@ -119,12 +154,16 @@ export function closeMediaPreview(editor: Editor): void {
 
   viewStore.set(createInitialPreviewState());
 
-  if (currentPreview && !editor.state.readOnly) {
-    const entry = nodesGet(editor, currentPreview.key);
+  if (currentPreview && !editor.readOnly) {
+    const entry = elementOf(editor, currentPreview.key);
 
     if (entry) {
       editor.update((tx) => {
-        selectionSetNodes(tx, [entry[0]], { mode: 'object' });
+        select(tx, {
+          kind: 'node',
+          keys: [currentPreview.key],
+          mode: 'object',
+        });
       });
     }
   }
@@ -142,10 +181,7 @@ export function closeMediaPreview(editor: Editor): void {
 
 export function nextMediaPreview(editor: Editor): void {
   if (!hasPlugin(editor, MediaPreviewPlugin)) return;
-  const viewStore = getPluginViewStore<{
-    currentPreview: PreviewItem | null;
-    previewList: readonly PreviewItem[];
-  }>(editor, MediaPreviewPlugin);
+  const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
   const preview = viewStore.get();
   const index = findPreviewIndex(preview);
 
@@ -157,49 +193,54 @@ export function nextMediaPreview(editor: Editor): void {
   }
 }
 
-// Keys differ between the owner and view editors, so the image passes
-// its path and this editor resolves every key.
 // The dialog fetches every listed URL, so it skips remote images that
 // are pending suggestions from someone else.
 export function openMediaPreview(
   editor: Editor,
-  at: Path,
+  currentKey: NodeKey,
   resolvedUrl: string
 ): void {
   if (!hasPlugin(editor, MediaPreviewPlugin)) return;
   const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
-  const currentKey = editor.key(at);
-  const current = nodesGet(editor, at, { type: ImagePlugin });
+  const imageType = pluginElementType(editor, ImagePlugin);
+  const current = elementOf(editor, currentKey);
   const blocked = (url: unknown, node: ElementNode) =>
     isInertRemoteMedia(editor, url) ||
     isPendingRemoteMediaNode(editor, node, editor.userId);
 
-  if (!currentKey || !current || blocked(resolvedUrl, current[0])) {
+  if (
+    !current ||
+    current.node.type !== imageType ||
+    blocked(resolvedUrl, current.node)
+  ) {
     return;
+  }
+
+  const previewList: PreviewItem[] = [];
+  for (const [key, , node] of editor.doc.nodes(
+    span(0, editor.doc.size(current.root), current.root)
+  )) {
+    if (!isElementNode(node) || node.type !== imageType) continue;
+    const url = 'url' in node && typeof node.url === 'string' ? node.url : '';
+    if (!url) continue;
+    if (key !== currentKey && blocked(url, node)) continue;
+    previewList.push({
+      key,
+      url: key === currentKey ? resolvedUrl : url,
+    });
   }
 
   viewStore.set({
     ...createInitialPreviewState(),
     currentPreview: { key: currentKey, url: resolvedUrl },
     host: getEditableElement(editor),
-    previewList: Array.from(
-      nodesEntries(editor, { at: [], type: ImagePlugin })
-    ).flatMap(([node, path]) => {
-      const key = editor.key(path);
-
-      return key == null || (key !== currentKey && blocked(node.url, node))
-        ? []
-        : [{ key, url: key === currentKey ? resolvedUrl : node.url }];
-    }),
+    previewList,
   });
 }
 
 export function previousMediaPreview(editor: Editor): void {
   if (!hasPlugin(editor, MediaPreviewPlugin)) return;
-  const viewStore = getPluginViewStore<{
-    currentPreview: PreviewItem | null;
-    previewList: readonly PreviewItem[];
-  }>(editor, MediaPreviewPlugin);
+  const viewStore = getPluginViewStore(editor, MediaPreviewPlugin);
   const index = findPreviewIndex(viewStore.get());
 
   if (index > 0) {
@@ -272,8 +313,9 @@ export function zoomOutMediaPreview(editor: Editor): void {
   }
 }
 
-export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
+export function MediaPreviewDialog({ mounted }: SlotProps) {
   const editor = useEditor();
+  const host = mounted?.host ?? null;
   // Each Editable of the view mounts this slot; only the one that opened the
   // preview shows it.
   const isOpen = useViewStore(
@@ -281,24 +323,23 @@ export function MediaPreviewDialog({ editableRef }: EditableSiblingProps) {
     (state) =>
       state.currentPreview !== null &&
       state.host !== null &&
-      editableRef.current === state.host
+      host === state.host
   );
 
-  React.useEffect(() => {
-    const mounted = editableRef.current;
-
-    return () => {
+  React.useEffect(
+    () => () => {
       if (
-        mounted !== null &&
+        host !== null &&
         hasPlugin(editor, MediaPreviewPlugin) &&
-        getPluginViewStore(editor, MediaPreviewPlugin).get('host') === mounted
+        getPluginViewStore(editor, MediaPreviewPlugin).get('host') === host
       ) {
         getPluginViewStore(editor, MediaPreviewPlugin).set(
           createInitialPreviewState()
         );
       }
-    };
-  }, [editableRef, editor]);
+    },
+    [editor, host]
+  );
 
   if (!isOpen) return null;
 
@@ -330,13 +371,11 @@ function MediaPreviewDialogContent() {
         total,
       };
     },
-    {
-      equalityFn: (a, b) =>
-        a.index === b.index &&
-        a.total === b.total &&
-        a.prevDisabled === b.prevDisabled &&
-        a.nextDisabled === b.nextDisabled,
-    }
+    (a, b) =>
+      a.index === b.index &&
+      a.total === b.total &&
+      a.prevDisabled === b.prevDisabled &&
+      a.nextDisabled === b.nextDisabled
   );
   const {
     index: currentPreviewIndex,

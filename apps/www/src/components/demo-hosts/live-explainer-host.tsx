@@ -1,7 +1,7 @@
 'use client';
 
 import { PlusIcon } from 'lucide-react';
-import { nodesSet, valueGet } from 'platejs';
+import { byId, type Json, type NodeJSON, setProps } from 'platejs';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 import { flushSync } from 'react-dom';
@@ -130,13 +130,12 @@ function InsertBlockPopover() {
 
     streamTimer.current = window.setInterval(() => {
       const next = reader.pushLine(lines.shift() ?? '');
-      const index = valueGet(editor).children.findIndex(
-        (node) => 'id' in node && node.id === id
-      );
+      const key = id ? byId(editor, id) : null;
 
-      if (next && index !== -1) {
-        editor.update({ history: 'merge' }, (tx) =>
-          nodesSet(tx, { spec: next }, { at: [index], root: 'main' })
+      if (next && key) {
+        editor.update(
+          (tx) => setProps(tx, key, { spec: next as unknown as Json }),
+          { merge: true }
         );
       }
       if (lines.length === 0) {
@@ -217,7 +216,7 @@ function LiveBlocksPanel({
   switcher: React.ReactNode;
 }) {
   const editor = useCreateEditor({
-    initialValue: LIVE_BLOCKS_INITIAL_VALUE,
+    initialValue: LIVE_BLOCKS_INITIAL_VALUE as readonly NodeJSON[],
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...LiveBlockKit],
   });
 

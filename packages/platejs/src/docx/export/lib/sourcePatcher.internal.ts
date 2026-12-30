@@ -1,11 +1,12 @@
+import type { DocumentJSON, EditorSchema, NodeJSON } from '../../../core';
+import { selectionRoot } from '../../../core/tree-selection';
+import { type DocxDoc, nodeWidth } from '../../internal/docxCodec';
 import type { BoundedDocxPackage } from '../../internal/docxPackage';
 import * as P from '../../internal/packageParts';
 import {
-  dequal,
-  type EditorDocumentValue,
-} from '../../internal/plateAdapter.internal';
-import type { DocxSourceLease } from '../../internal/source';
-import { isDocxHyperlinkTarget } from '../../internal/sourceEligibility';
+  type DocxSourceLease,
+  isDocxHyperlinkTarget,
+} from '../../internal/source';
 import {
   collectHiddenStyleInfo,
   type DocxSourceBodyUnit,
@@ -13,21 +14,21 @@ import {
   REVIEW_BOOKMARK_PREFIX,
 } from '../../internal/sourceEnvelope';
 import type { DocxComment, DocxDiagnostic } from '../../internal/types';
+import { deepEqual } from '../../internal/units';
 import * as X from '../../internal/xmlTree';
-import type { CompiledDocxDocument } from './compileAst';
 import { type BuiltOoxmlPackage, FOOTER_FILE_NAME } from './ooxmlBuilder';
 import {
   attachFinalReviewPart,
-  buildPrunedContentTypesXml,
   carrySafeRootParts,
-  collectMainPartsMatching,
   copyTransitiveSourcePart,
-  createRelationshipsDoc,
-  finalizePreservedPackageTail,
 } from './sourcePreservation';
 import {
   applyGeneratedFooterToSection,
+  buildPrunedContentTypesXml,
+  collectMainPartsMatching,
   collectWordAttr,
+  createRelationshipsDoc,
+  finalizePreservedPackageTail,
   mergeXmlEntries,
   remapCommentIds,
   resolveNonCollidingFooterTarget,
@@ -65,7 +66,6 @@ const {
   wordChild,
   wordElements,
   xmlAppendChild,
-  xmlAttr,
   xmlChildElements,
   xmlCloneElement,
   xmlCreateElement,
@@ -105,20 +105,35 @@ const stripProps = (n: Record<string, unknown>) =>
     )
   );
 
-const commentsOverlapping = (
+const blockPosBounds = (
+  schema: EditorSchema,
+  children: readonly NodeJSON[]
+): readonly number[] => {
+  const starts: number[] = [0];
+  let cursor = 0;
+  for (const child of children) {
+    cursor += nodeWidth(schema, child);
+    starts.push(cursor);
+  }
+  return starts;
+};
+
+const commentsOverlappingPos = (
   comments: readonly DocxComment[],
-  from: number,
-  toExcl: number
+  posStart: number,
+  posEnd: number
 ) =>
   comments.filter((c) => {
     const r = c.target?.range;
     if (!r) return false;
-    const s = r.anchor.path[0] ?? -1;
-    const e = r.focus.path[0] ?? -1;
-    return Math.max(s, e) >= from && Math.min(s, e) < toExcl;
+    const root = selectionRoot(r) ?? 'main';
+    if (root !== 'main') return false;
+    const s = Math.min(r.anchor.pos, r.focus.pos);
+    const e = Math.max(r.anchor.pos, r.focus.pos);
+    return e >= posStart && s <= posEnd;
   });
 
-const normComment = (c: DocxComment, start: number) => ({
+const normComment = (c: DocxComment, unitStartPos: number) => ({
   author: c.author,
   body: c.body,
   createdAt: c.createdAt,
@@ -129,20 +144,8 @@ const normComment = (c: DocxComment, start: number) => ({
   resolved: c.resolved,
   target: c.target
     ? {
-        anchor: {
-          offset: c.target.range.anchor.offset,
-          path: [
-            (c.target.range.anchor.path[0] ?? 0) - start,
-            ...c.target.range.anchor.path.slice(1),
-          ],
-        },
-        focus: {
-          offset: c.target.range.focus.offset,
-          path: [
-            (c.target.range.focus.path[0] ?? 0) - start,
-            ...c.target.range.focus.path.slice(1),
-          ],
-        },
+        anchor: c.target.range.anchor.pos - unitStartPos,
+        focus: c.target.range.focus.pos - unitStartPos,
       }
     : null,
 });
@@ -207,15 +210,16 @@ export const tryPatchDocxEnvelope = (
   lease: DocxSourceLease,
   ctx: Readonly<{
     built: BuiltOoxmlPackage;
-    compiled: CompiledDocxDocument;
+    compiled: DocxDoc;
     currentComments: readonly DocxComment[];
-    currentDocument: EditorDocumentValue;
+    currentDocument: DocumentJSON;
     dirtyRevisionAuthors?: boolean;
     hasCommentsOption: boolean;
     hasMarginsOption: boolean;
     hasPageNumberOption: boolean;
     hasPageSizeOrOrientationOption: boolean;
     projection: 'accepted' | 'proposed' | 'review';
+    schema: EditorSchema;
     sourcePackage: BoundedDocxPackage;
   }>
 ): Readonly<{
@@ -237,6 +241,7 @@ export const tryPatchDocxEnvelope = (
     hasPageNumberOption,
     hasPageSizeOrOrientationOption,
     projection,
+    schema,
     sourcePackage,
   } = ctx;
 
@@ -292,24 +297,6 @@ export const tryPatchDocxEnvelope = (
     genByMain.set(idx, list);
   });
 
-  const revStartsByMain = new Map<number, string[]>();
-  const revEndsByMain = new Map<number, string[]>();
-  for (const b of compiled.blocks) {
-    if (b.mainBlockIndex === undefined) continue;
-    if (b.reviewBlockStart?.length) {
-      revStartsByMain.set(b.mainBlockIndex, [
-        ...(revStartsByMain.get(b.mainBlockIndex) ?? []),
-        ...b.reviewBlockStart,
-      ]);
-    }
-    if (b.reviewBlockEnd?.length) {
-      revEndsByMain.set(b.mainBlockIndex, [
-        ...(revEndsByMain.get(b.mainBlockIndex) ?? []),
-        ...b.reviewBlockEnd,
-      ]);
-    }
-  }
-
   const baselineById = new Map<
     string,
     { index: number; node: Record<string, unknown> }
@@ -320,6 +307,8 @@ export const tryPatchDocxEnvelope = (
       baselineById.set(rec.id, { index, node: rec });
     }
   });
+  const baseBounds = blockPosBounds(schema, lease.document.children);
+  const currBounds = blockPosBounds(schema, currentDocument.children);
 
   const unitByFirstId = new Map<string, DocxSourceBodyUnit>();
   const carriers: DocxSourceBodyUnit[] = [];
@@ -334,17 +323,6 @@ export const tryPatchDocxEnvelope = (
   const compiledFnIds = new Set(
     compiled.footnotes.map((f) => String(f.id + envelope.maxIds.footnoteId))
   );
-  let nextRevBmId = built.nextBookmarkId;
-  const revBmIds = new Map<string, number>();
-  const allocBm = (name: string) => {
-    let id = revBmIds.get(name);
-    if (id === undefined) {
-      id = nextRevBmId;
-      nextRevBmId += 1;
-      revBmIds.set(name, id);
-    }
-    return id;
-  };
 
   const patched: XmlElement[] = [];
   const consumed = new Set<DocxSourceBodyUnit>();
@@ -425,34 +403,33 @@ export const tryPatchDocxEnvelope = (
         (_, k) => hashDocxBlock(currKids[i + k]) === unit.blockHashes[k]
       );
       const baseFirst = baselineById.get(unit.blockIds[0]);
-      const currCmts = commentsOverlapping(currentComments, i, i + len);
+      const currStartPos = currBounds[i] ?? 0;
+      const currEndPos = currBounds[i + len] ?? currStartPos;
+      const currCmts = commentsOverlappingPos(
+        currentComments,
+        currStartPos,
+        currEndPos
+      );
+      const baseStartPos = baseFirst ? (baseBounds[baseFirst.index] ?? 0) : 0;
+      const baseEndPos = baseFirst
+        ? (baseBounds[baseFirst.index + len] ?? baseStartPos)
+        : 0;
       const baseCmts = baseFirst
-        ? commentsOverlapping(
-            lease.comments,
-            baseFirst.index,
-            baseFirst.index + len
-          )
+        ? commentsOverlappingPos(lease.comments, baseStartPos, baseEndPos)
         : [];
       const commentsClean = unit.hasComments
         ? hasCommentsOption &&
           baseFirst !== undefined &&
-          dequal(
-            currCmts.map((c) => normComment(c, i)),
-            baseCmts.map((c) => normComment(c, baseFirst.index))
+          deepEqual(
+            currCmts.map((c) => normComment(c, currStartPos)),
+            baseCmts.map((c) => normComment(c, baseStartPos))
           ) &&
           currCmts.every((c) => commentIdMap.has(c.id))
         : currCmts.length === 0;
       const fnsClean = unit.footnoteIds.every((fid) => compiledFnIds.has(fid));
-      const multiRevBm =
-        len > 1 &&
-        unit.blockIds.some(
-          (_, k) =>
-            (revStartsByMain.get(i + k)?.length ?? 0) > 0 ||
-            (revEndsByMain.get(i + k)?.length ?? 0) > 0
-        );
 
       let spliced = false;
-      if (hashesClean && !blocked && commentsClean && fnsClean && !multiRevBm) {
+      if (hashesClean && !blocked && commentsClean && fnsClean) {
         const clones = srcContent
           .slice(unit.xmlStart, unit.xmlEnd)
           .map(xmlCloneElement);
@@ -465,22 +442,7 @@ export const tryPatchDocxEnvelope = (
           }
         }
         if (ok) {
-          for (const n of revStartsByMain.get(i) ?? []) {
-            patched.push(
-              xmlCreateElement('w:bookmarkStart', WORD_MAIN_NAMESPACE, [
-                xmlAttr('w:id', String(allocBm(n)), WORD_MAIN_NAMESPACE),
-                xmlAttr('w:name', n, WORD_MAIN_NAMESPACE),
-              ])
-            );
-          }
           patched.push(...clones);
-          for (const n of revEndsByMain.get(i) ?? []) {
-            patched.push(
-              xmlCreateElement('w:bookmarkEnd', WORD_MAIN_NAMESPACE, [
-                xmlAttr('w:id', String(allocBm(n)), WORD_MAIN_NAMESPACE),
-              ])
-            );
-          }
           spliced = true;
         }
       }
@@ -493,7 +455,7 @@ export const tryPatchDocxEnvelope = (
           genForI?.length === 1 &&
           isWordElement(genForI[0], 'p') &&
           baseFirst &&
-          dequal(stripProps(baseFirst.node), stripProps(raw))
+          deepEqual(stripProps(baseFirst.node), stripProps(raw))
         ) {
           const srcP = xmlCloneElement(srcContent[unit.xmlStart]);
           const srcPPr = wordChild(srcP, 'pPr');

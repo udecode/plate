@@ -25,7 +25,8 @@ Navigation Feedback owns temporary presentation. The feature that performs a jum
 `NavigationFeedbackPlugin` is included in the React editor defaults. To change the default duration, configure the plugin in `plugins`. The configured plugin replaces the default one:
 
 ```tsx
-import { createEditor, NavigationFeedbackPlugin } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { NavigationFeedbackPlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
@@ -41,8 +42,12 @@ The default duration is `1600` milliseconds. Pass `NavigationFeedbackPlugin.conf
 Call `navigationFeedbackFlashTarget(editor, options)` from `platejs/react` on the mounted editor returned by `useEditor()`. Resolve an element's `NodeKey` in that view and pass the presentation for this action:
 
 ```tsx title="flash-first-block.tsx" showLineNumbers
-import { hasPlugin } from 'platejs';
-import { NavigationFeedbackPlugin, useEditor, navigationFeedbackFlashTarget } from 'platejs/react';
+import { allBlocks, hasPlugin } from 'platejs';
+import {
+  NavigationFeedbackPlugin,
+  navigationFeedbackFlashTarget,
+  useEditor,
+} from 'platejs/react';
 
 export function FlashFirstBlock() {
   const editor = useEditor();
@@ -53,14 +58,14 @@ export function FlashFirstBlock() {
       onClick={() => {
         if (!hasPlugin(editor, NavigationFeedbackPlugin)) return;
 
-        const key = editor.key([0]);
+        const key = allBlocks(editor)[0]?.key;
         if (!key) return;
 
         navigationFeedbackFlashTarget(editor, {
-                    key,
-                    attributes: { className: 'rounded-md bg-yellow-100' },
-                    duration: 1200,
-                  });
+          attributes: { className: 'rounded-md bg-yellow-100' },
+          duration: 1200,
+          key,
+        });
       }}
     >
       Highlight first block
@@ -74,15 +79,15 @@ Check `hasPlugin(editor, NavigationFeedbackPlugin)` when the plugin may be disab
 To highlight a specific inline quote instead of a whole block, pass a non-collapsed `Range` on the calling view:
 
 ```tsx title="flash-inline-range.tsx" showLineNumbers
-import { selectionGet } from 'platejs';
+import { rangeOf, selectionOf } from 'platejs';
 import { navigationFeedbackFlashTarget } from 'platejs/react';
 
-const selection = selectionGet(editor);
+const range = rangeOf(selectionOf(editor));
 
-if (selection) {
+if (range) {
   navigationFeedbackFlashTarget(editor, {
-    range: selection,
     duration: 1200,
+    range,
   });
 }
 ```
@@ -93,7 +98,7 @@ The API returns `false` for a deleted key, a text node key, a collapsed or out-o
 
 ### Style the target
 
-For element targets (`key`), `attributes` accepts render-safe whole-element presentation (`ViewElementAttributes`), including `className`, `style` (including CSS custom properties `--*`), `placeholder`, and `data-*` or `aria-*` attributes. For inline range targets (`range`), `attributes` accepts `DecorationAttributes` (`className`, `style` including `--*`, and `data-*` or `aria-*`). Both exclude event handlers, refs, and HTML injection. The plugin copies the attributes and style object for each flash.
+For element targets (`key`), `attributes` accepts render-safe whole-element presentation (`ViewElementAttributes`), including `className`, `style` (including CSS custom properties `--*`), `placeholder`, and `data-*` or `aria-*` attributes. For inline range targets (`range`), `attributes` accepts `className`, `style` (including `--*`), and `data-*` or `aria-*`. Both exclude event handlers, refs, and HTML injection. The plugin copies the attributes and style object for each flash.
 
 The active target also receives these plugin-owned lifecycle markers:
 
@@ -113,12 +118,9 @@ A standard `EditorElement` receives the attributes on its root. To highlight a n
 import {
   EditorElement,
   type EditorElementProps,
-  type FootnotePlugin,
 } from 'platejs/react';
 
-export function FootnoteReferenceElement(
-  props: EditorElementProps<typeof FootnotePlugin>
-) {
+export function FootnoteReferenceElement(props: EditorElementProps) {
   return (
     <EditorElement {...props} as="sup" className="group/footnote">
       <button
@@ -126,7 +128,7 @@ export function FootnoteReferenceElement(
         contentEditable={false}
         type="button"
       >
-        [{props.element.ref}]
+        [{String(props.element.ref ?? '')}]
       </button>
       {props.children}
     </EditorElement>
@@ -167,7 +169,7 @@ Call `navigationFeedbackFlashTarget(editor, options)` to flash one live element 
 | `editor` | `Editor` | Calling mounted editor view. |
 | `key` | `NodeKey` | Target element key in the calling mounted view (mutually exclusive with `range`). |
 | `range` | `Range` | Non-collapsed inline text range in the calling mounted view (mutually exclusive with `key`). |
-| `attributes` | `ViewElementAttributes \| DecorationAttributes` *(optional)* | Render-safe `className`, `style` (including `--*` custom properties), `data-*`, or `aria-*` attributes (`placeholder` applies to element targets only). |
+| `attributes` | `ViewElementAttributes \| Record<string, unknown>` *(optional)* | Render-safe `className`, `style` (including `--*` custom properties), `data-*`, or `aria-*` attributes (`placeholder` applies to element targets only). |
 | `duration` | `number` *(optional)* | Override duration in milliseconds (must be finite and non-negative; otherwise throws `RangeError`). |
 
 **Returns**

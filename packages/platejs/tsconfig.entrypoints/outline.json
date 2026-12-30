@@ -19,9 +19,5 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/outline/**/*"],
-  "references": [
-    {
-      "path": "./core.json"
-    }
-  ]
+  "references": []
 }

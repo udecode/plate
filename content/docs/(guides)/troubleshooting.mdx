@@ -5,7 +5,7 @@ description: Diagnose common Plate setup and runtime issues.
 
 Most Plate issues come from version skew, duplicate React/Plate runtimes, or
 crossing the server/client import boundary. Start with package alignment, then
-check runtime ownership, then inspect plugin resolution with `DebugPlugin`.
+check runtime ownership, then inspect plugin resolution with `createEditor`.
 
 ## Start here
 
@@ -16,7 +16,7 @@ check runtime ownership, then inspect plugin resolution with `DebugPlugin`.
 | Server Component crashes on import. | A Server Component imported `platejs/react` or `platejs/<feature>/react`. |
 | `requires disabled plugin` in the console. | An explicitly disabled plugin is required by an enabled plugin. |
 | `Pass a plugin descriptor, not its name.` | A dependency contains a string instead of a plugin descriptor. |
-| `EditorSchemaValidationError: Unknown editor element type "p"` (or another element type). | Use `type: 'paragraph'` instead of `'p'`, confirm the owning plugin (such as `ParagraphPlugin`) is registered, or migrate legacy v53 values with `migrateV54`. |
+| `Error: Unknown editor element type "p"` (or another element type). | Use `type: 'paragraph'` instead of `'p'`, confirm the owning plugin (such as `ParagraphPlugin`) is registered, or migrate legacy v53 values with `migrateV54`. |
 | Markdown, HTML, or static rendering misses nodes. | The static/base plugin kit does not include the serializer or node plugin. |
 
 Use the focused guide when the issue belongs to one area:
@@ -94,18 +94,22 @@ const initialValue = [{ type: 'p', children: [{ text: 'Hello' }] }];
 const initialValue = [{ type: 'paragraph', children: [{ text: 'Hello' }] }];
 ```
 
-If `EditorSchemaValidationError` reports an unknown `'paragraph'` type, confirm `ParagraphPlugin` (or `ParagraphPlugin`) is enabled in your plugin list or custom schema. For stored v53 documents that use legacy types such as `'p'`, `'h1'`, or `'code_block'`, run `migrateV54` from `platejs/migrations` before loading them; see [Document Model](/docs/document-model) and [Schema](/docs/schema).
+If `Error` reports an unknown `'paragraph'` type, confirm `ParagraphPlugin` (or `ParagraphPlugin`) is enabled in your plugin list or custom schema. For stored v53 documents that use legacy types such as `'p'`, `'h1'`, or `'code_block'`, run `migrateV54` from `platejs/migrations` before loading them; see [Document Model](/docs/document-model) and [Schema](/docs/schema).
 
 ## Check component wiring
 
 When a node appears as plain text or a default `div`, check the component path.
 
 ```tsx title="components/editor/plugins.tsx" showLineNumbers
-import { HeadingPlugin, nodeView } from 'platejs/react';
+import { HeadingPlugin } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import { HeadingElement } from '@/components/editor/heading';
 
-export const plugins = [HeadingPlugin, nodeView({ spec: (element) => HeadingElement.domSpec({ element }), type: HeadingPlugin.key })];
+export const plugins = [
+  HeadingPlugin,
+  nodeView({ component: HeadingElement, type: HeadingPlugin.key }),
+];
 ```
 
 For copied Plate UI kits, inspect the kit that owns the feature before adding
@@ -120,19 +124,15 @@ shortcuts, and options together.
 
 ## Inspect plugin resolution
 
-Enable `DebugPlugin` when plugin state, dependencies, or runtime behavior do
+Enable `createEditor` when plugin state, dependencies, or runtime behavior do
 not match what the editor receives.
 
 ```tsx title="components/editor/plugins.tsx" showLineNumbers
-import { DebugPlugin } from 'platejs';
+import { createEditor, ParagraphPlugin } from 'platejs';
 
-export const plugins = [
-  DebugPlugin.configure({
-    initialState: {
-      logLevel: 'warn',
-    },
-  }),
-];
+export const editor = createEditor({
+  plugins: [ParagraphPlugin],
+});
 ```
 
 Common debug errors:
@@ -171,7 +171,7 @@ When you open an issue, include the smallest editor that reproduces the problem:
 - Output from the relevant `npm ls` or `pnpm why` commands.
 - The plugin list passed to `useCreateEditor` or `createEditor`.
 - The failing value, if the issue depends on document content.
-- The exact error message from `DebugPlugin` or the browser console.
+- The exact error message from `createEditor` or the browser console.
 
 Small reproductions beat screenshots. The package tree and plugin list usually
 tell the story.

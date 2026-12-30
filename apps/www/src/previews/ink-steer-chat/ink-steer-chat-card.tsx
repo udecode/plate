@@ -9,12 +9,12 @@ import {
   PlusIcon,
   XIcon,
 } from 'lucide-react';
-import { provide, slotFacet } from 'platejs';
 import { InkContent, InkPlugin } from 'platejs/labs/ink/react';
 import {
   EditorElement,
-  type EditorElementProps,
   nodeView,
+  slotView,
+  type EditorElementProps,
   useEditor,
 } from 'platejs/react';
 
@@ -59,12 +59,11 @@ function Redline({ after, before }: { after: string; before: string }) {
   );
 }
 
-function InkSteerCardElement(
-  props: EditorElementProps<typeof BaseInkSteerCardPlugin>
-) {
+function InkSteerCardElement(props: EditorElementProps) {
   const editor = useEditor();
-  const card: InkSteerCardData = props.element.card;
-  const pending: InkSteerCardData | null = props.element.pendingSteer;
+  const card = props.element.card as InkSteerCardData;
+  const pending = (props.element.pendingSteer ??
+    null) as InkSteerCardData | null;
   const shown = pending ?? card;
   const [rate, draftRate] = [shown, card].map(inkSteerMonthlyRate);
   const locked = Boolean(pending);
@@ -83,11 +82,7 @@ function InkSteerCardElement(
   );
 
   return (
-    <EditorElement
-      {...props}
-      attributes={{ ...props.attributes, contentEditable: false }}
-      className="my-4"
-    >
+    <EditorElement {...props} contentEditable={false} className="my-4">
       <div
         className="group/card relative overflow-hidden rounded-xl border bg-background p-3.5 shadow-xs select-none data-[state=pending]:border-emerald-400/70 data-[state=pending]:text-emerald-700 data-[state=pending]:ring-3 data-[state=pending]:ring-emerald-500/12 sm:p-4 dark:bg-muted/30 dark:data-[state=pending]:border-emerald-500/40 dark:data-[state=pending]:text-emerald-300"
         data-ink-box=""
@@ -218,15 +213,10 @@ function InkSteerCardElement(
 
 export const InkSteerChatKit = [
   InkPlugin,
-  provide(slotFacet, {
-    component: InkContent,
-    name: 'wrapContent',
-    pluginKey: InkPlugin.key,
-  }),
+  slotView('wrapRoot', InkContent),
   BaseInkSteerCardPlugin,
   nodeView({
     component: InkSteerCardElement,
-    hydrate: 'eager',
     type: BaseInkSteerCardPlugin.key,
   }),
 ];

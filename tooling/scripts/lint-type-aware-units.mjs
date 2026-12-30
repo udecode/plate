@@ -61,7 +61,6 @@ const UNIT_WEIGHT = new Map([
   ['apps/www/tests', 16],
   ['business', 14],
   ['packages/cli', 12],
-  ['packages/playwright', 10],
   ['apps/www/scripts', 9],
   ['packages/platejs/test', 9],
   ['benchmarks', 8],
@@ -81,7 +80,6 @@ export const UNIT_DEPENDENCIES = new Map([
     'packages/platejs/test',
     [
       'packages/platejs/src',
-      'packages/playwright',
       'packages/platejs/tsconfig.json',
       'packages/platejs/package.json',
     ],
@@ -99,14 +97,6 @@ export const UNIT_DEPENDENCIES = new Map([
     ['packages/platejs/src', 'packages/platejs/package.json'],
   ],
   ['packages/platejs/tsconfig.entrypoints', []],
-  [
-    'packages/playwright',
-    [
-      'packages/platejs/src',
-      'packages/platejs/package.json',
-      'packages/platejs/tsconfig.json',
-    ],
-  ],
   [
     'packages/cli',
     [
@@ -130,33 +120,17 @@ export const UNIT_DEPENDENCIES = new Map([
       'packages/platejs/src',
       'packages/platejs/package.json',
       'packages/platejs/dist',
-      'packages/playwright',
       'business/pnpm-lock.yaml',
     ],
   ],
-  [
-    'plate-verify',
-    [
-      'packages/platejs/src',
-      'packages/platejs/package.json',
-      'packages/playwright',
-    ],
-  ],
-  [
-    'benchmarks',
-    [
-      'packages/platejs/src',
-      'packages/platejs/package.json',
-      'packages/playwright',
-    ],
-  ],
+  ['plate-verify', ['packages/platejs/src', 'packages/platejs/package.json']],
+  ['benchmarks', ['packages/platejs/src', 'packages/platejs/package.json']],
   ['config', []],
   [
     'apps/www',
     [
       'packages/platejs/src',
       'packages/platejs/package.json',
-      'packages/playwright',
       'apps/www/.next/types',
       'apps/www/.source',
     ],
@@ -168,7 +142,6 @@ export const UNIT_DEPENDENCIES = new Map([
     [
       'packages/platejs/src',
       'packages/platejs/package.json',
-      'packages/playwright',
       'apps/www/.next/types',
       'apps/www/.source',
       'apps/www/tsconfig.json',
@@ -180,7 +153,6 @@ export const UNIT_DEPENDENCIES = new Map([
     [
       'packages/platejs/src',
       'packages/platejs/package.json',
-      'packages/playwright',
       'apps/www/src',
       'apps/www/tsconfig.json',
       'apps/www/package.json',
@@ -192,7 +164,6 @@ export const UNIT_DEPENDENCIES = new Map([
     [
       'packages/platejs/src',
       'packages/platejs/package.json',
-      'packages/playwright',
       'apps/www/src',
       'apps/www/tsconfig.json',
       'apps/www/package.json',
@@ -203,7 +174,6 @@ export const UNIT_DEPENDENCIES = new Map([
     [
       'packages/platejs/src',
       'packages/platejs/package.json',
-      'packages/playwright',
       'apps/www/tsconfig.json',
       'apps/www/src/types',
       'apps/plite/.next/types',
@@ -214,7 +184,6 @@ export const UNIT_DEPENDENCIES = new Map([
     [
       'packages/platejs/src',
       'packages/platejs/package.json',
-      'packages/playwright',
       'apps/www/src',
       'apps/www/scripts',
     ],
@@ -228,7 +197,7 @@ export const ROOT_FILES_DEPS = [
 ];
 
 export const CONTAINER_ROOT_FILES_DEPS = new Map([
-  ['apps/www', ['packages/platejs/src', 'packages/playwright', 'apps/www/src']],
+  ['apps/www', ['packages/platejs/src', 'apps/www/src']],
   ['packages/platejs', ['packages/platejs/src']],
 ]);
 

@@ -1,20 +1,15 @@
 import {
-  childrenGet,
+  type Block,
+  blocksIn,
+  byId,
   type Editor,
+  elementOf,
   type ElementNode,
-  isElementNode,
+  ends,
+  isCollapsed,
   type NodeKey,
-  nodesBlocks,
-  nodesById,
-  nodesEntries,
-  nodesGet,
-  nodeTexts,
-  type Path,
-  pathCompare,
-  pathEquals,
-  type Range,
-  rangeEdges,
-  rangeIsCollapsed,
+  span,
+  type Span,
 } from '../../core';
 import {
   type AIDraftCommentMatch,
@@ -22,14 +17,22 @@ import {
   normalizeWithIndexMap,
   stripMarkdownSyntax,
 } from './aiDraftSessionHelpers.internal';
+import {
+  blockAtPath,
+  collectTextLeavesWithPositions,
+  type IndexPath as Path,
+  normalizeRoot,
+  pathOfBlock,
+  topLevelBlocks,
+} from './aiTree.internal';
 
 export interface AIDraftCommentContext {
   readonly confinedEditor: Editor | null;
-  readonly getRootView: () => Editor;
+  readonly editor: Editor;
   readonly lockedBlockKeys: ReadonlyMap<string, NodeKey>;
   readonly pinnedRoot: string | undefined;
   readonly resolveOrderedTargets: (
-    view: Editor
+    host?: Editor
   ) => Array<readonly [ElementNode, Path]> | null;
   readonly selectionAnchor: AIDraftRangeAnchor | null;
   readonly tableCellAllowlist: ReadonlyMap<string, NodeKey>;
@@ -39,10 +42,10 @@ export interface AIDraftCommentContext {
 export const findDraftCommentRange = (
   ctx: AIDraftCommentContext,
   match: AIDraftCommentMatch
-): Range | null => {
+): Span | null => {
   const {
     confinedEditor,
-    getRootView,
+    editor,
     lockedBlockKeys,
     pinnedRoot,
     resolveOrderedTargets,
@@ -52,48 +55,34 @@ export const findDraftCommentRange = (
   const query = match.content;
 
   if (!query || query.trim().length === 0) return null;
+  if (!confinedEditor) return null;
 
-  const rootView = getRootView();
+  const normalizedRoot = normalizeRoot(pinnedRoot);
   const segments: Array<{
-    baseOffset: number;
-    path: Path;
+    basePos: number;
     startInFlat: number;
     text: string;
   }> = [];
   let flat = '';
 
-  if (!confinedEditor) return null;
-
-  const appendBlockTexts = (
-    node: ElementNode,
-    blockPath: Path,
-    clipStart?: Readonly<{ offset: number; path: Path }>,
-    clipEnd?: Readonly<{ offset: number; path: Path }>
-  ) => {
+  const appendBlockTexts = (blk: Block, clipFrom?: number, clipTo?: number) => {
+    const leaves = collectTextLeavesWithPositions(editor.state, blk);
     let addedAny = false;
 
-    for (const [textNode, relPath] of nodeTexts(node)) {
-      const leafPath = [...blockPath, ...relPath];
+    for (const leaf of leaves) {
+      const leafStart = leaf.pos;
+      const leafEnd = leaf.pos + leaf.node.text.length;
+      if (clipFrom !== undefined && leafEnd < clipFrom) continue;
+      if (clipTo !== undefined && leafStart > clipTo) continue;
 
-      if (clipStart && pathCompare(leafPath, clipStart.path) < 0) {
-        continue;
-      }
-      if (clipEnd && pathCompare(leafPath, clipEnd.path) > 0) {
-        continue;
-      }
+      const lo = clipFrom !== undefined ? Math.max(0, clipFrom - leafStart) : 0;
+      const hi =
+        clipTo !== undefined
+          ? Math.min(leaf.node.text.length, clipTo - leafStart)
+          : leaf.node.text.length;
+      if (hi < lo) continue;
 
-      const startOffset =
-        clipStart && pathEquals(leafPath, clipStart.path)
-          ? Math.min(clipStart.offset, textNode.text.length)
-          : 0;
-      const endOffset =
-        clipEnd && pathEquals(leafPath, clipEnd.path)
-          ? Math.min(clipEnd.offset, textNode.text.length)
-          : textNode.text.length;
-
-      if (endOffset < startOffset) continue;
-
-      const sliceText = textNode.text.slice(startOffset, endOffset);
+      const sliceText = leaf.node.text.slice(lo, hi);
 
       if (!addedAny && flat.length > 0) {
         flat += '\n';
@@ -101,8 +90,7 @@ export const findDraftCommentRange = (
       addedAny = true;
 
       segments.push({
-        baseOffset: startOffset,
-        path: leafPath,
+        basePos: leafStart + lo,
         startInFlat: flat.length,
         text: sliceText,
       });
@@ -114,80 +102,51 @@ export const findDraftCommentRange = (
     const pinnedKey =
       lockedBlockKeys.get(match.blockRef) ??
       tableCellAllowlist.get(match.blockRef);
-    const activeRoot = rootView.state.root ?? 'main';
-    let entry: readonly [ElementNode, Path] | undefined;
+    let targetBlk: Block | null = null;
 
     if (pinnedKey) {
-      const byKey = nodesGet(rootView, pinnedKey, {
-        match: isElementNode,
-      });
-
-      if (byKey && isElementNode(byKey[0])) {
-        entry = [byKey[0], byKey[1]];
-      }
+      targetBlk = elementOf(editor, pinnedKey);
     } else {
-      const byId = nodesById(rootView, match.blockRef);
-
-      if (
-        byId &&
-        isElementNode(byId.node) &&
-        (byId.root ?? 'main') === activeRoot
-      ) {
-        entry = [byId.node, byId.path];
+      const idKey = byId(editor, match.blockRef, normalizedRoot);
+      if (idKey) {
+        targetBlk = elementOf(editor, idKey);
       } else {
-        for (const [node, path] of nodesEntries(rootView, {
-          at: [],
-          match: isElementNode,
-        })) {
-          if (rootView.key(node) === match.blockRef) {
-            entry = [node, path];
-            break;
-          }
+        targetBlk = elementOf(editor, match.blockRef as NodeKey);
+      }
+    }
+
+    if (targetBlk) {
+      const startPath = pathOfBlock(editor, targetBlk);
+      const parentPath = startPath.slice(0, -1);
+      const startIndex = startPath.at(-1) ?? 0;
+
+      if (parentPath.length === 0) {
+        const tops = topLevelBlocks(editor, normalizedRoot);
+        for (let idx = startIndex; idx < tops.length; idx += 1) {
+          appendBlockTexts(tops[idx]);
+        }
+      } else {
+        const parentBlk = blockAtPath(editor, parentPath, normalizedRoot);
+        const childCount = parentBlk?.node.children.length ?? 0;
+        for (let idx = startIndex; idx < childCount; idx += 1) {
+          const sib = blockAtPath(editor, [...parentPath, idx], normalizedRoot);
+          if (sib) appendBlockTexts(sib);
         }
       }
     }
-
-    if (entry) {
-      const startPath = entry[1];
-      const parentPath = startPath.slice(0, -1);
-      const startIndex = startPath.at(-1) ?? 0;
-      const parentEntry =
-        parentPath.length === 0
-          ? null
-          : nodesGet(rootView, parentPath, {
-              match: isElementNode,
-            });
-      const siblings =
-        parentEntry && isElementNode(parentEntry[0])
-          ? parentEntry[0].children
-          : childrenGet(rootView);
-
-      for (let index = startIndex; index < siblings.length; index += 1) {
-        const sibling = siblings[index];
-
-        if (!isElementNode(sibling)) continue;
-
-        const siblingPath = [...parentPath, index];
-
-        appendBlockTexts(sibling, siblingPath);
-      }
-    }
   } else if (selectionAnchor) {
-    const liveRange = selectionAnchor.resolve(rootView);
+    const liveRange = selectionAnchor.resolve();
+    if (!liveRange || isCollapsed(liveRange)) return null;
 
-    if (!liveRange || rangeIsCollapsed(liveRange)) return null;
-
-    const [clipStart, clipEnd] = rangeEdges(liveRange);
-    const blocks = [...nodesBlocks(rootView, { at: liveRange })];
-
-    for (const [node, path] of blocks) {
-      appendBlockTexts(node, path, clipStart, clipEnd);
+    const { from, to } = ends(liveRange);
+    for (const blk of blocksIn(editor, liveRange)) {
+      appendBlockTexts(blk, from, to);
     }
   } else {
-    const targets = resolveOrderedTargets(rootView) ?? [];
-
-    for (const [node, path] of targets) {
-      appendBlockTexts(node, path);
+    const targets = resolveOrderedTargets(editor) ?? [];
+    for (const [, path] of targets) {
+      const blk = blockAtPath(editor, path, normalizedRoot);
+      if (blk) appendBlockTexts(blk);
     }
   }
 
@@ -219,49 +178,30 @@ export const findDraftCommentRange = (
 
   if (matchStart === -1 || matchEnd <= matchStart) return null;
 
-  const toPoint = (
-    flatIndex: number,
-    preferEnd: boolean
-  ): Readonly<{ offset: number; path: Path }> | null => {
+  const toPos = (flatIndex: number, preferEnd: boolean): number | null => {
     for (const segment of segments) {
       const segEnd = segment.startInFlat + segment.text.length;
 
       if (preferEnd) {
         if (flatIndex >= segment.startInFlat && flatIndex <= segEnd) {
-          return {
-            offset: segment.baseOffset + (flatIndex - segment.startInFlat),
-            path: segment.path,
-          };
+          return segment.basePos + (flatIndex - segment.startInFlat);
         }
       } else if (flatIndex >= segment.startInFlat && flatIndex < segEnd) {
-        return {
-          offset: segment.baseOffset + (flatIndex - segment.startInFlat),
-          path: segment.path,
-        };
+        return segment.basePos + (flatIndex - segment.startInFlat);
       }
     }
 
-    // If matchStart/matchEnd falls on a block newline separator, snap to adjacent segment
     if (preferEnd) {
       for (let index = segments.length - 1; index >= 0; index -= 1) {
         const segment = segments[index];
-
-        if (!segment) continue;
-
-        if (segment.startInFlat <= flatIndex) {
-          return {
-            offset: segment.baseOffset + segment.text.length,
-            path: segment.path,
-          };
+        if (segment && segment.startInFlat <= flatIndex) {
+          return segment.basePos + segment.text.length;
         }
       }
     } else {
       for (const segment of segments) {
         if (segment.startInFlat >= flatIndex) {
-          return {
-            offset: segment.baseOffset,
-            path: segment.path,
-          };
+          return segment.basePos;
         }
       }
     }
@@ -269,17 +209,10 @@ export const findDraftCommentRange = (
     return null;
   };
 
-  const anchor = toPoint(matchStart, false);
-  const focus = toPoint(matchEnd, true);
+  const fromPos = toPos(matchStart, false);
+  const toPosVal = toPos(matchEnd, true);
 
-  if (!anchor || !focus) return null;
+  if (fromPos === null || toPosVal === null) return null;
 
-  const candidateRange: Range = { anchor, focus };
-
-  return pinnedRoot !== undefined
-    ? {
-        anchor: { ...anchor, root: pinnedRoot },
-        focus: { ...focus, root: pinnedRoot },
-      }
-    : candidateRange;
+  return span(fromPos, toPosVal, normalizedRoot);
 };

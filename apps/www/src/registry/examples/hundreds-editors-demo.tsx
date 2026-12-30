@@ -1,6 +1,6 @@
 'use client';
 
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -13,7 +13,7 @@ const editors = createMultiEditorsValue().map((value, index) => ({
   value,
 }));
 
-function WithPlate({ id, value }: { id: string; value: Value }) {
+function WithPlate({ id, value }: { id: string; value: readonly NodeJSON[] }) {
   const editor = useCreateEditor({
     id,
     plugins: BasicBlocksKit,

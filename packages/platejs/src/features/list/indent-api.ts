@@ -14,22 +14,11 @@ import {
 export type { IndentChangeOptions, ParagraphIndentInput };
 
 const resolveIndentPluginOptions = (editor: Editor): unknown => {
-  const opts = pluginOptions<Record<string, unknown>>(editor, 'indent');
-  const initialState = opts?.initialState;
-  const storeState = getPluginStore<Record<string, unknown>>(
-    editor,
-    'indent'
-  ).get();
-  const baseOpts =
-    opts && typeof opts === 'object'
-      ? { ...opts, initialState: undefined }
-      : undefined;
+  const opts = pluginOptions(editor, 'indent');
+  const storeState = getPluginStore(editor, 'indent').get();
   return {
-    ...baseOpts,
-    ...(initialState && typeof initialState === 'object'
-      ? initialState
-      : undefined),
-    ...(storeState && typeof storeState === 'object' ? storeState : undefined),
+    ...opts,
+    ...storeState,
   };
 };
 

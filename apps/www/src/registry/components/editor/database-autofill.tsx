@@ -118,7 +118,11 @@ export function useDatabaseAutofill(
   edit: DatabaseEdit | null,
   autoUpdating?: Readonly<Record<string, readonly string[]>>
 ): DatabaseAutofill {
-  const adapter = usePluginStore(DatabasePlugin, 'aiAutofill');
+  const adapter = usePluginStore(DatabasePlugin, 'aiAutofill') as {
+    run: (
+      input: DatabaseAutofillInput
+    ) => Promise<Parameters<typeof applyDatabaseAutofillResult>[2]>;
+  } | null;
   const [running, setRunning] = useState<
     Readonly<Record<string, readonly string[]>>
   >({});

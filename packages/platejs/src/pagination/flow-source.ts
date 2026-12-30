@@ -1,5 +1,4 @@
-import type { Commit, Editor } from '../core';
-import { indexGet } from '../core';
+import { allBlocks, type Editor, hasEdits, type Receipt } from '../core';
 import {
   MAX_INCREMENTAL_DIRTY_INDICES,
   type NormalizedFlowCitation,
@@ -126,7 +125,7 @@ export function resolveFlowSource(
     typeof source === 'object' &&
     typeof (source as { readonly compute?: unknown }).compute === 'function'
       ? editor
-        ? indexGet(editor, source as PagedFlowIndex)
+        ? (source as PagedFlowIndex).compute(editor)
         : null
       : typeof source === 'function'
         ? source()
@@ -146,45 +145,24 @@ export const hasInlineFlowInsertions = (
   );
 
 export function extractDirtyTopLevelIndicesFromCommit(
-  commit: Commit,
+  receipt: Receipt,
   viewRoot: string
 ): readonly number[] | null {
-  if (!commit.steps?.length) return null;
-  const dirty = new Set<number>();
-  const targetRoot = viewRoot || 'main';
-  for (const step of commit.steps) {
-    if (
-      step.kind === 'setSelection' ||
-      step.kind === 'setMeta' ||
-      step.kind === 'recordOp'
-    ) {
-      continue;
+  if (!hasEdits(receipt)) return [];
+  if (receipt.dirty.length === 0) return null;
+  const root = viewRoot === 'main' || !viewRoot ? undefined : viewRoot;
+  const beforeBlocks = allBlocks(receipt.before, root);
+  const afterBlocks = allBlocks(receipt.after, root);
+  if (beforeBlocks.length !== afterBlocks.length) return null;
+
+  const dirtySet = new Set<string>(receipt.dirty);
+  const dirtyIndices: number[] = [];
+  for (let i = 0; i < afterBlocks.length; i += 1) {
+    const blk = afterBlocks[i];
+    if (blk && dirtySet.has(blk.key)) {
+      dirtyIndices.push(i);
+      if (dirtyIndices.length > MAX_INCREMENTAL_DIRTY_INDICES) return null;
     }
-    if (step.kind === 'moveNode') {
-      const fr = step.fromRoot ?? 'main';
-      const tr = step.toRoot ?? 'main';
-      if (fr !== targetRoot && tr !== targetRoot) continue;
-      if (step.from.length < 2 || step.to.length < 2) return null;
-      if (fr === targetRoot) dirty.add(step.from[0]);
-      if (tr === targetRoot) dirty.add(step.to[0]);
-    } else {
-      const stepRoot =
-        'root' in step && step.root !== undefined ? step.root : 'main';
-      if (stepRoot !== targetRoot) continue;
-      if (
-        step.kind === 'spliceText' ||
-        step.kind === 'setLeafMarks' ||
-        step.kind === 'setProps' ||
-        step.kind === 'spliceChildren'
-      ) {
-        if (step.path.length < 1) return null;
-        dirty.add(step.path[0]);
-      } else if (step.kind === 'splitNode' || step.kind === 'joinNodes') {
-        if (step.path.length < 2) return null;
-        dirty.add(step.path[0]);
-      } else return null;
-    }
-    if (dirty.size > MAX_INCREMENTAL_DIRTY_INDICES) return null;
   }
-  return Array.from(dirty).sort((a, b) => a - b);
+  return dirtyIndices;
 }

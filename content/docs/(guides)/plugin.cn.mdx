@@ -17,7 +17,19 @@ app-owned 值才使用 terminal configuration。
 最基本的插件配置只需提供 `key` 和 `build` 函数：
 
 ```ts
-const MyPlugin = definePlugin({ key: "minimal", build() { return []; } });
+import { definePlugin, pluginStoreFacet, provide } from 'platejs';
+
+const MyPlugin = definePlugin({
+  key: 'minimal',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): { myOption: string } => ({
+        myOption: 'default',
+      }),
+      key: 'minimal',
+    }),
+  ],
+});
 ```
 
 虽然这个插件目前没有任何功能，但它是更复杂配置的起点。
@@ -43,21 +55,47 @@ Schema 插件在 `schema` 下声明持久化文档身份和结构。React compon
 使用 `schema.element` 声明新元素类型：
 
 ```ts
-import { schema, schemaContribution } from "platejs";
+import { definePlugin, schemaContribution } from 'platejs';
 
-const NoticePlugin = definePlugin({ key: "noticeFeature", build() { return [schemaContribution({
-    element: { ...schema.element.textBlock(), type: "notice" },
-  }, "noticeFeature")]; } });
+const NoticePlugin = definePlugin({
+  key: 'noticeFeature',
+  build: () => [
+    schemaContribution(
+      {
+        element: { content: '(text|inline)*', type: 'notice' },
+      },
+      'noticeFeature'
+    ),
+  ],
+});
 ```
 
 您可以为元素关联组件。详见[插件组件](/docs/plugin-components)。
 
 ```ts
-import { schema, componentFacet, provide, schemaContribution } from "platejs";
+import {
+  componentFacet,
+  definePlugin,
+  provide,
+  schemaContribution,
+} from 'platejs';
 
-const NoticePlugin = definePlugin({ key: "noticeFeature", build() { return [schemaContribution({
-    element: { ...schema.element.textBlock(), type: "notice" },
-  }, "noticeFeature"), provide(componentFacet, { component: NoticeElement, pluginKey: "noticeFeature", type: "noticeFeature" })]; } });
+const NoticePlugin = definePlugin({
+  key: 'noticeFeature',
+  build: () => [
+    schemaContribution(
+      {
+        element: { content: '(text|inline)*', type: 'notice' },
+      },
+      'noticeFeature'
+    ),
+    provide(componentFacet, {
+      component: 'aside',
+      pluginKey: 'noticeFeature',
+      type: 'noticeFeature',
+    }),
+  ],
+});
 ```
 
 ### 块内容
@@ -66,20 +104,33 @@ Plate 默认把每个非行内元素视为普通文档流中的块内容。结�
 声明 `blockContent: false`，而不是用该字段排除仍应可选择的块。
 
 ```ts
-import { schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const RowPlugin = definePlugin({ key: "row", build() { return [schemaContribution({
-    element: {
-      ...schema.element.textBlock(),
-      blockContent: false,
-    },
-  }, "row")]; } });
+const RowPlugin = definePlugin({
+  key: 'row',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+          group: '',
+        },
+      },
+      'row'
+    ),
+  ],
+});
 ```
 
 通过 Plate schema API 读取编译结果：
 
 ```ts
-editor.state.schema.isBlockContent(element);
+import { blockOf, facet, schemaFacet } from 'platejs';
+
+const entry = blockOf(editor);
+if (entry) {
+  facet(editor.state, schemaFacet).nodes.get(entry.node.type)?.group;
+}
 ```
 
 该分类独立于 `nodesIsSelectable(editor, element)`。内容容器通过
@@ -90,20 +141,34 @@ editor.state.schema.isBlockContent(element);
 元素行为位于 `schema.element` 中。使用 `schema.mark` 下的属性描述符声明布尔文本属性：
 
 ```ts
-import { property, schema, schemaContribution } from "platejs";
+import { definePlugin, markSchema, schemaContribution } from 'platejs';
 
-const CustomLinkPlugin = definePlugin({ key: "customLink", build() { return [schemaContribution({
-    element: {
-      content: schema.content.text({ default: "text", min: 1 }),
-      inline: true,
-    },
-  }, "customLink")]; } });
+const CustomLinkPlugin = definePlugin({
+  key: 'customLink',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text+',
+          inline: true,
+        },
+      },
+      'customLink'
+    ),
+  ],
+});
 
-const CustomImagePlugin = definePlugin({ key: "customImage", build() { return [schemaContribution({ element: { void: "block" } }, "customImage")]; } });
+const CustomImagePlugin = definePlugin({
+  key: 'customImage',
+  build: () => [
+    schemaContribution({ element: { void: true } }, 'customImage'),
+  ],
+});
 
-const CustomBoldPlugin = definePlugin({ key: "customBold", build() { return [schemaContribution({
-    mark: property.boolean({ default: false, omitDefault: true }),
-  }, "customBold")]; } });
+const CustomBoldPlugin = definePlugin({
+  key: 'customBold',
+  build: () => [...markSchema('customBold', { kind: 'boolean' })],
+});
 ```
 
 ## 行为插件
@@ -117,36 +182,60 @@ const CustomBoldPlugin = definePlugin({ key: "customBold", build() { return [sch
 例如，您可以定义当用户在空标题中按`Enter`或在块引用开头按`Backspace`时发生的情况。
 
 ```ts
-import { HeadingPlugin, withReactExtensions } from "platejs/react";
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  HeadingPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  override,
+  setBlock,
+  textOf,
+} from 'platejs';
 
-withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: { empty: "reset" }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+const ResetEmptyHeadingPlugin = definePlugin({
+  key: 'resetEmptyHeading',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      const block = blockOf(tx);
+      if (block?.node.type === 'h1' && textOf(tx, block.key).length === 0) {
+        setBlock(tx, { type: 'paragraph' });
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
 完整规则列表和可用操作请见[插件规则指南](/docs/plugin-rules)。
 
 ### 事件处理器 [#event-handlers]
 
-`domEventFacet` 用于注册 DOM 与编辑器事件处理器。DOM handler 接收 `{ editor, event, store }`，通过 `lifecycleFacet` 注册的生命周期回调接收 `{ editor, commit }`。
+`keyFacet` 用于注册 DOM 与编辑器事件处理器。DOM handler 接收 `{ editor, event, store }`，通过 `lifecycleFacet` 注册的生命周期回调接收 `{ editor, commit }`。
 
 子项名称不重复 `on` 前缀。Lifecycle handler 使用 `commit`、`nodeChange`
 和 `textChange`；DOM handler 使用 `keyDown`、`paste` 和 `click`。
 
 ```ts showLineNumbers
-import { domEventFacet, provide } from 'platejs';
+import { definePlugin, keyFacet, lifecycleFacet, provide } from 'platejs';
 
-const ExamplePlugin = definePlugin({ key: "example", build() { return [provide(domEventFacet, { on: {
-    commit: ({ editor, snapshot }) => {
-      console.info(editor, snapshot.children);
-    },
-    keyDown: ({ editor, event }) => {
-      if (event.key === "Escape") {
-        // 返回 true 以阻止 Plate 快捷键和默认按键处理。
+const ExamplePlugin = definePlugin({
+  key: 'example',
+  build: () => [
+    provide(lifecycleFacet, {
+      onCommit: ({ editor, receipt }) => {
+        console.info(editor, receipt.after.doc);
+      },
+    }),
+    provide(keyFacet, ({ combos }) => {
+      if (combos.includes('escape')) {
         return true;
       }
-      console.info(`You pressed ${event.key}`);
-    },
-  }, pluginKey: "example" })]; } });
+      return false;
+    }),
+  ],
+});
 ```
 
 当插件已处理该按键并需要阻止 Plate 的默认编辑行为、快捷键或后续处理函数时，从 `on.keyDown` 返回 `true`；返回 `undefined` 或 `false` 则继续编辑器处理。
@@ -156,22 +245,25 @@ const ExamplePlugin = definePlugin({ key: "example", build() { return [provide(d
 您可能希望向具有特定属性的任何节点注入类名或 CSS 属性。例如，以下插件为具有 `textAlign` 属性的段落设置 `textAlign` CSS 属性。
 
 ```ts showLineNumbers
-import { PLUGINS, property, schema, nodesSet, injectFacet, provide, schemaContribution } from "platejs";
-import { target, txLocate } from 'platejs/core';
+import { definePlugin, inject, propertySchema } from 'platejs';
 
-const TextAlignPlugin = definePlugin({ key: "textAlign", build() { return [schemaContribution(({ targetElementTypes }) => ({
-    properties: {
-      textAlign: schema.elementProperty(property.string(), {
-        target: target.types(targetElementTypes),
-        typeChange: "preserve-if-allowed",
-      }),
-    },
-  }), "textAlign"), provide(injectFacet, { inject: {
-    isBlock: true,
-    nodeProps: {
-      styleKey: "textAlign",
-    },
-  }, pluginKey: "textAlign" })]; } });
+const TextAlignPlugin = definePlugin({
+  key: 'textAlign',
+  build: () => [
+    ...propertySchema(
+      'textAlign',
+      { kind: 'string', targets: ['paragraph'] },
+      'textAlign'
+    ),
+    inject(
+      (node) =>
+        typeof node.textAlign === 'string'
+          ? { style: { textAlign: node.textAlign } }
+          : null,
+      ['paragraph']
+    ),
+  ],
+});
 ```
 
 `inject.nodeProps` 负责渲染，constructor 的 `formats` callback 把双向 HTML
@@ -184,7 +276,7 @@ const TextAlignPlugin = definePlugin({ key: "textAlign", build() { return [schem
 插件 update 传入一个原子 property patch，因此每个 key 和 value 都从插件的 shallow
 schema contract 推断。Alias 使用精确 author handle 的 key 作为 computed object key。
 
-元素属性的 `landing` 选项说明内容的落点能否改变它，默认为 `preserve`。对相对于落点的值（例如 Indent 的 `indent`）声明 `rebase`，对由落点提供的值（例如 List 的 `listId`）声明 `adopt`。移动文本的拖拽只有在其落地钩子只改变 `rebase` 和 `adopt` 属性时才会落地，区块副本或被移动区块的 [`transferAccept`](/cn/docs/dnd#塑造落地区块) / `sliceLandingFacet` 只能设置 `adopt` 属性。文本属性没有 `landing` 选项。
+元素属性的 `landing` 选项说明内容的落点能否改变它，默认为 `preserve`。对相对于落点的值（例如 Indent 的 `indent`）声明 `rebase`，对由落点提供的值（例如 List 的 `listId`）声明 `adopt`。移动文本的拖拽只有在其落地钩子只改变 `rebase` 和 `adopt` 属性时才会落地，区块副本或被移动区块的 [`insertSlice`](/cn/docs/dnd#塑造落地区块) / `insertSlice` 只能设置 `adopt` 属性。文本属性没有 `landing` 选项。
 
 受该插件影响的段落节点如下：
 
@@ -206,8 +298,14 @@ state-bound query 放在 `read`，immutable service 放在 `api`，文档变更�
 `.configure({ initialState })` 可以只覆盖部分默认值。
 
 ```ts
-import { type Editor, textInsert, getPluginStore, pluginStoreFacet, provide } from "platejs";
-import { definePlugin } from "platejs/react";
+import {
+  type Editor,
+  insertText,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
+} from "platejs";
+import { definePlugin } from "platejs";
 
 export type CustomPluginState = {
   prefix: string;
@@ -225,7 +323,7 @@ export function insertCustomPrefix(editor: Editor): void {
   const prefix = getCustomPrefix(editor);
 
   editor.update((tx) => {
-    textInsert(tx, prefix);
+    insertText(tx, prefix);
   });
 }
 ```
@@ -239,22 +337,31 @@ insertCustomPrefix(editor);
 
 ### 编辑器能力
 
-Plate 插件在 `build()` 中通过各类 facet（`schemaContribution`、`nodeSchema`、`markSchema`、`correctionFacet`、`invariantFacet`、`lifecycleFacet`、`domEventFacet`、`keymap`、`inputRuleFacet`、`pluginStoreFacet`、`contributionFacet`）、`provide(...)`、`override(...)`、`defineStateField(...)` 和 `defineEffect(...)` 声明运行时能力，无需额外包装层。
+Plate 插件在 `build()` 中通过各类 facet（`schemaContribution`、`nodeSchema`、`markSchema`、`correctionFacet`、`invariantFacet`、`lifecycleFacet`、`keyFacet`、`keymap`、`inputRuleFacet`、`pluginStoreFacet`、`contributionFacet`）、`provide(...)`、`override(...)`、`pluginStoreFacet(...)` 和 `pluginStoreFacet(...)` 声明运行时能力，无需额外包装层。
 
 ```ts showLineNumbers
-import { defineStateField, domEventFacet, provide } from "platejs";
-import { definePlugin } from "platejs/react";
+import {
+  definePlugin,
+  hasEdits,
+  lifecycleFacet,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
-const enabledField = defineStateField({
-  initial: false,
-  key: "customState.enabled",
+const CustomStatePlugin = definePlugin({
+  key: 'customState',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): { enabled: boolean } => ({ enabled: false }),
+      key: 'customState',
+    }),
+    provide(lifecycleFacet, {
+      onCommit: ({ receipt }) => {
+        console.info(hasEdits(receipt));
+      },
+    }),
+  ],
 });
-
-const CustomStatePlugin = definePlugin({ key: "customState", build() { return [provide(domEventFacet, { on: {
-    commit: ({ commit }) => {
-      console.info(commit.changed);
-    },
-  }, pluginKey: "customState" })]; } });
 ```
 
 <Callout type="info" title="组合与配置">
@@ -272,19 +379,41 @@ const CustomStatePlugin = definePlugin({ key: "customState", build() { return [p
 每个插件都有自己的存储，可用于管理插件特定状态。
 
 ```ts
-import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+import {
+  definePlugin,
+  getPluginStore,
+  keyFacet,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
-type MyPluginState = {
+type CounterStoreState = {
   count: number;
 };
 
-const MyPlugin = definePlugin({ key: "myPlugin", build() { return [provide(pluginStoreFacet, { key: "myPlugin", initialState: {
-    count: 0,
-  } satisfies MyPluginState }), provide(domEventFacet, { on: {
-    click: ({ store }) => {
-      store.set({ count: 1 });
-    },
-  }, pluginKey: "myPlugin" })]; } });
+const CounterStorePlugin = definePlugin({
+  key: 'counterStore',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): CounterStoreState => ({
+        count: 0,
+      }),
+      key: 'counterStore',
+    }),
+  ],
+});
+
+const CounterKeyPlugin = definePlugin({
+  key: 'counterKey',
+  requires: [CounterStorePlugin],
+  build: () => [
+    provide(keyFacet, ({ combos, editor }) => {
+      if (!combos.includes('mod+k')) return false;
+      getPluginStore(editor, CounterStorePlugin).set({ count: 1 });
+      return true;
+    }),
+  ],
+});
 ```
 
 您可以使用以下方法访问和更新存储：
@@ -292,24 +421,23 @@ const MyPlugin = definePlugin({ key: "myPlugin", build() { return [provide(plugi
 ```ts
 import { getPluginStore } from 'platejs';
 
-// 获取当前值
-const count = getPluginStore(editor, MyPlugin).get("count");
+const count = getPluginStore(editor, CounterStorePlugin).get('count');
 
-// 设置新值
-getPluginStore(editor, MyPlugin).set({ count: 5 });
+getPluginStore(editor, CounterStorePlugin).set({ count: 5 });
 
-// 基于先前状态更新值
-getPluginStore(editor, MyPlugin).set((state) => {
-  state.count += 1;
-});
+getPluginStore(editor, CounterStorePlugin).set((state) => ({
+  count: state.count + 1,
+}));
 ```
 
 在 React 组件中使用 `usePluginStore` 订阅存储变更：
 
 ```tsx
-const MyComponent = () => {
-  const count = usePluginStore(MyPlugin, "count");
-  return <div>计数: {count}</div>;
+import { usePluginStore } from 'platejs/react';
+
+const CounterView = () => {
+  const count = usePluginStore(CounterStorePlugin, 'count');
+  return <div>Count: {count}</div>;
 };
 ```
 
@@ -373,15 +501,22 @@ const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
 
 ```tsx
 import {
-  decorationFacet,
   FindPlugin as CoreFindPlugin,
+  decorationFacet,
+  definePlugin,
   provide,
 } from 'platejs';
-import { withReactExtensions } from 'platejs/react';
 
-const FindPlugin = withReactExtensions(CoreFindPlugin, () => [provide(decorationFacet, { decorate: {
-    attributes: { className: 'rounded-sm bg-yellow-200' },
-  }, pluginKey: CoreFindPlugin.key })]);
+const StyledFindPlugin = definePlugin({
+  key: 'styledFind',
+  requires: [CoreFindPlugin],
+  build: () => [
+    provide(decorationFacet, {
+      decorate: () => [],
+      pluginKey: 'styledFind',
+    }),
+  ],
+});
 ```
 
 需要按范围决定样式时，使用接收推断插件上下文、`entry` 和 `decoration` 的纯函数。
@@ -395,7 +530,7 @@ plugin 需要为少量完整 element host 添加响应式 attribute 时，使用
 `render.useViewElementAttributes`。每个 mounted view 中启用的 plugin 只有一个 hook
 program，并返回 `{ key, attributes }[]`。`render.attributes` 与
 `inject.nodeProps.transformProps` 会按 node 运行，因此必须保持纯函数。只绘制带有其 node key
-的 text 的注入应设置 `inject.nodeProps.textScope: 'nodeKey'`，这样在其他 text
+的 text 的注入应设置 `inject.nodeProps.textScope: 'useNodeKey'`，这样在其他 text
 中输入时，该注入不再强制触发 React 渲染。inline range
 使用 `decorate`，结构化输出使用 component 或 slot。参见
 [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render)。
@@ -441,16 +576,15 @@ list 即是如此。运行时在 block 容器上下文中解码该元素的子�
 ```ts
 import {
   type Editor,
+  blockOf,
   definePlugin,
   getPluginStore,
-  nodesInsert,
+  insertBlocks,
   pluginElementType,
   pluginStoreFacet,
-  property,
   provide,
-  schema,
   schemaContribution,
-} from "platejs";
+} from 'platejs';
 
 export type SnippetPluginState = {
   language: string;
@@ -459,49 +593,54 @@ export type SnippetPluginState = {
 };
 
 export const SnippetPlugin = definePlugin({
-  key: "snippet",
+  key: 'snippet',
   build: () => [
     schemaContribution(
       {
-        element: schema.element.textBlock({
-          properties: { language: property.string() },
-        }),
+        element: {
+          content: '(text|inline)*',
+          properties: { language: { kind: 'string' } },
+        },
       },
-      "snippet"
+      'snippet'
     ),
     provide(pluginStoreFacet, {
-      initialState: {
-        language: "typescript",
+      initialState: (): SnippetPluginState => ({
+        language: 'typescript',
         syntax: true,
         syntaxPopularFirst: false,
-      } satisfies SnippetPluginState,
-      key: "snippet",
+      }),
+      key: 'snippet',
     }),
   ],
 });
 
 export function getSnippetLanguage(editor: Editor): string {
-  return getPluginStore<SnippetPluginState>(editor, SnippetPlugin).get(
-    "language"
-  );
+  return getPluginStore(editor, SnippetPlugin).get('language');
 }
 
 export function getSnippetSyntaxState(editor: Editor): boolean {
-  return getPluginStore<SnippetPluginState>(editor, SnippetPlugin).get(
-    "syntax"
-  );
+  return getPluginStore(editor, SnippetPlugin).get('syntax');
 }
 
 export function insertCurrentSnippetLanguage(editor: Editor): void {
-  const store = getPluginStore<SnippetPluginState>(editor, SnippetPlugin);
+  const store = getPluginStore(editor, SnippetPlugin);
   const type = pluginElementType(editor, SnippetPlugin);
 
   editor.update((tx) => {
-    nodesInsert(tx, {
-      type,
-      language: store.get("language"),
-      children: [{ text: "" }],
-    });
+    const block = blockOf(tx);
+    if (!block) return;
+    insertBlocks(
+      tx,
+      [
+        {
+          type,
+          language: store.get('language'),
+          children: [{ text: '' }],
+        },
+      ],
+      block.key
+    );
   });
 }
 ```
@@ -534,24 +673,29 @@ insertCurrentSnippetLanguage(editor);
 `SyncPlugin` 等绑定资源的插件提供不可变工厂，包含 `.create(options)`、`.require(...keys)` 和 `.map(stage)`：
 
 ```ts
-import { SyncPlugin, type SyncTransport } from "platejs/sync";
+import { createEditor, hasEdits, lifecycleFacet, provide } from 'platejs';
+import { SyncPlugin, type Transport } from 'platejs/sync';
 
-const CustomSyncPlugin = SyncPlugin.require("room").map({
-  on: {
-    commit: ({ commit }) => {
-      console.info(commit.version);
-    },
-  },
-});
-
-const editor = createEditor({
-  plugins: [CustomSyncPlugin.create({ room: "doc-1", transport })],
-});
+export function createSyncedEditor(options: {
+  room: string;
+  transport: Transport;
+}) {
+  return createEditor({
+    plugins: [
+      SyncPlugin.configure(options),
+      provide(lifecycleFacet, {
+        onCommit: ({ receipt }) => {
+          console.info(hasEdits(receipt));
+        },
+      }),
+    ],
+  });
+}
 ```
 
-### 闭合键校验与 `withReactExtensions`
+### 闭合键校验与 `createEditor`
 
-`definePlugin` 和 `.configure()` 在运行时遇到未知字段会抛出 `TypeError`。在 copied kit 和应用代码中，直接在插件数组中组合 `nodeView()`、`markView()`、`keymap()` 和 `provide(...)`；需要在保留 `.key` 和 `.configure()` 的前提下发布可复用的 React 层描述符时，使用 `withReactExtensions(base, () => [...])`。
+`definePlugin` 和 `.configure()` 在运行时遇到未知字段会抛出 `TypeError`。在 copied kit 和应用代码中，直接在插件数组中组合 `nodeView()`、`markView()`、`keymap()` 和 `provide(...)`；需要在保留 `.key` 和 `.configure()` 的前提下发布可复用的 React 层描述符时，使用 `createEditor(base, () => [...])`。
 
 ## 另请参阅
 

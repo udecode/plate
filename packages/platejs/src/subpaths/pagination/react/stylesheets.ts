@@ -1,5 +1,5 @@
-import { setRuntimeStyle } from '../../../dom/dom-tree';
 import type { ResolvedPageMetrics } from '../../../pagination';
+import { setRuntimeStyle } from './dom-helpers';
 import { NOOP } from './types';
 
 export type StyleRoot = Document | ShadowRoot;

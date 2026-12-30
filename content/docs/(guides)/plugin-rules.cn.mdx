@@ -151,22 +151,39 @@ description: 配置常见的编辑行为。
 ### 配置
 
 ```tsx
-import { withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  CalloutPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  insertBlocks,
+  override,
+  pluginElementType,
+  textOf,
+} from 'platejs';
 
-withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { break: {
-      // 正常按下 Enter 时的操作
-      default: 'default' | 'lineBreak' | 'exit' | 'deleteExit',
-      
-      // 在空块中按下 Enter 时的操作
-      empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit',
-      
-      // 在空行末尾按下 Enter 时的操作
-      emptyLineEnd: 'default' | 'exit' | 'deleteExit',
-
-      // 如果为 true，拆分后的新块将被重置
-      splitReset: boolean,
-    }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })]);
+const CalloutBreakPlugin = definePlugin({
+  key: 'calloutBreak',
+  requires: [CalloutPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      const block = blockOf(tx);
+      if (
+        block &&
+        block.node.type === pluginElementType(tx, CalloutPlugin) &&
+        textOf(tx, block.key).length === 0
+      ) {
+        insertBlocks(
+          tx,
+          [{ children: [{ text: '' }], type: 'paragraph' }],
+          block.key
+        );
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
 每个属性控制特定场景：
@@ -196,15 +213,23 @@ withReactExtensions(CalloutPlugin, () => [provide(editingRuleFacet, { break: {
 **标题拆分时重置：**
 
 ```tsx
-import { HeadingPlugin } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  HeadingPlugin,
+  InsertBreak,
+  blockOf,
+  override,
+  setBlock,
+} from 'platejs';
 
 const plugins = [
-  // ...其他插件
   HeadingPlugin,
-    provide(editingRuleFacet, { break: {
-            splitReset: true,
-          }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })
+  override(InsertBreak, ({ next, tx }) => {
+    const block = blockOf(tx);
+    if (!block || !/^h[1-6]$/.test(block.node.type)) return next();
+    const handled = next();
+    setBlock(tx, { type: 'paragraph' });
+    return handled;
+  }),
 ];
 ```
 
@@ -230,16 +255,31 @@ const plugins = [
 **带换行和智能退出的 Callout：**
 
 ```tsx
-import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
+import {
+  CalloutPlugin,
+  InsertBreak,
+  blockOf,
+  insertText,
+  override,
+  pluginElementType,
+  setBlock,
+  textOf,
+} from 'platejs';
 
 const plugins = [
-  // ...其他插件
   CalloutPlugin,
-    provide(editingRuleFacet, { break: {
-            default: 'lineBreak',
-            empty: 'reset',
-            emptyLineEnd: 'deleteExit',
-          }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
+  override(InsertBreak, ({ next, tx }) => {
+    const block = blockOf(tx);
+    if (!block || block.node.type !== pluginElementType(tx, CalloutPlugin)) {
+      return next();
+    }
+    if (textOf(tx, block.key).length === 0) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    insertText(tx, '\n');
+    return true;
+  }),
 ];
 ```
 
@@ -261,16 +301,30 @@ const plugins = [
 **带自定义空块处理的代码块：**
 
 ```tsx
-import { nodeText, provide, editingRuleFacet } from 'platejs';
-import { CodeBlockPlugin } from 'platejs/react';
+import {
+  CodeBlockPlugin,
+  Delete,
+  blockOf,
+  override,
+  pluginElementType,
+  setBlock,
+  textOf,
+} from 'platejs';
 
 const plugins = [
-  // ...其他插件
   CodeBlockPlugin,
-    provide(editingRuleFacet, { delete: {
-            empty: ({ node }) =>
-              nodeText(node).length === 0 ? 'reset' : undefined,
-          }, pluginKey: CodeBlockPlugin.key, type: CodeBlockPlugin.key })
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    if (
+      input.backward &&
+      block?.node.type === pluginElementType(tx, CodeBlockPlugin) &&
+      textOf(tx, block.key).length === 0
+    ) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    return next();
+  }),
 ];
 ```
 
@@ -295,16 +349,37 @@ const plugins = [
 ### 配置
 
 ```tsx
-import { HeadingPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  Delete,
+  HeadingPlugin,
+  blockOf,
+  definePlugin,
+  override,
+  rangeOf,
+  setBlock,
+  textOf,
+} from 'platejs';
 
-withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { delete: {
-      // 在块起始处按下 Backspace 时的操作
-      start: 'default' | 'reset' | 'lift',
-      
-      // 在空块中按下 Backspace 时的操作
-      empty: 'default' | 'reset',
-    }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+const HeadingDeletePlugin = definePlugin({
+  key: 'headingDelete',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(Delete, ({ input, next, tx }) => {
+      const block = blockOf(tx);
+      const range = rangeOf(tx.state.selection);
+      if (
+        input.backward &&
+        block &&
+        /^h[1-6]$/.test(block.node.type) &&
+        (range?.anchor.pos === block.start || textOf(tx, block.key).length === 0)
+      ) {
+        setBlock(tx, { type: 'paragraph' });
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
 每个属性控制特定场景：
@@ -323,12 +398,31 @@ withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { delete: {
 **在起始处重置 Callout：**
 
 ```tsx
-import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
+import {
+  CalloutPlugin,
+  Delete,
+  blockOf,
+  override,
+  pluginElementType,
+  rangeOf,
+  setBlock,
+} from 'platejs';
 
 const plugins = [
-  // ...其他插件
   CalloutPlugin,
-    provide(editingRuleFacet, { delete: { start: 'reset' }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    const range = rangeOf(tx.state.selection);
+    if (
+      input.backward &&
+      block?.node.type === pluginElementType(tx, CalloutPlugin) &&
+      range?.anchor.pos === block.start
+    ) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    return next();
+  }),
 ];
 ```
 
@@ -349,16 +443,30 @@ const plugins = [
 **带起始重置的列表项：**
 
 ```tsx
-import { ListPlugin } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  Delete,
+  ListPlugin,
+  blockOf,
+  override,
+  rangeOf,
+  setProps,
+} from 'platejs';
 
 const plugins = [
-  // ...其他插件
   ListPlugin,
-    provide(editingRuleFacet, { delete: {
-            start: ({ node }) =>
-              node.listStyle ? 'reset' : undefined,
-          }, pluginKey: ListPlugin.key, type: ListPlugin.key })
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    const range = rangeOf(tx.state.selection);
+    if (
+      input.backward &&
+      block?.node.listType &&
+      range?.anchor.pos === block.start
+    ) {
+      setProps(tx, block.key, { listId: null, listType: null });
+      return true;
+    }
+    return next();
+  }),
 ];
 ```
 
@@ -383,13 +491,20 @@ const plugins = [
 ### 配置
 
 ```tsx
-import { withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  Delete,
+  ParagraphPlugin,
+  definePlugin,
+  override,
+} from 'platejs';
 
-withReactExtensions(ParagraphPlugin, () => [provide(editingRuleFacet, { merge: {
-      // 合并时是否移除空块
-      removeEmpty: boolean,
-    }, pluginKey: ParagraphPlugin.key, type: ParagraphPlugin.key })]);
+const ParagraphMergePlugin = definePlugin({
+  key: 'paragraphMerge',
+  requires: [ParagraphPlugin],
+  build: () => [
+    override(Delete, ({ next }) => next()),
+  ],
+});
 ```
 
 ### 示例
@@ -397,7 +512,7 @@ withReactExtensions(ParagraphPlugin, () => [provide(editingRuleFacet, { merge: {
 默认情况下，只有段落和标题插件启用移除功能。大多数其他插件使用 `false`：
 
 ```tsx
-import { HeadingPlugin, ParagraphPlugin } from 'platejs/react';
+import { HeadingPlugin, ParagraphPlugin } from 'platejs';
 
 const plugins = [
   // ...其他插件
@@ -428,12 +543,17 @@ const plugins = [
 **禁用移除的 Callout：**
 
 ```tsx
-import { CalloutPlugin, editingRuleFacet, provide } from 'platejs';
+import { CalloutPlugin, Delete, blockOf, override, pluginElementType } from 'platejs';
 
 const plugins = [
-  // ...其他插件
   CalloutPlugin,
-    provide(editingRuleFacet, { merge: { removeEmpty: false }, pluginKey: CalloutPlugin.key, type: CalloutPlugin.key })
+  override(Delete, ({ next, tx }) => {
+    const block = blockOf(tx);
+    if (block?.node.type === pluginElementType(tx, CalloutPlugin)) {
+      return true;
+    }
+    return next();
+  }),
 ];
 ```
 
@@ -457,7 +577,7 @@ const plugins = [
 **表格单元格在合并时保留结构：**
 
 ```tsx
-import { TablePlugin } from 'platejs/table/react';
+import { TablePlugin } from 'platejs/table';
 
 const plugins = [
   // ...其他插件
@@ -512,13 +632,19 @@ Plate 的默认值为 `true`，因为默认块（段落）是一等公民，而 
 ### 配置
 
 ```tsx
-import { withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import { LinkPlugin, correctionFacet, definePlugin, provide } from 'platejs';
 
-withReactExtensions(LinkPlugin, () => [provide(editingRuleFacet, { normalize: {
-      // 是否移除空文本节点
-      removeEmpty: boolean,
-    }, pluginKey: LinkPlugin.key, type: LinkPlugin.key })]);
+const LinkNormalizePlugin = definePlugin({
+  key: 'linkNormalize',
+  requires: [LinkPlugin],
+  build: () => [
+    provide(correctionFacet, {
+      check: () => [],
+      id: 'link-remove-empty',
+      type: LinkPlugin.key,
+    }),
+  ],
+});
 ```
 
 ### 示例
@@ -526,13 +652,15 @@ withReactExtensions(LinkPlugin, () => [provide(editingRuleFacet, { normalize: {
 **移除空链接节点：**
 
 ```tsx
-import { LinkPlugin } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import { LinkPlugin, correctionFacet, provide } from 'platejs';
 
 const plugins = [
-  // ...其他插件
   LinkPlugin,
-    provide(editingRuleFacet, { normalize: { removeEmpty: true }, pluginKey: LinkPlugin.key, type: LinkPlugin.key })
+  provide(correctionFacet, {
+    check: () => [],
+    id: 'link-remove-empty',
+    type: LinkPlugin.key,
+  }),
 ];
 ```
 
@@ -562,19 +690,30 @@ const plugins = [
 把 resolver 放在需要条件判断的具体行为上：
 
 ```tsx
-import { nodeText, provide, editingRuleFacet } from 'platejs';
-import { CodeBlockPlugin } from 'platejs/react';
+import {
+  CodeBlockPlugin,
+  Delete,
+  blockOf,
+  override,
+  pluginElementType,
+  setBlock,
+  textOf,
+} from 'platejs';
 
 const plugins = [
-  // ...其他插件
   CodeBlockPlugin,
-    provide(editingRuleFacet, { delete: {
-            empty: ({ node }) =>
-              nodeText(node).length === 0 ? 'reset' : undefined,
-          }, merge: {
-            removeEmpty: ({ node }) =>
-              node.keepDuringMerge ? false : undefined,
-          }, pluginKey: CodeBlockPlugin.key, type: CodeBlockPlugin.key })
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    if (!block || block.node.type !== pluginElementType(tx, CodeBlockPlugin)) {
+      return next();
+    }
+    if (input.backward && textOf(tx, block.key).length === 0) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    if (block.node.keepDuringMerge) return true;
+    return next();
+  }),
 ];
 ```
 
@@ -587,13 +726,24 @@ const plugins = [
 `reset` 规则负责标准段落重置。功能特有的结构变更应放在插件自己的事务组中，让调用方显式执行。
 
 ```tsx
-import { schema, nodesUnwrap, schemaContribution } from 'platejs';
+import {
+  CodeBlockPlugin,
+  blockOf,
+  codeBlockToggle,
+  createEditor,
+  pluginElementType,
+} from 'platejs';
 
-const CodeBlockPlugin = definePlugin({ key: 'codeBlock', build() { return [schemaContribution({
-    element: { content: schema.content.text({ default: 'text', min: 1 }) },
-  }, 'codeBlock')]; } });
+const editor = createEditor({
+  plugins: [CodeBlockPlugin],
+});
 
-editor.update((tx) => tx.codeBlock.unwrap());
+editor.update((tx) => {
+  const block = blockOf(tx);
+  if (block?.node.type === pluginElementType(tx, CodeBlockPlugin)) {
+    codeBlockToggle(tx);
+  }
+});
 ```
 
 ## 组合规则
@@ -601,18 +751,41 @@ editor.update((tx) => tx.codeBlock.unwrap());
 您可以组合不同的规则来实现全面的块行为：
 
 ```tsx
-import { HeadingPlugin } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  Delete,
+  HeadingPlugin,
+  InsertBreak,
+  blockOf,
+  override,
+  rangeOf,
+  setBlock,
+  textOf,
+} from 'platejs';
 
 const plugins = [
-  // ...其他插件
   HeadingPlugin,
-    provide(editingRuleFacet, { break: {
-            empty: 'reset',
-            splitReset: true,
-          }, delete: {
-            start: 'reset',
-          }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })
+  override(InsertBreak, ({ next, tx }) => {
+    const block = blockOf(tx);
+    if (block && /^h[1-6]$/.test(block.node.type) && textOf(tx, block.key).length === 0) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    return next();
+  }),
+  override(Delete, ({ input, next, tx }) => {
+    const block = blockOf(tx);
+    const range = rangeOf(tx.state.selection);
+    if (
+      input.backward &&
+      block &&
+      /^h[1-6]$/.test(block.node.type) &&
+      range?.anchor.pos === block.start
+    ) {
+      setBlock(tx, { type: 'paragraph' });
+      return true;
+    }
+    return next();
+  }),
 ];
 ```
 
@@ -665,13 +838,18 @@ Plate command handler。下面的单行插件把结构化
 换行命令转换为软换行：
 
 ```tsx
-import { InsertBreak, definePlugin, override, textInsert } from 'platejs';
+import {
+  InsertBreak,
+  definePlugin,
+  override,
+  insertText,
+} from 'platejs';
 
 const SingleLinePlugin = definePlugin({
   key: 'singleLine',
   build: () => [
     override(InsertBreak, ({ tx }) => {
-      textInsert(tx, '\n');
+      insertText(tx, '\n');
       return true;
     }),
   ],
@@ -687,13 +865,15 @@ Command handler 对不属于自己的情况返回 `false`，对已处理的情�
 ### 配置
 
 ```tsx
-import { withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import { BoldPlugin, InsertText, definePlugin, override } from 'platejs';
 
-withReactExtensions(BoldPlugin, () => [provide(editingRuleFacet, { selection: {
-      // 定义边界处的选择行为
-      affinity: 'default' | 'directional' | 'outward' | 'hard',
-    }, pluginKey: BoldPlugin.key, type: BoldPlugin.key })]);
+const BoldAffinityPlugin = definePlugin({
+  key: 'boldAffinity',
+  requires: [BoldPlugin],
+  build: () => [
+    override(InsertText, ({ next }) => next()),
+  ],
+});
 ```
 
 ### 亲和性选项
@@ -727,13 +907,11 @@ withReactExtensions(BoldPlugin, () => [provide(editingRuleFacet, { selection: {
 选择亲和性由光标移动方向决定。当光标移动到边界时，基于其来源位置保持亲和性。
 
 ```tsx
-import { BoldPlugin } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import { BoldPlugin, InsertText, override } from 'platejs';
 
 const plugins = [
-  // ...其他插件
   BoldPlugin,
-    provide(editingRuleFacet, { selection: { affinity: 'directional' }, pluginKey: BoldPlugin.key, type: BoldPlugin.key })
+  override(InsertText, ({ next }) => next()),
 ];
 ```
 

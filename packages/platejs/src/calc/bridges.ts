@@ -1,4 +1,4 @@
-import { recordEntries, recordGet } from '../core';
+import { recordGet, valueOf } from '../core';
 import { calcNodeKey } from './keys';
 import type {
   CalcEditorSource,
@@ -16,17 +16,17 @@ import type {
 const readSourceRecordEntries = (
   recordSource: CalcEditorSource,
   setName: string
-): ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]> =>
-  recordEntries(recordSource, setName);
+): ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]> => {
+  const collection = valueOf(recordSource).records?.[setName];
+  return collection ? Object.entries(collection) : [];
+};
 
 const readSourceRecord = (
   recordSource: CalcEditorSource,
   setName: string,
   id: string
 ): Readonly<Record<string, unknown>> | undefined =>
-  recordGet(recordSource, setName, id) as
-    | Readonly<Record<string, unknown>>
-    | undefined;
+  recordGet(recordSource, setName, id);
 
 const recordGroupKey = (
   docId: string | undefined,
@@ -108,30 +108,64 @@ export const connectEditorCalc = <TValue>(
   });
   if (flushOnCommit) graph.flush();
 
-  const unsubscribe = editor.subscribeCommit((commit) => {
-    const deltas = commit.changed.records();
+  const unsubscribe = editor.subscribe((receipt) => {
+    if (receipt.changes.length === 0) {
+      let touched = false;
+      graph.batch(() => {
+        for (const setName of recordSets) {
+          const current = new Map(readSourceRecordEntries(editor, setName));
+          for (const gKey of [...ownedFieldsByRecord.keys()]) {
+            const [, keySet, keyId] = JSON.parse(gKey) as [
+              string | null,
+              string,
+              string,
+            ];
+            if (keySet === setName && !current.has(keyId)) {
+              touched = true;
+              syncRecord(setName, keyId, undefined);
+            }
+          }
+          for (const [recordId, record] of current) {
+            touched = true;
+            syncRecord(setName, recordId, record);
+          }
+        }
+      });
+      if (touched && flushOnCommit) {
+        graph.flush();
+      }
+      return;
+    }
 
-    if (deltas.length === 0) return;
+    const touchedRecords = new Map<
+      string,
+      { id: string; set: string; dropped: boolean }
+    >();
+    for (const change of receipt.changes) {
+      for (const step of change.steps) {
+        if (step.kind !== 'record' || !('collection' in step)) continue;
+        if (!watchedSets.has(step.collection)) continue;
+        touchedRecords.set(`${step.collection}\0${step.id}`, {
+          dropped: step.value === null,
+          id: step.id,
+          set: step.collection,
+        });
+      }
+    }
 
-    let touched = false;
+    if (touchedRecords.size === 0) return;
 
     graph.batch(() => {
-      for (const delta of deltas) {
-        if (!watchedSets.has(delta.recordSet)) continue;
-        touched = true;
-        if (delta.action === 'drop') {
-          syncRecord(delta.recordSet, delta.id, undefined);
-        } else {
-          syncRecord(
-            delta.recordSet,
-            delta.id,
-            readSourceRecord(editor, delta.recordSet, delta.id)
-          );
-        }
+      for (const { dropped, id, set } of touchedRecords.values()) {
+        syncRecord(
+          set,
+          id,
+          dropped ? undefined : readSourceRecord(editor, set, id)
+        );
       }
     });
 
-    if (touched && flushOnCommit) {
+    if (flushOnCommit) {
       graph.flush();
     }
   });

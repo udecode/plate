@@ -1,16 +1,10 @@
 import {
-  blockFlow,
-  type BlockFlowSource,
-  childrenGet,
   contributionFacet,
-  definePluginPoint,
   type Editor,
   facet,
-  isElementNode,
-  type NodeKey,
-  nodeKey,
+  type FacetNode,
+  provide,
 } from '../core';
-import { unwrapParentEditor } from '../core/commit-pipeline';
 
 /** Footnote citation anchored to a paged block. */
 export type PagedFlowFootnoteCitation = Readonly<{
@@ -40,8 +34,8 @@ export type PagedFlowSnapshot = Readonly<{
 }>;
 /** Editor index descriptor that computes a `PagedFlowSnapshot`. */
 export type PagedFlowIndex<TSnapshot = PagedFlowSnapshot> = Readonly<{
-  compute: (ctx: any, arg?: any) => TSnapshot;
-  equals?: (prev: any, next: any) => boolean;
+  compute: (ctx: Editor, arg?: unknown) => TSnapshot;
+  equals?: (prev: TSnapshot, next: TSnapshot) => boolean;
   name: string;
 }>;
 /** Footnote entry scheduled into a page's footnote band. */
@@ -84,14 +78,31 @@ type HostRegistry = {
 const hostRegistries = new WeakMap<object, HostRegistry>();
 const lensToHost = new WeakMap<object, Editor>();
 
+interface ContributionPoint<T> {
+  readonly id: string;
+  readonly provide: (value: T, pluginKey?: string) => FacetNode;
+}
+
+const defineContributionPoint = <T>(id: string): ContributionPoint<T> =>
+  Object.freeze({
+    id,
+    provide: (value: T, pluginKey?: string) =>
+      provide(contributionFacet, {
+        id,
+        ...(pluginKey ? { pluginKey } : {}),
+        value,
+      }),
+  });
+
 /** Plugin extension point for contributing pagination flow hint indexes. */
-export const paginationFlowSource =
-  /*#__PURE__*/
-  definePluginPoint<PagedFlowIndex>('pagination-flow-source');
+export const paginationFlowSource = defineContributionPoint<PagedFlowIndex>(
+  'pagination-flow-source'
+);
 /** Plugin extension point for contributing a paged footnotes renderer. */
 export const paginationFootnotesRenderer =
-  /*#__PURE__*/
-  definePluginPoint<PagedFootnoteRenderer>('pagination-footnotes-renderer');
+  defineContributionPoint<PagedFootnoteRenderer>(
+    'pagination-footnotes-renderer'
+  );
 
 const EMPTY_FLOW: PagedFlowSnapshot = Object.freeze({
   blocks: new Map<string, PagedFlowBlockHint>(),
@@ -197,7 +208,6 @@ type TrieNode<K extends object> = {
   index?: PagedFlowIndex;
 };
 const COMPOSED_TRIE: TrieNode<PagedFlowIndex> = { children: new WeakMap() };
-const BLOCK_FLOW_TRIE: TrieNode<BlockFlowSource> = { children: new WeakMap() };
 
 const getOrCreateTrie = <K extends object>(
   root: TrieNode<K>,
@@ -220,12 +230,11 @@ const getComposedFlow = (sources: readonly PagedFlowIndex[]): PagedFlowIndex =>
   getOrCreateTrie(COMPOSED_TRIE, sources, () => {
     const frozen = sources.slice();
     return Object.freeze({
-      compute: (ctx: any): PagedFlowSnapshot => {
+      compute: (ctx: Editor): PagedFlowSnapshot => {
         const blocks = new Map<string, PagedFlowBlockHint>();
         let defKeys: Set<string> | undefined;
         for (const s of frozen) {
-          const snap: PagedFlowSnapshot | undefined =
-            typeof ctx?.index === 'function' ? ctx.index(s) : s.compute(ctx);
+          const snap = s.compute(ctx);
           if (!snap) continue;
           if (snap.footnoteDefinitionKeys?.size) {
             defKeys ??= new Set<string>();
@@ -245,66 +254,6 @@ const getComposedFlow = (sources: readonly PagedFlowIndex[]): PagedFlowIndex =>
       },
       equals: sameSnapshot,
       name: 'pagination.flow.composed',
-    });
-  });
-
-const adaptBlockFlowSources = (
-  sources: readonly BlockFlowSource[]
-): PagedFlowIndex =>
-  getOrCreateTrie(BLOCK_FLOW_TRIE, sources, () => {
-    const frozen = sources.slice();
-    return Object.freeze({
-      compute: (ctx: any): PagedFlowSnapshot => {
-        const blocks = new Map<string, PagedFlowBlockHint>();
-        let docBlocks: readonly unknown[] = [];
-        try {
-          docBlocks = ctx ? childrenGet(ctx) : [];
-        } catch {
-          docBlocks = Array.isArray(ctx?.blocks)
-            ? ctx.blocks
-            : Array.isArray(ctx?.children)
-              ? ctx.children
-              : [];
-        }
-        for (let i = 0; i < docBlocks.length; i += 1) {
-          const node = docBlocks[i];
-          if (!isElementNode(node)) continue;
-          let rawKey: NodeKey | undefined;
-          try {
-            rawKey = ctx ? (nodeKey(ctx, [i]) ?? undefined) : undefined;
-          } catch {
-            rawKey =
-              typeof ctx?.keyOf === 'function' ? ctx.keyOf(node, i) : undefined;
-          }
-          const bk = String(rawKey ?? i);
-          const nk = (rawKey ?? bk) as NodeKey;
-          for (const src of frozen) {
-            const flow = src.flowOf?.(node, nk);
-            const notes = src.notesOf?.(node, nk);
-            if (!flow && !notes?.length) continue;
-            const inc = mergeHints(
-              {},
-              {
-                ...(flow as PagedFlowBlockHint | undefined),
-                ...(notes?.length
-                  ? {
-                      footnotes: notes.map((n) => ({
-                        definitionKey: n.id,
-                        id: n.id,
-                        originTextOffset: n.originOffset,
-                      })),
-                    }
-                  : {}),
-              }
-            );
-            const cur = blocks.get(bk);
-            blocks.set(bk, cur ? mergeHints(cur, inc) : inc);
-          }
-        }
-        return blocks.size === 0 ? EMPTY_FLOW : Object.freeze({ blocks });
-      },
-      equals: sameSnapshot,
-      name: 'pagination.flow.blockFlow',
     });
   });
 
@@ -330,10 +279,8 @@ export const resolveContributedPaginationFlow = (
 ): PagedFlowIndex | undefined => {
   const sources = collectContributions<PagedFlowIndex>(
     editor,
-    'pagination-flow-source'
+    paginationFlowSource.id
   );
-  const bf = collectContributions<BlockFlowSource>(editor, blockFlow.id);
-  if (bf.length > 0) sources.push(adaptBlockFlowSources(bf));
   return sources.length <= 1 ? sources[0] : getComposedFlow(sources);
 };
 
@@ -343,29 +290,11 @@ export const resolveContributedFootnotesRenderer = (
 ): PagedFootnoteRenderer | undefined =>
   collectContributions<PagedFootnoteRenderer>(
     editor,
-    'pagination-footnotes-renderer'
+    paginationFootnotesRenderer.id
   ).at(-1);
 
-const nextParent = (cur: Editor): Editor | undefined => {
-  const parent = unwrapParentEditor(cur);
-  if (parent !== cur) return parent;
-  const prop = (cur as unknown as { readonly editor?: unknown }).editor;
-  return typeof prop === 'object' && prop !== null && prop !== cur
-    ? (prop as Editor)
-    : undefined;
-};
+const hostKey = (editor: Editor): object => getPagedFootnoteHostEditor(editor);
 
-const unwrapModelEditor = (editor: Editor): Editor => {
-  let cur = editor;
-  for (let i = 0; i < 16; i += 1) {
-    const parent = nextParent(cur);
-    if (!parent) break;
-    cur = parent;
-  }
-  return cur;
-};
-const hostKey = (editor: Editor): object =>
-  unwrapModelEditor(getPagedFootnoteHostEditor(editor));
 const getRegistry = (editor: Editor): HostRegistry => {
   const k = hostKey(editor);
   let r = hostRegistries.get(k);
@@ -454,14 +383,7 @@ export const registerPagedFootnoteHostLink = (
 /** Resolves the owning host editor for a footnote lens editor or returns the editor itself. */
 export const getPagedFootnoteHostEditor = <TEditor extends Editor>(
   editor: TEditor
-): TEditor => {
-  const direct = lensToHost.get(editor);
-  if (direct) return direct as TEditor;
-  const parent = nextParent(editor);
-  return (
-    parent && lensToHost.get(parent) ? lensToHost.get(parent) : editor
-  ) as TEditor;
-};
+): TEditor => (lensToHost.get(editor) ?? editor) as TEditor;
 
 /** Registers mounted DOM targets for projected footnote definitions on a page. */
 export const registerProjectedFootnoteTargets = (

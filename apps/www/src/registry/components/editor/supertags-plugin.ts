@@ -1,14 +1,11 @@
 import {
-  type Editor,
-  type EditorDocumentValue,
   definePlugin,
-  defineRecordSet,
-  property,
+  type DocumentJSON,
+  type Editor,
   recordGet,
   recordSet,
   schemaContribution,
 } from 'platejs';
-import { projectAuthoredDocument } from 'platejs/authored';
 import {
   type DocProjectionSpec,
   extractPlateDocProjection,
@@ -31,33 +28,9 @@ export const SUPERTAG_ELEMENT_TYPE = 'supertag' as const;
 export const INLINE_FORMULA_ELEMENT_TYPE = 'inlineFormula' as const;
 export const ACTION_BUTTON_ELEMENT_TYPE = 'actionButton' as const;
 
-export const supertagPropsRecordSet = defineRecordSet(
-  SUPERTAG_PROPS_RECORD_SET,
-  {
-    fields: {
-      amount: property.json(),
-      budget: property.json(),
-      date: property.json(),
-      dueDate: property.json(),
-      owner: property.json(),
-      priority: property.json(),
-      recording: property.json(),
-      stage: property.json(),
-      status: property.json(),
-    },
-    mutable: true,
-    scope: 'document',
-    unknownFields: 'preserve',
-  }
-);
+export const supertagPropsRecordSet = SUPERTAG_PROPS_RECORD_SET;
 
-export const supertagTagsRecordSet = defineRecordSet(SUPERTAG_TAGS_RECORD_SET, {
-  fields: {
-    tags: property.json(),
-  },
-  mutable: true,
-  scope: 'document',
-});
+export const supertagTagsRecordSet = SUPERTAG_TAGS_RECORD_SET;
 
 export interface SupertagNodeProps {
   readonly tag: string;
@@ -85,13 +58,13 @@ export const BaseSupertagPlugin = definePlugin({
       {
         element: {
           properties: {
-            tag: property.string({ required: true }),
+            tag: { kind: 'string', required: true },
           },
-          void: 'inline',
+          inline: true,
+          void: true,
         },
         records: {
-          [SUPERTAG_PROPS_RECORD_SET]: supertagPropsRecordSet,
-          [SUPERTAG_TAGS_RECORD_SET]: supertagTagsRecordSet,
+          names: [SUPERTAG_PROPS_RECORD_SET, SUPERTAG_TAGS_RECORD_SET],
         },
       },
       SUPERTAG_ELEMENT_TYPE
@@ -110,9 +83,10 @@ export const BaseInlineFormulaPlugin = definePlugin({
       {
         element: {
           properties: {
-            expression: property.string({ required: true }),
+            expression: { kind: 'string', required: true },
           },
-          void: 'inline',
+          inline: true,
+          void: true,
         },
       },
       INLINE_FORMULA_ELEMENT_TYPE
@@ -131,12 +105,13 @@ export const BaseActionButtonPlugin = definePlugin({
       {
         element: {
           properties: {
-            action: property.json({ required: true }),
-            buttonId: property.string({ required: true }),
-            disableIf: property.string(),
-            label: property.string({ required: true }),
+            action: { kind: 'json', required: true },
+            buttonId: { kind: 'string', required: true },
+            disableIf: { kind: 'string' },
+            label: { kind: 'string', required: true },
           },
-          void: 'inline',
+          inline: true,
+          void: true,
         },
       },
       ACTION_BUTTON_ELEMENT_TYPE
@@ -144,21 +119,7 @@ export const BaseActionButtonPlugin = definePlugin({
   ],
 });
 
-const projectAcceptedDoc = (
-  document: EditorDocumentValue
-): EditorDocumentValue => {
-  try {
-    const projected = projectAuthoredDocument(document, {
-      projection: 'accepted',
-    });
-    if (projected.ok) {
-      return projected.document;
-    }
-  } catch {
-    // Fall back to canonical document when AuthoredPlugin is not installed
-  }
-  return document;
-};
+const projectAcceptedDoc = (document: DocumentJSON): DocumentJSON => document;
 
 /**
  * Composes a `#6` Workspace `DocProjectionSpec` over `extractPlateDocProjection()`
@@ -227,7 +188,7 @@ export function createSupertagWorkspaceProjection(
  */
 export function extractSupertagRecordFromDocument(
   docId: string,
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   options?: Readonly<{ collection?: string; locked?: boolean }>
 ): SupertagDocumentRecord {
   const acceptedDoc = projectAcceptedDoc(document);

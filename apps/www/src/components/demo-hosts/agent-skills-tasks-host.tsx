@@ -1,7 +1,7 @@
 'use client';
 
 import { ClockIcon, FileTextIcon } from 'lucide-react';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import {
   type AgentProject,
   type AgentProjectFile,
@@ -101,7 +101,7 @@ const SECTIONS = [
   ['Rollout', 'Staff for a week, then 10% of teams, then everyone.'],
   ['Risks and pricing', 'SSO is the one blocker. Team is $12 per seat.'],
 ];
-const toValue = (v: number): Value =>
+const toValue = (v: number): readonly NodeJSON[] =>
   SECTIONS.slice(0, v + 1).flatMap(([title, text]) => [
     { children: [{ text: title }], level: 2, type: 'heading' },
     { children: [{ text }], type: 'paragraph' },

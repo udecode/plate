@@ -1,9 +1,4 @@
-import type {
-  Descendant,
-  DocumentValue,
-  Editor,
-  ElementNode,
-} from '../../core';
+import type { DocumentJSON, Editor, ElementNode, NodeJSON } from '../../core';
 import type { DocUrl } from '../documents';
 import type { DocId } from '../types';
 
@@ -40,13 +35,13 @@ export interface TransclusionDocumentLike {
 
 /** Persisted document envelope wrapping an optional document value and schema. */
 export interface TransclusionPersistedDocumentLike {
-  readonly document?: DocumentValue | TransclusionDocumentLike;
+  readonly document?: DocumentJSON | TransclusionDocumentLike;
   readonly schema?: unknown;
 }
 
 /** Document, persisted wrapper, or node array accepted by transclusion utilities. */
 export type TransclusionDocumentInput =
-  | DocumentValue
+  | DocumentJSON
   | TransclusionDocumentLike
   | TransclusionPersistedDocumentLike
   | readonly unknown[]
@@ -114,9 +109,7 @@ export interface FlattenTransclusionsResult {
 /** Options supplying custom config or fallback root lookup when unwrapping transclusion slices. */
 export interface UnwrapTransclusionsSliceOptions {
   readonly config?: TransclusionNodeConfig;
-  readonly fallbackRoot?: (
-    rootKey: string
-  ) => readonly Descendant[] | undefined;
+  readonly fallbackRoot?: (rootKey: string) => readonly NodeJSON[] | undefined;
   readonly paragraphType?: string;
 }
 
@@ -125,7 +118,7 @@ export interface AttachTransclusionPortalInput {
   readonly at?: readonly number[];
   readonly canMutate?: (editor: Editor) => boolean;
   readonly config?: TransclusionNodeConfig;
-  readonly content?: readonly Descendant[];
+  readonly content?: readonly NodeJSON[];
   readonly docUrl?: string;
   readonly id: string;
   readonly sourceTitle?: string;
@@ -139,9 +132,7 @@ export interface DetachTransclusionPortalOptions {
   readonly config?: TransclusionNodeConfig;
   readonly paragraphType?: string;
   readonly skipHistory?: boolean;
-  readonly transformBody?: (
-    nodes: readonly Descendant[]
-  ) => readonly Descendant[];
+  readonly transformBody?: (nodes: readonly NodeJSON[]) => readonly NodeJSON[];
 }
 
 /** Input specifying source and target documents when attaching a workspace transclusion. */
@@ -235,8 +226,8 @@ export interface WorkspaceTransclusionOptions<TEditor = Editor> {
   readonly config?: TransclusionNodeConfig;
   readonly maxCycleDepth?: number;
   readonly transformDetachedBody?: (
-    nodes: readonly Descendant[]
-  ) => readonly Descendant[];
+    nodes: readonly NodeJSON[]
+  ) => readonly NodeJSON[];
 }
 
 /** Controller synchronizing live transclusion roots and portals across workspace documents. */
@@ -254,6 +245,6 @@ export interface WorkspaceTransclusionController {
   readonly syncRoot: (
     sourceDocId: DocId,
     id: string,
-    content: readonly Descendant[]
+    content: readonly NodeJSON[]
   ) => readonly DocId[];
 }

@@ -1,9 +1,9 @@
-import { isSafeObjectKey } from '../../core';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
   DEFAULT_SENSITIVITY_PROPERTY,
 } from '../../lens/sensitivity';
 import type { DocId } from '../types';
+import { isSafeObjectKey } from '../value-utils.internal';
 import {
   type QueryStoreReadContext,
   queryDocsImpl,

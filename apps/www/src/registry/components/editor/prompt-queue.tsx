@@ -13,12 +13,12 @@ import {
   SquareIcon,
   XIcon,
 } from 'lucide-react';
-import { IS_APPLE } from 'platejs';
 import {
   parsePromptMessage,
   type PromptQueueItem,
   type PromptQueueState,
 } from 'platejs/ai/prompt';
+import { usesAppleDOMHotkeys } from 'platejs/dom';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -220,8 +220,8 @@ export function PromptQueueRail({
           className="truncate px-1 text-xs text-muted-foreground"
           data-slot="prompt-queue-hint"
         >
-          Enter queue · {IS_APPLE ? '⌘↵' : 'Ctrl+↵'} steer ·{' '}
-          {IS_APPLE ? '⌥↑' : 'Alt+↑'} edit
+          Enter queue · {usesAppleDOMHotkeys() ? '⌘↵' : 'Ctrl+↵'} steer ·{' '}
+          {usesAppleDOMHotkeys() ? '⌥↑' : 'Alt+↑'} edit
         </p>
       ) : null}
 

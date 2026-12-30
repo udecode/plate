@@ -40,7 +40,7 @@ docs:
 将 kit 添加到你的插件中：
 
 ```tsx
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 import { IndentKit } from "@/components/editor/indent";
 
 const editor = createEditor({
@@ -68,8 +68,8 @@ npm install platejs
 在创建编辑器时，将 `IndentPlugin` 包含在你的 Plate 插件数组中。
 
 ```tsx
-import { IndentPlugin } from "platejs/react";
-import { createEditor } from "platejs/react";
+import { IndentPlugin } from "platejs";
+import { createEditor } from "platejs";
 
 const editor = createEditor({
   plugins: [
@@ -84,28 +84,29 @@ const editor = createEditor({
 你可以配置 `IndentPlugin` 以针对特定元素并自定义缩进行为。
 
 ```tsx
-import { IndentPlugin } from "platejs/react";
-import { PLUGINS, provide, injectFacet } from "platejs";
-import { createEditor } from "platejs/react";
+import { IndentPlugin, PLUGINS, createEditor, inject } from "platejs";
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    IndentPlugin.configure({ targetPlugins: [
-              PLUGINS.heading,
-              PLUGINS.paragraph,
-              PLUGINS.blockquote,
-            ], initialState: {
-              offset: 24,
-              unit: "px",
-              indentMax: 10,
-            } }),
-        provide(injectFacet, { inject: {
-                nodeProps: {
-                  styleKey: "marginInlineStart",
-                },
-              }, pluginKey: IndentPlugin.key })
-    ],
+    IndentPlugin.configure({
+      initialState: {
+        indentMax: 10,
+        offset: 24,
+        unit: "px",
+      },
+      targetPlugins: [
+        PLUGINS.heading,
+        PLUGINS.paragraph,
+        PLUGINS.blockquote,
+      ],
+    }),
+    inject((node) =>
+      typeof node.indent === "number"
+        ? { style: { marginInlineStart: `${node.indent * 24}px` } }
+        : null
+    ),
+  ],
 });
 ```
 
@@ -132,7 +133,7 @@ const editor = createEditor({
     <APIItem name="inject.nodeProps.styleKey" type="string" optional>
       用于样式的 CSS 属性名称。**默认值：** `'marginInlineStart'`
     </APIItem>
-    <APIItem name="targetPlugins" type="readonly (PluginReference | string)[]" optional>
+    <APIItem name="targetPlugins" type="readonly (Plugin | string)[]" optional>
       用于缩进存储和注入的元素插件 descriptor 或动态 name。**默认值：**
       `[ParagraphPlugin]`
     </APIItem>
@@ -225,7 +226,7 @@ const editor = createEditor({
 
 <API name="IndentChangeOptions">
   <APIOptions>
-    <APIItem name="at" type="Location | NodeSelection" optional>
+    <APIItem name="at" type="Location | Selection" optional>
       目标位置或节点选区；默认使用当前选区。
     </APIItem>
     <APIItem name="match" type="(node: ElementNode, path: Path) => boolean" optional>
@@ -242,7 +243,8 @@ const editor = createEditor({
 工具栏组件直接调用独立缩进辅助函数：
 
 ```tsx
-import { indentDecrease, indentIncrease, useEditor } from 'platejs/react';
+import { indentDecrease, indentIncrease } from 'platejs';
+import { useEditor } from 'platejs/react';
 
 const editor = useEditor();
 <>

@@ -4,10 +4,12 @@ import { fileURLToPath } from 'node:url';
 
 import {
   createEditor,
-  nodesInsert,
-  textDelete,
-  textInsert,
-  valueGet,
+  deleteRange,
+  insertSlice,
+  insertText,
+  isElementNode,
+  sliceOf,
+  valueOf,
 } from 'platejs';
 import {
   AuthoredPlugin,
@@ -27,29 +29,32 @@ const plugins = [...BaseEditorKit, AuthoredPlugin];
 // Build from the accepted projection with a clean Rollout & Review paragraph
 // so re-running this script is idempotent and every suggestion reads cleanly
 // whether accepted or rejected.
-const base = projectAuthoredDocument(richTextEditorValue, {
-  projection: 'accepted',
-}).document.children.map((node, index) =>
-  index === 3
-    ? {
-        id: 'fill.5',
-        type: 'paragraph',
-        children: [
-          {
-            text: 'Ship webhooks to staging first. Deprecate legacy polling endpoints and flag breaking changes in ',
-          },
-          {
-            id: 'fill.6',
-            type: 'link',
-            url: '/docs/comment',
-            children: [{ text: 'release notes' }],
-          },
-          {
-            text: ' and migration guides before GA. Keep payloads enabled by default.',
-          },
-        ],
-      }
-    : node
+const seedEditor = createEditor({
+  plugins,
+  initialValue: richTextEditorValue,
+});
+const base = projectAuthoredDocument(seedEditor, 'accepted').children.map(
+  (node, index) =>
+    index === 3
+      ? {
+          id: 'fill.5',
+          type: 'paragraph',
+          children: [
+            {
+              text: 'Ship webhooks to staging first. Deprecate legacy polling endpoints and flag breaking changes in ',
+            },
+            {
+              id: 'fill.6',
+              type: 'link',
+              url: '/docs/comment',
+              children: [{ text: 'release notes' }],
+            },
+            {
+              text: ' and migration guides before GA. Keep payloads enabled by default.',
+            },
+          ],
+        }
+      : node
 );
 
 const withFixedNow = <T>(at: number, run: () => T): T => {
@@ -70,19 +75,11 @@ const bob = withFixedNow(1_789_665_010_637, () => {
     initialValue: { children: base },
     userId: 'ai',
   });
-  current.update((tx) => {
+  authoredPropose(current, (tx) => {
     const offset = 'Ship webhooks to staging first. Deprecate '.length;
-
-    authoredPropose(tx);
-    textDelete(tx, {
-      at: {
-        anchor: { offset, path: [3, 0] },
-        focus: {
-          offset: offset + 'legacy '.length,
-          path: [3, 0],
-        },
-      },
-    });
+    const anchor = tx.state.doc.point([3, 0], offset);
+    const focus = tx.state.doc.point([3, 0], offset + 'legacy '.length);
+    if (anchor && focus) deleteRange(tx, { anchor, focus });
   });
   return current;
 });
@@ -90,52 +87,49 @@ let overlapChangeId = '';
 const charlie = withFixedNow(1_789_665_010_644, () => {
   const current = createEditor({
     plugins,
-    initialValue: valueGet(bob),
+    initialValue: valueOf(bob),
     userId: 'user',
   });
-  current.update((tx) => {
-    overlapChangeId = authoredPropose(tx);
-    textInsert(tx, 'HMAC-signed ', {
-      at: {
-        offset: ' and migration guides before GA. Keep '.length,
-        // AI's deleted text stays in the document as its own node.
-        path: [3, 4],
-      },
-    });
+  const proposed = authoredPropose(current, (tx) => {
+    const at = tx.state.doc.point(
+      [3, 4],
+      ' and migration guides before GA. Keep '.length
+    );
+    if (at) insertText(tx, 'HMAC-signed ', { anchor: at, focus: at });
   });
+  overlapChangeId = proposed.id ?? '';
   return current;
 });
 const editor = withFixedNow(1_789_665_010_655, () => {
   const current = createEditor({
     plugins,
-    initialValue: valueGet(charlie),
+    initialValue: valueOf(charlie),
     userId: 'user',
   });
-  current.update((tx) => {
-    authoredPropose(tx);
-    textInsert(tx, ' with ', {
-      at: {
-        offset: 'Ship webhooks to staging first'.length,
-        path: [3, 0],
-      },
-    });
-    nodesInsert(
-      tx,
-      {
-        type: 'link',
-        url: '/docs/suggestion',
-        children: [{ text: 'batch retries' }],
-      },
-      {
-        at: {
-          offset: ' with '.length,
-          path: [3, 1],
-        },
-      }
+  authoredPropose(current, (tx) => {
+    const at1 = tx.state.doc.point(
+      [3, 0],
+      'Ship webhooks to staging first'.length
     );
-    textInsert(tx, ' and exponential backoff', {
-      at: { offset: 0, path: [3, 3] },
-    });
+    if (at1) insertText(tx, ' with ', { anchor: at1, focus: at1 });
+    const at2 = tx.state.doc.point([3, 1], ' with '.length);
+    if (at2) {
+      insertSlice(
+        tx,
+        sliceOf([
+          {
+            type: 'link',
+            url: '/docs/suggestion',
+            children: [{ text: 'batch retries' }],
+          },
+        ]),
+        { anchor: at2, focus: at2 }
+      );
+    }
+    const at3 = tx.state.doc.point([3, 3], 0);
+    if (at3) {
+      insertText(tx, ' and exponential backoff', { anchor: at3, focus: at3 });
+    }
   });
   return current;
 });
@@ -152,8 +146,8 @@ const threads = richTextEditorComments.threads.map((thread) => {
       };
 });
 
-const rolloutNode = valueGet(editor).children[3];
-if (!rolloutNode || !('children' in rolloutNode)) {
+const rolloutNode = valueOf(editor).children[3];
+if (!rolloutNode || !isElementNode(rolloutNode)) {
   throw new Error('Failed to locate Rollout & Review paragraph [3]');
 }
 const releaseNotesIndex = rolloutNode.children.findIndex(
@@ -163,13 +157,18 @@ if (releaseNotesIndex === -1) {
   throw new Error('Failed to locate release notes link in paragraph [3]');
 }
 
-const discussion1 = encodeCommentAnchor(editor, {
-  anchor: { path: [3, releaseNotesIndex, 0], offset: 0 },
-  focus: {
-    path: [3, releaseNotesIndex + 1],
-    offset: ' and migration guides'.length,
-  },
-});
+const d1Anchor = editor.doc.point([3, releaseNotesIndex, 0], 0);
+const d1Focus = editor.doc.point(
+  [3, releaseNotesIndex + 1],
+  ' and migration guides'.length
+);
+const discussion1 =
+  d1Anchor && d1Focus
+    ? encodeCommentAnchor(editor, {
+        anchor: d1Anchor,
+        focus: d1Focus,
+      })
+    : null;
 if (!discussion1) {
   throw new Error('Failed to encode rich text editor discussion1 anchor');
 }
@@ -188,7 +187,7 @@ const output = fileURLToPath(
 );
 writeFileSync(
   output,
-  `import type { EditorDocumentValue } from 'platejs';\nimport type { SavedComments } from 'platejs/comments';\n\n// Saved native document. Regenerate with apps/www/scripts/generate-rich-text-editor-value.ts.\nexport const richTextEditorValue: EditorDocumentValue = ${JSON.stringify(valueGet(editor), null, 2)};\n\nexport const richTextEditorComments: SavedComments = ${JSON.stringify(comments, null, 2)};\n`
+  `import type { EditorDocumentValue } from 'platejs';\nimport type { SavedComments } from 'platejs/comments';\n\n// Saved native document. Regenerate with apps/www/scripts/generate-rich-text-editor-value.ts.\nexport const richTextEditorValue: EditorDocumentValue = ${JSON.stringify(valueOf(editor), null, 2)};\n\nexport const richTextEditorComments: SavedComments = ${JSON.stringify(comments, null, 2)};\n`
 );
 for (const args of [
   ['exec', 'bun', 'lint', '--no-script', '--fix', output],

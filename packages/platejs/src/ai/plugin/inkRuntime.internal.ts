@@ -1,9 +1,9 @@
 import {
-  INK_IMAGE_RENDERER_PORT,
+  getInkImageRenderer as getEditorInkImageRenderer,
   type InkImageRenderer,
 } from '../../ink/inkImageRendererPort.internal';
 
-export { INK_IMAGE_RENDERER_PORT, type InkImageRenderer };
+export { getEditorInkImageRenderer, type InkImageRenderer };
 
 const inkImageRenderers = new WeakMap<object, InkImageRenderer>();
 

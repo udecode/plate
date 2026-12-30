@@ -1,7 +1,7 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
@@ -123,7 +123,7 @@ export const createTable = (spanning?: boolean) => (
   </fragment>
 );
 
-export const tableValue: Value = (
+export const tableValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>表格</hheading>
     <hp>

@@ -6,6 +6,7 @@ import {
   StickyNoteIcon,
   ZapIcon,
 } from 'lucide-react';
+import { ParagraphPlugin } from 'platejs';
 import {
   BoardFramePlugin,
   BoardNotePlugin,
@@ -18,7 +19,6 @@ import {
   EditorElement,
   type EditorElementProps,
   nodeView,
-  ParagraphPlugin,
   useEditor,
 } from 'platejs/react';
 import * as React from 'react';
@@ -132,7 +132,7 @@ function MorphBoardDock() {
   );
 }
 
-function MorphBoardElement(props: EditorElementProps<typeof BoardPlugin>) {
+function MorphBoardElement(props: EditorElementProps) {
   const { mode, snap } = useMorph();
   if (mode === 'doc') {
     return (
@@ -144,12 +144,9 @@ function MorphBoardElement(props: EditorElementProps<typeof BoardPlugin>) {
   return (
     <BoardSurface
       {...props}
-      attributes={{
-        ...props.attributes,
-        'data-empty-frames': snap.emptyFrames || undefined,
-        'data-morph-board': 'true',
-        'data-proration-shipped': snap.canPromote ? undefined : 'true',
-      }}
+      data-empty-frames={snap.emptyFrames || undefined}
+      data-morph-board="true"
+      data-proration-shipped={snap.canPromote ? undefined : 'true'}
       className={cn(
         '@container relative rounded-xl border bg-muted/30 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]',
         '[&_[data-board-shape^=frame-]]:rounded-xl [&_[data-board-shape^=frame-]]:border [&_[data-board-shape^=frame-]]:border-border [&_[data-board-shape^=frame-]]:bg-background/75',
@@ -170,9 +167,7 @@ function MorphBoardElement(props: EditorElementProps<typeof BoardPlugin>) {
   );
 }
 
-function MorphBoardFrameElement(
-  props: EditorElementProps<typeof BoardFramePlugin>
-) {
+function MorphBoardFrameElement(props: EditorElementProps) {
   const { snap } = useMorph();
   const { shapeId } = props.element;
   return (
@@ -190,12 +185,10 @@ function MorphBoardFrameElement(
   );
 }
 
-function MorphBoardNoteElement(
-  props: EditorElementProps<typeof BoardNotePlugin>
-) {
+function MorphBoardNoteElement(props: EditorElementProps) {
   const { snap } = useMorph();
   const { element } = props;
-  const shapeId = String(element.shapeId);
+  const shapeId = typeof element.shapeId === 'string' ? element.shapeId : '';
   const itemId = model.itemIdForShape(shapeId);
   const laneId = snap.laneByShapeId[shapeId];
   const meta = model.seedMetaOf(itemId);
@@ -203,10 +196,7 @@ function MorphBoardNoteElement(
   return (
     <BoardNoteElement
       {...props}
-      attributes={{
-        ...props.attributes,
-        'data-morph-moved': moved ? 'true' : undefined,
-      }}
+      data-morph-moved={moved ? 'true' : undefined}
       element={
         laneId ? { ...element, fill: model.LANE_META[laneId].fill } : element
       }
@@ -224,10 +214,7 @@ function MorphBoardNoteElement(
   );
 }
 
-function MorphParagraphElement(
-  props: EditorElementProps<typeof ParagraphPlugin>
-) {
-  const editor = useEditor();
+function MorphParagraphElement(props: EditorElementProps) {
   const { snap } = useMorph();
   const { id } = props.element;
   if (id === 'spec-intro') {
@@ -241,7 +228,7 @@ function MorphParagraphElement(
       </EditorElement>
     );
   }
-  const card = snap.cardByKey[String(editor.key(props.element))];
+  const card = snap.cardByKey[String(props.nodeKey)];
   if (!card) return <ParagraphElement {...props} />;
   const meta = model.seedMetaOf(card.id, card.title);
   return (
@@ -297,20 +284,15 @@ function MorphParagraphElement(
   );
 }
 
-const eagerView = (
-  type: string,
-  component: Parameters<typeof nodeView>[0]['component']
-) => nodeView({ component, hydrate: 'eager', type });
-
 export const MORPH_PLUGINS = [
   ...BasicBlocksKit,
-  eagerView(ParagraphPlugin.key, MorphParagraphElement),
+  nodeView({ component: MorphParagraphElement, type: ParagraphPlugin.key }),
   ...BasicMarksKit,
   ...SuggestionKit,
   ...LiveBlockKit,
   BoardPlugin,
-  eagerView(BoardPlugin.key, MorphBoardElement),
+  nodeView({ component: MorphBoardElement, type: BoardPlugin.key }),
   ...BoardShapeKit,
-  eagerView(BoardFramePlugin.key, MorphBoardFrameElement),
-  eagerView(BoardNotePlugin.key, MorphBoardNoteElement),
+  nodeView({ component: MorphBoardFrameElement, type: BoardFramePlugin.key }),
+  nodeView({ component: MorphBoardNoteElement, type: BoardNotePlugin.key }),
 ];

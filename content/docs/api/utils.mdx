@@ -28,7 +28,6 @@ Import headless utilities from `platejs` and React utilities from
 | --- | --- |
 | `isDefined(value)` | Narrows `null` and `undefined` out of a value. |
 | `isUrl(value)` | Loosely validates URL strings with a recognized protocol and domain. |
-| `IS_APPLE` | Reports whether the current browser user agent is macOS. |
 | `UnknownObject` | String-keyed object whose values require narrowing. |
 | `Nullable<T>` | Adds `null` to every property of `T`. |
 
@@ -81,10 +80,7 @@ export function getImageUrl(element: ImageElement) {
 }
 ```
 
-Use `ElementOf<typeof Plugin>` for one descriptor-owned element shape, or
-`ElementOf<typeof Plugin, 'typeName'>` to pick one element type from a
-multi-element schema (`ElementOf<ElementNode, 'typeName'>` resolves to `never` for
-an open untyped element). For the complete installed document vocabulary, import
+For the complete installed document vocabulary, import
 the generated `Value` and `Document` types emitted from your authored plugin
 module; `@plate/editor-plugins` does not install generated files. Follow
 [Exact Generated Editor Types](/docs/editor#exact-generated-editor-types) and
@@ -114,8 +110,6 @@ Use the plugin guide pages for options and examples:
 
 | Hook | Returns | Use |
 | --- | --- | --- |
-| `useComposedRef(...refs)` | `React.RefCallback<T>` | Assigns one node to callback refs and ref objects, including React 19 cleanup callbacks. |
-| `useIsomorphicLayoutEffect` | React effect hook | Uses `useLayoutEffect` in the browser and `useEffect` during SSR. |
 | `useSelectionFragmentProp(options?)` | `unknown` | Reads a property from the selected fragment. |
 
 ## React plugins
@@ -129,15 +123,12 @@ targets only a focused, editable, collapsed empty block. Configure `placeholder`
 as a static string or a per-block resolver callback.
 
 ```tsx title="components/editor/block-placeholder.tsx"
-import type { Path } from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
   initialState: {
-    placeholder: ({ path, type }: { path: Path; type: string }) =>
-      path.length === 1 && type === 'paragraph'
-        ? 'Type something...'
-        : undefined,
+    placeholder: ({ type }) =>
+      type === 'paragraph' ? 'Type something...' : undefined,
   },
 });
 ```
@@ -146,13 +137,9 @@ export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
 
 `platejs/react` exports headless `Resizable` and `ResizeHandle` components (`ResizeDirection`, `ResizeLength`, `ResizeEvent`) with pointer, touch, keyboard, RTL, and ARIA slider support. Pass `align`, `minWidth`, `maxWidth`, `width`, and `onResizeEnd` to `Resizable`, and render `<ResizeHandle direction="left" | "right" />` inside it. See [Resize Handle](/docs/components/resize-handle) for styled registry wrappers.
 
-## Debug value scrubbing
-
-`setDebugValueScrubber(scrubber)` from `platejs` customizes how thrown error diagnostics redact document fields (text fields are redacted by default). Pass `null` or `undefined` to restore the default scrubber.
-
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['isDefined', 'isUrl', 'nanoid', 'canonicalJsonString', 'setDebugValueScrubber', 'IS_APPLE', 'getLinkHref', 'transformTextCapitalization', 'DebugPlugin', 'SingleBlockPlugin', 'SingleLinePlugin', 'TrailingBlockPlugin']} />
+<ApiReference entrypoint="platejs" symbols={['isDefined', 'isUrl', 'nanoid', 'canonicalJsonString', 'getLinkHref', 'transformTextCapitalization', 'createEditor', 'SingleBlockPlugin', 'SingleLinePlugin', 'TrailingBlockPlugin']} />
 
 <ApiReference entrypoint="platejs/react" runtimeOnly />
 

@@ -15,7 +15,7 @@ import {
   SquarePenIcon,
   XIcon,
 } from 'lucide-react';
-import { nodesById, scrollEditorIntoView } from 'platejs';
+import { byId, elementOf, point } from 'platejs';
 import type { EditorAgent, EditorAgentAccess } from 'platejs/ai';
 import {
   createPromptCiteSelector,
@@ -29,6 +29,7 @@ import {
   useEditorAgent,
   useWebMCP,
 } from 'platejs/ai/react';
+import { scrollEditorIntoView } from 'platejs/dom';
 import { useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -497,10 +498,11 @@ function AgentChatSession({
 
   const jumpToCite = (cite: PromptCite) => {
     if (cite.source === 'document' && cite.blockId) {
-      const target = nodesById(editor, cite.blockId);
+      const key = byId(editor, cite.blockId);
+      const target = key ? elementOf(editor, key) : null;
 
       if (target) {
-        scrollEditorIntoView(editor, target.path, { scrollMode: 'if-needed' });
+        void scrollEditorIntoView(editor, point(target.start, target.root));
 
         return;
       }

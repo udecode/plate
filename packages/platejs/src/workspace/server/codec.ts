@@ -1,8 +1,8 @@
-import { assertSafeValueGraph } from '../../core';
 import type {
   WorkspaceWireClientMessage,
   WorkspaceWireServerMessage,
 } from '../types';
+import { assertSafeValueGraph } from '../value-utils.internal';
 
 /** Shared inbound transfer memory budget accepted by `createWorkspaceSocketCodec`. */
 export interface WorkspaceChunkBudget {

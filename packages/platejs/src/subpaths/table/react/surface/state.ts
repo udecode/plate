@@ -4,28 +4,28 @@ import {
   hasPlugin,
   isElementNode,
   type NodeKey,
-  nodeKey,
-  selectionGet,
+  selectionOf,
 } from '../../../../core';
-import { subscribeEditableDomMutations } from '../../../../dom/observer';
 import {
   TableMap,
   type TableRowElement,
   tableLockState,
   UNLOCKED_TABLE_LOCK_STATE,
 } from '../../../../features/table';
-import { isTableGridLocked } from '../../../../features/table/presentation.internal';
 import {
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
-} from '../../../../react/primitives';
+} from '../../../../react';
 import {
-  findTablePathByKeyOrElement,
+  isTableGridLocked,
+  keyOfElement,
+  observeTableDomMutations,
   observeTableElementResize,
   readActiveTableSelection,
   readAuthoredViewState,
   resolveDisplayTableColumnWidths,
+  resolveTableByKeyOrElement,
   resolveTableLocation,
   tableLockStateEqual,
   useIsomorphicLayoutEffect,
@@ -70,7 +70,7 @@ export function useSurfaceState(
   const [columnMenuOpen, setColumnMenuOpen] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const [hoveredRowKey, setHoveredRowKey] = useState<NodeKey | null>(
-    initialHoveredRowKey
+    (initialHoveredRowKey as NodeKey | null) ?? null
   );
   const [extendPreview, setExtendPreview] =
     useState<TableControlsExtendPreview | null>(null);
@@ -97,13 +97,16 @@ export function useSurfaceState(
   } = useEditorSelector(
     (innerEditor) => {
       const viewState = readAuthoredViewState(innerEditor);
-      const liveTable =
-        (tableNodeKey !== null
-          ? findTablePathByKeyOrElement(innerEditor, tableNodeKey, element)?.[0]
-          : null) ?? element;
+      const resolved =
+        tableNodeKey !== null
+          ? resolveTableByKeyOrElement(innerEditor, tableNodeKey, element)
+          : element
+            ? resolveTableByKeyOrElement(innerEditor, null, element)
+            : null;
+      const liveTable = resolved?.element ?? element;
       const nextLockState =
-        liveTable && hasPlugin(innerEditor, 'table')
-          ? tableLockState(innerEditor, { at: liveTable })
+        resolved && hasPlugin(innerEditor, 'table')
+          ? tableLockState(innerEditor, { at: resolved.key })
           : UNLOCKED_TABLE_LOCK_STATE;
       return {
         authoredPreview: viewState.authoredPreview,
@@ -114,13 +117,7 @@ export function useSurfaceState(
       };
     },
     {
-      dependsOn: [
-        'authored',
-        'selection',
-        'structure',
-        'properties',
-        'replace',
-      ],
+      dependsOn: ['selection', 'document', 'configuration'],
       equalityFn: (a, b) =>
         a.authoredPreview === b.authoredPreview &&
         a.gridLocked === b.gridLocked &&
@@ -189,7 +186,6 @@ export function useSurfaceState(
     [onBusyChange, refs]
   );
 
-  // Paginated table slices observer
   useIsomorphicLayoutEffect(() => {
     if (!tableEl || !wrapperEl) return undefined;
     const tbody = tableEl.tBodies[0];
@@ -213,7 +209,7 @@ export function useSurfaceState(
     const watchRoot =
       (tableEl.closest('[data-editor="true"]') as HTMLElement | null) ??
       tableEl;
-    const stopDomWatch = subscribeEditableDomMutations(watchRoot, (records) => {
+    const stopDomWatch = observeTableDomMutations(watchRoot, (records) => {
       if (
         records.some(
           (r) =>
@@ -237,8 +233,7 @@ export function useSurfaceState(
 
   const surfaceSelectionVersion = useTableCommitVersion(editor, [
     'selection',
-    'structure',
-    'replace',
+    'document',
   ]);
   const {
     hasMultiCellSelection,
@@ -255,7 +250,7 @@ export function useSurfaceState(
         selectedSingleFullRow: -1,
       };
     }
-    const sel = selectionGet(editor);
+    const sel = selectionOf(editor);
     const tableSel = readActiveTableSelection(editor);
     if (
       !tableSel ||
@@ -303,17 +298,20 @@ export function useSurfaceState(
     !readOnly && !tableGridLocked && !authoredPreview && rowCount > 0;
   const columnsResizable = rowsResizable && !suggesting && columnCount > 0;
 
-  // Active row key & element resolution (hover, open menu, or full-row selection)
   const selectedRowKey = useMemo(() => {
     if (!editor || !element || selectedSingleFullRow < 0) return null;
     const rowNode = element.children[selectedSingleFullRow];
-    return rowNode && isElementNode(rowNode) ? nodeKey(editor, rowNode) : null;
+    return rowNode && isElementNode(rowNode)
+      ? keyOfElement(editor, rowNode)
+      : null;
   }, [editor, element, selectedSingleFullRow]);
 
   const menuOpenRowKey = useMemo(() => {
     if (!rowMenuOpen || !editor || !element) return null;
     const rowNode = element.children[activeRowIndex];
-    return rowNode && isElementNode(rowNode) ? nodeKey(editor, rowNode) : null;
+    return rowNode && isElementNode(rowNode)
+      ? keyOfElement(editor, rowNode)
+      : null;
   }, [activeRowIndex, editor, element, rowMenuOpen]);
 
   const activeRowKey = isResizing
@@ -325,7 +323,7 @@ export function useSurfaceState(
     for (const child of element.children) {
       if (
         isElementNode(child) &&
-        String(nodeKey(editor, child)) === String(activeRowKey)
+        String(keyOfElement(editor, child)) === String(activeRowKey)
       ) {
         return child as TableRowElement;
       }

@@ -1,28 +1,30 @@
 'use client';
 
 import {
-  BoldRules,
-  CodeRules,
-  HighlightRules,
-  ItalicRules,
-  MarkComboRules,
-  ScriptRules,
-  StrikethroughRules,
-  domLeafSpecFacet,
-  keymap,
-  provide,
-} from 'platejs';
-import {
   BoldPlugin,
+  BoldRules,
   CodePlugin,
+  CodeRules,
+  codeToggle,
+  domLeafSpecFacet,
+  draw,
   HighlightPlugin,
+  HighlightRules,
+  highlightToggle,
   ItalicPlugin,
+  ItalicRules,
   KbdPlugin,
+  keymap,
+  MarkComboRules,
+  provide,
   ScriptPlugin,
-  StrikethroughPlugin,
-  UnderlinePlugin,
+  ScriptRules,
   scriptToggle,
-} from 'platejs/react';
+  StrikethroughPlugin,
+  StrikethroughRules,
+  strikethroughToggle,
+  UnderlinePlugin,
+} from 'platejs';
 
 import {
   CODE_LEAF_DOM_SPEC,
@@ -49,12 +51,29 @@ export const BasicMarksKit = [
   }),
   UnderlinePlugin,
   CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
-  provide(domLeafSpecFacet, (marks) => (marks.code ? CODE_LEAF_DOM_SPEC : {})),
-  keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
+  provide(domLeafSpecFacet, {
+    renderer: (value) => (value ? draw(CODE_LEAF_DOM_SPEC.tags[0]) : null),
+    type: CodePlugin.key,
+  }),
+  keymap(CodePlugin.key, {
+    toggle: {
+      handler: ({ editor }) => {
+        codeToggle(editor);
+      },
+      keys: 'mod+e',
+    },
+  }),
   StrikethroughPlugin.configure({
     inputRules: [StrikethroughRules.markdown()],
   }),
-  keymap(StrikethroughPlugin.key, { toggle: { keys: 'mod+shift+x' } }),
+  keymap(StrikethroughPlugin.key, {
+    toggle: {
+      handler: ({ editor }) => {
+        strikethroughToggle(editor);
+      },
+      keys: 'mod+shift+x',
+    },
+  }),
   ScriptPlugin.configure({
     inputRules: [
       ScriptRules.markdown({ value: 'sub' }),
@@ -66,18 +85,18 @@ export const BasicMarksKit = [
       // macOS Safari reserves Cmd+, for Settings; literal key aliases cover
       // iPadOS hardware keyboards that dispatch an empty event.code.
       keys: [
+        'mod+shift+,',
         'mod+shift+comma',
         'mod+shift+<',
-        'mod+shift+,',
-        'mod+comma',
         'mod+,',
+        'mod+comma',
       ],
       handler: ({ editor }) => {
         scriptToggle(editor, 'sub');
       },
     },
     superscript: {
-      keys: ['mod+period', 'mod+.'],
+      keys: ['mod+.', 'mod+period'],
       handler: ({ editor }) => {
         scriptToggle(editor, 'sup');
       },
@@ -86,10 +105,21 @@ export const BasicMarksKit = [
   HighlightPlugin.configure({
     inputRules: [HighlightRules.markdown({ variant: '==' })],
   }),
-  provide(domLeafSpecFacet, (marks) =>
-    marks.highlight ? HIGHLIGHT_DOM_SPEC : {}
-  ),
-  keymap(HighlightPlugin.key, { toggle: { keys: 'ctrl+shift+h' } }),
+  provide(domLeafSpecFacet, {
+    renderer: (value) => (value ? draw(HIGHLIGHT_DOM_SPEC.tags[0]) : null),
+    type: HighlightPlugin.key,
+  }),
+  keymap(HighlightPlugin.key, {
+    toggle: {
+      handler: ({ editor }) => {
+        highlightToggle(editor);
+      },
+      keys: 'ctrl+shift+h',
+    },
+  }),
   KbdPlugin,
-  provide(domLeafSpecFacet, (marks) => (marks.kbd ? KBD_LEAF_DOM_SPEC : {})),
+  provide(domLeafSpecFacet, {
+    renderer: (value) => (value ? draw(KBD_LEAF_DOM_SPEC.tags[0]) : null),
+    type: KbdPlugin.key,
+  }),
 ] as const;

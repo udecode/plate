@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const iframeValue: Value = (
+export const iframeValue: readonly NodeJSON[] = (
   <fragment>
     <hp>
       In this example, the document gets rendered into a controlled{' '}

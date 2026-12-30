@@ -1,57 +1,38 @@
 import {
-  allocateElementId,
-  capabilityFacet,
+  blockOf,
+  blocksIn,
   contributionFacet,
   correctionFacet,
+  defineInputRule,
+  definePlugin,
   Delete,
-  type Descendant,
-  type Editor,
-  type ElementNode,
-  getPlainText,
+  editorOf,
   getPluginStore,
-  HOOK_NONE,
-  inputRuleFacet,
+  hasEdits,
+  historyOf,
+  type InputRule,
   InsertBreak,
+  isCollapsed,
   isElementNode,
   keymap,
   lifecycleFacet,
-  ListCommandPort,
-  nodeGet,
-  type NodeKey,
-  nodeKey,
-  nodesBlocks,
-  nodesChildren,
-  nodesGet,
-  nodesPath,
-  nodesSet,
   override,
-  type Path,
-  pathEquals,
-  type PluginInputRule,
   pluginStoreFacet,
   provide,
+  rangeOf,
   schemaContribution,
-  selectionGet,
-  sliceRebaseFacet,
-  transferAccept,
+  setProps,
+  span,
+  type Step,
+  textOf,
+  transferFacet,
 } from '../../core';
-import { defineBuiltinPlugin } from '../../core/plugin';
-import { isNumber, isObj, nonEmptyString } from '../../core/plugin-utils';
-import type { BaseInputRule } from '../../core/public-types';
-import { draftNode, resolveEditorFromTarget } from '../../core/tx-internal';
-import type { TxDraft } from '../../core/tx-types';
-import { LIST_MARKER, listKind, num } from '../../html/engine/list';
+import { LIST_MARKER } from '../../html/engine/list';
 import { ParagraphPlugin as BaseParagraphPlugin } from '../basic/paragraph';
-import {
-  indentDecrease,
-  listSet,
-  type ListSetProps,
-  registerListStoreGetter,
-} from './api';
+import { indentDecrease, registerListStoreGetter } from './api';
 import { exitListOnBackwardDelete } from './commands';
-import type { BlockCorrection } from './indent-commands';
-import { IndentPlugin, handleIndentKey } from './indent-plugin';
-import { transferList } from './lib/listTransfer';
+import { indentSchemaTargets } from './indent-commands';
+import { handleIndentKey, IndentPlugin } from './indent-plugin';
 import {
   type DefaultListStyleScheme,
   isPlainListLevels,
@@ -63,168 +44,44 @@ import { advanceListIndex, readListMarker } from './numbering';
 /** Configuration options for the list plugin. */
 export interface ListPluginOptions {
   readonly defaultLevelStyles?: DefaultListStyleScheme;
-  readonly initialState?: Readonly<{
-    readonly defaultLevelStyles?: DefaultListStyleScheme;
-  }>;
-  readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
-  readonly targetPlugins?: readonly unknown[];
-  readonly [key: string]: unknown;
-}
-
-const getListDepth = (el: Descendant): number =>
-  isNumber(el.indent) && el.indent >= 1 ? Math.floor(el.indent) : 1;
-
-const syncProp = (
-  dst: Record<string, unknown>,
-  key: string,
-  value: unknown
-) => {
-  if (value === undefined) delete dst[key];
-  else dst[key] = value;
-};
-
-/** Rebases pasted/replaced list slice items to match the destination list depth, listId, and level scheme. */
-function rebaseListSlice(
-  draft: TxDraft,
-  target: ElementNode,
-  targetPath: Path,
-  sliceNodes: readonly Descendant[],
-  isEmptyBlock: boolean,
-  root?: string
-): readonly Descendant[] {
-  /** The kind of a list item. A block of a type without an indent is none. */
-  const kindOf = (n: Descendant | null) =>
-    isElementNode(n) &&
-    draft.activeSchema.property({
-      key: 'indent',
-      placement: 'element',
-      type: n.type,
-    })
-      ? listKind(n)
-      : null;
-  if (!sliceNodes.some(kindOf)) return sliceNodes;
-  const head = sliceNodes[0];
-  const blockIdx = targetPath.at(-1) ?? 0;
-  const parentPath = targetPath.slice(0, -1);
-  const inPrefix =
-    !parentPath.length &&
-    (!root || root === 'main') &&
-    blockIdx < (draft.activeSchema.rootConstraint?.prefix.length ?? 0);
-  const prev =
-    blockIdx > 0 && isEmptyBlock && !inPrefix
-      ? draftNode(draft, [...parentPath, blockIdx - 1], root)
-      : null;
-  const cand = kindOf(target) ? target : prev;
-  const headKind = kindOf(head);
-  const targetEl =
-    isElementNode(cand) &&
-    headKind &&
-    kindOf(cand) === headKind &&
-    (cand.type !== 'heading' || head.type === 'heading') &&
-    !inPrefix
-      ? cand
-      : null;
-  const landDepth = targetEl ? getListDepth(targetEl) : 1;
-  const ancs: Array<readonly [number, number]> = [];
-  let firstId: string | null | undefined;
-  const remapped = new Map<string, string>();
-  return sliceNodes.map((n) => {
-    const kind = kindOf(n);
-    if (!kind) {
-      ancs.length = 0;
-      return n;
-    }
-    const src = getListDepth(n);
-    while ((ancs.at(-1)?.[1] ?? -1) >= src) ancs.pop();
-    const anc = ancs.at(-1);
-    const landed = anc ? anc[0] + src - anc[1] : landDepth;
-    ancs.push([landed, src]);
-    const srcId = nonEmptyString(n.listId) ?? null;
-    const joinedHead = firstId === undefined;
-    if (joinedHead) firstId = srcId;
-    const next: Record<string, unknown> = { ...n, indent: landed };
-    if (targetEl && srcId === firstId) {
-      syncProp(next, 'listId', nonEmptyString(targetEl.listId));
-      syncProp(next, 'listLevels', targetEl.listLevels);
-      if (landed === landDepth && kind === headKind) {
-        syncProp(next, 'listStyle', targetEl.listStyle);
-      }
-      if (joinedHead && targetEl === target && isEmptyBlock) {
-        for (const key of ['listRestart', 'listStart']) {
-          if (targetEl[key] !== undefined) next[key] = targetEl[key];
-        }
-      }
-    } else {
-      const sk = srcId ?? `__anon_${kind}`;
-      const minted = remapped.get(sk) ?? `list_${allocateElementId()}`;
-      remapped.set(sk, minted);
-      next.listId = minted;
-      const delta = landed - src;
-      if (delta && isObj(n.listLevels)) {
-        const levels: Record<string, unknown> = {};
-        for (const [k, rule] of Object.entries(n.listLevels)) {
-          const d = Number(k) + delta;
-          if (d > 0) {
-            levels[d] =
-              isObj(rule) && isNumber(rule.restartAfter)
-                ? {
-                    ...rule,
-                    restartAfter:
-                      rule.restartAfter &&
-                      Math.max(0, rule.restartAfter + delta),
-                  }
-                : rule;
-          }
-        }
-        next.listLevels = levels;
-      }
-    }
-    return next as unknown as ElementNode;
-  });
+  readonly inputRules?: readonly InputRule[];
+  readonly targetPlugins?: ReadonlyArray<string | { readonly key: string }>;
 }
 
 /** Manage list indentation, numbering, and task state on blocks. */
 export const ListPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<ListPluginOptions>({
+  definePlugin<ListPluginOptions>({
     build: ({ options }) => [
-      provide(capabilityFacet, {
-        createSessionState: (host) => {
-          host.registerPort(ListCommandPort, {
-            set: (tx, props) => listSet(tx, props as ListSetProps | undefined),
-          });
-          return { state: null };
-        },
-        hookMask: HOOK_NONE,
-        id: Symbol.for('platejs.vnext.list.command-port'),
-      }),
-      provide(sliceRebaseFacet, rebaseListSlice),
-      ...(options.inputRules ?? []).map((rule) =>
-        provide(inputRuleFacet, {
-          ...(rule as PluginInputRule),
-          plugin: { key: 'list' },
-        })
+      ...(options.inputRules ?? []).flatMap((rule) =>
+        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'list' })
       ),
       provide(pluginStoreFacet, {
         initialState: () => ({
           ...(options.defaultLevelStyles !== undefined
             ? { defaultLevelStyles: options.defaultLevelStyles }
             : {}),
-          ...options.initialState,
         }),
         key: 'list',
       }),
       provide(lifecycleFacet, {
-        afterPublish: ({ commit }) => {
-          const change = commit;
-          if (change?.docChanged) advanceListIndex(change);
-        },
         key: 'list',
         mount: ({ editor }) => {
-          const store = getPluginStore<{
-            defaultLevelStyles?: DefaultListStyleScheme;
-          }>(editor, 'list');
+          const store = getPluginStore(editor, 'list');
           return registerListStoreGetter(editor, () => store.get());
+        },
+        onCommit: ({ editor, receipt }) => {
+          if (hasEdits(receipt)) {
+            advanceListIndex(receipt);
+            if (
+              receipt.change.origin === 'user' &&
+              receipt.change.steps.some(
+                (step) => step.kind === 'props' && 'checked' in step.set
+              )
+            ) {
+              historyOf(editor)?.boundary();
+            }
+          }
         },
       }),
       provide(contributionFacet, {
@@ -233,73 +90,76 @@ export const ListPlugin =
         value: readListMarker,
       }),
       provide(correctionFacet, {
-        correct: ({ node, path, root, tx }: BlockCorrection) => {
-          if (!isElementNode(node)) return;
-          const kind = normalizeElementListKind(node);
-          const patch: Record<string, unknown> = {};
-          if (
-            node.checked !== undefined &&
-            kind !== 'task' &&
-            !tx.tags.has?.('list:preserve-props')
-          ) {
-            patch.checked = undefined;
+        check: (_old, next) => {
+          const steps: Step[] = [];
+          const scanRoot = (root?: string) => {
+            const size = next.size(root);
+            if (size <= 0) return;
+            for (const [, at, node] of next.nodes(span(0, size, root))) {
+              if (!isElementNode(node) || node.listLevels === undefined) {
+                continue;
+              }
+              if (
+                normalizeElementListKind(node) === 'task' ||
+                !isPlainListLevels(node.listLevels)
+              ) {
+                steps.push({
+                  at,
+                  kind: 'props',
+                  set: {},
+                  unset: ['listLevels'],
+                });
+              }
+            }
+          };
+          scanRoot(undefined);
+          for (const name of next.roots()) {
+            if (name !== 'main') scanRoot(name);
           }
-          if (
-            node.listStyle !== undefined &&
-            (!kind ||
-              (kind === 'task' && node.listStyle !== 'no-strikethrough'))
-          ) {
-            patch.listStyle = undefined;
-          }
-          if (
-            node.listLevels !== undefined &&
-            (!kind || kind === 'task' || !isPlainListLevels(node.listLevels))
-          ) {
-            patch.listLevels = undefined;
-          }
-          if (Object.keys(patch).length) {
-            nodesSet(tx, patch, {
-              at: path,
-              root: typeof root === 'string' ? root : undefined,
-            });
-          }
+          return steps;
         },
-        pluginKey: 'list',
+        id: 'list-levels-sanitize',
+        type: '*',
       }),
       schemaContribution(
         {
           properties: {
+            checked: { kind: 'boolean' },
+            indent: {
+              kind: 'number',
+              targets: indentSchemaTargets(
+                {},
+                options as Record<string, unknown>
+              ),
+              validate: (v) =>
+                typeof v === 'number' && Number.isSafeInteger(v) && v > 0,
+            },
+            listId: { kind: 'string' },
+            listLevels: { kind: 'object' },
             listRestart: { kind: 'number', validate: isSafeListOrdinal },
             listStart: { kind: 'number', validate: isSafeListOrdinal },
+            listStyle: { kind: 'string' },
+            listStyleType: { kind: 'string' },
+            listType: { kind: 'string' },
           },
         },
         'list'
       ),
       keymap('list', {
-        Backspace: ({ editor }: { readonly editor: Editor }) =>
-          exitListOnBackwardDelete(editor),
+        Backspace: {
+          handler: ({ editor }) => exitListOnBackwardDelete(editor),
+          keys: 'backspace',
+        },
         'Mod+Enter': {
-          handler: ({ editor }: { readonly editor: Editor }) => {
-            const sel = selectionGet(editor);
-            if (!sel || sel.kind !== 'text') return false;
-            const { root } = sel;
-            const blocks = nodesBlocks(editor, {
-              at: sel,
-              mode: 'lowest',
-              root,
-            });
-            const taskEntries = blocks.filter(
-              (entry): entry is readonly [ElementNode, Path] =>
-                isElementNode(entry[0]) &&
-                normalizeElementListKind(entry[0]) === 'task'
+          handler: ({ editor }) => {
+            const taskBlocks = blocksIn(editor).filter(
+              (b) => normalizeElementListKind(b.node) === 'task'
             );
-            if (taskEntries.length === 0) return false;
-            const nextChecked = taskEntries.some(
-              ([node]) => node.checked !== true
-            );
-            editor.tx((tx) => {
-              for (const [, path] of taskEntries) {
-                nodesSet(tx, { checked: nextChecked }, { at: path, root });
+            if (taskBlocks.length === 0) return false;
+            const nextChecked = taskBlocks.some((b) => b.node.checked !== true);
+            editor.update((tx) => {
+              for (const b of taskBlocks) {
+                setProps(tx, b.key, { checked: nextChecked });
               }
             });
             return true;
@@ -307,89 +167,61 @@ export const ListPlugin =
           keys: 'mod+enter',
           priority: 100,
         },
-        'Shift+Tab': ({ editor }: { editor: Editor }) =>
-          handleIndentKey(editor, true, { listOnly: true }),
-        Tab: ({ editor }: { editor: Editor }) =>
-          handleIndentKey(editor, false, { listOnly: true }),
+        'Shift+Tab': {
+          handler: ({ editor }) =>
+            handleIndentKey(editor, true, { listOnly: true }),
+          keys: 'shift+tab',
+        },
+        Tab: {
+          handler: ({ editor }) =>
+            handleIndentKey(editor, false, { listOnly: true }),
+          keys: 'tab',
+        },
       }),
       override(Delete, ({ input, next, tx }) => {
-        if (input?.at !== undefined || input?.direction === 'forward') {
-          return next();
-        }
-        if (exitListOnBackwardDelete(resolveEditorFromTarget(tx), tx)) {
-          return true;
-        }
+        if (!input.backward) return next();
+        if (exitListOnBackwardDelete(editorOf(tx), tx)) return true;
         return next();
       }),
-      override(InsertBreak, ({ next, tx }) => {
-        const selBefore = tx.selection();
+      override(InsertBreak, ({ input, next, tx }) => {
+        if (input.soft) return next();
+        const range = rangeOf(tx.state.selection);
+        if (!range || !isCollapsed(range)) return next();
+        const block = blockOf(tx, range.focus);
         if (
-          selBefore?.kind === 'text' &&
-          selBefore.anchor.offset === 0 &&
-          selBefore.focus.offset === 0 &&
-          pathEquals(selBefore.anchor.path, selBefore.focus.path)
+          block &&
+          normalizeElementListKind(block.node) &&
+          textOf(tx, block.key).length === 0
         ) {
-          const node = nodesGet(
-            tx,
-            selBefore.anchor.path.slice(0, -1),
-            selBefore.root
-          )?.[0];
-          if (
-            node &&
-            isElementNode(node) &&
-            normalizeElementListKind(node) &&
-            getPlainText([node]) === ''
-          ) {
-            return indentDecrease(tx);
-          }
+          return indentDecrease(tx, { at: block.key });
         }
         return next();
       }),
-      transferAccept.of({
-        copy: (editor: Editor, input: unknown, next: () => unknown) =>
-          transferList(editor, input as any, 'copy', next) ?? next(),
-        move: (editor: Editor, input: unknown, next: () => unknown) =>
-          transferList(editor, input as any, 'move', next) ?? next(),
-        nodes: (
-          editor: Editor,
-          input: { readonly root?: string } | undefined,
-          keys: readonly NodeKey[]
-        ) => {
-          const result = new Set<NodeKey>();
-          const root =
-            input?.root ?? editor.state.root ?? selectionGet(editor)?.root;
-          for (const key of keys) {
-            result.add(String(key));
-            const path = nodesPath(editor, key, root);
-            if (!path) continue;
-            const node = nodeGet(editor, path, root);
-            if (!node || !isElementNode(node) || !node.listType) continue;
-            const siblings = nodesChildren(editor, path.slice(0, -1), root);
-            for (
-              let index = (path.at(-1) ?? 0) + 1;
-              index < siblings.length;
-              index++
-            ) {
-              const child = siblings[index];
-              if (
-                !isElementNode(child) ||
-                num(child.indent) <= num(node.indent, 1)
-              ) {
-                break;
-              }
-              const childKey = nodeKey(editor, child, root);
-              if (childKey) result.add(String(childKey));
+      provide(transferFacet, {
+        onPaste: (slice) => {
+          // Give pasted list runs fresh listIds so they do not accidentally collide across documents.
+          const remapped = new Map<string, string>();
+          const children = slice.value.children.map((node) => {
+            if (!isElementNode(node) || !normalizeElementListKind(node)) {
+              return node;
             }
-          }
-          return [...result];
+            const srcId =
+              typeof node.listId === 'string' && node.listId
+                ? node.listId
+                : '__anon';
+            let nextId = remapped.get(srcId);
+            if (!nextId) {
+              nextId = `list_${globalThis.crypto?.randomUUID?.().slice(0, 8) ?? Date.now().toString(36)}`;
+              remapped.set(srcId, nextId);
+            }
+            return { ...node, listId: nextId };
+          });
+          return { ...slice, value: { ...slice.value, children } };
         },
+        pluginKey: 'list',
       }),
     ],
     key: 'list',
-    options: {
-      defaultLevelStyles: undefined,
-      inputRules: undefined,
-      targetPlugins: undefined,
-    },
+    options: {},
     requires: [IndentPlugin, BaseParagraphPlugin],
   });

@@ -1,13 +1,10 @@
 import {
-  type CompiledSchema,
-  type Descendant,
   type Editor,
+  ends,
   isElementNode,
   isTextNode,
-  nodesBlocks,
-  type Path,
-  rangeEnd,
-  rangeStart,
+  type NodeJSON,
+  point,
   type TextQuoteAnchor,
 } from '../../core';
 import type {
@@ -59,6 +56,15 @@ import {
 } from './inkPassageScene.internal';
 import { readShownElementById } from './inkPlaces.internal';
 import { rasterizeInkStrokesToPng } from './inkPng.internal';
+import {
+  docValueOf,
+  type InkPath,
+  type InkSchemaLike,
+  isLeafInkBlock,
+  isVoidOrObjectBlock,
+  schemaIsInline,
+  schemaIsVoid,
+} from './inkRecords.internal';
 
 const DEFAULT_MAX_SIDE = 2048;
 const DEFAULT_LINE_HEIGHT = 22;
@@ -97,17 +103,17 @@ const escapeRegex = (value: string) =>
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
 const collectInlineVoidLabels = (
-  schema: CompiledSchema,
-  block: Descendant
+  schema: InkSchemaLike,
+  block: NodeJSON
 ): ReadonlyMap<number, string> => {
   const labels = new Map<number, string>();
   let offset = 0;
 
-  const walk = (node: Descendant) => {
+  const walk = (node: NodeJSON) => {
     if (isTextNode(node)) {
       offset += node.text.length;
     } else if (isElementNode(node)) {
-      if (schema.isInline(node) && schema.isVoid(node)) {
+      if (schemaIsInline(schema, node) && schemaIsVoid(schema, node)) {
         labels.set(offset, voidLabelOf(node));
         offset += 1;
       } else {
@@ -322,7 +328,7 @@ const resolveHeadlessBlock = ({
   editor: Editor;
   layout?: InkPassageSvgBlockLayout;
   marks: readonly InkMark[];
-  node: Descendant;
+  node: NodeJSON;
   originLeft?: number;
   originTop?: number;
   savedCopy?: InkCopy;
@@ -338,13 +344,7 @@ const resolveHeadlessBlock = ({
   const isVoidBlock =
     savedCopy !== undefined &&
     savedCopy.lines.length === 0 &&
-    isElementNode(node) &&
-    (editor.state.schema.isVoid(node) ||
-      Boolean(
-        (
-          editor.state.schema as { isObject?: (n: unknown) => boolean }
-        ).isObject?.(node)
-      ));
+    isVoidOrObjectBlock(editor.state.schema, node);
 
   if (isVoidBlock) {
     return {
@@ -426,7 +426,7 @@ const resolveHeadlessBlock = ({
 
 const relocateMarkViaTextQuote = (
   editor: Editor,
-  holder: Readonly<{ node: Descendant; path: Path }>,
+  holder: Readonly<{ node: NodeJSON; path: InkPath }>,
   savedCopy: InkCopy,
   mark: InkMark,
   live: InkLiveBlock
@@ -471,31 +471,26 @@ const relocateMarkViaTextQuote = (
     Math.min(savedCopy.text.length, copyEnd + QUOTE_CONTEXT_CHARS)
   );
   const textAnchor: TextQuoteAnchor = {
-    hint: {
-      end: { elementId: savedCopy.block, offset: copyEnd },
-      start: { elementId: savedCopy.block, offset: copyStart },
-    },
-    quote: {
-      exact,
-      ...(prefix ? { prefix } : {}),
-      ...(suffix ? { suffix } : {}),
-    },
+    exact,
+    prefix,
+    suffix,
   };
   const relocated = relocateTextQuoteAnchor(editor, textAnchor);
 
   if (relocated.status === 'orphaned') return null;
 
+  const { from, root, to } = ends(relocated.range);
   const startOffset = pointOffsetInBlock(
     editor.state.schema,
     holder.node,
     holder.path,
-    rangeStart(relocated.range)
+    editor.doc.path(point(from, root))
   );
   const endOffset = pointOffsetInBlock(
     editor.state.schema,
     holder.node,
     holder.path,
-    rangeEnd(relocated.range)
+    editor.doc.path(point(to, root, from === to ? 1 : -1))
   );
   const firstSample = mark.samples[0];
 
@@ -1037,15 +1032,21 @@ export function overlayInkOnStaticHtmlFor(
   if (passages.length === 0) return html;
 
   const pathByBlockId = new Map<string, string>();
-
-  for (const [node, path] of nodesBlocks(editor, {
-    at: [],
-    mode: 'lowest',
-  })) {
-    if (isElementNode(node) && typeof node.id === 'string') {
-      pathByBlockId.set(node.id, path.join(','));
+  const walkPaths = (nodes: readonly NodeJSON[], prefix: readonly number[]) => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!isElementNode(node)) continue;
+      const path = [...prefix, i];
+      if (isLeafInkBlock(editor.state.schema, node)) {
+        if (typeof node.id === 'string') {
+          pathByBlockId.set(node.id, path.join(','));
+        }
+      } else {
+        walkPaths(node.children, path);
+      }
     }
-  }
+  };
+  walkPaths(docValueOf(editor).children, []);
 
   let output = html;
   const fallbackFigures: string[] = [];

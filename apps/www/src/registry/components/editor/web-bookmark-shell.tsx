@@ -113,9 +113,7 @@ export function WebBookmarkEmptyState({
   );
 }
 
-export function WebBookmarkElementStatic(
-  props: EditorElementProps<typeof BaseWebBookmarkPlugin>
-) {
+export function WebBookmarkElementStatic(props: EditorElementProps) {
   const url = sanitizeBookmarkUrl(props.element.url);
 
   return (

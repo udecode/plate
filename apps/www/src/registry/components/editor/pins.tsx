@@ -13,43 +13,41 @@ import {
 } from 'lucide-react';
 import {
   type Anchor,
+  type Block,
   captureTextQuoteAnchor,
-  type Descendant,
-  domEventFacet,
-  type Path,
-  type Range,
-  relocateTextQuoteAnchor,
-  type StateStore,
-  type TextQuoteAnchor,
-  isTextNode,
-  nodeText,
-  pointCompare,
-  rangeEdges,
-  rangeIntersection,
-  rangeIsCollapsed,
-  nodesBlocks,
-  rangesGet,
-  resolveRange,
-  resolveWindow,
-  revealEditorTarget,
-  rootEditor,
-  scrollEditorIntoView,
-  selectionGet,
-  selectionRoot,
   decorationFacet,
+  definePlugin,
+  draw,
+  elementOf,
+  ends,
+  getPluginStore,
+  hasEdits,
   hasPlugin,
+  isCollapsed,
+  isElementNode,
+  type NodeJSON,
   pluginStoreFacet,
   provide,
-  getPluginStore,
+  rangeOf,
+  relocateTextQuoteAnchor,
+  selectionOf,
+  span,
+  type Span,
+  type TextQuoteAnchor,
+  type Transaction,
 } from 'platejs';
 import {
-  definePlugin,
+  mountedOf,
+  resolveWindow,
+  scrollEditorIntoView,
+  viewFacet,
+} from 'platejs/dom';
+import {
   type Editor,
+  navigationFeedbackFlashTarget,
   NavigationFeedbackPlugin,
-  type ReactDecoration,
   useEditor,
   useOptionalEditor,
-  navigationFeedbackFlashTarget,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -62,6 +60,31 @@ import {
 } from '@/components/ui/popover';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
+const resolvePinAnchor = (editor: Editor, anchor: Anchor): Span | null => {
+  const mapping = editor.doc.locate(anchor);
+  if (mapping.conflicts.length > 0 || mapping.pieces.length === 0) return null;
+  const first = mapping.pieces[0];
+  const last = mapping.pieces.at(-1) ?? first;
+  return span(first.anchor.pos, last.focus.pos, ends(first).root);
+};
 
 export type PinColor = 'amber' | 'blue' | 'emerald' | 'rose';
 export type PinSource = 'agent' | 'reader';
@@ -79,7 +102,7 @@ export type DocumentPin = Readonly<{
 
 export type ResolvedDocumentPin = Readonly<{
   pin: DocumentPin;
-  range: Range | null;
+  range: Span | null;
   status: PinResolutionStatus;
 }>;
 
@@ -100,7 +123,7 @@ export type CapturePinOptions = Readonly<{
   id?: string;
   label?: string;
   note?: string;
-  range?: Range;
+  range?: Span;
   source?: PinSource;
 }>;
 
@@ -167,7 +190,7 @@ export const PIN_COLORS: readonly PinColor[] = [
 ];
 
 type TrackedPin = {
-  anchor: Anchor<Range> | null;
+  anchor: Anchor | null;
   lastRangeKey: string;
   pin: DocumentPin;
   status: PinResolutionStatus;
@@ -175,7 +198,7 @@ type TrackedPin = {
 
 type DraftPinTarget = Readonly<{
   color: PinColor;
-  range: Range;
+  range: Span;
 }>;
 
 type PinStoreRuntime = {
@@ -192,13 +215,13 @@ type PinStoreRuntime = {
   snapshot: readonly ResolvedDocumentPin[];
 };
 
-const EMPTY_DECORATIONS: readonly ReactDecoration[] = Object.freeze([]);
 const pinRuntimesByRoot = new WeakMap<Editor, PinStoreRuntime>();
+const mountedPinScopes = new WeakSet<object>();
 let pinSequence = 0;
 
-const rangeKeyOf = (range: Range | null): string =>
+const rangeKeyOf = (range: Span | null): string =>
   range
-    ? `${selectionRoot(range) ?? ''}:${range.anchor.path.join('.')}:${range.anchor.offset}-${range.focus.path.join('.')}:${range.focus.offset}`
+    ? `${ends(range).root ?? ''}:${range.anchor.pos}-${range.focus.pos}`
     : '';
 
 const nextPinId = (prefix = 'pin') => {
@@ -211,9 +234,10 @@ const buildSnapshot = (
   runtime: PinStoreRuntime
 ): readonly ResolvedDocumentPin[] =>
   runtime.entries.map((entry) => {
-    const resolved = entry.anchor?.resolve(runtime.root) ?? null;
-    const validRange =
-      resolved && !rangeIsCollapsed(resolved) ? resolved : null;
+    const resolved = entry.anchor
+      ? resolvePinAnchor(runtime.root, entry.anchor)
+      : null;
+    const validRange = resolved && !isCollapsed(resolved) ? resolved : null;
 
     return {
       pin: entry.pin,
@@ -244,8 +268,8 @@ const emitRuntimeChange = (
 const ensureCommitSubscription = (runtime: PinStoreRuntime) => {
   if (runtime.commitUnsubscribe || runtime.entries.length === 0) return;
 
-  runtime.commitUnsubscribe = runtime.root.subscribeCommit((commit) => {
-    if (!commit.docChanged) return;
+  runtime.commitUnsubscribe = runtime.root.subscribe((commit) => {
+    if (!hasEdits(commit)) return;
 
     let statusChanged = false;
     let rangeChanged = false;
@@ -253,11 +277,10 @@ const ensureCommitSubscription = (runtime: PinStoreRuntime) => {
     for (const entry of runtime.entries) {
       if (!entry.anchor) continue;
 
-      const live = entry.anchor.resolve(runtime.root);
+      const live = resolvePinAnchor(runtime.root, entry.anchor);
 
-      if (!live || rangeIsCollapsed(live)) {
+      if (!live || isCollapsed(live)) {
         // Terminal drop: mark orphaned without silently jumping onto another match.
-        entry.anchor.release();
         entry.anchor = null;
         entry.lastRangeKey = '';
         entry.status = 'orphaned';
@@ -290,21 +313,18 @@ const createTrackedPin = (
   editor: Editor,
   pin: DocumentPin,
   options?: Readonly<{
-    liveRange?: Range;
+    liveRange?: Span;
     maxErrorRatio?: number;
     status?: PinResolutionStatus;
   }>
 ): TrackedPin => {
-  const root = rootEditor(editor);
+  const root = editor;
 
-  if (options?.liveRange && !rangeIsCollapsed(options.liveRange)) {
-    const anchor = root.anchor(options.liveRange, {
-      association: 'inward',
-      deletion: 'drop',
-    });
-    const resolved = anchor.resolve(root);
+  if (options?.liveRange && !isCollapsed(options.liveRange)) {
+    const anchor = root.doc.anchor(options.liveRange);
+    const resolved = resolvePinAnchor(root, anchor);
 
-    if (resolved && !rangeIsCollapsed(resolved)) {
+    if (resolved && !isCollapsed(resolved)) {
       return {
         anchor,
         lastRangeKey: rangeKeyOf(resolved),
@@ -312,7 +332,6 @@ const createTrackedPin = (
         status: options.status ?? 'exact',
       };
     }
-    anchor.release();
   }
 
   const relocated = relocateTextQuoteAnchor(root, pin.anchor, {
@@ -320,14 +339,14 @@ const createTrackedPin = (
       options?.maxErrorRatio ?? (pin.source === 'agent' ? 0 : undefined),
   });
 
-  if (relocated.status === 'orphaned' || rangeIsCollapsed(relocated.range)) {
+  if (relocated.status !== 'exact' && relocated.status !== 'fuzzy') {
+    return { anchor: null, lastRangeKey: '', pin, status: 'orphaned' };
+  }
+  if (isCollapsed(relocated.range)) {
     return { anchor: null, lastRangeKey: '', pin, status: 'orphaned' };
   }
 
-  const anchor = root.anchor(relocated.range, {
-    association: 'inward',
-    deletion: 'drop',
-  });
+  const anchor = root.doc.anchor(relocated.range);
 
   return {
     anchor,
@@ -341,7 +360,7 @@ const getOrCreatePinRuntime = (
   editor: Editor,
   initialState?: PinsPluginState
 ): PinStoreRuntime => {
-  const root = rootEditor(editor);
+  const root = editor;
   let runtime = pinRuntimesByRoot.get(root);
 
   if (!runtime) {
@@ -442,44 +461,55 @@ export const saveStoredPins = (
 /** Resolve the current text selection (or live DOM selection in read-only mode) into a pinnable range. */
 export const resolvePinnableRange = (
   editor: Editor,
-  explicitRange?: Range
-): Range | null => {
+  explicitRange?: Span
+): Span | null => {
   const candidate =
     explicitRange ??
-    selectionGet(editor) ??
+    rangeOf(selectionOf(editor)) ??
     (() => {
+      const mounted = mountedOf(editor);
       const ownerWindow = resolveWindow(editor);
       const domSelection = ownerWindow?.getSelection();
 
-      if (!domSelection || domSelection.rangeCount === 0) return null;
+      if (!mounted || !domSelection || domSelection.rangeCount === 0) {
+        return null;
+      }
 
-      return resolveRange(editor, domSelection);
+      const domRange = domSelection.getRangeAt(0);
+      const startPt = mounted.view.fromDOM(
+        domRange.startContainer,
+        domRange.startOffset,
+        1
+      );
+      const endPt = mounted.view.fromDOM(
+        domRange.endContainer,
+        domRange.endOffset,
+        -1
+      );
+
+      if (!startPt || !endPt) return null;
+
+      return span(startPt.pos, endPt.pos, startPt.root);
     })();
 
   if (!candidate) return null;
 
-  if (!rangeIsCollapsed(candidate)) {
-    const [start, end] = rangeEdges(candidate);
+  if (!isCollapsed(candidate)) {
+    const { from, root, to } = ends(candidate);
 
-    return { anchor: start, focus: end };
+    return span(from, to, root);
   }
 
-  const blockEntry = nodesBlocks(editor, {
-    at: candidate,
-    mode: 'lowest',
-  })[0];
+  const block = blocksOf(editor, ends(candidate).root).find(
+    (blk) =>
+      candidate.anchor.pos >= blk.at && candidate.anchor.pos <= blk.end + 1
+  );
 
-  if (!blockEntry) return null;
+  if (!block || !nodeText(block.node).trim() || block.end <= block.start) {
+    return null;
+  }
 
-  const [blockNode, blockPath] = blockEntry;
-
-  if (!nodeText(blockNode).trim()) return null;
-
-  const blockRange = rangesGet(editor, blockPath);
-
-  if (!blockRange || rangeIsCollapsed(blockRange)) return null;
-
-  return blockRange;
+  return span(block.start, block.end, block.root);
 };
 
 const getPinRuntime = (editor: Editor): PinStoreRuntime | null => {
@@ -497,7 +527,7 @@ const getPinRuntime = (editor: Editor): PinStoreRuntime | null => {
 export function addDocumentPin(
   editor: Editor,
   pin: DocumentPin,
-  options?: Readonly<{ liveRange?: Range; status?: PinResolutionStatus }>
+  options?: Readonly<{ liveRange?: Span; status?: PinResolutionStatus }>
 ): ResolvedDocumentPin {
   const runtime = getPinRuntime(editor);
   if (!runtime) {
@@ -509,7 +539,6 @@ export function addDocumentPin(
   );
 
   if (existingIndex !== -1) {
-    runtime.entries[existingIndex]?.anchor?.release();
     runtime.entries.splice(existingIndex, 1);
   }
 
@@ -556,7 +585,6 @@ export function relocateDocumentPin(
 
   const current = runtime.entries[index];
 
-  current.anchor?.release();
   runtime.entries[index] = createTrackedPin(editor, current.pin, {
     maxErrorRatio: options?.maxErrorRatio ?? 0.2,
   });
@@ -574,7 +602,6 @@ export function removeDocumentPin(editor: Editor, pinId: string): boolean {
 
   if (index === -1) return false;
 
-  runtime.entries[index]?.anchor?.release();
   runtime.entries.splice(index, 1);
   if (runtime.activePinId === pinId) {
     runtime.activePinId = null;
@@ -593,9 +620,6 @@ export function replaceDocumentPins(
   const runtime = getPinRuntime(editor);
   if (!runtime) return;
 
-  for (const entry of runtime.entries) {
-    entry.anchor?.release();
-  }
   runtime.hydrated = true;
   runtime.entries = pins.map((pin) => createTrackedPin(editor, pin));
   if (runtime.entries.length > 0) {
@@ -704,150 +728,112 @@ export const PinsPlugin = definePlugin({
           onSelectPin: null as ((pinId: string) => void) | null,
         },
       }),
-      provide(domEventFacet, {
-        on: {
-          click: ({
-            editor: view,
-            event,
-          }: {
-            editor: Editor;
-            event: MouseEvent;
-          }) => {
-            const domSelection = resolveWindow(view)?.getSelection();
-            if (domSelection && !domSelection.isCollapsed) return;
+      provide(viewFacet, ({ editor: view, host, scope }) => {
+        mountedPinScopes.add(scope);
+        const onClick = (event: MouseEvent) => {
+          const domSelection = resolveWindow(view)?.getSelection();
+          if (domSelection && !domSelection.isCollapsed) return;
 
-            const target =
-              event.target instanceof Element
-                ? event.target.closest<HTMLElement>('[data-pin-id]')
-                : null;
-            const pinId = target?.dataset.pinId;
-            if (!pinId) return;
+          const target =
+            event.target instanceof Element
+              ? event.target.closest<HTMLElement>('[data-pin-id]')
+              : null;
+          const pinId = target?.dataset.pinId;
+          if (!pinId) return;
 
-            setActiveDocumentPin(view, pinId);
-            getPinRuntime(view)?.onSelectPin?.(pinId);
-          },
-        },
-        pluginKey: 'pins',
+          setActiveDocumentPin(view, pinId);
+          getPinRuntime(view)?.onSelectPin?.(pinId);
+        };
+
+        host.addEventListener('click', onClick);
+        return () => {
+          mountedPinScopes.delete(scope);
+          host.removeEventListener('click', onClick);
+        };
       }),
       provide(decorationFacet, {
-        decorate: {
-          observe: ({
-            editor: view,
-            refresh,
-            store,
-          }: {
-            readonly editor: Editor;
-            readonly refresh: (opts?: {
-              readonly clear?: boolean;
-              readonly nodeKeys?: readonly string[] | 'all';
-            }) => void;
-            readonly store: StateStore<{
-              activePinId: string | null;
-              initialPins: readonly DocumentPin[];
-              onPinsChange: ((pins: readonly DocumentPin[]) => void) | null;
-              onSelectPin?: ((pinId: string) => void) | null;
-            }>;
-          }) => {
-            const runtime = getOrCreatePinRuntime(view, {
-              activePinId: store.get('activePinId'),
-              initialPins: store.get('initialPins'),
-              onPinsChange: store.get('onPinsChange'),
-              onSelectPin: store.get('onSelectPin'),
-            });
-            const triggerRefresh = () => {
-              if (runtime.entries.length > 0 || runtime.draftPin) {
-                refresh({ nodeKeys: 'all' });
-              } else {
-                refresh({ clear: true, nodeKeys: [] });
-              }
-            };
+        decorate: ({ editor: view, scope }) => {
+          if (!scope || !mountedPinScopes.has(scope)) {
+            return [];
+          }
+          const runtime = pinRuntimesByRoot.get(view);
 
-            runtime.paintRefreshers.add(triggerRefresh);
-            ensureCommitSubscription(runtime);
-            triggerRefresh();
+          if (!runtime || (runtime.entries.length === 0 && !runtime.draftPin)) {
+            return [];
+          }
 
-            return () => {
-              runtime.paintRefreshers.delete(triggerRefresh);
-              detachIdleCommitSubscription(runtime);
-            };
-          },
-          read: ({
-            editor: view,
-            entry: [node, path],
-          }: {
-            readonly editor: Editor;
-            readonly entry: readonly [Descendant, Path];
-          }) => {
-            if (!isTextNode(node)) return EMPTY_DECORATIONS;
+          const decorations: Array<{
+            readonly kind: 'mark';
+            readonly range: Span;
+            readonly spec: ReturnType<typeof draw>;
+          }> = [];
 
-            const runtime = pinRuntimesByRoot.get(rootEditor(view));
+          for (const entry of runtime.entries) {
+            if (!entry.anchor) continue;
 
-            if (
-              !runtime ||
-              (runtime.entries.length === 0 && !runtime.draftPin)
-            ) {
-              return EMPTY_DECORATIONS;
-            }
+            const resolved = resolvePinAnchor(view, entry.anchor);
 
-            const textRange = rangesGet(view, path);
+            if (!resolved || isCollapsed(resolved)) continue;
 
-            if (!textRange) return EMPTY_DECORATIONS;
+            const isActive = runtime.activePinId === entry.pin.id;
+            const meta = PIN_COLOR_META[entry.pin.color];
 
-            const leafKey = view.key(path) ?? path.join('.');
-            const decorations: ReactDecoration[] = [];
-
-            for (const entry of runtime.entries) {
-              if (!entry.anchor) continue;
-
-              const resolved = entry.anchor.resolve(view);
-
-              if (!resolved || rangeIsCollapsed(resolved)) continue;
-
-              const intersection = rangeIntersection(resolved, textRange);
-
-              if (!intersection || rangeIsCollapsed(intersection)) continue;
-
-              const isActive = runtime.activePinId === entry.pin.id;
-              const meta = PIN_COLOR_META[entry.pin.color];
-
-              decorations.push({
-                attributes: {
-                  className: meta.highlight,
-                  'data-pin-active': isActive ? 'true' : undefined,
+            decorations.push({
+              kind: 'mark',
+              range: resolved,
+              spec: draw({
+                attrs: {
+                  ...(isActive ? { 'data-pin-active': 'true' } : {}),
                   'data-pin-color': entry.pin.color,
                   'data-pin-id': entry.pin.id,
                   'data-pin-source': entry.pin.source,
                 },
-                key: `pin:${entry.pin.id}:${leafKey}`,
-                range: intersection,
-              });
-            }
+                className: meta.highlight,
+                tag: 'span',
+              }),
+            });
+          }
 
-            if (runtime.draftPin && !rangeIsCollapsed(runtime.draftPin.range)) {
-              const intersection = rangeIntersection(
-                runtime.draftPin.range,
-                textRange
-              );
+          if (runtime.draftPin && !isCollapsed(runtime.draftPin.range)) {
+            const meta = PIN_COLOR_META[runtime.draftPin.color];
 
-              if (intersection && !rangeIsCollapsed(intersection)) {
-                const meta = PIN_COLOR_META[runtime.draftPin.color];
+            decorations.push({
+              kind: 'mark',
+              range: runtime.draftPin.range,
+              spec: draw({
+                attrs: {
+                  'data-pin-active': 'true',
+                  'data-pin-color': runtime.draftPin.color,
+                  'data-pin-draft': 'true',
+                },
+                className: meta.highlight,
+                tag: 'span',
+              }),
+            });
+          }
 
-                decorations.push({
-                  attributes: {
-                    className: meta.highlight,
-                    'data-pin-active': 'true',
-                    'data-pin-color': runtime.draftPin.color,
-                    'data-pin-draft': 'true',
-                  },
-                  key: `pin:draft:${leafKey}`,
-                  range: intersection,
-                });
-              }
-            }
+          return decorations;
+        },
+        observe: ({ editor: view, refresh }) => {
+          const store = getPluginStore(view, PinsPlugin);
+          const runtime = getOrCreatePinRuntime(view, {
+            activePinId: store.get('activePinId'),
+            initialPins: store.get('initialPins'),
+            onPinsChange: store.get('onPinsChange'),
+            onSelectPin: store.get('onSelectPin'),
+          });
+          const triggerRefresh = () => {
+            refresh();
+          };
 
-            return decorations.length > 0 ? decorations : EMPTY_DECORATIONS;
-          },
-          static: false,
+          runtime.paintRefreshers.add(triggerRefresh);
+          ensureCommitSubscription(runtime);
+          triggerRefresh();
+
+          return () => {
+            runtime.paintRefreshers.delete(triggerRefresh);
+            detachIdleCommitSubscription(runtime);
+          };
         },
         pluginKey: 'pins',
       }),
@@ -898,16 +884,17 @@ export const pinQuoteFromText = (
   const relocated = relocateTextQuoteAnchor(
     editor,
     {
-      quote: {
-        exact: input.exact,
-        ...(input.prefix ? { prefix: input.prefix } : {}),
-        ...(input.suffix ? { suffix: input.suffix } : {}),
-      },
+      exact: input.exact,
+      prefix: input.prefix ?? '',
+      suffix: input.suffix ?? '',
     },
     { maxErrorRatio: input.maxErrorRatio ?? 0 }
   );
 
-  if (relocated.status === 'orphaned' || rangeIsCollapsed(relocated.range)) {
+  if (relocated.status !== 'exact' && relocated.status !== 'fuzzy') {
+    return null;
+  }
+  if (isCollapsed(relocated.range)) {
     return null;
   }
 
@@ -944,7 +931,7 @@ export const jumpToPin = (editor: Editor, pinId: string): boolean => {
     (item) => item.pin.id === pinId
   );
 
-  if (!resolved || !resolved.range || rangeIsCollapsed(resolved.range)) {
+  if (!resolved || !resolved.range || isCollapsed(resolved.range)) {
     return false;
   }
 
@@ -958,25 +945,13 @@ export const jumpToPin = (editor: Editor, pinId: string): boolean => {
     );
     const liveRange = latest?.range ?? targetRange;
 
-    scrollEditorIntoView(editor, liveRange, {
-      block: 'center',
-      scrollMode: 'always',
-    });
+    void scrollEditorIntoView(editor, liveRange.anchor);
     if (hasPlugin(editor, NavigationFeedbackPlugin)) {
       navigationFeedbackFlashTarget(editor, { range: liveRange });
     }
   };
 
-  const ownerWindow = resolveWindow(editor);
-
-  if (
-    revealEditorTarget(editor, targetRange) &&
-    typeof ownerWindow?.requestAnimationFrame === 'function'
-  ) {
-    ownerWindow.requestAnimationFrame(scrollAndFlash);
-  } else {
-    scrollAndFlash();
-  }
+  scrollAndFlash();
 
   return true;
 };
@@ -1005,7 +980,7 @@ export const useDocumentPins = () => {
   return { activePinId, pins };
 };
 
-export const PinsKit = [PinsPlugin] as const;
+export const PinsKit = [NavigationFeedbackPlugin, PinsPlugin] as const;
 
 export function PinToolbarButton(
   props: React.ComponentProps<typeof ToolbarButton>
@@ -1031,7 +1006,7 @@ function MountedPinToolbarButton(
   const [color, setColor] = React.useState<PinColor>('amber');
   const [label, setLabel] = React.useState('');
   const [note, setNote] = React.useState('');
-  const capturedRangeRef = React.useRef<Range | null>(null);
+  const capturedRangeRef = React.useRef<Span | null>(null);
   const suppressTooltipUntilRef = React.useRef(0);
   const [tooltipOpen, setTooltipOpen] = React.useState(false);
   const [previewText, setPreviewText] = React.useState('');
@@ -1063,7 +1038,7 @@ function MountedPinToolbarButton(
     capturedRangeRef.current = range;
     setError(null);
     if (range) {
-      const quote = captureTextQuoteAnchor(editor, range)?.quote.exact ?? '';
+      const quote = captureTextQuoteAnchor(editor, range)?.exact ?? '';
 
       setPreviewText(quote);
     } else {
@@ -1243,13 +1218,13 @@ const comparePinsByDocumentOrder = (
   b: ResolvedDocumentPin
 ): number => {
   if (a.range && b.range) {
-    const [aStart, aEnd] = rangeEdges(a.range);
-    const [bStart, bEnd] = rangeEdges(b.range);
-    const startDiff = pointCompare(aStart, bStart);
+    const aEdges = ends(a.range);
+    const bEdges = ends(b.range);
+    const startDiff = aEdges.from - bEdges.from;
 
     if (startDiff !== 0) return startDiff;
 
-    const endDiff = pointCompare(aEnd, bEnd);
+    const endDiff = aEdges.to - bEdges.to;
 
     if (endDiff !== 0) return endDiff;
   } else if (a.range) {
@@ -1501,7 +1476,7 @@ export function PinsDrawer({
                   </div>
 
                   <p className="line-clamp-3 text-xs leading-relaxed text-foreground/85">
-                    &ldquo;{pin.anchor.quote.exact}&rdquo;
+                    &ldquo;{pin.anchor.exact}&rdquo;
                   </p>
 
                   {editingId !== pin.id && pin.note && (

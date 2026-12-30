@@ -13,9 +13,9 @@ Install `platejs@beta` if residual `@platejs/*` kept v53; grep non-Plate files f
 
 ## 2. Silent traps and removed packages
 
-- `useEditorSelector(fn, [])` throws `TypeError` (pass `{ dependsOn }` or omit 2nd arg).
-- `onValueChange={({ value }) => ...}` passes `{ children }`; `useCreateEditor({ initialValue: ({ editor }) => ... })` destructures `{ editor }`.
-- Iterate with `nodesEntries`/`nodesToArray` (`nodesFind` returns one entry); `fragmentGet(editor, at?)` takes positional `at`.
+- Pass `{ dependsOn }` to `useEditorSelector` (or omit the second argument).
+- Subscribe to document edits with `editor.subscribe((receipt) => ...)` and read JSON on demand via `valueOf(editor)`; pass `DocumentJSON | readonly NodeJSON[]` to `useCreateEditor({ initialValue })`.
+- Read blocks with `allBlocks`, `blocksIn`, `blockOf`, `nodeOf`, `byId`, `findAbove`, and `copySlice(reader, span)`.
 - Drop `EditorElement` `asChild` (`as="..."`); rename `[data-slate-*]` to `[data-editor-*]`.
 - Delete `@platejs/juice` (in `platejs/html`/`WordPastePlugin`), drop `@udecode/cn`, flatten `@platejs/list-classic` to `ListPlugin` + `IndentPlugin`.
 

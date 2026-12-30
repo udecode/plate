@@ -10,34 +10,39 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import {
-  createPageFootnotesLens,
+  type DecorationEntry,
   decorationFacet,
-  defineIndex,
-  domEventFacet,
+  definePlugin,
+  deleteRange,
+  draw,
+  type EditorState,
   type ElementNode,
-  focusEditor,
+  ends,
   footnoteDefinitions,
+  FootnotePlugin,
   footnoteSelectDefinition,
-  getEditableElement,
   getPluginStore,
   hasPlugin,
-  isEditorFocused,
+  insertText,
   isElementNode,
   isTextNode,
-  nodesGet,
-  type Path,
-  pathEquals,
-  pathParent,
+  type NodeJSON,
   pluginStoreFacet,
-  pointsStart,
+  point,
   provide,
-  type Range,
-  scrollEditorIntoView,
-  selectionSet,
-  slotFacet,
-  textInsert,
-  valueGet,
+  select,
+  type Span,
+  span,
+  valueOf,
+  widthOf,
 } from 'platejs';
+import {
+  focusEditor,
+  getEditableElement,
+  isEditorFocused,
+  scrollEditorIntoView,
+  viewFacet,
+} from 'platejs/dom';
 import {
   type BibliographyEntry,
   type CitationDocumentLike,
@@ -58,30 +63,22 @@ import {
 } from 'platejs/labs/citations';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
-  definePlugin,
-  type EditableSiblingProps,
-  type Editor,
   EditorElement,
-  type EditorElementProps,
   EditorRoot,
-  footnoteFocusReference,
-  FootnotePlugin,
-  nodeView,
   PlateView,
-  type ReactDecoration,
-  reactRenderFacet,
+  footnoteFocusReference,
+  nodeView,
+  slotView,
+  type EditorElementProps,
+  type SlotProps,
   useEditor,
-  useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
   useFootnoteLabel,
-  useModelEditor,
-  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { editorViewFeatures } from '@/registry/components/editor/editor';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -105,9 +102,8 @@ import {
   BaseCitationTargetPlugin,
 } from './citation-plugin';
 
-const citationDocumentIndex = defineIndex('citation.document', {
-  compute: (ctx) => valueGet(ctx) as CitationDocumentLike,
-});
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 const CITATION_TARGET_CLASS = cn(
   '[&_[data-citation-eq-number]]:relative [&_[data-citation-eq-number]]:pr-8 sm:[&_[data-citation-eq-number]]:pr-10 [&_[data-citation-eq-number]]:after:pointer-events-none [&_[data-citation-eq-number]]:after:absolute [&_[data-citation-eq-number]]:after:top-1/2 [&_[data-citation-eq-number]]:after:right-2 [&_[data-citation-eq-number]]:after:-translate-y-1/2 [&_[data-citation-eq-number]]:after:text-xs [&_[data-citation-eq-number]]:after:text-muted-foreground [&_[data-citation-eq-number]]:after:tabular-nums [&_[data-citation-eq-number]]:after:content-[attr(data-citation-eq-number)]',
@@ -115,20 +111,14 @@ const CITATION_TARGET_CLASS = cn(
   '[&_[data-citation-target^="tbl-"][data-citation-caption]]:before:ps-4 [&_[data-citation-target^="tbl-"][data-citation-caption]]:before:-mb-3'
 );
 
-export const CitationTargetPlugin = withReactExtensions(
+export const CitationTargetPlugin = [
   BaseCitationTargetPlugin,
-  () => [
-    provide(reactRenderFacet, {
-      pluginKey: BaseCitationTargetPlugin.key,
-      render: {
-        contentAttributes: {
-          className: CITATION_TARGET_CLASS,
-        },
-      },
-      type: BaseCitationTargetPlugin.key,
-    }),
-  ]
-);
+  provide(viewFacet, ({ host }) => {
+    const classes = CITATION_TARGET_CLASS.split(/\s+/).filter(Boolean);
+    host.classList.add(...classes);
+    return () => host.classList.remove(...classes);
+  }),
+];
 export const CitationPlugin = BaseCitationPlugin;
 
 type FindingTone = 'amber' | 'emerald' | 'rose';
@@ -247,12 +237,41 @@ function resolveCorrections(
     : null;
 }
 
+function resolveElementAtPath(
+  state: EditorState,
+  path: readonly number[],
+  root?: string
+): Readonly<{ node: ElementNode; start: number }> | null {
+  const doc = valueOf(state);
+  let children: readonly NodeJSON[] =
+    root && root !== 'main' ? (doc.roots?.[root] ?? []) : doc.children;
+  let pos = 0;
+  let current: ElementNode | null = null;
+  for (const idx of path) {
+    if (idx < 0 || idx >= children.length) return null;
+    for (let i = 0; i < idx; i += 1) {
+      pos += widthOf(state, children[i]);
+    }
+    const next = children[idx];
+    if (!isElementNode(next)) return null;
+    current = next;
+    pos += 1;
+    ({ children } = next);
+  }
+  return current ? { node: current, start: pos } : null;
+}
+
 /**
  * Reads the text the grounding engine compares for one pin: the whole block
  * inside a table cell, otherwise the run between the previous pin and this one.
  */
-function readClaim(block: ElementNode, finding: GroundingFinding) {
-  const blockPath = pathParent(finding.path);
+function readClaim(
+  state: EditorState,
+  block: ElementNode,
+  blockStart: number,
+  finding: GroundingFinding
+) {
+  const root = finding.root === 'main' ? undefined : finding.root;
   const pinIndex = finding.path.at(-1) ?? 0;
   const pins = block.children.flatMap((child, index) =>
     isElementNode(child) && child.type === 'reference' ? [index] : []
@@ -266,34 +285,33 @@ function readClaim(block: ElementNode, finding: GroundingFinding) {
     finding.inDiligenceTable || !pins.some((index) => index > pinIndex)
       ? block.children.length
       : pinIndex;
-  const leaves: Array<{ end: number; path: Path; start: number }> = [];
+  const leaves: Array<{ end: number; pos: number; start: number }> = [];
   let text = '';
+  let childPos = blockStart;
 
-  for (let index = first; index < last; index += 1) {
+  for (let index = 0; index < block.children.length; index += 1) {
     const child = block.children[index];
-    const start = text.length;
-
-    text += isTextNode(child) ? child.text : ' ';
-    if (isTextNode(child)) {
-      leaves.push({ end: text.length, path: [...blockPath, index], start });
+    const width = widthOf(state, child);
+    if (index >= first && index < last) {
+      const start = text.length;
+      text += isTextNode(child) ? child.text : ' ';
+      if (isTextNode(child)) {
+        leaves.push({ end: text.length, pos: childPos, start });
+      }
     }
+    childPos += width;
   }
 
   return {
     text,
     /** Splits a span of `text` into one document range per text leaf. */
-    toRanges: (span: { end: number; start: number }): Range[] =>
+    toRanges: (targetSpan: { end: number; start: number }): Span[] =>
       leaves.flatMap((leaf) => {
-        const start = Math.max(span.start, leaf.start) - leaf.start;
-        const end = Math.min(span.end, leaf.end) - leaf.start;
+        const start = Math.max(targetSpan.start, leaf.start) - leaf.start;
+        const end = Math.min(targetSpan.end, leaf.end) - leaf.start;
 
         return start < end
-          ? [
-              {
-                anchor: { offset: start, path: leaf.path },
-                focus: { offset: end, path: leaf.path },
-              },
-            ]
+          ? [span(leaf.pos + start, leaf.pos + end, root)]
           : [];
       }),
   };
@@ -306,7 +324,7 @@ type GroundingMark = Readonly<{
 }>;
 
 const EMPTY_MARKS: readonly GroundingMark[] = [];
-const EMPTY_DECORATIONS: readonly ReactDecoration[] = [];
+const EMPTY_DECORATIONS: readonly Decoration[] = [];
 
 const isSameMark = (a: GroundingMark, b: GroundingMark | undefined) =>
   b !== undefined &&
@@ -317,11 +335,13 @@ const isSameMark = (a: GroundingMark, b: GroundingMark | undefined) =>
     b.finding.mismatchedTokens?.join(',');
 
 function paintGroundingMark(
+  state: EditorState,
   { finding, highlighted }: GroundingMark,
-  block: ElementNode
-): ReactDecoration[] {
+  block: ElementNode,
+  blockStart: number
+): Decoration[] {
   const key = getFindingKey(finding);
-  const claim = readClaim(block, finding);
+  const claim = readClaim(state, block, blockStart, finding);
   const claimStart = claim.text.search(/\S/);
   const claimRanges =
     highlighted && claimStart !== -1
@@ -334,118 +354,103 @@ function paintGroundingMark(
   });
 
   return [
-    ...claimRanges.map((range) => ({
-      attributes: {
-        className: TONE_STYLES[STATUS_COPY[finding.status].tone].claim,
-        'data-grounding-claim': key,
-      },
-      key: `claim:${key}`,
+    ...claimRanges.map((range): Decoration => ({
+      kind: 'mark',
       range,
+      spec: draw({
+        attrs: { 'data-grounding-claim': key },
+        className: TONE_STYLES[STATUS_COPY[finding.status].tone].claim,
+        tag: 'span',
+      }),
     })),
-    ...figureRanges.map((range) => ({
-      attributes: {
+    ...figureRanges.map((range): Decoration => ({
+      kind: 'mark',
+      range,
+      spec: draw({
+        attrs: { 'data-grounding-figure': key },
         className:
           'cursor-pointer rounded-xs bg-rose-500/15 font-medium text-rose-700 underline decoration-rose-500 decoration-2 underline-offset-4 dark:text-rose-300',
-        'data-grounding-figure': key,
-      },
-      key: `figure:${key}:${range.anchor.offset}`,
-      range,
+        tag: 'span',
+      }),
     })),
   ];
 }
+
+type GroundingStoreState = {
+  marks: readonly GroundingMark[];
+  onInspect: ((key: string) => void) | null;
+};
 
 /**
  * Paints `CitationWorkspaceProvider` grounding findings on the claims they
  * judge. Marks are view state and never enter the document or undo history.
  */
-export const CitationGroundingPlugin = definePlugin({
+const BaseCitationGroundingPlugin = definePlugin({
   key: 'citationGrounding',
   build() {
     return [
       provide(pluginStoreFacet, {
         key: 'citationGrounding',
-        initialState: {
+        initialState: (): GroundingStoreState => ({
           marks: EMPTY_MARKS,
-          onInspect: null as ((key: string) => void) | null,
-        },
+          onInspect: null,
+        }),
       }),
-      provide(domEventFacet, {
-        on: {
-          click: ({ editor, event }: { editor: Editor; event: MouseEvent }) => {
-            const figure =
-              event.target instanceof Element
-                ? event.target.closest<HTMLElement>('[data-grounding-figure]')
-                : null;
-            const key = figure?.dataset.groundingFigure;
+      provide(viewFacet, ({ editor, host }) => {
+        const onClick = (event: MouseEvent) => {
+          const figure =
+            event.target instanceof Element
+              ? event.target.closest<HTMLElement>('[data-grounding-figure]')
+              : null;
+          const key = figure?.dataset.groundingFigure;
 
-            if (key) {
-              getPluginStore(editor, CitationGroundingPlugin).get(
-                'onInspect'
-              )?.(key);
-            }
-          },
-        },
-        pluginKey: 'citationGrounding',
+          if (key) {
+            getPluginStore(editor, CitationGroundingPlugin).get('onInspect')?.(
+              key
+            );
+          }
+        };
+        host.addEventListener('click', onClick);
+        return () => host.removeEventListener('click', onClick);
       }),
       provide(decorationFacet, {
-        decorate: {
-          observe: ({
-            editor: view,
-            refresh,
-          }: {
-            editor: Editor;
-            refresh: (opts?: { nodeKeys?: 'all' | readonly string[] }) => void;
-          }): (() => void) =>
-            getPluginStore(view, CitationGroundingPlugin).subscribe(
-              (state, previous) => {
-                if (state.marks !== previous.marks) {
-                  refresh({ nodeKeys: 'all' });
-                }
-              }
-            ),
-          read: ({
-            editor: view,
-            entry: [node, path],
-            store,
-          }: {
-            editor: Editor;
-            entry: readonly [any, Path];
-            store: any;
-          }): readonly ReactDecoration[] => {
-            const marks = store.get('marks') as readonly GroundingMark[];
+        decorate: ({ editor: view, state }): readonly Decoration[] => {
+          const marks = getPluginStore(view, CitationGroundingPlugin).get(
+            'marks'
+          );
+          if (marks.length === 0) return EMPTY_DECORATIONS;
 
-            if (marks.length === 0 || !isTextNode(node)) {
-              return EMPTY_DECORATIONS;
-            }
-
-            const blockPath = pathParent(path);
-            const root = view.state.root ?? 'main';
-            const blockMarks = marks.filter(
-              ({ finding }) =>
-                finding.root === root &&
-                pathEquals(pathParent(finding.path), blockPath)
+          const out: Decoration[] = [];
+          for (const mark of marks) {
+            const blockPath = mark.finding.path.slice(0, -1);
+            const resolved = resolveElementAtPath(
+              state,
+              blockPath,
+              mark.finding.root
             );
-            const block =
-              blockMarks.length > 0
-                ? nodesGet(view, blockPath)?.[0]
-                : undefined;
-
-            if (!isElementNode(block)) return EMPTY_DECORATIONS;
-
-            return blockMarks
-              .flatMap((mark) => paintGroundingMark(mark, block))
-              .filter(
-                ({ range }) =>
-                  range !== undefined && pathEquals(range.anchor.path, path)
-              );
-          },
-          static: false,
+            if (!resolved) continue;
+            out.push(
+              ...paintGroundingMark(state, mark, resolved.node, resolved.start)
+            );
+          }
+          return out;
         },
+        observe: ({ editor: view, refresh }) =>
+          getPluginStore(view, CitationGroundingPlugin).subscribe(
+            (state, previous) => {
+              if (state.marks !== previous.marks) refresh();
+            }
+          ),
         pluginKey: 'citationGrounding',
       }),
     ];
   },
 });
+
+export const CitationGroundingPlugin =
+  BaseCitationGroundingPlugin as typeof BaseCitationGroundingPlugin & {
+    readonly __store?: GroundingStoreState;
+  };
 
 export type GroundingFindingLabel = Readonly<{
   subtitle?: string;
@@ -586,7 +591,9 @@ export function CitationWorkspaceProvider({
     [controlledStyle, onStyleChange]
   );
 
-  const doc = useEditorIndex(citationDocumentIndex);
+  const doc = useEditorSelector((cur) => valueOf(cur) as CitationDocumentLike, {
+    dependsOn: 'document',
+  });
 
   const index = React.useMemo(
     () => indexDocumentCitations(doc, bibliography),
@@ -613,17 +620,22 @@ export function CitationWorkspaceProvider({
   const dismissInspection = React.useCallback(() => setInspection(null), []);
 
   const revealClaim = React.useCallback(
-    (finding: GroundingFinding, bottom: number) => {
+    (finding: GroundingFinding, _bottom: number) => {
       if (finding.path.length === 0) return;
-
-      scrollEditorIntoView(editor, pathParent(finding.path), {
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-          ? 'auto'
-          : 'smooth',
-        block: 'center',
-        scrollMargin: { bottom, top: 96 },
-        scrollMode: 'if-needed',
-      });
+      const resolved = resolveElementAtPath(
+        editor.state,
+        finding.path.slice(0, -1),
+        finding.root
+      );
+      if (resolved) {
+        void scrollEditorIntoView(
+          editor,
+          point(
+            resolved.start,
+            finding.root === 'main' ? undefined : finding.root
+          )
+        );
+      }
     },
     [editor]
   );
@@ -656,14 +668,23 @@ export function CitationWorkspaceProvider({
   const fixFinding = React.useCallback(
     (finding: GroundingFinding) => {
       const corrections = resolveCorrections(finding);
-      const block =
+      const resolved =
         finding.path.length > 0
-          ? nodesGet(editor, pathParent(finding.path))?.[0]
-          : undefined;
+          ? resolveElementAtPath(
+              editor.state,
+              finding.path.slice(0, -1),
+              finding.root
+            )
+          : null;
 
-      if (!corrections || !isElementNode(block)) return;
+      if (!corrections || !resolved) return;
 
-      const claim = readClaim(block, finding);
+      const claim = readClaim(
+        editor.state,
+        resolved.node,
+        resolved.start,
+        finding
+      );
       // Right to left, so no replacement shifts a range still to be written.
       const edits = corrections
         .flatMap(({ from, to }) => {
@@ -676,13 +697,22 @@ export function CitationWorkspaceProvider({
       editor.update((tx) => {
         for (const edit of edits) {
           const ranges = claim.toRanges(edit);
-
-          textInsert(tx, edit.to, {
-            at: {
-              anchor: ranges[0].anchor,
-              focus: (ranges.at(-1) ?? ranges[0]).focus,
-            },
-          });
+          if (ranges.length === 0) continue;
+          const targetSpan = span(
+            ranges[0].anchor.pos,
+            (ranges.at(-1) ?? ranges[0]).focus.pos,
+            ends(ranges[0]).root
+          );
+          deleteRange(tx, targetSpan);
+          insertText(
+            tx,
+            edit.to,
+            span(
+              targetSpan.anchor.pos,
+              targetSpan.anchor.pos,
+              ends(targetSpan).root
+            )
+          );
         }
       });
       setInspection(null);
@@ -919,9 +949,7 @@ function GroundingClaimPopover({ anchor }: { anchor: ClaimAnchor | null }) {
 const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 200;
 
-export function CitationElement(
-  props: EditorElementProps<typeof CitationPlugin>
-) {
+export function CitationElement(props: EditorElementProps) {
   const { element } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
@@ -953,9 +981,12 @@ export function CitationElement(
         {
           form,
           keys,
-          locator: element.locator,
-          prefix: element.prefix,
-          suffix: element.suffix,
+          locator:
+            typeof element.locator === 'string' ? element.locator : undefined,
+          prefix:
+            typeof element.prefix === 'string' ? element.prefix : undefined,
+          suffix:
+            typeof element.suffix === 'string' ? element.suffix : undefined,
         },
         index,
         { style }
@@ -1000,13 +1031,11 @@ export function CitationElement(
         return;
       }
       if (!readOnly) {
-        const startPoint = pointsStart(editor, target.path);
-        if (startPoint) {
+        const resolved = resolveElementAtPath(editor.state, target.path);
+        if (resolved) {
+          const startPoint = point(resolved.start);
           editor.update((tx) => {
-            selectionSet(tx, {
-              anchor: startPoint,
-              focus: startPoint,
-            });
+            select(tx, startPoint);
           });
         }
       }
@@ -1160,9 +1189,19 @@ export function CitationElement(
  * `MentionCombobox`'s `@` trigger.
  */
 export function CitationCombobox({
-  editableRef,
+  mounted,
   trigger = '[@',
-}: EditableSiblingProps & { trigger?: string }) {
+}: SlotProps & { trigger?: string }) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   return (
     <InlineCombobox
       editableRef={editableRef}
@@ -1303,20 +1342,8 @@ function SidenoteInlineEditor({
   readOnly: boolean;
   refId: string;
 }) {
-  const modelEditor = useModelEditor();
+  const modelEditor = useEditor();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const hostRoot = useEditorSelector((current) => current.state.root, {
-    dependsOn: ['state'],
-  });
-  const lens = React.useMemo(
-    () =>
-      createPageFootnotesLens([refId], {
-        name: `footnote:sidenote:${refId}`,
-        readOnly,
-        ...(hostRoot ? { root: hostRoot } : {}),
-      }),
-    [hostRoot, readOnly, refId]
-  );
 
   React.useEffect(() => {
     const el = containerRef.current;
@@ -1349,13 +1376,11 @@ function SidenoteInlineEditor({
       data-slot="tufte-sidenote-editor"
       ref={containerRef}
     >
-      <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
+      <EditorRoot editor={modelEditor} readOnly={readOnly}>
         <PlateView
-          features={editorViewFeatures}
           aria-label={`Edit sidenote [${refId}]`}
           className="min-h-8 outline-none"
           readOnly={readOnly}
-          root={hostRoot && hostRoot !== 'main' ? hostRoot : undefined}
           onMouseDown={(event) => event.stopPropagation()}
           onPointerDown={(event) => event.stopPropagation()}
         />
@@ -1432,20 +1457,20 @@ export function TufteSidenoteLayout({
       const defs = footnoteDefinitions(editor);
       const seen = new Set<string>();
       const out: Array<{ locked: boolean; ref: string; text: string }> = [];
-      for (const [node, defPath] of defs) {
+      for (const def of defs) {
+        const { node } = def;
         const ref = typeof node.ref === 'string' ? node.ref : '';
         if (!ref || seen.has(ref)) continue;
         seen.add(ref);
         const text = extractPlainText(node).trim();
         const locked = Boolean(
-          hasPlugin(editor, LockPlugin) && isLocked(editor, defPath)
+          hasPlugin(editor, LockPlugin) && isLocked(editor, def.key)
         );
         out.push({ locked, ref, text });
       }
       return out;
     },
     {
-      dependsOn: ['document', 'authored', 'state'],
       equalityFn: (a, b) =>
         a.length === b.length &&
         a.every(
@@ -2043,13 +2068,8 @@ export const CitationKit = [
   CitationPlugin,
   nodeView({
     component: CitationElement,
-    hydrate: 'eager',
     type: CitationPlugin.key,
   }),
-  provide(slotFacet, {
-    component: CitationCombobox,
-    name: 'afterEditable',
-    pluginKey: CitationPlugin.key,
-  }),
+  slotView('afterEditable', CitationCombobox),
   CitationGroundingPlugin,
 ];

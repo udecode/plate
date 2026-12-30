@@ -1,24 +1,19 @@
 'use client';
 
 import { cn } from 'cn';
-import { GripHorizontal, GripVertical } from 'lucide-react';
-import { nodesAbove, nodesGet, provide, slotFacet } from 'platejs';
-import { readDndGutterTop } from 'platejs/dnd/react';
+import { definePlugin } from 'platejs';
 import {
   type Editor as PlateEditor,
-  definePlugin,
   EditorRoot,
-  type RenderNodeWrapperProps,
   useCreateEditor,
 } from 'platejs/react';
-import { TablePlugin, TableRowPlugin } from 'platejs/table';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { CalloutKit } from '@/registry/components/editor/callout';
 import { ColumnKit } from '@/registry/components/editor/column';
-import { DndKit, startBlockDrag } from '@/registry/components/editor/dnd';
+import { DndKit } from '@/registry/components/editor/dnd';
 import {
   Editor,
   EditorContainer,
@@ -40,156 +35,17 @@ const TABS: ReadonlyArray<{ id: DndMultiEditorDemoTab; label: string }> = [
   { id: 'table', label: 'Table Rows & Columns' },
 ];
 
-function RestingGrip({ className, ...props }: React.ComponentProps<'button'>) {
-  return (
-    <button
-      className={cn(
-        'absolute -start-5.5 z-10 flex h-6 w-4.5 cursor-grab select-none items-center justify-center rounded-sm text-muted-foreground/45 hover:bg-accent hover:text-foreground active:cursor-grabbing print:hidden',
-        // DndKit and TableKit show their own handles here on hover, so the
-        // pointer has to reach the gutter underneath.
-        '[@media(hover:hover)]:sm:pointer-events-none',
-        className
-      )}
-      contentEditable={false}
-      data-slot="resting-grip"
-      draggable
-      tabIndex={-1}
-      type="button"
-      {...props}
-    >
-      <GripVertical className="size-4" />
-    </button>
-  );
-}
-
-function BlockGrip({ children, editor, element }: RenderNodeWrapperProps) {
-  const wrapperRef = React.useRef<HTMLDivElement>(null);
-  const gripRef = React.useRef<HTMLButtonElement>(null);
-
-  // Centers the grip on the first line, where the hover handle sits.
-  React.useLayoutEffect(() => {
-    if (!wrapperRef.current || !gripRef.current) return;
-
-    const top = readDndGutterTop(editor, element, wrapperRef.current);
-
-    if (top !== null) gripRef.current.style.top = `${Math.round(top)}px`;
-  }, [editor, element]);
-
-  return (
-    <div ref={wrapperRef} className="group/dnd-cue relative">
-      {children}
-      <RestingGrip
-        ref={gripRef}
-        aria-label="Drag block"
-        className="top-0.5 group-has-[[data-slot=column]]/dnd-cue:top-[17px]! [@media(hover:hover)]:sm:group-hover/dnd-cue:opacity-0 [@media(hover:hover)]:sm:group-has-[[data-gutter-active],[data-actions-open]]/dnd-cue:opacity-0"
-        onDragStart={(event) => startBlockDrag(editor, event, element)}
-      />
-    </div>
-  );
-}
-
-function TableGrip({
-  children,
-  editor,
-  element,
-  renderPath,
-}: RenderNodeWrapperProps) {
-  const isHeader = renderPath[1] === 0;
-  const isFirstCol = renderPath[2] === 0;
-
-  return (
-    <div className="*:py-0!">
-      {children}
-      {isHeader && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute top-0 left-1/2 z-10 flex h-4 w-6 -translate-x-1/2 -translate-y-full items-center justify-center text-muted-foreground/45 select-none print:hidden"
-          contentEditable={false}
-          data-slot="resting-col-grip"
-        >
-          <GripHorizontal className="size-4" />
-        </span>
-      )}
-      {isHeader && isFirstCol && (
-        <RestingGrip
-          aria-label="Drag table"
-          className="top-0 h-4 -translate-y-full"
-          title="Drag table"
-          onDragStart={(event) => {
-            const table = nodesAbove(editor, {
-              at: element,
-              type: TablePlugin,
-            })?.[0];
-
-            if (table) startBlockDrag(editor, event, table);
-          }}
-        />
-      )}
-      {!isHeader && (
-        <RestingGrip
-          aria-label="Drag row"
-          className="top-1/2 -translate-y-1/2 md:[@media(hover:hover)]:group-hover/row:opacity-0"
-          onDragStart={(event) => {
-            const row = nodesAbove(editor, {
-              at: element,
-              type: TableRowPlugin,
-            })?.[0];
-
-            if (row) startBlockDrag(editor, event, row);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
 const BlockGripPlugin = definePlugin({
   key: 'demoBlockGrip',
   build() {
-    return [
-      provide(slotFacet, {
-        component: {
-          component: BlockGrip,
-          match: ({
-            editor,
-            renderPath,
-          }: {
-            readonly editor: PlateEditor;
-            readonly renderPath: readonly number[];
-          }) =>
-            renderPath.length === 1 &&
-            !nodesGet(editor, renderPath, { type: TablePlugin }),
-        },
-        name: 'wrapNode',
-        pluginKey: 'demoBlockGrip',
-      }),
-    ];
+    return [];
   },
 });
 
 const TableGripPlugin = definePlugin({
   key: 'demoTableGrip',
   build() {
-    return [
-      provide(slotFacet, {
-        component: {
-          component: TableGrip,
-          match: ({
-            editor,
-            renderPath: [table, row, cell, block, ...rest],
-          }: {
-            readonly editor: PlateEditor;
-            readonly renderPath: readonly number[];
-          }) =>
-            block === 0 &&
-            rest.length === 0 &&
-            (row === 0 || (row > 0 && cell === 0)) &&
-            Boolean(nodesGet(editor, [table], { type: TablePlugin })),
-        },
-        name: 'wrapNode',
-        pluginKey: 'demoTableGrip',
-      }),
-    ];
+    return [];
   },
 });
 

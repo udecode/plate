@@ -2,20 +2,19 @@
 
 import { TypeIcon } from 'lucide-react';
 import {
-  type TextCapitalization,
-  rangeIsCollapsed,
-  focusEditor,
-  selectionGet,
-  selectionNodeMode,
-  hasPlugin,
-} from 'platejs';
-import {
+  formattingCapitalize,
   FormattingPlugin,
+  hasPlugin,
+  isCollapsed,
+  rangeOf,
+  selectionOf,
+} from 'platejs';
+import { focusEditor } from 'platejs/dom';
+import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
-  formattingCapitalize,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -32,7 +31,7 @@ const CAPITALIZATION_ITEMS: ReadonlyArray<
   Readonly<{
     badge: string;
     label: string;
-    value: TextCapitalization;
+    value: 'lowercase' | 'title' | 'uppercase';
   }>
 > = [
   { badge: 'aa', label: 'lowercase', value: 'lowercase' },
@@ -63,11 +62,12 @@ function MountedCapitalizationToolbarButton(
   const readOnly = useEditorReadOnly();
   const hasExpandedSelection = useEditorSelector(
     (current) => {
-      if (selectionNodeMode(current) !== null) return true;
+      const selection = selectionOf(current);
+      if (!selection) return false;
+      if (selection.kind === 'node') return selection.keys.length > 0;
+      const range = rangeOf(selection);
 
-      const selection = selectionGet(current);
-
-      return !!selection && !rangeIsCollapsed(selection);
+      return !!range && !isCollapsed(range);
     },
     { dependsOn: ['selection'] }
   );
@@ -108,7 +108,7 @@ function MountedCapitalizationToolbarButton(
             className="flex items-center justify-between gap-3"
             disabled={disabled}
             onSelect={() => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               formattingCapitalize(editor, item.value);
               setOpen(false);

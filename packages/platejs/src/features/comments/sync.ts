@@ -1,5 +1,5 @@
-import { type Editor, hasPlugin, SyncEventPort } from '../../core';
-import { isPlainObj as isPlainRecord } from '../../core/plugin-utils';
+import { contributionFacet, type Editor, facet, hasPlugin } from '../../core';
+import { isPlainRecord } from './admission';
 import { commentsApplyRemote } from './api';
 import type { CommentsPlugin as BaseCommentsPlugin } from './plugin';
 import type { CommentRemoteUpdate } from './types';
@@ -46,6 +46,11 @@ export type BindSyncCommentUpdatesOptions = Readonly<{
   maxPayloadBytes?: number;
   onInvalidPayload?: (reason: string) => void;
 }>;
+
+type SyncEventSubscriber = (
+  editor: Editor,
+  listener: (event: CommentSyncRoomEvent) => void
+) => () => void;
 
 const encoder = new TextEncoder();
 
@@ -184,7 +189,7 @@ const isValidCommentAnchorEndpoint = (ep: unknown): boolean =>
 
 const isValidCommentAnchor = (anchor: unknown): boolean => {
   if (!isPlainRecord(anchor)) return false;
-  if (
+  return !(
     Object.keys(anchor).some(
       (key) => !['start', 'end', 'quote', 'revision', 'root'].includes(key)
     ) ||
@@ -198,10 +203,7 @@ const isValidCommentAnchor = (anchor: unknown): boolean => {
       typeof anchor.quote.suffix !== 'string') ||
     (anchor.revision !== undefined && !isCommentId(anchor.revision)) ||
     (anchor.root !== undefined && !isCommentId(anchor.root))
-  ) {
-    return false;
-  }
-  return true;
+  );
 };
 
 /** Validates and bounds an untrusted comment sync payload before applying it. */
@@ -216,9 +218,7 @@ export function parseCommentSyncPayload(
   ) {
     return null;
   }
-  if (!isPlainRecord(payload)) {
-    return null;
-  }
+  if (!isPlainRecord(payload)) return null;
   let serialized: string;
   try {
     serialized = JSON.stringify(payload);
@@ -269,10 +269,10 @@ export function parseCommentSyncPayload(
   const hasUpserts = Array.isArray(rec.upserts) && rec.upserts.length > 0;
   const hasDeletes = Array.isArray(rec.deletes) && rec.deletes.length > 0;
   if (!hasUpserts && !hasDeletes) return null;
-  const validated: CommentRemoteUpdate = payload;
+  const validated = payload as CommentRemoteUpdate;
   if (validated.upserts?.some(({ thread }) => thread.data === null)) {
     return {
-      ...payload,
+      ...validated,
       upserts: validated.upserts.map((item) => {
         if (item.thread.data !== null) return item;
         const { data: _data, ...thread } = item.thread;
@@ -280,7 +280,7 @@ export function parseCommentSyncPayload(
       }),
     };
   }
-  return payload;
+  return validated;
 }
 
 /** Validates and broadcasts a comment update event to a sync room. */
@@ -311,6 +311,9 @@ export async function broadcastCommentUpdate<TMatch = unknown>(
   }
 }
 
+const isEditorHost = (host: Editor | SyncCommentEditorLike): host is Editor =>
+  'state' in host && typeof host.update === 'function';
+
 /** Subscribes an editor to remote comment sync events and returns an unsubscriber. */
 export function bindSyncCommentUpdates(
   host: Editor | SyncCommentEditorLike,
@@ -319,11 +322,12 @@ export function bindSyncCommentUpdates(
   const eventName = options.eventName ?? COMMENT_SYNC_EVENT;
   const maxPayloadBytes =
     options.maxPayloadBytes ?? DEFAULT_COMMENT_SYNC_MAX_BYTES;
-  const isRealEditor = 'getPort' in host && typeof host.getPort === 'function';
-  if (isRealEditor) {
-    const subscribeEvent = host.getPort(SyncEventPort);
-    if (!subscribeEvent) return () => {};
-    return subscribeEvent(host, (event) => {
+  if (isEditorHost(host)) {
+    const subscribe = facet(host, contributionFacet).find(
+      (entry) => entry.id === 'sync.events'
+    )?.value as SyncEventSubscriber | undefined;
+    if (typeof subscribe !== 'function') return () => {};
+    return subscribe(host, (event) => {
       if (event.name !== eventName) return;
       const parsed = parseCommentSyncPayload(event.payload, maxPayloadBytes);
       if (!parsed) {
@@ -338,8 +342,7 @@ export function bindSyncCommentUpdates(
       }
     });
   }
-  const fallbackHost = host as SyncCommentEditorLike;
-  const { subscribeEvent } = fallbackHost;
+  const { subscribeEvent } = host;
   if (!subscribeEvent) return () => {};
 
   return subscribeEvent((event: CommentSyncRoomEvent) => {
@@ -350,7 +353,7 @@ export function bindSyncCommentUpdates(
       return;
     }
     try {
-      fallbackHost.applyRemote?.(parsed);
+      host.applyRemote?.(parsed);
     } catch {
       options.onInvalidPayload?.('apply-remote-failed');
     }

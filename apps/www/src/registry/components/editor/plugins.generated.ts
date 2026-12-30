@@ -2,27 +2,27 @@
  * Regenerate with: pnpm exec plate generate -- src/registry/components/editor/plugins.ts
  * Do not edit.
  */
-import type { EditorDocumentValue, EditorJsonValue, ElementNode, TextNode } from 'platejs';
+import type { DocumentJSON, ElementNode, Json, TextNode } from 'platejs';
 
 // plate-schema-types:start
 export interface EditorText extends TextNode {
   readonly text: string;
-  readonly authored?: EditorJsonValue;
-  readonly backgroundColor?: string;
+  readonly backgroundColor?: Json;
   readonly bold?: boolean;
   readonly code?: boolean;
-  readonly color?: string;
-  readonly fontFamily?: string;
-  readonly fontSize?: string;
+  readonly color?: Json;
+  readonly fontFamily?: Json;
+  readonly fontSize?: Json;
   readonly highlight?: boolean;
   readonly italic?: boolean;
+  readonly kbd?: boolean;
+  readonly script?: "sub" | "sup";
   readonly strikethrough?: boolean;
   readonly underline?: boolean;
 }
 
 export interface CodeBlockText extends TextNode {
   readonly text: string;
-  readonly authored?: EditorJsonValue;
   readonly backgroundColor?: never;
   readonly bold?: never;
   readonly code?: never;
@@ -31,6 +31,8 @@ export interface CodeBlockText extends TextNode {
   readonly fontSize?: never;
   readonly highlight?: never;
   readonly italic?: never;
+  readonly kbd?: never;
+  readonly script?: never;
   readonly strikethrough?: never;
   readonly underline?: never;
 }
@@ -38,6 +40,7 @@ export interface CodeBlockText extends TextNode {
 export interface AudioElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "audio";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -45,22 +48,26 @@ export interface AudioElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly textAlign?: "left" | "center" | "right" | "justify" | "start" | "end";
+  readonly url?: string;
   readonly widowControl?: boolean;
-  readonly width?: EditorJsonValue;
+  readonly width?: Json;
 }
 
 export interface BlockquoteElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "blockquote";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -68,22 +75,25 @@ export interface BlockquoteElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface CalloutElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "callout";
-  readonly actions?: EditorJsonValue;
+  readonly actions?: Json;
   readonly backgroundColor?: string;
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly icon?: string;
@@ -92,14 +102,16 @@ export interface CalloutElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly variant?: string;
   readonly widowControl?: boolean;
 }
@@ -107,6 +119,7 @@ export interface CalloutElement extends ElementNode {
 export interface CodeBlockElement extends ElementNode {
   readonly children: readonly (CodeBlockText)[];
   readonly type: "codeBlock";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -114,34 +127,41 @@ export interface CodeBlockElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly lang?: string;
+  readonly language?: string;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface ColumnElement extends ElementNode {
-  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
+  readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "column";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
   readonly width?: number;
 }
@@ -149,6 +169,7 @@ export interface ColumnElement extends ElementNode {
 export interface ColumnGroupElement extends ElementNode {
   readonly children: readonly (ColumnElement)[];
   readonly type: "columnGroup";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -156,34 +177,39 @@ export interface ColumnGroupElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface DateElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "date";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly value: string;
   readonly widowControl?: boolean;
 }
@@ -191,6 +217,7 @@ export interface DateElement extends ElementNode {
 export interface DetailsElement extends ElementNode {
   readonly children: readonly [DetailsSummaryElement, ...(AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[]];
   readonly type: "details";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -198,20 +225,23 @@ export interface DetailsElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface EquationElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "equation";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -219,21 +249,25 @@ export interface EquationElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly latex: string;
-  readonly lineHeight?: number;
+  readonly latex?: string;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
+  readonly tex?: string;
   readonly widowControl?: boolean;
 }
 
 export interface FileElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "file";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -241,64 +275,77 @@ export interface FileElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
+  readonly name?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly textAlign?: "left" | "center" | "right" | "justify" | "start" | "end";
+  readonly url?: string;
   readonly widowControl?: boolean;
-  readonly width?: EditorJsonValue;
+  readonly width?: Json;
 }
 
 export interface FootnoteDefinitionElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "footnoteDefinition";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
+  readonly footnoteId?: string;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
   readonly ref?: string;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface FootnoteElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "footnoteReference";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
+  readonly footnoteId?: string;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
   readonly ref?: string;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface HeadingElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "heading";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -306,14 +353,20 @@ export interface HeadingElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
+  readonly level?: number;
   readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
   readonly spaceAfter?: number;
   readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly textAlign?: "left" | "center" | "right" | "justify" | "start" | "end";
   readonly widowControl?: boolean;
 }
@@ -321,6 +374,7 @@ export interface HeadingElement extends ElementNode {
 export interface HorizontalRuleElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "horizontalRule";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -328,14 +382,16 @@ export interface HorizontalRuleElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
@@ -343,30 +399,33 @@ export interface ImageElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "image";
   readonly alt?: string;
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
-  readonly crop?: EditorJsonValue;
+  readonly crop?: Json;
   readonly firstLineIndent?: number;
-  readonly focus?: EditorJsonValue;
+  readonly focus?: Json;
   readonly indent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly naturalHeight?: number;
   readonly naturalWidth?: number;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly textAlign?: "left" | "center" | "right" | "justify" | "start" | "end";
   readonly title?: string;
-  readonly url: string;
+  readonly url?: string;
   readonly widowControl?: boolean;
-  readonly width?: EditorJsonValue;
+  readonly width?: Json;
   readonly wrap?: "left" | "right";
   readonly wrapMargin?: number;
 }
@@ -374,47 +433,58 @@ export interface ImageElement extends ElementNode {
 export interface InlineEquationElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "inlineEquation";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly latex: string;
-  readonly lineHeight?: number;
+  readonly latex?: string;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
+  readonly tex?: string;
   readonly widowControl?: boolean;
 }
 
 export interface LinkElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "link";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
+  readonly target?: string;
+  readonly title?: string;
+  readonly url?: string;
   readonly widowControl?: boolean;
 }
 
 export interface MediaEmbedElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "mediaEmbed";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -422,23 +492,28 @@ export interface MediaEmbedElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly provider?: string;
+  readonly sourceUrl?: string;
+  readonly tabStops?: Json;
   readonly textAlign?: "left" | "center" | "right" | "justify" | "start" | "end";
-  readonly url?: EditorJsonValue;
+  readonly url?: string;
   readonly widowControl?: boolean;
-  readonly width?: EditorJsonValue;
+  readonly width?: Json;
 }
 
 export interface MentionElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "mention";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
@@ -447,15 +522,17 @@ export interface MentionElement extends ElementNode {
   readonly keepWithNext?: boolean;
   readonly kind?: string;
   readonly label?: string;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
   readonly ref: string;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly value?: string;
   readonly widowControl?: boolean;
 }
@@ -463,6 +540,7 @@ export interface MentionElement extends ElementNode {
 export interface ParagraphElement extends ElementNode {
   readonly children: readonly (EditorText)[];
   readonly type: "paragraph";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -471,105 +549,137 @@ export interface ParagraphElement extends ElementNode {
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
   readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
   readonly spaceAfter?: number;
   readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly textAlign?: "left" | "center" | "right" | "justify" | "start" | "end";
   readonly widowControl?: boolean;
 }
 
 export interface DetailsSummaryElement extends ElementNode {
-  readonly children: readonly (EditorText)[];
+  readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "summary";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly level?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface TableElement extends ElementNode {
   readonly children: readonly (TableRowElement)[];
   readonly type: "table";
+  readonly borderStyle?: "grid" | "horizontal" | "none";
+  readonly checked?: boolean;
+  readonly colSizes?: Json;
   readonly columnBreakBefore?: boolean;
-  readonly columnWidths?: EditorJsonValue;
+  readonly columnWidths?: Json;
+  readonly density?: "comfortable" | "compact";
   readonly firstLineIndent?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly layout?: "default" | "full" | "wide";
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly marginLeft?: number;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly stickyColumn?: boolean;
+  readonly stickyHeader?: boolean;
+  readonly striped?: boolean;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface TableCellElement extends ElementNode {
   readonly children: readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
   readonly type: "tableCell";
-  readonly borders?: EditorJsonValue;
+  readonly background?: string;
+  readonly backgroundColor?: string;
+  readonly borders?: Json;
+  readonly checked?: boolean;
   readonly colSpan?: number;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
+  readonly header?: boolean;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
   readonly rowSpan?: number;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
+  readonly verticalAlign?: "top" | "middle" | "bottom";
   readonly widowControl?: boolean;
 }
 
 export interface TableRowElement extends ElementNode {
   readonly children: readonly (TableCellElement)[];
   readonly type: "tableRow";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
+  readonly height?: number;
   readonly indentEnd?: number;
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly size?: number;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface TocElement extends ElementNode {
   readonly children: readonly [EditorText];
   readonly type: "toc";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -577,20 +687,23 @@ export interface TocElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly widowControl?: boolean;
 }
 
 export interface UploadElement extends ElementNode {
-  readonly children: readonly [EditorText];
+  readonly children: readonly (never)[];
   readonly type: "upload";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -598,14 +711,17 @@ export interface UploadElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly kind?: "audio" | "file" | "image" | "video";
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly tabStops?: Json;
   readonly textAlign?: "left" | "center" | "right" | "justify" | "start" | "end";
   readonly widowControl?: boolean;
 }
@@ -613,6 +729,7 @@ export interface UploadElement extends ElementNode {
 export interface VideoElement extends ElementNode {
   readonly children: readonly (DateElement | FootnoteElement | InlineEquationElement | LinkElement | MentionElement | EditorText)[];
   readonly type: "video";
+  readonly checked?: boolean;
   readonly columnBreakBefore?: boolean;
   readonly firstLineIndent?: number;
   readonly indent?: number;
@@ -620,22 +737,27 @@ export interface VideoElement extends ElementNode {
   readonly indentStart?: number;
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
-  readonly lineHeight?: number;
+  readonly listId?: string;
+  readonly listLevels?: Json;
   readonly listRestart?: number;
   readonly listStart?: number;
+  readonly listStyle?: string;
+  readonly listStyleType?: string;
+  readonly listType?: string;
   readonly pageBreakAfter?: boolean;
   readonly pageBreakBefore?: boolean;
-  readonly spaceAfter?: number;
-  readonly spaceBefore?: number;
-  readonly tabStops?: unknown;
+  readonly provider?: string;
+  readonly sourceUrl?: string;
+  readonly tabStops?: Json;
   readonly textAlign?: "left" | "center" | "right" | "justify" | "start" | "end";
+  readonly url?: string;
   readonly widowControl?: boolean;
-  readonly width?: EditorJsonValue;
+  readonly width?: Json;
 }
 
 export type EditorElement = AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnElement | ColumnGroupElement | DateElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | FootnoteElement | HeadingElement | HorizontalRuleElement | ImageElement | InlineEquationElement | LinkElement | MediaEmbedElement | MentionElement | ParagraphElement | DetailsSummaryElement | TableElement | TableCellElement | TableRowElement | TocElement | UploadElement | VideoElement;
 export type Value = readonly (AudioElement | BlockquoteElement | CalloutElement | CodeBlockElement | ColumnGroupElement | DetailsElement | EquationElement | FileElement | FootnoteDefinitionElement | HeadingElement | HorizontalRuleElement | ImageElement | MediaEmbedElement | ParagraphElement | TableElement | TocElement | UploadElement | VideoElement)[];
-export type Document = EditorDocumentValue<Value>;
+export type Document = Readonly<Omit<DocumentJSON, 'children'> & { readonly children: Value }>;
 // plate-schema-types:end
 
 export type Schema = Readonly<{
@@ -672,7 +794,9 @@ export type Schema = Readonly<{
     readonly underline: Readonly<{ readonly key: "underline"; }>;
     readonly code: Readonly<{ readonly key: "code"; }>;
     readonly strikethrough: Readonly<{ readonly key: "strikethrough"; }>;
+    readonly script: Readonly<{ readonly key: "script"; }>;
     readonly highlight: Readonly<{ readonly key: "highlight"; }>;
+    readonly kbd: Readonly<{ readonly key: "kbd"; }>;
     readonly color: Readonly<{ readonly key: "color"; }>;
     readonly backgroundColor: Readonly<{ readonly key: "backgroundColor"; }>;
     readonly fontSize: Readonly<{ readonly key: "fontSize"; }>;
@@ -680,7 +804,6 @@ export type Schema = Readonly<{
     readonly indent: Readonly<{ readonly key: "indent"; }>;
     readonly textAlign: Readonly<{ readonly key: "textAlign"; }>;
     readonly lineHeight: Readonly<{ readonly key: "lineHeight"; }>;
-    readonly authored: Readonly<{ readonly key: "authored"; }>;
   }>;
   readonly properties: Readonly<Record<PropertyKey, never>>;
 }>;
@@ -719,7 +842,9 @@ export const schema = Object.freeze({
     underline: Object.freeze({ key: "underline" }),
     code: Object.freeze({ key: "code" }),
     strikethrough: Object.freeze({ key: "strikethrough" }),
+    script: Object.freeze({ key: "script" }),
     highlight: Object.freeze({ key: "highlight" }),
+    kbd: Object.freeze({ key: "kbd" }),
     color: Object.freeze({ key: "color" }),
     backgroundColor: Object.freeze({ key: "backgroundColor" }),
     fontSize: Object.freeze({ key: "fontSize" }),
@@ -727,7 +852,6 @@ export const schema = Object.freeze({
     indent: Object.freeze({ key: "indent" }),
     textAlign: Object.freeze({ key: "textAlign" }),
     lineHeight: Object.freeze({ key: "lineHeight" }),
-    authored: Object.freeze({ key: "authored" }),
   }),
   properties: Object.freeze({}),
 }) satisfies Schema;

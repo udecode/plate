@@ -28,7 +28,7 @@
       "path": "./dom.json"
     },
     {
-      "path": "./html-engine.json"
+      "path": "./kernel-view-types.json"
     }
   ]
 }

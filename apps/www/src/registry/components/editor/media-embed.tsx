@@ -2,16 +2,20 @@
 
 import { cn } from 'cn';
 import { ExternalLinkIcon } from 'lucide-react';
-import { focusEditor, selectionSetNodes } from 'platejs';
+import { select } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import { useIsLocked } from 'platejs/lock/react';
-import { MediaEmbedPlugin, mediaEmbedSet } from 'platejs/media';
+import {
+  type MediaEmbedElement as MediaEmbedElementNode,
+  MediaEmbedPlugin,
+  mediaEmbedSet,
+} from 'platejs/media';
 import {
   EditorElement,
+  type EditorElementProps,
   useEditor,
   useEditorReadOnly,
-  useElementSelected,
-  usePath,
-  type EditorElementProps,
+  useSelected,
 } from 'platejs/react';
 import * as React from 'react';
 import LiteYouTubeEmbed from 'react-lite-youtube-embed';
@@ -38,10 +42,9 @@ const OBJECT_SELECTED_RING =
   'in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2';
 
 export function MediaEmbedElement(
-  props: EditorElementProps<typeof MediaEmbedPlugin>
+  props: EditorElementProps<MediaEmbedElementNode>
 ) {
-  const path = usePath();
-  const locked = useIsLocked(path);
+  const locked = useIsLocked(props.nodeKey);
   const readOnly = useEditorReadOnly();
   const textAlign = getMediaTextAlign(props.element);
   const { sourceUrl, url } = props.element;
@@ -71,10 +74,10 @@ export function MediaEmbedElement(
   const inert = isInertRemoteMedia(
     editor,
     props.element.url,
-    props.attributes,
+    props as unknown as Record<string, unknown>,
     editor.userId
   );
-  const selected = useElementSelected();
+  const selected = useSelected();
   const frameHostRef = React.useRef<HTMLDivElement>(null);
   const [inViewport, setInViewport] = React.useState(
     () => typeof IntersectionObserver === 'undefined'
@@ -109,10 +112,12 @@ export function MediaEmbedElement(
               maxWidth={isTweet ? 550 : '100%'}
               minWidth={isTweet ? 300 : 100}
               onResizeEnd={(width) =>
-                editor.update((tx) => {
-                  tx.history.isolate();
-                  mediaEmbedSet(tx, { width }, { at: path });
-                })
+                editor.update(
+                  (tx) => {
+                    mediaEmbedSet(tx, { width }, { at: props.nodeKey });
+                  },
+                  { merge: false }
+                )
               }
               width={props.element.width}
             >
@@ -190,7 +195,9 @@ export function MediaEmbedElement(
                     if (!readOnly && event.detail !== 2) {
                       event.preventDefault();
                       editor.update((tx) => {
-                        selectionSetNodes(tx, [props.element], {
+                        select(tx, {
+                          kind: 'node',
+                          keys: [props.nodeKey],
                           mode: 'object',
                         });
                       });
@@ -238,11 +245,7 @@ export function MediaEmbedElement(
               />
             </Resizable>
           </div>
-          <Caption
-            align={textAlign}
-            element={props.element}
-            slots={props.slots}
-          >
+          <Caption align={textAlign} element={props.element}>
             {props.children}
           </Caption>
         </figure>

@@ -14,7 +14,6 @@ import {
 import {
   findProblems,
   FOLDERS,
-  HARNESS_FOLDERS,
   moveImports,
   PACKAGE,
   SOURCE_FILE,
@@ -88,18 +87,13 @@ export const checkShardEnvSkips = ({ root, shards = PLITE_BROWSER_SHARDS }) => {
   return { problems };
 };
 
-const isPlainPlaywrightBrowserFile = (relative) =>
-  relative.replaceAll('\\', '/').startsWith('apps/www/tests/browser/');
-
 export const checkBrowserTestImports = ({ files, fix = false, root }) => {
   const problems = [];
   let moved = 0;
 
   for (const relative of files) {
     const absolute = path.join(root, relative);
-    const options = {
-      allowPlainPlaywright: isPlainPlaywrightBrowserFile(relative),
-    };
+    const options = { allowPlainPlaywright: true };
     let scan = findProblems(absolute, readFileSync(absolute, 'utf-8'), options);
 
     if (fix) {
@@ -126,10 +120,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     pathspecs: FOLDERS,
     untracked: true,
   }).filter((file) => SOURCE_FILE.test(file));
-  const harnessFiles = trackedFiles(root, {
-    pathspecs: HARNESS_FOLDERS,
-    untracked: true,
-  }).filter((file) => SOURCE_FILE.test(file) && !SPEC_FILE.test(file));
   const specFiles = files.filter((file) => SPEC_FILE.test(file));
 
   const { moved, problems: importProblems } = checkBrowserTestImports({
@@ -138,7 +128,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     root,
   });
   const { problems: plateRuntimeProblems } = checkRuntimePlateImports({
-    files: [...harnessFiles, ...specFiles],
+    files: specFiles,
     root,
   });
   const { problems: shardSkipProblems } = checkShardEnvSkips({ root });
@@ -191,6 +181,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     .join(', ');
 
   console.info(
-    `check-browser-test-imports: ${files.length} browser test files and ${harnessFiles.length} harness helpers clean; Playwright collected ${collectedSummary}.`
+    `check-browser-test-imports: ${files.length} browser test files clean; Playwright collected ${collectedSummary}.`
   );
 }

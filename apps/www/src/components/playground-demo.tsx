@@ -1,20 +1,23 @@
 'use client';
 
 import {
-  type Descendant,
+  CodeBlockPlugin,
+  deleteRange,
+  insertSlice,
+  insertText,
   isElementNode,
   isTextNode,
-  nodeAt,
-  valueGet,
+  span,
+  valueOf,
 } from 'platejs';
-import type { AuthoredMark } from 'platejs/authored';
+import { authoredEditor, authoredPropose } from 'platejs/authored';
 import {
   type CommentThread,
   encodeCommentAnchor,
   type SavedComments,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { CodeBlockPlugin, createEditor, EditorRoot } from 'platejs/react';
+import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
 import { useLocale } from '@/hooks/useLocale';
@@ -63,16 +66,6 @@ const diagramCodeBlockPlugin = createCodeBlockPlugin(
   })
 );
 
-// A suggestion's review mark on a node and everything inside it, as the
-// authored plugin records an insertion or deletion.
-const marked = <T extends Descendant>(node: T, mark: AuthoredMark): T => ({
-  ...node,
-  authored: [mark],
-  ...(isElementNode(node)
-    ? { children: node.children.map((child) => marked(child, mark)) }
-    : {}),
-});
-
 export default function PlaygroundDemo({ className }: { className?: string }) {
   const locale = useLocale();
   const value = React.useMemo(() => getI18nValues(locale).playground, [locale]);
@@ -81,12 +74,17 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
     const browserUploads =
       process.env.NODE_ENV === 'production' ? createBrowserUploadKit() : null;
     const initialValue = structuredClone(value);
-    const root = { children: initialValue.children, type: '' };
-    const paragraph = nodeAt(root, [3]);
-    const leadingText = nodeAt(root, [3, 0]);
-    const suggestion = nodeAt(root, [3, 1]);
-    const sentence = nodeAt(root, [3, 2]);
-    const discussionTail = nodeAt(root, [3, 4]);
+    const paragraph = initialValue.children[3];
+    const leadingText =
+      paragraph && isElementNode(paragraph) ? paragraph.children[0] : null;
+    const suggestionLink =
+      paragraph && isElementNode(paragraph) ? paragraph.children[1] : null;
+    const sentence =
+      paragraph && isElementNode(paragraph) ? paragraph.children[2] : null;
+    const commentsLink =
+      paragraph && isElementNode(paragraph) ? paragraph.children[3] : null;
+    const discussionTail =
+      paragraph && isElementNode(paragraph) ? paragraph.children[4] : null;
     const addedText =
       locale === 'cn' ? ' 像这样添加文本' : ' like this added text';
     const deletedText =
@@ -94,74 +92,44 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
     const overlapText = locale === 'cn' ? '重叠的' : 'overlapping ';
 
     if (
+      !paragraph ||
       !isElementNode(paragraph) ||
-      !isElementNode(suggestion) ||
+      !leadingText ||
       !isTextNode(leadingText) ||
+      !suggestionLink ||
+      !isElementNode(suggestionLink) ||
+      !sentence ||
       !isTextNode(sentence) ||
+      !commentsLink ||
+      !isElementNode(commentsLink) ||
+      !discussionTail ||
       !isTextNode(discussionTail)
     ) {
       throw new Error('Invalid playground suggestion fixture.');
     }
 
-    const overlapOffset = discussionTail.text.indexOf(overlapText);
-
-    const mark = (
-      change: string,
-      author: string,
-      age: number,
-      kind: 'delete' | 'insert'
-    ): AuthoredMark => ({ at: createdAt - age, author, change, kind });
-    const added = mark('playground1', 'alice', 900_000, 'insert');
-    const removed = mark('playground2', 'bob', 800_000, 'delete');
-    const overlapChangeId = 'playground3';
-    const overlapped = mark(overlapChangeId, 'charlie', 700_000, 'insert');
     const addedStart = sentence.text.indexOf(addedText);
-    const addedEnd = addedStart + addedText.length;
-    const removedStart = sentence.text.indexOf(deletedText);
-    const removedEnd = removedStart + deletedText.length;
-    const pieces = (
-      text: typeof sentence,
-      cuts: ReadonlyArray<
-        readonly [start: number, end: number, mark: AuthoredMark | null]
-      >
-    ) =>
-      cuts.flatMap(([start, end, pieceMark]) => {
-        const piece = { ...text, text: text.text.slice(start, end) };
-
-        if (!piece.text) return [];
-        return [pieceMark ? marked(piece, pieceMark) : piece];
-      });
-    const review = {
+    const baseSentenceText =
+      addedStart !== -1
+        ? sentence.text.slice(0, addedStart) +
+          sentence.text.slice(addedStart + addedText.length)
+        : sentence.text;
+    const overlapOffset = discussionTail.text.indexOf(overlapText);
+    const baseTailText =
+      overlapOffset !== -1
+        ? discussionTail.text.slice(0, overlapOffset) +
+          discussionTail.text.slice(overlapOffset + overlapText.length)
+        : discussionTail.text;
+    const baseValue = {
       ...initialValue,
       children: initialValue.children.map((node, index) =>
         index === 3
           ? {
               ...paragraph,
               children: [
-                leadingText,
-                marked(suggestion, added),
-                ...pieces(sentence, [
-                  [0, addedStart, null],
-                  [addedStart, addedEnd, added],
-                  [addedEnd, removedStart, null],
-                  [removedStart, removedEnd, removed],
-                  [removedEnd, sentence.text.length, null],
-                ]),
-                ...paragraph.children.slice(3, 4),
-                ...pieces(discussionTail, [
-                  [0, overlapOffset, null],
-                  [
-                    overlapOffset,
-                    overlapOffset + overlapText.length,
-                    overlapped,
-                  ],
-                  [
-                    overlapOffset + overlapText.length,
-                    discussionTail.text.length,
-                    null,
-                  ],
-                ]),
-                ...paragraph.children.slice(5),
+                { text: `${leadingText.text}${baseSentenceText}` },
+                commentsLink,
+                { ...discussionTail, text: baseTailText },
               ],
             }
           : node
@@ -182,8 +150,9 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
     const current = createEditor({
       plugins,
       userId: 'alice',
-      initialValue: review,
+      initialValue: baseValue,
     });
+    const overlapChangeId = 'playground3';
     const threads: CommentThread[] = [
       {
         id: 'discussion1',
@@ -240,21 +209,19 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
         ],
       },
     ];
-    const reviewBlock = review.children[3];
-    const reviewChildren =
-      reviewBlock &&
-      'children' in reviewBlock &&
-      Array.isArray(reviewBlock.children)
-        ? reviewBlock.children
-        : [];
-    const commented = reviewChildren.indexOf(paragraph.children[3]);
-    const discussion1 = encodeCommentAnchor(current, {
-      anchor: { path: [3, commented, 0], offset: 0 },
-      focus: {
-        path: [3, commented + 1],
-        offset: discussionTail.text.indexOf(locale === 'cn' ? '。' : '.'),
-      },
-    });
+    const anchorStart = current.doc.point([3, 1, 0], 0);
+    const tailStop = Math.max(
+      0,
+      baseTailText.indexOf(locale === 'cn' ? '。' : '.')
+    );
+    const anchorEnd = current.doc.point([3, 2], tailStop);
+    const discussion1 =
+      anchorStart && anchorEnd
+        ? encodeCommentAnchor(current, {
+            anchor: anchorStart,
+            focus: anchorEnd,
+          })
+        : null;
     if (!discussion1) {
       throw new Error('Failed to encode playground demo anchor');
     }
@@ -273,8 +240,45 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
         }),
       ],
       userId: 'alice',
-      initialValue: valueGet(current),
+      initialValue: valueOf(current),
     });
+
+    const leadPoint = editor.doc.point([3, 0], 0);
+    if (leadPoint) {
+      const insertAt = leadPoint.pos + leadingText.text.length;
+      authoredPropose(
+        editor,
+        (tx) =>
+          insertSlice(
+            tx,
+            {
+              openEnd: 0,
+              openStart: 0,
+              value: { children: [suggestionLink, { text: addedText }] },
+            },
+            span(insertAt)
+          ),
+        { data: { authorId: 'alice' }, id: 'playground1' }
+      );
+      const delIdx = baseSentenceText.indexOf(deletedText);
+      if (delIdx !== -1) {
+        const delFrom = leadPoint.pos + leadingText.text.length + delIdx;
+        authoredPropose(
+          editor,
+          (tx) => deleteRange(tx, span(delFrom, delFrom + deletedText.length)),
+          { data: { authorId: 'bob' }, id: 'playground2' }
+        );
+      }
+    }
+    const tailPoint = editor.doc.point([3, 2], 0);
+    if (tailPoint && overlapOffset !== -1) {
+      authoredPropose(
+        editor,
+        (tx) =>
+          insertText(tx, overlapText, span(tailPoint.pos + overlapOffset)),
+        { data: { authorId: 'charlie' }, id: overlapChangeId }
+      );
+    }
 
     return { dispose: browserUploads?.dispose, editor };
   }, [createdAt, locale, value]);
@@ -283,7 +287,7 @@ export default function PlaygroundDemo({ className }: { className?: string }) {
 
   return (
     <UserDirectoryProvider initialUsers={PLAYGROUND_USERS}>
-      <EditorRoot editor={editor} key={editor.id} authored={{ intent: 'edit' }}>
+      <EditorRoot editor={authoredEditor(editor)} key={editor.id}>
         <PlaygroundDemoContent className={className} />
       </EditorRoot>
     </UserDirectoryProvider>

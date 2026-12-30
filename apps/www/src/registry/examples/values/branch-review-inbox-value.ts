@@ -1,10 +1,10 @@
 import {
   createEditor,
-  type EditorDocumentValue,
-  type PluginReference,
-  type Value,
-  valueGet,
-  valueReplace,
+  type DocumentJSON,
+  type NodeJSON,
+  type Plugin,
+  rootsReplace,
+  valueOf,
 } from 'platejs';
 import {
   createWorkspace,
@@ -33,7 +33,7 @@ export const NOTES_DOC_ID = parseDocId('release-notes') as DocId;
 
 const LINK_RE = /^(.*)\[(.+)\]\(([\w-]+)\)(.*)$/u;
 
-const toBlock = ([id, text]: readonly [string, string]): Value[number] => {
+const toBlock = ([id, text]: readonly [string, string]): NodeJSON => {
   if (text.startsWith('## ')) {
     return {
       children: [{ text: text.slice(3) }],
@@ -61,7 +61,7 @@ const toBlock = ([id, text]: readonly [string, string]): Value[number] => {
   };
 };
 
-export const toBranchDoc = (lines: BlockLines): EditorDocumentValue => ({
+export const toBranchDoc = (lines: BlockLines): DocumentJSON => ({
   children: lines.map(toBlock),
 });
 
@@ -72,12 +72,12 @@ const mergeLines = (base: BlockLines, overrides: BlockLines): BlockLines => {
 };
 
 export const normalizeBranchDoc = (
-  doc: EditorDocumentValue,
-  plugins: readonly PluginReference[]
-): EditorDocumentValue => {
+  doc: DocumentJSON,
+  plugins: readonly Plugin[]
+): DocumentJSON => {
   const editor = createEditor({ initialValue: doc, plugins });
   try {
-    return valueGet(editor);
+    return valueOf(editor);
   } finally {
     editor.destroy();
   }
@@ -212,9 +212,7 @@ export const BRANCH_REVIEW_COMMENTS: readonly BranchReviewComment[] = [
   },
 ];
 
-export function createBranchReviewWorkspace(
-  plugins: readonly PluginReference[]
-) {
+export function createBranchReviewWorkspace(plugins: readonly Plugin[]) {
   const workspace = createWorkspace({
     createEditor: ({ initialValue }) => createEditor({ initialValue, plugins }),
   });
@@ -224,7 +222,11 @@ export function createBranchReviewWorkspace(
   const branch = createWorkspaceBranch(workspace);
   for (const { edits, id, live } of SEEDS) {
     branch.doc(id).update((tx) => {
-      valueReplace(tx, toBranchDoc(mergeLines(live, edits)));
+      rootsReplace(
+        tx,
+        undefined,
+        toBranchDoc(mergeLines(live, edits)).children
+      );
     });
   }
   branch.create({
@@ -238,13 +240,14 @@ export function createBranchReviewWorkspace(
 export function triggerBranchReviewDrift(
   decisionId: string,
   { branch, workspace }: { branch: WorkspaceBranch; workspace: Workspace },
-  plugins: readonly PluginReference[]
+  plugins: readonly Plugin[]
 ) {
   if (decisionId === 'pricing-limits') {
     const pricingEditor = workspace.doc(PRICING_DOC_ID).editor();
     pricingEditor?.update((tx) => {
-      valueReplace(
+      rootsReplace(
         tx,
+        undefined,
         toBranchDoc(
           mergeLines(SEEDS[0].live, [
             [
@@ -252,14 +255,15 @@ export function triggerBranchReviewDrift(
               'Acme Corp Team plan: $54 per seat per month, billed annually (finance draft).',
             ],
           ])
-        )
+        ).children
       );
     });
   } else if (decisionId === 'sla-uptime') {
     const slaEditor = workspace.doc(SLA_DOC_ID).editor();
     slaEditor?.update((tx) => {
-      valueReplace(
+      rootsReplace(
         tx,
+        undefined,
         toBranchDoc(
           mergeLines(SEEDS[2].live, [
             [
@@ -267,19 +271,20 @@ export function triggerBranchReviewDrift(
               'Acme Corp targets 99.92% monthly uptime for paid plans (ops baseline).',
             ],
           ])
-        )
+        ).children
       );
     });
   } else {
     branch.doc(NOTES_DOC_ID).update((tx) => {
-      valueReplace(
+      rootsReplace(
         tx,
+        undefined,
         normalizeBranchDoc(
           toBranchDoc(
             mergeLines(NOTES_LINES, [['rn-price', announce('January 15')]])
           ),
           plugins
-        )
+        ).children
       );
     });
   }

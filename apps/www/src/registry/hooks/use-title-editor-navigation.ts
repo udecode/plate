@@ -1,25 +1,22 @@
 'use client';
 
 import {
+  allBlocks,
+  isCollapsed,
+  point,
   type Point,
-  isNodeSelection,
-  isRange,
-  nodeText,
-  pointEquals,
-  rangeIsCollapsed,
+  rangeOf,
+  select,
+  selectionOf,
+  textOf,
+} from 'platejs';
+import {
   focusEditor,
   getEditableElement,
-  isEditorComposing,
-  pointsBefore,
-  pointsStart,
+  mountedOf,
   resolveDOMNode,
-  resolveDOMRange,
-  resolvePoint,
   resolveRangeRect,
-  selectionGet,
-  selectionSet,
-  valueGet,
-} from 'platejs';
+} from 'platejs/dom';
 import { useEditor } from 'platejs/react';
 import type * as React from 'react';
 
@@ -380,26 +377,33 @@ const getRangeRectFallback = (range: Range): RectLike | null => {
 
 const resolveCollapsedPointRect = (
   editor: TitleNavigationEditor,
-  point: Point
+  target: Point
 ): RectLike | null => {
   const rangeRect = resolveRangeRect(editor, {
-    anchor: point,
-    focus: point,
+    anchor: target,
+    focus: target,
   });
 
   if (isUsableRect(rangeRect)) return rangeRect;
 
-  const domRange = resolveDOMRange(editor, {
-    anchor: point,
-    focus: point,
-  });
-
-  return domRange ? getRangeRectFallback(domRange) : null;
+  const mounted = mountedOf(editor, { root: target.root });
+  const domPoint = mounted?.view.toDOM(target);
+  if (!domPoint) return null;
+  const [node, offset] = domPoint;
+  const range = node.ownerDocument?.createRange();
+  if (!range) return null;
+  try {
+    range.setStart(node, offset);
+    range.collapse(true);
+    return getRangeRectFallback(range);
+  } catch {
+    return null;
+  }
 };
 
 const getActiveEditorCaretRect = (
   editor: TitleNavigationEditor,
-  point: Point
+  targetPoint: Point
 ): RectLike | null => {
   const editable = getEditableElement(editor);
   const win = editable?.ownerDocument.defaultView;
@@ -416,7 +420,7 @@ const getActiveEditorCaretRect = (
     if (rect) return rect;
   }
 
-  return resolveCollapsedPointRect(editor, point);
+  return resolveCollapsedPointRect(editor, targetPoint);
 };
 
 const caretDOMPointFromCoords = (
@@ -449,17 +453,15 @@ const resolveFirstLinePointAtX = (
   editor: TitleNavigationEditor,
   targetX: number
 ): Point | null => {
-  const firstChild = valueGet(editor).children[0];
+  const firstBlock = allBlocks(editor)[0];
 
-  if (!firstChild) return null;
+  if (!firstBlock) return null;
 
-  const startPoint = pointsStart(editor, [0]);
+  const startPoint = point(firstBlock.start, firstBlock.root);
 
-  if (!startPoint) return null;
+  if (textOf(editor, firstBlock.key).length === 0) return startPoint;
 
-  if (nodeText(firstChild).length === 0) return startPoint;
-
-  const firstBlockEl = resolveDOMNode(editor, firstChild);
+  const firstBlockEl = resolveDOMNode(editor, firstBlock.key);
   const startRect = resolveCollapsedPointRect(editor, startPoint);
 
   if (!firstBlockEl || !startRect) return startPoint;
@@ -479,9 +481,14 @@ const resolveFirstLinePointAtX = (
     return startPoint;
   }
 
-  const resolved = resolvePoint(editor, domPoint[0], domPoint[1]);
+  const mounted = mountedOf(editor, { root: firstBlock.root });
+  const resolved = mounted?.view.fromDOM(domPoint[0], domPoint[1], 1) ?? null;
 
-  if (!resolved || resolved.path[0] !== 0) {
+  if (
+    !resolved ||
+    resolved.pos < firstBlock.start ||
+    resolved.pos > firstBlock.end
+  ) {
     return startPoint;
   }
 
@@ -500,23 +507,24 @@ const resolveFirstLinePointAtX = (
     }
 
     if (currentRect.top < startRect.top) break;
+    if (current.pos <= firstBlock.start) break;
 
-    const previous = pointsBefore(editor, current);
-
-    if (!previous || previous.path[0] !== 0) break;
-
-    current = previous;
+    current = point(current.pos - 1, current.root);
   }
 
-  return current.path[0] === 0 ? current : startPoint;
+  return current.pos >= firstBlock.start && current.pos <= firstBlock.end
+    ? current
+    : startPoint;
 };
 
 export const focusEditorFromTitle = (
   editor: TitleNavigationEditor,
   options: { mode: 'start' | 'vertical'; targetX?: number } = { mode: 'start' }
 ) => {
-  const firstChild = valueGet(editor).children[0];
-  const startPoint = firstChild ? pointsStart(editor, [0]) : null;
+  const firstBlock = allBlocks(editor)[0];
+  const startPoint = firstBlock
+    ? point(firstBlock.start, firstBlock.root)
+    : null;
 
   if (!startPoint) {
     focusEditor(editor);
@@ -529,12 +537,9 @@ export const focusEditorFromTitle = (
       ? (resolveFirstLinePointAtX(editor, options.targetX) ?? startPoint)
       : startPoint;
 
-  if (!editor.state.readOnly) {
+  if (!editor.readOnly) {
     editor.update((tx) => {
-      selectionSet(tx, {
-        anchor: targetPoint,
-        focus: targetPoint,
-      });
+      select(tx, targetPoint);
     });
   }
   focusEditor(editor);
@@ -657,7 +662,7 @@ export const handleEditorBoundaryKeyDown = (
     titleSelector?: string;
   }
 ) => {
-  if (event.nativeEvent.isComposing || isEditorComposing(editor)) return;
+  if (event.nativeEvent.isComposing) return;
 
   const surfaceSelector = options?.surfaceSelector ?? DEFAULT_SURFACE_SELECTOR;
   const titleSelector = options?.titleSelector ?? DEFAULT_TITLE_SELECTOR;
@@ -697,12 +702,15 @@ export const handleEditorBoundaryKeyDown = (
 
   if (!titleEl || titleEl.disabled) return;
 
-  const selection = selectionGet(editor);
+  const selection = selectionOf(editor);
 
   if (!selection) return;
 
-  if (isNodeSelection(selection)) {
-    if (selection.paths[0]?.[0] !== 0) return;
+  const firstBlock = allBlocks(editor)[0];
+  if (!firstBlock) return;
+
+  if (selection.kind === 'node') {
+    if (selection.keys[0] !== firstBlock.key) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -714,8 +722,7 @@ export const handleEditorBoundaryKeyDown = (
       return;
     }
 
-    const firstChild = valueGet(editor).children[0];
-    const firstBlockEl = firstChild ? resolveDOMNode(editor, firstChild) : null;
+    const firstBlockEl = resolveDOMNode(editor, firstBlock.key);
     const targetX =
       getVerticalGoalX(titleEl, surfaceSelector) ??
       firstBlockEl?.getBoundingClientRect().left;
@@ -729,11 +736,18 @@ export const handleEditorBoundaryKeyDown = (
     return;
   }
 
-  if (!isRange(selection) || !rangeIsCollapsed(selection)) {
+  const range = rangeOf(selection);
+  if (!range || !isCollapsed(range)) {
     return;
   }
 
-  if (selection.anchor.path[0] !== 0) return;
+  if (
+    range.anchor.root !== firstBlock.root ||
+    range.anchor.pos < firstBlock.start ||
+    range.anchor.pos > firstBlock.end
+  ) {
+    return;
+  }
 
   const editable = getEditableElement(editor);
 
@@ -745,12 +759,15 @@ export const handleEditorBoundaryKeyDown = (
     return;
   }
 
-  const startPoint = pointsStart(editor, [0]);
-
-  if (!startPoint) return;
+  const startPoint = point(firstBlock.start, firstBlock.root);
 
   if (event.key === 'ArrowLeft') {
-    if (!pointEquals(selection.anchor, startPoint)) return;
+    if (
+      range.anchor.pos !== startPoint.pos ||
+      range.anchor.root !== startPoint.root
+    ) {
+      return;
+    }
 
     event.preventDefault();
     event.stopPropagation();
@@ -760,12 +777,9 @@ export const handleEditorBoundaryKeyDown = (
     return;
   }
 
-  const firstChild = valueGet(editor).children[0];
-  const isEmptyFirstBlock = firstChild
-    ? nodeText(firstChild).length === 0
-    : false;
+  const isEmptyFirstBlock = textOf(editor, firstBlock.key).length === 0;
   const startRect = resolveCollapsedPointRect(editor, startPoint);
-  const caretRect = getActiveEditorCaretRect(editor, selection.anchor);
+  const caretRect = getActiveEditorCaretRect(editor, range.anchor);
 
   if (!isEmptyFirstBlock) {
     if (!startRect || !caretRect) return;

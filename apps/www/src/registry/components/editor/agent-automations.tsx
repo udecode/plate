@@ -16,12 +16,11 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type Descendant,
   type Editor,
-  createView,
-  nodesInsert,
-  valueGet,
   hasPlugin,
+  insertBlocks,
+  type NodeJSON,
+  point,
 } from 'platejs';
 import {
   type AgentConnectorManifest,
@@ -108,7 +107,7 @@ export type AgentToolCall = Readonly<{
 
 /** What a run wants to do: blocks to propose and connector tool calls. */
 export type AgentTaskRunDraft = Readonly<{
-  blocks: readonly Descendant[];
+  blocks: readonly NodeJSON[];
   toolCalls: readonly AgentToolCall[];
 }>;
 
@@ -248,19 +247,22 @@ export async function runScheduledAgentTask(
   const write = evaluate('artifact.propose_diff');
   if (write.decision !== 'deny' && automationDraft.blocks.length > 0) {
     const id = `automation:${task.id}:${crypto.randomUUID()}`;
-    const at = valueGet(editor).children.length;
-    createView(editor, { authorId: AGENT_AUTOMATION_AUTHOR_ID }).update(
+    authoredPropose(
+      editor,
       (tx) => {
-        tx.history.newBatch();
-        authoredPropose(tx, {
-          changeId: id,
-          data: {
-            kind: 'agent-automation',
-            skill: skill.name,
-            taskId: task.id,
-          },
-        });
-        nodesInsert(tx, [...automationDraft.blocks], { at: [at] });
+        insertBlocks(
+          tx,
+          [...automationDraft.blocks],
+          point(tx.state.doc.size())
+        );
+      },
+      {
+        data: {
+          kind: 'agent-automation',
+          skill: skill.name,
+          taskId: task.id,
+        },
+        id,
       }
     );
     changeId = id;

@@ -96,10 +96,8 @@ function findCycleNodes(
         comp.push(w);
         if (w === v) break;
       }
-      if (
-        comp.length >= 2 ||
-        (comp.length === 1 && edges.get(comp[0])?.has(comp[0]))
-      ) {
+      const [first = v] = comp;
+      if (comp.length >= 2 || edges.get(first)?.has(first)) {
         for (const id of comp) cyc.add(id);
       }
     }
@@ -520,9 +518,10 @@ export async function resolveCausalAuthorityDag(params: {
       const max = ops.filter(
         (o) => !ops.some((x) => x[0] !== o[0] && isAnc(o[0], x[0]))
       );
-      if (!max.length) continue;
+      const [first] = max;
+      if (!first) continue;
       let lowR = 3;
-      let winEp = max[0][0];
+      let [winEp] = first;
       for (const [eid, role] of max) {
         const r = ROLE_RANK[role] ?? 1;
         if (r < lowR) {
@@ -569,10 +568,13 @@ export async function resolveCausalAuthorityDag(params: {
         const rb = ranks.get(b.epochId);
         return (ra && rb ? cmpRank(ra, rb) : 0) || cmpStr(a.epochId, b.epochId);
       });
-      const keep = selfD[0];
-      addSetMap(defeated, keep.epochId, keep.signerDeviceId);
-      pushConflict(keep.signerDeviceId, 'mutual-admin-tiebreak', keep.epochId);
-      res = materialize();
+      const [keep] = selfD;
+      if (keep) {
+        const { epochId, signerDeviceId } = keep;
+        addSetMap(defeated, epochId, signerDeviceId);
+        pushConflict(signerDeviceId, 'mutual-admin-tiebreak', epochId);
+        res = materialize();
+      }
     }
   }
 

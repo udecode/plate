@@ -1,15 +1,15 @@
 import type { UIMessage } from 'ai';
 import {
-  type InitialValue,
-  type Descendant,
-  type Value,
+  byId,
+  deleteRange,
+  type DocumentJSON,
+  type EditorOptions,
+  insertText,
   isElementNode,
   isTextNode,
-  nodesById,
-  textDelete,
-  textInsert,
-  valueGet,
-  schemaGet,
+  type NodeJSON,
+  span,
+  valueOf,
 } from 'platejs';
 import { authoredPropose } from 'platejs/authored';
 import type { SavedComments } from 'platejs/comments';
@@ -63,7 +63,7 @@ const EDITORIAL_CIRCLE_PEN = {
 
 export type SavedInkDemoState = {
   comments: SavedComments;
-  document: InitialValue;
+  document: EditorOptions['initialValue'];
 };
 
 const para = (text: string) => ({ children: [{ text }], type: 'paragraph' });
@@ -104,7 +104,7 @@ export const INITIAL_INK_DEMO_STATE: SavedInkDemoState = {
     para(
       'Photo desk: keep the shadowed side-street walls in the crop. They frame the bright facade, and without them the light flattens into a postcard.'
     ),
-  ] as Value,
+  ] as readonly NodeJSON[],
 };
 
 export const INITIAL_INK_DEMO_MESSAGES: UIMessage[] = [
@@ -137,7 +137,7 @@ export const seedInkDemoSuggestion = (
 
   try {
     const phrase = 'rises';
-    const value = valueGet(probe);
+    const value = valueOf(probe);
     const nodes = Array.isArray(value) ? value : value.children;
     const opener = nodes[2];
     const firstLeaf =
@@ -151,26 +151,25 @@ export const seedInkDemoSuggestion = (
     const start = text.indexOf(phrase);
 
     if (start !== -1) {
-      probe.update({ history: 'skip' }, (tx) => {
-        authoredPropose(tx, {
-          changeId: 'ink-demo-opener-tighten',
+      authoredPropose(
+        probe,
+        (tx) => {
+          const a = tx.state.doc.point([2, 0], start);
+          const f = tx.state.doc.point([2, 0], start + phrase.length);
+          if (f) insertText(tx, 'lifts', span(f.pos));
+          if (a && f) deleteRange(tx, span(a.pos, f.pos));
+        },
+        {
           data: { reason: 'Sharpen the opener closing verb per redline' },
-        });
-        textInsert(tx, 'lifts', {
-          at: { offset: start + phrase.length, path: [2, 0] },
-        });
-        textDelete(tx, {
-          at: {
-            anchor: { offset: start, path: [2, 0] },
-            focus: { offset: start + phrase.length, path: [2, 0] },
-          },
-        });
-      });
+          id: 'ink-demo-opener-tighten',
+          save: false,
+        }
+      );
     }
 
     return {
       comments: INITIAL_INK_DEMO_STATE.comments,
-      document: valueGet(probe),
+      document: valueOf(probe),
     };
   } finally {
     probe.destroy();
@@ -180,12 +179,14 @@ export const seedInkDemoSuggestion = (
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-const isBlockNode = (value: unknown): value is Value[number] =>
+const isBlockNode = (value: unknown): value is NodeJSON =>
   isPlainRecord(value) &&
   typeof value.type === 'string' &&
   Array.isArray(value.children);
 
-const sanitizeSavedDocument = (value: unknown): InitialValue | null => {
+const sanitizeSavedDocument = (
+  value: unknown
+): EditorOptions['initialValue'] | null => {
   if (Array.isArray(value)) {
     return value.length > 0 && value.every(isBlockNode) ? value : null;
   }
@@ -193,13 +194,13 @@ const sanitizeSavedDocument = (value: unknown): InitialValue | null => {
   if (value.children.length === 0 || !value.children.every(isBlockNode)) {
     return null;
   }
-  if (value.records === undefined) return value as InitialValue;
+  if (value.records === undefined) return value as unknown as DocumentJSON;
   if (!isPlainRecord(value.records)) return null;
-  if (!('ink-gone' in value.records)) return value as InitialValue;
+  if (!('ink-gone' in value.records)) return value as unknown as DocumentJSON;
 
   const { 'ink-gone': _dropped, ...records } = value.records;
 
-  return { ...value, records } as InitialValue;
+  return { ...value, records } as unknown as DocumentJSON;
 };
 
 /** Raw saved draft, stable across renders for `useSyncExternalStore`. */
@@ -232,7 +233,7 @@ export const persistInkDemo = (editor: Editor) => {
       anchors: commentsAnchors(editor),
       threads: commentsGetThreads(editor),
     },
-    document: valueGet(editor),
+    document: valueOf(editor),
   });
 };
 
@@ -421,11 +422,11 @@ const INK_VOID = '\uFFFC';
 
 const roundCoord = (value: number) => Math.round(value * 100) / 100;
 
-const readBlockInkText = (editor: Editor, block: Descendant): string => {
-  const schema = schemaGet(editor);
+const readBlockInkText = (editor: Editor, block: NodeJSON): string => {
+  const { schema } = editor.state;
   let text = '';
 
-  const walk = (node: Descendant) => {
+  const walk = (node: NodeJSON) => {
     if (isTextNode(node)) {
       text += node.text;
 
@@ -433,11 +434,8 @@ const readBlockInkText = (editor: Editor, block: Descendant): string => {
     }
     if (!isElementNode(node)) return;
     for (const child of node.children) {
-      if (
-        isElementNode(child) &&
-        schema.isInline(child) &&
-        schema.isVoid(child)
-      ) {
+      const spec = isElementNode(child) ? schema.nodes[child.type] : null;
+      if (spec?.inline && spec.void) {
         text += INK_VOID;
       } else {
         walk(child);
@@ -461,7 +459,7 @@ const addSeededPhraseMark = ({
 }: {
   at: number;
   blockId: string;
-  blockNode: Descendant;
+  blockNode: NodeJSON;
   brush: InkBrush;
   editor: Editor;
   samples: readonly InkAnchoredSample[];
@@ -529,36 +527,39 @@ const addSeededPhraseMark = ({
     ]
   );
 
-  editor.update({ history: 'skip' }, (tx) => {
-    if (!nodesById(tx, blockId)) return;
+  editor.update(
+    (tx) => {
+      if (!byId(tx, blockId)) return;
 
-    inkAdd(tx, {
-      at,
-      blocks: [
-        {
-          block: blockId,
-          height: lineHeight,
-          left: blockLeft,
-          lines: [
-            {
-              end: blockText.length,
-              height: lineHeight,
-              left: 0,
-              top: 0,
-              width: lineWidth,
-            },
-          ],
-          runs,
-          text: blockText,
-          top: blockTop,
-          width: lineWidth,
-        },
-      ],
-      brush,
-      direction: 'ltr',
-      samples: rawSamples,
-    });
-  });
+      inkAdd(tx, {
+        at,
+        blocks: [
+          {
+            block: blockId,
+            height: lineHeight,
+            left: blockLeft,
+            lines: [
+              {
+                end: blockText.length,
+                height: lineHeight,
+                left: 0,
+                top: 0,
+                width: lineWidth,
+              },
+            ],
+            runs,
+            text: blockText,
+            top: blockTop,
+            width: lineWidth,
+          },
+        ],
+        brush,
+        direction: 'ltr',
+        samples: rawSamples,
+      });
+    },
+    { save: false }
+  );
 
   return layout;
 };
@@ -567,7 +568,7 @@ const addSeededPhraseMark = ({
 export const seedInkDemoMarkup = (editor: Editor): boolean => {
   if (inkMarks(editor).length > 0) return true;
 
-  const value = valueGet(editor);
+  const value = valueOf(editor);
   const nodes = Array.isArray(value) ? value : value.children;
   const openerNode = nodes[2];
   const mentionNode = nodes[3];

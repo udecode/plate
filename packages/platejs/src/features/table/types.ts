@@ -1,4 +1,4 @@
-import type { ElementNode, NodeKey, Path, Range } from '../../core';
+import type { ElementNode, NodeKey, Span } from '../../core';
 
 /** Inclusive row and column coordinate bounds within a table grid. */
 export interface TableRect {
@@ -10,7 +10,7 @@ export interface TableRect {
 
 /** Target options for inserting, deleting, or selecting a table row or column. */
 export interface TableAxisCommandOptions {
-  readonly at?: Path | Range;
+  readonly at?: NodeKey | Span;
   readonly before?: boolean;
   readonly index?: number;
   readonly [key: string]: unknown;
@@ -18,6 +18,7 @@ export interface TableAxisCommandOptions {
 
 /** Configuration options for the table, row, and cell plugins. */
 export interface TablePluginOptions {
+  readonly allowCellSpanEditing?: boolean;
   readonly component?: unknown;
   readonly defaultTableWidth?: number;
   readonly expandOnPaste?: boolean;
@@ -33,29 +34,29 @@ export const defaultTableOptions: TablePluginOptions = {
 
 /** Options for moving a table row or column to an adjacent or explicit index. */
 export type TableMoveOptions = {
-  readonly at?: unknown;
+  readonly at?: NodeKey | Span;
   readonly from?: number;
   readonly to: number | 'next' | 'previous';
 };
 
 /** Options for sorting table rows by a column index and direction. */
 export type TableSortOptions = {
-  readonly at?: unknown;
+  readonly at?: NodeKey | Span;
   readonly colIndex?: number;
   readonly direction?: TableSortDirection;
 };
 
 /** Target options for querying or toggling table header cells. */
 export type HeaderOptions = {
-  at?: unknown;
-  colIndex?: number;
-  rowIndex?: number;
-  scope?: 'cell' | 'column' | 'row';
+  readonly at?: NodeKey | Span;
+  readonly colIndex?: number;
+  readonly rowIndex?: number;
+  readonly scope?: 'cell' | 'column' | 'row';
 };
 
 /** Options for writing border styling onto targeted table cells. */
 export type BorderOptions = Readonly<{
-  at?: unknown;
+  at?: NodeKey | Span;
   border: TableBorderTarget;
   value: TableCellBorder;
 }>;
@@ -155,11 +156,11 @@ export type TableSelectionBounds = Readonly<{
 export type TableSelection = Readonly<{
   anchor: NodeKey;
   bounds: TableSelectionBounds;
-  cells: ReadonlyArray<readonly [TableCellElement, Path]>;
+  cells: ReadonlyArray<readonly [TableCellElement, NodeKey]>;
   focus: NodeKey;
   rectangular: boolean;
   root?: string;
-  table: readonly [TableElement, Path];
+  table: readonly [TableElement, NodeKey];
   tableKey: NodeKey;
 }>;
 
@@ -168,7 +169,7 @@ export type TableCellInfo = Readonly<{
   borders: TableResolvedCellBorders;
   col: number;
   colSpan: number;
-  entry: readonly [TableCellElement, Path];
+  entry: readonly [TableCellElement, NodeKey];
   root?: string;
   row: number;
   rowSpan: number;

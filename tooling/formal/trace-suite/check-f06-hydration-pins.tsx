@@ -4,38 +4,36 @@ import React, { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import {
-  type ElementNode,
+  domElementSpecFacet,
+  draw,
+  type NodeKey,
   nodeSchema,
+  provide,
+  replace,
+  setProps,
+  span,
 } from '../../../packages/platejs/src/core';
-import { Plate } from '../../../packages/platejs/src/react/plate';
+import { Plate } from '../../../packages/platejs/src/react/context';
+import {
+  type EditorElementProps,
+  nodeView,
+} from '../../../packages/platejs/src/react/elements';
 import { PlateView } from '../../../packages/platejs/src/react/plate-view';
-import { nodeView } from '../../../packages/platejs/src/react/plate-view-nodes';
 import {
   createEditor,
   definePlugin,
-  nodesInsert,
-  nodesSet,
   ParagraphPlugin,
 } from '../../../packages/platejs/src/subpaths/root';
-import { act, cleanupRoot, makeContainer, strProp } from './helpers';
+import { act, cleanupRoot, makeContainer, mustPoint, strProp } from './helpers';
 
-// F-06: onSyncHoles slow-path holeStore notification for updated widget holes.
+// F-06: Portal slot store notification on combined prop mutation + structural insert.
 export function checkF06(): string {
   const slowMetrics = { renders: 0 };
-  const BadgeWidget = ({
-    attributes,
-    children,
-    element,
-  }: {
-    readonly attributes: Readonly<Record<string, unknown>>;
-    readonly children: React.ReactNode;
-    readonly element: ElementNode;
-  }) => {
+  const BadgeWidget = ({ children, element }: EditorElementProps) => {
     slowMetrics.renders += 1;
     return createElement(
       'div',
       {
-        ...attributes,
         'data-badge-tag': strProp(element.tag),
         'data-badge-widget': 'true',
       },
@@ -43,18 +41,25 @@ export function checkF06(): string {
     );
   };
 
-  const badgeExt = nodeView({
-    component: BadgeWidget,
-    hydrate: 'eager',
-    spec: (n) => ({
-      attrs: { 'data-badge-spec': strProp(n.tag) },
-      tag: 'div',
-    }),
-    type: 'badge',
-  });
-
   const BadgePlugin = definePlugin({
-    build: () => [nodeSchema({ type: 'badge' }, 'badge')],
+    build: () => [
+      ...nodeSchema(
+        {
+          properties: { tag: { kind: 'string' } },
+          type: 'badge',
+        },
+        'badge'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: (n) =>
+          draw({
+            attrs: { 'data-badge-spec': strProp(n.tag) },
+            tag: 'div',
+          }),
+        type: 'badge',
+      }),
+      nodeView({ component: BadgeWidget, type: 'badge' }),
+    ],
     key: 'badge',
   });
   const slowEditor = createEditor({
@@ -65,7 +70,7 @@ export function checkF06(): string {
         type: 'badge',
       },
     ],
-    plugins: [ParagraphPlugin, BadgePlugin, badgeExt],
+    plugins: [ParagraphPlugin, BadgePlugin],
   });
 
   const slowContainer = makeContainer();
@@ -82,16 +87,24 @@ export function checkF06(): string {
     assert.ok(badgeEl);
     assert.equal(badgeEl.getAttribute('data-badge-tag'), 't1');
 
-    // Structural insertion + prop mutation in the same commit forces onSyncHoles slow path
-    // (dirtyStruct=true + changed key) and must notify existing PortalSlot via holeStore[1](k).
+    // Structural insertion + prop mutation in the same commit must notify
+    // existing PortalView slot subscriber so the widget re-renders with tag="t2".
     act(() => {
-      slowEditor.tx((tx) => {
-        nodesSet(tx, { tag: 't2' }, { at: [0] });
-        nodesInsert(
-          tx,
-          [{ children: [{ text: 'added' }], type: 'paragraph' }],
-          { at: [1] }
-        );
+      slowEditor.update((tx) => {
+        const at0 = mustPoint(tx.state.doc, [0], 0);
+        let badgeKey: NodeKey | null = null;
+        for (const [k, at] of tx.state.doc.nodes(span(at0.pos, at0.pos + 1))) {
+          if (at.pos === at0.pos) {
+            badgeKey = k;
+            break;
+          }
+        }
+        assert.ok(badgeKey);
+        setProps(tx, badgeKey, { tag: 't2' });
+        const end = tx.state.doc.size();
+        replace(tx, end, end, undefined, [
+          { children: [{ text: 'added' }], type: 'paragraph' },
+        ]);
       });
     });
     const badgeAfter = slowContainer.querySelector<HTMLElement>(
@@ -101,15 +114,16 @@ export function checkF06(): string {
     assert.equal(
       badgeAfter.getAttribute('data-badge-tag'),
       't2',
-      'onSyncHoles slow path must notify holeStore listeners for updated widget holes'
+      'combined structural + prop commit must notify portal slot listener'
     );
     assert.ok(
       slowMetrics.renders >= 2,
-      'updated widget must re-render on slow path'
+      'updated widget must re-render on combined structural + prop commit'
     );
   } finally {
     cleanupRoot(slowRoot, slowContainer);
   }
+  slowEditor.destroy();
 
-  return 'onSyncHoles slow-path notified holeStore listeners';
+  return 'portal slot store notified listeners on combined prop + structural commit';
 }

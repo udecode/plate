@@ -33,7 +33,6 @@ export const SOURCE_WATCH_PREFIXES = [
   'apps/www/src/registry/',
   'business/src/registry/',
   'packages/platejs/src/',
-  'packages/playwright/src/',
 ];
 
 export const isWatchedSourcePath = (rel) =>

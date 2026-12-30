@@ -1,9 +1,26 @@
+import { androidKeys, lineKeys } from '../../../dom';
+import { HistoryPlugin } from '../../root/base';
+import { ParagraphPlugin } from '../../root/plugins';
+
+export { androidKeys, lineKeys };
+
+/** Default platform plugins required for interactive browser editors. */
+export const BasicDefaultPlugins =
+  /*#__PURE__*/
+  Object.freeze([
+    HistoryPlugin,
+    lineKeys,
+    androidKeys,
+    ParagraphPlugin,
+  ] as const);
+
 export {
   BlockquotePlugin,
   BoldPlugin,
   BookmarkPlugin,
   CodeBlockPlugin,
   CodePlugin,
+  DefaultKeyPlugins,
   FontBackgroundColorPlugin,
   FontColorPlugin,
   FontFamilyPlugin,

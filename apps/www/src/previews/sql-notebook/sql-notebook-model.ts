@@ -1,9 +1,12 @@
-import { type ElementNode, nodeText } from 'platejs';
+import { type ElementNode, isElementNode, type NodeJSON } from 'platejs';
 import { decimal, projectChartView } from 'platejs/database/records';
 import { type CalcCustomRef, createCalcGraph } from 'platejs/labs/calc';
 
 import * as data from './sql-notebook-datasets';
 import type { SqlQueryResult, SqlRow } from './sql-notebook-duckdb';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 type ChartMode = 'bar' | 'line' | 'table';
 export type NotebookState = typeof INITIAL_STATE;
@@ -367,7 +370,9 @@ export function toMarkdown(
   };
   const blocks = children.map((node) => {
     if (node.type === 'sqlQueryCell') {
-      return `\`\`\`sql name=${String(node.cellId)}\n${String(node.sql).trim()}\n\`\`\``;
+      const cellId = typeof node.cellId === 'string' ? node.cellId : '';
+      const sql = typeof node.sql === 'string' ? node.sql : '';
+      return `\`\`\`sql name=${cellId}\n${sql.trim()}\n\`\`\``;
     }
     const text = nodeText(node).trim();
     const prefix =

@@ -1,7 +1,7 @@
 import {
-  type Descendant,
   isElementNode,
   isTextNode,
+  type NodeJSON as Descendant,
   type TextNode,
 } from '../../core';
 import {

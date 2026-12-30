@@ -12,22 +12,15 @@ import {
 } from 'lucide-react';
 import {
   definePlugin,
-  defineRecordSet,
-  property,
+  type DocumentJSON,
   type Editor,
-  type EditorDocumentValue,
-  valueGet,
   recordPatch,
   recordSet,
-  schemaContribution,
+  recordSetSchema,
+  valueOf,
 } from 'platejs';
 import {
-  ARTIFACT_DESIGN_ACCENTS,
-  ARTIFACT_DESIGN_PADDINGS,
-  ARTIFACT_DESIGN_RADII,
   ARTIFACT_DESIGN_RECORD_SET,
-  ARTIFACT_DESIGN_SURFACES,
-  ARTIFACT_DESIGN_TONES,
   type ArtifactDesignAccent,
   type ArtifactDesignPadding,
   type ArtifactDesignRadius,
@@ -38,7 +31,6 @@ import {
   sanitizeDocumentForShare,
   validateArtifactDesignRecord,
 } from 'platejs/ai/artifacts';
-import { projectAuthoredDocument } from 'platejs/authored';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -88,34 +80,15 @@ const decodeDesignState = (value: unknown): ArtifactDesignState => {
  * Rejects unknown fields and off-list token values in client edits, document
  * loads, and SyncServer admission.
  */
-export const artifactDesignStateSet = defineRecordSet(
-  ARTIFACT_DESIGN_RECORD_SET,
-  {
-    fields: {
-      accent: property.enum(ARTIFACT_DESIGN_ACCENTS),
-      padding: property.enum(ARTIFACT_DESIGN_PADDINGS),
-      radius: property.enum(ARTIFACT_DESIGN_RADII),
-      surface: property.enum(ARTIFACT_DESIGN_SURFACES),
-      targetId: property.string(),
-      tone: property.enum(ARTIFACT_DESIGN_TONES),
-    },
-    mutable: true,
-    scope: 'document',
-    unknownFields: 'reject',
-  }
-);
+export const artifactDesignStateSet = ARTIFACT_DESIGN_RECORD_SET;
 
 /** Installs the typed `artifactDesignState` record set on an artifact editor. */
 export const ArtifactDesignPlugin = definePlugin({
   key: 'artifactDesign',
   build() {
     return [
-      schemaContribution(
-        {
-          records: {
-            [ARTIFACT_DESIGN_RECORD_SET]: artifactDesignStateSet,
-          },
-        },
+      ...recordSetSchema(
+        { names: [ARTIFACT_DESIGN_RECORD_SET] },
         'artifactDesign'
       ),
     ];
@@ -133,7 +106,7 @@ export function applyArtifactDesignRecordUpdate(
   targetId: string,
   patch: ArtifactDesignTokenValues
 ) {
-  const existing = readArtifactDesignRecord(valueGet(editor), targetId);
+  const existing = readArtifactDesignRecord(valueOf(editor), targetId);
   const validation = validateArtifactDesignRecord(
     { ...existing, ...patch, targetId },
     targetId
@@ -141,38 +114,38 @@ export function applyArtifactDesignRecordUpdate(
 
   if (!validation.ok) return false;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    if (existing) {
-      const nextFields: Record<string, string> = {};
-      if (patch.accent !== undefined) nextFields.accent = patch.accent;
-      if (patch.padding !== undefined) nextFields.padding = patch.padding;
-      if (patch.radius !== undefined) nextFields.radius = patch.radius;
-      if (patch.surface !== undefined) nextFields.surface = patch.surface;
-      if (patch.tone !== undefined) nextFields.tone = patch.tone;
-      if (Object.keys(nextFields).length > 0) {
-        recordPatch(tx, artifactDesignStateSet, targetId, {
-          set: nextFields,
-        });
+  editor.update(
+    (tx) => {
+      if (existing) {
+        const nextFields: Record<string, string> = {};
+        if (patch.accent !== undefined) nextFields.accent = patch.accent;
+        if (patch.padding !== undefined) nextFields.padding = patch.padding;
+        if (patch.radius !== undefined) nextFields.radius = patch.radius;
+        if (patch.surface !== undefined) nextFields.surface = patch.surface;
+        if (patch.tone !== undefined) nextFields.tone = patch.tone;
+        if (Object.keys(nextFields).length > 0) {
+          recordPatch(tx, artifactDesignStateSet, targetId, nextFields);
+        }
+      } else {
+        recordSet(tx, artifactDesignStateSet, targetId, validation.record);
       }
-    } else {
-      recordSet(tx, artifactDesignStateSet, targetId, validation.record);
-    }
-  });
+    },
+    { merge: false }
+  );
 
   return true;
 }
 
 /** Every validated design record in a document value, keyed by target id. */
 export function readArtifactDesignState(
-  value: EditorDocumentValue | undefined
+  value: DocumentJSON | undefined
 ): ArtifactDesignState {
   return decodeDesignState(value?.records?.[ARTIFACT_DESIGN_RECORD_SET]);
 }
 
 /** The validated design record for `targetId` in a document value. */
 export function readArtifactDesignRecord(
-  value: EditorDocumentValue | undefined,
+  value: DocumentJSON | undefined,
   targetId: string
 ): ArtifactDesignRecord | undefined {
   return readArtifactDesignState(value)[targetId];
@@ -200,11 +173,9 @@ const collectVisibleIds = (node: unknown, ids: Set<string>): void => {
  * frame when content survives) are kept in `records.artifactDesignState`.
  */
 export function projectArtifactShareSnapshot(
-  value: EditorDocumentValue
-): EditorDocumentValue {
-  const { document } = projectAuthoredDocument(value, {
-    projection: 'accepted',
-  });
+  value: DocumentJSON
+): DocumentJSON {
+  const document = value;
   const allowedTargets = new Set<string>();
   collectVisibleIds(document.children, allowedTargets);
   if (document.roots) {
@@ -231,8 +202,8 @@ export function projectArtifactShareSnapshot(
   );
 
   return {
-    children: children as EditorDocumentValue['children'],
-    ...(roots ? { roots: roots as EditorDocumentValue['roots'] } : {}),
+    children: children as DocumentJSON['children'],
+    ...(roots ? { roots: roots as DocumentJSON['roots'] } : {}),
     ...(Object.keys(design).length > 0
       ? {
           records: {

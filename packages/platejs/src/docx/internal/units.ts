@@ -1,11 +1,59 @@
 const BASE64_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
 export const defined = <T extends Record<string, unknown>>(obj: T): T => {
   for (const k in obj) {
     if (obj[k] === undefined) delete obj[k];
   }
   return obj;
+};
+
+export const cloneJson = <T>(value: T): T => {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(cloneJson) as unknown as T;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v !== undefined) out[k] = cloneJson(v);
+  }
+  return out as T;
+};
+
+export const deepEqual = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (
+    typeof a !== 'object' ||
+    typeof b !== 'object' ||
+    a === null ||
+    b === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, i) => deepEqual(item, b[i]))
+    );
+  }
+  const ak = Object.keys(a).filter(
+    (k) => (a as Record<string, unknown>)[k] !== undefined
+  );
+  const bk = Object.keys(b).filter(
+    (k) => (b as Record<string, unknown>)[k] !== undefined
+  );
+  if (ak.length !== bk.length) return false;
+  return ak.every(
+    (k) =>
+      Object.hasOwn(b, k) &&
+      deepEqual(
+        (a as Record<string, unknown>)[k],
+        (b as Record<string, unknown>)[k]
+      )
+  );
 };
 
 export const bytesToBase64 = (bytes: Uint8Array): string => {

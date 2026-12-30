@@ -1,14 +1,17 @@
 import { type BoardGeo, type BoardMemberEntry, boardShapes } from '..';
 import {
-  type CompiledSchema,
-  type Descendant,
   type Editor,
+  type EditorSchema,
   type ElementNode,
+  facet,
+  hasPlugin,
   isElementNode,
-  LockPolicyPort,
+  type NodeJSON,
   type NodeKey,
-  nodesGet,
-  nodesSet,
+  nodeOf,
+  type PropertySchema,
+  schemaFacet,
+  setProps,
   type Transaction,
 } from '../../core';
 import { isBoardGeo } from '../boardGeometry.internal';
@@ -20,40 +23,25 @@ import {
 } from '../boardStyle.internal';
 
 const getBoardSchemaPropertyDef = (
-  schema: CompiledSchema,
+  schema: EditorSchema,
   type: string,
   key: string
-): Record<string, unknown> | undefined => {
-  const raw = schema.property?.(type, key) as
-    | Record<string, unknown>
-    | undefined;
-  if (raw) return raw;
-  const props = (
-    schema.element(type) as
-      | { readonly properties?: Readonly<Record<string, unknown>> }
-      | undefined
-  )?.properties;
-  const prop = props && Object.hasOwn(props, key) ? props[key] : undefined;
-  return prop && typeof prop === 'object'
-    ? (prop as Record<string, unknown>)
-    : undefined;
+): PropertySchema | undefined => {
+  const nodeSpec = schema.nodes.get(type);
+  const own = nodeSpec?.properties?.[key];
+  if (own) return own;
+  const shared = schema.properties.get(key);
+  return shared?.find(({ targets }) => targets?.includes(type) ?? true);
 };
 
 const getBoardPropertyDefault = (
-  schema: CompiledSchema,
+  schema: EditorSchema,
   type: string,
   key: string
-): unknown => {
-  const def = getBoardSchemaPropertyDef(schema, type, key);
-  if (!def) return undefined;
-  if ('default' in def) return def.default;
-  return def.value && typeof def.value === 'object'
-    ? (def.value as Record<string, unknown>).default
-    : undefined;
-};
+): unknown => schema.nodes.get(type)?.defaults?.[key];
 
 const getBoardNodeProperty = (
-  schema: CompiledSchema,
+  schema: EditorSchema,
   node: ElementNode,
   key: string
 ): unknown =>
@@ -158,26 +146,27 @@ export const createBoardStyleView = ({
   editedShape: () => Readonly<{ id: string; key: NodeKey }> | null;
   editor: Editor;
   geoType: () => string | undefined;
-  keyOf: (node: Descendant) => NodeKey;
+  keyOf: (node: NodeJSON) => NodeKey;
   mounted: Editor;
-  selectedNodes: () => ReadonlyArray<readonly [Descendant, unknown]>;
+  selectedNodes: () => ReadonlyArray<readonly [NodeJSON, unknown]>;
   shapeWritable: (key: NodeKey) => boolean;
   writable: () => boolean;
   write: <T>(change: (tx: Transaction) => T) => T | undefined;
 }>) => {
+  const readEditorSchema = () => facet(editor, schemaFacet);
   const takes = (type: string, key: keyof BoardStyle) =>
     key === 'geo'
       ? type === geoType()
-      : getBoardSchemaPropertyDef(editor.state.schema, type, key) !== undefined;
+      : getBoardSchemaPropertyDef(readEditorSchema(), type, key) !== undefined;
 
-  let storedStylesSchema = editor.state.schema.identity();
+  let storedStylesSchema = editor.state.schema.id;
   let storedStylesByNode = new WeakMap<
     ElementNode,
     Partial<Record<keyof BoardStyle, unknown>>
   >();
 
   const storedStylesOf = (node: ElementNode) => {
-    const schema = editor.state.schema.identity();
+    const schema = editor.state.schema.id;
 
     if (schema !== storedStylesSchema) {
       storedStylesSchema = schema;
@@ -188,9 +177,10 @@ export const createBoardStyleView = ({
 
     if (!stored) {
       stored = {};
+      const editorSchema = readEditorSchema();
       for (const key of STYLE_KEYS) {
         if (takes(node.type, key)) {
-          stored[key] = getBoardNodeProperty(editor.state.schema, node, key);
+          stored[key] = getBoardNodeProperty(editorSchema, node, key);
         }
       }
       storedStylesByNode.set(node, stored);
@@ -215,7 +205,7 @@ export const createBoardStyleView = ({
 
   const styleTargets = (selected: readonly BoardMemberEntry[]) => {
     const edited = editedShape();
-    const node = edited ? nodesGet(mounted, edited.key)?.[0] : undefined;
+    const node = edited ? nodeOf(mounted, edited.key) : null;
     const all =
       !edited ||
       !isElementNode(node) ||
@@ -223,7 +213,7 @@ export const createBoardStyleView = ({
         ? selected
         : [...selected, { id: edited.id, key: edited.key, node }];
 
-    return editor.getPort(LockPolicyPort) !== undefined
+    return hasPlugin(editor, 'lock')
       ? all.filter(({ key }) => shapeWritable(key))
       : all;
   };
@@ -258,7 +248,7 @@ export const createBoardStyleView = ({
       if (!takes(nextType, key)) return [];
 
       const defaultVal = getBoardPropertyDefault(
-        editor.state.schema,
+        readEditorSchema(),
         nextType,
         key
       );
@@ -313,7 +303,7 @@ export const createBoardStyleView = ({
           const holder = findUniqueShapeHolder(tx, id)?.[0];
 
           if (holder) {
-            nodesSet(tx, taken, { at: holder.path, root: holder.root });
+            setProps(tx, holder.key, taken);
           }
         }
       });

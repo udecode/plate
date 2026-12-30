@@ -27,11 +27,9 @@ import {
   ZoomOutIcon,
 } from 'lucide-react';
 import {
-  createView,
-  isElementNode,
-  nodeGet,
-  rootsGet,
+  type ElementNode,
   hasPlugin,
+  isElementNode,
   pluginElementType,
 } from 'platejs';
 import { getActiveElement } from 'platejs/dom';
@@ -725,42 +723,31 @@ export function BoardToolbar() {
       ? only
       : null;
   });
-  const frame = useEditorSelector(
-    (editor) => {
-      if (!selectedFrame) return null;
-      if (!hasPlugin(editor, LockPlugin)) return selectedFrame.id;
-      if (isLocked(editor, selectedFrame.key)) return null;
+  const frame = useEditorSelector((editor) => {
+    if (!selectedFrame) return null;
+    if (!hasPlugin(editor, LockPlugin)) return selectedFrame.id;
+    if (isLocked(editor, selectedFrame.key)) return null;
 
-      const owner = rootsGet(editor).find(
-        (entry) => entry.root === selectedFrame.root
-      )?.owners[0];
-      const ownerView =
-        owner && createView(editor, { root: owner.root ?? 'main' });
-      const ownerNode =
-        owner && (ownerView ? nodeGet(ownerView, owner.path) : undefined);
-      const boardRef =
-        (ownerNode ? ownerView?.key(ownerNode) : null) ?? selectedFrame.root;
+    const boardRef = selectedFrame.root;
 
-      if (
-        boardRef &&
-        boardShapes(editor, boardRef).some(
-          (shape) =>
-            shape.kind === 'shape' &&
-            shape.frame === selectedFrame.id &&
-            isLocked(editor, shape.key)
-        )
-      ) {
-        return null;
-      }
+    if (
+      boardRef &&
+      boardShapes(editor, boardRef).some(
+        (shape) =>
+          shape.kind === 'shape' &&
+          shape.frame === selectedFrame.id &&
+          isLocked(editor, shape.key)
+      )
+    ) {
+      return null;
+    }
 
-      return selectedFrame.id;
-    },
-    { dependsOn: ['structure', 'properties', 'authored'] }
-  );
+    return selectedFrame.id;
+  }, {});
   const { fit, removeFrame, setTool, zoomIn, zoomOut } = useBoardActions();
   const { attach: attachSurface, surfaceProps } = useForeignSurface({
     exitOnEscape: false,
-    undo: { focusPolicy: 'preserve', mode: 'host' },
+    undo: 'host',
   });
 
   return (
@@ -1092,12 +1079,9 @@ function BoardStylePanelContent({
     onExit: () => {
       buttonRef.current?.focus();
       setOpen(false);
-      return true;
+      return false;
     },
-    onFocusChange: (focused) => {
-      if (!focused) setOpen(false);
-    },
-    undo: { focusPolicy: 'preserve', mode: 'host' },
+    undo: 'host',
   });
   const setRootRef = React.useCallback(
     (node: HTMLDivElement | null) => {
@@ -1203,6 +1187,16 @@ function BoardStylePanelContent({
       aria-label="Styles"
       data-board-dock={dock}
       role="group"
+      onBlur={(event) => {
+        props.onBlur?.(event);
+        if (
+          isOpen &&
+          (!(event.relatedTarget instanceof Node) ||
+            !event.currentTarget.contains(event.relatedTarget))
+        ) {
+          setOpen(false);
+        }
+      }}
       onKeyDown={(event) => {
         props.onKeyDown?.(event);
         surfaceProps.onKeyDown(event);
@@ -1313,7 +1307,7 @@ const BOARD_ERASING = '[&_[data-board-shape][data-erasing]]:opacity-30';
 // PlateView moves data-editor-node="element" to the outer widget host, so
 // board shapes carry the Suggesting change bar on their own shape element.
 const BOARD_AUTHORED_BAR =
-  '[&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:pointer-events-none [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:absolute [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:inset-y-1 [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(0.75rem+var(--editor-indent-start,0px)))] sm:[&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:start-[calc(-1*(1.75rem+var(--editor-indent-start,0px)))] [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:w-0.5 [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:rounded-full [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:bg-[var(--suggestion-fg,var(--editor-primary,_var(--primary)))] [&_[data-board-shape][data-editor-authored-change]:not([data-editor-inline])]:after:content-[""]';
+  '[&_[data-board-shape][data-suggestion]:not([data-editor-inline])]:after:pointer-events-none [&_[data-board-shape][data-suggestion]:not([data-editor-inline])]:after:absolute [&_[data-board-shape][data-suggestion]:not([data-editor-inline])]:after:inset-y-1 [&_[data-board-shape][data-suggestion]:not([data-editor-inline])]:after:start-[calc(-1*(0.75rem+var(--editor-indent-start,0px)))] sm:[&_[data-board-shape][data-suggestion]:not([data-editor-inline])]:after:start-[calc(-1*(1.75rem+var(--editor-indent-start,0px)))] [&_[data-board-shape][data-suggestion]:not([data-editor-inline])]:after:w-0.5 [&_[data-board-shape][data-suggestion]:not([data-editor-inline])]:after:rounded-full [&_[data-board-shape][data-suggestion]:not([data-editor-inline])]:after:bg-[var(--suggestion-fg,var(--editor-primary,_var(--primary)))] [&_[data-board-shape][data-suggestion]:not([data-editor-inline])]:after:content-[""]';
 
 const BOARD_RESIZE_HANDLE =
   '[&_[data-board-handle]]:z-10 [&_[data-board-handle]]:border [&_[data-board-handle]]:border-ring [&_[data-board-handle]]:bg-background [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:scale-125 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:border-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:bg-primary [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-2 [&_[data-board-resize-corner="topLeft"]>[data-board-handle="topLeft"]]:ring-ring [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:scale-125 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:border-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:bg-primary [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-2 [&_[data-board-resize-corner="topRight"]>[data-board-handle="topRight"]]:ring-ring [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:scale-125 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:border-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:bg-primary [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-2 [&_[data-board-resize-corner="bottomRight"]>[data-board-handle="bottomRight"]]:ring-ring [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:scale-125 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:border-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:bg-primary [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-2 [&_[data-board-resize-corner="bottomLeft"]>[data-board-handle="bottomLeft"]]:ring-ring';
@@ -1345,11 +1339,35 @@ const boardToolbar = (
   </>
 );
 
+const readBoardShapeProps = (element: ElementNode) => ({
+  dash:
+    element.dash === 'dashed' ||
+    element.dash === 'dotted' ||
+    element.dash === 'solid'
+      ? element.dash
+      : undefined,
+  fill: typeof element.fill === 'string' ? element.fill : undefined,
+  geo:
+    element.geo === 'diamond' ||
+    element.geo === 'ellipse' ||
+    element.geo === 'rectangle' ||
+    element.geo === 'triangle'
+      ? element.geo
+      : ('rectangle' as const),
+  name: typeof element.name === 'string' ? element.name : '',
+  opacity: typeof element.opacity === 'number' ? element.opacity : undefined,
+  strokeColor:
+    typeof element.strokeColor === 'string' ? element.strokeColor : undefined,
+  strokeWidth:
+    typeof element.strokeWidth === 'string' ? element.strokeWidth : undefined,
+  textSize: typeof element.textSize === 'string' ? element.textSize : undefined,
+});
+
 function StyledBoardSurface({
   className,
   extraToolbar,
   ...props
-}: EditorElementProps<typeof BoardPlugin> & {
+}: EditorElementProps & {
   className?: string;
   extraToolbar?: React.ReactNode;
   height?: React.CSSProperties['height'];
@@ -1357,10 +1375,7 @@ function StyledBoardSurface({
   return (
     <BoardSurface
       {...props}
-      attributes={{
-        ...props.attributes,
-        className: cn(BOARD_SURFACE_CLASS, className),
-      }}
+      className={cn(BOARD_SURFACE_CLASS, className)}
       messages={boardMessages}
       toolbar={
         extraToolbar ? (
@@ -1383,7 +1398,7 @@ function StyledBoardSurface({
 export function BoardElement({
   className,
   ...props
-}: EditorElementProps<typeof BoardPlugin> & {
+}: EditorElementProps & {
   className?: string;
   extraToolbar?: React.ReactNode;
   height?: React.CSSProperties['height'];
@@ -1397,17 +1412,15 @@ export function BoardElement({
 }
 
 export function BoardPageElement(
-  props: EditorElementProps<typeof BoardPlugin> & {
+  props: EditorElementProps & {
     extraToolbar?: React.ReactNode;
   }
 ) {
   return <StyledBoardSurface {...props} className="ring-inset" height="100%" />;
 }
 
-export function BoardNoteElement(
-  props: EditorElementProps<typeof BoardNotePlugin>
-) {
-  const { element } = props;
+export function BoardNoteElement(props: EditorElementProps) {
+  const bp = readBoardShapeProps(props.element);
 
   return (
     <BoardShape
@@ -1418,8 +1431,7 @@ export function BoardNoteElement(
       )}
       style={{
         fontSize:
-          TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
-          TEXT_SIZES.m,
+          TEXT_SIZES[bp.textSize as keyof typeof TEXT_SIZES] ?? TEXT_SIZES.m,
       }}
     >
       <div
@@ -1428,15 +1440,15 @@ export function BoardNoteElement(
         data-board-note-paper=""
         style={{
           backgroundColor:
-            !element.fill || element.fill === 'none'
+            !bp.fill || bp.fill === 'none'
               ? 'var(--background)'
-              : tint(element.fill),
-          opacity: element.opacity,
+              : tint(bp.fill),
+          opacity: bp.opacity,
         }}
       />
       <div
         className={cn('relative', SHAPE_HEADINGS)}
-        style={{ opacity: element.opacity }}
+        style={{ opacity: bp.opacity }}
       >
         {props.children}
       </div>
@@ -1444,10 +1456,8 @@ export function BoardNoteElement(
   );
 }
 
-export function BoardTextElement(
-  props: EditorElementProps<typeof BoardTextPlugin>
-) {
-  const { element } = props;
+export function BoardTextElement(props: EditorElementProps) {
+  const bp = readBoardShapeProps(props.element);
 
   return (
     <BoardShape
@@ -1458,13 +1468,12 @@ export function BoardTextElement(
       )}
       style={{
         fontSize:
-          TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
-          TEXT_SIZES.m,
+          TEXT_SIZES[bp.textSize as keyof typeof TEXT_SIZES] ?? TEXT_SIZES.m,
       }}
     >
       <div
         className={cn('relative flow-root', SHAPE_HEADINGS)}
-        style={{ opacity: element.opacity }}
+        style={{ opacity: bp.opacity }}
       >
         {props.children}
       </div>
@@ -1472,14 +1481,12 @@ export function BoardTextElement(
   );
 }
 
-export function BoardGeoElement(
-  props: EditorElementProps<typeof BoardGeoPlugin>
-) {
-  const { element } = props;
+export function BoardGeoElement(props: EditorElementProps) {
+  const bp = readBoardShapeProps(props.element);
   const width =
-    STROKE_WIDTHS[element.strokeWidth as keyof typeof STROKE_WIDTHS] ??
+    STROKE_WIDTHS[bp.strokeWidth as keyof typeof STROKE_WIDTHS] ??
     STROKE_WIDTHS.m;
-  const geo = element.geo ?? 'rectangle';
+  const { geo } = bp;
 
   return (
     <BoardShape
@@ -1490,43 +1497,47 @@ export function BoardGeoElement(
       )}
       style={{
         fontSize:
-          TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
-          TEXT_SIZES.m,
+          TEXT_SIZES[bp.textSize as keyof typeof TEXT_SIZES] ?? TEXT_SIZES.m,
       }}
     >
       <div
         className="absolute inset-0"
         contentEditable={false}
-        style={{ opacity: element.opacity }}
+        style={{ opacity: bp.opacity }}
       >
         <svg
           aria-hidden
           className="pointer-events-none size-full overflow-visible"
           data-board-geo-outline={geo}
           preserveAspectRatio={geo === 'rectangle' ? undefined : 'none'}
-          strokeDasharray={dashArray(element.dash, width)}
+          strokeDasharray={dashArray(
+            bp.dash === 'dashed' || bp.dash === 'dotted' || bp.dash === 'solid'
+              ? bp.dash
+              : undefined,
+            width
+          )}
           strokeLinecap="round"
           strokeLinejoin="round"
           strokeWidth={width}
           style={{
-            fill:
-              !element.fill || element.fill === 'none'
-                ? 'none'
-                : tint(element.fill),
-            stroke: element.strokeColor
-              ? paint(element.strokeColor)
-              : 'currentColor',
+            fill: !bp.fill || bp.fill === 'none' ? 'none' : tint(bp.fill),
+            stroke: bp.strokeColor ? paint(bp.strokeColor) : 'currentColor',
           }}
           viewBox={geo === 'rectangle' ? undefined : '0 0 100 100'}
         >
           {geo === 'rectangle' ? (
             <rect height="100%" rx={8} width="100%" />
           ) : (
-            geoOutline(geo, {
-              height: 100,
-              vectorEffect: 'non-scaling-stroke',
-              width: 100,
-            })
+            geoOutline(
+              geo === 'diamond' || geo === 'ellipse' || geo === 'triangle'
+                ? geo
+                : 'rectangle',
+              {
+                height: 100,
+                vectorEffect: 'non-scaling-stroke',
+                width: 100,
+              }
+            )
           )}
         </svg>
       </div>
@@ -1534,10 +1545,10 @@ export function BoardGeoElement(
         className={cn('relative', SHAPE_HEADINGS)}
         style={{
           color:
-            element.strokeColor && element.strokeColor !== 'currentColor'
-              ? `color-mix(in oklab, ${paint(element.strokeColor)} 62%, var(--foreground))`
+            bp.strokeColor && bp.strokeColor !== 'currentColor'
+              ? `color-mix(in oklab, ${paint(bp.strokeColor)} 62%, var(--foreground))`
               : undefined,
-          opacity: element.opacity,
+          opacity: bp.opacity,
         }}
       >
         {props.children}
@@ -1546,10 +1557,9 @@ export function BoardGeoElement(
   );
 }
 
-export function BoardFrameElement(
-  props: EditorElementProps<typeof BoardFramePlugin>
-) {
+export function BoardFrameElement(props: EditorElementProps) {
   const hand = useBoardView((view) => view.tool === 'hand');
+  const bp = readBoardShapeProps(props.element);
 
   return (
     <BoardShape
@@ -1567,7 +1577,7 @@ export function BoardFrameElement(
         contentEditable={false}
         data-board-frame-name=""
       >
-        {props.element.name || 'Frame'}
+        {bp.name || 'Frame'}
       </div>
       {props.children}
     </BoardShape>
@@ -1576,14 +1586,12 @@ export function BoardFrameElement(
 
 // A suggested arrow or pen line keeps the suggestion's color over its own.
 const SUGGESTED_INK =
-  'data-[editor-authored-change]:text-[var(--suggestion-fg,var(--foreground))] [&[data-editor-authored-change]_[data-board-ink]]:text-[var(--suggestion-fg,var(--foreground))]!';
+  'data-[editor-authored-change]:text-[var(--suggestion-fg,var(--foreground))] [&[data-suggestion]_[data-board-ink]]:text-[var(--suggestion-fg,var(--foreground))]!';
 
-export function BoardArrowElement(
-  props: EditorElementProps<typeof BoardArrowPlugin>
-) {
-  const { element } = props;
+export function BoardArrowElement(props: EditorElementProps) {
+  const bp = readBoardShapeProps(props.element);
   const width =
-    STROKE_WIDTHS[element.strokeWidth as keyof typeof STROKE_WIDTHS] ??
+    STROKE_WIDTHS[bp.strokeWidth as keyof typeof STROKE_WIDTHS] ??
     STROKE_WIDTHS.m;
   const hitWidth = Math.max(14, width + 10);
 
@@ -1596,8 +1604,7 @@ export function BoardArrowElement(
       )}
       style={{
         fontSize:
-          TEXT_SIZES[element.textSize as keyof typeof TEXT_SIZES] ??
-          TEXT_SIZES.s,
+          TEXT_SIZES[bp.textSize as keyof typeof TEXT_SIZES] ?? TEXT_SIZES.s,
       }}
     >
       <div className="absolute top-0 [left:0]" contentEditable={false}>
@@ -1622,18 +1629,23 @@ export function BoardArrowElement(
           />
           <g
             data-board-ink=""
-            opacity={element.opacity}
+            opacity={bp.opacity}
             style={{
-              color: element.strokeColor
-                ? paint(element.strokeColor)
-                : 'currentColor',
+              color: bp.strokeColor ? paint(bp.strokeColor) : 'currentColor',
             }}
           >
             <BoardArrowPath
               data-board-arrow-path=""
               fill="none"
               stroke="currentColor"
-              strokeDasharray={dashArray(element.dash, width)}
+              strokeDasharray={dashArray(
+                bp.dash === 'dashed' ||
+                  bp.dash === 'dotted' ||
+                  bp.dash === 'solid'
+                  ? bp.dash
+                  : undefined,
+                width
+              )}
               strokeLinecap="round"
               strokeWidth={width}
             />
@@ -1645,7 +1657,7 @@ export function BoardArrowElement(
       </div>
       <BoardArrowLabel
         className="min-w-4 rounded-sm px-1.5 text-center leading-snug whitespace-nowrap has-[[data-editor-string]]:bg-background [&:not(:has([data-editor-zero-width])):not(:has([data-widget-content]:empty))]:bg-background"
-        style={{ opacity: element.opacity }}
+        style={{ opacity: bp.opacity }}
       >
         {props.children}
       </BoardArrowLabel>
@@ -1653,10 +1665,9 @@ export function BoardArrowElement(
   );
 }
 
-export function BoardStrokeElement(
-  props: EditorElementProps<typeof BoardStrokePlugin>
-) {
+export function BoardStrokeElement(props: EditorElementProps) {
   const { element } = props;
+  const bp = readBoardShapeProps(element);
   const drawn = useStrokePath(element);
 
   return (
@@ -1674,10 +1685,8 @@ export function BoardStrokeElement(
           contentEditable={false}
           data-board-ink=""
           style={{
-            color: element.strokeColor
-              ? paint(element.strokeColor)
-              : 'currentColor',
-            opacity: element.opacity,
+            color: bp.strokeColor ? paint(bp.strokeColor) : 'currentColor',
+            opacity: bp.opacity,
           }}
         >
           <svg
@@ -1699,10 +1708,8 @@ export function BoardStrokeElement(
   );
 }
 
-export function BoardImageElement(
-  props: EditorElementProps<typeof BoardImagePlugin>
-) {
-  const { element, slots } = props;
+export function BoardImageElement(props: EditorElementProps) {
+  const { element, nodeKey } = props;
   const editor = useEditor();
   const child = element.children[0];
   const picture =
@@ -1716,12 +1723,17 @@ export function BoardImageElement(
     (current) =>
       isElementNode(child) &&
       isPendingRemoteMediaNode(current, child, current.userId),
-    { dependsOn: { nodeKey: editor.key(element) } }
+    { dependsOn: [nodeKey] }
   );
   const inert =
     !!picture &&
     (pendingPicture ||
-      isInertRemoteMedia(editor, picture.url, props.attributes, editor.userId));
+      isInertRemoteMedia(
+        editor,
+        picture.url,
+        props as unknown as Record<string, unknown>,
+        editor.userId
+      ));
 
   return (
     <BoardShape
@@ -1732,31 +1744,22 @@ export function BoardImageElement(
       )}
     >
       {picture ? (
-        <>
-          {slots.contentBoundary({
-            copyPolicy: 'model',
-            mounted: false,
-            reason: 'app-hidden',
-            scope: { from: 0, type: 'children' },
-            selectionPolicy: 'skip',
-          })}
-          {inert ? (
-            <PendingRemoteMediaCard
-              className="absolute inset-0 bg-background"
-              label="Pending image"
-              url={picture.url}
-            />
-          ) : (
-            // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] The shape draws the document-owned runtime URL across its box, outside any Next loader.
-            <img
-              alt={picture.alt}
-              className="absolute inset-0 size-full object-contain select-none"
-              decoding="async"
-              draggable={false}
-              src={picture.url}
-            />
-          )}
-        </>
+        inert ? (
+          <PendingRemoteMediaCard
+            className="absolute inset-0 bg-background"
+            label="Pending image"
+            url={picture.url}
+          />
+        ) : (
+          // oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] The shape draws the document-owned runtime URL across its box, outside any Next loader.
+          <img
+            alt={picture.alt}
+            className="absolute inset-0 size-full object-contain select-none"
+            decoding="async"
+            draggable={false}
+            src={picture.url}
+          />
+        )
       ) : (
         props.children
       )}
@@ -1768,37 +1771,31 @@ export const BoardShapeKit = [
   BoardNotePlugin,
   nodeView({
     component: BoardNoteElement,
-    hydrate: 'eager',
     type: BoardNotePlugin.key,
   }),
   BoardTextPlugin,
   nodeView({
     component: BoardTextElement,
-    hydrate: 'eager',
     type: BoardTextPlugin.key,
   }),
   BoardGeoPlugin,
   nodeView({
     component: BoardGeoElement,
-    hydrate: 'eager',
     type: BoardGeoPlugin.key,
   }),
   BoardArrowPlugin,
   nodeView({
     component: BoardArrowElement,
-    hydrate: 'eager',
     type: BoardArrowPlugin.key,
   }),
   BoardFramePlugin,
   nodeView({
     component: BoardFrameElement,
-    hydrate: 'eager',
     type: BoardFramePlugin.key,
   }),
   BoardStrokePlugin,
   nodeView({
     component: BoardStrokeElement,
-    hydrate: 'eager',
     type: BoardStrokePlugin.key,
   }),
 ];
@@ -1807,7 +1804,6 @@ export const BoardKit = [
   BoardPlugin,
   nodeView({
     component: BoardElement,
-    hydrate: 'eager',
     type: BoardPlugin.key,
   }),
   ...BoardShapeKit,
@@ -1817,7 +1813,6 @@ export const BoardPageKit = [
   BoardPlugin,
   nodeView({
     component: BoardPageElement,
-    hydrate: 'eager',
     type: BoardPlugin.key,
   }),
   ...BoardShapeKit,
@@ -1827,7 +1822,6 @@ export const BoardImageKit = [
   BoardImagePlugin,
   nodeView({
     component: BoardImageElement,
-    hydrate: 'eager',
     type: BoardImagePlugin.key,
   }),
 ];

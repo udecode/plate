@@ -1,7 +1,7 @@
 'use client';
 
-import type { EditorDocumentValue, InitialValue } from 'platejs';
-import { nodesReplaceChildren, undo, valueGet } from 'platejs';
+import type { DocumentJSON, EditorOptions } from 'platejs';
+import { allBlocks, hasEdits, historyOf, replace, valueOf } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -36,8 +36,8 @@ const DRAFT_TICKS = 12;
 const DRAFT_TICK_MS = 70;
 
 type Draft = Readonly<{
-  base: EditorDocumentValue;
-  incoming: InitialValue | null;
+  base: DocumentJSON;
+  incoming: EditorOptions['initialValue'] | null;
   status: 'drafting' | 'ready';
 }>;
 
@@ -46,11 +46,11 @@ export default function MergeDemo() {
     initialValue: launchBriefValue,
     plugins: MergeDemoKit,
   });
-  const [current, setCurrent] = React.useState<EditorDocumentValue>(() =>
-    valueGet(editor)
+  const [current, setCurrent] = React.useState<DocumentJSON>(() =>
+    valueOf(editor)
   );
   const [draft, setDraft] = React.useState<Draft>(() => {
-    const base = editBlocks(valueGet(editor), firstBaseEdits);
+    const base = editBlocks(valueOf(editor), firstBaseEdits);
 
     return {
       base,
@@ -63,8 +63,16 @@ export default function MergeDemo() {
 
   React.useEffect(() => () => clearInterval(timerRef.current), []);
 
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) setCurrent(valueOf(editor));
+      }),
+    [editor]
+  );
+
   const startDraft = () => {
-    const base = valueGet(editor);
+    const base = valueOf(editor);
     const round = createFollowUpRound(base, roundRef.current);
     let tick = 0;
 
@@ -76,11 +84,14 @@ export default function MergeDemo() {
 
       // Someone edits the live document while the draft is still being written.
       if (tick === DRAFT_TICKS / 2) {
-        const edits = untouchedEdits(valueGet(editor), base, round.live);
+        const edits = untouchedEdits(valueOf(editor), base, round.live);
 
         editor.update((tx) => {
+          const blocks = allBlocks(tx);
           for (const { index, text } of edits) {
-            nodesReplaceChildren(tx, [{ text }], { at: [index] });
+            const block = blocks[index];
+            if (!block) continue;
+            replace(tx, block.start, block.end, block.root, [{ text }]);
           }
         });
       }
@@ -107,10 +118,7 @@ export default function MergeDemo() {
 
   return (
     <div className="h-full min-h-[min(640px,100dvh)] w-full">
-      <EditorRoot
-        editor={editor}
-        onValueChange={({ value }) => setCurrent(value)}
-      >
+      <EditorRoot editor={editor}>
         <MergeView
           base={draft.base}
           className="[&_h1]:mt-0 [&_h1]:text-2xl @3xl/merge:[&_h1]:text-3xl [&_h2]:text-lg"
@@ -120,7 +128,7 @@ export default function MergeDemo() {
           incoming={draft.incoming}
           incomingLabel="AI draft"
           onTryAnotherDraft={startDraft}
-          onUndo={() => undo(editor)}
+          onUndo={() => historyOf(editor)?.undo()}
           plugins={MergeDemoKit}
           status={draft.status}
         >

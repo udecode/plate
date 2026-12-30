@@ -2,7 +2,6 @@
 // touched repo areas.
 import { activeRedEvents } from './local-ci-rules.mjs';
 import { PLATEJS_TEST_SHARDS } from './platejs-test-shards.mjs';
-import { PLITE_BROWSER_SHARDS } from './plite-browser-shards.mjs';
 import { failureFile } from './step-failures.mjs';
 import { TEST_SLOW_SHARDS } from './test-slow-shards.mjs';
 
@@ -41,16 +40,12 @@ const STEP_AREAS = {
   ...Object.fromEntries(
     PLATEJS_TEST_SHARDS.map((shard) => [shard.name, ['packages/platejs']])
   ),
-  'plite-browser': ['apps/plite', 'packages/platejs'],
-  ...Object.fromEntries(
-    PLITE_BROWSER_SHARDS.map((shard) => [shard.name, shard.areas])
-  ),
-  'plite-test': ['packages/platejs', 'packages/playwright'],
+  'kernel-browser-gauntlet': ['packages/platejs', 'tooling/gauntlet'],
+  'plite-test': ['packages/platejs'],
   'sync-template-agent': ['private-apps/agent'],
   'sync-template-paper': ['private-apps/paper'],
   'sync-template-space': ['private-apps/space'],
   'table-grid': ['packages/platejs'],
-  'test-package-test': ['packages/playwright'],
   ...Object.fromEntries(
     TEST_SLOW_SHARDS.map((shard) => [shard.name, shard.areas])
   ),

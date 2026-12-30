@@ -1,5 +1,4 @@
-import { isSafeObjectKey } from '../core/clone';
-import type { Descendant } from '../core/types';
+import { type Descendant, isSafeObjectKey } from './detached.internal';
 import * as C from './import-core.internal';
 import type {
   Fields,

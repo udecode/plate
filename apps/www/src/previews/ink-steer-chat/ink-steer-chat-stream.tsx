@@ -9,7 +9,8 @@ import {
   PenLineIcon,
   XIcon,
 } from 'lucide-react';
-import { type Editor, nodesById, toDOMNode } from 'platejs';
+import { byId, type Editor } from 'platejs';
+import { resolveDOMNode } from 'platejs/dom';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -28,14 +29,14 @@ import {
 } from './ink-steer-chat-model';
 
 const REDLINE =
-  "[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:me-0.5 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-[3px] [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-rose-500/10! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:px-0.5 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-rose-700! [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:decoration-rose-500/80 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:after:inline-block [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:after:w-0 [&_[data-editor-node=text][data-editor-authored-kind~=delete]]:after:content-[''] dark:[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-rose-300! [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-[3px] [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-emerald-500/12! [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:px-0.5 [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-emerald-800! [&_[data-editor-node=text][data-editor-authored-kind~=insert]]:no-underline! dark:[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-emerald-300!";
+  "[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:me-0.5 [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:rounded-[3px] [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:bg-rose-500/10! [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:px-0.5 [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:text-rose-700! [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:decoration-rose-500/80 [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:after:inline-block [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:after:w-0 [&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:after:content-[''] dark:[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:text-rose-300! [&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:rounded-[3px] [&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:bg-emerald-500/12! [&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:px-0.5 [&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:text-emerald-800! [&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:no-underline! dark:[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:text-emerald-300!";
 
 export type CanvasMode = 'comment' | 'draw' | 'select';
 
 export const blockElement = (editor: Editor, id: string) => {
-  const entry = nodesById(editor, id);
+  const key = byId(editor, id);
 
-  return entry ? toDOMNode(editor, entry.node) : null;
+  return key ? resolveDOMNode(editor, key) : null;
 };
 
 function SectionHighlight({ section }: { section: InkSteerSectionKey }) {
@@ -145,7 +146,7 @@ export type InkSteerTurn = Readonly<{
   outcome: ReturnType<typeof applyScopedInkSteer>;
   resolution?: 'accepted' | 'rejected';
   targets: readonly InkSteerTarget[];
-  undoEntryId?: number;
+  undoEntryId?: string;
 }>;
 
 const GESTURE_ICONS = {

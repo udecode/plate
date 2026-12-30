@@ -1,20 +1,20 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 import { createTable } from './table-value';
 
 jsx;
 
-export const trailingBlockValue: Value = (
+export const trailingBlockValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>Trailing Block</hheading>
     <hp>Always have a trailing paragraph at the end of your editor.</hp>
   </fragment>
 );
 
-export const exitBreakValue: Value = (
+export const exitBreakValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>Exit Break</hheading>
     <hp>

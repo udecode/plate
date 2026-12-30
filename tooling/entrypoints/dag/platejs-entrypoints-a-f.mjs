@@ -1,4 +1,10 @@
-import { client, directory, headless, privateDirectory } from './builders.mjs';
+import {
+  client,
+  directory,
+  file,
+  headless,
+  privateDirectory,
+} from './builders.mjs';
 
 export const platejsEntrypointsAF = {
   ai: headless(
@@ -66,7 +72,9 @@ export const platejsEntrypointsAF = {
       edgeSafe: true,
     })
   ),
-  authored: headless(directory('authored', ['core', 'labs/lens', 'sync'], [])),
+  authored: headless(
+    directory('authored', ['core', 'kernel-model', 'labs/lens', 'sync'], [])
+  ),
   'authored/react': client(
     directory(
       'subpaths/authored/react',
@@ -117,7 +125,11 @@ export const platejsEntrypointsAF = {
       }
     )
   ),
-  core: headless(directory('core', [], [], { edgeSafe: true })),
+  core: headless(
+    directory('core', ['kernel-model', 'kernel-view-types'], [], {
+      edgeSafe: true,
+    })
+  ),
   database: headless(
     directory('features/database', ['core', 'history', 'html/engine'], [], {
       runtimeProof: 'plate-plugin',
@@ -216,7 +228,7 @@ export const platejsEntrypointsAF = {
       []
     )
   ),
-  dom: client(directory('dom', ['core'], [])),
+  dom: client(directory('dom', ['core', 'kernel-view'], [])),
   'edge-cron': headless(
     privateDirectory('internal/edge-cron', [], [], { edgeSafe: true })
   ),
@@ -233,11 +245,11 @@ export const platejsEntrypointsAF = {
     privateDirectory('internal/engine-kit', [], [], { edgeSafe: true })
   ),
   'external-text-host': client(
-    privateDirectory(
-      'subpaths/code-block-codemirror/react',
+    file(
+      'subpaths/code-block-codemirror/react/external-text-host',
       ['core', 'dom', 'react-core'],
       [],
-      { peerDependencies: ['react', 'react-dom'] }
+      { peerDependencies: ['react', 'react-dom'], public: false }
     )
   ),
   'features-basic': headless(
@@ -327,7 +339,7 @@ export const platejsEntrypointsAF = {
     directory('doc-share', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/e2ee-vault': headless(
-    directory('e2ee-vault', ['engine-kit', 'sync-e2ee'], [], { edgeSafe: true })
+    directory('e2ee-vault', ['engine-kit', 'sync/e2ee'], [], { edgeSafe: true })
   ),
   'labs/emailpress': headless(
     directory('emailpress', ['engine-kit'], [], { edgeSafe: true })

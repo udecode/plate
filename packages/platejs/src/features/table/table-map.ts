@@ -1,18 +1,8 @@
-import {
-  type Descendant,
-  type ElementNode,
-  getNodeAtDoc,
-  isElementNode,
-  nodesReplaceChildren,
-  nodesSet,
-  type Path,
-  type Transaction,
-} from '../../core';
-import { countWork } from '../../core/ports';
+import { type ElementNode, isElementNode } from '../../core';
 import type { TableCellElement, TableRect, TableRowElement } from './types';
 
-export const MAX_TABLE_SPAN = 1000;
-export const MAX_TABLE_GRID_CELLS = 250_000;
+const MAX_TABLE_SPAN = 1000;
+const MAX_TABLE_GRID_CELLS = 250_000;
 
 /** Returns the clamped column span of a table cell node. */
 export const getColSpan = (cell: Readonly<Record<string, unknown>>): number => {
@@ -29,19 +19,6 @@ export const getRowSpan = (cell: Readonly<Record<string, unknown>>): number => {
     ? Math.min(MAX_TABLE_SPAN, raw)
     : 1;
 };
-
-export function withSpans(
-  cell: ElementNode,
-  rs: number,
-  cs: number
-): ElementNode {
-  const rec = { ...cell } as Record<string, unknown>;
-  if (cs > 1) rec.colSpan = cs;
-  else delete rec.colSpan;
-  if (rs > 1) rec.rowSpan = rs;
-  else delete rec.rowSpan;
-  return rec as ElementNode;
-}
 
 export const isTableRowNode = (node: unknown): node is TableRowElement =>
   isElementNode(node) &&
@@ -82,11 +59,10 @@ export function getTableRows(table: ElementNode): ElementNode[] {
     rows.push(row);
     return true;
   });
-  if (rows.length > 0) countWork('table.rows.scan', rows.length);
   return rows;
 }
 
-export function isHeaderRowNode(row: unknown): boolean {
+function isHeaderRowNode(row: unknown): boolean {
   if (!isElementNode(row)) return false;
   let hasCell = false;
   for (const child of row.children) {
@@ -123,14 +99,11 @@ export function countTableLeadingHeaderRows(table: ElementNode): number {
   }
 
   const headerRows: ElementNode[] = [];
-  let visited = 0;
   forEachTableRow(table, (row) => {
-    visited += 1;
     if (!isHeaderRowNode(row)) return false;
     headerRows.push(row);
     return true;
   });
-  if (visited > 0) countWork('table.rows.scan', visited);
 
   const crossesIntoBody = headerRows.some((row, r) =>
     row.children.some(
@@ -144,6 +117,7 @@ export function countTableLeadingHeaderRows(table: ElementNode): number {
   return count;
 }
 
+/** Reads normalized column widths stored on a table element, if present. */
 export function readStoredTableWidths(
   table: ElementNode
 ): ReadonlyArray<number | null> | null {
@@ -247,7 +221,6 @@ export class TableMap {
       cached.map.height === h &&
       cached.firstRowLen === firstRowLen
     ) {
-      countWork('table.grid.cacheHitCount');
       return cached.map;
     }
 
@@ -279,7 +252,6 @@ export class TableMap {
           if (!reusable) break;
         }
         if (reusable) {
-          countWork('table.grid.cacheHitCount');
           TABLE_MAP_CACHE.set(table, { firstRowLen, map: sample.map });
           for (let r = 0; r < h; r += 1) {
             const row = children[r] as ElementNode;
@@ -292,7 +264,6 @@ export class TableMap {
       }
     }
 
-    countWork('table.grid.compileCount');
     const map = TableMap.compute(table);
     TABLE_MAP_CACHE.set(table, { firstRowLen, map });
     if (
@@ -626,77 +597,7 @@ export class TableMap {
   }
 }
 
-export function buildRowsFromSlots(
-  table: ElementNode,
-  slots: ReadonlyArray<readonly number[]>,
-  cellForId: (id: number) => ElementNode
-): ElementNode[] {
-  const { rowType } = inferTableRowAndCellTypes(table);
-  const h = slots.length;
-  const w = slots[0]?.length ?? 0;
-  const seen = new Set<number>();
-  const rows: ElementNode[] = new Array(h);
-  for (let r = 0; r < h; r += 1) {
-    const srcRow = table.children[r];
-    const baseRow = isTableRowNode(srcRow)
-      ? srcRow
-      : ({ children: [], type: rowType } as ElementNode);
-    const cells: ElementNode[] = [];
-    for (let c = 0; c < w; c += 1) {
-      const id = slots[r][c];
-      if (seen.has(id)) continue;
-      seen.add(id);
-      let cs = 1;
-      while (c + cs < w && slots[r][c + cs] === id) cs += 1;
-      let rs = 1;
-      while (r + rs < h && slots[r + rs][c] === id) rs += 1;
-      cells.push(withSpans(cellForId(id), rs, cs));
-    }
-    rows[r] = { ...baseRow, children: cells };
-  }
-  return rows;
-}
-
-export function removeTableCellInTx(
-  tx: Transaction,
-  rowPath: Path,
-  index: number,
-  root?: string
-) {
-  const row = getNodeAtDoc(tx.getValue(), rowPath, root);
-  if (
-    !isTableRowNode(row) ||
-    !Number.isSafeInteger(index) ||
-    index < 0 ||
-    index >= row.children.length
-  ) {
-    throw new RangeError('Table cell index is outside the row');
-  }
-  nodesReplaceChildren(tx, [], { at: rowPath, count: 1, index, root });
-}
-
-export function replaceTableRowsInTx(
-  tx: Transaction,
-  tablePath: Path,
-  table: ElementNode,
-  nextRows: readonly Descendant[],
-  root?: string,
-  widths?: ReadonlyArray<number | null> | null
-) {
-  nodesReplaceChildren(tx, nextRows, {
-    at: tablePath,
-    count: table.children.length,
-    root,
-  });
-  if (widths) {
-    nodesSet(tx, buildTableWidthPatch(table, [...widths]), {
-      at: tablePath,
-      root,
-    });
-  }
-}
-
-export const clampDim = (value: number, fallback: number): number =>
+const clampDim = (value: number, fallback: number): number =>
   Number.isFinite(value)
     ? Math.max(1, Math.min(MAX_TABLE_SPAN, Math.floor(value)))
     : fallback;

@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 const LINES = [
   '# Offline sync ship checklist',
@@ -25,7 +25,7 @@ const LINES = [
   '',
 ];
 
-export const liveMdValue: Value = LINES.map((text) => ({
+export const liveMdValue: readonly NodeJSON[] = LINES.map((text) => ({
   children: [{ text }],
   type: 'paragraph',
 }));

@@ -1,4 +1,4 @@
-import type { CodecEntry } from '../core';
+import type { FormatRule as CodecEntry } from '../core';
 import { type BoardArrowEnd, isBoardArrowEnd } from './boardArrow.internal';
 import { isBoardFramePlace, isBoardShapePlace } from './boardFrame.internal';
 import {
@@ -159,54 +159,48 @@ const renderBoardHtmlDiv = (
   tag: 'div',
 });
 
-export const createBoardHtmlCodec = (): CodecEntry =>
-  ({
-    compilerCodec: true,
-    decode: ({
-      element,
-      preserve = noop,
-      report = noop,
-    }: BoardHtmlDecodeContext) => {
-      const raw = element.getAttribute('data-editor-html-board-height');
-      const height = raw === null ? undefined : Number(raw);
-      const valid =
-        height !== undefined && Number.isFinite(height) && height > 0;
+export const createBoardHtmlCodec = (): CodecEntry => ({
+  compilerCodec: true,
+  decode: ({
+    element,
+    preserve = noop,
+    report = noop,
+  }: BoardHtmlDecodeContext) => {
+    const raw = element.getAttribute('data-editor-html-board-height');
+    const height = raw === null ? undefined : Number(raw);
+    const valid = height !== undefined && Number.isFinite(height) && height > 0;
 
-      if (raw !== null && !valid) {
-        reportInvalidBoardAttribute(
-          report,
-          'data-editor-html-board-height',
-          raw
-        );
-      }
-      preserve('data-editor-html-board', 'data-editor-html-board-height');
+    if (raw !== null && !valid) {
+      reportInvalidBoardAttribute(report, 'data-editor-html-board-height', raw);
+    }
+    preserve('data-editor-html-board', 'data-editor-html-board-height');
 
-      return {
-        contentRoots: { [BOARD_SHAPES_SLOT]: element },
-        height: valid ? height : 480,
-      };
-    },
-    encode: ({
-      content,
-      contentRoot,
-      node,
-      preserve = noop,
-    }: BoardHtmlEncodeContext) => {
-      preserve('height');
+    return {
+      contentRoots: { [BOARD_SHAPES_SLOT]: element },
+      height: valid ? height : 480,
+    };
+  },
+  encode: ({
+    content,
+    contentRoot,
+    node,
+    preserve = noop,
+  }: BoardHtmlEncodeContext) => {
+    preserve('height');
 
-      return renderBoardHtmlDiv(
-        {
-          'data-editor-html-board': 'board',
-          'data-editor-html-board-height':
-            typeof node.height === 'number' && Number.isFinite(node.height)
-              ? node.height
-              : undefined,
-        },
-        [content, contentRoot(BOARD_SHAPES_SLOT)]
-      );
-    },
-    match: [{ attributes: { 'data-editor-html-board': 'board' }, tag: 'div' }],
-  }) as unknown as CodecEntry;
+    return renderBoardHtmlDiv(
+      {
+        'data-editor-html-board': 'board',
+        'data-editor-html-board-height':
+          typeof node.height === 'number' && Number.isFinite(node.height)
+            ? node.height
+            : undefined,
+      },
+      [content, contentRoot(BOARD_SHAPES_SLOT)]
+    );
+  },
+  match: [{ attributes: { 'data-editor-html-board': 'board' }, tag: 'div' }],
+});
 
 const marker = 'data-editor-html-board';
 const extra = {
@@ -325,7 +319,7 @@ const memberCodec = (
       );
     },
     match: [{ attributes: { [marker]: kind }, tag: 'div' }],
-  } as unknown as CodecEntry;
+  };
 };
 export const createBoardNoteHtmlCodec = () =>
   memberCodec('note', BOARD_NOTE_STYLES);

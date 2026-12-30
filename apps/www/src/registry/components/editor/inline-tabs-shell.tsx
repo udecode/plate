@@ -12,9 +12,7 @@ import {
  * Without JavaScript nothing can switch tabs, so the server render stacks every
  * tab under its title instead of hiding all but one.
  */
-export function InlineTabGroupElementStatic(
-  props: EditorElementProps<typeof BaseInlineTabGroupPlugin>
-) {
+export function InlineTabGroupElementStatic(props: EditorElementProps) {
   return (
     <EditorElement
       {...props}
@@ -26,9 +24,7 @@ export function InlineTabGroupElementStatic(
   );
 }
 
-export function InlineTabItemElementStatic(
-  props: EditorElementProps<typeof BaseInlineTabItemPlugin>
-) {
+export function InlineTabItemElementStatic(props: EditorElementProps) {
   const { element } = props;
   const title = sanitizeInlineTabTitle(
     typeof element.title === 'string' ? element.title : ''

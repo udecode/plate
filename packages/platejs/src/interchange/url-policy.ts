@@ -473,7 +473,7 @@ export const isBareAutolinkLiteral = (url: string): boolean =>
  * Percent-encodes raw characters outside existing `%XX` escapes so pasted or
  * typed URLs stay valid without double-encoding percent escapes.
  */
-export const encodeInterchangeUrlInput = (url: string): string => {
+const encodeInterchangeUrlInput = (url: string): string => {
   try {
     return encodeURI(url).replaceAll('%25', '%');
   } catch (error) {

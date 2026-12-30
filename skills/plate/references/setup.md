@@ -27,9 +27,9 @@ Then add `"@plate": "https://beta.platejs.org/r/{style}/{name}.json"` to `compon
 | --- | --- | --- |
 | **Non-React / dense grids** | `mountEditor(host, editor, opts)` (`platejs/dom`) | Zero React; call `handle.destroy()` (`dist/docs/api/dom.md`). |
 | **100+ cells / feeds** | Bare `<Plate editor={editor}><PlateView /></Plate>` (`platejs/react`) | Context-only fast path; skips `<EditorRoot>`. |
-| **Rich or paged doc** | `<EditorRoot editor={editor}><PlateView features={[...]} /></EditorRoot>` (`platejs/react`) | Scoping (`root`, `lens`, `authored`, `readOnly`), `onValueChange`, focus. Opt-in `ViewFeature`s: `virtualized()`, `decorations()`, `nestedRoots()`, `hiddenBoundaries()`, `externalText()`, `nodeViews()`. |
+| **Rich or paged doc** | `<EditorRoot editor={editor}><PlateView virtual /></EditorRoot>` (`platejs/react`) | Scoping (`root`, `readOnly`, `nested`), focus, and multi-root coordination. Register views via `nodeView`, `widgetView`, `slotView` in `plugins`. |
 
-- **500+ block windowing:** on bare `<PlateView>`, pair `features={[hiddenBoundaries()]}` with `virtualized={{ threshold: 500, estimatedBlockSize: 32, overscan: 4 }}` (copied `<Editor>` includes `hiddenBoundaries()`); use `features={[virtualized()]}` for always-on windowing. Composes with `nodeView` and `PaginationPlugin` (`dist/docs/virtualized-rendering.md`, `pagination.md`).
+- **Large-document windowing:** pass `<PlateView virtual />` to mount only rows near the viewport. Composes with `nodeView` and `PaginationPlugin` (`dist/docs/virtualized-rendering.md`, `pagination.md`).
 
 ## Headless, SSR, and Edge workers (zero React)
 

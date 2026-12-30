@@ -4,7 +4,7 @@ description: Read, mutate, and configure a Plate editor instance.
 ---
 
 Plate splits editor operations into four clear surfaces: standalone query
-functions (`selectionGet`, `nodesBlock`, `textString`) for state queries,
+functions (`selectionOf`, `blockOf`, `textOf`) for state queries,
 standalone feature and DOM helpers (`focusEditor`, `boldToggle`) for runtime
 services, `editor.can(fn)` for dry-run preflight checks, and `editor.update(fn)`
 for transactional mutations. In React, pick the editor hook by how often the
@@ -22,12 +22,12 @@ component should re-render.
 import { useEditor, useEditorSelector } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
-import { selectionGet, toggleMark } from 'platejs';
+import { selectionOf, toggleMark } from 'platejs';
 
 export function BoldButton() {
   const editor = useEditor();
   const hasSelection = useEditorSelector((editor) =>
-    Boolean(selectionGet(editor))
+    Boolean(selectionOf(editor))
   );
 
   return (
@@ -48,16 +48,19 @@ handlers, effects, commands, and reads that should not cause a render. It
 throws when no matching editor is active.
 
 ```tsx title="components/insert-paragraph-button.tsx"
-import { nodesInsert } from 'platejs';
+import { blockOf, insertBlocks } from 'platejs';
 import { useEditor } from 'platejs/react';
 
 const editor = useEditor();
 
 editor.update((tx) => {
-  nodesInsert(tx, {
-    children: [{ text: 'Inserted paragraph' }],
-    type: 'paragraph',
-  });
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [{ children: [{ text: 'Inserted paragraph' }], type: 'paragraph' }],
+    block.key
+  );
 });
 ```
 
@@ -72,11 +75,14 @@ selector may return an object or a list.
 that comparison and how `equalityFn` replaces it.
 
 ```tsx title="components/selection-state.tsx"
-import { selectionIsExpanded } from 'platejs';
+import { isCollapsed, rangeOf, selectionOf } from 'platejs';
 import { useEditorSelector } from 'platejs/react';
 
 const isSelectionExpanded = useEditorSelector(
-  (editor) => selectionIsExpanded(editor),
+  (editor) => {
+    const range = rangeOf(selectionOf(editor));
+    return !!range && !isCollapsed(range);
+  },
   { dependsOn: 'selection' }
 );
 ```
@@ -92,7 +98,7 @@ import type React from 'react';
 import { EditorRoot, useOptionalEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
-import { focusEditor } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 
 export function EditorShell({ children }: { children: React.ReactNode }) {
   return (
@@ -120,21 +126,30 @@ require an editor should use `useEditor()` and fail fast.
 
 ## Editor API and commands
 
-Use flat query helpers (`selectionGet`, `textString`, `nodesBlock`, `marksGet`)
+Use flat query helpers (`selectionOf`, `textOf`, `blockOf`, `marksAt`)
 for snapshot-bound reads, standalone DOM/feature helpers (`focusEditor`,
 `boldToggle`) for services and feature operations, `editor.can(fn)` for
 side-effect-free admission checks, and `editor.update(fn)` with direct verbs or
 `tx.run(Command)` for mutations.
 
 ```ts title="editor-methods.ts" showLineNumbers
-import { InsertBreak, nodesBlock, nodesInsert, selectionGet, textString, toggleMark } from 'platejs';
-import { boldIsActive, boldToggle } from 'platejs/react';
+import {
+  InsertBreak,
+  blockOf,
+  boldIsActive,
+  boldToggle,
+  insertBlocks,
+  rangeOf,
+  selectionOf,
+  textOf,
+  toggleMark,
+} from 'platejs';
 
-const selection = selectionGet(editor);
-const selectedText = selection ? textString(editor, selection) : '';
+const range = rangeOf(selectionOf(editor));
+const selectedText = range ? textOf(editor, range) : '';
 
-const currentBlock = nodesBlock(editor);
-const canBreak = editor.can((tx) => tx.run(InsertBreak));
+const currentBlock = blockOf(editor);
+const canBreak = editor.can((tx) => tx.run(InsertBreak, { soft: false }));
 const canBold = editor.can((tx) => {
   toggleMark(tx, 'bold');
 });
@@ -144,19 +159,22 @@ if (selectedText && canBold && !boldIsActive(editor)) {
 }
 
 editor.update((tx) => {
-  nodesInsert(tx, {
-    children: [{ text: 'New paragraph' }],
-    type: 'paragraph',
-  });
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [{ children: [{ text: 'New paragraph' }], type: 'paragraph' }],
+    block.key
+  );
 });
 ```
 
 | Group | Examples | Use for |
 | --- | --- | --- |
-| Queries | `textString`, `nodesBlock`, `marksGet`, `selectionIsExpanded` | Reading the current immutable editor state. |
+| Queries | `textOf`, `blockOf`, `marksAt`, `isCollapsed` | Reading the current immutable editor state. |
 | Feature & DOM helpers | `focusEditor`, `boldIsActive`, `boldToggle` | DOM/runtime services and standalone plugin APIs. |
 | `editor.can` | `editor.can(fn)`, `editor.can((tx) => tx.run(Command))` | Testing whether a transaction or command is admitted without mutating state. |
-| `editor.update` & verbs | `nodesInsert`, `nodesSet`, `toggleMark`, `selectionSet`, `tx.run(Command)` | Mutating document or editor state. |
+| `editor.update` & verbs | `insertBlocks`, `setProps`, `toggleMark`, `select`, `tx.run(Command)` | Mutating document or editor state. |
 
 ### Preflight edits with `editor.can`
 
@@ -188,7 +206,7 @@ from `platejs`, and call feature operations through standalone exported
 functions or command tokens.
 
 ```ts title="html-methods.ts" showLineNumbers
-import { boldToggle } from 'platejs/react';
+import { boldToggle } from 'platejs';
 
 boldToggle(editor);
 ```
@@ -212,7 +230,8 @@ from that state.
 
 ```tsx title="components/panel-control.tsx" showLineNumbers
 import { getPluginStore, pluginStoreFacet, provide } from 'platejs';
-import { definePlugin, useEditor, usePluginStore } from 'platejs/react';
+import { definePlugin } from 'platejs';
+import { useEditor, usePluginStore } from 'platejs/react';
 
 type PanelState = { open: boolean };
 
@@ -221,7 +240,7 @@ const PanelPlugin = definePlugin({
   build: () => [
     provide(pluginStoreFacet, {
       key: 'panel',
-      initialState: { open: false } satisfies PanelState,
+      initialState: (): PanelState => ({ open: false }),
     }),
   ],
 });
@@ -234,7 +253,7 @@ export function PanelControl() {
     <button
       type="button"
       onClick={() => {
-        getPluginStore<PanelState>(editor, PanelPlugin).set({ open: !open });
+        getPluginStore(editor, PanelPlugin).set({ open: !open });
       }}
     >
       {open ? 'Close panel' : 'Open panel'}
@@ -246,15 +265,13 @@ export function PanelControl() {
 ```ts title="plugin-store.ts"
 import { getPluginStore } from 'platejs';
 
-type PanelState = { open: boolean };
+const state = getPluginStore(editor, PanelPlugin).get();
 
-const state = getPluginStore<PanelState>(editor, 'panel').get();
-
-getPluginStore<PanelState>(editor, 'panel').set({
+getPluginStore(editor, PanelPlugin).set({
   open: true,
 });
 
-getPluginStore<PanelState>(editor, 'panel').set((draft) => ({
+getPluginStore(editor, PanelPlugin).set((draft) => ({
   open: !draft.open,
 }));
 ```
@@ -268,7 +285,7 @@ getPluginStore<PanelState>(editor, 'panel').set((draft) => ({
 
 ## Transactions
 
-Every call to `editor.update((tx) => ...)` runs inside one atomic transaction. All node, mark, selection, root, and meta writes accumulate into canonical `DocumentChange` records, run schema corrections before commit, and publish a single commit event (`editor.subscribeCommit`). If the callback throws before returning, the transaction rolls back without mutating the committed document or emitting a commit.
+Every call to `editor.update((tx) => ...)` runs inside one atomic transaction. All node, mark, selection, root, and meta writes accumulate into canonical `Change` records, run schema corrections before commit, and publish a single commit event (`editor.subscribeCommit`). If the callback throws before returning, the transaction rolls back without mutating the committed document or emitting a commit.
 
 ## Next steps
 

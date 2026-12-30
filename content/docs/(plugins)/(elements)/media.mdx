@@ -82,7 +82,7 @@ and upload controls; `MediaKit` owns completed media.
 Add the kit to your plugins:
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { MediaKit } from '@/components/editor/media';
 import { UploadKit } from '@/components/editor/upload';
 
@@ -118,8 +118,14 @@ npm install platejs
 Include the media plugins in your Plate plugins array when creating the editor.
 
 ```tsx
-import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media';
-import { createEditor } from 'platejs/react';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
+} from 'platejs/media';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -138,8 +144,15 @@ const editor = createEditor({
 Configure the media plugins with custom renderers.
 
 ```tsx
-import { AudioPlugin, FilePlugin, ImagePlugin, MediaEmbedPlugin, VideoPlugin } from 'platejs/media';
-import { createEditor, nodeView } from 'platejs/react';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
+} from 'platejs/media';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { AudioElement } from '@/components/editor/media-audio';
 import { FileElement } from '@/components/editor/media-file';
 import { ImageElement } from '@/components/editor/media-image';
@@ -150,15 +163,15 @@ const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ImagePlugin,
-        nodeView({ component: ImageElement, hydrate: 'eager', type: ImagePlugin.key }),
-        VideoPlugin,
-        nodeView({ component: VideoElement, hydrate: 'eager', type: VideoPlugin.key }),
-        AudioPlugin,
-        nodeView({ component: AudioElement, hydrate: 'eager', type: AudioPlugin.key }),
-        FilePlugin,
-        nodeView({ component: FileElement, hydrate: 'eager', type: FilePlugin.key }),
-        MediaEmbedPlugin,
-        nodeView({ component: MediaEmbedElement, hydrate: 'eager', type: MediaEmbedPlugin.key })
+    nodeView({ component: ImageElement, type: ImagePlugin.key }),
+    VideoPlugin,
+    nodeView({ component: VideoElement, type: VideoPlugin.key }),
+    AudioPlugin,
+    nodeView({ component: AudioElement, type: AudioPlugin.key }),
+    FilePlugin,
+    nodeView({ component: FileElement, type: FilePlugin.key }),
+    MediaEmbedPlugin,
+    nodeView({ component: MediaEmbedElement, type: MediaEmbedPlugin.key }),
     ],
 });
 ```
@@ -179,7 +192,8 @@ For local file uploads, add `UploadPlugin` separately as shown in
 ```tsx
 import { ImageRules, MediaEmbedRules } from 'platejs/media';
 import { ImagePlugin, MediaEmbedPlugin } from 'platejs/media';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { MediaEmbedElement } from '@/components/editor/media-embed';
 import { ImageElement } from '@/components/editor/media-image';
 
@@ -187,9 +201,9 @@ const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     ImagePlugin.configure({ inputRules: [ImageRules.autoImage({ variant: 'paste' })] }),
-        nodeView({ component: ImageElement, hydrate: 'eager', type: ImagePlugin.key }),
-        MediaEmbedPlugin.configure({ inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })] }),
-        nodeView({ component: MediaEmbedElement, hydrate: 'eager', type: MediaEmbedPlugin.key })
+    nodeView({ component: ImageElement, type: ImagePlugin.key }),
+    MediaEmbedPlugin.configure({ inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })] }),
+    nodeView({ component: MediaEmbedElement, type: MediaEmbedPlugin.key }),
     ],
 });
 ```
@@ -210,7 +224,7 @@ When the clipboard's HTML holds only the link, as an anchor with no attribute bu
 and the link embeds.
 An empty paragraph inside a quote, table cell, column or details body embeds.
 In another root, the paste embeds when it goes through a view of that root,
-made with `createView(editor, { root })`. A paste through the main
+made with `createEditor(editor, { root })`. A paste through the main
 editor into another root stays a link.
 
 ### Captions
@@ -230,7 +244,7 @@ import { nodeView } from 'platejs/react';
 
 export const MediaKit = [
   ImagePlugin,
-    nodeView({ component: ImageElement, hydrate: 'eager', type: ImagePlugin.key })
+  nodeView({ component: ImageElement, type: ImagePlugin.key }),
 ];
 ```
 
@@ -299,9 +313,9 @@ Asset focus and caption editing are separate selection states:
 
 | Selection | Behavior |
 | --- | --- |
-| Object `NodeSelection` at the media path, from clicking or arrowing onto the asset or focusing its native controls | Focuses the asset and shows its selection ring and media toolbar while an empty caption stays hidden, lets the forward arrow or `ArrowDown` enter a caption the page shows, and lets Delete remove the media node. |
-| Block `NodeSelection` holding the media, from a marquee drag, the drag handle, Block Menu or block arrow keys | Paints the shared blue block highlight with no ring or toolbar; arrow keys move past the media instead of entering its caption. |
-| Plate `TextSelection` inside the media children | Edits the caption; the backward arrow or `ArrowUp` at its start returns focus to the asset. |
+| Object `Selection` at the media path, from clicking or arrowing onto the asset or focusing its native controls | Focuses the asset and shows its selection ring and media toolbar while an empty caption stays hidden, lets the forward arrow or `ArrowDown` enter a caption the page shows, and lets Delete remove the media node. |
+| Block `Selection` holding the media, from a marquee drag, the drag handle, Block Menu or block arrow keys | Paints the shared blue block highlight with no ring or toolbar; arrow keys move past the media instead of entering its caption. |
+| Plate `Selection` inside the media children | Edits the caption; the backward arrow or `ArrowUp` at its start returns focus to the asset. |
 
 In left-to-right text, `ArrowRight` from the text before a media block selects
 the asset before the next press enters its caption. Moving back visits the
@@ -316,7 +330,7 @@ selected media below selects the media. The forward arrow or `ArrowDown` from
 the selected asset moves past the hidden caption to the next block. When your
 UI shows an empty caption, `ArrowUp` from below enters it.
 
-Copying or cutting the media `NodeSelection` transfers the asset and caption
+Copying or cutting the media `Selection` transfers the asset and caption
 together. Selecting only caption text transfers that text without the asset.
 Enter in a caption moves its unselected suffix into a fresh block after the
 media element: the block the media's container declares there, a paragraph in

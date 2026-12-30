@@ -1,7 +1,14 @@
 'use no memo';
 
 import { cn } from 'cn';
-import { childrenGet, nodesAbove, nodeGet, getPluginStore } from 'platejs';
+import {
+  getPluginStore,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  span,
+  valueOf,
+} from 'platejs';
 import {
   type ChartProjection,
   type DocumentWorkbookExtraction,
@@ -94,14 +101,20 @@ function readStaticLedger(
   return { evaluation: evaluateLedgerTable(table), sheetName: null };
 }
 
-export function LedgerTableStatic(
-  props: EditorElementProps<typeof TablePlugin>
-) {
-  const canonicalTable =
-    (props.path ? nodeGet(props.editor, props.path) : undefined) ??
-    props.element;
+export function LedgerTableStatic(props: EditorElementProps) {
+  let canonicalTable: NodeJSON = props.element;
+  if (props.path && props.path.length > 0) {
+    let children: readonly NodeJSON[] = valueOf(props.editor).children;
+    let found: NodeJSON | undefined;
+    for (const idx of props.path) {
+      found = children[idx];
+      if (!found) break;
+      children = isElementNode(found) ? found.children : [];
+    }
+    if (found && isElementNode(found)) canonicalTable = found;
+  }
   const { evaluation, sheetName } = readStaticLedger(
-    childrenGet(props.editor),
+    valueOf(props.editor).children,
     canonicalTable
   );
   const hasSummaries =
@@ -142,18 +155,30 @@ export function LedgerTableStatic(
   );
 }
 
-export function LedgerTableCellStatic(
-  props: EditorElementProps<typeof TableCellPlugin>
-) {
+export function LedgerTableCellStatic(props: EditorElementProps) {
   const { editor, path } = props;
-  const info = tableCell(editor, { at: path }) ?? tableCell(editor, path);
-  const tableEntry = nodesAbove(editor, {
-    at: path,
-    type: TablePlugin,
-  });
-  const evaluation = tableEntry
-    ? readStaticLedger(childrenGet(editor), tableEntry[0]).evaluation
-    : null;
+  let cellKey: NodeKey | undefined;
+  for (const [key, at] of editor.doc.nodes(span(0, editor.doc.size()))) {
+    const p = editor.doc.path(at)?.path;
+    if (p && p.length === path.length && p.every((n, i) => n === path[i])) {
+      cellKey = key;
+      break;
+    }
+  }
+  const info = cellKey ? tableCell(editor, cellKey) : null;
+  let tableNode: NodeJSON | undefined;
+  if (path.length >= 2) {
+    let children: readonly NodeJSON[] = valueOf(editor).children;
+    for (const idx of path.slice(0, -2)) {
+      tableNode = children[idx];
+      if (!tableNode) break;
+      children = isElementNode(tableNode) ? tableNode.children : [];
+    }
+  }
+  const evaluation =
+    tableNode && isElementNode(tableNode) && tableNode.type === TablePlugin.key
+      ? readStaticLedger(valueOf(editor).children, tableNode).evaluation
+      : null;
   const cellResult =
     evaluation && info
       ? evaluation.cellByCoord.get(`${info.row}:${info.col}`)
@@ -499,9 +524,9 @@ export function RecordsChartSvg({
       if (entry.scaled > max) max = entry.scaled;
     }
     if (max === min) max = min + BigInt(1_000_000_000_000);
-    const span = max - min;
+    const rangeSpan = max - min;
     const xOf = (scaled: bigint) =>
-      padLeft + ratioOf(scaled - min, span) * plotW;
+      padLeft + ratioOf(scaled - min, rangeSpan) * plotW;
     const zeroX = coord(xOf(BigInt(0)));
     const step = plotH / entries.length;
     const barH = coord(Math.max(8, Math.min(32, step * 0.62)));
@@ -613,9 +638,9 @@ export function RecordsChartSvg({
       const [scaledMin] = niceAxisScale(Math.abs(minNum));
       min = -BigInt(Math.round(scaledMin * DECIMAL_SCALE));
     }
-    const span = max - min;
+    const rangeSpan = max - min;
     const yOf = (scaled: bigint) =>
-      padTop + ratioOf(max - scaled, span) * plotH;
+      padTop + ratioOf(max - scaled, rangeSpan) * plotH;
     const zeroY = coord(yOf(BigInt(0)));
     const step = plotW / entries.length;
     const xOf = (i: number) => coord(padLeft + step * i + step / 2);
@@ -878,13 +903,13 @@ function formatStaticSummaryLabel(summaryRef: string): string {
   return summaryRef.trim();
 }
 
-export function RecordsQueryStatic(
-  props: EditorElementProps<typeof BaseRecordsQueryPlugin>
-) {
+export function RecordsQueryStatic(props: EditorElementProps) {
   const store = getPluginStore(props.editor, BaseRecordsQueryPlugin);
   const records = store.get('records') ?? [];
   const currentRecord = store.get('currentRecord') ?? null;
-  const parsed = parseBasesQuerySpec(props.element.source ?? '');
+  const parsed = parseBasesQuerySpec(
+    typeof props.element.source === 'string' ? props.element.source : ''
+  );
   const result = evaluateBasesQuery(parsed.spec, records, {
     currentRecord,
   });
@@ -913,11 +938,8 @@ export function RecordsQueryStatic(
   return (
     <EditorElement
       {...props}
-      attributes={{
-        ...props.attributes,
-        'data-editor-html-records-query-source': props.element.source ?? '',
-        'data-editor-records-query': 'true',
-      }}
+      data-editor-html-records-query-source={props.element.source ?? ''}
+      data-editor-records-query="true"
       className="my-4 overflow-x-auto rounded-lg border border-border bg-card"
     >
       <div

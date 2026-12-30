@@ -1,13 +1,10 @@
 import {
-  type Descendant,
   type Editor,
   type ElementNode,
   formatFacet,
   isElementNode,
   isTextNode,
-  type PluginFormatRegistry,
-  type RootKey,
-  type SchemaIdentityConfig,
+  type NodeJSON as Descendant,
   type TextNode,
 } from '../../core';
 import {
@@ -48,14 +45,18 @@ import {
   getDetachedKit,
   getEditorKit,
   type MarkdownKit,
+  type PluginFormatRegistry,
   projectDocumentForMarkdown,
   type PropertySpec,
   readPluginRuntimeState,
   resolveTargetKey,
+  type SchemaConfig as SchemaIdentityConfig,
   type SchemaFacetView,
   UNLANDED_PARAGRAPH_TYPE,
 } from './schema';
 import { addTableRules } from './table';
+
+type RootKey = string;
 
 export { decodeIrNodes, decodeIrRoots, type MarkdownPart } from './decode';
 export {
@@ -323,39 +324,28 @@ const compileCodecFromKit = (
   addBlockRules(collector);
   addTableRules(collector);
   const builtinOwners = new Set(rules.map((r) => r.owner));
-  for (const [key, rawMd] of kit.plugins
+  for (const [key, entryList] of kit.plugins
     .getFacet(formatFacet)
     .get('markdown') ?? []) {
-    if (
-      key === 'markdown' ||
-      builtinOwners.has(key) ||
-      !rawMd ||
-      typeof rawMd !== 'object'
-    ) {
+    if (key === 'markdown' || builtinOwners.has(key)) {
       continue;
     }
-    for (const item of Array.isArray(rawMd) ? rawMd : [rawMd]) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as Record<string, unknown>;
+    for (const entry of entryList) {
+      const rec = entry.rule as Record<string, unknown>;
       const targetPlugin =
         (typeof rec.__targetPluginKey === 'string'
           ? rec.__targetPluginKey
           : resolveTargetKey(rec.__targetPlugin ?? rec.target)) ?? key;
       const resolvedType =
         registry.type(targetPlugin) ??
-        (kit.schema.element(targetPlugin) ? targetPlugin : null);
-      const isMark = Boolean(
-        rec.__isMark ?? (rawMd as { __isMark?: boolean }).__isMark
-      );
+        (kit.schema.nodes.has(targetPlugin) ? targetPlugin : null);
+      const isMark = Boolean(entry.isMark ?? rec.__isMark);
       const targetKind: 'element' | 'mark' =
         isMark || !resolvedType ? 'mark' : 'element';
       const ownedKeys = Object.keys(
         (resolvedType
-          ? (kit.schema.element(resolvedType) as {
-              properties?: Record<string, unknown>;
-            })
-          : undefined
-        )?.properties ?? {}
+          ? kit.schema.nodes.get(resolvedType)?.properties
+          : undefined) ?? {}
       );
       if (
         resolvedType &&
@@ -519,13 +509,15 @@ export const isValidVal = (spec: PropertySpec, v: unknown): boolean => {
         ? typeof v === 'string' && spec.values?.includes(v) === true
         : spec.kind === 'number'
           ? typeof v === 'number' && Number.isFinite(v)
-          : spec.kind === 'set'
-            ? Array.isArray(v) &&
-              !!spec.item &&
-              v.every((e) => isValidVal(spec.item as PropertySpec, e))
-            : spec.kind === 'string'
-              ? typeof v === 'string'
-              : true;
+          : spec.kind === 'object'
+            ? typeof v === 'object' && v !== null && !Array.isArray(v)
+            : spec.kind === 'set'
+              ? Array.isArray(v) &&
+                !!spec.item &&
+                v.every((e) => isValidVal(spec.item as PropertySpec, e))
+              : spec.kind === 'string'
+                ? typeof v === 'string'
+                : true;
   return ok && (!spec.validate || spec.validate(v));
 };
 export const decodeAttr = (spec: PropertySpec, raw: string | true): unknown => {
@@ -543,6 +535,14 @@ export const decodeAttr = (spec: PropertySpec, raw: string | true): unknown => {
       v = raw === true ? true : readJson(raw);
     } catch {
       v = raw;
+    }
+  } else if (spec.kind === 'object') {
+    try {
+      const p = raw === true ? null : readJson(raw);
+      v =
+        p !== null && typeof p === 'object' && !Array.isArray(p) ? p : INVALID;
+    } catch {
+      v = INVALID;
     }
   } else if (spec.kind === 'set') {
     try {
@@ -568,7 +568,7 @@ export const encodeAttr = (
       return v;
     }
   }
-  if (spec?.kind === 'set') {
+  if (spec?.kind === 'set' || spec?.kind === 'object') {
     return v === undefined ? undefined : JSON.stringify(v);
   }
   if (v === undefined || v === null) return undefined;
@@ -845,6 +845,7 @@ export const extractCaption = (
     return nodes;
   }
   return nonBlank.length === 1 &&
+    !nodes.some((n) => isTextNode(n) && n.text.includes('\n')) &&
     isElementNode(nonBlank[0]) &&
     nonBlank[0].type === getMarkdownParagraphType(codec.registry) &&
     Object.keys(nonBlank[0]).every((k) => k === 'children' || k === 'type')

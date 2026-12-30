@@ -1,10 +1,8 @@
 import {
-  type Descendant,
-  type EditorDocumentValue,
-  type Value,
+  type DocumentJSON,
   isElementNode,
   isTextNode,
-  nodeText,
+  type NodeJSON,
 } from 'platejs';
 import {
   evaluateReferenceDrift,
@@ -16,15 +14,18 @@ import type {
   UnlinkedMention,
 } from '@/registry/components/editor/reference';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 const CLAUSE_FOUR_TEXT = {
   v1: 'Customer data must remain within customer-owned infrastructure.',
   v2: 'Customer data must remain within customer-owned EU infrastructure.',
 };
 
-const inline = (parts: ReadonlyArray<Descendant | string>) =>
+const inline = (parts: ReadonlyArray<NodeJSON | string>) =>
   parts.map((part) => (typeof part === 'string' ? { text: part } : part));
 
-const p = (id: string, ...parts: Array<Descendant | string>) => ({
+const p = (id: string, ...parts: Array<NodeJSON | string>) => ({
   children: inline(parts),
   id,
   type: 'paragraph',
@@ -37,7 +38,7 @@ const h2 = (id: string, text: string) => ({
   type: 'heading',
 });
 
-const li = (id: string, ...parts: Array<Descendant | string>) => ({
+const li = (id: string, ...parts: Array<NodeJSON | string>) => ({
   ...p(id, ...parts),
   indent: 1,
   listType: 'bulleted',
@@ -52,7 +53,7 @@ const ref = (target: string, label: string) => ({
   type: 'reference',
 });
 
-const readableBlockText = (node: Descendant): string => {
+const readableBlockText = (node: NodeJSON): string => {
   if (isTextNode(node)) return node.text;
   if (!isElementNode(node)) return '';
   if (node.type === 'reference') {
@@ -64,7 +65,7 @@ const readableBlockText = (node: Descendant): string => {
 
 // Each citable block takes the heading right above it as its label, so
 // `[[Security Policy#` lists "Clause 4 — Data Residency".
-export const extractDemoBlocks = (document: EditorDocumentValue) =>
+export const extractDemoBlocks = (document: DocumentJSON) =>
   document.children.flatMap((node, index) => {
     if (!isElementNode(node) || node.type === 'heading') return [];
     if (!('id' in node) || typeof node.id !== 'string') return [];
@@ -81,7 +82,7 @@ export const extractDemoBlocks = (document: EditorDocumentValue) =>
 const workspaceDoc = (
   id: string,
   title: string,
-  children: Value
+  children: readonly NodeJSON[]
 ): ReferenceWorkspaceDocument => {
   const document = { children };
   return {
@@ -190,7 +191,7 @@ export const linkUnlinkedMention = (
   const pattern = new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
   let linked = false;
 
-  const linkChildren = (children: readonly Descendant[]) =>
+  const linkChildren = (children: readonly NodeJSON[]) =>
     children.flatMap((child) => {
       const match =
         !linked && isTextNode(child) ? pattern.exec(child.text) : null;

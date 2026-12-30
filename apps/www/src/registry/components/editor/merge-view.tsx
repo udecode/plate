@@ -8,22 +8,21 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import {
-  type ContentSlice,
-  definePlugin,
-  type Descendant,
-  type Editor,
-  type EditorDocumentValue,
-  type InitialValue,
-  nodeText,
-  type Path,
-  type PluginReference,
-  type Value,
-  childrenGet,
-  schemaGet,
-  valueGet,
-  valueReplace,
   decorationFacet,
+  definePlugin,
+  type DocumentJSON,
+  type Editor,
+  type EditorOptions,
+  isElementNode,
+  isTextNode,
+  type NodeJSON,
+  type Plugin,
   provide,
+  rootsReplace,
+  type Slice,
+  span,
+  valueOf,
+  widthOf,
 } from 'platejs';
 import {
   type ApplyDiffResult,
@@ -39,21 +38,21 @@ import {
   merge,
 } from 'platejs/diff';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
-import {
-  PlateView,
-  EditorRoot,
-  useCreateEditor,
-  useIsomorphicLayoutEffect,
-} from 'platejs/react';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { editorViewFeatures } from '@/registry/components/editor/editor';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 type MergeChoice = MergeResolution['choice'];
 
-const emptyPlugins: readonly PluginReference[] = [];
+const emptyPlugins: readonly Plugin[] = [];
 const noResolutions: readonly MergeResolution[] = [];
 
 const reasonLabels: Record<MergeConflictReason, string> = {
@@ -130,15 +129,13 @@ const countOf = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 const regionNodes = (regions: readonly MergeRegion[]) =>
-  regions.flatMap((region) => region.content.content);
+  regions.flatMap((region) => region.content.value.children);
 
-const textOf = (nodes: Value): string => nodes.map(nodeText).join('\n');
+const textOf = (nodes: readonly NodeJSON[]): string =>
+  nodes.map(nodeText).join('\n');
 
 // Reuses the conflicting block's type and properties around the custom text.
-const createCustomSlice = (
-  conflict: MergeConflict,
-  text: string
-): ContentSlice => {
+const createCustomSlice = (conflict: MergeConflict, text: string): Slice => {
   const template = [
     ...regionNodes(conflict.current),
     ...regionNodes(conflict.incoming),
@@ -151,9 +148,13 @@ const createCustomSlice = (
   );
 
   return {
-    content: [{ ...props, children: [{ text }] }] as unknown as Value,
     openEnd: 0,
     openStart: 0,
+    value: {
+      children: [
+        { ...props, children: [{ text }] },
+      ] as unknown as readonly NodeJSON[],
+    },
   };
 };
 
@@ -289,7 +290,7 @@ const resolvedWordHighlights = (
   targetStart: number
 ): Highlight[] => {
   const resolvedText = nodes
-    .map((node) => nodeText(node as Value[number]))
+    .map((node) => nodeText(node as NodeJSON))
     .join('\n');
   const segments = diffWords(baselineText, resolvedText);
   const changedRanges: Array<Readonly<{ end: number; start: number }>> = [];
@@ -382,7 +383,10 @@ const tokenSizeOf = (node: DocumentNode): number => {
   return size;
 };
 
-const headingAt = (blocks: Value, offset: number): string | null => {
+const headingAt = (
+  blocks: readonly NodeJSON[],
+  offset: number
+): string | null => {
   let position = 0;
   let title: string | null = null;
 
@@ -395,7 +399,7 @@ const headingAt = (blocks: Value, offset: number): string | null => {
   return title;
 };
 
-const blockAt = (blocks: Value, offset: number | undefined) => {
+const blockAt = (blocks: readonly NodeJSON[], offset: number | undefined) => {
   if (offset === undefined) return null;
   let position = 0;
 
@@ -429,7 +433,7 @@ type ReviewedConflict = Readonly<{
 type MergeReview = Readonly<{
   autoMerged: readonly AutoMergedEdit[];
   conflicts: readonly ReviewedConflict[];
-  document: EditorDocumentValue;
+  document: DocumentJSON;
   highlights: readonly Highlight[];
   resolutions: readonly MergeResolution[];
   result: MergeResult;
@@ -438,8 +442,8 @@ type MergeReview = Readonly<{
 const resolvedNodes = (
   conflict: MergeConflict,
   resolution: MergeResolution
-): Value => {
-  if (resolution.choice === 'custom') return resolution.content.content;
+): readonly NodeJSON[] => {
+  if (resolution.choice === 'custom') return resolution.content.value.children;
 
   return [
     ...(resolution.choice === 'incoming' ? [] : regionNodes(conflict.current)),
@@ -459,7 +463,7 @@ const changedSpans = ({ after, effects }: ComparedChange) => {
 const reviewMerge = async (
   input: Omit<MergeInput, 'current' | 'resolutions'> &
     Readonly<{
-      current: EditorDocumentValue;
+      current: DocumentJSON;
       resolutions: readonly MergeResolution[];
       signal: AbortSignal;
     }>
@@ -502,7 +506,7 @@ const reviewMerge = async (
 
     if (result.kind === 'blocked') return failed(result);
 
-    const automatic: EditorDocumentValue =
+    const automatic: DocumentJSON =
       baseline.kind === 'conflicts' ? baseline.preview : baseline.diff.after;
     const { changes } = await compare({
       after: automatic,
@@ -520,8 +524,10 @@ const reviewMerge = async (
     const autoChanges = changes.filter(
       ({ after, before }) =>
         [...after, ...before].every(({ root }) => root === null) &&
-        !after.some((span) =>
-          conflictSpans.some(({ from, to }) => span.from < to && span.to > from)
+        !after.some((itemSpan) =>
+          conflictSpans.some(
+            ({ from, to }) => itemSpan.from < to && itemSpan.to > from
+          )
         )
     );
     const autoSpans = autoChanges.flatMap((change) =>
@@ -724,42 +730,60 @@ const createMergeHighlight = () => {
       build() {
         return [
           provide(decorationFacet, {
-            decorate: {
-              static: false,
-              observe: ({
-                refresh,
-              }: {
-                refresh: (opts?: {
-                  nodeKeys?: 'all' | readonly string[];
-                }) => void;
-              }) => {
-                const refreshAll = () => refresh({ nodeKeys: 'all' });
-
-                refreshers.add(refreshAll);
-
-                return () => {
-                  refreshers.delete(refreshAll);
+            decorate({ state: editorState }) {
+              const { children } = valueOf(editorState);
+              const texts = textsOf(children);
+              if (texts.size === 0) return [];
+              const result: Array<{
+                readonly kind: 'mark';
+                readonly range: ReturnType<typeof span>;
+                readonly spec: {
+                  readonly attrs: Readonly<Record<string, string>>;
+                  readonly tag: string;
                 };
-              },
-              read: ({
-                editor,
-                entry: [node, path],
-              }: {
-                editor: Editor;
-                entry: readonly [Descendant, Path];
-              }) =>
-                'text' in node
-                  ? (
-                      textsOf(childrenGet(editor)).get(path.join(',')) ?? []
-                    ).map((range) => ({
-                      attributes: highlightAttributes(range, state.activeId),
-                      key: `${range.id}:${path.join(',')}:${range.start}`,
-                      range: {
-                        anchor: { offset: range.start, path },
-                        focus: { offset: range.end, path },
-                      },
-                    }))
-                  : [],
+              }> = [];
+              const walkNodes = (
+                nodes: readonly NodeJSON[],
+                path: readonly number[],
+                basePos: number
+              ) => {
+                let pos = basePos;
+                for (let i = 0; i < nodes.length; i += 1) {
+                  const node = nodes[i];
+                  const nextPath = [...path, i];
+                  if (isTextNode(node)) {
+                    const painted = texts.get(nextPath.join(','));
+                    if (painted) {
+                      for (const range of painted) {
+                        const rawAttrs = highlightAttributes(
+                          range,
+                          state.activeId
+                        );
+                        const attrs: Record<string, string> = {};
+                        for (const [k, v] of Object.entries(rawAttrs)) {
+                          if (v !== undefined) attrs[k] = v;
+                        }
+                        result.push({
+                          kind: 'mark',
+                          range: span(pos + range.start, pos + range.end),
+                          spec: { attrs, tag: 'span' },
+                        });
+                      }
+                    }
+                  } else if (isElementNode(node)) {
+                    walkNodes(node.children, nextPath, pos + 1);
+                  }
+                  pos += widthOf(editorState, node);
+                }
+              };
+              walkNodes(children, [], 0);
+              return result;
+            },
+            observe: ({ refresh }) => {
+              refreshers.add(refresh);
+              return () => {
+                refreshers.delete(refresh);
+              };
             },
             pluginKey: 'mergePreviewHighlight',
           }),
@@ -1180,19 +1204,19 @@ function ConflictCard({
 }
 
 const documentBlocks = (
-  document: EditorDocumentValue | InitialValue | null
-): Value => {
+  document: DocumentJSON | EditorOptions['initialValue'] | null
+): readonly NodeJSON[] => {
   if (!document) return [];
-  if ('document' in document) return document.document.children;
+  if (Array.isArray(document)) return document;
 
-  return 'children' in document ? document.children : document;
+  return 'children' in document ? document.children : [];
 };
 
 // The blocks a streaming draft has changed so far, matched by position like
 // `merge()` does.
 const draftedBlocks = (
-  base: EditorDocumentValue,
-  incoming: EditorDocumentValue | InitialValue | null
+  base: DocumentJSON,
+  incoming: DocumentJSON | EditorOptions['initialValue'] | null
 ) => {
   let title: string | null = null;
 
@@ -1210,8 +1234,8 @@ function DraftProgress({
   base,
   incoming,
 }: {
-  base: EditorDocumentValue;
-  incoming: EditorDocumentValue | InitialValue | null;
+  base: DocumentJSON;
+  incoming: DocumentJSON | EditorOptions['initialValue'] | null;
 }) {
   const blocks = draftedBlocks(base, incoming);
 
@@ -1249,7 +1273,7 @@ function DraftProgress({
   );
 }
 
-const sameDocument = (left: EditorDocumentValue, right: EditorDocumentValue) =>
+const sameDocument = (left: DocumentJSON, right: DocumentJSON) =>
   left === right ||
   (left.children.length === right.children.length &&
     left.children.every(
@@ -1260,16 +1284,16 @@ const sameDocument = (left: EditorDocumentValue, right: EditorDocumentValue) =>
     JSON.stringify(left.roots ?? {}) === JSON.stringify(right.roots ?? {}));
 
 type LandedMerge = Readonly<{
-  after: EditorDocumentValue;
-  before: EditorDocumentValue;
-  incoming: EditorDocumentValue | InitialValue;
+  after: DocumentJSON;
+  before: DocumentJSON;
+  incoming: DocumentJSON | EditorOptions['initialValue'];
   /** `false` once undo has brought back the document from before the merge. */
   landed: boolean;
 }>;
 
 export type MergeViewProps = Readonly<{
   /** Common ancestor document snapshot where the incoming draft branched. */
-  base: EditorDocumentValue;
+  base: DocumentJSON;
   /**
    * The live editor surface, such as `<Editor />` inside your `EditorRoot`. It
    * takes over the canvas while a draft streams, in "Edit live" and after a
@@ -1278,7 +1302,7 @@ export type MergeViewProps = Readonly<{
   children?: React.ReactNode;
   className?: string;
   /** Latest local document snapshot to merge against. */
-  current: EditorDocumentValue;
+  current: DocumentJSON;
   /** Display label for the local branch. Defaults to `"Current"`. */
   currentLabel?: string;
   /** Optional live editor to receive direct `applyDiff` commits. */
@@ -1287,7 +1311,7 @@ export type MergeViewProps = Readonly<{
    * Incoming document or ID-less draft snapshot. While `status` is
    * `"drafting"`, pass the partial draft to show it as it streams, or `null`.
    */
-  incoming: EditorDocumentValue | InitialValue | null;
+  incoming: DocumentJSON | EditorOptions['initialValue'] | null;
   /** Display label for the incoming branch. Defaults to `"Incoming"`. */
   incomingLabel?: string;
   /** Called after `applyDiff` finishes on `editor`. */
@@ -1305,7 +1329,7 @@ export type MergeViewProps = Readonly<{
    */
   onUndo?: () => void;
   /** Plugins used to render the read-only merged preview and schema fallback. */
-  plugins?: readonly PluginReference[];
+  plugins?: readonly Plugin[];
   /** Pass `"drafting"` while an incoming AI or remote draft is still streaming. */
   status?: 'drafting' | 'ready';
 }>;
@@ -1332,7 +1356,7 @@ export function MergeView({
     initialValue: current,
     plugins: [...plugins, highlight.plugin],
   });
-  const schema = schemaGet(editor ?? previewEditor);
+  const { schema } = (editor ?? previewEditor).state;
 
   const [resolutions, setResolutions] = React.useState(noResolutions);
   const [customDrafts, setCustomDrafts] = React.useState<
@@ -1391,10 +1415,9 @@ export function MergeView({
     void reviewMerge({
       base,
       current,
-      editor,
+      editor: editor ?? previewEditor,
       incoming,
       resolutions,
-      schema,
       signal: controller.signal,
     }).then((next) => {
       if (!next || controller.signal.aborted) return;
@@ -1412,6 +1435,7 @@ export function MergeView({
     incoming,
     isDrafting,
     isMerged,
+    previewEditor,
     refreshKey,
     resolutions,
     schema,
@@ -1448,9 +1472,12 @@ export function MergeView({
   // Layout effects keep the text and its highlights in one paint.
   useIsomorphicLayoutEffect(() => {
     if (showsLive) return;
-    previewEditor.update({ history: 'skip' }, (tx) => {
-      valueReplace(tx, previewDocument);
-    });
+    previewEditor.update(
+      (tx) => {
+        rootsReplace(tx, undefined, previewDocument.children);
+      },
+      { save: false }
+    );
   }, [previewDocument, previewEditor, showsLive]);
 
   useIsomorphicLayoutEffect(() => {
@@ -1549,7 +1576,7 @@ export function MergeView({
 
     void applyDiff({ diff, editor }).then((outcome) => {
       if (outcome.kind === 'applied' || outcome.kind === 'unchanged') {
-        const after = valueGet(editor);
+        const after = valueOf(editor);
 
         setMerged((landed) => landed && { ...landed, after });
       } else {
@@ -1868,10 +1895,8 @@ export function MergeView({
                 <div data-slot="merge-preview">
                   <EditorRoot editor={previewEditor} readOnly>
                     <PlateView
-                      features={editorViewFeatures}
                       aria-label="Merged preview"
                       className="cursor-default break-words whitespace-break-spaces outline-none"
-                      disableDefaultStyles
                     />
                   </EditorRoot>
                 </div>

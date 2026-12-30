@@ -1,4 +1,6 @@
-import type { Editor, RootKey } from '../core';
+import type { Editor } from '../core';
+
+export type FormatRootKey = string;
 
 export type FormatLossPolicy = 'allow' | 'reject';
 
@@ -131,7 +133,7 @@ export const repairLocation = <
   T extends Readonly<{
     path: readonly number[];
     property?: string;
-    root: RootKey;
+    root: FormatRootKey;
   }>,
 >(
   location: T
@@ -147,8 +149,10 @@ export const isLiveEditor = (source: unknown): source is Editor =>
   typeof source === 'object' &&
   source !== null &&
   !Array.isArray(source) &&
-  '~state' in source &&
-  'state' in source;
+  'state' in source &&
+  'doc' in source &&
+  'plugins' in source &&
+  typeof (source as { update?: unknown }).update === 'function';
 
 /**
  * Partition diagnostics with every `'error'` before every non-error diagnostic,

@@ -1,5 +1,8 @@
 import { cn } from 'cn';
-import { isElementNode, nodeText, type valueGet } from 'platejs';
+import { isElementNode, type NodeJSON, type valueOf } from 'platejs';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export type BookViewMode = 'scroll' | 'single' | 'spread';
 export type BookPaperThemeId = 'archival' | 'ivory' | 'night';
@@ -902,7 +905,7 @@ export const toEditorValue = (asset: BookDocumentAsset) =>
       node
   );
 
-export const valueChildren = (value: ReturnType<typeof valueGet>) =>
+export const valueChildren = (value: ReturnType<typeof valueOf>) =>
   Array.isArray(value) ? value : value.children;
 
 export type RewriteHunk = {

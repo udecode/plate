@@ -1,14 +1,14 @@
 'use client';
 
 import { FileText, Frame, Play } from 'lucide-react';
-import type { BasePluginInput } from 'platejs';
+import type { Plugin } from 'platejs';
 import type {
   DeckSplitMode,
   DeckThemeName,
   DeckThemeTokens,
   ProjectDeckOptions,
 } from 'platejs/labs/deck';
-import { useModelEditor } from 'platejs/react';
+import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -44,7 +44,7 @@ export type DeckToolbarButtonProps = DeckSlideClassNames &
     onRequestSlideAi?: (context: DeckSlideAiContext) => Promise<void> | void;
     open?: boolean;
     options?: ProjectDeckOptions;
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
     presenterUrl?: string;
     projection?: 'accepted' | 'proposed';
     stepReveal?: DeckStepRevealMode;
@@ -78,7 +78,7 @@ export function DeckToolbarButton({
   theme,
   transition,
 }: DeckToolbarButtonProps) {
-  const editor = useModelEditor();
+  const editor = useEditor();
   const [openState, setOpenState] = React.useState(false);
   const open = openProp ?? openState;
   const setOpen = (next: boolean) => {

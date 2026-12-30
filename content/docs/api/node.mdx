@@ -1,233 +1,117 @@
 ---
 title: Node
-description: "Traverse, query, and check Plate node trees with pure flat node helpers."
+description: "Inspect, locate, and read Plate document nodes by NodeKey and position."
 ---
 
-- [Static methods](/docs/api/node#static-methods)
-  - [Retrieval methods](/docs/api/node#retrieval-methods)
-  - [Text methods](/docs/api/node#text-methods)
-  - [Check methods](/docs/api/node#check-methods)
+Plate documents hold element nodes (`ElementNode`) and text leaves (`TextNode`) indexed by stable `NodeKey` handles and integer document positions.
 
-## Static methods
-
-### Retrieval methods
-
-#### `nodeAncestor(root: NodeRoot, path: Path) => ElementNode`
-
-Get the node at a specific `path`, asserting that it is an ancestor element node. If the specified node is missing or a text leaf, throw an error.
-
-#### `nodeAncestors(root: NodeRoot, path: Path, options?) => Generator<NodeEntry<ElementNode>>`
-
-Return a generator of all the ancestor nodes above a specific path. By default, the order is top-down, from highest to lowest ancestor in the tree, but you can pass the `reverse: true` option to go bottom-up.
-
-Options: `{reverse?: boolean}`
-
-#### `nodeChild(root: Descendant | NodeRootLike, index: number) => Descendant`
-
-Get the child of a node at the specified `index`.
-
-#### `nodeChildren(root: NodeRoot, path: Path, options?) => Generator<NodeEntry<Descendant>>`
-
-Iterate over the children of a node at a specific path.
-
-Options: `{reverse?: boolean}`
-
-#### `nodeCommon(root: NodeRoot, path: Path, another: Path) => NodeEntry`
-
-Get an entry for the common ancestor node of two paths. It can be a text node, an element, or the editor itself.
-
-For the common block ancestor, see
-[selection](/docs/locations#selection).
-
-#### `nodeDescendant(root: NodeRoot, path: Path) => Descendant`
-
-Get the descendant node referred to by a specific `path`, throwing a `RangeError` if the path does not exist.
-
-#### `nodeDescendants(root: NodeRoot) => Generator<NodeEntry<Descendant>>`
-
-Return a generator of all the descendant node entries inside a root node. Each iteration will return a `NodeEntry` tuple consisting of `[Descendant, Path]`.
-
-#### `nodeElements(root: NodeRoot, options?) => Generator<NodeEntry<ElementNode>>`
-
-Return a generator of all the element nodes inside a root node. Each iteration will return an element entry tuple consisting of `[ElementNode, Path]`. If the root node is an element, it will be included in the iteration as well.
-
-Options: `{from?: Path, to?: Path, reverse?: boolean, pass?: (node: NodeEntry) => boolean}`
-
-#### `nodeExtractProps(node: Descendant) => Readonly<Record<string, unknown>>`
-
-Extract all properties from a node except for its content-related fields (`children` for elements and `text` for text leaves).
+## Types
 
 ```typescript
-import { nodeExtractProps } from "platejs";
-
-// For an Element node
-const element = {
-  type: "paragraph",
-  align: "center",
-  children: [{ text: "Try it out for yourself!" }],
-};
-const elementProps = nodeExtractProps(element);
-// Returns: { type: 'paragraph', align: "center" }
-
-// For a Text node
-const text = { text: "Hello", bold: true };
-const textProps = nodeExtractProps(text);
-// Returns: { bold: true }
+import type { Block, ElementNode, NodeJSON, NodeKey, TextNode } from "platejs";
 ```
 
-#### `nodeFirst(root: NodeRoot, path?: Path) => NodeEntry<TextNode>`
+- `ElementNode`: `{ type: string; children: readonly NodeJSON[]; [prop: string]: Json }`
+- `TextNode`: `{ text: string; [mark: string]: Json }`
+- `NodeJSON`: `ElementNode | TextNode`
+- `Block`: Resolved element entry `{ key: NodeKey; node: ElementNode; at: number; start: number; end: number; root?: string }`
 
-Get the first leaf node entry in a root node from a `path`.
-
-#### `nodeFragment(root: NodeRoot, range: Range) => Descendant[]`
-
-Get the sliced fragment represented by the `range`.
-
-#### `nodeFindTextRanges(root, query, options?) => Range[]`
-
-Find ranges for a text query inside text leaves or text-only ancestor children.
-String queries are literal. Use a regular expression or callback for custom
-matching.
-
-An editor, a read snapshot (`state` inside `editor.read(fn)`) or a transaction (`tx` in
-`editor.update`) joins text across inline elements, and `content: true` skips
-text that is not content, such as struck suggestions. A transaction root reads
-its draft. `at` limits the search to one node and its descendants, at a path
-that must exist; the ranges keep their paths from the root.
-
-```ts
-import { nodeFindTextRanges } from "platejs";
-
-editor.update((tx) => {
-  const ranges = nodeFindTextRanges(tx, /\s+,/g, {
-    at: [2],
-    content: true,
-  });
-});
-```
-
-#### `nodeAt(root: NodeRoot, path: Path) => Descendant | undefined`
-
-Get a descendant node at a specific `path`, returning `undefined` if the node does not exist. Use `nodeDescendant(root, path)` when a missing path should throw.
-
-```typescript
-import { type NodeRoot, nodeAt } from "platejs";
-
-export function inspectNode(root: NodeRoot) {
-  const node = nodeAt(root, [0, 1]);
-  if (node) {
-    return node;
-  }
-  return undefined;
-}
-```
-
-#### `nodeLast(root: NodeRoot, path?: Path) => NodeEntry<TextNode>`
-
-Get the last leaf node entry in a root node at a specific `path`.
-
-#### `nodeLeaf(root: NodeRoot, path: Path) => TextNode`
-
-Get the node at a specific `path`, ensuring it's a leaf text node. If the node is not a leaf text node, throw an error.
-
-#### `nodeLevels(root: NodeRoot, path: Path, options?) => Generator<NodeEntry>`
-
-Return a generator of the nodes in a branch of the tree, from a specific `path`. By default, the order is top-down, from the highest to the lowest node in the tree, but you can pass the `reverse: true` option to go bottom-up.
-
-Options: `{reverse?: boolean}`
-
-#### `nodeNodes(root: NodeRoot, options?) => Generator<NodeEntry>`
-
-Return a generator of all the node entries of a root node. Each entry is returned as a `[Descendant, Path]` tuple, with the path referring to the node's position inside the root node.
-
-Options: `{from?: Path, to?: Path, reverse?: boolean, pass?: (node: NodeEntry) => boolean}`
-
-#### `nodeParent(root: NodeRoot, path: Path) => ElementNode`
-
-Get the parent of a node at a specific `path`.
-
-### Text methods
-
-Methods related to text leaves.
-
-#### `nodeText(root: NodeRoot) => string`
-
-Get the concatenated text string of a node's content. Note that this will not include spaces or line breaks between block nodes. This is not intended as a user-facing string, but as a string for performing offset-related computations for a node.
-
-#### `nodeTexts(root: NodeRoot, options?) => Generator<NodeEntry<TextNode>>`
-
-Return a generator of all leaf text nodes in a root node.
-
-Options: `{from?: Path, to?: Path}`
-
-### Check methods
-
-Methods used to check attributes of a node.
-
-#### `nodeHas(root: NodeRoot, path: Path) => boolean`
-
-Check if a descendant node exists at a specific `path`.
+## Type guards
 
 #### `isElementNode(node: unknown) => node is ElementNode`
 
-Check if a value is an `ElementNode` object.
-
-#### `isNode(value: unknown) => value is Descendant`
-
-Check if a `value` implements the `Descendant` type (`ElementNode` or `TextNode`).
-
-#### `isNodeList(value: unknown, options?: { deep?: boolean }) => value is readonly Descendant[]`
-
-Check if a `value` is a list of `Descendant` objects.
+Check whether a value is an `ElementNode` with a string `type`.
 
 #### `isTextNode(node: unknown) => node is TextNode`
 
-Check if a value is a `TextNode` object.
+Check whether a value is a `TextNode` with a string `text`.
 
-#### `nodeMatches(node: Descendant, match, path?: Path) => boolean`
+#### `isInline(state: EditorState, node: NodeJSON) => boolean`
 
-Check a node with a predicate. The predicate receives the node's path and
-preserves type narrowing.
+Check whether `node` is a text leaf or an inline element declared in `state.schema`.
+
+#### `isTextblock(state: EditorState, type: string) => boolean`
+
+Check whether `type` is a text block in `state.schema`.
+
+## Reading nodes
+
+#### `nodeOf(reader, key: NodeKey) => NodeJSON | null`
+
+Return the `NodeJSON` for a live `NodeKey`, or `null` when removed.
+
+#### `elementOf(reader, key: NodeKey) => Block | null`
+
+Return the resolved `Block` (`key`, `node`, `at`, `start`, `end`, `root`) for `key`, or `null`.
+
+#### `byId(reader, id: string, root?: string) => NodeKey | null`
+
+Find the `NodeKey` of the element whose persisted `id` matches `id`.
+
+#### `blockOf(reader, at?: Point | NodeKey) => Block | null`
+
+Return the text block at `Point`, the element block for `NodeKey`, or the block at the active selection.
+
+#### `blocksIn(reader, range?: Span) => readonly Block[]`
+
+Return all text blocks intersecting `range` (or the current selection) in document order.
+
+#### `allBlocks(reader, root?: string) => readonly Block[]`
+
+Return all text blocks in the primary document or named `root`.
+
+#### `chainAt(reader, at: Point) => readonly Block[]`
+
+Return enclosing ancestor blocks around `at`, outermost first.
 
 ```typescript
-import {
-  type Descendant,
-  type Path,
-  isElementNode,
-  nodeMatches,
-} from "platejs";
+import { type Editor, blockOf, chainAt, point } from "platejs";
 
-export function isTopLevelElement(node: Descendant, path: Path) {
-  return nodeMatches(
-    node,
-    (candidate, candidatePath) =>
-      candidatePath.length === 1 && isElementNode(candidate),
-    path
-  );
+export function inspectBlock(editor: Editor) {
+  const block = blockOf(editor);
+  if (!block) return null;
+
+  const ancestors = chainAt(editor, point(block.start, block.root));
+  return { ancestors, block };
 }
 ```
 
-## NodeEntry
+## Text and traversal
 
-`NodeEntry` objects are returned when iterating over the nodes in a Plate document tree. They consist of an array with two elements: the `Descendant` and its `Path` relative to the root node in the document.
+#### `textOf(reader, target?: NodeKey | Span) => string`
 
-They are generics meaning that sometimes they will return a subset of `Descendant` types like an `ElementNode` or `TextNode`.
+Return plain text for a `NodeKey`, a `Span`, or the active block. Multiple blocks join with `'\n'`.
 
+#### `plainText(state: EditorState, node: NodeJSON) => string`
+
+Convert a standalone `NodeJSON` tree to plain text using `plainTextFacet` rules.
+
+#### `runsIn(doc: Doc, range: Span)`
+
+Iterate text runs `{ from, to, text, marks }` clipped to `range`.
+
+#### `doc.nodes(range: Span)`
+
+Iterate `[NodeKey, Point, NodeJSON]` entries inside `range`:
 
 ```typescript
-import type { Descendant, Path } from "platejs";
+import { type Editor, isElementNode, span } from "platejs";
 
-type NodeEntry<T = Descendant> = readonly [T, Path];
+export function listHeadingKeys(editor: Editor) {
+  const keys = [];
+  for (const [key, , node] of editor.doc.nodes(span(0, editor.doc.size()))) {
+    if (isElementNode(node) && node.type === "heading") {
+      keys.push(key);
+    }
+  }
+  return keys;
+}
 ```
 
-## Text
+#### `widthOf(state: EditorState, node: NodeJSON) => number`
 
-`TextNode` leaves (`{ text: string }`) carry inline string content and formatting marks.
-
-- `textMatches(text, props)` checks whether every non-`text` property in `props` matches `text`.
-- `textEquals(text, another, { loose? })` compares two text nodes (`loose: true` ignores the `text` string).
-- `isTextNode(value)` and `isTextList(value)` guard text values and leaf arrays.
+Return the position width of `node` in document coordinates.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['nodeAt', 'nodeAncestor', 'nodeAncestors', 'nodeChild', 'nodeChildren', 'nodeCommon', 'nodeDescendant', 'nodeDescendants', 'nodeElements', 'nodeExtractProps', 'nodeFirst', 'nodeFragment', 'nodeFindTextRanges', 'nodeHas', 'nodeLast', 'nodeLeaf', 'nodeLevels', 'nodeMatches', 'nodeNodes', 'nodeParent', 'nodeText', 'nodeTexts', 'isNode', 'isNodeList', 'isElementNode', 'isTextNode', 'isTextList', 'textEquals', 'textMatches', 'ContentSlice', 'Descendant', 'NodeEntry', 'TextNode']} />
+<ApiReference entrypoint="platejs" symbols={['isElementNode', 'isTextNode', 'isInline', 'isTextblock', 'nodeOf', 'elementOf', 'byId', 'blockOf', 'blocksIn', 'allBlocks', 'chainAt', 'textOf', 'plainText', 'runsIn', 'widthOf', 'valueOf']} />

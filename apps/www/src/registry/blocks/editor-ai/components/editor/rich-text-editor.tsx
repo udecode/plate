@@ -2,14 +2,8 @@
 
 import { cn } from 'cn';
 import { SettingsIcon } from 'lucide-react';
-import {
-  type EditorDocumentValue,
-  type PluginReference,
-  hasPlugin,
-  provide,
-  slotFacet,
-} from 'platejs';
-import { AuthoredPlugin, authoredSubscribeChanges } from 'platejs/authored';
+import { type DocumentJSON, hasEdits, hasPlugin, type Plugin } from 'platejs';
+import { authoredEditor, AuthoredPlugin } from 'platejs/authored';
 import {
   CommentsPlugin as CoreCommentsPlugin,
   type SavedComments,
@@ -19,7 +13,12 @@ import {
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { LintPlugin, type LintRule, lintRun } from 'platejs/labs/lint';
-import { EditorRoot, useCreateEditor, type useEditor } from 'platejs/react';
+import {
+  EditorRoot,
+  slotView,
+  useCreateEditor,
+  type useEditor,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { CopilotKit } from '@/registry/components/editor/copilot';
@@ -72,7 +71,7 @@ const DEFAULT_USERS: Readonly<Record<string, UserProfile>> = {
 
 // Without LockKit the closed schema has no `locked` property, so the sample
 // document drops it.
-const UNLOCKED_VALUE: EditorDocumentValue = {
+const UNLOCKED_VALUE: DocumentJSON = {
   ...richTextEditorValue,
   children: richTextEditorValue.children.map(
     ({ locked: _locked, ...block }) => block
@@ -109,21 +108,24 @@ const useHasMarginCards = (editor: RuntimeEditor, enabled: boolean) => {
         setCards(readHasMarginCards(editor));
       });
     };
-    const unsubscribes = [
-      commentsSubscribeThreads(editor, schedule),
-      commentsSubscribeAttachments(editor, schedule),
-      commentsSubscribeSnapshot(editor, schedule),
-      editor.subscribeCommit((commit) => {
-        if (commit.changed.hasAny('document')) schedule();
-      }),
-      authoredSubscribeChanges(editor, schedule),
-    ];
+    const unsubscribeThreads = commentsSubscribeThreads(editor, schedule);
+    const unsubscribeAttachments = commentsSubscribeAttachments(
+      editor,
+      schedule
+    );
+    const unsubscribeSnapshot = commentsSubscribeSnapshot(editor, schedule);
+    const unsubscribeEditor = editor.subscribe((receipt) => {
+      if (hasEdits(receipt)) schedule();
+    });
 
     schedule();
 
     return () => {
       cancelAnimationFrame(frame);
-      for (const unsubscribe of unsubscribes) unsubscribe();
+      unsubscribeThreads();
+      unsubscribeAttachments();
+      unsubscribeSnapshot();
+      unsubscribeEditor();
     };
   }, [editor, enabled]);
 
@@ -155,11 +157,7 @@ function RichTextSettingsToolbar() {
 
 const RichTextSettingsToolbarPlugin = [
   FixedToolbarPlugin,
-  provide(slotFacet, {
-    component: RichTextSettingsToolbar,
-    name: 'beforeContainer',
-    pluginKey: FixedToolbarPlugin.key,
-  }),
+  slotView('beforeEditable', RichTextSettingsToolbar),
 ] as const;
 
 export function RichTextEditor({
@@ -198,10 +196,10 @@ export function RichTextEditor({
   > & { [key: `data-${string}`]: string | undefined };
   initialComments?: SavedComments;
   initialUsers?: Readonly<Record<string, UserProfile>>;
-  initialValue?: EditorDocumentValue;
+  initialValue?: DocumentJSON;
   /** Optional lint rules run when `LintKit` is enabled. */
   lintRules?: readonly LintRule[];
-  plugins?: readonly PluginReference[];
+  plugins?: readonly Plugin[];
   /** Rendered inside the frame, with the editor in context. */
   presenceSlot?:
     | React.ReactNode
@@ -225,7 +223,14 @@ export function RichTextEditor({
       ...Object.entries(
         floatingDiscussion ? FloatingDiscussionSlots : DiscussionSlots
       ).map(([name, component]) =>
-        provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })
+        slotView(
+          name === 'wrapRoot'
+            ? 'wrapRoot'
+            : name === 'beforeEditable' || name === 'beforeContainer'
+              ? 'beforeEditable'
+              : 'afterEditable',
+          component
+        )
       ),
       ...(plugins ?? []),
     ],
@@ -242,7 +247,7 @@ export function RichTextEditor({
   return (
     <TooltipProvider>
       <UserDirectoryProvider initialUsers={initialUsers}>
-        <EditorRoot editor={editor} authored={{ intent: 'edit' }}>
+        <EditorRoot editor={authoredEditor(editor)}>
           <EditorFrame
             {...frameProps}
             className={cn(

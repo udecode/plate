@@ -2,8 +2,8 @@
 
 import { cn } from 'cn';
 import { ChevronDownIcon } from 'lucide-react';
-import type { InitialValue } from 'platejs';
-import { valueGet } from 'platejs';
+import type { EditorOptions } from 'platejs';
+import { valueOf } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -96,9 +96,9 @@ function ApprovalsWorkbench({
   const [state, setState] = React.useState<ApprovalGovernanceState>(
     preset.initialState
   );
-  const [startValue, setStartValue] = React.useState<InitialValue>(
-    preset.value
-  );
+  const [startValue, setStartValue] = React.useState<
+    EditorOptions['initialValue']
+  >(preset.value);
 
   const activeActor =
     preset.actors.find((role) => role.actor === actorId) ?? preset.actors[0];
@@ -116,7 +116,7 @@ function ApprovalsWorkbench({
   });
 
   return (
-    <EditorRoot authored={{ intent: 'edit' }} editor={editor}>
+    <EditorRoot editor={editor}>
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 p-3 in-data-[block-preview]:h-full in-data-[block-preview]:min-h-0">
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div
@@ -141,10 +141,7 @@ function ApprovalsWorkbench({
                   key={role.actor}
                   onClick={() => {
                     // Each user gets a fresh editor, so carry the document and its locks over.
-                    setStartValue({
-                      document: valueGet(editor),
-                      schema: editor.state.schema.identity(),
-                    });
+                    setStartValue(valueOf(editor));
                     setActorId(role.actor);
                     setHandoff(null);
                   }}

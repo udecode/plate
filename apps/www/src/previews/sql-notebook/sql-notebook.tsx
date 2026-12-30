@@ -2,8 +2,13 @@
 
 import { cn } from 'cn';
 import { DatabaseIcon, UploadIcon } from 'lucide-react';
-import { childrenGet } from 'platejs';
-import { EditorRoot, useCreateEditor, usePluginStore } from 'platejs/react';
+import {
+  type ElementNode,
+  getPluginStore,
+  isElementNode,
+  valueOf,
+} from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
@@ -29,10 +34,22 @@ export function SqlNotebookWorkbench() {
   const editor = useCreateEditor(blocks.NOTEBOOK_EDITOR, []);
   const ctrl = React.useMemo(() => createNotebookController(editor), [editor]);
   React.useEffect(() => ctrl.start(), [ctrl]);
-  const ui = usePluginStore(editor, blocks.SqlNotebookPlugin, blocks.allState);
+  const store = getPluginStore(
+    editor,
+    blocks.SqlNotebookPlugin as typeof blocks.SqlNotebookPlugin & {
+      readonly __store?: model.NotebookState;
+    }
+  );
+  const ui = React.useSyncExternalStore(
+    store.subscribe,
+    () => blocks.allState(store.get()),
+    () => blocks.allState(store.get())
+  );
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const isMarkdown = ui.viewMode === 'markdown';
-  const children = childrenGet(editor);
+  const children = valueOf(editor).children.filter(
+    (node): node is ElementNode => isElementNode(node)
+  );
   const markdown = isMarkdown ? model.toMarkdown(children, ui) : '';
   const [dotCls, engineName, engineState] = STATUS[ui.status];
   const openFile = ([file]: FileList) => {

@@ -35,7 +35,7 @@ docs:
 ### 添加套件
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { SlashKit } from '@/components/editor/slash';
 
 const editor = createEditor({
@@ -64,7 +64,7 @@ npx shadcn@latest add @plate/slash
 复制的 `slash` 文件定义了 `SlashPlugin`（默认在 `afterEditable` 插槽挂载 `SlashCombobox`，并在状态中保存应用添加的选项）和 `SlashCombobox`（在 `InlineCombobox` 上配置 `/` 触发器和代码限制）：
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { SlashPlugin } from '@/components/editor/slash';
 
@@ -88,10 +88,10 @@ const editor = createEditor({
 
 ```tsx
 import { PenLineIcon } from 'lucide-react';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { SlashPlugin } from '@/components/editor/slash';
-import { textInsert } from 'platejs';
+import { insertText } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -105,7 +105,7 @@ const editor = createEditor({
             keywords: ['sign'],
             label: 'Signature',
             onSelect: (_editor, tx) => {
-              textInsert(tx, 'Signed by the review team.');
+              insertText(tx, 'Signed by the review team.');
             },
           },
         ],

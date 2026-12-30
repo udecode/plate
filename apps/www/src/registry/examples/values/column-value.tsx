@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const columnValue: Value = (
+export const columnValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>Marlow R2 launch brief</hheading>
     <element type="horizontalRule">

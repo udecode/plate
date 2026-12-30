@@ -1,13 +1,17 @@
 import { isServerParser, readTree } from '#html-parser-source';
 
 import {
-  type Descendant,
-  type DocumentValue,
+  type DocumentJSON,
   type Editor,
-  valueGet,
+  facet,
+  type NodeJSON,
+  schemaFacet,
+  valueOf,
 } from '../core';
-import { withParsedIds } from '../core/element-ids';
-import { assertOptionsObject } from '../interchange/conversion-laws';
+import {
+  assertOptionsObject,
+  isLiveEditor,
+} from '../interchange/conversion-laws';
 import {
   parseHtmlDocument,
   parseHtmlSlice,
@@ -34,15 +38,6 @@ export type {
   HtmlSerializeResult,
   HtmlSliceParseResult,
 };
-
-const isEditor = (value: unknown): value is Editor =>
-  Boolean(
-    value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    '~state' in value &&
-    'state' in value
-  );
 
 /** HTML parsing, serialization, and clipboard plugin for Plate editors. */
 export const HtmlPlugin =
@@ -73,7 +68,7 @@ export function parseHtml(
   editorOrOptions?: Editor | HtmlParseOptions,
   maybeOptions?: HtmlParseOptions
 ): HtmlDocumentParseResult | HtmlSliceParseResult {
-  const editor = isEditor(editorOrOptions) ? editorOrOptions : undefined;
+  const editor = isLiveEditor(editorOrOptions) ? editorOrOptions : undefined;
   const options = editor
     ? maybeOptions
     : (editorOrOptions as HtmlParseOptions | undefined);
@@ -82,31 +77,32 @@ export function parseHtml(
     ...options,
     ...(editor
       ? {
-          compiledPlugins: editor.state.plugins,
+          compiledPlugins: editor.plugins,
           editor,
-          schema: editor.state.schema,
+          schema: facet(editor, schemaFacet),
         }
       : { compiledPlugins: resolveCompiledPlugins(options?.plugins) }),
     read: readTree,
     recovery: isServerParser,
   };
   if (options?.slice) return parseHtmlSlice(source, readOpts);
-  const result = parseHtmlDocument(source, readOpts);
-  return editor && result.ok ? withParsedIds(editor, result) : result;
+  return parseHtmlDocument(source, readOpts);
 }
 
 /** Serializes an editor, Plate document, or node list into semantic HTML. */
 export function serializeHtml(
-  source: Editor | DocumentValue | readonly Descendant[],
+  source: Editor | DocumentJSON | readonly NodeJSON[],
   options?: HtmlSerializeOptions
 ): HtmlSerializeResult {
   assertOptionsObject('HTML serialize', options, true);
-  if (isEditor(source)) {
-    return serializeDocument(options?.document ?? valueGet(source), {
+  if (isLiveEditor(source)) {
+    const hasExplicitDocument = options?.document !== undefined;
+    return serializeDocument(options?.document ?? valueOf(source), {
       ...options,
-      compiledPlugins: source.state.plugins,
+      compiledPlugins: source.plugins,
       editor: source,
-      schema: source.state.schema,
+      schema: facet(source, schemaFacet),
+      ...(hasExplicitDocument ? {} : { liveSource: source }),
     });
   }
   return serializeDocument(source, {

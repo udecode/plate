@@ -1,10 +1,10 @@
+import type { DocumentJSON } from '../../core';
+import { type DocId, type DocSummary, parseDocId } from '../types';
 import {
-  type DocumentValue,
   assertSafeValueGraph,
   cloneValue,
   getPlainText,
-} from '../../core';
-import { type DocId, type DocSummary, parseDocId } from '../types';
+} from '../value-utils.internal';
 import { isRecord } from '../values';
 import { type WorkspaceGrant, canWriteEntry } from './acl';
 import { deepFreezeDocValue, shareImmutableDocRef } from './immutable-document';
@@ -72,12 +72,12 @@ async function runAdmitHook(
 function buildUpsertEntry(
   docId: DocId,
   restInput: WorkspacePutDocumentInput,
-  inputDoc: DocumentValue | undefined,
+  inputDoc: DocumentJSON | undefined,
   existing: WorkspaceServerStorageEntry | null | undefined,
   prevSummary: DocSummary | null,
   projection?: WorkspaceProjection
 ): {
-  readonly docVal: DocumentValue | undefined;
+  readonly docVal: DocumentJSON | undefined;
   readonly entry: WorkspaceServerStorageEntry;
   readonly summary: DocSummary;
 } {
@@ -168,7 +168,7 @@ export function createServerMutations(params: {
 
   const commitUpsert = (
     docId: DocId,
-    docVal: DocumentValue | undefined,
+    docVal: DocumentJSON | undefined,
     summary: DocSummary,
     existing: WorkspaceServerStorageEntry | null | undefined,
     prevSummary: DocSummary | null
@@ -190,7 +190,7 @@ export function createServerMutations(params: {
     grant?: WorkspaceGrant
   ): Promise<{
     readonly entry: WorkspaceServerStorageEntry;
-    readonly rawDoc?: DocumentValue;
+    readonly rawDoc?: DocumentJSON;
     readonly rawSummary: DocSummary;
   } | null> => {
     assertNotDestroyed();
@@ -239,7 +239,7 @@ export function createServerMutations(params: {
   const putDocument = (
     input: WorkspacePutDocumentInput & {
       readonly grant?: WorkspaceGrant;
-      readonly value?: DocumentValue;
+      readonly value?: DocumentJSON;
     },
     grantArg?: WorkspaceGrant
   ): Promise<WorkspaceServerStorageEntry> =>
@@ -261,7 +261,7 @@ export function createServerMutations(params: {
         (!isRecord(inputDoc) || !Array.isArray(inputDoc.children))
       ) {
         throw new TypeError(
-          'putDocument document must be a DocumentValue with a children array'
+          'putDocument document must be a DocumentJSON with a children array'
         );
       }
       assertSafeValueGraph(
@@ -328,9 +328,9 @@ export function createServerMutations(params: {
 
   const createDoc = (
     input: {
-      readonly document?: DocumentValue;
+      readonly document?: DocumentJSON;
       readonly id: string;
-      readonly initialValue?: DocumentValue;
+      readonly initialValue?: DocumentJSON;
       readonly summary?: Readonly<Record<string, unknown>>;
     },
     grant?: WorkspaceGrant

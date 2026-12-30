@@ -1,7 +1,7 @@
 'use no memo';
 
 import { cn } from 'cn';
-import { valueGet } from 'platejs';
+import { valueOf } from 'platejs';
 import {
   type PageChromeConfig,
   type PageChromeDocumentLike,
@@ -171,9 +171,7 @@ export function StoryPreview({
   );
 }
 
-export function PageBreakStatic(
-  props: EditorElementProps<typeof PageBreakPlugin>
-) {
+export function PageBreakStatic(props: EditorElementProps) {
   return (
     <EditorElement
       {...props}
@@ -196,9 +194,7 @@ export function PageBreakStatic(
   );
 }
 
-export function SectionBreakStatic(
-  props: EditorElementProps<typeof BaseSectionBreakPlugin>
-) {
+export function SectionBreakStatic(props: EditorElementProps) {
   const breakType = props.element.breakType ?? 'nextPage';
 
   return (
@@ -220,28 +216,23 @@ export function SectionBreakStatic(
   );
 }
 
-export function InlineCaptionStatic(
-  props: EditorElementProps<typeof BaseInlineCaptionPlugin>
-) {
+export function InlineCaptionStatic(props: EditorElementProps) {
   const { editor, element, path } = props;
   const kind: 'equation' | 'figure' | 'listing' | 'table' = isInlineCaptionKind(
     element.captionKind
   )
     ? element.captionKind
     : 'figure';
-  const number = getCaptionNumber(valueGet(editor).children, path);
+  const number = getCaptionNumber(valueOf(editor).children, path);
   const bookmark = getCaptionBookmark(element, kind, number);
 
   return (
     <EditorElement
       {...props}
       as="p"
-      attributes={{
-        ...props.attributes,
-        'data-bookmark': bookmark,
-        'data-slot': 'inline-caption',
-        id: bookmark,
-      }}
+      data-bookmark={bookmark}
+      data-slot="inline-caption"
+      id={bookmark}
       className="my-2 text-center text-sm text-muted-foreground"
     >
       <span className="font-semibold text-foreground">
@@ -252,16 +243,24 @@ export function InlineCaptionStatic(
   );
 }
 
-export function CrossRefStatic(
-  props: EditorElementProps<typeof BaseCrossRefPlugin>
-) {
+export function CrossRefStatic(props: EditorElementProps) {
   const { editor, element } = props;
-  const target = readPageChromeIndex(valueGet(editor).children).bookmarksById[
-    element.targetId
+  const targetId = typeof element.targetId === 'string' ? element.targetId : '';
+  const target = readPageChromeIndex(valueOf(editor).children).bookmarksById[
+    targetId
   ];
-  const label = target
-    ? formatCrossRefLabel(target, element.format ?? 'label-and-number')
-    : (element.label ?? UNRESOLVED_CROSS_REF_LABEL);
+  const format =
+    element.format === 'full' ||
+    element.format === 'label-and-number' ||
+    element.format === 'page-number' ||
+    element.format === 'text'
+      ? element.format
+      : 'label-and-number';
+  const fallbackLabel =
+    typeof element.label === 'string'
+      ? element.label
+      : UNRESOLVED_CROSS_REF_LABEL;
+  const label = target ? formatCrossRefLabel(target, format) : fallbackLabel;
 
   return (
     <EditorElement
@@ -273,7 +272,7 @@ export function CrossRefStatic(
           ? 'bg-primary/15 text-foreground'
           : 'border border-dashed border-amber-500/70 bg-amber-500/10 text-amber-800 dark:text-amber-300'
       )}
-      attributes={{ ...props.attributes, 'data-slot': 'cross-ref' }}
+      data-slot="cross-ref"
     >
       {props.children}
       {target ? (
@@ -290,29 +289,22 @@ export function CrossRefStatic(
   );
 }
 
-export function TableOfCaptionsStatic(
-  props: EditorElementProps<typeof BaseTableOfCaptionsPlugin>
-) {
+export function TableOfCaptionsStatic(props: EditorElementProps) {
   const { editor, element } = props;
   const kind: 'all' | 'equation' | 'figure' | 'listing' | 'table' =
     isInlineCaptionKind(element.captionKind) ? element.captionKind : 'all';
-  const entries = readPageChromeIndex(
-    valueGet(editor).children
-  ).captions.filter(
+  const entries = readPageChromeIndex(valueOf(editor).children).captions.filter(
     (caption) => kind === 'all' || caption.captionKind === kind
   );
   const title =
-    element.title ??
-    (kind === 'all'
-      ? 'List of Figures & Tables'
-      : `List of ${INLINE_CAPTION_LABELS[kind]}s`);
+    typeof element.title === 'string'
+      ? element.title
+      : kind === 'all'
+        ? 'List of Figures & Tables'
+        : `List of ${INLINE_CAPTION_LABELS[kind]}s`;
 
   return (
-    <EditorElement
-      {...props}
-      attributes={{ ...props.attributes, 'data-slot': 'table-of-captions' }}
-      className="my-4"
-    >
+    <EditorElement {...props} data-slot="table-of-captions" className="my-4">
       <nav aria-label={title} className="rounded-lg border bg-muted/30 p-4">
         <p className="m-0 mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           {title}

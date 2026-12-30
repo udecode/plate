@@ -14,7 +14,9 @@ import {
 import {
   type ApprovalSignatureMeaning,
   type ApprovalDocumentInput,
+  type ApprovalPendingChange,
   collectDecidedAuthoredKeys,
+  collectExternalPendingChanges,
   isEditingChangeId,
   incarnationKeyOf,
   readAuthorField,
@@ -47,9 +49,12 @@ const DEFAULT_APPROVAL_MEANINGS: readonly ApprovalSignatureMeaning[] = [
 
 /** Collects actor IDs with unaccepted tracked proposals in the document to enforce separation of duties. */
 export function collectDocumentPendingProposers(
-  document: ApprovalDocumentInput
+  document: ApprovalDocumentInput,
+  pendingChanges?: readonly ApprovalPendingChange[]
 ): ReadonlySet<string> {
-  const proposers = new Set<string>();
+  const proposers = new Set<string>(
+    collectExternalPendingChanges(document, pendingChanges).allProposers
+  );
   const decidedKeys = collectDecidedAuthoredKeys(document.records);
 
   if (isRecord(document.records)) {
@@ -537,7 +542,10 @@ export async function evaluateDocumentGovernance(
     );
   }
 
-  const allPendingProposers = collectDocumentPendingProposers(input.document);
+  const allPendingProposers = collectDocumentPendingProposers(
+    input.document,
+    input.sectionOptions?.pendingChanges
+  );
   if (
     requireNoPendingSuggestions &&
     allPendingProposers.size > 0 &&

@@ -1,20 +1,19 @@
 import {
   applyPreserveCase,
-  childrenGet,
+  byId,
+  deleteRange,
   type Editor,
-  findTextMatches,
-  nodesById,
-  nodesInsert,
-  nodesRemove,
-  nodesSplit,
-  nodeText,
-  type Path,
-  pathCompare,
-  pathEquals,
-  textDelete,
-  textInsert,
+  elementOf,
+  insertText,
+  isElementNode,
+  isTextNode,
+  type NodeJSON,
+  removeNode,
+  replace,
+  span,
+  split,
+  valueOf,
 } from 'platejs';
-import { pointAtOffset } from 'platejs/ai/artifacts';
 import {
   inkCopy,
   inkSetDigitized,
@@ -23,6 +22,7 @@ import {
 } from 'platejs/labs/ink';
 
 import {
+  findWholeWordSpans,
   MAGIC_INK_COLOR,
   type MagicAction,
   type StructureTarget,
@@ -33,6 +33,9 @@ import {
   strikeWord,
   strokesNear,
 } from './magic-ink-strokes';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export {
   createInitialMagicInkValue,
@@ -116,7 +119,8 @@ export const classifyMagicMarks = (
 ): MagicAction[] => {
   const readCopy = (id: string) => inkCopy(editor, id);
   const textBlock = (id: string | undefined) => {
-    const node = nodesById(editor, id)?.node;
+    const key = id ? byId(editor, id) : null;
+    const node = key ? elementOf(editor, key)?.node : null;
     return id && (node?.type === 'paragraph' || node?.type === 'heading')
       ? { id, text: nodeText(node), type: node.type }
       : null;
@@ -222,7 +226,7 @@ export const classifyMagicMarks = (
     const offset = liveOffsetOf(gap.text, block.text, gap.offset);
     if (offset === null) continue;
     const same = splits.find(
-      (split) => split.blockId === block.id && split.offset === offset
+      (item) => item.blockId === block.id && item.offset === offset
     );
     if (same) same.markIds.push(stroke.mark.id);
     else splits.push({ blockId: block.id, markIds: [stroke.mark.id], offset });
@@ -230,11 +234,15 @@ export const classifyMagicMarks = (
 
   return [
     ...actions,
-    ...splits.map((split) => ({ ...split, kind: 'split-block' as const })),
+    ...splits.map((item) => ({ ...item, kind: 'split-block' as const })),
     ...rewrites.flatMap(({ text: fromWord, ...rewrite }) => {
-      const count = findTextMatches(childrenGet(editor), fromWord, {
-        wholeWord: true,
-      }).length;
+      let count = 0;
+      for (const entry of editor.doc.nodes(span(0, editor.doc.size()))) {
+        const node = entry[2];
+        if (isTextNode(node)) {
+          count += findWholeWordSpans(node.text, fromWord).length;
+        }
+      }
       const toWord =
         rewrite.markIds
           .map((id) => replacements[id])
@@ -311,85 +319,117 @@ export const executeMagicActions = (
   const rewrittenWords = new Set<string>();
   const summary: string[] = [];
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    const round = inkSubmitRound(tx, markIds, { status: 'pending' });
-    inkSetDigitized(tx, markIds, {
-      at: Date.now(),
-      by: 'ai',
-      ...(round ? { roundId: round.id } : {}),
-    });
-
-    // Splits run before anything shifts a path, from the last cut up, so each
-    // offset still holds and ink on a trailing half follows its words.
-    const splits = runnable
-      .filter((action) => action.kind === 'split-block')
-      .map((action) => ({
-        ...action,
-        path: nodesById(tx, action.blockId)?.path ?? [],
-      }))
-      .sort((a, b) => pathCompare(b.path, a.path) || b.offset - a.offset);
-    for (const { blockId, offset } of splits) {
-      const entry = nodesById(tx, blockId);
-      if (!entry) continue;
-      const head = nodeText(entry.node).slice(0, offset).trimEnd();
-      const anchor = pointAtOffset(entry.node, entry.path, head.length);
-      const focus = pointAtOffset(entry.node, entry.path, offset);
-      if (!anchor || !focus) continue;
-      textDelete(tx, { at: { anchor, focus } });
-      nodesSplit(tx, {
-        always: true,
-        at: anchor,
-        match: (_node: unknown, path: Path) => pathEquals(path, entry.path),
+  editor.update(
+    (tx) => {
+      const round = inkSubmitRound(tx, markIds, { status: 'pending' });
+      inkSetDigitized(tx, markIds, {
+        at: Date.now(),
+        by: 'ai',
+        ...(round ? { roundId: round.id } : {}),
       });
-      summary.push('Split');
-    }
 
-    // Blocks change shape before words do, so a rewrite also reaches new table,
-    // list and callout text.
-    for (const action of runnable) {
-      if (action.kind === 'rewrite-word' || action.kind === 'split-block') {
-        continue;
+      // Splits run before anything shifts positions, from the last cut up, so each
+      // offset still holds and ink on a trailing half follows its words.
+      const splits = runnable
+        .filter((action) => action.kind === 'split-block')
+        .map((action) => {
+          const key = byId(tx, action.blockId);
+          const blk = key ? elementOf(tx, key) : null;
+          return { ...action, at: blk?.at ?? -1 };
+        })
+        .sort((a, b) => b.at - a.at || b.offset - a.offset);
+      let splitSeq = 0;
+      for (const { blockId, offset } of splits) {
+        const key = byId(tx, blockId);
+        const entry = key ? elementOf(tx, key) : null;
+        if (!entry) continue;
+        const head = nodeText(entry.node).slice(0, offset).trimEnd();
+        const fromPos = Math.min(entry.start + head.length, entry.end);
+        const toPos = Math.min(entry.start + offset, entry.end);
+        if (toPos > fromPos) {
+          deleteRange(tx, span(fromPos, toPos, entry.root));
+        }
+        splitSeq += 1;
+        split(
+          tx,
+          { id: `${blockId}-split-${splitSeq}` },
+          span(fromPos, fromPos, entry.root)
+        );
+        summary.push('Split');
       }
-      const entry = nodesById(tx, action.blockId);
-      if (!entry) continue;
-      const { node, path: at } = entry;
-      if (action.kind === 'delete-block') {
-        if (tx.children().length <= 1) continue;
-        nodesRemove(tx, { at });
-        summary.push('1 cut');
-        continue;
-      }
-      const text = nodeText(node);
-      nodesRemove(tx, { at });
-      if (action.kind === 'to-table') {
-        nodesInsert(tx, compileTable(action.blockId, text), { at });
-        summary.push('Table');
-      } else if (action.target === 'callout') {
-        nodesInsert(tx, compileCallout(action.blockId, text), { at });
-        summary.push('Callout');
-      } else {
-        const { bullets, nodes } = compileBullets(action.blockId, text);
-        nodesInsert(tx, nodes, { at });
-        summary.push(`${bullets.length} bullets`);
-      }
-    }
 
-    for (const action of runnable) {
-      if (action.kind !== 'rewrite-word') continue;
-      const replacement = action.toWord.trim();
-      const hits = findTextMatches(tx.children(), action.fromWord, {
-        wholeWord: true,
-      });
-      for (const { anchor, focus, text } of hits.toReversed()) {
-        textDelete(tx, { at: { anchor, focus } });
-        textInsert(tx, applyPreserveCase(text, replacement), { at: anchor });
+      // Blocks change shape before words do, so a rewrite also reaches new table,
+      // list and callout text.
+      for (const action of runnable) {
+        if (action.kind === 'rewrite-word' || action.kind === 'split-block') {
+          continue;
+        }
+        const key = byId(tx, action.blockId);
+        const entry = key ? elementOf(tx, key) : null;
+        if (!entry) continue;
+        if (action.kind === 'delete-block') {
+          if (valueOf(tx).children.length <= 1) continue;
+          removeNode(tx, entry.key);
+          summary.push('1 cut');
+          continue;
+        }
+        const text = nodeText(entry.node);
+        const from = entry.at;
+        const to = entry.end + 1;
+        if (action.kind === 'to-table') {
+          replace(tx, from, to, entry.root, [
+            compileTable(action.blockId, text),
+          ]);
+          summary.push('Table');
+        } else if (action.target === 'callout') {
+          replace(tx, from, to, entry.root, [
+            compileCallout(action.blockId, text),
+          ]);
+          summary.push('Callout');
+        } else {
+          const { bullets, nodes } = compileBullets(action.blockId, text);
+          replace(tx, from, to, entry.root, nodes);
+          summary.push(`${bullets.length} bullets`);
+        }
       }
-      if (hits.length === 0) continue;
-      rewrittenWords.add(replacement);
-      summary.push(`${hits.length}× ${replacement}`);
-    }
-  });
+
+      for (const action of runnable) {
+        if (action.kind !== 'rewrite-word') continue;
+        const replacement = action.toWord.trim();
+        const hits: Array<
+          Readonly<{ from: number; root?: string; text: string; to: number }>
+        > = [];
+        for (const [, at, node] of tx.state.doc.nodes(
+          span(0, tx.state.doc.size())
+        )) {
+          if (!isTextNode(node)) continue;
+          for (const [start, end] of findWholeWordSpans(
+            node.text,
+            action.fromWord
+          )) {
+            hits.push({
+              from: at.pos + start,
+              root: at.root,
+              text: node.text.slice(start, end),
+              to: at.pos + end,
+            });
+          }
+        }
+        for (const { from, root, text, to } of hits.toReversed()) {
+          deleteRange(tx, span(from, to, root));
+          insertText(
+            tx,
+            applyPreserveCase(text, replacement),
+            span(from, from, root)
+          );
+        }
+        if (hits.length === 0) continue;
+        rewrittenWords.add(replacement);
+        summary.push(`${hits.length}× ${replacement}`);
+      }
+    },
+    { merge: false }
+  );
 
   return {
     appliedCount: summary.length,

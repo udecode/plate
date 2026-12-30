@@ -1,9 +1,4 @@
-import {
-  type ContentSlice,
-  contentSliceFromJSON,
-  type Descendant,
-  type ElementNode,
-} from '../core';
+import type { ElementNode, NodeJSON, Slice } from '../core';
 import { nanoid } from '../core/nanoid';
 import {
   arrowEndsOf,
@@ -35,16 +30,13 @@ import type {
 } from './boardMember.internal';
 
 export const withSliceContent = (
-  slice: ContentSlice,
-  content: readonly Descendant[]
-): ContentSlice =>
-  contentSliceFromJSON({
-    content,
-    openEnd: 0,
-    openStart: 0,
-    ...(slice.records ? { records: slice.records } : {}),
-    ...(slice.roots ? { roots: slice.roots } : {}),
-  });
+  slice: Slice,
+  children: readonly NodeJSON[]
+): Slice => ({
+  openEnd: 0,
+  openStart: 0,
+  value: { ...slice.value, children },
+});
 
 const BOARD_COPY_OFFSET = 24;
 
@@ -254,7 +246,7 @@ const relinked = (
   });
 
 export const withSourcePaintOrder = (
-  slice: ContentSlice,
+  slice: Slice,
   shapes: readonly ElementNode[],
   sources: readonly BoardMemberEntry[],
   drawnOf: DrawnEndsOf,
@@ -418,21 +410,21 @@ export const placeShapeCopies = (
   }));
 };
 
-type IsShape = (node: Descendant) => node is ElementNode;
+type IsShape = (node: NodeJSON) => node is ElementNode;
 
 const withShapeRoots = (
-  slice: ContentSlice,
+  slice: Slice,
   isShape: IsShape,
   map: (
     shapes: readonly ElementNode[],
     root: string
   ) => ElementNode[] | undefined
-): ContentSlice => {
-  if (!slice.roots) return slice;
+): Slice => {
+  if (!slice.value.roots) return slice;
 
   let changed = false;
   const roots = Object.fromEntries(
-    Object.entries(slice.roots).map(([name, children]) => {
+    Object.entries(slice.value.roots).map(([name, children]) => {
       const mapped =
         children.length > 0 && children.every(isShape)
           ? map(children, name)
@@ -445,11 +437,11 @@ const withShapeRoots = (
     })
   );
 
-  return changed ? contentSliceFromJSON({ ...slice, roots }) : slice;
+  return changed ? { ...slice, value: { ...slice.value, roots } } : slice;
 };
 
 export const withFreshRootShapeIds = (
-  slice: ContentSlice,
+  slice: Slice,
   isShape: IsShape,
   memberTypes: BoardMemberTypes
 ) =>
@@ -458,7 +450,7 @@ export const withFreshRootShapeIds = (
   );
 
 export const withCarriedRootSlots = (
-  slice: ContentSlice,
+  slice: Slice,
   isShape: IsShape,
   sourcesIn: (root: string) => readonly BoardMemberEntry[],
   drawnOf: DrawnEndsOf,

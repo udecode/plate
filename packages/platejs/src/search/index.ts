@@ -1,17 +1,17 @@
 import {
-  type Descendant,
+  allBlocks,
+  type DecorationEntry,
+  deleteRange,
   type Editor,
-  getNodeAt,
-  getProjectedNodeOrigin,
-  isElementNode,
-  isTextNode,
-  LockPolicyPort,
-  type Path,
+  insertText,
+  point,
   type Point,
-  nodeKey,
-  textDeleteAt,
-  textInsertAt,
-  valueGet,
+  type Reader,
+  runsIn,
+  select,
+  span,
+  stateOf,
+  type Transaction,
 } from '../core';
 
 /** Text match result pairing anchor and focus points with the matched string. */
@@ -23,13 +23,14 @@ export interface SearchMatch {
   readonly text: string;
 }
 
-/** Options controlling case sensitivity, whole-word, regex, and match limits. */
+/** Options controlling case sensitivity, whole-word, regex, root, and match limits. */
 export interface SearchOptions {
   readonly caseSensitive?: boolean;
   readonly expandCaptures?: boolean;
   readonly maxMatches?: number;
   readonly preserveCase?: boolean;
   readonly regexp?: boolean;
+  readonly root?: string;
   readonly wholeWord?: boolean;
 }
 
@@ -506,9 +507,9 @@ const toSearchLower = (text: string): string => {
   }).join('');
 };
 
-/** Finds all text matches for a query across a document node tree. */
+/** Finds all text matches for a query across an editor or state. */
 export function findTextMatches(
-  nodes: readonly Descendant[],
+  reader: Reader,
   query: string,
   options: SearchOptions = {}
 ): SearchMatch[] {
@@ -521,101 +522,63 @@ export function findTextMatches(
     compiledRegex = new RegExp(query, options.caseSensitive ? 'gu' : 'giu');
   }
   const needle = options.caseSensitive ? query : toSearchLower(query);
+  const state = stateOf(reader);
+  const blocks = allBlocks(state, options.root);
   const matches: SearchMatch[] = [];
 
-  const walk = (list: readonly Descendant[], prefix: Path) => {
-    for (let i = 0; i < list.length; i += 1) {
-      if (matches.length >= maxMatches) return;
-      const node = list[i];
-      const path = [...prefix, i];
-      if (isTextNode(node)) {
-        if (compiledRegex) {
-          compiledRegex.lastIndex = 0;
-          while (matches.length < maxMatches) {
-            const m = compiledRegex.exec(node.text);
-            if (!m) break;
-            const startOff = m.index;
-            const endOff = startOff + m[0].length;
-            if (
-              endOff > startOff &&
-              (!wholeWord || isWordBoundary(node.text, startOff, endOff))
-            ) {
-              matches.push({
-                anchor: { offset: startOff, path },
-                focus: { offset: endOff, path },
-                ...(m.length > 1 ? { groups: m.slice(1) } : {}),
-                ...(m.groups ? { namedGroups: m.groups } : {}),
-                text: m[0],
-              });
-            }
-            if (m[0].length === 0) {
-              compiledRegex.lastIndex += 1;
-              if (compiledRegex.lastIndex > node.text.length) break;
-            }
+  for (const block of blocks) {
+    if (matches.length >= maxMatches) break;
+    for (const run of runsIn(
+      state.doc,
+      span(block.start, block.end, block.root)
+    )) {
+      if (matches.length >= maxMatches) break;
+      const { from: runStart, text } = run;
+      if (compiledRegex) {
+        compiledRegex.lastIndex = 0;
+        while (matches.length < maxMatches) {
+          const m = compiledRegex.exec(text);
+          if (!m) break;
+          const startOff = m.index;
+          const endOff = startOff + m[0].length;
+          if (
+            endOff > startOff &&
+            (!wholeWord || isWordBoundary(text, startOff, endOff))
+          ) {
+            matches.push({
+              anchor: point(runStart + startOff, block.root, 1),
+              focus: point(runStart + endOff, block.root, -1),
+              ...(m.length > 1 ? { groups: m.slice(1) } : {}),
+              ...(m.groups ? { namedGroups: m.groups } : {}),
+              text: m[0],
+            });
           }
-        } else {
-          const haystack = options.caseSensitive
-            ? node.text
-            : toSearchLower(node.text);
-          let from = 0;
-          while (matches.length < maxMatches) {
-            const idx = haystack.indexOf(needle, from);
-            if (idx === -1) break;
-            const endOff = idx + needle.length;
-            if (!wholeWord || isWordBoundary(node.text, idx, endOff)) {
-              matches.push({
-                anchor: { offset: idx, path },
-                focus: { offset: endOff, path },
-                text: node.text.slice(idx, endOff),
-              });
-            }
-            from = idx + Math.max(1, needle.length);
+          if (m[0].length === 0) {
+            compiledRegex.lastIndex += 1;
+            if (compiledRegex.lastIndex > text.length) break;
           }
         }
-      } else if (isElementNode(node)) {
-        walk(node.children, path);
+      } else {
+        const haystack = options.caseSensitive ? text : toSearchLower(text);
+        let offset = 0;
+        while (matches.length < maxMatches) {
+          const idx = haystack.indexOf(needle, offset);
+          if (idx === -1) break;
+          const endOff = idx + needle.length;
+          if (!wholeWord || isWordBoundary(text, idx, endOff)) {
+            matches.push({
+              anchor: point(runStart + idx, block.root, 1),
+              focus: point(runStart + endOff, block.root, -1),
+              text: text.slice(idx, endOff),
+            });
+          }
+          offset = idx + Math.max(1, needle.length);
+        }
       }
     }
-  };
+  }
 
-  walk(nodes, []);
   return matches;
-}
-
-interface SessionWithLiveRef {
-  readonly getNodeKey?: (node: Descendant) => unknown;
-  readonly value: () => { readonly children: readonly Descendant[] };
-  readonly valueRef?: { readonly children: readonly Descendant[] };
-}
-
-function resolveAuthoritativePath(
-  editor: Editor,
-  session: SessionWithLiveRef,
-  visibleChildren: readonly Descendant[],
-  rawChildren: readonly Descendant[],
-  visiblePath: Path
-): Path | null {
-  if (visiblePath.length === 0) return null;
-  const topVisible = visibleChildren[visiblePath[0]];
-  if (!topVisible) return null;
-
-  const origin = (getProjectedNodeOrigin(topVisible) ??
-    topVisible) as Descendant;
-  const directIdx = rawChildren.indexOf(origin);
-  if (directIdx !== -1) {
-    return [directIdx, ...visiblePath.slice(1)];
-  }
-
-  const visibleKey = nodeKey(editor, topVisible);
-  if (visibleKey !== null && typeof session.getNodeKey === 'function') {
-    for (let i = 0; i < rawChildren.length; i += 1) {
-      if (session.getNodeKey(rawChildren[i]) === visibleKey) {
-        return [i, ...visiblePath.slice(1)];
-      }
-    }
-  }
-
-  return visiblePath[0] < rawChildren.length ? visiblePath : null;
 }
 
 /** Replaces every matching text occurrence in an editor and returns the replacement count. */
@@ -624,67 +587,40 @@ export function replaceAllMatches(
   query: string,
   replacement: string,
   options: SearchOptions = {},
-  activeTx?: import('../core').Transaction
+  activeTx?: Transaction
 ): number {
-  const visibleChildren = valueGet(editor).children;
-  const matches = findTextMatches(visibleChildren, query, options);
+  const matches = findTextMatches(activeTx ?? editor, query, options);
   if (matches.length === 0) return 0;
 
-  const session = editor.getSession() as unknown as SessionWithLiveRef;
-  const rawChildren = session.valueRef?.children ?? session.value().children;
-  const lockPort = editor.getPort(LockPolicyPort);
-  const resolved: Array<{
-    readonly length: number;
-    readonly offset: number;
-    readonly path: Path;
+  const edits: Array<{
+    readonly match: SearchMatch;
     readonly text: string;
   }> = [];
-
   for (const m of matches) {
-    const targetPath = resolveAuthoritativePath(
-      editor,
-      session,
-      visibleChildren,
-      rawChildren,
-      m.anchor.path
-    );
-    if (!targetPath) continue;
-    if (lockPort?.isPathLocked(targetPath, undefined)) continue;
-    const rawLeaf = getNodeAt(rawChildren, targetPath);
-    if (!rawLeaf || !isTextNode(rawLeaf)) continue;
-    const len = m.focus.offset - m.anchor.offset;
-    if (rawLeaf.text.slice(m.anchor.offset, m.anchor.offset + len) !== m.text) {
-      continue;
-    }
     const nextText = expandSearchReplacement(m, replacement, options);
     if (nextText === m.text) continue;
-    resolved.push({
-      length: len,
-      offset: m.anchor.offset,
-      path: targetPath,
-      text: nextText,
-    });
+    edits.push({ match: m, text: nextText });
   }
+  if (edits.length === 0) return 0;
 
-  if (resolved.length === 0) return 0;
-  const applyReplacements = (tx: import('../core').Transaction) => {
-    for (let i = resolved.length - 1; i >= 0; i -= 1) {
-      const item = resolved[i];
-      textDeleteAt(tx, { offset: item.offset, path: item.path }, item.length);
+  const applyReplacements = (tx: Transaction) => {
+    for (let i = edits.length - 1; i >= 0; i -= 1) {
+      const item = edits[i];
+      if (!item) continue;
+      const target = { anchor: item.match.anchor, focus: item.match.focus };
       if (item.text.length > 0) {
-        textInsertAt(tx, { offset: item.offset, path: item.path }, item.text);
+        insertText(tx, item.text, target);
+      } else {
+        deleteRange(tx, target);
       }
     }
   };
   if (activeTx) {
     applyReplacements(activeTx);
-    return resolved.length;
+    return edits.length;
   }
-  const commit = editor.tx(applyReplacements, {
-    merge: false,
-    origin: 'search:replace-all',
-  });
-  return commit ? resolved.length : 0;
+  const receipt = editor.update(applyReplacements, { merge: false });
+  return receipt ? edits.length : 0;
 }
 
 /** Immutable search query bundled with its matching options. */
@@ -701,49 +637,49 @@ export function compileSearchQuery(
   return Object.freeze({ options: { ...options }, query });
 }
 
-/** Matches a plain or compiled search query against a document node list. */
+/** Matches a plain or compiled search query against an editor or state. */
 export function matchNodes(
-  nodes: readonly Descendant[],
+  reader: Reader,
   query: CompiledSearchQuery | string,
   options?: SearchOptions
 ): readonly SearchMatch[] {
   const q = typeof query === 'string' ? query : query.query;
   const opts = typeof query === 'string' ? options : query.options;
-  return findTextMatches(nodes, q, opts);
+  return findTextMatches(reader, q, opts);
 }
 
 /** Creates a stateful cursor for stepping forward and backward through search matches. */
 export function createSearchCursor(
-  nodes: readonly Descendant[],
+  reader: Reader,
   query: CompiledSearchQuery | string,
   options?: SearchOptions
 ) {
-  const matches = matchNodes(nodes, query, options);
+  const matches = matchNodes(reader, query, options);
   let index = -1;
   return {
     current: (): SearchMatch | null =>
-      index >= 0 && index < matches.length ? matches[index] : null,
+      index >= 0 && index < matches.length ? (matches[index] ?? null) : null,
     matches: () => matches,
     next: (): SearchMatch | null => {
       if (matches.length === 0) return null;
       index = (index + 1) % matches.length;
-      return matches[index];
+      return matches[index] ?? null;
     },
     previous: (): SearchMatch | null => {
       if (matches.length === 0) return null;
       index = index <= 0 ? matches.length - 1 : index - 1;
-      return matches[index];
+      return matches[index] ?? null;
     },
   };
 }
 
 /** Moves the editor selection to reveal a specific search match. */
 export function revealSearchMatch(editor: Editor, match: SearchMatch): void {
-  editor.tx(
+  editor.update(
     (tx) => {
-      tx.setSelection({ anchor: match.anchor, focus: match.focus });
+      select(tx, { anchor: match.anchor, focus: match.focus });
     },
-    { merge: false, origin: 'search:reveal', save: false }
+    { merge: false, save: false }
   );
 }
 
@@ -758,9 +694,7 @@ export function createSearchController(editor: Editor) {
     for (const l of [...listeners]) l();
   };
   const recompute = () => {
-    matches = query
-      ? findTextMatches(valueGet(editor).children, query, options)
-      : [];
+    matches = query ? findTextMatches(editor, query, options) : [];
     if (matches.length === 0) activeIndex = -1;
     else if (activeIndex < 0 || activeIndex >= matches.length) activeIndex = 0;
     notify();
@@ -777,6 +711,7 @@ export function createSearchController(editor: Editor) {
       if (matches.length === 0) return null;
       activeIndex = (activeIndex + 1) % matches.length;
       const m = matches[activeIndex];
+      if (!m) return null;
       revealSearchMatch(editor, m);
       notify();
       return m;
@@ -785,6 +720,7 @@ export function createSearchController(editor: Editor) {
       if (matches.length === 0) return null;
       activeIndex = activeIndex <= 0 ? matches.length - 1 : activeIndex - 1;
       const m = matches[activeIndex];
+      if (!m) return null;
       revealSearchMatch(editor, m);
       notify();
       return m;
@@ -803,24 +739,23 @@ export function createSearchController(editor: Editor) {
   };
 }
 
-/** Creates a decoration source highlighting search matches from a search controller. */
+/** Creates a decoration entry highlighting search matches from a search controller. */
 export function createSearchDecorationSource(
   controller: ReturnType<typeof createSearchController>,
-  id = 'search-matches'
-) {
-  const getDecorations = () => {
-    const { activeIndex, matches } = controller.getSnapshot();
-    return matches.map((m, i) => ({
-      active: i === activeIndex,
-      anchor: m.anchor,
-      focus: m.focus,
-    }));
+  pluginKey = 'search-matches'
+): DecorationEntry {
+  const entry: DecorationEntry = {
+    decorate: () => {
+      const { activeIndex, matches } = controller.getSnapshot();
+      return matches.map((m, i) => ({
+        highlight: i === activeIndex ? 'find-active' : 'find',
+        key: `${pluginKey}:${i}`,
+        kind: 'find' as const,
+        range: { anchor: m.anchor, focus: m.focus },
+      }));
+    },
+    observe: ({ refresh }) => controller.subscribe(refresh),
+    pluginKey,
   };
-  return Object.freeze({
-    getDecorations,
-    id,
-    observe: ({ refresh }: { readonly refresh: (arg?: unknown) => void }) =>
-      controller.subscribe(() => refresh({ nodeKeys: 'all' })),
-    read: getDecorations,
-  });
+  return Object.freeze(entry);
 }

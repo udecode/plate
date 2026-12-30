@@ -3,27 +3,24 @@
 import { cn } from 'cn';
 import { LinkIcon } from 'lucide-react';
 import {
-  isTextNode,
-  focusEditor,
-  nodesAbove,
-  nodesFind,
-  pointsAfter,
-  rangesGet,
-  scrollEditorIntoView,
-  selectionCollapse,
-  selectionGet,
-  selectionIsExpanded,
-  selectionSet,
-  textString,
-  valueReplace,
-} from 'platejs';
-import {
-  EditorRoot,
-  LinkPlugin,
-  useCreateEditor,
+  ends,
+  findAbove,
+  hasEdits,
+  isCollapsed,
   linkParseDraft,
+  LinkPlugin,
   linkUpsert,
-} from 'platejs/react';
+  point,
+  rangeOf,
+  rootsReplace,
+  runsIn,
+  select,
+  selectionOf,
+  span,
+  textOf,
+} from 'platejs';
+import { focusEditor, scrollEditorIntoView } from 'platejs/dom';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -56,23 +53,30 @@ export default function InactiveSelectionDemo() {
   });
   const parsed = linkParseDraft(editor, draft?.url ?? '');
 
-  const selectedLink = () => {
-    const selection = selectionGet(editor);
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) setEdited(true);
+      }),
+    [editor]
+  );
 
-    return selection
-      ? nodesAbove(editor, { at: selection, type: LinkPlugin })
-      : undefined;
+  const selectedLink = () => {
+    const range = rangeOf(selectionOf(editor));
+
+    return range ? findAbove(editor, LinkPlugin.key, range.focus) : null;
   };
 
   const selectLinkTarget = () => {
     const link = selectedLink();
 
     if (link) {
-      const range = rangesGet(editor, link[1]);
-
-      if (range && !editor.state.readOnly) {
+      if (!editor.readOnly) {
         editor.update((tx) => {
-          selectionSet(tx, range);
+          select(tx, {
+            anchor: point(link.start, link.root),
+            focus: point(link.end, link.root),
+          });
         });
       }
 
@@ -80,55 +84,60 @@ export default function InactiveSelectionDemo() {
     }
 
     const { phrase } = suggestedLink;
-    const entry = nodesFind(editor, {
-      at: [],
-      match: (node) => isTextNode(node) && node.text.includes(phrase),
-    });
+    let found: { from: number; to: number } | null = null;
+    for (const run of runsIn(editor.doc, span(0, editor.doc.size()))) {
+      const idx = run.text.indexOf(phrase);
+      if (idx !== -1) {
+        found = { from: run.from + idx, to: run.from + idx + phrase.length };
+        break;
+      }
+    }
 
-    if (!entry || !isTextNode(entry[0])) return;
+    if (!found) return;
 
-    const [{ text }, path] = entry;
-    const start = text.indexOf(phrase);
-
-    if (!editor.state.readOnly) {
+    if (!editor.readOnly) {
+      const target = found;
       editor.update((tx) => {
-        selectionSet(tx, {
-          anchor: { offset: start, path },
-          focus: { offset: start + phrase.length, path },
+        select(tx, {
+          anchor: point(target.from),
+          focus: point(target.to),
         });
       });
     }
   };
 
   const openDraft = () => {
-    const suggested = !selectionIsExpanded(editor);
+    const initialRange = rangeOf(selectionOf(editor));
+    const suggested = !initialRange || isCollapsed(initialRange);
 
     if (suggested) selectLinkTarget();
     // The selection is painted only when the editor itself loses focus to a
     // marked control, so focus it before the URL field takes over.
     focusEditor(editor);
 
-    const selection = selectionGet(editor);
+    const range = rangeOf(selectionOf(editor));
 
-    if (selection) {
-      scrollEditorIntoView(editor, selection.focus, {
-        scrollMode: 'if-needed',
-      });
+    if (range) {
+      void scrollEditorIntoView(editor, range.focus);
     }
-    const linkUrl = selectedLink()?.[0].url;
+    const linkUrl = selectedLink()?.node.url;
 
     setDraft({
-      phrase: selection ? textString(editor, selection) : '',
+      phrase: range ? textOf(editor, range) : '',
       suggested,
       url: typeof linkUrl === 'string' ? linkUrl : suggestedLink.url,
     });
   };
 
   const cancelDraft = () => {
-    if (draft?.suggested && !editor.state.readOnly) {
-      editor.update((tx) => {
-        selectionCollapse(tx, { edge: 'end' });
-      });
+    if (draft?.suggested && !editor.readOnly) {
+      const range = rangeOf(selectionOf(editor));
+      if (range) {
+        const { to, root } = ends(range);
+        editor.update((tx) => {
+          select(tx, point(to, root));
+        });
+      }
     }
     focusEditor(editor);
   };
@@ -141,25 +150,22 @@ export default function InactiveSelectionDemo() {
     editor.update((tx) => {
       linkUpsert(tx, { url: parsed.url });
 
-      const selection = tx.selection();
-      const link =
-        selection && nodesAbove(tx, { at: selection, type: LinkPlugin });
-      const after = link && pointsAfter(tx, link[1]);
-
-      if (after) selectionSet(tx, after);
+      const range = rangeOf(selectionOf(tx));
+      const link = range && findAbove(tx, LinkPlugin.key, range.focus);
+      if (link) select(tx, point(link.end + 1, link.root));
     });
     focusEditor(editor);
   };
 
   const reset = () => {
     editor.update((tx) => {
-      valueReplace(tx, { children: inactiveSelectionValue });
+      rootsReplace(tx, undefined, inactiveSelectionValue);
     });
     setEdited(false);
   };
 
   return (
-    <EditorRoot editor={editor} onValueChange={() => setEdited(true)}>
+    <EditorRoot editor={editor}>
       <EditorFrame data-inactive-selection-demo="">
         <div
           className="@container shrink-0 border-b bg-muted/30"

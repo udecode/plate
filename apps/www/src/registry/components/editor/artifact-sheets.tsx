@@ -1,8 +1,8 @@
 'use client';
 
 import { BracesIcon, QuoteIcon, TableIcon, Trash2Icon } from 'lucide-react';
-import type { EditorApplicationSchema, PluginReference, Value } from 'platejs';
-import { valueGet, getPluginStore } from 'platejs';
+import type { NodeJSON, Plugin } from 'platejs';
+import { getPluginStore, valueOf } from 'platejs';
 import {
   createMemoryDatabaseStore,
   type DatabaseAutofillAdapter,
@@ -39,6 +39,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 
+import type { EditorApplicationSchema } from './agent-workspace-types';
 import {
   ARTIFACT_HEADER_BUTTON,
   ARTIFACT_MODALITY_PADDING,
@@ -54,7 +55,6 @@ import {
   type SheetRecordsEditor,
   type SheetDatabaseState,
   seedSheetDatabaseRecords,
-  sheetDatabaseRecordSet,
   writeSheetDatabaseState,
 } from './artifact-sheets-plugin';
 import { BasicBlocksKit } from './basic-blocks';
@@ -64,7 +64,6 @@ import { canAutofill, useDatabaseAutofill } from './database-autofill';
 import { DatabaseRowProperties } from './database-row-properties';
 import { PlateAiIcon } from './plate-ai-icon';
 import { LedgerTableKit } from './records';
-import { renderUnknownElement } from './unknown-element';
 
 const SheetsContext = React.createContext<{
   openPage: (databaseId: string, rowId: string) => void;
@@ -160,7 +159,7 @@ function useSheetDatabase(databaseId: string): DatabaseData {
   const { openPage, syncEnabled } = React.useContext(SheetsContext);
   const state = useEditorSelector(
     (current) => readSheetDatabaseFromEditor(current, databaseId),
-    { dependsOn: { recordSet: sheetDatabaseRecordSet }, equalityFn: sameState }
+    { dependsOn: 'document', equalityFn: sameState }
   );
   const edit = React.useMemo(
     () => createSheetDatabaseEdit(editor, databaseId),
@@ -202,7 +201,7 @@ function useSheetDatabaseList(): readonly DatabaseSummary[] {
         : [];
     },
     {
-      dependsOn: { recordSet: sheetDatabaseRecordSet },
+      dependsOn: 'document',
       equalityFn: (next, previous) =>
         JSON.stringify(next) === JSON.stringify(previous),
     }
@@ -222,7 +221,6 @@ export const ArtifactSheetsKit = [
   DatabasePlugin.configure({ initialState: sheetDatabaseInitialState }),
   nodeView({
     component: DatabaseElement,
-    hydrate: 'eager',
     type: DatabasePlugin.key,
   }),
   BaseSheetDatabasePlugin,
@@ -255,7 +253,7 @@ function RowPeekDrawer({
   const editor = useEditor();
   const state = useEditorSelector(
     (current) => readSheetDatabaseFromEditor(current, databaseId),
-    { dependsOn: { recordSet: sheetDatabaseRecordSet }, equalityFn: sameState }
+    { dependsOn: 'document', equalityFn: sameState }
   );
   const data = useSheetDatabase(databaseId);
   const edit = data.status === 'ready' ? data.edit : null;
@@ -532,7 +530,7 @@ function SeedLocalSheet({ enabled }: { enabled: boolean }) {
 
 // A synced client starts blank and takes the room snapshot, so its local
 // value never races or duplicates the server's seeded ledger and database.
-const SYNCED_PLACEHOLDER_SHEET_DOC: Value = [
+const SYNCED_PLACEHOLDER_SHEET_DOC: readonly NodeJSON[] = [
   { children: [{ text: '' }], type: 'paragraph' },
 ];
 
@@ -559,7 +557,7 @@ function SheetsShell({
 }>) {
   const hasSheetContent = useEditorSelector(
     (current) =>
-      valueGet(current).children.some(
+      valueOf(current).children.some(
         (node) =>
           'type' in node && (node.type === 'table' || node.type === 'database')
       ),
@@ -609,9 +607,9 @@ export function ArtifactSheetsWorkspace({
 }: {
   aiAutofill?: DatabaseAutofillAdapter;
   className?: string;
-  initialDocument?: Value;
+  initialDocument?: readonly NodeJSON[];
   onQuoteToChat?: (text: string) => void;
-  plugins?: readonly PluginReference[];
+  plugins?: readonly Plugin[];
   schema?: EditorApplicationSchema;
   syncEnabled?: boolean;
   syncStatusSlot?: React.ReactNode;
@@ -664,7 +662,7 @@ export function ArtifactSheetsWorkspace({
 
   return (
     <SheetsContext value={context}>
-      <EditorRoot editor={editor} unknownWidget={renderUnknownElement}>
+      <EditorRoot editor={editor}>
         <SheetsShell
           className={className}
           headerActions={headerActions}

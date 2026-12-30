@@ -1,16 +1,14 @@
 import {
-  childrenGet,
-  type Descendant,
   type Editor,
+  editorOf,
   type ElementNode,
   isElementNode,
-  type Path,
+  type NodeJSON,
+  type NodeKey,
   pluginOptions,
+  span,
   type Transaction,
-  valueGet,
 } from '../../core';
-import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import { getTxDraft, TX_SURFACE_EDITOR } from '../../core/tx-internal';
 
 /** Controls how footnote references and definitions derive their displayed label. */
 export type FootnoteNumbering = 'document' | 'literal' | 'page';
@@ -24,7 +22,7 @@ export type FootnoteNumberingFormat =
   | 'upper-alpha'
   | 'upper-roman';
 
-/** Configurable plugin store state for `BaseFootnotePlugin`. */
+/** Configurable plugin store state for `FootnotePlugin`. */
 export type FootnotePluginState = {
   numbering: FootnoteNumbering;
   numberingFormat: FootnoteNumberingFormat;
@@ -185,77 +183,77 @@ export function nextFootnoteRef(used: ReadonlySet<string>): string {
   return String(n);
 }
 
-export const resolveFootnoteTxEditor = (tx: Transaction): Editor | undefined =>
-  (tx as unknown as Record<symbol, Editor | undefined>)[TX_SURFACE_EDITOR] ??
-  (getTxDraft(tx)?.params.editor as Editor | undefined);
+export function isTx(target: Editor | Transaction): target is Transaction {
+  return 'step' in target && 'start' in target;
+}
 
-export function collectFootnoteIndexFromNodes(
-  nodes: readonly Descendant[],
-  editor?: Editor,
-  includeDeleted = false
-): {
-  used: Set<string>;
-  readonly definitions: Array<readonly [FootnoteDefinitionElement, Path]>;
-  readonly orderedRefs: string[];
-  readonly references: Array<readonly [FootnoteElement, Path]>;
-} {
-  const definitions: Array<readonly [FootnoteDefinitionElement, Path]> = [];
-  const references: Array<readonly [FootnoteElement, Path]> = [];
+/** Indexed footnote reference or definition entry with its assigned ordinal. */
+export interface FootnoteIndexEntry<T extends ElementNode> {
+  readonly key: NodeKey;
+  readonly node: T;
+  readonly pos: number;
+  readonly root?: string;
+}
+
+/** Document-wide index of ordered footnote references, definitions, and lookup maps. */
+export interface FootnoteIndex {
+  readonly definitions: ReadonlyArray<
+    FootnoteIndexEntry<FootnoteDefinitionElement>
+  >;
+  readonly orderedRefs: readonly string[];
+  readonly references: ReadonlyArray<FootnoteIndexEntry<FootnoteElement>>;
+  readonly used: Set<string>;
+}
+
+export function collectFootnoteIndex(
+  target: Editor | Transaction,
+  root?: string
+): FootnoteIndex {
+  const editor = editorOf(target);
+  const referenceType =
+    pluginOptions<{ readonly type?: string }>(editor, 'footnote')?.type ??
+    'footnoteReference';
+  const definitions: Array<FootnoteIndexEntry<FootnoteDefinitionElement>> = [];
+  const references: Array<FootnoteIndexEntry<FootnoteElement>> = [];
   const orderedRefs: string[] = [];
   const used = new Set<string>();
   const seenRefs = new Set<string>();
-  const records =
-    editor &&
-    (EDITOR_INTERNALS.get(editor)?.getActiveTransaction?.()?.getValue()
-      .records ??
-      valueGet(editor).records);
-  const verdicts = Object.values(records?.['authored-verdicts'] ?? {});
 
-  const referenceType =
-    (editor &&
-      pluginOptions<{ readonly type?: string }>(editor, 'footnote')?.type) ??
-    'footnoteReference';
-  const walk = (list: readonly Descendant[], prefix: Path) => {
-    for (let i = 0; i < list.length; i += 1) {
-      const node = list[i];
+  const { doc } = target.state;
+  const normRoot = root === 'main' ? undefined : root;
+  const size = doc.size(normRoot);
+  if (size > 0) {
+    for (const [key, at, node] of doc.nodes(span(0, size, normRoot))) {
       if (!isElementNode(node)) continue;
-      const path = [...prefix, i];
-      const key = extractFootnoteRef(node);
-      if (key) used.add(key);
-      if (
-        !includeDeleted &&
-        Array.isArray(node.authored) &&
-        node.authored.some(
-          (mark) =>
-            mark.kind === 'delete' &&
-            !verdicts.some(
-              (v) => v.change === mark.change && v.verdict === 'reject'
-            )
-        )
-      ) {
-        walk(node.children, path);
-        continue;
-      }
+      const ref = extractFootnoteRef(node);
+      if (ref) used.add(ref);
       if (
         node.type === referenceType ||
         (referenceType === 'footnoteReference' && node.type === 'footnote')
       ) {
-        references.push([node as FootnoteElement, path]);
-        const ref = extractFootnoteRef(node);
+        references.push({
+          key,
+          node: node as FootnoteElement,
+          pos: at.pos,
+          ...(normRoot !== undefined ? { root: normRoot } : {}),
+        });
         if (ref && !seenRefs.has(ref)) {
           seenRefs.add(ref);
           orderedRefs.push(ref);
         }
       } else if (isFootnoteDefinitionType(node.type)) {
-        definitions.push([node as FootnoteDefinitionElement, path]);
+        definitions.push({
+          key,
+          node: node as FootnoteDefinitionElement,
+          pos: at.pos,
+          ...(normRoot !== undefined ? { root: normRoot } : {}),
+        });
       }
-      walk(node.children, path);
     }
-  };
+  }
 
-  walk(nodes, []);
-  for (const [def] of definitions) {
-    const ref = extractFootnoteRef(def);
+  for (const def of definitions) {
+    const ref = extractFootnoteRef(def.node);
     if (ref && !seenRefs.has(ref)) {
       seenRefs.add(ref);
       orderedRefs.push(ref);
@@ -265,13 +263,24 @@ export function collectFootnoteIndexFromNodes(
   return { definitions, orderedRefs, references, used };
 }
 
-export function collectFootnoteIndex(
-  editor: Editor,
-  root?: string
-): {
-  readonly definitions: Array<readonly [FootnoteDefinitionElement, Path]>;
-  readonly orderedRefs: string[];
-  readonly references: Array<readonly [FootnoteElement, Path]>;
-} {
-  return collectFootnoteIndexFromNodes(childrenGet(editor, root), editor);
+export function collectFootnoteRefsFromNodes(
+  nodes: readonly NodeJSON[],
+  referenceType = 'footnoteReference'
+): Set<string> {
+  const refs = new Set<string>();
+  const walk = (list: readonly NodeJSON[]) => {
+    for (const node of list) {
+      if (!isElementNode(node)) continue;
+      if (
+        node.type === referenceType ||
+        (referenceType === 'footnoteReference' && node.type === 'footnote')
+      ) {
+        const ref = extractFootnoteRef(node);
+        if (ref) refs.add(ref);
+      }
+      if (node.children.length > 0) walk(node.children);
+    }
+  };
+  walk(nodes);
+  return refs;
 }

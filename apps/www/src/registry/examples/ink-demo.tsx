@@ -202,6 +202,14 @@ function InkDemoEditor({
   const reflowLabel = reflow.playing ? 'Pause auto-reflow' : 'Play auto-reflow';
   const chatLabel = chat.open ? 'Close agent chat' : 'Open agent chat';
 
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (receipt.before.doc !== receipt.after.doc) persistInkDemo(editor);
+      }),
+    [editor]
+  );
+
   return (
     <div
       className="flex h-full flex-col bg-background"
@@ -209,10 +217,7 @@ function InkDemoEditor({
       ref={rootRef}
     >
       <UserDirectoryProvider initialUsers={USERS}>
-        <EditorRoot
-          editor={editor}
-          onValueChange={() => persistInkDemo(editor)}
-        >
+        <EditorRoot editor={editor}>
           <InkDemoSetup
             onSeeded={reflow.markSeeded}
             onSend={chat.send}

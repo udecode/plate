@@ -1,4 +1,4 @@
-import { nodeText, nodesById } from 'platejs';
+import { byId, isElementNode, type NodeJSON, nodeOf } from 'platejs';
 import {
   type AIVisibilityLens,
   createEditorAgent,
@@ -58,6 +58,9 @@ import {
   promptForModel,
 } from '@/registry/components/editor/workspace-ai-formatting';
 import type { WorkspaceAiDrawerSession } from '@/registry/components/editor/workspace-ai-session';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export async function planTask(
   task: ScheduledAiTask,
@@ -260,8 +263,9 @@ export async function executeWorkspaceAiTurn(
   );
   const quotedBlocks = target
     ? mentionRefs(prompt, 'block:').flatMap((blockId) => {
-        const entry = nodesById(target, blockId);
-        const text = entry ? nodeText(entry.node).trim() : '';
+        const key = byId(target, blockId);
+        const node = key ? nodeOf(target, key) : null;
+        const text = node ? nodeText(node).trim() : '';
 
         return text ? [`- [${blockId}] ${clip(text, 600)}`] : [];
       })

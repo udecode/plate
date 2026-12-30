@@ -1,4 +1,4 @@
-import type { Editor, ElementNode, Path } from 'platejs';
+import type { Editor, ElementNode } from 'platejs';
 import {
   type AIVisibilityLens,
   readAISelectionExcerpt as readPlateAISelectionExcerpt,
@@ -206,7 +206,7 @@ export const resolveAIVisibleView = (editor: Editor): Editor | null =>
  */
 export const serializeAIVisibleMarkdown = (
   editor: Editor,
-  entries: Iterable<readonly [ElementNode, Path]>
+  entries: Iterable<readonly [ElementNode, number[]]>
 ): string => serializePlateAIVisibleMarkdown(editor, entries, aiVisibilityLens);
 
 /**

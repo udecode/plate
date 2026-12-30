@@ -36,7 +36,7 @@ docs:
 将套件加入插件列表：
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { ColumnKit } from '@/components/editor/column';
 
 const editor = createEditor({
@@ -65,7 +65,7 @@ npm install platejs
 
 ```tsx
 import { ColumnGroupPlugin } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -81,16 +81,17 @@ const editor = createEditor({
 
 ```tsx
 import { ColumnGroupPlugin, ColumnItemPlugin } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { ColumnGroupElement, ColumnElement } from '@/components/editor/column';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     ColumnGroupPlugin,
-        nodeView({ component: ColumnGroupElement, hydrate: 'eager', type: ColumnGroupPlugin.key }),
-        ColumnItemPlugin,
-        nodeView({ component: ColumnElement, hydrate: 'eager', type: ColumnItemPlugin.key })
+    nodeView({ component: ColumnGroupElement, type: ColumnGroupPlugin.key }),
+    ColumnItemPlugin,
+    nodeView({ component: ColumnElement, type: ColumnItemPlugin.key }),
     ],
 });
 ```
@@ -102,14 +103,15 @@ const editor = createEditor({
 添加一个直接调用 `ColumnGroupPlugin` 的结构化操作。仅在选中一个位于分栏外的符合条件的区块时启用。
 
 ```tsx
+import { Columns3Icon } from 'lucide-react';
 import { ColumnGroupPlugin, columnGroupToggle, hasPlugin } from 'platejs';
 
 const turnIntoItem = {
   icon: <Columns3Icon />,
-  label: '3栏布局',
+  label: '3 columns',
   value: 'action_three_columns',
   onSelect: () => {
-    if (!hasPlugin(editor, ColumnGroupPlugin) || editor.state.readOnly) return;
+    if (!hasPlugin(editor, ColumnGroupPlugin) || editor.readOnly) return;
 
     columnGroupToggle(editor, { columns: 3 });
   },
@@ -151,18 +153,39 @@ const turnIntoItem = {
 分栏组插件负责组操作，分栏项插件负责项操作：
 
 ```tsx
-columnGroupInsert(editor, { columns: 3 }, { select: true });
-columnGroupUpsert(editor, { columns: 2 }, { select: true });
-columnGroupSetColumns(editor, { at: columnGroupPath, widths: [1, 2] });
-columnGroupResizeColumns(editor, {
-  columns: [leftColumnKey, rightColumnKey],
-  widths: [1.5, 0.5],
-});
-columnGroupInsertColumn(editor, { at: columnPath, side: 'after' });
-columnGroupRemoveColumn(editor, { at: columnPath });
-columnGroupUnwrap(editor, { at: columnGroupPath });
-columnGroupToggle(editor, { columns: 2 });
-columnItemSelectAll(editor);
+import {
+  columnGroupInsert,
+  columnGroupInsertColumn,
+  columnGroupRemoveColumn,
+  columnGroupResizeColumns,
+  columnGroupSetColumns,
+  columnGroupToggle,
+  columnGroupUnwrap,
+  columnGroupUpsert,
+  columnItemSelectAll,
+  type NodeKey,
+  type Point,
+} from 'platejs';
+
+export function manageColumns(
+  columnGroupKey: NodeKey,
+  columnKey: NodeKey,
+  leftColumnKey: NodeKey,
+  rightColumnKey: NodeKey
+) {
+  columnGroupInsert(editor, { columns: 3 }, { select: true });
+  columnGroupUpsert(editor, { columns: 2 }, { select: true });
+  columnGroupSetColumns(editor, { at: columnGroupKey, widths: [1, 2] });
+  columnGroupResizeColumns(editor, {
+    columns: [leftColumnKey, rightColumnKey],
+    widths: [1.5, 0.5],
+  });
+  columnGroupInsertColumn(editor, { at: columnKey, side: 'after' });
+  columnGroupRemoveColumn(editor, { at: columnKey });
+  columnGroupUnwrap(editor, { at: columnGroupKey });
+  columnGroupToggle(editor, { columns: 2 });
+  columnItemSelectAll(editor);
+}
 ```
 
 组命令也可通过 `platejs/column` 导出的 `columnGroup*` 辅助函数（如 `columnGroupInsert`、`columnGroupSetColumns`）调用；项命令通过 `columnItemInsert` 和 `columnItemSelectAll` 调用。
@@ -181,5 +204,5 @@ columnItemSelectAll(editor);
 
 当某栏仅包含一个空白普通段落时，在段落开头按 Backspace 会移除该栏（两栏组会自动展开），并让位给标题、列表、缩进段落以及提及等行内内容。
 
-`ColumnGroupPlugin` 还通过 `transferAccept` 构建侧边放置，因此
-`transferMove(editor, { nodes, to: { key, side: 'end' } })` 会把区块放到顶层区块旁的新分栏组中，或作为新的一栏放到分栏内区块旁，最多五栏。新加的一栏取分栏组的平均 flex 权重，无需重写其他同级分栏宽度。参见[在区块旁构建](/cn/docs/dnd#在区块旁构建)。
+`ColumnGroupPlugin` 还通过 `insertSlice` 构建侧边放置，因此
+`replace(editor, { nodes, to: { key, side: 'end' } })` 会把区块放到顶层区块旁的新分栏组中，或作为新的一栏放到分栏内区块旁，最多五栏。新加的一栏取分栏组的平均 flex 权重，无需重写其他同级分栏宽度。参见[在区块旁构建](/cn/docs/dnd#在区块旁构建)。

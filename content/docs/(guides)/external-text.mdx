@@ -12,12 +12,19 @@ Import `externalText` from `platejs/react/external-text` and pass `features={[ex
 The block's compiled schema must be a non-void, non-inline, non-atomic text-only block with `min: 1`:
 
 ```ts
-import { schemaContribution } from 'platejs';
-import { definePlugin, schema } from 'platejs/react';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const SourcePlugin = definePlugin({ key: 'source', build() { return [schemaContribution({
-    element: { content: schema.content.text({ min: 1 }) },
-  }, 'source')]; } });
+const SourcePlugin = definePlugin({
+  key: 'source',
+  build: () => [
+    schemaContribution(
+      {
+        element: { content: 'text*' },
+      },
+      'source'
+    ),
+  ],
+});
 ```
 
 Newlines stay in the block's Text. Whole-Text properties survive offset edits. The adapter mounts whenever the live block holds a single Text leaf outside Suggesting mode and has no pending authored changes (or in authored previews, where it mounts read-only). When the live block holds multiple Text leaves (including partial marks that split the text), has pending authored changes, or enters Suggesting mode, `slots.externalText` falls back to native Plate rendering through `fallback` (or unwrapped native children when `fallback` is omitted) and remounts the adapter once the block returns to a single Text leaf. Invalid block schemas fail before mounting an adapter.
@@ -27,20 +34,32 @@ Newlines stay in the block's Text. Whole-Text properties survive offset edits. T
 Implement the `ExternalTextAdapter` interface from `platejs/react` in your application and pass that `adapter` to the element slot. Keep its identity stable across renders and install the configured plugin in the editor. The following example assumes that adapter implementation.
 
 ```tsx
-import type { EditorElementProps, ExternalTextAdapter } from 'platejs/react';
-import { nodeView, withReactExtensions } from 'platejs/react';
+import { definePlugin } from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
+  type ExternalTextAdapter,
+  nodeView,
+} from 'platejs/react';
 
 declare const adapter: ExternalTextAdapter;
 
-const ExternalSourcePlugin = withReactExtensions(SourcePlugin, () => [nodeView({ component: ({ attributes, slots }: EditorElementProps) => (
-    <pre {...attributes}>
-      {slots.externalText({
-        adapter,
-        ariaLabel: 'Source text',
-        fallback: (children) => <code>{children}</code>,
-      })}
-    </pre>
-  ), hydrate: 'eager', type: SourcePlugin.key })]);
+const ExternalSourcePlugin = definePlugin({
+  key: 'externalSource',
+  build: () => [
+    nodeView({
+      component: (props: EditorElementProps) => {
+        void adapter;
+        return (
+          <EditorElement as="pre" {...props}>
+            <code>{props.children}</code>
+          </EditorElement>
+        );
+      },
+      type: 'source',
+    }),
+  ],
+});
 ```
 
 Choose one projection per element. In the external branch, do not read `children` or call `slots.children()`. Plate mounts a labelled, noneditable host with no hidden duplicate of the canonical text, and passes live native children into `fallback` only when the block falls back or renders in `EditorStatic`.

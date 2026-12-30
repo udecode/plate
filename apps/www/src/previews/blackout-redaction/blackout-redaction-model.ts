@@ -1,26 +1,23 @@
 import {
+  blockOf,
+  byId,
   definePlugin,
-  type Descendant,
+  type DocumentJSON,
   type Editor,
-  type EditorDocumentValue,
+  elementOf,
   type ElementNode,
-  historySnapshot,
+  historyOf,
   htmlRule,
   isElementNode,
   isTextNode,
   markSchema,
-  nodeAt,
-  nodesById,
-  nodesSet,
-  nodesUnset,
-  nodeText,
-  nodeTexts,
-  type Path,
-  property,
-  undo,
-  valueGet,
+  type NodeJSON,
+  type Point,
+  runsIn,
+  setMark,
+  span as makeSpan,
+  type TextNode,
 } from 'platejs';
-import { pointAtOffset } from 'platejs/ai/artifacts';
 import {
   type InkCopy,
   type InkMark,
@@ -28,6 +25,18 @@ import {
   inkRemove,
 } from 'platejs/labs/ink';
 import { defineLens } from 'platejs/labs/lens';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const textLeaves = (node: NodeJSON, out: TextNode[] = []): TextNode[] => {
+  if (isTextNode(node)) {
+    out.push(node);
+  } else if (isElementNode(node)) {
+    for (const child of node.children) textLeaves(child, out);
+  }
+  return out;
+};
 
 const REDACTION_MARK = 'redacted';
 const REDACTION_SENTINEL = 'REDACTED';
@@ -48,7 +57,7 @@ export type BlackoutSpan = Readonly<{
 }>;
 
 export type ClientProjection = Readonly<{
-  document: EditorDocumentValue;
+  document: DocumentJSON;
   droppedBlockCount: number;
   redactedSpanCount: number;
 }>;
@@ -56,10 +65,7 @@ export type ClientProjection = Readonly<{
 export const RedactionPlugin = definePlugin({
   key: REDACTION_MARK,
   build: () => [
-    markSchema(
-      REDACTION_MARK,
-      property.boolean({ default: false, omitDefault: true })
-    ),
+    markSchema(REDACTION_MARK, { kind: 'boolean' }),
     htmlRule(
       REDACTION_MARK,
       {
@@ -72,17 +78,17 @@ export const RedactionPlugin = definePlugin({
   ],
 });
 
-export const isRedacted = (node: Descendant | undefined): boolean =>
+export const isRedacted = (node: NodeJSON | undefined): boolean =>
   isTextNode(node) && node[REDACTION_MARK] === true;
 
 const isFullyRedacted = (block: ElementNode): boolean => {
-  const leaves = [...nodeTexts(block)].filter(([leaf]) => leaf.text.trim());
+  const leaves = textLeaves(block).filter((leaf) => leaf.text.trim());
 
-  return leaves.length > 0 && leaves.every(([leaf]) => isRedacted(leaf));
+  return leaves.length > 0 && leaves.every((leaf) => isRedacted(leaf));
 };
 
-const collapseRedactions = (nodes: readonly Descendant[]): Descendant[] =>
-  nodes.flatMap((node, index): Descendant[] => {
+const collapseRedactions = (nodes: readonly NodeJSON[]): NodeJSON[] =>
+  nodes.flatMap((node, index): NodeJSON[] => {
     if (isElementNode(node)) {
       return [{ ...node, children: collapseRedactions(node.children) }];
     }
@@ -103,7 +109,7 @@ const CLIENT_LENS = defineLens({
 
 /** Builds the client copy from projected blocks only, so ink records and document metadata never travel with it. */
 export const projectClientDocument = (
-  source: EditorDocumentValue
+  source: DocumentJSON
 ): ClientProjection => {
   const { children } = CLIENT_LENS.projectValue(source);
 
@@ -111,8 +117,8 @@ export const projectClientDocument = (
     document: { children },
     droppedBlockCount: source.children.length - children.length,
     redactedSpanCount: children
-      .flatMap((block) => [...nodeTexts(block)])
-      .filter(([leaf]) => isRedacted(leaf)).length,
+      .flatMap((block) => textLeaves(block))
+      .filter((leaf) => isRedacted(leaf)).length,
   };
 };
 
@@ -121,14 +127,14 @@ const trimToken = (token: string): string =>
 
 /** Lists redacted words that still appear in `client` and were never visible in `source`. */
 export const findLeakedTokens = (
-  source: EditorDocumentValue,
-  client: EditorDocumentValue
+  source: DocumentJSON,
+  client: DocumentJSON
 ): readonly string[] => {
   const textWhere = (redacted: boolean) =>
     source.children
       .map((block) =>
-        [...nodeTexts(block)]
-          .map(([leaf]) => (isRedacted(leaf) === redacted ? leaf.text : ' '))
+        textLeaves(block)
+          .map((leaf) => (isRedacted(leaf) === redacted ? leaf.text : ' '))
           .join('')
       )
       .join('\n');
@@ -144,11 +150,11 @@ export const findLeakedTokens = (
   );
 };
 
-export const serializeClientPlainText = (client: EditorDocumentValue): string =>
+export const serializeClientPlainText = (client: DocumentJSON): string =>
   client.children
     .map((block) =>
-      [...nodeTexts(block)]
-        .map(([leaf]) =>
+      textLeaves(block)
+        .map((leaf) =>
           isRedacted(leaf) ? `[${REDACTION_SENTINEL}]` : leaf.text
         )
         .join('')
@@ -371,17 +377,20 @@ export const redactSpans = (
   if (spans.length === 0) return applied;
 
   editor.update((tx) => {
-    for (const span of spans) {
-      const entry = nodesById(tx, span.blockId);
-      if (!entry || !isElementNode(entry.node)) continue;
-      const anchor = pointAtOffset(entry.node, entry.path, span.start);
-      const focus = pointAtOffset(entry.node, entry.path, span.end);
-      if (!anchor || !focus) continue;
+    for (const target of spans) {
+      const key = byId(tx, target.blockId);
+      const block = key ? elementOf(tx, key) : null;
+      if (!block || target.end <= target.start) continue;
 
-      nodesSet(
+      setMark(
         tx,
-        { [REDACTION_MARK]: true },
-        { at: { anchor, focus }, match: isTextNode, split: true }
+        REDACTION_MARK,
+        true,
+        makeSpan(
+          block.start + target.start,
+          block.start + target.end,
+          block.root
+        )
       );
       applied += 1;
     }
@@ -396,46 +405,48 @@ export const applyBlackoutTargets = (
   markId: string,
   targets: readonly BlackoutSpan[]
 ): number => {
-  if (inkMark(editor, markId) && historySnapshot(editor).undos.length > 0) {
-    undo(editor);
+  if (inkMark(editor, markId) && historyOf(editor)?.canUndo) {
+    historyOf(editor)?.undo();
   }
   if (inkMark(editor, markId)) {
-    editor.update((tx) => {
-      tx.history.skip();
-      inkRemove(tx, [markId]);
-    });
+    editor.update(
+      (tx) => {
+        inkRemove(tx, [markId]);
+      },
+      { save: false }
+    );
   }
 
   return redactSpans(editor, targets);
 };
 
-/** Clears the whole redaction bar that holds the leaf at `path`. */
-export const clearRedactionAt = (editor: Editor, path: Path): boolean => {
-  const parentPath = path.slice(0, -1);
-  const parent = nodeAt(valueGet(editor), parentPath);
-  const index = path.at(-1);
-  if (index === undefined || !isElementNode(parent)) return false;
-
-  const siblings = parent.children;
-  if (!isRedacted(siblings[index])) return false;
+/** Clears the whole redaction bar that holds `at`. */
+export const clearRedactionAt = (editor: Editor, at: Point): boolean => {
+  const block = blockOf(editor, at);
+  if (!block) return false;
+  const runs = [
+    ...runsIn(editor.doc, makeSpan(block.start, block.end, block.root)),
+  ];
+  const index = runs.findIndex(
+    (run) =>
+      run.marks[REDACTION_MARK] === true &&
+      at.pos >= run.from &&
+      at.pos <= run.to
+  );
+  if (index === -1) return false;
 
   let first = index;
   let last = index;
-  while (isRedacted(siblings[first - 1])) first -= 1;
-  while (isRedacted(siblings[last + 1])) last += 1;
+  while (runs[first - 1]?.marks[REDACTION_MARK] === true) first -= 1;
+  while (runs[last + 1]?.marks[REDACTION_MARK] === true) last += 1;
 
   editor.update((tx) => {
-    nodesUnset(tx, REDACTION_MARK, {
-      at: {
-        anchor: { offset: 0, path: [...parentPath, first] },
-        focus: {
-          offset: nodeText(siblings[last]).length,
-          path: [...parentPath, last],
-        },
-      },
-      match: isTextNode,
-      split: true,
-    });
+    setMark(
+      tx,
+      REDACTION_MARK,
+      null,
+      makeSpan(runs[first].from, runs[last].to, block.root)
+    );
   });
 
   return true;

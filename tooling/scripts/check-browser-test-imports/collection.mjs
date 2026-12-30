@@ -4,7 +4,6 @@ import { existsSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import { PLITE_BROWSER_SHARDS } from '../plite-browser-shards.mjs';
 import { SPEC_FILE } from './ast-rules.mjs';
 
 const require = createRequire(import.meta.url);
@@ -104,19 +103,15 @@ export const collectPlaywrightApp = ({
     );
   });
 
-export const checkPlaywrightCollection = async ({
-  root,
-  shards = PLITE_BROWSER_SHARDS,
-}) => {
+export const checkPlaywrightCollection = async ({ root }) => {
   const apps = [
     {
       appDir: 'apps/plite',
-      expectedFiles: () =>
-        shards.flatMap((shard) =>
-          shard.specs.map((spec) =>
-            spec.replace(/^tests\/plite-browser\//u, '')
-          )
-        ),
+      expectedFiles: () => {
+        const dir = path.join(root, 'apps/plite/tests/sync-m3');
+        if (!existsSync(dir)) return [];
+        return readdirSync(dir).filter((name) => SPEC_FILE.test(name));
+      },
     },
     {
       appDir: 'apps/www',

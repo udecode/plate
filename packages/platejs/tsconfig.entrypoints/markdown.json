@@ -25,9 +25,6 @@
   "include": ["../src/markdown/**/*"],
   "references": [
     {
-      "path": "./authored.json"
-    },
-    {
       "path": "./core.json"
     },
     {

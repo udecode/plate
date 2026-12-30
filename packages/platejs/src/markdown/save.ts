@@ -1,15 +1,14 @@
 import {
-  type Descendant,
   type ElementNode,
   isElementNode,
   isTextNode,
-  type RootKey,
-  sameValue,
+  type NodeJSON as Descendant,
 } from '../core';
 import {
   resolveLossPolicy,
   resolveTextParseLimits,
 } from '../interchange/conversion-laws';
+import { sameValue } from '../interchange/json-helpers';
 import { MarkdownDiagnostics } from './diagnostics';
 import {
   BYTE_ORDER_MARK,
@@ -56,6 +55,7 @@ import type {
 } from './types';
 import type { WriterStyleOptions } from './write';
 
+type RootKey = string;
 type Range = readonly [from: number, to: number];
 export type SourceUnit = Readonly<{
   blocks: readonly Descendant[];

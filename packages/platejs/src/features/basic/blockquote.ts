@@ -1,270 +1,121 @@
 import {
-  AuthoredPolicyPort,
-  BlockquoteToggle,
+  type Block,
+  blockOf,
+  chainAt,
   contributionFacet,
-  correctionFacet,
+  defineCommand,
+  defineInputRule,
+  definePlugin,
   Delete,
-  type Descendant,
   domElementSpecFacet,
+  draw,
   type Editor,
   type ElementNode,
-  getPlainText,
-  inputRuleFacet,
+  findAbove,
+  type InputRule,
   InsertBreak,
+  isCollapsed,
   isElementNode,
-  isTextNode,
+  type Json,
   keymap,
-  lifecycleFacet,
+  lift,
+  type NodeJSON,
   nodeSchema,
-  nodesAbove,
-  nodesBlock,
-  nodesGet,
-  nodesInsert,
-  nodesReplaceChildren,
-  nodesUnwrap,
   override,
-  type Path,
-  type PluginInputRule,
-  type PluginShortcutBinding,
-  pointsStart,
+  point,
   provide,
-  selectionRoot,
-  selectionSet,
+  rangeOf,
+  type Shortcuts,
+  type Span,
+  textOf,
   type Transaction,
-  valueGet,
+  wrap,
 } from '../../core';
-import { comparePoints } from '../../core/clone';
-import { runCommandWithBase } from '../../core/command';
-import { defineBuiltinPlugin } from '../../core/plugin';
-import type { BaseInputRule } from '../../core/public-types';
-import { getTxDraft } from '../../core/tx-internal';
 import {
-  blockRuns,
   type BlockUpsertOptions,
-  canRetype,
-  resolveEditorFromTarget,
   runBlockUpdate,
   selectedBlocks,
   upsertBlockInTx,
 } from './block-utils';
 import { ParagraphPlugin } from './paragraph';
 
-function wrapQuote(tx: Transaction, opts?: { at?: Path; root?: string }) {
-  const selection = tx.selection();
-  const root = opts?.root ?? (selection ? selectionRoot(selection) : undefined);
-  const blocks = selectedBlocks(tx, opts?.at, root).filter(
-    ([, path]) => !nodesAbove(tx, { at: path, root, type: 'blockquote' })
-  );
+function parentAllowsBlockquote(tx: Transaction, block: Block): boolean {
+  const chain = chainAt(tx, point(block.start, block.root));
+  const parent = chain.length >= 2 ? chain.at(-2) : null;
+  if (!parent) return true;
+  const content = tx.state.schema.nodes[parent.node.type]?.content;
+  if (!content) return true;
+  const group = tx.state.schema.nodes.blockquote?.group ?? '';
+  const tokens = new Set(['blockquote', ...group.split(/\s+/).filter(Boolean)]);
+  for (const match of content.matchAll(/[A-Za-z_][A-Za-z0-9_-]*/g)) {
+    if (tokens.has(match[0])) return true;
+  }
+  return false;
+}
+
+function wrapQuote(tx: Transaction, target?: Span): boolean {
+  const all = selectedBlocks(tx, target);
+  if (!all.length) return false;
   if (
-    !blocks.length ||
-    blocks.some(
-      ([block, path]) =>
-        block.locked ||
-        !canRetype(tx, path, 'blockquote', root) ||
-        !tx.schema.canInsert('blockquote', block.type)
+    all.some(
+      (block) =>
+        block.node.locked ||
+        !tx.state.schema.nodes[block.node.type]?.group
+          ?.split(' ')
+          .includes('block') ||
+        !parentAllowsBlockquote(tx, block)
     )
   ) {
     return false;
   }
-  for (const run of blockRuns(blocks).reverse()) {
-    const path = run[0][1];
-    const parent = path.slice(0, -1);
-    const index = path.at(-1) ?? 0;
-    nodesReplaceChildren(tx, [], {
-      at: parent,
-      count: run.length,
-      index,
-      root,
-    });
-    nodesInsert(
-      tx,
-      [{ children: run.map(([node]) => node), type: 'blockquote' }],
-      { at: [...parent, index], root }
-    );
-    const pt = pointsStart(tx, [...path, 0], root);
-    if (pt) selectionSet(tx, pt);
-  }
-  return true;
+  const blocks = all.filter(
+    (block) =>
+      !findAbove(tx, 'blockquote', {
+        pos: block.start,
+        assoc: 1,
+        ...(block.root ? { root: block.root } : {}),
+      })
+  );
+  if (!blocks.length) return false;
+  const before = tx.state.doc;
+  wrap(tx, { type: 'blockquote' }, target);
+  return tx.state.doc !== before;
 }
 
-function liftQuote(tx: Transaction, editor: Editor) {
-  const root = tx.selection()?.root;
-  const authored = editor.getPort(AuthoredPolicyPort);
-  const blocks = selectedBlocks(tx).filter(([block, path]) => {
-    if (path.length < 2 || block.type === 'codeBlock') return false;
-    const parent = nodesGet(tx, path.slice(0, -1), root)?.[0];
-    return parent && isElementNode(parent) && parent.type === 'blockquote';
+function liftQuote(tx: Transaction): boolean {
+  const blocks = selectedBlocks(tx).filter((block) => {
+    if (block.node.type === 'codeBlock') return false;
+    return Boolean(
+      findAbove(tx, 'blockquote', {
+        pos: block.start,
+        assoc: 1,
+        ...(block.root ? { root: block.root } : {}),
+      })
+    );
   });
   if (!blocks.length) return false;
-  for (const run of blockRuns(blocks).reverse()) {
-    const path = run[0][1];
-    const quotePath = path.slice(0, -1);
-    const parent = quotePath.slice(0, -1);
-    const quote = nodesGet(tx, quotePath, root)?.[0];
-    if (!quote || !isElementNode(quote)) return false;
-    const index = quotePath.at(-1) ?? 0;
-    const start = path.at(-1) ?? 0;
-    if (authored) {
-      let first = -1;
-      let lines = 0;
-      let selected = 0;
-      for (const [i, child] of quote.children.entries()) {
-        const marks = authored.reviewOf?.(child)?.marks;
-        if (marks?.some((mark) => mark.kind === 'delete')) continue;
-        if (first < 0 || !marks?.some((mark) => mark.kind === 'join')) {
-          lines += 1;
-        }
-        if (first < 0) first = i;
-        if (i >= start && i < start + run.length && lines === selected + 1) {
-          selected = lines;
-        }
-      }
-      if (first >= 0 && selected === lines) {
-        if (
-          !parent.length &&
-          tx.schema.rootMax !== undefined &&
-          tx.children(root).length - 1 + lines > tx.schema.rootMax
-        ) {
-          return false;
-        }
-        if (!nodesUnwrap(tx, { at: quotePath, root })) return false;
-        const pending =
-          nodesGet(tx, quotePath, root)?.[0]?.type === 'blockquote';
-        const pt = pointsStart(
-          tx,
-          pending ? [...quotePath, first] : [...parent, index + first],
-          root
-        );
-        if (pt) selectionSet(tx, pt);
-        continue;
-      }
-    }
-    const before = quote.children.slice(0, start);
-    const after = quote.children.slice(start + run.length);
-    const replacement: Descendant[] = [];
-    if (before.length) replacement.push({ ...quote, children: before });
-    replacement.push(...run.map(([block]) => block));
-    if (after.length) replacement.push({ ...quote, children: after });
-    if (
-      !parent.length &&
-      tx.schema.rootMax !== undefined &&
-      tx.children(root).length - 1 + replacement.length > tx.schema.rootMax
-    ) {
-      return false;
-    }
-    nodesReplaceChildren(tx, [], { at: parent, count: 1, index, root });
-    nodesInsert(tx, replacement, { at: [...parent, index], root });
-    const pt = pointsStart(
-      tx,
-      [...parent, index + (before.length ? 1 : 0)],
-      root
-    );
-    if (pt) selectionSet(tx, pt);
+  for (const block of [...blocks].reverse()) {
+    lift(tx, block);
   }
   return true;
 }
 
-const normalizeBlockquoteChildren = (
-  node: ElementNode,
-  isInlineType: (type: string) => boolean
-): readonly Descendant[] | null => {
-  const isInlineChild = (c: Descendant): boolean =>
-    isTextNode(c) || (isElementNode(c) && isInlineType(c.type));
-  if (node.children.length === 0) {
-    return [{ children: [{ text: '' }], type: 'paragraph' }];
-  }
-  if (!node.children.some(isInlineChild)) return null;
-  const wrapped: Descendant[] = [];
-  let inlineRun: Descendant[] = [];
-  const flushRun = () => {
-    if (inlineRun.length === 0) return;
-    wrapped.push({ children: inlineRun, type: 'paragraph' });
-    inlineRun = [];
-  };
-  for (const child of node.children) {
-    if (isInlineChild(child)) {
-      inlineRun.push(child);
-    } else {
-      flushRun();
-      wrapped.push(child);
-    }
-  }
-  flushRun();
-  return wrapped;
-};
-
-const normalizeBlockquotesInEditor = (editor: Editor): void => {
-  const isInlineType = (t: string) => editor.state.schema.isInline(t);
-  const targets: Array<{
-    readonly count: number;
-    readonly path: Path;
-    readonly root?: string;
-    readonly wrapped: readonly Descendant[];
-  }> = [];
-  const walk = (
-    nodes: readonly Descendant[],
-    prefix: Path,
-    root?: string
-  ): void => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const child = nodes[i];
-      if (!isElementNode(child)) continue;
-      const p = [...prefix, i];
-      if (child.type === 'blockquote') {
-        const wrapped = normalizeBlockquoteChildren(child, isInlineType);
-        if (wrapped) {
-          targets.push({
-            count: child.children.length,
-            path: p,
-            ...(root !== undefined ? { root } : {}),
-            wrapped,
-          });
-          continue;
-        }
-      }
-      if (child.children.length > 0) {
-        walk(child.children, p, root);
-      }
-    }
-  };
-  const docVal = valueGet(editor);
-  walk(docVal.children, []);
-  if (docVal.roots) {
-    for (const [rk, rv] of Object.entries(docVal.roots)) {
-      if (Array.isArray(rv)) walk(rv, [], rk);
-    }
-  }
-  if (targets.length === 0) return;
-  editor.tx(
-    (tx) => {
-      for (let i = targets.length - 1; i >= 0; i -= 1) {
-        const t = targets[i];
-        if (t.count > 0) {
-          nodesReplaceChildren(tx, [], {
-            at: t.path,
-            count: t.count,
-            index: 0,
-            root: t.root,
-          });
-        }
-        nodesInsert(tx, t.wrapped, { at: [...t.path, 0], root: t.root });
-      }
-    },
-    { merge: false, origin: 'blockquote:normalize', save: false }
-  );
-};
+/** Command toggling blockquote wrapping on the current selection. */
+export const BlockquoteToggle =
+  /*#__PURE__*/
+  defineCommand('blockquote.toggle', (tx) => liftQuote(tx) || wrapQuote(tx));
 
 /** Inserts or upserts a blockquote container block on `target`. */
 export function blockquoteUpsert(
   target: Editor | Transaction,
-  props?: Readonly<Record<string, unknown>>,
+  props?: Readonly<Record<string, Json>>,
   opts?: BlockUpsertOptions
 ): boolean {
   return runBlockUpdate(target, (tx) => {
     const rawChildren = Array.isArray(props?.children)
-      ? (props.children as readonly Descendant[])
+      ? (props.children as readonly NodeJSON[])
       : null;
-    const normalizedChildren: readonly Descendant[] =
+    const normalizedChildren: readonly NodeJSON[] =
       rawChildren && rawChildren.length > 0
         ? rawChildren.some((c) => isElementNode(c) && c.type !== 'link')
           ? rawChildren
@@ -282,7 +133,7 @@ export function blockquoteUpsert(
 /** Inserts a blockquote container block on `target`. */
 export function blockquoteInsert(
   target: Editor | Transaction,
-  props?: Readonly<Record<string, unknown>>,
+  props?: Readonly<Record<string, Json>>,
   opts?: BlockUpsertOptions
 ): boolean {
   return blockquoteUpsert(target, props, opts);
@@ -290,94 +141,42 @@ export function blockquoteInsert(
 
 /** Toggles blockquote wrapping around the selected blocks on `target`. */
 export function blockquoteToggle(target: Editor | Transaction): boolean {
-  return runBlockUpdate(target, (tx, editor) =>
-    runCommandWithBase(
-      tx,
-      BlockquoteToggle,
-      undefined,
-      getTxDraft(tx)?.params.plugins?.commandOverrides,
-      () => liftQuote(tx, editor) || wrapQuote(tx)
-    )
-  );
+  return runBlockUpdate(target, (tx) => tx.run(BlockquoteToggle, undefined));
 }
 
 /** Lifts selected blocks out of their enclosing blockquote on `target`. */
 export function blockquoteUntab(target: Editor | Transaction): boolean {
-  return runBlockUpdate(target, (tx, editor) => liftQuote(tx, editor));
+  return runBlockUpdate(target, (tx) => liftQuote(tx));
 }
 
 /** Wraps the targeted or selected blocks in a blockquote on `target`. */
 export function blockquoteWrap(
   target: Editor | Transaction,
-  opts?: { readonly at?: Path; readonly root?: string }
+  opts?: { readonly at?: Span }
 ): boolean {
-  return runBlockUpdate(target, (tx) => wrapQuote(tx, opts));
+  return runBlockUpdate(target, (tx) => wrapQuote(tx, opts?.at));
 }
 
 /** Wrap blocks in quotes and exit the quote on an empty line. */
 export const BlockquotePlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<{
-    readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
-    readonly shortcuts?: Readonly<Record<string, PluginShortcutBinding>>;
+  definePlugin<{
+    readonly inputRules?: readonly InputRule[];
+    readonly shortcuts?: Shortcuts;
   }>({
     build: ({ options }) => [
       nodeSchema({ content: 'block+', type: 'blockquote' }, 'blockquote'),
-      ...(options.inputRules ?? []).map((rule) =>
-        provide(inputRuleFacet, {
-          ...(rule as PluginInputRule),
-          plugin: { key: 'blockquote' },
-        })
+      ...(options.inputRules ?? []).flatMap((rule) =>
+        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'blockquote' })
       ),
-      provide(domElementSpecFacet, {
-        renderer: () => ({ tag: 'blockquote' }),
-        type: 'blockquote',
-      }),
-      provide(lifecycleFacet, {
-        key: 'blockquote',
-        mount: ({ editor }) => {
-          normalizeBlockquotesInEditor(editor);
+      provide(
+        domElementSpecFacet,
+        {
+          renderer: () => draw({ tag: 'blockquote' }),
+          type: 'blockquote',
         },
-      }),
-      provide(correctionFacet, {
-        correct: ({ editor, node, path, root, tx }) => {
-          if (!isElementNode(node) || node.type !== 'blockquote') return;
-          const wrapped = normalizeBlockquoteChildren(node, (t) =>
-            editor.state.schema.isInline(t)
-          );
-          if (!wrapped) return;
-          const sel = tx.selection();
-          const normRoot = root ?? 'main';
-          const selRoot =
-            sel &&
-            'root' in sel &&
-            typeof sel.root === 'string' &&
-            sel.root.length > 0
-              ? sel.root
-              : 'main';
-          const selInside =
-            sel?.kind === 'text' &&
-            selRoot === normRoot &&
-            ((sel.anchor.path.length >= path.length &&
-              path.every((v, i) => sel.anchor.path[i] === v)) ||
-              (sel.focus.path.length >= path.length &&
-                path.every((v, i) => sel.focus.path[i] === v)));
-          if (node.children.length > 0) {
-            nodesReplaceChildren(tx, [], {
-              at: path,
-              count: node.children.length,
-              index: 0,
-              root,
-            });
-          }
-          nodesInsert(tx, wrapped, { at: [...path, 0], root });
-          if (selInside) {
-            const pt = pointsStart(tx, [...path, 0], root);
-            if (pt) selectionSet(tx, pt);
-          }
-        },
-        pluginKey: 'blockquote',
-      }),
+        { precedence: 'low' }
+      ),
       provide(contributionFacet, {
         id: 'indent.blockquote-lift',
         pluginKey: 'blockquote',
@@ -395,37 +194,29 @@ export const BlockquotePlugin =
         },
       }),
       ...(options.shortcuts ? [keymap('blockquote', options.shortcuts)] : []),
-      override(InsertBreak, ({ next, tx }) => {
-        const block = nodesBlock(tx);
+      override(InsertBreak, ({ input, next, tx }) => {
+        if (input.soft) return next();
+        const block = blockOf(tx);
         if (
           !block ||
-          getPlainText(block[0].children) ||
-          !nodesAbove(tx, {
-            at: block[1],
-            root: tx.selection()?.root,
-            type: 'blockquote',
-          })
+          textOf(tx, block.key).length > 0 ||
+          !findAbove(tx, 'blockquote')
         ) {
           return next();
         }
-        return liftQuote(tx, resolveEditorFromTarget(tx)) || next();
+        return liftQuote(tx) || next();
       }),
       override(Delete, ({ input, next, tx }) => {
-        const sel = tx.selection();
-        if (
-          input?.at !== undefined ||
-          input?.direction === 'forward' ||
-          sel?.kind !== 'text' ||
-          comparePoints(sel.anchor, sel.focus) ||
-          sel.anchor.offset ||
-          sel.anchor.path.at(-1)
-        ) {
-          return next();
-        }
-        return liftQuote(tx, resolveEditorFromTarget(tx)) || next();
+        if (!input.backward) return next();
+        const range = rangeOf(tx.state.selection);
+        if (!range || !isCollapsed(range)) return next();
+        const block = blockOf(tx);
+        if (!block || range.focus.pos !== block.start) return next();
+        if (!findAbove(tx, 'blockquote')) return next();
+        return liftQuote(tx) || next();
       }),
     ],
     key: 'blockquote',
-    options: { inputRules: undefined, shortcuts: undefined },
+    options: {},
     requires: [ParagraphPlugin],
   });

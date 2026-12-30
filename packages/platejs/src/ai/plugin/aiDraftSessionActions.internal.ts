@@ -1,33 +1,25 @@
 import {
+  authoredAccept,
   authoredChange,
-  authoredDecide,
   authoredPropose,
+  authoredReject,
 } from '../../authored';
 import {
-  cloneValue,
-  contentSliceFromJSON,
-  EditorMarkdownApiPort,
-  type Editor,
+  blockOf,
+  elementOf,
   type ElementNode,
+  ends,
   hasPlugin,
+  insertSlice,
+  isCollapsed,
   isElementNode,
-  nodesBlock,
-  nodesGet,
-  nodesReplaceChildren,
-  type Path,
-  pathNext,
-  type Point,
-  pointCompare,
-  pointsEnd,
-  pointsStart,
-  type Range,
-  rangeEdges,
-  rangeIsCollapsed,
-  selectionGet,
-  selectionSet,
-  sliceReplace,
-  textString,
-  updateResult as runUpdateResult,
+  point,
+  rangeOf,
+  replace,
+  select,
+  selectionOf,
+  span,
+  type Span,
 } from '../../core';
 import { parseMarkdown } from '../../markdown';
 import {
@@ -42,11 +34,17 @@ import {
   buildPartialReplacementSlice,
   EMPTY_DRAFT_NODES,
   mapUpdateRefusal,
-  resolveBlockTextPoint,
 } from './aiDraftSessionHelpers.internal';
 import type { createAIDraftLanding } from './aiDraftSessionLanding.internal';
 import { landAIOutput } from './aiOutputLanding.internal';
 import { findDisallowedRemoteMediaUrlsInMarkdown } from './aiPolicy.internal';
+import {
+  blockAtPath,
+  cloneJsonValue,
+  type IndexPath as Path,
+  normalizeRoot,
+  pathOfBlock,
+} from './aiTree.internal';
 import { isAIPathNonWritable } from './lockedContext.internal';
 
 export function createAIDraftActions(
@@ -56,12 +54,11 @@ export function createAIDraftActions(
   const {
     abortSpeculativeLane,
     anchorKey,
+    authorId,
     confinedEditor,
     editor,
     emit,
     expectedLockedRefs,
-    getProposeView,
-    getRootView,
     getSnapshot,
     getStream,
     isCellAnchorCurrent,
@@ -75,8 +72,6 @@ export function createAIDraftActions(
     resetDetachedBuffers,
     resolveOrderedTargets,
     reviseSpeculativeLane,
-    runProposeUpdate,
-    runWithOptionalLanePromote,
     sanitizeDraftOutput,
     state,
     tableCellAllowlist,
@@ -84,8 +79,13 @@ export function createAIDraftActions(
     validateEditableTargets,
     withdrawOwnedChangeGuarded,
   } = ctx;
-  const { insertAtAnchorInTx, landLockedSuggestion, landReplaceSuggestion } =
-    landing;
+  const {
+    insertAtAnchorInTx,
+    landLockedSuggestion,
+    landReplaceSuggestion,
+    replaceRunInTx,
+  } = landing;
+  const normalizedRoot = normalizeRoot(pinnedRoot);
 
   const checkSession = (): AIDraftActionResult | undefined => {
     if (state.disposed) return Object.freeze({ status: 'aborted' });
@@ -154,22 +154,20 @@ export function createAIDraftActions(
       return Object.freeze({ status: 'applied' });
     }
 
-    const proposeView = getProposeView();
-
-    if (!proposeView) {
+    if (!hasPlugin(editor, 'authored')) {
       return Object.freeze({
         refusal: { reason: 'authored-not-installed' },
         status: 'refused',
       });
     }
-    if (editor.state.readOnly) {
+    if (editor.readOnly) {
       return Object.freeze({
         refusal: { reason: 'read-only' },
         status: 'refused',
       });
     }
     if (expectedLockedRefs.length > 0) {
-      return landLockedSuggestion(proposeView, rawDisallowedUrls);
+      return landLockedSuggestion(rawDisallowedUrls);
     }
     const existingChangeId = getSnapshot().changeId;
 
@@ -199,10 +197,7 @@ export function createAIDraftActions(
 
     if (sanitized.nodes.length === 0) {
       if (existingChangeId) {
-        const withdrawn = withdrawOwnedChangeGuarded(
-          proposeView,
-          existingChangeId
-        );
+        const withdrawn = withdrawOwnedChangeGuarded(existingChangeId);
 
         if (withdrawn !== 'applied') {
           return Object.freeze({ status: withdrawn });
@@ -227,19 +222,17 @@ export function createAIDraftActions(
         : Object.freeze({ status: 'empty' });
     }
 
-    return landReplaceSuggestion(proposeView, sanitized.nodes, {
+    return landReplaceSuggestion(sanitized.nodes, {
       promoteDetachedLane: false,
       reuseChangeId: true,
     });
   };
 
-  const getAnchorEntry = (
-    view: Editor
-  ): readonly [ElementNode, Path] | undefined => {
-    const entry = anchorKey
-      ? nodesGet(view, anchorKey, { match: isElementNode })
-      : undefined;
-    return entry && isElementNode(entry[0]) ? [entry[0], entry[1]] : undefined;
+  const getAnchorEntry = (): readonly [ElementNode, Path] | undefined => {
+    const blk = anchorKey ? elementOf(editor, anchorKey) : null;
+    if (!blk) return undefined;
+    const path = pathOfBlock(editor, blk);
+    return path.length > 0 ? [blk.node, path] : undefined;
   };
 
   const apply = (
@@ -248,9 +241,7 @@ export function createAIDraftActions(
     const refusal = checkSession();
     if (refusal) return refusal;
 
-    const rootView = getRootView();
-
-    if (rootView.state.readOnly) {
+    if (editor.readOnly) {
       return Object.freeze({
         refusal: { reason: 'read-only' },
         status: 'refused',
@@ -264,103 +255,59 @@ export function createAIDraftActions(
     }
 
     const applyMode = applyOptions?.mode ?? 'insert-below';
-    let livePartialRange: Range | null = null;
+    let livePartialRange: Span | null = null;
 
     if (applyMode === 'replace') {
       if (!isRevisionCurrent()) return Object.freeze({ status: 'stale' });
-      const validated = validateEditableTargets(rootView);
+      const validated = validateEditableTargets(editor);
 
       if (!validated.ok) return validated.result;
 
       if (partialRangeAnchor) {
-        livePartialRange = partialRangeAnchor.resolve(rootView);
+        livePartialRange = partialRangeAnchor.resolve();
 
-        if (!livePartialRange || rangeIsCollapsed(livePartialRange)) {
+        if (!livePartialRange || isCollapsed(livePartialRange)) {
           return Object.freeze({ status: 'stale' });
         }
       }
     }
 
-    const anchorEntry = getAnchorEntry(rootView);
+    const anchorEntry = getAnchorEntry();
     if (anchorKey && !anchorEntry) {
       return Object.freeze({ status: 'stale' });
     }
 
-    const updateResult = runUpdateResult(rootView, (tx) => {
-      tx.history.newBatch();
-
-      runWithOptionalLanePromote(tx, rootView, (activeTx) => {
+    const updateResult = editor.updateResult(
+      (tx) => {
         if (applyMode === 'replace') {
           if (livePartialRange) {
-            const [rangeStart] = rangeEdges(livePartialRange);
-            const startBlockEntry = nodesBlock(activeTx, { at: rangeStart });
-            const startBlockPath = startBlockEntry?.[1] ?? null;
-            const startBlockStart = startBlockPath
-              ? pointsStart(activeTx, startBlockPath)
-              : null;
-            const prefixLength = startBlockStart
-              ? textString(activeTx, {
-                  anchor: startBlockStart,
-                  focus: rangeStart,
-                }).length
-              : null;
-            const slice = buildPartialReplacementSlice(
-              rootView,
-              sanitized.nodes
-            );
+            const { from, root } = ends(livePartialRange);
+            const slice = buildPartialReplacementSlice(editor, sanitized.nodes);
+            insertSlice(tx, slice, livePartialRange);
 
-            sliceReplace(activeTx, slice, { at: livePartialRange });
-
-            const afterSelection = activeTx.selection();
-            const endPoint = afterSelection
-              ? rangeEdges(afterSelection)[1]
-              : null;
-
-            if (endPoint && startBlockPath && prefixLength !== null) {
-              let startPoint: Point | null = null;
-
-              if (slice.openStart === 0 && prefixLength > 0) {
-                startPoint =
-                  pointsStart(activeTx, pathNext(startBlockPath)) ?? null;
-              } else {
-                const afterBlock = nodesGet(activeTx, startBlockPath, {
-                  match: isElementNode,
-                });
-
-                startPoint =
-                  afterBlock && isElementNode(afterBlock[0])
-                    ? resolveBlockTextPoint(
-                        rootView,
-                        activeTx,
-                        afterBlock[0],
-                        afterBlock[1],
-                        prefixLength
-                      )
-                    : null;
-              }
-
-              if (startPoint && pointCompare(startPoint, endPoint) <= 0) {
-                selectionSet(activeTx, {
-                  anchor: startPoint,
-                  focus: endPoint,
-                });
-              }
+            const afterRange = rangeOf(selectionOf(tx));
+            const endPos = afterRange ? ends(afterRange).to : from;
+            if (endPos >= from) {
+              select(tx, span(from, endPos, root));
             }
-
-            return;
+            return true;
           }
 
-          const targets = resolveOrderedTargets(rootView);
+          const targets = resolveOrderedTargets(tx);
 
           if (targets && targets.length > 0) {
             const first = targets[0];
             const last = targets.at(-1);
-            const anchor = first ? pointsStart(activeTx, first[1]) : null;
-            const focus = last ? pointsEnd(activeTx, last[1]) : null;
+            const firstBlk = first
+              ? blockAtPath(tx, first[1], normalizedRoot)
+              : null;
+            const lastBlk = last
+              ? blockAtPath(tx, last[1], normalizedRoot)
+              : null;
 
-            if (first && anchor && focus) {
-              const landed = cloneValue(
-                landAIOutput(editor, activeTx, sanitized.nodes, {
+            if (first && firstBlk && lastBlk) {
+              const landed = cloneJsonValue(
+                landAIOutput(editor, tx, sanitized.nodes, {
                   block: first[0],
                   kind: 'replaced',
                 })
@@ -371,62 +318,39 @@ export function createAIDraftActions(
                 JSON.stringify(targets.map(([n]) => stripIdsForCompare(n))) ===
                   JSON.stringify(landed.map(stripIdsForCompare));
               if (sameAsCurrent) {
-                return;
+                return false;
               }
 
-              sliceReplace(
-                activeTx,
-                contentSliceFromJSON({
-                  content: landed,
-                  openEnd: 0,
-                  openStart: 0,
-                }),
-                { at: { anchor, focus } }
-              );
+              replaceRunInTx(tx, targets, landed);
               const lastPath: Path = [
                 ...first[1].slice(0, -1),
                 (first[1].at(-1) ?? 0) + landed.length - 1,
               ];
-              const startPoint = pointsStart(activeTx, first[1]);
-              const endPoint =
-                pointsEnd(activeTx, lastPath) ?? pointsEnd(activeTx, first[1]);
-
-              if (startPoint && endPoint) {
-                selectionSet(activeTx, {
-                  anchor: startPoint,
-                  focus: endPoint,
-                });
-              } else if (endPoint) {
-                selectionSet(activeTx, { anchor: endPoint, focus: endPoint });
+              const nextFirst = blockAtPath(tx, first[1], normalizedRoot);
+              const nextLast =
+                blockAtPath(tx, lastPath, normalizedRoot) ?? nextFirst;
+              if (nextFirst && nextLast) {
+                select(tx, span(nextFirst.start, nextLast.end, normalizedRoot));
               }
-
-              return;
+              return true;
             }
           }
         }
 
-        insertAtAnchorInTx(
-          rootView,
-          activeTx,
-          sanitized.nodes,
-          anchorEntry,
-          true
-        );
-      });
-
-      return true;
-    });
+        insertAtAnchorInTx(tx, sanitized.nodes, anchorEntry, true);
+        return true;
+      },
+      { merge: false }
+    );
 
     if (updateResult.status === 'refused') {
-      return Object.freeze({
-        refusal: updateResult.refusal,
-        status: 'refused',
-      });
+      return mapUpdateRefusal(updateResult);
     }
-    if (updateResult.status === 'unchanged') {
+    if (updateResult.status === 'unchanged' || !updateResult.value) {
       return clearUnchangedDraft();
     }
 
+    abortSpeculativeLane();
     resetDetachedBuffers();
     emit({ draftNodes: EMPTY_DRAFT_NODES, status: 'idle' });
 
@@ -439,15 +363,13 @@ export function createAIDraftActions(
     const refusal = checkSession();
     if (refusal) return refusal;
 
-    const proposeView = getProposeView();
-
-    if (!proposeView) {
+    if (!hasPlugin(editor, 'authored')) {
       return Object.freeze({
         refusal: { reason: 'authored-not-installed' },
         status: 'refused',
       });
     }
-    if (editor.state.readOnly) {
+    if (editor.readOnly) {
       return Object.freeze({
         refusal: { reason: 'read-only' },
         status: 'refused',
@@ -458,7 +380,7 @@ export function createAIDraftActions(
 
     if (suggestMode === 'replace') {
       if (expectedLockedRefs.length > 0) {
-        return landLockedSuggestion(proposeView, [], {
+        return landLockedSuggestion([], {
           promoteDetachedLane: true,
         });
       }
@@ -469,7 +391,7 @@ export function createAIDraftActions(
         return Object.freeze({ status: 'empty' });
       }
 
-      return landReplaceSuggestion(proposeView, sanitized.nodes, {
+      return landReplaceSuggestion(sanitized.nodes, {
         promoteDetachedLane: true,
         reuseChangeId: false,
       });
@@ -481,43 +403,36 @@ export function createAIDraftActions(
       return Object.freeze({ status: 'empty' });
     }
 
-    const anchorEntry = getAnchorEntry(proposeView);
+    const anchorEntry = getAnchorEntry();
     if (anchorKey && !anchorEntry) {
       return Object.freeze({ status: 'stale' });
     }
 
-    const updateResult = runProposeUpdate(proposeView, (tx) => {
-      const changeId = authoredPropose(proposeView);
+    const proposeRes = authoredPropose(
+      editor,
+      (tx) => {
+        insertAtAnchorInTx(tx, sanitized.nodes, anchorEntry, false);
+      },
+      { data: { authorId } }
+    );
 
-      runWithOptionalLanePromote(tx, proposeView, (activeTx) => {
-        insertAtAnchorInTx(
-          proposeView,
-          activeTx,
-          sanitized.nodes,
-          anchorEntry,
-          false
-        );
-      });
-
-      return changeId;
-    });
-
-    if (updateResult.status === 'refused') {
-      return mapUpdateRefusal(updateResult.refusal);
+    if (proposeRes.status === 'refused') {
+      return mapUpdateRefusal(proposeRes);
     }
-    if (updateResult.status === 'unchanged') {
+    if (proposeRes.status === 'unchanged') {
       return clearUnchangedDraft();
     }
 
+    abortSpeculativeLane();
     resetDetachedBuffers();
     refreshAnchors();
     emit({
-      changeId: updateResult.value,
+      changeId: proposeRes.id,
       draftNodes: EMPTY_DRAFT_NODES,
       status: 'idle',
     });
 
-    return Object.freeze({ changeId: updateResult.value, status: 'applied' });
+    return Object.freeze({ changeId: proposeRes.id, status: 'applied' });
   };
 
   const pushTableCell = (
@@ -534,16 +449,14 @@ export function createAIDraftActions(
       });
     }
 
-    const proposeView = getProposeView();
-
-    if (!proposeView) {
+    if (!hasPlugin(editor, 'authored')) {
       return Object.freeze({
         refusal: { reason: 'authored-not-installed' },
         status: 'refused',
       });
     }
 
-    if (editor.state.readOnly) {
+    if (editor.readOnly) {
       return Object.freeze({
         refusal: { reason: 'read-only' },
         status: 'refused',
@@ -555,32 +468,28 @@ export function createAIDraftActions(
     }
     const wasTargetAnchorCurrent = isTargetAnchorCurrent();
 
-    const cellEntry = nodesGet(proposeView, cellKey, {
-      match: isElementNode,
-    });
-
-    if (!confinedEditor || !cellEntry || !isElementNode(cellEntry[0])) {
+    const cellBlk = elementOf(editor, cellKey);
+    if (!confinedEditor || !cellBlk) {
       return Object.freeze({ status: 'stale' });
     }
 
-    if (isLensPathPrunedContainer(proposeView, cellEntry[1], pinnedRoot)) {
+    const cellPath = pathOfBlock(editor, cellBlk);
+
+    if (isLensPathPrunedContainer(editor, cellPath, pinnedRoot, options.lens)) {
       return Object.freeze({
         refusal: { reason: 'hidden-content', ref: record.ref },
         status: 'refused',
       });
     }
 
-    if (isAIPathNonWritable(proposeView, cellEntry[1])) {
+    if (isAIPathNonWritable(editor, cellPath, normalizedRoot)) {
       return Object.freeze({
         refusal: { reason: 'block-locked', ref: record.ref },
         status: 'refused',
       });
     }
 
-    if (
-      !editor.getPort(EditorMarkdownApiPort) &&
-      !hasPlugin(editor, 'markdown')
-    ) {
+    if (!hasPlugin(editor, 'markdown')) {
       return Object.freeze({
         refusal: { reason: 'markdown-not-installed' },
         status: 'refused',
@@ -619,31 +528,39 @@ export function createAIDraftActions(
       return Object.freeze({ status: 'empty' });
     }
 
-    const firstExisting = cellEntry[0].children.find(
+    const firstExisting = cellBlk.node.children.find(
       (item): item is ElementNode => isElementNode(item)
     );
-    const landed = landAIOutput(editor, proposeView, sanitized.nodes, {
+    const landed = landAIOutput(editor, editor, sanitized.nodes, {
       block: firstExisting,
       kind: 'replaced',
     });
 
     const currentChangeId = getSnapshot().changeId;
-    const updateResult = runProposeUpdate(proposeView, (tx) => {
-      const changeId = authoredPropose(
-        proposeView,
-        currentChangeId ? { changeId: currentChangeId } : undefined
-      );
+    const proposeRes = authoredPropose(
+      editor,
+      (tx) => {
+        const liveCell = elementOf(tx, cellKey);
+        if (!liveCell) return;
+        replace(
+          tx,
+          liveCell.start,
+          liveCell.end,
+          liveCell.root,
+          cloneJsonValue(landed)
+        );
+      },
+      {
+        data: { authorId },
+        ...(currentChangeId ? { id: currentChangeId } : {}),
+      }
+    );
 
-      nodesReplaceChildren(tx, cloneValue(landed), { at: cellEntry[1] });
-
-      return changeId;
-    });
-
-    if (updateResult.status === 'refused') {
-      return mapUpdateRefusal(updateResult.refusal, record.ref);
+    if (proposeRes.status === 'refused') {
+      return mapUpdateRefusal(proposeRes, record.ref);
     }
 
-    if (updateResult.status === 'unchanged') {
+    if (proposeRes.status === 'unchanged') {
       return clearUnchangedDraft();
     }
 
@@ -653,11 +570,11 @@ export function createAIDraftActions(
       refreshTargetAnchor: wasTargetAnchorCurrent,
     });
     emit({
-      changeId: updateResult.value,
+      changeId: proposeRes.id,
       status: 'reviewing',
     });
 
-    return Object.freeze({ changeId: updateResult.value, status: 'applied' });
+    return Object.freeze({ changeId: proposeRes.id, status: 'applied' });
   };
 
   const decideSessionChange = (
@@ -665,7 +582,7 @@ export function createAIDraftActions(
   ): AIDraftActionResult => {
     if (state.disposed) return Object.freeze({ status: 'aborted' });
 
-    if (editor.state.readOnly) {
+    if (editor.readOnly) {
       return Object.freeze({
         refusal: Object.freeze({ reason: 'read-only' }),
         status: 'refused',
@@ -680,21 +597,34 @@ export function createAIDraftActions(
 
     const pending = authoredChange(editor, currentChangeId);
 
-    if (!pending) {
+    if (!pending || pending.state !== 'pending') {
       emit({ changeId: null, status: 'idle' });
 
       return Object.freeze({ status: 'stale' });
     }
 
-    const hadSelection = selectionGet(getRootView()) !== null;
+    const touchesLockedBlock = pending.parts.some((part) => {
+      const blk = blockOf(editor, part.base.anchor);
+      if (!blk) return false;
+      const path = pathOfBlock(editor, blk);
+      return isAIPathNonWritable(editor, path, blk.root);
+    });
+    if (touchesLockedBlock) {
+      return Object.freeze({
+        refusal: Object.freeze({ reason: 'block-locked' }),
+        status: 'refused',
+      });
+    }
+
+    const hadSelection = selectionOf(editor) !== null;
     const prevAnchorKey = targetNodeKeys[0] ?? getSnapshot().anchorKey;
-    let result: ReturnType<typeof authoredDecide>;
+    let result: ReturnType<typeof authoredAccept>;
 
     try {
-      result = authoredDecide(editor, {
-        action,
-        changes: [pending],
-      });
+      result =
+        action === 'accept'
+          ? authoredAccept(editor, pending)
+          : authoredReject(editor, pending);
     } catch (error) {
       if (isRefusalLikeError(error)) {
         return Object.freeze({
@@ -706,31 +636,29 @@ export function createAIDraftActions(
       throw error;
     }
 
-    if (!result || result.status !== 'applied') {
+    if (result.status !== 'committed') {
       return Object.freeze({
         refusal: result,
-        status: result?.status === 'stale' ? 'stale' : 'refused',
+        status:
+          result.status === 'refused' && result.code === 'grown'
+            ? 'stale'
+            : 'refused',
       });
     }
 
     if (
       hadSelection &&
-      selectionGet(getRootView()) === null &&
+      selectionOf(editor) === null &&
       prevAnchorKey !== null
     ) {
-      const surviving = nodesGet(getRootView(), prevAnchorKey, {
-        match: isElementNode,
-      });
+      const surviving = elementOf(editor, prevAnchorKey) ?? blockOf(editor);
       if (surviving) {
-        const endPt = pointsEnd(getRootView(), surviving[1]);
-        if (endPt) {
-          getRootView().update((tx) => {
-            selectionSet(tx, {
-              anchor: endPt,
-              focus: endPt,
-            });
-          });
-        }
+        editor.update(
+          (tx) => {
+            select(tx, point(surviving.end, surviving.root));
+          },
+          { save: false }
+        );
       }
     }
 

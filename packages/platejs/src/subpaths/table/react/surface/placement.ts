@@ -1,7 +1,8 @@
 import { useCallback } from 'react';
 
-import { type Editor, isElementNode, nodesGet } from '../../../../core';
-import { getColSpan, getRowSpan, TableMap } from '../../../../features/table';
+import type { Editor, NodeKey } from '../../../../core';
+import { openTableGrid } from '../../../../features/table';
+import { findCellSlotInGrid } from '../../../../features/table/grid';
 import {
   isRtlDomElement,
   observeTableElementResize,
@@ -55,29 +56,15 @@ function readTableCellCoords(
   if (!table) return null;
   const key = cellEl.getAttribute('data-editor-node-key');
   if (key && editor && loc) {
-    const entry = nodesGet(editor, key);
-    if (entry && entry[1].length === loc.tablePath.length + 2) {
-      const physRow = entry[1][loc.tablePath.length] ?? 0;
-      const physCol = entry[1][loc.tablePath.length + 1] ?? 0;
-      const m = TableMap.get(loc.element);
-      let ord = 0;
-      for (let r = 0; r < loc.element.children.length; r += 1) {
-        const rowNode = loc.element.children[r];
-        if (!isElementNode(rowNode)) continue;
-        for (let c = 0; c < rowNode.children.length; c += 1) {
-          const cellNode = rowNode.children[c];
-          if (!isElementNode(cellNode)) continue;
-          if (r === physRow && c === physCol) {
-            return {
-              col: m.cellCols[ord] ?? physCol,
-              colSpan: m.cellColSpans[ord] ?? getColSpan(cellNode),
-              row: m.cellRows[ord] ?? physRow,
-              rowSpan: m.cellRowSpans[ord] ?? getRowSpan(cellNode),
-            };
-          }
-          ord += 1;
-        }
-      }
+    const grid = openTableGrid(editor, loc.tableKey);
+    const slot = grid ? findCellSlotInGrid(grid, key as NodeKey) : null;
+    if (slot) {
+      return {
+        col: slot.col,
+        colSpan: slot.colSpan,
+        row: slot.row,
+        rowSpan: slot.rowSpan,
+      };
     }
   }
   const tr = cellEl.closest('tr');
@@ -480,7 +467,6 @@ export function useSurfacePlacement(
     selectedColumnIndex,
   ]);
 
-  // Position rowHandleSlotProps at active row vertical center
   useIsomorphicLayoutEffect(() => {
     const slotEl = refs.get('rowHandleSlot');
     if (!slotEl || !tableEl || !wrapperEl) return undefined;

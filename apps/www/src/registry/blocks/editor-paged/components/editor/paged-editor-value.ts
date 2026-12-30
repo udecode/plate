@@ -1,11 +1,11 @@
-import type { Descendant, EditorDocumentValue } from 'platejs';
+import type { DocumentJSON, NodeJSON } from 'platejs';
 
 const text = (value: string, marks: Record<string, boolean> = {}) => ({
   ...marks,
   text: value,
 });
 
-const p = (...children: Descendant[]) => ({ children, type: 'paragraph' });
+const p = (...children: NodeJSON[]) => ({ children, type: 'paragraph' });
 
 const h = (
   value: string,
@@ -66,7 +66,7 @@ const SERVICE_MATRIX_ROWS: string[][] = [
   ['Notification Fanout', 'eu-central-1', '180 ms', '138 ms', 'On target'],
 ];
 
-export const pagedEditorValue: EditorDocumentValue = {
+export const pagedEditorValue: DocumentJSON = {
   children: [
     h('Quarterly Infrastructure & Capacity Review', 1),
     p(

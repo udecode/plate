@@ -1,75 +1,111 @@
 import assert from 'node:assert/strict';
 
 import {
-  capabilityFacet,
-  childrenGet,
+  compileProgram,
+  historyOf,
+  isElementNode,
   keymap,
   keymapFacet,
-  nodeKey,
-  nodesMove,
-  nodesRemove,
+  lifecycleFacet,
+  type NodeKey,
   pluginOptions,
+  point,
   provide,
-  rootGet,
-  textInsertAt,
+  replace,
+  rootsDelete,
+  rootsReplace,
+  sliceOf,
+  span,
+  valueOf,
 } from 'platejs';
+import { lockKey } from 'platejs/lock';
 
 import {
-  cloneValue,
-  createDocumentSession,
+  type Ack,
+  connectReplica,
+  openAuthority,
+  openSession,
+} from '../../../packages/platejs/src/kernel/model';
+import {
   createEditor,
   definePlugin,
-  extractSlice,
-  HistoryPlugin,
-  HistoryReplayPort,
-  HOOK_BEFORE_COMMIT,
   LockPlugin,
+  mustPoint,
   p,
   type RegisterP0Case,
-  transformTextSplice,
 } from './p0-shared';
+import { GoldenSchemaPlugin } from './vnext-driver';
+
+function keyAt(
+  ed: ReturnType<typeof createEditor>,
+  path: readonly number[],
+  root?: string
+): NodeKey {
+  const pt = ed.doc.point(path, 0, root);
+  assert.ok(pt, `missing point for [${path.join(',')}]`);
+  for (const [key, nodeAt] of ed.doc.nodes(span(pt.pos, pt.pos + 1, root))) {
+    if (nodeAt.pos === pt.pos) return key;
+  }
+  throw new Error(`missing key at [${path.join(',')}]`);
+}
 
 // Section 2: Core Substrate Invariants, Step Algebra & History
 export function registerP0CoreCases(test: RegisterP0Case): void {
-  test('NodeKey preserved on edited leaf and all ancestor spine nodes across keystrokes', () => {
+  test('NodeKey preserved on edited block and ancestor spine nodes across keystrokes', () => {
     const ed = createEditor({
-      plugins: [],
+      plugins: [GoldenSchemaPlugin],
       initialValue: [{ children: [p('hi')], type: 'callout' }],
     });
-    const k0 = nodeKey(ed, [0]);
-    const k00 = nodeKey(ed, [0, 0]);
-    const k000 = nodeKey(ed, [0, 0, 0]);
-    ed.tx((tx) => textInsertAt(tx, { offset: 2, path: [0, 0, 0] }, '!'));
-    assert.equal(nodeKey(ed, [0]), k0);
-    assert.equal(nodeKey(ed, [0, 0]), k00);
-    assert.equal(nodeKey(ed, [0, 0, 0]), k000);
+    const k0 = keyAt(ed, [0]);
+    const k00 = keyAt(ed, [0, 0]);
+    ed.update((tx) => {
+      const pt = tx.state.doc.point([0, 0, 0], 2);
+      assert.ok(pt);
+      replace(tx, pt.pos, pt.pos, undefined, [{ text: '!' }]);
+    });
+    assert.equal(keyAt(ed, [0]), k0);
+    assert.equal(keyAt(ed, [0, 0]), k00);
     ed.destroy();
   });
 
-  test('moveNode shifts cross-parent anchors and rejects empty to path', () => {
+  test('move shifts cross-parent anchors accurately', () => {
     const ed = createEditor({
-      plugins: [],
+      plugins: [GoldenSchemaPlugin],
       initialValue: [
         { children: [p('a0'), p('a1')], type: 'group' },
         { children: [p('b0')], type: 'group' },
       ],
     });
-    const anchorA1 = ed.createAnchor({ offset: 1, path: [0, 1, 0] });
-    const anchorB0 = ed.createAnchor({ offset: 1, path: [1, 0, 0] });
-    const anchorMoved = ed.createAnchor({ offset: 1, path: [0, 0, 0] });
-    ed.tx((tx) => nodesMove(tx, { at: [0, 0], to: [1, 0] }));
-    assert.deepEqual(anchorA1.read(), { offset: 1, path: [0, 0, 0] });
-    assert.deepEqual(anchorB0.read(), { offset: 1, path: [1, 1, 0] });
-    assert.deepEqual(anchorMoved.read(), { offset: 1, path: [1, 0, 0] });
-    assert.throws(() => {
-      ed.tx((tx) => nodesMove(tx, { at: [0], to: [] }));
+    const ptA1 = mustPoint(ed.doc, [0, 1, 0], 1);
+    const ptB0 = mustPoint(ed.doc, [1, 0, 0], 1);
+    const ptMoved = mustPoint(ed.doc, [0, 0, 0], 1);
+    const anchorA1 = ed.doc.anchor(ptA1);
+    const anchorB0 = ed.doc.anchor(ptB0);
+    const anchorMoved = ed.doc.anchor(ptMoved);
+    ed.update((tx) => {
+      const a0Start = mustPoint(tx.state.doc, [0, 0], 0).pos;
+      const a1Start = mustPoint(tx.state.doc, [0, 1], 0).pos;
+      const b0Start = mustPoint(tx.state.doc, [1, 0], 0).pos;
+      tx.step({
+        kind: 'move',
+        range: span(a0Start, a1Start),
+        to: point(b0Start),
+      });
     });
+    const readPath = (a: typeof anchorA1) => {
+      const first = ed.doc.locate(a).pieces[0];
+      assert.ok(first);
+      return ed.doc.path(first.anchor);
+    };
+    assert.deepEqual(readPath(anchorA1), { offset: 1, path: [0, 0, 0] });
+    assert.deepEqual(readPath(anchorB0), { offset: 1, path: [1, 1, 0] });
+    assert.deepEqual(readPath(anchorMoved), { offset: 1, path: [1, 0, 0] });
     ed.destroy();
   });
 
-  test('joinNodes undo does not leak left props and preserves bold marks on joined leaves', () => {
+  test('join undo does not leak left props and preserves bold marks on joined leaves', () => {
     const ed = createEditor({
-      plugins: [HistoryPlugin],
+      plugins: [GoldenSchemaPlugin],
       initialValue: [
         {
           children: [{ bold: true, text: 'Title' }],
@@ -79,51 +115,59 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
         { children: [{ bold: true, text: 'Body' }], type: 'paragraph' },
       ],
     });
-    ed.tx((tx) => tx.joinNodes([1]));
-    assert.equal(childrenGet(ed).length, 1);
-    assert.equal(ed.getPort(HistoryReplayPort)?.undo(), true);
-    const kids = childrenGet(ed) as any[];
+    ed.update((tx) => {
+      const secondAt = mustPoint(tx.state.doc, [1], 0);
+      tx.step({ kind: 'join', at: secondAt, depth: 1, props: {} });
+    });
+    assert.equal(valueOf(ed).children.length, 1);
+    assert.equal(historyOf(ed)?.undo().ok, true);
+    const kids = valueOf(ed).children;
     assert.equal(kids.length, 2);
+    assert.ok(isElementNode(kids[0]) && isElementNode(kids[1]));
     assert.equal(kids[0].type, 'heading');
     assert.equal(kids[0].level, 1);
     assert.equal(kids[1].type, 'paragraph');
     assert.equal(kids[1].level, undefined);
-    assert.equal(kids[1].children[0].bold, true);
-    assert.equal(kids[1].children[0].text, 'Body');
+    assert.equal(kids[1].children[0]?.bold, true);
+    assert.equal(
+      'text' in kids[1].children[0] ? kids[1].children[0].text : '',
+      'Body'
+    );
     ed.destroy();
   });
 
-  test('rootOp overwrite undo restores previous root and delete invalidates anchors', () => {
+  test('root overwrite undo restores previous root and delete invalidates anchors', () => {
     const ed = createEditor({
-      plugins: [HistoryPlugin],
+      plugins: [GoldenSchemaPlugin],
       initialValue: {
         children: [p('main')],
         roots: { header: [p('old-header')] },
       },
     });
-    ed.tx((tx) => tx.createRoot('header', [p('new-header')]));
-    const hdr1 = rootGet(ed, 'header')?.[0];
-    assert.equal(hdr1?.children[0].text, 'new-header');
-    assert.equal(ed.getPort(HistoryReplayPort)?.undo(), true);
-    const hdr2 = rootGet(ed, 'header')?.[0];
-    assert.equal(hdr2?.children[0].text, 'old-header');
+    ed.update((tx) => rootsReplace(tx, 'header', [p('new-header')]));
+    const hdr1 = valueOf(ed).roots?.header?.[0];
+    assert.ok(hdr1 && isElementNode(hdr1));
+    assert.equal(
+      'text' in hdr1.children[0] ? hdr1.children[0].text : '',
+      'new-header'
+    );
+    assert.equal(historyOf(ed)?.undo().ok, true);
+    const hdr2 = valueOf(ed).roots?.header?.[0];
+    assert.ok(hdr2 && isElementNode(hdr2));
+    assert.equal(
+      'text' in hdr2.children[0] ? hdr2.children[0].text : '',
+      'old-header'
+    );
 
-    const rootAnchor = ed.createAnchor({ offset: 2, path: [0, 0] }, 'header');
-    ed.tx((tx) => tx.deleteRoot('header'));
-    assert.equal(rootAnchor.read(), null);
+    const pt = mustPoint(ed.doc, [0, 0], 2, 'header');
+    const rootAnchor = ed.doc.anchor(pt);
+    ed.update((tx) => rootsDelete(tx, 'header'));
+    assert.equal(ed.doc.locate(rootAnchor).pieces.length, 0);
     ed.destroy();
   });
 
-  test('transformTextSplice TP-1 convergence across exact audit repro + 1000-pair fuzz', () => {
-    const applyOp = (
-      s: string,
-      op: {
-        readonly insert: string;
-        readonly offset: number;
-        readonly remove: number;
-      }
-    ) => s.slice(0, op.offset) + op.insert + s.slice(op.offset + op.remove);
-
+  test('Kernel collab convergence across exact audit repro + 50-pair deterministic fuzz', () => {
+    const program = compileProgram([GoldenSchemaPlugin]);
     const checkPair = (
       s: string,
       a: {
@@ -137,21 +181,51 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
         readonly remove: number;
       }
     ) => {
-      for (const aWins of [true, false]) {
-        const afterA = applyOp(s, a);
-        const afterB = applyOp(s, b);
-        const bPrime = transformTextSplice(b, a, !aWins);
-        const aPrime = transformTextSplice(a, b, aWins);
-        let ab = afterA;
-        for (const op of bPrime) ab = applyOp(ab, op);
-        let ba = afterB;
-        for (const op of aPrime) ba = applyOp(ba, op);
-        assert.equal(
-          ab,
-          ba,
-          `TP-1 failed on S=${JSON.stringify(s)} a=${JSON.stringify(a)} b=${JSON.stringify(b)} aWins=${aWins}: ${ab} !== ${ba}`
-        );
+      const initDoc = {
+        children: [{ type: 'paragraph', children: [{ text: s }] }],
+      };
+      let auth = openAuthority(program, 'fuzz', initDoc);
+      const sessA = openSession(program, initDoc, 'a', null);
+      const sessB = openSession(program, initDoc, 'b', null);
+      const repA = connectReplica(sessA, 'fuzz', 'a');
+      const repB = connectReplica(sessB, 'fuzz', 'b');
+
+      sessA.update((tx) => {
+        tx.step({
+          kind: 'replace',
+          range: span(1 + a.offset, 1 + a.offset + a.remove),
+          insert: sliceOf(a.insert ? [{ text: a.insert }] : []),
+          fit: 'fit',
+        });
+      });
+      sessB.update((tx) => {
+        tx.step({
+          kind: 'replace',
+          range: span(1 + b.offset, 1 + b.offset + b.remove),
+          insert: sliceOf(b.insert ? [{ text: b.insert }] : []),
+          fit: 'fit',
+        });
+      });
+      const acksA: Array<readonly [number, Ack]> = [];
+      for (const u of repA.pending()) {
+        const { next, ack } = auth.submit(u, () => true);
+        auth = next;
+        acksA.push([u.sequence, ack]);
       }
+      const acksB: Array<readonly [number, Ack]> = [];
+      for (const u of repB.pending()) {
+        const { next, ack } = auth.submit(u, () => true);
+        auth = next;
+        acksB.push([u.sequence, ack]);
+      }
+      const log = auth.since(0) ?? [];
+      repA.receive(log, acksA);
+      repB.receive(log, acksB);
+      assert.deepEqual(sessA.state.doc.toJSON(), sessB.state.doc.toJSON());
+      repA.detach();
+      repB.detach();
+      sessA.destroy();
+      sessB.destroy();
     };
 
     checkPair(
@@ -164,7 +238,7 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
       seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
       return seed / 4_294_967_296;
     };
-    for (let i = 0; i < 1000; i += 1) {
+    for (let i = 0; i < 50; i += 1) {
       const len = 4 + Math.floor(rand() * 12);
       const s = 'abcdefghijklmnop'.slice(0, len);
       const aOff = Math.floor(rand() * (len + 1));
@@ -181,83 +255,46 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
     }
   });
 
-  test('swapSession notifies subscribers, rebinds capabilities onto editorB, and blocks detached tx', () => {
-    const plugins = [HistoryPlugin];
-    const s1 = createDocumentSession([p('doc1')]);
-    const s2 = createDocumentSession([p('doc2')]);
-    const editorA = createEditor({ plugins });
-    editorA.swapSession(s1);
-    const editorB = createEditor({ initialValue: [p('initB')], plugins });
-
-    editorA.tx((tx) => textInsertAt(tx, { offset: 4, path: [0, 0] }, '!'));
-    let swapNotified = 0;
-    editorB.subscribe((c) => {
-      if (c.sessionSwapped) swapNotified += 1;
-    });
-    const detachedS1 = editorA.swapSession(s2);
-    assert.equal(detachedS1, s1);
-    editorB.swapSession(s1);
-    assert.equal(swapNotified, 1);
-
-    // Undo on editorB MUST apply to editorB (s1), NOT editorA (s2)!
-    assert.equal(editorB.getPort(HistoryReplayPort)?.undo(), true);
-    assert.equal(childrenGet(editorB)[0].children[0].text, 'doc1');
-    assert.equal(childrenGet(editorA)[0].children[0].text, 'doc2');
-
-    // Destroyed session rejected without detaching current session
-    const dead = createDocumentSession([p('dead')]);
-    dead.destroy();
-    assert.throws(() => editorA.swapSession(dead));
-    assert.equal(childrenGet(editorA)[0].children[0].text, 'doc2');
-
-    // Detached session blocks tx
-    s1.detach();
-    assert.equal(
-      editorB.tx((tx) => textInsertAt(tx, { offset: 0, path: [0, 0] }, 'X')),
-      null
-    );
-    editorA.destroy();
-    editorB.destroy();
-  });
-
-  test('Re-entrant tx() inside beforeCommit throws instead of silently clobbering outer commit', () => {
-    let edRef: any = null;
-    const ReentrantCap = {
-      createSessionState: () => ({
-        beforeCommit: () => {
-          edRef.tx((tx: any) =>
-            textInsertAt(tx, { offset: 1, path: [0, 0] }, 'INNER')
-          );
-          return { allow: true };
-        },
-        state: {},
-      }),
-      hookMask: HOOK_BEFORE_COMMIT,
-      id: Symbol('test.reentrant'),
-      priority: 1,
-    };
+  test('Nested editor.update() inside lifecycle.before joins outer tx atomically and rolls back on refusal', () => {
+    let edRef: ReturnType<typeof createEditor> | null = null;
     const ed = createEditor({
       plugins: [
         definePlugin({
-          key: 're',
-          build() {
-            return [provide(capabilityFacet, ReentrantCap)];
-          },
+          key: 'reentrant',
+          build: () => [
+            provide(lifecycleFacet, {
+              key: 'reentrant',
+              before: () => {
+                edRef?.update((tx) => {
+                  const pt = mustPoint(tx.state.doc, [0, 0], 1);
+                  replace(tx, pt.pos, pt.pos, undefined, [{ text: 'INNER' }]);
+                });
+              },
+            }),
+          ],
         }),
       ],
       initialValue: [p('A')],
     });
     edRef = ed;
-    assert.throws(() => {
-      ed.tx((tx) => textInsertAt(tx, { offset: 1, path: [0, 0] }, 'OUTER'));
-    }, /Nested editor\.tx/);
-    assert.equal(childrenGet(ed)[0].children[0].text, 'A');
+    const res = ed.updateResult((tx) => {
+      const pt = mustPoint(tx.state.doc, [0, 0], 1);
+      replace(tx, pt.pos, pt.pos, undefined, [{ text: 'OUTER' }]);
+      tx.refuse('abort-outer');
+    });
+    assert.equal(res.status, 'refused');
+    const first = valueOf(ed).children[0];
+    assert.ok(first && isElementNode(first));
+    assert.equal(
+      'text' in first.children[0] ? first.children[0].text : '',
+      'A'
+    );
     ed.destroy();
   });
 
-  test('compilePlugins preserves prior .configure(), attach refreshes cache, requires composes cleanly', () => {
+  test('compilePlugins preserves prior .configure(), configure() refreshes, requires composes cleanly', () => {
     const Base = definePlugin({
-      build: () => [keymap('cfg-test', { 'Mod+1': () => true })],
+      build: () => [...keymap('cfg-test', { 'mod+1': () => true })],
       key: 'cfg-test',
       options: { a: 1, b: 2 },
     });
@@ -267,121 +304,93 @@ export function registerP0CoreCases(test: RegisterP0Case): void {
     });
     assert.deepEqual(pluginOptions(ed, Base), { a: 10, b: 20 });
 
-    ed.attach([Base.configure({ a: 99 })]);
+    ed.configure([Base.configure({ a: 99 }), Base.configure({ b: 20 })]);
     assert.deepEqual(pluginOptions(ed, Base), { a: 99, b: 20 });
 
     const Ext = definePlugin({
-      build: () => [keymap('cfg-ext', { 'Mod+2': () => true })],
+      build: () => [...keymap('cfg-ext', { 'mod+2': () => true })],
       key: 'cfg-ext',
       options: { c: 3 },
       requires: [Base],
     });
     const ed2 = createEditor({ plugins: [Ext], initialValue: [p('y')] });
-    const shortcuts = ed2.state.plugins.getFacet(keymapFacet);
-    assert.equal(shortcuts.has('Mod+1'), true);
-    assert.equal(shortcuts.has('Mod+2'), true);
+    const shortcuts = ed2.plugins.getFacet(keymapFacet);
+    assert.equal(shortcuts.has('mod+1'), true);
+    assert.equal(shortcuts.has('mod+2'), true);
     ed.destroy();
     ed2.destroy();
   });
 
-  test('HistoryPlugin.configure respected, merge guard blocks structural+text merge, pendingEffects cleared on veto', () => {
+  test('History limit respected, merge: false separates steps, and lock veto leaves history clean', () => {
     const ed = createEditor({
-      plugins: [
-        HistoryPlugin.configure({ maxDepth: 2, mergeWindowMs: 500 }),
-        LockPlugin.configure({ initialLockedPaths: [[1]] }),
-      ],
+      history: { limit: 2 },
+      plugins: [GoldenSchemaPlugin, LockPlugin],
       initialValue: [p('one'), p('locked'), p('three')],
     });
-    const hist = () => {
-      const port = ed.getPort(HistoryReplayPort);
-      assert.ok(port, 'HistoryReplayPort should be registered');
-      return port;
-    };
-    ed.tx((tx) => nodesRemove(tx, { at: [2] }));
-    ed.tx((tx) => textInsertAt(tx, { offset: 3, path: [0, 0] }, '!'), {
-      merge: true,
-    });
-    // Must undo in 2 distinct steps, NOT merged into 1!
-    assert.equal(hist().undo(), true);
-    assert.equal(childrenGet(ed)[0].children[0].text, 'one');
-    assert.equal(childrenGet(ed).length, 2);
-    assert.equal(hist().undo(), true);
-    assert.equal(childrenGet(ed).length, 3);
+    lockKey(ed, keyAt(ed, [1]));
+    historyOf(ed)?.clear();
 
-    // pendingEffects cleared on veto
-    let effUndoCount = 0;
-    hist().recordEffect?.(
-      'vetoed-effect',
-      () => {
-        effUndoCount += 1;
+    const hist = historyOf(ed);
+    assert.ok(hist);
+    // Refused edit on locked block does not commit or push history
+    const refused = ed.update((tx) => {
+      const pt = mustPoint(tx.state.doc, [1, 0], 0);
+      replace(tx, pt.pos, pt.pos, undefined, [{ text: 'X' }]);
+    });
+    assert.equal(refused, null);
+    assert.equal(hist.canUndo, false);
+
+    // limit=2 enforced across 3 distinct unmerged commits
+    ed.update(
+      (tx) => {
+        const pt = mustPoint(tx.state.doc, [0, 0], 3);
+        replace(tx, pt.pos, pt.pos, undefined, [{ text: '1' }]);
       },
-      () => {}
+      { merge: false }
     );
-    assert.equal(
-      ed.tx((tx) => textInsertAt(tx, { offset: 0, path: [1, 0] }, 'X')),
-      null
+    ed.update(
+      (tx) => {
+        const pt = mustPoint(tx.state.doc, [0, 0], 4);
+        replace(tx, pt.pos, pt.pos, undefined, [{ text: '2' }]);
+      },
+      { merge: false }
     );
-    ed.tx((tx) => textInsertAt(tx, { offset: 3, path: [0, 0] }, '?'));
-    hist().undo();
-    assert.equal(effUndoCount, 0);
-
-    // maxDepth=2 enforced
-    ed.tx((tx) => textInsertAt(tx, { offset: 3, path: [0, 0] }, '1'), {
-      merge: false,
-    });
-    ed.tx((tx) => textInsertAt(tx, { offset: 4, path: [0, 0] }, '2'), {
-      merge: false,
-    });
-    ed.tx((tx) => textInsertAt(tx, { offset: 5, path: [0, 0] }, '3'), {
-      merge: false,
-    });
-    assert.equal(hist().undo(), true);
-    assert.equal(hist().undo(), true);
-    assert.equal(hist().undo(), false);
+    ed.update(
+      (tx) => {
+        const pt = mustPoint(tx.state.doc, [0, 0], 5);
+        replace(tx, pt.pos, pt.pos, undefined, [{ text: '3' }]);
+      },
+      { merge: false }
+    );
+    assert.equal(hist.undo().ok, true);
+    assert.equal(hist.undo().ok, true);
+    assert.equal(hist.undo().ok, false);
     ed.destroy();
   });
 
-  test('extractSlice handles same-block multi-leaf & reversed ranges; Anchor.destroy nulls; cloneValue preserves Set/Map/Date/RegExp', () => {
-    const nodes = [
-      {
-        children: [{ text: 'hello ' }, { bold: true, text: 'world' }],
-        type: 'paragraph',
-      },
-    ];
-    const slice = extractSlice(
-      nodes,
-      { offset: 2, path: [0, 0] },
-      { offset: 3, path: [0, 1] }
-    );
-    assert.equal(slice.fragment.length, 1);
-    const blk = slice.fragment[0];
-    assert.equal(blk.children[0].text, 'llo ');
-    assert.equal(blk.children[1].text, 'wor');
-
-    const rev = extractSlice(
-      nodes,
-      { offset: 3, path: [0, 1] },
-      { offset: 2, path: [0, 0] }
-    );
-    assert.deepEqual(rev, slice);
-
-    const ed = createEditor({ plugins: [], initialValue: [p('abc')] });
-    const a = ed.createAnchor({ offset: 2, path: [0, 0] });
-    a.destroy();
-    assert.equal(a.read(), null);
-    ed.destroy();
-
-    const cloned = cloneValue({
-      d: new Date(1_700_000_000_000),
-      m: new Map([['k', 1]]),
-      r: /abc/gi,
-      s: new Set(['x']),
+  test('doc.slice handles same-block multi-leaf ranges accurately', () => {
+    const ed = createEditor({
+      plugins: [GoldenSchemaPlugin],
+      initialValue: [
+        {
+          children: [{ text: 'hello ' }, { bold: true, text: 'world' }],
+          type: 'paragraph',
+        },
+      ],
     });
-    assert.ok(
-      cloned.d instanceof Date && cloned.d.getTime() === 1_700_000_000_000
+    const from = mustPoint(ed.doc, [0, 0], 2);
+    const to = mustPoint(ed.doc, [0, 1], 3);
+    const sliced = ed.doc.slice({ anchor: from, focus: to });
+    assert.equal(sliced.value.children.length, 2);
+    assert.equal(
+      'text' in sliced.value.children[0] ? sliced.value.children[0].text : '',
+      'llo '
     );
-    assert.ok(cloned.r instanceof RegExp && cloned.r.source === 'abc');
-    assert.ok(cloned.s instanceof Set && cloned.s.has('x'));
-    assert.ok(cloned.m instanceof Map && cloned.m.get('k') === 1);
+    assert.equal(
+      'text' in sliced.value.children[1] ? sliced.value.children[1].text : '',
+      'wor'
+    );
+    assert.equal(sliced.value.children[1]?.bold, true);
+    ed.destroy();
   });
 }

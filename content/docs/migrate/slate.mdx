@@ -10,7 +10,7 @@ docs:
     title: Import & Export
 ---
 
-Convert Slate.js JSON (`editor.children`, shaped `Descendant[]` or `{ children }`) into canonical Plate documents with `importSlate` from `platejs/migrations`.
+Convert Slate.js JSON (`editor.children`, shaped `NodeJSON[]` or `{ children }`) into canonical Plate documents with `importSlate` from `platejs/migrations`.
 
 Upgrading an existing Plate v53 app (including Plate v53 comments, suggestions, or Excalidraw blocks)? Use `migrateV54` and the automated codemod in [Upgrade to v54](/docs/migration-v54) instead.
 
@@ -93,7 +93,7 @@ export function openSlateDocument(rawSlateJson: unknown) {
 
 ## Format detection
 
-`detectDocumentFormat` returns `null` for Slate documents because generic `Descendant[]` arrays and `{ children }` objects share their top-level shape with Plate documents and arbitrary JSON arrays. Always call `importSlate` explicitly or prompt the user to choose Slate in an import UI.
+`detectDocumentFormat` returns `null` for Slate documents because generic `NodeJSON[]` arrays and `{ children }` objects share their top-level shape with Plate documents and arbitrary JSON arrays. Always call `importSlate` explicitly or prompt the user to choose Slate in an import UI.
 
 ## Element and mark mapping
 
@@ -132,7 +132,7 @@ Unknown Slate elements with text fall back to paragraphs with `fallback-block`; 
 Custom Slate schemas vary per app. Use `customNodes` for app-specific elements (reading every custom property and calling `ctx.convertChildren(node.children)` for container elements) and `customMarks` for custom leaf properties:
 
 ```ts showLineNumbers title="src/migrations/slate-custom.ts"
-import { definePlugin, nodeSchema, property } from 'platejs';
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
 import {
   importSlate,
   type ExternalMarkMapper,
@@ -145,8 +145,9 @@ export const StatusBannerPlugin = definePlugin({
     nodeSchema(
       {
         content: 'block+',
+        defaults: { severity: 'info' },
         properties: {
-          severity: property.string({ default: 'info' }),
+          severity: { kind: 'string' },
         },
         type: 'statusBanner',
       },

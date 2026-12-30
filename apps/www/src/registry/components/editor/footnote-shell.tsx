@@ -1,24 +1,79 @@
 'use no memo';
 
 import {
+  type Editor,
   FootnoteDefinitionPlugin,
   FootnotePlugin,
   footnoteAnchor,
   footnoteLabel,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  span,
+  valueOf,
+  widthOf,
 } from 'platejs';
-import { type EditorElementProps, EditorElement } from 'platejs/static';
+import {
+  type EditorElementProps,
+  EditorElement,
+  staticRootOf,
+} from 'platejs/static';
 
-export function FootnoteReferenceElementStatic(
-  props: EditorElementProps<typeof FootnotePlugin>
-) {
+function nodeKeyAtStaticPath(
+  editor: Editor,
+  path: readonly number[],
+  root?: string
+): NodeKey | undefined {
+  const effectiveRoot = root && root !== 'main' ? root : undefined;
+  const docValue = valueOf(editor);
+  let children: readonly NodeJSON[] = effectiveRoot
+    ? (docValue.roots?.[effectiveRoot] ?? [])
+    : docValue.children;
+  let pos = 0;
+  for (let d = 0; d < path.length; d += 1) {
+    const idx = path[d];
+    if (idx < 0 || idx >= children.length) return undefined;
+    for (let i = 0; i < idx; i += 1) {
+      pos += widthOf(editor.state, children[i]);
+    }
+    const target = children[idx];
+    if (d === path.length - 1) {
+      for (const [key, at] of editor.doc.nodes(
+        span(pos, pos + 1, effectiveRoot)
+      )) {
+        if (at.pos === pos) return key;
+      }
+      return undefined;
+    }
+    if (!isElementNode(target)) return undefined;
+    pos += 1;
+    ({ children } = target);
+  }
+  return undefined;
+}
+
+function resolveStaticRoot(props: EditorElementProps): string | undefined {
+  const fromAttr =
+    typeof props.attributes['data-editor-root'] === 'string'
+      ? props.attributes['data-editor-root']
+      : undefined;
+  const resolved = fromAttr ?? staticRootOf(props.editor);
+  return resolved && resolved !== 'main' ? resolved : undefined;
+}
+
+export function FootnoteReferenceElementStatic(props: EditorElementProps) {
   const { element } = props;
-  const root = props.editor?.state.root;
-  const anchor = footnoteAnchor(props.editor, {
-    path: props.path,
-    ...(root && root !== 'main' ? { root } : {}),
-  });
-  const ref = element.ref ?? '';
-  const label = footnoteLabel(props.editor, { ref }) ?? ref;
+  const root = resolveStaticRoot(props);
+  const key = nodeKeyAtStaticPath(props.editor, props.path, root);
+  const anchor = key
+    ? footnoteAnchor(props.editor, {
+        key,
+        ...(root ? { root } : {}),
+      })
+    : undefined;
+  const ref = typeof element.ref === 'string' ? element.ref : '';
+  const label =
+    footnoteLabel(props.editor, { ref, ...(root ? { root } : {}) }) ?? ref;
 
   return (
     <EditorElement
@@ -28,7 +83,7 @@ export function FootnoteReferenceElementStatic(
     >
       {props.children}
       <a
-        data-editor-html-footnote-ref={element.ref}
+        data-editor-html-footnote-ref={ref}
         href={anchor?.target ? `#${anchor.target}` : undefined}
         id={anchor?.id}
       >
@@ -38,28 +93,27 @@ export function FootnoteReferenceElementStatic(
   );
 }
 
-export function FootnoteDefinitionElementStatic(
-  props: EditorElementProps<typeof FootnoteDefinitionPlugin>
-) {
+export function FootnoteDefinitionElementStatic(props: EditorElementProps) {
   const { element } = props;
-  const root = props.editor?.state.root;
-  const anchor = footnoteAnchor(props.editor, {
-    path: props.path,
-    ...(root && root !== 'main' ? { root } : {}),
-  });
-  const ref = element.ref ?? '';
-  const label = footnoteLabel(props.editor, { ref }) ?? ref;
+  const root = resolveStaticRoot(props);
+  const key = nodeKeyAtStaticPath(props.editor, props.path, root);
+  const anchor = key
+    ? footnoteAnchor(props.editor, {
+        key,
+        ...(root ? { root } : {}),
+      })
+    : undefined;
+  const ref = typeof element.ref === 'string' ? element.ref : '';
+  const label =
+    footnoteLabel(props.editor, { ref, ...(root ? { root } : {}) }) ?? ref;
 
   return (
     <EditorElement
       {...props}
       as="div"
       className="mt-2 flex items-start gap-2"
-      attributes={{
-        ...props.attributes,
-        'data-editor-html-footnote-definition': element.ref,
-        id: anchor?.id,
-      }}
+      data-editor-html-footnote-definition={ref}
+      id={anchor?.id}
     >
       <div
         className="mt-0.5 min-w-4 text-sm text-muted-foreground tabular-nums"

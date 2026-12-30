@@ -9,13 +9,8 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import type {
-  Editor,
-  EditorApplicationSchema,
-  EditorDocumentValue,
-  PluginReference,
-} from 'platejs';
-import { historySnapshot, undo, valueGet } from 'platejs';
+import type { DocumentJSON, Editor, Json, Plugin } from 'platejs';
+import { hasEdits, hasPlugin, historyOf, valueOf } from 'platejs';
 import {
   ARTIFACT_DESIGN_RECORD_SET,
   ARTIFACT_DESIGN_TOKEN_KEYS,
@@ -25,7 +20,8 @@ import {
   validateArtifactDesignRecord,
 } from 'platejs/ai/artifacts';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
+import { SyncPlugin } from 'platejs/sync';
+import { useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -33,6 +29,7 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { observeResize } from '@/registry/lib/resize-observer';
 
+import type { EditorApplicationSchema } from './agent-workspace-types';
 import {
   ARTIFACT_HEADER_BUTTON,
   ArtifactModalityShell,
@@ -47,7 +44,6 @@ import {
   ArtifactDesignInspector,
   ArtifactDesignPlugin,
   applyArtifactDesignRecordUpdate,
-  artifactDesignStateSet,
   getArtifactDesignClasses,
   readArtifactDesignRecord,
   readArtifactDesignState,
@@ -170,7 +166,7 @@ const DEFAULT_DESIGN_BLOCK_SPEC: LiveBlockSpec = {
   title: 'Interactive block',
 };
 
-export function buildInitialDesignDoc(): EditorDocumentValue {
+export function buildInitialDesignDoc(): DocumentJSON {
   return {
     children: [
       {
@@ -189,7 +185,7 @@ export function buildInitialDesignDoc(): EditorDocumentValue {
       {
         children: [{ text: '' }],
         id: 'design-live-block',
-        spec: DEFAULT_DESIGN_BLOCK_SPEC,
+        spec: DEFAULT_DESIGN_BLOCK_SPEC as unknown as Json,
         stateMode: 'document',
         stateVersion: 1,
         title: 'Interactive block',
@@ -213,9 +209,7 @@ const DESIGN_STOP_MESSAGES: Readonly<Record<string, string>> = {
     'This design cannot sync with the server right now. Copy or export your content.',
 };
 
-const snapshotDesignPreview = (
-  value: EditorDocumentValue
-): EditorDocumentValue | null => {
+const snapshotDesignPreview = (value: DocumentJSON): DocumentJSON | null => {
   if (isBlankArtifactDocument(value)) return null;
   const designState = readArtifactDesignState(value);
   return {
@@ -227,9 +221,9 @@ const snapshotDesignPreview = (
 };
 
 const applyInitialDesignTokens = (
-  doc: EditorDocumentValue,
+  doc: DocumentJSON,
   initialTokens?: ArtifactDesignTokenValues
-): EditorDocumentValue => {
+): DocumentJSON => {
   if (!initialTokens || readArtifactDesignRecord(doc, DESIGN_FRAME_ID)) {
     return doc;
   }
@@ -251,7 +245,7 @@ const applyInitialDesignTokens = (
   };
 };
 
-const designPreviewCache = createBrowserLruCache<EditorDocumentValue>({
+const designPreviewCache = createBrowserLruCache<DocumentJSON>({
   indexKey: DESIGN_PREVIEW_CACHE_INDEX_KEY,
   maxBytes: MAX_DESIGN_PREVIEW_CACHE_BYTES,
   maxEntries: MAX_DESIGN_PREVIEW_CACHE_ENTRIES,
@@ -266,7 +260,7 @@ const designPreviewCache = createBrowserLruCache<EditorDocumentValue>({
 export const readCachedDesignPreview = (
   cacheKey: string | undefined,
   schema?: EditorApplicationSchema
-): EditorDocumentValue | undefined => {
+): DocumentJSON | undefined => {
   if (!cacheKey) return undefined;
   return designPreviewCache.get(formatSchemaCacheKey(cacheKey, schema));
 };
@@ -275,7 +269,7 @@ export const readCachedDesignPreview = (
 export const writeCachedDesignPreview = (
   cacheKey: string | undefined,
   schema: EditorApplicationSchema | undefined,
-  value: EditorDocumentValue
+  value: DocumentJSON
 ) => {
   if (!cacheKey) return;
   const snapshot = snapshotDesignPreview(value);
@@ -552,16 +546,17 @@ export function ArtifactDesignWorkspace({
   syncEnabled = false,
   syncStatusSlot,
   title = 'Design & Live Blocks',
+  userId,
 }: Readonly<{
   cacheKey?: string;
   className?: string;
-  initialDocument?: EditorDocumentValue;
+  initialDocument?: DocumentJSON;
   initialTokens?: ArtifactDesignTokenValues;
   onDeletePreset?: (presetId: string) => void;
   onReloadBlocks?: (editor: Editor) => Promise<void> | void;
   onSaveBlockState?: () => Promise<void> | void;
   onSavePreset?: (preset: DesignSystemPreset) => void;
-  plugins?: readonly PluginReference[];
+  plugins?: readonly Plugin[];
   reloadingBlocks?: boolean;
   savedPresets?: readonly DesignSystemPreset[];
   savingState?: boolean;
@@ -570,6 +565,7 @@ export function ArtifactDesignWorkspace({
   syncEnabled?: boolean;
   syncStatusSlot?: React.ReactNode;
   title?: string;
+  userId?: string;
 }>) {
   // Hydrate immediately from the persistent preview cache or token-seeded
   // document so saved surface, accent, radius, padding, and heading tokens
@@ -582,27 +578,24 @@ export function ArtifactDesignWorkspace({
   const editor = useCreateEditor({
     initialValue,
     plugins: [...ArtifactDesignKit, ...(plugins ?? [])],
-    ...(schema ? { schema } : {}),
+    ...(userId ? { userId } : {}),
   });
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const hasSync = hasPlugin(editor, SyncPlugin);
+  const syncStatus = useSyncStatus(hasSync ? editor : null);
   const hasDesignContent = useEditorSelector(
-    editor,
-    (current) => !isBlankArtifactDocument(valueGet(current)),
-    { dependsOn: 'document' }
+    (current) => !isBlankArtifactDocument(valueOf(current)),
+    { dependsOn: 'document', editor }
   );
   const isSyncConnected =
-    !syncEnabled || !syncApi || syncStatus.connection === 'connected';
+    !syncEnabled || !hasSync || syncStatus.connection === 'live';
 
-  // Selecting on the record set re-renders for local edits, undo, and
-  // remote room commits alike.
+  // Selecting on document re-renders for local edits, undo, and remote room commits alike.
   const designRecord = useEditorSelector(
-    editor,
-    (current) => readArtifactDesignRecord(valueGet(current), DESIGN_FRAME_ID),
-    { dependsOn: { recordSet: artifactDesignStateSet }, equalityFn: sameRecord }
+    (current) => readArtifactDesignRecord(valueOf(current), DESIGN_FRAME_ID),
+    { dependsOn: 'document', equalityFn: sameRecord, editor }
   );
 
-  const pendingCacheDocRef = React.useRef<EditorDocumentValue | null>(null);
+  const pendingCacheDocRef = React.useRef<DocumentJSON | null>(null);
   const cacheTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
@@ -650,7 +643,7 @@ export function ArtifactDesignWorkspace({
   }, [cacheKey, schema]);
 
   const scheduleDesignCacheWrite = React.useCallback(
-    (value: EditorDocumentValue) => {
+    (value: DocumentJSON) => {
       if (!cacheKey) return;
       pendingCacheDocRef.current = value;
       if (cacheTimerRef.current !== null) return;
@@ -661,7 +654,7 @@ export function ArtifactDesignWorkspace({
 
   React.useEffect(() => {
     if (!cacheKey || !isSyncConnected) return;
-    scheduleDesignCacheWrite(valueGet(editor));
+    scheduleDesignCacheWrite(valueOf(editor));
   }, [
     cacheKey,
     designRecord,
@@ -678,8 +671,8 @@ export function ArtifactDesignWorkspace({
     };
   }, [flushDesignCache]);
   const canUndo = useEditorSelector(
-    editor,
-    (current) => historySnapshot(current).undos.length > 0
+    (current) => Boolean(historyOf(current)?.canUndo),
+    { editor }
   );
   const presets = React.useMemo(
     () => [...BUILT_IN_DESIGN_PRESETS, ...(savedPresets ?? [])],
@@ -714,10 +707,25 @@ export function ArtifactDesignWorkspace({
 
   const isSyncReadOnly = Boolean(
     syncEnabled &&
-    syncApi &&
-    (syncStatus.connection === 'opening' ||
+    hasSync &&
+    (syncStatus.connection === 'loading' ||
       syncStatus.connection === 'stopped' ||
       syncStatus.access === 'read')
+  );
+
+  const onDesignChange = React.useEffectEvent(() => {
+    if (cacheKey && isSyncConnected) {
+      scheduleDesignCacheWrite(valueOf(editor));
+    }
+  });
+
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (!hasEdits(receipt)) return;
+        onDesignChange();
+      }),
+    [editor]
   );
 
   const applyTokens = (patch: ArtifactDesignTokenValues) => {
@@ -779,14 +787,7 @@ export function ArtifactDesignWorkspace({
   ) : null;
 
   return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={({ value }) => {
-        if (cacheKey && isSyncConnected) {
-          scheduleDesignCacheWrite(value);
-        }
-      }}
-    >
+    <EditorRoot editor={editor}>
       <ArtifactModalityShell
         banner={statusBanner}
         className={className}
@@ -848,7 +849,7 @@ export function ArtifactDesignWorkspace({
               className="w-full max-w-none shadow-none"
               diffs={designDiffs}
               onChange={applyTokens}
-              onUndo={() => undo(editor)}
+              onUndo={() => historyOf(editor)?.undo()}
               target="Live block surface"
               value={tokens}
             />

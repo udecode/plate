@@ -15,11 +15,12 @@ import {
   Undo2Icon,
 } from 'lucide-react';
 import {
-  childrenGet,
+  blockOf,
   type Editor as PlateEditor,
-  resolveDOMNode,
-  type Value,
+  type NodeJSON,
+  point,
 } from 'platejs';
+import { resolveDOMNode } from 'platejs/dom';
 import { createEditor, EditorRoot } from 'platejs/react';
 import * as React from 'react';
 
@@ -42,7 +43,7 @@ const p = (text: string) => ({ children: [{ text }], type: 'paragraph' });
 const li = (text: string) => ({ ...p(text), indent: 1, listType: 'bulleted' });
 const quote = (text: string) => ({ children: [p(text)], type: 'blockquote' });
 
-const INITIAL_VALUE: Value = [
+const INITIAL_VALUE: readonly NodeJSON[] = [
   { children: [{ text: 'Lisbon weekend' }], level: 2, type: 'heading' },
   {
     children: [
@@ -98,7 +99,7 @@ export default function MobileWebViewBridgeDemo() {
   const surfaceRef = React.useRef<HTMLDivElement>(null);
 
   const [{ connect, host, reload, reveal }] = React.useState(() => {
-    let activeBlock = -1;
+    let activePos = -1;
     let bridge: ReturnType<typeof attachEditorMobileBridge> | undefined;
     let replayed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -114,7 +115,7 @@ export default function MobileWebViewBridgeDemo() {
         replayed = false;
       },
       onState: (next) => {
-        activeBlock = next.selection?.focus.path[0] ?? activeBlock;
+        activePos = next.selection?.focus.pos ?? activePos;
         setState(next);
       },
       send: (message) => {
@@ -144,8 +145,8 @@ export default function MobileWebViewBridgeDemo() {
       },
       // Scrolls the note only: scrollIntoView would also move the host page.
       reveal: (web: PlateEditor) => {
-        const block = childrenGet(web).at(activeBlock);
-        const node = block ? resolveDOMNode(web, block) : null;
+        const block = activePos >= 0 ? blockOf(web, point(activePos)) : null;
+        const node = block ? resolveDOMNode(web, block.key) : null;
         const scroller = node?.closest('[data-slot=editor-container]');
         if (!node || !scroller) return;
         const { bottom } = scroller.getBoundingClientRect();

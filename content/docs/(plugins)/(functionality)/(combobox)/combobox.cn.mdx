@@ -49,16 +49,24 @@ npx shadcn@latest add @plate/inline-combobox
 将插入的节点放在插件 schema 中：
 
 ```tsx showLineNumbers
-import { property, schemaContribution } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { definePlugin, schemaContribution } from 'platejs';
 
-export const HashtagPlugin = definePlugin({ key: 'hashtag', build() { return [schemaContribution({
-    element: {
-      properties: { value: property.string({ required: true }) },
-      type: 'hashtag',
-      void: 'inline',
-    },
-  }, 'hashtag')]; } });
+export const HashtagPlugin = definePlugin({
+  key: 'hashtag',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: { value: { kind: 'string', required: true } },
+          type: 'hashtag',
+          void: true,
+        },
+      },
+      'hashtag'
+    ),
+  ],
+});
 ```
 
 ### 创建弹出框
@@ -66,8 +74,9 @@ export const HashtagPlugin = definePlugin({ key: 'hashtag', build() { return [sc
 弹出框渲染在编辑器旁边并负责触发策略。其内容读取触发字符之后输入的查询，并用 `rankOptions` 对标签排序，最佳匹配排在最前：
 
 ```tsx showLineNumbers
+import { blockOf, insertBlocks } from 'platejs';
 import {
-  type EditableSiblingProps,
+  type SlotProps,
   type EditorElementProps,
   EditorElement,
 } from 'platejs/react';
@@ -79,7 +88,6 @@ import {
   rankOptions,
   useInlineComboboxQuery,
 } from '@/components/editor/inline-combobox';
-import { HashtagPlugin } from './hashtag-plugin';
 
 const tags = ['Frontend', 'Backend', 'Design', 'Urgent'].map((label) => ({
   label,
@@ -87,7 +95,11 @@ const tags = ['Frontend', 'Backend', 'Design', 'Urgent'].map((label) => ({
 
 const HASHTAG_QUERY_PATTERN = /^[\p{L}\p{N}_-]$/u;
 
-export function HashtagCombobox({ editableRef }: EditableSiblingProps) {
+export function HashtagCombobox({ mounted }: SlotProps) {
+  const editableRef = React.useRef<HTMLDivElement | null>(null);
+  editableRef.current =
+    mounted?.host instanceof HTMLDivElement ? mounted.host : null;
+
   return (
     <InlineCombobox
       editableRef={editableRef}
@@ -105,16 +117,24 @@ function HashtagComboboxContent() {
 
   return (
     <InlineComboboxContent>
-      <InlineComboboxEmpty>未找到标签</InlineComboboxEmpty>
+      <InlineComboboxEmpty>No tags found</InlineComboboxEmpty>
       {rankOptions(tags, query).map(({ label }) => (
         <InlineComboboxItem
           key={label}
           onSelect={(tx) => {
-            nodesInsert(tx, {
-              children: [{ text: '' }],
-              type: HashtagPlugin.elementType,
-              value: label,
-            });
+            const block = blockOf(tx);
+            if (!block) return;
+            insertBlocks(
+              tx,
+              [
+                {
+                  children: [{ text: '' }],
+                  type: HashtagPlugin.key,
+                  value: label,
+                },
+              ],
+              block.key
+            );
           }}
         >
           #{label}
@@ -124,14 +144,14 @@ function HashtagComboboxContent() {
   );
 }
 
-export function HashtagElement(props: EditorElementProps<typeof HashtagPlugin>) {
+export function HashtagElement(props: EditorElementProps) {
   return (
     <EditorElement
       {...props}
       as="span"
       className="inline-block rounded-md bg-primary/10 px-1.5 py-0.5 align-baseline font-medium text-primary text-sm"
     >
-      #{props.element.value}
+      #{String(props.element.value ?? '')}
       {props.children}
     </EditorElement>
   );
@@ -143,15 +163,14 @@ export function HashtagElement(props: EditorElementProps<typeof HashtagPlugin>) 
 在插件的 `afterEditable` 插槽中挂载弹出框，该插槽会收到每个编辑器的 `editableRef`：
 
 ```tsx showLineNumbers
-import { createEditor, nodeView } from 'platejs/react';
-import { HashtagPlugin } from './hashtag-plugin';
-import { HashtagCombobox, HashtagElement } from './hashtag-components';
 import { provide, slotFacet } from 'platejs';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
     HashtagPlugin,
-        nodeView({ component: HashtagElement, hydrate: 'eager', type: HashtagPlugin.key }),
+    nodeView({ component: HashtagElement, type: HashtagPlugin.key }),
         provide(slotFacet, { component: HashtagCombobox, name: 'afterEditable', pluginKey: HashtagPlugin.key })
     ],
 });

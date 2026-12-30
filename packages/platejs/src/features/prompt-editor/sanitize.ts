@@ -1,22 +1,24 @@
 import { isPromptChipKind } from '../../ai/prompt';
 import {
-  contentSliceFromJSON,
-  type Descendant,
   type Editor,
   type ElementNode,
-  getPlainText,
   isElementNode,
   isTextNode,
+  type Json,
+  type NodeJSON,
+  type Slice,
+  sliceOf,
 } from '../../core';
 import {
   isMentionElement,
   isPromptCiteElement,
   nextPromptCiteKey,
+  nodePlainText,
   PROMPT_CITE_TYPE,
 } from './codec';
 
 export const maxEdgeDepth = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   side: 'end' | 'start'
 ): number => {
   let depth = 0;
@@ -28,39 +30,38 @@ export const maxEdgeDepth = (
   return depth;
 };
 
-export const toPlainTextSlice = (data: string) =>
-  contentSliceFromJSON({
-    content: data
+export const toPlainTextSlice = (data: string): Slice =>
+  sliceOf(
+    data
       .replaceAll('\r\n', '\n')
       .replaceAll('\r', '\n')
       .split('\n')
-      .map((line) => ({ children: [{ text: line }], type: 'paragraph' })),
-    openEnd: 1,
-    openStart: 1,
-  });
+      .map((line) => ({
+        children: line ? [{ text: line }] : [],
+        type: 'paragraph',
+      })),
+    1,
+    1
+  );
 
-const hasStrippedMarks = (node: Descendant): boolean => {
+const hasStrippedMarks = (node: NodeJSON): boolean => {
   if (!isTextNode(node)) return false;
   for (const key of Object.keys(node)) {
-    if (
-      key !== 'text' &&
-      (node as Readonly<Record<string, unknown>>)[key] !== undefined
-    ) {
-      return true;
-    }
+    if (key !== 'text' && node[key] !== undefined) return true;
   }
   return false;
 };
 
 function flattenInlineToPromptNodes(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   mentionType: string | null,
   existingChips: ReadonlySet<string>,
   isKnownChip: (ref: string, label: string) => boolean
-): Descendant[] {
-  const out: Descendant[] = [];
+): NodeJSON[] {
+  const out: NodeJSON[] = [];
   let prevHadStrippedMarks = false;
   const appendText = (text: string, strippedMarks = false) => {
+    if (!text) return;
     const prev = out.at(-1);
     if (prev && isTextNode(prev)) {
       const normalized =
@@ -76,7 +77,7 @@ function flattenInlineToPromptNodes(
     prevHadStrippedMarks = strippedMarks;
   };
 
-  const walk = (list: readonly Descendant[]) => {
+  const walk = (list: readonly NodeJSON[]) => {
     for (const node of list) {
       if (isTextNode(node)) {
         appendText(node.text, hasStrippedMarks(node));
@@ -84,11 +85,9 @@ function flattenInlineToPromptNodes(
       }
       if (!isElementNode(node)) continue;
       if (isPromptCiteElement(node)) {
-        const prev = out.at(-1);
-        if (!prev || isElementNode(prev)) out.push({ text: '' });
         out.push({
-          children: [{ text: '' }],
-          cite: node.cite,
+          children: [],
+          cite: node.cite as unknown as Json,
           citeKey: nextPromptCiteKey(),
           type: PROMPT_CITE_TYPE,
         });
@@ -104,10 +103,8 @@ function flattenInlineToPromptNodes(
           existingChips.has(`${node.ref}\0${label}`) ||
           isKnownChip(node.ref, label);
         if (known) {
-          const prev = out.at(-1);
-          if (!prev || isElementNode(prev)) out.push({ text: '' });
           out.push({
-            children: [{ text: '' }],
+            children: [],
             ...(isPromptChipKind(node.kind) ? { kind: node.kind } : {}),
             ...(typeof node.label === 'string' && node.label.length > 0
               ? { label: node.label }
@@ -123,12 +120,11 @@ function flattenInlineToPromptNodes(
         continue;
       }
       if (node.type === mentionType || node.type === 'mention') {
-        const rec = node as Readonly<Record<string, unknown>>;
         const rawLabel =
-          typeof rec.label === 'string' && rec.label.length > 0
-            ? rec.label
-            : typeof rec.value === 'string'
-              ? rec.value
+          typeof node.label === 'string' && node.label.length > 0
+            ? node.label
+            : typeof node.value === 'string'
+              ? node.value
               : '';
         if (rawLabel) appendText(rawLabel);
         else walk(node.children);
@@ -139,9 +135,6 @@ function flattenInlineToPromptNodes(
   };
 
   walk(nodes);
-  if (out.length === 0 || isElementNode(out.at(-1))) {
-    out.push({ text: '' });
-  }
   return out;
 }
 
@@ -165,14 +158,14 @@ const KNOWN_INLINE_ELEMENT_TYPES = new Set([
 ]);
 
 export function sanitizePastedNodesToPromptLines(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   editor: Editor,
   mentionType: string | null,
   existingChips: ReadonlySet<string>,
   isKnownChip: (ref: string, label: string) => boolean
-): Descendant[] {
+): NodeJSON[] {
   const lines: ElementNode[] = [];
-  let inlineBuf: Descendant[] = [];
+  let inlineBuf: NodeJSON[] = [];
 
   const flushInline = () => {
     if (inlineBuf.length === 0) return;
@@ -192,13 +185,14 @@ export function sanitizePastedNodesToPromptLines(
   ): boolean => {
     if (isPromptCiteElement(node)) return false;
     if (mentionType && isMentionElement(node, mentionType)) return false;
-    if (editor.state.schema.isInline(node.type)) return false;
+    const spec = editor.state.schema.nodes[node.type];
+    if (spec?.inline) return false;
     if (KNOWN_INLINE_ELEMENT_TYPES.has(node.type)) return false;
-    if (hasTextSibling && !editor.state.schema.element(node.type)) return false;
+    if (hasTextSibling && !spec) return false;
     return true;
   };
 
-  const visit = (list: readonly Descendant[]) => {
+  const visit = (list: readonly NodeJSON[]) => {
     const hasTextSibling = list.some(isTextNode);
     for (const node of list) {
       if (isTextNode(node)) {
@@ -206,9 +200,7 @@ export function sanitizePastedNodesToPromptLines(
         continue;
       }
       if (!isElementNode(node)) continue;
-      if (node.type === 'image' || node.type === 'img') {
-        continue;
-      }
+      if (node.type === 'image' || node.type === 'img') continue;
       if (!isBlockElement(node, hasTextSibling)) {
         inlineBuf.push(node);
         continue;
@@ -221,9 +213,11 @@ export function sanitizePastedNodesToPromptLines(
         node.type === 'code_block' ||
         node.type === 'code-block'
       ) {
-        const raw = getPlainText([node]);
-        for (const line of raw.split('\n')) {
-          lines.push({ children: [{ text: line }], type: 'paragraph' });
+        for (const line of nodePlainText(node).split('\n')) {
+          lines.push({
+            children: line ? [{ text: line }] : [],
+            type: 'paragraph',
+          });
         }
         continue;
       }
@@ -252,7 +246,5 @@ export function sanitizePastedNodesToPromptLines(
   visit(nodes);
   flushInline();
 
-  return lines.length > 0
-    ? lines
-    : [{ children: [{ text: '' }], type: 'paragraph' }];
+  return lines.length > 0 ? lines : [{ children: [], type: 'paragraph' }];
 }

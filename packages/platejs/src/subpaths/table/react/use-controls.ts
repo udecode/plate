@@ -1,8 +1,7 @@
 import { useState } from 'react';
 
-import { nodeKey } from '../../../core';
-import { useOptionalEditor } from '../../../react/primitives';
-import { useIsomorphicLayoutEffect } from './dom-utils';
+import { useOptionalEditor } from '../../../react';
+import { keyOfElement, useIsomorphicLayoutEffect } from './dom-utils';
 import { useSurfaceControls } from './surface/controls';
 import { useSurfacePlacement } from './surface/placement';
 import { useSurfacePointer } from './surface/pointer';
@@ -33,10 +32,11 @@ export function useTableControls(
   const ctx = useSurfaceState(
     {
       ...hosts,
+      controlColumnWidth: options.controlColumnWidth,
       element: options.element,
       tableNodeKey:
-        (editor ? nodeKey(editor, options.element) : undefined) ?? undefined,
-      controlColumnWidth: options.controlColumnWidth,
+        (editor ? keyOfElement(editor, options.element) : undefined) ??
+        undefined,
     },
     options
   );

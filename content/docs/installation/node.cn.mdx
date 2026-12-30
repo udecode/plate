@@ -37,7 +37,12 @@ browser bundle。未安装 `parse5` 时，Node.js 与 Edge 环境也会自动回
 ### 创建 headless editor
 
 ```ts title="scripts/process-content.ts"
-import { BoldPlugin, HeadingPlugin, createEditor, valueGet } from 'platejs';
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  createEditor,
+  valueOf,
+} from 'platejs';
 
 const editor = createEditor({
   plugins: [HeadingPlugin, BoldPlugin],
@@ -49,10 +54,10 @@ const editor = createEditor({
   },
 });
 
-const document = valueGet(editor);
+const document = valueOf(editor);
 ```
 
-`valueGet(editor)` 返回完整 document，包括 named root 与持久化 metadata。
+`valueOf(editor)` 返回完整 document，包括 named root 与持久化 metadata。
 原子转换使用 `editor.update(...)`。
 
 ### 解析与序列化 Markdown

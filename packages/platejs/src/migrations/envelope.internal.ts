@@ -1,23 +1,21 @@
 import {
-  MAIN_ROOT_KEY,
-  isTextSelection as plateIsTextSelection,
   type Descendant,
   type DocumentValue,
   type EditorJsonValue,
+  fnv1a64Hex,
+  isNonNegativeSafeInt,
+  isPlainRecord,
+  isSafeNonEmptyKey,
+  isTextSelection as plateIsTextSelection,
+  MAIN_ROOT_KEY,
   type Point,
   type Range,
   type SchemaIdentity,
   type Selection,
   type TextSelection,
-} from '../core';
-import { toWellFormed } from '../core/clone';
-import { validateSharedStateRecords } from '../core/persistence';
-import { fnv1a64Hex } from '../core/schema-targets';
-import {
-  isNonNegativeSafeInt,
-  isPlainRecord,
-  isSafeNonEmptyKey,
-} from '../core/step-validate';
+  toWellFormed,
+  validateSharedStateRecords,
+} from './detached.internal';
 
 export { isPlainRecord };
 
@@ -51,8 +49,10 @@ export type EditorRecordIssue =
 export const isTextSelection = (
   value: unknown
 ): value is TextSelectionWithMarks => plateIsTextSelection(value);
-export const toTextSelection = (range: Range): Selection =>
-  ({ ...range, kind: 'text' }) as unknown as Selection;
+export const toTextSelection = (range: Range): Selection => ({
+  ...range,
+  kind: 'text',
+});
 
 const DOC_FIELDS = Object.freeze({
   children: true,

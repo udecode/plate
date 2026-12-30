@@ -43,7 +43,7 @@ description: Create whiteboard blocks with notes, free text, shapes, pictures, a
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BoardKit } from '@/components/editor/board';
 
@@ -75,7 +75,8 @@ The copied `board.tsx` renders the panel in the surface's `toolbar`, next to `Bo
 
 ```tsx
 import { cn } from 'cn';
-import { BoardPlugin, BoardSurface } from 'platejs/labs/board/react';
+import { BoardPlugin } from 'platejs/labs/board';
+import { BoardSurface } from 'platejs/labs/board/react';
 import type { EditorElementProps } from 'platejs/react';
 
 import {
@@ -100,21 +101,18 @@ const boardToolbar = (
   </>
 );
 
-export function BoardElement(props: EditorElementProps<typeof BoardPlugin>) {
+export function BoardElement(props: EditorElementProps) {
   return (
     <BoardSurface
       {...props}
-      attributes={{
-        ...props.attributes,
-        className: cn(
-          '@container my-4 rounded-lg border data-selected:ring-2 data-selected:ring-ring',
-          BOARD_COLORS,
-          BOARD_ERASING,
-          BOARD_FOCUS_RING,
-          BOARD_GRID,
-          BOARD_RESIZE_HANDLE
-        ),
-      }}
+      className={cn(
+        '@container my-4 rounded-lg border data-selected:ring-2 data-selected:ring-ring',
+        BOARD_COLORS,
+        BOARD_ERASING,
+        BOARD_FOCUS_RING,
+        BOARD_GRID,
+        BOARD_RESIZE_HANDLE
+      )}
       messages={boardMessages}
       toolbar={boardToolbar}
     />
@@ -172,7 +170,7 @@ Paste text or a link while the board has focus, such as after a click on its emp
 `BoardImageKit` adds the image shape, a box that holds one picture. Its one child is the document's own image element, so `ImagePlugin` keeps the picture's link, alt text, HTML and Markdown. Install the kit in an editor that installs `ImagePlugin`, such as one with the [media kit](/docs/media). The demo at the top of this page gets it from `EditorKit`.
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BoardImageKit, BoardKit } from '@/components/editor/board';
 import { MediaKit } from '@/components/editor/media';
@@ -230,7 +228,7 @@ export function addBoardImage(board: NodeKey) {
 Install `UploadPlugin` beside `ImagePlugin`, and the board takes picture files. Each file lands in its own image shape, which holds an upload draft until the file finishes uploading and holds the picture after that. [Upload Files](/docs/upload) sets up the plugin, its upload handler and its rules. `EditorKit` holds both plugins, so the demo at the top of this page takes files. That demo keeps each upload in the browser tab.
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BoardImageKit, BoardKit } from '@/components/editor/board';
 import { MediaKit } from '@/components/editor/media';
@@ -339,8 +337,9 @@ import {
   BoardPlugin,
   BoardStrokePlugin,
   BoardTextPlugin,
-} from 'platejs/labs/board/react';
-import { createEditor, nodeView } from 'platejs/react';
+} from 'platejs/labs/board';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import {
   BoardArrowElement,
@@ -355,20 +354,20 @@ import {
 const editor = createEditor({
   plugins: [
     BoardPlugin,
-        nodeView({ component: BoardElement, hydrate: 'eager', type: BoardPlugin.key }),
-        BoardNotePlugin,
-        nodeView({ component: BoardNoteElement, hydrate: 'eager', type: BoardNotePlugin.key }),
-        BoardTextPlugin,
-        nodeView({ component: BoardTextElement, hydrate: 'eager', type: BoardTextPlugin.key }),
-        BoardGeoPlugin,
-        nodeView({ component: BoardGeoElement, hydrate: 'eager', type: BoardGeoPlugin.key }),
-        BoardArrowPlugin,
-        nodeView({ component: BoardArrowElement, hydrate: 'eager', type: BoardArrowPlugin.key }),
-        BoardFramePlugin,
-        nodeView({ component: BoardFrameElement, hydrate: 'eager', type: BoardFramePlugin.key }),
-        BoardStrokePlugin,
-        nodeView({ component: BoardStrokeElement, hydrate: 'eager', type: BoardStrokePlugin.key })
-    ],
+    nodeView({ component: BoardElement, type: BoardPlugin.key }),
+    BoardNotePlugin,
+    nodeView({ component: BoardNoteElement, type: BoardNotePlugin.key }),
+    BoardTextPlugin,
+    nodeView({ component: BoardTextElement, type: BoardTextPlugin.key }),
+    BoardGeoPlugin,
+    nodeView({ component: BoardGeoElement, type: BoardGeoPlugin.key }),
+    BoardArrowPlugin,
+    nodeView({ component: BoardArrowElement, type: BoardArrowPlugin.key }),
+    BoardFramePlugin,
+    nodeView({ component: BoardFrameElement, type: BoardFramePlugin.key }),
+    BoardStrokePlugin,
+    nodeView({ component: BoardStrokeElement, type: BoardStrokePlugin.key }),
+  ],
 });
 ```
 
@@ -547,7 +546,12 @@ import {
   BoardArrowPlugin,
   BoardGeoPlugin,
   BoardNotePlugin,
-  BoardPlugin, boardArrowInsert, boardGeoInsert, boardInsert, boardNoteInsert } from 'platejs/labs/board';
+  BoardPlugin,
+  boardArrowInsert,
+  boardGeoInsert,
+  boardInsert,
+  boardNoteInsert,
+} from 'platejs/labs/board';
 
 editor.update((tx) => {
   const board = boardInsert(tx, { height: 480 }, { at: [1] });
@@ -590,7 +594,7 @@ export function arrangeShapes(noteId: string, rectId: string) {
 A style change is a plain property write on the shape's key, with a style its shape type takes, as [Value shape](#value-shape) lists:
 
 ```ts
-import { nodesSet } from 'platejs';
+import { setProps } from 'platejs';
 import { boardShape } from 'platejs/labs/board';
 
 export function styleShape(rectId: string) {
@@ -598,7 +602,7 @@ export function styleShape(rectId: string) {
     const shape = boardShape(tx, rectId);
 
     if (shape) {
-      nodesSet(tx, { fill: 'blue', strokeWidth: 'l' }, { at: shape.key });
+      setProps(tx, shape.key, { fill: 'blue', strokeWidth: 'l' });
     }
   });
 }
@@ -611,7 +615,7 @@ In a toolbar, `setStyle` writes the selected shapes, as [Style panel](#style-pan
 `defineBoardShape` defines a shape that holds text, with its own properties and default size. List it in the board's `targetPlugins`, beside the shape types you keep. The shape then gets its id, place and size, stacking, frames, arrow ends, copy and paste, suggestions and sync from the board.
 
 ```tsx
-import { property } from 'platejs';
+import { schemaContribution } from 'platejs';
 import {
   BoardGeoPlugin,
   BoardNotePlugin,
@@ -620,7 +624,9 @@ import {
 } from 'platejs/labs/board';
 
 const BaseCardPlugin = defineBoardShape('card', {
-  properties: { status: property.enum(['todo', 'doing', 'done'], { default: 'todo' }) },
+  properties: {
+    status: { default: 'todo', kind: 'enum', values: ['todo', 'doing', 'done'] },
+  },
   size: { height: 160, width: 240 },
   styles: { fill: 'blue', opacity: 1, textSize: 'm' },
 });
@@ -725,14 +731,14 @@ export const EditorMigrations = defineDocumentMigrations({
 Read the document and its schema identity from an editor bound to the old room, with the old plugins and schema, then migrate it.
 
 ```ts
-import { type Editor, valueGet } from 'platejs';
+import { type Editor, valueOf } from 'platejs';
 import { migrateDocument } from 'platejs/migrations';
 
 export function migrateRoomDocument(oldEditor: Editor) {
   return migrateDocument(
     {
-      document: valueGet(oldEditor),
-      schema: oldEditor.state.schema.identity(),
+      document: valueOf(oldEditor),
+      schema: { id: 'acme-document', version: 3 },
     },
     { migrations: EditorMigrations }
   ).output;
@@ -744,9 +750,9 @@ export function migrateRoomDocument(oldEditor: Editor) {
 Configure the new sync room's server `editor` factory with the migrated document, new plugins, and `EditorSchema`, then connect peers with `SyncReactPlugin`:
 
 ```tsx
-import type { DocumentValue } from 'platejs';
-import { createEditor } from 'platejs/react';
-import { webSocketTransport } from 'platejs/sync';
+import type { DocumentJSON } from 'platejs';
+import { createEditor } from 'platejs';
+import { SyncPlugin, webSocketTransport } from 'platejs/sync';
 import { SyncReactPlugin } from 'platejs/sync/react';
 
 export function createSyncedBoardEditor({
@@ -755,7 +761,7 @@ export function createSyncedBoardEditor({
   fetchSyncToken,
   newRoomId,
 }: {
-  current: DocumentValue;
+  current: DocumentJSON;
   currentUser: { id: string };
   fetchSyncToken: (roomId: string) => Promise<string>;
   newRoomId: string;
@@ -764,15 +770,17 @@ export function createSyncedBoardEditor({
     initialValue: current,
     plugins: [
       ...EditorPlugins,
-      SyncReactPlugin.create({
+      SyncPlugin.configure({
         room: newRoomId,
-        transport: webSocketTransport({
-          token: () => fetchSyncToken(newRoomId),
-          url: `wss://sync.example.com/rooms/${newRoomId}`,
-        }),
+        transport: webSocketTransport(
+          `wss://sync.example.com/rooms/${newRoomId}`,
+          {
+            token: () => fetchSyncToken(newRoomId),
+          }
+        ),
       }),
+      SyncReactPlugin,
     ],
-    schema: EditorSchema,
     userId: currentUser.id,
   });
 }

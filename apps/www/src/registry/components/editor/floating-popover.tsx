@@ -14,7 +14,6 @@ import {
 } from '@floating-ui/react';
 import { cn } from 'cn';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { useComposedRef } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -30,6 +29,39 @@ import {
   VISUAL_VIEWPORT_PADDING_PX,
   visualViewportClampMiddleware,
 } from '@/registry/hooks/use-floating-rect';
+
+function useComposedRef<T>(
+  refA?: React.Ref<T>,
+  refB?: React.Ref<T>,
+  refC?: React.Ref<T>
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      const cleanups: Array<() => void> = [];
+      for (const ref of [refA, refB, refC]) {
+        if (!ref) continue;
+        if (typeof ref === 'function') {
+          const cleanup = ref(node);
+          cleanups.push(
+            typeof cleanup === 'function' ? cleanup : () => ref(null)
+          );
+        } else {
+          ref.current = node;
+          cleanups.push(() => {
+            ref.current = null;
+          });
+        }
+      }
+      if (cleanups.length > 0) {
+        return () => {
+          for (const cleanup of cleanups) cleanup();
+        };
+      }
+      return undefined;
+    },
+    [refA, refB, refC]
+  );
+}
 
 type FloatingAnchor =
   | Element
@@ -655,6 +687,10 @@ export function FloatingPopover({
       setOpen(false, { suppressFinalFocus: false });
     };
 
+    const onFocusInCapture = () => {
+      focusInsideReactTreeRef.current = false;
+    };
+
     const onFocusIn = (event: FocusEvent) => {
       if (
         focusInsideReactTreeRef.current ||
@@ -715,6 +751,7 @@ export function FloatingPopover({
     doc.addEventListener('touchend', onTouchEnd, true);
     doc.addEventListener('touchcancel', onTouchCancel, true);
     keyTarget.addEventListener('keydown', onKeyDown as EventListener);
+    doc.addEventListener('focusin', onFocusInCapture, true);
     doc.addEventListener('focusin', onFocusIn);
 
     return () => {
@@ -728,6 +765,7 @@ export function FloatingPopover({
       doc.removeEventListener('touchend', onTouchEnd, true);
       doc.removeEventListener('touchcancel', onTouchCancel, true);
       keyTarget.removeEventListener('keydown', onKeyDown as EventListener);
+      doc.removeEventListener('focusin', onFocusInCapture, true);
       doc.removeEventListener('focusin', onFocusIn);
     };
   }, [pinned, resolvedOpen, setOpen, toolbar]);

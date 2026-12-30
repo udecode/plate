@@ -1,10 +1,4 @@
-import type { Editor } from '../../../core';
-import {
-  canRedo,
-  hasPlugin,
-  historyPending,
-  historySnapshot,
-} from '../../../core';
+import { type Editor, hasPlugin, historyOf } from '../../../core';
 import { HistoryPlugin } from '../../../history';
 import type { DatabaseEdit, DatabaseWriteStep } from './BaseDatabasePlugin';
 import type { DatabaseAutoUpdateController } from './databaseAutoUpdate';
@@ -117,9 +111,10 @@ const deepEqual = (a: unknown, b: unknown): boolean => {
   );
 };
 
-const redoCount = (editor: Editor) =>
-  historySnapshot(editor).redos.slice(historyPending(editor) === 'redo' ? 1 : 0)
-    .length;
+const redoCount = (editor: Editor) => {
+  const history = historyOf(editor);
+  return (history?.route ? history.route.canRedo() : history?.canRedo) ? 1 : 0;
+};
 
 export type SendDatabaseWriteResult = DatabaseRuntimeWriteResult & {
   reorderFailed?: boolean;
@@ -593,10 +588,7 @@ export function createDatabaseRuntimeEdit(
             classified.kind === 'error' || classified.kind === 'unanswered';
           if (
             clearsRedo &&
-            (redoCleared ||
-              (beforeRedo > 0 &&
-                historySnapshot(editor).redos.length > 0 &&
-                !canRedo(editor)))
+            (redoCleared || (beforeRedo > 0 && redoCount(editor) === 0))
           ) {
             queue.notifyUser(
               'The page redo was cleared by a change that did not save.'

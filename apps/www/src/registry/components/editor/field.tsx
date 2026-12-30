@@ -9,7 +9,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from 'lucide-react';
-import { EditorSchemaValidationError, getPluginStore } from 'platejs';
+import { getPluginStore } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   FIELD_TESTS,
@@ -17,6 +17,7 @@ import {
   fitsField,
   type FieldCondition,
   type FieldConditionTest,
+  type FieldElement as FieldElementNode,
   type FieldKind,
   type FieldOption,
   type FieldPatch,
@@ -31,14 +32,13 @@ import {
 } from 'platejs/field';
 import { FieldPlugin, useFieldRead } from 'platejs/field/react';
 import {
-  type EditorElementProps,
   EditorElement,
+  type EditorElementProps,
+  nodeView,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useModelEditor,
   usePluginStore,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -64,10 +64,9 @@ import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 import { formatWordFieldFallback } from './word-field-format';
 
 // Dimmed text on a suggestion's tint falls below 4.5:1, so it stays opaque there.
-const CHIP_NOTE =
-  'text-xs opacity-70 [[data-editor-authored-change]>*>&]:opacity-100';
+const CHIP_NOTE = 'text-xs opacity-70 [[data-suggestion]>*>&]:opacity-100';
 // A suggestion's mark colors the chip, so its parts inherit that color there.
-const IN_SUGGESTION = '[[data-editor-authored-change]>*>&]:text-current';
+const IN_SUGGESTION = '[[data-suggestion]>*>&]:text-current';
 
 const KINDS: Record<FieldKind, string> = {
   checkbox: 'Checkbox',
@@ -177,7 +176,14 @@ const keepExtra = (
   };
 };
 
-type FieldNode = EditorElementProps<typeof FieldPlugin>['element'];
+type FieldNode = FieldElementNode;
+
+const TypedFieldPlugin = FieldPlugin as typeof FieldPlugin & {
+  readonly __store?: Readonly<{ fillRole?: string | null }>;
+};
+
+const readFillRole = (editor: ReturnType<typeof useEditor>): string | null =>
+  getPluginStore(editor, TypedFieldPlugin).get().fillRole ?? null;
 
 const openSettingsGuards = new WeakMap<
   ReturnType<typeof useEditor>,
@@ -215,7 +221,7 @@ const fillableFieldIdsFrom = (
   editor: ReturnType<typeof useEditor>,
   fields: ReturnType<typeof fieldList>
 ) => {
-  const fillRole = getPluginStore(editor, FieldPlugin).get('fillRole') ?? null;
+  const fillRole = readFillRole(editor);
 
   if (fillRole === null) return [];
 
@@ -279,7 +285,7 @@ const adjacentFillFieldId = (
 export const focusNextRequiredField = (
   editor: ReturnType<typeof useEditor>
 ) => {
-  const fillRole = getPluginStore(editor, FieldPlugin).get('fillRole') ?? null;
+  const fillRole = readFillRole(editor);
 
   if (fillRole === null) return null;
 
@@ -434,7 +440,7 @@ const readEnclosingPageMetrics = (
 function WordFieldElement({
   instruction,
   ...props
-}: EditorElementProps<typeof FieldPlugin> & { instruction: string }) {
+}: EditorElementProps<FieldNode> & { instruction: string }) {
   const { element } = props;
   const keyword = instruction.split(/\s+/u, 1)[0]?.toUpperCase() ?? '';
   const isPageMetric = keyword === 'PAGE' || keyword === 'NUMPAGES';
@@ -494,10 +500,7 @@ function WordFieldElement({
     <EditorElement
       {...props}
       as="span"
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-      }}
+      contentEditable={false}
       className="inline-block"
     >
       <span
@@ -518,7 +521,7 @@ function WordFieldElement({
   );
 }
 
-export type FieldElementProps = EditorElementProps<typeof FieldPlugin> & {
+export type FieldElementProps = EditorElementProps<FieldNode> & {
   answerPopoverClassName?:
     | string
     | ((element: FieldNode) => string | undefined);
@@ -526,9 +529,7 @@ export type FieldElementProps = EditorElementProps<typeof FieldPlugin> & {
     role: string,
     context: { filling: boolean; ownField: boolean }
   ) => React.ReactNode | null | undefined;
-  formatValue?: (
-    element: EditorElementProps<typeof FieldPlugin>['element']
-  ) => string | undefined;
+  formatValue?: (element: FieldNode) => string | undefined;
   renderFieldInput?: (context: {
     clear: () => void;
     element: FieldNode;
@@ -576,9 +577,10 @@ function FormFieldElement({
 }: FieldElementProps) {
   const { element } = props;
   const editor = useEditor();
-  const modelEditor = useModelEditor();
+  const modelEditor = useEditor();
   const readOnly = useEditorReadOnly();
-  const fillRole = usePluginStore(FieldPlugin, 'fillRole') ?? null;
+  const fillRole =
+    usePluginStore(TypedFieldPlugin, (state) => state.fillRole ?? null) ?? null;
   const field = useFieldRead(element.fieldId);
   const problems = field?.problems ?? [];
   const skipped = field?.applies === false;
@@ -605,16 +607,20 @@ function FormFieldElement({
     setRefusedToggle(null);
   }
 
+  const answerElement = field?.node ?? element;
   const answer =
-    formatValue?.(element) ??
-    (Array.isArray(element.value)
-      ? element.value
+    formatValue?.(answerElement) ??
+    (Array.isArray(answerElement.value)
+      ? answerElement.value
           .map(
-            (entry: string) => labelForOption(element.options, entry) ?? entry
+            (entry: string) =>
+              labelForOption(answerElement.options, entry) ?? entry
           )
           .join(', ')
       : String(
-          labelForOption(element.options, element.value) ?? element.value ?? ''
+          labelForOption(answerElement.options, answerElement.value) ??
+            answerElement.value ??
+            ''
         ));
   const beforeClose = React.useRef<() => 'refused' | 'written'>(null);
   const chipRef = React.useRef<HTMLButtonElement>(null);
@@ -769,7 +775,7 @@ function FormFieldElement({
         ? 'bg-background text-foreground shadow-xs ring-1 ring-input ring-inset hover:bg-accent hover:ring-ring/60 data-[state=open]:ring-ring dark:bg-input/30 dark:hover:bg-input/50'
         : 'bg-muted text-muted-foreground',
       (form || toggles) && 'cursor-pointer',
-      skipped && 'opacity-50 [[data-editor-authored-change]>&]:opacity-100',
+      skipped && 'opacity-50 [[data-suggestion]>&]:opacity-100',
       inlineSuggestionVariants({ on: 'parent' })
     ),
     contentEditable: false,
@@ -855,7 +861,7 @@ function FormFieldElement({
       )}
       {element.required &&
         (!filling || (ownField && !skipped && !answered)) && (
-          <span className="shrink-0 text-destructive [[data-editor-authored-change]>*>&]:text-current">
+          <span className="shrink-0 text-destructive [[data-suggestion]>*>&]:text-current">
             *
           </span>
         )}
@@ -884,10 +890,7 @@ function FormFieldElement({
     <EditorElement
       {...props}
       className="inline-block max-w-full align-baseline"
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-      }}
+      contentEditable={false}
     >
       <FloatingPopover
         open={open}
@@ -951,7 +954,7 @@ function FieldAnswerForm({
   renderFieldInput?: FieldElementProps['renderFieldInput'];
 }) {
   const editor = useEditor();
-  const modelEditor = useModelEditor();
+  const modelEditor = useEditor();
   const {
     fieldId,
     kind,
@@ -1244,7 +1247,7 @@ function FieldSettingsForm({
     kind: rawKind,
     options: rawOptions = [],
   } = element;
-  const kind = rawKind as FieldKind;
+  const kind = rawKind;
   const options: readonly FieldOption[] = rawOptions;
   const writeName = React.useRef<() => 'refused' | 'written'>(null);
   const writeCounts =
@@ -1269,7 +1272,7 @@ function FieldSettingsForm({
       fields: fieldList(innerEditor),
       targetIds: fieldConditionTargets(innerEditor, fieldId),
     }),
-    { dependsOn: ['properties', 'structure', 'configuration'] }
+    { dependsOn: ['document', 'document', 'configuration'] }
   );
   const byId = new Map<string, (typeof fields)[number]>();
 
@@ -1673,31 +1676,43 @@ function FieldNameInput({
       return 'written';
     }
 
-    try {
-      const committed = editor.update((tx) => {
-        fieldUpdate(tx, fieldId, { name: next });
+    const result = editor.updateResult((tx) => {
+      fieldUpdate(tx, fieldId, { name: next });
 
-        return true;
+      return true;
+    });
+
+    if (result.status === 'refused') {
+      setNameDraft({
+        ...nameDraft,
+        refused:
+          result.code === 'schema' ||
+          result.code === 'invalid-content' ||
+          result.code === 'invalid-field-name'
+            ? 'invalid'
+            : 'write',
       });
-
-      if (!committed) {
-        setNameDraft({ ...nameDraft, refused: 'write' });
-        if (focusOnRefusal) inputRef.current?.focus();
-
-        return 'refused';
-      }
-
-      setNameDraft(null);
-
-      return 'written';
-    } catch (error) {
-      if (!(error instanceof EditorSchemaValidationError)) throw error;
-
-      setNameDraft({ ...nameDraft, refused: 'invalid' });
       if (focusOnRefusal) inputRef.current?.focus();
 
       return 'refused';
     }
+
+    if (
+      result.status !== 'committed' &&
+      !(
+        result.status === 'unchanged' &&
+        fieldRead(editor, fieldId)?.node.name === next
+      )
+    ) {
+      setNameDraft({ ...nameDraft, refused: 'write' });
+      if (focusOnRefusal) inputRef.current?.focus();
+
+      return 'refused';
+    }
+
+    setNameDraft(null);
+
+    return 'written';
   };
 
   React.useImperativeHandle(writeName, () => () => write(true));
@@ -2221,7 +2236,6 @@ export const FieldKit = [
   FieldPlugin,
   nodeView({
     component: FieldElement,
-    hydrate: 'eager',
     type: FieldPlugin.key,
   }),
 ];

@@ -13,7 +13,7 @@ import {
   RotateCcwIcon,
   SquareIcon,
 } from 'lucide-react';
-import { type Value, isElementList } from 'platejs';
+import { isElementNode, type NodeJSON } from 'platejs';
 import type { AgentMemoryEntry } from 'platejs/ai/memory';
 import { parseMarkdown } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
@@ -351,7 +351,7 @@ export function AssistantMessage({
   onCreatePage?: (title?: string) => void;
   onInsert?: () => void;
   /** Inserts blocks, such as a reply's slides or diagram, into the page. */
-  onInsertBlocks?: (blocks: Value) => boolean;
+  onInsertBlocks?: (blocks: readonly NodeJSON[]) => boolean;
   onManageMemory: () => void;
   onMemoryAction: (memoryId: string, type: 'confirm' | 'reject') => void;
   onOpenPage?: (pageId: string) => void;
@@ -489,7 +489,11 @@ export function AssistantMessage({
                 mode: 'slice',
               });
 
-              if (parsed.ok && isElementList(parsed.slice.content)) {
+              if (
+                parsed.ok &&
+                parsed.slice.content.length > 0 &&
+                parsed.slice.content.every(isElementNode)
+              ) {
                 setDiagramFailed(!onInsertBlocks(parsed.slice.content));
               }
             }}

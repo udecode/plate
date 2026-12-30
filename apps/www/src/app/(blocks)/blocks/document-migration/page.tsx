@@ -7,8 +7,7 @@ import {
   RotateCcwIcon,
   SlidersHorizontalIcon,
 } from 'lucide-react';
-import type { PersistedDocument } from 'platejs';
-import { persistedGet } from 'platejs';
+import { selectionOf, valueOf } from 'platejs';
 import {
   defineDocumentMigrations,
   migrateDocument,
@@ -39,7 +38,11 @@ import { ListKit } from '@/registry/components/editor/list';
 import { MediaKit } from '@/registry/components/editor/media';
 import { TableKit } from '@/registry/components/editor/table';
 
-import { migrationFacts, paymentsBriefV53 } from './document-migration-value';
+import {
+  type MigrationSnapshot,
+  migrationFacts,
+  paymentsBriefV53,
+} from './document-migration-value';
 import { ExternalConverterPanel } from './external-converter-panel';
 import { EXTERNAL_FORMATS } from './external-import-samples';
 
@@ -101,7 +104,7 @@ export default function DocumentMigrationDemo() {
   const [importOpened, setImportOpened] = React.useState(false);
   const mode = pickedMode ?? (linkedImport ? 'import' : 'upgrade');
   const [run, setRun] = React.useState(upgradeLegacyBrief);
-  const [snapshot, setSnapshot] = React.useState<PersistedDocument | null>(
+  const [snapshot, setSnapshot] = React.useState<MigrationSnapshot | null>(
     null
   );
   const [stage, setStage] = React.useState<'reopened' | 'saved' | 'upgraded'>(
@@ -109,9 +112,8 @@ export default function DocumentMigrationDemo() {
   );
   const editor = useCreateEditor(
     {
-      initialValue: run.output,
+      initialValue: run.output.document,
       plugins: MigrationDemoKit,
-      schema: MigrationDemoSchema,
       userId: 'migration-demo',
     },
     [run.output]
@@ -132,7 +134,15 @@ export default function DocumentMigrationDemo() {
   }[stage];
 
   const save = () => {
-    setSnapshot(persistedGet(editor, { selection: true }));
+    setSnapshot({
+      document: valueOf(editor),
+      schema: {
+        id: MigrationDemoSchema.id,
+        kind: 'named',
+        version: MigrationDemoSchema.version,
+      },
+      selection: selectionOf(editor),
+    });
     setStage('saved');
   };
 

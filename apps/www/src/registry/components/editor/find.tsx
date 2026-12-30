@@ -3,56 +3,53 @@
 import { cn } from 'cn';
 import { ChevronDown, ChevronRight, ChevronUp, Search, X } from 'lucide-react';
 import {
-  decorationFacet,
-  editOnlyFacet,
+  definePlugin,
+  ends,
   findMatchAt,
   findMove,
   type FindOptions,
   FindPlugin,
+  type FindPluginState,
   findReplace,
   findReplaceAll,
   findSearch,
   findSelect,
   findSetActiveIndex,
-  focusEditor,
-  fragmentGet,
-  getEditableElement,
   getPluginStore,
   getPluginViewStore,
   hasPlugin,
+  isCollapsed,
   lifecycleFacet,
-  nodeText,
   pluginStoreFacet,
+  point,
   type Point,
   provide,
-  type Range,
-  rangeIsCollapsed,
-  rangeStart,
-  resolveEventRange,
-  revealEditorTarget,
-  scrollEditorIntoView,
-  selectionGet,
-  selectionIsCollapsed,
-  selectionRoot,
-  slotFacet,
+  rangeOf,
+  selectionOf,
+  type Span,
+  type StateStore,
+  textOf,
+  type ViewScope,
 } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
+import { useAuthoredView } from 'platejs/authored/react';
 import {
+  focusEditor,
+  getEditableElement,
   isComposingKeyEvent,
   isHotkey,
+  mountedOf,
+  scrollEditorIntoView,
   usesAppleDOMHotkeys,
 } from 'platejs/dom';
 import {
+  slotView,
   type Editor,
-  type EditorRootAreas,
-  type WrapRootProps,
-  definePlugin,
+  type SlotProps,
   useEditor,
   useEditorReadOnly,
-  useEditorRootAreas,
-  useEditorSelector,
   usePluginStore,
-  useViewStore,
+  useScope,
 } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -97,7 +94,10 @@ const FindContext = React.createContext<FindContextValue | null>(null);
 const FindPresentationContext = React.createContext<{
   editables: Map<string, HTMLElement>;
   editor: Editor;
+  scope: ViewScope;
 } | null>(null);
+
+const FindRootActiveContext = React.createContext(false);
 
 /** Commands for the Find UI in the current Editable's slots. */
 export function useFind() {
@@ -117,30 +117,45 @@ let nextPresentationId = 0;
 
 const DOCUMENT_OWNERS = new WeakSet<Editor>();
 
-const FindBarPlugin = definePlugin({
+type FindBarStoreState = {
+  documentKey: object;
+};
+
+type FindBarViewState = {
+  focused: string | null;
+  open: string | null;
+  preserveCase: boolean;
+  presentationId: number;
+  replacement: string;
+  request: {
+    options?: FindOpenOptions;
+    root: string;
+    seedSelection?: boolean;
+    type: 'close' | 'open';
+  } | null;
+  roots: string[];
+  scrollToken: number;
+  toolbarOpeners: number;
+};
+
+const BaseFindBarPlugin = definePlugin({
   key: 'findBar',
   build() {
     return [
-      provide(editOnlyFacet, { key: 'findBar', policy: false }),
       provide(pluginStoreFacet, {
         key: 'findBar',
-        initialState: () => ({ documentKey: {} }),
-        initialViewState: () => {
+        initialState: (): FindBarStoreState => ({ documentKey: {} }),
+        initialViewState: (): FindBarViewState => {
           nextPresentationId += 1;
 
           return {
-            focused: null as string | null,
-            open: null as string | null,
+            focused: null,
+            open: null,
             preserveCase: false,
             presentationId: nextPresentationId,
             replacement: '',
-            request: null as {
-              options?: FindOpenOptions;
-              root: string;
-              seedSelection?: boolean;
-              type: 'close' | 'open';
-            } | null,
-            roots: [] as string[],
+            request: null,
+            roots: [],
             scrollToken: 0,
             toolbarOpeners: 0,
           };
@@ -158,8 +173,13 @@ const FindBarPlugin = definePlugin({
   },
 });
 
+const FindBarPlugin = BaseFindBarPlugin as typeof BaseFindBarPlugin & {
+  readonly __store?: FindBarStoreState;
+  readonly __viewStore?: FindBarViewState;
+};
+
 type MountedPresentation = {
-  barEditor: Editor;
+  barScope: Editor | ViewScope;
   editables: Map<string, HTMLElement>;
   lastActive: number;
   views: Map<Editor, number>;
@@ -171,14 +191,27 @@ const MOUNTED_PRESENTATIONS = new WeakMap<
 >();
 let activityClock = 0;
 
-const getMountedPresentations = (editor: Editor) =>
+const editorOfTarget = (target: Editor | ViewScope): Editor =>
+  'editor' in target ? target.editor : target;
+
+function useBarViewStore<T>(
+  barScope: Editor | ViewScope,
+  selector: (state: Readonly<FindBarViewState>) => T
+): T {
+  const store = getPluginViewStore(barScope, FindBarPlugin);
+  const getSnapshot = () => selector(store.get());
+
+  return React.useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
+}
+
+const getMountedPresentations = (target: Editor | ViewScope) =>
   MOUNTED_PRESENTATIONS.get(
-    getPluginStore(editor, FindBarPlugin).get('documentKey')
+    getPluginStore(editorOfTarget(target), FindBarPlugin).get('documentKey')
   );
 
-const touchPresentation = (view: Editor) => {
-  const presentation = getMountedPresentations(view)?.get(
-    getPluginViewStore(view, FindBarPlugin).get('presentationId')
+const touchPresentation = (target: Editor | ViewScope) => {
+  const presentation = getMountedPresentations(target)?.get(
+    getPluginViewStore(target, FindBarPlugin).get('presentationId')
   );
 
   if (presentation) {
@@ -187,37 +220,26 @@ const touchPresentation = (view: Editor) => {
   }
 };
 
-// A view inside <EditorRoot> targets its own presentation (walking nested view
-// parents up to the mounted frame); the document owner from useCreateEditor()
-// falls back to the last-active presentation.
-const resolveFindViewStore = (editor: Editor) => {
-  let current: Editor | undefined = editor;
-  const seen = new Set<Editor>();
-
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    if (getPluginViewStore(current, FindBarPlugin).get('roots').length > 0) {
-      return getPluginViewStore(current, FindBarPlugin);
-    }
-
-    const parent: Editor | undefined = (current as { readonly editor?: Editor })
-      .editor;
-
-    if (!parent || parent === current || DOCUMENT_OWNERS.has(parent)) break;
-    current = parent;
+// A ViewScope inside <EditorRoot> targets its own presentation; the document
+// owner Editor falls back to the last-active mounted presentation.
+const resolveFindViewStore = (target: Editor | ViewScope) => {
+  if ('editor' in target) {
+    const store = getPluginViewStore(target, FindBarPlugin);
+    return store.get('roots').length > 0 ? store : null;
   }
 
-  if (!DOCUMENT_OWNERS.has(editor)) return null;
-
   let latest: MountedPresentation | undefined;
-  for (const presentation of getMountedPresentations(editor)?.values() ?? []) {
+  for (const presentation of getMountedPresentations(target)?.values() ?? []) {
     if (!latest || presentation.lastActive > latest.lastActive) {
       latest = presentation;
     }
   }
-  const view = latest?.barEditor ?? latest?.views.keys().next().value;
+  if (latest) {
+    return getPluginViewStore(latest.barScope, FindBarPlugin);
+  }
 
-  return view ? getPluginViewStore(view, FindBarPlugin) : null;
+  const ownStore = getPluginViewStore(target, FindBarPlugin);
+  return ownStore.get('roots').length > 0 ? ownStore : null;
 };
 
 /**
@@ -226,12 +248,13 @@ const resolveFindViewStore = (editor: Editor) => {
  * Returns `false` when FindKit is not installed or nothing is mounted.
  */
 export function openFind(
-  editor: Editor,
+  target: Editor | ViewScope,
   options?: FindOpenOptions & { seedSelection?: boolean }
 ): boolean {
+  const editor = editorOfTarget(target);
   if (!hasPlugin(editor, FindBarPlugin)) return false;
 
-  const viewStore = resolveFindViewStore(editor);
+  const viewStore = resolveFindViewStore(target);
 
   if (!viewStore) return false;
 
@@ -259,10 +282,11 @@ export function openFind(
  * Closes the open Find bar like Escape does, or cancels an `openFind` that has
  * not rendered yet. Returns `false` when nothing is open or pending.
  */
-export function closeFind(editor: Editor): boolean {
+export function closeFind(target: Editor | ViewScope): boolean {
+  const editor = editorOfTarget(target);
   if (!hasPlugin(editor, FindBarPlugin)) return false;
 
-  const viewStore = resolveFindViewStore(editor);
+  const viewStore = resolveFindViewStore(target);
 
   if (!viewStore) return false;
 
@@ -282,8 +306,10 @@ export function closeFind(editor: Editor): boolean {
 }
 
 const isViewNonWritable = (view: Editor): boolean => {
-  if (view.state.readOnly) return true;
-  return hasPlugin(view, AuthoredPlugin) && 'preview' in authoredView(view);
+  if (view.readOnly) return true;
+  if (!hasPlugin(view, AuthoredPlugin)) return false;
+  const v = authoredView(view);
+  return v.mode === 'accepted' || v.mode === 'original';
 };
 
 type FindBarState = {
@@ -292,86 +318,144 @@ type FindBarState = {
   replace: boolean;
 };
 
-const revealMatchInDetails = (view: Editor | null | undefined, range: Range) =>
-  Boolean(view ? revealEditorTarget(view, range) : undefined);
+const findScrollableAncestor = (el: HTMLElement): HTMLElement | null => {
+  const doc = el.ownerDocument;
+  const view = doc.defaultView;
+  let current = el.parentElement;
+  while (current && current !== doc.documentElement) {
+    const overflowY =
+      view?.getComputedStyle?.(current)?.overflowY || current.style.overflowY;
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      current.scrollHeight > current.clientHeight
+    ) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+};
 
 const scrollMatchIntoView = ({
-  areas,
-  barEditor,
+  barScope,
+  editable: preferredEditable,
   editor,
   range,
-  scrollMarginTop,
-  viewRoot,
+  scrollMarginTop = 0,
 }: {
-  areas: EditorRootAreas<Editor>;
-  barEditor: Editor;
+  barScope?: Editor | ViewScope;
+  editable?: HTMLElement | null;
   editor: Editor;
-  range: Range;
+  range: Span;
   scrollMarginTop?: number;
-  viewRoot: string | undefined;
-}) => {
-  const matchRoot = selectionRoot(range) ?? 'main';
-  const local = matchRoot === (viewRoot ?? 'main');
-  const presentation = getMountedPresentations(barEditor)?.get(
-    getPluginViewStore(barEditor, FindBarPlugin).get('presentationId')
+  viewRoot?: string | undefined;
+}): (() => void) | undefined => {
+  const matchRoot = ends(range).root;
+  const rootKey = matchRoot ?? 'main';
+  const targetScope = barScope ?? editor;
+  const presentation = getMountedPresentations(targetScope)?.get(
+    getPluginViewStore(targetScope, FindBarPlugin).get('presentationId')
   );
-  const target = local
-    ? editor
-    : (Array.from(presentation?.views.keys() ?? []).find(
-        (view) =>
-          (view.state.root ?? 'main') === matchRoot && getEditableElement(view)
-      ) ??
-      areas.nestedView(matchRoot) ??
-      editor);
-  // Find ranges without a root belong to the document's main area.
-  const location = { ...range, root: matchRoot };
-  const revealedInEditor = revealMatchInDetails(editor, location);
-  const revealedInNested =
-    target !== editor && revealMatchInDetails(target, location);
-  const scrollToMatch = () =>
-    scrollEditorIntoView(target, location, {
-      block: 'nearest',
-      inline: 'nearest',
-      ...(scrollMarginTop !== undefined
-        ? { scrollMargin: { top: scrollMarginTop } }
-        : {}),
-      scrollMode: 'if-needed',
-    });
+  const findEditableForRoot = (
+    map: Map<string, HTMLElement> | undefined
+  ): HTMLElement | null => {
+    if (!map) return null;
+    for (const el of map.values()) {
+      if (!el.isConnected) continue;
+      if (el.getAttribute('data-editor-root') === rootKey) return el;
+      const nested = el.querySelector<HTMLElement>(
+        `[data-editor-root="${rootKey.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"]`
+      );
+      if (nested) return nested;
+    }
+    return null;
+  };
+  const editable =
+    (preferredEditable &&
+    (preferredEditable.getAttribute('data-editor-root') === rootKey ||
+      preferredEditable.querySelector(
+        `[data-editor-root="${rootKey.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"]`
+      ))
+      ? preferredEditable.getAttribute('data-editor-root') === rootKey
+        ? preferredEditable
+        : preferredEditable.querySelector<HTMLElement>(
+            `[data-editor-root="${rootKey.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"]`
+          )
+      : null) ??
+    findEditableForRoot(presentation?.editables) ??
+    mountedOf(editor, { root: matchRoot })?.host ??
+    null;
 
-  if (!revealedInEditor && !revealedInNested) {
-    return scrollToMatch();
+  if (editable) {
+    const scroller = findScrollableAncestor(editable);
+    if (scroller) {
+      const targetEl =
+        editable.querySelector<HTMLElement>('[data-find-active]') ??
+        editable.querySelector<HTMLElement>('[data-editor-node="text"]');
+      const rawRect = targetEl ? targetEl.getBoundingClientRect() : null;
+      let targetRect: DOMRect | null =
+        rawRect &&
+        (rawRect.height > 0 ||
+          rawRect.width > 0 ||
+          rawRect.top !== 0 ||
+          rawRect.bottom !== 0)
+          ? rawRect
+          : null;
+      if (!targetRect) {
+        const doc = editable.ownerDocument;
+        const walker = doc.createTreeWalker(editable, NodeFilter.SHOW_TEXT);
+        const textNode = walker.nextNode();
+        if (textNode) {
+          const domRange = doc.createRange();
+          domRange.selectNodeContents(textNode);
+          targetRect = domRange.getBoundingClientRect();
+        }
+      }
+      if (targetRect) {
+        const scrollerRect = scroller.getBoundingClientRect();
+        const visibleTop = scrollerRect.top + scrollMarginTop;
+        const visibleBottom = scrollerRect.bottom;
+        if (targetRect.top < visibleTop || targetRect.bottom > visibleBottom) {
+          const nextTop = Math.max(
+            0,
+            scroller.scrollTop + targetRect.top - visibleTop
+          );
+          scroller.scroll({ behavior: 'auto', top: nextTop });
+          return undefined;
+        }
+      }
+    }
   }
 
-  let cancelled = false;
-  let scrollCleanup: (() => void) | undefined;
-  const frame = requestAnimationFrame(() => {
-    if (cancelled) return;
-
-    scrollCleanup = scrollToMatch();
-  });
-
-  return () => {
-    cancelled = true;
-    cancelAnimationFrame(frame);
-    scrollCleanup?.();
-  };
+  void scrollEditorIntoView(editor, point(range.anchor.pos, matchRoot));
+  return undefined;
 };
 
 const getSelectedText = (editor: Editor) => {
-  const selection = selectionGet(editor);
+  const range = rangeOf(selectionOf(editor));
 
-  if (!selection || selectionIsCollapsed(editor)) return undefined;
+  if (!range || isCollapsed(range)) return undefined;
 
-  return fragmentGet(editor, selection)
-    .map((node) => nodeText(node))
-    .join('\n');
+  return textOf(editor, range);
 };
+
+const TypedFindPlugin = FindPlugin as typeof FindPlugin & {
+  readonly __store?: FindPluginState;
+};
+
+const getFindStore = (editor: Editor): StateStore<FindPluginState> =>
+  getPluginStore(editor, TypedFindPlugin);
 
 const FIND_HOTKEY = 'mod+f';
 
 const getFindShortcut = (event: KeyboardEvent) => {
   if (isHotkey(FIND_HOTKEY, event)) return 'find';
-  if (isHotkey(usesAppleDOMHotkeys(event) ? 'mod+shift+h' : 'ctrl+h', event)) {
+  if (
+    isHotkey(
+      usesAppleDOMHotkeys(event.view ?? undefined) ? 'mod+shift+h' : 'ctrl+h',
+      event
+    )
+  ) {
     return 'replace';
   }
   if (isHotkey('mod+g', event) || isHotkey('f3', event)) return 'next';
@@ -737,21 +821,23 @@ const useFindPortalOverlay = (
   return enabled ? portalState : null;
 };
 
-function FindRoot({
-  children,
-  editableRef: externalEditableRef,
-}: {
-  children: React.ReactNode;
-  editableRef?: WrapRootProps['editableRef'];
-}) {
+function FindRoot({ children, mounted }: SlotProps) {
   const editor = useEditor();
+  const scope = useScope();
   const findPresentation = React.useContext(FindPresentationContext);
-  const barEditor = findPresentation?.editor ?? editor;
+  const barScope: ViewScope =
+    findPresentation && findPresentation.scope.editor === editor
+      ? findPresentation.scope
+      : scope;
   const presentationEditables = findPresentation?.editables ?? null;
-  const areas = useEditorRootAreas(editor);
   const id = React.useId();
   const localEditableRef = React.useRef<HTMLDivElement | null>(null);
   const editableRef = localEditableRef;
+  const externalEditable =
+    typeof HTMLDivElement !== 'undefined' &&
+    mounted?.host instanceof HTMLDivElement
+      ? mounted.host
+      : null;
   const [state, setState] = React.useState<FindBarState | null>(null);
   const originRef = React.useRef<{ element: Element; view: Editor } | null>(
     null
@@ -759,17 +845,12 @@ function FindRoot({
   const closedScrollCleanupRef = React.useRef<(() => void) | undefined>(
     undefined
   );
-  const request = useViewStore(barEditor, FindBarPlugin, (current) =>
+  const request = useBarViewStore(barScope, (current) =>
     current.request?.root === id ? current.request : null
   );
-  const activeOpenRoot = useViewStore(
-    barEditor,
-    FindBarPlugin,
-    (current) => current.open
-  );
-  const hasToolbarOpener = useViewStore(
-    barEditor,
-    FindBarPlugin,
+  const activeOpenRoot = useBarViewStore(barScope, (current) => current.open);
+  const hasToolbarOpener = useBarViewStore(
+    barScope,
     (current) => current.toolbarOpeners > 0
   );
   const [portaledBarHeight, setPortaledBarHeight] = React.useState(84);
@@ -781,8 +862,9 @@ function FindRoot({
     React.useState<HTMLElement | null>(null);
   const [hasInlineSurface, setHasInlineSurface] = React.useState(true);
   const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const hasParentFindRoot = React.useContext(FindRootActiveContext);
   const isNestedContentRoot = Boolean(
-    editableElement?.hasAttribute('data-editor-owner-root')
+    hasParentFindRoot || editableElement?.hasAttribute('data-editor-owner-root')
   );
   const openState =
     !isNestedContentRoot && activeOpenRoot === id ? state : null;
@@ -798,7 +880,7 @@ function FindRoot({
     (node: HTMLDivElement) => {
       const editable =
         node.querySelector<HTMLDivElement>('[data-editor="true"]') ??
-        externalEditableRef?.current ??
+        externalEditable ??
         null;
       localEditableRef.current = editable;
       if (editable) {
@@ -832,7 +914,7 @@ function FindRoot({
         editable && (hostRef.current || editable.parentElement === node)
       );
     },
-    [externalEditableRef]
+    [externalEditable]
   );
 
   const wrapperRef = React.useCallback(
@@ -895,23 +977,9 @@ function FindRoot({
 
       if (!rootName || rootName === 'main') return null;
 
-      const nested = areas.nestedView(rootName);
-
-      if (
-        nested &&
-        typeof nested.update === 'function' &&
-        getEditableElement(nested) === rootElement
-      ) {
-        return { element: rootElement, view: nested };
-      }
-
-      if (areas.standaloneRoots.includes(rootName)) {
-        return { element: rootElement, view: editor };
-      }
-
-      return null;
+      return { element: rootElement, view: editor };
     },
-    [areas, editableRef, editor]
+    [editableRef, editor]
   );
 
   const openFromOrigin = React.useCallback(
@@ -926,19 +994,19 @@ function FindRoot({
       }: FindOpenOptions
     ) => {
       originRef.current = origin;
-      touchPresentation(barEditor);
+      touchPresentation(barScope);
       const wasOpenHere =
-        getPluginViewStore(barEditor, FindBarPlugin).get('open') === id;
+        getPluginViewStore(barScope, FindBarPlugin).get('open') === id;
       if (!wasOpenHere) {
-        getPluginViewStore(barEditor, FindBarPlugin).set({ open: id });
+        getPluginViewStore(barScope, FindBarPlugin).set({ open: id });
       }
       if (preserveCase !== undefined) {
-        getPluginViewStore(barEditor, FindBarPlugin).set({ preserveCase });
+        getPluginViewStore(barScope, FindBarPlugin).set({ preserveCase });
       }
       if (replacement !== undefined) {
-        getPluginViewStore(barEditor, FindBarPlugin).set({ replacement });
+        getPluginViewStore(barScope, FindBarPlugin).set({ replacement });
       }
-      const findQuery = getPluginStore(editor, FindPlugin).get('query');
+      const findQuery = getFindStore(editor).get('query');
       const allowReplace =
         replace && !isViewNonWritable(origin?.view ?? editor);
 
@@ -957,7 +1025,7 @@ function FindRoot({
         };
       });
     },
-    [barEditor, editor, id]
+    [barScope, editor, id]
   );
 
   const openFromActive = React.useCallback(
@@ -980,21 +1048,16 @@ function FindRoot({
   const commands = React.useMemo(
     () => ({
       close: () => {
-        if (getPluginViewStore(barEditor, FindBarPlugin).get('open') !== id) {
+        if (getPluginViewStore(barScope, FindBarPlugin).get('open') !== id) {
           setState(null);
 
           return;
         }
-        const activeMatch = getPluginStore(editor, FindPlugin).get(
-          'activeMatch'
-        );
-        const { caseSensitive, regexp, wholeWord } = getPluginStore(
-          editor,
-          FindPlugin
-        ).get();
+        const activeMatch = getFindStore(editor).get('activeMatch');
+        const { caseSensitive, regexp, wholeWord } = getFindStore(editor).get();
         const origin = originRef.current;
         originRef.current = null;
-        getPluginViewStore(barEditor, FindBarPlugin).set({ open: null });
+        getPluginViewStore(barScope, FindBarPlugin).set({ open: null });
         setState(null);
 
         let focusElement: HTMLElement | null =
@@ -1012,7 +1075,7 @@ function FindRoot({
 
         let matchView: Editor | null = null;
         if (activeMatch) {
-          const matchRoot = selectionRoot(activeMatch.range);
+          const matchRoot = ends(activeMatch.range).root;
           const targetRootAttr = matchRoot ?? 'main';
           const localRootAttr =
             editableRef.current?.getAttribute('data-editor-root') ?? 'main';
@@ -1022,72 +1085,44 @@ function FindRoot({
               ? editableRef.current
               : null;
           } else {
-            const nested = matchRoot ? areas.nestedView(matchRoot) : null;
-            if (
-              nested &&
-              typeof nested.update === 'function' &&
-              getEditableElement(nested)
-            ) {
-              matchView = nested;
-              focusElement = null;
-            } else {
-              const pres = getMountedPresentations(barEditor)?.get(
-                getPluginViewStore(barEditor, FindBarPlugin).get(
-                  'presentationId'
-                )
-              );
-              const views = pres?.views;
-              const expectedRoot = matchRoot ?? 'main';
-              if (views) {
-                for (const view of views.keys()) {
-                  const viewRoot = view.state.root ?? 'main';
-                  if (viewRoot === expectedRoot && getEditableElement(view)) {
-                    matchView = view;
-                    focusElement = null;
-                    break;
-                  }
+            const pres = getMountedPresentations(barScope)?.get(
+              getPluginViewStore(barScope, FindBarPlugin).get('presentationId')
+            );
+            const presEditables = pres?.editables;
+            let rootDom: HTMLElement | null =
+              editableRef.current?.querySelector<HTMLElement>(
+                `[data-editor-root="${targetRootAttr.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"]`
+              ) ?? null;
+            if (!rootDom && presentationEditables) {
+              for (const el of presentationEditables.values()) {
+                if (
+                  el.isConnected &&
+                  el.getAttribute('data-editor-root') === targetRootAttr
+                ) {
+                  rootDom = el;
+                  break;
                 }
               }
-              const presEditables = pres?.editables;
-              let rootDom: HTMLElement | null =
-                editableRef.current?.querySelector<HTMLElement>(
-                  `[data-editor-root="${CSS.escape(targetRootAttr)}"]`
-                ) ?? null;
-              if (!rootDom && presentationEditables) {
-                for (const el of presentationEditables.values()) {
-                  if (
-                    el.isConnected &&
-                    el.getAttribute('data-editor-root') === targetRootAttr
-                  ) {
-                    rootDom = el;
-                    break;
-                  }
+            }
+            if (!rootDom && presEditables) {
+              for (const el of presEditables.values()) {
+                if (
+                  el.isConnected &&
+                  el.getAttribute('data-editor-root') === targetRootAttr
+                ) {
+                  rootDom = el;
+                  break;
                 }
               }
-              if (!rootDom && presEditables) {
-                for (const el of presEditables.values()) {
-                  if (
-                    el.isConnected &&
-                    el.getAttribute('data-editor-root') === targetRootAttr
-                  ) {
-                    rootDom = el;
-                    break;
-                  }
-                }
-              }
-              if (rootDom) {
-                if (!matchView) matchView = editor;
-                focusElement = rootDom;
-              }
+            }
+            if (rootDom) {
+              matchView = editor;
+              focusElement = rootDom;
             }
           }
 
           if (matchView) {
             focusTarget = matchView;
-            revealMatchInDetails(editor, activeMatch.range);
-            if (matchView !== editor) {
-              revealMatchInDetails(matchView, activeMatch.range);
-            }
           }
         }
 
@@ -1102,7 +1137,10 @@ function FindRoot({
           focusEditor(focusTarget);
         }
         // Focusing a sibling editable can restore its previous native selection.
-        if (matchView && !isViewNonWritable(matchView)) {
+        const targetReadOnly =
+          resolvedFocusElement?.getAttribute('aria-readonly') === 'true' ||
+          resolvedFocusElement?.getAttribute('contenteditable') === 'false';
+        if (matchView && !isViewNonWritable(matchView) && !targetReadOnly) {
           findSelect(matchView);
         }
         findSearch(editor, '', { caseSensitive, regexp, wholeWord });
@@ -1117,8 +1155,7 @@ function FindRoot({
       },
     }),
     [
-      areas,
-      barEditor,
+      barScope,
       editableRef,
       editor,
       id,
@@ -1130,10 +1167,10 @@ function FindRoot({
 
   React.useEffect(() => {
     if (isNestedContentRoot) return undefined;
-    const presentationId = getPluginViewStore(barEditor, FindBarPlugin).get(
+    const presentationId = getPluginViewStore(barScope, FindBarPlugin).get(
       'presentationId'
     );
-    const documentKey = getPluginStore(barEditor, FindBarPlugin).get(
+    const documentKey = getPluginStore(editor, FindBarPlugin).get(
       'documentKey'
     );
     let presentations = MOUNTED_PRESENTATIONS.get(documentKey);
@@ -1144,7 +1181,7 @@ function FindRoot({
     let presentation = presentations.get(presentationId);
     if (!presentation) {
       presentation = {
-        barEditor,
+        barScope,
         editables: new Map(),
         lastActive: 0,
         views: new Map(),
@@ -1157,9 +1194,9 @@ function FindRoot({
       editables.set(id, editableElement);
       presentationEditables?.set(id, editableElement);
     }
-    touchPresentation(barEditor);
+    touchPresentation(barScope);
 
-    getPluginViewStore(barEditor, FindBarPlugin).set((current) => ({
+    getPluginViewStore(barScope, FindBarPlugin).set((current) => ({
       roots: current.roots.includes(id)
         ? current.roots
         : [...current.roots, id],
@@ -1174,15 +1211,15 @@ function FindRoot({
       if (nextCount <= 0) views.delete(editor);
       else views.set(editor, nextCount);
       if (views.size === 0) presentations.delete(presentationId);
-      getPluginViewStore(barEditor, FindBarPlugin).set((current) => ({
+      getPluginViewStore(barScope, FindBarPlugin).set((current) => ({
         focused: current.focused === id ? null : current.focused,
         open: current.open === id ? null : current.open,
         request: current.request?.root === id ? null : current.request,
-        roots: (current.roots as string[]).filter((root) => root !== id),
+        roots: current.roots.filter((root) => root !== id),
       }));
     };
   }, [
-    barEditor,
+    barScope,
     editableElement,
     editor,
     id,
@@ -1193,93 +1230,20 @@ function FindRoot({
   React.useEffect(() => {
     if (!request) return;
 
-    getPluginViewStore(barEditor, FindBarPlugin).set({ request: null });
+    getPluginViewStore(barScope, FindBarPlugin).set({ request: null });
     if (request.type === 'close') {
       commands.close();
     } else {
       openFromActive(request.options, request.seedSelection ?? true);
     }
-  }, [barEditor, commands, openFromActive, request]);
-
-  const handleNativeKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || isComposingKeyEvent(event)) {
-      return;
-    }
-
-    if (isOpen && event.key === 'Escape') {
-      const origin = resolveOrigin(
-        event.target instanceof Node ? event.target : null
-      );
-
-      if (origin) {
-        event.preventDefault();
-        commands.close();
-      }
-
-      return;
-    }
-
-    const shortcut = getFindShortcut(event);
-
-    if (!shortcut) return;
-
-    const origin = resolveOrigin(
-      event.target instanceof Node ? event.target : null
-    );
-
-    if (!origin) return;
-    if (shortcut === 'next' || shortcut === 'previous') {
-      if (getPluginStore(editor, FindPlugin).get('query') === '') return;
-
-      event.preventDefault();
-      findMove(editor, shortcut === 'next' ? 1 : -1);
-      if (isOpen) {
-        getPluginViewStore(barEditor, FindBarPlugin).set((current) => ({
-          scrollToken: current.scrollToken + 1,
-        }));
-      } else {
-        closedScrollCleanupRef.current?.();
-        const activeMatch = getPluginStore(editor, FindPlugin).get(
-          'activeMatch'
-        );
-        closedScrollCleanupRef.current = activeMatch
-          ? scrollMatchIntoView({
-              areas,
-              barEditor,
-              editor,
-              range: activeMatch.range,
-              viewRoot: editor.state.root,
-            })
-          : undefined;
-      }
-
-      return;
-    }
-    if (shortcut === 'replace' && isViewNonWritable(origin.view)) return;
-
-    event.preventDefault();
-    openFromOrigin(origin, {
-      query: getSelectedText(origin.view),
-      replace: shortcut === 'replace',
-    });
-  });
-
-  React.useEffect(() => {
-    if (!editableElement) return undefined;
-    const listener = (event: KeyboardEvent) => {
-      handleNativeKeyDown(event);
-    };
-    editableElement.addEventListener('keydown', listener);
-    return () => {
-      editableElement.removeEventListener('keydown', listener);
-    };
-  }, [editableElement]);
+  }, [barScope, commands, openFromActive, request]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (
+      isNestedContentRoot ||
       event.isDefaultPrevented() ||
       event.nativeEvent.defaultPrevented ||
-      isComposingKeyEvent(event)
+      isComposingKeyEvent(event.nativeEvent)
     ) {
       return;
     }
@@ -1303,26 +1267,23 @@ function FindRoot({
 
     if (!origin) return;
     if (shortcut === 'next' || shortcut === 'previous') {
-      if (getPluginStore(editor, FindPlugin).get('query') === '') return;
+      if (getFindStore(editor).get('query') === '') return;
 
       event.preventDefault();
       findMove(editor, shortcut === 'next' ? 1 : -1);
       if (isOpen) {
-        getPluginViewStore(barEditor, FindBarPlugin).set((current) => ({
+        getPluginViewStore(barScope, FindBarPlugin).set((current) => ({
           scrollToken: current.scrollToken + 1,
         }));
       } else {
         closedScrollCleanupRef.current?.();
-        const activeMatch = getPluginStore(editor, FindPlugin).get(
-          'activeMatch'
-        );
+        const activeMatch = getFindStore(editor).get('activeMatch');
         closedScrollCleanupRef.current = activeMatch
           ? scrollMatchIntoView({
-              areas,
-              barEditor,
+              barScope,
+              editable: editableRef.current,
               editor,
               range: activeMatch.range,
-              viewRoot: editor.state.root,
             })
           : undefined;
       }
@@ -1339,8 +1300,15 @@ function FindRoot({
   };
 
   const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (!isOpen || event.button !== 0 || event.detail > 1) return;
-    if (getPluginStore(editor, FindPlugin).get('count') === 0) return;
+    if (
+      isNestedContentRoot ||
+      !isOpen ||
+      event.button !== 0 ||
+      event.detail > 1
+    ) {
+      return;
+    }
+    if (getFindStore(editor).get('count') === 0) return;
 
     const target = getEventTarget(event);
     const origin = resolveOrigin(target);
@@ -1352,22 +1320,19 @@ function FindRoot({
       return;
     }
 
-    const range = resolveEventRange(origin.view, event.nativeEvent);
-    const selection = selectionGet(origin.view);
-    let point: Point | null = null;
-
-    if (range) {
-      point = rangeStart(range);
-    } else if (selection && rangeIsCollapsed(selection)) {
-      point = selection.anchor;
-    }
-    if (!point) return;
-
-    const { root } = origin.view.state;
-    const hit = findMatchAt(
-      editor,
-      point.root === undefined && root ? { ...point, root } : point
+    const hitPoint = mountedOf(origin.view)?.view.hit(
+      event.clientX,
+      event.clientY
     );
+    const range = rangeOf(selectionOf(origin.view));
+    let targetPoint: Point | null = hitPoint ?? null;
+
+    if (!targetPoint && range && isCollapsed(range)) {
+      targetPoint = range.anchor;
+    }
+    if (!targetPoint) return;
+
+    const hit = findMatchAt(editor, targetPoint);
 
     if (hit) findSetActiveIndex(editor, hit.index);
   };
@@ -1387,6 +1352,7 @@ function FindRoot({
       >
         {openState && (
           <FindBar
+            editableRef={editableRef}
             isPortaled
             onHeightChange={setPortaledBarHeight}
             setState={setState}
@@ -1403,7 +1369,13 @@ function FindRoot({
   const inlineChrome =
     !portalOverlay && (openState || (showFindButton && hasInlineSurface)) ? (
       <>
-        {openState && <FindBar setState={setState} state={openState} />}
+        {openState && (
+          <FindBar
+            editableRef={editableRef}
+            setState={setState}
+            state={openState}
+          />
+        )}
         {showFindButton && hasInlineSurface && (
           <FindButton onOpen={() => openFromActive()} />
         )}
@@ -1412,38 +1384,43 @@ function FindRoot({
 
   return (
     <FindContext.Provider value={commands}>
-      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Catches find shortcuts and match clicks bubbling from the mounted Editable and its nested content roots, which own the textbox role. */}
-      <div
-        ref={wrapperRef}
-        className="contents"
-        onClick={onClick}
-        onFocus={() => {
-          touchPresentation(barEditor);
-          if (
-            getPluginViewStore(barEditor, FindBarPlugin).get('focused') !== id
-          ) {
-            getPluginViewStore(barEditor, FindBarPlugin).set({ focused: id });
-          }
-        }}
-        onKeyDown={onKeyDown}
-      >
-        {inlineChrome &&
-          (inlineHost ? createPortal(inlineChrome, inlineHost) : inlineChrome)}
-        {portalOverlay?.rect && openState && (
-          <div
-            aria-hidden="true"
-            className="sm:hidden print:hidden"
-            data-slot="find-bar-spacer"
-            style={{
-              height: Math.ceil(
-                (portaledBarHeight + 12) / portalOverlay.scaleY
-              ),
-            }}
-          />
-        )}
-        {children}
-        {portalOverlay ? portaledOverlay : null}
-      </div>
+      <FindRootActiveContext.Provider value={true}>
+        {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Catches find shortcuts and match clicks bubbling from the mounted Editable and its nested content roots, which own the textbox role. */}
+        <div
+          ref={wrapperRef}
+          className="contents"
+          onClick={onClick}
+          onFocus={() => {
+            if (isNestedContentRoot) return;
+            touchPresentation(barScope);
+            if (
+              getPluginViewStore(barScope, FindBarPlugin).get('focused') !== id
+            ) {
+              getPluginViewStore(barScope, FindBarPlugin).set({ focused: id });
+            }
+          }}
+          onKeyDown={onKeyDown}
+        >
+          {inlineChrome &&
+            (inlineHost
+              ? createPortal(inlineChrome, inlineHost)
+              : inlineChrome)}
+          {portalOverlay?.rect && openState && (
+            <div
+              aria-hidden="true"
+              className="sm:hidden print:hidden"
+              data-slot="find-bar-spacer"
+              style={{
+                height: Math.ceil(
+                  (portaledBarHeight + 12) / portalOverlay.scaleY
+                ),
+              }}
+            />
+          )}
+          {children}
+          {portalOverlay ? portaledOverlay : null}
+        </div>
+      </FindRootActiveContext.Provider>
     </FindContext.Provider>
   );
 }
@@ -1511,24 +1488,20 @@ function MountedFindToolbarButton({
   children,
   ...props
 }: React.ComponentProps<typeof ToolbarButton>) {
-  const { editor: barEditor } = useFindPresentation();
-  const open = useViewStore(
-    barEditor,
-    FindBarPlugin,
-    (state) => state.open !== null
-  );
+  const { scope: barScope } = useFindPresentation();
+  const open = useBarViewStore(barScope, (state) => state.open !== null);
 
   React.useEffect(() => {
-    getPluginViewStore(barEditor, FindBarPlugin).set((state) => ({
+    getPluginViewStore(barScope, FindBarPlugin).set((state) => ({
       toolbarOpeners: state.toolbarOpeners + 1,
     }));
 
     return () => {
-      getPluginViewStore(barEditor, FindBarPlugin).set((state) => ({
+      getPluginViewStore(barScope, FindBarPlugin).set((state) => ({
         toolbarOpeners: Math.max(0, state.toolbarOpeners - 1),
       }));
     };
-  }, [barEditor]);
+  }, [barScope]);
 
   const buttonProps = { 'aria-label': 'Find', tooltip: 'Find', ...props };
   const shortcutProps = useShortcutProps(buttonProps, FIND_HOTKEY);
@@ -1542,8 +1515,8 @@ function MountedFindToolbarButton({
         props.onClick?.(event);
         if (event.defaultPrevented) return;
 
-        if (open) closeFind(barEditor);
-        else openFind(barEditor);
+        if (open) closeFind(barScope);
+        else openFind(barScope);
       }}
     >
       {children ?? <Search />}
@@ -1586,54 +1559,54 @@ const hasDynamicCaptureReference = (template: string) => {
 };
 
 function FindBar({
+  editableRef,
   isPortaled = false,
   onHeightChange,
   setState,
   state,
 }: {
+  editableRef: React.RefObject<HTMLDivElement | null>;
   isPortaled?: boolean;
   onHeightChange?: (height: number) => void;
   setState: React.Dispatch<React.SetStateAction<FindBarState | null>>;
   state: FindBarState;
 }) {
   const editor = useEditor();
+  const scope = useScope();
   const presentation = React.useContext(FindPresentationContext);
-  const barEditor = presentation?.editor ?? editor;
-  const viewRoot = useEditorSelector((current) => current.state.root);
-  const areas = useEditorRootAreas(editor);
-  const isPreview = useEditorSelector(
-    (current) =>
-      hasPlugin(current, AuthoredPlugin) && 'preview' in authoredView(current),
-    { dependsOn: 'authored' }
-  );
+  const barScope: ViewScope =
+    presentation && presentation.scope.editor === editor
+      ? presentation.scope
+      : scope;
+  const authored = useAuthoredView();
+  const isPreview =
+    authored !== null &&
+    (authored.mode === 'accepted' || authored.mode === 'original');
   const readOnly = useEditorReadOnly() || isPreview;
-  const findStore = getPluginStore(editor, FindPlugin);
+  const findStore = getFindStore(editor);
   const { close } = useFind();
-  const query = usePluginStore(FindPlugin, 'query');
-  const count = usePluginStore(FindPlugin, 'count');
-  const activeIndex = usePluginStore(FindPlugin, 'activeIndex');
-  const error = usePluginStore(FindPlugin, 'error');
-  const activeMatch = usePluginStore(FindPlugin, 'activeMatch');
-  const caseSensitive = usePluginStore(FindPlugin, 'caseSensitive');
-  const wholeWord = usePluginStore(FindPlugin, 'wholeWord');
-  const regexp = usePluginStore(FindPlugin, 'regexp');
+  const query = usePluginStore(TypedFindPlugin, 'query');
+  const count = usePluginStore(TypedFindPlugin, 'count');
+  const activeIndex = usePluginStore(TypedFindPlugin, 'activeIndex');
+  const error = usePluginStore(TypedFindPlugin, 'error');
+  const activeMatch = usePluginStore(TypedFindPlugin, 'activeMatch');
+  const caseSensitive = usePluginStore(TypedFindPlugin, 'caseSensitive');
+  const wholeWord = usePluginStore(TypedFindPlugin, 'wholeWord');
+  const regexp = usePluginStore(TypedFindPlugin, 'regexp');
   const options = React.useMemo<FindOptions>(
     () => ({ caseSensitive, regexp, wholeWord }),
     [caseSensitive, regexp, wholeWord]
   );
-  const scrollToken = useViewStore(
-    barEditor,
-    FindBarPlugin,
+  const scrollToken = useBarViewStore(
+    barScope,
     (current) => current.scrollToken
   );
-  const replacement = useViewStore(
-    barEditor,
-    FindBarPlugin,
+  const replacement = useBarViewStore(
+    barScope,
     (current) => current.replacement
   );
-  const preserveCase = useViewStore(
-    barEditor,
-    FindBarPlugin,
+  const preserveCase = useBarViewStore(
+    barScope,
     (current) => current.preserveCase
   );
   const { draft, focus } = state;
@@ -1657,7 +1630,7 @@ function FindBar({
   };
 
   const requestScroll = () => {
-    getPluginViewStore(barEditor, FindBarPlugin).set((current) => ({
+    getPluginViewStore(barScope, FindBarPlugin).set((current) => ({
       scrollToken: current.scrollToken + 1,
     }));
   };
@@ -1713,22 +1686,20 @@ function FindBar({
     if (!activeMatch || (!focused && !requestedScroll)) return undefined;
 
     return scrollMatchIntoView({
-      areas,
-      barEditor,
+      barScope,
+      editable: editableRef.current,
       editor,
       range: activeMatch.range,
       scrollMarginTop: (barRef.current?.offsetHeight || 56) + 12,
-      viewRoot,
     });
   }, [
     activeMatch,
-    areas,
-    barEditor,
+    barScope,
+    editableRef,
     editor,
     focused,
     scrollToken,
     showReplace,
-    viewRoot,
   ]);
 
   // Applies a typed query that the deferred search has not run yet.
@@ -1817,7 +1788,7 @@ function FindBar({
         }}
         onFocusCapture={() => setFocused(true)}
         onKeyDown={(event) => {
-          if (isComposingKeyEvent(event)) return;
+          if (isComposingKeyEvent(event.nativeEvent)) return;
           if (event.key === 'Escape') {
             event.preventDefault();
             close();
@@ -1907,7 +1878,10 @@ function FindBar({
                   );
                 }}
                 onKeyDown={(event) => {
-                  if (event.key !== 'Enter' || isComposingKeyEvent(event)) {
+                  if (
+                    event.key !== 'Enter' ||
+                    isComposingKeyEvent(event.nativeEvent)
+                  ) {
                     return;
                   }
 
@@ -2021,12 +1995,12 @@ function FindBar({
                   className="ms-1 h-6 px-2 py-0 pointer-coarse:h-8 pointer-coarse:text-base"
                   onChange={(event) => {
                     setStatus('');
-                    getPluginViewStore(barEditor, FindBarPlugin).set({
+                    getPluginViewStore(barScope, FindBarPlugin).set({
                       replacement: event.target.value,
                     });
                   }}
                   onKeyDown={(event) => {
-                    if (isComposingKeyEvent(event)) return;
+                    if (isComposingKeyEvent(event.nativeEvent)) return;
                     if (isHotkey('mod+enter', event.nativeEvent)) {
                       event.preventDefault();
                       if (canReplace) replaceAll();
@@ -2056,7 +2030,7 @@ function FindBar({
                           disabled={capturesOverrideCase}
                           onClick={() => {
                             setStatus('');
-                            getPluginViewStore(barEditor, FindBarPlugin).set({
+                            getPluginViewStore(barScope, FindBarPlugin).set({
                               preserveCase: !preserveCase,
                             });
                           }}
@@ -2119,41 +2093,34 @@ function FindBar({
   );
 }
 
-const findPresentations = new WeakMap<
-  object,
-  NonNullable<React.ContextType<typeof FindPresentationContext>>
->();
-
 function useFindPresentation() {
   const editor = useEditor();
-  const { presentation } = useEditorRootAreas(editor);
-  const key = presentation ?? editor;
-  let current = findPresentations.get(key);
-  if (!current) {
-    current = { editables: new Map(), editor };
-    findPresentations.set(key, current);
-  }
-  return current;
+  const scope = useScope();
+  const inherited = React.useContext(FindPresentationContext);
+  return React.useMemo(() => {
+    if (inherited && inherited.scope.editor === editor) return inherited;
+    return { editables: new Map<string, HTMLElement>(), editor, scope };
+  }, [editor, inherited, scope]);
 }
 
-function FindRootContextProvider({ children }: { children: React.ReactNode }) {
+function FindRootContextProvider({ children }: SlotProps) {
   const presentation = useFindPresentation();
-  const barEditor = presentation.editor;
+  const barScope = presentation.scope;
   const commands = React.useMemo<FindContextValue>(
     () => ({
       close: () => {
-        closeFind(barEditor);
+        closeFind(barScope);
       },
       open: (options) => {
         openFind(
-          barEditor,
+          barScope,
           typeof options === 'string'
             ? { query: options, seedSelection: false }
             : { ...options, seedSelection: false }
         );
       },
     }),
-    [barEditor]
+    [barScope]
   );
 
   return (
@@ -2165,25 +2132,7 @@ function FindRootContextProvider({ children }: { children: React.ReactNode }) {
 
 export const FindKit = [
   FindPlugin,
-  provide(editOnlyFacet, { key: FindPlugin.key, policy: false }),
-  provide(decorationFacet, {
-    decorate: {
-      attributes: {
-        className:
-          'rounded-[2px] bg-yellow-200 text-inherit dark:bg-yellow-500/35 data-find-active:bg-orange-400! dark:data-find-active:bg-orange-500/50! data-find-active:ring-1 data-find-active:ring-orange-600 dark:data-find-active:ring-orange-400',
-      },
-    },
-    pluginKey: FindPlugin.key,
-  }),
-  provide(slotFacet, {
-    component: FindRoot,
-    name: 'wrapContent',
-    pluginKey: FindPlugin.key,
-  }),
-  provide(slotFacet, {
-    component: FindRootContextProvider,
-    name: 'wrapRoot',
-    pluginKey: FindPlugin.key,
-  }),
+  slotView('wrapRoot', FindRootContextProvider),
+  slotView('wrapRoot', FindRoot),
   FindBarPlugin,
 ] as const;

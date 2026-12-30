@@ -140,11 +140,13 @@ export function LinkedViewMapSvgStatic({
 }
 
 export function LinkedViewStatic(
-  props: EditorElementProps<typeof BaseLinkedViewPlugin> & {
+  props: EditorElementProps & {
     sources?: readonly DataSourceDefinition[];
   }
 ) {
-  const spec = parseLinkedViewSpecJson(props.element.spec ?? '');
+  const spec = parseLinkedViewSpecJson(
+    typeof props.element.spec === 'string' ? props.element.spec : ''
+  );
   const stateSources =
     props.sources ??
     (

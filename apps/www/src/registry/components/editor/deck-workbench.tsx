@@ -28,14 +28,17 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { BasePluginInput, Descendant, Editor } from 'platejs';
+import type { Block, Editor, NodeJSON, Plugin, Transaction } from 'platejs';
 import {
-  childrenGet,
-  nodesInsert,
-  nodesRemove,
-  nodesReplaceChildren,
-  valueGet,
+  elementOf,
   hasPlugin,
+  insertBlocks,
+  removeNode,
+  replace,
+  span,
+  stateOf,
+  valueOf,
+  widthOf,
 } from 'platejs';
 import { AuthoredPlugin, authoredChanges } from 'platejs/authored';
 import {
@@ -159,7 +162,7 @@ export type DeckWorkbenchProps = DeckSlideClassNames &
     ) => Promise<void> | void;
     onViewChange?: (view: DeckWorkbenchView) => void;
     options?: ProjectDeckOptions;
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
     presenterUrl?: string;
     projection?: 'accepted' | 'proposed';
     stepReveal?: DeckStepRevealMode;
@@ -191,7 +194,7 @@ function getDocumentSlideBlockRange(
 ): Readonly<{ end: number; start: number }> | null {
   if (slide.kind !== 'document') return null;
 
-  const children = valueGet(editor).children as unknown as DeckJsonNode[];
+  const children = valueOf(editor).children as unknown as DeckJsonNode[];
   const indices = selectDeckSlideRootIndices(children, 'main', slide, {
     ...options,
     includeHidden: true,
@@ -225,13 +228,13 @@ export function insertDeckSlideAfter(
   slide?: DeckSlide | null,
   options?: ProjectDeckOptions
 ): boolean {
-  const { children } = valueGet(editor);
+  const { children } = valueOf(editor);
   const range = slide
     ? getDocumentSlideBlockRange(editor, slide, options)
     : null;
   const insertAt = range ? range.end : children.length;
   const headingType = options?.types?.heading ?? 'heading';
-  const blocks: Descendant[] = [
+  const blocks: NodeJSON[] = [
     {
       children: [{ text: 'New Slide' }],
       level: 2,
@@ -243,13 +246,44 @@ export function insertDeckSlideAfter(
     },
   ];
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    nodesInsert(tx, blocks, { at: [insertAt] });
-  });
+  editor.update(
+    (tx) => {
+      const topBlocks = blocksOf(tx);
+      const target = topBlocks[insertAt];
+      const lastBlock = topBlocks.at(-1);
+      if (target) {
+        insertBlocks(tx, blocks, target.key, 'before');
+      } else if (lastBlock) {
+        insertBlocks(tx, blocks, lastBlock.key, 'after');
+      } else {
+        replace(tx, 0, 0, 'main', blocks);
+      }
+    },
+    { merge: false }
+  );
 
   return true;
 }
+
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const state = stateOf(reader);
+  const { doc } = state;
+  const docJson = valueOf(reader);
+  const list = root ? (docJson.roots?.[root] ?? []) : docJson.children;
+  const out: Block[] = [];
+  let pos = 0;
+  for (const child of list) {
+    for (const [key, at] of doc.nodes(span(pos, pos + 1, root))) {
+      if (at.pos === pos) {
+        const blk = elementOf(reader, key);
+        if (blk) out.push(blk);
+        break;
+      }
+    }
+    pos += widthOf(state, child);
+  }
+  return out;
+};
 
 /** Duplicate a document slide's canonical blocks right after it in one undo step. */
 export function duplicateDeckSlide(
@@ -261,17 +295,28 @@ export function duplicateDeckSlide(
 
   if (!range) return false;
 
-  const { children } = valueGet(editor);
+  const { children } = valueOf(editor);
   const cloned = children
     .slice(range.start, range.end)
-    .map((block) => stripIdsDeep(structuredClone(block)) as Descendant);
+    .map((block) => stripIdsDeep(structuredClone(block)) as NodeJSON);
 
   if (cloned.length === 0) return false;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    nodesInsert(tx, cloned, { at: [range.end] });
-  });
+  editor.update(
+    (tx) => {
+      const topBlocks = blocksOf(tx);
+      const target = topBlocks[range.end];
+      const lastBlock = topBlocks.at(-1);
+      if (target) {
+        insertBlocks(tx, cloned, target.key, 'before');
+      } else if (lastBlock) {
+        insertBlocks(tx, cloned, lastBlock.key, 'after');
+      } else {
+        replace(tx, 0, 0, 'main', cloned);
+      }
+    },
+    { merge: false }
+  );
 
   return true;
 }
@@ -289,12 +334,16 @@ export function deleteDeckSlide(
 
   if (!range) return false;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    for (let idx = range.end - 1; idx >= range.start; idx--) {
-      nodesRemove(tx, { at: [idx] });
-    }
-  });
+  editor.update(
+    (tx) => {
+      const topBlocks = blocksOf(tx);
+      for (let idx = range.end - 1; idx >= range.start; idx--) {
+        const blk = topBlocks[idx];
+        if (blk) removeNode(tx, blk.key);
+      }
+    },
+    { merge: false }
+  );
 
   return true;
 }
@@ -334,10 +383,10 @@ export function moveDeckSlide(
 
   if (!fromRange || !toRange) return false;
 
-  const { children } = valueGet(editor);
+  const { children } = valueOf(editor);
   const moving = children
     .slice(fromRange.start, fromRange.end)
-    .map((block) => structuredClone(block));
+    .map((block) => stripIdsDeep(structuredClone(block)) as NodeJSON);
 
   if (moving.length === 0) return false;
 
@@ -346,13 +395,27 @@ export function moveDeckSlide(
     ? toRange.end - (fromRange.end - fromRange.start)
     : toRange.start;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    for (let idx = fromRange.end - 1; idx >= fromRange.start; idx--) {
-      nodesRemove(tx, { at: [idx] });
-    }
-    nodesInsert(tx, moving, { at: [Math.max(0, insertAt)] });
-  });
+  editor.update(
+    (tx) => {
+      const beforeBlocks = blocksOf(tx);
+      for (let idx = fromRange.end - 1; idx >= fromRange.start; idx--) {
+        const blk = beforeBlocks[idx];
+        if (blk) removeNode(tx, blk.key);
+      }
+      const afterBlocks = blocksOf(tx);
+      const clamped = Math.max(0, insertAt);
+      const target = afterBlocks[clamped];
+      const lastBlock = afterBlocks.at(-1);
+      if (target) {
+        insertBlocks(tx, moving, target.key, 'before');
+      } else if (lastBlock) {
+        insertBlocks(tx, moving, lastBlock.key, 'after');
+      } else {
+        replace(tx, 0, 0, 'main', moving);
+      }
+    },
+    { merge: false }
+  );
 
   return true;
 }
@@ -409,7 +472,7 @@ function tightenDeckSlide(
 
   if (!range) return 0;
 
-  const children = valueGet(editor).children as unknown as DeckJsonNode[];
+  const children = valueOf(editor).children as unknown as DeckJsonNode[];
   const headingType = options?.types?.heading ?? 'heading';
   const edits: Array<{ index: number; text: string }> = [];
 
@@ -434,12 +497,17 @@ function tightenDeckSlide(
 
   if (edits.length === 0) return 0;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    for (const edit of edits) {
-      nodesReplaceChildren(tx, [{ text: edit.text }], { at: [edit.index] });
-    }
-  });
+  editor.update(
+    (tx) => {
+      for (const edit of [...edits].reverse()) {
+        const blk = blocksOf(tx)[edit.index];
+        if (blk) {
+          replace(tx, blk.start, blk.end, blk.root, [{ text: edit.text }]);
+        }
+      }
+    },
+    { merge: false }
+  );
 
   return edits.length;
 }
@@ -1246,13 +1314,12 @@ function DeckActiveThumbnailTitle({
 }: Readonly<{ editor: Editor; slide: DeckSlide }>) {
   const firstIndex = slide.source.blockIndices?.[0];
   const liveTitle = useEditorSelector(
-    editor,
     (current) => {
       if (slide.kind !== 'document' || firstIndex === undefined) {
         return slide.title;
       }
 
-      const block = childrenGet(current)[firstIndex] as
+      const block = valueOf(current).children[firstIndex] as
         | DeckJsonNode
         | undefined;
 
@@ -1275,7 +1342,7 @@ function DeckActiveThumbnailTitle({
 
       return slide.title;
     },
-    { dependsOn: 'document' }
+    { dependsOn: 'document', editor }
   );
 
   return <span className="block truncate font-medium">{liveTitle}</span>;
@@ -1308,7 +1375,7 @@ function DeckThumbnailItem({
   onSelect: (slideId: string) => void;
   options?: ProjectDeckOptions;
   pinCount: number;
-  presentation: readonly BasePluginInput[];
+  presentation: readonly Plugin[];
   slide: DeckSlide;
   slideClassNames: DeckSlideClassNames;
   theme: DeckThemeTokens;
@@ -1439,13 +1506,12 @@ function DeckSlideCountBadge({
   options,
 }: Readonly<{ editor: Editor; options?: ProjectDeckOptions }>) {
   const slideCount = useEditorSelector(
-    editor,
     (current) =>
       projectDeck(
-        valueGet(current) as unknown as Parameters<typeof projectDeck>[0],
+        valueOf(current) as unknown as Parameters<typeof projectDeck>[0],
         options
       ).slides.length,
-    { dependsOn: 'structure' }
+    { dependsOn: 'document', editor }
   );
 
   return <span className="font-mono tabular-nums">{slideCount}</span>;
@@ -1687,32 +1753,38 @@ function DeckWorkbenchInner({
 
         if (!range) return `Slide ${slideNumber} has no editable blocks.`;
 
-        editor.update((tx) => {
-          tx.history.newBatch();
-          nodesInsert(
-            tx,
-            [
-              {
-                children: [
-                  {
-                    children: [{ text: 'Speaker notes' }],
-                    type: 'summary',
-                  },
-                  {
-                    children: [
-                      {
-                        text: `Walk through "${slide.title}" in 60 seconds and pause for questions.`,
-                      },
-                    ],
-                    type: 'paragraph',
-                  },
-                ],
-                type: 'details',
-              },
-            ],
-            { at: [range.end] }
-          );
-        });
+        editor.update(
+          (tx) => {
+            const notesNode: NodeJSON = {
+              children: [
+                {
+                  children: [{ text: 'Speaker notes' }],
+                  type: 'summary',
+                },
+                {
+                  children: [
+                    {
+                      text: `Walk through "${slide.title}" in 60 seconds and pause for questions.`,
+                    },
+                  ],
+                  type: 'paragraph',
+                },
+              ],
+              type: 'details',
+            };
+            const topBlocks = blocksOf(tx);
+            const target = topBlocks[range.end];
+            const lastBlock = topBlocks.at(-1);
+            if (target) {
+              insertBlocks(tx, [notesNode], target.key, 'before');
+            } else if (lastBlock) {
+              insertBlocks(tx, [notesNode], lastBlock.key, 'after');
+            } else {
+              replace(tx, 0, 0, 'main', [notesNode]);
+            }
+          },
+          { merge: false }
+        );
 
         return `Added speaker notes to slide ${slideNumber}. Press Cmd+Z to undo.`;
       }
@@ -2218,7 +2290,7 @@ function DeckSlidesWorkspace({
   overflowPx: number;
   photoIssue: DeckReadabilityIssue | null;
   pins: readonly DeckSlidePin[];
-  presentation: readonly BasePluginInput[];
+  presentation: readonly Plugin[];
   projection: 'accepted' | 'proposed';
   resolvedTokens: DeckThemeTokens;
   runLocalSlideAgent: (
@@ -2252,11 +2324,10 @@ function DeckSlidesWorkspace({
     drawer === 'agent' ? null : (selectedSlideId ?? 'slide-1')
   );
   const hasPendingAuthored = useEditorSelector(
-    editor,
     (current) =>
       hasPlugin(current, AuthoredPlugin) &&
-      authoredChanges(current, { limit: 1 }).items.length > 0,
-    { dependsOn: 'authored' }
+      authoredChanges(current, { state: 'pending' }).length > 0,
+    { dependsOn: ['document', 'configuration'], editor }
   );
 
   const activeIndex = React.useMemo(() => {
@@ -2318,7 +2389,7 @@ function DeckSlidesWorkspace({
 
   const handleMoveSlide = React.useCallback(
     (fromIndex: number, toIndex: number) => {
-      const latest = projectDeck(valueGet(editor), options);
+      const latest = projectDeck(valueOf(editor), options);
 
       moveDeckSlide(editor, latest.slides, fromIndex, toIndex, options);
     },

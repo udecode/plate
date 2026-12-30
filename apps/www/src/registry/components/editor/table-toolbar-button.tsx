@@ -23,7 +23,7 @@ import {
   Ungroup,
   XIcon,
 } from 'lucide-react';
-import { focusEditor } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import { useEditor } from 'platejs/react';
 import {
   tableDistributeColumns,
@@ -156,7 +156,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canMerge}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableMerge(editor);
                 }}
@@ -168,7 +168,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canUnmerge}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableSplit(editor);
                 }}
@@ -199,7 +199,7 @@ export function TableToolbarButton() {
                   className="min-w-[180px]"
                   disabled={!canAlignCell}
                   onSelect={() => {
-                    if (editor.state.readOnly) return;
+                    if (editor.readOnly) return;
 
                     tableSetCellVerticalAlign(editor, {
                       verticalAlign: item.value,
@@ -226,7 +226,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canInsertRowBefore}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableInsertRow(editor, {
                     before: true,
@@ -240,7 +240,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canInsertRowAfter}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableInsertRow(editor);
                 }}
@@ -252,7 +252,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canDeleteRow}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableRemoveRow(editor);
                 }}
@@ -276,7 +276,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canInsertColBefore}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableInsertColumn(editor, {
                     before: true,
@@ -290,7 +290,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canInsertColAfter}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableInsertColumn(editor);
                 }}
@@ -302,7 +302,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canDeleteCol}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableRemoveColumn(editor);
                 }}
@@ -315,7 +315,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canSort}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableSortColumn(editor, { direction: 'asc' });
                 }}
@@ -327,7 +327,7 @@ export function TableToolbarButton() {
                 className="min-w-[180px]"
                 disabled={!canSort}
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableSortColumn(editor, { direction: 'desc' });
                 }}
@@ -438,7 +438,7 @@ export function TableToolbarButton() {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   tableDistributeColumns(editor, { width: null });
                 }}
@@ -470,7 +470,7 @@ export function TableToolbarButton() {
             className="min-w-[180px]"
             disabled={!canDeleteTable}
             onSelect={() => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               tableRemove(editor);
             }}
@@ -522,12 +522,12 @@ function TablePicker({ onInsert }: { onInsert: () => void }) {
   };
 
   const insertTable = (rowIndex: number, colIndex: number) => {
-    if (editor.state.readOnly) return;
+    if (editor.readOnly) return;
 
     tableInsert(
       editor,
       {
-        columns: colIndex + 1,
+        cols: colIndex + 1,
         header: true,
         rows: rowIndex + 1,
       },

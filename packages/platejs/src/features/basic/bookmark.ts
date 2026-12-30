@@ -1,46 +1,50 @@
 import {
-  childrenGet,
-  type Commit,
-  commitListener,
+  allBlocks,
+  type Block,
+  blockOf,
+  chainAt,
   definePlugin,
-  type Descendant,
   domElementSpecFacet,
+  draw,
   type Editor,
+  elementOf,
   type ElementNode,
-  focusEditor,
-  getPlainText,
-  injectFacet,
-  isEditorViewing,
+  hasEdits,
+  inject,
   isElementNode,
-  isTextNode,
   lifecycleFacet,
-  nodeGet,
+  type NodeKey,
   nodeSchema,
-  nodesBlocks,
-  nodesGet,
-  nodesSet,
-  type Path,
-  pathCompare,
   pluginElementType,
   pluginOptions,
+  point,
   provide,
-  resolveDOMNode,
-  scrollEditorIntoView,
-  selectionGet,
+  rangeOf,
+  select,
+  type Selection,
+  selectionOf,
+  setProps,
+  span,
+  textOf,
   type Transaction,
-  valueGet,
 } from '../../core';
+import {
+  focusEditorHost as focusEditor,
+  resolveMountedDOMNode as resolveDOMNode,
+  scrollEditorHostIntoView as scrollEditorIntoView,
+} from '../../core/mounted';
+import { selectionRoot } from '../../core/tree-selection';
 import {
   isTransactionTarget,
   resolveEditorFromTarget,
   runBlockUpdate,
 } from './block-utils';
 
-/** Resolved document bookmark target with its slug, href, node, path, and text. */
+/** Resolved document bookmark target with its slug, href, node, key, and text. */
 export interface BookmarkEntry {
   readonly href: string;
+  readonly key: NodeKey;
   readonly node: ElementNode;
-  readonly path: Path;
   readonly root?: string;
   readonly slug: string;
   readonly text: string;
@@ -77,136 +81,64 @@ export const normalizeBookmarkSlug = (raw: string): string | undefined => {
 };
 
 function collectBookmarkEntries(
-  nodes: readonly Descendant[],
-  root?: string,
-  basePath: Path = [],
-  out: BookmarkEntry[] = []
+  reader: Editor | Transaction,
+  root?: string
 ): BookmarkEntry[] {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (!isElementNode(node)) continue;
-    const path: Path = [...basePath, i];
+  const state = 'state' in reader ? reader.state : reader;
+  const out: BookmarkEntry[] = [];
+  const size = state.doc.size(root);
+  if (size <= 0) return out;
+  const seen = new Set<NodeKey>();
+  for (const [key, , node] of state.doc.nodes(span(0, size, root))) {
+    if (seen.has(key) || !isElementNode(node)) continue;
+    seen.add(key);
     const slug = isValidBookmarkSlug(node.bookmark)
       ? node.bookmark
       : node.type === 'bookmark' && typeof (node.slug ?? node.id) === 'string'
         ? normalizeBookmarkSlug((node.slug ?? node.id) as string)
         : undefined;
-    if (slug) {
-      out.push({
-        href: `#${slug}`,
-        node,
-        path,
-        ...(root ? { root } : {}),
-        slug,
-        text: getPlainText([node]),
-      });
-    }
-    collectBookmarkEntries(node.children, root, path, out);
+    if (!slug) continue;
+    out.push({
+      href: `#${slug}`,
+      key,
+      node,
+      ...(root ? { root } : {}),
+      slug,
+      text: textOf(state, key),
+    });
   }
   return out;
 }
 
-function collectMatchingHashLinkPaths(
-  nodes: readonly Descendant[],
+function collectMatchingHashLinkKeys(
+  reader: Editor | Transaction,
   targetLower: string,
-  basePath: Path = [],
-  out: Path[] = []
-): Path[] {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (!isElementNode(node)) continue;
-    const path: Path = [...basePath, i];
+  root?: string
+): NodeKey[] {
+  const state = 'state' in reader ? reader.state : reader;
+  const size = state.doc.size(root);
+  if (size <= 0) return [];
+  const keys: NodeKey[] = [];
+  const seen = new Set<NodeKey>();
+  for (const [key, , node] of state.doc.nodes(span(0, size, root))) {
+    if (seen.has(key) || !isElementNode(node)) continue;
+    seen.add(key);
     if (
       typeof node.url === 'string' &&
       node.url.startsWith('#') &&
       node.url.slice(1).trim().toLowerCase() === targetLower
     ) {
-      out.push(path);
+      keys.push(key);
     }
-    collectMatchingHashLinkPaths(node.children, targetLower, path, out);
   }
-  return out;
+  return keys;
 }
 
-function findFirstTextPointInNode(
-  node: Descendant,
-  basePath: Path,
-  root?: string
-): {
-  readonly offset: number;
-  readonly path: Path;
-  readonly root?: string;
-} | null {
-  if (isTextNode(node)) {
-    return { offset: 0, path: basePath, ...(root ? { root } : {}) };
-  }
-  if (!isElementNode(node)) return null;
-  for (let i = 0; i < node.children.length; i += 1) {
-    const found = findFirstTextPointInNode(
-      node.children[i],
-      [...basePath, i],
-      root
-    );
-    if (found) return found;
-  }
-  return null;
-}
-
-function extractBookmarkLocation(
-  at: unknown
-): { readonly path: Path; readonly root?: string } | null {
-  if (!at) return null;
-  if (Array.isArray(at) && at.every((n) => typeof n === 'number')) {
-    return { path: at };
-  }
-  if (typeof at === 'object') {
-    const rec = at as Record<string, unknown>;
-    const root =
-      typeof rec.root === 'string' && rec.root !== 'main'
-        ? rec.root
-        : undefined;
-    if (
-      Array.isArray(rec.path) &&
-      rec.path.every((n) => typeof n === 'number')
-    ) {
-      return { path: rec.path, ...(root ? { root } : {}) };
-    }
-    if (rec.anchor && typeof rec.anchor === 'object') {
-      const anchor = rec.anchor as Record<string, unknown>;
-      if (
-        Array.isArray(anchor.path) &&
-        anchor.path.every((n) => typeof n === 'number')
-      ) {
-        const anchorRoot =
-          typeof anchor.root === 'string' && anchor.root !== 'main'
-            ? anchor.root
-            : root;
-        return {
-          path: anchor.path,
-          ...(anchorRoot ? { root: anchorRoot } : {}),
-        };
-      }
-    }
-    if (Array.isArray(rec.paths) && rec.paths.length > 0) {
-      const first = rec.paths[0];
-      if (Array.isArray(first) && first.every((n) => typeof n === 'number')) {
-        return { path: first, ...(root ? { root } : {}) };
-      }
-    }
-  }
-  return null;
-}
-
-function resolveBookmarkTargetTypes(
-  editor: Editor,
-  options?: Record<string, unknown>
-): ReadonlySet<string> {
+function resolveBookmarkTargetTypes(editor: Editor): ReadonlySet<string> {
   const installedOpts = pluginOptions<{
     readonly targetPlugins?: readonly unknown[];
   }>(editor, 'bookmark');
-  const rawTargets =
-    (options?.targetPlugins as readonly unknown[] | undefined) ??
-    installedOpts?.targetPlugins;
+  const rawTargets = installedOpts?.targetPlugins;
   const out = new Set<string>();
   if (Array.isArray(rawTargets) && rawTargets.length > 0) {
     for (const t of rawTargets) {
@@ -218,7 +150,7 @@ function resolveBookmarkTargetTypes(
           typeof rec.type === 'string'
             ? rec.type
             : typeof rec.key === 'string'
-              ? (pluginElementType(editor, rec.key) ?? rec.key)
+              ? pluginElementType(editor, rec.key) || rec.key
               : undefined;
         if (typeName) out.add(typeName);
       }
@@ -238,85 +170,57 @@ function resolveBookmarkTargetTypes(
   return out;
 }
 
-const lastBookmarkSelections =
-  /*#__PURE__*/
-  new WeakMap<object, unknown>();
+const lastBookmarkSelections = new WeakMap<Editor, Selection>();
 
-function getBookmarkSelectionKey(editor: Editor): object {
-  let cur: { readonly editor?: unknown; readonly getSession?: () => object } =
-    editor;
-  while (cur.editor && typeof cur.editor === 'object' && cur.editor !== cur) {
-    cur = cur.editor;
-  }
-  return (
-    (typeof cur.getSession === 'function' ? cur.getSession() : null) ?? cur
-  );
-}
-
-function getEffectiveBookmarkSelection(
+function getEffectiveSelection(
   editor: Editor,
-  liveSel?: unknown
-): unknown {
-  const key = getBookmarkSelectionKey(editor);
-  const current = liveSel !== undefined ? liveSel : selectionGet(editor);
+  liveSel?: Selection | null
+): Selection | null {
+  const current = liveSel !== undefined ? liveSel : selectionOf(editor);
   if (current) {
-    lastBookmarkSelections.set(key, current);
+    lastBookmarkSelections.set(editor, current);
     return current;
   }
-  const cached = lastBookmarkSelections.get(key);
-  if (cached) return cached;
-  const last = editor.lastCommit?.();
-  const recovered = last?.selectionAfter ?? last?.selectionBefore ?? null;
-  if (recovered) {
-    lastBookmarkSelections.set(key, recovered);
-    return recovered;
-  }
-  return null;
+  return lastBookmarkSelections.get(editor) ?? null;
 }
 
 function resolveBookmarkBlock(
+  reader: Editor | Transaction,
   editor: Editor,
-  at: unknown,
-  allowedTypes: ReadonlySet<string>
-): {
-  readonly node: ElementNode;
-  readonly path: Path;
-  readonly root?: string;
-} | null {
-  const target = at ?? getEffectiveBookmarkSelection(editor);
-  const loc = extractBookmarkLocation(target);
-  if (loc && loc.path.length > 0) {
-    for (let len = loc.path.length; len >= 1; len -= 1) {
-      const candidatePath = loc.path.slice(0, len);
-      const node = nodeGet(editor, candidatePath, loc.root);
+  at?: NodeKey | Selection | null
+): Block | null {
+  const allowed = resolveBookmarkTargetTypes(editor);
+  if (typeof at === 'string') {
+    const el = elementOf(reader, at);
+    if (
+      el &&
+      (allowed.has(el.node.type) || isValidBookmarkSlug(el.node.bookmark))
+    ) {
+      return el;
+    }
+    return null;
+  }
+  const sel = at ?? getEffectiveSelection(editor, selectionOf(reader));
+  const range = rangeOf(sel);
+  if (range) {
+    const chain = chainAt(reader, range.anchor);
+    for (let i = chain.length - 1; i >= 0; i -= 1) {
+      const b = chain[i];
       if (
-        node &&
-        isElementNode(node) &&
-        (allowedTypes.has(node.type) || isValidBookmarkSlug(node.bookmark))
+        b &&
+        (allowed.has(b.node.type) || isValidBookmarkSlug(b.node.bookmark))
       ) {
-        return {
-          node,
-          path: candidatePath,
-          ...(loc.root ? { root: loc.root } : {}),
-        };
+        return b;
       }
     }
   }
-  if (target) {
-    const root = loc?.root;
-    const blocks = nodesBlocks(editor, {
-      at: target,
-      mode: 'lowest',
-      ...(root ? { root } : {}),
-    });
-    for (const [node, path] of blocks) {
-      if (
-        isElementNode(node) &&
-        (allowedTypes.has(node.type) || isValidBookmarkSlug(node.bookmark))
-      ) {
-        return { node, path, ...(root ? { root } : {}) };
-      }
-    }
+  const current = blockOf(reader);
+  if (
+    current &&
+    (allowed.has(current.node.type) ||
+      isValidBookmarkSlug(current.node.bookmark))
+  ) {
+    return current;
   }
   return null;
 }
@@ -324,47 +228,12 @@ function resolveBookmarkBlock(
 function resolveBookmarkRoot(
   editor: Editor,
   opts?: { readonly root?: string },
-  liveSel?: unknown
+  liveSel?: Selection | null
 ): string | undefined {
   if (opts?.root) return opts.root;
-  const sel = getEffectiveBookmarkSelection(editor, liveSel) as
-    | { readonly root?: unknown }
-    | null
-    | undefined;
-  return sel && typeof sel.root === 'string' ? sel.root : undefined;
-}
-
-function resolveBookmarkTxBlock(
-  tx: Transaction,
-  editor: Editor,
-  at: unknown,
-  options?: Record<string, unknown>
-): {
-  readonly node: ElementNode;
-  readonly path: Path;
-  readonly root?: string;
-} | null {
-  const allowed = resolveBookmarkTargetTypes(editor, options);
-  const loc = extractBookmarkLocation(
-    at ?? getEffectiveBookmarkSelection(editor, tx.selection())
-  );
-  if (!loc || loc.path.length === 0) return null;
-  for (let len = loc.path.length; len >= 1; len -= 1) {
-    const candidatePath = loc.path.slice(0, len);
-    const node = nodesGet(tx, candidatePath, loc.root)?.[0];
-    if (
-      node &&
-      isElementNode(node) &&
-      (allowed.has(node.type) || isValidBookmarkSlug(node.bookmark))
-    ) {
-      return {
-        node,
-        path: candidatePath,
-        ...(loc.root ? { root: loc.root } : {}),
-      };
-    }
-  }
-  return null;
+  const sel = getEffectiveSelection(editor, liveSel);
+  const range = rangeOf(sel);
+  return range ? selectionRoot(range) : undefined;
 }
 
 /** Lists all bookmark entries in `editor` (or the specified root). */
@@ -373,10 +242,7 @@ export function bookmarkList(
   opts?: { readonly root?: string }
 ): readonly BookmarkEntry[] {
   const root = resolveBookmarkRoot(editor, opts);
-  return collectBookmarkEntries(
-    root ? childrenGet(editor, root) : valueGet(editor).children,
-    root
-  );
+  return collectBookmarkEntries(editor, root);
 }
 
 /** Finds a bookmark entry by slug on `editor`. */
@@ -395,20 +261,19 @@ export function bookmarkFind(
 /** Returns the bookmark entry on the current selection or target block in `editor`. */
 export function bookmarkCurrent(
   editor: Editor,
-  opts?: { readonly at?: unknown }
+  opts?: { readonly at?: NodeKey }
 ): BookmarkEntry | undefined {
-  const allowed = resolveBookmarkTargetTypes(editor);
-  const target = resolveBookmarkBlock(editor, opts?.at, allowed);
+  const target = resolveBookmarkBlock(editor, editor, opts?.at);
   if (!target || !isValidBookmarkSlug(target.node.bookmark)) {
     return undefined;
   }
   return {
     href: `#${target.node.bookmark}`,
+    key: target.key,
     node: target.node,
-    path: target.path,
     ...(target.root ? { root: target.root } : {}),
     slug: target.node.bookmark,
-    text: getPlainText([target.node]),
+    text: textOf(editor, target.key),
   };
 }
 
@@ -428,14 +293,11 @@ export function bookmarkResolve(
 /** Returns whether a bookmark can be set at the current selection or target block on `editor`. */
 export function bookmarkCanSet(
   editor: Editor,
-  opts?: { readonly at?: unknown }
+  opts?: { readonly at?: NodeKey }
 ): boolean {
-  if (editor.state.readOnly || isEditorViewing(editor)) {
-    return false;
-  }
-  const allowed = resolveBookmarkTargetTypes(editor);
-  const block = resolveBookmarkBlock(editor, opts?.at, allowed);
-  return !!block && !block.node.locked;
+  if (editor.readOnly) return false;
+  const block = resolveBookmarkBlock(editor, editor, opts?.at);
+  return Boolean(block && !block.node.locked);
 }
 
 /** Jumps selection and viewport scroll to the named bookmark on `target`. */
@@ -448,55 +310,33 @@ export function bookmarkJump(
     const editor = resolveEditorFromTarget(target);
     const lookup = stripBookmarkHash(targetSlug).toLowerCase();
     if (!lookup) return false;
-    const root = resolveBookmarkRoot(editor, opts, target.selection());
-    const children = root ? target.children(root) : target.children();
-    const entry = collectBookmarkEntries(children, root).find(
+    const root = resolveBookmarkRoot(editor, opts, target.state.selection);
+    const entry = collectBookmarkEntries(target, root).find(
       (item) => item.slug.toLowerCase() === lookup
     );
     if (!entry) return false;
-    const startPt = findFirstTextPointInNode(entry.node, entry.path, root);
-    if (!startPt) return false;
-    target.setSelection({
-      anchor: startPt,
-      focus: startPt,
-      kind: 'text',
-      ...(root ? { root } : {}),
-    });
+    const block = elementOf(target, entry.key);
+    if (!block) return false;
+    select(target, point(block.start, block.root));
     return true;
   }
   const editor = target;
   const entry = bookmarkFind(editor, targetSlug, opts);
   if (!entry) return false;
-  if (!editor.state.readOnly && !isEditorViewing(editor)) {
-    const startPt = findFirstTextPointInNode(
-      entry.node,
-      entry.path,
-      entry.root
+  const block = elementOf(editor, entry.key);
+  if (!block) return false;
+  const dest = point(block.start, block.root);
+  if (!editor.readOnly) {
+    editor.update(
+      (tx) => {
+        select(tx, dest);
+      },
+      { save: false }
     );
-    if (startPt) {
-      editor.tx((tx) => {
-        tx.setSelection({
-          anchor: startPt,
-          focus: startPt,
-          kind: 'text',
-          ...(entry.root ? { root: entry.root } : {}),
-        });
-      });
-    }
   }
-  const point = findFirstTextPointInNode(entry.node, entry.path, entry.root);
-  if (point) {
-    focusEditor(editor);
-    scrollEditorIntoView(editor, point, {
-      block: 'start',
-      scrollMode: 'always',
-    });
-    return true;
-  }
-  const domNode = resolveDOMNode(editor, entry.node) as
-    | { readonly scrollIntoView?: (o?: unknown) => void }
-    | null
-    | undefined;
+  focusEditor(editor, block.root ? { root: block.root } : undefined);
+  void scrollEditorIntoView(editor, dest);
+  const domNode = resolveDOMNode(editor, entry.key);
   if (domNode && typeof domNode.scrollIntoView === 'function') {
     try {
       domNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -510,30 +350,23 @@ export function bookmarkJump(
 /** Removes a bookmark by slug or at the current/specified block location on `target`. */
 export function bookmarkRemove(
   target: Editor | Transaction,
-  targetArg?: string | { readonly at?: unknown }
+  targetArg?: string | { readonly at?: NodeKey }
 ): boolean {
   return runBlockUpdate(target, (tx, editor) => {
     if (typeof targetArg === 'string') {
       const lookup = stripBookmarkHash(targetArg).toLowerCase();
       if (!lookup) return false;
-      const root = resolveBookmarkRoot(editor, undefined, tx.selection());
-      const children = root ? tx.children(root) : tx.children();
-      const entry = collectBookmarkEntries(children, root).find(
+      const root = resolveBookmarkRoot(editor, undefined, tx.state.selection);
+      const entry = collectBookmarkEntries(tx, root).find(
         (item) => item.slug.toLowerCase() === lookup
       );
       if (!entry) return false;
-      nodesSet(tx, { bookmark: undefined }, { at: entry.path, root });
+      setProps(tx, entry.key, { bookmark: null });
       return true;
     }
-    const resolved = resolveBookmarkTxBlock(tx, editor, targetArg?.at);
-    if (!resolved || !isValidBookmarkSlug(resolved.node.bookmark)) {
-      return false;
-    }
-    nodesSet(
-      tx,
-      { bookmark: undefined },
-      { at: resolved.path, root: resolved.root }
-    );
+    const resolved = resolveBookmarkBlock(tx, editor, targetArg?.at);
+    if (!resolved || !isValidBookmarkSlug(resolved.node.bookmark)) return false;
+    setProps(tx, resolved.key, { bookmark: null });
     return true;
   });
 }
@@ -549,23 +382,19 @@ export function bookmarkRename(
     const fromLower = stripBookmarkHash(from).toLowerCase();
     const nextSlug = stripBookmarkHash(to);
     if (!fromLower || !isValidBookmarkSlug(nextSlug)) return false;
-    const root = resolveBookmarkRoot(editor, opts, tx.selection());
-    const children = root ? tx.children(root) : tx.children();
-    const all = collectBookmarkEntries(children, root);
+    const root = resolveBookmarkRoot(editor, opts, tx.state.selection);
+    const all = collectBookmarkEntries(tx, root);
     const cur = all.find((item) => item.slug.toLowerCase() === fromLower);
     if (!cur) return false;
     const nextLower = nextSlug.toLowerCase();
     const collision = all.find(
-      (item) =>
-        item.slug.toLowerCase() === nextLower &&
-        pathCompare(item.path, cur.path) !== 0
+      (item) => item.slug.toLowerCase() === nextLower && item.key !== cur.key
     );
     if (collision) return false;
     if (cur.slug === nextSlug) return true;
-    nodesSet(tx, { bookmark: nextSlug }, { at: cur.path, root });
-    const linkPaths = collectMatchingHashLinkPaths(children, fromLower);
-    for (const linkPath of linkPaths) {
-      nodesSet(tx, { url: `#${nextSlug}` }, { at: linkPath, root });
+    setProps(tx, cur.key, { bookmark: nextSlug });
+    for (const linkKey of collectMatchingHashLinkKeys(tx, fromLower, root)) {
+      setProps(tx, linkKey, { url: `#${nextSlug}` });
     }
     return true;
   });
@@ -575,27 +404,20 @@ export function bookmarkRename(
 export function bookmarkSet(
   target: Editor | Transaction,
   slug: string,
-  opts?: { readonly at?: unknown }
+  opts?: { readonly at?: NodeKey }
 ): boolean {
   return runBlockUpdate(target, (tx, editor) => {
     const clean = stripBookmarkHash(slug);
     if (!isValidBookmarkSlug(clean)) return false;
-    const resolved = resolveBookmarkTxBlock(tx, editor, opts?.at);
+    const resolved = resolveBookmarkBlock(tx, editor, opts?.at);
     if (!resolved || resolved.node.locked) return false;
     const cleanLower = clean.toLowerCase();
-    const children = resolved.root ? tx.children(resolved.root) : tx.children();
-    const existing = collectBookmarkEntries(children, resolved.root).find(
+    const existing = collectBookmarkEntries(tx, resolved.root).find(
       (item) => item.slug.toLowerCase() === cleanLower
     );
-    if (existing && pathCompare(existing.path, resolved.path) !== 0) {
-      return false;
-    }
+    if (existing && existing.key !== resolved.key) return false;
     if (resolved.node.bookmark === clean) return true;
-    nodesSet(
-      tx,
-      { bookmark: clean },
-      { at: resolved.path, root: resolved.root }
-    );
+    setProps(tx, resolved.key, { bookmark: clean });
     return true;
   });
 }
@@ -605,7 +427,7 @@ export const BookmarkPlugin =
   /*#__PURE__*/
   definePlugin({
     build: ({ options }) => {
-      const targetPlugins = Array.isArray(options.targetPlugins)
+      const targetTypes = Array.isArray(options.targetPlugins)
         ? options.targetPlugins
             .map((t) =>
               typeof t === 'string'
@@ -619,7 +441,15 @@ export const BookmarkPlugin =
             .filter(Boolean)
         : ['paragraph', 'heading'];
       return [
-        nodeSchema({ inline: true, type: 'bookmark', void: true }, 'bookmark'),
+        nodeSchema(
+          {
+            inline: true,
+            properties: { slug: { kind: 'string' } },
+            type: 'bookmark',
+            void: true,
+          },
+          'bookmark'
+        ),
         provide(domElementSpecFacet, {
           renderer: (el) => {
             const slug = isValidBookmarkSlug(el.bookmark)
@@ -627,120 +457,59 @@ export const BookmarkPlugin =
               : typeof el.slug === 'string'
                 ? (normalizeBookmarkSlug(el.slug) ?? '')
                 : '';
-            return {
+            return draw({
               attrs: { 'data-bookmark': slug, ...(slug ? { id: slug } : {}) },
+              children: [],
               tag: 'span',
-              void: true,
-            };
+            });
           },
           type: 'bookmark',
         }),
-        provide(injectFacet, {
-          inject: {
-            isBlock: true,
-            nodeProps: {
-              nodeKey: 'bookmark',
-              transformProps: ({
-                nodeValue,
-                props,
-              }: {
-                readonly nodeValue?: unknown;
-                readonly props?: Record<string, unknown>;
-              }) =>
-                isValidBookmarkSlug(nodeValue)
-                  ? { ...props, 'data-bookmark': nodeValue }
-                  : (props ?? {}),
-            },
-          },
-          options,
-          pluginKey: 'bookmark',
-          targetPlugins,
-        }),
+        inject(
+          (node) =>
+            isValidBookmarkSlug(node.bookmark)
+              ? { attrs: { 'data-bookmark': node.bookmark } }
+              : null,
+          targetTypes
+        ),
         provide(lifecycleFacet, {
           key: 'bookmark',
           mount: ({ editor }) => {
-            const sel = selectionGet(editor);
-            if (sel) {
-              lastBookmarkSelections.set(getBookmarkSelectionKey(editor), sel);
-            }
+            const sel = selectionOf(editor);
+            if (sel) lastBookmarkSelections.set(editor, sel);
           },
-        }),
-        provide(
-          commitListener,
-          ({
-            commit,
-            editor,
-          }: {
-            readonly commit: Commit;
-            readonly editor: Editor;
-          }) => {
-            const key = getBookmarkSelectionKey(editor);
-            const liveSel =
-              commit.selectionAfter ??
-              selectionGet(editor) ??
-              commit.selectionBefore;
-            if (liveSel) {
-              lastBookmarkSelections.set(key, liveSel);
-            }
+          onCommit: ({ editor, receipt }) => {
+            const liveSel = receipt.after.selection ?? selectionOf(editor);
+            if (liveSel) lastBookmarkSelections.set(editor, liveSel);
+            if (!hasEdits(receipt)) return;
             if (
-              !commit.docChanged ||
-              commit.meta.origin === 'bookmark:dedupe-split' ||
-              commit.meta.origin === 'history:undo' ||
-              commit.meta.origin === 'history:redo' ||
-              commit.tags.includes('historic') ||
-              commit.tags.includes('collaboration')
+              receipt.change.origin === 'undo' ||
+              receipt.change.origin === 'redo' ||
+              receipt.change.origin === 'remote' ||
+              receipt.change.tags.includes('bookmark:dedupe')
             ) {
               return;
             }
-            const canCreateDuplicate = commit.steps.some(
-              (step) =>
-                step.kind !== 'spliceText' &&
-                step.kind !== 'setLeafMarks' &&
-                step.kind !== 'setSelection'
-            );
-            if (!canCreateDuplicate) return;
-
-            const roots = new Set<string | undefined>();
-            for (const step of commit.steps) {
-              if (step.kind === 'moveNode') {
-                roots.add(step.toRoot);
-              } else if ('root' in step) {
-                roots.add(step.root);
-              } else {
-                roots.add(undefined);
-              }
+            const seen = new Set<string>();
+            const dupKeys: NodeKey[] = [];
+            for (const block of allBlocks(editor)) {
+              if (!isValidBookmarkSlug(block.node.bookmark)) continue;
+              const lower = block.node.bookmark.toLowerCase();
+              if (seen.has(lower)) dupKeys.push(block.key);
+              else seen.add(lower);
             }
-            const dupPaths: Array<{
-              readonly path: Path;
-              readonly root?: string;
-            }> = [];
-            for (const root of roots) {
-              const seen = new Set<string>();
-              for (const entry of collectBookmarkEntries(
-                childrenGet(editor, root),
-                root
-              )) {
-                const slug = entry.slug.toLowerCase();
-                if (seen.has(slug)) dupPaths.push({ path: entry.path, root });
-                seen.add(slug);
-              }
-            }
-            if (dupPaths.length > 0) {
-              editor.tx(
-                (tx: Transaction) => {
-                  for (const item of dupPaths) {
-                    nodesSet(
-                      tx,
-                      { bookmark: undefined },
-                      { at: item.path, root: item.root }
-                    );
+            if (dupKeys.length > 0) {
+              editor.update(
+                (tx) => {
+                  for (const key of dupKeys) {
+                    setProps(tx, key, { bookmark: null });
                   }
                 },
-                { origin: 'bookmark:dedupe-split', save: false }
+                { save: false, tags: ['bookmark:dedupe'] }
               );
             }
-          }
-        ),
+          },
+        }),
       ];
     },
     key: 'bookmark',

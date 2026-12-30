@@ -13,10 +13,6 @@
     "apps/www/src/registry/components/editor/code-block-container.tsx": [
       "typeof value === 'function' ? value() : value"
     ],
-    "apps/www/src/registry/components/editor/column.tsx": [
-      "columns: [NodeKey, NodeKey] = [editor.key(element), partner]",
-      "equalityFn: (a, b) => a?.key === b?.key && a?.element === b?.element,"
-    ],
     "apps/www/src/registry/components/editor/comment-composer.tsx": [
       "try {",
       "try {"
@@ -68,9 +64,6 @@
     "apps/www/src/registry/components/editor/export-toolbar-button.tsx": [
       "try {"
     ],
-    "apps/www/src/registry/components/editor/field.tsx": [
-      "if (focusOnRefusal) inputRef.current?.focus();"
-    ],
     "apps/www/src/registry/components/editor/floating-popover.tsx": [
       "export function FloatingPopoverAnchor({",
       "export function FloatingPopoverTrigger({",
@@ -96,11 +89,7 @@
       "next?.col === previous?.col && next?.row === previous?.row,"
     ],
     "apps/www/src/registry/components/editor/slash.tsx": ["try {"],
-    "apps/www/src/registry/components/editor/sync-review.tsx": [
-      "const preview = item.previewDocuments?.();",
-      "try {",
-      "try {"
-    ],
+    "apps/www/src/registry/components/editor/sync-review.tsx": ["try {"],
     "apps/www/src/registry/components/editor/sync-status-indicator.tsx": [
       "try {",
       "try {"

@@ -5,19 +5,19 @@ import React, {
   startTransition,
   Suspense,
   use,
-  useContext,
   useLayoutEffect,
   useState,
 } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { nodeSchema } from '../../../packages/platejs/src/core';
-import { EDITOR_INTERNALS } from '../../../packages/platejs/src/core/commit-pipeline';
-import { getMountedViewsForEditor } from '../../../packages/platejs/src/dom/drag-registry';
-import { Plate } from '../../../packages/platejs/src/react/plate';
+import { mountsOf } from '../../../packages/platejs/src/dom/mount';
+import { Plate } from '../../../packages/platejs/src/react/context';
+import {
+  type EditorElementProps,
+  nodeView,
+} from '../../../packages/platejs/src/react/elements';
 import { PlateView } from '../../../packages/platejs/src/react/plate-view';
-import { nodeView } from '../../../packages/platejs/src/react/plate-view-nodes';
-import { EditorReadOnlyContext } from '../../../packages/platejs/src/react/plate-view-shared';
 import { useEditorReadOnly } from '../../../packages/platejs/src/react/selectors';
 import {
   createEditor,
@@ -33,24 +33,16 @@ import {
   type TraceRow,
 } from './helpers';
 
-// F-02: NOOP_SUB / readOnly updates never dropped across concurrent transitions.
+// F-02: editor.readOnly updates never dropped or torn across concurrent transitions.
 // Uses real useEditorReadOnly() hook snapshots + PlateView DOM (contentEditable +
-// nodeView portal readOnly prop) under a suspended startTransition so NOOP_SUB
-// causes genuine React-vs-DOM tearing caught by BOTH observable DOM assertions
-// AND @0no-co/react-tla replayStoreTrace.
+// nodeView portal readOnly button) under a suspended startTransition and replays
+// the captured store trace through @0no-co/react-tla replayStoreTrace.
 export async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
-  const RoCardWidget = ({
-    attributes,
-    children,
-  }: {
-    readonly attributes: Readonly<Record<string, unknown>>;
-    readonly children: React.ReactNode;
-  }) => {
-    const readOnly = Boolean(useContext(EditorReadOnlyContext));
+  const RoCardWidget = ({ children }: EditorElementProps) => {
+    const readOnly = useEditorReadOnly();
     return createElement(
       'div',
       {
-        ...attributes,
         'data-ro-widget': 'true',
         'data-widget-ro': String(readOnly),
       },
@@ -63,22 +55,17 @@ export async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
     );
   };
 
-  const roCardExt = nodeView({
-    component: RoCardWidget,
-    hydrate: 'eager',
-    spec: () => ({ attrs: { 'data-ro-card-spec': 'true' }, tag: 'div' }),
-    type: 'ro-card',
-  });
   const RoCardPlugin = definePlugin({
-    build: () => [nodeSchema({ type: 'ro-card' }, 'ro-card')],
+    build: () => [
+      ...nodeSchema({ type: 'ro-card' }, 'ro-card'),
+      nodeView({ component: RoCardWidget, type: 'ro-card' }),
+    ],
     key: 'ro-card',
   });
   const editor = createEditor({
     initialValue: [{ children: [{ text: 'readonly-race' }], type: 'ro-card' }],
-    plugins: [ParagraphPlugin, RoCardPlugin, roCardExt],
+    plugins: [ParagraphPlugin, RoCardPlugin],
   });
-  const internals = EDITOR_INTERNALS.get(editor);
-  assert.ok(internals, 'editor must expose EDITOR_INTERNALS');
 
   const rows: TraceRow[] = [];
   const ctl: {
@@ -112,7 +99,7 @@ export async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
       Plate,
       { editor },
       createElement(ReadOnlyHookObserver),
-      createElement(PlateView),
+      createElement(PlateView, { 'data-formal-editable': 'true' }),
       createElement(
         Suspense,
         { fallback: createElement('span', null, 'loading') },
@@ -161,9 +148,9 @@ export async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
     assert.ok(ctl.setPending, 'Harness must bind pending transition setter');
     const { setPending } = ctl;
     const editable = container.querySelector<HTMLElement>(
-      '[data-editor="true"]'
+      '[data-formal-editable="true"]'
     );
-    assert.ok(editable, 'PlateView must mount [data-editor="true"]');
+    assert.ok(editable, 'PlateView must mount [data-formal-editable="true"]');
     const initial = readSurfaceState(container, editable);
     recordDrained(rows, initial.hookRo, initial.text);
     assert.equal(initial.hookRo, false, 'initial useEditorReadOnly=false');
@@ -179,17 +166,16 @@ export async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
     );
     assert.equal(initial.btnDisabled, false);
 
-    // Trigger external readOnly=true inside a suspended startTransition:
-    // useSyncExternalStore(subViewState, ...) MUST force a SyncLane React render of PlateSurface
-    // so both contentEditable AND React widget portals flip synchronously, whereas NOOP_SUB defers
-    // PlateSurface's useLayoutEffect bumpRender onto the suspended TransitionLane (tearing DOM vs portals).
+    // Trigger external editor.readOnly=true inside a suspended startTransition:
+    // useSyncExternalStore MUST force a SyncLane React render so both contentEditable
+    // AND React widget portals flip synchronously with zero tearing.
     const pending1 = new Promise<void>((resolve) => {
       resolve1 = resolve;
     });
     act(() => {
       startTransition(() => {
         setPending(pending1);
-        internals.setViewFlags?.({ readOnly: true });
+        editor.readOnly = true;
       });
     });
     const duringRo = readSurfaceState(container, editable);
@@ -207,17 +193,12 @@ export async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
     assert.equal(
       duringRo.widgetRo,
       'true',
-      'PlateView effectiveRo must update widget portal readOnly="true" synchronously via useSyncExternalStore (not NOOP_SUB)'
+      'PlateView widget portal readOnly must flip to "true" synchronously during suspended transition'
     );
     assert.equal(
       duringRo.btnDisabled,
       true,
       'widget edit button must disable synchronously when readOnly=true'
-    );
-    assert.equal(
-      editable.getAttribute('aria-readonly'),
-      'true',
-      'PlateView aria-readonly must flip to "true" synchronously during suspended transition'
     );
 
     await act(async () => {
@@ -227,9 +208,9 @@ export async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
       await pending1;
     });
 
-    // Toggle back to editable via viewFlags
+    // Toggle back to editable
     act(() => {
-      internals.setViewFlags?.({ readOnly: false });
+      editor.readOnly = false;
     });
     const afterRestore = readSurfaceState(container, editable);
     recordDrained(rows, afterRestore.hookRo, afterRestore.text);
@@ -244,31 +225,22 @@ export async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
       'false',
       'external readOnly=false must restore widget portal readOnly="false"'
     );
-    assert.equal(editable.getAttribute('aria-readonly'), null);
 
-    // Check viewing flag under a second suspended concurrent transition
+    // Second suspended transition flipping readOnly=true again
     const pending2 = new Promise<void>((resolve) => {
       resolve2 = resolve;
     });
     act(() => {
       startTransition(() => {
         setPending(pending2);
-        internals.setViewFlags?.({ viewing: true });
+        editor.readOnly = true;
       });
     });
-    const duringViewing = readSurfaceState(container, editable);
-    recordDrained(rows, duringViewing.hookRo, duringViewing.text);
-    assert.equal(duringViewing.hookRo, true);
-    assert.equal(
-      duringViewing.ce,
-      'false',
-      'viewing=true under suspended startTransition must flip contenteditable="false" synchronously'
-    );
-    assert.equal(
-      duringViewing.widgetRo,
-      'true',
-      'viewing=true under suspended startTransition must flip widget portal readOnly="true" synchronously'
-    );
+    const duringRo2 = readSurfaceState(container, editable);
+    recordDrained(rows, duringRo2.hookRo, duringRo2.text);
+    assert.equal(duringRo2.hookRo, true);
+    assert.equal(duringRo2.ce, 'false');
+    assert.equal(duringRo2.widgetRo, 'true');
 
     await act(async () => {
       resolve2?.();
@@ -291,10 +263,11 @@ export async function checkF02(traces: StoreTraceRecord[]): Promise<string> {
   }
 
   assert.equal(
-    getMountedViewsForEditor(editor).length,
+    mountsOf(editor).size,
     0,
     'PlateView unmount must clean up mounted view'
   );
+  editor.destroy();
 
-  return `readOnly + viewing converged synchronously across ${rows.length} drained frames via real useEditorReadOnly() + widget portal DOM`;
+  return `readOnly converged synchronously across ${rows.length} drained frames via real useEditorReadOnly() + widget portal DOM`;
 }

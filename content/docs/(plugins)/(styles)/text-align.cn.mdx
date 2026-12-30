@@ -36,7 +36,7 @@ docs:
 <ComponentSource name="align" />
 
 ```tsx
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 import { AlignKit } from "@/components/editor/align";
 
@@ -81,7 +81,7 @@ npm install platejs
 
 ```tsx
 import { TextAlignPlugin, PLUGINS } from "platejs";
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 export const editor = createEditor({
   plugins: [
@@ -100,8 +100,10 @@ export const editor = createEditor({
 使用绑定的更新方法。`set` 会保存收到的每个值（包括 `start`），`clear` 会移除该属性。
 
 ```tsx
+import { span, textAlignClear, textAlignSet } from "platejs";
+
 textAlignSet(editor, "center");
-textAlignClear(editor, { at: [] });
+textAlignClear(editor, { at: span(0, editor.doc.size()) });
 ```
 
 </Steps>

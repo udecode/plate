@@ -96,7 +96,7 @@ const ir = compileDocumentIR([
 ]);
 ```
 
-`compileDocumentIR` accepts a `DocumentValue` or `readonly Descendant[]` and returns a `CompiledDocumentIR` (`{ blockCount, elementTypes, textLength, version: 1 }`).
+`compileDocumentIR` accepts a `DocumentJSON` or `readonly NodeJSON[]` and returns a `CompiledDocumentIR` (`{ blockCount, elementTypes, textLength, version: 1 }`).
 
 ## Property IDs and descriptor checks
 

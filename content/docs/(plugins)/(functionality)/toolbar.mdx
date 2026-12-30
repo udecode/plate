@@ -41,7 +41,7 @@ The fastest way to add toolbar functionality is with the `FixedToolbarKit` and `
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { FixedToolbarKit } from '@/components/editor/fixed-toolbar-buttons';
 import { FloatingToolbarKit } from '@/components/editor/floating-toolbar-buttons';
 
@@ -63,7 +63,7 @@ const editor = createEditor({
 ### Create plugins
 
 ```tsx
-import { definePlugin } from 'platejs/react';
+import { definePlugin } from 'platejs';
 import { FixedToolbar } from '@/components/editor/fixed-toolbar';
 import { FixedToolbarButtons } from '@/components/editor/fixed-toolbar-buttons';
 import { FloatingToolbar } from '@/components/editor/floating-toolbar';
@@ -117,12 +117,15 @@ Custom floating controls can use the copied `useFloatingRect` hook with
 and follow the same clipping rule (`hideWhenClipped` defaults to `true`):
 
 ```tsx
-import { useEditableRef, useSelectionGeometry } from 'platejs/react';
+import { getEditableElement } from 'platejs/dom';
+import { useEditor, useSelectionGeometry } from 'platejs/react';
 
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
 function SelectionPopover({ keepShown = false }: { keepShown?: boolean }) {
-  const editableRef = useEditableRef();
+  const editor = useEditor();
+  const editableRef = React.useRef<HTMLElement | null>(null);
+  editableRef.current = getEditableElement(editor);
   const geometry = useSelectionGeometry({ editableRef });
   const floating = useFloatingRect(geometry, {
     hideWhenClipped: !keepShown,
@@ -173,15 +176,15 @@ it acts on:
   area's view.
 
 ```tsx
-import { definePlugin } from 'platejs/react';
+import { definePlugin } from 'platejs';
 import { FloatingToolbar } from '@/components/editor/floating-toolbar';
 import { FloatingToolbarButtons } from '@/components/editor/floating-toolbar-buttons';
 
 const FloatingToolbarPlugin = definePlugin({ key: 'floatingToolbar', build() { return []; } });
 ```
 
-In the `caret` slot, `useEditor()`, `useEditableRef()`, `useEditorFocused()`
-and `useFocusedLast()` answer for the view that holds the caret while that view
+In the `caret` slot, `useEditor()`, `getEditableElement()`, `useEditorFocused()`
+and `useEditorFocused()` answer for the view that holds the caret while that view
 is mounted inside the slot's editing area, and for the slot's own view
 otherwise. So a header `PlateView`'s floating toolbar stays on the header
 while the caret is in the body.
@@ -194,7 +197,7 @@ This example shows a button that inserts custom text into the editor.
 import { useEditor } from 'platejs/react';
 import { SparklesIcon } from 'lucide-react';
 import { ToolbarButton } from '@/components/editor/toolbar';
-import { textInsert } from 'platejs';
+import { insertText } from 'platejs';
 
 export function CustomToolbarButton() {
   const editor = useEditor();
@@ -203,7 +206,7 @@ export function CustomToolbarButton() {
     <ToolbarButton
       onClick={() => {
         editor.update((tx) => {
-          textInsert(tx, 'Custom text');
+          insertText(tx, 'Custom text');
         });
       }}
       tooltip="Custom Action"
@@ -222,7 +225,7 @@ This example creates a "Bold" button.
 
 ```tsx
 import { BoldIcon } from 'lucide-react';
-import { BoldPlugin } from 'platejs/react';
+import { BoldPlugin } from 'platejs';
 
 import { MarkToolbarButton } from '@/components/editor/mark-toolbar-button';
 

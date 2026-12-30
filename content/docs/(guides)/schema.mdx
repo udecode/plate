@@ -8,16 +8,25 @@ Plate compiles the installed plugins and application schema into one document co
 ## Declare an element
 
 ```ts title="notice-plugin.ts" showLineNumbers
-import { createEditor, definePlugin, property, schema, schemaContribution } from 'platejs';
+import { createEditor, definePlugin, schemaContribution } from 'platejs';
 
-const NoticePlugin = definePlugin({ key: 'notice', build() { return [schemaContribution({
-    element: {
-      ...schema.element.textBlock({ ownsExit: true }),
-      properties: {
-        tone: property.enum(['info', 'warning'], { default: 'info' }),
+const NoticePlugin = definePlugin({
+  key: 'notice',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+          defaults: { tone: 'info' },
+          properties: {
+            tone: { kind: 'enum', values: ['info', 'warning'] },
+          },
+        },
       },
-    },
-  }, 'notice')]; } });
+      'notice'
+    ),
+  ],
+});
 
 const editor = createEditor({
   plugins: [NoticePlugin],
@@ -31,13 +40,14 @@ const editor = createEditor({
 The plugin tuple supplies vocabulary. The editor's `schema` option owns root grammar, overrides, optional persisted identity (`id` and `version`), and the `unknown` policy (`'preserve' | 'reject'`). Named schemas (`id` and `version`) default to `unknown: 'preserve'` so unrecognized remote nodes round-trip opaquely while local writes stay closed; unnamed derived schemas default to `unknown: 'reject'`.
 
 ```ts
-const EditorSchema = {
-  root: schema.content.element(NoticePlugin, { min: 1 }),
-} as const;
+import { createEditor, defineEditorSchema } from 'platejs';
+
+const NoticeRootPlugin = defineEditorSchema('noticeRoot', {
+  root: 'notice+',
+});
 
 const editor = createEditor({
-  plugins: [NoticePlugin],
-  schema: EditorSchema,
+  plugins: [NoticePlugin, NoticeRootPlugin],
 });
 ```
 
@@ -74,22 +84,19 @@ The compiler owns structural groups such as `element`, `text`, `block`, `inline`
 Use a prefix when the first block must have a specific type and property values. The remaining blocks follow the ordinary content rule:
 
 ```ts
-import { HeadingPlugin, schema } from 'platejs';
-import { createEditor } from 'platejs/react';
+import {
+  createEditor,
+  defineEditorSchema,
+  HeadingPlugin,
+  ParagraphPlugin,
+} from 'platejs';
 
-const ArticleSchema = {
-  root: schema.content.prefix(
-    [{ element: HeadingPlugin, properties: { level: 1 } }],
-    schema.content.group('block', {
-      default: { type: 'paragraph' },
-      min: 1,
-    })
-  ),
-} as const;
+const ArticleRootPlugin = defineEditorSchema('articleRoot', {
+  root: 'heading block+',
+});
 
 const editor = createEditor({
-  plugins: [HeadingPlugin],
-  schema: ArticleSchema,
+  plugins: [ParagraphPlugin, HeadingPlugin, ArticleRootPlugin],
 });
 ```
 
@@ -113,22 +120,21 @@ Set `role: 'metadata'` on a property placement when the value is bookkeeping tha
 
 Set `readOnly: true` on an element declaration when editing commands must not modify its interior or descendants. Query the compiled flag with `editor.state.schema.getElementBehavior(element).readOnly`.
 
-- **Full-ancestor refusal:** Text input, line and block breaks (including `tx.break.exit`), slice edits, `tx.blocks.*`, and `NodeSelection` deletions refuse writes inside a `readOnly` element, any of its descendants, or any `contentRoots` owned by a `readOnly` element. Sibling inserts, duplicates, and exits beside a `readOnly` block inside a writable parent remain allowed, as does whole-block deletion from outside.
-- **Marks:** Expanded mark commands (`marksAdd`, `marksRemove`, `marksToggle`) skip text leaves inside `readOnly` ancestors while updating writable leaves in the same range. Collapsed pending mark writes (`marksAdd`, `marksRemove`, `marksToggle`, `marksSet`) refuse inside `readOnly` subtrees.
+- **Full-ancestor refusal:** Text input, line and block breaks (including `tx.break.exit`), slice edits, `tx.blocks.*`, and `Selection` deletions refuse writes inside a `readOnly` element, any of its descendants, or any `contentRoots` owned by a `readOnly` element. Sibling inserts, duplicates, and exits beside a `readOnly` block inside a writable parent remain allowed, as does whole-block deletion from outside.
+- **Marks:** Expanded mark commands (`addMark`, `removeMark`, `toggleMark`) skip text leaves inside `readOnly` ancestors while updating writable leaves in the same range. Collapsed pending mark writes refuse inside `readOnly` subtrees.
 - **Read-only inlines:** Backspace, Delete, cut, typing, Return, and paste refuse whenever the caret or either selection edge sits inside a `readOnly` inline. Backspace or Delete from adjacent text outside the inline removes the inline whole, and a selection that strictly surrounds both edges replaces it whole.
 
-Schema `readOnly` is an editing refusal (no-op or leaf skip) rather than an authorization boundary. Low-level structural transforms (`nodesInsert`, `nodesSet`, `nodesRemove`, etc.), history, and remote sync still update the document; use `LockPlugin` for commit-time write locks.
+Schema `readOnly` is an editing refusal (no-op or leaf skip) rather than an authorization boundary. Low-level structural transforms (`insertBlocks`, `setProps`, `deleteRange`, etc.), history, and remote sync still update the document; use `LockPlugin` for commit-time write locks.
 
 ## Validate a document
 
 ```ts
-editor.state.schema.assertDocument(doc);
-editor.state.schema.assertFragment(doc.children);
+const errors = editor.state.schema.validate(doc);
 ```
 
 Validation checks the complete document or closed children against the compiled schema. It does not publish content. A top-level field other than `children`, `roots`, `meta` and `records`, unknown vocabulary, invalid property values, illegal root ownership, and grammar violations cannot become a partially accepted document.
 
-When a document contains an unregistered element type, validation throws `EditorSchemaValidationError` with `code: 'unknown-element'`. Default paragraph nodes must use `type: 'paragraph'` (for example, `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`). If an editor rejects `'p'` or `'paragraph'`, replace `'p'` with `'paragraph'`, confirm `ParagraphPlugin` (or `ParagraphPlugin`) is registered, or run `migrateV54` from `platejs/migrations` on legacy v53 documents.
+When a document contains an unregistered element type, validation throws `Error` with `code: 'unknown-element'`. Default paragraph nodes must use `type: 'paragraph'` (for example, `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`). If an editor rejects `'p'` or `'paragraph'`, replace `'p'` with `'paragraph'`, confirm `ParagraphPlugin` (or `ParagraphPlugin`) is registered, or run `migrateV54` from `platejs/migrations` on legacy v53 documents.
 
 Use `editor.state.schema.create(...)` to construct valid nodes, `isBlock`, `isInline`, `isVoid`, and `isObject` for common structural checks, and `getElementBehavior(element)` for full element behavior metadata (`atom`, `inline`, `isolating`, `markableVoid`, `readOnly`, `selectable`, `void`, `voidKind`). The exact read methods live in [Editor API](/docs/api/editor-api#schema-behavior).
 
@@ -138,12 +144,12 @@ When a named schema or `unknown: 'preserve'` preserves unrecognized elements fro
 
 | Input | Operation |
 | --- | --- |
-| Complete document snapshot | `valueReplace(tx, ...)` |
+| Complete document snapshot | `rootsReplace(tx, ...)` |
 | Targeted named-root change | `tx.roots.create`, `fork`, `replace`, or `delete` |
-| Closed or open slice content | `ContentSlice` (`ContentSlice.closed(...)`) and `tx.slice.replace(...)` |
+| Closed or open slice content | `Slice` (`Slice.closed(...)`) and `tx.slice.replace(...)` |
 | Detached fitting preview | `state.slice.fitContent(...)` |
 
-A `ContentSlice` preserves open boundaries and detached-root payloads. Generic validation checks its JSON shape and open depths; fitting checks the target grammar and may wrap or reject content according to that grammar. The preview does not commit. Publication fits at the actual transaction target.
+A `Slice` preserves open boundaries and detached-root payloads. Generic validation checks its JSON shape and open depths; fitting checks the target grammar and may wrap or reject content according to that grammar. The preview does not commit. Publication fits at the actual transaction target.
 
 ## Named roots
 

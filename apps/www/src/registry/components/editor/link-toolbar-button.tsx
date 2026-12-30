@@ -2,12 +2,13 @@
 
 import { Link } from 'lucide-react';
 import {
-  focusEditor,
-  isEditorFocused,
-  nodesSome,
-  selectionGet,
+  findAbove,
+  pluginElementType,
   pluginShortcuts,
+  rangeOf,
+  selectionOf,
 } from 'platejs';
+import { focusEditor, isEditorFocused } from 'platejs/dom';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -25,16 +26,25 @@ export function LinkToolbarButton({
   // A bare LinkPlugin has no link form to open.
   const canTrigger = hasLinkForm(editor);
   const pressed = useEditorSelector(
-    (innerEditor) =>
-      canTrigger &&
-      !!selectionGet(innerEditor) &&
-      nodesSome(innerEditor, { type: linkPlugin }),
+    (innerEditor) => {
+      if (!canTrigger) return false;
+      const range = rangeOf(selectionOf(innerEditor));
+      if (!range) return false;
+      const linkType = pluginElementType(innerEditor, linkPlugin);
+      return Boolean(
+        findAbove(innerEditor, (node) => node.type === linkType, range.anchor)
+      );
+    },
     { dependsOn: ['document', 'selection'] }
   );
   const buttonProps = { tooltip: 'Link', ...props };
   const shortcutProps = useShortcutProps(
     buttonProps,
-    canTrigger ? pluginShortcuts(editor, linkPlugin).trigger?.keys : undefined
+    canTrigger
+      ? pluginShortcuts(editor, linkPlugin).find(
+          (shortcut) => shortcut.name === 'trigger'
+        )?.keys
+      : undefined
   );
 
   if (!canTrigger) return null;

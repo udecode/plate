@@ -1,11 +1,12 @@
 import {
-  HeadingPlugin,
-  ParagraphPlugin,
   createEditor,
-  type Value,
-  textDelete,
-  textInsert,
-  valueGet,
+  deleteRange,
+  HeadingPlugin,
+  insertText,
+  type NodeJSON,
+  ParagraphPlugin,
+  span,
+  valueOf,
 } from 'platejs';
 import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import {
@@ -50,7 +51,7 @@ const ROLLOUT = [
   ),
 ];
 
-export const SPEC_VALUE: Value = [
+export const SPEC_VALUE: readonly NodeJSON[] = [
   TITLE,
   BYLINE,
   h2('Scope'),
@@ -82,26 +83,37 @@ export function createLiveSpecValue() {
     plugins: [ParagraphPlugin, HeadingPlugin, AuthoredPlugin],
     userId: 'priya',
   });
-  const at = (block: number, offset: number) => ({ offset, path: [block, 0] });
-  fixture.update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, {
-      changeId: 'retention-180',
+  const pt = (block: number, offset: number) =>
+    fixture.doc.point([block, 0], offset);
+  authoredPropose(
+    fixture,
+    (tx) => {
+      const ins = pt(6, 30);
+      const delA = pt(6, 28);
+      const delB = pt(6, 30);
+      if (ins) insertText(tx, '180', span(ins.pos));
+      if (delA && delB) deleteRange(tx, span(delA.pos, delB.pos));
+    },
+    {
       data: { reason: 'Align retention with DPA §4.2' },
-    });
-    textInsert(tx, '180', { at: at(6, 30) });
-    textDelete(tx, { at: { anchor: at(6, 28), focus: at(6, 30) } });
-  });
-  fixture.update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, {
-      changeId: 'export-scope',
+      id: 'retention-180',
+      save: false,
+    }
+  );
+  authoredPropose(
+    fixture,
+    (tx) => {
+      const ins = pt(11, 47);
+      if (ins) insertText(tx, 'nightly S3 ', span(ins.pos));
+    },
+    {
       data: { reason: 'Name the export EU counsel asked about' },
-    });
-    textInsert(tx, 'nightly S3 ', { at: at(11, 47) });
-  });
+      id: 'export-scope',
+      save: false,
+    }
+  );
 
-  return valueGet(fixture);
+  return valueOf(fixture);
 }
 
 /** The spec passage each task's comment thread is anchored to, by `threadId`. */
@@ -124,7 +136,7 @@ export const TASK_THREAD_NOTES: Readonly<
   },
 };
 
-export const REDLINE_VALUE: Value = [
+export const REDLINE_VALUE: readonly NodeJSON[] = [
   TITLE,
   BYLINE,
   h2('Scope'),
@@ -148,7 +160,7 @@ export const REDLINE_VALUE: Value = [
   ),
 ];
 
-const KICKOFF_VALUE: Value = [
+const KICKOFF_VALUE: readonly NodeJSON[] = [
   TITLE,
   p('Owner: Maya Chen · Launch window: TBD'),
   h2('Scope'),
@@ -160,7 +172,7 @@ const KICKOFF_VALUE: Value = [
   p('Audit logs are retained for 30 days.'),
 ];
 
-const SIGN_OFF_VALUE: Value = [
+const SIGN_OFF_VALUE: readonly NodeJSON[] = [
   TITLE,
   BYLINE,
   h2('Scope'),
@@ -175,7 +187,7 @@ const SIGN_OFF_VALUE: Value = [
   p('Penetration test by Ironclad Labs is scheduled for Oct 21–28.'),
 ];
 
-const PENTEST_VALUE: Value = [
+const PENTEST_VALUE: readonly NodeJSON[] = [
   ...SIGN_OFF_VALUE.slice(0, 6),
   p(
     "Audit logs are retained for 90 days and exported nightly to the customer's S3 bucket."
@@ -185,16 +197,17 @@ const PENTEST_VALUE: Value = [
   ),
 ];
 
-const ROLLOUT_VALUE: Value = [...PENTEST_VALUE, ...ROLLOUT];
+const ROLLOUT_VALUE: readonly NodeJSON[] = [...PENTEST_VALUE, ...ROLLOUT];
 
 /** Restorable snapshots, keyed by `DocVersionRecord.snapshotRef`. */
-export const VERSION_SNAPSHOTS: Readonly<Record<string, Value>> = {
-  'snap-r12': KICKOFF_VALUE,
-  'snap-r18': SIGN_OFF_VALUE,
-  'snap-r21': PENTEST_VALUE,
-  'snap-r22': ROLLOUT_VALUE,
-  'snap-r23': SPEC_VALUE,
-};
+export const VERSION_SNAPSHOTS: Readonly<Record<string, readonly NodeJSON[]>> =
+  {
+    'snap-r12': KICKOFF_VALUE,
+    'snap-r18': SIGN_OFF_VALUE,
+    'snap-r21': PENTEST_VALUE,
+    'snap-r22': ROLLOUT_VALUE,
+    'snap-r23': SPEC_VALUE,
+  };
 
 /** `computeDocContentSha256` of each snapshot above. */
 const SNAPSHOT_SHA256: Readonly<Record<string, string>> = {
@@ -346,7 +359,7 @@ const VERSION_SEEDS: readonly VersionSeed[] = [
   },
 ];
 
-const countChars = (value: Value) =>
+const countChars = (value: readonly NodeJSON[]) =>
   value.reduce(
     (total, block) =>
       total +

@@ -107,7 +107,6 @@ function CitationsWorkbench({
       EquationPlugin,
       nodeView({
         component: EquationElement,
-        hydrate: 'eager',
         type: EquationPlugin.key,
       }),
       ...TableKit,

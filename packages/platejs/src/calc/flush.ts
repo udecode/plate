@@ -1,4 +1,3 @@
-import { countWork } from '../core';
 import { calcNodeKey, calcSheetKey, normalizeNodeRef } from './keys';
 import {
   CYCLE_PROBE_ABORT,
@@ -388,7 +387,6 @@ export const runGraphFlush = <TValue>(
   let workCount = 0;
   const chargeWork = (units = 1): void => {
     workCount += units;
-    countWork('calcEvaluations', units);
     if (workCount > host.maxWork) {
       throw new CalcBudgetExceededError(host.maxWork);
     }
@@ -447,9 +445,6 @@ export const runGraphFlush = <TValue>(
         scc.length > 1 ||
         (scc.length === 1 && (depsMap.get(firstKey)?.has(firstKey) ?? false));
 
-      if (isCycle) {
-        countWork('calcCycles', 1);
-      }
       if (!isCycle) {
         const key = firstKey;
 

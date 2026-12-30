@@ -1,725 +1,473 @@
-import { runCorrections } from './corrections';
-import {
-  combineDomElementSpecs,
-  combineDomLeafSpecs,
-} from './dom-spec-combine';
-import type { EditOnlyPolicy } from './edit-only';
-import type { Editor } from './editor-types';
-import {
-  defineFacet,
-  defineRunnerFacet,
-  type Facet,
-  type PluginNode,
-  type Precedence,
-  provide,
-} from './facet';
-import type { inputContext } from './input-rules';
-import type { KeymapEntry } from './keymap-compile';
-import { getPluginAliases } from './plugin-core';
-import { getOrInit, isFunction, isObj, isString } from './plugin-utils';
-import type { CapabilitySlot, CodecEntry } from './ports';
-import { repairInlineBoundaries } from './repair';
-import {
-  INLINE_REPAIR_HOOKS,
-  type NodeSchema,
-  normalizeElementChildren,
-} from './schema';
-import type { Transaction, TxDraft } from './tx-types';
-import type * as T from './types';
+import type {
+  CapabilitySlot,
+  Change,
+  DOMSpec,
+  EditorState,
+  Receipt,
+  Rule,
+  Transaction,
+} from '../kernel/model';
+import type { Decoration, InputIntent, ViewHooks } from '../kernel/view/types';
+import type { Editor } from './editor';
+import { defineFacet, type FacetNode, provide } from './facet';
+import type { Keymap, KeymapEntry, Shortcut } from './keymap';
+import type { CompiledPlugins, PluginExtras } from './plugin';
+import type {
+  ElementNode,
+  Json,
+  NodeKey,
+  Slice,
+  Span,
+  TextNode,
+} from './types';
 
-type Rec = Readonly<Record<string, unknown>>;
-type CommitCtx = { readonly commit: T.Commit; readonly editor: Editor };
-type CapSlot = CapabilitySlot<any, any>;
-type EoVal = EditOnlyPolicy;
-type ElSpec = NonNullable<PluginDOMConfig['element']>;
-type KeymapMap = ReadonlyMap<string, readonly CompiledShortcutEntry[]>;
-type SlotItem = { readonly component: unknown; readonly pluginKey: string };
-type ClickFn = (editor: Editor, clientY: number) => boolean;
-type KeyRef = { readonly key: string; readonly name?: string };
-type RMap<K, V> = ReadonlyMap<K, V>;
+export type { Decoration };
 
-/** Reactive key-value store backing per-plugin client state. */
-export interface StateStore<TState extends object> {
-  readonly get: {
-    (): Readonly<TState>;
-    <K extends keyof TState>(key: K): TState[K];
-    (key: string, ...args: any[]): any;
-  };
-  readonly set: {
-    (updater: (current: Readonly<TState>) => Partial<TState> | void): void;
-    <K extends keyof TState>(key: K, value: TState[K]): void;
-    (patch: Partial<TState>): void;
-  };
-  readonly snapshot: () => Readonly<TState>;
-  readonly subscribe: (
-    fn: (s: Readonly<TState>, prev: Readonly<TState>) => void
-  ) => () => void;
-}
-type DOMStyleHints = {
-  readonly attrs?: Readonly<Record<string, string | undefined>>;
-  readonly className?: string;
-  readonly style?: Readonly<Record<string, string | number | undefined>>;
+/** By type. The first value of a type wins, which is the one with the highest precedence. */
+const byType = <V extends Readonly<{ type: string }>>(
+  values: readonly V[]
+): ReadonlyMap<string, V> =>
+  new Map([...values].reverse().map((value) => [value.type, value]));
+/** The value with the highest precedence, for something that there is one of. */
+const only = <V>([first]: readonly V[]): V | undefined => first;
+
+/** The type of the element that a plugin owns. A name that is no plugin is a type already. */
+const typeOf = ({ options }: CompiledPlugins, key: string): string => {
+  const { type } = options.get(key) ?? {};
+  return typeof type === 'string' ? type : key;
 };
-/** HTML tag, attribute, void, widget, and foreign-surface metadata for element specs. */
-export interface DOMWrapperHint extends DOMStyleHints {
-  readonly tag: string;
-}
-/** Static DOM rendering hints declaring tag, attributes, wrappers, and surface flags. */
-export interface DOMElementSpecHint extends DOMStyleHints {
-  readonly foreignSurface?:
-    | 'external-text'
-    | 'foreign-widget'
-    | 'nested-editor';
-  readonly tag: string;
-  readonly void?: boolean;
-  readonly widget?: boolean;
-  readonly wrappers?: readonly DOMWrapperHint[];
-}
-/** Tag wrapper and attribute hints returned by custom leaf specs. */
-export interface DOMLeafSpecHint extends DOMStyleHints {
-  readonly tags?: ReadonlyArray<string | DOMWrapperHint>;
-}
-/** DOM rendering and click hooks declared by a plugin. */
-export interface PluginDOMConfig {
-  readonly element?: (el: T.ElementNode, path: T.Path) => DOMElementSpecHint;
-  readonly leaf?: (
-    marks: Rec,
-    text: T.TextNode,
-    path: T.Path,
-    ro?: boolean
-  ) => DOMLeafSpecHint;
-  readonly onClick?: (
-    event: unknown,
-    el: T.ElementNode,
-    editor: Editor
-  ) => void;
-}
-/** Regex-triggered text input rule executed after text insertion. */
-export interface PluginInputRule {
-  readonly apply?: (
-    ctx: ReturnType<typeof inputContext> & {
-      decline: () => void;
-      next: (v?: unknown) => void;
-      plugin?: KeyRef;
-      tx: Transaction;
-    },
-    match: unknown
-  ) => unknown;
-  readonly enabled?: (ctx: any) => boolean;
-  readonly followUp?: (ctx: any, match: any) => unknown;
-  readonly inline?: boolean;
-  readonly match?: RegExp;
-  readonly mimeTypes?: readonly string[];
-  readonly on?: string;
-  readonly plugin?: KeyRef;
-  readonly priority?: number;
-  readonly resolve?: (ctx: any) => unknown;
-  readonly run?: (
-    e: Editor,
-    m: RegExpMatchArray,
-    pt: T.Point,
-    ctx?: any
-  ) => boolean | void;
-  readonly target?: string;
-  readonly trigger?: string | RegExp | readonly string[];
-}
-/** Highlight or semantic-span decoration range produced by a plugin. */
-export interface PluginDecorationRange {
-  readonly anchor: T.Point;
-  readonly attrs?: Readonly<Record<string, string>>;
-  readonly className?: string;
-  readonly focus: T.Point;
-  readonly highlightName?: string;
-  readonly kind: 'highlight' | 'semantic-span';
-}
-/** Context passed to a shortcut keymap handler. */
-export interface ShortcutHandlerContext {
-  readonly editor: Editor;
-  readonly event?: unknown;
-  readonly options?: Rec;
-  readonly state?: StateStore<any>;
-  readonly store?: StateStore<any>;
-  readonly viewStore?: StateStore<any>;
-}
-/** Shortcut handler executed when a plugin keybinding matches. */
-export type PluginShortcutHandler = (
-  ctx: ShortcutHandlerContext
-) => boolean | void;
-/** Declarative shortcut descriptor supporting fail-closed read-only opt-in. */
-export interface PluginShortcutSpec {
-  readonly handler?: PluginShortcutHandler;
-  readonly keys?: string | readonly string[] | null;
-  readonly priority?: number;
-  readonly readOnly?: boolean;
-}
-/** Shortcut binding value accepted by keymap contributions. */
-export type PluginShortcutBinding =
-  | PluginShortcutHandler
-  | PluginShortcutSpec
-  | null;
-/** Compiled shortcut entry stored in `keymapFacet`. */
-export interface CompiledShortcutEntry {
-  readonly handler: PluginShortcutHandler;
-  readonly pluginKey: string;
-  readonly priority?: number;
-  readonly readOnly: boolean;
-}
-/** Schema contribution item collected by `schemaFacet`. */
-export type SchemaContribution =
-  | {
-      readonly kind: 'node';
-      readonly node: NodeSchema;
-      readonly pluginKey?: string;
-    }
-  | { readonly kind: 'mark'; readonly key: string; readonly schema?: Rec }
-  | {
-      readonly kind: 'property';
-      readonly key: string;
-      readonly placement?: 'element' | 'text';
-      readonly pluginKey?: string;
-      readonly property: Rec;
-    }
-  | {
-      readonly kind: 'raw';
-      readonly pluginKey?: string;
-      readonly schema: unknown;
-    }
-  | {
-      readonly kind: 'recordSet';
-      readonly names?: readonly string[];
-      readonly pluginKey?: string;
-      readonly prefixes?: readonly string[];
-    };
-/** Facet collecting node, mark, property, record-set, and DSL schema contributions. */
-export const schemaFacet =
-  /*#__PURE__*/
-  defineFacet<SchemaContribution>('platejs:schema');
-/** Contributes an element node schema definition to `schemaFacet`. */
-export function nodeSchema(node: NodeSchema, pluginKey?: string): PluginNode {
-  return provide(schemaFacet, {
-    ...(node.inline === true && {
-      [INLINE_REPAIR_HOOKS]: {
-        normalize: normalizeElementChildren,
-        repair: repairInlineBoundaries,
-      },
-    }),
-    kind: 'node',
-    node,
-    ...(pluginKey !== undefined && { pluginKey }),
-  });
-}
-const dslSchema = (v: Record<string, unknown>) =>
-  provide(schemaFacet, v as unknown as SchemaContribution);
-/** Contributes a text mark schema definition to `schemaFacet`. */
-export const markSchema = (key: string, schema?: Rec): PluginNode =>
-  dslSchema({ key, kind: 'mark', ...(schema !== undefined && { schema }) });
-/** Contributes a node or text property schema definition to `schemaFacet`. */
-export const propertySchema = (
-  key: string,
-  property: Rec,
-  placement: 'element' | 'text' = 'element',
-  pluginKey?: string
-): PluginNode =>
-  dslSchema({
-    key,
-    kind: 'property',
-    placement,
-    ...(pluginKey !== undefined && { pluginKey }),
-    property,
-  });
-/** Contributes declared record set names and prefixes to `schemaFacet`. */
-export const recordSetSchema = (spec: {
-  readonly names?: readonly string[];
-  readonly pluginKey?: string;
-  readonly prefixes?: readonly string[];
-}): PluginNode => dslSchema({ kind: 'recordSet', ...spec });
-/** Facet collecting deduplicated, priority-ordered session `CapabilitySlot`s. */
+/** The options of the plugins that are on, by the type of their element. */
+const extrasOf = (plugins: CompiledPlugins) =>
+  [...plugins.keys].map(
+    (key) =>
+      [
+        typeOf(plugins, key),
+        (plugins.options.get(key) ?? {}) as PluginExtras,
+      ] as const
+  );
+
+/** State that the document keeps next to it and updates with each change. */
 export const capabilityFacet =
   /*#__PURE__*/
-  defineFacet<CapSlot, readonly CapSlot[]>('platejs:capability', (vals) => {
-    const byId = new Map<symbol, CapSlot>();
-    for (const s of vals) if (s && !byId.has(s.id)) byId.set(s.id, s);
-    return Object.freeze(
-      [...byId.values()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
-    );
-  });
-/** Document correction rule executed at transaction commit time. */
-export interface CorrectionEntry {
-  readonly correct: (ctx: {
-    readonly editor: Editor;
-    readonly entry: readonly [T.Descendant, T.Path];
-    readonly node: T.Descendant;
-    readonly path: T.Path;
-    readonly root?: string;
-    readonly tx: Transaction;
-  }) => void;
-  readonly pluginKey?: string;
-}
-/** Facet collecting commit-time document correction hooks. */
+  defineFacet<CapabilitySlot<unknown>>('capability');
+/** Rules that repair the document after an edit. They run where the edit is made, and have to give each copy the same result. */
 export const correctionFacet =
   /*#__PURE__*/
-  defineRunnerFacet<CorrectionEntry>('platejs:correction', runCorrections);
-/** Commit invariant predicate checked during admission before commit publish. */
-export interface InvariantEntry {
-  readonly check: (
-    ctx: T.CommitDraft & {
-      readonly document: T.DocumentValue;
-      readonly draft: T.CommitDraft;
-      readonly editor: Editor;
-    }
-  ) => unknown;
+  defineFacet<Rule>('correction');
+/** Document invariant entry validated against candidate transactions before commit. */
+export interface Invariant {
   readonly pluginKey?: string;
+  /** Returns why a change is refused, or null. */
+  readonly check: (
+    start: EditorState,
+    next: EditorState,
+    change: Change
+  ) => string | null;
 }
-/** Facet collecting commit admission invariants. */
+/** Stops changes that break a promise of the document. */
 export const invariantFacet =
   /*#__PURE__*/
-  defineFacet<InvariantEntry>('platejs:invariant');
-/** Lifecycle hooks for mounting/unmounting plugin runtime behavior on an editor. */
+  defineFacet<Invariant>('invariant');
+/** Editor lifecycle hooks registered by a plugin (`mount`, `before`, `onCommit`). */
 export interface PluginLifecycle {
-  readonly afterPublish?: (ctx: CommitCtx) => void;
-  readonly beforePublish?: (ctx: {
-    readonly commit: T.CommitDraft;
-    readonly draft: T.CommitDraft;
-    readonly editor: Editor;
-    readonly tx: Transaction | null;
-  }) => unknown;
   readonly key?: string;
-  readonly mount?: (ctx: {
-    readonly editor: Editor;
-    readonly getStore?: <S extends object = Record<string, unknown>>(
-      p: string | { readonly key: string }
-    ) => StateStore<S>;
-  }) => (() => void) | void;
-  readonly onCommit?: (ctx: CommitCtx) => void;
-  readonly onNodeChange?: (ctx: CommitCtx) => void;
-  readonly onTextChange?: (ctx: CommitCtx) => void;
+  /** Runs once the editor is ready, and again after its plugins change. The result undoes it. */
+  readonly mount?: (
+    context: Readonly<{ editor: Editor }>
+  ) => (() => void) | void;
+  /** Runs at the start of every update, in its transaction. */
+  readonly before?: (tx: Transaction) => void;
+  readonly onCommit?: (
+    context: Readonly<{ editor: Editor; receipt: Receipt }>
+  ) => void;
 }
-/** Facet collecting editor lifecycle hooks (`mount`, `beforePublish`, `afterPublish`, commit listeners). */
+/** Facet collecting plugin lifecycle hooks run during editor mount and updates. */
 export const lifecycleFacet =
   /*#__PURE__*/
-  defineFacet<PluginLifecycle>('platejs:lifecycle');
-/** Facet collecting post-commit listener callbacks. */
-export const commitListener =
-  /*#__PURE__*/
-  defineFacet<(ctx: CommitCtx) => void>('platejs:commitListener');
-/** Facet registering a trailing-block pointer-below handler (provided by `TrailingBlockPlugin`). */
-export const trailingBlockClickFacet =
-  /*#__PURE__*/
-  defineFacet<ClickFn, ClickFn | undefined>('platejs:trailingBlockClick', (v) =>
-    v.at(-1)
-  );
-/** Facet collecting input rules sorted by descending priority. */
-export const inputRuleFacet =
-  /*#__PURE__*/
-  defineFacet<PluginInputRule>('platejs:inputRule', (v) =>
-    Object.freeze(
-      v.slice().sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
-    )
-  );
-const EMPTY_KEYMAP: KeymapMap =
-  /*#__PURE__*/
-  Object.freeze(new Map());
-export { type KeymapEntry, normalizeShortcutCombo } from './keymap-compile';
-/** Facet collecting normalized, priority-ordered keyboard shortcut bindings. */
-export const keymapFacet: Facet<KeymapEntry, KeymapMap> =
-  /*#__PURE__*/
-  defineFacet<KeymapEntry, KeymapMap>('platejs:keymap', () => EMPTY_KEYMAP);
-/** Helper providing a shortcut map into `keymapFacet`. */
-export const keymap = (
-  pluginKey: string,
-  shortcuts: Readonly<Record<string, PluginShortcutBinding>>,
-  options?: { readonly precedence?: Precedence }
-): PluginNode => provide(keymapFacet, { pluginKey, shortcuts }, options);
-type RemoveEmpty = {
-  readonly removeEmpty?:
-    | boolean
-    | ((ctx: {
-        readonly editor: Editor;
-        readonly node: T.ElementNode;
-        readonly path: T.Path;
-        readonly root?: string;
-      }) => boolean | undefined);
-};
-/** Editing rule contribution for break, merge, normalize, and selection affinity behaviors. */
-export interface EditingRuleEntry {
-  readonly break?: {
-    readonly empty?: string;
-    readonly emptyLineEnd?: string;
-    readonly splitReset?: boolean;
-  };
-  readonly merge?: RemoveEmpty;
-  readonly normalize?: RemoveEmpty;
-  readonly pluginKey: string;
-  readonly selection?: { readonly affinity?: string };
-  readonly singleBlock?: boolean;
-  readonly singleLine?: boolean;
-  readonly type?: string;
-}
-/** Facet collecting declarative block/mark editing rules (`break`, `merge`, `normalize`, `affinity`). */
-export const editingRuleFacet =
-  /*#__PURE__*/
-  defineFacet<EditingRuleEntry>('platejs:editingRule');
-/** Facet recording per-plugin `editOnly` visibility policy in read-only views. */
-export const editOnlyFacet =
-  /*#__PURE__*/
-  defineFacet<
-    { readonly key: string; readonly policy: EoVal },
-    RMap<string, EoVal>
-  >('platejs:editOnly', (v) => new Map(v.map((x) => [x.key, x.policy])));
-/** Contribution entry matching a named plugin extension point (such as `revealTarget` or `transferVeto`). */
+  defineFacet<PluginLifecycle>('lifecycle');
+/** Named value contributed by a plugin for cross-plugin coordination. */
 export interface ContributionEntry {
   readonly id: string;
   readonly pluginKey?: string;
   readonly value: unknown;
 }
-/** Facet collecting typed extension-point contributions (`revealTarget`, `transferVeto`, `authoredVeto`, etc.). */
+/** Named places where plugins give each other values. */
 export const contributionFacet =
   /*#__PURE__*/
-  defineFacet<ContributionEntry>('platejs:contribution');
-/** Codec registration item for external interchange formats (`html`, `markdown`, `docx`, `plainText`). */
-export interface FormatCodecContribution {
-  readonly codec: CodecEntry;
-  readonly format: string;
-  readonly isMark?: boolean;
-  readonly key: string;
+  defineFacet<ContributionEntry>('contribution');
+/** Configuration overrides for undo stack depth and batching delay. */
+export interface HistorySettings {
+  /** How many undo steps are kept. */
+  readonly limit?: number;
+  /** Milliseconds of rest after which typing starts a new undo step. */
+  readonly delay?: number;
 }
-const tagCodec = (o: object, isMark: boolean | undefined, key: string) =>
-  Object.defineProperties(o, {
-    __isMark: { enumerable: false, value: Boolean(isMark) },
-    __key: { enumerable: false, value: key },
+/** Facet merging plugin undo history settings. */
+export const historyFacet =
+  /*#__PURE__*/
+  defineFacet<HistorySettings, HistorySettings>('history', (values) =>
+    Object.assign({}, ...[...values].reverse())
+  );
+
+// ---- keys
+
+/** Shortcuts of all plugins, by key combination. */
+export const keymapFacet =
+  /*#__PURE__*/
+  defineFacet<KeymapEntry, Keymap>('keymap', (entries, { options }) => {
+    const named = new Map<string, Shortcut | null>();
+    // The first entry has the highest precedence, so it is applied last.
+    for (const add of [...entries].reverse()) add(named, options);
+    const keymap = new Map<string, readonly Shortcut[]>();
+    for (const shortcut of [...named.values()].reverse()) {
+      for (const key of shortcut?.keys ?? []) {
+        const list = [...(keymap.get(key) ?? []), shortcut as Shortcut];
+        keymap.set(
+          key,
+          list.sort((a, b) => b.priority - a.priority)
+        );
+      }
+    }
+    return keymap;
   });
-/** Facet collecting per-format serialization and deserialization codecs. */
+
+/** Tells apart the views of one editor. `getPluginViewStore` keeps the state of a plugin by it. */
+export interface ViewScope {
+  readonly editor: Editor;
+  readonly parent?: ViewScope;
+}
+/** What a view knows about a key press. */
+export interface KeyContext {
+  readonly editor: Editor;
+  readonly scope: ViewScope;
+  readonly event: unknown;
+  /** The ways to write the keys, such as `mod+b` and `meta+b`. The closest one is first. */
+  readonly combos: readonly string[];
+  readonly readOnly: boolean;
+}
+/** Takes a key press before the view does. The first one that returns true took it. */
+export const keyFacet =
+  /*#__PURE__*/
+  defineFacet<(context: KeyContext) => boolean>('key');
+
+// ---- input
+
+/** Makes an edit that a view asks for, such as Enter. The first one that returns true made it. */
+export const inputFacet =
+  /*#__PURE__*/
+  defineFacet<(intent: InputIntent, tx: Transaction) => boolean>('input');
+/** Takes a press on an element in a view, before the caret goes there. */
+export const pressFacet =
+  /*#__PURE__*/
+  defineFacet<(tx: Transaction, key: NodeKey) => boolean>('press');
+
+// ---- selections of cells, content that comes and goes
+
+/** What a selection of cells means. The plugin that owns the grid says so. */
+export interface GridReader {
+  /** The content of each selected cell in document order, or null when the selection stays inside one cell. */
+  cells(state: EditorState): readonly Span[] | null;
+  copy(state: EditorState): Slice | null;
+  /** Puts content into cells. False leaves it to the caller. */
+  paste(tx: Transaction, content: Slice): boolean;
+}
+/** Facet providing the active grid selection reader and clipboard handler. */
+export const gridFacet =
+  /*#__PURE__*/
+  defineFacet<GridReader, GridReader | undefined>('grid', only);
+/** Rule gating or transforming clipboard and drag slices on copy, cut, paste, or drop. */
+export interface TransferRule {
+  readonly pluginKey?: string;
+  /** False refuses to move content. `at` is where it goes to, or where it comes from. */
+  readonly allow?: (
+    operation: 'copy' | 'cut' | 'paste' | 'move' | 'drop',
+    at: Span | null,
+    state: EditorState
+  ) => boolean;
+  readonly onCopy?: (slice: Slice, state: EditorState) => Slice;
+  readonly onPaste?: (slice: Slice, state: EditorState) => Slice;
+}
+/** Changes or refuses content on its way out of a document or into one. */
+export const transferFacet =
+  /*#__PURE__*/
+  defineFacet<TransferRule>('transfer');
+/** One type of data on the clipboard and in a drag. */
+export interface DataTransferFormat {
+  readonly type: string;
+  readonly encode?: (slice: Slice, state: EditorState) => string | null;
+  readonly decode?: (data: string, state: EditorState) => Slice | null;
+}
+/** The first format that can decode wins. */
+export const dataTransferFormatFacet =
+  /*#__PURE__*/
+  defineFacet<DataTransferFormat>('dataTransferFormat');
+
+// ---- codecs
+
+/** What one plugin does for a file format. The codec of the format says which fields it reads. */
+export type FormatRule = Readonly<Record<string, unknown>>;
+/** Single codec rule registered for a specific format and node or mark key. */
+export interface FormatEntry {
+  readonly format: string;
+  readonly key: string;
+  readonly rule: FormatRule;
+  readonly isMark?: boolean;
+}
+/** Rules by format and then by key, in the order of their precedence. */
 export const formatFacet =
   /*#__PURE__*/
-  defineFacet<FormatCodecContribution, RMap<string, RMap<string, CodecEntry>>>(
-    'platejs:format',
-    (vals) => {
-      const out = new Map<string, Map<string, CodecEntry>>();
-      for (const { codec, format, isMark, key } of vals) {
-        const e = tagCodec({ ...codec }, isMark, key);
-        const byK = getOrInit(out, format, () => new Map());
-        const p = byK.get(key);
-        byK.set(
-          key,
-          format === 'markdown' && p !== undefined
-            ? tagCodec(Array.isArray(p) ? [...p, e] : [p, e], isMark, key)
-            : e
-        );
+  defineFacet<
+    FormatEntry,
+    ReadonlyMap<string, ReadonlyMap<string, readonly FormatEntry[]>>
+  >('format', (entries) => {
+    const formats = new Map<string, Map<string, FormatEntry[]>>();
+    for (const entry of entries) {
+      const rules =
+        formats.get(entry.format) ?? new Map<string, FormatEntry[]>();
+      formats.set(entry.format, rules);
+      rules.set(entry.key, [...(rules.get(entry.key) ?? []), entry]);
+    }
+    return formats;
+  });
+const formatRule =
+  (format: string) =>
+  <R extends object>(
+    key: string,
+    rule: R | readonly R[],
+    isMark = false
+  ): readonly FacetNode[] =>
+    (Array.isArray(rule) ? (rule as readonly R[]) : [rule as R]).map((each) =>
+      provide(formatFacet, {
+        format,
+        key,
+        rule: each as FormatRule,
+        isMark,
+      })
+    );
+/** Says how a node or a mark reads and writes in HTML. */
+export const htmlRule =
+  /*#__PURE__*/
+  formatRule('html');
+/** Registers Markdown encode/decode rules for a node or mark type. */
+export const markdownRule =
+  /*#__PURE__*/
+  formatRule('markdown');
+/** Registers DOCX OOXML encode/decode rules for a node or mark type. */
+export const docxRule =
+  /*#__PURE__*/
+  formatRule('docx');
+/** Plain-text serializer entry converting an element node into text. */
+export interface PlainTextEntry {
+  readonly type: string;
+  encode(context: Readonly<{ node: ElementNode; state: EditorState }>): string;
+}
+/** Facet mapping element types to their plain-text encoders. */
+export const plainTextFacet =
+  /*#__PURE__*/
+  defineFacet<PlainTextEntry, ReadonlyMap<string, PlainTextEntry>>(
+    'plainText',
+    byType
+  );
+/** Says which text an element is when it is copied as text or goes into a block that holds only text. */
+export const plainTextRule = (
+  type: string,
+  rule: Omit<PlainTextEntry, 'type'>
+): FacetNode => provide(plainTextFacet, { type, ...rule });
+
+// ---- drawing
+
+/** How something draws. `children` puts its content where the 0 is, and at the end when omitted. */
+export interface DrawSpec {
+  readonly tag: string;
+  readonly attrs?: Readonly<Record<string, string | undefined>>;
+  readonly className?: string;
+  readonly style?: Readonly<Record<string, string | number | undefined>>;
+  readonly children?: DOMSpec['children'];
+}
+/** Attributes, class name, and inline style subset of a `DrawSpec`. */
+export type DrawProps = Pick<DrawSpec, 'attrs' | 'className' | 'style'>;
+declare const isDrawn: unique symbol;
+/** What `draw` made. The kernel stops at an address that could run code, and `draw` leaves such an address out. */
+export type Drawn = DOMSpec & Readonly<{ [isDrawn]: true }>;
+/** Element DOM spec renderer registered for a node `type`. */
+export interface ElementDraw {
+  readonly type: string;
+  readonly renderer: (node: ElementNode) => Drawn;
+}
+/** Draws the elements of a type. What it draws has to depend on the element alone. */
+export const domElementSpecFacet =
+  /*#__PURE__*/
+  defineFacet<ElementDraw, ReadonlyMap<string, ElementDraw>>(
+    'domElementSpec',
+    byType
+  );
+/** Text mark DOM spec renderer registered for a mark `type`. */
+export interface LeafDraw {
+  /** Name of the mark. */
+  readonly type: string;
+  /** Null draws nothing around the text. */
+  readonly renderer: (value: Json, node: TextNode) => Drawn | null;
+}
+/** Draws marks around text. The first one is the outermost. */
+export const domLeafSpecFacet =
+  /*#__PURE__*/
+  defineFacet<LeafDraw, ReadonlyMap<string, LeafDraw>>('domLeafSpec', byType);
+/** Changes how elements draw that other plugins own. `inject` makes one. */
+export const injectFacet =
+  /*#__PURE__*/
+  defineFacet<(node: ElementNode, spec: DOMSpec) => DOMSpec>('inject');
+/** Decoration producer and optional invalidation observer registered on `decorationFacet`. */
+export interface DecorationEntry {
+  readonly pluginKey: string;
+  /** Returns what to draw over the visible ranges. */
+  readonly decorate: (
+    context: Readonly<{
+      editor: Editor;
+      scope: ViewScope;
+      state: EditorState;
+      visible: readonly Span[];
+      readOnly: boolean;
+    }>
+  ) => Iterable<Decoration>;
+  /** Calls `refresh` when something outside of the document changes what `decorate` returns. The result stops it. */
+  readonly observe?: (
+    context: Readonly<{
+      editor: Editor;
+      refresh: () => void;
+      scope?: ViewScope;
+    }>
+  ) => () => void;
+}
+/** Facet collecting dynamic view decorations and their external invalidation observers. */
+export const decorationFacet =
+  /*#__PURE__*/
+  defineFacet<DecorationEntry>('decoration');
+/** Shows suggestions next to the document. The view reads it from the ledger. */
+export type ReviewSource = (
+  editor: Editor
+) => ReturnType<NonNullable<ViewHooks['review']>>;
+/** Facet exposing the active review ledger source for rendering inline suggestions. */
+export const reviewFacet =
+  /*#__PURE__*/
+  defineFacet<ReviewSource, ReviewSource | undefined>('review', only);
+/** Static HTML serializer entry registered for a node or mark type. */
+export interface RenderStaticEntry {
+  readonly type: string;
+  readonly options: Readonly<Record<string, unknown>>;
+  render(
+    node: ElementNode | TextNode,
+    html: string,
+    options: Readonly<Record<string, unknown>>
+  ): string;
+}
+/** Writes nodes as HTML text where nothing is mounted. */
+export const renderStaticFacet =
+  /*#__PURE__*/
+  defineFacet<RenderStaticEntry, ReadonlyMap<string, RenderStaticEntry>>(
+    'renderStatic',
+    (entries, plugins) =>
+      byType<RenderStaticEntry>([
+        ...extrasOf(plugins).flatMap(([type, options]) =>
+          options.renderStatic
+            ? { type, options: { ...options }, render: options.renderStatic }
+            : []
+        ),
+        ...entries,
+      ])
+  );
+
+// ---- components and stores
+
+/** Mapping from an element type or plugin key to its view component. */
+export interface ComponentEntry {
+  /** Type of the element, or the key of the plugin that owns it. */
+  readonly type: string;
+  readonly component: unknown;
+}
+/** Components by element type. A component draws around the content, which stays with the view. */
+export const componentFacet =
+  /*#__PURE__*/
+  defineFacet<ComponentEntry, ReadonlyMap<string, unknown>>(
+    'component',
+    (entries, plugins) =>
+      new Map([
+        ...[...entries]
+          .reverse()
+          .map(
+            ({ type, component }) => [typeOf(plugins, type), component] as const
+          ),
+        ...extrasOf(plugins).flatMap(([type, { component }]) =>
+          component ? [[type, component] as const] : []
+        ),
+      ])
+  );
+/** Components around the view of an editor, the outermost first. Each gets what is inside of it as `children`. */
+export const slotFacet =
+  /*#__PURE__*/
+  defineFacet<unknown>('slot');
+/** React render hook entry injecting dynamic attributes onto an element type. */
+export interface ReactRenderEntry {
+  readonly type: string;
+  /** A hook that gives more attributes to the element of a component. */
+  useAttributes(
+    context: Readonly<{ editor: Editor; node: ElementNode }>
+  ): Readonly<Record<string, unknown>> | null | undefined;
+}
+/** Facet collecting React attribute-injection hooks for rendered elements. */
+export const reactRenderFacet =
+  /*#__PURE__*/
+  defineFacet<ReactRenderEntry>('reactRender');
+/** Props passed to a `NodeWrapperComponent` wrapping a rendered editor element. */
+export interface NodeWrapperProps {
+  readonly attributes?: Readonly<Record<string, unknown>>;
+  readonly children?: unknown;
+  readonly editor: Editor;
+  readonly element: ElementNode;
+  readonly nodeKey: NodeKey;
+}
+/** Component function wrapping an element's rendered view. */
+export type NodeWrapperComponent = (props: NodeWrapperProps) => unknown;
+/** Facet entry declaring a conditional wrapper around matching rendered elements. */
+export interface NodeWrapperEntry {
+  readonly key?: string;
+  readonly targets?: readonly string[];
+  readonly wrap: (props: NodeWrapperProps) => NodeWrapperComponent | undefined;
+}
+/** Wraps rendered elements across plugin types when a condition matches. Higher-precedence entries with the same `key` win. */
+export const nodeWrapperFacet =
+  /*#__PURE__*/
+  defineFacet<NodeWrapperEntry, readonly NodeWrapperEntry[]>(
+    'nodeWrapper',
+    (entries) => {
+      const seen = new Set<string>();
+      const out: NodeWrapperEntry[] = [];
+      for (const entry of entries) {
+        if (entry.key !== undefined) {
+          if (seen.has(entry.key)) continue;
+          seen.add(entry.key);
+        }
+        out.push(entry);
       }
       return out;
     }
   );
-const HTML_KEYS =
-  /^(?:continuation|createsElement|decode|decodeOnly|encode|match|prepareDocument|priority|target|unwrap)$/;
-const fmtRule =
-  (format: string) =>
-  (key: string, codec: CodecEntry, isMark = false): PluginNode =>
-    provide(formatFacet, { codec, format, isMark, key });
-/** Helper registering an HTML codec rule into `formatFacet`. */
-export const htmlRule = (
-  key: string,
-  codec: CodecEntry,
-  isMark = false
-): PluginNode => {
-  const bad = (m: string): never => {
-    throw new Error(`Plate HTML mapping "${key}" ${m}`);
-  };
-  for (const r of Array.isArray(codec) ? codec : [codec]) {
-    if (!isObj(r)) bad('must return object');
-    if (r.serialize || r.parse || r.deserialize || r.compilerCodec) continue;
-    for (const f of Object.keys(r)) {
-      if (!HTML_KEYS.test(f)) bad(`unknown field "${f}"`);
-    }
-    if ('match' in r && (!Array.isArray(r.match) || !r.match.length)) {
-      bad('match');
-    }
-    if (r.decodeOnly === true) {
-      if (!isFunction(r.decode)) bad('decode');
-      if (r.encode !== undefined) bad('decodeOnly with encode');
-    } else if (isFunction(r.decode) && !isFunction(r.encode)) bad('encode');
-    if (
-      (r.continuation ?? r.unwrap) !== undefined &&
-      r.createsElement !== true
-    ) {
-      bad(
-        `can use ${r.continuation !== undefined ? 'continuation' : 'unwrap'} only with createsElement: true.`
-      );
-    }
-  }
-  return provide(formatFacet, { codec, format: 'html', isMark, key });
-};
-/** Helper registering a Markdown codec rule into `formatFacet`. */
-export const markdownRule =
-  /*#__PURE__*/
-  fmtRule('markdown');
-/** Helper registering a DOCX codec rule into `formatFacet`. */
-export const docxRule =
-  /*#__PURE__*/
-  fmtRule('docx');
-/** Helper registering a plain-text encoder rule into `formatFacet`. */
-export const plainTextRule =
-  /*#__PURE__*/
-  fmtRule('plainText');
-export { dataTransferFormatFacet } from './transfer-format-validate';
-/** Read-interceptor function signature for slice export/import/landing and node selectability facets. */
-export type ReadHookFn<In = any, Out = any> = (ctx: {
-  readonly editor: Editor;
-  readonly input: In;
-  readonly next: (input?: In) => Out;
-}) => Out;
-/** Facet for plugins customizing `sliceExport` output. */
-export const sliceExportFacet =
-  /*#__PURE__*/
-  defineFacet<ReadHookFn>('platejs:sliceExport');
-/** Facet for plugins customizing `sliceImport` input. */
-export const sliceImportFacet =
-  /*#__PURE__*/
-  defineFacet<ReadHookFn>('platejs:sliceImport');
-/** Facet for plugins customizing `sliceLanding` placement. */
-export const sliceLandingFacet =
-  /*#__PURE__*/
-  defineFacet<ReadHookFn>('platejs:sliceLanding');
-/** Facet for plugins customizing `nodes.isSelectable` checks. */
-export const nodeSelectableFacet =
-  /*#__PURE__*/
-  defineFacet<ReadHookFn<{ readonly element: T.ElementNode }, boolean>>(
-    'platejs:nodeSelectable'
-  );
-/** Runs a chain of `ReadHookFn` facet values around `baseFn`. */
-export function runReadHooks<In, Out>(
-  hooks: ReadonlyArray<ReadHookFn<In, Out>>,
-  editor: Editor,
-  input: In,
-  baseFn: (resolved: In) => Out
-): Out {
-  if (!hooks.length) return baseFn(input);
-  const run = (i: number, cur: In): Out =>
-    i >= hooks.length
-      ? baseFn(cur)
-      : hooks[i]({
-          editor,
-          input: cur,
-          next: (...a: [In?]) => run(i + 1, a.length ? (a[0] as In) : cur),
-        });
-  return run(0, input);
-}
-type RebaseFn = (
-  d: TxDraft,
-  t: T.ElementNode,
-  p: T.Path,
-  n: readonly T.Descendant[],
-  empty: boolean,
-  r?: string
-) => readonly T.Descendant[];
-type GridRepFn = (
-  tx: Transaction,
-  d: TxDraft,
-  sel: any,
-  n: readonly T.Descendant[],
-  r: string | undefined,
-  coalesce: (l: readonly T.Descendant[]) => T.Descendant[]
-) => boolean;
-/** Facet for feature-owned slice node rebasing on paste/replace (e.g. list depth & listId rebasing). */
-export const sliceRebaseFacet =
-  /*#__PURE__*/
-  defineFacet<RebaseFn>('platejs:sliceRebase');
-/** Facet for feature-owned grid selection slice replacement (e.g. table cell clearing). */
-export const gridReplaceFacet =
-  /*#__PURE__*/
-  defineFacet<GridRepFn>('platejs:gridReplace');
-/** Facet mapping element node types to pure DOM spec renderers (`renderer: null` clears inherited spec). */
-export const domElementSpecFacet =
-  /*#__PURE__*/
-  defineFacet<
-    { readonly renderer: ElSpec | null; readonly type: string },
-    RMap<string, ElSpec>
-  >('platejs:domElementSpec', combineDomElementSpecs);
-/** Facet collecting leaf mark DOM spec renderers. */
-export const domLeafSpecFacet =
-  /*#__PURE__*/
-  defineFacet<NonNullable<PluginDOMConfig['leaf']>>(
-    'platejs:domLeafSpec',
-    combineDomLeafSpecs
-  );
-/** Static HTML renderer entry collected by `renderStaticFacet`. */
-export interface RenderStaticEntry {
-  readonly options: Rec;
-  readonly render: (
-    n: T.ElementNode | T.TextNode,
-    html: string,
-    opts: any
-  ) => string;
-  readonly type: string;
-}
-/** Facet mapping element/mark types to static HTML renderers. */
-export const renderStaticFacet =
-  /*#__PURE__*/
-  defineFacet<RenderStaticEntry, RMap<string, RenderStaticEntry>>(
-    'platejs:renderStatic',
-    (v) => new Map(v.map((x) => [x.type, x]))
-  );
-/** Decoration provider entry collected by `decorationFacet`. */
-export interface DecorationFacetEntry {
-  readonly decorate: unknown;
-  readonly pluginKey: string;
-}
-/** Facet collecting runtime/static decoration providers. */
-export const decorationFacet =
-  /*#__PURE__*/
-  defineFacet<DecorationFacetEntry>('platejs:decoration', (vals) => {
-    const out: DecorationFacetEntry[] = [];
-    for (const v of vals) {
-      if (v.pluginKey) {
-        const i = out.findIndex((e) => e.pluginKey === v.pluginKey);
-        if (i !== -1) {
-          const p = out[i];
-          out[i] =
-            isObj(p.decorate) && isObj(v.decorate)
-              ? { ...v, decorate: { ...p.decorate, ...v.decorate } }
-              : v;
-          continue;
-        }
-      } else if (out.some((e) => e.decorate === v.decorate)) continue;
-      out.push(v);
-    }
-    return out;
-  });
-/** Node-prop injection entry collected by `injectFacet`. */
-export interface InjectFacetEntry {
-  readonly inject: Rec;
-  readonly options?: Rec;
-  readonly pluginKey: string;
-  readonly targetPlugins?: readonly string[];
-}
-/** Facet collecting element/leaf prop injection rules. */
-export const injectFacet =
-  /*#__PURE__*/
-  defineFacet<InjectFacetEntry>('platejs:inject');
-/** Named UI slot entry collected by `slotFacet`. */
-export interface SlotFacetEntry {
-  readonly component: unknown;
-  readonly name: string;
-  readonly pluginKey: string;
-}
-/** Facet collecting named UI slots grouped by slot name. */
-export const slotFacet =
-  /*#__PURE__*/
-  defineFacet<SlotFacetEntry, RMap<string, readonly SlotItem[]>>(
-    'platejs:slot',
-    (vals) => {
-      const map = new Map<string, SlotItem[]>();
-      for (const { component, name, pluginKey } of vals) {
-        if (component == null) continue;
-        const list = getOrInit(map, name, () => []);
-        const i = list.findIndex((e) => e.pluginKey === pluginKey);
-        list[i === -1 ? list.length : i] = { component, pluginKey };
-      }
-      return map;
-    }
-  );
-/** Shared facet identifier for native React node views. */
-export const NODE_VIEW_FACET_NAME = 'platejs/react:nodeView';
-/** Shared facet identifier for native React mark views. */
-export const MARK_VIEW_FACET_NAME = 'platejs/react:markView';
-/** Shared facet identifier for React render metadata. */
-export const REACT_RENDER_FACET_NAME = 'platejs:reactRender';
-/** Component registration entry collected by `componentFacet`. */
-export interface ComponentFacetEntry {
-  readonly component: unknown;
-  readonly pluginKey: string;
-  readonly type: string;
-}
-/** Facet mapping node/plugin keys to React components. */
-export const componentFacet =
-  /*#__PURE__*/
-  defineFacet<ComponentFacetEntry, RMap<string, unknown>>(
-    'platejs:component',
-    (vals, compiled) => {
-      const map = new Map<string, unknown>();
-      if (!vals.length) return map;
-      const aliases = new Map<string, string>();
-      for (const s of (compiled?.facetValues.get(schemaFacet) ??
-        []) as ReadonlyArray<Record<string, any>>) {
-        const nt = s.kind === 'node' ? s.node?.type : undefined;
-        if (isString(s.pluginKey) && isString(nt) && s.pluginKey !== nt) {
-          aliases.set(s.pluginKey, nt);
-        }
-      }
-      for (const v of vals) {
-        const t =
-          v.type === v.pluginKey
-            ? (aliases.get(v.pluginKey) ?? v.type)
-            : v.type;
-        map
-          .set(t, v.component)
-          .set(v.pluginKey, v.component)
-          .set(v.type, v.component);
-      }
-      for (const [k, t] of (compiled && getPluginAliases(compiled)) ?? []) {
-        if (!map.has(t) && map.has(k)) map.set(t, map.get(k));
-      }
-      return map;
-    }
-  );
-/** DOM event handler entry collected by `domEventFacet`. */
-export interface DomEventFacetEntry {
-  readonly on: Rec;
-  readonly pluginKey: string;
-}
-/** Facet collecting DOM-level event handlers (`keyDown`, `cut`, `pointerSelectionEnd`, `onClick`). */
-export const domEventFacet =
-  /*#__PURE__*/
-  defineFacet<DomEventFacetEntry>('platejs:domEvent');
-/** Reactive client store declaration collected by `pluginStoreFacet`. */
+type InitialState =
+  | object
+  | ((options: Readonly<Record<string, unknown>>) => object);
+/** Specification of a plugin's initial editor-scoped and view-scoped store state. */
 export interface PluginStoreSpec {
-  readonly initialState?: Rec | ((options?: any) => Rec);
-  readonly initialViewState?: Rec | ((options?: any) => Rec);
   readonly key: string;
+  readonly initialState?: InitialState | undefined;
+  /** State that each view has on its own. */
+  readonly initialViewState?: InitialState | undefined;
 }
-const mergeInit = (
-  a: PluginStoreSpec['initialState'],
-  b: PluginStoreSpec['initialState']
-) =>
-  a && b
-    ? (o?: any) => ({
-        ...(isFunction(a) ? a(o) : a),
-        ...(isFunction(b) ? b(o) : b),
-      })
-    : (b ?? a);
-/** Facet registering reactive per-editor and per-view client stores. */
+/** Initial state of a plugin. Several values are merged, and the first one wins. */
 export const pluginStoreFacet =
   /*#__PURE__*/
-  defineFacet<PluginStoreSpec, RMap<string, PluginStoreSpec>>(
-    'platejs:pluginStore',
-    (vals) => {
-      const map = new Map<string, PluginStoreSpec>();
-      for (const v of vals) {
-        const p = map.get(v.key);
-        map.set(
-          v.key,
-          p
-            ? {
-                initialState: mergeInit(p.initialState, v.initialState),
-                initialViewState: mergeInit(
-                  p.initialViewState,
-                  v.initialViewState
-                ),
-                key: v.key,
-              }
-            : v
-        );
-      }
-      return map;
-    }
-  );
-const txOnlySet =
-  /*#__PURE__*/
-  new WeakSet<object>();
-/** Restricts a helper command to explicit editor transactions. */
-export function txOnly<F extends (...args: never[]) => unknown>(fn: F): F {
-  txOnlySet.add(fn);
-  return fn;
+  defineFacet<PluginStoreSpec>('pluginStore');
+
+/** What a shortcut gets to work with. */
+export interface ShortcutContext {
+  readonly editor: Editor;
+  readonly event?: unknown;
 }
-/** Checks whether a function requires an explicit transaction via `txOnly`. */
-export const isTransactionOnly = (fn: unknown): boolean =>
-  isFunction(fn) && txOnlySet.has(fn);

@@ -1,18 +1,15 @@
 import {
-  type AuthoredChange,
   authoredChange,
   authoredChanges,
   authoredWithdraw,
+  projectAuthoredDocument,
 } from '../../authored';
-import {
-  AuthoredPolicyPort,
-  hasPlugin,
-  nodesBlocks,
-  updateResult as runUpdateResult,
-} from '../../core';
+import { blocksIn, createBranch, elementOf, hasPlugin } from '../../core';
 import { createCoreBranch } from './aiDraftRuntime.internal';
+import { normalizeRoot, pathOfBlock } from './aiTree.internal';
 import {
   DEFAULT_LIST_LIMIT,
+  findBlockById,
   isChangeVisible,
   listAuthoredChangesAtPath,
   resolveBlockId,
@@ -52,17 +49,15 @@ export const runEdit = (
     makeError,
   } = ctx;
 
-  // Single-execution budgeted path: apply once onto an isolated branch, evaluate
-  // MutationBudget on the branch diff, and merge through commitEditorBranch.
   if (budget !== undefined && confinedEditor) {
-    if (effectiveDelivery === 'suggest' && !ctx.getProposeView()) {
+    if (effectiveDelivery === 'suggest' && !hasPlugin(editor, 'authored')) {
       return makeError(
         'denied',
         'AuthoredPlugin is required to suggest edits.',
         preRevision
       );
     }
-    if (editor.state.readOnly) {
+    if (editor.readOnly) {
       return makeError('locked', 'Editor is read-only.', preRevision);
     }
 
@@ -77,7 +72,7 @@ export const runEdit = (
           ...(blockAdapters !== undefined ? { blocks: blockAdapters } : {}),
           lens: 'allow-all',
         },
-        { ephemeral: true }
+        { ephemeral: true, pinnedRoot: ctx.pinnedRoot }
       );
       const prepared = prepareEdits(
         branchCtx,
@@ -87,6 +82,7 @@ export const runEdit = (
         {
           delivery: effectiveDelivery,
           editor,
+          lensOption: ctx.lensOption,
           pinnedRoot: ctx.pinnedRoot,
         }
       );
@@ -127,6 +123,88 @@ export const runEdit = (
     }
   }
 
+  const requestedBlockIds = (() => {
+    const ids: string[] = [];
+    if (typeof input.blockId === 'string' && input.blockId.length > 0) {
+      ids.push(input.blockId);
+    }
+    if (Array.isArray(input.edits)) {
+      for (const item of input.edits) {
+        if (
+          item &&
+          typeof item === 'object' &&
+          typeof (item as { blockId?: unknown }).blockId === 'string' &&
+          (item as { blockId: string }).blockId.length > 0
+        ) {
+          ids.push((item as { blockId: string }).blockId);
+        }
+      }
+    }
+    return ids;
+  })();
+
+  if (
+    hasPlugin(editor, 'authored') &&
+    requestedBlockIds.length > 0 &&
+    authoredChanges(editor, { state: 'pending' }).length > 0 &&
+    requestedBlockIds.some(
+      (id) => findBlockById(editor, id, ctx.pinnedRoot, ctx.lensOption) === null
+    )
+  ) {
+    const projectedBranch = createBranch(editor, {
+      history: false,
+      initialValue: projectAuthoredDocument(editor, 'accepted'),
+      without: ['sync'],
+    });
+    try {
+      const projectedCtx = createEditorAgentContext(
+        projectedBranch,
+        {
+          access: effectiveDelivery === 'direct' ? 'edit' : 'suggest',
+          ...(allowRemoteMediaUrl ? { allowRemoteMediaUrl } : {}),
+          authorId,
+          ...(blockAdapters !== undefined ? { blocks: blockAdapters } : {}),
+          ...(ctx.lensOption !== undefined ? { lens: ctx.lensOption } : {}),
+        },
+        { ephemeral: true, pinnedRoot: ctx.pinnedRoot }
+      );
+      const prepared = prepareEdits(
+        projectedCtx,
+        input,
+        preRevision,
+        effectiveDelivery,
+        {
+          delivery: effectiveDelivery,
+          editor,
+          lensOption: ctx.lensOption,
+          pinnedRoot: ctx.pinnedRoot,
+        }
+      );
+      if (!prepared.ok) return prepared;
+      if (effectiveDelivery === 'direct') {
+        const staged = commitPreparedEdits(
+          projectedCtx,
+          prepared,
+          projectedCtx.readCurrentRevision(),
+          'direct'
+        );
+        if (!staged.ok) return staged;
+        return commitEditorBranch(ctx, projectedBranch, {
+          delivery: 'direct',
+        });
+      }
+      return commitPreparedEdits(
+        ctx,
+        prepared,
+        preRevision,
+        effectiveDelivery,
+        { kind: 'proposed' }
+      );
+    } finally {
+      projectedBranch.destroy();
+    }
+  }
+
   const prepared = prepareEdits(ctx, input, preRevision, effectiveDelivery);
   if (!prepared.ok) return prepared;
   return commitPreparedEdits(ctx, prepared, preRevision, effectiveDelivery);
@@ -137,7 +215,8 @@ export const runListSuggestions = (
   input: Readonly<Record<string, unknown>>,
   preRevision: string
 ): EditorSuggestionsListResult => {
-  const { editor, isRootHidden, pinnedRoot, readCurrentRevision } = ctx;
+  const { editor, isRootHidden, lensOption, pinnedRoot, readCurrentRevision } =
+    ctx;
   if (isRootHidden || !hasPlugin(editor, 'authored')) {
     return Object.freeze({
       code: 'ok',
@@ -154,31 +233,35 @@ export const runListSuggestions = (
   const filterAuthorId = input.authorId as string | undefined;
   const startIndex = parseCursorIndex(input.cursor) ?? 0;
   const limit = (input.limit as number | undefined) ?? DEFAULT_LIST_LIMIT;
-  const allVisible: AuthoredChange[] = [];
-  let pageCursor: string | undefined;
-
-  for (;;) {
-    const page = authoredChanges(editor, {
-      ...(filterAuthorId !== undefined ? { authorId: filterAuthorId } : {}),
-      ...(pageCursor !== undefined ? { cursor: pageCursor } : {}),
-      limit: 200,
-    });
-    for (const change of page.items) {
-      if (isChangeVisible(change, pinnedRoot, editor)) allVisible.push(change);
+  const rawChanges = authoredChanges(editor, { state: 'pending' });
+  const allVisible = rawChanges.filter((change) => {
+    const owner =
+      typeof change.data.authorId === 'string'
+        ? change.data.authorId
+        : change.author;
+    if (
+      filterAuthorId !== undefined &&
+      owner !== filterAuthorId &&
+      change.author !== filterAuthorId
+    ) {
+      return false;
     }
-    if (!page.cursor) break;
-    pageCursor = page.cursor;
-  }
+    return isChangeVisible(change, pinnedRoot, editor, lensOption);
+  });
 
   const slice = allVisible.slice(startIndex, startIndex + limit);
   const suggestions = slice.map((change) => {
     const reason =
-      typeof change.data?.reason === 'string' ? change.data.reason : undefined;
+      typeof change.data.reason === 'string' ? change.data.reason : undefined;
+    const owner =
+      typeof change.data.authorId === 'string'
+        ? change.data.authorId
+        : change.author;
     return Object.freeze({
-      authorId: change.authorId,
+      authorId: owner,
       changeId: change.id,
       ...(reason !== undefined ? { reason } : {}),
-      revision: String(change.revision),
+      revision: String(change.edits.length),
       summary: summarizeAuthoredChange(editor, change),
     });
   });
@@ -204,22 +287,21 @@ export const runWithdrawSuggestion = (
   const {
     authorId,
     editor,
-    getProposeView,
     isRootHidden,
+    lensOption,
     makeError,
     pinnedRoot,
     readCurrentRevision,
   } = ctx;
 
-  const proposeView = getProposeView();
-  if (!proposeView) {
+  if (!hasPlugin(editor, 'authored')) {
     return makeError(
       'denied',
       'AuthoredPlugin is required to withdraw suggestions.',
       preRevision
     );
   }
-  if (editor.state.readOnly) {
+  if (editor.readOnly) {
     return makeError('locked', 'Editor is read-only.', preRevision);
   }
 
@@ -234,23 +316,31 @@ export const runWithdrawSuggestion = (
   }
 
   const change = authoredChange(editor, changeId);
-  if (!change || !isChangeVisible(change, pinnedRoot, editor)) {
+  if (
+    !change ||
+    change.state !== 'pending' ||
+    !isChangeVisible(change, pinnedRoot, editor, lensOption)
+  ) {
     return makeError(
       'not_found',
       `Suggestion "${changeId}" was not found.`,
       preRevision
     );
   }
-  if (change.authorId !== authorId) {
+  const changeOwner =
+    typeof change.data.authorId === 'string'
+      ? change.data.authorId
+      : change.author;
+  if (changeOwner !== authorId && change.author !== authorId) {
     return makeError(
       'denied',
-      `Cannot withdraw suggestion "${changeId}" owned by "${change.authorId}".`,
+      `Cannot withdraw suggestion "${changeId}" owned by "${changeOwner}".`,
       preRevision
     );
   }
   if (
     expectedRevision !== preRevision &&
-    expectedRevision !== String(change.revision)
+    expectedRevision !== String(change.edits.length)
   ) {
     return makeError(
       'stale',
@@ -259,65 +349,50 @@ export const runWithdrawSuggestion = (
     );
   }
 
+  const normalizedRoot = normalizeRoot(pinnedRoot);
   const affectedBlockIds: string[] = [];
-  for (const range of change.ranges) {
-    for (const [node, path] of nodesBlocks(editor, { at: range })) {
-      if (isAIPathNonWritable(editor, path)) {
+  for (const part of change.parts) {
+    const touched = part.node
+      ? [elementOf(editor, part.node)].filter(
+          (b): b is NonNullable<typeof b> => b !== null
+        )
+      : blocksIn(editor, part.base);
+    for (const blk of touched) {
+      const path = pathOfBlock(editor, blk);
+      if (isAIPathNonWritable(editor, path, normalizedRoot)) {
         return makeError(
           'locked',
           `Block containing suggestion "${changeId}" is locked.`,
           preRevision
         );
       }
-      const touching = listAuthoredChangesAtPath(editor, path, ctx.pinnedRoot);
-      if (touching.some((other) => other.authorId !== authorId)) {
+      const touching = listAuthoredChangesAtPath(editor, path, pinnedRoot);
+      const foreign = touching.find((other) => {
+        const otherOwner =
+          typeof other.data.authorId === 'string'
+            ? other.data.authorId
+            : other.author;
+        return otherOwner !== authorId && other.author !== authorId;
+      });
+      if (foreign) {
         return makeError(
           'conflict',
           `Suggestion "${changeId}" overlaps another author's pending change.`,
           preRevision
         );
       }
-      const id = resolveBlockId(editor, node);
+      const id = resolveBlockId(editor, blk.node, path, normalizedRoot);
       if (id && !affectedBlockIds.includes(id)) affectedBlockIds.push(id);
     }
   }
 
-  const authoredPort = editor.getPort(AuthoredPolicyPort) as
-    | { readonly withAuthor?: <R>(id: string, cb: () => R) => R }
-    | undefined;
-  const runWithdraw = () =>
-    runUpdateResult(proposeView, () => authoredWithdraw(proposeView, [change]));
-  const updateResult =
-    typeof authoredPort?.withAuthor === 'function'
-      ? authoredPort.withAuthor(ctx.authorId, runWithdraw)
-      : runWithdraw();
-  if (updateResult.status === 'unchanged') {
-    return makeError(
-      'unchanged',
-      `Suggestion "${changeId}" produced no changes when withdrawn.`,
-      preRevision
-    );
-  }
-  if (updateResult.status === 'refused' || !updateResult.value) {
-    return makeError(
-      'denied',
-      `Withdrawal of suggestion "${changeId}" was refused.`,
-      preRevision
-    );
-  }
-  const authoredResult = updateResult.value;
-  if (authoredResult.status !== 'applied') {
+  const withdrawRes = authoredWithdraw(editor, change.id);
+  if (!withdrawRes.ok) {
     const mappedCode: EditorToolErrorCode =
-      authoredResult.status === 'stale'
-        ? 'stale'
-        : authoredResult.status === 'blocked'
-          ? 'conflict'
-          : authoredResult.status === 'unchanged'
-            ? 'unchanged'
-            : 'denied';
+      withdrawRes.reason === 'blocked' ? 'conflict' : 'denied';
     return makeError(
       mappedCode,
-      `Could not withdraw suggestion "${changeId}" (${authoredResult.status}).`,
+      `Could not withdraw suggestion "${changeId}" (${withdrawRes.reason ?? 'refused'}).`,
       preRevision
     );
   }

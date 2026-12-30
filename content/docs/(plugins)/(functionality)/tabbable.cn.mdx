@@ -26,7 +26,7 @@ title: 可聚焦元素 (Tabbable)
 ### 添加套件
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { TabbableKit } from '@/components/editor/tabbable';
 
 const editor = createEditor({
@@ -52,7 +52,8 @@ npm install platejs tabbable
 ### 添加插件
 
 ```tsx
-import { createEditor, TabbablePlugin } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { TabbablePlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
@@ -65,17 +66,35 @@ const editor = createEditor({
 ### 配置插件
 
 ```tsx
-import { createEditor, TabbablePlugin } from 'platejs/react';
-import { selectionIsExpanded } from 'platejs';
+import {
+  createEditor,
+  isCollapsed,
+  isElementNode,
+  rangeOf,
+  selectionOf,
+} from 'platejs';
+import {
+  type TabbableEntry,
+  type TabbableEventContext,
+  TabbablePlugin,
+} from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
-    // ...其他插件,
+    // ...otherPlugins,
     TabbablePlugin.configure({
       initialState: {
-        query: ({ editor }) => !selectionIsExpanded(editor),
+        query: ({ editor }: TabbableEventContext) => {
+          const range = rangeOf(selectionOf(editor));
+          return !!range && !isCollapsed(range);
+        },
         globalEventListener: true,
-        isTabbable: ({ editor, entry }) => editor.state.schema.isVoid(entry.node),
+        isTabbable: ({
+          editor,
+          entry,
+        }: TabbableEventContext & { entry: TabbableEntry }) =>
+          isElementNode(entry.node) &&
+          editor.state.schema.nodes[entry.node.type]?.void === true,
       },
     }),
   ],
@@ -101,9 +120,14 @@ Indent 会在每个段落上消费 `Tab` 和 `Shift+Tab`，因此 `TabbableKit` 
 如果要在没有快捷键阻止默认行为的自定义场景（例如选中文本时）禁用 Tabbable，请使用 `query` 选项：
 
 ```tsx
+import type { TabbableEventContext } from 'platejs/react';
+
 TabbablePlugin.configure({
   initialState: {
-    query: ({ editor }) => !selectionIsExpanded(editor),
+    query: ({ editor }: TabbableEventContext) => {
+      const range = rangeOf(selectionOf(editor));
+      return !!range && !isCollapsed(range);
+    },
   },
 });
 ```
@@ -111,10 +135,19 @@ TabbablePlugin.configure({
 如果保留了 Indent 的快捷键，可以仅在选中特定类型节点（如 void 节点）时启用 Tabbable 插件：
 
 ```tsx
-query: ({ editor }) =>
-  nodesSome(editor, {
-    match: (node) => editor.state.schema.isVoid(node),
-  }),
+import { isElementNode, allBlocks } from 'platejs';
+import type { TabbableEventContext } from 'platejs/react';
+
+TabbablePlugin.configure({
+  initialState: {
+    query: ({ editor }: TabbableEventContext) =>
+      allBlocks(editor).some(
+        (entry) =>
+          isElementNode(entry.node) &&
+          editor.state.schema.nodes[entry.node.type]?.void === true
+      ),
+  },
+});
 ```
 
 ### 非空Plate节点
@@ -124,10 +157,22 @@ query: ({ editor }) =>
 默认情况下，`isTabbable`仅对void Plate节点内的entry返回true。可以覆盖`isTabbable`以支持其他类型Plate节点中包含的DOM元素：
 
 ```tsx
-// 启用CUSTOM_ELEMENT内的可聚焦DOM元素
-isTabbable: ({ editor, entry }) =>
-  entry.node.type === CUSTOM_ELEMENT ||
-  editor.state.schema.isVoid(entry.node),
+import { isElementNode } from 'platejs';
+import type { TabbableEntry, TabbableEventContext } from 'platejs/react';
+
+const CUSTOM_ELEMENT = 'custom';
+
+TabbablePlugin.configure({
+  initialState: {
+    isTabbable: ({
+      editor,
+      entry,
+    }: TabbableEventContext & { entry: TabbableEntry }) =>
+      isElementNode(entry.node) &&
+      (entry.node.type === CUSTOM_ELEMENT ||
+        editor.state.schema.nodes[entry.node.type]?.void === true),
+  },
+});
 ```
 
 ### 编辑器外部的DOM元素
@@ -141,22 +186,27 @@ isTabbable: ({ editor, entry }) =>
 例如，如果DOM元素在选中链接时出现，`path`应为该链接节点的路径。
 
 ```tsx
-// 将.my-popover内的按钮添加到可聚焦列表
-globalEventListener: true,
-insertTabbableEntries: ({ editor }) => {
-  const selectedEntry = nodesAbove(editor);
+import { findAbove } from 'platejs';
+import type { TabbableEventContext } from 'platejs/react';
 
-  if (!selectedEntry) return [];
+TabbablePlugin.configure({
+  initialState: {
+    globalEventListener: true,
+    insertTabbableEntries: ({ editor }: TabbableEventContext) => {
+      const selectedEntry = findAbove(editor, () => true);
 
-  const [, selectedNodePath] = selectedEntry;
+      if (!selectedEntry) return [];
 
-  return [...document.querySelectorAll<HTMLElement>('.my-popover > button')].map(
-    (domNode) => ({
-      domNode,
-      path: selectedNodePath,
-    })
-  );
-},
+      return [
+        ...document.querySelectorAll<HTMLElement>('.my-popover > button'),
+      ].map((domNode) => ({
+        at: selectedEntry.at,
+        domNode,
+        key: selectedEntry.key,
+      }));
+    },
+  },
+});
 ```
 
 ## 插件

@@ -1,4 +1,4 @@
-import type { Descendant, Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import {
   createResearchPlan,
   DEEP_RESEARCH_EXTRACTOR_VERSION,
@@ -258,12 +258,12 @@ const cite = (key: string) => ({
   keys: [key],
   type: 'citation',
 });
-const cell = (children: Descendant[], header = false) => ({
+const cell = (children: NodeJSON[], header = false) => ({
   children: [{ children, type: 'paragraph' }],
   header,
   type: 'tableCell',
 });
-const bullet = (children: Descendant[], listType = 'bulleted') => ({
+const bullet = (children: NodeJSON[], listType = 'bulleted') => ({
   children,
   indent: 1,
   listId: `northwind-${listType}`,
@@ -284,7 +284,7 @@ const obligation = (
   type: 'tableRow',
 });
 
-export const northwindReviewValue: Value = [
+export const northwindReviewValue: readonly NodeJSON[] = [
   {
     children: [text('Vendor Review: Northwind Analytics')],
     level: 1,

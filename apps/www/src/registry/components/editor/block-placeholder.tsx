@@ -1,38 +1,17 @@
 'use client';
 
-import {
-  type Editor,
-  type ElementNode,
-  isElementNode,
-  nodesAbove,
-  nodesParent,
-} from 'platejs';
+import { chainAt, elementOf, point } from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 export const BlockPlaceholderKit = [
   BlockPlaceholderPlugin.configure({
     initialState: {
       className:
-        'relative before:pointer-events-none before:absolute before:text-muted-foreground before:content-[attr(placeholder)] print:before:hidden',
-      placeholder: ({
-        editor,
-        node,
-        path,
-        type,
-      }: {
-        editor: Editor;
-        node: ElementNode;
-        path: readonly number[];
-        type: string;
-      }) => {
-        if (
-          path.length > 1 &&
-          nodesAbove(editor, {
-            at: path,
-            match: (ancestor) =>
-              isElementNode(ancestor) && ancestor.type === 'tableCell',
-          })
-        ) {
+        'relative before:pointer-events-none before:absolute before:text-muted-foreground before:content-[attr(data-placeholder)] print:before:hidden',
+      placeholder: ({ editor, key, node, type }) => {
+        const block = elementOf(editor, key);
+        const chain = block ? chainAt(editor, point(block.at, block.root)) : [];
+        if (chain.some((ancestor) => ancestor.node.type === 'tableCell')) {
           return undefined;
         }
         if (type === 'heading') {
@@ -46,11 +25,10 @@ export const BlockPlaceholderKit = [
         if (type !== 'paragraph') return undefined;
         if (node.listType === 'task') return 'To-do';
         if (typeof node.listType === 'string') return 'List';
-        if (path.length === 1) return 'Type something...';
+        if (chain.length === 0) return 'Type something...';
 
-        const parent = nodesParent(editor, path)?.[0];
-
-        if (!isElementNode(parent)) return undefined;
+        const parent = chain.at(-1)?.node;
+        if (!parent) return undefined;
         if (parent.type === 'blockquote') return 'Quote';
         if (
           parent.type === 'callout' ||

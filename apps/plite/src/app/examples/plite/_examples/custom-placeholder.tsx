@@ -1,41 +1,19 @@
-import { history } from 'platejs/history';
-import {
-  PlateView,
-  EditorRoot,
-  useCreateEditor,
-  type PlateViewProps,
-} from 'platejs/react';
+'use client';
 
-const PlainTextExample = () => {
+import { ParagraphPlugin } from 'platejs';
+import { androidKeys, lineKeys } from 'platejs/dom';
+import { HistoryPlugin } from 'platejs/history';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
+
+export default function CustomPlaceholderExample() {
   const editor = useCreateEditor({
-    plugins: [history()],
-    initialValue: [
-      {
-        type: 'paragraph',
-        children: [{ text: '' }],
-      },
-    ],
+    initialValue: [{ children: [{ text: '' }], type: 'paragraph' }],
+    plugins: [ParagraphPlugin, HistoryPlugin, androidKeys, lineKeys],
   });
 
   return (
     <EditorRoot editor={editor}>
-      <PlateView
-        placeholder="Type something"
-        renderPlaceholder={({
-          children,
-          attributes,
-        }: Parameters<NonNullable<PlateViewProps['renderPlaceholder']>>[0]) => (
-          <div {...attributes}>
-            <p>{children}</p>
-            <pre>
-              Use the renderPlaceholder prop to customize rendering of the
-              placeholder
-            </pre>
-          </div>
-        )}
-      />
+      <PlateView placeholder="Type something" />
     </EditorRoot>
   );
-};
-
-export default PlainTextExample;
+}

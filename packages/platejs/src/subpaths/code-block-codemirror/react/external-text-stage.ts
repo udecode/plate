@@ -1,22 +1,17 @@
-import { createExternalRuntimeDecorationReader } from '../../../dom/decorations';
-import { subscribeEditableDomMutations } from '../../../dom/observer';
-import { attachHostRuntime } from '../../../react/plate-view-interactions';
-import type { ViewFeature } from '../../../react/view-features';
-import { externalTextHost } from './external-text-host';
+import { type Mounted, viewFacet } from '../../../dom';
 
-/** Opt-in `ViewFeature` enabling foreign text surfaces (e.g. CodeMirror) and dynamic external-text registration. */
-export function externalText(options?: {
-  readonly selector?: string;
-}): ViewFeature {
+/** Opt-in plugin registering `[data-editor-external-text]` surfaces with the mounted view's foreign registry. */
+export function externalText(options?: { readonly selector?: string }) {
   const selector = options?.selector ?? '[data-editor-external-text]';
   return {
-    mount: (view) => {
+    facet: viewFacet,
+    kind: 'facet' as const,
+    precedence: 'default' as const,
+    value: (mounted: Mounted) => {
       const registered = new Map<HTMLElement, () => void>();
-      let disposed = false;
       const sync = () => {
-        if (disposed) return;
         const next = new Set(
-          view.editable.querySelectorAll<HTMLElement>(selector)
+          mounted.host.querySelectorAll<HTMLElement>(selector)
         );
         for (const [el, unreg] of [...registered]) {
           if (!next.has(el)) {
@@ -25,40 +20,24 @@ export function externalText(options?: {
           }
         }
         for (const el of next) {
-          if (
-            !registered.has(el) &&
-            !el.hasAttribute('data-foreign-surface') &&
-            !view.handle.foreignSurfaces.contains(el)
-          ) {
-            registered.set(
-              el,
-              view.handle.foreignSurfaces.register({
-                element: el,
-                kind: 'external-text',
-              })
-            );
+          if (registered.has(el)) continue;
+          const owner = mounted.closest(el)?.[0];
+          if (owner) {
+            registered.set(el, mounted.foreign.register(el, owner));
           }
         }
       };
       sync();
-      queueMicrotask(sync);
-      const stopMutations = subscribeEditableDomMutations(view.editable, sync);
-      const stopReveal = externalTextHost.attachReveal(view);
+      const observer =
+        typeof MutationObserver !== 'undefined'
+          ? new MutationObserver(sync)
+          : null;
+      observer?.observe(mounted.host, { childList: true, subtree: true });
       return () => {
-        disposed = true;
-        stopReveal();
-        stopMutations();
+        observer?.disconnect();
         for (const unreg of registered.values()) unreg();
         registered.clear();
       };
     },
-    mountOptions: {
-      attachHostRuntime,
-      createExternalDecorationReader: createExternalRuntimeDecorationReader,
-      externalTextHost,
-      useInteractions: true,
-    },
-    name: 'externalText',
-    optionsKey: selector,
   };
 }

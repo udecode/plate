@@ -2,26 +2,27 @@
 
 import { cn } from 'cn';
 import {
-  type BasePluginInput,
-  ParagraphPlugin,
+  blockOf,
+  contributionFacet,
+  decorationFacet,
   defineFacet,
+  elementOf,
   type ElementNode,
   facet,
-  focusEditor,
-  getEditableElement,
+  getPluginStore,
   hasPlugin,
+  isCollapsed,
   keymap,
   type NodeKey,
-  nodesBlock,
-  nodesGet,
-  nodesIsEmpty,
+  ParagraphPlugin,
+  type Plugin,
   pluginElementType,
   pluginShortcuts,
+  point,
   provide,
-  rangeIsCollapsed,
-  selectionGet,
-  selectionNodeEntries,
-  slotFacet,
+  rangeOf,
+  selectionOf,
+  textOf,
 } from 'platejs';
 import {
   type AIPluginState,
@@ -33,18 +34,20 @@ import {
   getAIOwnerEditor,
   getAIPluginState,
 } from 'platejs/ai/react';
-import { isComposingKeyEvent } from 'platejs/dom';
 import {
+  focusEditor,
+  getEditableElement,
+  isComposingKeyEvent,
+} from 'platejs/dom';
+import {
+  slotView,
   type Editor,
-  nodeViews,
-  provideViewFeature,
-  reactRenderFacet,
+  type SlotProps,
+  type WidgetProps,
   useEditor,
   useEditorSelector,
-  useIsomorphicLayoutEffect,
   usePluginStore,
-  withReactExtensions,
-  type WrapRootProps,
+  widgetView,
 } from 'platejs/react';
 import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
 import * as React from 'react';
@@ -61,6 +64,9 @@ import {
   TOOLBAR_DISABLED_CLASS,
   useToolbarOverlayButtonProps,
 } from './toolbar-overlay';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 /** Explicit inline AI interaction phase governing Escape and dismissal behavior. */
 export type InlineAIPhase =
@@ -341,10 +347,16 @@ const isTableStructure = (editor: Editor, element: ElementNode) =>
 export const hostsInlineAI = ({
   editor,
   element,
-}: Readonly<{ editor: Editor; element: ElementNode }>) => {
+  key,
+}: Readonly<{ editor: Editor; element: ElementNode; key?: NodeKey }>) => {
   const state = getAIPluginState(editor);
 
-  if (!state.anchorKey || editor.key(element) !== state.anchorKey) {
+  if (!state.anchorKey) return false;
+  if (key !== undefined && key !== state.anchorKey) return false;
+  if (
+    key === undefined &&
+    elementOf(editor, state.anchorKey)?.node !== element
+  ) {
     return false;
   }
   if (hasDetachedDraft(state)) return true;
@@ -353,16 +365,19 @@ export const hostsInlineAI = ({
 };
 
 export const aiPresentationFacet =
-  defineFacet<readonly BasePluginInput[]>('aiPresentation');
+  defineFacet<readonly Plugin[]>('aiPresentation');
 
 export type InlineAIKitComponents = Readonly<{
   ChatEditor: React.ComponentType<{
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
   }>;
-  Integration: React.ComponentType<WrapRootProps>;
+  Integration: React.ComponentType<SlotProps>;
   LoadingBar: React.ComponentType;
   Menu: React.ComponentType;
-  MenuHost: React.ComponentType<{ element: ElementNode }>;
+  MenuHost: React.ComponentType<{
+    element?: ElementNode;
+    nodeKey?: NodeKey;
+  }>;
 }>;
 
 const TABLE_AI_BUTTON_CLASS =
@@ -378,23 +393,28 @@ function TableAIToolbarButton({
   const editor = useEditor();
   const guard = useEditorActionGuard();
   const aiKeys = hasPlugin(editor, AIPlugin)
-    ? pluginShortcuts(editor, AIPlugin).show?.keys
+    ? pluginShortcuts(editor, AIPlugin).find(
+        (shortcut) => shortcut.name === 'show'
+      )?.keys
     : undefined;
   const aiShortcut = useFormatShortcut()(aiKeys);
   const overlayButtonProps = useToolbarOverlayButtonProps({ disabled: false });
   const show = useEditorSelector(
     (current) => {
-      if (current.state.readOnly || !hasPlugin(current, AIPlugin)) {
+      if (current.readOnly || !hasPlugin(current, AIPlugin)) {
         return false;
       }
 
       if (getSelectedCellKeys(current).length < 2) return false;
 
-      return !selectionNodeEntries(current).some(
-        ([node]) => current.key(node) === tableNodeKey
-      );
+      const selection = selectionOf(current);
+      if (selection?.kind === 'node' && selection.keys.includes(tableNodeKey)) {
+        return false;
+      }
+
+      return true;
     },
-    { dependsOn: ['configuration', 'selection', 'readOnly'] }
+    { dependsOn: ['configuration', 'selection'] }
   );
 
   if (!show) return null;
@@ -410,9 +430,9 @@ function TableAIToolbarButton({
       title={tooltip}
       type="button"
       onClick={() => {
-        if (editor.state.readOnly || (guard && !guard('ai'))) return;
+        if (editor.readOnly || (guard && !guard('ai'))) return;
 
-        focusEditor(editor, { preventScroll: true });
+        focusEditor(editor);
         aiShow(editor);
       }}
       {...overlayButtonProps}
@@ -431,7 +451,7 @@ function TableAIToolbarButton({
 export function createInlineAIKit(
   options: Readonly<{
     components: InlineAIKitComponents;
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
     suspense?: boolean;
   }>
 ) {
@@ -439,18 +459,10 @@ export function createInlineAIKit(
     options.components;
   const lazySlots = options.suspense === true;
 
-  function AIInlinePreview({
-    children,
-    element,
-    presentation,
-  }: {
-    children: React.ReactNode;
-    element: ElementNode;
-    presentation?: readonly BasePluginInput[];
-  }) {
+  function AIInlinePreviewWidget({ widget }: WidgetProps) {
     const editor = useEditor();
-    const resolvedPresentation =
-      presentation ?? facet(editor, aiPresentationFacet).at(-1);
+    const anchorKey = widget.slice('ai-inline-preview:'.length) as NodeKey;
+    const resolvedPresentation = facet(editor, aiPresentationFacet).at(-1);
     const hasDraft = usePluginStore(AIPlugin, hasDetachedDraft);
     const showChanges = usePluginStore(AIPlugin, 'showChanges');
     const hasSource = usePluginStore(
@@ -459,20 +471,12 @@ export function createInlineAIKit(
     );
     const turnCount = usePluginStore(AIPlugin, 'turnCount');
     const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
-    const replacesEmptyParagraph = useEditorSelector((current) => {
-      const paragraph = nodesGet(current, element, {
-        type: pluginElementType(current, ParagraphPlugin),
-      });
-
-      return !!paragraph && nodesIsEmpty(current, paragraph[0]);
-    });
 
     const chatEditorNode = <ChatEditor presentation={resolvedPresentation} />;
-    const menuHostNode = <MenuHost element={element} />;
+    const menuHostNode = <MenuHost nodeKey={anchorKey} />;
 
     return (
       <div data-editor-ai-preview-wrapper="">
-        <div hidden={hasDraft && replacesEmptyParagraph}>{children}</div>
         {hasDraft && rewrites && (
           <div
             className="mt-1.5 mb-1 flex items-center justify-between gap-2 select-none"
@@ -532,58 +536,73 @@ export function createInlineAIKit(
     );
   }
 
-  const InlineAIPlugin = withReactExtensions(AIPlugin, () => [
-    provideViewFeature(nodeViews()),
-    provide(reactRenderFacet, {
-      pluginKey: AIPlugin.key,
-      render: {
-        // Publishing an attribute on the anchor re-renders it, so `wrapNode`
-        // matches again when the menu opens, a draft lands, or both close.
-        useViewElementAttributes: () => {
-          const draft = usePluginStore(AIPlugin, hasDetachedDraft);
-          const key = usePluginStore(AIPlugin, (state) =>
-            state.open || hasDetachedDraft(state) ? state.anchorKey : null
+  const inlineAIExtensions = [
+    AIPlugin,
+    widgetView({
+      component: AIInlinePreviewWidget,
+      name: 'ai-inline-preview',
+    }),
+    provide(decorationFacet, {
+      decorate: ({ editor, state }) => {
+        const aiState = getAIPluginState(editor);
+        const { anchorKey } = aiState;
+        const draft = hasDetachedDraft(aiState);
+        if (!anchorKey || (!aiState.open && !draft)) return [];
+
+        const anchorBlock = elementOf(state, anchorKey);
+        if (!anchorBlock) return [];
+
+        const decorations: Array<
+          | {
+              readonly attrs: Readonly<Record<string, string>>;
+              readonly kind: 'node';
+              readonly node: NodeKey;
+            }
+          | {
+              readonly at: ReturnType<typeof point>;
+              readonly block: boolean;
+              readonly key: string;
+              readonly kind: 'widget';
+            }
+        > = [
+          {
+            attrs: draft
+              ? { 'data-editor-ai-preview-anchor': '' }
+              : { 'data-editor-ai-menu-anchor': '' },
+            kind: 'node',
+            node: anchorKey,
+          },
+        ];
+
+        if (
+          draft ||
+          (aiState.open && !isTableStructure(editor, anchorBlock.node))
+        ) {
+          const widgetPos = Math.min(
+            state.doc.size(anchorBlock.root),
+            anchorBlock.end + 1
           );
+          decorations.push({
+            at: point(widgetPos, anchorBlock.root),
+            block: true,
+            key: `ai-inline-preview:${anchorKey}`,
+            kind: 'widget',
+          });
+        }
 
-          if (!key) return [];
-
-          return [
-            {
-              attributes: draft
-                ? { 'data-editor-ai-preview-anchor': '' }
-                : { 'data-editor-ai-menu-anchor': '' },
-              key,
-            },
-          ];
-        },
+        return decorations;
       },
-      type: AIPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: {
-        component: AIInlinePreview,
-        match: hostsInlineAI,
-      },
-      name: 'wrapNode',
+      observe: ({ editor, refresh }) =>
+        getPluginStore(getAIOwnerEditor(editor), AIPlugin).subscribe(refresh),
       pluginKey: AIPlugin.key,
     }),
-    provide(slotFacet, {
-      component: LoadingBar,
-      name: 'afterContainer',
+    slotView('afterEditable', () => <LoadingBar />),
+    slotView('afterEditable', () => <Menu />),
+    slotView('wrapRoot', Integration),
+    provide(contributionFacet, {
+      id: 'table.toolbar',
       pluginKey: AIPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: Menu,
-      name: 'caret',
-      pluginKey: AIPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: Integration,
-      name: 'wrapRoot',
-      pluginKey: AIPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: {
+      value: {
         kind: 'ai',
         render: (ctx: {
           readonly disabled?: boolean;
@@ -600,8 +619,6 @@ export function createInlineAIKit(
             />
           ),
       },
-      name: 'table.toolbar',
-      pluginKey: AIPlugin.key,
     }),
     keymap(AIPlugin.key, {
       show: {
@@ -612,21 +629,21 @@ export function createInlineAIKit(
       },
       space: {
         handler: ({ editor }) => {
-          if (editor.state.readOnly) return false;
+          if (editor.readOnly) return false;
 
-          const selection = selectionGet(editor);
+          const selection = selectionOf(editor);
+          const range = rangeOf(selection);
 
-          if (!selection || !rangeIsCollapsed(selection)) return false;
+          if (!range || !isCollapsed(range)) return false;
 
-          const block = nodesBlock(editor);
+          const block = blockOf(editor);
 
           if (!block) return false;
 
-          const [node] = block;
           if (
             !hasPlugin(editor, ParagraphPlugin) ||
-            node.type !== pluginElementType(editor, ParagraphPlugin) ||
-            !nodesIsEmpty(editor, node)
+            block.node.type !== pluginElementType(editor, ParagraphPlugin) ||
+            textOf(editor, block.key).length > 0
           ) {
             return false;
           }
@@ -640,14 +657,14 @@ export function createInlineAIKit(
         keys: 'escape',
       },
     }),
-  ]);
+  ] as const;
 
   if (options.presentation === undefined) {
-    return [InlineAIPlugin] as const;
+    return inlineAIExtensions;
   }
 
   return [
-    InlineAIPlugin,
+    ...inlineAIExtensions,
     provide(aiPresentationFacet, options.presentation),
   ] as const;
 }

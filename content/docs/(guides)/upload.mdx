@@ -85,7 +85,8 @@ media URL. You can call any upload backend, including a copied `files-sdk` clien
 ```tsx
 import { createFilesClient } from 'files-sdk/client';
 import { UploadPlugin } from 'platejs/upload';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import { UploadElement } from '@/components/editor/upload';
 import { MediaKit } from '@/components/editor/media';
@@ -121,7 +122,7 @@ export function createDocumentEditor(documentId: string, appOrigin: string) {
                     return url.href;
                   },
                 } }),
-          nodeView({ component: UploadElement, hydrate: 'eager', type: UploadPlugin.key })
+          nodeView({ component: UploadElement, type: UploadPlugin.key }),
     ],
   });
 }
@@ -176,7 +177,7 @@ export function manageUploads(
   uploadSubmit(editor, files, { slot: draftKey });
   uploadRetry(editor, draftKey);
   uploadCancel(editor, draftKey);
-  getPluginStore(editor, UploadPlugin).get('accept', 'image');
+  getPluginStore(editor, UploadPlugin).get('rules');
   uploadFitsAfter(editor, draftKey);
 }
 ```
@@ -230,7 +231,7 @@ update, check the batch with `admit`, insert the drafts it returns, then name
 each file's draft with `fill`:
 
 ```ts
-import { blocksInsert, type Editor } from 'platejs';
+import { allBlocks, insertBlocks, point, type Editor } from 'platejs';
 import { uploadAdmit } from 'platejs/upload';
 
 export function insertImageCards(editor: Editor, files: FileList | File[]) {
@@ -239,13 +240,14 @@ export function insertImageCards(editor: Editor, files: FileList | File[]) {
 
     if (!batch || 'failure' in batch) return;
 
-    blocksInsert(
+    insertBlocks(
       tx,
       batch.drafts.map((draft) => ({ children: [draft], type: 'card' })),
-      { at: [0] }
+      point(0)
     );
+    const blocks = allBlocks(tx);
     batch.fill(
-      batch.drafts.flatMap((_draft, index) => tx.key([index, 0]) ?? [])
+      batch.drafts.flatMap((_draft, index) => blocks[index]?.key ?? [])
     );
   });
 }
@@ -300,8 +302,8 @@ To keep uploads but refuse dropped files, veto the files landing. The veto needs
 the React `UploadPlugin`:
 
 ```tsx
-import { definePlugin } from 'platejs/react';
-import { transferVeto } from 'platejs/core';
+import { definePlugin } from 'platejs';
+
 
 export const RefuseFileDropsPlugin = definePlugin({ key: 'refuseFileDrops', build() { return []; } });
 ```
@@ -311,29 +313,13 @@ claims both `dragover` and `drop`. Plugin handlers run in plugin order, and the
 first that returns `true` stops the rest:
 
 ```tsx
-import { domEventFacet, provide } from 'platejs';
-import { definePlugin } from 'platejs/react';
-
-const carriesFiles = (event: React.DragEvent) =>
-  event.dataTransfer.types.includes('Files');
+import { definePlugin, provide, transferFacet } from 'platejs';
 
 export const MyFileDropPlugin = definePlugin({
   key: 'myFileDrop',
   build: () => [
-    provide(domEventFacet, {
-      on: {
-        dragOver: ({ event }: { event: React.DragEvent }) => {
-          if (!carriesFiles(event)) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'copy';
-          return true;
-        },
-        drop: ({ event }: { event: React.DragEvent }) => {
-          if (!carriesFiles(event)) return;
-          event.preventDefault();
-          return true;
-        },
-      },
+    provide(transferFacet, {
+      allow: (operation) => operation !== 'drop',
       pluginKey: 'myFileDrop',
     }),
   ],
@@ -394,8 +380,9 @@ a drop that carries files uploads those files instead, as
 For local-first or multi-document workspaces, use `createBlobUploadHandler` from `platejs/labs/workspace` as `UploadPlugin`'s `upload` handler. It streams browser `File` bytes into a content-addressed `BlobStore` with real byte progress and `AbortSignal` cancellation, then writes a canonical `blob:<sha256>` URI into the completed media node instead of an ephemeral tab-local URL or external bucket URL. Keep binary assets larger than `BLOB_INLINE_THRESHOLD_BYTES` (`65_536` bytes) in the blob store rather than inline inside CRDT documents.
 
 ```tsx title="blob-upload-editor.tsx" showLineNumbers
-import { createEditor, nodeView } from 'platejs/react';
-import { indexedDbStorageAdapter } from 'platejs/sync';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
+import { browserStore } from 'platejs/sync';
 import { UploadPlugin } from 'platejs/upload';
 import {
   createBlobStore,
@@ -409,7 +396,7 @@ import { UploadElement } from '@/components/editor/upload';
 
 export function createLocalBlobEditor() {
   const store = createBlobStore({
-    storage: indexedDbStorageAdapter(),
+    storage: browserStore(),
   });
   const blobUrls = createBlobUrlCache(store);
 
@@ -423,7 +410,7 @@ export function createLocalBlobEditor() {
           }),
         },
       }),
-          nodeView({ component: UploadElement, hydrate: 'eager', type: UploadPlugin.key })
+          nodeView({ component: UploadElement, type: UploadPlugin.key }),
     ],
   });
 

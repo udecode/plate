@@ -1,6 +1,7 @@
-import { type SchemaIdentity, selectionRoot } from '../../../core';
-import type { PageSettings } from '../../../pagination';
+import type { DocumentJSON, EditorSchema } from '../../../core';
+import { selectionRoot } from '../../../core/tree-selection';
 import { throwIfDocxAborted } from '../../internal/abort';
+import type { DocxDoc } from '../../internal/docxCodec';
 import {
   type BoundedDocxPackage,
   DocxPackageError,
@@ -24,7 +25,6 @@ import {
   HYPERLINK_RELATIONSHIP,
   nextDocumentRelationshipId,
   nextRelationshipId,
-  PACKAGE_RELATIONSHIPS_NAMESPACE,
   readContentTypes,
   readRelationships,
   relationshipPartFor,
@@ -32,31 +32,30 @@ import {
   sourceUnavailableOverlayDiagnostic,
 } from '../../internal/packageParts';
 import {
+  type Margins,
+  type PageLineNumbersConfig,
+  type PageSettings,
+  type PageSize,
+  type PageWatermarkConfig,
   readDocumentPageSettings,
   resolveDocxPageSettingsForNodes,
 } from '../../internal/pageLayout';
 import {
-  dequal,
-  DocumentChange,
-  type EditorDocumentValue,
-} from '../../internal/plateAdapter.internal';
-import {
   acquireDocxSource,
-  type DocxSourceLease,
-  docxSourceSchemaMatches,
-} from '../../internal/source';
-import {
   docxMainPartOnEdit,
   docxRootPartOnEdit,
+  type DocxSource,
+  type DocxSourceLease,
   isDocxHyperlinkTarget,
-} from '../../internal/sourceEligibility';
+} from '../../internal/source';
 import {
   collectHiddenStyleInfo,
   type DocxHiddenStyleInfo,
 } from '../../internal/sourceEnvelope';
 import type { DocxComment, DocxDiagnostic } from '../../internal/types';
+import { deepEqual } from '../../internal/units';
+import type { DocxExportStyles } from '../../internal/wordStyles';
 import {
-  escapeXmlAttr,
   parseXmlTree,
   RELATIONSHIPS_NAMESPACE,
   serializeXmlTree,
@@ -72,13 +71,10 @@ import {
   xmlElements,
   xmlGetAttribute,
   xmlInsertBefore,
-  XMLNS_NAMESPACE,
   xmlRemoveNode,
   xmlSetAttribute,
 } from '../../internal/xmlTree';
-import type { CompiledDocxDocument } from './compileAst';
 import type { DocxInkPassage } from './docxInk.internal';
-import type { CapturedOutputOptions } from './exportTypes';
 import {
   buildFinalReviewPartEntries,
   buildOoxmlEntries,
@@ -89,9 +85,11 @@ import { OUTPUT_LIMITS } from './outputSafety';
 import { tryPatchDocxEnvelope } from './sourcePatcher.internal';
 import {
   applyGeneratedFooterToSection,
+  collectMainPartsMatching,
   computeDocxIdSeeds,
   copyEvenOddFlag,
   copyTitlePageFlag,
+  finalizePreservedPackageTail,
   sanitizeNonReviewElement,
   stripCommentAnchorsFromStory,
   yieldFooterNameToSource,
@@ -116,11 +114,43 @@ type TransitiveCopyResult =
     }
   | { ok: false; part: string; reason: FailureReason };
 
-export const createRelationshipsDoc = (): XmlDocument => ({
-  root: xmlCreateElement('Relationships', PACKAGE_RELATIONSHIPS_NAMESPACE, [
-    xmlAttr('xmlns', PACKAGE_RELATIONSHIPS_NAMESPACE, XMLNS_NAMESPACE),
-  ]),
-});
+export type SourceExportOptionsSnapshot = Readonly<{
+  fontFamily?: string;
+  lineNumbers?: PageLineNumbersConfig;
+  margins?: Margins;
+  orientation?: 'landscape' | 'portrait';
+  pageNumber?: boolean;
+  pageSize?: PageSize;
+  projection: 'accepted' | 'proposed' | 'review';
+  signal?: AbortSignal;
+  styles?: DocxExportStyles;
+  title?: string;
+  watermark?: PageWatermarkConfig;
+}>;
+
+const stripIds = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(stripIds);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (k !== 'id' && v !== undefined) out[k] = stripIds(v);
+    }
+    return out;
+  }
+  return value;
+};
+
+const stripDocForCompare = (doc: DocumentJSON): unknown => {
+  const { records, ...rest } = doc;
+  if (!records) return stripIds(rest);
+  const kept: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(records)) {
+    if (!k.startsWith('comment-')) kept[k] = v;
+  }
+  return stripIds(
+    Object.keys(kept).length > 0 ? { ...rest, records: kept } : rest
+  );
+};
 
 const sanitizeCustomPropertiesXml = (
   bytes: Uint8Array,
@@ -391,24 +421,19 @@ export const carrySafeRootParts = (opts: {
 
 export const attachFinalReviewPart = (
   entries: Map<string, Uint8Array>,
-  compiled: CompiledDocxDocument,
+  compiled: DocxDoc,
   opts?: {
     copiedContentTypes?: Map<string, string>;
     docRelsDoc?: XmlDocument;
     usedDocRelIds?: Set<string>;
   }
 ): boolean => {
-  if (
-    compiled.reviewBindings.length === 0 &&
-    compiled.reviewRecords === undefined
-  ) {
-    return false;
-  }
+  if (compiled.reviewRecords === undefined) return false;
   const restored = buildFinalReviewPartEntries(
     entries,
     'word/document.xml',
-    compiled.reviewBindings,
-    compiled.reviewRecords
+    compiled.reviewRecords,
+    compiled.reviewLayout
   );
   if (!restored) return false;
   entries.set('customXml/item1.xml', encodeXml(restored.itemXml));
@@ -480,155 +505,16 @@ export const attachFinalReviewPart = (
   return true;
 };
 
-export const collectMainPartsMatching = (
-  src: ReadonlyMap<string, Uint8Array>,
-  mainPart: string,
-  matches: (rt: string) => boolean,
-  opts?: { includeChildRels?: boolean; seedCoreParts?: boolean }
-) => {
-  const out = new Set<string>(
-    opts?.seedCoreParts
-      ? [
-          '[Content_Types].xml',
-          '_rels/.rels',
-          mainPart,
-          relationshipPartFor(mainPart),
-        ]
-      : []
-  );
-  const queue: string[] = [];
-  for (const r of readRelationships(src, mainPart)) {
-    if (r.targetPart && matches(r.type)) queue.push(r.targetPart);
-  }
-  while (queue.length > 0) {
-    const p = queue.shift();
-    if (!p || out.has(p)) continue;
-    out.add(p);
-    const rp = relationshipPartFor(p);
-    if (src.has(rp)) {
-      out.add(rp);
-      if (opts?.includeChildRels) {
-        for (const r of readRelationships(src, p)) {
-          if (!r.external && r.targetPart) queue.push(r.targetPart);
-        }
-      }
-    }
-  }
-  return out;
-};
-
-const partExt = (p: string) => {
-  const d = p.lastIndexOf('.');
-  return d === -1 ? '' : p.slice(d + 1).toLowerCase();
-};
-
-export const buildPrunedContentTypesXml = (
-  finalEntries: ReadonlyMap<string, Uint8Array>,
-  genCt: DocxContentTypeIndex,
-  srcCt: DocxContentTypeIndex,
-  copiedCt: ReadonlyMap<string, string>
-) => {
-  const defaults = new Map(genCt.defaults);
-  for (const part of finalEntries.keys()) {
-    const ext = partExt(part);
-    if (ext && !defaults.has(ext)) {
-      const sd = srcCt.defaults.get(ext);
-      if (sd && !activeClaim(sd)) defaults.set(ext, sd);
-    }
-  }
-  let xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="${escapeXmlAttr(genCt.document.root.uri)}">`;
-  for (const [ext, ct] of defaults) {
-    xml += `<Default Extension="${escapeXmlAttr(ext)}" ContentType="${escapeXmlAttr(ct)}"/>`;
-  }
-  for (const part of finalEntries.keys()) {
-    if (part === '[Content_Types].xml') continue;
-    const ov =
-      copiedCt.get(part) ??
-      genCt.overrides.get(part.toLowerCase()) ??
-      srcCt.overrides.get(part.toLowerCase());
-    const ext = partExt(part);
-    if (ov && ov !== (ext ? defaults.get(ext) : undefined)) {
-      xml += `<Override PartName="/${escapeXmlAttr(part)}" ContentType="${escapeXmlAttr(ov)}"/>`;
-    }
-  }
-  return encodeXml(`${xml}</Types>`);
-};
-
-export const finalizePreservedPackageTail = (
-  entries: Map<string, Uint8Array>,
-  opts: {
-    buildContentTypes: () => Uint8Array;
-    copiedParts: ReadonlySet<string>;
-    diagnose: OmissionDiagnose;
-    displacedParts?: ReadonlySet<string>;
-    docRelsDoc?: XmlDocument | null;
-    droppedMainParts?: ReadonlySet<string>;
-    droppedRootParts: ReadonlySet<string>;
-    includeFinalPartKeys?: boolean;
-    regeneratedMainParts: ReadonlySet<string>;
-    regeneratedRootParts: ReadonlySet<string>;
-    reportDroppedCore?: boolean;
-    rootRelsDoc: XmlDocument;
-    sourceEntries: ReadonlyMap<string, Uint8Array>;
-    treatEndnotesAsInvalidated?: boolean;
-    xmlDeclaration?: boolean;
-  }
-) => {
-  const decl = opts.xmlDeclaration ?? false;
-  entries.set(
-    '_rels/.rels',
-    encodeXml(serializeXmlTree(opts.rootRelsDoc, decl))
-  );
-  if (opts.docRelsDoc) {
-    entries.set(
-      'word/_rels/document.xml.rels',
-      encodeXml(serializeXmlTree(opts.docRelsDoc, decl))
-    );
-  }
-  entries.set('[Content_Types].xml', opts.buildContentTypes());
-  const finalKeys = opts.includeFinalPartKeys
-    ? new Set([...entries.keys()].map((p) => p.toLowerCase()))
-    : undefined;
-  if (opts.displacedParts && finalKeys) {
-    for (const p of opts.displacedParts) {
-      if (!finalKeys.has(p.toLowerCase())) opts.diagnose(p, 'conflict');
-    }
-  }
-  for (const p of opts.sourceEntries.keys()) {
-    const low = p.toLowerCase();
-    if (
-      opts.copiedParts.has(low) ||
-      finalKeys?.has(low) ||
-      opts.regeneratedRootParts.has(p) ||
-      opts.regeneratedMainParts.has(p) ||
-      opts.displacedParts?.has(p)
-    ) {
-      continue;
-    }
-    const inv =
-      opts.droppedRootParts.has(p) ||
-      Boolean(opts.droppedMainParts?.has(p)) ||
-      (Boolean(opts.treatEndnotesAsInvalidated) &&
-        /^word\/endnotes\.xml$/i.test(p));
-    opts.diagnose(
-      p,
-      inv ? 'invalidated' : activePart(p) ? 'active-content' : 'unreachable'
-    );
-  }
-  if (
-    opts.reportDroppedCore &&
-    opts.droppedRootParts.has('docProps/core.xml')
-  ) {
-    opts.diagnose('docProps/core.xml', 'invalidated');
-  }
-};
-
-export type SourceExportResolution =
-  | Readonly<{ kind: 'exact'; lease: DocxSourceLease }>
+export type ResolvedSourceExport =
+  | Readonly<{
+      blob: Blob;
+      diagnostics: readonly DocxDiagnostic[];
+      kind: 'exact';
+    }>
   | Readonly<{
       diagnostics: readonly DocxDiagnostic[];
       dirtyRevisionAuthors: boolean;
-      kind: 'render';
+      kind: 'rewrite';
       lease?: DocxSourceLease;
     }>;
 
@@ -651,22 +537,26 @@ const unavailDiag = (
 });
 
 export const resolveSourceExport = (
-  schemaIdentity: SchemaIdentity,
-  stored: EditorDocumentValue,
-  options: CapturedOutputOptions,
-  hasCommentsOption: boolean,
+  source: DocxSource | undefined,
+  schemaFingerprint: string,
+  stored: DocumentJSON,
+  projectedDocument: DocumentJSON,
+  hasLiveProposals: boolean,
   comments: readonly DocxComment[],
-  resolvedRevisionAuthors: ReadonlyMap<string, string>
-): SourceExportResolution => {
-  if (!options.source) {
-    return { diagnostics: [], dirtyRevisionAuthors: false, kind: 'render' };
+  hasCommentsOption: boolean,
+  options: SourceExportOptionsSnapshot,
+  hasInkPassages = false,
+  resolvedRevisionAuthors?: ReadonlyMap<string, string>
+): ResolvedSourceExport => {
+  if (!source) {
+    return { diagnostics: [], dirtyRevisionAuthors: false, kind: 'rewrite' };
   }
-  const acq = acquireDocxSource(options.source);
+  const acq = acquireDocxSource(source);
   if (!acq.ok) {
     return {
       diagnostics: [unavailDiag(acq.reason)],
       dirtyRevisionAuthors: false,
-      kind: 'render',
+      kind: 'rewrite',
     };
   }
   const { lease } = acq;
@@ -674,26 +564,36 @@ export const resolveSourceExport = (
     !hasCommentsOption && lease.comments.length > 0
       ? [OMITTED_COMMENTS_DIAG]
       : [];
-  if (!docxSourceSchemaMatches(lease.schema, schemaIdentity)) {
+  if (lease.schemaFingerprint !== schemaFingerprint) {
     return {
       diagnostics: [unavailDiag('schema-mismatch'), ...omitted],
       dirtyRevisionAuthors: false,
-      kind: 'render',
+      kind: 'rewrite',
     };
   }
 
   const reasons: Array<
     Extract<DocxDiagnostic, { code: 'source-rewritten' }>['reason']
   > = [];
-  if (options.projection !== 'review') reasons.push('projection-changed');
-  if (!DocumentChange.between(lease.document, stored).empty) {
-    reasons.push('document-changed');
+  const hasDisclosureRisk =
+    lease.hasRevisions || Boolean(lease.envelope?.hasPackageDisclosureRisk);
+  if (options.projection !== 'review' && hasDisclosureRisk) {
+    reasons.push('projection-changed');
   }
-  if (hasCommentsOption && !dequal(comments, lease.comments)) {
+  const docSame =
+    !hasLiveProposals &&
+    deepEqual(stripDocForCompare(lease.document), stripDocForCompare(stored)) &&
+    deepEqual(
+      stripDocForCompare(lease.document),
+      stripDocForCompare(projectedDocument)
+    );
+  if (!docSame) reasons.push('document-changed');
+  if (hasCommentsOption && !deepEqual(comments, lease.comments)) {
     reasons.push('comments-changed');
   }
+
   let dirtyRevisionAuthors = false;
-  if (options.getAuthor && resolvedRevisionAuthors.size > 0) {
+  if (resolvedRevisionAuthors && resolvedRevisionAuthors.size > 0) {
     const baseline = lease.envelope?.revisionAuthorNames;
     if (!baseline) dirtyRevisionAuthors = true;
     else {
@@ -707,7 +607,7 @@ export const resolveSourceExport = (
   }
   if (
     dirtyRevisionAuthors ||
-    options.includeInk ||
+    hasInkPassages ||
     options.title !== undefined ||
     options.margins !== undefined ||
     options.orientation !== undefined ||
@@ -720,7 +620,10 @@ export const resolveSourceExport = (
   ) {
     reasons.push('output-options-changed');
   }
-  if (reasons.length === 0) return { kind: 'exact', lease };
+
+  if (reasons.length === 0) {
+    return { blob: lease.blob, diagnostics: [], kind: 'exact' };
+  }
 
   const reasonMsg: Record<(typeof reasons)[number], string> = {
     'comments-changed': 'the comment set changed',
@@ -739,7 +642,7 @@ export const resolveSourceExport = (
       ...omitted,
     ],
     dirtyRevisionAuthors,
-    kind: 'render',
+    kind: 'rewrite',
     lease,
   };
 };
@@ -757,9 +660,9 @@ const hasStoryRootChanges = (
     ]),
   ].some(
     (k) =>
-      !dequal(
-        curr && Object.hasOwn(curr, k) ? curr[k] : null,
-        base && Object.hasOwn(base, k) ? base[k] : null
+      !deepEqual(
+        curr && Object.hasOwn(curr, k) ? stripIds(curr[k]) : null,
+        base && Object.hasOwn(base, k) ? stripIds(base[k]) : null
       )
   );
 
@@ -785,47 +688,51 @@ const writeValidatedBlob = async (
   }
 };
 
-export const buildRetainedSourceDocx = async (options: {
-  captured: CapturedOutputOptions;
-  capturedComments: readonly DocxComment[];
-  capturedDocument: EditorDocumentValue;
-  comments: readonly DocxComment[];
-  compiled: CompiledDocxDocument;
-  dirtyRevisionAuthors: boolean;
-  hasCommentsOption: boolean;
-  inkPassages: readonly DocxInkPassage[];
-  lease: DocxSourceLease;
-  pageSettings: PageSettings | null;
-  stored: EditorDocumentValue;
-}) => {
+export const buildRetainedSourceDocx = async (
+  input: Readonly<{
+    comments: readonly DocxComment[];
+    compiled: DocxDoc;
+    currentDocument: DocumentJSON;
+    dirtyRevisionAuthors: boolean;
+    hasCommentsOption: boolean;
+    inkPassages: readonly DocxInkPassage[];
+    lease: DocxSourceLease;
+    options: SourceExportOptionsSnapshot;
+    pageSettings: PageSettings | null;
+    schema: EditorSchema;
+    stored: DocumentJSON;
+  }>
+): Promise<
+  Readonly<{ blob: Blob; diagnostics: readonly DocxDiagnostic[] }>
+> => {
   const {
-    captured,
-    capturedComments,
-    capturedDocument,
     comments,
     compiled,
+    currentDocument,
     dirtyRevisionAuthors,
     hasCommentsOption,
     inkPassages,
     lease,
+    options,
     pageSettings,
+    schema,
     stored,
-  } = options;
+  } = input;
   const ooxmlOpts = {
-    fontFamily: captured.fontFamily,
-    lineNumbers: captured.lineNumbers,
-    margins: captured.margins,
-    orientation: captured.orientation,
-    pageNumber: captured.pageNumber,
+    fontFamily: options.fontFamily,
+    lineNumbers: options.lineNumbers,
+    margins: options.margins,
+    orientation: options.orientation,
+    pageNumber: options.pageNumber,
     ...(pageSettings ? { pageSettings } : {}),
-    pageSize: captured.pageSize,
-    signal: captured.signal,
-    styles: captured.styles,
-    title: captured.title,
-    watermark: captured.watermark,
+    pageSize: options.pageSize,
+    signal: options.signal,
+    styles: options.styles,
+    title: options.title,
+    watermark: options.watermark,
   };
   const hasStyleOverride =
-    captured.styles !== undefined || captured.fontFamily !== undefined;
+    options.styles !== undefined || options.fontFamily !== undefined;
   const storedPs = resolveDocxPageSettingsForNodes(
     stored.children,
     readDocumentPageSettings(stored)
@@ -843,12 +750,12 @@ export const buildRetainedSourceDocx = async (options: {
     }
   });
   const hasLayoutOrStoryEdit =
-    !dequal(storedPs ?? null, basePs ?? null) ||
+    !deepEqual(storedPs ?? null, basePs ?? null) ||
     hasStoryRootChanges(stored.roots, lease.document.roots) ||
     hasStoryComment ||
     inkPassages.length > 0 ||
-    captured.lineNumbers !== undefined ||
-    captured.watermark !== undefined;
+    options.lineNumbers !== undefined ||
+    options.watermark !== undefined;
 
   if (
     lease.envelope &&
@@ -857,38 +764,46 @@ export const buildRetainedSourceDocx = async (options: {
     !hasStyleOverride &&
     !hasLayoutOrStoryEdit
   ) {
-    const sourcePackage = await readBoundedDocxPackage(
-      lease.blob,
-      lease.limits,
-      captured.signal
-    );
-    throwIfDocxAborted(captured.signal);
+    let sourcePackage: BoundedDocxPackage;
+    try {
+      sourcePackage = await readBoundedDocxPackage(
+        lease.blob,
+        lease.limits,
+        options.signal
+      );
+    } catch {
+      const entries = buildOoxmlEntries(compiled, ooxmlOpts);
+      const blob = await writeDocxPackage(entries, { signal: options.signal });
+      return { blob, diagnostics: [sourceUnavailableOverlayDiagnostic()] };
+    }
+    throwIfDocxAborted(options.signal);
     const built = buildOoxmlPackage(compiled, {
       ...ooxmlOpts,
       idSeeds: computeDocxIdSeeds(sourcePackage, lease.envelope),
       skipReviewPart: true,
     });
-    throwIfDocxAborted(captured.signal);
-    return preserveDocxSource(built.entries, lease, captured.signal, {
+    throwIfDocxAborted(options.signal);
+    return preserveDocxSource(built.entries, lease, options.signal, {
       built,
       compiled,
-      currentComments: capturedComments,
-      currentDocument: capturedDocument,
+      currentComments: comments,
+      currentDocument,
       dirtyRevisionAuthors,
       hasCommentsOption,
-      hasMarginsOption: captured.margins !== undefined,
-      hasPageNumberOption: Boolean(captured.pageNumber),
+      hasMarginsOption: options.margins !== undefined,
+      hasPageNumberOption: Boolean(options.pageNumber),
       hasPageSizeOrOrientationOption:
-        captured.pageSize !== undefined || captured.orientation !== undefined,
+        options.pageSize !== undefined || options.orientation !== undefined,
       hasStyleOverride,
-      projection: captured.projection,
+      projection: options.projection,
+      schema,
       sourcePackage,
     });
   }
   const entries = buildOoxmlEntries(compiled, ooxmlOpts);
-  throwIfDocxAborted(captured.signal);
-  return preserveDocxSource(entries, lease, captured.signal, {
-    projection: captured.projection,
+  throwIfDocxAborted(options.signal);
+  return preserveDocxSource(entries, lease, options.signal, {
+    projection: options.projection,
     skipHeaderFooterPreservation: hasLayoutOrStoryEdit,
   });
 };
@@ -899,9 +814,9 @@ const preserveDocxSource = async (
   signal?: AbortSignal,
   options?: {
     built?: BuiltOoxmlPackage;
-    compiled?: CompiledDocxDocument;
+    compiled?: DocxDoc;
     currentComments?: readonly DocxComment[];
-    currentDocument?: EditorDocumentValue;
+    currentDocument?: DocumentJSON;
     dirtyRevisionAuthors?: boolean;
     hasCommentsOption?: boolean;
     hasMarginsOption?: boolean;
@@ -909,6 +824,7 @@ const preserveDocxSource = async (
     hasPageSizeOrOrientationOption?: boolean;
     hasStyleOverride?: boolean;
     projection?: 'accepted' | 'proposed' | 'review';
+    schema?: EditorSchema;
     skipHeaderFooterPreservation?: boolean;
     sourcePackage?: BoundedDocxPackage;
   }
@@ -923,14 +839,24 @@ const preserveDocxSource = async (
       : generated instanceof Blob
         ? generated
         : writeDocxPackage(generated, { signal });
-  const [sourcePackage, generatedEntries] = await Promise.all([
-    options?.sourcePackage
-      ? Promise.resolve(options.sourcePackage)
-      : readBoundedDocxPackage(source.blob, source.limits, signal),
-    generated instanceof Blob
-      ? readRawZipEntries(generated, signal)
-      : Promise.resolve(new Map(generated)),
-  ]);
+  let sourcePackage: BoundedDocxPackage;
+  let generatedEntries: Map<string, Uint8Array>;
+  try {
+    [sourcePackage, generatedEntries] = await Promise.all([
+      options?.sourcePackage
+        ? Promise.resolve(options.sourcePackage)
+        : readBoundedDocxPackage(source.blob, source.limits, signal),
+      generated instanceof Blob
+        ? readRawZipEntries(generated, signal)
+        : Promise.resolve(new Map(generated)),
+    ]);
+  } catch {
+    if (signal?.aborted) throwIfDocxAborted(signal);
+    return {
+      blob: await fallbackBlob(),
+      diagnostics: [sourceUnavailableOverlayDiagnostic()],
+    };
+  }
   throwIfDocxAborted(signal);
 
   if (
@@ -938,6 +864,7 @@ const preserveDocxSource = async (
     options.compiled &&
     options.currentDocument &&
     options.projection &&
+    options.schema &&
     !options.hasStyleOverride
   ) {
     const patched = tryPatchDocxEnvelope(source, {
@@ -952,6 +879,7 @@ const preserveDocxSource = async (
       hasPageSizeOrOrientationOption:
         options.hasPageSizeOrOrientationOption ?? false,
       projection: options.projection,
+      schema: options.schema,
       sourcePackage,
     });
     if (patched) {

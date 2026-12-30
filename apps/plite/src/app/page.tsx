@@ -4,16 +4,17 @@ import { EXAMPLE_NAMES_AND_PATHS } from './examples/plite/plite-example-registry
 
 export default function HomePage() {
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-4 p-8">
-      <h1 className="text-2xl font-semibold">Plite browser routes</h1>
-      <ul className="grid gap-2">
+    <main style={{ margin: '0 auto', maxWidth: 768, padding: 32 }}>
+      <h1>Plite device host</h1>
+      <ul>
         {EXAMPLE_NAMES_AND_PATHS.map(([name, example]) => (
           <li key={example}>
-            <Link className="underline" href={`/examples/plite/${example}`}>
-              {name}
-            </Link>
+            <Link href={`/examples/plite/${example}`}>{name}</Link>
           </li>
         ))}
+        <li>
+          <Link href="/dev/sync-m3">Sync M3</Link>
+        </li>
       </ul>
     </main>
   );

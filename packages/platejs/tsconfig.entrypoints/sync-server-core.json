@@ -26,9 +26,6 @@
     },
     {
       "path": "./sync.json"
-    },
-    {
-      "path": "./sync-e2ee.json"
     }
   ]
 }

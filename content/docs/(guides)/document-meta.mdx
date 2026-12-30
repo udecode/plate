@@ -13,14 +13,14 @@ render their anchors through annotations.
 
 ## Value shape
 
-The full persisted value is `EditorDocumentValue`.
+The full persisted value is `DocumentJSON`.
 
 ```ts
-import type { Descendant } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
-type EditorDocumentValue = {
-  children: Descendant[];
-  roots?: Record<string, Descendant[]>;
+type DocumentJSON = {
+  children: NodeJSON[];
+  roots?: Record<string, NodeJSON[]>;
   meta?: Record<string, unknown>;
   records?: Record<string, Record<string, unknown>>;
 };
@@ -31,7 +31,7 @@ content roots, synced blocks, captions, and other editable regions owned by the
 same editor.
 
 `meta` stores local fields whose descriptors define a versioned `persist` codec.
-Plate encodes those fields in `valueGet(editor)` and validates their codec
+Plate encodes those fields in `valueOf(editor)` and validates their codec
 version when loading `initialValue`. Undeclared `meta` keys are kept as plain
 JSON, so application data without a state field belongs there too.
 
@@ -44,42 +44,35 @@ it as `{ children, meta: { title } }`. It also refuses a `meta` key named
 
 ## Save the document
 
-Read the full document value from `valueGet(editor)`.
+Read the full document value from `valueOf(editor)`.
 
 ```tsx
-import { type Editor, valueGet } from 'platejs';
+import { type Editor, valueOf } from 'platejs';
 
 export async function persistDocument(
   editor: Editor,
   saveDocument: (payload: string) => Promise<void>
 ) {
-  const documentValue = valueGet(editor);
+  const documentValue = valueOf(editor);
 
   await saveDocument(JSON.stringify(documentValue));
 }
 ```
 
-`EditorRoot` passes the full `EditorDocumentValue` to `onValueChange`, including changes to named roots and persistent metadata. Use `onCommit` when a consumer also needs commit tags, selection changes, or changed-field information.
+`EditorRoot` passes the full `DocumentJSON` to `onValueChange`, including changes to named roots and persistent metadata. Use `onCommit` when a consumer also needs commit tags, selection changes, or changed-field information.
 
 ```tsx
-import { valueGet } from 'platejs';
+import { hasEdits, valueOf } from 'platejs';
 import { EditorRoot, PlateView } from 'platejs/react';
 
-<EditorRoot
-  editor={editor}
-  onCommit={(commit) => {
-    if (!commit.changed.has("document") && commit.dirtyStateKeys.length === 0) {
-      return;
-    }
+editor.subscribe((receipt) => {
+  if (!hasEdits(receipt)) return;
+  localStorage.setItem('editor.document', JSON.stringify(valueOf(editor)));
+});
 
-    localStorage.setItem(
-      "editor.document",
-      JSON.stringify(valueGet(editor))
-    );
-  }}
->
+<EditorRoot editor={editor}>
   <PlateView />
-</EditorRoot>
+</EditorRoot>;
 ```
 
 ## Load the document
@@ -117,11 +110,11 @@ The document value does not embed its schema. Read the compiled identity when
 documents can move between schema deployments.
 
 ```ts
-import { valueGet } from 'platejs';
+import { valueOf } from 'platejs';
 
 const persisted = {
-  document: valueGet(editor),
-  schema: editor.state.schema.identity(),
+  document: valueOf(editor),
+  schemaId: editor.state.schema.id,
 };
 ```
 
@@ -138,73 +131,73 @@ batch. Application document storage owns its own envelope and migration policy.
 
 ## State fields
 
-Use `defineStateField` for document metadata and settings that belong to the
+Use `pluginStoreFacet` for document metadata and settings that belong to the
 editor model.
 
 ```tsx
-import { defineStateField } from "platejs";
+import { definePlugin, pluginStoreFacet, provide } from "platejs";
 
-const documentTitle = defineStateField({
+const DocumentTitlePlugin = definePlugin({
   key: "document.title",
-  collab: "shared",
-  history: "push",
-  initial: () => "Untitled",
-  persist: {
-    decode: (value) => {
-      if (typeof value !== "string") throw new Error("Expected a string title.");
-      return value;
-    },
-    encode: (value) => value,
-    version: 1,
-  },
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: "document.title",
+      initialState: (): { title: string } => ({ title: "Untitled" }),
+    }),
+  ],
 });
 ```
 
 Read and write state fields through the editor.
 
 ```tsx
-import { fieldGet } from "platejs";
+import { getPluginStore, recordSet } from "platejs";
 
-const title = fieldGet(editor, documentTitle);
+const title = getPluginStore(editor, DocumentTitlePlugin).get("title");
 
 editor.update((tx) => {
-  tx.setField(documentTitle, "Q3 Launch Brief");
+  recordSet(tx, "meta", "document.title", { title: "Q3 Launch Brief" });
 });
 ```
 
-In React, use `useStateFieldValue` and `useSetStateField` for UI controls.
+In React, use `usePluginStore` and `getPluginStore` for UI controls.
 
 ```tsx
-import { useSetStateField, useStateFieldValue } from 'platejs/react';
+import { getPluginStore } from 'platejs';
+import { useEditor, usePluginStore } from 'platejs/react';
 
 export function DocumentTitleInput() {
-  const title = useStateFieldValue(documentTitle);
-  const setTitle = useSetStateField(documentTitle);
+  const editor = useEditor();
+  const title = usePluginStore(DocumentTitlePlugin, 'title');
 
   return (
-    <input value={title} onChange={(event) => setTitle(event.target.value)} />
+    <input
+      value={title}
+      onChange={(event) =>
+        getPluginStore(editor, DocumentTitlePlugin).set(
+          'title',
+          event.target.value
+        )
+      }
+    />
   );
 }
 ```
 
-The setter accepts the same typed update policy as its editor. It always adds
-Plate React's selection-preservation tags, so an external input can control
-history without stealing focus from itself.
+Write through `getPluginStore` from external controls without stealing editor focus:
 
 ```tsx
-import { useSetStateField } from 'platejs/react';
+import { getPluginStore } from 'platejs';
+import { useEditor } from 'platejs/react';
 
 export function ImportTitleButton() {
-  const setTitle = useSetStateField(documentTitle);
+  const editor = useEditor();
 
   return (
     <button
       type="button"
       onClick={() =>
-        setTitle('Imported title', {
-          history: 'skip',
-          tags: 'import',
-        })
+        getPluginStore(editor, DocumentTitlePlugin).set('title', 'Imported title')
       }
     >
       Import title
@@ -219,14 +212,18 @@ should persist with the document.
 
 ## Persistent and local fields
 
-Omit `persist` for local runtime fields. Plate keeps the value available
-through `fieldGet(editor, field)` and omits it from `valueGet(editor)`.
+Omit document records for local runtime fields. Plate keeps the value available
+through `getPluginStore(editor, plugin)` and omits it from `valueOf(editor)`.
 
 ```tsx
-const sidePanel = defineStateField({
+const SidePanelPlugin = definePlugin({
   key: "ui.side-panel",
-  history: "ignore",
-  initial: () => "closed",
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: "ui.side-panel",
+      initialState: (): { status: "open" | "closed" } => ({ status: "closed" }),
+    }),
+  ],
 });
 ```
 
@@ -234,24 +231,19 @@ Use this for view-only UI state, temporary panels, local drafts, or caches.
 
 ## Collaboration
 
-Shared fields (`collab: "shared"`) store their canonical value in
-`records["shared-state"]` and sync through `platejs/sync` using atomic register
-steps. Concurrent writes converge in room order, and undo guards its write
-identity so one peer's undo never overwrites another peer's newer value.
+Shared document metadata lives in `records` and syncs through `platejs/sync` using atomic record steps:
 
 ```tsx
-import { lastCommitGet } from 'platejs';
+import { recordSet } from 'platejs';
 
-editor.update((tx) => {
-  tx.setField(documentTitle, "Remote Q2 Brief");
+const receipt = editor.update((tx) => {
+  recordSet(tx, 'meta', 'document.title', { title: 'Remote Q2 Brief' });
 });
-
-const commit = lastCommitGet(editor);
 ```
 
 Every shared field change lists its key in `commit.dirtyStateKeys`, including
-writes from `tx.setField`, `valueReplace`, history undo/redo, and remote
-sync updates. Values read from `fieldGet` are isolated from live editor state,
+writes from `tx.setField`, `rootsReplace`, history undo/redo, and remote
+sync updates. Values read from `getPluginStore` are isolated from live editor state,
 so mutating a returned `Date`, `Map`, `Set`, or typed array never corrupts the
 editor.
 

@@ -1,6 +1,2 @@
-import type { renderInitialEditableHtml as serverRenderInitialEditableHtml } from './server-markup';
-
-/** Browser builds mount synchronously via `mountEditor`, so initial SSR HTML is skipped. */
-export const renderInitialEditableHtml:
-  | typeof serverRenderInitialEditableHtml
-  | null = null;
+/** The view draws the content in a browser. React keeps the HTML of the server as long as it gets some here. */
+export const markupOf = (..._: readonly unknown[]): string => '';

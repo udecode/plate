@@ -1,6 +1,11 @@
 'use client';
 
-import { createEditor, type EditorDocumentValue, type Value } from 'platejs';
+import {
+  createEditor,
+  type DocumentJSON,
+  LinkPlugin,
+  type NodeJSON,
+} from 'platejs';
 import {
   createPlateDocProjection,
   createWorkspace,
@@ -15,7 +20,7 @@ import {
   toSyncedRootKey,
 } from 'platejs/labs/workspace';
 import { WorkspaceProvider } from 'platejs/labs/workspace/react';
-import { EditorRoot, LinkPlugin, nodeView } from 'platejs/react';
+import { EditorRoot, nodeView } from 'platejs/react';
 import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -49,7 +54,6 @@ const DEMO_PLUGINS = [
   }),
   nodeView({
     component: WorkspaceDocLinkElement,
-    hydrate: 'eager',
     type: LinkPlugin.key,
   }),
   ...SyncedBlockKit,
@@ -63,7 +67,7 @@ const SHARED_BLOCKS: ReadonlyArray<
   ['launch-tracker', 'block'],
 ];
 
-const buildSharedRoots = (): Record<string, Value> => ({
+const buildSharedRoots = (): Record<string, readonly NodeJSON[]> => ({
   [toSyncedRootKey('launch-gate')]: [
     {
       children: [
@@ -93,7 +97,7 @@ const buildSharedRoots = (): Record<string, Value> => ({
       quorum: 3,
       title: 'Q4 Release Window Vote',
     })
-  ) as unknown as Value,
+  ) as unknown as readonly NodeJSON[],
   [toSyncedRootKey('launch-tracker')]: buildComponentStateRoot(
     'status_tracker',
     createStatusTrackerData({
@@ -112,14 +116,14 @@ const buildSharedRoots = (): Record<string, Value> => ({
       })),
       title: 'Launch Milestone Tracker',
     })
-  ) as unknown as Value,
+  ) as unknown as readonly NodeJSON[],
 });
 
 const buildDocValue = (
   lead: string,
   note: string,
   role: 'embed' | 'source'
-): EditorDocumentValue => ({
+): DocumentJSON => ({
   children: [
     {
       children: [

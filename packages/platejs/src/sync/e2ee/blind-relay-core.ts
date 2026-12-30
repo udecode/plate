@@ -1,573 +1,305 @@
-import { createAsyncQueue } from './crypto';
-import {
-  type EncryptedEnvelope,
-  type EnvelopeAuditMetadata,
-  isValidRelayBaseVersionAnchor,
-  type KeyEpochRecord,
-  type StorageAdapter,
-  verifyEnvelopeAuthAndAccess,
-  verifyKeyEpochGraph,
-} from './e2ee';
-import {
-  cloneValue,
-  decodeUtf8,
-  sameValue,
-  UTF8_ENCODER,
-  utf8ByteLength,
-} from './utf8';
+import { isEnvelope, verifyEnvelope } from './envelopes';
+import { verifyKeyEpochGraph } from './epochs';
+import type {
+  BlindRelayEpochResult,
+  BlindRelayEvent,
+  BlindRelayLog,
+  BlindRelayPublishResult,
+  BlindRelayScope,
+  EncryptedEnvelope,
+  KeyEpochId,
+  KeyEpochRecord,
+  RelayCall,
+  RelayPage,
+  RelayRecord,
+  VerifiedKeyEpochGraph,
+} from './types';
+import { createAsyncQueue, sameValue, utf8ByteLength } from './utf8';
 
-const DEFAULT_MAX_BYTES = 1024 * 1024;
-const PREFIX = 'blind-relay';
-const KINDS = new Set([
-  'blob',
-  'inc',
-  'shallow',
-  'snap',
-  'snap-chunk',
-  'snap-manifest',
-]);
-const ENV_KEYS = [
-  'ciphertext',
-  'docId',
-  'epochId',
-  'iv',
-  'salt',
-  'sig',
-  'spaceId',
-  'writerDeviceId',
-] as const;
+type Awaitable<T> = T | Promise<T>;
+/** What a relay keeps about a document. `snapshots` has the numbers that the snapshots go up to. */
+export type RelayList = 'envelopes' | 'epochs' | 'snapshots';
+/** Lists of texts, numbered from 1 on without gaps. */
+export interface RelayStore {
+  /** Adds a text under the next number, together with its name if it has one. It throws when that number is taken. */
+  append(
+    list: RelayList,
+    number: number,
+    text: string,
+    name?: string
+  ): Awaitable<void>;
+  /** The number that a name was added with, or null. It stays known when its text is dropped. */
+  find(list: RelayList, name: string): Awaitable<number | null>;
+  /** Removes everything up to a number. */
+  drop(list: RelayList, to: number): Awaitable<void>;
+  /** The numbers of the oldest and the newest text. The first is one more than the last in an empty list. */
+  ends(list: RelayList): Awaitable<readonly [first: number, last: number]>;
+  /** The texts after a number, in order, until they take about so many bytes. One at least, if there is one. */
+  read(
+    list: RelayList,
+    after: number,
+    bytes: number
+  ): Awaitable<ReadonlyArray<readonly [number: number, text: string]>>;
+}
+/** Size, retention, and trusted-genesis options for a blind relay document log. */
+export interface BlindRelayOptions {
+  /** The largest envelope or epoch, in bytes. */
+  readonly maxBytes?: number | undefined;
+  /**
+   * Drops what lies before the last snapshot but one. A relay cannot read a snapshot, so every device that can write
+   * can then make the relay forget the past.
+   */
+  readonly trim?: boolean | undefined;
+  /** The first epoch of the key. Without it the first one that comes in counts. The devices check it either way. */
+  readonly trustedGenesisEpochId?: KeyEpochId | undefined;
+}
 
-export const pad12 = (n: number): string => String(n).padStart(12, '0');
-export const parseTailIndex = (key: readonly string[]): number => {
-  const n = Number.parseInt(key.at(-1) ?? '', 10);
-  return Number.isSafeInteger(n) && n > 0 ? n : 0;
-};
+const MAX_BYTES = 1024 * 1024;
+const PAGE_BYTES = 900 * 1024;
 
-type SeqEnv = Readonly<{ envelope: EncryptedEnvelope; seq: number }>;
-
-function paginate<T>(
-  items: readonly T[],
-  afterSeq: number,
-  limit: number | undefined,
-  getSeq: (item: T) => number,
-  getEnv: (item: T) => EncryptedEnvelope
-): Readonly<{ envelopes: readonly SeqEnv[]; hasMore: boolean }> {
-  const envelopes: SeqEnv[] = [];
-  for (const item of items) {
-    const seq = getSeq(item);
-    if (seq <= afterSeq) continue;
-    if (limit !== undefined && envelopes.length >= limit) {
-      return { envelopes, hasMore: true };
-    }
-    envelopes.push({ envelope: getEnv(item), seq });
+/** Creates an in-memory RelayStore for local testing or ephemeral blind relays. */
+export function memoryRelayStore(): RelayStore {
+  interface List {
+    first: number;
+    readonly texts: string[];
+    readonly names: Map<string, number>;
   }
-  return { envelopes, hasMore: false };
-}
-
-export interface BlindRelayStore {
-  readonly appendEnvelope: (
-    scope: string,
-    env: EncryptedEnvelope,
-    raw: string
-  ) => Promise<number>;
-  readonly appendEpoch: (
-    scope: string,
-    rec: KeyEpochRecord,
-    raw: string
-  ) => Promise<void>;
-  readonly readEnvelopes: (
-    scope: string,
-    afterSeq: number,
-    limit?: number
-  ) => Promise<Readonly<{ envelopes: readonly SeqEnv[]; hasMore: boolean }>>;
-  readonly readEpochs: (scope: string) => Promise<KeyEpochRecord[]>;
-}
-
-export function createMemoryRelayStore(): BlindRelayStore {
-  const scopes = new Map<
-    string,
-    { envelopes: SeqEnv[]; epochs: KeyEpochRecord[]; seq: number }
-  >();
-  const get = (k: string) => {
-    let s = scopes.get(k);
-    if (!s) {
-      s = { envelopes: [], epochs: [], seq: 0 };
-      scopes.set(k, s);
-    }
-    return s;
+  const lists = new Map<RelayList, List>();
+  const at = (name: RelayList): List => {
+    const list = lists.get(name) ?? { first: 1, texts: [], names: new Map() };
+    lists.set(name, list);
+    return list;
   };
   return {
-    appendEnvelope: (k, env) => {
-      const s = get(k);
-      s.envelopes.push({ envelope: cloneValue(env), seq: (s.seq += 1) });
-      return Promise.resolve(s.seq);
+    append: (list, number, text, name) => {
+      const { texts, names } = at(list);
+      texts.push(text);
+      if (name !== undefined) names.set(name, number);
     },
-    appendEpoch: (k, rec) => {
-      get(k).epochs.push(cloneValue(rec));
-      return Promise.resolve();
+    find: (list, name) => at(list).names.get(name) ?? null,
+    drop: (name, to) => {
+      const list = at(name);
+      list.texts.splice(0, to - list.first + 1);
+      list.first = to + 1;
     },
-    readEnvelopes: (k, after, lim) => {
-      const s = scopes.get(k);
-      return Promise.resolve(
-        s
-          ? paginate(
-              s.envelopes,
-              after,
-              lim,
-              (i) => i.seq,
-              (i) => cloneValue(i.envelope)
-            )
-          : { envelopes: [], hasMore: false }
-      );
+    ends: (name) => {
+      const { first, texts } = at(name);
+      return [first, first + texts.length - 1];
     },
-    readEpochs: (k) =>
-      Promise.resolve((scopes.get(k)?.epochs ?? []).map(cloneValue)),
-  };
-}
-
-export function createStorageAdapterRelayStore(
-  adapter: StorageAdapter
-): BlindRelayStore {
-  const cache = new Map<string, number>();
-  const readSorted = async (k: string, kind: 'envelopes' | 'epochs') =>
-    [...(await adapter.loadRange([PREFIX, k, kind]))].sort(
-      (a, b) => parseTailIndex(a.key) - parseTailIndex(b.key)
-    );
-  const append = async (
-    k: string,
-    kind: 'envelopes' | 'epochs',
-    raw: string
-  ): Promise<number> => {
-    const bytes = UTF8_ENCODER.encode(raw);
-    const ck = `${kind}:${k}`;
-    for (let i = 0; i < 8; i += 1) {
-      let last = cache.get(ck);
-      if (last === undefined) {
-        last = 0;
-        for (const c of await adapter.loadRange([PREFIX, k, kind])) {
-          const idx = parseTailIndex(c.key);
-          if (idx > last) last = idx;
-        }
+    read: (name, after, bytes) => {
+      const { first, texts } = at(name);
+      const found: Array<readonly [number, string]> = [];
+      let size = 0;
+      for (let i = Math.max(0, after + 1 - first); i < texts.length; i += 1) {
+        const text = texts[i] ?? '';
+        size += text.length;
+        if (found.length && size > bytes) break;
+        found.push([first + i, text]);
       }
-      const next = last + 1;
-      try {
-        await adapter.save([PREFIX, k, kind, pad12(next)], bytes);
-        cache.set(ck, next);
-        return next;
-      } catch (error) {
-        const m = error instanceof Error ? error.message : String(error);
-        if (
-          i < 7 &&
-          (m.includes('refuses overwriting') || m.includes('UNIQUE'))
-        ) {
-          cache.delete(ck);
-          continue;
-        }
-        throw error;
-      }
-    }
-    throw new Error('Relay sequence retry exhausted');
-  };
-
-  return {
-    appendEnvelope: (k, _e, raw) => append(k, 'envelopes', raw),
-    appendEpoch: async (k, _r, raw) => {
-      await append(k, 'epochs', raw);
-    },
-    readEnvelopes: async (k, after, lim) =>
-      paginate(
-        await readSorted(k, 'envelopes'),
-        after,
-        lim,
-        (c) => parseTailIndex(c.key),
-        (c) => JSON.parse(decodeUtf8(c.data)) as EncryptedEnvelope
-      ),
-    readEpochs: async (k) => {
-      const rows = await readSorted(k, 'epochs');
-      return rows.map((c) => JSON.parse(decodeUtf8(c.data)) as KeyEpochRecord);
+      return found;
     },
   };
 }
 
-class BlindRelayError extends Error {
-  readonly headEpochIds?: readonly string[];
-  readonly reason: string;
+interface Known {
+  readonly epochs: readonly KeyEpochRecord[];
+  readonly graph: VerifiedKeyEpochGraph | null;
+}
+const refuse = <Reason extends string>(reason: Reason, message: string) =>
+  ({ message, ok: false, reason }) as const;
+
+/** Orders the sealed envelopes of one document. It checks who may write, and cannot read what they write. */
+export class RelayDocument implements BlindRelayLog {
+  readonly #scope: BlindRelayScope;
+  readonly #store: RelayStore;
+  readonly #options: BlindRelayOptions;
+  readonly #emit: (event: BlindRelayEvent) => void;
+  /** One thing at a time, so that everybody hears of the envelopes in their order. */
+  readonly #run = createAsyncQueue();
+  #known: Known | null = null;
 
   constructor(
-    message: string,
-    reason: string,
-    headEpochIds?: readonly string[]
+    scope: BlindRelayScope,
+    store: RelayStore,
+    emit: (event: BlindRelayEvent) => void,
+    options: BlindRelayOptions = {}
   ) {
-    super(message);
-    this.name = 'BlindRelayError';
-    this.reason = reason;
-    this.headEpochIds = headEpochIds;
-  }
-}
-
-export function mapRelayErrorToFailure<TReason extends string>(
-  error: unknown,
-  isUnauthorized?: (err: unknown) => boolean
-): Readonly<{
-  headEpochIds?: readonly string[];
-  message: string;
-  ok: false;
-  reason: TReason;
-}> {
-  if (error instanceof BlindRelayError) {
-    return {
-      ...(error.headEpochIds ? { headEpochIds: error.headEpochIds } : {}),
-      message: error.message,
-      ok: false,
-      reason: error.reason as TReason,
-    };
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  const reason = isUnauthorized?.(error)
-    ? 'unauthorized'
-    : error instanceof RangeError
-      ? 'size'
-      : message.includes('unauthorized') || message.includes('denied')
-        ? 'unauthorized'
-        : 'invalid-epoch-chain';
-  return { message, ok: false, reason: reason as TReason };
-}
-
-function isValidEnvShape(v: unknown): v is EncryptedEnvelope {
-  if (typeof v !== 'object' || v === null) return false;
-  const r = v as Record<string, unknown>;
-  const ne = (x: unknown) => typeof x === 'string' && x.length > 0;
-  return (
-    (r.version === 1 || r.version === 2) &&
-    r.algorithm === 'aes-256-gcm+hkdf+ed25519' &&
-    typeof r.kind === 'string' &&
-    KINDS.has(r.kind) &&
-    ENV_KEYS.every((k) => ne(r[k])) &&
-    (r.baseAnchor === undefined ||
-      isValidRelayBaseVersionAnchor(r.baseAnchor)) &&
-    (r.version !== 2 || (ne(r.dekId) && ne(r.retentionBucket)))
-  );
-}
-
-const cap = (raw: number | undefined, fb: number, min: number) =>
-  raw !== undefined && Number.isFinite(raw)
-    ? Math.max(min, Math.floor(raw))
-    : fb;
-
-const verifyOrThrow = async (
-  records: readonly KeyEpochRecord[],
-  docId: string,
-  spaceId: string,
-  trustedGenesisEpochId: string
-) => {
-  const v = await verifyKeyEpochGraph(records, {
-    docId,
-    spaceId,
-    trustedGenesisEpochId,
-  });
-  if (!v.ok) throw new BlindRelayError(v.message, 'invalid-epoch-chain');
-  return v;
-};
-
-export interface BlindRelayCoreConfig {
-  readonly allowBootstrapGenesis?: boolean;
-  readonly docId?: string;
-  readonly maxConcurrentHeads?: number;
-  readonly maxEnvelopeBytes?: number;
-  readonly maxEpochBytes?: number;
-  readonly maxPageLimit?: number;
-  readonly maxStaleEpochLag?: number;
-  readonly spaceId?: string;
-  readonly store: BlindRelayStore;
-  readonly trustedGenesisEpochId?: string;
-}
-
-export class BlindRelayCore {
-  readonly maxEnvelopeBytes: number;
-  readonly maxEpochBytes: number;
-  readonly maxPageLimit: number;
-
-  readonly #boot: boolean;
-  readonly #boundDoc?: string;
-  readonly #boundSpace?: string;
-  readonly #gen?: string;
-  readonly #maxH?: number;
-  readonly #maxLag?: number;
-  readonly #q = new Map<
-    string,
-    { n: number; run: ReturnType<typeof createAsyncQueue> }
-  >();
-  readonly #store: BlindRelayStore;
-
-  constructor(cfg: BlindRelayCoreConfig) {
-    const {
-      allowBootstrapGenesis,
-      docId,
-      maxConcurrentHeads: mh,
-      maxEnvelopeBytes: me,
-      maxEpochBytes: mk,
-      maxPageLimit: mp,
-      maxStaleEpochLag: ml,
-      spaceId,
-      store,
-      trustedGenesisEpochId: tg,
-    } = cfg;
+    this.#scope = scope;
     this.#store = store;
-    this.#boundDoc = docId;
-    this.#boundSpace = spaceId;
-    this.#gen = tg;
-    this.#boot = allowBootstrapGenesis ?? tg === undefined;
-    this.#maxH =
-      mh !== undefined && Number.isFinite(mh)
-        ? Math.max(1, Math.floor(mh))
-        : undefined;
-    this.#maxLag =
-      ml !== undefined && Number.isFinite(ml)
-        ? Math.max(0, Math.floor(ml))
-        : undefined;
-    this.maxEnvelopeBytes = cap(me, DEFAULT_MAX_BYTES, 1);
-    this.maxEpochBytes = cap(mk, DEFAULT_MAX_BYTES, 1);
-    this.maxPageLimit = cap(mp, 500, 1);
+    this.#emit = emit;
+    this.#options = options;
   }
-
-  #assertBoundScope(spaceId: unknown, docId: unknown): void {
-    if (
-      (this.#boundSpace !== undefined && spaceId !== this.#boundSpace) ||
-      (this.#boundDoc !== undefined && docId !== this.#boundDoc)
-    ) {
-      throw new BlindRelayError('Scope unauthorized', 'unauthorized');
-    }
-  }
-
-  enqueue<T>(scope: string, fn: () => Promise<T>): Promise<T> {
-    let e = this.#q.get(scope);
-    if (!e) {
-      e = { n: 0, run: createAsyncQueue() };
-      this.#q.set(scope, e);
-    }
-    e.n += 1;
-    return e.run(async () => {
-      try {
-        return await fn();
-      } finally {
-        e.n -= 1;
-        if (e.n === 0 && this.#q.get(scope) === e) this.#q.delete(scope);
-      }
+  async #verify(epochs: readonly KeyEpochRecord[]) {
+    const first = epochs.find((epoch) => !epoch.parentEpochIds?.length);
+    const { trustedGenesisEpochId = first?.epochId ?? '' } = this.#options;
+    return verifyKeyEpochGraph(epochs, {
+      ...this.#scope,
+      trustedGenesisEpochId,
     });
   }
-
-  async appendEnvelopeUnqueued(
-    scope: string,
-    env: EncryptedEnvelope
-  ): Promise<
-    Readonly<{
-      audit: EnvelopeAuditMetadata;
-      envelope: EncryptedEnvelope;
-      seq: number;
-    }>
-  > {
-    if (
-      typeof env === 'object' &&
-      env !== null &&
-      'version' in env &&
-      (env as { version?: unknown }).version !== 1 &&
-      (env as { version?: unknown }).version !== 2
-    ) {
-      throw new BlindRelayError('Unsupported version', 'unsupported-version');
-    }
-    if (!isValidEnvShape(env)) throw new TypeError('Malformed envelope');
-    const raw = JSON.stringify(env);
-    if (utf8ByteLength(raw) > this.maxEnvelopeBytes) {
-      throw new RangeError('Envelope too large');
-    }
-    this.#assertBoundScope(env.spaceId, env.docId);
-
-    const epochs = await this.#store.readEpochs(scope);
-    const gen =
-      this.#gen !== undefined
-        ? epochs.find((e) => e.epochId === this.#gen)
-        : epochs.find((e) => !e.parentEpochIds.length);
-    if (!gen) {
-      throw new BlindRelayError('Missing genesis', 'invalid-epoch-chain');
-    }
-    if (env.spaceId !== gen.spaceId || env.docId !== gen.docId) {
-      throw new BlindRelayError('Scope unauthorized', 'unauthorized');
-    }
-
-    const v = await verifyOrThrow(epochs, gen.docId, gen.spaceId, gen.epochId);
-    const auth = await verifyEnvelopeAuthAndAccess(env, v, 'invalid-signature');
-    if (!auth[0]) throw new BlindRelayError(auth[2], auth[1], auth[3]);
-    const [, access, targetEp] = auth;
-
-    const conv = new Set(v.convergedMembers.map((m) => m.deviceId));
-    const tMem = v.membersByEpochId.get(targetEp.epochId) ?? [];
-    if (
-      access.cutoffRequired ||
-      tMem.some((m) => !conv.has(m.deviceId)) ||
-      (this.#maxLag !== undefined && access.audit.epochLag > this.#maxLag)
-    ) {
-      throw new BlindRelayError(
-        'Stale or revoked epoch',
-        'stale-epoch',
-        access.audit.headEpochIds
-      );
-    }
-
-    const stored = cloneValue(env);
-    const seq = await this.#store.appendEnvelope(scope, stored, raw);
-    return {
-      audit: access.audit,
-      ...(stored.baseAnchor
-        ? { baseAnchor: cloneValue(stored.baseAnchor) }
-        : {}),
-      envelope: stored,
+  async #epochs(): Promise<Known> {
+    if (this.#known) return this.#known;
+    const texts = await this.#store.read('epochs', 0, Number.POSITIVE_INFINITY);
+    const epochs = texts.map(([, text]) => JSON.parse(text) as KeyEpochRecord);
+    const graph = epochs.length ? await this.#verify(epochs) : null;
+    if (graph && !graph.ok) throw new Error(graph.message);
+    this.#known = { epochs, graph };
+    return this.#known;
+  }
+  /** The number that the newest snapshot goes up to. */
+  async #snapshot(): Promise<number> {
+    const [, last] = await this.#store.ends('snapshots');
+    const [newest] = last
+      ? await this.#store.read('snapshots', last - 1, 1)
+      : [];
+    return Number(newest?.[1] ?? 0);
+  }
+  async #read(after: number, bytes: number): Promise<RelayRecord[]> {
+    const texts = await this.#store.read('envelopes', after, bytes);
+    return texts.map(([seq, text]) => ({
+      envelope: JSON.parse(text) as EncryptedEnvelope,
       seq,
-    };
+    }));
+  }
+  #isTooLarge(text: string): boolean {
+    return utf8ByteLength(text) > (this.#options.maxBytes ?? MAX_BYTES);
   }
 
-  appendEnvelopeWithAudit(scope: string, env: EncryptedEnvelope) {
-    return this.enqueue(scope, () => this.appendEnvelopeUnqueued(scope, env));
-  }
-
-  async appendEpochUnqueued(
-    scope: string,
-    ep: KeyEpochRecord
-  ): Promise<
-    Readonly<{
-      epoch: KeyEpochRecord;
-      hasConcurrentHeads: boolean;
-      headEpochIds: readonly string[];
-      inserted: boolean;
-    }>
-  > {
-    if (!ep || typeof ep !== 'object') throw new TypeError('Malformed epoch');
-    const raw = JSON.stringify(ep);
-    if (utf8ByteLength(raw) > this.maxEpochBytes) {
-      throw new RangeError('Epoch too large');
-    }
-    if (
-      typeof ep.spaceId === 'string' &&
-      ep.spaceId.length > 0 &&
-      typeof ep.docId === 'string' &&
-      ep.docId.length > 0
-    ) {
-      this.#assertBoundScope(ep.spaceId, ep.docId);
-    }
-
-    const existing = await this.#store.readEpochs(scope);
-    const existingGen = existing.find((e) => !e.parentEpochIds.length)?.epochId;
-    const same = existing.find((e) => e.epochId === ep.epochId);
-    if (same) {
-      if (!sameValue(same, ep)) {
-        throw new BlindRelayError('Conflicting epoch', 'epoch-conflict');
-      }
-      const g = this.#gen ?? existingGen;
-      if (!g) {
-        throw new BlindRelayError('Missing genesis', 'invalid-epoch-chain');
-      }
-      const v = await verifyOrThrow(existing, same.docId, same.spaceId, g);
-      return {
-        epoch: same,
-        hasConcurrentHeads: v.hasConcurrentHeads,
-        headEpochIds: v.heads.map((h) => h.epochId),
-        inserted: false,
-      };
-    }
-
-    if (ep.depth === 0 && existing.length > 0) {
-      throw new BlindRelayError('Conflicting genesis', 'epoch-conflict');
-    }
-    const expGen =
-      this.#gen ??
-      existingGen ??
-      (this.#boot &&
-      !existing.length &&
-      ep.depth === 0 &&
-      Array.isArray(ep.parentEpochIds) &&
-      !ep.parentEpochIds.length
-        ? ep.epochId
-        : undefined);
-    if (!expGen) {
-      throw new BlindRelayError('Unanchored genesis', 'invalid-epoch-chain');
-    }
-
-    const v = await verifyOrThrow(
-      [...existing, ep],
-      ep.docId,
-      ep.spaceId,
-      expGen
-    );
-    const headEpochIds = v.heads.map((h) => h.epochId);
-    if (this.#maxH !== undefined && headEpochIds.length > this.#maxH) {
-      throw new BlindRelayError(
-        'Too many heads',
-        'too-many-heads',
-        headEpochIds
-      );
-    }
-
-    const stored = cloneValue(ep);
-    await this.#store.appendEpoch(scope, stored, raw);
-    return {
-      epoch: stored,
-      hasConcurrentHeads: v.hasConcurrentHeads,
-      headEpochIds,
-      inserted: true,
-    };
-  }
-
-  appendEpochWithResult(scope: string, ep: KeyEpochRecord) {
-    return this.enqueue(scope, () => this.appendEpochUnqueued(scope, ep));
-  }
-
-  getEpochs(scope: string): Promise<readonly KeyEpochRecord[]> {
-    return this.enqueue(scope, () => this.#store.readEpochs(scope));
-  }
-
-  listEnvelopes(
-    scope: string,
-    opts: Readonly<{
-      cursor?: string;
-      limit?: number;
-      maxResponseBytes?: number;
-    }> = {}
-  ): Promise<
-    Readonly<{
-      envelopes: ReadonlyArray<
-        Readonly<{ envelope: EncryptedEnvelope; id: string }>
-      >;
-      nextCursor: string | null;
-    }>
-  > {
-    const start = Math.max(0, Number.parseInt(opts.cursor ?? '0', 10) || 0);
-    const lim = Math.min(this.maxPageLimit, cap(opts.limit, 100, 1));
-    const maxB = opts.maxResponseBytes;
-    const capB =
-      maxB && Number.isFinite(maxB) && maxB > 0 ? Math.floor(maxB) : undefined;
-
-    return this.enqueue(scope, async () => {
-      const page = await this.#store.readEnvelopes(scope, start, lim);
-      const out: Array<Readonly<{ envelope: EncryptedEnvelope; id: string }>> =
-        [];
-      let used = 0;
-      let trunc = false;
-      let last = start;
-      for (const item of page.envelopes) {
-        if (capB !== undefined) {
-          const b = utf8ByteLength(JSON.stringify(item.envelope));
-          if (out.length && used + b > capB) {
-            trunc = true;
-            break;
-          }
-          used += b;
-        }
-        out.push({ envelope: item.envelope, id: `env-${item.seq}` });
-        last = item.seq;
-      }
-      return {
-        envelopes: out,
-        nextCursor: (page.hasMore || trunc) && out.length ? String(last) : null,
-      };
+  epochs(): Promise<readonly KeyEpochRecord[]> {
+    return this.#run(async () => {
+      const { epochs } = await this.#epochs();
+      return epochs;
     });
   }
+  envelopes(asked?: number): Promise<RelayPage> {
+    return this.#run(async () => {
+      const [first, last] = await this.#store.ends('envelopes');
+      const after =
+        asked === undefined || asked < first - 1
+          ? await this.#snapshot()
+          : asked;
+      return { after, last, records: await this.#read(after, PAGE_BYTES) };
+    });
+  }
+  publish(envelope: EncryptedEnvelope): Promise<BlindRelayPublishResult> {
+    return this.#run(() => this.#publish(envelope));
+  }
+  async #publish(
+    envelope: EncryptedEnvelope
+  ): Promise<BlindRelayPublishResult> {
+    if (!isEnvelope(envelope)) return refuse('malformed', 'Not an envelope');
+    const text = JSON.stringify(envelope);
+    if (this.#isTooLarge(text)) return refuse('size', 'Envelope too large');
+    const { docId, spaceId } = this.#scope;
+    if (envelope.docId !== docId || envelope.spaceId !== spaceId) {
+      return refuse('unauthorized', 'Another document');
+    }
+    const { graph } = await this.#epochs();
+    if (!graph) return refuse('key-pending', 'No key epoch yet');
+    const checked = await verifyEnvelope(envelope, graph);
+    if (!checked.ok) return refuse(checked.reason, 'Envelope refused');
+    const { base, kind, sig } = envelope;
+    // The signature stands for everything in an envelope. A device that got no answer sends the same one again.
+    const known =
+      kind === 'signal' ? null : await this.#store.find('envelopes', sig);
+    if (known !== null) {
+      // The relay can have stopped between the two writes of a snapshot.
+      if (kind === 'snap' && base) await this.#mark(base.revision);
+      return { ok: true, seq: known };
+    }
+    if (graph.safeWriteHead?.epochId !== envelope.epochId) {
+      return refuse('stale-epoch', 'There is a newer key');
+    }
+    const [, last] = await this.#store.ends('envelopes');
+    if (kind === 'signal') {
+      this.#emit({ envelope, type: 'signal' });
+      return { ok: true, seq: last };
+    }
+    if (base ? base.revision > last : kind === 'snap') {
+      return refuse('malformed', 'Built on a log that nobody has seen');
+    }
+    const seq = last + 1;
+    await this.#store.append('envelopes', seq, text, sig);
+    if (kind === 'snap' && base) await this.#mark(base.revision);
+    this.#emit({ record: { envelope, seq }, type: 'envelope' });
+    return { ok: true, seq };
+  }
+  async #mark(revision: number): Promise<void> {
+    const before = await this.#snapshot();
+    if (revision <= before) return;
+    const [, last] = await this.#store.ends('snapshots');
+    await this.#store.append('snapshots', last + 1, String(revision));
+    if (this.#options.trim) await this.#store.drop('envelopes', before);
+  }
+  publishEpoch(record: KeyEpochRecord): Promise<BlindRelayEpochResult> {
+    return this.#run(() => this.#publishEpoch(record));
+  }
+  async #publishEpoch(record: KeyEpochRecord): Promise<BlindRelayEpochResult> {
+    const text = JSON.stringify(record) ?? '';
+    if (this.#isTooLarge(text)) return refuse('size', 'Epoch too large');
+    const { epochs } = await this.#epochs();
+    const [, last] = await this.#store.ends('envelopes');
+    const same = epochs.find(({ epochId }) => epochId === record?.epochId);
+    if (same) {
+      return sameValue(same, record)
+        ? { last, ok: true }
+        : refuse('epoch-conflict', 'Another epoch has this id');
+    }
+    if (epochs.length && !record?.parentEpochIds?.length) {
+      return refuse('epoch-conflict', 'The key has its first epoch already');
+    }
+    const next = [...epochs, record];
+    const graph = await this.#verify(next);
+    if (!graph.ok) return refuse('invalid-epoch-chain', graph.message);
+    if (!graph.safeWriteHead) {
+      return refuse('stale-heads', 'Another epoch came first');
+    }
+    if (await this.#hasLate(record)) {
+      return refuse('stale-heads', 'A device wrote after its last number');
+    }
+    await this.#store.append('epochs', next.length, text);
+    this.#known = { epochs: next, graph };
+    this.#emit({ record, type: 'epoch' });
+    return { last, ok: true };
+  }
+  /** Whether a device that loses the right to write has more in the log than the epoch lets it have. */
+  async #hasLate({ ops, revokedCutoff = {} }: KeyEpochRecord) {
+    for (const op of ops) {
+      const isLoss =
+        op.kind === 'revoke' || (op.kind === 'set-role' && op.role === 'read');
+      if (!isLoss) continue;
+      let after = revokedCutoff[op.deviceId] ?? 0;
+      for (;;) {
+        const page = await this.#read(after, PAGE_BYTES);
+        const isLate = page.some(
+          ({ envelope }) => envelope.writerDeviceId === op.deviceId
+        );
+        if (isLate) return true;
+        const end = page.at(-1);
+        if (!end) break;
+        after = end.seq;
+      }
+    }
+    return false;
+  }
+}
+
+/** Does what a device asked for over a connection. */
+export function answerCall(
+  log: BlindRelayLog,
+  call: RelayCall,
+  mayWrite: boolean
+): Promise<unknown> {
+  const [name] = call;
+  if (name === 'epochs') return log.epochs();
+  if (name === 'envelopes') {
+    const after = Number.isSafeInteger(call[1]) ? call[1] : undefined;
+    return log.envelopes(after);
+  }
+  if (!mayWrite) {
+    return Promise.resolve(refuse('unauthorized', 'This session only reads'));
+  }
+  if (name === 'publish') return log.publish(call[1]);
+  if (name === 'publishEpoch') return log.publishEpoch(call[1]);
+  return Promise.reject(new Error('Unknown call'));
 }

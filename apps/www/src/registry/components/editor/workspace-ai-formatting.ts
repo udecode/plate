@@ -1,4 +1,4 @@
-import { isElementNode, nodeText, childrenGet } from 'platejs';
+import { isElementNode, type NodeJSON, valueOf } from 'platejs';
 import type { AIDiffSegment } from 'platejs/ai';
 import {
   type AgentConnectorManifest,
@@ -32,6 +32,9 @@ import {
   plural,
   workspaceEntityTerms,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export const MINUTE_MS = 60_000;
 export const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -445,7 +448,7 @@ export const listPageBlocks = (
   const needle = query.trim().toLowerCase();
   const items: PromptEditorItem[] = [];
 
-  for (const node of childrenGet(view)) {
+  for (const node of valueOf(view).children) {
     if (items.length >= BLOCK_ITEM_LIMIT) break;
     if (!isElementNode(node) || typeof node.id !== 'string') {
       continue;

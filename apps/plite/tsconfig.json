@@ -1,17 +1,19 @@
 {
-  "extends": "../www/tsconfig.json",
+  "extends": "../../tsconfig.json",
   "compilerOptions": {
     "ignoreDeprecations": "6.0",
-    "incremental": true
+    "incremental": true,
+    "jsx": "preserve",
+    "noEmit": true,
+    "plugins": [{ "name": "next" }]
   },
   "include": [
     "next-env.d.ts",
     "next.config.ts",
-    "**/*.ts",
-    "**/*.tsx",
+    "src/**/*.ts",
+    "src/**/*.tsx",
     ".next/types/**/*.ts",
-    "../www/src/types/**/*.d.ts",
-    "../../packages/*/src/**/*.d.ts"
+    "../../packages/platejs/src/**/*.d.ts"
   ],
   "exclude": ["node_modules", "tests"]
 }

@@ -1,13 +1,7 @@
 'use client';
 
 import { PlusIcon } from 'lucide-react';
-import {
-  canRedo,
-  historyPending,
-  historySnapshot,
-  redo as redoHistory,
-  undo as undoHistory,
-} from 'platejs';
+import { historyOf } from 'platejs';
 import {
   type DatabaseEdit,
   type DatabasePerson,
@@ -25,7 +19,6 @@ import {
 import { isComposingKeyEvent } from 'platejs/dom';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import { useId, useRef, useState } from 'react';
-import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
 
@@ -53,10 +46,10 @@ export function DatabaseRowProperties({
   databaseId: string;
   rowId: string;
 }) {
-  const useDatabase = usePluginStore<
-    typeof DatabasePlugin,
-    DatabasePluginState['useDatabase']
-  >(DatabasePlugin, 'useDatabase');
+  const useDatabase = usePluginStore(
+    DatabasePlugin,
+    (state) => (state as unknown as DatabasePluginState).useDatabase
+  );
   const data = useDatabase(databaseId);
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
@@ -124,22 +117,14 @@ export function DatabaseRowProperties({
         event.preventDefault();
         event.stopPropagation();
         if (!edit) return;
-        if (historyPending(editor) !== null) {
-          toast.error('Still saving the last change.');
-
-          return;
-        }
-        if (redo && !canRedo(editor)) {
-          if (historySnapshot(editor).redos.length > 0) {
-            toast.error('Still saving the last change.');
+        const history = historyOf(editor);
+        if (!history) return;
+        if (redo) {
+          if (history.route ? history.route.canRedo() : history.canRedo) {
+            history.turn('redo');
           }
-
-          return;
-        }
-        if (
-          (redo ? redoHistory(editor) : undoHistory(editor)).status === 'busy'
-        ) {
-          toast.error('Still saving the last change.');
+        } else if (history.route ? history.route.canUndo() : history.canUndo) {
+          history.turn('undo');
         }
       }}
       ref={list}

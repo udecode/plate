@@ -1,26 +1,24 @@
 import {
-  HeadingPlugin,
-  ParagraphPlugin,
-  type Descendant,
   type Editor,
-  type EditorDocumentValue,
-  type EditorUpdateTransaction,
   type ElementNode,
+  ends,
+  hasPlugin,
+  isElementNode,
+  type Json,
+  type NodeJSON,
+  ParagraphPlugin,
+  point,
   type Point,
-  type Range,
-  type Value,
-  definePlugin,
-  property,
-  schema,
-  isElementList,
-  nodesReplaceChildren,
   rootsCreate,
   rootsDelete,
   rootsReplace,
-  selectionRoot,
-  valueGet,
-  hasPlugin,
   schemaContribution,
+  type Span,
+  type Transaction,
+  valueOf,
+  definePlugin,
+  type DocumentJSON,
+  HeadingPlugin,
 } from 'platejs';
 import {
   canReparentTab,
@@ -74,33 +72,21 @@ export const BaseDocumentTabMainPlugin = definePlugin({
       schemaContribution(
         {
           element: {
-            blockContent: false,
+            group: 'documentTabManifest',
             properties: {
-              iconEmoji: property.string(),
-              layout: property.string({
-                default: 'pageless',
-                validate: isLayoutMode,
-                validationVersion: 1,
-              }),
-              pageMargins: property.number({
-                validate: isPageMargins,
-                validationVersion: 1,
-              }),
-              pagePreset: property.string({
-                validate: isPagePreset,
-                validationVersion: 1,
-              }),
-              tabId: property.string({
+              iconEmoji: { kind: 'string' },
+              layout: { kind: 'string', validate: isLayoutMode },
+              pageMargins: { kind: 'number', validate: isPageMargins },
+              pagePreset: { kind: 'string', validate: isPagePreset },
+              tabId: {
+                kind: 'string',
                 required: true,
                 validate: (value): value is 'main' => value === 'main',
-                validationVersion: 1,
-              }),
-              title: property.string({
-                required: true,
-              }),
+              },
+              title: { kind: 'string', required: true },
             },
             type: DOCUMENT_TAB_MAIN_ELEMENT_TYPE,
-            void: 'block',
+            void: true,
           },
         },
         'documentTabMain'
@@ -120,57 +106,30 @@ export const BaseDocumentTabPlugin = definePlugin({
   build() {
     return [
       schemaContribution(
-        ({ plugins }: { plugins: any }) => ({
+        {
           element: {
-            blockContent: false,
-            contentRoots: {
-              [DOCUMENT_TAB_CONTENT_SLOT]: {
-                content: plugins.blockContent({
-                  default: ParagraphPlugin,
-                  min: 1,
-                }),
-                ownership: 'exclusive',
-              },
-            },
+            group: 'documentTabManifest',
             properties: {
-              iconEmoji: property.string(),
-              layout: property.string({
-                default: 'pageless',
-                validate: isLayoutMode,
-                validationVersion: 1,
-              }),
-              pageMargins: property.number({
-                validate: isPageMargins,
-                validationVersion: 1,
-              }),
-              pagePreset: property.string({
-                validate: isPagePreset,
-                validationVersion: 1,
-              }),
-              parentTabId: property.string({
-                validate: isTabId,
-                validationVersion: 1,
-              }),
-              tabId: property.string({
+              iconEmoji: { kind: 'string' },
+              layout: { kind: 'string', validate: isLayoutMode },
+              pageMargins: { kind: 'number', validate: isPageMargins },
+              pagePreset: { kind: 'string', validate: isPagePreset },
+              parentTabId: { kind: 'string', validate: isTabId },
+              tabId: {
+                kind: 'string',
                 required: true,
                 validate: (value): value is string =>
                   isValidDocumentTabId(value) && value !== 'main',
-                validationVersion: 1,
-              }),
-              title: property.string({
-                required: true,
-              }),
+              },
+              title: { kind: 'string', required: true },
             },
             type: DOCUMENT_TAB_ELEMENT_TYPE,
-            void: 'block',
+            void: true,
           },
           roots: {
-            [DOCUMENT_TABS_MANIFEST_ROOT]: schema.content.types(
-              [DOCUMENT_TAB_MAIN_ELEMENT_TYPE, DOCUMENT_TAB_ELEMENT_TYPE],
-              { min: 0 }
-            ),
+            [DOCUMENT_TABS_MANIFEST_ROOT]: `(${DOCUMENT_TAB_MAIN_ELEMENT_TYPE}|${DOCUMENT_TAB_ELEMENT_TYPE})*`,
           },
-        }),
+        },
         'documentTab'
       ),
     ];
@@ -184,12 +143,12 @@ export const BaseDocumentTabsKit = [
 ];
 
 function cloneNodesForDuplicate(
-  nodes: readonly Descendant[],
-  allRoots: Readonly<Record<string, Value>> | undefined,
+  nodes: readonly NodeJSON[],
+  allRoots: Readonly<Record<string, readonly NodeJSON[]>> | undefined,
   existingRootNames: Set<string>,
-  extraRoots: Record<string, Value>
-): Value {
-  const clone = (node: Descendant): Descendant => {
+  extraRoots: Record<string, readonly NodeJSON[]>
+): readonly NodeJSON[] {
+  const clone = (node: NodeJSON): NodeJSON => {
     if ('text' in node) return { ...node };
     const {
       childRoots: rawChildRoots,
@@ -250,7 +209,7 @@ function buildDefaultMainEntry(): DocumentTabManifestElement {
 }
 
 function readManifestFromDocument(
-  document: EditorDocumentValue
+  document: DocumentJSON
 ): DocumentTabManifestElement[] {
   const existing = document.roots?.[DOCUMENT_TABS_MANIFEST_ROOT];
   if (Array.isArray(existing) && existing.length > 0) {
@@ -261,11 +220,13 @@ function readManifestFromDocument(
 }
 
 function writeManifestRoot(
-  tx: EditorUpdateTransaction,
+  tx: Transaction,
   entries: readonly DocumentTabManifestElement[]
 ): void {
-  const existing = tx.getValue().roots?.[DOCUMENT_TABS_MANIFEST_ROOT];
-  const manifestNodes: Value = entries.map((entry) => ({ ...entry }));
+  const existing = valueOf(tx).roots?.[DOCUMENT_TABS_MANIFEST_ROOT];
+  const manifestNodes: readonly NodeJSON[] = entries.map((entry) => ({
+    ...entry,
+  }));
   if (existing === undefined) {
     rootsCreate(tx, DOCUMENT_TABS_MANIFEST_ROOT, manifestNodes);
   } else {
@@ -275,14 +236,14 @@ function writeManifestRoot(
 
 /** Read and validate the current tab tree from a live Plate editor. */
 export function readDocumentTabs(editor: Editor): DocumentTabsExtractionResult {
-  return extractDocumentTabs(valueGet(editor));
+  return extractDocumentTabs(valueOf(editor));
 }
 
 /** Create a new tab or subtab (max 3 levels) in one atomic undoable transaction. */
 export function createDocumentTab(
   editor: Editor,
   options?: Readonly<{
-    children?: Value;
+    children?: readonly NodeJSON[];
     iconEmoji?: string;
     layout?: DocumentTabLayoutMode;
     page?: DocumentTabPageSettings;
@@ -320,11 +281,11 @@ export function createDocumentTab(
       : mintUniqueTabId(options.tabId, existingIds)
     : mintUniqueTabId(title, existingIds);
   const rootKey = toDocumentTabRootKey(tabId);
-  const doc = valueGet(editor);
+  const doc = valueOf(editor);
   const existingRootNames = new Set<string>(Object.keys(doc.roots ?? {}));
-  const extraRoots: Record<string, Value> = {};
+  const extraRoots: Record<string, readonly NodeJSON[]> = {};
   const hasHeading = hasPlugin(editor, HeadingPlugin);
-  const initialChildren: Value =
+  const initialChildren: readonly NodeJSON[] =
     options?.children && options.children.length > 0
       ? cloneNodesForDuplicate(
           options.children,
@@ -374,7 +335,7 @@ export function createDocumentTab(
     for (const [extraRootName, extraRootNodes] of Object.entries(extraRoots)) {
       rootsCreate(tx, extraRootName, extraRootNodes);
     }
-    const manifest = readManifestFromDocument(tx.getValue());
+    const manifest = readManifestFromDocument(valueOf(tx));
     manifest.push(newEntry);
     writeManifestRoot(tx, manifest);
     rootsCreate(tx, rootKey, initialChildren);
@@ -400,12 +361,12 @@ export function deleteDocumentTab(editor: Editor, tabId: string): boolean {
     );
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.getValue()).filter(
+    const manifest = readManifestFromDocument(valueOf(tx)).filter(
       (entry) => !removeIds.has(entry.tabId)
     );
     writeManifestRoot(tx, manifest);
     for (const rootKey of removeRoots) {
-      if (tx.getValue().roots?.[rootKey] !== undefined) {
+      if (valueOf(tx).roots?.[rootKey] !== undefined) {
         rootsDelete(tx, rootKey);
       }
     }
@@ -426,7 +387,7 @@ export function renameDocumentTab(
   const nextTitle = sanitizeTabTitle(title, existingTab.title);
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.getValue()).map((entry) =>
+    const manifest = readManifestFromDocument(valueOf(tx)).map((entry) =>
       entry.tabId === tabId ? { ...entry, title: nextTitle } : entry
     );
     writeManifestRoot(tx, manifest);
@@ -446,7 +407,7 @@ export function setDocumentTabIcon(
   const cleaned = iconEmoji?.trim().slice(0, 16) || undefined;
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.getValue()).map((entry) => {
+    const manifest = readManifestFromDocument(valueOf(tx)).map((entry) => {
       if (entry.tabId !== tabId) return entry;
       const { iconEmoji: _prev, ...rest } = entry;
 
@@ -469,7 +430,7 @@ export function setDocumentTabLayout(
   if (!extracted.byId.has(tabId)) return false;
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.getValue()).map((entry) => {
+    const manifest = readManifestFromDocument(valueOf(tx)).map((entry) => {
       if (entry.tabId !== tabId) return entry;
 
       return {
@@ -502,7 +463,7 @@ export function moveDocumentTab(
   if (!canReparentTab(extracted, tabId, target.parentTabId)) return false;
 
   editor.update((tx) => {
-    const manifest = readManifestFromDocument(tx.getValue());
+    const manifest = readManifestFromDocument(valueOf(tx));
     const currentIdx = manifest.findIndex((entry) => entry.tabId === tabId);
     if (currentIdx === -1) return;
 
@@ -548,14 +509,14 @@ export function duplicateDocumentTab(
   if (!source) return null;
   if (extracted.flat.length >= DOCUMENT_TAB_MAX_COUNT) return null;
 
-  const doc = valueGet(editor);
+  const doc = valueOf(editor);
   const sourceNodes =
     source.rootKey === 'main' ? doc.children : doc.roots?.[source.rootKey];
 
   if (!sourceNodes || sourceNodes.length === 0) return null;
 
   const existingRootNames = new Set<string>(Object.keys(doc.roots ?? {}));
-  const extraRoots: Record<string, Value> = {};
+  const extraRoots: Record<string, readonly NodeJSON[]> = {};
   const clonedChildren = cloneNodesForDuplicate(
     sourceNodes,
     doc.roots,
@@ -609,24 +570,24 @@ export function splitDocumentIntoTabs(
   if (existingTabs.flat.length > 1 && !options?.replaceExisting) {
     return 0;
   }
-  const doc = valueGet(editor);
+  const doc = valueOf(editor);
   const plan = planSplitDocumentIntoTabs(doc, options);
   const { mainChildren } = plan;
-  if (plan.manifestEntries.length <= 1 || !isElementList(mainChildren)) {
+  if (plan.manifestEntries.length <= 1 || !mainChildren.every(isElementNode)) {
     return 0;
   }
 
   editor.update((tx) => {
-    const existingRoots = tx.getValue().roots ?? {};
+    const existingRoots = valueOf(tx).roots ?? {};
     for (const rootName of Object.keys(existingRoots)) {
       if (rootName.startsWith('tab:')) {
         rootsDelete(tx, rootName);
       }
     }
-    nodesReplaceChildren(tx, mainChildren, { at: [] });
+    rootsReplace(tx, 'main', mainChildren);
     writeManifestRoot(tx, plan.manifestEntries);
     for (const [rootKey, nodes] of Object.entries(plan.tabRoots)) {
-      rootsCreate(tx, rootKey, nodes);
+      rootsCreate(tx, rootKey, nodes as readonly NodeJSON[]);
     }
   });
 
@@ -637,7 +598,7 @@ export type DocumentTabExportScope = 'all' | 'current';
 
 export type AssembledDocumentTabsExport = Readonly<{
   /** Single-root document ready for DOCX, HTML, Markdown, CSV, or print export. */
-  document: EditorDocumentValue;
+  document: DocumentJSON;
   /** Starting top-level block index in `document.children` for each included tab root (`'main'` or `'tab:<id>'`). */
   offsetsByRoot: Readonly<Record<string, number>>;
   /** Ordered tabs included in the assembled document. */
@@ -674,7 +635,7 @@ const formatTabExportHeadingText = (tab: DocumentTabRecord): string =>
  */
 export function shouldPrependTabExportHeading(
   tab: DocumentTabRecord,
-  nodes: readonly Descendant[]
+  nodes: readonly NodeJSON[]
 ): boolean {
   const first = nodes[0];
   if (!first || !isHeadingBlock(first)) return true;
@@ -718,9 +679,9 @@ const shiftLayoutPageValueSections = (
 };
 
 const shiftLayoutPageSections = (
-  meta: EditorDocumentValue['meta'],
+  meta: DocumentJSON['meta'],
   mainOffset: number
-): EditorDocumentValue['meta'] => {
+): DocumentJSON['meta'] => {
   if (!meta || mainOffset <= 0 || !('layout.page' in meta)) return meta;
 
   return {
@@ -728,14 +689,14 @@ const shiftLayoutPageSections = (
     'layout.page': shiftLayoutPageValueSections(
       meta['layout.page'],
       mainOffset
-    ),
+    ) as Json,
   };
 };
 
 const shiftLayoutPageRecordSections = (
-  records: EditorDocumentValue['records'],
+  records: DocumentJSON['records'],
   mainOffset: number
-): EditorDocumentValue['records'] => {
+): DocumentJSON['records'] => {
   if (!records || mainOffset <= 0) return records;
   const sharedState = records['shared-state'];
   if (
@@ -759,12 +720,15 @@ const shiftLayoutPageRecordSections = (
   return {
     ...records,
     'shared-state': {
-      ...(sharedState as Record<string, unknown>),
+      ...sharedState,
       'layout.page': {
-        ...entryRec,
+        ...(entryRec as Readonly<Record<string, Json>>),
         value: {
-          ...outerRec,
-          value: shiftLayoutPageValueSections(outerRec.value, mainOffset),
+          ...(outerRec as Readonly<Record<string, Json>>),
+          value: shiftLayoutPageValueSections(
+            outerRec.value,
+            mainOffset
+          ) as Json,
         },
       },
     },
@@ -778,7 +742,7 @@ const shiftLayoutPageRecordSections = (
  * (footnotes, embedded boards) and stripping `'doc-tabs'` / `'tab:*'` roots.
  */
 export function assembleDocumentTabsForExport(
-  doc: EditorDocumentValue,
+  doc: DocumentJSON,
   options: Readonly<{
     activeTabId?: string;
     includeTabHeadings?: boolean;
@@ -796,16 +760,18 @@ export function assembleDocumentTabsForExport(
         ].filter((tab): tab is DocumentTabRecord => Boolean(tab))
       : [...extracted.flat];
 
-  const mergedRoots: Record<string, Value> = {};
+  const mergedRoots: Record<string, readonly NodeJSON[]> = {};
   if (doc.roots) {
     for (const [rootKey, rootNodes] of Object.entries(doc.roots)) {
       if (isStoryRootKey(rootKey) && Array.isArray(rootNodes)) {
-        mergedRoots[rootKey] = structuredClone(rootNodes) as Value;
+        mergedRoots[rootKey] = structuredClone(
+          rootNodes
+        ) as readonly NodeJSON[];
       }
     }
   }
 
-  const mergedChildren: Descendant[] = [];
+  const mergedChildren: NodeJSON[] = [];
   const offsetsByRoot: Record<string, number> = {};
   const includeHeadings = options.includeTabHeadings !== false;
   const pageBreakBetweenTabs = options.pageBreakBetweenTabs !== false;
@@ -820,12 +786,14 @@ export function assembleDocumentTabsForExport(
     if (projected.roots) {
       for (const [rootKey, rootNodes] of Object.entries(projected.roots)) {
         if (Array.isArray(rootNodes)) {
-          mergedRoots[rootKey] = structuredClone(rootNodes) as Value;
+          mergedRoots[rootKey] = structuredClone(
+            rootNodes
+          ) as readonly NodeJSON[];
         }
       }
     }
 
-    const tabNodes = structuredClone(projected.children) as Descendant[];
+    const tabNodes = structuredClone(projected.children) as NodeJSON[];
     const needsPageBreak =
       isMultiTabExport && tabIndex > 0 && pageBreakBetweenTabs;
 
@@ -855,10 +823,12 @@ export function assembleDocumentTabsForExport(
     mergedChildren.push(...tabNodes);
   }
 
-  const finalChildren: Value =
+  const finalChildren: readonly NodeJSON[] =
     mergedChildren.length > 0
       ? mergedChildren
-      : ([{ children: [{ text: '' }], type: 'paragraph' }] as Value);
+      : ([
+          { children: [{ text: '' }], type: 'paragraph' },
+        ] as readonly NodeJSON[]);
 
   const mainOffset = offsetsByRoot.main ?? 0;
   const nextMeta =
@@ -870,7 +840,7 @@ export function assembleDocumentTabsForExport(
       ? shiftLayoutPageRecordSections(structuredClone(doc.records), mainOffset)
       : undefined;
 
-  const assembledDoc: EditorDocumentValue = {
+  const assembledDoc: DocumentJSON = {
     children: finalChildren,
     ...(nextMeta !== undefined ? { meta: nextMeta } : {}),
     ...(nextRecords !== undefined ? { records: nextRecords } : {}),
@@ -884,15 +854,8 @@ export function assembleDocumentTabsForExport(
   });
 }
 
-const remapPointToMain = (point: Point, offset: number): Point => {
-  const { root: _root, ...rest } = point;
-  const [first, ...tail] = point.path;
-
-  return {
-    ...rest,
-    path: first === undefined ? [] : [first + offset, ...tail],
-  };
-};
+const remapPointToMain = (pt: Point, offset: number): Point =>
+  point(pt.pos + offset, undefined, pt.assoc);
 
 /**
  * Remap comment or annotation target ranges from `'main'` and `'tab:*'` roots
@@ -904,7 +867,7 @@ export function remapExportRangesForAssembledTabs<
   T extends Readonly<{
     id?: string;
     parentId?: string | null;
-    target?: Readonly<{ range: Range }> | null;
+    target?: Readonly<{ range: Span }> | null;
   }>,
 >(
   items: readonly T[],
@@ -920,13 +883,7 @@ export function remapExportRangesForAssembledTabs<
     }
 
     const { range } = item.target;
-    let rangeRoot: string;
-    try {
-      rangeRoot = selectionRoot(range) ?? 'main';
-    } catch {
-      if (item.id) excludedIds.add(item.id);
-      continue;
-    }
+    const rangeRoot = ends(range).root ?? 'main';
 
     if (isStoryRootKey(rangeRoot)) {
       kept.push(item);

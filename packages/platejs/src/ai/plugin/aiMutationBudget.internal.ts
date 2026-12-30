@@ -1,10 +1,5 @@
-import {
-  type Descendant,
-  type DocumentValue,
-  getPlainText,
-  isElementNode,
-  sameValue,
-} from '../../core';
+import { type DocumentJSON, isElementNode, type NodeJSON } from '../../core';
+import { plainTextOfNodes, sameJsonValue } from './aiTree.internal';
 
 export type MutationBudget = Readonly<{
   maxBytes?: number;
@@ -71,8 +66,8 @@ export const evaluateMutationBudget = (
   },
   budget: MutationBudget,
   options?: Readonly<{
-    after?: DocumentValue;
-    before?: DocumentValue;
+    after?: DocumentJSON;
+    before?: DocumentJSON;
     schema?: unknown;
   }>
 ):
@@ -96,8 +91,8 @@ export const evaluateMutationBudget = (
   ) {
     const beforeChildren = options.before.children;
     const afterChildren = options.after.children;
-    const beforeById = new Map<string, Descendant>();
-    const afterById = new Map<string, Descendant>();
+    const beforeById = new Map<string, NodeJSON>();
+    const afterById = new Map<string, NodeJSON>();
     for (let i = 0; i < beforeChildren.length; i += 1) {
       const n = beforeChildren[i];
       const id = isElementNode(n) && typeof n.id === 'string' ? n.id : `#${i}`;
@@ -112,11 +107,11 @@ export const evaluateMutationBudget = (
       const aNode = afterById.get(id);
       if (!aNode) {
         touchedBlocks += 1;
-        deletedBytes += utf8Bytes(getPlainText([bNode]));
-      } else if (!sameValue(bNode, aNode)) {
+        deletedBytes += utf8Bytes(plainTextOfNodes([bNode]));
+      } else if (!sameJsonValue(bNode, aNode)) {
         touchedBlocks += 1;
-        const bText = getPlainText([bNode]);
-        const aText = getPlainText([aNode]);
+        const bText = plainTextOfNodes([bNode]);
+        const aText = plainTextOfNodes([aNode]);
         if (aText.length >= bText.length) {
           insertedBytes += utf8Bytes(aText) - utf8Bytes(bText);
         } else {
@@ -130,7 +125,7 @@ export const evaluateMutationBudget = (
     for (const [id, aNode] of afterById) {
       if (!beforeById.has(id)) {
         touchedBlocks += 1;
-        insertedBytes += utf8Bytes(getPlainText([aNode]));
+        insertedBytes += utf8Bytes(plainTextOfNodes([aNode]));
       }
     }
   }

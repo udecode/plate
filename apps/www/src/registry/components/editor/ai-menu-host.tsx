@@ -1,27 +1,20 @@
 'use client';
 
 import {
-  type Descendant,
+  blockOf,
+  elementOf,
   type ElementNode,
-  getEditableElement,
+  ends,
   hasPlugin,
-  isElementNode,
+  type NodeJSON,
   type NodeKey,
-  nodesBlock,
-  nodesGet,
-  rangeEdges,
-  resolveDOMNode,
-  rootsGet,
-  selectionGet,
-  selectionNodeEntries,
+  point,
+  rangeOf,
+  selectionOf,
 } from 'platejs';
 import { getAIOwnerEditor } from 'platejs/ai/react';
-import {
-  type Editor,
-  useEditor,
-  useEditorSelector,
-  useIsomorphicLayoutEffect,
-} from 'platejs/react';
+import { getEditableElement, resolveDOMNode } from 'platejs/dom';
+import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import { TablePlugin, tableSelection } from 'platejs/table';
 import * as React from 'react';
 
@@ -30,19 +23,18 @@ import {
   watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
 const toAnchorElement = (dom: HTMLElement | null | undefined) =>
   dom?.closest<HTMLElement>('[data-editor-ai-preview-wrapper]') ?? dom ?? null;
 
 export const resolveAnchorElement = (
   editor: Editor,
-  anchorNode: Descendant | null,
+  _anchorNode: NodeJSON | null,
   anchorKey: NodeKey | null
 ): HTMLElement | null => {
-  const nodeKey = anchorNode ? editor.key(anchorNode) : null;
-  const resolved =
-    (anchorNode ? resolveDOMNode(editor, anchorNode) : null) ??
-    (nodeKey ? resolveDOMNode(editor, nodeKey) : null) ??
-    (anchorKey ? resolveDOMNode(editor, anchorKey) : null);
+  const resolved = anchorKey ? resolveDOMNode(editor, anchorKey) : null;
 
   return toAnchorElement(resolved);
 };
@@ -145,9 +137,11 @@ export const isInsideAIMenuSurface = (
  * Sole owner of in-flow vs floating host eligibility (`td, th, [data-editor-paged-id]`),
  * observing live `data-editor-paged-id` toggles on the editor root.
  */
-export function AIMenuHost({ element }: Readonly<{ element: ElementNode }>) {
+export function AIMenuHost({
+  nodeKey,
+}: Readonly<{ element?: ElementNode; nodeKey?: NodeKey }>) {
   const editor = useEditor();
-  const key = editor.key(element) ?? null;
+  const key = nodeKey ?? null;
   const ref = React.useRef<HTMLDivElement>(null);
 
   // Registers before paint, so the menu moves in without a floating frame.
@@ -288,82 +282,67 @@ export function useInlineAIMenuAnchor({
 }>) {
   const [anchor, setAnchor] = React.useState<{
     element: HTMLElement | null;
-    node: Descendant | null;
+    key: NodeKey | null;
+    node: NodeJSON | null;
     open: boolean;
-  }>({ element: null, node: null, open: false });
+  }>({ element: null, key: null, node: null, open: false });
 
-  const anchorNode = useEditorSelector((current) => {
-    if (!storeOpen) return null;
+  const anchorTarget = useEditorSelector(
+    (current): { key: NodeKey; node: NodeJSON } | null => {
+      if (!storeOpen) return null;
 
-    const lastTableCell = hasPlugin(current, TablePlugin)
-      ? (tableSelection(current)?.cells?.at(-1)?.[0] ?? null)
-      : null;
-    const selection = selectionGet(current);
-    const selectionRoot = selection?.root;
+      const lastTableCell = hasPlugin(current, TablePlugin)
+        ? (tableSelection(current)?.cells?.at(-1) ?? null)
+        : null;
+      const selection = selectionOf(current);
 
-    if (anchorKey) {
-      let byKey = nodesGet(current, anchorKey, {
-        match: isElementNode,
-        ...(selectionRoot ? { root: selectionRoot } : {}),
-      });
+      if (anchorKey) {
+        const byKey = elementOf(current, anchorKey);
 
-      if (!byKey) {
-        const searchedRoot = selectionRoot ?? 'main';
+        if (byKey) {
+          if (
+            !hasDraft &&
+            !hasSuggestion &&
+            lastTableCell &&
+            byKey.node.type === 'table'
+          ) {
+            return { key: lastTableCell[1], node: lastTableCell[0] };
+          }
 
-        for (const entry of rootsGet(current)) {
-          if (entry.root === searchedRoot) continue;
-
-          byKey = nodesGet(current, anchorKey, {
-            match: isElementNode,
-            root: entry.root,
-          });
-
-          if (byKey) break;
+          return { key: byKey.key, node: byKey.node };
         }
       }
 
-      if (byKey) {
-        if (
-          !hasDraft &&
-          !hasSuggestion &&
-          lastTableCell &&
-          byKey[0].type === 'table'
-        ) {
-          return lastTableCell;
-        }
-
-        return byKey[0];
+      if (selection?.kind === 'node') {
+        const lastKey = selection.keys.at(-1);
+        const lastEntry = lastKey ? elementOf(current, lastKey) : null;
+        if (lastEntry) return { key: lastEntry.key, node: lastEntry.node };
       }
+
+      if (lastTableCell) {
+        return { key: lastTableCell[1], node: lastTableCell[0] };
+      }
+
+      const range = rangeOf(selection);
+      if (range) {
+        const { root, to } = ends(range);
+        const endBlock = blockOf(current, point(to, root));
+
+        if (endBlock) return { key: endBlock.key, node: endBlock.node };
+      }
+
+      // Keep the open anchor when selection transiently clears during an edit so
+      // a nested-root menu does not jump to main's first block.
+      if (anchor.open && anchor.node && anchor.key) {
+        return { key: anchor.key, node: anchor.node };
+      }
+
+      const fallback = blockOf(current);
+      return fallback ? { key: fallback.key, node: fallback.node } : null;
     }
-
-    const selectedNodes = selectionNodeEntries(current);
-    const lastSelected = selectedNodes.at(-1);
-
-    if (lastSelected) return lastSelected[0];
-    if (lastTableCell) return lastTableCell;
-
-    if (selection) {
-      const [, end] = rangeEdges(selection);
-      const endBlock = nodesBlock(current, {
-        at: end,
-        mode: 'lowest',
-        ...(selectionRoot ? { root: selectionRoot } : {}),
-      });
-
-      if (endBlock) return endBlock[0];
-    }
-
-    // Keep the open anchor when selection transiently clears during an edit so
-    // a nested-root menu does not jump to main's first block.
-    if (anchor.open && anchor.node) return anchor.node;
-
-    return (
-      nodesBlock(
-        current,
-        selectionRoot ? { mode: 'lowest', root: selectionRoot } : undefined
-      )?.[0] ?? null
-    );
-  });
+  );
+  const anchorNode = anchorTarget?.node ?? null;
+  const resolvedAnchorKey = anchorTarget?.key ?? anchorKey;
 
   // Closing drops the anchor, and opening or moving to another block resolves
   // the new one during render, so the popover never paints a frame against
@@ -372,10 +351,11 @@ export function useInlineAIMenuAnchor({
   if (
     anchor.open !== storeOpen ||
     anchor.node !== anchorNode ||
+    anchor.key !== resolvedAnchorKey ||
     (storeOpen && (!anchor.element || !anchor.element.isConnected))
   ) {
     const resolved = storeOpen
-      ? resolveAnchorElement(editor, anchorNode, anchorKey)
+      ? resolveAnchorElement(editor, anchorNode, resolvedAnchorKey)
       : null;
     const nextElement = storeOpen
       ? (resolved ??
@@ -385,10 +365,12 @@ export function useInlineAIMenuAnchor({
     if (
       anchor.open !== storeOpen ||
       anchor.node !== anchorNode ||
+      anchor.key !== resolvedAnchorKey ||
       anchor.element !== nextElement
     ) {
       setAnchor({
         element: nextElement,
+        key: resolvedAnchorKey,
         node: anchorNode,
         open: storeOpen,
       });
@@ -402,7 +384,11 @@ export function useInlineAIMenuAnchor({
     if (!storeOpen) return undefined;
 
     const frame = window.requestAnimationFrame(() => {
-      const element = resolveAnchorElement(editor, anchorNode, anchorKey);
+      const element = resolveAnchorElement(
+        editor,
+        anchorNode,
+        resolvedAnchorKey
+      );
 
       setAnchor((current) => {
         if (!current.open) return current;
@@ -418,7 +404,7 @@ export function useInlineAIMenuAnchor({
 
     return () => window.cancelAnimationFrame(frame);
   }, [
-    anchorKey,
+    resolvedAnchorKey,
     anchorNode,
     changeId,
     editor,
@@ -427,7 +413,11 @@ export function useInlineAIMenuAnchor({
     storeOpen,
   ]);
 
-  return { anchorElement: anchor.element, anchorNode };
+  return {
+    anchorElement: anchor.element,
+    anchorKey: anchor.key,
+    anchorNode,
+  };
 }
 
 /** Keeps an open in-flow AI menu card scrolled inside the visible viewport. */

@@ -37,7 +37,7 @@ docs:
 ### 添加套件
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { DndKit } from '@/components/editor/dnd';
 
 const editor = createEditor({
@@ -77,12 +77,14 @@ React 版 `UploadPlugin` 会放置拖入的文件，复制的 [Upload](/docs/upl
 ```tsx
 import {
   definePlugin,
-  type RenderNodeWrapperProps,
+} from 'platejs';
+import type { NodeViewProps } from 'platejs/react';
+import {
   useDropIndicator,
-} from 'platejs/react';
-import { startEditorDrag } from 'platejs';
+} from 'platejs/dnd/react';
+import { dndStartDrag } from 'platejs/dnd';
 
-function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
+function DragHandle({ children, editor, nodeKey }: NodeViewProps) {
   return (
     <div className="relative [&>[data-editor-dragging]]:opacity-50">
       <button
@@ -91,10 +93,8 @@ function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
         contentEditable={false}
         draggable
         type="button"
-        onDragStart={(event) => {
-          if (!startEditorDrag(editor, event.nativeEvent, { node: element })) {
-            event.preventDefault();
-          }
+        onDragStart={() => {
+          dndStartDrag(editor, nodeKey);
         }}
       >
         ⠿
@@ -107,27 +107,19 @@ function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
 function DropIndicator() {
   const indicator = useDropIndicator();
 
-  if (!indicator) return null;
+  if (!indicator?.rect) return null;
 
-  const { axis, line } = indicator;
+  const { rect } = indicator;
 
   return (
     <div
       aria-hidden
       className="pointer-events-none fixed top-0 left-0 bg-blue-500"
-      style={
-        axis === 'y'
-          ? {
-              height: 2,
-              transform: `translate(${line.x}px, ${line.y - 1}px)`,
-              width: line.width,
-            }
-          : {
-              height: line.height,
-              transform: `translate(${line.x - 1}px, ${line.y}px)`,
-              width: 2,
-            }
-      }
+      style={{
+        height: Math.max(2, rect.height),
+        transform: `translate(${rect.left}px, ${rect.top}px)`,
+        width: Math.max(2, rect.width),
+      }}
     />
   );
 }
@@ -144,122 +136,140 @@ export const DragHandlePlugin = definePlugin({ key: 'dragHandle', build() { retu
 `drag.start` 还返回被拖拽区块的惰性克隆（移除其中的 `iframe`、`embed` 和 `object` 后代，避免嵌入内容阻塞拖拽启动），以及指针相对第一个区块的偏移。套件的 `startBlockDrag` 最多以半透明、无背景的方式放置前三个区块（选中更多区块时附带 `+N more` 标记），并交给浏览器作为拖拽图像：
 
 ```tsx
-onDragStart={(event) => {
-  const drag = startEditorDrag(editor, event.nativeEvent, { node: element });
+import { resolveDOMNode } from 'platejs/dom';
+import { dndStartDrag } from 'platejs/dnd';
+import type { NodeViewProps } from 'platejs/react';
 
-  if (!drag) {
-    event.preventDefault();
-    return;
-  }
+function DragImageButton({ editor, nodeKey }: NodeViewProps) {
+  return (
+    <button
+      draggable
+      type="button"
+      onDragStart={(event) => {
+        dndStartDrag(editor, nodeKey);
+        const domNode = resolveDOMNode(editor, nodeKey);
+        if (!domNode) {
+          event.preventDefault();
+          return;
+        }
 
-  const rect = resolveDOMNode(editor, element)?.getBoundingClientRect();
-  const image = document.createElement('div');
+        const rect = domNode.getBoundingClientRect();
+        const image = document.createElement('div');
 
-  image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
-  image.className = 'flow-root opacity-50';
-  image.append(...drag.previews.slice(0, 3));
+        image.style.cssText = `position:fixed;pointer-events:none;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;`;
+        image.className = 'flow-root opacity-50';
+        image.append(domNode.cloneNode(true));
 
-  if (drag.previews.length > 3) {
-    const more = document.createElement('div');
-    more.textContent = `+${drag.previews.length - 3} more`;
-    image.append(more);
-  }
-
-  document.body.append(image);
-  event.dataTransfer.setDragImage(image, drag.origin.x, drag.origin.y);
-  // The browser snapshots the image during dragstart.
-  requestAnimationFrame(() => image.remove());
-}}
+        document.body.append(image);
+        event.dataTransfer.setDragImage(image, 0, 0);
+        // The browser snapshots the image during dragstart.
+        requestAnimationFrame(() => image.remove());
+      }}
+    >
+      ⠿
+    </button>
+  );
+}
 ```
 
 指针下只跟随半透明的区块。自带背景的区块，例如代码块或表格单元格，会保留半透明的背景。
 
 ## 以代码移动区块
 
-`transferMove` 执行与放置相同的规则。每次调用是一个撤销步骤，并返回其结果。
+`replace` 执行与放置相同的规则。每次调用是一个撤销步骤，并返回其结果。
 
 ```tsx
-const outcome = transferMove(editor, {
-  nodes: [editor.key(element)],
-  to: { edge: 'after', key: editor.key(target) },
-});
+import { type NodeKey, elementOf, move, point } from 'platejs';
 
-if (outcome.status === 'refused') {
-  console.warn(outcome.reason);
+function moveBlockAfter(sourceKey: NodeKey, targetKey: NodeKey) {
+  const target = elementOf(editor, targetKey);
+  if (!target) return;
+
+  const outcome = editor.updateResult((tx) => {
+    move(tx, sourceKey, point(target.end + 1, target.root));
+  });
+
+  if (outcome.status === 'refused') {
+    console.warn(outcome.code);
+  }
 }
 ```
 
-`to` 也接受 `'next'` 和 `'previous'`，在父级内将区块越过最近的同级区块并保留选区；位于不同父级下的区块会以 `policy` 拒绝。不传 `nodes` 时，转移携带 `transferNodes(editor)` 返回的区块。传入 `announce` 可在移动完成时向屏幕阅读器播报：
+`to` 也接受 `'next'` 和 `'previous'`，在父级内将区块越过最近的同级区块并保留选区；位于不同父级下的区块会以 `policy` 拒绝。不传 `nodes` 时，转移携带 `sliceOf(editor)` 返回的区块。传入 `announce` 可在移动完成时向屏幕阅读器播报：
 
 ```tsx
-transferMove(editor, { announce: 'Moved down', to: 'next' });
+import { allBlocks } from 'platejs';
+import { dndDropBlock, dndStartDrag } from 'platejs/dnd';
+
+const [first, second] = allBlocks(editor);
+if (first && second) {
+  dndStartDrag(editor, first.key);
+  dndDropBlock(editor, second.key);
+}
 ```
 
 传入另一个编辑器作为 `from`，即可从该编辑器移动或复制。在相互独立的编辑器之间，移动总是复制。
 
-移动或复制到某个 `point` 的文本会像粘贴一样落在该处。[`sliceLandingFacet`](/docs/clipboard#where-a-paste-lands) 决定落地内容，因此列表项采用落点所在列表项的层级。若落地会改变被移动内容的文本或标记，或改变其携带的区块的类型或属性（声明了 `landing: 'rebase'` 或 `'adopt'` 的元素属性除外），移动以 `lossy` 拒绝。移动不检查被移动文本在落点处并入的区块及其外层区块，但会检查它携带的其他所有区块，包括空的最后一个区块。封闭区块（例如标题）不会并入任何区块。移动落在空区块中时，被移动的区块可以继承被替换区块的属性。复制或移动到区块边缘的区块保持各自的层级，并采用 [`transferAccept`](#塑造落地区块) / `sliceLandingFacet` 给出的属性，例如旁边的列表。
+移动或复制到某个 `point` 的文本会像粘贴一样落在该处。[`insertSlice`](/docs/clipboard#where-a-paste-lands) 决定落地内容，因此列表项采用落点所在列表项的层级。若落地会改变被移动内容的文本或标记，或改变其携带的区块的类型或属性（声明了 `landing: 'rebase'` 或 `'adopt'` 的元素属性除外），移动以 `lossy` 拒绝。移动不检查被移动文本在落点处并入的区块及其外层区块，但会检查它携带的其他所有区块，包括空的最后一个区块。封闭区块（例如标题）不会并入任何区块。移动落在空区块中时，被移动的区块可以继承被替换区块的属性。复制或移动到区块边缘的区块保持各自的层级，并采用 [`insertSlice`](#塑造落地区块) / `insertSlice` 给出的属性，例如旁边的列表。
 
 `to` 也接受区块的一侧 `{ key, side: 'start' | 'end' }`。当某个功能（例如分栏插件）构建侧边放置时，区块会落到它旁边。侧边只接受同一文档内的移动；复制会以 `policy` 拒绝。像手柄菜单一样，在提供操作之前先检查：
 
 ```tsx
-const to = { key: editor.key(previous), side: 'end' } as const;
+import { type NodeKey, elementOf, move, point } from 'platejs';
 
-if (transferCheck(editor, { nodes: [editor.key(element)], to }).admitted) {
-  transferMove(editor, { announce: 'Moved beside', nodes: [editor.key(element)], to });
+function moveBlockBeside(sourceKey: NodeKey, previousKey: NodeKey) {
+  const previous = elementOf(editor, previousKey);
+  if (!previous) return;
+
+  const destination = point(previous.end + 1, previous.root);
+
+  if (editor.can((tx) => move(tx, sourceKey, destination))) {
+    editor.update((tx) => {
+      move(tx, sourceKey, destination);
+    });
+  }
 }
 ```
 
 ### 拒绝放置
 
-区块落在目标 schema 接受它的任何位置。schema 允许但功能不允许的放置，例如把表格行放进另一个表格，由插件通过 `transferVeto` 贡献拒绝。它在列表等功能调整之后，对每次拖拽、键盘移动和 `transferMove` 调用的最终边缘运行。
+区块落在目标 schema 接受它的任何位置。schema 允许但功能不允许的放置，例如把表格行放进另一个表格，由插件通过 `transferFacet` 贡献拒绝。它在列表等功能调整之后，对每次拖拽、键盘移动和 `replace` 调用的最终边缘运行。
 
 ```tsx
-import { definePlugin } from 'platejs/react';
-import { transferVeto } from 'platejs/core';
+import { definePlugin } from 'platejs';
+
 
 export const PinnedPlugin = definePlugin({ key: 'pinned', build() { return []; } });
 ```
 
 输入还包含源视图（`from`）、`intent`（`move` 或 `copy`）、`payload` 以及文档之间的 `relation`。第二个参数是目标视图。
 
-若要移动或自定义落点边缘（例如越过列表项的嵌套项），通过 `transferAccept.of({ check, copy, move, nodes })` 贡献处理器；随后由 schema 和 `transferVeto` 检查最终落点。
+若要移动或自定义落点边缘（例如越过列表项的嵌套项），通过 `insertSlice.of({ check, copy, move, nodes })` 贡献处理器；随后由 schema 和 `transferFacet` 检查最终落点。
 
 ### 塑造落地区块
 
-区块副本或被移动的区块可以通过 `sliceLandingFacet` 和 `transferAccept` 从落点获取属性，正如 List 让落地的列表项加入旁边的列表。在 `schemaContribution(...)` 中为每个属性声明 `landing: 'adopt'`，并在同一插件的 `build()` 数组中提供 `sliceLandingFacet`：
+区块副本或被移动的区块可以通过 `insertSlice` 和 `insertSlice` 从落点获取属性，正如 List 让落地的列表项加入旁边的列表。在 `schemaContribution(...)` 中为每个属性声明 `landing: 'adopt'`，并在同一插件的 `build()` 数组中提供 `insertSlice`：
 
 ```tsx
 import {
+  InsertSlice,
   definePlugin,
-  property,
-  provide,
-  schema,
+  override,
   schemaContribution,
-  sliceLandingFacet
 } from 'platejs';
-import { target } from 'platejs/core';
 
 export const GroupPlugin = definePlugin({
   key: 'group',
   build: () => [
     schemaContribution(
-      ({ targetElementTypes }) => ({
+      {
         properties: {
-          group: schema.elementProperty(property.string(), {
-            landing: 'adopt',
-            target: target.types(targetElementTypes),
-          }),
+          group: { kind: 'string' },
         },
-      }),
+      },
       'group'
     ),
-    provide(sliceLandingFacet, ({ input, next }) => {
-      const targetNode = input.target?.block?.[0];
-
-      if (!targetNode || typeof targetNode.group !== 'string') return next();
-
-      return next();
-    }),
+    override(InsertSlice, ({ next }) => next()),
   ],
 });
 ```
@@ -268,24 +278,17 @@ export const GroupPlugin = definePlugin({
 
 ### 在区块旁构建
 
-只有当某个功能通过 `transferAccept` 处理侧边传输时，区块侧边的放置才会落下。分栏插件通过 `transferAccept.of({ check, move })` 检查并执行侧边放置：
+只有当某个功能通过 `insertSlice` 处理侧边传输时，区块侧边的放置才会落下。分栏插件通过 `insertSlice.of({ check, move })` 检查并执行侧边放置：
 
 ```tsx
-import { definePlugin } from 'platejs';
-import { transferAccept } from 'platejs/core';
+import { definePlugin, provide, transferFacet } from 'platejs';
 
 export const SideColumnDropPlugin = definePlugin({
   key: 'sideColumnDrop',
   build: () => [
-    transferAccept.of({
-      check: (editor, input) => {
-        if (!isSideDropInput(input)) return undefined;
-        return { admitted: true as const };
-      },
-      move: (editor, input) => {
-        if (!isSideDropInput(input)) return undefined;
-        return executeSideDropMove(editor, input);
-      },
+    provide(transferFacet, {
+      allow: (operation) => operation === 'move' || operation === 'drop',
+      pluginKey: 'sideColumnDrop',
     }),
   ],
 });
@@ -295,7 +298,7 @@ export const SideColumnDropPlugin = definePlugin({
 
 ## API 参考
 
-### `transferMove(editor, input)`
+### `replace(editor, input)`
 
 <API name="move">
 <APIParameters>
@@ -327,19 +330,19 @@ export const SideColumnDropPlugin = definePlugin({
 </APIReturns>
 </API>
 
-### `transferCopy(editor, input)`
+### 复制移动
 
-输入与 `transferMove` 相同，并保留源内容。
+输入与 `replace` 相同，并保留源内容。
 
-### `transferCheck(editor, input, options?)`
+### 落点校验
 
-`transferCheck(editor, input: TransferInput, options?: { intent?: 'copy' | 'move' }): TransferCheck` 在不执行移动（或传入 `intent: 'copy'` 时复制）的情况下判断是否接受，使用放置指示线所依据的同一套 schema、不可写检查、重定向和否决。返回 `{ admitted: true, to }` 或 `{ admitted: false, reason }`。只在提交时才发现的拒绝（例如有损放置）不会被预测。
+`editor.can((tx) => ...)` 在不执行移动（或传入 `intent: 'copy'` 时复制）的情况下判断是否接受，使用放置指示线所依据的同一套 schema、不可写检查、重定向和否决。返回 `{ admitted: true, to }` 或 `{ admitted: false, reason }`。只在提交时才发现的拒绝（例如有损放置）不会被预测。
 
-### `transferNodes(editor, options?)`
+### `sliceOf(editor, options?)`
 
-`transferNodes(editor, options?: { node?: ElementNode | NodeKey }): NodeKey[]` 返回转移携带的区块，例如列表项及其嵌套项。传入 `node` 时返回手柄的区块：选区包含 `node` 时为选中的区块，否则只有 `node`。不传时返回选中的区块，或包含选区的区块。把结果作为 `nodes` 传给 `transferMove(editor, ...)`。
+`sliceOf(editor, options?: { node?: ElementNode | NodeKey }): NodeKey[]` 返回转移携带的区块，例如列表项及其嵌套项。传入 `node` 时返回手柄的区块：选区包含 `node` 时为选中的区块，否则只有 `node`。不传时返回选中的区块，或包含选区的区块。把结果作为 `nodes` 传给 `replace(editor, ...)`。
 
-### `useDropIndicator`
+### `DndPlugin`
 
 `useDropIndicator(): DropIndicator | null` 读取当前视图的放置指示线。
 
@@ -362,4 +365,4 @@ export const SideColumnDropPlugin = definePlugin({
 
 ### DOM 拖拽 API
 
-[`startEditorDrag`](/docs/api/dom#drag-and-drop)、`indicateEditorDrag` 和 `resolveEditorDragTarget` 用于以代码驱动拖拽，例如不是原生 draggable 的自定义手柄。
+[`DndPlugin`](/docs/api/dom#drag-and-drop)、`DndPlugin` 和 `DndPlugin` 用于以代码驱动拖拽，例如不是原生 draggable 的自定义手柄。

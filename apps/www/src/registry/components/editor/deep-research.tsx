@@ -19,16 +19,21 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type Descendant,
+  allBlocks,
+  type Block,
   type Editor,
-  createView,
-  scrollEditorIntoView,
-  nodesInsert,
-  pointsEnd,
-  selectionGet,
-  selectionSet,
-  valueGet,
+  elementOf,
   hasPlugin,
+  insertBlocks,
+  type NodeJSON,
+  point,
+  rangeOf,
+  replace,
+  select,
+  selectionOf,
+  span,
+  type Transaction,
+  valueOf,
 } from 'platejs';
 import {
   type OrgDeepResearchManagedPolicy,
@@ -55,6 +60,7 @@ import {
   verifyResearchReportCitations,
 } from 'platejs/ai/research';
 import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
+import { scrollEditorIntoView } from 'platejs/dom';
 import { formatCitationCluster } from 'platejs/labs/citations';
 import {
   type EditorElementProps,
@@ -81,10 +87,7 @@ import {
   CitationWorkspaceProvider,
   useCitationWorkspace,
 } from '@/registry/components/editor/citation';
-import {
-  type BaseCitationPlugin,
-  insertCitation,
-} from '@/registry/components/editor/citation-plugin';
+import { insertCitation } from '@/registry/components/editor/citation-plugin';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -185,9 +188,7 @@ export function DeepResearchSourcesProvider({
  * Clickable `[1]` verified web & workspace source pill wired into `#17 CitationKit`.
  * Visible numbers derive from IEEE document order; source verification binds by stable key.
  */
-export function DeepResearchCitationElement(
-  props: EditorElementProps<typeof BaseCitationPlugin>
-) {
+export function DeepResearchCitationElement(props: EditorElementProps) {
   const { element } = props;
   const { index, style } = useCitationWorkspace();
   const { evidencesByKey, invalidatedKeys, sourcesByKey } =
@@ -202,6 +203,12 @@ export function DeepResearchCitationElement(
   const keys = element.keys as readonly string[];
   const form =
     element.form === 'narrative' ? 'narrative' : ('parenthetical' as const);
+  const locator =
+    typeof element.locator === 'string' ? element.locator : undefined;
+  const prefix =
+    typeof element.prefix === 'string' ? element.prefix : undefined;
+  const suffix =
+    typeof element.suffix === 'string' ? element.suffix : undefined;
 
   const formatted = React.useMemo(
     () =>
@@ -209,14 +216,14 @@ export function DeepResearchCitationElement(
         {
           form,
           keys,
-          locator: element.locator,
-          prefix: element.prefix,
-          suffix: element.suffix,
+          locator,
+          prefix,
+          suffix,
         },
         index,
         { style }
       ),
-    [element.locator, element.prefix, element.suffix, form, index, keys, style]
+    [form, index, keys, locator, prefix, style, suffix]
   );
 
   const hasInvalidated = keys.some((k) => invalidatedKeys.has(k));
@@ -380,10 +387,23 @@ export const DeepResearchCitationKit = [
   CitationPlugin,
   nodeView({
     component: DeepResearchCitationElement,
-    hydrate: 'eager',
     type: CitationPlugin.key,
   }),
 ];
+
+const topBlocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
 
 /**
  * Inserts `source` as an inline `[n]` citation at the selection. Without a
@@ -396,21 +416,18 @@ export function insertDeepResearchCitation(
   source: ResearchSourceRecord
 ): boolean {
   if (!hasPlugin(editor, CitationPlugin)) return false;
-  let at = selectionGet(editor);
-  const blocks = valueGet(editor).children;
-  for (let index = blocks.length - 1; !at && index >= 0; index -= 1) {
-    const block = blocks[index];
-    const point =
-      block && 'children' in block && block.children.some((c) => 'text' in c)
-        ? pointsEnd(editor, [index])
-        : null;
-    if (point) at = { anchor: point, focus: point };
+  let target = rangeOf(selectionOf(editor));
+  if (!target) {
+    const lastBlock = allBlocks(editor).at(-1);
+    if (lastBlock) {
+      target = span(lastBlock.end, lastBlock.end, lastBlock.root);
+    }
   }
-  if (!at) return false;
-  const selection = at;
+  if (!target) return false;
+  const selection = target;
   try {
     editor.update((tx) => {
-      selectionSet(tx, selection);
+      select(tx, selection);
       insertCitation(
         tx,
         { form: 'parenthetical', keys: [source.citationKey] },
@@ -1030,7 +1047,7 @@ export function useDeepResearchWorkspace({
   );
 
   const recheckCitationsAgainstEditor = React.useCallback(() => {
-    const value = valueGet(editor);
+    const value = valueOf(editor);
     const docText = normalizeResearchQuoteText(JSON.stringify(value));
     const nextInvalid = new Set<string>();
     for (const claim of report.claims) {
@@ -1083,29 +1100,39 @@ export function useDeepResearchWorkspace({
       if (hasPlugin(editor, AuthoredPlugin)) {
         const blocks = buildCitedPlateReportValue(output.report, {
           includeSummary: false,
-        }) as unknown as Descendant[];
-        const at = valueGet(editor).children.length;
+        }) as unknown as NodeJSON[];
+        const at = valueOf(editor).children.length;
         const changeId = `deep-research:${output.report.runId}:${shortResearchDigest(planDigestSha256)}`;
-        createView(editor, { authorId: DEEP_RESEARCH_AUTHOR_ID }).update(
+        authoredPropose(
+          editor,
           (tx) => {
-            tx.history.newBatch();
-            authoredPropose(tx, {
-              changeId,
-              data: {
-                kind: 'deep-research',
-                planDigestSha256,
-                runId: output.report.runId,
-              },
-            });
-            nodesInsert(tx, blocks, { at: [at] });
+            const existing = topBlocksOf(tx);
+            const last = existing.at(-1);
+            if (last) {
+              insertBlocks(tx, blocks, last.key, 'after');
+            } else {
+              replace(tx, 0, 0, 'main', blocks);
+            }
+          },
+          {
+            data: {
+              authorId: DEEP_RESEARCH_AUTHOR_ID,
+              kind: 'deep-research',
+              planDigestSha256,
+              runId: output.report.runId,
+            },
+            id: changeId,
+            merge: false,
           }
         );
-        const targetPath = [at];
         const scrollToInserted = () => {
-          scrollEditorIntoView(editor, targetPath, {
-            block: 'center',
-            scrollMode: 'if-needed',
-          });
+          const insertedBlock = topBlocksOf(editor)[at];
+          if (insertedBlock) {
+            void scrollEditorIntoView(
+              editor,
+              point(insertedBlock.start, insertedBlock.root)
+            );
+          }
         };
         if (typeof requestAnimationFrame === 'function') {
           requestAnimationFrame(scrollToInserted);

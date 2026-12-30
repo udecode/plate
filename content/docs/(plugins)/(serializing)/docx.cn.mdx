@@ -40,7 +40,7 @@ npm install platejs
 <ComponentSource name="docx" />
 
 ```tsx title="components/editor/editor.tsx"
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 import { DocxKit } from "@/components/editor/docx";
 
 const editor = createEditor({
@@ -56,7 +56,7 @@ const editor = createEditor({
 
 ```tsx title="components/editor/editor.tsx"
 import { WordPastePlugin } from "platejs/docx/paste";
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 const editor = createEditor({
   plugins: [WordPastePlugin],
@@ -73,7 +73,7 @@ Word 粘贴会省略隐藏文字、从 Excel 复制的表格中的隐藏行、�
 
 `importDocx` 读取 `Blob` 或 `ArrayBuffer`，但不会修改编辑器。导入成功后替换完整编辑器值，以保持文档元数据、命名根和 authored review 状态一致。
 
-在已挂载的 React 控件中，使用 `useModelEditor()` 获取完整编辑器。
+在已挂载的 React 控件中，使用 `useEditor()` 获取完整编辑器。
 `useEditor()` 返回 provider 选中的已挂载命令视图，其根和 authored view 属于该视图。
 
 ```bash
@@ -82,9 +82,9 @@ npm install platejs
 
 ```tsx title="components/editor/import-docx.tsx"
 import { importDocx } from "platejs/docx";
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
-import { valueReplace } from 'platejs';
+import { rootsReplace } from 'platejs';
 
 const editor = createEditor({
   plugins: BaseEditorKit,
@@ -99,7 +99,9 @@ export async function importFile(file: File) {
     return { diagnostics: result.diagnostics };
   }
 
-  editor.update((tx) => { valueReplace(tx, result.document); });
+  editor.update((tx) => {
+    rootsReplace(tx, undefined, result.document.children);
+  });
 
   return {
     comments: result.comments,
@@ -150,7 +152,7 @@ Word 目录（带有 `editor:toc` 标签的 `w:sdt` 内容控件、包裹 `TOC` 
 ```tsx title="components/editor/docx-roundtrip.tsx" showLineNumbers
 import { exportDocx } from "platejs/docx";
 import { importDocx } from "platejs/docx";
-import { valueReplace } from 'platejs';
+import { rootsReplace } from 'platejs';
 
 const imported = await importDocx(file, {
   plugins: BaseEditorKit,
@@ -159,7 +161,7 @@ const imported = await importDocx(file, {
 
 if (!imported.ok) return imported.diagnostics;
 
-editor.update((tx) => { valueReplace(tx, imported.document); });
+editor.update((tx) => { rootsReplace(tx, imported.document); });
 
 const exported = await exportDocx(editor, {
   projection: "review",
@@ -188,15 +190,20 @@ imported.source?.dispose();
 使用 `platejs/docx` 提供的 `fromDocxComments(editor, result.comments)` 将导入的 Word 批注映射到安装了 `CommentsPlugin` 的编辑器，返回 `{ imported, originals, skipped, upserts, users }`，可直接交给 `applyRemote({ upserts })`、`toDocxComments` 和 `UserDirectoryProvider`：
 
 ```ts
-import { CommentsPlugin, commentsApplyRemote } from "platejs/comments";
+import { rootsReplace } from "platejs";
+import { commentsApplyRemote } from "platejs/comments";
 import { fromDocxComments, importDocx } from "platejs/docx";
-import { valueReplace } from 'platejs';
 
-const imported = await importDocx(file, { plugins: BaseEditorKit });
-if (imported.ok) {
-  editor.update((tx) => { valueReplace(tx, imported.document); });
-  const { upserts, users } = fromDocxComments(editor, imported.comments);
-  commentsApplyRemote(editor, { upserts });
+export async function importDocxWithComments(file: File) {
+  const imported = await importDocx(file, { plugins: BaseEditorKit });
+  if (imported.ok) {
+    editor.update((tx) => {
+      rootsReplace(tx, undefined, imported.document.children);
+    });
+    const { threads, users } = fromDocxComments(editor, imported.comments);
+    void threads;
+    return users;
+  }
 }
 ```
 
@@ -214,7 +221,7 @@ Word 中带编号和项目符号的段落会转换为列表项，每项加入其
 
 ## 导出 DOCX 文件
 
-`exportDocx` 可以直接作用于运行中的编辑器，或配合 `plugins` 作用于已存储的 `EditorDocumentValue`。它会在异步序列化前同步捕获文档和选项。必须显式传入可见投影。
+`exportDocx` 可以直接作用于运行中的编辑器，或配合 `plugins` 作用于已存储的 `DocumentJSON`。它会在异步序列化前同步捕获文档和选项。必须显式传入可见投影。
 
 ```bash
 npm install platejs jszip
@@ -224,7 +231,7 @@ npm install platejs jszip
 
 ```tsx title="components/editor/export-docx.tsx"
 import { exportDocx } from "platejs/docx";
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 import { DOCX_EXPORT_STYLES } from "@/components/editor/docx-export";
 
@@ -253,14 +260,14 @@ export async function downloadEditorDocx() {
 }
 ```
 
-在服务端或 worker 中，传入已存储的 `EditorDocumentValue` 与 `plugins`（以及可选的 `schema`），无需激活编辑器运行时或插件即可编译 DOCX：
+在服务端或 worker 中，传入已存储的 `DocumentJSON` 与 `plugins`（以及可选的 `schema`），无需激活编辑器运行时或插件即可编译 DOCX：
 
 ```ts title="app/api/export-docx/route.ts"
-import type { EditorDocumentValue } from "platejs";
+import type { DocumentJSON } from "platejs";
 import { exportDocx } from "platejs/docx";
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 
-export async function exportStoredDocx(document: EditorDocumentValue) {
+export async function exportStoredDocx(document: DocumentJSON) {
   return exportDocx(document, {
     plugins: BaseEditorKit,
     projection: "accepted",
@@ -272,33 +279,47 @@ export async function exportStoredDocx(document: EditorDocumentValue) {
 
 `accepted` 忽略待定变更，`proposed` 应用待定变更，`review` 写入 Word tracked-change 标记。Accepted 与 proposed 导出会警告它们决定的待处理 change。
 
-Review 文件包含 Word 显示的内容：文本、批注，以及带作者信息的修订。它还会在 custom XML part 中保存每个含有待处理 change 的主根顶层 block 以及文档的审阅记录，并在该 block 单独编译一次、且未与其他主根 block 或外部根共用外层表格或容器时，用书签把它绑定到 Word 段落（无法安全绑定的 block 回退为 Word 修订）。导入该文件时，Word 未修改的已绑定 block 会被恢复，详见[导入修订](#导入修订)。由插件 `formats.docx` 编码器（通过 `contentRoot(slot)` 与 `encodeBlocks`）输出的命名根会将其文本、批注和修订导出到 Word；未输出的命名根和文档元数据会被省略。需要完整保留命名根和文档元数据以供往返时，按 [Serializing](/docs/serializing) 所述，把 `valueGet(editor)` 以 JSON 形式与文件一起保存。
+Review 文件包含 Word 显示的内容：文本、批注，以及带作者信息的修订。它还会在 custom XML part 中保存每个含有待处理 change 的主根顶层 block 以及文档的审阅记录，并在该 block 单独编译一次、且未与其他主根 block 或外部根共用外层表格或容器时，用书签把它绑定到 Word 段落（无法安全绑定的 block 回退为 Word 修订）。导入该文件时，Word 未修改的已绑定 block 会被恢复，详见[导入修订](#导入修订)。由插件 `formats.docx` 编码器（通过 `contentRoot(slot)` 与 `encodeBlocks`）输出的命名根会将其文本、批注和修订导出到 Word；未输出的命名根和文档元数据会被省略。需要完整保留命名根和文档元数据以供往返时，按 [Serializing](/docs/serializing) 所述，把 `valueOf(editor)` 以 JSON 形式与文件一起保存。
 
 ### 定义 DOCX 映射
 
 插件在 `defineFormats` 中通过 `formats.docx` 负责自身的 Word 导出与导入。声明 `{ encode }` 以输出类型化的 OOXML block、inline、run mark 或 block 属性，声明 `{ decode }`（element 搭配 `node`，mark 搭配 `mark`）将 WordprocessingML IR 读回 Plate 节点，没有原生 Word 形式时声明 `{ dropped }`：
 
 ```ts
-import { definePlugin, property, schema, schemaContribution } from 'platejs';
-import { target } from 'platejs/core';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const BadgePlugin = definePlugin({ key: 'badge', build() { return [schemaContribution({
-    element: {
-      properties: { label: property.string({ required: true }) },
-      void: 'inline',
-    },
-  }, 'badge')]; } });
+const BadgePlugin = definePlugin({
+  key: 'badge',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: { label: { kind: 'string', required: true } },
+          void: true,
+        },
+      },
+      'badge'
+    ),
+  ],
+});
 
-const LockPlugin = definePlugin({ key: 'lock', build() { return [schemaContribution({
-    properties: {
-      locked: schema.elementProperty(property.boolean(), {
-        target: target.not(target.group('inline')),
-      }),
-    },
-  }, 'lock')]; } });
+const LockPlugin = definePlugin({
+  key: 'lock',
+  build: () => [
+    schemaContribution(
+      {
+        properties: {
+          locked: { kind: 'boolean' },
+        },
+      },
+      'lock'
+    ),
+  ],
+});
 ```
 
-- Element 插件可声明 `{ encode }` 返回 `DocxBlock`、`DocxInline` 或 `encodeBlocks`/`encodeInlines` 片段，或声明 `{ dropped, text }` 以写入 `text({ node })` 回退文本并报告警告。
+- Element 插件可声明 `{ encode }` 返回 OOXML 块级与行内片段 或 `encodeBlocks`/`encodeInlines` 片段，或声明 `{ dropped, text }` 以写入 `text({ node })` 回退文本并报告警告。
 - Mark 插件可声明 `{ encode }` 返回 `DocxRunMarks | null`，或声明 `{ dropped }`。
 - Element-property 插件可声明 `{ encode, property? }` 返回 `DocxBlockProps | null`，或声明 `{ dropped, property? }`。当插件拥有多个没有主 key 的 element property 时，`property` 为必填项，多属性插件也可传入非空 mapping tuple。
 - 针对同一 element、mark 或 `(plugin, property)` 的重复 DOCX 声明会抛出错误。
@@ -356,7 +377,7 @@ blockquote 中的标题、列表、表格或其他块会在原位置导出，但
 
 ### 导出批注
 
-传入范围指向编辑器存储文档（即 `valueGet(editor)` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx` 的 `toDocxComments(editor, { getAuthor, originals, projection })` 将实时 `CommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
+传入范围指向编辑器存储文档（即 `valueOf(editor)` 返回的值）的批注。导出会在编译前把这些范围映射到 accepted 或 proposed 输出。使用 `platejs/docx` 的 `toDocxComments(editor, { getAuthor, originals, projection })` 将实时 `CommentsPlugin` 线程转换为存储坐标下的 `DocxComment[]`：
 
 ```tsx
 import { exportDocx, toDocxComments } from "platejs/docx";
@@ -467,8 +488,8 @@ class DocxSource {
 
 ```ts
 exportDocx(
-  document: EditorDocumentValue,
-  options: DocxDocumentExportOptions
+  document: DocumentJSON,
+  options: Record<string, unknown>
 ): Promise<DocxExportResult>
 
 exportDocx(
@@ -480,8 +501,8 @@ exportDocx(
 | 选项                    | 类型                                     | 说明                             |
 | ----------------------- | ---------------------------------------- | -------------------------------- |
 | `projection`            | `'accepted' \| 'proposed' \| 'review'`   | 必填的可见文档投影               |
-| `plugins`               | `readonly RuntimePluginReference[]`      | 导出独立 `EditorDocumentValue` 时必填；导出运行中 `Editor` 时省略 |
-| `schema`                | `EditorApplicationSchema`                | 与独立 `EditorDocumentValue` 匹配的可选应用 schema |
+| `plugins`               | `readonly RuntimePluginReference[]`      | 导出独立 `DocumentJSON` 时必填；导出运行中 `Editor` 时省略 |
+| `schema`                | Schema 插件                | 与独立 `DocumentJSON` 匹配的可选应用 schema |
 | `comments`              | `readonly DocxComment[]`                 | 范围指向存储文档的批注记录 |
 | `allowRemoteImages`     | `boolean`                                | 获取远程 HTTP(S) 图片并嵌入；默认 `false` |
 | `fontFamily`            | `string`                                 | 省略 `styles.body.run.fontFamily` 时的文档正文字体；会重新生成未改动的 `source` |

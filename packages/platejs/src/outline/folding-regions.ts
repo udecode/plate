@@ -1,5 +1,5 @@
 /** Maximum block index representable in the 24-bit packed `FoldingRegions` table (`16,777,215`). */
-export const MAX_FOLD_INDEX = 0x00_ff_ff_ff;
+const MAX_FOLD_INDEX = 0x00_ff_ff_ff;
 
 const INDEX_MASK = 0x00_ff_ff_ff;
 const FLAG_COLLAPSED = 0x01_00_00_00;

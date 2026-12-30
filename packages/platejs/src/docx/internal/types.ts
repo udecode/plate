@@ -1,9 +1,7 @@
-import type { Path, Range, RootKey } from '../../core';
-import type {
-  DocxAuthoredProjectionDiagnostic as AuthoredProjectionDiagnostic,
-  Value,
-  EditorSchemaRepairCode,
-} from './plateAdapter.internal';
+import type { Json, NodeJSON, Span } from '../../core';
+
+/** Record collection key storing canonical Model B DOCX review proposals on DocumentJSON. */
+export const DOCX_REVIEW_RECORD_COLLECTION = 'review-proposals';
 
 /** Resource and size limits enforced while parsing a `.docx` package. */
 export type DocxImportLimits = Readonly<{
@@ -20,46 +18,86 @@ export type DocxImportLimits = Readonly<{
   maxXmlNodes: number;
 }>;
 
-/** Source XML part and code-unit range for an imported DOCX diagnostic. */
-export type DocxSourceLocation = Readonly<{
-  endCodeUnit: number;
-  part: string;
-  qName: string;
-  startCodeUnit: number;
-}>;
-
-/** Author display name and optional initials used for DOCX comments and tracked changes. */
-export type DocxCommentAuthor = Readonly<{
-  initials?: string;
-  name: string;
-}>;
-
-/** Modern Word comment reaction stored in `word/commentsExtensible.xml` (`w16cex`). */
-export type DocxCommentReaction = Readonly<{
-  author?: DocxCommentAuthor | null;
-  createdAt?: string | null;
-  emoji: string;
-  userId?: string | null;
-}>;
-
-/** Imported or exported Word comment entry and optional target range. */
+/** Imported or exported Word comment entry and optional target range (Wave 2A Span). */
 export type DocxComment = Readonly<{
-  author: DocxCommentAuthor | null;
-  body: Value;
+  author: Readonly<{ initials?: string; name: string }> | null;
+  body: readonly NodeJSON[];
   createdAt: string | null;
   durableId: string | null;
   id: string;
   parentId: string | null;
-  reactions?: readonly DocxCommentReaction[];
+  reactions?: ReadonlyArray<
+    Readonly<{
+      author?: Readonly<{ initials?: string; name: string }> | null;
+      createdAt?: string | null;
+      emoji: string;
+      userId?: string | null;
+    }>
+  >;
   resolved: boolean | null;
-  target: Readonly<{ range: Range }> | null;
+  target: Readonly<{ range: Span }> | null;
 }>;
 
-/** Canonical model location affected by one DOCX schema repair. */
-type DocxModelLocation = Readonly<{
-  path: readonly number[];
-  property?: string;
-  root: RootKey;
+/** One canonical Model B review operation recorded alongside a DocumentJSON. */
+export type DocxReviewOp =
+  | Readonly<{
+      kind: 'insert';
+      root?: string;
+      from: number;
+      to: number;
+      move?: string;
+    }>
+  | Readonly<{
+      kind: 'delete';
+      root?: string;
+      at: number;
+      nodes: readonly NodeJSON[];
+      move?: string;
+    }>
+  | Readonly<{
+      kind: 'format';
+      root?: string;
+      from: number;
+      to: number;
+      previous: Readonly<Record<string, Json>>;
+    }>
+  | Readonly<{
+      kind: 'blockProps';
+      root?: string;
+      at: number;
+      previous: Readonly<Record<string, Json>>;
+    }>
+  | Readonly<{
+      kind: 'paragraphBreak';
+      root?: string;
+      at: number;
+      mode: 'join' | 'split';
+    }>
+  | Readonly<{
+      kind: 'table';
+      root?: string;
+      at: number;
+      change:
+        | 'cell-del'
+        | 'cell-ins'
+        | 'cell-props'
+        | 'grid'
+        | 'row-del'
+        | 'row-ins'
+        | 'row-props'
+        | 'table-props';
+      rowIndex?: number;
+      cellIndex?: number;
+      previous?: Readonly<Record<string, Json>>;
+    }>;
+
+/** Canonical Model B proposal stored in `document.records['review-proposals']`. */
+export type DocxReviewProposalRecord = Readonly<{
+  author: string;
+  createdAt: number;
+  id: string;
+  ops: readonly DocxReviewOp[];
+  order?: number;
 }>;
 
 type DocxPolicyDiagnostic<T extends object> =
@@ -68,7 +106,11 @@ type DocxPolicyDiagnostic<T extends object> =
 
 /** Structured warning or error reported during DOCX import or export. */
 export type DocxDiagnostic =
-  | AuthoredProjectionDiagnostic
+  | Readonly<{
+      code: 'authored-lossy-projection';
+      message: string;
+      severity: 'warning';
+    }>
   | Readonly<{
       actual: number;
       code: 'limit-exceeded';
@@ -92,7 +134,6 @@ export type DocxDiagnostic =
   | Readonly<{
       code: 'source-unavailable';
       message: string;
-      /** Package part outside the passive vocabulary exact reuse admits. */
       part: string;
       reason: 'ineligible';
       severity: 'warning';
@@ -122,7 +163,6 @@ export type DocxDiagnostic =
     }>
   | Readonly<{
       code: 'property-dropped';
-      /** How many runs, paragraphs, cells or elements lost the property. */
       count: number;
       feature: string;
       impact: 'lossy';
@@ -136,7 +176,7 @@ export type DocxDiagnostic =
       impact: 'lossy';
       message: string;
       part?: string;
-      path?: Path;
+      pos?: number;
       root?: string;
       sourceId?: string;
     }>
@@ -146,18 +186,16 @@ export type DocxDiagnostic =
       impact: 'lossless' | 'lossy';
       message: string;
       part?: string;
-      path?: Path;
+      pos?: number;
       root?: string;
       sourceId?: string;
     }>
   | DocxPolicyDiagnostic<{
       code: 'schema-repair';
       impact: 'lossless' | 'lossy';
-      inputs: readonly DocxModelLocation[];
       message: string;
-      outputs: readonly DocxModelLocation[];
       owner: 'document' | 'grammar' | 'property' | 'representation';
-      repair: EditorSchemaRepairCode;
+      repair: string;
     }>
   | DocxPolicyDiagnostic<{
       action: 'dropped' | 'replaced' | 'unwrapped';
@@ -166,19 +204,23 @@ export type DocxDiagnostic =
       impact: 'lossless' | 'lossy';
       message: string;
       part?: string;
-      path?: Path;
+      pos?: number;
       root?: string;
       sourceId?: string;
-      sourceLocation?: DocxSourceLocation;
+      sourceLocation?: Readonly<{
+        endCodeUnit: number;
+        part: string;
+        qName: string;
+        startCodeUnit: number;
+      }>;
     }>;
 
-/** Warning-severity diagnostic reported by DOCX import or export. */
+/** Non-fatal warning diagnostic emitted during DOCX import or export. */
 export type DocxWarningDiagnostic = Extract<
   DocxDiagnostic,
   { severity: 'warning' }
 >;
-
-/** Error-severity diagnostic reported by DOCX import or export. */
+/** Fatal error diagnostic emitted when DOCX import or export fails. */
 export type DocxErrorDiagnostic = Extract<
   DocxDiagnostic,
   { severity: 'error' }

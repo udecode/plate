@@ -9,7 +9,7 @@ import {
   QuoteIcon,
   XIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue } from 'platejs';
+import { type DocumentJSON, hasEdits, valueOf } from 'platejs';
 import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -25,7 +25,7 @@ import {
 import { BasicNodesKit } from './basic-nodes';
 
 export type AgentSlide = Readonly<{
-  document: EditorDocumentValue;
+  document: DocumentJSON;
   id: string;
   notes: string;
   subtitle: string;
@@ -129,7 +129,7 @@ const textOf = (node: unknown): string => {
 };
 
 /** Text of the first heading in a slide document, or `null` without one. */
-const firstHeadingText = (document: EditorDocumentValue): string | null => {
+const firstHeadingText = (document: DocumentJSON): string | null => {
   const heading = document.children.find(
     (node) => isRecord(node) && node.type === 'heading'
   );
@@ -144,7 +144,7 @@ const normalizeSlide = (raw: unknown): AgentSlide | null => {
   const str = (value: unknown) => (typeof value === 'string' ? value : '');
 
   return {
-    document: structuredClone(document) as EditorDocumentValue,
+    document: structuredClone(document) as unknown as DocumentJSON,
     id: raw.id,
     notes: str(raw.notes),
     subtitle: str(raw.subtitle),
@@ -188,7 +188,7 @@ type SlidePreviewBlock = Readonly<{
 /** Text blocks a filmstrip thumbnail can draw; the frame clips the rest. */
 const previewBlocks = (
   slideId: string,
-  document: EditorDocumentValue
+  document: DocumentJSON
 ): SlidePreviewBlock[] =>
   document.children.slice(0, 6).flatMap((node, index) => {
     const text = textOf(node).trim();
@@ -306,8 +306,8 @@ function SlideEditorStage({
   readOnly = false,
   title,
 }: {
-  readonly document: EditorDocumentValue;
-  readonly onChange?: (next: EditorDocumentValue) => void;
+  readonly document: DocumentJSON;
+  readonly onChange?: (next: DocumentJSON) => void;
   readonly readOnly?: boolean;
   readonly title: string;
 }) {
@@ -315,14 +315,21 @@ function SlideEditorStage({
     initialValue: document,
     plugins: [...BasicNodesKit],
   });
+  const onSlideChange = React.useEffectEvent((next: DocumentJSON) => {
+    onChange?.(next);
+  });
+
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (!hasEdits(receipt)) return;
+        onSlideChange(structuredClone(valueOf(editor)));
+      }),
+    [editor]
+  );
 
   return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={
-        onChange ? ({ value }) => onChange(structuredClone(value)) : undefined
-      }
-    >
+    <EditorRoot editor={editor}>
       <PlateView
         aria-label={`Slide: ${title}`}
         className="min-h-full min-w-0 text-[2.6cqw] leading-[1.45] text-foreground/90 outline-none [&_[data-editor-node=element]]:py-[0.5cqw] [&_h1]:mt-0 [&_h1]:mb-[1.6cqw] [&_h1]:text-[6cqw] [&_h1]:leading-[1.1] [&_h1]:text-foreground [&_h2]:mt-0 [&_h2]:mb-[1.6cqw] [&_h2]:text-[5cqw] [&_h2]:leading-[1.15] [&_h2]:text-foreground [&_h3]:mt-[1cqw] [&_h3]:mb-[1cqw] [&_h3]:text-[3.4cqw] [&_h3]:leading-[1.2] [&_h3]:text-foreground"
@@ -477,7 +484,7 @@ export function ArtifactSlidesWorkspace({
       ),
     }));
 
-  const updateDocument = (id: string, document: EditorDocumentValue) => {
+  const updateDocument = (id: string, document: DocumentJSON) => {
     const heading = firstHeadingText(document);
     patchSlide(id, heading ? { document, title: heading } : { document });
   };

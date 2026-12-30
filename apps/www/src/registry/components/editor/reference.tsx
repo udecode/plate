@@ -2,15 +2,19 @@
 
 import { cn } from 'cn';
 import {
-  type EditorDocumentValue,
+  type Block,
+  type DocumentJSON,
+  type Editor,
   type ElementNode,
-  focusEditor,
-  IS_APPLE,
-  nodesBlock,
-  nodesSet,
-  provide,
-  slotFacet,
+  elementOf,
+  ends,
+  rangeOf,
+  selectionOf,
+  setProps,
+  span,
+  type Transaction,
 } from 'platejs';
+import { focusEditor, usesAppleDOMHotkeys } from 'platejs/dom';
 import {
   type ReferenceDriftResult,
   ReferencePlugin as CoreReferencePlugin,
@@ -19,14 +23,14 @@ import {
   referenceInsert,
 } from 'platejs/labs/reference';
 import {
-  type EditableSiblingProps,
-  type EditorElementProps,
   EditorElement,
+  type EditorElementProps,
+  nodeView,
+  type SlotProps,
+  slotView,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  usePath,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -61,6 +65,20 @@ const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 200;
 const COMBOBOX_MAX_QUERY_LENGTH = 160;
 
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
 export const ReferencePlugin = CoreReferencePlugin;
 
 export type ReferenceTargetBlock = Readonly<{
@@ -71,7 +89,7 @@ export type ReferenceTargetBlock = Readonly<{
 
 export type ReferenceWorkspaceDocument = Readonly<{
   blocks?: readonly ReferenceTargetBlock[];
-  document: EditorDocumentValue;
+  document: DocumentJSON;
   id: string;
   revision?: string;
   title: string;
@@ -373,7 +391,7 @@ const findBlockInNodes = (
 };
 
 const findBlockAcrossRoots = (
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   blockId: string
 ): 'deleted' | ElementNode | null => {
   const inMain = findBlockInNodes(document.children, blockId);
@@ -389,7 +407,7 @@ const findBlockAcrossRoots = (
 };
 
 const extractBlockSnippet = (
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   sourceRoot: string,
   sourceBlockId?: string,
   store?: ReferenceWorkspaceStore
@@ -469,12 +487,22 @@ type HoverPreviewState =
   | Readonly<{ kind: 'error'; message: string }>
   | ReferencePreviewResult;
 
+type ReferenceElementNode = ElementNode &
+  Readonly<{
+    alias?: string;
+    blockId?: string;
+    label?: string;
+    quote?: string;
+    ref: string;
+    revision?: string;
+    root?: string;
+  }>;
+
 export function ReferenceElement(
-  props: EditorElementProps<typeof ReferencePlugin>
+  props: EditorElementProps<ReferenceElementNode>
 ) {
-  const { element } = props;
+  const { element, nodeKey } = props;
   const editor = useEditor();
-  const path = usePath();
   const readOnly = useEditorReadOnly();
   const mounted = useMounted();
   const workspace = React.useContext(ReferenceWorkspaceContext);
@@ -689,8 +717,8 @@ export function ReferenceElement(
   };
 
   const isMutationBlocked = useEditorSelector(
-    (current) => (path ? !canEditNodeAt(current, path) : false),
-    { dependsOn: ['document', 'state'] }
+    (current) => !canEditNodeAt(current, nodeKey),
+    { dependsOn: ['document'] }
   );
 
   const pinUpdatePatch = React.useMemo(() => {
@@ -698,7 +726,6 @@ export function ReferenceElement(
       readOnly ||
       isMutationBlocked ||
       drift.status !== 'drifted' ||
-      path === undefined ||
       liveTarget === undefined
     ) {
       return null;
@@ -729,20 +756,23 @@ export function ReferenceElement(
     }
 
     return null;
-  }, [drift, element.blockId, isMutationBlocked, liveTarget, path, readOnly]);
+  }, [drift, element.blockId, isMutationBlocked, liveTarget, readOnly]);
 
   const canUpdatePin = pinUpdatePatch !== null;
 
   const handleUpdatePin = () => {
-    if (!pinUpdatePatch || !path) return;
+    if (!pinUpdatePatch) return;
     editor.update((tx) => {
-      nodesSet(tx, pinUpdatePatch, { at: path });
+      setProps(tx, nodeKey, pinUpdatePatch);
     });
   };
 
   const leaf = element.children[0];
-  const hasUnderline = leaf.underline === true;
-  const hasStrikethrough = leaf.strikethrough === true;
+  const isBold = element.bold === true || leaf?.bold === true;
+  const isItalic = element.italic === true || leaf?.italic === true;
+  const hasUnderline = element.underline === true || leaf?.underline === true;
+  const hasStrikethrough =
+    element.strikethrough === true || leaf?.strikethrough === true;
 
   return (
     <EditorElement
@@ -752,16 +782,13 @@ export function ReferenceElement(
         'group/selected inline-block align-baseline',
         inlineSuggestionVariants()
       )}
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-        'data-editor-value': displayLabel,
-        'data-slot': 'reference',
-        'data-state': isDrifted ? 'drifted' : 'current',
-        draggable: !readOnly,
-      }}
+      contentEditable={false}
+      data-editor-value={displayLabel}
+      data-slot="reference"
+      data-state={isDrifted ? 'drifted' : 'current'}
+      draggable={!readOnly}
     >
-      {mounted && IS_APPLE ? props.children : null}
+      {mounted && usesAppleDOMHotkeys() ? props.children : null}
       <FloatingPopover
         insideElement={anchor}
         open={open}
@@ -782,8 +809,8 @@ export function ReferenceElement(
                 isDrifted
                   ? 'border-amber-500/60 bg-amber-500/10 text-amber-900 dark:text-amber-200'
                   : 'border-border bg-muted/70 text-foreground hover:bg-muted',
-                leaf.bold === true && 'font-bold',
-                leaf.italic === true && 'italic',
+                isBold && 'font-bold',
+                isItalic && 'italic',
                 hasUnderline && hasStrikethrough
                   ? '[text-decoration-line:underline_line-through]'
                   : cn(
@@ -954,12 +981,22 @@ export function ReferenceElement(
           )}
         </FloatingPopoverContent>
       </FloatingPopover>
-      {mounted && IS_APPLE ? null : props.children}
+      {mounted && usesAppleDOMHotkeys() ? null : props.children}
     </EditorElement>
   );
 }
 
-export function ReferenceCombobox({ editableRef }: EditableSiblingProps) {
+export function ReferenceCombobox({ mounted }: SlotProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   return (
     <InlineCombobox
       editableRef={editableRef}
@@ -992,10 +1029,13 @@ function ReferenceComboboxContent() {
   const workspaceDocs = useWorkspaceDocuments(workspace?.store);
   const activeBlockId = useEditorSelector(
     (current) => {
-      const block = nodesBlock(current);
-      if (!block) return undefined;
-      const candidate = block[0] as ElementNode & { id?: unknown };
-      return typeof candidate.id === 'string' ? candidate.id : undefined;
+      const selRange = rangeOf(selectionOf(current));
+      if (!selRange) return undefined;
+      const blk = blocksOf(current, ends(selRange).root).find(
+        (b) => selRange.anchor.pos >= b.at && selRange.anchor.pos <= b.end + 1
+      );
+      if (!blk) return undefined;
+      return typeof blk.node.id === 'string' ? blk.node.id : undefined;
     },
     { dependsOn: ['selection'] }
   );
@@ -1514,12 +1554,7 @@ export const ReferenceKit = [
   ReferencePlugin,
   nodeView({
     component: ReferenceElement,
-    hydrate: 'eager',
     type: ReferencePlugin.key,
   }),
-  provide(slotFacet, {
-    component: ReferenceCombobox,
-    name: 'afterEditable',
-    pluginKey: ReferencePlugin.key,
-  }),
+  slotView('afterEditable', ReferenceCombobox),
 ];

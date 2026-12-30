@@ -106,7 +106,7 @@ ProseMirror schemas beyond `prosemirror-schema-basic` (such as custom callouts, 
 ProseMirror schemas store node attributes in `attrs` and child nodes in `content`. Read every attribute your schema writes and convert nested children through `ctx.convertChildren` so unread-field checks pass under `lossPolicy: 'reject'`:
 
 ```ts showLineNumbers title="src/migrations/prosemirror-custom.ts"
-import { definePlugin, nodeSchema, property } from 'platejs';
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
 import {
   importProseMirror,
   type ExternalMarkMapper,
@@ -120,7 +120,7 @@ export const FootnoteRefPlugin = definePlugin({
       {
         inline: true,
         properties: {
-          noteId: property.string({ required: true }),
+          noteId: { kind: 'string', required: true },
         },
         type: 'footnoteRef',
         void: true,
@@ -176,7 +176,7 @@ export function importCustomProseMirror(rawDoc: unknown) {
 
 ## Batch database migration and `migrateDocument`
 
-Convert stored ProseMirror JSON rows with `lossPolicy: 'reject'` first, then hand clean `DocumentValue` trees to `migrateDocument` to stamp your application schema version:
+Convert stored ProseMirror JSON rows with `lossPolicy: 'reject'` first, then hand clean `DocumentJSON` trees to `migrateDocument` to stamp your application schema version:
 
 ```ts showLineNumbers title="src/migrations/prosemirror-batch.ts"
 import {

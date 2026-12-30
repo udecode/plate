@@ -2,24 +2,23 @@
 
 import { cn } from 'cn';
 import {
-  getEditorRuntimeOwner,
   focusEditor,
   getEditableElement,
   isEditorFocused as plateIsEditorFocused,
   resolveWindow,
-} from 'platejs';
+} from 'platejs/dom';
 import {
   type Editor,
   Plate,
   useEditorFocused,
-  useEditorOverlay,
   useEditorReadOnly,
-  useFocusedLast,
-  useIsomorphicLayoutEffect,
   useOptionalEditor,
 } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 export function getOwnerWindow(
   node?: Node | null
@@ -173,11 +172,7 @@ const EMPTY_YIELD_SNAPSHOT: FloatingToolbarYieldSnapshot = {
 const floatingToolbarYields = new WeakMap<object, FloatingToolbarYieldRecord>();
 
 function getYieldOwner(editor: object): object {
-  try {
-    return getEditorRuntimeOwner(editor as Editor);
-  } catch {
-    return editor;
-  }
+  return editor;
 }
 
 function getYieldRecord(editor: object): FloatingToolbarYieldRecord {
@@ -286,9 +281,6 @@ export function useYieldFloatingToolbar(
   const registeredEditorRef = React.useRef<object | null>(null);
   const mode = options?.mode ?? 'all';
   const dismissOnClose = options?.dismissOnClose ?? false;
-
-  useEditorOverlay(active);
-
   useIsomorphicLayoutEffect(() => {
     const prevEditor = registeredEditorRef.current;
 
@@ -322,6 +314,109 @@ export function useYieldFloatingToolbar(
       }
     },
     [token]
+  );
+}
+
+type EditorOverlayRecord = {
+  listeners: Set<() => void>;
+  tokens: Set<symbol>;
+};
+
+const editorOverlayRecords = new WeakMap<object, EditorOverlayRecord>();
+
+function getEditorOverlayRecord(editor: object): EditorOverlayRecord {
+  const owner = getYieldOwner(editor);
+  let record = editorOverlayRecords.get(owner);
+
+  if (!record) {
+    record = {
+      listeners: new Set(),
+      tokens: new Set(),
+    };
+    editorOverlayRecords.set(owner, record);
+  }
+
+  return record;
+}
+
+function notifyEditorOverlay(record: EditorOverlayRecord) {
+  for (const listener of record.listeners) {
+    listener();
+  }
+}
+
+export function useEditorOverlay(active: boolean) {
+  const editor = useOptionalEditor();
+  const [token] = React.useState(() => Symbol('editor-overlay'));
+  const registeredEditorRef = React.useRef<object | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const prevEditor = registeredEditorRef.current;
+
+    if (prevEditor && prevEditor !== editor) {
+      registeredEditorRef.current = null;
+      const prevRecord = editorOverlayRecords.get(getYieldOwner(prevEditor));
+      if (prevRecord?.tokens.delete(token)) {
+        notifyEditorOverlay(prevRecord);
+      }
+    }
+
+    if (editor && active) {
+      registeredEditorRef.current = editor;
+      const record = getEditorOverlayRecord(editor);
+      if (!record.tokens.has(token)) {
+        record.tokens.add(token);
+        notifyEditorOverlay(record);
+      }
+    } else if (registeredEditorRef.current) {
+      const target = registeredEditorRef.current;
+      registeredEditorRef.current = null;
+      const record = editorOverlayRecords.get(getYieldOwner(target));
+      if (record?.tokens.delete(token)) {
+        notifyEditorOverlay(record);
+      }
+    }
+  }, [active, editor, token]);
+
+  useIsomorphicLayoutEffect(
+    () => () => {
+      if (registeredEditorRef.current) {
+        const target = registeredEditorRef.current;
+        registeredEditorRef.current = null;
+        const record = editorOverlayRecords.get(getYieldOwner(target));
+        if (record?.tokens.delete(token)) {
+          notifyEditorOverlay(record);
+        }
+      }
+    },
+    [token]
+  );
+}
+
+export function useEditorOverlayOpen(): boolean {
+  const editor = useOptionalEditor();
+
+  return React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => {
+        if (!editor) return () => {};
+
+        const record = getEditorOverlayRecord(editor);
+
+        record.listeners.add(onChange);
+
+        return () => {
+          record.listeners.delete(onChange);
+        };
+      },
+      [editor]
+    ),
+    () =>
+      editor
+        ? (editorOverlayRecords.get(getYieldOwner(editor))?.tokens.size ?? 0) >
+          0
+        : false,
+    () => false
   );
 }
 
@@ -375,7 +470,7 @@ export function useFloatingToolbarVisibility<
   const editor = useOptionalEditor();
   const readOnly = useEditorReadOnly();
   const isEditorFocused = useEditorFocused();
-  const isFocusedLast = useFocusedLast();
+  const isFocusedLast = isEditorFocused;
   const { yielded } = useFloatingToolbarYielded(surface);
   const [ownedOverlayOpen, setOwnedOverlayOpen] = React.useState(false);
   const barRef = React.useRef<T | null>(null);
@@ -393,9 +488,6 @@ export function useFloatingToolbarVisibility<
     (holdOpen ||
       (holdOnBarFocusWhenYielded && (barFocused || ownedOverlayOpen)) ||
       (!yielded && hasFocus));
-
-  useEditorOverlay(open && surface === 'desktop');
-
   return {
     barFocused,
     barRef,
@@ -1333,15 +1425,17 @@ export function ToolbarOverlayProvider({
     }
   }, []);
 
+  const activeEditor = capturedEditor === undefined ? editor : capturedEditor;
+
   return (
     <ToolbarTooltipSideContext.Provider value={tooltipSide}>
       <ToolbarOverlayContext.Provider value={reportOverlayOpen}>
         <ToolbarElementContext.Provider value={element}>
-          <Plate
-            editor={capturedEditor === undefined ? editor : capturedEditor}
-          >
-            {children}
-          </Plate>
+          {activeEditor && activeEditor !== editor ? (
+            <Plate editor={activeEditor}>{children}</Plate>
+          ) : (
+            children
+          )}
         </ToolbarElementContext.Provider>
       </ToolbarOverlayContext.Provider>
     </ToolbarTooltipSideContext.Provider>
@@ -1356,11 +1450,7 @@ type RegisteredToolbars = {
 const editorToolbars = new WeakMap<object, RegisteredToolbars>();
 
 function getToolbarOwner(editor: Editor): object {
-  try {
-    return getEditorRuntimeOwner(editor);
-  } catch {
-    return editor;
-  }
+  return editor;
 }
 
 function getRegisteredToolbars(editor: Editor): RegisteredToolbars {

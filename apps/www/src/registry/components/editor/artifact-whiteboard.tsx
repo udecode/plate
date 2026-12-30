@@ -6,12 +6,8 @@ import {
   ShapesIcon,
   StickyNoteIcon,
 } from 'lucide-react';
-import type {
-  EditorApplicationSchema,
-  EditorDocumentValue,
-  PluginReference,
-} from 'platejs';
-import { valueGet } from 'platejs';
+import type { DocumentJSON, Plugin } from 'platejs';
+import { span, valueOf } from 'platejs';
 import { boardNoteInsert, boardShapes } from 'platejs/labs/board';
 import {
   BoardArrowhead,
@@ -41,6 +37,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
+import type { EditorApplicationSchema } from './agent-workspace-types';
 import {
   ARTIFACT_HEADER_BUTTON,
   ARTIFACT_MODALITY_PADDING,
@@ -49,7 +46,6 @@ import {
 import { BasicNodesKit } from './basic-nodes';
 import { getInkBrushPrefs, toolForInkKind } from './draw-toolbar-button';
 import { InkKit } from './ink';
-import { renderUnknownElement } from './unknown-element';
 
 /** Shapes root of the starter board. */
 export const BOARD_ROOT = 'board:launch-canvas';
@@ -61,7 +57,7 @@ const p = (text: string) => ({
   type: 'paragraph',
 });
 
-export const INITIAL_WHITEBOARD_DOC: EditorDocumentValue = {
+export const INITIAL_WHITEBOARD_DOC: DocumentJSON = {
   children: [
     {
       childRoots: { shapes: BOARD_ROOT },
@@ -119,7 +115,7 @@ export const INITIAL_WHITEBOARD_DOC: EditorDocumentValue = {
 
 // A synced client starts blank and takes the room snapshot, so its local
 // value never races the server's seeded board.
-const SYNCED_PLACEHOLDER_DOC: EditorDocumentValue = {
+const SYNCED_PLACEHOLDER_DOC: DocumentJSON = {
   children: [{ children: [{ text: '' }], type: 'paragraph' }],
 };
 
@@ -165,7 +161,7 @@ const WHITEBOARD_MESSAGES: BoardMessages = {
   zoom: (percent) => `Zoom ${percent}%`,
 };
 
-function WhiteboardElement(props: EditorElementProps<typeof BoardPlugin>) {
+function WhiteboardElement(props: EditorElementProps) {
   return (
     <div className="relative min-h-[460px] flex-1 overflow-hidden rounded-xl border bg-muted/15">
       <div className="absolute inset-0">
@@ -175,9 +171,7 @@ function WhiteboardElement(props: EditorElementProps<typeof BoardPlugin>) {
   );
 }
 
-function WhiteboardNoteElement(
-  props: EditorElementProps<typeof BoardNotePlugin>
-) {
+function WhiteboardNoteElement(props: EditorElementProps) {
   const fill =
     typeof props.element.fill === 'string' ? props.element.fill : 'yellow';
 
@@ -194,9 +188,7 @@ function WhiteboardNoteElement(
   );
 }
 
-function WhiteboardGeoElement(
-  props: EditorElementProps<typeof BoardGeoPlugin>
-) {
+function WhiteboardGeoElement(props: EditorElementProps) {
   const fill =
     typeof props.element.fill === 'string' ? props.element.fill : 'blue';
 
@@ -213,9 +205,7 @@ function WhiteboardGeoElement(
   );
 }
 
-function WhiteboardArrowElement(
-  props: EditorElementProps<typeof BoardArrowPlugin>
-) {
+function WhiteboardArrowElement(props: EditorElementProps) {
   const { element } = props;
 
   return (
@@ -260,25 +250,21 @@ export const ArtifactWhiteboardKit = [
   BoardPlugin,
   nodeView({
     component: WhiteboardElement,
-    hydrate: 'eager',
     type: BoardPlugin.key,
   }),
   BoardNotePlugin,
   nodeView({
     component: WhiteboardNoteElement,
-    hydrate: 'eager',
     type: BoardNotePlugin.key,
   }),
   BoardGeoPlugin,
   nodeView({
     component: WhiteboardGeoElement,
-    hydrate: 'eager',
     type: BoardGeoPlugin.key,
   }),
   BoardArrowPlugin,
   nodeView({
     component: WhiteboardArrowElement,
-    hydrate: 'eager',
     type: BoardArrowPlugin.key,
   }),
   BoardFramePlugin,
@@ -310,7 +296,7 @@ function WhiteboardShell({
 }>) {
   const hasBoard = useEditorSelector(
     (current) =>
-      valueGet(current).children.some(
+      valueOf(current).children.some(
         (node) => 'type' in node && node.type === 'board'
       ),
     { dependsOn: 'document' }
@@ -351,15 +337,15 @@ export function ArtifactWhiteboardWorkspace({
   initialDocument,
   onQuoteToChat,
   plugins,
-  schema,
+  schema: _schema,
   syncEnabled = false,
   syncStatusSlot,
   title = 'Whiteboard & Ink',
 }: Readonly<{
   className?: string;
-  initialDocument?: EditorDocumentValue;
+  initialDocument?: DocumentJSON;
   onQuoteToChat?: (text: string) => void;
-  plugins?: readonly PluginReference[];
+  plugins?: readonly Plugin[];
   schema?: EditorApplicationSchema;
   syncEnabled?: boolean;
   syncStatusSlot?: React.ReactNode;
@@ -371,17 +357,15 @@ export function ArtifactWhiteboardWorkspace({
       ? SYNCED_PLACEHOLDER_DOC
       : (initialDocument ?? INITIAL_WHITEBOARD_DOC),
     plugins: [...ArtifactWhiteboardKit, ...(plugins ?? [])],
-    ...(schema ? { schema } : {}),
   });
 
   const addStickyNote = () => {
     editor.update((tx) => {
       // A synced room seeds its board under a generated id, so look up the
       // first board block instead of the starter id.
-      const index = valueGet(editor).children.findIndex(
-        (node) => 'type' in node && node.type === 'board'
-      );
-      const boardKey = index === -1 ? undefined : tx.key([index]);
+      const boardKey = [
+        ...tx.state.doc.nodes(span(0, tx.state.doc.size())),
+      ].find((entry) => 'type' in entry[2] && entry[2].type === 'board')?.[0];
       if (!boardKey) return;
 
       const n = boardShapes(tx, boardKey).length + 1;
@@ -458,7 +442,7 @@ export function ArtifactWhiteboardWorkspace({
   );
 
   return (
-    <EditorRoot editor={editor} unknownWidget={renderUnknownElement}>
+    <EditorRoot editor={editor}>
       <WhiteboardShell
         className={className}
         headerActions={headerActions}

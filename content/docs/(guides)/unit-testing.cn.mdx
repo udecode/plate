@@ -102,7 +102,7 @@ it('should apply bold formatting', () => {
     toggleMark(tx, 'bold');
   });
 
-  expect(childrenGet(editor)).toEqual(output.children);
+  expect(valueOf(editor)).toEqual(output.children);
 });
 ```
 
@@ -133,10 +133,10 @@ it('should collapse selection on backspace', () => {
     initialSelection: input.selection,
   });
 
-  editor.update((tx) => { tx.run(DeleteSlice, { direction: 'backward' }); });
+  editor.update((tx) => { deleteRange(tx, { direction: 'backward' }); });
 
-  expect(childrenGet(editor)).toEqual(output.children);
-  expect(selectionGet(editor)).toEqual(
+  expect(valueOf(editor)).toEqual(output.children);
+  expect(selectionOf(editor)).toEqual(
     projectTestSelectionRange(output.selection)
   );
 });
@@ -147,9 +147,9 @@ it('should collapse selection on backspace', () => {
 要测试插件的键盘处理程序会在按键时运行：
 
 ```typescript
-import { domEventFacet, provide } from 'platejs';
+import { keyFacet, provide } from 'platejs';
 import { createTestEditor } from '@platejs/test/react';
-import { definePlugin } from 'platejs/react';
+import { definePlugin } from 'platejs';
 
 it('should call the keyDown handler', async () => {
   const input = (
@@ -163,7 +163,7 @@ it('should call the keyDown handler', async () => {
   // Create a mock handler to verify it's called
   const keyDownMock = jest.fn();
 
-  const TestPlugin = definePlugin({ key: 'test', build() { return [provide(domEventFacet, { on: {
+  const TestPlugin = definePlugin({ key: 'test', build() { return [provide(keyFacet, { on: {
         keyDown: keyDownMock,
       }, pluginKey: 'test' })]; } });
 
@@ -232,8 +232,8 @@ describe('Table plugin', () => {
       tableInsert(tx, { columns: 2, rows: 2 }, { select: true });
     });
 
-    expect(childrenGet(editor)).toEqual(output.children);
-    expect(selectionGet(editor)).toEqual(
+    expect(valueOf(editor)).toEqual(output.children);
+    expect(selectionOf(editor)).toEqual(
       projectTestSelectionRange(output.selection)
     );
   });
@@ -279,11 +279,11 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
       initialSelection: input.selection,
     });
 
-    insertClipboardData(editor, {
+    decodeSlice(editor, {
       getData: (type: string) => (type === 'text/plain' ? 'https://google.com' : ''),
     } as any);
 
-    expect(childrenGet(editor)).toEqual(output.children);
+    expect(valueOf(editor)).toEqual(output.children);
   });
 });
 ```

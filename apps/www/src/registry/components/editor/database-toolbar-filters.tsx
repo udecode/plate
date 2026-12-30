@@ -31,7 +31,6 @@ import {
   type ViewConfigPatch,
 } from 'platejs/database';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { useEditorOverlay } from 'platejs/react';
 import { useState } from 'react';
 
 import {
@@ -660,11 +659,6 @@ export function DatabaseFilterBar({
   const [sortPillOpen, setSortPillOpen] = useState(false);
   const { filters } = view.config;
   const { sorts } = view.config;
-
-  useEditorOverlay(
-    !collapsed && (addOpen || sortPillOpen || editingFilterId !== null)
-  );
-
   if (collapsed || (filters.length === 0 && sorts.length === 0)) return null;
 
   const updateFilter = (next: FilterRule) => {

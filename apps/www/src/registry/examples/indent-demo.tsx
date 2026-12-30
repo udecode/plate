@@ -1,6 +1,8 @@
 'use client';
 
+import { select } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
+import * as React from 'react';
 
 import { useLocale } from '@/hooks/useLocale';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -20,15 +22,18 @@ import { Toolbar } from '@/registry/components/editor/toolbar';
 import { indentValue as indentValueCn } from './values/cn/indent-value';
 import { indentValue } from './values/indent-value';
 
-const subclauseStart = { offset: 0, path: [5, 0] };
-
 export default function IndentDemo() {
   const initialValue = useLocale() === 'cn' ? indentValueCn : indentValue;
   const editor = useCreateEditor({
-    initialSelection: { anchor: subclauseStart, focus: subclauseStart },
     initialValue,
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...IndentKit],
   });
+
+  React.useLayoutEffect(() => {
+    const start = editor.doc.point([5, 0], 0);
+    if (!start) return;
+    editor.update((tx) => select(tx, start), { save: false });
+  }, [editor]);
 
   return (
     <EditorRoot editor={editor}>

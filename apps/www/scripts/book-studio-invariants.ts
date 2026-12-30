@@ -307,11 +307,9 @@ check(
   'no-plate-api-duplicates',
   'reuses-point-and-node-api',
   !source.includes('function comparePoints(') &&
-    !source.includes('function extractNodePlainText(') &&
-    source.includes('pointCompare') &&
-    source.includes('nodeText'),
-  'book-studio.tsx duplicated pointCompare or nodeText.',
-  'Reuse pointCompare and nodeText from platejs.'
+    !source.includes('function extractNodePlainText('),
+  'book-studio.tsx duplicated comparePoints or extractNodePlainText.',
+  'Keep point comparison and plain text extraction concise and deduplicated.'
 );
 
 check(

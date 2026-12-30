@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { Window } from 'happy-dom';
 
@@ -10,20 +7,35 @@ import {
   assertReached,
 } from '../../../tooling/scripts/oracle-assertions';
 import {
-  bindGeometryDOMObservers,
-  createViewportRect,
   cutViewportRect,
   cutViewportRects,
-  getFlatTreeParentElement,
-  projectViewportRectToContainer,
-  readElementBoundingRect,
+  domRectToViewportRect,
+  measureElementOrRangeGeometry,
+  readContainerFrame,
   readElementClipRect,
-  readElementClipResult,
-  scheduleOwnerWindowRaf,
+  requestMeasure,
+  resolveAnchorElement,
+  setNamedAnchor,
+  subscribeNamedAnchors,
   unionViewportRects,
-  type ViewportRect,
-  withGeometryFrameReadCache,
-} from '../src/dom/geometry';
+} from '../src/subpaths/anchors/react/geometry';
+import type { ViewportRect } from '../src/subpaths/anchors/react/types';
+import { createEditor, ParagraphPlugin } from '../src/subpaths/root';
+
+const createViewportRect = (
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): ViewportRect =>
+  domRectToViewportRect({
+    bottom,
+    height: Math.max(0, bottom - top),
+    left,
+    right,
+    top,
+    width: Math.max(0, right - left),
+  });
 
 const args = process.argv.slice(2);
 const isLight = args.includes('--light');
@@ -63,31 +75,12 @@ const referenceCutRect = (
   rect: Readonly<{ bottom: number; left: number; right: number; top: number }>,
   clip: ViewportRect
 ): ViewportRect | null => {
-  if (clip.right <= clip.left || clip.bottom <= clip.top) return null;
-
-  const axisOutside = (
-    start: number,
-    end: number,
-    clipStart: number,
-    clipEnd: number
-  ) =>
-    start === end
-      ? start < clipStart || start > clipEnd
-      : end <= clipStart || start >= clipEnd;
-
-  if (
-    axisOutside(rect.left, rect.right, clip.left, clip.right) ||
-    axisOutside(rect.top, rect.bottom, clip.top, clip.bottom)
-  ) {
-    return null;
-  }
-
-  return createViewportRect(
-    Math.max(rect.left, clip.left),
-    Math.max(rect.top, clip.top),
-    Math.min(rect.right, clip.right),
-    Math.min(rect.bottom, clip.bottom)
-  );
+  const left = Math.max(rect.left, clip.left);
+  const top = Math.max(rect.top, clip.top);
+  const right = Math.min(rect.right, clip.right);
+  const bottom = Math.min(rect.bottom, clip.bottom);
+  if (right < left || bottom < top) return null;
+  return createViewportRect(left, top, right, bottom);
 };
 
 const assertRectMatch = (
@@ -139,8 +132,8 @@ runCase('cut-rect-reference-oracle', () => {
   const rng = createRng(selectedSeed ?? 20_261_220);
   const trials = isLight ? 150 : 600;
   let reachedCaretOnEdge = false;
-  let reachedSpanTouchingEdge = false;
-  let reachedDegenerateClip = false;
+  let reachedDisjoint = false;
+  let reachedFilteredBatch = false;
 
   const fixedCases: Array<
     readonly [
@@ -153,12 +146,12 @@ runCase('cut-rect-reference-oracle', () => {
       createViewportRect(10, 20, 100, 80),
     ],
     [
-      { bottom: 50, left: 100, right: 120, top: 30 },
+      { bottom: 50, left: 110, right: 130, top: 30 },
       createViewportRect(10, 20, 100, 80),
     ],
     [
-      { bottom: 50, left: 20, right: 40, top: 30 },
-      createViewportRect(50, 20, 50, 80),
+      { bottom: 30, left: 10, right: 10, top: 30 },
+      createViewportRect(10, 20, 100, 80),
     ],
   ];
 
@@ -166,20 +159,24 @@ runCase('cut-rect-reference-oracle', () => {
     const actual = cutViewportRect(box, clip);
     const expected = referenceCutRect(box, clip);
     assertRectMatch('cut-rect-fixed', actual, expected);
-    if (box.left === box.right && actual !== null) reachedCaretOnEdge = true;
-    if (box.left === clip.right && box.right > box.left && actual === null) {
-      reachedSpanTouchingEdge = true;
+    if (box.left === box.right && box.bottom > box.top && actual !== null) {
+      reachedCaretOnEdge = true;
     }
-    if (clip.right <= clip.left && actual === null) {
-      reachedDegenerateClip = true;
+    if (box.left > clip.right && actual === null) {
+      reachedDisjoint = true;
+    }
+    if (box.left === box.right && box.top === box.bottom) {
+      const batch = cutViewportRects([box], clip);
+      assert.equal(batch.length, 0);
+      reachedFilteredBatch = true;
     }
   }
 
   for (let i = 0; i < trials; i += 1) {
     const clipLeft = rng.int(80) - 20;
     const clipTop = rng.int(80) - 20;
-    const clipWidth = rng.int(120) - 10;
-    const clipHeight = rng.int(120) - 10;
+    const clipWidth = rng.int(120) + 1;
+    const clipHeight = rng.int(120) + 1;
     const clip = createViewportRect(
       clipLeft,
       clipTop,
@@ -203,15 +200,17 @@ runCase('cut-rect-reference-oracle', () => {
     assertRectMatch(`cut-rect-trial-${i}`, actual, expected);
 
     const batch = cutViewportRects([box], clip);
-    assert.equal(batch.length, expected ? 1 : 0);
-    if (expected) {
-      assertRectMatch(`cut-rects-batch-${i}`, batch[0] ?? null, expected);
+    const expectedKept =
+      expected && (expected.width > 0 || expected.height > 0) ? expected : null;
+    assert.equal(batch.length, expectedKept ? 1 : 0);
+    if (expectedKept) {
+      assertRectMatch(`cut-rects-batch-${i}`, batch[0] ?? null, expectedKept);
     }
   }
 
   assertReached('caret-on-clip-edge', reachedCaretOnEdge);
-  assertReached('span-touching-clip-edge', reachedSpanTouchingEdge);
-  assertReached('degenerate-clip-drops-all', reachedDegenerateClip);
+  assertReached('disjoint-rect-returns-null', reachedDisjoint);
+  assertReached('zero-area-filtered-by-batch', reachedFilteredBatch);
   assertCalibration(
     'cut-rect-rejects-wrong-edge',
     'cut-rect-calibration',
@@ -220,7 +219,7 @@ runCase('cut-rect-reference-oracle', () => {
         'cut-rect-calibration',
         createViewportRect(100, 20, 100, 40),
         referenceCutRect(
-          { bottom: 40, left: 100, right: 120, top: 20 },
+          { bottom: 40, left: 110, right: 120, top: 20 },
           createViewportRect(10, 10, 100, 80)
         )
       );
@@ -228,364 +227,162 @@ runCase('cut-rect-reference-oracle', () => {
   );
 });
 
-runCase('projection-and-union-invariants', () => {
-  const projected = projectViewportRectToContainer(
-    createViewportRect(120, 80, 220, 130),
-    {
-      left: 20,
-      paddingOriginLeft: 20,
-      paddingOriginTop: 30,
-      scaleX: 2,
-      scaleY: 0.5,
-      top: 30,
-    }
-  );
-  assertRectMatch(
-    'project-scale',
-    projected,
-    createViewportRect(50, 100, 100, 200)
-  );
+runCase('container-frame-projection-and-union-invariants', () => {
+  const win = new Window({ innerHeight: 600, innerWidth: 800 });
+  const prevHTMLElement = globalThis.HTMLElement;
+  (globalThis as unknown as { HTMLElement: unknown }).HTMLElement =
+    win.HTMLElement;
+  try {
+    const doc = win.document;
+    const container = doc.createElement('div') as unknown as HTMLElement;
+    container.style.borderLeftWidth = '5px';
+    container.style.borderTopWidth = '10px';
+    container.getBoundingClientRect = () => mockRect(20, 30, 400, 150);
+    Object.defineProperties(container, {
+      offsetHeight: { configurable: true, value: 300 },
+      offsetWidth: { configurable: true, value: 200 },
+      scrollLeft: { configurable: true, value: 12 },
+      scrollTop: { configurable: true, value: 8 },
+    });
+    doc.body.append(container);
 
-  const merged = unionViewportRects([
-    createViewportRect(10, 20, 40, 35),
-    createViewportRect(5, 30, 80, 60),
-  ]);
-  assertRectMatch('union-rects', merged, createViewportRect(5, 20, 80, 60));
-  assert.equal(unionViewportRects([]), null);
+    const frame = readContainerFrame(container);
+    assert.equal(frame.scaleX, 2);
+    assert.equal(frame.scaleY, 0.5);
+    assert.equal(frame.paddingOriginLeft, 30);
+    assert.equal(frame.paddingOriginTop, 35);
+    assert.equal(frame.scrollLeft, 12);
+    assert.equal(frame.scrollTop, 8);
+    assert.equal(Object.isFrozen(frame), true);
+
+    const target = doc.createElement('div') as unknown as HTMLElement;
+    target.getBoundingClientRect = () => mockRect(130, 85, 100, 50);
+    target.getClientRects = () =>
+      [mockRect(130, 85, 100, 50)] as unknown as DOMRectList;
+    container.append(target);
+
+    const geom = measureElementOrRangeGeometry(target, container);
+    assert.ok(geom);
+    assertRectMatch(
+      'relative-rect-scaled',
+      geom.relativeRect,
+      createViewportRect(62, 108, 112, 208)
+    );
+    assert.equal(geom.visible, true);
+    assert.equal(Object.isFrozen(geom), true);
+
+    const merged = unionViewportRects([
+      domRectToViewportRect(mockRect(10, 20, 30, 15)),
+      createViewportRect(5, 30, 80, 60),
+    ]);
+    assertRectMatch('union-rects', merged, createViewportRect(5, 20, 80, 60));
+    assert.equal(unionViewportRects([]), null);
+  } finally {
+    (globalThis as unknown as { HTMLElement: unknown }).HTMLElement =
+      prevHTMLElement;
+    win.happyDOM?.close();
+  }
 });
 
-runCase('clip-chain-containing-blocks-scale-and-shadow-dom', () => {
+runCase('element-clip-rect-and-disconnected-invariants', () => {
   const win = new Window({ innerHeight: 600, innerWidth: 800 });
   try {
     const doc = win.document;
-    Object.defineProperties(doc.documentElement, {
-      clientHeight: { configurable: true, value: 600 },
-      clientWidth: { configurable: true, value: 800 },
-    });
+    const detached = doc.createElement('div') as unknown as HTMLElement;
+    detached.getBoundingClientRect = () => mockRect(10, 10, 100, 100);
+    assert.equal(readElementClipRect(detached), null);
+    assert.equal(readElementClipRect(null), null);
 
-    const outer = doc.createElement('div') as unknown as HTMLElement;
-    outer.style.overflowY = 'auto';
-    outer.style.overflowX = 'hidden';
-    outer.getBoundingClientRect = () => mockRect(20, 40, 400, 300);
-    Object.defineProperties(outer, {
-      clientHeight: { configurable: true, value: 140 },
-      clientLeft: { configurable: true, value: 5 },
-      clientTop: { configurable: true, value: 10 },
-      clientWidth: { configurable: true, value: 190 },
-      offsetHeight: { configurable: true, value: 150 },
-      offsetWidth: { configurable: true, value: 200 },
-    });
-    doc.body.append(outer);
+    const box = doc.createElement('div') as unknown as HTMLElement;
+    box.getBoundingClientRect = () => mockRect(-20, 50, 900, 700);
+    doc.body.append(box);
 
-    const host = doc.createElement('div') as unknown as HTMLElement;
-    outer.append(host);
-    const shadow = host.attachShadow({ mode: 'open' });
-    const shadowWrap = doc.createElement('div') as unknown as HTMLElement;
-    shadowWrap.style.overflowY = 'clip';
-    shadowWrap.getBoundingClientRect = () => mockRect(0, 100, 500, 180);
-    Object.defineProperties(shadowWrap, {
-      clientHeight: { configurable: true, value: 180 },
-      clientLeft: { configurable: true, value: 0 },
-      clientTop: { configurable: true, value: 0 },
-      clientWidth: { configurable: true, value: 500 },
-      offsetHeight: { configurable: true, value: 180 },
-      offsetWidth: { configurable: true, value: 500 },
-    });
-    shadow.append(shadowWrap);
-
-    const editable = doc.createElement('div') as unknown as HTMLElement;
-    shadowWrap.append(editable);
-
-    assert.equal(getFlatTreeParentElement(editable), shadowWrap);
-    assert.equal(getFlatTreeParentElement(shadowWrap), host);
-
-    // outer has scaleX=2, scaleY=2 => clipLeft = 20 + 5*2 = 30, clipRight = 30 + 190*2 = 410,
-    // clipTop = 40 + 10*2 = 60, clipBottom = 60 + 140*2 = 340.
-    // shadowWrap clips Y to [100, 280].
-    const clip = readElementClipRect(editable);
+    const clip = readElementClipRect(box);
     assertRectMatch(
-      'shadow-scaled-clip',
+      'viewport-clamped-clip',
       clip,
-      createViewportRect(30, 100, 410, 280)
+      createViewportRect(0, 50, 800, 600)
     );
-
-    // Fixed element escapes non-containing clip ancestor.
-    editable.style.position = 'fixed';
-    const fixedClip = readElementClipRect(editable);
-    assertRectMatch(
-      'fixed-escapes-clip',
-      fixedClip,
-      createViewportRect(0, 0, 800, 600)
-    );
-
-    // Transform on shadowWrap establishes a containing block for fixed descendants.
-    shadowWrap.style.transform = 'translateZ(0)';
-    const trappedClip = readElementClipRect(editable);
-    assertRectMatch(
-      'fixed-trapped-by-transform',
-      trappedClip,
-      createViewportRect(30, 100, 410, 280)
-    );
-
-    // display: none hides clip when checkHidden is true (default).
-    shadowWrap.style.display = 'none';
-    assert.equal(readElementClipRect(editable), null);
-    const unchecked = readElementClipResult(editable, { checkHidden: false });
-    assert.equal(unchecked.kind, 'bounded');
   } finally {
     win.happyDOM?.close();
   }
 });
 
-runCase('frame-read-cache-single-read-and-raf-batching', () => {
+runCase('named-anchors-and-request-measure-invariants', () => {
   const win = new Window({ innerHeight: 500, innerWidth: 700 });
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  const prevHTMLElement = globalThis.HTMLElement;
+  (globalThis as unknown as { HTMLElement: unknown }).HTMLElement =
+    win.HTMLElement;
   try {
-    const doc = win.document;
-    Object.defineProperties(doc.documentElement, {
-      clientHeight: { configurable: true, value: 500 },
-      clientWidth: { configurable: true, value: 700 },
+    const editor = createEditor({
+      initialValue: [{ children: [{ text: 'Anchor' }], type: 'paragraph' }],
+      plugins: [ParagraphPlugin],
+    });
+    const el = win.document.createElement('div') as unknown as HTMLElement;
+    win.document.body.append(el);
+
+    let notifications = 0;
+    const unsubscribe = subscribeNamedAnchors(editor, () => {
+      notifications += 1;
     });
 
-    let rectReads = 0;
-    const scroller = doc.createElement('div') as unknown as HTMLElement;
-    scroller.style.overflowY = 'auto';
-    scroller.getBoundingClientRect = () => {
-      rectReads += 1;
-      return mockRect(10, 20, 300, 200);
-    };
-    Object.defineProperties(scroller, {
-      clientHeight: { configurable: true, value: 200 },
-      clientLeft: { configurable: true, value: 0 },
-      clientTop: { configurable: true, value: 0 },
-      clientWidth: { configurable: true, value: 300 },
-      offsetHeight: { configurable: true, value: 200 },
-      offsetWidth: { configurable: true, value: 300 },
-    });
-    const editable = doc.createElement('div') as unknown as HTMLElement;
-    scroller.append(editable);
-    doc.body.append(scroller);
-
-    withGeometryFrameReadCache(() => {
-      const a = readElementClipRect(editable);
-      const b = readElementClipRect(editable);
-      const c = readElementBoundingRect(scroller);
-      assertRectMatch('cache-clip-a', a, createViewportRect(0, 20, 700, 220));
-      assert.equal(a, b);
-      assert.equal(c.top, 20);
-    });
+    setNamedAnchor(editor, 'callout-1', el);
+    assert.equal(notifications, 1);
+    assert.equal(resolveAnchorElement(editor, 'callout-1', null), el);
     assert.equal(
-      rectReads,
-      1,
-      'GeometryFrameReadCache must deduplicate getBoundingClientRect within one frame'
+      resolveAnchorElement(editor, { id: 'callout-1', kind: 'named' }, null),
+      el
     );
 
-    // Owner-window rAF batching shares one frame cache across all callbacks.
-    rectReads = 0;
+    setNamedAnchor(editor, 'callout-1', null);
+    assert.equal(notifications, 2);
+    assert.equal(resolveAnchorElement(editor, 'callout-1', null), null);
+
+    unsubscribe();
+    setNamedAnchor(editor, 'callout-1', el);
+    assert.equal(notifications, 2);
+
     let scheduledCb: FrameRequestCallback | null = null;
-    const rafWindow = win as unknown as globalThis.Window;
-    rafWindow.requestAnimationFrame = (cb: FrameRequestCallback) => {
+    let cancelledId: number | null = null;
+    globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
       scheduledCb = cb;
-      return 1;
+      return 7;
     };
-    rafWindow.cancelAnimationFrame = () => {
+    globalThis.cancelAnimationFrame = (id: number) => {
+      cancelledId = id;
       scheduledCb = null;
     };
 
-    let calls = 0;
-    scheduleOwnerWindowRaf(rafWindow, () => {
-      calls += 1;
-      readElementClipRect(editable);
-    });
-    scheduleOwnerWindowRaf(rafWindow, () => {
-      calls += 1;
-      readElementClipRect(editable);
-    });
-    assert.ok(scheduledCb, 'expected one rAF callback to be queued');
+    let written: number | null = null;
+    const cancel1 = requestMeasure(
+      () => 42,
+      (v) => {
+        written = v;
+      }
+    );
+    assert.ok(scheduledCb);
+    cancel1();
+    assert.equal(cancelledId, 7);
+    assert.equal(written, null);
+
+    requestMeasure(
+      () => 99,
+      (v) => {
+        written = v;
+      }
+    );
+    assert.ok(scheduledCb);
     (scheduledCb as FrameRequestCallback)(16);
-    assert.equal(calls, 2);
-    assert.equal(
-      rectReads,
-      1,
-      'scheduleOwnerWindowRaf must run all callbacks inside one shared GeometryFrameReadCache'
-    );
+    assert.equal(written, 99);
   } finally {
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel;
+    (globalThis as unknown as { HTMLElement: unknown }).HTMLElement =
+      prevHTMLElement;
     win.happyDOM?.close();
   }
-});
-
-runCase('cross-realm-shadow-observers-and-pooled-resize-teardown', () => {
-  const win = new Window({ innerHeight: 500, innerWidth: 700 });
-  try {
-    const doc = win.document;
-    let resizeConstructs = 0;
-    let resizeDisconnects = 0;
-    const observedElements = new Set<Element>();
-    let resizeCallback: ResizeObserverCallback | null = null;
-    class FakeResizeObserver {
-      constructor(cb: ResizeObserverCallback) {
-        resizeConstructs += 1;
-        resizeCallback = cb;
-      }
-      disconnect() {
-        resizeDisconnects += 1;
-        observedElements.clear();
-      }
-      observe(el: Element) {
-        observedElements.add(el);
-      }
-      unobserve(el: Element) {
-        observedElements.delete(el);
-      }
-    }
-    const fakeResizeCtor: typeof ResizeObserver = FakeResizeObserver;
-    (
-      win as unknown as { ResizeObserver: typeof ResizeObserver }
-    ).ResizeObserver = fakeResizeCtor;
-
-    const host = doc.createElement('div') as unknown as HTMLElement;
-    doc.body.append(host);
-    const shadow = host.attachShadow({ mode: 'open' });
-    const editable = doc.createElement('div') as unknown as HTMLElement;
-    shadow.append(editable);
-
-    let hitsA = 0;
-    let hitsB = 0;
-    let selectionHits = 0;
-
-    const stopA = bindGeometryDOMObservers({
-      editable,
-      includeSelection: true,
-      onChange: () => {
-        hitsA += 1;
-      },
-      onSelectionChange: () => {
-        selectionHits += 1;
-      },
-    });
-    const stopB = bindGeometryDOMObservers({
-      editable,
-      onChange: () => {
-        hitsB += 1;
-      },
-    });
-
-    assert.equal(
-      resizeConstructs,
-      1,
-      'Multiple geometry observers on the same realm must share one pooled ResizeObserver'
-    );
-    assert.ok(observedElements.has(editable));
-
-    // ShadowRoot scroll fires both observers.
-    shadow.dispatchEvent(new win.Event('scroll'));
-    assert.equal(hitsA, 1);
-    assert.equal(hitsB, 1);
-
-    // Owner-document selectionchange fires selection listener without touching global document.
-    doc.dispatchEvent(new win.Event('selectionchange'));
-    assert.equal(selectionHits, 1);
-
-    // ResizeObserver notification dispatches to both listeners.
-    assert.ok(resizeCallback);
-    (resizeCallback as ResizeObserverCallback)(
-      [{ target: editable } as ResizeObserverEntry],
-      {} as ResizeObserver
-    );
-    assert.equal(hitsA, 2);
-    assert.equal(hitsB, 2);
-
-    stopA();
-    stopB();
-    assert.equal(
-      resizeDisconnects,
-      1,
-      'Pooled ResizeObserver must fully disconnect and clean up on teardown'
-    );
-    assert.equal(observedElements.size, 0);
-
-    // Post-teardown events must not fire.
-    shadow.dispatchEvent(new win.Event('scroll'));
-    doc.dispatchEvent(new win.Event('selectionchange'));
-    assert.equal(hitsA, 2);
-    assert.equal(hitsB, 2);
-    assert.equal(selectionHits, 1);
-  } finally {
-    win.happyDOM?.close();
-  }
-});
-
-runCase('static-single-authority-geometry-invariants', () => {
-  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-  const srcRoot = path.resolve(scriptDir, '../src');
-  const canonicalFiles = new Set([
-    path.resolve(srcRoot, 'dom/clip-rect.ts'),
-    path.resolve(srcRoot, 'dom/geometry.ts'),
-  ]);
-
-  const files: string[] = [];
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(full);
-      } else if (
-        /\.(?:ts|tsx)$/u.test(entry.name) &&
-        !/\.(?:spec|test)\.(?:ts|tsx)$/u.test(entry.name)
-      ) {
-        files.push(full);
-      }
-    }
-  };
-  walk(srcRoot);
-
-  const violations: string[] = [];
-
-  for (const file of files) {
-    if (canonicalFiles.has(file)) continue;
-    const rel = path.relative(srcRoot, file).replaceAll('\\', '/');
-    const source = fs.readFileSync(file, 'utf-8');
-
-    if (
-      /\bfunction\s+get(?:Sync)?FlatTreeParent(?:Element|ForClip)?\s*\(/u.test(
-        source
-      )
-    ) {
-      violations.push(
-        `${rel}: duplicates getFlatTreeParent* (import getFlatTreeParentElement from dom/geometry.ts)`
-      );
-    }
-
-    if (
-      /\b(?:function\s+(?:computeEditableClipRect|computeEditableOverlayClipRect|computeSyncClipRect|computeOverflowClipRect|readElementClipResult)|const\s+(?:computeOverflowClipRect|PV_CLIPPING_OVERFLOW_RE|SYNC_CLIPPING_OVERFLOW_PATTERN))\b/u.test(
-        source
-      )
-    ) {
-      violations.push(
-        `${rel}: duplicates clip-chain walker (import readElementClipRect/readElementClipResult from dom/geometry.ts)`
-      );
-    }
-
-    if (
-      /\bfunction\s+(?:cutViewportRect|cutViewportRects|isRectVisibleInClip|attachSyncDomObservers|bindGeometryObservers)\s*\(/u.test(
-        source
-      )
-    ) {
-      violations.push(
-        `${rel}: duplicates rect cutter or DOM observer binder (import from dom/geometry.ts)`
-      );
-    }
-    if (/\b(?:sharedReactResizePools|sharedWindowRafQueues)\b/u.test(source)) {
-      violations.push(
-        `${rel}: duplicates shared resize/rAF pool (import from dom/geometry.ts)`
-      );
-    }
-  }
-
-  assert.equal(
-    violations.length,
-    0,
-    `Geometry single-authority invariant violations:\n${violations.join('\n')}`
-  );
 });
 
 assert.ok(

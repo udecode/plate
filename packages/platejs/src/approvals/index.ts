@@ -2,6 +2,7 @@ export {
   APPROVAL_HASH_VERSION,
   type ApprovalContentHashOptions,
   type ApprovalDocumentInput,
+  type ApprovalPendingChange,
   type ApprovalSection,
   type ApprovalSignatureMeaning,
   canonicalJsonString,

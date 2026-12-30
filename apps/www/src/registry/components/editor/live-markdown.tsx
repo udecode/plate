@@ -2,28 +2,27 @@
 
 import { cn } from 'cn';
 import {
-  blockAt,
-  type ElementNode,
+  type Block,
+  deleteRange,
+  elementOf,
+  ends,
+  insertText,
+  isCollapsed,
   isElementNode,
-  nodeGet,
-  nodeText,
-  nodeTexts,
-  type Path,
-  pathIsBefore,
-  pluginShortcuts,
-  type Point,
-  rangeEdges,
-  rangeIsBackward,
-  rangeIsCollapsed,
-  selectionGet,
-  selectionSet,
-  textDeleteAt,
-  textInsertAt,
-  toPath,
-  provide,
   keymap,
-  slotFacet,
+  type NodeJSON,
+  type NodeKey,
+  pluginShortcuts,
+  point,
+  type Point,
+  provide,
+  rangeOf,
+  select,
+  selectionOf,
+  span,
+  type Transaction,
 } from 'platejs';
+import { mountedOf, viewFacet } from 'platejs/dom';
 import {
   liveMarkdownGetMode,
   type LiveMarkdownMode,
@@ -31,16 +30,35 @@ import {
 } from 'platejs/markdown';
 import { LiveMarkdownPlugin } from 'platejs/markdown/react';
 import {
-  type EditableSiblingProps,
   type Editor,
+  type SlotProps,
+  slotView,
   useEditor,
   useViewStore,
-  reactRenderFacet,
 } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
+const comparePoints = (a: Point, b: Point): number => a.pos - b.pos;
 
 const MODES: ReadonlyArray<{
   hint: string;
@@ -148,62 +166,33 @@ const LIVE_MARKDOWN_CONTENT_CLASS = cn(
   '**:data-[live-markdown-mode=source]:py-0.5 **:data-[live-markdown-mode=source]:font-mono **:data-[live-markdown-mode=source]:text-sm **:data-[live-markdown-mode=source]:leading-relaxed **:data-[live-markdown-mode=source]:[font-variant-ligatures:none]'
 );
 
-/** Converts an offset in a block's whole text, as the plugin counts it, to a point. */
-function toBlockPoint(
-  block: ElementNode,
-  blockPath: Path,
-  blockOffset: number
-): Point {
-  let offset = blockOffset;
-  let path: Path = [0];
-
-  for (const [node, textPath] of nodeTexts(block)) {
-    path = textPath;
-    if (offset <= node.text.length) break;
-    offset -= node.text.length;
-  }
-
-  return { offset, path: [...blockPath, ...path] };
-}
-
-/** Converts a point to an offset in its block's whole text. */
-function toBlockOffset(block: ElementNode, point: Point) {
-  let { offset } = point;
-
-  for (const [node, textPath] of nodeTexts(block)) {
-    if (!pathIsBefore(textPath, point.path.slice(1))) break;
-    offset += node.text.length;
-  }
-
-  return offset;
-}
-
 function toggleTask(editor: Editor, marker: Element) {
-  if (editor.state.readOnly || liveMarkdownGetMode(editor) === 'read') {
+  if (editor.readOnly || liveMarkdownGetMode(editor) === 'read') {
     return;
   }
 
-  const path = toPath(
-    editor,
-    marker.closest('[data-editor-node=element]')
-  )?.slice(0, 1);
-  const block = path && nodeGet(editor, path);
+  const blockEl = marker.closest<HTMLElement>('[data-editor-node=element]');
+  const key = blockEl?.dataset.editorNodeKey as NodeKey | undefined;
+  const blk = key ? elementOf(editor, key) : null;
   const boxOffset = Number(
     marker.getAttribute('data-live-markdown-task-offset')
   );
 
-  if (!block || !isElementNode(block)) return;
+  if (!blk) return;
 
-  const box = nodeText(block).slice(boxOffset, boxOffset + 3);
+  const box = nodeText(blk.node).slice(boxOffset, boxOffset + 3);
 
   if (!/^\[[ x]\]$/i.test(box)) return;
 
-  editor.tx(
+  editor.update(
     (tx) => {
-      const point = toBlockPoint(block, path, boxOffset + 1);
-
-      textDeleteAt(tx, point, 1);
-      textInsertAt(tx, point, box === '[ ]' ? 'x' : ' ');
+      const live = elementOf(tx, blk.key);
+      if (!live) return;
+      const prevSelection = selectionOf(tx);
+      const pos = live.start + boxOffset + 1;
+      deleteRange(tx, span(pos, pos + 1, live.root));
+      insertText(tx, box === '[ ]' ? 'x' : ' ', span(pos, pos, live.root));
+      select(tx, prevSelection);
     },
     { merge: false }
   );
@@ -547,12 +536,12 @@ function getLineSegment(
   to: number,
   delimiter: Delimiter
 ): Omit<Segment, 'blockIndex'> | null {
-  const isCollapsed = from === to;
+  const collapsed = from === to;
   const allSpans = scanInlineSpans(line);
   let start = from;
   let end = to;
 
-  if (isCollapsed) {
+  if (collapsed) {
     const countRun = (index: number, ch: string, step: -1 | 1) => {
       let n = 0;
       let i = index;
@@ -642,7 +631,7 @@ function getLineSegment(
         wordEnd += 1;
       }
       if (wordEnd > wordStart) {
-        const span = findEnclosingSpan(
+        const wordSpan = findEnclosingSpan(
           allSpans,
           delimiter,
           wordStart,
@@ -655,12 +644,12 @@ function getLineSegment(
 
         return {
           caret: start,
-          close: span?.close,
-          end: Math.min(wordEnd, span?.contentEnd ?? wordEnd),
+          close: wordSpan?.close,
+          end: Math.min(wordEnd, wordSpan?.contentEnd ?? wordEnd),
           marker: delimiter === '_' && isInsideWord ? '*' : delimiter,
-          open: span?.open,
-          removeLen: span?.removeLen,
-          start: Math.max(wordStart, span?.contentStart ?? wordStart),
+          open: wordSpan?.open,
+          removeLen: wordSpan?.removeLen,
+          start: Math.max(wordStart, wordSpan?.contentStart ?? wordStart),
         };
       }
     }
@@ -677,59 +666,78 @@ function getLineSegment(
   while (start < end && /\s/.test(line[end - 1])) end -= 1;
 
   // Double-clicking a word can catch one delimiter of the span around it.
-  for (const span of allSpans) {
-    if (start > span.start && end > span.contentEnd && end <= span.end) {
-      end = span.contentEnd;
+  for (const itemSpan of allSpans) {
+    if (
+      start > itemSpan.start &&
+      end > itemSpan.contentEnd &&
+      end <= itemSpan.end
+    ) {
+      end = itemSpan.contentEnd;
     }
-    if (end < span.end && start >= span.start && start < span.contentStart) {
-      start = span.contentStart;
+    if (
+      end < itemSpan.end &&
+      start >= itemSpan.start &&
+      start < itemSpan.contentStart
+    ) {
+      start = itemSpan.contentStart;
     }
   }
 
   if (start >= end) return null;
 
-  const span = findEnclosingSpan(allSpans, delimiter, start, end, false);
+  const foundSpan = findEnclosingSpan(allSpans, delimiter, start, end, false);
   const isInsideWord =
     isInlineWordNeighbor(line[start - 1]) || isInlineWordNeighbor(line[end]);
 
   return {
-    close: span?.close,
-    end: Math.min(end, span?.contentEnd ?? end),
+    close: foundSpan?.close,
+    end: Math.min(end, foundSpan?.contentEnd ?? end),
     // `_` is literal inside a word.
     marker: delimiter === '_' && isInsideWord ? '*' : delimiter,
-    open: span?.open,
-    removeLen: span?.removeLen,
-    start: Math.max(start, span?.contentStart ?? start),
+    open: foundSpan?.open,
+    removeLen: foundSpan?.removeLen,
+    start: Math.max(start, foundSpan?.contentStart ?? start),
   };
 }
 
 function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
-  const selection = selectionGet(editor);
+  const selRange = rangeOf(selectionOf(editor));
 
-  if (selection?.kind !== 'text' || liveMarkdownGetMode(editor) === 'read') {
+  if (!selRange || liveMarkdownGetMode(editor) === 'read') {
     return false;
   }
 
-  const { root } = selection;
-  const [from, to] = rangeEdges(selection);
+  const { from, root, to } = ends(selRange);
+  const topBlocks = blocksOf(editor, root);
+  const fromIdx = topBlocks.findIndex(
+    (blk) => from >= blk.at && from <= blk.end + 1
+  );
+  const toIdx = topBlocks.findIndex((blk) => to >= blk.at && to <= blk.end + 1);
+  if (fromIdx === -1 || toIdx === -1) return false;
+
+  const collapsed = isCollapsed(selRange);
+  const backward = comparePoints(selRange.anchor, selRange.focus) > 0;
   const segments: Segment[] = [];
 
-  for (let index = from.path[0]; index <= to.path[0]; index += 1) {
-    const block = blockAt(editor, index, root);
+  for (let index = fromIdx; index <= toIdx; index += 1) {
+    const blk = topBlocks[index];
+    if (!blk) continue;
 
-    if (!block || !isElementNode(block)) continue;
-
-    const text = nodeText(block);
+    const text = nodeText(blk.node);
     const selectedStart =
-      index === from.path[0] ? toBlockOffset(block, from) : 0;
+      index === fromIdx
+        ? Math.max(0, Math.min(text.length, from - blk.start))
+        : 0;
     const selectedEnd =
-      index === to.path[0] ? toBlockOffset(block, to) : text.length;
+      index === toIdx
+        ? Math.max(0, Math.min(text.length, to - blk.start))
+        : text.length;
     let lineStart = 0;
 
     for (const line of text.split('\n')) {
       const lineFrom = Math.max(selectedStart - lineStart, 0);
       const lineTo = Math.min(selectedEnd - lineStart, line.length);
-      const isSelected = rangeIsCollapsed(selection)
+      const isSelected = collapsed
         ? lineFrom === lineTo && selectedStart >= lineStart
         : lineFrom < lineTo;
       const segment =
@@ -759,14 +767,14 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
 
   const isWrapped = segments.every(({ open }) => open !== undefined);
 
-  editor.tx(
+  editor.update(
     (tx) => {
-      const pointAt = (index: number, offset: number) => {
-        const block = blockAt(tx, index, root);
+      const pointAt = (index: number, offset: number): Point => {
+        const blk = blocksOf(tx, root)[index];
 
-        return block && isElementNode(block)
-          ? toBlockPoint(block, [index], offset)
-          : { offset, path: [index, 0] };
+        return blk
+          ? point(Math.min(blk.end, blk.start + offset), blk.root)
+          : point(0, root);
       };
       const points: Point[] = [];
       let currentBlock = -1;
@@ -795,9 +803,10 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
 
         if (isUnwrapping) {
           const delLen = removeLen ?? marker.length;
-
-          textDeleteAt(tx, pointAt(blockIndex, close + shift), delLen, root);
-          textDeleteAt(tx, pointAt(blockIndex, open + shift), delLen, root);
+          const closePt = pointAt(blockIndex, close + shift);
+          deleteRange(tx, span(closePt.pos, closePt.pos + delLen, root));
+          const openPt = pointAt(blockIndex, open + shift);
+          deleteRange(tx, span(openPt.pos, openPt.pos + delLen, root));
           nextStart -= delLen;
           nextEnd -= delLen;
           if (nextCaret !== undefined) nextCaret -= delLen;
@@ -805,15 +814,17 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
         } else if (open === undefined) {
           const insLen = marker.length;
 
-          textInsertAt(tx, pointAt(blockIndex, nextEnd), marker, root);
-          textInsertAt(tx, pointAt(blockIndex, nextStart), marker, root);
+          const endPt = pointAt(blockIndex, nextEnd);
+          insertText(tx, marker, span(endPt.pos, endPt.pos, root));
+          const startPt = pointAt(blockIndex, nextStart);
+          insertText(tx, marker, span(startPt.pos, startPt.pos, root));
           nextStart += insLen;
           nextEnd += insLen;
           if (nextCaret !== undefined) nextCaret += insLen;
           shift += insLen * 2;
         }
 
-        if (nextCaret !== undefined && rangeIsCollapsed(selection)) {
+        if (nextCaret !== undefined && collapsed) {
           const pt = pointAt(blockIndex, nextCaret);
           points.push(pt, pt);
         } else {
@@ -827,11 +838,9 @@ function toggleDelimiter(editor: Editor, delimiter: Delimiter) {
       const anchor = points[0];
       const focus = points.at(-1) ?? anchor;
 
-      selectionSet(
+      select(
         tx,
-        rangeIsBackward(selection)
-          ? { anchor: focus, focus: anchor, root }
-          : { anchor, focus, root }
+        backward ? { anchor: focus, focus: anchor } : { anchor, focus }
       );
     },
     { merge: false }
@@ -874,98 +883,81 @@ const closest = ({ target }: Event, selector: string) => {
 };
 
 type TouchMarkSpan = {
-  blockPath: Path;
+  blockKey: NodeKey;
   end: number;
   start: number;
 };
 
-const hasHiddenDelimiter = (slice: Element) =>
-  slice.previousElementSibling?.getAttribute('data-live-markdown') ===
-    'hidden' ||
-  slice.nextElementSibling?.getAttribute('data-live-markdown') === 'hidden';
+const hasHiddenDelimiter = (el: Element): boolean => {
+  let cur: Element | null = el;
+  while (cur && !cur.matches('[data-editor-node="element"]')) {
+    if (
+      cur.previousElementSibling?.getAttribute('data-live-markdown') ===
+        'hidden' ||
+      cur.nextElementSibling?.getAttribute('data-live-markdown') === 'hidden'
+    ) {
+      return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+};
 
 function readTouchMarkSpan(
   editor: Editor,
   mark: Element
 ): TouchMarkSpan | null {
-  const slice = mark.closest('[data-editor-leaf-slice="true"]');
+  if (!hasHiddenDelimiter(mark)) return null;
 
-  if (!slice || !hasHiddenDelimiter(slice)) return null;
+  const blockEl = mark.closest<HTMLElement>('[data-editor-node="element"]');
+  const blockKey = blockEl?.dataset.editorNodeKey as NodeKey | undefined;
+  const blk = blockKey ? elementOf(editor, blockKey) : null;
+  const mounted = mountedOf(editor);
 
-  const sliceStart = Number(slice.getAttribute('data-editor-slice-start'));
-  const sliceEnd = Number(slice.getAttribute('data-editor-slice-end'));
+  if (!blockEl || !blk || !mounted) return null;
 
-  if (
-    !Number.isFinite(sliceStart) ||
-    !Number.isFinite(sliceEnd) ||
-    sliceStart >= sliceEnd
-  ) {
-    return null;
-  }
+  const startPt = mounted.view.fromDOM(mark, 0, 1);
+  const endPt = mounted.view.fromDOM(mark, mark.childNodes.length, -1);
 
-  const blockEl = mark.closest('[data-editor-node="element"]');
-  const blockPath = toPath(editor, blockEl)?.slice(0, 1);
-  const block = blockPath && nodeGet(editor, blockPath);
-
-  if (!blockEl || !blockPath || !block || !isElementNode(block)) return null;
-
-  const textEl = mark.closest('[data-editor-node="text"]');
-  let leafBaseOffset = 0;
-
-  if (textEl) {
-    const textEls = blockEl.querySelectorAll('[data-editor-node="text"]');
-    let leafIndex = 0;
-
-    for (const [node] of nodeTexts(block)) {
-      if (textEls[leafIndex] === textEl) break;
-      leafBaseOffset += node.text.length;
-      leafIndex += 1;
-    }
-  }
+  if (!startPt || !endPt || startPt.pos >= endPt.pos) return null;
 
   return {
-    blockPath,
-    end: leafBaseOffset + sliceEnd,
-    start: leafBaseOffset + sliceStart,
+    blockKey: blk.key,
+    end: Math.max(0, endPt.pos - blk.start),
+    start: Math.max(0, startPt.pos - blk.start),
   };
 }
 
 function snapTouchMarkSelection(editor: Editor, target: TouchMarkSpan): void {
-  if (editor.state.readOnly || liveMarkdownGetMode(editor) !== 'live') {
+  if (editor.readOnly || liveMarkdownGetMode(editor) !== 'live') {
     return;
   }
 
-  const selection = selectionGet(editor);
+  const selRange = rangeOf(selectionOf(editor));
 
-  if (!selection || selection.kind !== 'text') return;
-  if (!rangeIsCollapsed(selection)) return;
+  if (!selRange || !isCollapsed(selRange)) return;
 
-  const block = nodeGet(editor, target.blockPath);
+  const blk = elementOf(editor, target.blockKey);
 
-  if (!block || !isElementNode(block)) return;
+  if (!blk) return;
 
-  const selectionBlockIndex = selection.anchor.path[0];
+  const { pos } = selRange.anchor;
   let clampedOffset: number;
 
-  if (selectionBlockIndex === target.blockPath[0]) {
-    const offset = toBlockOffset(block, selection.anchor);
+  if (pos >= blk.at && pos <= blk.end + 1) {
+    const offset = Math.max(0, pos - blk.start);
 
     if (offset >= target.start && offset <= target.end) return;
     clampedOffset = offset < target.start ? target.start : target.end;
   } else {
-    clampedOffset =
-      selectionBlockIndex < target.blockPath[0] ? target.start : target.end;
+    clampedOffset = pos < blk.at ? target.start : target.end;
   }
 
-  const point = toBlockPoint(block, target.blockPath, clampedOffset);
+  const pt = point(Math.min(blk.end, blk.start + clampedOffset), blk.root);
 
-  editor.tx(
+  editor.update(
     (tx) => {
-      selectionSet(tx, {
-        anchor: point,
-        focus: point,
-        root: selection.root,
-      });
+      select(tx, pt);
     },
     { save: false }
   );
@@ -974,7 +966,17 @@ function snapTouchMarkSelection(editor: Editor, target: TouchMarkSpan): void {
 const findTouchById = (touches: TouchList, id: number): Touch | null =>
   Array.from(touches).find((touch) => touch.identifier === id) ?? null;
 
-function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
+function LiveMarkdownPointer({ mounted }: SlotProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   const editor = useEditor();
 
   React.useEffect(() => {
@@ -998,7 +1000,7 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
       | (TouchMarkSpan & {
           id: number;
           moved: boolean;
-          startSelection: ReturnType<typeof selectionGet>;
+          startSelection: ReturnType<typeof selectionOf>;
           x: number;
           y: number;
         })
@@ -1051,7 +1053,7 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
       if (
         !marker ||
         !touch ||
-        editor.state.readOnly ||
+        editor.readOnly ||
         liveMarkdownGetMode(editor) === 'read'
       ) {
         pendingTouchTask = null;
@@ -1124,20 +1126,20 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
       if (
         event.pointerType === 'touch' &&
         event.button === 0 &&
-        !editor.state.readOnly &&
+        !editor.readOnly &&
         liveMarkdownGetMode(editor) === 'live'
       ) {
         const mark = closest(event, INLINE_MARK_SELECTOR);
 
         if (mark && !mark.closest('[data-live-markdown="syntax"]')) {
-          const span = readTouchMarkSpan(editor, mark);
+          const touchSpan = readTouchMarkSpan(editor, mark);
 
-          if (span) {
+          if (touchSpan) {
             pendingTouchMark = {
-              ...span,
+              ...touchSpan,
               id: event.pointerId,
               moved: false,
-              startSelection: selectionGet(editor),
+              startSelection: selectionOf(editor),
               x: event.clientX,
               y: event.clientY,
             };
@@ -1172,14 +1174,14 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
 
       if (pendingTouchMark) {
         const target = pendingTouchMark;
-        const clickBlockIndex = toPath(
-          editor,
-          closest(event, '[data-editor-node="element"]')
-        )?.[0];
+        const clickBlockKey = closest(
+          event,
+          '[data-editor-node="element"]'
+        )?.getAttribute('data-editor-node-key');
 
         pendingTouchMark = null;
-        if (!target.moved && clickBlockIndex === target.blockPath[0]) {
-          if (selectionGet(editor) !== target.startSelection) {
+        if (!target.moved && clickBlockKey === String(target.blockKey)) {
+          if (selectionOf(editor) !== target.startSelection) {
             snapTouchMarkSelection(editor, target);
           } else {
             waitForTouchMarkSnap(target);
@@ -1224,16 +1226,19 @@ function LiveMarkdownPointer({ editableRef }: EditableSiblingProps) {
 
 export const LiveMarkdownKit = [
   LiveMarkdownPlugin,
-  provide(reactRenderFacet, {
-    pluginKey: LiveMarkdownPlugin.key,
-    render: {
-      contentAttributes: {
-        className: LIVE_MARKDOWN_CONTENT_CLASS,
-        // Keeps focus in Read mode, so the shortcut can leave it again.
-        tabIndex: 0,
-      },
-    },
-    type: LiveMarkdownPlugin.key,
+  provide(viewFacet, ({ host }) => {
+    const classes = LIVE_MARKDOWN_CONTENT_CLASS.split(/\s+/).filter(Boolean);
+    host.classList.add(...classes);
+    const prevTabIndex = host.getAttribute('tabindex');
+    host.tabIndex = 0;
+    return () => {
+      host.classList.remove(...classes);
+      if (prevTabIndex === null) {
+        host.removeAttribute('tabindex');
+      } else {
+        host.setAttribute('tabindex', prevTabIndex);
+      }
+    };
   }),
   keymap(LiveMarkdownPlugin.key, {
     bold: {
@@ -1255,11 +1260,7 @@ export const LiveMarkdownKit = [
       keys: 'mod+i',
     },
   }),
-  provide(slotFacet, {
-    component: LiveMarkdownPointer,
-    name: 'beforeEditable',
-    pluginKey: LiveMarkdownPlugin.key,
-  }),
+  slotView('beforeEditable', LiveMarkdownPointer),
 ] as const;
 
 export function LiveMarkdownModeToolbarButton({
@@ -1269,7 +1270,9 @@ export function LiveMarkdownModeToolbarButton({
   const editor = useEditor();
   const mode = useViewStore(LiveMarkdownPlugin, 'mode');
   const shortcut = useFormatShortcut()(
-    pluginShortcuts(editor, LiveMarkdownPlugin).cycleMode?.keys
+    pluginShortcuts(editor, LiveMarkdownPlugin).find(
+      (entry) => entry.name === 'cycleMode'
+    )?.keys
   );
 
   return (

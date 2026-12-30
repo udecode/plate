@@ -1,11 +1,11 @@
-import type { Descendant } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 export const text = (value: string, marks: Record<string, unknown> = {}) => ({
   ...marks,
   text: value,
 });
 
-export const p = (...children: Descendant[]) => ({
+export const p = (...children: NodeJSON[]) => ({
   children,
   type: 'paragraph',
 });

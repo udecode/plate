@@ -5,16 +5,14 @@ import * as React from 'react';
 import {
   type Editor,
   type ElementNode,
-  focusEditor,
   getPluginStore,
   hasPlugin,
-  type Path,
 } from '../../core';
-import { useIsomorphicLayoutEffect } from '../../react/dom-state';
-import { useEditor } from '../../react/primitives';
-import { useEditorReadOnly } from '../../react/selectors';
+import { focusEditor } from '../../dom';
+import { useEditor, useEditorReadOnly } from '../../react';
 import type { AIContextRecordProvider, AIVisibilityLens } from '../plugin';
 import type { AIDraftTableCellRecord } from '../plugin/aiDraftSession';
+import type { IndexPath as Path } from '../plugin/aiTree.internal';
 import {
   buildInlineAIRequest,
   describeInlineAIActionResult,
@@ -39,6 +37,9 @@ import {
   aiSuggest,
   getAIOwnerEditor,
 } from './AIPlugin';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 export type { InlineAIBlockRef, InlineAIIntent, InlineAIRequestContext };
 
@@ -563,7 +564,8 @@ export function useInlineAIController(
     if (
       !text ||
       !hasPlugin(targetEditor, AIPlugin) ||
-      targetEditor.state.readOnly
+      targetEditor.readOnly ||
+      (targetEditor === editor && readOnly)
     ) {
       return false;
     }
@@ -718,7 +720,7 @@ export function useInlineAIController(
         !answer ||
         run?.intent !== 'ask' ||
         !hasPlugin(run.editor, AIPlugin) ||
-        run.editor.state.readOnly
+        run.editor.readOnly
       ) {
         return false;
       }

@@ -3,37 +3,49 @@ title: "History"
 description: "Configure local undo and redo, bind external session history, and route global shortcuts."
 ---
 
-Plate tracks linear undo and redo by default through `HistoryPlugin`. Install `CollabHistoryPlugin` (from `platejs/history`) or `SyncPlugin` to rebase batches across concurrent edits or replay async session effects such as completed uploads.
+Plate tracks undo and redo by default through `HistoryPlugin`. Local edits rebase across concurrent changes when paired with `SyncPlugin`, and `createHistoryCoordinator` (from `platejs/history`) coordinates undo and redo across multiple editors and external app actions.
 
 Reloading opens a fresh editor with empty local stacks. Application version history and pending proposals have separate lifetimes from local session history.
 
 ## Usage
 
 ```typescript
-import { createEditor, HistoryPlugin, canUndo as plateCanUndo, historyPending, InsertText, undo } from "platejs";
+import {
+  createEditor,
+  HistoryPlugin,
+  historyOf,
+  InsertText,
+} from "platejs";
 
 const editor = createEditor({
   plugins: [
     HistoryPlugin.configure({
-      initialState: { maxDepth: 100, newBatchDelay: 750 },
+      delay: 750,
+      limit: 100,
     }),
   ],
 });
 
-const canUndo = plateCanUndo(editor);
-const pending = historyPending(editor);
+const history = historyOf(editor);
+const canUndo = history?.canUndo ?? false;
 
-const result = undo(editor);
-const outcome = result.status === "pending" ? await result.settled : result;
+if (canUndo) {
+  history?.undo();
+}
 
-editor.update({ history: "skip" }, (tx) => { tx.run(InsertText, { text: "draft" }); });
+editor.update(
+  (tx) => {
+    tx.run(InsertText, "draft");
+  },
+  { save: false }
+);
 ```
 
-`maxDepth` defaults to `100` and `newBatchDelay` defaults to `500` milliseconds. Document batches apply synchronously and return `{ status: "applied" }`, `{ status: "empty" }`, `{ status: "blocked", reason }`, `{ status: "busy" }`, or `{ status: "failed" }`. A batch with a live-session effect returns `{ status: "pending", settled }` while its async owner finishes; editing, selection, and collaboration continue during that wait.
+`limit` defaults to `200` and `delay` defaults to `500` milliseconds. Document `undo()`, `redo()`, and `revert(changeId)` calls apply synchronously and return a `Turn`: `{ ok: true, receipt }` or `{ ok: false, reason, blockers }` (where `reason` is `"empty"`, `"dropped"`, `"session-closed"`, or a refusal code).
 
-Control grouping per update with `editor.update({ history: "isolate" | "skip" | "merge" | "new-batch" }, fn)` or inside a transaction with `tx.history.isolate()`, `tx.history.skip()`, `tx.history.merge()`, and `tx.history.newBatch()`.
+Control grouping per update with `editor.update(fn, { group, merge, save, tags })`, omit an active transaction from history with `skipHistory(tx)`, or force a new step with `historyOf(editor)?.boundary()`.
 
-Use [`useEditorHistory`](/docs/api/react-hooks) for toolbar undo and redo controls. Inspect immutable stacks with `historySnapshot(editor)`, `hasUndo(filter?)`, `hasRedo(filter?)`, and `entries(branch?, filter?)`. To persist local document stacks across reloads, encode and restore version-9 envelopes with `History.toJSON(editor)`, `History.fromJSON(editor, json, { value: savedDoc })`, and `tx.history.restore(decoded)` from `platejs/history` (exact schema fingerprint required). See [Editor API](/docs/api/editor-api) and [Editor Transactions](/docs/api/editor-transforms) for core update and effect contracts.
+Use [`useEditorHistory`](/docs/api/react-hooks) for toolbar undo and redo controls. Inspect history state through `historyOf(editor)` (`canUndo`, `canRedo`, `undo()`, `redo()`, `revert(changeId)`, `boundary()`, `clear()`, `save()`, `restore(saved)`). To persist local document stacks across reloads, serialize with `historyOf(editor)?.save()` and reload with `historyOf(editor)?.restore(saved)` (or `createEditor({ history: { saved } })`); inspect saved undo and redo step IDs with `stepsOf(saved)` from `platejs`. See [Editor API](/docs/api/editor-api) and [Editor Transactions](/docs/api/editor-transforms) for core update and effect contracts.
 
 ## Global shortcuts and foreign surfaces
 
@@ -57,168 +69,118 @@ function DocumentShell({
 }
 ```
 
-For an embedded widget rendered inside editable content (such as a database block), call `useForeignSurface`, attach `ref={grid.attach}` alongside `{...grid.surfaceProps}`, and scope `matchTopEntry` to that specific instance:
+For an embedded widget rendered inside editable content (such as a database block), call `useForeignSurface` and attach `ref={grid.attach}` alongside `{...grid.surfaceProps}`:
 
 ```tsx
-import { isDatabaseHistoryEntry } from "platejs/database";
 import { useForeignSurface } from "platejs/react";
 
-function DatabaseSurface({ databaseId }: { databaseId: string }) {
+function DatabaseSurface() {
   const grid = useForeignSurface({
-    undo: {
-      matchTopEntry: (entry) => isDatabaseHistoryEntry(entry, databaseId),
-      mode: "host",
-    },
+    undo: "host",
   });
 
   return <div {...grid.surfaceProps} ref={grid.attach} />;
 }
 ```
 
-`useGlobalHistoryShortcuts` stacks mounted scopes in LIFO order with focus and pointer promotion (so a drawer or side peek supersedes the background editor automatically and never leaks into it), and respects `useForeignSurface` boundaries, native form controls (`input`, `textarea`, `select`), nested editable hosts, ARIA/Radix blocking overlays, IME composition, read-only views, and Shadow DOM / iframe `ownerDocument` isolation. Use `data-editor-history="surface"` on detached panels or toolbars outside `scope` (native inputs inside them keep browser undo; add `data-editor-history-editor={editor.id}` when multiple editors share a document), `data-editor-history="text"` on text controls recorded in session history, and `data-editor-history="ignore"` to opt a subtree out (`allowInOverlay`, `allowOutsideScope`, `allowTextTarget`, `blockWhen`, `enabled`, `filter`, `focusPolicy`, and `targetDocument` remain available for custom routing). Route an embedded widget's undo through `useForeignSurface` (`mode: "host"` with optional `matchTopEntry`, or `mode: "local"` with custom `undo`/`redo`).
+`useGlobalHistoryShortcuts` respects `useForeignSurface` boundaries, native form controls (`input`, `textarea`), IME composition, read-only views, and open modal overlays (unless `allowInOverlay: true` is passed). Pass `scope`, `enabled`, `target`, `targetDocument`, or `onReplay` for custom routing.
 
 ## External session history
 
-Declare a `history: "session"` effect when undo and redo must replay state outside the document, then bind live `replay` and optional synchronous pre-replay `flush` owners on each editor instance with `historyRegister`:
+Use `createHistoryCoordinator` from `platejs/history` when undo and redo must include state outside the document (such as title renames, sidebar moves, or external API writes) alongside one or more mounted editors:
 
-```tsx showLineNumbers {5-9,12-30,33-34}
-import {
-  createEditor,
-  defineEffect,
-  historyRecord,
-  historyRegister,
-} from 'platejs';
-
-type TitleStep = Readonly<{ after: string; before: string }>;
-
-const titleEffect = defineEffect<TitleStep>({
-  history: 'session',
-  invert: ({ after, before }) => ({ after: before, before: after }),
-  key: 'document.title',
-});
+```tsx showLineNumbers
+import { createEditor } from 'platejs';
+import { createHistoryCoordinator } from 'platejs/history';
 
 export function bindTitleHistory(
   store: { title: string },
-  flushDebouncedTitleEdit: () => void,
   saveTitle: (title: string) => Promise<Response>
 ) {
   const editor = createEditor();
-  const dispose = historyRegister(editor, titleEffect, {
-    flush: () => flushDebouncedTitleEdit(),
-    replay: async ({ after, before }) => {
-      if (store.title !== before) {
-        return { reason: 'title-diverged', status: 'skipped' };
-      }
-
-      const res = await saveTitle(after);
-      if (res.status === 409) {
-        return { reason: 'title-conflict', status: 'blocked' };
-      }
-      if (!res.ok) {
-        throw new Error(`Title save failed with ${res.status}.`);
-      }
-
-      store.title = after;
-      return { status: 'applied', value: { after, before } };
-    },
-  });
+  const coordinator = createHistoryCoordinator();
+  const detach = coordinator.attach('doc-1', editor);
 
   const previous = store.title;
   store.title = 'Roadmap';
-  historyRecord(editor, titleEffect, { after: 'Roadmap', before: previous });
+  coordinator.record({
+    label: 'Rename title',
+    redo: () => {
+      store.title = 'Roadmap';
+      void saveTitle('Roadmap');
+    },
+    undo: () => {
+      store.title = previous;
+      void saveTitle(previous);
+    },
+  });
 
-  return { dispose, editor };
+  return { coordinator, detach, editor };
 }
 ```
 
-Apply the local state change before calling `record`, and call `dispose()` on component unmount or editor teardown.
+Apply the local state change before calling `coordinator.record(...)`, call `detach()` on editor unmount, and call `coordinator.destroy()` on teardown.
 
-Session registration rules:
+Coordinator behavior rules:
 
-- **Dynamic admission and LIFO stacking:** `historyRegister` admits the session effect on that editor or lens scope without a separate plugin facet declaration, stacks multiple mounts in LIFO order, and returns an idempotent disposer. Root registrations act as fallback for `passthrough` lens views without a local override.
-- **Pre-replay `flush()`:** At the start of `undo()`, `redo()`, and `revert()`, History synchronously runs all `flush()` callbacks registered on the calling scope before peeking the stack so debounced inputs land on top of undo regardless of trigger. You can also register a flush-only owner (`register(effect, { flush })`) from a separate component.
-- **`skipped` vs `blocked`:** `HistorySettlement` is `"applied" | "blocked" | "empty" | "failed"`. A replay owner returns `{ status: "skipped", reason?, cascade? }` when external state is stale, deleted, or diverged so History drops that stale step and cascades to the next entry (`cascade: false` drops without cascading), settling `undo()`/`redo()` to the next entry's outcome or `{ status: "empty" }`. If a step's `replay` owner was later disposed, the unregistered-owner fallback returns `{ status: "skipped", reason: "history-owner-unregistered" }` with the same drop-and-cascade behavior. Reserve `{ status: "blocked", reason }` for real refusals and conflicts (such as HTTP 409, read-only views, or guard refusals) that keep the step at the branch head.
-- **Session lifetime and serialization:** Live-session steps are local to the current session and never merge with another batch. `History.toJSON` strips only `history: "session"` effects and drops pure effect-only session batches; companion document edits recorded via `options.update` survive serialization and restore as normal document batches.
+- **Attachment and routing:** `coordinator.attach(key, editor, { label?, preserve? })` routes the editor's `history.turn("undo" | "redo")` calls through the coordinator, seals undo boundaries across sibling editors, and returns an idempotent `detach()` function.
+- **Async action outcomes (`"skipped"` vs `"blocked"`):** `coordinator.undo()`, `coordinator.redo()`, and `coordinator.undoAction(id)` resolve to a `HistoryCoordinatorResult` (`status`: `"applied" | "blocked" | "busy" | "empty" | "failed" | "revealed" | "skipped"`). An action's `undo()` or `redo()` callback may return `"applied" | "blocked" | "skipped" | boolean | void` (or a `Promise`). Return `"skipped"` when external state is stale or deleted so the coordinator drops that entry and cascades to the next one; return `false` or `"blocked"` to keep the entry at the branch head.
+- **Merging and out-of-order undo:** Pass `mergeKey` (with optional `mergeWindowMs`, default `500`) and `scopeKey` on `coordinator.record(...)` to coalesce rapid updates into one step. Call `coordinator.undoAction(id)` to rewind a recorded action out of order (for example from a toast button), or `coordinator.remove(id)` to drop it.
+- **Lifetime and serialization:** Recorded external actions stay scoped to the active session. Document undo steps serialize with `historyOf(editor)?.save()` and restore with `historyOf(editor)?.restore(saved)` (and automatically across remounts when attached with `preserve: true`).
 
-### Companion document updates and in-flight writes
+### Document updates and external async writes
 
-Pass `options.update` to `historyRecord` when a session step must also commit synchronous document changes (blocks, records, shared state fields, or named roots) in one atomic undoable batch:
+Commit synchronous document updates (blocks, records, metadata, or named roots) through `editor.update(fn, { group, merge, save, tags })` so they participate in editor undo directly:
 
 ```typescript
-import {
-  defineEffect,
-  defineStateField,
-  type Editor,
-  historyRecord,
-  type Transaction,
-} from 'platejs';
+import { type Editor, recordSet } from 'platejs';
 
-type PageSetupStep = Readonly<{ after: string; before: string }>;
+export function recordPageSetup(editor: Editor, nextLayout: string) {
+  editor.update(
+    (tx) => {
+      recordSet(tx, 'meta', 'pageSetup', { layout: nextLayout });
+    },
+    { group: 'page-setup' }
+  );
+}
+```
 
-const pageSetupEffect = defineEffect<PageSetupStep>({
-  history: 'session',
-  invert: ({ after, before }) => ({ after: before, before: after }),
-  key: 'document.pageSetup',
-});
+When an external async write must be reversible from the same undo timeline, record an action on the `HistoryCoordinator`:
 
-const layoutField = defineStateField<string>({
-  initial: () => 'portrait',
-  key: 'document.layout',
-});
+```typescript
+import { createHistoryCoordinator } from 'platejs/history';
 
-export function recordPageSetup(
-  editor: Editor,
-  step: PageSetupStep,
-  nextLayout: string
+type CellStep = Readonly<{ after: string; before: string; cellId: string }>;
+
+export function recordCellWrite(
+  coordinator: ReturnType<typeof createHistoryCoordinator>,
+  step: CellStep,
+  writeCell: (next: CellStep) => Promise<unknown>
 ) {
-  historyRecord(editor, pageSetupEffect, step, {
-    update: (tx: Transaction) => {
-      tx.setField(layoutField, nextLayout);
+  void writeCell(step);
+  coordinator.record({
+    label: `Update cell ${step.cellId}`,
+    redo: () => {
+      void writeCell(step);
+    },
+    undo: () => {
+      void writeCell({
+        after: step.before,
+        before: step.after,
+        cellId: step.cellId,
+      });
     },
   });
 }
 ```
 
-History preflights companion edits against view permissions, lens confinement, admission checks, and transaction guards before calling `replay`, then rebases and re-validates them at settlement.
-
-When an external write is already in flight and the server can refuse it (for example a database cell save), pass its promise as `options.firstWrite` instead (mutually exclusive with `options.update`):
-
-```typescript
-import { defineEffect, type Editor, historyRecord } from 'platejs';
-import type { EditorEffectHistoryReplayResult } from 'platejs/history';
-
-type CellStep = Readonly<{ after: string; before: string; cellId: string }>;
-
-const cellEffect = defineEffect<CellStep>({
-  history: 'session',
-  invert: ({ after, before, cellId }) => ({
-    after: before,
-    before: after,
-    cellId,
-  }),
-  key: 'database.cell',
-});
-
-export function recordCellWrite(
-  editor: Editor,
-  step: CellStep,
-  writeCell: (
-    next: CellStep
-  ) => Promise<EditorEffectHistoryReplayResult<CellStep>>
-) {
-  const firstWrite = writeCell(step);
-
-  historyRecord(editor, cellEffect, step, { firstWrite });
-}
-```
-
-`record` returns `{ status: "recorded" }` immediately while History tracks `firstWrite`, holds any cleared redo (`hasRedo()` returns `false`, `redo()` returns `{ status: "busy" }`) until the write settles, withdraws the step and restores held redos when `firstWrite` resolves `{ status: "blocked" }` or `{ status: "skipped" }` (cascading a waiting undo unless `cascade: false`), keeps the step on `{ status: "applied", value }` or rejection, and passes `context.firstWrite` to `replay` on undo (and `null` on redo).
+`coordinator.record(...)` returns the recorded entry ID synchronously and clears any pending redo stack. If `undo()` or `redo()` returns a `Promise`, concurrent `undo()` / `redo()` calls return `{ status: "busy" }` until the active step settles.
 
 ## Comments, authored changes, and previews
 
 ### Comments
 
-Local thread creation, resolution (`api.resolve`), and reopening (`api.reopen`) join session undo by default (opt out with `{ history: "skip" }`). Undoing or redoing `resolve` and `reopen` preserves all messages; if the thread was deleted or its resolution state diverged, the replay owner returns `{ status: "skipped" }` so History drops that stale step and cascades to the prior entry. Replies, message edits, and explicit thread deletion stay outside document undo. See [Comments](/docs/comment#document-history-and-versions) for revision and version-restore rules.
+Local thread creation, resolution, and reopening record document steps by default (pass `{ save: false }` on `editor.update` or call `skipHistory(tx)` to omit a transaction from undo). See [Comments](/docs/comment#document-history-and-versions) for revision and version-restore rules.
 
 ### Authored changes
 
@@ -226,56 +188,67 @@ Install `AuthoredPlugin` from `platejs/authored` to share History with review pr
 
 ### Controlled previews
 
-Define a local `defineStateField` with `history: "ignore"`, clear it on cancel, and clear it alongside the real document edit in one update on accept:
+Store transient preview state in a local `pluginStoreFacet` (outside the document), clear it on cancel, and clear it alongside the real document edit in one update on accept:
 
 ```typescript
 import {
-  definePlugin,
-  defineStateField,
   type Editor,
-  type Range,
-  textInsert,
+  type Span,
+  definePlugin,
+  getPluginStore,
+  insertText,
+  pluginStoreFacet,
+  provide,
 } from 'platejs';
 
-const previewReplacement = defineStateField<string | null>({
-  history: 'ignore',
-  initial: () => null,
-  key: 'local.preview.replacement',
+const PreviewPlugin = definePlugin({
+  key: 'preview',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): { replacement: string | null } => ({
+        replacement: null,
+      }),
+      key: 'preview',
+    }),
+  ],
 });
-
-const PreviewPlugin = definePlugin({ key: 'preview', build: () => [] });
 
 export function acceptPreviewReplacement(
   editor: Editor,
   acceptedText: string,
-  selectedRange: Range
+  selectedRange: Span
 ) {
+  getPluginStore(editor, PreviewPlugin).set('replacement', null);
   editor.update((tx) => {
-    tx.setField(previewReplacement, null);
-    textInsert(tx, acceptedText, { at: selectedRange });
+    insertText(tx, acceptedText, selectedRange);
   });
 }
 ```
 
 ## Scoped undo, revert, and multi-document workspaces
 
-Attach `author` and `origin` to `editor.update(...)` to isolate undo scopes inside one editor. Consecutive edits merge only when `(author, origin)` match, and new edits clear only redo entries from the same scope.
+Pass `group` on `editor.update(...)` to group related edits into one undo step, and call `historyOf(editor)?.undo()` to revert the last batch:
 
 ```typescript
-import { historyRevert, InsertText, undo } from 'platejs';
+import { InsertText, historyOf } from 'platejs';
 
-editor.update({ author: 'alice', origin: 'user' }, (tx) => {
-  tx.run(InsertText, { text: 'Hello' });
-});
-editor.update({ author: 'agent-b', origin: 'ai' }, (tx) => {
-  tx.run(InsertText, { text: ' world' });
-});
+editor.update(
+  (tx) => {
+    tx.run(InsertText, 'Hello');
+  },
+  { group: 'user-edit' }
+);
+editor.update(
+  (tx) => {
+    tx.run(InsertText, ' world');
+  },
+  { group: 'ai-edit' }
+);
 
-undo(editor, { authors: ['alice'], onMissingParent: 'block' });
-historyRevert(editor, { author: 'agent-b', kind: 'author' });
+historyOf(editor)?.undo();
 ```
 
-Use `onMissingParent: "block"` (default) to inspect `missingParents` when a concurrent edit deleted a target container, or `"skip"` to drop orphaned steps and apply surviving steps. `revert()` returns `{ status: "blocked", reason: "session-effect-unsupported" }` when any matching batch carries a session effect.
+Call `historyOf(editor)?.revert(changeId)` to revert a specific change ID; it returns a `Turn` (`{ ok: true, receipt }` or `{ ok: false, reason, blockers }`).
 
 For atomic undo, redo, and selective revert across multiple workspace documents, use `createWorkspaceUndoManager`:
 
@@ -328,7 +301,6 @@ export function useWorkspaceHistory({
       return 'revealed' as const;
     },
     id: 'workspace-history',
-    maxRetainedBytes: 4 * 1024 * 1024,
     maxRetainedEditors: 24,
     onStep: ({ direction, entry, status }) => {
       if (status === 'applied' && entry.kind === 'action' && entry.label) {
@@ -360,8 +332,8 @@ export function useWorkspaceHistory({
 }
 ```
 
-`target` accepts any `GlobalHistoryTarget` (`{ canUndo?, canRedo?, id?, matchesEditorId?, undo, redo }`), including `HistoryCoordinator` and `WorkspaceUndoManager`.
+`target` accepts any `GlobalHistoryTarget` (`{ canUndo?, canRedo?, undo, redo }`), including `HistoryCoordinator` and `WorkspaceUndoManager`.
 
-When a detached editor remounts with the same schema, its serializable document history restores via `History.toJSON`/`History.fromJSON` (session-only effects stay scoped to the live editor instance). If the document changed while unmounted, the coordinator rebases retained undo and redo steps over the diff and drops only conflicting or unresolvable steps instead of wiping the whole stack; schema mismatches drop the snapshot.
+When a detached editor attached with `preserve: true` remounts, the coordinator restores its saved document history via `historyOf(editor)?.save()` and `historyOf(editor)?.restore(saved)` (recorded external actions stay scoped to the live coordinator). If the document changed incompatibly while unmounted so `restore(saved)` throws, the coordinator drops retained entries for that key.
 
 When `ensureMounted(key, { direction, entry })` is configured, global undo and redo can reach retained steps on unmounted documents: return `true` after mounting and re-attaching `key` to replay the step immediately, `"revealed"` to navigate and settle with `{ status: "revealed", entry }` (pausing key-repeat until the next press), or `false` to settle `"blocked"` while keeping the retained snapshot.

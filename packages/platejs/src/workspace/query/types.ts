@@ -1,4 +1,4 @@
-import type { DocumentValue, Editor } from '../../core';
+import type { DocumentJSON, Editor } from '../../core';
 import type {
   SensitivityLabel,
   SensitivityLattice,
@@ -52,8 +52,8 @@ export interface GeneratedColumnSpec {
   readonly type: 'boolean' | 'number' | 'text';
 }
 
-/** Extracts plain searchable text from a DocumentValue for FTS5 indexing. */
-export type BodyTextExtractor = (doc: DocumentValue, docId: DocId) => string;
+/** Extracts plain searchable text from a DocumentJSON for FTS5 indexing. */
+export type BodyTextExtractor = (doc: DocumentJSON, docId: DocId) => string;
 
 /** Configuration for `createWorkspaceQueryStore`. */
 export interface CreateWorkspaceQueryStoreOptions {
@@ -165,7 +165,7 @@ export interface WorkspaceQueryIngestDoc {
   readonly aliases?: readonly string[];
   readonly bodyText?: string;
   readonly docId?: string;
-  readonly document?: DocumentValue;
+  readonly document?: DocumentJSON;
   readonly id?: string;
   readonly properties?: Readonly<Record<string, unknown>>;
   readonly recordSync?:

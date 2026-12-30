@@ -1,25 +1,23 @@
 import {
-  type Commit,
-  type Descendant,
+  allBlocks,
+  type Block,
+  byId,
+  deleteRange,
   type Editor,
+  elementOf,
   type ElementNode,
-  historyWithoutMerging,
-  isElementNode,
-  isTextNode,
+  insertText,
   type NodeKey,
-  type Path,
-  pathCompare,
-  pathEquals,
+  point,
   type Point,
-  type Range,
+  type Receipt,
+  runsIn,
+  select,
+  span,
+  type Span,
+  textOf,
   type Transaction,
-  childrenGet,
-  nodeKey,
-  nodesGet,
-  textDeleteAt,
-  textInsertAt,
 } from '../core';
-import { comparePoints } from '../core/clone';
 import type {
   ApplyDiagnosticActionOptions,
   Diagnostic,
@@ -27,6 +25,7 @@ import type {
   DiagnosticActionOutcome,
   DiagnosticActionRequest,
   DiagnosticBatchActionOutcome,
+  DiagnosticPath,
   DiagnosticsController,
   DiagnosticTextQuoteAnchor,
   ResolvedDiagnosticTarget,
@@ -41,98 +40,77 @@ export interface CollectedDiagnosticBlock {
   readonly block: ElementNode;
   readonly blockId?: string;
   readonly blockKey: NodeKey;
-  readonly path: Path;
+  readonly end: number;
+  readonly path: DiagnosticPath;
   readonly root?: string;
+  readonly start: number;
   readonly text: string;
 }
 
-export function orderRangePoints(range: Range): readonly [Point, Point] {
+export function comparePoints(a: Point, b: Point): number {
+  const rootCmp = (a.root ?? '').localeCompare(b.root ?? '');
+  if (rootCmp !== 0) return rootCmp;
+  return a.pos - b.pos;
+}
+
+export function orderRangePoints(range: Span): readonly [Point, Point] {
   return comparePoints(range.anchor, range.focus) <= 0
     ? [range.anchor, range.focus]
     : [range.focus, range.anchor];
 }
 
-function collectBlockPlainText(node: Descendant): string {
-  if (isTextNode(node)) return node.text;
-  let out = '';
-  for (const child of node.children) {
-    out += collectBlockPlainText(child);
-  }
-  return out;
-}
-
-function collectTextLeaves(
-  nodes: readonly Descendant[],
-  prefix: Path
-): Array<{ readonly len: number; readonly path: Path }> {
-  const leaves: Array<{ readonly len: number; readonly path: Path }> = [];
-  const walk = (list: readonly Descendant[], pathPrefix: Path): void => {
-    for (let i = 0; i < list.length; i += 1) {
-      const child = list[i];
-      const p = [...pathPrefix, i];
-      if (isTextNode(child)) {
-        leaves.push({ len: child.text.length, path: p });
-      } else if (isElementNode(child)) {
-        walk(child.children, p);
-      }
-    }
-  };
-  walk(nodes, prefix);
-  return leaves;
-}
-
 function resolveBlockOffsetToPoint(
-  block: ElementNode,
-  blockPath: Path,
+  editor: Editor,
+  blockStart: number,
+  blockEnd: number,
   targetOffset: number,
   edge: 'end' | 'start',
   root?: string
 ): Point | null {
-  const leaves = collectTextLeaves(block.children, blockPath);
-  if (leaves.length === 0) return null;
   let acc = 0;
-  for (let i = 0; i < leaves.length; i += 1) {
-    const leaf = leaves[i];
-    const nextAcc = acc + leaf.len;
-    const isLast = i === leaves.length - 1;
+  let lastTo = blockStart;
+  let foundAny = false;
+  for (const run of runsIn(editor.doc, span(blockStart, blockEnd, root))) {
+    foundAny = true;
+    const len = run.text.length;
+    const nextAcc = acc + len;
     const match =
-      edge === 'start'
-        ? targetOffset < nextAcc || (isLast && targetOffset <= nextAcc)
-        : targetOffset <= nextAcc;
+      edge === 'start' ? targetOffset < nextAcc : targetOffset <= nextAcc;
     if (match) {
-      const clamped = Math.max(0, Math.min(leaf.len, targetOffset - acc));
-      return {
-        offset: clamped,
-        path: leaf.path,
-        ...(root !== undefined ? { root } : {}),
-      };
+      const clamped = Math.max(0, Math.min(len, targetOffset - acc));
+      return point(run.from + clamped, root, edge === 'start' ? 1 : -1);
     }
     acc = nextAcc;
+    lastTo = run.to;
   }
-  const last = leaves.at(-1);
-  if (!last) return null;
-  return {
-    offset: last.len,
-    path: last.path,
-    ...(root !== undefined ? { root } : {}),
-  };
+  if (!foundAny) return null;
+  return point(lastTo, root, edge === 'start' ? 1 : -1);
 }
 
 function resolveBlockSpanRange(
-  block: ElementNode,
-  path: Path,
+  editor: Editor,
+  blockStart: number,
+  blockEnd: number,
   startOffset: number,
   endOffset: number,
   root?: string
-): Range | null {
+): Span | null {
   const anchor = resolveBlockOffsetToPoint(
-    block,
-    path,
+    editor,
+    blockStart,
+    blockEnd,
     startOffset,
     'start',
     root
   );
-  const focus = resolveBlockOffsetToPoint(block, path, endOffset, 'end', root);
+  const focus = resolveBlockOffsetToPoint(
+    editor,
+    blockStart,
+    blockEnd,
+    endOffset,
+    'end',
+    root
+  );
   if (anchor && focus && comparePoints(anchor, focus) < 0) {
     return Object.freeze({ anchor, focus });
   }
@@ -144,43 +122,41 @@ export function collectDiagnosticBlocks(
   root?: string
 ): CollectedDiagnosticBlock[] {
   const out: CollectedDiagnosticBlock[] = [];
-  const { schema } = editor.state;
-  const isInlineEl = (node: ElementNode): boolean =>
-    Boolean(schema?.isInline(node.type));
-  const isVoidEl = (node: ElementNode): boolean =>
-    Boolean(schema?.isVoid(node.type));
-  const rootChildren = childrenGet(editor, root);
-
-  const walk = (list: readonly Descendant[], prefix: Path): void => {
-    for (let i = 0; i < list.length; i += 1) {
-      const item = list[i];
-      if (!isElementNode(item)) continue;
-      const p = [...prefix, i];
-      if (isVoidEl(item)) continue;
-      const hasBlockChild = item.children.some(
-        (c) => isElementNode(c) && !isInlineEl(c)
-      );
-      if (hasBlockChild) {
-        walk(item.children, p);
-      } else {
-        const key = nodeKey(editor, item, root) ?? `path:${p.join(',')}`;
-        const blockId =
-          typeof item.id === 'string' && item.id.length > 0
-            ? item.id
-            : undefined;
-        out.push({
-          block: item,
-          ...(blockId !== undefined ? { blockId } : {}),
-          blockKey: key,
-          path: p,
-          ...(root !== undefined ? { root } : {}),
-          text: collectBlockPlainText(item),
-        });
-      }
-    }
-  };
-  walk(rootChildren, []);
+  for (const blk of allBlocks(editor, root)) {
+    const blockId =
+      typeof blk.node.id === 'string' && blk.node.id.length > 0
+        ? blk.node.id
+        : undefined;
+    const path = editor.doc.path(point(blk.start, blk.root))?.path ?? [];
+    out.push({
+      block: blk.node,
+      ...(blockId !== undefined ? { blockId } : {}),
+      blockKey: blk.key,
+      end: blk.end,
+      path,
+      ...(blk.root !== undefined ? { root: blk.root } : {}),
+      start: blk.start,
+      text: textOf(editor, blk.key),
+    });
+  }
   return out;
+}
+
+function resolveBlockForTarget(
+  editor: Editor,
+  blockKey: NodeKey | undefined,
+  blockId: string | undefined,
+  root?: string
+): Block | null {
+  if (blockKey !== undefined) {
+    const found = elementOf(editor, blockKey);
+    if (found) return found;
+  }
+  if (blockId !== undefined) {
+    const key = byId(editor, blockId, root);
+    if (key) return elementOf(editor, key);
+  }
+  return null;
 }
 
 /** Resolves a diagnostic's target anchor against the current editor document state. */
@@ -199,14 +175,14 @@ export function resolveDiagnosticTarget(
     };
   }
   if (target.kind === 'block-text') {
-    const entry =
-      nodesGet(editor, target.blockKey, target.root) ??
-      (target.blockId !== undefined
-        ? nodesGet(editor, target.blockId, target.root)
-        : undefined);
-    if (entry && isElementNode(entry[0])) {
-      const [block, path] = entry;
-      const text = collectBlockPlainText(block);
+    const blk = resolveBlockForTarget(
+      editor,
+      target.blockKey,
+      target.blockId,
+      target.root
+    );
+    if (blk) {
+      const text = textOf(editor, blk.key);
       let startOff = Math.max(0, Math.min(text.length, target.start));
       let endOff = Math.max(startOff, Math.min(text.length, target.end));
       let status: 'exact' | 'fuzzy' = 'exact';
@@ -222,18 +198,19 @@ export function resolveDiagnosticTarget(
         }
       }
       const range = resolveBlockSpanRange(
-        block,
-        path,
+        editor,
+        blk.start,
+        blk.end,
         startOff,
         endOff,
-        target.root
+        blk.root
       );
       if (range) {
         return {
-          blockKey: target.blockKey,
+          blockKey: blk.key,
           kind: 'range',
           range,
-          ...(target.root !== undefined ? { root: target.root } : {}),
+          ...(blk.root !== undefined ? { root: blk.root } : {}),
           status,
           verifiedLive: true,
         };
@@ -247,8 +224,9 @@ export function resolveDiagnosticTarget(
       const idx = blk.text.indexOf(target.anchor.exact);
       if (idx === -1) continue;
       const range = resolveBlockSpanRange(
-        blk.block,
-        blk.path,
+        editor,
+        blk.start,
+        blk.end,
         idx,
         idx + target.anchor.exact.length,
         blk.root
@@ -285,17 +263,22 @@ export function resolveDiagnosticTarget(
     };
   }
   if (target.kind === 'node') {
+    const blk = resolveBlockForTarget(
+      editor,
+      target.blockKey,
+      target.nodeId,
+      target.root
+    );
     const resolvedPath =
       target.path ??
-      (target.blockKey !== undefined
-        ? nodesGet(editor, target.blockKey, target.root)?.[1]
-        : undefined) ??
-      (target.nodeId !== undefined
-        ? nodesGet(editor, target.nodeId, target.root)?.[1]
-        : undefined);
+      (blk ? editor.doc.path(point(blk.start, blk.root))?.path : undefined);
     if (resolvedPath) {
       return {
-        ...(target.blockKey !== undefined ? { blockKey: target.blockKey } : {}),
+        ...(blk
+          ? { blockKey: blk.key }
+          : target.blockKey !== undefined
+            ? { blockKey: target.blockKey }
+            : {}),
         kind: 'node',
         path: resolvedPath,
         ...(target.root !== undefined ? { root: target.root } : {}),
@@ -397,75 +380,26 @@ function validateDiagnosticAction(
   return { action, ok: true as const, resolved };
 }
 
-function setCollapsedCaret(tx: Transaction, point: Point, root?: string): void {
-  tx.setSelection({
-    anchor: point,
-    focus: point,
-    kind: 'text',
-    ...(root !== undefined ? { root } : {}),
-  });
+function setCollapsedCaret(tx: Transaction, at: Point): void {
+  select(tx, at);
 }
 
 function applyReplaceTextInTx(
   tx: Transaction,
-  range: Range,
+  range: Span,
   replacement: string,
   root?: string
 ): boolean {
   const [start, end] = orderRangePoints(range);
   const rangeRoot = root ?? start.root;
-  if (pathEquals(start.path, end.path)) {
-    const len = end.offset - start.offset;
-    if (len > 0) {
-      textDeleteAt(
-        tx,
-        { offset: start.offset, path: start.path },
-        len,
-        rangeRoot
-      );
-    }
-    if (replacement.length > 0) {
-      textInsertAt(
-        tx,
-        { offset: start.offset, path: start.path },
-        replacement,
-        rangeRoot
-      );
-    }
-    return len > 0 || replacement.length > 0;
-  }
-
-  const rootChildren = rangeRoot ? tx.children(rangeRoot) : tx.children();
-  const leaves = collectTextLeaves(rootChildren, []);
-
-  let mutated = false;
-  for (let i = leaves.length - 1; i >= 0; i -= 1) {
-    const leaf = leaves[i];
-    const cmpStart = pathCompare(leaf.path, start.path);
-    const cmpEnd = pathCompare(leaf.path, end.path);
-    if (cmpStart < 0 || cmpEnd > 0) continue;
-    const segStart = cmpStart === 0 ? start.offset : 0;
-    const segEnd = cmpEnd === 0 ? end.offset : leaf.len;
-    if (segEnd > segStart) {
-      textDeleteAt(
-        tx,
-        { offset: segStart, path: leaf.path },
-        segEnd - segStart,
-        rangeRoot
-      );
-      mutated = true;
-    }
-  }
+  const targetSpan = span(start.pos, end.pos, rangeRoot);
+  if (end.pos === start.pos && replacement.length === 0) return false;
   if (replacement.length > 0) {
-    textInsertAt(
-      tx,
-      { offset: start.offset, path: start.path },
-      replacement,
-      rangeRoot
-    );
-    mutated = true;
+    insertText(tx, replacement, targetSpan);
+  } else {
+    deleteRange(tx, targetSpan);
   }
-  return mutated;
+  return true;
 }
 
 /** Applies a single diagnostic action against the editor and returns its outcome. */
@@ -490,7 +424,7 @@ export function applyDiagnosticAction(
     };
   }
 
-  if (editor?.state.readOnly) {
+  if (editor.readOnly) {
     return {
       diagnosticId: diagnostic.id,
       reason: 'read-only',
@@ -509,17 +443,14 @@ export function applyDiagnosticAction(
 
   if (action.edit.kind === 'custom') {
     let ok = true;
-    let committed: Commit | null = null;
     const customEdit = action.edit;
-    historyWithoutMerging(editor, () => {
-      committed = editor.tx(
-        (tx) => {
-          const res = customEdit.apply({ diagnostic, editor, resolved, tx });
-          if (res === false) ok = false;
-        },
-        { merge: false }
-      );
-    });
+    const committed: Receipt | null = editor.update(
+      (tx) => {
+        const res = customEdit.apply({ diagnostic, editor, resolved, tx });
+        if (res === false) ok = false;
+      },
+      { merge: false }
+    );
     return ok && committed !== null
       ? { actionId: action.id, diagnosticId: diagnostic.id, status: 'applied' }
       : {
@@ -534,27 +465,17 @@ export function applyDiagnosticAction(
     const replacement = action.edit.text;
     const [start] = orderRangePoints(resolved.range);
     const rangeRoot = resolved.root ?? start.root;
-    let committed: Commit | null = null;
-    historyWithoutMerging(editor, () => {
-      committed = editor.tx(
-        (tx) => {
-          if (
-            applyReplaceTextInTx(tx, resolved.range, replacement, rangeRoot)
-          ) {
-            setCollapsedCaret(
-              tx,
-              {
-                offset: start.offset + replacement.length,
-                path: start.path,
-                ...(rangeRoot !== undefined ? { root: rangeRoot } : {}),
-              },
-              rangeRoot
-            );
-          }
-        },
-        { merge: false }
-      );
-    });
+    const committed: Receipt | null = editor.update(
+      (tx) => {
+        if (applyReplaceTextInTx(tx, resolved.range, replacement, rangeRoot)) {
+          setCollapsedCaret(
+            tx,
+            point(start.pos + replacement.length, rangeRoot)
+          );
+        }
+      },
+      { merge: false }
+    );
     if (committed !== null) {
       return {
         actionId: action.id,
@@ -581,7 +502,7 @@ export function applyDiagnosticActions(
   if (requests.length === 0) {
     return { appliedCount: 0, outcomes: [], skippedCount: 0 };
   }
-  if (editor?.state.readOnly) {
+  if (editor.readOnly) {
     const outcomes: DiagnosticActionOutcome[] = requests.map((req) => ({
       diagnosticId: req.diagnosticId,
       reason: 'read-only',
@@ -682,63 +603,50 @@ export function applyDiagnosticActions(
   if (nonOverlappingRangePlans.length > 0 || customPlans.length > 0) {
     const appliedInTx = new Set<number>();
     const declinedInTx = new Set<number>();
-    let committed: Commit | null = null;
-    historyWithoutMerging(editor, () => {
-      committed = editor.tx(
-        (tx) => {
-          let lastCaret: {
-            readonly point: Point;
-            readonly root?: string;
-          } | null = null;
-          for (const plan of nonOverlappingRangePlans) {
-            if (
-              plan.action.edit.kind !== 'replace-text' ||
-              plan.resolved.kind !== 'range'
-            ) {
-              continue;
-            }
-            const rangeRoot = plan.resolved.root ?? plan.start.root;
-            const replacement = plan.action.edit.text;
-            if (
-              applyReplaceTextInTx(
-                tx,
-                plan.resolved.range,
-                replacement,
-                rangeRoot
-              )
-            ) {
-              appliedInTx.add(plan.index);
-              lastCaret = {
-                point: {
-                  offset: plan.start.offset + replacement.length,
-                  path: plan.start.path,
-                  ...(rangeRoot !== undefined ? { root: rangeRoot } : {}),
-                },
-                root: rangeRoot,
-              };
-            }
+    const committed: Receipt | null = editor.update(
+      (tx) => {
+        let lastCaret: Point | null = null;
+        for (const plan of nonOverlappingRangePlans) {
+          if (
+            plan.action.edit.kind !== 'replace-text' ||
+            plan.resolved.kind !== 'range'
+          ) {
+            continue;
           }
-          for (const plan of customPlans) {
-            if (plan.action.edit.kind !== 'custom') continue;
-            const res = plan.action.edit.apply({
-              diagnostic: plan.diagnostic,
-              editor,
-              resolved: plan.resolved,
+          const rangeRoot = plan.resolved.root ?? plan.start.root;
+          const replacement = plan.action.edit.text;
+          if (
+            applyReplaceTextInTx(
               tx,
-            });
-            if (res === false) {
-              declinedInTx.add(plan.index);
-            } else {
-              appliedInTx.add(plan.index);
-            }
+              plan.resolved.range,
+              replacement,
+              rangeRoot
+            )
+          ) {
+            appliedInTx.add(plan.index);
+            lastCaret = point(plan.start.pos + replacement.length, rangeRoot);
           }
-          if (lastCaret) {
-            setCollapsedCaret(tx, lastCaret.point, lastCaret.root);
+        }
+        for (const plan of customPlans) {
+          if (plan.action.edit.kind !== 'custom') continue;
+          const res = plan.action.edit.apply({
+            diagnostic: plan.diagnostic,
+            editor,
+            resolved: plan.resolved,
+            tx,
+          });
+          if (res === false) {
+            declinedInTx.add(plan.index);
+          } else {
+            appliedInTx.add(plan.index);
           }
-        },
-        { merge: false }
-      );
-    });
+        }
+        if (lastCaret) {
+          setCollapsedCaret(tx, lastCaret);
+        }
+      },
+      { merge: false }
+    );
 
     for (const plan of [...nonOverlappingRangePlans, ...customPlans]) {
       if (declinedInTx.has(plan.index)) {

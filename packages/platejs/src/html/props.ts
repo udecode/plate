@@ -252,7 +252,7 @@ export function createHtmlPropReaders(args: {
         });
       } else props[codec.key] = val;
     }
-    return props;
+    return props as Own;
   };
 
   const styled = (
@@ -263,12 +263,15 @@ export function createHtmlPropReaders(args: {
   ): ReadScope => {
     const { heading, isCode, marks: outer } = scope;
     let { isShaded, marks, weight } = scope;
+    let copiedMarks: Record<string, unknown> | null = null;
     for (const codec of codecsOf(el, tag, 'mark')) {
       const val = valueOf(codec, el, tag);
       if (val !== undefined && val !== null && val !== false) {
-        marks = { ...marks, [codec.key]: val };
+        if (!copiedMarks) copiedMarks = { ...marks };
+        copiedMarks[codec.key] = val;
       }
     }
+    if (copiedMarks) marks = copiedMarks;
     const css = cssOf(el);
     const script = tag === 'sub' || tag === 'sup' ? tag : undefined;
     const semantic =
@@ -311,7 +314,7 @@ export function createHtmlPropReaders(args: {
       marks.backgroundColor !== undefined &&
       known.has('paragraphShading')
     ) {
-      marks = without(marks, 'backgroundColor');
+      marks = without(marks as Own, 'backgroundColor');
     }
     return marks === outer && weight === scope.weight
       ? scope
@@ -368,8 +371,8 @@ export function createHtmlPropReaders(args: {
 }
 
 export const withoutColumns = (
-  nodes: ReadonlyArray<import('../core').Descendant>
-): Array<import('../core').Descendant> =>
+  nodes: ReadonlyArray<import('../core').NodeJSON>
+): Array<import('../core').NodeJSON> =>
   nodes.flatMap((n) =>
     !isElementNode(n)
       ? [n]

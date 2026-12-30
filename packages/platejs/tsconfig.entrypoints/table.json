@@ -24,7 +24,7 @@
       "path": "./core.json"
     },
     {
-      "path": "./dom.json"
+      "path": "./kernel-model.json"
     }
   ]
 }

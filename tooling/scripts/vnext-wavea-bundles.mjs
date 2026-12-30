@@ -177,8 +177,8 @@ const waveAEntries = [
     code: `export * from './sync/index.ts';`,
   },
   {
-    name: 'syncLocal',
-    code: `export * from './sync/local/index.ts';`,
+    name: 'syncE2ee',
+    code: `export * from './sync/e2ee/index.ts';`,
   },
   {
     name: 'e2eeVault',

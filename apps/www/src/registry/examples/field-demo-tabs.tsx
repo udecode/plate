@@ -2,12 +2,12 @@
 
 import { cn } from 'cn';
 import { TriangleAlertIcon } from 'lucide-react';
-import { childrenGet, valueGet } from 'platejs';
+import { valueOf } from 'platejs';
 import type { DocxDiagnostic } from 'platejs/docx';
 import type { FieldRead } from 'platejs/field';
 import { serializeHtml } from 'platejs/html';
 import { serializeMarkdown } from 'platejs/markdown';
-import { useEditorSelector, useModelEditor } from 'platejs/react';
+import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -183,7 +183,7 @@ export function SubmissionPanel({
   view: string;
 }) {
   const { copy } = lease;
-  const live = useEditorSelector((c) => valueGet(c), {
+  const live = useEditorSelector((c) => valueOf(c), {
     dependsOn: 'document',
     equalityFn: Object.is,
   });
@@ -286,14 +286,14 @@ export function SubmissionPanel({
 
 export function ExportPanel({ lease }: { lease: SubmitLease }) {
   const { copy } = lease;
-  const editor = useModelEditor();
+  const editor = useEditor();
   const [format, setFormat] = React.useState('HTML');
   const [word, setWord] = React.useState<readonly DocxDiagnostic[] | null>(
     null
   );
   const { children, html, markdown } = useEditorSelector(
     (c) => ({
-      children: childrenGet(c),
+      children: valueOf(c).children,
       html: serializeHtml(c),
       markdown: serializeMarkdown(c),
     }),

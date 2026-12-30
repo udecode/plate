@@ -1,41 +1,37 @@
 import {
-  type Commit,
-  contentSliceFromJSON,
-  createPortToken,
-  type Descendant,
+  blockOf,
+  deleteRange,
   type Editor,
-  getNodeAtDoc,
-  getSpeculativeLane,
-  type InsertTextInput,
-  isRange,
+  ends,
+  insertSlice,
+  isCollapsed,
+  isTextNode,
+  type NodeJSON,
   type NodeKey,
-  nodesBlock,
-  nodesInsert,
-  nodesIsEmpty,
-  nodesReplaceChildren,
-  nodeText,
+  point,
   type Point,
-  type Range,
-  rangeIsCollapsed,
-  selectionGet,
-  selectionIsAtBlockEnd,
-  selectionIsCollapsed,
-  selectionRoot as plateSelectionRoot,
-  selectionSet,
-  sliceReplace,
+  rangeOf,
+  type Receipt,
+  replace,
+  select,
+  selectionOf,
+  sliceOf,
+  type Span,
+  speculativeLanes,
   type SpeculativeLane,
   type StateStore,
-  textDelete,
-  textInsert,
+  textOf,
   type Transaction,
+  widthOf,
 } from '../../core';
 import {
-  parseMarkdown,
   MarkdownPlugin,
   type MarkdownStream,
+  parseMarkdown,
 } from '../../markdown';
-import { createAIEditorView, getRootOwner } from './aiDraftRuntime.internal';
+import { getRootOwner } from './aiDraftRuntime.internal';
 import type { AIVisibilityLens } from './aiPolicy.internal';
+import { pathOfBlock } from './aiTree.internal';
 import {
   buildCopilotFIMPrompt,
   isCopilotCodeBlock,
@@ -153,7 +149,7 @@ export type BaseCopilotPluginState = {
   renderGhostText: (() => unknown) | null;
   shouldAbort: boolean;
   suggestionNodeKey: NodeKey | null;
-  suggestionNodes: readonly Descendant[];
+  suggestionNodes: readonly NodeJSON[];
   suggestionText: string | null;
   triggerQuery: (options: { editor: Editor }) => boolean;
 };
@@ -161,14 +157,14 @@ export type BaseCopilotPluginState = {
 export type CopilotLaneMeta = Readonly<{
   blockKey: NodeKey;
   clearStream?: boolean;
-  consumedDelta?: readonly Descendant[];
+  consumedDelta?: readonly NodeJSON[];
 }>;
 
 export type ActiveStreamSession = {
   abortController: AbortController;
   blockKey: NodeKey | null;
-  consumedNodes: readonly Descendant[];
-  lastGoodNodes: readonly Descendant[];
+  consumedNodes: readonly NodeJSON[];
+  lastGoodNodes: readonly NodeJSON[];
   markdownStream: MarkdownStream;
   point: Point | null;
   poisoned: boolean;
@@ -178,6 +174,7 @@ export type ActiveStreamSession = {
 };
 
 export interface CopilotDomViewAdapter {
+  readonly isComposing?: () => boolean;
   readonly isFocused: () => boolean;
   readonly isWritable: () => boolean;
 }
@@ -202,8 +199,9 @@ export interface CopilotRuntimeOps {
 }
 
 export interface CopilotEditorRuntime {
-  activeLane: SpeculativeLane<readonly Descendant[], CopilotLaneMeta> | null;
+  activeLane: SpeculativeLane<readonly NodeJSON[], CopilotLaneMeta> | null;
   activeStream: ActiveStreamSession | null;
+  composing: boolean;
   debouncedDelay: number | null;
   debouncedTrigger: DebouncedFn<[Editor]> | null;
   disposed: boolean;
@@ -211,21 +209,13 @@ export interface CopilotEditorRuntime {
   mounted: boolean;
   ops: CopilotRuntimeOps | null;
   pendingTypeAhead: {
-    readonly consumed: readonly Descendant[];
+    readonly consumed: readonly NodeJSON[];
     readonly prevAnchor: Point;
-    readonly remaining: readonly Descendant[];
+    readonly remaining: readonly NodeJSON[];
   } | null;
-  previousSelection: Range | null;
+  previousSelection: Span | null;
+  skipAbortOnNextCommit: boolean;
   store: StateStore<BaseCopilotPluginState> | null;
-  readonly txConsumed: WeakMap<object, readonly Descendant[]>;
-  readonly txDraftLanes: WeakMap<
-    object,
-    {
-      blockKey: NodeKey;
-      lane: SpeculativeLane<readonly Descendant[], CopilotLaneMeta>;
-      nodes: readonly Descendant[];
-    } | null
-  >;
   unsubActiveLane: (() => void) | null;
 }
 
@@ -233,10 +223,12 @@ export type CopilotController = Readonly<{
   readonly dispose: () => void;
   readonly isWritable: () => boolean;
   readonly onBlur: () => void;
-  readonly onCommit: (commit: Commit) => void;
+  readonly onCommit: (receipt: Receipt) => void;
+  readonly onCompositionEnd: () => void;
+  readonly onCompositionStart: () => void;
   readonly onInsertText: (ctx: {
-    readonly input: InsertTextInput;
-    readonly next: (input?: InsertTextInput) => boolean;
+    readonly input: string;
+    readonly next: (input?: string) => boolean;
     readonly tx: Transaction;
   }) => boolean;
   readonly onMouseDown: () => void;
@@ -245,16 +237,12 @@ export type CopilotController = Readonly<{
   readonly stop: () => void;
 }>;
 
-export const EMPTY_COPILOT_NODES: readonly Descendant[] = Object.freeze([]);
+export const EMPTY_COPILOT_NODES: readonly NodeJSON[] = Object.freeze([]);
 export const COPILOT_LANE_ID = 'copilot.suggestion';
 export const COPILOT_SKIP_ABORT_TAG = 'skip-copilot-abort';
 export const COPILOT_STOP_STREAM_TAG = 'copilot-stop-stream';
 export const COPILOT_CLEAR_STREAM_TAG = 'copilot-clear-stream';
 export const COPILOT_DEPENDENCIES = [MarkdownPlugin] as const;
-
-export const COPILOT_OPS_PORT =
-  /*#__PURE__*/
-  createPortToken<CopilotRuntimeOps>('CopilotOpsPort');
 
 const COPILOT_RUNTIMES = new WeakMap<Editor, CopilotEditorRuntime>();
 
@@ -265,6 +253,7 @@ export const getCopilotRuntime = (editor: Editor): CopilotEditorRuntime => {
     rt = {
       activeLane: null,
       activeStream: null,
+      composing: false,
       debouncedDelay: null,
       debouncedTrigger: null,
       disposed: false,
@@ -273,9 +262,8 @@ export const getCopilotRuntime = (editor: Editor): CopilotEditorRuntime => {
       ops: null,
       pendingTypeAhead: null,
       previousSelection: null,
+      skipAbortOnNextCommit: false,
       store: null,
-      txConsumed: new WeakMap(),
-      txDraftLanes: new WeakMap(),
       unsubActiveLane: null,
     };
     COPILOT_RUNTIMES.set(owner, rt);
@@ -284,12 +272,21 @@ export const getCopilotRuntime = (editor: Editor): CopilotEditorRuntime => {
 };
 
 export const getCopilotOps = (editor: Editor): CopilotRuntimeOps | null =>
-  editor.getPort(COPILOT_OPS_PORT) ?? getCopilotRuntime(editor).ops;
+  getCopilotRuntime(editor).ops;
+
+export const isCopilotComposing = (editor: Editor): boolean => {
+  const rt = getCopilotRuntime(editor);
+  if (rt.composing) return true;
+  for (const adapter of rt.domAdapters) {
+    if (adapter.isComposing?.()) return true;
+  }
+  return false;
+};
 
 export const parseCopilotInlineBlockText = (
   editor: Editor,
   rawText: string
-): readonly Descendant[] => {
+): readonly NodeJSON[] => {
   const { text } = truncateCopilotInlineText(rawText);
   if (!text) return EMPTY_COPILOT_NODES;
   const parsed = parseMarkdown(text, editor, {
@@ -304,163 +301,45 @@ export const parseCopilotInlineBlockText = (
 
 export const insertCopilotInlineNodes = (
   tx: Transaction,
-  nodes: readonly Descendant[]
+  nodes: readonly NodeJSON[]
 ): void => {
   if (nodes.length === 0) return;
-  const sel = tx.selection();
-  if (!sel || !isRange(sel)) {
-    sliceReplace(
-      tx,
-      contentSliceFromJSON({ content: nodes, openEnd: 0, openStart: 0 })
-    );
+  const sel = selectionOf(tx);
+  const range = rangeOf(sel);
+  if (!range) {
+    insertSlice(tx, sliceOf(nodes, 0, 0));
     return;
   }
+
   const hasRichNodes = nodes.some(
-    (n) =>
-      typeof n === 'object' &&
-      n !== null &&
-      ('children' in n ||
-        Object.keys(n).some(
-          (k) => k !== 'text' && (n as Record<string, unknown>)[k] !== undefined
-        ))
+    (n) => !isTextNode(n) || Object.keys(normalizeTextMarks(n)).length > 0
   );
-  const isCollapsed = rangeIsCollapsed(sel);
-  const selLeaf = isCollapsed
-    ? getNodeAtDoc(tx.getValue(), sel.anchor.path, plateSelectionRoot(sel))
-    : null;
-  const canInsertPlainDirectly =
-    !hasRichNodes &&
-    isCollapsed &&
-    selLeaf !== null &&
-    typeof (selLeaf as { text?: unknown }).text === 'string' &&
-    Object.keys(normalizeTextMarks(selLeaf)).length === 0;
-  if (canInsertPlainDirectly) {
-    const plain = nodes
-      .map((n) =>
-        typeof (n as { text?: unknown }).text === 'string'
-          ? (n as { text: string }).text
-          : ''
-      )
-      .join('');
+
+  if (!isCollapsed(range)) {
+    deleteRange(tx, range);
+  }
+
+  const curRange = rangeOf(selectionOf(tx));
+  if (!curRange) return;
+  const { from, root } = ends(curRange);
+
+  if (!hasRichNodes) {
+    const plain = nodes.map((n) => (isTextNode(n) ? n.text : '')).join('');
     if (plain.length > 0) {
-      tx.setStoredMarks?.(null);
-      textInsert(tx, plain);
+      replace(tx, from, from, root, [{ text: plain }]);
+      select(tx, point(from + plain.length, root));
+      tx.marks({});
     }
     return;
   }
 
-  if (!rangeIsCollapsed(sel)) {
-    textDelete(tx);
-  }
-  const curSel = tx.selection();
-  if (!curSel || !isRange(curSel)) return;
-  const root = plateSelectionRoot(curSel);
-  const { offset, path } = curSel.anchor;
-  const parentPath = path.slice(0, -1);
-  const leafIndex = path.at(-1) ?? 0;
-  const rawLeaf = getNodeAtDoc(tx.getValue(), path, root);
-  if (!rawLeaf || typeof (rawLeaf as { text?: unknown }).text !== 'string') {
-    sliceReplace(
-      tx,
-      contentSliceFromJSON({ content: nodes, openEnd: 0, openStart: 0 })
-    );
-    return;
-  }
-  const leaf = rawLeaf as Record<string, unknown> & { readonly text: string };
-  const leafMarks = normalizeTextMarks(leaf);
-  const { text: _leafText, ...leafRest } = leaf;
-
-  const beforeText = leaf.text.slice(0, offset);
-  const afterText = leaf.text.slice(offset);
-  const replacement: Descendant[] = [];
-
-  if (beforeText.length > 0) {
-    replacement.push({ ...leafRest, text: beforeText });
-  }
-  for (const node of nodes) {
-    const prev = replacement.at(-1);
-    if (
-      prev &&
-      typeof (prev as { text?: unknown }).text === 'string' &&
-      !('children' in prev) &&
-      typeof (node as { text?: unknown }).text === 'string' &&
-      !('children' in node)
-    ) {
-      const prevMarks = normalizeTextMarks(prev);
-      const nextMarks = normalizeTextMarks(node);
-      if (
-        Object.keys(prevMarks).length === Object.keys(nextMarks).length &&
-        Object.keys(prevMarks).every((k) => prevMarks[k] === nextMarks[k])
-      ) {
-        replacement[replacement.length - 1] = {
-          ...prev,
-          text:
-            (prev as { text: string }).text + (node as { text: string }).text,
-        };
-        continue;
-      }
-    }
-    replacement.push(node);
-  }
-
-  const lastInsertedIdx = replacement.length - 1;
-  const lastInserted = replacement[lastInsertedIdx];
-  const needsTrailingText =
-    afterText.length > 0 || !lastInserted || 'children' in lastInserted;
-
-  let caretOffsetInReplacement = lastInsertedIdx;
-  let caretTextOffset = 0;
-
-  if (lastInserted && !('children' in lastInserted)) {
-    caretTextOffset = (lastInserted as { text: string }).text.length;
-  }
-
-  if (needsTrailingText) {
-    if (
-      afterText.length > 0 &&
-      lastInserted &&
-      !('children' in lastInserted) &&
-      Object.keys(leafMarks).length ===
-        Object.keys(normalizeTextMarks(lastInserted)).length &&
-      Object.keys(leafMarks).every(
-        (k) => leafMarks[k] === (lastInserted as Record<string, unknown>)[k]
-      )
-    ) {
-      replacement[lastInsertedIdx] = {
-        ...lastInserted,
-        text: (lastInserted as { text: string }).text + afterText,
-      };
-    } else {
-      replacement.push(
-        afterText.length > 0 ? { ...leafRest, text: afterText } : { text: '' }
-      );
-      if (lastInserted && 'children' in lastInserted) {
-        caretOffsetInReplacement = replacement.length - 1;
-        caretTextOffset = 0;
-      }
-    }
-  }
-
-  nodesReplaceChildren(tx, [], {
-    at: parentPath,
-    count: 1,
-    index: leafIndex,
-    root,
-  });
-  nodesInsert(tx, replacement, { at: [...parentPath, leafIndex], root });
-
-  const caretPoint: Point = {
-    offset: caretTextOffset,
-    path: [...parentPath, leafIndex + caretOffsetInReplacement],
-    ...(root !== undefined ? { root } : {}),
-  };
-  selectionSet(tx, {
-    anchor: caretPoint,
-    focus: caretPoint,
-    kind: 'text',
-    ...(root !== undefined ? { root } : {}),
-  });
-  tx.setStoredMarks?.(null);
+  const insertedWidth = nodes.reduce(
+    (sum, node) => sum + widthOf(tx.state, node),
+    0
+  );
+  replace(tx, from, from, root, nodes);
+  select(tx, point(from + insertedWidth, root));
+  tx.marks({});
 };
 
 export const initialCopilotState: BaseCopilotPluginState = {
@@ -497,21 +376,24 @@ export const initialCopilotState: BaseCopilotPluginState = {
   suggestionNodes: EMPTY_COPILOT_NODES,
   suggestionText: null,
   autoTriggerQuery: ({ editor }) => {
-    const activeLane = getSpeculativeLane(editor, COPILOT_LANE_ID);
+    const activeLane = speculativeLanes(editor).find(
+      (lane) => lane.id === COPILOT_LANE_ID
+    );
     if (
       activeLane &&
       activeLane.status === 'active' &&
-      Array.isArray(activeLane.hypothesisTail) &&
-      activeLane.hypothesisTail.length > 0
+      Array.isArray(activeLane.tail) &&
+      activeLane.tail.length > 0
     ) {
       return false;
     }
-    const block = nodesBlock(editor);
+    const block = blockOf(editor);
+    if (!block) return false;
+    const text = textOf(editor, block.key);
     return (
-      !!block &&
-      !isCopilotCodeBlock(editor, block[0]) &&
-      !nodesIsEmpty(editor, block[0]) &&
-      nodeText(block[0]).at(-1) === ' '
+      !isCopilotCodeBlock(editor, block.node) &&
+      text.length > 0 &&
+      text.at(-1) === ' '
     );
   },
   getPrompt: ({ editor }) => {
@@ -519,24 +401,16 @@ export const initialCopilotState: BaseCopilotPluginState = {
     return buildCopilotFIMPrompt(editor, lens);
   },
   triggerQuery: ({ editor }) => {
-    const selection = selectionGet(editor);
-    if (
-      !selection ||
-      !selectionIsCollapsed(editor) ||
-      !selectionIsAtBlockEnd(editor)
-    ) {
-      return false;
-    }
-    const selectionRoot = plateSelectionRoot(selection);
-    const view =
-      selectionRoot !== undefined && selectionRoot !== editor.state.root
-        ? createAIEditorView(editor, { root: selectionRoot })
-        : editor;
-    const block = nodesBlock(view, { at: selection });
+    const range = rangeOf(selectionOf(editor));
+    if (!range || !isCollapsed(range)) return false;
+    const block = blockOf(editor, range.focus);
     if (!block) return false;
+    if (range.focus.pos !== block.end) return false;
+    const path = pathOfBlock(editor, block);
+    if (path.length === 0) return false;
     return (
-      !isCopilotCodeBlock(view, block[0]) &&
-      !isAIPathNonWritable(view, block[1])
+      !isCopilotCodeBlock(editor, block.node) &&
+      !isAIPathNonWritable(editor, path, block.root)
     );
   },
 };

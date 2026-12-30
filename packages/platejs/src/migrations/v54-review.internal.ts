@@ -1,18 +1,18 @@
+import type { ElementNode, TextNode } from '../core';
+import type { AuthoredMark } from './authored.internal';
 import {
-  MAIN_ROOT_KEY,
-  isElementNode,
-  isTextNode,
-  sameValue,
   type Descendant,
   type DocumentValue,
   type EditorJsonValue,
-  type ElementNode,
+  isElementNode,
+  isTextNode,
+  MAIN_ROOT_KEY,
+  sameValue,
   type Selection,
-  type TextNode,
-} from '../core';
-import type { AuthoredMark } from './authored.internal';
+} from './detached.internal';
 import type { DocumentMigrationTarget } from './document-migrations';
 import { isTextSelection } from './envelope.internal';
+import type { MigrationSchema } from './schema-plugins.internal';
 import {
   V53_RETIRED_TEXT_MARKS,
   builtinsFor,
@@ -728,11 +728,313 @@ export const assignListIdentity = (
         ...(nextListId !== undefined ? { listId: nextListId } : {}),
         ...(listIdMark ? { authored: [...marksOf(node), listIdMark] } : {}),
         children: nested,
-      };
+      } as ElementNode;
     });
     return changed ? next : children;
   };
   return mapDocumentRoots(document, (rc, r) =>
     visit(rc, { ancestors: [], root: r === MAIN_ROOT_KEY ? null : r })
   );
+};
+
+interface MaterializedReviewOp {
+  readonly at?: number;
+  readonly from?: number;
+  readonly kind:
+    | 'blockProps'
+    | 'delete'
+    | 'format'
+    | 'insert'
+    | 'paragraphBreak';
+  readonly mode?: 'split';
+  readonly nodes?: readonly Descendant[];
+  readonly previous?: Readonly<Record<string, unknown>>;
+  readonly root?: string;
+  readonly to?: number;
+}
+
+interface MaterializedProposal {
+  readonly author: string;
+  readonly createdAt: number;
+  readonly id: string;
+  readonly ops: MaterializedReviewOp[];
+  readonly order: number;
+}
+
+const stripAuthoredProps = (node: Descendant): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k !== 'authored') out[k] = v;
+  }
+  return out;
+};
+
+const stripAuthoredTree = (node: Descendant): Descendant => {
+  const clean = stripAuthoredProps(node);
+  if (isElementNode(node)) {
+    clean.children = node.children.map(stripAuthoredTree);
+  }
+  return clean as unknown as Descendant;
+};
+
+const sameTextLeafMarks = (a: TextNode, b: TextNode): boolean => {
+  const aKeys = Object.keys(a).filter((k) => k !== 'text');
+  const bKeys = Object.keys(b).filter((k) => k !== 'text');
+  return (
+    aKeys.length === bKeys.length &&
+    aKeys.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
+  );
+};
+
+const coalesceProposedChildren = (nodes: Descendant[]): Descendant[] => {
+  const out: Descendant[] = [];
+  for (const node of nodes) {
+    const prev = out.at(-1);
+    if (
+      prev &&
+      isTextNode(prev) &&
+      isTextNode(node) &&
+      sameTextLeafMarks(prev, node)
+    ) {
+      out[out.length - 1] = { ...prev, text: prev.text + node.text };
+    } else {
+      out.push(node);
+    }
+  }
+  return out;
+};
+
+/**
+ * Converts an intermediate v54 review document carrying inline `authored` arrays into
+ * Wave 2's detached `records['review-proposals']` format on a clean proposed tree.
+ */
+export const materializeWave2ReviewProposals = (
+  document: DocumentValue,
+  schema: MigrationSchema
+): DocumentValue => {
+  const proposals = new Map<string, MaterializedProposal>();
+  const ensureProposal = (mark: AuthoredMark): MaterializedProposal | null => {
+    const id =
+      typeof mark.change === 'string' && mark.change ? mark.change : mark.id;
+    if (!id) return null;
+    let existing = proposals.get(id);
+    if (!existing) {
+      existing = {
+        author: mark.author || 'Unknown',
+        createdAt: typeof mark.at === 'number' ? mark.at : 0,
+        id,
+        ops: [],
+        order: proposals.size,
+      };
+      proposals.set(id, existing);
+    }
+    return existing;
+  };
+
+  const materializeRoot = (
+    rootNodes: readonly Descendant[],
+    rootName: string
+  ): readonly Descendant[] => {
+    const rootProp = rootName === MAIN_ROOT_KEY ? {} : { root: rootName };
+    let cursor = 0;
+
+    const walk = (
+      nodes: readonly Descendant[],
+      coveredInsertId?: string
+    ): Descendant[] => {
+      const kept: Descendant[] = [];
+      let prevElementStart: number | null = null;
+
+      for (const node of nodes) {
+        const rawMarks = (node as { authored?: unknown }).authored;
+        const marks = Array.isArray(rawMarks)
+          ? (rawMarks as readonly AuthoredMark[])
+          : [];
+        const delMark = marks.find((m) => m.kind === 'delete');
+        if (delMark) {
+          const prop = ensureProposal(delMark);
+          if (prop) {
+            prop.ops.push({
+              at: cursor,
+              kind: 'delete',
+              nodes: [stripAuthoredTree(node)],
+              ...rootProp,
+            });
+          }
+          continue;
+        }
+
+        const splitMark = marks.find((m) => m.kind === 'split');
+        if (splitMark && prevElementStart !== null) {
+          const prop = ensureProposal(splitMark);
+          if (prop) {
+            prop.ops.push({
+              at: prevElementStart,
+              kind: 'paragraphBreak',
+              mode: 'split',
+              ...rootProp,
+            });
+          }
+        }
+
+        const insMark = marks.find((m) => m.kind === 'insert');
+        const insId = insMark?.change ?? insMark?.id;
+        const formatMarks = marks.filter(
+          (m): m is FormatMark & AuthoredMark =>
+            m.kind === 'format' && typeof (m as FormatMark).key === 'string'
+        );
+
+        if (isTextNode(node)) {
+          const startPos = cursor;
+          const clean = stripAuthoredProps(node) as unknown as TextNode;
+          const len = clean.text.length;
+          cursor += len;
+          kept.push(clean);
+          if (insMark && insId !== coveredInsertId && len > 0) {
+            const prop = ensureProposal(insMark);
+            if (prop) {
+              prop.ops.push({
+                from: startPos,
+                kind: 'insert',
+                to: cursor,
+                ...rootProp,
+              });
+            }
+          } else if (formatMarks.length > 0 && len > 0) {
+            const byChange = new Map<
+              string,
+              Array<FormatMark & AuthoredMark>
+            >();
+            for (const fm of formatMarks) {
+              const cid = fm.change ?? fm.id;
+              if (!cid) continue;
+              const list = byChange.get(cid) ?? [];
+              list.push(fm);
+              byChange.set(cid, list);
+            }
+            for (const list of byChange.values()) {
+              const prop = ensureProposal(list[0]);
+              if (!prop) continue;
+              const prev: Record<string, unknown> = {};
+              for (const [k, v] of Object.entries(clean)) {
+                if (k !== 'text') prev[k] = v;
+              }
+              for (const fm of list) {
+                if (Object.hasOwn(fm, 'before') && fm.before !== undefined) {
+                  prev[fm.key] = fm.before;
+                } else {
+                  delete prev[fm.key];
+                }
+              }
+              prop.ops.push({
+                from: startPos,
+                kind: 'format',
+                previous: prev,
+                to: cursor,
+                ...rootProp,
+              });
+            }
+          }
+          continue;
+        }
+
+        if (isElementNode(node)) {
+          const startPos = cursor;
+          prevElementStart = startPos;
+          const clean = stripAuthoredProps(node);
+          const isVoid = schema.element(node.type)?.behavior.void === true;
+          if (isVoid) {
+            clean.children = [{ text: '' }];
+          } else {
+            cursor += 1;
+            const nextChildren = coalesceProposedChildren(
+              walk(node.children, insId ?? coveredInsertId)
+            );
+            clean.children =
+              nextChildren.length > 0 ? nextChildren : [{ text: '' }];
+          }
+          cursor += 1;
+          kept.push(clean as unknown as ElementNode);
+          if (insMark && insId !== coveredInsertId) {
+            const prop = ensureProposal(insMark);
+            if (prop) {
+              prop.ops.push({
+                from: startPos,
+                kind: 'insert',
+                to: cursor,
+                ...rootProp,
+              });
+            }
+          } else if (formatMarks.length > 0) {
+            const byChange = new Map<
+              string,
+              Array<FormatMark & AuthoredMark>
+            >();
+            for (const fm of formatMarks) {
+              const cid = fm.change ?? fm.id;
+              if (!cid) continue;
+              const list = byChange.get(cid) ?? [];
+              list.push(fm);
+              byChange.set(cid, list);
+            }
+            for (const list of byChange.values()) {
+              const prop = ensureProposal(list[0]);
+              if (!prop) continue;
+              const prev: Record<string, unknown> = {};
+              for (const fm of list) {
+                prev[fm.key] = Object.hasOwn(fm, 'before')
+                  ? (fm.before ?? null)
+                  : null;
+              }
+              prop.ops.push({
+                at: startPos,
+                kind: 'blockProps',
+                previous: prev,
+                ...rootProp,
+              });
+            }
+          }
+        }
+      }
+
+      return kept;
+    };
+
+    const result = walk(rootNodes);
+    return result.length > 0
+      ? result
+      : [{ children: [{ text: '' }], type: 'paragraph' }];
+  };
+
+  const cleanDoc = mapDocumentRoots(document, materializeRoot);
+  if (proposals.size === 0) return cleanDoc;
+
+  const reviewRecords: Record<string, Readonly<Record<string, unknown>>> = {};
+  for (const [id, prop] of proposals) {
+    if (prop.ops.length === 0) continue;
+    reviewRecords[id] = {
+      author: prop.author,
+      createdAt: prop.createdAt,
+      id: prop.id,
+      ops: prop.ops,
+      order: prop.order,
+    };
+  }
+  const existingRecords = cleanDoc.records ?? {};
+  const nextRecords: Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  > = {};
+  for (const [col, entries] of Object.entries(existingRecords)) {
+    if (col !== 'authored-reserves') nextRecords[col] = entries;
+  }
+  if (Object.keys(reviewRecords).length > 0) {
+    nextRecords['review-proposals'] = reviewRecords;
+  }
+  return {
+    ...cleanDoc,
+    ...(Object.keys(nextRecords).length > 0
+      ? { records: nextRecords as DocumentValue['records'] }
+      : {}),
+  };
 };

@@ -1,14 +1,14 @@
 import {
-  type ContentSlice,
-  type Descendant,
+  chainAt,
+  type DataTransferFormat,
+  type Editor,
+  editorOf,
   type ElementNode,
   isElementNode,
   isTextNode,
-  nodeGet,
-  type PluginDataTransferFormatDeclaration,
-  selectionRoot,
+  type NodeJSON,
+  type Slice,
 } from '../core';
-import { isLiveEditor } from '../interchange/conversion-laws';
 import { isUrl } from '../interchange/link-url';
 import { readMarkdownSlice } from './parse';
 import {
@@ -20,52 +20,18 @@ import {
 import { serializeMarkdownSliceWithCodec } from './serialize';
 import type { IrNode } from './types';
 
-type Snap = { files?: { length: number }; getData?: (f: string) => string };
 const CODE_TYPES = new Set(
   'code-block code-line codeBlock codeLine code_block code_line'.split(' ')
 );
 
-const vsCodeLang = (src?: Snap) => {
-  try {
-    const d: unknown = JSON.parse(src?.getData?.('vscode-editor-data') ?? '');
-    return typeof d === 'object' &&
-      d &&
-      'mode' in d &&
-      typeof d.mode === 'string'
-      ? d.mode
-      : null;
-  } catch {
-    return null;
-  }
-};
-const shouldParse = (data: string, src?: Snap) =>
-  !(src?.getData?.('text/html') && vsCodeLang(src) !== 'markdown') &&
-  ((src?.files?.length ?? 0) > 0 || !isUrl(data));
-
-const hasRichHtml = (snap?: Snap): boolean => {
-  if (typeof snap?.getData !== 'function' || vsCodeLang(snap) === 'markdown') {
-    return false;
-  }
-  const html = snap.getData('text/html');
-  return (
-    !!html &&
-    /<[a-z!/]/i.test(
-      html.replace(
-        /<!--[\s\S]*?-->|<!doctype[^>]*>|<meta\b[^>]*>|<\/?(?:html|head|body)\s*>/gi,
-        ''
-      )
-    )
-  );
-};
-
 const unwrapOpen = (
   codec: MarkdownCodec,
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   s: number,
   e: number
-): readonly Descendant[] | null => {
+): readonly NodeJSON[] | null => {
   if (nodes.length !== 1 || (!s && !e)) return null;
-  let cur: Descendant = nodes[0];
+  let cur: NodeJSON = nodes[0];
   let [os, oe] = [s, e];
   while (
     (os > 0 || oe > 0) &&
@@ -92,25 +58,12 @@ const unwrapOpen = (
 
 const serializeTransfer = (
   codec: MarkdownCodec,
-  raw: unknown
+  slice: Slice
 ): string | null => {
-  const rec =
-    raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as {
-          content?: readonly Descendant[];
-          fragment?: readonly Descendant[];
-          openEnd?: number;
-          openStart?: number;
-          roots?: ContentSlice['roots'];
-        })
-      : null;
-  const content: readonly Descendant[] = Array.isArray(raw)
-    ? raw
-    : (rec?.content ?? rec?.fragment ?? []);
+  const content = slice.value.children;
   if (!content.length) return '';
   const nodes =
-    unwrapOpen(codec, content, rec?.openStart ?? 0, rec?.openEnd ?? 0) ??
-    content;
+    unwrapOpen(codec, content, slice.openStart, slice.openEnd) ?? content;
   const blocks = groupInlineRuns(nodes, {
     isBlock: codec.schema.isBlock,
     paragraphType: codec.registry.type('paragraph') ?? 'paragraph',
@@ -118,16 +71,16 @@ const serializeTransfer = (
   const res = serializeMarkdownSliceWithCodec(
     codec,
     blocks,
-    rec?.roots,
+    slice.value.roots,
     codec.clipboardUnwrapTypes
   );
   return res.ok ? res.data : null;
 };
 
-const isPlainLeaf = (n: Descendant | undefined): n is { text: string } =>
+const isPlainLeaf = (n: NodeJSON | undefined): n is { text: string } =>
   !!n && isTextNode(n) && Object.keys(n).length === 1;
 const isPlainPara = (
-  n: Descendant | undefined,
+  n: NodeJSON | undefined,
   pType: string
 ): n is ElementNode =>
   !!n && isElementNode(n) && n.type === pType && Object.keys(n).length === 2;
@@ -160,9 +113,8 @@ const withEdgeSpaces = (
 const parseTransfer = (
   codec: MarkdownCodec,
   data: string,
-  report?: (d: { impact: 'lossless' | 'lossy'; message: string }) => void,
   keepSpaces = false
-): ContentSlice | null => {
+): Slice | null => {
   const { parts, result } = readMarkdownSlice(codec, data, {
     lossPolicy: 'allow',
   });
@@ -181,16 +133,18 @@ const parseTransfer = (
   ) {
     return null;
   }
-  if (report) {
-    for (const d of result.diagnostics) {
-      report({
-        impact: 'impact' in d ? d.impact : 'lossy',
-        message: d.message,
-      });
-    }
-  }
   if (!result.ok || !result.slice.content.length) return null;
-  if (!keepSpaces) return result.slice;
+  const toKernelSlice = (
+    children: readonly NodeJSON[],
+    roots?: Readonly<Record<string, readonly NodeJSON[]>>
+  ): Slice => ({
+    openEnd: 0,
+    openStart: 0,
+    value: { children, ...(roots ? { roots } : {}) },
+  });
+  if (!keepSpaces) {
+    return toKernelSlice(result.slice.content, result.slice.roots);
+  }
   const { content } = result.slice;
   const lines = data.split(/\r\n|\r|\n/);
   const [firstIr, lastIr] = [parts[0]?.root, parts.at(-1)?.root];
@@ -213,7 +167,7 @@ const parseTransfer = (
   const tb =
     trail && isNonEmptyIrPara(lastIr) && isPlainPara(last, pType) ? last : null;
   const single = lb ?? tb;
-  if (!single) return result.slice;
+  if (!single) return toKernelSlice(content, result.slice.roots);
   const next = [...content];
   if (next.length === 1) {
     next[0] = withEdgeSpaces(single, lb ? lead : '', tb ? trail : '');
@@ -221,77 +175,36 @@ const parseTransfer = (
     if (lb) next[0] = withEdgeSpaces(lb, lead, '');
     if (tb) next[next.length - 1] = withEdgeSpaces(tb, '', trail);
   }
-  return { content: next, openEnd: 0, openStart: 0 };
+  return toKernelSlice(next, result.slice.roots);
 };
 
-const inPlainTextBlock = (editor: unknown): boolean => {
-  if (!isLiveEditor(editor)) return false;
+const inPlainTextBlock = (editor: Editor): boolean => {
   const sel = editor.state.selection;
-  if (!sel || !('anchor' in sel) || !('focus' in sel)) return false;
-  const root = selectionRoot(sel);
-  const check = (path: readonly number[]) => {
-    for (let d = path.length; d >= 1; d -= 1) {
-      const n = nodeGet(editor, path.slice(0, d), root);
-      if (
-        isElementNode(n) &&
-        (CODE_TYPES.has(n.type) ||
-          editor.state.schema.getElementSlicePolicy?.(n)?.plainText === true)
-      ) {
-        return true;
-      }
-    }
-    return false;
-  };
-  return check(sel.anchor.path) && check(sel.focus.path);
+  if (sel?.kind !== 'text') return false;
+  const isCode = (at: typeof sel.range.anchor) =>
+    chainAt(editor, at).some((b) => CODE_TYPES.has(b.node.type));
+  return isCode(sel.range.anchor) && isCode(sel.range.focus);
 };
 
-const snapOf = (ctx: unknown) => (ctx as { snapshot?: Snap }).snapshot;
-const decodeTransfer = (
-  ctx: Parameters<
-    NonNullable<PluginDataTransferFormatDeclaration['decode']>
-  >[0],
-  keepSpaces: boolean
-) =>
-  typeof ctx.data === 'string' &&
-  ctx.data.length > 0 &&
-  isLiveEditor(ctx.editor)
-    ? parseTransfer(
-        compileEditorCodec(ctx.editor),
-        ctx.data,
-        ctx.report,
-        keepSpaces
-      )
-    : null;
-
-export const markdownDataTransferFormats: readonly PluginDataTransferFormatDeclaration[] =
+export const markdownDataTransferFormats: readonly DataTransferFormat[] =
   /*#__PURE__*/
   Object.freeze([
     {
-      accept: (ctx) =>
-        typeof ctx.data === 'string' && shouldParse(ctx.data, snapOf(ctx)),
-      decode: (ctx) => decodeTransfer(ctx, false),
-      encode: (ctx) =>
-        isLiveEditor(ctx.editor)
-          ? serializeTransfer(compileEditorCodec(ctx.editor), ctx.slice)
-          : null,
-      mimeType: 'text/markdown',
-      priority: 20,
-      scope: 'document',
+      decode: (data, state) => {
+        if (!data || isUrl(data)) return null;
+        return parseTransfer(compileEditorCodec(editorOf(state)), data, false);
+      },
+      encode: (slice, state) =>
+        serializeTransfer(compileEditorCodec(editorOf(state)), slice),
+      type: 'text/markdown',
     },
     {
-      accept: (ctx) => {
-        const snap = snapOf(ctx);
-        return (
-          typeof ctx.data === 'string' &&
-          ctx.data.length > 0 &&
-          shouldParse(ctx.data, snap) &&
-          !hasRichHtml(snap) &&
-          !inPlainTextBlock(ctx.editor)
-        );
+      decode: (data, state) => {
+        if (!data || isUrl(data)) return null;
+        const editor = editorOf(state);
+        if (inPlainTextBlock(editor)) return null;
+        return parseTransfer(compileEditorCodec(editor), data, true);
       },
-      decode: (ctx) => decodeTransfer(ctx, true),
-      mimeType: 'text/plain',
-      priority: -10,
-      scope: 'document',
+      type: 'text/plain',
     },
   ]);

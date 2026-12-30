@@ -29,7 +29,7 @@ description: Plate 编辑器运行时的 API 参考。
       编辑器实例 id。`createEditor` 会使用传入的 `id`，未传入时生成一个。
     </APIItem>
     <APIItem name="state" type="EditorState">
-      当前不可变的 `EditorState`，保存文档子节点、命名根、选区、schema 与已编译插件。通过扁平查询函数读取（`childrenGet(editor)`、`selectionGet(editor)`、`lastCommitGet(editor)`）。
+      当前不可变的 `EditorState`，保存文档子节点、命名根、选区、schema 与已编译插件。通过扁平查询函数读取（`valueOf(editor)`、`selectionOf(editor)`、`editor.subscribe(editor)`）。
     </APIItem>
     <APIItem name="update" type="Editor['update']">
       文档、选区、历史和功能命令的事务入口。
@@ -42,7 +42,7 @@ description: Plate 编辑器运行时的 API 参考。
     </APIItem>
     <APIItem name="userId" type="string">
       此编辑器写入和评论时使用的用户，即 `createEditor` 的 `userId`；没有时为本地用户
-      `'local'`。它在编辑器生命周期内固定。在通过 `createView(editor, { authorId })` 创建的视图上，它读取该作者。
+      `'local'`。它在编辑器生命周期内固定。在通过 `createEditor(editor, { authorId })` 创建的视图上，它读取该作者。
     </APIItem>
   </APIAttributes>
 </API>
@@ -53,7 +53,7 @@ React 和 DOM 运行时状态通过 Plate runtime API 读取。已编译插件�
 
 | 状态        | 读取路径                                           | 设置者                                               |
 | ----------- | -------------------------------------------------- | ---------------------------------------------------- |
-| composition | `isEditorComposing(editor)`                        | Plate React composition runtime。                    |
+| composition | `isEditorFocused(editor)`                        | Plate React composition runtime。                    |
 | focus       | `isEditorFocused(editor)`                          | Plate React focus runtime。                          |
 | read-only   | `isReadOnly(editor)`                               | `createEditor`、`<EditorRoot>` 和 `<PlateView>`。 |
 
@@ -79,7 +79,7 @@ const PanelPlugin = definePlugin({
   options: { placement: 'right' as 'left' | 'right' },
   build: () => [
     provide(pluginStoreFacet, {
-      initialState: { open: false } satisfies PanelState,
+      initialState: (): PanelState => ({ open: false }),
       key: 'panel',
     }),
   ],
@@ -89,7 +89,7 @@ const editor = createEditor({ plugins: [PanelPlugin] });
 
 if (hasPlugin(editor, PanelPlugin)) {
   const opts = pluginOptions(editor, PanelPlugin);
-  const store = getPluginStore<PanelState>(editor, PanelPlugin);
+  const store = getPluginStore(editor, PanelPlugin);
   const open = store.get('open');
   store.set('open', !open);
 }
@@ -117,7 +117,7 @@ if (hasPlugin(editor, PanelPlugin)) {
 
 ```tsx title="Create a typed editor"
 import { useCreateEditor } from "platejs/react";
-import { BoldPlugin } from "platejs/react";
+import { BoldPlugin } from "platejs";
 
 export function useBasicEditor() {
   return useCreateEditor({
@@ -152,28 +152,28 @@ export function useBasicEditor() {
 <API name="Core plugin APIs">
   <APIMethods>
     <APIItem
-      name="debugLog"
+      name="parseHtml"
       type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
     >
       debug logging 启用时记录 debug 消息。
     </APIItem>
     <APIItem
-      name="debugInfo"
+      name="editor.state"
       type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
     >
       当前 log level 允许时记录 info 消息。
     </APIItem>
     <APIItem
-      name="debugWarn"
+      name="serializeHtml"
       type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
     >
       当前 log level 允许时记录 warning。
     </APIItem>
     <APIItem
-      name="debugError"
+      name="editor.state"
       type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
     >
-      默认抛出 `EditorError`。用 `DebugPlugin` 配置 logging 或 `throwErrors`。
+      默认抛出 `Error`。用 `createEditor` 配置 logging 或 `throwErrors`。
     </APIItem>
     <APIItem
       name="parseHtml"
@@ -183,7 +183,7 @@ export function useBasicEditor() {
     </APIItem>
     <APIItem
       name="serializeHtml"
-      type="(source: Editor | DocumentValue | readonly Descendant[], options?: HtmlSerializeOptions) => HtmlSerializeResult"
+      type="(source: Editor | DocumentJSON | readonly NodeJSON[], options?: HtmlSerializeOptions) => HtmlSerializeResult"
     >
       序列化当前或指定的完整 document。检查 `result.ok` 后才能读取 `data`。
     </APIItem>
@@ -207,21 +207,21 @@ mutation 通过 `editor.update` 执行。Core Plate 命令位于 transaction 对
 <API name="Core transactions">
   <APITransforms>
     <APIItem
-      name="editor.update((tx) => valueReplace(tx, input), policy)"
-      type="(tx: Transaction, input: SnapshotInput) => void"
+      name="editor.update((tx) => rootsReplace(tx, input), policy)"
+      type="(tx: Transaction, input: DocumentJSON) => void"
     >
       通过一次配置后的 Plate update 替换主 children、命名 roots、持久化 meta，
       并可同时设置 selection，输入中的 records 会加入编辑器已有的记录。其他顶层字段会被拒绝。
     </APIItem>
     <APIItem
-      name="editor.update((tx) => nodesInsert(tx, node, options))"
-      type="(tx: Transaction, node: Descendant, options?: NodeInsertNodesOptions) => void"
+      name="editor.update((tx) => insertBlocks(tx, node, options))"
+      type="(tx: Transaction, node: NodeJSON, options?: NodeInsertNodesOptions) => void"
     >
       在 Plate 事务中插入一个 node 或 fragment。
     </APIItem>
     <APIItem
-      name="editor.update((tx) => nodesSet(tx, props, options))"
-      type="(tx: Transaction, props: Partial<Descendant>, options?: NodeSetNodesOptions) => void"
+      name="editor.update((tx) => setProps(tx, props, options))"
+      type="(tx: Transaction, props: Partial<NodeJSON>, options?: NodeSetNodesOptions) => void"
     >
       在 Plate 事务中更新匹配节点。
     </APIItem>

@@ -2,27 +2,28 @@
 
 import { IndentIcon, OutdentIcon } from 'lucide-react';
 import {
+  allBlocks,
+  blocksIn,
+  elementOf,
   type ElementNode,
-  isElementNode,
-  focusEditor,
-  nodeGet,
-  nodesBlocks,
-  pointsEnd,
-  selectionGet,
-  selectionSet,
   getPluginStore,
   hasPlugin,
-} from 'platejs';
-import {
-  type Editor,
-  IndentPlugin,
-  useEditor,
-  useEditorReadOnly,
-  useEditorSelector,
   indentClear,
   indentDecrease,
   indentIncrease,
+  IndentPlugin,
   indentSetParagraphIndent,
+  isElementNode,
+  point,
+  select,
+  selectionOf,
+} from 'platejs';
+import { focusEditor } from 'platejs/dom';
+import {
+  type Editor,
+  useEditor,
+  useEditorReadOnly,
+  useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -64,25 +65,20 @@ const parseNonNegativePtToPx = (raw: string): number | null | undefined => {
   return Math.round(pt * PX_PER_PT * 100) / 100;
 };
 
-const getColdOpenTargetPath = (editor: Editor) =>
-  selectionGet(editor)
-    ? undefined
-    : nodesBlocks(editor, { at: [0], mode: 'lowest' })[0]?.[1];
+const getColdOpenTargetKey = (editor: Editor) =>
+  selectionOf(editor) ? undefined : allBlocks(editor)[0]?.key;
 
 const getTargetBlocks = (editor: Editor) =>
-  selectionGet(editor)
-    ? nodesBlocks(editor, { mode: 'lowest' })
-    : nodesBlocks(editor, { at: [0], mode: 'lowest' }).slice(0, 1);
+  selectionOf(editor) ? blocksIn(editor) : allBlocks(editor).slice(0, 1);
 
 const ensureSelection = (editor: Editor) => {
-  if (selectionGet(editor)) return;
+  if (selectionOf(editor)) return;
 
   const block = getTargetBlocks(editor)[0];
-  const point = block && pointsEnd(editor, block[1]);
 
-  if (point && !editor.state.readOnly) {
+  if (block && !editor.readOnly) {
     editor.update((tx) => {
-      selectionSet(tx, point);
+      select(tx, point(block.end, block.root));
     });
   }
 };
@@ -92,29 +88,30 @@ const isLockedTarget = (node: unknown): boolean =>
   (node.locked === true || node.children.some(isLockedTarget));
 
 const isIndentTargetBlock = (editor: Editor, block: ElementNode): boolean => {
-  if (editor.state.schema.property(block.type, 'indent')) return true;
-  if (editor.state.schema.element(block.type)) return false;
+  const nodeSpec = editor.state.schema.nodes[block.type];
+  if (nodeSpec) {
+    return !nodeSpec.inline && !nodeSpec.void;
+  }
 
   return Boolean(block.listType || block.listStyleType);
 };
 
-const getNormalizedTargetBlocks = (editor: Editor): ElementNode[] => {
-  const root = selectionGet(editor)?.root;
+const getNormalizedTargetBlocks = (editor: Editor): ElementNode[] =>
+  getTargetBlocks(editor).flatMap((block) => {
+    const rawNode = block.node;
 
-  return getTargetBlocks(editor).flatMap(([rawNode, rawPath]) => {
-    if (!isElementNode(rawNode)) return [];
+    if (rawNode.type === 'summary') {
+      const stack = editor.doc.resolve(point(block.start, block.root));
+      const parentEntry = stack.length >= 2 ? stack.at(-2) : undefined;
+      const parent = parentEntry ? elementOf(editor, parentEntry.key) : null;
 
-    if (rawNode.type === 'summary' && rawPath.length > 1) {
-      const parent = nodeGet(editor, rawPath.slice(0, -1), root);
-
-      if (parent && isElementNode(parent) && parent.type === 'details') {
-        return [parent];
+      if (parent && parent.node.type === 'details') {
+        return [parent.node];
       }
     }
 
     return [rawNode];
   });
-};
 
 const noopSubscribe = () => () => undefined;
 
@@ -134,7 +131,7 @@ const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
 
   return useEditorSelector(
     (current) => {
-      if (!hasPlugin(current, IndentPlugin) || current.state.readOnly) {
+      if (!hasPlugin(current, IndentPlugin) || current.readOnly) {
         return false;
       }
 
@@ -157,8 +154,12 @@ const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
       }
 
       const storeState = getPluginStore(current, IndentPlugin).get();
-      const maxIndent = storeState?.indentMax;
-      const stepOffset = storeState?.offset ?? 24;
+      const maxIndent =
+        typeof storeState?.indentMax === 'number'
+          ? storeState.indentMax
+          : undefined;
+      const stepOffset =
+        typeof storeState?.offset === 'number' ? storeState.offset : 24;
 
       if (maxIndent == null) return true;
 
@@ -185,7 +186,7 @@ const useCanShiftIndent = (direction: 'decrease' | 'increase') => {
       });
     },
     {
-      dependsOn: ['selection', 'structure', 'properties', 'readOnly'],
+      dependsOn: ['selection', 'document', 'document', 'configuration'],
     }
   );
 };
@@ -210,9 +211,7 @@ export function IndentToolbarButton(
 
   const indentSnapshot = useEditorSelector(
     (current) => {
-      const elementBlocks = getTargetBlocks(current)
-        .map(([node]) => node)
-        .filter((node) => isElementNode(node));
+      const elementBlocks = getTargetBlocks(current).map((block) => block.node);
       const first = elementBlocks[0];
 
       if (!first) {
@@ -225,7 +224,8 @@ export function IndentToolbarButton(
         };
       }
 
-      const { offset = 24 } = getPluginStore(current, IndentPlugin).get();
+      const rawOffset = getPluginStore(current, IndentPlugin).get().offset;
+      const offset = typeof rawOffset === 'number' ? rawOffset : 24;
       const isList = elementBlocks.every((block) => Boolean(block.listType));
       const sample = elementBlocks.find((block) => !block.listType) ?? first;
       const indentStartPx =
@@ -240,7 +240,7 @@ export function IndentToolbarButton(
         !isList && typeof sample.firstLineIndent === 'number'
           ? sample.firstLineIndent
           : undefined;
-      const at = getColdOpenTargetPath(current);
+      const at = getColdOpenTargetKey(current);
       const canClear =
         open &&
         !readOnly &&
@@ -261,7 +261,7 @@ export function IndentToolbarButton(
     setOpen(nextOpen);
     if (nextOpen) {
       ensureSelection(editor);
-      focusEditor(editor, { preventScroll: true });
+      focusEditor(editor);
       leftBeforeHangingRef.current = null;
       setDraftLeft(pxToPtDisplay(indentSnapshot.indentStartPx));
       setDraftRight(pxToPtDisplay(indentSnapshot.indentEnd));
@@ -286,7 +286,7 @@ export function IndentToolbarButton(
 
   const handleApply = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (editor.state.readOnly) return;
+    if (editor.readOnly) return;
 
     const startPx = parseNonNegativePtToPx(draftLeft);
     const endPx = parseNonNegativePtToPx(draftRight);
@@ -315,7 +315,7 @@ export function IndentToolbarButton(
   };
 
   const handleReset = () => {
-    if (editor.state.readOnly) return;
+    if (editor.readOnly) return;
 
     indentClear(editor);
     setDraftLeft('');
@@ -334,11 +334,11 @@ export function IndentToolbarButton(
         disabled={isDisabled || !canIncrease}
         title={props.title ?? 'Indent'}
         onClick={() => {
-          if (editor.state.readOnly) return;
+          if (editor.readOnly) return;
 
           ensureSelection(editor);
           indentIncrease(editor);
-          focusEditor(editor, { preventScroll: true });
+          focusEditor(editor);
         }}
       >
         <IndentIcon className="[&:dir(rtl)]:-scale-x-100" />
@@ -544,11 +544,11 @@ export function OutdentToolbarButton(
       disabled={props.disabled || readOnly || !canDecrease}
       tooltip="Outdent"
       onClick={() => {
-        if (editor.state.readOnly) return;
+        if (editor.readOnly) return;
 
         ensureSelection(editor);
         indentDecrease(editor);
-        focusEditor(editor, { preventScroll: true });
+        focusEditor(editor);
       }}
     >
       <OutdentIcon className="[&:dir(rtl)]:-scale-x-100" />

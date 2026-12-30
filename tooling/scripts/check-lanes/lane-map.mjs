@@ -104,7 +104,6 @@ export const LANE_MAP = Object.freeze({
       'packages/platejs/test/sync-**',
       'packages/platejs/test/sync/**',
       'packages/platejs/test/undeclared-record-*',
-      'packages/platejs/test/waitForSyncCondition*',
     ]),
   }),
   pagination: Object.freeze({

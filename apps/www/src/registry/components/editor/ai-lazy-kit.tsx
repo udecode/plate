@@ -1,8 +1,9 @@
 'use client';
 
-import type { BasePluginInput } from 'platejs';
+import type { Plugin } from 'platejs';
+import { hasEdits } from 'platejs';
 import { AIPlugin, aiHide, getAIPluginState } from 'platejs/ai/react';
-import { type WrapRootProps, useEditor, usePluginStore } from 'platejs/react';
+import { type SlotProps, useEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -52,11 +53,11 @@ function PendingAIMenuFallback() {
 
   React.useEffect(
     () =>
-      editor.subscribeCommit((commit) => {
+      editor.subscribe((commit) => {
         if (
-          !commit.changed.has('document') ||
-          commit.tags.includes('collaboration') ||
-          commit.tags.includes('collaboration-snapshot')
+          !hasEdits(commit) ||
+          commit.change.tags.includes('collaboration') ||
+          commit.change.tags.includes('collaboration-snapshot')
         ) {
           return;
         }
@@ -75,7 +76,7 @@ function PendingAIMenuFallback() {
 export function createLazyAIKit(
   options: {
     lazy?: LazyComponentLoader;
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
   } = {}
 ) {
   const lazy = options.lazy ?? React.lazy;
@@ -128,7 +129,7 @@ export function createLazyAIKit(
     );
   }
 
-  function LazyAIIntegration({ children }: WrapRootProps) {
+  function LazyAIIntegration({ children }: SlotProps) {
     const { createDemoTransport, demoMode } = React.useContext(DemoAiContext);
     const active = usePluginStore(AIPlugin, isAiActive);
     const activated = useLatch(active);

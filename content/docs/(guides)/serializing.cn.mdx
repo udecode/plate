@@ -10,7 +10,7 @@ description: 保存完整 Plate document，并与 text、HTML、Markdown 或 DOC
 
 | 任务 | Surface |
 | --- | --- |
-| 持久化完整 editor document，包括待处理 proposal | `valueGet(editor)` |
+| 持久化完整 editor document，包括待处理 proposal | `valueOf(editor)` |
 | 导出 clean accepted 或 proposed document | `platejs/authored` 的 `projectAuthoredDocument` |
 | 提取 plain text | `platejs` 或 `platejs/react` 的 `serializePlainText` |
 | 转换 semantic HTML | `platejs/html` |
@@ -24,13 +24,27 @@ loss policy、limit 与 retained source。
 
 ## 保存 Plate JSON
 
-`valueGet(editor)` 包含主 children、named root 与持久化 metadata。
+`valueOf(editor)` 包含主 children、named root 与持久化 metadata。
 
 ```ts
-const document = valueGet(editor);
-const schema = editor.state.schema.identity();
+import {
+  type DocumentJSON,
+  type Editor,
+  valueOf,
+} from 'platejs';
 
-await saveDocument({ document, schema });
+export async function saveEditorDocument(
+  editor: Editor,
+  saveDocument: (payload: {
+    document: DocumentJSON;
+    schemaId: string;
+  }) => Promise<void>
+) {
+  const document = valueOf(editor);
+  const schemaId = editor.state.schema.id;
+
+  await saveDocument({ document, schemaId });
+}
 ```
 
 只保存 `children` 会丢失 root 与 metadata。Stored document 需要版本迁移时，
@@ -43,11 +57,8 @@ await saveDocument({ document, schema });
 
 ```ts
 import { projectAuthoredDocument } from 'platejs/authored';
-import { valueGet } from 'platejs';
 
-const accepted = projectAuthoredDocument(valueGet(editor), {
-  projection: 'accepted',
-});
+const accepted = projectAuthoredDocument(editor, 'accepted');
 ```
 
 HTML 与 Markdown 不携带审阅。对含有待处理 change 的 document 执行 HTML、
@@ -64,17 +75,33 @@ document 不需要 projection。
 在 `<EditorRoot onValueChange>` 等场景中，传入实时 `editor` 并读取 `.data`：
 
 ```tsx
-import { EditorRoot, serializePlainText } from 'platejs/react';
+import { hasEdits, serializePlainText } from 'platejs';
+import { EditorRoot, PlateView } from 'platejs/react';
 
-<EditorRoot
-  editor={editor}
-  onValueChange={({ editor }) => {
-    setPlainText(serializePlainText(editor).data);
-  }}
-/>
+export function PlainTextPreviewEditor({
+  setPlainText,
+}: {
+  setPlainText: (text: string) => void;
+}) {
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          setPlainText(serializePlainText(editor).data);
+        }
+      }),
+    [setPlainText]
+  );
+
+  return (
+    <EditorRoot editor={editor}>
+      <PlateView />
+    </EditorRoot>
+  );
+}
 ```
 
-文档包含待处理 authored change 时，传入 `projection: 'accepted'` 或 `'proposed'`。在未挂载 editor 的离线场景中，传入 `EditorDocumentValue` 和 `plugins`，并按需提供 `schema` 与 `projection`：
+文档包含待处理 authored change 时，传入 `projection: 'accepted'` 或 `'proposed'`。在未挂载 editor 的离线场景中，传入 `DocumentJSON` 和 `plugins`，并按需提供 `schema` 与 `projection`：
 
 ```ts
 import { serializePlainText } from 'platejs';
@@ -99,14 +126,26 @@ mapping。Plain text 是单向输出，不是 universal parser 或 persistence f
 void element 默认会回退到其子节点的序列化文本及自有 content root，因此只在节点需要自定义文本输出时声明 `plainText`：
 
 ```ts
-import { definePlugin, property, schema, schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const MentionPlugin = definePlugin({ key: 'mention', build() { return [schemaContribution({
-    element: {
-      properties: { label: property.string(), ref: property.string({ required: true }) },
-      void: 'inline',
-    },
-  }, 'mention')]; } });
+const MentionPlugin = definePlugin({
+  key: 'mention',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          inline: true,
+          properties: {
+            label: { kind: 'string' },
+            ref: { kind: 'string', required: true },
+          },
+          void: true,
+        },
+      },
+      'mention'
+    ),
+  ],
+});
 ```
 
 `encode` 接收 `{ children, node, rootText, document, parent, path, previousSibling, root, pluginState, registry, schema }` 并返回字符串，或返回 `undefined` 以回退到较低优先级（较高 `priority` 先运行）的 mapping 或默认序列化。纯 mark plugin 不能声明 `plainText` mapping。
@@ -151,13 +190,21 @@ DOCX import 是 detached operation。Operation 开始前传入完整 plugin targ
 然后显式发布成功结果。
 
 ```ts
+import { type Editor, rootsReplace } from 'platejs';
 import { importDocx } from 'platejs/docx';
-import { valueReplace } from 'platejs';
+import { EditorKit } from '@/components/editor/plugins';
 
-const result = await importDocx(file, { plugins: EditorKit });
+export async function importDocxFile(
+  editor: Editor,
+  file: ArrayBuffer | Blob | Uint8Array
+) {
+  const result = await importDocx(file, { plugins: EditorKit });
 
-if (result.ok) {
-  editor.update((tx) => valueReplace(tx, result.document));
+  if (result.ok) {
+    editor.update((tx) =>
+      rootsReplace(tx, undefined, result.document.children)
+    );
+  }
 }
 ```
 
@@ -186,7 +233,7 @@ Cancellation、package limit、comment 与 retained source 参阅 [DOCX](/docs/d
 
 ## 渲染静态 HTML
 
-`renderStaticHtml` 可从独立 `EditorDocumentValue`（搭配 `plugins` 与可选 `schema`）或 live editor 渲染带组件样式的 HTML：
+`renderStaticHtml` 可从独立 `DocumentJSON`（搭配 `plugins` 与可选 `schema`）或 live editor 渲染带组件样式的 HTML：
 
 ```ts
 import { renderStaticHtml } from 'platejs/static';
@@ -232,14 +279,30 @@ detached root。参阅 [Plugin Methods](/docs/plugin-methods) 与
 
 ## Document 与 slice authority
 
-完整 parse 返回 `EditorDocumentValue`。直接 syntax slice 或 inline parse 返回
-闭合、无 root 的 `ContentSlice`。Destination 已知后，insertion owner 才 fit
+完整 parse 返回 `DocumentJSON`。直接 syntax slice 或 inline parse 返回
+闭合、无 root 的 `Slice`。Destination 已知后，insertion owner 才 fit
 该 slice。
 
 ```ts
-const result = parseMarkdown(source, editor, { mode: 'slice' });
+import { type Editor, InsertSlice, sliceOf } from 'platejs';
+import { parseMarkdown } from 'platejs/markdown';
 
-if (result.ok) editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
+export function insertMarkdownSlice(editor: Editor, source: string) {
+  const result = parseMarkdown(source, editor, { mode: 'slice' });
+
+  if (result.ok) {
+    editor.update((tx) => {
+      tx.run(
+        InsertSlice,
+        sliceOf(
+          result.slice.content,
+          result.slice.openStart,
+          result.slice.openEnd
+        )
+      );
+    });
+  }
+}
 ```
 
 不要在 replacement 前把完整 document 缩成 `children`；这会丢失 named root

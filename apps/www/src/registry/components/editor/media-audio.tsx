@@ -1,7 +1,11 @@
 'use client';
 
-import { focusEditor, getEditableElement, selectionSetNodes } from 'platejs';
-import { AudioPlugin } from 'platejs/media';
+import { select } from 'platejs';
+import { focusEditor, getEditableElement } from 'platejs/dom';
+import {
+  type AudioElement as AudioElementNode,
+  AudioPlugin,
+} from 'platejs/media';
 import {
   type EditorElementProps,
   EditorElement,
@@ -16,14 +20,14 @@ import {
 } from './inert-remote-media';
 import { MediaToolbar } from './media-toolbar';
 
-export function AudioElement(props: EditorElementProps<typeof AudioPlugin>) {
+export function AudioElement(props: EditorElementProps<AudioElementNode>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const textAlign = getMediaTextAlign(props.element);
   const inert = isInertRemoteMedia(
     editor,
     props.element.url,
-    props.attributes,
+    props as unknown as Record<string, unknown>,
     editor.userId
   );
 
@@ -61,7 +65,9 @@ export function AudioElement(props: EditorElementProps<typeof AudioPlugin>) {
                     // keys would drive the player. Select the audio and give the
                     // keyboard back to the editor without restoring a stale text range.
                     editor.update((tx) => {
-                      selectionSetNodes(tx, [props.element], {
+                      select(tx, {
+                        kind: 'node',
+                        keys: [props.nodeKey],
                         mode: 'object',
                       });
                     });
@@ -79,11 +85,7 @@ export function AudioElement(props: EditorElementProps<typeof AudioPlugin>) {
               )}
             </div>
           </div>
-          <Caption
-            align={textAlign}
-            element={props.element}
-            slots={props.slots}
-          >
+          <Caption align={textAlign} element={props.element}>
             {props.children}
           </Caption>
         </figure>

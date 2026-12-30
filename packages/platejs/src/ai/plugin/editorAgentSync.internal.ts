@@ -1,10 +1,7 @@
-import { type Editor, hasPlugin, type Range } from '../../core';
+import { type Editor, hasPlugin, type Span } from '../../core';
 import { canonicalJson } from '../../internal/engine-kit';
 import { composeLenses, defineLens } from '../../lens';
-import {
-  createAIEditorView,
-  type MutationBudget,
-} from './aiDraftRuntime.internal';
+import type { MutationBudget } from './aiDraftRuntime.internal';
 import {
   type AIVisibilityLens,
   isAIVisibilityLens,
@@ -355,7 +352,7 @@ export const createSyncServerAgentInternal = (
 
   const updateOuterPresence = (
     state: EditorAgentPresenceState,
-    selection: Range | null,
+    selection: Span | null,
     label?: string,
     tool?: string
   ): Readonly<Record<string, unknown>> => {
@@ -384,7 +381,7 @@ export const createSyncServerAgentInternal = (
   const setPresence = (
     next: Readonly<{
       label?: string;
-      selection: Range | null;
+      selection: Span | null;
       state: EditorAgentPresenceState;
     }> | null
   ) => {
@@ -430,8 +427,6 @@ export const createSyncServerAgentInternal = (
     roomView: Editor,
     effectiveAccess: EditorAgentAccess
   ) => {
-    const targetEditor =
-      root !== undefined ? createAIEditorView(roomView, { root }) : roomView;
     // Mint a fresh lens handle per server turn so live external ACL revocations
     // re-evaluate immediately instead of reusing a cached LensSession across turns.
     const turnLens =
@@ -439,7 +434,7 @@ export const createSyncServerAgentInternal = (
         ? lens
         : composeLenses('sync-agent', [lens, PER_TURN_FRESH_LENS]);
     const runtime = createEditorAgentRuntime(
-      targetEditor,
+      roomView,
       {
         access: effectiveAccess,
         ...(options.allowRemoteMediaUrl
@@ -456,10 +451,13 @@ export const createSyncServerAgentInternal = (
         lens: turnLens,
         prefix,
       },
-      { ephemeral: true }
+      {
+        ephemeral: true,
+        ...(root !== undefined ? { pinnedRoot: root } : {}),
+      }
     );
 
-    return { runtime, targetEditor, turnLens };
+    return { runtime, targetEditor: roomView, turnLens };
   };
 
   const dispatcher = createAgentDispatcher({
@@ -560,7 +558,7 @@ export const createSyncServerAgentInternal = (
         effectiveAccess === 'suggest' ? fixedSuggestGrant : fixedGrant;
 
       type RunOutput = Readonly<{
-        presenceRange: Range | null;
+        presenceRange: Span | null;
         presenceState: EditorAgentPresenceState | null;
         presenceTool?: string;
         result: EditorToolResult;
@@ -614,14 +612,15 @@ export const createSyncServerAgentInternal = (
 
             const presenceTarget = resolveToolResultPresenceTarget(
               toolResult,
-              (candidate) => findBlockById(targetEditor, candidate) !== null
+              (candidate) =>
+                findBlockById(targetEditor, candidate, root, turnLens) !== null
             );
             const nextPresenceState = presenceTarget?.state ?? null;
             const nextPresenceTool = presenceTarget?.tool;
             const targetBlockId = presenceTarget?.blockId;
             const placement = presenceTarget?.placement ?? 'start';
 
-            let presenceRange: Range | null = null;
+            let presenceRange: Span | null = null;
             let wireSelection: SyncServerAgentPresenceSelection | null = null;
 
             if (nextPresenceState !== null && targetBlockId) {
@@ -632,10 +631,11 @@ export const createSyncServerAgentInternal = (
               );
               const visibleInLens =
                 confinedTarget !== null &&
-                findBlockById(confinedTarget, targetBlockId) !== null;
+                findBlockById(targetEditor, targetBlockId, root, turnLens) !==
+                  null;
               // Encode wire selection from `targetEditor` (roomView coordinates), never lens coordinates.
               const roomEntry = visibleInLens
-                ? findBlockById(targetEditor, targetBlockId)
+                ? findBlockById(targetEditor, targetBlockId, root)
                 : null;
 
               if (roomEntry) {

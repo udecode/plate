@@ -2,29 +2,28 @@
 
 import { cn } from 'cn';
 import {
-  createView,
-  type ElementNode,
-  type Path,
-  type Point,
+  type Block,
+  deleteRange,
+  elementOf,
+  insertText,
   isElementNode,
-  nodeText,
-  nodeTexts,
-  pointCompare,
-  getEditableElement,
-  nodesPath,
-  resolveDOMNode,
-  selectionGet,
-  textDelete,
-  textInsert,
-  valueGet,
-  nodeKey as plateNodeKey,
+  type NodeJSON,
+  type NodeKey,
+  point,
+  type Point,
+  rangeOf,
+  selectionOf,
+  span,
+  type Transaction,
+  valueOf,
 } from 'platejs';
 import {
+  authoredAccept,
   authoredChange,
-  authoredDecide,
   authoredPropose,
-  authoredReviewOf,
+  authoredReject,
 } from 'platejs/authored';
+import { getEditableElement, resolveDOMNode } from 'platejs/dom';
 import type { PageLayoutPage } from 'platejs/pagination';
 import {
   type Editor as PlateEditor,
@@ -67,6 +66,28 @@ import {
   valueChildren,
 } from '@/registry/components/editor/book-studio-model';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const blocksOf = (
+  reader: PlateEditor | Transaction,
+  root?: string
+): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
+const comparePoints = (a: Point, b: Point): number => a.pos - b.pos;
 
 const REWRITE_CTA_CONTENT = (
   <>
@@ -159,38 +180,37 @@ function BookTitlePageActions({
 export function decideBookRewrite(
   editor: PlateEditor,
   action: 'accept' | 'reject',
-  newBatch = true
+  _newBatch = true
 ) {
   const change = authoredChange(editor, BOOK_CHANGE_ID);
 
   if (!change) return;
 
-  editor.update((tx) => {
-    if (newBatch) tx.history.newBatch();
-    authoredDecide(tx, [{ action, changes: [change] }]);
-  });
+  if (action === 'accept') {
+    authoredAccept(editor, change.id);
+  } else {
+    authoredReject(editor, change.id);
+  }
 }
 
-/** Proposes `after` over block `blockIndex` as one tracked AI suggestion. */
-/** Text offset inside top-level block `blockIndex` to a leaf point, clamped to its end. */
+/** Text offset inside top-level block `blockIndex` to a document Point, clamped to its end. */
 export function blockPoint(
-  block: ElementNode,
+  editor: PlateEditor,
   blockIndex: number,
   offset: number
-) {
-  let remaining = offset;
-  let lastPoint: Point | null = null;
+): Point | null {
+  const blk = blocksOf(editor)[blockIndex];
+  if (!blk) return null;
+  const clamped = Math.max(0, Math.min(offset, blk.end - blk.start));
+  return point(blk.start + clamped, blk.root);
+}
 
-  for (const [leaf, relPath] of nodeTexts(block)) {
-    const path: Path = [blockIndex, ...relPath];
-
-    if (remaining <= leaf.text.length) return { offset: remaining, path };
-
-    remaining -= leaf.text.length;
-    lastPoint = { offset: leaf.text.length, path };
-  }
-
-  return lastPoint;
+export function blockIndexOfPoint(editor: PlateEditor, pt: Point): number {
+  const blocks = blocksOf(editor);
+  const idx = blocks.findIndex(
+    (blk) => pt.pos >= blk.at && pt.pos <= blk.end + 1
+  );
+  return idx !== -1 ? idx : 0;
 }
 
 export function proposeBookRewrite(
@@ -199,7 +219,7 @@ export function proposeBookRewrite(
   after: string,
   reason: string
 ) {
-  const block = valueChildren(valueGet(editor))[blockIndex];
+  const block = valueChildren(valueOf(editor))[blockIndex];
 
   if (!block || !isElementNode(block)) return false;
 
@@ -207,20 +227,26 @@ export function proposeBookRewrite(
 
   if (!hunk) return false;
 
-  createView(editor, { authorId: BOOK_AUTHOR_ID }).update((tx) => {
-    tx.history.newBatch();
-    authoredPropose(tx, {
-      changeId: BOOK_CHANGE_ID,
-      data: { reason },
-    });
-
-    const anchor = blockPoint(block, blockIndex, hunk.start);
-    const focus = blockPoint(block, blockIndex, hunk.end);
-
-    if (!anchor || !focus) return;
-    if (hunk.deleteText) textDelete(tx, { at: { anchor, focus } });
-    if (hunk.insertText) textInsert(tx, hunk.insertText, { at: anchor });
-  });
+  authoredPropose(
+    editor,
+    (tx) => {
+      const blk = blocksOf(tx)[blockIndex];
+      if (!blk) return;
+      const fromPos = Math.min(blk.end, blk.start + hunk.start);
+      const toPos = Math.min(blk.end, blk.start + hunk.end);
+      if (hunk.deleteText && toPos > fromPos) {
+        deleteRange(tx, span(fromPos, toPos, blk.root));
+      }
+      if (hunk.insertText) {
+        insertText(tx, hunk.insertText, span(fromPos, fromPos, blk.root));
+      }
+    },
+    {
+      data: { authorId: BOOK_AUTHOR_ID, reason },
+      id: BOOK_CHANGE_ID,
+      merge: false,
+    }
+  );
 
   return true;
 }
@@ -275,21 +301,21 @@ export function resolvePageBlockElements(
   slices: readonly BookPageSlice[],
   pageIndex: number
 ): HTMLElement[] {
-  const totalBlocks = valueChildren(valueGet(editor)).length;
-  const range = resolvePageBlockRange(slices, pageIndex, totalBlocks);
+  const topBlocks = blocksOf(editor);
+  const range = resolvePageBlockRange(slices, pageIndex, topBlocks.length);
 
   if (!range) return [];
 
-  const keys: Array<ReturnType<typeof plateNodeKey>> = [];
+  const keys: NodeKey[] = [];
 
   for (let i = range.start; i <= range.end; i += 1) {
-    keys.push(plateNodeKey(editor, [i]));
+    const key = topBlocks[i]?.key;
+    if (key) keys.push(key);
   }
 
   const elements: HTMLElement[] = [];
 
   for (const key of keys) {
-    if (!key) continue;
     const el = resolveDOMNode(editor, key);
 
     if (el && el.dataset.editorNode === 'element') {
@@ -391,19 +417,14 @@ export function cloneBookPage(
   return clones;
 }
 
-export function blockCharOffset(block: ElementNode, point: Point): number {
-  let total = 0;
-
-  for (const [leaf, relPath] of nodeTexts(block)) {
-    const matches =
-      relPath.length === point.path.length - 1 &&
-      relPath.every((part, idx) => part === point.path[idx + 1]);
-
-    if (matches) return total + Math.min(point.offset, leaf.text.length);
-    total += leaf.text.length;
-  }
-
-  return total;
+export function blockCharOffset(
+  editor: PlateEditor,
+  blockIndex: number,
+  pt: Point
+): number {
+  const blk = blocksOf(editor)[blockIndex];
+  if (!blk) return 0;
+  return Math.max(0, Math.min(pt.pos - blk.start, blk.end - blk.start));
 }
 
 const isZeroWidthTextNode = (node: Text): boolean =>
@@ -590,22 +611,23 @@ export function resolvePointInBlocks(
   }
 
   const nodeKey = bestBlock.dataset.editorNodeKey;
-  const path = nodeKey ? nodesPath(editor, nodeKey) : null;
-  const blockIndex = path?.[0];
+  const blockIndex = nodeKey
+    ? blocksOf(editor).findIndex((blk) => blk.key === nodeKey)
+    : -1;
 
-  if (typeof blockIndex !== 'number') return null;
+  if (blockIndex < 0) return null;
 
-  const modelBlock = valueChildren(valueGet(editor))[blockIndex];
+  const modelBlock = valueChildren(valueOf(editor))[blockIndex];
 
   if (!modelBlock || !isElementNode(modelBlock)) return null;
 
   const plainText = nodeText(modelBlock);
 
   if (clientY < bestRect.top - 4 && bestBlock === blocks[0]) {
-    return blockPoint(modelBlock, blockIndex, 0);
+    return blockPoint(editor, blockIndex, 0);
   }
   if (clientY > bestRect.bottom + 4 && bestBlock === blocks.at(-1)) {
-    return blockPoint(modelBlock, blockIndex, plainText.length);
+    return blockPoint(editor, blockIndex, plainText.length);
   }
 
   const clampedX = Math.min(
@@ -656,7 +678,7 @@ export function resolvePointInBlocks(
     charOffset = plainText.length;
   }
 
-  return blockPoint(modelBlock, blockIndex, charOffset);
+  return blockPoint(editor, blockIndex, charOffset);
 }
 
 type PageSlot = 'left' | 'right' | 'single';
@@ -769,30 +791,35 @@ function MirrorSelectionHighlight({
   version: number;
 }) {
   const editor = useEditor();
-  const selection = useEditorSelector((current) => selectionGet(current));
+  const selection = useEditorSelector((current) => selectionOf(current));
   const [rects, setRects] = React.useState<
     ReadonlyArray<{ height: number; left: number; top: number; width: number }>
   >([]);
 
   const computeRects = React.useEffectEvent(() => {
     const host = hostRef.current;
+    const selRange = rangeOf(selection);
 
     if (
       !host ||
       !editorFocused ||
-      !selection ||
-      pointCompare(selection.anchor, selection.focus) === 0
+      !selRange ||
+      comparePoints(selRange.anchor, selRange.focus) === 0
     ) {
       setRects((prev) => (prev.length === 0 ? prev : []));
       return;
     }
 
-    const forward = pointCompare(selection.anchor, selection.focus) <= 0;
-    const startPt = forward ? selection.anchor : selection.focus;
-    const endPt = forward ? selection.focus : selection.anchor;
-    const startBlock = startPt.path[0] ?? 0;
-    const endBlock = endPt.path[0] ?? 0;
-    const children = valueChildren(valueGet(editor));
+    const forward = comparePoints(selRange.anchor, selRange.focus) <= 0;
+    const startPt = forward ? selRange.anchor : selRange.focus;
+    const endPt = forward ? selRange.focus : selRange.anchor;
+    const startBlock = blockIndexOfPoint(editor, startPt);
+    const endBlock = blockIndexOfPoint(editor, endPt);
+    const topBlocks = blocksOf(editor);
+    const topIndexByKey = new Map(
+      topBlocks.map((blk, blockIdx) => [blk.key, blockIdx])
+    );
+    const children = valueChildren(valueOf(editor));
     const hostRect = host.getBoundingClientRect();
     const invScale = scale > 0 ? 1 / scale : 1;
     const next: Array<{
@@ -809,9 +836,8 @@ function MirrorSelectionHighlight({
       ) {
         continue;
       }
-      const nodeKey = child.dataset.editorNodeKey;
-      const path = nodeKey ? nodesPath(editor, nodeKey) : null;
-      const idx = path?.[0];
+      const nodeKey = child.dataset.editorNodeKey as NodeKey | undefined;
+      const idx = nodeKey ? topIndexByKey.get(nodeKey) : undefined;
 
       if (typeof idx !== 'number' || idx < startBlock || idx > endBlock) {
         continue;
@@ -821,9 +847,9 @@ function MirrorSelectionHighlight({
       if (!modelBlock || !isElementNode(modelBlock)) continue;
       const plainLen = nodeText(modelBlock).length;
       const fromChar =
-        idx === startBlock ? blockCharOffset(modelBlock, startPt) : 0;
+        idx === startBlock ? blockCharOffset(editor, idx, startPt) : 0;
       const toChar =
-        idx === endBlock ? blockCharOffset(modelBlock, endPt) : plainLen;
+        idx === endBlock ? blockCharOffset(editor, idx, endPt) : plainLen;
 
       if (toChar <= fromChar) continue;
       const domRange = createBlockDomRange(child, fromChar, toChar);
@@ -1236,12 +1262,12 @@ export function TurnLayer({
     }
 
     const { pointerId, startX } = turn.drag;
-    const span = pageWidth * scale * (spread ? 1.6 : 1.1);
+    const dragSpan = pageWidth * scale * (spread ? 1.6 : 1.1);
     const sign = turn.direction === 'next' ? -1 : 1;
 
     return trackDrag(
       pointerId,
-      (clientX) => clamp01(((clientX - startX) * sign) / span),
+      (clientX) => clamp01(((clientX - startX) * sign) / dragSpan),
       (value) => {
         set(value);
         reportDisplayPage(value >= 0.5 ? turn.to : turn.from);
@@ -1721,8 +1747,8 @@ export function ForeEdgeScrubber({
   const read = (event: React.PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const inset = Math.min(8, rect.width * 0.02);
-    const span = Math.max(1, rect.width - inset * 2);
-    const ratio = clamp01((event.clientX - (rect.left + inset)) / span);
+    const trackSpan = Math.max(1, rect.width - inset * 2);
+    const ratio = clamp01((event.clientX - (rect.left + inset)) / trackSpan);
 
     return {
       page: resolveScrubberPageIndex(ratio, pageCount),
@@ -1843,7 +1869,7 @@ export type FindMatch = {
 
 export function findBookMatches(
   editor: PlateEditor,
-  value: ReturnType<typeof valueGet>,
+  value: ReturnType<typeof valueOf>,
   query: string,
   limit = 60
 ): { matches: FindMatch[]; needleLength: number; total: number } {
@@ -1856,39 +1882,17 @@ export function findBookMatches(
   valueChildren(value).forEach((node, blockIndex) => {
     if (!isElementNode(node)) return;
 
-    let visibleText = '';
-    const offsetMap: number[] = [];
-    let fullOffset = 0;
-
-    for (const [leaf] of nodeTexts(node)) {
-      const isDeleted = authoredReviewOf(editor, leaf).marks.some(
-        (mark) => mark.kind === 'delete'
-      );
-
-      if (!isDeleted) {
-        for (let i = 0; i < leaf.text.length; i += 1) {
-          offsetMap.push(fullOffset + i);
-        }
-        visibleText += leaf.text;
-      }
-      fullOffset += leaf.text.length;
-    }
-
+    const visibleText = nodeText(node);
     const lower = visibleText.toLowerCase();
     let visOffset = lower.indexOf(needle);
 
     while (visOffset >= 0) {
       total += 1;
       if (matches.length < limit) {
-        const startOffset = offsetMap[visOffset] ?? visOffset;
-        const lastCharOffset =
-          offsetMap[visOffset + needle.length - 1] ??
-          startOffset + needle.length - 1;
-
         matches.push({
           blockIndex,
-          endOffset: lastCharOffset + 1,
-          offset: startOffset,
+          endOffset: visOffset + needle.length,
+          offset: visOffset,
           snippet: [
             visibleText.slice(Math.max(0, visOffset - 48), visOffset),
             visibleText.slice(visOffset, visOffset + needle.length),
@@ -1916,8 +1920,7 @@ export function FindResults({
   slices: readonly BookPageSlice[];
 }) {
   const selector = React.useCallback(
-    (current: PlateEditor) =>
-      findBookMatches(current, valueGet(current), query),
+    (current: PlateEditor) => findBookMatches(current, valueOf(current), query),
     [query]
   );
   const { matches, needleLength, total } = useEditorSelector(selector, {

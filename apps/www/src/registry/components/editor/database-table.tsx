@@ -168,19 +168,9 @@ const findHorizontalClipLeft = (element: HTMLElement): number => {
 const toTrackKey = (id: string): GridTrackInput['key'] => id;
 
 const pickGridCellAriaProps = (props: GridCellDOMProps): GridCellAriaProps => ({
-  ...(props['aria-colindex'] !== undefined
-    ? { 'aria-colindex': props['aria-colindex'] }
-    : {}),
-  ...(props['aria-colspan'] !== undefined
-    ? { 'aria-colspan': props['aria-colspan'] }
-    : {}),
-  ...(props['aria-rowindex'] !== undefined
-    ? { 'aria-rowindex': props['aria-rowindex'] }
-    : {}),
-  ...(props['aria-rowspan'] !== undefined
-    ? { 'aria-rowspan': props['aria-rowspan'] }
-    : {}),
-  'data-editor-grid-cell': props['data-editor-grid-cell'],
+  'aria-colindex': props['aria-colindex'],
+  'aria-rowindex': props['aria-rowindex'],
+  'data-editor-grid-cell': '',
 });
 
 const findCellElement = (table: HTMLTableElement | null, cell: GridCell) =>
@@ -800,13 +790,10 @@ export function DatabaseTable({
     rowOverscan: ROW_OVERSCAN,
     rows: gridRowTracks,
     scrollElement,
-    tableRef,
   });
 
   const {
     map: gridMap,
-    measureRow,
-    scrollToCell,
     window: { colSegments, mountedRows, rowSegments },
   } = gridWindow;
   const renderedColCount = colSegments.length + (edit ? 2 : 0);
@@ -968,9 +955,9 @@ export function DatabaseTable({
         mountedColIds,
         mountedHeight,
       } = measured;
-      const { dataRow, index, key } = entry;
+      const { dataRow, key } = entry;
       if (!dataRow) {
-        if (mountedHeight > 0) measureRow(index, key, mountedHeight);
+        if (mountedHeight > 0) gridWindow.measureRow(key, mountedHeight);
         continue;
       }
 
@@ -1028,14 +1015,14 @@ export function DatabaseTable({
 
       const effectiveHeight = Math.max(mountedHeight, offscreenPeak);
       if (effectiveHeight > 0) {
-        measureRow(index, key, effectiveHeight);
+        gridWindow.measureRow(key, effectiveHeight);
       }
     }
   }, [
     colSegments,
     gridMap,
+    gridWindow,
     hasMissingCols,
-    measureRow,
     mountedRows,
     rowLayoutKey,
     rows,
@@ -1063,7 +1050,7 @@ export function DatabaseTable({
     focusCursor.current = false;
     const scrolled =
       activeRow !== null && activeCol !== null
-        ? scrollToCell(activeRow, activeCol, 'auto')
+        ? gridWindow.scrollToCell(activeRow, activeCol, 'auto')
         : false;
 
     focusCell(tableRef.current, cursor, scrolled);
@@ -1074,8 +1061,8 @@ export function DatabaseTable({
     grid.repaired,
     gridMap.colCount,
     gridMap.rowCount,
+    gridWindow,
     memory,
-    scrollToCell,
   ]);
 
   const editingRow = editingCoord?.row ?? null;
@@ -1098,14 +1085,8 @@ export function DatabaseTable({
     }
 
     lastScrolledEditRef.current = editKey;
-    scrollToCell(editingRow, editingCol, 'auto');
-  }, [
-    editingCol,
-    editingRow,
-    gridMap.colCount,
-    gridMap.rowCount,
-    scrollToCell,
-  ]);
+    gridWindow.scrollToCell(editingRow, editingCol, 'auto');
+  }, [editingCol, editingRow, gridMap.colCount, gridMap.rowCount, gridWindow]);
 
   const select = (cell: GridCell, focus: boolean) => {
     focusCursor.current = focus;
@@ -1875,7 +1856,7 @@ export function DatabaseTable({
         getCellAriaProps={(colIndex) =>
           pickGridCellAriaProps(gridWindow.getCellProps(gridRowIndex, colIndex))
         }
-        getColSpacerProps={gridWindow.getColSpacerProps}
+        getColSpacerProps={(segment) => gridWindow.getColSpacerProps(segment)}
         gridRowIndex={gridRowIndex}
         hasRowSelection={hasRowSelection}
         isDragging={dragRowId === row.id}
@@ -2048,6 +2029,12 @@ export function DatabaseTable({
           <table
             {...gridWindow.getGridProps()}
             aria-readonly={edit ? undefined : true}
+            data-editor-grid-virtualized={
+              rowSegments.some((seg) => seg.kind === 'missing') ||
+              hasMissingCols
+                ? 'true'
+                : undefined
+            }
             className={cn(
               'min-w-full table-fixed border-separate border-spacing-0 text-sm',
               edit &&
@@ -2285,6 +2272,7 @@ export function DatabaseTable({
                     return (
                       <tr
                         key={`row-spacer:${rowSeg.start}-${rowSeg.end}`}
+                        data-editor-viewport-spacer="true"
                         {...spacerProps}
                       >
                         <td

@@ -1,38 +1,45 @@
 import {
-  type Descendant,
-  getEditableElement,
-  getEditorRootElement,
-  nodeKey,
+  chainAt,
+  type Editor,
+  type NodeJSON,
   type NodeKey,
-  nodesById,
-  nodesGet,
-  type Path,
-  resolveDOMNode,
-  subscribeEditorViewState as coreSubscribeEditorViewState,
+  nodeOf,
 } from '../../core';
-import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import type { Editor, ViewportRect } from '../../react/primitives';
+import { getEditableElement, resolveDOMNode } from '../../dom';
 import {
   domRectToViewportRect,
   readContainerFrame,
 } from '../../subpaths/anchors/react/geometry';
 import type { AnchorGeometry } from '../../subpaths/anchors/react/types';
 import {
+  findBlockById,
   getInternalEditorRuntimeOwner,
+  type InkPath,
   isProposeOnlyView,
   readShownPreview,
 } from '../lib/inkRecords.internal';
+
+type ViewportRect = Readonly<{
+  bottom: number;
+  height: number;
+  left: number;
+  right: number;
+  top: number;
+  width: number;
+  x: number;
+  y: number;
+}>;
 
 export const subscribeInkViewState = (
   editor: Editor,
   listener: (change: string) => void
 ): (() => void) => {
-  let prevReadOnly = Boolean(editor?.state.readOnly);
+  let prevReadOnly = Boolean(editor?.readOnly);
   let prevPreview = readShownPreview(editor);
   let prevProposeOnly = isProposeOnlyView(editor);
 
-  return coreSubscribeEditorViewState(editor, () => {
-    const nextReadOnly = Boolean(editor?.state.readOnly);
+  return editor.onConfigure(() => {
+    const nextReadOnly = Boolean(editor?.readOnly);
     const nextPreview = readShownPreview(editor);
     const nextProposeOnly = isProposeOnlyView(editor);
 
@@ -52,14 +59,15 @@ export const readContainerFrameWithScale = (element: HTMLElement | null) => {
   const frame = element ? readContainerFrame(element) : null;
   if (!frame || !element) return null;
   const { scaleX, scaleY } = frame;
+  const rect = element.getBoundingClientRect();
   return {
     height:
-      element.clientHeight || element.offsetHeight || frame.height / scaleY,
-    left: frame.paddingOriginLeft ?? frame.left,
+      element.clientHeight || element.offsetHeight || rect.height / scaleY,
+    left: frame.paddingOriginLeft ?? rect.left,
     scaleX,
     scaleY,
     top: frame.paddingOriginTop,
-    width: element.clientWidth || element.offsetWidth || frame.width / scaleX,
+    width: element.clientWidth || element.offsetWidth || rect.width / scaleX,
   };
 };
 
@@ -114,7 +122,7 @@ type AnchorElementTarget =
       id?: string;
       key?: NodeKey;
       kind?: string;
-      path?: Path;
+      path?: InkPath;
     }>
   | string
   | null
@@ -125,11 +133,8 @@ const normalizeInkNodeKey = (
   rawKey: NodeKey | string | null | undefined
 ): NodeKey | null => {
   if (rawKey === null || rawKey === undefined || rawKey === '') return null;
-  if (typeof rawKey === 'number') return rawKey;
-  const entry = nodesGet(editor, rawKey as unknown as NodeKey);
-  const canonical = entry ? editor.key(entry[0]) : null;
-  if (canonical !== null && canonical !== undefined) return canonical;
-  return /^\d+$/.test(rawKey) ? (Number(rawKey) as unknown as NodeKey) : rawKey;
+  const candidate = String(rawKey) as NodeKey;
+  return nodeOf(editor, candidate) ? candidate : candidate;
 };
 
 export const readInkDomNodeKey = (
@@ -139,14 +144,15 @@ export const readInkDomNodeKey = (
   if (!element) return null;
   const attr =
     element.getAttribute('data-editor-node-key') ??
+    element.getAttribute('data-node-key') ??
     element.getAttribute('data-editor-virtualized-item-key');
   if (attr) return normalizeInkNodeKey(editor, attr);
   const edEl = element as HTMLElement & {
     __edKey?: NodeKey;
-    __edNode?: Descendant;
+    __edNode?: NodeJSON;
   };
   if (edEl.__edKey !== undefined) return edEl.__edKey;
-  return edEl.__edNode ? nodeKey(editor, edEl.__edNode) : null;
+  return null;
 };
 
 const cssEscape = (value: string) =>
@@ -157,17 +163,17 @@ const cssEscape = (value: string) =>
 export const resolveInkDOMNode = (
   editor: Editor,
   key: NodeKey | string | null | undefined,
-  path?: Path,
+  _path?: InkPath,
   editable?: HTMLElement | null
 ): HTMLElement | null => {
-  const root =
-    editable ?? getEditableElement(editor) ?? getEditorRootElement(editor);
+  const root = editable ?? getEditableElement(editor);
 
   if (key != null && root instanceof HTMLElement) {
     const keyStr = String(key);
     const escaped = cssEscape(keyStr);
     const direct =
-      root.getAttribute('data-editor-node-key') === keyStr
+      root.getAttribute('data-editor-node-key') === keyStr ||
+      root.getAttribute('data-node-key') === keyStr
         ? root
         : (root.querySelector<HTMLElement>(
             `[data-editor-node-key="${escaped}"]`
@@ -195,17 +201,25 @@ export const resolveInkDOMNode = (
     }
   }
 
-  const targetPath =
-    path ?? (key != null ? nodesGet(editor, key as NodeKey)?.[1] : undefined);
-  for (const candidate of [targetPath, key]) {
-    if (candidate == null) continue;
-    const resolved = resolveDOMNode(editor, candidate);
+  if (key != null) {
+    const resolved = resolveDOMNode(editor, key as NodeKey);
     if (typeof HTMLElement !== 'undefined' && resolved instanceof HTMLElement) {
       return resolved;
     }
   }
 
   return null;
+};
+
+export const keyAtPath = (
+  editor: Editor,
+  path: InkPath,
+  root?: string
+): NodeKey | null => {
+  const pt = editor.doc.point(path, 0, root);
+  if (!pt) return null;
+  const chain = chainAt(editor, pt);
+  return chain[path.length - 1]?.key ?? chain.at(-1)?.key ?? null;
 };
 
 export const resolveAnchorElement = (
@@ -215,7 +229,7 @@ export const resolveAnchorElement = (
 ): HTMLElement | null => {
   if (!target) return null;
   if (typeof target === 'string') {
-    const found = nodesById(editor, target);
+    const found = findBlockById(editor, target);
     const byKey = resolveInkDOMNode(editor, found?.key, found?.path, editable);
     if (byKey) return byKey;
     const root = editable ?? getEditableElement(editor);
@@ -235,7 +249,7 @@ export const resolveAnchorElement = (
   return target.path
     ? resolveInkDOMNode(
         editor,
-        nodeKey(editor, target.path),
+        keyAtPath(editor, target.path),
         target.path,
         editable
       )
@@ -280,7 +294,7 @@ export const setInkDrawOverlayActive = (
   const editable = getEditableElement(editor);
 
   if (typeof HTMLElement !== 'undefined' && editable instanceof HTMLElement) {
-    applyInkFreezeToEditable(editable, active, Boolean(editor?.state.readOnly));
+    applyInkFreezeToEditable(editable, active, Boolean(editor?.readOnly));
   }
 };
 
@@ -301,7 +315,7 @@ const isEditableHost = (
 ): boolean => {
   const target = host.view ?? fallbackEditor;
 
-  return !target.state.readOnly && readShownPreview(target) === undefined;
+  return !target.readOnly && readShownPreview(target) === undefined;
 };
 
 const pickConnectedHost = (
@@ -358,7 +372,6 @@ export const registerInkLayerHost = (
     modelEditor,
     ownerKeyOf(view),
     ownerKeyOf(modelEditor),
-    ...(EDITOR_INTERNALS.get(view)?.getViewScopeChain?.() ?? []),
   ]);
 
   if (host) {
@@ -399,11 +412,7 @@ export const registerInkLayerHost = (
 export const resolveInkHost = (editor: Editor): InkLayerHost => {
   const ownerKey = ownerKeyOf(editor);
   const registered =
-    pickConnectedHost(
-      EDITOR_INTERNALS.get(editor)?.getViewScopeChain?.().at(-1) ?? editor,
-      editor,
-      true
-    ) ??
+    pickConnectedHost(editor, editor, true) ??
     (editor === ownerKey ? pickConnectedHost(ownerKey, editor, false) : null);
 
   if (registered?.layer?.isConnected) {

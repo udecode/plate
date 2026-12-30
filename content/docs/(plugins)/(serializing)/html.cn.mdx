@@ -5,7 +5,7 @@ description: 将 semantic HTML 解析为 Plate document 或 slice，并把 Plate
 
 HTML 转换包含两个方向：
 
-- 将 semantic HTML 解析为完整的 `EditorDocumentValue`，或用于插入的闭合 `ContentSlice`。
+- 将 semantic HTML 解析为完整的 `DocumentJSON`，或用于插入的闭合 `Slice`。
 - 将 schema-valid Plate document 序列化为 semantic HTML。
 
 浏览器与 Node.js 统一使用 `platejs/html`。通过 React component 生成展示 HTML 属于
@@ -18,7 +18,12 @@ HTML 转换包含两个方向：
 安装 `HtmlPlugin` 后，editor API 会复用已编译的 plugin、schema 与 plugin state。
 
 ```ts
-import { BoldPlugin, ParagraphPlugin, createEditor, valueReplace } from 'platejs';
+import {
+  BoldPlugin,
+  ParagraphPlugin,
+  createEditor,
+  rootsReplace,
+} from 'platejs';
 import { HtmlPlugin, parseHtml } from 'platejs/html';
 
 const editor = createEditor({
@@ -29,14 +34,16 @@ const result = parseHtml('<p>Hello <strong>world</strong>.</p>', editor);
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
 
-editor.update((tx) => valueReplace(tx, result.document));
+editor.update((tx) =>
+  rootsReplace(tx, undefined, result.document.children)
+);
 ```
 
 `parse` 读取一份完整 HTML document。source 中恰好有一个
 `[data-editor="true"]` 元素时，Plate 读取它的 children；没有 marker 时读取
 `body`；多个 marker 会返回错误。
 
-插入内容使用 `parseSlice`。它返回闭合的 `ContentSlice`，不会把
+插入内容使用 `parseSlice`。它返回闭合的 `Slice`，不会把
 editor marker 当成完整 document 的权限。只有当某个 element 的 mapping 解码出
 [content root](#content-root) 时，slice 才携带 `roots`。
 
@@ -44,7 +51,7 @@ editor marker 当成完整 document 的权限。只有当某个 element 的 mapp
 const result = parseHtml('<p>Paste me</p>', editor, { slice: true });
 
 if (result.ok) {
-  editor.update((tx) => { tx.run(ReplaceSlice, { slice: result.slice }); });
+  editor.update((tx) => { tx.run(insertSlice, { slice: result.slice }); });
   showDiagnostics(result.diagnostics);
 }
 ```
@@ -114,7 +121,7 @@ if (result.ok) downloadHtml(result.data);
 
 ```ts
 const result = serializeHtml(editor, {
-  document: valueGet(editor),
+  document: valueOf(editor),
   projection: 'accepted',
 });
 ```
@@ -160,14 +167,22 @@ callback 只接收 `defineFormats` 与静态 schema binding。运行时 mapping 
 live editor 或 store。
 
 ```ts
-import { definePlugin, property, schema, schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const NotePlugin = definePlugin({ key: 'note', build() { return [schemaContribution({
-    element: {
-      content: schema.content.text({ default: 'text', min: 1 }),
-      properties: { variant: property.string() },
-    },
-  }, 'note')]; } });
+const NotePlugin = definePlugin({
+  key: 'note',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text*',
+          properties: { variant: { kind: 'string' } },
+        },
+      },
+      'note'
+    ),
+  ],
+});
 ```
 
 - `match` 选择 source 元素，`priority` 决定重叠规则的顺序（数值越高越先运行）。
@@ -231,22 +246,24 @@ HTML，node 与 depth 上限仍作用于 `prepared`。准备后的 payload 中�
 `contentRoots` 把它们读回来。
 
 ```ts
-import { definePlugin, schema, schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const AsidePlugin = definePlugin({ key: 'aside', build() { return [schemaContribution({
-    element: {
-      contentRoots: {
-        body: {
-          content: schema.content.type('paragraph', {
-            default: { type: 'paragraph' },
-            min: 1,
-          }),
-          ownership: 'exclusive',
+const AsidePlugin = definePlugin({
+  key: 'aside',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          void: true,
+        },
+        roots: {
+          body: 'paragraph+',
         },
       },
-      void: 'block',
-    },
-  }, 'aside')]; } });
+      'aside'
+    ),
+  ],
+});
 ```
 
 当 aside 的 `body` root 包含一个 paragraph 时，该 mapping 写出

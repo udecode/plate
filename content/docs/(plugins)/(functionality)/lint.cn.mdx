@@ -38,7 +38,7 @@ npx shadcn@latest add @plate/lint
 ### 添加套件
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { LintKit } from '@/components/editor/lint';
 
@@ -65,7 +65,13 @@ UTF-16 偏移量、提示信息和可选的修复。每个行内空节点（例�
 `U+FFFC`（`\uFFFC`），跨越行内空节点的匹配项会被丢弃，避免修复误删空节点。它还会收到块本身和编辑器，因此规则可以跳过代码：
 
 ```ts
-import { CodeBlockPlugin, type Editor, type ElementNode, hasPlugin, pluginElementType } from 'platejs';
+import {
+  CodeBlockPlugin,
+  type Editor,
+  type ElementNode,
+  hasPlugin,
+  pluginElementType,
+} from 'platejs';
 import type { LintRule } from 'platejs/labs/lint';
 
 const isProse = (editor: Editor, block: ElementNode) => {
@@ -200,11 +206,10 @@ import { LintPlugin, lintAt } from 'platejs/labs/lint';
 export function useLintFindingsAt() {
   const editor = useEditor();
   const lintStore = getPluginStore(editor, LintPlugin);
-  const getSnapshot = React.useCallback(() => lintAt(editor), [editor]);
   const subscribe = React.useCallback(
     (onChange: () => void) => {
       const offStore = lintStore.subscribe(onChange);
-      const offCommit = editor.subscribeCommit(onChange);
+      const offCommit = editor.subscribe(onChange);
 
       return () => {
         offStore();
@@ -213,8 +218,9 @@ export function useLintFindingsAt() {
     },
     [editor, lintStore]
   );
+  const getAt = React.useCallback(() => lintAt(editor), [editor]);
 
-  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return React.useSyncExternalStore(subscribe, getAt, getAt);
 }
 ```
 
@@ -251,21 +257,17 @@ const [first] = lintFindings(editor);
 if (first) lintFix(editor, first.id);
 ```
 
-在 React 中用 `withReactExtensions` 扩展插件，并通过 `decorate.attributes` 设置装饰样式。
+在 React 中用 `createEditor` 扩展插件，并通过 `decorate.attributes` 设置装饰样式。
 重叠问题会在每个文本叶节点上展平为互不重叠的片段，带有最高严重程度问题的
 `data-lint-rule` 和 `data-lint-severity`：
 
 ```tsx
+import { createEditor } from 'platejs';
 import { LintPlugin as CoreLintPlugin } from 'platejs/labs/lint';
-import { withReactExtensions } from 'platejs/react';
-import { provide, decorationFacet } from 'platejs';
 
-const LintPlugin = withReactExtensions(CoreLintPlugin, () => [CoreLintPlugin.configure({ initialState: { rules: [commaSpacing] } }), provide(decorationFacet, { decorate: {
-    attributes: {
-      className:
-        'underline decoration-wavy data-[lint-severity=error]:decoration-destructive',
-    },
-  }, pluginKey: CoreLintPlugin.key })]);
+const lintEditor = createEditor({
+  plugins: [CoreLintPlugin.configure({ initialState: { rules: [commaSpacing] } })],
+});
 ```
 
 插件只检查主文档，不检查块内嵌套可编辑区域中的文本。

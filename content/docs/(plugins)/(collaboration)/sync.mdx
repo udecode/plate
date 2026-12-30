@@ -9,19 +9,17 @@ docs:
 
 <ComponentPreview name="collaboration-demo" caption="Type in either editor to see live changes, remote cursors, and shared sync room convergence." />
 
-The preview runs two independent editors connected to a credential-free local sync room over loopback transport. Each editor keeps its own document state, local history, and remote cursor overlay while the room orders edits and rejects schema mismatches.
+The preview runs two independent editors connected to a local sync room over loopback transport. Each editor keeps its own document state, local history, and remote cursor overlay while the room orders edits and enforces schema checks.
 
 <PackageInfo>
 
 ## Features
 
-- **Server-authoritative rooms:** `platejs/sync/server` validates every submitted change against the room schema, enforces per-connection `'read' | 'suggest' | 'edit'` grants with `meta`, `expiresAt`, and live `updateGrant`/`disconnect`, and sequences entries with monotonic `(epoch, head, revision)` CAS fencing.
-- **PostgreSQL and Cloudflare Durable Objects storage:** `platejs/sync/server` provides a driver-free `postgresStorage(db, options?)` `SyncStorage` adapter and `postgresSyncSchemaSql()` DDL helper, and `platejs/sync/server` provides `syncRoom` for SQLite-backed Durable Objects with hibernatable WebSockets.
-- **Server hooks, scoped lens streams, capability auth, and read projection:** Configure `lens(grant, { room })` and declarative `SyncGrant.scope` (`roots`, `blocks`, `recordFields`, `lens`) for grant-bound bidirectional `EditorLens` streams (`'read'`, `'suggest'`, and `'edit'` peers in one canonical room with sub-block `text.mask`, ID-anchored projected deltas, server-side propose lifting, `txId` echo reconciliation, and presence coordinate remapping), `createCapabilityAuthorizer` + `isGrantRevoked` for offline-verifiable attenuated capability invocations (`pcapi1.`) with live revocation teardown, `createSyncAuditChain` for SHA-256 hash-chained settlement logs, `onAdmit` policy checks (`'policy'` refusals with custom `code`), `projectRead` read-only transforms with fail-closed `server.getDocument`, one-way `server.broadcast(room, event, match?)` room events (`SYNC_MAX_EVENT_BYTES = 16384`), per-room ordered out-of-turn `onSettled`/`onRefused` observers, and `retentionMs`/`onBeforeCompact` history archiving.
-- **Lineage schema evolution:** Named schemas (`schema: { id, version }`) upgrade ascending additive versions in place without rewrites, or run explicit `migrate` transforms (such as `platejs/migrations`) into a fresh room epoch.
-- **Online-first reconnect buffer and SSR hydration:** `platejs/sync` buffers unsent edits in memory across brief disconnects, attaches a `beforeunload` warning while `unsent > 0` (detaching when synced to preserve bfcache), hydrates initial paint from `initial?: SyncDocumentSnapshot` without redundant snapshots, tags full sync snapshot commits with `'collaboration-snapshot'`, and surfaces unmergeable edits with full text and lossless JSON export.
-- **Remote cursors, spatial pointers, collaborative viewports, soft reservations, and presence metadata:** `platejs/sync/react` tracks ephemeral peer selections, spatial pointers (`setPresencePointer`), viewport/follow-me/spotlight state (`setPresenceViewport`, `setPresenceFollow`), server-leased soft block/range reservations, and bounded presence metadata (`setPresenceMeta`, up to 256 bytes, masked under `projectRead`) with O(1) per-peer subscription isolation across concurrent edits, pairing with the copied `remote-cursor-overlay` component and the [Cursor Chat preview](/blocks/cursor-chat-demo).
-- **Multi-root, authored changes, and canonical history:** One commit syncs primary children, named roots, and authored review marks or decisions atomically. History records local edits without turning remote imports into local undo steps.
+- **Authoritative sync rooms:** `createSyncServer`, `createRoom`, and `openRoom` from `platejs/sync/server` validate submitted changes against the room schema, enforce `'read' | 'suggest' | 'edit'` grants, and sequence edits per room.
+- **Pluggable storage and Cloudflare Durable Objects:** Use `memoryStore()` or `browserStore()` from `platejs/sync`, or `SyncRoomHost`, `BlindRelayRoomHost`, `sqliteStore`, and `sqliteRelayStore` from `platejs/sync/server`.
+- **Reconnect buffering and offline catch-up:** `SyncPlugin` buffers unsent edits across disconnects, rebases them on reconnect, and exposes unmergeable edits through `useSyncKept` and `syncDismiss`.
+- **Remote cursors and presence:** `SyncReactPlugin` and `platejs/sync/react` track peer presence (`syncSetPresence`, `useSyncPeers`, `useSyncSelection`, `PeerCaret`) alongside the copied `remote-cursor-overlay` component.
+- **Multi-root, authored changes, and local history:** One commit syncs primary children, named roots, records, and authored review state atomically without turning remote edits into local undo steps.
 
 </PackageInfo>
 
@@ -43,17 +41,11 @@ npx shadcn@latest add @plate/remote-cursor-overlay @plate/sync-review @plate/syn
 
 ### Add the sync server
 
-Every room runs an authoritative server created with `createSyncServer` from `platejs/sync/server`. Supply an `authorize` callback returning a `SyncGrant` (or `null` to refuse), a fresh headless `editor` factory with the room's exact plugins and named schema, and a `SyncStorage` adapter.
+Create an authoritative room host with `createSyncServer` from `platejs/sync/server`. Supply an `authorize` callback returning a `SyncGrant` (or `null` to refuse), the room plugins, and a `store` factory.
 
 ```ts
-import { createEditor } from "platejs";
-import {
-  createSyncServer,
-  memoryStorage,
-  parseSyncUpgradeProtocol,
-  SYNC_WEBSOCKET_PROTOCOL,
-  webSocketHandler,
-} from "platejs/sync/server";
+import { memoryStore } from "platejs/sync";
+import { createSyncServer } from "platejs/sync/server";
 
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 
@@ -62,7 +54,6 @@ type VerifiedSession = {
   canEdit: boolean;
   canSuggest: boolean;
   expiresAt: number;
-  role: string;
   userId: string;
 };
 
@@ -72,64 +63,37 @@ export function buildSyncServer(
     room: string
   ) => Promise<VerifiedSession | null>
 ) {
-  const syncServer = createSyncServer({
+  return createSyncServer({
     authorize: async ({ room, token }) => {
       const session = await verifySessionToken(token, room);
       if (!session) return null;
 
-      if (!session.canEdit && !session.canSuggest) {
-        return {
-          access: "read",
-          actor: session.userId,
-          decide: false,
-          expiresAt: session.expiresAt,
-          meta: { role: session.role },
-        };
-      }
-
       return {
-        access: session.canEdit ? "edit" : "suggest",
+        access: session.canEdit
+          ? "edit"
+          : session.canSuggest
+            ? "suggest"
+            : "read",
         actor: session.userId,
         decide: session.canDecide,
         expiresAt: session.expiresAt,
-        meta: { role: session.role },
       };
     },
-    editor: () =>
-      createEditor({
-        plugins: BaseEditorKit,
-        schema: { id: "workspace-doc", version: 1 },
-      }),
-    storage: memoryStorage(),
-    unload: "idle",
+    plugins: BaseEditorKit,
+    store: () => memoryStore(),
   });
-
-  const handleSocket = webSocketHandler(syncServer);
-  return {
-    handleSocket,
-    parseSyncUpgradeProtocol,
-    SYNC_WEBSOCKET_PROTOCOL,
-    syncServer,
-  };
 }
 ```
 
-`webSocketTransport` negotiates `Sec-WebSocket-Protocol: editor-sync.v4` on upgrade and delivers auth tokens inside `hello` and `reauth` frames rather than in URLs or upgrade headers. Return `{ stop: 'auth' }` or `{ stop: 'room' }` from `token()` to stop reconnects immediately on permanent access loss (`SyncStatus.stoppedReason`), or throw to retry transient failures with backoff. Parse the upgrade header with `parseSyncUpgradeProtocol(request)` and echo `SYNC_WEBSOCKET_PROTOCOL` on the upgrade response before handing the socket to `handleSocket(socket, { room })`.
+Use `memoryStore()` for local development and tests. For Cloudflare Durable Objects, mount `SyncRoomHost` backed by `sqliteStore` from `platejs/sync/server`.
 
-Use `syncServer.listPeers(room)` to inspect live joined peers and their grants, `syncServer.updateGrant(room, match, nextGrant)` to upgrade or downgrade active connections live (such as switching an editor to `access: 'read'`), and `syncServer.disconnect(room, match?)` to revoke matching sessions or all connections when `match` is omitted. Pass `onError` on `createSyncServer` to report server turn and observer errors instead of crashing the host process.
-
-**Deployment topology:** `createSyncServer` uses a single-writer-per-room model with sticky room routing (Cloudflare Durable Objects or consistent-hashed Node/Bun pods backed by PostgreSQL). Durable `(epoch, head, revision)` CAS fencing protects rolling deploys, failover handoffs, and accidental split-brain writes against data corruption; it does not fan out live broadcasts or revocations across independent active-active server processes.
-
-Use `memoryStorage()` for local development and tests. For production servers, use `platejs/sync/server` with PostgreSQL, deploy on Cloudflare Durable Objects with `platejs/sync/server`, or implement `SyncStorage` against another transactional database.
-
-For server-side reads and mutations against a room head (including background agents via `createSyncServerAgent` in `platejs/ai`), use `syncServer.run(room, grant, (view) => ..., options?)` or `syncServer.update(room, grant, (tx, view) => ..., options?)`. Read-only `run` callbacks return `{ epoch, ok: true, receipt: null, value, version }` without writing storage, while committing turns pass the same grant, `onAdmit`, `triggers`, `propose-only`, schema, and broadcast pipeline as connected peers. Pass `SyncServerTurnOptions` as the fourth argument to fence and deduplicate turns: `ifHead: { epoch, version?, revision? }` guards against concurrent head or revision movement (`'room-head'` or `'epoch'` refusal), `lease: { generation, leaseId? }` verifies durable actor lease ownership (`'lease'` refusal), `idempotencyKey` (or `cause: outboxIntent`) persists an actor-scoped receipt so retries return `{ duplicate: true, ok: true, receipt: { status: 'duplicate', ... }, revision }` without re-running `fn`, and `origin`/`hopDepth` carry loop-prevention lineage into triggers and outbox intents. On synced React or headless editors, `applyDiff()` from `platejs/diff` uses the same conditional-head commit slot when `unsent === 0` (capturing the room head synchronously in `prepareDiff({ editor })` or `merge({ editor })`) and lands as one local Undo step without stopping the session or creating a kept card on a head miss.
+Open a room directly on the server with `await syncServer.open(room)` to read or commit server-side updates and close idle rooms with `await syncServer.close(room)`.
 
 ### Connect the React editor
 
-Pass `CollaborationPlugin.create(...)` from the copied `remote-cursor-overlay` component (or `SyncReactPlugin.create(...)` from `platejs/sync/react` for custom cursor UI) alongside a transport and room name. Pass each collaborator's `userId` to `createEditor`; `SyncPlugin` derives the session actor from `userId` (defaulting to `'local'` when omitted).
+Pass `CollaborationPlugin.create(...)` from the copied `remote-cursor-overlay` component (or `SyncReactPlugin.configure(...)` from `platejs/sync/react`) with a transport and room name. Pass each collaborator's `userId` to `createEditor`.
 
 ```tsx
-import type { DocumentValue } from "platejs";
 import { createEditor } from "platejs/react";
 import { webSocketTransport } from "platejs/sync";
 
@@ -139,42 +103,36 @@ import { CollaborationPlugin } from "@/components/editor/remote-cursor-overlay";
 export function createCollaborativeEditor({
   currentUser,
   fetchSyncToken,
-  initialSnapshot,
   roomId,
 }: {
   currentUser: { id: string };
   fetchSyncToken: (roomId: string) => Promise<string>;
-  initialSnapshot?: DocumentValue;
   roomId: string;
 }) {
-  const transport = webSocketTransport({
-    url: `wss://sync.example.com/rooms/${roomId}`,
-    token: () => fetchSyncToken(roomId),
-  });
+  const transport = webSocketTransport(
+    `wss://sync.example.com/rooms/${roomId}`,
+    {
+      token: () => fetchSyncToken(roomId),
+    }
+  );
 
   return createEditor({
     id: `doc-${roomId}`,
     plugins: [
       ...EditorKit,
       CollaborationPlugin.create({
-        initial: initialSnapshot,
         room: roomId,
         transport,
       }),
     ],
-    schema: { id: "workspace-doc", version: 1 },
     userId: currentUser.id,
   });
 }
 ```
 
-Give every production room a named `schema: { id, version }` identity. A peer whose compiled schema does not match the room stops with `stoppedReason: 'schema'` instead of corrupting the room.
-
-`SyncPlugin` keeps unsent batches in an in-memory reconnect buffer and attaches a browser `beforeunload` prompt whenever `unsent > 0`, detaching as soon as edits sync so bfcache stays enabled. Reloading or closing the tab after dismissing the prompt drops unsent local edits.
-
 ### Gate initial loading and render kept conflicts
 
-Subscribe to connection, access, decision rights, and outbox state with `useSyncStatus(editor)`. `SyncPlugin` enforces write admission in core while `connection === 'opening'`, on any terminal `connection === 'stopped'`, and when `access === 'read'`, automatically exposing read-only state to the editor without overriding your own `readOnly` prop and clamping `AuthoredPlugin` to Suggesting mode under `access === 'suggest'`. Transient `'connecting'` and `'offline'` states remain writable so local edits queue into the reconnect buffer. Render `SyncStatusIndicator` and `SyncReview` to show live connection and grant badges, preview kept edits inline, and apply, suggest, recover, or discard edits that could not rebase automatically.
+Subscribe to connection, access, and outbox state with `useSyncStatus(editor)`. `SyncPlugin` enforces read-only state while `connection === 'loading'`, on terminal `connection === 'stopped'`, and when `access === 'read'`. Transient `'joining'` and `'offline'` states stay writable so local edits queue until reconnect.
 
 ```tsx
 import type { Editor as PlateEditor } from "platejs";
@@ -192,7 +150,7 @@ function CollaborativeEditor({ editor }: { editor: PlateEditor }) {
       <SyncStatusIndicator editor={editor} />
       <SyncReview editor={editor} />
       <EditorContainer>
-        <Editor aria-busy={status.connection === "opening"} />
+        <Editor aria-busy={status.connection === "loading"} />
       </EditorContainer>
     </EditorRoot>
   );
@@ -201,206 +159,85 @@ function CollaborativeEditor({ editor }: { editor: PlateEditor }) {
 
 ### Control connection state and recovery
 
-Use standalone sync helpers from `platejs/sync` to toggle online state, await convergence, recover from terminal stops, or resolve kept conflict items programmatically:
+Use helpers from `platejs/sync` to switch offline/online, wait for convergence, restart after a stop, or dismiss kept conflict items:
 
 ```tsx
 import {
-  syncDecide,
-  syncKept,
-  syncRecover,
+  syncDismiss,
   syncRestart,
   syncSetOnline,
+  syncStatus,
   syncWhenSynced,
 } from "platejs/sync";
 
-// Pause and resume sync, then wait until caught up with unsent === 0
+// Pause and resume sync, then wait until caught up
 syncSetOnline(editor, false);
 syncSetOnline(editor, true);
 await syncWhenSynced(editor);
 
-// Retry after auth/open-failed stops, or recover after epoch/ahead stops
-syncRestart(editor);
-await syncRecover(editor);
+// Restart after a terminal stop
+await syncRestart(editor);
 
-// Inspect or resolve kept conflict items
-for (const item of syncKept(editor)) {
-  const fullText = item.text;
-  const rawChange = item.exportChange();
-  await syncDecide(editor, item.id, "apply");
-}
+// Dismiss a kept conflict entry
+const [firstKept] = syncStatus(editor).kept;
+if (firstKept) syncDismiss(editor, firstKept.id);
 ```
 
 </Steps>
 
-## PostgreSQL storage
-
-`platejs/sync/server` exports `postgresStorage(db, options?)` (implementing `SyncStorage` for `createSyncServer({ storage })`) and `postgresSyncSchemaSql(table?, snapshotTable?)` with zero database driver dependencies. Wrap any PostgreSQL client (`pg`, `postgres`, `Bun.SQL`, or `@neondatabase/serverless`) in a `PostgresQueryExecutor` exposing `{ query(sql, params?) => Promise<{ rows }>, withTransaction?(fn) }`.
-
-```ts
-import {
-  createSyncServer,
-  type PostgresQueryExecutor,
-  postgresStorage,
-  postgresSyncSchemaSql,
-} from "platejs/sync/server";
-
-// Optional: inspect or run DDL in your migration pipeline
-const ddl = postgresSyncSchemaSql(
-  "editor_sync_envelopes",
-  "editor_sync_snapshots"
-);
-
-export function createPostgresSyncStorage(db: PostgresQueryExecutor) {
-  return postgresStorage(db, {
-    snapshotTable: "editor_sync_snapshots",
-    table: "editor_sync_envelopes",
-  });
-}
-```
-
-`postgresStorage` stores room snapshots and committed step envelopes as `JSONB`, enforces monotonic snapshot upserts (`WHERE revision <= EXCLUDED.revision`), and runs room recovery and writes inside transactions (so connect it to a primary read-write database rather than a read-only replica).
-
 ## Cloudflare Durable Objects
 
-`platejs/sync/server` exports `syncRoom`, which builds a Durable Object class backed by SQLite storage (`sqliteStorage`) and hibernatable WebSockets (`SyncRoomHost`). Name each Durable Object instance by its room ID. `SyncRoomHost` keeps WebSocket attachments under 128 bytes, persists socket state in `sync_connections` and durable actor leases, outbox intents, and projection cursors in `sqliteStorage`, responds to `ping`/`pong` via `setWebSocketAutoResponse`, enforces pre-hello (`4408`), expiry (`4401`), and actor-lease deadlines plus optional `onOutboxPending` wakeups inside `alarm()`, and exposes `this.server` for live `listPeers`, `broadcast`, `setPresence`, `listActorLeases`, `claimOutbox`, `ackOutbox`, `readProjectionDelta`, `commitProjectionCursor`, `updateGrant`, `disconnect`, `getDocument`, `run`, and `update` RPC calls.
+`platejs/sync/server` exports `SyncRoomHost` and `sqliteStore` for SQLite-backed Durable Objects with hibernatable WebSockets, plus `BlindRelayRoomHost` and `sqliteRelayStore` for end-to-end encrypted blind relays.
 
 ```ts
-import { createEditor } from "platejs";
-import { syncRoom } from "platejs/sync/server";
+import { sqliteStore, SyncRoomHost } from "platejs/sync/server";
 
 import { BaseEditorKit } from "@/components/editor/plugins-static";
 
-export function createDocumentRoom(
-  verifySessionToken: (
-    token: string | undefined,
-    room: string
-  ) => Promise<VerifiedSession | null>
+export function createRoomHost(
+  state: ConstructorParameters<typeof SyncRoomHost>[0]
 ) {
-  return syncRoom({
-    authorize: async ({ room, token }) => {
-      const session = await verifySessionToken(token, room);
-      if (!session) return null;
-
-      return {
-        access: session.canEdit ? "edit" : "suggest",
-        actor: session.userId,
-        decide: session.canDecide,
-      };
-    },
-    editor: () =>
-      createEditor({
-        plugins: BaseEditorKit,
-        schema: { id: "workspace-doc", version: 1 },
-      }),
+  return new SyncRoomHost(state, {
+    plugins: BaseEditorKit,
   });
 }
 ```
-
-## Server hooks and read projection
-
-`createSyncServer` exposes neutral server hooks for policy admission, read redaction, audit observers, and history archival:
-
-- **`SyncGrant.meta` and `delegatedActors`:** Attach plain JSON metadata to a grant (validated recursively within `SYNC_MAX_GRANT_META_BYTES = 1024` bytes inside the `SYNC_MAX_GRANT_BYTES = 16384` total grant budget) for policy checks, projections, and audit trails. `delegatedActors` accepts up to `SYNC_MAX_DELEGATED_ACTORS = 256` entries of `string`, `{ access: 'suggest' | 'edit'; actor: string }`, or O(1)-byte delimiter-terminated `{ access?: 'suggest' | 'edit'; prefix: string }` (`2..128` chars ending in `:` or `/`; exact actor beats prefix, longest prefix wins, and the grant's own `actor` never matches). Grants with more than `32` entries or `{ prefix }` entries require upgraded v2 clients, and `SyncPlugin.create({ delegatedActors })` throws `TypeError` on invalid entries.
-- **`onAdmit(ctx)`:** Run async write admission before a batch settles (at-least-once if a storage CAS retry fires). Return `{ allow: true, entryMeta?, outbox? }` (`entryMeta` up to 4,096 bytes persisted on `StoredEntry`, optional `outbox` intents committed atomically in the same storage transaction) or `{ allow: false, reason: 'policy' | 'grant', code? }` (`1` to `64` printable ASCII characters). Policy codes flow to `KeptReason.code` on clients and `policyCode` on `createSyncServerAgent` in `platejs/ai`.
-- **`triggers` (`defineTrigger` from `platejs`):** Synchronous pure commit hooks evaluated after admission against `ctx.before`, `ctx.after`, `ctx.change`, `ctx.changed`, `ctx.read`, `ctx.origin`, and `ctx.hopDepth`. Each trigger suppresses self-origin loops (`origin === 'trigger:<id>'`), `ignoreOrigins` patterns, and commits at or above `maxHopDepth` (default `8`, max `32`). Emitted `OutboxIntent` rows persist atomically with the document entry in `SyncStorage.settle`; throwing or returning a thenable rolls back the room editor and refuses the batch.
-- **Transactional outbox, retry backoff, dead-letter quarantine, and projection cursors:** Drain committed intents with `server.claimOutbox(room, { consumer, leaseMs?, limit?, topics? })`, acknowledge strictly with `server.ackOutbox(room, { claimToken, consumer, seqs })`, negatively acknowledge failed deliveries with `server.nackOutbox(room, { claimToken, consumer, items, backoff? })` (`kind: 'retry'` with deterministic exponential backoff via `computeOutboxBackoffMs` or optional `countAttempt: false` for rate-limit `429` releases without burning `attemptCount`, or `kind: 'dead-letter'` for permanent failures), inspect rows with `server.listOutbox(room, { statuses?, epoch?, topics?, limit? })` and `outboxIntentStatus(intent, now)`, read the next wake deadline with `server.nextOutboxDeadline(room)`, and recover or retire quarantined rows under `deadLetterGeneration` fencing with `server.replayDeadLetter` and `server.discardDeadLetter` (keeping `outbox_keys` deduplication intact). Poison-pill intents whose visibility lease expires past `maxAttempts` (default `OUTBOX_DEFAULT_MAX_ATTEMPTS = 5`, max `OUTBOX_MAX_ATTEMPTS = 100`) quarantine automatically to a separate dead-letter quota (`maxDeadLetterRows` / `maxDeadLetterBytes`) so dead letters never block live commits. Discover rooms with claimable intents via `server.listOutboxRooms(limit?)`, and track incremental read-model sync per consumer with `server.readProjectionDelta(room, consumer, { limit? })` (returning `'up-to-date'`, paged `'delta'`, or materialized `'snapshot'` on cold start, compaction, or epoch reset) and `server.commitProjectionCursor(room, consumer, update)`.
-- **Server-authoritative federated sync mounts (`platejs/sync/server`):** Apply external SaaS or SQL updates inside one atomic `server.run` settlement with `applyExternalMountInbound(server, options)` under trusted `origin: 'mount:<adapterId>'` (preventing self-echo triggers), and drain entity-key outbox intents with `deliverExternalMountOutbox(server, options)` (re-planning outbound patches from current live fields under single-in-flight optimistic concurrency so stale retries never regress remote state).
-- **`lens(grant, { room })`:** Return an `EditorLens` (defined with `defineLens`, including optional sub-block `text.mask`) or `null` for any `'read'`, `'suggest'`, or `'edit'` grant. When `lens` returns a lens, it takes precedence over `projectRead` for that grant. The server streams ID-anchored `projectDocumentChange` deltas, emits zero wire frames and zero version bumps on hidden-only commits, lifts submitted changes back into canonical coordinates with `liftLensChange` (converting plain `'suggest'` edits into canonical authored proposals when `AuthoredPlugin` is installed), reconciles server-rewritten origin echoes through `txId`, fences grant transitions with `projectionToken`, remaps presence coordinates across `text.mask` while suppressing cursors on hidden blocks or inside masked spans, and strips `pointer`, `viewport`, `followPeerId`, and `reservation` presence fields bidirectionally.
-- **`projectRead(document, grant)` and `projectionKey?(grant)`:** Transform a cloned `JsonEditorValue` for `access: 'read'` peers when `lens` is unset or returns `null`. Projected read peers receive schema-validated snapshots only, stay isolated from canonical outboxes, suppress presence selections, `pointer`, `viewport`, `followPeerId`, and `reservation` bidirectionally, and fail closed (`1011`) per viewer if a projection throws or violates schema.
-- **`server.broadcast(room, event, match?)`:** Push a best-effort one-way `SyncRoomEvent` (`{ name, payload? }`, up to `SYNC_MAX_EVENT_BYTES = 16384` UTF-8 bytes) to live, non-expired, non-rejoining peers without writing to `SyncStorage`. When `projectRead` is active on the room, `broadcast` fails closed and excludes projected peers both when `match` is omitted and when `match` is a `SyncPeerMatch` object; pass an explicit synchronous `(grant, peer) => boolean` predicate returning literal `true` to opt projected peers in. Subscribe on the client with `syncSubscribeEvent(editor, listener)` (held in order behind document frames during IME composition, capped at 64 held events), or mount the copied `@plate/agent-trace-drawer` component to inspect `'agent-trace'` events emitted from `createSyncServerAgent({ onTrace })`.
-- **`server.setPresence(room, grant, presence, options?)` and `server.listActorLeases(room)`:** Persist (`SyncServerPresenceInput`: `{ selection?, pointer?, viewport?, followPeerId?, reservation?, meta?, ttlMs?, version? }`, full-replace on every call, `ttlMs` in `1000..300000`) or clear (`null`) a durable TTL-leased headless actor presence record in `SyncStorage` (`maxActorLeases` default `256`, max `1024`). Optional soft reservations (`{ blocks?, ranges?, mode?: 'exclusive' | 'shared' }`, up to `64` blocks, `16` single-block `{ blockId, start, end }` ranges, and `4096` UTF-8 bytes) reject conflicting exclusive reservations with `{ ok: false, reason: 'conflict', conflicts }` containing only overlapping targets, verify writable lens access when scoped, and remap range offsets across canonical edits. Active leases fan out on `p:` frames (batched within `256 KiB` per frame on join), remap selections into each active `lens` view while stripping `pointer`, `viewport`, `followPeerId`, and `reservation` on projected recipients, hydrate on cold servers across Memory, PostgreSQL, and Cloudflare Durable Objects, and expire automatically.
-- **`server.getDocument(room, options?)`:** Turn-free read returning `SyncDocumentSnapshot | null` (`{ digest, document, epoch, projected?, revision?, schema, version }`), safe to call inside `onAdmit` or `onSettled`. When `projectRead` or `lens` is configured, `getDocument` fails closed unless you pass `{ grant }` (for a projected snapshot, which omits canonical `revision`) or `{ raw: true }` (for explicit trusted server access).
-- **Turn fencing, mutation budgets, and soft reservation checks (`SyncServerTurnOptions`):** Pass `ifHead: { epoch, version?, revision? }`, `lease: { generation, leaseId? }`, `budget: { maxBytes?, maxOps?, maxTouchedBlocks? }`, `respectReservations: true | { leaseId? }`, `idempotencyKey`, `cause`, `origin`, or `hopDepth` to `server.run` or `server.update` (or pass `budget` and `respectReservations` to `createSyncServerAgent` in `platejs/ai`). Exceeded budgets refuse before triggers, `onAdmit`, or storage writes with `reason: 'policy'` and `code: 'budget-bytes' | 'budget-ops' | 'budget-blocks'`; conflicting exclusive reservations refuse with `reason: 'lease'` and `code: 'lease-conflict'`.
-- **`onSettled` and `onRefused`:** Run in strict per-room FIFO order outside the room write turn so callbacks can call `server.getDocument`, `server.update`, `server.updateGrant`, or `server.disconnect` without deadlocking. Use `onRefused` as an out-of-band kill switch to revoke or downgrade abusive or unauthorized sessions on repeated refusals; returning or throwing inside `onRefused` never overrides the refusal, and observer errors route to `onError`.
-- **`SyncGrant.scope`, `createCapabilityAuthorizer`, and `isGrantRevoked`:** Narrow any grant declaratively with `scope: { roots?, blocks?, recordFields?, lens?, clearance? }`. The server compiles `scope` into a monotonic `EditorLens` composed with `lens(grant, { room })` (failing closed if `scope.lens` does not match the resolved lens name), enforces `scope.clearance` as final egress authority over `projectRead` and `getDocument`, includes canonical scope and sensitivity lattice identity in projection cache keys, and preserves `projectRead` on scoped `read` grants when no user lens is installed. Pair `createCapabilityAuthorizer({ trustRoots, revocations?, resourceForRoom?, seenNonce?, sensitivityLattice? })` with `createCapabilityInvocation` (`pcapi1.` audience-signed proof-of-possession; bare `pcap1.` tokens are refused) and wire `isGrantRevoked` to tear down revoked sessions on live submit, rejoin, or `getDocument`.
-- **Verifiable audit chains (`createSyncAuditChain`):** Attach `audit.onSettled` to `createSyncServer({ onSettled })` or rebuild from storage with `audit.fromStorage(storage, room, { signer? })` to produce SHA-256 `HashChainDigest` audit exports verifiable with `verifyHashChain`.
-- **WORM legal holds, erasure, and e-discovery manifests:** Pass `holdTrustRoots` to `createSyncServer` and call `server.applyHoldRecord(room, record)` to record Ed25519-signed non-shortenable WORM `LegalHold` transitions in Memory, PostgreSQL (`sync_compliance_ledger`), or Cloudflare Durable Objects (`compliance_ledger`) storage. Active holds skip compaction during settlement without blocking live writes and refuse `resetEpoch` and `cryptoShred`. Plaintext rooms require explicit `allowPlaintextPurge: true` on `server.cryptoShred(room, options)`. Export signed, hash-chained bundles with `server.exportEDiscoveryManifest(room, options)` and verify them offline with `verifyEDiscoveryManifest`.
-- **`retentionMs` and `onBeforeCompact`:** Control history compaction window (default 30 days; pass `null` to disable compaction). `onBeforeCompact({ epoch, floor, room, throughVersion })` runs before compaction cuts entries (at-least-once if a storage CAS retry fires); returning `false` or throwing preserves history while still writing the checkpoint.
-
-## Schema evolution
-
-Rooms created with a named `schema: { id, version }` evolve along that lineage when the server deploys a higher version with the same `id`:
-
-- **Additive upgrades (no rewrite):** When the current document already validates unchanged under the newer schema, the server upgrades the room metadata in place (`upgradeVersion`) without resetting the epoch. Stale pre-upgrade clients receive `'expired'` rather than corrupting the room, and old-schema outboxes move cleanly to `kept` cards.
-- **Breaking migrations (`migrate`):** Supply a `migrate` hook on `createSyncServer` (for example backed by `defineDocumentMigrations` and `migrateDocument` from `platejs/migrations`) to transform persisted documents into the new schema. Rewritten documents install atomically into a new CAS-fenced epoch.
-
-## SSR hydration
-
-Fetch a `SyncDocumentSnapshot` on the server with `syncServer.getDocument(room)` (or `syncServer.getDocument(room, { grant })` when `projectRead` is configured) and pass it as `initial` to `CollaborationPlugin.create({ initial, ... })` or `SyncPlugin.create({ initial, ... })`.
-
-The client verifies `initial.schema` and the SHA-256 `initial.digest` before rendering, sends `digest` in `hello` so the server skips redundant snapshots at matching versions and streams only delta entries when behind. True snapshot installs and initial SSR hydrations tag their commit with `'collaboration-snapshot'` on `EditorCanonicalUpdateTag`, while incremental remote entries, local drift repairs, and SSR-matched no-op joins emit no `'collaboration-snapshot'` tag. Stale SSR epochs or ahead versions preserve buffered drafts in `kept()` and rejoin cleanly. Projected SSR snapshots (`projected: true`) start read-only and never display prior unprojected in-memory documents.
 
 ## Custom cursor UI
 
-`CollaborationPlugin` wraps `SyncReactPlugin` with selection highlight styles and an `afterEditable` `RemoteCursorOverlay`. Edit the copied `remote-cursor-overlay.tsx` file to change colors, opacity, or labels.
+`CollaborationPlugin` pairs `SyncReactPlugin` with selection highlights and an `afterEditable` `RemoteCursorOverlay`. Edit `remote-cursor-overlay.tsx` to adjust colors, opacity, or peer labels.
 
 To build custom cursor UI directly on `platejs/sync/react`:
 
-- `SyncReactPlugin.create(options)` installs `SyncPlugin` together with remote cursor selection decorations.
-- `useSyncRemoteCursorIds(editor?)` subscribes to the sorted list of active remote peer IDs.
-- `useSyncRemoteCursor(peer, editor?)` subscribes to one peer's projected `{ actor, meta?, peer, selection }`. Text-cursor hooks do not carry `pointer` and do not re-render on pointer-only moves.
-- `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` measures DOM caret and selection geometry inside `editableRef`. Its `visible` field is `null` while the cursor is scrolled out of `clipRect`, matching [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks).
-- `useSyncRemotePointerIds(options?)` subscribes to sorted active remote peer IDs advertising a spatial `pointer` (`options?: { editor?, surface? }`; filtered to `options.surface` when provided, or all surfaces when omitted), keeping stable array references across coordinate-only moves.
-- `useSyncRemotePointer(peer, options?)` subscribes to one peer's `SyncRemotePointer` (`{ actor, meta?, peer, pointer: { x, y, surface? } }`) or `null`, isolating re-renders to that peer (`options?: { editor?, surface? }`).
-- `useSyncRemoteViewportIds(options?)`, `useSyncRemoteViewport(peer, options?)`, `useSyncRemoteSpotlightIds(options?)`, and `useSyncRemoteFollowerIds(targetPeer?, editor?)` subscribe to isolated remote viewport, spotlight (`viewport.spotlight === true`), and follower channels (`useSyncRemoteFollowerIds()` defaults to local `useSyncStatus().peer`).
-- `useSyncRemoteReservationIds(editor?)` and `useSyncRemoteReservation(peer, editor?)` subscribe to active server-leased soft block and range reservations.
-- `syncRemoteCursors(editor)`, `syncRemotePointers(editor, surface?)`, `syncRemoteViewports(editor, surface?)`, `syncRemoteSpotlightIds(editor, surface?)`, `syncRemoteFollowerIds(editor, targetPeer)`, `syncRemoteReservations(editor)`, and their matching `subscribeRemote*` methods expose headless snapshots and invalidation callbacks.
+- `SyncReactPlugin` installs `SyncPlugin` with remote cursor decorations.
+- `useSyncPeers(editor?)` subscribes to active remote peers (`readonly SyncPeer[]`).
+- `useSyncSelection(peer, { editableRef, editor? })` measures DOM caret and selection geometry inside `editableRef`, matching [`useSelectionGeometry`](/docs/api/react-hooks#geometry-hooks).
+- `PeerCaret` renders a remote peer's caret and label.
 
-## Multi-tab coordination
+## Local persistence and multi-tab sync
 
-Coordinate multiple browser tabs under one exclusive leader so one upstream WebSocket, one local SQLite or OPFS storage writer, and one epoch-fenced `BroadcastChannel` delta bus serve every open tab:
+Pass `browserStore(...)` from `platejs/sync` to persist room state and offline edits in IndexedDB so reloaded sessions catch up cleanly when reconnected:
 
-```ts title="multi-tab-sync.ts"
+```ts title="offline-sync.ts"
 import {
-  coordinatedStorageAdapter,
-  createMultiTabCoordinator,
-  type StorageAdapter,
+  browserStore,
+  SyncPlugin,
   webSocketTransport,
 } from "platejs/sync";
-import {
-  coordinatedSyncTransport,
-  mountMultiTabSocket,
-  mountMultiTabStorage,
-  webSocketMuxDial,
-} from "platejs/sync/local";
 
-export function setupMultiTabSync(
-  openStorage: () => Promise<StorageAdapter>,
+export function createPersistentSyncPlugin(
+  room: string,
   fetchSyncToken: (room: string) => Promise<string>
 ) {
-  const coordinator = createMultiTabCoordinator({
-    scope: "org-1:user-1",
-  });
-
-  const muxDial = webSocketMuxDial("wss://sync.example.com/mux");
-  const socket = mountMultiTabSocket({
-    room: "article-1",
-    scope: "org-1:user-1",
-    url: muxDial.url,
-  });
-
-  const storage = coordinatedStorageAdapter({
-    coordinator,
-    openStorage,
-  });
-  mountMultiTabStorage(storage);
-
-  const transport = coordinatedSyncTransport(
-    webSocketTransport({
-      token: () => fetchSyncToken("article-1"),
-      url: "wss://sync.example.com/rooms/article-1",
+  return SyncPlugin.configure({
+    room,
+    store: browserStore(),
+    transport: webSocketTransport(`wss://sync.example.com/rooms/${room}`, {
+      token: () => fetchSyncToken(room),
     }),
-    { coordinator, scope: "org-1:user-1" }
-  );
-
-  return { coordinator, socket, storage, transport };
+  });
 }
 ```
-
-Pair `webSocketMuxDial` with `multiplexWebSocketHandler(syncServer)` from `platejs/sync/server` on the WebSocket upgrade endpoint to multiplex up to `SYNC_MAX_MUX_CHANNELS` (`512`) independent virtual channels over one physical socket while keeping per-peer grants, projections, cursors, and echo suppression isolated.
-
-- **Web Locks election and `SharedWorker` transport:** `createMultiTabCoordinator` elects one leader via `navigator.locks` (shared with `createMultiTabWorkerHost` when a `SharedWorker` is attached, so no split-brain occurs while tabs fall back cleanly on Safari or Android WebView). When `navigator.locks` is unavailable, each tab degrades safely to `'single-tab'` mode.
-- **Epoch-fenced storage and failover:** `coordinatedStorageAdapter` retries idempotent reads across leader failovers and fails active writes fast with `MultiTabCoordinatorError('leader-changed')` so a follower cannot overwrite a newer leader's CAS head. Pass `coordinator` to `localSync({ coordinator, docId, storage })` (`platejs/sync`) to relay flushed encrypted oplog batches and key-epoch rotations across tabs without re-flushing shared-storage payloads.
 
 ## API Reference
 
@@ -408,105 +245,50 @@ Pair `webSocketMuxDial` with `multiplexWebSocketHandler(syncServer)` from `plate
 
 Import `SyncPlugin` from `platejs/sync` for headless editors or `SyncReactPlugin` from `platejs/sync/react` for React editors.
 
-| Option            | Type                        | Description                                                                                 |
-| ----------------- | --------------------------- | ------------------------------------------------------------------------------------------- |
-| `room`            | `string`                    | Room identifier shared with the sync server.                                                |
-| `transport`       | `SyncTransport`             | Transport connecting this editor to the server (`webSocketTransport`, `coordinatedSyncTransport`, or `loopbackTransport`). |
-| `initial`         | `SyncDocumentSnapshot`      | Optional SSR snapshot from `server.getDocument()` for immediate first paint and delta catch-up. |
-| `delegatedActors` | `readonly SyncDelegatedActorMatcher[]` | Optional actor IDs or `{ prefix: string }` matchers (ending in `:` or `/`) this session may act on behalf of (suggest or direct edit per server `SyncGrant.delegatedActors`). |
+| Option      | Type          | Description                                                                        |
+| ----------- | ------------- | ---------------------------------------------------------------------------------- |
+| `room`      | `string`      | Room identifier shared with the sync server.                                       |
+| `transport` | `Transport`   | Transport connecting this editor to the server (`webSocketTransport` or `loopbackTransport`). |
+| `store`     | `StoreOpener` | Optional local store (`memoryStore()` or `browserStore()`).                        |
 
 ### Sync functions (`platejs/sync`)
 
-| Function                           | Description                                                                                                       |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `syncStatus(editor)`               | Returns `SyncStatus`: `{ access?, connection, decide?, peer?, stalled, stoppedReason?, unsent, version }`.        |
-| `syncSubscribeStatus(editor, fn)`  | Subscribes to status snapshot changes. Returns an unsubscribe function.                                           |
-| `syncSetOnline(editor, online)`    | Switches the sync client offline (`false`) or online (`true`).                                                    |
-| `syncWhenSynced(editor)`           | Resolves when connected, caught up, and `unsent === 0`. Rejects on stopped, offline, or destroy.                  |
-| `syncRestart(editor)`              | Reconnects with a fresh token or retries a failed open. No-op on `'epoch'`, `'ahead'`, or `'invalid'` stops.      |
-| `syncRecover(editor)`              | Moves unsent batches into kept cards, clears stopped base state, and reconnects fresh.                            |
-| `syncKept(editor)`                 | Returns kept conflict items (`SyncKeptItem[]`, including `preview`, full `text`, and lazy `exportChange()`).      |
-| `syncSubscribeKept(editor, fn)`    | Subscribes to kept conflict list changes.                                                                         |
-| `syncDecide(editor, id, action)`   | Resolves a kept conflict item with `'apply'`, `'suggest'` (landing a plain edit as a tracked suggestion and returning `{ status: 'suggested', seq }`), or `'discard'`. |
-| `syncRemoteCursor(editor, peer)`   | Returns the projected `SyncRemoteCursor` (`{ actor, meta?, peer, selection }`) for `peer`, or `null`.            |
-| `syncRemoteCursors(editor)`        | Returns all active remote cursors projected onto the current document.                                            |
-| `remotePointer(peer, surface?)`    | Returns the active `SyncRemotePointer` (`{ actor, meta?, peer, pointer }`) for `peer` matching `surface` (or any surface when omitted), or `null`. |
-| `remotePointers(surface?)`         | Returns all active remote spatial pointers (filtered to `surface` when provided, sorted by peer ID).              |
-| `setPresenceMeta(meta \| null)`    | Advertises a plain JSON metadata object (`<= 256` UTF-8 bytes, masked under `projectRead`) on live non-preview views, or clears it with `null`. |
-| `setPresencePointer(pointer \| null)` | Advertises an ephemeral spatial pointer (`{ x, y, surface? }`, finite numbers, optional `surface` of `1..64` UTF-16 code units without NUL or lone surrogates, throttled at 50 ms on the wire, masked under `lens`/`projectRead`) on live non-preview views, or clears it with `null`. |
-| `setPresenceViewport(viewport \| null)` | Advertises an ephemeral collaborative viewport (`{ anchorBlockId?, anchorOffset?, spotlight?, surface?, x?, y?, zoom? }`, throttled at 50 ms on the wire, masked under `lens`/`projectRead`, allowed on propose-only views), or clears it with `null`. |
-| `setPresenceFollow(peerId \| null)` | Advertises the remote peer ID this peer is following (throws `RangeError` on self-follow, masked under `lens`/`projectRead`, allowed on propose-only views), or clears it with `null`. |
-| `remoteViewport(peer, surface?)`   | Returns the active `SyncRemoteViewport` for `peer` matching `surface` (or any surface when omitted), or `null`.   |
-| `remoteViewports(surface?)`        | Returns all active remote viewports (filtered to `surface` when provided, sorted by peer ID).                     |
-| `remoteSpotlightIds(surface?)`     | Returns sorted remote peer IDs with `viewport.spotlight === true` (filtered to `surface` when provided).          |
-| `remoteFollowerIds(targetPeer)`    | Returns sorted remote peer IDs whose `followPeerId` matches `targetPeer`.                                         |
-| `remoteReservation(peer)`          | Returns the active `SyncRemoteReservation` for `peer`, or `null`.                                                 |
-| `remoteReservations()`             | Returns all active server-leased soft block/range reservations sorted by peer ID.                                 |
-| `subscribeEvent(listener)`         | Subscribes to one-way `SyncRoomEvent` pushes from `server.broadcast()`. Returns an unsubscribe function.          |
-| `subscribeRemoteCursors(listener)` | Subscribes to remote cursor updates. Returns an unsubscribe function.                                             |
-| `subscribeRemotePointers(listener, surface?)` | Subscribes to remote spatial pointer updates (scoped to `surface` when provided). Returns an unsubscribe function. |
-
-### Sync refusals (`platejs/sync`)
-
-Use `isSyncRefusal(value)` to narrow `updateResult(editor, ...)` refusals emitted by `SyncPlugin` or `AuthoredPlugin` under a sync grant:
-
-| `reason` | Extra fields | Meaning |
-| --- | --- | --- |
-| `'sync-opening'` | None | The sync session is still opening its local outbox and store. |
-| `'sync-stopped'` | `stoppedReason` | The sync session entered a terminal stop state (`'ahead'`, `'auth'`, `'epoch'`, `'invalid'`, `'open-failed'`, `'protocol'`, `'room'`, `'schema'`, or `'size'`). |
-| `'sync-read-only'` | None | The current room grant has `access: 'read'`, or a delegated view actor is not authorized by the active grant. |
-| `'sync-decide-denied'` | None | The current room grant has `decide: false`, blocking `AuthoredPlugin.decide(...)` while keeping own-suggestion `withdraw(...)` available. |
+| Function                         | Description                                                                         |
+| -------------------------------- | ----------------------------------------------------------------------------------- |
+| `syncStatus(editor)`             | Returns current `SyncState` (`connection`, `access`, `unsent`, `issue`, `kept`).    |
+| `syncSetOnline(editor, online)`  | Switches the sync client offline (`false`) or online (`true`).                      |
+| `syncWhenSynced(editor)`         | Resolves when connected and all local edits have settled.                           |
+| `syncRestart(editor)`            | Restarts the sync session after a terminal stop.                                    |
+| `syncDismiss(editor, id)`        | Dismisses a kept conflict entry.                                                    |
+| `syncSetPresence(editor, data)`  | Advertises ephemeral presence state for the local peer.                             |
+| `syncPeerSelection(editor, peer)` | Resolves a remote peer's selection onto the current document.                      |
+| `userColorOf(userId)`            | Maps a user ID deterministically to one of `USER_COLOR_COUNT` palette slots.        |
 
 ### React hooks (`platejs/sync/react`)
 
-| Hook                                                     | Returns                     |
-| -------------------------------------------------------- | --------------------------- |
-| `useSyncApi(editor?)`                                    | `SyncApi \| null`           |
-| `useSyncStatus(editor?)`                                 | `SyncStatus`                |
-| `useSyncKept(editor?)`                                   | `readonly SyncKeptItem[]`   |
-| `useSyncRemoteCursorIds(editor?)`                        | `readonly string[]`         |
-| `useSyncRemoteCursor(peer, editor?)`                     | `SyncRemoteCursor \| null`  |
-| `useSyncRemoteCursorGeometry(peer, { editableRef, editor? })` | `RangeGeometry \| null` |
-| `useSyncRemotePointerIds(options?)`                      | `readonly string[]`            |
-| `useSyncRemotePointer(peer, options?)`                   | `SyncRemotePointer \| null`    |
-| `useSyncRemoteViewportIds(options?)`                     | `readonly string[]`            |
-| `useSyncRemoteViewport(peer, options?)`                  | `SyncRemoteViewport \| null`   |
-| `useSyncRemoteSpotlightIds(options?)`                    | `readonly string[]`            |
-| `useSyncRemoteFollowerIds(targetPeer?, editor?)`         | `readonly string[]`            |
-| `useSyncRemoteReservationIds(editor?)`                   | `readonly string[]`            |
-| `useSyncRemoteReservation(peer, editor?)`                | `SyncRemoteReservation \| null` |
+| Hook                                               | Returns                        |
+| -------------------------------------------------- | ------------------------------ |
+| `useSyncStatus(editor?)`                           | `SyncState`                    |
+| `useSyncKept(editor?)`                             | `readonly SyncKept[]`          |
+| `useSyncPeers(editor?)`                            | `readonly SyncPeer[]`          |
+| `useSyncSelection(peer, { editableRef, editor? })` | `RangeGeometry \| null`        |
+
+### Server exports (`platejs/sync/server`)
+
+| Export               | Description                                                                |
+| -------------------- | -------------------------------------------------------------------------- |
+| `createSyncServer`   | Creates an in-process multi-room sync server (`open`, `close`, `join`).    |
+| `createRoom` / `openRoom` | Creates or opens a single authoritative room.                         |
+| `openRoomCopy`       | Opens a read/write copy of a room for background or offline work.          |
+| `SyncRoomHost`       | Cloudflare Durable Object room host backed by `sqliteStore`.               |
+| `BlindRelayRoomHost` | Encrypted blind-relay Durable Object host backed by `sqliteRelayStore`.    |
+| `SyncRefusalError`   | Error thrown when a room connection or write is refused.                   |
 
 ## Ownership
 
-| Concern                                             | Owner                                             |
-| --------------------------------------------------- | ------------------------------------------------- |
-| WebSocket hosting, auth tokens, and sticky routing  | App                                               |
-| Authoritative validation, CAS, grants, and hooks    | `platejs/sync/server`                             |
-| Durable storage adapters                            | `platejs/sync/server` |
-| Client outbox, SSR hydration, and presence          | `platejs/sync`                                    |
-| Remote selection decorations and React hooks        | `platejs/sync/react`                              |
-| Cursor carets, labels, status, and conflict review UI | Copied `remote-cursor-overlay`, `sync-status-indicator`, and `sync-review` |
-| Selection, editing, and local undo/redo             | `platejs` and `platejs/history`                   |
-
-## Troubleshooting
-
-- Verify every peer and the server `editor` factory share a named `schema: { id, version }` and matching plugins.
-- Verify sticky room routing directs all connections for one room to the same server instance during normal operation.
-- Verify the WebSocket upgrade handler validates `Sec-WebSocket-Protocol` with `parseSyncUpgradeProtocol` and responds with `Sec-WebSocket-Protocol: editor-sync.v4`.
-- Pass a distinct `userId` to `createEditor` for each collaborator so remote cursors and authored changes attribute cleanly.
-- Render `SyncReview` (or read `useSyncKept`) so offline conflicts and policy-refused edits are never silently dropped.
-
-## Related
-
-- [Collaboration Demo](/blocks/collaboration-demo)
-- [Local Sync](/docs/local-sync)
-- [Workspace](/docs/workspace)
-- [Authored Changes](/docs/authored-changes)
-- [History](/docs/history)
-- [Editor](/docs/editor)
-
-## Pro and Business
-
-<TemplateSpotlight id="sync" />
-
-Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for hibernatable Cloudflare Durable Object rooms with debounced D1 projection, HMAC-SHA256 room tokens, and a Streamable HTTP MCP agent endpoint, paired with `plate-deploy-cloudflare` and `plate-deploy-vercel`. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for wire-level `projectRead` redaction and hash-chained WORM audit logs, plus `plate verify --suite sync-security` CI. See [Pricing](/pricing).
+| Concern                         | Owner                                             |
+| ------------------------------- | ------------------------------------------------- |
+| Sync protocol, state, reconnect | `platejs/sync` (`SyncPlugin`)                     |
+| Server rooms and Durable Objects | `platejs/sync/server` (`createSyncServer`, `SyncRoomHost`) |
+| React hooks and peer carets     | `platejs/sync/react` (`SyncReactPlugin`)          |
+| Cursor overlay and status UI    | Copied registry components (`remote-cursor-overlay`, `sync-status-indicator`, `sync-review`) |

@@ -2,8 +2,10 @@
 
 import { cn } from 'cn';
 import { FileTextIcon } from 'lucide-react';
-import { focusEditor, selectionSetNodes, startEditorDrag } from 'platejs';
-import { FilePlugin } from 'platejs/media';
+import { select } from 'platejs';
+import { startNativeBlockDrag } from 'platejs/dnd/react';
+import { focusEditor } from 'platejs/dom';
+import { type FileElement as FileElementNode, FilePlugin } from 'platejs/media';
 import {
   type EditorElementProps,
   EditorElement,
@@ -28,7 +30,7 @@ const deriveExtension = (name?: string, url?: string) => {
   return /^[a-z0-9]{1,6}$/iu.test(ext) ? ext.toUpperCase() : undefined;
 };
 
-export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
+export function FileElement(props: EditorElementProps<FileElementNode>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const extension = deriveExtension(props.element.name, props.element.url);
@@ -58,7 +60,9 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
                 if (!readOnly && event.detail !== 2) {
                   event.preventDefault();
                   editor.update((tx) => {
-                    selectionSetNodes(tx, [props.element], {
+                    select(tx, {
+                      kind: 'node',
+                      keys: [props.nodeKey],
                       mode: 'object',
                     });
                   });
@@ -67,8 +71,8 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
               }}
               onDragStart={(event) => {
                 if (
-                  !startEditorDrag(editor, event.nativeEvent, {
-                    node: props.element,
+                  !startNativeBlockDrag(editor, event, props.element, {
+                    key: props.nodeKey,
                   })
                 ) {
                   // native-override: Cancel browser link drag when Plate declines dragging this file node.
@@ -91,7 +95,7 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
               </div>
             </a>
           </div>
-          <Caption align="start" element={props.element} slots={props.slots}>
+          <Caption align="start" element={props.element}>
             {props.children}
           </Caption>
         </figure>

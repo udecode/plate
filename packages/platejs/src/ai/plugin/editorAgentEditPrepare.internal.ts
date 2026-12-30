@@ -1,16 +1,11 @@
 import {
   type Editor,
-  EditorMarkdownApiPort,
   type ElementNode,
   hasPlugin,
-  type NodeKey,
-  type Path,
-  isElementList,
+  insertBlocks,
   isElementNode,
-  nodeText,
-  pathIsAncestor,
-  pathNext,
-  schemaCanPlace,
+  type NodeKey,
+  replace,
 } from '../../core';
 import { canonicalJson } from '../../internal/engine-kit';
 import { parseMarkdown } from '../../markdown';
@@ -20,6 +15,13 @@ import {
   findDisallowedRemoteMediaUrls,
   findDisallowedRemoteMediaUrlsInMarkdown,
 } from './aiPolicy.internal';
+import {
+  blockAtPath,
+  type IndexPath as Path,
+  normalizeRoot,
+  pathIsAncestor,
+  plainTextOfNode,
+} from './aiTree.internal';
 import {
   findTextOccurrence,
   isCodeBlockElement,
@@ -46,6 +48,36 @@ import {
   RESERVED_STRUCTURED_BLOCK_KEYS,
 } from './editorToolSchema.internal';
 
+const canPlaceBlocksAtTarget = (
+  editor: Editor,
+  blocks: readonly ElementNode[],
+  target: ValidatedTarget,
+  mode: 'insert_after' | 'insert_before' | 'replace',
+  root?: string
+): boolean => {
+  const normalizedRoot = normalizeRoot(root);
+  for (const b of blocks) {
+    if (!editor.state.schema.nodes[b.type]) return false;
+  }
+  return editor.can((tx) => {
+    const live = blockAtPath(tx, target.path, normalizedRoot);
+    if (!live) {
+      tx.refuse('missing-node');
+      return;
+    }
+    if (mode === 'replace') {
+      replace(tx, live.at, live.end + 1, live.root, blocks, 'precise');
+    } else {
+      insertBlocks(
+        tx,
+        blocks,
+        live.key,
+        mode === 'insert_before' ? 'before' : 'after'
+      );
+    }
+  });
+};
+
 const prepareInsertEdit = (
   prep: EditPrepContext,
   target: ValidatedTarget,
@@ -53,9 +85,7 @@ const prepareInsertEdit = (
   mode: 'insert_after' | 'insert_before',
   blockId: string
 ): PrepStepResult => {
-  const { ctx, preRevision, targetView } = prep;
-  const insertPath =
-    mode === 'insert_before' ? target.path : pathNext(target.path);
+  const { ctx, preRevision } = prep;
 
   if (rawItem.block !== undefined) {
     const rawBlock = rawItem.block as Readonly<{
@@ -65,9 +95,10 @@ const prepareInsertEdit = (
     const resolved = resolveStructuredBlockProps(prep, rawBlock);
     if (!resolved.ok) return resolved;
 
+    const isVoid = Boolean(ctx.editor.state.schema.nodes[rawBlock.type]?.void);
     const builtElement: ElementNode = {
       ...resolved.stripped,
-      children: [{ text: '' }],
+      children: isVoid ? [] : [{ text: '' }],
       type: rawBlock.type,
     };
     const urlErr = guardRemoteMediaUrls(
@@ -77,10 +108,13 @@ const prepareInsertEdit = (
     );
     if (urlErr) return { error: urlErr, ok: false };
     if (
-      !schemaCanPlace(ctx.editor, [builtElement], {
-        at: insertPath,
-        ...(ctx.pinnedRoot ? { root: ctx.pinnedRoot } : {}),
-      })
+      !canPlaceBlocksAtTarget(
+        ctx.editor,
+        [builtElement],
+        target,
+        mode,
+        ctx.pinnedRoot
+      )
     ) {
       return {
         error: ctx.makeError(
@@ -111,16 +145,13 @@ const prepareInsertEdit = (
     'Inserted Markdown produced no block elements.'
   );
   if (!guarded.ok) return guarded;
-  const landed = landAIOutput(ctx.editor, targetView, guarded.elements, {
+  const landed = landAIOutput(ctx.editor, ctx.editor, guarded.elements, {
     block: target.node,
     kind: 'kept',
   }).map(stripInsertedBlockMeta);
 
   if (
-    !schemaCanPlace(ctx.editor, landed, {
-      at: insertPath,
-      ...(ctx.pinnedRoot ? { root: ctx.pinnedRoot } : {}),
-    })
+    !canPlaceBlocksAtTarget(ctx.editor, landed, target, mode, ctx.pinnedRoot)
   ) {
     return {
       error: ctx.makeError(
@@ -149,7 +180,7 @@ const prepareCellEdit = (
   rawItem: Readonly<Record<string, unknown>>,
   blockId: string
 ): PrepStepResult => {
-  const { ctx, preRevision, targetView } = prep;
+  const { ctx, preRevision } = prep;
   if (typeof rawItem.markdown !== 'string') {
     return {
       error: ctx.makeError(
@@ -163,7 +194,12 @@ const prepareCellEdit = (
   const cellBlocks = target.proposed.children.filter(
     (item): item is ElementNode => isElementNode(item)
   );
-  const sourceCheck = serializeBlocksMarkdown(ctx.editor, cellBlocks);
+  const sourceCheck = serializeBlocksMarkdown(
+    ctx.editor,
+    cellBlocks,
+    ctx.lensOption,
+    ctx.pinnedRoot
+  );
   if (sourceCheck.omittedTextMark) {
     return {
       error: ctx.makeError(
@@ -187,7 +223,7 @@ const prepareCellEdit = (
   return {
     edit: {
       blockId: target.blockId,
-      children: landAIOutput(ctx.editor, targetView, guarded.elements, {
+      children: landAIOutput(ctx.editor, ctx.editor, guarded.elements, {
         block: firstExisting,
         kind: 'replaced',
       }),
@@ -271,9 +307,10 @@ const prepareStructuredBlockEdit = (
     };
   }
 
+  const isVoid = Boolean(ctx.editor.state.schema.nodes[rawBlock.type]?.void);
   const builtElement: ElementNode = {
     ...stripped,
-    children: [{ text: '' }],
+    children: isVoid ? [] : [{ text: '' }],
     type: rawBlock.type,
   };
   const urlErr = guardRemoteMediaUrls(
@@ -283,11 +320,13 @@ const prepareStructuredBlockEdit = (
   );
   if (urlErr) return { error: urlErr, ok: false };
   if (
-    !schemaCanPlace(ctx.editor, [builtElement], {
-      at: target.path,
-      replace: true,
-      ...(ctx.pinnedRoot ? { root: ctx.pinnedRoot } : {}),
-    })
+    !canPlaceBlocksAtTarget(
+      ctx.editor,
+      [builtElement],
+      target,
+      'replace',
+      ctx.pinnedRoot
+    )
   ) {
     return {
       error: ctx.makeError(
@@ -316,7 +355,7 @@ const prepareRangeReplaceEdit = (
   rawItem: Readonly<Record<string, unknown>>,
   codeBlock: boolean
 ): PrepStepResult => {
-  const { ctx, preRevision, rawItemCount, targetView } = prep;
+  const { ctx, preRevision, rawItemCount } = prep;
   const oldText = rawItem.oldText as string;
   const newText = codeBlock
     ? (rawItem.newText as string)
@@ -343,7 +382,7 @@ const prepareRangeReplaceEdit = (
   );
   if (rawUrlErr) return { error: rawUrlErr, ok: false };
 
-  const fullText = nodeText(target.proposed);
+  const fullText = plainTextOfNode(target.proposed);
   const matched = findTextOccurrence(fullText, oldText, occurrence);
   if (!matched.ok) {
     return {
@@ -355,14 +394,13 @@ const prepareRangeReplaceEdit = (
   if (
     !codeBlock &&
     newText.includes('\n') &&
-    Boolean(
-      ctx.editor.getPort(EditorMarkdownApiPort) ||
-      hasPlugin(ctx.editor, 'markdown')
-    )
+    hasPlugin(ctx.editor, 'markdown')
   ) {
     const sourceSerialization = serializeBlockMarkdown(
       ctx.editor,
-      target.proposed
+      target.proposed,
+      ctx.lensOption,
+      ctx.pinnedRoot
     );
     if (!sourceSerialization.omittedTextMark) {
       const mdMatch = findTextOccurrence(
@@ -396,20 +434,23 @@ const prepareRangeReplaceEdit = (
             answerElements.length > 1 &&
             firstElement &&
             firstElement.type === target.proposed.type &&
-            nodeText(firstElement) === fullText
+            plainTextOfNode(firstElement) === fullText
           ) {
             const trailing = landAIOutput(
               ctx.editor,
-              targetView,
+              ctx.editor,
               answerElements.slice(1),
               { block: target.node, kind: 'kept' }
             ).map(stripInsertedBlockMeta);
             if (
               trailing.length > 0 &&
-              schemaCanPlace(ctx.editor, trailing, {
-                at: pathNext(target.path),
-                ...(ctx.pinnedRoot ? { root: ctx.pinnedRoot } : {}),
-              })
+              canPlaceBlocksAtTarget(
+                ctx.editor,
+                trailing,
+                target,
+                'insert_after',
+                ctx.pinnedRoot
+              )
             ) {
               return {
                 edit: {
@@ -438,7 +479,8 @@ const prepareRangeReplaceEdit = (
               path: target.path,
               proposed: target.proposed,
               roundTrip:
-                reparsed.ok && isElementList(reparsed.slice.content)
+                reparsed.ok &&
+                reparsed.slice.content.every((n) => isElementNode(n))
                   ? reparsed.slice.content
                   : null,
             },
@@ -477,7 +519,9 @@ const prepareMarkdownReplaceEdit = (
   const { ctx, preRevision } = prep;
   const sourceSerialization = serializeBlockMarkdown(
     ctx.editor,
-    target.proposed
+    target.proposed,
+    ctx.lensOption,
+    ctx.pinnedRoot
   );
   if (sourceSerialization.omittedTextMark) {
     return {
@@ -512,7 +556,7 @@ const prepareMarkdownReplaceEdit = (
       path: target.path,
       proposed: target.proposed,
       roundTrip:
-        reparsed.ok && isElementList(reparsed.slice.content)
+        reparsed.ok && reparsed.slice.content.every((n) => isElementNode(n))
           ? reparsed.slice.content
           : null,
     },
@@ -534,21 +578,15 @@ export const prepareEdits = (
       proposeOptions:
         | Readonly<{ data: Readonly<{ reason: string }> }>
         | undefined;
-      targetView: Editor;
     }> => {
-  const targetView =
-    effectiveDelivery === 'suggest'
-      ? ctx.getProposeView()
-      : ctx.getDirectEditView();
-
-  if (!targetView) {
+  if (effectiveDelivery === 'suggest' && !hasPlugin(ctx.editor, 'authored')) {
     return ctx.makeError(
       'denied',
       'AuthoredPlugin is required to suggest edits.',
       preRevision
     );
   }
-  if (ctx.editor.state.readOnly) {
+  if (ctx.editor.readOnly) {
     return ctx.makeError('locked', 'Editor is read-only.', preRevision);
   }
 
@@ -566,7 +604,6 @@ export const prepareEdits = (
     ctx,
     preRevision,
     rawItemCount: rawItems.length,
-    targetView,
   };
   const preparedEdits: PreparedEdit[] = [];
   const seenAnchorKeys = new Set<NodeKey>();
@@ -660,5 +697,5 @@ export const prepareEdits = (
     return ctx.makeError('unchanged', 'Edit produced no changes.', preRevision);
   }
 
-  return { ok: true, preparedEdits, proposeOptions, targetView };
+  return { ok: true, preparedEdits, proposeOptions };
 };

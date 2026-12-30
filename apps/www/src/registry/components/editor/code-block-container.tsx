@@ -13,34 +13,33 @@ import {
   WrapTextIcon,
 } from 'lucide-react';
 import {
-  AuthoredPolicyPort,
+  CodeBlockPlugin,
   CodeBlockRules,
+  codeBlockSet,
+  codeBlockToggle,
+  elementOf,
   type ElementNode,
+  hasPlugin,
   isElementNode,
   isTextNode,
-  nodeText,
-  nodesGet,
-  nodesIsContent,
-  nodesPath,
-  nodesSet,
-  textDelete,
-  textInsert,
-  textString,
-  hasPlugin,
-  pluginElementType,
   keymap,
+  type NodeJSON,
+  type NodeKey,
+  pluginElementType,
+  replace,
+  setProps,
+  span,
+  textOf,
 } from 'platejs';
+import { AuthoredPlugin, authoredView } from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
-  CodeBlockPlugin,
   type Editor,
   EditorElement,
   type EditorElementProps,
+  nodeView,
   useEditorReadOnly,
   useEditorSelector,
-  codeBlockSet,
-  nodeView,
-  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -71,6 +70,9 @@ import {
 } from '@/registry/components/editor/floating-popover';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 /** What a wrapper such as `withDiagrams` adds to either code-block variant. */
 export type CodeBlockAddon = Readonly<{
   languageOptions?: readonly CodeBlockLanguageOption[];
@@ -79,9 +81,7 @@ export type CodeBlockAddon = Readonly<{
   wrapSource?: (source: React.ReactNode) => React.ReactNode;
 }>;
 
-export type CodeBlockElementProps = EditorElementProps<
-  typeof CodeBlockPlugin
-> & {
+export type CodeBlockElementProps = EditorElementProps & {
   addon?: CodeBlockAddon;
   /** Whether long lines wrap when the block first renders. Each block toggles its own wrap afterwards. */
   defaultLineWrap?: boolean;
@@ -95,7 +95,7 @@ export type CodeBlockComponent = (
 
 type CodeBlockContainerProps = {
   children: React.ReactNode;
-  elementProps: EditorElementProps<typeof CodeBlockPlugin>;
+  elementProps: EditorElementProps;
   addon?: CodeBlockAddon;
   languageOptions?: readonly CodeBlockLanguageOption[];
   lineWrap?: boolean;
@@ -125,11 +125,9 @@ function StandardCodeBlockContainer(props: CodeBlockContainerProps) {
 }
 
 function AuthoredCodeBlockContainer(props: CodeBlockContainerProps) {
-  const { editor, element } = props.elementProps;
-  const nodeKey = editor.key(element);
-  const canEdit = useEditorSelector(
-    (current) => canEditCodeBlock(current, element),
-    { dependsOn: ['readOnly', 'authored', { nodeKey }] }
+  const { element, nodeKey } = props.elementProps;
+  const canEdit = useEditorSelector((current) =>
+    canEditCodeBlock(current, element, nodeKey)
   );
 
   return <CodeBlockContainerBody {...props} canEdit={canEdit} />;
@@ -145,7 +143,7 @@ function CodeBlockContainerBody({
   onLineWrapChange,
   showLanguageLabel = true,
 }: CodeBlockContainerProps & { canEdit: boolean }) {
-  const { editor, element, attributes, plugin, ref, slots } = elementProps;
+  const { editor, element, nodeKey } = elementProps;
   const addedOptions = addon?.languageOptions;
   const options = React.useMemo(
     () =>
@@ -160,7 +158,8 @@ function CodeBlockContainerBody({
         : languageOptions,
     [addedOptions, languageOptions]
   );
-  const title = getCodeBlockTitle(element.meta);
+  const meta = typeof element.meta === 'string' ? element.meta : undefined;
+  const title = getCodeBlockTitle(meta);
   const compactTitle = React.useMemo(() => {
     if (!title) return undefined;
     const trimmed = title.replace(/\/+$/u, '');
@@ -216,24 +215,22 @@ function CodeBlockContainerBody({
   const commitTitle = () => {
     setEditingTitle(false);
 
-    const path = nodesPath(editor, element);
-
-    if (!path || !canEditCodeBlock(editor, element, path)) return;
+    if (!canEditCodeBlock(editor, element, nodeKey)) return;
 
     const nextTitle = titleDraft.trim();
 
     if (nextTitle === (title ?? '')) return;
 
-    const nextMeta = setCodeBlockTitle(element.meta, nextTitle);
-    const patch: { language?: string; meta: string | undefined } = {
-      meta: nextMeta,
+    const nextMeta = setCodeBlockTitle(meta, nextTitle);
+    const patch: Record<string, string | null> = {
+      meta: nextMeta ?? null,
     };
 
     if (nextMeta && !element.language) {
       patch.language = 'plaintext';
     }
 
-    codeBlockSet(editor, patch, { at: path });
+    codeBlockSet(editor, patch, { at: nodeKey });
   };
 
   const controls = (
@@ -249,7 +246,7 @@ function CodeBlockContainerBody({
           size="sm"
           variant="ghost"
           className="h-6 gap-1 px-2 text-xs font-medium text-foreground/85 hover:bg-accent hover:text-foreground has-[>svg]:px-2 pointer-coarse:h-9"
-          onClick={() => formatJsonCodeBlock(editor, element)}
+          onClick={() => formatJsonCodeBlock(editor, element, nodeKey)}
           title="Format code"
         >
           <BracesIcon className="!size-3.5 shrink-0" />
@@ -274,10 +271,15 @@ function CodeBlockContainerBody({
         editor={editor}
         element={element}
         languageOptions={options}
+        nodeKey={nodeKey}
         showLanguageLabel={showLanguageLabel}
       />
 
-      <CodeBlockCopyButton editor={editor} element={element} />
+      <CodeBlockCopyButton
+        editor={editor}
+        element={element}
+        nodeKey={nodeKey}
+      />
 
       {hasOverflowActions && (
         <CodeBlockOverflowMenu
@@ -291,12 +293,9 @@ function CodeBlockContainerBody({
 
   return (
     <EditorElement
+      {...elementProps}
       className={cn('max-w-full min-w-0 py-1', codeSyntaxClassName)}
-      attributes={{ ...attributes, dir: 'ltr' }}
-      element={element}
-      plugin={plugin}
-      ref={ref}
-      slots={slots}
+      dir="ltr"
     >
       <div
         className="group/code-block @container/code-block relative max-w-full min-w-0 overflow-hidden rounded-md bg-muted/50 @max-[260px]/code-block:[&_.cm-content]:p-2.5! @max-[260px]/code-block:[&_pre]:p-2.5!"
@@ -404,50 +403,69 @@ function CodeBlockContainerBody({
   );
 }
 
+const resolveCodeBlockKey = (
+  editor: Editor,
+  element: ElementNode,
+  key?: NodeKey | null
+): NodeKey | null => {
+  if (key) return key;
+  if (typeof element.id === 'string') {
+    const byId = editor.doc.byId(element.id);
+    if (byId) return byId;
+  }
+  for (const [k, , candidate] of editor.doc.nodes(span(0, editor.doc.size()))) {
+    if (candidate === element) return k;
+  }
+  return null;
+};
+
 const canEditCodeBlock = (
   editor: Editor,
   element: ElementNode,
-  path?: readonly number[] | null
+  key?: NodeKey | null
 ) => {
-  if (editor.state.readOnly) return false;
-  if (!hasPlugin(editor, 'authored')) return true;
-  if (editor.getPort(AuthoredPolicyPort)?.getView().preview !== undefined) {
+  if (editor.readOnly) return false;
+  if (!hasPlugin(editor, AuthoredPlugin)) return true;
+  const view = authoredView(editor);
+  if (view.mode === 'accepted' || view.mode === 'original') {
     return false;
   }
 
-  const resolvedPath = path ?? nodesPath(editor, element);
-  if (!resolvedPath) return false;
+  const resolvedKey = resolveCodeBlockKey(editor, element, key);
+  if (!resolvedKey) return false;
 
   const probeLanguage =
     element.language === 'plaintext' ? 'javascript' : 'plaintext';
 
   return editor.can((tx) => {
-    nodesSet(tx, { language: probeLanguage }, { at: resolvedPath });
+    setProps(tx, resolvedKey, { language: probeLanguage });
   });
 };
 
-export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
-  const blockPath = nodesPath(editor, element);
+export function formatJsonCodeBlock(
+  editor: Editor,
+  element: ElementNode,
+  key?: NodeKey | null
+) {
+  const resolvedKey = resolveCodeBlockKey(editor, element, key);
 
-  if (!blockPath || !canEditCodeBlock(editor, element, blockPath)) return;
+  if (!resolvedKey || !canEditCodeBlock(editor, element, resolvedKey)) return;
 
-  const block = nodesGet(editor, blockPath)?.[0];
+  const entry = elementOf(editor, resolvedKey);
+  const block = entry?.node;
 
   if (
-    block !== element ||
-    !isElementNode(block) ||
+    !entry ||
+    !block ||
     block.type !== pluginElementType(editor, CodeBlockPlugin) ||
     block.language !== 'json' ||
-    block.children.length !== 1
+    block.children.length === 0 ||
+    !block.children.every(isTextNode)
   ) {
     return;
   }
 
-  const [child] = block.children;
-
-  if (!isTextNode(child)) return;
-
-  const { text } = child;
+  const text = block.children.map((child) => child.text).join('');
   let formatted: string;
 
   try {
@@ -500,16 +518,13 @@ export function formatJsonCodeBlock(editor: Editor, element: ElementNode) {
 
   editor.update((tx) => {
     for (const edit of edits.reverse()) {
-      const at = {
-        anchor: { path: [...blockPath, 0], offset: edit.start },
-        focus: { path: [...blockPath, 0], offset: edit.end },
-      };
-
-      if (edit.text) {
-        textInsert(tx, edit.text, { at });
-      } else {
-        textDelete(tx, { at });
-      }
+      replace(
+        tx,
+        entry.start + edit.start,
+        entry.start + edit.end,
+        entry.root,
+        edit.text ? [{ text: edit.text }] : []
+      );
     }
   });
 }
@@ -601,30 +616,18 @@ function CodeBlockOverflowMenu({
 function CodeBlockCopyButton({
   editor,
   element,
+  nodeKey,
 }: {
   editor: Editor;
   element: ElementNode;
+  nodeKey: NodeKey;
 }) {
   return (
     <CopyButton
       size="icon"
       variant="ghost"
       className="size-6 gap-1 text-xs text-muted-foreground pointer-coarse:size-9"
-      value={() => {
-        const path = nodesPath(editor, element);
-        if (!path) return '';
-        const node = nodesGet(editor, path)?.[0];
-        if (!node || !isElementNode(node)) {
-          return textString(editor, path);
-        }
-        let text = '';
-        for (const child of node.children) {
-          if (nodesIsContent(editor, child)) {
-            text += nodeText(child);
-          }
-        }
-        return text;
-      }}
+      value={() => textOf(editor, nodeKey) || nodeText(element)}
     />
   );
 }
@@ -638,11 +641,13 @@ function CodeBlockCombobox({
   editor,
   element,
   languageOptions,
+  nodeKey,
   showLanguageLabel,
 }: {
   canEdit: boolean;
   editor: Editor;
   element: ElementNode;
+  nodeKey: NodeKey;
   languageOptions: readonly CodeBlockLanguageOption[];
   showLanguageLabel: boolean;
 }) {
@@ -769,14 +774,10 @@ function CodeBlockCombobox({
                   label={language.label}
                   value={language.value}
                   onSelect={() => {
-                    const path = nodesPath(editor, element);
-
-                    if (!path) return;
-
                     codeBlockSet(
                       editor,
                       { language: language.value },
-                      { at: path }
+                      { at: nodeKey }
                     );
                     restoreFocusRef.current = true;
                     setSearchValue('');
@@ -888,7 +889,7 @@ export const createCodeBlockPlugin = (
   const normalizeLanguage =
     options?.normalizeLanguage ?? resolveCodeBlockLanguage;
 
-  return withReactExtensions(CodeBlockPlugin, () => [
+  return [
     CodeBlockPlugin.configure({
       inputRules: [
         CodeBlockRules.markdown({
@@ -903,9 +904,15 @@ export const createCodeBlockPlugin = (
     }),
     nodeView({
       component,
-      hydrate: 'eager',
       type: CodeBlockPlugin.key,
     }),
-    keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),
-  ]);
+    keymap(CodeBlockPlugin.key, {
+      toggle: {
+        handler: ({ editor }) => {
+          codeBlockToggle(editor);
+        },
+        keys: 'mod+alt+digit8',
+      },
+    }),
+  ] as const;
 };

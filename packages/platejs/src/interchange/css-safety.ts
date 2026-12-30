@@ -1,8 +1,8 @@
-import { isSafeObjectKey } from '../core/clone';
 import {
   hasAsciiControl,
   stripCssComments as removeCssComments,
 } from '../core/render-values';
+import { isSafeObjectKey } from './json-helpers';
 
 const STANDARD_PROPERTY_RE = /^-?[a-z][a-z0-9-]*$/;
 const CSS_ESCAPE_RE = /\\(?:([\da-f]{1,6})[\t\n\f\r ]?|([^\n\f\r\da-f]))/giu;

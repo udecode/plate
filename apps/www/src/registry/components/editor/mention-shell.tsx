@@ -5,13 +5,18 @@ import { MentionPlugin } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 
 export function MentionElementStatic(
-  props: EditorElementProps<typeof MentionPlugin> & {
+  props: EditorElementProps & {
     prefix?: string;
   }
 ) {
   const { prefix } = props;
   const { element } = props;
-  const label = element.label ?? element.ref;
+  const label =
+    typeof element.label === 'string'
+      ? element.label
+      : typeof element.ref === 'string'
+        ? element.ref
+        : '';
   const leaf = element.children[0];
   const hasUnderline = leaf.underline === true;
   const hasStrikethrough = leaf.strikethrough === true;
@@ -28,10 +33,7 @@ export function MentionElementStatic(
           ? '[text-decoration-line:underline_line-through]'
           : cn(hasUnderline && 'underline', hasStrikethrough && 'line-through')
       )}
-      attributes={{
-        ...props.attributes,
-        'data-editor-value': label,
-      }}
+      data-editor-value={label}
     >
       {props.children}
       {prefix}

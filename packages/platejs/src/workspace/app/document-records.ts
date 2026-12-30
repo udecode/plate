@@ -1,4 +1,4 @@
-import type { EditorDocumentRecords } from '../../core';
+import type { WorkspaceDocumentRecords as EditorDocumentRecords } from '../value-utils.internal';
 
 export const readAttachedDocumentRecords = (
   document: Readonly<{ records?: EditorDocumentRecords }>

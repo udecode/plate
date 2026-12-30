@@ -1,11 +1,8 @@
 import {
-  type Descendant,
   type ElementNode,
   isElementNode,
   isTextNode,
-  type Path,
-  pathIsDescendant,
-  type Point as DocPoint,
+  type NodeJSON,
 } from '../../core';
 import type {
   InkBox,
@@ -40,7 +37,14 @@ import {
   primaryRunAnchorDelta,
   segmentCrossesBox,
 } from './inkGeometry.internal';
-import { isVoidOrObjectBlock } from './inkRecords.internal';
+import {
+  type InkPath,
+  type InkSchemaLike,
+  isVoidOrObjectBlock,
+  pathIsDescendant,
+  schemaIsInline,
+  schemaIsVoid,
+} from './inkRecords.internal';
 import {
   reflowInlineMark,
   reflowMarginMark,
@@ -77,7 +81,7 @@ const INK_RUNS = new RegExp(
   'gu'
 );
 
-const textsBySchema = new WeakMap<object, WeakMap<Descendant, InkText>>();
+const textsBySchema = new WeakMap<object, WeakMap<NodeJSON, InkText>>();
 
 const sortedKeys = (_: string, value: unknown) =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -86,15 +90,7 @@ const sortedKeys = (_: string, value: unknown) =>
       )
     : value;
 
-type InkSchema = Readonly<{
-  identity?: () => object;
-  isInline: (node: any) => boolean;
-  isObject?: (node: any) => boolean;
-  isVoid: (node: any) => boolean;
-  property?: (
-    query: Readonly<{ key: string; placement: 'element'; type?: string }>
-  ) => Readonly<{ role: string }> | null;
-}>;
+type InkSchema = InkSchemaLike;
 
 const BLOCK_VOID_LAYOUT_KEYS = new Set([
   'align',
@@ -119,25 +115,18 @@ const BLOCK_VOID_LAYOUT_KEYS = new Set([
 const INLINE_VOID_SKIP_KEYS = new Set(['children', 'id']);
 
 const elementContentJson = (
-  schema: InkSchema,
+  _schema: InkSchema,
   element: ElementNode,
   skipKeys: ReadonlySet<string>
-) => {
-  const type = typeof element.type === 'string' ? element.type : undefined;
-
-  return JSON.stringify(
+) =>
+  JSON.stringify(
     Object.fromEntries(
       Object.entries(element).filter(
-        ([key]) =>
-          !skipKeys.has(key) &&
-          key !== 'authored' &&
-          schema.property?.({ key, placement: 'element', type })?.role !==
-            'metadata'
+        ([key]) => !skipKeys.has(key) && key !== 'authored'
       )
     ),
     sortedKeys
   );
-};
 
 const blockVoidDigest = (schema: InkSchema, block: ElementNode) =>
   digest(elementContentJson(schema, block, BLOCK_VOID_LAYOUT_KEYS));
@@ -145,13 +134,12 @@ const blockVoidDigest = (schema: InkSchema, block: ElementNode) =>
 const voidEntry = (schema: InkSchema, child: ElementNode, at: number) =>
   `[${at},${elementContentJson(schema, child, INLINE_VOID_SKIP_KEYS)}]`;
 
-export const inkText = (schema: InkSchema, block: Descendant): InkText => {
-  const identity = schema.identity?.() ?? schema;
-  let texts = textsBySchema.get(identity);
+export const inkText = (schema: InkSchema, block: NodeJSON): InkText => {
+  let texts = textsBySchema.get(schema);
 
   if (!texts) {
     texts = new WeakMap();
-    textsBySchema.set(identity, texts);
+    textsBySchema.set(schema, texts);
   }
 
   let read = texts.get(block);
@@ -167,7 +155,7 @@ export const inkText = (schema: InkSchema, block: Descendant): InkText => {
     let text = '';
     let voidSlot = 0;
     const voids: string[] = [];
-    const walk = (node: Descendant) => {
+    const walk = (node: NodeJSON) => {
       if (isTextNode(node)) {
         if (node.text.includes(INK_VOID)) {
           for (const ch of node.text) {
@@ -180,8 +168,8 @@ export const inkText = (schema: InkSchema, block: Descendant): InkText => {
       for (const child of node.children) {
         if (
           isElementNode(child) &&
-          schema.isInline(child) &&
-          schema.isVoid(child)
+          schemaIsInline(schema, child) &&
+          schemaIsVoid(schema, child)
         ) {
           voids.push(voidEntry(schema, child, voidSlot));
           voidSlot += 1;
@@ -819,21 +807,18 @@ export const placeMark = ({
 };
 
 export const pointOffsetInBlock = (
-  schema: Readonly<{
-    isInline: (node: any) => boolean;
-    isVoid: (node: any) => boolean;
-  }>,
-  block: Descendant,
-  blockPath: Path,
-  point: DocPoint
+  schema: InkSchemaLike,
+  block: NodeJSON,
+  blockPath: InkPath,
+  point: Readonly<{ path: InkPath; offset: number }> | null
 ): number | null => {
-  if (!pathIsDescendant(point.path, blockPath)) return null;
+  if (!point || !pathIsDescendant(point.path, blockPath)) return null;
 
   const relPath = point.path.slice(blockPath.length);
   let offset = 0;
   let found: number | null = null;
 
-  const walk = (node: Descendant, path: readonly number[]) => {
+  const walk = (node: NodeJSON, path: readonly number[]) => {
     if (found !== null) return;
     if (isTextNode(node)) {
       if (
@@ -849,7 +834,7 @@ export const pointOffsetInBlock = (
       return;
     }
     if (!isElementNode(node)) return;
-    if (schema.isInline(node) && schema.isVoid(node)) {
+    if (schemaIsInline(schema, node) && schemaIsVoid(schema, node)) {
       if (
         relPath.length >= path.length &&
         path.every((step, idx) => step === relPath[idx])

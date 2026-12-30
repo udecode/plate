@@ -27,7 +27,6 @@
     "../src/workspace/local/**/*",
     "../src/workspace/multibuffer/**/*",
     "../src/workspace/search/**/*",
-    "../src/workspace/skeleton/**/*",
     "../src/workspace/synced-block/**/*",
     "../src/workspace/transclusion/**/*",
     "../src/workspace/values/**/*",

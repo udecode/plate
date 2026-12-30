@@ -32,7 +32,7 @@ Date adds inline void elements that display a date label inside text. One requir
 <ComponentSource name="date" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { DateKit } from '@/components/editor/date';
 
@@ -91,12 +91,13 @@ Use the React plugin when the editor renders the calendar popover.
 
 ```tsx
 import { DatePlugin } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import { DateElement } from '@/components/editor/date';
 
 export const editor = createEditor({
-  plugins: [DatePlugin, nodeView({ component: DateElement, hydrate: 'eager', type: DatePlugin.key })],
+  plugins: [DatePlugin, nodeView({ component: DateElement, type: DatePlugin.key })],
 });
 ```
 

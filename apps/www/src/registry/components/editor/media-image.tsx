@@ -10,18 +10,18 @@ import {
   Scan,
   TextIcon,
 } from 'lucide-react';
+import { hasPlugin, select } from 'platejs';
+import { startNativeBlockDrag } from 'platejs/dnd/react';
 import {
   focusEditor,
   getEditableElement,
+  isComposingKeyEvent,
   resolveWindow,
-  selectionSetNodes,
-  startEditorDrag,
-  hasPlugin,
-} from 'platejs';
-import { isComposingKeyEvent } from 'platejs/dom';
+} from 'platejs/dom';
 import { useIsLocked } from 'platejs/lock/react';
 import {
   type ImageCrop,
+  type ImageElement as ImageElementNode,
   type ImageFocus,
   type ImageWrap,
   ImagePlugin,
@@ -31,7 +31,6 @@ import {
   EditorElement,
   useEditor,
   useEditorReadOnly,
-  usePath,
   useViewStore,
   type EditorElementProps,
 } from 'platejs/react';
@@ -363,7 +362,7 @@ const getWrapElementStyle = (
   };
 };
 
-export function ImageElement(props: EditorElementProps<typeof ImagePlugin>) {
+export function ImageElement(props: EditorElementProps<ImageElementNode>) {
   const editor = useEditor();
 
   if (hasPlugin(editor, MediaPreviewPlugin)) {
@@ -373,9 +372,7 @@ export function ImageElement(props: EditorElementProps<typeof ImagePlugin>) {
   return <ImageElementView {...props} previewOpen={false} />;
 }
 
-function PreviewableImageElement(
-  props: EditorElementProps<typeof ImagePlugin>
-) {
+function PreviewableImageElement(props: EditorElementProps<ImageElementNode>) {
   const previewOpen = useViewStore(
     MediaPreviewPlugin,
     (state) => state.currentPreview !== null
@@ -454,11 +451,10 @@ function useEditableWidth(
 function ImageElementView({
   previewOpen,
   ...props
-}: EditorElementProps<typeof ImagePlugin> & { previewOpen: boolean }) {
-  const path = usePath();
-  const locked = useIsLocked(path);
+}: EditorElementProps<ImageElementNode> & { previewOpen: boolean }) {
+  const locked = useIsLocked(props.nodeKey);
   const readOnly = useEditorReadOnly();
-  const selected = useObjectSelected(props.element);
+  const selected = useObjectSelected(props.nodeKey);
   const textAlign = getMediaTextAlign(props.element);
   const editor = useEditor();
   const [cropping, setCropping] = React.useState(false);
@@ -482,7 +478,7 @@ function ImageElementView({
   const inert = isInertRemoteMedia(
     editor,
     props.element.url,
-    props.attributes,
+    props,
     editor.userId
   );
   const { crop, focus, naturalHeight, naturalWidth, wrap, wrapMargin } =
@@ -532,15 +528,17 @@ function ImageElementView({
     inert || !hasPlugin(editor, MediaPreviewPlugin) || isCropping
       ? undefined
       : () => {
-          if (!editor.state.readOnly) {
+          if (!editor.readOnly) {
             editor.update((tx) => {
-              selectionSetNodes(tx, [props.element], {
+              select(tx, {
+                kind: 'node',
+                keys: [props.nodeKey],
                 mode: 'object',
               });
             });
           }
           resolveWindow(editor)?.getSelection()?.removeAllRanges();
-          openMediaPreview(editor, path, props.element.url);
+          openMediaPreview(editor, props.nodeKey, props.element.url);
         };
   const handleImageDoubleClick = openPreview
     ? (event: React.MouseEvent<HTMLImageElement>) => {
@@ -594,18 +592,20 @@ function ImageElementView({
       stageWidth: stageWidth && stageWidth > 0 ? stageWidth : undefined,
     });
 
-    editor.update((tx) => {
-      tx.history.isolate();
-      imageSet(
-        tx,
-        {
-          crop: nextCrop,
-          focus: nextFocus,
-          ...(nextWidth !== props.element.width ? { width: nextWidth } : {}),
-        },
-        { at: path }
-      );
-    });
+    editor.update(
+      (tx) => {
+        imageSet(
+          tx,
+          {
+            crop: nextCrop,
+            focus: nextFocus,
+            ...(nextWidth !== props.element.width ? { width: nextWidth } : {}),
+          },
+          { at: props.nodeKey }
+        );
+      },
+      { merge: false }
+    );
     setCropping(false);
     setPlacingFocus(false);
     focusEditor(editor);
@@ -792,25 +792,29 @@ function ImageElementView({
   }, [editor, isWrapped]);
 
   const setWrap = (nextWrap: ImageWrap | undefined) => {
-    editor.update((tx) => {
-      tx.history.isolate();
-      imageSet(
-        tx,
-        nextWrap
-          ? { wrap: nextWrap }
-          : { wrap: undefined, wrapMargin: undefined },
-        { at: path }
-      );
-    });
+    editor.update(
+      (tx) => {
+        imageSet(
+          tx,
+          nextWrap
+            ? { wrap: nextWrap }
+            : { wrap: undefined, wrapMargin: undefined },
+          { at: props.nodeKey }
+        );
+      },
+      { merge: false }
+    );
   };
 
   const setWrapMargin = (nextMargin: number) => {
     const clamped = Math.min(MAX_WRAP_MARGIN, Math.max(0, nextMargin));
 
-    editor.update((tx) => {
-      tx.history.isolate();
-      imageSet(tx, { wrapMargin: clamped }, { at: path });
-    });
+    editor.update(
+      (tx) => {
+        imageSet(tx, { wrapMargin: clamped }, { at: props.nodeKey });
+      },
+      { merge: false }
+    );
   };
 
   const renderImage = () => {
@@ -822,8 +826,8 @@ function ImageElementView({
 
     const handleDragStart = (event: React.DragEvent<HTMLImageElement>) => {
       if (
-        !startEditorDrag(editor, event.nativeEvent, {
-          node: props.element,
+        !startNativeBlockDrag(editor, event, props.element, {
+          key: props.nodeKey,
         })
       ) {
         // native-override: Cancel browser drag when Plate declines dragging this image node.
@@ -1250,10 +1254,16 @@ function ImageElementView({
         icon: <TextIcon className="size-4" />,
         label: 'Alt text',
         onSave: (nextAlt) => {
-          editor.update((tx) => {
-            tx.history.isolate();
-            imageSet(tx, { alt: nextAlt.trim() || undefined }, { at: path });
-          });
+          editor.update(
+            (tx) => {
+              imageSet(
+                tx,
+                { alt: nextAlt.trim() || undefined },
+                { at: props.nodeKey }
+              );
+            },
+            { merge: false }
+          );
         },
         placeholder: 'Describe the image...',
         value: props.element.alt ?? '',
@@ -1266,12 +1276,9 @@ function ImageElementView({
     >
       <EditorElement
         {...props}
-        attributes={{
-          ...props.attributes,
-          ...(isWrapped
-            ? { 'data-image-wrap': wrap }
-            : { 'data-image-block': '' }),
-        }}
+        {...(isWrapped
+          ? { 'data-image-wrap': wrap }
+          : { 'data-image-block': '' })}
         className={cn('group/selected', isWrapped ? 'py-1' : 'py-2.5')}
         style={wrapStyle}
       >
@@ -1290,10 +1297,12 @@ function ImageElementView({
                 isCropping ? (cropStageWidth ?? displayWidth) : displayWidth
               }
               onResizeEnd={(width) =>
-                editor.update((tx) => {
-                  tx.history.isolate();
-                  imageSet(tx, { width }, { at: path });
-                })
+                editor.update(
+                  (tx) => {
+                    imageSet(tx, { width }, { at: props.nodeKey });
+                  },
+                  { merge: false }
+                )
               }
             >
               <ResizeHandle
@@ -1315,7 +1324,6 @@ function ImageElementView({
             align={isWrapped ? wrap : textAlign}
             className={isWrapped ? 'w-full!' : undefined}
             element={props.element}
-            slots={props.slots}
           >
             {props.children}
           </Caption>

@@ -14,18 +14,18 @@ import {
 
 const makerOptionKeySources = {
   plate: {
-    exportName: 'EDITOR_OPTION_KEYS',
-    file: 'packages/platejs/src/core/editor-options.ts',
+    exportName: 'EditorOptions',
+    file: 'packages/platejs/src/core/editor.ts',
     label: "Plate's headless createEditor",
   },
   plateCore: {
-    exportName: 'EDITOR_OPTION_KEYS',
-    file: 'packages/platejs/src/core/editor-options.ts',
+    exportName: 'EditorOptions',
+    file: 'packages/platejs/src/core/editor.ts',
     label: "Plate's core createEditor",
   },
   plateReact: {
-    exportName: 'EDITOR_OPTION_KEYS',
-    file: 'packages/platejs/src/core/editor-options.ts',
+    exportName: 'EditorOptions',
+    file: 'packages/platejs/src/core/editor.ts',
     label: "Plate's React createEditor or useCreateEditor",
   },
 };
@@ -65,6 +65,19 @@ const findTopLevelConstDeclarator = (ast, name, { requireExport }) =>
         candidate.id?.type === 'Identifier' && candidate.id.name === name
     );
 
+const findTopLevelInterface = (ast, name) =>
+  ast.program.body
+    .map((statement) =>
+      statement.type === 'ExportNamedDeclaration'
+        ? statement.declaration
+        : statement
+    )
+    .find(
+      (declaration) =>
+        declaration?.type === 'TSInterfaceDeclaration' &&
+        declaration.id?.name === name
+    );
+
 const readOptionKeys = (
   repoRoot,
   filePath,
@@ -87,6 +100,14 @@ const readOptionKeys = (
   nextSeen.add(visitKey);
 
   const moduleAst = ast ?? parseSourceModule(resolvedPath);
+  const iface = findTopLevelInterface(moduleAst, exportName);
+  if (iface) {
+    return (iface.body?.body ?? []).flatMap((member) => {
+      if (member.type !== 'TSPropertySignature' || member.computed) return [];
+      const key = getPropertyName(member.key);
+      return key ? [key] : [];
+    });
+  }
   const declarator = findTopLevelConstDeclarator(moduleAst, exportName, {
     requireExport,
   });

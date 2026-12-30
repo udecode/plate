@@ -1063,26 +1063,6 @@ export const serializeXmlTree = (
 ): string =>
   `${document.declaration ?? (includeDeclaration ? XML_DECLARATION : '')}${serializeXmlElement(document.root)}`;
 
-const serializeCanonical = (element: XmlElement): string => {
-  const attrs = element.attributes
-    .filter((a) => a.prefix !== 'xmlns' && a.name !== 'xmlns')
-    .map((a) => `${a.uri}:${a.local}=${a.value}`)
-    .sort()
-    .join(',');
-  return `<${element.uri}:${element.local}[${attrs}]>${xmlChildElements(element).map(serializeCanonical).join('')}</>`;
-};
-
-export const xmlSubsetSignature = (
-  parent: XmlElement | undefined,
-  excludedLocals: ReadonlySet<string>
-): string =>
-  parent
-    ? xmlChildElements(parent)
-        .filter((c) => !excludedLocals.has(c.local))
-        .map(serializeCanonical)
-        .join('')
-    : '';
-
 export const relIdAttr = (node: XmlElement): string | undefined =>
   xmlGetAttribute(node, 'id', RELATIONSHIPS_NAMESPACE) ??
   xmlGetAttribute(node, 'id', STRICT_RELATIONSHIPS_NAMESPACE) ??

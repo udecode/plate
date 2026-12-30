@@ -1,4 +1,3 @@
-import { sameValue } from '../core';
 import type {
   WorkspaceAliasResolution,
   WorkspaceGraphEdge,
@@ -19,19 +18,18 @@ import {
   type WorkspaceLinkRef,
   evaluateShapeFilter,
 } from './types';
+import { sameValue } from './value-utils.internal';
 
-function linkSource(from: DocId, ref: WorkspaceLinkRef) {
-  return {
-    ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
-    from,
-    kind: ref.kind,
-    ...(ref.label !== undefined ? { label: ref.label } : {}),
-    ...(ref.root !== undefined ? { root: ref.root } : {}),
-    ...(ref.sourceBlockId !== undefined
-      ? { sourceBlockId: ref.sourceBlockId }
-      : {}),
-  };
-}
+const linkSource = (from: DocId, ref: WorkspaceLinkRef) => ({
+  ...(ref.blockId !== undefined ? { blockId: ref.blockId } : {}),
+  from,
+  kind: ref.kind,
+  ...(ref.label !== undefined ? { label: ref.label } : {}),
+  ...(ref.root !== undefined ? { root: ref.root } : {}),
+  ...(ref.sourceBlockId !== undefined
+    ? { sourceBlockId: ref.sourceBlockId }
+    : {}),
+});
 
 export function matchesShapeFilter(
   summary: DocSummary,
@@ -51,37 +49,47 @@ export function matchesShapeFilter(
       filter.filters.some((f) => matchesShapeFilter(summary, f))
     );
   }
-  if (filter.op === 'not') {
-    return !matchesShapeFilter(summary, filter.filter);
-  }
+  if (filter.op === 'not') return !matchesShapeFilter(summary, filter.filter);
   if ('field' in filter && filter.field === 'collection') {
     const val = summary.collection;
-    if (filter.op === 'exists') {
-      const present = val !== undefined && val !== null;
-      return filter.value === false ? !present : present;
+    switch (filter.op) {
+      case 'exists': {
+        const present = val !== undefined && val !== null;
+        return filter.value === false ? !present : present;
+      }
+      case 'eq': {
+        return val === filter.value;
+      }
+      case 'neq': {
+        return val !== filter.value;
+      }
+      case 'in': {
+        return Array.isArray(filter.values) && filter.values.includes(val);
+      }
+      case 'contains': {
+        return (
+          typeof val === 'string' &&
+          typeof filter.value === 'string' &&
+          val.includes(filter.value)
+        );
+      }
+      default: {
+        return false;
+      }
     }
-    if (filter.op === 'eq') return val === filter.value;
-    if (filter.op === 'neq') return val !== filter.value;
-    if (filter.op === 'in') {
-      return Array.isArray(filter.values) && filter.values.includes(val);
-    }
-    if (filter.op === 'contains') {
-      return (
-        typeof val === 'string' &&
-        typeof filter.value === 'string' &&
-        val.includes(filter.value)
-      );
-    }
-    return false;
   }
   return evaluateShapeFilter(summary, filter);
 }
 
 export function listWorkspaceSummaries(
   summaries: ReadonlyMap<DocId, DocSummary>,
-  store: WorkspaceStore
+  store: WorkspaceStore,
+  resolveSummary?: (id: DocId) => DocSummary | null
 ): readonly DocSummary[] {
-  const byId = new Map<DocId, DocSummary>(summaries);
+  const byId = new Map<DocId, DocSummary>();
+  for (const [id, summary] of summaries) {
+    byId.set(id, resolveSummary?.(id) ?? summary);
+  }
   for (const entry of store.listDocuments()) {
     const id = entry.id as DocId;
     if (!byId.has(id)) {
@@ -145,16 +153,13 @@ export function createShapeSubscription(
   };
 
   ctx.shapeNotifiers.add(refresh);
-
-  const transportUnsub = ctx.transport?.subscribeShape?.(spec, () => {
-    refresh();
-  });
+  const transportUnsub = ctx.transport?.subscribeShape?.(spec, refresh);
   let releaseTransport: (() => void) | undefined;
   if (transportUnsub) {
-    let transportReleased = false;
+    let released = false;
     const release = () => {
-      if (transportReleased) return;
-      transportReleased = true;
+      if (released) return;
+      released = true;
       ctx.shapeTransportUnsubs.delete(release);
       transportUnsub();
     };
@@ -187,9 +192,11 @@ export function createShapeSubscription(
 }
 
 export function createWorkspaceGraph(
-  summaries: ReadonlyMap<DocId, DocSummary>
+  summaries: ReadonlyMap<DocId, DocSummary>,
+  syncDirty?: () => void
 ): WorkspaceGraphReader {
   const resolveAliasTarget = (target: string): WorkspaceAliasResolution => {
+    syncDirty?.();
     const norm = target.trim().toLowerCase();
     if (!norm) return { status: 'unresolved' };
     const matches: DocId[] = [];
@@ -204,33 +211,24 @@ export function createWorkspaceGraph(
     }
     if (matches.length === 0) return { status: 'unresolved' };
     if (matches.length === 1) return { id: matches[0], status: 'resolved' };
-    return {
-      ids: matches as [DocId, DocId, ...DocId[]],
-      status: 'ambiguous',
-    };
+    return { ids: matches as [DocId, DocId, ...DocId[]], status: 'ambiguous' };
   };
 
   const getOutgoingEdges = (
     id: DocId,
     kind?: WorkspaceLinkKind
   ): WorkspaceGraphEdge[] => {
-    const sum = summaries.get(id);
-    if (!sum?.links) return [];
+    syncDirty?.();
     const out: WorkspaceGraphEdge[] = [];
-    for (const ref of sum.links) {
+    for (const ref of summaries.get(id)?.links ?? []) {
       if (kind && ref.kind !== kind) continue;
       let targetId: DocId | null = null;
-      if (ref.resolved) {
-        ({ targetId } = ref);
-      } else {
+      if (ref.resolved) ({ targetId } = ref);
+      else {
         const res = resolveAliasTarget(ref.unresolvedTarget);
         if (res.status === 'resolved') targetId = res.id;
       }
-      if (!targetId) continue;
-      out.push({
-        ...linkSource(id, ref),
-        to: targetId,
-      });
+      if (targetId) out.push({ ...linkSource(id, ref), to: targetId });
     }
     return out;
   };
@@ -239,6 +237,7 @@ export function createWorkspaceGraph(
     id: DocId,
     kind?: WorkspaceLinkKind
   ): WorkspaceGraphEdge[] => {
+    syncDirty?.();
     const out: WorkspaceGraphEdge[] = [];
     for (const fromId of summaries.keys()) {
       for (const edge of getOutgoingEdges(fromId, kind)) {
@@ -248,77 +247,73 @@ export function createWorkspaceGraph(
     return out;
   };
 
-  const hasPath = (
+  const traverse = (
     start: DocId,
-    target: DocId,
-    opts?: Readonly<{ kind?: WorkspaceLinkKind; maxDepth?: number }>
+    opts: Readonly<{
+      direction?: 'incoming' | 'outgoing';
+      kind?: WorkspaceLinkKind;
+      maxDepth?: number;
+    }>,
+    visit: (
+      nextId: DocId,
+      edge: WorkspaceGraphEdge,
+      depth: number,
+      cycle: boolean
+    ) => boolean
   ): boolean => {
-    const maxDepth = opts?.maxDepth ?? 64;
-    const visited = new Set([start]);
+    const incoming = opts.direction === 'incoming';
+    const maxDepth = opts.maxDepth ?? 64;
+    const visited = new Set<DocId>([start]);
     const queue = [{ depth: 0, id: start }];
     for (const { depth, id } of queue) {
       if (depth >= maxDepth) continue;
-      for (const edge of getOutgoingEdges(id, opts?.kind)) {
-        if (edge.to === target) return true;
-        if (visited.has(edge.to)) continue;
-        visited.add(edge.to);
-        queue.push({ depth: depth + 1, id: edge.to });
+      const edges = incoming
+        ? getBacklinkEdges(id, opts.kind)
+        : getOutgoingEdges(id, opts.kind);
+      for (const edge of edges) {
+        const nextId = incoming ? edge.from : edge.to;
+        const cycle = visited.has(nextId);
+        if (visit(nextId, edge, depth + 1, cycle)) return true;
+        if (!cycle) {
+          visited.add(nextId);
+          queue.push({ depth: depth + 1, id: nextId });
+        }
       }
     }
     return false;
   };
+
+  const hasPath = (
+    start: DocId,
+    target: DocId,
+    opts?: Readonly<{ kind?: WorkspaceLinkKind; maxDepth?: number }>
+  ): boolean => traverse(start, opts ?? {}, (nextId) => nextId === target);
 
   return {
     backlinks: (id, opts) => getBacklinkEdges(id, opts?.kind),
     hasCycle: (fromId, opts) => hasPath(fromId, fromId, opts),
     outgoing: (id, opts) => getOutgoingEdges(id, opts?.kind),
     reachable: (fromId, opts) => {
-      const direction = opts?.direction ?? 'outgoing';
-      const maxDepth = opts?.maxDepth ?? 64;
-      const visited = new Set<DocId>([fromId]);
       const result: WorkspaceReachableNode[] = [];
-      const queue: Array<{ depth: number; id: DocId }> = [
-        { depth: 0, id: fromId },
-      ];
-      for (const cur of queue) {
-        if (cur.depth >= maxDepth) continue;
-        const edges =
-          direction === 'incoming'
-            ? getBacklinkEdges(cur.id, opts?.kind)
-            : getOutgoingEdges(cur.id, opts?.kind);
-        for (const edge of edges) {
-          const nextId = direction === 'incoming' ? edge.from : edge.to;
-          const isCycle = visited.has(nextId);
-          result.push({
-            cycle: isCycle,
-            depth: cur.depth + 1,
-            id: nextId,
-            via: edge.kind,
-          });
-          if (!isCycle) {
-            visited.add(nextId);
-            queue.push({ depth: cur.depth + 1, id: nextId });
-          }
-        }
-      }
+      traverse(fromId, opts ?? {}, (id, edge, depth, cycle) => {
+        result.push({ cycle, depth, id, via: edge.kind });
+        return false;
+      });
       return result;
     },
     resolveAlias: resolveAliasTarget,
     unresolved: (fromId) => {
+      syncDirty?.();
       const out: WorkspaceUnresolvedLink[] = [];
-      const ids = fromId ? [fromId] : [...summaries.keys()];
-      for (const id of ids) {
-        const sum = summaries.get(id);
-        if (!sum?.links) continue;
-        for (const ref of sum.links) {
-          if (ref.resolved) continue;
-          if (resolveAliasTarget(ref.unresolvedTarget).status === 'resolved') {
+      for (const id of fromId ? [fromId] : [...summaries.keys()]) {
+        for (const ref of summaries.get(id)?.links ?? []) {
+          if (
+            ref.resolved ||
+            resolveAliasTarget(ref.unresolvedTarget).status === 'resolved'
+          ) {
             continue;
           }
-          out.push({
-            ...linkSource(id, ref),
-            target: ref.unresolvedTarget,
-          });
+          out.push({ ...linkSource(id, ref), target: ref.unresolvedTarget });
         }
       }
       return out;

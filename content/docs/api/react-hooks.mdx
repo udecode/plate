@@ -35,7 +35,7 @@ from your tables:
 
 ```tsx
 import { useState } from "react";
-import { type DocumentValue, type Plugin, valueGet } from "platejs";
+import { type DocumentJSON, type Plugin, valueOf } from "platejs";
 import {
   type CommentAnchors,
   type CommentThread,
@@ -46,7 +46,7 @@ import { useCreateEditor } from "platejs/react";
 
 type SavedDocument = {
   commentAnchors: CommentAnchors;
-  document: DocumentValue;
+  document: DocumentJSON;
 };
 
 export function useSwitchableUserEditor(params: {
@@ -76,7 +76,7 @@ export function useSwitchableUserEditor(params: {
   const switchUser = (nextUserId: string) => {
     setSnapshot({
       commentAnchors: commentsAnchors(editor),
-      document: valueGet(editor),
+      document: valueOf(editor),
     });
     setUserId(nextUserId);
   };
@@ -104,29 +104,10 @@ the caret, or the `EditorRoot`'s own root editor while nothing is selected.
 Get the active editor from the nearest `EditorRoot` or
 `Plate`, or return `null` when rendered outside every provider.
 
-#### `useEditableRef(): React.RefObject<HTMLElement | null>`
-
-Get the ref object attached to the selected view's `PlateView` host element.
-Its `current` value is `null` before mount or outside a mounted view.
-
-#### `useEditorContainerRef(): React.RefObject<HTMLDivElement | null>`
-
-Get the ref object attached to the selected editor's container element. Its
-`current` value is `null` before mount or outside a provider.
-
-#### `useEditorComposing(): boolean`
-
-Get whether the editor is currently handling a composition session.
-
 #### `useEditorFocused(): boolean`
 
 Get whether the editor is focused. Use this for toolbar UI, not for
 every rendered node in a large document.
-
-#### `useFocusedLast(): boolean`
-
-Subscribe to whether this editor was the last focused editor in its owning
-document, including focus inside its toolbar chrome.
 
 #### `useEditorReadOnly(): boolean`
 
@@ -141,12 +122,13 @@ an explicit editor instance. The selector runs inside a read callback (`editor.r
 UI does not need to open a read boundary by hand.
 
 ```typescript
-import { marksGet } from "platejs";
+import { marksAt, rangeOf, selectionOf } from "platejs";
 import { useEditorSelector } from "platejs/react";
 
 export function useIsBold() {
   return useEditorSelector((current) => {
-    return marksGet(current)?.bold === true;
+    const range = rangeOf(selectionOf(current));
+    return range ? marksAt(current.state, range.focus).bold === true : false;
   });
 }
 ```
@@ -156,15 +138,14 @@ readers, or app chrome that receives an editor directly or renders outside that
 editor's `EditorRoot` provider:
 
 ```typescript
-import { childrenGet } from "platejs";
-import { useEditorSelector, useRootEditor } from "platejs/react";
+import { valueOf } from "platejs";
+import { useEditor, useEditorSelector } from "platejs/react";
 
 export function useHeaderCount() {
-  const rootEditor = useRootEditor("header");
+  const editor = useEditor();
   return useEditorSelector(
-    rootEditor,
-    (current) => childrenGet(current).length,
-    { dependsOn: "document" }
+    (current) => valueOf(current).roots?.header?.length ?? 0,
+    { dependsOn: "document", editor }
   );
 }
 ```
@@ -174,14 +155,18 @@ only when a value inside it changes, as
 [Selector results](/docs/api/react-hooks#selector-results) describes.
 
 ```typescript
-import { marksGet } from "platejs";
+import { marksAt, rangeOf, selectionOf } from "platejs";
 import { useEditorSelector } from "platejs/react";
 
 export function useActiveMarks() {
-  return useEditorSelector((current) => ({
-    bold: marksGet(current)?.bold === true,
-    italic: marksGet(current)?.italic === true,
-  }));
+  return useEditorSelector((current) => {
+    const range = rangeOf(selectionOf(current));
+    const marks = range ? marksAt(current.state, range.focus) : {};
+    return {
+      bold: marks.bold === true,
+      italic: marks.italic === true,
+    };
+  });
 }
 ```
 
@@ -191,29 +176,29 @@ non-empty tuple of:
 - commit change kinds (`"document"`, `"text"`, `"structure"`, `"properties"`,
   `"replace"`, `"root-order"`, `"selection"`, `"marks"`, `"state"`,
   `"snapshot"`),
-- `defineStateField` descriptors,
-- live node-key descriptors (`{ nodeKey, kind? }` / `{ nodeKeys, kind? }`),
+- `pluginStoreFacet` descriptors,
+- live node-key descriptors (`{ useNodeKey, kind? }` / `{ nodeKeys, kind? }`),
 - view-state tokens (`"authored"`, `"composing"`, `"focused"`, `"readOnly"`, or
   `"view"` for every view-state bucket).
 
 Omitted `kind` on a node-key descriptor watches `'node'`, `'path'`, and
-`'presence'`. Passing a nullish `nodeKey` or an empty/nullish `nodeKeys` fails
+`'presence'`. Passing a nullish `useNodeKey` or an empty/nullish `nodeKeys` fails
 open and updates on every commit. Passing an empty array (`dependsOn: []`) or an
 invalid entry throws `TypeError` synchronously during render.
 
 ```typescript
-import { selectionGet } from "platejs";
+import { selectionOf } from "platejs";
 import { useEditorSelector } from "platejs/react";
 
 export function useSelectionAndReadOnly() {
   // Include "document" when reading selection because a block
   // selection's end offset follows the selected block's text length.
-  const selection = useEditorSelector((current) => selectionGet(current), {
+  const selection = useEditorSelector((current) => selectionOf(current), {
     dependsOn: ["selection", "document"],
   });
 
-  const readOnly = useEditorSelector((current) => current.state.readOnly, {
-    dependsOn: "readOnly",
+  const readOnly = useEditorSelector((current) => current.readOnly, {
+    dependsOn: "configuration",
   });
 
   return { readOnly, selection };
@@ -226,52 +211,56 @@ component props without a dependency list. Prefer the
 rendering editor content.
 
 ```typescript
-import { textString } from "platejs";
+import { span, textOf } from "platejs";
 import { useEditorSelector } from "platejs/react";
 
 export function useHasMatchingText(query: string) {
   return useEditorSelector((current) =>
-    textString(current, []).includes(query)
+    textOf(current, span(0, current.doc.size())).includes(query)
   );
 }
 ```
 
-#### `useStateFieldValue<T>(field, options?): T`
+#### `usePluginStore<P>(plugin, key | selector): T`
 
-Subscribe to one `defineStateField` value.
+Subscribe to one `pluginStoreFacet` value.
 
 ```tsx
-import { defineStateField } from "platejs";
-import { useStateFieldValue } from "platejs/react";
+import { definePlugin, pluginStoreFacet, provide } from "platejs";
+import { usePluginStore } from "platejs/react";
 
-const documentTitle = defineStateField({
+const DocumentTitlePlugin = definePlugin({
   key: "document.title",
-  initial: () => "Untitled",
+  build: () => [
+    provide(pluginStoreFacet, {
+      key: "document.title",
+      initialState: (): { title: string } => ({ title: "Untitled" }),
+    }),
+  ],
 });
 
 export function useDocumentTitle() {
-  return useStateFieldValue(documentTitle);
+  return usePluginStore(DocumentTitlePlugin, "title");
 }
 ```
 
-The hook re-evaluates when that field key appears in `change.dirtyStateKeys`
-or when `change.changed.hasAny("configuration")` is true (for example when the
-owning plugin is uninstalled or reinstalled), and re-renders only when the value
-changes. Use it for document title, page settings, spellcheck, and other
-document meta controls.
+The hook re-evaluates when that store changes and re-renders only when the
+selected value changes. Use it for document title, page settings, spellcheck,
+and other document meta controls.
 
-#### `useSetStateField<T>(field): (value, policy?) => void`
+#### `getPluginStore(editor, plugin)`
 
-Create a setter for one `defineStateField` value.
+Read or update one `pluginStoreFacet` store outside React selectors.
 
 ```tsx
-import { useSetStateField } from "platejs/react";
+import { getPluginStore } from "platejs";
+import { useEditor } from "platejs/react";
 
 export function useRenameDocument() {
-  const setTitle = useSetStateField(documentTitle);
+  const editor = useEditor();
 
   return () =>
-    setTitle("Q3 Launch Brief", { history: "new-batch", tags: "title-input" });
+    getPluginStore(editor, DocumentTitlePlugin).set("title", "Q3 Launch Brief");
 }
 ```
 
@@ -288,16 +277,13 @@ callback on the active editor or an explicit editor passed as the first
 argument.
 
 ```tsx
+import { getPluginStore } from "platejs";
 import { AIPlugin } from "platejs/ai/react";
 import { usePluginStore } from "platejs/react";
 
 export function useAIStatus() {
   const status = usePluginStore(AIPlugin, "status");
-  const mode = usePluginStore(
-    editor,
-    AIPlugin,
-    (pluginState: { mode?: string }) => pluginState.mode
-  );
+  const mode = getPluginStore(editor, AIPlugin).get("mode");
 
   return { mode, status };
 }
@@ -315,16 +301,19 @@ from `useEditor()` when UI rendered outside `EditorRoot` must share that
 `EditorRoot`'s view state. Writes in another view do not run this selector.
 
 ```tsx
-import { DetailsPlugin } from "platejs";
+import { DetailsPlugin, getPluginViewStore } from "platejs";
 import { FormatPainterPlugin, useViewStore } from "platejs/react";
 
 export function useViewFlags(key: string) {
   const open = useViewStore(
     DetailsPlugin,
-    (viewState: { openKeys: Set<string> }) => viewState.openKeys.has(key)
+    (viewState) =>
+      viewState.openKeys instanceof Set && viewState.openKeys.has(key)
   );
   const armed = useViewStore(FormatPainterPlugin, "armed");
-  const explicitArmed = useViewStore(editor, FormatPainterPlugin, "armed");
+  const explicitArmed = getPluginViewStore(editor, FormatPainterPlugin).get(
+    "armed"
+  );
 
   return { armed, explicitArmed, open };
 }
@@ -338,9 +327,12 @@ Pass `options.equalityFn` with a selector callback to replace the default
 Read a shared property value across the blocks in the current selection
 fragment, re-evaluating on selection and document commits.
 
-#### `useEditorHistory(options?): EditorHistoryController`
+#### `useEditorHistory(options?): EditorHistoryState`
 
-Create undo/redo commands and keyboard handling.
+Subscribe to the active editor's undo and redo availability (`canUndo`,
+`canRedo`) and command callbacks (`undo()`, `redo()`). When the editor's
+history is attached to a `HistoryCoordinator`, `useEditorHistory` follows that
+coordinator's timeline automatically.
 
 ```tsx
 import { useEditorHistory } from "platejs/react";
@@ -349,157 +341,87 @@ export function UndoButton() {
   const history = useEditorHistory();
 
   return (
-    <button
-      aria-busy={history.pending !== null}
-      disabled={!history.canUndo}
-      onClick={history.undo}
-    >
+    <button disabled={!history.canUndo} onClick={history.undo}>
       Undo
     </button>
   );
 }
 ```
 
-Pass `options.root` to bind history controls to one root in the current
-provider. Pass `options.editor` to use an existing command view, including
-outside a Plate provider; omit `root` with an explicit editor. Explicit controls
-read the view's current read-only permission and restore focus to that exact
-view. Pass `focusPolicy: 'preserve'` when undo/redo is controlled from external
-UI and DOM focus should stay outside the editor.
+Pass `options.editor` to bind toolbar controls to an explicit `Editor`
+instance, including outside a Plate provider. Read `history.canUndo` and
+`history.canRedo` independently for button disabled states, and call
+`history.undo()` or `history.redo()` to trigger a replay turn.
 
-With `options.root`, the controls follow the view that `useRootEditor` follows
-for that root, and `history.undo()` and `history.redo()` run in that view
-wherever DOM focus is. Each reads its root and that root's view when it runs.
-While no `PlateView` shows that root, they are off and do nothing.
-
-Without `options.editor` and `options.root`, the controls follow the change
-their next undo or redo takes back. History is document-wide, so an undo takes
-back the document's latest change in whichever root that change is, through the
-writable `PlateView` the user used most recently. `canUndo` and `canRedo`
-each answer for their own direction, so undo can be on while redo is off
-because its change edits a root no `PlateView` shows.
-`canUndo(editor)` and `hasRedo()` read the whole document's
-history, so they tell an empty history from a change the control cannot reach.
-
-A control without `options.editor` and `options.root` is off while no shown,
-writable `PlateView` reaches a root its next undo or redo changes. That
-happens when no `PlateView` shows the root or every one that shows it is
-read-only. While the control is off, its commands do nothing. A content root
-that an element owns, such as a footnote's body, counts through its own
-`PlateView` while one is shown, and otherwise through a root that holds its
-owner, because a windowed page unmounts the body with its owner. The undo and
-redo shortcuts inside an `PlateView` follow the same rule. A control with
-`options.editor` or `options.root` skips the rule and takes back the next change
-wherever it is, as `undo(editor)` does. With `options.editor`, it
-can stay on while no `PlateView` runs that editor, and its commands then do
-nothing. While any control's view is read-only or composes text, `canUndo` and
-`canRedo` are `false`.
-
-Pass `history.onKeyDown` as the `onKeyDown` of a control beside the editor,
-such as a title input, to give it the undo and redo shortcuts. The handler
-consumes a shortcut only when the command ran, and leaves every other key to
-the browser. [Set roots](/docs/roots#set-roots) shows it on a board's focus
-element.
-
-`history.undo()` and `history.redo()` dispatch mounted UI actions and return
-`void`. `history.pending` is `"undo"`, `"redo"`, or `null`; `canUndo` and
-`canRedo` are both `false` while a live-session replay is pending, and
-`canRedo` is `false` while a first write holds the redo. A repeated shortcut
-while a replay is pending is consumed and reports a `busy` result, and so is a
-redo shortcut in the editor while a first write holds the redo.
-
-Use the model service when application code needs the outcome itself. It skips
-the rule above, so it replays a change no view shows. It returns synchronously;
-only a live-session replay returns `pending` with a `settled` promise:
+Use `historyOf(editor)` directly when application code outside React needs the
+underlying `EditorHistory` handle (`canUndo`, `canRedo`, `undo()`, `redo()`):
 
 ```typescript
-import { type Editor, undo } from "platejs";
+import { type Editor, historyOf } from "platejs";
 
-export async function undoAndSettle(editor: Editor) {
-  const result = undo(editor);
-  return result.status === "pending" ? await result.settled : result;
+export function undoOnce(editor: Editor) {
+  return historyOf(editor)?.undo() ?? false;
 }
 ```
 
-Mounted controls deliver every final outcome to the exact initiating editor
-surface. Handle expected outcomes such as `blocked`, `busy`, `empty`,
-`failed`, and `unavailable` on `PlateView`:
+Use `useGlobalHistoryShortcuts` to bind `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`)
+across surrounding chrome and observe replay direction via `onReplay`:
 
 ```tsx
-import { PlateView } from "platejs/react";
-
-declare function showHistoryConflict(direction: string, result: unknown): void;
+import { PlateView, useGlobalHistoryShortcuts } from "platejs/react";
 
 export function HistorySurface() {
-  return (
-    <PlateView
-      onHistoryReplay={({ direction, result }) => {
-        if (result?.status === "blocked") {
-          showHistoryConflict(direction, result);
-        }
-        if (result?.status === "unavailable" && result.reason === "hidden") {
-          console.info(direction, result.reason);
-        }
-      }}
-    />
-  );
+  useGlobalHistoryShortcuts({
+    onReplay: ({ direction }) => {
+      console.info("History replay:", direction);
+    },
+  });
+
+  return <PlateView />;
 }
 ```
 
-When the rule above refuses the undo shortcut or a native history input, the
-outcome is `unavailable` with the `root` that stopped it, `undefined` for the
-primary document. Its reason is `hidden` when no `PlateView` reaches that
-root and `read-only` when only read-only ones do. A refused shortcut stays
-consumed, so the browser's own undo does not run. A click on a control that is
-off runs nothing and reports no outcome.
-
-A `failed` outcome means the replay, its owner or its settlement threw; the editor
-reports that error to its `lifecycleErrorSink`. With no sink, it uses
-`reportError`, or `console.error` where `reportError` does not exist. The mounted runtime restores selection and focus only when the
-initiating surface, focus target, and editor commit remain unchanged through
-settlement. A throw from `onHistoryReplay`, or from that selection and focus
-repair, reaches the same sink with `phase: "observer"`, and the other steps
-still run.
+`useGlobalHistoryShortcuts` skips native text controls (`input`, `textarea`),
+IME composition events, read-only editors, and open modal overlays (unless
+`allowInOverlay: true` is passed). Pass `target` to route shortcuts to a
+custom `GlobalHistoryTarget` (such as a `HistoryCoordinator`).
 
 ## Runtime and root hooks
 
 Use these when one editor owns multiple roots or external chrome.
 
-- `useModelEditor()` returns the complete document editor owned by the nearest
+- `useEditor()` returns the complete document editor owned by the nearest
   `EditorRoot`.
-- `useRootEditor(root)` returns a command-capable editor for one root.
+- `useEditor(root)` returns a command-capable editor for one root.
 - Pair either hook with `useEditorSelector(editor, selector, options?)` to
   subscribe to whole-runtime or single-root derived state.
 
-Prefer `useRootEditor(root)` when UI knows its root. Outside every
+Prefer `useEditor(root)` when UI knows its root. Outside every
 `PlateView`, `useEditor()` already follows the root that holds the caret.
 Inside an `PlateView`, `useEditor()` returns that editing area's editor, so
-select the caret's root from `useModelEditor()` and pass it to `useRootEditor`
+select the caret's root from `useEditor()` and pass it to `useEditor`
 when an inner component must track the global selection root:
 
 ```tsx
-import { selectionRoot, selectionGet } from "platejs";
-import {
-  useEditorSelector,
-  useModelEditor,
-  useRootEditor,
-} from "platejs/react";
+import { ends, rangeOf, selectionOf } from "platejs";
+import { useEditor, useEditorSelector } from "platejs/react";
 
-const model = useModelEditor();
+const editor = useEditor();
 const activeRoot = useEditorSelector(
-  model,
-  (current) => selectionRoot(selectionGet(current)),
-  { dependsOn: "selection" }
+  (current) => {
+    const range = rangeOf(selectionOf(current));
+    return range ? ends(range).root : undefined;
+  },
+  { dependsOn: "selection", editor }
 );
-const editor = useRootEditor(activeRoot);
 ```
 
-#### `useModelEditor(): Editor`
+#### `useEditor(): Editor`
 
 Get the complete document editor owned by the nearest `EditorRoot`. Pass it to
 `useEditorSelector` when UI needs whole-runtime state across roots.
 
-#### `useRootEditor(root?, options?)`
+#### `useEditor(root?, options?)`
 
 Create a command-capable editor for one root under the active `EditorRoot`,
 `EditorRoot`, or `Plate`. Its only type argument is the
@@ -538,8 +460,7 @@ earlier layout effect. An `PlateView` that the render keeps applies its
 own `readOnly` where it sits in the tree. So a class component's
 `getSnapshotBeforeUpdate` placed before it can still write, and a render that
 hides or suspends it applies the lock only once it shows again.
-`setEditorViewing(editor, true)` on the hook's editor and `AuthoredPlugin`'s
-`api.setView` take hold at the call, so call one before that render to refuse
+`editor.readOnly = true` and `authoredSetView(editor, ...)` take hold immediately at the call, so call one before that render to refuse
 those writes too. A preview set while the user composes text takes hold when
 the composition ends.
 
@@ -565,13 +486,13 @@ Its DOM helper calls (`focusEditor`, `toDOMNode`, `getEditableElement`, etc.) ru
 view it edits, even after focus moves to the button:
 
 ```tsx
-import { focusEditor } from "platejs";
-import { useRootEditor } from "platejs/react";
+import { focusEditor } from "platejs/dom";
+import { useEditor } from "platejs/react";
 
 export function EditNoteButton() {
-  const note = useRootEditor("note");
+  const editor = useEditor();
 
-  return <button onClick={() => focusEditor(note)}>Edit note</button>;
+  return <button onClick={() => focusEditor(editor, { root: "note" })}>Edit note</button>;
 }
 ```
 
@@ -581,42 +502,6 @@ another `EditorRoot` holds the caret. A call given a
 DOM node, an event or pointer coordinates runs in the view of the root that
 holds them, when that view belongs to the same `EditorRoot`, as
 [Views](/docs/api/dom#views) describes.
-
-#### `useEditorRootAreas(editor): EditorRootAreas`
-
-Subscribe to the standalone editing areas mounted in `editor`'s presentation.
-It returns `{ isPrimaryForRoot, nestedView, standaloneRoots }`:
-
-- `standaloneRoots` lists the named roots that currently have their own shown
-  standalone editing area in that presentation.
-- `isPrimaryForRoot` is `true` when `editor` is the active shown standalone
-  editing area for its root in that presentation (or when no standalone area is
-  mounted yet), and `false` for nested content-root views or hidden copies.
-- `nestedView(root)` returns the mounted view of a nested content root inside
-  `editor`'s editing area, or `null` when none is mounted there.
-
-#### `useEditorEditableElement(editor, root?): HTMLElement | null`
-
-Subscribe to the mounted editable DOM element for `editor`, or for `root` when
-passed. Returns `null` during server rendering or before the editable mounts.
-
-#### `useEditorRootElement(editor): HTMLElement | null`
-
-Subscribe to the mounted DOM root element for `editor`. Returns `null` during
-server rendering or when no editable host is mounted for `editor`.
-
-#### `useEditorScrollElement(editor): HTMLElement | null`
-
-Subscribe to the registered scroll container element for `editor` (the same
-element returned by `scrollEditor(editor)`).
-
-#### `useEditorScrollElementRef(editor, options?): (element: HTMLElement | null) => void`
-
-Create a ref callback that registers the scroll container element for `editor`,
-such as a scrolling `<main>` ancestor. Every editor of the document reads that
-container from `scrollEditor(editor)`, and virtualized editables follow its
-scroll. Pass `{ fallback: true }` so the registration applies only while no
-other scroll element is registered.
 
 #### `useRootChrome(root?, options?): RootChromeController`
 
@@ -655,10 +540,10 @@ Use these inside rendered editor content or node-local UI.
 Get the current element object inside an element renderer. Pass a plugin
 descriptor to read that plugin's ancestor element with its schema type.
 
-#### `useElementSelected(options?: UseElementSelectedOptions): boolean`
+#### `useNodeSelection(): boolean`
 
 Subscribe to whether the current element, or an explicit element target,
-matches the current selection. Pass `{ at: path }` or `{ at: nodeKey }` to
+matches the current selection. Pass `{ at: path }` or `{ at: useNodeKey }` to
 watch an explicit element.
 
 | Mode | True when |
@@ -675,10 +560,10 @@ inline elements use `text`, so they stay off under a selected parent block.
 Caption or descendant editing UI uses `intersects`.
 
 ```ts
-import type { NodeKey, Path } from "platejs";
+import type { NodeKey, Span } from "platejs";
 
 type UseElementSelectedOptions = {
-  at?: NodeKey | Path | null;
+  at?: NodeKey | Span | null;
   mode?: "intersects" | "collapsed" | "node" | "object" | "text";
 };
 ```
@@ -686,38 +571,33 @@ type UseElementSelectedOptions = {
 #### `useElementSelector<T>(selector, options?): T`
 
 Subscribe to a value derived from the current element inside an element
-renderer. The hook ignores a change to the element's path alone and throws when
-called outside a matching element provider. Pass a plugin descriptor before the
-selector to read that plugin's ancestor element with its exact schema type.
+renderer. The hook throws when called outside a matching element provider.
 
 ```tsx
-import { TableRowPlugin } from "platejs/table";
 import { useElementSelector } from "platejs/react";
 
 export function useTableRowHeight() {
-  return useElementSelector(TableRowPlugin, (node) => node.height);
+  return useElementSelector((node) => node.height);
 }
 ```
 
 Pass `options.equalityFn` to replace the default
 [result comparison](/docs/api/react-hooks#selector-results).
 
-#### `usePath(selector?, options?)`
+#### `useNodeKey()`
 
-Subscribe to the current element's path inside an element renderer, or to a
-value derived from it. It throws outside a rendered element. Use this only for
-UI that displays or derives live path state during render; event handlers can
-call `nodesPath(editor, element)` and return early when it is not mounted.
+Read the current element's live `NodeKey` inside an element renderer. It throws
+outside a rendered element.
 
 ```tsx
-import { usePath } from "platejs/react";
+import { useNodeKey } from "platejs/react";
 
-export function useElementDepth() {
-  return usePath((path) => path.length);
+export function useCurrentElementKey() {
+  return useNodeKey();
 }
 ```
 
-Without a selector, the hook compares paths with `pathEquals`. With one,
+Without a selector, the hook compares paths with `samePoint`. With one,
 it compares results as [Selector results](/docs/api/react-hooks#selector-results)
 describes, and `options.equalityFn` replaces that comparison.
 
@@ -825,8 +705,8 @@ A selector hook runs its selector again when the state it reads changes. When
 the call passes no `equalityFn`, the hook compares the new result with the
 earlier one. When both hold the same contents, it returns the earlier result
 and the component does not render again. So a selector may return an object
-or a list. This applies to `useEditorSelector`, `useStateFieldValue`,
-`useElementSelector`, `usePath` with a selector, `usePluginStore` and
+or a list. This applies to `useEditorSelector`, `usePluginStore`,
+`useElementSelector`, `useNodeKey` with a selector, `usePluginStore` and
 `useViewStore`.
 
 - Lists and plain objects compare by their contents, with `Object.is` for
@@ -850,27 +730,23 @@ value. Use it too when the component must render each time the selector builds
 a new object.
 
 ```typescript
-import { childrenGet } from "platejs";
+import { valueOf } from "platejs";
 import { useEditorSelector } from "platejs/react";
 
 export function useDocumentChildren() {
-  return useEditorSelector((current) => childrenGet(current), {
+  return useEditorSelector((current) => valueOf(current), {
     equalityFn: Object.is,
   });
 }
 ```
 
-To render after every commit, select the commit's version number. Each commit
-increases it by one:
+To render after every commit, select `current.state` directly:
 
 ```typescript
-import { lastCommitGet } from "platejs";
 import { useEditorSelector } from "platejs/react";
 
-export function useCommitVersion() {
-  return useEditorSelector(
-    (current) => lastCommitGet(current)?.version ?? 0
-  );
+export function useLatestEditorState() {
+  return useEditorSelector((current) => current.state);
 }
 ```
 
@@ -881,8 +757,8 @@ Domain-specific hooks ship from their feature React subpaths rather than `platej
 | Hooks | Subpath | Guide |
 | --- | --- | --- |
 | `useEditorAgent`, `useWebMCP` | `platejs/ai/react` | [AI](/docs/ai) |
-| `useAuthoredGroups`, `useActiveAuthored` | `platejs/authored/react` | [Authored Changes](/docs/authored-changes), [Suggestions](/docs/suggestion) |
-| `useSyncApi`, `useSyncStatus`, `useSyncKept` | `platejs/sync/react` | [Sync](/docs/sync) |
+| `useAuthoredChanges`, `useActiveAuthored` | `platejs/authored/react` | [Authored Changes](/docs/authored-changes), [Suggestions](/docs/suggestion) |
+| `useSyncStatus`, `useSyncStatus`, `useSyncKept` | `platejs/sync/react` | [Sync](/docs/sync) |
 | `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, `useCommentThreadIndex` | `platejs/comments/react` | [Comments](/docs/comment) |
 | `useFieldRead` | `platejs/field/react` | [Field](/docs/field) |
 | `useIsLocked`, `useIsOwnLocked` | `platejs/lock/react` | [Block Lock](/docs/lock) |

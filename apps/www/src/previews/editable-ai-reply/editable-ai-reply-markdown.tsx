@@ -2,23 +2,24 @@
 
 import { cn } from 'cn';
 import {
+  blockOf,
   BulletedListRules,
+  definePlugin,
+  HeadingPlugin,
   InsertBreak,
   isElementNode,
-  nodesGet,
-  nodesSet,
-  nodeText,
+  ListPlugin,
+  type NodeJSON,
   override,
+  ParagraphPlugin,
   PLUGINS,
-  provide,
-  selectionGet,
-  slotFacet,
+  setProps,
   TaskListRules,
 } from 'platejs';
 import {
-  definePlugin,
-  ListPlugin,
-  type RenderNodeWrapperProps,
+  EditorElement,
+  type EditorElementProps,
+  nodeView,
   useEditorReadOnly,
   useEditorSelector,
 } from 'platejs/react';
@@ -26,6 +27,9 @@ import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export type MarkdownProjectionContextValue = Readonly<{
   pulsedIds: ReadonlySet<string>;
@@ -36,7 +40,7 @@ export const MarkdownProjectionContext =
     pulsedIds: new Set(),
   });
 
-type ProjectionWrapperProps = RenderNodeWrapperProps<typeof ListPlugin>;
+type ProjectionWrapperProps = EditorElementProps;
 
 /**
  * Ensures pressing Enter inside a task item always starts the new trailing
@@ -46,46 +50,25 @@ export const EditableTaskContinuationPlugin = definePlugin({
   key: 'editableReplyTaskContinuation',
   build: () => [
     override(InsertBreak, ({ next, tx }) => {
-      const beforeSel = tx.selection();
-      const beforeBlockPath =
-        beforeSel?.kind === 'text' ? beforeSel.focus.path.slice(0, -1) : null;
-      const beforeNode = beforeBlockPath
-        ? nodesGet(tx, beforeBlockPath, beforeSel?.root)?.[0]
-        : null;
-      const wasTask =
-        Boolean(beforeNode) &&
-        isElementNode(beforeNode) &&
-        beforeNode.listType === 'task';
+      const beforeBlock = blockOf(tx);
+      const wasTask = beforeBlock?.node.listType === 'task';
 
       const result = next();
 
-      if (!wasTask) return result;
+      if (!wasTask || !beforeBlock) return result;
 
-      const afterSel = tx.selection();
-      const afterBlockPath =
-        afterSel?.kind === 'text' ? afterSel.focus.path.slice(0, -1) : null;
+      const afterBlock = blockOf(tx);
+      if (!afterBlock || afterBlock.key === beforeBlock.key) return result;
 
-      if (!afterBlockPath || !beforeBlockPath) return result;
-
-      const movedToNewBlock =
-        afterBlockPath.length !== beforeBlockPath.length ||
-        afterBlockPath.some((seg, idx) => seg !== beforeBlockPath[idx]);
-
-      if (!movedToNewBlock) return result;
-
-      const afterNode = nodesGet(tx, afterBlockPath, afterSel?.root)?.[0];
       if (
-        afterNode &&
-        isElementNode(afterNode) &&
-        afterNode.listType === 'task' &&
-        (afterNode.checked === true ||
-          afterNode.listStyle !== 'no-strikethrough')
+        afterBlock.node.listType === 'task' &&
+        (afterBlock.node.checked === true ||
+          afterBlock.node.listStyle !== 'no-strikethrough')
       ) {
-        nodesSet(
-          tx,
-          { checked: false, listStyle: 'no-strikethrough' },
-          { at: afterBlockPath, root: afterSel?.root }
-        );
+        setProps(tx, afterBlock.key, {
+          checked: false,
+          listStyle: 'no-strikethrough',
+        });
       }
 
       return result;
@@ -97,13 +80,7 @@ function useIsActiveElement(elementId: string | undefined): boolean {
   return useEditorSelector(
     (editor) => {
       if (!elementId) return false;
-      const sel = selectionGet(editor);
-      if (sel?.kind !== 'text') return false;
-      const blockPath = sel.focus.path.slice(0, 1);
-      const entry = nodesGet(editor, blockPath, sel.root);
-      const node = entry?.[0];
-
-      return isElementNode(node) && node.id === elementId;
+      return blockOf(editor)?.node.id === elementId;
     },
     { equalityFn: Object.is }
   );
@@ -161,9 +138,9 @@ function MarkdownTaskRow(props: ProjectionWrapperProps) {
       : 'Check option';
 
   const handleToggle = () => {
-    if (readOnly || props.editor.state.readOnly) return;
-    props.editor.update({ history: 'new-batch' }, (tx) => {
-      nodesSet(tx, { checked: !checked }, { at: props.element });
+    if (readOnly || props.editor.readOnly) return;
+    props.editor.update((tx) => {
+      setProps(tx, props.nodeKey, { checked: !checked });
     });
   };
 
@@ -278,39 +255,27 @@ function MarkdownParagraphRow(props: ProjectionWrapperProps) {
   );
 }
 
-const MarkdownProjectionWrapper = (props: ProjectionWrapperProps) => {
-  if (props.element.type === 'heading') {
-    return function MarkdownHeadingProjection(
-      innerProps: ProjectionWrapperProps
-    ) {
-      return <MarkdownHeadingRow {...innerProps} />;
-    };
-  }
+function MarkdownHeadingNodeView(props: EditorElementProps) {
+  return (
+    <EditorElement {...props}>
+      <MarkdownHeadingRow {...props} />
+    </EditorElement>
+  );
+}
 
-  if (props.element.listType === 'task') {
-    return function MarkdownTaskProjection(innerProps: ProjectionWrapperProps) {
-      return <MarkdownTaskRow {...innerProps} />;
-    };
-  }
-
-  if (props.element.listType === 'bulleted') {
-    return function MarkdownBulletedProjection(
-      innerProps: ProjectionWrapperProps
-    ) {
-      return <MarkdownBulletedRow {...innerProps} />;
-    };
-  }
-
-  if (props.element.type === 'paragraph') {
-    return function MarkdownParagraphProjection(
-      innerProps: ProjectionWrapperProps
-    ) {
-      return <MarkdownParagraphRow {...innerProps} />;
-    };
-  }
-
-  return undefined;
-};
+function MarkdownParagraphNodeView(props: EditorElementProps) {
+  return (
+    <EditorElement {...props}>
+      {props.element.listType === 'task' ? (
+        <MarkdownTaskRow {...props} />
+      ) : props.element.listType === 'bulleted' ? (
+        <MarkdownBulletedRow {...props} />
+      ) : (
+        <MarkdownParagraphRow {...props} />
+      )}
+    </EditorElement>
+  );
+}
 
 /**
  * Left-pane Plate plugin kit: ordinary structured task & heading AST rendered
@@ -329,11 +294,8 @@ export const EditableAiReplyMarkdownKit = [
     targetPlugins: [PLUGINS.paragraph, PLUGINS.heading],
   }),
   EditableTaskContinuationPlugin,
-  provide(slotFacet, {
-    component: MarkdownProjectionWrapper,
-    name: 'wrapNodeChildren',
-    pluginKey: ListPlugin.key,
-  }),
+  nodeView({ component: MarkdownHeadingNodeView, type: HeadingPlugin.key }),
+  nodeView({ component: MarkdownParagraphNodeView, type: ParagraphPlugin.key }),
 ] as const;
 
 /** Right-pane Plate plugin kit: shares the exact structured AST without left wrappers. */

@@ -1,4 +1,4 @@
-import { ParagraphPlugin, createEditor } from 'platejs';
+import { createEditor, type Json, ParagraphPlugin } from 'platejs';
 import { EditorStatic } from 'platejs/static';
 
 import {
@@ -31,7 +31,7 @@ export default function LiveBlockStaticProofPage() {
         {
           children: [{ text: '' }],
           id: 'rsc-pricing',
-          spec: pricing,
+          spec: JSON.parse(JSON.stringify(pricing)) as Json,
           stateMode: 'document',
           stateVersion: 1,
           title: pricing.title ?? 'Pricing calculator',
@@ -40,7 +40,7 @@ export default function LiveBlockStaticProofPage() {
         {
           children: [{ text: '' }],
           id: 'rsc-tracker',
-          spec: tracker,
+          spec: JSON.parse(JSON.stringify(tracker)) as Json,
           stateMode: 'document',
           stateVersion: 1,
           title: tracker.title ?? 'Launch checklist',

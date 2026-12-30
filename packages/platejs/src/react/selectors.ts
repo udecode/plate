@@ -1,401 +1,330 @@
 import {
-  type RefObject,
   useCallback,
   useContext,
-  useMemo,
+  useEffect,
   useRef,
+  useState,
+  useSyncExternalStore,
 } from 'react';
 
+import { type Editor, historyOf } from '../core/editor';
+import type { EditorHistory } from '../core/history';
+import type { PluginHandle } from '../core/plugin';
+import { elementOf, hasEdits, rangeOf } from '../core/read';
+import { createSignal } from '../core/signal';
 import {
-  type Commit,
-  type Editor as CoreEditor,
-  HistoryReplayPort,
-  isEditorViewing,
-  type NodeKey,
-  sameValue,
-} from '../core';
-import { getEditorHistoryCoordinator } from '../core/editor';
+  getPluginStore,
+  getPluginViewStore,
+  type PluginRef,
+  type StateStore,
+  type StoreOf,
+  type ViewStoreOf,
+} from '../core/stores';
+import type {
+  CapabilitySlot,
+  EditorState,
+  ElementNode,
+  NodeKey,
+  Receipt,
+} from '../core/types';
+import { isEditorFocused } from '../dom/focus';
 import {
-  getEditorReadOnlyState,
-  getEditorViewingState,
-  subscribeEditorViewState,
-} from '../core/editor-create';
-import { failErr, failType } from '../core/plugin-utils';
-import { countWork } from '../core/ports';
-import { getEditorViewAuthored } from '../core/view-authored-state';
-import {
-  FollowCaretContext,
-  subscribeReactCommits,
-  useEditorPresentation,
+  NodeContext,
+  useEditor,
+  usePlugins,
+  useScope,
+  ViewContext,
 } from './context';
-import { useCaretView, useContextOrControllerEditor } from './controller';
-import {
-  EDITOR_DOM_RUNTIME,
-  isObj,
-  NOOP,
-  subscribeDomRuntime,
-  subscribeOptionalEditor,
-  useIsomorphicLayoutEffect,
-  useLatestRef,
-  useStore,
-} from './dom-state';
-import { EditorReadOnlyContext } from './plate-view-shared';
-import type { Editor } from './types';
 
-/** Dependency hints and equality comparator options for useEditorSelector. */
-export interface UseEditorSelectorOptions<T = any> {
-  readonly dependsOn?: string | readonly unknown[] | object;
-  readonly equalityFn?: (a: T, b: T) => boolean;
-  readonly [key: string]: unknown;
+interface Source {
+  /** Another object after each change to what a selector can read. */
+  readonly snapshot: () => object;
+  readonly subscribe: (
+    listener: (receipt: Receipt | null) => void
+  ) => () => void;
 }
-
-export function useCachedExternalStore<T>(
-  subscribe: (onStoreChange: () => void) => () => void,
-  read: () => T,
-  eq: (a: T, b: T) => boolean = sameValue,
-  scopeKey?: unknown,
-  selectorKey: unknown = read,
-  getStoreStamp?: () => unknown,
-  filtered = false
-): T {
-  'use no memo';
-  const verRef = useRef(0);
-  const notifyRef = useRef<(() => void) | null>(null);
-  const seenInitRef = useRef(false);
-  const committed = useRef<
-    readonly [(() => unknown) | undefined, unknown, unknown, T] | null
-  >(null);
-  const wrappedSub = useCallback(
-    (notify: () => void) => {
-      notifyRef.current = notify;
-      const bump = () => {
-        verRef.current += 1;
-        notify();
-      };
-      const unsub = subscribe(() => {
-        const last = committed.current;
-        if (
-          !seenInitRef.current &&
-          last?.[0] &&
-          Object.is(last[2], last[0]())
-        ) {
-          seenInitRef.current = true;
-          return;
-        }
-        seenInitRef.current = true;
-        bump();
-      });
-      seenInitRef.current = true;
-      const last = committed.current;
-      if (!last?.[0]) verRef.current += 1;
-      else if (!Object.is(last[2], last[0]())) bump();
-      return () => {
-        notifyRef.current = null;
-        unsub();
-      };
+const sources =
+  /*#__PURE__*/
+  new WeakMap<Editor, Source>();
+/** One subscription for all the selectors of an editor. It ends with the editor. */
+function sourceOf(editor: Editor): Source {
+  const known = sources.get(editor);
+  if (known) return known;
+  const { tell, subscribe } = createSignal<[receipt: Receipt | null]>();
+  let stamp: readonly unknown[] = [];
+  const source: Source = {
+    snapshot: () => {
+      const now = [editor.state, editor.plugins, editor.readOnly];
+      if (now.some((value, at) => value !== stamp[at])) stamp = now;
+      return stamp;
     },
-    [subscribe]
-  );
-  // Each selector gets its own cache so a suspended render cannot publish its result.
-  const snapshot = useMemo(() => {
-    let cached: readonly [unknown, T, number] | undefined;
-    return (
-      version: number,
-      stamp: unknown,
-      prevCommit: typeof committed.current
-    ) => {
-      if (cached && cached[2] === version && Object.is(cached[0], stamp)) {
-        return cached[1];
-      }
-      const hasPrev = Boolean(cached || prevCommit?.[1] === scopeKey);
-      const prevVal = cached ? cached[1] : prevCommit?.[3];
-      const next = read();
-      const value =
-        hasPrev && (Object.is(prevVal, next) || eq(prevVal as T, next))
-          ? (prevVal as T)
-          : next;
-      cached = [stamp, value, version];
-      return value;
-    };
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- A new selector or subscription invalidates the snapshot.
-  }, [eq, scopeKey, selectorKey, subscribe]);
-  const stamp = getStoreStamp?.();
-  const value = useStore(wrappedSub, () =>
-    snapshot(
-      verRef.current,
-      filtered ? undefined : getStoreStamp?.(),
-      committed.current
-    )
-  );
-  useIsomorphicLayoutEffect(() => {
-    committed.current = [getStoreStamp, scopeKey, stamp, value];
-    if (getStoreStamp && !Object.is(stamp, getStoreStamp())) {
-      verRef.current += 1;
-      notifyRef.current?.();
-    }
-  });
-  return value;
-}
-
-export const useEditorSub = (editor: CoreEditor | null) =>
-  useCallback(
-    (fn: () => void) => subscribeOptionalEditor(editor, fn),
-    [editor]
-  );
-
-type ParsedDeps = readonly [
-  kinds: readonly string[],
-  all: boolean,
-  keys: readonly unknown[],
-  authored: boolean,
-  dom: boolean,
-  view: boolean,
-  commits: boolean,
-  stateFieldKeys: readonly string[],
-];
-const DEFAULT_DEPS: ParsedDeps = [[], true, [], false, true, true, true, []];
-
-function parseDependsOn(dependsOn: unknown): ParsedDeps {
-  if (dependsOn === undefined) return DEFAULT_DEPS;
-  const items = Array.isArray(dependsOn) ? dependsOn : [dependsOn];
-  if (!items.length) failType('Expected at least one selector dependency.');
-  const kinds: string[] = [];
-  const keys: unknown[] = [];
-  const stateFieldKeys: string[] = [];
-  let [all, authored, dom, view, commits] = [false, false, false, false, false];
-  for (const item of items) {
-    if (typeof item === 'string') {
-      if (item === 'authored') [view, authored, commits] = [true, true, true];
-      else if (item === 'readOnly' || item === 'view') view = true;
-      else if (item === 'focused' || item === 'composing') dom = true;
-      else {
-        kinds.push(item);
-        commits = true;
-      }
-    } else if (isObj(item)) {
-      if ('nodeKey' in item) {
-        if (item.nodeKey == null) failType('Expected a node key.');
-        keys.push(item.nodeKey);
-      } else if ('recordSet' in item) kinds.push('records');
-      else if (
-        !('index' in item) &&
-        typeof item.key === 'string' &&
-        item.key.length > 0 &&
-        typeof (item as { readonly initial?: unknown }).initial === 'function'
-      ) {
-        stateFieldKeys.push(item.key);
-      } else all = true;
-      commits = true;
-    }
-  }
-  return [kinds, all, keys, authored, dom, view, commits, stateFieldKeys];
-}
-
-function commitMatches(
-  c: Commit,
-  [kinds, all, keys, authored, , view, , stateFieldKeys]: ParsedDeps
-): boolean {
-  if (all || c.sessionSwapped) return true;
-  const inv = c.meta?.origin === 'read:invalidate';
-  if (
-    (kinds.includes('document') && c.docChanged) ||
-    (authored &&
-      (inv ||
-        c.docChanged ||
-        c.changed?.hasAny?.('records', 'state', 'configuration', 'replace'))) ||
-    (view &&
-      (inv || c.changed?.hasAny?.('state', 'configuration', 'replace'))) ||
-    (stateFieldKeys.length > 0 &&
-      (inv ||
-        c.changed?.hasAny?.('configuration', 'replace') ||
-        (c.dirtyStateKeys?.length > 0 &&
-          stateFieldKeys.some((k) => c.dirtyStateKeys.includes(k))))) ||
-    (kinds.length && c.changed?.hasAny?.(...kinds))
-  ) {
-    return true;
-  }
-  if (!keys.length) return false;
-  if (c.changed?.hasAny?.('replace', 'structure')) return true;
-  const changedKeys = c.changed?.nodeKeys?.() ?? [];
-  return (
-    (!changedKeys.length && c.docChanged) ||
-    keys.some((nk) => changedKeys.includes(nk as NodeKey))
-  );
-}
-
-function subscribeChannels(
-  editor: CoreEditor,
-  depsRef: RefObject<ParsedDeps>,
-  onStoreChange: () => void
-): () => void {
-  const unsubs: Array<() => void> = [];
-  const cur = depsRef.current;
-  const [, all, keys, , dom, view, commits] = cur;
-  let preview = getEditorViewAuthored(editor)?.preview;
-  const fixed =
-    'options' in editor &&
-    isObj(editor.options) &&
-    Boolean(editor.options.document);
-  if (commits || view) {
-    const sub =
-      all || keys.length
-        ? editor.subscribe
-        : (notify: Parameters<CoreEditor['subscribe']>[0]) =>
-            subscribeReactCommits(
-              editor,
-              JSON.stringify(cur),
-              (c) =>
-                c.meta?.origin === 'read:invalidate' || commitMatches(c, cur),
-              notify
-            );
-    unsubs.push(
-      sub((c) => {
-        const latest = depsRef.current;
-        if (c.meta?.origin === 'read:invalidate') {
-          if (fixed) return;
-          const next = getEditorViewAuthored(editor)?.preview;
-          const changed = preview !== next;
-          preview = next;
-          if (latest[0].includes('document') && changed) {
-            onStoreChange();
-            return;
-          }
-        }
-        if (
-          (latest[6] && commitMatches(c, latest)) ||
-          (latest[5] &&
-            (c.sessionSwapped ||
-              c.meta?.origin === 'read:invalidate' ||
-              c.changed?.hasAny?.('state', 'configuration', 'replace')))
-        ) {
-          onStoreChange();
-        }
-      })
-    );
-  }
-  if (view && !fixed) {
-    unsubs.push(subscribeEditorViewState(editor, onStoreChange));
-  }
-  if (dom) unsubs.push(subscribeDomRuntime(editor, onStoreChange));
-  if (all) {
-    for (const p of [
-      editor.getPort(HistoryReplayPort),
-      getEditorHistoryCoordinator(editor),
-    ]) {
-      const stop = (
-        p as { readonly subscribe?: (fn: () => void) => () => void } | null
-      )?.subscribe?.(onStoreChange);
-      if (stop) unsubs.push(stop);
-    }
-  }
-  return () => unsubs.forEach((fn) => fn());
-}
-
-/** Subscribes to a derived slice of editor state with optional change-kind filtering. */
-export function useEditorSelector<T>(
-  selector: (editor: Editor) => T,
-  depsOrOptions?:
-    | readonly unknown[]
-    | ((a: T, b: T) => boolean)
-    | UseEditorSelectorOptions<T>,
-  maybeOptions?: ((a: T, b: T) => boolean) | UseEditorSelectorOptions<T>
-): T;
-export function useEditorSelector<T>(
-  editor: Editor,
-  selector: (editor: Editor) => T,
-  maybeOptions?: ((a: T, b: T) => boolean) | UseEditorSelectorOptions<T>
-): T;
-export function useEditorSelector<T>(
-  selectorOrEditor: ((editor: Editor) => T) | Editor,
-  depsOrOptionsOrSelector?:
-    | ((editor: Editor) => T)
-    | readonly unknown[]
-    | ((a: T, b: T) => boolean)
-    | UseEditorSelectorOptions<T>,
-  maybeOptions?: ((a: T, b: T) => boolean) | UseEditorSelectorOptions<T>
-): T {
-  const isFn = typeof selectorOrEditor === 'function';
-  const ctxEditor = useContextOrControllerEditor(
-    isFn ? undefined : selectorOrEditor
-  );
-  const target = isFn ? ctxEditor : selectorOrEditor;
-  if (!target) failErr('useEditor() requires an active Plate editor.');
-  const selector = isFn
-    ? selectorOrEditor
-    : (depsOrOptionsOrSelector as (editor: Editor) => T);
-  const opts = isFn ? (maybeOptions ?? depsOrOptionsOrSelector) : maybeOptions;
-  const follow = useContext(FollowCaretContext);
-  const presentation = useEditorPresentation();
-  const caretStore = isFn && follow ? presentation : null;
-  const parsed = parseDependsOn(
-    !Array.isArray(opts) && isObj(opts) ? opts.dependsOn : undefined
-  );
-  const depsRef = useLatestRef(parsed);
-  const subKey = JSON.stringify([
-    ...parsed.slice(0, 2),
-    parsed[2].length > 0,
-    parsed[3],
-    parsed[5],
-    parsed[4],
-    parsed[7],
-  ]);
-  const subscribe = useCallback(
-    (fn: () => void) => subscribeChannels(target, depsRef, fn),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- subKey tracks active channels and depsRef carries latest filters
-    [depsRef, subKey, target]
-  );
-  const getStoreStamp = () => {
-    const ver = target?.state.version ?? 0;
-    if (!parsed[5] && !parsed[4]) return ver;
-    const dom = parsed[4] ? EDITOR_DOM_RUNTIME.get(target) : undefined;
-    return `${ver}:${Number(parsed[5] && getEditorReadOnlyState(target))}:${Number(parsed[5] && getEditorViewingState(target))}:${Number(Boolean(dom?.focused))}:${Number(Boolean(dom?.composing))}`;
-  };
-  const select = useCallback(() => {
-    countWork('selector.visit');
-    return selector(
-      caretStore?.resolveView(
-        target,
-        follow === 'root' ? (target.state.root ?? 'main') : undefined
-      ) ?? target
-    );
-  }, [caretStore, follow, selector, target]);
-
-  return useCachedExternalStore(
     subscribe,
-    select,
-    resolveStoreEquality<T>(Array.isArray(opts) ? undefined : opts),
-    target,
-    select,
-    getStoreStamp,
-    !parsed[1]
-  );
+  };
+  editor.subscribe(tell);
+  editor.onConfigure(() => {
+    stamp = [];
+    tell(null);
+  });
+  sources.set(editor, source);
+  return source;
 }
 
-/** Subscribes to whether the current editor view is read-only. */
-export function useEditorReadOnly(): boolean {
-  const ctxRo = useContext(EditorReadOnlyContext);
-  const editor = useCaretView();
+type Read<S, T> = (from: S) => T;
+type IsEqual<T> = (previous: T, next: T) => boolean;
+/** Keeps the last part that was read, and gives it again while the next one is equal. */
+function createMemory<S, T>() {
+  let last: Readonly<{ from: S; select: Read<S, T>; value: T }> | undefined;
+  return (from: S, select: Read<S, T>, isEqual: IsEqual<T>): T => {
+    if (last && last.from === from && last.select === select) return last.value;
+    const next = select(from);
+    const value = last && isEqual(last.value, next) ? last.value : next;
+    last = { from, select, value };
+    return value;
+  };
+}
+/** Reads a part of something. The component renders again only when that part differs. */
+function usePart<S, T>(
+  subscribe: (notify: () => void) => () => void,
+  snapshot: () => S,
+  select: Read<S, T>,
+  isEqual: IsEqual<T> = Object.is
+): T {
+  const [recall] = useState(createMemory<S, T>);
+  const read = () => recall(snapshot(), select, isEqual);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+/**
+ * What a selector reads: the content of the document, the selection, the marks for the next text, or the plugins with
+ * `readOnly`. A node key stands for that node and all in it, and a slot for state that a plugin keeps with the document.
+ */
+export type Dependency =
+  | 'document'
+  | 'selection'
+  | 'marks'
+  | 'configuration'
+  | NodeKey
+  | CapabilitySlot<unknown>;
+/** Options controlling subscription dependency filtering and equality in `useEditorSelector`. */
+export interface EditorSelectorOptions<T> {
+  /** The editor around this component when omitted. */
+  readonly editor?: Editor | undefined;
+  readonly equalityFn?: IsEqual<T> | undefined;
+  /** Runs the selector only when one of these changes. It runs after every change when omitted. */
+  readonly dependsOn?: Dependency | readonly Dependency[] | undefined;
+}
+function isTouched(receipt: Receipt | null, dependency: Dependency): boolean {
+  if (!receipt) return dependency === 'configuration';
+  const { before, after } = receipt;
+  if (typeof dependency === 'object') {
+    return before.field(dependency) !== after.field(dependency);
+  }
+  if (dependency === 'selection') return before.selection !== after.selection;
+  if (dependency === 'marks') return before.storedMarks !== after.storedMarks;
+  if (dependency === 'configuration' || !hasEdits(receipt)) return false;
+  const valueIn = ({ doc }: EditorState) =>
+    doc.node(dependency as NodeKey)?.value;
+  // A node that did not change is the same object, so this costs one lookup.
+  return dependency === 'document' || valueIn(before) !== valueIn(after);
+}
+/** Reads something from the editor. The component renders again only when the result differs. */
+export function useEditorSelector<T>(
+  select: (editor: Editor) => T,
+  { editor: own, equalityFn, dependsOn }: EditorSelectorOptions<T> = {}
+): T {
+  const editor = useEditor(own);
+  const source = sourceOf(editor);
+  const dependencies = useRef(dependsOn);
+  useEffect(() => {
+    dependencies.current = dependsOn;
+  });
   const subscribe = useCallback(
-    (fn: () => void) => (editor ? subscribeEditorViewState(editor, fn) : NOOP),
-    [editor]
+    (notify: () => void) =>
+      source.subscribe((receipt) => {
+        const { current } = dependencies;
+        const all = current === undefined ? null : [current].flat();
+        if (!all || all.some((each) => isTouched(receipt, each))) {
+          notify();
+        }
+      }),
+    [source]
   );
-  return useStore(subscribe, () =>
-    Boolean(
-      ctxRo ||
-      (editor &&
-        (getEditorReadOnlyState(editor) ||
-          getEditorViewingState(editor) ||
-          editor.state.readOnly ||
-          isEditorViewing(editor)))
-    )
-  );
+  const read = useCallback(() => select(editor), [select, editor]);
+  return usePart(subscribe, source.snapshot, read, equalityFn);
 }
 
-export const resolveStoreEquality = <T>(
-  maybeEq: unknown
-): ((a: T, b: T) => boolean) =>
-  typeof maybeEq === 'function'
-    ? (maybeEq as (a: T, b: T) => boolean)
-    : isObj(maybeEq) && typeof maybeEq.equalityFn === 'function'
-      ? (maybeEq.equalityFn as (a: T, b: T) => boolean)
-      : sameValue;
+/** Whether the editor takes no input here, by itself or because of the view or root around this component. */
+export function useEditorReadOnly(own?: Editor): boolean {
+  const view = useContext(ViewContext);
+  const readOnly = useEditorSelector(isReadOnly, {
+    editor: own,
+    dependsOn: 'configuration',
+  });
+  return readOnly || (!own && !!view?.readOnly);
+}
+const isReadOnly = ({ readOnly }: Editor) => readOnly;
+
+type Select<S, T> = keyof S | ((state: Readonly<S>) => T);
+function useStore<S extends object, T>(
+  store: StateStore<S>,
+  select: Select<S, T> | undefined,
+  equalityFn: IsEqual<T> | undefined
+): T {
+  const read = useCallback(
+    (state: Readonly<S>) =>
+      (typeof select === 'function'
+        ? select(state)
+        : select === undefined
+          ? state
+          : state[select]) as T,
+    [select]
+  );
+  const snapshot = useCallback(() => store.get(), [store]);
+  return usePart(store.subscribe, snapshot, read, equalityFn);
+}
+/** Reads the state of a plugin: all of it, one value by its name, or what a function makes of it. */
+export function usePluginStore<P extends PluginRef>(
+  plugin: P
+): Readonly<StoreOf<P>>;
+export function usePluginStore<P extends PluginRef, K extends keyof StoreOf<P>>(
+  plugin: P,
+  name: K
+): StoreOf<P>[K];
+export function usePluginStore<P extends PluginRef, T>(
+  plugin: P,
+  select: (state: Readonly<StoreOf<P>>) => T,
+  equalityFn?: IsEqual<T>
+): T;
+export function usePluginStore<P extends PluginRef, T>(
+  plugin: P,
+  select?: Select<StoreOf<P>, T>,
+  equalityFn?: IsEqual<T>
+): T {
+  return useStore(getPluginStore(useEditor(), plugin), select, equalityFn);
+}
+/** Like `usePluginStore`, for the state that each `Plate` or `EditorRoot` has on its own. */
+export function useViewStore<P extends PluginRef>(
+  plugin: P
+): Readonly<ViewStoreOf<P>>;
+export function useViewStore<
+  P extends PluginRef,
+  K extends keyof ViewStoreOf<P>,
+>(plugin: P, name: K): ViewStoreOf<P>[K];
+export function useViewStore<P extends PluginRef, T>(
+  plugin: P,
+  select: (state: Readonly<ViewStoreOf<P>>) => T,
+  equalityFn?: IsEqual<T>
+): T;
+export function useViewStore<P extends PluginRef, T>(
+  plugin: P,
+  select?: Select<ViewStoreOf<P>, T>,
+  equalityFn?: IsEqual<T>
+): T {
+  return useStore(getPluginViewStore(useScope(), plugin), select, equalityFn);
+}
+/** Reads an option of a plugin. */
+export function usePluginOption<O extends object, K extends keyof O & string>(
+  plugin: Pick<PluginHandle<O>, 'key' | 'defaultOptions'>,
+  name: K
+): O[K] {
+  const { options } = usePlugins(useEditor());
+  const own = options.get(plugin.key) as Partial<O> | undefined;
+  return (own ?? plugin.defaultOptions)[name] as O[K];
+}
+
+/** The key of the element that a component draws. */
+export function useNodeKey(): NodeKey {
+  const node = useContext(NodeContext);
+  if (!node) throw new Error('Render this inside a component of an element');
+  return node.key;
+}
+/** The element that a component around this one draws, as it is now. Null once it is deleted. */
+export function useElement(): ElementNode | null {
+  const key = useNodeKey();
+  const read = useCallback(
+    (editor: Editor) => elementOf(editor, key)?.node ?? null,
+    [key]
+  );
+  return useEditorSelector(read, { dependsOn: key });
+}
+/** How an element is selected: `node` as a whole, or `text` when the selection is in it or goes into it. */
+export function useSelected(): 'node' | 'text' | null {
+  const key = useNodeKey();
+  const read = useCallback(
+    (editor: Editor) => {
+      const { selection } = editor;
+      if (selection?.kind === 'node') {
+        return selection.keys.includes(key) ? 'node' : null;
+      }
+      const range = rangeOf(selection);
+      const block = range && elementOf(editor, key);
+      if (!block || block.root !== range.anchor.root) return null;
+      const { anchor, focus } = range;
+      const from = Math.min(anchor.pos, focus.pos);
+      const to = Math.max(anchor.pos, focus.pos);
+      if (from <= block.at && to > block.end) return 'node';
+      return from <= block.end && to >= block.start ? 'text' : null;
+    },
+    [key]
+  );
+  return useEditorSelector(read, { dependsOn: 'selection' });
+}
+
+/** Whether the caret is in a view of the editor. */
+export function useEditorFocused(own?: Editor): boolean {
+  const editor = useEditor(own);
+  const read = useCallback(() => isEditorFocused(editor), [editor]);
+  return useSyncExternalStore(onFocus, read, never);
+}
+const never = () => false;
+const onFocus = (notify: () => void) => {
+  document.addEventListener('focusin', notify);
+  document.addEventListener('focusout', notify);
+  return () => {
+    document.removeEventListener('focusin', notify);
+    document.removeEventListener('focusout', notify);
+  };
+};
+/** Snapshot of whether the editor's undo and redo stacks currently have steps. */
+export interface EditorHistoryState {
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly undo: () => void;
+  readonly redo: () => void;
+}
+/** Listens to a history, and to the route that it has at the time. */
+function followHistory(history: EditorHistory, notify: () => void) {
+  let { route } = history;
+  let stop = route?.subscribe(notify);
+  const end = history.subscribe(() => {
+    if (route !== history.route) {
+      stop?.();
+      ({ route } = history);
+      stop = route?.subscribe(notify);
+    }
+    notify();
+  });
+  return () => {
+    stop?.();
+    end();
+  };
+}
+/** Undo and redo for a toolbar. With a coordinator these are the steps of its timeline. */
+export function useEditorHistory({
+  editor: own,
+}: Readonly<{ editor?: Editor }> = {}): EditorHistoryState {
+  const history = historyOf(useEditor(own));
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      history ? followHistory(history, notify) : () => {},
+    [history]
+  );
+  const can = (step: 'canUndo' | 'canRedo') => () =>
+    history?.route?.[step]() ?? !!history?.[step];
+  return {
+    canUndo: useSyncExternalStore(subscribe, can('canUndo'), never),
+    canRedo: useSyncExternalStore(subscribe, can('canRedo'), never),
+    undo: () => history?.turn('undo'),
+    redo: () => history?.turn('redo'),
+  };
+}

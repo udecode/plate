@@ -1,21 +1,19 @@
 import {
+  blockOf,
   type Editor,
-  type Range,
-  type Reader,
-  rangeStart as plateRangeStart,
-  resolveDOMNode,
   hasPlugin,
+  type NodeKey,
+  type Reader,
+  type Span,
 } from 'platejs';
 import {
-  type AuthoredChangeGroup,
-  type AuthoredViewBlock,
-  type AuthoredViewBlockTarget,
+  type AuthoredChange,
+  authoredChange,
   authoredChanges,
-  authoredGroupOf,
   authoredOutcome,
   type AuthoredPlugin,
+  authoredRanges,
   authoredView as readAuthoredView,
-  authoredViewBlocks,
 } from 'platejs/authored';
 import {
   type CommentsPlugin,
@@ -25,9 +23,9 @@ import {
   commentsPendingRange,
   type PendingComment,
 } from 'platejs/comments';
+import { resolveDOMNode } from 'platejs/dom';
 import {
   measureRangeAnchors,
-  projectViewportRectToContainer,
   type RangeAnchorGeometry,
   type RangeAnchorTarget,
   readContainerFrame,
@@ -71,19 +69,19 @@ export type FloatingDiscussionColumnLayout =
     }>;
 
 export type FloatingDiscussionItem =
-  | Readonly<{ id: string; kind: 'comment'; range: Range }>
+  | Readonly<{ id: string; kind: 'comment'; range: Span }>
   | Readonly<{
-      group: AuthoredChangeGroup;
+      group: AuthoredChange;
       id: string;
       kind: 'suggestion';
-      range: Range;
+      range: Span;
       threadIds: readonly string[];
     }>
   | Readonly<{
       id: typeof FLOATING_DISCUSSION_PENDING_ID;
       kind: 'pending';
       pending: PendingComment;
-      range: Range;
+      range: Span;
     }>;
 
 export const FLOATING_DISCUSSION_PENDING_ID = 'floating-discussion-pending';
@@ -247,7 +245,7 @@ export function resolveFloatingDiscussionZoom(element: HTMLElement): number {
 export type FloatingDiscussionDomEditorLike = Readonly<{
   api: Readonly<{
     dom: Readonly<{
-      resolveDOMRange: (range: Range) => globalThis.Range | null;
+      resolveDOMRange: (range: Span) => globalThis.Range | null;
     }>;
   }>;
 }>;
@@ -323,12 +321,12 @@ export function measureFloatingDiscussionAnchorTops(
         ? frame.scaleY
         : 1;
 
-  const targets = new Map<string, RangeAnchorTarget>();
-  for (const item of items) {
-    targets.set(item.id, { kind: 'range', range: item.range });
-  }
+  const targetList: RangeAnchorTarget[] = items.map((item) => ({
+    kind: 'range',
+    range: item.range,
+  }));
 
-  const measured = measureRangeAnchors(editor, targets, {
+  const measuredList = measureRangeAnchors(editor, targetList, {
     container,
     editable,
   });
@@ -339,16 +337,15 @@ export function measureFloatingDiscussionAnchorTops(
   const authoredView = hasAuthored ? readAuthoredView(editor) : null;
   const inPreview =
     authoredView !== null &&
-    authoredView !== undefined &&
-    'preview' in authoredView &&
-    authoredView.preview !== undefined;
+    (authoredView.mode === 'accepted' || authoredView.mode === 'original');
 
-  const previewRangeTargets = new Map<string, RangeAnchorTarget>();
-  const fallbackBlockKeys = new Map<string, ReturnType<Editor['key']>>();
+  const previewTargetIds: string[] = [];
+  const previewTargets: RangeAnchorTarget[] = [];
+  const fallbackBlockKeys = new Map<string, NodeKey>();
 
-  for (const item of items) {
+  items.forEach((item, index) => {
     const top = anchorTopFromRangeGeometry(
-      measured.get(item.id),
+      measuredList[index],
       originTop,
       zoom,
       anchorOffset,
@@ -356,44 +353,33 @@ export function measureFloatingDiscussionAnchorTops(
     );
     if (top !== null) {
       tops.set(item.id, top);
-      continue;
+      return;
     }
 
-    if (hasAuthored) {
-      const viewBlocks = authoredViewBlocks(
-        editor,
-        item.kind === 'suggestion'
-          ? { groupId: item.id }
-          : { range: item.range }
-      );
-      if (viewBlocks.length > 0) {
-        const previewRange = viewBlocks.find((b) => b.ranges.length > 0)
-          ?.ranges[0];
-        if (previewRange) {
-          previewRangeTargets.set(item.id, {
-            kind: 'range',
-            range: previewRange,
-          });
-        }
-        fallbackBlockKeys.set(item.id, viewBlocks[0].key);
-        continue;
+    if (hasAuthored && item.kind === 'suggestion') {
+      const ranges = authoredRanges(editor, item.id);
+      if (ranges.length > 0) {
+        previewTargetIds.push(item.id);
+        previewTargets.push({ kind: 'range', range: ranges[0] });
+        const blk = blockOf(editor, ranges[0].anchor);
+        if (blk) fallbackBlockKeys.set(item.id, blk.key);
+        return;
       }
-      if (inPreview) continue;
+      if (inPreview) return;
     }
 
-    const start = plateRangeStart(item.range);
-    if (start.root === editor.state.root) {
-      const key = editor.key([start.path[0]]);
-      if (key) fallbackBlockKeys.set(item.id, key);
-    }
-  }
+    const start = rangeStart(item.range);
+    const blk = blockOf(editor, start);
+    if (blk) fallbackBlockKeys.set(item.id, blk.key);
+  });
 
-  if (previewRangeTargets.size > 0) {
-    const previewMeasured = measureRangeAnchors(editor, previewRangeTargets, {
+  if (previewTargets.length > 0) {
+    const previewMeasured = measureRangeAnchors(editor, previewTargets, {
       container,
       editable,
     });
-    for (const [id, geometry] of previewMeasured) {
+    previewMeasured.forEach((geometry, index) => {
+      const id = previewTargetIds[index];
       const top = anchorTopFromRangeGeometry(
         geometry,
         originTop,
@@ -405,7 +391,7 @@ export function measureFloatingDiscussionAnchorTops(
         tops.set(id, top);
         fallbackBlockKeys.delete(id);
       }
-    }
+    });
   }
 
   for (const [id, key] of fallbackBlockKeys) {
@@ -414,23 +400,11 @@ export function measureFloatingDiscussionAnchorTops(
     if (!node) continue;
     const rawRect = node.getBoundingClientRect();
     if (!isPaintedRect(rawRect)) continue;
-    const projected = frame
-      ? projectViewportRectToContainer(
-          {
-            bottom: rawRect.bottom,
-            height: rawRect.height,
-            left: rawRect.left,
-            right: rawRect.right,
-            top: rawRect.top,
-            width: rawRect.width,
-            x: rawRect.left,
-            y: rawRect.top,
-          },
-          frame
+    const top = frame
+      ? Math.max(
+          (rawRect.top - frame.paddingOriginTop) / zoom - anchorOffset,
+          0
         )
-      : null;
-    const top = projected
-      ? Math.max(projected.top - anchorOffset, 0)
       : Math.max((rawRect.top - originTop) / zoom - anchorOffset, 0);
     tops.set(id, top);
   }
@@ -467,16 +441,16 @@ export function buildFloatingDiscussionHoverRule(
   if (item.kind === 'comment') {
     return `[data-comment-id="${escaped}"]{border-bottom-color:var(--color-highlight)!important;background-color:color-mix(in oklab,var(--color-highlight) 30%,transparent)!important}`;
   }
-  return `[data-editor-authored-change][data-editor-authored-groups~="${escaped}"]{--suggestion-bg:var(--suggestion-hover)!important}`;
+  return `[data-suggestion~="${escaped}"]{--suggestion-bg:var(--suggestion-hover)!important}`;
 }
 
 export type FloatingDiscussionCommentsApi = Readonly<{
   attachment: (id: string) =>
-    | Readonly<{ range: Range; status: 'attached'; type: 'range' }>
+    | Readonly<{ range: Span; status: 'attached'; type: 'range' }>
     | Readonly<{
         activeChangeId?: string | null;
         groupId?: string | null;
-        locations?: ReadonlyArray<Readonly<{ changeId: string; range: Range }>>;
+        locations?: ReadonlyArray<Readonly<{ changeId: string; range: Span }>>;
         status: string;
         type: 'change';
       }>
@@ -502,19 +476,13 @@ export type FloatingDiscussionCommentsApi = Readonly<{
           }>;
     }>
   >;
-  pendingRange: () => Range | null;
+  pendingRange: () => Span | null;
 }>;
 
 export type FloatingDiscussionAuthoredRead = Readonly<{
-  changes: (options: Readonly<{ cursor?: string; limit: number }>) => Readonly<{
-    cursor?: string | null;
-    items: ReadonlyArray<Readonly<{ id: string; ranges: readonly Range[] }>>;
-  }>;
-  groupOf: (changeId: string) => AuthoredChangeGroup | null | undefined;
+  changes: () => readonly AuthoredChange[];
+  groupOf: (changeId: string) => AuthoredChange | null | undefined;
   outcome?: (id: string, incarnation?: string) => string | null | undefined;
-  viewBlocks?: (
-    target: AuthoredViewBlockTarget
-  ) => readonly AuthoredViewBlock[];
 }>;
 
 export type FloatingDiscussionEditorLike = Reader;
@@ -526,22 +494,14 @@ export type ReadFloatingDiscussionItemsOptions = Readonly<{
   visibleThreadIds?: readonly string[];
 }>;
 
-const compareSinglePoint = (a: Range['anchor'], b: Range['anchor']): number => {
+const compareSinglePoint = (a: Span['anchor'], b: Span['anchor']): number => {
   const rootA = a.root ?? '';
   const rootB = b.root ?? '';
   if (rootA !== rootB) return rootA < rootB ? -1 : 1;
-  const len = Math.min(a.path.length, b.path.length);
-  for (let i = 0; i < len; i += 1) {
-    const diff = a.path[i] - b.path[i];
-    if (diff !== 0) return diff;
-  }
-  if (a.path.length !== b.path.length) {
-    return a.path.length - b.path.length;
-  }
-  return a.offset - b.offset;
+  return a.pos - b.pos;
 };
 
-const rangeStart = (range: Range): Range['anchor'] =>
+const rangeStart = (range: Span): Span['anchor'] =>
   compareSinglePoint(range.anchor, range.focus) <= 0
     ? range.anchor
     : range.focus;
@@ -572,7 +532,7 @@ export function readFloatingDiscussionItems(
   );
   const authoredAdapter = hasAuthored
     ? {
-        groupOf: (changeId: string) => authoredGroupOf(ed, changeId),
+        groupOf: (changeId: string) => authoredChange(ed, changeId),
         outcome: (id: string) => authoredOutcome(ed, id),
       }
     : null;
@@ -612,39 +572,17 @@ export function readFloatingDiscussionItems(
   }
 
   if (hasAuthored) {
-    const groups = new Map<
-      string,
-      { group: AuthoredChangeGroup; range: Range }
-    >();
-    const seenCursors = new Set<string>();
-    for (let cursor: string | undefined; ;) {
-      const { cursor: nextCursor, items: pageItems } = authoredChanges(ed, {
-        cursor,
-        limit: 200,
-      });
-      for (const change of pageItems) {
-        const group = authoredGroupOf(ed, change.id);
-        const range =
-          change.ranges[0] ??
-          (group
-            ? authoredViewBlocks(ed, { groupId: group.id }).find(
-                (block) => block.ranges.length > 0
-              )?.ranges[0]
-            : undefined);
-        if (!group || !range) continue;
-        // A group's card anchors at its earliest change, whatever order the
-        // changes are listed in.
-        const existing = groups.get(group.id);
-        if (
-          !existing ||
-          compareSinglePoint(rangeStart(range), rangeStart(existing.range)) < 0
-        ) {
-          groups.set(group.id, { group, range });
-        }
+    const groups = new Map<string, { group: AuthoredChange; range: Span }>();
+    for (const change of authoredChanges(ed)) {
+      const range = authoredRanges(ed, change.id)[0] ?? change.parts[0]?.base;
+      if (!range) continue;
+      const existing = groups.get(change.id);
+      if (
+        !existing ||
+        compareSinglePoint(rangeStart(range), rangeStart(existing.range)) < 0
+      ) {
+        groups.set(change.id, { group: change, range });
       }
-      if (!nextCursor || seenCursors.has(nextCursor)) break;
-      seenCursors.add(nextCursor);
-      cursor = nextCursor;
     }
 
     for (const { group, range } of groups.values()) {

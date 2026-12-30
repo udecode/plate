@@ -32,35 +32,32 @@ unmounts. Keep it out of production entries.
 import { PlateView } from "platejs/react";
 import { browserHandle } from "platejs/test";
 
-<PlateView inspect={browserHandle} />
+<PlateView
+  onMount={(mounted) => {
+    if (mounted) browserHandle(mounted);
+  }}
+/>;
 ```
 
-To inspect every editor in a test app, wrap the app with
-`<EditorInspectorContext.Provider value={browserHandle}>` from `platejs/react`.
-For a DOM mount, use `mountEditor(host, editor, { inspect: browserHandle })`.
+For a DOM mount, attach `browserHandle(mounted)` to the handle returned by `mountEditor(host, editor)`.
 
-Each Playwright project names how clipboard paste helpers deliver a paste.
-`'native'` writes the clipboard and presses the paste shortcut, `'event'`
-dispatches synthetic paste events, and `'handle'` calls the editor directly as
-a labeled stand-in. A paste fails when its transport did not apply it.
+Configure Playwright projects in `playwright.config.ts`:
 
 ```ts
-import type { BrowserTestOptions } from "@platejs/playwright";
 import { defineConfig, devices } from "@playwright/test";
 
-export default defineConfig<BrowserTestOptions>({
+export default defineConfig({
   projects: [
     {
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
-        clipboardTransport: "native",
         permissions: ["clipboard-read", "clipboard-write"],
       },
     },
     {
       name: "webkit",
-      use: { ...devices["Desktop Safari"], clipboardTransport: "event" },
+      use: { ...devices["Desktop Safari"] },
     },
   ],
 });
@@ -69,25 +66,17 @@ export default defineConfig<BrowserTestOptions>({
 ## First test
 
 ```ts
-import {
-  createBrowserEditorHarness,
-  expect,
-  getBrowserEditable,
-  test,
-} from "@platejs/playwright";
+import { expect, test } from "@playwright/test";
 
 test("types through the Browser path", async ({ page }) => {
   await page.goto("/editor");
-  const root = getBrowserEditable(page);
-  const editor = createBrowserEditorHarness(page, "editor", root);
+  const editable = page.locator('[contenteditable="true"]').first();
 
-  await editor.ready({ editor: "visible" });
-  await editor.focus();
-  await editor.type("Hello from @platejs/playwright");
+  await editable.waitFor({ state: "visible" });
+  await editable.click();
+  await page.keyboard.type("Hello from Playwright");
 
-  await editor.assert.text("Hello from @platejs/playwright");
-  await editor.assert.noDoubleSelectionHighlight();
-  expect(await editor.get.selectedText()).toBe("");
+  await expect(editable).toContainText("Hello from Playwright");
 });
 ```
 
@@ -155,11 +144,12 @@ rendered node by path. Editor actions stay on the curated `BrowserEditorHarness`
 so volatile browser-handle method names do not become public API.
 
 ```ts
-import {
-  getBrowserEditable,
-  locateBrowserBlock,
-  locateBrowserText,
-} from "@platejs/playwright";
+import { expect, type Page } from "@playwright/test";
+
+export function getEditorLocator(page: Page) {
+  return page.locator('[contenteditable="true"]').first();
+}
+export { expect };
 ```
 
 | Helper | Use |

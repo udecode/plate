@@ -1,4 +1,4 @@
-import type { Value } from '../../subpaths/root';
+import type { WorkspaceValue as Value } from '../value-utils.internal';
 import { cloneStoredJson } from '../values';
 
 /** Server or live snapshot of a shared synced root. */

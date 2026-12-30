@@ -1,12 +1,12 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { ElementNode, Value } from 'platejs';
+import type { ElementNode, NodeJSON } from 'platejs';
 
 jsx;
 
 export const createMultiEditorsValue = () => {
-  const multiEditors: Value[] = [];
+  const multiEditors: Array<readonly NodeJSON[]> = [];
 
   for (let h = 0; h < 300; h++) {
     const multiEditor: ElementNode[] = [];

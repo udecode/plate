@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 export const suggestedLink = {
   phrase: 'migration guide',
@@ -26,7 +26,7 @@ const milestone = (date: string, text: string) => ({
   type: 'paragraph',
 });
 
-export const inactiveSelectionValue: Value = [
+export const inactiveSelectionValue: readonly NodeJSON[] = [
   heading(1, 'Public API v2 Launch Brief'),
   {
     children: [

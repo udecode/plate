@@ -1,17 +1,18 @@
 import {
-  type Descendant,
-  type Editor,
-  type PortToken,
-  type Range,
-  type Selection,
-  childrenGet,
   createEditor,
-  sameValue,
-  selectionGet,
-  valueReplace,
+  type Editor,
+  hasEdits,
+  type NodeJSON,
+  rootsReplace,
+  select,
+  type Selection,
+  selectionOf,
+  type Span,
+  valueOf,
 } from '../../core';
 import type { Workspace } from '../client-types';
 import type { DocId } from '../types';
+import { sameValue } from '../value-utils.internal';
 import {
   type CompositeBlockMapping,
   type InternalExcerptState,
@@ -106,7 +107,7 @@ export function createMultiBuffer<
       excerptCount: publicExcerpts.length,
       readyCount: publicExcerpts.filter((e) => e.status === 'ready').length,
       revision,
-      selection: blockMap.length > 0 ? (selectionGet(compEd) ?? null) : null,
+      selection: blockMap.length > 0 ? (selectionOf(compEd) ?? null) : null,
       writableCount: publicExcerpts.filter((e) => e.writable).length,
     });
 
@@ -158,21 +159,21 @@ export function createMultiBuffer<
     }
   };
 
-  const replaceCompositeChildren = (nextBlocks: readonly Descendant[]) => {
-    if (!compEd?.tx) return;
-    const targetChildren =
+  const replaceCompositeChildren = (nextBlocks: readonly NodeJSON[]) => {
+    if (!compEd?.update) return;
+    const targetChildren: readonly NodeJSON[] =
       nextBlocks.length > 0
         ? nextBlocks
         : [{ children: [{ text: '' }], type: 'paragraph' }];
-    const currentChildren = childrenGet(compEd) ?? [];
+    const currentChildren = valueOf(compEd).children;
     if (sameValue(currentChildren, targetChildren)) return;
     reconciling = true;
     try {
-      compEd.tx(
+      compEd.update(
         (tx) => {
-          valueReplace(tx, targetChildren);
+          rootsReplace(tx, undefined, targetChildren);
         },
-        { merge: false, origin: 'multibuffer:reconcile', save: false }
+        { merge: false, save: false, tags: ['multibuffer:reconcile'] }
       );
     } finally {
       reconciling = false;
@@ -223,9 +224,9 @@ export function createMultiBuffer<
   };
 
   const stopCompositeSub =
-    typeof compEd?.subscribeCommit === 'function'
-      ? compEd.subscribeCommit((commit) => {
-          if (disposed || reconciling || !commit.docChanged || !workspace) {
+    typeof compEd?.subscribe === 'function'
+      ? compEd.subscribe((receipt) => {
+          if (disposed || reconciling || !hasEdits(receipt) || !workspace) {
             return;
           }
           syncCompositeCommitToSources(
@@ -243,48 +244,9 @@ export function createMultiBuffer<
                 syncingToSource = value;
               },
             },
-            commit.before.children,
-            commit.after.children
+            valueOf(receipt.before).children,
+            valueOf(receipt.after).children
           );
-        })
-      : null;
-
-  const LOCK_REFUSAL_PORT: PortToken<
-    (
-      listener: (event: {
-        readonly path?: readonly number[];
-        readonly reason?: string;
-      }) => void
-    ) => () => void
-  > = {
-    description: 'lock.onRefusal',
-    id: Symbol.for('platejs.port.lock.onRefusal'),
-  };
-  const onLockRefusal = compEd?.getPort?.(LOCK_REFUSAL_PORT);
-  const stopLockRefusalSub =
-    typeof onLockRefusal === 'function'
-      ? onLockRefusal((event) => {
-          if (disposed || reconciling) return;
-          const blockIdx =
-            Array.isArray(event.path) && typeof event.path[0] === 'number'
-              ? event.path[0]
-              : -1;
-          const mapping = blockIdx >= 0 ? blockMap[blockIdx] : undefined;
-          const st = mapping
-            ? excerptStates.find((e) => e.id === mapping.excerptId)
-            : undefined;
-          if (st && (!st.writable || st.readOnly)) {
-            emitRefusal('read-only', `Excerpt "${st.id}" is read-only.`, {
-              docId: st.docId,
-              excerptId: st.id,
-            });
-          } else {
-            emitRefusal(
-              'lens-denied',
-              'Block is not writable under the active excerpt lens.',
-              st ? { docId: st.docId, excerptId: st.id } : undefined
-            );
-          }
         })
       : null;
 
@@ -317,16 +279,16 @@ export function createMultiBuffer<
   const locateBlock = (compositeBlockIndex: number) =>
     locateCompositeBlock(blockMap, publicExcerpts, compositeBlockIndex);
 
-  const locatePoint = (point: Parameters<MultiBuffer['locatePoint']>[0]) =>
-    locateCompositePoint(blockMap, publicExcerpts, point);
+  const locatePoint = (at: Parameters<MultiBuffer['locatePoint']>[0]) =>
+    locateCompositePoint(compEd, getSourceEditor, blockMap, publicExcerpts, at);
 
   const setSelection = (
-    selection: Selection | Range | null
+    selection: Selection | Span | null
   ): Selection | null => {
     if (disposed || selection === null || blockMap.length === 0) {
       reconciling = true;
       try {
-        compEd.tx?.((tx) => tx.setSelection(null), { save: false });
+        compEd.update?.((tx) => select(tx, null), { save: false });
       } finally {
         reconciling = false;
       }
@@ -337,18 +299,17 @@ export function createMultiBuffer<
       'kind' in selection
         ? selection
         : {
-            anchor: selection.anchor,
-            focus: selection.focus,
             kind: 'text',
+            range: selection,
           };
     reconciling = true;
     try {
-      compEd.tx?.((tx) => tx.setSelection(normalized), { save: false });
+      compEd.update?.((tx) => select(tx, normalized), { save: false });
     } finally {
       reconciling = false;
     }
     notify();
-    return selectionGet(compEd) ?? normalized;
+    return selectionOf(compEd) ?? normalized;
   };
 
   return {
@@ -356,7 +317,6 @@ export function createMultiBuffer<
       if (disposed) return;
       disposed = true;
       stopCompositeSub?.();
-      stopLockRefusalSub?.();
       stopWorkspaceDeltaSub?.();
       for (const unsub of docHandleUnsubs.values()) unsub();
       docHandleUnsubs.clear();
@@ -443,7 +403,13 @@ export function createMultiBuffer<
     toCompositeBlockIndex: (excerptId, target) =>
       findCompositeBlockIndex(blockMap, publicExcerpts, excerptId, target),
     toCompositePoint: (excerptId, sourcePoint) =>
-      findCompositePoint(blockMap, excerptId, sourcePoint),
+      findCompositePoint(
+        compEd,
+        getSourceEditor,
+        blockMap,
+        excerptId,
+        sourcePoint
+      ),
     updateExcerpt: (id, patch) => {
       const st = excerptStates.find((e) => e.id === id);
       if (!st) return null;

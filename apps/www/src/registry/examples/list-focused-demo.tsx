@@ -1,7 +1,8 @@
 'use client';
 
-import type { ListLevels, Value } from 'platejs';
+import { type NodeJSON, select } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
+import * as React from 'react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import {
@@ -22,19 +23,19 @@ import {
 import { Toolbar, ToolbarGroup } from '@/registry/components/editor/toolbar';
 import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-toolbar-button';
 
-const outlineLevels: ListLevels = {
+const outlineLevels = {
   '1': { style: 'decimal' },
   '2': { label: '%1.%2.', style: 'decimal' },
   '3': { label: '%1.%2.%3.', style: 'decimal' },
-};
+} as const;
 
-const diamondLevels: ListLevels = {
+const diamondLevels = {
   '1': { label: '❖', style: 'disc' },
   '2': { label: '➢', style: 'circle' },
   '3': { style: 'square' },
 };
 
-const rollbackLevels: ListLevels = {
+const rollbackLevels = {
   '1': { label: '%1)', style: 'decimal' },
   '2': { label: '%2)', style: 'lower-alpha' },
   '3': { label: '%3)', style: 'lower-roman' },
@@ -82,7 +83,7 @@ const heading = (text: string) => ({
   type: 'heading',
 });
 
-const initialValue: Value = [
+const initialValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Atlas 3.2 release runbook' }],
     level: 1,
@@ -131,13 +132,14 @@ const rollbackStart = initialValue.findIndex(
 export default function ListFocusedDemo() {
   const editor = useCreateEditor({
     plugins: [...BasicBlocksKit, ...ListKit],
-    initialSelection: {
-      anchor: { offset: 0, path: [rollbackStart, 0] },
-      focus: { offset: 0, path: [rollbackStart, 0] },
-      kind: 'text',
-    },
     initialValue,
   });
+
+  React.useLayoutEffect(() => {
+    const start = editor.doc.point([rollbackStart, 0], 0);
+    if (!start) return;
+    editor.update((tx) => select(tx, start), { save: false });
+  }, [editor]);
 
   return (
     <EditorRoot editor={editor}>

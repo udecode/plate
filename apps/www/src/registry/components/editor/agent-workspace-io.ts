@@ -1,5 +1,11 @@
-import type { PluginReference } from 'platejs';
-import { selectionGet, valueGet, valueReplace, hasPlugin } from 'platejs';
+import type { Plugin } from 'platejs';
+import {
+  hasPlugin,
+  rangeOf,
+  rootsReplace,
+  selectionOf,
+  valueOf,
+} from 'platejs';
 import {
   type ArtifactReviewComment,
   describeDocumentTarget,
@@ -138,7 +144,7 @@ export const exportArtifact = async (
     title,
     users,
   }: Readonly<{
-    plugins: readonly PluginReference[];
+    plugins: readonly Plugin[];
     title: string;
     users?: Readonly<Record<string, UserProfile>>;
   }>
@@ -147,7 +153,7 @@ export const exportArtifact = async (
 
   try {
     if (format === 'markdown') {
-      const result = serializeMarkdown(valueGet(editor), {
+      const result = serializeMarkdown(valueOf(editor), {
         lossPolicy: 'allow',
         plugins,
         projection: 'proposed',
@@ -215,7 +221,7 @@ export const exportArtifact = async (
 export const importArtifactFile = async (
   editor: Editor,
   file: File,
-  plugins: readonly PluginReference[]
+  plugins: readonly Plugin[]
 ) => {
   const name = file.name.toLowerCase();
 
@@ -233,10 +239,12 @@ export const importArtifactFile = async (
       );
       return;
     }
-    editor.update((tx) => {
-      tx.history.newBatch();
-      valueReplace(tx, result.document);
-    });
+    editor.update(
+      (tx) => {
+        rootsReplace(tx, undefined, result.document.children);
+      },
+      { merge: false }
+    );
     toastOutcome(`Imported ${file.name}`, result.diagnostics);
   } catch (error) {
     console.error('Could not import.', error);
@@ -261,11 +269,10 @@ export const commentOnArtifactCaret = (
     }
     return;
   }
-  const selection = selectionGet(editor);
-  const docValue = valueGet(editor);
-  const target = selection
-    ? targetAtPath(docValue, selection.anchor.path)
-    : null;
+  const selRange = rangeOf(selectionOf(editor));
+  const docValue = valueOf(editor);
+  const selPath = selRange ? editor.doc.path(selRange.anchor)?.path : undefined;
+  const target = selPath ? targetAtPath(docValue, selPath) : null;
   if (!target) {
     options.onNotice('Click into a block, then comment on it.');
     return;

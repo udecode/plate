@@ -1,34 +1,34 @@
 import {
-  blocksInsert,
-  type CodecEntry,
+  blockOf,
   correctionFacet,
   definePlugin,
-  type Descendant,
+  type Doc,
   type ElementNode,
+  findAbove,
   htmlRule,
+  insertBlocks,
   isElementNode,
-  isElementType,
+  lifecycleFacet,
   markdownRule,
-  nodesAbove,
-  nodesBlock,
-  nodesReplaceChildren,
-  nodesSet,
-  nodesSome,
-  nodesToArray,
-  type Path,
-  pathIsBefore,
-  pathParent,
+  type NodeJSON,
+  type NodeKey,
+  point,
   provide,
+  replace,
   schemaContribution,
+  select,
+  setProps,
+  sliceOf,
+  span,
+  type Step,
   type Transaction,
 } from '../../core';
-import type { ElementOf } from '../../core/public-types';
-import { property, schema } from '../../core/schema-dsl';
 import {
   AI_BLOCK_MAX_PROMPT_CHARS,
   AI_BLOCK_TYPE,
   type AiBlockContextScope,
 } from '../blocks';
+import { blocksByMatch, isElementType } from './aiTree.internal';
 
 const PARAGRAPH_TYPE = 'paragraph';
 
@@ -45,14 +45,48 @@ const BLOCK_ID_RE = /^aib-[A-Za-z0-9_-]{4,64}$/;
 export const mintAiBlockId = (): string =>
   `aib-${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`;
 
-export const isAiBlock = (node: unknown): node is ElementNode =>
+const deterministicAiBlockId = (
+  baseId: string,
+  salt: string,
+  taken: ReadonlySet<string>
+): string => {
+  for (let attempt = 0; ; attempt += 1) {
+    const seed = `${baseId}\0${salt}\0${attempt}`;
+    let h1 = 0x81_1c_9d_c5;
+    let h2 = 0x9e_37_79_b9;
+    for (let i = 0; i < seed.length; i += 1) {
+      const ch = seed.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 0x01_00_01_93);
+      h2 = Math.imul(h2 ^ ch, 0x85_eb_ca_6b);
+    }
+    const candidate = `aib-${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+};
+
+const mintUniqueAiBlockId = (taken: ReadonlySet<string>): string => {
+  let candidate = mintAiBlockId();
+  while (taken.has(candidate)) {
+    candidate = mintAiBlockId();
+  }
+  return candidate;
+};
+
+type MarkdownAiBlockTracker = {
+  lastOffset: number;
+  seenIds: Set<string>;
+};
+
+const markdownTrackerByRegistry =
+  /*#__PURE__*/
+  new WeakMap<object, MarkdownAiBlockTracker>();
+
+export const isAiBlock = (node: unknown): node is AiBlockElement =>
   isElementType(node, AI_BLOCK_TYPE);
 
 /** Replaces any `ai_block` inside `nodes`, at any depth, with its content. */
-export const flattenNestedAiBlocks = (
-  nodes: readonly Descendant[]
-): Descendant[] =>
-  nodes.flatMap((node): Descendant[] => {
+export const flattenNestedAiBlocks = (nodes: readonly NodeJSON[]): NodeJSON[] =>
+  nodes.flatMap((node): NodeJSON[] => {
     if (!isElementNode(node)) return [node];
     if (node.type === AI_BLOCK_TYPE) {
       return flattenNestedAiBlocks(node.children);
@@ -73,6 +107,14 @@ export type AiBlockConfig = Readonly<{
   prompt?: string;
   scheduleCron?: string;
 }>;
+
+/** Element node shape for `BaseAiBlockPlugin`. */
+export type AiBlockElement = ElementNode &
+  AiBlockConfig &
+  Readonly<{
+    blockId?: string;
+    type: typeof AI_BLOCK_TYPE;
+  }>;
 
 /**
  * Keeps only the AI block's own config props, bounded and typed. Approval and
@@ -110,30 +152,39 @@ export function insertAiBlock(
   config: AiBlockConfig = {},
   options: Readonly<{ select?: boolean }> = {}
 ): boolean {
-  const block = nodesBlock(tx);
-
-  if (!block || nodesAbove(tx, { at: block[1], type: AI_BLOCK_TYPE })) {
+  const block = blockOf(tx);
+  if (!block || findAbove(tx, AI_BLOCK_TYPE, point(block.start, block.root))) {
     return false;
   }
 
-  const { blockId: _ignored, ...props } = sanitizeAiBlockProps(config);
-  const inserted = blocksInsert(
-    tx,
-    {
-      ...props,
-      blockId: mintAiBlockId(),
-      children: [{ children: [{ text: '' }], type: PARAGRAPH_TYPE }],
-      prompt: props.prompt ?? '',
-      type: AI_BLOCK_TYPE,
-    },
-    {
-      after: block[1],
-      replaceEmpty: true,
-      select: options.select ?? true,
-    }
+  const existingIds = new Set(
+    blocksByMatch(tx, (node) => isAiBlock(node))
+      .map((entry) => entry.node.blockId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0)
   );
+  const { blockId: _ignored, ...props } = sanitizeAiBlockProps(config);
+  const node: ElementNode = {
+    ...props,
+    blockId: mintUniqueAiBlockId(existingIds),
+    children: [{ children: [{ text: '' }], type: PARAGRAPH_TYPE }],
+    prompt: props.prompt ?? '',
+    type: AI_BLOCK_TYPE,
+  };
 
-  return inserted !== undefined;
+  const isEmpty = block.start === block.end;
+  if (isEmpty) {
+    replace(tx, block.at, block.end + 1, block.root, [node]);
+    if (options.select ?? true) {
+      select(tx, point(block.at + 2, block.root));
+    }
+    return true;
+  }
+
+  insertBlocks(tx, [node], block.key, 'after');
+  if (options.select ?? true) {
+    select(tx, point(block.end + 3, block.root));
+  }
+  return true;
 }
 
 /** Updates the prompt, scope, or schedule of the AI block with `blockId`. */
@@ -142,30 +193,194 @@ export function setAiBlockConfig(
   blockId: string,
   config: AiBlockConfig
 ): boolean {
-  const entry = nodesToArray(tx, {
-    at: [],
-    match: (node: Descendant) => isAiBlock(node) && node.blockId === blockId,
-  }).at(0);
+  const entry = blocksByMatch(
+    tx,
+    (node) => isAiBlock(node) && node.blockId === blockId
+  ).at(0);
 
   if (!entry) return false;
 
   const { blockId: _ignored, ...props } = sanitizeAiBlockProps({
-    ...entry[0],
+    ...entry.node,
     ...config,
   });
 
-  nodesSet(
-    tx,
-    {
-      contextTargetId: undefined,
-      schedule: undefined,
-      ...props,
-    },
-    { at: entry[1] }
-  );
+  setProps(tx, entry.key, {
+    contextTargetId: null,
+    scheduleCron: null,
+    ...props,
+  });
 
   return true;
 }
+
+const collectAiBlockCorrectionSteps = (doc: Doc): Step[] => {
+  const roots: ReadonlyArray<string | undefined> = [undefined, ...doc.roots()];
+
+  for (const root of roots) {
+    const size = doc.size(root);
+    if (size === 0) continue;
+
+    // Flatten nested ai_blocks from right to left so positions stay exact.
+    const nestedSpans: Array<{
+      readonly children: NodeJSON[];
+      readonly from: number;
+      readonly to: number;
+    }> = [];
+    const seenKeys = new Set<string>();
+
+    for (const [key, at, node] of doc.nodes(span(0, size, root))) {
+      if (seenKeys.has(key) || !isAiBlock(node)) continue;
+      seenKeys.add(key);
+
+      const ancestors = doc.resolve(at);
+      const isNested = ancestors.some((anc) => {
+        if (anc.key === key) return false;
+        const ancNode = doc.node(anc.key)?.value;
+        return isAiBlock(ancNode);
+      });
+
+      if (isNested) {
+        const nodeInfo = doc.node(key);
+        if (nodeInfo) {
+          const flattened = flattenNestedAiBlocks(node.children);
+          const calcWidth = (n: NodeJSON): number =>
+            isElementNode(n)
+              ? n.children.reduce((acc, c) => acc + calcWidth(c), 2)
+              : n.text.length;
+          const width = calcWidth(node);
+          nestedSpans.push({
+            children:
+              flattened.length > 0
+                ? flattened
+                : [{ children: [], type: PARAGRAPH_TYPE }],
+            from: at.pos,
+            to: at.pos + width,
+          });
+        }
+      }
+    }
+
+    if (nestedSpans.length > 0) {
+      const last = nestedSpans.at(-1);
+      if (last) {
+        return [
+          {
+            fit: 'fit',
+            insert: sliceOf(last.children),
+            kind: 'replace',
+            range: span(last.from, last.to, root),
+          },
+        ];
+      }
+    }
+  }
+
+  return [];
+};
+
+const collectAiBlockIdRepairs = (
+  beforeDoc: Doc,
+  afterDoc: Doc,
+  isRemote: boolean
+): Array<{ readonly key: NodeKey; readonly blockId: string }> => {
+  const roots: ReadonlyArray<string | undefined> = [
+    undefined,
+    ...afterDoc.roots().filter((name) => name !== 'main'),
+  ];
+  const entries: Array<{
+    readonly atPos: number;
+    readonly key: NodeKey;
+    readonly node: AiBlockElement;
+    readonly validId: string | null;
+  }> = [];
+  const allExistingIds = new Set<string>();
+
+  for (const root of roots) {
+    const size = afterDoc.size(root);
+    if (size === 0) continue;
+    const seenKeys = new Set<string>();
+    for (const [key, at, node] of afterDoc.nodes(span(0, size, root))) {
+      if (seenKeys.has(key) || !isAiBlock(node)) continue;
+      seenKeys.add(key);
+      const rawBlockId = typeof node.blockId === 'string' ? node.blockId : null;
+      const validId =
+        rawBlockId && BLOCK_ID_RE.test(rawBlockId) ? rawBlockId : null;
+      if (validId) allExistingIds.add(validId);
+      entries.push({ atPos: at.pos, key, node, validId });
+    }
+  }
+
+  const repairs: Array<{ readonly key: NodeKey; readonly blockId: string }> =
+    [];
+
+  if (isRemote) {
+    // Pure document order + deterministic replacement IDs guarantee all synced peers
+    // choose the exact same winner and exact same replacement ID without ping-pong.
+    const seenIds = new Set<string>();
+    for (const { atPos, key, node, validId } of entries) {
+      if (validId) {
+        if (!seenIds.has(validId)) {
+          seenIds.add(validId);
+          continue;
+        }
+        const salt =
+          typeof node.id === 'string' && node.id.length > 0
+            ? node.id
+            : String(atPos);
+        const fresh = deterministicAiBlockId(validId, salt, allExistingIds);
+        allExistingIds.add(fresh);
+        seenIds.add(fresh);
+        repairs.push({ blockId: fresh, key });
+      } else if (!isAiBlock(beforeDoc.node(key)?.value)) {
+        const salt =
+          typeof node.id === 'string' && node.id.length > 0
+            ? node.id
+            : String(atPos);
+        const fresh = deterministicAiBlockId('missing', salt, allExistingIds);
+        allExistingIds.add(fresh);
+        seenIds.add(fresh);
+        repairs.push({ blockId: fresh, key });
+      }
+    }
+    return repairs;
+  }
+
+  // Local commits: untouched existing owners win first so newly added duplicates
+  // always yield without mutating unrelated sibling blocks (locality invariant).
+  const claimedIds = new Set<string>();
+  const untouchedWinners = new Set<NodeKey>();
+  for (const { key, node, validId } of entries) {
+    const oldNode = beforeDoc.node(key)?.value;
+    if (
+      isAiBlock(oldNode) &&
+      oldNode.blockId === node.blockId &&
+      validId &&
+      !claimedIds.has(validId)
+    ) {
+      claimedIds.add(validId);
+      untouchedWinners.add(key);
+    }
+  }
+
+  for (const { key, node, validId } of entries) {
+    if (untouchedWinners.has(key)) continue;
+    const oldNode = beforeDoc.node(key)?.value;
+    const isUntouched = isAiBlock(oldNode) && oldNode.blockId === node.blockId;
+    if (isUntouched && !validId) continue;
+
+    if (validId && !claimedIds.has(validId)) {
+      claimedIds.add(validId);
+    } else {
+      const fresh = mintUniqueAiBlockId(allExistingIds);
+      allExistingIds.add(fresh);
+      claimedIds.add(fresh);
+      repairs.push({ blockId: fresh, key });
+    }
+  }
+
+  return repairs;
+};
 
 type HtmlAttrReader = Readonly<{
   getAttribute: (name: string) => string | null;
@@ -174,7 +389,9 @@ type HtmlAttrReader = Readonly<{
 type HtmlDomNodeLike = {
   before: (node: unknown) => void;
   readonly firstChild: unknown;
+  getAttribute: (name: string) => string | null;
   remove: () => void;
+  setAttribute: (name: string, value: string) => void;
 };
 
 type HtmlDocQueryLike = Readonly<{
@@ -190,74 +407,68 @@ export const BaseAiBlockPlugin =
   definePlugin({
     build() {
       return [
-        schemaContribution(
-          ({
-            plugins,
-          }: {
-            plugins: {
-              blockContent: () => unknown;
-            };
-          }) => ({
+        ...schemaContribution(
+          {
             element: {
-              content: schema.content.all(
-                [
-                  plugins.blockContent(),
-                  schema.content.not(schema.content.types([AI_BLOCK_TYPE])),
-                ],
-                { default: { type: PARAGRAPH_TYPE }, min: 1 }
-              ),
+              content: 'block+',
+              defaults: {
+                contextScope: 'page',
+                prompt: '',
+              },
               properties: {
-                blockId: property.string(),
-                contextScope: property.string({
-                  default: 'page',
+                blockId: { kind: 'string' },
+                contextScope: {
+                  kind: 'enum',
                   validate: isContextScope,
-                  validationVersion: 1,
-                }),
-                contextTargetId: property.string(),
-                prompt: property.string(),
-                scheduleCron: property.string(),
+                  values: ['page', 'section', 'tab'],
+                },
+                contextTargetId: { kind: 'string' },
+                prompt: { kind: 'string' },
+                scheduleCron: { kind: 'string' },
               },
               type: AI_BLOCK_TYPE,
             },
-          }),
+          },
           'aiBlock'
         ),
         provide(correctionFacet, {
-          correct({ entry: [node, path], tx }) {
-            if (!isAiBlock(node)) return;
-
-            if (nodesAbove(tx, { at: path, type: AI_BLOCK_TYPE })) {
-              nodesReplaceChildren(
-                tx,
-                flattenNestedAiBlocks(node.children as Descendant[]),
-                {
-                  at: pathParent(path),
-                  count: 1,
-                  index: path.at(-1) ?? 0,
-                }
-              );
-
+          check: (_old, next) => collectAiBlockCorrectionSteps(next),
+          id: 'ai-block-normalize',
+          type: AI_BLOCK_TYPE,
+        }),
+        provide(lifecycleFacet, {
+          key: 'ai-block-unique-id',
+          onCommit: ({ editor, receipt }) => {
+            if (
+              editor.readOnly ||
+              receipt.change.origin === 'undo' ||
+              receipt.change.origin === 'redo' ||
+              receipt.changes.some(
+                (change) => change.origin === 'undo' || change.origin === 'redo'
+              )
+            ) {
               return;
             }
-
-            const blockId = node.blockId as string | undefined;
-            const isDuplicate =
-              !blockId ||
-              nodesSome(tx, {
-                at: [],
-                match: (candidate: Descendant, candidatePath: Path) =>
-                  isAiBlock(candidate) &&
-                  candidate.blockId === blockId &&
-                  pathIsBefore(candidatePath, path),
-              });
-
-            if (isDuplicate) {
-              nodesSet(tx, { blockId: mintAiBlockId() }, { at: path });
-            }
+            const isRemote =
+              receipt.change.origin === 'remote' ||
+              receipt.changes.some((change) => change.origin === 'remote');
+            const repairs = collectAiBlockIdRepairs(
+              receipt.before.doc,
+              receipt.after.doc,
+              isRemote
+            );
+            if (repairs.length === 0) return;
+            editor.update(
+              (tx) => {
+                for (const repair of repairs) {
+                  setProps(tx, repair.key, { blockId: repair.blockId });
+                }
+              },
+              isRemote ? { save: false } : { merge: true }
+            );
           },
-          pluginKey: 'aiBlock',
         }),
-        htmlRule(AI_BLOCK_TYPE, {
+        ...htmlRule(AI_BLOCK_TYPE, {
           decode: ({
             element,
             preserve,
@@ -322,34 +533,93 @@ export const BaseAiBlockPlugin =
               while (block.firstChild) block.before(block.firstChild);
               block.remove();
             }
+
+            const blocks = Array.from(
+              document.querySelectorAll('[data-ai-block]')
+            );
+            const allIds = new Set<string>();
+            for (const block of blocks) {
+              const raw = block.getAttribute('data-ai-block-id');
+              if (raw && BLOCK_ID_RE.test(raw)) allIds.add(raw);
+            }
+            const seenIds = new Set<string>();
+            for (let index = 0; index < blocks.length; index += 1) {
+              const block = blocks[index];
+              const raw = block.getAttribute('data-ai-block-id');
+              const valid = raw && BLOCK_ID_RE.test(raw) ? raw : null;
+              if (valid && !seenIds.has(valid)) {
+                seenIds.add(valid);
+              } else if (valid) {
+                const fresh = deterministicAiBlockId(
+                  valid,
+                  `html:${index}`,
+                  allIds
+                );
+                allIds.add(fresh);
+                seenIds.add(fresh);
+                block.setAttribute('data-ai-block-id', fresh);
+              }
+            }
           },
           priority: 27,
-        } as unknown as CodecEntry),
-        markdownRule(AI_BLOCK_TYPE, {
+        }),
+        ...markdownRule(AI_BLOCK_TYPE, {
           decode: ({
             decode,
             marks,
             node,
             readTagAttributes,
+            registry,
           }: {
-            decode: (
-              children: unknown,
-              marks: unknown
-            ) => readonly Descendant[];
+            decode: (children: unknown, marks: unknown) => readonly NodeJSON[];
             marks: unknown;
-            node: { readonly children?: unknown };
+            node: {
+              readonly children?: unknown;
+              readonly position?: Readonly<{
+                start?: Readonly<{ offset?: number }>;
+              }>;
+            };
             readTagAttributes: () => {
               readonly attributes: Readonly<Record<string, unknown>>;
               readonly properties: Readonly<Record<string, unknown>>;
             };
+            registry?: object;
           }) => {
             const { attributes, properties } = readTagAttributes();
             const children = flattenNestedAiBlocks(
               decode(node.children, marks)
             );
+            const sanitized = sanitizeAiBlockProps({
+              ...attributes,
+              ...properties,
+            });
+            let { blockId } = sanitized;
+            if (registry && blockId) {
+              let tracker = markdownTrackerByRegistry.get(registry);
+              const offset = node.position?.start?.offset;
+              if (!tracker) {
+                tracker = { lastOffset: -1, seenIds: new Set() };
+                markdownTrackerByRegistry.set(registry, tracker);
+              } else if (
+                typeof offset === 'number' &&
+                offset <= tracker.lastOffset
+              ) {
+                tracker.seenIds.clear();
+              }
+              if (typeof offset === 'number') tracker.lastOffset = offset;
+              if (tracker.seenIds.has(blockId)) {
+                blockId = deterministicAiBlockId(
+                  blockId,
+                  `md:${tracker.seenIds.size}`,
+                  tracker.seenIds
+                );
+              }
+              tracker.seenIds.add(blockId);
+            }
 
             return {
-              ...sanitizeAiBlockProps({ ...attributes, ...properties }),
+              ...sanitized,
+              ...(blockId ? { blockId } : {}),
               children:
                 children.length > 0
                   ? children
@@ -362,7 +632,7 @@ export const BaseAiBlockPlugin =
             encodeNodeAttributes,
             node,
           }: {
-            encodeFlow: (children: readonly Descendant[]) => unknown;
+            encodeFlow: (children: readonly NodeJSON[]) => unknown;
             encodeNodeAttributes: () => unknown;
             node: ElementNode;
           }) => ({
@@ -373,11 +643,8 @@ export const BaseAiBlockPlugin =
           }),
           priority: 0,
           tag: AI_BLOCK_TYPE,
-        } as unknown as CodecEntry),
+        }),
       ];
     },
     key: 'aiBlock',
   });
-
-/** Element node shape for `BaseAiBlockPlugin`. */
-export type AiBlockElement = ElementOf<typeof BaseAiBlockPlugin>;

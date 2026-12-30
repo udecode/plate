@@ -10,7 +10,7 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import { undo } from 'platejs';
+import { historyOf } from 'platejs';
 import type { LiveBlockPatch } from 'platejs/labs/explainer';
 import {
   EditorRoot,
@@ -26,7 +26,6 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { LiveBlockSurface } from '@/registry/components/editor/live-block';
-import { liveBlockDocStateSet } from '@/registry/components/editor/live-block-schema';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
@@ -78,16 +77,8 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
   }, [editor]);
 
   const snap = useEditorSelector(
-    editor,
     (current) => fold.readMorphSnapshot(current, baseline, quote),
-    {
-      dependsOn: [
-        'document',
-        'authored',
-        { id: model.MORPH_LIVE_BLOCK_ID, recordSet: liveBlockDocStateSet.name },
-      ],
-      equalityFn: fold.isSameData,
-    }
+    { equalityFn: fold.isSameData, editor }
   );
   const morph = React.useMemo(() => ({ mode, snap }), [mode, snap]);
   const { docHasLiveBlock, pendingCount, summary } = snap;
@@ -116,7 +107,7 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
     setMode('doc');
     requestAnimationFrame(() =>
       document
-        .querySelector('[data-editor-authored-kind]')
+        .querySelector('[data-suggestion-kind]')
         ?.scrollIntoView({ behavior: 'instant', block: 'end' })
     );
   };
@@ -212,7 +203,7 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
                 aria-label="Checkout v2 Launch Spec"
                 className={
                   mode === 'doc'
-                    ? 'mx-auto max-w-3xl px-5 pt-7 pb-8 text-base sm:px-10 [&_[data-editor-node=element][data-editor-authored-kind~=delete]_[data-editor-node=text][data-editor-authored-kind~=delete]]:me-0 [&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=delete])]:me-0 [&_[data-slot=live-block][data-state=pending]]:opacity-100 [&_h1]:mt-0 [&_h1]:text-2xl [&_h1]:tracking-tight sm:[&_h1]:text-3xl [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight'
+                    ? 'mx-auto max-w-3xl px-5 pt-7 pb-8 text-base sm:px-10 [&_[data-editor-node=element][data-suggestion-kind~=delete]_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:me-0 [&_[data-slot=live-block][data-state=pending]]:opacity-100 [&_[data-suggestion-kind~=delete]:not([data-editor-node=element]):has(+[data-suggestion-kind~=delete]:not([data-editor-node=element]))]:me-0 [&_h1]:mt-0 [&_h1]:text-2xl [&_h1]:tracking-tight sm:[&_h1]:text-3xl [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight'
                     : 'h-full p-2 sm:p-3 [&_[data-editor-node=element]:not([data-morph-board],[data-morph-board]_*)]:hidden'
                 }
                 variant="none"
@@ -242,7 +233,7 @@ function DocCanvasMorphSession({ onStartOver }: { onStartOver: () => void }) {
                   disabled={!canUndo}
                   icon={Undo2Icon}
                   variant="ghost"
-                  onClick={() => undo(editor)}
+                  onClick={() => historyOf(editor)?.undo()}
                 />
               </div>
             )}
@@ -288,7 +279,7 @@ export function DocCanvasMorphWorkbench() {
     <div
       // The agent author hashes to suggestion slot 4, retinted here so its
       // insertions read green and the bar beside a removed block reads red.
-      className="flex h-full min-h-0 flex-col overflow-hidden bg-background [--editor-suggestion-4:var(--editor-suggestion-1)] [&_[data-editor-authored-kind~=delete]]:[--editor-suggestion-4:var(--color-rose-700)] dark:[&_[data-editor-authored-kind~=delete]]:[--editor-suggestion-4:var(--color-rose-300)]"
+      className="flex h-full min-h-0 flex-col overflow-hidden bg-background [--editor-suggestion-4:var(--editor-suggestion-1)] [&_[data-suggestion-kind~=delete]]:[--editor-suggestion-4:var(--color-rose-700)] dark:[&_[data-suggestion-kind~=delete]]:[--editor-suggestion-4:var(--color-rose-300)]"
       data-slot="doc-canvas-morph"
     >
       <UserDirectoryProvider initialUsers={DEMO_USERS}>

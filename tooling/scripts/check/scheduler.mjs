@@ -34,17 +34,12 @@ export const canAcquireLocks = ({
 };
 
 export const planUpfrontDistBuilds = (entries, prebuiltDist = new Set()) => {
-  let needsTest = false;
   let needsCli = false;
   let needsPlate = false;
   for (const { step } of entries) {
     const reads = step.reads ?? [];
-    if (reads.includes('packages/playwright/dist')) needsTest = true;
     if (reads.includes('packages/cli/dist')) needsCli = true;
     if (reads.includes('packages/platejs/dist')) needsPlate = true;
-  }
-  if (needsTest && !prebuiltDist.has('test')) {
-    return ['platejs', 'cli', 'test'];
   }
   if (needsCli && !prebuiltDist.has('cli')) {
     return ['platejs', 'cli'];

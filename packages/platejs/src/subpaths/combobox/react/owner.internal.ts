@@ -1,43 +1,35 @@
 import type React from 'react';
 
 import {
-  childrenGet,
-  type Commit,
-  type Descendant,
+  allBlocks,
+  blockOf,
+  deleteRange,
   type Editor,
-  focusEditor,
-  getEditableElement,
-  getEditorRootElement,
-  hasPlugin,
-  isEditorComposing,
-  isElementNode,
-  isTextNode,
-  nodeGet,
-  nodeKey,
-  pathPrevious,
+  ends,
+  insertText,
+  isCollapsed,
+  point,
   type Point,
-  pointsEnd,
-  type Range,
-  rangeIsCollapsed,
-  redrawEditorBlocks,
-  resolveDOMPoint,
-  selectionGet,
-  selectionSet,
-  settleInput,
-  textDelete,
-  textInsert,
+  rangeOf,
+  type Receipt,
+  select,
+  selectionOf,
+  span,
+  type Span,
+  textOf,
   type Transaction,
 } from '../../../core';
-import { comparePoints } from '../../../core/clone';
-import { normalizeRoot } from '../../../core/step-validate';
-import { isComposingKeyEvent } from '../../../dom/composing-key';
-import { isOwnEditableActive } from '../../../dom/editing-host';
-import { getActiveElement } from '../../../dom/platform';
-import { notifyRootFocusListeners } from '../../../dom/roots/state';
-import { getOrCreateDomRuntime } from '../../../react/dom-state';
+import { selectionRoot } from '../../../core/tree-selection';
+import {
+  focusEditor,
+  getActiveElement,
+  getEditableElement,
+  isComposingKeyEvent,
+  mountedOf,
+} from '../../../dom';
+import { subscribeTypedText } from '../../../lib/typed-text';
 import {
   type ComboboxPolicy,
-  extractComboboxTypedInsertion,
   findTypedTrigger,
   hasComboboxVetoAt,
   isComboboxQuery,
@@ -46,9 +38,6 @@ import {
   rangeEdges,
   readComboboxQuery,
   stateless,
-  type TrackedRange,
-  type TypedInsertion,
-  walkSiblingLeafSlices,
 } from './matcher.internal';
 
 /** The open query an autocomplete popup offers options for. */
@@ -58,7 +47,7 @@ export type ComboboxMatch = Readonly<{
   /** Text typed after the trigger. */
   query: string;
   /** Trigger and query; completion replaces this range. */
-  range: Range;
+  range: Span;
   /** The trigger text that opened this popup. */
   trigger: string;
 }>;
@@ -101,9 +90,9 @@ export type ComboboxPopup = {
 type Occurrence = {
   readonly insertedTriggerText: string;
   readonly popup: ComboboxPopup;
-  trigger: TrackedRange | null;
+  trigger: Span | null;
   readonly triggerText: string;
-  typedExtent: TrackedRange | null;
+  typedExtent: Span | null;
 };
 
 const POPUP_KEYS = new Set(
@@ -124,83 +113,6 @@ const sameMatch = (a: ComboboxMatch | null, b: ComboboxMatch) =>
   a.composing === b.composing &&
   pointEquals(a.range.anchor, b.range.anchor) &&
   pointEquals(a.range.focus, b.range.focus);
-
-function getShadowRoots(
-  node: Node,
-  view: (Window & typeof globalThis) | null
-): ShadowRoot[] {
-  const roots: ShadowRoot[] = [];
-  for (let cur: Node | null = view ? node : null; cur;) {
-    const root = cur.getRootNode();
-    if (!view || !(root instanceof view.ShadowRoot)) break;
-    roots.push(root);
-    cur = root.host;
-  }
-  return roots;
-}
-
-function readDomTextToCaret(
-  editable: HTMLElement,
-  editor: Editor,
-  fromPoint: Point,
-  root?: string
-): string | null {
-  const doc = editable.ownerDocument;
-  const sel = doc.defaultView?.getSelection();
-  if (!sel?.rangeCount || !sel.focusNode || !editable.contains(sel.focusNode)) {
-    return null;
-  }
-  const domPt = resolveDOMPoint(editor, fromPoint) as
-    | readonly [Node, number]
-    | { readonly node: Node; readonly offset: number }
-    | null
-    | undefined;
-  let startNode: Node | null = null;
-  let startOffset = 0;
-  if (Array.isArray(domPt)) {
-    [startNode, startOffset] = [domPt[0] ?? null, domPt[1]];
-  } else if (domPt && 'node' in domPt) {
-    ({ node: startNode, offset: startOffset } = domPt);
-  }
-
-  if (!startNode) {
-    const leaf = nodeGet(editor, fromPoint.path, root);
-    const key = leaf ? nodeKey(editor, leaf, root) : null;
-    if (key != null) {
-      const ks = String(key);
-      const esc =
-        typeof CSS?.escape === 'function'
-          ? CSS.escape(ks)
-          : ks.replace(/["\\]/g, '\\$&');
-      const host = editable.querySelector<HTMLElement>(
-        `[data-editor-node="text"][data-editor-node-key="${esc}"]`
-      );
-      if (host) {
-        const walker = doc.createTreeWalker(host, NodeFilter.SHOW_TEXT);
-        let rem = fromPoint.offset;
-        for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) {
-          const raw = cur.textContent ?? '';
-          const zws = raw.startsWith('\uFEFF') ? 1 : 0;
-          if (rem <= raw.length - zws) {
-            startNode = cur;
-            startOffset = rem + zws;
-            break;
-          }
-          rem -= raw.length - zws;
-        }
-      }
-    }
-  }
-  if (!startNode || !editable.contains(startNode)) return null;
-  try {
-    const range = doc.createRange();
-    range.setStart(startNode, startOffset);
-    range.setEnd(sel.focusNode, sel.focusOffset);
-    return range.collapsed ? '' : range.toString().replace(/\uFEFF/g, '');
-  } catch {
-    return null;
-  }
-}
 
 export function getOrCreateOwner(
   view: Editor,
@@ -229,14 +141,14 @@ export function resolveOwnerForEditor(editor: Editor): ComboboxOwner | null {
     for (const owner of bucket) {
       if (owner.hasOpenOccurrence()) return owner;
     }
-    const el = getEditableElement(editor) ?? getEditorRootElement(editor);
+    const el = getEditableElement(editor);
     if (el) {
       const matched = ownersByElement.get(el);
       if (matched && bucket.has(matched)) return matched;
     }
     return bucket.values().next().value ?? null;
   }
-  const el = getEditableElement(editor) ?? getEditorRootElement(editor);
+  const el = getEditableElement(editor);
   return el ? (ownersByElement.get(el) ?? null) : null;
 }
 
@@ -249,9 +161,9 @@ export class ComboboxOwner {
   private activePublishedPopup: ComboboxPopup | null = null;
   private completing = false;
   private composing = false;
-  private lastSeenChildren: readonly Descendant[] | null = null;
   private match: ComboboxMatch | null = null;
   private occurrence: Occurrence | null = null;
+  private pendingTypedLen = 0;
   private readonly popups: ComboboxPopup[] = [];
   private preeditData = '';
   private stop: (() => void) | null = null;
@@ -259,16 +171,156 @@ export class ComboboxOwner {
   readonly view: Editor;
 
   constructor(view: Editor, element: HTMLElement) {
-    this.element = element;
     this.view = view;
+    this.element = element;
   }
 
   hasFocus(): boolean {
-    return isOwnEditableActive(this.element, this.activeElement());
+    const active = getActiveElement(this.element.ownerDocument);
+    if (!active || !this.element.contains(active)) return false;
+    const ownerEditable = active.closest('[data-editor="true"]');
+    return !ownerEditable || ownerEditable === this.element;
   }
 
   hasOpenOccurrence(): boolean {
-    return Boolean(this.match && this.occurrence);
+    return this.occurrence !== null && this.match !== null;
+  }
+
+  getMatch(popup: ComboboxPopup): ComboboxMatch | null {
+    return this.occurrence?.popup === popup ? this.match : null;
+  }
+
+  getActiveState(): ActiveComboboxState | null {
+    if (!this.occurrence || !this.match) return null;
+    const { popup } = this.occurrence;
+    return {
+      activeOptionId: popup.activeOptionId,
+      activeValue: popup.activeValue,
+      busy: popup.busy,
+      hasOptions: popup.hasOptions,
+      listboxId: popup.listboxId,
+      match: this.match,
+      open: popup.open,
+      trigger: this.match.trigger,
+    };
+  }
+
+  mount(popup: ComboboxPopup): () => void {
+    this.popups.push(popup);
+    if (this.popups.length === 1) this.attach();
+    return () => {
+      const idx = this.popups.indexOf(popup);
+      if (idx !== -1) this.popups.splice(idx, 1);
+      if (this.occurrence?.popup === popup) this.close();
+      if (this.popups.length === 0) this.detach();
+    };
+  }
+
+  dismiss(popup?: ComboboxPopup): void {
+    if (!popup || this.occurrence?.popup === popup) this.close();
+  }
+
+  refresh(): void {
+    this.recompute();
+  }
+
+  syncAria(): void {
+    if (!this.occurrence || !this.match) {
+      this.restoreAria();
+      return;
+    }
+    const { popup } = this.occurrence;
+    this.setAria('role', 'combobox');
+    this.setAria('aria-autocomplete', 'list');
+    if (
+      !this.element.hasAttribute('aria-label') &&
+      !this.element.hasAttribute('aria-labelledby')
+    ) {
+      this.setAria('aria-label', popup.policy.label);
+    }
+    if (!popup.open) {
+      this.setAria('aria-expanded', 'false');
+      this.clearAria('aria-controls');
+      this.clearAria('aria-activedescendant');
+      return;
+    }
+    this.setAria('aria-expanded', 'true');
+    this.setAria('aria-controls', popup.listboxId);
+    if (popup.activeOptionId) {
+      this.setAria('aria-activedescendant', popup.activeOptionId);
+    } else {
+      this.clearAria('aria-activedescendant');
+    }
+  }
+
+  private isViewReadOnly(): boolean {
+    return (
+      this.view.readOnly ||
+      this.element.getAttribute('aria-readonly') === 'true' ||
+      this.element.getAttribute('contenteditable') === 'false'
+    );
+  }
+
+  openTrigger(trigger: string, options?: OpenComboboxTriggerOptions): boolean {
+    if (this.isViewReadOnly() || this.composing) return false;
+    const popup = this.popups.find((p) => p.policy.triggers.includes(trigger));
+    if (!popup) return false;
+    if (popup.policy.triggerQuery && !popup.policy.triggerQuery(this.view)) {
+      return false;
+    }
+
+    const insertTrig = options?.insertTrigger !== false;
+    const leadingSpace = options?.leadingSpace !== false;
+    focusEditor(this.view);
+
+    let caret = this.currentCaret();
+    if (!caret) {
+      const last = allBlocks(this.view).at(-1);
+      if (!last) return false;
+      caret = point(last.end, last.root);
+      this.view.update((tx) => select(tx, caret), { save: false });
+    }
+    if (hasComboboxVetoAt(this.view, { anchor: caret, focus: caret })) {
+      return false;
+    }
+
+    const block = blockOf(this.view, caret);
+    const prevText =
+      block && caret.pos > block.start
+        ? textOf(this.view, span(block.start, caret.pos, block.root))
+        : '';
+    const prevChar = prevText.at(-1) ?? '';
+    const prevPat = popup.policy.triggerPreviousCharPattern
+      ? stateless(popup.policy.triggerPreviousCharPattern)
+      : null;
+
+    if (insertTrig) {
+      const needSpace =
+        leadingSpace && prevChar.length > 0 && !/\s/.test(prevChar);
+      const inserted = needSpace ? ` ${trigger}` : trigger;
+      if (prevPat && !needSpace && !prevPat.test(prevChar)) return false;
+      const receipt = this.view.update(
+        (tx) => {
+          insertText(tx, inserted);
+        },
+        { merge: false }
+      );
+      if (!receipt) return false;
+      const afterCaret = this.currentCaret();
+      if (!afterCaret) return false;
+      const trigSpan = span(
+        afterCaret.pos - trigger.length,
+        afterCaret.pos,
+        afterCaret.root
+      );
+      this.openOccurrence(popup, trigSpan, trigger, trigger, trigSpan);
+      return true;
+    }
+
+    if (prevPat && !prevPat.test(prevChar)) return false;
+    const emptySpan = { anchor: caret, focus: caret };
+    this.openOccurrence(popup, emptySpan, trigger, '', emptySpan);
+    return true;
   }
 
   complete(
@@ -276,668 +328,338 @@ export class ComboboxOwner {
     expected: ComboboxMatch,
     callback: ComboboxCompletion
   ): boolean {
-    const { match, occurrence } = this;
     if (
-      occurrence?.popup !== popup ||
-      occurrenceOf.get(expected) !== occurrence ||
-      !match ||
-      !sameOffer(match, expected) ||
-      this.composing
+      this.completing ||
+      this.isViewReadOnly() ||
+      this.occurrence?.popup !== popup
     ) {
       return false;
     }
-    settleInput(this.view);
+    const occ = occurrenceOf.get(expected);
+    if (!occ || occ !== this.occurrence || !this.match) return false;
+    if (!sameOffer(this.match, expected)) return false;
+
+    const { range } = this.match;
     this.completing = true;
+    let ok = false;
     try {
-      this.view.tx(
-        (tx) => {
-          const active = this.resolveActiveQuery(occurrence, false);
-          if (!active || active.query !== expected.query) throw REFUSED;
-          const { caret, caretRoot, triggerStart } = active;
-          const rootOpt = caretRoot ? { root: caretRoot } : {};
-          if (comparePoints(triggerStart, caret) < 0) {
-            textDelete(tx, {
-              at: { anchor: triggerStart, focus: caret },
-              ...rootOpt,
-            });
-          }
-          tx.setSelection({
-            anchor: triggerStart,
-            focus: triggerStart,
-            kind: 'text',
-            ...rootOpt,
-          });
-          const result: unknown = callback(tx);
-          if (result === false) throw REFUSED;
-          if (
-            typeof (result as PromiseLike<unknown> | null)?.then === 'function'
-          ) {
-            throw new TypeError('A combobox completion must be synchronous.');
-          }
-        },
-        { merge: false, origin: 'combobox:complete' }
-      );
+      const receipt = this.view.update((tx) => {
+        deleteRange(tx, range);
+        const result = callback(tx);
+        if (result === false) throw REFUSED;
+      });
+      ok = receipt !== null;
     } catch (error) {
-      if (error === REFUSED) return false;
-      throw error;
+      if (error !== REFUSED) throw error;
+      ok = false;
     } finally {
       this.completing = false;
     }
-    this.close();
-    return true;
+    if (ok) this.close();
+    return ok;
   }
 
-  dismiss(popup: ComboboxPopup): void {
-    if (this.occurrence?.popup === popup) this.close();
-  }
+  private attach(): void {
+    const ac = new AbortController();
+    const { signal } = ac;
 
-  getActiveState(): ActiveComboboxState | null {
-    if (this.completing) return null;
-    const popup = this.match ? this.occurrence?.popup : undefined;
-    if (popup && this.match) {
-      return {
-        activeOptionId: popup.open ? popup.activeOptionId : null,
-        activeValue: popup.open ? popup.activeValue : null,
-        busy: popup.busy,
-        hasOptions: popup.hasOptions,
-        listboxId: popup.listboxId,
-        match: this.match,
-        open: popup.open,
-        trigger: this.match.trigger,
-      };
-    }
-    if (
-      this.popups.length > 0 &&
-      this.lastSeenChildren !== childrenGet(this.view)
-    ) {
-      return this.peekPendingTriggerState();
-    }
-    return null;
-  }
-
-  private peekPendingTriggerState(): ActiveComboboxState | null {
-    const sel = selectionGet(this.view);
-    if (!sel || sel.kind !== 'text' || !pointEquals(sel.anchor, sel.focus)) {
-      return null;
-    }
-    if (!this.isEditable() || !this.hasFocus()) return null;
-    const caret = sel.focus;
-    const root = normalizeRoot(sel.root);
-    const leaf = nodeGet(this.view, caret.path, root);
-    if (!leaf || !isTextNode(leaf) || caret.offset === 0) return null;
-    const before = leaf.text.slice(0, caret.offset);
-
-    for (const popup of this.popups) {
-      const { policy } = popup;
-      if (policy.triggerQuery && !policy.triggerQuery(this.view)) continue;
-      const prevPat = policy.triggerPreviousCharPattern
-        ? stateless(policy.triggerPreviousCharPattern)
-        : null;
-      for (const trig of policy.triggers) {
-        const idx = before.lastIndexOf(trig);
-        if (idx === -1) continue;
-        const prevChar = idx > 0 ? (before[idx - 1] ?? '') : '';
-        if (prevPat && !prevPat.test(prevChar)) continue;
-        const query = before.slice(idx + trig.length);
-        if (!isComboboxQuery(query, policy)) continue;
-        const triggerStart: Point = { offset: idx, path: caret.path };
-        if (hasComboboxVetoAt(this.view, triggerStart, caret, root)) continue;
-        return {
-          activeOptionId: null,
-          activeValue: null,
-          busy: popup.busy,
-          hasOptions: popup.hasOptions,
-          listboxId: popup.listboxId,
-          match: {
-            composing: this.composing,
-            query,
-            range: { anchor: triggerStart, focus: caret },
-            trigger: trig,
-          },
-          open: popup.open,
-          trigger: trig,
-        };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !this.occurrence ||
+        !this.match ||
+        !this.occurrence.popup.open ||
+        event.defaultPrevented ||
+        isComposingKeyEvent(event) ||
+        !POPUP_KEYS.has(event.key)
+      ) {
+        return;
       }
-    }
-    return null;
-  }
-
-  getMatch = (popup: ComboboxPopup): ComboboxMatch | null =>
-    this.occurrence?.popup === popup ? this.match : null;
-
-  mount(popup: ComboboxPopup): () => void {
-    this.popups.push(popup);
-    if (this.popups.length === 1) this.start();
-    return () => {
-      const idx = this.popups.indexOf(popup);
-      if (idx !== -1) this.popups.splice(idx, 1);
-      if (this.occurrence?.popup === popup) this.close();
-      if (this.popups.length > 0) return;
-      this.stop?.();
-      this.stop = null;
-      if (ownersByElement.get(this.element) === this) {
-        ownersByElement.delete(this.element);
+      const handled = this.occurrence.popup.onKeyDown(
+        event as unknown as React.KeyboardEvent<HTMLDivElement>
+      );
+      if (handled) {
+        // native-override: combobox popup owns arrow, enter, tab, and escape navigation while open
+        event.preventDefault();
+        event.stopPropagation();
+        return;
       }
-      const bucket = ownersByEditor.get(this.view);
-      if (bucket) {
-        bucket.delete(this);
-        if (bucket.size === 0) ownersByEditor.delete(this.view);
+      if (event.key === 'Escape') {
+        // native-override: Escape closes the open combobox popup without triggering host blur
+        event.preventDefault();
+        event.stopPropagation();
+        this.close();
       }
+    };
+
+    const onCompositionStart = () => {
+      this.composing = true;
+      this.preeditData = '';
+      this.recompute();
+    };
+    const onCompositionUpdate = (event: CompositionEvent) => {
+      this.preeditData = event.data ?? '';
+      this.recompute();
+    };
+    const onCompositionEnd = () => {
+      this.composing = false;
+      this.preeditData = '';
+      this.recompute();
+    };
+    const onFocusOut = () => {
+      queueMicrotask(() => {
+        if (!this.hasFocus()) this.close();
+      });
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (!this.occurrence) return;
+      const { target } = event;
+      const el =
+        target instanceof Element
+          ? target
+          : target instanceof Node
+            ? target.parentElement
+            : null;
+      const ownerEditable = el?.closest('[data-editor="true"]');
+      if (ownerEditable && ownerEditable !== this.element) {
+        this.close();
+      }
+    };
+
+    this.element.addEventListener(
+      'beforeinput',
+      (event: Event) => {
+        const ie = event as InputEvent;
+        const type = typeof ie.inputType === 'string' ? ie.inputType : '';
+        if (
+          type === '' ||
+          type === 'insertText' ||
+          type === 'insertCompositionText' ||
+          type === 'insertReplacementText'
+        ) {
+          this.pendingTypedLen = Math.max(1, ie.data?.length ?? 1);
+          queueMicrotask(() => {
+            this.pendingTypedLen = 0;
+          });
+        } else {
+          this.pendingTypedLen = 0;
+        }
+      },
+      { capture: true, signal }
+    );
+    this.element.addEventListener('keydown', onKeyDown, {
+      capture: true,
+      signal,
+    });
+    this.element.addEventListener('compositionstart', onCompositionStart, {
+      signal,
+    });
+    this.element.addEventListener('compositionupdate', onCompositionUpdate, {
+      signal,
+    });
+    this.element.addEventListener('compositionend', onCompositionEnd, {
+      signal,
+    });
+    this.element.addEventListener('focusout', onFocusOut, { signal });
+    this.element.addEventListener('focusin', onFocusIn, { signal });
+
+    const unsub = this.view.subscribe((receipt) => this.onCommit(receipt));
+    const unsubTyped = subscribeTypedText(
+      this.view,
+      ({ editable, range, text }) => {
+        this.pendingTypedLen = 0;
+        if (this.completing || this.isViewReadOnly()) return;
+        if (editable && editable !== this.element) return;
+        if (!this.hasFocus()) return;
+        const caret = this.currentCaret();
+        if (!caret) return;
+        const { from, to } = ends(range);
+        const delta = Math.max(1, to - from, text.length);
+        this.matchTypedTrigger(caret, delta);
+      }
+    );
+    this.stop = () => {
+      ac.abort();
+      unsub();
+      unsubTyped();
+      this.restoreAria();
     };
   }
 
-  openTrigger(trigger: string, options?: OpenComboboxTriggerOptions): boolean {
-    if (
-      !trigger ||
-      !this.isEditable() ||
-      this.composing ||
-      isEditorComposing(this.view)
-    ) {
-      return false;
-    }
+  private detach(): void {
+    this.close();
+    this.stop?.();
+    this.stop = null;
+  }
 
-    focusEditor(this.view);
-    if (!this.hasFocus()) this.element.focus();
-    if (!this.hasFocus()) return false;
-
-    const selection = selectionGet(this.view);
-    const textSel = selection?.kind === 'text' ? selection : null;
-    const root = textSel ? normalizeRoot(textSel.root) : undefined;
-    const docEnd = textSel ? null : pointsEnd(this.view, []);
-    const [anchorPoint, endPoint] = textSel
-      ? rangeEdges(textSel)
-      : ([docEnd, docEnd] as const);
-    if (
-      !anchorPoint ||
-      !endPoint ||
-      hasComboboxVetoAt(this.view, anchorPoint, endPoint, root)
-    ) {
-      return false;
-    }
-
-    const insertTrigger = options?.insertTrigger !== false;
-    const leaf = nodeGet(this.view, anchorPoint.path, root);
-    let prevChar = '';
-    if (leaf && isTextNode(leaf) && anchorPoint.offset > 0) {
-      prevChar = leaf.text[anchorPoint.offset - 1] ?? '';
-    } else if (anchorPoint.offset === 0 && (anchorPoint.path.at(-1) ?? 0) > 0) {
-      const prev = nodeGet(this.view, pathPrevious(anchorPoint.path), root);
-      prevChar =
-        prev && isElementNode(prev)
-          ? '\uFFFC'
-          : prev && isTextNode(prev)
-            ? (prev.text.at(-1) ?? '')
-            : '';
-    }
-
-    const needsLeadingSpace =
-      insertTrigger &&
-      options?.leadingSpace !== false &&
-      prevChar !== '' &&
-      !/\s/.test(prevChar);
-    const effectivePrevChar = needsLeadingSpace ? ' ' : prevChar;
-    const matched = this.popups.reduce<readonly [ComboboxPopup, string] | null>(
-      (found, popup) => {
-        if (found) return found;
-        const { policy } = popup;
-        const hit = policy.triggers.find(
-          (t) =>
-            trigger === t ||
-            (insertTrigger &&
-              trigger.startsWith(t) &&
-              isComboboxQuery(trigger.slice(t.length), policy))
-        );
-        const prevPat = policy.triggerPreviousCharPattern
-          ? stateless(policy.triggerPreviousCharPattern)
-          : null;
-        return hit &&
-          (!prevPat || prevPat.test(effectivePrevChar)) &&
-          (!policy.triggerQuery || policy.triggerQuery(this.view))
-          ? [popup, hit]
-          : null;
-      },
-      null
-    );
-    if (!matched) return false;
-
-    if (insertTrigger || !textSel || !rangeIsCollapsed(textSel)) {
-      this.view.tx(
-        (tx) => {
-          const curSel = tx.selection();
-          if (!curSel || curSel.kind !== 'text') {
-            const end = pointsEnd(tx, []);
-            if (end) selectionSet(tx, { anchor: end, focus: end });
-            else return;
-          } else if (!rangeIsCollapsed(curSel)) {
-            textDelete(tx, { at: curSel });
-          }
-          if (insertTrigger) {
-            textInsert(tx, needsLeadingSpace ? ` ${trigger}` : trigger);
-          }
-        },
-        { merge: false, origin: 'combobox:trigger' }
+  private matchTypedTrigger(caret: Point, delta: number): boolean {
+    if (delta <= 0 || delta > 16) return false;
+    const existingTriggerStart = this.occurrence?.trigger
+      ? ends(this.occurrence.trigger).from
+      : -1;
+    for (const popup of this.popups) {
+      if (popup.policy.triggerQuery && !popup.policy.triggerQuery(this.view)) {
+        continue;
+      }
+      const found = findTypedTrigger(this.view, caret, delta, popup.policy);
+      if (!found) continue;
+      if (this.occurrence && ends(found.range).from <= existingTriggerStart) {
+        continue;
+      }
+      if (hasComboboxVetoAt(this.view, found.range)) continue;
+      this.openOccurrence(
+        popup,
+        found.range,
+        found.text,
+        found.text,
+        span(found.range.anchor.pos, caret.pos, caret.root)
       );
+      return true;
     }
-
-    if (!insertTrigger) {
-      const nextSel = selectionGet(this.view);
-      if (nextSel?.kind !== 'text' || !rangeIsCollapsed(nextSel)) return false;
-      const zeroRange: TrackedRange = {
-        anchor: nextSel.focus,
-        focus: nextSel.focus,
-        root: normalizeRoot(nextSel.root),
-      };
-      this.lastSeenChildren = childrenGet(this.view);
-      this.occurrence = {
-        insertedTriggerText: '',
-        popup: matched[0],
-        trigger: zeroRange,
-        triggerText: matched[1],
-        typedExtent: zeroRange,
-      };
-      this.match = null;
-      this.refresh();
-    }
-
-    focusEditor(this.view);
-    return Boolean(this.getActiveState());
+    return false;
   }
 
-  syncAria(): void {
-    const popup = this.match ? this.occurrence?.popup : undefined;
-    if (!popup && !this.aria.size) return;
-    const el = this.element;
-    const curLabel = el.getAttribute('aria-label');
-    const savedLabel = this.aria.get('aria-label');
-    const hasAppLabel =
-      el.hasAttribute('aria-labelledby') ||
-      (curLabel !== null && !(savedLabel && curLabel === savedLabel.val));
-    const next: Record<string, string | null> = popup
-      ? {
-          'aria-autocomplete': 'list',
-          'aria-expanded': String(popup.open),
-          'aria-haspopup': 'listbox',
-          'aria-multiline': null,
-          role: 'combobox',
-          ...(!hasAppLabel && {
-            'aria-label': popup.policy.label || 'Autocomplete',
-          }),
-          ...(popup.open && {
-            'aria-controls': popup.listboxId,
-            ...(popup.activeOptionId && {
-              'aria-activedescendant': popup.activeOptionId,
-            }),
-          }),
-        }
-      : {};
-
-    for (const [name, rec] of this.aria) {
-      if (name in next) continue;
-      if (
-        el.getAttribute(name) === rec.val ||
-        (!popup?.open &&
-          (name === 'aria-controls' || name === 'aria-activedescendant'))
-      ) {
-        this.writeAttr(name, rec.orig);
-      }
-      this.aria.delete(name);
-    }
-    if (!popup?.open) {
-      const ctrl = el.getAttribute('aria-controls');
-      if (ctrl !== null && this.popups.some((p) => p.listboxId === ctrl)) {
-        el.removeAttribute('aria-controls');
-        el.removeAttribute('aria-activedescendant');
+  private onCommit(receipt: Receipt): void {
+    if (this.completing) return;
+    if (this.occurrence) {
+      const mode = this.activeEmptyTrigger ? 'empty-trigger' : 'trigger';
+      const nextTrigger = this.occurrence.trigger
+        ? mapTrackedRange(this.occurrence.trigger, receipt, mode)
+        : null;
+      const nextExtent = this.occurrence.typedExtent
+        ? mapTrackedRange(this.occurrence.typedExtent, receipt, 'extent')
+        : null;
+      if (!nextTrigger || !nextExtent) {
+        this.close();
+      } else {
+        this.occurrence.trigger = nextTrigger;
+        this.occurrence.typedExtent = nextExtent;
+        this.recompute();
       }
     }
-    for (const [name, val] of Object.entries(next)) {
-      const cur = el.getAttribute(name);
-      const rec = this.aria.get(name);
-      this.aria.set(name, {
-        orig: !rec || cur !== rec.val ? cur : rec.orig,
-        val,
-      });
-      this.writeAttr(name, val);
+    if (this.pendingTypedLen > 0 && !this.isViewReadOnly() && this.hasFocus()) {
+      const delta = this.pendingTypedLen;
+      this.pendingTypedLen = 0;
+      const caret = this.currentCaret();
+      if (caret) this.matchTypedTrigger(caret, delta);
     }
   }
 
-  refresh(): void {
-    const next = this.read();
-    if (!next) {
+  private currentCaret(): Point | null {
+    const range = rangeOf(selectionOf(this.view));
+    if (!range || !isCollapsed(range)) return null;
+    const mounted = mountedOf(this.view, { root: selectionRoot(range) });
+    if (mounted && mounted.host !== this.element) return null;
+    return range.focus;
+  }
+
+  private openOccurrence(
+    popup: ComboboxPopup,
+    trigger: Span,
+    triggerText: string,
+    insertedTriggerText: string,
+    typedExtent: Span
+  ): void {
+    this.activeEmptyTrigger = insertedTriggerText.length === 0;
+    this.occurrence = {
+      insertedTriggerText,
+      popup,
+      trigger,
+      triggerText,
+      typedExtent,
+    };
+    this.recompute();
+  }
+
+  private recompute(): void {
+    const occ = this.occurrence;
+    if (!occ || !occ.trigger || !occ.typedExtent || this.view.readOnly) {
       this.close();
       return;
     }
-    if (sameMatch(this.match, next)) return;
-    this.match = next;
-    this.publish();
-  }
-
-  private close(): void {
-    if (!this.occurrence && !this.match) return;
-    this.occurrence = null;
-    this.match = null;
-    this.publish();
-  }
-
-  private readonly activeElement = () =>
-    getActiveElement(this.element.ownerDocument);
-
-  private readonly isEditable = () =>
-    this.element.isConnected &&
-    !this.view.state.readOnly &&
-    this.element.getAttribute('contenteditable') !== 'false';
-
-  private writeAttr(name: string, value: string | null): void {
-    if (value === null) this.element.removeAttribute(name);
-    else if (this.element.getAttribute(name) !== value) {
-      this.element.setAttribute(name, value);
-    }
-  }
-
-  private resolveActiveQuery(occ: Occurrence, checkOtherFocus: boolean) {
-    const { insertedTriggerText, popup, trigger, triggerText, typedExtent } =
-      occ;
-    const sel = selectionGet(this.view);
-    const active = checkOtherFocus ? this.activeElement() : null;
-    if (
-      !trigger ||
-      !typedExtent ||
-      sel?.kind !== 'text' ||
-      !pointEquals(sel.anchor, sel.focus) ||
-      !this.isEditable() ||
-      (checkOtherFocus &&
-        Boolean(active?.closest('[data-editor="true"]')) &&
-        !isOwnEditableActive(this.element, active))
-    ) {
-      return null;
-    }
-    const caret = sel.focus;
-    const caretRoot = normalizeRoot(sel.root);
-    const [triggerStart, triggerEnd] = rangeEdges(trigger);
-    if (hasComboboxVetoAt(this.view, triggerStart, caret, caretRoot)) {
-      return null;
+    const caret = this.currentCaret();
+    if (!caret) {
+      this.close();
+      return;
     }
     const query = readComboboxQuery(
       this.view,
-      trigger,
-      triggerText,
+      occ.trigger,
+      occ.triggerText,
       caret,
-      typedExtent,
-      popup.policy,
-      caretRoot,
-      insertedTriggerText
+      occ.typedExtent,
+      occ.popup.policy,
+      occ.insertedTriggerText
     );
-    return { caret, caretRoot, query, triggerEnd, triggerStart };
-  }
-
-  private onTyped(insertion: TypedInsertion): void {
-    if (
-      !this.hasFocus() ||
-      !this.isEditable() ||
-      hasComboboxVetoAt(
-        this.view,
-        insertion.insertStart,
-        insertion.caret,
-        insertion.root
-      )
-    ) {
-      return;
-    }
-
-    let latest: {
-      popup: ComboboxPopup;
-      range: TrackedRange;
-      text: string;
-    } | null = null;
-    for (const popup of this.popups) {
-      const hit = findTypedTrigger(this.view, insertion, popup.policy);
-      if (!hit) continue;
-      const [triggerStart] = rangeEdges(hit.range);
-      if (
-        (!latest ||
-          comparePoints(triggerStart, rangeEdges(latest.range)[0]) > 0) &&
-        !hasComboboxVetoAt(
-          this.view,
-          triggerStart,
-          insertion.caret,
-          insertion.root
-        ) &&
-        (!popup.policy.triggerQuery || popup.policy.triggerQuery(this.view))
-      ) {
-        latest = { popup, ...hit };
-      }
-    }
-
-    if (latest) {
-      const [triggerStart] = rangeEdges(latest.range);
-      this.occurrence = {
-        insertedTriggerText: latest.text,
-        popup: latest.popup,
-        trigger: latest.range,
-        triggerText: latest.text,
-        typedExtent: {
-          anchor: triggerStart,
-          focus: insertion.caret,
-          root: insertion.root,
-        },
-      };
-      this.match = null;
-      return;
-    }
-
-    const occ = this.occurrence;
-    if (occ?.trigger && occ.typedExtent) {
-      const [triggerStart] = rangeEdges(occ.trigger);
-      const [, typedEnd] = rangeEdges(occ.typedExtent);
-      if (
-        occ.typedExtent.root === insertion.root &&
-        comparePoints(insertion.caret, typedEnd) > 0 &&
-        walkSiblingLeafSlices(
-          this.view,
-          typedEnd,
-          insertion.insertStart,
-          insertion.root,
-          (_leaf, _i, from, to) => to <= from
-        )
-      ) {
-        occ.typedExtent = {
-          anchor: triggerStart,
-          focus: insertion.caret,
-          root: insertion.root,
-        };
-      }
-    }
-  }
-
-  private onCommit(commit: Commit): void {
-    this.lastSeenChildren = childrenGet(this.view);
-    if (commit.meta?.origin === 'input:compositionEnd') {
-      this.composing = false;
-      this.preeditData = '';
-    }
-    const { occurrence } = this;
-    if (occurrence && commit.steps.length) {
-      const empty = !occurrence.insertedTriggerText;
-      for (const step of commit.steps) {
-        if (occurrence.trigger) {
-          occurrence.trigger = mapTrackedRange(
-            occurrence.trigger,
-            step,
-            empty ? 'empty-trigger' : 'trigger'
-          );
-        }
-        if (occurrence.typedExtent) {
-          occurrence.typedExtent = mapTrackedRange(
-            occurrence.typedExtent,
-            step,
-            'extent',
-            empty
-          );
-        }
-      }
-    }
-    if (this.view.lastCommit()?.version === commit.version) {
-      const insertion = extractComboboxTypedInsertion(commit);
-      if (insertion) this.onTyped(insertion);
-    }
-    this.refresh();
-  }
-
-  private onKeyDown(event: KeyboardEvent): boolean {
-    const popup = this.match ? this.occurrence?.popup : undefined;
-    if (
-      !popup?.open ||
-      !POPUP_KEYS.has(event.key) ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      this.composing ||
-      isComposingKeyEvent(event)
-    ) {
-      return false;
-    }
-    if (
-      popup.onKeyDown(event as unknown as React.KeyboardEvent<HTMLDivElement>)
-    ) {
-      return true;
-    }
-    if (event.key !== 'Escape') return false;
-    this.close();
-    return true;
-  }
-
-  private publish(): void {
-    this.syncAria();
-    const prev = this.activePublishedPopup;
-    const next = this.match ? (this.occurrence?.popup ?? null) : null;
-    const nextEmpty = Boolean(
-      this.match && !this.occurrence?.insertedTriggerText
-    );
-    this.activePublishedPopup = next;
-    if (this.activeEmptyTrigger !== nextEmpty) {
-      this.activeEmptyTrigger = nextEmpty;
-      getOrCreateDomRuntime(this.view).comboboxOpen = nextEmpty;
-      if (hasPlugin(this.view, 'block_placeholder')) {
-        notifyRootFocusListeners(this.view);
-        redrawEditorBlocks(this.view);
-      }
-    }
-    for (const p of prev === next ? [next] : [prev, next]) {
-      if (p) for (const fn of p.listeners) fn();
-    }
-  }
-
-  private read(): ComboboxMatch | null {
-    const { occurrence } = this;
-    const active = occurrence
-      ? this.resolveActiveQuery(occurrence, true)
-      : null;
-    if (!occurrence || !active) return null;
-    const { caret, caretRoot, query, triggerEnd, triggerStart } = active;
-    let out: ComboboxMatch | null = null;
     if (query === null) {
-      out =
-        this.composing && this.match
-          ? { ...this.match, composing: true }
-          : null;
-    } else {
-      let resolved = query;
-      if (this.composing) {
-        const { policy } = occurrence.popup;
-        const domPreview = readDomTextToCaret(
-          this.element,
-          this.view,
-          triggerEnd,
-          caretRoot
-        );
-        if (
-          domPreview !== null &&
-          domPreview !== query &&
-          isComboboxQuery(domPreview, policy)
-        ) {
-          resolved = domPreview;
-        } else if (this.preeditData) {
-          const cand = `${query}${this.preeditData}`;
-          if (isComboboxQuery(cand, policy)) resolved = cand;
-        }
-      }
-      out = {
-        composing: this.composing,
-        query: resolved,
-        range: { anchor: triggerStart, focus: caret },
-        trigger: occurrence.triggerText,
-      };
+      this.close();
+      return;
     }
-    if (out) occurrenceOf.set(out, occurrence);
-    return out;
+    const fullQuery = this.composing ? `${query}${this.preeditData}` : query;
+    if (this.composing && !isComboboxQuery(fullQuery, occ.popup.policy)) {
+      this.close();
+      return;
+    }
+    const [trigStart] = rangeEdges(occ.trigger);
+    const fullSpan = span(trigStart.pos, caret.pos, trigStart.root);
+    if (hasComboboxVetoAt(this.view, fullSpan)) {
+      this.close();
+      return;
+    }
+    const nextMatch: ComboboxMatch = Object.freeze({
+      composing: this.composing,
+      query: fullQuery,
+      range: fullSpan,
+      trigger: occ.triggerText,
+    });
+    occurrenceOf.set(nextMatch, occ);
+    if (!sameMatch(this.match, nextMatch)) {
+      this.match = nextMatch;
+      this.notifyPopup(occ.popup);
+    }
+    this.syncAria();
   }
 
-  private start(): void {
-    this.lastSeenChildren = childrenGet(this.view);
-    const unsubscribe = this.view.subscribe((c) => this.onCommit(c));
-    const endComp = () => {
-      this.composing = false;
-      this.preeditData = '';
-    };
-    const refreshIfOpen = () => {
-      if (this.occurrence) this.refresh();
-    };
-    const { ownerDocument } = this.element;
-    const ac = new AbortController();
-    const on = (t: EventTarget, type: string, fn: EventListener, cap = false) =>
-      t.addEventListener(type, fn, { capture: cap, signal: ac.signal });
+  private close(): void {
+    const prevPopup = this.occurrence?.popup ?? this.activePublishedPopup;
+    this.occurrence = null;
+    this.match = null;
+    this.activeEmptyTrigger = false;
+    this.restoreAria();
+    if (prevPopup) this.notifyPopup(prevPopup);
+  }
 
-    on(this.element, 'compositionstart', () => {
-      this.composing = true;
-      this.preeditData = '';
-      refreshIfOpen();
-    });
-    on(this.element, 'compositionupdate', (ev) => {
-      this.composing = true;
-      const { data } = ev as CompositionEvent;
-      this.preeditData = typeof data === 'string' ? data : '';
-      refreshIfOpen();
-    });
-    on(this.element, 'input', (ev) => {
-      if (this.composing || (ev as InputEvent).isComposing) refreshIfOpen();
-    });
-    on(this.element, 'compositionend', () => {
-      endComp();
-      if (this.occurrence) {
-        this.refresh();
-        queueMicrotask(() => !this.composing && refreshIfOpen());
-      }
-    });
-    on(this.element, 'blur', () => {
-      if (this.composing) {
-        endComp();
-        refreshIfOpen();
-      }
-    });
-    on(
-      this.element,
-      'keydown',
-      (ev) => {
-        if (!this.onKeyDown(ev as KeyboardEvent)) return;
-        // native-override: combobox popup consumes navigation and selection keys before editor input runs
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        ev.stopPropagation();
-      },
-      true
-    );
-    const onFocusIn = () => this.refresh();
-    for (const target of [
-      ownerDocument,
-      ...getShadowRoots(this.element, ownerDocument.defaultView),
-    ]) {
-      on(target, 'focusin', onFocusIn);
+  private notifyPopup(popup: ComboboxPopup): void {
+    if (this.activePublishedPopup && this.activePublishedPopup !== popup) {
+      for (const fn of [...this.activePublishedPopup.listeners]) fn();
     }
+    this.activePublishedPopup = this.occurrence ? popup : null;
+    for (const fn of [...popup.listeners]) fn();
+  }
 
-    this.stop = () => {
-      unsubscribe();
-      ac.abort();
-      this.close();
-    };
+  private setAria(attr: string, value: string): void {
+    const entry = this.aria.get(attr);
+    if (!entry) {
+      this.aria.set(attr, {
+        orig: this.element.getAttribute(attr),
+        val: value,
+      });
+    } else {
+      entry.val = value;
+    }
+    this.element.setAttribute(attr, value);
+  }
+
+  private clearAria(attr: string): void {
+    const entry = this.aria.get(attr);
+    if (!entry) return;
+    if (entry.orig === null) this.element.removeAttribute(attr);
+    else this.element.setAttribute(attr, entry.orig);
+    this.aria.delete(attr);
+  }
+
+  private restoreAria(): void {
+    for (const attr of [...this.aria.keys()]) {
+      this.clearAria(attr);
+    }
   }
 }

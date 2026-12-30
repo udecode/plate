@@ -22,8 +22,6 @@
         "./src/components/site-registry/tooltip"
       ],
       "#plate-device": ["../../tooling/device/index.ts"],
-      "#plate-e2e": ["../../tooling/e2e/playwright/index.ts"],
-      "@platejs/playwright": ["../../packages/playwright/src/index.ts"],
       "collections/browser": ["./.source/browser"],
       "collections/server": ["./.source/server"],
       "registry": ["./public/r/registry.json"],
@@ -202,7 +200,7 @@
       ],
       "platejs/static": ["../../packages/platejs/src/static/index.ts"],
       "platejs/sync": ["../../packages/platejs/src/sync/index.ts"],
-      "platejs/sync/local": ["../../packages/platejs/src/sync/local/index.ts"],
+      "platejs/sync/e2ee": ["../../packages/platejs/src/sync/e2ee/index.ts"],
       "platejs/sync/react": [
         "../../packages/platejs/src/subpaths/sync/react/index.ts"
       ],

@@ -54,7 +54,7 @@ const pricingSpec: LiveBlockSpec = {
   elements: {
     card: {
       children: ['total', 'addSeat'],
-      props: { description: '实时调整席位数。', title: 'Pro 方案' },
+      props: { description: 'Adjust seats live.', title: 'Pro plan' },
       type: 'Card',
     },
     addSeat: {
@@ -65,7 +65,7 @@ const pricingSpec: LiveBlockSpec = {
           params: { delta: 1, max: 99, min: 1, statePath: '/seats' },
         },
       },
-      props: { label: '增加席位', size: 'sm', variant: 'default' },
+      props: { label: 'Add seat', size: 'sm', variant: 'default' },
       type: 'Button',
     },
     root: {
@@ -76,8 +76,8 @@ const pricingSpec: LiveBlockSpec = {
     total: {
       children: [],
       props: {
-        caption: '当前席位',
-        label: '席位数',
+        caption: 'Active seats',
+        label: 'Seats',
         value: { $state: '/seats' },
       },
       type: 'Metric',
@@ -90,19 +90,20 @@ const pricingSpec: LiveBlockSpec = {
 
 const initialValue = [
   {
-    children: [{ text: 'Q4 定价说明' }],
-    type: 'h2',
+    children: [{ text: 'Q4 Pricing Brief' }],
+    level: 2,
+    type: 'heading',
   },
   {
     children: [{ text: '' }],
     id: 'pricing-1',
-    spec: pricingSpec,
-    stateMode: 'document' as const,
+    spec: pricingSpec as unknown as import('platejs').Json,
+    stateMode: 'document',
     stateVersion: 1,
     title: 'Pricing calculator',
     type: LIVE_BLOCK_TYPE,
   },
-];
+] satisfies readonly import('platejs').NodeJSON[];
 
 export function LiveBlockEditor() {
   const editor = useCreateEditor({

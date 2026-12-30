@@ -1,8 +1,16 @@
 import type { RefObject } from 'react';
 
-import type { Range, NodeKey, Path, TextQuoteAnchor } from '../../../core';
-import type { ViewportRect } from '../../../dom/geometry';
-import type { Editor } from '../../../react/types';
+import type { Editor, NodeKey, Span, TextQuoteAnchor } from '../../../core';
+
+/** Immutable viewport-relative rectangle. */
+export interface ViewportRect {
+  readonly bottom: number;
+  readonly height: number;
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly width: number;
+}
 
 /** Measured bounding rect, clip bounds, scale, and padding origin for an anchored node. */
 export interface AnchorGeometry extends ViewportRect {
@@ -44,7 +52,7 @@ export interface RangeGeometry extends RangeRects {
 /** Resolution status indicating whether a range anchor matched exact, fuzzy, or detached. */
 export type RangeAnchorStatus = 'detached' | 'exact' | 'fuzzy';
 
-/** Anchor geometry extended with per-line range rects, relative rects, and resolved Range. */
+/** Anchor geometry extended with per-line range rects, relative rects, and resolved Span. */
 export interface RangeAnchorGeometry extends AnchorGeometry {
   readonly clipRect: ViewportRect | null;
   readonly containerScaleX: number | null;
@@ -54,7 +62,7 @@ export interface RangeAnchorGeometry extends AnchorGeometry {
   readonly rects: readonly ViewportRect[];
   readonly relativeRect: ViewportRect | null;
   readonly relativeRects: readonly ViewportRect[] | null;
-  readonly resolvedRange: Range;
+  readonly resolvedRange: Span;
   readonly scrollLeft: number;
   readonly scrollTop: number;
   readonly status: RangeAnchorStatus;
@@ -84,8 +92,6 @@ export interface LineBoxAnchors {
 export type LineBoxAnchorTarget =
   | { readonly id: string; readonly kind: 'node-id'; readonly root?: string }
   | { readonly key: NodeKey; readonly kind: 'node-key'; readonly root?: string }
-  | { readonly kind: 'node-path'; readonly path: Path; readonly root?: string }
-  | { readonly kind: 'path'; readonly path: Path; readonly root?: string }
   | { readonly element: HTMLElement | null; readonly kind: 'element' }
   | HTMLElement
   | globalThis.Range
@@ -113,12 +119,12 @@ export interface UseAnchorGeometryOptions {
   readonly [key: string]: unknown;
 }
 
-/** Target descriptor resolving a model range, anchor, or text quote for geometry measurement. */
+/** Target descriptor resolving a model span, anchor, or text quote for geometry measurement. */
 export type RangeAnchorTarget =
-  | Readonly<{ kind: 'range'; range: Range; root?: string }>
+  | Readonly<{ kind: 'range'; range: Span; root?: string }>
   | Readonly<{
       anchor: {
-        readonly resolve: (editor?: any) => Range | null;
+        readonly resolve: (editor?: Editor) => Span | null;
         readonly root?: string;
       };
       kind: 'anchor';
@@ -131,7 +137,7 @@ export type RangeAnchorTarget =
     }>
   | Readonly<{
       readonly kind?: string;
-      readonly range?: Range;
+      readonly range?: Span;
       readonly root?: string;
       readonly [key: string]: unknown;
     }>;

@@ -16,43 +16,43 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
+  BoldPlugin,
   BoldRules,
-  childrenGet,
   codeIsActive,
+  CodePlugin,
   CodeRules,
   codeToggle,
-  type Descendant,
+  domElementSpecFacet,
   domLeafSpecFacet,
-  focusEditor,
+  draw,
   isElementNode,
+  ItalicPlugin,
   ItalicRules,
   keymap,
   MentionPlugin,
-  pointsStart,
+  type NodeJSON,
+  ParagraphPlugin,
+  point,
   provide,
-  selectionSet,
-  slotFacet,
+  rootsReplace,
+  select,
   strikethroughIsActive,
+  StrikethroughPlugin,
   StrikethroughRules,
   strikethroughToggle,
-  type Value,
-  valueReplace,
+  valueOf,
 } from 'platejs';
-import { isComposingKeyEvent } from 'platejs/dom';
+import { focusEditor, isComposingKeyEvent } from 'platejs/dom';
 import { HtmlPlugin } from 'platejs/html';
 import {
-  BoldPlugin,
-  CodePlugin,
-  type EditableSiblingProps,
   EditorRoot,
-  ItalicPlugin,
+  nodeView,
   openComboboxTrigger,
-  ParagraphPlugin,
-  StrikethroughPlugin,
+  type SlotProps,
+  slotView,
   useCreateEditor,
   useEditor,
   useEditorSelector,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -91,7 +91,7 @@ export type CommentSubmitPart =
 
 export type CommentSubmitPayload = Readonly<{
   attachments: File[];
-  nodes: Value;
+  nodes: readonly NodeJSON[];
   parts: readonly CommentSubmitPart[];
   text: string;
 }>;
@@ -109,14 +109,11 @@ const DEFAULT_MENTION_SOURCES: readonly MentionContextSource[] = [
   },
 ];
 
-const EMPTY_COMMENT_VALUE: Value = [
+const EMPTY_COMMENT_VALUE: readonly NodeJSON[] = [
   { children: [{ text: '' }], type: 'paragraph' },
 ];
 
-const appendCommentParts = (
-  node: Descendant,
-  out: CommentSubmitPart[]
-): void => {
+const appendCommentParts = (node: NodeJSON, out: CommentSubmitPart[]): void => {
   if (!isElementNode(node)) {
     if (!node.text) return;
 
@@ -155,7 +152,7 @@ const appendCommentParts = (
 };
 
 const extractCommentParts = (
-  nodes: readonly Descendant[]
+  nodes: readonly NodeJSON[]
 ): CommentSubmitPart[] => {
   const parts: CommentSubmitPart[] = [];
 
@@ -223,20 +220,20 @@ const MentionSourcesContext = React.createContext<
   readonly MentionContextSource[]
 >(DEFAULT_MENTION_SOURCES);
 
-function CommentMentionCombobox(props: EditableSiblingProps) {
+function CommentMentionCombobox(props: SlotProps) {
   const sources = React.useContext(MentionSourcesContext);
 
   return <MentionCombobox {...props} placement="top-start" sources={sources} />;
 }
 
-function CommentEmojiCombobox(props: EditableSiblingProps) {
+function CommentEmojiCombobox(props: SlotProps) {
   return <EmojiCombobox {...props} placement="top-start" />;
 }
 
 const CommentEditorKit = [
   ParagraphPlugin,
-  nodeView({
-    spec: () => ParagraphElement.domSpec(),
+  provide(domElementSpecFacet, {
+    renderer: () => draw(ParagraphElement.domSpec()),
     type: ParagraphPlugin.key,
   }),
   BoldPlugin.configure({
@@ -256,28 +253,20 @@ const CommentEditorKit = [
   }),
   keymap(StrikethroughPlugin.key, { toggle: { keys: 'mod+shift+x' } }),
   CodePlugin.configure({ inputRules: [CodeRules.markdown()] }),
-  provide(domLeafSpecFacet, (marks) =>
-    marks[CodePlugin.key] ? CodeLeaf.domSpec() : {}
-  ),
+  provide(domLeafSpecFacet, {
+    renderer: (value) => (value ? draw(CodeLeaf.domSpec().tags[0]) : null),
+    type: CodePlugin.key,
+  }),
   keymap(CodePlugin.key, { toggle: { keys: 'mod+e' } }),
   ...LinkKit,
   MentionPlugin,
   nodeView({
     component: MentionElement,
-    hydrate: 'eager',
     type: MentionPlugin.key,
   }),
-  provide(slotFacet, {
-    component: CommentMentionCombobox,
-    name: 'afterEditable',
-    pluginKey: MentionPlugin.key,
-  }),
+  slotView('afterEditable', CommentMentionCombobox),
   EmojiPlugin,
-  provide(slotFacet, {
-    component: CommentEmojiCombobox,
-    name: 'afterEditable',
-    pluginKey: EmojiPlugin.key,
-  }),
+  slotView('afterEditable', CommentEmojiCombobox),
   HtmlPlugin,
 ] as const;
 
@@ -382,7 +371,7 @@ function CommentSubmitButton({
   submitLabel: string;
 }) {
   const hasText = useEditorSelector(
-    (current) => extractCommentParts(childrenGet(current)).length > 0,
+    (current) => extractCommentParts(valueOf(current).children).length > 0,
     { dependsOn: 'document' }
   );
 
@@ -441,7 +430,7 @@ export function CommentEditor({
   });
 
   const handleSubmit = () => {
-    const nodes = childrenGet(editor);
+    const nodes = valueOf(editor).children;
     const parts = extractCommentParts(nodes);
     const text = serializeCommentParts(parts);
 
@@ -449,11 +438,13 @@ export function CommentEditor({
 
     onSubmit?.({ attachments, nodes: [...nodes], parts, text });
     clearFiles();
-    editor.update({ history: 'skip' }, (tx) => {
-      valueReplace(tx, { children: EMPTY_COMMENT_VALUE });
-      const start = pointsStart(tx, []);
-      if (start) selectionSet(tx, start);
-    });
+    editor.update(
+      (tx) => {
+        rootsReplace(tx, undefined, EMPTY_COMMENT_VALUE);
+        select(tx, point(1));
+      },
+      { save: false }
+    );
     focusEditor(editor);
   };
 

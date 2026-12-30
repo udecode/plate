@@ -1,4 +1,8 @@
-import { isSafeObjectKey } from '../../core/clone';
+import {
+  type EditorSchema,
+  isElementNode,
+  type NodeJSON as Descendant,
+} from '../../core';
 import {
   asArr,
   getOrInit,
@@ -6,12 +10,12 @@ import {
   isPlainObj,
   isString,
 } from '../../core/plugin-utils';
-import { isUnsafeStyleAttr, sanitizeUrl } from '../../core/render-spec';
 import { words } from '../../core/render-values';
-import type { CompiledSchema } from '../../core/schema';
-import { type Descendant, isElementNode } from '../../core/types';
 import type { Builder, Props } from './builder';
 import { readHtmlTree } from './node';
+import { isSafeObjectKey, isUnsafeStyleAttr, sanitizeUrl } from './spec';
+
+type CompiledSchema = EditorSchema;
 
 export type Css = Readonly<Record<string, string>>;
 export type HtmlCodecLoss = Readonly<{
@@ -321,8 +325,7 @@ export function parseLightHtml(
       codec: c,
       isMark:
         c.__isMark ??
-        (!schema?.nodes.has(name) &&
-          Boolean(schema?.property?.({ key: name, placement: 'text' }))),
+        (!schema?.nodes.has(name) && Boolean(schema?.marks.has(name))),
       key: c.__key ?? name,
       match: asArr(c.match ?? (isString(c.tag) ? { tag: c.tag } : []))
         .filter(isObj)
@@ -330,9 +333,9 @@ export function parseLightHtml(
     };
   });
   const isInl = (t: string) =>
-    inlineElementTypes?.has(t) || schema?.isInline(t) === true;
+    inlineElementTypes?.has(t) || schema?.nodes.get(t)?.inline === true;
   const isVoid = (t: string) =>
-    voidElementTypes?.has(t) || schema?.isVoid(t) === true;
+    voidElementTypes?.has(t) || schema?.nodes.get(t)?.void === true;
   const call = (c: LightCodec, el: Element, tag: string) => {
     const v = elementView(el);
     return c.decode

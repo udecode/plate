@@ -1,16 +1,15 @@
 import {
-  type Descendant,
+  definePlugin,
   type Editor,
   type ElementNode,
   isElementNode,
+  type NodeJSON,
   type NodeKey,
   nodeSchema,
-  nodesSet,
-  rootGet,
+  setProps,
   type Transaction,
 } from '../core';
 import { nanoid } from '../core/nanoid';
-import { defineBuiltinPlugin } from '../core/plugin';
 import { BoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   BOARD_ARROW_TYPE,
@@ -26,6 +25,7 @@ import { boardLayerOf } from './boardFrame.internal';
 import {
   appendBoardMember,
   type BoardPlace,
+  boardRootChildren,
   boardShapesRootOf,
   createBoardNode,
   definedProps,
@@ -77,7 +77,7 @@ export interface BoardArrowElement extends ElementNode {
 
 /** Input options for inserting a new board arrow element. */
 export type BoardArrowInsertInput = Readonly<{
-  children?: readonly Descendant[];
+  children?: readonly NodeJSON[];
   end: BoardArrowEndInput;
   start: BoardArrowEndInput;
 }> &
@@ -147,7 +147,7 @@ const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
       const resolvedFrameType = frameType();
       const shapeId = nanoid();
       const arrow = createBoardNode(
-        tx.schema,
+        tx.state,
         type,
         {
           ...BOARD_ARROW_STYLES,
@@ -155,7 +155,7 @@ const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
           ...written,
           shapeId,
           zIndex: stackingKeyAboveLayer(
-            rootGet(tx, root) ?? [],
+            boardRootChildren(tx, root),
             boardLayerOf(type, resolvedFrameType),
             resolvedFrameType
           ),
@@ -194,7 +194,7 @@ const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
       );
 
       if (!written) return false;
-      nodesSet(tx, written, { at: holder.path, root: holder.root });
+      setProps(tx, holder.key, written);
 
       return true;
     },
@@ -205,7 +205,7 @@ const makeArrowTxOps = (editor: Editor, tx: Transaction, type: string) => {
  * An arrow on a board, holding a text label. Each end is stored on the arrow,
  * bound to a shape of the same board or free at a board point.
  */
-export const BoardArrowPlugin = defineBuiltinPlugin<BoardMemberOptions>({
+export const BoardArrowPlugin = definePlugin<BoardMemberOptions>({
   key: BOARD_ARROW_TYPE,
   options: {},
   build: ({ options }) =>
@@ -213,9 +213,8 @@ export const BoardArrowPlugin = defineBuiltinPlugin<BoardMemberOptions>({
       BOARD_ARROW_TYPE,
       nodeSchema(
         {
-          content: 'paragraph heading',
-          defaultChild: 'paragraph',
-          object: true,
+          content: '(paragraph|heading)+',
+          defaults: BOARD_ARROW_STYLES,
           properties: {
             end: { kind: 'json', required: true, validate: isBoardArrowEnd },
             start: { kind: 'json', required: true, validate: isBoardArrowEnd },

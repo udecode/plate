@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 type HugeDocumentBlock = {
   text: string;
@@ -207,7 +207,7 @@ export const createHugeDocumentValue = ({
 }: {
   blocks?: number;
   engine?: EngineKind;
-} = {}): Value =>
+} = {}): readonly NodeJSON[] =>
   getHugeDocumentBlocks(blocks).map(({ text, type }) =>
     engine === 'plate' && type === 'heading-one'
       ? { children: [{ text }], level: 1, type: 'heading' }

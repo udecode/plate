@@ -199,8 +199,9 @@ Configure `InkPlugin` with `InkContent` in `slots.wrapContent`. Keep the Editabl
 'use client';
 
 import { provide, slotFacet } from 'platejs';
-import { InkContent, InkPlugin } from 'platejs/labs/ink/react';
-import { EditorRoot, useCreateEditor, type WrapContentProps } from 'platejs/react';
+import { InkContent } from 'platejs/labs/ink/react';
+import { InkPlugin } from 'platejs/labs/ink';
+import { EditorRoot, useCreateEditor, type SlotProps } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
 
@@ -209,7 +210,7 @@ export function HeadlessInkEditor() {
     plugins: [
       InkPlugin,
       provide(slotFacet, {
-        component: (props: WrapContentProps) => <InkContent {...props} />,
+        component: (props: SlotProps) => <InkContent {...props} />,
         name: 'wrapContent',
         pluginKey: InkPlugin.key,
       }),
@@ -235,7 +236,8 @@ Mount `InkDock` in `slots.afterEditable` if you want the floating dock and lasso
 Use `InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark` to measure live block, `[data-ink-box]` void, or text geometry and write strokes in normalized `(u, v)` coordinates across the target box.
 
 ```ts
-import { InkPlugin, inkAddAnchoredMark, inkMeasureAnchor } from 'platejs/labs/ink/react';
+import { InkPlugin } from 'platejs/labs/ink';
+import { inkAddAnchoredMark, inkMeasureAnchor } from 'platejs/labs/ink/react';
 const layout = inkMeasureAnchor(editor, {
   blockId: 'p-1',
   kind: 'text',

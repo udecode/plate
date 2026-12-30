@@ -3,14 +3,30 @@ import {
   type RefObject,
   useCallback,
   useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
   useSyncExternalStore,
 } from 'react';
 
-import type { Editor, NodeKey } from '../../../core';
-import { EDITOR_INTERNALS } from '../../../core/commit-pipeline';
+import type { NodeKey } from '../../../core';
 import { getOrInit } from '../../../core/plugin-utils';
-import { useOptionalEditor } from '../../../react/controller';
-import { useEditableRef } from '../../../react/refs';
+import { getEditableElement, mountedOf } from '../../../dom';
+import { useOptionalEditor } from '../../../react/context';
+
+const useIsoLayoutEffect =
+  typeof window === 'undefined' ? useEffect : useLayoutEffect;
+
+export function useEditableRef(): RefObject<HTMLElement | null> {
+  const editor = useOptionalEditor();
+  const ref = useRef<HTMLElement | null>(null);
+  useIsoLayoutEffect(() => {
+    ref.current = editor
+      ? (mountedOf(editor)?.host ?? getEditableElement(editor))
+      : null;
+  });
+  return ref;
+}
 
 const NOOP = () => {};
 const GET_NULL = () => null;
@@ -146,15 +162,7 @@ const PRIMARY_REFS = new WeakMap<object, RefEntry>();
 const EMPTY_REF: RefObject<HTMLElement | null> = { current: null };
 const GET_EMPTY_REF = () => EMPTY_REF;
 
-const unwrapEd = (ed: object): object => {
-  let cur = ed;
-  for (let i = 0; i < 16; i += 1) {
-    const p = EDITOR_INTERNALS.get(cur as Editor)?.parentEditor;
-    if (!p || p === cur) break;
-    cur = p;
-  }
-  return cur;
-};
+const unwrapEd = (ed: object): object => ed;
 const getPrimaryEntry = (ed: object): RefEntry =>
   getOrInit(PRIMARY_REFS, unwrapEd(ed), () => ({
     listeners: new Set(),

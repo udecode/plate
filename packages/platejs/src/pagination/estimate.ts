@@ -1,5 +1,14 @@
-import { type Descendant, getPlainText, isElementNode } from '../core';
+import { isElementNode, isTextNode, type NodeJSON } from '../core';
 import type { BlockFlowHints } from './flow-types';
+
+const getPlainText = (nodes: readonly NodeJSON[]): string => {
+  let out = '';
+  for (const node of nodes) {
+    if (isTextNode(node)) out += node.text;
+    else out += getPlainText(node.children);
+  }
+  return out;
+};
 
 /** Layout metrics context for Frame-0 structure/script/width-aware height estimation. */
 export interface EstimateBlockContext {
@@ -49,7 +58,7 @@ const NON_SPLITTABLE_TYPES = new Set(
 
 /** Estimates a block's gapless natural height in CSS px before DOM mounting. */
 export function estimateBlockHeight(
-  node: Descendant,
+  node: NodeJSON,
   ctx: EstimateBlockContext
 ): number {
   const baseFont = Math.max(8, ctx.baseFontSizePx ?? 16);
@@ -264,7 +273,7 @@ export function createBlockHeightCalibrator(): BlockHeightCalibrator {
 }
 
 /** Reads pagination flow hints directly from an AST block node (works for unmounted blocks). */
-export function readAstBlockFlowHints(node: Descendant): BlockFlowHints {
+export function readAstBlockFlowHints(node: NodeJSON): BlockFlowHints {
   if (!isElementNode(node)) return {};
   const rec = node as Readonly<Record<string, unknown>>;
   const isHeading =
@@ -299,7 +308,7 @@ const NODE_ESTIMATE_CACHE = new WeakMap<
 
 /** Estimates natural height, splittability, line pitch, and AST flow hints for an unmounted block. */
 export function estimateBlockMetrics(
-  node: Descendant,
+  node: NodeJSON,
   ctx: EstimateBlockContext,
   calibrator?: BlockHeightCalibrator
 ): EstimatedBlockMetrics {

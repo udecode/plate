@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { RotateCcwIcon } from 'lucide-react';
-import { getPluginStore, provide, slotFacet } from 'platejs';
+import { getPluginStore } from 'platejs';
 import { inkMarks, inkRemove, type InkTool } from 'platejs/labs/ink';
 import {
   inkAddAnchoredMark,
@@ -15,6 +15,7 @@ import {
 } from 'platejs/labs/ink/react';
 import {
   EditorRoot,
+  slotView,
   useCreateEditor,
   useEditor,
   useEditorSelector,
@@ -61,16 +62,8 @@ const PLUGINS = [
   ...CalloutKit,
   ...TableKit,
   InkPlugin,
-  provide(slotFacet, {
-    component: MagicPaperOverlay,
-    name: 'afterEditable',
-    pluginKey: InkPlugin.key,
-  }),
-  provide(slotFacet, {
-    component: InkContent,
-    name: 'wrapContent',
-    pluginKey: InkPlugin.key,
-  }),
+  slotView('afterEditable', MagicPaperOverlay),
+  slotView('wrapRoot', InkContent),
   BaseMagicHighlightPlugin,
 ];
 
@@ -141,9 +134,8 @@ const useMagicInk = () => {
   }, [editor]);
 
   const actions = useEditorSelector(
-    editor,
     (current) => classifyMagicMarks(current, { replacements, structures }),
-    { equalityFn: sameActions }
+    { equalityFn: sameActions, editor }
   );
   const ready = actions.filter(isActionRunnable).length;
 

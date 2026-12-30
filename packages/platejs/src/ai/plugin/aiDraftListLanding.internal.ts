@@ -1,16 +1,18 @@
 import {
-  type Descendant,
   type Editor,
   type ElementNode,
   hasPlugin,
   isElementNode,
-  type NodeEntry,
-  nodesChildren,
-  type Path,
-  pathParent,
+  type NodeJSON,
   pluginElementType,
   type Reader,
+  valueOf,
 } from '../../core';
+import {
+  type IndexPath as Path,
+  nodeAtDocPath,
+  pathParent,
+} from './aiTree.internal';
 
 export const getParagraphType = (editor: Editor): string => {
   const type = pluginElementType(editor, 'paragraph');
@@ -71,33 +73,29 @@ const createFreshListId = (): string => {
 export type NodeReader =
   | Reader
   | Readonly<{
-      children?: (root?: string) => readonly Descendant[];
+      children?: (root?: string) => readonly NodeJSON[];
       nodes: Readonly<{
-        children?: (at: Path) => readonly Descendant[];
+        children?: (at: Path) => readonly NodeJSON[];
         get: (
           at?: Path,
           options?: Record<string, unknown>
-        ) => readonly [Descendant, Path] | undefined;
+        ) => readonly [NodeJSON, Path] | undefined;
       }>;
     }>;
 
-const readNodeChildren = (
-  state: NodeReader,
-  at: Path
-): readonly Descendant[] => {
-  if ('~state' in state) {
-    return nodesChildren(state, at);
+const isCoreReader = (value: NodeReader): value is Reader =>
+  typeof value === 'object' &&
+  value !== null &&
+  ('doc' in value || 'state' in value);
+
+const readNodeChildren = (state: NodeReader, at: Path): readonly NodeJSON[] => {
+  if (isCoreReader(state)) {
+    const doc = valueOf(state);
+    if (at.length === 0) return doc.children;
+    const node = nodeAtDocPath(doc, at);
+    return node && isElementNode(node) ? node.children : [];
   }
-  const bag = state as Readonly<{
-    children?: (root?: string) => readonly Descendant[];
-    nodes: Readonly<{
-      children?: (at: Path) => readonly Descendant[];
-      get: (
-        at?: Path,
-        options?: Record<string, unknown>
-      ) => readonly [Descendant, Path] | undefined;
-    }>;
-  }>;
+  const bag = state;
   if (typeof bag.nodes.children === 'function') {
     return bag.nodes.children(at);
   }
@@ -115,10 +113,10 @@ export type ListLanding =
     }>
   | Readonly<{
       kind: 'line';
-      line: NodeEntry<ElementNode>;
+      line: readonly [ElementNode, Path];
     }>;
 
-export const landListContent = <N extends Descendant>(
+export const landListContent = <N extends NodeJSON>(
   state: NodeReader,
   content: readonly N[],
   landing: ListLanding,
@@ -134,7 +132,7 @@ export const landListContent = <N extends Descendant>(
     typeof node.listId === 'string' ? node.listId : '';
   const heads = new Map<string, ElementNode>();
   let first: ElementNode | undefined;
-  const scan = (nodes: readonly Descendant[], top: boolean) => {
+  const scan = (nodes: readonly NodeJSON[], top: boolean) => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
       if (isListItem(node)) {

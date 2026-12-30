@@ -2,13 +2,18 @@
 
 import { cn } from 'cn';
 import { LockIcon, RefreshCwIcon } from 'lucide-react';
-import type { EditorElementProps } from 'platejs/react';
+import {
+  EditorElement,
+  type EditorElementProps,
+  useOptionalEditor,
+} from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
 
 export type UnknownElementProps = EditorElementProps &
   Readonly<{
     className?: string;
+    inline?: boolean;
     onRefresh?: () => void;
   }>;
 
@@ -36,24 +41,27 @@ const reloadPage = () => {
  * the client refreshes to a newer build that owns the element type.
  */
 export function UnknownElement({
-  attributes,
   className,
   element,
-  inline,
+  inline: inlineProp,
   onRefresh,
+  ...props
 }: UnknownElementProps) {
+  const editor = useOptionalEditor();
+  const inline =
+    inlineProp ?? editor?.state.schema.nodes[element.type]?.inline === true;
   const hasChildRoots = hasAttachedChildRoots(element);
   const actionHint = hasChildRoots ? 'Refresh to delete' : 'Refresh to edit';
   const handleRefresh = onRefresh ?? reloadPage;
-  const { className: attrClassName, ...restAttributes } = attributes;
 
   if (inline) {
     return (
-      <span
-        {...restAttributes}
+      <EditorElement
+        {...props}
+        as="span"
+        element={element}
         className={cn(
           'mx-0.5 inline-flex items-center gap-1 rounded-sm border border-border bg-muted/70 px-1.5 py-0.5 align-baseline text-xs text-muted-foreground select-none',
-          attrClassName,
           className
         )}
         contentEditable={false}
@@ -77,16 +85,17 @@ export function UnknownElement({
         >
           {actionHint}
         </button>
-      </span>
+      </EditorElement>
     );
   }
 
   return (
-    <div
-      {...restAttributes}
+    <EditorElement
+      {...props}
+      as="div"
+      element={element}
       className={cn(
         'my-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground select-none',
-        attrClassName,
         className
       )}
       contentEditable={false}
@@ -116,7 +125,7 @@ export function UnknownElement({
         <RefreshCwIcon data-icon="inline-start" />
         Refresh
       </Button>
-    </div>
+    </EditorElement>
   );
 }
 

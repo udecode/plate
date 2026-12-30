@@ -1,7 +1,9 @@
 import type * as React from 'react';
 import { useCallback, useMemo } from 'react';
 
-import { nodesGet } from '../../../../core';
+import { openTableGrid } from '../../../../features/table';
+import { findCellSlotInGrid } from '../../../../features/table/grid';
+import { getTableRowKeys } from '../dom-utils';
 import type { TableControlsResult } from '../types';
 import type { SurfaceRefs, TableSurfaceContext } from './context';
 import {
@@ -298,8 +300,8 @@ export function useSurfaceControls(
   );
 
   const controls = useMemo<TableControlsResult>(() => {
-    const { getColumnCellPaths, getColumnDeleteTarget, getColumnInsertTarget } =
-      buildColumnTargetHelpers(getTableLocation, columnCount);
+    const { getColumnCellKeys, getColumnDeleteTarget, getColumnInsertTarget } =
+      buildColumnTargetHelpers(editor, getTableLocation, columnCount);
 
     const { columnResizeProps, rowResizeProps } = buildResizeHandleProps({
       autoFitColumn,
@@ -345,7 +347,7 @@ export function useSurfaceControls(
         editor,
         endColumnDrag,
         getAxisAnchor,
-        getColumnCellPaths,
+        getColumnCellKeys,
         getColumnDeleteTarget,
         getColumnInsertTarget,
         getTableLocation,
@@ -365,7 +367,7 @@ export function useSurfaceControls(
       extendPreview:
         readOnly || authoredPreview || tableGridLocked ? null : extendPreview,
       getAxisAnchor,
-      getColumnCellPaths,
+      getColumnCellKeys,
       getColumnDeleteTarget,
       getColumnInsertTarget,
       getExtendBarProps,
@@ -393,12 +395,20 @@ export function useSurfaceControls(
         ref: setOverlayNode,
       },
       refresh,
-      resolveAxisIndex: (_axis, anchor, fallback) => {
+      resolveAxisIndex: (axis, anchor, fallback) => {
         if (anchor && editor) {
-          const entry = nodesGet(editor, anchor.key);
-          if (entry) {
-            const idx = entry[1].at(-1);
-            if (typeof idx === 'number') return idx;
+          const loc = getTableLocation();
+          if (loc) {
+            if (axis === 'row') {
+              const rowIdx = getTableRowKeys(editor, loc.tableKey).indexOf(
+                anchor.key
+              );
+              if (rowIdx !== -1) return rowIdx;
+            } else {
+              const grid = openTableGrid(editor, loc.tableKey);
+              const slot = grid ? findCellSlotInGrid(grid, anchor.key) : null;
+              if (slot) return slot.col;
+            }
           }
         }
         return fallback;

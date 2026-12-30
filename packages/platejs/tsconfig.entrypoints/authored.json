@@ -24,7 +24,7 @@
       "path": "./core.json"
     },
     {
-      "path": "./labs-lens.json"
+      "path": "./kernel-model.json"
     },
     {
       "path": "./sync.json"

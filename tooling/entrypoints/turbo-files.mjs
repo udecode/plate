@@ -68,11 +68,7 @@ const typecheckedExternalTestFiles = {
   platejs: [],
 };
 
-const externalRuntimeTestFiles = {
-  '@platejs/playwright': {
-    root: ['tooling/device/device-query.browser.test.ts'],
-  },
-};
+const externalRuntimeTestFiles = {};
 
 const sourceFileCategory = (packageName, filename) => {
   if (

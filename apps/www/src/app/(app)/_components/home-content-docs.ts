@@ -1,4 +1,4 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 
 import type { UserProfile } from '@/registry/components/editor/user-directory';
@@ -61,7 +61,7 @@ export const HOME_DOCS_TITLE = 'Copilot GA launch review';
  * The checklist ends where a 1280x900 stage folds, so Sign-off starts below it
  * and no block is cut by the stage's bottom edge at rest.
  */
-export const homeDocsValue: EditorDocumentValue = {
+export const homeDocsValue: DocumentJSON = {
   children: [
     {
       children: [{ text: HOME_DOCS_TITLE }],

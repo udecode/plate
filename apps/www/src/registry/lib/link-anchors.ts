@@ -1,40 +1,35 @@
 import {
-  createView,
-  type Descendant,
-  type ElementNode,
-  isValidBookmarkSlug,
-  type NodeKey,
-  normalizeBookmarkSlug,
-  type Path,
-  isElementNode,
-  nodeText,
-  nodeTexts,
-  selectionRoot,
-  childrenGet,
-  focusEditor,
-  getEditorRootElement,
-  nodesById,
-  nodesGet,
-  resolveWindow,
-  revealEditorTarget,
-  scrollEditorIntoView,
-  selectionGet,
-  selectionSet,
-  pointsStart,
-  hasPlugin,
-  pluginElementType,
-} from 'platejs';
-import {
-  BookmarkPlugin,
-  type Editor,
-  HeadingPlugin,
-  NavigationFeedbackPlugin,
+  allBlocks,
   bookmarkCanSet,
   bookmarkFind,
   bookmarkJump,
   bookmarkList,
+  BookmarkPlugin,
+  byId,
+  elementOf,
+  ends,
+  hasPlugin,
   headingLevel,
+  HeadingPlugin,
+  isValidBookmarkSlug,
+  type NodeKey,
+  normalizeBookmarkSlug,
+  pluginElementType,
+  point,
+  rangeOf,
+  select,
+  selectionOf,
+  textOf,
+} from 'platejs';
+import {
+  focusEditor,
+  getEditableElement,
+  scrollEditorIntoView,
+} from 'platejs/dom';
+import {
+  type Editor,
   navigationFeedbackFlashTarget,
+  NavigationFeedbackPlugin,
 } from 'platejs/react';
 
 const TRANSIENT_ELEMENT_ID_RE = /^(?:fill\.\d+|el_\d+)$/;
@@ -161,48 +156,8 @@ export const areAnchorInfosEqual = (
 
 const resolveActiveRoot = (editor: Editor, explicitRoot?: string) => {
   if (explicitRoot) return explicitRoot;
-
-  const viewRoot = editor.state.root;
-
-  if (viewRoot && viewRoot !== 'main') return viewRoot;
-
-  const selection = selectionGet(editor);
-
-  return (selection && selectionRoot(selection)) ?? viewRoot;
-};
-
-const findBlockByPersistedAnchor = (
-  children: readonly Descendant[],
-  idCandidate: string,
-  targetLower: string,
-  parentPath: Path = []
-): readonly [ElementNode, Path] | undefined => {
-  for (let index = 0; index < children.length; index += 1) {
-    const child = children[index];
-
-    if (!isElementNode(child)) continue;
-
-    const path = [...parentPath, index];
-
-    if (
-      (isDurableAnchorId(child.id) && child.id === idCandidate) ||
-      (isValidBookmarkSlug(child.bookmark) &&
-        child.bookmark.toLowerCase() === targetLower)
-    ) {
-      return [child, path];
-    }
-
-    const nested = findBlockByPersistedAnchor(
-      child.children,
-      idCandidate,
-      targetLower,
-      path
-    );
-
-    if (nested) return nested;
-  }
-
-  return undefined;
+  const range = rangeOf(selectionOf(editor));
+  return range ? ends(range).root : undefined;
 };
 
 export const collectDocumentAnchors = (
@@ -213,15 +168,13 @@ export const collectDocumentAnchors = (
   const bookmarkedKeys = new Set<string>();
   const seenBookmarkSlugs = new Set<string>();
   const activeRoot = resolveActiveRoot(editor, options?.root);
-  const view = activeRoot ? createView(editor, { root: activeRoot }) : editor;
+
   if (hasPlugin(editor, BookmarkPlugin)) {
     for (const entry of bookmarkList(
       editor,
       activeRoot ? { root: activeRoot } : undefined
     )) {
-      const nodeKey = view.key(entry.node);
-
-      if (nodeKey) bookmarkedKeys.add(nodeKey);
+      bookmarkedKeys.add(entry.key);
       seenBookmarkSlugs.add(entry.slug.toLowerCase());
 
       out.push({
@@ -234,79 +187,49 @@ export const collectDocumentAnchors = (
       });
     }
   }
+
   if (hasPlugin(editor, HeadingPlugin)) {
     const headingType = pluginElementType(editor, HeadingPlugin);
-    const visit = (children: readonly Descendant[], parentPath: Path = []) => {
-      for (let index = 0; index < children.length; index += 1) {
-        const child = children[index];
+    for (const block of allBlocks(editor, activeRoot)) {
+      const { key, node } = block;
+      if (node.type !== headingType) continue;
+      const title = textOf(editor, key).trim();
+      if (!title || bookmarkedKeys.has(key)) continue;
 
-        if (!isElementNode(child)) continue;
+      const level = headingLevel(editor, node) ?? 1;
+      if (isDurableAnchorId(node.id)) {
+        const headingHref = encodeHeadingAnchorHref(node.id);
+        out.push({
+          badge: `H${level}`,
+          id: `heading:${node.id}`,
+          kind: 'heading',
+          ...(activeRoot ? { root: activeRoot } : {}),
+          subtitle: headingHref,
+          title,
+          url: headingHref,
+        });
+      } else if (
+        hasPlugin(editor, BookmarkPlugin) &&
+        bookmarkCanSet(editor, { at: key })
+      ) {
+        const derivedSlug = deriveUniqueBookmarkSlug(title, seenBookmarkSlugs);
+        seenBookmarkSlugs.add(derivedSlug.toLowerCase());
 
-        const path = [...parentPath, index];
-
-        if (child.type === headingType) {
-          const title = nodeText(child).trim();
-          const key = view.key(child);
-
-          if (title && (!key || !bookmarkedKeys.has(key))) {
-            const level = headingLevel(editor, child) ?? 1;
-
-            if (isDurableAnchorId(child.id)) {
-              const headingHref = encodeHeadingAnchorHref(child.id);
-
-              out.push({
-                badge: `H${level}`,
-                id: `heading:${child.id}`,
-                kind: 'heading',
-                ...(activeRoot ? { root: activeRoot } : {}),
-                subtitle: headingHref,
-                title,
-                url: headingHref,
-              });
-            } else if (key && hasPlugin(editor, BookmarkPlugin)) {
-              const firstText = activeRoot
-                ? nodeTexts(child).next().value
-                : undefined;
-              const targetAt = activeRoot
-                ? firstText
-                  ? {
-                      offset: 0,
-                      path: [...path, ...firstText[1]],
-                      root: activeRoot,
-                    }
-                  : undefined
-                : path;
-
-              if (targetAt && bookmarkCanSet(editor, { at: targetAt })) {
-                const derivedSlug = deriveUniqueBookmarkSlug(
-                  title,
-                  seenBookmarkSlugs
-                );
-                seenBookmarkSlugs.add(derivedSlug.toLowerCase());
-
-                out.push({
-                  badge: `H${level}`,
-                  id: `heading-bookmark:${key}`,
-                  kind: 'heading',
-                  pendingBookmark: {
-                    key,
-                    ...(activeRoot ? { root: activeRoot } : {}),
-                    title,
-                  },
-                  ...(activeRoot ? { root: activeRoot } : {}),
-                  subtitle: `#${derivedSlug}`,
-                  title,
-                });
-              }
-            }
-          }
-        }
-
-        visit(child.children, path);
+        out.push({
+          badge: `H${level}`,
+          id: `heading-bookmark:${key}`,
+          kind: 'heading',
+          pendingBookmark: {
+            key,
+            ...(activeRoot ? { root: activeRoot } : {}),
+            title,
+          },
+          ...(activeRoot ? { root: activeRoot } : {}),
+          subtitle: `#${derivedSlug}`,
+          title,
+        });
       }
-    };
-
-    visit(childrenGet(view));
+    }
   }
 
   return out;
@@ -348,11 +271,9 @@ export const resolveAnchorInfo = (
     : target;
 
   if (idCandidate) {
-    const byId = nodesById(editor, idCandidate);
-
-    if (byId && isElementNode(byId.node)) {
-      const headingText = nodeText(byId.node).trim();
-
+    const key = byId(editor, idCandidate, activeRoot);
+    if (key) {
+      const headingText = textOf(editor, key).trim();
       if (headingText) {
         return {
           isBookmark: false,
@@ -367,8 +288,7 @@ export const resolveAnchorInfo = (
 
 /**
  * Resolves an in-document `#bookmark`, `#heading-<id>`, or `#<id>` anchor href
- * by moving selection (when editable), scrolling into view (Pageless and Paged
- * modes), and flashing the target block. Never resolves ephemeral `NodeKey`s.
+ * by moving selection (when editable) and scrolling into view.
  */
 export const jumpToInternalAnchor = (
   editor: Editor,
@@ -390,7 +310,7 @@ export const jumpToInternalAnchor = (
       activeRoot ? { root: activeRoot } : undefined
     )
   ) {
-    if (!editor.state.readOnly) focusEditor(editor);
+    if (!editor.readOnly) focusEditor(editor);
 
     return true;
   }
@@ -398,95 +318,37 @@ export const jumpToInternalAnchor = (
   const idCandidate = rawTarget.startsWith('heading-')
     ? rawTarget.slice('heading-'.length)
     : rawTarget;
-  const byId = idCandidate ? nodesById(editor, idCandidate) : null;
-  const activeView = activeRoot
-    ? createView(editor, { root: activeRoot })
-    : editor;
-  const fallbackEntry =
-    byId === null
-      ? findBlockByPersistedAnchor(
-          childrenGet(activeView),
-          idCandidate,
-          rawTarget.toLowerCase()
-        )
-      : undefined;
+  const key = idCandidate ? byId(editor, idCandidate, activeRoot) : null;
+  const targetLower = rawTarget.toLowerCase();
+  const block =
+    (key ? elementOf(editor, key) : null) ??
+    allBlocks(editor, activeRoot).find(
+      ({ node }) =>
+        (isDurableAnchorId(node.id) && node.id === idCandidate) ||
+        (isValidBookmarkSlug(node.bookmark) &&
+          node.bookmark.toLowerCase() === targetLower)
+    ) ??
+    null;
 
-  const resolved = byId
-    ? {
-        key: byId.key,
-        node: byId.node,
-        path: byId.path,
-        root: byId.root,
-      }
-    : fallbackEntry
-      ? {
-          key:
-            activeView.key(fallbackEntry[0]) ??
-            activeView.key(fallbackEntry[1]),
-          node: fallbackEntry[0],
-          path: fallbackEntry[1],
-          root: activeRoot,
-        }
-      : undefined;
-
-  if (resolved) {
-    const { key, node, path: targetPath, root: targetRoot } = resolved;
-    const { readOnly } = editor.state;
-    const scrollAndFlash = () => {
-      const targetView = targetRoot
-        ? createView(editor, { root: targetRoot })
-        : editor;
-      const liveEntry = key ? nodesGet(targetView, key) : undefined;
-      const liveNode = liveEntry?.[0] ?? node;
-      const livePath = liveEntry ? liveEntry[1] : targetPath;
-      const startPoint = targetRoot
-        ? (() => {
-            const firstText = isElementNode(liveNode)
-              ? nodeTexts(liveNode).next().value
-              : undefined;
-
-            return firstText
-              ? {
-                  offset: 0,
-                  path: [...livePath, ...firstText[1]],
-                  root: targetRoot,
-                }
-              : undefined;
-          })()
-        : pointsStart(editor, livePath);
-
-      if (!readOnly && startPoint) {
-        editor.update((tx) => {
-          selectionSet(tx, { anchor: startPoint, focus: startPoint });
-        });
-        focusEditor(editor);
-      }
-
-      scrollEditorIntoView(editor, startPoint ?? livePath, {
-        block: 'start',
-        scrollMode: 'always',
+  if (block) {
+    const startPoint = point(block.start, block.root);
+    if (!editor.readOnly) {
+      editor.update((tx) => {
+        select(tx, startPoint);
       });
-      if (key && hasPlugin(editor, NavigationFeedbackPlugin)) {
-        navigationFeedbackFlashTarget(editor, { key });
-      }
-    };
-
-    const view = resolveWindow(editor) ?? globalThis;
-
-    if (
-      key &&
-      revealEditorTarget(editor, key) &&
-      typeof view?.requestAnimationFrame === 'function'
-    ) {
-      view.requestAnimationFrame(scrollAndFlash);
-    } else {
-      scrollAndFlash();
+      focusEditor(editor, block.root ? { root: block.root } : undefined);
     }
-
+    void scrollEditorIntoView(editor, startPoint);
+    if (hasPlugin(editor, NavigationFeedbackPlugin)) {
+      navigationFeedbackFlashTarget(editor, { key: block.key });
+    }
     return true;
   }
 
-  const domRoot = getEditorRootElement(editor);
+  const domRoot = getEditableElement(
+    editor,
+    activeRoot ? { root: activeRoot } : undefined
+  );
 
   if (domRoot) {
     const lowerTarget = rawTarget.toLowerCase();

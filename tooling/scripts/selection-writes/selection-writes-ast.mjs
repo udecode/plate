@@ -26,39 +26,9 @@ export const METHODS = new Set([
 
 export const EXCEPTIONS = [
   {
-    file: 'packages/platejs/src/dom/selection-writes.ts',
-    fn: 'writeEditableDOMSelection',
-    reason: 'Editable-scoped DOM selection write gate for Zero-Bridge platejs.',
-  },
-  {
-    file: 'packages/platejs/src/dom/selection-writes.ts',
-    fn: 'readDOMSelectionRange',
-    reason:
-      'Hands DOM readers a detached clone of the live DOM selection range.',
-  },
-  {
-    file: 'packages/platejs/src/dom/selection-writes.ts',
-    fn: 'clearDOMSelection',
-    reason:
-      'Central DOM selection range-clearing helper in the single DOM selection owner.',
-  },
-  {
-    file: 'packages/platejs/src/dom/selection-writes.ts',
-    fn: 'writeDOMSelectionPoints',
-    reason:
-      'Central DOM selection point writer in the single DOM selection owner.',
-  },
-  {
-    file: 'packages/platejs/src/dom/selection-writes.ts',
-    fn: 'writeDOMSelectionRange',
-    reason:
-      'Central DOM selection range writer in the single DOM selection owner.',
-  },
-  {
-    file: 'packages/platejs/src/dom/selection-writes.ts',
-    fn: 'modifyDOMSelection',
-    reason:
-      'Central DOM selection modify helper in the single DOM selection owner.',
+    file: 'packages/platejs/src/kernel/engine/view/geometry.ts',
+    fn: 'writeSelection',
+    reason: 'The one writer of the browser selection in the kernel view.',
   },
 ];
 
@@ -66,10 +36,7 @@ export const RAW_WRITERS = new Set(['changeDOMSelection']);
 
 export const WRITER_EXCEPTIONS = [];
 
-const CANONICAL_WRITER_FILES = [
-  'packages/platejs/src/dom/selection-writes.ts',
-  'packages/platejs/dist/dom/index.d.ts',
-];
+const CANONICAL_WRITER_FILES = ['packages/platejs/dist/dom/index.d.ts'];
 
 const WATCHED_MEMBERS = [...METHODS, ...RAW_WRITERS].join('|');
 

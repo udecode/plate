@@ -1,9 +1,9 @@
-import type { EditorJsonValue } from '../core';
+import type { Json } from '../core';
 import type {
   EditorSchemaContractIdentity,
   SchemaPropertyKey,
   SchemaTarget,
-} from '../core/schema-targets';
+} from './schema-targets';
 
 type PropertyDescriptorValue<D> = D extends {
   readonly kind: 'set';
@@ -12,10 +12,10 @@ type PropertyDescriptorValue<D> = D extends {
   ? ReadonlyArray<PropertyDescriptorValue<I>>
   : D extends { readonly __valueType?: infer V }
     ? [V] extends [never]
-      ? EditorJsonValue
+      ? Json
       : unknown extends V
         ? D extends { readonly kind: 'json' }
-          ? EditorJsonValue
+          ? Json
           : V
         : V
     : D extends { readonly kind: 'string' }
@@ -30,7 +30,7 @@ type PropertyDescriptorValue<D> = D extends {
               }
             ? E
             : D extends { readonly kind: 'json' }
-              ? EditorJsonValue
+              ? Json
               : unknown;
 
 type UnwrapPluginConfig<P> = P extends { readonly handle: infer H }
@@ -302,7 +302,7 @@ export type EditorSchemaContractContentProgram = Readonly<{
   defaultPlan:
     | Readonly<{
         kind: 'element';
-        properties?: Readonly<Record<string, EditorJsonValue>>;
+        properties?: Readonly<Record<string, Json>>;
         type: string;
       }>
     | Readonly<{ kind: 'text' }>
@@ -312,7 +312,7 @@ export type EditorSchemaContractContentProgram = Readonly<{
   min: number;
   prefix?: ReadonlyArray<
     Readonly<{
-      properties: Readonly<Record<string, EditorJsonValue>>;
+      properties: Readonly<Record<string, Json>>;
       type: string;
     }>
   >;
@@ -375,22 +375,24 @@ export type EditorSchemaContractRoot = Readonly<{
 
 /** Value descriptor specifying type, defaults, and constraints for a schema property. */
 export type EditorSchemaContractPropertyDescriptor = Readonly<{
-  default?: EditorJsonValue;
+  default?: Json;
   generated?: boolean;
   item?: EditorSchemaContractPropertyDescriptor;
   kind:
+    | 'array'
     | 'boolean'
     | 'counter'
     | 'enum'
     | 'json'
     | 'number'
+    | 'object'
     | 'set'
     | 'string'
     | (string & {});
   omitDefault?: boolean;
   required?: boolean;
   validationVersion?: number;
-  values?: readonly EditorJsonValue[];
+  values?: readonly Json[];
   [key: string]: unknown;
 }>;
 

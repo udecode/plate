@@ -1,25 +1,27 @@
-import { authoredPropose } from '../../authored';
 import {
-  AuthoredPolicyPort,
-  cloneValue,
-  type Descendant,
-  type DocumentValue as EditorDocumentValue,
+  authoredChanges,
+  authoredPropose,
+  projectAuthoredDocument,
+} from '../../authored';
+import {
+  byId,
+  type DocumentJSON,
   type Editor,
+  elementOf,
   type ElementNode,
-  type Path,
-  sameValue,
+  hasPlugin,
+  insertBlocks,
   isElementNode,
-  pathNext,
-  childrenGet,
-  nodesInsert,
-  nodesRemove,
-  nodesReplace,
-  updateResult as runUpdateResult,
-  valueGet,
+  type NodeJSON,
+  point,
+  removeNode,
+  replace,
+  type Transaction,
+  valueOf,
 } from '../../core';
-import { getBranchSourceMeta } from '../../core/commit-pipeline';
 import { diffDocumentBlocks } from '../../diff';
 import {
+  checkLensWriteAllowed,
   type EditorBranch,
   EditorRefusalError,
   evaluateMutationBudget,
@@ -27,6 +29,13 @@ import {
   isRefusalLikeError,
 } from './aiDraftRuntime.internal';
 import { applyMinimalTextBlockEdits } from './aiOutputLanding.internal';
+import {
+  cloneJsonValue,
+  normalizeRoot,
+  pathOfBlock,
+  readRootChildrenFromDoc,
+  sameJsonValue,
+} from './aiTree.internal';
 import {
   findBlockById,
   getBlockRevision,
@@ -40,19 +49,9 @@ import type {
   EditorWriteReceipt,
 } from './editorAgentTypes.internal';
 
-const readDocRootChildren = (
-  doc: EditorDocumentValue,
-  root: string | undefined
-): readonly Descendant[] => {
-  if (!root || root === 'main') return doc.children;
-  return doc.roots && Object.hasOwn(doc.roots, root)
-    ? (doc.roots[root] ?? [])
-    : [];
-};
-
 const collectAddressableBlocks = (
   editor: Editor,
-  children: readonly Descendant[]
+  children: readonly NodeJSON[]
 ) => {
   const nodes = new Map<string, ElementNode>();
   const cellsByTable = new Map<string, readonly string[]>();
@@ -111,8 +110,8 @@ const sameTableShape = (before: ElementNode, after: ElementNode): boolean => {
 
 const diffAddressableBlockIds = (
   editor: Editor,
-  beforeChildren: readonly Descendant[],
-  afterChildren: readonly Descendant[]
+  beforeChildren: readonly NodeJSON[],
+  afterChildren: readonly NodeJSON[]
 ) => {
   const before = collectAddressableBlocks(editor, beforeChildren);
   const after = collectAddressableBlocks(editor, afterChildren);
@@ -137,7 +136,7 @@ const diffAddressableBlockIds = (
       for (const cellId of afterCells) {
         const aCell = after.nodes.get(cellId);
         const bCell = before.nodes.get(cellId);
-        if (!bCell || !sameValue(bCell, aCell)) {
+        if (!bCell || !sameJsonValue(bCell, aCell)) {
           anyCellDiff = true;
           if (!seen.has(cellId)) {
             seen.add(cellId);
@@ -148,7 +147,7 @@ const diffAddressableBlockIds = (
       if (anyCellDiff) continue;
     }
     if (
-      (!beforeNode || !sameValue(beforeNode, afterNode)) &&
+      (!beforeNode || !sameJsonValue(beforeNode, afterNode)) &&
       !seen.has(topId)
     ) {
       seen.add(topId);
@@ -173,12 +172,16 @@ export const commitEditorBranch = (
 ): EditorWriteReceipt => {
   const {
     access,
+    authorId,
     blockAdapters,
     budget,
     confinedEditor,
     editor,
+    effectiveLens,
     isRootHidden,
+    lensOption,
     makeError,
+    pinnedRoot,
   } = ctx;
 
   if (isRootHidden || !confinedEditor) {
@@ -190,7 +193,7 @@ export const commitEditorBranch = (
   }
 
   const preRevision = String(confinedEditor.state.version);
-  if (editor.state.readOnly) {
+  if (editor.readOnly) {
     return makeError('locked', 'Editor is read-only.', preRevision);
   }
   const delivery: EditDelivery =
@@ -203,14 +206,47 @@ export const commitEditorBranch = (
     );
   }
 
+  const normalizedRoot = normalizeRoot(pinnedRoot);
+  const hasPendingAuthored =
+    hasPlugin(confinedEditor, 'authored') &&
+    authoredChanges(confinedEditor, { state: 'pending' }).length > 0;
+  const liveDoc = hasPendingAuthored
+    ? projectAuthoredDocument(confinedEditor, 'accepted')
+    : valueOf(confinedEditor);
+  const beforeChildren = readRootChildrenFromDoc(liveDoc, normalizedRoot);
+  const liveAddressable = hasPendingAuthored
+    ? collectAddressableBlocks(confinedEditor, beforeChildren)
+    : null;
+
   for (const [blockId, expectedRevision] of Object.entries(
     options.expectedRevisions ?? {}
   )) {
-    const entry = findBlockById(confinedEditor, blockId);
-    const liveRevision = entry
+    const entry = findBlockById(
+      confinedEditor,
+      blockId,
+      normalizedRoot,
+      lensOption
+    );
+    const projectedNode = liveAddressable?.nodes.get(blockId) ?? null;
+    const projectedByPath =
+      !projectedNode && hasPendingAuthored && entry && entry[1].length === 1
+        ? beforeChildren[entry[1][0]]
+        : undefined;
+    const projNode =
+      projectedNode ??
+      (projectedByPath && isElementNode(projectedByPath)
+        ? projectedByPath
+        : null);
+    const baseRev = entry
       ? getBlockRevision(confinedEditor, entry[0], blockId, blockAdapters)
       : null;
-    if (liveRevision === null || liveRevision !== expectedRevision) {
+    const projRev = projNode
+      ? getBlockRevision(confinedEditor, projNode, blockId, blockAdapters)
+      : null;
+    if (
+      (baseRev === null && projRev === null) ||
+      (baseRev !== expectedRevision && projRev !== expectedRevision)
+    ) {
       return makeError(
         'stale',
         `Block "${blockId}" changed before approval.`,
@@ -219,30 +255,25 @@ export const commitEditorBranch = (
     }
   }
 
-  const targetRoot = confinedEditor.state.root;
-  const beforeChildren = readDocRootChildren(
-    valueGet(confinedEditor),
-    targetRoot
-  );
-  const sourceMeta = getBranchSourceMeta(branch);
-  const baseDoc =
-    getBranchBaseDoc(branch) ??
-    (sourceMeta as { readonly baseValue?: EditorDocumentValue } | undefined)
-      ?.baseValue ??
-    valueGet(confinedEditor);
-  const headDoc = valueGet(branch);
-  const liveDoc = valueGet(confinedEditor);
+  const baseDoc = getBranchBaseDoc(branch) ?? liveDoc;
+  const headDoc = valueOf(branch);
   const branchDiff = {
     base: baseDoc,
     change: {} as Record<string, number>,
-    empty: sameValue(baseDoc, headDoc),
+    empty: sameJsonValue(baseDoc, headDoc),
     head: headDoc,
-    parentChanged: !sameValue(baseDoc, liveDoc),
+    parentChanged: !sameJsonValue(baseDoc, liveDoc),
   };
 
   if (!branchDiff.empty && branchDiff.parentChanged) {
-    const baseChildren = readDocRootChildren(branchDiff.base, targetRoot);
-    const stagedChildren = readDocRootChildren(branchDiff.head, targetRoot);
+    const baseChildren = readRootChildrenFromDoc(
+      branchDiff.base,
+      normalizedRoot
+    );
+    const stagedChildren = readRootChildrenFromDoc(
+      branchDiff.head,
+      normalizedRoot
+    );
     const baseBlocks = collectAddressableBlocks(editor, baseChildren);
     const liveBlocks = collectAddressableBlocks(editor, beforeChildren);
     const touched = diffAddressableBlockIds(
@@ -254,7 +285,7 @@ export const commitEditorBranch = (
       const baseNode = baseBlocks.nodes.get(blockId);
       if (!baseNode) continue;
       const liveNode = liveBlocks.nodes.get(blockId);
-      if (!liveNode || !sameValue(baseNode, liveNode)) {
+      if (!liveNode || !sameJsonValue(baseNode, liveNode)) {
         return makeError(
           'stale',
           `Block "${blockId}" changed before approval.`,
@@ -266,8 +297,8 @@ export const commitEditorBranch = (
 
   if (budget !== undefined && !branchDiff.empty) {
     const budgetCheck = evaluateMutationBudget(branchDiff.change, budget, {
-      after: valueGet(branch),
-      before: valueGet(confinedEditor),
+      after: headDoc,
+      before: liveDoc,
       schema: confinedEditor.state.schema,
     });
     if (!budgetCheck.ok) {
@@ -280,9 +311,7 @@ export const commitEditorBranch = (
     }
   }
 
-  const mergeTarget =
-    delivery === 'suggest' ? ctx.getProposeView() : ctx.getDirectEditView();
-  if (!mergeTarget) {
+  if (delivery === 'suggest' && !hasPlugin(confinedEditor, 'authored')) {
     return makeError(
       'denied',
       'AuthoredPlugin is required to suggest edits.',
@@ -293,20 +322,26 @@ export const commitEditorBranch = (
   const mergeResult = (() => {
     if (branchDiff.empty) {
       return {
-        document: valueGet(confinedEditor),
+        document: liveDoc,
         status: 'unchanged' as const,
       };
     }
-    const baseChildren = readDocRootChildren(branchDiff.base, targetRoot);
-    const stagedChildren = readDocRootChildren(branchDiff.head, targetRoot);
+    const baseChildren = readRootChildrenFromDoc(
+      branchDiff.base,
+      normalizedRoot
+    );
+    const stagedChildren = readRootChildrenFromDoc(
+      branchDiff.head,
+      normalizedRoot
+    );
     const hunks = diffDocumentBlocks(baseChildren, stagedChildren);
     if (hunks.length === 0) {
       return {
-        document: valueGet(confinedEditor),
+        document: liveDoc,
         status: 'unchanged' as const,
       };
     }
-    const idOf = (node: Descendant | undefined): string | null =>
+    const idOf = (node: NodeJSON | undefined): string | null =>
       node &&
       isElementNode(node) &&
       typeof node.id === 'string' &&
@@ -323,7 +358,7 @@ export const commitEditorBranch = (
     const insertGroups: Array<{
       readonly anchorAfterBlockId?: string;
       readonly anchorBeforeBlockId?: string;
-      readonly nodes: Descendant[];
+      readonly nodes: NodeJSON[];
     }> = [];
     for (const h of hunks) {
       if (h.kind !== 'added' || !h.afterNode) continue;
@@ -360,131 +395,130 @@ export const commitEditorBranch = (
         });
       }
     }
-    const authoredPort = editor.getPort(AuthoredPolicyPort) as
-      | { readonly withAuthor?: <R>(id: string, cb: () => R) => R }
-      | undefined;
-    const runMerge = () => {
-      try {
-        const mergeMeta = {
-          actor: ctx.authorId,
-          author: ctx.authorId,
-        } as Record<string, unknown>;
-        return runUpdateResult(mergeTarget, mergeMeta, (tx) => {
-          const changeId =
-            delivery === 'suggest'
-              ? authoredPropose(
-                  mergeTarget,
-                  options.reason
-                    ? { data: { reason: options.reason } }
-                    : undefined
-                )
-              : undefined;
-          const findLivePathByBlockId = (
-            blockId: string
-          ): readonly [ElementNode, Path] | null => {
-            const liveChildren = readDocRootChildren(tx.getValue(), targetRoot);
-            const search = (
-              nodes: readonly Descendant[],
-              prefix: Path
-            ): readonly [ElementNode, Path] | null => {
-              for (let i = 0; i < nodes.length; i += 1) {
-                const ch = nodes[i];
-                if (!isElementNode(ch)) continue;
-                const p = [...prefix, i];
-                if (ch.id === blockId) return [ch, p];
-                const nested = search(ch.children, p);
-                if (nested) return nested;
-              }
-              return null;
-            };
-            return search(liveChildren, []);
-          };
 
-          for (const h of replaces) {
-            const blockId = idOf(h.beforeNode);
-            const live = blockId ? findLivePathByBlockId(blockId) : null;
-            if (!live || !h.afterNode) {
-              throw new EditorRefusalError({ reason: 'conflict' }, 'Conflict');
-            }
-            const nextEl = cloneValue(h.afterNode) as ElementNode;
-            const minimal = applyMinimalTextBlockEdits(tx, [live[1]], [nextEl]);
-            if (minimal === null) {
-              nodesReplace(tx, [nextEl], { at: live[1] });
-            }
-          }
-          for (const h of deletes) {
-            const blockId = idOf(h.beforeNode);
-            const live = blockId ? findLivePathByBlockId(blockId) : null;
-            if (!live) {
-              throw new EditorRefusalError({ reason: 'conflict' }, 'Conflict');
-            }
-            nodesRemove(tx, { at: live[1] });
-          }
-          for (const grp of insertGroups) {
-            const liveCount = readDocRootChildren(
-              tx.getValue(),
-              targetRoot
-            ).length;
-            let insertAt: Path = [liveCount];
-            if (grp.anchorAfterBlockId) {
-              const anchor = findLivePathByBlockId(grp.anchorAfterBlockId);
-              if (anchor) insertAt = pathNext(anchor[1]);
-            } else if (grp.anchorBeforeBlockId) {
-              const anchor = findLivePathByBlockId(grp.anchorBeforeBlockId);
-              if (anchor) insertAt = anchor[1];
-            }
-            nodesInsert(tx, cloneValue(grp.nodes), { at: insertAt });
-          }
-          return {
-            changeId,
-            landedDocument: cloneValue(tx.getValue()),
-          };
-        });
-      } catch (error) {
-        if (isRefusalLikeError(error)) {
-          return { refusal: error.refusal, status: 'refused' as const };
+    const applyMerge = (tx: Transaction): DocumentJSON => {
+      for (const h of replaces) {
+        const blockId = idOf(h.beforeNode);
+        const key = blockId ? byId(tx, blockId, normalizedRoot) : null;
+        const live = key ? elementOf(tx, key) : null;
+        if (!live || !h.afterNode) {
+          throw new EditorRefusalError({ reason: 'conflict' }, 'Conflict');
         }
-        throw error;
+        const livePath = pathOfBlock(tx, live);
+        const nextEl = cloneJsonValue(h.afterNode) as ElementNode;
+        const minimal = applyMinimalTextBlockEdits(
+          tx,
+          [livePath],
+          [nextEl],
+          normalizedRoot
+        );
+        if (minimal === null) {
+          replace(tx, live.at, live.end + 1, live.root, [nextEl]);
+        }
       }
+      for (const h of deletes) {
+        const blockId = idOf(h.beforeNode);
+        const key = blockId ? byId(tx, blockId, normalizedRoot) : null;
+        if (!key) {
+          throw new EditorRefusalError({ reason: 'conflict' }, 'Conflict');
+        }
+        removeNode(tx, key);
+      }
+      for (const grp of insertGroups) {
+        const toInsert = cloneJsonValue(grp.nodes);
+        if (grp.anchorAfterBlockId) {
+          const anchorKey = byId(tx, grp.anchorAfterBlockId, normalizedRoot);
+          if (anchorKey) {
+            insertBlocks(tx, toInsert, anchorKey, 'after');
+            continue;
+          }
+        }
+        if (grp.anchorBeforeBlockId) {
+          const anchorKey = byId(tx, grp.anchorBeforeBlockId, normalizedRoot);
+          if (anchorKey) {
+            insertBlocks(tx, toInsert, anchorKey, 'before');
+            continue;
+          }
+        }
+        const size = tx.state.doc.size(normalizedRoot);
+        insertBlocks(tx, toInsert, point(size, normalizedRoot));
+      }
+      return valueOf(tx);
     };
-    const updateRes =
-      typeof authoredPort?.withAuthor === 'function'
-        ? authoredPort.withAuthor(ctx.authorId, runMerge)
-        : runMerge();
-    if (updateRes.status === 'refused') {
-      const ref = updateRes.refusal as { reason?: string } | undefined;
-      if (ref?.reason === 'conflict') {
+
+    if (effectiveLens) {
+      const check = checkLensWriteAllowed(
+        confinedEditor,
+        effectiveLens,
+        (tx) => {
+          applyMerge(tx);
+        }
+      );
+      if (!check.allow) {
         return {
-          document: valueGet(confinedEditor),
-          status: 'conflict' as const,
+          document: liveDoc,
+          reason: check.reason ?? 'lens-denied',
+          status: 'blocked' as const,
         };
       }
-      return {
-        document: valueGet(confinedEditor),
-        reason: ref?.reason ?? 'refused',
-        status: 'blocked' as const,
-      };
     }
-    if (updateRes.status === 'unchanged') {
+
+    try {
+      if (delivery === 'suggest') {
+        const res = authoredPropose(confinedEditor, applyMerge, {
+          data: {
+            authorId,
+            ...(options.reason ? { reason: options.reason } : {}),
+          },
+          ...(hasPendingAuthored ? { lens: { kind: 'proposed' } } : {}),
+        });
+        if (res.status === 'refused') {
+          return {
+            document: liveDoc,
+            reason: res.code,
+            status: 'blocked' as const,
+          };
+        }
+        if (res.status === 'unchanged') {
+          return { document: liveDoc, status: 'unchanged' as const };
+        }
+        return {
+          changeId: res.id,
+          document: res.value,
+          postRevision: String(res.receipt.after.version),
+          status: 'merged' as const,
+        };
+      }
+      const res = confinedEditor.updateResult(applyMerge);
+      if (res.status === 'refused') {
+        return {
+          document: liveDoc,
+          reason: res.code,
+          status: 'blocked' as const,
+        };
+      }
+      if (res.status === 'unchanged') {
+        return { document: liveDoc, status: 'unchanged' as const };
+      }
       return {
-        document: valueGet(confinedEditor),
-        status: 'unchanged' as const,
+        document: res.value,
+        postRevision: String(res.receipt.after.version),
+        status: 'merged' as const,
       };
+    } catch (error) {
+      if (isRefusalLikeError(error)) {
+        const ref = error.refusal as { reason?: string } | undefined;
+        if (ref?.reason === 'conflict') {
+          return { document: liveDoc, status: 'conflict' as const };
+        }
+        return {
+          document: liveDoc,
+          reason: ref?.reason ?? 'refused',
+          status: 'blocked' as const,
+        };
+      }
+      throw error;
     }
-    const landedDoc =
-      updateRes.commit?.after ??
-      updateRes.value.landedDocument ??
-      valueGet(confinedEditor);
-    const commitRev =
-      updateRes.commit?.version !== undefined
-        ? String(updateRes.commit.version)
-        : String(Number(preRevision) + 1);
-    return {
-      changeId: updateRes.value.changeId,
-      document: landedDoc,
-      postRevision: commitRev,
-      status: 'merged' as const,
-    };
   })();
 
   if (mergeResult.status === 'conflict') {
@@ -510,18 +544,19 @@ export const commitEditorBranch = (
     );
   }
 
-  // Always read landed children through a lens-confined view so hidden blocks
-  // never appear in `affectedBlockIds` or `blockRevisions`.
-  const rawLandedChildren = readDocRootChildren(
+  const rawLandedChildren = readRootChildrenFromDoc(
     mergeResult.document,
-    targetRoot
+    normalizedRoot
   );
-  const landedChildren = ctx.hasLens
+  const landedChildren = effectiveLens
     ? (() => {
+        const projectedLive = effectiveLens.projectValue(
+          valueOf(confinedEditor)
+        );
         const visibleIds = new Set(
           collectAddressableBlocks(
             confinedEditor,
-            childrenGet(confinedEditor)
+            readRootChildrenFromDoc(projectedLive, normalizedRoot)
           ).nodes.keys()
         );
         return rawLandedChildren.filter(
@@ -553,7 +588,12 @@ export const commitEditorBranch = (
         blockAdapters
       );
     } else {
-      const entry = findBlockById(confinedEditor, id);
+      const entry = findBlockById(
+        confinedEditor,
+        id,
+        normalizedRoot,
+        lensOption
+      );
       if (entry) {
         blockRevisions[id] = getBlockRevision(
           confinedEditor,
@@ -576,8 +616,7 @@ export const commitEditorBranch = (
     kind: 'write' as const,
     ok: true as const,
     postRevision:
-      (mergeResult as { readonly postRevision?: string }).postRevision ??
-      String(confinedEditor.state.version),
+      mergeResult.postRevision ?? String(confinedEditor.state.version),
     preRevision,
   });
 };

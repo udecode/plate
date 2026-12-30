@@ -1,25 +1,7 @@
-import {
-  type ReactNode,
-  createElement,
-  useSyncExternalStore,
-  useRef,
-} from 'react';
+import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 
-import {
-  type ElementNode,
-  type Editor as CoreEditor,
-  type DocumentValue,
-  type Descendant,
-  getPluginStore,
-  isElementNode,
-  childrenGet,
-  lastCommitGet,
-  nodeKey,
-  provide,
-  slotFacet,
-  toDOMNode,
-  valueGet,
-} from '../../../core';
+import { allBlocks, definePlugin, getPluginStore } from '../../../core';
+import { resolveDOMNode } from '../../../dom';
 import {
   type ListActiveOptions,
   type ListClearOptions,
@@ -41,13 +23,13 @@ import {
   listToggle,
   listUpsert,
 } from '../../../features/list/api';
-import { changedListMarkers } from '../../../features/list/lib/listNumbering.internal';
-import { useIsomorphicLayoutEffect } from '../../../react/dom-state';
-import type { EditableSiblingProps } from '../../../react/element';
-import { nodeViews } from '../../../react/plate-view-nodes';
-import { withReactExtensions } from '../../../react/react-facets';
-import { provideViewFeature } from '../../../react/view-features';
+import type { ListPluginOptions } from '../../../features/list/base-list-plugin';
+import { slotView } from '../../../react/elements';
+import type { SlotProps } from '../../../react/plate-view';
 import { ListPlugin as CoreListPlugin } from '../../root/base';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const getListMarkerOverflowPx = (
   label: string | undefined,
@@ -60,64 +42,7 @@ const getListMarkerOverflowPx = (
     : Math.ceil((label.length - depth * 3) * 8);
 };
 
-const wrapListChildren =
-  /*#__PURE__*/
-  Object.assign(
-    ({ element }: { element: ElementNode }) =>
-      element.listType || element.listStyleType ? ListItemWrapper : undefined,
-    {
-      domSpec: ({
-        editor,
-        element,
-      }: {
-        editor: CoreEditor;
-        element: ElementNode;
-      }) => {
-        if (!element.listType && !element.listStyleType) return [];
-        const marker = listMarker(editor, element);
-        const ordered = element.listType === 'numbered';
-        const overflowPx = ordered
-          ? getListMarkerOverflowPx(marker?.label, element.indent)
-          : 0;
-        return [
-          {
-            tag: ordered ? 'ol' : 'ul',
-            attrs: {
-              start: marker?.ordinal,
-              'data-list-marker': marker?.label,
-            },
-            style: {
-              listStyleType: marker?.cssStyle ?? (ordered ? 'decimal' : 'disc'),
-              ...(overflowPx > 0
-                ? { paddingInlineStart: `${overflowPx}px` }
-                : {}),
-            },
-          },
-          { tag: 'li' },
-        ];
-      },
-    }
-  );
-
-function ListItemWrapper({
-  children,
-  editor,
-  element,
-}: {
-  children: ReactNode;
-  editor: CoreEditor;
-  element: ElementNode;
-}) {
-  const [list] = wrapListChildren.domSpec({ editor, element });
-  if (!list) return children;
-  return createElement(
-    list.tag,
-    { ...list.attrs, style: list.style },
-    createElement('li', null, children)
-  );
-}
-
-const noopListStoreSubscribe = () => () => undefined;
+const noopSubscribe = () => () => undefined;
 
 const findOwnListMarkerTarget = (
   host: HTMLElement,
@@ -131,112 +56,69 @@ const findOwnListMarkerTarget = (
     : null;
 };
 
-function ListNumberWriter({ editor, editableRef }: EditableSiblingProps) {
-  const snapshot = () => editor?.state.version;
+function ListNumberWriter({ editor, mounted }: SlotProps) {
   const version = useSyncExternalStore(
-    editor?.subscribe ?? noopListStoreSubscribe,
-    snapshot,
-    snapshot
+    (cb) => editor.subscribe(cb),
+    () => editor.doc,
+    () => editor.doc
   );
-  const listStore = editor
-    ? getPluginStore<{ defaultLevelStyles?: unknown }>(editor, CoreListPlugin)
-    : undefined;
+  const listStore = getPluginStore(editor, CoreListPlugin);
   const defaultLevelStyles = useSyncExternalStore(
-    listStore?.subscribe ?? noopListStoreSubscribe,
-    () => listStore?.get?.()?.defaultLevelStyles,
-    () => listStore?.get?.()?.defaultLevelStyles
+    listStore.subscribe ?? noopSubscribe,
+    () =>
+      (listStore.get() as Readonly<{ defaultLevelStyles?: unknown }>)
+        .defaultLevelStyles,
+    () =>
+      (listStore.get() as Readonly<{ defaultLevelStyles?: unknown }>)
+        .defaultLevelStyles
   );
-  const previous = useRef<DocumentValue | undefined>(undefined);
-  const previousStyles = useRef<unknown>(defaultLevelStyles);
-  const projectedChildren = editor ? childrenGet(editor) : undefined;
+
   useIsomorphicLayoutEffect(() => {
-    const content = editableRef.current;
-    const commit = editor ? lastCommitGet(editor) : undefined;
-    if (!editor || !content) return;
-    const value = valueGet(editor);
-    const before = previous.current;
-    const stylesChanged = defaultLevelStyles !== previousStyles.current;
-    previous.current = value;
-    previousStyles.current = defaultLevelStyles;
-    if (!before && !stylesChanged) return;
-    const dirty =
-      !stylesChanged && before?.children === commit?.before.children
-        ? changedListMarkers.get(value.children)
-        : undefined;
-    const write = (node: ElementNode, root?: string) => {
-      if (node.listType === 'task') return;
-      const key = nodeKey(editor, node, root);
-      if (!key) return;
-      const host = root ? null : toDOMNode(editor, node);
+    void version;
+    const content = mounted?.host ?? null;
+    if (!content) return;
+    const root = mounted?.root;
+    const blocks = allBlocks(editor, root);
+    for (const block of blocks) {
+      const { node } = block;
+      const { listType } = node as Readonly<{ listType?: unknown }>;
+      if (typeof listType !== 'string' || listType === 'task') continue;
       const local =
-        host && content.contains(host)
-          ? host
-          : content.querySelector<HTMLElement>(
-              `[data-editor-node-key="${key}"][data-editor-node]`
-            );
-      if (!local) return;
-      const target = findOwnListMarkerTarget(
-        local,
-        node.listType === 'numbered'
-      );
-      if (!target) return;
-      const marker = listMarker(editor, node, root);
-      if (!marker) return;
+        content.querySelector<HTMLElement>(
+          `[data-editor-node-key="${block.key.replaceAll('"', '\\"')}"]`
+        ) ?? resolveDOMNode(editor, block.key);
+      if (!local || !content.contains(local)) continue;
+      const target = findOwnListMarkerTarget(local, listType === 'numbered');
+      if (!target) continue;
+      const marker = listMarker(editor, block.key, root);
+      if (!marker) continue;
       if (target.tagName === 'OL') {
         if (marker.ordinal === undefined) target.removeAttribute('start');
         else if (target.getAttribute('start') !== String(marker.ordinal)) {
           target.setAttribute('start', String(marker.ordinal));
         }
-        const overflowPx = getListMarkerOverflowPx(marker.label, node.indent);
+        const overflowPx = getListMarkerOverflowPx(
+          marker.label,
+          (node as Readonly<{ indent?: unknown }>).indent
+        );
         target.style.paddingInlineStart =
           overflowPx > 0 ? `${overflowPx}px` : '';
       }
       if (marker.label) target.setAttribute('data-list-marker', marker.label);
       else target.removeAttribute('data-list-marker');
       target.style.listStyleType = marker.cssStyle;
-    };
-    const visit = (nodes: readonly Descendant[], root?: string) => {
-      for (const node of nodes) {
-        if (isElementNode(node)) {
-          if (node.listType) write(node, root);
-          visit(node.children, root);
-        }
-      }
-    };
-    if (stylesChanged || value.children !== before?.children) {
-      if (dirty) dirty.forEach((node) => write(node));
-      else visit(value.children);
     }
-    for (const [root, nodes] of Object.entries(value.roots ?? {})) {
-      if (
-        stylesChanged ||
-        !before?.roots ||
-        !Object.hasOwn(before.roots, root) ||
-        nodes !== before.roots[root]
-      ) {
-        visit(nodes, root);
-      }
-    }
-  }, [version, defaultLevelStyles, editor, editableRef, projectedChildren]);
+  }, [defaultLevelStyles, editor, mounted, version]);
+
   return null;
 }
 
 /** React plugin for bulleted, numbered, and checklist blocks. */
-export const ListPlugin =
-  /*#__PURE__*/
-  withReactExtensions(CoreListPlugin, () => [
-    provideViewFeature(nodeViews()),
-    provide(slotFacet, {
-      component: ListNumberWriter,
-      name: 'afterEditable',
-      pluginKey: CoreListPlugin.key,
-    }),
-    provide(slotFacet, {
-      component: wrapListChildren,
-      name: 'wrapNodeChildren',
-      pluginKey: CoreListPlugin.key,
-    }),
-  ]);
+export const ListPlugin = definePlugin<ListPluginOptions>({
+  build: () => [slotView('afterEditable', ListNumberWriter)],
+  key: CoreListPlugin.key,
+  requires: [CoreListPlugin],
+});
 
 export {
   type ListActiveOptions,

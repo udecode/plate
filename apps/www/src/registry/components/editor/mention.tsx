@@ -12,39 +12,40 @@ import {
 import {
   dateInsert,
   DatePlugin,
-  focusEditor,
+  deleteRange,
+  elementOf,
+  ends,
   formatDateValue,
-  getEditorRootElement,
   hasPlugin,
-  IS_APPLE,
-  isEditorFocused,
-  isGridSelection,
-  isNodeSelection,
+  type MentionElement as MentionElementNode,
   mentionInsert,
   MentionPlugin,
   type NodeKey,
-  nodesGet,
-  nodesPath,
-  type PluginTransaction,
-  provide,
-  rangeEnd,
-  rangeStart,
-  selectionGet,
-  selectionIntersects,
-  selectionSet,
-  slotFacet,
-  textDelete,
+  point,
+  rangeOf,
+  select,
+  selectionOf,
+  span,
+  type Transaction,
+  widthOf,
 } from 'platejs';
-import { isComposingKeyEvent } from 'platejs/dom';
 import {
+  focusEditor,
+  getEditableElement,
+  isComposingKeyEvent,
+  isEditorFocused,
+  usesAppleDOMHotkeys,
+} from 'platejs/dom';
+import {
+  EditorElement,
   getActiveCombobox,
-  type EditableSiblingProps,
+  nodeView,
+  slotView,
   type Editor,
   type EditorElementProps,
-  EditorElement,
+  type SlotProps,
   useEditor,
   useEditorReadOnly,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -85,7 +86,7 @@ export type MentionSourceItem = {
   keywords?: readonly string[];
   label: string;
   /** Replaces the default mention insert, e.g. to insert a chip or block. */
-  onSelect?: (tx: PluginTransaction) => void;
+  onSelect?: (tx: Transaction) => void;
   preview?: string;
   ref: string;
 };
@@ -190,8 +191,8 @@ type AsyncPreviewState =
 
 type MentionPreviewEntry = {
   close: () => void;
-  element: EditorElementProps<typeof MentionPlugin>['element'];
   isOpen: () => boolean;
+  key: NodeKey;
   toggle: () => void;
 };
 
@@ -217,7 +218,7 @@ function registerMentionPreview(
   registry.entries.set(key, entry);
 
   if (!registry.teardown) {
-    const root = getEditorRootElement(editor);
+    const root = getEditableElement(editor);
 
     if (root) {
       const currentRegistry = registry;
@@ -239,20 +240,22 @@ function registerMentionPreview(
         if (!event.altKey || event.key !== 'Enter') return;
         if (!isEditorFocused(editor)) return;
 
-        const selection = selectionGet(editor);
+        const selection = selectionOf(editor);
+        const range = rangeOf(selection);
 
-        if (
-          !selection ||
-          isNodeSelection(selection) ||
-          isGridSelection(selection)
-        ) {
-          return;
-        }
+        if (!range) return;
+
+        const sel = ends(range);
 
         for (const candidate of currentRegistry.entries.values()) {
-          const path = nodesPath(editor, candidate.element);
+          const block = elementOf(editor, candidate.key);
 
-          if (path && selectionIntersects(editor, path)) {
+          if (
+            block &&
+            block.root === sel.root &&
+            sel.to >= block.at &&
+            sel.from <= block.at + widthOf(editor.state, block.node)
+          ) {
             event.preventDefault();
             event.stopPropagation();
             candidate.toggle();
@@ -279,7 +282,7 @@ function registerMentionPreview(
 }
 
 export function MentionElement(
-  props: EditorElementProps<typeof MentionPlugin> & {
+  props: EditorElementProps<MentionElementNode> & {
     className?: string;
     /** Leading icon rendered inside the chip, before the prefix. */
     icon?: React.ReactNode;
@@ -381,7 +384,7 @@ export function MentionElement(
 
   const closePreview = React.useCallback(() => {
     handlePreviewOpenChange(false);
-    if (readOnly || editor.state.readOnly) {
+    if (readOnly || editor.readOnly) {
       chipEl?.focus({ preventScroll: true });
     } else {
       focusEditor(editor);
@@ -401,17 +404,13 @@ export function MentionElement(
   React.useEffect(() => {
     if (!hasPreview) return undefined;
 
-    const entry = nodesGet(editor, element);
-
-    if (!entry) return undefined;
-
-    return registerMentionPreview(editor, editor.key(entry[0]), {
+    return registerMentionPreview(editor, props.nodeKey, {
       close: () => onClosePreview(),
-      element,
       isOpen: () => previewOpenRef.current,
+      key: props.nodeKey,
       toggle: () => onTogglePreview(),
     });
-  }, [editor, element, hasPreview]);
+  }, [editor, hasPreview, props.nodeKey]);
 
   // Abort in-flight async preview requests on close, unmount, or ref change
   // and guard against A -> B -> A stale responses via monotonic request id.
@@ -493,18 +492,13 @@ export function MentionElement(
           : cn(hasUnderline && 'underline', hasStrikethrough && 'line-through'),
         className
       )}
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-        'data-editor-value': label,
-        'data-state': hasPreview
-          ? previewOpen
-            ? 'open'
-            : 'closed'
-          : undefined,
-        draggable: !readOnly && (!previewOpen || hoverPreview),
-        tabIndex: hasPreview && readOnly ? 0 : undefined,
-        onClick: hasPreview
+      contentEditable={false}
+      data-editor-value={label}
+      data-state={hasPreview ? (previewOpen ? 'open' : 'closed') : undefined}
+      draggable={!readOnly && (!previewOpen || hoverPreview)}
+      tabIndex={hasPreview && readOnly ? 0 : undefined}
+      onClick={
+        hasPreview
           ? (event: React.MouseEvent<HTMLSpanElement>) => {
               event.stopPropagation();
               clearHoverTimer();
@@ -514,38 +508,48 @@ export function MentionElement(
                 setPreviewOpen(true);
               }
             }
-          : undefined,
-        onDragStart: hasPreview
+          : undefined
+      }
+      onDragStart={
+        hasPreview
           ? () => {
               clearHoverTimer();
               handlePreviewOpenChange(false);
             }
-          : undefined,
-        onPointerCancel: hoverPreview
+          : undefined
+      }
+      onPointerCancel={
+        hoverPreview
           ? () => {
               clearHoverTimer();
             }
-          : undefined,
-        onPointerDown: hoverPreview
+          : undefined
+      }
+      onPointerDown={
+        hoverPreview
           ? () => {
               clearHoverTimer();
             }
-          : undefined,
-        onPointerEnter: hoverPreview
+          : undefined
+      }
+      onPointerEnter={
+        hoverPreview
           ? (event: React.PointerEvent<HTMLSpanElement>) => {
               if (event.pointerType === 'touch') return;
               scheduleHoverOpen();
             }
-          : undefined,
-        onPointerLeave: hoverPreview
+          : undefined
+      }
+      onPointerLeave={
+        hoverPreview
           ? (event: React.PointerEvent<HTMLSpanElement>) => {
               if (event.pointerType === 'touch') return;
               scheduleHoverClose();
             }
-          : undefined,
-      }}
+          : undefined
+      }
     >
-      {mounted && IS_APPLE ? (
+      {mounted && usesAppleDOMHotkeys() ? (
         // Mac OS IME https://github.com/ianstormtaylor/slate/issues/3490
         <>
           {props.children}
@@ -831,7 +835,7 @@ export function MentionSourcesProvider({
   );
 }
 
-const selectSourceItem = (tx: PluginTransaction, item: MentionSourceItem) => {
+const selectSourceItem = (tx: Transaction, item: MentionSourceItem) => {
   if (item.onSelect) {
     item.onSelect(tx);
     return;
@@ -844,12 +848,12 @@ const selectSourceItem = (tx: PluginTransaction, item: MentionSourceItem) => {
 };
 
 export function MentionCombobox({
-  editableRef,
+  mounted,
   onCreateSubPage,
   placement,
   searchTimeoutMs = DEFAULT_SEARCH_TIMEOUT_MS,
   sources,
-}: EditableSiblingProps & {
+}: SlotProps & {
   /** Creates a sub-page titled with the query and links to it. */
   onCreateSubPage?: CreateSubPage;
   /** Preferred Floating UI placement for the popover. */
@@ -860,6 +864,16 @@ export function MentionCombobox({
   sources?: readonly MentionContextSource[];
 }) {
   const editor = useEditor();
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   const [drillState, setDrillState] = React.useState<{
     anchorKey: string;
     sourceId: string;
@@ -880,7 +894,7 @@ export function MentionCombobox({
       onKeyDown={(event) =>
         handleMentionSubmenuKeyDown({
           activeSourceId: activeSourceRef.current,
-          editable: editableRef.current,
+          editable: mounted?.host ?? null,
           editor,
           event,
           onDrillSource: (sourceId) => drillSourceRef.current?.(sourceId),
@@ -933,7 +947,7 @@ function MentionComboboxContent({
   const hasMatch = Boolean(match);
   const dateInstalled = hasPlugin(editor, DatePlugin);
   const anchorKey = match
-    ? `${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`
+    ? `${ends(match.range).root ?? ''}:${match.range.anchor.pos}`
     : '';
   const activeSourceId =
     drillState && drillState.anchorKey === anchorKey
@@ -1080,17 +1094,16 @@ function MentionComboboxContent({
   const clearPostTriggerQuery = React.useCallback(() => {
     if (!match || !match.query) return;
 
-    const triggerStart = rangeStart(match.range);
-    const queryStart = {
-      offset: triggerStart.offset + match.trigger.length,
-      path: triggerStart.path,
-    };
-    const queryEnd = rangeEnd(match.range);
+    const { from, to, root } = ends(match.range);
+    const queryStart = point(from + match.trigger.length, root);
 
-    editor.update({ history: 'skip' }, (tx) => {
-      textDelete(tx, { at: { anchor: queryStart, focus: queryEnd } });
-      selectionSet(tx, queryStart);
-    });
+    editor.update(
+      (tx) => {
+        deleteRange(tx, span(queryStart.pos, to, root));
+        select(tx, queryStart);
+      },
+      { save: false }
+    );
   }, [editor, match]);
 
   React.useLayoutEffect(() => {
@@ -1396,12 +1409,7 @@ export const MentionKit = [
   MentionPlugin,
   nodeView({
     component: MentionElement,
-    hydrate: 'eager',
     type: MentionPlugin.key,
   }),
-  provide(slotFacet, {
-    component: MentionCombobox,
-    name: 'afterEditable',
-    pluginKey: MentionPlugin.key,
-  }),
+  slotView('afterEditable', MentionCombobox),
 ];

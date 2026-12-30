@@ -6,25 +6,20 @@ import {
   type InkSample,
   type InkTool,
 } from '..';
-import {
-  type Commit,
-  type Editor,
-  hasPlugin,
-  type NodeKey,
-  nodesById,
-  nodesGet,
-  type Path,
-  pathCompare,
-  pathIsAncestor,
-} from '../../core';
-import { HistoryPlugin } from '../../history';
+import { type Editor, historyOf, type NodeKey, type Receipt } from '../../core';
 import {
   effectiveInkBrushOpacity,
   isInkHighlighter,
 } from '../lib/inkBrushStyle.internal';
 import { roundPixel, roundSample } from '../lib/inkCodec.internal';
 import { footprintEnters } from '../lib/inkMatch.internal';
-import { readShownPreview } from '../lib/inkRecords.internal';
+import {
+  findBlockById,
+  type InkPath,
+  pathCompare,
+  pathIsAncestor,
+  readShownPreview,
+} from '../lib/inkRecords.internal';
 import {
   type EnteredTextBlock,
   type EnteredVoidBlock,
@@ -42,7 +37,7 @@ import {
   markActiveInkView,
   trySetPointerCapture,
 } from './inkInput.internal';
-import { subscribeInkViewState } from './inkLayerHost.internal';
+import { keyAtPath, subscribeInkViewState } from './inkLayerHost.internal';
 import {
   directionOf,
   inkBoxOf,
@@ -77,25 +72,13 @@ import {
 } from './inkShapes.internal';
 import { type InkLayoutChange, keepsLayouts } from './inkWatch.internal';
 
-const readCommitPaths = (commit: Commit, root?: string): readonly Path[] => {
-  const out: Path[] = [];
+const readCommitPaths = (receipt: Receipt): readonly InkPath[] => {
+  const out: InkPath[] = [];
 
-  for (const step of commit.steps ?? []) {
-    if ((('root' in step && step.root) || 'main') !== (root || 'main')) {
-      continue;
-    }
-    if (
-      step.kind === 'spliceText' ||
-      step.kind === 'spliceChildren' ||
-      step.kind === 'splitNode' ||
-      step.kind === 'joinNodes' ||
-      step.kind === 'setProps' ||
-      step.kind === 'setLeafMarks'
-    ) {
-      out.push(step.path);
-    } else if (step.kind === 'moveNode') {
-      out.push(step.from, step.to);
-    }
+  for (const key of receipt.dirty) {
+    const hit = receipt.after.doc.node(key);
+    const resolved = hit ? receipt.after.doc.path(hit.at) : null;
+    if (resolved) out.push(resolved.path);
   }
 
   return out;
@@ -438,19 +421,20 @@ export const createInkCaptureController = ({
 
       try {
         if (detached || tool() !== by) return;
-        const tracked = hasPlugin(editor, HistoryPlugin);
+        const tracked = historyOf(editor) !== null;
         const joins = tracked && savedAt === editor.state.version;
 
-        editor.update(joins ? { merge: true } : {}, (tx) => {
-          if (
-            !input.blocks.every((block) =>
-              nodesById(tx, block.block, view.state.root)
-            )
-          ) {
-            return;
-          }
-          addedId = inkAdd(tx, input) ?? null;
-        });
+        editor.update(
+          (tx) => {
+            if (
+              !input.blocks.every((block) => findBlockById(tx, block.block))
+            ) {
+              return;
+            }
+            addedId = inkAdd(tx, input) ?? null;
+          },
+          joins ? { merge: true } : undefined
+        );
         if (addedId !== null) {
           savedAt = tracked ? editor.state.version : undefined;
           if (pendingPreview) pendingMarkId = addedId;
@@ -528,7 +512,7 @@ export const createInkCaptureController = ({
 
   const changedAt = (block: Pick<InkTextBlock, 'path'>) =>
     block.path.flatMap((_, at) => {
-      const key = view.key(block.path.slice(0, at + 1));
+      const key = keyAtPath(view, block.path.slice(0, at + 1));
       const time = key === null ? undefined : changedSinceCut.get(key);
 
       return time === undefined ? [] : [time];
@@ -709,7 +693,7 @@ export const createInkCaptureController = ({
     }
   };
 
-  const unsubscribe = view.subscribeCommit((commit) => {
+  const unsubscribe = view.subscribe((receipt) => {
     blocks = null;
     voidTargets = null;
     if (!contact) return;
@@ -718,7 +702,7 @@ export const createInkCaptureController = ({
 
       return;
     }
-    const paths = readCommitPaths(commit, view.state.root);
+    const paths = readCommitPaths(receipt);
 
     if (paths.length === 0) return;
     const heldBlocks: ReadonlyArray<Readonly<{ key: NodeKey }>> =
@@ -730,7 +714,8 @@ export const createInkCaptureController = ({
 
     if (
       heldBlocks.some((block) => {
-        const path = nodesGet(view, block.key)?.[1];
+        const hit = view.doc.node(block.key);
+        const path = hit ? view.doc.path(hit.at)?.path : undefined;
 
         return (
           !path ||
@@ -748,7 +733,7 @@ export const createInkCaptureController = ({
 
     for (const path of paths) {
       for (let at = 1; at <= path.length; at++) {
-        const key = view.key(path.slice(0, at));
+        const key = keyAtPath(view, path.slice(0, at));
 
         if (key) changedSinceCut.set(key, time);
       }

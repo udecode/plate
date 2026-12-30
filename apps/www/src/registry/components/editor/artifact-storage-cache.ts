@@ -1,4 +1,9 @@
-import type { EditorApplicationSchema, EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
+
+export type EditorApplicationSchema = Readonly<{
+  readonly id: string;
+  readonly version: number;
+}>;
 
 export type BrowserLruCacheOptions<T> = Readonly<{
   clone?: (value: T) => T;
@@ -85,7 +90,7 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 /** True when a document has no blocks or only a single empty paragraph. */
 export const isBlankArtifactDocument = (
-  value: EditorDocumentValue | undefined
+  value: DocumentJSON | undefined
 ): boolean => {
   if (!value || value.children.length === 0) return true;
   if (value.children.length !== 1) return false;
@@ -101,19 +106,17 @@ export const isBlankArtifactDocument = (
 };
 
 /** Parses a JSON-encoded `EditorDocumentValue`, returning `null` on invalid shapes. */
-export const parseArtifactDocumentJson = (
-  raw: string
-): EditorDocumentValue | null => {
+export const parseArtifactDocumentJson = (raw: string): DocumentJSON | null => {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || !Array.isArray(parsed.children)) return null;
     return {
-      children: parsed.children as EditorDocumentValue['children'],
+      children: parsed.children as DocumentJSON['children'],
       ...(isRecord(parsed.records)
-        ? { records: parsed.records as EditorDocumentValue['records'] }
+        ? { records: parsed.records as DocumentJSON['records'] }
         : {}),
       ...(isRecord(parsed.roots)
-        ? { roots: parsed.roots as EditorDocumentValue['roots'] }
+        ? { roots: parsed.roots as DocumentJSON['roots'] }
         : {}),
     };
   } catch {

@@ -43,7 +43,7 @@ The fastest way to add table of contents functionality is with the `TocKit`, whi
 Add the kit to your plugins:
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { TocKit } from '@/components/editor/toc';
 
 const editor = createEditor({
@@ -71,7 +71,7 @@ npm install platejs
 Include `TocPlugin` and `HeadingPlugin` in your Plate plugins array when creating the editor.
 
 ```tsx
-import { createEditor, HeadingPlugin, TocPlugin } from 'platejs/react';
+import { createEditor, HeadingPlugin, TocPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -89,10 +89,12 @@ Configure the `TocPlugin` with custom component and scroll options.
 ```tsx
 import {
   createEditor,
-  type EditorElementProps,
   HeadingPlugin,
-  nodeView,
   TocPlugin,
+} from 'platejs';
+import {
+  type EditorElementProps,
+  nodeView,
 } from 'platejs/react';
 import { TocElement } from '@/components/editor/toc';
 import { HeadingElement } from '@/components/editor/heading';
@@ -102,7 +104,7 @@ const editor = createEditor({
     // ...otherPlugins,
     HeadingPlugin,
     nodeView({
-      spec: (element) => HeadingElement.domSpec({ element }),
+      component: HeadingElement,
       type: HeadingPlugin.key,
     }),
     TocPlugin,
@@ -110,7 +112,6 @@ const editor = createEditor({
       component: (props: EditorElementProps) => (
         <TocElement {...props} topOffset={80} isScroll />
       ),
-      hydrate: 'eager',
       type: TocPlugin.key,
     }),
   ],
@@ -138,18 +139,22 @@ export const tocInsertItem = {
 
 ### Scroll container setup
 
-Use [EditorContainer](/docs/components/editor) for the editor's scrolling region.
-For a custom layout, render `EditorContainer` inside `<EditorRoot>` and apply your
-scrolling styles to it. `EditorContainer` registers that region with the editor.
+Use the copied scroll container from [Editor](/docs/components/editor) for the
+editor's scrolling region. For a custom layout, render it inside `<EditorRoot>`
+and apply your scrolling styles to it.
 
 ```tsx
-import { EditorContainer, PlateView } from 'platejs/react';
+import { EditorRoot, PlateView } from 'platejs/react';
+
+import { EditorContainer } from '@/components/editor/editor';
 
 function Layout() {
   return (
-    <EditorContainer className="h-[600px] overflow-y-auto">
-      <PlateView />
-    </EditorContainer>
+    <EditorRoot editor={editor}>
+      <EditorContainer className="h-[600px] overflow-y-auto">
+        <PlateView />
+      </EditorContainer>
+    </EditorRoot>
   );
 }
 ```
@@ -178,7 +183,7 @@ Configure `TocPlugin` in the client `toc` file and `TocPlugin` in `toc-static` w
 
 ```tsx title="components/editor/toc.tsx"
 import { TocPlugin as CoreTocPlugin, type TocPluginOptions } from 'platejs';
-import { TocPlugin } from 'platejs/react';
+import { TocPlugin } from 'platejs';
 
 import { TocElement } from '@/components/editor/toc';
 import { TocElementStatic } from '@/components/editor/toc-shell';
@@ -208,7 +213,7 @@ when configured.
 Plugin for the table of contents element. [`tocHeadings(editor)`](#tocheadings)
 lists the headings (a [read override](#custom-heading-list) changes them), and
 its view-local outline API backs heading-section folding, section hoisting
-(`TocHoistLensView`), and automatic unfold on `revealEditorTarget(editor, ...)`.
+(`TocHoistLensView`), and automatic unfold on `scrollEditorIntoView(editor, ...)`.
 
 **Options**
 
@@ -312,7 +317,7 @@ tocInsert(editor);
 | Name | Type | Description |
 | --- | --- | --- |
 | `editor` | `Editor \| EditorTransaction` | Target editor or transaction. |
-| `props` | `NodeProps<ElementOf<typeof TocPlugin>>` *(optional)* | Initial table-of-contents element properties. |
+| `props` | `Partial<ElementNode>` *(optional)* | Initial table-of-contents element properties. |
 | `options` | `NodeInsertNodesOptions` *(optional)* | Standard node insertion options such as `at` and `select`. |
 
 ## Registry UI

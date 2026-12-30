@@ -1,4 +1,13 @@
 import { parseCssColorToHex } from '../../internal/colors';
+import type {
+  DocxBlock as CompiledBlock,
+  DocxCommentEntry as CompiledComment,
+  DocxDoc as CompiledDocxDocument,
+  DocxFootnote as CompiledFootnote,
+  DocxInline as CompiledInline,
+  DocxReviewRun as ReviewRun,
+  DocxRevision,
+} from '../../internal/docxCodec';
 import {
   MIN_NARROWED_WIDTH,
   type PageWatermarkConfig,
@@ -16,20 +25,12 @@ import {
   type XmlRaw,
 } from '../../internal/xmlTree';
 import type {
-  CompiledBlock,
-  CompiledComment,
-  CompiledDocxDocument,
-  CompiledFootnote,
-  CompiledInline,
-} from './compileAst';
-import type {
   BuildOoxmlOptions,
   FontEntry,
   OoxmlBuildContext,
   ScopeContext,
 } from './ooxmlBuilder';
 import { buildBlocksXml, buildParagraphXml } from './ooxmlStory.internal';
-import type { DocxRevision, ReviewRun } from './reviewProjection';
 
 const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
@@ -51,12 +52,14 @@ const buildWatermarkParagraphXml = (
   const fill = parseCssColorToHex(wm.color) ?? 'C0C0C0';
   const op =
     Math.round(
-      (Number.isFinite(wm.opacity)
+      (typeof wm.opacity === 'number' && Number.isFinite(wm.opacity)
         ? Math.min(1, Math.max(0.05, wm.opacity))
         : 0.5) * 1000
     ) / 1000;
   const rot =
-    wm.layout === 'banner' || !Number.isFinite(wm.angleDeg)
+    wm.layout === 'banner' ||
+    typeof wm.angleDeg !== 'number' ||
+    !Number.isFinite(wm.angleDeg)
       ? 0
       : ((Math.round(wm.angleDeg) % 360) + 360) % 360;
   const hPt = Math.round(
@@ -89,10 +92,8 @@ export const collectReviewInfoFromBlocks = (
   };
   const walkInlines = (inlines: readonly CompiledInline[]) => {
     for (const i of inlines) {
-      if (i.kind === 'link') {
-        addRev(i.linkRevision?.revision);
-        walkInlines(i.children);
-      } else if ('reviewRun' in i) addRun(i.reviewRun);
+      if (i.kind === 'link') walkInlines(i.children);
+      else if ('reviewRun' in i) addRun(i.reviewRun);
     }
   };
   for (const b of blocks) {
@@ -420,15 +421,7 @@ export const buildCommentsAndPeopleParts = (
           const rawBlocks =
             first?.kind === 'paragraph' && !first.listItem
               ? [
-                  buildParagraphXml(
-                    ctx,
-                    first,
-                    scope,
-                    undefined,
-                    undefined,
-                    undefined,
-                    [annRef]
-                  ),
+                  buildParagraphXml(ctx, first, scope, undefined, [annRef]),
                   ...buildBlocksXml(ctx, rest, scope),
                 ]
               : buildBlocksXml(ctx, item.blocks, scope);
@@ -606,8 +599,6 @@ export const buildFootnotesPart = (
                 ctx,
                 first,
                 scope,
-                undefined,
-                undefined,
                 undefined,
                 first.children.length > 0 ? [fnRef, spaceRun] : [fnRef]
               ),

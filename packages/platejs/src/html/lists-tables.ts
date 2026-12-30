@@ -1,6 +1,10 @@
-import { type Descendant, type ElementNode, isElementNode } from '../core';
+import {
+  type ElementNode,
+  isElementNode,
+  type Json,
+  type NodeJSON as Descendant,
+} from '../core';
 import { getOrInit, isObj } from '../core/plugin-utils';
-import { isUnsafeCssValue } from '../core/render-spec';
 import {
   isPlainListLevels,
   listKind,
@@ -11,11 +15,12 @@ import {
   type ResolvedListLevels,
 } from './engine/list';
 import { type Scope, tagOf } from './engine/read';
+import { isUnsafeCssValue } from './engine/spec';
 import { type HtmlLook, type HtmlShape, writeElement } from './engine/write';
 import { canvasWhite, type Css } from './style';
 
 export const OWN = 'data-editor-html-';
-export type Own = Readonly<Record<string, unknown>>;
+export type Own = Readonly<Record<string, Json | undefined>>;
 export type ListHost = Readonly<{ isCode: boolean; props: Own; type: string }>;
 export interface ListPlace {
   readonly depth: number;
@@ -278,10 +283,11 @@ export const createListReader = (
     return blocks.map((b) => {
       if (!isElementNode(b) || !names.has(b.listId)) return b;
       const { listStart, ...rest } = b;
+      const nextId = names.get(b.listId);
       return {
         ...rest,
         ...(listStart !== undefined && !isJoined.has(b) && { listStart }),
-        listId: names.get(b.listId),
+        ...(typeof nextId === 'string' ? { listId: nextId } : {}),
       };
     });
   };
@@ -328,7 +334,8 @@ export const createMarkerReader = (
       visit(nodes);
       ordinals = map;
     }
-    const style = String(node.listStyle ?? node.listStyleType);
+    const rawStyle = node.listStyle ?? node.listStyleType;
+    const style = typeof rawStyle === 'string' ? rawStyle : '';
     return {
       cssStyle: CSS_STYLE_RE.test(style) ? style : '',
       ordinal: ordinals.get(node),
@@ -647,8 +654,10 @@ export const tableShapeOf = (node: ElementNode): HtmlShape | null => {
   if (node.type === 'table') {
     const attributes: Record<string, string> = {};
     for (const [k, name, vals] of TABLE_LOOKS) {
-      const v = String(node[k]);
-      if (vals.some((x) => x === v)) attributes[`${OWN}${name}`] = v;
+      const raw = node[k];
+      const v =
+        typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '';
+      if (v && vals.some((x) => x === v)) attributes[`${OWN}${name}`] = v;
     }
     const cols = (Array.isArray(node.columnWidths) ? node.columnWidths : [])
       .slice(0, MAX_COLUMNS)

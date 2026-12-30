@@ -31,14 +31,14 @@ block.
 
 Creates a new `Editor` with the supplied plugins and configuration. To render an editor you already have, pass it to `EditorRoot`. An option this table does not list throws. Behavior such as shortcuts, handlers, rendering and API methods goes on a plugin in `plugins`.
 
-**Options** (`CreateEditorOptions`)
+**Options** (`EditorOptions`)
 
 - `id` (`string` *(optional)*):
 
   Unique identifier for the editor. Without one, the editor gets a generated
   id.
 - `plugins` (`P[]` *(optional)*): An array of editor plugins.
-- `initialValue` (`InitialValue | ((context: { editor: Editor }) => InitialValue)` *(optional)*):
+- `initialValue` (`DocumentJSON | ((context: { editor: Editor }) => DocumentJSON)` *(optional)*):
 
   Synchronous initial document, persisted
   `{ document, schema, selection? }` envelope, or primary-root array. A
@@ -55,54 +55,23 @@ Creates a new `Editor` with the supplied plugins and configuration. To render an
     envelope that saved one
   - omitted: start at the caret a persisted `initialValue` saved, or with no
     caret
-- `maxLength` (`number` *(optional)*): Maximum character count for user-facing text, fragment, and node insertions.
-- `schema` (`EditorApplicationSchema` *(optional)*):
-
-  Application schema policy and optional named persisted lineage. Omit `root`
-  for the standard paragraph root. Supply `id` and `version` together.
-- `lifecycleErrorSink` (`(error: unknown) => void` *(optional)*):
-
-  Receives errors that the editor catches so they cannot stop it: throws
-  from plugin lifecycle observers, `EditorRoot` callbacks, history replays
-  and their handlers, data-transfer formats, external text adapters and
-  pagination, and reports from the `renderElement` check.
-  - **Default:** each error goes to `reportError` as one `Error` whose
-    message names its source, with the original error as `cause`. Where
-    `reportError` does not exist, it goes to `console.error`.
 - `readOnly` (`boolean` *(optional)*):
 
   Editor read-only initial state. For dynamic value, use
   `EditorRoot.readOnly` prop.
-- `unknownRecords` (`'omit' | 'reject'` *(optional)*):
-
-  Admission policy for undeclared document record sets on load. Use `'omit'`
-  when loading a document into a minimal diff or read-only snapshot editor
-  without installing every record-owning plugin.
 - `userId` (`string` *(optional)*):
 
   The user this editor writes and comments as, recorded as the author of
   authored changes and read back as `editor.userId`. Without it, the editor
   writes as the local user, `'local'`. Pass one whenever more than one person
   writes the document. It stays fixed for the editor's life, and a `userId`
-  that contains a NUL character throws. A view made with
-  `createView(editor, { authorId })` writes and comments as that author
-  instead.
+  that contains a NUL character throws.
 
 For more details on editor configuration, refer to the [Editor Configuration](/docs/editor) guide.
 
-### `EditorApplicationSchema`
+### Schema plugins
 
-Defines application-owned schema policy. Its optional fields are:
-
-- `root`: primary-root `SchemaContent` with a positive integer `min` or a
-  non-empty `prefix`. Descriptor sources must match the installed plugin family.
-  The first source in `schema.content.elements` is the default.
-- `overrides`: final application overrides for installed element schemas and
-  existing property targets.
-- `properties`: application-owned schema properties.
-- `unknown`: unknown-content admission policy (`'preserve'` or `'reject'`).
-  Defaults to `'preserve'` for named schemas and `'reject'` for derived schemas.
-- `id` and `version`: a paired persisted lineage. Supply both or neither.
+Define application-owned schema rules with `defineEditorSchema` or `schemaContribution` inside `plugins`.
 
 Omitting `root` preserves Plate's standard minimum-one paragraph grammar. Root
 grammar participates in the compiled fingerprint and generated value contract.
@@ -117,13 +86,13 @@ Defines one target-version migration chain for a named application schema.
 Each numeric key is the schema version produced by that step.
 
 ```ts
-import { type DocumentValue, ParagraphPlugin } from "platejs";
+import { type DocumentJSON, ParagraphPlugin } from "platejs";
 import { defineDocumentMigrations } from "platejs/migrations";
 
-const migrateDocumentV2 = ({ document }: { document: DocumentValue }) => ({
+const migrateDocumentV2 = ({ document }: { document: DocumentJSON }) => ({
   document,
 });
-const migrateDocumentV3 = ({ document }: { document: DocumentValue }) => ({
+const migrateDocumentV3 = ({ document }: { document: DocumentJSON }) => ({
   document,
 });
 
@@ -176,11 +145,7 @@ export function migrateStoredDocuments(
 }
 ```
 
-`output` contains `{ document, schema, selection? }` (`PersistedDocument`) and can be saved or
-passed to `createEditor`. Use `isPersistedDocument(value)` from `platejs` to check
-whether an unknown storage payload matches the canonical `PersistedDocument`
-envelope shape (validating envelope fields, schema identity, selection, and
-document containers without running full schema validation). `applied` lists the destination versions that ran, and
+`output` contains the migrated `DocumentJSON` and can be saved or passed to `createEditor`. `applied` lists the destination versions that ran, and
 `source` is the validated source version. Pass `anchors` (`CommentAnchors`) or legacy `ranges` (keyed by thread id, not both) to
 map saved comment targets through every step and the final fit;
 when supplied, the result also includes `anchors`, encoding migrated targets as
@@ -206,7 +171,7 @@ Defines a composable, configurable Plate plugin handle from a single specificati
 | --- | --- | --- |
 | `spec` | `PluginSpec<O>` | Plugin specification `{ key, options?, requires?, conflicts?, build }`. `build({ options })` returns an array of `Plugin` items (facet provisions from `provide(...)`, command overrides from `override(...)`, schema helpers, or nested plugins). Returns a frozen `PluginNode & PluginHandle<O>` with `.configure(partial)`. |
 
-### `withReactExtensions`
+### `createEditor`
 
 Attaches React-side facet extensions (`nodeView`, `markView`, `keymap`, `provide(slotFacet, ...)`) onto a headless `PluginHandle` while preserving `.key`, `.configure()`, and strict option/store types.
 
@@ -223,64 +188,26 @@ Creates a memoized Plate editor for React components.
 
 **Parameters**
 
-- `options` (`CreateEditorOptions` *(optional)*): Configuration options for creating the Plate editor. Accepts the same options as React `createEditor`.
+- `options` (`EditorOptions` *(optional)*): Configuration options for creating the Plate editor. Accepts the same options as React `createEditor`.
 - `deps` (`React.DependencyList` *(optional)*):
 
   Additional dependencies for the useMemo hook.
   - **Default:** `[]`
 
-### `useEditorRootElement`
+### `getEditableElement`
 
 Returns the mounted DOM root element for the active editor, or `null` before mount. See [React Hooks](/docs/api/react-hooks#geometry-hooks).
 
-### `useEditorScrollElement`
+### `getEditableElement`
 
 Returns the resolved scroll container element for the active editor, or `null` when unavailable. See [React Hooks](/docs/api/react-hooks#geometry-hooks).
 
 
 
-### `useEditorScrollElementRef`
+### `getEditableElement`
 
-`useEditorScrollElementRef(editor, options?)` returns a ref callback that names
-the element that scrolls the editor. Set it when the page scrolls an element
-outside `EditorContainer`, so table-of-contents jumps, virtualized editables
-and `scrollEditor(editor)` act on that element. Without it,
-`EditorContainer` is the scroll container. Pass the editor from
-`useCreateEditor` or `useEditor()`; both register for the whole document.
-
-```tsx
-import { ParagraphPlugin } from "platejs";
-import {
-  EditorRoot,
-  useCreateEditor,
-  useEditorScrollElementRef,
-} from "platejs/react";
-
-import { Editor, EditorContainer } from "@/components/editor/editor";
-
-export function ScrollableEditorPage() {
-  const editor = useCreateEditor({ plugins: [ParagraphPlugin] });
-  const scrollRef = useEditorScrollElementRef(editor);
-
-  return (
-    <main ref={scrollRef} className="h-screen overflow-y-auto">
-      <EditorRoot editor={editor}>
-        <EditorContainer>
-          <Editor />
-        </EditorContainer>
-      </EditorRoot>
-    </main>
-  );
-}
-```
-
-**Options** (`object`)
-
-- `fallback` (`boolean` *(optional)*):
-
-  Use the element only while no other element is registered, as
-  `EditorContainer` does.
-  - **Default:** `false`
+`getEditableElement(editor)` returns the mounted editable `HTMLElement` (or
+`null` before mount) for `scrollEditorIntoView(editor)` and viewport lookups.
 
 ### `useEditor`
 
@@ -292,11 +219,7 @@ export function ScrollableEditorPage() {
 
 ### `useEditorSelector`
 
-`useEditorSelector(selector, options?)` and `useEditorSelector(editor, selector, options?)` derive a value from the selected editor or an explicit editor instance and rerender when the result changes. The selector receives the editor inside a read transaction (`editor.read(fn)`), and the options are `dependsOn` (commit change kinds, state fields, node keys, or view-state tokens `'authored'`, `'composing'`, `'focused'`, `'readOnly'`, `'view'`) and `equalityFn`. When the call passes no `equalityFn`, the hook compares each result with the earlier one by value, so a selector may return an object or a list. [Selector results](/docs/api/react-hooks#selector-results) gives the limits of that comparison.
-
-### `useEditorComposing`
-
-`useEditorComposing(): boolean` reads the selected view's composition state.
+`useEditorSelector(selector, options?)` derives a value from the selected editor or an explicit `options.editor` instance and rerenders when the result changes. The selector receives the editor inside a read transaction, and the options accept `dependsOn`, `editor`, and `equalityFn`. When the call passes no `equalityFn`, the hook compares each result with the earlier one by value, so a selector may return an object or a list. [Selector results](/docs/api/react-hooks#selector-results) gives the limits of that comparison.
 
 ### `useEditorReadOnly`
 
@@ -322,11 +245,11 @@ Returns a prop value derived from the current selection fragment.
   Determines how to traverse the fragment (`'all'` checks block and text nodes, `'block'` checks block nodes, `'text'` checks text nodes).
   - **Default:** `'block'`
 
-### `usePath`
+### `useNodeKey`
 
 Get the live path of the closest element, or a value derived from it, and
 throw outside a rendered element. Without a selector, the hook compares paths
-with `pathEquals`. With one, it compares results by value, as
+with `samePoint`. With one, it compares results by value, as
 [Selector results](/docs/api/react-hooks#selector-results) describes.
 
 **Parameters**
@@ -377,17 +300,11 @@ const CounterPlugin = definePlugin({
 });
 
 export function CounterSummary() {
-  const value = usePluginStore<typeof CounterPlugin, number>(
-    CounterPlugin,
-    "value"
-  );
-  const state = usePluginStore(
-    CounterPlugin,
-    (current: CounterState) => current
-  );
+  const value = usePluginStore(CounterPlugin, "value");
+  const state = usePluginStore(CounterPlugin, (current) => current);
   const pair = usePluginStore(
     CounterPlugin,
-    (current: CounterState) => [current.value, current.label] as const
+    (current) => [current.value, current.label] as const
   );
 
   return (
@@ -424,17 +341,21 @@ describes. Pass `{ equalityFn }` to replace that comparison.
 | `options` | `{ equalityFn?: (a: T, b: T) => boolean }` *(optional)* | Comparison options when passing a selector callback. |
 
 ```tsx
-import { DetailsPlugin } from "platejs";
+import { DetailsPlugin, getPluginViewStore } from "platejs";
 import { FormatPainterPlugin, useViewStore } from "platejs/react";
 
 export function ViewStoreExample({ detailsKey }: { detailsKey?: string }) {
   const open = useViewStore(
     DetailsPlugin,
-    (viewState: { openKeys: Set<string> }) =>
-      detailsKey !== undefined && viewState.openKeys.has(detailsKey)
+    (viewState) =>
+      detailsKey !== undefined &&
+      viewState.openKeys instanceof Set &&
+      viewState.openKeys.has(detailsKey)
   );
   const armed = useViewStore(FormatPainterPlugin, "armed");
-  const explicitArmed = useViewStore(editor, FormatPainterPlugin, "armed");
+  const explicitArmed = getPluginViewStore(editor, FormatPainterPlugin).get(
+    "armed"
+  );
 
   return (
     <span>
@@ -457,25 +378,23 @@ only when deliberately working with the erased `ElementNode` shape.
 | `plugin` | `ElementDescriptor` *(optional)* | Plugin descriptor whose configured element provider and schema type should be inferred. |
 
 ```tsx
-import { BlockquotePlugin } from "platejs/react";
 import { useElement } from "platejs/react";
 
-const quote = useElement(BlockquotePlugin);
-const generic = useElement();
+const element = useElement();
 ```
 
 ## Core plugins
 
 Required core plugins (`debug`, `html`, `override`, and `inputRules`) cannot be
 disabled; `createEditor` throws if any of them has `enabled: false`. Headless
-`createEditor` allows disabling `HistoryPlugin`, `AffinityPlugin`, and
+`createEditor` allows disabling `HistoryPlugin`, `createEditor`, and
 `TransferPlugin`; React `createEditor` requires `TransferPlugin`, so only
-`HistoryPlugin` and `AffinityPlugin` are optional. Statically disabled optional
+`HistoryPlugin` and `createEditor` are optional. Statically disabled optional
 core plugins uninstall and subtract their namespaces from concrete `createEditor`
 types, respecting last-wins tuple order. Erased `Editor` parameters, callback
 `.configure()`, and `override` keep `CoreEditorApi` intact.
 
-### `DebugPlugin`
+### `createEditor`
 
 Provides debugging capabilities with configurable log levels and error handling.
 
@@ -491,38 +410,44 @@ No plugin is needed, and schemas cannot declare an element property named `id`.
 ```ts
 import {
   ParagraphPlugin,
-  childrenGet,
+  byId,
+  createEditor,
+  deleteRange,
+  elementOf,
   isElementNode,
-  nodesById,
-  nodesMove,
-  nodesRemove,
+  removeNode,
+  span,
+  valueOf,
 } from "platejs";
-import { createEditor } from "platejs/react";
 
 const editor = createEditor({
   plugins: [ParagraphPlugin],
 });
 
-const block = childrenGet(editor)[0];
-const entry = isElementNode(block) ? nodesById(editor, block.id) : null;
-const intro = nodesById(editor, "intro");
+const block = valueOf(editor).children[0];
+const entry =
+  block && isElementNode(block) && block.id ? byId(editor, block.id) : null;
+const intro = byId(editor, "intro");
 
 if (intro) {
+  const target = elementOf(editor, intro);
+  if (target) {
+    editor.update((tx) => {
+      deleteRange(tx, span(target.start, target.end, target.root));
+    });
+  }
   editor.update((tx) => {
-    nodesMove(tx, { at: intro.path, to: [0] });
-  });
-  editor.update((tx) => {
-    nodesRemove(tx, { at: intro.path });
+    removeNode(tx, intro);
   });
 }
 ```
 
 Every editor finds and targets an element by its ID:
 
-- `nodesById(editor, id)`: the element that holds `id`, as
+- `byId(editor, id)`: the element that holds `id`, as
   `{ key, node, path, root? }`, or `null`. `root` is present only when the
   element lives in a named root.
-- `nodesById(tx, id)`: the same lookup inside an update, read from its draft.
+- `byId(tx, id)`: the same lookup inside an update, read from its draft.
   It throws once its update ends.
 - `{ id }`: a node target, such as `nodes.path({ id })` on a read or
   `at: { id }` on a transform, which names the element that holds the ID. Text,
@@ -552,22 +477,20 @@ stores a held ID lands with a fresh one. The migration boundary refuses a
 document that holds one ID twice, so a historical migration step must convert
 numeric IDs, legacy property names or repeated IDs and define the application's
 collision policy. Readers type every returned element's `id` as `string`, while
-detached inputs (`ElementIn`, `InitialValue`) and element guards
+detached inputs (`DocumentJSON`) and element guards
 (`isElementNode`) keep `id` optional.
 
 ### DOM operations
 
-Use standalone DOM helpers (`focusEditor`, `toDOMNode`, `scrollEditorIntoView`, `insertEditorData`, etc.) for DOM queries, focus, and clipboard insertion, and
-`autoScrollUpdate(editor, fn)` for transaction-scoped auto-scroll. Editor construction
-installs the DOM integration.
+Use standalone DOM helpers (`focusEditor`, `blurEditor`, `resolveDOMNode`, `scrollEditorIntoView`, `mountEditor`) from `platejs/dom` for DOM queries, focus, and mounting.
 
 ### `HistoryPlugin`
 
 Provides linear local undo and redo history with configurable batch depth and merge window. Install `CollabHistoryPlugin` (from `platejs/history`) or `SyncPlugin` for collaborative OT rebasing and async effect replay.
 
-### `AffinityPlugin`
+### `createEditor`
 
-Controls cursor movement, deletion, and mark continuation at mark and inline-element boundaries based on each plugin's `rules.selection.affinity` (`'default'`, `'directional'`, `'outward'`, or `'hard'`). Optional core plugin; disable with `AffinityPlugin.configure({ enabled: false })`.
+Controls cursor movement, deletion, and mark continuation at mark and inline-element boundaries based on each plugin's `rules.selection.affinity` (`'default'`, `'directional'`, `'outward'`, or `'hard'`). Optional core plugin; disable with `createEditor.configure({ enabled: false })`.
 
 ### `HtmlPlugin`
 
@@ -590,7 +513,7 @@ Generic component for rendering an element.
 - `element` (`ElementNode`): The element node. Also available using `useElement` hook.
 - `path` (`Path`):
 
-  The path of the element in the editor tree. Also available using `usePath`
+  The path of the element in the editor tree. Also available using `useNodeKey`
   hook.
 - `attributes` (`HTMLAttributes<HTMLElement>`): Attributes of the element to be spread on the top-level element.
 - `attributes.data-editor-node` (`'element'`): Always set to `'element'`.
@@ -625,7 +548,7 @@ Generic component for rendering a leaf.
   The component type to render as.
   - **Default:** `'span'`
 
-### `<EditorText>`
+### `<TextNode>`
 
 Generic component for rendering text.
 
@@ -646,6 +569,6 @@ Wrap shared toolbars, panels, and multiple `<EditorRoot>` instances in `EditorRo
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'pluginOptions', 'pluginElementType', 'getPluginStore', 'defineCommand', 'defineEffect', 'defineStateField', 'definePluginPoint', 'definePluginCompartment', 'defineEditorSchema', 'defineIndex', 'defineLens']} />
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'pluginOptions', 'pluginElementType', 'getPluginStore', 'defineCommand', 'pluginStoreFacet']} />
 
 <ApiReference entrypoint="platejs/react" symbols={['EditorRoot', 'Plate', 'useCreateEditor']} />

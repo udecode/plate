@@ -1,16 +1,4 @@
-import {
-  MAIN_ROOT_KEY,
-  isElementNode,
-  isSafeObjectKey,
-  isTextNode,
-  nodeText,
-  pathIsAncestor,
-  type Descendant,
-  type ElementNode,
-  type Path,
-  type Point,
-  type TextNode,
-} from '../core';
+import type { ElementNode, TextNode } from '../core';
 import {
   isForbiddenCssProperty,
   isSafeInterchangeCssValue,
@@ -18,6 +6,17 @@ import {
   sanitizeInterchangeUrl,
 } from '../interchange';
 import type { AuthoredMark } from './authored.internal';
+import {
+  type Descendant,
+  isElementNode,
+  isSafeObjectKey,
+  isTextNode,
+  MAIN_ROOT_KEY,
+  nodeText,
+  type Path,
+  pathIsAncestor,
+  type Point,
+} from './detached.internal';
 import { rootChildrenOf as readRoot } from './envelope.internal';
 import {
   adjacentTextPoint,
@@ -422,7 +421,9 @@ const sanitizeStyle = (el: ElementNode): ElementNode => {
     }
     if (!changed) return el;
     const rest = withoutKeys(el, ['style']);
-    return Object.keys(clean).length ? { ...rest, style: clean } : rest;
+    return Object.keys(clean).length
+      ? ({ ...rest, style: clean } as ElementNode)
+      : rest;
   }
   return el;
 };

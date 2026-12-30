@@ -1,22 +1,21 @@
+import type { ElementNode, TextNode } from '../core';
 import {
-  MAIN_ROOT_KEY,
+  type Descendant,
+  type DocumentValue,
   isElementNode,
   isNodeSelection,
   isRange,
   isSafeObjectKey,
   isTextNode,
-  pathEquals,
-  sameValue,
-  selectionRoot,
-  type Descendant,
-  type DocumentValue,
-  type ElementNode,
+  MAIN_ROOT_KEY,
   type Path,
+  pathEquals,
   type Point,
   type Range,
+  sameValue,
   type Selection,
-  type TextNode,
-} from '../core';
+  selectionRoot,
+} from './detached.internal';
 import { fnv1a64, isPlainRecord, rootChildrenOf } from './envelope.internal';
 import {
   collectAncestorTypes,
@@ -245,8 +244,14 @@ export const createSchemaRuntime = (
                 uniq.set(p.id, seen);
               }
               if (seen.has(v)) {
+                const desc =
+                  typeof v === 'string' ||
+                  typeof v === 'number' ||
+                  typeof v === 'boolean'
+                    ? String(v)
+                    : JSON.stringify(v);
                 throw new Error(
-                  `Duplicate unique element property "${k}" value "${String(v)}".`
+                  `Duplicate unique element property "${k}" value "${desc}".`
                 );
               }
               seen.add(v);
@@ -544,7 +549,9 @@ export const createSchemaRuntime = (
     const fittedDoc: DocumentValue = {
       children: nextChildren,
       ...(doc.meta !== undefined ? { meta: doc.meta } : {}),
-      ...(pruned.records !== undefined ? { records: pruned.records } : {}),
+      ...(pruned.records !== undefined
+        ? { records: pruned.records as DocumentValue['records'] }
+        : {}),
       ...(nextRoots !== undefined ? { roots: nextRoots } : {}),
     };
     assertDocument(fittedDoc);

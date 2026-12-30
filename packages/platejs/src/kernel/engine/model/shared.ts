@@ -1,0 +1,296 @@
+import type {
+  Change,
+  Doc,
+  DocumentSession,
+  Result,
+  Selection,
+  Step as Edit,
+} from '../../model/types';
+import type { Indexed } from './anchor';
+import { Author, authoring } from './author';
+import { META_RECORD_KEY, stepRecord, writeOn } from './bridge';
+import { KernelRefusalError, canonicalStringify } from './canonical';
+import { changeFor } from './change';
+import { type Core, coreOf, recordOf } from './core';
+import { isSameDoc } from './dirty';
+import { type DocumentJSON, frameAt, fromJSON, isClose, isOpen } from './doc';
+import { applyOp, metaPatch, withRoom } from './fold';
+import { indexed } from './lineage';
+import { must } from './loom-helpers';
+import { type Op, idOf, ownOp, partsOf } from './op';
+import {
+  getInternalSession,
+  replayEdits,
+  type Session,
+  toRefusal,
+} from './session';
+import { type Trace, actsOf, carried, traceOf } from './trace';
+import { childBy, sizeOf } from './tree';
+import { isUntyped } from './untyped';
+
+export interface Suggestion {
+  view: Shared;
+  saw: readonly string[];
+  propose(op: Op): { core: Core; op: Op };
+}
+
+export interface Shared extends Indexed {
+  core: Core;
+  index: typeof shared;
+  begin(
+    id: string,
+    seen: number,
+    suggest?: Suggestion
+  ): ReturnType<typeof writeOn<Shared, { frame: Shared; op: Op | null }>>;
+  replay: typeof replay;
+  /** The same session from its first document and its log. */
+  restore(seed: DocumentJSON, ops: readonly Op[]): Shared;
+  traceOf: typeof traceOf;
+  carried: typeof carried;
+}
+
+export function shared(core: Core): Shared {
+  return {
+    ...indexed(core),
+    core,
+    index: shared,
+    replay,
+    restore(seed, ops) {
+      let from = coreOf(core.schema, fromJSON(seed));
+      for (const op of ops) ({ core: from } = applyOp(from, op));
+      return shared(from);
+    },
+    traceOf,
+    carried,
+    begin(id, seen, suggest) {
+      const run = authoring(
+        core,
+        (from) => new Author(from, id, seen, false, suggest?.saw)
+      );
+      return writeOn<Shared, { frame: Shared; op: Op | null }>(this, id, {
+        step(step, root, fit) {
+          return shared(
+            run((author) => {
+              author.repairs ||= fit;
+              author.step(step, root);
+              return author.fold.preview();
+            })
+          );
+        },
+        finish() {
+          let { op, core: next } = run((author) => author.finish());
+          if (suggest && op) ({ op, core: next } = suggest.propose(op));
+          return { frame: shared(next), op };
+        },
+      });
+    },
+  };
+}
+
+function simulate(rec: Session, source: Core, acts: Op['acts'], offset = 0) {
+  const op = ownOp({
+    id: idOf(rec.writer, rec.clock + offset),
+    size: 1,
+    seen: rec.seen ?? rec.core.order,
+    acts,
+  });
+  return { ...applyOp(source, op), op };
+}
+
+export function control(
+  rec: Session,
+  acts: Op['acts'],
+  origin: Change['origin'],
+  bookmark?: (doc: Doc) => Selection | null | undefined,
+  linear?: Pick<Change, 'steps' | 'inverse'>
+): Result<void> {
+  if (rec.destroyed || rec.detached) {
+    return { status: 'refused', code: 'session-closed', blockers: [] };
+  }
+  try {
+    const folded = simulate(rec, rec.core, acts);
+    const { core, op } = folded;
+    const { steps, inverse, effects } = changeFor(rec.core, folded, op, origin);
+    const receipt = rec.publish({
+      frame: shared(core),
+      op,
+      origin,
+      steps,
+      inverse,
+      effects,
+      ...linear,
+      ...(bookmark && { selection: bookmark(rec.wrap(indexed(core))) }),
+    });
+    return { status: 'committed', value: undefined, receipt };
+  } catch (error) {
+    return toRefusal(error);
+  }
+}
+
+/** The name of an edit in the history. In front of one that took another edit back stands this. */
+export const COUNTER = '-';
+/** The edit behind a name in the history. */
+export const idIn = (name: string): string =>
+  name.startsWith(COUNTER) ? name.slice(1) : name;
+/** Acts that switch some edits. Those that the log has forgotten come from their traces. */
+function turning(
+  core: Core,
+  id: string,
+  names: readonly string[],
+  on: boolean,
+  traces?: ReadonlyMap<string, readonly Trace[]>
+): Array<Op['acts'][number]> {
+  const known: [string[], string[]] = [[], []];
+  const acts: Array<Op['acts'][number]> = [];
+  for (const name of names) {
+    const trace = traces?.get(name);
+    if (trace) acts.push(...actsOf(core, trace, id));
+    else must(known[name.startsWith(COUNTER) ? 1 : 0]).push(idIn(name));
+  }
+  known.forEach((ops, i) => {
+    if (ops.length) acts.push({ do: 'switch', ops, on: on !== (i === 1) });
+  });
+  return acts;
+}
+/** Joins the halves of a split block before the split is undone. */
+function rejoin(rec: Session, ops: readonly string[]): Op['acts'] {
+  const acts: Array<Op['acts'][number]> = [];
+  if (!isUntyped(rec.core.schema)) return acts;
+  for (const id of ops) {
+    const old = recordOf(rec.core.ops, id);
+    if (!old) continue;
+    const [writer, clock] = partsOf(id);
+    for (const act of old.op.acts) {
+      if (
+        act.do !== 'insert' ||
+        !act.pieces[0] ||
+        !isClose(act.pieces[0]) ||
+        !act.pieces[1] ||
+        !isOpen(act.pieces[1])
+      ) {
+        continue;
+      }
+      const line = rec.core.lines[act.root];
+      if (!line) continue;
+      const a = line.weave.positionOf([writer, clock + act.at]);
+      const b = line.weave.positionOf([writer, clock + act.at + 1]);
+      if (!a?.shown || !b?.shown || a.pos + 1 >= b.pos) continue;
+      const right = frameAt(line.tree, b.pos);
+      const { op } = withRoom(rec.core, (from) => {
+        const author = new Author(
+          from,
+          idOf(rec.writer, rec.clock),
+          rec.seen ?? rec.core.order,
+          false
+        );
+        author.move(
+          act.root,
+          a.pos + 1,
+          b.pos,
+          b.pos + sizeOf(childBy(right.content, right.index).node)
+        );
+        return author.finish();
+      });
+      acts.push(...(op?.acts ?? []));
+    }
+  }
+  return acts;
+}
+function replay(
+  rec: Session,
+  groups: ReadonlyArray<readonly string[]>,
+  on: boolean,
+  bookmark: (doc: Doc, count: number) => Selection | null | undefined,
+  repairs: (next: Doc) => readonly Edit[],
+  linear?: Pick<Change, 'steps' | 'inverse'>,
+  traces?: ReadonlyMap<string, readonly Trace[]>
+) {
+  let count = 1;
+  let probe = rec.core;
+  for (const [i, ops] of groups.entries()) {
+    const id = idOf(rec.writer, rec.clock + i);
+    const acts = turning(probe, id, ops, on, traces);
+    probe = simulate(rec, probe, acts, i).core;
+    if (
+      !isSameDoc(probe.doc, rec.core.doc) ||
+      probe.proposals !== rec.core.proposals ||
+      ops.some((name) =>
+        recordOf(rec.core.ops, idIn(name))?.op.acts.some(
+          (a) => a.do === 'propose' || a.do === 'decide'
+        )
+      )
+    ) {
+      count = i + 1;
+      break;
+    }
+  }
+  const ops = groups.slice(0, count).reverse().flat();
+  const acts: Array<Op['acts'][number]> = [];
+  if (!on) acts.push(...rejoin(rec, ops));
+  const id = idOf(rec.writer, rec.clock);
+  acts.push(...turning(rec.core, id, ops, on, traces));
+  for (const edit of repairs(rec.wrap(indexed(probe)))) {
+    if (edit.kind === 'record' || edit.kind === 'meta') {
+      const name = stepRecord(edit);
+      const { value } = edit;
+      const was = probe.doc.records[name];
+      const patch = name === META_RECORD_KEY ? metaPatch(was, value) : value;
+      acts.push({ do: 'record', id: name, value: patch });
+    }
+  }
+  return control(
+    rec,
+    acts,
+    on ? 'redo' : 'undo',
+    (doc) => bookmark(doc, count),
+    count === 1 ? linear : undefined
+  );
+}
+
+// Re-author the local prefix exactly once. No user hook, subscription or
+// capability reducer runs again while the new lineage is being assembled.
+export function promote(session: DocumentSession) {
+  const rec = getInternalSession(session);
+  const local = rec.engine;
+  if ('core' in local) return rec;
+  let core = coreOf(local.schema, local.seed);
+  for (const change of rec.changes) {
+    const { id, steps, origin, effects } = change;
+    if (origin === 'undo' || origin === 'redo') {
+      const { ops, on } = must(effects[0]).value as {
+        ops: string[];
+        on: boolean;
+      };
+      ({ core } = applyOp(
+        core,
+        ownOp({
+          id,
+          size: 1,
+          seen: 0,
+          acts: [{ do: 'switch', ops, on }],
+        })
+      ));
+      continue;
+    }
+    const draft = shared(core).begin(id, 0);
+    replayEdits(draft, steps, change.plans);
+    const { op, frame } = draft.finish();
+    const { size } = change;
+    ({ core } = size && op ? applyOp(core, ownOp({ ...op, size })) : frame);
+  }
+  const frame = shared(core);
+  if (
+    rec.changes.length &&
+    canonicalStringify(rec.wrap(frame).toJSON()) !==
+      canonicalStringify(rec.state.doc.toJSON())
+  ) {
+    throw new KernelRefusalError(
+      'wrong-session',
+      'Local prefix does not reproduce the live document'
+    );
+  }
+  rec.engine = frame;
+  rec.changes.length = 0;
+  rec.connect(rec.room);
+  return rec;
+}

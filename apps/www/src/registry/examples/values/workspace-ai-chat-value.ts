@@ -1,4 +1,4 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import type {
   PageAgentAccessSettings,
   PageAgentGrant,
@@ -43,56 +43,55 @@ const block = (type: string, id: string, text: string, level?: number) => ({
   type,
 });
 
-export const DOC_VALUES: Readonly<Record<WorkspaceDocId, EditorDocumentValue>> =
-  {
-    'pricing-faq': {
-      children: [
-        block('heading', 'faq-title', 'Pricing FAQ', 1),
-        block(
-          'paragraph',
-          'faq-annual',
-          'Annual billing saves 20% on Pro and Business, and you can switch plans at renewal without losing history.'
-        ),
-        block(
-          'paragraph',
-          'faq-seats',
-          'Seat changes prorate to the day. Removing an editor keeps their pages and comments in the workspace.'
-        ),
-        block(
-          'paragraph',
-          'faq-sso',
-          'Business includes SSO, audit logs, and priority support. Enterprise invoices are available on request.'
-        ),
-      ],
-    },
-    'q4-launch': {
-      children: [
-        block('heading', 'launch-title', 'Q4 Product Launch', 1),
-        block(
-          'paragraph',
-          'launch-summary',
-          'Workspace Sync ships to every Business team on November 18, with a staged rollout to Pro the week after.'
-        ),
-        block('heading', 'launch-goals-title', 'Goals', 2),
-        block(
-          'paragraph',
-          'launch-goals',
-          'Move 40% of active Business teams onto Sync within 30 days and cut "where is the latest doc" support tickets in half.'
-        ),
-        block('heading', 'launch-risks-title', 'Open risks', 2),
-        block(
-          'paragraph',
-          'risk-importer',
-          'The legacy vault importer is still in beta and could slip past launch week.'
-        ),
-        block(
-          'paragraph',
-          'risk-support',
-          'Support has not finished the rollout playbook or the macro for sync conflicts.'
-        ),
-      ],
-    },
-  };
+export const DOC_VALUES: Readonly<Record<WorkspaceDocId, DocumentJSON>> = {
+  'pricing-faq': {
+    children: [
+      block('heading', 'faq-title', 'Pricing FAQ', 1),
+      block(
+        'paragraph',
+        'faq-annual',
+        'Annual billing saves 20% on Pro and Business, and you can switch plans at renewal without losing history.'
+      ),
+      block(
+        'paragraph',
+        'faq-seats',
+        'Seat changes prorate to the day. Removing an editor keeps their pages and comments in the workspace.'
+      ),
+      block(
+        'paragraph',
+        'faq-sso',
+        'Business includes SSO, audit logs, and priority support. Enterprise invoices are available on request.'
+      ),
+    ],
+  },
+  'q4-launch': {
+    children: [
+      block('heading', 'launch-title', 'Q4 Product Launch', 1),
+      block(
+        'paragraph',
+        'launch-summary',
+        'Workspace Sync ships to every Business team on November 18, with a staged rollout to Pro the week after.'
+      ),
+      block('heading', 'launch-goals-title', 'Goals', 2),
+      block(
+        'paragraph',
+        'launch-goals',
+        'Move 40% of active Business teams onto Sync within 30 days and cut "where is the latest doc" support tickets in half.'
+      ),
+      block('heading', 'launch-risks-title', 'Open risks', 2),
+      block(
+        'paragraph',
+        'risk-importer',
+        'The legacy vault importer is still in beta and could slip past launch week.'
+      ),
+      block(
+        'paragraph',
+        'risk-support',
+        'Support has not finished the rollout playbook or the macro for sync conflicts.'
+      ),
+    ],
+  },
+};
 
 const contextPage = (
   kind: WorkspaceContextPage['kind'],

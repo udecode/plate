@@ -9,24 +9,20 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import {
-  createView,
-  nodeText,
-  textDelete,
-  textInsert,
-  valueGet,
+  BoldPlugin,
+  CodePlugin,
+  deleteRange,
+  insertText,
+  isElementNode,
+  ItalicPlugin,
+  type NodeJSON,
+  UnderlinePlugin,
+  valueOf,
 } from 'platejs';
 import type { EditorAgentAccess } from 'platejs/ai';
 import { useEditorAgent } from 'platejs/ai/react';
 import { authoredPropose } from 'platejs/authored';
-import {
-  BoldPlugin,
-  CodePlugin,
-  createEditor,
-  EditorRoot,
-  ItalicPlugin,
-  UnderlinePlugin,
-  useCreateEditor,
-} from 'platejs/react';
+import { createEditor, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -72,6 +68,9 @@ import { aiUser } from '@/registry/components/editor/use-chat';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import { aiValue } from './values/ai-value';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const AI_DEMO_USERS = {
   local: { id: 'local', name: 'You' },
@@ -139,39 +138,35 @@ function createSeededAIValue() {
   const seedEditor = createEditor({
     initialValue: aiValue,
     plugins: AI_DEMO_PLUGINS,
+    userId: aiUser.id,
   });
   try {
     const claim = 'dropped by half';
-    const blocks = valueGet(seedEditor).children;
+    const blocks = valueOf(seedEditor).children;
     const blockIndex = blocks.findIndex((block) =>
       nodeText(block).includes(claim)
     );
-    if (blockIndex === -1) return valueGet(seedEditor);
+    if (blockIndex === -1) return valueOf(seedEditor);
 
     const blockText = nodeText(blocks[blockIndex]);
     const from = blockText.indexOf(claim);
-    if (from === -1) return valueGet(seedEditor);
+    if (from === -1) return valueOf(seedEditor);
 
     // Fixed change ids render identically on the server and client and group
     // into one replacement edit with both delete and insert marks.
-    const aiView = createView(seedEditor, { authorId: aiUser.id });
     const reason = 'Use 48% October figure';
 
-    aiView.update((tx) => {
-      tx.history.skip();
-      authoredPropose(tx, {
-        changeId: 'ai-results-metric-delete',
-        data: { reason },
-      });
-      textDelete(tx, {
-        at: {
-          anchor: { offset: from, path: [blockIndex, 0] },
-          focus: { offset: from + claim.length, path: [blockIndex, 0] },
-        },
-      });
-    });
+    authoredPropose(
+      seedEditor,
+      (tx) => {
+        const anchor = tx.state.doc.point([blockIndex, 0], from);
+        const focus = tx.state.doc.point([blockIndex, 0], from + claim.length);
+        if (anchor && focus) deleteRange(tx, { anchor, focus });
+      },
+      { data: { reason }, id: 'ai-results-metric-delete', save: false }
+    );
 
-    const updatedBlock = valueGet(seedEditor).children[blockIndex];
+    const updatedBlock = valueOf(seedEditor).children[blockIndex];
     const leafIndex =
       updatedBlock &&
       'children' in updatedBlock &&
@@ -180,19 +175,19 @@ function createSeededAIValue() {
         : -1;
 
     if (leafIndex !== -1) {
-      aiView.update((tx) => {
-        tx.history.skip();
-        authoredPropose(tx, {
-          changeId: 'ai-results-metric-insert',
-          data: { reason },
-        });
-        textInsert(tx, 'fell 48% in October', {
-          at: { offset: claim.length, path: [blockIndex, leafIndex] },
-        });
-      });
+      authoredPropose(
+        seedEditor,
+        (tx) => {
+          const at = tx.state.doc.point([blockIndex, leafIndex], claim.length);
+          if (at) {
+            insertText(tx, 'fell 48% in October', { anchor: at, focus: at });
+          }
+        },
+        { data: { reason }, id: 'ai-results-metric-insert', save: false }
+      );
     }
 
-    return valueGet(seedEditor);
+    return valueOf(seedEditor);
   } finally {
     seedEditor.destroy();
   }
@@ -294,8 +289,15 @@ function AIDemoWorkspace({
           onChatOpenChange={onChatOpenChange}
         />
         <SuggestionReviewBar align="editor" compact showViewToggle={false} />
-        <EditorContainer>
-          <Editor ref={editableRef} />
+        <EditorContainer
+          ref={(el) => {
+            editableRef.current =
+              (el?.querySelector(
+                '[data-editor="true"]'
+              ) as HTMLDivElement | null) ?? el;
+          }}
+        >
+          <Editor />
           <AiCaret agent={chatOpen ? agent : null} editableRef={editableRef} />
         </EditorContainer>
       </EditorFrame>
@@ -340,7 +342,7 @@ export default function AIDemo() {
 
   return (
     <UserDirectoryProvider initialUsers={AI_DEMO_USERS}>
-      <EditorRoot authored={{ intent: 'edit' }} editor={editor}>
+      <EditorRoot editor={editor}>
         <AIDemoWorkspace
           access={access}
           browserWebMCPEnabled={browserWebMCPEnabled}

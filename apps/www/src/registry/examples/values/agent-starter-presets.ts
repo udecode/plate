@@ -1,11 +1,14 @@
 import {
-  type EditorDocumentValue,
-  type InitialValue,
-  nodesInsert,
-  textDelete,
-  textInsert,
-  type Value,
-  valueGet,
+  allBlocks,
+  deleteRange,
+  type DocumentJSON,
+  type EditorOptions,
+  insertBlocks,
+  insertText,
+  type NodeJSON,
+  point,
+  span,
+  valueOf,
 } from 'platejs';
 import type { PromptSlotSpec } from 'platejs/ai/prompt';
 import {
@@ -272,34 +275,40 @@ const proposeLaunchDocEdits = () => {
   const pricing = LAUNCH_DOC_V2.indexOf(PRICING_BLOCK);
   const risks = LAUNCH_DOC_V2.indexOf(RISKS_BLOCK);
 
-  editor.update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, { changeId: 'agent-pricing' });
-    for (const [from, to] of [
-      ['25%', '20%'],
-      ['$22', '$18'],
-    ] as const) {
-      const start = PRICING_TEXT.indexOf(from);
-      const end = start + from.length;
+  authoredPropose(
+    editor,
+    (tx) => {
+      for (const [from, to] of [
+        ['25%', '20%'],
+        ['$22', '$18'],
+      ] as const) {
+        const start = PRICING_TEXT.indexOf(from);
+        const end = start + from.length;
+        const startPt = tx.state.doc.point([pricing, 0], start);
+        const endPt = tx.state.doc.point([pricing, 0], end);
+        if (!startPt || !endPt) continue;
 
-      textInsert(tx, to, { at: { offset: end, path: [pricing, 0] } });
-      textDelete(tx, {
-        at: {
-          anchor: { offset: start, path: [pricing, 0] },
-          focus: { offset: end, path: [pricing, 0] },
-        },
-      });
-    }
-  });
-  editor.update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, { changeId: 'agent-usage-alert' });
-    textInsert(tx, 'Send an 80% usage alert before any overage charge.', {
-      at: { offset: RISKS_TEXT.length, path: [risks, 0] },
-    });
-  });
+        insertText(tx, to, span(endPt.pos, endPt.pos));
+        deleteRange(tx, span(startPt.pos, endPt.pos));
+      }
+    },
+    { id: 'agent-pricing', save: false }
+  );
+  authoredPropose(
+    editor,
+    (tx) => {
+      const endPt = tx.state.doc.point([risks, 0], RISKS_TEXT.length);
+      if (!endPt) return;
+      insertText(
+        tx,
+        'Send an 80% usage alert before any overage charge.',
+        span(endPt.pos, endPt.pos)
+      );
+    },
+    { id: 'agent-usage-alert', save: false }
+  );
 
-  return valueGet(editor);
+  return valueOf(editor);
 };
 
 const LAUNCH_DOC_V3 = proposeLaunchDocEdits();
@@ -722,17 +731,19 @@ const SKILL_LEADS: Readonly<Record<string, string>> = {
   'risk-review': 'Reviewed launch risks',
 };
 
-const readSnapshotDoc = (payload: string): InitialValue | null => {
+const readSnapshotDoc = (
+  payload: string
+): EditorOptions['initialValue'] | null => {
   try {
     const raw: unknown = JSON.parse(payload);
-    if (Array.isArray(raw) && raw.length > 0) return raw as Value;
+    if (Array.isArray(raw) && raw.length > 0) return raw as readonly NodeJSON[];
     if (
       typeof raw === 'object' &&
       raw !== null &&
       'children' in raw &&
       Array.isArray(raw.children)
     ) {
-      return raw as EditorDocumentValue;
+      return raw as DocumentJSON;
     }
   } catch {
     // ignore invalid snapshot payload
@@ -817,7 +828,7 @@ const applyDocInsertions = ({
     plugins: [...BasicBlocksKit, ...BasicMarksKit, ...SuggestionKit],
     userId: 'ai',
   });
-  const doc = valueGet(editor);
+  const doc = valueOf(editor);
   const children = Array.isArray(doc) ? doc : doc.children;
 
   const resolved = insertions
@@ -835,18 +846,33 @@ const applyDocInsertions = ({
     );
     if (blocks.length === 0) continue;
 
-    editor.update((tx) => {
-      tx.history.skip();
-      if (access === 'propose') {
-        authoredPropose(tx, { changeId: item.changeId });
+    const insertAtBlock = (
+      tx: Parameters<Parameters<typeof editor.update>[0]>[0]
+    ) => {
+      const topBlocks = allBlocks(tx).filter(
+        (b) => tx.state.doc.resolve(point(b.at + 1)).length === 1
+      );
+      const target = topBlocks[item.index];
+      if (target) {
+        insertBlocks(tx, blocks, target.key, 'before');
+      } else {
+        insertBlocks(tx, blocks, point(tx.state.doc.size()));
       }
-      nodesInsert(tx, blocks, { at: [item.index] });
-    });
+    };
+
+    if (access === 'propose') {
+      authoredPropose(editor, insertAtBlock, {
+        id: item.changeId,
+        save: false,
+      });
+    } else {
+      editor.update(insertAtBlock, { save: false });
+    }
   }
 
   return {
     focusChangeId: insertions[0].changeId,
-    payload: JSON.stringify(valueGet(editor)),
+    payload: JSON.stringify(valueOf(editor)),
   };
 };
 

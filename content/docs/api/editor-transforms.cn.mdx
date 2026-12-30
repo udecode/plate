@@ -1,17 +1,20 @@
 ---
 title: 编辑器转换
-description: 修改 Plate 编辑器状态的事务方法。
+description: 在事务中执行节点、文本、标记、选区和根的原子转换。
 ---
 
-Plate 的修改操作在 `editor.update((tx) => ...)` 中运行。需要触发插件命令拦截时调用
-`tx.run(Command, input)`，直接执行原子写入时调用从 `platejs` 导入的动词函数。
+Plate 的修改操作在 `editor.update((tx) => ...)` 中运行。需要触发插件命令拦截时调用 `tx.run(Command, input)`，直接执行原子写入时调用从 `platejs` 导入的动词函数。
 
 ```ts
-editor.update((tx) => { tx.run(InsertText, { text: "Hello" }); });
+import { InsertText, insertText, setBlock } from "platejs";
 
 editor.update((tx) => {
-  nodesSet(tx, { type: "heading" });
-  textInsert(tx, "Title");
+  tx.run(InsertText, "Hello");
+});
+
+editor.update((tx) => {
+  setBlock(tx, { level: 2, type: "heading" });
+  insertText(tx, "Title");
 });
 ```
 
@@ -19,23 +22,17 @@ editor.update((tx) => {
 
 | 辅助函数组 | 用途 |
 | --- | --- |
-| `textInsert`、`textDelete`、`marksAdd`、`marksRemove`、`toggleMark` | 文本与标记编辑。 |
-| `nodesInsert`、`nodesRemove`、`nodesMove`、`nodesSplit`、`nodesMerge`、`nodesSet` | 插入、删除、移动、拆分、合并和设置节点属性。 |
-| `selectionSet`、`selectionSetNodes`、`selectionCollapse`、`selectionMove` | 设置、折叠和清空模型选区。 |
-| `fragmentGet`、`sliceReplace`、`sliceDelete` | 读取闭合片段或适配带开放边界的内容。 |
-| `editor.applySteps` | 导入适配器或历史使用的规范文档变更步骤。 |
+| `insertText`、`deleteRange`、`deleteUnit`、`setMark`、`toggleMark` | 文本与标记编辑。 |
+| `insertBlocks`、`setBlock`、`setProps`、`split`、`merge`、`move`、`removeNode`、`replace`、`wrap`、`unwrap`、`lift` | 插入、删除、移动、拆分、合并、包裹和设置节点属性。 |
+| `select` | 设置、折叠或清空模型选区（`Point`、`Span`、`Selection` 或 `null`）。 |
+| `sliceOf`、`insertSlice` | 读取闭合片段或适配带开放边界的内容。 |
+| `rootsReplace`、`rootsCreate`、`rootsDelete` | 替换、创建和删除文档根。 |
+| `recordSet`、`recordPatch`、`recordDelete` | 写入、合并和删除文档记录。 |
 
-回调必须同步完成。使用 `at` 显式指定其他位置，省略时使用当前选区。
-读取事务内状态时使用 `tx`，以观察同一草稿中的写入。
-参见[事务](/docs/transactions)与[编辑行为](/docs/editing-behavior)。
+回调必须同步完成。省略 `target` 时默认使用当前选区；读取事务内状态时使用 `tx` 以观察同一草稿中的写入。参见[编辑行为](/cn/docs/editing-behavior)。
 
 ## 粘贴策略
 
-运行 `tx.run(ReplaceSlice, { slice, ...options })`
-会执行命令处理器与[粘贴落点读取](/docs/api/core/plate-plugin)。
-直接动词 `sliceReplace(tx, slice, options)` 和独立的
-`sliceFitContent(editor, slice, options)` 直接适配内容，不运行这些命令策略。
+运行 `tx.run(InsertSlice, slice)` 会执行已安装的命令覆写与粘贴策略；直接动词 `insertSlice(tx, slice, target?)` 则直接适配并插入内容，不运行命令拦截器。
 
-`sliceReplace` 插入 slice 的 `roots` 时，每个被复制的 exclusive content root
-获得新 key，shared content root 保留原 key，参见
-[Roots](/cn/docs/roots#copy-paste-and-drag)。
+`insertSlice` 插入片段的 `roots` 时，每个被复制的独占内容根会获得新键，共享内容根则保留原键，参见 [Roots](/cn/docs/roots#copy-paste-and-drag)。

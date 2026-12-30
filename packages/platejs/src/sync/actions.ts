@@ -1,0 +1,41 @@
+import type { Editor } from '../core/editor';
+import type { Json } from '../core/types';
+import { type Link, linkOf, storeOf, type SyncState } from './link-state';
+
+function connected(editor: Editor): Link {
+  const link = linkOf(editor);
+  if (!link) throw new Error('This editor has no SyncPlugin that is mounted');
+  return link;
+}
+/** Returns the current synchronization connection, access, pending-edit, and peer state. */
+export const syncStatus = (editor: Editor): Readonly<SyncState> =>
+  storeOf(editor).get();
+/** Settles once the room has every edit made so far. Rejects when the connection has stopped for good. */
+export const syncWhenSynced = async (editor: Editor): Promise<void> => {
+  const client = await connected(editor).client;
+  return client.synced();
+};
+/** Works offline, or connects again. */
+export const syncSetOnline = async (
+  editor: Editor,
+  isOnline: boolean
+): Promise<void> => {
+  const client = await connected(editor).client;
+  client.setOnline(isOnline);
+};
+/** Connects again after `stopped`, as when the user has signed in. */
+export const syncRestart = async (editor: Editor): Promise<void> => {
+  const client = await connected(editor).client;
+  client.restart();
+};
+/** Forgets an edit that the room refused, once the user has seen it. */
+export const syncDismiss = async (
+  editor: Editor,
+  id: string
+): Promise<void> => {
+  const client = await connected(editor).client;
+  client.dismiss(id);
+};
+/** Tells the others something about this copy, such as a name or what an agent is doing. */
+export const syncSetPresence = (editor: Editor, data: Json): void =>
+  connected(editor).setPresence(data);

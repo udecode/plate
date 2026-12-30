@@ -828,12 +828,12 @@ export const createMarkdownWriter = ({
         const layout = Object.hasOwn(tags, name) ? tags[name] : TAG_LAYOUT;
         const { gap, indent } = layout.gap ? layout : TAG_LAYOUT;
         return inCtx('mdxJsxFlowElement', () => {
-          if (!more && only.type === 'paragraph' && !layout.gap) {
+          if (!more && only.type === 'paragraph' && !layout.gap && !mdx) {
             const line = handle(only, n, '>', '<');
             if (
-              mdx ||
-              (!line.includes('\n') &&
-                countOpeners(line) === openersIn(only.children))
+              !/^[ \t]|[ \t]$/.test(line) &&
+              !line.includes('\n') &&
+              countOpeners(line) === openersIn(only.children)
             ) {
               return inLines(`${open}>${line}</${name}>`);
             }

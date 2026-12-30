@@ -10,11 +10,10 @@ import {
   isReminderActive,
 } from '@/registry/lib/date-reminder';
 
-export function DateElementStatic(
-  props: EditorElementProps<typeof DatePlugin>
-) {
+export function DateElementStatic(props: EditorElementProps) {
   const { element } = props;
-  const reminder = isReminderActive(element.value);
+  const value = typeof element.value === 'string' ? element.value : '';
+  const reminder = isReminderActive(value);
 
   return (
     <EditorElement as="span" className="inline-block" {...props}>
@@ -27,7 +26,7 @@ export function DateElementStatic(
         )}
       >
         {reminder ? <AlarmClockIcon className="size-3.5 shrink-0" /> : null}
-        {formatDateChipLabel(element.value, { relative: false })}
+        {formatDateChipLabel(value, { relative: false })}
       </span>
       {props.children}
     </EditorElement>

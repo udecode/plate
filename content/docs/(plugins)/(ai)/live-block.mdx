@@ -110,13 +110,13 @@ const initialValue = [
   {
     children: [{ text: '' }],
     id: 'pricing-1',
-    spec: pricingSpec,
-    stateMode: 'document' as const,
+    spec: pricingSpec as unknown as import('platejs').Json,
+    stateMode: 'document',
     stateVersion: 1,
     title: 'Pricing calculator',
     type: LIVE_BLOCK_TYPE,
   },
-];
+] satisfies readonly import('platejs').NodeJSON[];
 
 export function LiveBlockEditor() {
   const editor = useCreateEditor({

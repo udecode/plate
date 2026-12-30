@@ -2,12 +2,7 @@
 
 import { cn } from 'cn';
 import { ChevronDownIcon } from 'lucide-react';
-import {
-  type Descendant,
-  isElementType,
-  nodesAbove,
-  nodesToArray,
-} from 'platejs';
+import { chainAt, isElementNode, rangeOf, selectionOf, span } from 'platejs';
 import { listAiBlockHeadingSections } from 'platejs/ai';
 import {
   AI_BLOCK_MAX_PROMPT_CHARS,
@@ -89,23 +84,39 @@ export function AiBlockPromptForm({
   );
   // The form mounts when it opens, so the page is read once per open.
   const [page] = React.useState(() => {
-    const selected = nodesAbove(editor, { type: AI_BLOCK_TYPE })?.[0];
-    const path = nodesToArray(editor, {
-      at: [],
-      match: (node: Descendant) =>
-        isElementType(node, AI_BLOCK_TYPE) && node.blockId === blockId,
-    }).at(0)?.[1];
+    const selRange = rangeOf(selectionOf(editor));
+    const selected = selRange
+      ? [...chainAt(editor, selRange.focus)]
+          .reverse()
+          .find((blk) => blk.node.type === AI_BLOCK_TYPE)?.node
+      : undefined;
+    let blockAt: ReturnType<typeof rangeOf> extends infer _
+      ? Parameters<typeof chainAt>[1] | null
+      : never = null;
+    const size = editor.state.doc.size();
+    if (size > 0) {
+      for (const [, at, node] of editor.state.doc.nodes(span(0, size))) {
+        if (
+          isElementNode(node) &&
+          node.type === AI_BLOCK_TYPE &&
+          node.blockId === blockId
+        ) {
+          blockAt = at;
+          break;
+        }
+      }
+    }
 
     return {
       headings: listAiBlockHeadingSections(editor, blockId),
       insideTab:
-        !!path &&
-        !!nodesAbove(editor, { at: path, type: INLINE_TAB_ITEM_TYPE }),
+        blockAt !== null &&
+        chainAt(editor, blockAt).some(
+          (blk) => blk.node.type === INLINE_TAB_ITEM_TYPE
+        ),
       // A block the slash menu just inserted holds the selection.
       takesFocus:
-        editing ||
-        (isElementType(selected, AI_BLOCK_TYPE) &&
-          selected.blockId === blockId),
+        editing || (selected !== undefined && selected.blockId === blockId),
     };
   });
 

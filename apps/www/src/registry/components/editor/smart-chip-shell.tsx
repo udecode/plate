@@ -32,15 +32,14 @@ const PROVIDER_BADGES: Readonly<
   },
 };
 
-export function SmartChipStaticElement(
-  props: EditorElementProps<typeof BaseSmartChipPlugin>
-) {
+export function SmartChipStaticElement(props: EditorElementProps) {
   const { element } = props;
+  const url = typeof element.url === 'string' ? element.url : '';
   const appearance = isValidSmartChipAppearance(element.appearance)
     ? element.appearance
     : 'inline';
-  const parsed = parseSmartChipUrl(element.url);
-  const label = parsed?.fallbackLabel ?? element.url;
+  const parsed = parseSmartChipUrl(url);
+  const label = parsed?.fallbackLabel ?? url;
   const href = parsed
     ? getLinkHref(parsed.canonicalUrl, { allowedSchemes: ['https'] })
     : undefined;
@@ -52,7 +51,7 @@ export function SmartChipStaticElement(
   const attributes = {
     ...props.attributes,
     'data-editor-smart-chip-provider': parsed?.provider,
-    'data-editor-smart-chip-url': element.url,
+    'data-editor-smart-chip-url': url,
     'data-slot': 'smart-chip-static',
   };
 
@@ -60,8 +59,8 @@ export function SmartChipStaticElement(
     return (
       <EditorElement
         {...props}
-        as="span"
         attributes={attributes}
+        as="span"
         className={cn(
           'my-1 align-top',
           appearance === 'embed' ? 'flex w-full' : 'inline-flex max-w-full'
@@ -114,12 +113,7 @@ export function SmartChipStaticElement(
   );
 
   return (
-    <EditorElement
-      {...props}
-      as="span"
-      attributes={attributes}
-      className="inline-block align-baseline"
-    >
+    <EditorElement {...props} as="span" className="inline-block align-baseline">
       {props.children}
       {href ? (
         <a

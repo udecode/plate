@@ -30,7 +30,11 @@ npm install platejs
 
 import {
   PaginationPlugin,
-  usePageLayout, paginationToggle } from 'platejs/pagination/react';
+} from 'platejs/pagination';
+import {
+  usePageLayout,
+  paginationToggle,
+} from 'platejs/pagination/react';
 import {
   PlateView,
   EditorRoot,
@@ -89,8 +93,10 @@ export function DocumentEditor() {
 ```tsx title="pagination-kit.tsx" showLineNumbers
 import {
   PaginationContent,
-  PaginationPlugin,
 } from 'platejs/pagination/react';
+import {
+  PaginationPlugin,
+} from 'platejs/pagination';
 import { provide, slotFacet } from 'platejs';
 
 export const PaginationKit = [

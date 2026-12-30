@@ -20,54 +20,74 @@ description: 如何将 Plate 编辑器与 react-hook-form 集成。
 ### React Hook Form 示例
 
 ```tsx
-import { useForm } from "react-hook-form";
-import { type EditorDocumentValue, nodeText } from "platejs";
-import { EditorRoot, PlateView, useCreateEditor } from "platejs/react";
+import { Controller, useForm } from 'react-hook-form';
+import {
+  type DocumentJSON,
+  type NodeJSON,
+  hasEdits,
+  isElementNode,
+  valueOf,
+} from 'platejs';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 type FormData = {
-  content: EditorDocumentValue;
+  content: DocumentJSON;
+};
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const initialDocument: DocumentJSON = {
+  children: [
+    { type: 'paragraph', children: [{ text: 'Hello from react-hook-form!' }] },
+  ],
 };
 
 export function RHFEditorForm() {
-  const initialValue = [
-    { type: "paragraph", children: [{ text: "来自 react-hook-form 的问候！" }] },
-  ];
+  const { control, handleSubmit } = useForm<FormData>();
 
-  // 设置 react-hook-form
-  const { register, handleSubmit, setValue } = useForm<FormData>({
-    defaultValues: {
-      content: { children: initialValue },
-    },
-  });
+  const editor = useCreateEditor({ initialValue: initialDocument });
+  const onChangeRef = React.useRef<((value: DocumentJSON) => void) | null>(
+    null
+  );
 
-  // 创建/配置 EditorRoot 编辑器
-  const editor = useCreateEditor({ initialValue });
-
-  // 为 react-hook-form 注册字段
-  register("content", {
-    validate: (value) =>
-      nodeText({ children: value.children }).trim().length > 0 ||
-      "内容不能为空",
-  });
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onChangeRef.current?.(valueOf(editor));
+      }),
+    [editor]
+  );
 
   const onSubmit = (data: FormData) => {
-    // data.content 将包含最终的编辑器内容
-    console.info("已提交:", data.content);
+    console.info('Submitted:', data.content);
   };
 
   return (
     <form onSubmit={handleSubmit(onSubmit)}>
-      <EditorRoot
-        editor={editor}
-        onValueChange={({ value }) => {
-          // 将编辑器更改同步到表单
-          setValue("content", value);
+      <Controller
+        control={control}
+        defaultValue={initialDocument}
+        name="content"
+        rules={{
+          validate: (value) =>
+            value.children.some((node) => nodeText(node).trim().length > 0) ||
+            'Content is required',
         }}
-      >
-        <PlateView placeholder="在此输入..." />
-      </EditorRoot>
+        render={({ field }) => {
+          onChangeRef.current = field.onChange;
+          return (
+            <EditorRoot editor={editor}>
+              <PlateView
+                placeholder="Type here..."
+                onBlur={field.onBlur}
+              />
+            </EditorRoot>
+          );
+        }}
+      />
 
-      <button type="submit">提交</button>
+      <button type="submit">Submit</button>
     </form>
   );
 }
@@ -86,71 +106,97 @@ export function RHFEditorForm() {
 [shadcn/ui](https://ui.shadcn.com/docs/components/form) 提供了一个与 react-hook-form 集成的 `<Form>`。我们将使用 `<FormField>` 来处理字段逻辑：
 
 ```tsx
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { useForm } from "react-hook-form";
-import type { EditorDocumentValue } from "platejs";
-import { EditorRoot, PlateView, useCreateEditor } from "platejs/react";
+import * as React from 'react';
+import { Controller, useForm } from 'react-hook-form';
+import { type DocumentJSON, hasEdits, valueOf } from 'platejs';
+import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
+import { Label } from '@/components/ui/label';
+
+function Field({
+  children,
+  ...props
+}: React.ComponentProps<'div'>) {
+  return <div {...props}>{children}</div>;
+}
+
+function FieldLabel({ children }: { children: React.ReactNode }) {
+  return <Label>{children}</Label>;
+}
+
+function FieldDescription({ children }: { children: React.ReactNode }) {
+  return <p className="text-sm text-muted-foreground">{children}</p>;
+}
+
+function FieldError({
+  errors,
+}: {
+  errors?: Array<{ message?: string } | undefined>;
+}) {
+  const message = errors?.find((e) => e?.message)?.message;
+  return message ? <p className="text-sm text-destructive">{message}</p> : null;
+}
 
 type FormValues = {
-  content: EditorDocumentValue;
+  content: DocumentJSON;
+};
+
+const initialContent: DocumentJSON = {
+  children: [
+    {
+      type: 'paragraph',
+      children: [{ text: 'Hello from shadcn/ui Field!' }],
+    },
+  ],
 };
 
 export function EditorForm() {
-  // 1. 创建表单
-  const form = useForm<FormValues>({
-    defaultValues: {
-      content: {
-        children: [
-          { type: "paragraph", children: [{ text: "来自 shadcn/ui Form 的问候！" }] },
-        ],
-      },
-    },
-  });
+  const form = useForm<FormValues>();
 
-  // 2. 创建 EditorRoot 编辑器
   const editor = useCreateEditor({
-    initialValue: form.getValues("content"),
+    initialValue: initialContent,
   });
+  const onChangeRef = React.useRef<((value: DocumentJSON) => void) | null>(
+    null
+  );
+
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onChangeRef.current?.(valueOf(editor));
+      }),
+    [editor]
+  );
 
   const onSubmit = (data: FormValues) => {
-    console.info("已提交数据:", data.content);
+    console.info('Submitted data:', data.content);
   };
 
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)}>
-        <FormField
-          control={form.control}
-          name="content"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>内容</FormLabel>
-              <FormControl>
-                <EditorRoot
-                  editor={editor}
-                  onValueChange={({ value }) => {
-                    // 同步到表单
-                    field.onChange(value);
-                  }}
-                >
-                  <PlateView placeholder="输入..." />
-                </EditorRoot>
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+    <form onSubmit={form.handleSubmit(onSubmit)}>
+      <Controller
+        control={form.control}
+        defaultValue={initialContent}
+        name="content"
+        render={({ field, fieldState }) => {
+          onChangeRef.current = field.onChange;
+          return (
+            <Field data-invalid={fieldState.invalid}>
+              <FieldLabel>Content</FieldLabel>
+              <EditorRoot editor={editor}>
+                <PlateView
+                  aria-invalid={fieldState.invalid}
+                  placeholder="Type..."
+                  onBlur={field.onBlur}
+                />
+              </EditorRoot>
+              <FieldError errors={[fieldState.error]} />
+            </Field>
+          );
+        }}
+      />
 
-        <button type="submit">提交</button>
-      </form>
-    </Form>
+      <button type="submit">Submit</button>
+    </form>
   );
 }
 ```
@@ -170,7 +216,7 @@ export function EditorForm() {
   <PlateView
     onBlur={() => {
       // 仅在失焦时同步
-      setValue("content", valueGet(editor));
+      setValue("content", valueOf(editor));
     }}
   />
 </EditorRoot>
@@ -183,9 +229,13 @@ export function EditorForm() {
 如果您希望表单成为单一数据源（完全[受控](/docs/controlled)）：
 
 ```ts
-editor.update((tx) => {
-  valueReplace(tx, formStateValue);
-});
+import { type DocumentJSON, rootsReplace } from 'platejs';
+
+export function syncExternalValue(formStateValue: DocumentJSON) {
+  editor.update((tx) => {
+    rootsReplace(tx, undefined, formStateValue.children);
+  });
+}
 ```
 
 只在应用明确提供外部快照时使用此 API。`formStateValue` 只包含 `children`、`roots`、`meta` 和 `selection`。替换会使用显式提供的选区；省略选区时则清空选区。
@@ -199,50 +249,50 @@ editor.update((tx) => {
 这是一个更完整的表单示例，展示了如何保存和重置编辑器/表单：
 
 ```tsx
-import { useForm } from "react-hook-form";
-import { EditorRoot, PlateView, useCreateEditor } from "platejs/react";
-import { valueReplace } from 'platejs';
+import * as React from 'react';
+import { useForm } from 'react-hook-form';
+import { type DocumentJSON, hasEdits, rootsReplace, valueOf } from 'platejs';
+import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
-function MyForm() {
-  const form = useForm({
-    defaultValues: {
-      content: {
-        children: [{ type: "paragraph", children: [{ text: "初始内容..." }] }],
-      },
-    },
-  });
+type FormValues = {
+  content: DocumentJSON;
+};
+
+const initialSaveContent: DocumentJSON = {
+  children: [
+    { type: 'paragraph', children: [{ text: 'Initial content...' }] },
+  ],
+};
+
+export function SaveAndResetForm() {
+  const form = useForm<FormValues>();
 
   const editor = useCreateEditor({
-    initialValue: form.getValues("content"),
+    initialValue: initialSaveContent,
   });
 
-  const onSubmit = (data) => {
-    alert(JSON.stringify(data, null, 2));
+  const onSubmit = () => {
+    alert(JSON.stringify({ content: valueOf(editor) }, null, 2));
   };
 
   return (
     <form onSubmit={form.handleSubmit(onSubmit)}>
-      <EditorRoot
-        editor={editor}
-        onValueChange={({ value }) => form.setValue("content", value)}
-      >
+      <EditorRoot editor={editor}>
         <PlateView />
       </EditorRoot>
 
-      <button type="submit">保存</button>
+      <button type="submit">Save</button>
 
       <button
         type="button"
         onClick={() => {
-          // 重置表单
           form.reset();
-          // 从重置后的表单状态替换编辑器值
           editor.update((tx) => {
-            valueReplace(tx, form.getValues("content"));
+            rootsReplace(tx, undefined, initialSaveContent.children);
           });
         }}
       >
-        重置
+        Reset
       </button>
     </form>
   );
@@ -285,74 +335,50 @@ function MyForm() {
 创建一个新的 `EditorField` 组件：
 
 ```tsx
-// EditorField.tsx
-"use client";
+'use client';
 
-import * as React from "react";
-import type { EditorDocumentValue, Value } from "platejs";
-import { EditorRoot, PlateView, useCreateEditor } from "platejs/react";
+import * as React from 'react';
+import {
+  type DocumentJSON as EditorDocument,
+  type NodeJSON as EditorNode,
+  hasEdits,
+  valueOf,
+} from 'platejs';
+import {
+  EditorRoot,
+  PlateView,
+  type PlateViewProps,
+  useCreateEditor,
+} from 'platejs/react';
 
-/**
- * 一个可重用的非受控编辑器字段。`initialValue` 只读取一次，
- * `onChange` 在每次变更后接收完整文档。
- *
- * 用法：
- *
- * <FormField
- *   control={form.control}
- *   name="bio"
- *   render={({ field }) => (
- *     <FormItem>
- *       <FormLabel>个人简介</FormLabel>
- *       <FormControl>
- *         <EditorField
- *           initialValue={field.value}
- *           onBlur={field.onBlur}
- *           onChange={field.onChange}
- *           placeholder="告诉我们一些关于你自己的信息"
- *           ref={field.ref}
- *         />
- *       </FormControl>
- *       <FormDescription>一些有帮助的描述...</FormDescription>
- *       <FormMessage />
- *     </FormItem>
- *   )}
- * />
- */
-export type EditorFieldProps = Omit<
-  React.ComponentPropsWithRef<"div">,
-  "onChange"
-> & {
-  /**
-   * 初始 EditorRoot 文档或主根值。
-   */
-  initialValue?: EditorDocumentValue | Value;
-
-  /**
-   * 当编辑器值改变时调用。
-   */
-  onChange?: (value: EditorDocumentValue) => void;
-
-  /**
-   * 编辑器为空时显示的占位符文本。
-   */
+export type EditorFieldProps = Omit<PlateViewProps, 'onChange'> & {
+  initialValue?: EditorDocument | readonly EditorNode[];
+  onChange?: (value: EditorDocument) => void;
   placeholder?: string;
 };
 
 export function EditorField({
   initialValue,
   onChange,
-  placeholder = "在此输入...",
-  ref,
+  placeholder = 'Type here...',
   ...props
 }: EditorFieldProps) {
   const editor = useCreateEditor({
-    initialValue: initialValue ?? [{ type: "paragraph", children: [{ text: "" }] }],
+    initialValue:
+      initialValue ?? [{ type: 'paragraph', children: [{ text: '' }] }],
   });
 
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onChange?.(valueOf(editor));
+      }),
+    [editor, onChange]
+  );
+
   return (
-    <EditorRoot editor={editor} onValueChange={({ value }) => onChange?.(value)}>
-      <PlateView {...props} placeholder={placeholder} ref={ref} />
+    <EditorRoot editor={editor}>
+      <PlateView {...props} placeholder={placeholder} />
     </EditorRoot>
   );
 }
@@ -361,96 +387,80 @@ export function EditorField({
 3. 用 `<EditorField>` 替换 `<Textarea>` 块：
 
 ```tsx
-"use client";
+'use client';
 
-import { z } from "zod";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { type EditorDocumentValue, isNodeList, nodeText } from "platejs";
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Controller, useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { type DocumentJSON, type NodeJSON, isElementNode } from 'platejs';
 
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { EditorField } from "./EditorField"; // 导入上面的组件
+const getNodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(getNodeText).join('') : node.text;
 
-// 1. 使用 zod 定义验证模式
-const hasDocumentText = (value: unknown): value is EditorDocumentValue =>
-  typeof value === "object" &&
+const hasDocumentText = (value: unknown): value is DocumentJSON =>
+  typeof value === 'object' &&
   value !== null &&
-  "children" in value &&
-  isNodeList(value.children, { deep: true }) &&
-  value.children.some((node) => nodeText(node).trim().length > 0);
+  'children' in value &&
+  Array.isArray(value.children) &&
+  value.children.some((node) => getNodeText(node as NodeJSON).trim().length > 0);
 
 const FormSchema = z.object({
-  bio: z.custom<EditorDocumentValue>(hasDocumentText, {
-    message: "个人简介不能为空。",
+  bio: z.custom<DocumentJSON>(hasDocumentText, {
+    message: 'Bio is required.',
   }),
 });
 
-// 2. 构建主表单组件
 export function EditorForm() {
-  // 3. 设置表单
   const form = useForm<z.infer<typeof FormSchema>>({
     resolver: zodResolver(FormSchema),
     defaultValues: {
       bio: {
-        children: [{ type: "paragraph", children: [{ text: "" }] }],
+        children: [{ type: 'paragraph', children: [{ text: '' }] }],
       },
     },
   });
 
-  // 4. 提交处理函数
   function onSubmit(data: z.infer<typeof FormSchema>) {
-    alert("已提交: " + JSON.stringify(data, null, 2));
+    alert(`Submitted: ${JSON.stringify(data, null, 2)}`);
   }
 
   return (
-    <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-        <FormField
-          control={form.control}
-          name="bio"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>个人简介</FormLabel>
-              <FormControl>
-                <EditorField
-                  initialValue={field.value}
-                  onBlur={field.onBlur}
-                  onChange={field.onChange}
-                  placeholder="告诉我们一些关于你自己的信息..."
-                  ref={field.ref}
-                />
-              </FormControl>
-              <FormDescription>
-                您可以 <span>@提及</span> 其他用户和组织。
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <button type="submit" className="py-2 px-4 bg-primary text-white">
-          提交
-        </button>
-      </form>
-    </Form>
+    <form className="space-y-8" onSubmit={form.handleSubmit(onSubmit)}>
+      <Controller
+        control={form.control}
+        name="bio"
+        render={({ field, fieldState }) => (
+          <Field data-invalid={fieldState.invalid}>
+            <FieldLabel>Bio</FieldLabel>
+            <EditorField
+              aria-invalid={fieldState.invalid}
+              initialValue={field.value}
+              placeholder="Tell us a bit about yourself..."
+              onBlur={field.onBlur}
+              onChange={field.onChange}
+            />
+            <FieldDescription>
+              You can <span>@mention</span> other users and organizations.
+            </FieldDescription>
+            <FieldError errors={[fieldState.error]} />
+          </Field>
+        )}
+      />
+      <button className="bg-primary px-4 py-2 text-white" type="submit">
+        Submit
+      </button>
+    </form>
   );
 }
 ```
 
 - 验证并持久化完整文档值。
 - `initialValue` 只读取一次。显式外部重置时，通过
-  `valueReplace(tx, ...)` 替换一次编辑器文档。
+  `rootsReplace(tx, ...)` 替换一次编辑器文档。
 
 ## 最佳实践
 
 1. **使用非受控编辑器**：让 Plate 管理自己的状态，仅在必要时更新表单。
-2. **最小化替换**：每次 `valueReplace(tx, ...)` 都会适配完整文档、重置本地历史记录，并在未提供选区时清空选区。
+2. **最小化替换**：每次 `rootsReplace(tx, ...)` 都会适配完整文档、重置本地历史记录，并在未提供选区时清空选区。
 3. **在适当的时机验证**：决定是需要即时验证（输入时）还是在失焦/提交时验证。
 4. **同时重置**：如果重置表单，从重置后的表单状态替换编辑器值。

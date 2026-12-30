@@ -2,11 +2,11 @@
 /** @jsx jsx */
 
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const basicBlocksValue: Value = (
+export const basicBlocksValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>块</hheading>
     <hp>轻松创建从 H1 到 H6 的各级标题，以构建你的内容结构，使其更有条理。</hp>

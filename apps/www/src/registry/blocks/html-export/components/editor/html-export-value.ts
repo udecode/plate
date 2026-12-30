@@ -1,6 +1,6 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 
-export const htmlExportValue: EditorDocumentValue = {
+export const htmlExportValue: DocumentJSON = {
   children: [
     {
       type: 'heading',

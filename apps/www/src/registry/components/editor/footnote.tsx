@@ -3,56 +3,56 @@
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import { cn } from 'cn';
 import {
-  createPageFootnotesLens,
-  type ElementNode,
-  focusEditor,
+  blockOf,
   footnoteCreateDefinition,
   footnoteDefinition,
+  type FootnoteDefinitionElement as FootnoteDefinitionElementNode,
+  FootnoteDefinitionPlugin,
+  type FootnoteElement as FootnoteElementNode,
+  type FootnoteIndexEntry,
   footnoteInsert,
   footnoteIsDuplicateDefinition,
   footnoteLabel,
   footnoteNextRef,
   footnoteNormalizeDuplicateDefinition,
+  FootnotePlugin,
   footnoteReferences,
   footnoteRefs,
   footnoteSelectDefinition,
   hasPlugin,
-  nodesParent,
-  nodeText,
-  type Path,
-  provide,
-  slotFacet,
-  textString,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  point,
+  textOf,
 } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import { LockPlugin, isLocked } from 'platejs/lock';
 import {
-  type EditableSiblingProps,
-  type Editor,
   EditorElement,
-  type EditorElementProps,
   EditorRoot,
-  FootnoteDefinitionPlugin,
+  PagedFootnotesBand,
+  PlateView,
   footnoteFocusDefinition,
   footnoteFocusReference,
-  FootnotePlugin,
   nodeView,
-  PagedFootnotesBand,
-  type PagedFootnotesBandProps,
-  PlateView,
   resolveFootnoteTargetDOMNode,
+  slotView,
+  type Editor,
+  type EditorElementProps,
+  type PagedFootnotesBandProps,
+  type SlotProps,
+  useActiveRoot,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useFootnoteHostEditor,
   useFootnoteLabel,
-  useModelEditor,
-  usePath,
   usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import { editorViewFeatures } from '@/registry/components/editor/editor';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
@@ -68,12 +68,14 @@ import {
 } from '@/registry/components/editor/inline-combobox';
 import { foldSearchText } from '@/registry/components/editor/rank-options';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 // Markdown keeps these labels byte for byte up to CommonMark's 999-char limit;
 // `&`, `;`, spaces, or longer labels turn into entities or plain text on parse.
 const CREATABLE_FOOTNOTE_REF = /^[A-Za-z0-9_-]{1,999}$/;
-// Footnote reads depend on the document and on which suggestions the view
-// shows, never on the selection.
-const FOOTNOTE_DEPENDENCIES = ['document', 'authored'] as const;
+// Footnote reads depend on the document, never on the selection.
+const FOOTNOTE_DEPENDENCIES = ['document'] as const;
 const HOVER_OPEN_DELAY = 150;
 const HOVER_CLOSE_DELAY = 200;
 
@@ -122,9 +124,7 @@ const sameOptions = (left: FootnoteOptions, right: FootnoteOptions) =>
       footnote.text === right.footnotes[index].text
   );
 
-const focusFootnoteControl = (editor: Editor, path?: Path) => {
-  const key = path && editor.key(path);
-
+const focusFootnoteControl = (editor: Editor, key?: NodeKey) => {
   if (key) {
     resolveFootnoteTargetDOMNode(editor, key)
       ?.querySelector<HTMLButtonElement>('button')
@@ -132,12 +132,14 @@ const focusFootnoteControl = (editor: Editor, path?: Path) => {
   }
 };
 
-const isPathLocked = (editor: Editor, path?: Path) =>
-  Boolean(path && hasPlugin(editor, LockPlugin) && isLocked(editor, path));
+const isKeyLocked = (editor: Editor, key?: NodeKey) =>
+  Boolean(key && hasPlugin(editor, LockPlugin) && isLocked(editor, key));
 
-const getDefinitionPreviewText = (entry?: readonly [ElementNode, Path]) =>
+const getDefinitionPreviewText = (
+  entry?: FootnoteIndexEntry<FootnoteDefinitionElementNode>
+) =>
   entry
-    ? entry[0].children
+    ? entry.node.children
         .map((child) => nodeText(child))
         .filter((line) => line.length > 0)
         .join(' ')
@@ -155,15 +157,15 @@ const getFootnotePreviewLabel = (text?: string) => {
 
 const getReferenceContextLabel = (
   editor: Editor,
-  path: Path,
+  entry: FootnoteIndexEntry<FootnoteElementNode>,
   index: number
 ) => {
-  const parentEntry = nodesParent(editor, path);
+  const block = blockOf(editor, point(entry.pos, entry.root));
   const fallback = `Reference ${index + 1}`;
 
-  if (!parentEntry) return fallback;
+  if (!block) return fallback;
 
-  const text = textString(editor, parentEntry[1]);
+  const text = textOf(editor, block.key);
   const normalized = text.replace(/\s+/g, ' ').trim();
 
   if (!normalized) return fallback;
@@ -193,28 +195,21 @@ function InlineFootnoteEditor({
   readOnly: boolean;
   refId: string;
 }) {
-  const modelEditor = useModelEditor();
-  const hostRoot = useEditorSelector((current) => current.state.root, {
-    dependsOn: ['state'],
-  });
-  const lens = React.useMemo(
-    () =>
-      createPageFootnotesLens([refId], {
-        name: `footnote:inline:${refId}`,
-        readOnly,
-        ...(hostRoot ? { root: hostRoot } : {}),
-      }),
-    [hostRoot, readOnly, refId]
-  );
+  const modelEditor = useEditor();
+  const { root: hostRoot } = useActiveRoot();
 
   return (
     <div
       className="max-h-48 overflow-y-auto rounded-md border border-input bg-background px-2.5 py-1.5 text-sm leading-relaxed focus-within:ring-2 focus-within:ring-ring [&_.editor-footnoteDefinition]:mt-0 [&_[data-slot=footnote-backlink]]:hidden [&_[data-slot=footnote-definition-label]]:hidden"
       data-slot="footnote-inline-editor"
     >
-      <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
+      <EditorRoot
+        editor={modelEditor}
+        nested
+        readOnly={readOnly}
+        root={hostRoot}
+      >
         <PlateView
-          features={editorViewFeatures}
           aria-label={`Edit footnote [^${refId}]`}
           className="min-h-10 outline-none"
           readOnly={readOnly}
@@ -229,10 +224,9 @@ function InlineFootnoteEditor({
 }
 
 export function FootnoteReferenceElement(
-  props: EditorElementProps<typeof FootnotePlugin>
+  props: EditorElementProps<FootnoteElementNode>
 ) {
-  const { element } = props;
-  const path = usePath();
+  const { element, nodeKey } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const ref = element.ref ?? '';
@@ -274,17 +268,17 @@ export function FootnoteReferenceElement(
     { dependsOn: FOOTNOTE_DEPENDENCIES }
   );
   const locked = useEditorSelector(
-    (current) => open && !readOnly && isPathLocked(current, path),
-    { dependsOn: ['document', 'state'] }
+    (current) => open && !readOnly && isKeyLocked(current, nodeKey),
+    { dependsOn: ['document'] }
   );
   const definitionLocked = useEditorSelector(
     (current) => {
       if (!open || readOnly || !ref) return false;
-      const defPath = footnoteDefinition(editor, { ref })?.[1];
+      const defKey = footnoteDefinition(current, { ref })?.key;
 
-      return isPathLocked(current, defPath);
+      return isKeyLocked(current, defKey);
     },
-    { dependsOn: ['document', 'state'] }
+    { dependsOn: ['document'] }
   );
 
   React.useEffect(() => () => clearTimeout(hoverTimer.current), [readOnly]);
@@ -322,7 +316,7 @@ export function FootnoteReferenceElement(
     close();
 
     if (!footnoteDefinition(editor, { ref })) {
-      if (readOnly || isPathLocked(editor, path)) return false;
+      if (readOnly || isKeyLocked(editor, nodeKey)) return false;
 
       footnoteCreateDefinition(editor, { focus: false, ref });
     }
@@ -334,12 +328,9 @@ export function FootnoteReferenceElement(
     <EditorElement
       {...props}
       as="sup"
-      className="group/footnote-ref relative -top-1 align-baseline leading-none"
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-        draggable: !readOnly,
-      }}
+      className="editor-footnoteReference group/footnote-ref relative -top-1 align-baseline leading-none"
+      contentEditable={false}
+      draggable={!readOnly}
     >
       {props.children}
       <FloatingPopover
@@ -374,14 +365,9 @@ export function FootnoteReferenceElement(
                 // Mod+click already jumped on pointerdown or mousedown.
                 if (!readOnly && (event.metaKey || event.ctrlKey)) return;
                 if (readOnly) {
-                  if (
-                    footnoteDefinition(editor, { ref }) &&
-                    jumpToDefinition()
-                  ) {
-                    focusFootnoteControl(
-                      editor,
-                      footnoteDefinition(editor, { ref })?.[1]
-                    );
+                  const def = footnoteDefinition(editor, { ref });
+                  if (def && jumpToDefinition()) {
+                    focusFootnoteControl(editor, def.key);
                   }
 
                   return;
@@ -581,10 +567,9 @@ export function FootnoteReferenceElement(
 }
 
 export function FootnoteDefinitionElement(
-  props: EditorElementProps<typeof FootnoteDefinitionPlugin>
+  props: EditorElementProps<FootnoteDefinitionElementNode>
 ) {
-  const { element } = props;
-  const path = usePath();
+  const { element, nodeKey } = props;
   const editor = useEditor();
   const hostEditor = useFootnoteHostEditor();
   const readOnly = useEditorReadOnly();
@@ -598,12 +583,10 @@ export function FootnoteDefinitionElement(
   const backlinkRef = React.useRef<HTMLButtonElement | null>(null);
   const { duplicateReplacementRef, isDuplicateDefinition, referenceCount } =
     useEditorSelector<FootnoteDefinitionState>(
-      hostEditor,
       () => {
         const isDuplicate =
           !isProjected &&
-          !!path &&
-          footnoteIsDuplicateDefinition(hostEditor, { path });
+          footnoteIsDuplicateDefinition(hostEditor, { key: nodeKey });
 
         return {
           duplicateReplacementRef: isDuplicate
@@ -616,7 +599,11 @@ export function FootnoteDefinitionElement(
               : 0,
         };
       },
-      { dependsOn: FOOTNOTE_DEPENDENCIES, equalityFn: sameDefinitionState }
+      {
+        dependsOn: FOOTNOTE_DEPENDENCIES,
+        editor: hostEditor,
+        equalityFn: sameDefinitionState,
+      }
     );
   const hasMultipleReferences = referenceCount > 1;
   const [hadMultipleReferences, setHadMultipleReferences] = React.useState(
@@ -629,29 +616,29 @@ export function FootnoteDefinitionElement(
     }
   }
   const renumberLocked = useEditorSelector(
-    hostEditor,
     (current) =>
-      isDuplicateDefinition && !readOnly && isPathLocked(current, path),
-    { dependsOn: ['document', 'state'] }
+      isDuplicateDefinition && !readOnly && isKeyLocked(current, nodeKey),
+    { dependsOn: ['document'], editor: hostEditor }
   );
   const referenceItems: readonly ReferenceItem[] = useEditorSelector(
-    hostEditor,
     (current) =>
       referencePickerOpen && !isDuplicateDefinition && ref
-        ? footnoteReferences(hostEditor, { ref }).map(
-            (entry: readonly [ElementNode, Path], index: number) => ({
-              index,
-              label: getReferenceContextLabel(current, entry[1], index),
-            })
-          )
+        ? footnoteReferences(hostEditor, { ref }).map((entry, index) => ({
+            index,
+            label: getReferenceContextLabel(current, entry, index),
+          }))
         : CLOSED_REFERENCE_ITEMS,
-    { dependsOn: FOOTNOTE_DEPENDENCIES, equalityFn: sameReferenceItems }
+    {
+      dependsOn: FOOTNOTE_DEPENDENCIES,
+      editor: hostEditor,
+      equalityFn: sameReferenceItems,
+    }
   );
   const focusReference = (index = 0) => {
     if (footnoteFocusReference(hostEditor, { ref, index }) && readOnly) {
       focusFootnoteControl(
         hostEditor,
-        footnoteReferences(hostEditor, { ref })[index]?.[1]
+        footnoteReferences(hostEditor, { ref })[index]?.key
       );
     }
   };
@@ -659,10 +646,7 @@ export function FootnoteDefinitionElement(
   return (
     <EditorElement
       {...props}
-      attributes={{
-        ...props.attributes,
-        'data-slot': 'footnote-definition',
-      }}
+      data-slot="footnote-definition"
       className={cn(
         'mt-1.5 flex items-start gap-1.5 data-[nav-target=true]:rounded-md data-[nav-target=true]:bg-highlight/30',
         'in-data-[slot=page-footnotes]:mt-0 in-data-[slot=page-footnotes]:text-xs in-data-[slot=page-footnotes]:leading-5 in-data-[slot=page-footnotes]:[&_p]:py-0.5 in-data-[slot=page-footnotes]:[&+.editor-footnoteDefinition]:mt-1',
@@ -809,7 +793,7 @@ export function FootnoteDefinitionElement(
             >
               Duplicate
             </span>
-            {!readOnly && duplicateReplacementRef && path ? (
+            {!readOnly && duplicateReplacementRef ? (
               <Button
                 type="button"
                 variant="outline"
@@ -820,8 +804,8 @@ export function FootnoteDefinitionElement(
                   event.preventDefault();
                   event.stopPropagation();
                   footnoteNormalizeDuplicateDefinition(hostEditor, {
+                    key: nodeKey,
                     ref: duplicateReplacementRef,
-                    path,
                   });
                 }}
                 onMouseDown={(event) => {
@@ -839,7 +823,18 @@ export function FootnoteDefinitionElement(
   );
 }
 
-export function FootnoteCombobox({ editableRef }: EditableSiblingProps) {
+export function FootnoteCombobox({ mounted }: SlotProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
+
   return (
     <InlineCombobox
       editableRef={editableRef}
@@ -1027,18 +1022,12 @@ export const FootnoteKit = [
   FootnotePlugin.configure({ initialState: { numbering: 'document' } }),
   nodeView({
     component: FootnoteReferenceElement,
-    hydrate: 'eager',
     type: 'footnoteReference',
   }),
-  provide(slotFacet, {
-    component: FootnoteCombobox,
-    name: 'afterEditable',
-    pluginKey: FootnotePlugin.key,
-  }),
+  slotView('afterEditable', FootnoteCombobox),
   FootnoteDefinitionPlugin,
   nodeView({
     component: FootnoteDefinitionElement,
-    hydrate: 'eager',
     type: FootnoteDefinitionPlugin.key,
   }),
 ];

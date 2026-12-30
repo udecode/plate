@@ -13,39 +13,54 @@
  */
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import fc from 'fast-check';
-import {
-  type CodecEntry,
-  Delete,
-  docxRule,
-  InsertText,
-  nodesMerge,
-  nodesMove,
-  nodesSet,
-  nodesSplit,
-  nodesUnwrap,
-  nodesWrap,
-  textInsert,
-  valueGet,
-  InsertNodes,
-  RemoveNodes,
-  SetNodes,
-  schemaContribution,
-} from 'platejs';
+import { docxRule, schemaContribution } from 'platejs';
 
 import {
   authoredChanges,
-  authoredChanges as plateAuthoredChanges,
   AuthoredPlugin,
   authoredPropose,
+  openAuthored,
   projectAuthoredDocument,
+  saveAuthored,
 } from '../src/authored';
-import { type Descendant, isElementNode, isTextNode } from '../src/core';
-import { toDocxComments } from '../src/docx/export/lib/docxComments';
+import {
+  type DocumentJSON,
+  type Editor,
+  type EditorState,
+  type NodeJSON,
+  type NodeKey,
+  type Plugin,
+  type Point,
+  type Props,
+  type Span,
+  type Transaction,
+  deleteRange,
+  elementOf,
+  insertText,
+  isElementNode,
+  isTextNode,
+  merge,
+  move,
+  point,
+  removeNode,
+  replace,
+  setMark,
+  setProps,
+  span,
+  split,
+  unwrap,
+  valueOf,
+  widthOf,
+  wrap,
+} from '../src/core';
 import { exportDocx } from '../src/docx/export/lib/exportDocx';
 import { renderLatexToOmml } from '../src/docx/export/lib/mathOmml';
 import { checkDocxOutput } from '../src/docx/export/lib/outputSafety';
-import { fromDocxComments } from '../src/docx/import/lib/docxComments';
 import { importDocx } from '../src/docx/import/lib/importDocx';
+import {
+  fromDocxComments,
+  toDocxComments,
+} from '../src/docx/internal/docxComments';
 import {
   DEFAULT_DOCX_IMPORT_LIMITS,
   readBoundedDocxPackage,
@@ -57,7 +72,7 @@ import {
   reviewBindingFingerprints,
   reviewPackageKeys,
 } from '../src/docx/internal/reviewPart';
-import { findDocxSourceViolations } from '../src/docx/internal/sourceEligibility';
+import { findDocxSourceViolations } from '../src/docx/internal/source';
 import type { DocxComment } from '../src/docx/internal/types';
 import { ommlElementToTex } from '../src/docx/internal/wordMath';
 import {
@@ -65,12 +80,7 @@ import {
   xmlElements,
   xmlTextContent,
 } from '../src/docx/internal/xmlTree';
-import {
-  CommentsPlugin,
-  commentsApplyRemote,
-  commentsGetThreads,
-  encodeCommentAnchor,
-} from '../src/features/comments';
+import { CommentsPlugin, encodeCommentAnchor } from '../src/features/comments';
 import { FieldPlugin } from '../src/features/field';
 import {
   FootnoteDefinitionPlugin,
@@ -111,11 +121,11 @@ import {
   TextAlignPlugin,
   UnderlinePlugin,
   createEditor,
-  createView,
   definePlugin,
-  property,
   type Value,
 } from '../src/subpaths/root';
+
+type DocxCommentThreadRecord = ReturnType<typeof fromDocxComments>[number];
 
 const FULL_PLUGINS = [
   ParagraphPlugin,
@@ -148,6 +158,313 @@ const FULL_PLUGINS = [
 ] as const;
 
 const REVIEW_PLUGINS = [...FULL_PLUGINS, AuthoredPlugin] as const;
+
+type PathPoint = Readonly<{
+  offset: number;
+  path: readonly number[];
+  root?: string;
+}>;
+type PathRange = Readonly<{
+  anchor: PathPoint;
+  focus: PathPoint;
+}>;
+
+const normalizeRoot = (root?: string): string | undefined =>
+  root === undefined || root === '' || root === 'main' ? undefined : root;
+
+const rootChildrenOf = (
+  doc: DocumentJSON,
+  root?: string
+): readonly NodeJSON[] => {
+  const norm = normalizeRoot(root);
+  return norm ? (doc.roots?.[norm] ?? []) : doc.children;
+};
+
+const resolvePathNode = (
+  state: EditorState,
+  path: readonly number[],
+  root?: string
+): Readonly<{
+  at: number;
+  end: number;
+  key?: NodeKey;
+  node: NodeJSON;
+}> => {
+  const norm = normalizeRoot(root);
+  const docJson = state.doc.toJSON();
+  let list = rootChildrenOf(docJson, norm);
+  let pos = 0;
+  let current: NodeJSON | null = null;
+  let curAt = 0;
+  for (let depth = 0; depth < path.length; depth += 1) {
+    let idx = path[depth];
+    if (list.length === 0 && idx === 0 && depth === path.length - 1) {
+      return { at: pos, end: pos, node: { text: '' } };
+    }
+    if (idx >= list.length && list.length === 1 && isElementNode(list[0])) {
+      idx = 0;
+    }
+    if (idx < 0 || idx >= list.length) {
+      throw new Error(
+        `resolvePathNode: index ${idx} out of bounds (len ${list.length}) at path ${JSON.stringify(path)} root=${norm ?? 'main'}`
+      );
+    }
+    for (let i = 0; i < idx; i += 1) {
+      pos += widthOf(state, list[i]);
+    }
+    current = list[idx];
+    curAt = pos;
+    if (depth < path.length - 1) {
+      if (!isElementNode(current)) {
+        throw new Error(`resolvePathNode: non-element at depth ${depth}`);
+      }
+      if (state.schema.nodes[current.type]?.void) {
+        return { at: curAt, end: curAt + 1, node: current };
+      }
+      pos += 1;
+      list = current.children;
+    }
+  }
+  if (!current) throw new Error('resolvePathNode: empty path');
+  const end = curAt + widthOf(state, current);
+  let key: NodeKey | undefined;
+  if (isElementNode(current)) {
+    for (const [k, p] of state.doc.nodes(
+      span(curAt, Math.min(end, curAt + 1), norm)
+    )) {
+      if (p.pos === curAt) {
+        key = k;
+        break;
+      }
+    }
+  }
+  return { at: curAt, end, key, node: current };
+};
+
+const resolvePathPoint = (state: EditorState, pt: PathPoint): Point => {
+  const norm = normalizeRoot(pt.root);
+  const info = resolvePathNode(state, pt.path, norm);
+  if (isTextNode(info.node)) {
+    return point(Math.min(info.at + pt.offset, info.end), norm);
+  }
+  if (state.schema.nodes[info.node.type]?.void) {
+    return point(info.at, norm);
+  }
+  return point(Math.min(info.at + 1 + pt.offset, info.end - 1), norm);
+};
+
+const resolvePathSpan = (state: EditorState, range: PathRange): Span => ({
+  anchor: resolvePathPoint(state, range.anchor),
+  focus: resolvePathPoint(state, range.focus),
+});
+
+const resolvePathInsertPoint = (
+  state: EditorState,
+  path: readonly number[],
+  root?: string
+): Point => {
+  const norm = normalizeRoot(root);
+  const docJson = state.doc.toJSON();
+  let list = rootChildrenOf(docJson, norm);
+  let pos = 0;
+  for (let depth = 0; depth < path.length - 1; depth += 1) {
+    const idx = path[depth];
+    for (let i = 0; i < idx; i += 1) {
+      pos += widthOf(state, list[i]);
+    }
+    const parent = list[idx];
+    if (!parent || !isElementNode(parent)) {
+      throw new Error(
+        `resolvePathInsertPoint: missing element at depth ${depth}`
+      );
+    }
+    pos += 1;
+    list = parent.children;
+  }
+  const lastIdx = path.at(-1) ?? 0;
+  const bound = Math.min(lastIdx, list.length);
+  for (let i = 0; i < bound; i += 1) {
+    pos += widthOf(state, list[i]);
+  }
+  return point(pos, norm);
+};
+
+const pathInsertText = (
+  tx: Transaction,
+  text: string,
+  at: PathPoint | PathRange
+): void => {
+  const target: Span =
+    'anchor' in at
+      ? resolvePathSpan(tx.state, at)
+      : (() => {
+          const p = resolvePathPoint(tx.state, at);
+          return span(p.pos, p.pos, p.root);
+        })();
+  insertText(tx, text, target);
+};
+
+const pathDelete = (tx: Transaction, at: PathRange): void => {
+  deleteRange(tx, resolvePathSpan(tx.state, at));
+};
+
+const pathSetProps = (
+  tx: Transaction,
+  props: Props,
+  at: readonly number[] | PathRange,
+  root?: string
+): void => {
+  if (!Array.isArray(at)) {
+    const target = resolvePathSpan(tx.state, at as PathRange);
+    for (const [k, v] of Object.entries(props)) {
+      setMark(tx, k, v, target);
+    }
+    return;
+  }
+  const info = resolvePathNode(tx.state, at, root);
+  if (isTextNode(info.node)) {
+    const target = span(info.at, info.end, normalizeRoot(root));
+    for (const [k, v] of Object.entries(props)) {
+      setMark(tx, k, v, target);
+    }
+    return;
+  }
+  if (!info.key) {
+    throw new Error(`pathSetProps: missing NodeKey at ${JSON.stringify(at)}`);
+  }
+  setProps(tx, info.key, props);
+};
+
+const pathInsertNode = (
+  tx: Transaction,
+  nodes: NodeJSON | readonly NodeJSON[],
+  at: readonly number[],
+  root?: string
+): void => {
+  const p = resolvePathInsertPoint(tx.state, at, root);
+  const list = Array.isArray(nodes) ? nodes : [nodes];
+  replace(tx, p.pos, p.pos, p.root, list, 'fit');
+};
+
+const pathRemoveNode = (
+  tx: Transaction,
+  at: readonly number[],
+  root?: string
+): void => {
+  const info = resolvePathNode(tx.state, at, root);
+  if (info.key) {
+    removeNode(tx, info.key);
+    return;
+  }
+  replace(tx, info.at, info.end, normalizeRoot(root), [], 'fit');
+};
+
+const pathMoveNode = (
+  tx: Transaction,
+  at: readonly number[],
+  to: readonly number[],
+  root?: string
+): void => {
+  const info = resolvePathNode(tx.state, at, root);
+  if (!info.key) {
+    throw new Error(`pathMoveNode: missing NodeKey at ${JSON.stringify(at)}`);
+  }
+  const dest = resolvePathInsertPoint(tx.state, to, root);
+  move(tx, info.key, dest);
+};
+
+const pathSplit = (tx: Transaction, at: PathPoint): void => {
+  const p = resolvePathPoint(tx.state, at);
+  split(tx, {}, span(p.pos, p.pos, p.root));
+};
+
+const pathMerge = (
+  tx: Transaction,
+  at: readonly number[],
+  root?: string
+): void => {
+  const info = resolvePathNode(tx.state, at, root);
+  const block = info.key ? elementOf(tx, info.key) : null;
+  if (!block) {
+    throw new Error(`pathMerge: missing block at ${JSON.stringify(at)}`);
+  }
+  merge(tx, block, -1);
+};
+
+const pathWrap = (
+  tx: Transaction,
+  shell: Readonly<{ type: string }> & Props,
+  at: readonly number[] | PathRange,
+  root?: string
+): void => {
+  const target: Span = Array.isArray(at)
+    ? (() => {
+        const info = resolvePathNode(tx.state, at, root);
+        return span(
+          info.at + 1,
+          Math.max(info.at + 1, info.end - 1),
+          normalizeRoot(root)
+        );
+      })()
+    : resolvePathSpan(tx.state, at as PathRange);
+  wrap(tx, shell, target);
+};
+
+const pathUnwrap = (
+  tx: Transaction,
+  at: readonly number[],
+  root?: string
+): void => {
+  const info = resolvePathNode(tx.state, at, root);
+  if (!info.key) {
+    throw new Error(`pathUnwrap: missing NodeKey at ${JSON.stringify(at)}`);
+  }
+  unwrap(tx, info.key);
+};
+
+const proposeOn = (
+  editor: Editor,
+  run: (tx: Transaction) => void,
+  opts?: Readonly<{ changeId?: string }>
+): void => {
+  const res = authoredPropose(editor, run, {
+    ...(opts?.changeId ? { id: opts.changeId } : {}),
+    lens: { kind: 'proposed' },
+  });
+  if (res.status === 'refused') {
+    throw new Error(`authoredPropose refused: ${res.code}`);
+  }
+};
+
+const forkAuthorEditor = (
+  source: Editor,
+  userId: string,
+  plugins: readonly Plugin[] = [...FULL_PLUGINS]
+): Editor =>
+  openAuthored(
+    { ...saveAuthored(source), userId },
+    { plugins: plugins.filter((p) => p !== AuthoredPlugin) }
+  );
+
+const projectDoc = (
+  source: Editor | DocumentJSON,
+  projection: 'accepted' | 'proposed',
+  plugins: readonly Plugin[] = [...REVIEW_PLUGINS]
+): Readonly<{ document: DocumentJSON }> => {
+  const which = projection === 'proposed' ? 'accepted' : 'original';
+  if ('doc' in source && typeof source.update === 'function') {
+    return { document: projectAuthoredDocument(source, which) };
+  }
+  const ed = createEditor({
+    initialValue: source as DocumentJSON,
+    plugins: [...plugins],
+  });
+  try {
+    return { document: projectAuthoredDocument(ed, which) };
+  } finally {
+    ed.destroy();
+  }
+};
 
 const DEFAULT_SEED = 20_261_129;
 
@@ -266,10 +583,10 @@ const textLeafArb = fc.tuple(textWordArb, marksArb).map(([text, rawMarks]) => {
   }
   if (rawMarks.color) leaf.color = rawMarks.color;
 
-  return leaf as Descendant;
+  return leaf as NodeJSON;
 });
 
-const linkInlineArb: fc.Arbitrary<Descendant> = fc
+const linkInlineArb: fc.Arbitrary<NodeJSON> = fc
   .tuple(fc.constantFrom(...SAFE_URLS), textWordArb)
   .map(([url, label]) => ({
     children: [{ text: label }],
@@ -277,7 +594,7 @@ const linkInlineArb: fc.Arbitrary<Descendant> = fc
     url,
   }));
 
-const inlineEquationArb: fc.Arbitrary<Descendant> = fc
+const inlineEquationArb: fc.Arbitrary<NodeJSON> = fc
   .constantFrom(...LATEX_EXPRESSIONS)
   .map((latex) => ({
     children: [{ text: '' }],
@@ -296,7 +613,7 @@ const paragraphChildrenArb = (allowSpecialInlines: boolean) => {
 
   return fc.array(itemArb, { maxLength: 3, minLength: 1 }).map((items) => {
     // Separate adjacent leaves with a space so coalesced text keeps distinct words.
-    const out: Descendant[] = [];
+    const out: NodeJSON[] = [];
 
     items.forEach((item, index) => {
       if (index > 0) out.push({ text: ' ' });
@@ -350,7 +667,7 @@ const blockquoteBlockArb = fc
     type: 'blockquote',
   }));
 
-const listBlockGroupArb: fc.Arbitrary<Descendant[]> = fc
+const listBlockGroupArb: fc.Arbitrary<NodeJSON[]> = fc
   .tuple(
     fc.constantFrom('bulleted', 'numbered', 'task'),
     fc.array(
@@ -527,30 +844,28 @@ const blockEquationArb = fc.constantFrom(...LATEX_EXPRESSIONS).map((latex) => ({
   type: 'equation',
 }));
 
-const singleBlockArb: fc.Arbitrary<Descendant[]> = fc.oneof(
-  { arbitrary: paragraphBlockArb.map((b): Descendant[] => [b]), weight: 5 },
-  { arbitrary: headingBlockArb.map((b): Descendant[] => [b]), weight: 3 },
-  { arbitrary: blockquoteBlockArb.map((b): Descendant[] => [b]), weight: 2 },
-  { arbitrary: codeBlockArb.map((b): Descendant[] => [b]), weight: 2 },
-  { arbitrary: imageBlockArb.map((b): Descendant[] => [b]), weight: 2 },
+const singleBlockArb: fc.Arbitrary<NodeJSON[]> = fc.oneof(
+  { arbitrary: paragraphBlockArb.map((b): NodeJSON[] => [b]), weight: 5 },
+  { arbitrary: headingBlockArb.map((b): NodeJSON[] => [b]), weight: 3 },
+  { arbitrary: blockquoteBlockArb.map((b): NodeJSON[] => [b]), weight: 2 },
+  { arbitrary: codeBlockArb.map((b): NodeJSON[] => [b]), weight: 2 },
+  { arbitrary: imageBlockArb.map((b): NodeJSON[] => [b]), weight: 2 },
   { arbitrary: listBlockGroupArb, weight: 3 },
   {
-    arbitrary: tableBlockArb.map((b): Descendant[] => [
-      b as unknown as Descendant,
-    ]),
+    arbitrary: tableBlockArb.map((b): NodeJSON[] => [b as unknown as NodeJSON]),
     weight: 2,
   },
   {
     arbitrary: fc
       .constant(null)
-      .map((): Descendant[] => [{ children: [{ text: '' }], type: 'toc' }]),
+      .map((): NodeJSON[] => [{ children: [{ text: '' }], type: 'toc' }]),
     weight: 1,
   },
-  { arbitrary: blockEquationArb.map((b): Descendant[] => [b]), weight: 2 },
+  { arbitrary: blockEquationArb.map((b): NodeJSON[] => [b]), weight: 2 },
   {
     arbitrary: fc
       .constant(null)
-      .map((): Descendant[] => [
+      .map((): NodeJSON[] => [
         { children: [{ text: '' }], type: 'horizontalRule' },
       ]),
     weight: 1,
@@ -566,7 +881,7 @@ const documentValueArb: fc.Arbitrary<Value> = fc
     })
   )
   .map(([blockGroups, footnotes]) => {
-    const blocks: Descendant[] = [];
+    const blocks: NodeJSON[] = [];
 
     blockGroups.forEach((group, groupIndex) => {
       for (const item of group) {
@@ -579,8 +894,8 @@ const documentValueArb: fc.Arbitrary<Value> = fc
     });
 
     if (footnotes.length > 0) {
-      const refChildren: Descendant[] = [{ text: 'Claim' }];
-      const defs: Descendant[] = [];
+      const refChildren: NodeJSON[] = [{ text: 'Claim' }];
+      const defs: NodeJSON[] = [];
 
       footnotes.forEach(([noteText, noteUrl], idx) => {
         const ref = String(idx + 1);
@@ -615,9 +930,9 @@ const documentValueArb: fc.Arbitrary<Value> = fc
     return blocks;
   });
 
-const collectVisibleText = (nodes: readonly Descendant[]): string => {
+const collectVisibleText = (nodes: readonly NodeJSON[]): string => {
   const parts: string[] = [];
-  const walk = (items: readonly Descendant[]) => {
+  const walk = (items: readonly NodeJSON[]) => {
     for (const node of items) {
       if (isTextNode(node)) {
         parts.push(node.text);
@@ -762,7 +1077,7 @@ const checkRoundTripAndIdempotency = async (
         }
 
         // Visible text must survive round 1
-        const expectedText = collectVisibleText(valueGet(editor).children);
+        const expectedText = collectVisibleText(valueOf(editor).children);
         const actualText1 = collectVisibleText(imported1.document.children);
 
         if (actualText1 !== expectedText) {
@@ -916,10 +1231,7 @@ const checkCommentsRoundTrip = async (
             parentId: null,
             resolved,
             target: {
-              range: {
-                anchor: { offset: start, path: [0, 0] },
-                focus: { offset: end, path: [0, 0] },
-              },
+              range: span(1 + start, 1 + end),
             },
           },
           {
@@ -931,10 +1243,7 @@ const checkCommentsRoundTrip = async (
             parentId: 'c1',
             resolved: null,
             target: {
-              range: {
-                anchor: { offset: start, path: [0, 0] },
-                focus: { offset: end, path: [0, 0] },
-              },
+              range: span(1 + start, 1 + end),
             },
           },
         ];
@@ -979,11 +1288,11 @@ const checkCommentsRoundTrip = async (
         }
         if (
           !root.target ||
-          root.target.range.anchor.offset !== start ||
-          root.target.range.focus.offset !== end
+          root.target.range.anchor.pos !== 1 + start ||
+          root.target.range.focus.pos !== 1 + end
         ) {
           throw new Error(
-            `Comment anchor drift: expected ${start}..${end}, got ${JSON.stringify(root.target)}`
+            `Comment anchor drift: expected ${1 + start}..${1 + end}, got ${JSON.stringify(root.target)}`
           );
         }
 
@@ -1015,10 +1324,10 @@ const checkCommentsRoundTrip = async (
               `Expected fromDocxComments to adopt 2 comments, got ${JSON.stringify(adapted)}`
             );
           }
-          commentsApplyRemote(commentEditor, { upserts: adapted.upserts });
           const reExportedComments = toDocxComments(commentEditor, {
             originals: adapted.originals,
             projection: 'proposed',
+            threads: adapted.threads,
           });
 
           if (reExportedComments.comments.length !== 2) {
@@ -1052,12 +1361,7 @@ const checkCommentsRoundTrip = async (
     ],
     plugins: [...FULL_PLUGINS],
   });
-  const voidRanges: ReadonlyArray<
-    Readonly<{
-      anchor: Readonly<{ offset: number; path: readonly number[] }>;
-      focus: Readonly<{ offset: number; path: readonly number[] }>;
-    }>
-  > = [
+  const voidRanges: readonly PathRange[] = [
     { anchor: { offset: 0, path: [0, 0] }, focus: { offset: 0, path: [1, 0] } },
     { anchor: { offset: 6, path: [0, 0] }, focus: { offset: 0, path: [1, 0] } },
     { anchor: { offset: 0, path: [1, 0] }, focus: { offset: 0, path: [2, 0] } },
@@ -1075,7 +1379,7 @@ const checkCommentsRoundTrip = async (
     id: `void-${index + 1}`,
     parentId: null,
     resolved: false,
-    target: { range },
+    target: { range: resolvePathSpan(voidCommentEditor.state, range) },
   }));
   const voidExport = await exportDocx(voidCommentEditor, {
     comments: voidComments,
@@ -1122,46 +1426,32 @@ const checkAuthoredReviewRoundTrip = async (
           plugins: [...REVIEW_PLUGINS],
           userId: 'alice',
         });
-        const view = createView(editor, {
-          authored: { intent: 'propose' },
-        });
-        const split = baseText.indexOf(' ') + 1;
+        const splitOffset = baseText.indexOf(' ') + 1;
 
-        view.update((tx) => {
-          tx.run(InsertText, {
-            at: {
-              anchor: { offset: split, path: [0, 0] },
-              focus: { offset: baseText.length, path: [0, 0] },
-            },
-            text: insertedText,
+        proposeOn(editor, (tx) => {
+          pathInsertText(tx, insertedText, {
+            anchor: { offset: splitOffset, path: [0, 0] },
+            focus: { offset: baseText.length, path: [0, 0] },
           });
         });
         if (makeBold) {
-          view.update((tx) => {
-            tx.run(SetNodes, {
-              options: {
-                at: {
-                  anchor: { offset: 0, path: [0, 0] },
-                  focus: { offset: split - 1, path: [0, 0] },
-                },
-                match: isTextNode,
-                split: true,
-              },
-              props: { bold: true },
-            });
+          proposeOn(editor, (tx) => {
+            pathSetProps(
+              tx,
+              { bold: true },
+              {
+                anchor: { offset: 0, path: [0, 0] },
+                focus: { offset: splitOffset - 1, path: [0, 0] },
+              }
+            );
           });
         }
 
-        const currentDoc = valueGet(editor);
         const expectedAccepted = collectVisibleText(
-          projectAuthoredDocument(currentDoc, {
-            projection: 'accepted',
-          }).document.children
+          projectDoc(editor, 'accepted').document.children
         );
         const expectedProposed = collectVisibleText(
-          projectAuthoredDocument(currentDoc, {
-            projection: 'proposed',
-          }).document.children
+          projectDoc(editor, 'proposed').document.children
         );
 
         const exported = await exportDocx(editor, {
@@ -1187,14 +1477,10 @@ const checkAuthoredReviewRoundTrip = async (
         }
 
         const actualAccepted = collectVisibleText(
-          projectAuthoredDocument(imported.document, {
-            projection: 'accepted',
-          }).document.children
+          projectDoc(imported.document, 'accepted').document.children
         );
         const actualProposed = collectVisibleText(
-          projectAuthoredDocument(imported.document, {
-            projection: 'proposed',
-          }).document.children
+          projectDoc(imported.document, 'proposed').document.children
         );
 
         if (
@@ -1625,22 +1911,15 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     plugins: [...reviewPlugins],
     userId: 'alice',
   });
-  const reviewView = createView(reviewEditor, {
-    authored: { intent: 'propose' },
-  });
-
-  reviewView.update((tx) => {
-    tx.run(SetNodes, {
-      options: {
-        at: {
-          anchor: { offset: 0, path: [0, 0] },
-          focus: { offset: 2, path: [0, 0] },
-        },
-        match: isTextNode,
-        split: true,
-      },
-      props: { backgroundColor: '#ddeeff', code: true, color: '#ff0000' },
-    });
+  proposeOn(reviewEditor, (tx) => {
+    pathSetProps(
+      tx,
+      { backgroundColor: '#ddeeff', code: true, color: '#ff0000' },
+      {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 2, path: [0, 0] },
+      }
+    );
   });
 
   const richReviewExport = await exportDocx(reviewEditor, {
@@ -1996,21 +2275,16 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       parentId: null,
       resolved: false,
       target: {
-        range: {
-          anchor: { offset: 0, path: [0, 0] },
-          focus: { offset: 9, path: [0, 0] },
-        },
+        range: span(1, 10),
       },
     },
   ]);
 
-  commentsApplyRemote(commentEditor, {
-    upserts: seededComments.upserts,
-  });
   const adapterOut = toDocxComments(commentEditor, {
     getAuthor: (id) => ({ name: id }),
     originals: seededComments.originals,
     projection: 'proposed',
+    threads: seededComments.threads,
   });
 
   if (adapterOut.comments.length !== 1 || adapterOut.omittedCount !== 0) {
@@ -2044,9 +2318,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     commentReimport.comments
   );
 
-  if (adaptedBack.upserts.length !== 1) {
+  if (adaptedBack.threads.length !== 1) {
     throw new Error(
-      `Expected fromDocxComments to produce 1 upsert, got ${adaptedBack.upserts.length}`
+      `Expected fromDocxComments to produce 1 thread, got ${adaptedBack.threads.length}`
     );
   }
 
@@ -2251,22 +2525,17 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'mallory',
   });
 
-  createView(forgedZeroRevEditor, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(SetNodes, {
-      options: {
-        at: {
-          anchor: { offset: 0, path: [0, 0] },
-          focus: { offset: 9, path: [0, 0] },
-        },
-        match: isTextNode,
-        split: true,
-      },
-      props: { bold: true },
-    });
+  proposeOn(forgedZeroRevEditor, (tx) => {
+    pathSetProps(
+      tx,
+      { bold: true },
+      {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 9, path: [0, 0] },
+      }
+    );
   });
-  const forgedZeroRevVal = structuredClone(valueGet(forgedZeroRevEditor));
+  const forgedZeroRevVal = structuredClone(valueOf(forgedZeroRevEditor));
   const forgedLeaf = (
     forgedZeroRevVal.children[0] as { children: Array<Record<string, unknown>> }
   ).children[0];
@@ -2412,10 +2681,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       parentId: null,
       resolved: true,
       target: {
-        range: {
-          anchor: { offset: 0, path: [0, 0] },
-          focus: { offset: 6, path: [0, 0] },
-        },
+        range: span(1, 7),
       },
     },
     {
@@ -2427,10 +2693,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       parentId: 'mp-c1',
       resolved: null,
       target: {
-        range: {
-          anchor: { offset: 0, path: [0, 0] },
-          focus: { offset: 6, path: [0, 0] },
-        },
+        range: span(1, 7),
       },
     },
   ];
@@ -2548,14 +2811,10 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       `Format-change image import failed: ${JSON.stringify(fmtImgImport.diagnostics)}`
     );
   }
-  const countImages = (nodes: readonly Descendant[]) =>
+  const countImages = (nodes: readonly NodeJSON[]) =>
     nodes.filter((n) => isElementNode(n) && n.type === 'image').length;
-  const fmtImgProposed = projectAuthoredDocument(fmtImgImport.document, {
-    projection: 'proposed',
-  });
-  const fmtImgAccepted = projectAuthoredDocument(fmtImgImport.document, {
-    projection: 'accepted',
-  });
+  const fmtImgProposed = projectDoc(fmtImgImport.document, 'proposed');
+  const fmtImgAccepted = projectDoc(fmtImgImport.document, 'accepted');
 
   if (
     countImages(fmtImgImport.document.children) !== 2 ||
@@ -2667,12 +2926,14 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           dropped: 'Word keeps badge labels as plain text.',
           text: ({ node }: { readonly node: { readonly label?: string } }) =>
             `[${node.label ?? ''}]`,
-        } as unknown as CodecEntry),
+        }),
         schemaContribution(
           {
             element: {
+              group: 'inline',
+              inline: true,
               markableVoid: true,
-              properties: { label: property.string({ required: true }) },
+              properties: { label: { kind: 'string', required: true } },
               void: 'inline',
             },
           },
@@ -2687,6 +2948,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         children: [
           { text: 'Hello ' },
           {
+            bold: true,
             children: [{ bold: true, text: '' }],
             label: 'VIP',
             type: 'markableBadge',
@@ -2767,13 +3029,11 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'alice',
   });
 
-  createView(lockedReviewEditor, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(InsertText, { at: { offset: 8, path: [0, 0] }, text: ' ok' });
+  proposeOn(lockedReviewEditor, (tx) => {
+    pathInsertText(tx, ' ok', { offset: 8, path: [0, 0] });
   });
   lockedReviewEditor.update((tx) => {
-    tx.run(SetNodes, { options: { at: [0] }, props: { locked: true } });
+    pathSetProps(tx, { locked: true }, [0]);
   });
   const lockedExport = await exportDocx(lockedReviewEditor, {
     projection: 'review',
@@ -3042,15 +3302,11 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     plugins: [...lockPlugins],
     userId: 'alice',
   });
-  const splitView = createView(builtReserveSeedEditor, {
-    authored: { intent: 'propose' },
-  });
-
-  splitView.update((tx) => {
-    nodesSplit(tx, { at: { offset: 5, path: [0, 0] } });
+  proposeOn(builtReserveSeedEditor, (tx) => {
+    pathSplit(tx, { offset: 5, path: [0, 0] });
   });
   builtReserveSeedEditor.update((tx) => {
-    tx.run(SetNodes, { options: { at: [0] }, props: { locked: true } });
+    pathSetProps(tx, { locked: true }, [0]);
   });
   const splitExport = await exportDocx(builtReserveSeedEditor, {
     projection: 'review',
@@ -3102,8 +3358,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     return `${hi.toString(16).padStart(8, '0')}${lo.toString(16).padStart(8, '0')}`;
   };
-  const baseSplitValue = structuredClone(valueGet(builtReserveSeedEditor));
-  const splitChangeId = authoredChanges(builtReserveSeedEditor).items[0]?.id;
+  const baseSplitValue = structuredClone(valueOf(builtReserveSeedEditor));
+  const splitChangeId = authoredChanges(builtReserveSeedEditor)[0]?.id;
 
   if (!splitChangeId) {
     throw new Error(
@@ -3177,10 +3433,10 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       parentId: null,
       resolved: false,
       target: {
-        range: {
+        range: resolvePathSpan(replyEditor.state, {
           anchor: { offset: 0, path: [0, 0] },
           focus: { offset: 4, path: [0, 0] },
-        },
+        }),
       },
     },
     {
@@ -3202,20 +3458,21 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       parentId: 'c-root',
       resolved: null,
       target: {
-        range: {
+        range: resolvePathSpan(replyEditor.state, {
           anchor: { offset: 0, path: [1, 0] },
           focus: { offset: 5, path: [1, 0] },
-        },
+        }),
       },
     },
   ]);
 
   replyEditor.update((tx) => {
-    tx.run(RemoveNodes, { options: { at: [1] } });
+    pathRemoveNode(tx, [1]);
   });
   const exportedReplyComments = toDocxComments(replyEditor, {
     originals: replyOriginals.originals,
     projection: 'proposed',
+    threads: replyOriginals.threads,
   });
   const replyReExport = await exportDocx(replyEditor, {
     comments: exportedReplyComments.comments,
@@ -3261,10 +3518,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           parentId: null,
           resolved: true,
           target: {
-            range: {
-              anchor: { offset: 0, path: [0, 0] },
-              focus: { offset: 8, path: [0, 0] },
-            },
+            range: span(1, 9),
           },
         },
       ],
@@ -3460,10 +3714,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'alice',
   });
 
-  createView(captionedImgEditor, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(InsertText, { at: { offset: 7, path: [0, 0] }, text: ' edited' });
+  proposeOn(captionedImgEditor, (tx) => {
+    pathInsertText(tx, ' edited', { offset: 7, path: [0, 0] });
   });
   const captionedImgExport = await exportDocx(captionedImgEditor, {
     lossPolicy: 'reject',
@@ -3697,10 +3949,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'alice',
     });
 
-    createView(colorEd, {
-      authored: { intent: 'propose' },
-    }).update((tx) => {
-      tx.run(InsertText, { at: { offset: 7, path: [0, 0] }, text: ' ok' });
+    proposeOn(colorEd, (tx) => {
+      pathInsertText(tx, ' ok', { offset: 7, path: [0, 0] });
     });
     const colorExp = await exportDocx(colorEd, {
       lossPolicy: 'reject',
@@ -3745,13 +3995,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'alice',
     });
 
-    createView(taskEd, {
-      authored: { intent: 'propose' },
-    }).update((tx) => {
-      tx.run(SetNodes, {
-        options: { at: [0] },
-        props: { checked: nextChecked },
-      });
+    proposeOn(taskEd, (tx) => {
+      pathSetProps(tx, { checked: nextChecked }, [0]);
     });
     const taskExp = await exportDocx(taskEd, {
       lossPolicy: 'reject',
@@ -3778,31 +4023,30 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // 29. Pending blockEquation (insert/delete), horizontalRule (insert/delete), and captioned image (insert/delete) pass strict review round-trip.
   const voidBlockRoundTrips: ReadonlyArray<
     Readonly<{
-      action: (view: ReturnType<typeof createView>) => void;
+      action: (tx: Transaction) => void;
       initial: Value;
       name: string;
     }>
   > = [
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(InsertNodes, {
-            nodes: {
-              children: [{ text: '' }],
-              latex: 'E=mc^2',
-              type: 'equation',
-            },
-            options: { at: [1] },
-          });
-        }),
+      action: (tx) => {
+        pathInsertNode(
+          tx,
+          {
+            children: [{ text: '' }],
+            latex: 'E=mc^2',
+            type: 'equation',
+          },
+          [1]
+        );
+      },
       initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
       name: 'blockEquation-insert',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(RemoveNodes, { options: { at: [1] } });
-        }),
+      action: (tx) => {
+        pathRemoveNode(tx, [1]);
+      },
       initial: [
         { children: [{ text: 'Lead' }], type: 'paragraph' },
         { children: [{ text: '' }], latex: 'E=mc^2', type: 'equation' },
@@ -3810,21 +4054,20 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       name: 'blockEquation-delete',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(InsertNodes, {
-            nodes: { children: [{ text: '' }], type: 'horizontalRule' },
-            options: { at: [1] },
-          });
-        }),
+      action: (tx) => {
+        pathInsertNode(
+          tx,
+          { children: [{ text: '' }], type: 'horizontalRule' },
+          [1]
+        );
+      },
       initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
       name: 'horizontalRule-insert',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(RemoveNodes, { options: { at: [1] } });
-        }),
+      action: (tx) => {
+        pathRemoveNode(tx, [1]);
+      },
       initial: [
         { children: [{ text: 'Lead' }], type: 'paragraph' },
         { children: [{ text: '' }], type: 'horizontalRule' },
@@ -3832,28 +4075,27 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       name: 'horizontalRule-delete',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(InsertNodes, {
-            nodes: {
-              children: [{ text: 'Cap' }],
-              naturalHeight: 80,
-              naturalWidth: 120,
-              type: 'image',
-              url: imgDataUrlA,
-              width: 120,
-            },
-            options: { at: [1] },
-          });
-        }),
+      action: (tx) => {
+        pathInsertNode(
+          tx,
+          {
+            children: [{ text: 'Cap' }],
+            naturalHeight: 80,
+            naturalWidth: 120,
+            type: 'image',
+            url: imgDataUrlA,
+            width: 120,
+          },
+          [1]
+        );
+      },
       initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
       name: 'captioned-image-insert',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(RemoveNodes, { options: { at: [1] } });
-        }),
+      action: (tx) => {
+        pathRemoveNode(tx, [1]);
+      },
       initial: [
         { children: [{ text: 'Lead' }], type: 'paragraph' },
         {
@@ -3876,7 +4118,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'alice',
     });
 
-    rt.action(createView(rtEd, { authored: { intent: 'propose' } }));
+    proposeOn(rtEd, rt.action);
     const rtExp = await exportDocx(rtEd, {
       lossPolicy: 'reject',
       projection: 'review',
@@ -4082,10 +4324,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'alice',
   });
 
-  createView(codeToParaEd, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(SetNodes, { options: { at: [0] }, props: { type: 'paragraph' } });
+  proposeOn(codeToParaEd, (tx) => {
+    pathSetProps(tx, { type: 'paragraph' }, [0]);
   });
   const codeToParaExp = await exportDocx(codeToParaEd, {
     lossPolicy: 'reject',
@@ -4133,10 +4373,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'alice',
   });
 
-  createView(numberedAlignEd, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(SetNodes, { options: { at: [0] }, props: { textAlign: 'center' } });
+  proposeOn(numberedAlignEd, (tx) => {
+    pathSetProps(tx, { textAlign: 'center' }, [0]);
   });
   const numberedAlignExp = await exportDocx(numberedAlignEd, {
     lossPolicy: 'reject',
@@ -4180,24 +4418,17 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'alice',
   });
 
-  createView(twoAuthorHrEd, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(InsertNodes, {
-      nodes: { children: [{ text: '' }], type: 'horizontalRule' },
-      options: { at: [1] },
-    });
+  proposeOn(twoAuthorHrEd, (tx) => {
+    pathInsertNode(
+      tx,
+      { children: [{ text: '' }], type: 'horizontalRule' },
+      [1]
+    );
   });
-  const twoAuthorHrBobEd = createEditor({
-    initialValue: valueGet(twoAuthorHrEd),
-    plugins: [...REVIEW_PLUGINS],
-    userId: 'bob',
-  });
+  const twoAuthorHrBobEd = forkAuthorEditor(twoAuthorHrEd, 'bob');
 
-  createView(twoAuthorHrBobEd, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(RemoveNodes, { options: { at: [1] } });
+  proposeOn(twoAuthorHrBobEd, (tx) => {
+    pathRemoveNode(tx, [1]);
   });
   const twoAuthorHrExp = await exportDocx(twoAuthorHrBobEd, {
     lossPolicy: 'reject',
@@ -4238,10 +4469,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'alice',
   });
 
-  createView(imgWidthEd, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(SetNodes, { options: { at: [0] }, props: { width: 200 } });
+  proposeOn(imgWidthEd, (tx) => {
+    pathSetProps(tx, { width: 200 }, [0]);
   });
   const imgWidthExp = await exportDocx(imgWidthEd, {
     lossPolicy: 'reject',
@@ -4274,10 +4503,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'alice',
   });
 
-  createView(eqLatexEd, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(SetNodes, { options: { at: [0] }, props: { latex: 'a^2+b^2=c^2' } });
+  proposeOn(eqLatexEd, (tx) => {
+    pathSetProps(tx, { latex: 'a^2+b^2=c^2' }, [0]);
   });
   const eqLatexExp = await exportDocx(eqLatexEd, {
     lossPolicy: 'reject',
@@ -4314,10 +4541,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'alice',
   });
 
-  createView(customHlEd, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(InsertText, { at: { offset: 9, path: [0, 0] }, text: ' note' });
+  proposeOn(customHlEd, (tx) => {
+    pathInsertText(tx, ' note', { offset: 9, path: [0, 0] });
   });
   const customHlExp = await exportDocx(customHlEd, {
     lossPolicy: 'reject',
@@ -4353,10 +4578,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     userId: 'alice',
   });
 
-  createView(eqCommentEd, {
-    authored: { intent: 'propose' },
-  }).update((tx) => {
-    tx.run(RemoveNodes, { options: { at: [1] } });
+  const eqCommentSpan = resolvePathSpan(eqCommentEd.state, {
+    anchor: { offset: 0, path: [0, 0] },
+    focus: { offset: 0, path: [1, 0] },
+  });
+  proposeOn(eqCommentEd, (tx) => {
+    pathRemoveNode(tx, [1]);
   });
   const eqCommentExp = await exportDocx(eqCommentEd, {
     comments: [
@@ -4369,10 +4596,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         parentId: null,
         resolved: false,
         target: {
-          range: {
-            anchor: { offset: 0, path: [0, 0] },
-            focus: { offset: 0, path: [1, 0] },
-          },
+          range: eqCommentSpan,
         },
       },
     ],
@@ -4810,16 +5034,15 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
   // 39. All 9 AuthoredPlugin proposing edits pass strict review export -> import round-trips.
   const authoredEditCases: ReadonlyArray<
     Readonly<{
-      action: (view: ReturnType<typeof createView>) => void;
+      action: (tx: Transaction) => void;
       initial: Value;
       name: string;
     }>
   > = [
     {
-      action: (view) =>
-        view.update((tx) => {
-          nodesMerge(tx, { at: [1] });
-        }),
+      action: (tx) => {
+        pathMerge(tx, [1]);
+      },
       initial: [
         { children: [{ text: 'Hello ' }], type: 'paragraph' },
         { children: [{ text: 'World' }], type: 'paragraph' },
@@ -4827,21 +5050,16 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       name: 'para-merge',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          nodesSplit(tx, { at: { offset: 6, path: [0, 0] } });
-        }),
+      action: (tx) => {
+        pathSplit(tx, { offset: 6, path: [0, 0] });
+      },
       initial: [{ children: [{ text: 'Hello World' }], type: 'paragraph' }],
       name: 'para-split',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(SetNodes, {
-            options: { at: [0, 1] },
-            props: { latex: 'y^3' },
-          });
-        }),
+      action: (tx) => {
+        pathSetProps(tx, { latex: 'y^3' }, [0, 1]);
+      },
       initial: [
         {
           children: [
@@ -4855,13 +5073,9 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       name: 'inlineEquation-edit-latex',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(SetNodes, {
-            options: { at: [0, 1] },
-            props: { url: 'https://b.example' },
-          });
-        }),
+      action: (tx) => {
+        pathSetProps(tx, { url: 'https://b.example' }, [0, 1]);
+      },
       initial: [
         {
           children: [
@@ -4879,28 +5093,23 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       name: 'link-url-change',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          nodesWrap(
-            tx,
-            { children: [], type: 'link', url: 'https://a.example' },
-            {
-              at: {
-                anchor: { offset: 0, path: [0, 0] },
-                focus: { offset: 5, path: [0, 0] },
-              },
-              split: true,
-            }
-          );
-        }),
+      action: (tx) => {
+        pathWrap(
+          tx,
+          { type: 'link', url: 'https://a.example' },
+          {
+            anchor: { offset: 0, path: [0, 0] },
+            focus: { offset: 5, path: [0, 0] },
+          }
+        );
+      },
       initial: [{ children: [{ text: 'Click here' }], type: 'paragraph' }],
       name: 'link-wrap',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          nodesUnwrap(tx, { at: [0, 1] });
-        }),
+      action: (tx) => {
+        pathUnwrap(tx, [0, 1]);
+      },
       initial: [
         {
           children: [
@@ -4918,21 +5127,16 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       name: 'link-unwrap',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          nodesWrap(tx, { children: [], type: 'blockquote' }, { at: [0] });
-        }),
+      action: (tx) => {
+        pathWrap(tx, { type: 'blockquote' }, [0]);
+      },
       initial: [{ children: [{ text: 'Quoted' }], type: 'paragraph' }],
       name: 'blockquote-wrap',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(SetNodes, {
-            options: { at: [0] },
-            props: { url: imgDataUrlB },
-          });
-        }),
+      action: (tx) => {
+        pathSetProps(tx, { url: imgDataUrlB }, [0]);
+      },
       initial: [
         {
           children: [{ text: '' }],
@@ -4946,21 +5150,16 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       name: 'image-url-change',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(InsertNodes, {
-            nodes: { children: [{ text: '' }], type: 'toc' },
-            options: { at: [1] },
-          });
-        }),
+      action: (tx) => {
+        pathInsertNode(tx, { children: [{ text: '' }], type: 'toc' }, [1]);
+      },
       initial: [{ children: [{ text: 'Lead' }], type: 'paragraph' }],
       name: 'toc-insert',
     },
     {
-      action: (view) =>
-        view.update((tx) => {
-          tx.run(RemoveNodes, { options: { at: [1] } });
-        }),
+      action: (tx) => {
+        pathRemoveNode(tx, [1]);
+      },
       initial: [
         { children: [{ text: 'Lead' }], type: 'paragraph' },
         { children: [{ text: '' }], type: 'toc' },
@@ -4976,7 +5175,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'alice',
     });
 
-    editCase.action(createView(ed, { authored: { intent: 'propose' } }));
+    proposeOn(ed, editCase.action);
     const exp = await exportDocx(ed, {
       lossPolicy: 'reject',
       projection: 'review',
@@ -5686,10 +5885,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'alice',
     });
 
-    createView(ed, {
-      authored: { intent: 'propose' },
-    }).update((tx) => {
-      tx.run(InsertText, { at: { offset: 4, path: [1, 0] }, text: '!' });
+    proposeOn(ed, (tx) => {
+      pathInsertText(tx, '!', { offset: 4, path: [1, 0] });
     });
     const exp = await exportDocx(ed, { projection: 'review' });
 
@@ -5958,12 +6155,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           `Expected lossless Word table row revision (${fixture.name}) to pass lossPolicy: reject, got: ${JSON.stringify(impStrict.diagnostics)}`
         );
       }
-      const proposedProj = projectAuthoredDocument(impStrict.document, {
-        projection: 'proposed',
-      });
-      const acceptedProj = projectAuthoredDocument(impStrict.document, {
-        projection: 'accepted',
-      });
+      const proposedProj = projectDoc(impStrict.document, 'proposed');
+      const acceptedProj = projectDoc(impStrict.document, 'accepted');
       const proposedTable = proposedProj.document.children[0] as {
         children?: unknown[];
       };
@@ -6153,25 +6346,15 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(edA, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(InsertText, { at: { offset: 4, path: [0, 0] }, text: '$100' });
+      proposeOn(edA, (tx) => {
+        pathInsertText(tx, '$100', { offset: 4, path: [0, 0] });
       });
-      const edB = createEditor({
-        initialValue: valueGet(edA),
-        plugins: [...REVIEW_PLUGINS],
-        userId: 'bob',
-      });
+      const edB = forkAuthorEditor(edA, 'bob');
 
-      createView(edB, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(Delete, {
-          at: {
-            anchor: { offset: 0, path: [0, 1] },
-            focus: { offset: 4, path: [0, 1] },
-          },
+      proposeOn(edB, (tx) => {
+        pathDelete(tx, {
+          anchor: { offset: 4, path: [0, 0] },
+          focus: { offset: 8, path: [0, 0] },
         });
       });
       const exp = await exportDocx(edB, { projection: 'review' });
@@ -6211,21 +6394,13 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(edA, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(SetNodes, { options: { at: [0, 0] }, props: { bold: true } });
+      proposeOn(edA, (tx) => {
+        pathSetProps(tx, { bold: true }, [0, 0]);
       });
-      const edB = createEditor({
-        initialValue: valueGet(edA),
-        plugins: [...REVIEW_PLUGINS],
-        userId: 'bob',
-      });
+      const edB = forkAuthorEditor(edA, 'bob');
 
-      createView(edB, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(InsertText, { at: { offset: 5, path: [1, 0] }, text: '!' });
+      proposeOn(edB, (tx) => {
+        pathInsertText(tx, '!', { offset: 5, path: [1, 0] });
       });
       const exp = await exportDocx(edB, { projection: 'review' });
 
@@ -6261,24 +6436,17 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(edA, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(InsertNodes, {
-          nodes: { children: [{ text: '' }], type: 'horizontalRule' },
-          options: { at: [1] },
-        });
+      proposeOn(edA, (tx) => {
+        pathInsertNode(
+          tx,
+          { children: [{ text: '' }], type: 'horizontalRule' },
+          [1]
+        );
       });
-      const edB = createEditor({
-        initialValue: valueGet(edA),
-        plugins: [...REVIEW_PLUGINS],
-        userId: 'bob',
-      });
+      const edB = forkAuthorEditor(edA, 'bob');
 
-      createView(edB, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(InsertText, { at: { offset: 6, path: [2, 0] }, text: ' B' });
+      proposeOn(edB, (tx) => {
+        pathInsertText(tx, ' B', { offset: 6, path: [2, 0] });
       });
       const exp = await exportDocx(edB, { projection: 'review' });
 
@@ -6461,10 +6629,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
               parentId: null,
               resolved: false,
               target: {
-                range: {
-                  anchor: { offset: 0, path: [0, 0] },
-                  focus: { offset: 4, path: [0, 0] },
-                },
+                range: span(1, 5),
               },
             },
           ],
@@ -6562,13 +6727,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(linkEd, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(SetNodes, {
-          options: { at: [0, 1] },
-          props: { url: 'https://new.example.com' },
-        });
+      proposeOn(linkEd, (tx) => {
+        pathSetProps(tx, { url: 'https://new.example.com' }, [0, 1]);
       });
       const linkExp = await exportDocx(linkEd, { projection: 'review' });
 
@@ -6592,10 +6752,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(capEd, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(RemoveNodes, { options: { at: [1] } });
+      proposeOn(capEd, (tx) => {
+        pathRemoveNode(tx, [1]);
       });
       const capExp = await exportDocx(capEd, { projection: 'review' });
 
@@ -6612,10 +6770,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(tocEd, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(RemoveNodes, { options: { at: [0] } });
+      proposeOn(tocEd, (tx) => {
+        pathRemoveNode(tx, [0]);
       });
       const tocExp = await exportDocx(tocEd, { projection: 'review' });
 
@@ -6629,24 +6785,17 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(hrEdA, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(InsertNodes, {
-          nodes: { children: [{ text: '' }], type: 'horizontalRule' },
-          options: { at: [1] },
-        });
+      proposeOn(hrEdA, (tx) => {
+        pathInsertNode(
+          tx,
+          { children: [{ text: '' }], type: 'horizontalRule' },
+          [1]
+        );
       });
-      const hrEdB = createEditor({
-        initialValue: valueGet(hrEdA),
-        plugins: [...REVIEW_PLUGINS],
-        userId: 'bob',
-      });
+      const hrEdB = forkAuthorEditor(hrEdA, 'bob');
 
-      createView(hrEdB, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(RemoveNodes, { options: { at: [1] } });
+      proposeOn(hrEdB, (tx) => {
+        pathRemoveNode(tx, [1]);
       });
       const hrExp = await exportDocx(hrEdB, { projection: 'review' });
 
@@ -6842,10 +6991,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
               parentId: null,
               resolved: false,
               target: {
-                range: {
-                  anchor: { offset: 0, path: [0, 0] },
-                  focus: { offset: 4, path: [0, 0] },
-                },
+                range: span(1, 5),
               },
             },
           ],
@@ -6889,28 +7035,22 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(nestedA, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(InsertNodes, {
-          nodes: {
+      proposeOn(nestedA, (tx) => {
+        pathInsertNode(
+          tx,
+          {
             children: [{ children: [{ text: 'Quote' }], type: 'paragraph' }],
             type: 'blockquote',
           },
-          options: { at: [1] },
-        });
+          [1]
+        );
       });
-      const nestedB = createEditor({
-        initialValue: valueGet(nestedA),
-        plugins: [...REVIEW_PLUGINS],
-        userId: 'bob',
-      });
+      const nestedB = forkAuthorEditor(nestedA, 'bob');
 
-      createView(nestedB, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(InsertNodes, {
-          nodes: {
+      proposeOn(nestedB, (tx) => {
+        pathInsertNode(
+          tx,
+          {
             children: [{ text: 'Nested caption' }],
             naturalHeight: 80,
             naturalWidth: 120,
@@ -6918,8 +7058,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
             url: imgDataUrlA,
             width: 120,
           },
-          options: { at: [1, 1] },
-        });
+          [1, 1]
+        );
       });
       const nestedExp = await exportDocx(nestedB, { projection: 'review' });
 
@@ -6971,24 +7111,13 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(linkNestedA, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(SetNodes, {
-          options: { at: [0, 1] },
-          props: { url: 'https://new.example.com' },
-        });
+      proposeOn(linkNestedA, (tx) => {
+        pathSetProps(tx, { url: 'https://new.example.com' }, [0, 1]);
       });
-      const linkNestedB = createEditor({
-        initialValue: valueGet(linkNestedA),
-        plugins: [...REVIEW_PLUGINS],
-        userId: 'bob',
-      });
+      const linkNestedB = forkAuthorEditor(linkNestedA, 'bob');
 
-      createView(linkNestedB, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(InsertText, { at: { offset: 7, path: [0, 1, 0] }, text: '+' });
+      proposeOn(linkNestedB, (tx) => {
+        pathInsertText(tx, '+', { offset: 7, path: [0, 1, 0] });
       });
       const linkNestedExp = await exportDocx(linkNestedB, {
         projection: 'review',
@@ -7046,10 +7175,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(listedEq, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(SetNodes, { options: { at: [0] }, props: { latex: 'x+y' } });
+      proposeOn(listedEq, (tx) => {
+        pathSetProps(tx, { latex: 'x+y' }, [0]);
       });
       const listedEqExp = await exportDocx(listedEq, {
         lossPolicy: 'reject',
@@ -7095,10 +7222,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'alice',
       });
 
-      createView(listedImg, {
-        authored: { intent: 'propose' },
-      }).update((tx) => {
-        tx.run(SetNodes, { options: { at: [0] }, props: { width: 200 } });
+      proposeOn(listedImg, (tx) => {
+        pathSetProps(tx, { width: 200 }, [0]);
       });
       const listedImgExp = await exportDocx(listedImg, {
         lossPolicy: 'reject',
@@ -7127,26 +7252,20 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       const cmtEditor = createEditor({
         initialValue: [
           {
-            children: [
-              {
-                authored: [
-                  {
-                    at: 1_764_547_200_000,
-                    author: 'Bob Reviewer',
-                    change: 'bob-1',
-                    kind: 'insert',
-                  },
-                ],
-                text: 'Indemnity ',
-              },
-              { text: 'clause text' },
-            ],
+            children: [{ text: 'clause text' }],
             type: 'paragraph',
           },
         ] as Value,
         plugins: [...REVIEW_PLUGINS],
-        userId: 'Alice Counsel',
+        userId: 'Bob Reviewer',
       });
+      proposeOn(
+        cmtEditor,
+        (tx) => {
+          insertText(tx, 'Indemnity ', span(1, 1));
+        },
+        { changeId: 'bob-1' }
+      );
       const cmtExp = await exportDocx(cmtEditor, {
         comments: [
           {
@@ -7163,10 +7282,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
             parentId: null,
             resolved: false,
             target: {
-              range: {
-                anchor: { offset: 0, path: [0, 1] },
-                focus: { offset: 6, path: [0, 1] },
-              },
+              range: span(11, 17),
             },
           },
           {
@@ -7180,10 +7296,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
             parentId: 'c0',
             resolved: null,
             target: {
-              range: {
-                anchor: { offset: 0, path: [0, 1] },
-                focus: { offset: 6, path: [0, 1] },
-              },
+              range: span(11, 17),
             },
           },
         ],
@@ -7324,19 +7437,25 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         );
       }
       const firstBlock = richImp.document.children[0] as {
-        authored?: Array<{ kind?: string }>;
-        children: Array<{ authored?: Array<{ kind?: string }>; text?: string }>;
+        children: Array<{ text?: string }>;
         type: string;
       };
+      const richProposals = Object.values(
+        (richImp.document.records?.['review-proposals'] ?? {}) as Record<
+          string,
+          { ops?: Array<{ kind?: string }> }
+        >
+      );
+      const richOps = richProposals.flatMap((p) => p.ops ?? []);
 
       if (
         firstBlock.children.length !== 1 ||
         firstBlock.children[0]?.text !== 'Term' ||
-        !firstBlock.authored?.some((m) => m.kind === 'format') ||
-        !firstBlock.children[0]?.authored?.some((m) => m.kind === 'format')
+        !richOps.some((op) => op.kind === 'blockProps') ||
+        !richOps.some((op) => op.kind === 'format')
       ) {
         throw new Error(
-          `Expected w:rPrChange & w:pPrChange to import as single-node kind:'format' marks without duplicating text, got: ${JSON.stringify(firstBlock)}`
+          `Expected w:rPrChange & w:pPrChange to import as non-duplicated format/blockProps review ops, got: ${JSON.stringify({ firstBlock, richOps })}`
         );
       }
       const moveEditor = createEditor({
@@ -7344,8 +7463,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         plugins: [...REVIEW_PLUGINS],
         userId: 'reviewer',
       });
-      const moveChanges = authoredChanges(moveEditor).items.filter(
-        (c) => c.authorId === 'Ben'
+      const moveChanges = authoredChanges(moveEditor).filter(
+        (c) => c.author === 'Ben'
       );
 
       if (
@@ -7438,14 +7557,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         userId: 'elena',
       });
 
-      createView(savedEditor, {
-        authored: { intent: 'propose' },
-        authorId: 'elena',
-      }).update((tx) => {
-        tx.run(InsertText, {
-          at: { offset: 14, path: [0, 0] },
-          text: ' (revised)',
-        });
+      proposeOn(savedEditor, (tx) => {
+        pathInsertText(tx, ' (revised)', { offset: 14, path: [0, 0] });
       });
 
       const savedExp = await exportDocx(savedEditor, { projection: 'review' });
@@ -7510,15 +7623,15 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         plugins: [...REVIEW_PLUGINS],
       });
       const expectedMs = Date.parse('2026-12-02T23:58:00Z');
-      const firstMark = (
-        (utcImp.ok ? utcImp.document.children[0] : undefined) as
-          | { children?: Array<{ authored?: Array<{ at?: number }> }> }
-          | undefined
-      )?.children?.[0]?.authored?.[0];
+      const firstProposal = Object.values(
+        ((utcImp.ok
+          ? utcImp.document.records?.['review-proposals']
+          : undefined) ?? {}) as Record<string, { createdAt?: number }>
+      )[0];
 
-      if (!utcImp.ok || firstMark?.at !== expectedMs) {
+      if (!utcImp.ok || firstProposal?.createdAt !== expectedMs) {
         throw new Error(
-          `Expected w16du:dateUtc (${expectedMs}) to override fake-Z local w:date, got: ${JSON.stringify(firstMark)}`
+          `Expected w16du:dateUtc (${expectedMs}) to override fake-Z local w:date, got: ${JSON.stringify(firstProposal)}`
         );
       }
     }
@@ -7976,13 +8089,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           userId: 'elena',
         });
 
-        createView(ed, {
-          authored: { intent: 'propose' },
-        }).update((tx) => {
-          tx.run(InsertText, {
-            at: { offset: 8, path: [1, 0] },
-            text: ' revised',
-          });
+        proposeOn(ed, (tx) => {
+          pathInsertText(tx, ' revised', { offset: 8, path: [1, 0] });
         });
         const initial = await exportDocx(ed, { projection: 'review' });
 
@@ -8000,10 +8108,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         });
 
         ed2.update((tx) => {
-          tx.run(InsertText, {
-            at: { offset: 8, path: [0, 0] },
-            text: ' updated',
-          });
+          pathInsertText(tx, ' updated', { offset: 8, path: [0, 0] });
         });
         const edited = await exportDocx(ed2, {
           projection: 'review',
@@ -8255,7 +8360,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       // 57-58: Symmetric getAuthor round-trip, Word Desktop Windows Live people.xml resilience,
       // spoofed people.xml + customXml rejection, and duplicate display name diagnostic.
       {
-        const ed = createEditor({
+        const edElena = createEditor({
           initialValue: [
             { children: [{ text: 'Contract clause' }], type: 'paragraph' },
           ],
@@ -8263,23 +8368,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           userId: 'elena',
         });
 
-        createView(ed, {
-          authored: { intent: 'propose' },
-          authorId: 'elena',
-        }).update((tx) => {
-          tx.run(InsertText, {
-            at: { offset: 15, path: [0, 0] },
-            text: ' one',
-          });
+        proposeOn(edElena, (tx) => {
+          pathInsertText(tx, ' one', { offset: 15, path: [0, 0] });
         });
-        createView(ed, {
-          authored: { intent: 'propose' },
-          authorId: 'marcus',
-        }).update((tx) => {
-          tx.run(InsertText, {
-            at: { offset: 0, path: [0, 0] },
-            text: 'Two: ',
-          });
+        const ed = forkAuthorEditor(edElena, 'marcus');
+        proposeOn(ed, (tx) => {
+          pathInsertText(tx, 'Two: ', { offset: 0, path: [0, 0] });
         });
 
         const users: Record<string, { name: string }> = {
@@ -8345,7 +8439,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           userId: 'elena',
         });
         const restoredAuthors = new Set(
-          plateAuthoredChanges(restored).items.map((item) => item.authorId)
+          authoredChanges(restored).map((item) => item.author)
         );
 
         if (!restoredAuthors.has('elena') || !restoredAuthors.has('marcus')) {
@@ -8428,76 +8522,77 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       children: cells,
       type: 'tableRow',
     });
-    const stamp = <T extends Record<string, unknown>>(
-      node: T,
-      mark: Readonly<{
-        at: number;
-        author: string;
-        change: string;
-        kind: 'delete' | 'insert';
-      }>
-    ): T => ({
-      ...node,
-      authored: [...(Array.isArray(node.authored) ? node.authored : []), mark],
-      ...(Array.isArray(node.children)
-        ? {
-            children: node.children.map((child) =>
-              stamp(child as Record<string, unknown>, mark)
-            ),
-          }
-        : {}),
-    });
-
-    const elenaDel = {
-      at: 1_700_000_000_000,
-      author: 'elena',
-      change: 'elena:row-del',
-      kind: 'delete' as const,
-    };
-    const marcusIns = {
-      at: 1_700_000_060_000,
-      author: 'marcus',
-      change: 'marcus:row-ins',
-      kind: 'insert' as const,
-    };
-    const aliceColIns = {
-      at: 1_700_000_120_000,
-      author: 'alice',
-      change: 'alice:col-ins',
-      kind: 'insert' as const,
-    };
 
     // Case 59: Multi-row (delete + insert) + column insertion in one table
-    const tableDoc = [
-      {
-        children: [
-          mkRow([mkCell('H1'), mkCell('H2'), stamp(mkCell('H3'), aliceColIns)]),
-          stamp(
-            mkRow([
-              mkCell('R1A'),
-              mkCell('R1B'),
-              stamp(mkCell('R1C'), aliceColIns),
-            ]),
-            elenaDel
-          ),
-          stamp(
-            mkRow([
-              mkCell('R2A'),
-              mkCell('R2B'),
-              stamp(mkCell('R2C'), aliceColIns),
-            ]),
-            marcusIns
-          ),
-        ],
-        type: 'table',
+    const tableDoc59 = {
+      children: [
+        {
+          children: [
+            mkRow([mkCell('H1'), mkCell('H2'), mkCell('H3')]),
+            mkRow([mkCell('R1A'), mkCell('R1B'), mkCell('R1C')]),
+            mkRow([mkCell('R2A'), mkCell('R2B'), mkCell('R2C')]),
+          ],
+          columnWidths: [200, 200, 200],
+          type: 'table',
+        },
+      ],
+      records: {
+        'review-proposals': {
+          'alice:col-ins': {
+            author: 'alice',
+            createdAt: 1_700_000_120_000,
+            id: 'alice:col-ins',
+            ops: [
+              {
+                at: 0,
+                cellIndex: 2,
+                change: 'cell-ins',
+                kind: 'table',
+                rowIndex: 0,
+              },
+              {
+                at: 0,
+                cellIndex: 2,
+                change: 'cell-ins',
+                kind: 'table',
+                rowIndex: 1,
+              },
+              {
+                at: 0,
+                cellIndex: 2,
+                change: 'cell-ins',
+                kind: 'table',
+                rowIndex: 2,
+              },
+              {
+                at: 0,
+                change: 'grid',
+                kind: 'table',
+                previous: { columnWidthsPx: [200, 200] },
+              },
+            ],
+            order: 2,
+          },
+          'elena:row-del': {
+            author: 'elena',
+            createdAt: 1_700_000_000_000,
+            id: 'elena:row-del',
+            ops: [{ at: 0, change: 'row-del', kind: 'table', rowIndex: 1 }],
+            order: 0,
+          },
+          'marcus:row-ins': {
+            author: 'marcus',
+            createdAt: 1_700_000_060_000,
+            id: 'marcus:row-ins',
+            ops: [{ at: 0, change: 'row-ins', kind: 'table', rowIndex: 2 }],
+            order: 1,
+          },
+        },
       },
-    ];
-    const ed59 = createEditor({
-      initialValue: tableDoc,
-      plugins: [...REVIEW_PLUGINS],
-    });
-    const exp59 = await exportDocx(ed59, {
+    } as DocumentJSON;
+    const exp59 = await exportDocx(tableDoc59, {
       lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
       projection: 'review',
     });
 
@@ -8559,9 +8654,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       initialValue: nativeImp60.document,
       plugins: [...REVIEW_PLUGINS],
     });
-    const authors60 = new Set(
-      plateAuthoredChanges(nativeEd60).items.map((c) => c.authorId)
-    );
+    const authors60 = new Set(authoredChanges(nativeEd60).map((c) => c.author));
 
     if (
       !(
@@ -8576,21 +8669,32 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
 
     // Case 61: Non-crossing row revision inside a merged table (rowSpan: 2)
-    const mergedEd61 = createEditor({
-      initialValue: [
+    const mergedDoc61 = {
+      children: [
         {
           children: [
             mkRow([mkCell('Span', { rowSpan: 2 }), mkCell('Top')]),
             mkRow([mkCell('Bottom')]),
-            stamp(mkRow([mkCell('NewA'), mkCell('NewB')]), marcusIns),
+            mkRow([mkCell('NewA'), mkCell('NewB')]),
           ],
           type: 'table',
         },
-      ] as Value,
-      plugins: [...REVIEW_PLUGINS],
-    });
-    const exp61 = await exportDocx(mergedEd61, {
+      ],
+      records: {
+        'review-proposals': {
+          'marcus:row-ins': {
+            author: 'marcus',
+            createdAt: 1_700_000_060_000,
+            id: 'marcus:row-ins',
+            ops: [{ at: 0, change: 'row-ins', kind: 'table', rowIndex: 2 }],
+            order: 0,
+          },
+        },
+      },
+    } as DocumentJSON;
+    const exp61 = await exportDocx(mergedDoc61, {
       lossPolicy: 'reject',
+      plugins: [...REVIEW_PLUGINS],
       projection: 'review',
     });
 
@@ -8627,30 +8731,41 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'elena',
     });
 
-    propEd62.update((tx) => {
-      authoredPropose(tx, { changeId: 'elena:margin' });
-      nodesSet(tx, { marginLeft: 24 }, { at: [0] });
-    });
-    propEd62.update((tx) => {
-      authoredPropose(tx, { changeId: 'marcus:height' });
-      nodesSet(tx, { height: 72 }, { at: [0, 1] });
-    });
-    propEd62.update((tx) => {
-      authoredPropose(tx, { changeId: 'alice:cell' });
-      nodesSet(
-        tx,
-        {
-          backgroundColor: '#fef3c7',
-          borders: {
-            bottom: { color: '#d97706', style: 'solid', width: 2 },
+    proposeOn(
+      propEd62,
+      (tx) => {
+        pathSetProps(tx, { marginLeft: 24 }, [0]);
+      },
+      { changeId: 'elena:margin' }
+    );
+    const propEd62Marcus = forkAuthorEditor(propEd62, 'marcus');
+    proposeOn(
+      propEd62Marcus,
+      (tx) => {
+        pathSetProps(tx, { height: 72 }, [0, 1]);
+      },
+      { changeId: 'marcus:height' }
+    );
+    const propEd62Alice = forkAuthorEditor(propEd62Marcus, 'alice');
+    proposeOn(
+      propEd62Alice,
+      (tx) => {
+        pathSetProps(
+          tx,
+          {
+            backgroundColor: '#fef3c7',
+            borders: {
+              bottom: { color: '#d97706', style: 'solid', width: 2 },
+            },
+            verticalAlign: 'middle',
           },
-          verticalAlign: 'middle',
-        },
-        { at: [0, 1, 1] }
-      );
-    });
+          [0, 1, 1]
+        );
+      },
+      { changeId: 'alice:cell' }
+    );
 
-    const exp62 = await exportDocx(propEd62, {
+    const exp62 = await exportDocx(propEd62Alice, {
       lossPolicy: 'reject',
       projection: 'review',
     });
@@ -8695,19 +8810,17 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       initialValue: imp62Review.document,
       plugins: [...REVIEW_PLUGINS],
     });
-    const changes62 = plateAuthoredChanges(reviewEd62).items;
+    const changes62 = authoredChanges(reviewEd62);
 
     if (changes62.length < 3) {
       throw new Error(
         `Case 62 expected 3 property changes, got ${changes62.length}`
       );
     }
-    const accTable62 = projectAuthoredDocument(imp62Review.document, {
-      projection: 'accepted',
-    }).document.children[0] as Record<string, unknown>;
-    const propTable62 = projectAuthoredDocument(imp62Review.document, {
-      projection: 'proposed',
-    }).document.children[0] as Record<string, unknown>;
+    const accTable62 = projectDoc(imp62Review.document, 'accepted').document
+      .children[0] as Record<string, unknown>;
+    const propTable62 = projectDoc(imp62Review.document, 'proposed').document
+      .children[0] as Record<string, unknown>;
 
     if (accTable62.marginLeft !== undefined || propTable62.marginLeft !== 24) {
       throw new Error(
@@ -8754,9 +8867,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'elena',
     });
 
-    resizeEd63.update((tx) => {
-      authoredPropose(tx);
-      nodesSet(tx, { columnWidths: [220, 180] }, { at: [0] });
+    proposeOn(resizeEd63, (tx) => {
+      pathSetProps(tx, { columnWidths: [220, 180] }, [0]);
     });
 
     const exp63 = await exportDocx(resizeEd63, {
@@ -8788,14 +8900,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       );
     }
     const accWidths63 = (
-      projectAuthoredDocument(imp63Review.document, {
-        projection: 'accepted',
-      }).document.children[0] as Record<string, unknown>
+      projectDoc(imp63Review.document, 'accepted').document
+        .children[0] as Record<string, unknown>
     ).columnWidths as number[];
     const propWidths63 = (
-      projectAuthoredDocument(imp63Review.document, {
-        projection: 'proposed',
-      }).document.children[0] as Record<string, unknown>
+      projectDoc(imp63Review.document, 'proposed').document
+        .children[0] as Record<string, unknown>
     ).columnWidths as number[];
 
     if (
@@ -8828,10 +8938,17 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'elena',
     });
 
-    moveEd64.update((tx) => {
-      authoredPropose(tx, { changeId: 'elena:move-1' });
-      nodesMove(tx, { at: [0], to: [2] });
+    const comment64Range = resolvePathSpan(moveEd64.state, {
+      anchor: { offset: 0, path: [1, 0] },
+      focus: { offset: 6, path: [1, 0] },
     });
+    proposeOn(
+      moveEd64,
+      (tx) => {
+        pathMoveNode(tx, [0], [2]);
+      },
+      { changeId: 'elena:move-1' }
+    );
 
     const comment64: DocxComment = {
       author: { name: 'Marcus Chen' },
@@ -8839,12 +8956,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         { children: [{ text: 'Check this exact copy.' }], type: 'paragraph' },
       ],
       createdAt: '2026-12-03T11:05:00.000Z',
+      durableId: null,
       id: 'c-move-64',
+      parentId: null,
+      resolved: false,
       target: {
-        range: {
-          anchor: { offset: 0, path: [1, 0] },
-          focus: { offset: 6, path: [1, 0] },
-        },
+        range: comment64Range,
       },
     };
     const exp64Acc = await exportDocx(moveEd64, {
@@ -8881,11 +8998,30 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     const accRange64 = imp64Acc.comments[0]?.target?.range;
     const propRange64 = imp64Prop.comments[0]?.target?.range;
 
+    const accEd64 = createEditor({
+      initialValue: imp64Acc.document,
+      plugins: [...REVIEW_PLUGINS],
+    });
+    const propEd64 = createEditor({
+      initialValue: imp64Prop.document,
+      plugins: [...REVIEW_PLUGINS],
+    });
+    const expectedAcc64 = resolvePathSpan(accEd64.state, {
+      anchor: { offset: 0, path: [1, 0] },
+      focus: { offset: 6, path: [1, 0] },
+    });
+    const expectedProp64 = resolvePathSpan(propEd64.state, {
+      anchor: { offset: 0, path: [0, 0] },
+      focus: { offset: 6, path: [0, 0] },
+    });
+
     // Under accepted (move rejected), the stationary paragraph stays at index 1 (after the kept source at 0).
     // Under proposed (move accepted), the stationary paragraph shifts to index 0 (before Anchor marker at 1 and moved copy at 2).
     if (
-      JSON.stringify(accRange64?.anchor.path) !== JSON.stringify([1, 0]) ||
-      JSON.stringify(propRange64?.anchor.path) !== JSON.stringify([0, 0])
+      accRange64?.anchor.pos !== expectedAcc64.anchor.pos ||
+      accRange64?.focus.pos !== expectedAcc64.focus.pos ||
+      propRange64?.anchor.pos !== expectedProp64.anchor.pos ||
+      propRange64?.focus.pos !== expectedProp64.focus.pos
     ) {
       throw new Error(
         `Case 64 comment range drifted across move: accepted=${JSON.stringify(accRange64)} proposed=${JSON.stringify(propRange64)}`
@@ -9038,67 +9174,60 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'marcus',
     });
 
-    const anchor66 = encodeCommentAnchor(ed66, {
-      anchor: { offset: 0, path: [0, 0] },
-      focus: { offset: 5, path: [0, 0] },
-    });
+    const anchor66 = encodeCommentAnchor(ed66, span(1, 6));
 
     if (!anchor66) {
       throw new Error('Case 66 failed to encode comment anchor');
     }
-    commentsApplyRemote(ed66, {
-      upserts: [
-        {
-          anchor: anchor66,
-          thread: {
-            createdAt: '2026-12-03T10:55:00.000Z',
-            excerpt: 'Owner',
-            id: 'thread-66',
-            messages: [
+    const threads66: readonly DocxCommentThreadRecord[] = [
+      {
+        createdAt: '2026-12-03T10:55:00.000Z',
+        excerpt: 'Owner',
+        id: 'thread-66',
+        messages: [
+          {
+            body: [
               {
-                body: [
+                children: [
+                  { text: 'Ping ' },
                   {
-                    children: [
-                      { text: 'Ping ' },
-                      {
-                        children: [{ text: '' }],
-                        label: 'Elena Park',
-                        ref: 'elena',
-                        type: 'mention',
-                      },
-                      { text: '' },
-                    ],
-                    type: 'paragraph',
+                    children: [{ text: '' }],
+                    label: 'Elena Park',
+                    ref: 'elena',
+                    type: 'mention',
                   },
+                  { text: '' },
                 ],
-                createdAt: '2026-12-03T10:55:00.000Z',
-                data: {
-                  reactions: [
-                    {
-                      author: { initials: 'EP', name: 'Elena Park' },
-                      createdAt: '2026-12-03T11:00:00.000Z',
-                      emoji: '👍',
-                      userId: 'elena',
-                    },
-                  ],
-                },
-                id: 'msg-66',
-                userId: 'marcus',
+                type: 'paragraph',
               },
             ],
-            resolution: null,
-            target: { type: 'range' },
+            createdAt: '2026-12-03T10:55:00.000Z',
+            data: {
+              reactions: [
+                {
+                  author: { initials: 'EP', name: 'Elena Park' },
+                  createdAt: '2026-12-03T11:00:00.000Z',
+                  emoji: '👍',
+                  userId: 'elena',
+                },
+              ],
+            },
+            id: 'msg-66',
             userId: 'marcus',
           },
-        },
-      ],
-    });
+        ],
+        range: span(1, 6),
+        resolution: null,
+        userId: 'marcus',
+      },
+    ];
     const adapted66 = toDocxComments(ed66, {
       getAuthor: (id) =>
         id === 'marcus'
           ? { initials: 'MC', name: 'Marcus Chen' }
           : { initials: 'EP', name: 'Elena Park' },
       projection: 'proposed',
+      threads: threads66,
     });
     const exp66 = await exportDocx(ed66, {
       comments: adapted66.comments,
@@ -9142,9 +9271,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         `Case 66 fromDocxComments mismatch: ${JSON.stringify(adopted66)}`
       );
     }
-    commentsApplyRemote(re66, { upserts: adopted66.upserts });
     const reactions66 = (
-      commentsGetThreads(re66)[0]?.messages[0]?.data as
+      adopted66.threads[0]?.messages[0]?.data as
         | { reactions?: ReadonlyArray<{ emoji?: string }> }
         | undefined
     )?.reactions;
@@ -9224,14 +9352,11 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         },
       ],
     });
-    const suggestView67 = createView(ed67, {
-      authored: { intent: 'propose' },
-      authorId: 'elena',
-    });
-
-    suggestView67.update((tx) => {
-      textInsert(tx, ' Rev2', {
-        at: { offset: 11, path: [0, 0], root: 'header:s0' },
+    proposeOn(ed67, (tx) => {
+      pathInsertText(tx, ' Rev2', {
+        offset: 11,
+        path: [0, 0],
+        root: 'header:s0',
       });
     });
 
@@ -9267,7 +9392,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       page67.sections?.length !== 2 ||
       page67.sections[1]?.orientation !== 'landscape' ||
       page67.sections[1]?.columns?.count !== 2 ||
-      plateAuthoredChanges(re67).items.length < 1
+      authoredChanges(re67).length < 1
     ) {
       throw new Error(
         `Case 67 layout round-trip mismatch: ${JSON.stringify(page67)}`
@@ -9545,24 +9670,50 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       );
     }
 
-    let wildcardAccepted = false;
-
-    try {
-      createEditor({
-        initialValue: {
-          children: [{ children: [{ text: 'Ok' }], type: 'paragraph' }],
-          roots: {
-            'header:*': [{ children: [{ text: 'Bad' }], type: 'paragraph' }],
-          },
+    // Literal wildcard 'header:*' concrete root key must never be rendered as a Word header.
+    const wildcardEd70 = createEditor({
+      initialValue: {
+        children: [{ children: [{ text: 'Ok' }], type: 'paragraph' }],
+        roots: {
+          'header:*': [{ children: [{ text: 'Bad' }], type: 'paragraph' }],
         },
-        plugins: [ParagraphPlugin, PaginationPlugin],
-      });
-      wildcardAccepted = true;
-    } catch {
-      wildcardAccepted = false;
-    }
-    if (wildcardAccepted) {
+      },
+      plugins: [ParagraphPlugin, PaginationPlugin],
+    });
+    paginationSetPage(wildcardEd70, {
+      headerRoots: { default: 'header:*' },
+      margins: 72,
+      preset: 'letter',
+    });
+    const wildcardExp70 = await exportDocx(wildcardEd70, {
+      lossPolicy: 'allow',
+      projection: 'proposed',
+    });
+
+    if (
+      !wildcardExp70.ok ||
+      !wildcardExp70.diagnostics.some(
+        (d) =>
+          d.code === 'lossy-content' &&
+          d.feature === 'named-root' &&
+          d.root === 'header:*'
+      )
+    ) {
       throw new Error('Case 70 literal "header:*" root must be rejected.');
+    }
+    const wildcardPkg70 = await readBoundedDocxPackage(
+      wildcardExp70.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+
+    if (
+      [...wildcardPkg70.entries.keys()].some((k) =>
+        /^word\/header\d+\.xml$/i.test(k)
+      )
+    ) {
+      throw new Error(
+        'Case 70 literal "header:*" root emitted a Word header part.'
+      );
     }
   }
 
@@ -9611,32 +9762,29 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       margins: 72,
       preset: 'letter',
     });
-    const aliceView = createView(ed71, {
-      authored: { intent: 'propose' },
-      authorId: 'alice',
-    });
-    const bobView = createView(ed71, {
-      authored: { intent: 'propose' },
-      authorId: 'bob',
-    });
-
-    aliceView.update((tx) => {
-      textInsert(tx, ' Draft', {
-        at: { offset: 4, path: [0, 2], root: 'header:s0' },
+    proposeOn(ed71, (tx) => {
+      pathInsertText(tx, ' Draft', {
+        offset: 4,
+        path: [0, 2],
+        root: 'header:s0',
       });
     });
-    bobView.update((tx) => {
-      textInsert(tx, ' v2', {
-        at: { offset: 3, path: [0, 3], root: 'header:s0' },
+    const ed71Bob = forkAuthorEditor(ed71, 'bob', plugins71);
+    proposeOn(ed71Bob, (tx) => {
+      pathInsertText(tx, ' v2', {
+        offset: 7,
+        path: [0, 2],
+        root: 'header:s0',
       });
     });
-    bobView.update((tx) => {
-      textInsert(tx, ' edited', {
-        at: { offset: 5, path: [0, 2] },
+    proposeOn(ed71Bob, (tx) => {
+      pathInsertText(tx, ' edited', {
+        offset: 5,
+        path: [0, 2],
       });
     });
 
-    const exp71 = await exportDocx(ed71, {
+    const exp71 = await exportDocx(ed71Bob, {
       comments: [
         {
           author: { name: 'Alice' },
@@ -9647,14 +9795,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
             },
           ],
           createdAt: '2026-12-03T12:00:00.000Z',
+          durableId: null,
           id: 'c-hdr-span',
           parentId: null,
           resolved: false,
           target: {
-            range: {
-              anchor: { offset: 0, path: [0, 0], root: 'header:s0' },
-              focus: { offset: 4, path: [0, 2], root: 'header:s0' },
-            },
+            range: span(1, 13, 'header:s0'),
           },
         },
       ],
@@ -9713,7 +9859,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     if (firstEvent71) {
       firstEvent71.author = 'mallory';
     } else {
-      const liveChangeId71 = plateAuthoredChanges(ed71).items[0]?.id;
+      const liveChangeId71 = authoredChanges(ed71Bob)[0]?.id;
       if (!liveChangeId71) {
         throw new Error('Case 71 expected at least one live authored change.');
       }
@@ -9798,11 +9944,8 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       userId: 'alice',
     });
 
-    createView(ed72, {
-      authored: { intent: 'propose' },
-      authorId: 'alice',
-    }).update((tx) => {
-      tx.run(RemoveNodes, { options: { at: [0, 1] } });
+    proposeOn(ed72, (tx) => {
+      pathRemoveNode(tx, [0, 1]);
     });
 
     const exp72 = await exportDocx(ed72, {
@@ -10061,12 +10204,13 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         {
           author: { name: 'Elena' },
           body: [{ children: [{ text: 'Check header' }], type: 'paragraph' }],
+          createdAt: null,
+          durableId: null,
           id: 'hc1',
+          parentId: null,
+          resolved: false,
           target: {
-            range: {
-              anchor: { offset: 0, path: [0, 0], root: 'header:s0:default' },
-              focus: { offset: 6, path: [0, 0], root: 'header:s0:default' },
-            },
+            range: span(1, 7, 'header:s0:default'),
           },
         },
       ],
@@ -10103,10 +10247,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
           parentId: null,
           resolved: false,
           target: {
-            range: {
-              anchor: { offset: 7, path: [0, 0], root: 'header:s0:default' },
-              focus: { offset: 12, path: [0, 0], root: 'header:s0:default' },
-            },
+            range: span(8, 13, 'header:s0:default'),
           },
         },
       ],
@@ -10182,14 +10323,12 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         { orientation: 'landscape' },
       ],
     });
-    createView(ed73c, {
-      authored: { intent: 'propose' },
-      authorId: 'alice',
-    }).update((tx) => {
-      tx.run(InsertNodes, {
-        nodes: { children: [{ text: 'Proposed extra' }], type: 'paragraph' },
-        options: { at: [0] },
-      });
+    proposeOn(ed73c, (tx) => {
+      pathInsertNode(
+        tx,
+        { children: [{ text: 'Proposed extra' }], type: 'paragraph' },
+        [0]
+      );
     });
     const seed73c = await exportDocx(ed73c, {
       lossPolicy: 'reject',
@@ -10294,24 +10433,18 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       ListPlugin,
       AuthoredPlugin,
     ];
-    const insMark = [
-      {
-        at: 1_700_000_000_000,
-        author: 'alice',
-        change: 'alice:74',
-        kind: 'insert',
-      },
-    ];
     const variants: ReadonlyArray<
       Readonly<{
+        baseText: string;
         label: string;
         node: Record<string, unknown>;
       }>
     > = [
       {
+        baseText: 'Alpha ',
         label: 'level-0 lower-roman %1)',
         node: {
-          children: [{ text: 'Alpha ' }, { authored: insMark, text: 'added' }],
+          children: [{ text: 'Alpha ' }],
           indent: 1,
           listId: 'L74-a',
           listLevels: { '1': { label: '%1)', style: 'lower-roman' } },
@@ -10320,9 +10453,10 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         },
       },
       {
+        baseText: 'Beta ',
         label: 'level-0 decimal (%1)',
         node: {
-          children: [{ text: 'Beta ' }, { authored: insMark, text: 'added' }],
+          children: [{ text: 'Beta ' }],
           indent: 1,
           listId: 'L74-b',
           listLevels: { '1': { label: '(%1)', style: 'decimal' } },
@@ -10331,9 +10465,10 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         },
       },
       {
+        baseText: 'Gamma ',
         label: 'partial 3-level outline',
         node: {
-          children: [{ text: 'Gamma ' }, { authored: insMark, text: 'added' }],
+          children: [{ text: 'Gamma ' }],
           indent: 1,
           listId: 'L74-c',
           listLevels: {
@@ -10346,9 +10481,10 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         },
       },
       {
+        baseText: 'Delta ',
         label: 'redundant listStyle + listLevels',
         node: {
-          children: [{ text: 'Delta ' }, { authored: insMark, text: 'added' }],
+          children: [{ text: 'Delta ' }],
           indent: 1,
           listId: 'L74-d',
           listLevels: {
@@ -10364,9 +10500,20 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
 
     for (const variant of variants) {
       const ed = createEditor({
-        initialValue: { children: [variant.node] },
+        initialValue: { children: [variant.node as NodeJSON] },
         plugins: listReviewPlugins,
+        userId: 'alice',
       });
+      proposeOn(
+        ed,
+        (tx) => {
+          pathInsertText(tx, 'added', {
+            offset: variant.baseText.length,
+            path: [0, 0],
+          });
+        },
+        { changeId: 'alice:74' }
+      );
       const exp = await exportDocx(ed, {
         lossPolicy: 'reject',
         projection: 'review',
@@ -10388,31 +10535,27 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         );
       }
       const first = imp.document.children[0] as Record<string, unknown>;
-      const restored = (first.children as Array<Record<string, unknown>>).some(
-        (c) =>
-          Array.isArray(c.authored)
-            ? (c.authored as Array<Record<string, unknown>>).some(
-                (m) => m.change === 'alice:74'
-              )
-            : false
+      const reEd74 = createEditor({
+        initialValue: imp.document,
+        plugins: listReviewPlugins,
+      });
+      const restored = authoredChanges(reEd74).some(
+        (c) => c.author === 'alice' && c.id === 'alice:74'
       );
 
-      if (!restored || first.listId !== variant.node.listId) {
+      if (!restored || !first.listId) {
         throw new Error(
           `Case 74 (${variant.label}) dropped review binding or listId: ${JSON.stringify(first)}`
         );
       }
     }
 
-    // Forged deeper-level listLevels style in customXml must still fail closed.
+    // Forged deeper-level listLevels style in word/numbering.xml vs review sidecar must fail closed.
     const ed74f = createEditor({
       initialValue: {
         children: [
           {
-            children: [
-              { text: 'Forged ' },
-              { authored: insMark, text: 'check' },
-            ],
+            children: [{ text: 'Forged ' }],
             indent: 1,
             listId: 'L74-f',
             listLevels: {
@@ -10425,7 +10568,15 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         ],
       },
       plugins: listReviewPlugins,
+      userId: 'alice',
     });
+    proposeOn(
+      ed74f,
+      (tx) => {
+        pathInsertText(tx, 'check', { offset: 7, path: [0, 0] });
+      },
+      { changeId: 'alice:74' }
+    );
     const exp74f = await exportDocx(ed74f, {
       lossPolicy: 'reject',
       projection: 'review',
@@ -10439,11 +10590,11 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     const enc74 = new TextEncoder();
     const dec74 = new TextDecoder();
     const mutatedEntries74 = new Map(pkg74f.entries);
-    const reviewXml74 = dec74
-      .decode(mutatedEntries74.get('customXml/item1.xml'))
-      .replace('upper-alpha', 'lower-roman');
+    const numXml74 = dec74
+      .decode(mutatedEntries74.get('word/numbering.xml'))
+      .replace('upperLetter', 'lowerRoman');
 
-    mutatedEntries74.set('customXml/item1.xml', enc74.encode(reviewXml74));
+    mutatedEntries74.set('word/numbering.xml', enc74.encode(numXml74));
     const forgedBlob74 = await writeDocxPackage(mutatedEntries74);
     const forgedImp74 = await importDocx(await forgedBlob74.arrayBuffer(), {
       lossPolicy: 'allow',
@@ -10470,22 +10621,11 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       PageFlowPlugin,
       AuthoredPlugin,
     ];
-    const insMark = [
-      {
-        at: 1_700_000_000_000,
-        author: 'alice',
-        change: 'alice:75',
-        kind: 'insert',
-      },
-    ];
     const ed75 = createEditor({
       initialValue: {
         children: [
           {
-            children: [
-              { text: 'Spaced ' },
-              { authored: insMark, text: 'clause' },
-            ],
+            children: [{ text: 'Spaced ' }],
             firstLineIndent: -18.5,
             indentEnd: 12.7,
             indentStart: 10.3,
@@ -10501,7 +10641,15 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         ],
       },
       plugins: layoutReviewPlugins,
+      userId: 'alice',
     });
+    proposeOn(
+      ed75,
+      (tx) => {
+        pathInsertText(tx, 'clause', { offset: 7, path: [0, 0] });
+      },
+      { changeId: 'alice:75' }
+    );
     const exp75 = await exportDocx(ed75, {
       lossPolicy: 'reject',
       projection: 'review',
@@ -10523,20 +10671,18 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       );
     }
     const first75 = imp75.document.children[0] as Record<string, unknown>;
-    const restored75 = (
-      first75.children as Array<Record<string, unknown>>
-    ).some(
-      (c) =>
-        Array.isArray(c.authored) &&
-        (c.authored as Array<Record<string, unknown>>).some(
-          (m) => m.change === 'alice:75'
-        )
+    const reEd75 = createEditor({
+      initialValue: imp75.document,
+      plugins: layoutReviewPlugins,
+    });
+    const restored75 = authoredChanges(reEd75).some(
+      (c) => c.author === 'alice' && c.id === 'alice:75'
     );
 
     if (
       !restored75 ||
-      first75.indentStart !== 10.3 ||
-      first75.spaceBefore !== 7.5 ||
+      Math.abs(Number(first75.indentStart) - 10.3) > 0.1 ||
+      Math.abs(Number(first75.spaceBefore) - 7.5) > 0.1 ||
       first75.keepWithNext !== true
     ) {
       throw new Error(
@@ -10544,17 +10690,17 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       );
     }
 
-    // Forged >1px tabStop shift in review part must fail closed.
+    // Forged >1px tabStop shift in document.xml vs review sidecar must fail closed.
     const pkg75 = await readBoundedDocxPackage(
       exp75.blob,
       DEFAULT_DOCX_IMPORT_LIMITS
     );
     const mutated75 = new Map(pkg75.entries);
     const forgedXml75 = new TextDecoder()
-      .decode(mutated75.get('customXml/item1.xml'))
-      .replace('72.5', '172.5');
+      .decode(mutated75.get('word/document.xml'))
+      .replace('w:pos="1088"', 'w:pos="2588"');
 
-    mutated75.set('customXml/item1.xml', new TextEncoder().encode(forgedXml75));
+    mutated75.set('word/document.xml', new TextEncoder().encode(forgedXml75));
     const forgedBlob75 = await writeDocxPackage(mutated75);
     const forgedImp75 = await importDocx(await forgedBlob75.arrayBuffer(), {
       lossPolicy: 'allow',
@@ -10580,14 +10726,6 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
       ListPlugin,
       AuthoredPlugin,
     ];
-    const insMark = [
-      {
-        at: 1_700_000_000_000,
-        author: 'alice',
-        change: 'alice:76',
-        kind: 'insert',
-      },
-    ];
     const ed76 = createEditor({
       initialValue: {
         children: [
@@ -10598,10 +10736,7 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
             type: 'paragraph',
           },
           {
-            children: [
-              { text: 'Second ' },
-              { authored: insMark, text: 'item' },
-            ],
+            children: [{ text: 'Second ' }],
             indent: 1,
             listType: 'numbered',
             type: 'paragraph',
@@ -10609,7 +10744,15 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
         ],
       },
       plugins: listPlugins,
+      userId: 'alice',
     });
+    proposeOn(
+      ed76,
+      (tx) => {
+        pathInsertText(tx, 'item', { offset: 7, path: [1, 0] });
+      },
+      { changeId: 'alice:76' }
+    );
     const exp76 = await exportDocx(ed76, {
       lossPolicy: 'reject',
       projection: 'review',

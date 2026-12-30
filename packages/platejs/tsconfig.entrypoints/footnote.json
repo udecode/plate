@@ -12,7 +12,6 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/footnote.tsbuildinfo"
   },
   "exclude": [
-    "../src/features/footnote/react/FootnotePlugin.spec.*",
     "../src/features/footnote/react/index.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
@@ -27,9 +26,6 @@
     },
     {
       "path": "./html-engine.json"
-    },
-    {
-      "path": "./labs-lens.json"
     },
     {
       "path": "./pagination-core.json"

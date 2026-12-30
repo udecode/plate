@@ -1,17 +1,11 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  focusEditor,
-  pointsEnd,
-  pointsStart,
-  rangeIsCollapsed,
-  selectionGet,
-  settleInput,
-} from 'platejs';
-import { isComposingKeyEvent } from 'platejs/dom';
+import { getPluginStore, hasEdits, isCollapsed, selectionOf } from 'platejs';
+import { focusEditor, isComposingKeyEvent } from 'platejs/dom';
 import {
   PROMPT_EDITOR_RECEIVE_TAG,
+  PromptEditorPlugin,
   promptEditorJumpSlot,
   promptEditorMessage,
   promptEditorSetMessage,
@@ -83,18 +77,50 @@ export function PromptEditor(props: PromptEditorProps) {
     usePromptEditorController(props);
 
   const editableRef = React.useRef<HTMLDivElement>(null);
+  const [editableHost, setEditableHost] = React.useState<HTMLDivElement | null>(
+    null
+  );
   const autoFocusOnMount = React.useRef(Boolean(autoFocus && !disabled));
   const [dragOver, setDragOver] = React.useState(false);
   const rawPasteUntilRef = React.useRef(0);
+  const onPasteRef = React.useRef(onPaste);
+  const onFilesRef = React.useRef(onFiles);
+  React.useLayoutEffect(() => {
+    onPasteRef.current = onPaste;
+    onFilesRef.current = onFiles;
+  });
 
   React.useEffect(() => {
     if (autoFocusOnMount.current) focusEditor(editor);
   }, [editor]);
 
   React.useEffect(() => {
+    const promptStore = getPluginStore(editor, PromptEditorPlugin);
+    const submitForm = () => {
+      const form = editableRef.current?.closest('form');
+      if (!form?.elements) return false;
+      const send = Array.from(form.elements).find(
+        (control): control is HTMLButtonElement | HTMLInputElement => {
+          const tag = control?.tagName?.toUpperCase();
+          return (
+            (tag === 'BUTTON' || tag === 'INPUT') &&
+            (control as HTMLButtonElement | HTMLInputElement).type === 'submit'
+          );
+        }
+      );
+      if (!send || send.disabled) return false;
+      send.click();
+      return true;
+    };
+    promptStore.set({ onSubmit: submitForm });
+
     const form = editableRef.current?.closest('form');
 
-    if (!form) return undefined;
+    if (!form) {
+      return () => {
+        promptStore.set({ onSubmit: null });
+      };
+    }
 
     const view = form.ownerDocument.defaultView;
     const onFormData = (event: FormDataEvent) => {
@@ -102,12 +128,9 @@ export function PromptEditor(props: PromptEditorProps) {
     };
     const onReset = (event: Event) => {
       if (event.target !== form || event.defaultPrevented) return;
-      editor.update({ history: 'skip' }, (tx) =>
-        promptEditorSetMessage(tx, '')
-      );
+      editor.update((tx) => promptEditorSetMessage(tx, ''), { save: false });
     };
     const onSubmit = () => {
-      settleInput(editor);
       flushSync(() => reportRef.current());
     };
 
@@ -116,24 +139,93 @@ export function PromptEditor(props: PromptEditorProps) {
     view?.addEventListener('reset', onReset);
 
     return () => {
+      promptStore.set({ onSubmit: null });
       form.removeEventListener('formdata', onFormData);
       form.removeEventListener('submit', onSubmit, true);
       view?.removeEventListener('reset', onReset);
     };
   }, [editor, name, reportRef]);
 
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (
+          hasEdits(receipt) &&
+          !receipt.change.tags.includes(PROMPT_EDITOR_RECEIVE_TAG)
+        ) {
+          report();
+        }
+      }),
+    [editor, report]
+  );
+
+  // Run paste before Plate's native bubble listener so caller `onPaste` and
+  // `onFiles` can claim or veto a paste before the editor inserts plain text.
+  React.useEffect(() => {
+    if (!editableHost) return undefined;
+
+    const handleNativePaste = (event: ClipboardEvent) => {
+      const isRawPaste =
+        Boolean(rawPasteShortcut) &&
+        performance.now() <= rawPasteUntilRef.current;
+
+      if (isRawPaste) rawPasteUntilRef.current = 0;
+
+      if (!disabled && onPasteRef.current) {
+        let propagationStopped = false;
+        const syntheticEvent = {
+          bubbles: event.bubbles,
+          cancelable: event.cancelable,
+          clipboardData: event.clipboardData,
+          currentTarget: editableHost,
+          defaultPrevented: event.defaultPrevented,
+          eventPhase: event.eventPhase,
+          isDefaultPrevented: () => event.defaultPrevented,
+          isPropagationStopped: () => propagationStopped,
+          isTrusted: event.isTrusted,
+          nativeEvent: event,
+          persist: () => {},
+          preventDefault: () => {
+            event.preventDefault();
+          },
+          stopPropagation: () => {
+            propagationStopped = true;
+          },
+          target: event.target,
+          timeStamp: event.timeStamp,
+          type: event.type,
+        } as unknown as React.ClipboardEvent<HTMLDivElement>;
+
+        onPasteRef.current(syntheticEvent, { rawPaste: isRawPaste });
+        if (event.defaultPrevented) {
+          event.stopImmediatePropagation();
+          return;
+        }
+      }
+
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (files.length === 0) return;
+
+      const alreadyHandled = event.defaultPrevented;
+      event.preventDefault();
+      if (!disabled && !alreadyHandled) {
+        event.stopImmediatePropagation();
+        onFilesRef.current?.(files);
+      }
+    };
+
+    editableHost.addEventListener('paste', handleNativePaste, true);
+    return () => {
+      editableHost.removeEventListener('paste', handleNativePaste, true);
+    };
+  }, [disabled, editableHost, rawPasteShortcut]);
+
   const showDragOver = dragOver && Boolean(onFiles) && !disabled;
 
   return (
     <PromptEditorRuntimeContext value={runtimeCallbacks}>
-      <EditorRoot
-        editor={editor}
-        onValueChange={({ commit }) => {
-          if (!commit.tags.includes(PROMPT_EDITOR_RECEIVE_TAG)) report();
-        }}
-      >
+      <EditorRoot editor={editor} readOnly={disabled}>
         <PlateView
-          ref={editableRef}
           aria-describedby={ariaDescribedBy}
           aria-invalid={ariaInvalid}
           aria-label={ariaLabel}
@@ -152,44 +244,44 @@ export function PromptEditor(props: PromptEditorProps) {
           )}
           data-drag-over={showDragOver ? 'true' : undefined}
           data-slot="input-group-control"
-          disabled={disabled}
           enterKeyHint={enterKeyHint}
           id={id}
           placeholder={placeholder}
+          readOnly={disabled}
           onDragLeave={(event) => {
             const related = (event.relatedTarget ??
               event.nativeEvent.relatedTarget) as Node | null;
             if (!related || !event.currentTarget.contains(related)) {
               setDragOver(false);
             }
-
-            return undefined;
           }}
           onDragOver={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return undefined;
+            if (!event.dataTransfer.types.includes('Files')) return;
             if (!disabled) {
               event.preventDefault();
               if (onFiles) setDragOver(true);
             }
-
-            return true;
           }}
           onDrop={(event) => {
             setDragOver(false);
-            const files = Array.from(event.dataTransfer.files);
+            const rawTransfer =
+              event.dataTransfer ??
+              (event.nativeEvent as DragEvent | undefined)?.dataTransfer;
+            const files = Array.from(rawTransfer?.files ?? []);
 
-            if (files.length === 0) return undefined;
+            if (files.length === 0) return;
 
             const alreadyHandled =
               event.isDefaultPrevented() || event.nativeEvent.defaultPrevented;
 
-            event.preventDefault();
             if (onFiles && !disabled && !alreadyHandled) {
+              event.preventDefault();
               event.stopPropagation();
+              event.nativeEvent.stopPropagation();
               onFiles(files);
+            } else if (!alreadyHandled) {
+              event.preventDefault();
             }
-
-            return true;
           }}
           onKeyDown={(event) => {
             const isComposing = isComposingKeyEvent(event);
@@ -223,35 +315,32 @@ export function PromptEditor(props: PromptEditorProps) {
                   event.preventDefault();
                   onSlotChange?.(target.name, slotValues?.[target.name] ?? '');
 
-                  return true;
+                  return;
                 }
               }
             }
 
-            const sel = selectionGet(editor);
-            const startPt = pointsStart(editor, []);
-            const endPt = pointsEnd(editor, []);
+            const sel = selectionOf(editor);
             const collapsedTextAnchor =
-              sel?.kind === 'text' && rangeIsCollapsed(sel) ? sel.anchor : null;
+              sel?.kind === 'text' && isCollapsed(sel.range)
+                ? sel.range.anchor
+                : null;
+            const rootSize = collapsedTextAnchor
+              ? editor.doc.size(collapsedTextAnchor.root)
+              : 0;
             const keyDownInfo: PromptEditorKeyDownInfo = {
               atEnd: Boolean(
-                collapsedTextAnchor &&
-                endPt &&
-                collapsedTextAnchor.offset === endPt.offset &&
-                collapsedTextAnchor.path.join(',') === endPt.path.join(',')
+                collapsedTextAnchor && collapsedTextAnchor.pos >= rootSize - 1
               ),
               atStart: Boolean(
-                collapsedTextAnchor &&
-                startPt &&
-                collapsedTextAnchor.offset === startPt.offset &&
-                collapsedTextAnchor.path.join(',') === startPt.path.join(',')
+                collapsedTextAnchor && collapsedTextAnchor.pos <= 1
               ),
               menuOpen,
             };
 
             const isModifiedEnter =
               !disabled &&
-              !editor.state.readOnly &&
+              !editor.readOnly &&
               !isComposing &&
               event.key === 'Enter' &&
               !event.shiftKey &&
@@ -263,21 +352,20 @@ export function PromptEditor(props: PromptEditorProps) {
                 event.isDefaultPrevented() ||
                 event.nativeEvent.defaultPrevented
               ) {
-                return undefined;
+                return;
               }
               onKeyDown(event, keyDownInfo);
 
-              return event.isDefaultPrevented() || undefined;
+              return;
             }
 
             if (menuOpen) {
               event.preventDefault();
               event.stopPropagation();
 
-              return true;
+              return;
             }
 
-            settleInput(editor);
             flushSync(() => reportRef.current());
             onKeyDownRef.current?.(event, keyDownInfo);
 
@@ -287,42 +375,21 @@ export function PromptEditor(props: PromptEditorProps) {
             ) {
               event.stopPropagation();
 
-              return true;
+              return;
             }
 
             event.preventDefault();
             event.stopPropagation();
             promptEditorSubmit(editor, { skipBeforeSubmit: true });
-
-            return true;
           }}
-          onPaste={(event) => {
-            const isRawPaste =
-              Boolean(rawPasteShortcut) &&
-              performance.now() <= rawPasteUntilRef.current;
-
-            if (isRawPaste) rawPasteUntilRef.current = 0;
-            if (!disabled) {
-              onPaste?.(event, { rawPaste: isRawPaste });
-              if (
-                event.isDefaultPrevented() ||
-                event.nativeEvent.defaultPrevented
-              ) {
-                return true;
-              }
-            }
-
-            const files = Array.from(event.clipboardData.files);
-
-            if (files.length === 0) return false;
-
-            const alreadyHandled =
-              event.isDefaultPrevented() || event.nativeEvent.defaultPrevented;
-
-            event.preventDefault();
-            if (!disabled && !alreadyHandled) onFiles?.(files);
-
-            return true;
+          onMount={(mounted) => {
+            const host =
+              typeof HTMLDivElement !== 'undefined' &&
+              mounted?.host instanceof HTMLDivElement
+                ? mounted.host
+                : null;
+            editableRef.current = host;
+            setEditableHost(host);
           }}
         />
       </EditorRoot>

@@ -111,7 +111,7 @@ export function openQuillDocument(rawDelta: unknown) {
 For object inserts (`{ insert: { mention: { id, value } }, attributes? }`), `customNodes` is keyed by the embed name (for example `'mention'`) and receives the full op object. Return an inline element or text leaf to keep the embed inline, or a block element to split it into a block:
 
 ```ts showLineNumbers title="src/migrations/quill-custom.ts"
-import { definePlugin, nodeSchema, property } from 'platejs';
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
 import {
   importQuillDelta,
   type ExternalMarkMapper,
@@ -125,8 +125,8 @@ export const TagChipPlugin = definePlugin({
       {
         inline: true,
         properties: {
-          tagId: property.string({ required: true }),
-          tagLabel: property.string({ required: true }),
+          tagId: { kind: 'string', required: true },
+          tagLabel: { kind: 'string', required: true },
         },
         type: 'tagChip',
         void: true,

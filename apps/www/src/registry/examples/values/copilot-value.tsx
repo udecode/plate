@@ -1,6 +1,6 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
-export const copilotValue: Value = [
+export const copilotValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Sync v2.4 Brief' }],
     level: 1,

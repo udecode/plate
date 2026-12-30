@@ -1,5 +1,5 @@
 import { parseCssColorToHex } from './colors';
-import type { DocxBorder, DocxTableCell } from './docxMappingTypes.internal';
+import type { DocxBorder, DocxTableCell } from './docxCodec';
 import { pointToEighthPt } from './units';
 import { readWordColor } from './wordProperties';
 import {
@@ -115,8 +115,7 @@ export type ParsedBorderEdge = Readonly<{
   border: DocxBorder;
   isNativeSingle: boolean;
 }>;
-export type ParsedCellBorders = Readonly<Borders<ParsedBorderEdge>>;
-export type ParsedTableBorders = Readonly<
+type ParsedTableBorders = Readonly<
   Partial<Record<(typeof TABLE_BORDER_SIDES)[number], ParsedBorderEdge>>
 >;
 const readWordBorderEdge = (

@@ -10,39 +10,38 @@ import React, {
 } from 'react';
 
 import {
-  type Descendant,
-  type DocumentValue,
+  type DocumentJSON,
   type Editor,
-  getNodeAtDoc,
+  hasEdits,
   isElementNode,
   isTextNode,
-  type Path,
-  pathCompare,
-  pathEquals,
-  type Point,
-  valueGet,
+  type NodeJSON,
+  sliceOf,
+  valueOf,
 } from '../../../core';
-import {
-  attachFragmentMetadataToHtml,
-  encodeEditorFragment,
-} from '../../../dom/html-clipboard';
-import { writeDataTransferFragment } from '../../../dom/html-clipboard-write';
-import { readDOMSelectionRange } from '../../../dom/selection-writes';
-import { useLatestRef } from '../../../react/dom-state';
-import { assignRef } from '../../../react/plate-view-shared';
+import { writeDataTransferFragment } from '../../../dom';
 import { EditorStatic } from '../../../static';
 
 /** Props for the read-only EditorPreview renderer component. */
 export interface EditorPreviewProps<
   T = unknown,
 > extends HTMLAttributes<HTMLDivElement> {
-  readonly document?: any;
+  readonly document?: DocumentJSON;
   readonly editor?: Editor;
+  readonly root?: string;
   readonly value?: T;
   readonly [key: string]: unknown;
 }
 
-function parsePreviewPathAttr(raw: string | null): Path | null {
+function assignRef<T>(ref: Ref<T> | undefined, value: T): void {
+  if (typeof ref === 'function') {
+    ref(value);
+  } else if (ref && typeof ref === 'object' && 'current' in ref) {
+    (ref as { current: T }).current = value;
+  }
+}
+
+function parsePreviewPathAttr(raw: string | null): readonly number[] | null {
   if (!raw) return null;
   const parts = raw.split(',');
   const out: number[] = [];
@@ -54,101 +53,140 @@ function parsePreviewPathAttr(raw: string | null): Path | null {
   return out.length > 0 ? out : null;
 }
 
-const getDocRootChildren = (
-  doc: DocumentValue,
+function compareIndexPaths(a: readonly number[], b: readonly number[]): number {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return a.length - b.length;
+}
+
+function sameIndexPaths(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function getDocRootChildren(
+  doc: DocumentJSON,
   rootName: string
-): readonly Descendant[] =>
-  rootName === 'main'
-    ? doc.children
-    : doc.roots && Object.hasOwn(doc.roots, rootName)
-      ? doc.roots[rootName]
-      : [];
+): readonly NodeJSON[] {
+  if (rootName === 'main') return doc.children;
+  return doc.roots && Object.hasOwn(doc.roots, rootName)
+    ? (doc.roots[rootName] ?? [])
+    : [];
+}
 
-const resolvePreviewNodeAtPath = (
-  doc: DocumentValue,
+function resolvePreviewNodeAtPath(
+  doc: DocumentJSON,
   rootName: string,
-  path: Path
-): Descendant | null =>
-  getNodeAtDoc(doc, path, rootName === 'main' ? undefined : rootName);
+  path: readonly number[]
+): NodeJSON | null {
+  let list: readonly NodeJSON[] = getDocRootChildren(doc, rootName);
+  let current: NodeJSON | null = null;
+  for (const idx of path) {
+    const next = list[idx];
+    if (!next) return null;
+    current = next;
+    list = isElementNode(next) ? next.children : [];
+  }
+  return current;
+}
 
-function collectPreviewChildRoots(
-  nodes: readonly Descendant[],
-  doc: DocumentValue
-): Record<string, readonly Descendant[]> | undefined {
-  const docRoots = doc.roots;
-  if (!docRoots) return undefined;
-  let collected: Record<string, readonly Descendant[]> | undefined;
-  const visit = (list: readonly Descendant[]) => {
-    for (const node of list) {
-      if (!isElementNode(node)) continue;
-      const rec = node as Record<string, unknown>;
-      const refRoots: string[] = [];
-      if (typeof rec.childRoot === 'string' && rec.childRoot) {
-        refRoots.push(rec.childRoot);
-      }
-      for (const field of ['childRoots', 'contentRoots'] as const) {
-        const map = rec[field];
-        if (map && typeof map === 'object' && !Array.isArray(map)) {
-          for (const val of Object.values(map as Record<string, unknown>)) {
-            if (typeof val === 'string' && val) refRoots.push(val);
-          }
-        }
-      }
-      for (const rKey of refRoots) {
-        if (
-          Object.hasOwn(docRoots, rKey) &&
-          !(collected && Object.hasOwn(collected, rKey))
-        ) {
-          const rNodes = docRoots[rKey];
-          if (Array.isArray(rNodes)) {
-            collected ??= {};
-            collected[rKey] = rNodes;
-            visit(rNodes);
-          }
-        }
-      }
-      if (node.children.length > 0) visit(node.children);
-    }
-  };
-  visit(nodes);
-  return collected;
+interface PreviewPoint {
+  readonly offset: number;
+  readonly path: readonly number[];
 }
 
 function slicePreviewNodesByRange(
-  nodes: readonly Descendant[],
-  start: Point,
-  end: Point
-): readonly Descendant[] {
-  const sliceNode = (node: Descendant, path: Path): Descendant | null => {
+  nodes: readonly NodeJSON[],
+  start: PreviewPoint,
+  end: PreviewPoint
+): readonly NodeJSON[] {
+  const sliceNode = (
+    node: NodeJSON,
+    path: readonly number[]
+  ): NodeJSON | null => {
     if (isTextNode(node)) {
       if (
-        pathCompare(path, start.path) < 0 ||
-        pathCompare(path, end.path) > 0
+        compareIndexPaths(path, start.path) < 0 ||
+        compareIndexPaths(path, end.path) > 0
       ) {
         return null;
       }
-      const from = pathEquals(path, start.path)
+      const from = sameIndexPaths(path, start.path)
         ? Math.max(0, Math.min(start.offset, node.text.length))
         : 0;
-      const to = pathEquals(path, end.path)
+      const to = sameIndexPaths(path, end.path)
         ? Math.max(from, Math.min(end.offset, node.text.length))
         : node.text.length;
       return { ...node, text: node.text.slice(from, to) };
     }
-    const childrenOut: Descendant[] = [];
+    const childrenOut: NodeJSON[] = [];
     for (let i = 0; i < node.children.length; i += 1) {
-      const sliced = sliceNode(node.children[i], [...path, i]);
+      const child = node.children[i];
+      if (!child) continue;
+      const sliced = sliceNode(child, [...path, i]);
       if (sliced) childrenOut.push(sliced);
     }
     if (childrenOut.length === 0) return null;
     return { ...node, children: childrenOut };
   };
-  const out: Descendant[] = [];
+  const out: NodeJSON[] = [];
   for (let i = 0; i < nodes.length; i += 1) {
-    const sliced = sliceNode(nodes[i], [i]);
+    const node = nodes[i];
+    if (!node) continue;
+    const sliced = sliceNode(node, [i]);
     if (sliced) out.push(sliced);
   }
   return out;
+}
+
+function readSelectionEndpoints(ownerDoc: Document): {
+  readonly endContainer: Node;
+  readonly endOffset: number;
+  readonly startContainer: Node;
+  readonly startOffset: number;
+} | null {
+  const domSel = ownerDoc.getSelection();
+  if (
+    !domSel ||
+    domSel.isCollapsed ||
+    !domSel.anchorNode ||
+    !domSel.focusNode
+  ) {
+    return null;
+  }
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = domSel;
+  if (anchorNode === focusNode) {
+    return anchorOffset <= focusOffset
+      ? {
+          endContainer: focusNode,
+          endOffset: focusOffset,
+          startContainer: anchorNode,
+          startOffset: anchorOffset,
+        }
+      : {
+          endContainer: anchorNode,
+          endOffset: anchorOffset,
+          startContainer: focusNode,
+          startOffset: focusOffset,
+        };
+  }
+  const pos = anchorNode.compareDocumentPosition(focusNode);
+  const backward = Boolean(pos & 2);
+  return backward
+    ? {
+        endContainer: anchorNode,
+        endOffset: anchorOffset,
+        startContainer: focusNode,
+        startOffset: focusOffset,
+      }
+    : {
+        endContainer: focusNode,
+        endOffset: focusOffset,
+        startContainer: anchorNode,
+        startOffset: anchorOffset,
+      };
 }
 
 /** Renders a static, non-editable preview of a Plate document value or editor. */
@@ -167,8 +205,8 @@ export function EditorPreview<T = unknown>({
   const [commitTick, bumpCommit] = useState(0);
   useEffect(() => {
     if (!editor || hasExplicitDoc) return undefined;
-    return editor.subscribeCommit((commit) => {
-      if (commit.docChanged || commit.sessionSwapped) {
+    return editor.subscribe((receipt) => {
+      if (hasEdits(receipt)) {
         bumpCommit((n) => n + 1);
       }
     });
@@ -183,24 +221,28 @@ export function EditorPreview<T = unknown>({
   );
 
   const explicitSource = value ?? docProp;
-  const resolvedDoc: DocumentValue | null = (() => {
+  const resolvedDoc: DocumentJSON | null = (() => {
     void commitTick;
     if (Array.isArray(explicitSource)) {
-      return { children: explicitSource as readonly Descendant[] };
+      return { children: explicitSource as readonly NodeJSON[] };
     }
     if (
       explicitSource &&
       typeof explicitSource === 'object' &&
       'children' in explicitSource
     ) {
-      return explicitSource as DocumentValue;
+      return explicitSource;
     }
-    if (editor) return valueGet(editor);
+    if (editor) return valueOf(editor);
     return null;
   })();
 
-  const resolvedDocRef = useLatestRef(resolvedDoc);
-  const editorRef = useLatestRef(editor);
+  const resolvedDocRef = useRef(resolvedDoc);
+  const editorRef = useRef(editor);
+  useEffect(() => {
+    resolvedDocRef.current = resolvedDoc;
+    editorRef.current = editor;
+  }, [editor, resolvedDoc]);
 
   useEffect(() => {
     const hostEl = hostRef.current;
@@ -220,25 +262,29 @@ export function EditorPreview<T = unknown>({
       const doc = resolvedDocRef.current;
       if (!ed || !doc) return;
       const ownerDoc = hostEl.ownerDocument;
-      const domSel = ownerDoc.getSelection();
-      const range = readDOMSelectionRange(domSel);
-      if (!range) return;
+      const endpoints = readSelectionEndpoints(ownerDoc);
+      if (!endpoints) return;
       if (
-        !hostEl.contains(range.startContainer) ||
-        !hostEl.contains(range.endContainer)
+        !hostEl.contains(endpoints.startContainer) ||
+        !hostEl.contains(endpoints.endContainer)
       ) {
         return;
       }
 
-      // Check direct selection of a void element (e.g. range.selectNode(figure)).
+      const writePreviewCopy = (content: readonly NodeJSON[]) => {
+        writeDataTransferFragment(ed, clipboardData, sliceOf(content));
+        // native-override: static preview writes structured Plate fragment to clipboardData directly
+        ev.preventDefault();
+      };
+
       let directVoidEl: HTMLElement | null = null;
       if (
-        range.startContainer === range.endContainer &&
-        range.startContainer.nodeType === 1 &&
-        range.endOffset === range.startOffset + 1
+        endpoints.startContainer === endpoints.endContainer &&
+        endpoints.startContainer.nodeType === 1 &&
+        endpoints.endOffset === endpoints.startOffset + 1
       ) {
         const selectedChild =
-          range.startContainer.childNodes[range.startOffset];
+          endpoints.startContainer.childNodes[endpoints.startOffset];
         if (
           selectedChild instanceof HTMLElement &&
           selectedChild.getAttribute('data-editor-void') === 'true'
@@ -246,61 +292,6 @@ export function EditorPreview<T = unknown>({
           directVoidEl = selectedChild;
         }
       }
-      if (!directVoidEl) {
-        const commonEl =
-          range.commonAncestorContainer instanceof HTMLElement
-            ? range.commonAncestorContainer
-            : range.commonAncestorContainer.parentElement;
-        const ancestorVoid = commonEl?.closest<HTMLElement>(
-          '[data-editor-void="true"]'
-        );
-        if (
-          ancestorVoid &&
-          hostEl.contains(ancestorVoid) &&
-          range.toString().replace(/\uFEFF/g, '').length === 0
-        ) {
-          directVoidEl = ancestorVoid;
-        }
-      }
-
-      const writePreviewCopy = (
-        content: readonly Descendant[],
-        stripPlain: boolean
-      ) => {
-        const roots = collectPreviewChildRoots(content, doc);
-        const payload = roots ? { content, roots } : { content };
-        writeDataTransferFragment(ed, clipboardData, {
-          content,
-          toJSON: () => payload,
-        });
-        for (const mime of stripPlain
-          ? (['text/html', 'text/plain'] as const)
-          : (['text/html'] as const)) {
-          const val = clipboardData.getData(mime);
-          if (val.includes('\uFEFF')) {
-            clipboardData.setData(mime, val.replace(/\uFEFF/g, ''));
-          }
-        }
-        const html = clipboardData.getData('text/html');
-        if (html && !html.includes('data-editor-fragment=')) {
-          const encoded =
-            clipboardData.getData('application/x-editor-fragment') ||
-            encodeEditorFragment({ slice: payload, version: 1 });
-          if (encoded) {
-            clipboardData.setData(
-              'text/html',
-              attachFragmentMetadataToHtml(
-                html,
-                encoded,
-                'x-editor-fragment',
-                false
-              )
-            );
-          }
-        }
-        // native-override: write sanitized editor fragment without zero-width markers instead of raw preview DOM HTML
-        ev.preventDefault();
-      };
 
       if (directVoidEl) {
         const voidPath = parsePreviewPathAttr(
@@ -312,7 +303,7 @@ export function EditorPreview<T = unknown>({
           ? resolvePreviewNodeAtPath(doc, voidRoot, voidPath)
           : null;
         if (voidNode) {
-          writePreviewCopy([voidNode], false);
+          writePreviewCopy([voidNode]);
           return;
         }
       }
@@ -320,7 +311,7 @@ export function EditorPreview<T = unknown>({
       const resolveDomBoundary = (
         container: Node,
         offset: number
-      ): { readonly point: Point; readonly rootName: string } | null => {
+      ): { readonly point: PreviewPoint; readonly rootName: string } | null => {
         const el =
           container instanceof Element ? container : container.parentElement;
         const textOwner = el?.closest<HTMLElement>(
@@ -357,12 +348,12 @@ export function EditorPreview<T = unknown>({
       };
 
       const startResolved = resolveDomBoundary(
-        range.startContainer,
-        range.startOffset
+        endpoints.startContainer,
+        endpoints.startOffset
       );
       const endResolved = resolveDomBoundary(
-        range.endContainer,
-        range.endOffset
+        endpoints.endContainer,
+        endpoints.endOffset
       );
       if (
         !startResolved ||
@@ -378,13 +369,13 @@ export function EditorPreview<T = unknown>({
         endResolved.point
       );
       if (content.length === 0) return;
-      writePreviewCopy(content, true);
+      writePreviewCopy(content);
     };
     hostEl.addEventListener('copy', onCopy);
     return () => {
       hostEl.removeEventListener('copy', onCopy);
     };
-  }, [editorRef, resolvedDocRef]);
+  }, []);
 
   const base = {
     ...props,
@@ -399,7 +390,10 @@ export function EditorPreview<T = unknown>({
   if (!explicitSource && !editor) {
     return React.createElement('div', base);
   }
-  return React.createElement(EditorStatic as ComponentType<any>, {
+  const StaticComp = EditorStatic as unknown as ComponentType<
+    Record<string, unknown>
+  >;
+  return React.createElement(StaticComp, {
     ...base,
     includeStringSpan: true,
     ...(explicitSource !== undefined

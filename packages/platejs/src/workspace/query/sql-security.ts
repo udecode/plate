@@ -1,9 +1,4 @@
-import {
-  type DocumentValue,
-  cloneValue,
-  getPlainText,
-  isSafeObjectKey,
-} from '../../core';
+import type { DocumentJSON } from '../../core';
 import type {
   SensitivityLabel,
   SensitivityLattice,
@@ -13,10 +8,15 @@ import {
   readExplicitSensitivityLabelFailClosed,
 } from '../../lens/sensitivity-document';
 import type { DocId, DocSummary } from '../types';
+import {
+  cloneValue,
+  getPlainText,
+  isSafeObjectKey,
+} from '../value-utils.internal';
 import type { SqliteRow, SqliteValue, WorkspaceQueryIngestDoc } from './types';
 
-/** Extracts plain searchable text from a DocumentValue's children and named roots. */
-export function extractDocumentBodyText(doc: DocumentValue): string {
+/** Extracts plain searchable text from a DocumentJSON's children and named roots. */
+export function extractDocumentBodyText(doc: DocumentJSON): string {
   const chunks: string[] = [];
   if (Array.isArray(doc.children)) {
     const main = getPlainText(doc.children);
@@ -103,7 +103,14 @@ export function resolveIngestSensitivity(
     absorbProp({ [labelProperty]: item.summary.sensitivity });
   }
   if (item.document) {
-    const summary = readDocumentSensitivity(item.document, {
+    const readSensitivity = readDocumentSensitivity as unknown as (
+      doc: DocumentJSON,
+      options: Readonly<{
+        labelProperty: string;
+        lattice: typeof lattice;
+      }>
+    ) => ReturnType<typeof readDocumentSensitivity>;
+    const summary = readSensitivity(item.document, {
       labelProperty,
       lattice,
     });

@@ -7,7 +7,7 @@ import {
   SlidersHorizontalIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -88,7 +88,7 @@ const row = (cells: readonly string[], header = false) => ({
   type: 'tableRow',
 });
 
-const BRIEF_VALUE: Value = [
+const BRIEF_VALUE: readonly NodeJSON[] = [
   h('Release Brief: Editor 52.4', 1),
   {
     children: [

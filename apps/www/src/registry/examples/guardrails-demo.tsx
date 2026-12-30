@@ -1,8 +1,8 @@
 'use client';
 
 import { PlusIcon } from 'lucide-react';
-import type { Value } from 'platejs';
-import { nodesReplaceChildren } from 'platejs';
+import type { NodeJSON } from 'platejs';
+import { rootsReplace } from 'platejs';
 import {
   compileGuardrailRulepack,
   type GuardrailRulepack,
@@ -46,7 +46,7 @@ import {
 } from '@/registry/components/editor/lint';
 import { EditorKit } from '@/registry/components/editor/plugins';
 
-const GUARDRAILS_INITIAL_VALUE: Value = [
+const GUARDRAILS_INITIAL_VALUE: readonly NodeJSON[] = [
   {
     children: [{ text: 'Q4 Client Portfolio Memo' }],
     level: 2,
@@ -83,7 +83,7 @@ const GUARDRAILS_INITIAL_VALUE: Value = [
   },
 ];
 
-const UNSLOP_INITIAL_VALUE: Value = [
+const UNSLOP_INITIAL_VALUE: readonly NodeJSON[] = [
   {
     children: [{ text: 'Release Notes Draft' }],
     level: 2,
@@ -107,7 +107,7 @@ const UNSLOP_INITIAL_VALUE: Value = [
   },
 ];
 
-const HEALTHCARE_INITIAL_VALUE: Value = [
+const HEALTHCARE_INITIAL_VALUE: readonly NodeJSON[] = [
   {
     children: [{ text: 'Patient Education Summary' }],
     level: 2,
@@ -131,7 +131,7 @@ const HEALTHCARE_INITIAL_VALUE: Value = [
   },
 ];
 
-const BRAND_DLP_INITIAL_VALUE: Value = [
+const BRAND_DLP_INITIAL_VALUE: readonly NodeJSON[] = [
   {
     children: [{ text: 'Workspace Webhook Setup' }],
     level: 2,
@@ -155,7 +155,7 @@ const BRAND_DLP_INITIAL_VALUE: Value = [
   },
 ];
 
-const INITIAL_VALUE_BY_PRESET: Record<string, Value> = {
+const INITIAL_VALUE_BY_PRESET: Record<string, readonly NodeJSON[]> = {
   [BRAND_DLP_GUARDRAIL_PACK.id]: BRAND_DLP_INITIAL_VALUE,
   [FINTECH_GUARDRAIL_PACK.id]: GUARDRAILS_INITIAL_VALUE,
   [HEALTHCARE_GUARDRAIL_PACK.id]: HEALTHCARE_INITIAL_VALUE,
@@ -246,10 +246,12 @@ export function ComplianceGuardrailsPanel({
   );
 
   const sentenceLensPlugin = React.useMemo(
-    () =>
-      SentenceLensPlugin.configure({
+    () => [
+      SentenceLensPlugin[0].configure({
         initialState: { rolePreset: 'enterprise' },
       }),
+      SentenceLensPlugin[1],
+    ],
     []
   );
 
@@ -271,9 +273,12 @@ export function ComplianceGuardrailsPanel({
     const nextValue =
       INITIAL_VALUE_BY_PRESET[nextPreset.id] ?? GUARDRAILS_INITIAL_VALUE;
     const nextCompiled = compileDemoRulepack(nextPreset, extraTerms);
-    editor.update({ history: 'skip' }, (tx) => {
-      nodesReplaceChildren(tx, nextValue, { at: [] });
-    });
+    editor.update(
+      (tx) => {
+        rootsReplace(tx, undefined, nextValue);
+      },
+      { save: false }
+    );
     guardrailsSetRulepack(editor, nextCompiled);
     setPresetIndex(nextIndex);
   };

@@ -71,7 +71,8 @@ const isReactPluginNode = (node) => {
   }
   return (
     call?.type === 'CallExpression' &&
-    call.callee.name === 'withReactExtensions'
+    (call.callee.name === 'withReactExtensions' ||
+      call.callee.name === 'definePlugin')
   );
 };
 

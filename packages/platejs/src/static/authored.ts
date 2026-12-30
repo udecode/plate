@@ -1,15 +1,29 @@
-import { cloneValue, isSafeObjectKey } from '../core/clone';
-import type { Editor } from '../core/editor-types';
-import { AuthoredPolicyPort } from '../core/ports';
 import {
-  type Descendant,
-  type DocumentValue,
+  type DocumentJSON,
+  type Editor,
   type ElementNode,
+  ends,
   isElementNode,
   isTextNode,
+  type Ledger,
+  type NodeJSON,
   type TextNode,
-} from '../core/types';
-import { createStaticReadEditor, readEditorDoc, type StaticKit } from './kit';
+} from '../core';
+import { isSafeObjectKey } from '../html/engine/spec';
+import type { StaticKit } from './kit';
+
+function cloneValue<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneValue(item)) as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (!isSafeObjectKey(k)) continue;
+    out[k] = cloneValue(v);
+  }
+  return out as T;
+}
 
 type AuthoredEntry = Readonly<Record<string, unknown>>;
 type PendingMediaEntry = {
@@ -32,14 +46,14 @@ const URL_KEY_SET = new Set<string>(URL_KEYS);
 
 const isAuthoredKey = (k: string) => k === 'authored';
 
-const hasInlinePending = (nodes: readonly Descendant[]): boolean =>
+const hasInlinePending = (nodes: readonly NodeJSON[]): boolean =>
   nodes.some((n) => {
     const r = n as Record<string, unknown>;
     if (r.authored !== undefined) return true;
     return isElementNode(n) && hasInlinePending(n.children);
   });
 
-export function hasPendingAuthoredSuggestions(doc: DocumentValue): boolean {
+export function hasPendingAuthoredSuggestions(doc: DocumentJSON): boolean {
   const changes = doc.records?.['authored-changes'];
   if (
     changes &&
@@ -102,10 +116,10 @@ function applyAcceptedReverts(
 }
 
 function stripInlineMarks(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   projection: 'accepted' | 'proposed'
-): Descendant[] {
-  const out: Descendant[] = [];
+): NodeJSON[] {
+  const out: NodeJSON[] = [];
   for (const node of nodes) {
     const rec = node as Record<string, unknown>;
     const entries = readInlineEntries(rec);
@@ -154,14 +168,14 @@ function stripInlineMarks(
 }
 
 export function projectStaticInlineAuthoredDoc(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   projection: 'accepted' | 'proposed'
-): DocumentValue {
+): DocumentJSON {
   const next = cloneValue(doc) as {
-    children: Descendant[];
-    meta?: DocumentValue['meta'];
+    children: NodeJSON[];
+    meta?: DocumentJSON['meta'];
     records?: Record<string, Record<string, Readonly<Record<string, unknown>>>>;
-    roots?: Record<string, Descendant[]>;
+    roots?: Record<string, NodeJSON[]>;
   };
   next.children = stripInlineMarks(next.children, projection);
   if (next.roots) {
@@ -172,7 +186,7 @@ export function projectStaticInlineAuthoredDoc(
   if (next.records) {
     delete next.records['authored-changes'];
   }
-  return next;
+  return next as unknown as DocumentJSON;
 }
 
 const mediaUrls = (el: ElementNode): string[] =>
@@ -254,28 +268,90 @@ function pendingMediaForNode(
 }
 
 export function collectStaticPendingMedia(
-  sourceEditor: Editor | undefined,
-  sourceDoc: DocumentValue,
-  kit: StaticKit | undefined
+  _sourceEditor: Editor | undefined,
+  sourceDoc: DocumentJSON,
+  _kit: StaticKit | undefined,
+  liveLedger?: Ledger
 ): PendingMediaMap | null {
-  let temp: Editor | undefined;
-  const reviewOf =
-    sourceEditor && readEditorDoc(sourceEditor) === sourceDoc
-      ? sourceEditor.getPort?.(AuthoredPolicyPort)?.reviewOf
-      : kit
-        ? (() => {
-            try {
-              temp = createStaticReadEditor(sourceDoc, kit);
-              return temp.getPort?.(AuthoredPolicyPort)?.reviewOf;
-            } catch {
-              return undefined;
-            }
-          })()
-        : undefined;
+  const reviewOf = undefined;
   const byId = new Map<string, PendingMediaEntry>();
   const byTypeUrl = new Map<string, PendingMediaEntry>();
   const byChildKey = new Map<string, PendingMediaEntry>();
-  const walk = (nodes: readonly Descendant[]) => {
+  const recordNode = (
+    node: ElementNode,
+    entry: PendingMediaEntry,
+    parent?: ElementNode
+  ) => {
+    const urls = mediaUrls(node);
+    if (!urls.length) return;
+    if (typeof node.id === 'string' && node.id) {
+      byId.set(node.id, mergeMedia(byId.get(node.id), entry));
+    } else {
+      for (const u of urls) {
+        byTypeUrl.set(
+          `${node.type}\0${u}`,
+          mergeMedia(byTypeUrl.get(`${node.type}\0${u}`), entry)
+        );
+      }
+    }
+    if (parent) {
+      if (typeof parent.id === 'string' && parent.id) {
+        byId.set(parent.id, mergeMedia(byId.get(parent.id), entry));
+      } else {
+        for (const u of urls) {
+          byChildKey.set(
+            `${parent.type}\0${node.type}\0${u}`,
+            mergeMedia(
+              byChildKey.get(`${parent.type}\0${node.type}\0${u}`),
+              entry
+            )
+          );
+        }
+      }
+    }
+  };
+  if (liveLedger) {
+    const proposalsById = new Map(
+      [...liveLedger.proposals()].map((p) => [p.id, p])
+    );
+    const baseDoc = liveLedger.project({ kind: 'base' }).doc;
+    const proposedView = liveLedger.project({ kind: 'proposed' });
+    const proposedDoc = proposedView.doc;
+    for (const [proposalId, mapping] of proposedView.ranges) {
+      const proposal = proposalsById.get(proposalId);
+      if (!proposal || proposal.status !== 'pending') continue;
+      for (const piece of mapping.pieces) {
+        const { from, root, to } = ends(piece);
+        const end = Math.min(proposedDoc.size(root), Math.max(to, from + 1));
+        if (from >= end) continue;
+        for (const [key, , node] of proposedDoc.nodes({
+          anchor: { assoc: 1, pos: from, ...(root ? { root } : {}) },
+          focus: { assoc: -1, pos: end, ...(root ? { root } : {}) },
+        })) {
+          if (!isElementNode(node) || !mediaUrls(node).length) continue;
+          const baseNode = baseDoc.node(key)?.value;
+          if (!baseNode || !isElementNode(baseNode)) {
+            recordNode(node, { author: proposal.author, kind: 'insert' });
+          } else {
+            const changedUrl = URL_KEYS.find((k) => {
+              const nextVal = (node as Record<string, unknown>)[k];
+              const prevVal = (baseNode as Record<string, unknown>)[k];
+              return typeof nextVal === 'string' && nextVal !== prevVal;
+            });
+            if (changedUrl) {
+              recordNode(node, {
+                author: proposal.author,
+                urlAfter: (node as Record<string, unknown>)[
+                  changedUrl
+                ] as string,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+  const walk = (nodes: readonly NodeJSON[]) => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
       const own = pendingMediaForNode(reviewOf, node);
@@ -315,13 +391,9 @@ export function collectStaticPendingMedia(
       walk(node.children);
     }
   };
-  try {
-    walk(sourceDoc.children);
-    for (const rootNodes of Object.values(sourceDoc.roots ?? {})) {
-      if (rootNodes) walk(rootNodes);
-    }
-  } finally {
-    temp?.destroy?.();
+  walk(sourceDoc.children);
+  for (const rootNodes of Object.values(sourceDoc.roots ?? {})) {
+    if (rootNodes) walk(rootNodes);
   }
   return byId.size || byTypeUrl.size || byChildKey.size
     ? { byChildKey, byId, byTypeUrl }
@@ -355,7 +427,13 @@ export function readStaticPendingMediaAttributes(
   return entry
     ? {
         'data-editor-authored-author': entry.author,
-        ...(entry.kind ? { 'data-editor-authored-kind': entry.kind } : {}),
+        'data-suggestion-author': entry.author,
+        ...(entry.kind
+          ? {
+              'data-editor-authored-kind': entry.kind,
+              'data-suggestion-kind': entry.kind,
+            }
+          : {}),
         ...(entry.urlAfter
           ? { 'data-editor-authored-url-after': entry.urlAfter }
           : {}),

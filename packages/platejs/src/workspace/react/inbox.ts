@@ -8,7 +8,6 @@ import {
   useState,
 } from 'react';
 
-import { hasOpenBlockingOverlay, isTypingTarget } from '../../react/shortcuts';
 import {
   groupWorkspaceInboxItems,
   resolveWorkspaceInboxKeyAction,
@@ -19,6 +18,31 @@ import {
   type WorkspaceInboxItemLike,
   type WorkspaceInboxSelection,
 } from '../app/inbox';
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if ((target as HTMLElement).isContentEditable) return true;
+  return Boolean(target.closest('[contenteditable="true"], [role="textbox"]'));
+}
+
+function hasOpenBlockingOverlay(
+  target: EventTarget | null,
+  ownerDocument: Document
+): boolean {
+  if (
+    target instanceof Element &&
+    target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
+  ) {
+    return true;
+  }
+  return Boolean(
+    ownerDocument.querySelector(
+      '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], dialog[open]'
+    )
+  );
+}
 
 /** Options configuring `useWorkspaceInbox`. */
 export type UseWorkspaceInboxOptions<

@@ -6,8 +6,7 @@ import {
   PlayIcon,
   RotateCcwIcon,
 } from 'lucide-react';
-import type { Value } from 'platejs';
-import { childrenGet } from 'platejs';
+import { valueOf } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -77,13 +76,13 @@ export default function ProcedureDemo() {
   });
   // The editor fills in missing block IDs, so its snapshot is the only baseline
   // an unedited template still equals.
-  const [template, setTemplate] = React.useState(
-    () => structuredClone(childrenGet(templateEditor)) as Value
+  const [template, setTemplate] = React.useState(() =>
+    structuredClone(valueOf(templateEditor).children)
   );
 
   React.useEffect(() => {
     void computeProcedureRevisionHash(
-      childrenGet(templateEditor) as Value,
+      valueOf(templateEditor).children,
       procedureRules
     ).then((revisionHash) =>
       setRun((current) => ({ ...current, revisionHash }))
@@ -91,7 +90,7 @@ export default function ProcedureDemo() {
   }, [templateEditor]);
 
   const startNewRun = async () => {
-    const snapshot = structuredClone(childrenGet(templateEditor)) as Value;
+    const snapshot = structuredClone(valueOf(templateEditor).children);
     const revisionHash = await computeProcedureRevisionHash(
       snapshot,
       procedureRules
@@ -105,7 +104,7 @@ export default function ProcedureDemo() {
   const selectMode = (next: 'run' | 'template') => {
     if (
       next === 'run' &&
-      canonicalProcedureJson(childrenGet(templateEditor)) !==
+      canonicalProcedureJson(valueOf(templateEditor).children) !==
         canonicalProcedureJson(template)
     ) {
       void startNewRun();

@@ -24,9 +24,6 @@
       "path": "./sync-cloudflare.json"
     },
     {
-      "path": "./sync-postgres.json"
-    },
-    {
       "path": "./sync-server-core.json"
     }
   ]

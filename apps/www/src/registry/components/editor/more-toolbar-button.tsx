@@ -9,22 +9,26 @@ import {
   SuperscriptIcon,
 } from 'lucide-react';
 import {
-  focusEditor,
-  selectionCollapse,
+  ends,
   hasPlugin,
-  pluginShortcuts,
-} from 'platejs';
-import {
+  kbdIsActive,
   KbdPlugin,
+  kbdToggle,
+  pluginShortcuts,
+  point,
+  rangeOf,
+  scriptIsActive,
   ScriptPlugin,
+  scriptToggle,
+  select,
+  selectionOf,
+} from 'platejs';
+import { focusEditor } from 'platejs/dom';
+import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
-  kbdToggle,
-  scriptToggle,
-  kbdIsActive,
-  scriptIsActive,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -75,12 +79,16 @@ function MountedMoreToolbarButton({
   const scriptEnabled = hasPlugin(editor, ScriptPlugin) && !readOnly;
   const superscript = formatShortcut(
     scriptEnabled
-      ? pluginShortcuts(editor, ScriptPlugin).superscript?.keys
+      ? pluginShortcuts(editor, ScriptPlugin).find(
+          (shortcut) => shortcut.name === 'superscript'
+        )?.keys
       : undefined
   );
   const subscript = formatShortcut(
     scriptEnabled
-      ? pluginShortcuts(editor, ScriptPlugin).subscript?.keys
+      ? pluginShortcuts(editor, ScriptPlugin).find(
+          (shortcut) => shortcut.name === 'subscript'
+        )?.keys
       : undefined
   );
   const kbdActive = useEditorSelector(
@@ -110,11 +118,15 @@ function MountedMoreToolbarButton({
           pressed={kbdActive}
           tooltip="Keyboard input"
           onClick={() => {
-            if (editor.state.readOnly) return;
+            if (editor.readOnly) return;
 
             editor.update((tx) => {
               kbdToggle(tx);
-              selectionCollapse(tx, { edge: 'end' });
+              const range = rangeOf(selectionOf(tx));
+              if (range) {
+                const { root, to } = ends(range);
+                select(tx, point(to, root));
+              }
             });
             focusEditor(editor);
           }}
@@ -131,7 +143,7 @@ function MountedMoreToolbarButton({
             superscript ? `Superscript (${superscript.label})` : 'Superscript'
           }
           onClick={() => {
-            if (editor.state.readOnly) return;
+            if (editor.readOnly) return;
 
             scriptToggle(editor, 'sup');
             focusEditor(editor);
@@ -147,7 +159,7 @@ function MountedMoreToolbarButton({
           pressed={scriptActive === 'sub'}
           tooltip={subscript ? `Subscript (${subscript.label})` : 'Subscript'}
           onClick={() => {
-            if (editor.state.readOnly) return;
+            if (editor.readOnly) return;
 
             scriptToggle(editor, 'sub');
             focusEditor(editor);
@@ -187,11 +199,15 @@ function MountedMoreToolbarButton({
           <DropdownMenuItem
             disabled={!kbdEnabled}
             onSelect={() => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               editor.update((tx) => {
                 kbdToggle(tx);
-                selectionCollapse(tx, { edge: 'end' });
+                const range = rangeOf(selectionOf(tx));
+                if (range) {
+                  const { root, to } = ends(range);
+                  select(tx, point(to, root));
+                }
               });
             }}
           >
@@ -204,7 +220,7 @@ function MountedMoreToolbarButton({
             aria-keyshortcuts={superscript?.ariaKeyShortcuts}
             disabled={!scriptEnabled}
             onSelect={() => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               scriptToggle(editor, 'sup');
             }}
@@ -226,7 +242,7 @@ function MountedMoreToolbarButton({
             aria-keyshortcuts={subscript?.ariaKeyShortcuts}
             disabled={!scriptEnabled}
             onSelect={() => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               scriptToggle(editor, 'sub');
             }}

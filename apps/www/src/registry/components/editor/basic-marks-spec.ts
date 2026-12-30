@@ -1,6 +1,8 @@
 import {
   BoldPlugin,
   CodePlugin,
+  domLeafSpecFacet,
+  draw,
   FontBackgroundColorPlugin,
   FontColorPlugin,
   FontFamilyPlugin,
@@ -8,11 +10,10 @@ import {
   HighlightPlugin,
   ItalicPlugin,
   KbdPlugin,
+  provide,
   ScriptPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
-  domLeafSpecFacet,
-  provide,
 } from 'platejs';
 
 export const CODE_LEAF_CLASS_NAME =
@@ -52,15 +53,22 @@ export const BaseBasicMarksKit = [
   ItalicPlugin,
   UnderlinePlugin,
   CodePlugin,
-  provide(domLeafSpecFacet, (marks) => (marks.code ? CODE_LEAF_DOM_SPEC : {})),
+  provide(domLeafSpecFacet, {
+    renderer: (value) => (value ? draw(CODE_LEAF_DOM_SPEC.tags[0]) : null),
+    type: CodePlugin.key,
+  }),
   StrikethroughPlugin,
   ScriptPlugin,
   HighlightPlugin,
-  provide(domLeafSpecFacet, (marks) =>
-    marks.highlight ? HIGHLIGHT_DOM_SPEC : {}
-  ),
+  provide(domLeafSpecFacet, {
+    renderer: (value) => (value ? draw(HIGHLIGHT_DOM_SPEC.tags[0]) : null),
+    type: HighlightPlugin.key,
+  }),
   KbdPlugin,
-  provide(domLeafSpecFacet, (marks) => (marks.kbd ? KBD_LEAF_DOM_SPEC : {})),
+  provide(domLeafSpecFacet, {
+    renderer: (value) => (value ? draw(KBD_LEAF_DOM_SPEC.tags[0]) : null),
+    type: KbdPlugin.key,
+  }),
 ] as const;
 
 export const BaseFontKit = [

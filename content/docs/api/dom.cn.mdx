@@ -8,8 +8,8 @@ description: "读取并更新已挂载的编辑器视图、选区、焦点和剪
 ## 最小用法
 
 ```typescript
-import { createEditor } from "platejs/react";
-import { focusEditor } from 'platejs';
+import { createEditor } from "platejs";
+import { focusEditor } from 'platejs/dom';
 
 const editor = createEditor();
 
@@ -38,15 +38,14 @@ const editor = createEditor({
 const host = document.getElementById("editor");
 
 if (host) {
-  const handle = mountEditor(host, editor, {
+  const mounted = mountEditor(host, editor, {
     placeholder: "Start typing...",
   });
 
-  handle.focus();
-  handle.updateOptions?.({ readOnly: false });
+  focusEditor(editor);
 
   window.addEventListener("beforeunload", () => {
-    handle.destroy();
+    mounted.destroy();
   });
 }
 ```
@@ -68,7 +67,7 @@ if (host) {
 | `scrollContainer` | 指定用于滚动定位和虚拟化跟踪的滚动容器。 |
 | `className`、`attributes`、`spellCheck`、`autoFocus` | 配置类名、ARIA/data 属性、拼写检查与初始聚焦。 |
 
-### `MountedEditorHandle`
+### `Mounted`
 
 | 成员 | 用途 |
 | --- | --- |
@@ -87,18 +86,18 @@ if (host) {
 一个视图对应一个已挂载的 `PlateView`，因此同时显示页眉、正文和页脚的 `EditorRoot` 持有三个视图。从 `platejs` 导入的每个 DOM 辅助函数都在单个视图中运行，具体由您传入的编辑器实例决定：
 
 - 视图自身的编辑器会在该视图中运行每一次调用，即使传入的是另一个视图的 DOM 节点、DOM 范围或事件也是如此，因此只应向它传入其所属视图的 DOM。如果查找该视图未显示的根中的节点、点或范围对应的 DOM，会返回 `null`；对于由其他视图或编辑器持有的 DOM，`resolveNode`、`resolvePoint` 和 `resolveRange` 也会返回 `null`。在 `PlateView` 内部，`useEditor()` 返回该视图的编辑器。在 `EditorRoot` 内部的其他位置，它返回用户最后聚焦或按下的视图所对应的编辑器；否则返回最先挂载的视图的编辑器；在任意视图挂载之前，返回传入 `EditorRoot` 的编辑器。
-- 来自 `useRootEditor(root)` 的编辑器会在其跟踪的 `root` 视图中运行，详见 [`useRootEditor`](/cn/docs/api/react-hooks)，因此即便焦点移到按钮上，它的 DOM 调用和命令仍会作用于同一个视图。当其所属 `EditorRoot` 中没有任何 `PlateView` 显示 `root` 时，即使另一个 `EditorRoot` 中的某个 `PlateView` 持有光标，它也找不到任何 `PlateView`，因此 `getEditableElement`、`resolveNode`、`resolvePoint` 和 `resolveRange` 会返回 `null`。
-- `createEditor` 返回的编辑器会在显示本次调用所涉及的根的视图中运行：优先取目标所在的根，其次取光标所在的根，最后取主文档。当光标是由某个 `EditorRoot`（通过其某个视图或其 `useRootEditor` 编辑器）放入该根中时，即使随后由 `createEditor` 返回的编辑器在该根内移动了光标，也只有该 `EditorRoot` 中显示此根的视图会计入候选。在计入候选的视图中，如果只有一个则选择该视图，否则选择当前聚焦的视图，即使该视图位于 iframe 或 Shadow Root 中也同样适用。
-- 对于 `createEditor` 返回的编辑器以及来自 `useRootEditor` 的编辑器，当调用传入 DOM 节点、DOM 范围或事件，且渲染该 DOM 的视图属于该编辑器时，调用会在该视图中运行；对于由其他视图或编辑器持有的 DOM，则拒绝并返回 `null`。跨越两个视图的 DOM 范围同样返回 `null`。
-- 在 `createEditor` 返回的编辑器以及来自 `useRootEditor` 的编辑器上，当 `resolveEditorDragTarget` 仅凭坐标查找块或文件放置目标，以及调用 `autoScrollEditorDrag` 时，会在上述选定视图所在的文档中对指针位置进行命中测试。如果该位置命中了属于该编辑器的视图，就在该视图中运行，否则退回到先前选定的视图。命中测试会进入 Shadow Root，但不会进入 iframe，因此位于 iframe 上方的指针会命中包含该 iframe 的视图（如果存在）。
+- 来自 `useEditor(root)` 的编辑器会在其跟踪的 `root` 视图中运行，详见 [`useEditor`](/cn/docs/api/react-hooks)，因此即便焦点移到按钮上，它的 DOM 调用和命令仍会作用于同一个视图。当其所属 `EditorRoot` 中没有任何 `PlateView` 显示 `root` 时，即使另一个 `EditorRoot` 中的某个 `PlateView` 持有光标，它也找不到任何 `PlateView`，因此 `getEditableElement`、`resolveNode`、`resolvePoint` 和 `resolveRange` 会返回 `null`。
+- `createEditor` 返回的编辑器会在显示本次调用所涉及的根的视图中运行：优先取目标所在的根，其次取光标所在的根，最后取主文档。当光标是由某个 `EditorRoot`（通过其某个视图或其 `useEditor` 编辑器）放入该根中时，即使随后由 `createEditor` 返回的编辑器在该根内移动了光标，也只有该 `EditorRoot` 中显示此根的视图会计入候选。在计入候选的视图中，如果只有一个则选择该视图，否则选择当前聚焦的视图，即使该视图位于 iframe 或 Shadow Root 中也同样适用。
+- 对于 `createEditor` 返回的编辑器以及来自 `useEditor` 的编辑器，当调用传入 DOM 节点、DOM 范围或事件，且渲染该 DOM 的视图属于该编辑器时，调用会在该视图中运行；对于由其他视图或编辑器持有的 DOM，则拒绝并返回 `null`。跨越两个视图的 DOM 范围同样返回 `null`。
+- 在 `createEditor` 返回的编辑器以及来自 `useEditor` 的编辑器上，当 `DndPlugin` 仅凭坐标查找块或文件放置目标，以及调用 拖拽自动滚动 时，会在上述选定视图所在的文档中对指针位置进行命中测试。如果该位置命中了属于该编辑器的视图，就在该视图中运行，否则退回到先前选定的视图。命中测试会进入 Shadow Root，但不会进入 iframe，因此位于 iframe 上方的指针会命中包含该 iframe 的视图（如果存在）。
 
-当没有选定任何视图时，DOM 查找方法（如 `getEditorRootElement`、`getEditableElement`、`resolveWindow` 或 `resolveDOMNode`）返回 `null`，`focusEditor` 不执行任何操作，`autoScrollEditorDrag` 返回 `0`。不依赖视图的调用仍会正常响应：`visibleRect` 直接读取传入的元素，`scrollEditor` 返回为所调用编辑器注册的滚动容器。当放置了光标的 `EditorRoot` 当前未显示光标所在根的任何视图时（例如 React 使用 `Activity` 将其隐藏），`createEditor` 返回的编辑器不会选定该根的任何视图。
+当没有选定任何视图时，DOM 查找方法（如 `getEditableElement`、`mountedOf` 或 `resolveDOMNode`）返回 `null`，`focusEditor` 不执行任何操作，拖拽自动滚动 返回 `0`。不依赖视图的调用仍会正常响应：`resolveRangeRect` 直接读取传入的元素，`scrollEditorIntoView` 返回为所调用编辑器注册的滚动容器。当放置了光标的 `EditorRoot` 当前未显示光标所在根的任何视图时（例如 React 使用 `Activity` 将其隐藏），`createEditor` 返回的编辑器不会选定该根的任何视图。
 
 若要对多个视图中的某一个执行操作，请在该视图对应的编辑器上调用 DOM API：
 
 ```tsx
 import { PlateView, EditorRoot, useEditor } from "platejs/react";
-import { focusEditor } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 
 function FocusThisView() {
   const view = useEditor();
@@ -120,7 +119,7 @@ function FocusThisView() {
 
 ## 状态检查
 
-#### `isEditorComposing(editor): boolean`
+#### `isEditorFocused(editor): boolean`
 
 检查用户当前是否正在编辑器中进行输入法组合输入。
 
@@ -132,7 +131,7 @@ function FocusThisView() {
 
 检查编辑器是否处于只读模式。
 
-#### `settleInput(editor): void`
+#### `focusEditor(editor): void`
 
 将待处理的原生输入提交到模型中，包括处于活动状态的 Android 键盘草稿。
 
@@ -146,13 +145,13 @@ function FocusThisView() {
 
 聚焦编辑器的[视图](#视图)。当未选定任何视图时不执行任何操作。当根内未显示范围，且该根自身的选区为空或为其顶层块的节点选区（包括光标位于另一个根时该根所保留的节点选区）时，由根的 `nodeSelectionFocus` 元素获得焦点。根中已经显示的范围会保持显示。在尚未结束的更新或读取内部调用时，改为由该根的可编辑元素获得焦点。
 
-#### `deselectEditor(editor): void`
+#### `select(tx, null)`
 
 清除原生 DOM 选区和编辑器选区。未挂载的编辑器仅清除编辑器选区。
 
 ## 键入文本
 
-#### `subscribeTypedText(editor, listener: (typed: TypedText) => void): () => void`
+#### `editor.subscribe(listener)`
 
 当每个已挂载的可编辑元素键入文本时调用 `listener`，即 `insertText` 输入或唯一变更为以折叠光标结尾的插入操作的 IME 组合提交。`typed.editable` 是接收该输入的可编辑根元素，`typed.range` 是模型中插入的文本范围（以光标结尾），`typed.text` 是该文本内容。返回取消订阅函数。
 
@@ -160,7 +159,7 @@ function FocusThisView() {
 
 ## DOM 作用域
 
-#### `getEditorRootElement(editor): HTMLElement | null`
+#### `getEditableElement(editor): HTMLElement | null`
 
 返回编辑器[视图](#视图)的根元素。
 
@@ -168,9 +167,9 @@ function FocusThisView() {
 
 返回编辑器[视图](#视图)的可编辑元素；如果传入 `root`，则返回其对应 `root` 视图的可编辑元素。
 
-#### `scrollEditor(editor): HTMLElement | null`
+#### `scrollEditorIntoView(editor): HTMLElement | null`
 
-返回编辑器的滚动容器。优先返回通过 `useEditorScrollElementRef(editor)` 注册的元素，其次返回 `fallback` 注册（如 `EditorContainer`），最后返回编辑器根元素。
+返回编辑器的滚动容器。优先返回通过 `getEditableElement(editor)` 注册的元素，其次返回 `fallback` 注册（如 滚动容器），最后返回编辑器根元素。
 
 #### `visibleRect(editor, element: Element): ViewportRect | null`
 
@@ -222,52 +221,52 @@ function FocusThisView() {
 
 ## 拖放
 
-面向拖拽手柄和自定义驱动的原生块级拖拽 API。块级拖拽在同一文档内执行移动，在编辑器之间执行复制；所有放置操作均运行 `transferMove` 或 `transferCopy`。
+面向拖拽手柄和自定义驱动的原生块级拖拽 API。块级拖拽在同一文档内执行移动，在编辑器之间执行复制；所有放置操作均运行 `replace` 或 `replace`。
 
-#### `startEditorDrag(editor, event: DragEvent, options: { node: EditorElement }): { origin: { x: number; y: number }; previews: HTMLElement[] } | null`
+#### `DndPlugin(editor, event: DragEvent, options: { node: EditorElement }): { origin: { x: number; y: number }; previews: HTMLElement[] } | null`
 
-从拖拽手柄的 `dragstart` 事件启动块级拖拽。在可写视图上，它会为 `transferNodes(editor, { node })` 返回的块（例如包含 `node` 的已选块或列表项家族）创建块选区，在其宿主元素上标记 `data-editor-dragging`，并返回惰性预览元素以及用于 `event.dataTransfer.setDragImage` 的指针偏移量。只读视图会启动仅复制拖拽，只写入范围数据而不修改选区。当没有可拖拽内容时返回 `null`。
+从拖拽手柄的 `dragstart` 事件启动块级拖拽。在可写视图上，它会为 `sliceOf(editor, { node })` 返回的块（例如包含 `node` 的已选块或列表项家族）创建块选区，在其宿主元素上标记 `data-editor-dragging`，并返回惰性预览元素以及用于 `event.dataTransfer.setDragImage` 的指针偏移量。只读视图会启动仅复制拖拽，只写入范围数据而不修改选区。当没有可拖拽内容时返回 `null`。
 
-#### `indicateEditorDrag(editor, target: DOMDropTarget | null): void`
+#### `DndPlugin`
 
-为来自 `resolveEditorDragTarget` 的目标发布当前视图的放置指示器，或将其清除。`useDropIndicator` 会读取该状态。
+为来自 `DndPlugin` 的目标发布当前视图的放置指示器，或将其清除。`DndPlugin` 会读取该状态。
 
-#### `autoScrollEditorDrag(editor, point: { x: number; y: number }): number`
+#### `DndPlugin`
 
 针对位于 `point`（以包含编辑器视图的窗口客户端坐标表示）的指针拖拽执行一步滚动，并返回滚动的像素数，若未滚动则返回 0。在 `createEditor` 返回的编辑器上，它会在指针下方的[视图](#视图)中运行（在编辑器选定视图所在的文档中查找），否则在先前选定的视图中运行。它会滚动包裹该视图的最内层、水平边界包含指针且仍可朝指针方向滚动的滚动容器，否则滚动窗口，滚动速度与文本选择和块级拖拽一致。滚动在距离可见顶部或底部边缘 48px 内（不超过可见高度的一半）触发，越靠近边缘速度越快。当指针超出可见区域上方或下方时，按每次调用 28px 的最大步长滚动。
 在自定义拖拽持续期间，每帧动画调用一次；只要返回值不为 0，就在下一帧继续调用。
 
-#### `resolveEditorDragTarget(editor, input: { clientX: number; clientY: number; target?: EventTarget | null; dataTransfer?: DataTransfer | null }, options?: { copy?: boolean; files?: Element; from?: Editor; nodes?: NodeKey[]; range?: Range }): { key: NodeKey; edge: 'after' | 'before'; axis: 'x' | 'y' } | { key: NodeKey; side: 'end' | 'start' } | { point: Point } | null`
+#### `DndPlugin` 放置目标解析
 
 解析指针下方放置操作的落点：返回模式（schema）、落点重定向和否决规则共同允许的边缘，或在文本拖拽时返回文本点。在容器顶部或底部边缘 8px 范围内（上限为容器高度的四分之一），若该边缘被允许，则落点位于该容器旁；否则落在指针下方的块旁，或者在模式或否决规则拒绝该边缘时落在外层块旁。位于被拖拽块内部的边缘，或不会移动这些块的边缘，不会产生放置结果。如果移动拖拽的指针位于其自身块上方或旁边，即使处在容器边缘带内，也不会产生放置结果。折叠内容内部的边缘会被拒绝。如果块或文件放置的指针位于顶层块旁边（例如在根的侧边内边距中）且未找到放置目标，会向该块内侧紧邻位置重新解析一次。不传 `options` 时，读取当前活动的拖拽会话。
 不传 `target` 时，文本放置不会解析出结果；而对于 `createEditor` 返回的编辑器上的块或文件放置，会在指针下方的[视图](#视图)中解析（在编辑器选定视图所在的文档中查找），否则在先前选定的视图中解析。它在包含选定视图的窗口中读取 `clientX` 和 `clientY`。只读编辑器不会找到任何放置目标，除非调用的是视图自身的编辑器。
 传入 `files`（表示放置的文件将转换成的块元素）可用于定位上传落点。该放置检查会对浏览器暴露的每个文件校验一个此类块；如果浏览器在拖拽期间隐藏了文件列表，则校验一个块。
 
-当某个功能（例如 Column 插件）构建侧边落点时，编辑器内部的移动拖拽在指针停留在最内层块的行尾条带（inline-end strip）内时，会解析为 `{ key, side: 'end' }`。该条带是块边界框外侧 24px 区域（宽度不超过块宽的四分之一），垂直方向位于块高度的中间一半；与容器边缘带重叠时，以容器边缘带优先。复制拖拽、文件放置或来自其他编辑器的拖拽绝不会解析为侧边落点。请将该目标作为 `to` 传给 `transferMove(editor, ...)`，或通过 `'edge' in target` 进行类型收窄。
+当某个功能（例如 Column 插件）构建侧边落点时，编辑器内部的移动拖拽在指针停留在最内层块的行尾条带（inline-end strip）内时，会解析为 `{ key, side: 'end' }`。该条带是块边界框外侧 24px 区域（宽度不超过块宽的四分之一），垂直方向位于块高度的中间一半；与容器边缘带重叠时，以容器边缘带优先。复制拖拽、文件放置或来自其他编辑器的拖拽绝不会解析为侧边落点。请将该目标作为 `to` 传给 `replace(editor, ...)`，或通过 `'edge' in target` 进行类型收窄。
 
 ## DataTransfer
 
-#### `cutClipboard(editor, options?: { at?: readonly NodeKey[] | NodeSelection | Range }): Promise<boolean>`
+#### `encodeSlice`
 
 将选中的块或范围（或 `options.at`）连同剪切标记一起写入系统剪贴板，然后在单个事务中移除该目标并激活已移动锚点，使随后的粘贴操作能够保留跟踪锚点。当视图为只读、未解析出目标、目标不可写、无可写入内容、异步 Clipboard API 不可用、剪贴板写入失败、等待剪贴板期间文档发生变化，或剪切事务未提交任何变更时，返回 `false` 且不修改文档。
 
-#### `insertClipboardData(editor, data: DataTransfer): boolean`
+#### `decodeSlice(editor, data: DataTransfer): boolean`
 
-将 `DataTransfer` 中的数据插入编辑器。当 Plate 或插件插入了内容时返回 `true`，当没有任何格式适用时返回 `false`。DOM 适配器会派发 `InsertData`；带类型的插件命令拦截器可以认领该负载、对其进行转换，或返回 `next()` 继续传递。被接受的命令规格会在单个事务中提交。
+将 `DataTransfer` 中的数据插入编辑器。当 Plate 或插件插入了内容时返回 `true`，当没有任何格式适用时返回 `false`。DOM 适配器会派发 `insertSlice`；带类型的插件命令拦截器可以认领该负载、对其进行转换，或返回 `next()` 继续传递。被接受的命令规格会在单个事务中提交。
 
 默认命令路径依次读取编辑器片段格式、已配置的 DataTransfer 格式，最后读取纯文本。如果某个格式返回 `null`，或其生成的切片不适配目标位置，则会交给下一个格式尝试。空切片会结束粘贴且不插入任何内容。
 
-#### `readClipboardSlice(editor, data: Pick<DataTransfer, 'getData' | 'types'>): ClipboardReadResult`
+#### `decodeSlice`
 
-读取一个精确的编辑器切片。结果会区分缺失数据、无效的 MIME 或 HTML 数据，以及有效的 `ContentSlice`。
+读取一个精确的编辑器切片。结果会区分缺失数据、无效的 MIME 或 HTML 数据，以及有效的 `Slice`。
 
-#### `writeClipboardSelection(editor, data: Pick<DataTransfer, 'getData' | 'setData'>): ContentSlice`
+#### `encodeSlice`
 
 将当前选区写入 `DataTransfer`。
 
-#### `writeClipboardSlice(editor, data: Pick<DataTransfer, 'getData' | 'setData'>, payload: WriteClipboardSliceOptions): void`
+#### `encodeSlice`
 
-写入一个精确的 `ContentSlice` 以及可选的浏览器 MIME 表示。
+写入一个精确的 `Slice` 以及可选的浏览器 MIME 表示。
 
 Plate 会写入纯文本、HTML 以及内部编辑器片段负载。片段负载使用 `application/${clipboardFormatKey}`，HTML 回退表示也带有相同的键标记，从而避免不同配置的编辑器盲目导入彼此的内部 JSON。
 有关复制、粘贴、拖放、DataTransfer 格式顺序和适配切片替换，请参阅[剪贴板与粘贴](/cn/docs/clipboard)。
@@ -280,7 +279,7 @@ Plate 会写入纯文本、HTML 以及内部编辑器片段负载。片段负载
 
 ## 宿主工具
 
-`platejs/dom` 导出用于跨平台键盘匹配的 `isHotkey`，用于生成快捷键 `aria-keyshortcuts` 值的 `ariaKeyShortcuts` 和 `usesAppleDOMHotkeys`，以及用于浏览器传输集成的 `domCommands`、`dataTransferFormats` 和 `writeDataTransferFragment`。语义化 HTML、Markdown 和纯文本节点映射应放在所属插件的 `formats` 声明中。
+`platejs/dom` 导出用于跨平台键盘匹配的 `isHotkey`，用于生成快捷键 `aria-keyshortcuts` 值的 `ariaKeyShortcuts` 和 `usesAppleDOMHotkeys`，以及用于浏览器传输集成的 `commandFacet`、`dataTransferFormats` 和 `writeDataTransferFragment`。语义化 HTML、Markdown 和纯文本节点映射应放在所属插件的 `formats` 声明中。
 
 其公共类型涵盖 DOM 原语（`DOMNode`、`DOMElement`、`DOMText`、`DOMPoint`、`DOMRange`、`DOMStaticRange`、`DOMSelection`）、已挂载的编辑器服务（`DOMApi`、`DOMClipboardApi`、`DOMDragApi`）、拖拽与几何契约（`DOMDragStart`、`DOMDropEdge`、`DOMDropTarget`、`DOMDropTargetInput`、`DOMDropTargetOptions`、`DropIndicator`、`ViewportRect`）、剪贴板切片（`ClipboardSliceRead`、`ClipboardSliceWrite`）、DataTransfer 格式、键盘匹配、视觉光标移动（`DOMVisualPoint`、`DOMVisualPointOptions`）以及滚动（`ScrollIntoViewOptions`、`ScrollIntoViewTarget`、`ScrollMargin`）。
 

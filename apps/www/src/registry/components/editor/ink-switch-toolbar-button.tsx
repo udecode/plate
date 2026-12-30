@@ -7,8 +7,9 @@ import {
   SquareIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { focusEditor, hasPlugin } from 'platejs';
+import { hasPlugin } from 'platejs';
 import { AuthoredPlugin, authoredView } from 'platejs/authored';
+import { focusEditor } from 'platejs/dom';
 import {
   InkPlugin as CoreInkPlugin,
   type InkDigitizedMode,
@@ -79,15 +80,12 @@ function InkSwitchToolbarButtonInner() {
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
   const printInk = useViewStore(InkPlugin, (state) => state.printInk);
   const replaying = useViewStore(InkPlugin, (state) => state.replaying);
-  const hasVisibleMarks = useEditorSelector(
-    (current) => {
-      const raw =
-        digitizedMode === 'hide' ? inkShownMarks(current) : inkMarks(current);
+  const hasVisibleMarks = useEditorSelector((current) => {
+    const raw =
+      digitizedMode === 'hide' ? inkShownMarks(current) : inkMarks(current);
 
-      return raw.some((mark) => !hiddenAuthors.includes(mark.author));
-    },
-    { dependsOn: ['records', 'authored'] }
-  );
+    return raw.some((mark) => !hiddenAuthors.includes(mark.author));
+  }, {});
   const authors = useEditorSelector(
     (current) => {
       const names = new Set<string>();
@@ -98,27 +96,23 @@ function InkSwitchToolbarButtonInner() {
 
       return [...names].sort();
     },
-    { dependsOn: ['records', 'authored'], equalityFn: sameStringArray }
+    { equalityFn: sameStringArray }
   );
-  const readOnly = useEditorSelector(
-    (current) => {
-      if (current.state.readOnly) return true;
-      return (
-        hasPlugin(current, AuthoredPlugin) && 'preview' in authoredView(current)
-      );
-    },
-    { dependsOn: ['readOnly', 'authored'] }
-  );
-  const hasRemovableDigitized = useEditorSelector(
-    (current) => {
-      const shown = new Set(inkShownMarks(current).map((mark) => mark.id));
+  const readOnly = useEditorSelector((current) => {
+    if (current.readOnly) return true;
+    return (
+      hasPlugin(current, AuthoredPlugin) &&
+      (authoredView(current).mode === 'accepted' ||
+        authoredView(current).mode === 'original')
+    );
+  }, {});
+  const hasRemovableDigitized = useEditorSelector((current) => {
+    const shown = new Set(inkShownMarks(current).map((mark) => mark.id));
 
-      return inkMarks(current).some(
-        (mark) => !shown.has(mark.id) && inkCanRemoveMark(current, mark.id)
-      );
-    },
-    { dependsOn: ['records', 'authored'] }
-  );
+    return inkMarks(current).some(
+      (mark) => !shown.has(mark.id) && inkCanRemoveMark(current, mark.id)
+    );
+  }, {});
   const [open, setOpen] = React.useState(false);
   const [confirmDropOpen, setConfirmDropOpen] = React.useState(false);
 
@@ -139,7 +133,7 @@ function InkSwitchToolbarButtonInner() {
         <DropdownMenuContent
           align="start"
           onFinalFocus={(event) => {
-            if (!editor.state.readOnly) {
+            if (!editor.readOnly) {
               event.preventDefault();
               focusEditor(editor);
             }

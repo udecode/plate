@@ -1,5 +1,6 @@
-import type { CompiledSchema } from '../core/schema';
-import type { Descendant, DocumentValue, ElementNode } from '../core/types';
+import type { EditorSchema } from '../core/schema';
+import type { ElementNode } from '../core/types';
+import type { Descendant, DocumentValue } from './detached.internal';
 
 /** Supported external rich-text JSON document formats. */
 export type ExternalDocumentFormat =
@@ -67,7 +68,7 @@ export type ImportExternalDocumentOptions = Readonly<{
   maxDepth?: number;
   maxNodes?: number;
   origin?: string;
-  schema?: CompiledSchema;
+  schema?: EditorSchema;
 }>;
 
 /** Discriminated result returned by all external JSON document importers. */

@@ -1,9 +1,9 @@
-import { valueGet } from '../../core';
+import { type Editor, isElementNode, valueOf } from '../../core';
 import {
   hasDangerousCsvFormulaLead,
   quoteCsvField,
 } from '../../internal/edge-csv';
-import { type Editor, isElementNode, nodeText } from '../../subpaths/root';
+import { nodeText } from '../value-utils.internal';
 
 /** Options configuring filename sanitization helpers. */
 export type WorkspaceExportFilenameOptions = Readonly<{
@@ -225,8 +225,8 @@ export const serializeWorkspaceDocumentJson = (
 ): string =>
   JSON.stringify(
     {
-      document: valueGet(editor),
-      schema: editor.state.schema.identity(),
+      document: valueOf(editor),
+      schema: { id: editor.state.schema.id },
       title: options.title ?? null,
     },
     null,
@@ -236,7 +236,7 @@ export const serializeWorkspaceDocumentJson = (
 /** Extracts CSV rows from top-level editor tables, or falls back to a `Content` column of non-empty blocks. */
 export const extractWorkspaceDocumentCsvRows = (editor: Editor): string[][] => {
   const rows: string[][] = [];
-  const { children } = valueGet(editor);
+  const { children } = valueOf(editor);
   const tableNodes = children.filter(
     (node) => isElementNode(node) && node.type === 'table'
   );

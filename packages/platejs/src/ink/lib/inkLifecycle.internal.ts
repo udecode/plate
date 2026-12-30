@@ -1,20 +1,15 @@
 import {
-  AuthoredPolicyPort,
-  type Commit as EditorCommit,
-  type Descendant,
-  type Editor as RuntimeAnyEditor,
+  type Doc,
+  type Editor,
+  type EditorState,
+  historyOf,
   isElementNode,
-  isTextNode,
-  nodesById,
-  type Path,
-  pathEquals,
-  pathIsAncestor,
-  pathNext,
-  pathPrevious,
+  type NodeJSON,
+  type Receipt,
   recordDelete,
+  span,
   type Step,
   type Transaction,
-  valueGet,
 } from '../../core';
 import type { InkMark, InkMarkInput } from '../types';
 import { matchMarkBlock } from './inkAnchor.internal';
@@ -42,16 +37,19 @@ import {
   COPIES,
   copiesOf,
   DIGITIZED,
-  getInternalEditorRuntimeOwner,
-  readRecord,
+  docValueOf,
+  findBlockById,
   getValueRecords,
+  type InkPath,
   type InkSchemaLike,
   isTextBlock,
   MARKS,
-  pruneUnreferencedCopies,
+  pathNext,
   readEditorSyncAccess,
   readEffectiveDigitized,
+  readRecord,
   type RecordSetVersion,
+  type SavedRecord,
   schemaIsInline,
   schemaIsObject,
   schemaIsVoid,
@@ -60,16 +58,89 @@ import {
 type BlockSnapshot = Readonly<{
   id: string;
   isText: boolean;
-  node: Descendant;
-  path: Path;
+  node: NodeJSON;
+  path: InkPath;
+  root?: string;
   text: InkText;
 }>;
 
+interface InkMarkTracker {
+  doc: Doc | null;
+  initialized: boolean;
+  markIds: Set<string>;
+}
+
+const editorMarkTrackers = new WeakMap<Editor, InkMarkTracker>();
+
+const isSavedRecord = (value: unknown): value is SavedRecord =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const pathPrev = (path: InkPath): InkPath | null => {
+  if (path.length === 0) return null;
+  const last = path.at(-1);
+  if (last === undefined || last <= 0) return null;
+  return [...path.slice(0, -1), last - 1];
+};
+
+const getNodeAtPathNative = (
+  state: EditorState,
+  path: InkPath,
+  root?: string
+): NodeJSON | undefined => {
+  if (path.length === 0) return undefined;
+  const pt = state.doc.point(path, 0, root);
+  if (!pt) return undefined;
+  const limit = state.doc.size(root);
+  if (pt.pos >= limit) return undefined;
+  for (const [, at, node] of state.doc.nodes(
+    span(pt.pos, Math.min(pt.pos + 1, limit), root)
+  )) {
+    if (at.pos === pt.pos) return node;
+  }
+  return undefined;
+};
+
+const toBlockSnapshot = (
+  schema: InkSchemaLike,
+  node: NodeJSON,
+  path: InkPath,
+  root?: string
+): BlockSnapshot | undefined => {
+  if (!isElementNode(node) || schemaIsInline(schema, node)) return undefined;
+  const id = idOf(node);
+  if (!id) return undefined;
+  const voidOrObj = schemaIsVoid(schema, node) || schemaIsObject(schema, node);
+  const textBlock = isTextBlock(schema, node);
+  if (!voidOrObj && !textBlock) return undefined;
+  return {
+    id,
+    isText: textBlock,
+    node,
+    path,
+    ...(root !== undefined ? { root } : {}),
+    text: inkText(schema, node),
+  };
+};
+
+const readBlockSnapshotById = (
+  state: EditorState,
+  id: string,
+  cache: Map<string, BlockSnapshot | null>
+): BlockSnapshot | undefined => {
+  if (cache.has(id)) return cache.get(id) ?? undefined;
+  const hit = findBlockById(state, id);
+  const snap = hit
+    ? toBlockSnapshot(state.schema, hit.node, hit.path, hit.root)
+    : undefined;
+  cache.set(id, snap ?? null);
+  return snap;
+};
+
 const collectBlocksById = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   schema: InkSchemaLike,
   out = new Map<string, BlockSnapshot>(),
-  prefix: Path = []
+  prefix: InkPath = []
 ): Map<string, BlockSnapshot> => {
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
@@ -78,19 +149,12 @@ const collectBlocksById = (
     if (!isElementNode(node)) continue;
     if (schemaIsInline(schema, node)) continue;
 
-    const id = idOf(node);
+    const snap = toBlockSnapshot(schema, node, path);
     const voidOrObj =
       schemaIsVoid(schema, node) || schemaIsObject(schema, node);
-    const textBlock = isTextBlock(schema, node);
 
-    if (id && (voidOrObj || textBlock)) {
-      out.set(id, {
-        id,
-        isText: textBlock,
-        node,
-        path,
-        text: inkText(schema, node),
-      });
+    if (snap) {
+      out.set(snap.id, snap);
     }
     if (!voidOrObj) {
       collectBlocksById(node.children, schema, out, path);
@@ -101,11 +165,11 @@ const collectBlocksById = (
 };
 
 const getNodeAtPath = (
-  nodes: readonly Descendant[],
-  path: Path
-): Descendant | undefined => {
-  let cur: Descendant | undefined;
-  let children: readonly Descendant[] = nodes;
+  nodes: readonly NodeJSON[],
+  path: InkPath
+): NodeJSON | undefined => {
+  let cur: NodeJSON | undefined;
+  let children: readonly NodeJSON[] = nodes;
 
   for (let i = 0; i < path.length; i += 1) {
     const idx = path[i];
@@ -119,6 +183,90 @@ const getNodeAtPath = (
   }
 
   return cur;
+};
+
+const getCommitSteps = (receipt: Receipt): readonly Step[] =>
+  receipt.changes.length > 0
+    ? receipt.changes.flatMap((c) => c.steps)
+    : receipt.change.steps;
+
+/**
+ * Tracks active `ink-marks` IDs per editor incrementally from commit steps so
+ * text keystrokes never invoke `doc.toJSON()`.
+ */
+const syncTrackedMarkIds = (
+  editor: Editor,
+  receipt: Receipt
+): ReadonlySet<string> => {
+  let tracker = editorMarkTrackers.get(editor);
+  if (!tracker) {
+    tracker = { doc: null, initialized: false, markIds: new Set() };
+    editorMarkTrackers.set(editor, tracker);
+  }
+
+  if (tracker.initialized && tracker.doc === receipt.after.doc) {
+    return tracker.markIds;
+  }
+
+  const steps = getCommitSteps(receipt);
+  const isCheckpointReplacement =
+    receipt.changes.length === 0 &&
+    receipt.change.steps.length === 0 &&
+    receipt.before.doc !== receipt.after.doc;
+
+  if (isCheckpointReplacement) {
+    const afterMarks = readRecord(
+      getValueRecords(docValueOf(receipt.after)),
+      MARKS
+    );
+    tracker.markIds = new Set(afterMarks ? Object.keys(afterMarks) : []);
+    tracker.doc = receipt.after.doc;
+    tracker.initialized = true;
+    return tracker.markIds;
+  }
+
+  if (!tracker.initialized) {
+    // InkPlugin.mount caches initialDoc in docJsonCache, so reading receipt.before hits cache.
+    const beforeMarks = readRecord(
+      getValueRecords(docValueOf(receipt.before)),
+      MARKS
+    );
+    tracker.markIds = new Set(beforeMarks ? Object.keys(beforeMarks) : []);
+    tracker.doc = receipt.before.doc;
+    tracker.initialized = true;
+  } else if (tracker.doc !== receipt.before.doc) {
+    const afterMarks = readRecord(
+      getValueRecords(docValueOf(receipt.after)),
+      MARKS
+    );
+    tracker.markIds = new Set(afterMarks ? Object.keys(afterMarks) : []);
+    tracker.doc = receipt.after.doc;
+    return tracker.markIds;
+  }
+
+  for (const step of steps) {
+    if (step.kind === 'record' && step.collection === MARKS) {
+      if (receipt.after.doc.record(MARKS, step.id) !== undefined) {
+        tracker.markIds.add(step.id);
+      } else {
+        tracker.markIds.delete(step.id);
+      }
+    }
+  }
+  tracker.doc = receipt.after.doc;
+  return tracker.markIds;
+};
+
+const readCopiesForMark = (
+  doc: Doc,
+  record: SavedRecord
+): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const cid of copiesOf(record) ?? []) {
+    const raw = doc.record(COPIES, cid);
+    if (raw !== undefined) out[cid] = raw;
+  }
+  return out;
 };
 
 const toWorkingMark = (
@@ -148,13 +296,13 @@ const toWorkingMark = (
 
 const commitWorkingMark = (tx: Transaction, working: WorkingMark): void => {
   const { id } = working.mark;
-  const store = getValueRecords(tx.getValue());
-  const marks = readRecord(store, MARKS);
-  const digitized = readRecord(store, DIGITIZED);
+  const { doc } = tx.state;
 
   if (working.dropped || working.blocks.length === 0) {
-    if (readRecord(marks, id)) recordDelete(tx, MARKS, id);
-    if (readRecord(digitized, id)) recordDelete(tx, DIGITIZED, id);
+    if (doc.record(MARKS, id) !== undefined) recordDelete(tx, MARKS, id);
+    if (doc.record(DIGITIZED, id) !== undefined) {
+      recordDelete(tx, DIGITIZED, id);
+    }
 
     return;
   }
@@ -183,8 +331,8 @@ const commitWorkingMark = (tx: Transaction, working: WorkingMark): void => {
   try {
     const encoded = encodeMark(input, working.mark.author, (blockId, text) => {
       if (text.length > 0 && !text.includes(INK_VOID)) return undefined;
-      const holder = nodesById(tx, blockId);
-      const now = holder ? inkText(tx.schema, holder.node) : undefined;
+      const holder = findBlockById(tx, blockId);
+      const now = holder ? inkText(tx.state.schema, holder.node) : undefined;
 
       return now?.text === text ? now.voids : undefined;
     });
@@ -192,38 +340,52 @@ const commitWorkingMark = (tx: Transaction, working: WorkingMark): void => {
     writeEncodedMark(tx, id, encoded, working.points, true);
   } catch (error) {
     if (!isInkRefusal(error)) throw error;
-    if (readRecord(marks, id)) recordDelete(tx, MARKS, id);
-    if (readRecord(digitized, id)) recordDelete(tx, DIGITIZED, id);
+    if (doc.record(MARKS, id) !== undefined) recordDelete(tx, MARKS, id);
+    if (doc.record(DIGITIZED, id) !== undefined) {
+      recordDelete(tx, DIGITIZED, id);
+    }
   }
 };
 
-const pendingSplits = new WeakSet<RuntimeAnyEditor>();
+const pruneSupersededCopies = (
+  tx: Transaction,
+  markIds: ReadonlySet<string>,
+  candidates: ReadonlySet<string>
+): void => {
+  const { doc } = tx.state;
+  const referenced = new Set<string>();
+  for (const markId of markIds) {
+    const rec = doc.record(MARKS, markId);
+    if (!isSavedRecord(rec)) continue;
+    for (const copyId of copiesOf(rec) ?? []) referenced.add(copyId);
+  }
+  for (const copyId of candidates) {
+    if (!referenced.has(copyId) && doc.record(COPIES, copyId) !== undefined) {
+      recordDelete(tx, COPIES, copyId);
+    }
+  }
+};
 
-export const reconcileRemoteInk = (
-  editor: RuntimeAnyEditor,
-  commit: EditorCommit
-) => {
-  if (
-    commit.tags.includes('collaboration') &&
-    commit.after.records?.[MARKS] &&
-    (commit.meta.origin === 'sync:remote' ||
-      commit.steps.some(
-        (step) => step.kind === 'spliceChildren' && step.removed.length > 0
-      ))
-  ) {
-    pendingSplits.add(editor);
+const pendingSplits = new WeakSet<Editor>();
+
+export const reconcileRemoteInk = (editor: Editor, receipt: Receipt) => {
+  if (receipt.change.origin === 'remote') {
+    const markIds = syncTrackedMarkIds(editor, receipt);
+    if (markIds.size > 0) {
+      pendingSplits.add(editor);
+    }
   }
   if (!pendingSplits.has(editor)) return;
   queueMicrotask(() => {
     if (
       !pendingSplits.has(editor) ||
-      editor.state.readOnly ||
+      editor.readOnly ||
       readEditorSyncAccess(editor) === 'read'
     ) {
       return;
     }
     pendingSplits.delete(editor);
-    const doc = valueGet(editor);
+    const doc = docValueOf(editor);
     const marks = doc.records?.[MARKS];
     const copies = doc.records?.[COPIES];
     if (!marks || !copies) return;
@@ -278,38 +440,14 @@ export const reconcileRemoteInk = (
       if (working.changed) updates.push(working);
     }
     if (updates.length) {
-      editor.tx(
+      editor.update(
         (tx) => {
           for (const working of updates) commitWorkingMark(tx, working);
         },
-        { origin: 'ink:split', save: false }
+        { save: false, tags: ['ink:split'] }
       );
     }
   });
-};
-
-const charOffsetOfChildIndex = (
-  block: Descendant,
-  childIndex: number,
-  schema: InkSchemaLike
-): number => {
-  if (!isElementNode(block)) return 0;
-  let offset = 0;
-  const limit = Math.min(childIndex, block.children.length);
-
-  for (let i = 0; i < limit; i += 1) {
-    const child = block.children[i];
-
-    if (isTextNode(child)) {
-      offset += child.text.length;
-    } else if (isElementNode(child)) {
-      offset += schemaIsVoid(schema, child)
-        ? 1
-        : inkText(schema, child).text.length;
-    }
-  }
-
-  return offset;
 };
 
 type BlockStepEdit = Readonly<{
@@ -317,25 +455,6 @@ type BlockStepEdit = Readonly<{
   delStart: number;
   insLen: number;
 }>;
-
-const charOffsetOfRelativePath = (
-  node: Descendant,
-  relPath: readonly number[],
-  schema: InkSchemaLike
-): number | null => {
-  let cur: Descendant = node;
-  let offset = 0;
-
-  for (const idx of relPath) {
-    if (!isElementNode(cur)) return null;
-
-    if (idx < 0 || idx >= cur.children.length) return null;
-    offset += charOffsetOfChildIndex(cur, idx, schema);
-    cur = cur.children[idx];
-  }
-
-  return offset;
-};
 
 const isSpanPurelyDeleted = (
   start: number,
@@ -411,145 +530,122 @@ const pureDeletedRange = (
   return [prefix, before.length - suffix] as const;
 };
 
-const collectPureTextDeletionEdits = (
-  steps: readonly Step[],
-  beforeSnap: BlockSnapshot,
-  schema: InkSchemaLike
-): readonly BlockStepEdit[] | null => {
-  const edits: BlockStepEdit[] = [];
-  const blockPath = beforeSnap.path;
-
-  for (const step of steps) {
-    if (step.kind === 'spliceText') {
-      if (
-        step.path.length > blockPath.length &&
-        pathIsAncestor(blockPath, step.path)
-      ) {
-        if (step.insert.length > 0) return null;
-        if (step.removed.length === 0) continue;
-        const rel = step.path.slice(blockPath.length);
-        const leafStart = charOffsetOfRelativePath(
-          beforeSnap.node,
-          rel,
-          schema
-        );
-
-        if (leafStart === null) return null;
-        const delStart = leafStart + step.offset;
-
-        edits.push({
-          delEnd: delStart + step.removed.length,
-          delStart,
-          insLen: 0,
-        });
-      }
-    } else if (
-      step.kind === 'spliceChildren' &&
-      (pathEquals(step.path, blockPath) || pathIsAncestor(blockPath, step.path))
-    ) {
-      return null;
-    }
-  }
-
-  return edits.length > 0 ? edits : null;
-};
-
-const hasPureDeletion = (steps: readonly Step[], blockPath: Path): boolean => {
-  let removed = 0;
-  let inserted = 0;
-
-  for (const step of steps) {
-    if (step.kind === 'spliceText') {
-      if (
-        step.path.length > blockPath.length &&
-        pathIsAncestor(blockPath, step.path)
-      ) {
-        removed += step.removed.length;
-        inserted += step.insert.length;
-      }
-    } else if (
-      step.kind === 'spliceChildren' &&
-      (pathEquals(step.path, blockPath) || pathIsAncestor(blockPath, step.path))
-    ) {
-      removed += step.removed.length;
-      inserted += step.insert.length;
-    }
-  }
-
-  return removed > 0 && inserted === 0;
-};
-
 const isMeaningfulDocStep = (step: Step): boolean =>
-  step.kind === 'spliceText' ||
-  step.kind === 'spliceChildren' ||
-  step.kind === 'splitNode' ||
-  step.kind === 'joinNodes' ||
-  step.kind === 'moveNode';
+  step.kind === 'replace' ||
+  step.kind === 'split' ||
+  step.kind === 'join' ||
+  step.kind === 'move' ||
+  step.kind === 'wrap' ||
+  step.kind === 'unwrap';
 
-const breakNextHistoryMerge = new WeakSet<object>();
+const breakNextHistoryMerge = new WeakSet<Editor>();
 
 /**
- * Reconcile ink marks in the same transaction when blocks are deleted, emptied,
+ * Reconcile ink marks after a commit when blocks are deleted, emptied,
  * split (Enter), merged (Backspace), or have their anchored words purely deleted.
  */
 export const reconcileVnextInkLifecycle = (
-  editor: RuntimeAnyEditor,
-  tx: Transaction
+  editor: Editor,
+  receipt: Receipt
 ): void => {
-  const owner = getInternalEditorRuntimeOwner(editor);
+  const trackedMarkIds = syncTrackedMarkIds(editor, receipt);
+  const { origin, tags } = receipt.change;
 
-  if (tx.tags.has?.('historic')) {
-    breakNextHistoryMerge.delete(owner);
+  if (origin === 'undo' || origin === 'redo') {
+    breakNextHistoryMerge.delete(editor);
     return;
   }
-  if (tx.tags?.has?.('ink:reconciled')) {
-    return;
-  }
-  if (owner.getPort(AuthoredPolicyPort)?.isTxProposing?.()) return;
-
-  const { steps } = tx;
-
-  if (!steps || steps.length === 0 || !steps.some(isMeaningfulDocStep)) return;
-
-  const remote = tx.tags.has?.('collaboration');
   if (
-    remote &&
-    !steps.some(
-      (step) =>
-        step.kind === 'spliceText' && !step.insert && step.removed.length > 0
-    )
+    tags.includes('ink:reconciled') ||
+    tags.includes('ink:init') ||
+    tags.includes('ink:split')
   ) {
     return;
   }
 
-  if (breakNextHistoryMerge.has(owner)) {
-    breakNextHistoryMerge.delete(owner);
-    tx.history?.newBatch?.();
+  const allSteps = getCommitSteps(receipt);
+
+  if (allSteps.length === 0 || !allSteps.some(isMeaningfulDocStep)) return;
+
+  const remote = origin === 'remote';
+
+  if (breakNextHistoryMerge.has(editor)) {
+    breakNextHistoryMerge.delete(editor);
+    historyOf(editor)?.boundary();
   }
 
-  const afterDoc = tx.getValue();
-  const afterStore = getValueRecords(afterDoc);
-  const marks = readRecord(afterStore, MARKS);
-  const copies = readRecord(afterStore, COPIES);
-  const digitized = readRecord(afterStore, DIGITIZED);
+  if (trackedMarkIds.size === 0) return;
 
-  if (!marks || !copies) return;
+  const afterDoc = receipt.after.doc;
+  const { schema } = receipt.after;
 
-  const markIds = Object.keys(marks);
+  const decodedMarks: Array<{
+    readonly record: SavedRecord;
+    readonly working: WorkingMark;
+  }> = [];
+  const referencedBlockIds = new Set<string>();
 
-  if (markIds.length === 0) return;
+  for (const id of trackedMarkIds) {
+    const rawRecord = afterDoc.record(MARKS, id);
+    if (
+      !isSavedRecord(rawRecord) ||
+      !canRemoveMarkAuthor(editor, rawRecord.author)
+    ) {
+      continue;
+    }
+    const localCopies = readCopiesForMark(afterDoc, rawRecord);
+    const decoded = markIn(id, rawRecord, localCopies);
+    if (!decoded) continue;
 
-  const schema = tx.schema as InkSchemaLike;
-  const beforeDoc = valueGet(editor);
-  const beforeBlocks = collectBlocksById(beforeDoc.children, schema);
-  const afterBlocks = collectBlocksById(afterDoc.children, schema);
+    const points = typeof rawRecord.points === 'string' ? rawRecord.points : '';
+    const rawDigitized = afterDoc.record(DIGITIZED, id);
+    const isDigitized =
+      rawDigitized !== undefined &&
+      readEffectiveDigitized(editor, { [id]: rawDigitized }, id) !== undefined;
+    const working = toWorkingMark(decoded, localCopies, points, isDigitized);
+    if (!working) continue;
+
+    decodedMarks.push({ record: rawRecord, working });
+    for (const blk of working.blocks) {
+      referencedBlockIds.add(blk.block);
+    }
+  }
+
+  if (decodedMarks.length === 0) return;
+
+  const beforeCache = new Map<string, BlockSnapshot | null>();
+  const afterCache = new Map<string, BlockSnapshot | null>();
+  const candidateFirstIds = new Set<string>(referencedBlockIds);
+
+  for (const blockId of referencedBlockIds) {
+    const beforeSnap = readBlockSnapshotById(
+      receipt.before,
+      blockId,
+      beforeCache
+    );
+    const afterSnap = readBlockSnapshotById(receipt.after, blockId, afterCache);
+    if (beforeSnap && !afterSnap) {
+      // Include previous sibling so merges of an unmarked block with a marked block are detected.
+      const prevPath = pathPrev(beforeSnap.path);
+      if (prevPath) {
+        const prevNode = getNodeAtPathNative(
+          receipt.before,
+          prevPath,
+          beforeSnap.root
+        );
+        const prevId = idOf(prevNode);
+        if (prevId) candidateFirstIds.add(prevId);
+      }
+    }
+  }
 
   if (
     remote &&
-    ![...beforeBlocks].some(([id, before]) => {
-      const after = afterBlocks.get(id);
+    ![...referencedBlockIds].some((id) => {
+      const before = readBlockSnapshotById(receipt.before, id, beforeCache);
+      const after = readBlockSnapshotById(receipt.after, id, afterCache);
       return (
-        before.isText &&
+        before?.isText &&
         before.text.text.trim() &&
         after?.isText &&
         !after.text.text.trim()
@@ -559,7 +655,7 @@ export const reconcileVnextInkLifecycle = (
     return;
   }
 
-  // Detect splits and merges from steps
+  // Detect splits and merges from before/after block structure via native Doc queries
   const splits: Array<{
     beforeFirstText: InkText;
     firstId: string;
@@ -576,239 +672,135 @@ export const reconcileVnextInkLifecycle = (
     secondId: string;
   }> = [];
 
-  const recordBlockMerge = (
-    firstId: string | undefined,
-    secondId: string | undefined,
-    allowExactConcat: boolean
-  ) => {
-    if (
-      !firstId ||
-      !secondId ||
-      firstId === secondId ||
-      afterBlocks.has(secondId) ||
-      merges.some((m) => m.firstId === firstId && m.secondId === secondId)
-    ) {
-      return;
-    }
-    const snapFirst = beforeBlocks.get(firstId);
-    const snapSecond = beforeBlocks.get(secondId);
-    const afterFirst = afterBlocks.get(firstId);
-    if (!snapFirst?.isText || !snapSecond?.isText || !afterFirst?.isText) {
-      return;
-    }
-    const leftText = snapFirst.text.text;
-    const rightText = snapSecond.text.text;
-    const mergedText = afterFirst.text.text;
-    let mergeLeftOffset = leftText.length;
-    let mergeRightTrim = 0;
-    if (!(allowExactConcat && mergedText === leftText + rightText)) {
-      mergeLeftOffset = 0;
-      while (
-        mergeLeftOffset < leftText.length &&
-        mergeLeftOffset < mergedText.length &&
-        leftText[mergeLeftOffset] === mergedText[mergeLeftOffset]
-      ) {
-        mergeLeftOffset += 1;
-      }
-      const trailing = mergedText.slice(mergeLeftOffset);
-      if (!trailing || !rightText.endsWith(trailing)) return;
-      mergeRightTrim = rightText.length - trailing.length;
-    }
-    merges.push({
-      beforeFirstText: snapFirst.text,
-      beforeSecondText: snapSecond.text,
+  for (const firstId of candidateFirstIds) {
+    const beforeSnap = readBlockSnapshotById(
+      receipt.before,
       firstId,
-      mergeLeftOffset,
-      mergeRightTrim,
-      secondId,
-    });
-  };
+      beforeCache
+    );
+    const afterFirst = readBlockSnapshotById(
+      receipt.after,
+      firstId,
+      afterCache
+    );
+    if (!beforeSnap?.isText || !afterFirst?.isText) continue;
 
-  for (const step of steps) {
-    if (step.kind === 'splitNode') {
-      const beforeNode = getNodeAtPath(beforeDoc.children, step.path);
-      const firstId = idOf(beforeNode);
-      const nextPath = pathNext(step.path);
-      const afterSecond = getNodeAtPath(afterDoc.children, nextPath);
-      const secondId =
-        typeof step.props.id === 'string' ? step.props.id : idOf(afterSecond);
-      const beforeSnap = firstId ? beforeBlocks.get(firstId) : undefined;
-      const afterFirst = firstId ? afterBlocks.get(firstId) : undefined;
-      const afterSecondSnap = secondId ? afterBlocks.get(secondId) : undefined;
-
-      if (
-        firstId &&
-        secondId &&
-        firstId !== secondId &&
-        beforeSnap?.isText &&
-        afterFirst?.isText &&
-        afterSecondSnap?.isText
-      ) {
-        const leafSplit = steps.find(
-          (s) =>
-            s.kind === 'splitNode' &&
-            s.path.length === step.path.length + 1 &&
-            pathIsAncestor(step.path, s.path)
-        );
-        const splitAt =
-          leafSplit?.kind === 'splitNode' && leafSplit.path.at(-1) === 0
-            ? leafSplit.position
-            : afterFirst.text.text.length;
-
-        // A break across paragraphs moves the surviving suffix through the first
-        // paragraph before splitting it back out under a fresh id.
-        const consumed = steps.find(
-          (s) =>
-            (s.kind === 'spliceChildren' &&
-              s.removed.length > 0 &&
-              pathEquals([...s.path, s.index], nextPath)) ||
-            (s.kind === 'joinNodes' && pathEquals(s.path, nextPath))
-        );
-        const last =
-          consumed?.kind === 'spliceChildren'
-            ? consumed.removed.at(-1)
-            : consumed?.kind === 'joinNodes'
-              ? getNodeAtPath(beforeDoc.children, nextPath)
-              : undefined;
-        const sourceId =
-          consumed?.kind === 'joinNodes' &&
-          typeof consumed.prevProps.id === 'string'
-            ? consumed.prevProps.id
-            : idOf(last);
-        const source = sourceId ? beforeBlocks.get(sourceId) : undefined;
-        const suffix = afterSecondSnap.text.text;
-        if (
-          last &&
-          source?.isText &&
-          !afterBlocks.has(source.id) &&
-          suffix &&
-          source.text.text.endsWith(suffix) &&
-          (consumed?.kind === 'joinNodes' ||
-            inkText(schema, last).text === suffix)
-        ) {
-          splits.push({
-            beforeFirstText: source.text,
-            firstId: source.id,
-            secondId,
-            splitEnd: source.text.text.length - suffix.length,
-            splitStart: 0,
-          });
-          splits.push({
-            beforeFirstText: beforeSnap.text,
-            firstId,
-            secondId,
-            splitEnd: beforeSnap.text.text.length,
-            splitStart: splitAt,
-          });
-          continue;
-        }
-        splits.push({
-          beforeFirstText: beforeSnap.text,
-          firstId,
-          secondId,
-          splitEnd: Math.max(
-            splitAt,
-            beforeSnap.text.text.length - afterSecondSnap.text.text.length
-          ),
-          splitStart: splitAt,
-        });
-      }
-    } else if (step.kind === 'joinNodes') {
-      const prevPath = pathPrevious(step.path);
-      if (
-        prevPath &&
-        !steps.some(
-          (s) => s.kind === 'splitNode' && pathEquals(s.path, prevPath)
-        )
-      ) {
-        recordBlockMerge(
-          idOf(getNodeAtPath(beforeDoc.children, prevPath)),
-          idOf(getNodeAtPath(beforeDoc.children, step.path)),
-          true
-        );
-      }
-    } else if (
-      step.kind === 'spliceChildren' &&
-      step.removed.length > 0 &&
-      step.index > 0
-    ) {
-      recordBlockMerge(
-        idOf(getNodeAtPath(beforeDoc.children, [...step.path, step.index - 1])),
-        idOf(
-          getNodeAtPath(beforeDoc.children, [
-            ...step.path,
-            step.index + step.removed.length - 1,
-          ])
-        ),
-        false
+    // Split detection: first block shortened and next sibling is a new text block whose text was the suffix
+    if (afterFirst.text.text.length < beforeSnap.text.text.length) {
+      const nextSibling = getNodeAtPathNative(
+        receipt.after,
+        pathNext(afterFirst.path),
+        afterFirst.root
       );
-    }
-  }
-
-  // Also detect structural splits when splitNode happened at a child text path
-  for (const step of steps) {
-    if (step.kind === 'splitNode' && step.path.length > 1) {
-      const parentPath = step.path.slice(0, -1);
-      const beforeParent = getNodeAtPath(beforeDoc.children, parentPath);
-      const firstId = idOf(beforeParent);
-      const nextParentPath = pathNext(parentPath);
-      const afterNextParent = getNodeAtPath(afterDoc.children, nextParentPath);
-      const secondId = idOf(afterNextParent);
-
+      const secondId = idOf(nextSibling);
+      const afterSecond =
+        secondId && nextSibling
+          ? toBlockSnapshot(
+              schema,
+              nextSibling,
+              pathNext(afterFirst.path),
+              afterFirst.root
+            )
+          : undefined;
       if (
-        firstId &&
         secondId &&
-        firstId !== secondId &&
-        !splits.some((s) => s.firstId === firstId)
+        secondId !== firstId &&
+        !readBlockSnapshotById(receipt.before, secondId, beforeCache) &&
+        afterSecond?.isText
       ) {
-        const beforeSnap = beforeBlocks.get(firstId);
-        const afterFirst = afterBlocks.get(firstId);
-        const afterSecondSnap = afterBlocks.get(secondId);
-
+        const prefix = afterFirst.text.text;
+        const suffix = afterSecond.text.text;
         if (
-          beforeSnap?.isText &&
-          afterFirst?.isText &&
-          afterSecondSnap?.isText
+          beforeSnap.text.text.startsWith(prefix) &&
+          beforeSnap.text.text.endsWith(suffix) &&
+          prefix.length + suffix.length <= beforeSnap.text.text.length
         ) {
-          const splitAt = afterFirst.text.text.length;
-
           splits.push({
             beforeFirstText: beforeSnap.text,
             firstId,
             secondId,
-            splitEnd: Math.max(
-              splitAt,
-              beforeSnap.text.text.length - afterSecondSnap.text.text.length
-            ),
-            splitStart: splitAt,
+            splitEnd: beforeSnap.text.text.length - suffix.length,
+            splitStart: prefix.length,
+          });
+        }
+      }
+    }
+
+    // Merge detection: next sibling in before is gone in after and its text joined onto firstId
+    const beforeNextNode = getNodeAtPathNative(
+      receipt.before,
+      pathNext(beforeSnap.path),
+      beforeSnap.root
+    );
+    const secondId = idOf(beforeNextNode);
+    const snapSecond =
+      secondId && beforeNextNode
+        ? toBlockSnapshot(
+            schema,
+            beforeNextNode,
+            pathNext(beforeSnap.path),
+            beforeSnap.root
+          )
+        : undefined;
+    if (
+      secondId &&
+      secondId !== firstId &&
+      snapSecond?.isText &&
+      !readBlockSnapshotById(receipt.after, secondId, afterCache)
+    ) {
+      const leftText = beforeSnap.text.text;
+      const rightText = snapSecond.text.text;
+      const mergedText = afterFirst.text.text;
+      if (mergedText === leftText + rightText) {
+        merges.push({
+          beforeFirstText: beforeSnap.text,
+          beforeSecondText: snapSecond.text,
+          firstId,
+          mergeLeftOffset: leftText.length,
+          mergeRightTrim: 0,
+          secondId,
+        });
+      } else {
+        let mergeLeftOffset = 0;
+        while (
+          mergeLeftOffset < leftText.length &&
+          mergeLeftOffset < mergedText.length &&
+          leftText[mergeLeftOffset] === mergedText[mergeLeftOffset]
+        ) {
+          mergeLeftOffset += 1;
+        }
+        const trailing = mergedText.slice(mergeLeftOffset);
+        if (trailing && rightText.endsWith(trailing)) {
+          merges.push({
+            beforeFirstText: beforeSnap.text,
+            beforeSecondText: snapSecond.text,
+            firstId,
+            mergeLeftOffset,
+            mergeRightTrim: rightText.length - trailing.length,
+            secondId,
           });
         }
       }
     }
   }
 
-  let didMutate = false;
+  const updates: WorkingMark[] = [];
   const supersededCopies = new Set<string>();
 
-  for (const id of markIds) {
-    const record = readRecord(marks, id);
-
-    if (!record || !canRemoveMarkAuthor(editor, record.author)) continue;
-    const decoded = markIn(id, record, copies);
-
-    if (!decoded) continue;
-
-    const points = typeof record.points === 'string' ? record.points : '';
-    const isDigitized =
-      readEffectiveDigitized(editor, digitized, id) !== undefined;
-    const working = toWorkingMark(decoded, copies, points, isDigitized);
-
-    if (!working) continue;
+  for (const { record, working } of decodedMarks) {
     if (remote) {
       if (working.mark.margin || working.isDigitized) continue;
       const kept = working.blocks.filter((block) => {
-        const before = beforeBlocks.get(block.block);
-        const after = afterBlocks.get(block.block);
+        const before = readBlockSnapshotById(
+          receipt.before,
+          block.block,
+          beforeCache
+        );
+        const after = readBlockSnapshotById(
+          receipt.after,
+          block.block,
+          afterCache
+        );
         return (
           !before?.isText ||
           !after?.isText ||
@@ -820,7 +812,7 @@ export const reconcileVnextInkLifecycle = (
       if (kept.length !== working.blocks.length) {
         working.blocks = kept;
         working.changed = true;
-        commitWorkingMark(tx, working);
+        updates.push(working);
       }
       continue;
     }
@@ -842,9 +834,18 @@ export const reconcileVnextInkLifecycle = (
       const keptBlocks: WorkingBlock[] = [];
 
       for (const blk of working.blocks) {
-        const afterSnap = afterBlocks.get(blk.block);
+        const afterSnap = readBlockSnapshotById(
+          receipt.after,
+          blk.block,
+          afterCache
+        );
+        const beforeSnap = readBlockSnapshotById(
+          receipt.before,
+          blk.block,
+          beforeCache
+        );
 
-        if (!afterSnap && beforeBlocks.has(blk.block)) {
+        if (!afterSnap && beforeSnap) {
           working.changed = true;
           continue;
         }
@@ -855,63 +856,45 @@ export const reconcileVnextInkLifecycle = (
         if (
           !working.mark.margin &&
           afterSnap.isText &&
-          afterSnap.text.text.trim().length === 0
+          afterSnap.text.text.trim().length === 0 &&
+          (!beforeSnap || beforeSnap.text.text.trim().length > 0)
         ) {
-          const beforeSnap = beforeBlocks.get(blk.block);
-
-          if (!beforeSnap || beforeSnap.text.text.trim().length > 0) {
-            working.changed = true;
-            continue;
-          }
+          working.changed = true;
+          continue;
         }
         if (
           afterSnap.isText &&
           !working.mark.margin &&
           !working.isDigitized &&
-          blk.runs.length > 0 &&
-          hasPureDeletion(steps, afterSnap.path)
+          blk.runs.length > 0
         ) {
-          const beforeSnap = beforeBlocks.get(blk.block);
-          const beforeMatched = beforeSnap
-            ? matchMarkBlock(asCopy(blk), asMarkBlock(blk), beforeSnap.text)
-            : null;
-          const afterMatched = matchMarkBlock(
-            asCopy(blk),
-            asMarkBlock(blk),
-            afterSnap.text
-          );
+          const diffDel =
+            beforeSnap && beforeSnap.isText
+              ? pureDeletedRange(beforeSnap.text.text, afterSnap.text.text)
+              : null;
 
-          if (
-            beforeSnap &&
-            beforeMatched &&
-            beforeMatched.kind !== 'changed' &&
-            beforeMatched.runs.length > 0 &&
-            afterMatched.kind === 'changed'
-          ) {
-            const diffDel = pureDeletedRange(
-              beforeSnap.text.text,
-              afterSnap.text.text
+          if (beforeSnap && diffDel !== null) {
+            const beforeMatched = matchMarkBlock(
+              asCopy(blk),
+              asMarkBlock(blk),
+              beforeSnap.text
             );
-            const stepEdits = collectPureTextDeletionEdits(
-              steps,
-              beforeSnap,
-              schema
+            const afterMatched = matchMarkBlock(
+              asCopy(blk),
+              asMarkBlock(blk),
+              afterSnap.text
             );
-            const coveredByDiff =
-              diffDel !== null &&
+
+            if (
+              beforeMatched.kind !== 'changed' &&
+              beforeMatched.runs.length > 0 &&
+              afterMatched.kind === 'changed' &&
               beforeMatched.runs.every((run) =>
                 isSpanPurelyDeleted(run.start, run.end, [
                   { delEnd: diffDel[1], delStart: diffDel[0], insLen: 0 },
                 ])
-              );
-            const coveredBySteps =
-              stepEdits === null
-                ? true
-                : beforeMatched.runs.every((run) =>
-                    isSpanPurelyDeleted(run.start, run.end, stepEdits)
-                  );
-
-            if (coveredByDiff && coveredBySteps) {
+              )
+            ) {
               working.changed = true;
               continue;
             }
@@ -927,25 +910,24 @@ export const reconcileVnextInkLifecycle = (
     }
 
     if (working.dropped || working.changed) {
-      // A deleted mark's copy can still be placed in the review view.
-      if (!working.dropped || tx.tags.has?.('history-skip')) {
+      if (!working.dropped) {
         for (const cid of copiesOf(record) ?? []) supersededCopies.add(cid);
       }
-      commitWorkingMark(tx, working);
-      didMutate = true;
+      updates.push(working);
     }
   }
 
-  if (didMutate) {
-    tx.tags?.add?.('ink:reconciled');
-    // Dropping superseded copies in the same edit lets undo restore them
-    // alongside the previous mark, and bounds storage when history is off.
-    if (supersededCopies.size > 0) {
-      pruneUnreferencedCopies(tx, supersededCopies);
-    }
-    if (!tx.tags?.has?.('history-skip')) {
-      tx.history?.newBatch?.();
-      breakNextHistoryMerge.add(owner);
-    }
+  if (updates.length > 0) {
+    editor.update(
+      (tx) => {
+        for (const working of updates) commitWorkingMark(tx, working);
+        if (supersededCopies.size > 0) {
+          pruneSupersededCopies(tx, trackedMarkIds, supersededCopies);
+        }
+      },
+      { merge: true, tags: ['ink:reconciled'] }
+    );
+    historyOf(editor)?.boundary();
+    breakNextHistoryMerge.add(editor);
   }
 };

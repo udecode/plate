@@ -2,30 +2,23 @@ import * as React from 'react';
 
 import { boardShape } from '..';
 import {
-  createView,
-  type Descendant,
-  deselectEditor,
+  caretInto,
+  chainAt,
   type Editor,
+  elementOf,
+  isCollapsed,
   isElementNode,
-  nodeKey,
+  type NodeJSON,
   type NodeKey,
-  nodesGet,
-  nodesPath,
-  pathIsAncestor,
-  pointsAfter,
-  pointsBefore,
-  pointsEnd,
-  pointsStart,
-  resolveDOMPoint,
-  selectionGet,
-  selectionIsCollapsed,
-  selectionNodeEntries,
-  selectionNodeMode,
-  selectionRoot,
-  selectionSet,
-  selectionSetNodes,
+  nodeOf,
+  point,
+  select as selectTx,
+  selectionOf,
+  type Span,
   type Transaction,
 } from '../../core';
+import { selectionRoot } from '../../core/tree-selection';
+import { blurEditor, focusEditor } from '../../dom';
 import { shapeIdOf } from '../boardCopy.internal';
 import { shapeSelectionMode } from '../boardGeometry.internal';
 import type { BoardIndex, BoardShapeLayout } from '../boardIndex.internal';
@@ -35,7 +28,6 @@ import {
   captureDOMSelection,
   isElementFocused,
   SHAPES_EDITABLE,
-  writeEditableDOMSelection,
 } from './boardWindow.internal';
 
 export const createBoardSelection = ({
@@ -44,7 +36,6 @@ export const createBoardSelection = ({
   root,
   board,
   index,
-  rootView,
   viewWritable,
   surface,
 }: {
@@ -53,34 +44,48 @@ export const createBoardSelection = ({
   root: string;
   board: NodeKey;
   index: BoardIndex;
-  rootView: Editor;
+  rootView?: Editor;
   viewWritable: () => boolean;
   surface: () => HTMLElement | null;
 }) => {
   const focusTarget = React.createRef<HTMLDivElement>();
-  const keyOf = (node: Descendant): NodeKey => {
-    const raw = nodeKey(editor, node);
-
-    return raw == null ? '' : String(raw);
+  const keyOf = (node: NodeJSON): NodeKey => {
+    if (isElementNode(node)) {
+      const id = shapeIdOf(node);
+      if (id) {
+        const hit = index.byId(id);
+        if (hit) return hit.key;
+        const holder = findUniqueShapeHolder(editor, id)?.[0];
+        if (holder) return holder.key;
+      }
+    }
+    return '' as NodeKey;
   };
   const setShapeSelection = (tx: Transaction, keys: readonly NodeKey[]) => {
     const nodes = keys.flatMap((key) => {
-      const entry = nodesGet(tx, key);
+      const node = nodeOf(tx, key);
 
-      return entry ? [entry[0]] : [];
+      return node ? [node] : [];
     });
 
-    selectionSetNodes(tx, keys, {
-      mode: shapeSelectionMode(tx.schema, nodes),
-      root,
+    selectTx(tx, {
+      keys,
+      kind: 'node',
+      mode: shapeSelectionMode(tx.state, nodes),
     });
   };
 
-  const shownLayoutOf = (node: Descendant | undefined) =>
-    isElementNode(node) ? index.byId(shapeIdOf(node)) : undefined;
+  const shownLayoutOf = (node: NodeJSON | null | undefined) =>
+    node && isElementNode(node) ? index.byId(shapeIdOf(node)) : undefined;
 
-  const selectedNodes = () =>
-    selectionNodeMode(editor) ? selectionNodeEntries(editor) : [];
+  const selectedNodes = (): Array<readonly [NodeJSON, NodeKey]> => {
+    const sel = selectionOf(editor);
+    if (sel?.kind !== 'node') return [];
+    return sel.keys.flatMap((key) => {
+      const node = nodeOf(editor, key);
+      return node ? ([[node, key]] as const) : [];
+    });
+  };
 
   const selectedKeys = (): ReadonlySet<NodeKey> =>
     new Set(
@@ -104,78 +109,28 @@ export const createBoardSelection = ({
     });
   };
 
-  const textSelection = () => {
-    const range = selectionGet(editor);
-    if (!range || selectionNodeMode(editor)) return undefined;
-    const owner =
-      range.root ?? (range.anchor as { readonly root?: string }).root;
-    return owner === root ? range : undefined;
+  const textSelection = (): Span | undefined => {
+    const sel = selectionOf(editor);
+    if (sel?.kind !== 'text') return undefined;
+    return sel.range.focus.root === root ? sel.range : undefined;
   };
-  const editedKey = () => {
+  const editedKey = (): NodeKey | undefined => {
     const range = textSelection();
-    return range ? rootView.key([range.anchor.path[0]]) : undefined;
+    if (!range) return undefined;
+    return chainAt(editor, range.anchor)[0]?.key;
   };
   const editedShape = (): BoardShapeLayout | null => {
     const key = editedKey();
 
-    return (key && shownLayoutOf(nodesGet(editor, key)?.[0])) || null;
-  };
-
-  const resolveDOMPointInShape = (
-    shapeElement: HTMLElement,
-    point: Readonly<{ offset: number; path: readonly number[] }>
-  ): readonly [globalThis.Node, number] | null => {
-    const fromApi = resolveDOMPoint(shapes, {
-      ...point,
-      root,
-    });
-
-    if (fromApi && shapeElement.contains(fromApi[0])) return fromApi;
-
-    let scope: globalThis.Element = shapeElement;
-
-    if (point.path.length >= 2) {
-      const blocks = Array.from(
-        shapeElement.querySelectorAll('[data-editor-node="element"]')
-      );
-      const block = blocks[point.path[1]];
-
-      if (block) scope = block;
-    }
-
-    const leaves = Array.from(
-      scope.querySelectorAll('[data-editor-node="text"]')
-    );
-    const leafIdx = point.path.length >= 3 ? (point.path.at(-1) ?? 0) : 0;
-    const leaf = leaves[leafIdx] ?? leaves[0] ?? scope;
-    const stringHost = leaf.querySelector('[data-editor-string="true"]');
-
-    if (stringHost) {
-      const textNode = Array.from(stringHost.childNodes).find(
-        (child): child is Text => child.nodeType === 3
-      );
-
-      if (textNode) {
-        return [
-          textNode,
-          Math.max(0, Math.min(point.offset, textNode.data.length)),
-        ];
-      }
-    }
-
-    const zwHost = leaf.querySelector('[data-editor-zero-width]');
-
-    if (zwHost?.firstChild && zwHost.firstChild.nodeType === 3) {
-      return [zwHost.firstChild, 0];
-    }
-
-    return [leaf, 0];
+    return (key && shownLayoutOf(nodeOf(editor, key))) || null;
   };
 
   const focusRoot = () => {
-    surface()
-      ?.querySelector<HTMLElement>(SHAPES_EDITABLE)
-      ?.focus({ preventScroll: true });
+    if (!focusEditor(editor, { root })) {
+      surface()
+        ?.querySelector<HTMLElement>(SHAPES_EDITABLE)
+        ?.focus({ preventScroll: true });
+    }
   };
 
   const parentEditable = () =>
@@ -188,15 +143,13 @@ export const createBoardSelection = ({
   const deselectOnBoard = () => {
     if (!focusTarget.current) return false;
     focusTarget.current.focus({ preventScroll: true });
-    // Chrome and Firefox keep the editable's caret after focus leaves it.
-    deselectEditor(editor);
+    blurEditor(editor);
+    editor.update((tx) => selectTx(tx, null), { save: false });
 
     return true;
   };
 
-  // A read-only root view rejects `.update()` even for selection-only changes;
-  // writable views select through the shapes root view so node selections park there.
-  const selectionEditor = () => (shapes.state.readOnly ? editor : shapes);
+  const selectionEditor = () => (shapes.readOnly ? editor : shapes);
 
   const selectIds = (ids: readonly string[]) => {
     let sorted = ids;
@@ -208,11 +161,13 @@ export const createBoardSelection = ({
     }
 
     deselectOnBoard();
-    selectionEditor().update((tx) =>
-      setShapeSelection(
-        tx,
-        sorted.flatMap((id) => findUniqueShapeHolder(tx, id)?.[0].key ?? [])
-      )
+    selectionEditor().update(
+      (tx) =>
+        setShapeSelection(
+          tx,
+          sorted.flatMap((id) => findUniqueShapeHolder(tx, id)?.[0].key ?? [])
+        ),
+      { save: false }
     );
   };
 
@@ -233,71 +188,82 @@ export const createBoardSelection = ({
     'edit' | 'selectBoard' | 'leaveBoard' | 'boardSelected' | 'toggleSelected'
   > = {
     boardSelected: () => {
-      const nodes = selectionNodeEntries(editor);
-      const range = selectionGet(editor);
-
-      if (nodes.length > 0) {
-        return nodes.length === 1 && keyOf(nodes[0][0]) === board;
+      const sel = selectionOf(editor);
+      if (!sel) return false;
+      if (sel.kind === 'node') {
+        return sel.keys.length === 1 && sel.keys[0] === board;
       }
-      if (!range || !selectionIsCollapsed(editor)) return false;
+      if (sel.kind !== 'text' || !isCollapsed(sel.range)) return false;
 
-      const path = nodesPath(
-        createView(editor, {
-          root: selectionRoot(range),
-        }),
-        board
+      if (
+        chainAt(editor, sel.range.anchor).some((block) => block.key === board)
+      ) {
+        return true;
+      }
+      const target = elementOf(editor, board);
+      return (
+        target !== null &&
+        target.root === (sel.range.anchor.root ?? 'main') &&
+        sel.range.anchor.pos === target.at
       );
-
-      return !!path && pathIsAncestor(path, range.anchor.path);
     },
     edit: (key, edge = 'end') => {
       const id = index.layout(key)?.id;
 
       if (!id || !boardShape(editor, id)) return;
-      selectionEditor().update((tx) => {
-        const holder = findUniqueShapeHolder(tx, id)?.[0];
-        const point =
-          holder &&
-          (edge === 'start'
-            ? pointsStart(tx, holder.path, holder.root)
-            : pointsEnd(tx, holder.path, holder.root));
-
-        if (point) {
-          selectionSet(tx, {
-            anchor: point,
-            focus: point,
-            kind: 'text',
-            root: holder.root,
-          });
-        }
-      });
+      selectionEditor().update(
+        (tx) => {
+          const holder = findUniqueShapeHolder(tx, id)?.[0];
+          const block = holder ? elementOf(tx, holder.key) : null;
+          if (!block) return;
+          const entered = caretInto(
+            tx,
+            edge === 'start' ? block.start : block.end,
+            block.root,
+            edge === 'start' ? 1 : -1
+          );
+          if (!entered) {
+            selectTx(tx, point(block.start, block.root));
+          }
+        },
+        { save: false }
+      );
       focusRoot();
     },
     selectBoard: () => {
-      if (!editor.state.readOnly) {
-        editor.update((tx) =>
-          selectionSetNodes(tx, [board], { mode: 'block' })
+      if (!editor.readOnly) {
+        editor.update(
+          (tx) => selectTx(tx, { keys: [board], kind: 'node', mode: 'block' }),
+          { save: false }
         );
       }
       if (viewWritable()) focusDocument();
     },
     leaveBoard: (backward) => {
       if (!viewWritable()) {
-        if (!editor.state.readOnly) {
-          editor.update((tx) => selectionSet(tx, null));
+        if (!editor.readOnly) {
+          editor.update((tx) => selectTx(tx, null), { save: false });
         }
 
         return false;
       }
 
-      const path = nodesPath(editor, board);
-      const point =
-        path &&
-        (backward ? pointsBefore(editor, path) : pointsAfter(editor, path));
-
-      if (!point) return false;
+      const block = elementOf(editor, board);
+      if (!block) return false;
+      let moved = false;
+      editor.update(
+        (tx) => {
+          moved = caretInto(
+            tx,
+            backward ? block.at : block.end + 1,
+            block.root,
+            backward ? -1 : 1
+          );
+        },
+        { save: false }
+      );
+      if (!moved) return false;
       focusDocument();
-      editor.update((tx) => selectionSet(tx, point));
 
       return true;
     },
@@ -329,7 +295,7 @@ export const createBoardSelection = ({
     focusAfterReplay: () => {
       const { current } = focusTarget;
       if (!current || !isElementFocused(current)) return;
-      const selection = selectionGet(editor);
+      const selection = selectionOf(editor);
       if (!selection) return;
       let page = parentEditable();
       if (!page) return;
@@ -339,7 +305,12 @@ export const createBoardSelection = ({
         if (!outer) break;
         page = outer;
       }
-      const name = selection.root ?? 'main';
+      const name =
+        selection.kind === 'text'
+          ? (selectionRoot(selection.range) ?? 'main')
+          : selection.kind === 'node' && selection.keys[0]
+            ? (elementOf(editor, selection.keys[0])?.root ?? 'main')
+            : 'main';
       const target =
         page.dataset.editorRoot === name
           ? page
@@ -379,21 +350,10 @@ export const createBoardSelection = ({
         return;
       }
 
-      const shapesEditable = shapeElement.closest<HTMLElement>(
-        '[data-editor="true"]'
-      );
-
-      if (!shapesEditable) return;
-      const anchor = resolveDOMPointInShape(shapeElement, sel.anchor);
-      const focus = resolveDOMPointInShape(shapeElement, sel.focus);
-
-      if (!anchor || !focus) return;
-      if (shapeElement.ownerDocument.activeElement !== shapesEditable) {
-        shapesEditable.focus({ preventScroll: true });
-      }
-      writeEditableDOMSelection(shapesEditable, { anchor, focus });
-      if (sel.anchor.path.length > 0) {
-        reveal([sel.anchor.path[0]], 'auto');
+      focusEditor(editor, { root });
+      const located = editor.doc.path(sel.anchor);
+      if (located && located.path.length > 0) {
+        reveal([located.path[0]], 'auto');
       }
       scheduleCaretPan();
     },

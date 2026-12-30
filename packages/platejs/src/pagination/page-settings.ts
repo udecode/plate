@@ -1,5 +1,4 @@
-import type { EditorJsonValue } from '../core';
-import { defineStateField } from '../core/editor-state';
+import type { Json } from '../core';
 
 /** Document field key storing persisted page layout settings. */
 export const PAGE_SETTINGS_FIELD_KEY = 'layout.page';
@@ -111,7 +110,7 @@ export type PageSettings = Readonly<{
 
 /** JSON-serializable representation of `PageSettings`. */
 export type PageSettingsJson = Readonly<{
-  [key: string]: EditorJsonValue;
+  [key: string]: Json;
   margins: PageMargins;
   preset: PagePreset;
 }>;
@@ -702,29 +701,25 @@ export const pageSettingsCodec = Object.freeze({
 });
 
 /** Shared editor state field descriptor persisting document page settings. */
-export const paginationPageField =
-  /*#__PURE__*/
-  defineStateField<PageSettings | null>({
-    collab: 'shared',
-    history: 'push',
-    initial: (): PageSettings | null => null,
-    key: PAGE_SETTINGS_FIELD_KEY,
-    persist: Object.freeze({
-      decode: (value: unknown) => {
-        const s =
-          isRecord(value) &&
-          value.version === 1 &&
-          'value' in value &&
-          Object.keys(value).length === 2
-            ? value.value
-            : value;
-        return s === null ? null : pageSettingsCodec.decode(s);
-      },
-      encode: (value: PageSettings | null) =>
-        value === null ? null : pageSettingsCodec.encode(value),
-      version: 1,
-    }),
-  });
+export const paginationPageField = Object.freeze({
+  initial: (): PageSettings | null => null,
+  key: PAGE_SETTINGS_FIELD_KEY,
+  persist: Object.freeze({
+    decode: (value: unknown) => {
+      const s =
+        isRecord(value) &&
+        value.version === 1 &&
+        'value' in value &&
+        Object.keys(value).length === 2
+          ? value.value
+          : value;
+      return s === null ? null : pageSettingsCodec.decode(s);
+    },
+    encode: (value: PageSettings | null) =>
+      value === null ? null : pageSettingsCodec.encode(value),
+    version: 1,
+  }),
+});
 
 /** Projects base page settings and section break markers into ordered section configs. */
 export const projectPageSections = (

@@ -1,19 +1,22 @@
-import { tableCommands } from 'platejs/table';
 import {
-  type BasePluginInput,
-  createView,
-  type Value,
-  nodesInsert,
-  nodesSet,
-  textDelete,
-  textInsert,
+  deleteRange,
+  insertBlocks,
+  insertText,
+  type NodeJSON,
+  type Plugin,
+  point,
+  setMark,
+  span,
+  type Transaction,
 } from 'platejs';
+import { authoredPropose } from 'platejs/authored';
 import {
   type CommentThread,
-  encodeCommentAnchor,
   commentsApplyRemote,
+  encodeCommentAnchor,
 } from 'platejs/comments';
 import { createEditor } from 'platejs/react';
+import { tableCommands } from 'platejs/table';
 
 import { createCommentValue } from '@/registry/components/editor/comment';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
@@ -21,7 +24,6 @@ import { DocxKit } from '@/registry/components/editor/docx';
 import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-buttons';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
-import { authoredPropose } from 'platejs/authored';
 
 const docxPluginKeys = new Set<string>(DocxKit.map((plugin) => plugin.key));
 
@@ -61,7 +63,7 @@ const row = (cells: readonly string[], header = false) => ({
   })),
 });
 
-export const deserializeDocxValue: Value = [
+export const deserializeDocxValue: readonly NodeJSON[] = [
   h(1, 'Master Services Agreement'),
   p(
     'Northwind Analytics, Inc. and Halcyon Health Group. Counterparty redline, round 2.'
@@ -134,21 +136,38 @@ const THREADS: readonly CommentThread[] = [
   },
 ];
 
-export const createDocxDemoEditor = (
-  extraPlugins: readonly BasePluginInput[] = []
-) => {
+export const createDocxDemoEditor = (extraPlugins: readonly Plugin[] = []) => {
   const editor = createEditor({
     plugins: [...DocxImportKit, ...extraPlugins],
     initialValue: deserializeDocxValue,
     userId: 'elena',
   });
-  const range = (path: number[], from: number, to: number) => ({
-    anchor: { path, offset: from },
-    focus: { path, offset: to },
-  });
+  const rangeOfPath = (
+    doc: typeof editor.doc,
+    path: number[],
+    from: number,
+    to: number
+  ) => {
+    const start = doc.point(path, from);
+    const end = doc.point(path, to);
+    if (!start || !end) {
+      throw new Error(`Invalid docx demo path: ${path.join(',')}`);
+    }
+    return span(start.pos, end.pos);
+  };
   const upserts = [
-    range([3, 0], PAYMENT.indexOf('undisputed'), PAYMENT.indexOf(' within')),
-    range([5, 0], CAP.indexOf('aggregate'), CAP.indexOf(' shall')),
+    rangeOfPath(
+      editor.doc,
+      [3, 0],
+      PAYMENT.indexOf('undisputed'),
+      PAYMENT.indexOf(' within')
+    ),
+    rangeOfPath(
+      editor.doc,
+      [5, 0],
+      CAP.indexOf('aggregate'),
+      CAP.indexOf(' shall')
+    ),
   ].map((at, index) => ({
     anchor: encodeCommentAnchor(editor, at) ?? undefined,
     thread: THREADS[index],
@@ -156,49 +175,82 @@ export const createDocxDemoEditor = (
 
   commentsApplyRemote(editor, { upserts });
 
-  // Fixed change ids keep SSR and hydration identical; skip() leaves undo to the reviewer.
-  const authored = { intent: 'propose' } as const;
-  const elena = createView(editor, { authorId: 'elena', authored });
-  const marcus = createView(editor, { authorId: 'marcus', authored });
+  // Fixed change ids keep SSR and hydration identical; save: false leaves undo to the reviewer.
   const from = PAYMENT.indexOf('forty-five (45)');
 
-  elena.update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, { changeId: 'msa-net-30' });
-    textDelete(tx, {
-      at: range([3, 0], from, from + 'forty-five (45)'.length),
-    });
-    textInsert(tx, 'thirty (30)', { at: { path: [3, 0], offset: from } });
-  });
-  marcus.update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, { changeId: 'msa-cap-bold' });
-    nodesSet(tx, { bold: true }, { at: [5, 0] });
-  });
-  elena.update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, { changeId: 'msa-cap-carveout' });
-    textInsert(tx, ', excluding breaches of Section 7 (Confidentiality)', {
-      at: { path: [5, 0], offset: CAP.length - 1 },
-    });
-  });
-  marcus.update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, { changeId: 'msa-sla-credit' });
-    tableCommands(tx).removeRow({ at: [7, 2, 0] });
-  });
-  elena.update((tx) => {
-    tx.history.skip();
-    authoredPropose(tx, { changeId: 'msa-audit-row' });
-    nodesInsert(
-      tx,
-      row([
-        'Annual security audit',
-        'SOC 2 Type II report, delivered each March',
-      ]),
-      { at: [7, 5] }
-    );
-  });
+  authoredPropose(
+    editor,
+    (tx: Transaction) => {
+      deleteRange(
+        tx,
+        rangeOfPath(tx.state.doc, [3, 0], from, from + 'forty-five (45)'.length)
+      );
+      const insertAt = tx.state.doc.point([3, 0], from);
+      if (insertAt) {
+        insertText(tx, 'thirty (30)', span(insertAt.pos, insertAt.pos));
+      }
+    },
+    { id: 'msa-net-30', save: false }
+  );
+  authoredPropose(
+    editor,
+    (tx: Transaction) => {
+      setMark(
+        tx,
+        'bold',
+        true,
+        rangeOfPath(tx.state.doc, [5, 0], 0, CAP.length)
+      );
+    },
+    { data: { author: 'marcus' }, id: 'msa-cap-bold', save: false }
+  );
+  authoredPropose(
+    editor,
+    (tx: Transaction) => {
+      const insertAt = tx.state.doc.point([5, 0], CAP.length - 1);
+      if (insertAt) {
+        insertText(
+          tx,
+          ', excluding breaches of Section 7 (Confidentiality)',
+          span(insertAt.pos, insertAt.pos)
+        );
+      }
+    },
+    { id: 'msa-cap-carveout', save: false }
+  );
+  authoredPropose(
+    editor,
+    (tx: Transaction) => {
+      const rowCell = tx.state.doc.point([7, 2, 0], 0);
+      if (rowCell) {
+        tableCommands(tx).removeRow({ at: span(rowCell.pos, rowCell.pos) });
+      }
+    },
+    { data: { author: 'marcus' }, id: 'msa-sla-credit', save: false }
+  );
+  authoredPropose(
+    editor,
+    (tx: Transaction) => {
+      const lastRowPt = tx.state.doc.point([7, 4, 0], 0);
+      const lastRowKey = lastRowPt
+        ? tx.state.doc.resolve(point(lastRowPt.pos))[1]?.key
+        : undefined;
+      if (lastRowKey) {
+        insertBlocks(
+          tx,
+          [
+            row([
+              'Annual security audit',
+              'SOC 2 Type II report, delivered each March',
+            ]),
+          ],
+          lastRowKey,
+          'after'
+        );
+      }
+    },
+    { id: 'msa-audit-row', save: false }
+  );
 
   return editor;
 };

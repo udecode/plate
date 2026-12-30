@@ -11,18 +11,22 @@ import {
 } from 'lucide-react';
 import {
   componentFacet,
-  focusEditor,
-  nodesPath,
+  deleteRange,
+  elementOf,
+  type Json,
   provide,
-  selectionIntersects,
-  RemoveNodes,
-  SetNodes,
+  rangeOf,
+  selectionOf,
+  setProps,
+  span,
 } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import {
   type EditorElementProps,
   EditorElement,
   useEditor,
   useEditorReadOnly,
+  useNodeKey,
   nodeView,
 } from 'platejs/react';
 import * as React from 'react';
@@ -284,19 +288,23 @@ const actionClassName = cn(
   'extend-touch-target text-muted-foreground hover:text-foreground'
 );
 
-export function WebBookmarkElement(
-  props: EditorElementProps<typeof WebBookmarkPlugin>
-) {
+export function WebBookmarkElement(props: EditorElementProps) {
   const { element } = props;
   const editor = useEditor();
+  const nodeKey = useNodeKey();
   const readOnly = useEditorReadOnly();
   const loadBookmark = useLoadBookmark();
   const url = sanitizeBookmarkUrl(element.url);
   // A bookmark inserted from the slash menu is selected on its first render.
   const [createOpen, setCreateOpen] = React.useState(() => {
-    if (url || readOnly) return false;
-    const path = nodesPath(editor, element);
-    return path ? selectionIntersects(editor, path) : false;
+    if (url || readOnly || !nodeKey) return false;
+    const nodeEl = elementOf(editor, nodeKey);
+    const selRange = rangeOf(selectionOf(editor));
+    if (!nodeEl || !selRange) return false;
+    if (nodeEl.root !== selRange.anchor.root) return false;
+    const sMin = Math.min(selRange.anchor.pos, selRange.focus.pos);
+    const sMax = Math.max(selRange.anchor.pos, selRange.focus.pos);
+    return sMax >= nodeEl.at && sMin <= nodeEl.end;
   });
   const [editOpen, setEditOpen] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
@@ -313,19 +321,19 @@ export function WebBookmarkElement(
     return () => window.clearTimeout(timeout);
   }, [copied]);
 
-  // The element may move while metadata loads, so writes resolve its path
-  // again from its key.
+  // The element may move while metadata loads, so writes resolve its node key directly.
   const writeBookmark = (bookmark: WebBookmarkProps) => {
-    const key = editor.key(element);
-    const path = key == null ? undefined : nodesPath(editor, key);
-
-    if (!path) return;
+    if (!nodeKey) return;
 
     editor.update((tx) => {
-      tx.run(SetNodes, {
-        options: { at: path },
-        props: { ...CLEARED_METADATA, ...sanitizeWebBookmarkProps(bookmark) },
-      });
+      const nextProps: Record<string, Json> = {};
+      for (const [k, v] of Object.entries({
+        ...CLEARED_METADATA,
+        ...sanitizeWebBookmarkProps(bookmark),
+      })) {
+        nextProps[k] = v === undefined ? null : v;
+      }
+      setProps(tx, nodeKey, nextProps);
     });
   };
 
@@ -361,18 +369,17 @@ export function WebBookmarkElement(
     );
   }
 
+  const favicon =
+    typeof element.favicon === 'string' ? element.favicon : undefined;
+  const image = typeof element.image === 'string' ? element.image : undefined;
   const bookmark = { ...element, url };
   const card = (
     <WebBookmarkCard
       bookmark={bookmark}
-      hideFavicon={failed.favicon === element.favicon}
-      hideImage={failed.image === element.image}
-      onFaviconError={() =>
-        setFailed((state) => ({ ...state, favicon: element.favicon }))
-      }
-      onImageError={() =>
-        setFailed((state) => ({ ...state, image: element.image }))
-      }
+      hideFavicon={failed.favicon === favicon}
+      hideImage={failed.image === image}
+      onFaviconError={() => setFailed((state) => ({ ...state, favicon }))}
+      onImageError={() => setFailed((state) => ({ ...state, image }))}
     />
   );
 
@@ -464,12 +471,11 @@ export function WebBookmarkElement(
                 title="Delete"
                 type="button"
                 onClick={() => {
-                  const key = editor.key(element);
-                  const path = key == null ? undefined : nodesPath(editor, key);
+                  const nodeEl = nodeKey ? elementOf(editor, nodeKey) : null;
 
-                  if (path) {
+                  if (nodeEl) {
                     editor.update((tx) => {
-                      tx.run(RemoveNodes, { options: { at: path } });
+                      deleteRange(tx, span(nodeEl.at, nodeEl.end, nodeEl.root));
                     });
                   }
                 }}
@@ -489,7 +495,6 @@ export const WebBookmarkKit = [
   WebBookmarkPlugin,
   nodeView({
     component: WebBookmarkElement,
-    hydrate: 'eager',
     type: WebBookmarkPlugin.key,
   }),
   provide(componentFacet, {

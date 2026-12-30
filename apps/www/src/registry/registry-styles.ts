@@ -61,6 +61,7 @@ export const registryStyles: RegistryItem[] = [
         'editor-suggestion-5': 'oklch(0.837 0.128 66.29)',
         'editor-suggestion-6': 'oklch(0.865 0.127 207.078)',
         'editor-suggestion-7': 'oklch(0.785 0.115 274.713)',
+        'editor-suggestion-8': 'oklch(0.841 0.138 128.85)',
       },
       light: {
         'editor-suggestion-1': 'oklch(0.432 0.095 166.913)',
@@ -70,6 +71,7 @@ export const registryStyles: RegistryItem[] = [
         'editor-suggestion-5': 'oklch(0.47 0.157 37.304)',
         'editor-suggestion-6': 'oklch(0.45 0.085 224.283)',
         'editor-suggestion-7': 'oklch(0.398 0.195 277.366)',
+        'editor-suggestion-8': 'oklch(0.448 0.119 131.328)',
       },
       theme: {
         'color-editor-suggestion-1': 'var(--editor-suggestion-1)',
@@ -79,6 +81,7 @@ export const registryStyles: RegistryItem[] = [
         'color-editor-suggestion-5': 'var(--editor-suggestion-5)',
         'color-editor-suggestion-6': 'var(--editor-suggestion-6)',
         'color-editor-suggestion-7': 'var(--editor-suggestion-7)',
+        'color-editor-suggestion-8': 'var(--editor-suggestion-8)',
       },
     },
     files: [],

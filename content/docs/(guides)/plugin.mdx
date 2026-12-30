@@ -15,12 +15,19 @@ Plate plugins own one capability: schema, behavior, state, services, reads, upda
 The smallest plugin requires a `key` and a `build` function:
 
 ```ts
-import { pluginStoreFacet, provide } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { definePlugin, pluginStoreFacet, provide } from 'platejs';
 
-const MyPlugin = definePlugin({ key: 'minimal', build() { return [provide(pluginStoreFacet, { key: 'minimal', initialState: {
-    myOption: 'default',
-  } })]; } });
+const MyPlugin = definePlugin({
+  key: 'minimal',
+  build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): { myOption: string } => ({
+        myOption: 'default',
+      }),
+      key: 'minimal',
+    }),
+  ],
+});
 ```
 
 ### Existing plugin
@@ -44,26 +51,37 @@ Schema plugins declare persisted document identity and structure under `schema`.
 Declare a new element with `schema.element`:
 
 ```ts
-import { schema, schemaContribution } from 'platejs';
-import { definePlugin } from 'platejs/react';
-
-const NoticePlugin = definePlugin({ key: 'noticeFeature', build() { return [schemaContribution({
-    element: { ...schema.element.textBlock(), type: 'notice' },
-  }, 'noticeFeature')]; } });
-```
-
-Associate a React component with the element on the plugin root. See [Plugin Components](/docs/plugin-components) for details:
-
-```ts
-import { componentFacet, provide, schema, schemaContribution } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { definePlugin, schemaContribution } from 'platejs';
 
 const NoticePlugin = definePlugin({
   key: 'noticeFeature',
   build: () => [
     schemaContribution(
       {
-        element: { ...schema.element.textBlock(), type: 'notice' },
+        element: { content: '(text|inline)*', type: 'notice' },
+      },
+      'noticeFeature'
+    ),
+  ],
+});
+```
+
+Associate a React component with the element on the plugin root. See [Plugin Components](/docs/plugin-components) for details:
+
+```ts
+import {
+  componentFacet,
+  definePlugin,
+  provide,
+  schemaContribution,
+} from 'platejs';
+
+const NoticePlugin = definePlugin({
+  key: 'noticeFeature',
+  build: () => [
+    schemaContribution(
+      {
+        element: { content: '(text|inline)*', type: 'notice' },
       },
       'noticeFeature'
     ),
@@ -81,25 +99,32 @@ const NoticePlugin = definePlugin({
 Plate treats each non-inline element as normal-flow block content unless its schema declares `blockContent: false`. Use that flag for structural internals, not for blocks that should remain selectable.
 
 ```ts
-import { schema, schemaContribution } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const RowPlugin = definePlugin({ key: 'row', build() { return [schemaContribution({
-    element: {
-      ...schema.element.textBlock(),
-      blockContent: false,
-    },
-  }, 'row')]; } });
+const RowPlugin = definePlugin({
+  key: 'row',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: '(text|inline)*',
+          group: '',
+        },
+      },
+      'row'
+    ),
+  ],
+});
 ```
 
 Read the compiled classification through the schema API:
 
 ```ts
-import { nodesBlock } from 'platejs';
+import { blockOf, facet, schemaFacet } from 'platejs';
 
-const entry = nodesBlock(editor);
+const entry = blockOf(editor);
 if (entry) {
-  editor.state.schema.isBlockContent(entry[0]);
+  facet(editor.state, schemaFacet).nodes.get(entry.node.type)?.group;
 }
 ```
 
@@ -110,21 +135,34 @@ This classification is independent of `nodesIsSelectable(editor, element)`. Cont
 Element behavior lives inside `schema.element`. Declare a boolean text mark with a property descriptor under `schema.mark`:
 
 ```ts showLineNumbers
-import { property, schema, schemaContribution } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { definePlugin, markSchema, schemaContribution } from 'platejs';
 
-const CustomLinkPlugin = definePlugin({ key: 'customLink', build() { return [schemaContribution({
-    element: {
-      content: schema.content.text({ default: 'text', min: 1 }),
-      inline: true,
-    },
-  }, 'customLink')]; } });
+const CustomLinkPlugin = definePlugin({
+  key: 'customLink',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text+',
+          inline: true,
+        },
+      },
+      'customLink'
+    ),
+  ],
+});
 
-const CustomImagePlugin = definePlugin({ key: 'customImage', build() { return [schemaContribution({ element: { void: 'block' } }, 'customImage')]; } });
+const CustomImagePlugin = definePlugin({
+  key: 'customImage',
+  build: () => [
+    schemaContribution({ element: { void: true } }, 'customImage'),
+  ],
+});
 
-const CustomBoldPlugin = definePlugin({ key: 'customBold', build() { return [schemaContribution({
-    mark: property.boolean({ default: false, omitDefault: true }),
-  }, 'customBold')]; } });
+const CustomBoldPlugin = definePlugin({
+  key: 'customBold',
+  build: () => [...markSchema('customBold', { kind: 'boolean' })],
+});
 ```
 
 ## Behavioral plugins
@@ -136,42 +174,56 @@ Plugins can customize editor behavior without declaring a new element or mark.
 The `rules` property configures editing behaviors such as breaking, deleting, and merging nodes without overriding editor methods.
 
 ```ts
-import { HeadingPlugin, withReactExtensions } from 'platejs/react';
-import { provide, editingRuleFacet } from 'platejs';
+import {
+  HeadingPlugin,
+  InsertBreak,
+  blockOf,
+  definePlugin,
+  override,
+  setBlock,
+  textOf,
+} from 'platejs';
 
-withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: { empty: 'reset' }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+const ResetEmptyHeadingPlugin = definePlugin({
+  key: 'resetEmptyHeading',
+  requires: [HeadingPlugin],
+  build: () => [
+    override(InsertBreak, ({ next, tx }) => {
+      const block = blockOf(tx);
+      if (block?.node.type === 'h1' && textOf(tx, block.key).length === 0) {
+        setBlock(tx, { type: 'paragraph' });
+        return true;
+      }
+      return next();
+    }),
+  ],
+});
 ```
 
 See [Plugin Rules](/docs/plugin-rules) for all available rules and actions.
 
 ### Event handlers
 
-The `domEventFacet` facet registers DOM and editor event handlers. A DOM handler receives `{ editor, event, store }` (and lifecycle hooks through `lifecycleFacet` receive `{ editor, commit }`).
+The `keyFacet` facet registers DOM and editor event handlers. A DOM handler receives `{ editor, event, store }` (and lifecycle hooks through `lifecycleFacet` receive `{ editor, commit }`).
 
 Child names do not repeat the `on` prefix. Lifecycle handlers use names such as `commit`, `nodeChange`, `textChange`, `transactionChange`, and `pointerSelectionEnd`; DOM handlers use names such as `keyDown`, `paste`, and `click`.
 
 ```ts showLineNumbers
-import { domEventFacet, lifecycleFacet, provide } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import { definePlugin, keyFacet, lifecycleFacet, provide } from 'platejs';
 
 const ExamplePlugin = definePlugin({
   key: 'example',
   build: () => [
     provide(lifecycleFacet, {
-      onCommit: ({ commit, editor }) => {
-        console.info(editor, commit.after.children);
+      onCommit: ({ editor, receipt }) => {
+        console.info(editor, receipt.after.doc);
       },
     }),
-    provide(domEventFacet, {
-      on: {
-        keyDown: ({ event }: { event: KeyboardEvent }) => {
-          if (event.key === 'Escape') {
-            return true;
-          }
-          console.info(`You pressed ${event.key}`);
-        },
-      },
-      pluginKey: 'example',
+    provide(keyFacet, ({ combos }) => {
+      if (combos.includes('escape')) {
+        return true;
+      }
+      return false;
     }),
   ],
 });
@@ -184,40 +236,23 @@ Return `true` from `on.keyDown` when a plugin handles the key and must prevent P
 Inject a class name or CSS property onto any node carrying a declared property. This example applies `textAlign` styling and bidirectional HTML serialization to paragraphs:
 
 ```ts showLineNumbers
-import {
-  injectFacet,
-  property,
-  provide,
-  schema,
-  schemaContribution
-} from 'platejs';
-import { definePlugin } from 'platejs/react';
-import { target } from 'platejs/core';
+import { definePlugin, inject, propertySchema } from 'platejs';
 
 const TextAlignPlugin = definePlugin({
   key: 'textAlign',
   build: () => [
-    schemaContribution(
-      ({ targetElementTypes }: { targetElementTypes: readonly string[] }) => ({
-        properties: {
-          textAlign: schema.elementProperty(property.string(), {
-            target: target.types(targetElementTypes),
-            typeChange: 'preserve-if-allowed',
-          }),
-        },
-      }),
+    ...propertySchema(
+      'textAlign',
+      { kind: 'string', targets: ['paragraph'] },
       'textAlign'
     ),
-    provide(injectFacet, {
-      inject: {
-        isBlock: true,
-        nodeProps: {
-          nodeKey: 'textAlign',
-          styleKey: 'textAlign',
-        },
-      },
-      pluginKey: 'textAlign',
-    }),
+    inject(
+      (node) =>
+        typeof node.textAlign === 'string'
+          ? { style: { textAlign: node.textAlign } }
+          : null,
+      ['paragraph']
+    ),
   ],
 });
 ```
@@ -226,7 +261,7 @@ const TextAlignPlugin = definePlugin({
 - **Pure synchronous callbacks:** Node-prop queries and transforms are pure synchronous functions and cannot call React hooks. View-dependent presentation belongs in a stable plugin hook or the owning component.
 - **Identity and updates:** A plugin's `key` identifies only its capability namespace; `.configure()` does not change schema identity. The `schema` passed to `createEditor` or `useCreateEditor` may remap element types or relationships, while plugin-owned property keys stay fixed. Each plugin update passes an atomic patch matching its shallow schema contract (using the exact author handle key as a computed key for aliases).
 
-An element property's `landing` option controls whether a landing site may change its value. It defaults to `preserve`. Declare `rebase` for a value relative to where content lands (such as Indent's `indent`) and `adopt` for a value the landing site supplies (such as List's `listId`). A text drag move lands only when its landing hook changes nothing but `rebase` and `adopt` properties, and [`transferAccept`](/docs/dnd#shape-dropped-blocks) / `sliceLandingFacet` for a block copy or move may set only `adopt` properties. Text properties have no `landing` option.
+An element property's `landing` option controls whether a landing site may change its value. It defaults to `preserve`. Declare `rebase` for a value relative to where content lands (such as Indent's `indent`) and `adopt` for a value the landing site supplies (such as List's `listId`). A text drag move lands only when its landing hook changes nothing but `rebase` and `adopt` properties, and [`insertSlice`](/docs/dnd#shape-dropped-blocks) / `insertSlice` for a block copy or move may set only `adopt` properties. Text properties have no `landing` option.
 
 A paragraph node affected by the plugin looks like this:
 
@@ -245,8 +280,14 @@ Pair plugin state with standalone helper functions that read `getPluginStore(edi
 Every top-level `initialState` field is required and must exclude `undefined`. Use a concrete default or `null` for an empty value. Nested objects may have optional properties, and `.configure({ initialState })` can override a subset of the defaults.
 
 ```ts showLineNumbers
-import { type Editor, textInsert, getPluginStore, pluginStoreFacet, provide } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import {
+  type Editor,
+  insertText,
+  getPluginStore,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
+import { definePlugin } from 'platejs';
 
 export type CustomPluginState = {
   prefix: string;
@@ -264,7 +305,7 @@ export function insertCustomPrefix(editor: Editor): void {
   const prefix = getCustomPrefix(editor);
 
   editor.update((tx) => {
-    textInsert(tx, prefix);
+    insertText(tx, prefix);
   });
 }
 ```
@@ -278,23 +319,27 @@ insertCustomPrefix(editor);
 
 ### Editor capabilities
 
-Plate plugins contribute runtime capabilities from `build()` using facets (`schemaContribution`, `nodeSchema`, `markSchema`, `correctionFacet`, `invariantFacet`, `lifecycleFacet`, `domEventFacet`, `keymap`, `inputRuleFacet`, `pluginStoreFacet`, `contributionFacet`), `provide(...)`, `override(...)`, `defineStateField(...)`, and `defineEffect(...)`.
+Plate plugins contribute runtime capabilities from `build()` using facets (`schemaContribution`, `nodeSchema`, `markSchema`, `correctionFacet`, `invariantFacet`, `lifecycleFacet`, `keyFacet`, `keymap`, `inputRuleFacet`, `pluginStoreFacet`, `contributionFacet`), `provide(...)`, `override(...)`, `pluginStoreFacet(...)`, and `pluginStoreFacet(...)`.
 
 ```ts showLineNumbers
-import { defineStateField, lifecycleFacet, provide } from 'platejs';
-import { definePlugin } from 'platejs/react';
-
-const enabledField = defineStateField({
-  initial: () => false,
-  key: 'customState.enabled',
-});
+import {
+  definePlugin,
+  hasEdits,
+  lifecycleFacet,
+  pluginStoreFacet,
+  provide,
+} from 'platejs';
 
 const CustomStatePlugin = definePlugin({
   key: 'customState',
   build: () => [
+    provide(pluginStoreFacet, {
+      initialState: (): { enabled: boolean } => ({ enabled: false }),
+      key: 'customState',
+    }),
     provide(lifecycleFacet, {
-      onCommit: ({ commit }) => {
-        console.info(commit.changed);
+      onCommit: ({ receipt }) => {
+        console.info(hasEdits(receipt));
       },
     }),
   ],
@@ -315,48 +360,52 @@ Each plugin owns an editor-shared store initialized from `initialState` (and an 
 
 ```ts showLineNumbers
 import {
-  type StateStore,
-  domEventFacet,
+  definePlugin,
+  getPluginStore,
+  keyFacet,
   pluginStoreFacet,
   provide,
 } from 'platejs';
-import { definePlugin } from 'platejs/react';
 
-type MyPluginState = {
+type CounterStoreState = {
   count: number;
 };
 
-const MyPlugin = definePlugin({
-  key: 'myPlugin',
+const CounterStorePlugin = definePlugin({
+  key: 'counterStore',
   build: () => [
     provide(pluginStoreFacet, {
-      key: 'myPlugin',
-      initialState: {
+      initialState: (): CounterStoreState => ({
         count: 0,
-      } satisfies MyPluginState,
+      }),
+      key: 'counterStore',
     }),
-    provide(domEventFacet, {
-      on: {
-        click: ({ store }: { store: StateStore<MyPluginState> }) => {
-          store.set({ count: 1 });
-        },
-      },
-      pluginKey: 'myPlugin',
+  ],
+});
+
+const CounterKeyPlugin = definePlugin({
+  key: 'counterKey',
+  requires: [CounterStorePlugin],
+  build: () => [
+    provide(keyFacet, ({ combos, editor }) => {
+      if (!combos.includes('mod+k')) return false;
+      getPluginStore(editor, CounterStorePlugin).set({ count: 1 });
+      return true;
     }),
   ],
 });
 ```
 
-Read, replace, or draft-update the store through `getPluginStore(editor, MyPlugin)`:
+Read, replace, or draft-update the store through `getPluginStore(editor, CounterStorePlugin)`:
 
 ```ts
 import { getPluginStore } from 'platejs';
 
-const count = getPluginStore<MyPluginState>(editor, MyPlugin).get('count');
+const count = getPluginStore(editor, CounterStorePlugin).get('count');
 
-getPluginStore<MyPluginState>(editor, MyPlugin).set({ count: 5 });
+getPluginStore(editor, CounterStorePlugin).set({ count: 5 });
 
-getPluginStore<MyPluginState>(editor, MyPlugin).set((state) => ({
+getPluginStore(editor, CounterStorePlugin).set((state) => ({
   count: state.count + 1,
 }));
 ```
@@ -366,8 +415,8 @@ In React components, subscribe to store changes with `usePluginStore`:
 ```tsx
 import { usePluginStore } from 'platejs/react';
 
-const MyComponent = () => {
-  const count = usePluginStore(MyPlugin, 'count');
+const CounterView = () => {
+  const count = usePluginStore(CounterStorePlugin, 'count');
   return <div>Count: {count}</div>;
 };
 ```
@@ -402,7 +451,7 @@ Keep optional capabilities as ordinary plugins in the consumer's plugin array. W
 
 ```ts
 import { definePlugin } from 'platejs';
-import { CodeBlockPlugin } from 'platejs/react';
+import { CodeBlockPlugin } from 'platejs';
 
 const CodeHighlightPlugin = definePlugin({
   key: 'codeHighlight',
@@ -420,7 +469,7 @@ Omit `CodeHighlightPlugin` for plain code blocks. The host does not install opti
 Dependencies load before their dependents. Independent plugins keep the order provided by the application:
 
 ```ts
-import { HighlightPlugin, LinkPlugin } from 'platejs/react';
+import { HighlightPlugin, LinkPlugin } from 'platejs';
 import { MentionPlugin } from 'platejs';
 
 const plugins = [LinkPlugin, MentionPlugin, HighlightPlugin];
@@ -434,15 +483,22 @@ Configure `decorate.attributes` in the copied feature file. The existing `read` 
 
 ```tsx
 import {
-  decorationFacet,
   FindPlugin as CoreFindPlugin,
+  decorationFacet,
+  definePlugin,
   provide,
 } from 'platejs';
-import { withReactExtensions } from 'platejs/react';
 
-const FindPlugin = withReactExtensions(CoreFindPlugin, () => [provide(decorationFacet, { decorate: {
-    attributes: { className: 'rounded-sm bg-yellow-200' },
-  }, pluginKey: CoreFindPlugin.key })]);
+const StyledFindPlugin = definePlugin({
+  key: 'styledFind',
+  requires: [CoreFindPlugin],
+  build: () => [
+    provide(decorationFacet, {
+      decorate: () => [],
+      pluginKey: 'styledFind',
+    }),
+  ],
+});
 ```
 
 Use a pure callback for per-range presentation. It receives the inferred plugin context, `entry`, and `decoration`. `null` clears inherited presentation. Classes concatenate and styles merge shallowly; later attributes win other collisions. Keep feature selectors out of shared `Editor` skins. See the [decoration API](/docs/api/core/plate-plugin#properties-attrs-decorate).
@@ -451,11 +507,11 @@ Use a pure callback for per-range presentation. It receives the inferred plugin 
 
 Use `render.useViewElementAttributes` when a plugin needs reactive attributes on a sparse set of whole element hosts. Plate mounts one hook program per enabled plugin per view and returns `{ key, attributes }[]`. Allowed keys are `className`, `placeholder`, `style`, `aria-*`, and `data-*`; reserved editor host attributes are rejected.
 
-Keep `render.attributes` and `inject.nodeProps.transformProps` pure because those callbacks run per node. A text injection keyed on `nodeKey` runs only on text nodes where `node[nodeKey] !== undefined`, so typing in plain text skips the injection. Inline ranges use `decorate`; structural output uses components or slots. See the [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render).
+Keep `render.attributes` and `inject.nodeProps.transformProps` pure because those callbacks run per node. A text injection keyed on `useNodeKey` runs only on text nodes where `node[useNodeKey] !== undefined`, so typing in plain text skips the injection. Inline ranges use `decorate`; structural output uses components or slots. See the [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render).
 
 ### Declarative DOM specs
 
-Passive elements, marks, and `slots.wrapNodeChildren` wrappers can declare pure DOM output so Plate's BlockFlow renderer updates native DOM without mounting a React Island per node while matching React fallback and `EditorStatic`.
+Passive elements and marks can declare pure DOM output so Plate's native DOM reconciler updates DOM directly without mounting a React portal per node while matching React fallback and `EditorStatic`.
 
 - Provide `domElementSpecFacet` (`{ type, renderer: (element, path) => ({ tag, attrs?, className?, style?, wrappers? }) }`) or `domLeafSpecFacet` (`(marks, leaf, path, readOnly) => ({ tags?, attrs?, className?, style? })`) from a headless plugin's `build()` function.
 - Attach `Component.domSpec` on a React node component or `wrapNodeChildren.domSpec` on a child wrapper when the component renders plain DOM for passive nodes and returns `null` when an interactive node needs React. Provide `reactRenderFacet` with `render: { domSpec: null }` to clear an inherited element spec.
@@ -482,14 +538,13 @@ The inferred definition carries the plugin name, state, API, reads, and updates:
 ```ts showLineNumbers
 import {
   type Editor,
+  blockOf,
   definePlugin,
   getPluginStore,
-  nodesInsert,
+  insertBlocks,
   pluginElementType,
   pluginStoreFacet,
-  property,
   provide,
-  schema,
   schemaContribution,
 } from 'platejs';
 
@@ -504,45 +559,50 @@ export const SnippetPlugin = definePlugin({
   build: () => [
     schemaContribution(
       {
-        element: schema.element.textBlock({
-          properties: { language: property.string() },
-        }),
+        element: {
+          content: '(text|inline)*',
+          properties: { language: { kind: 'string' } },
+        },
       },
       'snippet'
     ),
     provide(pluginStoreFacet, {
-      initialState: {
+      initialState: (): SnippetPluginState => ({
         language: 'typescript',
         syntax: true,
         syntaxPopularFirst: false,
-      } satisfies SnippetPluginState,
+      }),
       key: 'snippet',
     }),
   ],
 });
 
 export function getSnippetLanguage(editor: Editor): string {
-  return getPluginStore<SnippetPluginState>(editor, SnippetPlugin).get(
-    'language'
-  );
+  return getPluginStore(editor, SnippetPlugin).get('language');
 }
 
 export function getSnippetSyntaxState(editor: Editor): boolean {
-  return getPluginStore<SnippetPluginState>(editor, SnippetPlugin).get(
-    'syntax'
-  );
+  return getPluginStore(editor, SnippetPlugin).get('syntax');
 }
 
 export function insertCurrentSnippetLanguage(editor: Editor): void {
-  const store = getPluginStore<SnippetPluginState>(editor, SnippetPlugin);
+  const store = getPluginStore(editor, SnippetPlugin);
   const type = pluginElementType(editor, SnippetPlugin);
 
   editor.update((tx) => {
-    nodesInsert(tx, {
-      type,
-      language: store.get('language'),
-      children: [{ text: '' }],
-    });
+    const block = blockOf(tx);
+    if (!block) return;
+    insertBlocks(
+      tx,
+      [
+        {
+          type,
+          language: store.get('language'),
+          children: [{ text: '' }],
+        },
+      ],
+      block.key
+    );
   });
 }
 ```
@@ -553,7 +613,7 @@ Typed plugins provide full type checking and autocompletion across store access 
 
 ```ts showLineNumbers
 import { getPluginStore } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [SnippetPlugin],
@@ -570,19 +630,19 @@ state.syntaxPopularFirst;
 Resource-bound plugins such as `SyncPlugin` expose `.create(options)` (and `.configure(options)`) to bind transport, room, and storage per editor instance:
 
 ```ts showLineNumbers
-import { lifecycleFacet, provide } from 'platejs';
-import { createEditor } from 'platejs/react';
-import { SyncPlugin, type SyncPluginOptions } from 'platejs/sync';
+import { createEditor, hasEdits, lifecycleFacet, provide } from 'platejs';
+import { SyncPlugin, type Transport } from 'platejs/sync';
 
-export function createSyncedEditor(
-  options: Pick<SyncPluginOptions, 'room' | 'storage' | 'transport'>
-) {
+export function createSyncedEditor(options: {
+  room: string;
+  transport: Transport;
+}) {
   return createEditor({
     plugins: [
-      SyncPlugin.create(options),
+      SyncPlugin.configure(options),
       provide(lifecycleFacet, {
-        onCommit: ({ commit }) => {
-          console.info(commit.changed);
+        onCommit: ({ receipt }) => {
+          console.info(hasEdits(receipt));
         },
       }),
     ],
@@ -590,9 +650,9 @@ export function createSyncedEditor(
 }
 ```
 
-### Closed-key validation and `withReactExtensions`
+### Closed-key validation and `createEditor`
 
-`definePlugin` and `.configure()` reject unknown fields at runtime with a `TypeError`. In copied kits and application code, compose React rendering with 3-tier `nodeView()`, `markView()`, `keymap()`, and `provide(...)` directly in plugin arrays (see [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier)), or wrap a headless handle with `withReactExtensions(base, () => [...])` when preserving `.key` and `.configure()` on a reusable React descriptor.
+`definePlugin` and `.configure()` reject unknown fields at runtime with a `TypeError`. In copied kits and application code, compose React rendering with 3-tier `nodeView()`, `markView()`, `keymap()`, and `provide(...)` directly in plugin arrays (see [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier)), or wrap a headless handle with `createEditor(base, () => [...])` when preserving `.key` and `.configure()` on a reusable React descriptor.
 
 ## See also
 

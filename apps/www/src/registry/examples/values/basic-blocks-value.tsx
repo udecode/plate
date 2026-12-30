@@ -1,6 +1,6 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
-export const basicBlocksValue: Value = [
+export const basicBlocksValue: readonly NodeJSON[] = [
   {
     type: 'heading',
     level: 1,

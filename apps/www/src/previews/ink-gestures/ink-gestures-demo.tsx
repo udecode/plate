@@ -9,17 +9,14 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react';
+import { type Block, byId, elementOf, hasPlugin, type NodeJSON } from 'platejs';
 import {
-  type ElementNode,
-  type Path,
-  type Value,
-  isElementNode,
-  nodesById,
-  resolveDOMNode,
-  hasPlugin,
-} from 'platejs';
-import { AuthoredPlugin, authoredGroups, authoredView } from 'platejs/authored';
-import { useActiveAuthored } from 'platejs/authored/react';
+  AuthoredPlugin,
+  authoredChanges,
+  authoredSetView,
+  authoredView,
+} from 'platejs/authored';
+import { resolveDOMNode } from 'platejs/dom';
 import {
   type InkBox,
   type InkLine,
@@ -40,7 +37,6 @@ import {
   type RangeAnchorTarget,
   useCreateEditor,
   useEditor,
-  useEditorScrollElement,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -126,7 +122,7 @@ const EDITOR_CLS =
 const REVIEW_CLS =
   '[container-type:normal] pointer-events-auto w-fit max-w-full flex-nowrap gap-x-1.5 rounded-xl border bg-background/95 px-2 py-1 shadow-lg backdrop-blur-md md:min-h-0 md:py-1 [&_button]:h-7 [&_button]:min-h-0 [&_button]:min-w-7 [&_button]:px-1.5 [&_[data-slot=suggestion-review-author]]:max-sm:hidden [&_[data-slot=suggestion-review-counter]]:min-w-9 [&>*]:order-none [&>*]:ml-0 [&>[data-slot=suggestion-review-meta]]:min-w-0 [&>[data-slot=suggestion-review-meta]]:flex-none';
 
-const createInitialValue = (): Value => [
+const createInitialValue = (): readonly NodeJSON[] => [
   {
     children: [{ text: 'Offline sync, one year later' }],
     id: 'essay-title',
@@ -199,29 +195,23 @@ const clip = (s: string, max = 28) =>
 
 const measureWords = (
   editor: PlateEditor,
-  node: ElementNode,
-  path: Path,
+  block: Block,
   blockEl: HTMLElement,
   text: string,
   lines: readonly InkLine[]
 ) => {
   const tokens = extractInkWords(text, lines);
-  const targets = new Map<string, RangeAnchorTarget>(
-    tokens.flatMap((t, i) => {
-      const [anchor, focus] = [
-        offsetPoint(node, path, t.start),
-        offsetPoint(node, path, t.end),
-      ];
-
-      return anchor && focus
-        ? [[String(i), { kind: 'range', range: { anchor, focus } }]]
-        : [];
-    })
-  );
+  const targets: RangeAnchorTarget[] = tokens.map((t) => ({
+    kind: 'range',
+    range: {
+      anchor: offsetPoint(block, t.start),
+      focus: offsetPoint(block, t.end),
+    },
+  }));
   const rects = measureRangeAnchors(editor, targets, { container: blockEl });
 
   return tokens.flatMap((t, i) => {
-    const r = rects.get(String(i))?.relativeRect;
+    const r = rects[i]?.relativeRect;
 
     return r && (r.width > 0 || r.height > 0)
       ? [{ ...t, height: r.height, left: r.left, top: r.top, width: r.width }]
@@ -257,8 +247,8 @@ const playTourStep = async (
   if (!layer) return from;
   for (let at = from; at < TOUR.length; at += 1) {
     const item = TOUR[at];
-    const entry = nodesById(editor, item.blockId);
-    const el = entry ? resolveDOMNode(editor, entry.key) : null;
+    const key = byId(editor, item.blockId);
+    const el = key ? resolveDOMNode(editor, key) : null;
 
     if (el instanceof HTMLElement) el.scrollIntoView({ block: 'nearest' });
     const a = inkMeasureAnchor(editor, {
@@ -363,6 +353,12 @@ function InkDraft({ onReset }: { onReset: () => void }) {
     userId: 'dana',
   });
 
+  React.useEffect(() => {
+    if (hasPlugin(editor, AuthoredPlugin)) {
+      authoredSetView(editor, { intent: 'propose' });
+    }
+  }, [editor]);
+
   return (
     <div
       className="flex h-full flex-col bg-background"
@@ -371,7 +367,7 @@ function InkDraft({ onReset }: { onReset: () => void }) {
       <UserDirectoryProvider
         initialUsers={{ dana: { id: 'dana', name: 'Dana' } }}
       >
-        <EditorRoot authored={{ intent: 'propose' }} editor={editor}>
+        <EditorRoot editor={editor}>
           <InkWorkspace onReset={onReset} />
         </EditorRoot>
       </UserDirectoryProvider>
@@ -381,12 +377,20 @@ function InkDraft({ onReset }: { onReset: () => void }) {
 
 function InkWorkspace({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
-  const scrollEl = useEditorScrollElement(editor);
-  const { setActiveId } = useActiveAuthored();
   const canvasRef = React.useRef<HTMLDivElement>(null);
+  const [scrollEl, setScrollEl] = React.useState<HTMLElement | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const seenIdsRef = React.useRef<Set<string>>(new Set());
   const nextIdRef = React.useRef(1);
+  const getScrollEl = () =>
+    canvasRef.current?.querySelector<HTMLElement>('[data-editor-scroll]') ??
+    canvasRef.current;
+  const setCanvasNode = React.useCallback((node: HTMLDivElement | null) => {
+    canvasRef.current = node;
+    setScrollEl(
+      node?.querySelector<HTMLElement>('[data-editor-scroll]') ?? node
+    );
+  }, []);
 
   const [enabled, setEnabled] = React.useState(true);
   const [last, setLast] = React.useState<{
@@ -419,7 +423,7 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
   ) => {
     const prev = new Set(
       hasPlugin(editor, AuthoredPlugin)
-        ? authoredGroups(editor).map((g) => g.id)
+        ? authoredChanges(editor).map((g) => g.id)
         : []
     );
 
@@ -429,10 +433,10 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
       : null;
 
     if (hasPlugin(editor, AuthoredPlugin)) {
-      const groups = authoredGroups(editor);
+      const groups = authoredChanges(editor);
       const created = groups.find((g) => !prev.has(g.id)) ?? groups.at(-1);
 
-      if (created) setActiveId(created.id);
+      if (created) authoredSetView(editor, { activeId: created.id });
     }
     emit(
       kind,
@@ -452,11 +456,12 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
       markBlock: InkMark['blocks'][number]
     ) => {
       const br = blockEl.getBoundingClientRect();
-      const cr = scrollEl?.getBoundingClientRect();
+      const currentScrollEl = getScrollEl();
+      const cr = currentScrollEl?.getBoundingClientRect();
       const [dx, dy] = cr
         ? [
-            br.left - cr.left + (scrollEl?.scrollLeft ?? 0),
-            br.top - cr.top + (scrollEl?.scrollTop ?? 0),
+            br.left - cr.left + (currentScrollEl?.scrollLeft ?? 0),
+            br.top - cr.top + (currentScrollEl?.scrollTop ?? 0),
           ]
         : [0, 0];
       const d = cr
@@ -531,14 +536,11 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
 
     if (!dominant) return;
     const { block: markBlock, copy } = dominant;
-    const entry = nodesById(editor, copy.block);
-    const blockEl = entry ? resolveDOMNode(editor, entry.key) : null;
+    const key = byId(editor, copy.block);
+    const entry = key ? elementOf(editor, key) : null;
+    const blockEl = key ? resolveDOMNode(editor, key) : null;
 
-    if (
-      !entry ||
-      !isElementNode(entry.node) ||
-      !(blockEl instanceof HTMLElement)
-    ) {
+    if (!entry || !(blockEl instanceof HTMLElement)) {
       return;
     }
     const match = classifyInkGesture({
@@ -547,14 +549,7 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
       blockTop: markBlock.top,
       copy,
       mark,
-      words: measureWords(
-        editor,
-        entry.node,
-        entry.path,
-        blockEl,
-        copy.text,
-        copy.lines
-      ),
+      words: measureWords(editor, entry, blockEl, copy.text, copy.lines),
     });
 
     if (match) {
@@ -567,7 +562,7 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
     inkSetFingerDraws(editor, true);
     seenIdsRef.current = new Set(inkMarks(editor).map((m) => m.id));
 
-    return editor.subscribeCommit(handleCommit);
+    return editor.subscribe(handleCommit);
   }, [editor]);
 
   React.useEffect(() => {
@@ -703,7 +698,7 @@ function InkWorkspace({ onReset }: { onReset: () => void }) {
 
       <div
         className={`relative min-h-0 min-w-0 flex-1 ${circle ? '[&_[data-ink-ui]:has([data-ink-dock])]:hidden' : ''}`}
-        ref={canvasRef}
+        ref={setCanvasNode}
       >
         <EditorFrame className="h-full">
           <EditorContainer className="bg-background">

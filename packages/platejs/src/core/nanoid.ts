@@ -20,7 +20,7 @@ export function nanoid(size = 21): string {
   const buf = new Uint8Array(new ArrayBuffer(len));
   fillRandom(buf);
   let id = '';
-  for (let i = 0; i < len; i += 1) id += URL_ALPHABET[buf[i] & 63];
+  for (const byte of buf) id += URL_ALPHABET.charAt(byte & 63);
   return id;
 }
 
@@ -42,9 +42,8 @@ export function customAlphabet(
     let id = '';
     while (id.length < target) {
       fillRandom(buf);
-      for (let i = 0; i < buf.length && id.length < target; i += 1) {
-        const idx = buf[i] & mask;
-        if (idx < len) id += alphabet[idx];
+      for (const byte of buf) {
+        if (id.length < target) id += alphabet.charAt(byte & mask);
       }
     }
     return id;

@@ -12,7 +12,6 @@ import {
 import {
   isNonNegInt,
   isObj,
-  isValidCutoff,
   resolveScopeGraph,
   unwrapEpochKey,
 } from './epochs';
@@ -21,460 +20,274 @@ import type {
   DeviceIdentity,
   E2eeEpochMember,
   EncryptedEnvelope,
-  EnvelopeAuditMetadata,
+  EnvelopeBase,
   EnvelopeKind,
   KeyEpochId,
   KeyEpochRecord,
-  RelayBaseVersionAnchor,
   UnreadableEnvelopeReason,
   VerifiedKeyEpochGraph,
-  VersionVector,
 } from './types';
-import { isSafeObjectKey } from './utf8';
 
-const DOMAIN_ENV_V1 = 'local-sync-envelope-v1';
-const DOMAIN_ENV_V2 = 'local-sync-envelope-v2';
-const DOMAIN_ENV_SIG = 'local-sync-envelope-sig-v2';
-const DOMAIN_ENV_ANCHOR = 'local-sync-envelope-base-anchor-v1';
-const ENV_ALG = 'aes-256-gcm+hkdf+ed25519' as const;
+const DOMAIN = 'doc-envelope-v3';
+const DOMAIN_SIG = 'doc-envelope-sig-v3';
+const KINDS = new Set<unknown>(['inc', 'signal', 'snap', 'snap-chunk']);
+const TEXTS = [
+  'ciphertext',
+  'docId',
+  'epochId',
+  'iv',
+  'salt',
+  'sig',
+  'spaceId',
+  'writerDeviceId',
+] as const;
 
-type EnvelopeCore = Readonly<{
-  baseAnchor?: RelayBaseVersionAnchor;
-  ciphertext: string;
-  dekId?: string;
+const isBase = (value: unknown): value is EnvelopeBase =>
+  isObj(value) &&
+  isNonNegInt(value.revision) &&
+  typeof value.digest === 'string';
+/** Whether something from outside has the form of an envelope. Its version can still be another one. */
+export const isEnvelope = (value: unknown): value is EncryptedEnvelope =>
+  isObj(value) &&
+  KINDS.has(value.kind) &&
+  TEXTS.every((key) => typeof value[key] === 'string' && value[key] !== '') &&
+  (value.base === undefined || isBase(value.base));
+
+type Unsigned = Omit<EncryptedEnvelope, 'sig'>;
+const contextOf = (envelope: Omit<Unsigned, 'ciphertext'>) =>
+  encodeInjectiveFields([
+    DOMAIN,
+    envelope.spaceId,
+    envelope.docId,
+    envelope.epochId,
+    envelope.kind,
+    envelope.writerDeviceId,
+  ]);
+const signedPart = (envelope: Unsigned) =>
+  encodeInjectiveFields([
+    DOMAIN_SIG,
+    envelope.spaceId,
+    envelope.docId,
+    envelope.epochId,
+    envelope.kind,
+    envelope.writerDeviceId,
+    envelope.base ? String(envelope.base.revision) : '',
+    envelope.base?.digest ?? '',
+    envelope.salt,
+    envelope.iv,
+    envelope.ciphertext,
+  ]);
+
+/** Seals and signs bytes for the members of an epoch. */
+export async function encryptEnvelope({
+  base,
+  docId,
+  epochId,
+  epochKey,
+  identity,
+  kind,
+  plaintext,
+  spaceId,
+}: Readonly<{
+  base?: EnvelopeBase | undefined;
   docId: string;
-  epochId: string;
-  iv: string;
-  kind: string;
-  retentionBucket?: string;
-  salt: string;
+  epochId: KeyEpochId;
+  epochKey: CryptoKey;
+  identity: DeviceIdentity;
+  kind: EnvelopeKind;
+  plaintext: Uint8Array;
   spaceId: string;
-  version: 1 | 2;
-  writerDeviceId: string;
-}>;
-
-export function isValidRelayBaseVersionAnchor(
-  v: unknown
-): v is RelayBaseVersionAnchor {
-  if (!isObj(v)) return false;
-  const { baseFrontiers: bf, dagDigest: dd, revision: rev } = v;
-  return (
-    (rev === undefined || isNonNegInt(rev)) &&
-    (dd === undefined || (typeof dd === 'string' && dd.length > 0)) &&
-    (bf === undefined ||
-      (Array.isArray(bf) &&
-        bf.every(
-          (f) => typeof f === 'string' && f.length > 0 && !f.includes('\0')
-        )))
-  );
-}
-
-const buildEnvelopeAad = (e: EnvelopeCore): Uint8Array<ArrayBuffer> => {
-  const f = [
-    e.version === 2 ? DOMAIN_ENV_V2 : DOMAIN_ENV_V1,
-    e.spaceId,
-    e.docId,
-    e.epochId,
-    e.kind,
-    e.writerDeviceId,
-  ];
-  if (e.version === 2) f.push(e.retentionBucket ?? '', e.dekId ?? '');
-  return encodeInjectiveFields(f);
-};
-
-function buildEnvelopeSigData(e: EnvelopeCore): Uint8Array<ArrayBuffer> {
-  const f: string[] = [
-    DOMAIN_ENV_SIG,
-    String(e.version),
-    e.spaceId,
-    e.docId,
-    e.epochId,
-    e.kind,
-    e.writerDeviceId,
-    e.version === 2 ? (e.retentionBucket ?? '') : '',
-    e.version === 2 ? (e.dekId ?? '') : '',
-    e.salt,
-    e.iv,
-    e.ciphertext,
-  ];
-  const a = e.baseAnchor;
-  if (a !== undefined) {
-    if (a.baseFrontiers?.some((frontier) => frontier.includes('\0'))) {
-      throw new TypeError('Invalid baseFrontiers');
-    }
-    f.push(
-      DOMAIN_ENV_ANCHOR,
-      a.revision !== undefined ? String(a.revision) : '',
-      a.dagDigest ?? '',
-      a.baseFrontiers !== undefined
-        ? [...a.baseFrontiers].sort().join('\0')
-        : ''
-    );
-  }
-  return encodeInjectiveFields(f);
-}
-
-/** Encrypts and signs plaintext into a v1 or v2 encrypted envelope. */
-export async function encryptEnvelope(
-  options: Readonly<{
-    baseAnchor?: RelayBaseVersionAnchor;
-    dek?: Readonly<{
-      dekId: string;
-      dekKey: CryptoKey;
-      retentionBucket: string;
-    }>;
-    docId: string;
-    epochKey: CryptoKey;
-    epochRecord: KeyEpochRecord;
-    identity: DeviceIdentity;
-    kind: EnvelopeKind;
-    members?: readonly E2eeEpochMember[];
-    plaintext: Uint8Array;
-    spaceId: string;
-  }>
-): Promise<EncryptedEnvelope> {
-  const { baseAnchor: a, dek, docId, identity, kind, spaceId } = options;
-  if (a !== undefined && !isValidRelayBaseVersionAnchor(a)) {
-    throw new TypeError('Invalid baseAnchor');
-  }
+}>): Promise<EncryptedEnvelope> {
   const iv = randomBytes(12);
   const salt = randomBytes(16);
   if (isAllZero(salt)) salt[0] = 1;
-
-  const baseAnchor: RelayBaseVersionAnchor | undefined = a
-    ? {
-        ...(a.baseFrontiers !== undefined
-          ? { baseFrontiers: [...a.baseFrontiers] }
-          : {}),
-        ...(a.dagDigest !== undefined ? { dagDigest: a.dagDigest } : {}),
-        ...(a.revision !== undefined ? { revision: a.revision } : {}),
-      }
-    : undefined;
-
-  const meta = {
-    algorithm: ENV_ALG,
-    ...(baseAnchor ? { baseAnchor } : {}),
+  const open = {
+    ...(base && { base: { digest: base.digest, revision: base.revision } }),
     docId,
-    epochId: options.epochRecord.epochId,
+    epochId,
     iv: toBase64Url(iv),
     kind,
     salt: toBase64Url(salt),
     spaceId,
+    version: 3 as const,
     writerDeviceId: identity.deviceId,
-    ...(dek
-      ? {
-          dekId: dek.dekId,
-          retentionBucket: dek.retentionBucket,
-          version: 2 as const,
-        }
-      : { version: 1 as const }),
   };
-
-  const ct = await aesGcmHkdf(
+  const sealed = await aesGcmHkdf(
     'encrypt',
-    dek?.dekKey ?? options.epochKey,
-    buildEnvelopeAad({ ...meta, ciphertext: '' }),
+    epochKey,
+    contextOf(open),
     salt,
     iv,
-    toBytes(options.plaintext)
+    toBytes(plaintext)
   );
-  const unsigned = { ...meta, ciphertext: toBase64Url(ct) };
-  const sig = await signEd25519(
-    identity.signingKeyPair.privateKey,
-    buildEnvelopeSigData(unsigned)
-  );
-  return { ...unsigned, sig };
+  const unsigned = { ...open, ciphertext: toBase64Url(sealed) };
+  const { privateKey } = identity.signingKeyPair;
+  return {
+    ...unsigned,
+    sig: await signEd25519(privateKey, signedPart(unsigned)),
+  };
 }
 
-function evaluateEnvelopeRevocationAccess(
-  env: EncryptedEnvelope,
-  targetEp: KeyEpochRecord,
+/** The last number in the log that an envelope of this writer and this epoch can have. */
+function lastNumber(
+  writer: string,
+  { epochId }: KeyEpochRecord,
   graph: VerifiedKeyEpochGraph
-): Readonly<{
-  audit: EnvelopeAuditMetadata;
-  cutoffRequired: boolean;
-  missingCutoff: boolean;
-  revokedCutoff?: VersionVector;
-}> {
-  const {
-    convergedMembers,
-    epochs,
-    excludedEpochIds: excl,
-    hasConcurrentHeads,
-    heads,
-    latestEpoch,
-    membersByEpochId: memByEp,
-  } = graph;
-  const tid = targetEp.epochId;
-  const byId = new Map(epochs.map((e) => [e.epochId, e]));
-  const ancs = collectAncestorEpochIds([tid], byId);
-  const wid = env.writerDeviceId;
-  const canWrite = (ms?: readonly E2eeEpochMember[]) =>
-    (ms ?? []).some((m) => m.deviceId === wid && m.role !== 'read');
-  const writerAuthorizedAtHead = canWrite(convergedMembers);
-
-  let cutoffReq = false;
-  let missing = false;
-  let cutoff: VersionVector | undefined;
-
-  for (const ep of epochs) {
-    const eid = ep.epochId;
-    if (ancs.has(eid) || excl.has(eid) || canWrite(memByEp.get(eid))) continue;
-    const explicit = ep.ops.some(
-      (o) =>
-        (o.kind === 'revoke' && o.deviceId === wid) ||
-        (o.kind === 'set-role' && o.deviceId === wid && o.role === 'read')
+): number {
+  const { convergedMembers, epochs, excludedEpochIds, membersByEpochId } =
+    graph;
+  const byId = new Map(epochs.map((epoch) => [epoch.epochId, epoch]));
+  const ancestors = collectAncestorEpochIds([epochId], byId);
+  const canWrite = (members: readonly E2eeEpochMember[] = []) =>
+    members.some(
+      ({ deviceId, role }) => deviceId === writer && role !== 'read'
     );
-    const liveP = ep.parentEpochIds.filter((p) => !excl.has(p));
-    if (
-      !explicit &&
-      (!liveP.length || !liveP.every((p) => canWrite(memByEp.get(p))))
-    ) {
+  const couldWriteIn = (id: KeyEpochId) => canWrite(membersByEpochId.get(id));
+
+  let last = Number.POSITIVE_INFINITY;
+  for (const { epochId: id, ops, parentEpochIds, revokedCutoff } of epochs) {
+    if (ancestors.has(id) || excludedEpochIds.has(id) || couldWriteIn(id)) {
       continue;
     }
-    cutoffReq = true;
-    const rc = ep.revokedCutoff;
-    if (!rc || !isValidCutoff(rc) || !Object.hasOwn(rc, wid)) {
-      missing = true;
-    } else if (!cutoff) {
-      cutoff = { ...rc };
-    } else {
-      const next: Record<string, number> = {};
-      for (const [k, v] of Object.entries(cutoff)) {
-        if (isSafeObjectKey(k) && Object.hasOwn(rc, k)) {
-          next[k] = Math.min(v, rc[k]);
-        }
-      }
-      cutoff = next;
+    const isNamed = ops.some(
+      (op) =>
+        (op.kind === 'revoke' && op.deviceId === writer) ||
+        (op.kind === 'set-role' && op.deviceId === writer && op.role === 'read')
+    );
+    const parents = parentEpochIds.filter(
+      (parent) => !excludedEpochIds.has(parent)
+    );
+    // The epoch after which this device could not write any more. Those that follow say nothing new.
+    if (isNamed || (parents.length && parents.every(couldWriteIn))) {
+      const cutoff =
+        revokedCutoff && Object.hasOwn(revokedCutoff, writer)
+          ? revokedCutoff[writer]
+          : 0;
+      last = Math.min(last, cutoff ?? 0);
     }
   }
-
-  if (
-    (cutoffReq && (!cutoff || !Object.hasOwn(cutoff, wid))) ||
-    (!writerAuthorizedAtHead && !cutoffReq)
-  ) {
-    cutoffReq = true;
-    missing = true;
-  }
-
-  const headIds = heads.map((h) => h.epochId);
-  const isHead = headIds.includes(tid);
-  return {
-    audit: {
-      epochDepth: targetEp.depth,
-      epochId: tid,
-      epochLag: Math.max(0, latestEpoch.depth - targetEp.depth),
-      headEpochIds: headIds,
-      status: cutoffReq
-        ? 'revoked-cutoff'
-        : isHead
-          ? hasConcurrentHeads
-            ? 'concurrent-branch'
-            : 'current'
-          : 'lagging',
-      writerAuthorizedAtHead,
-      writerDeviceId: wid,
-    },
-    cutoffRequired: cutoffReq,
-    missingCutoff: missing,
-    ...(cutoff ? { revokedCutoff: cutoff } : {}),
-  };
+  return last === Number.POSITIVE_INFINITY && !canWrite(convergedMembers)
+    ? 0
+    : last;
 }
 
-export async function verifyEnvelopeAuthAndAccess<
-  TMalformed extends 'invalid-ciphertext' | 'invalid-signature',
->(
-  env: EncryptedEnvelope,
-  graph: VerifiedKeyEpochGraph,
-  malformedReason: TMalformed
+type Refusal<Reason extends UnreadableEnvelopeReason> = Readonly<{
+  ok: false;
+  reason: Reason;
+}>;
+const refuse = <Reason extends UnreadableEnvelopeReason>(reason: Reason) => ({
+  ok: false as const,
+  reason,
+});
+/** Checks who wrote an envelope, and that they could at the time. It needs no key, so a relay can do it too. */
+export async function verifyEnvelope(
+  envelope: EncryptedEnvelope,
+  graph: VerifiedKeyEpochGraph
 ): Promise<
-  | readonly [
-      true,
-      ReturnType<typeof evaluateEnvelopeRevocationAccess>,
-      KeyEpochRecord,
-      'admin' | 'edit',
-      Uint8Array<ArrayBuffer>,
-      Uint8Array<ArrayBuffer>,
-      Uint8Array<ArrayBuffer>,
-    ]
-  | readonly [
-      false,
-      (
-        | TMalformed
-        | 'invalid-signature'
-        | 'key-pending'
-        | 'unauthorized'
-        | 'unsupported-version'
-      ),
-      string,
-      readonly KeyEpochId[],
-    ]
+  | Readonly<{
+      epoch: KeyEpochRecord;
+      /** The last number in the log that it can have. */
+      last: number;
+      ok: true;
+      sealed: ReturnType<typeof decodeAeadParams>;
+    }>
+  | Refusal<
+      | 'invalid-signature'
+      | 'key-pending'
+      | 'unauthorized'
+      | 'unsupported-version'
+    >
 > {
-  const heads = graph.heads.map((h) => h.epochId);
-  if (env.version !== 1 && env.version !== 2) {
-    return [false, 'unsupported-version', 'Unsupported version', heads];
-  }
-  if (
-    env.baseAnchor !== undefined &&
-    !isValidRelayBaseVersionAnchor(env.baseAnchor)
-  ) {
-    return [false, malformedReason, 'Invalid baseAnchor', heads];
-  }
-  const ep = graph.epochs.find((e) => e.epochId === env.epochId);
-  if (!ep) return [false, 'key-pending', 'Unknown key epoch', heads];
-  const eid = ep.epochId;
-  if (graph.excludedEpochIds.has(eid)) {
-    return [false, 'unauthorized', 'Excluded epoch', heads];
-  }
+  if (envelope.version !== 3) return refuse('unsupported-version');
+  const { epochId, sig, writerDeviceId } = envelope;
+  const epoch = graph.epochs.find((each) => each.epochId === epochId);
+  if (!epoch) return refuse('key-pending');
   const writer = graph.membersByEpochId
-    .get(eid)
-    ?.find((m) => m.deviceId === env.writerDeviceId);
-  if (!writer || writer.role === 'read') {
-    return [false, 'unauthorized', 'Writer unauthorized', heads];
-  }
-  let iv: Uint8Array<ArrayBuffer>;
-  let salt: Uint8Array<ArrayBuffer>;
-  let ct: Uint8Array<ArrayBuffer>;
-  try {
-    [iv, salt, ct] = decodeAeadParams(env.iv, env.salt, env.ciphertext);
-  } catch {
-    return [false, malformedReason, 'Invalid envelope encoding', heads];
-  }
+    .get(epochId)
+    ?.find(({ deviceId }) => deviceId === writerDeviceId);
   if (
-    !(await verifyEd25519(
-      writer.signingPublicKey,
-      env.sig,
-      buildEnvelopeSigData(env)
-    ))
+    graph.excludedEpochIds.has(epochId) ||
+    !writer ||
+    writer.role === 'read'
   ) {
-    return [
-      false,
-      'invalid-signature',
-      'Envelope signature verification failed',
-      heads,
-    ];
+    return refuse('unauthorized');
   }
-  return [
-    true,
-    evaluateEnvelopeRevocationAccess(env, ep, graph),
-    ep,
-    writer.role,
-    iv,
-    salt,
-    ct,
-  ];
+  let sealed: ReturnType<typeof decodeAeadParams>;
+  try {
+    sealed = decodeAeadParams(envelope.iv, envelope.salt, envelope.ciphertext);
+  } catch {
+    return refuse('invalid-signature');
+  }
+  const { signingPublicKey } = writer;
+  if (!(await verifyEd25519(signingPublicKey, sig, signedPart(envelope)))) {
+    return refuse('invalid-signature');
+  }
+  const last = lastNumber(writerDeviceId, epoch, graph);
+  return { epoch, last, ok: true, sealed };
 }
 
-/** Verifies, authorizes, and decrypts an encrypted envelope for a device identity. */
+/** Opens an envelope, if this device has the key and its writer could write at the time. */
 export async function decryptEnvelope(
   options: Readonly<{
-    allowRevokedWithCutoff?: boolean;
     envelope: EncryptedEnvelope;
+    /** Saves the work of finding it, for a caller that keeps it. */
+    epochKey?: CryptoKey | undefined;
     epochs?: readonly KeyEpochRecord[];
     expectedDocId: string;
     expectedSpaceId: string;
     identity: DeviceIdentity;
-    resolveDek?: (
-      epochId: KeyEpochId,
-      retentionBucket: string,
-      dekId: string
-    ) => Promise<CryptoKey | null> | CryptoKey | null;
+    /** Its number in the log. An envelope of a device that cannot write any more needs one. */
+    seq?: number | undefined;
     trustedGenesisEpochId?: KeyEpochId;
     verifiedGraph?: VerifiedKeyEpochGraph;
   }>
 ): Promise<
-  | Readonly<{
-      audit: EnvelopeAuditMetadata;
-      ok: true;
-      plaintext: Uint8Array;
-      revokedCutoff?: VersionVector;
-      role: 'admin' | 'edit';
-    }>
-  | Readonly<{
-      audit?: EnvelopeAuditMetadata;
-      ok: false;
-      reason: UnreadableEnvelopeReason;
-    }>
+  | Readonly<{ ok: true; plaintext: Uint8Array }>
+  | Refusal<UnreadableEnvelopeReason>
 > {
-  const {
-    allowRevokedWithCutoff,
-    envelope: env,
-    epochs,
-    expectedDocId: docId,
-    expectedSpaceId: spaceId,
-    identity,
-    resolveDek,
-    trustedGenesisEpochId: tGen,
-    verifiedGraph: vg,
-  } = options;
-  const fail = (
-    reason: UnreadableEnvelopeReason,
-    audit?: EnvelopeAuditMetadata
-  ) => ({ ...(audit ? { audit } : {}), ok: false as const, reason });
-  if (env.docId !== docId || env.spaceId !== spaceId) {
-    return fail('unauthorized');
-  }
-  if (env.version !== 1 && env.version !== 2) {
-    return fail('unsupported-version');
-  }
-
-  const sg = await resolveScopeGraph(spaceId, docId, vg, epochs, tGen);
-  if (!sg[0]) return fail(sg[1]);
-  const graph = sg[1];
-
-  const auth = await verifyEnvelopeAuthAndAccess(
-    env,
-    graph,
-    'invalid-ciphertext'
-  );
-  if (!auth[0]) return fail(auth[1]);
-  const [, access, ep, role, iv, salt, ct] = auth;
-  const { audit, cutoffRequired, missingCutoff, revokedCutoff } = access;
-
+  const { envelope, expectedDocId, expectedSpaceId, identity } = options;
   if (
-    cutoffRequired &&
-    (!allowRevokedWithCutoff ||
-      missingCutoff ||
-      !revokedCutoff ||
-      !Object.hasOwn(revokedCutoff, env.writerDeviceId) ||
-      revokedCutoff[env.writerDeviceId] <= 0)
+    envelope.docId !== expectedDocId ||
+    envelope.spaceId !== expectedSpaceId
   ) {
-    return fail('stale-epoch', audit);
+    return refuse('unauthorized');
   }
-
-  const unwrapped = await unwrapEpochKey(ep, identity, {
-    expectedDocId: docId,
-    expectedSpaceId: spaceId,
-    ...(tGen !== undefined ? { trustedGenesisEpochId: tGen } : {}),
-    verifiedGraph: graph,
-  });
-  if (!unwrapped.ok) return fail(unwrapped.reason, audit);
-
-  let baseKey = unwrapped.epochKey;
-  if (env.version === 2) {
-    if (!resolveDek) return fail('unauthorized', audit);
-    const dek = await resolveDek(env.epochId, env.retentionBucket, env.dekId);
-    if (!dek) return fail('crypto-shredded', audit);
-    baseKey = dek;
+  const [isKnown, graph] = await resolveScopeGraph(
+    expectedSpaceId,
+    expectedDocId,
+    options.verifiedGraph,
+    options.epochs,
+    options.trustedGenesisEpochId
+  );
+  if (!isKnown) return refuse(graph);
+  const checked = await verifyEnvelope(envelope, graph);
+  if (!checked.ok) return checked;
+  const { epoch, last, sealed } = checked;
+  if ((options.seq ?? Number.POSITIVE_INFINITY) > last) {
+    return refuse('stale-epoch');
   }
-
+  let { epochKey } = options;
+  if (!epochKey) {
+    const found = await unwrapEpochKey(epoch, identity, {
+      expectedDocId,
+      expectedSpaceId,
+      verifiedGraph: graph,
+    });
+    if (!found.ok) return refuse(found.reason);
+    ({ epochKey } = found);
+  }
+  const [iv, salt, ciphertext] = sealed;
   try {
     const plaintext = await aesGcmHkdf(
       'decrypt',
-      baseKey,
-      buildEnvelopeAad(env),
+      epochKey,
+      contextOf(envelope),
       salt,
       iv,
-      ct
+      ciphertext
     );
-    return {
-      audit,
-      ok: true,
-      plaintext,
-      ...(cutoffRequired && revokedCutoff ? { revokedCutoff } : {}),
-      role,
-    };
+    return { ok: true, plaintext };
   } catch {
-    return fail('invalid-ciphertext', audit);
+    return refuse('invalid-ciphertext');
   }
 }

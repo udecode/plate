@@ -1,4 +1,3 @@
-import { countWork } from '../core';
 import { type CalcFlushHost, runGraphFlush } from './flush';
 import {
   calcFieldSetKey,
@@ -789,7 +788,6 @@ export const createCalcGraph = <TValue, TLabel = unknown>(
   };
 
   const invalidate = (rawRef: CalcNodeRef): void => {
-    countWork('calcInvalidate', 1);
     const ref = normalizeNodeRef(rawRef);
     const key = calcNodeKey(ref);
 
@@ -853,7 +851,6 @@ export const createCalcGraph = <TValue, TLabel = unknown>(
   };
 
   const flush = (): CalcFlushResult => {
-    countWork('calcFlush', 1);
     const hadWork =
       pendingDirty || dirtyQueue.size > 0 || sensitivity.isDirty();
     const base = runGraphFlush(flushHost);

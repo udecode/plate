@@ -7,24 +7,23 @@ import {
   AlignRightIcon,
 } from 'lucide-react';
 import {
-  isElementNode,
-  focusEditor,
-  nodesBlocks,
-  pointsEnd,
-  resolveDOMNode,
-  selectionGet,
-  selectionSet,
+  allBlocks,
+  blocksIn,
+  caretInto,
   hasPlugin,
-} from 'platejs';
-import {
+  isElementNode,
+  selectionOf,
+  textAlignClear,
   TextAlignPlugin,
+  textAlignSet,
+  widthOf,
+} from 'platejs';
+import { focusEditor, resolveDOMNode } from 'platejs/dom';
+import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useIsomorphicLayoutEffect,
   useSelectionFragmentProp,
-  textAlignClear,
-  textAlignSet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -38,6 +37,9 @@ import {
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { getOwnerWindow } from '@/registry/components/editor/toolbar-overlay';
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
 const items = [
   { icon: <AlignLeftIcon />, label: 'Left', value: 'left' },
   { icon: <AlignCenterIcon />, label: 'Center', value: 'center' },
@@ -50,21 +52,30 @@ export function AlignToolbarButton() {
   const readOnly = useEditorReadOnly();
   const installed = hasPlugin(editor, TextAlignPlugin);
   const hasSelection = useEditorSelector(
-    (current) => selectionGet(current) !== null,
+    (current) => selectionOf(current) !== null,
     { dependsOn: ['selection'] }
   );
   const selectedValue = useSelectionFragmentProp({
     getProp: (node) =>
       isElementNode(node) ? (node.textAlign ?? 'default') : undefined,
   });
-  const block = useEditorSelector(
+  const blockKey = useEditorSelector(
     (current) => {
-      const blocks = nodesBlocks(
-        current,
-        selectionGet(current) ? { mode: 'lowest' } : { at: [0], mode: 'lowest' }
-      );
+      const blocks = selectionOf(current)
+        ? blocksIn(current)
+        : allBlocks(current);
 
-      return blocks[0]?.[0] ?? null;
+      return blocks[0]?.key ?? null;
+    },
+    { dependsOn: ['document', 'selection'] }
+  );
+  const blockAlign = useEditorSelector(
+    (current) => {
+      const blocks = selectionOf(current)
+        ? blocksIn(current)
+        : allBlocks(current);
+
+      return blocks[0] ? (blocks[0].node.textAlign ?? 'default') : undefined;
     },
     { dependsOn: ['document', 'selection'] }
   );
@@ -75,20 +86,17 @@ export function AlignToolbarButton() {
   // Unset, `start` and `end` alignment follow the block's drawn direction,
   // which Plate writes as `dir` on commit, so it is read after the DOM settles.
   useIsomorphicLayoutEffect(() => {
-    const dom = (block && resolveDOMNode(editor, block)) ?? triggerRef.current;
+    const dom =
+      (blockKey && resolveDOMNode(editor, blockKey)) ?? triggerRef.current;
+    const nextRtl =
+      !!dom && getOwnerWindow(dom)?.getComputedStyle(dom).direction === 'rtl';
 
-    setRtl(
-      !!dom && getOwnerWindow(dom)?.getComputedStyle(dom).direction === 'rtl'
-    );
-  }, [block, editor]);
+    setRtl((prev) => (prev === nextRtl ? prev : nextRtl));
+  }, [blockKey, editor]);
 
   if (!installed) return null;
 
-  const value = hasSelection
-    ? selectedValue
-    : block && isElementNode(block)
-      ? (block.textAlign ?? 'default')
-      : undefined;
+  const value = hasSelection ? selectedValue : blockAlign;
   const explicit = items.find((item) => item.value === value)?.value;
   const physical =
     explicit ??
@@ -96,18 +104,19 @@ export function AlignToolbarButton() {
   const icon = items.find((item) => item.value === physical)?.icon;
 
   const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen && !selectionGet(editor)) {
-      const firstBlock = nodesBlocks(editor, {
-        at: [0],
-        mode: 'lowest',
-      })[0];
-      const point = firstBlock && pointsEnd(editor, firstBlock[1]);
+    if (nextOpen && !selectionOf(editor)) {
+      const firstBlock = allBlocks(editor)[0];
 
-      if (point && !editor.state.readOnly) {
+      if (firstBlock && !editor.readOnly) {
         editor.update((tx) => {
-          selectionSet(tx, point);
+          caretInto(
+            tx,
+            firstBlock.at + widthOf(tx.state, firstBlock.node),
+            firstBlock.root,
+            -1
+          );
         });
-        focusEditor(editor, { preventScroll: true });
+        focusEditor(editor);
       }
     }
 
@@ -139,7 +148,7 @@ export function AlignToolbarButton() {
         <DropdownMenuRadioGroup
           value={value === 'default' ? value : (explicit ?? '')}
           onValueChange={(newValue) => {
-            if (editor.state.readOnly) return;
+            if (editor.readOnly) return;
             if (newValue === 'default') {
               textAlignClear(editor);
 

@@ -35,7 +35,7 @@ docs:
 <ComponentSource name="format-painter" />
 
 ```tsx
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 import { FormatPainterKit } from "@/components/editor/format-painter";
 import { FormattingKit } from "@/components/editor/formatting";
@@ -77,7 +77,7 @@ npm install platejs
 
 ```tsx
 import { FormatPainterPlugin } from "platejs/react";
-import { createEditor, FormattingPlugin } from "platejs/react";
+import { createEditor, FormattingPlugin } from "platejs";
 
 export const editor = createEditor({
   plugins: [FormattingPlugin, FormatPainterPlugin],
@@ -151,10 +151,19 @@ export function PainterButton() {
 无头代码用 `FormattingPlugin` 的 capture 和 apply 方法。`capture` 读取范围起点处的样式，`apply` 清除目标并在一个撤销步骤里换成这个样式。复制的格式不透明，只能传回 `apply`，不要读取它。
 
 ```tsx
-const format = formatPainterCapture(editor, { at: source });
+import {
+  type Editor,
+  type Span,
+  formattingApply,
+  formattingCapture,
+} from "platejs";
 
-if (format) {
-  formattingApply(editor, format, { at: target });
+export function copyFormat(editor: Editor, source: Span, target: Span) {
+  const format = formattingCapture(editor, { at: source });
+
+  if (format) {
+    formattingApply(editor, format, { at: target });
+  }
 }
 ```
 
@@ -166,7 +175,7 @@ if (format) {
 
 ```tsx
 import { definePlugin } from "platejs";
-import { formatting } from 'platejs/core';
+
 
 export const CalloutPlugin = definePlugin({ key: "callout", build() { return []; } });
 ```
@@ -176,14 +185,24 @@ export const CalloutPlugin = definePlugin({ key: "callout", build() { return [];
 格式刷在一次鼠标选区结束时刷格式。Plate 插件通过 `on.pointerSelectionEnd` 得到同一时刻。编辑器文字里的每次鼠标选区都调用它一次，在浏览器和编辑器写完选区之后，参数是最终的范围。它不是 DOM 事件处理函数，所以没有事件对象，也不能取消任何东西。
 
 ```tsx
-import { domEventFacet, provide } from "platejs";
-import { definePlugin } from "platejs/react";
+import {
+  definePlugin,
+  lifecycleFacet,
+  provide,
+  selectionOf,
+} from "platejs";
 
-export const SelectionLogPlugin = definePlugin({ key: "selectionLog", build() { return [provide(domEventFacet, { on: {
-    pointerSelectionEnd: ({ selection }) => {
-      console.info(selection);
-    },
-  }, pluginKey: "selectionLog" })]; } });
+export const SelectionLogPlugin = definePlugin({
+  key: "selectionLog",
+  build: () => [
+    provide(lifecycleFacet, {
+      key: "selectionLog",
+      onCommit: ({ editor }) => {
+        console.info(selectionOf(editor));
+      },
+    }),
+  ],
+});
 ```
 
 ## 归属

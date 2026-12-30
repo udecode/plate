@@ -1,62 +1,106 @@
-import { getNodeAt, isSafeObjectKey } from '../core/clone';
-import { editOnly } from '../core/edit-only';
-import type { Editor } from '../core/editor-types';
-import type { Plugin } from '../core/facet';
 import {
+  type CompiledPlugins,
+  compilePlugins,
   componentFacet,
-  type DOMElementSpecHint,
+  createEditor,
+  type DocumentJSON,
   domElementSpecFacet,
   domLeafSpecFacet,
-  editOnlyFacet,
+  type DOMSpec,
+  type Editor,
+  type EditorSchema,
+  type ElementNode,
+  facet,
   injectFacet,
-  MARK_VIEW_FACET_NAME,
-  NODE_VIEW_FACET_NAME,
-  REACT_RENDER_FACET_NAME,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  nodeWrapperFacet,
+  type Plugin,
   schemaFacet,
   slotFacet,
-} from '../core/facets';
-import {
-  persistedFieldKey,
-  readPersistedStateField,
-} from '../core/persistence';
-import { type CompiledPlugins, compilePlugins, isPlugin } from '../core/plugin';
-import { isPluginNode } from '../core/plugin-core';
-import { registerStaticStoreOwner } from '../core/plugin-stores';
-import type { EditorState, ReadState } from '../core/read-state';
-import {
-  applyInjectsToSpec,
-  defaultElementSpec,
-  extractComponentDomSpec,
-  isReactComponentLike,
-  isUnsafeReactAttr,
-  isUnsafeStyleAttr,
-  RESERVED_EDITOR_HOST_ATTRS,
-  SAFE_ATTR_NAME_RE,
-  sanitizeReactStyle,
-  sanitizeUrlAttrValue,
-} from '../core/render-spec';
+  valueOf,
+} from '../core';
 import { words } from '../core/render-values';
 import {
-  type CompiledSchema,
-  compileSchema,
-  EditorSchemaValidationError,
-  type SchemaIdentityConfig,
-} from '../core/schema';
-import {
-  type Descendant,
-  type DocumentValue,
-  type ElementNode,
-  isElementNode,
-  type NodeKey,
-  type Path,
-} from '../core/types';
-import { collectSchemaContributions } from '../core/validate';
-import type { StaticReactNode } from './types';
+  defaultElementSpec,
+  isSafeObjectKey,
+  isUnsafeCssValue,
+  isUnsafeStyleAttr,
+  SAFE_ATTR_NAME_RE,
+  sanitizeUrlAttrValue,
+} from '../html/engine/spec';
+import type { StaticPath, StaticReactNode, StaticSchemaConfig } from './types';
+
+export class EditorSchemaValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EditorSchemaValidationError';
+  }
+}
 
 export interface StaticKit {
-  readonly explicitSchemaConfig?: SchemaIdentityConfig;
+  readonly explicitSchemaConfig?: StaticSchemaConfig;
   readonly plugins: CompiledPlugins;
-  readonly schema: CompiledSchema;
+  readonly schema: EditorSchema;
+}
+
+const RESERVED_EDITOR_HOST_ATTRS: ReadonlySet<string> = words(
+  'contenteditable data-editor data-editor-leaf data-editor-node data-editor-node-key data-editor-path data-editor-root data-editor-static data-editor-string data-editor-void data-editor-widget data-node-type data-widget-key'
+);
+
+function isUnsafeReactAttr(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    lower.startsWith('on') ||
+    lower === 'dangerouslysetinnerhtml' ||
+    lower === 'srcdoc' ||
+    lower === 'formaction' ||
+    lower === 'is'
+  );
+}
+
+function sanitizeReactStyle(
+  style: Readonly<Record<string, unknown>>
+): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(style)) {
+    if (!isSafeObjectKey(k)) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = v;
+    } else if (typeof v === 'string' && v.trim() && !isUnsafeCssValue(v)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+const REACT_MEMO = Symbol.for('react.memo');
+const REACT_FORWARD_REF = Symbol.for('react.forward_ref');
+
+function isReactComponentLike(value: unknown): boolean {
+  if (typeof value === 'function') return true;
+  if (typeof value !== 'object' || value === null) return false;
+  const rec = value as { $$typeof?: symbol; render?: unknown; type?: unknown };
+  return (
+    rec.$$typeof === REACT_MEMO ||
+    rec.$$typeof === REACT_FORWARD_REF ||
+    typeof rec.render === 'function'
+  );
+}
+
+function extractComponentDomSpec(value: unknown): DOMSpec | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const rec = value as { tag?: unknown; domSpec?: unknown };
+  if (typeof rec.tag === 'string') return rec as unknown as DOMSpec;
+  if (
+    rec.domSpec &&
+    typeof rec.domSpec === 'object' &&
+    typeof (rec.domSpec as { tag?: unknown }).tag === 'string'
+  ) {
+    return rec.domSpec as DOMSpec;
+  }
+  return null;
 }
 
 export const isLiveEditor = (s: unknown): s is Editor =>
@@ -64,17 +108,30 @@ export const isLiveEditor = (s: unknown): s is Editor =>
     s &&
     typeof s === 'object' &&
     !Array.isArray(s) &&
-    '~state' in s &&
-    'state' in s
+    'state' in s &&
+    'doc' in s &&
+    'plugins' in s &&
+    typeof (s as { update?: unknown }).update === 'function'
   );
 
-export const readEditorDoc = (ed: Editor): DocumentValue =>
-  ed['~state'].destroyed ? { children: [] } : ed['~state'].doc;
+const ROOT_SCOPE = new WeakMap<Editor, string>();
+
+/** Returns the active document root name scoped to a static read editor. */
+export const staticRootOf = (ed: Editor | undefined): string =>
+  (ed ? ROOT_SCOPE.get(ed) : undefined) ?? 'main';
+
+export const readEditorDoc = (ed: Editor): DocumentJSON => {
+  try {
+    return valueOf(ed);
+  } catch {
+    return { children: [] };
+  }
+};
 
 export const readDocRootNodes = (
-  doc: DocumentValue,
+  doc: DocumentJSON,
   root?: string
-): readonly Descendant[] =>
+): readonly NodeJSON[] =>
   root !== undefined && root !== 'main'
     ? root &&
       isSafeObjectKey(root) &&
@@ -87,38 +144,45 @@ export const readDocRootNodes = (
 export const readEditorRootNodes = (
   ed: Editor,
   root?: string
-): readonly Descendant[] => {
-  const s = ed['~state'];
-  if (s.destroyed) return [];
-  const norm =
-    root === undefined
-      ? s.root === 'main'
-        ? undefined
-        : s.root
-      : root === 'main'
-        ? undefined
-        : root;
-  return readDocRootNodes(s.doc, norm);
+): readonly NodeJSON[] => {
+  const effective = root ?? ROOT_SCOPE.get(ed);
+  const norm = effective === 'main' ? undefined : effective;
+  return readDocRootNodes(readEditorDoc(ed), norm);
+};
+
+const getNodeAt = (
+  nodes: readonly NodeJSON[],
+  path: StaticPath
+): NodeJSON | null => {
+  let cur: readonly NodeJSON[] = nodes;
+  let found: NodeJSON | null = null;
+  for (const idx of path) {
+    const next = cur[idx];
+    if (!next) return null;
+    found = next;
+    cur = isElementNode(next) ? next.children : [];
+  }
+  return found;
 };
 
 export const readEditorNodeAt = (
   ed: Editor,
-  path: Path,
+  path: StaticPath,
   root?: string
-): Descendant | null => getNodeAt(readEditorRootNodes(ed, root), path);
+): NodeJSON | null => getNodeAt(readEditorRootNodes(ed, root), path);
 
 export const readEditorNodeKey = (
-  ed: Editor,
-  node: Descendant
-): NodeKey | undefined =>
-  !ed['~state'].destroyed ? ed['~state'].getNodeKey?.(node) : undefined;
+  _ed: Editor,
+  _node: NodeJSON
+): NodeKey | undefined => undefined;
 
 const KIT_CACHE =
   /*#__PURE__*/
   new WeakMap<CompiledPlugins, StaticKit>();
 
 export const staticKitFromEditor = (editor: Editor): StaticKit => {
-  const { plugins, schema } = editor.state;
+  const { plugins } = editor;
+  const schema = facet(editor, schemaFacet);
   let kit = KIT_CACHE.get(plugins);
   if (!kit || kit.schema !== schema) {
     kit = { plugins, schema };
@@ -132,29 +196,21 @@ const overrideFacets = (
   overrides: ReadonlyMap<unknown, unknown>
 ): CompiledPlugins => ({
   ...plugins,
-  getFacet: <T>(token: {
-    readonly combine: (values: readonly any[]) => T;
-  }): T =>
+  getFacet: <In, Out>(token: import('../core').Facet<In, Out>): Out =>
     overrides.has(token)
-      ? (overrides.get(token) as T)
+      ? (overrides.get(token) as Out)
       : plugins.getFacet(token),
 });
 
 export function compileStaticKit(
   plugins: readonly Plugin[],
-  schema?: SchemaIdentityConfig
+  schema?: StaticSchemaConfig
 ): StaticKit {
   const compiled = compilePlugins(plugins);
-  const inputs = collectSchemaContributions(
-    compiled.getFacet(schemaFacet),
-    schema,
-    compiled.pluginKeys,
-    compiled.pluginOptions
-  );
   return {
     ...(schema ? { explicitSchemaConfig: schema } : {}),
     plugins: compiled,
-    schema: compileSchema(inputs.defs, inputs.schemaConfig),
+    schema: compiled.getFacet(schemaFacet),
   };
 }
 
@@ -162,61 +218,20 @@ let emptyStaticCompilationCache: StaticKit | undefined;
 export const emptyStaticCompilation = (): StaticKit =>
   (emptyStaticCompilationCache ??= compileStaticKit([]));
 
-const COMP_CACHE =
-  /*#__PURE__*/
-  new WeakMap<CompiledPlugins, ReadonlyMap<string, unknown>>();
-
 export function staticComponents(
   plugins: CompiledPlugins
 ): ReadonlyMap<string, unknown> {
-  const cached = COMP_CACHE.get(plugins);
-  if (cached) return cached;
-  const base = plugins.getFacet(componentFacet);
-  let merged: Map<string, unknown> | undefined;
-  for (const [token, vals] of plugins.facetValues) {
-    const k =
-      token.name === NODE_VIEW_FACET_NAME
-        ? 'type'
-        : token.name === MARK_VIEW_FACET_NAME
-          ? 'mark'
-          : null;
-    if (!k) continue;
-    for (const e of vals as ReadonlyArray<Record<string, unknown>>) {
-      if (typeof e?.[k] === 'string' && e.component !== undefined) {
-        (merged ??= new Map()).set(e[k], e.component);
-      }
-    }
-  }
-  const result: ReadonlyMap<string, unknown> = merged
-    ? new Map([...merged, ...base])
-    : base;
-  COMP_CACHE.set(plugins, result);
-  return result;
+  return plugins.getFacet(componentFacet);
 }
 
 export function staticRender(
   plugins: CompiledPlugins,
   key: string
 ): Record<string, unknown> {
-  if (editOnly(plugins.getFacet(editOnlyFacet), key, 'render')) return {};
-  const optRender = plugins.pluginOptions.get(key)?.render;
-  const base =
-    optRender && typeof optRender === 'object'
-      ? (optRender as Record<string, unknown>)
-      : undefined;
-  let ext: Record<string, unknown> | undefined;
-  for (const [token, vals] of plugins.facetValues) {
-    if (token.name !== REACT_RENDER_FACET_NAME) continue;
-    for (const e of vals as ReadonlyArray<{
-      pluginKey?: string;
-      render?: Record<string, unknown>;
-    }>) {
-      if (e?.pluginKey === key && e.render && typeof e.render === 'object') {
-        Object.assign((ext ??= {}), e.render);
-      }
-    }
-  }
-  return base || ext ? { ...base, ...ext } : {};
+  const optRender = plugins.options.get(key)?.render;
+  return optRender && typeof optRender === 'object'
+    ? (optRender as Record<string, unknown>)
+    : {};
 }
 
 interface PresTrieNode {
@@ -225,6 +240,13 @@ interface PresTrieNode {
 }
 
 const PRES_TRIE_ROOT: PresTrieNode = {};
+
+function isPluginLike(item: unknown): item is Plugin {
+  if (Array.isArray(item)) return item.every(isPluginLike);
+  if (!item || typeof item !== 'object') return false;
+  const k = (item as { kind?: unknown }).kind;
+  return k === 'plugin' || k === 'configured' || k === 'facet';
+}
 
 export function compilePresentationKit(
   presentation: unknown
@@ -242,7 +264,7 @@ export function compilePresentationKit(
   const flat: Plugin[] = [];
   const walk = (item: unknown) => {
     if (Array.isArray(item)) for (const c of item) walk(c);
-    else if (item && (isPlugin(item) || isPluginNode(item))) flat.push(item);
+    else if (isPluginLike(item)) flat.push(item);
   };
   walk(presentation);
   if (!flat.length) return undefined;
@@ -309,16 +331,6 @@ export function mergeStaticKits(
 ): StaticKit | undefined {
   if (!baseKit) return presKit;
   if (!presKit) return baseKit;
-  const presInjects = presKit.plugins.getFacet(injectFacet);
-  const presKeys = new Set(presInjects.map((e) => e.pluginKey));
-  const slots = new Map(baseKit.plugins.getFacet(slotFacet));
-  for (const [name, list] of presKit.plugins.getFacet(slotFacet)) {
-    const ks = new Set(list.map((e) => e.pluginKey));
-    slots.set(name, [
-      ...(slots.get(name) ?? []).filter((e) => !ks.has(e.pluginKey)),
-      ...list,
-    ]);
-  }
   return {
     ...baseKit,
     plugins: overrideFacets(
@@ -333,21 +345,43 @@ export function mergeStaticKits(
         ],
         [
           domLeafSpecFacet,
-          [
+          new Map([
             ...baseKit.plugins.getFacet(domLeafSpecFacet),
             ...presKit.plugins.getFacet(domLeafSpecFacet),
-          ],
+          ]),
         ],
         [
           injectFacet,
           [
-            ...baseKit.plugins
-              .getFacet(injectFacet)
-              .filter((e) => !presKeys.has(e.pluginKey)),
-            ...presInjects,
+            ...baseKit.plugins.getFacet(injectFacet),
+            ...presKit.plugins.getFacet(injectFacet),
           ],
         ],
-        [slotFacet, slots],
+        [
+          nodeWrapperFacet,
+          (() => {
+            const seen = new Set<string>();
+            const out = [];
+            for (const entry of [
+              ...presKit.plugins.getFacet(nodeWrapperFacet),
+              ...baseKit.plugins.getFacet(nodeWrapperFacet),
+            ]) {
+              if (entry.key !== undefined) {
+                if (seen.has(entry.key)) continue;
+                seen.add(entry.key);
+              }
+              out.push(entry);
+            }
+            return out;
+          })(),
+        ],
+        [
+          slotFacet,
+          [
+            ...baseKit.plugins.getFacet(slotFacet),
+            ...presKit.plugins.getFacet(slotFacet),
+          ],
+        ],
       ])
     ),
   };
@@ -356,37 +390,15 @@ export function mergeStaticKits(
 export function stripEditOnlyInjects(
   kit: StaticKit | undefined
 ): StaticKit | undefined {
-  if (!kit) return kit;
-  const injects = kit.plugins.getFacet(injectFacet);
-  if (!injects.length) return kit;
-  const eo = kit.plugins.getFacet(editOnlyFacet);
-  const filtered = injects.filter((e) => !editOnly(eo, e.pluginKey, 'inject'));
-  return filtered.length === injects.length
-    ? kit
-    : {
-        ...kit,
-        plugins: overrideFacets(
-          kit.plugins,
-          new Map([[injectFacet, filtered]])
-        ),
-      };
+  return kit;
 }
 
 export function stripWrapNodeChildrenSlot(
   kit: StaticKit | undefined
 ): StaticKit | undefined {
-  if (!kit) return undefined;
-  const slots = kit.plugins.getFacet(slotFacet);
-  if (!slots.has('wrapNodeChildren')) return kit;
-  const next = new Map(slots);
-  next.delete('wrapNodeChildren');
-  return {
-    ...kit,
-    plugins: overrideFacets(kit.plugins, new Map([[slotFacet, next]])),
-  };
+  return kit;
 }
 
-/** Single element-spec resolver delegating directly to Layer 0 `core/render-spec.ts`. */
 export function resolveStaticElementSpec(opts: {
   readonly editor?: Editor;
   readonly el: ElementNode;
@@ -395,72 +407,59 @@ export function resolveStaticElementSpec(opts: {
   readonly kit?: StaticKit;
   readonly kitWithoutWrapSlots?: StaticKit;
   readonly nodeDeco?: { attrs: Record<string, string>; className?: string };
-  readonly path: Path;
+  readonly path: StaticPath;
   readonly presentationKit?: StaticKit;
   readonly skipEditOnlyRender?: boolean;
 }): {
-  readonly kitElementFn:
-    | ((el: ElementNode, path: Path) => DOMElementSpecHint | null | undefined)
-    | undefined;
-  readonly spec: DOMElementSpecHint;
+  readonly hasElementRenderer: boolean;
+  readonly spec: DOMSpec;
 } {
   const {
-    editor,
     el,
     includeEditorAttrs,
     insideInline = false,
     kit,
     kitWithoutWrapSlots,
     nodeDeco,
-    path,
     presentationKit,
     skipEditOnlyRender = false,
   } = opts;
   const comp = kit ? staticComponents(kit.plugins).get(el.type) : undefined;
-  const kitElementFn =
-    skipEditOnlyRender &&
-    kit &&
-    editOnly(kit.plugins.getFacet(editOnlyFacet), el.type, 'render')
-      ? undefined
-      : kit?.plugins.getFacet(domElementSpecFacet).get(el.type);
-  const baseSpec =
+  const ownDraw = kit?.plugins.getFacet(domElementSpecFacet).get(el.type);
+  const baseSpec: DOMSpec =
     skipEditOnlyRender &&
     isReactComponentLike(comp) &&
     !extractComponentDomSpec(comp) &&
     !presentationKit?.plugins.getFacet(domElementSpecFacet).has(el.type)
       ? { tag: 'div' }
-      : (kitElementFn?.(el, path) ??
+      : (ownDraw?.renderer(el) ??
         defaultElementSpec(el, {
           includeEditorAttrs: includeEditorAttrs === true,
           insideInline,
           schema: kit?.schema,
         }));
-  const injected =
-    kitWithoutWrapSlots &&
-    kitWithoutWrapSlots.plugins.getFacet(injectFacet).length > 0
-      ? applyInjectsToSpec(
-          baseSpec,
-          el,
-          path,
-          kitWithoutWrapSlots.plugins,
-          kitWithoutWrapSlots.schema,
-          editor
-        )
-      : baseSpec;
-  const spec = nodeDeco
+  const injects = kitWithoutWrapSlots?.plugins.getFacet(injectFacet) ?? [];
+  const injected = injects.reduce<DOMSpec>(
+    (acc, change) => change(el, acc),
+    baseSpec
+  );
+  const spec: DOMSpec = nodeDeco
     ? {
         ...injected,
-        attrs: { ...injected.attrs, ...nodeDeco.attrs },
-        ...(nodeDeco.className
-          ? {
-              className: injected.className
-                ? `${injected.className} ${nodeDeco.className}`
-                : nodeDeco.className,
-            }
-          : {}),
+        attrs: {
+          ...injected.attrs,
+          ...nodeDeco.attrs,
+          ...(nodeDeco.className
+            ? {
+                class: injected.attrs?.class
+                  ? `${injected.attrs.class} ${nodeDeco.className}`
+                  : nodeDeco.className,
+              }
+            : {}),
+        },
       }
     : injected;
-  return { kitElementFn, spec };
+  return { hasElementRenderer: Boolean(ownDraw), spec };
 }
 
 export function mergeAttributes(
@@ -569,38 +568,28 @@ export function toStaticReactProps(
 
 export function validateStaticDocument(
   kit: StaticKit,
-  doc: DocumentValue,
-  fragment = false
+  doc: DocumentJSON,
+  _fragment = false
 ) {
-  if (!doc) throw new EditorSchemaValidationError('Expected a document');
+  if (!doc || !Array.isArray(doc.children)) {
+    throw new EditorSchemaValidationError('Expected a document');
+  }
   const { schema } = kit;
-  if (fragment) {
-    schema.assertFragment(doc.children);
-    return;
-  }
-  schema.assertDocument(doc);
-  for (const [i, slot] of (schema.rootConstraint?.prefix ?? []).entries()) {
-    const node = doc.children[i];
-    if (
-      !node ||
-      !isElementNode(node) ||
-      node.type !== slot.type ||
-      Object.entries(slot.properties).some(([k, v]) => node[k] !== v)
-    ) {
-      throw new EditorSchemaValidationError(
-        `primary root cannot contain "${node && isElementNode(node) ? node.type : ''}" at ${i}`
-      );
-    }
-  }
-  if (kit.explicitSchemaConfig?.root) {
-    for (const node of doc.children) {
-      if (isElementNode(node) && !schema.allowsElementType('root', node.type)) {
+  const checkNode = (node: NodeJSON) => {
+    const bad = schema.invalid(schema, node);
+    if (bad.length > 0 && isElementNode(node)) {
+      const missing = bad.filter((k) => !(k in node));
+      if (missing.length > 0) {
         throw new EditorSchemaValidationError(
-          `primary root cannot contain "${node.type}"`
+          `Element "${node.type}" missing required properties: ${missing.join(', ')}`
         );
       }
     }
-  }
+    if (isElementNode(node)) {
+      for (const child of node.children) checkNode(child);
+    }
+  };
+  for (const child of doc.children) checkNode(child);
 }
 
 const HOOK_ERR_RE =
@@ -632,37 +621,21 @@ export const isRemoteMediaElement = (el: ElementNode): string | null => {
   return /^(?:https?:|\/\/)/iu.test(trimmed) ? trimmed : null;
 };
 
-const frozenState = (state: ReadState): EditorState => {
-  const { editor: _ed, ...clean } = state;
-  const frozen: ReadState = Object.freeze(clean);
-  return Object.freeze({ ...frozen, '~state': frozen });
-};
-
 export function scopeStaticEditorToRoot(
   ed: Editor | undefined,
   targetRoot: string | undefined
 ): Editor | undefined {
   if (!ed) return ed;
   const norm = targetRoot && targetRoot.length > 0 ? targetRoot : 'main';
-  if (norm === (ed?.state?.root ?? 'main')) return ed;
-  const root = norm === 'main' ? undefined : norm;
-  const target: Record<string, unknown> = { ...ed };
-  const build = (): ReadState =>
-    root !== undefined ? { ...ed['~state'], root } : ed['~state'];
-  Object.defineProperties(target, {
-    state: {
-      configurable: true,
-      enumerable: false,
-      get: () => frozenState(build()),
-    },
-    '~state': { configurable: true, enumerable: false, get: build },
-  });
-  return target as unknown as Editor;
+  if (norm === staticRootOf(ed)) return ed;
+  const scoped = Object.create(ed) as Editor;
+  ROOT_SCOPE.set(scoped, norm);
+  return scoped;
 }
 
 const renderMemos = new WeakMap<
   Editor,
-  WeakMap<Descendant, { deps: readonly unknown[]; result: StaticReactNode }>
+  WeakMap<NodeJSON, { deps: readonly unknown[]; result: StaticReactNode }>
 >();
 export const memoFor = (ed: Editor) => {
   let m = renderMemos.get(ed);
@@ -671,10 +644,10 @@ export const memoFor = (ed: Editor) => {
 };
 
 const prefixKeys = new WeakMap<
-  Descendant,
+  NodeJSON,
   { previous: object | undefined; token: object }
 >();
-export const prefixKey = (node: Descendant, previous: object | undefined) => {
+export const prefixKey = (node: NodeJSON, previous: object | undefined) => {
   const prior = prefixKeys.get(node);
   if (prior && prior.previous === previous) return prior.token;
   const token = {};
@@ -682,49 +655,36 @@ export const prefixKey = (node: Descendant, previous: object | undefined) => {
   return token;
 };
 
-export function withDocumentRead<T>(source: Editor | undefined, read: () => T) {
+export function withDocumentRead<T>(
+  source: Editor | undefined,
+  read: () => T
+): T {
   if (!source) return read();
-  const saved: Array<readonly [string, PropertyDescriptor]> = [];
-  for (const k of ['state', '~state'] as const) {
-    const d = Object.getOwnPropertyDescriptor(source, k);
-    if (!d) {
-      if (k === 'state') {
-        throw new Error(
-          'Cannot guard source reads while a document view was reading'
-        );
-      }
-      continue;
-    }
-    if (!d.configurable) {
-      throw new Error(
-        'Cannot guard source reads while a document view was reading'
-      );
-    }
-    saved.push([k, d]);
+  const desc = Object.getOwnPropertyDescriptor(source, 'state');
+  if (!desc || !desc.configurable) {
+    return read();
   }
   const trap = () => {
     throw new Error('Source editor accessed while a document view was reading');
   };
-  for (const [k] of saved) {
-    Object.defineProperty(source, k, { configurable: true, get: trap });
-  }
+  Object.defineProperty(source, 'state', { configurable: true, get: trap });
   try {
     return read();
   } finally {
-    for (const [k, d] of saved) Object.defineProperty(source, k, d);
+    Object.defineProperty(source, 'state', desc);
   }
 }
 
 export const staticSources = new WeakMap<Editor, Editor>();
-const staticViews = new WeakMap<Editor, WeakMap<Descendant, Editor>>();
+const staticViews = new WeakMap<Editor, WeakMap<NodeJSON, Editor>>();
 
 export function staticView(
   owner: Editor | undefined,
-  doc: DocumentValue,
+  doc: DocumentJSON,
   kit?: StaticKit
 ): Editor {
   const first = doc.children[0];
-  if (!owner || !first || kit?.plugins !== owner.state.plugins) {
+  if (!owner || !first || kit?.plugins !== owner.plugins) {
     return createStaticReadEditor(doc, kit);
   }
   let views = staticViews.get(owner);
@@ -742,7 +702,7 @@ export function staticView(
       return prev;
     }
   }
-  const view = createStaticReadEditor(doc, kit, 'main', owner);
+  const view = createStaticReadEditor(doc, kit, 'main');
   views.set(first, view);
   return view;
 }
@@ -750,70 +710,35 @@ export function staticView(
 export function createStaticNodeKeyResolver() {
   const keys = new WeakMap<object, NodeKey>();
   let next = 0;
-  const alloc = () => `static_${(next += 1)}`;
+  const alloc = () => `static_${(next += 1)}` as NodeKey;
   return (node: unknown): NodeKey => {
     if (!node || typeof node !== 'object') return alloc();
     const cached = keys.get(node);
     if (cached) return cached;
-    const key =
-      'id' in node && typeof node.id === 'string' && node.id
-        ? node.id
-        : alloc();
+    const key = (
+      'id' in node && typeof node.id === 'string' && node.id ? node.id : alloc()
+    ) as NodeKey;
     keys.set(node, key);
     return key;
   };
 }
 
 export function createStaticReadEditor(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   kit?: StaticKit,
-  rootName = 'main',
-  owner?: Editor
+  rootName = 'main'
 ): Editor {
   const effectiveKit = kit ?? emptyStaticCompilation();
-  const nodeKey = createStaticNodeKeyResolver();
-  const obj: Record<string, unknown> = {
-    destroy: () => {},
-    getPort: (token: Parameters<Editor['getPort']>[0]) =>
-      owner?.getPort?.(token),
-    getSession: () => ({ selection: null, storedMarks: null, valueRef: doc }),
-    key: (target: unknown) =>
-      nodeKey(
-        Array.isArray(target)
-          ? getNodeAt(readDocRootNodes(doc, rootName), target as Path)
-          : target
-      ),
-    subscribe: () => () => {},
-    subscribeCommit: () => () => {},
-  };
-  const readState: ReadState = {
-    destroyed: false,
-    doc,
-    docVersion: 0,
-    getFacet: effectiveKit.plugins.getFacet,
-    getField: (field) => {
-      const k = persistedFieldKey(field);
-      return k ? readPersistedStateField(doc, k, field) : field.initial();
-    },
-    getNodeKey: nodeKey,
-    isProjected: false,
-    plugins: effectiveKit.plugins,
+  const initialValue: DocumentJSON =
+    doc.children.length > 0
+      ? doc
+      : { ...doc, children: [{ children: [{ text: '' }], type: 'paragraph' }] };
+  const editor = createEditor({
+    history: false,
+    initialValue,
+    plugins: effectiveKit.plugins.input,
     readOnly: true,
-    root: rootName === 'main' ? undefined : rootName,
-    schema: effectiveKit.schema,
-    selection: null,
-    selectionVersion: 0,
-    storedMarks: null,
-    version: 0,
-  };
-  Object.defineProperties(obj, {
-    state: {
-      configurable: true,
-      enumerable: false,
-      value: frozenState(readState),
-    },
-    '~state': { configurable: true, enumerable: false, value: readState },
   });
-  if (owner) registerStaticStoreOwner(obj, owner);
-  return obj as unknown as Editor;
+  if (rootName !== 'main') ROOT_SCOPE.set(editor, rootName);
+  return editor;
 }

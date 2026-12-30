@@ -1,6 +1,6 @@
 'use no memo';
 
-import { valueGet } from 'platejs';
+import { valueOf } from 'platejs';
 import {
   type BibliographyEntry,
   type CitationDocumentLike,
@@ -80,9 +80,7 @@ export function CitationStaticProvider({
   );
 }
 
-export function CitationElementStatic(
-  props: EditorElementProps<typeof BaseCitationPlugin>
-) {
+export function CitationElementStatic(props: EditorElementProps) {
   const {
     bibliography,
     index: providedIndex,
@@ -90,7 +88,7 @@ export function CitationElementStatic(
   } = React.useContext(CitationStaticContext);
   const { element } = props;
   const keys = isValidCitationKeys(element.keys) ? element.keys : [];
-  const doc = valueGet(props.editor) as CitationDocumentLike;
+  const doc = valueOf(props.editor) as CitationDocumentLike;
   const index =
     providedIndex ?? getCachedStaticCitationIndex(doc, bibliography);
   const form = element.form === 'narrative' ? 'narrative' : 'parenthetical';
@@ -98,9 +96,10 @@ export function CitationElementStatic(
     {
       form,
       keys,
-      locator: element.locator,
-      prefix: element.prefix,
-      suffix: element.suffix,
+      locator:
+        typeof element.locator === 'string' ? element.locator : undefined,
+      prefix: typeof element.prefix === 'string' ? element.prefix : undefined,
+      suffix: typeof element.suffix === 'string' ? element.suffix : undefined,
     },
     index,
     { style }

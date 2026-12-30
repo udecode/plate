@@ -1,31 +1,24 @@
 import {
-  HistoryPlugin,
-  type Location,
-  type NodeKey,
-  type Point,
-  type Range,
-  pointCompare,
-  rangeEnd,
-  selectionGet,
-  selectionSet,
+  elementOf,
+  ends,
   hasPlugin,
-  updateResult,
+  historyOf,
+  type NodeKey,
+  point,
+  type Point,
+  select,
+  selectionOf,
+  type Span,
 } from 'platejs';
 import {
+  authoredAccept,
   type AuthoredChange,
-  type AuthoredChangeGroup,
-  type AuthoredDroppedChange,
-  AuthoredPlugin,
-  type AuthoredResult,
-  authoredDecide,
-  authoredCanRewind,
   authoredChange,
   authoredChanges,
-  authoredConflicts,
-  authoredGroupMembers,
-  authoredGroupOf,
-  authoredGroups,
-  authoredRewind,
+  AuthoredPlugin,
+  authoredRanges,
+  authoredReject,
+  authoredRevert,
   authoredWithdraw,
 } from 'platejs/authored';
 import {
@@ -34,14 +27,14 @@ import {
   commentsResolve,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { LockPlugin, isLockRefusal, isLocked } from 'platejs/lock';
+import { isLocked, isLockRefusal, LockPlugin } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
 
 import { isSyncRefusal } from '@/registry/lib/sync-status';
 
 export const EMPTY_CONFLICT_AUTHORS: readonly string[] = Object.freeze([]);
 
-type SuggestionFocusListener = (groupId: string) => void;
+type SuggestionFocusListener = (changeId: string) => void;
 
 type SuggestionFocusBus = {
   listeners: Set<SuggestionFocusListener>;
@@ -112,7 +105,7 @@ export const escapeSuggestionCssString = (value: string) =>
     })
     .join('');
 
-/** Build scoped CSS rules highlighting the active suggestion group across text and table rows. */
+/** Build scoped CSS rules highlighting the active suggestion across text and table rows. */
 export const buildActiveSuggestionCss = ({
   colorSlot,
   groupId,
@@ -132,23 +125,12 @@ export const buildActiveSuggestionCss = ({
   const activeRing = `color-mix(in oklab, var(--suggestion-fg, ${color}) 58%, transparent)`;
   const delBg = 'color-mix(in oklab, var(--destructive) 20%, transparent)';
   const delRing = 'color-mix(in oklab, var(--destructive) 75%, transparent)';
-  const groupSel = `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
-  const textSel = `${scope} [data-editor-node=text][data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
-  const breakSel = `${scope} [data-editor-node=element][data-editor-authored-change]:is([data-editor-authored-kind~=split],[data-editor-authored-kind~=join])[data-editor-authored-groups~="${escaped}"]:not([data-editor-inline])`;
-  const rowSel = `${scope} tr[data-editor-authored-change][data-editor-authored-groups~="${escaped}"]`;
-  const delRowSel = `${scope} tr[data-editor-authored-kind~=delete][data-editor-authored-groups~="${escaped}"]`;
+  const sel = `${scope} [data-suggestion="${escaped}"]`;
 
   return [
-    `${groupSel}{--suggestion-bg:${activeBg};--suggestion-fg:${activeFg};--suggestion-hover:${activeBg};}`,
-    `${textSel}:not([data-editor-authored-kind~=delete]){color:var(--suggestion-active-fg,var(--suggestion-fg));background-color:var(--suggestion-active-bg,var(--suggestion-bg));box-shadow:inset 0 0 0 1px ${activeRing};border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;}`,
-    `${textSel}[data-editor-authored-kind~=delete]{background-color:${delBg};box-shadow:inset 0 0 0 1px ${delRing};border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;}`,
-    `${breakSel}::after{color:var(--suggestion-active-fg,var(--suggestion-fg));background-color:var(--suggestion-active-bg,var(--suggestion-bg));box-shadow:0 0 0 1.5px ${activeRing};border-radius:3px;padding:0 2px;}`,
-    `${rowSel}>:is(td,th){box-shadow:inset 0 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
-    `${rowSel}>:is(td,th):first-child{box-shadow:inset 1.5px 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
-    `${rowSel}>:is(td,th):last-child{box-shadow:inset -1.5px 1.5px 0 var(--suggestion-fg),inset 0 -1.5px 0 var(--suggestion-fg);}`,
-    `${delRowSel}>:is(td,th){background-color:${delBg};box-shadow:inset 0 1.5px 0 ${delRing},inset 0 -1.5px 0 ${delRing};}`,
-    `${delRowSel}>:is(td,th):first-child{box-shadow:inset 1.5px 1.5px 0 ${delRing},inset 0 -1.5px 0 ${delRing};}`,
-    `${delRowSel}>:is(td,th):last-child{box-shadow:inset -1.5px 1.5px 0 ${delRing},inset 0 -1.5px 0 ${delRing};}`,
+    `${sel}{--suggestion-bg:${activeBg};--suggestion-fg:${activeFg};--suggestion-hover:${activeBg};}`,
+    `${sel}:not([data-suggestion-kind="delete"]){color:var(--suggestion-active-fg,var(--suggestion-fg));background-color:var(--suggestion-active-bg,var(--suggestion-bg));box-shadow:inset 0 0 0 1px ${activeRing};border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;}`,
+    `${sel}[data-suggestion-kind="delete"]{background-color:${delBg};box-shadow:inset 0 0 0 1px ${delRing};border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone;}`,
   ].join('');
 };
 
@@ -180,15 +162,19 @@ export const sameStringArray = (
 export type SuggestionDecisionAction = 'accept' | 'reject';
 
 export type SuggestionDecisionOutcome =
-  | AuthoredResult
+  | Readonly<{ status: 'applied' }>
+  | Readonly<{ status: 'unchanged' }>
+  | Readonly<{ status: 'stale' }>
+  | Readonly<{ status: 'invalid' }>
   | Readonly<{ status: 'locked' }>
   | Readonly<{ status: 'refused' }>
-  | Readonly<{ status: 'sync-decide-denied' }>;
+  | Readonly<{ status: 'sync-decide-denied' }>
+  | Readonly<{ status: 'blocked'; with: readonly string[] }>;
 
 export type SuggestionBatchScope =
   | Readonly<{ kind: 'all' }>
   | Readonly<{ authorId: string; kind: 'author' }>
-  | Readonly<{ kind: 'selection'; places: ReadonlyArray<Location | NodeKey> }>;
+  | Readonly<{ kind: 'selection'; places: ReadonlyArray<Span | NodeKey> }>;
 
 export type SuggestionBatchResult = Readonly<{
   allLocked: boolean;
@@ -225,10 +211,19 @@ export const watchSuggestionThreads = (editor: Editor) => {
   };
 };
 
-/** Classify an editor update refusal from a suggestion decision transaction. */
+/** Classify a refusal code or object from a suggestion decision. */
 export const classifySuggestionRefusal = (
   refusal: unknown
-): Readonly<{ status: 'locked' | 'refused' | 'sync-decide-denied' }> => {
+): SuggestionDecisionOutcome => {
+  if (typeof refusal === 'string') {
+    if (refusal === 'grown') return { status: 'stale' };
+    if (refusal === 'invalid-content') return { status: 'invalid' };
+    if (refusal === 'block-locked') return { status: 'locked' };
+    if (refusal === 'sync-decide-denied') {
+      return { status: 'sync-decide-denied' };
+    }
+    return { status: 'refused' };
+  }
   if (isSyncRefusal(refusal) && refusal.reason === 'sync-decide-denied') {
     return { status: 'sync-decide-denied' };
   }
@@ -239,24 +234,15 @@ export const classifySuggestionRefusal = (
   return { status: 'refused' };
 };
 
-/** Return the first stored range belonging to a suggestion group, if any. */
+/** Return the first range belonging to a suggestion in the editor's view, if any. */
 export const firstSuggestionGroupRange = (
   editor: Editor,
-  groupId: string
-): Range | null => {
+  changeId: string
+): Span | null => {
   if (!hasPlugin(editor, AuthoredPlugin)) return null;
-
-  const members = authoredGroupMembers(editor, groupId);
-
-  if (members) {
-    for (const member of members) {
-      const range = authoredChange(editor, member.id)?.ranges[0];
-
-      if (range) return range;
-    }
-  }
-
-  return authoredChange(editor, groupId)?.ranges[0] ?? null;
+  const ranges = authoredRanges(editor, changeId);
+  if (ranges[0]) return ranges[0];
+  return authoredChange(editor, changeId)?.parts[0]?.base ?? null;
 };
 
 /** Check whether every related change ID belongs to the current editor user. */
@@ -265,60 +251,69 @@ export const areRelatedSuggestionsOwnedByEditor = (
   relatedIds: readonly string[]
 ): boolean => {
   if (relatedIds.length === 0) return true;
-  if (editor.userId === undefined) return false;
   if (!hasPlugin(editor, AuthoredPlugin)) return false;
 
   return relatedIds.every((id) => {
     const change = authoredChange(editor, id);
-
-    return change !== null && change.authorId === editor.userId;
+    return change !== null && change.author === editor.userId;
   });
 };
 
-const readChangesById = (
+const lastSuggestionEndPoint = (
   editor: Editor,
-  ids: readonly string[]
-): AuthoredChange[] =>
-  ids.flatMap((id) => {
-    const change = authoredChange(editor, id);
-
-    return change ? [change] : [];
-  });
-
-const lastSuggestionGroupEndPoint = (
-  editor: Editor,
-  groupId: string
+  changeId: string
 ): Point | null => {
-  if (!hasPlugin(editor, AuthoredPlugin)) return null;
-
+  const ranges = authoredRanges(editor, changeId);
   let lastEnd: Point | null = null;
-  const consider = (ranges: readonly Range[] | undefined) => {
-    if (!ranges) return;
-    for (const range of ranges) {
-      const end = rangeEnd(range);
-
-      if (!lastEnd || pointCompare(end, lastEnd) > 0) {
-        lastEnd = end;
-      }
-    }
-  };
-
-  const members = authoredGroupMembers(editor, groupId);
-
-  if (members) {
-    for (const member of members) {
-      consider(authoredChange(editor, member.id)?.ranges);
+  for (const range of ranges) {
+    const { to, root } = ends(range);
+    if (!lastEnd || to > lastEnd.pos) {
+      lastEnd = point(to, root);
     }
   }
-  consider(authoredChange(editor, groupId)?.ranges);
-
   return lastEnd;
 };
 
+const COMPETING_DROPPED_BY_EDITOR = new Map<
+  string,
+  Map<string, readonly string[]>
+>();
+
+const getCompetingDroppedMap = (editor: Editor) => {
+  let map = COMPETING_DROPPED_BY_EDITOR.get(editor.id);
+  if (!map) {
+    map = new Map();
+    COMPETING_DROPPED_BY_EDITOR.set(editor.id, map);
+  }
+  return map;
+};
+
+const findCompetingPendingIds = (
+  editor: Editor,
+  group: AuthoredChange,
+  excludedIds: ReadonlySet<string>
+): readonly string[] => {
+  const competing: string[] = [];
+  for (const other of authoredChanges(editor)) {
+    if (
+      other.id === group.id ||
+      excludedIds.has(other.id) ||
+      other.author === group.author
+    ) {
+      continue;
+    }
+    const overlaps = group.parts.some((p1) =>
+      other.parts.some((p2) => spansOverlap(p1.base, p2.base))
+    );
+    if (overlaps) competing.push(other.id);
+  }
+  return competing;
+};
+
 /**
- * Accept or reject one pending suggestion group (with optional dependent
- * related changes), withdrawing own changes when the sync grant forbids
- * `decide`, and resolving linked comment threads on success.
+ * Accept or reject one pending suggestion (with optional dependent related
+ * changes), withdrawing own changes when the sync grant forbids `decide`,
+ * and resolving linked comment threads on success.
  */
 export const decideSuggestionGroup = ({
   action,
@@ -329,79 +324,134 @@ export const decideSuggestionGroup = ({
 }: Readonly<{
   action: SuggestionDecisionAction;
   editor: Editor;
-  group: AuthoredChangeGroup;
+  group: AuthoredChange;
   related?: readonly string[];
   syncDecideDenied?: boolean;
 }>): SuggestionDecisionOutcome => {
   if (!hasPlugin(editor, AuthoredPlugin)) return { status: 'refused' };
 
-  const relatedChanges = readChangesById(editor, related);
-  const isOwnGroup =
-    editor.userId !== undefined && group.authorId === editor.userId;
-  const groupChanges =
-    action === 'reject' && syncDecideDenied && isOwnGroup
-      ? (authoredGroupMembers(editor, group.id)?.flatMap((member) => {
-          const change = authoredChange(editor, member.id);
-
-          return change ? [change] : [];
-        }) ?? [])
-      : [];
-  const withdrawChanges = [...groupChanges, ...relatedChanges];
+  const isOwnGroup = group.author === editor.userId;
   const shouldWithdrawOwn =
     action === 'reject' &&
     syncDecideDenied &&
     isOwnGroup &&
-    groupChanges.length > 0 &&
-    withdrawChanges.every((change) => change.authorId === editor.userId);
+    areRelatedSuggestionsOwnedByEditor(editor, related);
   const resolveSettledThreads = watchSuggestionThreads(editor);
-  const hadSelection = selectionGet(editor) !== null;
+  const hadSelection = selectionOf(editor) !== null;
   const endPoint = hadSelection
     ? null
-    : lastSuggestionGroupEndPoint(editor, group.id);
-  const endAnchor = endPoint ? editor.createAnchor(endPoint) : null;
+    : lastSuggestionEndPoint(editor, group.id);
+  const endAnchor = endPoint ? editor.doc.anchor(endPoint) : null;
 
-  try {
-    const outcomeResult = updateResult(editor, (tx) =>
-      shouldWithdrawOwn
-        ? authoredWithdraw(tx, withdrawChanges)
-        : authoredDecide(tx, [
-            { action, groups: [group] },
-            ...(relatedChanges.length > 0
-              ? [{ action, changes: relatedChanges }]
-              : []),
-          ])
-    );
+  const excludedIds = new Set<string>([group.id, ...related]);
+  const missingRelated = (
+    action === 'accept' ? group.needs : group.neededBy
+  ).filter(
+    (id) =>
+      !excludedIds.has(id) && authoredChange(editor, id)?.state === 'pending'
+  );
+  if (missingRelated.length > 0) {
+    return { status: 'blocked', with: [...new Set(missingRelated)] };
+  }
 
-    if (outcomeResult.status === 'refused') {
-      return classifySuggestionRefusal(outcomeResult.refusal);
-    }
-
-    const result = outcomeResult.value;
-    if (!result) return { status: 'refused' };
-
-    if (result.status === 'applied' || result.status === 'unchanged') {
-      resolveSettledThreads();
-      if (!hadSelection && selectionGet(editor) === null) {
-        const landed = endAnchor?.read();
-
-        if (landed && !editor.state.readOnly) {
-          editor.update({ history: 'skip' }, (tx) => {
-            selectionSet(tx, landed);
-          });
+  if (shouldWithdrawOwn) {
+    const ids = [group.id, ...related];
+    for (const id of ids) {
+      const turn = authoredWithdraw(editor, id);
+      if (!turn.ok) {
+        if (turn.reason === 'dependents' && turn.blockers.length > 0) {
+          return { status: 'blocked', with: turn.blockers };
         }
+        return classifySuggestionRefusal(turn.reason);
       }
     }
-
-    return result;
-  } finally {
-    endAnchor?.destroy();
+    resolveSettledThreads();
+    return { status: 'applied' };
   }
+
+  const targets: Array<AuthoredChange | string> = [group, ...related];
+  const competingBefore =
+    action === 'accept'
+      ? findCompetingPendingIds(editor, group, excludedIds)
+      : [];
+  const res =
+    action === 'accept'
+      ? authoredAccept(editor, targets)
+      : authoredReject(editor, targets);
+
+  if (res.status === 'refused') {
+    return classifySuggestionRefusal(res.code);
+  }
+
+  if (action === 'accept' && res.status === 'committed') {
+    const stillPendingCompeting = competingBefore.filter(
+      (id) => authoredChange(editor, id)?.state === 'pending'
+    );
+    if (stillPendingCompeting.length > 0) {
+      authoredReject(editor, stillPendingCompeting);
+    }
+    const droppedIds = competingBefore.filter(
+      (id) => authoredChange(editor, id)?.state !== 'pending'
+    );
+    if (droppedIds.length > 0) {
+      getCompetingDroppedMap(editor).set(group.id, droppedIds);
+    } else {
+      getCompetingDroppedMap(editor).delete(group.id);
+    }
+  }
+
+  resolveSettledThreads();
+  if (
+    !hadSelection &&
+    selectionOf(editor) === null &&
+    endAnchor &&
+    !editor.readOnly
+  ) {
+    const located = editor.doc.locate(endAnchor);
+    const pos = located.pieces[0]?.focus ?? located.deleted[0]?.at ?? null;
+    if (pos) {
+      editor.update(
+        (tx) => {
+          select(tx, pos);
+        },
+        { save: false }
+      );
+    }
+  }
+
+  return res.status === 'committed'
+    ? { status: 'applied' }
+    : { status: 'unchanged' };
+};
+
+const changeTouchesPlace = (
+  editor: Editor,
+  change: AuthoredChange,
+  place: Span | NodeKey
+): boolean => {
+  const ranges = authoredRanges(editor, change.id);
+  const spans = ranges.length > 0 ? ranges : change.parts.map((p) => p.base);
+  if (typeof place === 'string') {
+    if (change.parts.some((part) => part.node === place)) return true;
+    const block = elementOf(editor, place);
+    if (!block) return false;
+    return spans.some((s) => {
+      const e = ends(s);
+      return (
+        e.root === block.root && e.from <= block.end + 1 && e.to >= block.at
+      );
+    });
+  }
+  const target = ends(place);
+  return spans.some((s) => {
+    const e = ends(s);
+    return e.root === target.root && e.from <= target.to && e.to >= target.from;
+  });
 };
 
 /**
  * Decide a batch of pending suggestions (all, by author, or within selection
- * places), optionally expanding blocked partial selections to full groups and
- * skipping suggestions inside locked blocks.
+ * places), optionally skipping suggestions inside locked blocks.
  */
 export const decideSuggestionBatch = ({
   action,
@@ -420,142 +470,129 @@ export const decideSuggestionBatch = ({
     return { allLocked: false, outcome: { status: 'refused' }, skipped: 0 };
   }
 
-  const relatedChanges = readChangesById(editor, related);
+  const pending = authoredChanges(
+    editor,
+    scope.kind === 'author' ? { author: scope.authorId } : undefined
+  );
+  const scoped =
+    scope.kind === 'selection'
+      ? pending.filter((change) =>
+          scope.places.some((place) =>
+            changeTouchesPlace(editor, change, place)
+          )
+        )
+      : pending;
+
+  if (scoped.length === 0 && related.length === 0) {
+    return { allLocked: false, outcome: { status: 'unchanged' }, skipped: 0 };
+  }
+
   const resolveSettledThreads = watchSuggestionThreads(editor);
-  const primaryDecisions =
-    scope.kind === 'selection'
-      ? scope.places.map((at) => ({ action, at }))
-      : scope.kind === 'author'
-        ? [{ action, all: true as const, authorId: scope.authorId }]
-        : [{ action, all: true as const }];
-  const allDecisions =
-    relatedChanges.length > 0
-      ? [...primaryDecisions, { action, changes: relatedChanges }]
-      : primaryDecisions;
-
-  let fast = updateResult(editor, (tx) => authoredDecide(tx, allDecisions));
-
-  // A selection over part of a card whose touched changes wait on the card's
-  // other changes decides the whole card rather than leave it blocked.
-  if (
-    scope.kind === 'selection' &&
-    fast.status !== 'refused' &&
-    fast.value?.status === 'blocked'
-  ) {
-    const touching = new Map(
-      scope.places
-        .flatMap((at) => authoredGroups(editor, { at }))
-        .map((group) => [group.id, group])
-    );
-    const { with: needed } = fast.value;
-
-    if (
-      needed.every((id) => {
-        const group = authoredGroupOf(editor, id);
-
-        return group !== null && touching.has(group.id);
-      })
-    ) {
-      fast = updateResult(editor, (tx) =>
-        authoredDecide(tx, { action, groups: [...touching.values()] })
-      );
-    }
-  }
-
-  if (fast.status !== 'refused') {
-    const result = fast.value ?? { status: 'refused' as const };
-
-    if (result.status === 'applied' || result.status === 'unchanged') {
-      resolveSettledThreads();
-    }
-
-    return { allLocked: false, outcome: result, skipped: 0 };
-  }
-
-  if (!skipLocked || !isLockRefusal(fast.refusal)) {
-    return {
-      allLocked: false,
-      outcome: classifySuggestionRefusal(fast.refusal),
-      skipped: 0,
-    };
-  }
-
-  const changes = new Map<string, AuthoredChange>();
-  const queries =
-    scope.kind === 'selection'
-      ? scope.places.map((at) => ({ at }))
-      : [{ authorId: scope.kind === 'author' ? scope.authorId : undefined }];
-
-  for (const query of queries) {
-    for (let cursor: string | undefined; ;) {
-      const page = authoredChanges(editor, { ...query, cursor, limit: 200 });
-
-      for (const change of page.items) changes.set(change.id, change);
-      if (!page.cursor) break;
-      ({ cursor } = page);
-    }
-  }
-  const scoped = [...changes.values()];
-  const decidable = hasPlugin(editor, LockPlugin)
-    ? scoped.filter(
-        (change) => !change.ranges.some((range) => isLocked(editor, range))
-      )
-    : scoped;
+  const decidable =
+    skipLocked && hasPlugin(editor, LockPlugin)
+      ? scoped.filter(
+          (change) =>
+            !change.parts.some((part) =>
+              isLocked(editor, part.node ?? part.base)
+            )
+        )
+      : scoped;
   const skipped = scoped.length - decidable.length;
 
-  if (decidable.length === 0) {
+  if (decidable.length === 0 && skipped > 0) {
     return { allLocked: true, outcome: { status: 'locked' }, skipped };
   }
 
-  const fallback = updateResult(editor, (tx) =>
-    authoredDecide(tx, { action, changes: decidable })
-  );
-
-  if (fallback.status === 'refused') {
+  const targets: Array<AuthoredChange | string> = [...decidable, ...related];
+  const targetIdSet = new Set<string>([
+    ...decidable.map((c) => c.id),
+    ...related,
+  ]);
+  const missingRelated: string[] = [];
+  for (const change of decidable) {
+    const deps = action === 'accept' ? change.needs : change.neededBy;
+    for (const depId of deps) {
+      if (
+        !targetIdSet.has(depId) &&
+        authoredChange(editor, depId)?.state === 'pending'
+      ) {
+        missingRelated.push(depId);
+      }
+    }
+  }
+  if (missingRelated.length > 0) {
     return {
       allLocked: false,
-      outcome: classifySuggestionRefusal(fallback.refusal),
+      outcome: { status: 'blocked', with: [...new Set(missingRelated)] },
+      skipped,
+    };
+  }
+  const res =
+    action === 'accept'
+      ? authoredAccept(editor, targets)
+      : authoredReject(editor, targets);
+
+  if (res.status === 'refused') {
+    return {
+      allLocked: false,
+      outcome: classifySuggestionRefusal(res.code),
       skipped,
     };
   }
 
-  const result = fallback.value ?? { status: 'refused' as const };
+  resolveSettledThreads();
+  return {
+    allLocked: false,
+    outcome:
+      res.status === 'committed'
+        ? { status: 'applied' }
+        : { status: 'unchanged' },
+    skipped,
+  };
+};
 
-  if (result.status === 'applied' || result.status === 'unchanged') {
-    resolveSettledThreads();
-  }
-
-  return { allLocked: false, outcome: result, skipped };
+const spansOverlap = (a: Span, b: Span): boolean => {
+  const ea = ends(a);
+  const eb = ends(b);
+  if (ea.root !== eb.root) return false;
+  if (ea.from === ea.to && eb.from === eb.to) return ea.from === eb.from;
+  if (ea.from === ea.to) return ea.from >= eb.from && ea.from <= eb.to;
+  if (eb.from === eb.to) return eb.from >= ea.from && eb.from <= ea.to;
+  return ea.from < eb.to && eb.from < ea.to;
 };
 
 /**
- * Return deduplicated competing author IDs that conflict with a pending
- * suggestion group, or a stable empty array when none exist.
+ * Return deduplicated competing author IDs that overlap a pending suggestion,
+ * or a stable empty array when none exist.
  */
 export const readGroupConflictAuthors = (
   editor: Editor,
-  groupId: string
+  changeId: string
 ): readonly string[] => {
   if (!hasPlugin(editor, AuthoredPlugin)) return EMPTY_CONFLICT_AUTHORS;
-
-  const group = authoredGroupOf(editor, groupId);
-
-  if (!group) return EMPTY_CONFLICT_AUTHORS;
-
-  const conflicts = authoredConflicts(editor, { groupId: group.id });
-
-  if (conflicts.length === 0) return EMPTY_CONFLICT_AUTHORS;
+  const change = authoredChange(editor, changeId);
+  if (!change) return EMPTY_CONFLICT_AUTHORS;
 
   const seen = new Set<string>();
   const competing: string[] = [];
-
-  for (const conflict of conflicts) {
-    for (const authorId of conflict.authorIds) {
-      if (authorId !== group.authorId && !seen.has(authorId)) {
-        seen.add(authorId);
-        competing.push(authorId);
-      }
+  const addAuthor = (author: string) => {
+    if (author !== change.author && !seen.has(author)) {
+      seen.add(author);
+      competing.push(author);
     }
+  };
+
+  for (const id of [...change.needs, ...change.neededBy]) {
+    const other = authoredChange(editor, id);
+    if (other) addAuthor(other.author);
+  }
+
+  for (const other of authoredChanges(editor)) {
+    if (other.id === change.id || other.author === change.author) continue;
+    const overlaps = change.parts.some((p1) =>
+      other.parts.some((p2) => spansOverlap(p1.base, p2.base))
+    );
+    if (overlaps) addAuthor(other.author);
   }
 
   return competing.length > 0 ? competing : EMPTY_CONFLICT_AUTHORS;
@@ -575,51 +612,70 @@ export const formatConflictAuthorsLabel = (
   return `Conflicts with ${names.join(', ')}`;
 };
 
-/** Check whether a decided change can be rewound back to pending. */
+/** Check whether a decided change can be reverted back to pending. */
 export const canRewindSuggestionDecision = (
   editor: Editor,
   changeId: string | undefined
 ): boolean => {
-  if (!changeId || !hasPlugin(editor, HistoryPlugin)) return false;
+  if (!changeId || !hasPlugin(editor, AuthoredPlugin) || !historyOf(editor)) {
+    return false;
+  }
+  const change = authoredChange(editor, changeId);
   return (
-    hasPlugin(editor, AuthoredPlugin) && authoredCanRewind(editor, { changeId })
+    change !== null &&
+    (change.state === 'accepted' || change.state === 'rejected')
   );
 };
 
-/** Selectively rewind one decided suggestion step back to pending. */
+/** Revert one decided suggestion back to pending. */
 export const rewindSuggestionDecision = (
   editor: Editor,
   changeId: string
-): boolean =>
-  hasPlugin(editor, AuthoredPlugin) &&
-  authoredRewind(editor, { changeId }).status === 'applied';
+): boolean => {
+  if (!hasPlugin(editor, AuthoredPlugin)) return false;
+  const droppedMap = COMPETING_DROPPED_BY_EDITOR.get(editor.id);
+  const dropped = droppedMap?.get(changeId) ?? [];
+  for (const droppedId of dropped) {
+    authoredRevert(editor, droppedId);
+  }
+  const { ok } = authoredRevert(editor, changeId);
+  if (ok && dropped.length > 0) {
+    droppedMap?.delete(changeId);
+  }
+  return ok;
+};
 
 /**
- * Snapshot `changeId -> authorId` for every currently conflicting pending
- * change before a decision runs so dropped conflict partners can be attributed
- * in post-decision feedback.
+ * Snapshot `changeId -> author` for pending suggestions before a decision.
  */
 export const snapshotConflictAuthorById = (
   editor: Editor
 ): ReadonlyMap<string, string> => {
   if (!hasPlugin(editor, AuthoredPlugin)) return new Map();
-
-  const conflicts = authoredConflicts(editor);
-
-  if (conflicts.length === 0) return new Map();
-
   const authors = new Map<string, string>();
+  for (const change of authoredChanges(editor)) {
+    authors.set(change.id, change.author);
+  }
+  return authors;
+};
 
-  for (const conflict of conflicts) {
-    for (const id of conflict.changeIds) {
-      if (authors.has(id)) continue;
-      const change = authoredChange(editor, id);
-
-      if (change) authors.set(id, change.authorId);
+/** Return previously pending change IDs dropped as collateral during a decision. */
+export const collectDroppedSuggestions = (
+  editor: Editor,
+  beforePendingById: ReadonlyMap<string, string> | undefined,
+  decidedIds: readonly string[]
+): ReadonlyArray<{ readonly id: string }> => {
+  if (!beforePendingById || !hasPlugin(editor, AuthoredPlugin)) return [];
+  const decided = new Set(decidedIds);
+  const dropped: Array<{ readonly id: string }> = [];
+  for (const id of beforePendingById.keys()) {
+    if (decided.has(id)) continue;
+    const current = authoredChange(editor, id);
+    if (!current || current.state !== 'pending') {
+      dropped.push({ id });
     }
   }
-
-  return authors;
+  return dropped;
 };
 
 /** Format a user-facing toast message for an applied suggestion decision. */
@@ -634,7 +690,7 @@ export const formatSuggestionAppliedMessage = ({
   action: SuggestionDecisionAction;
   conflictAuthorById?: ReadonlyMap<string, string>;
   count?: number;
-  dropped?: readonly AuthoredDroppedChange[];
+  dropped?: ReadonlyArray<{ id: string }>;
   filterName?: string | null;
   resolveAuthorName?: (authorId: string) => string | undefined;
 }>): string => {
@@ -714,7 +770,7 @@ export const formatSuggestionOutcomeMessage = (
       return 'This suggestion could not be decided right now.';
     }
     case 'sync-decide-denied': {
-      return 'Your room permission does not allow accepting or rejecting other authors’ suggestions.';
+      return "Your room permission does not allow accepting or rejecting other authors' suggestions.";
     }
     case 'stale': {
       return compact

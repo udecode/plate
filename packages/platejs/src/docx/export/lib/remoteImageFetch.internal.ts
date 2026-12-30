@@ -1,6 +1,6 @@
 import { throwIfDocxAborted } from '../../internal/abort';
+import { decideUrl } from '../../internal/docxCodec';
 import { DEFAULT_DOCX_IMPORT_LIMITS } from '../../internal/docxPackage';
-import { decideUrl } from '../../internal/listAndTableHelpers.internal';
 
 const MAX_BYTES = DEFAULT_DOCX_IMPORT_LIMITS.maxImageBytes;
 const MAX_REDIRECTS = 3;

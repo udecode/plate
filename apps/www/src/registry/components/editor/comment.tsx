@@ -18,12 +18,10 @@ import {
 } from 'lucide-react';
 import {
   createEditor,
-  type DecorationAttributes,
-  type Value,
-  focusEditor,
   hasPlugin,
-  provide,
-  decorationFacet,
+  linkGetAttributes,
+  LinkPlugin,
+  type NodeJSON,
 } from 'platejs';
 import {
   type CommentData,
@@ -40,7 +38,8 @@ import {
   fitCommentBody,
 } from 'platejs/comments';
 import { CommentsPlugin, useCommentThread } from 'platejs/comments/react';
-import { useEditor } from 'platejs/react';
+import { focusEditor } from 'platejs/dom';
+import { nodeView, useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -57,13 +56,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { BaseLinkKit } from '@/registry/components/editor/link-shell';
+import { LINK_CLASS_NAME } from '@/registry/components/editor/link-shell';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   CommentComposer,
   CommentError,
   CommentInput,
+  CommentLinkElement,
   createCommentValue,
   describeCommentError,
   describeCommentFailure,
@@ -92,20 +92,44 @@ export {
   setPendingCommentDraft,
 };
 
-export const commentDecorationAttributes: DecorationAttributes = {
+export const commentDecorationAttributes: Readonly<{ className: string }> = {
   className:
     'border-b-2 border-b-amber-700 bg-highlight/20 transition-colors hover:bg-highlight/30 data-comment-active:border-b-amber-800! data-comment-active:bg-highlight/35! dark:border-b-amber-400/80 dark:bg-highlight/15 dark:hover:bg-highlight/25 dark:data-comment-active:border-b-amber-300! dark:data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-amber-800 [&_[data-comment-id]]:bg-highlight/30',
 };
 
 export const CommentKit = [
-  CommentsPlugin,
-  provide(decorationFacet, {
+  CommentsPlugin.configure({
     decorate: { attributes: commentDecorationAttributes },
-    pluginKey: CommentsPlugin.key,
   }),
 ];
 
-const CommentBodyPlugins = [...BaseBasicMarksKit, ...BaseLinkKit];
+function CommentBodyLinkStatic({
+  attributes,
+  children,
+  editor,
+  element,
+}: {
+  attributes?: Record<string, unknown>;
+  children?: React.ReactNode;
+  editor: ReturnType<typeof createEditor>;
+  element: Record<string, unknown>;
+}) {
+  const attrs = linkGetAttributes(editor, element);
+  return (
+    <a {...attributes} {...attrs} className={LINK_CLASS_NAME}>
+      {children}
+    </a>
+  );
+}
+
+const CommentBodyPlugins = [
+  ...BaseBasicMarksKit,
+  LinkPlugin.configure({ component: CommentBodyLinkStatic }),
+  nodeView({
+    component: CommentLinkElement,
+    type: LinkPlugin.key,
+  }),
+];
 
 /** Whether the user authored, requested, or replied in a comment thread. */
 export const isOwnCommentThread = (
@@ -144,7 +168,7 @@ const getCommentBodyEditor = () => {
   return sharedCommentBodyEditor;
 };
 
-function CommentBody({ body }: { body: Value }) {
+function CommentBody({ body }: { body: readonly NodeJSON[] }) {
   const hostEditor = useEditor();
   const document = React.useMemo(
     () => ({

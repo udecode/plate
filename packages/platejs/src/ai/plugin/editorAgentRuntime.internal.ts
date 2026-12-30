@@ -147,7 +147,7 @@ export const createEditorAgentRuntime = (
     shortName: ShortToolName,
     input: Readonly<Record<string, unknown>>
   ): EditorToolErrorResult | null => {
-    if (ctx.editor.state.readOnly) {
+    if (ctx.editor.readOnly) {
       return ctx.makeError(
         'locked',
         'Editor is read-only.',
@@ -222,7 +222,7 @@ export const createEditorAgentRuntime = (
 
       if (shortName === 'comment') {
         try {
-          result = await runComment(
+          result = runComment(
             ctx,
             input,
             dispatchRevision,
@@ -251,7 +251,13 @@ export const createEditorAgentRuntime = (
 
       const presenceTarget = resolveToolResultPresenceTarget(
         result,
-        (candidate) => findBlockById(ctx.editor, candidate) !== null
+        (candidate) =>
+          findBlockById(
+            ctx.editor,
+            candidate,
+            ctx.pinnedRoot,
+            ctx.lensOption
+          ) !== null
       );
 
       if (presenceTarget) {

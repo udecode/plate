@@ -5,7 +5,7 @@ description: Parse semantic HTML into Plate documents or slices, and serialize P
 
 HTML conversion has two jobs:
 
-- Parse semantic HTML into a complete `EditorDocumentValue` or a closed insertion `ContentSlice`.
+- Parse semantic HTML into a complete `DocumentJSON` or a closed insertion `Slice`.
 - Serialize a schema-valid Plate document into semantic HTML.
 
 Use `platejs/html` across browsers, Node.js, and Workers. Browser builds resolve `platejs/html` to native inert `DOMParser` / `<template>` so browser bundles do not include `parse5`; Node.js and Worker builds resolve `platejs/html` to `parse5` with parser-recovery diagnostics and UTF-16 code-unit source locations. Static React rendering is a separate presentation job owned by [`platejs/static`](/docs/static).
@@ -17,7 +17,12 @@ Use `platejs/html` across browsers, Node.js, and Workers. Browser builds resolve
 Install `HtmlPlugin` to reuse the editor's compiled plugins, schema, and plugin state.
 
 ```ts
-import { BoldPlugin, ParagraphPlugin, createEditor, valueReplace } from 'platejs';
+import {
+  BoldPlugin,
+  ParagraphPlugin,
+  createEditor,
+  rootsReplace,
+} from 'platejs';
 import { HtmlPlugin, parseHtml } from 'platejs/html';
 
 const editor = createEditor({
@@ -28,27 +33,29 @@ const result = parseHtml('<p>Hello <strong>world</strong>.</p>', editor);
 
 if (!result.ok) throw new Error(result.diagnostics[0].message);
 
-editor.update((tx) => valueReplace(tx, result.document));
+editor.update((tx) =>
+  rootsReplace(tx, undefined, result.document.children)
+);
 ```
 
 `parseHtml` reads one complete HTML document by default. If the source contains one
 `[data-editor="true"]` element, its children are the document body. Without a
 marker, Plate reads the HTML `body`. More than one marker is an error.
 
-Pass `{ slice: true }` for insertion. It returns a closed `ContentSlice` and does not
+Pass `{ slice: true }` for insertion. It returns a closed `Slice` and does not
 treat an editor marker as complete-document authority. The slice carries
 `roots` only for elements whose mapping decodes a
 [content root](#content-roots).
 
 ```ts
-import { sliceReplace } from 'platejs';
+import { insertSlice } from 'platejs';
 import { parseHtml } from 'platejs/html';
 
 const result = parseHtml('<p>Paste me</p>', editor, { slice: true });
 
 if (result.ok) {
   editor.update((tx) => {
-    sliceReplace(tx, result.slice);
+    insertSlice(tx, result.slice);
   });
   console.warn(result.diagnostics);
 }
@@ -127,10 +134,10 @@ if (result.ok) console.log(result.data);
 Pass `document` to serialize a captured document through the installed target:
 
 ```ts
-import { valueGet } from 'platejs';
+import { valueOf } from 'platejs';
 import { serializeHtml } from 'platejs/html';
 
-const document = valueGet(editor);
+const document = valueOf(editor);
 const result = serializeHtml(editor, { document, projection: 'accepted' });
 ```
 
@@ -181,14 +188,22 @@ operation state, registry and schema views, and a format-specific `report`
 function; they do not receive a live editor or store.
 
 ```ts
-import { definePlugin, property, schema, schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const NotePlugin = definePlugin({ key: 'note', build() { return [schemaContribution({
-    element: {
-      content: schema.content.text({ default: 'text', min: 1 }),
-      properties: { variant: property.string() },
-    },
-  }, 'note')]; } });
+const NotePlugin = definePlugin({
+  key: 'note',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          content: 'text*',
+          properties: { variant: { kind: 'string' } },
+        },
+      },
+      'note'
+    ),
+  ],
+});
 ```
 
 - `match` selects source elements, and `priority` orders overlapping rules
@@ -243,22 +258,24 @@ root's blocks with `contentRoot(slot)` and reads them back through the
 `decode` result's `contentRoots`.
 
 ```ts
-import { definePlugin, schema, schemaContribution } from 'platejs';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const AsidePlugin = definePlugin({ key: 'aside', build() { return [schemaContribution({
-    element: {
-      contentRoots: {
-        body: {
-          content: schema.content.type('paragraph', {
-            default: { type: 'paragraph' },
-            min: 1,
-          }),
-          ownership: 'exclusive',
+const AsidePlugin = definePlugin({
+  key: 'aside',
+  build: () => [
+    schemaContribution(
+      {
+        element: {
+          void: true,
+        },
+        roots: {
+          body: 'paragraph+',
         },
       },
-      void: 'block',
-    },
-  }, 'aside')]; } });
+      'aside'
+    ),
+  ],
+});
 ```
 
 This mapping writes `<aside><p>One</p></aside>` for an aside whose `body` root
@@ -362,7 +379,7 @@ Node and Worker builds enforce node and depth limits while `parse5` builds the t
 | API | Import | Purpose |
 | --- | --- | --- |
 | `HtmlPlugin` | `platejs/html` | Registers HTML clipboard and editor conversion ports. |
-| `parseHtml(source, editorOrOptions, options?)` | `platejs/html` | Parse an HTML document (or a `ContentSlice` with `{ slice: true }`) in browsers, Node.js, or Workers. |
+| `parseHtml(source, editorOrOptions, options?)` | `platejs/html` | Parse an HTML document (or a `Slice` with `{ slice: true }`) in browsers, Node.js, or Workers. |
 | `serializeHtml(source, options?)` | `platejs/html` | Serialize an editor, document, or node list into semantic HTML. |
 
 Direct parse options require `plugins` and accept `schema`, `limits`,

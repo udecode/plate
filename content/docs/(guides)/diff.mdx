@@ -29,26 +29,26 @@ npx shadcn@latest add @plate/diff @plate/merge-view
 Pass `before`, `after`, and the editor's compiled `schema` to `compare`:
 
 ```ts
-import type { DocumentValue, Editor } from 'platejs';
+import { type DocumentJSON, type Editor, facet, schemaFacet } from 'platejs';
 import { compare } from 'platejs/diff';
 
 export async function compareRevisions(
   editor: Editor,
-  previousDocument: DocumentValue,
-  nextDocument: DocumentValue
+  previousDocument: DocumentJSON,
+  nextDocument: DocumentJSON
 ) {
   return compare({
     before: previousDocument,
     after: nextDocument,
     identity: 'authoritative',
-    schema: editor.state.schema,
+    schema: facet(editor.state, schemaFacet),
   });
 }
 ```
 
 Each returned `Comparison` contains:
 
-- `change`: the canonical `DocumentChange` from `before` to `after`.
+- `change`: the canonical `Change` from `before` to `after`.
 - `changes`: grouped `ComparedChange` entries with spans, correspondence, effects (including discriminated `kind: "move"` effects for `unit: "block" | "inline" | "row"`, `unit: "column"`, and unambiguous 1:1 `unit: "text"`), and `requiredChangeIds`.
 - `diagnostics`: notices such as `ambiguous`, `coarse-replacement`, `unsupported-structure`, or `work-limit`.
 - `before` and `after`: `ComparisonSnapshot` values holding the validated document, schema identity, and non-content envelope fingerprint.
@@ -60,25 +60,32 @@ Pass `identity: "authoritative"` when both snapshots come from the same document
 Compile an opaque `PreparedDiff` with `prepareDiff` and commit it in one undoable update with `applyDiff` without installing `AuthoredPlugin`:
 
 ```ts
-import { type DocumentValue, type Editor, valueGet } from 'platejs';
+import {
+  type DocumentJSON,
+  type Editor,
+  facet,
+  schemaFacet,
+  valueOf,
+} from 'platejs';
 import { applyDiff, compare, prepareDiff } from 'platejs/diff';
 
 export async function restoreRevision(
   editor: Editor,
-  savedRevision: DocumentValue,
+  savedRevision: DocumentJSON,
   selectedGroupIds?: readonly string[]
 ) {
+  const schema = facet(editor.state, schemaFacet);
   const comparison = await compare({
-    before: valueGet(editor),
+    before: valueOf(editor),
     after: savedRevision,
     identity: 'authoritative',
-    schema: editor.state.schema,
+    schema,
   });
 
   const prepared = prepareDiff({
     comparison,
     groupIds: selectedGroupIds,
-    schema: editor.state.schema,
+    schema,
   });
 
   if (prepared.kind === 'ready') {
@@ -100,21 +107,27 @@ Open the standalone [Version History demo](/blocks/version-history-demo) for Uni
 Combine a common `base` snapshot, a live `current` snapshot, and an `incoming` draft (including ID-less AI or Markdown output) with `merge`:
 
 ```ts
-import { type DocumentValue, type Editor, valueGet } from 'platejs';
+import {
+  type DocumentJSON,
+  type Editor,
+  facet,
+  schemaFacet,
+  valueOf,
+} from 'platejs';
 import { applyDiff, merge, type MergeResolution } from 'platejs/diff';
 
 export async function mergeIncomingDraft(
   editor: Editor,
-  base: DocumentValue,
-  aiDraft: DocumentValue,
+  base: DocumentJSON,
+  aiDraft: DocumentJSON,
   selectedResolutions: readonly MergeResolution[]
 ) {
   const result = await merge({
     base,
-    current: valueGet(editor),
+    current: valueOf(editor),
     incoming: aiDraft,
     resolutions: selectedResolutions,
-    schema: editor.state.schema,
+    schema: facet(editor.state, schemaFacet),
   });
 
   if (result.kind === 'ready') {
@@ -136,7 +149,7 @@ Open the standalone [Merge demo](/blocks/merge-demo) for `<MergeView>` live prev
 ## Choose between direct diff and suggestions
 
 - Use `platejs/diff` when the user compares saved snapshots or merges diverged drafts and applies the chosen result directly in one undoable step.
-- Use [Authored Changes](/docs/authored-changes) (`authoredProposeComparison(editor, ...)`) and [Suggestions](/docs/suggestion) when edits must stay inside the document as attributed review marks for collaborative accept/reject workflows.
+- Use [Authored Changes](/docs/authored-changes) (`authoredPropose(editor, ...)`) and [Suggestions](/docs/suggestion) when edits must stay inside the document as attributed review marks for collaborative accept/reject workflows.
 
 ## Pro and Business
 

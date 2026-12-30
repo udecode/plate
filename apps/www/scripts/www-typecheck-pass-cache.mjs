@@ -33,8 +33,6 @@ const PASS_GIT_PATHS = [
   'package.json',
   'packages/platejs/package.json',
   'packages/platejs/src',
-  'packages/playwright/package.json',
-  'packages/playwright/src',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
   'tooling/entrypoints/dag',

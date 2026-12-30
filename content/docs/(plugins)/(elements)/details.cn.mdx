@@ -50,10 +50,10 @@ Summary 的 `level` 属性支持 `1` 到 `6`；不设置时显示为普通标题
 安装 `HeadingPlugin` 后，可以在格式菜单或斜杠菜单中选择标题、使用标题快捷键，或在标题中输入 Markdown 标题前缀。同一菜单中的 Text 会移除等级。无界面调用如下：
 
 ```tsx
-import { HeadingPlugin, blocksReset, headingSetLevel } from 'platejs';
+import { headingSetLevel, setBlock } from 'platejs';
 
 headingSetLevel(editor, 2);
-editor.update((tx) => blocksReset(tx, { unset: ['level'] }));
+editor.update((tx) => setBlock(tx, { level: null, type: 'paragraph' }));
 ```
 
 `setLevel` 为每个选中的块设置等级：Summary 保留原类型，其他块变为 Heading。只要有一个块被 schema 拒绝，它就返回 `false` 且不做任何修改。带 `unset: ['level']` 的 `reset` 会把每个选中的块转换为其父级的默认块，因此标题仍是标题，只去掉等级。`toggle({ level })` 在选中的块已有该等级时移除等级，否则设置等级。请使用这些操作，不要直接修改 Summary 的 `type`。
@@ -85,7 +85,7 @@ Heading 和 Text 选项保留 Details 结构。列表选项把选中的标题转
 将 `DetailsKit` 添加到编辑器插件：
 
 ```tsx title="editor.tsx"
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { DetailsKit } from '@/components/editor/details';
 
 const editor = createEditor({
@@ -117,7 +117,8 @@ import {
   DetailsPlugin,
   DetailsSummaryPlugin,
 } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import {
   DetailsElement,
   DetailsSummaryElement,
@@ -127,9 +128,9 @@ const editor = createEditor({
   plugins: [
     // ...otherPlugins,
     DetailsSummaryPlugin,
-        nodeView({ component: DetailsSummaryElement, hydrate: 'eager', type: DetailsSummaryPlugin.key }),
-        DetailsPlugin,
-        nodeView({ component: DetailsElement, hydrate: 'eager', type: DetailsPlugin.key })
+    nodeView({ component: DetailsSummaryElement, type: DetailsSummaryPlugin.key }),
+    DetailsPlugin,
+    nodeView({ component: DetailsElement, type: DetailsPlugin.key }),
     ],
 });
 ```
@@ -212,24 +213,22 @@ const revealed = detailsReveal(editor, target);
 组件使用 [`useViewStore`](/docs/api/core#useviewstore) 订阅自己所在视图的展开状态：
 
 ```tsx title="details-toggle.tsx" showLineNumbers
-import { DetailsPlugin, type DetailsElement, detailsSetOpen } from 'platejs';
-import { useEditor, useViewStore } from 'platejs/react';
+import { DetailsPlugin, detailsSetOpen } from 'platejs';
+import { useEditor, useNodeKey, useViewStore } from 'platejs/react';
 
-export function DetailsToggle({ element }: { element: DetailsElement }) {
+export function DetailsToggle() {
   const editor = useEditor();
-  const detailsKey = editor.key(element);
+  const detailsKey = useNodeKey();
   const open = useViewStore(
     DetailsPlugin,
-    (state) => detailsKey !== undefined && state.openKeys.has(detailsKey)
+    (state) => state.openKeys instanceof Set && state.openKeys.has(detailsKey)
   );
 
   return (
     <button
       aria-expanded={open}
       type="button"
-      onClick={() => {
-        if (detailsKey !== undefined) detailsSetOpen(editor, detailsKey, !open);
-      }}
+      onClick={() => detailsSetOpen(editor, detailsKey, !open)}
     >
       {open ? 'Collapse' : 'Expand'}
     </button>

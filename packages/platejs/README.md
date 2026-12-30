@@ -32,7 +32,7 @@ npx shadcn@latest add @plate/plate-ui
 Import core plugins and React view components from `platejs/react`, and feature modules from explicit subpaths such as `platejs/table`, `platejs/pagination`, `platejs/markdown`, `platejs/authored`, `platejs/sync`, and `platejs/ai`.
 
 ```tsx
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import {
   BoldPlugin,
   ItalicPlugin,
@@ -43,7 +43,7 @@ import {
   useCreateEditor,
 } from 'platejs/react';
 
-const initialValue: Value = [
+const initialValue: readonly NodeJSON[] = [
   {
     type: 'paragraph',
     children: [
@@ -90,17 +90,17 @@ const mounted = mountEditor(document.getElementById('editor')!, editor);
 Read and update committed editor state through direct helpers:
 
 ```ts
-import { boldToggle, valueGet } from 'platejs';
+import { toggleMark, valueOf } from 'platejs';
 
-const value = valueGet(editor);
-boldToggle(editor);
+const value = valueOf(editor);
+editor.update((tx) => toggleMark(tx, 'bold'));
 ```
 
 ## Key entrypoints
 
 | Entrypoint | Purpose |
 | --- | --- |
-| `platejs` | Headless runtime (`createEditor`, `definePlugin`, `schema`), standard block and mark plugins, and direct read/command helpers |
+| `platejs` | Headless runtime (`createEditor`, `definePlugin`, `defineEditorSchema`), standard block and mark plugins, and direct read/command helpers |
 | `platejs/dom` | Vanilla DOM mounting (`mountEditor`), selection geometry, hotkeys, and cursor drawing |
 | `platejs/react` | React runtime (`Plate`, `PlateView`, `useCreateEditor`, `nodeView`) and standard React plugins |
 | `platejs/static` | Server-safe static rendering (`EditorStatic`, `renderStaticHtml`) without React client hooks |
@@ -111,7 +111,6 @@ boldToggle(editor);
 | `platejs/docx` | Word DOCX import and export (`importDocx`, `exportDocx`), plus clipboard paste in `platejs/docx/paste` |
 | `platejs/authored` | Tracked changes and suggestions (`AuthoredPlugin`), with React hooks in `platejs/authored/react` |
 | `platejs/sync` | Real-time multiplayer (`SyncPlugin`), with React bindings in `platejs/sync/react` and server rooms in `platejs/sync/server` |
-| `platejs/sync/local` | Local-first offline sync (`LocalSyncPlugin`, `createLocalOplog`), storage adapters, and multi-tab coordination |
 | `platejs/ai` | AI agent tools, selection context, draft proposals, and streaming edits, with React bindings in `platejs/ai/react` |
 | `platejs/labs/*` | Experimental and specialized subpaths (such as `platejs/labs/board`, `platejs/labs/ink`, and `platejs/labs/workspace`) outside the core semver surface |
 

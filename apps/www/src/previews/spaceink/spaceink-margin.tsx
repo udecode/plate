@@ -1,8 +1,9 @@
 'use client';
 
 import { BookOpenIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
+import type { ElementNode } from 'platejs';
 import { type InkBox, inkRemove } from 'platejs/labs/ink';
-import { type RenderNodeWrapperProps, useEditor } from 'platejs/react';
+import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { observeResize } from '@/registry/lib/resize-observer';
@@ -156,7 +157,10 @@ export function ProgramTargets({ kind }: { kind: M.ProgramKind }) {
 export function SpaceInkBlockSlot({
   children,
   element: { id },
-}: RenderNodeWrapperProps) {
+}: {
+  children?: React.ReactNode;
+  element: ElementNode;
+}) {
   const { cards, clean, marginPx } = React.useContext(SpaceInkContext);
   const notes = M.INITIAL_MARGIN_NOTES.filter((n) => n.anchorBlockId === id);
   const blockCards = cards.filter((card) => card.blockId === id);

@@ -12,17 +12,11 @@ import {
   type InkSample,
   type InkTool,
 } from '..';
+import { type Editor, historyOf } from '../../core';
 import {
   getEditableElement,
-  getEditorRootElement,
-  hasPlugin,
-  isEditorComposing,
-  redo,
-  type Editor,
-  undo,
-} from '../../core';
-import { isComposingKeyEvent as domIsComposingKeyEvent } from '../../dom';
-import { HistoryPlugin } from '../../history';
+  isComposingKeyEvent as domIsComposingKeyEvent,
+} from '../../dom';
 import { roundSample } from '../lib/inkCodec.internal';
 import {
   boundsOfPolylines,
@@ -58,11 +52,9 @@ const isComposingKeyEvent = (
   const native =
     'nativeEvent' in event && event.nativeEvent ? event.nativeEvent : event;
   const isComposing =
-    typeof editorOrComposing === 'boolean'
-      ? editorOrComposing
-      : Boolean(editorOrComposing && isEditorComposing(editorOrComposing));
+    typeof editorOrComposing === 'boolean' ? editorOrComposing : false;
 
-  return domIsComposingKeyEvent(native, isComposing);
+  return isComposing || domIsComposingKeyEvent(native);
 };
 
 export type InkPlacedItem = InkPlaced['ink'][number];
@@ -165,8 +157,7 @@ export const trySetPointerCapture = (target: Element, pointerId: number) => {
 };
 
 export const editableOf = (view: Editor): HTMLElement | null => {
-  const mounted =
-    getEditableElement(view) ?? getEditorRootElement(view) ?? null;
+  const mounted = getEditableElement(view);
 
   return mounted instanceof HTMLElement ? mounted : null;
 };
@@ -633,8 +624,7 @@ export const handleInkKeyDown = ({
   if (event.defaultPrevented || isComposingKeyEvent(event, view)) return false;
   if (!event.repeat) heldKeys.delete(view);
 
-  const isReadOnly =
-    view.state.readOnly || readShownPreview(view) !== undefined;
+  const isReadOnly = view.readOnly || readShownPreview(view) !== undefined;
   let onInkSurface = false;
 
   if (editable && layer) {
@@ -673,14 +663,15 @@ export const handleInkKeyDown = ({
         (event.ctrlKey && !event.shiftKey && key === 'y'));
 
     if (isUndo || isRedo) {
-      if (isReadOnly || !hasPlugin(editor, HistoryPlugin)) {
+      const history = historyOf(editor);
+      if (isReadOnly || !history) {
         return false;
       }
       // native-override: route active Draw undo and redo to editor history while the editable is DOM-frozen
       event.preventDefault();
       event.stopPropagation();
-      if (isUndo) undo(editor);
-      else redo(editor);
+      if (isUndo) history.undo();
+      else history.redo();
 
       return true;
     }

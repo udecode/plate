@@ -1,5 +1,4 @@
 import { isComposingKeyEvent } from '../../dom';
-import { writeDOMSelectionPoints } from '../../dom/selection-writes';
 import { BOARD_SHAPES_SLOT } from '../boardGeometry.internal';
 
 export const SHAPES_EDITABLE = `[data-editor-content-root-slot="${BOARD_SHAPES_SLOT}"] [data-editor="true"][contenteditable="true"]`;
@@ -32,7 +31,7 @@ export type DOMSelectionSnapshot = Readonly<{
   focusOffset: number;
 }>;
 
-export const selectionOfTree = (
+const selectionOfTree = (
   tree: Document | ShadowRoot
 ): globalThis.Selection | null => {
   if ('getSelection' in tree && typeof tree.getSelection === 'function') {
@@ -58,36 +57,6 @@ export const captureDOMSelection = (
     focusNode: sel.focusNode,
     focusOffset: sel.focusOffset,
   };
-};
-
-export const writeEditableDOMSelection = (
-  editable: HTMLElement,
-  range: Readonly<{
-    anchor: readonly [globalThis.Node, number];
-    focus: readonly [globalThis.Node, number];
-  }>
-): boolean => {
-  const root = editable.getRootNode();
-  const tree =
-    root.nodeType === 9 || root.nodeType === 11
-      ? (root as Document | ShadowRoot)
-      : editable.ownerDocument;
-  const sel = selectionOfTree(tree);
-
-  if (!sel) return false;
-  try {
-    writeDOMSelectionPoints(
-      sel,
-      range.anchor[0],
-      range.anchor[1],
-      range.focus[0],
-      range.focus[1]
-    );
-
-    return true;
-  } catch {
-    return false;
-  }
 };
 
 export const OPEN_POPUP =

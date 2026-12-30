@@ -1,22 +1,43 @@
 import {
-  type Descendant,
   type ElementNode,
   isElementNode,
   isTextNode,
-  type Path,
-  type Range,
+  type NodeJSON,
   type Selection,
   type TextNode,
-  type TextSelection,
 } from '../core';
+
+/** Child index path locating a node in hyperscript test fixtures. */
+export type TestPath = readonly number[];
+
+/** Node path and text offset identifying a point in hyperscript test fixtures. */
+export type TestPoint = Readonly<{
+  offset: number;
+  path: TestPath;
+  root?: string;
+}>;
+
+/** Anchor and focus point pair used in hyperscript test fixtures. */
+export type TestRange = Readonly<{
+  anchor: TestPoint;
+  focus: TestPoint;
+}>;
+
+/** Text selection shape created by hyperscript test cursor and selection tags. */
+export type TestTextSelection = Readonly<{
+  anchor: TestPoint;
+  focus: TestPoint;
+  kind: 'text';
+  root?: string;
+}>;
 
 /** Attribute record passed to a hyperscript tag creator. */
 export type HyperscriptAttributes = Record<string, unknown>;
 
 /** Map of custom hyperscript tag names to node creator functions. */
-export type HyperscriptCreators<T = any> = Record<
+export type HyperscriptCreators<T = unknown> = Record<
   string,
-  (tagName: string, attributes: HyperscriptAttributes, children: any[]) => T
+  (tagName: string, attributes: HyperscriptAttributes, children: unknown[]) => T
 >;
 
 /** Map of shorthand tag names to preset element attributes. */
@@ -24,8 +45,8 @@ export type HyperscriptShorthands = Record<string, HyperscriptAttributes>;
 
 /** Editor value and optional selection built from hyperscript JSX. */
 export interface HyperscriptEditorFixture {
-  readonly children: Descendant[];
-  readonly selection?: Selection | Range | null;
+  readonly children: NodeJSON[];
+  readonly selection?: Selection | TestRange | TestTextSelection | null;
   readonly [key: string]: unknown;
 }
 
@@ -33,23 +54,27 @@ class Token {}
 
 class AnchorToken extends Token {
   offset?: number;
-  path?: Path;
+  path?: TestPath;
 
   constructor(props: HyperscriptAttributes = {}) {
     super();
     this.offset = typeof props.offset === 'number' ? props.offset : undefined;
-    this.path = Array.isArray(props.path) ? (props.path as Path) : undefined;
+    this.path = Array.isArray(props.path)
+      ? (props.path as TestPath)
+      : undefined;
   }
 }
 
 class FocusToken extends Token {
   offset?: number;
-  path?: Path;
+  path?: TestPath;
 
   constructor(props: HyperscriptAttributes = {}) {
     super();
     this.offset = typeof props.offset === 'number' ? props.offset : undefined;
-    this.path = Array.isArray(props.path) ? (props.path as Path) : undefined;
+    this.path = Array.isArray(props.path)
+      ? (props.path as TestPath)
+      : undefined;
   }
 }
 
@@ -67,8 +92,8 @@ function sameMarks(a: TextNode, b: TextNode): boolean {
   return true;
 }
 
-function resolveDescendants(children: readonly unknown[]): Descendant[] {
-  const nodes: Descendant[] = [];
+function resolveDescendants(children: readonly unknown[]): NodeJSON[] {
+  const nodes: NodeJSON[] = [];
 
   const addChild = (child: unknown): void => {
     if (child == null || child === false || child === true) return;
@@ -126,9 +151,9 @@ function resolveDescendants(children: readonly unknown[]): Descendant[] {
 }
 
 function walkTextNodes(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   prefix: number[],
-  visit: (node: TextNode, path: Path) => void
+  visit: (node: TextNode, path: TestPath) => void
 ): void {
   for (let i = 0; i < nodes.length; i += 1) {
     const child = nodes[i];
@@ -145,7 +170,7 @@ function walkTextNodes(
 export function createAnchor(
   _tagName: string,
   attributes: HyperscriptAttributes,
-  _children: any[]
+  _children: unknown[]
 ): AnchorToken {
   return new AnchorToken(attributes);
 }
@@ -154,7 +179,7 @@ export function createAnchor(
 export function createFocus(
   _tagName: string,
   attributes: HyperscriptAttributes,
-  _children: any[]
+  _children: unknown[]
 ): FocusToken {
   return new FocusToken(attributes);
 }
@@ -163,7 +188,7 @@ export function createFocus(
 export function createCursor(
   _tagName: string,
   attributes: HyperscriptAttributes,
-  _children: any[]
+  _children: unknown[]
 ): Token[] {
   return [new AnchorToken(attributes), new FocusToken(attributes)];
 }
@@ -172,8 +197,8 @@ export function createCursor(
 export function createSelection(
   _tagName: string,
   attributes: HyperscriptAttributes,
-  children: any[]
-): TextSelection {
+  children: unknown[]
+): TestTextSelection {
   const flat = children.flat(Number.POSITIVE_INFINITY);
   const anchor = flat.find((c): c is AnchorToken => c instanceof AnchorToken);
   const focus = flat.find((c): c is FocusToken => c instanceof FocusToken);
@@ -201,7 +226,7 @@ export function createSelection(
 export function createText(
   _tagName: string,
   attributes: HyperscriptAttributes,
-  children: any[]
+  children: unknown[]
 ): TextNode {
   const nodes = resolveDescendants(children);
   if (nodes.length > 1) {
@@ -226,7 +251,7 @@ export function createText(
 export function createElement(
   _tagName: string,
   attributes: HyperscriptAttributes,
-  children: any[]
+  children: unknown[]
 ): ElementNode {
   const resolved = resolveDescendants(children);
   return {
@@ -239,17 +264,29 @@ export function createElement(
 export function createFragment(
   _tagName: string,
   _attributes: HyperscriptAttributes,
-  children: any[]
-): Descendant[] {
+  children: unknown[]
+): NodeJSON[] {
   return resolveDescendants(children);
 }
 
-function isTextSelectionObj(value: unknown): value is TextSelection {
+function isTestPoint(value: unknown): value is TestPoint {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'offset' in value &&
+    'path' in value &&
+    Array.isArray((value as { path?: unknown }).path)
+  );
+}
+
+function isTextSelectionObj(value: unknown): value is TestTextSelection {
   return (
     typeof value === 'object' &&
     value !== null &&
     'anchor' in value &&
     'focus' in value &&
+    isTestPoint((value as { anchor?: unknown }).anchor) &&
+    isTestPoint((value as { focus?: unknown }).focus) &&
     (!('kind' in value) || (value as { kind?: unknown }).kind === 'text')
   );
 }
@@ -258,10 +295,10 @@ function isTextSelectionObj(value: unknown): value is TextSelection {
 export function createEditorFixture(
   _tagName: string,
   attributes: HyperscriptAttributes,
-  children: any[]
+  children: unknown[]
 ): HyperscriptEditorFixture {
   const otherChildren: unknown[] = [];
-  let selectionChild: TextSelection | undefined;
+  let selectionChild: TestTextSelection | undefined;
 
   for (const child of children.flat(Number.POSITIVE_INFINITY)) {
     if (isTextSelectionObj(child)) {
@@ -276,8 +313,8 @@ export function createEditorFixture(
   }
 
   const descendants = resolveDescendants(otherChildren);
-  let anchorPt: { offset: number; path: Path } | undefined;
-  let focusPt: { offset: number; path: Path } | undefined;
+  let anchorPt: TestPoint | undefined;
+  let focusPt: TestPoint | undefined;
 
   walkTextNodes(descendants, [], (node, path) => {
     const a = ANCHOR_MAP.get(node);
@@ -299,10 +336,15 @@ export function createEditorFixture(
 
   const attrSelection =
     'selection' in attributes
-      ? (attributes.selection as Selection | Range | null | undefined)
+      ? (attributes.selection as
+          | Selection
+          | TestRange
+          | TestTextSelection
+          | null
+          | undefined)
       : undefined;
 
-  const selection: Selection | Range | null =
+  const selection: Selection | TestRange | TestTextSelection | null =
     selectionChild ??
     (anchorPt && focusPt
       ? { anchor: anchorPt, focus: focusPt, kind: 'text' }
@@ -365,28 +407,28 @@ export function createHyperscript<
   function customH(
     tag: 'editor',
     props?: Readonly<Record<string, unknown>> | null,
-    ...children: any[]
+    ...children: unknown[]
   ): HyperscriptEditorFixture;
   function customH(
     tag: 'fragment',
     props?: Readonly<Record<string, unknown>> | null,
-    ...children: any[]
-  ): Descendant[];
+    ...children: unknown[]
+  ): NodeJSON[];
   function customH(
     tag: 'htext' | 'text',
     props?: Readonly<Record<string, unknown>> | null,
-    ...children: any[]
+    ...children: unknown[]
   ): TextNode;
   function customH(
     tag: string,
     props?: Readonly<Record<string, unknown>> | null,
-    ...children: any[]
-  ): any;
+    ...children: unknown[]
+  ): unknown;
   function customH(
     tag: string,
     props: unknown = null,
-    ...children: any[]
-  ): any {
+    ...children: unknown[]
+  ): unknown {
     let normalizedAttrs: HyperscriptAttributes = {};
     let normalizedChildren = children;
 

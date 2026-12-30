@@ -1,11 +1,12 @@
 import {
-  type Descendant,
   type Editor,
-  recordsGet,
+  editorOf,
+  type NodeJSON,
+  type Props,
+  recordDelete,
+  recordSet,
   type Transaction,
 } from '../core';
-import { getTxScope } from '../core/scope-coords';
-import { getTxDraft, TX_SURFACE_EDITOR } from '../core/tx-internal';
 import {
   createBaseInkRead,
   createBaseInkUpdate,
@@ -15,6 +16,7 @@ import {
   collectLowestInkBlocks,
   rebindInkClipboardMarks,
 } from './lib/inkClipboard.internal';
+import { docValueOf } from './lib/inkRecords.internal';
 import {
   type renderInkDocumentPassagesFor,
   renderInkPassageSvgFor,
@@ -40,7 +42,7 @@ import type {
 } from './types';
 
 const isInkEditor = (target: Editor | Transaction): target is Editor =>
-  'tx' in target && typeof target.tx === 'function';
+  'update' in target && typeof target.update === 'function';
 
 const resolveInkTarget = (
   target: Editor | Transaction
@@ -48,12 +50,7 @@ const resolveInkTarget = (
   if (isInkEditor(target)) {
     return { editor: target };
   }
-  const editor =
-    getTxScope(target)?.txEditor ??
-    (target as unknown as Record<symbol, Editor | undefined>)[
-      TX_SURFACE_EDITOR
-    ] ??
-    (getTxDraft(target)?.params.editor as Editor | undefined);
+  const editor = editorOf(target);
   if (!editor) {
     throw new Error('Transaction is not bound to an editor.');
   }
@@ -67,7 +64,7 @@ const runInkTx = <T>(
   const { editor, tx } = resolveInkTarget(target);
   if (tx) return fn(editor, tx);
   let out!: T;
-  editor.tx((innerTx) => {
+  editor.update((innerTx) => {
     out = fn(editor, innerTx);
   });
   return out;
@@ -105,7 +102,7 @@ export const inkListStrokes = (
   editor: Editor,
   canvasId: string
 ): InkStroke[] => {
-  const recs = recordsGet(editor);
+  const recs = docValueOf(editor).records ?? {};
   const key = `ink:${canvasId}`;
   const col = Object.hasOwn(recs, key) ? recs[key] : {};
   return Object.values(col) as unknown as InkStroke[];
@@ -208,7 +205,7 @@ export const inkAddStroke = (
   stroke: InkStroke
 ): void => {
   runInkTx(target, (_ed, tx) => {
-    tx.setRecord(`ink:${canvasId}`, stroke.id, stroke);
+    recordSet(tx, `ink:${canvasId}`, stroke.id, stroke as unknown as Props);
   });
 };
 
@@ -231,18 +228,18 @@ export const inkDropDigitized = (
 /** Clones and rebinds shown ink marks from `source` blocks onto `destination` blocks in `target`. */
 export const inkDuplicateBlocks = (
   target: Editor | Transaction,
-  source: readonly Descendant[],
-  destination: readonly Descendant[]
+  source: readonly NodeJSON[],
+  destination: readonly NodeJSON[]
 ): void => {
   runInkTx(target, (ed, tx) => {
     const read = createBaseInkRead(ed);
     const payload = buildInkClipboardPayloadFromBlocks(
       read.shownMarks(),
       read.copy,
-      collectLowestInkBlocks(source, tx.schema)
+      collectLowestInkBlocks(source, tx.state.schema)
     );
     if (!payload) return;
-    const targets = collectLowestInkBlocks(destination, tx.schema);
+    const targets = collectLowestInkBlocks(destination, tx.state.schema);
     const update = createBaseInkUpdate(ed, tx);
     rebindInkClipboardMarks(
       payload,
@@ -286,7 +283,7 @@ export const inkRemoveStroke = (
   strokeId: string
 ): void => {
   runInkTx(target, (_ed, tx) => {
-    tx.deleteRecord(`ink:${canvasId}`, strokeId);
+    recordDelete(tx, `ink:${canvasId}`, strokeId);
   });
 };
 

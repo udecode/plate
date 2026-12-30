@@ -1,14 +1,12 @@
 import {
-  cloneValue,
-  type Descendant,
   type ElementNode,
-  getPlainText,
   isElementNode,
   isTextNode,
-  sameValue,
+  type NodeJSON,
 } from '../core';
 import { stripEphemeralIds, tokenSizeOf } from './diff-inline';
 import {
+  cloneValue,
   type ComparisonDocument,
   type ComparisonSnapshot,
   type ConflictHunk,
@@ -16,6 +14,7 @@ import {
   createAbortError,
   createPreparedDiffHandle,
   type DiffSchemaInput,
+  getPlainText,
   hashKey,
   makeRegion,
   type MergeConflict,
@@ -27,13 +26,14 @@ import {
   type MergeResult,
   nodeIdOf,
   type RebaseChangeRequestBranchResult,
+  sameValue,
   schemaIdentityOf,
   toComparisonDocument,
 } from './diff-types';
 
 function sameNodeContent(
-  a: Descendant | undefined,
-  b: Descendant | undefined
+  a: NodeJSON | undefined,
+  b: NodeJSON | undefined
 ): boolean {
   if (sameValue(a, b)) return true;
   if (!a || !b) return false;
@@ -46,10 +46,10 @@ function sameNodeContent(
 }
 
 function clonePreservingId(
-  node: Descendant,
-  fallback?: Descendant,
-  secondaryFallback?: Descendant
-): Descendant {
+  node: NodeJSON,
+  fallback?: NodeJSON,
+  secondaryFallback?: NodeJSON
+): NodeJSON {
   const cloned = cloneValue(node);
   if (isElementNode(cloned) && typeof cloned.id !== 'string') {
     const preservedId =
@@ -126,9 +126,7 @@ function computeTokenHunks(
   return hunks;
 }
 
-function isPlainTextElement(
-  node: Descendant | undefined
-): node is ElementNode & {
+function isPlainTextElement(node: NodeJSON | undefined): node is ElementNode & {
   readonly children: readonly [{ readonly text: string }];
 } {
   if (!node || !isElementNode(node) || node.children.length !== 1) return false;
@@ -146,10 +144,10 @@ function elementPropsWithoutId(node: ElementNode): Record<string, unknown> {
 }
 
 function tryThreeWayMergeTextBlock(
-  bNode: Descendant | undefined,
-  cNode: Descendant | undefined,
-  iNode: Descendant | undefined
-): Descendant | null {
+  bNode: NodeJSON | undefined,
+  cNode: NodeJSON | undefined,
+  iNode: NodeJSON | undefined
+): NodeJSON | null {
   if (
     !isPlainTextElement(bNode) ||
     !isPlainTextElement(cNode) ||
@@ -240,7 +238,7 @@ function tryThreeWayMergeTextBlock(
 }
 
 /** Performs a three-way merge of current and incoming documents against a shared base. */
-export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
+export function merge<V extends readonly NodeJSON[] = readonly NodeJSON[]>(
   input: MergeInput<V>
 ): Promise<MergeResult<V>> {
   if (input.signal?.aborted) {
@@ -261,9 +259,9 @@ export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
   const incoming = incomingDoc.children;
   const max = Math.max(base.length, current.length, incoming.length);
   const unresolved: Array<MergeConflict<V>> = [];
-  const mergedChildren: Descendant[] = [];
+  const mergedChildren: NodeJSON[] = [];
   let mergedTokenOffset = 0;
-  const pushMerged = (node: Descendant): void => {
+  const pushMerged = (node: NodeJSON): void => {
     mergedChildren.push(node);
     mergedTokenOffset += tokenSizeOf(node);
   };
@@ -347,7 +345,7 @@ export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
         }
       }
       if (conflicts.length === 0) {
-        pushMerged(mergedProps as unknown as Descendant);
+        pushMerged(mergedProps as unknown as NodeJSON);
         continue;
       }
       propertyConflictList = conflicts;
@@ -372,7 +370,7 @@ export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
         if (cNode) pushMerged(clonePreservingId(cNode, bNode));
         if (iNode) pushMerged(cloneValue(iNode));
       } else if (resolution.choice === 'custom') {
-        const customNodes = resolution.content.content;
+        const customNodes = resolution.content.value.children;
         for (let idx = 0; idx < customNodes.length; idx += 1) {
           pushMerged(
             idx === 0 && customNodes.length === 1
@@ -449,11 +447,11 @@ export function merge<V extends readonly Descendant[] = readonly Descendant[]>(
 
 /** Extracts newline-joined plain text from a list of merge regions. */
 export function mergeRegionText<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 >(regions: ReadonlyArray<MergeRegion<V>>): string {
   const parts: string[] = [];
   for (const region of regions) {
-    const text = getPlainText(region.content.content);
+    const text = getPlainText(region.content.value.children);
     if (text.length > 0) parts.push(text);
   }
   return parts.join('\n');
@@ -461,12 +459,12 @@ export function mergeRegionText<
 
 /** Converts a merge conflict into a display-ready conflict hunk with text excerpts. */
 export function conflictHunkOf<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 >(conflict: MergeConflict<V>): ConflictHunk<V> {
   const ids = new Set<string>();
   for (const group of [conflict.base, conflict.current, conflict.incoming]) {
     for (const region of group) {
-      for (const node of region.content.content) {
+      for (const node of region.content.value.children) {
         const id = nodeIdOf(node);
         if (id) ids.add(id);
       }
@@ -501,7 +499,7 @@ export function conflictHunkOf<
 
 /** Extracts all conflict hunks from a merge result, or an empty list when clean. */
 export function conflictHunksOf<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 >(result: MergeResult<V>): ReadonlyArray<ConflictHunk<V>> {
   if (result.kind !== 'conflicts') return Object.freeze([]);
   return Object.freeze(result.conflicts.map(conflictHunkOf));
@@ -509,7 +507,7 @@ export function conflictHunksOf<
 
 /** Rebases a change-request branch against the latest document via three-way merge. */
 export async function rebaseChangeRequestBranch<
-  V extends readonly Descendant[] = readonly Descendant[],
+  V extends readonly NodeJSON[] = readonly NodeJSON[],
 >(
   input: Readonly<{
     base: unknown;

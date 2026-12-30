@@ -2,10 +2,13 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
-import { listMarker, nodesSet, nodeText } from 'platejs';
-import type { ListPlugin, RenderNodeWrapperProps } from 'platejs/react';
+import { isElementNode, listMarker, type NodeJSON, setProps } from 'platejs';
+import type { EditorElementProps } from 'platejs/react';
 
-type ListWrapperProps = RenderNodeWrapperProps<typeof ListPlugin>;
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+type ListWrapperProps = EditorElementProps;
 
 const getMarkerOverflowPx = (
   label: string | undefined,
@@ -22,7 +25,7 @@ const getMarkerOverflowPx = (
 
 export const BlockList = Object.assign(
   (props: ListWrapperProps) => {
-    const { listStyle, listType } = props.element;
+    const { listType } = props.element;
 
     if (!listType || listType === 'bulleted') return undefined;
 
@@ -33,6 +36,14 @@ export const BlockList = Object.assign(
         return <TaskListItem {...innerProps} />;
       }
 
+      const listStyle =
+        typeof innerProps.element.listStyle === 'string'
+          ? innerProps.element.listStyle
+          : undefined;
+      const listId =
+        typeof innerProps.element.listId === 'string'
+          ? innerProps.element.listId
+          : '';
       const listStart = marker?.ordinal;
       const markerStyle =
         listStart === undefined
@@ -46,7 +57,7 @@ export const BlockList = Object.assign(
       return (
         <ol
           className="relative m-0 p-0"
-          data-editor-html-list-id={innerProps.element.listId ?? ''}
+          data-editor-html-list-id={listId}
           data-editor-html-list-levels={
             innerProps.element.listLevels
               ? JSON.stringify(innerProps.element.listLevels)
@@ -135,7 +146,11 @@ function TaskListItem(props: ListWrapperProps) {
             strikeWhenChecked &&
             'text-muted-foreground line-through'
         )}
-        data-list-style={props.element.listStyle}
+        data-list-style={
+          typeof props.element.listStyle === 'string'
+            ? props.element.listStyle
+            : undefined
+        }
       >
         <TodoMarker {...props} />
         {props.children}
@@ -164,10 +179,10 @@ function TodoMarker(props: ListWrapperProps) {
         data-state={checked ? 'checked' : 'unchecked'}
         className="group/checkbox peer relative flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none in-[[data-editor=true][contenteditable=false]]:pointer-events-none pointer-coarse:size-12 pointer-coarse:touch-manipulation"
         onClick={() => {
-          if (props.editor.state.readOnly) return;
+          if (props.editor.readOnly) return;
 
-          props.editor.update({ history: 'new-batch' }, (tx) => {
-            nodesSet(tx, { checked: !checked }, { at: props.element });
+          props.editor.update((tx) => {
+            setProps(tx, props.nodeKey, { checked: !checked });
           });
         }}
         onMouseDown={(event) => {

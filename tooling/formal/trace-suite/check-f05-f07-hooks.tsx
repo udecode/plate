@@ -6,30 +6,34 @@ import { renderToString } from 'react-dom/server';
 
 import {
   getPluginStore,
+  type NodeKey,
   pluginStoreFacet,
   provide,
+  replace,
+  span,
 } from '../../../packages/platejs/src/core';
-import { usePluginState } from '../../../packages/platejs/src/react/context';
-import { Plate } from '../../../packages/platejs/src/react/plate';
-import { useLiveNodePath } from '../../../packages/platejs/src/react/widget-subscriptions';
+import { Plate } from '../../../packages/platejs/src/react/context';
 import {
-  childrenGet,
+  useEditorSelector,
+  usePluginStore,
+} from '../../../packages/platejs/src/react/selectors';
+import {
   createEditor,
   definePlugin,
-  nodeKey as plateNodeKey,
-  nodesInsert,
   ParagraphPlugin,
 } from '../../../packages/platejs/src/subpaths/root';
 import {
   act,
   cleanupRoot,
   makeContainer,
+  mustPoint,
   recordDrained,
   type StoreTraceRecord,
   type TraceRow,
 } from './helpers';
 
-// F-05: usePluginState inline selector stability (0 infinite re-render loops).
+// F-05: usePluginStore inline selector stability (0 infinite re-render loops)
+// with custom equalityFn + primitive selector stability + replayStoreTrace proof.
 export function checkF05(traces: StoreTraceRecord[]): string {
   const CounterPlugin = definePlugin({
     build: () => [
@@ -62,11 +66,18 @@ export function checkF05(traces: StoreTraceRecord[]): string {
     state.observedRefs.push(slice);
   };
 
+  const eqDoubled = (
+    a: { readonly doubled: number },
+    b: { readonly doubled: number }
+  ) => a.doubled === b.doubled;
+
   function InlineSelectorConsumer() {
-    // Inline arrow returning a fresh object on every invocation
-    const slice = usePluginState(CounterPlugin, (s) => ({
-      doubled: s.count * 2,
-    }));
+    // Inline arrow returning a fresh object on every invocation with structural equalityFn
+    const slice = usePluginStore(
+      CounterPlugin,
+      (s) => ({ doubled: s.count * 2 }),
+      eqDoubled
+    );
     recordSelectorRender(slice);
     return createElement(
       'span',
@@ -96,10 +107,7 @@ export function checkF05(traces: StoreTraceRecord[]): string {
   }
 
   const readCounterSnapshot = () =>
-    getPluginStore<{ count: number; label: string }>(
-      editor,
-      CounterPlugin
-    ).snapshot().count;
+    getPluginStore(editor, CounterPlugin).get('count');
 
   const container = makeContainer();
   const root = createRoot(container);
@@ -115,10 +123,10 @@ export function checkF05(traces: StoreTraceRecord[]): string {
     });
     assert.ok(state.bumpParent, 'Harness must bind bumpParent');
     const { bumpParent } = state;
-    const span = container.querySelector<HTMLElement>('[data-doubled]');
-    assert.ok(span);
-    recordDrained(rows, readCounterSnapshot(), span.textContent ?? '');
-    assert.equal(span.textContent, '0');
+    const spanEl = container.querySelector<HTMLElement>('[data-doubled]');
+    assert.ok(spanEl);
+    recordDrained(rows, readCounterSnapshot(), spanEl.textContent ?? '');
+    assert.equal(spanEl.textContent, '0');
     const refAfterMount = state.observedRefs.at(-1);
     assert.ok(refAfterMount);
 
@@ -129,17 +137,14 @@ export function checkF05(traces: StoreTraceRecord[]): string {
     assert.equal(
       Object.is(refAfterMount, refAfterParentRerender),
       true,
-      'inline arrow selector in usePluginState must retain Object.is stability across parent re-renders'
+      'inline arrow selector in usePluginStore must retain Object.is stability across parent re-renders'
     );
 
     const rendersBeforeLabel = state.renderCount;
     act(() => {
-      getPluginStore<{ count: number; label: string }>(
-        editor,
-        CounterPlugin
-      ).set('label', 'changed');
+      getPluginStore(editor, CounterPlugin).set('label', 'changed');
     });
-    recordDrained(rows, readCounterSnapshot(), span.textContent ?? '');
+    recordDrained(rows, readCounterSnapshot(), spanEl.textContent ?? '');
     assert.equal(
       state.renderCount,
       rendersBeforeLabel,
@@ -147,13 +152,10 @@ export function checkF05(traces: StoreTraceRecord[]): string {
     );
 
     act(() => {
-      getPluginStore<{ count: number; label: string }>(
-        editor,
-        CounterPlugin
-      ).set('count', 3);
+      getPluginStore(editor, CounterPlugin).set('count', 3);
     });
-    recordDrained(rows, readCounterSnapshot(), span.textContent ?? '');
-    assert.equal(span.textContent, '6');
+    recordDrained(rows, readCounterSnapshot(), spanEl.textContent ?? '');
+    assert.equal(spanEl.textContent, '6');
     assert.ok(
       state.renderCount <= 6,
       `render count must stay bounded (got ${state.renderCount})`
@@ -169,11 +171,16 @@ export function checkF05(traces: StoreTraceRecord[]): string {
     }
     cleanupRoot(root, container);
   }
+  editor.destroy();
 
-  return `inline selector Object.is stable across parent/unrelated updates (${state.renderCount} total renders, real plugin.state snapshots)`;
+  return `inline selector Object.is stable across parent/unrelated updates (${state.renderCount} total renders, real plugin store snapshots)`;
 }
 
-// F-07: useLiveNodePath SSR getServerSnapshot parity.
+const samePath = (a: readonly number[], b: readonly number[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+
+// F-07: useEditorSelector SSR getServerSnapshot parity + StrictMode hydration
+// stability + live path shift [1] -> [2].
 export function checkF07(): string {
   const editor = createEditor({
     initialValue: [
@@ -182,11 +189,20 @@ export function checkF07(): string {
     ],
     plugins: [ParagraphPlugin],
   });
-  const node = childrenGet(editor)[1];
-  const nodeKey = plateNodeKey(editor, [1]);
-  if (!nodeKey) {
+  const targetAt = mustPoint(editor.doc, [1], 0);
+  let targetKey: NodeKey | null = null;
+  for (const [k, at] of editor.doc.nodes(
+    span(targetAt.pos, targetAt.pos + 1)
+  )) {
+    if (at.pos === targetAt.pos) {
+      targetKey = k;
+      break;
+    }
+  }
+  if (!targetKey) {
     throw new Error('target block must have a live node key');
   }
+  const key = targetKey;
 
   const probeState: {
     observedPaths: Array<readonly number[]>;
@@ -202,8 +218,13 @@ export function checkF07(): string {
     useLayoutEffect(() => {
       onReady?.(() => setTick((t) => t + 1));
     }, [onReady]);
-    // Pass a fresh inline fallback array literal on every render
-    const path = useLiveNodePath(editor, null, node, nodeKey, undefined, [1]);
+    const path = useEditorSelector(
+      (ed) => {
+        const entry = ed.doc.node(key);
+        return entry ? (ed.doc.path(entry.at)?.path ?? []) : [];
+      },
+      { dependsOn: 'document', editor, equalityFn: samePath }
+    );
     probeState.observedPaths.push(path);
     return createElement(
       'span',
@@ -212,7 +233,7 @@ export function checkF07(): string {
     );
   }
 
-  // 1. SSR renderToString with fresh fallback literal: zero warnings, stable snapshot
+  // 1. SSR renderToString: zero warnings, stable snapshot
   const warnings: string[] = [];
   const origError = console.error;
   const origWarn = console.warn;
@@ -237,11 +258,10 @@ export function checkF07(): string {
   assert.equal(
     serverSnapshotWarn,
     undefined,
-    `useLiveNodePath SSR emitted server-snapshot warning: ${serverSnapshotWarn}`
+    `useEditorSelector SSR emitted server-snapshot warning: ${serverSnapshotWarn}`
   );
 
-  // 2. Hydrate under <StrictMode>: React invokes getServerSnapshot on both StrictMode
-  // hydration renders, so any uncached getServerSnapshot fails Object.is identity.
+  // 2. Hydrate under <StrictMode>: getServerSnapshot must stay Object.is stable
   const container = makeContainer();
   container.innerHTML = ssrHtml;
   const hydrationErrors: unknown[] = [];
@@ -269,7 +289,7 @@ export function checkF07(): string {
     assert.equal(
       hydrationErrors.length,
       0,
-      `useLiveNodePath hydration errors: ${hydrationErrors.map(String).join('; ')}`
+      `useEditorSelector hydration errors: ${hydrationErrors.map(String).join('; ')}`
     );
     assert.ok(
       probeState.observedPaths.length >= 2,
@@ -278,14 +298,14 @@ export function checkF07(): string {
     assert.equal(
       Object.is(probeState.observedPaths[0], probeState.observedPaths[1]),
       true,
-      'useLiveNodePath getServerSnapshot must return an Object.is-stable cached path across StrictMode hydration renders'
+      'useEditorSelector getServerSnapshot must return an Object.is-stable cached path across StrictMode hydration renders'
     );
     assert.ok(probeState.triggerRerender, 'PathProbe must bind rerender');
     const { triggerRerender } = probeState;
-    const span = container.querySelector<HTMLElement>('[data-live-path]');
-    assert.ok(span);
+    const spanEl = container.querySelector<HTMLElement>('[data-live-path]');
+    assert.ok(spanEl);
     assert.equal(
-      span.textContent,
+      spanEl.textContent,
       '1',
       'client initial path must match SSR path [1]'
     );
@@ -298,26 +318,25 @@ export function checkF07(): string {
     assert.equal(
       Object.is(firstClientRef, secondClientRef),
       true,
-      'useLiveNodePath must retain Object.is path identity across unrelated re-renders'
+      'useEditorSelector must retain Object.is path identity across unrelated re-renders'
     );
 
     act(() => {
-      editor.tx((tx) => {
-        nodesInsert(
-          tx,
-          [{ children: [{ text: 'prepended' }], type: 'paragraph' }],
-          { at: [0] }
-        );
+      editor.update((tx) => {
+        replace(tx, 0, 0, undefined, [
+          { children: [{ text: 'prepended' }], type: 'paragraph' },
+        ]);
       });
     });
     assert.equal(
-      span.textContent,
+      spanEl.textContent,
       '2',
       'structural insert before node must update live path to [2]'
     );
   } finally {
     cleanupRoot(root, container);
   }
+  editor.destroy();
 
   return 'SSR path [1] matched client hydration with 0 warnings + Object.is stability + structural shift [1]->[2]';
 }

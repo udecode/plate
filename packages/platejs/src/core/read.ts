@@ -1,0 +1,339 @@
+import {
+  elementAt,
+  isTextblock,
+  textblockAt,
+  widthOf,
+} from '../kernel/model/slice';
+import { facet } from './facet';
+import { contributionFacet, gridFacet, plainTextFacet } from './facets';
+import { type Reader, stateOf } from './reader';
+import { selectionRoot } from './tree-selection';
+import {
+  type Block,
+  type Doc,
+  type DocumentJSON,
+  type EditorState,
+  type ElementNode,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  type Point,
+  type Props,
+  type Receipt,
+  type Selection,
+  type Slice,
+  type Span,
+} from './types';
+
+export { isTextblock, textblockAt, widthOf };
+
+/** Creates a document position point with optional named root and boundary association. */
+export const point = (pos: number, root?: string, assoc: -1 | 1 = 1): Point =>
+  root === undefined ? { pos, assoc } : { pos, assoc, root };
+/** Creates a document range span between `from` and `to` in an optional named root. */
+export const span = (from: number, to = from, root?: string): Span => ({
+  anchor: point(from, root),
+  focus: point(to, root, from === to ? 1 : -1),
+});
+/** A range as two positions in order. */
+export const ends = (range: Span) => ({
+  from: Math.min(range.anchor.pos, range.focus.pos),
+  to: Math.max(range.anchor.pos, range.focus.pos),
+  root: selectionRoot(range),
+});
+/** Returns whether a range span starts and ends at the same position. */
+export const isCollapsed = ({ anchor, focus }: Span): boolean =>
+  anchor.pos === focus.pos;
+/** Wraps serialized nodes and open depths into a transferable `Slice`. */
+export const sliceOf = (
+  children: readonly NodeJSON[],
+  openStart = 0,
+  openEnd = openStart
+): Slice => ({ value: { children }, openStart, openEnd });
+
+/** Whether a commit changed the document, and not only the selection or the marks for the next text. */
+export const hasEdits = ({ changes }: Receipt): boolean =>
+  // Without changes, a checkpoint of the room replaced the document.
+  !changes.length ||
+  changes.some(({ steps }) => steps.some(({ kind }) => kind !== 'selection'));
+/** Reads the current selection from `reader`, or `null` when unselected. */
+export const selectionOf = (reader: Reader): Selection | null =>
+  stateOf(reader).selection;
+/** The whole document as JSON. It builds all of it, so call it to save or to export and not on each change. */
+export const valueOf = (reader: Reader): DocumentJSON => {
+  const state = stateOf(reader);
+  let value = state.doc.toJSON();
+  for (const { id, value: run } of facet(state, contributionFacet)) {
+    if (id === 'core.exportValue' && typeof run === 'function') {
+      value = (
+        run as (state: EditorState, value: DocumentJSON) => DocumentJSON
+      )(state, value);
+    }
+  }
+  return value;
+};
+/** The text range of a selection, or null for selected nodes, cells and records. */
+export function rangeOf(selection: Selection | null): Span | null {
+  if (selection?.kind === 'text') return selection.range;
+  if (selection?.kind === 'multi-range') {
+    return selection.ranges[selection.primary] ?? null;
+  }
+  return null;
+}
+
+export const widthOfAll = (
+  state: EditorState,
+  nodes: readonly NodeJSON[]
+): number => nodes.reduce((sum, node) => sum + widthOf(state, node), 0);
+/** Returns whether `node` is a text node or an element declared inline in `state.schema`. */
+export const isInline = (state: EditorState, node: NodeJSON): boolean =>
+  !isElementNode(node) || !!state.schema.nodes[node.type]?.inline;
+/** Whether elements of a type hold text and nothing else, such as a block of code. */
+export const isTextOnly = ({ schema }: EditorState, type: string): boolean =>
+  /^\W*text\W*$/.test(schema.nodes[type]?.content ?? '');
+/** Whether text in elements of a type can have a mark. */
+export const allowsMark = (
+  { schema }: EditorState,
+  type: string,
+  name: string
+): boolean => schema.nodes[type]?.allowMarks?.includes(name) ?? true;
+
+/** Whether text at a point can have a mark. The inline elements around it have a say, and so has the block of text. */
+export function canMark(state: EditorState, name: string, at: Point): boolean {
+  for (const { key } of [...state.doc.resolve(at)].reverse()) {
+    const node = state.doc.node(key)?.value;
+    if (!node || !isElementNode(node)) continue;
+    if (!allowsMark(state, node.type, name)) return false;
+    if (!isInline(state, node)) break;
+  }
+  return true;
+}
+
+/** The node of a key, or null when it is gone. */
+export const nodeOf = (reader: Reader, key: NodeKey): NodeJSON | null =>
+  stateOf(reader).doc.node(key)?.value ?? null;
+/** The key of the element with an id. */
+export const byId = (
+  reader: Reader,
+  id: string,
+  root?: string
+): NodeKey | null => stateOf(reader).doc.byId(id, root);
+
+/** The element of a key with its place. */
+export const elementOf = (reader: Reader, key: NodeKey): Block | null =>
+  elementAt(stateOf(reader), key);
+/** The elements around a point, the outermost first. */
+export function chainAt(reader: Reader, at: Point): readonly Block[] {
+  const state = stateOf(reader);
+  return state.doc
+    .resolve(at)
+    .flatMap(({ key }) => elementAt(state, key) ?? []);
+}
+/**
+ * The node next to a point on one side, or null at the edge of what is around it. A letter can take two positions, and
+ * the kernel refuses the place in between, so this never looks one position ahead.
+ */
+export function childBeside(
+  state: EditorState,
+  at: Point,
+  side: -1 | 1
+): { at: number; node: NodeJSON } | null {
+  const { pos, root } = at;
+  const parent = chainAt(state, at).at(-1);
+  if (parent) {
+    let { start } = parent;
+    for (const node of parent.node.children) {
+      const end = start + widthOf(state, node);
+      if (side < 0 ? pos <= end : pos < end) {
+        return (side < 0 ? pos > start : pos >= start)
+          ? { at: start, node }
+          : null;
+      }
+      start = end;
+    }
+    return null;
+  }
+  // The blocks of a whole document can be many, and between them are no letters.
+  const low = side < 0 ? pos - 1 : pos;
+  if (low < 0 || low >= state.doc.size(root)) return null;
+  const [first] = state.doc.nodes(span(low, low + 1, root));
+  return first ? { at: first[1].pos, node: first[2] } : null;
+}
+/** The block of text around a point, of a key, or at the focus of the selection. */
+export function blockOf(reader: Reader, at?: Point | NodeKey): Block | null {
+  const state = stateOf(reader);
+  if (typeof at === 'string') {
+    const hit = state.doc.node(at);
+    if (!hit) return null;
+    if (isElementNode(hit.value) && !isInline(state, hit.value)) {
+      return elementOf(state, at);
+    }
+    return textblockAt(state, hit.at);
+  }
+  if (at) return textblockAt(state, at);
+  const { selection } = state;
+  const range = rangeOf(selection);
+  if (range) return textblockAt(state, range.focus);
+  const [key] = selection?.kind === 'node' ? selection.keys : [];
+  return key ? blockOf(state, key) : null;
+}
+/** The blocks of text that a range touches, in document order. */
+export function textblocksIn(state: EditorState, range: Span): Block[] {
+  const { from, to, root } = ends(range);
+  const found: Block[] = [];
+  const first = textblockAt(state, point(from, root));
+  if (first) found.push(first);
+  if (from === to) return found;
+  for (const [key, , node] of state.doc.nodes(span(from, to, root))) {
+    if (key === first?.key || !isElementNode(node)) continue;
+    if (!isTextblock(state, node.type)) continue;
+    const block = elementAt(state, key);
+    if (block) found.push(block);
+  }
+  return found;
+}
+/** The blocks of text in a range, or in everything that is selected. */
+export function blocksIn(reader: Reader, range?: Span): readonly Block[] {
+  const state = stateOf(reader);
+  return (range ? [range] : covered(state)).flatMap((each) =>
+    textblocksIn(state, each)
+  );
+}
+/** The blocks of text of the whole document or of a root. It visits all of them. */
+export const allBlocks = (reader: Reader, root?: string): readonly Block[] =>
+  blocksIn(reader, span(0, stateOf(reader).doc.size(root), root));
+
+/** The text of a node, of a range, or of the block with the selection. Blocks are lines. */
+export function textOf(reader: Reader, target?: NodeKey | Span): string {
+  const state = stateOf(reader);
+  if (target && typeof target === 'object') {
+    const { from, to } = ends(target);
+    let text = '';
+    let end: number | null = null;
+    for (const block of textblocksIn(state, target)) {
+      if (end !== null) text += '\n';
+      ({ end } = block);
+      const range = span(
+        Math.max(from, block.start),
+        Math.min(to, block.end),
+        block.root
+      );
+      for (const run of runsIn(state.doc, range)) text += run.text;
+    }
+    return text;
+  }
+  const node = target ? nodeOf(state, target) : blockOf(state)?.node;
+  return node ? plainText(state, node) : '';
+}
+/** The text in a node, with a line for each block. */
+export function plainText(state: EditorState, node: NodeJSON): string {
+  if (!isElementNode(node)) return node.text;
+  const rule = facet(state, plainTextFacet).get(node.type);
+  if (rule) return rule.encode({ node, state });
+  const { children = [] } = node;
+  const isLines = children.some((child) => !isInline(state, child));
+  return children
+    .map((child) => plainText(state, child))
+    .join(isLines ? '\n' : '');
+}
+/** Content as one character for each position, so that offsets in it are positions. */
+export function flatText(state: EditorState, node: NodeJSON): string {
+  if (!isElementNode(node)) return node.text;
+  if (state.schema.nodes[node.type]?.void) return '\uFFFC';
+  let text = '\uFFFC';
+  for (const child of node.children ?? []) text += flatText(state, child);
+  return `${text}\uFFFC`;
+}
+/** Flat inner text of a block excluding its outer open/close wrapper markers. */
+export const innerText = (state: EditorState, block: Block): string =>
+  flatText(state, block.node).slice(1, -1);
+
+const marksOf = ({ text: _, ...marks }: NodeJSON) => marks as Props;
+/** Runs of text in a range, cut to it, with their marks. */
+export function* runsIn(
+  doc: Doc,
+  range: Span
+): Generator<{ from: number; to: number; text: string; marks: Props }> {
+  const { from, to } = ends(range);
+  for (const [, at, node] of doc.nodes(range)) {
+    if (isElementNode(node)) continue;
+    const { text } = node;
+    const start = Math.max(from, at.pos);
+    const end = Math.min(to, at.pos + text.length);
+    if (start < end) {
+      yield {
+        from: start,
+        to: end,
+        text: text.slice(start - at.pos, end - at.pos),
+        marks: marksOf(node),
+      };
+    }
+  }
+}
+export const hasAny = (props: Props): boolean => Object.keys(props).length > 0;
+/** The marks that text typed at a point gets: those on its left, or on its right at the start of a block. */
+export function marksAt(state: EditorState, at: Point): Props {
+  const beside = (side: -1 | 1) => {
+    const node = childBeside(state, at, side)?.node;
+    return node && !isElementNode(node) ? marksOf(node) : null;
+  };
+  const base = beside(-1) ?? beside(1) ?? {};
+  if (!hasAny(state.storedMarks)) return base;
+  // A stored null removes an inherited mark.
+  return Object.fromEntries(
+    Object.entries({ ...base, ...state.storedMarks }).filter(
+      ([, value]) => value !== null
+    )
+  );
+}
+
+/** The content of the selected cells, when there is more than one. */
+export const cellsIn = (state: EditorState): readonly Span[] | null =>
+  state.selection?.kind === 'grid'
+    ? (facet(state, gridFacet)?.cells(state) ?? null)
+    : null;
+/** What the selection covers, in document order. Nodes between two selected ones are no part of it. */
+export function covered(state: EditorState): Span[] {
+  const { selection, doc } = state;
+  const cells = cellsIn(state);
+  if (cells) return [...cells];
+  const range = rangeOf(selection);
+  if (range) return [range];
+  const out: Array<ReturnType<typeof ends>> = [];
+  const found = (selection?.kind === 'node' ? selection.keys : [])
+    .flatMap((key) => doc.node(key) ?? [])
+    .map(({ at, value }) => ({
+      root: at.root,
+      from: at.pos,
+      to: at.pos + widthOf(state, value),
+    }))
+    .sort((a, b) =>
+      a.root === b.root
+        ? a.from - b.from || b.to - a.to
+        : (a.root ?? '') < (b.root ?? '')
+          ? -1
+          : 1
+    );
+  for (const each of found) {
+    const last = out.at(-1);
+    if (!last || last.root !== each.root || each.from > last.to) out.push(each);
+    else last.to = Math.max(last.to, each.to);
+  }
+  return out.map(({ from, to, root }) => span(from, to, root));
+}
+
+/** The nearest element around a point, or around the selection, that passes a test. */
+export function findAbove(
+  reader: Reader,
+  match: string | ((node: ElementNode) => boolean),
+  at?: Point
+): Block | null {
+  const state = stateOf(reader);
+  const from = at ?? rangeOf(state.selection)?.anchor;
+  if (!from) return null;
+  const test =
+    typeof match === 'string'
+      ? ({ type }: ElementNode) => type === match
+      : match;
+  return chainAt(state, from).findLast(({ node }) => test(node)) ?? null;
+}

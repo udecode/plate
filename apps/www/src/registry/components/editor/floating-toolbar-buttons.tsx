@@ -35,37 +35,48 @@ import {
   UnderlineIcon,
 } from 'lucide-react';
 import {
-  blocksDuplicate,
-  blocksInsert,
-  blurEditor,
-  cutClipboard,
+  BoldPlugin,
+  CodePlugin,
+  definePlugin,
+  elementOf,
   type ElementNode,
-  focusEditor,
+  ends,
+  formattingClear,
+  FormattingPlugin,
   hasPlugin,
-  InsertText,
-  isEditorViewing,
+  indentDecrease,
+  indentIncrease,
+  IndentPlugin,
+  insertBlocks,
+  insertText,
+  isCollapsed,
   isElementNode,
-  isTextNode,
+  ItalicPlugin,
+  kbdIsActive,
+  KbdPlugin,
+  kbdToggle,
   MentionPlugin,
+  move,
   type NodeKey,
-  type NodeSelection,
-  nodesGet,
-  nodesPath,
-  pathNext,
   pluginShortcuts,
-  provide,
-  rangeIsCollapsed,
-  rangeIsExpanded,
-  RemoveNodes,
-  selectionCollapse,
-  selectionGet,
-  selectionNodeEntries,
-  selectionNodes,
-  slotFacet,
-  textString,
-  transferCheck,
-  transferMove,
-  transferNodes,
+  point,
+  rangeOf,
+  removeNode,
+  scriptIsActive,
+  ScriptPlugin,
+  scriptToggle,
+  select,
+  type Selection,
+  selectionOf,
+  span,
+  StrikethroughPlugin,
+  textAlignClear,
+  TextAlignPlugin,
+  textAlignSet,
+  textOf,
+  type Transaction,
+  UnderlinePlugin,
+  widthOf,
 } from 'platejs';
 import { AIPlugin, aiShow } from 'platejs/ai/react';
 import { authoredSetView, authoredView } from 'platejs/authored';
@@ -78,6 +89,7 @@ import {
   dndBlockSelection,
   dndInsertBlockBelow,
 } from 'platejs/dnd';
+import { blurEditor, focusEditor } from 'platejs/dom';
 import {
   LockPlugin,
   containsLocked,
@@ -88,34 +100,19 @@ import {
 } from 'platejs/lock';
 import { ImagePlugin } from 'platejs/media';
 import {
-  BoldPlugin,
-  CodePlugin,
-  definePlugin,
+  slotView,
   type Editor,
-  FormattingPlugin,
-  IndentPlugin,
-  ItalicPlugin,
-  KbdPlugin,
-  ScriptPlugin,
-  StrikethroughPlugin,
-  TextAlignPlugin,
-  UnderlinePlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   usePluginStore,
   useSelectionFragmentProp,
-  formattingClear,
-  kbdToggle,
-  scriptToggle,
-  indentDecrease,
-  indentIncrease,
-  kbdIsActive,
-  scriptIsActive,
-  textAlignClear,
-  textAlignSet,
 } from 'platejs/react';
-import { UploadPlugin, uploadSubmit } from 'platejs/upload';
+import {
+  UploadPlugin,
+  type UploadPluginState,
+  uploadSubmit,
+} from 'platejs/upload';
 import * as React from 'react';
 
 import {
@@ -186,29 +183,96 @@ const ALIGNMENTS = [
   { icon: <AlignJustifyIcon />, label: 'Justify', value: 'justify' },
 ] as const;
 
-const readPrimaryBlock = (editor: Editor): ElementNode | null => {
-  const node = readMenuBlocks(editor)[0]?.[0];
+type NodeSelection = Extract<Selection, { kind: 'node' }>;
 
-  return isElementNode(node) ? node : null;
+const readPrimaryEntry = (
+  editor: Editor
+): readonly [ElementNode, NodeKey] | null => {
+  const entry = readMenuBlocks(editor)[0];
+
+  return entry && isElementNode(entry[0]) ? entry : null;
 };
 
 const readBlockSelection = (editor: Editor): NodeSelection | null => {
-  const primary = readPrimaryBlock(editor);
+  const entry = readPrimaryEntry(editor);
 
-  if (!primary) return null;
+  if (!entry) return null;
   if (hasPlugin(editor, DndPlugin)) {
-    return dndBlockSelection(editor, primary);
+    return dndBlockSelection(editor, entry[1]);
   }
 
-  const [first, ...rest] = transferNodes(editor, { node: primary }).flatMap(
-    (key) => {
-      const path = nodesPath(editor, key);
+  return { kind: 'node', keys: [entry[1]], mode: 'block' };
+};
 
-      return path ? [path] : [];
+const siblingMoveTarget = (
+  editor: Editor,
+  keys: readonly NodeKey[],
+  to: 'next' | 'previous'
+) => {
+  const edgeKey = to === 'previous' ? keys[0] : keys.at(-1);
+  if (!edgeKey) return null;
+  const blk = elementOf(editor, edgeKey);
+  if (!blk) return null;
+  const chain = editor.doc.resolve(point(blk.at, blk.root));
+  const parentEntry = chain.at(-1);
+  const parentBlock = parentEntry ? elementOf(editor, parentEntry.key) : null;
+  const siblings = parentBlock
+    ? parentBlock.node.children
+    : editor.doc.toJSON().children;
+  let pos = parentBlock ? parentBlock.at + 1 : 0;
+  const positions: Array<{ start: number; end: number }> = [];
+  for (const child of siblings) {
+    const w = widthOf(editor.state, child);
+    positions.push({ end: pos + w, start: pos });
+    pos += w;
+  }
+  const idx = positions.findIndex((p) => p.start === blk.at);
+  if (idx === -1) return null;
+  if (to === 'previous') {
+    const prev = positions[idx - 1];
+    return prev ? point(prev.start, blk.root) : null;
+  }
+  const next = positions[idx + 1];
+  return next ? point(next.end, blk.root) : null;
+};
+
+const canMoveBlocks = (
+  editor: Editor,
+  keys: readonly NodeKey[],
+  to: 'next' | 'previous'
+): boolean => {
+  const target = siblingMoveTarget(editor, keys, to);
+  if (!target) return false;
+  return editor.can((tx) => {
+    for (const key of keys) {
+      move(tx, key, target);
     }
-  );
+  });
+};
 
-  return first ? selectionNodes([first, ...rest], { mode: 'block' }) : null;
+const duplicateBlocks = (tx: Transaction, keys: readonly NodeKey[]) => {
+  const lastKey = keys.at(-1);
+  if (!lastKey) return;
+  const nodes = keys.flatMap((key) => {
+    const blk = elementOf(tx, key);
+    return blk ? [blk.node] : [];
+  });
+  if (nodes.length > 0) {
+    insertBlocks(tx, nodes, lastKey, 'after');
+  }
+};
+
+const removeBlocks = (tx: Transaction, keys: readonly NodeKey[]) => {
+  for (const key of [...keys].reverse()) {
+    removeNode(tx, key);
+  }
+};
+
+const collapseToEnd = (tx: Transaction) => {
+  const range = rangeOf(tx.state.selection);
+  if (!range) return;
+  const { to, root } = ends(range);
+  select(tx, point(to, root));
 };
 
 type MobileBlockActionsSnapshot = Readonly<{
@@ -217,6 +281,7 @@ type MobileBlockActionsSnapshot = Readonly<{
   canMoveUp: boolean;
   canRemove: boolean;
   element: ElementNode;
+  key: NodeKey;
   keys: readonly NodeKey[];
   label: string;
   lockInstalled: boolean;
@@ -229,16 +294,17 @@ const readMobileBlockActions = (
   editor: Editor
 ): MobileBlockActionsSnapshot | null => {
   const blocks = readMenuBlocks(editor);
-  const primary = blocks[0]?.[0];
+  const first = blocks[0];
 
-  if (!isElementNode(primary)) return null;
+  if (!first || !isElementNode(first[0])) return null;
+  const [primary, primaryKey] = first;
   const label =
     blocks.length > 1
       ? `${blocks.length} blocks`
       : formatBlockTypeLabel(primary);
 
   if (hasPlugin(editor, DndPlugin)) {
-    const actions = dndBlockActions(editor, primary);
+    const actions = dndBlockActions(editor, primaryKey);
 
     return {
       canDuplicate: actions.canDuplicate,
@@ -246,6 +312,7 @@ const readMobileBlockActions = (
       canMoveUp: actions.canMoveUp,
       canRemove: actions.canRemove,
       element: primary,
+      key: primaryKey,
       keys: actions.keys,
       label,
       lockInstalled: hasPlugin(editor, LockPlugin),
@@ -254,7 +321,7 @@ const readMobileBlockActions = (
     };
   }
 
-  const keys = transferNodes(editor, { node: primary });
+  const keys = blocks.map(([, key]) => key);
   const selection = readBlockSelection(editor);
   const locked = hasPlugin(editor, LockPlugin) && containsLocked(editor, keys);
   const lockState: 'inherited' | 'none' | 'own' =
@@ -268,16 +335,11 @@ const readMobileBlockActions = (
 
   return {
     canDuplicate: Boolean(selection),
-    canMoveDown:
-      !locked &&
-      keys.length > 0 &&
-      transferCheck(editor, { nodes: keys, to: 'next' }).admitted,
-    canMoveUp:
-      !locked &&
-      keys.length > 0 &&
-      transferCheck(editor, { nodes: keys, to: 'previous' }).admitted,
+    canMoveDown: !locked && canMoveBlocks(editor, keys, 'next'),
+    canMoveUp: !locked && canMoveBlocks(editor, keys, 'previous'),
     canRemove: !locked && Boolean(selection),
     element: primary,
+    key: primaryKey,
     keys,
     label,
     lockInstalled: hasPlugin(editor, LockPlugin),
@@ -289,37 +351,35 @@ const readMobileBlockActions = (
 const moveCurrentBlock = (
   editor: Editor,
   to: 'next' | 'previous',
-  announce: string
+  _announce: string
 ) => {
-  if (editor.state.readOnly) return;
+  if (editor.readOnly) return;
 
-  const primary = readPrimaryBlock(editor);
-  const keys = primary ? transferNodes(editor, { node: primary }) : [];
+  const keys = readMenuBlocks(editor).map(([, key]) => key);
+  const target = siblingMoveTarget(editor, keys, to);
 
-  if (keys.length === 0) return;
+  if (keys.length === 0 || !target) return;
 
-  transferMove(editor, { announce, nodes: keys, to });
+  editor.update((tx) => {
+    for (const key of keys) {
+      move(tx, key, target);
+    }
+  });
 };
 
-const insertBlockAfterElement = (editor: Editor, element: ElementNode) => {
-  if (editor.state.readOnly) return;
+const insertBlockAfterElement = (editor: Editor, key: NodeKey) => {
+  if (editor.readOnly) return;
   if (hasPlugin(editor, DndPlugin)) {
-    dndInsertBlockBelow(editor, element);
+    dndInsertBlockBelow(editor, key);
 
     return;
   }
 
-  const key = editor.key(element);
-
-  if (!key) return;
-
   editor.update((tx) => {
-    const path = nodesGet(tx, key)?.[1];
-    const block = path && tx.schema.createDefaultChild({ at: pathNext(path) });
-
-    if (isElementNode(block)) {
-      blocksInsert(tx, block, { after: key, select: true });
-    }
+    const blk = elementOf(tx, key);
+    if (!blk) return;
+    insertBlocks(tx, [{ children: [{ text: '' }], type: 'p' }], key, 'after');
+    select(tx, point(blk.at + widthOf(tx.state, blk.node) + 1, blk.root));
   });
 };
 
@@ -380,7 +440,7 @@ function MobileIndentToolbarButton({ direction }: { direction: 'in' | 'out' }) {
       disabled={readOnly}
       tooltip={label}
       onClick={() => {
-        if (editor.state.readOnly) return;
+        if (editor.readOnly) return;
 
         if (direction === 'in') indentIncrease(editor);
         else indentDecrease(editor);
@@ -412,24 +472,22 @@ function MobileMentionToolbarButton() {
       disabled={readOnly}
       tooltip="Mention"
       onClick={() => {
-        if (editor.state.readOnly) return;
+        if (editor.readOnly) return;
 
-        const selection = selectionGet(editor);
+        const range = rangeOf(selectionOf(editor));
         let needsLeadingSpace = false;
 
-        if (selection && rangeIsCollapsed(selection)) {
-          const node = nodesGet(editor, selection.focus.path)?.[0];
-
-          if (isTextNode(node) && selection.focus.offset > 0) {
-            const prev = node.text[selection.focus.offset - 1] ?? '';
-
-            needsLeadingSpace = prev !== '' && !/[\s"']/.test(prev);
-          }
+        if (range && isCollapsed(range) && range.focus.pos > 0) {
+          const prev = textOf(
+            editor,
+            span(range.focus.pos - 1, range.focus.pos, ends(range).root)
+          );
+          needsLeadingSpace = prev !== '' && !/[\s"']/.test(prev);
         }
 
         focusEditor(editor);
-        editor.update({ origin: 'input:insertText' }, (tx) => {
-          tx.run(InsertText, { text: needsLeadingSpace ? ' @' : '@' });
+        editor.update((tx) => {
+          insertText(tx, needsLeadingSpace ? ' @' : '@');
         });
       }}
     >
@@ -466,7 +524,10 @@ function MobileImageToolbarButton() {
 }
 
 function UploadEnabledMobileImageToolbarButton() {
-  const accept = usePluginStore(UploadPlugin, 'accept', 'image');
+  const accept = usePluginStore(
+    UploadPlugin,
+    (state) => (state as UploadPluginState).accept?.('image') ?? null
+  );
 
   return <MobileImageToolbarButtonView accept={accept} />;
 }
@@ -512,7 +573,7 @@ function MobileImageToolbarButtonView({
         disabled={readOnly}
         tooltip="Insert image"
         onClick={() => {
-          if (editor.state.readOnly) return;
+          if (editor.readOnly) return;
 
           if (canUpload && fileInputRef.current) {
             fileInputRef.current.click();
@@ -547,9 +608,9 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
   );
   const expanded = useEditorSelector(
     (current) => {
-      const selection = selectionGet(current);
+      const range = rangeOf(selectionOf(current));
 
-      return !!selection && rangeIsExpanded(selection);
+      return !!range && !isCollapsed(range);
     },
     { dependsOn: 'selection' }
   );
@@ -563,18 +624,14 @@ function MobileReactionToolbarButton({ side }: { side: 'bottom' | 'top' }) {
     if (guard && !guard('comment')) return;
     if (syncReadOnly) return;
 
-    const range = selectionGet(editor);
-    if (
-      !range ||
-      !rangeIsExpanded(range) ||
-      !hasPlugin(editor, CommentsPlugin)
-    ) {
+    const range = rangeOf(selectionOf(editor));
+    if (!range || isCollapsed(range) || !hasPlugin(editor, CommentsPlugin)) {
       return;
     }
 
     const result = await commentsCreateThread(editor, {
       body: createCommentValue(emoji),
-      excerpt: textString(editor, range),
+      excerpt: textOf(editor, range),
       target: { range, type: 'range' },
     });
 
@@ -631,7 +688,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
   const syncApi = getOptionalSyncApi(editor);
   const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
   const snapshot = useEditorSelector(readMobileBlockActions, {
-    dependsOn: ['structure', 'selection', 'properties'],
+    dependsOn: ['document', 'selection', 'document'],
   });
   const installed = useEditorSelector(
     (current) => ({
@@ -673,7 +730,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
     (current) => {
       if (!hasPlugin(current, AuthoredReactPlugin)) return null;
       const view = authoredView(current);
-      const viewing = isEditorViewing(current);
+      const viewing = current.readOnly;
 
       return {
         available: !viewing && 'intent' in view,
@@ -681,7 +738,6 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
       };
     },
     {
-      dependsOn: ['authored', 'readOnly'],
       equalityFn: (a, b) =>
         a === b ||
         (a !== null &&
@@ -703,7 +759,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
   const lockedSuggest = Boolean(syncSuggestOnly && authoredState?.proposing);
 
   const setLocked = (locked: boolean) => {
-    if (!snapshot || editor.state.readOnly) return;
+    if (!snapshot || editor.readOnly) return;
 
     editor.update((tx) => {
       for (const key of snapshot.keys) {
@@ -739,7 +795,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             className="whitespace-nowrap"
             onSelect={() => {
               if (guard && !guard('ai')) return;
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               aiShow(editor);
             }}
@@ -757,13 +813,13 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             className="whitespace-nowrap"
             disabled={!snapshot.canDuplicate}
             onSelect={() => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
               const at = snapshot.selection;
 
               if (at) {
                 editor.update((tx) => {
-                  blocksDuplicate(tx, { at });
+                  duplicateBlocks(tx, at.keys);
                 });
               }
             }}
@@ -783,7 +839,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
           <DropdownMenuItem
             className="whitespace-nowrap"
             onSelect={() => {
-              insertBlockAfterElement(editor, snapshot.element);
+              insertBlockAfterElement(editor, snapshot.key);
               focusEditor(editor);
             }}
           >
@@ -794,9 +850,15 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             className="whitespace-nowrap"
             disabled={!snapshot.canRemove}
             onSelect={() => {
-              if (editor.state.readOnly) return;
+              if (editor.readOnly) return;
 
-              void cutClipboard(editor, { at: snapshot.keys });
+              const text = snapshot.keys
+                .map((key) => textOf(editor, key))
+                .join('\n');
+              void globalThis.navigator?.clipboard?.writeText(text);
+              editor.update((tx) => {
+                removeBlocks(tx, snapshot.keys);
+              });
             }}
           >
             <ScissorsIcon />
@@ -835,7 +897,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             <DropdownMenuItem
               className="whitespace-nowrap"
               onSelect={() => {
-                if (editor.state.readOnly) return;
+                if (editor.readOnly) return;
 
                 formattingClear(editor);
                 focusEditor(editor);
@@ -867,11 +929,11 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
             <DropdownMenuItem
               className="whitespace-nowrap"
               onSelect={() => {
-                if (editor.state.readOnly) return;
+                if (editor.readOnly) return;
 
                 editor.update((tx) => {
                   kbdToggle(tx);
-                  selectionCollapse(tx, { edge: 'end' });
+                  collapseToEnd(tx);
                 });
               }}
             >
@@ -885,7 +947,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
               <DropdownMenuItem
                 className="whitespace-nowrap"
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   scriptToggle(editor, 'sup');
                 }}
@@ -900,7 +962,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
               <DropdownMenuItem
                 className="whitespace-nowrap"
                 onSelect={() => {
-                  if (editor.state.readOnly) return;
+                  if (editor.readOnly) return;
 
                   scriptToggle(editor, 'sub');
                 }}
@@ -931,7 +993,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
                       className="size-8 justify-center rounded-md p-0 aria-checked:bg-foreground/10"
                       role="menuitemradio"
                       onSelect={() => {
-                        if (editor.state.readOnly) return;
+                        if (editor.readOnly) return;
                         if (active) textAlignClear(editor);
                         else textAlignSet(editor, item.value);
                       }}
@@ -993,28 +1055,45 @@ function MobileKeyboardToolbarButtons() {
   const scrollFades = useHorizontalScrollFades(scrollElement);
   const selectionState = useEditorSelector(
     (current) => {
-      const nodes = selectionNodeEntries(current);
+      const sel = selectionOf(current);
 
-      if (nodes.length > 0 && !hasTableCellSelection(current)) {
-        const first = nodes[0]?.[0];
-        const primaryKey = isElementNode(first) ? current.key(first) : null;
+      if (
+        sel?.kind === 'node' &&
+        sel.keys.length > 0 &&
+        !hasTableCellSelection(current) &&
+        !(
+          sel.keys.length > 1 &&
+          sel.keys.every((k) => {
+            const type = elementOf(current, k)?.node.type;
+            return (
+              type === 'td' ||
+              type === 'th' ||
+              type === 'tableCell' ||
+              type === 'tableHeaderCell' ||
+              type === 'table_cell' ||
+              type === 'table_header_cell'
+            );
+          })
+        )
+      ) {
+        const primaryKey = sel.keys[0] ?? null;
 
         return {
           hasBlock: primaryKey !== null,
           mode: 'node' as const,
           primaryKey,
-          selectionKey: nodes.map(([node]) => current.key(node)).join(','),
+          selectionKey: sel.keys.join(','),
         };
       }
 
-      const selection = selectionGet(current);
-      const primary = readPrimaryBlock(current);
-      const primaryKey = primary ? current.key(primary) : null;
+      const range = rangeOf(sel);
+      const primary = readPrimaryEntry(current);
+      const primaryKey = primary ? primary[1] : null;
 
       return {
         hasBlock: primaryKey !== null,
         mode:
-          selection && rangeIsExpanded(selection)
+          range && !isCollapsed(range)
             ? ('format' as const)
             : ('block' as const),
         primaryKey,
@@ -1036,52 +1115,60 @@ function MobileKeyboardToolbarButtons() {
     primaryKey,
     selectionKey,
   } = selectionState;
-  const blockControls = useEditorSelector(
+  const blockControlsMeta = useEditorSelector(
     (current) => {
       if (readOnly || !primaryKey || !selectionKey) {
         return {
-          canMoveDown: false,
-          canMoveUp: false,
+          hasNext: false,
+          hasPrev: false,
           isLocked: false,
+          keysSig: '',
         };
       }
 
-      const primary = readPrimaryBlock(current);
-
-      if (!primary) {
-        return {
-          canMoveDown: false,
-          canMoveUp: false,
-          isLocked: false,
-        };
-      }
-
-      const keys = transferNodes(current, { node: primary });
+      const keys = readMenuBlocks(current).map(([, key]) => key);
       const isLocked =
         keys.length > 0 &&
         hasPlugin(current, LockPlugin) &&
         containsLocked(current, keys);
+      const hasPrev =
+        !isLocked && siblingMoveTarget(current, keys, 'previous') !== null;
+      const hasNext =
+        !isLocked && siblingMoveTarget(current, keys, 'next') !== null;
 
       return {
-        canMoveDown:
-          !isLocked &&
-          keys.length > 0 &&
-          transferCheck(current, { nodes: keys, to: 'next' }).admitted,
-        canMoveUp:
-          !isLocked &&
-          keys.length > 0 &&
-          transferCheck(current, { nodes: keys, to: 'previous' }).admitted,
+        hasNext,
+        hasPrev,
         isLocked,
+        keysSig: keys.join(','),
       };
     },
     {
-      dependsOn: ['structure', 'properties'],
+      dependsOn: ['document', 'selection'],
       equalityFn: (a, b) =>
-        a.canMoveDown === b.canMoveDown &&
-        a.canMoveUp === b.canMoveUp &&
-        a.isLocked === b.isLocked,
+        a.isLocked === b.isLocked &&
+        a.keysSig === b.keysSig &&
+        a.hasPrev === b.hasPrev &&
+        a.hasNext === b.hasNext,
     }
   );
+  const blockControls = React.useMemo(() => {
+    if (readOnly || !blockControlsMeta.keysSig || blockControlsMeta.isLocked) {
+      return {
+        canMoveDown: false,
+        canMoveUp: false,
+        isLocked: blockControlsMeta.isLocked,
+      };
+    }
+    const keys = blockControlsMeta.keysSig.split(',') as NodeKey[];
+    return {
+      canMoveDown:
+        blockControlsMeta.hasNext && canMoveBlocks(editor, keys, 'next'),
+      canMoveUp:
+        blockControlsMeta.hasPrev && canMoveBlocks(editor, keys, 'previous'),
+      isLocked: false,
+    };
+  }, [blockControlsMeta, editor, readOnly]);
 
   if (readOnly) {
     return <CollaborationToolbarGroup />;
@@ -1146,7 +1233,7 @@ function MobileKeyboardToolbarButtons() {
 
                       if (at) {
                         editor.update((tx) => {
-                          blocksDuplicate(tx, { at });
+                          duplicateBlocks(tx, at.keys);
                         });
                       }
                     }}
@@ -1163,7 +1250,7 @@ function MobileKeyboardToolbarButtons() {
 
                       if (at) {
                         editor.update((tx) => {
-                          tx.run(RemoveNodes, { options: { at } });
+                          removeBlocks(tx, at.keys);
                         });
                       }
                     }}
@@ -1275,7 +1362,7 @@ function MobileKeyboardToolbarButtons() {
 
                       if (at) {
                         editor.update((tx) => {
-                          tx.run(RemoveNodes, { options: { at } });
+                          removeBlocks(tx, at.keys);
                         });
                       }
                     }}
@@ -1443,9 +1530,9 @@ function FloatingMoreToolbarButton({
   );
   const expanded = useEditorSelector(
     (current) => {
-      const selection = selectionGet(current);
+      const range = rangeOf(selectionOf(current));
 
-      return !!selection && rangeIsExpanded(selection);
+      return !!range && !isCollapsed(range);
     },
     { dependsOn: 'selection' }
   );
@@ -1475,17 +1562,23 @@ function FloatingMoreToolbarButton({
   const reactions = installed.comments && !syncReadOnly;
   const clear = formatShortcut(
     installed.formatting
-      ? pluginShortcuts(editor, FormattingPlugin).clear?.keys
+      ? pluginShortcuts(editor, FormattingPlugin).find(
+          (shortcut) => shortcut.name === 'clear'
+        )?.keys
       : undefined
   );
   const superscript = formatShortcut(
     installed.script
-      ? pluginShortcuts(editor, ScriptPlugin).superscript?.keys
+      ? pluginShortcuts(editor, ScriptPlugin).find(
+          (shortcut) => shortcut.name === 'superscript'
+        )?.keys
       : undefined
   );
   const subscript = formatShortcut(
     installed.script
-      ? pluginShortcuts(editor, ScriptPlugin).subscript?.keys
+      ? pluginShortcuts(editor, ScriptPlugin).find(
+          (shortcut) => shortcut.name === 'subscript'
+        )?.keys
       : undefined
   );
 
@@ -1502,18 +1595,14 @@ function FloatingMoreToolbarButton({
   const react = async (emoji: string) => {
     if (guard && !guard('comment')) return;
 
-    const range = selectionGet(editor);
-    if (
-      !range ||
-      !rangeIsExpanded(range) ||
-      !hasPlugin(editor, CommentsPlugin)
-    ) {
+    const range = rangeOf(selectionOf(editor));
+    if (!range || isCollapsed(range) || !hasPlugin(editor, CommentsPlugin)) {
       return;
     }
 
     const result = await commentsCreateThread(editor, {
       body: createCommentValue(emoji),
-      excerpt: textString(editor, range),
+      excerpt: textOf(editor, range),
       target: { range, type: 'range' },
     });
 
@@ -1553,7 +1642,7 @@ function FloatingMoreToolbarButton({
               aria-keyshortcuts={clear?.ariaKeyShortcuts}
               className="whitespace-nowrap"
               onSelect={() => {
-                if (editor.state.readOnly) return;
+                if (editor.readOnly) return;
 
                 formattingClear(editor);
                 focusEditor(editor);
@@ -1577,11 +1666,11 @@ function FloatingMoreToolbarButton({
               {installed.kbd && (
                 <DropdownMenuItem
                   onSelect={() => {
-                    if (editor.state.readOnly) return;
+                    if (editor.readOnly) return;
 
                     editor.update((tx) => {
                       kbdToggle(tx);
-                      selectionCollapse(tx, { edge: 'end' });
+                      collapseToEnd(tx);
                     });
                   }}
                 >
@@ -1596,7 +1685,7 @@ function FloatingMoreToolbarButton({
                     aria-keyshortcuts={superscript?.ariaKeyShortcuts}
                     className="whitespace-nowrap"
                     onSelect={() => {
-                      if (editor.state.readOnly) return;
+                      if (editor.readOnly) return;
 
                       scriptToggle(editor, 'sup');
                     }}
@@ -1612,7 +1701,7 @@ function FloatingMoreToolbarButton({
                     aria-keyshortcuts={subscript?.ariaKeyShortcuts}
                     className="whitespace-nowrap"
                     onSelect={() => {
-                      if (editor.state.readOnly) return;
+                      if (editor.readOnly) return;
 
                       scriptToggle(editor, 'sub');
                     }}
@@ -1647,7 +1736,7 @@ function FloatingMoreToolbarButton({
                       className="size-8 justify-center rounded-md p-0 aria-checked:bg-foreground/10"
                       role="menuitemradio"
                       onSelect={() => {
-                        if (editor.state.readOnly) return;
+                        if (editor.readOnly) return;
                         if (active) textAlignClear(editor);
                         else textAlignSet(editor, item.value);
                       }}
@@ -1740,13 +1829,7 @@ export function FloatingToolbarSlot() {
 
 export const FloatingToolbarPlugin = definePlugin({
   key: 'floatingToolbar',
-  build: () => [
-    provide(slotFacet, {
-      component: FloatingToolbarSlot,
-      name: 'caret',
-      pluginKey: 'floatingToolbar',
-    }),
-  ],
+  build: () => [slotView('afterEditable', FloatingToolbarSlot)],
 });
 
 export const FloatingToolbarKit = [FloatingToolbarPlugin] as const;

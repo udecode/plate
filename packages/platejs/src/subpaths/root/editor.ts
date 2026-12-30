@@ -1,27 +1,19 @@
-import type { CreateEditorOptions, Editor } from '../../core';
-import { createEditorInternal } from '../../core/editor-create';
-import { elementIdServices } from '../../core/element-ids';
-import { HistoryPlugin } from '../../history/history-plugin';
-
-export {
-  getEditorReadOnlyState,
-  getEditorRuntimeOwner,
-  getEditorViewingState,
-  setEditorReadOnly,
-  setEditorViewing,
-  subscribeEditorViewState,
-} from '../../core/editor-create';
+import {
+  createEditor as createCoreEditor,
+  type Editor,
+  type EditorOptions,
+} from '../../core';
+import { HistoryPlugin } from '../../history';
 
 const ROOT_DEFAULT_PLUGINS = [HistoryPlugin] as const;
 
 /**
  * Creates a headless Plate editor with always-rebasing undo (`HistoryPlugin`) enabled by default.
- * Install `HtmlPlugin` for HTML conversion and `SyncPlugin` for multiplayer synchronization.
+ * Bare editors keep the built-in paragraph fast path with no extra schema compilation.
  */
-export function createEditor(options?: CreateEditorOptions): Editor {
-  return createEditorInternal(options, {
-    assertAuthoring: true,
-    defaultPlugins: ROOT_DEFAULT_PLUGINS,
-    elementIdServices,
+export function createEditor(options?: EditorOptions): Editor {
+  return createCoreEditor({
+    ...options,
+    plugins: [...ROOT_DEFAULT_PLUGINS, ...(options?.plugins ?? [])],
   });
 }

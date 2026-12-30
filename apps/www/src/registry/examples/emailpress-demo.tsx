@@ -1,7 +1,7 @@
 'use client';
 
 import { EyeIcon, PenLineIcon } from 'lucide-react';
-import { CalloutPlugin, type EditorDocumentValue, valueGet } from 'platejs';
+import { CalloutPlugin, type DocumentJSON, valueOf } from 'platejs';
 import { GMAIL_CLIP_LIMIT_BYTES } from 'platejs/labs/emailpress';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
@@ -30,7 +30,7 @@ import { FootnoteKit } from '@/registry/components/editor/footnote';
 import { ListKit } from '@/registry/components/editor/list';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 
-const ISSUE: EditorDocumentValue = {
+const ISSUE: DocumentJSON = {
   children: [
     {
       children: [{ text: 'Night Trains Are Selling Out Again' }],
@@ -153,7 +153,7 @@ const ISSUE_LINKS = {
 };
 
 function GmailSizePill({ subject }: Readonly<{ subject: string }>) {
-  const doc = useEditorSelector((editor) => valueGet(editor), {
+  const doc = useEditorSelector((editor) => valueOf(editor), {
     dependsOn: 'document',
   });
   const { byteLength: bytes } = compileAcceptedEmailPressIssue(doc, {
@@ -178,7 +178,7 @@ function GmailSizePill({ subject }: Readonly<{ subject: string }>) {
 }
 
 function IssuePreview({ subject }: Readonly<{ subject: string }>) {
-  const doc = useEditorSelector((editor) => valueGet(editor), {
+  const doc = useEditorSelector((editor) => valueOf(editor), {
     dependsOn: 'document',
   });
 

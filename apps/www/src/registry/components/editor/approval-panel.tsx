@@ -11,12 +11,9 @@ import {
   ShieldIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import {
-  getEditableElement,
-  resolveDOMNode,
-  valueGet,
-  hasPlugin,
-} from 'platejs';
+import { hasPlugin, type NodeKey, span, valueOf } from 'platejs';
+import { AuthoredPlugin, authoredChanges } from 'platejs/authored';
+import { getEditableElement, resolveDOMNode } from 'platejs/dom';
 import {
   APPROVAL_HASH_VERSION,
   type ApprovalDocumentInput,
@@ -31,7 +28,7 @@ import {
   evaluateDocumentGovernance,
 } from 'platejs/labs/approvals';
 import { LockPlugin, lockNodes, unlockNodes } from 'platejs/lock';
-import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
+import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -183,28 +180,28 @@ export const APPROVAL_SECTION_FRAME_CLASS = [
   '[&_[data-approval-status][data-locked=true]]:px-0!',
   '[&_[data-approval-status][data-locked=true]]:me-0!',
   '[&_[data-approval-status][data-locked=true]:not([data-approval-indented])]:ms-0!',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:flex',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:flex-wrap',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:items-center',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:gap-x-2.5',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:gap-y-1.5',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:content-[attr(data-approval-label)]',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:inline-flex',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:items-center',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:rounded-full',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:py-0.5',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:ps-6',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:pe-2.5',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:font-sans',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:text-xs',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:leading-4',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:font-medium',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:tracking-normal',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:whitespace-nowrap',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:bg-no-repeat',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:bg-[length:12px_12px]',
-  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:bg-[position:8px_center]',
-  'rtl:[&_[data-approval-label]:not([data-editor-authored-change])]:after:bg-[position:right_8px_center]',
+  '[&_[data-approval-label]:not([data-suggestion])]:flex',
+  '[&_[data-approval-label]:not([data-suggestion])]:flex-wrap',
+  '[&_[data-approval-label]:not([data-suggestion])]:items-center',
+  '[&_[data-approval-label]:not([data-suggestion])]:gap-x-2.5',
+  '[&_[data-approval-label]:not([data-suggestion])]:gap-y-1.5',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:content-[attr(data-approval-label)]',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:inline-flex',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:items-center',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:rounded-full',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:py-0.5',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:ps-6',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:pe-2.5',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:font-sans',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:text-xs',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:leading-4',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:font-medium',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:tracking-normal',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:whitespace-nowrap',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:bg-no-repeat',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:bg-[length:12px_12px]',
+  '[&_[data-approval-label]:not([data-suggestion])]:after:bg-[position:8px_center]',
+  'rtl:[&_[data-approval-label]:not([data-suggestion])]:after:bg-[position:right_8px_center]',
   '[&_[data-approval-label][data-approval-status=pending]]:after:bg-amber-500/15',
   '[&_[data-approval-label][data-approval-status=pending]]:after:text-amber-700',
   'dark:[&_[data-approval-label][data-approval-status=pending]]:after:text-amber-300',
@@ -313,13 +310,18 @@ function useApprovalSectionFrames(report: DocumentGovernanceReport | null) {
       const next = new Set<HTMLElement>();
 
       if (editable) {
-        const { children } = valueGet(editor);
+        const { children } = valueOf(editor);
+        const topKeys: NodeKey[] = [];
+        for (const [key, at] of editor.doc.nodes(span(0, editor.doc.size()))) {
+          if (editor.doc.resolve(at).length === 0) topKeys.push(key);
+        }
 
         for (const [blockIndex, stamp] of stamps) {
           const node = children[blockIndex];
-          if (!node) continue;
+          const key = topKeys[blockIndex];
+          if (!node || !key) continue;
 
-          const el = resolveDOMNode(editor, node);
+          const el = resolveDOMNode(editor, key);
           if (!(el instanceof HTMLElement) || !editable.contains(el)) continue;
 
           const { indent } = node as { indent?: unknown };
@@ -423,7 +425,7 @@ export function ApprovalGovernancePanel({
   rules,
   state,
 }: ApprovalGovernancePanelProps) {
-  const editor = useModelEditor();
+  const editor = useEditor();
   const [meaning, setMeaning] =
     React.useState<ApprovalSignatureMeaning>('approved');
   const [verifyTtlMs, setVerifyTtlMs] = React.useState<number | null>(
@@ -436,7 +438,7 @@ export function ApprovalGovernancePanel({
   }>({ report: null, token: null });
   const evalSeqRef = React.useRef(0);
 
-  const documentValue = useEditorSelector((inner) => valueGet(inner), {
+  const documentValue = useEditorSelector((inner) => valueOf(inner), {
     dependsOn: 'document',
   });
 
@@ -484,6 +486,9 @@ export function ApprovalGovernancePanel({
       ...(documentValue.records ? { records: documentValue.records } : {}),
       ...(documentValue.roots ? { roots: documentValue.roots } : {}),
     };
+    const pendingChanges = hasPlugin(editor, AuthoredPlugin)
+      ? authoredChanges(editor)
+      : undefined;
 
     void evaluateDocumentGovernance({
       approvals: state.approvals,
@@ -497,6 +502,7 @@ export function ApprovalGovernancePanel({
       resolveActorPrincipals,
       rules,
       sectionEditors: state.sectionEditors,
+      ...(pendingChanges?.length ? { sectionOptions: { pendingChanges } } : {}),
       verifications: state.verifications,
     })
       .then((nextReport) => {
@@ -511,6 +517,7 @@ export function ApprovalGovernancePanel({
       });
   }, [
     documentValue,
+    editor,
     evalInputToken,
     nowMs,
     requireAllSectionsOwned,
@@ -537,7 +544,7 @@ export function ApprovalGovernancePanel({
       const idSet = new Set(blockIds);
 
       editor.update((tx) => {
-        const liveChildren = valueGet(editor).children;
+        const liveChildren = valueOf(editor).children;
         const targetIndices: number[] = [];
 
         if (idSet.size > 0) {
@@ -551,8 +558,15 @@ export function ApprovalGovernancePanel({
           targetIndices.push(...fallbackIndices);
         }
 
+        const topKeys: NodeKey[] = [];
+        for (const [key, at] of tx.state.doc.nodes(
+          span(0, tx.state.doc.size())
+        )) {
+          if (tx.state.doc.resolve(at).length === 0) topKeys.push(key);
+        }
+
         for (const index of targetIndices) {
-          const key = tx.key([index]);
+          const key = topKeys[index];
           if (!key) continue;
           if (lock) {
             lockNodes(tx, { at: key });

@@ -1,4 +1,4 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import type { TemplateMergeRow } from 'platejs/labs/template';
 
 import type { TemplateSourceExtraction } from '@/registry/components/editor/template';
@@ -9,7 +9,7 @@ export type TemplateSectorPreset = Readonly<{
   intakeData: Readonly<Record<string, unknown>>;
   label: string;
   mergeRows: readonly TemplateMergeRow[];
-  template: EditorDocumentValue;
+  template: DocumentJSON;
 }>;
 
 const field = (
@@ -47,7 +47,7 @@ const cell = (
   type: 'tableCell',
 });
 
-const SALES_PROPOSAL: EditorDocumentValue = {
+const SALES_PROPOSAL: DocumentJSON = {
   children: [
     {
       children: [
@@ -148,7 +148,7 @@ const SALES_PROPOSAL: EditorDocumentValue = {
   ],
 };
 
-const CLINICAL_SOAP: EditorDocumentValue = {
+const CLINICAL_SOAP: DocumentJSON = {
   children: [
     {
       children: [{ text: 'Outpatient SOAP Note: {{patient_name}}' }],
@@ -285,7 +285,7 @@ const CLINICAL_SOAP: EditorDocumentValue = {
   ],
 };
 
-const REAL_ESTATE_LEASE: EditorDocumentValue = {
+const REAL_ESTATE_LEASE: DocumentJSON = {
   children: [
     {
       children: [{ text: 'Residential Lease Agreement: {{unit_address}}' }],

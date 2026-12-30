@@ -49,9 +49,11 @@ Register `LiveMarkdownKit` with `ParagraphPlugin` and render `<LiveMarkdownModeT
 import {
   PlateView,
   EditorRoot,
-  ParagraphPlugin,
   useCreateEditor,
 } from 'platejs/react';
+import {
+  ParagraphPlugin,
+} from 'platejs';
 
 import {
   LiveMarkdownKit,
@@ -94,14 +96,16 @@ Mount `LiveMarkdownPlugin` from `platejs/markdown/react` directly on a bare `Edi
 
 ```tsx
 import { liveMarkdownSetMode } from 'platejs/markdown';
-import { LiveMarkdownPlugin } from 'platejs/markdown/react';
+import { LiveMarkdownPlugin } from 'platejs/markdown';
 import {
   PlateView,
   EditorRoot,
-  ParagraphPlugin,
   useCreateEditor,
   useViewStore,
 } from 'platejs/react';
+import {
+  ParagraphPlugin,
+} from 'platejs';
 
 export function BareLiveMarkdown() {
   const editor = useCreateEditor({
@@ -150,7 +154,7 @@ LiveMarkdownPlugin.configure({
 
 ### View scope and styling contract
 
-Mode lives in each view's `viewStore`. Calling `liveMarkdownSetMode(viewEditor, 'read')` switches only that view to read-only presentation (`setEditorViewing`) without affecting sibling views over the same document.
+Mode lives in each view's `viewStore`. Calling `liveMarkdownSetMode(viewEditor, 'read')` switches only that view to read-only presentation without affecting sibling views over the same document.
 
 `LiveMarkdownPlugin` emits neutral `data-live-markdown*` attributes with zero hardcoded colors:
 

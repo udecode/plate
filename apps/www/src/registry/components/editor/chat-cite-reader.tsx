@@ -2,14 +2,18 @@
 
 import { cn } from 'cn';
 import { QuoteIcon } from 'lucide-react';
-import { getEditableElement, nodesById, resolveDOMNode } from 'platejs';
+import { byId } from 'platejs';
 import {
   createPromptCiteSelector,
   PROMPT_CITE_MAX_TEXT_LENGTH,
   type PromptCite,
   type PromptCiteSource,
 } from 'platejs/ai/prompt';
-import { isComposingKeyEvent } from 'platejs/dom';
+import {
+  getEditableElement,
+  isComposingKeyEvent,
+  resolveDOMNode,
+} from 'platejs/dom';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -315,10 +319,10 @@ export function jumpToEditorBlockAnchor(
   let element: HTMLElement | null = null;
 
   if (target.blockId) {
-    const entry = nodesById(editor, target.blockId);
+    const key = byId(editor, target.blockId);
 
     try {
-      element = entry ? resolveDOMNode(editor, entry.key) : null;
+      element = key ? resolveDOMNode(editor, key) : null;
     } catch {
       element = null;
     }

@@ -1,7 +1,14 @@
 'use client';
 
 import { EyeIcon, PencilIcon, Undo2Icon } from 'lucide-react';
-import { nodesById, nodesSet, undo, uniqueHolder } from 'platejs';
+import {
+  byId,
+  type DocumentJSON,
+  historyOf,
+  isElementNode,
+  setProps,
+  span,
+} from 'platejs';
 import {
   type LiveBlockExplainerBinding,
   syncMermaidToBoardGraph,
@@ -335,7 +342,7 @@ export function ExplainerToolbar({
             size="xs"
             type="button"
             variant="ghost"
-            onClick={() => undo(editor)}
+            onClick={() => historyOf(editor)?.undo()}
           >
             <Undo2Icon className="size-3.5" />
             <span className="hidden sm:inline">Undo</span>
@@ -401,7 +408,9 @@ export function DataExplainerPanel({
   const setReader = onReaderChange ?? setLocalReader;
   const [browserUploads] = React.useState(createBrowserUploadKit);
   const editor = useCreateEditor({
-    initialValue: EXPLAINER_INITIAL_VALUE,
+    initialValue: structuredClone(
+      EXPLAINER_INITIAL_VALUE
+    ) as unknown as DocumentJSON,
     plugins: [
       ...EXPLAINER_BASE_PLUGINS,
       ...browserUploads.plugins,
@@ -429,39 +438,46 @@ export function DataExplainerPanel({
       { height: number; width: number; x: number; y: number }
     >();
 
-    editor.update({ history: 'skip' }, (tx) => {
-      const boardEntry = nodesById(tx, 'explainer-arch-board');
-      if (boardEntry) {
-        nodesSet(tx, { height: 344 }, { at: boardEntry.key });
-      }
-
-      INITIAL_BOARD_PLAN.nodes.forEach((node, index) => {
-        const y = 24 + index * 90;
-        placed.set(node.shapeId, {
-          height: nodeHeight,
-          width: nodeWidth,
-          x,
-          y,
-        });
-        const holder = uniqueHolder(tx, 'shapeId', node.shapeId);
-        if (holder) {
-          nodesSet(
-            tx,
-            { place: { x, y }, size: { height: nodeHeight, width: nodeWidth } },
-            { at: holder.key }
-          );
+    editor.update(
+      (tx) => {
+        const boardKey = byId(tx, 'explainer-arch-board');
+        if (boardKey) {
+          setProps(tx, boardKey, { height: 344 });
         }
-      });
+        const rootName = 'board:explainer-arch-board';
+        const shapeKeys = new Map<string, ReturnType<typeof byId>>();
+        for (const [key, , node] of tx.state.doc.nodes(
+          span(0, tx.state.doc.size(rootName), rootName)
+        )) {
+          if (isElementNode(node) && typeof node.shapeId === 'string') {
+            shapeKeys.set(node.shapeId, key);
+          }
+        }
 
-      for (const arrow of INITIAL_BOARD_PLAN.arrows) {
-        const from = placed.get(arrow.startShapeId);
-        const to = placed.get(arrow.endShapeId);
-        const holder = uniqueHolder(tx, 'shapeId', arrow.shapeId);
-        if (!from || !to || !holder) continue;
+        INITIAL_BOARD_PLAN.nodes.forEach((node, index) => {
+          const y = 24 + index * 90;
+          placed.set(node.shapeId, {
+            height: nodeHeight,
+            width: nodeWidth,
+            x,
+            y,
+          });
+          const shapeKey = shapeKeys.get(node.shapeId);
+          if (shapeKey) {
+            setProps(tx, shapeKey, {
+              place: { x, y },
+              size: { height: nodeHeight, width: nodeWidth },
+            });
+          }
+        });
 
-        nodesSet(
-          tx,
-          {
+        for (const arrow of INITIAL_BOARD_PLAN.arrows) {
+          const from = placed.get(arrow.startShapeId);
+          const to = placed.get(arrow.endShapeId);
+          const arrowKey = shapeKeys.get(arrow.shapeId);
+          if (!from || !to || !arrowKey) continue;
+
+          setProps(tx, arrowKey, {
             end: {
               anchor: [0.5, 0],
               shape: arrow.endShapeId,
@@ -474,11 +490,11 @@ export function DataExplainerPanel({
               x: from.x + from.width / 2,
               y: from.y + from.height,
             },
-          },
-          { at: holder.key }
-        );
-      }
-    });
+          });
+        }
+      },
+      { save: false }
+    );
   }, [editor]);
 
   return (

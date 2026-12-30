@@ -1,5 +1,5 @@
-import { isSafeObjectKey } from '../../core';
 import type { SensitivityLattice } from '../../lens/sensitivity';
+import { isSafeObjectKey } from '../value-utils.internal';
 import type {
   CreateWorkspaceQueryStoreOptions,
   FtsTokenizerSpec,

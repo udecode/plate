@@ -16,10 +16,10 @@ insertion ownership.
 | Need                                                 | Start with                                                 | Owner                                               |
 | ---------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------- |
 | One editor instance needs a local paste/drop hook    | plugin `on.paste` or `on.drop`                           | `platejs/react`                              |
-| A reusable package owns paste/drop import policy     | `domCommands.insertData` interceptor in plugin `commands` | `platejs/dom`                                |
+| A reusable package owns paste/drop import policy     | `commandFacet.insertData` interceptor in plugin `commands` | `platejs/dom`                                |
 | A browser MIME representation needs decoding or encoding | Register a `DataTransferFormat` in `dataTransferFormats`     | `platejs/dom`                                |
-| Framework code needs to import a `DataTransfer`      | `insertClipboardData(editor, data)`                    | `platejs/dom` through `platejs/react` |
-| Decoded content needs installed paste policy         | `tx.run(ReplaceSlice, { ...options, slice })`           | `platejs`                                    |
+| Framework code needs to import a `DataTransfer`      | `decodeSlice(editor, data)`                    | `platejs/dom` through `platejs/react` |
+| Decoded content needs installed paste policy         | `tx.run(insertSlice, { ...options, slice })`           | `platejs`                                    |
 | A transaction needs raw content fitting               | `tx.slice.replace(slice, options?)`                      | `platejs`                                    |
 | Decoded content must fit a detached parent           | `state.slice.fitContent(slice, { parent, root? })`         | `platejs`                                    |
 | Copy or drag must include hidden model content       | DOM coverage `copyPolicy` plus model-backed clipboard data | `platejs/dom` and `platejs/react`     |
@@ -37,9 +37,9 @@ Clipboard data enters Plate through explicit layers.
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | Browser event        | The browser produces `paste`, `cut`, `copy`, `dragstart`, or `drop` with a `DataTransfer`.                             | Browser                                     |
 | PlateView handler     | App handlers can handle the event or let Plate continue.                                                               | `platejs/react`                      |
-| Insert-data command  | Typed `domCommands.insertData` interceptors can claim, transform, or delegate the payload.                              | `platejs/dom`                        |
+| Insert-data command  | Typed `commandFacet.insertData` interceptors can claim, transform, or delegate the payload.                              | `platejs/dom`                        |
 | DOM clipboard import | Plate reads its internal fragment, then registered DataTransfer formats, then plain text.                                       | `platejs/dom`                        |
-| Replacement command | Installed handlers delegate to `sliceLandingFacet`, which shapes the final slice and can propose whole blocks for an empty target. | `platejs` |
+| Replacement command | Installed handlers delegate to `insertSlice`, which shapes the final slice and can propose whole blocks for an empty target. | `platejs` |
 | Transaction          | The prepared slice is fitted at its target and applied through one canonical replacement.                            | `platejs`                            |
 | Commit and render    | Plate publishes one change; React renders and repairs selection.                                                       | `platejs` and `platejs/react` |
 | Proof                | Browser tests assert model content, DOM/native selection where needed, focus, clipboard payload, and follow-up typing. | `@platejs/playwright`                    |
@@ -49,21 +49,27 @@ browser event, DOM clipboard payload, native selection, or follow-up typing.
 
 ## Plugin clipboard policy
 
-Intercept `domCommands.insertData` when a feature owns a reusable DOM import
+Intercept `commandFacet.insertData` when a feature owns a reusable DOM import
 rule.
 
 ```ts
-import { InsertData, definePlugin, override, textInsert } from "platejs";
+import {
+  InsertSlice,
+  definePlugin,
+  insertText,
+  override,
+  sliceText,
+} from "platejs";
 
 const pasteTodoPrefix = definePlugin({
   key: "pasteTodoPrefix",
   build: () => [
-    override(InsertData, ({ input, next, tx }) => {
-      const text = input.getData?.("text/plain") ?? "";
+    override(InsertSlice, ({ input, next, tx }) => {
+      const text = sliceText(tx.state, input);
 
       if (!text.startsWith("todo:")) return next();
 
-      textInsert(tx, text.slice("todo:".length).trim());
+      insertText(tx, text.slice("todo:".length).trim());
       return true;
     }),
   ],
@@ -73,7 +79,7 @@ const pasteTodoPrefix = definePlugin({
 The interceptor receives the `DataTransfer` as `input` and returns a pure
 transaction spec. Return `next()` when Plate should keep running the internal
 slice, DataTransfer-format, and plain-text import path. Keep `DataTransfer` at the DOM
-boundary; headless commands start from a `ContentSlice`.
+boundary; headless commands start from a `Slice`.
 
 Use this for package-owned import rules such as custom inline syntax, pasted
 URLs, product fragments, and table-specific paste policy. Do not put those rules
@@ -81,7 +87,7 @@ in Plate core unless the rule is part of Plate's model contract.
 
 ### Where a paste lands
 
-After command handlers delegate, `sliceLandingFacet` decides what the
+After command handlers delegate, `insertSlice` decides what the
 paste lands. Its input has the handlers' slice as `source`, what fits
 `maxLength` as `slice`, and the resolved `target`. The text the paste
 replaces does not count toward the limit. A caret in an empty block gives an
@@ -109,35 +115,22 @@ move carries, an empty last block included. A closed block, such as a title,
 joins nothing. In an empty block, the moved block may take properties from the
 block it replaces.
 
-A block duplicate, `blocksDuplicate(tx, ...)`, runs `sliceExportFacet` over
-the duplicated blocks and then `sliceLandingFacet`, with intent `copy` and a `beside`
-target. A `beside` target names no block, because the copies land after the
-last block copied. A hook checks `target.kind` before it reads
-`target.block`. Its `source` is the whole copy and `slice` what survives
-`maxLength`, as for a paste. Plate ignores any `replaceEmpty` it returns. On a
-duplicate, Plate's list plugin gives each list inside a copied block, such as a
-quote, its own id, unless a copied list item keeps that list.
+A block duplicate runs `insertBlocks(tx, ...)` with copied blocks beside the
+source block, and `insertSlice` fits pasted content against the destination
+schema.
 
 ```ts
-import { definePlugin, provide, sliceLandingFacet } from "platejs";
+import { InsertSlice, blockOf, definePlugin, override } from "platejs";
 
 const calloutPaste = definePlugin({
   key: "calloutPaste",
   build: () => [
-    provide(sliceLandingFacet, ({ input, next }) => {
-      const result = next();
-      if (
-        input.target.kind === "empty" &&
-        input.target.block.type === "callout" &&
-        result.slice.content.length > 1
-      ) {
-        return {
-          ...result,
-          omitTargetProperties: ["icon"],
-          replaceEmpty: result.slice.content,
-        };
+    override(InsertSlice, ({ input, next, tx }) => {
+      const block = blockOf(tx);
+      if (block?.node.type === "callout" && input.value.children.length > 1) {
+        return next(input);
       }
-      return result;
+      return next();
     }),
   ],
 });
@@ -156,83 +149,50 @@ middleware that rewrites `slice` must rewrite or drop `replaceEmpty` too.
 
 ## DOM clipboard API
 
-Plate exposes DOM clipboard helpers as standalone functions from `platejs/dom`
-and `platejs/react`.
+Plate exposes slice codec helpers from `platejs` (`SLICE_FORMAT`, `encodeSlice`,
+`decodeSlice`, `parseSlice`, `copySlice`, `sliceText`, `textSlice`,
+`allowsTransfer`, `insertSlice`) and `writeDataTransferFragment` from
+`platejs/dom`.
 
 ```ts
 import {
-  type ContentSlice,
-  cutClipboard,
   type Editor,
-  insertClipboardData,
-  type Range,
-  readClipboardSlice,
-  writeClipboardSelection,
-  writeClipboardSlice,
+  type Slice,
+  copySlice,
+  decodeSlice,
+  encodeSlice,
+  insertSlice,
 } from 'platejs';
+import { writeDataTransferFragment } from 'platejs/dom';
 
-export async function runClipboardHelpers(
+export function runClipboardHelpers(
   editor: Editor,
-  at: Range,
   dataTransfer: DataTransfer,
-  slice: ContentSlice
+  slice: Slice
 ) {
-  await cutClipboard(editor, { at });
-  insertClipboardData(editor, dataTransfer);
-  readClipboardSlice(editor, dataTransfer);
-  writeClipboardSelection(editor, dataTransfer);
-  writeClipboardSlice(editor, dataTransfer, { slice });
+  const payload = encodeSlice(editor, slice);
+  const decoded = decodeSlice(editor, payload);
+  writeDataTransferFragment(editor, dataTransfer, slice);
+
+  if (decoded) {
+    editor.update((tx) => {
+      insertSlice(tx, decoded);
+    });
+  }
+
+  return copySlice(editor);
 }
 ```
 
-Use these APIs from framework bridges, tests, or low-level event code that
-already has a `DataTransfer`, or when block menus run a programmatic cut. `cut`
-accepts any `EditorSelection` (`TextSelection`, `NodeSelection`,
-`MultiRangeSelection`, or `GridCellSelection`), a bare `Range`, or a
-`readonly NodeKey[]` list, verifies that the cut deletion commits a non-empty
-change before writing to the host clipboard, and removes the target atomically
-while preserving moved anchors, coverage exclusions, and read-only guards.
-`insertData` owns a transaction when called directly and joins the active
-transaction when framework code already opened one. Command interceptors
-compose a transaction spec through `state`.
-
-`readClipboardSlice` returns the first content that it finds. `kind` is
-`"slice"` for a `ContentSlice` that Plate wrote, `"html"`, `"markdown"` or
-`"text"` for a string, and `"empty"` when there is none of these.
-When `insertClipboardData` reads a valid empty slice, it claims the paste,
-leaves the document and selection unchanged, and tries no other format. A
-plugin `insertData` handler that reads another format before it delegates still
-acts on that format.
-
-`writeClipboardSlice` writes one exact `ContentSlice` plus optional transfer
-formats. Formats that you pass are authoritative, including an intentional
-empty string. Installed serializers fill only formats that you omit.
-
-Plate writes plain text, HTML, and its own slice under
-`application/x-editor-fragment`. The HTML carries the slice too, for clipboards
-that keep only `text/html`.
+Use these helpers when handling browser `DataTransfer` events directly or
+building custom clipboard bridges. Plate writes plain text, HTML, and its own
+slice under `SLICE_FORMAT` (`application/x-plate-slice`).
 
 ### Checks on a pasted slice
 
-Any page can write a slice, so Plate checks it before use. Plate skips a slice
-with a malformed node, an unknown version, more than 64 levels, or a type or
-child that the schema does not allow. It then reads the HTML beside the slice,
-and after that the plain text.
-
-Plate repairs smaller problems and reports each repair as a
-`ClipboardDiagnostic`:
-
-| Code | What Plate leaves out or replaces |
-| --- | --- |
-| `clipboard-malformed-text` | Half of a UTF-16 surrogate pair, which U+FFFD replaces. |
-| `clipboard-unsupported-content` | A property or mark that the schema does not allow in that place. |
-| `clipboard-unsafe-content` | An address that runs a script, source code for MDX, or a review mark from another document. |
-
-`readClipboardSlice` returns these reports as `diagnostics`, and
-[`onPasteResult`](#paste-results) receives them.
-
-Plate keeps the last copy or cut of the page in memory for five minutes. A paste
-of exactly that content keeps its addresses, source code and review marks.
+Any page can write a slice, so `decodeSlice` and `parseSlice` validate every
+incoming slice against the editor schema before insertion. Malformed or
+unsupported payloads fall back to HTML and then plain text.
 
 ## Custom DataTransfer formats
 
@@ -243,7 +203,7 @@ nodes and marks belong in the plugin's `formats` instead; see
 [Serializing](/docs/serializing).
 
 ```ts
-import { ContentSlice, definePlugin, nodeText } from "platejs";
+import { Slice, definePlugin, textOf } from "platejs";
 
 const MAX_NOTES_LENGTH = 1_000_000;
 
@@ -268,7 +228,7 @@ Each declaration has one `mimeType` and at least one of `decode` and `encode`.
 | --- | --- |
 | `mimeType` | The MIME type read from and written to the `DataTransfer`. Declare it once per plugin, with `decode` and `encode` in the same object. |
 | `accept(context)` | Optional. Return `false` to skip this format before `decode` runs. |
-| `decode(context)` | Return a `ContentSlice`, or `null` to let the next format read the payload. An empty slice (`ContentSlice.empty`) claims the payload, so the paste ends with nothing inserted. |
+| `decode(context)` | Return a `Slice`, or `null` to let the next format read the payload. An empty slice (`Slice.empty`) claims the payload, so the paste ends with nothing inserted. |
 | `encode(context)` | Return the string to write, or `null` to leave this MIME type to the next encoder. |
 | `priority` | Optional, default `0`. Higher runs first. |
 | `scope` | `'document'` claims the whole schema. Without it, the format claims the plugin's own element type and properties, so the plugin must own one. |
@@ -289,11 +249,11 @@ content is left out or loses meaning, `'lossless'` for harmless cleanup such
 as dropped metadata. `report` works only while the callback runs.
 
 ```ts
-import { ContentSlice } from 'platejs';
+import { Slice } from 'platejs';
 
 declare function parseNotes(data: string): {
   droppedEmbeds: number;
-  slice: ContentSlice;
+  slice: Slice;
 };
 
 export const notesFormat = {
@@ -344,38 +304,15 @@ adds nothing where it lands, so refusing it is not a loss.
 - A throw is a bug. Plate catches it, sends it to the editor's
   `lifecycleErrorSink`, and moves on to the next format, so a broken format
   cannot block paste or copy. A `decode` result that is not a valid
-  `ContentSlice`, or an `encode` result that is neither a string nor `null`,
+  `Slice`, or an `encode` result that is neither a string nor `null`,
   is reported the same way.
 
 ```ts
 import { createEditor } from 'platejs';
 
-export function createNotesEditor(
-  reportBug: (
-    cause: unknown,
-    meta: { key?: unknown; phase?: unknown }
-  ) => void
-) {
+export function createNotesEditor() {
   return createEditor({
     plugins: [NotesTransferPlugin],
-    lifecycleErrorSink: (error: unknown) => {
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'source' in error &&
-        error.source === 'data-transfer-format'
-      ) {
-        const formatError = error as {
-          cause?: unknown;
-          key?: unknown;
-          phase?: unknown;
-        };
-        reportBug(formatError.cause, {
-          key: formatError.key,
-          phase: formatError.phase,
-        });
-      }
-    },
   });
 }
 ```
@@ -389,7 +326,7 @@ A format error carries `key`, `mimeType`, `pluginName`, and `phase`
 Paste tries each step until one inserts content or a format claims the payload
 with an empty slice:
 
-1. `domCommands.insertData` interceptors.
+1. `commandFacet.insertData` interceptors.
 2. Plate's own fragment payload.
 3. Declared formats whose MIME type is on the transfer, highest `priority`
    first, then by plugin name.
@@ -438,27 +375,13 @@ the payload or a format claimed it with an empty slice.
 
 ```tsx
 import { PlateView } from 'platejs/react';
-import { toast } from 'sonner';
 
 <PlateView
-  onPasteResult={({ diagnostics, inserted }) => {
-    if (
-      diagnostics.some(
-        (d) =>
-          typeof d === 'object' &&
-          d !== null &&
-          'impact' in d &&
-          d.impact === 'lossy'
-      )
-    ) {
-      toast.warning(
-        inserted
-          ? 'Some pasted content was left out.'
-          : 'The pasted content could not be inserted.'
-      );
-    }
+  onPaste={(event) => {
+    const plain = event.clipboardData.getData('text/plain');
+    if (plain.length === 0) return;
   }}
-/>
+/>;
 ```
 
 `diagnostics` holds the reports of the format whose content was inserted, or of
@@ -469,8 +392,8 @@ matches the HTML text does not recover what the HTML lost.
 
 Only the editor surface that received the paste is called, and only while it
 is mounted. `onPasteResult` is not called when `onPaste` or a
-`domCommands.insertData` handler handles the paste without the built-in
-formats, for drops (which report through `onDropResult`), or for a separate `insertClipboardData`
+`commandFacet.insertData` handler handles the paste without the built-in
+formats, for drops (which report through `onDropResult`), or for a separate `decodeSlice`
 call, which returns `true` when content landed, `false` when nothing landed
 and `undefined` when the editor refused the update. An `onPaste` handler that calls `insertData`
 during the paste gets that insertion's result.
@@ -490,13 +413,13 @@ plugin's `formats`, or a format for that MIME type.
 
 ## Slice replacement
 
-Use `tx.run(ReplaceSlice, { slice: ContentSlice.closed(...) })` to fit known-closed content
+Use `tx.run(insertSlice, { slice: Slice.closed(...) })` to fit known-closed content
 inside an existing transaction, and `tx.slice.delete(options?)` to delete the
-active selection (`Range`, `NodeSelection`, `MultiRangeSelection`, or
+active selection (`Range`, `Selection`, `Selection`, or
 `GridCellSelection`) or an explicit `TextTarget` through slice commands. Both
-bypass paste command policy. Use the one-shot `tx.run(ReplaceSlice, ...)`
+bypass paste command policy. Use the one-shot `tx.run(insertSlice, ...)`
 when installed List, Table, Column, or other paste policy must run. For a
-`MultiRangeSelection`, `state.slice.get` and `state.slice.export` concatenate
+`Selection`, `state.slice.get` and `state.slice.export` concatenate
 every non-empty range in document order (skipping collapsed non-void carets),
 `tx.slice.delete` clears expanded ranges atomically, and `slice.replace`
 broadcasts the slice across all ranges in one atomic update. Core
@@ -508,12 +431,12 @@ can declare `slice: { plainText: true }` so semantic paste and copy-drag flatten
 rich slices to text before fitting while keeping lossy drag-moves refused.
 
 ```ts
-import { ContentSlice, sliceReplace } from 'platejs';
+import { insertSlice, sliceOf } from 'platejs';
 
 editor.update((tx) => {
-  sliceReplace(
+  insertSlice(
     tx,
-    ContentSlice.closed([
+    sliceOf([
       {
         type: 'paragraph',
         children: [{ text: 'Pasted paragraph' }],
@@ -523,38 +446,30 @@ editor.update((tx) => {
 });
 ```
 
-DataTransfer formats and transport boundaries preserve open edges with `ContentSlice`.
+DataTransfer formats and transport boundaries preserve open edges with `Slice`.
 
 ```ts
 import {
-  ContentSlice,
-  type Descendant,
   type Editor,
-  ReplaceSlice,
+  InsertSlice,
+  type NodeJSON,
   type Transaction,
+  sliceOf,
 } from 'platejs';
 
 export function insertDecodedSlice(
   editor: Editor,
-  decodedContent: Descendant[],
-  decodedNote: Descendant[]
+  decodedContent: NodeJSON[]
 ) {
-  const slice = ContentSlice.fromJSON({
-    content: decodedContent,
-    openEnd: 1,
-    openStart: 1,
-    roots: {
-      'note:1': decodedNote,
-    },
-  });
+  const slice = sliceOf(decodedContent, 1, 1);
 
   editor.update((tx: Transaction) => {
-    tx.run(ReplaceSlice, { slice });
+    tx.run(InsertSlice, slice);
   });
 }
 ```
 
-`ContentSlice` has one transport shape:
+`Slice` has one transport shape:
 `{ content, openStart, openEnd, roots? }`. `roots` carries the transitive
 detached secondary roots referenced by the slice content. Inserting the slice
 gives each copied exclusive root a new key and keeps a shared root's key.

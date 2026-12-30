@@ -25,7 +25,17 @@ import type {
   ReactLayoutIntrospector,
 } from '../../../pagination/flow-types';
 import type { PagedFlowIndex } from '../../../pagination/footnote-host';
-import type { ViewportRect } from '../../../react/primitives';
+
+export type ViewportRect = Readonly<{
+  bottom: number;
+  height: number;
+  left: number;
+  right: number;
+  top: number;
+  width: number;
+  x: number;
+  y: number;
+}>;
 
 export {
   type BlockFlowHints,
@@ -112,17 +122,15 @@ export type PaginationRenderPageProps = Readonly<{
 }>;
 
 /** Props passed to `renderFootnotes` for one page's footnote band above its footer. */
-export type PaginationRenderFootnotesProps = Readonly<{
-  footnotes: readonly PagePlacedFootnote[];
-  introspector: ReactLayoutIntrospector;
-  page: PageLayoutPage;
-  pageCount: number;
-  rect: PageRect;
-  section?: PageSectionSettings;
-  sectionIndex: number;
-  sectionPageIndex: number;
-  settings: PageSettings;
-}>;
+export type PaginationRenderFootnotesProps = Omit<
+  PaginationRenderPageProps,
+  'introspector' | 'pageIndex'
+> &
+  Readonly<{
+    footnotes: readonly PagePlacedFootnote[];
+    introspector: ReactLayoutIntrospector;
+    rect: PageRect;
+  }>;
 
 /** Props for `PaginationSurface`, rendering paged sheet containers around editor content. */
 export type PaginationSurfaceProps = Omit<

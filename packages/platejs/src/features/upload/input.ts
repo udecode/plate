@@ -1,54 +1,57 @@
-import { blockAt, nodeKey } from '../../core';
-import type { FileDropContext } from '../../dom/input/features';
+import { blockOf, type Editor, type NodeKey } from '../../core';
+import type { MountedHost as Mounted } from '../../core/mounted';
 
+export type FileDropSubmit = (
+  files: FileList | readonly File[],
+  options?: Readonly<{
+    after?: NodeKey;
+    before?: NodeKey;
+    replaceEmpty?: boolean;
+  }>
+) => boolean | undefined;
+
+const carriesFiles = (dataTransfer: DataTransfer | null | undefined): boolean =>
+  Boolean(dataTransfer && Array.from(dataTransfer.types).includes('Files'));
+
+/** Handles a native HTML5 file drop onto a mounted editor view. */
 export function handleDroppedFilesUpload(
-  ctx: FileDropContext,
-  rawEvent: Event,
+  editor: Editor,
+  mounted: Mounted,
   event: DragEvent,
-  coords: {
-    readonly clientX: number;
-    readonly clientY: number;
-    readonly target?: EventTarget | null;
-  },
-  droppedFiles: FileList
+  submit: FileDropSubmit
 ): boolean {
-  const submitFn = ctx.getUploadSubmitFn?.(ctx.editor);
-  if (!submitFn) return false;
-  // native-override: editor upload plugin consumes dropped files instead of browser navigating to dropped file
+  if (event.defaultPrevented || !carriesFiles(event.dataTransfer)) {
+    return false;
+  }
+  const files = event.dataTransfer?.files;
+  if (!files || files.length === 0) return false;
+  // native-override: consume dropped files instead of navigating the tab.
   event.preventDefault();
-  const doc = ctx.editable.ownerDocument;
-  const view = doc.defaultView;
-  const hintIdx = ctx.getActiveSelection()?.focus.path[0];
-  const targetNode =
-    view && coords.target instanceof view.Node
-      ? coords.target
-      : view && rawEvent.target instanceof view.Node
-        ? rawEvent.target
-        : null;
-  let blockEl = targetNode
-    ? (ctx.findEnclosingBlockEl?.(ctx.editable, targetNode, hintIdx) ?? null)
-    : null;
-  if (!blockEl) {
-    const fromPoint = doc.elementFromPoint?.(coords.clientX, coords.clientY);
-    if (fromPoint && ctx.inEditable(fromPoint)) {
-      blockEl =
-        ctx.findEnclosingBlockEl?.(ctx.editable, fromPoint, hintIdx) ?? null;
-    }
+  event.stopPropagation();
+
+  const hit = mounted.view.hit(event.clientX, event.clientY);
+  const block = hit ? blockOf(editor, hit) : null;
+  if (block) {
+    const isAfter = hit ? hit.pos >= (block.start + block.end) / 2 : true;
+    submit(
+      files,
+      isAfter ? { after: block.key, replaceEmpty: true } : { before: block.key }
+    );
+  } else {
+    submit(files, {});
   }
-  let submitOpts: Record<string, unknown> = {};
-  if (blockEl && typeof blockEl.__edBlockIdx === 'number') {
-    const targetBlock = blockAt(ctx.editor, blockEl.__edBlockIdx, ctx.root);
-    const blockKey = targetBlock
-      ? nodeKey(ctx.editor, targetBlock, ctx.root)
-      : null;
-    if (blockKey !== null) {
-      const rect = blockEl.getBoundingClientRect();
-      const isAfter = coords.clientY > rect.top + rect.height / 2;
-      submitOpts = isAfter
-        ? { after: blockKey, replaceEmpty: true }
-        : { before: blockKey };
-    }
+  return true;
+}
+
+/** Handles dragover for external files over a mounted editor view. */
+export function handleFileDragOver(event: DragEvent): boolean {
+  if (event.defaultPrevented || !carriesFiles(event.dataTransfer)) {
+    return false;
   }
-  submitFn(droppedFiles, submitOpts);
+  // native-override: allow drop and set copy cursor for files.
+  event.preventDefault();
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy';
+  }
   return true;
 }

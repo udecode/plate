@@ -1,11 +1,11 @@
 'use client';
 
 import {
-  type Descendant,
   FootnotePlugin,
   hasPlugin,
   isElementNode,
   isTextNode,
+  type NodeJSON,
   pluginElementType,
   PLUGINS,
 } from 'platejs';
@@ -25,7 +25,7 @@ export function GhostText() {
   return <GhostTextContent />;
 }
 
-function renderGhostLeaf(node: Descendant & { text: string }): React.ReactNode {
+function renderGhostLeaf(node: NodeJSON & { text: string }): React.ReactNode {
   const leaf = node as Readonly<Record<string, unknown>> & { text: string };
   let content: React.ReactNode = leaf.text;
 
@@ -67,7 +67,7 @@ function renderGhostLeaf(node: Descendant & { text: string }): React.ReactNode {
   return content;
 }
 
-function getGhostNodeBaseKey(node: Descendant): string {
+function getGhostNodeBaseKey(node: NodeJSON): string {
   if (isTextNode(node)) {
     return `t:${node.text}`;
   }
@@ -93,7 +93,7 @@ function getGhostNodeBaseKey(node: Descendant): string {
 }
 
 function renderGhostNodes(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   footnoteType = 'footnoteReference'
 ): React.ReactNode {
   const seen = new Map<string, number>();
@@ -113,7 +113,7 @@ function renderGhostNodes(
 }
 
 function renderGhostNode(
-  node: Descendant,
+  node: NodeJSON,
   footnoteType = 'footnoteReference'
 ): React.ReactNode {
   if (isTextNode(node)) {
@@ -210,7 +210,11 @@ function renderGhostNode(
 
 function GhostTextContent() {
   const editor = useOptionalEditor();
-  const suggestionNodes = usePluginStore(CopilotPlugin, 'suggestionNodes');
+  const suggestionNodes = usePluginStore(CopilotPlugin, (state) =>
+    Array.isArray(state.suggestionNodes)
+      ? (state.suggestionNodes as readonly NodeJSON[])
+      : []
+  );
 
   if (suggestionNodes.length === 0) return null;
   const footnoteType =

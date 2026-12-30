@@ -1,8 +1,8 @@
 import {
-  type Descendant,
   type ElementNode,
   isElementNode,
   isTextNode,
+  type NodeJSON as Descendant,
 } from '../../core';
 import {
   omittedPropDiag,
@@ -73,19 +73,20 @@ export const decodeListMarkdown = (
   const withProps = (
     block: ElementNode,
     props: Readonly<Record<string, unknown>>
-  ): ElementNode => ({
-    ...block,
-    ...Object.fromEntries(
-      Object.entries(props).filter(([k]) => {
-        if (fits(k, block.type)) return true;
-        reportOnce(`${k}:${block.type}`, {
-          key: k,
-          message: `List Markdown omitted property "${k}" on "${block.type}": the schema does not allow it.`,
-        });
-        return false;
-      })
-    ),
-  });
+  ): ElementNode =>
+    ({
+      ...block,
+      ...Object.fromEntries(
+        Object.entries(props).filter(([k]) => {
+          if (fits(k, block.type)) return true;
+          reportOnce(`${k}:${block.type}`, {
+            key: k,
+            message: `List Markdown omitted property "${k}" on "${block.type}": the schema does not allow it.`,
+          });
+          return false;
+        })
+      ),
+    }) as ElementNode;
   const toItem = (
     block: ElementNode,
     indent: number,

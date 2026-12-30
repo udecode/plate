@@ -9,8 +9,8 @@ import {
   type ElementNode,
   isElementNode,
   type NodeKey,
-  nodeText,
 } from '../../core';
+import { collectNodeText } from '../boardGeometry.internal';
 import type { BoardIndex, BoardShapeLayout } from '../boardIndex.internal';
 import { boardTypesOf } from '../boardTypes.internal';
 import type { BoardCorner } from '../lib/boardBounds.internal';
@@ -285,7 +285,7 @@ const textOf = (
   }
 
   const text = node.children
-    .map((child) => nodeText(child))
+    .map((child) => collectNodeText(child))
     .filter(Boolean)
     .join(' ');
 

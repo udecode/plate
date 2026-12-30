@@ -1,6 +1,5 @@
 import * as C from '../core';
 import { getOrInit, isObj, isString } from '../core/plugin-utils';
-import { compileBorderSchema } from '../core/validate-border';
 import { startingPluginState } from '../interchange/plugin-state';
 import { LIST_MARKER, type ListMarkerReader } from './engine/list';
 import {
@@ -56,7 +55,7 @@ export interface HtmlCodecs {
   readonly known: ReadonlySet<string>;
   readonly linkSchemes?: readonly string[];
   readonly marks: readonly HtmlCodec[];
-  readonly options: C.CompiledPlugins['pluginOptions'];
+  readonly options: C.CompiledPlugins['options'];
   readonly otherTags: TagReaders;
   readonly properties: readonly HtmlCodec[];
   readonly readMarker?: ListMarkerReader;
@@ -76,10 +75,9 @@ const READ_KEYS =
   );
 const NO_ATTRS = { css: () => ({}), get: () => null };
 const compiledPlugins = new WeakMap<readonly C.Plugin[], C.CompiledPlugins>();
-const compiledSchemas = new WeakMap<C.CompiledPlugins, C.CompiledSchema>();
 const resolved = new WeakMap<
   C.CompiledPlugins,
-  Map<C.CompiledSchema | null, HtmlCodecs>
+  Map<C.EditorSchema | null, HtmlCodecs>
 >();
 
 export const resolveCompiledPlugins = (
@@ -87,7 +85,7 @@ export const resolveCompiledPlugins = (
 ): C.CompiledPlugins | undefined =>
   isObj(plugins) &&
   typeof plugins.getFacet === 'function' &&
-  plugins.pluginKeys instanceof Set
+  plugins.keys instanceof Set
     ? (plugins as unknown as C.CompiledPlugins)
     : Array.isArray(plugins) && plugins.length
       ? getOrInit(compiledPlugins, plugins as readonly C.Plugin[], () =>
@@ -139,11 +137,12 @@ const indexReaders = (all: readonly HtmlCodec[]) => {
 
 const readCodecs = (
   plugins: C.CompiledPlugins,
-  schema: C.CompiledSchema | null
+  schema: C.EditorSchema | null
 ): HtmlCodecs => {
+  const effectiveSchema = schema ?? plugins.getFacet(C.schemaFacet);
   const [known, marks, nodes, properties, typeOf] = [
-    new Set<string>(plugins.pluginKeys),
-    new Set<string>(),
+    new Set<string>(plugins.keys),
+    new Set<string>(effectiveSchema.marks.keys()),
     new Map<string, NodeSpec>(),
     new Map<string, string[]>(),
     new Map<string, string>(),
@@ -153,48 +152,21 @@ const readCodecs = (
     if (isObj(spec)) nodes.set(type, spec);
     if (pk) typeOf.set(pk, type);
   };
-  for (const own of plugins.getFacet(C.schemaFacet)) {
-    const pk = 'pluginKey' in own ? own.pluginKey : undefined;
-    if (own.kind === 'mark') marks.add(own.key);
-    else if (own.kind === 'property') {
-      getOrInit(properties, pk ?? own.key, () => []).push(own.key);
-    } else if (own.kind === 'node') {
-      const { def, node, type } = own as unknown as {
-        def?: Record<string, unknown>;
-        node?: Record<string, unknown>;
-        type?: string;
-      };
-      const spec = node ?? def;
-      const name = isString(spec?.type) ? spec.type : type;
-      if (name) addNode(name, spec, pk);
-    } else if (own.kind === 'raw' && isObj(own.schema)) {
-      const { element, elements, mark, properties: raw } = own.schema;
-      if (mark !== undefined && pk) marks.add(pk);
-      if (pk && isObj(raw)) properties.set(pk, Object.keys(raw));
-      if (isObj(element)) {
-        const n = isString(element.type) ? element.type : pk;
-        if (n) addNode(n, element, pk);
-      }
-      if (isObj(elements)) {
-        for (const [t, s] of Object.entries(elements)) addNode(t, s);
+  for (const [type, spec] of effectiveSchema.nodes) {
+    addNode(type, spec, spec.pluginKey);
+  }
+  for (const [propKey] of effectiveSchema.properties) {
+    getOrInit(properties, propKey, () => []).push(propKey);
+  }
+  const htmlFormats = plugins.getFacet(C.formatFacet).get('html');
+  const entries: Array<{ codec: unknown; isMark?: boolean; key: string }> = [];
+  if (htmlFormats) {
+    for (const [key, list] of htmlFormats) {
+      for (const entry of list) {
+        entries.push({ codec: entry.rule, isMark: entry.isMark, key });
       }
     }
   }
-  for (const [type, spec] of schema?.nodes ?? []) addNode(type, spec);
-  const provided = plugins.facetValues.get(C.formatFacet) as
-    | ReadonlyArray<{
-        codec: unknown;
-        format: string;
-        isMark?: boolean;
-        key: string;
-      }>
-    | undefined;
-  const entries =
-    provided?.filter((e) => e.format === 'html') ??
-    Array.from(
-      plugins.getFacet(C.formatFacet).get('html') ?? [],
-      ([key, codec]) => ({ codec: codec as unknown, isMark: undefined, key })
-    );
   const all: HtmlCodec[] = [];
   for (const { codec, isMark, key } of entries) {
     if (key === 'html') continue;
@@ -230,7 +202,9 @@ const readCodecs = (
           !isVoid,
         isInline,
         isMarkableVoid: Boolean(
-          node?.void === 'markable-inline' || node?.markableVoid
+          node?.void === 'markable-inline' ||
+          node?.markableVoid ||
+          (isInline && isVoid)
         ),
         isVoid,
         key:
@@ -287,7 +261,7 @@ const readCodecs = (
       (known.has('tableRow') || known.has('table')) && !known.has('tr'),
     hasTableTypes:
       (known.has('tableCell') || known.has('table')) && !known.has('td'),
-    imageType: schema?.nodes.has('img')
+    imageType: effectiveSchema.nodes.has('img')
       ? 'img'
       : known.has('image')
         ? 'image'
@@ -300,7 +274,7 @@ const readCodecs = (
     known,
     linkSchemes: schemesOf(startingPluginState(plugins, 'link')),
     marks: all.filter((c) => c.kind === 'mark' && c.encode),
-    options: plugins.pluginOptions,
+    options: plugins.options,
     otherTags,
     properties: all.filter((c) => c.kind === 'property' && c.encode),
     readMarker: fnOf<ListMarkerReader>(marker?.value),
@@ -317,31 +291,20 @@ type CodecOwner = Readonly<{
   schema?: unknown;
 }>;
 const pluginsOf = ({ compiledPlugins: own, editor }: CodecOwner) =>
-  own ?? editor?.state.plugins;
+  own ?? editor?.plugins;
 const givenSchemaOf = ({
   editor,
   schema,
-}: CodecOwner): C.CompiledSchema | null =>
+}: CodecOwner): C.EditorSchema | null =>
   isObj(schema) && schema.nodes instanceof Map
-    ? (schema as unknown as C.CompiledSchema)
-    : (editor?.state.schema ?? null);
+    ? (schema as unknown as C.EditorSchema)
+    : editor
+      ? C.facet(editor, C.schemaFacet)
+      : null;
 
-export const resolveSchema = (owner: CodecOwner): C.CompiledSchema | null => {
+export const resolveSchema = (owner: CodecOwner): C.EditorSchema | null => {
   const [plugins, given] = [pluginsOf(owner), givenSchemaOf(owner)];
-  return given || !plugins
-    ? given
-    : getOrInit(
-        compiledSchemas,
-        plugins,
-        () =>
-          compileBorderSchema(
-            plugins.getFacet(C.schemaFacet),
-            undefined,
-            plugins.pluginKeys,
-            plugins.pluginOptions,
-            plugins.pluginDefs
-          ).schema
-      );
+  return given ?? plugins?.getFacet(C.schemaFacet) ?? null;
 };
 
 export const resolveCodecs = (owner: CodecOwner): HtmlCodecs | null => {

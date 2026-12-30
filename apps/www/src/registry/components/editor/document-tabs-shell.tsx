@@ -1,6 +1,6 @@
 'use no memo';
 
-import { createView, type Editor, valueGet } from 'platejs';
+import { type Editor, valueOf } from 'platejs';
 import {
   extractDocumentTabs,
   formatTabUrl,
@@ -25,7 +25,7 @@ export function DocumentTabsStatic({
   className?: string;
   editor: Editor;
 }>) {
-  const extracted = extractDocumentTabs(valueGet(editor));
+  const extracted = extractDocumentTabs(valueOf(editor));
   const selected =
     (activeTabId ? extracted.byId.get(activeTabId) : undefined) ??
     extracted.flat[0];
@@ -34,10 +34,10 @@ export function DocumentTabsStatic({
     return null;
   }
 
-  const rootView =
+  const rootDocument =
     selected.rootKey === 'main'
-      ? editor
-      : createView(editor, { root: selected.rootKey });
+      ? undefined
+      : valueOf(editor).roots?.[selected.rootKey];
 
   return (
     <div
@@ -78,7 +78,8 @@ export function DocumentTabsStatic({
       >
         <EditorStatic
           className="break-words whitespace-break-spaces"
-          editor={rootView}
+          document={rootDocument}
+          editor={editor}
         />
       </div>
     </div>

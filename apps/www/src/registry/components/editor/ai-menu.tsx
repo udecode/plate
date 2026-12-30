@@ -3,24 +3,25 @@
 import { cn } from 'cn';
 import { ArrowUpIcon, SquareIcon, X } from 'lucide-react';
 import {
-  type Descendant,
-  focusEditor,
-  getEditableElement,
   getPluginStore,
   hasPlugin,
-  nodeText,
-  rangeIsExpanded,
-  selectionGet,
-  selectionNodeEntries,
+  isCollapsed,
+  isElementNode,
+  type NodeJSON,
+  rangeOf,
+  selectionOf,
 } from 'platejs';
 import { AIPlugin, aiSetError } from 'platejs/ai/react';
-import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
+import {
+  focusEditor,
+  getEditableElement,
+  isComposingKeyEvent,
+  isHotkey,
+} from 'platejs/dom';
 import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useFocusedLast,
-  useIsomorphicLayoutEffect,
   usePluginStore,
 } from 'platejs/react';
 import { TablePlugin, tableSelection } from 'platejs/table';
@@ -84,6 +85,12 @@ import {
   type InlineAIIntent,
 } from '@/registry/components/editor/use-chat';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
 export { AIChatEditor, AILoadingBar, AIMenuHost };
 
 export function AIMenu() {
@@ -101,7 +108,6 @@ export function AIMenu() {
   );
   const error = usePluginStore(AIPlugin, 'error');
   const readOnly = useEditorReadOnly();
-  const isFocusedLast = useFocusedLast();
   const [input, setInput] = React.useState('');
   const [value, setValue] = React.useState<string | null>(null);
   const [subMenu, setSubMenu] = React.useState<AISubMenu | null>(null);
@@ -121,19 +127,24 @@ export function AIMenu() {
     setConfirmDismissOpen(false);
   }
   const isSelecting = useEditorSelector((current) => {
-    const selection = selectionGet(current);
+    const selection = selectionOf(current);
+    const range = rangeOf(selection);
     const hasTableCells =
       hasPlugin(current, TablePlugin) &&
       (tableSelection(current)?.cells?.length ?? 0) > 0;
 
     return (
-      (!!selection && rangeIsExpanded(selection)) ||
-      selectionNodeEntries(current).length > 0 ||
+      (!!range && !isCollapsed(range)) ||
+      (selection?.kind === 'node' && selection.keys.length > 0) ||
       hasTableCells
     );
   });
 
-  const { anchorElement, anchorNode } = useInlineAIMenuAnchor({
+  const {
+    anchorElement,
+    anchorKey: resolvedAnchorKey,
+    anchorNode,
+  } = useInlineAIMenuAnchor({
     anchorKey,
     changeId,
     editor,
@@ -145,6 +156,7 @@ export function AIMenu() {
 
   const allowPresetHighlightRef = React.useRef(true);
   const lastMatchedValueRef = React.useRef<string | null>(null);
+  const ignoreNextEscapeCloseRef = React.useRef(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const statusStopRef = React.useRef<HTMLButtonElement>(null);
   const inlineCardRef = React.useRef<HTMLDivElement>(null);
@@ -152,13 +164,12 @@ export function AIMenu() {
   const inlineHost =
     storeOpen &&
     anchorNode &&
-    menuHost?.key === (editor.key(anchorNode) ?? null) &&
+    menuHost?.key === resolvedAnchorKey &&
     menuHost.element.isConnected
       ? menuHost.element
       : null;
-  const inlineOpen = !!inlineHost && isFocusedLast;
-  const floatingOpen =
-    !inlineHost && !!anchorElement && storeOpen && isFocusedLast;
+  const inlineOpen = !!inlineHost;
+  const floatingOpen = !inlineHost && !!anchorElement && storeOpen;
   const promptVisible = !!chat && !busy && (inlineOpen || floatingOpen);
   const statusVisible =
     !!chat &&
@@ -304,7 +315,7 @@ export function AIMenu() {
     const excerpt = readAISelectionExcerpt(editor);
     const draft = getPluginStore(editor, AIPlugin).get(
       'draftNodes'
-    ) as readonly Descendant[];
+    ) as readonly NodeJSON[];
 
     handoff({
       ...(draft.length > 0
@@ -616,9 +627,25 @@ export function AIMenu() {
         isInside={(target) =>
           isInsideAIMenuSurface(target, inlineHost, anchorElement.ownerDocument)
         }
-        open={storeOpen && isFocusedLast}
+        open={storeOpen}
         onOpenChange={(next) => {
+          if (!next && ignoreNextEscapeCloseRef.current) {
+            ignoreNextEscapeCloseRef.current = false;
+            return;
+          }
           if (!next && !pendingEditorClickCloseRef.current) {
+            const doc = anchorElement.ownerDocument;
+            const active = doc.activeElement;
+            const ownerEditable = getEditableElement(editor);
+            const focusMovedOutside =
+              Boolean(active) &&
+              active !== doc.body &&
+              active !== doc.documentElement &&
+              !ownerEditable?.contains(active) &&
+              !isInsideAIMenuSurface(active, inlineHost, doc);
+            if (needsDiscardConfirm && focusMovedOutside) {
+              return;
+            }
             requestDismiss();
           }
         }}
@@ -632,6 +659,19 @@ export function AIMenu() {
           data-editor-ai-surface=""
           data-editor-keep-selection-visible=""
           onEscapeKeyDown={(event) => {
+            const doc = anchorElement.ownerDocument;
+            const ElementCtor = doc.defaultView?.Element ?? Element;
+            const target =
+              event.target instanceof ElementCtor ? event.target : null;
+            const ownerEditable = getEditableElement(editor);
+            const isDocTarget =
+              !target || target === doc.body || target === doc.documentElement;
+            const inEditor = Boolean(target && ownerEditable?.contains(target));
+            const inSurface = isInsideAIMenuSurface(target, inlineHost, doc);
+            if (!isDocTarget && !inEditor && !inSurface) {
+              ignoreNextEscapeCloseRef.current = true;
+              return;
+            }
             event.preventDefault();
             dismissInlineAI(editor);
           }}

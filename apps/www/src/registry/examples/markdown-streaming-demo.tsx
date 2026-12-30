@@ -1,9 +1,13 @@
 'use client';
 import { cn } from 'cn';
 import { ArrowDownIcon, Code2Icon, PauseIcon, PlayIcon } from 'lucide-react';
-import { FootnotePlugin as CoreFootnotePlugin } from 'platejs';
+import {
+  createEditor,
+  FootnotePlugin as CoreFootnotePlugin,
+  FootnotePlugin,
+} from 'platejs';
 import { markdownStream } from 'platejs/markdown';
-import { EditorRoot, FootnotePlugin, useCreateEditor } from 'platejs/react';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -79,11 +83,20 @@ const pill =
 
 export default function MarkdownStreamingDemo() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const initialValue = useMemo(() => {
+    const seed = createEditor({ plugins: PreviewKit });
+    let doc: ReturnType<typeof initialBrief>;
+    try {
+      doc = initialBrief(markdownStream(seed));
+    } finally {
+      seed.destroy();
+    }
+    return doc;
+  }, []);
   const editor = useCreateEditor(
     {
       plugins: PreviewKit,
-      initialValue: ({ editor: created }) =>
-        initialBrief(markdownStream(created)),
+      initialValue,
     },
     []
   );

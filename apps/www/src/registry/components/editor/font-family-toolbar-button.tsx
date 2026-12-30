@@ -3,28 +3,23 @@
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
 import {
-  isTextNode,
-  pathEquals,
-  rangeEdges,
-  rangeIsExpanded,
-  selectionRoot,
-  focusEditor,
-  getEditableElement,
-  nodesEntries,
-  selectionGet,
+  fontFamilyClear,
+  FontFamilyPlugin,
+  fontFamilySet,
+  fontFamilyValue,
   hasPlugin,
+  isCollapsed,
+  rangeOf,
+  runsIn,
+  selectionOf,
 } from 'platejs';
+import { focusEditor, getEditableElement } from 'platejs/dom';
 import {
   type Editor,
-  FontFamilyPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useModelEditor,
   useOptionalEditor,
-  fontFamilyClear,
-  fontFamilySet,
-  fontFamilyValue,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -256,7 +251,7 @@ function MountedFontFamilyToolbarButton({
   tooltip = 'Font',
 }: React.ComponentProps<typeof FontFamilyToolbarButton>) {
   const editor = useEditor();
-  const modelEditor = useModelEditor();
+  const modelEditor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
   const sharedRecentFonts = useRecentFonts(modelEditor);
@@ -269,37 +264,26 @@ function MountedFontFamilyToolbarButton({
         return { mixed: false, value: '' };
       }
 
-      const selection = selectionGet(current);
+      const selection = selectionOf(current);
+      const range = rangeOf(selection);
 
-      if (!selection || !rangeIsExpanded(selection)) {
+      if (!range || isCollapsed(range)) {
         return { mixed: false, value: fontFamilyValue(current)?.trim() ?? '' };
       }
 
-      const [start, end] = rangeEdges(selection);
-      const crossesTexts = !pathEquals(start.path, end.path);
       const seen: string[] = [];
       let scanned = 0;
 
-      for (const [text, path] of nodesEntries(current, {
-        at: selection,
-        match: isTextNode,
-        root: selectionRoot(selection),
-      })) {
+      for (const run of runsIn(current.doc, range)) {
         if (scanned >= MAX_SCANNED_TEXTS) break;
         scanned += 1;
 
-        if (
-          crossesTexts &&
-          ((pathEquals(path, start.path) &&
-            start.offset === text.text.length) ||
-            (pathEquals(path, end.path) && end.offset === 0))
-        ) {
-          continue;
-        }
-        if (text.text.length === 0) continue;
+        if (run.text.length === 0) continue;
 
         const next =
-          typeof text.fontFamily === 'string' ? text.fontFamily.trim() : '';
+          typeof run.marks.fontFamily === 'string'
+            ? run.marks.fontFamily.trim()
+            : '';
 
         if (
           !seen.some((existing) =>
@@ -316,7 +300,7 @@ function MountedFontFamilyToolbarButton({
       return { mixed: false, value: seen[0] ?? '' };
     },
     {
-      dependsOn: ['document', 'selection', 'marks'],
+      dependsOn: ['document', 'selection'],
       equalityFn: (left, right) =>
         left.mixed === right.mixed && left.value === right.value,
     }
@@ -346,9 +330,9 @@ function MountedFontFamilyToolbarButton({
 
   const applyFont = (value: string | null) => {
     if (
-      editor.state.readOnly ||
+      editor.readOnly ||
       !hasPlugin(editor, FontFamilyPlugin) ||
-      !selectionGet(editor)
+      !selectionOf(editor)
     ) {
       return;
     }
@@ -395,7 +379,7 @@ function MountedFontFamilyToolbarButton({
         data-slot="font-family-menu"
         onFinalFocus={(event) => {
           event.preventDefault();
-          if (!editor.state.readOnly && getEditableElement(editor)) {
+          if (!editor.readOnly && getEditableElement(editor)) {
             focusEditor(editor);
           }
         }}

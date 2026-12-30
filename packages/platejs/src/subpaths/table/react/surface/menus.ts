@@ -1,15 +1,13 @@
 import { useCallback, useMemo } from 'react';
 
 import {
-  cloneValue,
   type Editor,
-  getPlainText,
+  elementOf,
   isElementNode,
-  getEditableElement,
-  nodeKey,
-  nodesInsert,
-  nodesReplaceChildren,
-  nodesSet,
+  type NodeJSON,
+  replace,
+  select,
+  setProps,
 } from '../../../../core';
 import {
   createEmptyCell,
@@ -24,10 +22,12 @@ import {
   tableRemoveRow,
 } from '../../../../features/table';
 import {
-  buildGridSelection,
-  clearNativeSelectionPreservingFocus,
-  getRowEntriesFromMap,
+  getGridColumnSlots,
+  getGridRowSlots,
+  getTableRowKeys,
   isRtlDomElement,
+  keyOfElement,
+  preserveTableEditorFocus,
 } from '../dom-utils';
 import type {
   ResolvedTableLocation,
@@ -41,7 +41,6 @@ import { setDismissedTableToolbar } from '../use-toolbar';
 import type { SurfaceRefs, TableSurfaceContext } from './context';
 import {
   canMoveTableColumn,
-  getColumnEntriesFromMap,
   getContentTableRowsDom,
   getElementTransformScale,
   getTableAxisAnchor,
@@ -62,6 +61,23 @@ export interface SurfaceMenus {
   readonly openRowMenu: (target: HTMLElement) => void;
   readonly rowActions: TableRowMenuActions;
   readonly rowMenu: TableRowMenuState | null;
+}
+
+function cloneNode<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => cloneNode(item)) as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = cloneNode(v);
+    return out as T;
+  }
+  return value;
+}
+
+function plainTextOf(node: NodeJSON): string {
+  if (!isElementNode(node)) return node.text;
+  let out = '';
+  for (const child of node.children) out += plainTextOf(child);
+  return out;
 }
 
 function buildTableColumnMenuActions(params: {
@@ -91,29 +107,25 @@ function buildTableColumnMenuActions(params: {
     clearContents: () =>
       withLoc((ed, loc) => {
         const colIdx = activeColIndex;
-        ed.tx((tx) => {
-          for (let r = 0; r < loc.element.children.length; r += 1) {
-            const row = loc.element.children[r];
-            if (!isElementNode(row) || colIdx >= row.children.length) {
-              continue;
-            }
-            nodesReplaceChildren(tx, [], {
-              at: [...loc.tablePath, r],
-              count: 1,
-              index: colIdx,
-            });
-            nodesInsert(
-              tx,
-              [createEmptyCell('', row.type === 'tr' ? 'td' : 'tableCell')],
-              { at: [...loc.tablePath, r, colIdx] }
-            );
+        ed.update((tx) => {
+          const slots = getGridColumnSlots(tx, loc.tableKey, colIdx);
+          for (let i = slots.length - 1; i >= 0; i -= 1) {
+            const block = elementOf(tx, slots[i].key);
+            if (!block) continue;
+            const cellType =
+              block.node.type === 'td' || block.node.type === 'th'
+                ? 'td'
+                : 'tableCell';
+            replace(tx, block.at, block.end + 1, block.root, [
+              createEmptyCell('', cellType),
+            ]);
           }
         });
       }),
     deleteColumn: () =>
       withLoc((ed, loc) => {
         if (!isTableColumnSpanFree(loc.element, activeColIndex)) return;
-        tableRemoveColumn(ed, loc.tablePath, activeColIndex);
+        tableRemoveColumn(ed, { at: loc.tableKey, index: activeColIndex });
       }),
     distributeColumns: () =>
       withLoc((ed, loc) => {
@@ -130,40 +142,35 @@ function buildTableColumnMenuActions(params: {
           Math.floor(totalWidth / m.width)
         );
         const widths = Array.from({ length: m.width }, () => evenWidth);
-        ed.tx((tx) => {
-          nodesSet(
-            tx,
-            {
-              colSizes: widths,
-              columnWidths: widths,
-            },
-            { at: loc.tablePath }
-          );
+        ed.update((tx) => {
+          setProps(tx, loc.tableKey, {
+            colSizes: widths,
+            columnWidths: widths,
+          });
         });
       }),
     duplicate: () =>
       withLoc((ed, loc) => {
         const colIdx = activeColIndex;
         if (!isTableColumnSpanFree(loc.element, colIdx)) return;
-        ed.tx((tx) => {
-          for (let r = 0; r < loc.element.children.length; r += 1) {
-            const row = loc.element.children[r];
-            if (!isElementNode(row) || colIdx >= row.children.length) {
-              continue;
-            }
-            nodesInsert(tx, [cloneValue(row.children[colIdx])], {
-              at: [...loc.tablePath, r, colIdx + 1],
-            });
+        ed.update((tx) => {
+          const slots = getGridColumnSlots(tx, loc.tableKey, colIdx);
+          for (let i = slots.length - 1; i >= 0; i -= 1) {
+            const block = elementOf(tx, slots[i].key);
+            if (!block) continue;
+            replace(tx, block.end + 1, block.end + 1, block.root, [
+              cloneNode(block.node),
+            ]);
           }
         });
       }),
     insertAfter: () =>
       withLoc((ed, loc) => {
-        tableInsertColumn(ed, loc.tablePath, activeColIndex + 1);
+        tableInsertColumn(ed, { at: loc.tableKey, index: activeColIndex + 1 });
       }),
     insertBefore: () =>
       withLoc((ed, loc) => {
-        tableInsertColumn(ed, loc.tablePath, activeColIndex);
+        tableInsertColumn(ed, { at: loc.tableKey, index: activeColIndex });
       }),
     move: (direction) => {
       const targetCol =
@@ -172,37 +179,32 @@ function buildTableColumnMenuActions(params: {
     },
     select: () =>
       withLoc((ed, loc) => {
-        const entries = getColumnEntriesFromMap(
-          loc.element,
-          loc.tablePath,
-          activeColIndex
+        const entries = getGridColumnSlots(ed, loc.tableKey, activeColIndex);
+        const firstKey = entries[0]?.key;
+        const lastKey = entries.at(-1)?.key ?? firstKey;
+        if (!firstKey || !lastKey) return;
+        ed.update((tx) =>
+          select(tx, {
+            anchor: firstKey,
+            focus: lastKey,
+            kind: 'grid',
+            table: loc.tableKey,
+          })
         );
-        const paths = entries.map((e) => e.path);
-        if (paths.length === 0) return;
-        const lastPath = paths.at(-1) ?? paths[0];
-        ed.tx((tx) => {
-          tx.setSelection(
-            buildGridSelection(loc.tablePath, paths, paths[0], lastPath)
-          );
-        });
-        clearNativeSelectionPreservingFocus(getEditableElement(ed) ?? null);
+        preserveTableEditorFocus(ed, loc.root);
       }),
     setBackground: (color) =>
       withLoc((ed, loc) => {
-        ed.tx((tx) => {
-          for (let r = 0; r < loc.element.children.length; r += 1) {
-            const row = loc.element.children[r];
-            if (!isElementNode(row) || activeColIndex >= row.children.length) {
-              continue;
-            }
-            nodesSet(
-              tx,
-              {
-                background: color ?? undefined,
-                backgroundColor: color ?? undefined,
-              },
-              { at: [...loc.tablePath, r, activeColIndex] }
-            );
+        ed.update((tx) => {
+          for (const slot of getGridColumnSlots(
+            tx,
+            loc.tableKey,
+            activeColIndex
+          )) {
+            setProps(tx, slot.key, {
+              background: color,
+              backgroundColor: color,
+            });
           }
         });
       }),
@@ -228,7 +230,7 @@ function buildTableColumnMenuActions(params: {
         if (sortable.length <= 1) return;
         const entries = sortable.map((row, order) => {
           const cell = row.children[activeColIndex];
-          const text = (cell ? getPlainText([cell]) : '').trim();
+          const text = (cell ? plainTextOf(cell) : '').trim();
           return {
             blank: text.length === 0,
             order,
@@ -258,55 +260,46 @@ function buildTableColumnMenuActions(params: {
           return left.order - right.order;
         });
         if (!sorted.some((e, i) => e.order !== i)) return;
-        ed.tx((tx) => {
-          nodesReplaceChildren(tx, [], {
-            at: loc.tablePath,
-            count: sortable.length,
-            index: startIdx,
-          });
-          nodesInsert(
+        ed.update((tx) => {
+          const rowKeys = getTableRowKeys(tx, loc.tableKey);
+          const firstKey = rowKeys[startIdx];
+          const lastKey = rowKeys[startIdx + sortable.length - 1];
+          const firstBlock = firstKey ? elementOf(tx, firstKey) : null;
+          const lastBlock = lastKey ? elementOf(tx, lastKey) : null;
+          if (!firstBlock || !lastBlock) return;
+          replace(
             tx,
-            sorted.map((e) => cloneValue(e.row)),
-            { at: [...loc.tablePath, startIdx] }
+            firstBlock.at,
+            lastBlock.end + 1,
+            firstBlock.root,
+            sorted.map((e) => cloneNode(e.row))
           );
         });
       }),
     toggleHeader: () =>
       withLoc((ed, loc) => {
-        const entries = getColumnEntriesFromMap(
-          loc.element,
-          loc.tablePath,
-          activeColIndex
-        );
+        const entries = getGridColumnSlots(ed, loc.tableKey, activeColIndex);
         if (entries.length === 0) return;
         const singleColEntries = entries.filter((e) => e.colSpan === 1);
         const targetEntries =
           singleColEntries.length > 0 ? singleColEntries : entries;
         const allHeader = targetEntries.every((entry) => {
-          const row = loc.element.children[entry.physRow];
-          if (!isElementNode(row)) return false;
-          const cell = row.children[entry.physCol];
+          const cell = elementOf(ed, entry.key)?.node;
           return (
             isElementNode(cell) &&
             (cell.type === 'th' || (cell as TableCellElement).header === true)
           );
         });
         const nextHeader = !allHeader;
-        ed.tx((tx) => {
+        ed.update((tx) => {
           for (const entry of targetEntries) {
-            const row = loc.element.children[entry.physRow];
-            if (!isElementNode(row)) continue;
-            const cell = row.children[entry.physCol];
+            const cell = elementOf(tx, entry.key)?.node;
             if (!isElementNode(cell)) continue;
             const isTdOrTh = cell.type === 'td' || cell.type === 'th';
-            nodesSet(
-              tx,
-              {
-                header: nextHeader,
-                ...(isTdOrTh ? { type: nextHeader ? 'th' : 'td' } : {}),
-              },
-              { at: entry.path }
-            );
+            setProps(tx, entry.key, {
+              header: nextHeader,
+              ...(isTdOrTh ? { type: nextHeader ? 'th' : 'td' } : {}),
+            });
           }
         });
       }),
@@ -339,44 +332,41 @@ function buildTableRowMenuActions(params: {
       withLoc((ed, loc) => {
         const row = loc.element.children[activeRowIndex];
         if (!isElementNode(row)) return;
-        ed.tx((tx) => {
-          nodesReplaceChildren(tx, [], {
-            at: loc.tablePath,
-            count: 1,
-            index: activeRowIndex,
-          });
-          nodesInsert(
-            tx,
-            [
-              createEmptyRow(Math.max(1, row.children.length), {
-                rowType: row.type === 'tr' ? 'tr' : 'tableRow',
-              }),
-            ],
-            { at: [...loc.tablePath, activeRowIndex] }
-          );
+        ed.update((tx) => {
+          const rowKey = getTableRowKeys(tx, loc.tableKey)[activeRowIndex];
+          const block = rowKey ? elementOf(tx, rowKey) : null;
+          if (!block) return;
+          replace(tx, block.at, block.end + 1, block.root, [
+            createEmptyRow(Math.max(1, row.children.length), {
+              rowType: row.type === 'tr' ? 'tr' : 'tableRow',
+            }),
+          ]);
         });
       }),
     deleteRow: () =>
       withLoc((ed, loc) => {
-        tableRemoveRow(ed, loc.tablePath, activeRowIndex);
+        tableRemoveRow(ed, { at: loc.tableKey, index: activeRowIndex });
       }),
     duplicate: () =>
       withLoc((ed, loc) => {
         const row = loc.element.children[activeRowIndex];
         if (!isElementNode(row)) return;
-        ed.tx((tx) => {
-          nodesInsert(tx, [cloneValue(row)], {
-            at: [...loc.tablePath, activeRowIndex + 1],
-          });
+        ed.update((tx) => {
+          const rowKey = getTableRowKeys(tx, loc.tableKey)[activeRowIndex];
+          const block = rowKey ? elementOf(tx, rowKey) : null;
+          if (!block) return;
+          replace(tx, block.end + 1, block.end + 1, block.root, [
+            cloneNode(row),
+          ]);
         });
       }),
     insertAfter: () =>
       withLoc((ed, loc) => {
-        tableInsertRow(ed, loc.tablePath, activeRowIndex + 1);
+        tableInsertRow(ed, { at: loc.tableKey, index: activeRowIndex + 1 });
       }),
     insertBefore: () =>
       withLoc((ed, loc) => {
-        tableInsertRow(ed, loc.tablePath, activeRowIndex);
+        tableInsertRow(ed, { at: loc.tableKey, index: activeRowIndex });
       }),
     move: (direction) =>
       withLoc((ed, loc) => {
@@ -384,7 +374,7 @@ function buildTableRowMenuActions(params: {
           direction === 'next' ? activeRowIndex + 1 : activeRowIndex - 1;
         if (
           !tableMoveRow(ed, {
-            at: loc.tablePath,
+            at: loc.tableKey,
             from: activeRowIndex,
             to: targetRow,
           })
@@ -395,75 +385,65 @@ function buildTableRowMenuActions(params: {
       }),
     select: () =>
       withLoc((ed, loc) => {
-        const entries = getRowEntriesFromMap(
-          loc.element,
-          loc.tablePath,
-          activeRowIndex
+        const entries = getGridRowSlots(ed, loc.tableKey, activeRowIndex);
+        const firstKey = entries[0]?.key;
+        const lastKey = entries.at(-1)?.key ?? firstKey;
+        if (!firstKey || !lastKey) return;
+        ed.update((tx) =>
+          select(tx, {
+            anchor: firstKey,
+            focus: lastKey,
+            kind: 'grid',
+            table: loc.tableKey,
+          })
         );
-        const paths = entries.map((e) => e.path);
-        if (paths.length === 0) return;
-        const lastPath = paths.at(-1) ?? paths[0];
-        ed.tx((tx) => {
-          tx.setSelection(
-            buildGridSelection(loc.tablePath, paths, paths[0], lastPath)
-          );
-        });
-        clearNativeSelectionPreservingFocus(getEditableElement(ed) ?? null);
+        preserveTableEditorFocus(ed, loc.root);
       }),
     setBackground: (color) =>
       withLoc((ed, loc) => {
-        const row = loc.element.children[activeRowIndex];
-        if (!isElementNode(row)) return;
-        ed.tx((tx) => {
-          for (let c = 0; c < row.children.length; c += 1) {
-            nodesSet(
-              tx,
-              {
-                background: color ?? undefined,
-                backgroundColor: color ?? undefined,
-              },
-              { at: [...loc.tablePath, activeRowIndex, c] }
-            );
+        ed.update((tx) => {
+          for (const slot of getGridRowSlots(
+            tx,
+            loc.tableKey,
+            activeRowIndex
+          )) {
+            setProps(tx, slot.key, {
+              background: color,
+              backgroundColor: color,
+            });
           }
         });
       }),
     toggleHeader: () =>
       withLoc((ed, loc) => {
-        const row = loc.element.children[activeRowIndex];
-        if (!isElementNode(row)) return;
-        const cells = row.children.filter(isElementNode);
-        if (cells.length === 0) return;
-        const allHeader = cells.every(
-          (cell) =>
-            cell.type === 'th' || (cell as TableCellElement).header === true
-        );
+        const slots = getGridRowSlots(ed, loc.tableKey, activeRowIndex);
+        if (slots.length === 0) return;
+        const allHeader = slots.every((slot) => {
+          const cell = elementOf(ed, slot.key)?.node;
+          return (
+            isElementNode(cell) &&
+            (cell.type === 'th' || (cell as TableCellElement).header === true)
+          );
+        });
         const nextHeader = !allHeader;
-        ed.tx((tx) => {
-          for (let c = 0; c < row.children.length; c += 1) {
-            const cell = row.children[c];
+        ed.update((tx) => {
+          for (const slot of slots) {
+            const cell = elementOf(tx, slot.key)?.node;
             if (!isElementNode(cell)) continue;
             const isTdOrTh = cell.type === 'td' || cell.type === 'th';
-            nodesSet(
-              tx,
-              {
-                header: nextHeader,
-                ...(isTdOrTh ? { type: nextHeader ? 'th' : 'td' } : {}),
-              },
-              { at: [...loc.tablePath, activeRowIndex, c] }
-            );
+            setProps(tx, slot.key, {
+              header: nextHeader,
+              ...(isTdOrTh ? { type: nextHeader ? 'th' : 'td' } : {}),
+            });
           }
         });
       }),
     toggleRepeatHeader: () =>
       withLoc((ed, loc) => {
-        ed.tx((tx) => {
-          nodesSet(
-            tx,
-            {
-              stickyHeader: !loc.element.stickyHeader,
-            },
-            { at: loc.tablePath }
-          );
+        ed.update((tx) => {
+          setProps(tx, loc.tableKey, {
+            stickyHeader: !loc.element.stickyHeader,
+          });
         });
       }),
   };
@@ -517,7 +497,7 @@ export function useSurfaceMenus(ctx: TableSurfaceContext): SurfaceMenus {
           const child = element.children[r];
           if (
             isElementNode(child) &&
-            String(nodeKey(editor, child)) === String(hoveredRowKey)
+            String(keyOfElement(editor, child)) === String(hoveredRowKey)
           ) {
             resolvedRowIndex = r;
             break;
@@ -531,22 +511,23 @@ export function useSurfaceMenus(ctx: TableSurfaceContext): SurfaceMenus {
         setActiveRowIndex(resolvedRowIndex);
         const loc = getTableLocation();
         if (editor && loc) {
-          const entries = getRowEntriesFromMap(
-            loc.element,
-            loc.tablePath,
+          const entries = getGridRowSlots(
+            editor,
+            loc.tableKey,
             resolvedRowIndex
           );
-          const paths = entries.map((e) => e.path);
-          if (paths.length > 0) {
-            const lastPath = paths.at(-1) ?? paths[0];
-            editor.tx((tx) => {
-              tx.setSelection(
-                buildGridSelection(loc.tablePath, paths, paths[0], lastPath)
-              );
-            });
-            clearNativeSelectionPreservingFocus(
-              getEditableElement(editor) ?? null
+          const firstKey = entries[0]?.key;
+          const lastKey = entries.at(-1)?.key ?? firstKey;
+          if (firstKey && lastKey) {
+            editor.update((tx) =>
+              select(tx, {
+                anchor: firstKey,
+                focus: lastKey,
+                kind: 'grid',
+                table: loc.tableKey,
+              })
             );
+            preserveTableEditorFocus(editor, loc.root);
           }
         }
       }
@@ -673,7 +654,7 @@ export function useSurfaceMenus(ctx: TableSurfaceContext): SurfaceMenus {
             editor &&
             rowMenuLoc &&
             tableCanMoveRow(editor, {
-              at: rowMenuLoc.tablePath,
+              at: rowMenuLoc.tableKey,
               from: activeRowIndex,
               to: activeRowIndex + 1,
             })
@@ -684,7 +665,7 @@ export function useSurfaceMenus(ctx: TableSurfaceContext): SurfaceMenus {
             editor &&
             rowMenuLoc &&
             tableCanMoveRow(editor, {
-              at: rowMenuLoc.tablePath,
+              at: rowMenuLoc.tableKey,
               from: activeRowIndex,
               to: activeRowIndex - 1,
             })

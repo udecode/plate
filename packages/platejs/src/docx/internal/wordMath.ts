@@ -1,4 +1,4 @@
-import { type Descendant, type ElementNode, isTextNode } from '../../core';
+import { type ElementNode, isTextNode, type NodeJSON } from '../../core';
 import {
   isMathNamespace,
   isWordElement,
@@ -526,11 +526,11 @@ export type MaterializeEquationOptions = Readonly<{
 }>;
 
 export const materializeEquations = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   markers: EquationMarkers,
   kinds: MaterializeEquationOptions,
   parentType?: string
-): Descendant[] => {
+): NodeJSON[] => {
   const blockType = kinds.blockType ?? 'equation';
   const inlineType = kinds.inlineType ?? 'inlineEquation';
   const canInline =
@@ -540,7 +540,7 @@ export const materializeEquations = (
     kinds.block &&
     (!kinds.allowsChild || kinds.allowsChild(parentType, blockType));
 
-  return nodes.flatMap((node): Descendant[] => {
+  return nodes.flatMap((node): NodeJSON[] => {
     if (isTextNode(node)) {
       const pieces = splitEquations(node.text, markers);
 
@@ -584,7 +584,7 @@ export const materializeEquations = (
     ) {
       return [
         { children: [{ text: '' }], latex: equation.tex, type: blockType },
-      ] as Descendant[];
+      ] as NodeJSON[];
     }
 
     return [

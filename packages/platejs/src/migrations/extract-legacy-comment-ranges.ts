@@ -1,4 +1,4 @@
-import type { Descendant, Path, Range } from '../core';
+import type { Descendant, Path, Range } from './detached.internal';
 import { V53_VOID_ELEMENT_TYPES } from './v54-context.internal';
 
 /** One problem the extractor found in a thread's legacy comment marks. */

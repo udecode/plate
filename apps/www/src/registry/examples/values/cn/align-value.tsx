@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const alignValue: Value = (
+export const alignValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>秋季刊排版札记</hheading>
     <hp textAlign="right">

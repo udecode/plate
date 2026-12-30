@@ -1,17 +1,10 @@
-import type {
-  Commit,
-  Descendant,
-  Editor,
-  HistoryReplayPortApi,
-  NodeKey,
-  Range,
-} from '../../core';
+import type { Editor, NodeJSON, NodeKey, Receipt, Span } from '../../core';
 
 export interface AuthoredChangeBridgeLike {
   readonly change?: (
     id: string,
     incarnation?: string
-  ) => { readonly ranges?: readonly Range[] } | null | undefined;
+  ) => { readonly ranges?: readonly Span[] } | null | undefined;
   readonly groupOf?: (id: string) => { readonly id: string } | null | undefined;
   readonly outcome?: (
     id: string,
@@ -38,7 +31,7 @@ export interface CommentData {
 }
 
 /** Rich-text node array representing the body of a comment message. */
-export type CommentBodyValue = readonly Descendant[];
+export type CommentBodyValue = readonly NodeJSON[];
 
 /** Single authored message inside a comment thread. */
 export type CommentMessage = Readonly<{
@@ -79,14 +72,15 @@ export type CommentChangeTargetStatus =
   | 'deleted'
   | 'pending'
   | 'rejected'
-  | 'unavailable';
+  | 'unavailable'
+  | 'withdrawn';
 
 /** Resolved live document range or tracked-change attachment for a comment thread. */
 export type CommentAttachment =
   | Readonly<{
       elementId: string | null;
       quote: string;
-      range: Range;
+      range: Span;
       status: 'attached';
       type: 'range';
     }>
@@ -96,9 +90,9 @@ export type CommentAttachment =
       groupId: string | null;
       id: string;
       incarnation?: string;
-      locations: ReadonlyArray<Readonly<{ changeId: string; range: Range }>>;
+      locations: ReadonlyArray<Readonly<{ changeId: string; range: Span }>>;
       members?: readonly CommentChangeMember[];
-      ranges: readonly Range[];
+      ranges: readonly Span[];
       status: CommentChangeTargetStatus;
       type: 'change';
     }>;
@@ -130,9 +124,9 @@ export type CommentAnchors = Readonly<Record<string, CommentAnchor>>;
 
 /** Comment thread containing messages, target metadata, and resolution state. */
 export type CommentThread = Readonly<{
-  /** Optional M3 shorthand metadata preserved alongside canonical messages. */
+  /** Optional shorthand metadata preserved alongside canonical messages. */
   authorId?: string;
-  /** Optional M3 shorthand plain-text body preserved alongside canonical messages. */
+  /** Optional shorthand plain-text body preserved alongside canonical messages. */
   body?: string;
   createdAt: string;
   data?: CommentData;
@@ -140,7 +134,7 @@ export type CommentThread = Readonly<{
   id: string;
   messages: readonly CommentMessage[];
   resolution: CommentResolution;
-  /** Optional M3 shorthand boolean mirror of `resolution !== null`. */
+  /** Optional shorthand boolean mirror of `resolution !== null`. */
   resolved?: boolean;
   target: CommentTarget;
   userId: string;
@@ -171,7 +165,7 @@ export type CommentsLoadIssue = Readonly<{
 
 /** Target specifier for creating a comment thread on a range, element, or change. */
 export type CreateCommentThreadTarget =
-  | Readonly<{ range?: Range; type: 'range' }>
+  | Readonly<{ range?: Span; type: 'range' }>
   | Readonly<{
       id: string;
       occurrence?: number;
@@ -199,12 +193,14 @@ export type CreateCommentThreadInput = Readonly<{
   id?: string;
   signal?: AbortSignal;
   target: CreateCommentThreadTarget;
+  userId?: string;
 }>;
 
 /** History and abort signal options passed to comment mutation commands. */
 export type CommentMutationOptions = Readonly<{
   history?: CommentHistoryMode;
   signal?: AbortSignal;
+  userId?: string;
 }>;
 
 /** Options passed when creating a comment thread or pending comment. */
@@ -422,109 +418,14 @@ export interface CommentsPluginOptions {
   readonly [key: string]: unknown;
 }
 
-export interface ObservedRange {
-  handle: { release: () => void; resolve: (editor: Editor) => Range | null };
-  observers: number;
-  preview?: unknown;
-  revision?: number;
-  resolved?: Range | null;
-}
-
-export interface CommentCreationHistoryValue {
-  readonly anchor?: CommentAnchor;
-  readonly previous: CommentThread | null;
-  readonly threadId: string;
-  readonly value: CommentThread | null;
-}
-
-export interface CommentResolutionHistoryValue {
-  readonly previous: CommentResolution;
-  readonly threadId: string;
-  readonly value: CommentResolution;
-}
-
-export interface HistoryPortWithEffects extends HistoryReplayPortApi {
-  readonly record?: (
-    effect: unknown,
-    value: unknown,
-    options?: {
-      readonly firstWrite?: Promise<unknown>;
-      visible?: (editor: Editor) => boolean | 'unavailable';
-    }
-  ) => unknown;
-  readonly register?: <T = any>(
-    effect: unknown,
-    regOptions: {
-      readonly replay?: (
-        value: T,
-        ctx: {
-          readonly direction: 'redo' | 'undo';
-          readonly editor: Editor;
-        }
-      ) => unknown;
-    }
-  ) => () => void;
-}
-
-type CommentChange = { readonly ids: readonly string[] };
-
-export type AttachmentChange = CommentChange & {
+export type AttachmentChange = CommentsChange & {
   readonly reason: 'editor' | 'comments';
   readonly nodeKeys: readonly NodeKey[];
 };
 
-export interface SessionCommentsState {
-  readonly mutations: Map<string, Promise<void>>;
-  notifiedThreads: Map<string, CommentThread>;
-  notifiedAnchors: Map<string, CommentAnchor>;
-  readonly anchorListeners: Set<() => void>;
-  readonly anchorRedoStack: Array<{
-    after: ReadonlyMap<string, CommentAnchor>;
-    readonly before: ReadonlyMap<string, CommentAnchor>;
-    readonly firstUndoTs?: number;
-    readonly historyDepth?: number;
-    readonly lastUndoId?: number;
-  }>;
-  readonly anchorUndoStack: Array<{
-    after: ReadonlyMap<string, CommentAnchor>;
-    readonly before: ReadonlyMap<string, CommentAnchor>;
-    readonly firstUndoTs?: number;
-    readonly historyDepth?: number;
-    readonly lastUndoId?: number;
-  }>;
-  readonly attachmentListeners: Set<(change: AttachmentChange) => void>;
-  readonly carriedCutThreadIds: Set<string>;
-  commitUnsub: (() => void) | null;
-  readonly deletedRecordIds: Set<string>;
-  readonly inFlight: Map<
-    string,
-    { id: string; echo?: ExternalCommentMutateDecision }
-  >;
-  readonly tombstones: Map<string, number>;
-  lastHandledCommit: Commit | null;
-  lastNotifiedSnapshot: CommentsSnapshot | null;
-  lastSnapshot: CommentsSnapshot | null;
-  readonly loadIssues: CommentsLoadIssue[];
-  readonly lastEncoded: WeakMap<CommentAnchor, CommentAnchor>;
-  readonly unresolved: WeakSet<CommentAnchor>;
-  readonly localAnchors: Map<string, CommentAnchor>;
-  readonly localThreads: Map<string, CommentThread>;
-  messageSeq: number;
-  mutationSeq: number;
-  onCommit: ((commit: Commit) => void) | null;
-  pendingComment: PendingComment | null;
-  pendingActivation?: { id: string; activate: () => void };
-  pendingAnchor?: CommentAnchor;
-  pendingRangeState: Range | null;
-  pendingSeq: number;
-  seeded: boolean;
-  readonly snapshotListeners: Set<() => void>;
-  readonly threadListeners: Set<(change: CommentChange) => void>;
-}
-
 export type NotifyScope = Readonly<{
   reason?: 'editor' | 'comments';
-  commit?: Commit;
+  receipt?: Receipt;
   anchors?: boolean;
   attachments?: boolean;
   snapshot?: boolean;

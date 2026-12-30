@@ -1,6 +1,6 @@
-import { type Editor, hasPlugin, historyRegister } from '../../../core';
+import { type Editor, hasEdits, hasPlugin } from '../../../core';
 import { HistoryPlugin } from '../../../history';
-import { type DatabaseEdit, databaseWriteEffect } from './BaseDatabasePlugin';
+import type { DatabaseEdit } from './BaseDatabasePlugin';
 import {
   createDatabaseAutoUpdateController,
   type DatabaseAutoUpdateController,
@@ -11,6 +11,7 @@ import {
   type DatabaseHistory,
   type DatabaseHistoryError,
   type DatabaseReplayRequest,
+  registerDatabaseWriteReplay,
   REPLAY_ABORT_MS,
   REPLAY_TIMEOUT_MS,
 } from './databaseHistory';
@@ -447,9 +448,7 @@ export function createDatabaseRuntime(
     if (disposed || registeredEditors.has(editor)) return;
     if (!hasPlugin(editor, HistoryPlugin)) return;
 
-    const unregister = historyRegister(editor, databaseWriteEffect, {
-      replay: history.replayWrite,
-    });
+    const unregister = registerDatabaseWriteReplay(editor, history.replayWrite);
     registeredEditors.set(editor, unregister);
     editorUnregisters.add(unregister);
   };
@@ -475,18 +474,15 @@ export function createDatabaseRuntime(
 
     let entry = perEditor.get(key);
     if (!entry) {
-      const unsubscribe = editor.subscribeCommit((commit) => {
-        if (
-          disposed ||
-          commit.changes.empty ||
-          !commit.changed.has('document')
-        ) {
+      const unsubscribe = editor.subscribe((receipt) => {
+        if (disposed || !hasEdits(receipt)) {
           return;
         }
+        const { tags } = receipt.change;
         if (
-          commit.tags.includes('collaboration') ||
-          commit.tags.includes('collaboration-snapshot') ||
-          commit.tags.includes('sync-admit')
+          tags.includes('collaboration') ||
+          tags.includes('collaboration-snapshot') ||
+          tags.includes('sync-admit')
         ) {
           return;
         }

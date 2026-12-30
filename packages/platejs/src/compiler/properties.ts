@@ -1,9 +1,9 @@
-import type { EditorJsonValue } from '../core';
+import type { Json } from '../core';
 import {
   computeSchemaPropertyId,
   type SchemaPropertyKey,
   type SchemaTarget,
-} from '../core/schema-targets';
+} from './schema-targets';
 import type {
   EditorSchemaContractProperty,
   EditorSchemaContractPropertyDescriptor,
@@ -191,16 +191,14 @@ function normalizePropertyDescriptor(
   const values = Array.isArray(raw.values) ? [...raw.values] : undefined;
 
   return {
-    ...(defaultValue !== undefined
-      ? { default: defaultValue as EditorJsonValue }
-      : {}),
+    ...(defaultValue !== undefined ? { default: defaultValue as Json } : {}),
     ...(generated ? { generated: true } : {}),
     ...(item ? { item } : {}),
     kind,
     omitDefault,
     required,
     ...(validationVersion !== undefined ? { validationVersion } : {}),
-    ...(values ? { values: values as readonly EditorJsonValue[] } : {}),
+    ...(values ? { values: values as readonly Json[] } : {}),
   };
 }
 

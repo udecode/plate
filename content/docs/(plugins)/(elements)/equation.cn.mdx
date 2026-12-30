@@ -42,7 +42,7 @@ docs:
 将套件添加到插件中:
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { MathKit } from '@/components/editor/math';
 
 const editor = createEditor({
@@ -91,13 +91,20 @@ npm install platejs katex@0.16.22 lucide-react react-textarea-autosize
 
 ```tsx
 import { EquationPlugin, InlineEquationPlugin, MathRules } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
-const editor = createEditor({
+import {
+  EquationElement,
+  InlineEquationElement,
+} from '@/components/editor/math';
+
+export const editor = createEditor({
   plugins: [
-    // ...其他插件,
-    EquationPlugin,
-    InlineEquationPlugin,
+    InlineEquationPlugin.configure({ inputRules: [MathRules.markdown({ variant: '$' })] }),
+    nodeView({ component: InlineEquationElement, type: InlineEquationPlugin.key }),
+    EquationPlugin.configure({ inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })] }),
+    nodeView({ component: EquationElement, type: EquationPlugin.key }),
   ],
 });
 ```
@@ -108,7 +115,8 @@ const editor = createEditor({
 
 ```tsx
 import { EquationPlugin, InlineEquationPlugin, MathRules } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 import { EquationElement, InlineEquationElement } from '@/components/editor/math';
 
 const editor = createEditor({
@@ -221,7 +229,7 @@ HTML 映射由公式插件负责。`serializeHtml` 和复制会把每个公式�
   <APIItem name="props" type="NodeProps<BlockEquationElement>" optional>
     公式节点属性
   </APIItem>
-  <APIItem name="options" type="NodeInsertOptions" optional>
+  <APIItem name="options" type="{ at?: Point | Span; select?: boolean }" optional>
     标准节点插入选项，例如 `at` 和 `select`
   </APIItem>
 </APIParameters>
@@ -241,7 +249,7 @@ HTML 映射由公式插件负责。`serializeHtml` 和复制会把每个公式�
     要插入的LaTeX表达式。如未提供则使用当前选中文本。
   </APIItem>
 </APIItem>
-<APIItem name="options" type="NodeInsertOptions" optional>
+<APIItem name="options" type="{ at?: Point | Span; select?: boolean }" optional>
   标准节点插入选项，例如 `at` 和 `select`
 </APIItem>
 </APIParameters>

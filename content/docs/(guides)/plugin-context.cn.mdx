@@ -12,9 +12,9 @@ description: 理解并利用 Plate 插件中的插件上下文。
 插件上下文作为第一个参数在所有插件方法中可用：
 
 ```ts
-import { domEventFacet, provide } from 'platejs';
+import { keyFacet, provide } from 'platejs';
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEventFacet, { on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(keyFacet, { on: {
     keyDown: (ctx) => {
       // ctx 就是插件上下文
       console.info(ctx.editor, ctx.plugin);
@@ -29,16 +29,16 @@ const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEv
 ```ts
 import {
   definePlugin,
-  domEventFacet,
+  keyFacet,
   pluginOptions,
   provide,
 } from 'platejs';
-import { LinkPlugin } from 'platejs/react';
+import { LinkPlugin } from 'platejs';
 
 const MyPlugin = definePlugin({
   key: 'myPlugin',
   build: () => [
-    provide(domEventFacet, {
+    provide(keyFacet, {
       on: {
         keyDown: ({ editor }) => {
           const linkOptions = pluginOptions(editor, LinkPlugin);
@@ -74,11 +74,11 @@ const MyComponent = () => {
 当前的 `Editor` 实例：
 
 ```ts
-import { domEventFacet, provide } from 'platejs';
+import { keyFacet, provide } from 'platejs';
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEventFacet, { on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(keyFacet, { on: {
     commit: ({ editor }) => {
-      console.info('编辑器内容:', childrenGet(editor));
+      console.info('编辑器内容:', valueOf(editor));
     },
   }, pluginKey: 'myPlugin' })]; } });
 ```
@@ -88,9 +88,9 @@ const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEv
 当前插件的配置：
 
 ```ts
-import { domEventFacet, provide } from 'platejs';
+import { keyFacet, provide } from 'platejs';
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEventFacet, { on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(keyFacet, { on: {
     keyDown: ({ plugin }) => {
       console.info('插件名称:', plugin.name);
     },
@@ -102,7 +102,7 @@ const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEv
 `store` 读取、更新和订阅当前插件的 editor-local state：
 
 ```ts
-import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+import { keyFacet, pluginStoreFacet, provide } from 'platejs';
 
 type MyPluginState = {
   myValue: string;
@@ -112,7 +112,7 @@ const initialState: MyPluginState = {
   myValue: 'default',
 };
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(domEventFacet, { on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(keyFacet, { on: {
     click: ({ store }) => {
       const myValue = store.get('myValue');
       console.info('state 值:', myValue);
@@ -123,7 +123,7 @@ const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(plugi
 调用 `store.get()` 读取完整 state：
 
 ```ts
-import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+import { keyFacet, pluginStoreFacet, provide } from 'platejs';
 
 type MyPluginState = {
   value1: string;
@@ -135,7 +135,7 @@ const initialState: MyPluginState = {
   value2: 'b',
 };
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(domEventFacet, { on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(keyFacet, { on: {
     click: ({ store }) => {
       console.info('完整 state:', store.get());
     },
@@ -145,7 +145,7 @@ const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(plugi
 调用 `store.set(partial)` 合并字段：
 
 ```ts
-import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+import { keyFacet, pluginStoreFacet, provide } from 'platejs';
 
 type MyPluginState = {
   count: number;
@@ -155,7 +155,7 @@ const initialState: MyPluginState = {
   count: 0,
 };
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(domEventFacet, { on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(keyFacet, { on: {
     click: ({ store }) => {
       store.set({ count: 1 });
     },
@@ -165,7 +165,7 @@ const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(plugi
 调用 `store.set(recipe)` 通过 draft 更新：
 
 ```ts
-import { domEventFacet, pluginStoreFacet, provide } from 'platejs';
+import { keyFacet, pluginStoreFacet, provide } from 'platejs';
 
 type MyPluginState = {
   count: number;
@@ -175,7 +175,7 @@ const initialState: MyPluginState = {
   count: 0,
 };
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(domEventFacet, { on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(pluginStoreFacet, { key: 'myPlugin', initialState: initialState }), provide(keyFacet, { on: {
     click: ({ store }) => {
       store.set((state) => {
         state.count += 1;
@@ -190,9 +190,9 @@ const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(plugi
 的持久化标识来自 `schema.key`：
 
 ```ts
-import { domEventFacet, provide } from 'platejs';
+import { keyFacet, provide } from 'platejs';
 
-const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEventFacet, { on: {
+const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(keyFacet, { on: {
     keyDown: ({ name }) => {
       console.info('插件标识:', name);
     },
@@ -205,13 +205,14 @@ const MyPlugin = definePlugin({ key: 'myPlugin', build() { return [provide(domEv
 dependencies 推断每个 key 和 value：
 
 ```ts
-import { schemaContribution } from 'platejs';
+import { definePlugin, propertySchema } from 'platejs';
 
-const LineHeightPlugin = definePlugin({ key: 'lineHeight', build() { return [schemaContribution({
-    properties: {
-      lineHeight: schema.elementProperty(property.number()),
-    },
-  }, 'lineHeight')]; } });
+export const LineHeightPlugin = definePlugin({
+  key: 'lineHeight',
+  build: () => [
+    ...propertySchema('lineHeight', { kind: 'number' }, 'lineHeight'),
+  ],
+});
 ```
 
 Aliased property 使用 property handle 的精确 key 作为 computed object key。Prefix
@@ -225,9 +226,12 @@ mapping callback 接收冻结的 `pluginState`、mapping `registry`、schema vie
 conversion 的 context。
 
 ```ts
-import { definePlugin, property, schemaContribution } from 'platejs';
+import { definePlugin, markSchema } from 'platejs';
 
-const StrongPlugin = definePlugin({ key: 'strong', build() { return [schemaContribution({ mark: property.boolean() }, 'strong')]; } });
+export const StrongPlugin = definePlugin({
+  key: 'strong',
+  build: () => [...markSchema('strong', { kind: 'boolean' })],
+});
 ```
 
 Self mapping 使用 `defineFormats(map)`。Foreign contribution 使用
@@ -278,12 +282,12 @@ export const FocusModePlugin = definePlugin({
 });
 
 export const isFocusModeEnabled = (editor: Editor) =>
-  getPluginViewStore<FocusModeViewState>(editor, FocusModePlugin).get('enabled');
+  getPluginViewStore(editor, FocusModePlugin).get('enabled');
 
 export const toggleFocusMode = (editor: Editor) => {
-  getPluginViewStore<FocusModeViewState>(editor, FocusModePlugin).set((draft) => {
-    draft.enabled = !draft.enabled;
-  });
+  getPluginViewStore(editor, FocusModePlugin).set((draft) => ({
+    enabled: !draft.enabled,
+  }));
 };
 ```
 
@@ -313,8 +317,6 @@ view store 的写入立即生效，因此同一个 update 中之后的读取能�
 import { getPluginViewStore } from 'platejs';
 import { useEditor, useViewStore } from 'platejs/react';
 
-import { FocusModePlugin } from './focus-mode-plugin';
-
 export function FocusModeButton() {
   const viewStore = getPluginViewStore(useEditor(), FocusModePlugin);
   const enabled = useViewStore(FocusModePlugin, 'enabled');
@@ -324,9 +326,9 @@ export function FocusModeButton() {
       aria-pressed={enabled}
       type="button"
       onClick={() =>
-        viewStore.set((draft) => {
-          draft.enabled = !draft.enabled;
-        })
+        viewStore.set((draft) => ({
+          enabled: !draft.enabled,
+        }))
       }
     >
       Focus mode

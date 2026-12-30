@@ -1,51 +1,184 @@
 import {
-  CommentsPort,
-  type ElementNode,
-  hasPlugin,
-  type Path,
-  nodeText,
-  nodesBlocks,
-} from '../../core';
+  authoredChange,
+  authoredComment,
+  authoredDeleteComment,
+  authoredEditComment,
+  authoredReply,
+  authoredResolve,
+  type AuthoredThread,
+  authoredThread,
+  authoredThreadRange,
+  authoredThreads,
+} from '../../authored';
 import {
-  getParagraphType,
+  blocksIn,
+  type Editor,
+  elementOf,
+  hasPlugin,
+  type Json,
+  span,
+  valueOf,
+} from '../../core';
+import { selectionRoot } from '../../core/tree-selection';
+import {
   isLensPathPrunedContainer,
+  isSpanHiddenByLens,
 } from './aiDraftRuntime.internal';
+import {
+  type AIVisibilityLens,
+  getEditorEffectiveLens,
+} from './aiPolicy.internal';
+import {
+  blockAtPath,
+  type IndexPath as Path,
+  isVoidElement,
+  normalizeRoot,
+  plainTextOfNode,
+} from './aiTree.internal';
 import {
   DEFAULT_LIST_LIMIT,
   DEFAULT_MAX_CHARS,
-  doesCommentTouchPath,
   findBlockById,
-  inspectCommentThreadVisibility,
+  findTextOccurrence,
   isChangeVisible,
+  isRangeTouchingPath,
   MAX_COMMENT_MESSAGES_PER_THREAD,
   resolveBlockId,
   resolveChangeGroup,
-  serializeCommentMessageBody,
+  resolveOffsetToDocPos,
 } from './editorAgentBlocks.internal';
 import type { EditorAgentRuntimeContext } from './editorAgentContext.internal';
 import type {
-  CommentAttachment,
   CommentChangeTargetStatus,
-  CommentMutationResult,
-  CommentThread,
   EditorAgentAccess,
   EditorCommentAction,
   EditorCommentEntry,
   EditorCommentsListResult,
   EditorCommentThreadItem,
-  EditorToolErrorCode,
-  EditorToolErrorResult,
   EditorWriteReceipt,
 } from './editorAgentTypes.internal';
 import { parseCursorIndex } from './editorToolSchema.internal';
 
-type Value = readonly ElementNode[];
+type ThreadMeta = Readonly<{
+  authorId?: string;
+  kind?: 'answer' | 'note' | 'question';
+  question?: string;
+}>;
 
-let agentCommentThreadSeq = 0;
+const threadMetaByEditor = new WeakMap<Editor, Map<string, ThreadMeta>>();
 
-const createAgentCommentThreadId = (): string => {
-  agentCommentThreadSeq += 1;
-  return `ai-comment-${Date.now()}-${agentCommentThreadSeq}-${Math.random().toString(36).slice(2, 7)}`;
+const recordThreadMeta = (
+  editor: Editor,
+  threadId: string,
+  meta: ThreadMeta
+): void => {
+  let map = threadMetaByEditor.get(editor);
+  if (!map) {
+    map = new Map();
+    threadMetaByEditor.set(editor, map);
+  }
+  map.set(threadId, meta);
+};
+
+const readThreadMeta = (
+  editor: Editor,
+  threadId: string
+): ThreadMeta | undefined => threadMetaByEditor.get(editor)?.get(threadId);
+
+const readCommentBodyText = (body: Json): string => {
+  if (typeof body === 'string') return body;
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    const rec = body as Record<string, unknown>;
+    if (typeof rec.text === 'string') return rec.text;
+  }
+  return JSON.stringify(body);
+};
+
+const readCommentBodyAuthor = (body: Json): string | undefined => {
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    const rec = body as Record<string, unknown>;
+    if (typeof rec.authorId === 'string' && rec.authorId.length > 0) {
+      return rec.authorId;
+    }
+  }
+  return undefined;
+};
+
+const effectiveMessageAuthor = (msg: {
+  readonly author: string;
+  readonly body: Json;
+}): string => readCommentBodyAuthor(msg.body) ?? msg.author;
+
+const effectiveThreadAuthor = (
+  editor: Editor,
+  thread: AuthoredThread
+): string =>
+  readThreadMeta(editor, thread.id)?.authorId ??
+  (thread.comments[0]
+    ? readCommentBodyAuthor(thread.comments[0].body)
+    : undefined) ??
+  thread.author;
+
+const readCommentBodyMeta = (
+  body: Json
+): Readonly<{
+  kind?: 'answer' | 'note' | 'question';
+  question?: string;
+}> => {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return {};
+  const rec = body as Record<string, unknown>;
+  const kind =
+    rec.kind === 'answer' || rec.kind === 'note' || rec.kind === 'question'
+      ? rec.kind
+      : undefined;
+  const question =
+    typeof rec.question === 'string' && rec.question.trim().length > 0
+      ? rec.question.trim()
+      : undefined;
+  return {
+    ...(kind !== undefined ? { kind } : {}),
+    ...(question !== undefined ? { question } : {}),
+  };
+};
+
+const isThreadVisible = (
+  editor: Editor,
+  thread: AuthoredThread,
+  pinnedRoot: string | undefined,
+  lensOption: AIVisibilityLens | undefined
+): boolean => {
+  const normalizedPinned = normalizeRoot(pinnedRoot);
+  const liveRange = authoredThreadRange(editor, thread.id);
+  const valueRoots = valueOf(editor).roots;
+  const hasNamedRoots = Boolean(
+    valueRoots && Object.keys(valueRoots).length > 0
+  );
+  const hasLens = getEditorEffectiveLens(editor, lensOption) !== null;
+
+  if (thread.changeId) {
+    const ch = authoredChange(editor, thread.changeId);
+    if (ch) {
+      if (!isChangeVisible(ch, pinnedRoot, editor, lensOption)) return false;
+    } else if (hasNamedRoots || hasLens || normalizedPinned !== undefined) {
+      return false;
+    }
+  }
+
+  if (liveRange) {
+    if (normalizeRoot(selectionRoot(liveRange)) !== normalizedPinned) {
+      return false;
+    }
+    if (isSpanHiddenByLens(editor, liveRange, pinnedRoot, lensOption)) {
+      return false;
+    }
+  } else if (
+    !thread.changeId &&
+    (hasNamedRoots || hasLens || normalizedPinned !== undefined)
+  ) {
+    return false;
+  }
+
+  return true;
 };
 
 export const runListComments = (
@@ -53,7 +186,7 @@ export const runListComments = (
   input: Readonly<Record<string, unknown>>,
   preRevision: string
 ): EditorCommentsListResult => {
-  const { editor, hasLens, isRootHidden, pinnedRoot, readCurrentRevision } =
+  const { editor, isRootHidden, lensOption, pinnedRoot, readCurrentRevision } =
     ctx;
 
   const emptyCommentsResult = (): EditorCommentsListResult =>
@@ -69,12 +202,11 @@ export const runListComments = (
       truncated: false,
     });
 
-  const commentsPort = editor.getPort(CommentsPort);
-
-  if (isRootHidden || !hasPlugin(editor, 'comments') || !commentsPort) {
+  if (isRootHidden || !hasPlugin(editor, 'authored')) {
     return emptyCommentsResult();
   }
 
+  const normalizedPinned = normalizeRoot(pinnedRoot);
   const startIndex = parseCursorIndex(input.cursor) ?? 0;
   const limit = (input.limit as number | undefined) ?? DEFAULT_LIST_LIMIT;
   const maxChars = (input.maxChars as number | undefined) ?? DEFAULT_MAX_CHARS;
@@ -87,24 +219,36 @@ export const runListComments = (
   const threadIdFilter = input.threadId as string | undefined;
 
   let blockFilterPath: Path | null = null;
-
   if (blockIdFilter !== undefined) {
-    const targetEntry = findBlockById(editor, blockIdFilter);
-
+    const targetEntry = findBlockById(
+      editor,
+      blockIdFilter,
+      pinnedRoot,
+      lensOption
+    );
     if (!targetEntry) return emptyCommentsResult();
-
     blockFilterPath = targetEntry[1];
   }
 
-  const threads = commentsPort.getThreads(editor) as readonly CommentThread[];
+  const threads = authoredThreads(editor, {
+    ...(changeIdFilter !== undefined ? { changeId: changeIdFilter } : {}),
+    ...(statusFilter === 'open'
+      ? { resolved: false }
+      : statusFilter === 'resolved'
+        ? { resolved: true }
+        : {}),
+  });
+
   const visibleThreads: Array<
     Readonly<{
       attached: boolean;
       changeId?: string;
       changeStatus?: CommentChangeTargetStatus;
       elementId?: string;
+      kind?: 'answer' | 'note' | 'question';
+      question?: string;
       quote?: string;
-      thread: CommentThread;
+      thread: (typeof threads)[number];
     }>
   > = [];
 
@@ -113,79 +257,85 @@ export const runListComments = (
       continue;
     }
 
-    const resolved = thread.resolution !== null;
+    if (!isThreadVisible(editor, thread, pinnedRoot, lensOption)) {
+      continue;
+    }
 
-    if (statusFilter === 'open' && resolved) continue;
-    if (statusFilter === 'resolved' && !resolved) continue;
-
+    const threadCreator = effectiveThreadAuthor(editor, thread);
     if (
       authorIdFilter !== undefined &&
-      thread.userId !== authorIdFilter &&
-      !thread.messages.some((message) => message.userId === authorIdFilter)
+      threadCreator !== authorIdFilter &&
+      !thread.comments.some((c) => effectiveMessageAuthor(c) === authorIdFilter)
     ) {
       continue;
     }
 
-    const rawKind = thread.data?.kind;
-    const threadKind =
-      rawKind === 'answer' || rawKind === 'note' || rawKind === 'question'
-        ? rawKind
-        : undefined;
-
-    if (kindFilter !== undefined && threadKind !== kindFilter) {
+    const storedMeta = readThreadMeta(editor, thread.id);
+    const firstMeta = thread.comments[0]
+      ? readCommentBodyMeta(thread.comments[0].body)
+      : {};
+    const resolvedKind = storedMeta?.kind ?? firstMeta.kind;
+    const resolvedQuestion = storedMeta?.question ?? firstMeta.question;
+    if (kindFilter !== undefined && resolvedKind !== kindFilter) {
       continue;
     }
 
-    const attachment = commentsPort.attachment(editor, thread.id) as
-      | CommentAttachment
-      | null
-      | undefined;
-    const visibility = inspectCommentThreadVisibility(
-      editor,
-      thread,
-      attachment,
-      hasLens,
-      pinnedRoot
-    );
-
-    if (!visibility.visible) continue;
-
+    const liveRange = authoredThreadRange(editor, thread.id);
     if (
-      blockFilterPath !== null &&
-      !doesCommentTouchPath(attachment, blockFilterPath, pinnedRoot)
+      liveRange &&
+      normalizeRoot(selectionRoot(liveRange)) !== normalizedPinned
     ) {
       continue;
     }
 
-    if (changeIdFilter !== undefined) {
-      const matchesChange =
-        visibility.changeId === changeIdFilter ||
-        (thread.target.type === 'change' &&
-          (thread.target.id === changeIdFilter ||
-            thread.target.members?.some((m) => m.id === changeIdFilter)));
+    let changeStatus: CommentChangeTargetStatus | undefined;
+    let attached = liveRange !== null;
+    let elementId: string | undefined;
 
-      if (!matchesChange) continue;
+    if (thread.changeId) {
+      const ch = authoredChange(editor, thread.changeId);
+      if (ch) {
+        changeStatus =
+          ch.state === 'withdrawn'
+            ? 'deleted'
+            : (ch.state as CommentChangeTargetStatus);
+        attached = ch.state === 'pending';
+      } else {
+        changeStatus = 'unavailable';
+        attached = false;
+      }
     }
 
-    const attached =
-      attachment?.type === 'range'
-        ? attachment.status === 'attached'
-        : attachment?.type === 'change'
-          ? attachment.status === 'pending'
-          : false;
+    if (liveRange) {
+      const firstBlock = blocksIn(editor, liveRange)[0];
+      if (firstBlock) {
+        elementId = resolveBlockId(editor, firstBlock.node);
+      }
+    }
+
+    if (blockFilterPath !== null) {
+      let touches =
+        liveRange !== null &&
+        isRangeTouchingPath(editor, liveRange, blockFilterPath, pinnedRoot);
+      if (!touches && thread.changeId) {
+        const ch = authoredChange(editor, thread.changeId);
+        touches = Boolean(
+          ch?.parts.some((p) =>
+            isRangeTouchingPath(editor, p.base, blockFilterPath, pinnedRoot)
+          )
+        );
+      }
+      if (!touches) continue;
+    }
 
     visibleThreads.push({
       attached,
-      ...(visibility.changeId !== undefined
-        ? { changeId: visibility.changeId }
-        : {}),
-      ...(attachment?.type === 'change'
-        ? { changeStatus: attachment.status }
-        : {}),
-      ...(visibility.elementId !== undefined
-        ? { elementId: visibility.elementId }
-        : {}),
-      ...(visibility.quote !== undefined ? { quote: visibility.quote } : {}),
+      ...(thread.changeId ? { changeId: thread.changeId } : {}),
+      ...(changeStatus !== undefined ? { changeStatus } : {}),
+      ...(elementId !== undefined ? { elementId } : {}),
+      ...(resolvedKind !== undefined ? { kind: resolvedKind } : {}),
+      ...(resolvedQuestion !== undefined ? { question: resolvedQuestion } : {}),
+      ...(thread.quote ? { quote: thread.quote } : {}),
       thread,
     });
   }
@@ -197,35 +347,24 @@ export const runListComments = (
 
   for (const item of paged) {
     const { thread } = item;
-    const rawQuestion = thread.data?.question;
-    const question =
-      typeof rawQuestion === 'string' && rawQuestion.trim().length > 0
-        ? rawQuestion.trim()
-        : undefined;
-    const rawKind = thread.data?.kind;
-    const kind =
-      rawKind === 'answer' || rawKind === 'note' || rawKind === 'question'
-        ? rawKind
-        : undefined;
-    const resolvedAt =
-      typeof thread.resolution?.resolvedAt === 'string'
-        ? thread.resolution.resolvedAt
-        : undefined;
+    const resolvedAt = thread.resolved
+      ? new Date(thread.resolved.at).toISOString()
+      : undefined;
     const sourceMessages =
-      thread.messages.length > MAX_COMMENT_MESSAGES_PER_THREAD
-        ? thread.messages.slice(-MAX_COMMENT_MESSAGES_PER_THREAD)
-        : thread.messages;
+      thread.comments.length > MAX_COMMENT_MESSAGES_PER_THREAD
+        ? thread.comments.slice(-MAX_COMMENT_MESSAGES_PER_THREAD)
+        : thread.comments;
 
-    if (sourceMessages.length < thread.messages.length) {
+    if (sourceMessages.length < thread.comments.length) {
       truncated = true;
     }
 
     const serializedMessages: EditorCommentEntry[] = [];
-    let threadChars = (item.quote?.length ?? 0) + (question?.length ?? 0);
+    let threadChars = (item.quote?.length ?? 0) + (item.question?.length ?? 0);
     let fits = true;
 
     for (const message of sourceMessages) {
-      const rawBody = serializeCommentMessageBody(message.body);
+      const rawBody = readCommentBodyText(message.body);
       const remaining = Math.max(0, maxChars - (totalChars + threadChars));
 
       if (
@@ -240,7 +379,6 @@ export const runListComments = (
       }
 
       let body = rawBody;
-
       if (body.length > remaining) {
         body = body.slice(0, remaining);
         truncated = true;
@@ -249,11 +387,11 @@ export const runListComments = (
       threadChars += body.length;
       serializedMessages.push(
         Object.freeze({
-          authorId: message.userId,
+          authorId: effectiveMessageAuthor(message),
           body,
-          createdAt: message.createdAt,
-          ...(message.editedAt !== undefined
-            ? { editedAt: message.editedAt }
+          createdAt: new Date(message.createdAt).toISOString(),
+          ...(message.editedAt !== null
+            ? { editedAt: new Date(message.editedAt).toISOString() }
             : {}),
           id: message.id,
         })
@@ -271,11 +409,11 @@ export const runListComments = (
           ? { changeStatus: item.changeStatus }
           : {}),
         ...(item.elementId !== undefined ? { elementId: item.elementId } : {}),
-        ...(kind !== undefined ? { kind } : {}),
+        ...(item.kind !== undefined ? { kind: item.kind } : {}),
         messages: Object.freeze(serializedMessages),
-        ...(question !== undefined ? { question } : {}),
+        ...(item.question !== undefined ? { question: item.question } : {}),
         ...(item.quote !== undefined ? { quote: item.quote } : {}),
-        resolved: thread.resolution !== null,
+        resolved: thread.resolved !== null,
         ...(resolvedAt !== undefined ? { resolvedAt } : {}),
         threadId: thread.id,
       })
@@ -300,35 +438,36 @@ export const runListComments = (
   });
 };
 
-export const runComment = async (
+export const runComment = (
   ctx: EditorAgentRuntimeContext,
   input: Readonly<Record<string, unknown>>,
   preRevision: string,
   effectiveAccess: EditorAgentAccess,
   signal?: AbortSignal
-): Promise<EditorWriteReceipt> => {
+): EditorWriteReceipt => {
   const {
     authorId,
     editor,
-    getAuthorView,
-    hasLens,
     isRootHidden,
+    lensOption,
     makeError,
     pinnedRoot,
     readCurrentRevision,
   } = ctx;
 
-  const commentsPort = editor.getPort(CommentsPort);
+  if (signal?.aborted) {
+    return makeError('aborted', 'Tool execution was aborted.', preRevision);
+  }
 
-  if (!hasPlugin(editor, 'comments') || !commentsPort) {
+  if (!hasPlugin(editor, 'authored')) {
     return makeError(
       'denied',
-      'BaseCommentsPlugin is required to manage comments.',
+      'AuthoredPlugin is required to manage comments.',
       preRevision
     );
   }
 
-  if (editor.state.readOnly) {
+  if (editor.readOnly) {
     return makeError('locked', 'Editor is read-only.', preRevision);
   }
 
@@ -338,81 +477,9 @@ export const runComment = async (
       : input.threadId !== undefined
         ? 'reply'
         : 'create';
-  const formatCommentFailureDetail = (
-    result: Readonly<{ reason?: unknown; status: string }>
-  ) =>
-    result.status === 'invalid' &&
-    typeof result.reason === 'string' &&
-    result.reason.length > 0
-      ? `${result.status}: ${result.reason}`
-      : result.status;
-  const makeCommentMutationError = <T>(
-    result: CommentMutationResult<T>,
-    reasonPrefix: string
-  ): EditorToolErrorResult => {
-    const code: EditorToolErrorCode =
-      result.status === 'aborted'
-        ? 'aborted'
-        : result.status === 'stale'
-          ? 'stale'
-          : result.status === 'rejected'
-            ? 'denied'
-            : 'invalid';
-    const policyCode =
-      result.status === 'invalid'
-        ? result.reason
-        : result.status === 'rejected'
-          ? result.code
-          : undefined;
-
-    return makeError(
-      code,
-      `${reasonPrefix} (${formatCommentFailureDetail(result)}).`,
-      preRevision,
-      policyCode
-    );
-  };
-  const paragraphType = getParagraphType(editor);
-  const makeBodyValue = (text: string): Value => [
-    { children: [{ text }], type: paragraphType },
-  ];
-  const authorView = getAuthorView();
-  const signalOption = signal ? { signal } : {};
-  const execCommentMutation = async <T>(
-    run: () => Promise<CommentMutationResult<T>>,
-    reasonPrefix: string,
-    buildReceipt: (
-      value: T
-    ) => Omit<
-      EditorWriteReceipt & { ok: true },
-      'code' | 'kind' | 'ok' | 'postRevision' | 'preRevision'
-    >
-  ): Promise<EditorWriteReceipt> => {
-    let result: CommentMutationResult<T>;
-
-    try {
-      result = await run();
-    } catch {
-      return makeError('denied', 'Comment mutation failed.', preRevision);
-    }
-
-    if (result.status !== 'applied') {
-      return makeCommentMutationError(result, reasonPrefix);
-    }
-
-    return Object.freeze({
-      ...buildReceipt(result.value),
-      code: 'applied',
-      kind: 'write',
-      ok: true,
-      postRevision: readCurrentRevision(),
-      preRevision,
-    });
-  };
 
   if (action !== 'create') {
     const threadId = input.threadId as string;
-
     if (isRootHidden) {
       return makeError(
         'not_found',
@@ -421,26 +488,8 @@ export const runComment = async (
       );
     }
 
-    const thread = commentsPort.getThread(editor, threadId) as
-      | CommentThread
-      | undefined;
-    const attachment = thread
-      ? (commentsPort.attachment(editor, thread.id) as
-          | CommentAttachment
-          | null
-          | undefined)
-      : undefined;
-    const visibility = thread
-      ? inspectCommentThreadVisibility(
-          editor,
-          thread,
-          attachment,
-          hasLens,
-          pinnedRoot
-        )
-      : ({ visible: false } as const);
-
-    if (!thread || !visibility.visible) {
+    const thread = authoredThread(editor, threadId);
+    if (!thread || !isThreadVisible(editor, thread, pinnedRoot, lensOption)) {
       return makeError(
         'not_found',
         `Comment thread "${threadId}" was not found.`,
@@ -448,16 +497,16 @@ export const runComment = async (
       );
     }
 
-    const affectedBlockIds = Object.freeze(
-      visibility.elementId ? [visibility.elementId] : []
-    );
-    const changeIdField =
-      visibility.changeId !== undefined
-        ? { changeId: visibility.changeId }
-        : {};
+    const liveRange = authoredThreadRange(editor, thread.id);
+    const firstBlock = liveRange ? blocksIn(editor, liveRange)[0] : null;
+    const elementId = firstBlock
+      ? resolveBlockId(editor, firstBlock.node)
+      : undefined;
+    const affectedBlockIds = Object.freeze(elementId ? [elementId] : []);
+    const changeIdField = thread.changeId ? { changeId: thread.changeId } : {};
 
     if (action === 'reply') {
-      if (thread.resolution !== null) {
+      if (thread.resolved !== null) {
         return makeError(
           'invalid',
           `Comment thread "${threadId}" is resolved and cannot accept replies.`,
@@ -465,43 +514,34 @@ export const runComment = async (
           'thread-resolved'
         );
       }
-
-      const beforeMessageIds = new Set(thread.messages.map((item) => item.id));
-
-      return execCommentMutation(
-        () =>
-          commentsPort.reply(
-            authorView,
-            thread.id,
-            makeBodyValue(input.body as string),
-            signalOption
-          ) as Promise<CommentMutationResult<void>>,
-        `Failed to reply to comment thread "${threadId}"`,
-        () => {
-          const updatedThread = commentsPort.getThread(editor, thread.id) as
-            | CommentThread
-            | undefined;
-          const appendedMessage =
-            updatedThread?.messages.find(
-              (item) => !beforeMessageIds.has(item.id)
-            ) ?? updatedThread?.messages.at(-1);
-
-          return {
-            affectedBlockIds,
-            ...changeIdField,
-            ...(appendedMessage ? { commentId: appendedMessage.id } : {}),
-            threadId: thread.id,
-          };
-        }
-      );
+      const replyPayload: Json = {
+        authorId,
+        text: input.body as string,
+      };
+      const res = authoredReply(editor, thread.id, replyPayload);
+      if (res.status !== 'committed') {
+        return makeError(
+          'denied',
+          `Failed to reply to comment thread "${threadId}".`,
+          preRevision
+        );
+      }
+      return Object.freeze({
+        affectedBlockIds,
+        ...changeIdField,
+        code: 'applied',
+        commentId: res.value,
+        kind: 'write',
+        ok: true,
+        postRevision: readCurrentRevision(),
+        preRevision,
+        threadId: thread.id,
+      });
     }
 
     if (action === 'edit' || action === 'delete') {
       const messageId = input.messageId as string;
-      const targetMessage = thread.messages.find(
-        (item) => item.id === messageId
-      );
-
+      const targetMessage = thread.comments.find((c) => c.id === messageId);
       if (!targetMessage) {
         return makeError(
           'not_found',
@@ -510,42 +550,50 @@ export const runComment = async (
           'message-not-found'
         );
       }
-
-      if (targetMessage.userId !== authorId) {
+      if (effectiveMessageAuthor(targetMessage) !== authorId) {
         return makeError(
           'denied',
           `Only the message author can ${action} this comment message.`,
           preRevision
         );
       }
-
-      return execCommentMutation(
-        () =>
-          (action === 'edit'
-            ? commentsPort.edit(
-                authorView,
-                thread.id,
-                messageId,
-                makeBodyValue(input.body as string),
-                signalOption
-              )
-            : commentsPort.removeMessage(
-                authorView,
-                thread.id,
-                messageId,
-                signalOption
-              )) as Promise<CommentMutationResult<void>>,
-        `Failed to ${action} comment message "${messageId}"`,
-        () => ({
-          affectedBlockIds,
-          ...changeIdField,
-          commentId: messageId,
-          threadId: thread.id,
-        })
-      );
+      const existingMeta = readCommentBodyMeta(targetMessage.body);
+      const editedPayload: Json = {
+        authorId,
+        ...(existingMeta.kind !== undefined ? { kind: existingMeta.kind } : {}),
+        ...(existingMeta.question !== undefined
+          ? { question: existingMeta.question }
+          : {}),
+        text: input.body as string,
+      };
+      const res =
+        action === 'edit'
+          ? authoredEditComment(editor, thread.id, messageId, editedPayload)
+          : authoredDeleteComment(editor, thread.id, messageId);
+      if (res.status !== 'committed') {
+        return makeError(
+          'denied',
+          `Failed to ${action} comment message "${messageId}".`,
+          preRevision
+        );
+      }
+      return Object.freeze({
+        affectedBlockIds,
+        ...changeIdField,
+        code: 'applied',
+        commentId: messageId,
+        kind: 'write',
+        ok: true,
+        postRevision: readCurrentRevision(),
+        preRevision,
+        threadId: thread.id,
+      });
     }
 
-    if (effectiveAccess === 'suggest' && thread.userId !== authorId) {
+    if (
+      effectiveAccess === 'suggest' &&
+      effectiveThreadAuthor(editor, thread) !== authorId
+    ) {
       return makeError(
         'denied',
         `Only the thread author can ${action} this comment thread under suggest access.`,
@@ -553,7 +601,7 @@ export const runComment = async (
       );
     }
 
-    const currentlyResolved = Boolean(thread.resolution ?? thread.resolved);
+    const currentlyResolved = thread.resolved !== null;
     if (action === 'reopen' && !currentlyResolved) {
       return makeError(
         'invalid',
@@ -571,28 +619,28 @@ export const runComment = async (
       );
     }
 
-    return execCommentMutation(
-      () =>
-        (action === 'resolve'
-          ? commentsPort.resolve(authorView, thread.id, {
-              ...signalOption,
-              history: 'skip',
-            })
-          : commentsPort.reopen(authorView, thread.id, {
-              ...signalOption,
-              history: 'skip',
-            })) as Promise<CommentMutationResult<void>>,
-      `Failed to ${action} comment thread "${threadId}"`,
-      () => ({
-        affectedBlockIds,
-        ...changeIdField,
-        resolved: action === 'resolve',
-        threadId: thread.id,
-      })
-    );
+    const res = authoredResolve(editor, thread.id, action === 'resolve');
+    if (res.status !== 'committed') {
+      return makeError(
+        'denied',
+        `Failed to ${action} comment thread "${threadId}".`,
+        preRevision
+      );
+    }
+    return Object.freeze({
+      affectedBlockIds,
+      ...changeIdField,
+      code: 'applied',
+      kind: 'write',
+      ok: true,
+      postRevision: readCurrentRevision(),
+      preRevision,
+      resolved: action === 'resolve',
+      threadId: thread.id,
+    });
   }
 
-  const body = input.body as string;
+  const bodyText = input.body as string;
   const question =
     typeof input.question === 'string' && input.question.trim().length > 0
       ? input.question.trim()
@@ -604,32 +652,32 @@ export const runComment = async (
       ? input.kind
       : undefined;
   const resolvedKind = explicitKind ?? (question ? 'answer' : undefined);
-  const threadData =
-    resolvedKind !== undefined || question !== undefined
-      ? {
-          ...(resolvedKind !== undefined ? { kind: resolvedKind } : {}),
-          ...(question !== undefined ? { question } : {}),
-        }
-      : undefined;
-  const bodyValue = makeBodyValue(body);
+  const bodyPayload: Json = {
+    authorId,
+    ...(resolvedKind !== undefined ? { kind: resolvedKind } : {}),
+    ...(question !== undefined ? { question } : {}),
+    text: bodyText,
+  };
+  const threadMeta: ThreadMeta = {
+    authorId,
+    ...(resolvedKind !== undefined ? { kind: resolvedKind } : {}),
+    ...(question !== undefined ? { question } : {}),
+  };
 
   if (typeof input.changeId === 'string') {
     const { changeId } = input;
-
-    if (isRootHidden || !hasPlugin(editor, 'authored')) {
+    if (isRootHidden) {
       return makeError(
         'not_found',
         `Pending change "${changeId}" was not found.`,
         preRevision
       );
     }
-
     const group = resolveChangeGroup(editor, changeId);
-
     if (
       !group ||
-      !group.changes.every((change) =>
-        isChangeVisible(change, pinnedRoot, editor)
+      !group.changes.every((ch) =>
+        isChangeVisible(ch, pinnedRoot, editor, lensOption)
       )
     ) {
       return makeError(
@@ -641,50 +689,46 @@ export const runComment = async (
 
     const affectedBlockIds: string[] = [];
     const seenBlockIds = new Set<string>();
-
-    for (const change of group.changes) {
-      for (const range of change.ranges) {
-        for (const [node] of nodesBlocks(editor, { at: range })) {
-          const blockId = resolveBlockId(editor, node);
-
-          if (blockId && !seenBlockIds.has(blockId)) {
-            seenBlockIds.add(blockId);
-            affectedBlockIds.push(blockId);
+    for (const ch of group.changes) {
+      for (const part of ch.parts) {
+        const touched = part.node
+          ? [elementOf(editor, part.node)].filter(
+              (b): b is NonNullable<typeof b> => b !== null
+            )
+          : blocksIn(editor, part.base);
+        for (const blk of touched) {
+          const bid = resolveBlockId(editor, blk.node);
+          if (bid && !seenBlockIds.has(bid)) {
+            seenBlockIds.add(bid);
+            affectedBlockIds.push(bid);
           }
         }
       }
     }
 
-    return execCommentMutation(
-      () =>
-        commentsPort.createThread(authorView, {
-          body: bodyValue,
-          ...(threadData ? { data: threadData } : {}),
-          history: 'skip',
-          id: createAgentCommentThreadId(),
-          ...signalOption,
-          target: {
-            id: group.groupId,
-            ...(group.members.length > 0 ? { members: group.members } : {}),
-            type: 'change',
-          },
-        }) as Promise<CommentMutationResult<string>>,
-      `Failed to create comment on change "${changeId}"`,
-      (createdThreadId) => {
-        const createdMessage = (
-          commentsPort.getThread(editor, createdThreadId) as
-            | CommentThread
-            | undefined
-        )?.messages[0];
-
-        return {
-          affectedBlockIds: Object.freeze(affectedBlockIds),
-          changeId: group.groupId,
-          ...(createdMessage ? { commentId: createdMessage.id } : {}),
-          threadId: createdThreadId,
-        };
-      }
-    );
+    const res = authoredComment(editor, bodyPayload, {
+      changeId: group.groupId,
+    });
+    if (res.status !== 'committed') {
+      return makeError(
+        'denied',
+        `Failed to create comment on change "${changeId}".`,
+        preRevision
+      );
+    }
+    recordThreadMeta(editor, res.value, threadMeta);
+    const created = authoredThread(editor, res.value);
+    return Object.freeze({
+      affectedBlockIds: Object.freeze(affectedBlockIds),
+      changeId: group.groupId,
+      code: 'applied',
+      ...(created?.comments[0] ? { commentId: created.comments[0].id } : {}),
+      kind: 'write',
+      ok: true,
+      postRevision: readCurrentRevision(),
+      preRevision,
+      threadId: res.value,
+    });
   }
 
   const blockId = input.blockId as string;
@@ -699,8 +743,7 @@ export const runComment = async (
     );
   }
 
-  const entry = findBlockById(editor, blockId);
-
+  const entry = findBlockById(editor, blockId, pinnedRoot, lensOption);
   if (!entry) {
     return makeError(
       'not_found',
@@ -710,8 +753,7 @@ export const runComment = async (
   }
 
   const [node, path] = entry;
-
-  if (isLensPathPrunedContainer(editor, path, pinnedRoot)) {
+  if (isLensPathPrunedContainer(editor, path, pinnedRoot, lensOption)) {
     return makeError(
       'denied',
       `Block "${blockId}" contains hidden content and cannot be commented on.`,
@@ -728,10 +770,20 @@ export const runComment = async (
   }
 
   const nodeId = node.id;
+  const normalizedRoot = normalizeRoot(pinnedRoot);
+  const blk = blockAtPath(editor, path, normalizedRoot);
+  if (!blk) {
+    return makeError(
+      'not_found',
+      `Block "${blockId}" was not found.`,
+      preRevision
+    );
+  }
 
+  const fullText = plainTextOfNode(node);
   if (
     quote !== undefined &&
-    (editor.state.schema.isVoid(node) || nodeText(node).length === 0)
+    (isVoidElement(editor.state, node) || fullText.length === 0)
   ) {
     return makeError(
       'invalid',
@@ -740,40 +792,37 @@ export const runComment = async (
     );
   }
 
-  const hasAuthored = hasPlugin(editor, 'authored');
-
-  return execCommentMutation(
-    () =>
-      commentsPort.createThread(authorView, {
-        body: bodyValue,
-        ...(threadData ? { data: threadData } : {}),
-        history: 'skip',
-        id: createAgentCommentThreadId(),
-        ...signalOption,
-        target: {
-          id: nodeId,
-          ...(occurrence !== undefined ? { occurrence } : {}),
-          ...(hasAuthored ? { projection: 'proposed' as const } : {}),
-          ...(quote !== undefined ? { quote } : {}),
-          ...(pinnedRoot !== undefined && pinnedRoot !== 'main'
-            ? { root: pinnedRoot }
-            : {}),
-          type: 'element',
-        },
-      }) as Promise<CommentMutationResult<string>>,
-    `Failed to create comment on block "${blockId}"`,
-    (createdThreadId) => {
-      const createdMessage = (
-        commentsPort.getThread(editor, createdThreadId) as
-          | CommentThread
-          | undefined
-      )?.messages[0];
-
-      return {
-        affectedBlockIds: Object.freeze([nodeId]),
-        ...(createdMessage ? { commentId: createdMessage.id } : {}),
-        threadId: createdThreadId,
-      };
+  let targetRange = span(blk.start, blk.end, blk.root);
+  if (quote !== undefined) {
+    const found = findTextOccurrence(fullText, quote, occurrence);
+    if (!found.ok) {
+      return makeError('invalid', found.reason, preRevision);
     }
-  );
+    const fromPos = resolveOffsetToDocPos(editor, blk.key, found.start);
+    const toPos = resolveOffsetToDocPos(editor, blk.key, found.end);
+    if (fromPos !== null && toPos !== null && toPos >= fromPos) {
+      targetRange = span(fromPos, toPos, blk.root);
+    }
+  }
+
+  const res = authoredComment(editor, bodyPayload, { range: targetRange });
+  if (res.status !== 'committed') {
+    return makeError(
+      'denied',
+      `Failed to create comment on block "${blockId}".`,
+      preRevision
+    );
+  }
+  recordThreadMeta(editor, res.value, threadMeta);
+  const created = authoredThread(editor, res.value);
+  return Object.freeze({
+    affectedBlockIds: Object.freeze([nodeId]),
+    code: 'applied',
+    ...(created?.comments[0] ? { commentId: created.comments[0].id } : {}),
+    kind: 'write',
+    ok: true,
+    postRevision: readCurrentRevision(),
+    preRevision,
+    threadId: res.value,
+  });
 };

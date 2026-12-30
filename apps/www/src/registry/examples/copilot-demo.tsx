@@ -3,13 +3,16 @@
 import { cn } from 'cn';
 import { Loader2Icon } from 'lucide-react';
 import {
-  focusEditor,
-  nodesBlock,
-  pointsEnd,
-  selectionIsAtBlockEnd,
-  selectionIsCollapsed,
-  selectionSet,
+  allBlocks,
+  blockOf,
+  elementOf,
   getPluginStore,
+  isCollapsed,
+  type NodeKey,
+  point,
+  rangeOf,
+  select,
+  selectionOf,
 } from 'platejs';
 import {
   copilotAccept,
@@ -19,6 +22,7 @@ import {
   copilotSetBlockSuggestion,
   copilotTriggerSuggestion,
 } from 'platejs/ai/react';
+import { focusEditor } from 'platejs/dom';
 import {
   EditorRoot,
   useCreateEditor,
@@ -70,12 +74,23 @@ function CopilotButton({
   );
 }
 
+const TypedCopilotPlugin = CopilotPlugin as typeof CopilotPlugin & {
+  readonly __store?: {
+    completion: string;
+    debounceDelay: number;
+    error: string | null;
+    isLoading: boolean;
+    suggestionNodeKey: NodeKey | null;
+    suggestionNodes: readonly unknown[];
+  };
+};
+
 function CopilotBar() {
   const editor = useEditor();
-  const completion = usePluginStore(CopilotPlugin, 'completion');
-  const error = usePluginStore(CopilotPlugin, 'error');
-  const isLoading = usePluginStore(CopilotPlugin, 'isLoading');
-  const suggestionNodes = usePluginStore(CopilotPlugin, 'suggestionNodes');
+  const completion = usePluginStore(TypedCopilotPlugin, 'completion');
+  const error = usePluginStore(TypedCopilotPlugin, 'error');
+  const isLoading = usePluginStore(TypedCopilotPlugin, 'isLoading');
+  const suggestionNodes = usePluginStore(TypedCopilotPlugin, 'suggestionNodes');
   const [request, setRequest] = React.useState<'pending' | 'sent' | null>(null);
   const hasSuggestion = suggestionNodes.length > 0;
   const isSuggesting = isLoading || request === 'pending';
@@ -86,7 +101,7 @@ function CopilotBar() {
   React.useEffect(() => {
     if (request !== 'pending') return undefined;
 
-    const store = getPluginStore(editor, CopilotPlugin);
+    const store = getPluginStore(editor, TypedCopilotPlugin);
     const unsubscribe = store.subscribe(() => {
       if (store.get('isLoading')) setRequest('sent');
     });
@@ -103,25 +118,33 @@ function CopilotBar() {
   }, [editor, request]);
 
   const accept = (action: 'accept' | 'acceptNextWord') => {
-    const key = getPluginStore(editor, CopilotPlugin).get('suggestionNodeKey');
+    const key = getPluginStore(editor, TypedCopilotPlugin).get(
+      'suggestionNodeKey'
+    );
 
     // One transaction: a separate selection change would reject the suggestion.
     editor.update((tx) => {
-      const end = key && pointsEnd(tx, key);
+      const block = key ? elementOf(tx, key) : null;
 
-      if (end) selectionSet(tx, end);
+      if (block) select(tx, point(block.end, block.root, -1));
       if (action === 'accept') copilotAccept(tx);
       else copilotAcceptNextWord(tx);
     });
   };
 
   const suggest = () => {
-    if (!selectionIsCollapsed(editor) || !selectionIsAtBlockEnd(editor)) {
+    const range = rangeOf(selectionOf(editor));
+    const currentBlock = blockOf(editor);
+    const atBlockEnd = Boolean(
+      range &&
+      isCollapsed(range) &&
+      currentBlock &&
+      range.focus.pos === currentBlock.end
+    );
+    if (!atBlockEnd) {
       editor.update((tx) => {
-        const block = nodesBlock(tx);
-        const end = block ? pointsEnd(tx, block[1]) : pointsEnd(tx, []);
-
-        if (end) selectionSet(tx, end);
+        const block = blockOf(tx) ?? allBlocks(tx).at(-1);
+        if (block) select(tx, point(block.end, block.root, -1));
       });
     }
     if (
@@ -226,9 +249,9 @@ export default function CopilotDemo() {
 
   React.useEffect(() => {
     editor.update((tx) => {
-      const end = pointsEnd(tx, []);
+      const last = allBlocks(tx).at(-1);
 
-      if (end) selectionSet(tx, end);
+      if (last) select(tx, point(last.end, last.root, -1));
       copilotSetBlockSuggestion(tx, {
         text: copilotInitialSuggestion,
       });

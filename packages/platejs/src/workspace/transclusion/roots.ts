@@ -1,9 +1,5 @@
-import {
-  type ContentSlice,
-  type Descendant,
-  type DocumentValue,
-  cloneValue,
-} from '../../core';
+import type { DocumentJSON, NodeJSON, Slice } from '../../core';
+import { cloneValue } from '../value-utils.internal';
 import {
   DEFAULT_TRANSCLUSION_ELEMENT_TYPE,
   DEFAULT_TRANSCLUSION_ROOT_PREFIX,
@@ -16,14 +12,16 @@ import {
   type TransclusionScope,
 } from './types';
 
-export function unwrapTransclusionDocument(
-  stored: TransclusionDocumentInput
-):
-  | DocumentValue
+type UnwrappedTransclusionDoc =
+  | DocumentJSON
   | TransclusionDocumentLike
   | readonly unknown[]
   | null
-  | undefined {
+  | undefined;
+
+export function unwrapTransclusionDocument(
+  stored: TransclusionDocumentInput
+): UnwrappedTransclusionDoc {
   if (
     stored &&
     typeof stored === 'object' &&
@@ -33,12 +31,7 @@ export function unwrapTransclusionDocument(
   ) {
     return stored.document;
   }
-  return stored as
-    | DocumentValue
-    | TransclusionDocumentLike
-    | readonly unknown[]
-    | null
-    | undefined;
+  return stored as UnwrappedTransclusionDoc;
 }
 
 export function resolveNodeConfig(config?: TransclusionNodeConfig) {
@@ -81,8 +74,7 @@ export function parseTransclusionRootKey(
   const prefix = config?.rootPrefix ?? DEFAULT_TRANSCLUSION_ROOT_PREFIX;
   if (!key.startsWith(prefix)) return null;
   const id = key.slice(prefix.length);
-  if (id.length === 0 || id.includes(':')) return null;
-  return id;
+  return id && !id.includes(':') ? id : null;
 }
 
 export function readTransclusionId(
@@ -95,18 +87,14 @@ export function readTransclusionId(
     childRoots && Object.hasOwn(childRoots, cfg.rootSlot)
       ? childRoots[cfg.rootSlot]
       : undefined;
-  const slotKey = typeof slotValue === 'string' ? slotValue : undefined;
-  if (slotKey) {
-    const parsed = parseTransclusionRootKey(slotKey, cfg);
-    if (parsed) return parsed;
-  }
-  if (
-    typeof node.transclusionId === 'string' &&
-    node.transclusionId.length > 0
-  ) {
-    return node.transclusionId;
-  }
-  return null;
+  const parsed =
+    typeof slotValue === 'string'
+      ? parseTransclusionRootKey(slotValue, cfg)
+      : null;
+  if (parsed) return parsed;
+  return typeof node.transclusionId === 'string' && node.transclusionId
+    ? node.transclusionId
+    : null;
 }
 
 function collectIdsFromNodes(
@@ -141,26 +129,23 @@ export function extractTransclusionIds(
     if (Array.isArray(doc.children)) {
       collectIdsFromNodes(doc.children, ids, cfg);
     }
-    if (doc.roots) {
-      for (const rootNodes of Object.values(doc.roots)) {
-        if (Array.isArray(rootNodes)) collectIdsFromNodes(rootNodes, ids, cfg);
-      }
+    for (const rootNodes of Object.values(doc.roots ?? {})) {
+      if (Array.isArray(rootNodes)) collectIdsFromNodes(rootNodes, ids, cfg);
     }
   }
   return [...ids];
 }
 
-/** Collects all unique transclusion IDs referenced inside a `ContentSlice`. */
+/** Collects all unique transclusion IDs referenced inside a `Slice`. */
 export function extractTransclusionIdsFromSlice(
-  slice: ContentSlice,
+  slice: Slice,
   config?: TransclusionNodeConfig
 ): string[] {
   const cfg = resolveNodeConfig(config);
   const ids = new Set<string>();
-  collectIdsFromNodes(slice.content, ids, cfg);
-  if (slice.roots) {
-    for (const [key, rootNodes] of Object.entries(slice.roots)) {
-      if (parseTransclusionRootKey(key, cfg) !== null) continue;
+  collectIdsFromNodes(slice.value.children, ids, cfg);
+  for (const [key, rootNodes] of Object.entries(slice.value.roots ?? {})) {
+    if (parseTransclusionRootKey(key, cfg) === null) {
       collectIdsFromNodes(rootNodes, ids, cfg);
     }
   }
@@ -180,85 +165,73 @@ export function hasTransclusionRoots(
   return Object.keys(roots).some((k) => k.startsWith(prefix));
 }
 
+const mapInnerDocument = <
+  T extends DocumentJSON | TransclusionPersistedDocumentLike,
+>(
+  doc: T,
+  fn: (inner: DocumentJSON) => DocumentJSON | null
+): T => {
+  if ('document' in doc && doc.document && typeof doc.document === 'object') {
+    const next = fn(doc.document as DocumentJSON);
+    return next ? { ...doc, document: next } : doc;
+  }
+  return (fn(doc as DocumentJSON) ?? doc) as T;
+};
+
 /** Clones and injects referenced transclusion root bodies into a document value. */
 export function injectTransclusionRoots<
-  T extends DocumentValue | TransclusionPersistedDocumentLike,
+  T extends DocumentJSON | TransclusionPersistedDocumentLike,
 >(
   doc: T,
   roots:
-    | Readonly<Record<string, readonly Descendant[]>>
-    | ReadonlyMap<string, readonly Descendant[]>,
+    | Readonly<Record<string, readonly NodeJSON[]>>
+    | ReadonlyMap<string, readonly NodeJSON[]>,
   config?: TransclusionNodeConfig
 ): T {
   const referencedIds = extractTransclusionIds(doc, config);
   if (referencedIds.length === 0) return doc;
-  const lookup = (id: string): readonly Descendant[] | undefined => {
-    const rootKey = toTransclusionRootKey(id, config);
-    if (roots instanceof Map) {
-      return roots.get(id) ?? roots.get(rootKey);
-    }
-    const rec = roots as Readonly<Record<string, readonly Descendant[]>>;
-    if (Object.hasOwn(rec, id)) return rec[id];
-    if (Object.hasOwn(rec, rootKey)) return rec[rootKey];
-    return undefined;
-  };
-  const injected: Record<string, readonly Descendant[]> = {};
+  const injected: Record<string, readonly NodeJSON[]> = {};
   let added = 0;
   for (const id of referencedIds) {
-    const content = lookup(id);
-    if (content === undefined) continue;
-    injected[toTransclusionRootKey(id, config)] = cloneValue(content);
-    added += 1;
+    const rootKey = toTransclusionRootKey(id, config);
+    const content =
+      roots instanceof Map
+        ? (roots.get(id) ?? roots.get(rootKey))
+        : Object.hasOwn(roots, id)
+          ? (roots as Readonly<Record<string, readonly NodeJSON[]>>)[id]
+          : Object.hasOwn(roots, rootKey)
+            ? (roots as Readonly<Record<string, readonly NodeJSON[]>>)[rootKey]
+            : undefined;
+    if (content !== undefined) {
+      injected[rootKey] = cloneValue(content);
+      added += 1;
+    }
   }
   if (added === 0) return doc;
-  if ('document' in doc && doc.document && typeof doc.document === 'object') {
-    const inner = doc.document as DocumentValue;
-    return {
-      ...doc,
-      document: {
-        ...inner,
-        roots: { ...inner.roots, ...injected },
-      },
-    };
-  }
-  const value = doc as DocumentValue;
-  return {
-    ...value,
-    roots: { ...value.roots, ...injected },
-  } as T;
-}
-
-function stripRootsFromDocument(
-  value: DocumentValue,
-  prefix: string
-): DocumentValue | null {
-  if (!value.roots) return null;
-  let stripped = false;
-  const nextRoots: Record<string, readonly Descendant[]> = {};
-  for (const [k, v] of Object.entries(value.roots)) {
-    if (k.startsWith(prefix)) stripped = true;
-    else nextRoots[k] = v;
-  }
-  if (!stripped) return null;
-  if (Object.keys(nextRoots).length === 0) {
-    const { roots: _drop, ...rest } = value;
-    return rest;
-  }
-  return { ...value, roots: nextRoots };
+  return mapInnerDocument(doc, (inner) => ({
+    ...inner,
+    roots: { ...inner.roots, ...injected },
+  }));
 }
 
 /** Removes all prefixed transclusion root entries from a document value. */
 export function stripTransclusionRoots<
-  T extends DocumentValue | TransclusionPersistedDocumentLike,
+  T extends DocumentJSON | TransclusionPersistedDocumentLike,
 >(doc: T, config?: TransclusionNodeConfig): T {
   const prefix = config?.rootPrefix ?? DEFAULT_TRANSCLUSION_ROOT_PREFIX;
-  if ('document' in doc && doc.document && typeof doc.document === 'object') {
-    const nextInner = stripRootsFromDocument(
-      doc.document as DocumentValue,
-      prefix
-    );
-    return nextInner ? { ...doc, document: nextInner } : doc;
-  }
-  const nextValue = stripRootsFromDocument(doc as DocumentValue, prefix);
-  return (nextValue ?? doc) as T;
+  return mapInnerDocument(doc, (value) => {
+    if (!value.roots) return null;
+    let stripped = false;
+    const nextRoots: Record<string, readonly NodeJSON[]> = {};
+    for (const [k, v] of Object.entries(value.roots)) {
+      if (k.startsWith(prefix)) stripped = true;
+      else nextRoots[k] = v;
+    }
+    if (!stripped) return null;
+    if (Object.keys(nextRoots).length === 0) {
+      const { roots: _drop, ...rest } = value;
+      return rest;
+    }
+    return { ...value, roots: nextRoots };
+  });
 }

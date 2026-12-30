@@ -1,4 +1,3 @@
-import { cloneValue, type EditorLensPort, isSafeObjectKey } from '../../core';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
   fnv1a64Hex,
@@ -6,6 +5,11 @@ import {
   type SensitivityLattice,
 } from '../../lens/sensitivity';
 import type { DocId, DocSummary, ShapeSpec } from '../types';
+import {
+  cloneValue,
+  isSafeObjectKey,
+  type WorkspaceLensLike,
+} from '../value-utils.internal';
 import { canonicalFields } from '../values';
 
 /** Workspace-level access granted to a principal. */
@@ -36,7 +40,7 @@ export interface WorkspaceGrant {
   readonly lens?: (
     docId: DocId,
     summary: DocSummary | null
-  ) => EditorLensPort | null;
+  ) => WorkspaceLensLike | null;
   readonly projectSummary?: (summary: DocSummary) => DocSummary;
   readonly projectionKey?: string;
   readonly scope?: Readonly<Record<string, unknown>>;
@@ -64,7 +68,7 @@ export function resolveGrantLens(
   grant: WorkspaceGrant,
   docId: DocId,
   summary: DocSummary | null
-): EditorLensPort | null {
+): WorkspaceLensLike | null {
   const { lens } = grant;
   if (lens === undefined || lens === null) return null;
   if (typeof lens === 'function') {
@@ -77,7 +81,7 @@ export function resolveGrantLens(
     return lens;
   }
   throw new TypeError(
-    'Invalid grant.lens: expected EditorLensPort or resolver function'
+    'Invalid grant.lens: expected WorkspaceLensLike or resolver function'
   );
 }
 
@@ -208,7 +212,7 @@ function resolveGrantAccess(
   return VALID_ACCESS_LEVELS.has(raw) ? raw : 'none';
 }
 
-export function isIdentityLens(lens: EditorLensPort): boolean {
+export function isIdentityLens(lens: WorkspaceLensLike): boolean {
   if (lens.readOnly) return false;
   const candidate = lens as {
     readonly definition?: Readonly<Record<string, unknown>>;

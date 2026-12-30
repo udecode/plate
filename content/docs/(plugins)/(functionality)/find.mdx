@@ -196,13 +196,15 @@ Import `platejs` directly for compiled search queries, stateless node matching, 
 ```ts
 import {
   compileSearchQuery,
-  createEditor,
   createSearchController,
   createSearchCursor,
   createSearchDecorationSource,
   matchNodes,
   revealSearchMatch,
-  valueGet,
+} from 'platejs/labs/workspace/query';
+import {
+  createEditor,
+  valueOf,
 } from 'platejs';
 
 const editor = createEditor({
@@ -212,8 +214,8 @@ const editor = createEditor({
 });
 const compiled = compileSearchQuery('draft', { wholeWord: true });
 
-const matches = matchNodes(valueGet(editor).children, compiled);
-const cursor = createSearchCursor(valueGet(editor).children, compiled);
+const matches = matchNodes(editor, compiled);
+const cursor = createSearchCursor(editor, compiled);
 
 for (const match of cursor.matches()) {
   console.log(match.text, match.anchor, match.focus);
@@ -225,7 +227,7 @@ controller.setQuery('draft', { wholeWord: true });
 const active = controller.next();
 
 if (active) revealSearchMatch(editor, active);
-console.log(matches.length, decorations.getDecorations().length);
+console.log(matches.length, decorations.pluginKey);
 ```
 
 `compileSearchQuery` bundles a query string with `SearchOptions` (`caseSensitive`, `wholeWord`, `regexp`, `maxMatches`). `matchNodes` returns `readonly SearchMatch[]` (`anchor`, `focus`, `text`, and optional regex `groups` / `namedGroups`), while `createSearchCursor` wraps those matches with `current()`, `next()`, `previous()`, and `matches()`. `createSearchController` tracks query, matches, and active index over an `Editor` and pairs with `createSearchDecorationSource` and `revealSearchMatch`.

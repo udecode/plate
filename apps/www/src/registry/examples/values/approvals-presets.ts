@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import {
   APPROVAL_HASH_VERSION,
   type SectionApprovalRecord,
@@ -22,7 +22,7 @@ export type ApprovalsSectorPreset = Readonly<{
   panelLabels: ApprovalGovernanceLabels;
   rules: string;
   shortLabel: string;
-  value: Value;
+  value: readonly NodeJSON[];
 }>;
 
 type Leaf = Readonly<{ bold?: boolean; code?: boolean; text: string }>;

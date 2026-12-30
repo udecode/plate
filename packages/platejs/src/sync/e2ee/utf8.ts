@@ -1,10 +1,8 @@
-/** Shared UTF-8 `TextEncoder` instance used by local sync helpers. */
 export const UTF8_ENCODER =
   /*#__PURE__*/
   new TextEncoder();
 
-/** Shared fatal UTF-8 `TextDecoder` instance used by local sync helpers. */
-export const UTF8_DECODER =
+const UTF8_DECODER =
   /*#__PURE__*/
   new TextDecoder('utf-8', { fatal: true });
 
@@ -19,17 +17,6 @@ export const cmpStr = (a: string, b: string): number =>
 
 export const isSafeObjectKey = (k: string): boolean =>
   k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
-
-export function cloneValue<T>(v: T): T {
-  if (v === null || typeof v !== 'object') return v;
-  if (v instanceof Uint8Array) return new Uint8Array(v) as unknown as T;
-  if (Array.isArray(v)) return v.map(cloneValue) as unknown as T;
-  const out: Record<string, unknown> = {};
-  for (const [k, val] of Object.entries(v)) {
-    if (isSafeObjectKey(k)) out[k] = cloneValue(val);
-  }
-  return out as T;
-}
 
 export function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;

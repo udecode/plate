@@ -3,23 +3,26 @@
 import { cn } from 'cn';
 import { ArrowRightToLineIcon, CheckIcon } from 'lucide-react';
 import {
-  childrenGet,
+  allBlocks,
+  definePlugin,
   type ElementNode,
-  focusEditor,
-  getEditableElement,
   HistoryPlugin,
+  isElementNode,
+  type Json,
+  type NodeJSON,
+  type NodeKey,
   nodeSchema,
-  nodesSet,
-  pointsEnd,
-  pointsStart,
-  property,
-  selectionGet,
-  selectionSet,
+  rangeOf,
+  select,
+  selectionOf,
+  setProps,
+  span,
   TrailingBlockPlugin,
+  valueOf,
 } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
+import { focusEditor, getEditableElement } from 'platejs/dom';
 import {
-  definePlugin,
   type Editor as PlateEditor,
   EditorElement,
   type EditorElementProps,
@@ -27,7 +30,7 @@ import {
   nodeView,
   TabbablePlugin,
   useCreateEditor,
-  useEditorSelector,
+  useNodeKey,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -80,21 +83,22 @@ type CardNode = ApprovalNode | RolloutNode | VoteNode;
 type CardProps<TNode extends CardNode> = {
   editor: PlateEditor;
   element: TNode;
+  nodeKey: NodeKey | null;
 };
 
 const TabbableCardPlugin = definePlugin({
   build: () => [
     nodeSchema(
       {
-        blockContent: true,
+        group: 'block',
         properties: {
-          decision: property.enum(['approved', 'changes']),
-          hold: property.number(),
-          kind: property.enum(['approval', 'rollout', 'vote']),
-          phase: property.enum(['live', 'paused', 'ready']),
-          ship: property.number(),
-          traffic: property.number(),
-          vote: property.enum(['hold', 'ship']),
+          decision: { kind: 'enum', values: ['approved', 'changes'] },
+          hold: { kind: 'number' },
+          kind: { kind: 'enum', values: ['approval', 'rollout', 'vote'] },
+          phase: { kind: 'enum', values: ['live', 'paused', 'ready'] },
+          ship: { kind: 'number' },
+          traffic: { kind: 'number' },
+          vote: { kind: 'enum', values: ['hold', 'ship'] },
         },
         type: 'tabbableCard',
         void: true,
@@ -105,15 +109,16 @@ const TabbableCardPlugin = definePlugin({
   key: 'tabbableCard',
 });
 
-const isCard = (node: ElementNode): node is CardNode =>
-  node.type === 'tabbableCard';
+const isCard = (node: NodeJSON): node is CardNode =>
+  isElementNode(node) && node.type === 'tabbableCard';
 
 const updateCard = <TNode extends CardNode>(
-  { editor, element }: CardProps<TNode>,
+  { editor, nodeKey }: CardProps<TNode>,
   patch: Partial<TNode>
 ) => {
-  editor.update({ history: 'new-batch' }, (tx) =>
-    nodesSet(tx, patch, { at: element })
+  if (!nodeKey) return;
+  editor.update((tx) =>
+    setProps(tx, nodeKey, patch as unknown as Readonly<Record<string, Json>>)
   );
 };
 
@@ -314,6 +319,7 @@ function VoteCard(props: CardProps<VoteNode>) {
 
 function TabbableCardElement(props: EditorElementProps<CardNode>) {
   const { editor, element } = props;
+  const nodeKey = useNodeKey();
 
   return (
     <EditorElement<CardNode> {...props} className="py-1.5">
@@ -323,13 +329,13 @@ function TabbableCardElement(props: EditorElementProps<CardNode>) {
         data-tabbable-card={element.kind}
       >
         {element.kind === 'approval' && (
-          <ApprovalCard editor={editor} element={element} />
+          <ApprovalCard editor={editor} element={element} nodeKey={nodeKey} />
         )}
         {element.kind === 'rollout' && (
-          <RolloutCard editor={editor} element={element} />
+          <RolloutCard editor={editor} element={element} nodeKey={nodeKey} />
         )}
         {element.kind === 'vote' && (
-          <VoteCard editor={editor} element={element} />
+          <VoteCard editor={editor} element={element} nodeKey={nodeKey} />
         )}
       </div>
       {props.children}
@@ -346,9 +352,15 @@ function FocusReadout({
   focus: number | 'text' | null;
   sent: boolean;
 }) {
-  const blocks = useEditorSelector(editor, childrenGet, {
-    dependsOn: 'document',
-  });
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => editor.subscribe(() => onStoreChange()),
+    [editor]
+  );
+  const blocks = React.useSyncExternalStore(
+    subscribe,
+    () => valueOf(editor).children,
+    () => valueOf(editor).children
+  );
   // Labels come from the document because a deleted card takes its stops along.
   const stops = [
     ...blocks.filter(isCard).flatMap((card) => {
@@ -400,16 +412,25 @@ export default function TabbableDemo() {
             const button = getEditableElement(activeEditor)
               ?.closest('[data-tabbable-demo]')
               ?.querySelector<HTMLButtonElement>('[data-tabbable-exit]');
-            const end = pointsEnd(activeEditor);
+            const lastBlock = allBlocks(activeEditor).at(-1);
 
-            return button && end ? [{ domNode: button, path: end.path }] : [];
+            return button && lastBlock
+              ? [
+                  {
+                    at: lastBlock.end + 1,
+                    domNode: button,
+                    key: lastBlock.key,
+                    node: lastBlock.node,
+                    root: lastBlock.root,
+                  },
+                ]
+              : [];
           },
         },
       }),
       TabbableCardPlugin,
       nodeView({
         component: TabbableCardElement,
-        hydrate: 'eager',
         type: TabbableCardPlugin.key,
       }),
     ],
@@ -444,16 +465,17 @@ export default function TabbableDemo() {
     }
 
     // Lists and code blocks claim Tab, so leave text from the next card itself.
-    const from = inEditor ? (selectionGet(editor)?.focus.path[0] ?? 0) : 0;
-    const card = childrenGet(editor).findIndex(
-      (node, index) => index >= from && isCard(node)
-    );
+    const range = inEditor ? rangeOf(selectionOf(editor)) : null;
+    const fromPos = range ? range.focus.pos : 0;
+    const nextCard = [
+      ...editor.doc.nodes(span(fromPos, editor.doc.size())),
+    ].find((entry) => isCard(entry[2]));
 
-    if (card === -1) {
+    if (!nextCard) {
       sendReviewRef.current?.focus();
       return;
     }
-    editor.update((tx) => selectionSet(tx, pointsStart(tx, [card])));
+    editor.update((tx) => select(tx, { kind: 'node', keys: [nextCard[0]] }));
     focusEditor(editor);
     pressTab();
   };

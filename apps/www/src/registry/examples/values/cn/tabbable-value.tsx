@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const tabbableValue: Value = (
+export const tabbableValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>结账 v2 上线评审</hheading>
     <hp>支付团队 · 灰度版本已就绪，等待签核。</hp>

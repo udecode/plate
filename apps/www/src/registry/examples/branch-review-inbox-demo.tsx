@@ -1,8 +1,12 @@
 'use client';
 
 import { Columns2, RefreshCw, RotateCcw, Send, Table } from 'lucide-react';
-import { type EditorDocumentValue, nodeText } from 'platejs';
-import { LinkPlugin } from 'platejs/react';
+import {
+  type DocumentJSON,
+  isElementNode,
+  LinkPlugin,
+  type NodeJSON,
+} from 'platejs';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -36,6 +40,9 @@ import {
   triggerBranchReviewDrift,
 } from './values/branch-review-inbox-value';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 const PLUGINS = [
   ...BasicNodesKit,
   ...LockKit,
@@ -53,7 +60,7 @@ const STEP_LABELS: Record<
   rejected: 'Rejected',
 };
 
-const blockText = (doc: EditorDocumentValue | null | undefined, id: string) => {
+const blockText = (doc: DocumentJSON | null | undefined, id: string) => {
   const block = doc?.children.find((child) => 'id' in child && child.id === id);
   return block ? nodeText(block) : '';
 };

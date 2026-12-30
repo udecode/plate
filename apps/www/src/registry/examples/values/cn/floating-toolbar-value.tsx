@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const floatingToolbarValue: Value = (
+export const floatingToolbarValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>浮动工具栏</hheading>
     <hp>浮动工具栏为选中的文本提供快速访问格式化选项和操作的功能。</hp>

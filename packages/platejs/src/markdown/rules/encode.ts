@@ -1,14 +1,13 @@
 import {
-  type Descendant,
   type ElementNode,
   isElementNode,
   isTextNode,
-  type RootKey,
-  sameValue,
+  type NodeJSON as Descendant,
   type TextNode,
 } from '../../core';
-import { isUnsafeCssValue, isUnsafeStyleAttr } from '../../core/render-spec';
+import { isUnsafeCssValue, isUnsafeStyleAttr } from '../../html/engine/spec';
 import { findTopLevelCssColon, splitCssDeclarations } from '../../interchange';
+import { sameValue } from '../../interchange/json-helpers';
 import { omittedPropDiag, unsafeDiag, unsupportedDiag } from '../diagnostics';
 import { isGfmAlertText } from '../safety';
 import type { IrNode, IrTagAttr, MarkdownDiagnostic } from '../types';
@@ -40,6 +39,8 @@ import {
   listItemDepth,
   listToIrTree,
 } from './lists';
+
+type RootKey = string;
 
 const encodeLiteralText = (value: string, allowEmpty = false): IrNode[] => {
   const escEmpty = !allowEmpty && value.trim() === EMPTY_PARA_TEXT;
@@ -284,7 +285,12 @@ const encodePhrasing = (
         });
       }
       if (d.style && d.tag) {
-        const v = String(val);
+        const v =
+          typeof val === 'string' ||
+          typeof val === 'number' ||
+          typeof val === 'boolean'
+            ? String(val)
+            : '';
         if (isUnsafeCssValue(v) || isUnsafeStyleAttr(`${d.style}: ${v}`)) {
           return store({
             kind: 'unsafe',
@@ -704,9 +710,7 @@ const encodeElement = (
       };
       const res = rule.declaration.encode({
         contentRoot: (slot: string) => {
-          const key = (node.childRoots as Record<string, string> | undefined)?.[
-            slot
-          ];
+          const key = node.childRoots?.[slot];
           return key ? readRoot(key) : undefined;
         },
         document: session.document,

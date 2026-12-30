@@ -43,7 +43,7 @@ plain text.
 <ComponentSource name="emoji" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { EmojiKit } from '@/components/editor/emoji';
 
@@ -111,7 +111,7 @@ passes the `:` trigger policy to `InlineCombobox`, and `EmojiPlugin` registers
 the closing-colon shortcode input rule.
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { EmojiCombobox, EmojiPlugin } from '@/components/editor/emoji';
 import { provide, slotFacet } from 'platejs';

@@ -10,21 +10,23 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  getEditorRuntimeOwner,
+  caretInto,
+  createEditor,
+  domElementSpecFacet,
+  draw,
   getLinkHref,
-  LinkRules,
-  type Value,
-  isTextNode,
-  nodeLast,
-  nodeText,
-  focusEditor,
-  nodesSplit,
-  selectionGet,
-  selectionSet,
-  textInsert,
-  valueGet,
-  valueReplace,
   hasPlugin,
+  InsertBreak,
+  insertText as insertEditorText,
+  isElementNode,
+  LinkPlugin,
+  LinkRules,
+  type NodeJSON,
+  provide,
+  replace,
+  select,
+  selectionOf,
+  valueOf,
 } from 'platejs';
 import {
   type CommentInvalidReason,
@@ -35,17 +37,15 @@ import {
   fitCommentBody,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { isComposingKeyEvent } from 'platejs/dom';
+import { focusEditor, isComposingKeyEvent } from 'platejs/dom';
 import {
   EditorElement,
   type EditorElementProps,
   EditorRoot,
-  LinkPlugin,
+  nodeView,
   useCreateEditor,
   useEditor,
   useEditorReadOnly,
-  useIsomorphicLayoutEffect,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -68,19 +68,26 @@ import {
   useUserDirectory,
 } from './user-directory';
 
-function CommentLinkElement(props: EditorElementProps<typeof LinkPlugin>) {
-  const href = getLinkHref(props.element.url);
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+export function CommentLinkElement(props: EditorElementProps) {
+  const url =
+    'url' in props.element && typeof props.element.url === 'string'
+      ? props.element.url
+      : undefined;
+  const href = getLinkHref(url);
 
   return (
     <EditorElement
       {...props}
       as="a"
-      attributes={{
-        ...props.attributes,
-        ...(href
-          ? { href, rel: 'noopener noreferrer', target: '_blank' }
-          : undefined),
-      }}
+      {...(href
+        ? { href, rel: 'noopener noreferrer', target: '_blank' }
+        : undefined)}
       className="font-medium text-[var(--brand-active,var(--primary))] underline decoration-current/50 underline-offset-4 transition-colors hover:decoration-current dark:text-primary"
     >
       {props.children}
@@ -90,6 +97,10 @@ function CommentLinkElement(props: EditorElementProps<typeof LinkPlugin>) {
 
 const CommentComposerPlugins = [
   ...BasicMarksKit,
+  provide(domElementSpecFacet, {
+    renderer: () => draw({ tag: 'div' }),
+    type: 'paragraph',
+  }),
   LinkPlugin.configure({
     inputRules: [
       LinkRules.markdown(),
@@ -100,36 +111,35 @@ const CommentComposerPlugins = [
   }),
   nodeView({
     component: CommentLinkElement,
-    hydrate: 'eager',
     type: LinkPlugin.key,
   }),
 ];
 
-export const createCommentValue = (text = ''): Value => [
+let sharedCommentComposerSchemaEditor: ReturnType<typeof createEditor> | null =
+  null;
+const getCommentComposerSchemaEditor = () => {
+  sharedCommentComposerSchemaEditor ??= createEditor({
+    plugins: CommentComposerPlugins,
+  });
+  return sharedCommentComposerSchemaEditor;
+};
+
+export const createCommentValue = (text = ''): readonly NodeJSON[] => [
   { children: [{ text }], type: 'paragraph' },
 ];
 
-export const getCommentText = (body: Value) =>
+export const getCommentText = (body: readonly NodeJSON[]) =>
   body.map((node) => nodeText(node)).join('\n');
 
-const normalizeBody = (body: Value): Value | null =>
-  getCommentText(body).trim() ? body : null;
-
-const getCommentEndPoint = (children: Value) => {
-  const lastBlock = children.length - 1;
-  if (lastBlock < 0) return null;
-  const [leaf, path] = nodeLast(children[lastBlock], []);
-  return {
-    offset: isTextNode(leaf) ? leaf.text.length : 0,
-    path: [lastBlock, ...path],
-  };
-};
+const normalizeBody = (
+  body: readonly NodeJSON[]
+): readonly NodeJSON[] | null => (getCommentText(body).trim() ? body : null);
 
 const pendingDraftKey = (pendingId: string) => `pending:${pendingId}`;
 const replyDraftKey = (threadId: string) => `reply:${threadId}`;
 
 type DraftStoreEntry = {
-  drafts: Map<string, Value>;
+  drafts: Map<string, readonly NodeJSON[]>;
   listeners: Set<() => void>;
   pendingPruneEditor?: object;
   unsubscribePending?: () => void;
@@ -138,13 +148,7 @@ type DraftStoreEntry = {
 
 const commentDraftsByOwner = new WeakMap<object, DraftStoreEntry>();
 
-const getDraftOwner = (editor: ReturnType<typeof useEditor>): object => {
-  try {
-    return getEditorRuntimeOwner(editor);
-  } catch {
-    return editor;
-  }
-};
+const getDraftOwner = (editor: ReturnType<typeof useEditor>): object => editor;
 
 const getOrCreateDraftEntry = (owner: object): DraftStoreEntry => {
   let entry = commentDraftsByOwner.get(owner);
@@ -237,7 +241,7 @@ const ensurePendingDraftPruning = (
 export const getReplyDraft = (
   editor: ReturnType<typeof useEditor>,
   threadId: string
-): Value | undefined =>
+): readonly NodeJSON[] | undefined =>
   commentDraftsByOwner
     .get(getDraftOwner(editor))
     ?.drafts.get(replyDraftKey(threadId));
@@ -245,7 +249,7 @@ export const getReplyDraft = (
 export const setReplyDraft = (
   editor: ReturnType<typeof useEditor>,
   threadId: string,
-  body: Value | null
+  body: readonly NodeJSON[] | null
 ) => {
   const owner = getDraftOwner(editor);
   const key = replyDraftKey(threadId);
@@ -307,7 +311,7 @@ export const useHasReplyDraft = (
 export const getPendingCommentDraft = (
   editor: ReturnType<typeof useEditor>,
   pendingId: string
-): Value | undefined =>
+): readonly NodeJSON[] | undefined =>
   commentDraftsByOwner
     .get(getDraftOwner(editor))
     ?.drafts.get(pendingDraftKey(pendingId));
@@ -315,7 +319,7 @@ export const getPendingCommentDraft = (
 export const setPendingCommentDraft = (
   editor: ReturnType<typeof useEditor>,
   pendingId: string,
-  body: Value | null
+  body: readonly NodeJSON[] | null
 ) => {
   const owner = getDraftOwner(editor);
   const key = pendingDraftKey(pendingId);
@@ -402,15 +406,17 @@ export function CommentError({ message }: { message: string }) {
 
 export function CommentComposer(props: {
   ariaLabel: string;
-  onSubmit: (body: Value) => Promise<CommentMutationResult<string | undefined>>;
+  onSubmit: (
+    body: readonly NodeJSON[]
+  ) => Promise<CommentMutationResult<string | undefined>>;
   placeholder: string;
   autoFocus?: boolean;
   className?: string;
   focusRef?: React.RefObject<(() => void) | null>;
-  initialBody?: Value;
+  initialBody?: readonly NodeJSON[];
   onAttach?: (files: File[]) => void;
   onCancel?: () => void;
-  onDraftChange?: (body: Value | null) => void;
+  onDraftChange?: (body: readonly NodeJSON[] | null) => void;
   onInteractionChange?: (blocked: boolean) => void;
   takeBufferedInput?: () => Readonly<{ submit: boolean; text: string }> | null;
   /** `card` draws its own floating card; `inline` sits flush inside a host card. */
@@ -479,24 +485,21 @@ function CommentFocusRestorer({
       onBufferedInputRef.current?.(buffered.text, buffered.submit);
       return;
     }
-    const { children } = valueGet(editor);
-    if (!selectionGet(editor) && normalizeBody(children)) {
-      const end = getCommentEndPoint(children);
-      if (end) {
-        editor.update({ history: 'skip' }, (tx) => {
-          selectionSet(tx, {
-            anchor: end,
-            focus: end,
-          });
-        });
-      }
+    const { children } = valueOf(editor);
+    if (!selectionOf(editor) && normalizeBody(children)) {
+      editor.update(
+        (tx) => {
+          caretInto(tx, tx.state.doc.size(), undefined, -1);
+        },
+        { save: false }
+      );
     }
   }, [autoFocus, editor, readOnly]);
 
   useIsomorphicLayoutEffect(() => {
     if (!focusRef) return undefined;
     focusRef.current = () => {
-      if (!editor.state.readOnly) {
+      if (!editor.readOnly) {
         focusEditor(editor);
       }
     };
@@ -535,16 +538,18 @@ export function CommentInput({
   variant = 'card',
 }: {
   ariaLabel: string;
-  onSubmit: (body: Value) => Promise<CommentMutationResult<string | undefined>>;
+  onSubmit: (
+    body: readonly NodeJSON[]
+  ) => Promise<CommentMutationResult<string | undefined>>;
   placeholder: string;
   showAvatar: boolean;
   autoFocus?: boolean;
   className?: string;
   focusRef?: React.RefObject<(() => void) | null>;
-  initialBody?: Value;
+  initialBody?: readonly NodeJSON[];
   onAttach?: (files: File[]) => void;
   onCancel?: () => void;
-  onDraftChange?: (body: Value | null) => void;
+  onDraftChange?: (body: readonly NodeJSON[] | null) => void;
   onInteractionChange?: (blocked: boolean) => void;
   skipUnchangedSubmit?: boolean;
   takeBufferedInput?: () => Readonly<{ submit: boolean; text: string }> | null;
@@ -556,17 +561,18 @@ export function CommentInput({
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const commentEditor = useCreateEditor(
     {
+      initialValue: initialBody
+        ? fitCommentBody(initialBody, {
+            from: hostEditor,
+            to: getCommentComposerSchemaEditor(),
+          })
+        : createCommentValue(),
       plugins: CommentComposerPlugins,
-      initialValue: ({ editor: target }) =>
-        fitCommentBody(initialBody ?? createCommentValue(), {
-          from: hostEditor,
-          to: target,
-        }),
     },
     []
   );
   const [canSubmit, setCanSubmit] = React.useState(() =>
-    Boolean(normalizeBody(valueGet(commentEditor).children))
+    Boolean(normalizeBody(valueOf(commentEditor).children))
   );
   const [saving, setSaving] = React.useState(false);
   const [failure, setFailure] = React.useState<string | null>(null);
@@ -611,43 +617,44 @@ export function CommentInput({
     if (submitting.current) return;
     commentEditor.update((tx) => {
       // A composer opened by a button press has no caret yet; write at its end.
-      const end = getCommentEndPoint(valueGet(commentEditor).children);
-      if (!selectionGet(commentEditor) && end) {
-        selectionSet(tx, { anchor: end, focus: end });
+      if (!selectionOf(tx)) {
+        caretInto(tx, tx.state.doc.size(), undefined, -1);
       }
-      textInsert(tx, text);
+      insertEditorText(tx, text);
     });
     focusEditor(commentEditor);
   };
   const applyBufferedInput = (text: string, shouldSubmit: boolean) => {
-    const currentChildren = valueGet(commentEditor).children;
+    const currentChildren = valueOf(commentEditor).children;
     const lines = text.split('\n');
 
     if (normalizeBody(currentChildren)) {
-      const end = getCommentEndPoint(currentChildren);
-      commentEditor.update({ history: 'skip' }, (tx) => {
-        if (end) selectionSet(tx, { anchor: end, focus: end });
-        lines.forEach((line, index) => {
-          if (index > 0) nodesSplit(tx);
-          if (line.length > 0) textInsert(tx, line);
-        });
-      });
+      commentEditor.update(
+        (tx) => {
+          caretInto(tx, tx.state.doc.size(), undefined, -1);
+          lines.forEach((line, index) => {
+            if (index > 0) tx.run(InsertBreak, { soft: false });
+            if (line.length > 0) insertEditorText(tx, line);
+          });
+        },
+        { save: false }
+      );
     } else {
       const nextChildren = lines.map((line) => ({
         children: [{ text: line }],
         type: 'paragraph',
       }));
-      const end = getCommentEndPoint(nextChildren);
-      commentEditor.update({ history: 'skip' }, (tx) => {
-        valueReplace(tx, {
-          children: nextChildren,
-          selection: end ? { anchor: end, focus: end, kind: 'text' } : null,
-        });
-      });
+      commentEditor.update(
+        (tx) => {
+          replace(tx, 0, tx.state.doc.size(), undefined, nextChildren);
+          caretInto(tx, tx.state.doc.size(), undefined, -1);
+        },
+        { save: false }
+      );
     }
 
     dirtyRef.current = true;
-    const nextBody = normalizeBody(valueGet(commentEditor).children);
+    const nextBody = normalizeBody(valueOf(commentEditor).children);
     const nextCanSubmit = Boolean(nextBody);
     setCanSubmit(nextCanSubmit);
     draftChangeRef.current?.(nextBody);
@@ -667,7 +674,7 @@ export function CommentInput({
       cancel();
       return;
     }
-    const nextBody = normalizeBody(valueGet(commentEditor).children);
+    const nextBody = normalizeBody(valueOf(commentEditor).children);
     if (!nextBody) return;
     const shouldRestoreFocus = shouldRestoreComposerFocus(
       formRef.current,
@@ -694,12 +701,19 @@ export function CommentInput({
       if (!unmountedRef.current) {
         resetting.current = true;
         try {
-          commentEditor.update({ history: 'skip' }, (tx) => {
-            valueReplace(tx, {
-              children: createCommentValue(),
-              selection: null,
-            });
-          });
+          commentEditor.update(
+            (tx) => {
+              replace(
+                tx,
+                0,
+                tx.state.doc.size(),
+                undefined,
+                createCommentValue()
+              );
+              select(tx, null);
+            },
+            { save: false }
+          );
         } finally {
           resetting.current = false;
         }
@@ -715,7 +729,7 @@ export function CommentInput({
       reportInteraction(
         applied
           ? false
-          : Boolean(normalizeBody(valueGet(commentEditor).children))
+          : Boolean(normalizeBody(valueOf(commentEditor).children))
       );
     }
   };
@@ -723,6 +737,26 @@ export function CommentInput({
   useIsomorphicLayoutEffect(() => {
     submitRef.current = submit;
   });
+
+  React.useEffect(
+    () =>
+      commentEditor.subscribe((receipt) => {
+        if (
+          receipt.dirty.length === 0 ||
+          resetting.current ||
+          unmountedRef.current
+        ) {
+          return;
+        }
+        dirtyRef.current = true;
+        const nextBody = normalizeBody(valueOf(commentEditor).children);
+        const nextCanSubmit = Boolean(nextBody);
+        setCanSubmit(nextCanSubmit);
+        draftChangeRef.current?.(nextBody);
+        reportInteraction(nextCanSubmit || submitting.current);
+      }),
+    [commentEditor, reportInteraction]
+  );
 
   const showToolbar =
     variant !== 'inline' ||
@@ -736,7 +770,7 @@ export function CommentInput({
     <Editor
       aria-keyshortcuts={onCancel ? 'Escape' : undefined}
       aria-label={ariaLabel}
-      autoComplete="off"
+      aria-readonly={saving ? 'true' : undefined}
       autoFocus={autoFocus}
       enterKeyHint="send"
       className={cn(
@@ -747,12 +781,28 @@ export function CommentInput({
         saving &&
           '**:data-editor-inactive-selection-caret:hidden **:data-editor-inactive-selection:bg-transparent'
       )}
+      onClick={(event) => {
+        const sel = event.currentTarget.ownerDocument.getSelection();
+        if (sel?.anchorNode === event.currentTarget && !saving) {
+          focusEditor(commentEditor);
+        }
+      }}
+      onFocus={() => {
+        if (!saving && !selectionOf(commentEditor)) {
+          commentEditor.update(
+            (tx) => {
+              caretInto(tx, tx.state.doc.size(), undefined, -1);
+            },
+            { save: false }
+          );
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && onCancel && !submitting.current) {
           event.preventDefault();
           event.stopPropagation();
           cancel();
-          return true;
+          return;
         }
         if (
           event.key === 'Enter' &&
@@ -761,9 +811,7 @@ export function CommentInput({
         ) {
           event.preventDefault();
           void submit();
-          return true;
         }
-        return undefined;
       }}
       placeholder={placeholder}
       readOnly={saving}
@@ -826,19 +874,7 @@ export function CommentInput({
       }}
     >
       <div className="relative flex min-w-0 grow flex-col gap-1">
-        <EditorRoot
-          editor={commentEditor}
-          readOnly={saving}
-          onValueChange={({ value }) => {
-            if (resetting.current || unmountedRef.current) return;
-            dirtyRef.current = true;
-            const nextBody = normalizeBody(value.children);
-            const nextCanSubmit = Boolean(nextBody);
-            setCanSubmit(nextCanSubmit);
-            draftChangeRef.current?.(nextBody);
-            reportInteraction(nextCanSubmit || submitting.current);
-          }}
-        >
+        <EditorRoot editor={commentEditor} readOnly={saving}>
           <CommentFocusRestorer
             autoFocus={autoFocus}
             focusRef={focusRef}

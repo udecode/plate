@@ -20,20 +20,22 @@ description: 学习如何为Plate插件创建和样式化自定义组件。
 ### 元素组件
 
 ```tsx
-import type { BlockquotePlugin } from 'platejs/react';
+'use client';
+
 import { type EditorElementProps, EditorElement } from 'platejs/react';
 
-export function BlockquoteElement(
-  props: EditorElementProps<typeof BlockquotePlugin>
-) {
-  // props包含attributes, children, element, editor等属性
-  // 以及您的插件可能传递的任何自定义属性
+export function BlockquoteElement({
+  children,
+  ...props
+}: EditorElementProps) {
   return (
     <EditorElement
       as="blockquote"
-      className="my-1 border-l-2 pl-6 italic" // 直接应用自定义样式
-      {...props} // 传递所有原始属性(attributes, children, element等)
-    />
+      className="my-1 border-l-2 pl-6 italic"
+      {...props}
+    >
+      {children}
+    </EditorElement>
   );
 }
 ```
@@ -43,8 +45,8 @@ export function BlockquoteElement(
 ### 叶子组件
 
 ```tsx
-import type { CodePlugin } from 'platejs/react';
-import { type EditorLeafProps, EditorLeaf } from 'platejs/react';
+import type { CodePlugin } from 'platejs';
+import { type EditorLeafProps, EditorLeaf } from 'platejs/static';
 
 export function CodeLeaf(props: EditorLeafProps<typeof CodePlugin>) {
   // props包含attributes, children, leaf, text, editor等属性
@@ -87,9 +89,9 @@ import { nodeView } from 'platejs/react';
 
 const plugins = [
   ParagraphPlugin,
-    nodeView({ component: MyParagraphElement, hydrate: 'eager', type: ParagraphPlugin.key }),
-    CodeBlockPlugin,
-    nodeView({ component: MyCodeBlockElement, hydrate: 'eager', type: CodeBlockPlugin.key })
+  nodeView({ component: MyParagraphElement, type: ParagraphPlugin.key }),
+  CodeBlockPlugin,
+  nodeView({ component: MyCodeBlockElement, type: CodeBlockPlugin.key }),
 ];
 ```
 
@@ -115,12 +117,25 @@ const plugins = [
 只需要更改 HTML 标签时，直接把标签绑定到插件的 `component`。
 
 ```ts title="quote-plugin.ts" showLineNumbers
-import { schema, componentFacet, provide, schemaContribution } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import {
+  componentFacet,
+  definePlugin,
+  provide,
+  schemaContribution,
+} from 'platejs';
 
-export const QuotePlugin = definePlugin({ key: 'quote', build() { return [schemaContribution({
-    element: { content: schema.content.text({ default: 'text', min: 1 }) },
-  }, 'quote'), provide(componentFacet, { component: 'blockquote', pluginKey: 'quote', type: 'quote' })]; } });
+export const QuotePlugin = definePlugin({
+  key: 'quote',
+  build: () => [
+    schemaContribution(
+      {
+        element: { content: 'text*' },
+      },
+      'quote'
+    ),
+    provide(componentFacet, { component: 'blockquote', type: 'quote' }),
+  ],
+});
 ```
 
 需要 class、嵌套控件、popover、toolbar、resize handle 或插件 state 时，使用自定义组件。
@@ -133,17 +148,16 @@ void element 可以承载自行处理指针、键盘、剪贴板和焦点的组�
 ```tsx showLineNumbers
 'use client';
 
-import type { BoardPlugin } from 'platejs/labs/board/react';
 import { type EditorElementProps, EditorElement } from 'platejs/react';
 
 export function BoardElement({
   children,
   ...props
-}: EditorElementProps<typeof BoardPlugin>) {
+}: EditorElementProps) {
   return (
     <EditorElement {...props}>
       <div contentEditable={false} data-editor-root-chrome-ignore="true">
-        {/* 在这里渲染画布。 */}
+        {/* Render the canvas here. */}
       </div>
       {children}
     </EditorElement>

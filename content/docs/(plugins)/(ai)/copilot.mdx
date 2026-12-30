@@ -36,7 +36,7 @@ The fastest way to add Copilot is with `CopilotKit`, which includes a configured
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { CopilotKit } from '@/components/editor/copilot';
 
 const editor = createEditor({
@@ -80,7 +80,7 @@ Install `ai` and `@ai-sdk/gateway` when copying the server completion route.
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -181,17 +181,17 @@ By default, `getPrompt` builds a bounded Fill-In-the-Middle prompt (`<prefix>...
 import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
 import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
-import { type Editor, hasPlugin, nodesBlock } from 'platejs';
+import { type Editor, hasPlugin, blockOf } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
     getPrompt: ({ editor }: { editor: Editor }) => {
-      const contextEntry = nodesBlock(editor);
+      const contextEntry = blockOf(editor);
 
       if (!contextEntry) return '';
 
       const result = serializeMarkdown(editor, {
-        document: { children: [contextEntry[0]] },
+        document: { children: [contextEntry.node] },
         lossPolicy: 'allow',
         ...(hasPlugin(editor, AuthoredPlugin)
           ? { projection: 'proposed' as const }
@@ -377,30 +377,29 @@ Control when suggestions are automatically triggered:
 import {
   ParagraphPlugin,
   type Editor,
-  nodesBlock,
+  blockOf,
   pluginElementType,
-  selectionIsAtBlockEnd,
-  selectionIsCollapsed,
-  textString,
+  isCollapsed,
+  rangeOf,
+  selectionOf,
+  textOf,
 } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
     triggerQuery: ({ editor }: { editor: Editor }) => {
-      const block = nodesBlock(editor);
-      if (!block || block[0].type !== pluginElementType(editor, ParagraphPlugin)) return false;
+      const block = blockOf(editor);
+      const range = rangeOf(selectionOf(editor));
+      if (!block || !range || block.node.type !== pluginElementType(editor, ParagraphPlugin)) return false;
 
-      return (
-        selectionIsCollapsed(editor) &&
-        selectionIsAtBlockEnd(editor)
-      );
+      return isCollapsed(range) && range.focus.pos === block.end;
     },
     autoTriggerQuery: ({ editor }: { editor: Editor }) => {
-      const block = nodesBlock(editor);
+      const block = blockOf(editor);
 
       if (!block) return false;
 
-      const text = textString(editor, block[1]);
+      const text = textOf(editor, block.key);
 
       return /\b(what|how|why|when|where)\s*$/i.test(text);
     },
@@ -431,140 +430,19 @@ export async function POST(req: NextRequest) {
 
 ## Speculative lanes
 
-`CopilotPlugin` runs on Plate's `SpeculativeLane` API. When a completion starts, `CopilotPlugin` opens a point-anchored lane at the caret with `deferDuringComposition: true` and `onConflict: 'abort'`, streams parsed inline Markdown into `hypothesisTail` without running `editor.update`, paints the ghost widget through `createSpeculativeDecorationSource`, and commits accepted text in one undoable transaction. Because lane revisions stay session-scoped until promotion, streaming tokens do not pollute undo history, persisted document records, or CRDT sync oplogs.
-
-Use `SpeculativeLane` directly when building custom ghost text, live voice dictation that separates a confirmed `stablePrefix` from a revising `hypothesisTail`, or streaming AI previews anchored to a point, range, block, or block span.
-
-### Open, revise, and promote a lane
-
-```tsx title="dictation-lane.ts" showLineNumbers
-import {
-  getSpeculativeLane,
-  getSpeculativeLanes,
-  openSpeculativeLane,
-  speculativePromotion,
-  subscribeSpeculativeLanes,
-  type Editor, selectionGet } from 'platejs';
-
-export function startDictation(editor: Editor) {
-  const selection = selectionGet(editor);
-
-  if (!selection) return null;
-
-  const unsubscribe = subscribeSpeculativeLanes(editor, () => {
-    void getSpeculativeLanes(editor).length;
-  });
-
-  const lane = openSpeculativeLane(editor, {
-    anchor: { at: selection.focus, kind: 'point' },
-    deferDuringComposition: true,
-    hypothesisTail: 'listening...',
-    id: 'voice-dictation',
-    onConflict: 'remap',
-    scheduler: 'raf',
-    stablePrefix: '',
-    ttlMs: 30_000,
-  });
-
-  lane.revise({
-    hypothesisTail: 'tomorrow morning',
-    stablePrefix: 'Ship the release ',
-  });
-
-  const active = getSpeculativeLane(editor, 'voice-dictation');
-  const allLanes = getSpeculativeLanes(editor);
-
-  // Commit the remaining hypothesisTail and close the lane in one commit.
-  const committed = lane.commit();
-
-  unsubscribe();
-
-  return { active, allLanes, committed };
-}
-```
-
-Use `speculativePromotion` to mark promoted lane transactions in commit metadata so commit listeners can tell promoted edits apart from normal typing:
-
-```tsx
-import { type Editor, speculativePromotion } from 'platejs';
-
-export function watchPromotions(editor: Editor, laneId: string) {
-  const marker = speculativePromotion(laneId);
-
-  return editor.subscribeCommit((commit) => {
-    const promoted = commit.meta[marker.kind];
-
-    if (promoted) {
-      void promoted;
-    }
-  });
-}
-```
-
-### Render decorations and subscribe in React
-
-Use `createSpeculativeDecorationSource` inside a plugin's `decorate` config to paint active lanes on their owner node with frame-coalesced updates and automatic IME deferral. In React components outside the editor tree, read lane snapshots with `useSpeculativeLanes` and `useSpeculativeLane`:
+`CopilotPlugin` renders streaming completions on a session-scoped speculative lane, so in-flight tokens stay out of document commits, undo history, and sync traffic until accepted. Read active lanes in React with `useSpeculativeLanes` and `useSpeculativeLane` from `platejs/react`:
 
 ```tsx title="speculative-overlay.tsx" showLineNumbers
-import {
-  type Descendant,
-  type Editor,
-  type Path,
-  type SpeculativeLaneSnapshot,
-  createSpeculativeDecorationSource,
-  decorationFacet,
-  definePlugin,
-  provide,
-} from 'platejs';
 import { useSpeculativeLane, useSpeculativeLanes } from 'platejs/react';
 
-const dictationDecoration = createSpeculativeDecorationSource<
-  React.ReactNode,
-  string
->({
-  filter: (lane): lane is SpeculativeLaneSnapshot<string> =>
-    typeof lane.hypothesisTail === 'string',
-  id: 'dictation-preview',
-  presentation: 'widget',
-  render: (lane) => (
-    <span className="text-muted-foreground">
-      {typeof lane.stablePrefix === 'string' ? lane.stablePrefix : null}
-      {lane.hypothesisTail}
-    </span>
-  ),
-});
-
-export const DictationOverlayPlugin = definePlugin({
-  key: 'dictation-overlay',
-  build: () => [
-    provide(decorationFacet, {
-      decorate: {
-        observe: ({ editor, refresh }: { editor: Editor; refresh: () => void }) =>
-          dictationDecoration.observe?.({ editor, refresh }) ?? (() => {}),
-        read: ({
-          editor,
-          entry,
-        }: {
-          editor: Editor;
-          entry: readonly [Descendant, Path];
-        }) => dictationDecoration.read({ editor, entry }),
-        static: false,
-      },
-      pluginKey: 'dictation-overlay',
-    }),
-  ],
-});
-
-export function DictationStatusBar() {
+export function SpeculativeStatus() {
   const lanes = useSpeculativeLanes();
-  const voiceLane = useSpeculativeLane('voice-dictation');
-
-  if (!voiceLane) return null;
+  const copilotLane = useSpeculativeLane('copilot');
 
   return (
-    <div>
-      Active lanes: {lanes.length} ({voiceLane.status})
-    </div>
+    <span data-lane-count={lanes.length}>
+      {copilotLane ? 'Streaming suggestion' : 'Idle'}
+    </span>
   );
 }
 ```
@@ -603,7 +481,7 @@ Plugin for streaming inline AI text completions.
   Builds the prompt sent to `completeOptions.api` or passed to `completeOptions.complete`.
   - **Default:** Bounded `<prefix>` and optional `<suffix>` FIM Markdown context over visible, unlocked, non-code-block siblings in the active root.
 - `renderGhostText` (`(() => React.ReactNode) | null` *(optional)*): React component rendered inline after block children when the block holds a suggestion.
-- `suggestionNodes` (`readonly Descendant[]`): Parsed inline nodes for the active ghost completion.
+- `suggestionNodes` (`readonly NodeJSON[]`): Parsed inline nodes for the active ghost completion.
 - `suggestionText` (`string | null`): Plain-text summary derived from `suggestionNodes`, or `null` when no suggestion is active.
 - `triggerQuery` (`(options: { editor: Editor }) => boolean` *(optional)*):
 
@@ -664,8 +542,8 @@ Imported from `platejs`. Opens an anchored ephemeral lane and returns a `Specula
 | Option | Type | Description |
 | --- | --- | --- |
 | `anchor` | `SpeculativeAnchorInput` | Target anchor (`kind: 'point' \| 'range' \| 'block' \| 'blocks'`, optional `root`, `association`, `deletion` defaulting to `'drop'`). |
-| `stablePrefix` | `string \| readonly Descendant[]` | Confirmed portion of the streaming payload. |
-| `hypothesisTail` | `string \| readonly Descendant[]` | Revising tail rendered after `stablePrefix`. |
+| `stablePrefix` | `string \| readonly NodeJSON[]` | Confirmed portion of the streaming payload. |
+| `hypothesisTail` | `string \| readonly NodeJSON[]` | Revising tail rendered after `stablePrefix`. |
 | `id` | `string` | Optional lane ID. Opening a duplicate active `id` throws. |
 | `meta` | `TMeta` | Caller-owned metadata attached to every snapshot. |
 | `deferDuringComposition` | `boolean` | Pause decoration paint flushes during IME composition. Defaults to `true`. |
@@ -676,33 +554,13 @@ Imported from `platejs`. Opens an anchored ephemeral lane and returns a `Specula
 
 `lane.revise(input, { tx }?)` updates `stablePrefix`, `hypothesisTail`, `anchor`, or `meta`. `lane.promote(options?)` writes one atomic commit (or authored suggestion on a propose-only view) supporting `scope: 'all' | 'stable'`, `history` (default `'isolate'`), `selection: 'preserve' | 'after' | 'unchanged'` (default `'preserve'`), `target`, `tx`, and custom `apply` / `nextAnchor` callbacks. `lane.abort({ tx }?)` closes the lane without mutating the document.
 
-### `getSpeculativeLane(editor, id)`
-
-Imported from `platejs`. Returns the view-projected `SpeculativeLaneSnapshot` for `id`, or `null` when absent.
-
-### `getSpeculativeLanes(editor)`
-
-Imported from `platejs`. Returns a frozen array of all visible `SpeculativeLaneSnapshot` values on `editor`.
-
-### `subscribeSpeculativeLanes(editor, listener)`
-
-Imported from `platejs`. Subscribes to speculative lane additions, revisions, and terminal transitions on `editor`, returning an unsubscribe function.
-
-### `createSpeculativeDecorationSource(options)`
-
-Imported from `platejs`. Creates a headless-safe `DecorationSource` that paints active lanes on their owner node with value memoization and IME deferral. Accepts `id`, `render`, optional `filter`, `presentation` (`'widget'` default, or `'replace'` for eligible `range` and `blocks` lanes with automatic fallback to `'widget'`), `as`, `attributes`, and `renderEmpty` (default `false`).
-
-### `speculativePromotion`
-
-Imported from `platejs`. Commit annotation (`readonly SpeculativePromotionRecord[]`) stamped onto every commit that promotes one or more speculative lanes, with `{ laneId, revision, scope }` entries.
-
 ### `useSpeculativeLanes(editor?)`
 
-Imported from `platejs/react`. React hook backed by `useSyncExternalStore` that returns all visible `SpeculativeLaneSnapshot` values for the active context editor or an explicit `editor`.
+Imported from `platejs/react`. React hook backed by `useSyncExternalStore` that returns all visible speculative lanes for the active context editor or an explicit `editor`.
 
 ### `useSpeculativeLane(id, editor?)`
 
-Imported from `platejs/react`. React hook that returns the `SpeculativeLaneSnapshot` for `id` on the active context editor or an explicit `editor`, or `null` when absent.
+Imported from `platejs/react`. React hook that returns the speculative lane for `id` on the active context editor or an explicit `editor`, or `null` when absent.
 
 
 ## Components

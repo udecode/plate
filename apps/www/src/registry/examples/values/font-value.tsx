@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const fontValue: Value = (
+export const fontValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>Typography &amp; Colors</hheading>
     <hp>

@@ -23,7 +23,6 @@ export const MediaKit = [
   }),
   nodeView({
     component: ImageElement,
-    hydrate: 'eager',
     type: ImagePlugin.key,
   }),
   MediaPreviewPlugin,
@@ -33,21 +32,18 @@ export const MediaKit = [
   }),
   nodeView({
     component: MediaEmbedElement,
-    hydrate: 'eager',
     type: MediaEmbedPlugin.key,
   }),
   VideoPlugin,
   nodeView({
     component: VideoElement,
-    hydrate: 'eager',
     type: VideoPlugin.key,
   }),
   AudioPlugin,
   nodeView({
     component: AudioElement,
-    hydrate: 'eager',
     type: AudioPlugin.key,
   }),
   FilePlugin,
-  nodeView({ component: FileElement, hydrate: 'eager', type: FilePlugin.key }),
+  nodeView({ component: FileElement, type: FilePlugin.key }),
 ];

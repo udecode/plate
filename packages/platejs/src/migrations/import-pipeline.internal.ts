@@ -1,11 +1,16 @@
-import { isSafeObjectKey, toWellFormed } from '../core/clone';
-import type { CompiledSchema } from '../core/schema';
-import type {
-  Descendant,
-  DocumentValue,
-  ElementNode,
-  TextNode,
-} from '../core/types';
+import type { EditorSchema } from '../core/schema';
+import type { ElementNode, TextNode } from '../core/types';
+import {
+  type Descendant,
+  type DocumentValue,
+  isSafeObjectKey,
+  isSchemaInline,
+  isSchemaVoid,
+  schemaAllowsElementType,
+  schemaApplyNodeDefaults,
+  schemaAssertDocument,
+  toWellFormed,
+} from './detached.internal';
 import * as C from './import-core.internal';
 import { dispatchNode } from './import-custom-mappers.internal';
 import * as N from './import-normalize.internal';
@@ -38,14 +43,14 @@ const fallbackSummaryType = (
 
 const finalizeChildren = (
   s: S,
-  schema: CompiledSchema | undefined,
+  schema: EditorSchema | undefined,
   type: string,
   children: readonly Descendant[],
   hasBlock: boolean,
   p: string,
   t: string
 ): Descendant[] => {
-  if (schema?.isVoid(type) || N.VOID_ELEMENT_RE.test(type)) {
+  if ((schema && isSchemaVoid(schema, type)) || N.VOID_ELEMENT_RE.test(type)) {
     return [{ text: '' }];
   }
   if (type === 'codeBlock') return [{ text: C.plainText(children, s) }];
@@ -98,7 +103,7 @@ const finalizeChildren = (
 
 const finalizeNodes = (
   s: S,
-  schema: CompiledSchema | undefined,
+  schema: EditorSchema | undefined,
   nodes: readonly unknown[],
   parentType: string,
   depth: number,
@@ -146,7 +151,7 @@ const finalizeNodes = (
       Boolean(
         schema &&
         ((schema.nodes.size > 0 && !schema.nodes.has(type)) ||
-          !schema.allowsElementType(parentType, type))
+          !schemaAllowsElementType(schema, parentType, type))
       );
     const children = isLeaf
       ? []
@@ -204,11 +209,11 @@ const finalizeNodes = (
     }
     if (invalidForSchema && schema) {
       C.diagnose(s, 'schema-repair', p, type);
-      if (C.INLINE_ELEMENT_RE.test(type) || schema.isInline(type)) {
+      if (C.INLINE_ELEMENT_RE.test(type) || isSchemaInline(schema, type)) {
         out.push(...children);
       } else {
         const plain = C.plainText(children, s);
-        if (plain && schema.allowsElementType(parentType, 'paragraph')) {
+        if (plain && schemaAllowsElementType(schema, parentType, 'paragraph')) {
           out.push(N.paragraphNode(s, [{ text: plain }], raw.id));
         }
       }
@@ -263,14 +268,16 @@ const finalizeNodes = (
       type,
     };
     if (schema) {
-      schema.validateNodeProps?.(el as ElementNode, (k) => {
-        delete el[k];
-        C.diagnose(s, 'schema-repair', `${p}.${k}`, type);
-      });
-      const def = schema.applyNodePropertyDefaults?.(el as ElementNode);
-      if (def && def !== el) {
+      for (const k of schema.invalid(schema, el as ElementNode)) {
+        if (Object.hasOwn(el, k)) {
+          delete el[k];
+          C.diagnose(s, 'schema-repair', `${p}.${k}`, type);
+        }
+      }
+      const def = schemaApplyNodeDefaults(schema, el as ElementNode);
+      if (def !== el) {
         C.diagnose(s, 'schema-repair', p, type, 'lossless');
-        el = def;
+        el = { ...def };
       }
     }
     if (wasCustomInline) s.inlineNodes.add(el);
@@ -649,7 +656,7 @@ export function importDialect(
     };
     if (schema) {
       try {
-        schema.assertDocument(doc);
+        schemaAssertDocument(schema, doc);
       } catch (error) {
         C.diagnose(
           s,

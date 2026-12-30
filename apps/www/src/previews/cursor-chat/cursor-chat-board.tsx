@@ -2,12 +2,8 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
-import { useEditor } from 'platejs/react';
-import {
-  useSyncRemoteCursor,
-  useSyncRemotePointer,
-  useSyncRemotePointerIds,
-} from 'platejs/sync/react';
+import type { SyncPeer } from 'platejs/sync';
+import { useSyncPeers } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { resolveRemoteCursorStyle } from '@/registry/components/editor/remote-cursor-overlay';
@@ -69,20 +65,37 @@ function BoardCursor({
   );
 }
 
+function readPeerPointer(
+  peer: SyncPeer,
+  surface: string
+): { x: number; y: number } | null {
+  if (!peer.data || typeof peer.data !== 'object' || Array.isArray(peer.data)) {
+    return null;
+  }
+  const ptr = (peer.data as Record<string, unknown>).pointer;
+  if (!ptr || typeof ptr !== 'object' || Array.isArray(ptr)) return null;
+  const rec = ptr as Record<string, unknown>;
+  if (rec.surface !== surface) return null;
+  if (typeof rec.x !== 'number' || typeof rec.y !== 'number') return null;
+  return { x: rec.x, y: rec.y };
+}
+
 function RemoteBoardCursor({
   onBurst,
   peer,
 }: {
   onBurst: EmoteBurst;
-  peer: string;
+  peer: SyncPeer;
 }) {
-  const editor = useEditor();
-  const remote = useSyncRemotePointer(peer, { editor, surface: SURFACE });
-  const cursor = useSyncRemoteCursor(peer, editor);
-  if (!remote) return null;
+  const pointer = readPeerPointer(peer, SURFACE);
+  if (!pointer) return null;
 
-  const { actor, pointer } = remote;
-  const chat = parseCursorChatMeta(cursor ? cursor.meta : remote.meta);
+  const actor = peer.user;
+  const meta =
+    peer.data && typeof peer.data === 'object' && !Array.isArray(peer.data)
+      ? (peer.data as Record<string, unknown>)
+      : undefined;
+  const chat = parseCursorChatMeta(meta);
   return (
     <BoardCursor
       actor={actor}
@@ -109,7 +122,9 @@ export function BoardCursorChatSurface({
   const [pointer, setPointer] = React.useState({ x, y });
   const chat = useCursorChat({ canOpen: () => hoveredRef.current });
   const { actor, editor, said, syncApi } = chat;
-  const peers = useSyncRemotePointerIds({ editor, surface: SURFACE });
+  const peers = useSyncPeers(editor).filter(
+    (peer) => readPeerPointer(peer, SURFACE) !== null
+  );
 
   const moveTo = (next: typeof pointer) => {
     setPointer(next);
@@ -184,7 +199,11 @@ export function BoardCursorChatSurface({
           </div>
         ))}
         {peers.map((peer) => (
-          <RemoteBoardCursor key={peer} onBurst={chat.burst} peer={peer} />
+          <RemoteBoardCursor
+            key={peer.writer}
+            onBurst={chat.burst}
+            peer={peer}
+          />
         ))}
         {(said || chat.typing) && (
           <BoardCursor

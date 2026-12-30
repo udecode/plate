@@ -1,6 +1,6 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
-export const previewMdValue: Value = [
+export const previewMdValue: readonly NodeJSON[] = [
   { type: 'paragraph', children: [{ text: '# 4.2 版本发布' }] },
   {
     type: 'paragraph',

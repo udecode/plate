@@ -1,6 +1,6 @@
 'use client';
 
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -18,7 +18,7 @@ import { LinkKit } from '@/registry/components/editor/link';
 import { LinkToolbarButton } from '@/registry/components/editor/link-toolbar-button';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 
-const linkDemoValue: Value = [
+const linkDemoValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Docs migration brief' }],
     level: 1,

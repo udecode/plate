@@ -1,9 +1,5 @@
-import {
-  type Editor,
-  type ElementNode,
-  type Path,
-  resolveDOMNode,
-} from '../../core';
+import type { Editor, NodeKey } from '../../core';
+import { resolveMountedDOMNode as resolveDOMNode } from '../../core/mounted';
 
 export function computeEqualTableColumnWidths(
   columnCount: number,
@@ -26,29 +22,6 @@ export function computeEqualTableColumnWidths(
     { length: columnCount },
     (_, index) => base + (index < remainder ? 1 : 0)
   );
-}
-
-export function roundMeasuredTableColumnWidths(
-  measured: readonly number[],
-  storedWidths: ReadonlyArray<number | null> | undefined
-): number[] {
-  let acc = 0;
-  let prev = 0;
-  return measured.map((width, index) => {
-    const explicit = storedWidths?.[index];
-    if (
-      typeof explicit === 'number' &&
-      Number.isFinite(explicit) &&
-      explicit > 0
-    ) {
-      return explicit;
-    }
-    acc += width;
-    const next = Math.floor(acc);
-    const rounded = Math.max(1, next - prev);
-    prev = next;
-    return rounded;
-  });
 }
 
 /** Measures rendered column widths from a DOM table element (`colgroup` or content rows). */
@@ -140,26 +113,14 @@ export function measureDomColumnWidths(
 
 export function measureDomTableWidthsFromEditor(
   editor: Editor,
-  table: ElementNode,
-  tablePath: Path,
+  tableKey: NodeKey,
   columnCount: number
 ): number[] | null {
   if (columnCount <= 0) return null;
-  const raw =
-    resolveDOMNode(editor, table) ?? resolveDOMNode(editor, tablePath) ?? null;
+  const raw = resolveDOMNode(editor, tableKey);
   if (!raw || typeof raw !== 'object') return null;
-  const host = raw as {
-    readonly querySelector?: (sel: string) => unknown;
-    readonly querySelectorAll?: (sel: string) => Iterable<unknown>;
-    readonly tagName?: string;
-  };
-  const tableEl = (
-    host.tagName?.toUpperCase() === 'TABLE'
-      ? host
-      : host.querySelector?.('table')
-  ) as {
-    readonly querySelectorAll?: (sel: string) => Iterable<unknown>;
-  } | null;
+  const tableEl =
+    raw.tagName.toUpperCase() === 'TABLE' ? raw : raw.querySelector('table');
   if (!tableEl) return null;
   return measureDomColumnWidths(tableEl, columnCount);
 }

@@ -4,38 +4,43 @@ import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { ChevronRight, Maximize2 } from 'lucide-react';
 import {
-  type FoldController,
-  type FoldRegionInfo,
+  decorationFacet,
+  elementOf,
   hasPlugin,
   type Heading,
   isElementNode,
-  nodesGet,
+  type NodeKey,
+  point,
   provide,
-  slotFacet,
   tocFoldRegion,
   tocHeadings,
   tocHoist,
   tocHoistController,
-  TocPlugin as CoreTocPlugin,
+  tocPageOfHeading,
   tocToggleFold,
+  tocUnfold,
   tocUnhoist,
 } from 'platejs';
+import { getEditableElement } from 'platejs/dom';
 import {
   EditorElement,
   type EditorElementProps,
   navigateToTocHeading,
   nodeView,
+  type SlotProps,
+  slotView,
   TocHoistLensView,
   TocPlugin,
   useEditor,
-  useEditorEditableElement,
-  useEditorScrollElement,
   useEditorSelector,
+  usePluginStore,
+  useScope,
   useTocActiveHeading,
   useTocFoldSnapshot,
   useTocHeadingPage,
   useTocHoistState,
-  type WrapRootProps,
+  type WidgetProps,
+  widgetView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -135,25 +140,59 @@ const SIDEBAR_FLASH_ATTRIBUTES = Object.freeze({
   className: 'rounded-md bg-highlight/25',
 });
 
+type TocFlashState = {
+  key: NodeKey | null;
+  listeners: Set<() => void>;
+  timer: ReturnType<typeof setTimeout> | null;
+};
+
+const TOC_FLASH_STATES = new WeakMap<object, TocFlashState>();
+
+const getTocFlashState = (target: object): TocFlashState => {
+  let state = TOC_FLASH_STATES.get(target);
+  if (!state) {
+    state = { key: null, listeners: new Set(), timer: null };
+    TOC_FLASH_STATES.set(target, state);
+  }
+  return state;
+};
+
+const flashTocHeadingTarget = (target: object, key: NodeKey) => {
+  const trigger = () => {
+    const state = getTocFlashState(target);
+    if (state.timer !== null) clearTimeout(state.timer);
+    state.key = key;
+    for (const listener of [...state.listeners]) listener();
+    state.timer = setTimeout(() => {
+      state.key = null;
+      state.timer = null;
+      for (const listener of [...state.listeners]) listener();
+    }, 1600);
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(trigger);
+  } else {
+    trigger();
+  }
+};
+
 const readHeadingOutlineEntries = (
   editor: ReturnType<typeof useEditor>
 ): readonly HeadingOutlineEntry[] => {
-  if (!hasPlugin(editor, CoreTocPlugin)) return [];
+  if (!hasPlugin(editor, TocPlugin)) return [];
 
   return tocHeadings(editor).map((item) => {
-    const entry = nodesGet(editor, item.key);
+    const entry = elementOf(editor, item.key);
     const raw =
-      entry && isElementNode(entry[0])
-        ? (entry[0] as Readonly<{ id?: unknown }>).id
+      entry && isElementNode(entry.node)
+        ? (entry.node as Readonly<{ id?: unknown }>).id
         : undefined;
     const region = tocFoldRegion(editor, { key: item.key, kind: 'key' });
 
     return {
       foldStartIndex: region ? region.startIndex : -1,
       id: typeof raw === 'string' && raw.length > 0 ? raw : null,
-      isFirstBlock: Boolean(
-        entry && entry[1].length === 1 && entry[1][0] === 0
-      ),
+      isFirstBlock: Boolean(entry && entry.at === 0),
       item,
     };
   });
@@ -185,51 +224,27 @@ const buildItemsWithOutline = (
     };
   });
 
-function TocFoldPlaceholder({
-  controller,
-  region,
-}: {
-  controller: FoldController;
-  region: FoldRegionInfo;
-}) {
-  const hiddenCount = region.hiddenEndIndex - region.hiddenStartIndex + 1;
-
-  return (
-    <div className="my-1 flex items-center" data-slot="toc-fold-placeholder">
-      <button
-        aria-label={`Expand ${hiddenCount} hidden ${hiddenCount === 1 ? 'block' : 'blocks'}`}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          controller.unfold(region.anchor);
-        }}
-        onMouseDown={(event) => event.preventDefault()}
-        type="button"
-      >
-        <ChevronRight aria-hidden className="size-3" />
-        <span>
-          {hiddenCount} {hiddenCount === 1 ? 'block' : 'blocks'} folded
-        </span>
-      </button>
-    </div>
-  );
-}
-
 const InsideTocHoistContext = React.createContext(false);
 
-function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
+function TocOutlineRoot({ children, mounted }: SlotProps) {
   const isInsideHoist = React.useContext(InsideTocHoistContext);
-  const editor = useEditor();
-  const scrollElement = useEditorScrollElement(editor);
+  const scope = useScope();
+  const { editor } = scope;
+  const editableRef = React.useMemo(
+    () => ({ current: (mounted?.host as HTMLDivElement | null) ?? null }),
+    [mounted]
+  );
   const hoistState = useTocHoistState();
   const hoistTargetId = hoistState?.targetId ?? null;
 
   React.useLayoutEffect(() => {
-    if (!isInsideHoist && hoistTargetId !== null && scrollElement) {
-      scrollElement.scrollTo({ top: 0 });
+    if (!isInsideHoist && hoistTargetId !== null) {
+      const host = mounted?.host ?? getEditableElement(editor);
+      const scrollEl =
+        host?.closest<HTMLElement>('[data-slot="editor-container"]') ?? host;
+      scrollEl?.scrollTo({ top: 0 });
     }
-  }, [hoistTargetId, isInsideHoist, scrollElement]);
+  }, [editor, hoistTargetId, isInsideHoist, mounted]);
 
   if (isInsideHoist || !hoistState || hoistState.status === 'root') {
     return children;
@@ -246,7 +261,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
           <div className="flex min-w-0 items-center gap-1">
             <Button
               className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => tocUnhoist(editor)}
+              onClick={() => tocUnhoist(scope)}
               size="xs"
               variant="ghost"
             >
@@ -272,7 +287,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
                   ) : (
                     <Button
                       className="h-6 max-w-44 truncate px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => tocHoist(editor, crumb.id)}
+                      onClick={() => tocHoist(scope, crumb.id)}
                       size="xs"
                       variant="ghost"
                     >
@@ -289,7 +304,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
             {hoistState.nearestValidAncestorId && (
               <Button
                 className="h-6 px-2 text-xs"
-                onClick={() => tocHoistController(editor).fallbackToAncestor()}
+                onClick={() => tocHoistController(scope).fallbackToAncestor()}
                 size="xs"
                 variant="ghost"
               >
@@ -301,7 +316,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
         <Button
           className="shrink-0"
           data-slot="toc-unhoist-button"
-          onClick={() => tocUnhoist(editor)}
+          onClick={() => tocUnhoist(scope)}
           size="xs"
           variant="outline"
         >
@@ -339,8 +354,14 @@ type TocOutlineRowProps = TocOutlineRowSharedProps &
 
 function TocOutlineRow(props: TocOutlineRowProps) {
   const { collapsed, foldable, hasFoldable, isHoisted, item } = props;
-  const editor = useEditor();
-  const pageLocation = useTocHeadingPage(item.key);
+  const scope = useScope();
+  const { editor } = scope;
+  const layoutIntrospector = usePluginStore(TocPlugin, 'layoutIntrospector');
+  const fallbackPageLocation = useTocHeadingPage(item.key);
+  const pageLocation =
+    layoutIntrospector != null
+      ? tocPageOfHeading(editor, item.key)
+      : fallbackPageLocation;
   const pageNumber = pageLocation?.displayPageNumber ?? null;
   const isSidebar = props.variant === 'sidebar';
 
@@ -367,7 +388,7 @@ function TocOutlineRow(props: TocOutlineRowProps) {
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            tocToggleFold(editor, item.key);
+            tocToggleFold(scope, item.key);
           }}
           onMouseDown={(event) => {
             event.preventDefault();
@@ -415,12 +436,13 @@ function TocOutlineRow(props: TocOutlineRowProps) {
           if (isSidebar) {
             props.onNavigate(item.key);
           } else {
-            navigateToTocHeading(editor, item.key, {
+            navigateToTocHeading(scope, item.key, {
               flashAttributes: BLOCK_FLASH_ATTRIBUTES,
               scroll: props.isScroll,
               topOffset: props.topOffset,
             });
           }
+          flashTocHeadingTarget(scope, item.key);
         }}
         variant="ghost"
       >
@@ -462,8 +484,8 @@ function TocOutlineRow(props: TocOutlineRowProps) {
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (isHoisted) tocUnhoist(editor);
-            else tocHoist(editor, item.key);
+            if (isHoisted) tocUnhoist(scope);
+            else tocHoist(scope, item.key);
           }}
           onMouseDown={(event) => {
             event.preventDefault();
@@ -487,7 +509,7 @@ export function TocElement({
   isScroll = true,
   topOffset = 80,
   ...props
-}: EditorElementProps<typeof TocPlugin> & {
+}: EditorElementProps & {
   isScroll?: boolean;
   topOffset?: number;
 }) {
@@ -560,7 +582,7 @@ export function TocSidebar({
   topOffset?: number;
 }) {
   const editor = useEditor();
-  const editable = useEditorEditableElement(editor);
+  const editable = getEditableElement(editor);
   const foldSnapshot = useTocFoldSnapshot();
   const hoistState = useTocHoistState();
   const headingEntries = useEditorSelector(readHeadingOutlineEntries, {
@@ -669,18 +691,121 @@ export function TocSidebar({
   );
 }
 
-export const TocKit = [
-  TocPlugin.configure({
-    initialState: {
-      renderFoldPlaceholder: (region, controller) => (
-        <TocFoldPlaceholder controller={controller} region={region} />
-      ),
+function TocFoldPlaceholder({ widget }: WidgetProps) {
+  const scope = useScope();
+  const parts = widget.split(':');
+  const startIndex = Number(parts[1]);
+  const endIndex = Number(parts[2]);
+  if (!Number.isFinite(startIndex) || !Number.isFinite(endIndex)) return null;
+  const hiddenCount = Math.max(1, endIndex - startIndex + 1);
+
+  return (
+    <div className="my-1 flex items-center" data-slot="toc-fold-placeholder">
+      <button
+        aria-label={`Expand ${hiddenCount} hidden ${hiddenCount === 1 ? 'block' : 'blocks'}`}
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          tocUnfold(scope, startIndex - 1);
+        }}
+        onMouseDown={(event) => event.preventDefault()}
+        type="button"
+      >
+        <ChevronRight aria-hidden className="size-3" />
+        <span>
+          {hiddenCount} {hiddenCount === 1 ? 'block' : 'blocks'} folded
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function TocHoistHideWidget() {
+  return null;
+}
+
+const tocUiDecorations = [
+  provide(decorationFacet, {
+    decorate: ({ editor, scope }) => {
+      const view = scope ?? editor;
+      const flashKey = TOC_FLASH_STATES.get(view)?.key;
+      const decorations: Array<
+        | {
+            readonly attrs: Readonly<Record<string, string>>;
+            readonly kind: 'node';
+            readonly node: NodeKey;
+          }
+        | {
+            readonly block: true;
+            readonly key: string;
+            readonly kind: 'replace';
+            readonly range: {
+              readonly anchor: ReturnType<typeof point>;
+              readonly focus: ReturnType<typeof point>;
+            };
+          }
+      > = [];
+      if (flashKey && elementOf(editor, flashKey)) {
+        decorations.push({
+          attrs: { 'data-nav-target': 'true' },
+          kind: 'node',
+          node: flashKey,
+        });
+      }
+      if (hasPlugin(editor, TocPlugin)) {
+        const hoist = tocHoistController(view).snapshot();
+        if (hoist.status === 'active' && hoist.range) {
+          const docSize = editor.state.doc.size();
+          const startPos = hoist.range.anchor.pos;
+          const endPos = hoist.range.focus.pos;
+          if (startPos > 0) {
+            decorations.push({
+              block: true,
+              key: `toc-hoist-hide:before:${startPos}`,
+              kind: 'replace',
+              range: {
+                anchor: point(0),
+                focus: point(startPos, undefined, -1),
+              },
+            });
+          }
+          if (endPos < docSize) {
+            decorations.push({
+              block: true,
+              key: `toc-hoist-hide:after:${endPos}`,
+              kind: 'replace',
+              range: {
+                anchor: point(endPos),
+                focus: point(docSize, undefined, -1),
+              },
+            });
+          }
+        }
+      }
+      return decorations;
     },
-  }),
-  nodeView({ component: TocElement, hydrate: 'eager', type: TocPlugin.key }),
-  provide(slotFacet, {
-    component: TocOutlineRoot,
-    name: 'wrapRoot',
+    observe: ({ editor, refresh, scope }) => {
+      const view = scope ?? editor;
+      const flashState = getTocFlashState(view);
+      flashState.listeners.add(refresh);
+      const unsubHoist = hasPlugin(editor, TocPlugin)
+        ? tocHoistController(view).subscribe(refresh)
+        : undefined;
+      return () => {
+        flashState.listeners.delete(refresh);
+        unsubHoist?.();
+      };
+    },
     pluginKey: TocPlugin.key,
   }),
+];
+
+export const TocKit = [
+  TocPlugin,
+  ...tocUiDecorations,
+  nodeView({ component: TocElement, type: TocPlugin.key }),
+  widgetView({ component: TocFoldPlaceholder, name: 'toc-fold' }),
+  widgetView({ component: TocHoistHideWidget, name: 'toc-hoist-hide' }),
+  slotView('wrapRoot', TocOutlineRoot),
 ];

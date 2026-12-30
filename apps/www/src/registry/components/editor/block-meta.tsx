@@ -1,15 +1,15 @@
 'use client';
 
 import {
+  blocksIn,
+  elementOf,
   type ElementNode,
-  type NodeEntry,
-  nodeText,
-  nodesBlocks,
-  selectionGet,
-  selectionNodeEntries,
-  selectionNodeMode,
   getPluginViewStore,
   hasPlugin,
+  isElementNode,
+  type NodeJSON,
+  type NodeKey,
+  selectionOf,
 } from 'platejs';
 import { DndPlugin, dndMenuBlocks } from 'platejs/dnd';
 import {
@@ -21,6 +21,9 @@ import * as React from 'react';
 import { toast } from 'sonner';
 
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const BLOCK_TYPE_LABELS: Record<string, string> = {
   aiBlock: 'AI block',
@@ -90,7 +93,10 @@ export function BlockMenuMetadataProvider({
   // The copy link shortcut runs outside React, so it reads the per-view store.
   React.useEffect(() => {
     if (!hasPlugin(editor, BaseReactDndPlugin)) return undefined;
-    const next = getBlockUrl ?? null;
+    const next = getBlockUrl
+      ? (element: ElementNode) =>
+          typeof element.id === 'string' ? getBlockUrl(element.id) : null
+      : null;
 
     getPluginViewStore(editor, BaseReactDndPlugin).set({ getBlockUrl: next });
 
@@ -117,28 +123,30 @@ export function useBlockMenuMetadata() {
   return React.useContext(BlockMenuMetadataContext);
 }
 
-const fallbackHashBlockUrl = (blockId: string, win: Window) => {
-  const { origin, pathname, search } = win.location;
-
-  return `${origin}${pathname}${search}#${encodeURIComponent(blockId)}`;
+/** Copies a URL that opens the page at `element`, and toasts the result. */
+export const copyBlockLink = async (editor: Editor, element: ElementNode) => {
+  const result = await copyNativeBlockLink(editor, element);
+  if (result.copied) toast.success('Block link copied');
+  else toast.error('Could not copy block link');
+  return result;
 };
 
-/** Copies a URL that opens the page at `element`, and toasts the result. */
-export const copyBlockLink = (editor: Editor, element: ElementNode) =>
-  copyNativeBlockLink(editor, element, {
-    fallbackUrl: fallbackHashBlockUrl,
-    onResult: ({ copied }) => {
-      if (copied) toast.success('Block link copied');
-      else toast.error('Could not copy block link');
-    },
-  });
-
-export const readMenuBlocks = (editor: Editor) => {
+export const readMenuBlocks = (
+  editor: Editor
+): ReadonlyArray<readonly [ElementNode, NodeKey]> => {
   if (hasPlugin(editor, DndPlugin)) return dndMenuBlocks(editor);
-  if (selectionNodeMode(editor)) return selectionNodeEntries(editor);
-  if (!selectionGet(editor)) return [];
+  const sel = selectionOf(editor);
+  if (!sel) return [];
+  if (sel.kind === 'node') {
+    const out: Array<readonly [ElementNode, NodeKey]> = [];
+    for (const key of sel.keys) {
+      const blk = elementOf(editor, key);
+      if (blk) out.push([blk.node, blk.key]);
+    }
+    return out;
+  }
 
-  return nodesBlocks(editor, { mode: 'highest' });
+  return blocksIn(editor).map((blk) => [blk.node, blk.key] as const);
 };
 
 const countLabel = (count: number, noun: string) =>
@@ -171,7 +179,7 @@ const formatEditedAt = (value: Date | number | string) => {
 };
 
 const countBlocksText = (
-  entries: readonly NodeEntry[]
+  entries: ReadonlyArray<readonly [ElementNode, NodeKey]>
 ): Readonly<{ characters: number; words: number }> => {
   let characters = 0;
   let words = 0;

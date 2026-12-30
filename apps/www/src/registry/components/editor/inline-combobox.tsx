@@ -12,22 +12,19 @@ import {
 } from '@floating-ui/react';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
+import { ends } from 'platejs';
 import {
-  selectionRoot,
   focusEditor as plateFocusEditor,
+  getEditableElement,
   resolveRangeRect,
-} from 'platejs';
+} from 'platejs/dom';
 import {
   type ComboboxCompletion,
   type ComboboxMatch,
   type UseComboboxOptions,
   type UseComboboxReturn,
   useCombobox,
-  useComposedRef,
   useEditor,
-  useEditorEditableElement,
-  useEditorOverlay,
-  useIsomorphicLayoutEffect,
 } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -42,6 +39,26 @@ import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 import { type RankedOption, rankOptions } from './rank-options';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+function useComposedRef<T>(
+  refA?: React.Ref<T>,
+  refB?: React.Ref<T>,
+  refC?: React.Ref<T>
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      for (const ref of [refA, refB, refC]) {
+        if (!ref) continue;
+        if (typeof ref === 'function') ref(node);
+        else ref.current = node;
+      }
+    },
+    [refA, refB, refC]
+  );
+}
 
 type AnchorRectCache = {
   editable: HTMLDivElement | null;
@@ -231,7 +248,7 @@ const subscribeOutsideFocusDismiss = (
 };
 
 const getAnchorKey = (match: ComboboxMatch) =>
-  `${selectionRoot(match.range) ?? ''}:${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`;
+  `${ends(match.range).root ?? ''}:${match.range.anchor.pos}`;
 
 const subscribeEditableViewport = (
   editable: HTMLElement | null,
@@ -314,12 +331,21 @@ const useComboboxAnchorCache = ({
         if (!currentMatch || !key) return null;
 
         const start = currentMatch.range.anchor;
-        const liveRect = resolveRangeRect(editor, {
+        const rawRect = resolveRangeRect(editor, {
           anchor: start,
           focus: start,
         });
+        const liveRect =
+          rawRect &&
+          (rawRect.height > 0 ||
+            rawRect.width > 0 ||
+            rawRect.top !== 0 ||
+            rawRect.left !== 0)
+            ? rawRect
+            : null;
 
         if (liveRect) {
+          invalidatedRef.current = false;
           cacheRef.current = { editable, key, rect: liveRect };
 
           return liveRect;
@@ -826,7 +852,7 @@ const InlineComboboxContent = ({
   sideOffset?: number;
 }) => {
   const editor = useEditor();
-  const mountedEditable = useEditorEditableElement(editor);
+  const mountedEditable = getEditableElement(editor);
   const {
     anchor: anchorCache,
     box,
@@ -916,8 +942,6 @@ const InlineComboboxContent = ({
     openRef.current = open;
     if (!open) hasAnchorRectStore.set(false);
   });
-
-  useEditorOverlay(open);
   useYieldFloatingToolbar(open, { mode: 'all' });
 
   // Register before `useFloating` so scroll/resize invalidate the cached rect
@@ -958,7 +982,8 @@ const InlineComboboxContent = ({
     hasAnchorRectStore.set(Boolean(rect));
 
     return rect ? [rect] : [];
-  }, [anchorCache, hasAnchorRectStore]);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- Re-measure when `match` updates so a scrolled-away combobox recovers when its anchor becomes visible again.
+  }, [anchorCache, hasAnchorRectStore, match]);
 
   // Keep unmeasured first-open ticks logically open (parked off-screen) while
   // scroll-invalidated null ticks flip `clipped` so Enter stops activating.
@@ -1119,7 +1144,7 @@ const InlineComboboxContent = ({
       });
     }
 
-    const unsubscribe = editor.subscribeCommit(() => {
+    const unsubscribe = editor.subscribe(() => {
       recover();
     });
 
@@ -1318,8 +1343,14 @@ const InlineComboboxItem = ({
   const editor = useEditor();
   const generatedId = React.useId();
   const id = providedId ?? generatedId;
-  const { activeIdStore, box, match, onOptionPointerMove, registerItem } =
-    useInlineComboboxContext();
+  const {
+    activeIdStore,
+    box,
+    editableRef,
+    match,
+    onOptionPointerMove,
+    registerItem,
+  } = useInlineComboboxContext();
   const hasMatch = Boolean(match);
   const isActive = React.useSyncExternalStore(
     activeIdStore.subscribe,
@@ -1348,6 +1379,14 @@ const InlineComboboxItem = ({
       onClick={(event) => {
         if (complete) {
           if (!box.complete(match, (tx) => onSelect?.(tx))) return;
+          const editable = editableRef.current;
+          if (
+            editor.readOnly ||
+            editable?.getAttribute('aria-readonly') === 'true' ||
+            editable?.getAttribute('contenteditable') === 'false'
+          ) {
+            return;
+          }
           if (focusEditor) plateFocusEditor(editor);
         }
         onClick?.(event);

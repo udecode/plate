@@ -1,5 +1,5 @@
 // Segment and ellipse intersection helpers adapted from Excalidraw (MIT). See THIRD_PARTY_NOTICES.md.
-import { type Descendant, isElementNode } from '../core';
+import { isElementNode, type NodeJSON as Descendant } from '../core';
 import {
   BOARD_GEO_DEFAULT,
   type BOARD_GEOS,

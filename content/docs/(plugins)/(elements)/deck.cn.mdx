@@ -62,7 +62,7 @@ export function MyToolbar() {
 'use client';
 
 import * as React from 'react';
-import { useModelEditor } from 'platejs/react';
+import { useEditor } from 'platejs/react';
 
 import {
   DEFAULT_DECK_PRESENTATION,
@@ -71,7 +71,7 @@ import {
 } from '@/components/editor/deck-presenter';
 
 export function CustomDeckControls() {
-  const editor = useModelEditor();
+  const editor = useEditor();
   const [open, setOpen] = React.useState(false);
 
   return (
@@ -165,7 +165,7 @@ export function CustomDeckControls() {
 | `open` | `boolean` | 必填 | 控制是否挂载演示浮层。 |
 | `onOpenChange` | `(open: boolean) => void` | 必填 | 当通过按钮或 `Escape` 关闭演示器时调用。 |
 | `editor` | `Editor` | 上下文编辑器 | 在 `EditorRoot` 外部渲染时可选传入的编辑器实例。 |
-| `presentation` | `readonly BasePluginInput[]` | `DEFAULT_DECK_PRESENTATION` | 传递给 `EditorStatic` 的静态插件套件。 |
+| `presentation` | `readonly Plugin[]` | `DEFAULT_DECK_PRESENTATION` | 传递给 `EditorStatic` 的静态插件套件。 |
 | `projection` | `'accepted' \| 'proposed'` | `'accepted'` | 当 `AuthoredPlugin` 启用时使用的修订视图。 |
 | `options` | `ProjectDeckOptions` | `{}` | 转发给 `projectDeck` 的选项。 |
 | `channelId` | `string` | `undefined` | 通过 `createDeckSyncChannel` 启用跨标签页的幻灯片与黑屏同步。 |

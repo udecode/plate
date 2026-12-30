@@ -1,4 +1,9 @@
 import { parseCssColorToHex } from '../../internal/colors';
+import type {
+  DocxBlock as CompiledBlock,
+  DocxTable as CompiledTable,
+  DocxTableRow as CompiledTableRow,
+} from '../../internal/docxCodec';
 import { MIN_NARROWED_WIDTH } from '../../internal/pageLayout';
 import {
   TABLE_BORDER_SIDES,
@@ -11,12 +16,8 @@ import {
   writeRowPr,
   writeTableIndent,
 } from '../../internal/wordProperties';
+import type { DocxRunStyle } from '../../internal/wordStyles';
 import { el, raw, type XmlRaw } from '../../internal/xmlTree';
-import type {
-  CompiledBlock,
-  CompiledTable,
-  CompiledTableRow,
-} from './compileAst';
 import {
   mergeRunStyles,
   narrowedWidth,
@@ -24,12 +25,6 @@ import {
   type ScopeContext,
   TABLE_CELL_MARGIN,
 } from './ooxmlBuilder';
-import {
-  buildReviewBookmarkEnds,
-  buildReviewBookmarkStarts,
-  mergeBlockReviewBookmarks,
-} from './ooxmlStory.internal';
-import type { DocxRunStyle } from './wordStyles';
 
 const sumTwips = (values: readonly number[]) =>
   values.reduce((s, w) => s + w, 0);
@@ -133,9 +128,7 @@ export const buildTableXml = (
   buildBlocks: (
     blocks: readonly CompiledBlock[],
     blockScope: ScopeContext
-  ) => XmlRaw[],
-  reviewStarts?: readonly string[],
-  reviewEnds?: readonly string[]
+  ) => XmlRaw[]
 ): XmlRaw => {
   const { styles } = ctx;
   const calloutVariant =
@@ -259,14 +252,12 @@ export const buildTableXml = (
   };
 
   const firstNonEmpty = table.rows.findIndex((r) => r.cells.length > 0);
-  const lastNonEmpty = table.rows.findLastIndex((r) => r.cells.length > 0);
 
   const rowsXml = table.rows
     .map((row: CompiledTableRow, rowIndex) => {
       const colIdx = { index: 0 };
       const cellsXml: string[] = [];
       const isF = rowIndex === firstNonEmpty;
-      const isL = rowIndex === lastNonEmpty;
 
       row.cells.forEach((cell, cellIndex) => {
         drainSpans(colIdx, cellsXml);
@@ -371,26 +362,7 @@ export const buildTableXml = (
               })
             : styles?.table?.cell?.run;
 
-        const aStarts =
-          isF && cellIndex === 0 && reviewStarts?.length
-            ? reviewStarts
-            : undefined;
-        const aEnds =
-          isL && cellIndex === row.cells.length - 1 && reviewEnds?.length
-            ? reviewEnds
-            : undefined;
-        const cellBlocks =
-          (aStarts || aEnds) && cell.children.length > 0
-            ? cell.children.map((c, i) =>
-                mergeBlockReviewBookmarks(
-                  c,
-                  i === 0 ? aStarts : undefined,
-                  i === cell.children.length - 1 ? aEnds : undefined
-                )
-              )
-            : cell.children;
-
-        const rendered = buildBlocks(cellBlocks, {
+        const rawRendered = buildBlocks(cell.children, {
           align: styles?.table?.cell?.align,
           inQuote: false,
           lineHeight: styles?.table?.cell?.lineHeight,
@@ -398,15 +370,18 @@ export const buildTableXml = (
           relTarget: scope.relTarget,
           runLook: cellRunLook,
         });
+        const rendered: XmlRaw[] = [];
+        for (const item of rawRendered) {
+          if (
+            rendered.at(-1)?.xml.startsWith('<w:tbl') &&
+            item.xml.startsWith('<w:tbl')
+          ) {
+            rendered.push(raw('<w:p/>'));
+          }
+          rendered.push(item);
+        }
         if (!rendered.at(-1)?.xml.startsWith('<w:p')) {
-          const bm =
-            cellBlocks.length === 0
-              ? joinXml([
-                  ...buildReviewBookmarkStarts(ctx, aStarts),
-                  ...buildReviewBookmarkEnds(ctx, aEnds),
-                ])
-              : '';
-          rendered.push(raw(bm ? `<w:p>${bm}</w:p>` : '<w:p/>'));
+          rendered.push(raw('<w:p/>'));
         }
 
         const cellRevXml =

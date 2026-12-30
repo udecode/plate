@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const basicMarksValue: Value = (
+export const basicMarksValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>标记</hheading>
     <hp>使用标记插件为你的文本添加样式和强调，它提供了多种格式化选项。</hp>

@@ -5,67 +5,63 @@ import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 
 import {
-  type ElementNode,
+  domElementSpecFacet,
+  draw,
   nodeSchema,
+  provide,
+  replace,
+  setProps,
+  span,
 } from '../../../packages/platejs/src/core';
-import { Plate } from '../../../packages/platejs/src/react/plate';
-import { PlateView } from '../../../packages/platejs/src/react/plate-view';
+import { mountsOf } from '../../../packages/platejs/src/dom/mount';
+import { Plate } from '../../../packages/platejs/src/react/context';
 import {
+  type EditorElementProps,
   nodeView,
-  SlotContent,
-} from '../../../packages/platejs/src/react/plate-view-nodes';
+} from '../../../packages/platejs/src/react/elements';
+import { PlateView } from '../../../packages/platejs/src/react/plate-view';
 import {
   createEditor,
   definePlugin,
-  nodeKey as plateNodeKey,
-  nodesSet,
   ParagraphPlugin,
-  textInsertAt,
 } from '../../../packages/platejs/src/subpaths/root';
-import {
-  act,
-  cleanupRoot,
-  createParagraphEditor,
-  makeContainer,
-  strProp,
-} from './helpers';
+import { act, cleanupRoot, makeContainer, mustPoint, strProp } from './helpers';
 
-// F-03: First-publication store consistency (R-408) + StrictMode SSR hydration
-// without dropped subscriptions or wiped SSR markup.
+// F-03: StrictMode SSR hydration via PlateView + nodeView portals without
+// hydration mismatch errors or dropped post-hydration store subscriptions.
 export function checkF03(): string {
-  const CardWidget = ({
-    attributes,
-    children,
-    element,
-  }: {
-    readonly attributes: Readonly<Record<string, unknown>>;
-    readonly children: React.ReactNode;
-    readonly element: ElementNode;
-  }) =>
+  const CardWidget = ({ children, element }: EditorElementProps) =>
     createElement(
       'div',
       {
-        ...attributes,
         'data-card-label': strProp(element.label),
         'data-card-widget': 'true',
       },
       children
     );
 
-  const cardExt = nodeView({
-    component: CardWidget,
-    hydrate: 'eager',
-    spec: (node) => ({
-      attrs: { 'data-card-spec': strProp(node.label) },
-      tag: 'div',
-    }),
-    type: 'card',
-  });
-
   const CardPlugin = definePlugin({
-    build: () => [nodeSchema({ type: 'card' }, 'card')],
+    build: () => [
+      ...nodeSchema(
+        {
+          properties: { label: { kind: 'string' } },
+          type: 'card',
+        },
+        'card'
+      ),
+      provide(domElementSpecFacet, {
+        renderer: (node) =>
+          draw({
+            attrs: { 'data-card-spec': strProp(node.label) },
+            tag: 'div',
+          }),
+        type: 'card',
+      }),
+      nodeView({ component: CardWidget, type: 'card' }),
+    ],
     key: 'card',
   });
+
   const makeCardEditor = () =>
     createEditor({
       initialValue: [
@@ -76,49 +72,33 @@ export function checkF03(): string {
           type: 'card',
         },
       ],
-      plugins: [ParagraphPlugin, CardPlugin, cardExt],
+      plugins: [ParagraphPlugin, CardPlugin],
     });
 
   // 1. Real SSR via renderToString
   const ssrEditor = makeCardEditor();
   const ssrHtml = renderToString(
-    createElement(Plate, { editor: ssrEditor }, createElement(PlateView))
+    createElement(
+      Plate,
+      { editor: ssrEditor },
+      createElement(PlateView, { 'data-formal-editable': 'true' })
+    )
   );
   assert.ok(
-    ssrHtml.includes('data-editor="true"'),
-    'SSR must render [data-editor="true"]'
+    ssrHtml.includes('data-formal-editable="true"'),
+    'SSR must render PlateView container'
   );
   assert.ok(ssrHtml.includes('intro'), 'SSR must render paragraph text');
   assert.ok(ssrHtml.includes('card-body'), 'SSR must render card content');
   assert.ok(
-    ssrHtml.includes('data-editor-node-key='),
-    'SSR must emit node keys for hk adoption'
+    ssrHtml.includes('data-card-spec="v1"'),
+    'SSR must render domElementSpecFacet attrs'
   );
+  ssrEditor.destroy();
 
-  // 2. Real StrictMode hydrateRoot on the SSR markup
+  // 2. Real StrictMode hydrateRoot on SSR markup
   const container = makeContainer();
   container.innerHTML = ssrHtml;
-  const ssrEditableBefore = container.querySelector<HTMLElement>(
-    '[data-editor="true"]'
-  );
-  assert.ok(
-    ssrEditableBefore,
-    'SSR container must have editable root before hydrate'
-  );
-  const ssrParaBefore = ssrEditableBefore.querySelector<HTMLElement>(
-    '[data-editor-node-key="ssr-0"]'
-  );
-  assert.ok(
-    ssrParaBefore,
-    'SSR must emit keyed paragraph node [data-editor-node-key="ssr-0"]'
-  );
-  const ssrKeyedBefore = ssrEditableBefore.querySelectorAll(
-    '[data-editor-node-key]'
-  ).length;
-  assert.ok(
-    ssrKeyedBefore >= 2,
-    'SSR must have keyed block nodes before hydrate'
-  );
 
   const clientEditor = makeCardEditor();
   const hydrationErrors: unknown[] = [];
@@ -133,7 +113,7 @@ export function checkF03(): string {
           createElement(
             Plate,
             { editor: clientEditor },
-            createElement(PlateView)
+            createElement(PlateView, { 'data-formal-editable': 'true' })
           )
         ),
         {
@@ -148,69 +128,59 @@ export function checkF03(): string {
     );
 
     const editable = container.querySelector<HTMLElement>(
-      '[data-editor="true"]'
+      '[data-formal-editable="true"]'
     );
     assert.ok(
       editable,
       'editable must remain mounted after StrictMode hydration'
     );
     assert.equal(
-      editable.getAttribute('data-editor-portals-ready'),
-      'true',
-      'all widget portals must be ready after StrictMode hydration'
-    );
-
-    // Verify SSR DOM identity + hk adoption survived StrictMode Attach 1 -> Cleanup 1 -> Attach 2:
-    // the original SSR paragraph node must remain connected (NOT wiped by Cleanup 1) with its
-    // key remapped from "ssr-0" to live clientEditor key.
-    const liveParaKey = plateNodeKey(clientEditor, [0]);
-    assert.ok(liveParaKey, 'paragraph block must have a live node key');
-    assert.equal(
-      ssrParaBefore.isConnected && editable.contains(ssrParaBefore),
-      true,
-      'StrictMode SSR hydration must adopt existing SSR DOM nodes instead of wiping via el.replaceChildren()'
-    );
-    assert.equal(
-      ssrParaBefore.getAttribute('data-editor-node-key'),
-      liveParaKey,
-      'StrictMode SSR hydration must preserve hk-remapped node key across Attach 1 -> Cleanup 1 -> Attach 2'
-    );
-    const liveCardKey = plateNodeKey(clientEditor, [1]);
-    assert.ok(liveCardKey, 'card block must have a live node key');
-    const liveCardHost = editable.querySelector<HTMLElement>(
-      `[data-editor-node-key="${liveCardKey}"], [data-widget-key="${liveCardKey}"]`
-    );
-    assert.ok(
-      liveCardHost,
-      'StrictMode hydration must preserve hk-remapped card host rather than wiping SSR DOM'
+      mountsOf(clientEditor).size,
+      1,
+      'StrictMode hydration must leave exactly 1 mounted view'
     );
     const widgetEl = editable.querySelector<HTMLElement>(
       '[data-card-widget="true"]'
     );
     assert.ok(
       widgetEl,
-      'eager nodeView portal must be mounted after StrictMode hydration'
+      'nodeView portal must be mounted after StrictMode hydration'
     );
     assert.equal(widgetEl.getAttribute('data-card-label'), 'v1');
     assert.ok(
       widgetEl.textContent?.includes('card-body'),
-      'SlotContent must keep card-body inside portal'
+      'portal must keep card-body inside adopted contentDOM'
     );
 
-    // Verify subscriptions remain alive after StrictMode hydration (no dropped subscriptions)
+    // Verify subscriptions remain alive after StrictMode hydration
     act(() => {
-      clientEditor.tx((tx) => {
-        nodesSet(tx, { label: 'v2' }, { at: [1] });
-        textInsertAt(tx, { offset: 9, path: [1, 0] }, '-updated');
+      clientEditor.update((tx) => {
+        const cardAt = mustPoint(tx.state.doc, [1], 0);
+        let cardKey:
+          | (typeof tx.state.doc extends { node: (k: infer K) => unknown }
+              ? K
+              : never)
+          | null = null;
+        for (const [k, at] of tx.state.doc.nodes(
+          span(cardAt.pos, cardAt.pos + 1)
+        )) {
+          if (at.pos === cardAt.pos) {
+            cardKey = k;
+            break;
+          }
+        }
+        assert.ok(cardKey);
+        setProps(tx, cardKey, { label: 'v2' });
+        const textEnd = mustPoint(tx.state.doc, [1, 0], 9);
+        replace(tx, textEnd.pos, textEnd.pos, undefined, [
+          { text: '-updated' },
+        ]);
       });
     });
     const widgetAfter = editable.querySelector<HTMLElement>(
       '[data-card-widget="true"]'
     );
-    assert.ok(
-      widgetAfter,
-      'widget portal must remain mounted after live commit'
-    );
+    assert.ok(widgetAfter, 'widget portal must remain mounted after commit');
     assert.equal(
       widgetAfter.getAttribute('data-card-label'),
       'v2',
@@ -218,20 +188,19 @@ export function checkF03(): string {
     );
     assert.ok(
       widgetAfter.textContent?.includes('card-body-updated'),
-      'SlotContent must reflect post-hydration text commits'
+      'portal contentDOM must reflect post-hydration text commits'
     );
   } finally {
     cleanupRoot(root, container);
   }
+  assert.equal(mountsOf(clientEditor).size, 0);
+  clientEditor.destroy();
 
-  // 3. StrictMode createRoot double-mount ref replay (attach -> cleanup -> attach):
-  //    existing DOM block/widget nodes must survive Cleanup 1 -> Attach 2 without
-  //    being wiped by el.replaceChildren() or losing portal consistency.
+  // 3. StrictMode createRoot double-mount ref replay leaves clean mounted view + portal
   const strictMountEditor = makeCardEditor();
   const strictMountContainer = makeContainer();
   const strictMountRoot = createRoot(strictMountContainer);
   let mountCalls = 0;
-  let firstAttachParaNode: Element | null = null;
   try {
     act(() => {
       strictMountRoot.render(
@@ -242,14 +211,9 @@ export function checkF03(): string {
             Plate,
             { editor: strictMountEditor },
             createElement(PlateView, {
-              onMounted: (h) => {
-                if (!h) return;
-                mountCalls += 1;
-                if (mountCalls === 1) {
-                  firstAttachParaNode = strictMountContainer.querySelector(
-                    '[data-editor="true"] [data-editor-node="element"]'
-                  );
-                }
+              'data-formal-editable': 'true',
+              onMount: (h) => {
+                if (h) mountCalls += 1;
               },
             })
           )
@@ -259,71 +223,19 @@ export function checkF03(): string {
     assert.equal(
       mountCalls,
       2,
-      `StrictMode createRoot must replay ref attach twice (observed ${mountCalls})`
+      `StrictMode createRoot must replay layout mount twice (observed ${mountCalls})`
     );
-    assert.ok(firstAttachParaNode, 'Attach 1 must create block element');
-    const strictEditable = strictMountContainer.querySelector<HTMLElement>(
-      '[data-editor="true"]'
+    assert.equal(mountsOf(strictMountEditor).size, 1);
+    const widget = strictMountContainer.querySelector<HTMLElement>(
+      '[data-card-widget="true"]'
     );
-    assert.ok(strictEditable);
-    assert.equal(
-      (firstAttachParaNode as Element).isConnected &&
-        strictEditable.contains(firstAttachParaNode),
-      true,
-      'StrictMode Cleanup 1 -> Attach 2 must adopt existing DOM instead of wiping via el.replaceChildren()'
-    );
-    assert.equal(
-      strictEditable.getAttribute('data-editor-portals-ready'),
-      'true',
-      'StrictMode ref replay must finish with portals ready'
-    );
+    assert.ok(widget, 'StrictMode double-mount must finish with live portal');
+    assert.ok(widget.textContent?.includes('card-body'));
   } finally {
     cleanupRoot(strictMountRoot, strictMountContainer);
   }
+  assert.equal(mountsOf(strictMountEditor).size, 0);
+  strictMountEditor.destroy();
 
-  // 4. SlotContent StrictMode mount -> cleanup -> remount restores contentDOM cleanly
-  const holeEditor = createParagraphEditor('hole-check');
-  const hostParent = document.createElement('div');
-  hostParent.setAttribute('data-widget-key', 'k1');
-  const contentDOM = document.createElement('span');
-  contentDOM.setAttribute('data-widget-content', 'true');
-  contentDOM.textContent = 'preserved-hole-text';
-  hostParent.appendChild(contentDOM);
-  document.body.appendChild(hostParent);
-
-  const holeContainer = makeContainer();
-  const holeRoot = createRoot(holeContainer);
-  try {
-    act(() => {
-      holeRoot.render(
-        createElement(
-          StrictMode,
-          null,
-          createElement(
-            Plate,
-            { editor: holeEditor },
-            createElement(SlotContent, {
-              contentDOM,
-              path: [0],
-              readOnly: false,
-            })
-          )
-        )
-      );
-    });
-    assert.ok(
-      holeContainer.contains(contentDOM),
-      'SlotContent must mount contentDOM inside host under StrictMode'
-    );
-  } finally {
-    cleanupRoot(holeRoot, holeContainer);
-    assert.equal(
-      contentDOM.parentElement,
-      hostParent,
-      'SlotContent cleanup must restore contentDOM to restoreParent on unmount'
-    );
-    hostParent.remove();
-  }
-
-  return 'StrictMode SSR hydration preserved hk/portals/subscriptions + SlotContent restore verified';
+  return 'StrictMode SSR hydration + portals + post-hydration subscriptions verified';
 }

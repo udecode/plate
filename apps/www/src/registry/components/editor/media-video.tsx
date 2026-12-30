@@ -1,21 +1,20 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  focusEditor,
-  getEditableElement,
-  selectionSetNodes,
-  startEditorDrag,
-} from 'platejs';
+import { select } from 'platejs';
+import { startNativeBlockDrag } from 'platejs/dnd/react';
+import { focusEditor, getEditableElement } from 'platejs/dom';
 import { useIsLocked } from 'platejs/lock/react';
-import { VideoPlugin, videoSet } from 'platejs/media';
+import {
+  type VideoElement as VideoElementNode,
+  VideoPlugin,
+  videoSet,
+} from 'platejs/media';
 import {
   EditorElement,
+  type EditorElementProps,
   useEditor,
   useEditorReadOnly,
-  useEditorRootElement,
-  usePath,
-  type EditorElementProps,
 } from 'platejs/react';
 import * as React from 'react';
 import LiteYouTubeEmbed from 'react-lite-youtube-embed';
@@ -48,9 +47,12 @@ function cancelDetachedVideo(video: HTMLVideoElement | null) {
   };
 }
 
-export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
-  const path = usePath();
-  const locked = useIsLocked(path);
+const subscribeEmpty = () => () => {};
+const getTrue = () => true;
+const getFalse = () => false;
+
+export function VideoElement(props: EditorElementProps<VideoElementNode>) {
+  const locked = useIsLocked(props.nodeKey);
   const readOnly = useEditorReadOnly();
   const { provider, sourceUrl, url: unsafeUrl } = props.element;
   const textAlign = getMediaTextAlign(props.element);
@@ -70,10 +72,14 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
   const inert = isInertRemoteMedia(
     editor,
     unsafeUrl,
-    props.attributes,
+    props as unknown as Record<string, unknown>,
     editor.userId
   );
-  const isEditorMounted = useEditorRootElement(editor) !== null;
+  const isEditorMounted = React.useSyncExternalStore(
+    subscribeEmpty,
+    getTrue,
+    getFalse
+  );
   const shouldRenderEmbedPlayer =
     !inert && isEditorMounted && video !== undefined && !youtubeId;
   const shouldRenderFileVideo = !inert && isEditorMounted && !video;
@@ -98,10 +104,12 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
               maxWidth="100%"
               minWidth={100}
               onResizeEnd={(width) =>
-                editor.update((tx) => {
-                  tx.history.isolate();
-                  videoSet(tx, { width }, { at: path });
-                })
+                editor.update(
+                  (tx) => {
+                    videoSet(tx, { width }, { at: props.nodeKey });
+                  },
+                  { merge: false }
+                )
               }
               width={props.element.width}
             >
@@ -130,8 +138,8 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                     draggable
                     onDragStart={(event) => {
                       if (
-                        !startEditorDrag(editor, event.nativeEvent, {
-                          node: props.element,
+                        !startNativeBlockDrag(editor, event, props.element, {
+                          key: props.nodeKey,
                         })
                       ) {
                         event.preventDefault();
@@ -166,8 +174,8 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                     draggable
                     onDragStart={(event) => {
                       if (
-                        !startEditorDrag(editor, event.nativeEvent, {
-                          node: props.element,
+                        !startNativeBlockDrag(editor, event, props.element, {
+                          key: props.nodeKey,
                         })
                       ) {
                         event.preventDefault();
@@ -187,7 +195,9 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                         // arrow keys would drive the player. Select the video
                         // and give the keyboard back to the editor without restoring a stale text range.
                         editor.update((tx) => {
-                          selectionSetNodes(tx, [props.element], {
+                          select(tx, {
+                            kind: 'node',
+                            keys: [props.nodeKey],
                             mode: 'object',
                           });
                         });
@@ -218,8 +228,8 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                     draggable
                     onDragStart={(event) => {
                       if (
-                        !startEditorDrag(editor, event.nativeEvent, {
-                          node: props.element,
+                        !startNativeBlockDrag(editor, event, props.element, {
+                          key: props.nodeKey,
                         })
                       ) {
                         event.preventDefault();
@@ -240,11 +250,7 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
               </div>
             </Resizable>
           </div>
-          <Caption
-            align={textAlign}
-            element={props.element}
-            slots={props.slots}
-          >
+          <Caption align={textAlign} element={props.element}>
             {props.children}
           </Caption>
         </figure>

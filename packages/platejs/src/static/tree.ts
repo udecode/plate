@@ -1,30 +1,26 @@
-import { pathCompare } from '../core/clone';
-import { editOnly } from '../core/edit-only';
-import type { Editor } from '../core/editor-types';
 import {
-  type DOMWrapperHint,
-  editOnlyFacet,
+  type DocumentJSON,
+  type Editor,
+  type ElementNode,
+  isElementNode,
+  isTextNode,
+  type NodeJSON,
+  type NodeKey,
+  nodeWrapperFacet,
   renderStaticFacet,
-  slotFacet,
-} from '../core/facets';
+  span,
+} from '../core';
 import {
   defaultElementSpec,
   INLINE_CONTENT_TAGS,
   sanitizeTag,
   sanitizeUrl,
   VOID_TAGS,
-} from '../core/render-spec';
-import {
-  type Descendant,
-  type DocumentValue,
-  type ElementNode,
-  isElementNode,
-  isTextNode,
-  type Path,
-} from '../core/types';
+} from '../html/engine/spec';
 import { sanitizeHtmlFragment } from '../html/engine/write';
 import { readStaticPendingMediaAttributes } from './authored';
 import {
+  collectStaticIntervals,
   createStaticDecorateNode,
   createStaticDecorateTextLeaf,
   decorationHost,
@@ -61,8 +57,43 @@ import { collectMarkConfigs, renderStaticLeaf } from './leaf';
 import type {
   SerializeStaticOptions,
   StaticInterval,
+  StaticPath,
   StaticReactNode,
 } from './types';
+
+type Descendant = NodeJSON;
+type DocumentValue = DocumentJSON;
+type Path = StaticPath;
+
+const pathCompare = (a: Path, b: Path): number => {
+  const min = Math.min(a.length, b.length);
+  for (let i = 0; i < min; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+};
+
+const resolveStaticNodeKey = (
+  reader: Editor,
+  path: Path,
+  root: string
+): NodeKey | undefined => {
+  const rootArg = root === 'main' ? undefined : root;
+  const pt = reader.state.doc.point(path, 0, rootArg);
+  if (!pt) return undefined;
+  let match: NodeKey | undefined;
+  for (const [nodeKey, at] of reader.state.doc.nodes({
+    anchor: pt,
+    focus: {
+      assoc: -1,
+      pos: pt.pos + 1,
+      ...(pt.root ? { root: pt.root } : {}),
+    },
+  })) {
+    if (at.pos === pt.pos) match = nodeKey;
+  }
+  return match;
+};
 
 const resolveRootKey = (el: ElementNode, slotName: string): string => {
   const rec = el as Record<string, unknown>;
@@ -80,6 +111,29 @@ const resolveRootKey = (el: ElementNode, slotName: string): string => {
   return slotName;
 };
 
+const FRAGMENT_TYPE = Symbol.for('react.fragment');
+
+function StaticNamedRootHost(props: {
+  readonly comp: (p: unknown) => StaticReactNode;
+  readonly compProps: unknown;
+  readonly consumedRoots: Set<string>;
+  readonly namedRootNames: readonly string[];
+  readonly renderRoot: (name: string) => StaticReactNode;
+}): StaticReactNode {
+  props.consumedRoots.clear();
+  const out = props.comp(props.compProps);
+  const extra = props.namedRootNames
+    .filter((name) => !props.consumedRoots.has(name))
+    .map(props.renderRoot)
+    .filter((item) => item != null);
+  return extra.length > 0
+    ? createStaticElement(FRAGMENT_TYPE, {}, [
+        createStaticElement(FRAGMENT_TYPE, {}, out, 'main'),
+        ...extra,
+      ])
+    : out;
+}
+
 const getNamedRoots = (
   el: ElementNode
 ): Record<string, unknown> | undefined => {
@@ -89,70 +143,6 @@ const getNamedRoots = (
     : rec.contentRoots && typeof rec.contentRoots === 'object'
       ? (rec.contentRoots as Record<string, unknown>)
       : undefined;
-};
-
-const wrapIn = (
-  wrappers: readonly DOMWrapperHint[],
-  children: StaticReactNode
-): StaticReactNode => {
-  let out = children;
-  for (const { attrs, className, style, tag } of [...wrappers].reverse()) {
-    const safe = sanitizeTag(tag, 'div');
-    if (!VOID_TAGS.has(safe)) {
-      out = createStaticElement(
-        safe,
-        toStaticReactProps(attrs, className, style),
-        out
-      );
-    }
-  }
-  return out;
-};
-
-const wrapBySlots = (
-  slots: ReadonlyArray<{ readonly component: unknown }>,
-  props: Readonly<{
-    attributes: Record<string, unknown>;
-    children: StaticReactNode;
-    editor: Editor;
-    element: ElementNode;
-    path: Path;
-  }>
-): StaticReactNode => {
-  const { editor, element, path } = props;
-  let { children } = props;
-  for (const { component } of slots) {
-    if (typeof component !== 'function') continue;
-    try {
-      const given = { ...props, children };
-      const inner: unknown = component(given);
-      const out: unknown = typeof inner === 'function' ? inner(given) : null;
-      if (out !== null && out !== undefined) {
-        children = out as StaticReactNode;
-        continue;
-      }
-    } catch {
-      // Fall back to declarative domSpec when the React wrapper needs hooks.
-    }
-    const { domSpec } = component as { domSpec?: unknown };
-    if (typeof domSpec !== 'function') continue;
-    try {
-      const wrappers: unknown = domSpec.call(component, {
-        editor,
-        element,
-        path,
-      });
-      if (Array.isArray(wrappers)) {
-        children = wrapIn(
-          wrappers.filter((it) => typeof it?.tag === 'string'),
-          children
-        );
-      }
-    } catch {
-      // Omit wrappers that cannot evaluate statically.
-    }
-  }
-  return children;
 };
 
 const collectNoteTargets = (
@@ -214,18 +204,6 @@ export function buildStaticTree(opts: {
   );
   const drawingKit = presentation === undefined ? activeKit : presentationKit;
   const kitWithoutWrapSlots = stripWrapNodeChildrenSlot(effectiveKit);
-  const drawingEditOnly = drawingKit?.plugins.getFacet(editOnlyFacet);
-  const drawingSlots = drawingKit?.plugins.getFacet(slotFacet);
-  const slotsFor = (name: string) =>
-    drawingSlots
-      ?.get(name)
-      ?.filter(
-        (s) =>
-          !editOnly(drawingEditOnly, s.pluginKey, 'slots') &&
-          (presentation === undefined || typeof s.component === 'function')
-      );
-  const wrapChildrenSlots = slotsFor('wrapNodeChildren') ?? [];
-  const afterSlots = slotsFor('afterNodeChildren') ?? [];
   const componentRenderers = collectComponentRenderers(
     presentation,
     activeKit,
@@ -234,14 +212,6 @@ export function buildStaticTree(opts: {
   const drawingComponents = drawingKit
     ? staticComponents(drawingKit.plugins)
     : undefined;
-  for (const key of drawingKit?.plugins.pluginOrder ?? []) {
-    if (editOnly(drawingEditOnly, key, 'render')) {
-      const target = drawingComponents?.get(key);
-      for (const [k, c] of componentRenderers) {
-        if (c === target) componentRenderers.delete(k);
-      }
-    }
-  }
   const markConfigs = collectMarkConfigs(drawingKit);
   const documentKey = staticView(editor, docForRead, activeKit);
   const memo = !isSerializeMode && editor ? memoFor(editor) : undefined;
@@ -256,6 +226,77 @@ export function buildStaticTree(opts: {
     docForRead.meta,
   ];
   const scopedEditors = new Map<string, Editor>([[rootName, rootEditorSource]]);
+  const nodeKeysByRoot = new Map<string, Map<NodeJSON, NodeKey>>();
+  const getNodeKeys = (name: string, reader: Editor) => {
+    let map = nodeKeysByRoot.get(name);
+    if (map) return map;
+    map = new Map<NodeJSON, NodeKey>();
+    const rootNodes =
+      name === rootName ? nodes : readDocRootNodes(docForRead, name);
+    const flatEls: ElementNode[] = [];
+    const collectEls = (list: readonly Descendant[]) => {
+      for (const item of list) {
+        if (!isElementNode(item)) continue;
+        flatEls.push(item);
+        collectEls(item.children);
+      }
+    };
+    collectEls(rootNodes);
+    const docRoot = name === 'main' ? undefined : name;
+    const size = reader.doc.size(docRoot);
+    let idx = 0;
+    if (size > 0) {
+      for (const [k, , n] of reader.doc.nodes(span(0, size, docRoot))) {
+        if (!isElementNode(n)) continue;
+        const target = flatEls[idx];
+        idx += 1;
+        if (target) map.set(target, k);
+      }
+    }
+    nodeKeysByRoot.set(name, map);
+    return map;
+  };
+  const wrappers = effectiveKit?.plugins.getFacet(nodeWrapperFacet) ?? [];
+  const wrapStaticElement = (
+    rendered: StaticReactNode,
+    el: ElementNode,
+    activeReader: Editor,
+    currentRoot: string,
+    elementAttrs: Record<string, unknown>,
+    key: string
+  ): StaticReactNode => {
+    if (!wrappers.length || rendered === null) return rendered;
+    const nodeKey =
+      getNodeKeys(currentRoot, activeReader).get(el) ?? (key as NodeKey);
+    let out: StaticReactNode = rendered;
+    for (const entry of wrappers) {
+      if (entry.targets && !entry.targets.includes(el.type)) continue;
+      const Wrapper = entry.wrap({
+        attributes: elementAttrs,
+        children: out,
+        editor: activeReader,
+        element: el,
+        nodeKey,
+      });
+      if (!Wrapper) continue;
+      const wrapProps: Record<string, unknown> = {
+        attributes: elementAttrs,
+        children: out,
+        editor: activeReader,
+        element: el,
+        nodeKey,
+      };
+      out = isSerializeMode
+        ? (invokeStaticComponent(Wrapper, wrapProps) as StaticReactNode)
+        : createStaticElement(
+            Wrapper,
+            wrapProps,
+            out === null ? undefined : out,
+            `${key}.w`
+          );
+    }
+    return out;
+  };
   const decorators = new Map<
     string,
     ReturnType<typeof createStaticDecorateTextLeaf>
@@ -266,7 +307,7 @@ export function buildStaticTree(opts: {
   >();
   const intervals = new Map<string, StaticInterval[]>();
 
-  const pluginKeys = activeKit?.plugins.pluginKeys;
+  const pluginKeys = activeKit?.plugins.keys;
   const noteTargets =
     pluginKeys?.has('footnote') || pluginKeys?.has('footnoteReference')
       ? collectNoteTargets(nodes, rootName, docForRead)
@@ -285,8 +326,8 @@ export function buildStaticTree(opts: {
   };
   const getDecor = (name: string, reader: Editor) => {
     if (!decorators.has(name)) {
-      const items: StaticInterval[] = [];
-      intervals.set(name, items);
+      const collected = collectStaticIntervals(reader, effectiveKit, name);
+      intervals.set(name, collected.get(name) ?? []);
       decorators.set(
         name,
         createStaticDecorateTextLeaf(
@@ -295,7 +336,7 @@ export function buildStaticTree(opts: {
           presentation === undefined
             ? undefined
             : (presentationKit ?? emptyStaticCompilation()),
-          items
+          name
         )
       );
     }
@@ -305,7 +346,7 @@ export function buildStaticTree(opts: {
     if (!nodeDecorators.has(name)) {
       nodeDecorators.set(
         name,
-        createStaticDecorateNode(reader, effectiveKit, presentationKit)
+        createStaticDecorateNode(reader, effectiveKit, presentationKit, name)
       );
     }
     return nodeDecorators.get(name);
@@ -382,7 +423,9 @@ export function buildStaticTree(opts: {
                 decorateTextLeaf: spans ? () => spans : undefined,
                 effectiveKit: drawingKit,
                 includeEditorAttrs:
-                  emitElementEditorAttrs || includeEditorAttrs === true,
+                  includeEditorAttrs === undefined
+                    ? emitElementEditorAttrs
+                    : includeEditorAttrs,
                 includeStringSpan,
                 injectKit: effectiveKit,
                 inline,
@@ -445,17 +488,19 @@ export function buildStaticTree(opts: {
       );
     }
 
-    const { kitElementFn, spec: resolvedSpec } = resolveStaticElementSpec({
-      editor: activeReader,
-      el,
-      includeEditorAttrs,
-      insideInline,
-      kit: effectiveKit,
-      kitWithoutWrapSlots,
-      path,
-      presentationKit,
-      skipEditOnlyRender: !isSerializeMode,
-    });
+    const { hasElementRenderer, spec: resolvedSpec } = resolveStaticElementSpec(
+      {
+        editor: activeReader,
+        el,
+        includeEditorAttrs,
+        insideInline,
+        kit: effectiveKit,
+        kitWithoutWrapSlots,
+        path,
+        presentationKit,
+        skipEditOnlyRender: !isSerializeMode,
+      }
+    );
     const tagHint = sanitizeTag(
       resolvedSpec.tag,
       defaultElementSpec(el, { insideInline, schema: effectiveKit?.schema }).tag
@@ -484,17 +529,21 @@ export function buildStaticTree(opts: {
     };
     const renderedChildren = renderList(el.children);
 
+    const resolvedCls = resolvedSpec.attrs?.class;
     const spec =
       !isSerializeMode &&
       (el.type === 'paragraph' || el.type === 'p') &&
-      (comp || kitElementFn)
-        ? resolvedSpec.className?.split(/\s+/).includes('editor-paragraph')
+      (comp || hasElementRenderer)
+        ? resolvedCls?.split(/\s+/).includes('editor-paragraph')
           ? resolvedSpec
           : {
               ...resolvedSpec,
-              className: resolvedSpec.className
-                ? `editor-paragraph ${resolvedSpec.className}`
-                : 'editor-paragraph',
+              attrs: {
+                ...resolvedSpec.attrs,
+                class: resolvedCls
+                  ? `editor-paragraph ${resolvedCls}`
+                  : 'editor-paragraph',
+              },
             }
         : resolvedSpec;
 
@@ -502,7 +551,7 @@ export function buildStaticTree(opts: {
       className: specCls,
       style: specStyle,
       ...dynAttrs
-    } = toStaticReactProps(spec.attrs, spec.className, spec.style);
+    } = toStaticReactProps(spec.attrs, undefined, undefined);
     if (emitElementEditorAttrs) {
       for (const r of [
         'data-editor-node',
@@ -515,7 +564,7 @@ export function buildStaticTree(opts: {
         delete dynAttrs[r];
       }
     }
-    const isVoidEl = Boolean(effectiveKit?.schema.isVoid(el.type));
+    const isVoidEl = Boolean(effectiveKit?.schema.nodes.get(el.type)?.void);
     if (emitElementEditorAttrs && isVoidEl) delete dynAttrs['data-editor-void'];
     if (emitElementEditorAttrs && inert) {
       delete dynAttrs['data-editor-inert-media'];
@@ -542,11 +591,11 @@ export function buildStaticTree(opts: {
       ...(specStyle !== undefined ? { style: specStyle } : {}),
     };
     const drawingPlugins = drawingKit?.plugins;
-    const pluginKey = drawingPlugins?.pluginKeys.has(el.type)
+    const pluginKey = drawingPlugins?.keys.has(el.type)
       ? el.type
-      : drawingPlugins?.pluginOrder.find(
+      : [...(drawingPlugins?.keys ?? [])].find(
           (k) =>
-            drawingPlugins.pluginOptions.get(k)?.type === el.type ||
+            drawingPlugins?.options.get(k)?.type === el.type ||
             (comp && drawingComponents?.get(k) === comp)
         );
     if (drawingPlugins && pluginKey) {
@@ -599,185 +648,220 @@ export function buildStaticTree(opts: {
         elementAttrs['data-editor-authored-groups'],
       ],
       () => {
-        const wrapped = wrapIn(
-          spec.wrappers ?? [],
-          wrapBySlots(wrapChildrenSlots, {
-            attributes: elementAttrs,
-            children: renderedChildren,
-            editor: activeReader,
-            element: el,
-            path,
-          })
-        );
-        const wrappedChildren = afterSlots.length
-          ? [
-              wrapped,
-              ...afterSlots.map((slot) =>
-                createStaticElement(
-                  slot.component,
-                  { editor: activeReader, element: el, path },
-                  undefined,
-                  `${key}.after.${slot.pluginKey}`
-                )
-              ),
-            ]
-          : wrapped;
+        const wrappedChildren: StaticReactNode = renderedChildren;
 
-        let extraRoots: StaticReactNode[] | undefined;
-        if (comp || namedRoots) {
-          const renderRange = (range?: { from?: number; to?: number }) => {
-            if (
-              !range ||
-              (range.from === undefined && range.to === undefined)
-            ) {
-              return wrappedChildren;
-            }
-            const from = Math.max(0, range.from ?? 0);
-            const to = Math.min(
-              el.children.length - 1,
-              range.to ?? el.children.length - 1
-            );
-            return to < from
-              ? null
-              : renderList(el.children.slice(from, to + 1), from);
-          };
-          const slots = {
-            children: renderRange,
-            contentBoundary: (o?: {
-              children?: unknown;
-              mounted?: boolean;
-              renderPlaceholder?: () => unknown;
-              scope?: {
-                from?: number;
-                to?: number;
-                type?: 'children' | 'self';
-              };
-            }) =>
-              o?.mounted === false
-                ? typeof o.renderPlaceholder === 'function'
-                  ? o.renderPlaceholder()
-                  : null
-                : o?.children !== undefined
-                  ? o.children
-                  : o?.scope?.type === 'children'
-                    ? renderRange({ from: o.scope.from, to: o.scope.to })
-                    : wrappedChildren,
-            contentRoot: (slotName: string) => {
-              if (typeof slotName !== 'string' || !slotName) return null;
-              const rk = resolveRootKey(el, slotName);
-              if (!rk || visited.has(rk)) return null;
-              const rNodes = readDocRootNodes(docForRead, rk);
-              if (!rNodes.length) return null;
-              const nextVisited = new Set(visited);
-              nextVisited.add(rk);
-              return createStaticElement(
-                'div',
-                { 'data-editor-content-root': rk },
-                rNodes.map((child, idx) =>
-                  renderNode(
-                    child,
-                    [idx],
-                    `${key}.r.${rk}.${idx}`,
-                    rk,
-                    nextVisited
-                  )
-                ),
-                `${key}.r.${rk}`
+        const renderBase = (): StaticReactNode => {
+          let extraRoots: StaticReactNode[] | undefined;
+          if (comp || namedRoots) {
+            const renderRange = (range?: { from?: number; to?: number }) => {
+              if (
+                !range ||
+                (range.from === undefined && range.to === undefined)
+              ) {
+                return wrappedChildren;
+              }
+              const from = Math.max(0, range.from ?? 0);
+              const to = Math.min(
+                el.children.length - 1,
+                range.to ?? el.children.length - 1
               );
-            },
-            externalText: ({
-              fallback,
-            }: {
-              fallback?: (c: StaticReactNode) => StaticReactNode;
-            }) => (fallback ? fallback(wrappedChildren) : wrappedChildren),
-          };
-          if (comp) {
-            const compProps = {
-              attributes: elementAttrs,
-              children: wrappedChildren,
-              editor: activeReader,
-              element: el,
-              path,
-              slots,
+              return to < from
+                ? null
+                : renderList(el.children.slice(from, to + 1), from);
             };
-            if (!isSerializeMode) {
-              return createStaticElement(comp, compProps, wrappedChildren, key);
+            const consumedRoots = new Set<string>();
+            const slots = {
+              children: renderRange,
+              contentBoundary: (o?: {
+                children?: unknown;
+                mounted?: boolean;
+                renderPlaceholder?: () => unknown;
+                scope?: {
+                  from?: number;
+                  to?: number;
+                  type?: 'children' | 'self';
+                };
+              }) =>
+                o?.mounted === false
+                  ? typeof o.renderPlaceholder === 'function'
+                    ? o.renderPlaceholder()
+                    : null
+                  : o?.children !== undefined
+                    ? o.children
+                    : o?.scope?.type === 'children'
+                      ? renderRange({ from: o.scope.from, to: o.scope.to })
+                      : wrappedChildren,
+              contentRoot: (slotName: string) => {
+                if (typeof slotName !== 'string' || !slotName) return null;
+                consumedRoots.add(slotName);
+                const rk = resolveRootKey(el, slotName);
+                if (!rk || visited.has(rk)) return null;
+                consumedRoots.add(rk);
+                const rNodes = readDocRootNodes(docForRead, rk);
+                if (!rNodes.length) return null;
+                const nextVisited = new Set(visited);
+                nextVisited.add(rk);
+                return createStaticElement(
+                  'div',
+                  { 'data-editor-content-root': rk },
+                  rNodes.map((child, idx) =>
+                    renderNode(
+                      child,
+                      [idx],
+                      `${key}.r.${rk}.${idx}`,
+                      rk,
+                      nextVisited
+                    )
+                  ),
+                  `${key}.r.${rk}`
+                );
+              },
+              externalText: ({
+                fallback,
+              }: {
+                fallback?: (c: StaticReactNode) => StaticReactNode;
+              }) => (fallback ? fallback(wrappedChildren) : wrappedChildren),
+            };
+            if (comp) {
+              const nodeKey = resolveStaticNodeKey(
+                activeReader,
+                path,
+                currentRoot
+              );
+              const compProps = {
+                attributes: elementAttrs,
+                children: wrappedChildren,
+                editor: activeReader,
+                element: el,
+                ...(nodeKey ? { nodeKey } : {}),
+                path,
+                slots,
+              };
+              const namedRootNames = namedRoots ? Object.keys(namedRoots) : [];
+              if (!isSerializeMode) {
+                if (namedRootNames.length > 0) {
+                  return createStaticElement(
+                    StaticNamedRootHost,
+                    {
+                      comp,
+                      compProps,
+                      consumedRoots,
+                      namedRootNames,
+                      renderRoot: slots.contentRoot,
+                    },
+                    undefined,
+                    key
+                  );
+                }
+                return createStaticElement(
+                  comp,
+                  compProps,
+                  wrappedChildren,
+                  key
+                );
+              }
+              try {
+                const out = invokeStaticComponent(
+                  comp,
+                  compProps
+                ) as StaticReactNode;
+                if (namedRootNames.length > 0) {
+                  const extra = namedRootNames
+                    .filter((name) => !consumedRoots.has(name))
+                    .map(slots.contentRoot)
+                    .filter((item) => item != null);
+                  if (extra.length > 0) {
+                    return createStaticElement(
+                      FRAGMENT_TYPE,
+                      {},
+                      [out, ...extra],
+                      key
+                    );
+                  }
+                }
+                return out;
+              } catch (error) {
+                if (!isReactHookContextError(error)) throw error;
+              }
             }
-            try {
-              return invokeStaticComponent(comp, compProps) as StaticReactNode;
-            } catch (error) {
-              if (!isReactHookContextError(error)) throw error;
+            if (namedRoots) {
+              extraRoots = Object.keys(namedRoots).map(slots.contentRoot);
             }
           }
-          if (namedRoots) {
-            extraRoots = Object.keys(namedRoots).map(slots.contentRoot);
-          }
-        }
 
-        const customStatic = effectiveKit?.plugins
-          .getFacet(renderStaticFacet)
-          .get(el.type);
-        const customHtml =
-          customStatic || renderWidgetStatic
-            ? customStatic
-              ? customStatic.render(
-                  el,
-                  renderStaticElementToHtml(wrappedChildren, {
-                    inertRemoteMedia: inert,
-                  }),
-                  customStatic.options
+          const customStatic = effectiveKit?.plugins
+            .getFacet(renderStaticFacet)
+            .get(el.type);
+          const customHtml =
+            customStatic || renderWidgetStatic
+              ? customStatic
+                ? customStatic.render(
+                    el,
+                    renderStaticElementToHtml(wrappedChildren, {
+                      inertRemoteMedia: inert,
+                    }),
+                    customStatic.options
+                  )
+                : renderWidgetStatic?.(
+                    el,
+                    renderStaticElementToHtml(wrappedChildren, {
+                      inertRemoteMedia: inert,
+                    })
+                  )
+              : undefined;
+          if (typeof customHtml === 'string') {
+            const safe = sanitizeHtmlFragment(customHtml, {
+              inertRemoteMedia: inert,
+            });
+            if (!safe) return null;
+            return createStaticElement(
+              insideInline ? 'span' : 'div',
+              {
+                dangerouslySetInnerHTML: { __html: safe },
+                style: { display: 'contents' },
+              },
+              undefined,
+              key
+            );
+          }
+
+          const tag =
+            emitElementEditorAttrs &&
+            includeEditorAttrs !== false &&
+            !hasElementRenderer &&
+            (el.type === 'paragraph' || el.type === 'p')
+              ? 'div'
+              : tagHint;
+          if (tag === 'a' && typeof el.url === 'string' && !elementAttrs.href) {
+            const safeHref = sanitizeUrl(el.url);
+            if (safeHref !== null) elementAttrs.href = safeHref;
+          }
+          if (VOID_TAGS.has(tag)) {
+            return extraRoots
+              ? createStaticElement(
+                  'div',
+                  elementAttrs,
+                  [
+                    createStaticElement(tag, {}, undefined, `${key}.void`),
+                    ...extraRoots,
+                  ],
+                  key
                 )
-              : renderWidgetStatic?.(
-                  el,
-                  renderStaticElementToHtml(wrappedChildren, {
-                    inertRemoteMedia: inert,
-                  })
-                )
-            : undefined;
-        if (typeof customHtml === 'string') {
-          const safe = sanitizeHtmlFragment(customHtml, {
-            inertRemoteMedia: inert,
-          });
-          if (!safe) return null;
+              : createStaticElement(tag, elementAttrs, undefined, key);
+          }
           return createStaticElement(
-            insideInline ? 'span' : 'div',
-            {
-              dangerouslySetInnerHTML: { __html: safe },
-              style: { display: 'contents' },
-            },
-            undefined,
+            tag,
+            elementAttrs,
+            extraRoots ? [wrappedChildren, ...extraRoots] : wrappedChildren,
             key
           );
-        }
-
-        const tag =
-          emitElementEditorAttrs &&
-          includeEditorAttrs !== false &&
-          !kitElementFn &&
-          (el.type === 'paragraph' || el.type === 'p')
-            ? 'div'
-            : tagHint;
-        if (tag === 'a' && typeof el.url === 'string' && !elementAttrs.href) {
-          const safeHref = sanitizeUrl(el.url);
-          if (safeHref !== null) elementAttrs.href = safeHref;
-        }
-        if (VOID_TAGS.has(tag)) {
-          return extraRoots
-            ? createStaticElement(
-                'div',
-                elementAttrs,
-                [
-                  createStaticElement(tag, {}, undefined, `${key}.void`),
-                  ...extraRoots,
-                ],
-                key
-              )
-            : createStaticElement(tag, elementAttrs, undefined, key);
-        }
-        return createStaticElement(
-          tag,
+        };
+        return wrapStaticElement(
+          renderBase(),
+          el,
+          activeReader,
+          currentRoot,
           elementAttrs,
-          extraRoots ? [wrappedChildren, ...extraRoots] : wrappedChildren,
           key
         );
       }

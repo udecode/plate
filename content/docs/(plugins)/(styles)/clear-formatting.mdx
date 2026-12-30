@@ -34,7 +34,7 @@ docs:
 <ComponentSource name="formatting" />
 
 ```tsx
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 import { FormattingKit } from "@/components/editor/formatting";
 
@@ -74,7 +74,7 @@ npm install platejs
 ### Add the plugin
 
 ```tsx
-import { createEditor, FormattingPlugin } from "platejs/react";
+import { createEditor, FormattingPlugin } from "platejs";
 
 export const editor = createEditor({
   plugins: [FormattingPlugin],
@@ -88,14 +88,11 @@ export const editor = createEditor({
 `clear` works on the selection, or on the range you pass as `at`.
 
 ```tsx
-import { formattingClear } from "platejs";
+import { formattingClear, span } from "platejs";
 
 formattingClear(editor);
 formattingClear(editor, {
-  at: {
-    anchor: { offset: 0, path: [0, 0] },
-    focus: { offset: 5, path: [0, 0] },
-  },
+  at: span(1, 6),
 });
 ```
 
@@ -127,7 +124,7 @@ A plugin adds its own block styles through the `formatting` plugin point. `block
 
 ```tsx
 import { definePlugin } from "platejs";
-import { formatting } from 'platejs/core';
+
 
 export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } });
 ```

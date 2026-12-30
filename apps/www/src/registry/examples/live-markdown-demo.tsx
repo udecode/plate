@@ -1,11 +1,7 @@
 'use client';
 
-import {
-  EditorRoot,
-  ParagraphPlugin,
-  useCreateEditor,
-  nodeView,
-} from 'platejs/react';
+import { ParagraphPlugin } from 'platejs';
+import { EditorRoot, nodeView, useCreateEditor } from 'platejs/react';
 
 import {
   Editor,
@@ -27,7 +23,7 @@ export default function LiveMarkdownDemo() {
     plugins: [
       ParagraphPlugin,
       nodeView({
-        spec: () => ParagraphElement.domSpec(),
+        component: ParagraphElement,
         type: ParagraphPlugin.key,
       }),
       ...LiveMarkdownKit,

@@ -1,0 +1,401 @@
+// One drawing pass: turns blocks into rows, in the elements and texts that showed them before.
+import type {
+  DOMSpec,
+  EditorState,
+  NodeJSON,
+  NodeKey,
+  Span,
+} from '../../model';
+import { widthOf } from '../../model/slice';
+import type { Decoration, NodeView, ViewHooks } from '../../view/types';
+import { attributes, type Cursor, cursor, element, finish, put } from './dom';
+import { required } from './edit';
+import type { Renderer } from './render';
+import { Leaf, Line, Row } from './rows';
+
+export type Of<K extends Decoration['kind']> = Extract<Decoration, { kind: K }>;
+export type Slot = {
+  slot: NodeView;
+  portal: ReturnType<ViewHooks['portal']>;
+};
+/** The decorations that change rows, with their ranges in order. */
+export interface Extras {
+  readonly marks: ReadonlyArray<Of<'mark'>>;
+  readonly folds: ReadonlyArray<Of<'replace'>>;
+  readonly widgets: ReadonlyArray<Of<'widget'>>;
+  readonly attrs: ReadonlyMap<NodeKey, Readonly<Record<string, string>>>;
+  /** What they do to each row they touch. */
+  readonly looks: ReadonlyMap<NodeKey, string>;
+}
+/** Holds the caret in an empty text beside an inline element, where a line break would split the line. */
+export const HOME = '\uFEFF';
+
+export class Pass {
+  /** Slots and texts of the rows that are drawn again. */
+  readonly old = new Map<string, Slot>();
+  readonly texts = new Map<string, Text>();
+  readonly next = new Map<string, Slot>();
+  /** Where the slots of the part being drawn are listed. */
+  slots: string[] = [];
+  private adopted: ChildNode | null;
+  private readonly draw: Renderer;
+  private readonly state: EditorState;
+  private readonly extras: Extras;
+  constructor(draw: Renderer, state: EditorState, extras: Extras) {
+    this.draw = draw;
+    this.state = state;
+    this.extras = extras;
+    this.adopted = draw.isFirst ? draw.host.firstChild : null;
+  }
+  private attach(
+    id: string,
+    key: NodeView['key'],
+    host: HTMLElement,
+    contentDOM: HTMLElement | null
+  ) {
+    const { hooks, viewport } = this.draw;
+    let item = this.old.get(id);
+    if (
+      !item ||
+      item.slot.host !== host ||
+      item.slot.contentDOM !== contentDOM
+    ) {
+      item?.portal?.destroy();
+      const slot = {
+        key,
+        host,
+        contentDOM,
+        ...(viewport.root !== undefined && { root: viewport.root }),
+      };
+      item = { slot, portal: hooks.portal(slot) };
+      if (item.portal) this.draw.portals.add(host);
+      else this.draw.portals.delete(host);
+    }
+    this.next.set(id, item);
+    this.slots.push(id);
+    this.old.delete(id);
+  }
+  /** Draws a widget, or a fold that stands for `hidden` text. Only the first place that asks for a key gets it. */
+  widget(c: Cursor, key: string, block: boolean, hidden = '') {
+    const { draw, old, next } = this;
+    const id = `widget:${key}`;
+    if (next.has(id) || (draw.slots.has(id) && !old.has(id))) return;
+    const el = element(
+      draw.doc,
+      block ? 'div' : 'span',
+      old.get(id)?.slot.host
+    );
+    el.contentEditable = 'false';
+    draw.ignored.set(el, hidden);
+    put(c, el);
+    this.attach(id, { widget: key }, el, null);
+  }
+  /** Draws a spec, with `body` in its content hole. Returns the hole. */
+  private shell(
+    el: HTMLElement,
+    spec: DOMSpec,
+    body: (c: Cursor) => void,
+    extra?: DOMSpec['attrs'],
+    slot?: Slot
+  ) {
+    const { draw } = this;
+    let hole: HTMLElement | null = null;
+    const write = (
+      node: HTMLElement,
+      s: DOMSpec,
+      props?: DOMSpec['attrs']
+    ): void => {
+      attributes(node, props ? { ...s.attrs, ...props } : s.attrs);
+      const was = slot?.portal && slot.slot.contentDOM;
+      const c = cursor(
+        node,
+        slot?.portal && node === el && was !== node ? draw.shells : undefined
+      );
+      for (const child of s.children ?? [0]) {
+        if (child === 0) {
+          if (hole) throw new TypeError('Duplicate content hole');
+          hole = node;
+          body(c);
+        } else if (typeof child === 'string') {
+          const text =
+            c.next?.nodeType === 3 ? c.next : draw.doc.createTextNode('');
+          if (text.nodeValue !== child) text.nodeValue = child;
+          draw.ignored.set(text, '');
+          draw.shells.add(text);
+          put(c, text);
+        } else {
+          // A portal may wrap the live hole in an opaque control subtree.
+          if (
+            was &&
+            was !== node &&
+            was.parentElement !== node &&
+            was.localName === child.tag &&
+            child.children?.includes(0)
+          ) {
+            write(was, child);
+            continue;
+          }
+          const nested = element(draw.doc, child.tag, c.next);
+          draw.shells.add(nested);
+          put(c, nested);
+          write(nested, child);
+          if (!hole || !nested.contains(hole)) draw.ignored.set(nested, '');
+          else draw.ignored.delete(nested);
+        }
+      }
+      finish(c);
+    };
+    write(el, spec, extra);
+    return hole as HTMLElement | null;
+  }
+  private leaf(
+    c: Cursor,
+    key: NodeKey,
+    value: NodeJSON,
+    start: number,
+    line: Line
+  ) {
+    const { draw, extras, texts } = this;
+    const { text } = value;
+    if (typeof text !== 'string') throw new TypeError('Expected text leaf');
+    const end = start + text.length;
+    let spec = draw.hooks.spec(value, key);
+    if (spec.children?.length === 1 && spec.children[0] === text) {
+      spec = { ...spec, children: [0] };
+    }
+    const cuts = new Set([start, end]);
+    for (const { range } of [...extras.marks, ...extras.folds]) {
+      for (const { pos } of [range.anchor, range.focus]) {
+        if (pos > start && pos < end) cuts.add(pos);
+      }
+    }
+    for (const { at, block } of extras.widgets) {
+      if (!block && at.pos >= start && at.pos <= end) cuts.add(at.pos);
+    }
+    const offsets = [...cuts].sort((a, b) => a - b);
+    for (const [i, a] of offsets.entries()) {
+      for (const d of extras.widgets) {
+        if (!d.block && d.at.pos === a) this.widget(c, d.key, false);
+      }
+      const b = offsets[i + 1];
+      if (b === undefined) break;
+      const covers = ({ range }: { range: Span }) =>
+        range.anchor.pos <= a && range.focus.pos >= b;
+      const fold = extras.folds.find((d) => !d.block && covers(d));
+      if (fold) {
+        const { anchor, focus } = fold.range;
+        const hidden = line.text.slice(
+          Math.max(0, anchor.pos - line.start),
+          focus.pos - line.start
+        );
+        this.widget(c, fold.key, false, hidden);
+        continue;
+      }
+      const wrappers = extras.marks.filter(covers).map((d) => d.spec);
+      if (spec.tag !== '#text') wrappers.push(spec);
+      const write = (into: Cursor, j: number) => {
+        const wrapper = wrappers[j];
+        if (wrapper) {
+          const el = element(
+            draw.doc,
+            wrapper.tag,
+            into.next && !draw.ignored.has(into.next) ? into.next : null
+          );
+          put(into, el);
+          const hole = this.shell(
+            el,
+            wrapper,
+            (h) => write(h, j + 1),
+            wrapper === spec ? extras.attrs.get(key) : undefined
+          );
+          if (!hole) throw new TypeError('Missing text hole');
+          into.next = el.nextSibling;
+          return;
+        }
+        const part = text.slice(a - start, b - start);
+        // The page shows a last empty line only when something follows its line break.
+        const tail = b === line.end && !line.parent && part.endsWith('\n');
+        const id = a === start ? key : `${key}:${a - start}`;
+        const saved = texts.get(id);
+        const node =
+          saved && !draw.leaves.has(saved)
+            ? saved
+            : into.next?.nodeType === 3
+              ? (into.next as Text)
+              : draw.doc.createTextNode('');
+        draw.ignored.delete(node);
+        draw.homes.delete(node);
+        if (tail) draw.tails.add(node);
+        else draw.tails.delete(node);
+        const shown = tail ? `${part}\n` : part;
+        if (node.data !== shown) node.data = shown;
+        this.place(new Leaf(line, id, node, a, b), line);
+        put(into, node);
+      };
+      write(c, 0);
+    }
+  }
+  private place(leaf: Leaf, line: Line) {
+    line.leaves.push(leaf);
+    this.draw.leaves.set(leaf.node, leaf);
+  }
+  /** Something for the caret to stand in where a line has no letters. */
+  private empty(c: Cursor, line: Line | undefined, pos: number) {
+    const { draw } = this;
+    const gap = element(
+      draw.doc,
+      'span',
+      c.next && draw.ignored.has(c.next) ? null : c.next
+    );
+    attributes(gap);
+    put(c, gap);
+    const inner = cursor(gap);
+    if (line && (line.parent || line.text)) {
+      const node =
+        inner.next?.nodeType === 3
+          ? (inner.next as Text)
+          : draw.doc.createTextNode('');
+      if (node.data !== HOME) node.data = HOME;
+      draw.homes.add(node);
+      put(inner, node);
+      this.place(new Leaf(line, `home:${pos}`, node, pos, pos), line);
+    } else {
+      put(inner, element(draw.doc, 'br', inner.next));
+      if (line) line.gap = gap;
+    }
+    finish(inner);
+  }
+  /** Draws the blocks in a range. */
+  rows(range: Span) {
+    const { draw, extras, state } = this;
+    const { hooks, viewport } = draw;
+    const { nodes } = state.schema;
+    const rows: Row[] = [];
+    const iter = state.doc.nodes(range)[Symbol.iterator]();
+    let step = iter.next();
+    const visit = (row?: Row, c?: Cursor, line?: Line) => {
+      if (step.done) return;
+      const [key, before, value] = step.value;
+      const { pos: start } = before;
+      step = iter.next();
+      if (!value.children) {
+        if (c && line) this.leaf(c, key, value, start, line);
+        return;
+      }
+      const end = start + widthOf(state, value);
+      const skip = () => {
+        while (!step.done && step.value[1].pos < end) step = iter.next();
+      };
+      const spec = hooks.spec(value, key);
+      const was = this.old.get(key);
+      const { adopted } = this;
+      if (!c && adopted) this.adopted = adopted.nextSibling;
+      const el = element(
+        draw.doc,
+        spec.tag,
+        was?.slot.host ??
+          (draw.isFirst ? (c ? c.next : adopted) : c ? null : draw.pool.pop())
+      );
+      if (c) put(c, el);
+      const at =
+        row ??
+        new Row(
+          draw.place,
+          key,
+          value,
+          start,
+          end - start,
+          el,
+          extras.looks.get(key) ?? ''
+        );
+      if (!row) ({ slots: this.slots } = at);
+      const fold = extras.folds.find(
+        (d) =>
+          d.block && d.range.anchor.pos <= start && d.range.focus.pos >= end
+      );
+      const content = (h: Cursor) => {
+        // An unknown element beside a text is part of its line.
+        const isLine =
+          value.children.some((n) => n.text !== undefined) ||
+          value.children.every((n) => n.type && nodes[n.type]?.inline);
+        const slices = (draw.slices.get(h.parent) ?? []).map((s) => ({
+          ...s,
+          c: cursor(s.host, draw.shells),
+        }));
+        const into = (i: number) =>
+          slices.find((s) => s.from <= i && i < s.to)?.c ?? h;
+        const lead = into(0);
+        const own = isLine
+          ? new Line(
+              at,
+              key,
+              line,
+              lead.parent,
+              start + 1,
+              value.children
+                .map((n) =>
+                  n.children ? '\uFFFC'.repeat(widthOf(state, n)) : n.text
+                )
+                .join('')
+            )
+          : undefined;
+        if (fold) {
+          skip();
+          this.widget(lead, fold.key, true);
+        } else if (own?.text) {
+          let pos = start + 1;
+          for (const child of value.children) {
+            if (child.text === '') this.empty(lead, own, pos);
+            else visit(at, lead, own);
+            pos += widthOf(state, child);
+          }
+        } else {
+          for (let i = 0; !step.done && step.value[1].pos < end - 1; i += 1) {
+            visit(at, into(i), own);
+          }
+          if (own) {
+            for (const d of extras.widgets) {
+              if (!d.block && d.at.pos === own.start) {
+                this.widget(lead, d.key, false);
+              }
+            }
+            this.empty(lead, own, own.start);
+          }
+        }
+        // A link ends before the line around it, so this order keeps ends sorted.
+        if (own && !fold) at.lines.push(own);
+        for (const s of slices) finish(s.c);
+      };
+      const isOpaque = nodes[value.type]?.void || spec.children?.length === 0;
+      const extra = extras.attrs.get(key);
+      const hole = isOpaque ? null : this.shell(el, spec, content, extra, was);
+      if (!hole) skip();
+      if (isOpaque) {
+        attributes(el, { ...spec.attrs, ...extra });
+        if (!was?.portal && spec.children) {
+          this.shell(el, spec, () => {}, extra);
+        }
+      }
+      if (
+        hole ||
+        spec.children?.some(
+          (part) => typeof part === 'object' && part.children?.includes(0)
+        )
+      ) {
+        el.removeAttribute('contenteditable');
+      } else el.contentEditable = 'false';
+      if (line) draw.ignored.set(el, '\uFFFC'.repeat(end - start));
+      else if (hole) draw.ignored.delete(el);
+      else draw.ignored.set(el, '\uFFFC');
+      this.attach(key, key, el, hole);
+      if (!row) {
+        if (viewport.policy) {
+          at.index = required(state.doc.path(before)?.path[0]);
+        }
+        rows.push(at);
+      }
+    };
+    while (!step.done) visit();
+    return rows;
+  }
+}

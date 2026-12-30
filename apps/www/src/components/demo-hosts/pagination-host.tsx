@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { FileTextIcon, MoreHorizontalIcon, PrinterIcon } from 'lucide-react';
-import { createEditor, valueGet, provide, slotFacet } from 'platejs';
+import { createEditor, valueOf } from 'platejs';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { PagePreset } from 'platejs/pagination';
 import { paginationSetPage } from 'platejs/pagination';
@@ -12,7 +12,13 @@ import {
   usePageLayout,
   paginationToggle,
 } from 'platejs/pagination/react';
-import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
+import {
+  EditorRoot,
+  type SlotProps,
+  slotView,
+  useCreateEditor,
+  useEditor,
+} from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -78,7 +84,7 @@ const proposal = createEditor({
   plugins: [...ProposalKit, CommentsPlugin],
   userId: 'jordan',
 });
-const initialValue = valueGet(proposal);
+const initialValue = valueOf(proposal);
 const initialComments = createProposalComments(proposal);
 
 function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
@@ -250,9 +256,7 @@ function ProposalWorkspace({ switcher }: { switcher: React.ReactNode }) {
   );
 }
 
-const createPaginationWrap = (
-  props: React.ComponentProps<typeof PaginationContent>
-) => (
+const createPaginationWrap = (props: SlotProps) => (
   <PaginationContent
     {...props}
     renderFooter={({ page, pageCount }) => (
@@ -286,11 +290,7 @@ function PaginationPagesPanel({ switcher }: { switcher: React.ReactNode }) {
           pageGap: 24,
         },
       }),
-      provide(slotFacet, {
-        component: createPaginationWrap,
-        name: 'wrapContent',
-        pluginKey: PaginationPlugin.key,
-      }),
+      slotView('wrapRoot', createPaginationWrap),
     ],
     userId: 'jordan',
   });

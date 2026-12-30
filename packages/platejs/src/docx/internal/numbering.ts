@@ -2,7 +2,7 @@ import {
   isCompatibleLevelLabel,
   isCompatibleLevelStyle,
   type ListElement,
-} from './listAndTableHelpers.internal';
+} from './docxCodec';
 import { defined } from './units';
 import * as X from './xmlTree';
 
@@ -301,20 +301,6 @@ const toDocxListItem = (
   });
 };
 
-export const createDocxNumberingResolver = (
-  parts: Readonly<{ numbering?: X.XmlDocument; styles?: X.XmlDocument }>
-) => {
-  const styles = readStyles(parts.styles);
-  const nums = readNums(parts.numbering, styles);
-  return {
-    forProperties: (pPr: X.XmlElement | undefined) => {
-      if (nums.size === 0 || !pPr) return undefined;
-      const n = readPPrNumbering(pPr, nums, styles);
-      return n ? toDocxListItem(n) : undefined;
-    },
-  };
-};
-
 export const readDocxNumbering = (
   document: X.XmlDocument,
   parts: Readonly<{ numbering?: X.XmlDocument; styles?: X.XmlDocument }>
@@ -348,9 +334,7 @@ export type NumberedListItem = Readonly<{
     | Readonly<{ checked: boolean; kind: 'task'; strikethrough: boolean }>;
 }>;
 
-export const toWordLevelRules = (
-  listLevels: unknown
-): Map<number, DocxListLevel> => {
+const toWordLevelRules = (listLevels: unknown): Map<number, DocxListLevel> => {
   const rules = new Map<number, DocxListLevel>();
   if (typeof listLevels !== 'object' || listLevels === null) return rules;
   for (const [level, rule] of Object.entries(listLevels)) {
@@ -383,7 +367,7 @@ const toWordNumFmt = (style: string | undefined) => {
         : style;
   return FORMATS.find(([, name]) => name === canon)?.[0] ?? 'decimal';
 };
-export const toWordLvlText = (style: string | undefined, level: number) =>
+const toWordLvlText = (style: string | undefined, level: number) =>
   style === 'upper-alpha-bracket-end' || style === 'lower-alpha-bracket-end'
     ? `%${level + 1})`
     : `%${level + 1}.`;
@@ -518,27 +502,6 @@ export class DocxNumberingRegistry {
       numberingId = this.pushOverride(state.definitionId, level, start);
     }
     state.counters[level] = { next: start + 1, numberingId };
-    return { level, numberingId };
-  }
-
-  allocateStatic(
-    item: NumberedListItem
-  ): Readonly<{ level: number; numberingId: number }> {
-    const { level, levels, marker } = item;
-    if (marker.kind === 'task') {
-      return { level, numberingId: this.taskNumberingId(marker.checked) };
-    }
-    const type: 'ol' | 'ul' = marker.kind === 'numbered' ? 'ol' : 'ul';
-    const state = this.createPlateList(type, levels);
-    state.definition.firstKindByLevel.set(level, type);
-    state.definition.styles.set(level, marker.style);
-    if (marker.explicitStyle !== undefined) {
-      state.definition.explicitStyles.set(level, marker.explicitStyle);
-    }
-    const numberingId =
-      type === 'ol' && marker.kind === 'numbered' && marker.number !== 1
-        ? this.pushOverride(state.definitionId, level, marker.number)
-        : state.definitionId;
     return { level, numberingId };
   }
 

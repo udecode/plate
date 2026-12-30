@@ -36,7 +36,7 @@ docs:
 <ComponentSource name="formatting" />
 
 ```tsx
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 import { FormattingKit } from "@/components/editor/formatting";
 
@@ -76,7 +76,7 @@ npm install platejs
 ### 添加插件
 
 ```tsx
-import { createEditor, FormattingPlugin } from "platejs/react";
+import { createEditor, FormattingPlugin } from "platejs";
 
 export const editor = createEditor({
   plugins: [FormattingPlugin],
@@ -90,12 +90,11 @@ export const editor = createEditor({
 `clear` 作用于选区，或作用于传入的 `at` 范围。
 
 ```tsx
+import { formattingClear, span } from "platejs";
+
 formattingClear(editor);
 formattingClear(editor, {
-  at: {
-    anchor: { offset: 0, path: [0, 0] },
-    focus: { offset: 5, path: [0, 0] },
-  },
+  at: span(1, 6),
 });
 ```
 
@@ -127,7 +126,7 @@ formattingClear(editor, {
 
 ```tsx
 import { definePlugin } from "platejs";
-import { formatting } from 'platejs/core';
+
 
 export const ShadePlugin = definePlugin({ key: "shade", build() { return []; } });
 ```

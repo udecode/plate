@@ -1,13 +1,14 @@
 'use client';
 
 import { cn } from 'cn';
-import { nodeText } from 'platejs';
+import { isElementNode, type NodeJSON } from 'platejs';
 import {
   type EditorElementProps,
   EditorRoot,
   useCreateEditor,
   nodeView,
 } from 'platejs/react';
+import type { TableCellElement as TableCellElementNode } from 'platejs/table';
 import { TableCellPlugin } from 'platejs/table/react';
 import * as React from 'react';
 
@@ -62,18 +63,21 @@ const CELL_STATUS_TONE: Readonly<Record<string, string>> = {
     '[&>[data-editor-node="element"]]:bg-amber-500/15 [&>[data-editor-node="element"]]:text-amber-700 dark:[&>[data-editor-node="element"]]:text-amber-300',
 };
 
-function getAutomationCellStatusClass(
-  element: EditorElementProps<typeof TableCellPlugin>['element']
-) {
+function readNodeText(node: NodeJSON): string {
+  if (!isElementNode(node)) return node.text;
+  return node.children.map(readNodeText).join('');
+}
+
+function getAutomationCellStatusClass(element: EditorElementProps['element']) {
   if (element.header) return undefined;
-  const text = nodeText(element).trim();
+  const text = readNodeText(element).trim();
   const tone = text ? CELL_STATUS_TONE[text] : undefined;
 
   return tone ? cn(CELL_STATUS_PILL_BASE, tone) : undefined;
 }
 
 function AutomationTableCellElement(
-  props: EditorElementProps<typeof TableCellPlugin>
+  props: EditorElementProps<TableCellElementNode>
 ) {
   return (
     <TableCellElement
@@ -86,7 +90,7 @@ function AutomationTableCellElement(
 AutomationTableCellElement.domSpec = ({
   element,
 }: {
-  element: EditorElementProps<typeof TableCellPlugin>['element'];
+  element: TableCellElementNode;
 }) => {
   const base = TableCellElement.domSpec({ element });
   const statusClass = getAutomationCellStatusClass(element);
@@ -119,7 +123,6 @@ function RowAutomationsDemoWorkbench({
       TableCellPlugin,
       nodeView({
         component: AutomationTableCellElement,
-        hydrate: 'eager',
         type: TableCellPlugin.key,
       }),
       ...LockKit,

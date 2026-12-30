@@ -1,4 +1,10 @@
-import type { PersistedDocument } from 'platejs';
+import type { DocumentJSON, Selection } from 'platejs';
+
+export type MigrationSnapshot = Readonly<{
+  document: DocumentJSON;
+  schema: Readonly<{ id: string; kind: 'named'; version: number }>;
+  selection: Selection | null;
+}>;
 
 export const DASHBOARD_IMAGE =
   'https://images.unsplash.com/photo-1551288049-bebda4e38f71?q=80&w=960&auto=format&fit=crop';
@@ -107,7 +113,7 @@ export const migrationFacts = ({
   steps,
 }: {
   schema: { id: string; version: number };
-  snapshot: PersistedDocument | null;
+  snapshot: MigrationSnapshot | null;
   source: number;
   steps: number;
 }) => [

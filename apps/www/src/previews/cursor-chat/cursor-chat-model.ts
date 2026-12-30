@@ -1,7 +1,7 @@
-import {
-  SYNC_MAX_PRESENCE_META_BYTES,
-  type SyncPresenceMeta,
-} from 'platejs/sync';
+import type { Json } from 'platejs';
+
+const SYNC_MAX_PRESENCE_META_BYTES = 256;
+type SyncPresenceMeta = Readonly<Record<string, Json>>;
 
 export type CursorChatPhase = 'sent' | 'typing';
 export type CursorChatPresence = Readonly<{
@@ -113,7 +113,7 @@ export const findPreviewEmote = (text: string) => {
 export const encodeCursorChatMeta = (
   s: CursorChatPresence
 ): SyncPresenceMeta => {
-  const base: Record<string, unknown> = {
+  const base: Record<string, Json> = {
     cp: s.phase === 'sent' ? 's' : 't',
     ...(s.burstSeq > 0 && s.burstEmoji
       ? { be: s.burstEmoji, bs: Math.max(0, Math.floor(s.burstSeq)) }
@@ -134,7 +134,7 @@ export const encodeCursorChatMeta = (
 };
 
 export const parseCursorChatMeta = (
-  meta: SyncPresenceMeta | undefined
+  meta: Readonly<Record<string, unknown>> | undefined
 ): CursorChatPresence | null => {
   if (!meta) return null;
   const text = typeof meta.cc === 'string' ? meta.cc : null;

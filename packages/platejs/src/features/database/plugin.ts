@@ -1,19 +1,36 @@
 import {
-  blocksInsert,
-  type CodecEntry,
+  blockOf,
   definePlugin,
+  docxRule,
   type Editor,
   type ElementNode,
+  insertBlocks,
+  type Json,
   markdownRule,
   nodeSchema,
   pluginStoreFacet,
   provide,
   renderStaticFacet,
+  replace,
   type TextNode,
   type Transaction,
 } from '../../core';
-import { escapeHtmlAttr, escapeHtmlText } from '../../core/render-values';
 import { buildDatabaseExportTable } from './lib/databaseCalc';
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
 
 type OptionColor =
   | 'blue'
@@ -436,10 +453,10 @@ export const DatabasePlugin = definePlugin<DatabasePluginOptions>({
       },
       'database'
     ),
-    markdownRule('database', {
+    ...markdownRule('database', {
       tag: 'database',
-    } as unknown as CodecEntry),
-    markdownRule('database', {
+    }),
+    ...markdownRule('database', {
       encode: ({
         node,
         pluginState,
@@ -477,7 +494,58 @@ export const DatabasePlugin = definePlugin<DatabasePluginOptions>({
         ];
       },
       priority: 10,
-    } as unknown as CodecEntry),
+    }),
+    ...docxRule('database', {
+      encode: ({
+        node,
+        pluginState,
+      }: {
+        node: DatabaseElementNode;
+        pluginState?: DatabasePluginState;
+      }) => {
+        const snapshots = pluginState?.exportSnapshots;
+        if (!snapshots || !Object.hasOwn(snapshots, node.databaseId)) {
+          return {
+            children: [
+              { kind: 'text', text: `[Database: ${node.databaseId}]` },
+            ],
+            kind: 'paragraph',
+          };
+        }
+        const table = buildDatabaseExportTable(
+          snapshots[node.databaseId],
+          node.viewId
+        );
+        return [
+          {
+            children: [{ kind: 'text', text: table.title }],
+            kind: 'paragraph',
+            style: 'Heading3',
+          },
+          {
+            kind: 'table',
+            rows: [
+              {
+                cells: table.columns.map((text) => ({
+                  children: [
+                    { children: [{ kind: 'text', text }], kind: 'paragraph' },
+                  ],
+                  header: true,
+                })),
+                header: true,
+              },
+              ...table.rows.map((row) => ({
+                cells: row.map((text) => ({
+                  children: [
+                    { children: [{ kind: 'text', text }], kind: 'paragraph' },
+                  ],
+                })),
+              })),
+            ],
+          },
+        ];
+      },
+    }),
     provide(renderStaticFacet, {
       options,
       render: (node) => renderDatabaseStatic(node),
@@ -496,6 +564,10 @@ export const DatabasePlugin = definePlugin<DatabasePluginOptions>({
   options: defaultDatabaseOptions,
 });
 
+function isTx(target: Editor | Transaction): target is Transaction {
+  return 'step' in target && 'start' in target;
+}
+
 /** Inserts a database void block on `target` (`Editor` or `Transaction`). */
 export function databaseInsert(
   target: Editor | Transaction,
@@ -503,29 +575,36 @@ export function databaseInsert(
     readonly databaseId: string;
     readonly viewId?: string;
     readonly [key: string]: unknown;
-  }>,
-  options?: Readonly<Record<string, unknown>>
+  }>
 ): boolean {
-  const run = (tx: Transaction): boolean => {
-    const inserted = blocksInsert(
-      tx,
-      {
-        ...props,
-        children: [{ text: '' }],
-        type: 'database',
-      },
-      options
-    );
-    return inserted !== undefined;
-  };
-  if ('tx' in target) {
-    let inserted = false;
-    target.update((tx) => {
-      inserted = run(tx);
-    });
-    return inserted;
+  const clean: Record<string, Json> = {};
+  for (const [k, v] of Object.entries(props)) {
+    if (v !== undefined) clean[k] = v as Json;
   }
-  return run(target);
+  const node: ElementNode = {
+    ...clean,
+    children: [],
+    type: 'database',
+  };
+  const run = (tx: Transaction): boolean => {
+    const current = blockOf(tx);
+    if (
+      current &&
+      current.start === current.end &&
+      !tx.state.schema.nodes[current.node.type]?.void
+    ) {
+      replace(tx, current.at, current.end + 1, current.root, [node]);
+    } else if (current) {
+      insertBlocks(tx, [node], current.key, 'after');
+    } else {
+      const size = tx.state.doc.size();
+      replace(tx, size, size, undefined, [node]);
+    }
+    return true;
+  };
+  if (isTx(target)) return run(target);
+  const res = target.updateResult(run);
+  return res.status !== 'refused' && res.value;
 }
 
 /** Check whether an editor history entry contains a write effect for the given database. */

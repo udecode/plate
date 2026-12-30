@@ -17,30 +17,27 @@ import {
   boardTextInsert,
 } from '..';
 import {
-  childrenGet,
-  type Commit,
-  createView,
+  chainAt,
   type Editor,
   type ElementNode,
-  hasPlugin,
-  historySnapshot,
+  hasEdits,
+  historyOf,
   isElementNode,
-  nodeKey,
   type NodeKey,
-  nodesGet,
-  nodesIsContent,
-  nodesIsEmpty,
-  selectionNodeMode,
-  selectionSet,
-  selectionSetNodes,
-  subscribeEditorViewState,
+  nodeOf,
+  type Receipt,
+  select as selectTx,
+  selectionOf,
   type Transaction,
 } from '../../core';
-import { EDITOR_INTERNALS } from '../../core/commit-pipeline';
-import type { useEditorHistory } from '../../subpaths/history/react/hooks';
-import { HistoryPlugin } from '../../subpaths/root/base';
+import type { useEditorHistory } from '../../react';
 import { shapeIdOf } from '../boardCopy.internal';
 import { frameTakes } from '../boardFrame.internal';
+import {
+  boardRootChildren,
+  boardRootEntries,
+  collectNodeText,
+} from '../boardGeometry.internal';
 import {
   getBoardPresentationToken,
   lendBoardHeights,
@@ -83,43 +80,33 @@ import { type BoardMessages, createBoardVoice } from './boardVoice.internal';
 
 type EditorHistoryController = ReturnType<typeof useEditorHistory>;
 
-const commitHasSnapshot = (commit: Commit): boolean =>
-  Boolean(
-    commit.changed.document || commit.changed.selection || commit.steps?.length
+const receiptHasSnapshot = (receipt: Receipt): boolean =>
+  hasEdits(receipt) || receipt.before.selection !== receipt.after.selection;
+
+const receiptReshaped = (receipt: Receipt): boolean =>
+  hasEdits(receipt) &&
+  (!receipt.change.steps.length ||
+    receipt.change.steps.some((step) => step.kind !== 'selection'));
+
+const receiptHasTextInRoot = (receipt: Receipt, root: string): boolean =>
+  hasEdits(receipt) &&
+  receipt.change.steps.some(
+    (step) => step.kind === 'replace' && step.range.focus.root === root
   );
 
-const commitReshaped = (commit: Commit): boolean =>
-  Boolean(commit.changed.document) &&
-  (!commit.steps?.length ||
-    commit.steps.some(
-      (step) => step.kind !== 'spliceText' && step.kind !== 'setSelection'
-    ));
-
-const commitHasTextInRoot = (commit: Commit, root: string): boolean =>
-  Boolean(commit.changed.document) &&
-  (!commit.steps?.length ||
-    commit.steps.some(
-      (step) =>
-        step.kind === 'spliceText' && 'root' in step && step.root === root
-    ));
-
-const commitTopLevelRanges = (
-  commit: Commit,
+const receiptTopLevelRanges = (
+  receipt: Receipt,
   root: string
 ): Array<readonly [number, number]> => {
   const indices: number[] = [];
 
-  for (const step of commit.steps ?? []) {
-    if ('root' in step && step.root !== root) continue;
-    if ('path' in step && Array.isArray(step.path) && step.path.length > 0) {
-      indices.push(step.path[0]);
-    } else if (step.kind === 'moveNode') {
-      if (step.fromRoot === root && step.from.length > 0) {
-        indices.push(step.from[0]);
-      }
-      if (step.toRoot === root && step.to.length > 0) {
-        indices.push(step.to[0]);
-      }
+  for (const step of receipt.change.steps) {
+    const pt =
+      'range' in step ? step.range.anchor : 'at' in step ? step.at : undefined;
+    if (!pt || pt.root !== root) continue;
+    const located = receipt.after.doc.path(pt) ?? receipt.before.doc.path(pt);
+    if (located && located.path.length > 0) {
+      indices.push(located.path[0]);
     }
   }
 
@@ -153,21 +140,16 @@ export const createBoardView = (
   editor: Editor,
   mounted: Editor,
   element: ElementNode,
+  shownBoard: NodeKey,
   initialMessages: BoardMessages,
-  // The shapes root's editor reads the lock of the view that shows the
-  // shapes, which can differ from the page's, and owns shape-root selections.
   shapes: Editor
 ) => {
   const root = resolveBoardElementRoot(editor, element);
-  const rawShownBoard = nodeKey(mounted, element);
-  const shownBoard = (
-    rawShownBoard == null ? '' : String(rawShownBoard)
-  ) as NodeKey;
   const board = findBoardOwnerKey(editor, root, shownBoard, element);
 
   if (!board) throw new Error('A board view needs its board in the editor.');
 
-  const rootView = createView(editor, { root });
+  const rootView = editor;
 
   let shapesReadOnly = false;
   const {
@@ -220,21 +202,21 @@ export const createBoardView = (
     for (const listener of stateListeners) listener();
   };
 
-  let shownView = createView(mounted, { root });
+  const shownView = mounted;
   let renderedKeyOf = new Map<NodeKey, NodeKey>();
   const index = createBoardIndex({
-    children: () => childrenGet(shownView),
+    children: () => boardRootChildren(shownView, root),
     getTreeObservers: () =>
       (globalThis as Record<symbol, Set<BoardIndexTreeObserver> | undefined>)[
         Symbol.for('platejs.boardIndexTreeObservers')
       ],
-    isEmpty: (block) => nodesIsEmpty(editor, block),
+    isEmpty: (block) => collectNodeText(block).length === 0,
     keepsRatio: keepsBoardRatio(editor),
     members: () => {
       const shown = new Map(
-        childrenGet(shownView).map((node, at) => [
-          isElementNode(node) ? shapeIdOf(node) : '',
-          shownView.key([at]),
+        boardRootEntries(shownView, root).map(([key, , node]) => [
+          shapeIdOf(node),
+          key,
         ])
       );
       const entries = (
@@ -252,13 +234,16 @@ export const createBoardView = (
       return entries;
     },
     nodeOf: (key) => {
-      const node = nodesGet(mounted, key)?.[0];
+      const node = nodeOf(mounted, key);
 
-      return isElementNode(node) ? node : undefined;
+      return node && isElementNode(node) ? node : undefined;
     },
     previewCleared: (cleared) => textFit.previewCleared(cleared),
     takesText: (node) =>
-      !(isElementNode(node) && editor.state.schema.isVoid(node.type)) &&
+      !(
+        isElementNode(node) &&
+        editor.state.schema.nodes[node.type]?.void === true
+      ) &&
       node.type !== types.image() &&
       node.type !== types.frame() &&
       node.type !== types.stroke(),
@@ -273,7 +258,8 @@ export const createBoardView = (
   const input = createBoardInput();
   let interaction: BoardInteraction | null = null;
   let commits = 0;
-  let lastMoveStep: unknown;
+  let lastMoveStep: string | undefined;
+  let lastReceiptId: string | undefined;
   let connected = false;
   let messages = initialMessages;
   let history: Pick<EditorHistoryController, 'redo' | 'undo'> | null = null;
@@ -320,22 +306,13 @@ export const createBoardView = (
     historyMode: 'merge' | 'new-batch' = 'new-batch'
   ): T | undefined => {
     if (!writable()) return undefined;
-    const hasHistory = hasPlugin(mounted, HistoryPlugin);
     let out: T | undefined;
 
     mounted.update(
-      hasHistory ? { merge: historyMode === 'merge' } : {},
       (tx) => {
-        if (hasHistory) {
-          if (historyMode === 'merge') {
-            (tx.history as { readonly merge?: () => void }).merge?.();
-          } else {
-            tx.history?.newBatch?.();
-          }
-        }
-
         out = change(tx);
-      }
+      },
+      { merge: historyMode === 'merge' }
     );
 
     return out;
@@ -432,9 +409,8 @@ export const createBoardView = (
     }
     const range = selection.textSelection();
     if (range) {
-      for (const { path } of [range.anchor, range.focus]) {
-        if (!path.length) continue;
-        const key = shownView.key([path[0]]);
+      for (const pt of [range.anchor, range.focus]) {
+        const key = chainAt(shownView, pt)[0]?.key;
         if (key) found.add(key);
       }
     }
@@ -449,7 +425,7 @@ export const createBoardView = (
   };
 
   const withShownNode = (entry: BoardMemberEntry) => {
-    const node = nodesGet(mounted, entry.key)?.[0];
+    const node = nodeOf(mounted, entry.key);
 
     return isElementNode(node) && node !== entry.node
       ? { ...entry, node }
@@ -551,13 +527,13 @@ export const createBoardView = (
       textFit.flushPendingConfirm();
     }
 
-    const hasHistory = hasPlugin(mounted, HistoryPlugin);
+    const hasHistory = historyOf(mounted) !== null;
     const merges =
       change.kind === 'move' &&
       Boolean(change.merge) &&
       hasHistory &&
       lastMoveStep !== undefined &&
-      historySnapshot(mounted).undos.at(-1) === lastMoveStep;
+      lastReceiptId === lastMoveStep;
     const commitsBefore = commits;
 
     const written = write(
@@ -565,10 +541,10 @@ export const createBoardView = (
         if (change.kind === 'move') boardMove(tx, change.ids, change.delta);
         else if (change.kind === 'remove') {
           boardRemove(tx, change.ids);
-          selectionSet(tx, null);
+          selectTx(tx, null);
         } else if (change.kind === 'removeFrame') {
           boardRemoveFrame(tx, change.id);
-          selectionSet(tx, null);
+          selectTx(tx, null);
         } else if (change.kind === 'resize') {
           boardResize(tx, change.id, change.rect);
         } else boardRestack(tx, change.ids, change.direction);
@@ -581,7 +557,7 @@ export const createBoardView = (
     if (change.kind === 'move') {
       lastMoveStep =
         written && hasHistory && commits - commitsBefore === 1
-          ? historySnapshot(mounted).undos.at(-1)
+          ? lastReceiptId
           : undefined;
     } else {
       lastMoveStep = undefined;
@@ -590,7 +566,9 @@ export const createBoardView = (
     if (!written) return;
     if (change.kind === 'remove') deselectOnBoard();
     else if (change.kind === 'removeFrame') {
-      editor.update((tx) => selectionSetNodes(tx, [board], { mode: 'block' }));
+      editor.update((tx) =>
+        selectTx(tx, { keys: [board], kind: 'node', mode: 'block' })
+      );
       focusTarget.current?.focus({ preventScroll: true });
     } else return;
     voice.removed(before - boardShapes(editor, board).length);
@@ -668,7 +646,8 @@ export const createBoardView = (
             entry.kind === 'shape' &&
             frameTakes(at, {
               ...entry,
-              content: nodesIsContent(mounted, entry.node),
+              content: !(entry.node as { readonly authoredDeleted?: boolean })
+                .authoredDeleted,
             })
         )
       ) {
@@ -890,18 +869,18 @@ export const createBoardView = (
       input.attach(node, core, camera, landing, textFit),
     connect: () => {
       connected = true;
-      let schema = editor.state.schema.identity();
+      let schema = editor.state.schema.id;
       let wasWritable = writable();
-      const unsubscribe = editor.subscribeCommit((commitEvent) => {
-        if (
-          !commitHasSnapshot(commitEvent) &&
-          editor.state.schema.identity() === schema
-        ) {
+      const unsubscribe = editor.subscribe((receipt) => {
+        lastReceiptId = receipt.change.id;
+        const selectionChanged =
+          receipt.before.selection !== receipt.after.selection;
+        if (!receiptHasSnapshot(receipt) && editor.state.schema.id === schema) {
           return;
         }
         commits += 1;
-        const reshaped = commitReshaped(commitEvent);
-        const nextSchema = editor.state.schema.identity();
+        const reshaped = receiptReshaped(receipt);
+        const nextSchema = editor.state.schema.id;
         const reschemed = nextSchema !== schema;
 
         schema = nextSchema;
@@ -927,40 +906,32 @@ export const createBoardView = (
           reshaped ||
           reschemed ||
           writabilityChanged ||
-          commitEvent.changed.selection ||
-          selectionNodeMode(editor)
+          selectionChanged ||
+          selectionOf(editor)?.kind === 'node'
         ) {
           showSelection();
         }
-        if (commitEvent.changed.selection) {
+        if (selectionChanged) {
           refresh();
           voice.selectionChanged();
           textFit.syncEphemeralText();
           if (editedShape()) textFit.scheduleCaretPan();
         }
-      });
 
-      const subscribeRootText = () =>
-        shownView.subscribeCommit((commitEvent) => {
-          const reshaped = commitReshaped(commitEvent);
-          const hasText = commitHasTextInRoot(commitEvent, root);
-
-          if (hasText) {
-            textFit.syncEphemeralText();
-            if (editedShape()) textFit.scheduleCaretPan();
-          }
-          if ((!reshaped && !hasText) || !index.hasHeights()) {
-            return;
-          }
-
-          if (!commitEvent.steps.length && index.hasUnmountedHeights()) {
+        const hasText = receiptHasTextInRoot(receipt, root);
+        if (hasText) {
+          textFit.syncEphemeralText();
+          if (editedShape()) textFit.scheduleCaretPan();
+        }
+        if ((reshaped || hasText) && index.hasHeights()) {
+          if (!receipt.change.steps.length && index.hasUnmountedHeights()) {
             follow();
           }
-          const nodes = childrenGet(shownView);
+          const nodes = boardRootChildren(shownView, root);
           const stale = new Map<string, null>();
           const confirmIds: string[] = [];
 
-          for (const [start, end] of commitTopLevelRanges(commitEvent, root)) {
+          for (const [start, end] of receiptTopLevelRanges(receipt, root)) {
             for (let at = start; at <= end; at += 1) {
               const node = nodes[at];
 
@@ -976,9 +947,8 @@ export const createBoardView = (
           }
           if (stale.size > 0) textFit.layOutText(stale);
           if (confirmIds.length > 0) textFit.queueConfirm(confirmIds);
-        });
-
-      let unsubscribeRootText = subscribeRootText();
+        }
+      });
 
       let unlendMounted: (() => void) | undefined;
       let unlendEditor: (() => void) | undefined;
@@ -1010,16 +980,12 @@ export const createBoardView = (
         }
       };
 
-      const unsubscribeViewState = subscribeEditorViewState(shapes, () => {
+      const unsubscribeViewState = shapes.onConfigure(() => {
         lastMoveStep = undefined;
         wasWritable = writable();
         input.gestures?.refuseWrites();
         if (!wasWritable) cancelInteraction();
         syncLending();
-        unsubscribeRootText();
-        shownView = createView(mounted, { root });
-        unsubscribeRootText = subscribeRootText();
-        // A preview switch can detach visible portals before their new refs mount.
         index.dropUnmountedHeights((key) =>
           mountedKeys.has(renderedKeyOf.get(key) ?? key)
         );
@@ -1039,7 +1005,6 @@ export const createBoardView = (
         unlendEditor?.();
         textFit.disconnect();
         unsubscribe();
-        unsubscribeRootText();
         unsubscribeViewState();
         landing.cancel();
       };
@@ -1082,9 +1047,7 @@ export const createBoardView = (
 
       const picked = index.withFrameMembers(selected);
 
-      const authored = EDITOR_INTERNALS.get(editor)?.isView
-        ? undefined
-        : readAuthoredView(shapes);
+      const authored = readAuthoredView(shapes);
 
       return {
         editor,

@@ -8,19 +8,26 @@ import {
   StrikethroughIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { provide, slotFacet, TrailingBlockPlugin, type Value } from 'platejs';
-import { HtmlPlugin } from 'platejs/html';
 import {
   BoldPlugin,
   CodePlugin,
   definePlugin,
-  EditorRoot,
+  hasEdits,
   ItalicPlugin,
+  type NodeJSON,
   StrikethroughPlugin,
+  TrailingBlockPlugin,
   UnderlinePlugin,
+  valueOf,
+} from 'platejs';
+import { HtmlPlugin } from 'platejs/html';
+import {
+  EditorRoot,
+  slotView,
   useCreateEditor,
   useDocumentStats,
 } from 'platejs/react';
+import * as React from 'react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { BlockquoteToolbarButton } from '@/registry/components/editor/blockquote-toolbar-button';
@@ -97,13 +104,7 @@ const BasicEditorKit = [
   definePlugin({
     key: 'basicFloatingToolbar',
     build() {
-      return [
-        provide(slotFacet, {
-          component: BasicFloatingToolbar,
-          name: 'caret',
-          pluginKey: 'basicFloatingToolbar',
-        }),
-      ];
+      return [slotView('afterEditable', BasicFloatingToolbar)];
     },
   }),
 ] as const;
@@ -137,8 +138,8 @@ export function RichTextEditor({
   showCount = true,
 }: {
   className?: string;
-  initialValue?: Value;
-  onValueChange?: (value: Value) => void;
+  initialValue?: readonly NodeJSON[];
+  onValueChange?: (value: readonly NodeJSON[]) => void;
   placeholder?: string;
   showCount?: boolean;
 }) {
@@ -146,6 +147,13 @@ export function RichTextEditor({
     initialValue,
     plugins: BasicEditorKit,
   });
+
+  React.useEffect(() => {
+    if (!onValueChange) return undefined;
+    return editor.subscribe((receipt) => {
+      if (hasEdits(receipt)) onValueChange(valueOf(editor).children);
+    });
+  }, [editor, onValueChange]);
 
   return (
     <TooltipProvider>
@@ -156,10 +164,7 @@ export function RichTextEditor({
         )}
         data-slot="basic-editor"
       >
-        <EditorRoot
-          editor={editor}
-          onValueChange={({ value }) => onValueChange?.(value.children)}
-        >
+        <EditorRoot editor={editor}>
           <FixedToolbar className="justify-start gap-1 rounded-none border-b bg-transparent px-2 py-1.5">
             <ToolbarGroup>
               <UndoToolbarButton />
@@ -195,7 +200,7 @@ export function RichTextEditor({
   );
 }
 
-const defaultValue: Value = [
+const defaultValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Project Brief' }],
     level: 2,

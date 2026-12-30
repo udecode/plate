@@ -1,112 +1,40 @@
+export { isExpired, type SyncAccess, type SyncGrant } from './access';
 export {
-  hasSync,
-  type ResolvedSyncApi,
-  SyncApiPort,
-  SyncApiResolverPort,
-  syncDecide,
-  syncDisconnect,
-  syncGetCommittedLog,
-  syncGetKeptItems,
-  syncGetPendingOutbound,
-  syncGetPersistedState,
-  syncKept,
-  syncRecover,
-  syncRemoteCursor,
-  syncRemoteCursors,
-  syncResolveKept,
+  browserStore,
+  type OpenStore,
+  type StoreKey,
+  type StoreOpener,
+} from './browser-store';
+export type { SyncConnection } from './client';
+export { USER_COLOR_COUNT, userColorOf } from './color';
+export {
+  type SyncIssue,
+  type SyncKept,
+  type SyncOptions,
+  syncPeerSelection,
+  type SyncState,
+} from './link';
+export { memoryStore, type Store } from './log';
+export {
+  syncDismiss,
   syncRestart,
   syncSetOnline,
-  syncSetPresenceMeta,
+  syncSetPresence,
   syncStatus,
-  syncSubscribeEvent,
-  syncSubscribeKept,
-  syncSubscribeStatus,
   syncWhenSynced,
-} from './api';
+} from './actions';
+export { SyncPlugin } from './plugin';
+export type { PeerSelection, SyncPeer } from './presence';
 export {
-  type PersistedClientSyncState,
-  SYNC_CAPABILITY_ID,
-  SYNC_INTERNAL_PORT,
-  type SyncControllerApi,
-  type SyncPluginOptions,
-  type SyncState,
-} from './client-types';
-export {
-  isSyncRefusal,
-  type KeptReason,
-  matchesDelegatedActorList,
-  SYNC_MAX_PRESENCE_META_BYTES,
-  type SyncAccess,
-  type SyncApi,
-  type SyncConnectionState,
-  type SyncKeptAction,
-  type SyncKeptItem,
-  type SyncKeptRefusal,
-  type SyncKeptResult,
-  type SyncLeaseReservation,
-  type SyncPendingWireBinding,
-  type SyncPresenceMeta,
-  type SyncPresencePointer,
-  type SyncPresenceViewport,
-  type SyncRefusal,
-  type SyncRemoteCursor,
-  type SyncRemotePointer,
-  type SyncRemoteRecordSelection,
-  type SyncRemoteReservation,
-  type SyncRemoteViewport,
-  type SyncRoomEvent,
-  type SyncStatus,
-  type SyncStoppedReason,
-  type SyncTokenResult,
-  type SyncTransport,
-  type SyncTransportConnectOptions,
-  type SyncWireRecordSelection,
-} from './contracts';
-export type { StorageAdapter, StorageKey } from './e2ee/types';
-export {
-  coordinatedStorageAdapter,
-  type CoordinatedStorageAdapterOptions,
-  indexedDbStorageAdapter,
-  memoryStorageAdapter,
-} from './local/storage-adapters';
-export {
-  createMultiTabCoordinator,
-  type MultiTabCoordinator,
-} from './multi-tab';
-export {
-  appendComposedSteps,
-  composeMarkModifications,
-  composeStepLists,
-  diffMarkRecords,
-  type MarkModification,
-  markModificationsToPatch,
-  transformMarkModifications,
-  transformStepLists,
-} from '../core/ot';
-export { buildDocumentDiffSteps } from '../core/ot/diff';
-export type { SymmetricCorrectionFn } from './client-types';
-export { createSyncCapability, sync, SyncPlugin } from './plugin';
-export { webSocketTransport } from './websocket-transport';
-export type {
-  WebSocketConstructorLike,
-  WebSocketLike,
-  WebSocketTransportOptions,
-} from './websocket-wire';
-export {
-  type AsyncE2EECipher,
-  type Descendant,
-  deserializeWireEnvelope,
-  type E2EECipher,
-  isEncryptedEnvelope,
-  isValidWireSteps,
-  isWireEnvelopeV4,
-  packWireV4,
-  packWireV4Async,
-  type Path,
-  serializeWireEnvelope,
-  unpackWireV4,
-  unpackWireV4Async,
-  validateWireSteps,
-  wireAad,
-  type WireEnvelopeV4,
-} from './wire';
+  type Channel,
+  type Connection,
+  type Handlers,
+  type Joinable,
+  loopbackTransport,
+  type Peer,
+  type SyncRequest,
+  type Transport,
+  type WebSocketOptions,
+  webSocketTransport,
+} from './transport';
+export { userOf, writerOf } from './writer';

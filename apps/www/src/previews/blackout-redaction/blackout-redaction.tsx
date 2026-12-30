@@ -10,10 +10,10 @@ import {
 } from 'lucide-react';
 import {
   createEditor,
-  findEventRange,
   getPluginStore,
-  selectionGet,
-  valueGet,
+  rangeOf,
+  selectionOf,
+  valueOf,
 } from 'platejs';
 import { inkCopy, inkMarks } from 'platejs/labs/ink';
 import {
@@ -108,7 +108,7 @@ function BlackoutEditor({ onReset }: { onReset: () => void }) {
 
 function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
-  const value = useEditorSelector((current) => valueGet(current), {
+  const value = useEditorSelector((current) => valueOf(current), {
     dependsOn: 'document',
   });
   const marking = useViewStore(InkPlugin, (state) => state.tool !== null);
@@ -157,7 +157,7 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
   React.useEffect(() => {
     inkSetTool(editor, BLACKOUT_MARKER);
     inkSetFingerDraws(editor, true);
-    return editor.subscribeCommit(convertStroke);
+    return editor.subscribe(convertStroke);
   }, [editor]);
 
   React.useEffect(() => {
@@ -176,12 +176,10 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
     ) {
       return;
     }
-    const selection = selectionGet(editor);
-    const paths = [
-      findEventRange(editor, event.nativeEvent)?.anchor.path,
-      selection?.kind === 'text' ? selection.anchor.path : undefined,
-    ];
-    paths.some((path) => path && clearRedactionAt(editor, path));
+    const range = rangeOf(selectionOf(editor));
+    if (range) {
+      clearRedactionAt(editor, range.anchor);
+    }
   };
 
   return (

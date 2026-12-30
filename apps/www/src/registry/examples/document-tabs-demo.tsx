@@ -1,6 +1,6 @@
 'use client';
 
-import type { Descendant, EditorDocumentValue } from 'platejs';
+import type { DocumentJSON, NodeJSON } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -13,7 +13,7 @@ import { ListKit } from '@/registry/components/editor/list';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
 import { TocKit } from '@/registry/components/editor/toc';
 
-const inline = (parts: ReadonlyArray<Descendant | string>) =>
+const inline = (parts: ReadonlyArray<NodeJSON | string>) =>
   parts.map((part) => (typeof part === 'string' ? { text: part } : part));
 
 const h = (level: number, text: string) => ({
@@ -22,18 +22,18 @@ const h = (level: number, text: string) => ({
   type: 'heading',
 });
 
-const p = (...parts: Array<Descendant | string>) => ({
+const p = (...parts: Array<NodeJSON | string>) => ({
   children: inline(parts),
   type: 'paragraph',
 });
 
-const li = (...parts: Array<Descendant | string>) => ({
+const li = (...parts: Array<NodeJSON | string>) => ({
   ...p(...parts),
   indent: 1,
   listType: 'bulleted',
 });
 
-const todo = (checked: boolean, ...parts: Array<Descendant | string>) => ({
+const todo = (checked: boolean, ...parts: Array<NodeJSON | string>) => ({
   ...p(...parts),
   checked,
   indent: 1,
@@ -48,7 +48,7 @@ const tabLink = (text: string, tabId: string) => ({
   url: `?tab=${tabId}`,
 });
 
-const INITIAL_DOCUMENT_TABS_VALUE: EditorDocumentValue = {
+const INITIAL_DOCUMENT_TABS_VALUE: DocumentJSON = {
   children: [
     h(1, 'Meridian Pay — SEPA Instant Launch'),
     p(

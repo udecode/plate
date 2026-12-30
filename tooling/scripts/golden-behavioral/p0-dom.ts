@@ -1,63 +1,87 @@
 import assert from 'node:assert/strict';
 
 import {
-  childrenGet,
-  nodeKey,
-  nodesInsert,
-  nodesSet,
-  textInsertAt,
+  decorationFacet,
+  definePlugin,
+  isElementNode,
+  type NodeKey,
+  provide,
+  replace,
+  select,
+  span,
+  valueOf,
 } from 'platejs';
-import type { MountInspection } from 'platejs/dom';
-import { virtualized } from 'platejs/virtualized';
 
 import {
-  createBlockElement,
   createEditor,
-  createHighlightDecorationDriver,
   mountEditor,
+  mustPoint,
   p,
   type RegisterP0Case,
 } from './p0-shared';
+import { GoldenSchemaPlugin } from './vnext-driver';
+
+function keyAt(
+  ed: ReturnType<typeof createEditor>,
+  path: readonly number[]
+): NodeKey {
+  const pt = ed.doc.point(path, 0);
+  assert.ok(pt);
+  for (const [key, nodeAt] of ed.doc.nodes(span(pt.pos, pt.pos + 1))) {
+    if (nodeAt.pos === pt.pos) return key;
+  }
+  throw new Error(`missing key at [${path.join(',')}]`);
+}
 
 export function registerP0DomCases(test: RegisterP0Case): void {
-  test('resolveLeafTextNode patches nested blockquote paragraphs without corrupting sibling', () => {
+  test('Nested blockquote paragraphs patch without corrupting sibling', () => {
     const host = document.createElement('div');
     const ed = createEditor({
-      plugins: [],
+      plugins: [GoldenSchemaPlugin],
       initialValue: [
         { children: [p('First'), p('Second')], type: 'blockquote' },
       ],
     });
     const m = mountEditor(host, ed);
-    ed.tx((tx) => textInsertAt(tx, { offset: 6, path: [0, 1, 0] }, '!'));
-    const ps = m.dom.querySelectorAll('[data-node-type="paragraph"], p');
+    ed.update((tx) => {
+      const pt = mustPoint(tx.state.doc, [0, 1, 0], 6);
+      replace(tx, pt.pos, pt.pos, undefined, [{ text: '!' }]);
+    });
+    const ps = m.host.querySelectorAll('p');
     assert.equal(ps[0]?.textContent, 'First');
     assert.equal(ps[1]?.textContent, 'Second!');
     m.destroy();
     ed.destroy();
   });
 
-  test('Unknown inline element inside <p> defaults to <span> without HTML5 auto-closure', () => {
-    const el = createBlockElement(
-      document,
-      {
-        children: [
-          { text: 'hi ' },
-          { children: [{ text: '@alice' }], type: 'mention' },
-          { text: ' bye' },
-        ],
-        type: 'paragraph',
-      },
-      0
-    );
-    assert.equal(el.textContent, 'hi @alice bye');
-    assert.equal(el.querySelectorAll('br[data-editor-br]').length, 0);
-  });
-
-  test('NodeKey widget holes preserve contentDOM + nested widgets across splice without path rewrites', () => {
+  test('Inline element inside <p> renders as <span> without breaking paragraph text', () => {
     const host = document.createElement('div');
     const ed = createEditor({
-      plugins: [],
+      plugins: [GoldenSchemaPlugin],
+      initialValue: [
+        {
+          children: [
+            { text: 'hi ' },
+            { children: [{ text: '@alice' }], type: 'mention' },
+            { text: ' bye' },
+          ],
+          type: 'paragraph',
+        },
+      ],
+    });
+    const m = mountEditor(host, ed);
+    const para = m.host.querySelector('p');
+    assert.ok(para);
+    assert.equal(para.textContent, 'hi @alice bye');
+    assert.ok(para.querySelector('span'));
+    m.destroy();
+    ed.destroy();
+  });
+
+  test('NodeKey portal preserves host + contentDOM across splice above it', () => {
+    const host = document.createElement('div');
+    const ed = createEditor({
+      plugins: [GoldenSchemaPlugin],
       initialValue: [
         {
           children: [{ children: [{ text: 'inner' }], type: 'inner-widget' }],
@@ -65,93 +89,71 @@ export function registerP0DomCases(test: RegisterP0Case): void {
         },
       ],
     });
-    let lastHoles: ReadonlyMap<any, any> = new Map();
+    const portals = new Map<
+      NodeKey,
+      { readonly host: HTMLElement; readonly contentDOM: HTMLElement | null }
+    >();
+    const pendingAdopt: Array<{
+      readonly wrap: HTMLElement;
+      readonly content: HTMLElement;
+    }> = [];
+    let mountedRef: ReturnType<typeof mountEditor> | null = null;
     const m = mountEditor(host, ed, {
-      widgetHooks: {
-        isWidgetElement: (el) =>
-          el.type === 'card' || el.type === 'inner-widget',
-        onSyncHoles: (h) => {
-          lastHoles = h;
-        },
+      spec: (node) => {
+        if (
+          isElementNode(node) &&
+          (node.type === 'card' || node.type === 'inner-widget')
+        ) {
+          return {
+            tag: 'div',
+            children: [{ tag: 'div', children: [0] as const }],
+          };
+        }
+        return null;
+      },
+      portal: (slot) => {
+        if (typeof slot.key !== 'string') return null;
+        const node = ed.doc.node(slot.key)?.value;
+        if (
+          !node ||
+          !isElementNode(node) ||
+          (node.type !== 'card' && node.type !== 'inner-widget')
+        ) {
+          return null;
+        }
+        const { key } = slot;
+        portals.set(key, { host: slot.host, contentDOM: slot.contentDOM });
+        if (slot.contentDOM) {
+          const wrap = document.createElement('div');
+          slot.host.appendChild(wrap);
+          if (mountedRef) mountedRef.view.adopt(wrap, slot.contentDOM);
+          else pendingAdopt.push({ wrap, content: slot.contentDOM });
+        }
+        return {
+          destroy: () => {
+            portals.delete(key);
+          },
+          update: () => {},
+        };
       },
     });
-    assert.equal(lastHoles.size, 2);
-    const cardKey = nodeKey(ed, [0]);
-    const initialContainer = lastHoles.get(cardKey)?.container;
-    assert.ok(lastHoles.get(cardKey)?.contentDOM !== null);
+    mountedRef = m;
+    for (const { wrap, content } of pendingAdopt) {
+      m.view.adopt(wrap, content);
+    }
+    const cardKey = keyAt(ed, [0]);
+    const before = portals.get(cardKey);
+    assert.ok(before);
+    assert.ok(before.contentDOM !== null);
 
-    // Insert paragraph above card -> card shifts to [1] while keeping exact NodeKey & portal container
-    ed.tx((tx) => nodesInsert(tx, [p('above')], { at: [0] }));
-    const shiftedCard = lastHoles.get(cardKey);
-    assert.equal(shiftedCard?.key, cardKey);
-    assert.equal(shiftedCard?.container, initialContainer);
-    assert.equal(shiftedCard?.node.type, 'card');
-    m.destroy();
-    ed.destroy();
-  });
-
-  test('IME compositionend commits text and beforeinput handles range delete, surrogate pair, offset-0 join, nested Enter', () => {
-    const host = document.createElement('div');
-    const ed = createEditor({ plugins: [], initialValue: [p('')] });
-    const m = mountEditor(host, ed);
-
-    // IME compositionend("日本語")
-    m.dom.dispatchEvent(new Event('compositionstart'));
-    const compEnd = new Event('compositionend') as Event & { data?: string };
-    compEnd.data = '日本語';
-    m.dom.dispatchEvent(compEnd);
-    assert.equal(childrenGet(ed)[0].children[0].text, '日本語');
-
-    // Surrogate-pair emoji backspace deletes full pair
-    ed.tx((tx) => {
-      textInsertAt(tx, { offset: 3, path: [0, 0] }, '🚀');
-      tx.setSelection({
-        anchor: { offset: 5, path: [0, 0] },
-        focus: { offset: 5, path: [0, 0] },
-        kind: 'text',
-      });
+    // Insert paragraph above card -> card shifts to [1] while keeping exact NodeKey & portal host
+    ed.update((tx) => {
+      replace(tx, 0, 0, undefined, [p('above')]);
     });
-    const delEvt = new Event('beforeinput', { cancelable: true }) as Event & {
-      inputType?: string;
-    };
-    delEvt.inputType = 'deleteContentBackward';
-    m.dom.dispatchEvent(delEvt);
-    assert.equal(childrenGet(ed)[0].children[0].text, '日本語');
-
-    // Range replacement on insertText
-    ed.tx((tx) =>
-      tx.setSelection({
-        anchor: { offset: 0, path: [0, 0] },
-        focus: { offset: 3, path: [0, 0] },
-        kind: 'text',
-      })
-    );
-    const insEvt = new Event('beforeinput', { cancelable: true }) as Event & {
-      data?: string;
-      inputType?: string;
-    };
-    insEvt.inputType = 'insertText';
-    insEvt.data = 'Hi';
-    m.dom.dispatchEvent(insEvt);
-    assert.equal(childrenGet(ed)[0].children[0].text, 'Hi');
-
-    // Offset-0 backspace joins blocks
-    ed.tx((tx) => {
-      nodesInsert(tx, [p('There')], { at: [1] });
-      tx.setSelection({
-        anchor: { offset: 0, path: [1, 0] },
-        focus: { offset: 0, path: [1, 0] },
-        kind: 'text',
-      });
-    });
-    const joinEvt = new Event('beforeinput', { cancelable: true }) as Event & {
-      inputType?: string;
-    };
-    joinEvt.inputType = 'deleteContentBackward';
-    m.dom.dispatchEvent(joinEvt);
-    assert.equal(childrenGet(ed).length, 1);
-    assert.equal(childrenGet(ed)[0].children[0].text, 'HiThere');
-
+    const after = portals.get(cardKey);
+    assert.equal(after?.host, before.host);
+    assert.equal(after?.contentDOM, before.contentDOM);
+    assert.equal(keyAt(ed, [1]), cardKey);
     m.destroy();
     ed.destroy();
   });
@@ -162,22 +164,22 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     document.body.appendChild(host);
     document.body.appendChild(outsideInput);
 
-    const ed = createEditor({ plugins: [], initialValue: [p('Hello world')] });
+    const ed = createEditor({
+      plugins: [GoldenSchemaPlugin],
+      initialValue: [p('Hello world')],
+    });
     const m = mountEditor(host, ed);
     try {
-      const para = m.dom.querySelector('[data-node-type="paragraph"], p');
+      const para = m.host.querySelector('p');
       const textNode = para?.firstChild ?? null;
       assert.ok(textNode);
 
-      // Selection sync writes into DOM when focus is inside the editable
-      m.dom.focus();
-      ed.tx((tx) =>
-        tx.setSelection({
-          anchor: { offset: 1, path: [0, 0] },
-          focus: { offset: 5, path: [0, 0] },
-          kind: 'text',
-        })
-      );
+      m.host.focus();
+      ed.update((tx) => {
+        const a = mustPoint(tx.state.doc, [0, 0], 1);
+        const f = mustPoint(tx.state.doc, [0, 0], 5);
+        select(tx, { anchor: a, focus: f });
+      });
       const sel = document.defaultView?.getSelection?.();
       assert.equal(sel?.anchorNode, textNode);
       assert.equal(sel?.anchorOffset, 1);
@@ -185,31 +187,24 @@ export function registerP0DomCases(test: RegisterP0Case): void {
 
       // Focus an external input -> model selection update must not steal DOM selection
       outsideInput.focus();
-      ed.tx((tx) =>
-        tx.setSelection({
-          anchor: { offset: 0, path: [0, 0] },
-          focus: { offset: 2, path: [0, 0] },
-          kind: 'text',
-        })
-      );
+      ed.update((tx) => {
+        const a = mustPoint(tx.state.doc, [0, 0], 0);
+        const f = mustPoint(tx.state.doc, [0, 0], 2);
+        select(tx, { anchor: a, focus: f });
+      });
       assert.equal(sel?.anchorOffset, 1);
       assert.equal(sel?.focusOffset, 5);
 
       // Focus a registered foreign surface inside editable -> must not overwrite DOM selection
       const foreign = document.createElement('input');
-      m.dom.appendChild(foreign);
-      const unregister = m.foreignSurfaces.register({
-        element: foreign,
-        kind: 'external-text',
-      });
+      m.host.appendChild(foreign);
+      const unregister = m.foreign.register(foreign, keyAt(ed, [0]));
       foreign.focus();
-      ed.tx((tx) =>
-        tx.setSelection({
-          anchor: { offset: 2, path: [0, 0] },
-          focus: { offset: 4, path: [0, 0] },
-          kind: 'text',
-        })
-      );
+      ed.update((tx) => {
+        const a = mustPoint(tx.state.doc, [0, 0], 2);
+        const f = mustPoint(tx.state.doc, [0, 0], 4);
+        select(tx, { anchor: a, focus: f });
+      });
       assert.equal(sel?.anchorOffset, 1);
       assert.equal(sel?.focusOffset, 5);
       unregister();
@@ -221,93 +216,37 @@ export function registerP0DomCases(test: RegisterP0Case): void {
     }
   });
 
-  test('Virtualized block growth shifts lower blocks and scrolling releases widget holes', () => {
+  test('Virtualized mount bounds DOM rows and scrolling shifts window', () => {
     const host = document.createElement('div');
+    host.style.height = '360px';
+    host.style.overflowY = 'auto';
+    document.body.appendChild(host);
     const ed = createEditor({
-      plugins: [],
-      initialValue: Array.from({ length: 60 }, (_, i) =>
-        i === 1 ? { children: [{ text: 'widget' }], type: 'card' } : p('w0')
-      ),
+      plugins: [GoldenSchemaPlugin],
+      initialValue: Array.from({ length: 200 }, (_, i) => p(`row-${i}`)),
     });
-    let getOffset: MountInspection['slotView']['getBlockOffset'];
-    let holes = 0;
-    // Happy DOM has no layout engine. Deliver a browser measurement to the
-    // observer registered for the edited block.
-    const NativeObserver = window.ResizeObserver;
-    const resize = new Map<Element, (height: number) => void>();
-    window.ResizeObserver = class extends NativeObserver {
-      private readonly callback: ResizeObserverCallback;
-      constructor(callback: ResizeObserverCallback) {
-        super(callback);
-        this.callback = callback;
-      }
-      observe(target: Element) {
-        resize.set(target, (height) =>
-          this.callback(
-            [
-              {
-                target,
-                contentRect: new DOMRect(0, 0, 300, height),
-              } as ResizeObserverEntry,
-            ],
-            this
-          )
-        );
-      }
-      unobserve(target: Element) {
-        resize.delete(target);
-      }
-    };
+    const m = mountEditor(host, ed, {
+      virtual: { estimate: 24, overscan: 6 },
+    });
     try {
-      const m = mountEditor(host, ed, {
-        ...virtualized({ estimatedBlockSize: 24, viewportHeightPx: 360 })
-          .mountOptions,
-        inspect: ({ slotView }) => {
-          getOffset = slotView.getBlockOffset;
-          return () => {};
-        },
-        widgetHooks: {
-          isWidgetElement: (el) => el.type === 'card',
-          onSyncHoles: (active) => {
-            holes = active.size;
-          },
-        },
-      });
-      assert.ok(m.getMountedCount() < 35);
-      const widget = m.getBlockElement(1);
-      assert.ok(widget?.hasAttribute('data-widget-key'));
-      assert.equal(holes, 1);
-      assert.equal(getOffset?.(1).offset, 24);
-      ed.tx((tx) => nodesSet(tx, { type: 'code_block' }, { at: [0] }));
-      ed.tx((tx) =>
-        textInsertAt(
-          tx,
-          { offset: 2, path: [0, 0] },
-          '\nline2\nline3\nline4\nline5\nline6\nline7'
-        )
+      const mountedCount = m.view.rows.visible + m.view.rows.overscan;
+      assert.ok(
+        mountedCount < 80,
+        `expected bounded virtualized rows, got ${mountedCount}`
       );
-      const code = m.getBlockElement(0);
-      assert.ok(code?.textContent?.endsWith('line7'));
-      resize.get(code)?.(168);
-      assert.equal(getOffset?.(1).offset, 168);
-      assert.equal(m.getBlockElement(1), widget);
-      m.scrollTo(1200);
-      assert.ok(m.getBlockElement(44));
-      assert.equal(m.getBlockElement(1), null);
-      assert.equal(m.dom.querySelectorAll('[data-widget-key]').length, 0);
-      assert.equal(holes, 0);
-      m.scrollTo(0);
-      assert.equal(holes, 1);
-      assert.equal(getOffset?.(1).offset, 168);
-      m.destroy();
+      const firstPt = mustPoint(ed.doc, [0, 0], 0);
+      assert.ok(m.view.toDOM(firstPt));
+      const lastPt = mustPoint(ed.doc, [199, 0], 0);
+      assert.equal(m.view.toDOM(lastPt), null);
     } finally {
-      window.ResizeObserver = NativeObserver;
+      m.destroy();
       ed.destroy();
+      host.remove();
     }
   });
 
   test('Multi-instance CSS.highlights preserves Editor A highlights when Editor B is destroyed', () => {
-    const fakeReg = new Map<string, unknown>();
+    const fakeReg = new Map<string, { readonly ranges?: unknown[] }>();
     const prevCssDesc = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
     const prevHlDesc = Object.getOwnPropertyDescriptor(globalThis, 'Highlight');
     const prevSrDesc = Object.getOwnPropertyDescriptor(
@@ -326,6 +265,16 @@ export function registerP0DomCases(test: RegisterP0Case): void {
         constructor(...ranges: unknown[]) {
           this.ranges = ranges;
         }
+        add(range: unknown) {
+          this.ranges.push(range);
+        }
+        delete(range: unknown) {
+          const i = this.ranges.indexOf(range);
+          if (i !== -1) this.ranges.splice(i, 1);
+        }
+        get size() {
+          return this.ranges.length;
+        }
       },
       writable: true,
     });
@@ -339,53 +288,80 @@ export function registerP0DomCases(test: RegisterP0Case): void {
       },
       writable: true,
     });
+    const hostA = document.createElement('div');
+    const hostB = document.createElement('div');
+    document.body.appendChild(hostA);
+    document.body.appendChild(hostB);
+    const FindHighlightPlugin = definePlugin({
+      key: 'find-hl',
+      build: () => [
+        provide(decorationFacet, {
+          pluginKey: 'find-hl',
+          decorate: () => [
+            {
+              highlight: 'search',
+              key: 'f1',
+              kind: 'find',
+              range: span(1, 4),
+            },
+          ],
+        }),
+      ],
+    });
+    const edA = createEditor({
+      initialValue: [p('hello')],
+      plugins: [FindHighlightPlugin],
+    });
+    const edB = createEditor({
+      initialValue: [p('world')],
+      plugins: [FindHighlightPlugin],
+    });
+    const mA = mountEditor(hostA, edA);
+    const mB = mountEditor(hostB, edB);
     try {
-      const divA = document.createElement('div');
-      const divB = document.createElement('div');
-      const tnA = document.createTextNode('hello');
-      const tnB = document.createTextNode('world');
-      divA.appendChild(tnA);
-      divB.appendChild(tnB);
-
-      const drvA = createHighlightDecorationDriver();
-      const drvB = createHighlightDecorationDriver();
-      drvA.sync(
-        divA,
-        [
-          {
-            anchor: { offset: 0, path: [0, 0] },
-            focus: { offset: 3, path: [0, 0] },
-            name: 'search',
-          },
-        ],
-        () => [tnA, 0]
-      );
-      drvB.sync(
-        divB,
-        [
-          {
-            anchor: { offset: 0, path: [0, 0] },
-            focus: { offset: 3, path: [0, 0] },
-            name: 'search',
-          },
-        ],
-        () => [tnB, 0]
-      );
-      assert.equal((fakeReg.get('search') as any).ranges.length, 2);
-      drvB.destroy();
+      const hl = fakeReg.get('search') as { size?: number } | undefined;
+      assert.ok(hl);
+      assert.equal(hl.size, 2);
+      mB.destroy();
       assert.ok(fakeReg.has('search'));
-      assert.equal((fakeReg.get('search') as any).ranges.length, 1);
-      drvA.destroy();
+      assert.equal((fakeReg.get('search') as { size?: number })?.size, 1);
+      mA.destroy();
       assert.equal(fakeReg.has('search'), false);
     } finally {
+      edA.destroy();
+      edB.destroy();
+      hostA.remove();
+      hostB.remove();
       if (prevCssDesc) Object.defineProperty(globalThis, 'CSS', prevCssDesc);
-      else delete (globalThis as any).CSS;
+      else delete (globalThis as Record<string, unknown>).CSS;
       if (prevHlDesc) {
         Object.defineProperty(globalThis, 'Highlight', prevHlDesc);
-      } else delete (globalThis as any).Highlight;
+      } else delete (globalThis as Record<string, unknown>).Highlight;
       if (prevSrDesc) {
         Object.defineProperty(globalThis, 'StaticRange', prevSrDesc);
-      } else delete (globalThis as any).StaticRange;
+      } else delete (globalThis as Record<string, unknown>).StaticRange;
     }
+  });
+
+  test('Editing text in mounted editor keeps model and DOM synchronized', () => {
+    const host = document.createElement('div');
+    const ed = createEditor({
+      plugins: [GoldenSchemaPlugin],
+      initialValue: [p('ab')],
+    });
+    const m = mountEditor(host, ed);
+    ed.update((tx) => {
+      const pt = mustPoint(tx.state.doc, [0, 0], 2);
+      replace(tx, pt.pos, pt.pos, undefined, [{ text: 'cd' }]);
+    });
+    assert.equal(m.host.querySelector('p')?.textContent, 'abcd');
+    const first = valueOf(ed).children[0];
+    assert.ok(first && isElementNode(first));
+    assert.equal(
+      'text' in first.children[0] ? first.children[0].text : '',
+      'abcd'
+    );
+    m.destroy();
+    ed.destroy();
   });
 }

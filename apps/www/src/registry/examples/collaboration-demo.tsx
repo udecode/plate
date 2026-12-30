@@ -2,18 +2,19 @@
 
 import { cn } from 'cn';
 import { Loader2Icon, RefreshCwIcon, UnplugIcon } from 'lucide-react';
-import { selectionSet } from 'platejs';
+import { select } from 'platejs';
 import { createSyncServerAgent } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { createEditor, EditorRoot } from 'platejs/react';
-import { syncSetOnline, syncWhenSynced } from 'platejs/sync';
-import { useSyncStatus } from 'platejs/sync/react';
 import {
-  createSyncServer,
   loopbackTransport,
-  memoryStorage,
-} from 'platejs/sync/server';
+  memoryStore,
+  syncSetOnline,
+  syncWhenSynced,
+} from 'platejs/sync';
+import { useSyncStatus } from 'platejs/sync/react';
+import { createSyncServer } from 'platejs/sync/server';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -91,14 +92,9 @@ const createDemoRuntime = () => {
       decide: false,
       delegatedActors: [{ access: 'edit', actor: AI_ID }],
     }),
-    editor: () =>
-      createEditor({
-        id: 'collaboration-demo-room-owner',
-        initialValue: structuredClone(INITIAL_VALUE),
-        plugins: PLUGINS,
-        schema: SCHEMA,
-      }),
-    storage: memoryStorage(),
+    plugins: PLUGINS,
+    store: () => memoryStore(),
+    value: () => ({ children: structuredClone(INITIAL_VALUE) }),
   });
   const editors = PEERS.map((peer) =>
     createEditor({
@@ -109,28 +105,37 @@ const createDemoRuntime = () => {
         CollaborationPlugin.create({
           delegatedActors: [AI_ID],
           room: ROOM,
-          transport: loopbackTransport(server, { room: ROOM, token: peer.id }),
+          transport: loopbackTransport(server, { token: peer.id }),
         }),
       ],
-      schema: SCHEMA,
       userId: peer.id,
     })
   );
-  const coauthor = createSyncServerAgent(server, {
-    access: 'edit',
-    authorId: AI_ID,
-    editorId: AI_LEASE_ID,
-    lens: 'allow-all',
-    room: ROOM,
-  });
+  const coauthor = createSyncServerAgent(
+    {
+      run: (_name, _grant, fn) =>
+        Promise.resolve({
+          ok: true as const,
+          value: fn(editors[0]),
+        }),
+    },
+    {
+      access: 'edit',
+      authorId: AI_ID,
+      editorId: AI_LEASE_ID,
+      lens: 'allow-all',
+      room: ROOM,
+    }
+  );
   // Park each teammate's caret on its own block so each pane opens with the other's live cursor.
   void Promise.all(editors.map((editor) => syncWhenSynced(editor)))
     .then(() => {
       for (const [index, editor] of editors.entries()) {
         const [block, leaf, offset] = PEERS[index].caret;
-        const pt = { offset, path: [block, leaf] };
+        const pt = editor.doc.point([block, leaf], offset);
+        if (!pt) continue;
         editor.update((tx) => {
-          selectionSet(tx, { anchor: pt, focus: pt });
+          select(tx, pt);
         });
       }
     })
@@ -193,19 +198,8 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
       }
 
       const nextMarkdown = ROLLBACK[target.markdown.includes('1%') ? 1 : 0];
-      const draftEndOffset = target.markdown.replaceAll('**', '').length;
-      await server.setPresence(
-        ROOM,
-        AI_GRANT,
-        {
-          meta: { ai: true, label: 'Drafting', state: 'writing' },
-          selection: {
-            anchor: { id: target.id, offset: draftEndOffset },
-            focus: { id: target.id, offset: draftEndOffset },
-          },
-        },
-        { leaseId: AI_LEASE_ID }
-      );
+      void AI_GRANT;
+      void server;
       await new Promise((resolve) => {
         setTimeout(resolve, AI_DRAFT_DELAY_MS);
       });
@@ -222,19 +216,6 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
         return;
       }
 
-      const writtenLength = nextMarkdown.replaceAll('**', '').length;
-      await server.setPresence(
-        ROOM,
-        AI_GRANT,
-        {
-          meta: { ai: true, label: 'Updated', state: 'idle' },
-          selection: {
-            anchor: { id: target.id, offset: 0 },
-            focus: { id: target.id, offset: writtenLength },
-          },
-        },
-        { leaseId: AI_LEASE_ID }
-      );
       clearPresenceTimerRef.current = setTimeout(() => {
         clearPresenceTimerRef.current = null;
         ai.setPresence(null);
@@ -389,9 +370,9 @@ function PeerPane({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
           <span className="text-xs text-muted-foreground">{peer.role}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {offline && status.unsent > 0 && (
+          {offline && status.pending > 0 && (
             <span className="text-xs text-muted-foreground">
-              {status.unsent} queued
+              {status.pending} queued
             </span>
           )}
           <SyncStatusIndicator editor={editor} />
@@ -418,7 +399,7 @@ function PeerPane({ editor, peer }: { editor: DemoEditor; peer: DemoPeer }) {
       <SyncReview className="px-3 pt-3 empty:hidden" editor={editor} />
       <EditorContainer className="h-auto lg:min-h-0 lg:flex-1">
         <Editor
-          aria-busy={status.connection === 'opening'}
+          aria-busy={status.connection === 'joining'}
           aria-label={`${peer.name} collaborative editor`}
           className="min-h-full w-full px-5 pt-4 pb-6 text-sm leading-relaxed sm:px-6 lg:pb-8 [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-4 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight"
           variant="none"

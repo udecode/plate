@@ -1,405 +1,265 @@
-import { pathCompare, sameValue } from './clone';
+import { InsertBreak, InsertText, override } from './commands';
+import type { Editor } from './editor';
+import { historyOf } from './editor';
 import {
-  type EditorSurfaceRuntime,
-  inputSteps,
-  pendingInputCommits,
-} from './commit-pipeline';
-import type { Editor } from './editor-types';
-import { facet } from './facet';
+  defineFacet,
+  facet,
+  type FacetNode,
+  type Plugin,
+  provide,
+} from './facet';
+import { lifecycleFacet } from './facets';
+import { setMark } from './format';
 import {
-  contributionFacet,
-  inputRuleFacet,
-  type PluginInputRule,
-} from './facets';
-import { isFunction, isObj, isString } from './plugin-utils';
-import { valueGet } from './queries/roots';
-import { marksGet } from './queries/selection';
-import { normalizeRoot } from './step-validate';
-import { getNodeAtDoc, invertStep } from './steps';
-import type { Range } from './tree';
-import { createTransactionHandle, type Transaction } from './tx';
-import type * as T from './types';
-import { isElementNode, isTextNode } from './types';
+  chainAt,
+  elementOf,
+  ends,
+  innerText,
+  isCollapsed,
+  point,
+  rangeOf,
+  runsIn,
+  span,
+  textblockAt,
+  textOf,
+} from './read';
+import { editorOf, hostOf, type Reader, stateOf } from './reader';
+import type {
+  Block,
+  EditorState,
+  Json,
+  Props,
+  Span,
+  Transaction,
+} from './types';
+import { replace, select } from './verbs';
 
-type Clipboard = {
-  readonly getData?: (t: string) => string;
-  readonly types?: readonly string[];
-};
-type InputTarget = 'insertBreak' | 'insertData' | 'insertText';
-export const hasInputRuleVeto = (
-  editor: Editor,
-  target: string | Readonly<Record<string, unknown>> | null | undefined
-): boolean => {
-  if (!target) return false;
-  return (
-    (!isString(target) && Boolean(target.code || target.kbd)) ||
-    facet(editor, contributionFacet).some((it) => {
-      if (it.id !== 'input-rules.veto' || !isObj(it.value)) return false;
-      const v = it.value as {
-        readonly element?: string;
-        readonly mark?: string;
-      };
-      return Boolean(
-        isString(target) ? v.element === target : v.mark && target[v.mark]
-      );
-    })
+/** Context passed to an `InputRule`'s `run` callback with the transaction, regex match, range, and block. */
+export interface InputRuleContext {
+  readonly tx: Transaction;
+  readonly match: RegExpExecArray;
+  /** Where the matched text is. It is still in the document. */
+  readonly range: Span;
+  readonly block: Block;
+}
+/** Turns typed text into something else, such as `# ` into a heading. */
+export interface InputRule {
+  /** Matched against the text of the block up to the caret, with what was just typed. */
+  readonly match: RegExp;
+  /** When it runs: after typed text, or on Enter in place of the split. */
+  readonly on?: 'text' | 'break';
+  readonly pluginKey?: string;
+  /** Higher runs first. */
+  readonly priority?: number;
+  enabled?(context: Readonly<{ editor: Editor; block: Block }>): boolean;
+  /** Returns false when it does not apply after all. */
+  run(context: InputRuleContext): boolean | void;
+}
+/** Facet collecting registered text and break input rules ordered by descending priority. */
+export const inputRuleFacet =
+  /*#__PURE__*/
+  defineFacet<InputRule>('inputRule', (rules) =>
+    [...rules].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
   );
-};
-function isVetoedAncestor(
-  editor: Editor,
-  doc: ReturnType<Transaction['getValue']>,
-  path: T.Path,
-  root?: string,
-  legacyCode = false
-): boolean {
-  const { schema } = editor.state;
-  for (let i = path.length - 1; i > 0; i -= 1) {
-    const anc = getNodeAtDoc(doc, path.slice(0, i), root);
-    if (!anc || !isElementNode(anc)) continue;
-    const t = anc.type;
-    if (
-      schema.getElementSlicePolicy?.(t)?.plainText ||
-      hasInputRuleVeto(editor, t)
-    ) {
-      return true;
-    }
-    if (legacyCode && /^code_?(?:block|line)$/i.test(t)) return true;
+/** Names an element or a mark whose text no input rule may touch, as in code. */
+export type InputRuleVeto = Readonly<{ element?: string; mark?: string }>;
+export const inputRuleVetoFacet =
+  /*#__PURE__*/
+  defineFacet<InputRuleVeto>('inputRuleVeto');
+/** Provides an input-rule veto blocking rules inside a specific element or mark. */
+export const inputRuleVeto = (veto: InputRuleVeto): FacetNode =>
+  provide(inputRuleVetoFacet, veto);
+
+type Hit = Pick<InputRuleContext, 'match' | 'range' | 'block'> &
+  Readonly<{ rule: InputRule }>;
+/** The rules that match the text before the caret, one after the other. */
+function* hitsAt(reader: Reader, on: 'text' | 'break'): Generator<Hit> {
+  const state = stateOf(reader);
+  const rules = facet(state, inputRuleFacet).filter(
+    (rule) => (rule.on ?? 'text') === on
+  );
+  const range = rangeOf(state.selection);
+  if (!range || !rules.length || !isCollapsed(range)) return;
+  const { from: pos, root } = ends(range);
+  const block = textblockAt(state, range.anchor);
+  if (!block) return;
+  const line = innerText(state, block).slice(0, pos - block.start);
+  for (const rule of rules) {
+    const match = rule.match.exec(line);
+    if (!match) continue;
+    const from = block.start + match.index;
+    const found = span(from, from + match[0].length, root);
+    if (isVetoed(state, found)) return;
+    if (rule.enabled?.({ editor: editorOf(state), block }) === false) continue;
+    yield { rule, match, range: found, block };
+  }
+}
+/**
+ * Runs the first rule that matches the text before the caret. A rule is an undo step of its own, so the first undo gives
+ * the typed text back.
+ */
+export function applyInputRules(editor: Editor): boolean {
+  const history = historyOf(editor);
+  for (const { rule, ...hit } of hitsAt(editor, 'text')) {
+    let isDone = false;
+    history?.boundary();
+    editor.update((tx) => {
+      isDone = rule.run({ tx, ...hit }) !== false;
+    });
+    history?.boundary();
+    if (isDone) return true;
   }
   return false;
 }
-export function inputContext(
-  editor: Editor,
-  tx: Transaction,
-  text: string,
-  data?: Clipboard
-) {
-  const sel = tx.selection();
-  const point = sel?.kind === 'text' ? sel.focus : { offset: 0, path: [0, 0] };
-  const root = sel?.root ?? point.root;
-  const doc = tx.getValue();
-  const path = point.path.slice(0, -1);
-  const parent = getNodeAtDoc(doc, path, root);
-  const index = point.path.at(-1) ?? 0;
-  const block = parent && isElementNode(parent) ? parent : undefined;
-  const leafAt = (pos: number) => {
-    const ch = block?.children[pos];
-    return ch && isTextNode(ch) ? ch : undefined;
-  };
-  const node = leafAt(index);
-  let cached: { range: Range; text: string } | undefined;
-  const start = () => {
-    if (cached) return cached;
-    let before = node?.text.slice(0, point.offset) ?? '';
-    let first = index;
-    while (first > 0) {
-      const prev = leafAt(first - 1);
-      if (!prev) break;
-      before = prev.text + before;
-      first -= 1;
+const INPUT_RULE_TEXT_EFFECT = 'core.input-rule-text';
+const running: readonly Plugin[] = [
+  /*#__PURE__*/
+  override(InsertText, ({ tx, input, next }) => {
+    const isDone = next();
+    if (isDone && input.length > 0 && !hostOf(tx).isDry) {
+      tx.emit(INPUT_RULE_TEXT_EFFECT, input);
     }
-    return (cached = {
-      range: { anchor: { offset: 0, path: [...path, first] }, focus: point },
-      text: before,
-    });
-  };
-  const isCollapsed =
-    !sel || (sel.kind === 'text' && sameValue(sel.anchor, sel.focus));
-  return {
-    data,
-    editor,
-    getBlockEntry: (): readonly [T.ElementNode, T.Path] | undefined =>
-      block ? [block, path] : undefined,
-    getBlockStartRange: () => start().range,
-    getBlockStartText: () => start().text,
-    getCharAfter: () => node?.text[point.offset],
-    getCharBefore: () => node?.text[point.offset - 1],
-    isCollapsed,
-    point,
-    pointAt: (offset: number): T.Point => {
-      let i = index;
-      let pos = point.offset - start().text.length + offset;
-      while (pos < 0 && i > 0) {
-        i -= 1;
-        const prev = leafAt(i);
-        if (!prev) break;
-        pos += prev.text.length;
+    return isDone;
+  }),
+  /*#__PURE__*/
+  provide(lifecycleFacet, {
+    key: 'core-input-rules',
+    onCommit({ editor, receipt }) {
+      const { effects } = receipt.change;
+      let input: string | undefined;
+      for (let i = effects.length - 1; i >= 0; i -= 1) {
+        if (
+          effects[i]?.key === INPUT_RULE_TEXT_EFFECT &&
+          typeof effects[i]?.value === 'string'
+        ) {
+          input = effects[i].value as string;
+          break;
+        }
       }
-      return { ...point, offset: pos, path: [...path, i] };
+      if (!input) return;
+      const range = rangeOf(editor.selection);
+      if (!range) return;
+      const { to: pos, root } = ends(range);
+      const typed = span(Math.max(0, pos - input.length), pos, root);
+      if (textOf(editor, typed) === input) applyInputRules(editor);
     },
-    selection: sel,
-    text,
-    vetoed: (
-      target?: InputTarget,
-      marks?: Readonly<Record<string, unknown>> | null
-    ) =>
-      isVetoedAncestor(editor, doc, point.path, root) ||
-      (target !== 'insertData' &&
-        isCollapsed &&
-        hasInputRuleVeto(editor, marks ?? node)),
+  }),
+  /*#__PURE__*/
+  override(InsertBreak, ({ tx, input, next }) => {
+    for (const { rule, ...hit } of input.soft ? [] : hitsAt(tx, 'break')) {
+      if (rule.run({ tx, ...hit }) !== false) return true;
+    }
+    return next();
+  }),
+];
+/** Makes a rule for typed text. It runs for what a user types, and not for edits that code makes. */
+export const defineInputRule = (rule: InputRule): readonly Plugin[] => [
+  provide(inputRuleFacet, rule),
+  running,
+];
+function isVetoed(state: EditorState, range: Span): boolean {
+  const vetoes = facet(state, inputRuleVetoFacet);
+  if (!vetoes.length) return false;
+  const chain = chainAt(state, range.focus);
+  if (
+    vetoes.some(({ element }) => chain.some((b) => b.node.type === element))
+  ) {
+    return true;
+  }
+  const marks = vetoes.flatMap(({ mark }) => mark ?? []);
+  if (!marks.length) return false;
+  for (const run of runsIn(state.doc, range)) {
+    if (marks.some((name) => (run.marks[name] ?? null) !== null)) return true;
+  }
+  return false;
+}
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const swap = (tx: Transaction, range: Span, text: string, marks: Props) => {
+  const { from, to, root } = ends(range);
+  replace(tx, from, to, root, [{ ...marks, text }], 'precise');
+  select(tx, point(from + text.length, root));
+};
+/** Props text between two delimiters, such as `**bold**`, when the last one is typed. */
+export function createMarkInputRule({
+  marks,
+  start,
+  end = start,
+  value = true,
+  ...rest
+}: Readonly<{
+  /** Names of the marks it sets. */
+  marks: readonly string[];
+  start: string;
+  end?: string;
+  value?: Json;
+  pluginKey?: string;
+  priority?: number;
+}>): InputRule {
+  const [open, close] = [escape(start), escape(end)];
+  const first = escape(start.charAt(0));
+  return {
+    ...rest,
+    match: new RegExp(
+      `(?<![${first}\\w])${open}(?!\\s)((?:(?!${close}).)+?)(?<!\\s)${close}$`,
+      'su'
+    ),
+    run({ tx, match, range }) {
+      const inner = match[1] ?? '';
+      const { from, to, root } = ends(range);
+      if (inner.includes('\uFFFC')) return false;
+      replace(tx, to - end.length, to, root, [], 'precise');
+      replace(tx, from, from + start.length, root, [], 'precise');
+      const last = from + inner.length;
+      for (const name of marks) {
+        setMark(tx, name, value, span(from, last, root));
+      }
+      select(tx, point(last, root));
+      tx.marks(Object.fromEntries(marks.map((name) => [name, null])));
+      return true;
+    },
   };
 }
-const ACTIVE =
-  /*#__PURE__*/
-  new WeakSet<object>();
-function runKitInputRules(
-  editor: Editor,
-  trigger: 'insert' | 'paste',
-  point: T.Point,
-  root?: string,
-  overrideText?: string,
-  tx?: Transaction
-): boolean {
-  const rules = facet(editor, inputRuleFacet);
-  if (!rules.length || ACTIVE.has(editor)) return false;
-  const doc = tx ? tx.getValue() : valueGet(editor);
-  if (isVetoedAncestor(editor, doc, point.path, root, true)) return false;
-  const isPaste = trigger === 'paste';
-  let textToMatch: string;
-  if (isPaste) {
-    if (!isString(overrideText) || !overrideText) return false;
-    textToMatch = overrideText;
-  } else {
-    const leaf = getNodeAtDoc(doc, point.path, root);
-    if (!leaf || !isTextNode(leaf) || hasInputRuleVeto(editor, leaf)) {
-      return false;
-    }
-    textToMatch = leaf.text.slice(0, point.offset);
-  }
-  ACTIVE.add(editor);
-  try {
-    let inlineCtx: ReturnType<typeof inputContext> | undefined;
-    for (const r of rules) {
-      if (!r || !(r.match instanceof RegExp) || !isFunction(r.run)) continue;
-      const on = (r as { readonly on?: string }).on ?? 'insert';
-      if (isPaste ? on !== 'paste' : on !== 'insert' && on !== 'type') continue;
-      const ctx =
-        tx && r.inline
-          ? (inlineCtx ??= inputContext(editor, tx, ''))
-          : undefined;
-      const m = (ctx?.getBlockStartText() ?? textToMatch).match(r.match);
-      if (!m) continue;
-      const n = tx?.steps.length;
-      const pt = root ? { ...point, root } : point;
-      if (r.run(editor, m, pt, ctx) || (tx && tx.steps.length !== n)) {
-        return true;
+/** Replaces typed text with other text, such as `->` with an arrow. */
+export function createTextSubstitutionInputRule(
+  replacements: Readonly<Record<string, string>>,
+  rest: Pick<InputRule, 'enabled' | 'pluginKey' | 'priority'> = {}
+): InputRule {
+  const found = Object.keys(replacements).sort((a, b) => b.length - a.length);
+  return {
+    ...rest,
+    match: new RegExp(
+      found.length ? `(?:${found.map(escape).join('|')})$` : '$^'
+    ),
+    run({ tx, match, range }) {
+      let marks: Props = {};
+      for (const hit of tx.state.doc.nodes(range)) {
+        const node = hit[2];
+        if (node.text !== undefined) {
+          const { text: _, ...own } = node;
+          marks = own as Props;
+        }
       }
-    }
-    return false;
-  } finally {
-    ACTIVE.delete(editor);
-  }
+      swap(tx, range, replacements[match[0]] ?? match[0], marks);
+    },
+  };
 }
-function syncOnly(v: unknown, msg: string, report: (err: unknown) => void) {
-  if (isObj(v) && isFunction(v.then)) {
-    void Promise.resolve()
-      .then(() => v)
-      .catch(report);
-    throw new Error(msg);
-  }
-}
-const matchesTrigger = (tr: PluginInputRule['trigger'], text: string) =>
-  !tr ||
-  (tr instanceof RegExp
-    ? tr.test(text)
-    : isString(tr)
-      ? tr === text
-      : tr.includes(text));
-function runTakingRule(
-  editor: Editor,
-  tx: Transaction,
-  ctx0: ReturnType<typeof inputContext>,
-  marks: Readonly<Record<string, unknown>>,
-  rule: PluginInputRule,
-  match: unknown,
-  proceed: (replacement?: unknown) => void
-) {
-  const draft = createTransactionHandle({
-    beforeSel: ctx0.selection,
-    beforeStoredMarks: marks,
-    beforeValue: tx.getValue(),
-    editor,
-    onReplaceNode: () => {},
-    plugins: editor.state.plugins,
-    schema: editor.state.schema,
-  });
-  let declined = false;
-  let continued = false;
-  let input: unknown;
-  try {
-    rule.apply?.(
-      {
-        ...ctx0,
-        decline: () => {
-          declined = true;
-        },
-        next: (v?: unknown) => {
-          continued = true;
-          input = v;
-        },
-        plugin: rule.plugin,
-        tx: draft.txHandle,
-      },
-      match
-    );
-    if (!declined) {
-      for (const s of draft.recordedSteps) tx.pushStep(s);
-      if (draft.curStoredMarks !== marks) {
-        tx.setStoredMarks(draft.curStoredMarks);
-      }
-    }
-  } finally {
-    draft.sealed = true;
-  }
-  if (declined) proceed();
-  else if (continued) proceed(input);
-}
-function dispatchInput(
-  rt: EditorSurfaceRuntime,
-  tx: Transaction,
-  target: InputTarget,
-  text: string,
-  proceed: (replacement?: unknown) => void,
-  data?: Clipboard,
-  at?: unknown,
-  targetRoot?: string
-) {
-  const editor = rt.getEditor();
-  const rules = facet(editor, inputRuleFacet);
-  if (!rules.length) {
-    proceed();
-    return;
-  }
-  const ctx0 = inputContext(editor, tx, text, data);
-  const marks = marksGet(editor);
-  const caretRoot = normalizeRoot(ctx0.selection?.root ?? ctx0.point.root);
-  const atRoot =
-    isObj(at) && isString((at as { root?: unknown }).root)
-      ? (at as { root: string }).root
-      : undefined;
-  const badRoot =
-    (at !== undefined || targetRoot !== undefined) &&
-    normalizeRoot(atRoot ?? targetRoot) !== caretRoot;
-  const badAt =
-    at !== undefined &&
-    (ctx0.selection?.kind !== 'text' ||
-      !isObj(at) ||
-      !Array.isArray(at.path) ||
-      pathCompare(at.path, ctx0.point.path) !== 0 ||
-      at.offset !== ctx0.point.offset);
-  if (badRoot || badAt || ctx0.vetoed(target, marks)) {
-    proceed();
-    return;
-  }
-  const report = (pluginName?: string) => (cause: unknown) =>
-    rt.getSession().getActiveHost()?.reportError?.({ cause, pluginName });
-  let follow: { match: unknown; rule: PluginInputRule } | undefined;
-  let taking: { match: unknown; rule: PluginInputRule } | undefined;
-  for (const rule of rules) {
-    if (rule.target !== target || (rule.followUp ? follow : taking)) continue;
-    if (!matchesTrigger(rule.trigger, text)) continue;
-    if (
-      rule.mimeTypes &&
-      !rule.mimeTypes.some((m) => data?.types?.includes(m))
-    ) {
-      continue;
-    }
-    const ctx = { ...ctx0, plugin: rule.plugin };
-    if (rule.enabled && !rule.enabled(ctx)) continue;
-    const match = rule.resolve ? rule.resolve(ctx) : true;
-    if (rule.followUp) {
-      syncOnly(
-        match,
-        'An input rule follow-up must resolve synchronously.',
-        report(rule.plugin?.key)
-      );
-    }
-    if (match == null || match === false) continue;
-    if (rule.followUp) follow = { match, rule };
-    else if (rule.apply) taking = { match, rule };
-  }
-  const steps = inputSteps.get(rt.getSession()) ?? (() => tx.steps);
-  const start = steps().length;
-  if (taking) {
-    runTakingRule(
-      editor,
-      tx,
-      ctx0,
-      marks ?? {},
-      taking.rule,
-      taking.match,
-      proceed
-    );
-  } else proceed();
-  if (!follow) return;
-  const { match, rule } = follow;
-  const root = rt.scopedRoot ?? ctx0.selection?.root;
-  const change = steps()
-    .slice(start)
-    .find((s) => s.kind !== 'setSelection' && 'path' in s && s.root === root);
-  if (!change) return;
-  pendingInputCommits.set(change, (commit) => {
-    const hist = editor.state.plugins.pluginOptions.get('history') as
-      | { readonly enabled?: boolean }
-      | undefined;
-    if (
-      rt.isWriteBlocked() ||
-      rt.isDestroyed() ||
-      !rt.getHistoryPort() ||
-      hist?.enabled === false
-    ) {
-      return;
-    }
-    if (sameValue(commit.before, commit.after)) return;
-    if (
-      commit.tags.some((t) =>
-        /^(?:collaboration|replace-range|skip-collab|history-skip)$/.test(t)
-      )
-    ) {
-      return;
-    }
-    const sink = report(rule.plugin?.key);
-    try {
-      rt.tx(
-        (t) =>
-          syncOnly(
-            rule.followUp?.({ editor, tx: t }, match),
-            'An input rule follow-up must be synchronous.',
-            sink
-          ),
-        { merge: false }
-      );
-    } catch (error) {
-      sink(error);
-    }
-  });
-}
-const revert =
-  /*#__PURE__*/
-  new WeakMap<Editor, { steps: readonly T.Step[]; version: number }>();
-function armRevert(rt: EditorSurfaceRuntime, tx: Transaction, start: number) {
-  const steps = tx.steps.slice(start);
-  if (steps.length) {
-    revert.set(rt.getEditor(), { steps, version: rt.getSession().version + 1 });
-  }
-}
-function revertInput(rt: EditorSurfaceRuntime, tx: Transaction) {
-  const saved = revert.get(rt.getEditor());
-  if (!saved) return false;
-  revert.delete(rt.getEditor());
-  if (saved.version !== rt.getSession().version || tx.steps.length) {
-    return false;
-  }
-  const committed = rt.getLastCommit()?.steps;
-  if (
-    !committed ||
-    !sameValue(committed.slice(-saved.steps.length), saved.steps)
-  ) {
-    return false;
-  }
-  for (let i = saved.steps.length - 1; i >= 0; i -= 1) {
-    tx.pushStep(invertStep(saved.steps[i]));
-  }
-  return true;
-}
-export const isInputRuleActive = (editor: Editor) => ACTIVE.has(editor);
-export { armRevert, dispatchInput, revertInput, runKitInputRules };
+/** Changes the block when its text starts with a pattern, such as `# ` or `- `. The matched text goes away. */
+export const createBlockInputRule = ({
+  match,
+  run,
+  ...rest
+}: Omit<InputRule, 'match'> &
+  Readonly<{ match: RegExp | string }>): InputRule => ({
+  ...rest,
+  match:
+    typeof match === 'string'
+      ? new RegExp(`^${escape(match)}$`)
+      : new RegExp(`^(?:${match.source})$`, match.flags),
+  run(context) {
+    const { from, to, root } = ends(context.range);
+    replace(context.tx, from, to, root, [], 'precise');
+    const updated = elementOf(context.tx, context.block.key);
+    return run(updated ? { ...context, block: updated } : context);
+  },
+});

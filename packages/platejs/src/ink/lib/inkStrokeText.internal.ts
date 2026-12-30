@@ -1,9 +1,4 @@
-import {
-  type Editor as RuntimeAnyEditor,
-  type NodeKey,
-  nodesById,
-  nodeText,
-} from '../../core';
+import type { Editor as RuntimeAnyEditor } from '../../core';
 import type {
   InkPlaybackStroke,
   InkStrokePlaybackPayload,
@@ -12,7 +7,11 @@ import type {
 } from '../types';
 import { isValidInkBrush } from './inkCodec.internal';
 import { readShownRecords } from './inkPlaces.internal';
-import { readRecord } from './inkRecords.internal';
+import {
+  collectNodeText,
+  findBlockById,
+  readRecord,
+} from './inkRecords.internal';
 
 export const INK_STROKE_TEXT_RECORD_SET = 'ink-stroke-text' as const;
 
@@ -103,11 +102,11 @@ const resolveBindingFromRecord = (
     return null;
   }
 
-  const entry = nodesById(editor, record.blockId);
+  const entry = findBlockById(editor, record.blockId);
 
   if (!entry) return null;
 
-  const liveText = nodeText(entry.node);
+  const liveText = collectNodeText(entry.node);
   const textSnapshot =
     typeof record.textSnapshot === 'string' ? record.textSnapshot : '';
   const mode: InkStrokeTextMode = record.mode === 'text' ? 'text' : 'stroke';
@@ -159,84 +158,6 @@ export const readStrokeTextBindings = (
   }
 
   return bindings.length === 0 ? EMPTY_BINDINGS : Object.freeze(bindings);
-};
-
-// Lightweight vNext index descriptors compatible with `indexGet(editor, ...)`
-export const inkStrokeTextBindingIndex = {
-  compute: (
-    ctx: RuntimeAnyEditor,
-    blockId: string
-  ): InkStrokeTextBinding | null => {
-    const recs = readShownRecords(ctx) ?? {};
-    const set =
-      (recs[INK_STROKE_TEXT_RECORD_SET] as
-        | Record<string, unknown>
-        | undefined) ?? recs['ink:strokeText'];
-    const ids = readStrokeTextRecordIdsByBlock(set, blockId);
-    const recordId = ids[0];
-
-    if (!recordId || !set) return null;
-    const record = readRecord(set, recordId) as RawStrokeTextRecord | undefined;
-
-    if (
-      !record ||
-      typeof record.blockId !== 'string' ||
-      typeof record.blobUri !== 'string' ||
-      typeof record.startMs !== 'number' ||
-      typeof record.endMs !== 'number'
-    ) {
-      return null;
-    }
-
-    const entry = nodesById(ctx, record.blockId);
-
-    if (!entry) return null;
-
-    const liveText = nodeText(entry.node);
-    const textSnapshot =
-      typeof record.textSnapshot === 'string' ? record.textSnapshot : '';
-
-    return Object.freeze({
-      blockId: record.blockId,
-      blobUri: record.blobUri,
-      endMs: record.endMs,
-      id: recordId,
-      key: ((ctx as any).key?.(entry.node) ?? '') as NodeKey,
-      liveText,
-      mode: record.mode === 'text' ? 'text' : 'stroke',
-      startMs: record.startMs,
-      textModified: liveText !== textSnapshot,
-      textSnapshot,
-    });
-  },
-  key: 'ink.strokeText.binding',
-};
-
-export const inkStrokeTextBindingsIndex = {
-  compute: (ctx: RuntimeAnyEditor): readonly InkStrokeTextBinding[] => {
-    const recs = readShownRecords(ctx) ?? {};
-    const set =
-      (recs[INK_STROKE_TEXT_RECORD_SET] as
-        | Record<string, unknown>
-        | undefined) ?? recs['ink:strokeText'];
-
-    if (!set) return EMPTY_BINDINGS;
-
-    const bindings: InkStrokeTextBinding[] = [];
-
-    for (const [id, raw] of Object.entries(set)) {
-      if (!raw || typeof raw !== 'object') continue;
-      const rec = raw as RawStrokeTextRecord;
-
-      if (typeof rec.blockId !== 'string') continue;
-      const b = inkStrokeTextBindingIndex.compute(ctx, rec.blockId);
-
-      if (b && b.id === id) bindings.push(b);
-    }
-
-    return bindings.length === 0 ? EMPTY_BINDINGS : Object.freeze(bindings);
-  },
-  key: 'ink.strokeText.bindings',
 };
 
 const isFiniteNumber = (value: unknown): value is number =>

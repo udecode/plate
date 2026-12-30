@@ -19,43 +19,36 @@ its presentation from that state.
 
 ## Quick start
 
-`selectionGet(editor)` returns the active representative `Range` or `null`.
-Use `selectionGet(editor)` to read the complete serializable
-`Selection` (`TextSelection | NodeSelection | MultiRangeSelection | GridCellSelection | RecordSelection | null`, preserving named roots).
-Use `selectionNodes(editor)`, `selectionRanges(editor)`, or `selectionGridCells(editor)`
-for exact membership instead of treating that representative range as exact membership.
+`selectionOf(editor)` returns the active `Selection | null` (text, multi-range,
+node, or grid selection, preserving named roots). Inspect `selection.kind` to
+read exact ranges, node keys, or grid cells.
 
 ```tsx title="selection.ts" showLineNumbers
 import {
-  selectionCollapse,
-  selectionGet,
-  selectionIsExpanded,
-  selectionNodeEntries,
-  selectionRanges,
-  selectionSet,
-  selectionSetNodes,
+  ends,
+  isCollapsed,
+  point,
+  rangeOf,
+  select,
+  selectionOf,
 } from 'platejs';
 
-const range = selectionGet(editor);
-const expanded = selectionIsExpanded(editor);
-const selectedNodes = selectionNodeEntries(editor);
-const exactRanges = selectionRanges(editor);
+const selection = selectionOf(editor);
+const range = rangeOf(selection);
+const collapsed = range ? isCollapsed(range) : true;
 
 editor.update((tx) => {
-  selectionSet(tx, {
-    anchor: { path: [0, 0], offset: 0 },
-    focus: { path: [0, 0], offset: 5 },
-  });
+  const start = tx.state.doc.point([0, 0], 0);
+  const end = tx.state.doc.point([0, 0], 5);
+  if (start && end) select(tx, { anchor: start, focus: end });
 });
 
 editor.update((tx) => {
-  selectionSetNodes(tx, [[0], [2]]);
+  const current = rangeOf(selectionOf(tx));
+  if (current) select(tx, point(ends(current).to, ends(current).root));
 });
 editor.update((tx) => {
-  selectionCollapse(tx, { edge: 'end' });
-});
-editor.update((tx) => {
-  selectionSet(tx, null);
+  select(tx, null);
 });
 ```
 
@@ -65,7 +58,6 @@ editor.update((tx) => {
 | Multi-range selection | Primary `Range` | `ranges()` returns every disjoint range | Native browser selection mirrors `ranges[primaryIndex]`; secondary ranges stay in editor state |
 | Node selection | One representative `Range` | `nodes()` and `ranges()` return every selected node | Plate node-selection primitives; the native selection stays empty |
 | Grid cell selection | Span-closed representative `Range` | `grid()` returns span-closed `cellPaths` and `bounds`; `ranges()` returns one range per cell | Model-only selection painted via element decorations; the native selection stays empty |
-| Record selection | `null` | `value()` returns `RecordSelection` with `recordSet`, sorted `ids`, `anchorId`, and `focusId` | Model-only selection over one document record set; the native selection stays empty |
 | No selection | `null` | Empty arrays | None |
 
 Every node selection records how it was made in `mode`:
@@ -75,19 +67,21 @@ Every node selection records how it was made in `mode`:
 | `block` | Block gestures: marquee drag, drag handle, Block Menu, block arrow keys, drag and drop, and `setNodes` without a mode | `NodeSelectionHighlight` paints each selected block |
 | `object` | Selecting one object itself, such as clicking or arrowing onto an image | The object paints its own selected state, such as a ring and toolbar |
 
-`selectionNodeMode(editor)` returns `'block'`, `'object'`, or `null`
+`selectionOf(editor)` returns `'block'`, `'object'`, or `null`
 without a node selection. An object selection holds exactly one selectable element that is not void and
 whose schema marks it `object` or `atom`.
 
 ```tsx
-import { type Path, selectionNodeMode, selectionSetNodes } from 'platejs';
+import { allBlocks, select, selectionOf } from 'platejs';
 
-const imagePath: Path = [0];
+const firstKey = allBlocks(editor)[0]?.key;
 
-editor.update((tx) => {
-  selectionSetNodes(tx, [imagePath], { mode: 'object' });
-});
-selectionNodeMode(editor); // 'object'
+if (firstKey) {
+  editor.update((tx) => {
+    select(tx, { keys: [firstKey], kind: 'node' });
+  });
+}
+selectionOf(editor);
 ```
 
 Press `Escape` to leave a node selection. The editor collapses it to a caret at
@@ -106,10 +100,11 @@ an action should return input to the editor, set the selection and focus the
 mounted editor explicitly:
 
 ```tsx
-import { focusEditor, selectionSet } from 'platejs';
+import { focusEditor } from 'platejs/dom';
+import { select } from 'platejs';
 
 editor.update((tx) => {
-  selectionSet(tx, range);
+  select(tx, range);
 });
 focusEditor(editor);
 ```
@@ -264,7 +259,7 @@ blocks, and a neighboring object becomes an object selection. Backspace or Delet
 removes a selected owner.
 
 Clicking a noneditable descendant makes an object selection of the owner; clicking
-editable text selects text. Use `useElementSelected({ mode: 'object' })` for the
+editable text selects text. Use `useNodeSelection({ mode: 'object' })` for the
 asset's ring and toolbar. `mode: 'node'` also matches block selections, and the
 default intersection mode also matches text selection inside it.
 An empty caption does not make the asset an empty block. Copying the owner

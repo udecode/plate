@@ -1,27 +1,25 @@
 import {
-  blockAt,
-  blockCount,
-  type Commit,
-  type Descendant,
+  allBlocks,
+  type Block,
   type Editor,
+  type EditorState,
   type ElementNode,
-  getEditorReadOnlyState,
-  getEditorViewingState,
   getPluginStore,
   getPluginViewStore,
   hasPlugin,
-  isElementNode,
+  isCollapsed,
   isTextNode,
-  nodeText,
+  type NodeJSON,
   pluginOptions,
+  point,
   type Point,
-  rangeIsCollapsed,
-  selectionGet,
-  setEditorViewing,
+  rangeOf,
+  selectionOf,
   type StateStore,
-  subscribeEditorViewState,
   type Transaction,
+  widthOf,
 } from '../../core';
+import { nodePlainText } from '../../interchange/json-helpers';
 import { getLinkHref } from '../../interchange/link-url';
 import { type LiveBlock, LiveDoc, OBJECT } from '../grammar/live';
 
@@ -50,34 +48,41 @@ export type LiveMarkdownOptions = Readonly<{
 export type LiveMarkdownViewState = Readonly<{ mode: LiveMarkdownMode }>;
 
 export const LIVE_KEY = 'live_markdown';
+const LIVE_REF = { key: LIVE_KEY } as {
+  readonly key: string;
+  readonly __viewStore?: LiveMarkdownViewState;
+};
+
 export const liveOptions = (editor: Editor): LiveMarkdownOptions =>
   pluginOptions<LiveMarkdownOptions>(editor, LIVE_KEY) ?? {};
 
-type Block = ElementNode | null;
 export type Live = {
+  blocks: Block[];
   readonly doc: LiveDoc;
-  nodes: Block[];
+  nodes: Array<ElementNode | null>;
   readonly settings: string;
-  readonly stale: Set<Block>;
+  readonly stale: Set<ElementNode | null>;
   version: number;
 };
 
 const DOCUMENTS =
   /*#__PURE__*/
   new WeakMap<Editor, Map<string, Live>>();
-const linkSchemes = (editor: Editor): readonly string[] | undefined =>
-  hasPlugin(editor, 'link')
-    ? getPluginStore<{ allowedSchemes?: readonly string[] }>(
-        editor,
-        'link'
-      ).get().allowedSchemes
-    : undefined;
+
+const linkSchemes = (editor: Editor): readonly string[] | undefined => {
+  if (!hasPlugin(editor, 'link')) return undefined;
+  const state = getPluginStore(editor, 'link').get() as {
+    readonly allowedSchemes?: readonly string[];
+  };
+  return state.allowedSchemes;
+};
 
 const createLive = (editor: Editor, settings: string): Live => {
   const { highlight, math, wikilink } = liveOptions(editor).syntax ?? {};
   const allowedSchemes = linkSchemes(editor);
   const isMath = math !== false;
   return {
+    blocks: [],
     doc: new LiveDoc(
       {
         footnotes: true,
@@ -97,74 +102,46 @@ const createLive = (editor: Editor, settings: string): Live => {
   };
 };
 
-export const blockElementAt = (
-  target: Editor | Transaction,
-  index: number,
-  root?: string
-): ElementNode | null => {
-  const block = blockAt(target, index, root);
-  return block && isElementNode(block) ? block : null;
-};
+const sizeOf = (child: NodeJSON): number =>
+  isTextNode(child) ? child.text.length : 1;
 
-const touchedBlocks = (commit: Commit | null, root: string) => {
-  let from = Number.POSITIVE_INFINITY;
-  let to = 0;
-  let isKnown = false;
-  for (const step of commit?.steps ?? []) {
-    if (step.kind === 'setSelection') continue;
-    if (
-      step.kind !== 'spliceText' &&
-      step.kind !== 'setLeafMarks' &&
-      step.kind !== 'setProps'
-    ) {
-      return null;
-    }
-    isKnown = true;
-    if ((step.root ?? 'main') !== root) continue;
-    const [index = 0] = step.path;
-    from = Math.min(from, index);
-    to = Math.max(to, index + 1);
-  }
-  return isKnown ? { from: Math.min(from, to), to } : null;
-};
+const sourceOf = (block: ElementNode | null): string =>
+  block?.children.map((c) => (isTextNode(c) ? c.text : OBJECT)).join('') ?? '';
 
 export const readLive = (
   editor: Editor,
-  root: string = editor.state.root ?? 'main',
+  root?: string,
   target: Editor | Transaction = editor
 ): Live => {
-  const { docVersion, isProjected } = editor.state;
+  const rootKey = root ?? 'main';
+  const docVersion = editor.state.version;
   const { highlight, math, wikilink } = liveOptions(editor).syntax ?? {};
   const settings = String([highlight, math, wikilink, linkSchemes(editor)]);
   const roots = DOCUMENTS.get(editor) ?? new Map<string, Live>();
-  const known = roots.get(root);
+  const known = roots.get(rootKey);
   const live =
     known?.settings === settings ? known : createLive(editor, settings);
   const { nodes, version } = live;
   if (target === editor && version === docVersion) return live;
-  DOCUMENTS.set(editor, roots.set(root, live));
-  const count = blockCount(target, root);
-  const isNext = version >= 0 && version + 1 === docVersion && !isProjected;
-  const touched =
-    isNext && target === editor && nodes.length === count
-      ? touchedBlocks(editor.lastCommit(), root)
-      : null;
-  let { from, to } = touched ?? { from: 0, to: count };
-  const read = (index: number) => blockElementAt(target, index, root);
-  if (!touched) {
-    const least = Math.min(count, nodes.length);
-    const growth = count - nodes.length;
-    while (from < least && nodes[from] === read(from)) from += 1;
-    while (
-      to - growth > from &&
-      to > from &&
-      nodes[to - growth - 1] === read(to - 1)
-    ) {
-      to -= 1;
-    }
+  DOCUMENTS.set(editor, roots.set(rootKey, live));
+  const nextBlocks = allBlocks(target, root);
+  const count = nextBlocks.length;
+  let from = 0;
+  let to = count;
+  const least = Math.min(count, nodes.length);
+  const growth = count - nodes.length;
+  while (from < least && nodes[from] === nextBlocks[from]?.node) from += 1;
+  while (
+    to - growth > from &&
+    to > from &&
+    nodes[to - growth - 1] === nextBlocks[to - 1]?.node
+  ) {
+    to -= 1;
   }
-  const fresh: Block[] = [];
-  for (let index = from; index < to; index += 1) fresh.push(read(index));
+  const fresh: Array<ElementNode | null> = [];
+  for (let index = from; index < to; index += 1) {
+    fresh.push(nextBlocks[index]?.node ?? null);
+  }
   const end = to - (count - nodes.length);
   const others =
     fresh.length || end > from
@@ -172,40 +149,62 @@ export const readLive = (
       : [];
   if (fresh.length === end - from) {
     for (const [index, node] of fresh.entries()) nodes[from + index] = node;
-  } else live.nodes = nodes.slice(0, from).concat(fresh, nodes.slice(end));
+  } else {
+    live.nodes = nodes.slice(0, from).concat(fresh, nodes.slice(end));
+  }
+  live.blocks = [...nextBlocks];
   for (const index of others) live.stale.add(live.nodes[index] ?? null);
   live.version = target === editor ? docVersion : -1;
   return live;
 };
 
-const sizeOf = (child: Descendant): number =>
-  isTextNode(child) ? child.text.length : 1;
-const sourceOf = (block: Block): string =>
-  block?.children.map((c) => (isTextNode(c) ? c.text : OBJECT)).join('') ?? '';
+export const blockIndexAt = (blocks: readonly Block[], pos: number): number =>
+  blocks.findIndex((b) => pos >= b.start && pos <= b.end);
 
-export const childStart = (block: ElementNode, index: number): number => {
-  let at = 0;
-  for (const child of block.children.slice(0, index)) at += sizeOf(child);
-  return at;
+export const positionOf = (
+  state: EditorState,
+  block: Block,
+  at: Point
+): number => {
+  let docPos = block.start;
+  let srcPos = 0;
+  for (const child of block.node.children) {
+    const w = widthOf(state, child);
+    if (isTextNode(child)) {
+      if (at.pos <= docPos + w) return srcPos + Math.max(0, at.pos - docPos);
+      docPos += w;
+      srcPos += w;
+    } else {
+      if (at.pos < docPos + w) return srcPos;
+      docPos += w;
+      srcPos += 1;
+    }
+  }
+  return srcPos;
 };
 
-export const positionOf = (block: ElementNode, { offset, path }: Point) =>
-  childStart(block, path[1] ?? 0) + (path.length > 2 ? 0 : offset);
-
 export const pointAt = (
+  state: EditorState,
   block: Block,
-  index: number,
-  position: number
+  offset: number
 ): Point => {
-  let offset = position;
-  for (const [child, node] of block?.children.entries() ?? []) {
-    const size = sizeOf(node);
-    if (isTextNode(node) && offset <= size) {
-      return { offset, path: [index, child] };
+  let docPos = block.start;
+  let srcPos = 0;
+  for (const child of block.node.children) {
+    const w = widthOf(state, child);
+    if (isTextNode(child)) {
+      if (offset <= srcPos + w) {
+        return point(docPos + Math.max(0, offset - srcPos), block.root);
+      }
+      docPos += w;
+      srcPos += w;
+    } else {
+      if (offset < srcPos + 1) return point(docPos, block.root);
+      docPos += w;
+      srcPos += 1;
     }
-    offset -= size;
   }
-  return { offset: position, path: [index, 0] };
+  return point(block.end, block.root);
 };
 
 export const textOffset = (block: ElementNode, position: number): number => {
@@ -215,7 +214,7 @@ export const textOffset = (block: ElementNode, position: number): number => {
     const size = sizeOf(child);
     if (left <= size && isTextNode(child)) return offset + left;
     left -= size;
-    offset += nodeText(child).length;
+    offset += nodePlainText(child).length;
   }
   return offset;
 };
@@ -235,32 +234,31 @@ const isInCode = (text: string, at: number): boolean => {
   return open > 0;
 };
 
-/** Returns true when `point` (or the collapsed selection anchor) sits inside fenced code or an inline code span. */
-export function isLiveMarkdownCodeContext(
-  editor: Editor,
-  point?: Point
-): boolean {
-  const selection = point ? null : selectionGet(editor);
-  const caret =
-    selection?.kind === 'text' && rangeIsCollapsed(selection)
-      ? selection
-      : null;
-  const target = point ?? caret?.anchor;
-  const [index] = target?.path ?? [];
-  if (!target || index === undefined) return false;
-  const { doc, nodes } = readLive(editor, caret?.root);
+/** Returns true when `at` (or the collapsed selection anchor) sits inside fenced code or an inline code span. */
+export function isLiveMarkdownCodeContext(editor: Editor, at?: Point): boolean {
+  const selection = at ? null : selectionOf(editor);
+  const range = rangeOf(selection);
+  const caret = range && isCollapsed(range) ? range.anchor : null;
+  const target = at ?? caret;
+  if (!target) return false;
+  const { blocks, doc } = readLive(editor, target.root);
+  const index = blockIndexAt(blocks, target.pos);
+  if (index < 0) return false;
   const block: LiveBlock | undefined = doc.blocks[index];
-  const node = nodes[index];
-  if (!block || !node) return false;
-  const at = positionOf(node, target);
-  const row = block.rows.find(({ from, to }) => at >= from && at <= to);
+  const liveBlock = blocks[index];
+  if (!block || !liveBlock) return false;
+  const offset = positionOf(editor.state, liveBlock, target);
+  const row = block.rows.find(({ from, to }) => offset >= from && offset <= to);
   if (!row) return false;
   if (row.kind === 'code-block' || row.kind === 'code-fence') return true;
-  const from = Math.max(row.from, block.source.lastIndexOf(OBJECT, at - 1) + 1);
-  const next = block.source.indexOf(OBJECT, at);
+  const from = Math.max(
+    row.from,
+    block.source.lastIndexOf(OBJECT, offset - 1) + 1
+  );
+  const next = block.source.indexOf(OBJECT, offset);
   return isInCode(
     block.source.slice(from, next === -1 ? row.to : Math.min(row.to, next)),
-    at - from
+    offset - from
   );
 }
 
@@ -272,11 +270,12 @@ const LOCKED =
   new WeakSet<Editor>();
 export const hasExplicitMode = (editor: Editor): boolean =>
   EXPLICIT.has(editor);
+
 const viewStoreOf = (
   editor: Editor
 ): StateStore<LiveMarkdownViewState> | undefined =>
   hasPlugin(editor, LIVE_KEY)
-    ? getPluginViewStore<LiveMarkdownViewState>(editor, LIVE_KEY)
+    ? getPluginViewStore(editor, LIVE_REF)
     : undefined;
 
 const viewChain = (editor: Editor): Editor[] => {
@@ -317,14 +316,15 @@ export function liveMarkdownSetMode(
 }
 
 export const unlock = (editor: Editor): void => {
-  if (LOCKED.delete(editor) && !getEditorReadOnlyState(editor)) {
-    setEditorViewing(editor, false);
+  if (LOCKED.delete(editor)) {
+    editor.readOnly = false;
   }
 };
+
 const lock = (editor: Editor): void => {
-  if (getEditorViewingState(editor)) return;
+  if (editor.readOnly) return;
   LOCKED.add(editor);
-  setEditorViewing(editor, true);
+  editor.readOnly = true;
 };
 
 export const syncReadLock = (editor: Editor, mode: LiveMarkdownMode): void => {
@@ -334,7 +334,7 @@ export const syncReadLock = (editor: Editor, mode: LiveMarkdownMode): void => {
 };
 
 export const observeReadLock = (editor: Editor): (() => void) =>
-  subscribeEditorViewState(editor, () => {
+  editor.onConfigure(() => {
     if (liveMarkdownGetMode(editor) === 'read') lock(editor);
   });
 

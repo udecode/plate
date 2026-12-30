@@ -2,21 +2,29 @@
 
 import {
   BulletedListRules,
-  type Editor,
-  type ElementNode,
+  definePlugin,
+  inject,
   OrderedListRules,
   PLUGINS,
   TaskListRules,
-  listMarker,
-  provide,
-  slotFacet,
-  injectFacet,
+  wrapNode,
 } from 'platejs';
-import { definePlugin, ListPlugin } from 'platejs/react';
+import { ListPlugin, slotView } from 'platejs/react';
+import type * as React from 'react';
 
 import { BlockList } from '@/registry/components/editor/block-list';
 import { IndentKit } from '@/registry/components/editor/indent';
 import { ListMarkerContextMenu } from '@/registry/components/editor/list-marker-context-menu';
+
+const LIST_TARGETS = [
+  PLUGINS.heading,
+  PLUGINS.paragraph,
+  PLUGINS.blockquote,
+  PLUGINS.codeBlock,
+  PLUGINS.details,
+  PLUGINS.image,
+  PLUGINS.upload,
+] as const;
 
 export const ListKit = [
   ...IndentKit,
@@ -29,89 +37,43 @@ export const ListKit = [
       TaskListRules.markdown({ checked: false }),
       TaskListRules.markdown({ checked: true }),
     ],
-    targetPlugins: [
-      PLUGINS.heading,
-      PLUGINS.paragraph,
-      PLUGINS.blockquote,
-      PLUGINS.codeBlock,
-      PLUGINS.details,
-      PLUGINS.image,
-      PLUGINS.upload,
-    ],
+    targetPlugins: [...LIST_TARGETS],
   }),
-  provide(injectFacet, {
-    inject: {
-      isElement: true,
-      nodeProps: {
-        nodeKey: 'listType',
-        query: ({
-          nodeProps,
-        }: {
-          nodeProps: { readonly element?: ElementNode };
-        }) => {
-          const { element } = nodeProps;
-
-          return element?.listType === 'bulleted';
-        },
-        transformProps: ({
-          editor,
-          element,
-          props,
-        }: {
-          editor: Editor;
-          element?: ElementNode;
-          props: Readonly<Record<string, unknown>> & {
-            readonly style?: Readonly<Record<string, unknown>>;
-          };
-        }) => {
-          const marker = element ? listMarker(editor, element) : undefined;
-          const indent =
-            typeof element?.indent === 'number' && element.indent > 0
-              ? element.indent
-              : 0;
-
-          return {
-            ...props,
-            'data-list-marker': marker?.label,
-            role: 'listitem',
-            style: {
-              ...props.style,
-              ...(indent > 0 && {
-                '--editor-indent-start': `${indent * 24}px`,
-              }),
-              display: 'list-item',
-              listStyleType: marker?.cssStyle ?? element?.listStyle,
-            },
-          };
-        },
-      },
+  wrapNode(
+    (props) => {
+      const Wrapper = BlockList({
+        ...props,
+        children: props.children as React.ReactNode,
+      });
+      return Wrapper
+        ? (inner) =>
+            Wrapper({
+              ...inner,
+              children: inner.children as React.ReactNode,
+            })
+        : undefined;
     },
-    pluginKey: ListPlugin.key,
-    targetPlugins: [
-      PLUGINS.heading,
-      PLUGINS.paragraph,
-      PLUGINS.blockquote,
-      PLUGINS.codeBlock,
-      PLUGINS.details,
-      PLUGINS.image,
-      PLUGINS.upload,
-    ],
-  }),
-  provide(slotFacet, {
-    component: BlockList,
-    name: 'wrapNodeChildren',
-    pluginKey: ListPlugin.key,
-  }),
+    { key: 'list', targets: LIST_TARGETS }
+  ),
+  inject((node) => {
+    if (node.listType !== 'bulleted') return null;
+    const indent =
+      typeof node.indent === 'number' && node.indent > 0 ? node.indent : 0;
+
+    return {
+      attrs: { role: 'listitem' },
+      style: {
+        ...(indent > 0 && { '--editor-indent-start': `${indent * 24}px` }),
+        display: 'list-item',
+        listStyleType:
+          typeof node.listStyle === 'string' ? node.listStyle : undefined,
+      },
+    };
+  }, LIST_TARGETS),
   definePlugin({
     key: 'listMarkerMenuUi',
     build() {
-      return [
-        provide(slotFacet, {
-          component: ListMarkerContextMenu,
-          name: 'afterEditable',
-          pluginKey: 'listMarkerMenuUi',
-        }),
-      ];
+      return [slotView('afterEditable', ListMarkerContextMenu)];
     },
   }),
 ];

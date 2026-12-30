@@ -2,10 +2,10 @@ import {
   type Editor,
   type EditorState,
   type ElementNode,
-  type Path,
   isElementNode,
 } from '../../core';
 import { canonicalJson } from '../../internal/engine-kit';
+import type { IndexPath as Path } from './aiTree.internal';
 import { isPlainRecord } from './editorToolSchema.internal';
 
 const DEFAULT_MAX_RECORDS = 50;

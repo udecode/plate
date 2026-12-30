@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { Loader2Icon } from 'lucide-react';
-import { valueReplace } from 'platejs';
+import { hasEdits, rootsReplace } from 'platejs';
 import { EditorRoot, useCreateEditor, useDocumentStats } from 'platejs/react';
 import * as React from 'react';
 
@@ -45,12 +45,20 @@ export default function ControlledDemo() {
     ],
   });
 
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) setEdited(true);
+      }),
+    [editor]
+  );
+
   React.useEffect(() => {
     if (!loading) return undefined;
 
     const timer = setTimeout(() => {
       editor.update((tx) => {
-        valueReplace(tx, { children: publishedValue });
+        rootsReplace(tx, undefined, publishedValue);
       });
       setPublished(true);
       setEdited(false);
@@ -62,7 +70,7 @@ export default function ControlledDemo() {
 
   const reset = () => {
     editor.update((tx) => {
-      valueReplace(tx, { children: draftValue });
+      rootsReplace(tx, undefined, draftValue);
     });
     setPublished(false);
     setEdited(false);
@@ -70,7 +78,7 @@ export default function ControlledDemo() {
   };
 
   return (
-    <EditorRoot editor={editor} onValueChange={() => setEdited(true)}>
+    <EditorRoot editor={editor}>
       <EditorFrame className="h-[560px]">
         <div
           className="@container shrink-0 border-b bg-muted/30"

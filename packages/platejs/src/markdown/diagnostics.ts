@@ -1,4 +1,4 @@
-import { type Descendant, isElementNode } from '../core';
+import { isElementNode, type NodeJSON as Descendant } from '../core';
 import { partitionErrorFirstDiagnostics } from '../interchange/conversion-laws';
 import type {
   IrNode,

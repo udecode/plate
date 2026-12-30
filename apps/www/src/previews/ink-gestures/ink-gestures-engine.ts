@@ -1,32 +1,29 @@
 import {
+  type Block,
+  byId,
+  deleteRange,
   type Editor,
-  HistoryPlugin,
-  type Path,
-  type Point,
-  type Transaction,
-  isElementNode,
-  isTextNode,
-  pathEquals,
-  historySnapshot,
-  nodesById,
-  nodesSet,
-  nodesSplit,
-  textDelete,
-  textInsert,
-  undo,
+  elementOf,
   hasPlugin,
+  historyOf,
+  HistoryPlugin,
+  insertText,
+  type Point,
+  point,
+  setMark,
+  span,
+  split,
+  type Transaction,
 } from 'platejs';
-import { pointAtOffset } from 'platejs/ai/artifacts';
 import { authoredPropose } from 'platejs/authored';
-import { History } from 'platejs/history';
 import {
   type InkBox,
   type InkCopy,
   type InkLine,
   type InkMark,
   type InkSample,
-  inkRemove,
   inkMark,
+  inkRemove,
 } from 'platejs/labs/ink';
 
 export type InkGestureKind = 'circle' | 'scratch-out' | 'split';
@@ -564,44 +561,40 @@ export const suggestInlineEdits = (
       ];
 };
 
-export const offsetPoint = (
-  node: unknown,
-  blockPath: Path,
-  offset: number
-): Point | null => {
-  const pt = pointAtOffset(node, blockPath, offset);
-
-  return pt ? { offset: pt.offset, path: [...pt.path] } : null;
-};
+export const offsetPoint = (block: Block, offset: number): Point =>
+  point(Math.min(block.start + Math.max(0, offset), block.end), block.root);
 
 // Pop the transient ink stroke from undo history without leaving a redo entry
 // so one Cmd+Z undoes the resulting suggestion without reviving the stroke.
 export const consumeGestureMark = (editor: Editor, markId: string): void => {
   if (!inkMark(editor, markId)) return;
-  if (
-    hasPlugin(editor, HistoryPlugin) &&
-    historySnapshot(editor).undos.length > 0
-  ) {
-    const prevRedos = historySnapshot(editor).redos.length;
-
-    undo(editor);
-    if (historySnapshot(editor).redos.length > prevRedos) {
-      const snap = History.toJSON(editor);
-
-      History.restore(
-        editor,
-        History.fromJSON(editor, {
-          ...snap,
-          redos: snap.redos.slice(0, prevRedos),
+  const history = hasPlugin(editor, HistoryPlugin) ? historyOf(editor) : null;
+  if (history?.canUndo) {
+    const before = JSON.parse(history.save()) as {
+      redo: unknown[];
+      undo: unknown[];
+    };
+    history.undo();
+    const after = JSON.parse(history.save()) as {
+      redo: unknown[];
+      undo: unknown[];
+    };
+    if (after.redo.length > before.redo.length) {
+      history.restore(
+        JSON.stringify({
+          ...after,
+          redo: after.redo.slice(0, before.redo.length),
         })
       );
     }
   }
   if (inkMark(editor, markId)) {
-    editor.update((tx) => {
-      tx.history.skip();
-      inkRemove(tx, [markId]);
-    });
+    editor.update(
+      (tx) => {
+        inkRemove(tx, [markId]);
+      },
+      { save: false }
+    );
   }
 };
 
@@ -615,17 +608,20 @@ const proposeSpan = (
   if (markId) consumeGestureMark(editor, markId);
   let applied = false;
 
-  editor.update((tx) => {
-    const entry = nodesById(tx, target.blockId);
+  authoredPropose(
+    editor,
+    (tx) => {
+      const key = byId(tx, target.blockId);
+      const entry = key ? elementOf(tx, key) : null;
 
-    if (!entry || !isElementNode(entry.node)) return;
-    const anchor = offsetPoint(entry.node, entry.path, target.start);
-    const focus = offsetPoint(entry.node, entry.path, target.end);
+      if (!entry) return;
+      const anchor = offsetPoint(entry, target.start);
+      const focus = offsetPoint(entry, target.end);
 
-    if (!anchor || !focus) return;
-    authoredPropose(tx, { data: { reason } });
-    applied = apply(tx, anchor, focus) !== false;
-  });
+      applied = apply(tx, anchor, focus) !== false;
+    },
+    { data: { reason } }
+  );
 
   return applied;
 };
@@ -638,7 +634,8 @@ export const applyScratchOutGesture = (
     editor,
     match,
     'Scratched out with ink gesture',
-    (tx, anchor, focus) => textDelete(tx, { at: { anchor, focus } }),
+    (tx, anchor, focus) =>
+      deleteRange(tx, span(anchor.pos, focus.pos, anchor.root)),
     match.markId
   );
 
@@ -649,24 +646,19 @@ export const applySplitGesture = (
   consumeGestureMark(editor, match.markId);
   let applied = false;
 
-  editor.update((tx) => {
-    const entry = nodesById(tx, match.blockId);
-    const at =
-      entry && isElementNode(entry.node)
-        ? offsetPoint(entry.node, entry.path, match.offset)
-        : null;
+  authoredPropose(
+    editor,
+    (tx) => {
+      const key = byId(tx, match.blockId);
+      const entry = key ? elementOf(tx, key) : null;
 
-    if (!entry || !at) return;
-    authoredPropose(tx, {
-      data: { reason: 'Sliced with ink gesture' },
-    });
-    nodesSplit(tx, {
-      always: true,
-      at,
-      match: (_n: unknown, path: Path) => pathEquals(path, entry.path),
-    });
-    applied = true;
-  });
+      if (!entry) return;
+      const at = offsetPoint(entry, match.offset);
+      split(tx, {}, span(at.pos, at.pos, at.root));
+      applied = true;
+    },
+    { data: { reason: 'Sliced with ink gesture' } }
+  );
 
   return applied;
 };
@@ -678,15 +670,8 @@ export const applyCircleReplace = (
   reason: string
 ) =>
   proposeSpan(editor, target, reason, (tx, anchor, focus) => {
-    textDelete(tx, { at: { anchor, focus } });
-    const after = nodesById(tx, target.blockId);
-    const at =
-      after && isElementNode(after.node)
-        ? offsetPoint(after.node, after.path, target.start)
-        : null;
-
-    if (!at) return false;
-    textInsert(tx, replacement, { at });
+    deleteRange(tx, span(anchor.pos, focus.pos, anchor.root));
+    insertText(tx, replacement, span(anchor.pos, anchor.pos, anchor.root));
 
     return true;
   });
@@ -697,11 +682,7 @@ export const applyCircleBold = (editor: Editor, target: SpanTarget) =>
     target,
     'Bolded circled span with ink gesture',
     (tx, anchor, focus) =>
-      nodesSet(
-        tx,
-        { bold: true },
-        { at: { anchor, focus }, match: isTextNode, split: true }
-      )
+      setMark(tx, 'bold', true, span(anchor.pos, focus.pos, anchor.root))
   );
 
 export const applyCircleDelete = (editor: Editor, target: SpanTarget) =>
@@ -709,5 +690,6 @@ export const applyCircleDelete = (editor: Editor, target: SpanTarget) =>
     editor,
     target,
     'Deleted circled span with ink gesture',
-    (tx, anchor, focus) => textDelete(tx, { at: { anchor, focus } })
+    (tx, anchor, focus) =>
+      deleteRange(tx, span(anchor.pos, focus.pos, anchor.root))
   );

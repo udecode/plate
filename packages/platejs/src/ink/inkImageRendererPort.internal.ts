@@ -1,4 +1,4 @@
-import type { Editor, PortToken, Transaction } from '../core';
+import type { Editor, Transaction } from '../core';
 import type {
   InkCopy,
   InkDigitizedMeta,
@@ -37,14 +37,23 @@ export type InkImageRenderer = (
   options: InkImagesOptions
 ) => Promise<ReadonlyArray<InkPassageImages | null>>;
 
-export const INK_IMAGE_RENDERER_PORT: PortToken<InkImageRenderer> =
-  /*#__PURE__*/
-  Object.freeze({
-    description: 'ink.imageRenderer',
-    id:
-      /*#__PURE__*/
-      Symbol.for('platejs.port.ink.imageRenderer'),
-  });
+const inkImageRenderers = new WeakMap<Editor, InkImageRenderer>();
+
+export const registerInkImageRenderer = (
+  editor: Editor,
+  renderer: InkImageRenderer
+): (() => void) => {
+  inkImageRenderers.set(editor, renderer);
+  return () => {
+    if (inkImageRenderers.get(editor) === renderer) {
+      inkImageRenderers.delete(editor);
+    }
+  };
+};
+
+export const getInkImageRenderer = (
+  editor: Editor
+): InkImageRenderer | undefined => inkImageRenderers.get(editor);
 
 export interface InkAgentRuntime {
   readonly copy: (editor: Editor, id: string) => InkCopy | undefined;
@@ -71,12 +80,3 @@ export interface InkAgentRuntime {
   ) => void;
   readonly shownMarks: (editor: Editor) => readonly InkMark[];
 }
-
-export const INK_AGENT_PORT: PortToken<InkAgentRuntime> =
-  /*#__PURE__*/
-  Object.freeze({
-    description: 'ink.agentRuntime',
-    id:
-      /*#__PURE__*/
-      Symbol.for('platejs.port.ink.agentRuntime'),
-  });

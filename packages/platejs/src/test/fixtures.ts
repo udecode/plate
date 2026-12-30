@@ -1,17 +1,16 @@
-import type {
-  Descendant,
-  Editor,
-  ElementNode,
-  Range,
-  Selection,
-  TextNode,
-} from '../core';
-import { createEditor } from '../subpaths/root/editor';
 import {
-  type HyperscriptAttributes,
-  type HyperscriptCreators,
-  type HyperscriptEditorFixture,
-  type HyperscriptShorthands,
+  createEditor,
+  type Editor,
+  type EditorOptions,
+  type ElementNode,
+  type NodeJSON,
+  rangeOf,
+  select,
+  type Selection,
+  type TextNode,
+} from '../core';
+import { selectionRoot } from '../core/tree-selection';
+import {
   createAnchor,
   createCursor,
   createEditorFixture,
@@ -21,13 +20,17 @@ import {
   createHyperscript,
   createSelection,
   createText,
+  type HyperscriptAttributes,
+  type HyperscriptCreators,
+  type HyperscriptEditorFixture,
+  type HyperscriptShorthands,
+  type TestPath,
+  type TestPoint,
+  type TestRange,
+  type TestTextSelection,
 } from './hyperscript-core';
 
 export {
-  type HyperscriptAttributes,
-  type HyperscriptCreators,
-  type HyperscriptEditorFixture,
-  type HyperscriptShorthands,
   createAnchor,
   createCursor,
   createEditorFixture,
@@ -37,27 +40,35 @@ export {
   createHyperscript,
   createSelection,
   createText,
+  type HyperscriptAttributes,
+  type HyperscriptCreators,
+  type HyperscriptEditorFixture,
+  type HyperscriptShorthands,
+  type TestPath,
+  type TestPoint,
+  type TestRange,
+  type TestTextSelection,
 };
 
 /** Read-only inspection methods exposed on a browser test handle. */
 export interface BrowserHandleRead {
-  readonly getDOMSelection?: () => Range | null;
+  readonly getDOMSelection?: () => TestRange | null;
   readonly getHtml?: () => string;
   readonly getInputState?: () => unknown;
   readonly getKernelTrace?: () => readonly unknown[];
   readonly getLastCommit?: () => unknown;
   readonly getModelSelection?: () => Selection | null;
-  readonly getSelection?: () => Range | null;
+  readonly getSelection?: () => TestRange | null;
   readonly getText?: () => string;
   readonly getValue?: () => unknown;
 }
 
 /** Editor fixture object produced by test hyperscript helpers. */
 export interface TestEditorFixture {
-  readonly children: readonly Descendant[];
+  readonly children: readonly NodeJSON[];
   readonly destroy?: () => void;
   readonly editor?: Editor;
-  readonly selection?: Selection | Range | null;
+  readonly selection?: Selection | TestRange | TestTextSelection | null;
   readonly [key: string]: unknown;
 }
 
@@ -158,7 +169,7 @@ export function jsx(
   tagName: 'fragment',
   attributes?: object | null,
   ...children: unknown[]
-): Descendant[];
+): NodeJSON[];
 export function jsx(
   tagName: 'htext' | 'text',
   attributes?: object | null,
@@ -168,12 +179,12 @@ export function jsx(
   tagName: string,
   attributes?: object | null,
   ...children: unknown[]
-): any;
+): unknown;
 export function jsx(
   tagName: string,
   attributes?: object | null,
   ...children: unknown[]
-): any {
+): unknown {
   return plateHyperscript(
     tagName,
     (attributes ?? undefined) as Record<string, unknown> | undefined,
@@ -181,12 +192,47 @@ export function jsx(
   );
 }
 
+/** Converts a hyperscript path/offset selection into a Wave 2A editor selection. */
+export function resolveTestSelection(
+  editor: Editor,
+  raw: Selection | TestRange | TestTextSelection | null | undefined
+): Selection | null {
+  if (!raw) return null;
+  if ('kind' in raw && raw.kind !== 'text') return raw;
+  if ('range' in raw) return raw;
+  if ('anchor' in raw && 'focus' in raw) {
+    const { anchor: rawAnchor, focus: rawFocus } = raw;
+    const anchor = editor.state.doc.point(
+      rawAnchor.path,
+      rawAnchor.offset,
+      rawAnchor.root
+    );
+    const focus = editor.state.doc.point(
+      rawFocus.path,
+      rawFocus.offset,
+      rawFocus.root
+    );
+    if (!anchor || !focus) return null;
+    return { kind: 'text', range: { anchor, focus } };
+  }
+  return null;
+}
+
 /** Creates a headless Plate editor initialized from a hyperscript test fixture. */
-export const createEditorFromFixture = (fixture: TestEditorFixture): Editor =>
-  createEditor({
-    initialSelection: fixture.selection,
+export function createEditorFromFixture(
+  fixture: TestEditorFixture,
+  options?: Omit<EditorOptions, 'initialValue'>
+): Editor {
+  const editor = createEditor({
+    ...options,
     ...(fixture.children.length > 0 ? { initialValue: fixture.children } : {}),
   });
+  const sel = resolveTestSelection(editor, fixture.selection);
+  if (sel) {
+    editor.update((tx) => select(tx, sel), { save: false });
+  }
+  return editor;
+}
 
 /** Creates an in-memory DataTransfer stub for clipboard and drag tests. */
 export function createDataTransfer(
@@ -210,14 +256,43 @@ export function createDataTransfer(
   };
 }
 
-/** Extracts a normalized anchor-focus range from a test selection value. */
+/** Extracts a normalized path-based range from a Wave 2A or test selection. */
 export function projectTestSelectionRange(
-  range: Range | Selection | null | undefined,
-  _nodes?: readonly ElementNode[]
-): Range | null {
+  range: Selection | TestRange | TestTextSelection | null | undefined,
+  editorOrNodes?: Editor | readonly NodeJSON[]
+): TestRange | null {
   if (!range) return null;
-  if ('anchor' in range && 'focus' in range) {
+  if (
+    'anchor' in range &&
+    'focus' in range &&
+    typeof range.anchor === 'object' &&
+    typeof range.focus === 'object'
+  ) {
     return { anchor: range.anchor, focus: range.focus };
+  }
+  const span =
+    'kind' in range && !('anchor' in range && typeof range.anchor === 'object')
+      ? rangeOf(range as Selection)
+      : null;
+  if (span && editorOrNodes && !Array.isArray(editorOrNodes)) {
+    const { doc } = (editorOrNodes as Editor).state;
+    const a = doc.path(span.anchor);
+    const f = doc.path(span.focus);
+    const rangeRoot = selectionRoot(span);
+    if (a && f) {
+      return {
+        anchor: {
+          offset: a.offset,
+          path: a.path,
+          ...(rangeRoot !== undefined ? { root: rangeRoot } : {}),
+        },
+        focus: {
+          offset: f.offset,
+          path: f.path,
+          ...(rangeRoot !== undefined ? { root: rangeRoot } : {}),
+        },
+      };
+    }
   }
   return null;
 }

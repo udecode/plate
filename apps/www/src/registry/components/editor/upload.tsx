@@ -4,15 +4,13 @@ import { cn } from 'cn';
 import { createFilesClient } from 'files-sdk/client';
 import { AudioLines, FileUp, Film, ImageIcon, LinkIcon } from 'lucide-react';
 import {
-  focusEditor,
+  elementOf,
   hasPlugin,
-  indicateEditorDrag,
   isElementNode,
-  nodesGet,
-  nodesSet,
-  nodesUnset,
   pluginElementType,
+  setProps,
 } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import { useIsLocked } from 'platejs/lock/react';
 import {
   audioNormalizeUrl,
@@ -26,12 +24,11 @@ import {
 } from 'platejs/media';
 import {
   EditorElement,
-  useEditor,
-  useEditorReadOnly,
-  usePath,
-  usePluginStore,
   type EditorElementProps,
   nodeView,
+  useEditor,
+  useEditorReadOnly,
+  usePluginStore,
 } from 'platejs/react';
 import {
   uploadCancel,
@@ -39,6 +36,7 @@ import {
   uploadFitsAfter,
   type UploadKind,
   UploadPlugin,
+  type UploadPluginState,
   uploadRetry,
   uploadSubmit,
 } from 'platejs/upload';
@@ -195,19 +193,21 @@ const showUploadFailure = (failure: UploadFailure) => {
   }
 };
 
-export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
-  const { element } = props;
+export function UploadElement(props: EditorElementProps) {
+  const { element, nodeKey } = props;
   const kind = element.kind as UploadKind;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
-  const nodeKey = usePath((path) => editor.key(path));
-  if (!nodeKey) {
-    throw new Error('File upload element requires a live node key.');
-  }
   const locked = useIsLocked(nodeKey);
   const disabled = readOnly || locked;
-  const accept = usePluginStore(UploadPlugin, 'accept', kind);
-  const task = usePluginStore(UploadPlugin, 'task', nodeKey);
+  const accept = usePluginStore(
+    UploadPlugin,
+    (storeState) => (storeState as UploadPluginState).accept?.(kind) ?? null
+  );
+  const task = usePluginStore(UploadPlugin, (storeState) => {
+    const typed = storeState as UploadPluginState;
+    return typed.task?.(nodeKey) ?? typed.tasks[nodeKey];
+  });
   const state = React.useSyncExternalStore(
     React.useCallback(
       (listener) => task?.subscribe(listener) ?? (() => {}),
@@ -315,27 +315,23 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
       kind === 'file' ? deriveFileName(normalized.url) : undefined;
 
     editor.update((tx) => {
-      const entry = nodesGet(tx, nodeKey);
+      const entry = elementOf(tx, nodeKey);
 
       if (
         disabled ||
         !entry ||
-        !isElementNode(entry[0]) ||
-        entry[0].type !== element.type
+        !isElementNode(entry.node) ||
+        entry.node.type !== element.type
       ) {
         return;
       }
 
-      nodesSet(
-        tx,
-        {
-          ...normalized,
-          ...(fileName === undefined ? {} : { name: fileName }),
-          type: pluginElementType(editor, MEDIA_PLUGINS[kind]),
-        },
-        { at: nodeKey }
-      );
-      nodesUnset(tx, 'kind', { at: nodeKey });
+      setProps(tx, nodeKey, {
+        ...normalized,
+        ...(fileName === undefined ? {} : { name: fileName }),
+        kind: null,
+        type: pluginElementType(editor, MEDIA_PLUGINS[kind]),
+      });
     });
     closeEmbed(false);
     focusEditor(editor);
@@ -351,7 +347,6 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
     const claimFileDrag = (event: DragEvent) => {
       if (!carriesFiles(event.dataTransfer)) return false;
 
-      indicateEditorDrag(editor, null);
       // native-override: HTML5 file drags need preventDefault to accept the drop
       event.preventDefault();
       event.stopPropagation();
@@ -699,7 +694,6 @@ export const UploadKit = [
   }),
   nodeView({
     component: UploadElement,
-    hydrate: 'eager',
     type: UploadPlugin.key,
   }),
 ];

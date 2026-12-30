@@ -11,7 +11,14 @@ import {
   UserIcon,
   UsersIcon,
 } from 'lucide-react';
-import { hasPlugin, indexGet, nodesRemove, nodesSet, recordGet } from 'platejs';
+import {
+  contributionFacet,
+  facet,
+  hasPlugin,
+  recordGet,
+  removeNode,
+  setProps,
+} from 'platejs';
 import {
   AuthoredPlugin,
   authoredReviewOf,
@@ -29,8 +36,6 @@ import {
   nodeView,
   useEditorReadOnly,
   useEditorSelector,
-  usePath,
-  withReactExtensions,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -68,7 +73,7 @@ import {
   type LiveBlockStore,
   type LiveBlockStoreOptions,
 } from './live-block-store';
-import { documentWorkbookIndex } from './records-workbook';
+import { readDocumentWorkbook } from './records-workbook';
 
 export {
   applyLiveBlockSpecStreamLine,
@@ -134,50 +139,65 @@ const pillClass =
   'inline-flex h-6 items-center gap-1 rounded-full border bg-muted/60 px-2 text-[11px] font-medium text-muted-foreground';
 
 /** Interactive `liveBlock` element rendered from its sanitized spec. */
-export function LiveBlockElement(
-  props: EditorElementProps<typeof BaseLiveBlockPlugin>
-) {
-  const { editor, element } = props;
-  const path = usePath();
+export function LiveBlockElement(props: EditorElementProps) {
+  const { editor, element, nodeKey } = props;
   const readOnly = useEditorReadOnly();
-  const locked = useIsLocked(path);
-  const proposing = useEditorSelector(
-    (current) => {
-      if (!hasPlugin(current, AuthoredPlugin)) return false;
+  const locked = useIsLocked(nodeKey);
+  const proposing = useEditorSelector((current) => {
+    if (!hasPlugin(current, AuthoredPlugin)) return false;
 
-      const view = authoredView(current);
+    const view = authoredView(current);
 
-      return 'intent' in view && view.intent === 'propose';
-    },
-    { dependsOn: 'authored' }
-  );
+    return 'intent' in view && view.intent === 'propose';
+  }, {});
   const pending = useEditorSelector(
     (current) =>
       hasPlugin(current, AuthoredPlugin) &&
-      authoredReviewOf(current, element).marks.some(
-        (mark) => mark.kind === 'insert'
+      authoredReviewOf(current, nodeKey).some((change) =>
+        change.parts.some(
+          (part) => part.kind === 'insert' && part.node === nodeKey
+        )
       ),
-    { dependsOn: 'authored' }
+    {}
   );
 
-  const attrs = props.attributes as Record<string, unknown>;
-  const rawDiffKind = attrs['data-diff-change-kind'];
+  const attrs = props as unknown as Record<string, unknown>;
+  const diffMetaResolver = facet(editor, contributionFacet).find(
+    (entry) => entry.id === 'diff.blockMeta'
+  )?.value as
+    | ((
+        currentEditor: EditorElementProps['editor'],
+        currentElement: EditorElementProps['element'],
+        currentNodeKey: EditorElementProps['nodeKey']
+      ) => Readonly<{
+        diffChangeKind?: 'delete' | 'edit' | 'insert' | null;
+        diffChangeSummary?: string | null;
+        diffSide?: 'after' | 'before' | null;
+        inDiffView?: boolean;
+      }> | null)
+    | undefined;
+  const diffMeta = diffMetaResolver?.(editor, element, nodeKey) ?? null;
+  const rawDiffKind =
+    attrs['data-diff-change-kind'] ?? diffMeta?.diffChangeKind;
   const diffChangeKind =
     rawDiffKind === 'insert' ||
     rawDiffKind === 'delete' ||
     rawDiffKind === 'edit'
       ? rawDiffKind
       : null;
-  const rawDiffSummary = attrs['data-diff-change-summary'];
+  const rawDiffSummary =
+    attrs['data-diff-change-summary'] ?? diffMeta?.diffChangeSummary;
   const diffChangeSummary =
     typeof rawDiffSummary === 'string' && rawDiffSummary.length > 0
       ? rawDiffSummary
       : null;
-  const rawDiffSide = attrs['data-diff-side'];
+  const rawDiffSide = attrs['data-diff-side'] ?? diffMeta?.diffSide;
   const diffSide =
     rawDiffSide === 'before' || rawDiffSide === 'after' ? rawDiffSide : null;
   const inDiffView =
-    attrs['data-diff-view'] === 'true' || diffChangeKind !== null;
+    attrs['data-diff-view'] === 'true' ||
+    diffMeta?.inDiffView === true ||
+    diffChangeKind !== null;
 
   const blockId = typeof element.id === 'string' ? element.id : '';
   const stateMode = element.stateMode === 'local' ? 'local' : 'document';
@@ -193,18 +213,15 @@ export function LiveBlockElement(
       : liveBlockDocStateSet.name;
 
   // Accepted-preview shows the original document, so bindings read that view.
-  const authoredMode = useEditorSelector(
-    (current) => {
-      const view = hasPlugin(current, AuthoredPlugin)
-        ? authoredView(current)
-        : null;
+  const authoredMode = useEditorSelector((current) => {
+    const view = hasPlugin(current, AuthoredPlugin)
+      ? authoredView(current)
+      : null;
 
-      return view && 'preview' in view && view.preview === 'accepted'
-        ? 'original'
-        : 'accepted';
-    },
-    { dependsOn: 'authored' }
-  );
+    return view && 'preview' in view && view.preview === 'accepted'
+      ? 'original'
+      : 'accepted';
+  }, {});
   const bindings = React.useMemo(
     () => sanitizeExplainerBindings(element.bindings),
     [element.bindings]
@@ -216,14 +233,13 @@ export function LiveBlockElement(
   const liveRecord = useEditorSelector(
     (current) => recordGet(current, recordSet, blockId),
     {
-      dependsOn: { id: blockId, recordSet },
+      dependsOn: 'document',
     }
   );
   // Only bound blocks pay for the workbook: it changes on every table edit.
   const workbook = useEditorSelector(
-    (current) =>
-      bound ? indexGet(current, documentWorkbookIndex, authoredMode) : null,
-    { dependsOn: { index: documentWorkbookIndex, key: authoredMode } }
+    (current) => (bound ? readDocumentWorkbook(current, authoredMode) : null),
+    { dependsOn: 'document' }
   );
 
   const spec = React.useMemo(() => {
@@ -270,7 +286,10 @@ export function LiveBlockElement(
     }),
     [editor, inDiffView, mode, store]
   );
-  const title = spec?.title || element.title || 'Live block';
+  const title =
+    spec?.title ||
+    (typeof element.title === 'string' && element.title) ||
+    'Live block';
   const diffToneKey = diffChangeKind
     ? diffChangeKind === 'insert'
       ? 'insert'
@@ -298,7 +317,9 @@ export function LiveBlockElement(
   return (
     <EditorElement
       {...props}
-      attributes={{ ...props.attributes, 'data-diff-live-block': 'true' }}
+      data-diff-live-block="true"
+      data-editor-node="element"
+      data-editor-void="true"
       className="group/selected my-3 rounded-xl [--editor-block-radius:var(--radius-xl)]"
     >
       <div
@@ -381,14 +402,10 @@ export function LiveBlockElement(
                   variant="ghost"
                   onClick={() =>
                     editor.update((tx) =>
-                      nodesSet(
-                        tx,
-                        {
-                          stateMode:
-                            stateMode === 'document' ? 'local' : 'document',
-                        },
-                        { at: element }
-                      )
+                      setProps(tx, nodeKey, {
+                        stateMode:
+                          stateMode === 'document' ? 'local' : 'document',
+                      })
                     )
                   }
                 >
@@ -499,7 +516,7 @@ export function LiveBlockElement(
                       className="extend-touch-target flex min-h-9 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-destructive transition-colors hover:bg-accent md:min-h-0"
                       type="button"
                       onClick={() =>
-                        editor.update((tx) => nodesRemove(tx, { at: element }))
+                        editor.update((tx) => removeNode(tx, nodeKey))
                       }
                     >
                       <Trash2Icon className="size-3.5" />
@@ -573,12 +590,12 @@ export function LiveBlockElement(
 }
 
 /** React descriptor for `liveBlock`, rendered by `LiveBlockElement`. */
-export const LiveBlockPlugin = withReactExtensions(BaseLiveBlockPlugin, () => [
+export const LiveBlockPlugin = [
+  BaseLiveBlockPlugin,
   nodeView({
     component: LiveBlockElement,
-    hydrate: 'eager',
     type: BaseLiveBlockPlugin.key,
   }),
-]);
+];
 
 export const LiveBlockKit = [LiveBlockPlugin];

@@ -1,9 +1,12 @@
 'use client';
 
-import { CodeBlockRules, keymap } from 'platejs';
 import {
   CodeBlockPlugin,
+  CodeBlockRules,
   CodeHighlightPlugin,
+  keymap,
+} from 'platejs';
+import {
   EditorElement,
   type EditorElementProps,
   nodeView,
@@ -30,9 +33,7 @@ export function createLazyCodeBlockKit(
     }))
   );
 
-  function LazyCodeBlockElementShell(
-    props: EditorElementProps<typeof CodeBlockPlugin>
-  ) {
+  function LazyCodeBlockElementShell(props: EditorElementProps) {
     return (
       <React.Suspense
         fallback={
@@ -68,7 +69,6 @@ export function createLazyCodeBlockKit(
     }),
     nodeView({
       component: LazyCodeBlockElementShell,
-      hydrate: 'eager',
       type: CodeBlockPlugin.key,
     }),
     keymap(CodeBlockPlugin.key, { toggle: { keys: 'mod+alt+digit8' } }),

@@ -2,27 +2,20 @@
 
 import { cn } from 'cn';
 import {
-  createView,
-  type NodeKey,
-  rangeEnd,
-  rangeEquals,
-  rangeStart,
-  selectionRoot,
-  focusEditor as plateFocusEditor,
-  nodesBlock,
-  resolveDOMNode,
-  resolveDOMRange,
-  scrollEditorIntoView,
-  selectionGet,
+  blockOf,
+  ends,
   hasPlugin,
+  type NodeKey,
+  point,
+  type Point,
+  type Span,
 } from 'platejs';
 import {
   AuthoredPlugin,
   authoredChanges,
-  authoredGroups,
-  authoredChange,
-  authoredGroupOf,
-  authoredViewBlocks,
+  authoredRanges,
+  authoredReviewOf,
+  authoredSetView,
 } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import {
@@ -37,14 +30,19 @@ import {
 } from 'platejs/comments';
 import { useActiveCommentIds, usePendingComment } from 'platejs/comments/react';
 import {
-  type EditableSiblingProps,
+  focusEditor as plateFocusEditor,
+  getEditableElement,
+  mountedOf,
+  mountsOf,
+  resolveDOMNode,
+  scrollEditorIntoView,
+} from 'platejs/dom';
+import {
+  type Editor,
+  type SlotProps,
   useEditableClip,
   useEditor,
-  useEditorRootAreas,
-  useEditorRootElement,
   useEditorSelector,
-  useIsomorphicLayoutEffect,
-  useModelEditor,
 } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -84,7 +82,6 @@ import {
   NO_IDS,
   PendingCommentFocusGuardProvider,
   readAuthoredViewMode,
-  resolveBlockPath,
   sameCommentAnchor,
   sameGroups,
   suggestionItemOf,
@@ -109,6 +106,63 @@ import {
 } from '@/registry/components/editor/toolbar-overlay';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+const rangeStart = (range: Span): Point => {
+  const { from, root } = ends(range);
+  return point(from, root);
+};
+
+const rangeEnd = (range: Span): Point => {
+  const { root, to } = ends(range);
+  return point(to, root);
+};
+
+const rangeEquals = (a: Span | null, b: Span | null): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.anchor.pos === b.anchor.pos &&
+    a.anchor.root === b.anchor.root &&
+    a.focus.pos === b.focus.pos &&
+    a.focus.root === b.focus.root);
+
+const resolveSuggestionDOMRange = (
+  editable: HTMLElement | null,
+  suggestionId: string
+): Range | null => {
+  if (!editable) return null;
+  const escaped =
+    typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(suggestionId)
+      : suggestionId.replaceAll('"', '\\"');
+  const el = editable.querySelector<HTMLElement>(
+    `[data-suggestion="${escaped}"]`
+  );
+  if (!el) return null;
+  const domRange = el.ownerDocument.createRange();
+  domRange.selectNodeContents(el);
+  return domRange;
+};
+
+const resolveDOMRange = (editor: Editor, range: Span): Range | null => {
+  const mounted = mountedOf(editor, { root: ends(range).root });
+  if (!mounted) return null;
+  const start = mounted.view.toDOM(rangeStart(range));
+  const end = mounted.view.toDOM(rangeEnd(range));
+  if (!start || !end) return null;
+  const doc = mounted.host.ownerDocument;
+  const domRange = doc.createRange();
+  try {
+    domRange.setStart(start[0], start[1]);
+    domRange.setEnd(end[0], end[1]);
+    return domRange;
+  } catch {
+    return null;
+  }
+};
+
 const DISCUSSION_MARGIN_STYLE = buildDiscussionMarginStyle(
   'data-discussion-margin-active',
   '[data-discussion-popover]'
@@ -129,7 +183,7 @@ const NO_MARGIN = { margin: false, reserve: false };
  * editors.
  */
 const useMarginAnchor = (
-  editableRef: EditableSiblingProps['editableRef'],
+  editableRef: React.RefObject<HTMLElement | null>,
   { allowReserve, enabled }: { allowReserve: boolean; enabled: boolean }
 ) => {
   const [state, setState] = React.useState<{
@@ -672,32 +726,22 @@ function DiscussionCard({
 
 function DiscussionPopover({
   activeSuggestionId,
+  editableHost,
   editableRef,
+  isPrimaryForRoot,
   setActiveSuggestionId,
   snapshot,
-}: EditableSiblingProps & {
+}: {
   activeSuggestionId: string | null;
+  editableHost: HTMLDivElement | null;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  isPrimaryForRoot: boolean;
   setActiveSuggestionId?: (id: string | null) => void;
   snapshot: DiscussionSnapshot;
 }) {
   const editor = useEditor();
-  const model = useModelEditor();
-  const { isPrimaryForRoot, nestedView } = useEditorRootAreas(editor);
-  const viewRoot = useEditorSelector((current) => current.state.root, {
-    dependsOn: 'readOnly',
-  });
-  const presentationView = React.useMemo(
-    () =>
-      viewRoot === undefined ? editor : createView(editor, { readOnly: true }),
-    [editor, viewRoot]
-  );
-  const rootElement = useEditorRootElement(editor);
-  const [editableElement, setEditableElement] =
-    React.useState<HTMLElement | null>(null);
-  useIsomorphicLayoutEffect(() => {
-    const { current } = editableRef;
-    if (current !== editableElement) setEditableElement(current);
-  });
+  const presentationView = editor;
+  const editableElement = editableHost ?? getEditableElement(editor);
   const store = useDiscussionStore();
   const threadIndex = useDiscussionThreadIndex();
   const popoverRef = React.useRef<HTMLDivElement>(null);
@@ -772,12 +816,9 @@ function DiscussionPopover({
             attachment.locations.length === 0 &&
             attachment.activeChangeId !== null
           ) {
-            const activeChange = authoredChange(
-              current,
-              attachment.activeChangeId
-            );
+            const ranges = authoredRanges(current, attachment.activeChangeId);
             if (
-              activeChange?.ranges.some(
+              ranges.some(
                 (range) =>
                   threadIndex.areaBlockIndexOf(rangeStart(range)) !== undefined
               )
@@ -809,24 +850,29 @@ function DiscussionPopover({
         return NO_GROUPS;
       }
       const activeGroup = activeSuggestionId
-        ? authoredGroupOf(current, activeSuggestionId)
+        ? (authoredChanges(current).find((c) => c.id === activeSuggestionId) ??
+          null)
         : null;
 
       if (activeGroup) {
-        const range = authoredChanges(current, {
-          group: activeGroup.id,
-          limit: 1,
-        }).items[0]?.ranges[0];
+        const range =
+          authoredRanges(current, activeGroup.id)[0] ??
+          activeGroup.parts[0]?.base;
+        const rawRoot = editableRef.current?.dataset.editorRoot;
+        const areaRoot = rawRoot && rawRoot !== 'main' ? rawRoot : undefined;
 
         if (
           !range ||
-          threadIndex.areaBlockIndexOf(rangeStart(range)) !== undefined
+          threadIndex.areaBlockIndexOf(rangeStart(range)) !== undefined ||
+          ends(range).root === areaRoot
         ) {
           return [activeGroup];
         }
       }
 
-      const commentGroup = changeId ? authoredGroupOf(current, changeId) : null;
+      const commentGroup = changeId
+        ? (authoredChanges(current).find((c) => c.id === changeId) ?? null)
+        : null;
 
       return commentGroup ? [commentGroup] : NO_GROUPS;
     },
@@ -839,10 +885,10 @@ function DiscussionPopover({
   const activeSuggestionRange = useEditorSelector(
     (current) =>
       activeGroupId
-        ? (authoredChanges(current, {
-            group: activeGroupId,
-            limit: 1,
-          }).items[0]?.ranges[0] ?? null)
+        ? (authoredRanges(current, activeGroupId)[0] ??
+          authoredChanges(current).find((c) => c.id === activeGroupId)?.parts[0]
+            ?.base ??
+          null)
         : null,
     {
       dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
@@ -855,12 +901,7 @@ function DiscussionPopover({
         return NO_GROUPS;
       }
 
-      const targetPath = resolveBlockPath(current, targetKey);
-
-      return authoredGroups(current, {
-        anchored: true,
-        at: targetPath ?? targetKey,
-      });
+      return authoredReviewOf(current, targetKey);
     },
     {
       dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES,
@@ -958,8 +999,9 @@ function DiscussionPopover({
       }
 
       const range = hasPlugin(presentationView, AuthoredPlugin)
-        ? authoredChanges(presentationView, { group: item.id, limit: 1 })
-            .items[0]?.ranges[0]
+        ? (authoredRanges(presentationView, item.id)[0] ??
+          authoredChanges(presentationView).find((c) => c.id === item.id)
+            ?.parts[0]?.base)
         : undefined;
 
       return range ? rangeStart(range) : null;
@@ -1069,9 +1111,7 @@ function DiscussionPopover({
     visibleActiveItems.length > 0
       ? visibleActiveItems
       : visibleTargetItems.slice(0, visibleCount);
-  const view = useEditorSelector(readAuthoredViewMode, {
-    dependsOn: 'authored',
-  });
+  const view = useEditorSelector(readAuthoredViewMode, {});
   const preview = view?.startsWith('preview:') ?? false;
   // A suggestion's ranges are places of the stored document, so a preview
   // anchors on the block whose trigger was pressed last, and only while that
@@ -1090,14 +1130,12 @@ function DiscussionPopover({
       if (!hasPlugin(current, AuthoredPlugin)) return null;
 
       const openId = changeId
-        ? authoredGroupOf(current, changeId)?.id
+        ? authoredChanges(current).find((c) => c.id === changeId)?.id
         : activeGroupId;
 
       if (!openId) return null;
 
-      return authoredViewBlocks(current, { groupId: openId }).some(
-        (block) => block.key === key
-      )
+      return authoredReviewOf(current, key).some((c) => c.id === openId)
         ? key
         : null;
     },
@@ -1124,24 +1162,14 @@ function DiscussionPopover({
         (Boolean(submitHandoff?.keepMargin) && activeHandoffThreadId !== null),
       enabled:
         !commentsPanel.open &&
-        ((anchorRange !== null && rangeStart(anchorRange).root === viewRoot) ||
-          Boolean(target?.anchor)),
+        (anchorRange !== null || Boolean(target?.anchor)),
     }
   );
   const focusEditor = React.useCallback(() => {
-    const selection = selectionGet(model);
-    const root = selection ? selectionRoot(selection) : undefined;
-
-    if (!selection || root === editor.state.root) {
-      if (!plateFocusEditor(editor, { preventScroll: true })) {
-        editableRef.current?.focus({ preventScroll: true });
-      }
-    } else {
-      plateFocusEditor(
-        (root ? nestedView(root) : null) ?? createView(editor, { root })
-      );
+    if (!plateFocusEditor(editor)) {
+      editableRef.current?.focus({ preventScroll: true });
     }
-  }, [editableRef, editor, model, nestedView]);
+  }, [editableRef, editor]);
   // Resolving or removing a thread unmounts the control that held focus.
   const restoreFocusAfterThreadAction = React.useCallback(() => {
     requestAnimationFrame(() => {
@@ -1159,9 +1187,12 @@ function DiscussionPopover({
     (current) => {
       if (!anchorRange) return null;
 
-      const index = threadIndex.areaBlockIndexOf(rangeStart(anchorRange));
+      for (const id of activeCommentIds) {
+        const mapped = threadIndex.threadBlocks.get(id)?.[0];
+        if (mapped) return mapped;
+      }
 
-      return index === undefined ? null : current.key([index]);
+      return blockOf(current, rangeStart(anchorRange))?.key ?? null;
     },
     { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
   );
@@ -1169,9 +1200,7 @@ function DiscussionPopover({
     (current) => {
       if (!anchorRange) return null;
 
-      const index = threadIndex.areaBlockIndexOf(rangeEnd(anchorRange));
-
-      return index === undefined ? null : current.key([index]);
+      return blockOf(current, rangeEnd(anchorRange))?.key ?? null;
     },
     { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
   );
@@ -1249,45 +1278,50 @@ function DiscussionPopover({
     }
 
     const range = anchorRange;
+    const anchorSuggestionId = activeGroupId ?? changeId ?? null;
 
     if (!range) {
-      if (!anchorBlockKey) return null;
+      if (anchorBlockKey) {
+        return () => {
+          const block = resolveDOMNode(editor, anchorBlockKey);
 
-      return () => {
-        const block = resolveDOMNode(editor, anchorBlockKey);
-
-        return block ? [block.getBoundingClientRect()] : [];
-      };
+          return block ? [block.getBoundingClientRect()] : [];
+        };
+      }
+      if (anchorSuggestionId && !preview) {
+        return () => {
+          const domRange = resolveSuggestionDOMRange(
+            editableRef.current,
+            anchorSuggestionId
+          );
+          if (domRange) {
+            const rects = Array.from(domRange.getClientRects()).filter(
+              ({ height, width }) => height > 0 || width > 0
+            );
+            if (rects.length > 0) return rects;
+            return [domRange.getBoundingClientRect()];
+          }
+          return editableRef.current
+            ? [editableRef.current.getBoundingClientRect()]
+            : [];
+        };
+      }
+      return null;
     }
 
-    const { root } = rangeStart(range);
-    const fallbackView =
-      root === viewRoot ? editor : createView(editor, { readOnly: true, root });
-
     const measureRange = () => {
-      const rangeView =
-        root === viewRoot
-          ? editor
-          : ((root ? nestedView(root) : null) ?? fallbackView);
-      const startBlock = nodesBlock(rangeView, {
-        at: rangeStart(range),
-      });
-      const endBlock = nodesBlock(rangeView, {
-        at: rangeEnd(range),
-      });
+      const startBlock = blockOf(editor, rangeStart(range));
+      const endBlock = blockOf(editor, rangeEnd(range));
 
       if (
         startBlock &&
         endBlock &&
-        startBlock[0] === endBlock[0] &&
-        (rangeView.state.schema.isVoid(startBlock[0]) ||
-          rangeView.state.schema.isObject(startBlock[0]))
+        startBlock.key === endBlock.key &&
+        editor.state.schema.nodes[startBlock.node.type]?.void === true
       ) {
         const blockEl =
-          resolveDOMNode(rangeView, startBlock[0]) ??
-          (root === viewRoot && anchorBlockKey
-            ? resolveDOMNode(editor, anchorBlockKey)
-            : null);
+          resolveDOMNode(editor, startBlock.key) ??
+          (anchorBlockKey ? resolveDOMNode(editor, anchorBlockKey) : null);
         const blockRect = blockEl?.getBoundingClientRect();
 
         if (blockRect && (blockRect.height > 0 || blockRect.width > 0)) {
@@ -1295,7 +1329,13 @@ function DiscussionPopover({
         }
       }
 
-      const domRange = resolveDOMRange(rangeView, range);
+      const domRange =
+        range.anchor.pos === range.focus.pos && anchorSuggestionId
+          ? (resolveSuggestionDOMRange(
+              editableRef.current,
+              anchorSuggestionId
+            ) ?? resolveDOMRange(editor, range))
+          : resolveDOMRange(editor, range);
       const lines = domRange
         ? Array.from(domRange.getClientRects()).filter(
             ({ height, width }) => height > 0 || width > 0
@@ -1314,14 +1354,12 @@ function DiscussionPopover({
         if (marginAnchor) return paintedRects;
 
         return clearEnclosingBlock(paintedRects, domRange, {
-          endFallback:
-            root === viewRoot && anchorRangeEndKey
-              ? resolveDOMNode(editor, anchorRangeEndKey)
-              : null,
-          startFallback:
-            root === viewRoot && anchorBlockKey
-              ? resolveDOMNode(editor, anchorBlockKey)
-              : null,
+          endFallback: anchorRangeEndKey
+            ? resolveDOMNode(editor, anchorRangeEndKey)
+            : null,
+          startFallback: anchorBlockKey
+            ? resolveDOMNode(editor, anchorBlockKey)
+            : null,
         });
       }
 
@@ -1341,18 +1379,19 @@ function DiscussionPopover({
     // accurately before Floating UI applies `alignOffset`.
     return () => projectToMargin(measureRange());
   }, [
+    activeGroupId,
     anchorBlockKey,
     anchorRange,
     anchorRangeEndKey,
+    changeId,
     clip,
     editableRef,
     editor,
     marginAnchor,
-    nestedView,
+    preview,
     store,
     targetBlockKey,
     targetElement,
-    viewRoot,
   ]);
   const autoFocusThreadId =
     !effectivePending &&
@@ -1414,16 +1453,7 @@ function DiscussionPopover({
 
     if (anchorRange) {
       const start = rangeStart(anchorRange);
-      const rangeView =
-        start.root === viewRoot
-          ? editor
-          : ((start.root ? nestedView(start.root) : null) ??
-            createView(editor, { readOnly: true, root: start.root }));
-
-      scrollEditorIntoView(rangeView, start, {
-        block: 'nearest',
-        scrollMode: 'if-needed',
-      });
+      void scrollEditorIntoView(editor, start);
       return;
     }
 
@@ -1434,14 +1464,7 @@ function DiscussionPopover({
         block.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }
     }
-  }, [
-    anchorBlockKey,
-    anchorRange,
-    autoFocusThreadId,
-    editor,
-    nestedView,
-    viewRoot,
-  ]);
+  }, [anchorBlockKey, anchorRange, autoFocusThreadId, editor]);
 
   React.useEffect(() => {
     const targetThreadId = submitHandoff?.focusPending
@@ -1578,6 +1601,82 @@ function DiscussionPopover({
     mode: 'all',
   });
 
+  // Activate comments and suggestions on pointerdown so Safari tap sequences
+  // (where a stray click fires on the common ancestor before the next press)
+  // keep the discussion open and switch directly to the tapped annotation.
+  React.useEffect(() => {
+    if (!isPrimaryForRoot || commentsPanel.open || !editableElement) {
+      return undefined;
+    }
+
+    const doc = editableElement.ownerDocument;
+    const ownerWindow = doc.defaultView;
+    const ElementCtor = ownerWindow?.Element ?? Element;
+    const NodeCtor = ownerWindow?.Node ?? Node;
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const eventTarget = event.target;
+      if (
+        !(eventTarget instanceof NodeCtor) ||
+        !editableElement.contains(eventTarget)
+      ) {
+        return;
+      }
+      const el =
+        eventTarget instanceof ElementCtor
+          ? eventTarget
+          : eventTarget.parentElement;
+      if (!el || isInsideNestedCommentBoundary(el, editableElement)) return;
+
+      const commentEl =
+        el.closest('[data-comment-id]') ??
+        (el.tagName === 'A' ? el.querySelector('[data-comment-id]') : null);
+      if (commentEl && editableElement.contains(commentEl)) {
+        const ids = collectCommentIds(commentEl, editableElement).filter((id) =>
+          Boolean(commentsGetThread(presentationView, id))
+        );
+        if (ids.length > 0) {
+          commentsSetActive(presentationView, ids);
+          if (!suppressSuggestions) setActiveSuggestionId?.(null);
+          return;
+        }
+      }
+
+      if (suggestions && !suppressSuggestions) {
+        const suggestionEl = el.closest('[data-suggestion]');
+        if (suggestionEl && editableElement.contains(suggestionEl)) {
+          const groupId = suggestionEl
+            .getAttribute('data-suggestion')
+            ?.split(' ')[0];
+          if (
+            groupId &&
+            authoredChanges(editor).some((c) => c.id === groupId)
+          ) {
+            if (commentsActiveIds(presentationView).length > 0) {
+              commentsSetActive(presentationView, []);
+            }
+            setActiveSuggestionId?.(groupId);
+          }
+        }
+      }
+    };
+
+    editableElement.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      editableElement.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [
+    commentsPanel.open,
+    editableElement,
+    editor,
+    isPrimaryForRoot,
+    presentationView,
+    setActiveSuggestionId,
+    suggestions,
+    suppressSuggestions,
+  ]);
+
   // On narrow touch viewports, tapping a commented or suggested span inside
   // contentEditable would focus the editor and pop up KeyboardToolbar (and the
   // soft keyboard) before click opens DiscussionSheet. Intercept clean taps on
@@ -1635,14 +1734,17 @@ function DiscussionPopover({
       }
 
       if (suggestions && !suppressSuggestions) {
-        const suggestionEl = el.closest('[data-editor-authored-groups]');
+        const suggestionEl = el.closest('[data-suggestion]');
 
         if (suggestionEl && editableElement.contains(suggestionEl)) {
           const groupId = suggestionEl
-            .getAttribute('data-editor-authored-groups')
+            .getAttribute('data-suggestion')
             ?.split(' ')[0];
 
-          if (groupId && authoredGroupOf(editor, groupId)) {
+          if (
+            groupId &&
+            authoredChanges(editor).some((c) => c.id === groupId)
+          ) {
             return { groupId, kind: 'suggestion' };
           }
         }
@@ -1869,7 +1971,9 @@ function DiscussionPopover({
 
                     const activeGroupStillPending =
                       activeSuggestionId !== null &&
-                      Boolean(authoredGroupOf(editor, activeSuggestionId));
+                      authoredChanges(editor).some(
+                        (c) => c.id === activeSuggestionId
+                      );
 
                     if (!activeGroupStillPending) {
                       setActiveSuggestionId?.(null);
@@ -1980,9 +2084,7 @@ function DiscussionPopover({
         </style>
       )}
       <FloatingPopover
-        insideElement={
-          editorDecidesOpen ? (rootElement ?? editableElement) : null
-        }
+        insideElement={editorDecidesOpen ? editableElement : null}
         isInside={isBlockTrigger}
         modal={false}
         open={open}
@@ -2051,15 +2153,32 @@ function DiscussionPopover({
 }
 
 function SuggestionDiscussion({
+  editableHost,
   editableRef,
+  isPrimaryForRoot,
   snapshot,
-}: EditableSiblingProps & { snapshot: DiscussionSnapshot }) {
-  const { activeId, setActiveId } = useActiveAuthored();
+}: {
+  editableHost: HTMLDivElement | null;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  isPrimaryForRoot: boolean;
+  snapshot: DiscussionSnapshot;
+}) {
+  const editor = useEditor();
+  const activeChange = useActiveAuthored();
+  const activeId = activeChange?.id ?? null;
+  const setActiveId = React.useCallback(
+    (nextId: string | null) => {
+      authoredSetView(editor, { activeId: nextId });
+    },
+    [editor]
+  );
 
   return (
     <DiscussionPopover
       activeSuggestionId={activeId}
+      editableHost={editableHost}
       editableRef={editableRef}
+      isPrimaryForRoot={isPrimaryForRoot}
       setActiveSuggestionId={setActiveId}
       snapshot={snapshot}
     />
@@ -2067,19 +2186,66 @@ function SuggestionDiscussion({
 }
 
 function CommentDiscussion({
+  editableHost,
   editableRef,
+  isPrimaryForRoot,
   snapshot,
-}: EditableSiblingProps & { snapshot: DiscussionSnapshot }) {
+}: {
+  editableHost: HTMLDivElement | null;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  isPrimaryForRoot: boolean;
+  snapshot: DiscussionSnapshot;
+}) {
   return (
     <DiscussionPopover
       activeSuggestionId={null}
+      editableHost={editableHost}
       editableRef={editableRef}
+      isPrimaryForRoot={isPrimaryForRoot}
       snapshot={snapshot}
     />
   );
 }
 
-export function Discussion({ editableRef }: EditableSiblingProps) {
+export function Discussion({ mounted }: SlotProps) {
+  const editor = useEditor();
+  const isNested = Boolean(
+    mounted?.host.parentElement?.closest('[data-editor="true"]')
+  );
+  const editableHost =
+    typeof HTMLDivElement !== 'undefined' &&
+    mounted?.host instanceof HTMLDivElement
+      ? mounted.host
+      : null;
+  const editableRef = React.useMemo(
+    () => ({
+      current: editableHost,
+    }),
+    [editableHost]
+  );
+  if (isNested) return null;
+
+  return (
+    <DiscussionArea
+      editableHost={editableHost}
+      editableRef={editableRef}
+      editor={editor}
+      mounted={mounted}
+    />
+  );
+}
+
+function DiscussionArea({
+  editableHost,
+  editableRef,
+  editor,
+  mounted,
+}: {
+  editableHost: HTMLDivElement | null;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  editor: Editor;
+  mounted: SlotProps['mounted'];
+}) {
   const store = useDiscussionStore();
   const snapshot = React.useSyncExternalStore(
     store.subscribe,
@@ -2087,11 +2253,32 @@ export function Discussion({ editableRef }: EditableSiblingProps) {
     store.getSnapshot
   );
   const suggestionsInstalled = React.useContext(SuggestionsInstalledContext);
+  const isPrimaryForRoot = React.useMemo(() => {
+    if (!mounted) return true;
+    const targetRoot = mounted.root ?? 'main';
+    const matching = [...mountsOf(editor)].filter(
+      (m) =>
+        m.scope === mounted.scope &&
+        (m.root ?? 'main') === targetRoot &&
+        !m.host.parentElement?.closest('[data-editor="true"]')
+    );
+    return matching.length === 0 || matching[0] === mounted;
+  }, [editor, mounted]);
 
   const contentNode = suggestionsInstalled ? (
-    <SuggestionDiscussion editableRef={editableRef} snapshot={snapshot} />
+    <SuggestionDiscussion
+      editableHost={editableHost}
+      editableRef={editableRef}
+      isPrimaryForRoot={isPrimaryForRoot}
+      snapshot={snapshot}
+    />
   ) : (
-    <CommentDiscussion editableRef={editableRef} snapshot={snapshot} />
+    <CommentDiscussion
+      editableHost={editableHost}
+      editableRef={editableRef}
+      isPrimaryForRoot={isPrimaryForRoot}
+      snapshot={snapshot}
+    />
   );
 
   return (

@@ -107,7 +107,8 @@ export default function NonPrintingDemo() {
       ...BasicNodesKit,
       PageFlowPlugin,
       SectionBreakPlugin,
-      NonPrintingKit[0].configure({ initialState: { defaultEnabled: true } }),
+      NonPrintingKit[0].configure({ defaultEnabled: true }),
+      NonPrintingKit[1],
     ],
   });
 

@@ -1,31 +1,32 @@
 import {
+  authoredAccept,
   authoredChange,
-  authoredChanges,
-  authoredDecide,
   authoredPropose,
+  authoredReject,
   authoredWithdraw,
 } from '../../../authored';
 import {
-  AuthoredPolicyPort,
-  type Descendant,
+  type Block,
+  byId,
+  deleteRange,
   type Editor,
-  type ElementNode,
-  getNodeAtDoc,
+  elementOf,
   hasPlugin,
+  insertText,
   isElementNode,
   isTextNode,
-  nodesById,
-  type Path,
-  type Point,
-  selectionRoot,
-  type TextNode,
-  textDeleteAt,
-  textInsertAt,
+  type NodeJSON,
+  span,
+  type Transaction,
 } from '../../../core';
 import { hasNonWritableAt } from '../aiDraftRuntime.internal';
 import { diffTokenSequences } from '../aiOutputLanding.internal';
 import {
-  type AiAuthoredPortLike,
+  blockAtPath,
+  collectTextLeavesWithPositions,
+  type IndexPath as Path,
+} from '../aiTree.internal';
+import {
   isEditorReadOnly,
   projectBlocksForTarget,
   resolveProjectedBlockEntry,
@@ -95,7 +96,7 @@ export type FinalizeAIToolActivitiesOptions = Readonly<{
 
 const DEFAULT_DIFF_MAX_TOKENS = 400;
 
-function extractInlinePlainText(nodes: readonly Descendant[]): string {
+function extractInlinePlainText(nodes: readonly NodeJSON[]): string {
   let out = '';
   for (const node of nodes) {
     if (isTextNode(node)) {
@@ -108,7 +109,7 @@ function extractInlinePlainText(nodes: readonly Descendant[]): string {
 }
 
 function collectBlockPlainLines(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   lines: string[]
 ): void {
   let inlineBuffer = '';
@@ -141,7 +142,7 @@ function collectBlockPlainLines(
  * with newlines so words across adjacent blocks never fuse together.
  */
 export function extractAIPlainText(
-  input: string | readonly Descendant[]
+  input: string | readonly NodeJSON[]
 ): string {
   if (typeof input === 'string') return input;
   const lines: string[] = [];
@@ -156,8 +157,8 @@ function tokenizeAIDiffText(text: string): string[] {
 
 /** Computes a bounded word-and-whitespace-preserving diff between before and after AI draft values. */
 export function computeAIDraftDiff(
-  before: string | readonly Descendant[],
-  after: string | readonly Descendant[],
+  before: string | readonly NodeJSON[],
+  after: string | readonly NodeJSON[],
   options?: ComputeAIDraftDiffOptions
 ): AIDiffResult {
   const beforeStr = extractAIPlainText(before);
@@ -213,7 +214,7 @@ export function computeAIDraftDiff(
   });
 }
 
-/** Accepts or rejects a tracked authored change group by ID. */
+/** Accepts or rejects a tracked authored change by ID. */
 export function decideChange(
   editor: Editor,
   changeId: string,
@@ -222,25 +223,18 @@ export function decideChange(
   if (!changeId || isEditorReadOnly(editor) || !hasPlugin(editor, 'authored')) {
     return false;
   }
-  const groupChanges = authoredChanges(editor, { group: changeId }).items;
-  const singleChange =
-    groupChanges.length === 0 ? authoredChange(editor, changeId) : null;
-  const changes =
-    groupChanges.length > 0 ? groupChanges : singleChange ? [singleChange] : [];
-  if (changes.length === 0) return false;
-  for (const change of changes) {
-    for (const range of change.ranges) {
-      const rangeRoot = selectionRoot(range);
-      if (
-        hasNonWritableAt(editor, range.anchor.path, { root: rangeRoot }) ||
-        hasNonWritableAt(editor, range.focus.path, { root: rangeRoot })
-      ) {
-        return false;
-      }
+  const change = authoredChange(editor, changeId);
+  if (!change || change.state !== 'pending') return false;
+  for (const part of change.parts) {
+    if (hasNonWritableAt(editor, part.base)) {
+      return false;
     }
   }
-  const res = authoredDecide(editor, { action: decision, changes });
-  return res?.status === 'applied' && !authoredChange(editor, changeId);
+  const res =
+    decision === 'accept'
+      ? authoredAccept(editor, change)
+      : authoredReject(editor, change);
+  return res.status === 'committed';
 }
 
 interface ProposalDiffHunk {
@@ -273,9 +267,9 @@ function spansToProposalHunks(
     openIns = '';
   };
   for (let index = 0; index < spans.length; index += 1) {
-    const span = spans[index];
-    const text = typeof span.text === 'string' ? span.text : '';
-    if (span.kind === 'equal' || span.kind === 'keep') {
+    const s = spans[index];
+    const text = typeof s.text === 'string' ? s.text : '';
+    if (s.kind === 'equal' || s.kind === 'keep') {
       const next = spans[index + 1];
       if (
         openStart !== null &&
@@ -291,7 +285,7 @@ function spansToProposalHunks(
       }
       flush();
       cursor += text.length;
-    } else if (span.kind === 'delete' || span.kind === 'remove') {
+    } else if (s.kind === 'delete' || s.kind === 'remove') {
       if (openStart === null) openStart = cursor;
       openDel += text;
       cursor += text.length;
@@ -304,51 +298,6 @@ function spansToProposalHunks(
   return hunks;
 }
 
-interface IndexedLeaf {
-  readonly end: number;
-  readonly node: TextNode;
-  readonly path: Path;
-  readonly start: number;
-}
-
-function collectBlockTextLeaves(
-  block: ElementNode,
-  blockPath: Path
-): IndexedLeaf[] {
-  const leaves: IndexedLeaf[] = [];
-  let offset = 0;
-  const walk = (nodes: readonly Descendant[], prefix: Path): void => {
-    for (let i = 0; i < nodes.length; i += 1) {
-      const node = nodes[i];
-      const path = [...prefix, i];
-      if (isTextNode(node)) {
-        const start = offset;
-        offset += node.text.length;
-        leaves.push({ end: offset, node, path, start });
-      } else if (isElementNode(node)) {
-        walk(node.children, path);
-      }
-    }
-  };
-  walk(block.children, blockPath);
-  return leaves;
-}
-
-function resolveOffsetPoint(
-  leaves: readonly IndexedLeaf[],
-  targetOffset: number
-): Point | null {
-  const last = leaves.at(-1);
-  if (!last) return null;
-  const clamped = Math.max(0, Math.min(targetOffset, last.end));
-  for (const leaf of leaves) {
-    if (clamped >= leaf.start && clamped <= leaf.end) {
-      return { offset: clamped - leaf.start, path: leaf.path };
-    }
-  }
-  return { offset: last.end - last.start, path: last.path };
-}
-
 /** Writes or updates a tracked artifact proposal's span hunks on a block. */
 export function writeProposal(
   editor: Editor,
@@ -357,156 +306,99 @@ export function writeProposal(
   if (isEditorReadOnly(editor)) return false;
   if (!hasPlugin(editor, 'authored')) return false;
 
-  const resolveTargetInEditor = (): Readonly<{
-    node: ElementNode;
-    path: Path;
-    root: string | undefined;
+  const resolveInitialTarget = (): Readonly<{
+    block: Block;
+    path: Path | null;
   }> | null => {
-    const byId = nodesById(editor, options.blockId);
-    if (byId && isElementNode(byId.node)) {
-      return { node: byId.node, path: byId.path, root: byId.root };
+    const key = byId(editor, options.blockId);
+    if (key) {
+      const blk = elementOf(editor, key);
+      if (blk) return { block: blk, path: null };
     }
     const { entries } = projectBlocksForTarget(editor);
     const entry = resolveProjectedBlockEntry(entries, options.blockId);
-    if (entry && entry.readIndex >= 0 && isElementNode(entry.projectedNode)) {
-      return {
-        node: entry.projectedNode,
-        path: [entry.readIndex],
-        root: undefined,
-      };
+    if (entry && entry.readIndex >= 0) {
+      const path: Path = [entry.readIndex];
+      const blk = blockAtPath(editor, path);
+      if (blk) return { block: blk, path };
     }
     return null;
   };
 
-  const initialTarget = resolveTargetInEditor();
+  const initialTarget = resolveInitialTarget();
   if (!initialTarget) return false;
-  if (
-    hasNonWritableAt(editor, initialTarget.path, { root: initialTarget.root })
-  ) {
+  if (hasNonWritableAt(editor, initialTarget.block.key)) {
     return false;
   }
 
-  const priorChanges = (() => {
-    const group = authoredChanges(editor, {
-      group: options.changeId,
-    }).items;
-    if (group.length > 0) return group;
-    const single = authoredChange(editor, options.changeId);
-    return single ? [single] : [];
-  })();
+  const prior = authoredChange(editor, options.changeId);
   const hunks = spansToProposalHunks(options.spans);
-  if (hunks.length === 0 && priorChanges.length === 0) return false;
+  if (hunks.length === 0 && !prior) return false;
 
-  const port = editor.getPort(AuthoredPolicyPort) as
-    | (AiAuthoredPortLike & {
-        readonly withAuthor?: <T>(authorId: string, fn: () => T) => T;
-      })
-    | undefined;
-  const resolveTargetInTx = (
-    tx: Parameters<Parameters<Editor['tx']>[0]>[0]
-  ): Readonly<{
-    node: ElementNode;
-    path: Path;
-    root: string | undefined;
-  }> | null => {
-    const byId = nodesById(tx, options.blockId);
-    if (byId && isElementNode(byId.node)) {
-      return { node: byId.node, path: byId.path, root: byId.root };
+  if (prior && prior.state === 'pending') {
+    const withdrew = authoredWithdraw(editor, prior.id);
+    if (!withdrew.ok) return false;
+  }
+  if (hunks.length === 0) return true;
+
+  const resolveTargetInTx = (tx: Transaction): Block | null => {
+    const key = byId(tx, options.blockId);
+    if (key) {
+      const blk = elementOf(tx, key);
+      if (blk) return blk;
     }
-    const live = getNodeAtDoc(
-      tx.getValue(),
-      initialTarget.path,
-      initialTarget.root
-    );
-    if (live && isElementNode(live)) {
-      const liveId =
-        typeof live.id === 'string' && live.id.length > 0
-          ? live.id
-          : `block-${initialTarget.path[0] ?? 0}`;
-      if (liveId === options.blockId) {
-        return {
-          node: live,
-          path: initialTarget.path,
-          root: initialTarget.root,
-        };
-      }
+    if (initialTarget.path) {
+      return blockAtPath(tx, initialTarget.path, initialTarget.block.root);
     }
-    return null;
+    return elementOf(tx, initialTarget.block.key);
   };
 
-  const runWrite = () =>
-    editor.tx(
-      (tx) => {
-        if (priorChanges.length > 0) {
-          authoredWithdraw(tx, priorChanges);
-        }
-        if (hunks.length === 0) return;
-        authoredPropose(tx, {
-          changeId: options.changeId,
-          ...(options.reason ? { data: { reason: options.reason } } : {}),
-        });
-        for (let hi = hunks.length - 1; hi >= 0; hi -= 1) {
-          const hunk = hunks[hi];
-          const liveTarget = resolveTargetInTx(tx);
-          if (!liveTarget) break;
-          const {
-            node: liveBlock,
-            path: targetPath,
-            root: targetRoot,
-          } = liveTarget;
-          if (hunk.end > hunk.start) {
-            const leaves = collectBlockTextLeaves(liveBlock, targetPath);
-            for (let li = leaves.length - 1; li >= 0; li -= 1) {
-              const leaf = leaves[li];
-              if (leaf.end <= hunk.start || leaf.start >= hunk.end) continue;
-              const localStart = Math.max(hunk.start, leaf.start) - leaf.start;
-              const localEnd = Math.min(hunk.end, leaf.end) - leaf.start;
-              if (localEnd > localStart) {
-                textDeleteAt(
-                  tx,
-                  { offset: localStart, path: leaf.path },
-                  localEnd - localStart,
-                  targetRoot
-                );
-              }
+  const res = authoredPropose(
+    editor,
+    (tx) => {
+      for (let hi = hunks.length - 1; hi >= 0; hi -= 1) {
+        const hunk = hunks[hi];
+        const liveBlock = resolveTargetInTx(tx);
+        if (!liveBlock) break;
+        const leaves = collectTextLeavesWithPositions(tx.state, liveBlock);
+        const resolvePos = (offset: number): number => {
+          const last = leaves.at(-1);
+          if (!last) return liveBlock.start;
+          const clamped = Math.max(0, Math.min(offset, last.end));
+          for (const leaf of leaves) {
+            if (clamped >= leaf.start && clamped <= leaf.end) {
+              return leaf.pos + (clamped - leaf.start);
             }
           }
-          if (hunk.insertText.length > 0) {
-            const afterTarget = resolveTargetInTx(tx);
-            if (!afterTarget) break;
-            const afterLeaves = collectBlockTextLeaves(
-              afterTarget.node,
-              afterTarget.path
-            );
-            const preferredLeaf = afterLeaves.find(
-              (l) =>
-                l.start === hunk.start &&
-                l.end === hunk.start &&
-                Object.keys(l.node).some(
-                  (k) => k !== 'text' && k !== 'authored'
-                )
-            );
-            const pt = preferredLeaf
-              ? { offset: 0, path: preferredLeaf.path }
-              : resolveOffsetPoint(afterLeaves, hunk.start);
-            if (pt) {
-              textInsertAt(tx, pt, hunk.insertText, afterTarget.root);
-            }
-          }
+          return last.pos + (last.end - last.start);
+        };
+        const fromPos = resolvePos(hunk.start);
+        const toPos = hunk.end > hunk.start ? resolvePos(hunk.end) : fromPos;
+        if (hunk.insertText.length > 0 && toPos > fromPos) {
+          insertText(tx, hunk.insertText, span(fromPos, toPos, liveBlock.root));
+        } else if (toPos > fromPos) {
+          deleteRange(tx, span(fromPos, toPos, liveBlock.root));
+        } else if (hunk.insertText.length > 0) {
+          insertText(
+            tx,
+            hunk.insertText,
+            span(fromPos, fromPos, liveBlock.root)
+          );
         }
-      },
-      {
-        merge: false,
-        origin: 'ai:proposal',
-        save: false,
-        userId: options.agentId,
       }
-    );
+    },
+    {
+      data: {
+        authorId: options.agentId,
+        ...(options.reason ? { reason: options.reason } : {}),
+      },
+      id: options.changeId,
+      merge: false,
+      save: false,
+    }
+  );
 
-  const committed = port?.withAuthor
-    ? port.withAuthor(options.agentId, runWrite)
-    : runWrite();
-  return committed !== null;
+  return res.status === 'committed';
 }
 
 const TRAILING_ELLIPSIS_RE = /\s*(?:\.{3}|…)\s*$/u;

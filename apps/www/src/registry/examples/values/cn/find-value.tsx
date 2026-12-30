@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const findValue: Value = (
+export const findValue: readonly NodeJSON[] = (
   <fragment>
     <hp>
       这是一段可以搜索的可编辑文本。查找结果使用临时高亮，不会把标记写入文档。

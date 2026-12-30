@@ -1,9 +1,4 @@
-import {
-  type Descendant,
-  getPlainText,
-  isElementNode,
-  sameValue,
-} from '../core';
+import { isElementNode, type NodeJSON } from '../core';
 import { trimDiff } from '../core/word-diff';
 import {
   buildModifiedBlockEffects,
@@ -29,9 +24,11 @@ import {
   type ComparisonSnapshot,
   type ComparisonSpan,
   createAbortError,
+  getPlainText,
   hashKey,
   nodeIdOf,
   readRootNodes,
+  sameValue,
   schemaIdentityOf,
   toComparisonDocument,
 } from './diff-types';
@@ -41,8 +38,8 @@ function normalizeWhitespace(text: string): string {
 }
 
 function matchesSplitOrJoin(
-  whole: Descendant,
-  parts: readonly Descendant[]
+  whole: NodeJSON,
+  parts: readonly NodeJSON[]
 ): boolean {
   if (parts.length < 2) return false;
   const wholeText = getPlainText([whole]);
@@ -55,7 +52,7 @@ function matchesSplitOrJoin(
   );
 }
 
-function isNonEmptyBlock(node: Descendant): boolean {
+function isNonEmptyBlock(node: NodeJSON): boolean {
   if (getPlainText([node]).trim().length > 0) return true;
   return (
     isElementNode(node) && Object.keys(extractElementProps(node)).length > 0
@@ -64,7 +61,7 @@ function isNonEmptyBlock(node: Descendant): boolean {
 
 const SIMILARITY_WORD = /[\p{L}\p{M}\p{N}]+/gu;
 
-function normalizedBlockWords(node: Descendant): string[] {
+function normalizedBlockWords(node: NodeJSON): string[] {
   return (
     getPlainText([node])
       .normalize('NFC')
@@ -73,7 +70,7 @@ function normalizedBlockWords(node: Descendant): string[] {
   );
 }
 
-function blockTextSimilarity(a: Descendant, b: Descendant): number {
+function blockTextSimilarity(a: NodeJSON, b: NodeJSON): number {
   const wordsA = normalizedBlockWords(a);
   const wordsB = normalizedBlockWords(b);
   if (wordsA.length === 0 || wordsB.length === 0) return 0;
@@ -94,7 +91,7 @@ function blockTextSimilarity(a: Descendant, b: Descendant): number {
 
 interface IndexedNode {
   readonly index: number;
-  readonly node: Descendant;
+  readonly node: NodeJSON;
 }
 
 interface BlockRegion {
@@ -105,7 +102,7 @@ interface BlockRegion {
   readonly match?: 'id' | 'position';
 }
 
-function uniqueIds(nodes: readonly Descendant[], start: number, end: number) {
+function uniqueIds(nodes: readonly NodeJSON[], start: number, end: number) {
   const ids = new Map<string, number>();
   for (let i = start; i < end; i++) {
     const id = nodeIdOf(nodes[i]);
@@ -115,9 +112,9 @@ function uniqueIds(nodes: readonly Descendant[], start: number, end: number) {
 }
 
 export function buildBlockDiffSteps(
-  before: readonly Descendant[],
-  after: readonly Descendant[],
-  equal: (a: Descendant, b: Descendant) => boolean,
+  before: readonly NodeJSON[],
+  after: readonly NodeJSON[],
+  equal: (a: NodeJSON, b: NodeJSON) => boolean,
   matchIds = false
 ) {
   const { start, m, n } = trimDiff(before, after, equal);
@@ -219,9 +216,9 @@ interface PendingRootChange {
 
 function analyzeRootDiff(
   root: string | null,
-  beforeNodes: readonly Descendant[],
-  afterNodes: readonly Descendant[],
-  equal: (a: Descendant, b: Descendant) => boolean,
+  beforeNodes: readonly NodeJSON[],
+  afterNodes: readonly NodeJSON[],
+  equal: (a: NodeJSON, b: NodeJSON) => boolean,
   authoritativeIds: boolean
 ): {
   readonly matchedPairs: Array<readonly [number, number]>;
@@ -623,9 +620,9 @@ function analyzeRootDiff(
 }
 
 /** Computes a structured comparison between before and after document inputs. */
-export function compare<
-  V extends readonly Descendant[] = readonly Descendant[],
->(input: CompareInput<V>): Promise<Comparison<V>> {
+export function compare<V extends readonly NodeJSON[] = readonly NodeJSON[]>(
+  input: CompareInput<V>
+): Promise<Comparison<V>> {
   if (input.signal?.aborted) {
     return Promise.reject(createAbortError('Comparison aborted'));
   }

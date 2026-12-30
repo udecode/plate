@@ -2,12 +2,7 @@ import type {
   EditorSchemaContractContentProgram,
   EditorSchemaContractElement,
 } from '../compiler';
-import type {
-  Descendant,
-  EditorJsonValue,
-  ElementNode,
-  TextNode,
-} from '../core';
+import type { ElementNode, Json, NodeJSON, TextNode } from '../core';
 import {
   type ContractProperty,
   type GenerationState,
@@ -22,7 +17,7 @@ export type InlineElementGenerator = (
   type: string,
   depth: number,
   state: GenerationState,
-  seedProperties: Readonly<Record<string, EditorJsonValue>> | undefined,
+  seedProperties: Readonly<Record<string, Json>> | undefined,
   inheritedGridColumns: number | undefined
 ) => ElementNode | null;
 
@@ -60,7 +55,7 @@ export const generateTextChildren = (
   program: EditorSchemaContractContentProgram,
   depth: number,
   state: GenerationState
-): Descendant[] => {
+): NodeJSON[] => {
   const inlineTypes = program.allowedElementTypes.filter((type) => {
     const child = elementsByType.get(type);
 

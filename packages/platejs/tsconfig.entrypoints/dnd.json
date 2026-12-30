@@ -27,7 +27,7 @@
       "path": "./dom.json"
     },
     {
-      "path": "./html.json"
+      "path": "./lock.json"
     }
   ]
 }

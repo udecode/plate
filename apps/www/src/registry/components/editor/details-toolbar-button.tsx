@@ -2,16 +2,18 @@
 
 import { ListCollapseIcon } from 'lucide-react';
 import {
+  type Block,
+  blocksIn,
   DetailsPlugin,
   detailsToggle,
-  focusEditor,
+  elementOf,
+  findAbove,
   hasPlugin,
-  isElementNode,
-  nodesAbove,
-  nodesBlocks,
   pluginElementType,
-  selectionNodeEntries,
+  point,
+  selectionOf,
 } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import { useEditor, useEditorReadOnly, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
@@ -28,33 +30,43 @@ export function DetailsToolbarButton(
         return { disabled: true, pressed: false };
       }
 
-      const selectedNodes = selectionNodeEntries(innerEditor);
+      const selection = selectionOf(innerEditor);
+      const selectedNodes =
+        selection?.kind === 'node'
+          ? selection.keys
+              .map((key) => elementOf(innerEditor, key))
+              .filter((entry): entry is Block => entry !== null)
+          : [];
       const targetBlocks =
         selectedNodes.length > 0
           ? selectedNodes.filter(
-              ([node]) =>
-                isElementNode(node) && innerEditor.state.schema.isBlock(node)
+              (block) =>
+                innerEditor.state.schema.nodes[block.node.type]?.inline !== true
             )
-          : nodesBlocks(innerEditor);
+          : blocksIn(innerEditor);
       const detailsType = pluginElementType(innerEditor, DetailsPlugin);
       const isActive =
         targetBlocks.length > 0 &&
         targetBlocks.every(
-          ([node]) =>
-            node.type === detailsType ||
-            !!nodesAbove(innerEditor, {
-              at: innerEditor.key(node),
-              type: DetailsPlugin,
-            })
+          (block) =>
+            block.node.type === detailsType ||
+            !!findAbove(
+              innerEditor,
+              (n) => n.type === detailsType,
+              point(block.start, block.root)
+            )
         );
 
       const hasInvalidNodeSelection =
         selectedNodes.length > 0 &&
         !isActive &&
         (selectedNodes.some(
-          ([node]) => !innerEditor.state.schema.isBlockContent(node)
+          (block) =>
+            innerEditor.state.schema.nodes[block.node.type]?.inline === true
         ) ||
-          !innerEditor.can((tx) => detailsToggle(tx)));
+          !innerEditor.can((tx) => {
+            if (!detailsToggle(tx)) tx.refuse('details-toggle');
+          }));
 
       return {
         disabled: hasInvalidNodeSelection,
@@ -75,7 +87,7 @@ export function DetailsToolbarButton(
       pressed={pressed}
       tooltip="Details"
       onClick={() => {
-        if (editor.state.readOnly) return;
+        if (editor.readOnly) return;
 
         detailsToggle(editor);
         focusEditor(editor);

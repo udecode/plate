@@ -17,10 +17,110 @@ export type ApprovalDocumentInput = Readonly<{
   roots?: Readonly<Record<string, readonly unknown[]>>;
 }>;
 
+/** Pending suggestion shape (structurally compatible with `AuthoredChange`) for live governance checks. */
+export type ApprovalPendingChange = Readonly<{
+  author: string;
+  parts: ReadonlyArray<{
+    readonly base: {
+      readonly anchor: { readonly pos: number; readonly root?: string };
+      readonly focus: { readonly pos: number; readonly root?: string };
+    };
+  }>;
+}>;
+
+const rootBlocksOf = (doc: ApprovalDocumentInput, root: string) =>
+  root === 'main'
+    ? doc.children
+    : doc.roots && Object.hasOwn(doc.roots, root)
+      ? (doc.roots[root] ?? [])
+      : [];
+
+const approxNodeWidth = (node: unknown): number => {
+  if (!isRecord(node)) return 0;
+  if (typeof node.text === 'string') return node.text.length;
+  return Array.isArray(node.children)
+    ? 2 + node.children.reduce<number>((s, c) => s + approxNodeWidth(c), 0)
+    : 1;
+};
+
+const addAuthor = (
+  m: Map<string, Set<string>>,
+  k: string,
+  a: string | null
+) => {
+  const set = m.get(k) ?? new Set<string>();
+  if (!m.has(k)) m.set(k, set);
+  if (a) set.add(a);
+};
+
+export function collectExternalPendingChanges(
+  doc: ApprovalDocumentInput,
+  pendingChanges?: readonly ApprovalPendingChange[]
+) {
+  const allProposers = new Set<string>();
+  const byRootBlock = new Map<string, Set<string>>();
+  const byRootWhole = new Map<string, Set<string>>();
+  const spanCache = new Map<string, ReadonlyArray<[number, number]>>();
+  const mark = (r: string, from: number, to: number, a: string | null) => {
+    addAuthor(byRootWhole, r, a);
+    let spans = spanCache.get(r);
+    if (!spans) {
+      let cur = 0;
+      spans = rootBlocksOf(doc, r).map((n) => {
+        const at = cur;
+        cur += approxNodeWidth(n);
+        return [at, cur] as [number, number];
+      });
+      spanCache.set(r, spans);
+    }
+    spans.forEach(([at, end], i) => {
+      if (to >= at && from <= end) addAuthor(byRootBlock, `${r}\0${i}`, a);
+    });
+  };
+  const rootOf = (pt: { readonly root?: string }) => pt.root;
+  for (const ch of pendingChanges ?? []) {
+    const a = ch.author.trim() || null;
+    if (a) allProposers.add(a);
+    for (const { base } of ch.parts) {
+      const r = rootOf(base.anchor) ?? rootOf(base.focus) ?? 'main';
+      mark(
+        r,
+        Math.min(base.anchor.pos, base.focus.pos),
+        Math.max(base.anchor.pos, base.focus.pos),
+        a
+      );
+    }
+  }
+  const raw = isRecord(doc.records) ? doc.records['review-proposals'] : null;
+  if (isRecord(raw)) {
+    for (const e of Object.values(raw)) {
+      if (!isRecord(e) || !Array.isArray(e.ops)) continue;
+      const a = readAuthorField(e);
+      if (a) allProposers.add(a);
+      for (const op of e.ops) {
+        if (!isRecord(op)) continue;
+        const r = typeof op.root === 'string' && op.root ? op.root : 'main';
+        const from =
+          typeof op.from === 'number'
+            ? op.from
+            : typeof op.at === 'number'
+              ? op.at
+              : null;
+        const to = typeof op.to === 'number' ? op.to : from;
+        if (from !== null && to !== null) mark(r, from, to, a);
+        else addAuthor(byRootWhole, r, a);
+      }
+    }
+  }
+  return { allProposers, byRootBlock, byRootWhole };
+}
+
 /** Optional customization hooks controlling how headings are detected when partitioning a document into approval sections. */
 export type SectionExtractOptions = Readonly<{
   /** Optional custom heading level extractor (`1..6` or `null`). */
   getHeadingLevel?: (block: Readonly<Record<string, unknown>>) => number | null;
+  /** Optional live pending suggestions (e.g. `authoredChanges(editor)`). */
+  pendingChanges?: readonly ApprovalPendingChange[];
   /** Optional target root name (`'main'` default). */
   root?: string;
 }>;
@@ -501,13 +601,12 @@ export function extractDocumentSectionsWithDiagnostics(
   document: ApprovalDocumentInput,
   options?: SectionExtractOptions
 ): SectionExtractionResult {
+  const externalPending = collectExternalPendingChanges(
+    document,
+    options?.pendingChanges
+  );
   const rootName = options?.root ?? 'main';
-  const blocks =
-    rootName === 'main'
-      ? document.children
-      : document.roots && Object.hasOwn(document.roots, rootName)
-        ? (document.roots[rootName] ?? [])
-        : [];
+  const blocks = rootBlocksOf(document, rootName);
   const getLevel = options?.getHeadingLevel ?? defaultGetHeadingLevel;
   const decidedKeys = collectDecidedAuthoredKeys(document.records);
 
@@ -575,6 +674,13 @@ export function extractDocumentSectionsWithDiagnostics(
 
     const proposers = new Set<string>();
     let hasPending = scanSubtreeAuthored(sliceBlocks, decidedKeys, proposers);
+    for (const bi of blockIndices) {
+      const ext = externalPending.byRootBlock.get(`${rootName}\0${bi}`);
+      if (ext) {
+        hasPending = true;
+        for (const author of ext) proposers.add(author);
+      }
+    }
     for (const cr of childRootNames) {
       const crNodes =
         document.roots && Object.hasOwn(document.roots, cr)
@@ -585,6 +691,11 @@ export function extractDocumentSectionsWithDiagnostics(
         scanSubtreeAuthored(crNodes, decidedKeys, proposers)
       ) {
         hasPending = true;
+      }
+      const extRoot = externalPending.byRootWhole.get(cr);
+      if (extRoot) {
+        hasPending = true;
+        for (const author of extRoot) proposers.add(author);
       }
     }
 
@@ -751,12 +862,7 @@ export async function computeSectionContentSha256(
   document: ApprovalDocumentInput,
   options?: ApprovalContentHashOptions
 ): Promise<string> {
-  const rootBlocks =
-    section.root === 'main'
-      ? document.children
-      : document.roots && Object.hasOwn(document.roots, section.root)
-        ? (document.roots[section.root] ?? [])
-        : [];
+  const rootBlocks = rootBlocksOf(document, section.root);
   const slice = rootBlocks.slice(section.startIndex, section.endIndex);
   const strippedBlocks = slice.map((block) =>
     stripEphemeralGovernanceProps(block, options)

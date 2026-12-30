@@ -1,4 +1,4 @@
-import { TextAlignPlugin } from 'platejs/react';
+import { TextAlignPlugin } from 'platejs';
 
 import { alignConfig } from './align-config';
 

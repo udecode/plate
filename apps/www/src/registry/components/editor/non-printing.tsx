@@ -1,14 +1,9 @@
 'use client';
 
 import { PilcrowIcon } from 'lucide-react';
-import { pluginShortcuts, provide } from 'platejs';
-import {
-  NonPrintingPlugin,
-  reactRenderFacet,
-  useNonPrinting,
-  useOptionalEditor,
-  withReactExtensions,
-} from 'platejs/react';
+import { NonPrintingPlugin, pluginShortcuts, provide } from 'platejs';
+import { viewFacet } from 'platejs/dom';
+import { useNonPrinting, useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
@@ -102,18 +97,17 @@ const NON_PRINTING_CONTENT_CLASS = [
   '[&_[data-editor-page-break-before=true]>[data-non-printing=page-break]]:after:-top-4',
 ].join(' ');
 
+const nonPrintingContentView = provide(viewFacet, ({ host }) => {
+  const classes = NON_PRINTING_CONTENT_CLASS.split(/\s+/).filter(Boolean);
+  host.classList.add(...classes);
+  return () => {
+    host.classList.remove(...classes);
+  };
+});
+
 export const NonPrintingKit = [
-  withReactExtensions(NonPrintingPlugin, () => [
-    provide(reactRenderFacet, {
-      pluginKey: NonPrintingPlugin.key,
-      render: {
-        contentAttributes: {
-          className: NON_PRINTING_CONTENT_CLASS,
-        },
-      },
-      type: NonPrintingPlugin.key,
-    }),
-  ]),
+  NonPrintingPlugin,
+  nonPrintingContentView,
 ] as const;
 
 export function NonPrintingToolbarButton(
@@ -141,7 +135,11 @@ export function NonPrintingToolbarButton(
       {...props}
       enabled={enabled}
       onToggle={toggle}
-      shortcutKeys={pluginShortcuts(editor, NonPrintingPlugin).toggle?.keys}
+      shortcutKeys={
+        pluginShortcuts(editor, NonPrintingPlugin).find(
+          (shortcut) => shortcut.name === 'toggle'
+        )?.keys
+      }
     />
   );
 }

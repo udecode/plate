@@ -1,5 +1,12 @@
-import type { Editor, Path, Point, Range } from '../../core';
-import { blockAt, pointsEnd, pointsStart } from '../../core';
+import { type Editor, point, type Point, span, type Span } from '../../core';
+import {
+  blockAtPath,
+  type IndexPath as Path,
+  normalizeRoot,
+  pathOffsetOfPoint,
+  spanEquals,
+  topLevelBlocks,
+} from './aiTree.internal';
 import type {
   EditorAgentPresenceState,
   EditorToolResult,
@@ -88,39 +95,21 @@ export const sanitizeLeaseId = (raw?: string): string => {
   return cleaned.length > 0 ? cleaned : 'default';
 };
 
-const withPointRoot = (point: Point, root?: RootKey): Point => {
-  const effectiveRoot = point.root ?? root;
-
-  if (effectiveRoot === undefined || effectiveRoot === 'main') {
-    return { offset: point.offset, path: [...point.path] };
-  }
-
-  return { offset: point.offset, path: [...point.path], root: effectiveRoot };
+const withPointRoot = (pt: Point, root?: RootKey): Point => {
+  const effectiveRoot = normalizeRoot(pt.root ?? root);
+  return point(pt.pos, effectiveRoot, pt.assoc);
 };
 
-export const withRangeRoot = (range: Range, root?: RootKey): Range =>
+export const withRangeRoot = (range: Span, root?: RootKey): Span =>
   Object.freeze({
     anchor: Object.freeze(withPointRoot(range.anchor, root)),
     focus: Object.freeze(withPointRoot(range.focus, root)),
   });
 
-export const rangesEqual = (a: Range | null, b: Range | null): boolean => {
+export const rangesEqual = (a: Span | null, b: Span | null): boolean => {
   if (a === b) return true;
   if (!a || !b) return false;
-
-  const samePoint = (left: Point, right: Point): boolean => {
-    if (left.offset !== right.offset) return false;
-    if ((left.root ?? 'main') !== (right.root ?? 'main')) return false;
-    if (left.path.length !== right.path.length) return false;
-
-    for (let index = 0; index < left.path.length; index += 1) {
-      if (left.path[index] !== right.path[index]) return false;
-    }
-
-    return true;
-  };
-
-  return samePoint(a.anchor, b.anchor) && samePoint(a.focus, b.focus);
+  return spanEquals(a, b);
 };
 
 export const resolveBlockPresenceRange = (
@@ -128,22 +117,18 @@ export const resolveBlockPresenceRange = (
   path: Path,
   placement: 'end' | 'full' | 'start',
   pinnedRoot?: RootKey
-): Range | null => {
-  const start = pointsStart(editor, path);
-  const end = pointsEnd(editor, path);
+): Span | null => {
+  const normalizedRoot = normalizeRoot(pinnedRoot);
+  const blk = blockAtPath(editor, path, normalizedRoot);
+  if (!blk) return null;
 
   if (placement === 'start') {
-    return start
-      ? withRangeRoot({ anchor: start, focus: start }, pinnedRoot)
-      : null;
+    return withRangeRoot(span(blk.start, blk.start, blk.root), pinnedRoot);
   }
   if (placement === 'end') {
-    return end ? withRangeRoot({ anchor: end, focus: end }, pinnedRoot) : null;
+    return withRangeRoot(span(blk.end, blk.end, blk.root), pinnedRoot);
   }
-
-  return start && end
-    ? withRangeRoot({ anchor: start, focus: end }, pinnedRoot)
-    : null;
+  return withRangeRoot(span(blk.start, blk.end, blk.root), pinnedRoot);
 };
 
 type JsonElementLike = Readonly<{
@@ -173,18 +158,18 @@ const textStreamLengthOf = (node: JsonElementLike): number => {
 
 const encodePointFromTopBlock = (
   topBlock: JsonNodeLike | undefined,
-  point: Point,
+  relPath: readonly number[],
+  offset: number,
   root: RootKey
 ): SyncServerAgentPresencePoint | null => {
-  if (!topBlock) return null;
-  if (!isJsonElementLike(topBlock)) return null;
+  if (!topBlock || !isJsonElementLike(topBlock)) return null;
 
   let list: readonly JsonNodeLike[] = topBlock.children;
   let lastElement: JsonElementLike | null = topBlock;
   let lastElementDepth = 0;
 
-  for (let depth = 1; depth < point.path.length; depth += 1) {
-    const index = point.path[depth];
+  for (let depth = 1; depth < relPath.length; depth += 1) {
+    const index = relPath[depth];
     const node = index === undefined ? undefined : list[index];
 
     if (!node) return null;
@@ -192,22 +177,18 @@ const encodePointFromTopBlock = (
       lastElement = node;
       lastElementDepth = depth;
       list = node.children;
-    } else if (depth === point.path.length - 1) {
+    } else if (depth === relPath.length - 1) {
       if (!lastElement || typeof lastElement.id !== 'string') return null;
 
       let streamOffset = 0;
 
       for (let i = 0; i < index; i += 1) {
         const sibling = lastElement.children[i];
-
         if (!sibling) break;
         streamOffset += isJsonElementLike(sibling) ? 1 : sibling.text.length;
       }
 
-      const clampedOffset = Math.max(
-        0,
-        Math.min(point.offset, node.text.length)
-      );
+      const clampedOffset = Math.max(0, Math.min(offset, node.text.length));
 
       return Object.freeze({
         id: lastElement.id,
@@ -226,10 +207,7 @@ const encodePointFromTopBlock = (
   ) {
     return Object.freeze({
       id: lastElement.id,
-      offset: Math.max(
-        0,
-        Math.min(point.offset, textStreamLengthOf(lastElement))
-      ),
+      offset: Math.max(0, Math.min(offset, textStreamLengthOf(lastElement))),
       ...(root === 'main' ? {} : { root }),
     });
   }
@@ -239,21 +217,25 @@ const encodePointFromTopBlock = (
 
 export const encodeRangeToWireSelectionFromEditor = (
   editor: Editor,
-  range: Range | null,
+  range: Span | null,
   fallbackRoot?: RootKey
 ): SyncServerAgentPresenceSelection | null => {
   if (!range) return null;
 
-  const encodePoint = (point: Point): SyncServerAgentPresencePoint | null => {
-    const root = point.root ?? fallbackRoot ?? 'main';
-    const topIndex = point.path[0];
-    if (typeof topIndex !== 'number') return null;
-    const topBlock = blockAt(
-      editor,
-      topIndex,
-      root === 'main' ? undefined : root
-    ) as JsonNodeLike | null;
-    return encodePointFromTopBlock(topBlock ?? undefined, point, root);
+  const encodePoint = (pt: Point): SyncServerAgentPresencePoint | null => {
+    const root = normalizeRoot(pt.root ?? fallbackRoot);
+    const resolved = pathOffsetOfPoint(editor, point(pt.pos, root));
+    if (!resolved || resolved.path.length === 0) return null;
+    const topIndex = resolved.path[0];
+    const topBlock = topLevelBlocks(editor, root)[topIndex]?.node as
+      | JsonNodeLike
+      | undefined;
+    return encodePointFromTopBlock(
+      topBlock,
+      resolved.path,
+      resolved.offset,
+      root ?? 'main'
+    );
   };
 
   const anchor = encodePoint(range.anchor);

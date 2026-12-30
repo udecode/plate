@@ -100,8 +100,11 @@ const bundleEditor = (entryPath: string, configPath?: string | null) => {
     sourcemap: false,
     stdin: {
       contents: `import * as editorModule from 'plate:editor';
-import { compileEditor, isNominalPluginDescriptor } from 'platejs/labs/compiler';
-import { schema as plateSchema } from 'platejs';
+import {
+  compileEditor,
+  computeSchemaPropertyId,
+  isNominalPluginDescriptor,
+} from 'platejs/labs/compiler';
 
 const entryLabel = ${JSON.stringify(`Plate editor entry "${entryPath}"`)};
 const exports = Object.entries(editorModule);
@@ -185,9 +188,15 @@ export default {
         ...property,
         ...('key' in property ? {} : { key: localId }),
       };
+      const placement = authored.placement === 'text' ? 'text' : 'element';
+      const target = authored.target ?? null;
 
       return {
-        id: plateSchema.handle.property(authored).id,
+        id: computeSchemaPropertyId({
+          key: authored.key,
+          placement,
+          target,
+        }),
         key: authored.key,
         localId,
       };

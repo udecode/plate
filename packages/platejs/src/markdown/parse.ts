@@ -1,12 +1,9 @@
 import {
-  ContentSlice,
-  type Descendant,
   type Editor,
-  EditorSchemaValidationError,
   type ElementNode,
   isElementNode,
+  type NodeJSON as Descendant,
 } from '../core';
-import { withParsedIds } from '../core/element-ids';
 import {
   assertDetachedPlugins,
   assertErrorFirstDiagnostics,
@@ -53,6 +50,7 @@ import {
   readSurroundings,
   UNLANDED_PARAGRAPH_TYPE,
 } from './rules/codec';
+import { MarkdownSchemaValidationError as EditorSchemaValidationError } from './rules/schema';
 import { cleanMarkdownDestinations, readMathSafely } from './safety';
 import type {
   EditorDocumentValue,
@@ -248,7 +246,12 @@ export const checkParagraphsLand = (
 
 const reportSchemaInvalid = (error: unknown, d: MarkdownDiagnostics) => {
   if (!(error instanceof EditorSchemaValidationError)) throw error;
-  const first = (
+  const first: {
+    message: string;
+    path: readonly number[];
+    property?: { key: string };
+    root: string | null;
+  } = (
     error as {
       diagnostics?: ReadonlyArray<{
         message: string;
@@ -536,7 +539,7 @@ export const readMarkdownSlice = (
       ? null
       : convertMarkdownText(codec, source, limits, lossPolicy, d);
   if (!read || d.failure()) return { parts: [], result: fail(d) };
-  const { content } = ContentSlice.closed(
+  const content = Object.freeze(
     normalizeDocumentChildren(codec, nodesOf(read.parts))
   );
   return !checkParagraphsLand(codec, content, d) ||
@@ -613,7 +616,7 @@ export const parseMarkdownInlineWithCodec = (
   const inline =
     read && !d.failure() ? deliverInlineNodes(codec, read.parts, d) : null;
   if (!inline) return fail(d);
-  const { content } = ContentSlice.closed([...start, ...inline, ...end]);
+  const content = Object.freeze([...start, ...inline, ...end]);
   return checkFragment(codec, content, d) ? okSlice(content, d) : fail(d);
 };
 
@@ -956,7 +959,7 @@ export const parseMarkdownPlaceholders = (
     }
     const parts = decodeIrRoots(chunk.nodes, { ...session, ...surroundings });
     if (d.failure()) return fail(d);
-    const { content } = ContentSlice.closed(
+    const content = Object.freeze(
       normalizeDocumentChildren(codec, nodesOf(parts))
     );
     if (
@@ -1037,6 +1040,5 @@ export function parseMarkdown<V extends Value = Value>(
     return readMarkdownSlice(codec, source, opts)
       .result as MarkdownSliceParseResult<V>;
   }
-  const parsed = readMarkdownDocument<V>(codec, source, opts).result;
-  return isEd && parsed.ok ? withParsedIds(editorOrOptions, parsed) : parsed;
+  return readMarkdownDocument<V>(codec, source, opts).result;
 }

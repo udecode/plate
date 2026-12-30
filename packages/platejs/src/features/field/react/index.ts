@@ -4,28 +4,10 @@ import {
   fieldRead,
   type FieldRead,
 } from '../../../features/field';
-import {
-  isFieldAuthoredInstalled,
-  isFieldLockInstalled,
-  readFieldWithAccess,
-} from '../../../features/field/fieldCache.internal';
-import { useEditor, useEditorSelector } from '../../../react/primitives';
-import { usePluginStore } from '../../../subpaths/store/react/hooks';
+import { readFieldWithAccess } from '../../../features/field/fieldCache.internal';
+import { useEditorSelector, usePluginStore } from '../../../react';
 
 export { type FieldAccess, FieldPlugin };
-
-const FIELD_DEPENDENCIES = Object.freeze([
-  'properties',
-  'structure',
-  'replace',
-  'records',
-  'view',
-] as const);
-const FIELD_AUTHORED_DEPENDENCIES = Object.freeze([
-  'document',
-  'authored',
-  'view',
-] as const);
 
 const sameRead = (
   a: (FieldRead & FieldAccess) | null,
@@ -43,21 +25,15 @@ const sameRead = (
 
 /**
  * Read the field with this id, its problems, whether it applies, and its live
- * editor access state (`locked`, `waitsForReview`). Re-renders only when the
- * field, its problems, whether it applies, or its access state changed.
+ * editor access state (`locked`, `waitsForReview`).
  */
 export function useFieldRead(
   fieldId: string
 ): (FieldRead & FieldAccess) | null {
-  const editor = useEditor();
-  const fillRole = usePluginStore(FieldPlugin, 'fillRole') ?? null;
-  const watchAuthored =
-    isFieldAuthoredInstalled(editor) &&
-    (fillRole !== null || isFieldLockInstalled(editor));
+  usePluginStore(FieldPlugin, 'fillRole');
 
   return useEditorSelector(
-    editor,
-    (current) => {
+    (current): (FieldRead & FieldAccess) | null => {
       const fromReader = readFieldWithAccess(current, fieldId);
       if (fromReader !== null) return fromReader;
       const fallback = fieldRead(current, fieldId);
@@ -65,11 +41,6 @@ export function useFieldRead(
         ? { ...fallback, locked: false, waitsForReview: false }
         : null;
     },
-    {
-      dependsOn: watchAuthored
-        ? FIELD_AUTHORED_DEPENDENCIES
-        : FIELD_DEPENDENCIES,
-      equalityFn: sameRead,
-    }
+    { equalityFn: sameRead }
   );
 }

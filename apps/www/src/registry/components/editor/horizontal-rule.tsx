@@ -2,17 +2,14 @@
 
 import { cn } from 'cn';
 import {
-  type HorizontalRulePlugin,
-  type EditorElementProps,
   EditorElement,
+  type EditorElementProps,
   useEditorReadOnly,
 } from 'platejs/react';
 
 import { HR_DOM_SPEC } from './basic-blocks-spec';
 
-export function HrElement(
-  props: EditorElementProps<typeof HorizontalRulePlugin>
-) {
+export function HrElement(props: EditorElementProps) {
   const readOnly = useEditorReadOnly();
 
   return (

@@ -1,18 +1,25 @@
+import { authoredChanges } from '../../authored';
 import {
   type Editor,
   type ElementNode,
   hasPlugin,
-  type Range,
+  span,
+  type Span,
 } from '../../core';
+import type { EditorLens } from '../../lens';
 import {
-  createAIEditorView,
-  getProposalView,
   type MutationBudget,
   recordBranchBaseDoc,
   validateMutationBudget,
 } from './aiDraftRuntime.internal';
-import { isEditorLensView, tryResolveAILensView } from './aiPolicy.internal';
+import {
+  type AIVisibilityLens,
+  getEditorEffectiveLens,
+  isEditorLensView,
+  tryResolveAILensView,
+} from './aiPolicy.internal';
 import type { AIContextRecordProvider } from './aiRecords.internal';
+import { normalizeRoot, selectionRootOf } from './aiTree.internal';
 import { findBlockById, getBlockRevision } from './editorAgentBlocks.internal';
 import {
   createDefaultIdempotencyStore,
@@ -49,14 +56,11 @@ import {
   type InkImageRenderer,
 } from './inkRuntime.internal';
 
-type Anchor<T = Range> = Readonly<{
-  release: () => void;
-  resolve: (editor: Editor) => T | null;
-}>;
 type RootKey = string;
 
 export type EditorAgentRuntimeConfig = Readonly<{
   ephemeral?: boolean;
+  pinnedRoot?: RootKey;
 }>;
 
 /**
@@ -74,15 +78,14 @@ export type EditorAgentRuntimeContext = Readonly<{
   dispose: () => void;
   editor: Editor;
   editorId?: string;
+  effectiveLens: EditorLens | null;
   ephemeral: boolean;
-  getAuthorView: () => Editor;
-  getDirectEditView: () => Editor;
-  getProposeView: () => Editor | null;
   hasLens: boolean;
   idempotencyStore: EditorIdempotencyStore;
   inkEnabled: boolean;
   isDisposed: () => boolean;
   isRootHidden: boolean;
+  lensOption?: AIVisibilityLens;
   makeError: (
     code: EditorToolErrorCode,
     reason: string,
@@ -127,16 +130,29 @@ export const createEditorAgentContext = (
       ? validateMutationBudget(options.budget)
       : undefined;
   recordBranchBaseDoc(rawEditor);
+  const pinnedRoot =
+    normalizeRoot(runtimeConfig?.pinnedRoot) ??
+    selectionRootOf(rawEditor.selection);
   const confinedEditor = tryResolveAILensView(
     rawEditor,
     options.lens,
-    'createEditorAgent'
+    'createEditorAgent',
+    pinnedRoot
   );
   const editor = confinedEditor ?? rawEditor;
   const isRootHidden = confinedEditor === null;
-  const readCurrentRevision = (): string =>
-    isRootHidden ? '0' : String(editor.state.version);
+  const readCurrentRevision = (): string => {
+    if (isRootHidden) return '0';
+    const base = String(editor.state.version);
+    if (!hasPlugin(editor, 'authored')) return base;
+    const pending = authoredChanges(editor, { state: 'pending' });
+    if (pending.length === 0) return base;
+    const sig = pending.map((c) => `${c.id}@${c.edits.length}`).join(',');
+    return `${base}:${sig}`;
+  };
+  const effectiveLens = getEditorEffectiveLens(rawEditor, options.lens);
   const hasLens =
+    effectiveLens !== null ||
     (options.lens !== undefined && options.lens !== 'allow-all') ||
     isEditorLensView(rawEditor);
   const access = validateAccess(options.access);
@@ -145,7 +161,6 @@ export const createEditorAgentContext = (
   const inkEnabled = Boolean(options.ink);
   const renderInkImages = getInkImageRenderer(options);
   const prefix = validatePrefix(options.prefix ?? DEFAULT_PREFIX);
-  const pinnedRoot = rawEditor.state.root;
   const ephemeral = Boolean(runtimeConfig?.ephemeral);
   const blockAdapters = options.blocks;
   const { allowRemoteMediaUrl, recordProviders } = options;
@@ -172,16 +187,12 @@ export const createEditorAgentContext = (
     options.idempotencyStore ?? createDefaultIdempotencyStore();
 
   let disposed = false;
-  let cachedProposeView: Editor | null = null;
-  let cachedDirectEditView: Editor | null = null;
-  let cachedAuthorView: Editor | null = null;
 
   const presenceListeners = new Set<() => void>();
-  let presenceAnchor: Anchor | null = null;
   let presenceState: EditorAgentPresenceState | null = null;
   let presenceLabel: string | undefined;
   let presenceTool: string | undefined;
-  let presenceSelection: Range | null = null;
+  let presenceSelection: Span | null = null;
   let cachedPresence: EditorAgentPresence | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let stopCommitSubscription: (() => void) | null = null;
@@ -202,7 +213,6 @@ export const createEditorAgentContext = (
   const rebuildPresenceSnapshot = () => {
     if (presenceState === null) {
       cachedPresence = null;
-
       return;
     }
 
@@ -214,16 +224,8 @@ export const createEditorAgentContext = (
     });
   };
 
-  const releasePresenceAnchor = () => {
-    if (presenceAnchor) {
-      presenceAnchor.release();
-      presenceAnchor = null;
-    }
-  };
-
   const clearPresenceInternal = () => {
     clearIdleTimer();
-    releasePresenceAnchor();
 
     const hadPresence = cachedPresence !== null;
 
@@ -241,14 +243,25 @@ export const createEditorAgentContext = (
   const ensureCommitSubscription = () => {
     if (ephemeral || disposed || stopCommitSubscription !== null) return;
 
-    stopCommitSubscription = editor.subscribeCommit(() => {
+    stopCommitSubscription = editor.subscribe((receipt) => {
       if (disposed) return;
 
-      if (presenceState !== null && presenceAnchor !== null) {
-        const resolved = presenceAnchor.resolve(editor);
-        const nextSelection = resolved
-          ? withRangeRoot(resolved, pinnedRoot)
-          : null;
+      if (presenceState !== null && presenceSelection !== null) {
+        const mappedAnchor =
+          receipt.map(presenceSelection.anchor).pieces[0]?.anchor ?? null;
+        const mappedFocus =
+          receipt.map(presenceSelection.focus).pieces[0]?.anchor ?? null;
+        const nextSelection =
+          mappedAnchor && mappedFocus
+            ? withRangeRoot(
+                span(
+                  mappedAnchor.pos,
+                  mappedFocus.pos,
+                  mappedAnchor.root ?? pinnedRoot
+                ),
+                pinnedRoot
+              )
+            : null;
 
         if (!rangesEqual(nextSelection, presenceSelection)) {
           presenceSelection = nextSelection;
@@ -262,7 +275,7 @@ export const createEditorAgentContext = (
   const setPresenceInternal = (
     next: Readonly<{
       label?: string;
-      selection: Range | null;
+      selection: Span | null;
       state: EditorAgentPresenceState;
       tool?: string;
     }> | null
@@ -271,38 +284,17 @@ export const createEditorAgentContext = (
 
     if (next === null) {
       clearPresenceInternal();
-
       return;
     }
 
     clearIdleTimer();
-    releasePresenceAnchor();
 
-    let nextSelection: Range | null = null;
+    let nextSelection: Span | null = null;
 
     if (next.selection !== null) {
       const normalized = withRangeRoot(next.selection, pinnedRoot);
-
-      try {
-        const anchor = editor.anchor(normalized, {
-          association: 'inward',
-          deletion: 'drop',
-          ...(pinnedRoot !== undefined && pinnedRoot !== 'main'
-            ? { root: pinnedRoot }
-            : {}),
-        });
-        const resolved = anchor.resolve(editor);
-
-        if (resolved) {
-          ensureCommitSubscription();
-          presenceAnchor = anchor;
-          nextSelection = withRangeRoot(resolved, pinnedRoot);
-        } else {
-          anchor.release();
-        }
-      } catch {
-        nextSelection = null;
-      }
+      ensureCommitSubscription();
+      nextSelection = normalized;
     }
 
     presenceState = next.state;
@@ -344,7 +336,7 @@ export const createEditorAgentContext = (
     if (ephemeral || disposed) return;
 
     if (blockId && !isRootHidden) {
-      const entry = findBlockById(editor, blockId);
+      const entry = findBlockById(editor, blockId, pinnedRoot, options.lens);
 
       if (entry) {
         const range = resolveBlockPresenceRange(
@@ -371,43 +363,6 @@ export const createEditorAgentContext = (
     });
   };
 
-  const getAuthorView = (): Editor => {
-    if (!cachedAuthorView) {
-      cachedAuthorView = createAIEditorView(editor, {
-        authorId,
-        ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
-      });
-    }
-
-    return cachedAuthorView;
-  };
-
-  const getProposeView = () => {
-    cachedProposeView = getProposalView(
-      editor,
-      authorId,
-      pinnedRoot,
-      cachedProposeView
-    );
-    return cachedProposeView;
-  };
-
-  const getDirectEditView = (): Editor => {
-    if (hasPlugin(editor, 'authored')) {
-      if (!cachedDirectEditView) {
-        cachedDirectEditView = createAIEditorView(editor, {
-          authorId,
-          authored: { intent: 'edit' },
-          ...(pinnedRoot !== undefined ? { root: pinnedRoot } : {}),
-        });
-      }
-
-      return cachedDirectEditView;
-    }
-
-    return getAuthorView();
-  };
-
   const makeError = (
     code: EditorToolErrorCode,
     reason: string,
@@ -430,9 +385,6 @@ export const createEditorAgentContext = (
     stopCommitSubscription = null;
     clearPresenceInternal();
     presenceListeners.clear();
-    cachedProposeView = null;
-    cachedDirectEditView = null;
-    cachedAuthorView = null;
   };
 
   return Object.freeze({
@@ -447,15 +399,14 @@ export const createEditorAgentContext = (
     dispose,
     editor,
     ...(options.editorId !== undefined ? { editorId: options.editorId } : {}),
+    effectiveLens,
     ephemeral,
-    getAuthorView,
-    getDirectEditView,
-    getProposeView,
     hasLens,
     idempotencyStore,
     inkEnabled,
     isDisposed: () => disposed,
     isRootHidden,
+    ...(options.lens !== undefined ? { lensOption: options.lens } : {}),
     makeError,
     ...(options.onTrace ? { onTrace: options.onTrace } : {}),
     ...(pinnedRoot !== undefined ? { pinnedRoot } : {}),

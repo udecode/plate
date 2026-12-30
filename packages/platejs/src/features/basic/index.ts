@@ -1,6 +1,16 @@
+import { androidKeys, lineKeys } from '../../core/mounted-keys';
+
+export { androidKeys, lineKeys };
+
+/** Default platform key plugins required by mounted Plate editors. */
+export const DefaultKeyPlugins =
+  /*#__PURE__*/
+  Object.freeze([lineKeys, androidKeys] as const);
+
 export {
   blockquoteInsert,
   BlockquotePlugin,
+  BlockquoteToggle,
   blockquoteToggle,
   blockquoteUntab,
   blockquoteUpsert,
@@ -9,6 +19,7 @@ export {
 export {
   codeBlockInsert,
   CodeBlockPlugin,
+  CodeBlockToggle,
   codeBlockSelectAll,
   codeBlockSet,
   codeBlockTab,

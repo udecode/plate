@@ -1,14 +1,12 @@
 import { authoredOutcome, authoredReviewOf } from '../../authored';
 import {
-  type Descendant,
+  contributionFacet,
   type Editor,
-  type EditorUpdateResult,
   type ElementNode,
+  ends,
+  facet,
   hasPlugin,
-  type Path,
-  isElementNode,
-  isTextNode,
-  updateResult as runUpdateResult,
+  type Result,
 } from '../../core';
 import type {
   InkDigitizedMeta,
@@ -16,16 +14,19 @@ import type {
   InkPassage,
   InkPassageSvgSuggestion,
 } from '../../ink';
-import {
-  INK_AGENT_PORT,
-  type InkAgentRuntime,
-} from '../../ink/inkImageRendererPort.internal';
+import type { InkAgentRuntime } from '../../ink/inkImageRendererPort.internal';
 import {
   isEditorDraftView,
   isLensPathPrunedContainer,
   isRefusalLikeError,
   readShownPreview,
 } from './aiDraftRuntime.internal';
+import {
+  blockAtPath,
+  type IndexPath as Path,
+  normalizeRoot,
+  plainTextOfNodes,
+} from './aiTree.internal';
 import {
   DEFAULT_INK_MAX_SIDE,
   findBlockById,
@@ -47,8 +48,14 @@ import {
 } from './editorToolSchema.internal';
 import { isAIPathNonWritable } from './lockedContext.internal';
 
-const getInstalledInk = (editor: Editor): InkAgentRuntime | null =>
-  editor.getPort(INK_AGENT_PORT) ?? null;
+const INK_AGENT_CONTRIBUTION_ID = 'ink.agentRuntime';
+
+const getInstalledInk = (editor: Editor): InkAgentRuntime | null => {
+  const entry = facet(editor, contributionFacet).find(
+    (item) => item.id === INK_AGENT_CONTRIBUTION_ID
+  );
+  return (entry?.value as InkAgentRuntime | undefined) ?? null;
+};
 
 const isInkBlockVisible = (
   ctx: EditorAgentRuntimeContext,
@@ -56,7 +63,7 @@ const isInkBlockVisible = (
   path: Path
 ): boolean =>
   !ctx.isRootHidden &&
-  !isLensPathPrunedContainer(ctx.editor, path, ctx.pinnedRoot);
+  !isLensPathPrunedContainer(ctx.editor, path, ctx.pinnedRoot, ctx.lensOption);
 
 const inspectInkMarkBlocks = (
   ctx: EditorAgentRuntimeContext,
@@ -69,7 +76,7 @@ const inspectInkMarkBlocks = (
     path: Path;
   }>
 > | null => {
-  const { editor } = ctx;
+  const { editor, lensOption, pinnedRoot } = ctx;
   const ink = getInstalledInk(editor);
 
   if (!ink) return null;
@@ -90,7 +97,7 @@ const inspectInkMarkBlocks = (
 
     if (!saved) return null;
 
-    const entry = findBlockById(editor, saved.block);
+    const entry = findBlockById(editor, saved.block, pinnedRoot, lensOption);
 
     if (!entry) return null;
 
@@ -103,7 +110,7 @@ const inspectInkMarkBlocks = (
       resolved.push({
         blockId: saved.block,
         node,
-        nonWritable: isAIPathNonWritable(editor, path),
+        nonWritable: isAIPathNonWritable(editor, path, pinnedRoot),
         path,
       });
     }
@@ -114,12 +121,18 @@ const inspectInkMarkBlocks = (
 
 const extractPassageSuggestions = (
   ctx: EditorAgentRuntimeContext,
-  blockNode: ElementNode,
+  blockPath: Path,
   passage: InkPassage
 ): readonly InkPassageSvgSuggestion[] => {
-  const { editor } = ctx;
+  const { editor, pinnedRoot } = ctx;
 
   if (!hasPlugin(editor, 'authored')) return [];
+
+  const blk = blockAtPath(editor, blockPath, normalizeRoot(pinnedRoot));
+  if (!blk) return [];
+
+  const changes = authoredReviewOf(editor, blk.key);
+  if (changes.length === 0) return [];
 
   const passageStart = passage.start;
   const passageEnd = passage.start + passage.text.length;
@@ -128,93 +141,33 @@ const extractPassageSuggestions = (
     kind: 'delete' | 'insert';
     start: number;
   }> = [];
-  let offset = 0;
 
-  const pushSuggestion = (
-    start: number,
-    end: number,
-    kind: 'delete' | 'insert'
-  ) => {
-    const lo = Math.max(start, passageStart);
-    const hi = Math.min(end, passageEnd);
-
-    if (hi <= lo) return;
-
-    const prev = raw.at(-1);
-
-    if (prev && prev.kind === kind && prev.end === lo) {
-      prev.end = hi;
-    } else {
-      raw.push({ end: hi, kind, start: lo });
-    }
-  };
-
-  const reviewKindOf = (node: unknown): 'delete' | 'insert' | null => {
-    const review = authoredReviewOf(editor, node);
-    let kind: 'delete' | 'insert' | null = null;
-
-    for (const mark of review.marks) {
-      if (mark.kind === 'delete') return 'delete';
-      if (mark.kind === 'insert') kind = 'insert';
-    }
-
-    return kind;
-  };
-
-  const mergeSuggestionKind = (
-    inherited: 'delete' | 'insert' | null,
-    own: 'delete' | 'insert' | null
-  ): 'delete' | 'insert' | null => {
-    if (inherited === 'delete' || own === 'delete') return 'delete';
-    if (inherited === 'insert' || own === 'insert') return 'insert';
-
-    return null;
-  };
-
-  const walk = (
-    node: Descendant,
-    inheritedKind: 'delete' | 'insert' | null
-  ) => {
-    const effectiveKind = mergeSuggestionKind(
-      inheritedKind,
-      reviewKindOf(node)
-    );
-
-    if (isTextNode(node)) {
-      const len = node.text.length;
-
-      if (len > 0) {
-        if (effectiveKind) {
-          pushSuggestion(offset, offset + len, effectiveKind);
-        }
-        offset += len;
-      }
-
-      return;
-    }
-
-    if (!isElementNode(node)) return;
-
-    for (const child of node.children) {
-      if (
-        isElementNode(child) &&
-        editor.state.schema.isInline(child) &&
-        editor.state.schema.isVoid(child)
-      ) {
-        const voidKind = mergeSuggestionKind(
-          effectiveKind,
-          reviewKindOf(child)
+  for (const change of changes) {
+    for (const part of change.parts) {
+      if (part.kind !== 'insert' && part.kind !== 'delete') continue;
+      const { from, to } = ends(part.base);
+      const relStart = Math.max(0, from - blk.start);
+      if (part.kind === 'insert') {
+        if (relStart < passageStart || relStart > passageEnd) continue;
+        const insertedLen = Math.max(
+          1,
+          plainTextOfNodes(part.content.value.children).length
         );
-
-        if (voidKind) pushSuggestion(offset, offset + 1, voidKind);
-        offset += 1;
-      } else {
-        walk(child, effectiveKind);
+        const hi = Math.min(passageEnd, relStart + insertedLen);
+        raw.push({
+          end: hi > relStart ? hi : relStart + insertedLen,
+          kind: 'insert',
+          start: relStart,
+        });
+        continue;
       }
+      const relEnd = Math.max(relStart, to - blk.start);
+      const lo = Math.max(relStart, passageStart);
+      const hi = Math.min(relEnd, passageEnd);
+      if (hi <= lo) continue;
+      raw.push({ end: hi, kind: 'delete', start: lo });
     }
-  };
-
-  walk(blockNode, null);
+  }
 
   return Object.freeze(raw.map((item) => Object.freeze(item)));
 };
@@ -241,7 +194,14 @@ const prepareReadInkSync = (
       priorMarkIds: readonly string[];
       truncated: boolean;
     }> => {
-  const { editor, isRootHidden, makeError, readBlockRevision } = ctx;
+  const {
+    editor,
+    isRootHidden,
+    lensOption,
+    makeError,
+    pinnedRoot,
+    readBlockRevision,
+  } = ctx;
   const ink = getInstalledInk(editor);
 
   if (!ink) {
@@ -351,6 +311,7 @@ const prepareReadInkSync = (
       node: ElementNode;
       passage: InkPassage;
       passagePriorMarkIds: readonly string[];
+      path: Path;
       revision: string;
     }>
   > = [];
@@ -360,7 +321,7 @@ const prepareReadInkSync = (
       continue;
     }
 
-    const entry = findBlockById(editor, passage.block);
+    const entry = findBlockById(editor, passage.block, pinnedRoot, lensOption);
 
     if (!entry) continue;
 
@@ -379,6 +340,7 @@ const prepareReadInkSync = (
       node,
       passage,
       passagePriorMarkIds,
+      path,
       revision: readBlockRevision(node, passage.block),
     });
   }
@@ -398,7 +360,7 @@ const prepareReadInkSync = (
     passage: item.passage,
     priorMarkIds: item.passagePriorMarkIds,
     revision: item.revision,
-    suggestions: extractPassageSuggestions(ctx, item.node, item.passage),
+    suggestions: extractPassageSuggestions(ctx, item.path, item.passage),
   }));
 
   return {
@@ -559,11 +521,11 @@ export const validateInkMarkTargets = (
     );
   }
 
-  if (editor.state.readOnly) {
+  if (editor.readOnly) {
     return makeError('locked', 'Editor is read-only.', preRevision);
   }
 
-  if (readShownPreview(editor) !== undefined) {
+  if (readShownPreview(editor) === 'accepted') {
     return makeError(
       'locked',
       'Cannot modify ink while previewing authored changes.',
@@ -632,7 +594,9 @@ export const runSetInkDigitized = (
   const {
     authorId,
     editor,
+    lensOption,
     makeError,
+    pinnedRoot,
     readBlockRevision,
     readCurrentRevision,
   } = ctx;
@@ -665,7 +629,7 @@ export const runSetInkDigitized = (
       let node = touchedBlocks.get(blockId);
 
       if (!node) {
-        const entry = findBlockById(editor, blockId);
+        const entry = findBlockById(editor, blockId, pinnedRoot, lensOption);
 
         if (!entry || !isInkBlockVisible(ctx, entry[0], entry[1])) {
           return makeError(
@@ -725,14 +689,18 @@ export const runSetInkDigitized = (
     : false;
 
   const inkInstalled = getInstalledInk(editor);
-  let updateResult: EditorUpdateResult<void>;
+  let updateResult:
+    | Result<void>
+    | Readonly<{ refusal: unknown; status: 'refused' }>;
   try {
-    updateResult = runUpdateResult(editor, (tx) => {
-      tx.history.skip();
-      if (inkInstalled) {
-        inkInstalled.setDigitized(tx, markIds, digitizedValue);
-      }
-    });
+    updateResult = editor.updateResult(
+      (tx) => {
+        if (inkInstalled) {
+          inkInstalled.setDigitized(tx, markIds, digitizedValue);
+        }
+      },
+      { save: false }
+    );
   } catch (error) {
     if (isRefusalLikeError(error)) {
       updateResult = {
@@ -745,7 +713,7 @@ export const runSetInkDigitized = (
   }
 
   if (updateResult.status === 'refused') {
-    if (isLockRefusalRecord(updateResult.refusal)) {
+    if (isLockRefusalRecord(updateResult)) {
       return makeError('locked', 'A target block is locked.', preRevision);
     }
 

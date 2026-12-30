@@ -2,26 +2,24 @@
 
 import { cn } from 'cn';
 import {
-  createView,
-  type Descendant,
-  type Point,
-  type Range,
-  nodeText,
-  pointCompare,
-  rangeStart,
-  scrollEditorIntoView,
+  type Editor,
+  ends,
   hasPlugin,
+  isElementNode,
+  type NodeJSON,
+  type Point,
+  point,
+  type Span,
 } from 'platejs';
 import {
-  type AuthoredChangeGroup,
+  type AuthoredChange,
   AuthoredPlugin,
-  authoredGroupDetails,
-  authoredGroupOf,
-  authoredGroups,
+  authoredChange,
+  authoredChanges,
   authoredOutcome,
-  authoredSubscribeChanges,
+  authoredSetView,
 } from 'platejs/authored';
-import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
+import { AuthoredReactPlugin } from 'platejs/authored/react';
 import {
   type CommentAttachment,
   type CommentThread,
@@ -43,6 +41,7 @@ import {
   useCommentThread,
   usePendingComment,
 } from 'platejs/comments/react';
+import { scrollEditorIntoView } from 'platejs/dom';
 import { useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -63,6 +62,21 @@ import {
 } from '@/registry/components/editor/discussion-store';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 import { firstSuggestionGroupRange } from '@/registry/lib/suggestion-review';
+
+const pointCompare = (a: Point, b: Point): number => {
+  const ra = a.root ?? '';
+  const rb = b.root ?? '';
+  if (ra !== rb) return ra < rb ? -1 : 1;
+  return a.pos - b.pos;
+};
+
+const rangeStart = (range: Span): Point => {
+  const { from, root } = ends(range);
+  return point(from, root);
+};
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
@@ -140,7 +154,7 @@ export type DiscussionPanelEntry =
     }>
   | Readonly<{
       createdAt: number;
-      group: AuthoredChangeGroup;
+      group: AuthoredChange;
       id: string;
       isPageComment: false;
       isSuggestion: true;
@@ -160,32 +174,21 @@ const firstSuggestionStart = (
   return range ? rangeStart(range) : null;
 };
 
-const contentNodesText = (
-  slice: Readonly<{ content: readonly Descendant[] }> | null | undefined
-): string => (slice?.content ?? []).map((node) => nodeText(node)).join(' ');
-
 const buildSuggestionSearchText = (
   editor: ReturnType<typeof useEditor>,
   groupId: string
 ): string => {
   if (!hasPlugin(editor, AuthoredPlugin)) return '';
 
-  const details = authoredGroupDetails(editor, groupId, { limit: 16 });
-  if (!details) return '';
+  const change = authoredChange(editor, groupId);
+  if (!change) return '';
 
   const chunks: string[] = [];
-  for (const change of details.changes) {
-    if (typeof change.data?.reason === 'string' && change.data.reason) {
-      chunks.push(change.data.reason);
-    }
+  if (typeof change.data?.reason === 'string' && change.data.reason) {
+    chunks.push(change.data.reason);
   }
-  for (const part of details.parts) {
-    if (part.kind === 'content') {
-      if ('after' in part) chunks.push(contentNodesText(part.after));
-      if ('before' in part) chunks.push(contentNodesText(part.before));
-    } else if (part.kind === 'move') {
-      chunks.push(contentNodesText(part.content));
-    }
+  for (const part of change.parts) {
+    chunks.push(part.content.value.children.map(nodeText).join(' '));
   }
   return chunks.join(' ').toLowerCase();
 };
@@ -195,9 +198,7 @@ const matchesSuggestionQuery = (
   normalizedQuery: string,
   getUserName: (userId: string) => string
 ): boolean => {
-  if (
-    getUserName(entry.group.authorId).toLowerCase().includes(normalizedQuery)
-  ) {
+  if (getUserName(entry.group.author).toLowerCase().includes(normalizedQuery)) {
     return true;
   }
   if (
@@ -220,7 +221,7 @@ const isOwnPanelEntry = (
   if (!userId) return false;
 
   return (
-    entry.group.authorId === userId ||
+    entry.group.author === userId ||
     entry.threads.some((thread) => isOwnCommentThread(thread, userId))
   );
 };
@@ -239,9 +240,7 @@ const sameEntry = (
   }
   if (left.kind === 'suggestion' && right.kind === 'suggestion') {
     return (
-      left.group.revision === right.group.revision &&
-      left.group.createdAt === right.group.createdAt &&
-      left.group.authorId === right.group.authorId &&
+      left.group === right.group &&
       left.searchText === right.searchText &&
       left.threads.length === right.threads.length &&
       left.threads.every((thread, index) => thread === right.threads[index])
@@ -249,6 +248,31 @@ const sameEntry = (
   }
   return false;
 };
+
+function subscribeDiscussionPanel(
+  editor: Editor,
+  hasComments: boolean,
+  hasAuthored: boolean,
+  listener: () => void
+): () => void {
+  const stopThreads = hasComments
+    ? commentsSubscribeThreads(editor, listener)
+    : null;
+  const stopSnapshot = hasComments
+    ? commentsSubscribeSnapshot(editor, listener)
+    : null;
+  const stopAttachments = hasComments
+    ? commentsSubscribeAttachments(editor, listener)
+    : null;
+  const stopEditor = hasAuthored ? editor.subscribe(listener) : null;
+
+  return () => {
+    stopThreads?.();
+    stopSnapshot?.();
+    stopAttachments?.();
+    stopEditor?.();
+  };
+}
 
 /** Subscribe to aggregated comment threads and authored suggestion groups ordered for a sidebar panel. */
 export function useDiscussionPanelEntries(options?: {
@@ -262,24 +286,8 @@ export function useDiscussionPanelEntries(options?: {
   const cacheRef = React.useRef<readonly DiscussionPanelEntry[]>([]);
 
   const subscribe = React.useCallback(
-    (listener: () => void) => {
-      const stops: Array<() => void> = [];
-
-      if (hasComments) {
-        stops.push(
-          commentsSubscribeThreads(editor, listener),
-          commentsSubscribeSnapshot(editor, listener),
-          commentsSubscribeAttachments(editor, listener)
-        );
-      }
-      if (hasAuthored) {
-        stops.push(authoredSubscribeChanges(editor, listener));
-      }
-
-      return () => {
-        for (const stop of stops) stop();
-      };
-    },
+    (listener: () => void) =>
+      subscribeDiscussionPanel(editor, hasComments, hasAuthored, listener),
     [editor, hasAuthored, hasComments]
   );
 
@@ -289,7 +297,7 @@ export function useDiscussionPanelEntries(options?: {
       return cacheRef.current;
     }
 
-    const groups = hasAuthored ? authoredGroups(editor) : [];
+    const groups = hasAuthored ? authoredChanges(editor) : [];
     const activeGroupIds = new Set(groups.map((group) => group.id));
     const threadsByGroupId = new Map<string, CommentThread[]>();
     const keyed: Array<{
@@ -299,9 +307,12 @@ export function useDiscussionPanelEntries(options?: {
       start: Point | null;
     }> = [];
     const authoredRead = {
-      groupOf: (changeId: string) => authoredGroupOf(editor, changeId),
-      outcome: (changeId: string, incarnation?: number | string) =>
-        authoredOutcome(editor, changeId, incarnation),
+      groupOf: (changeId: string) =>
+        groups.find((group) => group.id === changeId) ?? null,
+      outcome: (changeId: string) =>
+        activeGroupIds.has(changeId)
+          ? 'pending'
+          : (authoredOutcome(editor, changeId) ?? 'unknown'),
     };
 
     for (const id of hasComments ? commentsGetSnapshot(editor).threadIds : []) {
@@ -355,7 +366,7 @@ export function useDiscussionPanelEntries(options?: {
     }
 
     for (const group of groups) {
-      const createdAt = new Date(group.createdAt);
+      const createdAt = new Date(group.createdAt ?? 0);
       const groupThreads = threadsByGroupId.get(group.id) ?? [];
 
       keyed.push({
@@ -504,7 +515,7 @@ export function PendingCommentComposer({
   onSubmitFailed,
   onSubmitStart,
   pending,
-  pendingRange,
+  pendingRange: _pendingRange,
   placeholder = 'Write a comment...',
 }: {
   autoFocus?: boolean;
@@ -515,21 +526,11 @@ export function PendingCommentComposer({
   onSubmitFailed?: (token: number) => void;
   onSubmitStart?: () => number;
   pending: PendingComment;
-  pendingRange?: Range | null;
+  pendingRange?: Span | null;
   placeholder?: string;
 }) {
   const editor = useEditor();
-  const viewRoot = useEditorSelector((current) => current.state.root, {
-    dependsOn: 'readOnly',
-  });
-  const pendingRoot = pendingRange ? rangeStart(pendingRange).root : undefined;
-  const submitEditor = React.useMemo(
-    () =>
-      !pendingRange || pendingRoot === viewRoot
-        ? editor
-        : createView(editor, { root: pendingRoot }),
-    [editor, pendingRange, pendingRoot, viewRoot]
-  );
+  const submitEditor = editor;
   const hasComments = hasPlugin(submitEditor, CommentsPlugin);
   const takeBufferedInput = React.useCallback(
     () => claimPendingCommentFocus(editor, pending.id),
@@ -628,7 +629,7 @@ export function DiscussionPanelThread(props: {
   isPageComment?: boolean;
 }) {
   const suggestionsInstalled = useEditorSelector(
-    (current) => hasPlugin(current, AuthoredReactPlugin),
+    (current) => hasPlugin(current, AuthoredPlugin),
     { dependsOn: 'configuration' }
   );
 
@@ -642,12 +643,12 @@ export function DiscussionPanelThread(props: {
 function SuggestionAwareDiscussionPanelThread(
   props: React.ComponentProps<typeof DiscussionPanelThread>
 ) {
-  const { setActiveId } = useActiveAuthored();
+  const editor = useEditor();
 
   return (
     <DiscussionPanelThreadCard
       {...props}
-      onActivate={() => setActiveId(null)}
+      onActivate={() => authoredSetView(editor, { activeId: null })}
     />
   );
 }
@@ -677,11 +678,7 @@ function DiscussionPanelThreadCard({
     }
     const attachment = commentsAttachment(editor, id);
     if (attachment?.type === 'range' && attachment.status === 'attached') {
-      scrollEditorIntoView(editor, attachment.range, {
-        block: 'nearest',
-        scrollMargin: 72,
-        scrollMode: 'if-needed',
-      });
+      void scrollEditorIntoView(editor, rangeStart(attachment.range));
     }
   };
 

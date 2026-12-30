@@ -11,22 +11,20 @@ import {
 } from '..';
 import {
   decorationFacet,
-  domEventFacet,
+  definePlugin,
   type Editor,
   getPluginViewStore,
-  type InternalSession,
+  keyFacet,
   lifecycleFacet,
   pluginStoreFacet,
   provide,
   type StateStore,
 } from '../../core';
-import { getRawSession } from '../../core/commit-pipeline';
-import { withReactExtensions } from '../../react/react-facets';
 import {
-  INK_IMAGE_RENDERER_PORT,
   type InkImageRenderer,
   type InkImagesOptions,
   type InkPassageImages,
+  registerInkImageRenderer,
 } from '../inkImageRendererPort.internal';
 import { isValidInkBrush } from '../lib/inkCodec.internal';
 import {
@@ -80,8 +78,8 @@ const DEFAULT_TOGGLE_PEN: InkTool = {
 const DEFAULT_TOGGLE_ERASER: InkTool = { size: 12, type: 'erase' };
 
 export const getInkViewStore = (editor: Editor): StateStore<InkViewState> => {
-  const store = getPluginViewStore<InkViewState>(editor, 'ink');
-  if (!('tool' in store.snapshot())) store.set(createInitialInkViewState());
+  const store = getPluginViewStore(editor, InkPlugin);
+  if (!('tool' in store.get())) store.set(createInitialInkViewState());
   return store;
 };
 
@@ -113,7 +111,7 @@ const applyTool = (ed: Editor, tool: InkTool | null) => {
   if (tool === null && next.tool !== null) {
     setInkDrawOverlayActive(ed, false);
     const unsub = subscribeInkViewState(ed, () => {
-      if (ed.state.readOnly || readShownPreview(ed) !== undefined) {
+      if (ed.readOnly || readShownPreview(ed) !== undefined) {
         return;
       }
       clearPendingToolReset();
@@ -136,55 +134,42 @@ const applyTool = (ed: Editor, tool: InkTool | null) => {
 /** React plugin for rendering and editing freehand ink overlays on a document. */
 export const InkPlugin =
   /*#__PURE__*/
-  withReactExtensions(CoreInkPlugin, () => [
-    provide(
-      pluginStoreFacet,
-      {
-        initialState: createInitialInkViewState,
-        initialViewState: createInitialInkViewState,
-        key: CoreInkPlugin.key,
-      },
-      { precedence: 'high' }
-    ),
-    provide(decorationFacet, {
-      decorate: createInkStrokeTextDecoration(),
-      pluginKey: CoreInkPlugin.key,
-    }),
-    provide(lifecycleFacet, {
-      key: CoreInkPlugin.key,
-      mount: ({ editor }) => {
-        const ed = editor;
-        const rawSession = getRawSession(ed) as InternalSession | undefined;
-        if (!rawSession) return undefined;
-        const renderer: InkImageRenderer = (passages, options) =>
-          renderInkPassageImages(ed, passages, options);
-        rawSession.registerPort(INK_IMAGE_RENDERER_PORT, renderer);
-        return () => {
-          rawSession.unregisterPort(INK_IMAGE_RENDERER_PORT, renderer);
-        };
-      },
-    }),
-    provide(domEventFacet, {
-      on: {
-        keyDown: ({ editor, event }: any) => {
-          const ed = editor as Editor;
-
-          return handleInkKeyDown({
-            editor: ed,
-            event,
-            getState: () => getInkViewStore(ed).get(),
-            setPicked: (ids) => inkSetPicked(ed, ids),
-            setTool: (tool) => inkSetTool(ed, tool),
-            swallowEmptyRemoves: true,
-            view: ed,
-          })
-            ? true
-            : undefined;
+  definePlugin({
+    build: () => [
+      provide(
+        pluginStoreFacet,
+        {
+          initialState: createInitialInkViewState,
+          initialViewState: createInitialInkViewState,
+          key: CoreInkPlugin.key,
         },
-      },
-      pluginKey: CoreInkPlugin.key,
-    }),
-  ]);
+        { precedence: 'high' }
+      ),
+      provide(decorationFacet, createInkStrokeTextDecoration()),
+      provide(lifecycleFacet, {
+        key: CoreInkPlugin.key,
+        mount: ({ editor }) => {
+          const renderer: InkImageRenderer = (passages, options) =>
+            renderInkPassageImages(editor, passages, options);
+          return registerInkImageRenderer(editor, renderer);
+        },
+      }),
+      provide(keyFacet, ({ editor, event }) => {
+        if (!(event instanceof KeyboardEvent)) return false;
+        return handleInkKeyDown({
+          editor,
+          event,
+          getState: () => getInkViewStore(editor).get(),
+          setPicked: (ids) => inkSetPicked(editor, ids),
+          setTool: (tool) => inkSetTool(editor, tool),
+          swallowEmptyRemoves: true,
+          view: editor,
+        });
+      }),
+    ],
+    key: CoreInkPlugin.key,
+    requires: [CoreInkPlugin],
+  });
 
 /** Adds a DOM-measured anchored ink mark onto `editor` and returns its mark ID or `null`. */
 export const inkAddAnchoredMark = (
@@ -354,7 +339,7 @@ export const inkSetStrokePlaybackTimeline = (
 export const inkSetTool = (editor: Editor, tool: InkTool | null): boolean => {
   if (
     tool !== null &&
-    (editor.state.readOnly ||
+    (editor.readOnly ||
       readShownPreview(editor) !== undefined ||
       (tool.type === 'draw' && !isValidInkBrush(tool.brush, true)) ||
       (tool.type === 'erase' &&
@@ -405,7 +390,7 @@ export const inkToggleLastTool = (editor: Editor): boolean => {
 
   if (
     current === null ||
-    editor.state.readOnly ||
+    editor.readOnly ||
     readShownPreview(editor) !== undefined
   ) {
     return false;

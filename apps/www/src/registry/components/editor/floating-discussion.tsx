@@ -1,18 +1,11 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  type Range,
-  rangeStart,
-  focusEditor,
-  hasPlugin,
-  provide,
-  slotFacet,
-} from 'platejs';
+import { blockOf, ends, hasPlugin, point, type Span } from 'platejs';
 import {
   AuthoredPlugin,
-  authoredGroupOf,
-  authoredSubscribeChanges,
+  authoredChange,
+  authoredSetView,
 } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import {
@@ -30,16 +23,16 @@ import {
   useOpenCommentThreadIds,
   usePendingComment,
 } from 'platejs/comments/react';
+import { focusEditor } from 'platejs/dom';
 import {
-  type EditableSiblingProps,
+  navigationFeedbackClear,
+  navigationFeedbackFlashTarget,
   NavigationFeedbackPlugin,
-  nodeViews,
-  provideViewFeature,
   requestMeasure,
+  type SlotProps,
+  slotView,
   useEditor,
   useEditorSelector,
-  navigationFeedbackFlashTarget,
-  navigationFeedbackClear,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -50,6 +43,7 @@ import {
 import {
   announceCommentThreadAction,
   compareDiscussionOrder,
+  DiscussionBlockPlugin,
   DiscussionBlockTrigger,
   type DiscussionOrderKey,
   DiscussionSlots,
@@ -118,12 +112,13 @@ const itemOrderKey = (
 ): DiscussionOrderKey => {
   const createdAt =
     item.kind === 'suggestion'
-      ? new Date(item.group.createdAt)
+      ? new Date(item.group.createdAt ?? 0)
       : item.kind === 'comment'
         ? new Date(commentsGetThread(editor, item.id)?.createdAt ?? 0)
         : new Date();
+  const { from, root } = ends(item.range);
 
-  return { createdAt, start: rangeStart(item.range) };
+  return { createdAt, start: point(from, root) };
 };
 
 const readItems = (
@@ -181,19 +176,22 @@ const useFloatingItems = (
       }
       schedule();
     };
-    const unsubscribes = [
-      commentsSubscribeThreads(editor, schedule),
-      commentsSubscribeAttachments(editor, schedule),
-      commentsSubscribeSnapshot(editor, onSnapshot),
-      editor.subscribeCommit((commit) => {
-        if (commit.changed.hasAny('document')) schedule();
-      }),
-      ...(suggestions ? [authoredSubscribeChanges(editor, schedule)] : []),
-    ];
+    const unsubscribeThreads = commentsSubscribeThreads(editor, schedule);
+    const unsubscribeAttachments = commentsSubscribeAttachments(
+      editor,
+      schedule
+    );
+    const unsubscribeSnapshot = commentsSubscribeSnapshot(editor, onSnapshot);
+    const unsubscribeEditor = editor.subscribe((receipt) => {
+      if (receipt.dirty.length > 0 || suggestions) schedule();
+    });
 
     return () => {
       cancelAnimationFrame(frame);
-      for (const unsubscribe of unsubscribes) unsubscribe();
+      unsubscribeThreads();
+      unsubscribeAttachments();
+      unsubscribeSnapshot();
+      unsubscribeEditor();
     };
   }, [editor, suggestions, visibleThreadIds]);
 
@@ -204,8 +202,7 @@ type MarginColumn = Readonly<{ left: number; width: number }>;
 
 /** The column's box in the editable's right margin, or null when it does not fit. */
 const useMarginColumn = (
-  editor: RuntimeEditor,
-  editableRef: EditableSiblingProps['editableRef'],
+  editableRef: React.RefObject<HTMLElement | null>,
   reserved: number | boolean
 ) => {
   const [state, setState] = React.useState<{
@@ -222,13 +219,11 @@ const useMarginColumn = (
       (editable.offsetParent instanceof HTMLElement
         ? editable.offsetParent
         : null);
-    const key = {};
     let cancel: (() => void) | null = null;
     const schedule = () => {
       cancel?.();
-      cancel = requestMeasure(editor, {
-        key,
-        read: () => {
+      cancel = requestMeasure(
+        () => {
           const paddingRight = Number.parseFloat(
             getComputedStyle(editable).paddingRight
           );
@@ -252,7 +247,7 @@ const useMarginColumn = (
             ? { left: layout.left, width: layout.width }
             : null;
         },
-        write: (next) => {
+        (next) => {
           cancel = null;
           setState((current) => {
             const sameColumn =
@@ -267,8 +262,8 @@ const useMarginColumn = (
 
             return { column: next, measuredReserved: reserved };
           });
-        },
-      });
+        }
+      );
     };
     const stopResize = observeResize(
       [editable, container !== editable ? container : null],
@@ -295,7 +290,7 @@ const useMarginColumn = (
     };
     // A reserved margin moves the page before the observer hears it, so the
     // column is measured again in the same frame.
-  }, [editor, editableRef, reserved]);
+  }, [editableRef, reserved]);
 
   return {
     column: state.column,
@@ -313,8 +308,7 @@ const NO_RESERVATION: MarginReservation = { pageless: false, pagedPx: 0 };
  * margins are too narrow for the cards but the container fits both.
  */
 const useMarginReservation = (
-  editor: RuntimeEditor,
-  editableRef: EditableSiblingProps['editableRef']
+  editableRef: React.RefObject<HTMLElement | null>
 ) => {
   const [state, setState] = React.useState<{
     reservation: MarginReservation;
@@ -330,13 +324,11 @@ const useMarginReservation = (
     const container = editable.closest<HTMLElement>(
       '[data-slot="editor-container"]'
     );
-    const key = {};
     let cancel: (() => void) | null = null;
     const schedule = () => {
       cancel?.();
-      cancel = requestMeasure(editor, {
-        key,
-        read: (): MarginReservation => {
+      cancel = requestMeasure(
+        (): MarginReservation => {
           if (!editable.hasAttribute('data-editor-paged')) {
             return {
               pageless:
@@ -368,7 +360,7 @@ const useMarginReservation = (
             ),
           };
         },
-        write: (next) => {
+        (next) => {
           cancel = null;
           setState((current) =>
             current.settled &&
@@ -377,8 +369,8 @@ const useMarginReservation = (
               ? current
               : { reservation: next, settled: true }
           );
-        },
-      });
+        }
+      );
     };
     const observer = new view.ResizeObserver(schedule);
     const attrObserver = new view.MutationObserver(schedule);
@@ -398,7 +390,7 @@ const useMarginReservation = (
       attrObserver.disconnect();
       view.removeEventListener('resize', schedule);
     };
-  }, [editor, editableRef]);
+  }, [editableRef]);
 
   return state;
 };
@@ -434,14 +426,14 @@ const readColumnMinTop = (
 };
 
 /** Flashes the top-level block where a card's text starts, as the outline does. */
-const flashBlock = (editor: RuntimeEditor, range: Range) => {
-  const index = Math.min(range.anchor.path[0], range.focus.path[0]);
-  const key = editor.key([index]);
+const flashBlock = (editor: RuntimeEditor, range: Span) => {
+  const { from, root } = ends(range);
+  const block = blockOf(editor, point(from, root));
 
-  if (key) {
+  if (block) {
     navigationFeedbackFlashTarget(editor, {
       attributes: { className: 'rounded-md bg-highlight/25' },
-      key,
+      key: block.key,
     });
   }
 };
@@ -512,9 +504,10 @@ function FloatingColumn({
   items,
   setActiveSuggestionId,
   suggestions,
-}: EditableSiblingProps & {
+}: {
   activeSuggestionId: string | null;
   column: MarginColumn;
+  editableRef: React.RefObject<HTMLDivElement | null>;
   items: readonly FloatingItem[];
   setActiveSuggestionId: ((id: string | null) => void) | null;
   suggestions: boolean;
@@ -547,10 +540,10 @@ function FloatingColumn({
   const resolvedActiveSuggestionGroupId = useEditorSelector(
     (current) =>
       activeSuggestionId && suggestions
-        ? (authoredGroupOf(current, activeSuggestionId)?.id ??
+        ? (authoredChange(current, activeSuggestionId)?.id ??
           activeSuggestionId)
         : null,
-    { dependsOn: 'authored' }
+    { dependsOn: ['document', 'configuration'] }
   );
   const activeSuggestionGroup = resolvedActiveSuggestionGroupId
     ? (items.find(
@@ -568,13 +561,11 @@ function FloatingColumn({
   const layoutRef = React.useRef(() => {});
 
   React.useLayoutEffect(() => {
-    const measureKey = {};
     let cancelMeasure: (() => void) | null = null;
     const scheduleLayout = () => {
       cancelMeasure?.();
-      cancelMeasure = requestMeasure(editor, {
-        key: measureKey,
-        read: () => {
+      cancelMeasure = requestMeasure(
+        () => {
           const columnElement = columnRef.current;
           if (!columnElement) return null;
 
@@ -621,7 +612,7 @@ function FloatingColumn({
             tops: new Map(positions.map(({ id, top }) => [id, top])),
           };
         },
-        write: (measured) => {
+        (measured) => {
           cancelMeasure = null;
           if (!measured) return;
 
@@ -637,8 +628,8 @@ function FloatingColumn({
               current === nextPlacedPending ? current : nextPlacedPending
             );
           }
-        },
-      });
+        }
+      );
     };
 
     layoutRef.current = scheduleLayout;
@@ -709,12 +700,10 @@ function FloatingColumn({
 
     const onMouseOver = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      const mark = target?.closest(
-        '[data-comment-id], [data-editor-authored-groups]'
-      );
+      const mark = target?.closest('[data-comment-id], [data-suggestion]');
       const ids =
         mark?.getAttribute('data-comment-id')?.split(' ') ??
-        mark?.getAttribute('data-editor-authored-groups')?.split(' ') ??
+        mark?.getAttribute('data-suggestion')?.split(' ') ??
         [];
       const item = items.find(
         ({ id, kind }) => kind !== 'pending' && ids.includes(id)
@@ -873,14 +862,14 @@ function FloatingColumn({
           )}
           {item.kind === 'suggestion' && (
             <SuggestionDiscussionCard
-              createdAt={new Date(item.group.createdAt)}
+              createdAt={new Date(item.group.createdAt ?? 0)}
               group={item.group}
               onDecisionApplied={() => {
                 if (hasPlugin(editor, NavigationFeedbackPlugin)) {
                   navigationFeedbackClear(editor);
                 }
                 if (activeId === item.id) setActiveSuggestionId?.(null);
-                if (!focusEditor(editor, { preventScroll: true })) {
+                if (!focusEditor(editor)) {
                   editableRef.current?.focus({ preventScroll: true });
                 }
               }}
@@ -904,13 +893,20 @@ function FloatingColumn({
   );
 }
 
-function SuggestionFloatingColumn(
-  props: EditableSiblingProps & {
-    column: MarginColumn;
-    items: readonly FloatingItem[];
-  }
-) {
-  const { activeId, setActiveId } = useActiveAuthored();
+function SuggestionFloatingColumn(props: {
+  column: MarginColumn;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  items: readonly FloatingItem[];
+}) {
+  const editor = useEditor();
+  const activeChange = useActiveAuthored();
+  const activeId = activeChange?.id ?? null;
+  const setActiveId = React.useCallback(
+    (nextId: string | null) => {
+      authoredSetView(editor, { activeId: nextId });
+    },
+    [editor]
+  );
 
   return (
     <FloatingColumn
@@ -949,7 +945,18 @@ const reservePagedMarginRule = (px: number) =>
  * margin fits, otherwise the discussion popover. On desktop, a page with cards
  * makes room for the column by narrowing its text.
  */
-function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
+function FloatingDiscussion(slotProps: SlotProps) {
+  const { mounted } = slotProps;
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   const editor = useEditor();
   const suggestions = useEditorSelector(
     (current) =>
@@ -959,15 +966,12 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   const openThreadIds = useOpenCommentThreadIds();
   const items = useFloatingItems(editor, openThreadIds, suggestions);
   const commentsPanel = useCommentsPanelState(editor);
-  const { reservation, settled: reservationSettled } = useMarginReservation(
-    editor,
-    editableRef
-  );
+  const { reservation, settled: reservationSettled } =
+    useMarginReservation(editableRef);
   const hasCards = !commentsPanel.open && items.length > 0;
   const reserveMargin = hasCards && reservation.pageless;
   const reservePagedPx = hasCards ? reservation.pagedPx : 0;
   const { column, settled: columnSettled } = useMarginColumn(
-    editor,
     editableRef,
     reserveMargin || reservePagedPx
   );
@@ -1015,7 +1019,7 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
         </>
       )}
       {!commentsPanel.open && !layoutSettled ? null : !showColumn ? (
-        <PopoverDiscussion editableRef={editableRef} />
+        <PopoverDiscussion {...slotProps} />
       ) : (
         <>
           <style href="floating-discussion" precedence="default">
@@ -1049,14 +1053,12 @@ export const FloatingDiscussionSlots = {
 } satisfies Record<string, unknown>;
 
 const DiscussionRoot =
-  FloatingDiscussionSlots.wrapRoot as React.ComponentType<React.PropsWithChildren>;
+  FloatingDiscussionSlots.wrapRoot as React.ComponentType<SlotProps>;
 
-export function FloatingDiscussionRuntime({
-  editableRef,
-}: EditableSiblingProps) {
+export function FloatingDiscussionRuntime(slotProps: SlotProps) {
   return (
-    <DiscussionRoot>
-      <FloatingDiscussion editableRef={editableRef} />
+    <DiscussionRoot {...slotProps}>
+      <FloatingDiscussion {...slotProps} />
     </DiscussionRoot>
   );
 }
@@ -1064,8 +1066,7 @@ export function FloatingDiscussionRuntime({
 export const FloatingDiscussionKit = [
   ...CommentKit,
   CommentsPlugin,
-  provideViewFeature(nodeViews()),
-  ...Object.entries(FloatingDiscussionSlots).map(([name, component]) =>
-    provide(slotFacet, { component, name, pluginKey: CommentsPlugin.key })
-  ),
+  DiscussionBlockPlugin,
+  slotView('afterEditable', FloatingDiscussion),
+  slotView('wrapRoot', DiscussionRoot),
 ];

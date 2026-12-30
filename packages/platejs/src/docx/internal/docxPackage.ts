@@ -1,4 +1,5 @@
 import { throwIfDocxAborted } from './abort';
+import { resolvePositiveIntegerLimits } from './diagnostics';
 import {
   contentTypeFor,
   DocxParts,
@@ -7,16 +8,8 @@ import {
   readRelationships,
   relationshipPartFor,
 } from './packageParts';
-import { resolvePositiveIntegerLimits } from './plateAdapter.internal';
-import {
-  createDocxMarkupInspector,
-  type DocxSourceViolation,
-} from './sourceEligibility';
-import type {
-  DocxDiagnostic,
-  DocxImportLimits,
-  DocxSourceLocation,
-} from './types';
+import { createDocxMarkupInspector, type DocxSourceViolation } from './source';
+import type { DocxDiagnostic, DocxImportLimits } from './types';
 import {
   createXmlTreeBuilder,
   isWordNamespace,
@@ -31,6 +24,13 @@ import {
   type StrictZipEntry as Entry,
   writeDeflateZipBlob,
 } from './zipCodec.internal';
+
+type DocxSourceLocation = Readonly<{
+  endCodeUnit: number;
+  part: string;
+  qName: string;
+  startCodeUnit: number;
+}>;
 
 const DOCX_MIME =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -481,6 +481,7 @@ export type BoundedDocxPackage = Readonly<{
   hasUninspectedZipMetadata: boolean;
   mainDocumentPart: string;
   source: Blob;
+  sourceViolations?: readonly DocxSourceViolation[];
   xmlInventory: readonly DocxXmlInventoryEntry[];
   xmlNonHyperlinkRelIds: ReadonlyMap<string, ReadonlySet<string>>;
   xmlRoots: ReadonlyMap<string, DocxSourceLocation>;

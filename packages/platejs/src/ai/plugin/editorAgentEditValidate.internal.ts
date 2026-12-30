@@ -1,11 +1,9 @@
 import {
   type Editor,
-  EditorMarkdownApiPort,
   type ElementNode,
   hasPlugin,
-  type NodeKey,
-  type Path,
   isElementNode,
+  type NodeKey,
 } from '../../core';
 import { parseMarkdown } from '../../markdown';
 import {
@@ -17,6 +15,11 @@ import {
   findDisallowedRemoteMediaUrlsInMarkdown,
   findDisallowedRemoteMediaUrlsInStructuredBlock,
 } from './aiPolicy.internal';
+import {
+  blockAtPath,
+  type IndexPath as Path,
+  normalizeRoot,
+} from './aiTree.internal';
 import {
   findBlockById,
   getProposedBlock,
@@ -118,7 +121,6 @@ export type EditPrepContext = Readonly<{
   ctx: EditorAgentRuntimeContext;
   preRevision: string;
   rawItemCount: number;
-  targetView: Editor;
 }>;
 
 export type PrepStepResult =
@@ -141,6 +143,7 @@ export const guardRemoteMediaUrls = (
 export type OuterEditPolicy = Readonly<{
   delivery: EditDelivery;
   editor: Editor;
+  lensOption?: EditorAgentRuntimeContext['lensOption'];
   pinnedRoot: EditorAgentRuntimeContext['pinnedRoot'];
 }>;
 
@@ -157,6 +160,7 @@ export const validateBlockTargetForEdit = (
     authorId,
     editor,
     isRootHidden,
+    lensOption,
     makeError,
     pinnedRoot,
     readBlockRevision,
@@ -173,7 +177,8 @@ export const validateBlockTargetForEdit = (
     };
   }
 
-  const entry = findBlockById(editor, blockId);
+  const normalizedRoot = normalizeRoot(pinnedRoot);
+  const entry = findBlockById(editor, blockId, normalizedRoot, lensOption);
   if (!entry) {
     return {
       error: makeError(
@@ -189,7 +194,7 @@ export const validateBlockTargetForEdit = (
   const isCell = isTableCellElement(editor, node);
   if (
     isTableRowElement(editor, node) ||
-    isCodeLineElement(editor, node, path) ||
+    isCodeLineElement(editor, node, path, normalizedRoot) ||
     (mode !== 'replace' && isCell)
   ) {
     return {
@@ -203,15 +208,22 @@ export const validateBlockTargetForEdit = (
   }
 
   const policyHost = outerPolicy?.editor ?? editor;
-  const policyPath = outerPolicy
-    ? (findBlockById(outerPolicy.editor, blockId)?.[1] ?? path)
-    : path;
+  const policyLens = outerPolicy?.lensOption ?? lensOption;
+  const outerEntry = outerPolicy
+    ? findBlockById(
+        outerPolicy.editor,
+        blockId,
+        outerPolicy.pinnedRoot,
+        policyLens
+      )
+    : null;
+  const policyPath = outerEntry?.[1] ?? path;
   const policyRoot = outerPolicy ? outerPolicy.pinnedRoot : pinnedRoot;
   const policyDelivery = outerPolicy?.delivery ?? effectiveDelivery;
 
   const isInsert = mode === 'insert_before' || mode === 'insert_after';
   if (isInsert) {
-    if (isAIParentPathNonWritable(editor, path)) {
+    if (isAIParentPathNonWritable(editor, path, normalizedRoot)) {
       return {
         error: makeError(
           'locked',
@@ -222,7 +234,9 @@ export const validateBlockTargetForEdit = (
       };
     }
   } else {
-    if (isLensPathPrunedContainer(policyHost, policyPath, policyRoot)) {
+    if (
+      isLensPathPrunedContainer(policyHost, policyPath, policyRoot, policyLens)
+    ) {
       return {
         error: makeError(
           'denied',
@@ -232,7 +246,7 @@ export const validateBlockTargetForEdit = (
         ok: false,
       };
     }
-    if (isAIPathNonWritable(editor, path)) {
+    if (isAIPathNonWritable(editor, path, normalizedRoot)) {
       return {
         error: makeError(
           'locked',
@@ -244,7 +258,11 @@ export const validateBlockTargetForEdit = (
     }
   }
 
-  if (readBlockRevision(node, blockId) !== expectedRevision) {
+  const revMatches =
+    readBlockRevision(node, blockId) === expectedRevision ||
+    (outerEntry !== null &&
+      readBlockRevision(outerEntry[0], blockId) === expectedRevision);
+  if (!revMatches) {
     return {
       error: makeError(
         'stale',
@@ -264,16 +282,18 @@ export const validateBlockTargetForEdit = (
     const pendingAtPath = listAuthoredChangesAtPath(
       policyHost,
       policyPath,
-      ctx.pinnedRoot
+      policyRoot
     );
+    const ownerOf = (c: (typeof pendingAtPath)[number]) =>
+      typeof c.data.authorId === 'string' ? c.data.authorId : c.author;
     const foreignPending = pendingAtPath.find(
-      (pending) => pending.authorId !== authorId
+      (pending) => ownerOf(pending) !== authorId && pending.author !== authorId
     );
     if (foreignPending) {
       return {
         error: makeError(
           'conflict',
-          `Block "${blockId}" has a pending suggestion from another author (${foreignPending.authorId}).`,
+          `Block "${blockId}" has a pending suggestion from another author (${ownerOf(foreignPending)}).`,
           preRevision
         ),
         ok: false,
@@ -292,7 +312,14 @@ export const validateBlockTargetForEdit = (
     }
   }
 
-  const proposed = getProposedBlock(editor, node, path, pinnedRoot);
+  const proposed = getProposedBlock(
+    editor,
+    node,
+    path,
+    pinnedRoot,
+    undefined,
+    lensOption
+  );
   if (!proposed) {
     return {
       error: makeError(
@@ -304,8 +331,8 @@ export const validateBlockTargetForEdit = (
     };
   }
 
-  const key = editor.key(node);
-  if (!key) {
+  const blk = blockAtPath(editor, path, normalizedRoot);
+  if (!blk) {
     return {
       error: makeError(
         'not_found',
@@ -317,9 +344,9 @@ export const validateBlockTargetForEdit = (
   }
 
   return {
-    blockId: resolveBlockId(editor, node),
+    blockId: resolveBlockId(editor, node, path, normalizedRoot),
     isCell,
-    key,
+    key: blk.key,
     node,
     ok: true,
     path,
@@ -337,10 +364,7 @@ export const parseGuardedMarkdown = (
   | Readonly<{ elements: readonly ElementNode[]; ok: true }>
   | Readonly<{ error: EditorToolErrorResult; ok: false }> => {
   const { ctx, preRevision } = prep;
-  if (
-    !ctx.editor.getPort(EditorMarkdownApiPort) &&
-    !hasPlugin(ctx.editor, 'markdown')
-  ) {
+  if (!hasPlugin(ctx.editor, 'markdown')) {
     return {
       error: ctx.makeError('denied', missingPluginMessage, preRevision),
       ok: false,

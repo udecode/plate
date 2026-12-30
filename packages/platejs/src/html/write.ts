@@ -1,12 +1,12 @@
 import * as C from '../core';
-import { LEAF_MARK_TAGS } from '../core/dom-html-shared';
 import { isObj, isString } from '../core/plugin-utils';
-import * as RS from '../core/render-spec';
+import { nodePlainText } from '../interchange/json-helpers';
 import {
   decideHtmlAttribute,
   type HtmlUnsafeRemoval,
 } from '../interchange/markup-policy';
 import { resolveIndentOptions } from './engine/list';
+import * as RS from './engine/spec';
 import * as EW from './engine/write';
 import {
   createMarkerReader,
@@ -21,6 +21,8 @@ import type { HtmlLoss } from './rules';
 import { encodeParagraphStyle, parseStyleDeclarations } from './style';
 import type { HtmlDiagnostic } from './types';
 
+type Path = readonly number[];
+
 type Place = 'block' | 'code' | 'line';
 type Content = Readonly<{ html: string; isFragile: boolean }>;
 
@@ -32,7 +34,7 @@ class RootContent {
   }
 }
 const NO_LOOK: EW.HtmlLook = { attributes: {}, css: {} };
-const MARK_TAGS = [...LEAF_MARK_TAGS, ['kbd', 'kbd']] as const;
+const MARK_TAGS = [...RS.LEAF_MARK_TAGS, ['kbd', 'kbd']] as const;
 const STYLE_MARKS = [
   ['color', 'color'],
   ['backgroundColor', 'background-color'],
@@ -71,7 +73,7 @@ const contentIn = (g: unknown, c: string): string =>
 const shapeOf = (node: C.ElementNode): EW.HtmlShape | null => {
   const { type } = node;
   if (isCode(node)) {
-    const breaks = /\n*$/.exec(C.nodeText(node))?.[0].length;
+    const breaks = /\n*$/.exec(nodePlainText(node))?.[0].length;
     return {
       attributes: {
         [`${OWN}code-meta`]: nonEmpty(node.meta),
@@ -178,7 +180,7 @@ const readLook = (
 
 /** Serializes a Plate document to semantic HTML over `html/engine/write.ts`. */
 export const writeHtml = (
-  { children, roots }: C.DocumentValue,
+  { children, roots }: C.DocumentJSON,
   {
     basePath = [],
     codecs,
@@ -189,14 +191,14 @@ export const writeHtml = (
     report,
     specOf,
   }: Readonly<{
-    basePath?: C.Path;
+    basePath?: Path;
     codecs: HtmlCodecs | null;
     editor?: C.Editor;
     includeEditorAttrs?: boolean;
     isClipboard?: boolean;
     lossPolicy: 'allow' | 'reject';
     report: (d: HtmlDiagnostic) => void;
-    specOf?: (node: C.ElementNode, path: C.Path) => unknown;
+    specOf?: (node: C.ElementNode, path: Path) => unknown;
   }>
 ): string => {
   const known = codecs?.known;
@@ -231,7 +233,7 @@ export const writeHtml = (
         lossPolicy
       )
     );
-  const loseRest = (node: C.Descendant, says: ReadonlySet<string>) => {
+  const loseRest = (node: C.NodeJSON, says: ReadonlySet<string>) => {
     if (isSilent) return;
     for (const [k, v] of Object.entries(node)) {
       if (
@@ -429,15 +431,15 @@ export const writeHtml = (
 
   const textOf = ({ text }: C.TextNode) =>
     isClipboard ? text.replaceAll('\uFEFF', '') : text;
-  const isInline = (n: C.Descendant) =>
+  const isInline = (n: C.NodeJSON) =>
     C.isTextNode(n) || isLink(n) || (codecs?.inlineTypes.has(n.type) ?? false);
-  const shownIn = (n: C.Descendant): string =>
+  const shownIn = (n: C.NodeJSON): string =>
     C.isTextNode(n)
       ? textOf(n)
       : n.children.map(shownIn).join('') || (isLink(n) ? '' : '-');
 
   const writeNodes = (
-    nodes: readonly C.Descendant[],
+    nodes: readonly C.NodeJSON[],
     place: Place,
     from = 0
   ): string => {
@@ -451,7 +453,7 @@ export const writeHtml = (
     }
     return html;
   };
-  const writeLine = (nodes: readonly C.Descendant[], from: number): Content => {
+  const writeLine = (nodes: readonly C.NodeJSON[], from: number): Content => {
     const line = nodes.map(shownIn).join('');
     if (nodes.length === 1 && C.isTextNode(nodes[0]) && !line) {
       path.push(from);
@@ -471,7 +473,7 @@ export const writeHtml = (
       ? EW.writeElement('span', {}, { 'white-space': 'pre-wrap' }, line.html)
       : line.html;
   const writeContent = (
-    nodes: readonly C.Descendant[],
+    nodes: readonly C.NodeJSON[],
     isRaw = false
   ): Content => {
     if (isRaw) return { html: writeNodes(nodes, 'code'), isFragile: false };
@@ -492,8 +494,8 @@ export const writeHtml = (
   };
   const writeRoot = (
     name: string,
-    nodes: readonly C.Descendant[],
-    start: C.Path = []
+    nodes: readonly C.NodeJSON[],
+    start: Path = []
   ): string => {
     const outer = { markerOf, path, root };
     active.add(name);
@@ -522,7 +524,7 @@ export const writeHtml = (
   const findAnchors = (): ReadonlySet<string> => {
     if (anchors) return anchors;
     const found = new Set<string>();
-    const visit = (nodes: readonly C.Descendant[]) => {
+    const visit = (nodes: readonly C.NodeJSON[]) => {
       for (const n of nodes) {
         if (!C.isElementNode(n)) continue;
         if (isLink(n) && isString(n.url) && n.url.startsWith('#')) {
@@ -538,7 +540,9 @@ export const writeHtml = (
       }
     };
     visit(children);
-    for (const nodes of Object.values(roots ?? {})) visit(nodes);
+    for (const nodes of Object.values(roots ?? {})) {
+      if (Array.isArray(nodes)) visit(nodes);
+    }
     return (anchors = found);
   };
   const anchorOf = ({ id }: C.ElementNode) =>

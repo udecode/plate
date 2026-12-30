@@ -1,49 +1,42 @@
 import {
-  ParagraphPlugin,
-  type Descendant,
-  definePlugin,
-  type Editor,
-  type ElementNode,
-  type ElementOf,
-  type Location,
-  type NodeKey,
-  type Path,
-  PLUGINS,
+  blockOf,
+  chainAt,
   contributionFacet,
-  property,
-  type RootKey,
-  schema,
-  type Transaction,
-  isElementNode,
-  isElementType,
-  isPoint,
-  isRange,
-  pathIsPath,
-  pathParent,
-  selectionRoot,
-  blocksInsert,
-  childrenGet,
-  nodesAbove,
-  nodesBlock,
-  nodesGet,
-  nodesInsert,
-  nodesMove,
-  nodesPath,
-  nodesRemove,
-  nodesReplaceChildren,
-  nodesSet,
-  pointsStart,
-  rootGet,
-  rootsGet,
-  type CodecEntry,
   correctionFacet,
-  htmlRule,
-  markdownRule,
-  pluginStoreFacet,
-  provide,
-  schemaContribution,
+  definePlugin,
+  type Doc,
+  type Editor,
+  elementOf,
+  type ElementNode,
+  findAbove,
   getPluginViewStore,
   hasPlugin,
+  htmlRule,
+  insertBlocks,
+  isElementNode,
+  markdownRule,
+  type NodeJSON,
+  type NodeKey,
+  ParagraphPlugin,
+  PLUGINS,
+  pluginStoreFacet,
+  point,
+  type Point,
+  provide,
+  rangeOf,
+  type Reader,
+  removeNode,
+  replace,
+  schemaContribution,
+  selectionOf,
+  setProps,
+  sliceOf,
+  span,
+  type Span,
+  stateOf,
+  type Step,
+  type Transaction,
+  widthOf,
 } from 'platejs';
 import {
   canAddInlineTab,
@@ -64,7 +57,7 @@ export type InlineTabsViewState = {
 };
 
 type TabSeed = Readonly<{
-  children?: readonly Descendant[];
+  children?: readonly NodeJSON[];
   iconEmoji?: string;
   title?: string;
 }>;
@@ -85,10 +78,10 @@ const createTab = (seed: TabSeed, index: number): ElementNode => ({
 });
 
 const isGroup = (node: unknown): node is ElementNode =>
-  isElementType(node, INLINE_TAB_GROUP_TYPE);
+  isElementNode(node) && node.type === INLINE_TAB_GROUP_TYPE;
 
 const isItem = (node: unknown): node is ElementNode =>
-  isElementType(node, INLINE_TAB_ITEM_TYPE);
+  isElementNode(node) && node.type === INLINE_TAB_ITEM_TYPE;
 
 /**
  * Replaces every tab group found inside `nodes` (at any depth) with the
@@ -96,14 +89,14 @@ const isItem = (node: unknown): node is ElementNode =>
  * through a details, blockquote or callout.
  */
 export const flattenNestedInlineTabs = (
-  nodes: readonly Descendant[]
-): Descendant[] =>
-  nodes.flatMap((node): Descendant[] => {
+  nodes: readonly NodeJSON[]
+): NodeJSON[] =>
+  nodes.flatMap((node): NodeJSON[] => {
     if (!isElementNode(node)) return [node];
     if (node.type === INLINE_TAB_GROUP_TYPE) {
       return flattenNestedInlineTabs(
         node.children.flatMap((tab) =>
-          isElementNode(tab) ? (tab.children as Descendant[]) : []
+          isElementNode(tab) ? (tab.children as NodeJSON[]) : []
         )
       );
     }
@@ -116,9 +109,9 @@ export const flattenNestedInlineTabs = (
     ];
   });
 
-const tabContentOf = (group: ElementNode): Descendant[] =>
+const tabContentOf = (group: ElementNode): NodeJSON[] =>
   group.children.flatMap((tab) =>
-    isElementNode(tab) ? (tab.children as Descendant[]) : []
+    isElementNode(tab) ? (tab.children as NodeJSON[]) : []
   );
 
 /** One tab of an inline tab group. Holds blocks, never another tab group. */
@@ -128,32 +121,27 @@ export const BaseInlineTabItemPlugin = definePlugin({
   build() {
     return [
       schemaContribution(
-        ({ plugins }: { plugins: any }) => ({
+        {
           element: {
-            blockContent: false,
-            content: schema.content.all(
-              [
-                plugins.blockContent(),
-                schema.content.not(
-                  schema.content.types([
-                    INLINE_TAB_GROUP_TYPE,
-                    INLINE_TAB_ITEM_TYPE,
-                  ])
-                ),
-              ],
-              { default: { type: PLUGINS.paragraph }, min: 1 }
-            ),
+            content: 'block+',
+            group: '',
             properties: {
-              iconEmoji: property.string(),
-              title: property.string(),
+              iconEmoji: { kind: 'string' },
+              title: { kind: 'string' },
             },
             type: INLINE_TAB_ITEM_TYPE,
           },
-        }),
+        },
         'inlineTabItem'
       ),
       htmlRule(INLINE_TAB_ITEM_TYPE, {
-        decode: ({ element, preserve }: { element: any; preserve: any }) => {
+        decode: ({
+          element,
+          preserve,
+        }: {
+          element: { getAttribute: (name: string) => string | null };
+          preserve: (...attrs: string[]) => void;
+        }) => {
           preserve('data-inline-tab-title', 'data-inline-tab-icon');
           const icon = element.getAttribute('data-inline-tab-icon');
 
@@ -169,9 +157,9 @@ export const BaseInlineTabItemPlugin = definePlugin({
           node,
           preserve,
         }: {
-          content: any;
-          node: any;
-          preserve: any;
+          content: unknown;
+          node: Readonly<{ iconEmoji?: string; title?: string }>;
+          preserve: (...keys: string[]) => void;
         }) => {
           preserve('iconEmoji', 'title');
 
@@ -188,7 +176,7 @@ export const BaseInlineTabItemPlugin = definePlugin({
           { attributes: { 'data-inline-tab-title': true }, tag: 'section' },
         ],
         priority: 25,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(INLINE_TAB_ITEM_TYPE, {
         decode: ({
           decode,
@@ -196,10 +184,10 @@ export const BaseInlineTabItemPlugin = definePlugin({
           node,
           readTagAttributes,
         }: {
-          decode: any;
-          marks: any;
-          node: any;
-          readTagAttributes: any;
+          decode: (children: unknown, marks: unknown) => readonly NodeJSON[];
+          marks: unknown;
+          node: Readonly<{ children?: unknown }>;
+          readTagAttributes: () => { properties: Record<string, unknown> };
         }) => {
           const { properties } = readTagAttributes();
           const title =
@@ -222,9 +210,9 @@ export const BaseInlineTabItemPlugin = definePlugin({
           encodeNodeAttributes,
           node,
         }: {
-          encodeFlow: any;
-          encodeNodeAttributes: any;
-          node: any;
+          encodeFlow: (children: readonly NodeJSON[]) => unknown;
+          encodeNodeAttributes: () => unknown;
+          node: ElementNode;
         }) => ({
           attributes: encodeNodeAttributes(),
           children: encodeFlow(node.children),
@@ -233,7 +221,7 @@ export const BaseInlineTabItemPlugin = definePlugin({
         }),
         priority: 0,
         tag: INLINE_TAB_ITEM_TYPE,
-      } as unknown as CodecEntry),
+      }),
     ];
   },
 });
@@ -242,7 +230,7 @@ export const BaseInlineTabItemPlugin = definePlugin({
  * Inline tab group: in-page tabs whose shown tab lives in each view's store,
  * never in the document, so two readers can look at different tabs.
  */
-export const BaseInlineTabGroupPlugin = definePlugin({
+const RawInlineTabGroupPlugin = definePlugin({
   key: 'inlineTabGroup',
   requires: [BaseInlineTabItemPlugin],
   build() {
@@ -250,59 +238,96 @@ export const BaseInlineTabGroupPlugin = definePlugin({
       schemaContribution(
         {
           element: {
-            content: schema.content.element(INLINE_TAB_ITEM_TYPE, { min: 1 }),
+            content: `${INLINE_TAB_ITEM_TYPE}+`,
+            group: 'block',
             type: INLINE_TAB_GROUP_TYPE,
           },
         },
         'inlineTabGroup'
       ),
-      provide(correctionFacet, {
-        pluginKey: 'inlineTabGroup',
-        correct({ entry: [node, path], tx }) {
-          if (!isGroup(node)) return;
-          if (!nodesAbove(tx, { at: path, type: INLINE_TAB_ITEM_TYPE })) return;
-
-          nodesReplaceChildren(
-            tx,
-            flattenNestedInlineTabs(tabContentOf(node)),
-            {
-              at: pathParent(path),
-              count: 1,
-              index: path.at(-1) ?? 0,
-            }
-          );
-        },
-      }),
       provide(pluginStoreFacet, {
         key: 'inlineTabGroup',
         initialViewState: (): InlineTabsViewState => ({
           activeTabs: new Map<NodeKey, NodeKey>(),
         }),
       }),
+      provide(correctionFacet, {
+        check: (_prev: Doc, doc: Doc): readonly Step[] => {
+          const calcWidth = (n: NodeJSON): number =>
+            isElementNode(n)
+              ? n.children.reduce((acc, c) => acc + calcWidth(c), 2)
+              : n.text.length;
+          const roots: ReadonlyArray<string | undefined> = [
+            undefined,
+            ...doc.roots(),
+          ];
+          for (const root of roots) {
+            const size = doc.size(root);
+            if (size === 0) continue;
+            const nestedSpans: Array<{
+              readonly children: NodeJSON[];
+              readonly from: number;
+              readonly to: number;
+            }> = [];
+            const seenKeys = new Set<string>();
+            for (const [key, at, node] of doc.nodes(span(0, size, root))) {
+              if (seenKeys.has(key) || !isGroup(node)) continue;
+              seenKeys.add(key);
+              const ancestors = doc.resolve(at);
+              const isNested = ancestors.some((anc) => {
+                if (anc.key === key) return false;
+                const ancNode = doc.node(anc.key)?.value;
+                return isGroup(ancNode) || isItem(ancNode);
+              });
+              if (!isNested) continue;
+              const flattened = flattenNestedInlineTabs(tabContentOf(node));
+              nestedSpans.push({
+                children: flattened.length > 0 ? flattened : [emptyParagraph()],
+                from: at.pos,
+                to: at.pos + calcWidth(node),
+              });
+            }
+            const last = nestedSpans.at(-1);
+            if (last) {
+              return [
+                {
+                  fit: 'fit',
+                  insert: sliceOf(last.children),
+                  kind: 'replace',
+                  range: span(last.from, last.to, root),
+                },
+              ];
+            }
+          }
+          return [];
+        },
+        id: 'inline-tab-group-no-nesting',
+        type: INLINE_TAB_GROUP_TYPE,
+      }),
       provide(contributionFacet, {
         id: 'dom.revealTarget',
         pluginKey: 'inlineTabGroup',
-        value: (viewEditor: Editor, target: any) =>
+        value: (viewEditor: Editor, target: NodeKey | Point | Span) =>
           inlineTabGroupReveal(viewEditor, target),
       }),
       htmlRule(INLINE_TAB_GROUP_TYPE, {
-        decode: ({ preserve }: { preserve: any }) => {
+        decode: ({ preserve }: { preserve: (...attrs: string[]) => void }) => {
           preserve('data-inline-tabs');
 
           return {};
         },
-        encode: ({ content }: { content: any }) => ({
+        encode: ({ content }: { content: unknown }) => ({
           attributes: { 'data-inline-tabs': 'true' },
           children: content,
           tag: 'div',
         }),
         match: [{ attributes: { 'data-inline-tabs': true }, tag: 'div' }],
-        prepareDocument: ({ document }: { document: any }) => {
+        prepareDocument: ({ document }: { document: Document }) => {
           const nested = Array.from(
             document.querySelectorAll(
               '[data-inline-tab-title] [data-inline-tabs]'
             )
-          ).reverse() as Element[];
+          ).reverse();
 
           for (const group of nested) {
             for (const tab of Array.from(group.children)) {
@@ -316,16 +341,16 @@ export const BaseInlineTabGroupPlugin = definePlugin({
           }
         },
         priority: 26,
-      } as unknown as CodecEntry),
+      }),
       markdownRule(INLINE_TAB_GROUP_TYPE, {
         decode: ({
           decode,
           marks,
           node,
         }: {
-          decode: any;
-          marks: any;
-          node: any;
+          decode: (children: unknown, marks: unknown) => readonly NodeJSON[];
+          marks: unknown;
+          node: Readonly<{ children?: unknown }>;
         }) => {
           const tabs = decode(node.children, marks).filter(isItem);
 
@@ -334,7 +359,13 @@ export const BaseInlineTabGroupPlugin = definePlugin({
             type: INLINE_TAB_GROUP_TYPE,
           };
         },
-        encode: ({ encodeFlow, node }: { encodeFlow: any; node: any }) => ({
+        encode: ({
+          encodeFlow,
+          node,
+        }: {
+          encodeFlow: (children: readonly NodeJSON[]) => unknown;
+          node: ElementNode;
+        }) => ({
           attributes: [],
           children: encodeFlow(node.children),
           name: INLINE_TAB_GROUP_TYPE,
@@ -342,49 +373,38 @@ export const BaseInlineTabGroupPlugin = definePlugin({
         }),
         priority: 0,
         tag: INLINE_TAB_GROUP_TYPE,
-      } as unknown as CodecEntry),
+      }),
     ];
   },
 });
 
-const tabKeysOf = (editor: Editor, groupKey: NodeKey): NodeKey[] => {
-  const entry = nodesGet(editor, groupKey);
+export const BaseInlineTabGroupPlugin =
+  RawInlineTabGroupPlugin as typeof RawInlineTabGroupPlugin & {
+    readonly __viewStore?: InlineTabsViewState;
+  };
 
-  if (!entry || !isGroup(entry[0])) return [];
+const tabBlocksOf = (reader: Reader, groupKey: NodeKey) => {
+  const group = elementOf(reader, groupKey);
+  if (!group || !isGroup(group.node)) return [];
 
-  return entry[0].children.flatMap((tab) => {
-    const key = editor.key(tab);
-
-    return key === undefined || key === null ? [] : [key];
-  });
+  const { doc } = stateOf(reader);
+  const out: Array<NonNullable<ReturnType<typeof elementOf>>> = [];
+  for (const [key, pos, node] of doc.nodes(
+    span(group.at + 1, group.end, group.root)
+  )) {
+    if (!isItem(node)) continue;
+    const chain = chainAt(reader, pos);
+    const parent = chain.at(-1);
+    if (parent?.key === groupKey) {
+      const el = elementOf(reader, key);
+      if (el) out.push(el);
+    }
+  }
+  return out;
 };
 
-const resolveInlineTabTargets = (
-  editor: Editor,
-  target: Location | NodeKey
-): Array<Readonly<{ path: Path; root: RootKey | undefined }>> => {
-  const viewRoot = editor.state.root;
-
-  if (pathIsPath(target)) return [{ path: target, root: viewRoot }];
-  if (isPoint(target)) {
-    return [{ path: target.path, root: target.root ?? viewRoot }];
-  }
-  if (isRange(target)) {
-    const rangeRoot = selectionRoot(target) ?? viewRoot;
-
-    return [
-      { path: target.anchor.path, root: rangeRoot },
-      { path: target.focus.path, root: rangeRoot },
-    ];
-  }
-
-  const start = pointsStart(editor, target);
-
-  if (start) return [{ path: start.path, root: start.root ?? viewRoot }];
-  const path = nodesPath(editor, target);
-
-  return path ? [{ path, root: viewRoot }] : [];
-};
+const tabKeysOf = (reader: Reader, groupKey: NodeKey): NodeKey[] =>
+  tabBlocksOf(reader, groupKey).map((tab) => tab.key);
 
 export function inlineTabGroupGetActiveTab(
   editor: Editor,
@@ -422,64 +442,40 @@ export function inlineTabGroupSetActiveTab(
 }
 
 /**
- * Shows every inactive tab that holds `target` (following named-root owners),
- * so Find and the review bar can scroll to a match inside a hidden tab.
- * Returns whether any tab changed.
+ * Shows every inactive tab that holds `target`, so Find and the review bar can
+ * scroll to a match inside a hidden tab. Returns whether any tab changed.
  */
 export function inlineTabGroupReveal(
   editor: Editor,
-  target: Location | NodeKey
+  target: NodeKey | Point | Span
 ): boolean {
   if (!hasPlugin(editor, BaseInlineTabGroupPlugin)) return false;
 
+  const points: Point[] = [];
+  if (typeof target === 'object' && target !== null && 'anchor' in target) {
+    points.push(target.anchor, target.focus);
+  } else if (typeof target === 'object' && target !== null && 'pos' in target) {
+    points.push(target);
+  } else {
+    const el = elementOf(editor, target);
+    if (el) points.push(point(el.at + 1, el.root));
+  }
+
   const updates = new Map<NodeKey, NodeKey>();
-  const rootsByName = new Map(
-    rootsGet(editor).map((entry) => [entry.root, entry.owners])
-  );
-  const visitedRoots = new Set<string>();
 
-  const visitPath = (path: Path, root: RootKey | undefined) => {
-    const children =
-      !root || root === 'main' ? childrenGet(editor) : rootGet(editor, root);
-
-    if (!children || path.length === 0) return;
-
-    let current: Descendant | undefined = children[path[0]];
-
-    for (let depth = 0; depth < path.length - 1; depth += 1) {
-      if (!current || !isElementNode(current)) break;
-
-      const nextIndex = path[depth + 1];
-
-      if (isGroup(current)) {
-        const groupKey = editor.key(current);
-        const tab = current.children[nextIndex];
-        const tabKey = tab ? editor.key(tab) : undefined;
-
-        if (
-          groupKey !== undefined &&
-          groupKey !== null &&
-          tabKey !== undefined &&
-          tabKey !== null &&
-          inlineTabGroupGetActiveTab(editor, groupKey) !== tabKey
-        ) {
-          updates.set(groupKey, tabKey);
-        }
-      }
-
-      current = current.children[nextIndex];
-    }
-
-    if (root && root !== 'main' && !visitedRoots.has(root)) {
-      visitedRoots.add(root);
-      for (const owner of rootsByName.get(root) ?? []) {
-        visitPath(owner.path, owner.root);
+  for (const pt of points) {
+    const chain = chainAt(editor, pt);
+    for (let i = 0; i < chain.length - 1; i += 1) {
+      const parent = chain[i];
+      const child = chain[i + 1];
+      if (
+        isGroup(parent.node) &&
+        isItem(child.node) &&
+        inlineTabGroupGetActiveTab(editor, parent.key) !== child.key
+      ) {
+        updates.set(parent.key, child.key);
       }
     }
-  };
-
-  for (const item of resolveInlineTabTargets(editor, target)) {
-    visitPath(item.path, item.root);
   }
 
   if (updates.size === 0) return false;
@@ -496,36 +492,15 @@ export function inlineTabGroupReveal(
   return true;
 }
 
-const groupEntryInTx = (tx: Transaction, groupKey: NodeKey) => {
-  const entry = nodesGet(tx, groupKey);
-
-  return entry && isGroup(entry[0])
-    ? ([entry[0], entry[1]] as const)
-    : undefined;
-};
-
-const tabEntryInTx = (tx: Transaction, tabKey: NodeKey) => {
-  const entry = nodesGet(tx, tabKey);
-
-  if (!entry || !isItem(entry[0])) return undefined;
-
-  const parent = nodesGet(tx, pathParent(entry[1]));
-
-  return parent && isGroup(parent[0])
-    ? {
-        group: [parent[0], parent[1]] as const,
-        index: entry[1].at(-1) ?? 0,
-        tab: [entry[0], entry[1]] as const,
-      }
-    : undefined;
-};
-
-const unwrapGroupInTx = (tx: Transaction, group: ElementNode, path: Path) => {
-  nodesReplaceChildren(tx, tabContentOf(group), {
-    at: pathParent(path),
-    count: 1,
-    index: path.at(-1) ?? 0,
-  });
+const findTabGroup = (tx: Transaction, tabKey: NodeKey) => {
+  const tab = elementOf(tx, tabKey);
+  if (!tab || !isItem(tab.node)) return undefined;
+  const group = findAbove(tx, (node) => isGroup(node), point(tab.at, tab.root));
+  if (!group) return undefined;
+  const tabs = tabBlocksOf(tx, group.key);
+  const index = tabs.findIndex((t) => t.key === tabKey);
+  if (index === -1) return undefined;
+  return { group, index, tab, tabs };
 };
 
 /** Adds a tab after the last one, refusing past the 12-tab cap. */
@@ -534,19 +509,19 @@ export function inlineTabGroupAddTab(
   groupKey: NodeKey,
   seed: TabSeed & Readonly<{ index?: number }> = {}
 ): NodeKey | undefined {
-  const entry = groupEntryInTx(tx, groupKey);
+  const group = elementOf(tx, groupKey);
+  if (!group || !isGroup(group.node)) return undefined;
+  if (!canAddInlineTab(group.node.children.length)) return undefined;
 
-  if (!entry || !canAddInlineTab(entry[0].children.length)) {
-    return undefined;
-  }
-
-  const count = entry[0].children.length;
+  const tabs = tabBlocksOf(tx, groupKey);
+  const count = tabs.length;
   const index = Math.max(0, Math.min(seed.index ?? count, count));
-  const at = [...entry[1], index];
+  const insertPos =
+    index < tabs.length ? tabs[index].at : Math.max(group.at + 1, group.end);
 
-  nodesInsert(tx, createTab(seed, count), { at });
+  replace(tx, insertPos, insertPos, group.root, [createTab(seed, count)]);
 
-  return tx.key(at) ?? undefined;
+  return tabKeysOf(tx, groupKey)[index];
 }
 
 /**
@@ -556,34 +531,32 @@ export function inlineTabGroupAddTab(
 export function inlineTabGroupInsert(
   tx: Transaction,
   tabs: readonly TabSeed[] = [{ title: 'Tab 1' }, { title: 'Tab 2' }],
-  options: Readonly<{ select?: boolean }> = {}
+  _options: Readonly<{ select?: boolean }> = {}
 ): boolean {
-  const block = nodesBlock(tx);
-
-  if (
-    !block ||
-    !!nodesAbove(tx, { at: block[1], type: INLINE_TAB_ITEM_TYPE })
-  ) {
-    return false;
+  const range = rangeOf(selectionOf(tx));
+  const block = range ? blockOf(tx, range.anchor) : null;
+  if (!block) {
+    tx.refuse('inline-tab-no-block');
+  }
+  if (findAbove(tx, (node) => isItem(node), point(block.at, block.root))) {
+    tx.refuse('nested-inline-tab-group');
   }
   if (tabs.length === 0 || tabs.length > INLINE_TABS_MAX_COUNT) {
-    return false;
+    tx.refuse('invalid-inline-tab-count');
   }
 
-  const inserted = blocksInsert(
+  insertBlocks(
     tx,
-    {
-      children: tabs.map((seed, index) => createTab(seed, index)),
-      type: INLINE_TAB_GROUP_TYPE,
-    },
-    {
-      after: block[1],
-      replaceEmpty: true,
-      select: options.select ?? true,
-    }
+    [
+      {
+        children: tabs.map((seed, index) => createTab(seed, index)),
+        type: INLINE_TAB_GROUP_TYPE,
+      },
+    ],
+    point(block.end, block.root)
   );
 
-  return inserted !== undefined;
+  return true;
 }
 
 /** Removes a tab. Removing the last tab unwraps the group, keeping its content. */
@@ -591,20 +564,21 @@ export function inlineTabGroupRemoveTab(
   tx: Transaction,
   tabKey: NodeKey
 ): boolean {
-  const entry = tabEntryInTx(tx, tabKey);
-
+  const entry = findTabGroup(tx, tabKey);
   if (!entry) return false;
 
-  const [group, groupPath] = entry.group;
-
-  if (group.children.length <= 1) {
-    unwrapGroupInTx(tx, group, groupPath);
-
+  if (entry.tabs.length <= 1) {
+    replace(
+      tx,
+      entry.group.at,
+      entry.group.at + widthOf(tx.state, entry.group.node),
+      entry.group.root,
+      tabContentOf(entry.group.node)
+    );
     return true;
   }
 
-  nodesRemove(tx, { at: entry.tab[1] });
-
+  removeNode(tx, tabKey);
   return true;
 }
 
@@ -613,16 +587,13 @@ export function inlineTabGroupRenameTab(
   tabKey: NodeKey,
   title: string
 ): boolean {
-  const entry = tabEntryInTx(tx, tabKey);
-
+  const entry = findTabGroup(tx, tabKey);
   if (!entry) return false;
 
   const next = sanitizeInlineTabTitle(title, entry.index + 1);
+  if (next === entry.tab.node.title) return false;
 
-  if (next === entry.tab[0].title) return false;
-
-  nodesSet(tx, { title: next }, { at: entry.tab[1] });
-
+  setProps(tx, tabKey, { title: next });
   return true;
 }
 
@@ -631,17 +602,25 @@ export function inlineTabGroupReorderTab(
   tabKey: NodeKey,
   toIndex: number
 ): boolean {
-  const entry = tabEntryInTx(tx, tabKey);
-
+  const entry = findTabGroup(tx, tabKey);
   if (!entry) return false;
 
-  const last = entry.group[0].children.length - 1;
+  const last = entry.group.node.children.length - 1;
   const target = Math.max(0, Math.min(Math.floor(toIndex), last));
-
   if (target === entry.index) return false;
 
-  nodesMove(tx, { at: entry.tab[1], to: [...entry.group[1], target] });
+  const nextChildren = [...entry.group.node.children];
+  const [moved] = nextChildren.splice(entry.index, 1);
+  if (!moved) return false;
+  nextChildren.splice(target, 0, moved);
 
+  replace(
+    tx,
+    entry.group.at + 1,
+    entry.group.end,
+    entry.group.root,
+    nextChildren
+  );
   return true;
 }
 
@@ -650,12 +629,16 @@ export function inlineTabGroupUnwrap(
   tx: Transaction,
   groupKey: NodeKey
 ): boolean {
-  const entry = groupEntryInTx(tx, groupKey);
+  const group = elementOf(tx, groupKey);
+  if (!group || !isGroup(group.node)) return false;
 
-  if (!entry) return false;
-
-  unwrapGroupInTx(tx, entry[0], entry[1]);
-
+  replace(
+    tx,
+    group.at,
+    group.at + widthOf(tx.state, group.node),
+    group.root,
+    tabContentOf(group.node)
+  );
   return true;
 }
 
@@ -664,5 +647,11 @@ export const BaseInlineTabsKit = [
   BaseInlineTabGroupPlugin,
 ] as const;
 
-export type InlineTabGroupElement = ElementOf<typeof BaseInlineTabGroupPlugin>;
-export type InlineTabItemElement = ElementOf<typeof BaseInlineTabItemPlugin>;
+export type InlineTabGroupElement = ElementNode & {
+  readonly type: typeof INLINE_TAB_GROUP_TYPE;
+};
+export type InlineTabItemElement = ElementNode & {
+  readonly iconEmoji?: string;
+  readonly title?: string;
+  readonly type: typeof INLINE_TAB_ITEM_TYPE;
+};

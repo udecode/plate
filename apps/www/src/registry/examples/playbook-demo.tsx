@@ -64,7 +64,6 @@ const PLAYBOOK_PLUGINS = [
   FieldPlugin,
   nodeView({
     component: PlaybookFieldElement,
-    hydrate: 'eager',
     type: FieldPlugin.key,
   }),
   ...SuggestionKit,
@@ -154,7 +153,7 @@ function PlaybookWorkbench({
   });
 
   return (
-    <EditorRoot authored={{ intent: 'edit' }} editor={editor}>
+    <EditorRoot editor={editor}>
       <PlaybookProvider playbook={preset.playbook}>
         <div className="@container w-full">
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-2.5 px-4 py-3">

@@ -1,4 +1,4 @@
-import { type DocumentValue, sameValue } from '../../core';
+import type { DocumentJSON } from '../../core';
 import {
   type DocId,
   type DocSummary,
@@ -10,6 +10,7 @@ import {
   evaluateShapeFilter,
   parseDocId,
 } from '../types';
+import { sameValue } from '../value-utils.internal';
 import {
   type WorkspaceGrant,
   computeGrantProjectionKey,
@@ -33,9 +34,9 @@ interface PeerSub {
 }
 
 export interface OpenDocRecord {
-  readonly deliveredDocument?: DocumentValue;
+  readonly deliveredDocument?: DocumentJSON;
   readonly deliveredSummary: DocSummary;
-  readonly rawDoc?: DocumentValue;
+  readonly rawDoc?: DocumentJSON;
   readonly rawSummary: DocSummary;
 }
 
@@ -95,7 +96,7 @@ export function toLegacyShapeMessage(
 }
 
 function isOpenDocProjectionChanged(
-  next: { readonly document?: DocumentValue; readonly summary: DocSummary },
+  next: { readonly document?: DocumentJSON; readonly summary: DocSummary },
   record: OpenDocRecord
 ): boolean {
   return (
@@ -134,7 +135,7 @@ export function notifyPeersOnMutation(
   op: 'delete' | 'upsert',
   summary: DocSummary | undefined,
   entrySeq: number,
-  doc?: DocumentValue
+  doc?: DocumentJSON
 ): void {
   for (const peer of ctx.peers.values()) {
     if (peer.closed || !peer.authorized) continue;
@@ -232,7 +233,7 @@ export function applyPeerGrantUpdate(
     grant: WorkspaceGrant,
     record: OpenDocRecord
   ) => {
-    readonly document?: DocumentValue;
+    readonly document?: DocumentJSON;
     readonly summary: DocSummary;
   } | null
 ): void {
@@ -388,7 +389,7 @@ export async function handleWorkspaceSubmit(params: {
           {
             docId: validDocId,
             ...(item.document !== undefined
-              ? { document: item.document as DocumentValue }
+              ? { document: item.document as DocumentJSON }
               : {}),
             ...(item.properties !== undefined
               ? { properties: item.properties }

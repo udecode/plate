@@ -1,8 +1,8 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 
 // Saved native document. Regenerate with apps/www/scripts/generate-rich-text-editor-value.ts.
-export const richTextEditorValue: EditorDocumentValue = {
+export const richTextEditorValue: DocumentJSON = {
   children: [
     {
       level: 1,

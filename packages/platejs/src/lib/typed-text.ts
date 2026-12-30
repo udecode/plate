@@ -1,217 +1,226 @@
 import {
-  type Commit,
-  type Descendant,
-  DOMHostPort,
   type Editor,
-  isElementNode,
-  isTextNode,
-  type Path,
-  pathEquals,
+  ends,
+  hasEdits,
+  isCollapsed,
+  point,
   type Point,
-  type Range,
-  ReactInputPort,
+  type Receipt,
+  span,
+  type Span,
+  textOf,
 } from '../core';
-import { normalizeRoot } from '../core/step-validate';
+import {
+  type HostElement,
+  type MountedHost,
+  mountedRegistry,
+  mountedViewsOf,
+} from '../core/mounted';
 
-export type TypedInsertion = Readonly<{
+type TypedInsertion = Readonly<{
   caret: Point;
   insertStart: Point;
   length: number;
-  range: Range;
+  range: Span;
   root?: string;
   text: string;
 }>;
 
-const TYPED_ORIGINS = new Set(['input:compositionEnd', 'input:insertText']);
-const ptEq = (a: Point, b: Point) =>
-  a.offset === b.offset && pathEquals(a.path, b.path);
+const TYPED_ORIGINS = new Set(['user']);
+const TYPED_INPUT_TYPES = new Set([
+  '',
+  'insertCompositionText',
+  'insertReplacementText',
+  'insertText',
+]);
 
-function nodesAt(doc: Commit['before'], path: Path, root?: string) {
-  let list: readonly Descendant[] | undefined =
-    root !== undefined
-      ? doc.roots && Object.hasOwn(doc.roots, root)
-        ? doc.roots[root]
-        : undefined
-      : doc.children;
-  for (const idx of path) {
-    const cur = list?.[idx];
-    if (!cur || !isElementNode(cur)) return null;
-    list = cur.children;
-  }
-  return list ?? null;
-}
-
-function flatOf(children: readonly Descendant[], pt: Point | null) {
-  const idx = pt ? (pt.path.at(-1) ?? -1) : -1;
-  let text = '';
-  let offset = -1;
-  for (let i = 0; i < children.length; i += 1) {
-    const c = children[i];
-    if (!isTextNode(c)) {
-      if (i === idx) return null;
-      text += '\uFFFC';
-      continue;
-    }
-    if (i === idx && pt) {
-      if (pt.offset < 0 || pt.offset > c.text.length) return null;
-      offset = text.length + pt.offset;
-    }
-    text += c.text;
-  }
-  return { offset, text };
-}
-
-function backPoint(
-  children: readonly Descendant[],
-  parentPath: Path,
-  caret: Point,
-  count: number
-): Point | null {
-  let rem = count;
-  const start = caret.path.at(-1) ?? 0;
-  for (let i = start; i >= 0; i -= 1) {
-    const c = children[i];
-    if (!c || !isTextNode(c)) return null;
-    const end = i === start ? caret.offset : c.text.length;
-    if (rem <= end) return { offset: end - rem, path: [...parentPath, i] };
-    rem -= end;
-  }
-  return null;
-}
-
-export function extractTypedInsertion(
-  commit: Commit,
+function extractTypedInsertion(
+  receipt: Receipt,
   options?: Readonly<{
     allowNonCollapsedBefore?: boolean;
     origins?: ReadonlySet<string>;
   }>
 ): TypedInsertion | null {
-  const origin = commit.meta?.origin;
-  const sel = commit.selectionAfter;
+  const sel = receipt.after.selection;
   if (
-    !origin ||
-    !(options?.origins ?? TYPED_ORIGINS).has(origin) ||
+    !(options?.origins ?? TYPED_ORIGINS).has(receipt.change.origin) ||
     sel?.kind !== 'text' ||
-    !ptEq(sel.anchor, sel.focus)
+    !isCollapsed(sel.range)
   ) {
     return null;
   }
-  const sb = commit.selectionBefore;
+  const sb = receipt.before.selection;
   if (
     !options?.allowNonCollapsedBefore &&
     sb?.kind === 'text' &&
-    !ptEq(sb.anchor, sb.focus)
+    !isCollapsed(sb.range)
   ) {
     return null;
   }
-  const root = normalizeRoot(sel.root);
-  const caret = sel.focus;
-  if (commit.steps.length === 1) {
-    const s = commit.steps[0];
+  const caret = sel.range.focus;
+  const { root } = caret;
+  const make = (from: number, text: string): TypedInsertion => ({
+    caret,
+    insertStart: point(from, root, 1),
+    length: text.length,
+    range: span(from, caret.pos, root),
+    ...(root !== undefined ? { root } : {}),
+    text,
+  });
+  const replaces = receipt.change.steps.filter((s) => s.kind === 'replace');
+  if (replaces.length === 1) {
+    const { from, root: stepRoot } = ends(replaces[0].range);
     if (
-      s.kind === 'spliceText' &&
-      normalizeRoot(s.root) === root &&
-      !s.removed.length &&
-      s.insert.length > 0 &&
-      pathEquals(s.path, caret.path) &&
-      s.offset + s.insert.length === caret.offset
+      stepRoot === root &&
+      replaces[0].insert.value.children.length > 0 &&
+      caret.pos > from
     ) {
-      const insertStart: Point = { offset: s.offset, path: caret.path };
-      return {
-        caret,
-        insertStart,
-        length: s.insert.length,
-        range: { anchor: insertStart, focus: caret },
-        root,
-        text: s.insert,
-      };
+      const inserted = textOf(receipt.after, span(from, caret.pos, root));
+      if (inserted.length > 0) return make(from, inserted);
     }
   }
-  const parentPath = caret.path.slice(0, -1);
-  const beforeCh = nodesAt(commit.before, parentPath, root);
-  const afterCh = nodesAt(commit.after, parentPath, root);
-  if (beforeCh && afterCh) {
-    const sameParent =
-      sb?.kind === 'text' &&
-      normalizeRoot(sb.root) === root &&
-      pathEquals(sb.anchor.path.slice(0, -1), parentPath) &&
-      pathEquals(sb.focus.path.slice(0, -1), parentPath);
-    const bf = flatOf(beforeCh, sameParent ? sb.anchor : null);
-    const be =
-      sameParent && !ptEq(sb.anchor, sb.focus)
-        ? flatOf(beforeCh, sb.focus)
-        : bf;
-    const af = flatOf(afterCh, caret);
-    if (bf && be && af && af.offset > 0) {
-      const a0 = sameParent
-        ? Math.min(bf.offset, be.offset)
-        : af.offset - (af.text.length - bf.text.length);
-      const a1 = sameParent ? Math.max(bf.offset, be.offset) : a0;
-      const len = af.offset - a0;
-      if (
-        a0 >= 0 &&
-        a1 >= a0 &&
-        len > 0 &&
-        (options?.allowNonCollapsedBefore || a1 === a0) &&
-        af.text.length === bf.text.length - (a1 - a0) + len &&
-        af.text.slice(0, a0) === bf.text.slice(0, a0) &&
-        af.text.slice(af.offset) === bf.text.slice(a1)
-      ) {
-        const insertStart = backPoint(afterCh, parentPath, caret, len);
-        if (insertStart) {
-          return {
-            caret,
-            insertStart,
-            length: len,
-            range: { anchor: insertStart, focus: caret },
-            root,
-            text: af.text.slice(a0, af.offset),
-          };
-        }
+  if (sb?.kind === 'text') {
+    const { from, to, root: beforeRoot } = ends(sb.range);
+    if (beforeRoot === root && caret.pos > from) {
+      const inserted = textOf(receipt.after, span(from, caret.pos, root));
+      const delta =
+        receipt.after.doc.size(root) - receipt.before.doc.size(root);
+      if (inserted.length > 0 && delta === inserted.length - (to - from)) {
+        return make(from, inserted);
       }
-    }
-  }
-  if (!beforeCh && afterCh && caret.offset > 0) {
-    const idx = caret.path.at(-1);
-    const leaf = idx === undefined ? undefined : afterCh[idx];
-    if (leaf && isTextNode(leaf)) {
-      const insertStart: Point = { offset: 0, path: caret.path };
-      return {
-        caret,
-        insertStart,
-        length: caret.offset,
-        range: { anchor: insertStart, focus: caret },
-        root,
-        text: leaf.text.slice(0, caret.offset),
-      };
     }
   }
   return null;
 }
 
-/** Subscribes to typed-text notifications from mounted editables on `editor`. */
+type StructuralEl = Readonly<{
+  closest?: (selector: string) => unknown;
+  contains?: (other: unknown) => boolean;
+  parentElement?: StructuralEl | null;
+}>;
+type StructuralEvent = Readonly<{
+  composedPath?: () => readonly unknown[];
+  inputType?: unknown;
+  target: unknown;
+}>;
+
+const closestHost = (target: unknown): unknown => {
+  if (typeof target !== 'object' || target === null) return null;
+  const el = target as StructuralEl;
+  return (
+    el.closest?.('[data-editor="true"]') ??
+    el.parentElement?.closest?.('[data-editor="true"]') ??
+    null
+  );
+};
+
+function eventHost(editor: Editor, event: StructuralEvent): HostElement | null {
+  const views = mountedViewsOf(editor);
+  if (views.size === 0) return null;
+  const path = event.composedPath?.() ?? [];
+  const { target } = event;
+  const closestEditable = closestHost(target);
+  for (const { host } of views) {
+    if (closestEditable && closestEditable !== host) continue;
+    if (
+      path.includes(host) ||
+      target === host ||
+      (typeof target === 'object' &&
+        target !== null &&
+        (host as unknown as StructuralEl).contains?.(target))
+    ) {
+      return host;
+    }
+  }
+  return null;
+}
+
+type MountListener = (mounted: MountedHost) => void;
+const mountListeners = new WeakMap<Editor, Set<MountListener>>();
+const hookedSets = new WeakSet<Set<MountedHost>>();
+
+function observeMountedHosts(
+  editor: Editor,
+  onMount: MountListener
+): () => void {
+  let set = mountedRegistry.get(editor);
+  if (!set) mountedRegistry.set(editor, (set = new Set()));
+  let listeners = mountListeners.get(editor);
+  if (!listeners) mountListeners.set(editor, (listeners = new Set()));
+  listeners.add(onMount);
+  if (!hookedSets.has(set)) {
+    hookedSets.add(set);
+    const origAdd = set.add.bind(set);
+    set.add = (mounted: MountedHost) => {
+      const result = origAdd(mounted);
+      for (const fn of mountListeners.get(editor) ?? []) fn(mounted);
+      return result;
+    };
+  }
+  for (const mounted of set) onMount(mounted);
+  return () => void listeners.delete(onMount);
+}
+
+/** Subscribes to typed-text notifications from edits on `editor`. */
 export function subscribeTypedText(
   editor: Editor,
   fn: (p: {
     readonly editable?: unknown;
-    readonly range: Range;
+    readonly range: Span;
     readonly text: string;
   }) => void
 ): () => void {
-  const portSub = editor.getPort(ReactInputPort)?.subscribeTypedText;
-  if (portSub) return portSub(fn);
-  return editor.subscribeCommit((commit) => {
-    if (editor.lastCommit()?.version !== commit.version) return;
-    const inserted = extractTypedInsertion(commit);
-    if (!inserted) return;
-    const editable =
-      editor.getPort(DOMHostPort)?.editable(inserted.root) ??
-      editor.getPort(DOMHostPort)?.editable() ??
-      undefined;
-    fn({
-      editable,
-      range: inserted.range,
-      text: inserted.text,
-    });
+  let pendingHost: HostElement | null = null;
+  let clearScheduled = false;
+  const ac = new AbortController();
+  const attached = new WeakSet<HostElement>();
+  const attachHost = ({ host }: MountedHost) => {
+    if (attached.has(host)) return;
+    attached.add(host);
+    host.addEventListener(
+      'beforeinput',
+      (raw: Event) => {
+        const event = raw as unknown as StructuralEvent;
+        if (eventHost(editor, event) !== host) return;
+        const type = typeof event.inputType === 'string' ? event.inputType : '';
+        pendingHost = TYPED_INPUT_TYPES.has(type) ? host : null;
+        if (!pendingHost || clearScheduled) return;
+        clearScheduled = true;
+        queueMicrotask(() => {
+          clearScheduled = false;
+          pendingHost = null;
+        });
+      },
+      { capture: true, signal: ac.signal }
+    );
+    host.addEventListener(
+      'input',
+      (raw: Event) => {
+        if (pendingHost === host && eventHost(editor, raw) === host) {
+          pendingHost = null;
+        }
+      },
+      { signal: ac.signal }
+    );
+  };
+  const stopObserve = observeMountedHosts(editor, attachHost);
+  const unsubscribe = editor.subscribe((receipt) => {
+    if (mountedViewsOf(editor).size > 0 && pendingHost === null) return;
+    const editable = pendingHost;
+    if (hasEdits(receipt)) pendingHost = null;
+    const inserted = extractTypedInsertion(receipt);
+    if (inserted) {
+      fn({
+        ...(editable ? { editable } : {}),
+        range: inserted.range,
+        text: inserted.text,
+      });
+    }
   });
+  return () => {
+    stopObserve();
+    ac.abort();
+    pendingHost = null;
+    unsubscribe();
+  };
 }

@@ -42,7 +42,7 @@ import {
   HeadingPlugin,
   LinkPlugin,
   createEditor,
-  type EditorDocumentValue,
+  type DocumentJSON,
 } from "platejs";
 import {
   createPlateDocProjection,
@@ -79,7 +79,7 @@ if (specId && indexId) {
       children: [
         { children: [{ text: "Architecture" }], level: 1, type: "heading" },
       ],
-    } as unknown as EditorDocumentValue,
+    } as unknown as DocumentJSON,
     summary: { tags: ["design"] },
   });
 
@@ -98,7 +98,7 @@ if (specId && indexId) {
           type: "paragraph",
         },
       ],
-    } as unknown as EditorDocumentValue,
+    } as unknown as DocumentJSON,
   });
 
   const backlinks = workspace.graph.backlinks(specId);
@@ -108,48 +108,52 @@ if (specId && indexId) {
 }
 ```
 
-Call `workspace.destroy()` when tearing down the workspace. To persist and hydrate workspace cohorts across reloads, pass a `StorageAdapter` (such as `indexedDbStorageAdapter` or `opfsStorageAdapter` from `platejs/sync`) to `openWorkspace({ createEditor, storage })` from `platejs/labs/workspace` (`namespace` defaults to `'workspace'`).
+Call `workspace.destroy()` when tearing down the workspace. To persist and hydrate workspace cohorts across reloads, pass a `StorageAdapter` (such as `browserStore` or `opfsStorageAdapter` from `platejs/sync`) to `openWorkspace({ createEditor, storage })` from `platejs/labs/workspace` (`namespace` defaults to `'workspace'`).
 
-`openWorkspace` persists each document as a canonical `PersistedDocument` envelope (`{ document, schema }`) alongside a v4 cohort manifest and passes `initialValue?: EditorDocumentValue | PersistedDocument` into `createEditor`:
+`openWorkspace` persists each document as a canonical `DocumentJSON` envelope (`{ document, schema }`) alongside a v4 cohort manifest and passes `initialValue?: DocumentJSON | DocumentJSON` into `createEditor`:
 
 - Corrupt manifests, tampered or missing document chunks, and malformed stored envelopes throw `WorkspaceError` with `code: 'corrupt-storage'` instead of opening blank documents.
 - Opening or cold-reading a persisted document whose schema identity differs from the current editor throws `WorkspaceError` with `code: 'schema-mismatch'`.
 - To upgrade stored documents in place across schema versions, compose [`migrateDocument`](/docs/editor#document-migrations) inside `createEditor` with `source: 'current'` (so raw documents from `create()` or branches validate as current while stored envelopes migrate from their recorded schema identity). Both `workspace.open()` and cold `workspace.readDocument()` conditionally write upgraded envelopes back to storage without overwriting concurrent newer edits:
 
 ```ts
-import { type EditorDocumentValue, type Plugin, createEditor } from "platejs";
+import { type DocumentJSON, type Plugin, createEditor } from "platejs";
 import {
   type DocumentMigrations,
   migrateDocument,
 } from "platejs/migrations";
-import { indexedDbStorageAdapter } from "platejs/sync";
-import { openWorkspace } from "platejs/labs/workspace";
+import {
+  type OpenWorkspaceStorageAdapter,
+  openWorkspace,
+} from "platejs/labs/workspace";
 
 export async function openMigratingWorkspace({
   migrations,
   plugins,
-  schema,
   defaultDoc,
+  storage,
 }: {
-  defaultDoc: () => EditorDocumentValue;
+  defaultDoc: () => DocumentJSON;
   migrations: DocumentMigrations;
   plugins: readonly Plugin[];
-  schema: { id: string; version: number };
+  storage?: OpenWorkspaceStorageAdapter;
 }) {
   return openWorkspace({
-    createEditor: ({ docId, initialValue }) =>
-      createEditor({
+    createEditor: ({ docId, initialValue }) => {
+      const migrated = initialValue
+        ? migrateDocument(initialValue, {
+            migrations,
+            source: "current",
+          }).output
+        : defaultDoc();
+      const doc = "document" in migrated ? migrated.document : migrated;
+      return createEditor({
         id: docId,
-        initialValue: initialValue
-          ? migrateDocument(initialValue, {
-              migrations,
-              source: "current",
-            }).output
-          : defaultDoc(),
+        initialValue: doc,
         plugins,
-        schema,
-      }),
-    storage: indexedDbStorageAdapter(),
+      });
+    },
+    storage,
   });
 }
 ```
@@ -168,7 +172,7 @@ Every document is addressed by a branded `DocId` (`parseDocId`) or canonical `do
 Use `createWorkspaceBranch(workspace)` from `platejs/labs/workspace` to stage edits across several documents and commit them as one unit:
 
 ```ts
-import { textInsert } from "platejs";
+import { insertText, span } from "platejs";
 import { createWorkspaceBranch, type DocId } from "platejs/labs/workspace";
 
 export async function editAcrossDocs(indexId: DocId, specId: DocId) {
@@ -179,11 +183,11 @@ export async function editAcrossDocs(indexId: DocId, specId: DocId) {
     const specDoc = await branch.open(specId);
 
     indexDoc.update((tx) => {
-      textInsert(tx, " (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
+      insertText(tx, " (Updated)", span(18, 18));
     });
 
     specDoc.update((tx) => {
-      textInsert(tx, " v2", { at: { offset: 12, path: [0, 0] } });
+      insertText(tx, " v2", span(13, 13));
     });
 
     const merged = branch.merge();
@@ -259,7 +263,7 @@ import {
   serializeMarkdownPreservingSpans,
 } from "platejs/markdown";
 import { ReferencePlugin } from "platejs/labs/reference";
-import { memoryStorageAdapter } from "platejs/sync";
+import { memoryStore } from "platejs/sync";
 import {
   createPlateDocProjection,
   createWorkspace,
@@ -288,6 +292,29 @@ const fs = memoryFileSystemAdapter({
   "notes/arch.md": "---\ntags: [design]\n---\n\n# Architecture\n\nSee [[Spec]].\n",
 });
 
+const kv = new Map<string, Uint8Array>();
+const bridgeStorage = {
+  load: async (key: readonly string[]) => kv.get(key.join("/")) ?? null,
+  loadRange: async (prefix: readonly string[]) => {
+    const p = prefix.join("/");
+    return [...kv.entries()]
+      .filter(([k]) => k.startsWith(p))
+      .map(([k, data]) => ({ data, key: k.split("/") }));
+  },
+  remove: async (key: readonly string[]) => {
+    kv.delete(key.join("/"));
+  },
+  removeRange: async (prefix: readonly string[]) => {
+    const p = prefix.join("/");
+    for (const k of [...kv.keys()]) {
+      if (k.startsWith(p)) kv.delete(k);
+    }
+  },
+  save: async (key: readonly string[], data: Uint8Array) => {
+    kv.set(key.join("/"), data);
+  },
+};
+
 const opened = await openWorkspaceFilesystemBridge(workspace, {
   codec: {
     parseWithSpans: (source: string) =>
@@ -305,7 +332,7 @@ const opened = await openWorkspaceFilesystemBridge(workspace, {
       }),
   },
   fs,
-  storage: memoryStorageAdapter(),
+  storage: bridgeStorage,
 });
 
 if (opened.ok) {
@@ -324,7 +351,7 @@ Key bridge contracts:
 
 - **Runtime-neutral filesystem adapter and paths:** Implement `FileSystemAdapter` (`readFile`, `writeFile`, `rename`, `deleteFile`, `stat`, `listFiles`, plus optional atomic CAS methods `createFileExclusive`, `writeFileIfMatch`, `deleteFileIfMatch`) for Node, Electron, Tauri, or browser FS Access, or use `memoryFileSystemAdapter` in tests. `normalizeVaultPath` and `isValidVaultPath` validate NFC-normalized relative POSIX `VaultPath` values and reject `..`, leading or trailing slashes, backslashes, Windows drive prefixes, control characters, and paths over 1024 UTF-8 bytes.
 - **Cold import and recursive ID rebinding:** `reconcileFile` and `reconcileAll` import disk files through `workspace.importCold` without hydrating `'idle'` editors, and `workspace.readDocument(id)` reads the latest snapshot in either `'ready'` or `'idle'` state. External disk edits pass through 4-pass `rebindDocumentIds` (explicit Obsidian `^block-id`, semantic-hash LCS, bounded-gap Dice similarity `>= 0.35`, and recursive descendant rebinding with `listId` continuity). When identical duplicate blocks shrink in count, `ambiguousBaseIds` escalates to a conflict instead of guessing.
-- **Preserved non-Markdown state and span splicing:** Named `roots` outside Markdown and non-frontmatter `meta` survive 3-way merges intact. Passing `oplogForDoc` commits merged disk edits back into per-document `LocalOplog` storage. On writeback, `serializeMarkdownPreservingSpans` splices untouched blocks, frontmatter comments, HTML comments, CRLF line endings, and UTF-8 BOM bytes verbatim.
+- **Preserved non-Markdown state and span splicing:** Named `roots` outside Markdown and non-frontmatter `meta` survive 3-way merges intact. Passing `oplogForDoc` commits merged disk edits back into per-document local sync storage. On writeback, `serializeMarkdownPreservingSpans` splices untouched blocks, frontmatter comments, HTML comments, CRLF line endings, and UTF-8 BOM bytes verbatim.
 - **Crash-safe WAL, echo suppression, and delete guards:** Before mutating disk or CRDT state, the bridge persists a write-ahead intent in `storage` so interrupted runs recover without duplicating documents. Self-write re-reads drop with `echoDropped: true` (`verifyDigestOnEcho` defaults to `true`). Defaults protect against destructive external sync glitches: `conflictPolicy: 'conflict-file'` (`'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts'`, `conflictWinner: 'crdt'`), `deletePolicy: 'keep-crdt'` (`'delete' | 'keep-crdt'`), `massAbsenceThreshold: 0.5` (aborts `reconcileAll` with `abortedReason: 'mass-absence'` if at least 50% of 4 or more tracked files disappear at once), `includeExtensions: ['.md']`, `namespace: 'fs-bridge'`, `pathToDocId` (`md-<sha24>`), and `docIdToPath` (`<docId>.md`).
 
 ## Single-authority folder lock
@@ -518,7 +545,7 @@ Call `urls.dispose()` and `store.destroy()` during teardown. Pair `createBlobUpl
 
 ### Blob store contracts
 
-- **Storage adapters and remotes:** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` works over any `StorageAdapter` (such as `indexedDbStorageAdapter` or `opfsStorageAdapter` from `platejs/sync`, or `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')` over a `FileSystemAdapter`). Use `createMemoryBlobRemote()` in tests. Defaults: `chunkSize: DEFAULT_BLOB_CHUNK_BYTES` (`262_144` bytes; bounded by `MIN_BLOB_CHUNK_BYTES` `4096` and `MAX_BLOB_CHUNK_BYTES` `4_194_304`), `namespace: 'blobs'`.
+- **Storage adapters and remotes:** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` works over any `StorageAdapter` (such as `browserStore` or `opfsStorageAdapter` from `platejs/sync`, or `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')` over a `FileSystemAdapter`). Use `createMemoryBlobRemote()` in tests. Defaults: `chunkSize: DEFAULT_BLOB_CHUNK_BYTES` (`262_144` bytes; bounded by `MIN_BLOB_CHUNK_BYTES` `4096` and `MAX_BLOB_CHUNK_BYTES` `4_194_304`), `namespace: 'blobs'`.
 - **Streaming writes, range reads, and integrity:** Write blobs via `store.put(source, options?)` (`Uint8Array`, `ReadableStream<Uint8Array>`, or `AsyncIterable<Uint8Array>`) or `store.openWrite(options?)` (`write`, `commit`, `abort`). Active write streams refresh their lease every 8 chunks or 15 seconds and forbid concurrent un-awaited `write()`/`commit()` calls. Read blobs via `store.stat`, `store.read` (`maxBytes` defaults to `maxBlobBytes ?? 64 * 1024 * 1024`), `store.openRead` (supports `{ range: { start, end? }, fetchRemote?: true }`), `store.pull`, and `store.push`. Full reads verify whole-blob SHA-256 through `createSha256Hasher()`; partial range reads verify per-chunk hashes against the local chunk index or E2EE AES-256-GCM AEAD tags.
 - **Canonical URIs and XSS-safe MIME sniffing:** `isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`, `isBlobHash`, and `parseBlobHash` validate lowercase 64-hex `blob:<sha256>` handles (disjoint from ephemeral browser `blob:<origin>/<uuid>` URLs). `sniffSafeBlobMimeType(bytes)` inspects magic bytes against an explicit safe allowlist (PNG, JPEG, GIF, WebP, BMP, AVIF, PDF, MP4, WebM, WAV, OGG, FLAC, MPEG) and falls back to `'application/octet-stream'`, never returning `text/html` or `image/svg+xml`.
 - **Ref-counted object URLs:** `createBlobUrlCache(store, { maxBytes?, urlApi? })` returns `{ acquire, dispose }`. `acquire(uri, { fetchRemote?, maxBytes?, signal? })` coalesces concurrent loads, sniffs a safe MIME type before creating the object URL, and revokes the URL as soon as all `handle.release()` calls drop the reference count to zero.
@@ -580,7 +607,7 @@ npx shadcn@latest add @plate/workspace-branch-inbox
 ```
 
 ```tsx title="branch-review-panel.tsx"
-import type { EditorDocumentValue } from "platejs";
+import type { DocumentJSON } from "platejs";
 import type { DocId, Workspace, WorkspaceBranch } from "platejs/labs/workspace";
 import * as React from "react";
 import {
@@ -589,7 +616,7 @@ import {
   rebaseApprovedBranchFiles,
   WorkspaceBranchInbox,
 } from "@/components/editor/workspace-branch-inbox";
-import { valueReplace } from 'platejs';
+import { rootsReplace } from 'platejs';
 
 export function BranchReviewPanel({
   branch,
@@ -609,9 +636,11 @@ export function BranchReviewPanel({
       branchId="agent/pricing-refresh"
       branchTitle="Agent: pricing refresh"
       currentUserId="reviewer"
-      onEditDocs={(updates: Readonly<Record<string, EditorDocumentValue>>) => {
+      onEditDocs={(updates: Readonly<Record<string, DocumentJSON>>) => {
         for (const [docId, next] of Object.entries(updates)) {
-          branch.doc(docId as DocId).update((tx) => { valueReplace(tx, next); });
+          branch.doc(docId as DocId).update((tx) => {
+            rootsReplace(tx, undefined, next.children);
+          });
         }
         refresh();
       }}
@@ -708,103 +737,32 @@ const hits = searchWorkspace(workspace, "v1_api");
 const review = createWorkspaceSearchMultiBuffer(workspace, "v1_api");
 ```
 
-## Multi-tab coordination
+## Offline workspace persistence
 
-Share one physical WebSocket and one offline persistence writer across browser tabs using a `MultiTabCoordinator` from `platejs/sync`:
+Pass a `browserStore` (or custom `Store`) alongside `openWorkspace` to keep workspace documents and projections available offline and reconcile automatically on reconnect:
 
-```ts title="multi-tab-workspace.ts"
+```ts title="offline-workspace.ts"
 import { createEditor } from "platejs";
+import { browserStore } from "platejs/sync";
 import {
-  coordinatedStorageAdapter,
-  createMultiTabCoordinator,
-  type StorageAdapter,
-} from "platejs/sync";
-import {
-  mountMultiTabSocket,
-  mountMultiTabStorage,
-  webSocketMuxDial,
-} from "platejs/sync/local";
-import {
-  coordinatedWorkspaceTransport,
   createPlateDocProjection,
   openWorkspace,
   type WorkspaceTransport,
 } from "platejs/labs/workspace";
 
-export async function openCoordinatedWorkspace(
-  openStorage: () => Promise<StorageAdapter>,
-  baseTransport: WorkspaceTransport
-) {
-  const coordinator = createMultiTabCoordinator({
-    scope: "org-1:workspace-1",
-  });
-
-  const muxDial = webSocketMuxDial("wss://sync.example.com/workspace-mux");
-  mountMultiTabSocket({
-    scope: "org-1:workspace-1",
-    url: muxDial.url,
-  });
-
-  const storage = coordinatedStorageAdapter({ coordinator, openStorage });
-  mountMultiTabStorage(storage);
+export async function openPersistentWorkspace(transport: WorkspaceTransport) {
+  const store = browserStore();
 
   const workspace = await openWorkspace({
-    coordinator,
     createEditor: ({ docId, initialValue }) =>
       createEditor({ id: docId, initialValue }),
     projection: createPlateDocProjection(),
-    storage,
-    transport: coordinatedWorkspaceTransport(baseTransport),
+    transport,
   });
 
-  return { coordinator, workspace };
+  return { store, workspace };
 }
 ```
-
-- **Multiplexed workspace server:** Pair `webSocketMuxDial` with `multiplexWorkspaceSocket(workspaceServer)` from `platejs/labs/workspace/server` so one physical WebSocket carries independent virtual channels per tab without collapsing per-peer grants, Shape filters, or presence.
-- **Leader-ordered offline cohort sync:** Passing `coordinator` to `openWorkspace` without a remote `transport` routes offline tab edits through the elected leader, rebases concurrent same-document commits with canonical document rebase, persists through the leader only, and broadcasts committed cohorts across tabs.
-
-## Federated sync mounts
-
-Use `platejs/sync/server` (`defineFieldOwnershipLedger`, `createExternalEntityState`, `reconcileExternalInbound`, `planExternalOutbound`, `ackExternalPush`, `failExternalPush`, `markExternalLocalDelete`, `reconcileExternalDelete`, `createMemoryExternalMountStateStore`, `createExternalMountTrigger`, `applyExternalMountInbound`, `deliverExternalMountOutbox`) to build crash-safe two-way mounts against external SaaS or SQL systems without echo loops.
-
-```ts title="federated-mount.ts"
-import {
-  applyExternalMountInbound,
-  createExternalMountTrigger,
-  defineFieldOwnershipLedger,
-  deliverExternalMountOutbox,
-  type ExternalMountAdapter,
-} from "platejs/sync/server";
-
-const ledger = defineFieldOwnershipLedger({
-  externalUpdatedAt: "external",
-  notes: "local",
-  status: "bidirectional",
-  title: "bidirectional",
-});
-
-export async function syncFromExternal(
-  adapter: ExternalMountAdapter,
-  cursor: string | null,
-  outboundEntries: readonly unknown[]
-) {
-  const mountTrigger = createExternalMountTrigger({
-    adapter,
-    room: "project-1",
-  });
-  const inbound = await applyExternalMountInbound(adapter, cursor);
-  const delivered = await deliverExternalMountOutbox(adapter, outboundEntries);
-
-  return { delivered, inbound, ledger, mountTrigger };
-}
-```
-
-Key federated mount contracts:
-
-- **Fail-closed field ownership (`FieldOwnershipLedger`):** Undeclared fields are rejected inbound and omitted outbound. `'local'` fields never leave the document, `'external'` fields never push outbound, and `'bidirectional'` fields use per-field conflict policies (`'conflict'`, `'external-wins'`, `'local-wins'`, or `'defer-to-human'`).
-- **Echo-proof single-in-flight reconciliation:** Inbound events reconcile against per-field baselines, active `inFlightPush` payloads, and bounded `seenVersions` (`EXTERNAL_MOUNT_MAX_SEEN_VERSIONS = 64`), handling webhook-before-HTTP-response races without dropping concurrent local edits. Outbound intents carry entity keys only (`createExternalMountTrigger`) so retries re-plan from live state and never regress remote fields.
-- **Ordering, tombstones, and oscillation halt:** Adapters declare `ordering: 'ordered' | 'unordered'`. Unordered notifications refetch authoritative state through `adapter.fetchEntity`. Persisted deletion tombstones and incarnation IDs prevent stale webhooks from resurrecting deleted entities, and repeated back-and-forth flips halt after `maxOscillations` (default `EXTERNAL_MOUNT_DEFAULT_MAX_OSCILLATIONS = 6`).
 
 ## API Reference
 

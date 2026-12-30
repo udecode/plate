@@ -118,7 +118,7 @@
       ],
       "platejs/static": ["../platejs/src/static/index.ts"],
       "platejs/sync": ["../platejs/src/sync/index.ts"],
-      "platejs/sync/local": ["../platejs/src/sync/local/index.ts"],
+      "platejs/sync/e2ee": ["../platejs/src/sync/e2ee/index.ts"],
       "platejs/sync/react": ["../platejs/src/subpaths/sync/react/index.ts"],
       "platejs/sync/server": ["../platejs/src/sync/server/index.ts"],
       "platejs/table": ["../platejs/src/features/table/index.ts"],

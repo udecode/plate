@@ -1,11 +1,3 @@
-export { HistoryPlugin } from '../../history/history-plugin';
-export {
-  createEditor,
-  getEditorReadOnlyState,
-  getEditorRuntimeOwner,
-  getEditorViewingState,
-  setEditorReadOnly,
-  setEditorViewing,
-  subscribeEditorViewState,
-} from './editor';
+export { HistoryPlugin } from '../../history';
+export { createEditor } from './editor';
 export * from './plugins';

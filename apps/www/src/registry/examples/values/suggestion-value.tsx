@@ -1,6 +1,6 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
-export const suggestionValue: Value = [
+export const suggestionValue: readonly NodeJSON[] = [
   {
     children: [
       { text: 'Reviewers can ' },

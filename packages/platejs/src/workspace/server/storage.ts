@@ -1,10 +1,11 @@
-import { cloneValue, type DocumentValue } from '../../core';
+import type { DocumentJSON } from '../../core';
 import { type DocId, type DocSummary, parseDocId } from '../types';
+import { cloneValue } from '../value-utils.internal';
 
 /** Stored document record held by a `WorkspaceServerStorage` backend. */
 export interface WorkspaceServerStorageEntry {
   readonly docId?: DocId;
-  readonly document?: DocumentValue;
+  readonly document?: DocumentJSON;
   readonly summary?: DocSummary | Partial<DocSummary>;
   readonly updatedAt?: number;
   readonly version: number;

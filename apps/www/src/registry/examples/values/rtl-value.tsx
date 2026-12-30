@@ -1,7 +1,7 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
@@ -69,7 +69,7 @@ const createLaunchBrief = ({
     pilotChecks: string[];
   };
   title: string;
-}): Value => (
+}): readonly NodeJSON[] => (
   <fragment>
     <hheading level={2}>{title}</hheading>
     <hp>{intro}</hp>
@@ -271,4 +271,4 @@ payout.format(246.8); // 246.80 ₪`,
     },
     title: 'השקת Atlas Pay v2.4 בתל אביב',
   }),
-} satisfies Record<string, Value>;
+} satisfies Record<string, readonly NodeJSON[]>;

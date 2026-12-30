@@ -119,7 +119,9 @@ export function list<T>(
   const { error, limit, unique, ref, normalize } = options;
   return {
     parse(raw, limits, stored) {
-      if (!Array.isArray(raw) || raw.length > limits[limit]) return fail(error);
+      if (!Array.isArray(raw) || raw.length > (limits[limit] ?? Infinity)) {
+        return fail(error);
+      }
       const result: T[] = [];
       const seen = new Set<string>();
       for (const entry of raw) {
@@ -186,7 +188,7 @@ export function map<T>(
       Object.fromEntries(
         Object.keys(patch).map((id) => [
           id,
-          before && Object.hasOwn(before, id) ? before[id] : null,
+          (Object.hasOwn(before, id) ? before[id] : null) ?? null,
         ])
       ),
   };

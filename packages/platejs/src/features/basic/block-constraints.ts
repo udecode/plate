@@ -1,208 +1,84 @@
 import {
-  AuthoredPolicyPort,
-  blockAt,
-  blockCount,
-  capabilityFacet,
-  type CapabilitySlot,
-  cloneValue,
+  allBlocks,
+  correctionFacet,
   definePlugin,
-  type Descendant,
-  editingRuleFacet,
+  type Doc,
   type Editor,
   type ElementNode,
-  focusEditor,
-  getPlainText,
-  HOOK_ON_COMMIT,
+  hasEdits,
+  hasPlugin,
   InsertBreak,
-  isEditorViewing,
+  insertBlocks,
+  insertText,
   isElementNode,
   isTextNode,
+  lifecycleFacet,
+  type NodeJSON,
   override,
-  type Path,
+  pluginOptions,
+  point,
   provide,
-  resolveDOMNode,
-  type Step,
-  textInsert,
-  trailingBlockClickFacet,
+  rangeOf,
+  type Rule,
+  select,
+  sliceOf,
+  span,
 } from '../../core';
-import { nanoid } from '../../core/nanoid';
-import { isTrustedEditorInit } from '../../core/trusted-remote';
-import { pathInsertChildren } from '../../core/verbs/resolve';
-import { getEditorViewAuthored } from '../../core/view-authored-state';
+import {
+  domEvents,
+  focusEditorHost as focusEditor,
+  resolveMountedDOMNode as resolveDOMNode,
+} from '../../core/mounted';
+import { selectionRoot } from '../../core/tree-selection';
 
-const SINGLE_BLOCK_CAP_ID =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.singleBlock');
-const SINGLE_LINE_CAP_ID =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.singleLine');
-const TRAILING_BLOCK_CAP_ID =
-  /*#__PURE__*/
-  Symbol.for('platejs.vnext.trailingBlock');
 const LINE_BREAK_RE = /[\r\n\u2028\u2029]+/g;
+const HAS_LINE_BREAK_RE = /[\r\n\u2028\u2029]/;
 
-function createSingleBlockCapability(
-  stripNewlines: boolean
-): CapabilitySlot<Record<string, never>, Record<string, never>> {
-  const origin = stripNewlines
-    ? 'normalize:singleLine'
-    : 'normalize:singleBlock';
-  return {
-    createSessionState: (host) => ({
-      api: {},
-      onCommit: (commit) => {
-        if (
-          commit.meta.origin === origin ||
-          !commit.docChanged ||
-          isTrustedEditorInit(commit)
-        ) {
-          return;
-        }
-        const touchedMain = commit.steps.some(
-          (s) =>
-            s.kind !== 'setSelection' &&
-            s.kind !== 'rootOp' &&
-            s.kind !== 'recordOp' &&
-            s.kind !== 'setMeta' &&
-            (!('root' in s) || s.root === undefined || s.root === 'main')
-        );
-        if (!touchedMain) return;
-        const { children } = commit.after;
-        const steps: Step[] = [];
-        const first = children[0];
-        let firstCleanedText =
-          first && isElementNode(first) ? getPlainText([first]) : '';
-        const lastChildIdx =
-          first && isElementNode(first)
-            ? Math.max(0, first.children.length - 1)
-            : -1;
-        const lastLeaf =
-          first && isElementNode(first) && lastChildIdx >= 0
-            ? first.children[lastChildIdx]
-            : undefined;
-        let lastLeafLen =
-          lastLeaf && isTextNode(lastLeaf) ? lastLeaf.text.length : 0;
-
-        if (stripNewlines && first && isElementNode(first)) {
-          let cleanedFirst = '';
-          for (let i = 0; i < first.children.length; i += 1) {
-            const child = first.children[i];
-            if (isTextNode(child)) {
-              if (LINE_BREAK_RE.test(child.text)) {
-                LINE_BREAK_RE.lastIndex = 0;
-                const cleaned = child.text.replace(LINE_BREAK_RE, ' ');
-                steps.push({
-                  insert: cleaned,
-                  kind: 'spliceText',
-                  offset: 0,
-                  path: [0, i],
-                  removed: child.text,
-                });
-                if (i === lastChildIdx) lastLeafLen = cleaned.length;
-                cleanedFirst += cleaned;
-              } else {
-                cleanedFirst += child.text;
-              }
-            } else {
-              cleanedFirst += getPlainText([child]);
-            }
-          }
-          firstCleanedText = cleanedFirst;
-        }
-
-        if (children.length > 1) {
-          steps.push({
-            index: 1,
-            insert: [],
-            kind: 'spliceChildren',
-            path: [],
-            removed: cloneValue(children.slice(1)),
-          });
-          if (
-            first &&
-            isElementNode(first) &&
-            lastLeaf &&
-            isTextNode(lastLeaf)
-          ) {
-            let inserted: string;
-            if (stripNewlines) {
-              const extraParts = children
-                .slice(1)
-                .map((n) =>
-                  getPlainText([n]).replace(LINE_BREAK_RE, ' ').trim()
-                )
-                .filter(Boolean);
-              const joined = extraParts.join(' ');
-              const needsSpace =
-                joined.length > 0 &&
-                firstCleanedText.length > 0 &&
-                !/\s$/u.test(firstCleanedText);
-              inserted = needsSpace ? ` ${joined}` : joined;
-            } else {
-              const extraText = children
-                .slice(1)
-                .map((n) => getPlainText([n]))
-                .join('\n');
-              inserted = `\n${extraText}`;
-            }
-
-            if (inserted.length > 0) {
-              steps.push({
-                insert: inserted,
-                kind: 'spliceText',
-                offset: lastLeafLen,
-                path: [0, lastChildIdx],
-                removed: '',
-              });
-              lastLeafLen += inserted.length;
-            }
-
-            const sel = commit.selectionAfter;
-            if (
-              sel?.kind === 'text' &&
-              (!sel.root || sel.root === 'main') &&
-              ((sel.anchor.path[0] ?? 0) > 0 || (sel.focus.path[0] ?? 0) > 0)
-            ) {
-              const pt = { offset: lastLeafLen, path: [0, lastChildIdx] };
-              steps.push({
-                kind: 'setSelection',
-                next: { anchor: pt, focus: pt, kind: 'text' },
-                prev: sel,
-              });
-            }
-          }
-        }
-
-        if (steps.length > 0) {
-          const rawMeta = commit.meta as Record<string, unknown>;
-          const commitSkippedHistory =
-            commit.meta.save === false ||
-            rawMeta.skipHistory === true ||
-            rawMeta.history === 'skip' ||
-            rawMeta.history === false;
-          host.applySteps(
-            steps,
-            commitSkippedHistory
-              ? { origin, save: false }
-              : { merge: true, origin }
-          );
-        }
-      },
-      state: {},
-    }),
-    hookMask: HOOK_ON_COMMIT,
-    id: stripNewlines ? SINGLE_LINE_CAP_ID : SINGLE_BLOCK_CAP_ID,
-    priority: 80,
-  };
-}
-
-function allocateTrailingBlockId(claimed: ReadonlySet<string>): string {
-  for (let attempt = 0; attempt < 32; attempt += 1) {
-    const id = nanoid(10);
-    if (!claimed.has(id)) return id;
-  }
-  return `el_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
+const NESTED_BLOCK_TYPES = new Set([
+  'ai_block',
+  'blockquote',
+  'bulletedList',
+  'bulleted_list',
+  'callout',
+  'code-block',
+  'code-line',
+  'codeBlock',
+  'codeLine',
+  'code_block',
+  'code_line',
+  'column',
+  'columnGroup',
+  'column_group',
+  'details',
+  'detailsSummary',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'heading',
+  'list',
+  'listItem',
+  'list_item',
+  'numberedList',
+  'numbered_list',
+  'ol',
+  'p',
+  'paragraph',
+  'summary',
+  'table',
+  'tableCell',
+  'tableHeaderCell',
+  'tableRow',
+  'table_cell',
+  'table_row',
+  'td',
+  'th',
+  'toggle',
+  'tr',
+  'ul',
+]);
 
 const TRAILING_BLOCK_CONTAINER_TYPES = new Set([
   'ai_block',
@@ -234,155 +110,167 @@ const TRAILING_BLOCK_CONTAINER_TYPES = new Set([
   'video',
 ]);
 
-function createTrailingBlockCapability(
-  trailingType: string,
-  matchOption?: unknown
-): CapabilitySlot<Record<string, never>, Record<string, never>> {
-  const origin = 'normalize:trailingBlock';
+const collectTopLevelNodes = (doc: Doc): NodeJSON[] => {
+  const size = doc.size();
+  const nodes: NodeJSON[] = [];
+  for (let i = 0; ; i += 1) {
+    const at = doc.point([i], 0);
+    if (!at) break;
+    const end = Math.min(size, at.pos + 1);
+    for (const [, nodeAt, node] of doc.nodes(span(at.pos, end))) {
+      if (nodeAt.pos === at.pos) {
+        nodes.push(node);
+        break;
+      }
+    }
+  }
+  return nodes;
+};
+
+const stripBreaksInNode = (node: NodeJSON): NodeJSON => {
+  if (isTextNode(node)) {
+    const next = node.text.replace(LINE_BREAK_RE, ' ');
+    return next === node.text ? node : { ...node, text: next };
+  }
+  let changed = false;
+  const nextChildren = node.children.map((child) => {
+    const next = stripBreaksInNode(child);
+    if (next !== child) changed = true;
+    return next;
+  });
+  return changed ? { ...node, children: nextChildren } : node;
+};
+
+const isEmptyInlineLine = (nodes: readonly NodeJSON[]): boolean =>
+  nodes.every((node) => isTextNode(node) && node.text.length === 0);
+
+const firstInlineChar = (nodes: readonly NodeJSON[]): string => {
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      if (node.text.length > 0) return node.text[0];
+    } else if (node.children.length > 0) {
+      const inner = firstInlineChar(node.children);
+      if (inner) return inner;
+    } else {
+      return '\uFFFC';
+    }
+  }
+  return '';
+};
+
+const lastInlineChar = (nodes: readonly NodeJSON[]): string => {
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    const node = nodes[i];
+    if (isTextNode(node)) {
+      const ch = node.text.at(-1);
+      if (ch) return ch;
+    } else if (node.children.length > 0) {
+      const inner = lastInlineChar(node.children);
+      if (inner) return inner;
+    } else {
+      return '\uFFFC';
+    }
+  }
+  return '';
+};
+
+const extractInlineLines = (
+  node: NodeJSON,
+  stripNewlines: boolean
+): NodeJSON[][] => {
+  if (isTextNode(node)) {
+    const clean = stripNewlines ? stripBreaksInNode(node) : node;
+    return [[clean]];
+  }
+  const hasBlockChild = node.children.some(
+    (child) => isElementNode(child) && NESTED_BLOCK_TYPES.has(child.type)
+  );
+  if (hasBlockChild) {
+    const lines: NodeJSON[][] = [];
+    for (const child of node.children) {
+      lines.push(...extractInlineLines(child, stripNewlines));
+    }
+    return lines;
+  }
+  const children = node.children
+    .map((child) => (stripNewlines ? stripBreaksInNode(child) : child))
+    .filter((child) => !(isTextNode(child) && child.text.length === 0));
+  return [children];
+};
+
+const hasAnyLineBreak = (doc: Doc, size: number): boolean => {
+  for (const entry of doc.nodes(span(0, size))) {
+    const node = entry[2];
+    if (isTextNode(node) && HAS_LINE_BREAK_RE.test(node.text)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+function singleBlockCorrection(stripNewlines: boolean): Rule {
   return {
-    createSessionState: (host) => ({
-      api: {},
-      onCommit: (commit) => {
-        if (
-          commit.meta.origin === origin ||
-          !commit.docChanged ||
-          isTrustedEditorInit(commit)
-        ) {
-          return;
-        }
-        const keys = (host.getEditor?.() as Editor | undefined)?.state?.plugins
-          ?.pluginKeys;
-        if (keys?.has('singleBlock') || keys?.has('singleLine')) {
-          return;
-        }
-        const commitOrigin = commit.meta.origin;
-        if (
-          commitOrigin === 'history:undo' ||
-          commitOrigin === 'history:redo' ||
-          commitOrigin === 'remote' ||
-          commitOrigin === 'sync:remote'
-        ) {
-          return;
-        }
-        const metaTags = commit.meta.tags;
-        const hasSkipTag =
-          commit.tags.includes('historic') ||
-          commit.tags.includes('collaboration') ||
-          (typeof metaTags === 'string'
-            ? metaTags === 'historic' || metaTags === 'collaboration'
-            : Array.isArray(metaTags) &&
-              (metaTags.includes('historic') ||
-                metaTags.includes('collaboration')));
-        if (hasSkipTag) return;
-        const touchedRootStructure = commit.steps.some((s) => {
-          const isMain =
-            !('root' in s) || s.root === undefined || s.root === 'main';
-          if (!isMain) return false;
-          if (s.kind === 'spliceChildren' && s.path.length === 0) return true;
-          if (
-            s.kind === 'setProps' &&
-            s.path.length === 1 &&
-            'type' in s.next
-          ) {
-            return true;
-          }
-          if (
-            s.kind === 'moveNode' &&
-            ((s.from.length === 1 &&
-              (s.fromRoot === undefined || s.fromRoot === 'main')) ||
-              (s.to.length === 1 &&
-                (s.toRoot === undefined || s.toRoot === 'main')))
-          ) {
-            return true;
-          }
-          if (
-            (s.kind === 'splitNode' || s.kind === 'joinNodes') &&
-            s.path.length === 1
-          ) {
-            return true;
-          }
-          return false;
-        });
-        if (!touchedRootStructure) return;
-        const { children } = commit.after;
-        const last = children.at(-1);
-        if (last && isElementNode(last)) {
-          if (last.type === trailingType) return;
-          if (typeof matchOption === 'function') {
+    check: (_before, doc) => {
+      const size = doc.size();
+      if (size === 0) return [];
+      const hasMultipleBlocks = doc.point([1], 0) !== null;
+      if (
+        !hasMultipleBlocks &&
+        (!stripNewlines || !hasAnyLineBreak(doc, size))
+      ) {
+        return [];
+      }
+
+      const topNodes = collectTopLevelNodes(doc);
+      if (topNodes.length === 0) return [];
+
+      const lines = topNodes.flatMap((node) =>
+        extractInlineLines(node, stripNewlines)
+      );
+
+      const mergedChildren: NodeJSON[] = [];
+      if (stripNewlines) {
+        for (const line of lines) {
+          if (isEmptyInlineLine(line)) continue;
+          if (mergedChildren.length > 0) {
+            const prevChar = lastInlineChar(mergedChildren);
+            const nextChar = firstInlineChar(line);
             if (
-              !(matchOption as (node: ElementNode, path: Path) => boolean)(
-                last,
-                [children.length - 1]
-              )
+              prevChar &&
+              !/\s/u.test(prevChar) &&
+              nextChar &&
+              !/\s/u.test(nextChar)
             ) {
-              return;
+              mergedChildren.push({ text: ' ' });
             }
-          } else if (
-            matchOption &&
-            typeof matchOption === 'object' &&
-            !Array.isArray(matchOption)
-          ) {
-            const matchRec = matchOption as Record<string, unknown>;
-            for (const [k, v] of Object.entries(matchRec)) {
-              if ((last as Record<string, unknown>)[k] !== v) return;
-            }
-          } else {
-            const schema = (host.getEditor?.() as Editor | undefined)?.state
-              ?.schema;
-            const needsTrailing =
-              Boolean(schema?.isVoid(last.type)) ||
-              Boolean(schema?.isObject(last.type)) ||
-              TRAILING_BLOCK_CONTAINER_TYPES.has(last.type) ||
-              (last.children.length > 0 &&
-                last.children.every(
-                  (c) => isElementNode(c) && !schema?.isInline(c.type)
-                ));
-            if (!needsTrailing) return;
           }
+          mergedChildren.push(...line);
         }
-        const claimed = new Set<string>();
-        const collectIds = (nodes: readonly Descendant[]): void => {
-          for (const node of nodes) {
-            if (!isElementNode(node)) continue;
-            if (typeof node.id === 'string' && node.id.length > 0) {
-              claimed.add(node.id);
-            }
-            if (node.children.length > 0) collectIds(node.children);
-          }
-        };
-        collectIds(children);
-        if (commit.after.roots) {
-          for (const rNodes of Object.values(commit.after.roots)) {
-            if (Array.isArray(rNodes)) collectIds(rNodes);
-          }
+      } else {
+        for (let i = 0; i < lines.length; i += 1) {
+          if (i > 0) mergedChildren.push({ text: '\n' });
+          mergedChildren.push(...lines[i]);
         }
-        const id = allocateTrailingBlockId(claimed);
-        const rawMeta = commit.meta as Record<string, unknown>;
-        const commitSkippedHistory =
-          commit.meta.save === false ||
-          rawMeta.skipHistory === true ||
-          rawMeta.history === 'skip' ||
-          rawMeta.history === false;
-        host.applySteps(
-          [
-            {
-              index: children.length,
-              insert: [{ children: [{ text: '' }], id, type: trailingType }],
-              kind: 'spliceChildren',
-              path: [],
-              removed: [],
-            },
-          ],
-          commitSkippedHistory
-            ? { origin, save: false }
-            : { merge: true, origin }
-        );
-      },
-      state: {},
-    }),
-    hookMask: HOOK_ON_COMMIT,
-    id: TRAILING_BLOCK_CAP_ID,
-    priority: 85,
+      }
+
+      const first = topNodes[0];
+      const keepFirstShell =
+        isElementNode(first) && !TRAILING_BLOCK_CONTAINER_TYPES.has(first.type);
+      const nextBlock: ElementNode = keepFirstShell
+        ? { ...first, children: mergedChildren }
+        : { children: mergedChildren, type: 'paragraph' };
+
+      return [
+        {
+          fit: 'fit',
+          insert: sliceOf([nextBlock]),
+          kind: 'replace',
+          range: span(0, size),
+        },
+      ];
+    },
+    id: stripNewlines ? 'single-line' : 'single-block',
+    type: '*',
   };
 }
 
@@ -391,15 +279,11 @@ export const SingleBlockPlugin =
   /*#__PURE__*/
   definePlugin({
     build: () => [
-      provide(capabilityFacet, createSingleBlockCapability(false)),
-      provide(editingRuleFacet, {
-        pluginKey: 'singleBlock',
-        singleBlock: true,
-      }),
-      override(InsertBreak, ({ input, next, tx }) => {
-        const root = input?.root ?? tx.selection()?.root;
-        if (root && root !== 'main') return next();
-        textInsert(tx, '\n', root ? { root } : undefined);
+      provide(correctionFacet, singleBlockCorrection(false)),
+      override(InsertBreak, ({ next, tx }) => {
+        const range = rangeOf(tx.state.selection);
+        if (range && selectionRoot(range)) return next();
+        insertText(tx, '\n');
         return true;
       }),
     ],
@@ -411,143 +295,164 @@ export const SingleLinePlugin =
   /*#__PURE__*/
   definePlugin({
     build: () => [
-      provide(capabilityFacet, createSingleBlockCapability(true)),
-      provide(editingRuleFacet, {
-        pluginKey: 'singleLine',
-        singleLine: true,
-      }),
-      override(InsertBreak, ({ input, next, tx }) => {
-        const root = input?.root ?? tx.selection()?.root;
-        if (root && root !== 'main') return next();
+      provide(correctionFacet, singleBlockCorrection(true)),
+      override(InsertBreak, ({ next, tx }) => {
+        const range = rangeOf(tx.state.selection);
+        if (range && selectionRoot(range)) return next();
         return false;
       }),
     ],
     key: 'singleLine',
   });
 
-const tryFocusOrAppendTrailingBlockBelow = (
+function needsTrailingBlock(
   editor: Editor,
-  clientY: number
-): boolean => {
-  const keys = editor.state.plugins.pluginKeys;
+  last: ElementNode,
+  trailingType: string,
+  matchOption: unknown
+): boolean {
+  if (last.type === trailingType) return false;
+  if (typeof matchOption === 'function') {
+    return Boolean((matchOption as (node: ElementNode) => boolean)(last));
+  }
   if (
-    !keys.has('trailingBlock') ||
-    keys.has('singleBlock') ||
-    keys.has('singleLine') ||
-    editor.state.readOnly ||
-    isEditorViewing(editor)
+    matchOption &&
+    typeof matchOption === 'object' &&
+    !Array.isArray(matchOption)
   ) {
-    return false;
-  }
-  const av =
-    getEditorViewAuthored(editor) ??
-    editor.getPort(AuthoredPolicyPort)?.getView();
-  if (av?.preview !== undefined) {
-    return false;
-  }
-
-  const vr = editor.state.root;
-  const root = vr === 'main' ? undefined : vr;
-  const total = blockCount(editor, root);
-  const lastIdx = total - 1;
-  const last = total > 0 ? blockAt(editor, lastIdx, root) : null;
-  if (total > 0) {
-    const dom = last && resolveDOMNode(editor, last);
-    if (!dom) return false;
-    const rect = dom.getBoundingClientRect();
-    if ((!rect.width && !rect.height) || clientY <= rect.bottom) return false;
-  }
-
-  const rawType = (
-    editor.state.plugins.pluginOptions.get('trailingBlock') as
-      | { readonly type?: unknown }
-      | undefined
-  )?.type;
-  const type = typeof rawType === 'string' && rawType ? rawType : 'paragraph';
-  const emptyPlain = Boolean(
-    last &&
-    isElementNode(last) &&
-    last.type === type &&
-    !last.listType &&
-    !last.listStyleType &&
-    !last.indent &&
-    !last.align &&
-    !last.textAlign &&
-    !last.locked &&
-    last.children.length === 1 &&
-    isTextNode(last.children[0]) &&
-    !last.children[0].text.length
-  );
-
-  if (av?.intent === 'propose') {
-    let cur: Descendant | null = last;
-    const endPath: number[] = last ? [lastIdx] : [];
-    while (cur && isElementNode(cur) && cur.children.length) {
-      const ci = cur.children.length - 1;
-      endPath.push(ci);
-      cur = cur.children[ci];
+    for (const [k, v] of Object.entries(
+      matchOption as Record<string, unknown>
+    )) {
+      if (last[k] !== v) return false;
     }
-    if (!cur || !isTextNode(cur)) return false;
-    const end = {
-      offset: cur.text.length,
-      path: endPath,
-      ...(root !== undefined && { root }),
-    };
-    editor.update((tx) => {
-      tx.setSelection({
-        anchor: end,
-        focus: end,
-        kind: 'text',
-        ...(root !== undefined && { root }),
-      });
-    });
-    focusEditor(editor, { preventScroll: true });
     return true;
   }
-  const index = emptyPlain ? lastIdx : total;
-  editor.tx(
-    (tx) => {
-      if (!emptyPlain) {
-        pathInsertChildren(
-          tx,
-          [],
-          index,
-          [{ children: [{ text: '' }], type }],
-          root
-        );
-      }
-      const pt = { offset: 0, path: [index, 0] };
-      tx.setSelection({
-        anchor: pt,
-        focus: pt,
-        kind: 'text',
-        ...(root !== undefined && { root }),
-      });
-    },
-    emptyPlain
-      ? { origin: 'dom:selection', save: false }
-      : { merge: false, origin: 'dom:padding-click' }
+  const spec = editor.state.schema.nodes[last.type];
+  return (
+    Boolean(spec?.void) ||
+    TRAILING_BLOCK_CONTAINER_TYPES.has(last.type) ||
+    (last.children.length > 0 &&
+      last.children.every(
+        (c) => isElementNode(c) && !editor.state.schema.nodes[c.type]?.inline
+      ))
   );
-  focusEditor(editor, { preventScroll: true });
-  return true;
-};
+}
 
 /** Core plugin ensuring the document always ends with a trailing editable block. */
 export const TrailingBlockPlugin =
   /*#__PURE__*/
   definePlugin({
-    build: ({ options }) => [
-      provide(
-        capabilityFacet,
-        createTrailingBlockCapability(
-          typeof options.type === 'string' && options.type
-            ? options.type
-            : 'paragraph',
-          options.match
-        )
-      ),
-      provide(trailingBlockClickFacet, tryFocusOrAppendTrailingBlockBelow),
-    ],
+    build: ({ options }) => {
+      const trailingType =
+        typeof options.type === 'string' && options.type
+          ? options.type
+          : 'paragraph';
+      return [
+        provide(lifecycleFacet, {
+          key: 'trailingBlock',
+          onCommit: ({ editor, receipt }) => {
+            if (
+              !hasEdits(receipt) ||
+              hasPlugin(editor, 'singleBlock') ||
+              hasPlugin(editor, 'singleLine') ||
+              receipt.change.origin === 'undo' ||
+              receipt.change.origin === 'redo' ||
+              receipt.change.origin === 'remote' ||
+              receipt.change.tags.includes('normalize:trailingBlock')
+            ) {
+              return;
+            }
+            const blocks = allBlocks(editor);
+            const last = blocks.at(-1);
+            if (
+              !last ||
+              !needsTrailingBlock(
+                editor,
+                last.node,
+                trailingType,
+                options.match
+              )
+            ) {
+              return;
+            }
+            editor.update(
+              (tx) => {
+                insertBlocks(
+                  tx,
+                  [{ children: [{ text: '' }], type: trailingType }],
+                  point(tx.state.doc.size()),
+                  'after'
+                );
+              },
+              { merge: true, tags: ['normalize:trailingBlock'] }
+            );
+          },
+        }),
+        domEvents({
+          pointerdown: ({ editor, event, mounted }) => {
+            const { root } = mounted;
+            if (
+              editor.readOnly ||
+              hasPlugin(editor, 'singleBlock') ||
+              hasPlugin(editor, 'singleLine')
+            ) {
+              return false;
+            }
+            const blocks = allBlocks(editor, root);
+            const last = blocks.at(-1);
+            if (last) {
+              const dom = resolveDOMNode(editor, last.key);
+              if (!dom) return false;
+              const rect = dom.getBoundingClientRect();
+              if (
+                (!rect.width && !rect.height) ||
+                event.clientY <= rect.bottom
+              ) {
+                return false;
+              }
+            }
+            const type =
+              pluginOptions<{ readonly type?: string }>(editor, 'trailingBlock')
+                ?.type || 'paragraph';
+            const emptyPlain = Boolean(
+              last &&
+              last.node.type === type &&
+              !last.node.listType &&
+              !last.node.listStyleType &&
+              !last.node.indent &&
+              !last.node.align &&
+              !last.node.textAlign &&
+              !last.node.locked &&
+              last.node.children.length === 1 &&
+              isTextNode(last.node.children[0]) &&
+              last.node.children[0].text.length === 0
+            );
+            if (emptyPlain && last) {
+              editor.update(
+                (tx) => {
+                  select(tx, point(last.start, root));
+                },
+                { save: false }
+              );
+              focusEditor(editor, root ? { root } : undefined);
+              return true;
+            }
+            editor.update((tx) => {
+              const endPos = tx.state.doc.size(root);
+              insertBlocks(
+                tx,
+                [{ children: [{ text: '' }], type }],
+                point(endPos, root),
+                'after'
+              );
+              select(tx, point(endPos + 1, root));
+            });
+            focusEditor(editor, root ? { root } : undefined);
+            return true;
+          },
+        }),
+      ];
+    },
     key: 'trailingBlock',
     options: {
       match: undefined as unknown,

@@ -1,8 +1,9 @@
 import {
   hasDocumentEnvelope,
   isPersistedDocument,
-} from '../../core/document-envelope.internal';
-import type { PersistedDocument, Value } from '../../subpaths/root';
+  type WorkspacePersistedDocument as PersistedDocument,
+  type WorkspaceValue as Value,
+} from '../value-utils.internal';
 import { isRecord } from '../values';
 import {
   deriveDocumentValue,

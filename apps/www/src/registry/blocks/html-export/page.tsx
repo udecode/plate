@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Metadata } from 'next';
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
 
@@ -72,7 +72,7 @@ const createHtmlDocument = ({
   </body>
 </html>`;
 
-const createValue = (): EditorDocumentValue => ({
+const createValue = (): DocumentJSON => ({
   children: structuredClone(htmlExportValue.children),
 });
 

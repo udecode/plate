@@ -1,0 +1,896 @@
+import type {
+  Anchor,
+  Doc,
+  DocumentJSON,
+  Json,
+  Mapping,
+  NodeJSON,
+  NodeKey,
+  Point,
+  Program,
+  Selection,
+  Slice,
+  Span,
+  Step,
+} from '../../model/types';
+import {
+  type Anchor as G3Anchor,
+  type Capture,
+  type Mapped,
+  anchorAt,
+  elementOf,
+  mapCapture,
+  positionOf,
+  type Indexed as Core,
+} from './anchor';
+import type { Draft } from './author';
+import {
+  refuse,
+  assertValidUnicode,
+  canonicalParse,
+  canonicalStringify,
+  isMidSurrogatePair,
+  validateSchemaContract,
+} from './canonical';
+import {
+  type Doc as G3Doc,
+  type Piece,
+  type RootId,
+  CLOSE,
+  MAIN,
+  frameAt,
+  fromJSON as g3FromJSON,
+  isClose,
+  isName,
+  isOpen,
+  resolve as g3Resolve,
+  rootOf,
+  same,
+  sliceTree,
+} from './doc';
+import { withAttrs } from './edit';
+import { cloneJson, must } from './loom-helpers';
+import { idOf, partsOf, type Token, type TokenRun, type Writes } from './op';
+import { gridCorrection } from './rectangular';
+import { type Correction, type NodeSpec, Schema as G3Schema } from './schema';
+import type { Step as G3Step } from './state';
+import {
+  type ElementJSON as G3ElementJSON,
+  type NodeJSON as G3NodeJSON,
+  type Tree,
+  childAt,
+  headOf,
+  childBy,
+  contentOf,
+  isContainer,
+  isText,
+  keptContent,
+  sizeOf,
+  toArray,
+  emptyContainers,
+} from './tree';
+
+export const META_RECORD_KEY = '\u0000meta';
+const RECORD_PREFIX = '\u0000rec:';
+const SYNTHETIC_ID_PREFIX = '\u0001k:';
+
+function invalidPoint(): never {
+  refuse('invalid-point');
+}
+
+function toRootId(root?: string): RootId {
+  if (root === undefined) return MAIN;
+  if (root === MAIN || !isName(root)) {
+    invalidPoint();
+  }
+  return root;
+}
+
+const fromRootId = (root: RootId): string | undefined =>
+  root === MAIN ? undefined : root;
+const recordKey = (collection: string, id: string) =>
+  `${RECORD_PREFIX + encodeURIComponent(collection)}:${encodeURIComponent(id)}`;
+export const stepRecord = (step: Extract<Step, { kind: 'meta' | 'record' }>) =>
+  step.kind === 'meta' ? META_RECORD_KEY : recordKey(step.collection, step.id);
+export function parseRecordKey(key: string): readonly [string, string] | null {
+  if (!key.startsWith(RECORD_PREFIX)) return null;
+  const [col, id] = key.slice(RECORD_PREFIX.length).split(':');
+  return id === undefined
+    ? null
+    : [decodeURIComponent(must(col)), decodeURIComponent(id)];
+}
+
+export const makeNodeKey = (
+  sessionPrefix: string,
+  root: RootId,
+  g3Id: string
+): NodeKey => `${sessionPrefix}\u0000${root}\u0000${g3Id}` as NodeKey;
+
+export function compileProgram(hooks: Program) {
+  const { schema } = hooks;
+  const id = validateSchemaContract(schema);
+  const nodes: Record<string, NodeSpec> = Object.create(null);
+  for (const [name, spec] of Object.entries(schema.nodes)) {
+    const content = spec.void ? undefined : (spec.content ?? 'text*');
+    nodes[name] = {
+      content,
+      group: spec.group,
+      inline: spec.inline,
+      props: spec.defaults,
+    };
+  }
+  const corrections: Correction[] = [];
+  let defer = false;
+  for (const rule of schema.rules) {
+    if (rule.builtin === 'unique-id' && rule.params?.defer === true) {
+      defer = true;
+    }
+    if (rule.builtin && rule.fills) {
+      if (rule.builtin !== 'table-rect') {
+        throw new Error(`Nothing repairs "${rule.builtin}"`);
+      }
+      corrections.push(gridCorrection(rule.type, rule.fills));
+    }
+  }
+  return {
+    program: { ...hooks, schema: { ...schema, id } },
+    g3: new G3Schema(
+      nodes,
+      schema.marks,
+      schema.roots.primary,
+      corrections,
+      defer
+    ),
+  };
+}
+
+const nodeId = (id: unknown, next: () => string) =>
+  typeof id === 'string' && id ? id : SYNTHETIC_ID_PREFIX + next();
+function toG3Node(
+  node: NodeJSON,
+  g3Schema: G3Schema,
+  nextId: () => string,
+  seenIds: Set<string>
+): G3NodeJSON {
+  if (typeof node?.text === 'string') {
+    for (const key of Object.keys(node)) {
+      if (
+        key !== 'text' &&
+        !Object.hasOwn(g3Schema.marks, key) &&
+        !g3Schema.marks['*']
+      ) {
+        refuse('unknown-mark', key);
+      }
+    }
+    return node as G3NodeJSON;
+  }
+  const type =
+    typeof node?.type === 'string' &&
+    (g3Schema.types.get(node.type) ?? g3Schema.types.get('*'));
+  if (!type) refuse('malformed', `Invalid type ${node?.type}`);
+  const id = nodeId(node.id, nextId);
+  if (!g3Schema.partialIds && seenIds.has(id)) {
+    refuse('malformed', `Duplicate id ${id}`);
+  }
+  seenIds.add(id);
+  const out: Record<string, unknown> = { ...node, id };
+  if (type.spec.content !== undefined) {
+    const children = Array.isArray(node.children) ? node.children : [];
+    if (!children.length && g3Schema.types.has('*')) emptyContainers.add(out);
+    out.children = children.flatMap((child: NodeJSON) =>
+      child?.text === '' &&
+      (!type.textblock ||
+        (children.length === 1 && Object.keys(child).length === 1))
+        ? []
+        : [toG3Node(child, g3Schema, nextId, seenIds)]
+    );
+  } else delete out.children;
+  // A node that came from a document stays the object that views already hold.
+  if (isFixed(node) && isPlain(node as G3NodeJSON) && same(out, node)) {
+    return node as G3NodeJSON;
+  }
+  if (projected.has(node)) projected.set(out, node);
+  return out as unknown as G3NodeJSON;
+}
+
+const isFixed = (value: unknown): boolean =>
+  typeof value !== 'object' ||
+  value === null ||
+  (Object.isFrozen(value) && Object.values(value).every(isFixed));
+/** A text block of a document reads the same on both sides. Most blocks are one, so they do without the map below. */
+const isPlain = (node: G3NodeJSON): boolean =>
+  !isText(node) &&
+  typeof node.id === 'string' &&
+  !node.id.startsWith(SYNTHETIC_ID_PREFIX) &&
+  !keptContent(node) &&
+  !!node.children?.length &&
+  node.children.every(isText);
+const isOwn = (node: NodeJSON) =>
+  projected.has(node) || (isFixed(node) && isPlain(node as G3NodeJSON));
+const projected = new WeakMap<object, NodeJSON>();
+export function fromG3Node(node: G3NodeJSON): NodeJSON {
+  const prior = projected.get(node);
+  if (prior) return prior;
+  if (isText(node) || isPlain(node)) return node as NodeJSON;
+  const result = Object.freeze(projectNode(node));
+  projected.set(result, result);
+  projected.set(node, result);
+  return result;
+}
+function projectNode(node: G3NodeJSON): NodeJSON {
+  const el = node as G3ElementJSON;
+  const out: Record<string, unknown> = {
+    ...el,
+    children:
+      el.children?.length || emptyContainers.has(el)
+        ? sequence(el.children ?? [], el.children)
+        : Object.freeze([Object.freeze({ text: '' })]),
+  };
+  if (el.id.startsWith(SYNTHETIC_ID_PREFIX)) delete out.id;
+  return out as NodeJSON;
+}
+
+export function toG3Document(
+  input: DocumentJSON,
+  g3Schema: G3Schema,
+  nextId: () => string
+): G3Doc {
+  assertValidUnicode(input);
+  const initial = cloneJson(input);
+  if (!Array.isArray(initial?.children)) {
+    refuse('malformed', 'Invalid children');
+  }
+  const seenIds = new Set<string>();
+  const convert = (n: NodeJSON) => toG3Node(n, g3Schema, nextId, seenIds);
+  const children = input.children.map((n, i) =>
+    convert(isOwn(n) ? n : must(initial.children[i]))
+  );
+  const roots: Record<string, readonly G3NodeJSON[]> = {};
+  for (const [name, list] of Object.entries(initial.roots ?? {})) {
+    if (name === MAIN || !isName(name) || !Array.isArray(list)) {
+      refuse('malformed', name);
+    }
+    roots[name] = list.map(convert);
+  }
+  const records: Record<string, unknown> = {};
+  if (initial.meta) records[META_RECORD_KEY] = initial.meta;
+  for (const [col, entries] of Object.entries(initial.records ?? {})) {
+    if (!isName(col) || !entries || typeof entries !== 'object') {
+      refuse('malformed', col);
+    }
+    for (const [id, val] of Object.entries(entries)) {
+      records[recordKey(col, id)] = val;
+    }
+  }
+  return g3FromJSON({ children, roots, records });
+}
+
+const sequences = new WeakMap<object, readonly NodeJSON[]>();
+function sequence(key: object, nodes: readonly G3NodeJSON[] = []) {
+  let result = sequences.get(key);
+  if (!result) {
+    sequences.set(key, (result = Object.freeze(nodes.map(fromG3Node))));
+  }
+  return result;
+}
+const projectRoot = (tree: Tree) =>
+  sequences.get(tree) ?? sequence(tree, toArray(tree));
+/** Blocks a snapshot did not change stay the objects that views already hold. */
+export function keepBlocks(held: G3Doc, next: G3Doc) {
+  for (const [root, tree] of Object.entries(next.roots)) {
+    if (!Object.hasOwn(held.roots, root)) continue;
+    const known = new Map(
+      toArray(rootOf(held, root)).map((node) => [node.id, node])
+    );
+    for (const node of toArray(tree)) {
+      const old = known.get(node.id);
+      if (old && !projected.has(node) && same(old, node)) {
+        projected.set(node, fromG3Node(old));
+      }
+    }
+  }
+}
+const filled = <K extends string, T extends object>(key: K, part: T) =>
+  Object.keys(part).length ? { [key]: Object.freeze(part) } : {};
+const recordSets = new WeakMap<
+  G3Doc['records'],
+  Pick<DocumentJSON, 'records' | 'meta'>
+>();
+function projectRecords(source: G3Doc['records']) {
+  const known = recordSets.get(source);
+  if (known) return known;
+  const records: Record<
+    string,
+    Record<string, Readonly<Record<string, Json>>>
+  > = Object.create(null);
+  let meta: Readonly<Record<string, Json>> | undefined;
+  for (const [k, v] of Object.entries(source)) {
+    if (k === META_RECORD_KEY) {
+      meta = v as typeof meta;
+      continue;
+    }
+    const parsed = parseRecordKey(k);
+    if (!parsed || v === undefined || v === null) continue;
+    (records[parsed[0]] ??= Object.create(null))[parsed[1]] = v as Readonly<
+      Record<string, Json>
+    >;
+  }
+  for (const collection of Object.values(records)) Object.freeze(collection);
+  const result = { ...filled('records', records), ...(meta && { meta }) };
+  recordSets.set(source, result);
+  return result;
+}
+function fromG3Document(doc: G3Doc): DocumentJSON {
+  const children = projectRoot(rootOf(doc, MAIN));
+  const roots: Record<string, readonly NodeJSON[]> = {};
+  for (const [name, tree] of Object.entries(doc.roots)) {
+    if (name !== MAIN) roots[name] = projectRoot(tree);
+  }
+  return Object.freeze({
+    children,
+    ...filled('roots', roots),
+    ...projectRecords(doc.records),
+  });
+}
+
+function assertValidPoint(
+  doc: G3Doc,
+  point: Point
+): { readonly root: RootId; readonly tree: Tree; readonly pos: number } {
+  if (
+    !point ||
+    typeof point !== 'object' ||
+    !Number.isSafeInteger(point.pos) ||
+    (point.assoc !== -1 && point.assoc !== 1)
+  ) {
+    invalidPoint();
+  }
+  const root = toRootId(point.root);
+  const tree = Object.hasOwn(doc.roots, root) ? doc.roots[root] : undefined;
+  if (!tree) {
+    invalidPoint();
+  }
+  assertBoundary(tree, point.pos);
+  return { pos: point.pos, root, tree };
+}
+
+export function assertBoundary(tree: Tree, pos: number) {
+  if (pos < 0 || pos > tree.size) {
+    invalidPoint();
+  }
+  const { childStart, content, index } = frameAt(tree, pos);
+  if (childStart === pos) return;
+  const { node } = childBy(content, index);
+  if (isText(node) && isMidSurrogatePair(node.text, pos - childStart)) {
+    invalidPoint();
+  }
+}
+
+export function assertValidSpan(
+  doc: G3Doc,
+  span: Span
+): { readonly root: RootId; readonly from: number; readonly to: number } {
+  const a = assertValidPoint(doc, span.anchor);
+  const f = span.focus === span.anchor ? a : assertValidPoint(doc, span.focus);
+  if (a.root !== f.root) {
+    invalidPoint();
+  }
+  return {
+    from: Math.min(a.pos, f.pos),
+    root: a.root,
+    to: Math.max(a.pos, f.pos),
+  };
+}
+
+export function assertValidSelection(
+  doc: G3Doc,
+  selection: Selection | null | undefined
+): void {
+  if (!selection) return;
+  if (selection.kind === 'text') {
+    assertValidSpan(doc, selection.range);
+    return;
+  }
+  if (selection.kind === 'multi-range') {
+    if (!selection.ranges?.[selection.primary]) invalidPoint();
+    for (const r of selection.ranges) assertValidSpan(doc, r);
+  }
+}
+
+const nameOf = (token: Token | null) => token && idOf(...token);
+const placeOf = ({ gap, side, skip }: G3Anchor) => ({
+  assoc: side,
+  left: nameOf(gap.after),
+  right: nameOf(gap.before),
+  ...(skip && { skip }),
+});
+
+export function piecesToSlice(pieces: readonly Piece[]): Slice {
+  const nodes: NodeJSON[] = [];
+  let openStart = 0;
+  let openEnd = 0;
+  for (const p of pieces) {
+    if (isClose(p)) openStart += 1;
+    else if (isOpen(p)) openEnd += 1;
+    else nodes.push(fromG3Node(p));
+  }
+  return { openEnd, openStart, value: { children: nodes } };
+}
+
+export function mappedToMapping(
+  mapped: Mapped,
+  root: RootId,
+  assoc: -1 | 1 = 1
+): Mapping {
+  const pt = (pos: number) => point(root, pos, assoc);
+  return {
+    conflicts: mapped.conflicts.map((c) => c.kind),
+    deleted: mapped.deleted.map(({ at, by, content }) => ({
+      at: Number.isSafeInteger(at) ? pt(at) : null,
+      by,
+      slice: piecesToSlice(content),
+    })),
+    pieces: mapped.pieces.map(({ from, to }) => ({
+      anchor: pt(from),
+      focus: pt(to),
+    })),
+  };
+}
+
+const keyParts = (key: NodeKey) =>
+  typeof key === 'string' ? key.split('\0') : [];
+const documents = new WeakMap<
+  Pick<Doc, 'node'>,
+  { core: Core; prefix: string }
+>();
+export function tableNode(doc: Pick<Doc, 'node'>, key: NodeKey) {
+  const found = documents.get(doc);
+  if (!found) return null;
+  const [prefix, root, ...ids] = keyParts(key);
+  if (prefix !== found.prefix || !root || !ids.length) return null;
+  const id = ids.join('\0');
+  const location = positionOf(found.core, id);
+  if (!location || location.root !== root) return null;
+  const node = elementOf(found.core, id);
+  if (!node || !isContainer(node)) return null;
+  return {
+    node,
+    at: location.pos,
+    root: fromRootId(location.root),
+    keyOf: (child: string) => makeNodeKey(found.prefix, location.root, child),
+  };
+}
+const point = (root: RootId, pos: number, assoc: 1 | -1 = 1): Point =>
+  root === MAIN ? { pos, assoc } : { pos, assoc, root };
+
+export function wrapDoc(
+  core: Core,
+  ctx: {
+    readonly epoch: string;
+    readonly room: string;
+    readonly schema: string;
+    readonly sessionPrefix: string;
+  }
+): Doc {
+  const { doc } = core;
+  let json: DocumentJSON | undefined;
+  const facade: Doc = {
+    anchor(target: Span | Point): Anchor {
+      const pt = 'anchor' in target ? target.anchor : target;
+      const { pos, root } = assertValidPoint(doc, pt);
+      const span = 'anchor' in target ? assertValidSpan(doc, target) : null;
+      const extRoot = fromRootId(root);
+      return {
+        encoded: canonicalStringify({
+          document: ctx.room,
+          room: ctx.room,
+          schema: ctx.schema,
+          ...(span && span.from !== span.to
+            ? { runs: must(core.lines[root]).weave.runsIn(span.from, span.to) }
+            : placeOf(anchorAt(core, pos, pt.assoc, root))),
+        }),
+        epoch: ctx.epoch,
+        ...(extRoot !== undefined ? { root: extRoot } : {}),
+        version: core.order,
+      };
+    },
+    byId(id: string, root?: string): NodeKey | null {
+      const found = positionOf(core, id);
+      return !found || (root !== undefined && found.root !== root)
+        ? null
+        : makeNodeKey(ctx.sessionPrefix, found.root, id);
+    },
+    locate(anchor: Anchor): Mapping {
+      const root = anchor.root ?? MAIN;
+      const data = canonicalParse<{
+        room: string;
+        schema: string;
+        runs?: readonly TokenRun[];
+        assoc: -1 | 1;
+        left: string | null;
+        right: string | null;
+        skip?: number;
+      }>(anchor.encoded);
+      if (
+        anchor.epoch !== ctx.epoch ||
+        (data.room !== ctx.room && data.room !== ctx.sessionPrefix) ||
+        data.schema !== ctx.schema
+      ) {
+        return { conflicts: ['wrong-session'], deleted: [], pieces: [] };
+      }
+      const parse = (name: string | null) =>
+        name === null ? null : partsOf(name);
+      const cap: Capture = data.runs
+        ? { root, runs: data.runs }
+        : {
+            root,
+            anchor: {
+              root,
+              gap: { after: parse(data.left), before: parse(data.right) },
+              side: data.assoc,
+              skip: data.skip ?? 0,
+            },
+          };
+      const res = mappedToMapping(mapCapture(core, cap), root, data.assoc);
+      return !Object.hasOwn(doc.roots, root)
+        ? { ...res, conflicts: ['root-gone'] }
+        : res;
+    },
+    node(key: NodeKey) {
+      const [prefix, root, ...ids] = keyParts(key);
+      const element = prefix === ctx.sessionPrefix;
+      if (
+        (!element && prefix !== `${ctx.sessionPrefix}-text`) ||
+        !root ||
+        !ids.length ||
+        !Object.hasOwn(doc.roots, root)
+      ) {
+        return null;
+      }
+      const id = ids.join('\0');
+      const line = must(core.lines[root]);
+      const location = element
+        ? positionOf(core, id)
+        : line.weave.positionOf(partsOf(id));
+      if (
+        !location ||
+        ('shown' in location ? !location.shown : location.root !== root)
+      ) {
+        return null;
+      }
+      const { content, index, childStart } = frameAt(line.tree, location.pos);
+      if (index >= content.count) return null;
+      const { node } = childBy(content, index);
+      if (isText(node) === !!element) return null;
+      return { at: point(root, childStart), value: fromG3Node(node) };
+    },
+    *nodes(inRange: Span): Iterable<readonly [NodeKey, Point, NodeJSON]> {
+      const { from, root, to } = assertValidSpan(doc, inRange);
+      if (from === to) return;
+      function* visit(
+        tree: Tree,
+        base: number
+      ): Generator<readonly [NodeKey, Point, NodeJSON]> {
+        if (!tree.count || base + tree.size <= from) return;
+        const index = base < from ? childAt(tree, from - base).index : 0;
+        for (let i = index; i < tree.count; i += 1) {
+          const { node, start } = childBy(tree, i);
+          const pos = base + start;
+          if (pos >= to) return;
+          let key: NodeKey;
+          if (isText(node)) {
+            if (!node.text) continue;
+            const [writer, n] = must(must(core.lines[root]).weave.tokenAt(pos));
+            key = makeNodeKey(
+              `${ctx.sessionPrefix}-text`,
+              root,
+              `${writer}:${n}`
+            );
+          } else key = makeNodeKey(ctx.sessionPrefix, root, node.id);
+          yield [key, point(root, pos), fromG3Node(node)] as const;
+          if (isContainer(node)) yield* visit(contentOf(node), pos + 1);
+        }
+      }
+      yield* visit(rootOf(doc, root), 0);
+    },
+    path(at: Point) {
+      try {
+        const { pos, tree } = assertValidPoint(doc, at);
+        const frames = g3Resolve(tree, pos);
+        const path = frames.slice(0, -1).map((frame) => frame.index);
+        const { index, content, childStart } = must(frames.at(-1));
+        if (!content.count && path.length) {
+          return { path: [...path, 0], offset: 0 };
+        }
+        if (
+          index > 0 &&
+          childStart === pos &&
+          (index === content.count || at.assoc < 0)
+        ) {
+          const prior = childBy(content, index - 1);
+          if (isText(prior.node)) {
+            return {
+              path: [...path, index - 1],
+              offset: prior.node.text.length,
+            };
+          }
+        }
+        if (index === content.count) return null;
+        return { path: [...path, index], offset: pos - childStart };
+      } catch {
+        return null;
+      }
+    },
+    point(path, offset, root, assoc = 1) {
+      const r = root ?? MAIN;
+      if (
+        !Object.hasOwn(doc.roots, r) ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0
+      ) {
+        return null;
+      }
+      let tree = must(doc.roots[r]);
+      let pos = 0;
+      for (const [i, index] of path.entries()) {
+        const last = i === path.length - 1;
+        if (last && i > 0 && !tree.count && index === 0 && !offset) break;
+        if (!Number.isSafeInteger(index) || index < 0 || index >= tree.count) {
+          return null;
+        }
+        const { node, start } = childBy(tree, index);
+        pos += start;
+        if (last) {
+          if (
+            isText(node)
+              ? offset > node.text.length ||
+                isMidSurrogatePair(node.text, offset)
+              : offset !== 0
+          ) {
+            return null;
+          }
+          break;
+        }
+        if (!isContainer(node)) return null;
+        pos += 1;
+        tree = contentOf(node);
+      }
+      if (!path.length && offset > tree.size) return null;
+      return { assoc, pos: pos + offset, ...(root !== undefined && { root }) };
+    },
+    record(collection: string, id: string): Json | undefined {
+      return doc.records[recordKey(collection, id)] as Json | undefined;
+    },
+    resolve(at: Point) {
+      const { pos, root, tree } = assertValidPoint(doc, at);
+      return g3Resolve(tree, pos)
+        .filter((f) => Boolean(f.node))
+        .map((f) => ({
+          index: f.index,
+          key: makeNodeKey(ctx.sessionPrefix, root, must(f.node).id),
+          start: f.start,
+        }));
+    },
+    roots(): readonly string[] {
+      return Object.keys(doc.roots).filter((r) => r !== MAIN);
+    },
+    size(root?: string): number {
+      const r = toRootId(root);
+      return Object.hasOwn(doc.roots, r) ? must(doc.roots[r]).size : 0;
+    },
+    slice(range: Span): Slice {
+      const { from, root, to } = assertValidSpan(doc, range);
+      return piecesToSlice(sliceTree(rootOf(doc, root), from, to));
+    },
+    toJSON(): DocumentJSON {
+      return (json ??= fromG3Document(doc));
+    },
+  };
+  documents.set(facade, { core, prefix: ctx.sessionPrefix });
+  return Object.freeze(facade);
+}
+
+/** Writes steps on a copy of a document, each on what the one before left. */
+export function writeOn<F extends Pick<Core, 'doc' | 'schema'>, R>(
+  start: F,
+  id: string,
+  draft: {
+    readonly step: (edit: G3Step, root: RootId, fit: boolean) => F;
+    readonly finish: () => R;
+  }
+) {
+  let n = 0;
+  const next = () => `${id}/${(n += 1)}`;
+  const self = {
+    frame: start,
+    finish: draft.finish,
+    lower: (edit: Step) => lowerStep(edit, self.frame.doc, start.schema, next),
+    apply({ g3Steps, root, repair }: Lowered) {
+      for (const edit of g3Steps) self.frame = draft.step(edit, root, repair);
+      return self.frame;
+    },
+  };
+  return self;
+}
+export type Writer = Pick<ReturnType<typeof writeOn>, 'lower' | 'apply'>;
+export type Lowered = ReturnType<typeof lowerStep>;
+
+function lowered(root: RootId, edit: G3Step, repair = false) {
+  return { root, g3Steps: [edit], repair };
+}
+function lowerStep(
+  step: Step,
+  doc: G3Doc,
+  g3Schema: G3Schema,
+  nextId: () => string
+): {
+  readonly g3Steps: readonly G3Step[];
+  readonly repair: boolean;
+  readonly root: RootId;
+  readonly selection?: Selection | null;
+} {
+  const opening = ({ children, ...head }: Record<string, unknown>) => {
+    if (!g3Schema.types.has(String(head.type)) && !g3Schema.types.has('*')) {
+      refuse('unknown-type', String(head.type));
+    }
+    return { open: { ...head, id: nodeId(head.id, nextId) } };
+  };
+  if (step.kind === 'selection') {
+    assertValidSelection(doc, step.value);
+    return { g3Steps: [], repair: false, root: MAIN, selection: step.value };
+  }
+  if (step.kind === 'meta' || step.kind === 'record') {
+    return lowered(MAIN, { record: stepRecord(step), value: step.value });
+  }
+  if (step.kind === 'root') {
+    const root = toRootId(step.name);
+    if (step.children?.some((n) => typeof n.text === 'string')) {
+      refuse('malformed', root);
+    }
+    const seen = new Set<string>();
+    const children =
+      step.children?.map((n) => toG3Node(n, g3Schema, nextId, seen)) ?? null;
+    return lowered(root, { children, root });
+  }
+  if (step.kind === 'replace') {
+    const span = assertValidSpan(doc, step.range);
+    const { root } = span;
+    let { from, to } = span;
+    const seen = new Set<string>();
+    let insert: readonly G3NodeJSON[] = step.insert.value.children
+      .filter((child) => child.text !== '')
+      .map((child) => toG3Node(child, g3Schema, nextId, seen));
+    // Keep an identical enclosing shell and its anchors when only the content changes.
+    while (insert.length === 1 && from + 1 < to) {
+      const node = must(insert[0]);
+      if (!isContainer(node)) break;
+      const frame = frameAt(rootOf(doc, root), from + 1);
+      if (
+        !frame.node ||
+        frame.start !== from + 1 ||
+        frame.content.size !== to - from - 2 ||
+        canonicalStringify(headOf(node)) !==
+          canonicalStringify(headOf(frame.node))
+      ) {
+        break;
+      }
+      from += 1;
+      to -= 1;
+      insert = must(node.children);
+    }
+    const draft: Draft = { from, insert, to };
+    return lowered(root, [draft], step.fit === 'fit');
+  }
+  if (step.kind === 'move') {
+    const { from, root, to } = assertValidSpan(doc, step.range);
+    const dest = assertValidPoint(doc, step.to);
+    if (dest.root !== root) {
+      invalidPoint();
+    }
+    return lowered(root, { dest: dest.pos, from, to }, true);
+  }
+  if (step.kind === 'mark') {
+    const { from, root, to } = assertValidSpan(doc, step.range);
+    const writes: Record<string, Writes[string]> = {};
+    for (const add of [false, true]) {
+      for (const [key, value] of Object.entries(add ? step.add : step.rem)) {
+        if (g3Schema.marks[key] === 'set' && Array.isArray(value)) {
+          const previous = writes[key];
+          const members: Record<string, boolean> =
+            previous && 'members' in previous ? { ...previous.members } : {};
+          for (const member of value) {
+            if (typeof member === 'string') members[member] = add;
+          }
+          writes[key] = { members };
+        } else {
+          writes[key] = add
+            ? { ...writes[key], to: value }
+            : { to: null, was: value };
+        }
+      }
+    }
+    return lowered(root, [{ from, to, writes }]);
+  }
+  if (step.kind === 'props') {
+    const { pos, root, tree } = assertValidPoint(doc, step.at);
+    const frame = frameAt(tree, pos);
+    const targetPos =
+      frame.index < frame.content.count ? pos : Math.max(0, frame.start - 1);
+    const attrs: Record<string, unknown> = { ...step.set };
+    for (const key of step.unset) attrs[key] = null;
+    return lowered(root, [
+      { attrs, from: targetPos, node: true, to: targetPos + 1 },
+    ]);
+  }
+  if (step.kind === 'split') {
+    const { pos, root, tree } = assertValidPoint(doc, step.at);
+    const frames = g3Resolve(tree, pos);
+    const { depth } = step;
+    if (!Number.isSafeInteger(depth) || depth < 1 || depth >= frames.length) {
+      invalidPoint();
+    }
+    const pieces: Piece[] = Array.from({ length: depth }, () => CLOSE);
+    for (let i = depth - 1; i >= 0; i -= 1) {
+      const target = frames[frames.length - 1 - i]?.node;
+      if (!target) continue;
+      const props = (step.props ?? {}) as Record<string, unknown>;
+      const id = depth === 1 ? props.id : null;
+      pieces.push(opening({ ...withAttrs(headOf(target), props), id }));
+    }
+    return lowered(root, [{ from: pos, insert: pieces, to: pos }], true);
+  }
+  if (step.kind === 'join') {
+    const { pos, root, tree } = assertValidPoint(doc, step.at);
+    const { depth } = step;
+    if (
+      !Number.isSafeInteger(depth) ||
+      depth < 1 ||
+      depth > pos ||
+      pos + depth > tree.size ||
+      !sliceTree(tree, pos - depth, pos).every(isClose) ||
+      !sliceTree(tree, pos, pos + depth).every(isOpen)
+    ) {
+      invalidPoint();
+    }
+    return lowered(root, [{ from: pos - depth, to: pos + depth }], true);
+  }
+  if (step.kind === 'wrap') {
+    const { from, root, to } = assertValidSpan(doc, step.range);
+    const { shell } = step;
+    if (!shell || 'text' in shell || typeof shell.type !== 'string') {
+      refuse('malformed', 'Invalid wrapper');
+    }
+    return {
+      g3Steps: [
+        [
+          { from, insert: [opening(shell)], to: from },
+          { from: to, insert: [CLOSE], to },
+        ],
+      ],
+      repair: true,
+      root,
+    };
+  }
+  if (step.kind === 'unwrap') {
+    const { from, root, to } = assertValidSpan(doc, step.range);
+    const frame = frameAt(rootOf(doc, root), from);
+    if (frame.index >= frame.content.count) invalidPoint();
+    const outer = childBy(frame.content, frame.index);
+    const start = frame.start + outer.start;
+    const end = start + sizeOf(outer.node);
+    if (!isContainer(outer.node) || from !== start || to !== end) {
+      invalidPoint();
+    }
+    return {
+      g3Steps: [
+        [
+          { from: start, to: start + 1 },
+          { from: end - 1, to: end },
+        ],
+      ],
+      repair: true,
+      root,
+    };
+  }
+  return refuse('malformed');
+}

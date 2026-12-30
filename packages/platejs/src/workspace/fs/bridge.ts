@@ -1,7 +1,8 @@
-import { type DocumentValue, type Editor, cloneValue } from '../../core';
+import type { DocumentJSON, Editor } from '../../core';
 import { sha256Hex } from '../blobs';
 import type { Workspace } from '../client-types';
 import type { DocId } from '../types';
+import { cloneValue } from '../value-utils.internal';
 import { acquireFolderAuthorityLock, verifyCloudSafeFile } from './cloud-safe';
 import { UTF8_ENCODER, type VaultPath, normalizeVaultPath } from './path';
 import { buildSpanMap, rebindDocumentIds } from './rebind';
@@ -31,24 +32,24 @@ type BridgeCodecLike = {
   readonly parse?: (
     source: string
   ) =>
-    | { readonly document: DocumentValue; readonly ok: true }
+    | { readonly document: DocumentJSON; readonly ok: true }
     | { readonly ok: false };
   readonly parseWithSpans?: (source: string) =>
     | {
         readonly blockSpans: readonly TextSourceSpan[];
-        readonly document: DocumentValue;
+        readonly document: DocumentJSON;
         readonly frontmatterSpan?: TextSourceSpan;
         readonly ok: true;
         readonly rawLineEnding?: '\n' | '\r\n';
       }
     | { readonly message?: string; readonly ok: false };
-  readonly serializeFresh?: (document: DocumentValue) => SerializedOutput;
+  readonly serializeFresh?: (document: DocumentJSON) => SerializedOutput;
   readonly serializePreservingSpans?: (input: {
-    readonly baseDoc: DocumentValue;
+    readonly baseDoc: DocumentJSON;
     readonly baseSpans: readonly TextSourceSpan[];
     readonly baseText: string;
     readonly frontmatterSpan?: TextSourceSpan;
-    readonly nextDoc: DocumentValue;
+    readonly nextDoc: DocumentJSON;
   }) => SerializedOutput;
 };
 
@@ -61,7 +62,7 @@ const DEFAULT_METRICS: FileReconcileMetrics = {
   written: false,
 };
 
-const hashDoc = (doc: DocumentValue): string =>
+const hashDoc = (doc: DocumentJSON): string =>
   sha256Hex(UTF8_ENCODER.encode(JSON.stringify(doc)));
 
 const conflictSiblingPath = (relPath: VaultPath, sha: string): VaultPath => {
@@ -95,7 +96,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
   };
 
   const serializeDocForDisk = (
-    doc: DocumentValue,
+    doc: DocumentJSON,
     rec: FileBridgeRecord | undefined,
     baseSpans: readonly TextSourceSpan[]
   ) => {
@@ -123,7 +124,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
   const writeDocToDisk = async (
     docId: DocId,
     relPath: VaultPath,
-    currentDoc: DocumentValue,
+    currentDoc: DocumentJSON,
     rec: FileBridgeRecord | undefined
   ): Promise<FileReconcileResult> => {
     const baseSpans = spansByDocId.get(docId) ?? [];
@@ -223,7 +224,7 @@ export async function openWorkspaceFilesystemBridge<TEditor = Editor>(
       };
     }
 
-    let parsedDoc: DocumentValue | null = null;
+    let parsedDoc: DocumentJSON | null = null;
     let blockSpans: readonly TextSourceSpan[] = [];
     let frontmatterSpan: TextSourceSpan | undefined;
     if (typeof codec.parseWithSpans === 'function') {

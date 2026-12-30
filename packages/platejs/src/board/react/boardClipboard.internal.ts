@@ -1,25 +1,29 @@
 import { BoardImagePlugin, type BoardPlace } from '..';
 import {
-  type ContentSlice,
-  contentSliceFromJSON,
+  copySlice,
+  createEditor,
+  decodeSlice,
   type Editor,
   type ElementNode,
   hasPlugin,
   isElementNode,
-  nodesIsEmpty,
   pluginElementType,
-  type PortToken,
-  readClipboardSlice,
-  selectionGet,
-  writeClipboardSelection,
+  safeUrl,
+  select,
+  selectionOf,
+  type Slice,
+  SLICE_FORMAT,
+  span,
 } from '../../core';
-import { htmlParseSlice } from '../../core/api-html';
-import { usesAppleDOMHotkeys as isApple, isComposingKeyEvent } from '../../dom';
 import {
-  clearDOMSelection,
-  writeDOMSelectionPoints,
-} from '../../dom/selection-writes';
+  usesAppleDOMHotkeys as isApple,
+  isComposingKeyEvent,
+  type Mounted,
+  mountEditor,
+  writeDataTransferFragment,
+} from '../../dom';
 import {
+  collectNodeText,
   getBoardMemberTypes,
   readInstalledBoardNodeType,
 } from '../boardGeometry.internal';
@@ -27,26 +31,30 @@ import type { BoardViewCore } from './boardViewTypes.internal';
 import { activeElementOf } from './boardVoice.internal';
 import {
   boardLetterOf,
-  captureDOMSelection,
-  type DOMSelectionSnapshot,
   isDOMElement,
   isDOMNode,
   isElementFocused,
-  selectionOfTree,
-  writeEditableDOMSelection,
 } from './boardWindow.internal';
 
 const IMAGE_URL_RE =
   /^(?:https?:\/\/\S+\.(?:avif|bmp|gif|jpe?g|png|svg|webp)(?:[?#]\S*)?|data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[A-Za-z0-9+/=]+)$/iu;
 
-const MEDIA_NORMALIZE_PORT: PortToken<
-  (type: string, rawUrl: string) => { readonly url: string } | undefined
-> = Object.freeze({
-  description: 'media.normalizeUrl',
-  id:
-    /*#__PURE__*/
-    Symbol.for('platejs.port.media.normalizeUrl'),
-});
+const readDataTransferMap = (
+  data: Pick<DataTransfer, 'getData' | 'types'>
+): Map<string, string> => {
+  const out = new Map<string, string>();
+  for (const type of Array.from(data.types ?? [])) {
+    const val = data.getData(type);
+    if (val) out.set(type, val);
+  }
+  for (const mime of [SLICE_FORMAT, 'text/html', 'text/plain']) {
+    if (!out.has(mime)) {
+      const val = data.getData(mime);
+      if (val) out.set(mime, val);
+    }
+  }
+  return out;
+};
 
 const readImageLink = (
   editor: Editor,
@@ -59,13 +67,13 @@ const readImageLink = (
     readInstalledBoardNodeType(editor, 'image') ??
     readInstalledBoardNodeType(editor, 'img');
   if (!imageType) return undefined;
-  const normalized = editor.getPort(MEDIA_NORMALIZE_PORT)?.('image', text);
+  const normalized = text.startsWith('data:image/') ? text : safeUrl(text);
   if (!normalized) return undefined;
 
   return {
     children: [{ text: '' }],
     type: imageType,
-    url: normalized.url,
+    url: normalized,
   };
 };
 
@@ -93,47 +101,6 @@ const hasEditableTarget = (
   );
 };
 
-const clearEditableDOMSelection = (
-  editable: HTMLElement | null,
-  restore: DOMSelectionSnapshot | null
-): void => {
-  if (!editable) return;
-  const root = editable.getRootNode();
-  const tree =
-    root.nodeType === 9 || root.nodeType === 11
-      ? (root as Document | ShadowRoot)
-      : editable.ownerDocument;
-  const sel = selectionOfTree(tree);
-
-  if (!sel) return;
-  if (
-    restore &&
-    restore.anchorNode.isConnected &&
-    restore.focusNode.isConnected
-  ) {
-    try {
-      writeDOMSelectionPoints(
-        sel,
-        restore.anchorNode,
-        restore.anchorOffset,
-        restore.focusNode,
-        restore.focusOffset
-      );
-
-      return;
-    } catch {
-      // Fall through to clear
-    }
-  }
-  if (
-    sel.rangeCount > 0 &&
-    sel.anchorNode &&
-    editable.contains(sel.anchorNode)
-  ) {
-    clearDOMSelection(sel);
-  }
-};
-
 const CLIPBOARD_BRIDGE_TIMEOUT_MS = 150;
 const MODAL_CONTAINER_SELECTOR =
   'dialog, [role="dialog"][aria-modal="true"], [aria-modal="true"]';
@@ -143,7 +110,7 @@ type ClipboardKind = 'copy' | 'cut' | 'paste';
 const clipboardCommandOf = (event: KeyboardEvent): ClipboardKind | null => {
   if (event.defaultPrevented || isComposingKeyEvent(event)) return null;
 
-  const apple = isApple(event.view ?? event.target);
+  const apple = isApple(event.view ?? undefined);
   const hasMod = apple
     ? event.metaKey && !event.ctrlKey
     : event.ctrlKey && !event.metaKey;
@@ -189,9 +156,10 @@ export const attachBoardClipboard = (
 ) => {
   const { editor } = core;
   let bridge: HTMLDivElement | null = null;
+  let bridgeEditor: Editor | null = null;
+  let bridgeMount: Mounted | null = null;
   let bridgeKind: ClipboardKind | null = null;
   let bridgeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
-  let savedSelection: DOMSelectionSnapshot | null = null;
   let hover: BoardPlace | null = null;
 
   const ownsBridge = (rawTarget: EventTarget | null) =>
@@ -220,20 +188,15 @@ export const attachBoardClipboard = (
       bridgeTimer = null;
     }
 
-    const previousSelection = savedSelection;
-
-    savedSelection = null;
-
     const stillOnBridge =
       isElementFocused(el) ||
       activeElementOf(host) === el ||
       host.ownerDocument.activeElement === el;
 
-    clearEditableDOMSelection(
-      el,
-      restoreFocus && stillOnBridge ? previousSelection : null
-    );
-
+    bridgeMount?.destroy();
+    bridgeMount = null;
+    bridgeEditor?.destroy();
+    bridgeEditor = null;
     el.remove();
 
     if (
@@ -246,24 +209,14 @@ export const attachBoardClipboard = (
   };
 
   // iOS Safari drops Cmd+V/C/X clipboard events when focus sits on a
-  // non-editable element or an empty DOM selection. Temporarily focusing an
-  // offscreen contenteditable bridge with inputmode="none" in the board's own
-  // root tree (outside the outer editable) lets WebKit fire the real clipboard
-  // event without opening the software keyboard or crossing modal/Shadow DOM
-  // boundaries.
+  // non-editable element. Focusing an offscreen contenteditable bridge with
+  // inputmode="none" inside the board's own root tree lets WebKit dispatch the
+  // clipboard event without mutating the document Selection.
   const armBridge = (kind: ClipboardKind) => {
     const container = resolveBridgeContainer(host);
 
     if (!container) return;
     disarmBridge(false);
-
-    const root = container.getRootNode();
-    const tree =
-      root.nodeType === 9 || root.nodeType === 11
-        ? (root as Document | ShadowRoot)
-        : host.ownerDocument;
-
-    savedSelection = captureDOMSelection(tree);
 
     const el = host.ownerDocument.createElement('div');
 
@@ -282,16 +235,25 @@ export const attachBoardClipboard = (
     el.style.overflow = 'hidden';
     el.style.whiteSpace = 'pre';
     el.style.fontSize = '16px';
-    el.textContent = ' ';
     container.append(el);
     bridge = el;
     bridgeKind = kind;
-    el.focus({ preventScroll: true });
 
-    writeEditableDOMSelection(el, {
-      anchor: [el, 0],
-      focus: [el, kind === 'paste' ? 0 : el.childNodes.length],
+    bridgeEditor = createEditor({
+      initialSelection: {
+        kind: 'text',
+        range: kind === 'paste' ? span(1, 1) : span(1, 2),
+      },
+      initialValue: [{ children: [{ text: ' ' }], type: 'paragraph' }],
     });
+    bridgeMount = mountEditor(el, bridgeEditor);
+    el.setAttribute('aria-hidden', 'true');
+    el.setAttribute('inputmode', 'none');
+    el.focus({ preventScroll: true });
+    bridgeEditor.update((tx) => {
+      select(tx, kind === 'paste' ? span(1, 1) : span(1, 2));
+    });
+    bridgeMount.view.focus();
 
     bridgeTimer = globalThis.setTimeout(() => {
       disarmBridge(true);
@@ -369,7 +331,10 @@ export const attachBoardClipboard = (
     // native-override: write selected board shapes to clipboardData instead of letting the browser copy an empty DOM range
     event.preventDefault();
     event.stopPropagation();
-    writeClipboardSelection(editor, event.clipboardData);
+    const selectedSlice =
+      core.slice(core.selectedShapes().map(({ id }) => id)) ??
+      copySlice(editor);
+    writeDataTransferFragment(editor, event.clipboardData, selectedSlice);
     return true;
   };
   const onCut = (
@@ -393,7 +358,8 @@ export const attachBoardClipboard = (
     if (ids.length === 0 || !event.clipboardData || !core.canRemove(ids)) {
       return true;
     }
-    writeClipboardSelection(editor, event.clipboardData);
+    const selectedSlice = core.slice(ids) ?? copySlice(editor);
+    writeDataTransferFragment(editor, event.clipboardData, selectedSlice);
     core.commit({ ids, kind: 'remove' });
     return true;
   };
@@ -403,28 +369,23 @@ export const attachBoardClipboard = (
     if (link) return [link];
 
     const html = data.getData('text/html');
-    const parsed = html
-      ? htmlParseSlice(editor, html, { lossPolicy: 'allow' })
-      : undefined;
+    const parsedSlice = html
+      ? decodeSlice(editor, new Map([['text/html', html]]))
+      : null;
 
-    if (!parsed?.ok || !parsed.slice) return undefined;
+    if (!parsedSlice) return undefined;
 
-    const imageSpec = editor.state.schema.element(
-      pluginElementType(editor, BoardImagePlugin) ?? BoardImagePlugin.key
-    ) as
-      | {
-          readonly content?:
-            | string
-            | { readonly allowedElementTypes?: readonly string[] };
-        }
-      | undefined;
+    const imageSpec =
+      editor.state.schema.nodes[
+        pluginElementType(editor, BoardImagePlugin) ?? BoardImagePlugin.key
+      ];
     const holds =
-      typeof imageSpec?.content === 'object' &&
-      Array.isArray(imageSpec.content?.allowedElementTypes)
-        ? imageSpec.content.allowedElementTypes
-        : typeof imageSpec?.content === 'string'
-          ? imageSpec.content.split(/[\s|]+/u).filter(Boolean)
-          : ['img', 'image', 'upload'];
+      typeof imageSpec?.content === 'string'
+        ? imageSpec.content
+            .replace(/[()*+?]/gu, ' ')
+            .split(/[\s|]+/u)
+            .filter(Boolean)
+        : ['img', 'image', 'upload'];
     const installedImageType = hasPlugin(editor, 'img')
       ? pluginElementType(editor, 'img')
       : hasPlugin(editor, 'image')
@@ -436,12 +397,12 @@ export const attachBoardClipboard = (
       isElementNode(block) &&
       holds.includes(block.type) &&
       typeof block.url === 'string';
-    const blocks = parsed.slice.content.filter(
-      (block: unknown) =>
+    const blocks = parsedSlice.value.children.filter(
+      (block) =>
         isPictureBlock(block) ||
-        !(isElementNode(block) && nodesIsEmpty(editor, block))
+        !(isElementNode(block) && collectNodeText(block).length === 0)
     );
-    const pictures = blocks.flatMap((block: unknown) => {
+    const pictures = blocks.flatMap((block) => {
       if (!isPictureBlock(block)) return [];
       const nextType =
         installedImageType &&
@@ -457,29 +418,27 @@ export const attachBoardClipboard = (
       ? pictures
       : undefined;
   };
-  const decodeBoardHtmlSlice = (
-    data: DataTransfer
-  ): ContentSlice | undefined => {
+  const decodeBoardHtmlSlice = (data: DataTransfer): Slice | undefined => {
     const html = data.getData('text/html');
 
     if (!html || !html.includes('data-editor-html-board')) return undefined;
-    const parsed = htmlParseSlice(editor, html, { lossPolicy: 'allow' });
+    const parsedSlice = decodeSlice(editor, new Map([['text/html', html]]));
 
-    if (!parsed?.ok || !parsed.slice) return undefined;
+    if (!parsedSlice) return undefined;
 
     const memberTypes = new Set(getBoardMemberTypes(editor));
-    const shapes = parsed.slice.content.filter(
+    const shapes = parsedSlice.value.children.filter(
       (node): node is ElementNode =>
         isElementNode(node) && memberTypes.has(node.type)
     );
 
     if (shapes.length === 0) return undefined;
 
-    return contentSliceFromJSON({
-      content: shapes,
+    return {
       openEnd: 0,
       openStart: 0,
-    });
+      value: { children: shapes },
+    };
   };
   const onPaste = (
     event: ClipboardEvent,
@@ -496,20 +455,15 @@ export const attachBoardClipboard = (
     if (!event.clipboardData || !onBoard) return false;
 
     const data = event.clipboardData;
-    const rawRead = readClipboardSlice(editor, data);
+    const dataMap = readDataTransferMap(data);
+    const decoded = dataMap.has(SLICE_FORMAT)
+      ? decodeSlice(editor, dataMap)
+      : null;
     const boardHtmlSlice =
-      rawRead.kind !== 'slice' && !data.files.length
-        ? decodeBoardHtmlSlice(data)
-        : undefined;
-    const read = boardHtmlSlice
-      ? ({ kind: 'slice', slice: boardHtmlSlice } as const)
-      : rawRead;
+      !decoded && !data.files.length ? decodeBoardHtmlSlice(data) : undefined;
+    const resolvedSlice = decoded ?? boardHtmlSlice ?? null;
     const holdsFiles = data.files.length > 0;
-    if (
-      holdsFiles &&
-      read.kind === 'slice' &&
-      !data.getData('application/x-editor-fragment')
-    ) {
+    if (holdsFiles && resolvedSlice !== null && !data.getData(SLICE_FORMAT)) {
       if (!onTarget) return false;
       // native-override: mixed file and embedded HTML cannot safely replace a shape selection.
       event.preventDefault();
@@ -522,7 +476,7 @@ export const attachBoardClipboard = (
     core.measure();
 
     const point = hover ? core.boardPointAt(hover) : core.viewCenter();
-    const open = read.kind !== 'slice' && !core.editedShape();
+    const open = resolvedSlice === null && !core.editedShape();
     const pictures =
       open && core.writable() && hasPlugin(editor, BoardImagePlugin)
         ? picturesIn(data)
@@ -541,17 +495,26 @@ export const attachBoardClipboard = (
       return true;
     }
 
+    const hasPlainText = data.getData('text/plain').trim() !== '';
+    const hasNonBlankPayload =
+      hasPlainText ||
+      data.getData('text/html').trim() !== '' ||
+      Array.from(data.types ?? []).some(
+        (type) =>
+          type !== 'text/plain' &&
+          type !== 'text/html' &&
+          Boolean(data.getData(type))
+      );
     const pasted =
-      read.kind === 'slice' && 'slice' in read
-        ? core.land(read.slice, hover ? core.boardPointAt(hover) : undefined)
+      resolvedSlice !== null
+        ? core.land(resolvedSlice, hover ? core.boardPointAt(hover) : undefined)
         : onTarget &&
           !holdsFiles &&
-          ((open &&
-            data.getData('text/plain').trim() !== '' &&
-            core.pasteNote(data, point)) ||
+          hasNonBlankPayload &&
+          ((open && hasPlainText && core.pasteNote(data, point)) ||
             (core.selectedShapes().length > 0 && core.paste(data)));
 
-    if (!pasted && !onTarget && (!open || selectionGet(editor))) {
+    if (!pasted && !onTarget && (!open || selectionOf(editor))) {
       return false;
     }
     // native-override: a hovered board without a text caret has no document paste target.

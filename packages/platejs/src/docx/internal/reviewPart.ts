@@ -1,9 +1,13 @@
-import { readDocxNumbering } from './numbering';
-import type { EditorDocumentRecords, Value } from './plateAdapter.internal';
+import {
+  type DocumentJSON,
+  type EditorSchema,
+  isElementNode,
+  type NodeJSON,
+} from '../../core';
+import { DOCX_REVIEW_RECORD_COLLECTION } from './types';
 import { fnv1a64Hex } from './units';
 import {
   isMathNamespace,
-  isRelationshipNamespace,
   isWordElement,
   readRevisionWrapperKind,
   wordAttr,
@@ -17,487 +21,424 @@ import {
   type XmlElement,
 } from './xmlTree';
 
-const wordAttribute = (element: XmlElement, name: string): string | null =>
-  wordAttr(element, name) ?? null;
-
-const isWord = (element: XmlElement, ...names: string[]) =>
-  isWordElement(element) && names.includes(element.local);
-
-const W16DU_NS =
-  'http://schemas.microsoft.com/office/word/2023/wordml/word16du';
-
-// Word truncates revision dates to minute precision when it saves and writes UTC in w16du:dateUtc.
-const revisionKey = (element: XmlElement) => {
-  const rawDate =
-    xmlGetAttribute(element, 'dateUtc', W16DU_NS) ??
-    wordAttribute(element, 'date') ??
-    '';
-  const time = Date.parse(rawDate);
-  const date = Number.isFinite(time)
-    ? new Date(Math.floor(time / 60_000) * 60_000).toISOString()
-    : '';
-
-  return `${element.local} ${wordAttribute(element, 'author') ?? ''} ${date}`;
-};
-
-const childOf = (element: XmlElement | null | undefined, name: string) =>
-  wordChild(element ?? undefined, name);
-
-const FINGERPRINTED_RUN_PROPERTIES = [
-  'b',
-  'caps',
-  'color',
-  'dstrike',
-  'highlight',
-  'i',
-  'rStyle',
-  'shd',
-  'smallCaps',
-  'strike',
-  'sz',
-  'u',
-  'vertAlign',
-];
-const FINGERPRINTED_PARAGRAPH_PROPERTIES = ['ind', 'jc', 'pStyle'];
-const TOGGLES = new Set(['b', 'caps', 'dstrike', 'i', 'smallCaps', 'strike']);
-const OFF = new Set(['0', 'false', 'off']);
-const UNSET = new Set(['auto', 'none']);
-
-// Word writes `left` and `right` for what a newer schema calls `start` and
-// `end`.
-const INDENTS = [
-  ['start', 'left'],
-  ['end', 'right'],
-  ['firstLine'],
-  ['hanging'],
-];
-
-const valueOf = (element: XmlElement, name: string) => {
-  if (name === 'ind') {
-    return INDENTS.flatMap(([side, ...aliases]) => {
-      const value = [side, ...aliases]
-        .map((attribute) => wordAttribute(element, attribute))
-        .find((found) => found !== null);
-
-      return value === undefined ? [] : [`${side}:${value}`];
-    }).join(';');
-  }
-
-  return wordAttribute(element, name === 'shd' ? 'fill' : 'val');
-};
-
-const formatOf = (
-  properties: XmlElement | undefined,
-  names: readonly string[]
-) =>
-  names
-    .flatMap((name) => {
-      const element = childOf(properties, name);
-
-      if (!element) return [];
-
-      const value = valueOf(element, name)?.toLowerCase() ?? null;
-
-      if (TOGGLES.has(name)) {
-        return value !== null && OFF.has(value) ? [] : [name];
-      }
-      if (value !== null && UNSET.has(value)) return [];
-
-      return [value === null ? name : `${name}=${value}`];
-    })
-    .join(',');
-
-const paragraphMark = (paragraph: XmlElement) => {
-  const properties = childOf(paragraph, 'pPr');
-  const marks = xmlChildElements(childOf(properties, 'rPr')).filter((child) =>
-    readRevisionWrapperKind(child)
-  );
-  const change = childOf(properties, 'pPrChange');
-
-  return [...marks, ...(change ? [change] : [])].map(revisionKey).join('/');
-};
-
-const runOf = (element: XmlElement) => {
-  for (
-    let ancestor: XmlElement | null = element;
-    ancestor;
-    ancestor = ancestor.parent
-  ) {
-    if (isWord(ancestor, 'r')) return ancestor;
-  }
-
-  return element;
-};
-
-type RelationshipKey = (id: string) => string;
-
-const relationshipIdsOf = (element: XmlElement) =>
-  element.attributes.flatMap((attribute) =>
-    isRelationshipNamespace(attribute.uri) ? [attribute.value] : []
-  );
-
-const packagePathOf = (target: string, basePart = 'word/document.xml') => {
-  const slash = basePart.lastIndexOf('/');
-  const baseDir = slash !== -1 ? basePart.slice(0, slash + 1) : '';
-
-  try {
-    return decodeURIComponent(
-      new URL(target, `file:///${baseDir}`).pathname.slice(1)
-    );
-  } catch {
-    return undefined;
-  }
-};
-
-const relationshipKeys = (
-  relationships: XmlDocument | undefined,
-  part: (path: string) => Uint8Array | undefined,
-  mainDocumentPart = 'word/document.xml'
-): RelationshipKey => {
-  const targets = new Map(
-    (relationships
-      ? xmlElements(relationships).filter(
-          (element) => element.local === 'Relationship'
-        )
-      : []
-    ).map(
-      (relationship) =>
-        [
-          xmlGetAttribute(relationship, 'Id') ?? '',
-          {
-            external:
-              xmlGetAttribute(relationship, 'TargetMode')?.toLowerCase() ===
-              'external',
-            target: xmlGetAttribute(relationship, 'Target') ?? '',
-          },
-        ] as const
-    )
-  );
-  const keys = new Map<string, string>();
-
-  return (id) => {
-    let key = keys.get(id);
-
-    if (key === undefined) {
-      const { external = true, target = '' } = targets.get(id) ?? {};
-      const path = external
-        ? undefined
-        : packagePathOf(target, mainDocumentPart);
-      const bytes = path === undefined ? undefined : part(path);
-
-      key = bytes ? fnv1a64Hex(bytes) : target;
-      keys.set(id, key);
-    }
-
-    return key;
-  };
-};
-
-type ReviewPackageKeys = Readonly<{
-  listItem: (paragraph: XmlElement) => string;
-  relationship: RelationshipKey;
-}>;
-
-export const reviewPackageKeys = (
-  document: XmlDocument,
-  parts: Readonly<{
-    numbering?: XmlDocument;
-    relationships?: XmlDocument;
-    styles?: XmlDocument;
-  }>,
-  part: (path: string) => Uint8Array | undefined,
-  mainDocumentPart = 'word/document.xml'
-): ReviewPackageKeys => {
-  const items = readDocxNumbering(document, parts);
-
-  return {
-    listItem: (paragraph) => {
-      const item = items.get(paragraph);
-
-      if (!item) return '';
-
-      const { listId: _listId, ...list } = item;
-
-      return JSON.stringify(list);
-    },
-    relationship: relationshipKeys(parts.relationships, part, mainDocumentPart),
-  };
-};
-
-const stackOf = (
-  run: XmlElement,
-  stacks: Map<XmlElement, string>,
-  relationship: RelationshipKey
-) => {
-  let stack = stacks.get(run);
-
-  if (stack === undefined) {
-    const keys: string[] = [];
-
-    for (let ancestor = run.parent; ancestor; ancestor = ancestor.parent) {
-      if (readRevisionWrapperKind(ancestor)) {
-        keys.unshift(revisionKey(ancestor));
-      } else if (isWord(ancestor, 'hyperlink')) {
-        keys.unshift(
-          `link ${relationshipIdsOf(ancestor).map(relationship).join(' ')}#${wordAttribute(ancestor, 'anchor') ?? ''}`
-        );
-      }
-    }
-    const properties = childOf(run, 'rPr');
-    const change = childOf(properties, 'rPrChange');
-
-    if (change) keys.push(revisionKey(change));
-    keys.push(formatOf(properties, FINGERPRINTED_RUN_PROPERTIES));
-    stack = keys.join('/');
-    stacks.set(run, stack);
-  }
-
-  return stack;
-};
-
-const objectKeysOf = (element: XmlElement, relationship: RelationshipKey) =>
-  xmlElements(element)
-    .flatMap((part) => [
-      ...relationshipIdsOf(part).map(relationship),
-      ...(part.local === 'docPr'
-        ? [
-            xmlGetAttribute(part, 'descr') ?? '',
-            xmlGetAttribute(part, 'title') ?? '',
-          ]
-        : []),
-    ])
-    .join(' ');
-
-const fingerprintOf = (
-  blocks: readonly XmlElement[],
-  { listItem, relationship }: ReviewPackageKeys
-) => {
-  const tokens: string[] = [];
-  const stacks = new Map<XmlElement, string>();
-  let last: string | null = null;
-  const text = (element: XmlElement, value: string) => {
-    const stack = stackOf(runOf(element), stacks, relationship);
-
-    if (stack === last) {
-      tokens[tokens.length - 1] += value;
-    } else {
-      tokens.push(stack, value);
-      last = stack;
-    }
-  };
-  const boundary = (token: string) => {
-    tokens.push(token);
-    last = null;
-  };
-
-  for (const block of blocks) {
-    for (const element of xmlElements(block)) {
-      const inRun = element.parent ? isWord(element.parent, 'r') : false;
-
-      if (isMathNamespace(element.uri) && element.local === 't') {
-        text(element, xmlTextContent(element));
-      } else if (isWord(element, 't', 'delText')) {
-        text(element, xmlTextContent(element));
-      } else if (inRun && isWord(element, 'tab')) {
-        text(element, '\t');
-      } else if (inRun && isWord(element, 'br', 'cr')) {
-        text(element, '\n');
-      } else if (inRun && isWord(element, 'drawing', 'object', 'pict')) {
-        text(element, `\uFFFC${objectKeysOf(element, relationship)}`);
-      } else if (isWord(element, 'p')) {
-        boundary(
-          `p ${paragraphMark(element)} ${formatOf(childOf(element, 'pPr'), FINGERPRINTED_PARAGRAPH_PROPERTIES)} ${listItem(element)}`
-        );
-      } else if (isWord(element, 'tbl', 'tc', 'tr')) {
-        boundary(element.local);
-      }
-    }
-  }
-
-  return fnv1a64Hex(JSON.stringify(tokens));
-};
-
-type ReviewBindingBookmark = { end?: XmlElement; start: XmlElement };
-
-/** The first bookmark of each name in `names`, with its end once found. */
-export const reviewBindingBookmarks = (
-  document: XmlDocument,
-  names: ReadonlySet<string>
-) => {
-  const bookmarks = new Map<string, ReviewBindingBookmark>();
-  const nameById = new Map<string, string>();
-
-  for (const element of xmlElements(document)) {
-    const id = wordAttribute(element, 'id') ?? '';
-
-    if (isWord(element, 'bookmarkStart')) {
-      const name = wordAttribute(element, 'name') ?? '';
-
-      if (names.has(name) && !bookmarks.has(name)) {
-        bookmarks.set(name, { start: element });
-        nameById.set(id, name);
-      }
-    } else if (isWord(element, 'bookmarkEnd')) {
-      const bookmark = bookmarks.get(nameById.get(id) ?? '');
-
-      if (bookmark && !bookmark.end) bookmark.end = element;
-    }
-  }
-
-  return bookmarks;
-};
-
-/**
- * Hash every top-level block each bookmark touches, leaving out what Word
- * renumbers or adds when it saves: ids, run boundaries, proofing marks,
- * bookmarks, comment anchors and run properties such as fonts, languages and
- * complex-script copies. Word also renames media parts, so a relationship
- * counts by its external address or by the bytes of the part it names.
- */
-export const reviewBindingFingerprints = (
-  bookmarks: ReadonlyMap<string, ReviewBindingBookmark>,
-  keys: ReviewPackageKeys
-) => {
-  const topLevelBlockOf = (element: XmlElement) => {
-    let block = element;
-
-    while (block.parent && !isWord(block.parent, 'body')) {
-      block = block.parent;
-    }
-
-    return block;
-  };
-  const fingerprints = new Map<string, string>();
-
-  for (const [name, { end, start }] of bookmarks) {
-    if (!end) continue;
-
-    const last = topLevelBlockOf(end);
-    const blocks: XmlElement[] = [];
-
-    for (
-      let block: XmlElement | null = topLevelBlockOf(start);
-      block;
-      block = xmlNextElementSibling(block)
-    ) {
-      blocks.push(block);
-      if (block === last) break;
-    }
-    if (blocks.at(-1) !== last) continue;
-    fingerprints.set(name, fingerprintOf(blocks, keys));
-  }
-
-  return fingerprints;
-};
-
-/** Root namespace of the custom XML data item that holds the part. */
 export const REVIEW_PART_NAMESPACE = 'urn:platejs:docx:review:1';
+export const REVIEW_DOCUMENT_BINDING_NAME = 'review-document';
 
-const AUTHORED_REVIEW_RECORD_SETS: ReadonlySet<string> = new Set([
-  'authored-contexts',
-  'authored-events',
-  'authored-landed',
-  'authored-meta',
-  'authored-reserves',
-  'authored-verdicts',
+const REVIEW_RECORD_SETS: ReadonlySet<string> = new Set([
+  DOCX_REVIEW_RECORD_COLLECTION,
 ]);
 
-export const filterAuthoredReviewRecords = (
-  records: EditorDocumentRecords | undefined
-): EditorDocumentRecords | undefined => {
-  if (!records) return undefined;
-  const filtered: Record<string, EditorDocumentRecords[string]> = {};
-  let hasEntries = false;
+type DocxRecords = NonNullable<DocumentJSON['records']>;
 
-  for (const [key, value] of Object.entries(records)) {
-    if (!AUTHORED_REVIEW_RECORD_SETS.has(key)) continue;
-    filtered[key] = value;
-    hasEntries = true;
+type ReviewPartBinding = Readonly<{
+  fingerprint: string;
+  name: string;
+  nodes: readonly NodeJSON[];
+}>;
+
+export type ReviewPart = Readonly<{
+  bindings: readonly ReviewPartBinding[];
+  layout?: Readonly<Record<string, string>>;
+  records?: DocxRecords;
+  version: 1;
+}>;
+
+const encodeLayoutNodes = (
+  nodes: readonly NodeJSON[],
+  schema: EditorSchema,
+  out: string[]
+): number => {
+  let total = 0;
+  let pendingText = 0;
+  const flushText = () => {
+    if (pendingText > 0) {
+      out.push(`T:${pendingText}`);
+      pendingText = 0;
+    }
+  };
+  for (const node of nodes) {
+    if (isElementNode(node)) {
+      flushText();
+      if (schema.nodes.get(node.type)?.void) {
+        out.push('V:1');
+        total += 1;
+      } else {
+        const inner: string[] = [];
+        const innerWidth = encodeLayoutNodes(node.children, schema, inner);
+        const w = innerWidth + 2;
+        out.push(`E:${w}(${inner.join(',')})`);
+        total += w;
+      }
+    } else {
+      pendingText += node.text.length;
+      total += node.text.length;
+    }
   }
+  flushText();
+  return total;
+};
 
-  return hasEntries ? filtered : undefined;
+/** Structural width fingerprint per root so sidecar review offsets are only applied when coordinates match. */
+export const computeReviewLayoutMap = (
+  document: DocumentJSON,
+  schema: EditorSchema
+): Readonly<Record<string, string>> => {
+  const layout: Record<string, string> = {};
+  const hashNodes = (nodes: readonly NodeJSON[]): string => {
+    const tokens: string[] = [];
+    encodeLayoutNodes(nodes, schema, tokens);
+    return fnv1a64Hex(tokens.join(','));
+  };
+  layout.main = hashNodes(document.children);
+  if (document.roots) {
+    for (const [name, nodes] of Object.entries(document.roots)) {
+      layout[name] = hashNodes(nodes);
+    }
+  }
+  return Object.freeze(layout);
 };
 
 export const isCustomXmlItem = (part: string) =>
   /^customXml\/item\d+\.xml$/.test(part);
 
-/**
- * The stored top-level blocks that hold review marks, each bound to the
- * bookmark around its rendering, and the document's review records.
- */
-export type ReviewPart = Readonly<{
-  bindings: readonly ReviewPartBinding[];
-  records?: EditorDocumentRecords;
-  version: 1;
-}>;
+export const filterAuthoredReviewRecords = (
+  records: DocxRecords | undefined
+): DocxRecords | undefined => {
+  if (!records) return undefined;
+  const filtered: Record<string, DocxRecords[string]> = {};
+  let hasEntries = false;
+  for (const [key, value] of Object.entries(records)) {
+    if (!REVIEW_RECORD_SETS.has(key)) continue;
+    filtered[key] = value;
+    hasEntries = true;
+  }
+  return hasEntries ? filtered : undefined;
+};
 
-export type ReviewPartBinding = Readonly<{
-  fingerprint: string;
-  name: string;
-  nodes: Value;
-}>;
+export const reviewPackageKeys = (
+  _document: XmlDocument,
+  _parts?: Readonly<{
+    numbering?: XmlDocument;
+    relationships?: XmlDocument;
+    styles?: XmlDocument;
+  }>,
+  _readPart?: (path: string) => Uint8Array | undefined
+): ReadonlyMap<string, string> => new Map();
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const RUN_PROP_NAMES = [
+  'b',
+  'i',
+  'u',
+  'strike',
+  'dstrike',
+  'color',
+  'shd',
+  'highlight',
+  'sz',
+  'rStyle',
+  'vertAlign',
+] as const;
 
-const isElementList = (value: unknown): value is Value =>
-  Array.isArray(value) &&
-  value.every((node) => isRecord(node) && Array.isArray(node.children));
+const summarizeRunPr = (rPr: XmlElement | undefined): string => {
+  if (!rPr) return '';
+  const parts: string[] = [];
+  for (const name of RUN_PROP_NAMES) {
+    const child = wordChild(rPr, name);
+    if (!child) continue;
+    const val = wordAttr(child, name === 'shd' ? 'fill' : 'val') ?? '1';
+    parts.push(`${name}=${val}`);
+  }
+  const change = wordChild(rPr, 'rPrChange');
+  if (change) {
+    parts.push(
+      `rPrChange:${wordAttr(change, 'author') ?? ''}(${summarizeRunPr(wordChild(change, 'rPr'))})`
+    );
+  }
+  return parts.join(',');
+};
 
-const isRecords = (value: unknown): value is EditorDocumentRecords =>
-  isRecord(value) &&
-  Object.entries(value).every(
-    ([key, set]) =>
-      AUTHORED_REVIEW_RECORD_SETS.has(key) &&
-      isRecord(set) &&
-      Object.values(set).every(
-        (entry) =>
-          isRecord(entry) ||
-          (key === 'authored-verdicts' &&
-            (entry === 'accepted' || entry === 'rejected'))
-      )
-  );
+const summarizePPr = (pPr: XmlElement | undefined): string => {
+  if (!pPr) return '';
+  const parts: string[] = [];
+  const pStyle = wordChild(pPr, 'pStyle');
+  if (pStyle) parts.push(`s=${wordAttr(pStyle, 'val') ?? ''}`);
+  const jc = wordChild(pPr, 'jc');
+  if (jc) parts.push(`jc=${wordAttr(jc, 'val') ?? ''}`);
+  const numPr = wordChild(pPr, 'numPr');
+  if (numPr) {
+    parts.push(
+      `num=${wordAttr(wordChild(numPr, 'numId'), 'val') ?? ''}:${wordAttr(wordChild(numPr, 'ilvl'), 'val') ?? ''}`
+    );
+  }
+  const ind = wordChild(pPr, 'ind');
+  if (ind) {
+    parts.push(
+      `ind=${wordAttr(ind, 'left') ?? wordAttr(ind, 'start') ?? ''}:${wordAttr(ind, 'right') ?? wordAttr(ind, 'end') ?? ''}:${wordAttr(ind, 'firstLine') ?? ''}:${wordAttr(ind, 'hanging') ?? ''}`
+    );
+  }
+  const spacing = wordChild(pPr, 'spacing');
+  if (spacing) {
+    parts.push(
+      `sp=${wordAttr(spacing, 'before') ?? ''}:${wordAttr(spacing, 'after') ?? ''}:${wordAttr(spacing, 'line') ?? ''}`
+    );
+  }
+  if (wordChild(pPr, 'keepNext')) parts.push('kn=1');
+  if (wordChild(pPr, 'keepLines')) parts.push('kl=1');
+  const tabs = wordChild(pPr, 'tabs');
+  if (tabs) {
+    const tabParts = xmlChildElements(tabs)
+      .filter((c) => isWordElement(c, 'tab'))
+      .map((c) => `${wordAttr(c, 'val') ?? ''}:${wordAttr(c, 'pos') ?? ''}`);
+    if (tabParts.length > 0) parts.push(`tabs=${tabParts.join(';')}`);
+  }
+  const rPr = wordChild(pPr, 'rPr');
+  if (rPr) {
+    for (const c of xmlChildElements(rPr)) {
+      if (readRevisionWrapperKind(c)) {
+        parts.push(`pb:${c.local}:${wordAttr(c, 'author') ?? ''}`);
+      }
+    }
+  }
+  const pPrChange = wordChild(pPr, 'pPrChange');
+  if (pPrChange) {
+    parts.push(
+      `pPrChange:${wordAttr(pPrChange, 'author') ?? ''}(${summarizePPr(wordChild(pPrChange, 'pPr'))})`
+    );
+  }
+  return parts.join(',');
+};
 
-const REVIEW_ROOT_KEYS = new Set(['bindings', 'records', 'version']);
-const REVIEW_BINDING_KEYS = new Set(['fingerprint', 'name', 'nodes']);
+const fingerprintElement = (el: XmlElement, out: string[]): void => {
+  if (isMathNamespace(el.uri)) {
+    if (el.local === 't') out.push(`mt:${xmlTextContent(el)}`);
+    else {
+      out.push(`<m:${el.local}>`);
+      for (const c of xmlChildElements(el)) fingerprintElement(c, out);
+      out.push(`</m:${el.local}>`);
+    }
+    return;
+  }
+  if (!isWordElement(el)) return;
+  if (el.local === 'bookmarkStart' || el.local === 'bookmarkEnd') return;
+  if (readRevisionWrapperKind(el)) {
+    out.push(`<${el.local}:${wordAttr(el, 'author') ?? ''}>`);
+    for (const c of xmlChildElements(el)) fingerprintElement(c, out);
+    out.push(`</${el.local}>`);
+    return;
+  }
+  if (el.local === 'p') {
+    out.push(`<p:${summarizePPr(wordChild(el, 'pPr'))}>`);
+    for (const c of xmlChildElements(el)) {
+      if (!isWordElement(c, 'pPr')) fingerprintElement(c, out);
+    }
+    out.push('</p>');
+    return;
+  }
+  if (el.local === 'r') {
+    out.push(`<r:${summarizeRunPr(wordChild(el, 'rPr'))}>`);
+    for (const c of xmlChildElements(el)) {
+      if (!isWordElement(c, 'rPr')) fingerprintElement(c, out);
+    }
+    out.push('</r>');
+    return;
+  }
+  if (
+    el.local === 't' ||
+    el.local === 'delText' ||
+    el.local === 'instrText' ||
+    el.local === 'delInstrText'
+  ) {
+    out.push(`${el.local}:${xmlTextContent(el)}`);
+    return;
+  }
+  if (el.local === 'br' || el.local === 'tab') {
+    out.push(`${el.local}:${wordAttr(el, 'type') ?? ''}`);
+    return;
+  }
+  if (el.local === 'hyperlink') {
+    out.push(
+      `<link:${wordAttr(el, 'anchor') ?? ''}:${xmlGetAttribute(el, 'id') ?? ''}>`
+    );
+    for (const c of xmlChildElements(el)) fingerprintElement(c, out);
+    out.push('</link>');
+    return;
+  }
+  if (el.local === 'fldSimple') {
+    out.push(`<fld:${wordAttr(el, 'instr') ?? ''}>`);
+    for (const c of xmlChildElements(el)) fingerprintElement(c, out);
+    out.push('</fld>');
+    return;
+  }
+  if (
+    el.local === 'tblPrChange' ||
+    el.local === 'tblGridChange' ||
+    el.local === 'trPrChange' ||
+    el.local === 'tcPrChange' ||
+    el.local === 'cellIns' ||
+    el.local === 'cellDel'
+  ) {
+    out.push(`trev:${el.local}:${wordAttr(el, 'author') ?? ''}`);
+    return;
+  }
+  if (el.local === 'trPr') {
+    for (const c of xmlChildElements(el)) {
+      if (readRevisionWrapperKind(c) || isWordElement(c, 'trPrChange')) {
+        out.push(`trrev:${c.local}:${wordAttr(c, 'author') ?? ''}`);
+      }
+    }
+    return;
+  }
+  if (el.local === 'tbl' || el.local === 'tr' || el.local === 'tc') {
+    out.push(`<${el.local}>`);
+    for (const c of xmlChildElements(el)) fingerprintElement(c, out);
+    out.push(`</${el.local}>`);
+    return;
+  }
+  for (const c of xmlChildElements(el)) fingerprintElement(c, out);
+};
 
-const hasOnlyKeys = (
-  record: Record<string, unknown>,
-  allowed: ReadonlySet<string>
-): boolean => Object.keys(record).every((key) => allowed.has(key));
+const fingerprintNumbering = (
+  numbering: XmlDocument | undefined,
+  out: string[]
+): void => {
+  if (!numbering) return;
+  for (const child of xmlChildElements(numbering.root)) {
+    if (isWordElement(child, 'abstractNum')) {
+      const id = wordAttr(child, 'abstractNumId') ?? '';
+      const lvls = xmlChildElements(child)
+        .filter((c) => isWordElement(c, 'lvl'))
+        .map((lvl) => {
+          const ilvl = wordAttr(lvl, 'ilvl') ?? '';
+          const fmt = wordAttr(wordChild(lvl, 'numFmt'), 'val') ?? '';
+          const txt = wordAttr(wordChild(lvl, 'lvlText'), 'val') ?? '';
+          const start = wordAttr(wordChild(lvl, 'start'), 'val') ?? '';
+          const restart = wordAttr(wordChild(lvl, 'lvlRestart'), 'val') ?? '';
+          return `${ilvl}:${fmt}:${txt}:${start}:${restart}`;
+        });
+      out.push(`anum:${id}(${lvls.join('|')})`);
+    } else if (isWordElement(child, 'num')) {
+      const id = wordAttr(child, 'numId') ?? '';
+      const abs = wordAttr(wordChild(child, 'abstractNumId'), 'val') ?? '';
+      out.push(`num:${id}=${abs}`);
+    }
+  }
+};
 
-const isBinding = (value: unknown): value is ReviewPartBinding =>
-  isRecord(value) &&
-  hasOnlyKeys(value, REVIEW_BINDING_KEYS) &&
-  typeof value.name === 'string' &&
-  typeof value.fingerprint === 'string' &&
-  isElementList(value.nodes) &&
-  value.nodes.length > 0;
+export const computeReviewDocumentFingerprint = (
+  document: XmlDocument,
+  numbering?: XmlDocument
+): string => {
+  const body = wordChild(document.root, 'body') ?? document.root;
+  const tokens: string[] = [];
+  for (const c of xmlChildElements(body)) {
+    if (!isWordElement(c, 'sectPr')) fingerprintElement(c, tokens);
+  }
+  fingerprintNumbering(numbering, tokens);
+  return fnv1a64Hex(tokens.join('\0'));
+};
+
+export const reviewBindingBookmarks = (
+  document: XmlDocument,
+  names: ReadonlySet<string>
+): ReadonlyMap<string, Readonly<{ end?: XmlElement; start: XmlElement }>> => {
+  const byId = new Map<string, string>();
+  const out = new Map<string, { end?: XmlElement; start: XmlElement }>();
+  for (const el of xmlElements(document)) {
+    if (!isWordElement(el)) continue;
+    if (el.local === 'bookmarkStart') {
+      const id = wordAttr(el, 'id');
+      const name = wordAttr(el, 'name');
+      if (id && name && names.has(name)) {
+        byId.set(id, name);
+        out.set(name, { start: el });
+      }
+    } else if (el.local === 'bookmarkEnd') {
+      const id = wordAttr(el, 'id');
+      const name = id ? byId.get(id) : undefined;
+      const entry = name ? out.get(name) : undefined;
+      if (entry && !entry.end) entry.end = el;
+    }
+  }
+  return out;
+};
+
+const topLevelBlockOf = (el: XmlElement): XmlElement | null => {
+  let cur: XmlElement | null = el;
+  while (
+    cur?.parent &&
+    !(isWordElement(cur.parent) && cur.parent.local === 'body')
+  ) {
+    cur = cur.parent;
+  }
+  return cur;
+};
+
+export const reviewBindingFingerprints = (
+  bookmarks: ReadonlyMap<
+    string,
+    Readonly<{ end?: XmlElement; start: XmlElement }>
+  >,
+  _keys: ReadonlyMap<string, string>
+): ReadonlyMap<string, string> => {
+  const fps = new Map<string, string>();
+  for (const [name, { end, start }] of bookmarks) {
+    if (!end) continue;
+    const last = topLevelBlockOf(end);
+    const tokens: string[] = [];
+    let cur = topLevelBlockOf(start);
+    let matched = false;
+    while (cur) {
+      fingerprintElement(cur, tokens);
+      if (cur === last) {
+        matched = true;
+        break;
+      }
+      cur = xmlNextElementSibling(cur);
+    }
+    if (matched) fps.set(name, fnv1a64Hex(tokens.join('\0')));
+  }
+  return fps;
+};
+
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export const parseReviewPart = (source: string): ReviewPart | null => {
   let value: unknown;
-
   try {
     value = JSON.parse(source);
   } catch {
     return null;
   }
   if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, REVIEW_ROOT_KEYS) ||
+    !isRec(value) ||
     value.version !== 1 ||
     !Array.isArray(value.bindings) ||
-    !value.bindings.every(isBinding) ||
-    new Set(value.bindings.map(({ name }) => name)).size !==
-      value.bindings.length ||
-    (value.records !== undefined && !isRecords(value.records))
+    !value.bindings.every(
+      (b) =>
+        isRec(b) &&
+        typeof b.name === 'string' &&
+        typeof b.fingerprint === 'string' &&
+        Array.isArray(b.nodes) &&
+        b.nodes.length > 0
+    )
   ) {
     return null;
   }
-
+  const layout =
+    value.layout !== undefined &&
+    isRec(value.layout) &&
+    Object.values(value.layout).every((v) => typeof v === 'string')
+      ? Object.freeze({ ...(value.layout as Record<string, string>) })
+      : undefined;
+  const records =
+    value.records !== undefined && isRec(value.records)
+      ? filterAuthoredReviewRecords(value.records as DocxRecords)
+      : undefined;
   return Object.freeze({
-    bindings: Object.freeze(value.bindings),
-    ...(value.records === undefined ? {} : { records: value.records }),
+    bindings: Object.freeze(value.bindings as ReviewPartBinding[]),
+    ...(layout ? { layout } : {}),
+    ...(records ? { records } : {}),
     version: 1,
   });
 };

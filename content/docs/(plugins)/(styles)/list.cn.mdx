@@ -40,7 +40,7 @@ docs:
 
 ~~~tsx
 import { ListKit } from '@/components/editor/list';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [...ListKit],
@@ -148,7 +148,7 @@ listIsActive(editor, { style: 'upper-roman', type: 'numbered' });
 
 ## 粘贴列表
 
-原生粘贴与单次 `tx.run(ReplaceSlice, ...)` 会应用 List 的深度、编号和空目标规则。
+原生粘贴与单次 `tx.run(insertSlice, ...)` 会应用 List 的深度、编号和空目标规则。
 回调事务中的替换与独立适配不运行这些命令策略。
 
 光标位于空段落或标题中，且目标能容纳完整列表项时，复制文本中 schema 允许的属性会保留。
@@ -176,7 +176,7 @@ MDAST list.ordered 映射到 listType。每个解析出的 Markdown 列表都会
 | --- | --- |
 | `ListType` | `'bulleted' \| 'numbered' \| 'task'` 类型联合。 |
 | `ListStyle` | CSS 标记类型联合。 |
-| `ListLevel` / `ListLevels` | 兼容 Word 的各层级起始值与重启规则类型。 |
+| 层级列表样式覆盖 | 兼容 Word 的各层级起始值与重启规则类型。 |
 | `ListDefinition` | 列表定义类型接口。 |
 | `update.set(options)` | 应用列表种类、可选 `style`（`null` 重置）或任务 `checked` 状态，不关闭已有列表。 |
 | `update.toggle(options)` | 为可写目标块切换指定列表种类。 |
@@ -194,7 +194,7 @@ MDAST list.ordered 映射到 listType。每个解析出的 Markdown 列表都会
 
 Tab、Shift+Tab 以及 `IndentPlugin` 的 `increase` 和 `decrease` 都会把列表项和它下方的块一起移动，
 直到下一个深度相同或更浅的块为止，包括嵌套列表项和后续段落。最外层列表项执行 `decrease` 时会清除列表属性；
-Shift+Tab 在引用外保留最外层列表项，在引用内则将其提升出列表和引用。拖动和剪切通过 `transferNodes(editor)` 取得同样的块。
+Shift+Tab 在引用外保留最外层列表项，在引用内则将其提升出列表和引用。拖动和剪切通过 `sliceOf(editor)` 取得同样的块。
 
 在 Details 标题上调用 `set` 或 `toggle` 时，标题变成列表项，正文放在它下面一级。如果某个正文块不能缩进，
 或者结果放不进父级，它们返回 `false`，文档不变，选区中的其他块也不会转换。

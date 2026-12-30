@@ -13,29 +13,30 @@ Install `platejs` with React:
 npm install platejs react react-dom
 ```
 
-Pair `virtualized` with `features={[hiddenBoundaries()]}` on `PlateView` and give the editable or its scroll container a bounded height. The feature supplies the block renderer and coordinates selection across omitted content. Copied Plate UI `<Editor>` includes it.
+Pair `virtualized` with `features={[EditorRoot()]}` on `PlateView` and give the editable or its scroll container a bounded height. The feature supplies the block renderer and coordinates selection across omitted content. Copied Plate UI `<Editor>` includes it.
 
 ```tsx
-import type { Value } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import {
   EditorRoot,
   PlateView,
-  hiddenBoundaries,
   useCreateEditor,
 } from 'platejs/react';
 
-export function VirtualizedEditor({ initialValue }: { initialValue: Value }) {
+export function VirtualizedEditor({
+  initialValue,
+}: {
+  initialValue: DocumentJSON;
+}) {
   const editor = useCreateEditor({ initialValue });
 
   return (
     <EditorRoot editor={editor}>
       <PlateView
-        features={[hiddenBoundaries()]}
         style={{ height: 480, overflowY: 'auto' }}
-        virtualized={{
-          estimatedBlockSize: 32,
+        virtual={{
+          estimate: 32,
           overscan: 4,
-          threshold: 500,
         }}
       />
     </EditorRoot>
@@ -43,7 +44,7 @@ export function VirtualizedEditor({ initialValue }: { initialValue: Value }) {
 }
 ```
 
-- With `hiddenBoundaries()`, pass `virtualized` for always-on windowing or set `threshold` to start at a minimum top-level block count.
+- With `EditorRoot()`, pass `virtualized` for always-on windowing or set `threshold` to start at a minimum top-level block count.
 - `estimatedBlockSize` is the initial height in CSS pixels for unmeasured blocks. It defaults to `32`.
 - `overscan` controls how many extra blocks to mount on each side of the viewport. It defaults to `2`.
 - For always-on windowing, you can also pass `features={[virtualized()]}` from `platejs/virtualized` without the prop. For a DOM mount, pass `mountEditor(host, editor, virtualized().mountOptions)`.
@@ -58,37 +59,28 @@ Unmounted content remains in the Plate value, history, and collaboration state. 
 
 ## 2D virtualized grids and tables
 
-Use `createGridWindowMap` and `useGridWindow` from `platejs/virtualized` to
+Use `useGridWindow` from `platejs/virtualized` to
 virtualize 2D table and sheet cells (`[rowStart..rowEnd] x [colStart..colEnd]`)
 across large row and column counts without mounting offscreen DOM cells.
 
 ```tsx
-import type * as React from 'react';
-import type { Editor, Path } from 'platejs';
 import { useGridWindow } from 'platejs/virtualized';
 
 export function useVirtualizedTable({
-  editor,
-  gridPath,
   scrollElement,
-  tableRef,
 }: {
-  editor: Editor;
-  gridPath: Path;
   scrollElement: HTMLElement | null;
-  tableRef: React.RefObject<HTMLTableElement | null>;
 }) {
   return useGridWindow({
-    colCount: 50,
+    cols: Array.from({ length: 50 }, (_, index) => ({ key: `col-${index}` })),
     defaultColWidth: 140,
     defaultRowHeight: 36,
-    editor,
-    gridPath,
     pinnedCols: 1,
     pinnedRows: 1,
-    rowCount: 50_000,
+    rows: Array.from({ length: 50_000 }, (_, index) => ({
+      key: `row-${index}`,
+    })),
     scrollElement,
-    tableRef,
   });
 }
 ```
@@ -116,8 +108,6 @@ export function useVirtualizedTable({
 - `printCellBudget` (default `5_000`) caps synchronous full-grid expansion on
   `beforeprint` and `matchMedia("print")`.
 
-For custom 1D sparse viewport surfaces outside `PlateView`, `platejs/react` also exports `createSparseHeightMapViewport` and `useSparseHeightMapViewport`.
-
 ## Accessibility and viewport-jump announcements
 
 - When `PlateView` uses `role="feed"` or `role="list"`, top-level blocks render inside neutral `<div role="article">` or `<div role="listitem">` wrappers (preserving native heading, table, and blockquote semantics) with 1-based `aria-posinset` and `aria-setsize`. Default `role="textbox"` editors mount top-level blocks directly as children of the editable root with zero row wrappers.
@@ -128,18 +118,8 @@ For custom 1D sparse viewport surfaces outside `PlateView`, `platejs/react` also
 
 ```tsx
 <PlateView
-  virtualized={{
-    announceViewportJump: ({
-      endIndex,
-      startIndex,
-      totalCount,
-    }: {
-      endIndex: number;
-      startIndex: number;
-      totalCount: number;
-    }) =>
-      `Showing blocks ${startIndex + 1} to ${endIndex + 1} of ${totalCount}`,
-    estimatedBlockSize: 32,
+  virtual={{
+    estimate: 32,
     overscan: 4,
   }}
 />
@@ -170,8 +150,8 @@ Large-scale Plate apps tune four independent axes instead of reaching for one kn
 | --- | --- | --- | --- |
 | **1. Surface / host** | `<EditorRoot><PlateView /></EditorRoot>` for a single full editor with toolbars/chrome | Bare `<Plate editor={editor}><PlateView /></Plate>` (100+ editor grids/feeds, skips `<EditorRoot>` overhead) or `mountEditor` (`platejs/dom`, zero React) | [Editor Configuration](/docs/editor#choosing-a-host-and-view-features), [DOM API](/docs/api/dom#framework-free-dom-mount) |
 | **2. Node rendering (`nodeView`)** | `nodeView({ type, spec })` for styled blocks | `nodeView({ type, component })` for blocks with hooks or interactive controls | [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier) |
-| **3. Large-doc DOM windowing** | `virtualized={false}` below 500 blocks | `features={[hiddenBoundaries()]}` + `virtualized={{ threshold: 500, estimatedBlockSize: 32, overscan: 4 }}` on bare `<PlateView>` (or `virtualized={{ threshold: 500 }}` on copied `<Editor>`) for 500+ block scrollable or paged docs; use `features={[virtualized()]}` for always-on windowing without a threshold | [Usage](#usage), [Pagination](/docs/pagination#scaling-long-paged-documents) |
-| **4. React subscriptions** | `useEditorSelector(fn, { dependsOn })` and `useElementSelected({ mode })` | Separate `usePluginStore` (`initialState`) from `useViewStore` (`initialViewState`) and `defineStateField` | [React Hooks](/docs/api/react-hooks) |
+| **3. Large-doc DOM windowing** | `virtualized={false}` below 500 blocks | `features={[EditorRoot()]}` + `virtualized={{ threshold: 500, estimatedBlockSize: 32, overscan: 4 }}` on bare `<PlateView>` (or `virtualized={{ threshold: 500 }}` on copied `<Editor>`) for 500+ block scrollable or paged docs; use `features={[virtualized()]}` for always-on windowing without a threshold | [Usage](#usage), [Pagination](/docs/pagination#scaling-long-paged-documents) |
+| **4. React subscriptions** | `useEditorSelector(fn, { dependsOn })` and `useNodeSelection({ mode })` | Separate `usePluginStore` (`initialState`) from `useViewStore` (`initialViewState`) and `pluginStoreFacet` | [React Hooks](/docs/api/react-hooks) |
 
 ## Multiple editors and benchmarks
 

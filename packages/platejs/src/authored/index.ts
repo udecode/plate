@@ -1,24 +1,52 @@
-export * from './api';
-export { setEditorViewComposing } from '../core/scope';
-export { createAuthoredCapability } from './capability/create-capability';
 export {
-  AUTHORED_CAPABILITY_ID,
-  AUTHORED_COLOR_COUNT,
-  type AuthoredApi,
-  type AuthoredOptions,
-  AuthoredPlaceError,
-  type AuthoredProposeOptions,
-  type AuthoredRewindResult,
-  type AuthoredState,
-  isAuthoredRefusal,
-  suggestionColorOf,
-} from './contracts';
-export { authored, AuthoredPlugin } from './plugin';
-export {
-  type AuthoredDocumentProjection,
-  type AuthoredFormatProjection,
-  type AuthoredProjectionDiagnostic,
+  authoredAccept,
+  authoredChange,
+  authoredChanges,
+  authoredOutcome,
+  authoredPropose,
+  type AuthoredQuery,
+  authoredRanges,
+  authoredReject,
+  authoredRevert,
+  authoredReviewOf,
+  type AuthoredTarget,
+  authoredWithdraw,
   projectAuthoredDocument,
-} from './projection';
-export * from './types';
-export { AuthoredCollabPlugin } from './collab';
+  type Proposed,
+  type ProposeOptions,
+} from './changes';
+export {
+  type AuthoredWidget,
+  authoredWidget,
+  suggestionAttributes,
+} from './draw';
+export { type AuthoredLedger, ledgerOf } from './ledger';
+export {
+  type AuthoredOptions,
+  AuthoredPlugin,
+  openAuthored,
+  saveAuthored,
+  type SavedAuthored,
+} from './plugin';
+export { authoredEditor, authoredSetView, authoredView } from './reading';
+export { rewriteContent } from './rewrite';
+export {
+  authoredComment,
+  authoredDeleteComment,
+  authoredEditComment,
+  authoredReply,
+  authoredResolve,
+  authoredThread,
+  authoredThreadRange,
+  authoredThreads,
+  type ThreadQuery,
+} from './threads';
+export type {
+  AuthoredChange,
+  AuthoredComment,
+  AuthoredPart,
+  AuthoredReviewState,
+  AuthoredThread,
+  AuthoredView,
+  AuthoredViewMode,
+} from './types';

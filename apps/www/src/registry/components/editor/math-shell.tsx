@@ -21,30 +21,26 @@ export const INLINE_KATEX_OPTIONS: KatexOptions = {
   displayMode: false,
 };
 
-export function EquationElementStatic(
-  props: EditorElementProps<typeof EquationPlugin>
-) {
+export function EquationElementStatic(props: EditorElementProps) {
   const { element } = props;
+  const latex = typeof element.latex === 'string' ? element.latex : '';
 
-  const html = katex.renderToString(element.latex, BLOCK_KATEX_OPTIONS);
+  const html = katex.renderToString(latex, BLOCK_KATEX_OPTIONS);
 
   return (
     <EditorElement
       className="my-1"
       {...props}
-      attributes={{
-        ...props.attributes,
-        'data-editor-html-equation': 'block',
-        'data-editor-html-equation-latex': element.latex,
-      }}
+      data-editor-html-equation="block"
+      data-editor-html-equation-latex={latex}
     >
       <div
         className={cn(
           'group flex select-none items-center justify-center rounded-sm hover:bg-editor-primary/10 data-[selected=true]:bg-editor-primary/10',
-          element.latex.length === 0 ? 'bg-muted p-3 pe-9' : 'px-2 py-1'
+          latex.length === 0 ? 'bg-muted p-3 pe-9' : 'px-2 py-1'
         )}
       >
-        {element.latex.length > 0 ? (
+        {latex.length > 0 ? (
           <span
             dir="ltr"
             // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] KaTeX generates this HTML with trust disabled from the adjacent equation source.
@@ -75,33 +71,30 @@ export function EquationElementStatic(
   );
 }
 
-export function InlineEquationElementStatic(
-  props: EditorElementProps<typeof InlineEquationPlugin>
-) {
-  const html = katex.renderToString(props.element.latex, INLINE_KATEX_OPTIONS);
+export function InlineEquationElementStatic(props: EditorElementProps) {
+  const latex =
+    typeof props.element.latex === 'string' ? props.element.latex : '';
+  const html = katex.renderToString(latex, INLINE_KATEX_OPTIONS);
 
   return (
     <EditorElement
       {...props}
       as="span"
-      attributes={{
-        ...props.attributes,
-        'data-editor-html-equation': '',
-        'data-editor-html-equation-latex': props.element.latex,
-      }}
+      data-editor-html-equation=""
+      data-editor-html-equation-latex={latex}
       className="inline-block rounded-sm select-none"
     >
       <span
         className={cn(
           'relative inline-block after:-top-0.5 after:-start-1 after:absolute after:inset-0 after:z-1 after:h-[calc(100%+4px)] after:w-[calc(100%+8px)] after:rounded-sm after:content-[""]',
           'h-6',
-          props.element.latex.length === 0 &&
+          latex.length === 0 &&
             'text-muted-foreground after:bg-muted-foreground/10'
         )}
       >
         <span
           className={cn(
-            props.element.latex.length === 0 && 'hidden',
+            latex.length === 0 && 'hidden',
             'font-mono leading-none'
           )}
           dir="ltr"

@@ -1,4 +1,4 @@
-import type { Descendant, ElementNode } from '../../core';
+import type { ElementNode, NodeJSON as Descendant } from '../../core';
 import { words } from '../../core/render-values';
 
 export type ResolvedListLevel = Readonly<{

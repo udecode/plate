@@ -7,23 +7,16 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
-import { type NodeKey, nodeKey, selectionGet } from '../../../core';
-import {
-  clipsCssAxes,
-  createViewportRect,
-  cutViewportRect,
-  getFlatTreeParentElement,
-  isCssContainingBlock,
-  isHTMLElementNode,
-  type ViewportRect,
-} from '../../../dom/geometry';
-import { subscribeEditableDomMutations } from '../../../dom/observer';
+import { blockOf, type NodeKey, rangeOf, selectionOf } from '../../../core';
 import type { PageLayoutSnapshot } from '../../../pagination';
 import { findPageRangeInBounds } from '../../../pagination/layout-adapter';
-import { createPortal } from '../../../react/portal';
-import { useEditableRef, useOptionalEditor } from '../../../react/primitives';
-import { createSharedPaginationResizeHandle } from './dom-helpers';
+import { useOptionalEditor } from '../../../react/context';
+import {
+  createSharedPaginationResizeHandle,
+  subscribeEditableDomMutations,
+} from './dom-helpers';
 import { usePageLayout, usePageOfBlock, useResolvedEditableRef } from './hooks';
+import { useEditableRef } from './pagination-layout.internal';
 import { PaginationContext } from './stores';
 import {
   GET_NULL,
@@ -32,7 +25,128 @@ import {
   type PageOverlayProps,
   useIsomorphicLayoutEffect,
   type UsePageBoxOptions,
+  type ViewportRect,
 } from './types';
+
+const ATTR_FILTER = ['class', 'data-editor-zoom', 'data-page-zoom', 'style'];
+
+const makePageBox = (
+  mode: 'paged' | 'pageless',
+  pageIndex: number,
+  pageRect: ViewportRect,
+  contentRect: ViewportRect,
+  clipRect: ViewportRect | null,
+  scaleX: number,
+  scaleY: number,
+  effectiveScale: number,
+  trapped: boolean
+): PageBox =>
+  Object.freeze({
+    clipRect,
+    contentRect,
+    effectiveScale,
+    margins: Object.freeze({
+      bottom: Math.max(0, pageRect.bottom - contentRect.bottom),
+      left: Math.max(0, contentRect.left - pageRect.left),
+      right: Math.max(0, pageRect.right - contentRect.right),
+      top: Math.max(0, contentRect.top - pageRect.top),
+    }),
+    mode,
+    pageIndex,
+    pageRect,
+    scaleX,
+    scaleY,
+    trapped,
+    visibleContentRect: intersectOpt(contentRect, clipRect),
+    visiblePageRect: intersectOpt(pageRect, clipRect),
+  });
+
+const createViewportRect = (
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+): ViewportRect => {
+  const width = Math.max(0, right - left);
+  const height = Math.max(0, bottom - top);
+  return {
+    bottom: top + height,
+    height,
+    left,
+    right: left + width,
+    top,
+    width,
+    x: left,
+    y: top,
+  };
+};
+
+function cutViewportRect(
+  rect: ViewportRect,
+  clip: ViewportRect
+): ViewportRect | null {
+  const left = Math.max(rect.left, clip.left);
+  const top = Math.max(rect.top, clip.top);
+  const right = Math.min(rect.right, clip.right);
+  const bottom = Math.min(rect.bottom, clip.bottom);
+  if (right <= left || bottom <= top) return null;
+  return createViewportRect(left, top, right, bottom);
+}
+
+const createReactPortal = (
+  children: ReactElement,
+  containerInfo: Element
+): ReactElement =>
+  ({
+    $$typeof: Symbol.for('react.portal'),
+    children,
+    containerInfo,
+    implementation: null,
+    key: null,
+  }) as unknown as ReactElement;
+
+const isHTMLElementNode = (
+  value: unknown,
+  win?: (Window & typeof globalThis) | null
+): value is HTMLElement =>
+  (win?.HTMLElement ? value instanceof win.HTMLElement : false) ||
+  (typeof HTMLElement !== 'undefined' && value instanceof HTMLElement);
+
+function getFlatTreeParentElement(el: Element): HTMLElement | null {
+  if (el.assignedSlot?.parentElement) return el.assignedSlot.parentElement;
+  if (el.parentElement) return el.parentElement;
+  const root = el.getRootNode();
+  return root && 'host' in root && isHTMLElementNode((root as ShadowRoot).host)
+    ? ((root as ShadowRoot).host as HTMLElement)
+    : null;
+}
+
+function isCssContainingBlock(style: CSSStyleDeclaration | undefined): boolean {
+  if (!style) return false;
+  return (
+    (style.transform !== '' && style.transform !== 'none') ||
+    (style.filter !== '' && style.filter !== 'none') ||
+    (style.perspective !== '' && style.perspective !== 'none') ||
+    style.contain.includes('layout') ||
+    style.contain.includes('paint')
+  );
+}
+
+function clipsCssAxes(
+  style: CSSStyleDeclaration | undefined,
+  _el?: HTMLElement
+): {
+  readonly x: boolean;
+  readonly y: boolean;
+} {
+  if (!style) return { x: false, y: false };
+  const clips = (v: string) =>
+    v === 'hidden' || v === 'clip' || v === 'scroll' || v === 'auto';
+  return {
+    x: clips(style.overflowX || style.overflow),
+    y: clips(style.overflowY || style.overflow),
+  };
+}
 
 type CachedClip = Readonly<{
   axes: Readonly<{ x: boolean; y: boolean }>;
@@ -174,16 +288,8 @@ function measureClipRect(cls: HostClass, doc: Document): ViewportRect | null {
       hasBounds = true;
     }
   }
-  if (
-    !hasBounds ||
-    !Number.isFinite(l) ||
-    !Number.isFinite(t) ||
-    !Number.isFinite(r) ||
-    !Number.isFinite(b)
-  ) {
-    return null;
-  }
-  return r - l <= 0 || b - t <= 0
+  if (!hasBounds || ![l, t, r, b].every(Number.isFinite)) return null;
+  return r <= l || b <= t
     ? createViewportRect(l, t, l, t)
     : createViewportRect(l, t, r, b);
 }
@@ -345,26 +451,17 @@ function computeSubBox(
       ct + page.contentRect.height * scaleY
     );
     return {
-      box: Object.freeze({
-        clipRect,
-        contentRect,
-        effectiveScale:
-          page.width > 0 ? normScale(pageRect.width / page.width) : scaleY,
-        margins: Object.freeze({
-          bottom: Math.max(0, pageRect.bottom - contentRect.bottom),
-          left: Math.max(0, contentRect.left - pageRect.left),
-          right: Math.max(0, pageRect.right - contentRect.right),
-          top: Math.max(0, contentRect.top - pageRect.top),
-        }),
-        mode: 'paged' as const,
-        pageIndex: chosen.idx,
+      box: makePageBox(
+        'paged',
+        chosen.idx,
         pageRect,
+        contentRect,
+        clipRect,
         scaleX,
         scaleY,
-        trapped,
-        visibleContentRect: intersectOpt(contentRect, clipRect),
-        visiblePageRect: intersectOpt(pageRect, clipRect),
-      }),
+        page.width > 0 ? normScale(pageRect.width / page.width) : scaleY,
+        trapped
+      ),
       pageSurface: chosen.ps,
     };
   }
@@ -403,25 +500,17 @@ function computeSubBox(
     Math.max(ct, pageRect.bottom - cls.pad.bottom * scaleY)
   );
   return {
-    box: Object.freeze({
-      clipRect,
-      contentRect,
-      effectiveScale: scaleX,
-      margins: Object.freeze({
-        bottom: Math.max(0, pageRect.bottom - contentRect.bottom),
-        left: Math.max(0, contentRect.left - pageRect.left),
-        right: Math.max(0, pageRect.right - contentRect.right),
-        top: Math.max(0, contentRect.top - pageRect.top),
-      }),
-      mode: 'pageless' as const,
-      pageIndex: 0,
+    box: makePageBox(
+      'pageless',
+      0,
       pageRect,
+      contentRect,
+      clipRect,
       scaleX,
       scaleY,
-      trapped,
-      visibleContentRect: intersectOpt(contentRect, clipRect),
-      visiblePageRect: intersectOpt(pageRect, clipRect),
-    }),
+      scaleX,
+      trapped
+    ),
     pageSurface: null,
   };
 }
@@ -473,18 +562,14 @@ function acquireStore(
           (r) =>
             r.type === 'attributes' &&
             r.target === editable &&
-            (r.attributeName === 'class' ||
-              r.attributeName === 'data-editor-zoom' ||
-              r.attributeName === 'data-page-zoom' ||
-              r.attributeName === 'style')
+            r.attributeName !== null &&
+            ATTR_FILTER.includes(r.attributeName)
         )
       ) {
         store.sync('mutation');
       }
     },
-    {
-      attributeFilter: ['class', 'data-editor-zoom', 'data-page-zoom', 'style'],
-    }
+    { attributeFilter: ATTR_FILTER }
   );
 
   const sync = (reason: string) => {
@@ -518,12 +603,7 @@ function acquireStore(
           observedSurfaces = store.classification.surfaces;
           for (const t of nextMut) {
             mutObs.observe(t, {
-              attributeFilter: [
-                'class',
-                'data-editor-zoom',
-                'data-page-zoom',
-                'style',
-              ],
+              attributeFilter: ATTR_FILTER,
               attributes: true,
             });
             observedMut.add(t);
@@ -624,20 +704,23 @@ function acquireStore(
       sync('scroll');
     }
   };
-  view?.addEventListener('resize', onResize, { passive: true });
-  view?.addEventListener('scroll', onScroll, { capture: true, passive: true });
-  shadowRoot?.addEventListener('scroll', onScroll, {
-    capture: true,
-    passive: true,
-  });
-  doc.addEventListener('transitionend', onTransition, {
-    capture: true,
-    passive: true,
-  });
-  doc.addEventListener('animationend', onTransition, {
-    capture: true,
-    passive: true,
-  });
+  const passive = { capture: true, passive: true } as const;
+  const toggleListeners = (bind: boolean) => {
+    if (bind) {
+      view?.addEventListener('resize', onResize, { passive: true });
+      view?.addEventListener('scroll', onScroll, passive);
+      shadowRoot?.addEventListener('scroll', onScroll, passive);
+      doc.addEventListener('transitionend', onTransition, passive);
+      doc.addEventListener('animationend', onTransition, passive);
+    } else {
+      view?.removeEventListener('resize', onResize);
+      view?.removeEventListener('scroll', onScroll, true);
+      shadowRoot?.removeEventListener('scroll', onScroll, true);
+      doc.removeEventListener('transitionend', onTransition, true);
+      doc.removeEventListener('animationend', onTransition, true);
+    }
+  };
+  toggleListeners(true);
 
   store.cleanup = () => {
     resizeHandle.disconnect();
@@ -645,11 +728,7 @@ function acquireStore(
     mutObs?.disconnect();
     observedMut.clear();
     stopEditableWatch();
-    view?.removeEventListener('resize', onResize);
-    view?.removeEventListener('scroll', onScroll, true);
-    shadowRoot?.removeEventListener('scroll', onScroll, true);
-    doc.removeEventListener('transitionend', onTransition, true);
-    doc.removeEventListener('animationend', onTransition, true);
+    toggleListeners(false);
   };
 
   HOST_STORES.set(editable, store);
@@ -669,21 +748,15 @@ export function usePageBox(options?: UsePageBoxOptions): PageBox | null {
 
   const subscribeActive = useCallback(
     (onChange: () => void) =>
-      trackActive && editor
-        ? editor.subscribe((c) => {
-            if (c.selectionChanged || c.docChanged || c.sessionSwapped) {
-              onChange();
-            }
-          })
-        : NOOP,
+      trackActive && editor ? editor.subscribe(() => onChange()) : NOOP,
     [editor, trackActive]
   );
   const getActiveKey = useCallback((): NodeKey | null => {
     if (!trackActive || !editor) return null;
-    const sel = selectionGet(editor);
-    const idx =
-      sel?.kind === 'node' ? sel.paths[0]?.[0] : sel?.focus?.path?.[0];
-    return typeof idx === 'number' ? (nodeKey(editor, [idx]) ?? null) : null;
+    const sel = selectionOf(editor);
+    if (sel?.kind === 'node') return sel.keys[0] ?? null;
+    const range = rangeOf(sel);
+    return range ? (blockOf(editor, range.focus)?.key ?? null) : null;
   }, [editor, trackActive]);
   const activeKey = useSyncExternalStore(
     subscribeActive,
@@ -779,17 +852,7 @@ export function usePageBox(options?: UsePageBoxOptions): PageBox | null {
 
     prev?.cleanup?.();
     if (!enabled || !editable) {
-      bindRef.current = {
-        cleanup: null,
-        editable: null,
-        enabled,
-        fallbackIdx,
-        isConnected: false,
-        layout,
-        store: null,
-        sub: null,
-        targetIdx,
-      };
+      bindRef.current = null;
       emit(null);
       return;
     }
@@ -895,5 +958,5 @@ export function PageOverlay({
     },
     content
   );
-  return target ? createPortal(overlay, target) : overlay;
+  return target ? createReactPortal(overlay, target) : overlay;
 }

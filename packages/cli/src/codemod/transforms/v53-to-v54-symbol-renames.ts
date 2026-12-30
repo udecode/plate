@@ -24,7 +24,7 @@ const CORE_HEADLESS_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   TDescendant: {
     isTypeOnly: true,
     targetModule: 'platejs',
-    targetName: 'Descendant',
+    targetName: 'NodeJSON',
   },
   TElement: {
     isTypeOnly: true,
@@ -34,7 +34,7 @@ const CORE_HEADLESS_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   TRange: {
     isTypeOnly: true,
     targetModule: 'platejs',
-    targetName: 'Range',
+    targetName: 'Span',
   },
   TText: {
     isTypeOnly: true,
@@ -58,19 +58,15 @@ const CORE_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   CreatePlateEditorOptions: {
     isTypeOnly: true,
     targetModule: 'platejs/react',
-    targetName: 'CreateEditorOptions',
+    targetName: 'EditorOptions',
   },
   createPlatePlugin: {
-    targetModule: 'platejs/react',
+    targetModule: 'platejs',
     targetName: 'definePlugin',
   },
   isDefined: {
     targetModule: 'platejs',
     targetName: 'isDefined',
-  },
-  PlateContainer: {
-    targetModule: 'platejs/react',
-    targetName: 'EditorContainer',
   },
   PlateContent: { targetModule: 'platejs/react', targetName: 'PlateView' },
   PlateContentProps: {
@@ -92,18 +88,6 @@ const CORE_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
     isTypeOnly: true,
     targetModule: 'platejs/react',
     targetName: 'EditorElementProps',
-  },
-  PlateLeaf: { targetModule: 'platejs/react', targetName: 'EditorLeaf' },
-  PlateLeafProps: {
-    isTypeOnly: true,
-    targetModule: 'platejs/react',
-    targetName: 'EditorLeafProps',
-  },
-  PlateText: { targetModule: 'platejs/react', targetName: 'EditorText' },
-  PlateTextProps: {
-    isTypeOnly: true,
-    targetModule: 'platejs/react',
-    targetName: 'EditorTextProps',
   },
   useEditorRef: { targetModule: 'platejs/react', targetName: 'useEditor' },
   useEditorState: {
@@ -128,7 +112,7 @@ const CORE_REACT_RENAMES: Readonly<Record<string, V53SymbolRenameRule>> = {
   },
   useSelected: {
     targetModule: 'platejs/react',
-    targetName: 'useElementSelected',
+    targetName: 'useSelected',
   },
 };
 
@@ -291,12 +275,12 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   },
   '@platejs/basic-nodes/react#SubscriptPlugin': {
     diagnostic: SCRIPT_DIAGNOSTIC,
-    targetModule: 'platejs/react',
+    targetModule: 'platejs',
     targetName: 'ScriptPlugin',
   },
   '@platejs/basic-nodes/react#SuperscriptPlugin': {
     diagnostic: SCRIPT_DIAGNOSTIC,
-    targetModule: 'platejs/react',
+    targetModule: 'platejs',
     targetName: 'ScriptPlugin',
   },
   '@platejs/comment#BaseCommentPlugin': {
@@ -340,13 +324,13 @@ export const V53_TO_V54_SYMBOL_RENAMES: Readonly<
   'platejs/markdown#deserializeMd': {
     diagnostic: {
       code: 'v53-markdown-deserialize',
-      hint: 'v54 markdownDeserialize(editor, markdown) returns Descendant[]; use markdownParse(editor, markdown) for { ok, document, diagnostics } or detached parseMarkdown(markdown, { plugins }).',
+      hint: 'v54 parseMarkdown(markdown, { plugins }) returns MarkdownDocumentParseResult ({ ok, document, diagnostics }).',
       kind: 'warning',
       message:
-        'Renamed deserializeMd to markdownDeserialize from platejs/markdown; check v54 arguments and return shape.',
+        'Renamed deserializeMd to parseMarkdown from platejs/markdown; check v54 arguments and return shape.',
     },
     targetModule: 'platejs/markdown',
-    targetName: 'markdownDeserialize',
+    targetName: 'parseMarkdown',
   },
   'platejs/markdown#serializeMd': {
     diagnostic: {

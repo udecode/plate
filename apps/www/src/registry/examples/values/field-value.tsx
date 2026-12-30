@@ -3,9 +3,9 @@
 import { jsx } from 'platejs/test';
 import {
   createEditor,
-  type EditorDocumentValue,
-  type Value,
-  valueGet,
+  type DocumentJSON,
+  type NodeJSON,
+  valueOf,
 } from 'platejs';
 import {
   applyFieldValues,
@@ -45,7 +45,7 @@ export const field = (
   ...settings,
 });
 
-export const fieldValue: Value = (
+export const fieldValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>Lease</hheading>
     <hp>
@@ -211,7 +211,7 @@ export type FieldLease = Readonly<{
   sample: Readonly<Record<string, FieldValue>>;
   separator: string;
   tenant: string;
-  value: Value;
+  value: readonly NodeJSON[];
 }>;
 
 export const fieldLease: FieldLease = {
@@ -248,7 +248,7 @@ export const fieldLease: FieldLease = {
 
 // The lease's server side: it stores the answer-free template and the
 // submissions it accepted, and replays them with `applyFieldValues`.
-const headless = (document: EditorDocumentValue) =>
+const headless = (document: DocumentJSON) =>
   createEditor({
     initialValue: document,
     plugins: [
@@ -261,10 +261,10 @@ const headless = (document: EditorDocumentValue) =>
     ],
   });
 
-export const documentFields = (document: EditorDocumentValue) =>
+export const documentFields = (document: DocumentJSON) =>
   fieldList(headless(document));
 
-const withoutAnswers = (document: EditorDocumentValue) => {
+const withoutAnswers = (document: DocumentJSON) => {
   const author = headless(document);
 
   author.update((tx) => {
@@ -273,7 +273,7 @@ const withoutAnswers = (document: EditorDocumentValue) => {
     }
   });
 
-  return valueGet(author);
+  return valueOf(author);
 };
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -340,14 +340,14 @@ const sameSubmission = (left: FieldSubmission, right: FieldSubmission) => {
 
 export type Accepted = Readonly<{
   submissions: readonly FieldSubmission[];
-  template: EditorDocumentValue | null;
+  template: DocumentJSON | null;
 }>;
 
 // Like a server, keep the accepted submissions before the first one that this
 // role replaces or whose answers changed since, and none once the template changes.
 const acceptedPrefix = (
   accepted: Accepted,
-  template: EditorDocumentValue,
+  template: DocumentJSON,
   role: string,
   answers: (role: string) => FieldSubmission
 ) => {
@@ -366,7 +366,7 @@ const acceptedPrefix = (
 /** Replays the still-valid accepted submissions plus this role's answers. */
 export const submitLease = (
   accepted: Accepted,
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   role: string,
   answers: (role: string) => FieldSubmission
 ) => {
@@ -383,10 +383,7 @@ export const submitLease = (
 };
 
 /** Locks the app's sample data and pre-fills the tenant's sample answers. */
-export const prefillLease = (
-  document: EditorDocumentValue,
-  lease: FieldLease
-) => {
+export const prefillLease = (document: DocumentJSON, lease: FieldLease) => {
   const template = withoutAnswers(document);
   const app = fieldSubmission(template, lease.app, lease.sample);
 
@@ -417,7 +414,7 @@ export const submittedMessage = (
 
 export const refusalMessages = (
   refusals: readonly FieldRefusal[],
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   lease: FieldLease
 ) => {
   const labels = new Map(

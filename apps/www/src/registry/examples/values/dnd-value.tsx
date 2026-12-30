@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const dndValue: Value = (
+export const dndValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>Drag and Drop</hheading>
     <hp>Reorganize a document by dragging its blocks.</hp>

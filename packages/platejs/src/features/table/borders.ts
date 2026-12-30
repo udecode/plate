@@ -1,226 +1,174 @@
 import {
   type Editor,
-  isElementNode,
-  nodeGet,
-  type Path,
-  type Selection,
-  selectionGet,
+  type NodeKey,
+  setProps,
+  type Span,
+  type Transaction,
 } from '../../core';
-import { isCellBorderEdgeVisible, readTableCellInfo } from './queries-cell';
-import { readTableSelectionInfo } from './queries-selection';
-import { getColSpan, getRowSpan, isTableRowNode, TableMap } from './table-map';
+import { openTableGrid } from './grid';
+import { computeTableLockState, tableSelectionAt } from './queries';
 import type {
   BorderDirection,
+  BorderOptions,
   TableBorderState,
   TableBorderStates,
-  TableBorderTarget,
+  TableCellBorder,
   TableCellElement,
-  TableElement,
+  TableResolvedCellBorder,
+  TableResolvedCellBorders,
 } from './types';
 
-function summarizeBorderVisibility(
-  values: readonly boolean[]
-): TableBorderState {
-  if (!values.length) return false;
-  if (values.every(Boolean)) return true;
-  return values.every((v) => !v) ? false : 'mixed';
-}
+const DEFAULT_BORDER: TableResolvedCellBorder = Object.freeze({
+  color: 'currentColor',
+  style: 'solid',
+  width: 1,
+});
 
-export interface BorderTargetScope {
-  readonly bounds: Readonly<{
-    maxCol: number;
-    maxRow: number;
-    minCol: number;
-    minRow: number;
-  }>;
-  readonly cells: ReadonlyArray<
-    Readonly<{
-      cell: TableCellElement;
-      col: number;
-      colSpan: number;
-      path: Path;
-      row: number;
-      rowSpan: number;
-    }>
-  >;
-  readonly root?: string;
-  readonly table: TableElement;
-  readonly tablePath: Path;
-}
+const resolveSide = (
+  side: TableCellBorder | undefined
+): TableResolvedCellBorder => ({
+  color: side?.color ?? DEFAULT_BORDER.color,
+  style: side?.style ?? DEFAULT_BORDER.style,
+  width: side?.width ?? DEFAULT_BORDER.width,
+});
 
-export function resolveBorderTargetScope(
-  editor: Editor,
-  at?: unknown,
-  selection: Selection | null = selectionGet(editor)
-): BorderTargetScope | null {
-  if (Array.isArray(at)) {
-    const root =
-      selection && 'root' in selection
-        ? (selection.root ?? undefined)
-        : undefined;
-    const row = nodeGet(editor, at, root);
-    if (isTableRowNode(row)) {
-      return resolveBorderTargetScope(editor, undefined, {
-        kind: 'node',
-        paths: row.children.map((_, i) => [...at, i]),
-        root,
-      });
-    }
-  }
-  const tableSel =
-    at === undefined ? readTableSelectionInfo(editor, selection) : null;
-  if (tableSel?.cells.length) {
-    const [table, tablePath] = tableSel.table;
-    const map = TableMap.get(table);
-    return {
-      bounds: tableSel.bounds,
-      cells: tableSel.cells.map(([cell, cellPath]) => {
-        const physRow = cellPath[tablePath.length] ?? 0;
-        const physCol = cellPath[tablePath.length + 1] ?? 0;
-        const ord = map.ordinalAtPhysical(physRow, physCol);
-        return {
-          cell,
-          col: ord >= 0 ? map.cellCols[ord] : physCol,
-          colSpan: getColSpan(cell),
-          path: cellPath,
-          row: ord >= 0 ? map.cellRows[ord] : physRow,
-          rowSpan: getRowSpan(cell),
-        };
-      }),
-      ...(tableSel.root ? { root: tableSel.root } : {}),
-      table,
-      tablePath,
-    };
-  }
-  const cellInfo = readTableCellInfo(editor, at);
-  const cellPath = cellInfo?.entry[1];
-  if (!cellInfo || !cellPath || cellPath.length < 3) return null;
-  const tablePath = cellPath.slice(0, -2);
-  const tableNode = nodeGet(editor, tablePath, cellInfo.root);
-  if (!isElementNode(tableNode)) return null;
-  const entry = {
-    cell: cellInfo.entry[0],
-    col: cellInfo.col,
-    colSpan: cellInfo.colSpan,
-    path: cellPath,
-    row: cellInfo.row,
-    rowSpan: cellInfo.rowSpan,
-  };
+export function resolveCellBorders(
+  cell: TableCellElement,
+  row: number,
+  col: number
+): TableResolvedCellBorders {
+  const b = cell.borders;
   return {
-    bounds: {
-      maxCol: entry.col + entry.colSpan - 1,
-      maxRow: entry.row + entry.rowSpan - 1,
-      minCol: entry.col,
-      minRow: entry.row,
-    },
-    cells: [entry],
-    ...(cellInfo.root ? { root: cellInfo.root } : {}),
-    table: tableNode as TableElement,
-    tablePath,
+    bottom: resolveSide(b?.bottom),
+    ...(col === 0 || b?.left ? { left: resolveSide(b?.left) } : {}),
+    right: resolveSide(b?.right),
+    ...(row === 0 || b?.top ? { top: resolveSide(b?.top) } : {}),
   };
 }
 
-export type PhysicalBorderTarget = Readonly<{
-  cell: TableCellElement;
-  direction: BorderDirection;
-  path: Path;
-}>;
-
-export function eachPhysicalBorderTarget(
-  scope: BorderTargetScope,
-  target: TableBorderTarget,
-  visit: (physical: PhysicalBorderTarget) => void
-): void {
-  const { bounds, table, tablePath } = scope;
-  const map = TableMap.get(table);
-  const emitAdjacent = (
-    item: BorderTargetScope['cells'][number],
-    dir: BorderDirection
-  ) => {
-    const isTop = dir === 'top' && item.row > 0;
-    const isLeft = dir === 'left' && item.col > 0;
-    if (!isTop && !isLeft) {
-      visit({ cell: item.cell, direction: dir, path: item.path });
-      return;
-    }
-    const start = isTop ? item.col : item.row;
-    const end = start + (isTop ? item.colSpan : item.rowSpan);
-    const seen = new Set<number>();
-    let matched = false;
-    for (let i = start; i < end; i += 1) {
-      const ord = isTop
-        ? map.ordinalAt(item.row - 1, i)
-        : map.ordinalAt(i, item.col - 1);
-      if (ord < 0 || seen.has(ord)) continue;
-      seen.add(ord);
-      const targetCell = map.cellNode(table, ord);
-      if (targetCell) {
-        matched = true;
-        visit({
-          cell: targetCell as TableCellElement,
-          direction: isTop ? 'bottom' : 'right',
-          path: [...tablePath, map.cellRows[ord], map.cellPhysCols[ord]],
-        });
-      }
-    }
-    if (!matched) visit({ cell: item.cell, direction: dir, path: item.path });
-  };
-
-  for (const item of scope.cells) {
-    if (target === 'all') {
-      for (const dir of ['top', 'right', 'bottom', 'left'] as const) {
-        emitAdjacent(item, dir);
-      }
-      continue;
-    }
-    if (
-      (target === 'top' || target === 'outer') &&
-      item.row === bounds.minRow
-    ) {
-      emitAdjacent(item, 'top');
-    }
-    if (
-      (target === 'right' || target === 'outer') &&
-      item.col + item.colSpan - 1 === bounds.maxCol
-    ) {
-      emitAdjacent(item, 'right');
-    }
-    if (
-      (target === 'bottom' || target === 'outer') &&
-      item.row + item.rowSpan - 1 === bounds.maxRow
-    ) {
-      emitAdjacent(item, 'bottom');
-    }
-    if (
-      (target === 'left' || target === 'outer') &&
-      item.col === bounds.minCol
-    ) {
-      emitAdjacent(item, 'left');
-    }
-  }
-}
+const isBorderVisible = (side: TableCellBorder | undefined): boolean =>
+  side ? (side.width ?? 1) > 0 && side.style !== 'none' : true;
 
 export function readTableBorderStates(
   editor: Editor,
-  at?: unknown
+  at?: NodeKey | Span
 ): TableBorderStates | null {
-  const scope = resolveBorderTargetScope(editor, at);
-  if (!scope) return null;
-  const style = scope.table.borderStyle;
-  const collect = (target: TableBorderTarget): boolean[] => {
-    const out: boolean[] = [];
-    eachPhysicalBorderTarget(scope, target, (p) =>
-      out.push(isCellBorderEdgeVisible(p.cell, p.direction, style))
-    );
-    return out;
+  const sel = tableSelectionAt(editor, at);
+  if (!sel || sel.cells.length === 0) return null;
+  const check = (dir: BorderDirection): TableBorderState => {
+    let on = 0;
+    let off = 0;
+    for (const [cell] of sel.cells) {
+      if (isBorderVisible(cell.borders?.[dir])) on += 1;
+      else off += 1;
+    }
+    if (on > 0 && off > 0) return 'mixed';
+    return on > 0;
   };
-  const all = collect('all');
+  const top = check('top');
+  const bottom = check('bottom');
+  const left = check('left');
+  const right = check('right');
+  const allOn =
+    top === true && bottom === true && left === true && right === true;
+  const allOff =
+    top === false && bottom === false && left === false && right === false;
   return {
-    bottom: summarizeBorderVisibility(collect('bottom')),
-    left: summarizeBorderVisibility(collect('left')),
-    none: all.length > 0 && all.every((v) => !v),
-    outer: summarizeBorderVisibility(collect('outer')),
-    right: summarizeBorderVisibility(collect('right')),
-    top: summarizeBorderVisibility(collect('top')),
+    bottom,
+    left,
+    none: allOff ? true : allOn ? false : 'mixed',
+    outer: allOn ? true : allOff ? false : 'mixed',
+    right,
+    top,
   };
+}
+
+export function writeBordersTx(
+  tx: Transaction,
+  editor: Editor,
+  options: BorderOptions
+): boolean {
+  const sel = tableSelectionAt(editor, options.at);
+  if (!sel || sel.cells.length === 0) return false;
+  const locks = computeTableLockState(editor, { at: options.at });
+  const borderLocked =
+    options.border === 'top'
+      ? locks.borderTopLocked
+      : options.border === 'bottom'
+        ? locks.borderBottomLocked
+        : options.border === 'left'
+          ? locks.borderLeftLocked
+          : options.border === 'right'
+            ? locks.borderRightLocked
+            : options.border === 'outer'
+              ? locks.borderOuterLocked
+              : locks.borderNoneLocked;
+  if (borderLocked) tx.refuse('locked');
+  const grid = openTableGrid(tx, sel.tableKey);
+  if (!grid) return false;
+
+  const { bounds } = sel;
+  for (const [cell, cellKey] of sel.cells) {
+    const next: Record<string, TableCellBorder> = { ...cell.borders };
+    if (options.border === 'all') {
+      next.top = options.value;
+      next.bottom = options.value;
+      next.left = options.value;
+      next.right = options.value;
+    } else if (options.border === 'outer') {
+      let row = bounds.minRow;
+      let col = bounds.minCol;
+      let rowSpan = 1;
+      let colSpan = 1;
+      let found = false;
+      for (let r = bounds.minRow; r <= bounds.maxRow && !found; r += 1) {
+        for (let c = bounds.minCol; c <= bounds.maxCol; c += 1) {
+          const slot = grid.cell(r, c);
+          if (slot?.key === cellKey) {
+            ({ row, column: col, rowSpan, colSpan } = slot);
+            found = true;
+            break;
+          }
+        }
+      }
+      if (row === bounds.minRow) next.top = options.value;
+      if (row + rowSpan - 1 === bounds.maxRow) next.bottom = options.value;
+      if (col === bounds.minCol) next.left = options.value;
+      if (col + colSpan - 1 === bounds.maxCol) next.right = options.value;
+    } else {
+      next[options.border] = options.value;
+    }
+    setProps(tx, cellKey, { borders: next });
+  }
+  return true;
+}
+
+export function toggleBordersTx(
+  tx: Transaction,
+  editor: Editor,
+  options: Readonly<{
+    at?: NodeKey | Span;
+    border: BorderDirection | 'none' | 'outer';
+  }>
+): boolean {
+  const states = readTableBorderStates(editor, options.at);
+  if (!states) return false;
+  if (options.border === 'none') {
+    const off: TableCellBorder = { style: 'none', width: 0 };
+    return writeBordersTx(tx, editor, {
+      at: options.at,
+      border: 'all',
+      value: states.none === true ? { style: 'solid', width: 1 } : off,
+    });
+  }
+  const current = states[options.border];
+  const nextVal: TableCellBorder =
+    current === true
+      ? { style: 'none', width: 0 }
+      : { style: 'solid', width: 1 };
+  return writeBordersTx(tx, editor, {
+    at: options.at,
+    border: options.border,
+    value: nextVal,
+  });
 }

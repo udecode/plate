@@ -1,22 +1,26 @@
 import {
-  type CodecEntry,
   definePlugin,
-  type Descendant,
-  type DocumentValue,
+  type DocumentJSON,
+  domElementSpecFacet,
+  draw,
   type Editor,
   type ElementNode,
-  getNodeAtDoc,
+  ends,
   htmlRule,
   isElementNode,
   isTextNode,
+  type NodeJSON,
   nodeSchema,
-  nodesInsert,
-  type Path,
   plainTextRule,
   type PluginHandle,
   pluginStoreFacet,
+  type Point,
+  point,
   provide,
-  textInsert,
+  rangeOf,
+  replace,
+  select,
+  type Span,
   type Transaction,
 } from '../../core';
 
@@ -72,24 +76,28 @@ export type ReferenceInsertInput = Readonly<{
 export interface ReferenceElement extends ElementNode {
   readonly alias?: string;
   readonly blockId?: string;
+  readonly bold?: boolean;
   readonly embed?: boolean;
   readonly heading?: string;
+  readonly italic?: boolean;
   readonly label?: string;
   readonly quote?: string;
   readonly ref: string;
   readonly revision?: string;
   readonly root?: string;
+  readonly strikethrough?: boolean;
   readonly type: 'reference';
+  readonly underline?: boolean;
 }
 
-/** Extracted document reference record paired with its source path and root. */
+/** Extracted document reference record paired with its source index path and root. */
 export type ExtractedDocumentReference = Readonly<{
   alias?: string;
   blockId?: string;
   embed?: boolean;
   heading?: string;
   label?: string;
-  path: Path;
+  path: readonly number[];
   quote?: string;
   ref: string;
   revision?: string;
@@ -107,7 +115,7 @@ export type ExtractDocumentReferencesOptions = Readonly<{
 
 /** Target document snapshot or live text evaluated for reference drift. */
 export type ReferenceDriftTarget = Readonly<{
-  document?: DocumentValue;
+  document?: DocumentJSON;
   inlineTypes?: Iterable<string>;
   liveText?: string;
   partialVisibility?: boolean;
@@ -155,7 +163,7 @@ function hasAuthoredDeleteMark(node: unknown): boolean {
 
 /** Walks a document or node list and extracts all reference elements. */
 export function extractDocumentReferences(
-  source: DocumentValue | readonly Descendant[],
+  source: DocumentJSON | readonly NodeJSON[],
   options?: ExtractDocumentReferencesOptions
 ): readonly ExtractedDocumentReference[] {
   const refType = options?.type ?? 'reference';
@@ -164,9 +172,9 @@ export function extractDocumentReferences(
   const out: ExtractedDocumentReference[] = [];
 
   const walk = (
-    list: readonly Descendant[],
+    list: readonly NodeJSON[],
     sourceRoot: string,
-    prefix: Path,
+    prefix: readonly number[],
     enclosingBlockId: string | undefined
   ) => {
     for (let i = 0; i < list.length; i += 1) {
@@ -215,7 +223,7 @@ export function extractDocumentReferences(
   if (Array.isArray(source)) {
     walk(source, MAIN_ROOT_KEY, [], undefined);
   } else {
-    const doc = source as DocumentValue;
+    const doc = source as DocumentJSON;
     walk(doc.children, MAIN_ROOT_KEY, [], undefined);
     if (doc.roots) {
       for (const [rootKey, rootNodes] of Object.entries(doc.roots)) {
@@ -225,15 +233,14 @@ export function extractDocumentReferences(
       }
     }
   }
-
   return out;
 }
 
 function findElementByIdAcrossRoots(
-  document: DocumentValue,
+  document: DocumentJSON,
   blockId: string
 ): ElementNode | null {
-  const search = (nodes: readonly Descendant[]): ElementNode | null => {
+  const search = (nodes: readonly NodeJSON[]): ElementNode | null => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
       if (hasAuthoredDeleteMark(node)) continue;
@@ -256,7 +263,7 @@ function findElementByIdAcrossRoots(
 }
 
 function extractReferencePlainText(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   inlineTypes: ReadonlySet<string>,
   seen: WeakSet<object> = new WeakSet<object>()
 ): string {
@@ -290,13 +297,13 @@ function extractReferencePlainText(
 }
 
 function findUniqueQuoteBlockId(
-  document: DocumentValue,
+  document: DocumentJSON,
   normalizedQuote: string,
   inlineTypes: ReadonlySet<string>
 ): string | undefined {
   if (normalizedQuote.length === 0) return undefined;
   const matchedBlockIds = new Set<string>();
-  const scan = (nodes: readonly Descendant[]): boolean => {
+  const scan = (nodes: readonly NodeJSON[]): boolean => {
     let anyChildMatched = false;
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
@@ -347,12 +354,8 @@ export function evaluateReferenceDrift(
   if (pinnedRevision === undefined && pinnedQuote === undefined) {
     return { status: 'unpinned' };
   }
-  if (target === null) {
-    return { status: 'unavailable' };
-  }
-  if (target.partialVisibility === true) {
-    return { status: 'unverifiable' };
-  }
+  if (target === null) return { status: 'unavailable' };
+  if (target.partialVisibility === true) return { status: 'unverifiable' };
 
   const inlineTypes = buildInlineTypeSet(target.inlineTypes);
   const currentRevision = readOptionalValidString(target.revision);
@@ -435,9 +438,7 @@ export function evaluateReferenceDrift(
   }
 
   if (pinnedRevision !== undefined) {
-    if (currentRevision === undefined) {
-      return { status: 'unverifiable' };
-    }
+    if (currentRevision === undefined) return { status: 'unverifiable' };
     if (pinnedRevision !== currentRevision) {
       return {
         currentRevision,
@@ -460,11 +461,8 @@ export function evaluateReferenceDrift(
 /** Configuration options for the inline document reference plugin. */
 export interface ReferencePluginOptions {
   readonly component?: unknown;
-  readonly initialState?: Partial<ReferencePluginState>;
   readonly [key: string]: unknown;
 }
-
-const defaultReferenceOptions: ReferencePluginOptions = {};
 
 function serializeReferenceHtmlAttributes(
   node: ReferenceElement
@@ -490,14 +488,25 @@ const insertReferenceInTx = (
   tx: Transaction,
   type: ReferenceElement['type'],
   input: ReferenceInsertInput,
-  options?: Readonly<Record<string, unknown>>
+  options?: Readonly<{
+    at?: Point | Span;
+    select?: boolean;
+    trailingSpace?: boolean;
+  }>
 ): boolean => {
   if (!isValidReferenceString(input.ref)) {
     throw new TypeError(
       'Reference ref must be a non-empty string without NUL bytes.'
     );
   }
-  const { trailingSpace, ...insertOptions } = options ?? {};
+  const target =
+    options?.at !== undefined
+      ? 'pos' in options.at
+        ? { anchor: options.at, focus: options.at }
+        : options.at
+      : rangeOf(tx.state.selection);
+  if (!target) return false;
+  const { from, to, root } = ends(target);
   const normalizedQuote =
     input.quote === undefined
       ? undefined
@@ -507,7 +516,7 @@ const insertReferenceInTx = (
     ...(isValidReferenceString(input.blockId)
       ? { blockId: input.blockId }
       : {}),
-    children: [{ text: '' }],
+    children: [],
     ...(input.embed ? { embed: true } : {}),
     ...(isValidReferenceString(input.heading)
       ? { heading: input.heading }
@@ -523,151 +532,161 @@ const insertReferenceInTx = (
     ...(isValidReferenceString(input.root) ? { root: input.root } : {}),
     type,
   };
-  nodesInsert(tx, reference, insertOptions);
-  if (
-    trailingSpace &&
-    insertOptions.at === undefined &&
-    insertOptions.select !== false
-  ) {
-    const caret = tx.selection();
-    if (caret?.kind === 'text') {
-      const { offset, path } = caret.focus;
-      const parent = getNodeAtDoc(tx.getValue(), path.slice(0, -1), caret.root);
-      if (isElementNode(parent)) {
-        const node = parent.children[path.at(-1) ?? -1];
-        const nextChar = isTextNode(node) ? node.text[offset] : undefined;
-        if (nextChar === ' ') {
-          const nextPt = {
-            offset: offset + 1,
-            path,
-            ...(caret.root !== undefined ? { root: caret.root } : {}),
-          };
-          tx.setSelection({
-            anchor: nextPt,
-            focus: nextPt,
-            kind: 'text',
-            ...(caret.root !== undefined ? { root: caret.root } : {}),
-          });
-        } else {
-          textInsert(tx, ' ');
-        }
-      }
-    }
+  const nodes: NodeJSON[] = options?.trailingSpace
+    ? [reference, { text: ' ' }]
+    : [reference];
+  replace(tx, from, to, root, nodes);
+  if (options?.select !== false) {
+    select(tx, point(from + (options?.trailingSpace ? 2 : 1), root));
   }
   return true;
 };
 
-const referencePlainTextCodec: CodecEntry = {
-  encode: (context: unknown) => {
-    if (
-      !context ||
-      typeof context !== 'object' ||
-      !('node' in context) ||
-      !isElementNode((context as { node?: unknown }).node)
-    ) {
-      return undefined;
-    }
-    const { alias, label, ref } = (context as { node: ReferenceElement }).node;
-    return alias ?? label ?? ref;
-  },
-};
-
-const referenceHtmlCodec: CodecEntry = {
-  decode: ({
-    element,
-    preserve,
-  }: Readonly<{
-    element: Readonly<{ getAttribute: (name: string) => string | null }>;
-    preserve?: (...attrs: string[]) => void;
-  }>) => {
-    const ref = element.getAttribute('data-editor-html-reference-ref');
-    if (!isValidReferenceString(ref)) return undefined;
-
-    const blockId = element.getAttribute('data-editor-html-reference-block-id');
-    const embedAttr = element.getAttribute('data-editor-html-reference-embed');
-    const heading = element.getAttribute('data-editor-html-reference-heading');
-    const root = element.getAttribute('data-editor-html-reference-root');
-    const label = element.getAttribute('data-editor-html-reference-label');
-    const alias = element.getAttribute('data-editor-html-reference-alias');
-    const revision = element.getAttribute(
-      'data-editor-html-reference-revision'
-    );
-    const rawQuote = element.getAttribute('data-editor-html-reference-quote');
-    const quote = rawQuote === null ? null : normalizeReferenceQuote(rawQuote);
-
-    preserve?.(
-      'data-editor-html-reference',
-      'data-editor-html-reference-alias',
-      'data-editor-html-reference-block-id',
-      'data-editor-html-reference-embed',
-      'data-editor-html-reference-heading',
-      'data-editor-html-reference-label',
-      'data-editor-html-reference-quote',
-      'data-editor-html-reference-ref',
-      'data-editor-html-reference-revision',
-      'data-editor-html-reference-root'
-    );
-
-    return {
-      ...(isValidReferenceString(alias) ? { alias } : {}),
-      ...(isValidReferenceString(blockId) ? { blockId } : {}),
-      children: [{ text: '' }],
-      ...(embedAttr === 'true' || embedAttr === '1' ? { embed: true } : {}),
-      ...(isValidReferenceString(heading) ? { heading } : {}),
-      ...(isValidReferenceString(label) ? { label } : {}),
-      ...(isValidReferenceString(quote) ? { quote } : {}),
-      ref,
-      ...(isValidReferenceString(revision) ? { revision } : {}),
-      ...(isValidReferenceString(root) ? { root } : {}),
-      type: 'reference',
-    };
-  },
-  encode: ({
-    node,
-    preserve,
-  }: Readonly<{
-    node: ReferenceElement;
-    preserve?: (...keys: string[]) => void;
-  }>) => {
-    preserve?.(
-      'alias',
-      'blockId',
-      'embed',
-      'heading',
-      'label',
-      'quote',
-      'ref',
-      'revision',
-      'root'
-    );
-    const display = node.alias ?? node.label ?? node.ref ?? '';
-    return {
-      attributes: serializeReferenceHtmlAttributes(node),
-      children: [{ text: display }],
-      tag: 'span',
-    };
-  },
-  match: [{ attributes: { 'data-editor-html-reference': true }, tag: 'span' }],
-  priority: 15,
-} as unknown as CodecEntry;
-
 const rawBaseReferencePlugin = definePlugin<ReferencePluginOptions>({
-  build: () => [
+  build: ({ options }) => [
     nodeSchema(
-      { inline: true, markableVoid: true, type: 'reference', void: true },
+      {
+        inline: true,
+        properties: {
+          alias: { kind: 'string' },
+          blockId: { kind: 'string' },
+          bold: { kind: 'boolean' },
+          embed: { kind: 'boolean' },
+          heading: { kind: 'string' },
+          italic: { kind: 'boolean' },
+          label: { kind: 'string' },
+          quote: { kind: 'string' },
+          ref: { kind: 'string', required: true },
+          revision: { kind: 'string' },
+          root: { kind: 'string' },
+          strikethrough: { kind: 'boolean' },
+          underline: { kind: 'boolean' },
+        },
+        type: 'reference',
+        void: true,
+      },
       'reference'
     ),
-    plainTextRule('reference', referencePlainTextCodec),
-    htmlRule('reference', referenceHtmlCodec),
+    provide(domElementSpecFacet, {
+      renderer: (node) =>
+        draw({
+          attrs: {
+            'data-editor-html-reference': 'true',
+            'data-editor-html-reference-ref':
+              typeof node.ref === 'string' ? node.ref : undefined,
+          },
+          children: [],
+          tag: 'span',
+        }),
+      type: 'reference',
+    }),
+    plainTextRule('reference', {
+      encode: ({ node }) => {
+        const el = node as ReferenceElement;
+        return el.alias ?? el.label ?? el.ref ?? '';
+      },
+    }),
+    htmlRule('reference', {
+      decode: ({
+        element,
+        preserve,
+      }: Readonly<{
+        element: Readonly<{ getAttribute: (name: string) => string | null }>;
+        preserve?: (...attrs: string[]) => void;
+      }>) => {
+        const ref = element.getAttribute('data-editor-html-reference-ref');
+        if (!isValidReferenceString(ref)) return undefined;
+        const blockId = element.getAttribute(
+          'data-editor-html-reference-block-id'
+        );
+        const embedAttr = element.getAttribute(
+          'data-editor-html-reference-embed'
+        );
+        const heading = element.getAttribute(
+          'data-editor-html-reference-heading'
+        );
+        const root = element.getAttribute('data-editor-html-reference-root');
+        const label = element.getAttribute('data-editor-html-reference-label');
+        const alias = element.getAttribute('data-editor-html-reference-alias');
+        const revision = element.getAttribute(
+          'data-editor-html-reference-revision'
+        );
+        const rawQuote = element.getAttribute(
+          'data-editor-html-reference-quote'
+        );
+        const quote =
+          rawQuote === null ? null : normalizeReferenceQuote(rawQuote);
+        preserve?.(
+          'data-editor-html-reference',
+          'data-editor-html-reference-alias',
+          'data-editor-html-reference-block-id',
+          'data-editor-html-reference-embed',
+          'data-editor-html-reference-heading',
+          'data-editor-html-reference-label',
+          'data-editor-html-reference-quote',
+          'data-editor-html-reference-ref',
+          'data-editor-html-reference-revision',
+          'data-editor-html-reference-root'
+        );
+        return {
+          ...(isValidReferenceString(alias) ? { alias } : {}),
+          ...(isValidReferenceString(blockId) ? { blockId } : {}),
+          children: [],
+          ...(embedAttr === 'true' || embedAttr === '1' ? { embed: true } : {}),
+          ...(isValidReferenceString(heading) ? { heading } : {}),
+          ...(isValidReferenceString(label) ? { label } : {}),
+          ...(isValidReferenceString(quote) ? { quote } : {}),
+          ref,
+          ...(isValidReferenceString(revision) ? { revision } : {}),
+          ...(isValidReferenceString(root) ? { root } : {}),
+          type: 'reference',
+        };
+      },
+      encode: ({
+        node,
+        preserve,
+      }: Readonly<{
+        node: ReferenceElement;
+        preserve?: (...keys: string[]) => void;
+      }>) => {
+        preserve?.(
+          'alias',
+          'blockId',
+          'embed',
+          'heading',
+          'label',
+          'quote',
+          'ref',
+          'revision',
+          'root'
+        );
+        const display = node.alias ?? node.label ?? node.ref ?? '';
+        return {
+          attributes: serializeReferenceHtmlAttributes(node),
+          children: [{ text: display }],
+          tag: 'span',
+        };
+      },
+      match: [
+        { attributes: { 'data-editor-html-reference': true }, tag: 'span' },
+      ],
+      priority: 15,
+    }),
     provide(pluginStoreFacet, {
-      initialState: () => ({
-        markdownFormat: 'ref' as ReferenceMarkdownFormat,
-      }),
+      initialState: () => {
+        const initState = options.initialState as
+          | Readonly<{ markdownFormat?: ReferenceMarkdownFormat }>
+          | undefined;
+        return {
+          markdownFormat:
+            options.markdownFormat ?? initState?.markdownFormat ?? 'ref',
+        };
+      },
       key: 'reference',
     }),
   ],
   key: 'reference',
-  options: defaultReferenceOptions,
+  options: {},
 });
 
 /** Headless plugin defining inline document reference void elements. */
@@ -682,14 +701,19 @@ export const ReferencePlugin: PluginHandle<ReferencePluginOptions> & {
 export function referenceInsert(
   target: Editor | Transaction,
   input: ReferenceInsertInput,
-  options?: Readonly<Record<string, unknown>>
+  options?: Readonly<{
+    at?: Point | Span;
+    select?: boolean;
+    trailingSpace?: boolean;
+  }>
 ): boolean {
-  if ('tx' in target) {
-    let inserted = false;
+  if ('step' in target && 'start' in target) {
+    return insertReferenceInTx(target, 'reference', input, options);
+  }
+  let inserted = false;
+  return (
     target.update((tx) => {
       inserted = insertReferenceInTx(tx, 'reference', input, options);
-    });
-    return inserted;
-  }
-  return insertReferenceInTx(target, 'reference', input, options);
+    }) !== null && inserted
+  );
 }

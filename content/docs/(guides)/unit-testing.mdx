@@ -29,14 +29,14 @@ Import `jsx` and `projectTestSelectionRange` from `platejs/test` to build typed 
 ```ts
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type Descendant, isElementNode } from 'platejs';
+import { type NodeJSON, isElementNode } from 'platejs';
 import {
   jsx,
   projectTestSelectionRange,
   type TestEditorFixture,
 } from 'platejs/test';
 
-const stripIds = (nodes: readonly Descendant[]): unknown[] =>
+const stripIds = (nodes: readonly NodeJSON[]): unknown[] =>
   nodes.map((node) => {
     if (!isElementNode(node)) return node;
     const { id: _id, children, ...rest } = node;
@@ -44,7 +44,7 @@ const stripIds = (nodes: readonly Descendant[]): unknown[] =>
   });
 ```
 
-`createEditor` assigns stable `id` values to every element, so `stripIds(childrenGet(editor))` compares document structure against fixtures without hardcoding generated IDs.
+`createEditor` assigns stable `id` values to every element, so `stripIds(valueOf(editor))` compares document structure against fixtures without hardcoding generated IDs.
 
 In `.tsx` files configured for the classic JSX pragma (`/** @jsxRuntime classic */` and `/** @jsx jsx */`), you can also author the same fixtures with JSX tags (`<editor>`, `<hp>`, `<hh1>`, `<cursor />`, `<anchor />`, `<focus />`).
 
@@ -93,10 +93,11 @@ Node tags such as `'hp'`, `'hh1'`..`'hh6'`, `'hheading'`, and `'htable'` represe
 1. Define an input fixture and an expected output fixture.
 2. Create an editor with the plugins under test.
 3. Run the transform inside `editor.update(...)` or its direct update method.
-4. Assert `childrenGet(editor)` and, when relevant, `selectionGet(editor)`.
+4. Assert `valueOf(editor)` and, when relevant, `selectionOf(editor)`.
 
 ```ts showLineNumbers
-import { BoldPlugin, childrenGet, createEditor, toggleMark } from 'platejs';
+import { BoldPlugin, toggleMark, valueOf } from 'platejs';
+import { createEditorFromFixture } from 'platejs/test';
 
 it('applies bold formatting', () => {
   const input: TestEditorFixture = jsx(
@@ -111,26 +112,28 @@ it('applies bold formatting', () => {
     jsx('hp', null, 'Hello ', jsx('htext', { bold: true }, 'world'))
   );
 
-  const editor = createEditor({
+  const editor = createEditorFromFixture(input, {
     plugins: [BoldPlugin],
-    initialValue: input.children,
-    initialSelection: input.selection,
   });
 
   editor.update((tx) => {
     toggleMark(tx, 'bold');
   });
 
-  assert.deepEqual(stripIds(childrenGet(editor)), output.children);
+  assert.deepEqual(stripIds(valueOf(editor).children), output.children);
 });
 ```
 
 ### Testing selection
 
-Compare `projectTestSelectionRange(selectionGet(editor))` against `projectTestSelectionRange(output.selection)`:
+Compare `projectTestSelectionRange(selectionOf(editor))` against `projectTestSelectionRange(output.selection)`:
 
 ```ts showLineNumbers
-import { childrenGet, createEditor, DeleteSlice, selectionGet } from 'platejs';
+import { deleteRange, selectionOf, valueOf } from 'platejs';
+import {
+  createEditorFromFixture,
+  projectTestSelectionRange,
+} from 'platejs/test';
 
 it('collapses selection on backward delete', () => {
   const input: TestEditorFixture = jsx(
@@ -145,18 +148,15 @@ it('collapses selection on backward delete', () => {
     jsx('hp', null, 'He', jsx('cursor'), 'ld')
   );
 
-  const editor = createEditor({
-    initialValue: input.children,
-    initialSelection: input.selection,
-  });
+  const editor = createEditorFromFixture(input);
 
   editor.update((tx) => {
-    tx.run(DeleteSlice, { direction: 'backward' });
+    deleteRange(tx);
   });
 
-  assert.deepEqual(stripIds(childrenGet(editor)), output.children);
+  assert.deepEqual(stripIds(valueOf(editor).children), output.children);
   assert.deepEqual(
-    projectTestSelectionRange(selectionGet(editor)),
+    projectTestSelectionRange(selectionOf(editor)),
     projectTestSelectionRange(output.selection)
   );
 });
@@ -167,7 +167,7 @@ it('collapses selection on backward delete', () => {
 For multi-node plugins such as tables, assert both the resulting document tree and projected selection:
 
 ```ts showLineNumbers
-import { childrenGet, createEditor, selectionGet } from 'platejs';
+import { valueOf, createEditor, selectionOf } from 'platejs';
 import { TablePlugin, tableInsert } from 'platejs/table';
 
 describe('Table plugin', () => {
@@ -200,19 +200,17 @@ describe('Table plugin', () => {
       )
     );
 
-    const editor = createEditor({
-      initialValue: input.children,
-      initialSelection: input.selection,
+    const editor = createEditorFromFixture(input, {
       plugins: [TablePlugin],
     });
 
     editor.update((tx) => {
-      tableInsert(tx, { columns: 2, rows: 2 }, { select: true });
+      tableInsert(tx, { cols: 2, rows: 2 }, { select: true });
     });
 
-    assert.deepEqual(stripIds(childrenGet(editor)), output.children);
+    assert.deepEqual(stripIds(valueOf(editor).children), output.children);
     assert.deepEqual(
-      projectTestSelectionRange(selectionGet(editor)),
+      projectTestSelectionRange(selectionOf(editor)),
       projectTestSelectionRange(output.selection)
     );
   });
@@ -225,13 +223,13 @@ Use `createDataTransfer` from `platejs/test` when testing clipboard paste behavi
 
 ```ts showLineNumbers
 import {
-  childrenGet,
-  createEditor,
-  insertClipboardData,
+  decodeSlice,
+  insertSlice,
   LinkPlugin,
   LinkRules,
+  valueOf,
 } from 'platejs';
-import { createDataTransfer } from 'platejs/test';
+import { createDataTransfer, createEditorFromFixture } from 'platejs/test';
 
 describe('when keepSelectedTextOnPaste is disabled', () => {
   it('replaces the selected text with the pasted url', () => {
@@ -260,7 +258,7 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
       )
     );
 
-    const editor = createEditor({
+    const editor = createEditorFromFixture(input, {
       plugins: [
         LinkPlugin.configure({
           inputRules: [LinkRules.autolink({ variant: 'paste' })],
@@ -269,16 +267,22 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
           },
         }),
       ],
-      initialValue: input.children,
-      initialSelection: input.selection,
     });
 
-    insertClipboardData(
-      editor,
-      createDataTransfer(new Map([['text/plain', 'https://google.com']]))
+    const dt = createDataTransfer(
+      new Map([['text/plain', 'https://google.com']])
     );
+    const decoded = decodeSlice(
+      editor,
+      new Map([['text/plain', dt.getData('text/plain')]])
+    );
+    if (decoded) {
+      editor.update((tx) => {
+        insertSlice(tx, decoded);
+      });
+    }
 
-    assert.deepEqual(stripIds(childrenGet(editor)), output.children);
+    assert.deepEqual(stripIds(valueOf(editor).children), output.children);
   });
 });
 ```
@@ -322,7 +326,8 @@ const arbitrary = createEditorArbitrary(schema, {
 const editor = createEditor({ plugins });
 const value = arbitrary.generate(42);
 
-editor.state.schema.assertDocument({ children: value });
+const errors = editor.state.schema.validate({ children: value });
+assert.deepEqual(errors, []);
 ```
 
 Pass `propertyValues` in options when a custom plugin declares a required property with a runtime `validate` function that cannot be inferred from the JSON contract alone. Call `arbitrary.next(random)` to draw from a custom PRNG, or compose with `fast-check` using `fc.integer().map(arbitrary.generate)`.

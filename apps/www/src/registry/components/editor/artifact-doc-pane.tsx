@@ -11,12 +11,8 @@ import {
   RotateCcwIcon,
   XIcon,
 } from 'lucide-react';
-import type {
-  EditorApplicationSchema,
-  EditorDocumentValue,
-  PluginReference,
-} from 'platejs';
-import { historySnapshot, valueGet, hasPlugin } from 'platejs';
+import type { DocumentJSON, Plugin } from 'platejs';
+import { hasEdits, hasPlugin, historyOf, valueOf } from 'platejs';
 import {
   type AgentArtifactDescriptor,
   type ArtifactCheckpoint,
@@ -24,10 +20,10 @@ import {
 } from 'platejs/ai/artifacts';
 import {
   AuthoredPlugin,
-  projectAuthoredDocument,
-  authoredDecide,
+  authoredAccept,
+  authoredChange,
   authoredChanges,
-  authoredGroupOf,
+  authoredReject,
 } from 'platejs/authored';
 import {
   type Editor,
@@ -37,8 +33,8 @@ import {
   useEditorSelector,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
-import type { SyncApi } from 'platejs/sync';
-import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
+import { SyncPlugin } from 'platejs/sync';
+import { useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -58,6 +54,7 @@ import { cancelDetachedPreviewMedia } from './agent-workspace-shell';
 import {
   type AgentWorkspaceLayout,
   ARTIFACT_FRAME_ID,
+  type EditorApplicationSchema,
 } from './agent-workspace-types';
 import { renderKindIcon } from './artifact-chrome-menus';
 import { writeCachedWorkspaceArtifact } from './artifact-hydration';
@@ -92,7 +89,16 @@ import { SuggestionKit } from './suggestion';
 import { SuggestionReviewBar } from './suggestion-review-bar';
 import { SyncCanvasViewport } from './sync-status-indicator';
 
-export const ARTIFACT_PLUGINS: readonly PluginReference[] = [
+const readLastUndoId = (editor: Editor): string | undefined => {
+  const saved = historyOf(editor)?.save();
+  if (!saved) return undefined;
+  const parsed = JSON.parse(saved) as {
+    undo?: ReadonlyArray<Readonly<{ id: string }>>;
+  };
+  return parsed.undo?.at(-1)?.id;
+};
+
+export const ARTIFACT_PLUGINS: readonly Plugin[] = [
   ...BasicNodesKit,
   ...CodeBlockKit,
   AuthoredPlugin,
@@ -100,7 +106,7 @@ export const ARTIFACT_PLUGINS: readonly PluginReference[] = [
   ArtifactDesignPlugin,
 ];
 
-export const isLiveSyncPlugin = (plugin: PluginReference) => {
+export const isLiveSyncPlugin = (plugin: Plugin) => {
   const { key } = plugin as { readonly key?: string };
   return key === 'sync' || key === 'localSync' || key === 'sync_react';
 };
@@ -109,13 +115,13 @@ export const isLiveSyncPlugin = (plugin: PluginReference) => {
 // Scoped below ReviewTargetStyles's (0,5,0) active highlight rules so the
 // active suggestion keeps a stronger fill and ring without !important fights.
 const TRACKED_CHANGE_CSS = [
-  '[data-slot="artifact-doc-pane"] [data-editor-authored-change][data-editor-authored-kind~=insert]{--suggestion-fg:var(--color-emerald-700);--suggestion-bg:color-mix(in oklab,var(--color-emerald-500) 14%,transparent);--suggestion-hover:color-mix(in oklab,var(--color-emerald-500) 22%,transparent);--suggestion-active-bg:color-mix(in oklab,var(--color-emerald-500) 28%,transparent);--suggestion-active-fg:var(--color-emerald-800);}',
-  '[data-slot="artifact-doc-pane"] [data-editor-node=text][data-editor-authored-change][data-editor-authored-kind~=insert]{--suggestion-fg:var(--color-emerald-700);--suggestion-active-bg:color-mix(in oklab,var(--color-emerald-500) 28%,transparent);--suggestion-active-fg:var(--color-emerald-800);}',
-  ':where(.dark) [data-slot="artifact-doc-pane"] [data-editor-authored-change][data-editor-authored-kind~=insert],:where(.dark) [data-slot="artifact-doc-pane"] [data-editor-node=text][data-editor-authored-change][data-editor-authored-kind~=insert]{--suggestion-fg:var(--color-emerald-300);--suggestion-active-fg:var(--color-emerald-200);}',
-  '[data-slot="artifact-doc-pane"] [data-editor-authored-change][data-editor-authored-kind~=delete]{--suggestion-fg:var(--color-rose-700);--suggestion-bg:color-mix(in oklab,var(--color-rose-500) 12%,transparent);--suggestion-hover:color-mix(in oklab,var(--color-rose-500) 20%,transparent);}',
-  ':where(.dark) [data-slot="artifact-doc-pane"] [data-editor-authored-change][data-editor-authored-kind~=delete]{--suggestion-fg:var(--color-rose-300);}',
-  '[data-slot="artifact-doc-pane"] [data-editor-node=text][data-editor-authored-change][data-editor-authored-kind~=delete]{border-radius:2px;background-color:var(--suggestion-bg);}',
-  '[data-slot="artifact-doc-pane"] [data-editor-node=text][data-editor-authored-change][data-editor-authored-kind~=delete]:hover{background-color:var(--suggestion-hover);}',
+  '[data-slot="artifact-doc-pane"] [data-suggestion][data-suggestion-kind~=insert]{--suggestion-fg:var(--color-emerald-700);--suggestion-bg:color-mix(in oklab,var(--color-emerald-500) 14%,transparent);--suggestion-hover:color-mix(in oklab,var(--color-emerald-500) 22%,transparent);--suggestion-active-bg:color-mix(in oklab,var(--color-emerald-500) 28%,transparent);--suggestion-active-fg:var(--color-emerald-800);}',
+  '[data-slot="artifact-doc-pane"] [data-suggestion][data-suggestion-kind~=insert]:not([data-editor-node=element]){--suggestion-fg:var(--color-emerald-700);--suggestion-active-bg:color-mix(in oklab,var(--color-emerald-500) 28%,transparent);--suggestion-active-fg:var(--color-emerald-800);}',
+  ':where(.dark) [data-slot="artifact-doc-pane"] [data-suggestion][data-suggestion-kind~=insert],:where(.dark) [data-slot="artifact-doc-pane"] [data-suggestion][data-suggestion-kind~=insert]:not([data-editor-node=element]){--suggestion-fg:var(--color-emerald-300);--suggestion-active-fg:var(--color-emerald-200);}',
+  '[data-slot="artifact-doc-pane"] [data-suggestion][data-suggestion-kind~=delete]{--suggestion-fg:var(--color-rose-700);--suggestion-bg:color-mix(in oklab,var(--color-rose-500) 12%,transparent);--suggestion-hover:color-mix(in oklab,var(--color-rose-500) 20%,transparent);}',
+  ':where(.dark) [data-slot="artifact-doc-pane"] [data-suggestion][data-suggestion-kind~=delete]{--suggestion-fg:var(--color-rose-300);}',
+  '[data-slot="artifact-doc-pane"] [data-suggestion][data-suggestion-kind~=delete]:not([data-editor-node=element]){border-radius:2px;background-color:var(--suggestion-bg);}',
+  '[data-slot="artifact-doc-pane"] [data-suggestion][data-suggestion-kind~=delete]:not([data-editor-node=element]):hover{background-color:var(--suggestion-hover);}',
 ].join('');
 
 const DOC_STOP_MESSAGES: Readonly<Record<string, string>> = {
@@ -129,7 +135,7 @@ const DOC_STOP_MESSAGES: Readonly<Record<string, string>> = {
 
 type DiffBaseOption = Readonly<{
   description?: string;
-  document: EditorDocumentValue;
+  document: DocumentJSON;
   id: string;
   label: string;
 }>;
@@ -144,49 +150,41 @@ function TurnDiff({
   plugins,
   streaming = false,
 }: Readonly<{
-  after: EditorDocumentValue;
+  after: DocumentJSON;
   baseOptions: readonly DiffBaseOption[];
-  before: EditorDocumentValue;
+  before: DocumentJSON;
   currentLabel: string;
   designClassName?: string;
   onBackToEdit?: () => void;
-  plugins: readonly PluginReference[];
+  plugins: readonly Plugin[];
   streaming?: boolean;
 }>) {
   const editor = useEditor();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const hasSync = hasPlugin(editor, SyncPlugin);
+  const syncStatus = useSyncStatus(hasSync ? editor : null);
   const [selectedBaseId, setSelectedBaseId] = React.useState<string | null>(
     null
   );
   const [basePickerOpen, setBasePickerOpen] = React.useState(false);
   const pendingCount = useEditorSelector(
     (current) =>
-      hasPlugin(current, AuthoredPlugin)
-        ? authoredChanges(current).items.length
-        : 0,
+      hasPlugin(current, AuthoredPlugin) ? authoredChanges(current).length : 0,
     { dependsOn: 'document' }
   );
   const canDecide =
     pendingCount > 0 &&
-    !(syncApi !== null && syncStatus.connection === 'opening') &&
-    !(syncApi !== null && syncStatus.decide === false);
+    !(hasSync && syncStatus.connection === 'loading') &&
+    !(hasSync && !syncStatus.decide);
 
   const decidePending = (action: 'accept' | 'reject') => {
     if (!hasPlugin(editor, AuthoredPlugin)) return;
-    const changes = authoredChanges(editor).items;
-    if (changes.length === 0) return;
-    editor.update((tx) => {
-      tx.history.newBatch();
-      authoredDecide(tx, [{ action, changes }]);
-    });
+    const changeIds = authoredChanges(editor).map((item) => item.id);
+    if (changeIds.length === 0) return;
+    if (action === 'accept') authoredAccept(editor, changeIds);
+    else authoredReject(editor, changeIds);
   };
 
-  // Pending suggestions count as part of the turn, so diff their proposed state.
-  const proposed = React.useMemo(
-    () => projectAuthoredDocument(after, { projection: 'proposed' }).document,
-    [after]
-  );
+  const proposed = after;
 
   const activeBase =
     baseOptions.find((option) => option.id === selectedBaseId) ??
@@ -320,7 +318,7 @@ function TurnDiff({
 
 function VersionPreviewPane({
   againstLabel,
-  againstProjection = 'proposed',
+  againstProjection: _againstProjection = 'proposed',
   againstSnapshot,
   artifact,
   checkpoint,
@@ -334,16 +332,16 @@ function VersionPreviewPane({
 }: Readonly<{
   againstLabel: string;
   againstProjection?: 'accepted' | 'proposed';
-  againstSnapshot: EditorDocumentValue;
+  againstSnapshot: DocumentJSON;
   artifact: AgentArtifactDescriptor;
   checkpoint: ArtifactCheckpoint;
   compare: boolean;
   onExit: () => void;
   onRestore: () => void;
   onToggleCompare: () => void;
-  plugins: readonly PluginReference[];
+  plugins: readonly Plugin[];
   projection?: 'accepted' | 'proposed';
-  snapshot: EditorDocumentValue;
+  snapshot: DocumentJSON;
 }>) {
   const designDiffs = diffArtifactDesignRecords(
     readArtifactDesignState(snapshot),
@@ -429,13 +427,9 @@ function VersionPreviewPane({
             </div>
           ) : null}
           <DocumentDiff
-            after={
-              projectAuthoredDocument(againstSnapshot, {
-                projection: againstProjection,
-              }).document
-            }
+            after={againstSnapshot}
             afterLabel={againstLabel}
-            before={projectAuthoredDocument(snapshot, { projection }).document}
+            before={snapshot}
             beforeLabel={`v${checkpoint.version}`}
             contentClassName={ARTIFACT_TYPOGRAPHY}
             defaultView="unified"
@@ -498,10 +492,10 @@ function ArtifactEditorHost({
   cacheArtifactId?: string;
   cacheScope?: string;
   children: (editor: Editor, hasLiveSync: boolean) => React.ReactNode;
-  initialValue: EditorDocumentValue;
-  onEditorChange: (editor: Editor | null, syncApi?: SyncApi | null) => void;
-  onValueChange: (value: EditorDocumentValue) => void;
-  plugins: readonly PluginReference[];
+  initialValue: DocumentJSON;
+  onEditorChange: (editor: Editor | null, hasLiveSync?: boolean) => void;
+  onValueChange: (value: DocumentJSON) => void;
+  plugins: readonly Plugin[];
   schema?: EditorApplicationSchema;
   shortcutsEnabled?: boolean;
   shortcutsScope?: React.RefObject<HTMLElement | null>;
@@ -510,21 +504,20 @@ function ArtifactEditorHost({
   const editor = useCreateEditor({
     initialValue,
     plugins,
-    ...(schema ? { schema } : {}),
     userId,
   });
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
-  const isSyncConnected = !syncApi || syncStatus.connection === 'connected';
+  const hasSync = hasPlugin(editor, SyncPlugin);
+  const syncStatus = useSyncStatus(hasSync ? editor : null);
+  const isSyncConnected = !hasSync || syncStatus.connection === 'live';
   const pendingWriteRef = React.useRef<{
     timer: ReturnType<typeof setTimeout> | null;
-    value: EditorDocumentValue | null;
+    value: DocumentJSON | null;
   }>({ timer: null, value: null });
 
   React.useLayoutEffect(() => {
-    onEditorChange(editor, syncApi);
-    return () => onEditorChange(null, null);
-  }, [editor, onEditorChange, syncApi]);
+    onEditorChange(editor, hasSync);
+    return () => onEditorChange(null, false);
+  }, [editor, onEditorChange, hasSync]);
 
   const flushPendingWrite = React.useCallback(() => {
     const pending = pendingWriteRef.current;
@@ -545,7 +538,7 @@ function ArtifactEditorHost({
       cacheScope,
       cacheArtifactId,
       schema,
-      valueGet(editor)
+      valueOf(editor)
     );
     window.addEventListener('pagehide', flushPendingWrite);
     return () => {
@@ -561,28 +554,41 @@ function ArtifactEditorHost({
     schema,
   ]);
 
+  const handleEditorValueChange = React.useEffectEvent(
+    (value: ReturnType<typeof valueOf>) => {
+      onValueChange(value);
+      if (isSyncConnected && cacheScope && cacheArtifactId) {
+        const pending = pendingWriteRef.current;
+        pending.value = value;
+        if (pending.timer) clearTimeout(pending.timer);
+        pending.timer = setTimeout(flushPendingWrite, 200);
+      }
+    }
+  );
+
+  React.useEffect(() => {
+    const pending = pendingWriteRef.current;
+    const unsubscribe = editor.subscribe((receipt) => {
+      if (!hasEdits(receipt)) return;
+      handleEditorValueChange(valueOf(editor));
+    });
+
+    return () => {
+      unsubscribe();
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+        pending.timer = null;
+      }
+    };
+  }, [editor]);
+
   useGlobalHistoryShortcuts({
     editor,
     enabled: shortcutsEnabled,
     scope: shortcutsScope,
   });
 
-  return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={({ value }) => {
-        onValueChange(value);
-        if (isSyncConnected && cacheScope && cacheArtifactId) {
-          const pending = pendingWriteRef.current;
-          pending.value = value;
-          if (pending.timer) clearTimeout(pending.timer);
-          pending.timer = setTimeout(flushPendingWrite, 200);
-        }
-      }}
-    >
-      {children(editor, Boolean(syncApi))}
-    </EditorRoot>
-  );
+  return <EditorRoot editor={editor}>{children(editor, hasSync)}</EditorRoot>;
 }
 
 function AuthoredTurnReconciler({
@@ -594,48 +600,46 @@ function AuthoredTurnReconciler({
 }>) {
   const store = useWorkspaceStore();
   const editor = useEditor();
-  const syncApi = useSyncApi(editor);
-  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const hasSync = hasPlugin(editor, SyncPlugin);
+  const syncStatus = useSyncStatus(hasSync ? editor : null);
   const isSyncSettled =
-    !hasLiveSync ||
-    !syncApi ||
-    (syncStatus.connection === 'connected' && syncStatus.version !== null);
+    !hasLiveSync || !hasSync || syncStatus.connection === 'live';
   const settledLiveSync = Boolean(
-    hasLiveSync &&
-    syncApi &&
-    syncStatus.connection === 'connected' &&
-    syncStatus.version !== null &&
-    syncStatus.version > 0
+    hasLiveSync && hasSync && syncStatus.connection === 'live'
   );
-  const authoredStateKey = useEditorSelector(
-    (current) => {
-      if (!hasPlugin(current, AuthoredPlugin)) return '';
-      const pendingIds = authoredChanges(current)
-        .items.map((item) => item.id)
+  React.useEffect(() => {
+    if (!isSyncSettled) return undefined;
+    const readKey = () => {
+      if (!hasPlugin(editor, AuthoredPlugin)) return '';
+      const pendingIds = authoredChanges(editor)
+        .map((item) => item.id)
         .join(',');
-      const verdicts = valueGet(current).records?.['authored-verdicts'];
+      const verdicts = valueOf(editor).records?.['authored-verdicts'];
       const verdictKeys =
         verdicts && typeof verdicts === 'object'
           ? Object.keys(verdicts).sort().join(',')
           : '';
-      return `${pendingIds}|${verdictKeys}`;
-    },
-    { dependsOn: 'document' }
-  );
-
-  React.useEffect(() => {
-    if (!isSyncSettled) return;
+      return `${pendingIds}|${verdictKeys}|${editor.doc.size()}`;
+    };
+    let lastKey = readKey();
     store.reconcileAuthoredTurns(editor, artifactId, {
       settledSync: settledLiveSync,
     });
+    return editor.subscribe(() => {
+      const nextKey = readKey();
+      if (nextKey === lastKey) return;
+      lastKey = nextKey;
+      store.reconcileAuthoredTurns(editor, artifactId, {
+        settledSync: settledLiveSync,
+      });
+    });
   }, [
     artifactId,
-    authoredStateKey,
     editor,
     isSyncSettled,
     settledLiveSync,
     store,
-    syncStatus.version,
+    syncStatus.connection,
   ]);
 
   return null;
@@ -651,11 +655,11 @@ export function scrollProposedChangeIntoView(
   );
   const root = container ?? pane;
   const groupSelector = groupId
-    ? `[data-editor-authored-change][data-editor-authored-groups~="${escapeSuggestionCssString(groupId)}"]`
+    ? `[data-suggestion~="${escapeSuggestionCssString(groupId)}"]`
     : null;
   const diffEl =
     (groupSelector ? root.querySelector<HTMLElement>(groupSelector) : null) ??
-    root.querySelector<HTMLElement>('[data-editor-authored-kind]');
+    root.querySelector<HTMLElement>('[data-suggestion-kind]');
   if (!diffEl) return false;
   const diffRect = diffEl.getBoundingClientRect();
   if (diffRect.height <= 0) return false;
@@ -704,13 +708,13 @@ function DocCanvasBody({
 }>) {
   const editor = useEditor();
   const hasDocContent = useEditorSelector(
-    (current) => !isBlankArtifactDocument(valueGet(current)),
+    (current) => !isBlankArtifactDocument(valueOf(current)),
     { dependsOn: 'document' }
   );
   const pendingChangeIds = useEditorSelector(
     (current) => {
       if (!hasPlugin(current, AuthoredPlugin)) return [];
-      return authoredChanges(current).items.map((item) => item.id);
+      return authoredChanges(current).map((item) => item.id);
     },
     { dependsOn: 'document', equalityFn: sameStringArray }
   );
@@ -748,7 +752,7 @@ function DocCanvasBody({
           : null;
       const nextFocusedGroupId =
         targetChangeId !== null
-          ? (authoredGroupOf(editor, targetChangeId)?.id ?? targetChangeId)
+          ? (authoredChange(editor, targetChangeId)?.id ?? targetChangeId)
           : pendingTracker.focusedGroupId;
       setPendingTracker({
         focusedGroupId: nextFocusedGroupId,
@@ -860,8 +864,8 @@ export function ArtifactDocPane({
   userId,
 }: Readonly<{
   artifactStatus?: React.ReactNode;
-  diffPlugins: readonly PluginReference[];
-  editorPlugins: readonly PluginReference[];
+  diffPlugins: readonly Plugin[];
+  editorPlugins: readonly Plugin[];
   onChangePaneMode: (mode: 'diff' | 'edit') => void;
   onRestoreCheckpoint: (editor: Editor, checkpointId: string) => void;
   paneRef: React.RefObject<HTMLElement | null>;
@@ -891,24 +895,8 @@ export function ArtifactDocPane({
   const baselineDoc = active
     ? (state.baselines[active.id] ?? active.document)
     : undefined;
-  const acceptedBaseline = React.useMemo(
-    () =>
-      baselineDoc
-        ? projectAuthoredDocument(baselineDoc, {
-            projection: 'accepted',
-          }).document
-        : undefined,
-    [baselineDoc]
-  );
-  const proposedLive = React.useMemo(
-    () =>
-      liveDoc
-        ? projectAuthoredDocument(liveDoc, {
-            projection: 'proposed',
-          }).document
-        : undefined,
-    [liveDoc]
-  );
+  const acceptedBaseline = baselineDoc;
+  const proposedLive = liveDoc;
   const hasCurrentChanges = React.useMemo(
     () =>
       Boolean(
@@ -928,15 +916,10 @@ export function ArtifactDocPane({
         }
         const snapshot = state.history.snapshots[cp.id];
         if (!snapshot) return [];
-        const projection = rejectedCheckpointIds.has(cp.id)
-          ? 'accepted'
-          : 'proposed';
         return [
           {
             description: cp.label,
-            document: projectAuthoredDocument(snapshot, {
-              projection,
-            }).document,
+            document: snapshot,
             id: cp.id,
             label: `v${cp.version}`,
           },
@@ -961,7 +944,6 @@ export function ArtifactDocPane({
     hasCurrentChanges,
     liveCheckpoint,
     proposedCheckpointIds,
-    rejectedCheckpointIds,
     state.history.snapshots,
   ]);
   if (!active || !liveDoc || !baselineDoc) return null;
@@ -1096,8 +1078,7 @@ export function ArtifactDocPane({
                 <ArtifactDesignInspector
                   canUndo={
                     state.designSteps.length > 0 &&
-                    historySnapshot(editor).undos.at(-1) ===
-                      state.designSteps.at(-1)
+                    readLastUndoId(editor) === state.designSteps.at(-1)
                   }
                   diffs={designDiffs}
                   locked={activePreview !== null}

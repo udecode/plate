@@ -2,26 +2,20 @@
 
 import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
 import { cn } from 'cn';
+import { hasPlugin, isCollapsed, rangeOf, selectionOf } from 'platejs';
+import { DndPlugin, dndHasTableCellSelection } from 'platejs/dnd';
 import {
   focusEditor,
+  getEditableElement,
   scrollEditorIntoView,
-  selectionGet,
-  selectionIsCollapsed,
-  selectionNodeEntries,
-  hasPlugin,
-} from 'platejs';
-import { DndPlugin, dndHasTableCellSelection } from 'platejs/dnd';
+} from 'platejs/dom';
 import {
   type Editor,
   type RangeGeometry,
-  useComposedRef,
-  useEditableRef,
   useEditor,
   useEditorFocused,
-  useEditorOverlay,
   useEditorReadOnly,
   useEditorSelector,
-  useIsomorphicLayoutEffect,
   useSelectionGeometry,
 } from 'platejs/react';
 import { TablePlugin, tableSelection } from 'platejs/table';
@@ -43,6 +37,26 @@ import {
 } from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+function useComposedRef<T>(
+  refA?: React.Ref<T>,
+  refB?: React.Ref<T>,
+  refC?: React.Ref<T>
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      for (const ref of [refA, refB, refC]) {
+        if (!ref) continue;
+        if (typeof ref === 'function') ref(node);
+        else ref.current = node;
+      }
+    },
+    [refA, refB, refC]
+  );
+}
+
 export function hasTableCellSelection(editor: Editor): boolean {
   if (hasPlugin(editor, DndPlugin)) return dndHasTableCellSelection(editor);
   const cells = hasPlugin(editor, TablePlugin)
@@ -51,11 +65,12 @@ export function hasTableCellSelection(editor: Editor): boolean {
 
   if (cells.length < 2) return false;
 
-  const cellKeys = new Set(cells.map(([cell]) => editor.key(cell)));
+  const selection = selectionOf(editor);
+  if (selection?.kind !== 'node') return false;
 
-  return selectionNodeEntries(editor).every(([node]) =>
-    cellKeys.has(editor.key(node))
-  );
+  const cellKeys = new Set(cells.map(([, key]) => key));
+
+  return selection.keys.every((key) => cellKeys.has(key));
 }
 
 const FLOATING_TOOLBAR_MIDDLEWARE = [
@@ -75,15 +90,16 @@ export function FloatingToolbar({
   children: React.ReactNode;
   showInReadOnly?: boolean;
 }) {
-  const editableRef = useEditableRef();
+  const editor = useEditor();
   const [editableElement, setEditableElement] =
     React.useState<HTMLElement | null>(null);
   const selectionState = useEditorSelector(
-    (editor) => {
-      const hasNodes = selectionNodeEntries(editor).length > 0;
+    (current) => {
+      const sel = selectionOf(current);
+      const hasNodes = sel?.kind === 'node' && sel.keys.length > 0;
 
       return {
-        hasBlockNodeSelection: hasNodes && !hasTableCellSelection(editor),
+        hasBlockNodeSelection: hasNodes && !hasTableCellSelection(current),
         hasNodeSelection: hasNodes,
       };
     },
@@ -96,7 +112,7 @@ export function FloatingToolbar({
   );
 
   useIsomorphicLayoutEffect(() => {
-    const { current } = editableRef;
+    const current = getEditableElement(editor);
 
     if (current !== editableElement) setEditableElement(current);
   });
@@ -330,7 +346,6 @@ function KeyboardToolbar({
   showInReadOnly: boolean;
 }) {
   const editor = useEditor();
-  const editableRef = useEditableRef();
   const editorFocused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const { yielded } = useFloatingToolbarYielded('keyboard');
@@ -468,7 +483,7 @@ function KeyboardToolbar({
     const view = doc.defaultView;
     const { style } = doc.documentElement;
     const scrollContainer = findVerticalScrollContainer(
-      editableElement ?? editableRef.current
+      editableElement ?? getEditableElement(editor)
     );
     const ResizeObserverCtor = view?.ResizeObserver ?? ResizeObserver;
     const previousRoot = style.scrollPaddingBottom;
@@ -528,7 +543,7 @@ function KeyboardToolbar({
         style.removeProperty('--keyboard-toolbar-menu-max-height');
       }
     };
-  }, [bounds.menuMaxHeight, editableElement, editableRef, open]);
+  }, [bounds.menuMaxHeight, editableElement, editor, open]);
 
   React.useEffect(() => {
     const bar = barRef.current;
@@ -538,45 +553,35 @@ function KeyboardToolbar({
 
     if (!open || !bar || !doc || !view || !viewport) return undefined;
 
-    let cancelReveal: (() => void) | undefined;
     let revealTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
     let lastHeight = viewport.height;
     let shrinkSettlingUntil = 0;
     let shrinkHeight = viewport.height;
     const reveal = () => {
-      cancelReveal?.();
-      const focus = selectionGet(editor)?.focus;
+      const range = rangeOf(selectionOf(editor));
+      const focus = range?.focus;
       const barRect = bar.getBoundingClientRect();
-      const targetEditable = editableElement ?? editableRef.current;
+      const targetEditable = editableElement ?? getEditableElement(editor);
       const selection = doc.getSelection();
-      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const domRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
       const anchorGap = KEYBOARD_TOOLBAR_CARET_REVEAL_GAP;
 
-      cancelReveal =
-        focus &&
-        scrollEditorIntoView(editor, focus, {
-          block: 'nearest',
-          scrollMargin: {
-            bottom:
-              Math.ceil(barRect.height) +
-              KEYBOARD_TOOLBAR_FLOAT_GAP +
-              anchorGap,
-          },
-          scrollMode: 'if-needed',
-        });
+      if (focus) {
+        void scrollEditorIntoView(editor, focus);
+      }
 
       const readSelectionEndRect = () => {
-        if (!range || !targetEditable?.contains(range.endContainer)) {
+        if (!domRange || !targetEditable?.contains(domRange.endContainer)) {
           return null;
         }
 
-        const rects = [...range.getClientRects()].filter(isNonZeroRect);
+        const rects = [...domRange.getClientRects()].filter(isNonZeroRect);
 
         if (rects.length > 0) {
-          return range.collapsed ? rects[0] : (rects.at(-1) ?? rects[0]);
+          return domRange.collapsed ? rects[0] : (rects.at(-1) ?? rects[0]);
         }
 
-        return range.getBoundingClientRect();
+        return domRange.getBoundingClientRect();
       };
       const caretRect = readSelectionEndRect();
       const clientToFixedOffset = Math.max(
@@ -625,7 +630,7 @@ function KeyboardToolbar({
     };
     // Chrome reports client rects against the layout viewport and Safari against the visual one; clamping pageTop - scrollY to [0, offsetTop] matches the visible top in both.
     const isCaretWithinPreviousViewportHeight = (height: number) => {
-      const targetEditable = editableElement ?? editableRef.current;
+      const targetEditable = editableElement ?? getEditableElement(editor);
       const selection = doc.getSelection();
 
       if (
@@ -693,7 +698,7 @@ function KeyboardToolbar({
       }
     };
     const onSelectionChange = () => {
-      const targetEditable = editableElement ?? editableRef.current;
+      const targetEditable = editableElement ?? getEditableElement(editor);
       const selection = doc.getSelection();
 
       if (
@@ -719,12 +724,11 @@ function KeyboardToolbar({
 
     return () => {
       globalThis.clearTimeout(revealTimer);
-      cancelReveal?.();
       doc.removeEventListener('selectionchange', onSelectionChange);
       viewport.removeEventListener('scroll', onViewportScroll);
       viewport.removeEventListener('resize', onResize);
     };
-  }, [editableElement, editableRef, editor, open]);
+  }, [editableElement, editor, open]);
 
   const portalRoot =
     resolveOverlayPortalContainer(editableElement) ?? ownerDoc?.body ?? null;
@@ -785,7 +789,6 @@ function TextFloatingToolbar({
   showInReadOnly: boolean;
 }) {
   const editor = useEditor();
-  const editableRef = useEditableRef();
   const editorFocused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const yieldState = useFloatingToolbarYielded('desktop');
@@ -839,9 +842,6 @@ function TextFloatingToolbar({
     (ownedOverlayOpen ||
       (barFocused && !dismissed) ||
       (selectionRange !== null && (editorFocused || readOnly) && !dismissed));
-
-  useEditorOverlay(open);
-
   const openStateRef = React.useRef(open);
   const holdSelectionRef = React.useRef(
     barFocused || ownedOverlayOpen || yieldState.dismissActive
@@ -857,7 +857,7 @@ function TextFloatingToolbar({
   }, [barFocused, ownedOverlayOpen, yieldState.dismissActive]);
 
   React.useEffect(() => {
-    const editable = editableElement ?? editableRef.current;
+    const editable = editableElement ?? getEditableElement(editor);
     const doc = editable?.ownerDocument;
     const view = doc?.defaultView;
 
@@ -1028,7 +1028,7 @@ function TextFloatingToolbar({
       doc.removeEventListener('selectionchange', readSelection);
       view?.removeEventListener('blur', finishPointerPress);
     };
-  }, [editableElement, editableRef]);
+  }, [editableElement, editor]);
 
   if (!open) return null;
 
@@ -1101,11 +1101,17 @@ function PositionedFloatingToolbar({
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const modelCollapsed = useEditorSelector(
-    (current) => selectionIsCollapsed(current),
+    (current) => {
+      const r = rangeOf(selectionOf(current));
+      return !r || isCollapsed(r);
+    },
     { dependsOn: 'selection' }
   );
-  const editableRef = useEditableRef();
   const [floatingEl, setFloatingEl] = React.useState<HTMLElement | null>(null);
+  const editableRef = React.useMemo(
+    () => ({ current: editableElement ?? getEditableElement(editor) }),
+    [editableElement, editor]
+  );
   const geometry = useSelectionGeometry({ editableRef });
   const collapsed = !readOnly && modelCollapsed;
   const expandedGeometry =

@@ -1,86 +1,147 @@
-import { PointerPlugin } from 'platejs/dnd';
-import { history } from 'platejs/history';
-import { HtmlPlugin } from 'platejs/html';
-import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
+'use client';
 
-import { Toolbar } from './components';
-import { richTextBlock } from './rich-text-dom';
-import { RichTextPlugin, handleRichTextKeyDown } from './richtext/commands';
 import {
-  BlockButton,
-  ClearFormattingButton,
-  MarkButton,
-} from './richtext/toolbar';
+  BoldPlugin,
+  CodePlugin,
+  ItalicPlugin,
+  ParagraphPlugin,
+  UnderlinePlugin,
+} from 'platejs';
+import {
+  definePlugin,
+  domElementSpecFacet,
+  draw,
+  nodeSchema,
+  provide,
+  setBlock,
+  toggleMark,
+} from 'platejs/core';
+import { PointerPlugin } from 'platejs/dnd';
+import { androidKeys, lineKeys } from 'platejs/dom';
+import { HistoryPlugin } from 'platejs/history';
+import { HtmlPlugin } from 'platejs/html';
+import {
+  EditorRoot,
+  PlateView,
+  useCreateEditor,
+  useEditor,
+} from 'platejs/react';
 
-const RichTextExample = () => {
+const RichTextBlocksPlugin = definePlugin({
+  key: 'richtext-blocks',
+  build: () => [
+    nodeSchema({ type: 'heading-one', content: '(text|inline)*' }),
+    nodeSchema({ type: 'heading-two', content: '(text|inline)*' }),
+    nodeSchema({ type: 'block-quote', content: '(text|inline)*' }),
+    provide(domElementSpecFacet, {
+      type: 'heading-one',
+      renderer: () => draw({ tag: 'h1' }),
+    }),
+    provide(domElementSpecFacet, {
+      type: 'heading-two',
+      renderer: () => draw({ tag: 'h2' }),
+    }),
+    provide(domElementSpecFacet, {
+      type: 'block-quote',
+      renderer: () => draw({ tag: 'blockquote' }),
+    }),
+  ],
+});
+
+function RichTextToolbar() {
+  const editor = useEditor();
+
+  return (
+    <div
+      style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}
+    >
+      {(['bold', 'italic', 'underline', 'code'] as const).map((mark) => (
+        <button
+          data-test-id={`mark-button-${mark}`}
+          key={mark}
+          onClick={() => {
+            editor.update((tx) => toggleMark(tx, mark));
+          }}
+          onPointerDown={(event) => event.preventDefault()}
+          type="button"
+        >
+          {mark}
+        </button>
+      ))}
+      {(
+        ['heading-one', 'heading-two', 'block-quote', 'paragraph'] as const
+      ).map((blockType) => (
+        <button
+          data-test-id={`block-button-${blockType}`}
+          key={blockType}
+          onClick={() => {
+            editor.update((tx) => setBlock(tx, { type: blockType }));
+          }}
+          onPointerDown={(event) => event.preventDefault()}
+          type="button"
+        >
+          {blockType}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function RichTextExample() {
   const editor = useCreateEditor({
-    plugins: [HtmlPlugin, history(), PointerPlugin, RichTextPlugin],
     initialValue: [
       {
-        type: 'paragraph',
         children: [
           { text: 'This is editable ' },
-          { text: 'rich', bold: true },
+          { bold: true, text: 'rich' },
           { text: ' text, ' },
-          { text: 'much', italic: true },
+          { italic: true, text: 'much' },
           { text: ' better than a ' },
-          { text: '<textarea>', code: true },
+          { code: true, text: '<textarea>' },
           { text: '!' },
         ],
+        type: 'paragraph',
       },
       {
-        type: 'paragraph',
         children: [
           {
             text: "Since it's rich text, you can do things like turn a selection of text ",
           },
-          { text: 'bold', bold: true },
+          { bold: true, text: 'bold' },
           {
             text: ', or add a semantically rendered block quote in the middle of the page, like this:',
           },
         ],
-      },
-      {
-        type: 'block-quote',
-        children: [{ text: 'A wise quote.' }],
-      },
-      {
         type: 'paragraph',
-        align: 'center',
-        children: [{ text: 'Try it out for yourself!' }],
       },
+      {
+        children: [{ text: 'A wise quote.' }],
+        type: 'block-quote',
+      },
+      {
+        children: [{ text: 'Try it out for yourself!' }],
+        type: 'paragraph',
+      },
+    ],
+    plugins: [
+      ParagraphPlugin,
+      BoldPlugin,
+      ItalicPlugin,
+      UnderlinePlugin,
+      CodePlugin,
+      RichTextBlocksPlugin,
+      HtmlPlugin,
+      HistoryPlugin,
+      PointerPlugin,
+      androidKeys,
+      lineKeys,
     ],
   });
 
   return (
     <EditorRoot editor={editor}>
-      <Toolbar>
-        <MarkButton format="bold" icon="format_bold" />
-        <MarkButton format="italic" icon="format_italic" />
-        <MarkButton format="underline" icon="format_underlined" />
-        <MarkButton format="code" icon="code" />
-        <BlockButton format="heading-one" icon="looks_one" />
-        <BlockButton format="heading-two" icon="looks_two" />
-        <BlockButton format="block-quote" icon="format_quote" />
-        <BlockButton format="numbered-list" icon="format_list_numbered" />
-        <BlockButton format="bulleted-list" icon="format_list_bulleted" />
-        <BlockButton format="left" icon="format_align_left" />
-        <BlockButton format="center" icon="format_align_center" />
-        <BlockButton format="right" icon="format_align_right" />
-        <BlockButton format="justify" icon="format_align_justify" />
-        <ClearFormattingButton />
-      </Toolbar>
-      <PlateView
-        autoFocus
-        onKeyDown={(event, { editor: viewEditor }) =>
-          handleRichTextKeyDown(viewEditor, event)
-        }
-        placeholder="Enter some rich text…"
-        domSpec={{ element: richTextBlock }}
-        spellCheck
-      />
+      <RichTextToolbar />
+      <PlateView autoFocus placeholder="Enter some rich text..." spellCheck />
     </EditorRoot>
   );
-};
-
-export default RichTextExample;
+}

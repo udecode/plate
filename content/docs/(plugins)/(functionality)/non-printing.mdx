@@ -65,6 +65,8 @@ import {
   NonPrintingPlugin,
   nonPrintingSetEnabled,
   nonPrintingToggle,
+} from 'platejs';
+import {
   useCreateEditor,
   useNonPrinting,
 } from 'platejs/react';
@@ -86,7 +88,7 @@ nonPrintingSetEnabled(editor, true);
 nonPrintingToggle(editor);
 ```
 
-For headless editors or custom decoration renderers without React, import `NonPrintingPlugin`, `DEFAULT_NON_PRINTING_SYMBOLS`, `resolveNonPrintingSymbols`, `collectNonPrintingTextDecorations`, and `collectNonPrintingEntryDecorations` from `platejs`.
+For headless editors or custom decoration renderers without React, import `NonPrintingPlugin`, `DEFAULT_NON_PRINTING_SYMBOLS`, and `resolveNonPrintingSymbols` from `platejs`.
 
 ### View scope and styling contract
 

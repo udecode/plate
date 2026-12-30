@@ -16,11 +16,8 @@ export const ARCH_GUIDANCE_CONTRACTS = [
     skill: 'references/plugins.md',
     tokens: [
       { label: 'nodeView', pattern: /\bnodeView\b/u },
-      { label: 'DOM spec', pattern: /\bspec:/u },
       { label: 'React component', pattern: /\bcomponent:/u },
-      { label: 'eager portal', pattern: /\beager React portal\b/u },
       { label: 'domLeafSpecFacet', pattern: /\bdomLeafSpecFacet\b/u },
-      { label: 'domSpec', pattern: /\bdomSpec\b/u },
       { label: 'renderStatic', pattern: /\brenderStatic\b/u },
     ],
   },
@@ -36,8 +33,7 @@ export const ARCH_GUIDANCE_CONTRACTS = [
       { label: 'PlateView', pattern: /\bPlateView\b/u },
       { label: 'EditorRoot', pattern: /\bEditorRoot\b/u },
       { label: '<Plate ', pattern: /<Plate\s+editor=/u },
-      { label: 'hiddenBoundaries()', pattern: /\bhiddenBoundaries\(\)/u },
-      { label: 'virtualized threshold', pattern: /\bthreshold:\s*500\b/u },
+      { label: 'virtual', pattern: /\bvirtual\b/u },
     ],
   },
   {
@@ -50,10 +46,10 @@ export const ARCH_GUIDANCE_CONTRACTS = [
     tokens: [
       { label: 'useEditorSelector', pattern: /\buseEditorSelector\b/u },
       { label: 'dependsOn', pattern: /\bdependsOn\b/u },
-      { label: 'useElementSelected', pattern: /\buseElementSelected\b/u },
+      { label: 'useElement', pattern: /\buseElement\b/u },
       { label: 'useViewStore', pattern: /\buseViewStore\b/u },
       { label: 'usePluginStore', pattern: /\busePluginStore\b/u },
-      { label: 'defineStateField', pattern: /\bdefineStateField\b/u },
+      { label: 'pluginStoreFacet', pattern: /\bpluginStoreFacet\b/u },
     ],
   },
   {

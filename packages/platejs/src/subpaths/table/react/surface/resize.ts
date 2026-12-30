@@ -1,9 +1,10 @@
 import type * as React from 'react';
 import { useCallback, useRef } from 'react';
 
-import { isElementNode, nodesSet } from '../../../../core';
+import { isElementNode, setProps } from '../../../../core';
 import { TableMap } from '../../../../features/table';
 import {
+  getTableRowKeys,
   resolveDisplayTableColumnWidths,
   useIsomorphicLayoutEffect,
 } from '../dom-utils';
@@ -135,15 +136,11 @@ export function useSurfaceResize(
       const loc = getTableLocation();
       if (!loc) return false;
       const rounded = nextWidths.map((w) => Math.max(1, Math.round(w)));
-      editor.tx((tx) => {
-        nodesSet(
-          tx,
-          {
-            colSizes: rounded,
-            columnWidths: rounded,
-          },
-          { at: loc.tablePath }
-        );
+      editor.update((tx) => {
+        setProps(tx, loc.tableKey, {
+          colSizes: rounded,
+          columnWidths: rounded,
+        });
       });
       return true;
     },
@@ -161,8 +158,11 @@ export function useSurfaceResize(
         TABLE_SURFACE_MIN_ROW_HEIGHT,
         Math.round(nextHeight)
       );
-      editor.tx((tx) => {
-        nodesSet(tx, { height: rounded }, { at: [...loc.tablePath, rowIndex] });
+      editor.update((tx) => {
+        const rowKey = getTableRowKeys(tx, loc.tableKey)[rowIndex];
+        if (rowKey) {
+          setProps(tx, rowKey, { height: rounded });
+        }
       });
       return true;
     },
@@ -179,7 +179,6 @@ export function useSurfaceResize(
   const resizeWidths = useRef<number[]>([]);
   const startGesture = useResizeGesture({
     containerRef,
-    tableRef: tableElRef,
     element,
     onResize: (resize) => {
       custom?.onResize(resize);
@@ -230,6 +229,7 @@ export function useSurfaceResize(
       setRefreshTick((v) => v + 1);
       custom?.onResizeEnd();
     },
+    tableRef: tableElRef,
   });
 
   const startResizeSession = useCallback(
@@ -282,11 +282,9 @@ export function useSurfaceResize(
       const win = doc.defaultView;
       if (!win) return false;
 
-      const entries = getColumnEntriesFromMap(
-        loc.element,
-        loc.tablePath,
-        colIndex
-      ).filter((e) => e.col === colIndex && e.colSpan === 1);
+      const entries = getColumnEntriesFromMap(loc.element, colIndex).filter(
+        (e) => e.col === colIndex && e.colSpan === 1
+      );
       if (entries.length === 0) return false;
 
       const contentRows = getContentTableRowsDom(t);

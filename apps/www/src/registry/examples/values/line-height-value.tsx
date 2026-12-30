@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const lineHeightValue: Value = (
+export const lineHeightValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={2}>The Reading Room at Low Tide</hheading>
     <hp lineHeight={1.2} spaceAfter={16}>

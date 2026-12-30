@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ChevronDownIcon, LockIcon } from 'lucide-react';
-import { IS_APPLE } from 'platejs';
+import { usesAppleDOMHotkeys } from 'platejs/dom';
 import {
   type DropdownPreset,
   BUILTIN_DROPDOWN_PRESETS,
@@ -10,10 +10,9 @@ import {
 import {
   type EditorElementProps,
   EditorElement,
+  nodeView,
   useEditor,
   useEditorReadOnly,
-  usePath,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -50,12 +49,9 @@ export const DropdownChipPresetContext = React.createContext<
   readonly DropdownPreset[]
 >(BUILTIN_DROPDOWN_PRESETS);
 
-export function DropdownChipElement(
-  props: EditorElementProps<typeof DropdownChipPlugin>
-) {
-  const { element } = props;
+export function DropdownChipElement(props: EditorElementProps) {
+  const { element, nodeKey } = props;
   const editor = useEditor();
-  const path = usePath();
   const readOnly = useEditorReadOnly();
   const mounted = useMounted();
   const presets = React.useContext(DropdownChipPresetContext);
@@ -66,7 +62,7 @@ export function DropdownChipElement(
   const select = (value: string) => {
     editor.update((tx) => {
       setDropdownChipValue(tx, value, {
-        at: path,
+        at: nodeKey,
       });
     });
   };
@@ -75,15 +71,12 @@ export function DropdownChipElement(
     <EditorElement
       {...props}
       as="span"
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-        'data-slot': 'dropdown-chip',
-        'data-tone': tone,
-      }}
+      contentEditable={false}
+      data-slot="dropdown-chip"
+      data-tone={tone}
       className="group/selected inline-block align-baseline select-none"
     >
-      {mounted && IS_APPLE ? props.children : null}
+      {mounted && usesAppleDOMHotkeys() ? props.children : null}
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger disabled={!canPick}>
           <button
@@ -154,7 +147,7 @@ export function DropdownChipElement(
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      {mounted && IS_APPLE ? null : props.children}
+      {mounted && usesAppleDOMHotkeys() ? null : props.children}
     </EditorElement>
   );
 }
@@ -163,7 +156,6 @@ export const DropdownChipKit = [
   DropdownChipPlugin,
   nodeView({
     component: DropdownChipElement,
-    hydrate: 'eager',
     type: DropdownChipPlugin.key,
   }),
 ] as const;

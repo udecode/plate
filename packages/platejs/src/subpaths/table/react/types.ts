@@ -1,6 +1,6 @@
 import type * as React from 'react';
 
-import type { NodeKey, Path } from '../../../core';
+import type { NodeKey } from '../../../core';
 import type {
   TableCellElement,
   TableElement,
@@ -81,11 +81,11 @@ export type TableControlsAxisAnchor = Readonly<{
 /** Event payload emitted when a table column handle is clicked. */
 export type TableControlsColumnClickEvent = Readonly<{
   anchor: TableControlsAxisAnchor | null;
-  cellPaths: Path[];
+  cellKeys: NodeKey[];
   colIndex: number;
-  deleteTarget: Path | null;
-  insertAfter: Path | null;
-  insertBefore: Path | null;
+  deleteTarget: NodeKey | null;
+  insertAfter: NodeKey | null;
+  insertBefore: NodeKey | null;
   rtl: boolean;
   setMenuOpen: (open: boolean) => void;
 }>;
@@ -107,9 +107,9 @@ export type TableControlsResult = Readonly<{
     axis: 'column' | 'row',
     index: number
   ) => TableControlsAxisAnchor | null;
-  getColumnCellPaths: (colIndex: number) => Path[];
-  getColumnDeleteTarget: (colIndex: number) => Path | null;
-  getColumnInsertTarget: (colIndex: number, before: boolean) => Path | null;
+  getColumnCellKeys: (colIndex: number) => NodeKey[];
+  getColumnDeleteTarget: (colIndex: number) => NodeKey | null;
+  getColumnInsertTarget: (colIndex: number, before: boolean) => NodeKey | null;
   getExtendBarProps: (
     axis: 'column' | 'row'
   ) => React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -335,11 +335,12 @@ export type TableSplitCellResult = Readonly<{
 
 export interface ResolvedTableLocation {
   readonly cellElement: TableCellElement | null;
+  readonly cellKey: NodeKey | null;
   readonly colIndex: number;
   readonly element: TableElement;
+  readonly root?: string;
   readonly rowIndex: number;
-  readonly tableKey: NodeKey | null;
-  readonly tablePath: Path;
+  readonly tableKey: NodeKey;
 }
 
 export type ResizeHandle =

@@ -1,4 +1,4 @@
-import type { Descendant, EditorState, ElementNode, Range } from '../../core';
+import type { EditorState, ElementNode, Span as Range } from '../../core';
 import type {
   InkPassageCluster,
   InkPassageMark,
@@ -25,64 +25,6 @@ export type CommentChangeMember = Readonly<{
   id: string;
   incarnations?: readonly string[];
 }>;
-
-export type CommentAttachment =
-  | Readonly<{
-      elementId: string | null;
-      quote: string;
-      range: Range;
-      status: 'attached';
-      type: 'range';
-    }>
-  | Readonly<{ status: 'unavailable'; type: 'range' }>
-  | Readonly<{
-      activeChangeId: string | null;
-      groupId: string | null;
-      id: string;
-      incarnation?: string;
-      locations: ReadonlyArray<Readonly<{ changeId: string; range: Range }>>;
-      members?: readonly CommentChangeMember[];
-      ranges: readonly Range[];
-      status: CommentChangeTargetStatus;
-      type: 'change';
-    }>;
-
-type CommentMessage = Readonly<{
-  body: readonly Descendant[];
-  createdAt: string;
-  editedAt?: string;
-  id: string;
-  userId: string;
-}>;
-
-export type CommentThread = Readonly<{
-  createdAt: string;
-  data?: Readonly<Record<string, unknown>>;
-  excerpt: string;
-  id: string;
-  messages: readonly CommentMessage[];
-  resolution: Readonly<{
-    resolvedAt: string | null;
-    userId: string | null;
-  }> | null;
-  resolved?: boolean;
-  target:
-    | Readonly<{ type: 'range' }>
-    | Readonly<{
-        id: string;
-        incarnation?: string;
-        members?: readonly CommentChangeMember[];
-        type: 'change';
-      }>;
-  userId: string;
-}>;
-
-export type CommentMutationResult<T = undefined> =
-  | Readonly<{ status: 'applied'; value: T }>
-  | Readonly<{ status: 'aborted' }>
-  | Readonly<{ reason: string; status: 'invalid' }>
-  | Readonly<{ code?: string; status: 'rejected' }>
-  | Readonly<{ status: 'stale' }>;
 
 /** Tool metadata hints exposed to model clients and browser tool hosts. */
 export type EditorToolAnnotation = Readonly<{

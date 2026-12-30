@@ -8,12 +8,12 @@ import {
   type PromptCite,
 } from '../../ai/prompt';
 import {
-  type Descendant,
   type Editor,
   type ElementNode,
   hasPlugin,
   isElementNode,
-  nodeText,
+  type Json,
+  type NodeJSON,
   pluginElementType,
 } from '../../core';
 
@@ -21,18 +21,17 @@ import {
 export const PROMPT_CITE_TYPE = 'promptCite' as const;
 
 /** Inline void element node holding a validated `PromptCite` payload. */
-export interface PromptCiteElement extends ElementNode {
+export type PromptCiteElement = ElementNode & {
   readonly cite: PromptCite;
   readonly citeKey: string;
   readonly type: typeof PROMPT_CITE_TYPE;
-}
+};
 
 let promptCiteKeyCounter = 0;
 
 /** Returns a fresh editor-local key for a `promptCite` element node. */
 export function nextPromptCiteKey(): string {
   promptCiteKeyCounter += 1;
-
   return `cite-${promptCiteKeyCounter}`;
 }
 
@@ -42,7 +41,7 @@ export const getMentionType = (editor: Editor): string | null =>
     : null;
 
 export const isMentionElement = (
-  node: Descendant,
+  node: NodeJSON,
   mentionType: string
 ): node is ElementNode & {
   kind?: PromptChipKind;
@@ -51,17 +50,22 @@ export const isMentionElement = (
 } =>
   isElementNode(node) &&
   node.type === mentionType &&
-  typeof (node as Readonly<Record<string, unknown>>).ref === 'string';
+  typeof node.ref === 'string';
 
 export const isPromptCiteElement = (
-  node: Descendant
+  node: NodeJSON
 ): node is PromptCiteElement =>
   isElementNode(node) &&
   node.type === PROMPT_CITE_TYPE &&
-  isPromptCite((node as Readonly<Record<string, unknown>>).cite);
+  isPromptCite(node.cite);
+
+export function nodePlainText(node: NodeJSON): string {
+  if (!isElementNode(node)) return node.text;
+  return (node.children ?? []).map(nodePlainText).join('');
+}
 
 export const collectDocMentions = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   mentionType: string | null,
   out = new Set<string>()
 ): Set<string> => {
@@ -83,7 +87,7 @@ export const collectDocMentions = (
 
 /** Serializes a prompt editor document into its canonical wire string. */
 export const defaultSerializeValue = (
-  children: readonly Descendant[],
+  children: readonly NodeJSON[],
   editor: Editor
 ): string => {
   const mentionType = getMentionType(editor);
@@ -102,7 +106,7 @@ export const defaultSerializeValue = (
               if (isPromptCiteElement(node)) {
                 return formatPromptCite(node.cite);
               }
-              return nodeText(node);
+              return nodePlainText(node);
             })
             .join('')
         : ''
@@ -114,15 +118,15 @@ export const defaultSerializeValue = (
 export const defaultParseValue = (
   message: string,
   editor: Editor
-): Descendant[] => {
+): NodeJSON[] => {
   const mentionType = getMentionType(editor);
 
   return message.split('\n').map((line) => {
-    const children: Descendant[] = [];
+    const children: NodeJSON[] = [];
 
     for (const part of parsePromptMessage(line)) {
       if (part.type === 'text') {
-        children.push({ text: part.text });
+        if (part.text) children.push({ text: part.text });
         continue;
       }
 
@@ -131,10 +135,8 @@ export const defaultParseValue = (
           children.push({ text: formatPromptMention(part) });
           continue;
         }
-        const prev = children.at(-1);
-        if (!prev || isElementNode(prev)) children.push({ text: '' });
         children.push({
-          children: [{ text: '' }],
+          children: [],
           kind: part.kind,
           ...(part.label.trim().length > 0 ? { label: part.label } : {}),
           ref: part.ref,
@@ -143,18 +145,13 @@ export const defaultParseValue = (
         continue;
       }
 
-      const prev = children.at(-1);
-      if (!prev || isElementNode(prev)) children.push({ text: '' });
       children.push({
-        children: [{ text: '' }],
-        cite: part.cite,
+        children: [],
+        cite: part.cite as unknown as Json,
         citeKey: nextPromptCiteKey(),
         type: PROMPT_CITE_TYPE,
       });
     }
-
-    const last = children.at(-1);
-    if (!last || isElementNode(last)) children.push({ text: '' });
 
     return { children, type: 'paragraph' };
   });

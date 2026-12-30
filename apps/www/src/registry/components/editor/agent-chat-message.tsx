@@ -2,16 +2,16 @@
 
 import { type FileUIPart, type UIMessage, getToolName, isToolUIPart } from 'ai';
 import { CheckIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react';
-import type { Editor } from 'platejs';
-import { nodesById, scrollEditorIntoView, hasPlugin } from 'platejs';
+import { byId, type Editor, elementOf, hasPlugin, point } from 'platejs';
 import type { PromptCite } from 'platejs/ai/prompt';
-import { AuthoredPlugin, authoredChange } from 'platejs/authored';
+import { AuthoredPlugin, authoredRanges } from 'platejs/authored';
 import {
   CommentsPlugin,
   commentsAttachment,
   commentsGetThread,
   commentsSetActive,
 } from 'platejs/comments';
+import { scrollEditorIntoView } from 'platejs/dom';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -255,26 +255,22 @@ export function AgentMessage({
       const attachment = commentsAttachment(editor, receipt.threadId);
 
       if (attachment?.type === 'range' && attachment.status === 'attached') {
-        scrollEditorIntoView(editor, attachment.range, {
-          scrollMode: 'if-needed',
-        });
+        void scrollEditorIntoView(editor, attachment.range.anchor);
 
         return;
       }
       if (attachment?.type === 'change' && attachment.ranges[0]) {
-        scrollEditorIntoView(editor, attachment.ranges[0], {
-          scrollMode: 'if-needed',
-        });
+        void scrollEditorIntoView(editor, attachment.ranges[0].anchor);
 
         return;
       }
     }
 
     if (receipt.changeId && hasPlugin(editor, AuthoredPlugin)) {
-      const range = authoredChange(editor, receipt.changeId)?.ranges[0];
+      const range = authoredRanges(editor, receipt.changeId)[0];
 
       if (range) {
-        scrollEditorIntoView(editor, range, { scrollMode: 'if-needed' });
+        void scrollEditorIntoView(editor, range.anchor);
 
         return;
       }
@@ -283,10 +279,11 @@ export function AgentMessage({
     const firstBlockId = receipt.affectedBlockIds?.[0];
 
     if (firstBlockId) {
-      const target = nodesById(editor, firstBlockId);
+      const targetKey = byId(editor, firstBlockId);
+      const target = targetKey ? elementOf(editor, targetKey) : null;
 
       if (target) {
-        scrollEditorIntoView(editor, target.path, { scrollMode: 'if-needed' });
+        void scrollEditorIntoView(editor, point(target.at, target.root));
       }
     }
   };

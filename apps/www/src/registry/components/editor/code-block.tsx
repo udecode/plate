@@ -3,15 +3,15 @@
 import { cn } from 'cn';
 import {
   type CodeHighlightLowlight,
+  CodeHighlightPlugin,
+  type CodeHighlightPluginState,
   type Editor,
-  type ElementNode,
-  isElementNode,
-  nodesAbove,
-  nodesPath,
+  elementOf,
+  findAbove,
   getPluginStore,
   hasPlugin,
+  type NodeKey,
 } from 'platejs';
-import { CodeHighlightPlugin } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -39,21 +39,20 @@ const cloneLowlightReference = (
     : Object.assign(Object.create(proto), latest);
 };
 
-const isInsideTableCell = (editor: Editor, element: ElementNode): boolean => {
-  const path = nodesPath(editor, element);
-
-  if (!path) return false;
+const isInsideTableCell = (editor: Editor, nodeKey: NodeKey): boolean => {
+  const block = elementOf(editor, nodeKey);
+  if (!block) return false;
 
   return Boolean(
-    nodesAbove(editor, {
-      at: path,
-      match: (node) =>
-        isElementNode(node) &&
-        (node.type === 'tableCell' ||
-          node.type === 'tableHeaderCell' ||
-          node.type === 'td' ||
-          node.type === 'th'),
-    })
+    findAbove(
+      editor,
+      (node) =>
+        node.type === 'tableCell' ||
+        node.type === 'tableHeaderCell' ||
+        node.type === 'td' ||
+        node.type === 'th',
+      { assoc: 1, pos: block.at, root: block.root }
+    )
   );
 };
 
@@ -64,7 +63,7 @@ export function CodeBlockElement({
   ...props
 }: CodeBlockElementProps) {
   const [lineWrap, setLineWrap] = React.useState(
-    () => defaultLineWrap || isInsideTableCell(props.editor, props.element)
+    () => defaultLineWrap || isInsideTableCell(props.editor, props.nodeKey)
   );
 
   React.useEffect(() => {
@@ -73,11 +72,13 @@ export function CodeBlockElement({
     let cancelled = false;
 
     const ensureLanguageLoaded = () => {
-      const { defaultLanguage, lowlight: currentLowlight } = getPluginStore(
-        props.editor,
-        CodeHighlightPlugin
-      ).get();
-      const language = props.element.language || defaultLanguage;
+      const store = getPluginStore(props.editor, CodeHighlightPlugin);
+      const { defaultLanguage, lowlight: currentLowlight } =
+        store.get() as unknown as CodeHighlightPluginState;
+      const language =
+        (typeof props.element.language === 'string'
+          ? props.element.language
+          : undefined) || defaultLanguage;
 
       if (
         !language ||
@@ -94,12 +95,12 @@ export function CodeBlockElement({
       void loadCodeBlockLanguage(currentLowlight, language).then(() => {
         if (cancelled || !currentLowlight.registered(language)) return;
 
-        const latest = getPluginStore(props.editor, CodeHighlightPlugin).get()
+        const latest = (store.get() as unknown as CodeHighlightPluginState)
           .lowlight;
 
         if (!latest || readRegister(latest) !== currentRegister) return;
 
-        getPluginStore(props.editor, CodeHighlightPlugin).set({
+        store.set({
           lowlight: cloneLowlightReference(latest),
         });
       });

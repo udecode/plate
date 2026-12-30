@@ -8,16 +8,18 @@ import {
   ChevronRightIcon,
 } from 'lucide-react';
 import {
+  type DateElement as DateNode,
   DatePlugin,
-  focusEditor,
+  elementOf,
   formatDateValue,
   parseCanonicalDateValue,
-  pointsAfter,
-  resolveWindow,
-  selectionGet,
-  selectionSet,
-  SetNodes,
+  point,
+  select,
+  selectionOf,
+  setProps,
+  widthOf,
 } from 'platejs';
+import { focusEditor, resolveWindow } from 'platejs/dom';
 import {
   type EditorElementProps,
   EditorElement,
@@ -257,8 +259,8 @@ function DateCalendarDropdown({
   );
 }
 
-export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
-  const { editor, element } = props;
+export function DateElement(props: EditorElementProps<DateNode>) {
+  const { editor, element, nodeKey } = props;
   const readOnly = useEditorReadOnly();
   const openRef = React.useRef(false);
   const openAtPointerDownRef = React.useRef(false);
@@ -303,12 +305,15 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
     if (closedOutside || readOnly) return undefined;
 
     const restoreFocus = () => {
-      if (editor.state.readOnly) return;
-      if (!selectionGet(editor)) {
-        const point = pointsAfter(editor, element);
-        if (point) {
+      if (editor.readOnly) return;
+      if (!selectionOf(editor)) {
+        const blk = elementOf(editor, nodeKey);
+        const after = blk
+          ? point(blk.at + widthOf(editor.state, blk.node), blk.root)
+          : null;
+        if (after) {
           editor.update((tx) => {
-            selectionSet(tx, point);
+            select(tx, after);
           });
         }
       }
@@ -330,7 +335,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
     return () => {
       view.cancelAnimationFrame(frame);
     };
-  }, [editor, element, isOpen, readOnly]);
+  }, [editor, element, isOpen, nodeKey, readOnly]);
 
   React.useEffect(() => {
     if (!isOpen) return undefined;
@@ -382,7 +387,10 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
 
   const confirmDate = React.useCallback(
     (day: string) => {
-      const point = pointsAfter(editor, element);
+      const blk = elementOf(editor, nodeKey);
+      const after = blk
+        ? point(blk.at + widthOf(editor.state, blk.node), blk.root)
+        : null;
       const value = formatDateReminderValue({
         ...parseDateReminderValue(element.value),
         date: day,
@@ -390,20 +398,20 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
 
       // Move the selection before saving, so undoing the save
       // keeps the caret outside the chip.
-      if (point && !editor.state.readOnly) {
+      if (after && !editor.readOnly) {
         editor.update((tx) => {
-          selectionSet(tx, point);
+          select(tx, after);
         });
       }
-      if (value !== element.value && !editor.state.readOnly) {
+      if (value !== element.value && !editor.readOnly) {
         editor.update((tx) => {
-          tx.run(SetNodes, { options: { at: element }, props: { value } });
+          setProps(tx, nodeKey, { value });
         });
       }
       outsideCloseRef.current = false;
       setOpenState(false);
     },
-    [editor, element, setOpenState]
+    [editor, element, nodeKey, setOpenState]
   );
 
   const reminder = parsed?.remind !== undefined;
@@ -430,10 +438,7 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
     <EditorElement
       {...props}
       className="inline-block indent-0"
-      attributes={{
-        ...props.attributes,
-        contentEditable: false,
-      }}
+      contentEditable={false}
     >
       {readOnly ? (
         <span className={className}>{label}</span>
@@ -603,9 +608,8 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
                 value={parsed}
                 onChange={(next) => {
                   editor.update((tx) => {
-                    tx.run(SetNodes, {
-                      options: { at: element },
-                      props: { value: formatDateReminderValue(next) },
+                    setProps(tx, nodeKey, {
+                      value: formatDateReminderValue(next),
                     });
                   });
                 }}
@@ -621,5 +625,5 @@ export function DateElement(props: EditorElementProps<typeof DatePlugin>) {
 
 export const DateKit = [
   DatePlugin,
-  nodeView({ component: DateElement, hydrate: 'eager', type: DatePlugin.key }),
+  nodeView({ component: DateElement, type: DatePlugin.key }),
 ];

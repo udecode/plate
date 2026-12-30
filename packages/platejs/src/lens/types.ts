@@ -1,15 +1,26 @@
 import type {
-  CapabilitySlot,
-  CommitAdmission,
-  CommitDraft,
-  Descendant,
-  DocumentValue,
-  EditorLensPort,
+  Change,
+  DocumentJSON,
+  EditorState,
+  ElementNode,
+  Json,
+  NodeJSON,
   PluginHandle,
   PluginNode,
 } from '../core';
-import type { ProjectedTxWrapper } from '../core/commit-pipeline';
 import type { EditorLensTextSpec } from './text-mask';
+
+/** Write admission outcome returned by lens write checks. */
+export type LensWriteAdmission =
+  | Readonly<{ allow: true }>
+  | Readonly<{ allow: false; reason?: string }>;
+
+/** Context passed to lens write-confinement checks on kernel commits. */
+export interface LensWriteContext {
+  readonly change: Change;
+  readonly next: EditorState;
+  readonly start: EditorState;
+}
 
 /** Context supplied to block-level EditorLens callbacks. */
 export interface EditorLensBlockContext<TPrepared = undefined> {
@@ -23,26 +34,26 @@ export interface EditorLensBlocksSpec<TPrepared = undefined> {
   /** Expose the block children of one uniquely identified top-level element. */
   readonly hoist?: string;
   /** Transform inserted blocks before the normal visibility and grant checks. */
-  readonly prepareInsert?: (node: Descendant) => Descendant;
+  readonly prepareInsert?: (node: NodeJSON) => NodeJSON;
   readonly canInsert?: (
-    node: Descendant,
+    node: NodeJSON,
     ctx: EditorLensBlockContext<TPrepared>
   ) => boolean;
   readonly canRemove?: (
-    block: import('../core').ElementNode,
+    block: ElementNode,
     ctx: EditorLensBlockContext<TPrepared>
   ) => boolean;
   readonly readOnly?: boolean;
   readonly select?: (
-    blocks: readonly Descendant[],
+    blocks: readonly NodeJSON[],
     ctx: EditorLensBlockContext<TPrepared>
   ) => readonly number[];
   readonly where?: (
-    block: any,
+    block: NodeJSON,
     ctx?: EditorLensBlockContext<TPrepared>
   ) => boolean;
   readonly writable?: (
-    block: import('../core').ElementNode,
+    block: ElementNode,
     ctx: EditorLensBlockContext<TPrepared>
   ) => boolean;
 }
@@ -50,9 +61,9 @@ export interface EditorLensBlocksSpec<TPrepared = undefined> {
 /** Structured element-level filtering specification. */
 export interface EditorLensElementsSpec<TPrepared = undefined> {
   readonly where?: (
-    block: any,
+    block: NodeJSON,
     ctx: {
-      readonly path: any;
+      readonly path: readonly number[];
       readonly prepared: TPrepared;
       readonly root: string;
     }
@@ -93,23 +104,23 @@ export interface EditorLensRecordsSpec {
 
 /** Declarative specification of a read-projection and write-confinement lens. */
 export interface LensDefinition<TPrepared = undefined> {
-  readonly allowWrite?: (draft: CommitDraft) => CommitAdmission;
+  readonly allowWrite?: (context: LensWriteContext) => LensWriteAdmission;
   readonly blocks?:
-    | ((block: Descendant) => boolean)
+    | ((block: NodeJSON) => boolean)
     | EditorLensBlocksSpec<TPrepared>;
   readonly elements?: EditorLensElementsSpec<TPrepared>;
   readonly name?: string;
-  readonly prepare?: (doc: DocumentValue) => TPrepared;
+  readonly prepare?: (doc: DocumentJSON) => TPrepared;
   readonly projectMeta?: (
-    meta: Readonly<Record<string, unknown>>
-  ) => Readonly<Record<string, unknown>>;
+    meta: Readonly<Record<string, Json>>
+  ) => Readonly<Record<string, Json>>;
   readonly projectNodes?: (
-    nodes: readonly Descendant[],
+    nodes: readonly NodeJSON[],
     root?: string
-  ) => readonly Descendant[];
+  ) => readonly NodeJSON[];
   readonly projectRecords?: (
-    records: NonNullable<DocumentValue['records']>
-  ) => NonNullable<DocumentValue['records']>;
+    records: NonNullable<DocumentJSON['records']>
+  ) => NonNullable<DocumentJSON['records']>;
   readonly readOnly?: boolean;
   readonly records?:
     | ((collection: string, id: string, value: unknown) => boolean)
@@ -122,28 +133,26 @@ export interface LensDefinition<TPrepared = undefined> {
   readonly text?: EditorLensTextSpec;
 }
 
-/** Compiled editor lens exposing its capability slot, plugin, write check, and project helpers. */
-export interface EditorLens extends EditorLensPort {
+/** Compiled editor lens exposing its plugin, write check, and project helpers. */
+export interface EditorLens {
   readonly '~lens.handle': true;
-  readonly capability: CapabilitySlot<Record<string, never>>;
-  readonly capabilityId?: symbol;
-  readonly checkWrite: (draft: CommitDraft) => CommitAdmission;
-  readonly definition: LensDefinition<any>;
+  readonly blockParent?: (blocks: readonly NodeJSON[]) => number;
+  readonly checkWrite: (
+    start: EditorState,
+    next: EditorState,
+    change: Change
+  ) => LensWriteAdmission;
+  readonly createLensError: (message: string, code?: string) => Error;
+  readonly definition: LensDefinition<unknown>;
+  readonly isIdentity?: boolean;
   readonly name: string;
-  readonly plugin: PluginNode & PluginHandle<any>;
+  readonly plugin: PluginNode & PluginHandle;
+  readonly prepareInsert?: (node: NodeJSON) => NodeJSON;
   readonly project: (
-    nodes: readonly Descendant[],
+    nodes: readonly NodeJSON[],
     root?: string
-  ) => readonly Descendant[];
-  readonly projectSelection?: (
-    rawSel: import('../core').Selection | null,
-    rawView: import('../core').ReadView,
-    projDoc: DocumentValue,
-    session?: import('../core').InternalSession,
-    parent?: number
-  ) => import('../core').Selection | null;
-  readonly projectTransaction?: ProjectedTxWrapper;
-  readonly projectValue: (value: DocumentValue) => DocumentValue;
+  ) => readonly NodeJSON[];
+  readonly projectValue: (value: DocumentJSON) => DocumentJSON;
   readonly readOnly: boolean;
   readonly scopeTags?: readonly string[];
 }

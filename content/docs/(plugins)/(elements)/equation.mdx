@@ -35,7 +35,7 @@ Equation adds block and inline void nodes for LaTeX expressions. Both nodes stor
 <ComponentSource name="math" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { MathKit } from '@/components/editor/math';
 
@@ -93,7 +93,8 @@ Use both React plugins when your editor supports block and inline equations.
 
 ```tsx
 import { EquationPlugin, InlineEquationPlugin, MathRules } from 'platejs';
-import { createEditor, nodeView } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { nodeView } from 'platejs/react';
 
 import {
   EquationElement,
@@ -103,10 +104,10 @@ import {
 export const editor = createEditor({
   plugins: [
     InlineEquationPlugin.configure({ inputRules: [MathRules.markdown({ variant: '$' })] }),
-        nodeView({ component: InlineEquationElement, hydrate: 'eager', type: InlineEquationPlugin.key }),
-        EquationPlugin.configure({ inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })] }),
-        nodeView({ component: EquationElement, hydrate: 'eager', type: EquationPlugin.key })
-    ],
+    nodeView({ component: InlineEquationElement, type: InlineEquationPlugin.key }),
+    EquationPlugin.configure({ inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })] }),
+    nodeView({ component: EquationElement, type: EquationPlugin.key }),
+  ],
 });
 ```
 
@@ -125,7 +126,10 @@ Use each plugin's scoped update surface.
 ```tsx
 import {
   EquationPlugin,
-  InlineEquationPlugin, equationInsert, inlineEquationInsert } from 'platejs';
+  InlineEquationPlugin,
+  equationInsert,
+  inlineEquationInsert,
+} from 'platejs';
 
 equationInsert(editor, {}, { select: true });
 inlineEquationInsert(editor, { latex: 'E = mc^2' }, { select: true });

@@ -1,5 +1,5 @@
-import { isSafeObjectKey } from '../core';
 import type { SensitivityLabel } from '../lens/sensitivity';
+import { isSafeObjectKey } from './value-utils.internal';
 
 /** Branded validated workspace document identifier. */
 export type DocId = string & { readonly __docId: unique symbol };
@@ -319,99 +319,89 @@ function evaluateShapeFilterDepth(
   depth: number
 ): boolean {
   if (filter === undefined) return true;
-  if (depth > MAX_FILTER_DEPTH) return false;
-  if (!filter || typeof filter !== 'object' || Array.isArray(filter)) {
+  if (
+    depth > MAX_FILTER_DEPTH ||
+    !filter ||
+    typeof filter !== 'object' ||
+    Array.isArray(filter)
+  ) {
     return false;
   }
+  if (filter.op === 'and') {
+    return (
+      Array.isArray(filter.filters) &&
+      filter.filters.every((f) =>
+        evaluateShapeFilterDepth(summary, f, depth + 1)
+      )
+    );
+  }
+  if (filter.op === 'or') {
+    return (
+      Array.isArray(filter.filters) &&
+      filter.filters.some((f) =>
+        evaluateShapeFilterDepth(summary, f, depth + 1)
+      )
+    );
+  }
+  if (filter.op === 'not') {
+    return (
+      Boolean(filter.filter && typeof filter.filter === 'object') &&
+      !evaluateShapeFilterDepth(summary, filter.filter, depth + 1)
+    );
+  }
+  if (!('field' in filter) || typeof filter.field !== 'string') return false;
+  const val = readSummaryField(summary, filter.field);
   switch (filter.op) {
-    case 'and': {
-      if (!Array.isArray(filter.filters)) return false;
-      return filter.filters.every((f) =>
-        evaluateShapeFilterDepth(summary, f, depth + 1)
-      );
-    }
-    case 'or': {
-      if (!Array.isArray(filter.filters)) return false;
-      return filter.filters.some((f) =>
-        evaluateShapeFilterDepth(summary, f, depth + 1)
-      );
-    }
-    case 'not': {
-      if (!filter.filter || typeof filter.filter !== 'object') return false;
-      return !evaluateShapeFilterDepth(summary, filter.filter, depth + 1);
-    }
     case 'exists': {
-      if (typeof filter.field !== 'string') return false;
-      const val = readSummaryField(summary, filter.field);
       const present =
         filter.field === 'tags' || filter.field === 'aliases'
           ? Array.isArray(val) && val.length > 0
           : val !== undefined && val !== null;
       return filter.value === false ? !present : present;
     }
-    case 'eq': {
-      if (typeof filter.field !== 'string') return false;
-      const val = readSummaryField(summary, filter.field);
-      if (filter.value === null || filter.value === undefined) {
-        return val === null || val === undefined;
-      }
-      if (typeof filter.value === 'number' && !Number.isFinite(filter.value)) {
-        return false;
-      }
-      return val === filter.value;
-    }
+    case 'eq':
     case 'neq': {
-      if (typeof filter.field !== 'string') return false;
-      const val = readSummaryField(summary, filter.field);
-      if (filter.value === null || filter.value === undefined) {
-        return val !== null && val !== undefined;
-      }
-      if (typeof filter.value === 'number' && !Number.isFinite(filter.value)) {
-        return true;
-      }
-      return val !== filter.value;
+      const matches =
+        filter.value === null || filter.value === undefined
+          ? val === null || val === undefined
+          : !(
+              typeof filter.value === 'number' && !Number.isFinite(filter.value)
+            ) && val === filter.value;
+      return filter.op === 'eq' ? matches : !matches;
     }
     case 'gt':
     case 'gte':
     case 'lt':
     case 'lte': {
-      if (typeof filter.field !== 'string') return false;
-      if (!isComparableScalar(filter.value)) return false;
-      const val = readSummaryField(summary, filter.field);
-      if (!isComparableScalar(val) || typeof val !== typeof filter.value) {
+      if (
+        !isComparableScalar(filter.value) ||
+        !isComparableScalar(val) ||
+        typeof val !== typeof filter.value
+      ) {
         return false;
       }
       if (filter.op === 'gt') return val > filter.value;
       if (filter.op === 'gte') return val >= filter.value;
-      if (filter.op === 'lt') return val < filter.value;
-      return val <= filter.value;
+      return filter.op === 'lt' ? val < filter.value : val <= filter.value;
     }
     case 'in': {
-      if (typeof filter.field !== 'string' || !Array.isArray(filter.values)) {
-        return false;
-      }
-      const val = readSummaryField(summary, filter.field);
-      for (const candidate of filter.values) {
-        if (candidate === null || candidate === undefined) {
-          if (val === null || val === undefined) return true;
-        } else if (
-          !(typeof candidate === 'number' && !Number.isFinite(candidate)) &&
-          val === candidate
-        ) {
-          return true;
-        }
-      }
-      return false;
+      return (
+        Array.isArray(filter.values) &&
+        filter.values.some((c) =>
+          c === null || c === undefined
+            ? val === null || val === undefined
+            : !(typeof c === 'number' && !Number.isFinite(c)) && val === c
+        )
+      );
     }
     case 'contains': {
-      if (typeof filter.field !== 'string') return false;
       if (filter.value === null || filter.value === undefined) return false;
-      const val = readSummaryField(summary, filter.field);
       if (Array.isArray(val)) return val.includes(filter.value);
-      if (typeof val === 'string' && typeof filter.value === 'string') {
-        return val.includes(filter.value);
-      }
-      return false;
+      return (
+        typeof val === 'string' &&
+        typeof filter.value === 'string' &&
+        val.includes(filter.value)
+      );
     }
     default: {
       return false;

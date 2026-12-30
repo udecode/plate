@@ -1,11 +1,11 @@
 /** @jsxRuntime classic */
 /** @jsx jsx */
 import { jsx } from 'platejs/test';
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 jsx;
 
-export const dndDocumentValue: Value = (
+export const dndDocumentValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={3}>Q3 launch: Offline mode</hheading>
     <hcallout icon="🚀">
@@ -29,7 +29,7 @@ export const dndDocumentValue: Value = (
   </fragment>
 );
 
-export const dndOtherEditorValue: Value = (
+export const dndOtherEditorValue: readonly NodeJSON[] = (
   <fragment>
     <hheading level={3}>Week of September 14</hheading>
     <hp indent={1} listType="bulleted">

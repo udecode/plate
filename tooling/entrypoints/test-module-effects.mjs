@@ -69,15 +69,6 @@ export const testModuleEffects = {
       'packages/platejs/src/subpaths/root/index.ts',
     ],
   },
-  'packages/playwright/src/artifacts.ts':
-    'writes test output that its caller names',
-  'packages/playwright/src/clipboard.ts': 'reads only the lock file it writes',
-  'packages/playwright/src/test.ts':
-    "writes editor-state.json in the failed test's output folder",
-  'tooling/e2e/playwright/harness-scenario.ts':
-    'writes the trace file that its caller names',
-  'tooling/e2e/playwright/test.ts':
-    "writes editor-state.json in the failed test's output folder",
   'tooling/device/android-adb-shell.ts':
     'runs adb commands against the connected device',
   'tooling/device/android-adb.ts':
@@ -97,9 +88,6 @@ export const testModuleEffects = {
   },
   'tooling/device/web-inspector.test.ts':
     'runs plutil on the messages it builds and listens on a socket in a temporary folder it removes',
-  'packages/playwright/test/clipboard.test.ts': {
-    runs: ['packages/playwright/src/clipboard.ts'],
-  },
   'tooling/config/bunTestSetup.ts':
     'reads only the www modules Bun is loading, which the trace records, and reads the module registry without changing it',
   'tooling/config/bun-test-shard-preload.mjs':

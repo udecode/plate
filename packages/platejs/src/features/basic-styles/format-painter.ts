@@ -1,25 +1,19 @@
 import {
-  childrenGet,
+  blockOf,
   definePlugin,
   type Editor,
-  type ElementNode,
+  ends,
   getPluginViewStore,
-  isElementNode,
+  isCollapsed,
   keymap,
-  nodeGet,
-  type Path,
-  pathEquals,
   pluginStoreFacet,
-  type Point,
-  pointEquals,
   provide,
-  type Range,
-  rangeEdges,
-  rangeIsCollapsed,
-  selectionGet,
-  selectionRoot,
+  rangeOf,
+  selectionOf,
+  type Span,
+  span,
   type StateStore,
-  type TextNode,
+  textOf,
 } from '../../core';
 import {
   applyFormattingSnapshot,
@@ -27,7 +21,6 @@ import {
   captureFormattingSnapshot,
   type FormatOptions,
 } from './format-kernel.internal';
-import { collectBlockTextLeaves } from './selection';
 
 const WORD_CHAR_RE = /[\p{L}\p{N}_'-]/u;
 
@@ -36,12 +29,11 @@ export type { CapturedFormat } from './format-kernel.internal';
 /** Anchor tracking the source range a format painter brush copied from. */
 export type FormatPainterRangeAnchor = {
   readonly release: () => void;
-  readonly resolve: (editor?: unknown) => Range | null;
-  readonly [key: string]: unknown;
+  readonly resolve: (editor?: Editor) => Span | null;
 };
 
 /**
- * One view's format painter. An armed brush always holds the look it copied
+ * One view's format painter. An armed brush holds the look it copied
  * and an anchor on the range it copied from; `once` puts the brush down after
  * one paint, `sticky` keeps it up until disarmed.
  */
@@ -63,87 +55,37 @@ const initialFormatPainterState = (): FormatPainterViewState => ({
   source: null,
 });
 
-function findLowestBlockForPoint(
-  editor: Editor,
-  point: Point,
-  root?: string
-): readonly [ElementNode, Path] | null {
-  for (let depth = point.path.length - 1; depth >= 1; depth -= 1) {
-    const candidate = point.path.slice(0, depth);
-    const node = nodeGet(editor, candidate, root);
-    if (
-      node &&
-      isElementNode(node) &&
-      !editor.state.schema.isInline(node.type)
-    ) {
-      return [node, candidate];
-    }
-  }
-  return null;
-}
-
-function resolveWordRangeAtCaret(
-  editor: Editor,
-  caret: Point,
-  root?: string
-): Range | null {
-  const blockHit = findLowestBlockForPoint(editor, caret, root);
-  if (!blockHit) return null;
-  const [block, blockPath] = blockHit;
-  const leaves = collectBlockTextLeaves(block, blockPath);
-  if (leaves.length === 0) return null;
-
-  let text = '';
-  let offset = -1;
-  for (const [leaf, path] of leaves) {
-    if (pathEquals(path, caret.path)) {
-      offset =
-        text.length + Math.max(0, Math.min(caret.offset, leaf.text.length));
-    }
-    text += leaf.text;
-  }
-  if (offset < 0) return null;
+function resolveWordSpanAtCaret(editor: Editor, at: Span): Span | null {
+  const block = blockOf(editor, at.anchor);
+  if (!block) return null;
+  const text = textOf(editor, block.key);
+  const offset = Math.max(
+    0,
+    Math.min(at.anchor.pos - block.start, text.length)
+  );
   let start = offset;
   let end = offset;
-  while (start && WORD_CHAR_RE.test(text[start - 1])) start -= 1;
-  while (end < text.length && WORD_CHAR_RE.test(text[end])) end += 1;
+  while (start > 0 && WORD_CHAR_RE.test(text[start - 1] ?? '')) start -= 1;
+  while (end < text.length && WORD_CHAR_RE.test(text[end] ?? '')) end += 1;
   if (start === end) return null;
-
-  // A boundary belongs to the leaf on the inside of the word.
-  let anchor: Point | undefined;
-  for (const [leaf, path] of leaves) {
-    if (!anchor && start < leaf.text.length) anchor = { offset: start, path };
-    if (anchor && end <= leaf.text.length) {
-      return { anchor, focus: { offset: end, path } };
-    }
-    start -= leaf.text.length;
-    end -= leaf.text.length;
-  }
-  return null;
+  return span(block.start + start, block.start + end, block.root);
 }
 
 function paintFormatInTx(
   editor: Editor,
   copied: CapturedFormat,
-  target: Range,
-  options: Readonly<{
-    keepSelection: 'collapsed-caret' | 'preserve-range';
-    root?: string;
-  }>
+  target: Span,
+  keepSelection: 'collapsed-caret' | 'preserve-range'
 ): boolean {
   let applied = false;
-  const committed = editor.tx(
+  const committed = editor.update(
     (tx) => {
       applied = applyFormattingSnapshot(tx, editor, copied, {
-        at: {
-          anchor: target.anchor,
-          focus: target.focus,
-          ...(options.root !== undefined ? { root: options.root } : {}),
-        },
-        keepSelection: options.keepSelection,
+        at: target,
+        keepSelection,
       });
     },
-    { merge: false, origin: 'format-painter:paint' }
+    { merge: false, tags: ['format-painter:paint'] }
   );
   return applied && committed !== null;
 }
@@ -152,7 +94,7 @@ function paintFormatInTx(
 export function getFormatPainterViewStore(
   editor: Editor
 ): StateStore<FormatPainterViewState> {
-  return getPluginViewStore<FormatPainterViewState>(editor, 'format_painter');
+  return getPluginViewStore(editor, FormatPainterPlugin);
 }
 
 const readFormatPainterState = (
@@ -166,41 +108,45 @@ const readFormatPainterState = (
 
 const makeFormatPainterSourceAnchor = (
   editor: Editor,
-  range: Range,
-  root?: string
+  range: Span
 ): FormatPainterRangeAnchor => {
-  const handle = editor.createRangeAnchor(range.anchor, range.focus, root);
-  return { release: () => handle.destroy(), resolve: () => handle.read() };
+  let active = true;
+  const anchor = editor.doc.anchor(range);
+  return {
+    release: () => {
+      active = false;
+    },
+    resolve: (ed = editor) => {
+      if (!active) return null;
+      const located = ed.doc.locate(anchor);
+      return located.pieces[0] ?? null;
+    },
+  };
 };
 
 const captureFormatPainterSelection = (
   editor: Editor,
   armed?: 'once' | 'sticky'
 ): boolean => {
-  const sel = selectionGet(editor);
-  if (!sel || sel.kind !== 'text') return false;
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return false;
   const copied = captureFormattingSnapshot(editor, {
     allowCollapsed: true,
-    at: {
-      anchor: sel.anchor,
-      focus: sel.focus,
-      ...(sel.root !== undefined ? { root: sel.root } : {}),
-    },
+    at: range,
   });
   if (!copied) return false;
   const viewStore = getFormatPainterViewStore(editor);
   const previous = readFormatPainterState(viewStore).source;
   previous?.release();
-  const range: Range = { anchor: sel.anchor, focus: sel.focus };
   const source =
     armed || previous
-      ? makeFormatPainterSourceAnchor(editor, range, sel.root)
+      ? makeFormatPainterSourceAnchor(editor, range)
       : undefined;
   viewStore.set({
     ...(armed ? { armed } : {}),
     copied,
     ...(source ? { source } : {}),
-  });
+  } as Partial<FormatPainterViewState>);
   return true;
 };
 
@@ -218,7 +164,7 @@ export function formatPainterArm(
   { sticky = false }: Readonly<{ sticky?: boolean }> = {}
 ): boolean {
   return (
-    !editor.state.readOnly &&
+    !editor.readOnly &&
     captureFormatPainterSelection(editor, sticky ? 'sticky' : 'once')
   );
 }
@@ -234,7 +180,10 @@ export function formatPainterDisarm(editor: Editor): boolean {
   const { armed, source } = readFormatPainterState(viewStore);
   if (!source && armed === 'off') return false;
   source?.release();
-  viewStore.set({ armed: 'off', source: null });
+  viewStore.set({
+    armed: 'off',
+    source: null,
+  } as Partial<FormatPainterViewState>);
   return true;
 }
 
@@ -242,56 +191,44 @@ export function formatPainterDisarm(editor: Editor): boolean {
 export function formatPainterPaste(editor: Editor): boolean {
   const viewStore = getFormatPainterViewStore(editor);
   const { copied } = readFormatPainterState(viewStore);
-  const sel = !editor.state.readOnly && copied ? selectionGet(editor) : null;
-  return copied && sel?.kind === 'text'
-    ? paintFormatInTx(
-        editor,
-        copied,
-        { anchor: sel.anchor, focus: sel.focus },
-        { keepSelection: 'preserve-range', root: sel.root }
-      )
+  const range =
+    !editor.readOnly && copied ? rangeOf(selectionOf(editor)) : null;
+  return copied && range
+    ? paintFormatInTx(editor, copied, range, 'preserve-range')
     : false;
 }
 
 /** Applies an armed format painter brush following a pointer selection or click on `editor`. */
 export function formatPainterPaintFromPointer(
   editor: Editor,
-  overrideTarget?: Range | null
+  overrideTarget?: Span | null
 ): boolean {
   const viewStore = getFormatPainterViewStore(editor);
-  const brush = !editor.state.readOnly
-    ? readFormatPainterState(viewStore)
-    : null;
+  const brush = !editor.readOnly ? readFormatPainterState(viewStore) : null;
   if (!brush || brush.armed === 'off' || !brush.copied) return false;
 
-  const sel = selectionGet(editor);
-  const activeRoot = selectionRoot(overrideTarget) ?? selectionRoot(sel);
-  const range = overrideTarget ?? (sel?.kind === 'text' ? sel : null);
+  const range = overrideTarget ?? rangeOf(selectionOf(editor));
   if (!range) return false;
-  const collapsed = rangeIsCollapsed(range);
-  const target = collapsed
-    ? resolveWordRangeAtCaret(
-        editor,
-        range.anchor,
-        overrideTarget ? activeRoot : sel?.root
-      )
-    : range;
+  const collapsed = isCollapsed(range);
+  const target = collapsed ? resolveWordSpanAtCaret(editor, range) : range;
   if (!target) return false;
 
-  const sourceRange = brush.source?.resolve();
+  const sourceRange = brush.source?.resolve(editor);
   if (sourceRange) {
-    const [sStart, sEnd] = rangeEdges(sourceRange);
-    const [tStart, tEnd] = rangeEdges(target);
-    if (pointEquals(sStart, tStart) && pointEquals(sEnd, tEnd)) {
+    const s = ends(sourceRange);
+    const t = ends(target);
+    if (s.from === t.from && s.to === t.to && s.root === t.root) {
       return false;
     }
   }
 
   if (
-    !paintFormatInTx(editor, brush.copied, target, {
-      keepSelection: collapsed ? 'collapsed-caret' : 'preserve-range',
-      root: activeRoot,
-    })
+    !paintFormatInTx(
+      editor,
+      brush.copied,
+      target,
+      collapsed ? 'collapsed-caret' : 'preserve-range'
+    )
   ) {
     return false;
   }
@@ -299,7 +236,10 @@ export function formatPainterPaintFromPointer(
   if (brush.armed === 'once') {
     brush.source?.release();
     if (readFormatPainterState(viewStore).source === brush.source) {
-      viewStore.set({ armed: 'off', source: null });
+      viewStore.set({
+        armed: 'off',
+        source: null,
+      } as Partial<FormatPainterViewState>);
     }
   }
   return true;
@@ -316,35 +256,20 @@ export const FormatPainterPlugin =
       }),
       keymap('format_painter', {
         copy: {
-          handler: ({ editor }) => Boolean(formatPainterCopy(editor)),
+          handler: ({ editor }) => formatPainterCopy(editor),
           keys: 'mod+alt+keyc',
           readOnly: true,
         },
         disarm: {
-          handler: ({ editor }) => Boolean(formatPainterDisarm(editor)),
+          handler: ({ editor }) => formatPainterDisarm(editor),
           keys: 'escape',
           readOnly: true,
         },
         paste: {
-          handler: ({ editor }) => Boolean(formatPainterPaste(editor)),
+          handler: ({ editor }) => formatPainterPaste(editor),
           keys: 'mod+alt+keyv',
         },
       }),
     ],
     key: 'format_painter',
   });
-
-export function resolveDocumentEdgePoint(
-  editor: Editor,
-  edge: 'end' | 'start',
-  root?: string
-): Point | null {
-  const leaves: Array<readonly [TextNode, Path]> = [];
-  childrenGet(editor, root).forEach((child, i) =>
-    collectBlockTextLeaves(child, [i], leaves)
-  );
-  const hit = edge === 'start' ? leaves[0] : leaves.at(-1);
-  return hit
-    ? { offset: edge === 'start' ? 0 : hit[0].text.length, path: hit[1] }
-    : null;
-}

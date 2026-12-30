@@ -1,14 +1,15 @@
-import { isSafeObjectKey } from '../core/clone';
+import type { ElementNode, TextNode } from '../core';
 import { isObj } from '../core/plugin-utils';
-import * as RS from '../core/render-spec';
 import { escapeHtmlAttr, escapeHtmlText, words } from '../core/render-values';
-import type { ElementNode, TextNode } from '../core/types';
+import * as RS from '../html/engine/spec';
 import {
   RAW_SKIP_HTML_TAGS,
   sanitizeHtmlFragment,
   VOID_HTML_TAGS,
 } from '../html/engine/write';
 import type * as T from './types';
+
+const { isSafeObjectKey } = RS;
 
 const EL = Symbol.for('react.transitional.element');
 const CTX = Symbol.for('react.context');

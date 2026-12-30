@@ -1,18 +1,25 @@
 import { parseCssColorToHex } from '../../internal/colors';
-import type { DocxRunMarks } from '../../internal/docxMappingTypes.internal';
+import {
+  attachReviewRunToInlines,
+  type DocxBlock as CompiledBlock,
+  type DocxInline as CompiledInline,
+  type DocxParagraph as CompiledParagraph,
+  type DocxReviewRun as ReviewRun,
+  type DocxRevision,
+  type DocxRunMarks,
+  isQuoteParagraphBlock,
+  type ResolvedDocxImage,
+} from '../../internal/docxCodec';
 import { buildNumPrXml, listTextIndent } from '../../internal/numbering';
-import { dequal } from '../../internal/plateAdapter.internal';
 import * as U from '../../internal/units';
 import * as F from '../../internal/wordFields';
 import * as WP from '../../internal/wordProperties';
-import * as X from '../../internal/xmlTree';
 import {
-  attachReviewRunToInlines,
-  type CompiledBlock,
-  type CompiledInline,
-  type CompiledParagraph,
-  isQuoteParagraphBlock,
-} from './compileAst';
+  type DocxParagraphStyle,
+  type DocxRunStyle,
+  runStyleToStyleRun,
+} from '../../internal/wordStyles';
+import * as X from '../../internal/xmlTree';
 import {
   type ListPlacement,
   mergeRunStyles,
@@ -22,16 +29,7 @@ import {
   type StoryRelTarget,
 } from './ooxmlBuilder';
 import { buildTableXml } from './ooxmlTables.internal';
-import type { ResolvedDocxImage } from './outputSafety';
-import type { DocxRevision, ReviewRun } from './reviewProjection';
-import {
-  type DocxExportStyles,
-  type DocxParagraphStyle,
-  type DocxRunStyle,
-  runStyleToStyleRun,
-} from './wordStyles';
 
-type XmlChild = X.XmlChild;
 type XmlRaw = X.XmlRaw;
 const { el, escapeXml, escapeXmlAttr, NS, raw, revisionTags, wordVal } = X;
 const { pixelToEmu, pixelToTwip, pointToHalfPt, pointToTwip, twipToEmu } = U;
@@ -48,32 +46,6 @@ const {
 const { writeParagraphFlow, writeParagraphLayout, writeRunPr, writeTabStops } =
   WP;
 
-export const buildReviewBookmarkStarts = (
-  ctx: OoxmlBuildContext,
-  names?: readonly string[]
-): XmlRaw[] =>
-  (names ?? []).map((n) => bookmarkStart(ctx.getReviewBookmarkId(n), n));
-export const buildReviewBookmarkEnds = (
-  ctx: OoxmlBuildContext,
-  names?: readonly string[]
-): XmlRaw[] =>
-  (names ?? []).map((n) => bookmarkEnd(ctx.getReviewBookmarkId(n)));
-export const mergeBlockReviewBookmarks = (
-  child: CompiledBlock,
-  starts?: readonly string[],
-  ends?: readonly string[]
-): CompiledBlock =>
-  !starts?.length && !ends?.length
-    ? child
-    : {
-        ...child,
-        ...(starts?.length
-          ? { reviewBlockStart: [...starts, ...(child.reviewBlockStart ?? [])] }
-          : {}),
-        ...(ends?.length
-          ? { reviewBlockEnd: [...(child.reviewBlockEnd ?? []), ...ends] }
-          : {}),
-      };
 const joinXml = (items: ReadonlyArray<XmlRaw | null | undefined>) =>
   items.map((x) => x?.xml ?? '').join('');
 const wrapTag = (tag: string, inner: string) =>
@@ -234,19 +206,6 @@ const buildRunXml = (
   );
 };
 
-const placeholderLook = (
-  styles: DocxExportStyles | undefined,
-  ph: 'equation' | 'toc' | true | undefined
-) => {
-  if (!ph || !styles?.placeholder) return undefined;
-  const { equation, toc, ...base } = styles.placeholder;
-  return ph === 'equation' && equation
-    ? { ...base, ...equation }
-    : ph === 'toc' && toc
-      ? { ...base, ...toc }
-      : base;
-};
-
 const plainTextRun = (text: string, deleted: boolean): XmlRaw => {
   const tag = deleted ? 'w:delText' : 'w:t';
   const sp =
@@ -269,13 +228,6 @@ const buildInlinesXml = (
         const del =
           Boolean(inline.reviewRun?.deletion) ||
           (inDel && (inline.reviewRun?.insertionsOuterFirst.length ?? 0) === 0);
-        const look = mergeRunStyles(
-          mergeRunStyles(
-            scope.runLook,
-            placeholderLook(ctx.styles, inline.placeholder)
-          ),
-          inline.lookMarks
-        );
         const tag = del ? 'w:delText' : 'w:t';
         out.push(
           buildRunXml(
@@ -286,7 +238,7 @@ const buildInlinesXml = (
                 : `<${tag} xml:space="preserve"/>`
             ),
             inline.marks,
-            look,
+            scope.runLook,
             hyperlink,
             pStyle,
             inline.reviewRun,
@@ -310,18 +262,7 @@ const buildInlinesXml = (
         break;
       }
       case 'inlineEquation': {
-        if (
-          inline.previousOmml &&
-          inline.reviewRun?.format &&
-          !inline.reviewRun.deletion &&
-          inline.reviewRun.insertionsOuterFirst.length === 0
-        ) {
-          const a = ctx.revisionAttrs(inline.reviewRun.format);
-          out.push(
-            el('w:del', a, [raw(inline.previousOmml)]),
-            el('w:ins', a, [raw(inline.omml)])
-          );
-        } else out.push(wrapReviewRun(ctx, raw(inline.omml), inline.reviewRun));
+        out.push(wrapReviewRun(ctx, raw(inline.omml), inline.reviewRun));
         break;
       }
       case 'inlineImage': {
@@ -347,73 +288,29 @@ const buildInlinesXml = (
         break;
       }
       case 'link': {
-        const mkLink = (
-          tk: 'bookmark' | 'external',
-          t: string,
-          ch: readonly XmlChild[]
-        ) =>
+        const target =
+          inline.targetKind === 'bookmark'
+            ? (ctx.resolveBookmarkTarget(inline.target)?.name ?? inline.target)
+            : ctx.addRel(
+                scope.relTarget,
+                NS.hyperlinks,
+                inline.target,
+                'External'
+              );
+        out.push(
           wordHyperlink(
-            tk,
-            tk === 'bookmark'
-              ? (ctx.resolveBookmarkTarget(t)?.name ?? t)
-              : ctx.addRel(scope.relTarget, NS.hyperlinks, t, 'External'),
-            ch
-          );
-        if (inline.linkRevision) {
-          const lr = inline.linkRevision;
-          const nonCmt = inline.children.filter(
-            (c) =>
-              c.kind !== 'commentRangeStart' && c.kind !== 'commentRangeEnd'
-          );
-          const a = ctx.revisionAttrs(lr.revision);
-          const dLink = lr.kind !== 'wrap';
-          const iLink = lr.kind !== 'unwrap';
-          const dItems = buildInlinesXml(
-            ctx,
-            nonCmt,
-            scope,
-            pStyle,
-            dLink,
-            true
-          );
-          const iItems = buildInlinesXml(
-            ctx,
-            inline.children,
-            scope,
-            pStyle,
-            iLink,
-            inDel
-          );
-          const dKind =
-            lr.kind === 'urlChange' ? lr.previousTargetKind : inline.targetKind;
-          const dTarget =
-            lr.kind === 'urlChange' ? lr.previousTarget : inline.target;
-          out.push(
-            el('w:del', a, dLink ? [mkLink(dKind, dTarget, dItems)] : dItems),
-            el(
-              'w:ins',
-              a,
-              iLink
-                ? [mkLink(inline.targetKind, inline.target, iItems)]
-                : iItems
-            )
-          );
-        } else {
-          out.push(
-            mkLink(
-              inline.targetKind,
-              inline.target,
-              buildInlinesXml(ctx, inline.children, scope, pStyle, true, inDel)
-            )
-          );
-        }
+            inline.targetKind,
+            target,
+            buildInlinesXml(ctx, inline.children, scope, pStyle, true, inDel)
+          )
+        );
         break;
       }
       case 'footnoteReference': {
         out.push(
           wrapReviewRun(
             ctx,
-            referenceRun('footnoteReference', inline.id + ctx.footnoteIdOffset),
+            referenceRun('footnoteReference', inline.id),
             inline.reviewRun
           )
         );
@@ -485,16 +382,6 @@ const buildInlinesXml = (
         out.push(...commentEnd(inline.id));
         break;
       }
-      case 'bookmarkStart': {
-        out.push(
-          bookmarkStart(ctx.getReviewBookmarkId(inline.name), inline.name)
-        );
-        break;
-      }
-      case 'bookmarkEnd': {
-        out.push(bookmarkEnd(ctx.getReviewBookmarkId(inline.name)));
-        break;
-      }
     }
   }
   return out;
@@ -519,8 +406,6 @@ export const buildParagraphXml = (
   block: CompiledParagraph,
   scope: ScopeContext,
   lp?: ListPlacement,
-  extraStarts?: readonly string[],
-  extraEnds?: readonly string[],
   leading?: readonly XmlRaw[],
   pMarkRev?: ReviewRun,
   trailing?: readonly XmlRaw[]
@@ -609,42 +494,22 @@ export const buildParagraphXml = (
     })
   );
 
-  const markRun = pMarkRev ?? block.reviewRun;
   if (block.paragraphBreakRevision) {
     const tag = block.paragraphBreakRevision.kind === 'del' ? 'w:del' : 'w:ins';
     pPr += `<w:rPr>${el(tag, ctx.revisionAttrs(block.paragraphBreakRevision.revision)).xml}</w:rPr>`;
   } else if (
-    markRun &&
-    (markRun.insertionsOuterFirst.length > 0 || markRun.deletion)
+    pMarkRev &&
+    (pMarkRev.insertionsOuterFirst.length > 0 || pMarkRev.deletion)
   ) {
-    const ins = markRun.insertionsOuterFirst.at(-1);
-    pPr += `<w:rPr>${ins ? el('w:ins', ctx.revisionAttrs(ins)).xml : ''}${markRun.deletion ? el('w:del', ctx.revisionAttrs(markRun.deletion)).xml : ''}</w:rPr>`;
+    const ins = pMarkRev.insertionsOuterFirst.at(-1);
+    pPr += `<w:rPr>${ins ? el('w:ins', ctx.revisionAttrs(ins)).xml : ''}${pMarkRev.deletion ? el('w:del', ctx.revisionAttrs(pMarkRev.deletion)).xml : ''}</w:rPr>`;
   }
 
   if (block.structureRevision) {
-    const prevList = block.previousListItem
-      ? block.listItem && dequal(block.previousListItem, block.listItem)
-        ? lp
-        : ctx.numbering.allocateStatic(block.previousListItem)
-      : undefined;
     const prevPPr =
       (block.previousStyle && block.previousStyle !== 'Normal'
         ? wordVal('pStyle', block.previousStyle).xml
-        : '') +
-      (prevList ? buildNumPrXml(prevList).xml : '') +
-      joinXml(
-        writeParagraphLayout({
-          after: twipPx(block.previousSpaceAfterPx, 'gte0'),
-          align: block.previousAlign,
-          before: twipPx(block.previousSpaceBeforePx, 'gte0'),
-          firstLine: prevList
-            ? undefined
-            : twipPx(block.previousFirstLineIndentPx, 'nz'),
-          left: prevList ? undefined : twipPx(block.previousIndentPx, 'gt0'),
-          line: lineTwips(block.previousLineHeight),
-          right: twipPx(block.previousIndentEndPx, 'gt0'),
-        })
-      );
+        : '') + joinXml(writeParagraphLayout({ align: block.previousAlign }));
     pPr += el('w:pPrChange', ctx.revisionAttrs(block.structureRevision), [
       wrapTag('w:pPr', prevPPr),
     ]).xml;
@@ -670,10 +535,9 @@ export const buildParagraphXml = (
     return cand;
   };
   const opaqueKey =
-    (block.bookmark && block.bookmark !== block.namedBookmark
+    block.bookmark && block.bookmark !== block.namedBookmark
       ? block.bookmark
-      : undefined) ??
-    block.bookmarkAliases?.find((a) => a && a !== block.namedBookmark);
+      : undefined;
   const hBm = claimBm(
     opaqueKey ? ctx.opaqueBookmarks.get(opaqueKey) : undefined
   );
@@ -685,12 +549,6 @@ export const buildParagraphXml = (
   return wrapTag(
     'w:p',
     (pPr ? `<w:pPr>${pPr}</w:pPr>` : '') +
-      joinXml(
-        buildReviewBookmarkStarts(ctx, [
-          ...(extraStarts ?? []),
-          ...(block.reviewBlockStart ?? []),
-        ])
-      ) +
       (hBm ? bookmarkStart(hBm.id, hBm.name).xml : '') +
       (uBm ? bookmarkStart(uBm.id, uBm.name).xml : '') +
       (leading ? joinXml(leading) : '') +
@@ -706,47 +564,13 @@ export const buildParagraphXml = (
       (trailing ? joinXml(trailing) : '') +
       (block.pageBreakAfter ? '<w:r><w:br w:type="page"/></w:r>' : '') +
       (uBm ? bookmarkEnd(uBm.id).xml : '') +
-      (hBm ? bookmarkEnd(hBm.id).xml : '') +
-      joinXml(
-        buildReviewBookmarkEnds(ctx, [
-          ...(extraEnds ?? []),
-          ...(block.reviewBlockEnd ?? []),
-        ])
-      )
-  );
-};
-
-const annotatedPara = (
-  ctx: OoxmlBuildContext,
-  pPrXml: string,
-  contentXml: string,
-  markers?: CompiledBlock['commentMarkers'],
-  starts?: readonly string[],
-  ends?: readonly string[]
-): XmlRaw => {
-  let cS = '';
-  let cE = '';
-  for (const m of markers ?? []) {
-    if (m.kind === 'commentRangeStart') cS += commentStart(m.id).xml;
-    else cE += joinXml(commentEnd(m.id));
-  }
-  return wrapTag(
-    'w:p',
-    pPrXml +
-      joinXml(buildReviewBookmarkStarts(ctx, starts)) +
-      cS +
-      contentXml +
-      cE +
-      joinXml(buildReviewBookmarkEnds(ctx, ends))
+      (hBm ? bookmarkEnd(hBm.id).xml : '')
   );
 };
 
 const buildHrXml = (
   ctx: OoxmlBuildContext,
-  markers: CompiledBlock['commentMarkers'],
   lp: ListPlacement | undefined,
-  starts: readonly string[] | undefined,
-  ends: readonly string[] | undefined,
   rev: ReviewRun | undefined
 ): XmlRaw => {
   const color = parseCssColorToHex(ctx.styles?.hr?.borderColor) ?? 'auto';
@@ -772,17 +596,11 @@ const buildHrXml = (
       wrapTag('w:pPr', isDel || isInsDel ? border : ''),
     ]).xml;
   }
-  return annotatedPara(ctx, `<w:pPr>${pPr}</w:pPr>`, '', markers, starts, ends);
+  return wrapTag('w:p', `<w:pPr>${pPr}</w:pPr>`);
 };
 
-const listCarrier = (
-  ctx: OoxmlBuildContext,
-  lp: ListPlacement,
-  starts?: readonly string[]
-) =>
-  raw(
-    `<w:p><w:pPr>${buildNumPrXml(lp).xml}</w:pPr>${joinXml(buildReviewBookmarkStarts(ctx, starts))}</w:p>`
-  );
+const listCarrier = (lp: ListPlacement) =>
+  raw(`<w:p><w:pPr>${buildNumPrXml(lp).xml}</w:pPr></w:p>`);
 
 export const buildBlocksXml = (
   ctx: OoxmlBuildContext,
@@ -811,68 +629,32 @@ export const buildBlocksXml = (
         break;
       }
       case 'horizontalRule': {
-        out.push(
-          buildHrXml(
-            ctx,
-            block.commentMarkers,
-            lp,
-            block.reviewBlockStart,
-            block.reviewBlockEnd,
-            block.reviewRun
-          )
-        );
+        out.push(buildHrXml(ctx, lp, block.reviewRun));
         break;
       }
       case 'pageBreak': {
+        const pPr = lp ? `<w:pPr>${buildNumPrXml(lp).xml}</w:pPr>` : '';
         out.push(
-          annotatedPara(
-            ctx,
-            lp ? `<w:pPr>${buildNumPrXml(lp).xml}</w:pPr>` : '',
-            wrapReviewRun(
-              ctx,
-              raw('<w:r><w:br w:type="page"/></w:r>'),
-              block.reviewRun
-            ).xml,
-            block.commentMarkers,
-            block.reviewBlockStart,
-            block.reviewBlockEnd
+          wrapTag(
+            'w:p',
+            pPr +
+              wrapReviewRun(
+                ctx,
+                raw('<w:r><w:br w:type="page"/></w:r>'),
+                block.reviewRun
+              ).xml
           )
         );
         break;
       }
       case 'blockEquation': {
-        const numPr = lp ? buildNumPrXml(lp).xml : '';
-        if (block.previousOmml && block.structureRevision && !block.reviewRun) {
-          const a = ctx.revisionAttrs(block.structureRevision);
-          out.push(
-            annotatedPara(
-              ctx,
-              `<w:pPr>${numPr}<w:rPr>${el('w:del', a).xml}</w:rPr></w:pPr>`,
-              el('w:del', a, [raw(block.previousOmml)]).xml,
-              undefined,
-              block.reviewBlockStart
-            ),
-            annotatedPara(
-              ctx,
-              `<w:pPr>${numPr}<w:rPr>${el('w:ins', a).xml}</w:rPr></w:pPr>`,
-              el('w:ins', a, [raw(block.omml)]).xml,
-              block.commentMarkers,
-              undefined,
-              block.reviewBlockEnd
-            )
-          );
-        } else {
-          out.push(
-            annotatedPara(
-              ctx,
-              numPr ? `<w:pPr>${numPr}</w:pPr>` : '',
-              wrapReviewRun(ctx, raw(block.omml), block.reviewRun).xml,
-              block.commentMarkers,
-              block.reviewBlockStart,
-              block.reviewBlockEnd
-            )
-          );
-        }
+        const pPr = lp ? `<w:pPr>${buildNumPrXml(lp).xml}</w:pPr>` : '';
+        out.push(
+          wrapTag(
+            'w:p',
+            pPr + wrapReviewRun(ctx, raw(block.omml), block.reviewRun).xml
+          )
+        );
         break;
       }
       case 'blockImage': {
@@ -885,52 +667,19 @@ export const buildBlocksXml = (
           block.heightPx,
           block.alt
         );
-        const hasCap = Boolean(block.caption?.length);
-        const hasSwap = Boolean(
-          block.structureRevision &&
-          !block.reviewRun &&
-          (block.previousImage !== undefined ||
-            block.previousWidthPx !== undefined ||
-            block.previousHeightPx !== undefined)
-        );
-        const pPr =
-          (lp ? buildNumPrXml(lp).xml : '') +
-          (block.structureRevision && !hasSwap
-            ? el('w:pPrChange', ctx.revisionAttrs(block.structureRevision), [
-                raw('<w:pPr/>'),
-              ]).xml
-            : '');
-        const content =
-          hasSwap && block.structureRevision
-            ? el('w:del', ctx.revisionAttrs(block.structureRevision), [
-                raw(
-                  `<w:r>${buildDrawingXml(ctx, block.previousImage ?? block.image, effScope.relTarget, effScope.maximumWidth, block.previousWidthPx ?? block.widthPx, block.previousHeightPx ?? block.heightPx, block.alt).xml}</w:r>`
-                ),
-              ]).xml +
-              el('w:ins', ctx.revisionAttrs(block.structureRevision), [
-                raw(`<w:r>${drawing.xml}</w:r>`),
-              ]).xml
-            : wrapReviewRun(
+        const pPr = lp ? `<w:pPr>${buildNumPrXml(lp).xml}</w:pPr>` : '';
+        out.push(
+          wrapTag(
+            'w:p',
+            pPr +
+              wrapReviewRun(
                 ctx,
                 raw(`<w:r>${drawing.xml}</w:r>`),
                 block.reviewRun
-              ).xml;
-        out.push(
-          annotatedPara(
-            ctx,
-            pPr ? `<w:pPr>${pPr}</w:pPr>` : '',
-            content,
-            block.commentMarkers,
-            block.reviewBlockStart,
-            hasCap ? undefined : block.reviewBlockEnd
+              ).xml
           )
         );
-        if (hasCap && block.caption) {
-          const checked =
-            block.isCheckedTaskContinuation === true ||
-            (block.listItem?.marker.kind === 'task' &&
-              block.listItem.marker.checked &&
-              block.listItem.marker.strikethrough);
+        if (block.caption?.length) {
           out.push(
             buildParagraphXml(
               ctx,
@@ -940,15 +689,9 @@ export const buildBlocksXml = (
                   block.reviewRun
                 ),
                 ...(lp ? { indentPx: (lp.level + 1) * 24 } : {}),
-                ...(checked ? { isCheckedTaskContinuation: true } : {}),
                 kind: 'paragraph',
-                ...(block.reviewBlockEnd
-                  ? { reviewBlockEnd: block.reviewBlockEnd }
-                  : {}),
               },
               effScope,
-              undefined,
-              undefined,
               undefined,
               undefined,
               block.reviewRun
@@ -972,13 +715,7 @@ export const buildBlocksXml = (
           out.push(
             buildParagraphXml(
               ctx,
-              {
-                children: [],
-                kind: 'paragraph',
-                reviewBlockEnd: block.reviewBlockEnd,
-                reviewBlockStart: block.reviewBlockStart,
-                style: 'Quote',
-              },
+              { children: [], kind: 'paragraph', style: 'Quote' },
               qScope,
               lp
             )
@@ -986,19 +723,12 @@ export const buildBlocksXml = (
           break;
         }
         const first = qBlocks[0];
-        const firstPlain =
-          first.kind === 'paragraph' &&
-          !first.listItem &&
-          !first.isCodeBlock &&
-          !first.style;
+        const firstPlain = isQuoteParagraphBlock(first);
         const firstTakes =
           firstPlain || (first.kind === 'horizontalRule' && !first.listItem);
-        if (lp && !firstTakes) {
-          out.push(listCarrier(ctx, lp, block.reviewBlockStart));
-        }
+        if (lp && !firstTakes) out.push(listCarrier(lp));
         qBlocks.forEach((child, idx) => {
           const isF = idx === 0;
-          const isL = idx === qBlocks.length - 1;
           if (isQuoteParagraphBlock(child)) {
             out.push(
               buildParagraphXml(
@@ -1011,9 +741,7 @@ export const buildBlocksXml = (
                     : {}),
                 },
                 qScope,
-                isF && firstPlain ? lp : undefined,
-                isF && (!lp || firstPlain) ? block.reviewBlockStart : undefined,
-                isL ? block.reviewBlockEnd : undefined
+                isF && firstPlain ? lp : undefined
               )
             );
           } else if (
@@ -1022,112 +750,42 @@ export const buildBlocksXml = (
             child.kind === 'horizontalRule' &&
             !child.listItem
           ) {
-            out.push(
-              buildHrXml(
-                ctx,
-                child.commentMarkers,
-                lp,
-                block.reviewBlockStart,
-                isL ? block.reviewBlockEnd : undefined,
-                child.reviewRun
-              )
-            );
+            out.push(buildHrXml(ctx, lp, child.reviewRun));
           } else {
             out.push(
-              ...buildBlocksXml(
-                ctx,
-                [
-                  mergeBlockReviewBookmarks(
-                    child,
-                    isF && (!lp || firstTakes)
-                      ? block.reviewBlockStart
-                      : undefined,
-                    isL ? block.reviewBlockEnd : undefined
-                  ),
-                ],
-                {
-                  ...effScope,
-                  continuationIndentTwips: lp
-                    ? listTextIndent(lp.level)
-                    : effScope.continuationIndentTwips,
-                  inQuote: false,
-                  paragraphStyle: undefined,
-                }
-              )
+              ...buildBlocksXml(ctx, [child], {
+                ...effScope,
+                continuationIndentTwips: lp
+                  ? listTextIndent(lp.level)
+                  : effScope.continuationIndentTwips,
+                inQuote: false,
+                paragraphStyle: undefined,
+              })
             );
           }
         });
         break;
       }
       case 'table': {
-        const hasCells = block.rows.some((r) => r.cells.length > 0);
-        if (lp) out.push(listCarrier(ctx, lp, block.reviewBlockStart));
-        else if (!hasCells && block.reviewBlockStart?.length) {
-          out.push(...buildReviewBookmarkStarts(ctx, block.reviewBlockStart));
-        }
+        if (lp) out.push(listCarrier(lp));
         out.push(
-          buildTableXml(
-            ctx,
-            block,
-            effScope,
-            (cb, cs) => buildBlocksXml(ctx, cb, cs),
-            !lp && hasCells ? block.reviewBlockStart : undefined,
-            hasCells ? block.reviewBlockEnd : undefined
+          buildTableXml(ctx, block, effScope, (cb, cs) =>
+            buildBlocksXml(ctx, cb, cs)
           )
         );
-        if (!hasCells && block.reviewBlockEnd?.length) {
-          out.push(...buildReviewBookmarkEnds(ctx, block.reviewBlockEnd));
-        }
         const sep = lp
           ? listTextIndent(lp.level)
           : effScope.continuationIndentTwips;
-        out.push(
-          raw(
-            sep !== undefined
-              ? `<w:p><w:pPr><w:ind w:left="${sep}"/></w:pPr></w:p>`
-              : '<w:p/>'
-          )
-        );
+        if (sep !== undefined) {
+          out.push(raw(`<w:p><w:pPr><w:ind w:left="${sep}"/></w:pPr></w:p>`));
+        }
         break;
       }
       case 'toc': {
-        const starts = block.commentMarkers?.filter(
-          (m) => m.kind === 'commentRangeStart'
-        );
-        const ends = block.commentMarkers?.filter(
-          (m) => m.kind === 'commentRangeEnd'
-        );
         const tocKids: CompiledBlock[] =
           block.children.length > 0
-            ? block.children.map((ch, idx) => {
-                const isF = idx === 0;
-                const isL = idx === block.children.length - 1;
-                const withM =
-                  ch.kind === 'paragraph' &&
-                  ((isF && starts?.length) || (isL && ends?.length))
-                    ? {
-                        ...ch,
-                        children: [
-                          ...(isF && starts ? starts : []),
-                          ...ch.children,
-                          ...(isL && ends ? ends : []),
-                        ],
-                      }
-                    : ch;
-                return mergeBlockReviewBookmarks(
-                  withM,
-                  isF ? block.reviewBlockStart : undefined,
-                  isL ? block.reviewBlockEnd : undefined
-                );
-              })
-            : [
-                {
-                  children: [...(starts ?? []), ...(ends ?? [])],
-                  kind: 'paragraph',
-                  reviewBlockEnd: block.reviewBlockEnd,
-                  reviewBlockStart: block.reviewBlockStart,
-                },
-              ];
+            ? [...block.children]
+            : [{ children: [], kind: 'paragraph' }];
         const cat = isValidCaptionCategory(block.captionCategory)
           ? block.captionCategory
           : undefined;
@@ -1168,8 +826,6 @@ export const buildBlocksXml = (
                         }
                       : ch,
                     effScope,
-                    undefined,
-                    undefined,
                     undefined,
                     idx === 0 ? beginRuns : undefined,
                     block.reviewRun,

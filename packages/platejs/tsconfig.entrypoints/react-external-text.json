@@ -24,12 +24,6 @@
   "references": [
     {
       "path": "./dom.json"
-    },
-    {
-      "path": "./external-text-host.json"
-    },
-    {
-      "path": "./react-core.json"
     }
   ]
 }

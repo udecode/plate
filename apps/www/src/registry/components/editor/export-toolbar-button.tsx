@@ -4,23 +4,22 @@ import { cn } from 'cn';
 import { ArrowDownToLineIcon, CopyIcon, Loader2Icon } from 'lucide-react';
 import {
   type Editor,
-  focusEditor,
-  nodeText,
-  resolveWindow,
-  valueGet,
-  getEditableElement,
   hasPlugin,
+  isElementNode,
+  type NodeJSON,
+  valueOf,
 } from 'platejs';
 import {
   AuthoredPlugin,
   type AuthoredView,
   projectAuthoredDocument,
-  authoredGroups,
+  authoredChanges,
   authoredSetView,
   authoredView,
 } from 'platejs/authored';
 import { commentsAttachment, commentsGetThreads } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { focusEditor, getEditableElement, resolveWindow } from 'platejs/dom';
 import { HtmlPlugin, serializeHtml } from 'platejs/html';
 import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
 import {
@@ -29,7 +28,7 @@ import {
   pageSettingsCodec,
 } from 'platejs/pagination';
 import { paginationGetPage } from 'platejs/pagination/react';
-import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
+import { useEditor, useEditorSelector } from 'platejs/react';
 import { renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -62,6 +61,9 @@ import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 
 import { EditorStatic } from './editor-shell';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 type CleanProjection = 'accepted' | 'proposed';
 type ExportFormat = 'docx' | 'html' | 'markdown' | 'pdf';
@@ -141,7 +143,7 @@ const decodeStoredPageSettings = (value: unknown): PageSettings | null => {
 };
 
 const readEditorPageSettings = (editor: Editor): PageSettings | null => {
-  const stored = decodeStoredPageSettings(valueGet(editor));
+  const stored = decodeStoredPageSettings(valueOf(editor));
 
   if (stored !== null) return stored;
 
@@ -204,20 +206,15 @@ const formatPrintPageRule = (
 // pending suggested heading never names a file that excludes it and a review
 // export never mixes inserted and deleted heading text.
 const exportedHeading = (model: Editor, projection: WordProjection) => {
-  const value = valueGet(model);
-  const headingProjection: CleanProjection =
-    projection === 'review' ? 'proposed' : projection;
+  const value = valueOf(model);
   const projected = hasPlugin(model, AuthoredPlugin)
-    ? projectAuthoredDocument(value, {
-        editor: model,
-        projection: headingProjection,
-      })
-    : null;
+    ? projectAuthoredDocument(
+        model,
+        projection === 'accepted' ? 'original' : 'accepted'
+      )
+    : value;
 
-  if (projected && !projected.ok) return '';
-
-  const children = projected ? projected.document.children : value.children;
-  const heading = children.find((node) => node.type === 'heading');
+  const heading = projected.children.find((node) => node.type === 'heading');
 
   return heading ? nodeText(heading).trim() : '';
 };
@@ -599,7 +596,7 @@ export function ExportToolbarButton({
 } = {}) {
   const fieldId = React.useId();
   const editor = useEditor();
-  const model = useModelEditor();
+  const model = useEditor();
   const commentsInstalled = hasPlugin(editor, CommentsPlugin);
   const htmlInstalled = hasPlugin(editor, HtmlPlugin);
   const markdownInstalled = hasPlugin(editor, MarkdownPlugin);
@@ -665,7 +662,7 @@ export function ExportToolbarButton({
     () => {
       if (!open) return '0:0:0:0';
       const changes = hasPlugin(model, AuthoredPlugin)
-        ? authoredGroups(model).length
+        ? authoredChanges(model).length
         : 0;
       let rangeThreads = 0;
       let changeThreads = 0;
@@ -682,7 +679,7 @@ export function ExportToolbarButton({
 
       return `${changes}:${rangeThreads}:${changeThreads}:${hasPageSettings ? '1' : '0'}`;
     },
-    { dependsOn: ['document', 'authored', 'state'] }
+    { dependsOn: ['document', 'configuration'] }
   );
   const [changesFlag, rangeThreadsFlag, changeThreadsFlag, pageSettingsFlag] =
     exportMeta.split(':');
@@ -696,7 +693,7 @@ export function ExportToolbarButton({
   const hasRetainedSource = Boolean(docxSource?.source);
   const projection: CleanProjection =
     projectionChoice ??
-    (openedView?.preview === 'accepted' ? 'accepted' : 'proposed');
+    (openedView?.mode === 'original' ? 'accepted' : 'proposed');
   const wordProjection: WordProjection = cleanCopy
     ? 'accepted'
     : unresolved
@@ -719,7 +716,9 @@ export function ExportToolbarButton({
   React.useLayoutEffect(() => {
     if (!openedView || !canvasPreview) return undefined;
     if (!hasPlugin(editor, AuthoredPlugin)) return undefined;
-    authoredSetView(editor, { preview: canvasPreview });
+    authoredSetView(editor, {
+      mode: canvasPreview === 'accepted' ? 'original' : 'accepted',
+    });
 
     return () => authoredSetView(editor, openedView);
   }, [canvasPreview, editor, openedView]);
@@ -1034,7 +1033,7 @@ export function ExportToolbarButton({
         const { exportDocx, toDocxComments } = await loadDocx();
         if (!mountedRef.current) return;
         const pendingChanges = hasPlugin(model, AuthoredPlugin)
-          ? authoredGroups(model).length
+          ? authoredChanges(model).length
           : 0;
         const resolvedWordProjection: WordProjection = cleanCopy
           ? 'accepted'
@@ -1048,14 +1047,60 @@ export function ExportToolbarButton({
             ? userDirectory.getUsers()
             : undefined;
         const getAuthor = users ? (userId: string) => users[userId] : undefined;
+        let unavailableCommentCount = 0;
+        const docxThreads = hasComments
+          ? commentsGetThreads(model).flatMap((thread) => {
+              const attachment = commentsAttachment(model, thread.id);
+              if (
+                attachment?.type === 'range' &&
+                attachment.status === 'attached'
+              ) {
+                return [
+                  {
+                    createdAt: thread.createdAt,
+                    excerpt: thread.excerpt,
+                    id: thread.id,
+                    messages: thread.messages,
+                    range: attachment.range,
+                    resolution: thread.resolution,
+                    userId: thread.userId,
+                  },
+                ];
+              }
+              if (attachment?.type === 'change') {
+                if (resolvedWordProjection !== 'review') return [];
+                const firstRange =
+                  attachment.status === 'pending'
+                    ? attachment.ranges[0]
+                    : undefined;
+                if (firstRange) {
+                  return [
+                    {
+                      createdAt: thread.createdAt,
+                      excerpt: thread.excerpt,
+                      id: thread.id,
+                      messages: thread.messages,
+                      range: firstRange,
+                      resolution: thread.resolution,
+                      userId: thread.userId,
+                    },
+                  ];
+                }
+              }
+              unavailableCommentCount += 1;
+              return [];
+            })
+          : undefined;
         const exportedComments = hasComments
           ? toDocxComments(model, {
               getAuthor,
               originals: docxSourceRef.current?.importedComments,
               projection: resolvedWordProjection,
+              threads: docxThreads,
             })
           : null;
-        const omittedCommentCount = exportedComments?.omittedCount ?? 0;
+        const omittedCommentCount =
+          (exportedComments?.omittedCount ?? 0) + unavailableCommentCount;
         const { stem } = naming(resolvedWordProjection);
         const source = cleanCopy ? undefined : docxSourceRef.current?.source;
         const resolvedPageSize =

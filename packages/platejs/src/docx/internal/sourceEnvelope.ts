@@ -1,4 +1,4 @@
-import { type Descendant, isElementNode } from '../../core';
+import type { DocumentJSON } from '../../core';
 import type { BoundedDocxPackage } from './docxPackage';
 import {
   decodeXml,
@@ -6,8 +6,8 @@ import {
   parseOptionalXml,
   readRelationships,
 } from './packageParts';
-import type { EditorDocumentValue } from './plateAdapter.internal';
-import { fnv1a64Hex } from './units';
+import { DOCX_REVIEW_RECORD_COLLECTION } from './types';
+import { fnv1a64Hex, isRecord } from './units';
 import * as X from './xmlTree';
 
 export const REVIEW_BOOKMARK_PREFIX = '_ReviewBlock';
@@ -47,6 +47,7 @@ export type DocxSourceBodyUnit = Readonly<{
 export type DocxSourceEnvelope = Readonly<{
   bodyUnits: readonly DocxSourceBodyUnit[];
   finalSectPrXml: string | null;
+  hasPackageDisclosureRisk: boolean;
   isStrict: boolean;
   maxIds: Readonly<{
     abstractNumId: number;
@@ -133,8 +134,8 @@ export const collectHiddenStyleInfo = (
     const defAttr = X.wordAttr(child, 'default');
     if (defAttr !== undefined && isToggleOn(defAttr)) {
       const st = X.wordAttr(child, 'type')?.toLowerCase();
-      if (st === 'paragraph' && !defParaId) defParaId = id;
-      else if (st === 'character' && !defCharId) defCharId = id;
+      if (st === 'paragraph') defParaId = id;
+      else if (st === 'character') defCharId = id;
     }
   }
   const overrides = new Map<string, PartialHiddenFlags>();
@@ -402,6 +403,7 @@ const scanPackageIds = (pkg: BoundedDocxPackage) => {
     const n = parseNonNegInt(raw);
     if (n !== null && n > max[k]) max[k] = n;
   };
+  let hasPackageDisclosureRisk = false;
   const revisionAuthors = new Set<string>();
   const parts = pkg.entries instanceof DocxParts ? pkg.entries : undefined;
   for (const [partName, bytes] of pkg.entries) {
@@ -425,6 +427,12 @@ const scanPackageIds = (pkg: BoundedDocxPackage) => {
         continue;
       }
       if (!X.isWordElement(el, el.local)) continue;
+      if (
+        (el.local === 'vanish' || el.local === 'webHidden') &&
+        isToggleOn(X.wordAttr(el, 'val'))
+      ) {
+        hasPackageDisclosureRisk = true;
+      }
       if (el.local === 'bookmarkStart' || el.local === 'bookmarkEnd') {
         bump('bookmarkId', X.wordAttr(el, 'id'));
       } else if (el.local === 'comment' || COMMENT_WORD.has(el.local)) {
@@ -436,6 +444,7 @@ const scanPackageIds = (pkg: BoundedDocxPackage) => {
       } else if (el.local === 'num' || el.local === 'numId') {
         bump('numId', X.wordAttr(el, 'numId') ?? X.wordAttr(el, 'val'));
       } else if (REVISION_WORD.has(el.local) || el.local.endsWith('Change')) {
+        hasPackageDisclosureRisk = true;
         bump('revisionId', X.wordAttr(el, 'id'));
         const author = X.wordAttr(el, 'author');
         if (author) revisionAuthors.add(author);
@@ -443,34 +452,22 @@ const scanPackageIds = (pkg: BoundedDocxPackage) => {
     }
   }
   return Object.freeze({
+    hasPackageDisclosureRisk,
     maxIds: Object.freeze(max),
     revisionAuthors: Object.freeze([...revisionAuthors]),
   });
 };
 
-export const collectStoredAuthorIds = (
-  stored: EditorDocumentValue
-): ReadonlySet<string> => {
+const collectStoredAuthorIds = (stored: DocumentJSON): ReadonlySet<string> => {
   const authors = new Set<string>();
-  const visit = (nodes: readonly Descendant[]) => {
-    for (const node of nodes) {
-      const raw = (node as Record<string, unknown>).authored;
-      if (Array.isArray(raw)) {
-        for (const m of raw) {
-          if (
-            m &&
-            typeof m === 'object' &&
-            typeof (m as Record<string, unknown>).author === 'string'
-          ) {
-            authors.add((m as Record<string, unknown>).author as string);
-          }
-        }
+  const raw = stored.records?.[DOCX_REVIEW_RECORD_COLLECTION];
+  if (isRecord(raw)) {
+    for (const entry of Object.values(raw)) {
+      if (isRecord(entry) && typeof entry.author === 'string' && entry.author) {
+        authors.add(entry.author);
       }
-      if (isElementNode(node)) visit(node.children);
     }
-  };
-  visit(stored.children);
-  for (const nodes of Object.values(stored.roots ?? {})) visit(nodes);
+  }
   return authors;
 };
 
@@ -511,7 +508,7 @@ export const buildDocxSourceEnvelope = ({
   footnoteDefCount: number;
   pkg: BoundedDocxPackage;
   resolveBaselineAuthorName?: (userId: string) => string;
-  resultDocument: EditorDocumentValue;
+  resultDocument: DocumentJSON;
   spans: readonly DocxRawBodySpan[];
 }>): DocxSourceEnvelope => {
   const resultChildren = resultDocument.children;
@@ -537,7 +534,8 @@ export const buildDocxSourceEnvelope = ({
       sectionCount += 1;
     }
   }
-  const { maxIds, revisionAuthors } = scanPackageIds(pkg);
+  const { hasPackageDisclosureRisk, maxIds, revisionAuthors } =
+    scanPackageIds(pkg);
   const authorNames: Record<string, string> = {};
   for (const id of collectStoredAuthorIds(resultDocument)) {
     authorNames[id] = resolveBaselineAuthorName
@@ -550,6 +548,7 @@ export const buildDocxSourceEnvelope = ({
     Object.freeze({
       bodyUnits: Object.freeze(bodyUnits),
       finalSectPrXml,
+      hasPackageDisclosureRisk,
       isStrict,
       maxIds,
       revisionAuthorNames,

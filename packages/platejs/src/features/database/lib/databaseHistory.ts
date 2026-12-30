@@ -1,14 +1,402 @@
-import type { Editor } from '../../../core';
-import { historyRecord } from '../../../core';
-import type {
-  EditorEffectHistoryReplayContext as Ctx,
-  EditorEffectHistoryReplayResult as Res,
-} from '../../../history';
+import { type Editor, historyOf, stepsOf } from '../../../core';
 import {
   type DatabaseWriteStep as Step,
   databaseWriteEffect,
 } from './BaseDatabasePlugin';
 import type { DatabaseRowValues, SchemaChange } from './databaseTypes';
+
+type DatabaseReplayContext<T> = Readonly<{
+  direction?: 'redo' | 'undo';
+  editor?: Editor;
+  firstWrite?: Promise<DatabaseReplayResult<T>>;
+}>;
+
+type DatabaseReplayResult<T> =
+  | Readonly<{ status: 'applied'; value: T }>
+  | Readonly<{
+      cascade?: false;
+      reason: string;
+      status: 'blocked' | 'skipped';
+    }>;
+
+type Ctx<T> = DatabaseReplayContext<T>;
+type Res<T> = DatabaseReplayResult<T>;
+
+type ReplayHandler = (
+  step: Step,
+  ctx: Ctx<Step>
+) => Res<Step> | Promise<Res<Step>>;
+
+type DbHistoryTurnResult = Readonly<{
+  status: 'applied' | 'blocked' | 'busy' | 'empty' | 'failed';
+}>;
+
+type DbHistoryEntry = {
+  firstWrite?: Promise<Res<Step>>;
+  frozenDocRedoCleared?: boolean;
+  frozenRedoTimeline?: DbTimelineItem[];
+  step: Step;
+};
+
+type DbTimelineItem =
+  | { readonly entry: DbHistoryEntry; readonly kind: 'db' }
+  | { first?: string; readonly kind: 'doc'; last?: string };
+
+const editorReplayHandlers =
+  /*#__PURE__*/
+  new WeakMap<Editor, Set<ReplayHandler>>();
+
+type DbHistoryBridge = {
+  docRedoCleared: boolean;
+  epoch: number;
+  inReplay: boolean;
+  readonly listeners: Set<() => void>;
+  readonly notify: () => void;
+  readonly redoTimeline: DbTimelineItem[];
+  readonly timeline: DbTimelineItem[];
+};
+
+const editorHistoryBridges =
+  /*#__PURE__*/
+  new WeakMap<Editor, DbHistoryBridge>();
+
+const isPromiseLike = <T>(value: unknown): value is PromiseLike<T> =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as PromiseLike<T>).then === 'function';
+
+function ensureDbHistoryBridge(editor: Editor): DbHistoryBridge {
+  const existing = editorHistoryBridges.get(editor);
+  if (existing) return existing;
+
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const fn of listeners) fn();
+  };
+
+  const bridge: DbHistoryBridge = {
+    docRedoCleared: false,
+    epoch: 0,
+    inReplay: false,
+    listeners,
+    notify,
+    redoTimeline: [],
+    timeline: [],
+  };
+  editorHistoryBridges.set(editor, bridge);
+
+  const history = historyOf(editor);
+  if (!history) return bridge;
+
+  const prevRoute = history.route;
+  const readDocSteps = () => stepsOf(history.save());
+  const isDocItemOver = (
+    item: Extract<DbTimelineItem, { kind: 'doc' }>,
+    direction: 'redo' | 'undo'
+  ): boolean => {
+    const { redo, undo } = readDocSteps();
+    return direction === 'undo'
+      ? undo.length === 0 ||
+          (item.first !== undefined && redo.includes(item.first))
+      : redo.length === 0 ||
+          (item.last !== undefined && undo.includes(item.last));
+  };
+
+  if (history.canUndo || history.canRedo) {
+    const { redo, undo } = readDocSteps();
+    if (undo.length > 0) {
+      bridge.timeline.push({ first: undo[0], kind: 'doc' });
+    }
+    if (redo.length > 0) {
+      bridge.redoTimeline.push({ kind: 'doc', last: redo[0] });
+    }
+  }
+
+  editor.subscribe(({ change }) => {
+    if (bridge.inReplay) return;
+    if (
+      change.origin === 'user' &&
+      change.steps.some((step) => step.kind !== 'selection') &&
+      !change.effects.some((e) => e.key === databaseWriteEffect.key)
+    ) {
+      bridge.epoch += 1;
+      bridge.redoTimeline.length = 0;
+      bridge.docRedoCleared = false;
+      if (bridge.timeline.at(-1)?.kind !== 'doc') {
+        bridge.timeline.push({ first: change.id, kind: 'doc' });
+      }
+      notify();
+    }
+  });
+
+  const finishDocItem = (
+    item: Extract<DbTimelineItem, { kind: 'doc' }>,
+    direction: 'redo' | 'undo',
+    source: DbTimelineItem[],
+    dest: DbTimelineItem[]
+  ): void => {
+    const opposite = direction === 'undo' ? 'redo' : 'undo';
+    if (isDocItemOver(item, direction)) {
+      const idx = source.lastIndexOf(item);
+      if (idx !== -1) source.splice(idx, 1);
+    }
+    if (!isDocItemOver(item, opposite) && !dest.includes(item)) {
+      dest.push(item);
+    }
+    if (direction === 'undo') bridge.docRedoCleared = false;
+    notify();
+  };
+
+  const runDocItem = (
+    item: Extract<DbTimelineItem, { kind: 'doc' }>,
+    direction: 'redo' | 'undo',
+    source: DbTimelineItem[],
+    dest: DbTimelineItem[]
+  ): DbHistoryTurnResult | Promise<DbHistoryTurnResult> => {
+    if (direction === 'undo' && !dest.includes(item)) {
+      item.last = readDocSteps().undo.at(-1);
+    }
+    const raw =
+      direction === 'undo'
+        ? prevRoute
+          ? prevRoute.undo()
+          : history.undo()
+        : prevRoute
+          ? prevRoute.redo()
+          : history.redo();
+    if (isPromiseLike<unknown>(raw)) {
+      return Promise.resolve(raw).then(() => {
+        finishDocItem(item, direction, source, dest);
+        return { status: 'applied' as const };
+      });
+    }
+    finishDocItem(item, direction, source, dest);
+    const ok =
+      typeof raw === 'object' && raw !== null && 'ok' in raw
+        ? Boolean(raw.ok)
+        : true;
+    return { status: ok ? 'applied' : 'empty' };
+  };
+
+  const runDbTurn = async (
+    direction: 'redo' | 'undo',
+    source: DbTimelineItem[],
+    dest: DbTimelineItem[]
+  ): Promise<DbHistoryTurnResult> => {
+    bridge.inReplay = true;
+    const startEpoch = bridge.epoch;
+    try {
+      while (source.length > 0) {
+        const top = source.at(-1);
+        if (!top) break;
+        if (top.kind === 'doc') {
+          if (isDocItemOver(top, direction)) {
+            source.pop();
+            continue;
+          }
+          bridge.inReplay = false;
+          return await runDocItem(top, direction, source, dest);
+        }
+
+        source.pop();
+        notify();
+        const handlers = editorReplayHandlers.get(editor);
+        const replayStep =
+          direction === 'undo'
+            ? databaseWriteEffect.invert(top.entry.step)
+            : top.entry.step;
+
+        let result: Res<Step> = { status: 'applied', value: replayStep };
+        if (handlers && handlers.size > 0) {
+          try {
+            for (const handler of handlers) {
+              result = await handler(replayStep, {
+                direction,
+                editor,
+                firstWrite: top.entry.firstWrite,
+              });
+            }
+          } catch {
+            if (bridge.epoch === startEpoch) {
+              source.push(top);
+            }
+            notify();
+            return { status: 'failed' };
+          }
+        }
+
+        if (result.status === 'applied') {
+          top.entry.step = {
+            ...result.value,
+            target: 'after',
+          };
+          if (bridge.epoch === startEpoch) {
+            dest.push(top);
+          }
+          notify();
+          return { status: 'applied' };
+        }
+
+        if (result.status === 'blocked') {
+          if (bridge.epoch === startEpoch) {
+            source.push(top);
+          }
+          notify();
+          return { status: 'blocked' };
+        }
+
+        // Skipped steps are dropped from both undo and redo stacks.
+        notify();
+        if (result.cascade === false) {
+          return { status: 'empty' };
+        }
+      }
+      return { status: 'empty' };
+    } finally {
+      bridge.inReplay = false;
+      notify();
+    }
+  };
+
+  const turn = (direction: 'redo' | 'undo'): unknown => {
+    if (bridge.inReplay) return { status: 'busy' as const };
+    const source = direction === 'undo' ? bridge.timeline : bridge.redoTimeline;
+    const dest = direction === 'undo' ? bridge.redoTimeline : bridge.timeline;
+
+    while (source.length > 0) {
+      const top = source.at(-1);
+      if (!top) break;
+      if (top.kind === 'doc') {
+        if (isDocItemOver(top, direction)) {
+          source.pop();
+          continue;
+        }
+        return runDocItem(top, direction, source, dest);
+      }
+      return runDbTurn(direction, source, dest);
+    }
+
+    if (direction === 'undo') {
+      if (prevRoute ? prevRoute.canUndo() : history.canUndo) {
+        return prevRoute ? prevRoute.undo() : history.undo();
+      }
+      return { status: 'empty' as const };
+    }
+    if (
+      !bridge.docRedoCleared &&
+      (prevRoute ? prevRoute.canRedo() : history.canRedo)
+    ) {
+      return prevRoute ? prevRoute.redo() : history.redo();
+    }
+    return { status: 'empty' as const };
+  };
+
+  history.route = {
+    canRedo: () =>
+      bridge.redoTimeline.some((item) => item.kind === 'db') ||
+      (!bridge.docRedoCleared &&
+        (prevRoute ? prevRoute.canRedo() : history.canRedo)),
+    canUndo: () =>
+      bridge.timeline.some((item) => item.kind === 'db') ||
+      (prevRoute ? prevRoute.canUndo() : history.canUndo),
+    redo: () => turn('redo'),
+    subscribe: (listener) => {
+      bridge.listeners.add(listener);
+      const unsubBase = prevRoute
+        ? prevRoute.subscribe(listener)
+        : history.subscribe(listener);
+      return () => {
+        bridge.listeners.delete(listener);
+        unsubBase();
+      };
+    },
+    undo: () => turn('undo'),
+  };
+
+  return bridge;
+}
+
+export function registerDatabaseWriteReplay(
+  editor: Editor,
+  handler: ReplayHandler
+): () => void {
+  ensureDbHistoryBridge(editor);
+  let set = editorReplayHandlers.get(editor);
+  if (!set) {
+    set = new Set();
+    editorReplayHandlers.set(editor, set);
+  }
+  set.add(handler);
+  return () => {
+    set?.delete(handler);
+    if (set && set.size === 0) editorReplayHandlers.delete(editor);
+  };
+}
+
+export function recordDatabaseWriteStep(
+  editor: Editor,
+  step: Step,
+  options?: Readonly<{ firstWrite?: Promise<Res<Step>> }>
+): void {
+  const bridge = ensureDbHistoryBridge(editor);
+  historyOf(editor)?.boundary();
+
+  const firstWrite = options?.firstWrite;
+  const entry: DbHistoryEntry = {
+    step,
+    ...(firstWrite
+      ? {
+          firstWrite,
+          frozenDocRedoCleared: bridge.docRedoCleared,
+          frozenRedoTimeline: [...bridge.redoTimeline],
+        }
+      : {}),
+  };
+  const item: DbTimelineItem = { entry, kind: 'db' };
+  bridge.epoch += 1;
+  const pushedEpoch = bridge.epoch;
+
+  bridge.timeline.push(item);
+  bridge.redoTimeline.length = 0;
+  bridge.docRedoCleared = true;
+  bridge.notify();
+
+  if (firstWrite) {
+    void firstWrite.then(
+      (res) => {
+        const frozenRedo = entry.frozenRedoTimeline;
+        const frozenDocCleared = entry.frozenDocRedoCleared;
+        entry.frozenRedoTimeline = undefined;
+        entry.frozenDocRedoCleared = undefined;
+
+        if (res.status === 'applied') {
+          entry.step = res.value;
+          bridge.notify();
+          return;
+        }
+
+        const idx = bridge.timeline.lastIndexOf(item);
+        if (idx !== -1) bridge.timeline.splice(idx, 1);
+
+        if (
+          res.status === 'blocked' &&
+          bridge.epoch === pushedEpoch &&
+          bridge.redoTimeline.length === 0
+        ) {
+          if (frozenRedo?.length) {
+            bridge.redoTimeline.push(...frozenRedo);
+          }
+          bridge.docRedoCleared = frozenDocCleared ?? false;
+        }
+        bridge.notify();
+      },
+      () => {
+        entry.frozenRedoTimeline = undefined;
+        entry.frozenDocRedoCleared = undefined;
+      }
+    );
+  }
+}
 
 /** Replay outcome compatible with `HistoryCoordinatorAction` callbacks. */
 export type DatabaseHistoryActionStatus = 'applied' | 'blocked' | 'skipped';
@@ -418,7 +806,7 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
             : { status: 'applied', value: { ...rec, unanswered: true } };
         }
       );
-      historyRecord(input.editor, databaseWriteEffect, rec, { firstWrite });
+      recordDatabaseWriteStep(input.editor, rec, { firstWrite });
     },
     replayWrite,
     subscribe: (fn: () => void) => {

@@ -1,30 +1,29 @@
 import {
+  type Doc,
   type ElementNode,
-  type Descendant,
-  countWork,
   isElementNode,
-  type Commit,
+  type NodeJSON,
+  type NodeKey,
+  type Receipt,
+  span,
 } from '../../core';
 import { num } from '../../html/engine/list';
 import {
-  type ListEntry,
-  type ListLanes,
   countAll,
   createLanes,
-  type ListFacts,
-  changeLanes,
-  changedListMarkers,
+  type ListEntry,
+  type ListLanes,
   readAncestorEntries,
 } from './lib/listNumbering.internal';
 import {
+  buildMarkerFromOrdinal,
+  type DefaultListStyleScheme,
+  isSafeListOrdinal,
+  isStruckListElement,
   type ListMarker,
   normalizeElementListKind,
-  isStruckListElement,
   readListLevelsObj,
-  isSafeListOrdinal,
   resolveExplicitListStyle,
-  type DefaultListStyleScheme,
-  buildMarkerFromOrdinal,
 } from './markers';
 
 type RankedListNode = { element: ElementNode; rank: number };
@@ -32,13 +31,15 @@ type NumberedEntry = ListEntry<RankedListNode>;
 type ListIndex = {
   entries: Map<ElementNode, NumberedEntry>;
   lanes: Map<string, ListLanes<RankedListNode>>;
-  ranks: Map<Descendant, number>;
-  flat: boolean;
+  ranks: Map<NodeJSON, number>;
   markers: Map<ElementNode, ListMarker>;
 };
-export const listMarkerCache = new WeakMap<readonly Descendant[], ListIndex>();
+
+const listMarkerCache = new WeakMap<readonly NodeJSON[], ListIndex>();
+
 const compareRank = (a: NumberedEntry, b: NumberedEntry) =>
   a.key.rank - b.key.rank;
+
 const makeListEntry = (
   element: ElementNode,
   rank: number
@@ -46,8 +47,6 @@ const makeListEntry = (
   const kind = normalizeElementListKind(element);
   if (!kind || isStruckListElement(element)) return undefined;
   return {
-    key: { element, rank },
-    ordinal: undefined,
     facts: {
       id: typeof element.listId === 'string' ? element.listId : '',
       level: Math.max(1, num(element.indent, 1)),
@@ -61,24 +60,23 @@ const makeListEntry = (
         : undefined,
       style: resolveExplicitListStyle(element),
     },
+    key: { element, rank },
+    ordinal: undefined,
   };
 };
-const buildListIndex = (children: readonly Descendant[]): ListIndex => {
-  countWork('list.full');
+
+const buildListIndex = (children: readonly NodeJSON[]): ListIndex => {
   const index: ListIndex = {
     entries: new Map(),
     lanes: new Map(),
-    ranks: new Map(),
-    flat: true,
     markers: new Map(),
+    ranks: new Map(),
   };
   const groups = new Map<string, NumberedEntry[]>();
   let rank = 0;
-  const visit = (nodes: readonly Descendant[], nested: boolean) => {
-    countWork('list.visited', nodes.length);
+  const visit = (nodes: readonly NodeJSON[]) => {
     for (const node of nodes) {
       if (!isElementNode(node)) continue;
-      if (nested) index.flat = false;
       rank += 1;
       index.ranks.set(node, rank);
       const entry = makeListEntry(node, rank);
@@ -88,10 +86,10 @@ const buildListIndex = (children: readonly Descendant[]): ListIndex => {
         if (group) group.push(entry);
         else groups.set(entry.facts.id, [entry]);
       }
-      visit(node.children, true);
+      visit(node.children);
     }
   };
-  visit(children, false);
+  visit(children);
   for (const [id, entries] of groups) {
     countAll(entries);
     index.lanes.set(id, createLanes(entries));
@@ -100,104 +98,9 @@ const buildListIndex = (children: readonly Descendant[]): ListIndex => {
   return index;
 };
 
-// A flat edit preserves the order of every sibling outside its replaced range.
-// Allocate ranks in that gap and rebuild if two ranks can no longer be separated.
-export const advanceListIndex = (commit: Commit) => {
-  const before = commit.before.children;
-  const after = commit.after.children;
-  const index = listMarkerCache.get(before);
-  if (!index?.flat || before === after || listMarkerCache.has(after)) return;
-  let from = Infinity;
-  let to = 0;
-  let delta = 0;
-  for (const step of commit.steps) {
-    if (step.kind === 'setSelection') continue;
-    if (!('path' in step) || step.root) return;
-    if (step.path.length === 0) {
-      if (step.kind !== 'spliceChildren') return;
-      from = Math.min(from, step.index);
-      to = Math.max(to, step.index + step.removed.length - delta);
-      delta += step.insert.length - step.removed.length;
-    } else {
-      from = Math.min(from, step.path[0]);
-      to = Math.max(to, step.path[0] + 1 - delta);
-      if (step.path.length === 1 && step.kind === 'splitNode') delta += 1;
-      if (step.path.length === 1 && step.kind === 'joinNodes') return;
-    }
-  }
-  if (
-    !Number.isFinite(from) ||
-    before.length + delta !== after.length ||
-    to - from > 128
-  ) {
-    return;
-  }
-  const count = to + delta - from;
-  const lower = index.ranks.get(before[from - 1]) ?? 0;
-  const upper = index.ranks.get(before[to]) ?? lower + count + 1;
-  const gap = (upper - lower) / (count + 1);
-  if (
-    lower + gap <= lower ||
-    upper - gap >= upper ||
-    after
-      .slice(from, to + delta)
-      .some((n) => !isElementNode(n) || n.children.some(isElementNode))
-  ) {
-    return;
-  }
-  const changes = new Map<
-    string,
-    { removed: Map<NumberedEntry, ListFacts>; placed: NumberedEntry[] }
-  >();
-  const group = (id: string) => {
-    let change = changes.get(id);
-    if (!change) {
-      change = { removed: new Map(), placed: [] };
-      changes.set(id, change);
-    }
-    return change;
-  };
-  const dirty = new Set<ElementNode>();
-  listMarkerCache.delete(before);
-  for (let i = from; i < to; i++) {
-    const node = before[i];
-    if (!isElementNode(node)) continue;
-    index.ranks.delete(node);
-    index.markers.delete(node);
-    const entry = index.entries.get(node);
-    if (entry) {
-      group(entry.facts.id).removed.set(entry, entry.facts);
-      index.entries.delete(node);
-    }
-  }
-  for (let i = 0; i < count; i++) {
-    const node = after[from + i];
-    if (!isElementNode(node)) continue;
-    const rank = lower + (i + 1) * gap;
-    index.ranks.set(node, rank);
-    const entry = makeListEntry(node, rank);
-    if (entry) {
-      group(entry.facts.id).placed.push(entry);
-      index.entries.set(node, entry);
-    }
-  }
-  for (const [id, { removed, placed }] of changes) {
-    const lanes = changeLanes(
-      index.lanes.get(id) ?? createLanes<RankedListNode>([]),
-      removed,
-      placed,
-      compareRank,
-      compareRank,
-      (entry) => {
-        index.markers.delete(entry.key.element);
-        dirty.add(entry.key.element);
-      }
-    );
-    if (lanes.size) index.lanes.set(id, lanes);
-    else index.lanes.delete(id);
-  }
-  changedListMarkers.set(after, dirty);
-  listMarkerCache.set(after, index);
+/** Invalidates or refreshes cached list markers after a committed receipt. */
+export const advanceListIndex = (_receipt: Receipt): void => {
+  // Marker indices are WeakMap-keyed by immutable children arrays, so new states rebuild lazily on read.
 };
 
 const listMarkerSchemeCache = new WeakMap<
@@ -206,11 +109,62 @@ const listMarkerSchemeCache = new WeakMap<
 >();
 
 export const readListMarker = (
-  children: readonly Descendant[],
+  children: readonly NodeJSON[],
   node: ElementNode,
   defaultLevelStyles?: DefaultListStyleScheme
-) => {
+): ListMarker | undefined => {
   const index = listMarkerCache.get(children) ?? buildListIndex(children);
+  return resolveMarkerFromIndex(index, node, defaultLevelStyles);
+};
+
+type DocListIndex = ListIndex & {
+  entriesByKey: Map<NodeKey, NumberedEntry>;
+  nodesByKey: Map<NodeKey, ElementNode>;
+};
+
+const docListMarkerCache = new WeakMap<Doc, Map<string, DocListIndex>>();
+
+const buildDocListIndex = (doc: Doc, root?: string): DocListIndex => {
+  const index: DocListIndex = {
+    entries: new Map(),
+    entriesByKey: new Map(),
+    lanes: new Map(),
+    markers: new Map(),
+    nodesByKey: new Map(),
+    ranks: new Map(),
+  };
+  const groups = new Map<string, NumberedEntry[]>();
+  const size = doc.size(root);
+  let rank = 0;
+  if (size > 0) {
+    for (const [key, , node] of doc.nodes(span(0, size, root))) {
+      if (!isElementNode(node)) continue;
+      rank += 1;
+      index.ranks.set(node, rank);
+      index.nodesByKey.set(key, node);
+      const entry = makeListEntry(node, rank);
+      if (entry) {
+        index.entries.set(node, entry);
+        index.entriesByKey.set(key, entry);
+        const group = groups.get(entry.facts.id);
+        if (group) group.push(entry);
+        else groups.set(entry.facts.id, [entry]);
+      }
+    }
+  }
+  for (const [id, entries] of groups) {
+    countAll(entries);
+    index.lanes.set(id, createLanes(entries));
+  }
+  return index;
+};
+
+const resolveMarkerFromIndex = (
+  index: ListIndex,
+  node: ElementNode,
+  defaultLevelStyles?: DefaultListStyleScheme,
+  entryOverride?: NumberedEntry
+): ListMarker | undefined => {
   const normalizedScheme =
     defaultLevelStyles &&
     (defaultLevelStyles.bulleted?.length || defaultLevelStyles.numbered?.length)
@@ -226,7 +180,7 @@ export const readListMarker = (
   const cached = index.markers.get(node);
   if (cached) return cached;
   const kind = normalizeElementListKind(node);
-  const entry = index.entries.get(node);
+  const entry = entryOverride ?? index.entries.get(node);
   if (!kind || (!entry && !index.ranks.has(node))) return undefined;
   const ancestors = new Map<
     number,
@@ -261,4 +215,70 @@ export const readListMarker = (
   );
   index.markers.set(node, value);
   return value;
+};
+
+export const readListMarkerInDoc = (
+  doc: Doc,
+  at: NodeKey | ElementNode,
+  root?: string,
+  defaultLevelStyles?: DefaultListStyleScheme
+): ListMarker | undefined => {
+  const resolvedRoot =
+    root ?? (typeof at === 'string' ? doc.node(at)?.at.root : undefined);
+  const cacheKey = resolvedRoot ?? '';
+  let byRoot = docListMarkerCache.get(doc);
+  if (!byRoot) {
+    byRoot = new Map();
+    docListMarkerCache.set(doc, byRoot);
+  }
+  let index = byRoot.get(cacheKey);
+  if (!index) {
+    index = buildDocListIndex(doc, resolvedRoot);
+    byRoot.set(cacheKey, index);
+  }
+  if (typeof at === 'string') {
+    const node = index.nodesByKey.get(at);
+    if (!node) return undefined;
+    return resolveMarkerFromIndex(
+      index,
+      node,
+      defaultLevelStyles,
+      index.entriesByKey.get(at)
+    );
+  }
+  if (index.ranks.has(at)) {
+    return resolveMarkerFromIndex(index, at, defaultLevelStyles);
+  }
+  if (typeof at.id === 'string' && at.id) {
+    const key = doc.byId(at.id, resolvedRoot);
+    if (key) {
+      const node = index.nodesByKey.get(key);
+      if (node) {
+        return resolveMarkerFromIndex(
+          index,
+          node,
+          defaultLevelStyles,
+          index.entriesByKey.get(key)
+        );
+      }
+    }
+  }
+  const targetJson = JSON.stringify(at);
+  for (const [key, cand] of index.nodesByKey) {
+    if (
+      cand.type === at.type &&
+      cand.listType === at.listType &&
+      cand.listId === at.listId &&
+      cand.indent === at.indent &&
+      JSON.stringify(cand) === targetJson
+    ) {
+      return resolveMarkerFromIndex(
+        index,
+        cand,
+        defaultLevelStyles,
+        index.entriesByKey.get(key)
+      );
+    }
+  }
+  return undefined;
 };

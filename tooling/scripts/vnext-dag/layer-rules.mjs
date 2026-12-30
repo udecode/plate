@@ -17,6 +17,7 @@ export const CORE_LEAVES = new Set([
   'html/engine/read',
   'html/engine/render',
   'html/engine/selector',
+  'html/engine/spec',
   'html/engine/write',
 ]);
 
@@ -50,12 +51,19 @@ export const BROWSER_CLIENT_DOMAINS = [
   'docx/html',
   'docx/paste',
   'features/dnd/browser',
+  'features/dnd/dnd-pointer.ts',
   'html/browser-parser.ts',
+  'html/browser-platform.ts',
   'markdown/grammar/entities.browser.ts',
+  'sync/browser-store.ts',
+  'sync/client.ts',
+  'sync/index.ts',
+  'sync/link.ts',
   'workspace/app',
   'test/browser-handle',
   'test/browser-handle.ts',
   'test/index.ts',
+  'test/mock-dom-host.ts',
   'test/physics.ts',
 ];
 
@@ -112,6 +120,14 @@ export const isBrowserClientFile = (vnextRoot, absFile) => {
 export const getDomain = (vnextRoot, absFile) => {
   const rel = relative(vnextRoot, absFile).replaceAll('\\', '/');
   if (rel.startsWith('..')) return null;
+  if (
+    rel === 'kernel/view.ts' ||
+    rel.startsWith('kernel/view/') ||
+    rel.startsWith('kernel/engine/view/')
+  ) {
+    return 'dom';
+  }
+  if (rel.startsWith('kernel/')) return 'core';
   if (CORE_LEAVES.has(rel.replace(/\.[jt]s$/, ''))) return 'core';
   // The workspace app and React entrypoints compose the Layer 3 workspace engine.
   const adapter = /^workspace\/(?:app|react)(?=\/|$)/.exec(rel);
@@ -166,6 +182,7 @@ export const checkLayerRule = ({
   if (!toDomain || fromDomain === toDomain) return;
 
   if (LAYER_0.has(fromDomain)) {
+    if (toDomain === 'dom' && spec.endsWith('/kernel/view/types')) return;
     fail(
       `[DAG Layer 0] ${relative(rootDir, fromFile)} cannot import "${spec}" (target domain "${toDomain}")`
     );

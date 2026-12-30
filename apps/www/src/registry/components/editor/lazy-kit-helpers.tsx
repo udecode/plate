@@ -1,16 +1,24 @@
 'use client';
 
 import {
-  type DecorationAttributes,
+  type Block,
   definePlugin,
-  blocksDuplicate,
-  getEditableElement,
-  nodesSome,
-  selectionGet,
-  selectionIsExpanded,
-  selectionNodeEntries,
+  type Editor,
+  elementOf,
+  ends,
+  hasEdits,
+  insertBlocks,
+  isCollapsed,
+  isElementNode,
   keymap,
+  type NodeJSON,
+  pluginElementType,
+  rangeOf,
+  selectionOf,
+  span,
+  type Transaction,
 } from 'platejs';
+import { getEditableElement } from 'platejs/dom';
 import {
   EditorElement,
   type EditorElementProps,
@@ -124,9 +132,39 @@ export const boxFallback = <P extends EditorElementProps<any>>(
     );
   };
 
-export const COMMENT_DECORATION_ATTRIBUTES: DecorationAttributes = {
+export const COMMENT_DECORATION_ATTRIBUTES: Readonly<Record<string, string>> = {
   className:
     'border-b-2 border-b-amber-700 bg-highlight/20 transition-colors hover:bg-highlight/30 data-comment-active:border-b-amber-800! data-comment-active:bg-highlight/35! dark:border-b-amber-400/80 dark:bg-highlight/15 dark:hover:bg-highlight/25 dark:data-comment-active:border-b-amber-300! dark:data-comment-active:bg-highlight/30! [&_[data-comment-id]]:border-b-amber-800 [&_[data-comment-id]]:bg-highlight/30',
+};
+
+const stripNodeIds = (node: NodeJSON): NodeJSON => {
+  if (!isElementNode(node)) return node;
+  const { id: _id, children, ...rest } = node;
+  return { ...rest, children: children.map(stripNodeIds) };
+};
+
+const topBlocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
+const hasTableNode = (editor: Editor): boolean => {
+  const tableType = pluginElementType(editor, TablePlugin);
+  const size = editor.state.doc.size();
+  if (size <= 0) return false;
+  for (const entry of editor.state.doc.nodes(span(0, size))) {
+    if (isElementNode(entry[2]) && entry[2].type === tableType) return true;
+  }
+  return false;
 };
 
 export const BlockDuplicateShortcutPlugin = definePlugin({
@@ -136,11 +174,23 @@ export const BlockDuplicateShortcutPlugin = definePlugin({
       keymap('blockDuplicateShortcut', {
         duplicateBlock: {
           handler: ({ editor }) => {
-            if (editor.state.readOnly) return true;
-            if (!selectionGet(editor)) return false;
+            if (editor.readOnly) return true;
+            const selRange = rangeOf(selectionOf(editor));
+            if (!selRange) return false;
 
             editor.update((tx) => {
-              blocksDuplicate(tx);
+              const { from, root, to } = ends(selRange);
+              const covered = topBlocksOf(tx, root).filter(
+                (blk) => blk.end + 1 >= from && blk.at <= to
+              );
+              const last = covered.at(-1);
+              if (!last) return;
+              insertBlocks(
+                tx,
+                covered.map((blk) => stripNodeIds(blk.node)),
+                last.key,
+                'after'
+              );
             });
 
             return true;
@@ -162,16 +212,13 @@ export function createTableActiveOverlayGuard(
     const editor = useEditor();
     const hasTable = React.useSyncExternalStore(
       (onStoreChange) =>
-        editor.subscribeCommit((commit) => {
-          if (
-            commit.changed.hasAny('structure') ||
-            commit.changed.hasAny('replace')
-          ) {
+        editor.subscribe((commit) => {
+          if (hasEdits(commit)) {
             onStoreChange();
           }
         }),
-      () => nodesSome(editor, { at: [], type: TablePlugin }),
-      () => nodesSome(editor, { at: [], type: TablePlugin })
+      () => hasTableNode(editor),
+      () => hasTableNode(editor)
     );
     const activated = useLatch(hasTable);
 
@@ -239,9 +286,13 @@ export function createFloatingToolbarGuard(
     const editorFocused = useEditorFocused();
     const readOnly = useEditorReadOnly();
     const hasEditorSelection = useEditorSelector(
-      (current) =>
-        selectionIsExpanded(current) ||
-        selectionNodeEntries(current).length > 0,
+      (current) => {
+        const sel = selectionOf(current);
+        if (!sel) return false;
+        if (sel.kind === 'node') return sel.keys.length > 0;
+        const range = rangeOf(sel);
+        return range !== null && !isCollapsed(range);
+      },
       { dependsOn: 'selection' }
     );
     const coarsePointer = React.useSyncExternalStore(

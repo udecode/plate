@@ -30,7 +30,7 @@ Block Placeholder publishes a transient `placeholder` attribute on the active em
 <ComponentSource name="block-placeholder" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BlockPlaceholderKit } from '@/components/editor/block-placeholder';
 
@@ -76,8 +76,9 @@ The active target belongs to each mounted editor view and never enters plugin st
 `BlockPlaceholderPlugin` is available from `platejs/react`.
 
 ```tsx
-import type { Path } from 'platejs';
-import { BlockPlaceholderPlugin, createEditor } from 'platejs/react';
+import type { Point } from 'platejs';
+import { BlockPlaceholderPlugin } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 export const editor = createEditor({
   plugins: [
@@ -85,10 +86,8 @@ export const editor = createEditor({
       initialState: {
         className:
           'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
-        placeholder: ({ path, type }: { path: Path; type: string }) =>
-          path.length === 1 && type === 'paragraph'
-            ? 'Type something...'
-            : undefined,
+        placeholder: ({ type }) =>
+          type === 'paragraph' ? 'Type something...' : undefined,
       },
     }),
   ],
@@ -101,27 +100,16 @@ Pass a resolver callback to `placeholder` to inspect the active block (`node`), 
 
 ```tsx
 import {
-  type Editor,
-  type ElementNode,
-  type Path,
+  chainAt,
+  elementOf,
   isElementNode,
-  nodesParent,
+  point,
 } from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 BlockPlaceholderPlugin.configure({
   initialState: {
-    placeholder: ({
-      editor,
-      node,
-      path,
-      type,
-    }: {
-      editor: Editor;
-      node: ElementNode;
-      path: Path;
-      type: string;
-    }) => {
+    placeholder: ({ editor, key, node, type }) => {
       if (type === 'heading') {
         return `Heading ${typeof node.level === 'number' ? node.level : 1}`;
       }
@@ -133,9 +121,14 @@ BlockPlaceholderPlugin.configure({
       if (type !== 'paragraph') return;
       if (node.listType === 'task') return 'To-do';
       if (typeof node.listType === 'string') return 'List';
-      if (path.length === 1) return 'Type something...';
 
-      const parent = nodesParent(editor, path)?.[0];
+      const block = elementOf(editor, key);
+      const chain = block
+        ? chainAt(editor, point(block.at, block.root))
+        : [];
+      if (chain.length <= 1) return 'Type something...';
+
+      const parent = chain.at(-2)?.node;
 
       if (isElementNode(parent) && parent.type === 'blockquote') {
         return 'Quote';
@@ -158,7 +151,7 @@ The plugin shows a placeholder only when every gate passes.
 | Editor mode | Not read-only and not composing. |
 | Focus | Editor is focused and has a selection. |
 | Selection | Selection is collapsed. |
-| Active block | `nodesBlock(editor)` returns an empty block. |
+| Active block | `blockOf(editor)` returns an empty block. |
 | Whole editor | When `PlateView` has a `placeholder`, single-block empty editors (including single empty containers such as a blockquote or callout) show only the editor placeholder. Without an editor `placeholder`, any focused active empty block qualifies, including the sole empty block of an empty editor. |
 | Resolver | `placeholder` resolves to a non-empty string. |
 

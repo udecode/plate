@@ -1,25 +1,23 @@
 import {
-  definePlugin as defineCorePlugin,
+  blockOf,
+  decorationFacet,
+  type DecorationEntry,
+  definePlugin,
+  type Editor,
   type ElementNode,
-  getEditableElement,
   getPluginStore,
   hasPlugin,
-  injectFacet,
-  isEditorComposing,
-  isEditorFocused,
-  isEditorViewing,
+  isCollapsed,
   isTextNode,
-  type Path,
-  pathEquals,
+  type NodeKey,
   pluginStoreFacet,
   provide,
-  selectionGet,
+  rangeOf,
 } from '../../../core';
-import { getEditorViewAuthored } from '../../../core/view-authored-state';
-import { notifyRootFocusListeners } from '../../../dom/roots/state';
-import { EDITOR_DOM_RUNTIME } from '../../../react/dom-state';
-import type { Editor } from '../../../react/types';
-import { provideViewFeature } from '../../../react/view-features';
+import { isEditorFocused } from '../../../dom';
+
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 /** Plugin state configuring CSS classes and dynamic text for empty block placeholders. */
 export interface BlockPlaceholderState {
@@ -29,101 +27,67 @@ export interface BlockPlaceholderState {
     | null
     | ((ctx: {
         readonly editor: Editor;
+        readonly key: NodeKey;
         readonly node: ElementNode;
-        readonly path: Path;
         readonly type: string;
-        readonly [key: string]: unknown;
       }) => string | null | undefined);
-  readonly [key: string]: unknown;
 }
 
-/** React plugin rendering placeholder prompts on empty document blocks. */
+/** React plugin rendering placeholder prompts on empty document blocks via native decorations. */
 export const BlockPlaceholderPlugin =
   /*#__PURE__*/
-  defineCorePlugin({
+  definePlugin({
     build: () => [
-      provideViewFeature({
-        mount: ({ editable, editor }) => {
-          const ac = new AbortController();
-          const onComp = () => notifyRootFocusListeners(editor);
-          editable.addEventListener('compositionstart', onComp, {
-            capture: true,
-            signal: ac.signal,
-          });
-          editable.addEventListener('compositionend', onComp, {
-            capture: true,
-            signal: ac.signal,
-          });
-          return () => ac.abort();
-        },
-        name: 'blockPlaceholderComposition',
-        optionsKey: 'default',
-      }),
       provide(pluginStoreFacet, {
         initialState: (): BlockPlaceholderState => ({}),
         key: 'block_placeholder',
       }),
-      provide(injectFacet, {
-        inject: {
-          nodeProps: {
-            transformProps: (ctx: Record<string, unknown>) => {
-              const editor = ctx.editor as Editor | undefined;
-              const element = ctx.element as ElementNode | undefined;
-              const path = ctx.path as Path | undefined;
-              if (!editor || !element || !path) return undefined;
-              const sel = selectionGet(editor);
-              if (
-                sel?.kind !== 'text' ||
-                sel.anchor.offset !== sel.focus.offset ||
-                sel.anchor.path.length - 1 !== path.length ||
-                !pathEquals(sel.anchor.path.slice(0, -1), path) ||
-                !pathEquals(sel.focus.path.slice(0, -1), path) ||
-                element.children.length !== 1 ||
-                !isTextNode(element.children[0]) ||
-                element.children[0].text.length !== 0 ||
-                !(
-                  isEditorFocused(editor) ||
-                  EDITOR_DOM_RUNTIME.get(editor)?.focused
-                ) ||
-                isEditorComposing(editor) ||
-                EDITOR_DOM_RUNTIME.get(editor)?.comboboxOpen ||
-                editor.state.readOnly ||
-                isEditorViewing(editor) ||
-                getEditorViewAuthored(editor)?.preview ||
-                editor.state.schema.getElementBehavior(element).readOnly ||
-                !hasPlugin(editor, 'block_placeholder')
-              ) {
-                return undefined;
-              }
-              const { className, placeholder } =
-                getPluginStore<BlockPlaceholderState>(
+      provide(decorationFacet, {
+        decorate: ({ editor, readOnly, state }): readonly Decoration[] => {
+          if (readOnly || !hasPlugin(editor, 'block_placeholder')) return [];
+          if (!isEditorFocused(editor)) return [];
+          const range = rangeOf(state.selection);
+          if (!range || !isCollapsed(range)) return [];
+          const block = blockOf(state, range.focus);
+          if (!block) return [];
+          const element = block.node;
+          if (
+            element.children.length > 1 ||
+            (element.children.length === 1 &&
+              (!isTextNode(element.children[0]) ||
+                element.children[0].text.length !== 0))
+          ) {
+            return [];
+          }
+          const storeState = getPluginStore(
+            editor,
+            BlockPlaceholderPlugin
+          ).get();
+          const { className, placeholder } = storeState;
+          if (!placeholder) return [];
+          const text =
+            typeof placeholder === 'function'
+              ? placeholder({
                   editor,
-                  'block_placeholder'
-                ).snapshot() ?? {};
-              if (
-                !placeholder ||
-                getEditableElement(editor)?.querySelector(
-                  '[data-editor-placeholder]'
-                )
-              ) {
-                return undefined;
-              }
-              const text =
-                typeof placeholder === 'function'
-                  ? placeholder({
-                      editor,
-                      element,
-                      node: element,
-                      path,
-                      type: element.type,
-                    })
-                  : placeholder;
-              return typeof text === 'string' && text
-                ? { ...(className ? { className } : {}), placeholder: text }
-                : undefined;
+                  key: block.key,
+                  node: element,
+                  type: element.type,
+                })
+              : placeholder;
+          if (typeof text !== 'string' || !text) return [];
+          return [
+            {
+              attrs: {
+                'data-placeholder': text,
+                ...(className ? { class: className } : {}),
+              },
+              kind: 'node',
+              node: block.key,
             },
-          },
+          ];
         },
+        observe: ({ editor, refresh }) =>
+          getPluginStore(editor, BlockPlaceholderPlugin).subscribe(refresh),
         pluginKey: 'block_placeholder',
       }),
     ],

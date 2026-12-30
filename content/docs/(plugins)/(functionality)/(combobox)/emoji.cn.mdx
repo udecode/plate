@@ -40,7 +40,7 @@ Emoji 提供两种插入方式。输入 `:` 会打开弹出框搜索其后的短
 <ComponentSource name="emoji" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { EmojiKit } from '@/components/editor/emoji';
 
@@ -101,7 +101,7 @@ npx shadcn@latest add @plate/emoji @plate/emoji-picker @plate/emoji-toolbar-butt
 把 `EmojiCombobox` 挂载到 `EmojiPlugin` 的 `afterEditable` 插槽。`EmojiCombobox` 将 `:` 触发规则传给 `InlineCombobox`，`EmojiPlugin` 注册闭合冒号短代码输入规则。
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { EmojiCombobox, EmojiPlugin } from '@/components/editor/emoji';
 import { provide, slotFacet } from 'platejs';

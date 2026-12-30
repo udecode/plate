@@ -3,11 +3,13 @@
 import { cn } from 'cn';
 import { LockIcon, PencilIcon, RefreshCwIcon, SquareIcon } from 'lucide-react';
 import {
+  elementOf,
   hasPlugin,
-  isElementType,
-  nodeText,
+  isElementNode,
+  type NodeJSON,
   openSpeculativeLane,
   PLUGINS,
+  span,
   type SpeculativeLane,
 } from 'platejs';
 import {
@@ -20,7 +22,6 @@ import {
   clearAiBlockSourceRecords,
   collectAiBlockSections,
   computeAiBlockSourceHash,
-  findAiBlock,
   findAiBlockSectionTitle,
   getAiBlockRefreshChanges,
   listAiBlockHeadingSections,
@@ -36,12 +37,13 @@ import {
 } from 'platejs/ai/blocks';
 import {
   AuthoredPlugin,
-  authoredDecide,
+  authoredAccept,
   authoredOutcome,
+  authoredReject,
   authoredReviewOf,
   authoredSetView,
-  authoredView as plateAuthoredView,
 } from 'platejs/authored';
+import { useAuthoredView } from 'platejs/authored/react';
 import {
   EditorElement,
   type EditorElementProps,
@@ -66,6 +68,9 @@ import {
   type AiBlockPromptConfig,
   AiBlockPromptForm,
 } from './ai-block-prompt-form';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export {
   type AiBlockHeadingSection,
@@ -121,11 +126,9 @@ const formatTime = (ms: number) =>
 // the first refresh replaces it as a tracked proposal, collapse that empty
 // deleted placeholder so it does not leave a blank line above the new body.
 const COLLAPSE_EMPTY_DELETED_PLACEHOLDER =
-  '[&_[data-widget-content]>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:m-0 [&_[data-widget-content]>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:h-0 [&_[data-widget-content]>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:overflow-hidden [&_[data-widget-content]>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:p-0 [&_[data-widget-content]>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:after:content-none';
+  '[&_[data-editor-node=element][data-suggestion-kind~=delete]:first-of-type]:m-0 [&_[data-editor-node=element][data-suggestion-kind~=delete]:first-of-type]:h-0 [&_[data-editor-node=element][data-suggestion-kind~=delete]:first-of-type]:overflow-hidden [&_[data-editor-node=element][data-suggestion-kind~=delete]:first-of-type]:p-0 [&_[data-editor-node=element][data-suggestion-kind~=delete]:first-of-type]:after:content-none';
 
-export function AiBlockElement(
-  props: EditorElementProps<typeof AiBlockPlugin>
-) {
+export function AiBlockElement(props: EditorElementProps) {
   const { element } = props;
   const editor = useEditor();
   const refreshContext = React.use(AiBlockRefreshContext);
@@ -138,30 +141,24 @@ export function AiBlockElement(
     element.contextTargetId
       ? element.contextTargetId
       : undefined;
-  const readOnly = useEditorSelector((current) => current.state.readOnly, {
-    dependsOn: 'readOnly',
+  const readOnly = useEditorSelector((current) => current.readOnly, {
+    dependsOn: 'configuration',
   });
   const targetTitle = useEditorSelector((current) =>
     targetId ? findAiBlockSectionTitle(current, targetId) : null
   );
-  const pendingAt = useEditorSelector(
-    (current) => {
-      const change = getAiBlockRefreshChanges(current, blockId).at(-1);
-      const at = change?.data?.refreshedAt;
+  const pendingAt = useEditorSelector((current) => {
+    const change = getAiBlockRefreshChanges(current, blockId).at(-1);
+    const at = change?.data?.refreshedAt;
 
-      return typeof at === 'number' ? at : null;
-    },
-    { dependsOn: 'authored' }
-  );
-  const pendingSourceHash = useEditorSelector(
-    (current) => {
-      const change = getAiBlockRefreshChanges(current, blockId).at(-1);
-      const hash = change?.data?.sourceHash;
+    return typeof at === 'number' ? at : null;
+  }, {});
+  const pendingSourceHash = useEditorSelector((current) => {
+    const change = getAiBlockRefreshChanges(current, blockId).at(-1);
+    const hash = change?.data?.sourceHash;
 
-      return typeof hash === 'string' ? hash : null;
-    },
-    { dependsOn: 'authored' }
-  );
+    return typeof hash === 'string' ? hash : null;
+  }, {});
   const storedSource = React.useSyncExternalStore(
     subscribeAiBlockSourceRecords,
     () => readAiBlockSourceRecord(refreshContext.pageId, blockId),
@@ -170,35 +167,46 @@ export function AiBlockElement(
   const revision = useEditorSelector((current) => current.state.version, {
     dependsOn: 'document',
   });
-  const authoredView = useEditorSelector(
-    (current) =>
-      hasPlugin(current, AuthoredPlugin) ? plateAuthoredView(current) : null,
-    { dependsOn: 'authored' }
-  );
+  const authoredView = useAuthoredView();
   const lastIntentRef = React.useRef<'edit' | 'propose'>('propose');
   const viewIntent =
     authoredView && 'intent' in authoredView ? authoredView.intent : null;
-  const showingChanges = !authoredView || !('preview' in authoredView);
-  const hasEmptyDeletedPlaceholder = useEditorSelector(
-    (current) => {
-      const first = findAiBlock(current, blockId)?.[0].children[0];
+  const showingChanges =
+    !authoredView ||
+    (authoredView.mode !== 'accepted' && authoredView.mode !== 'original');
+  const hasEmptyDeletedPlaceholder = useEditorSelector((current) => {
+    const blk = elementOf(current, props.nodeKey);
+    if (!blk) return false;
+    const first = blk.node.children[0];
 
-      if (
-        !isElementType(first, PLUGINS.paragraph) ||
-        nodeText(first).trim() !== ''
-      ) {
-        return false;
+    if (
+      !first ||
+      !isElementNode(first) ||
+      first.type !== PLUGINS.paragraph ||
+      nodeText(first).trim() !== ''
+    ) {
+      return false;
+    }
+
+    if (!hasPlugin(current, AuthoredPlugin)) return false;
+
+    let firstKey: typeof props.nodeKey | null = null;
+    for (const [key, , node] of current.state.doc.nodes(
+      span(blk.start, blk.end, blk.root)
+    )) {
+      if (isElementNode(node) && node.type === PLUGINS.paragraph) {
+        firstKey = key;
+        break;
       }
+    }
+    if (!firstKey) return false;
 
-      return (
-        hasPlugin(current, AuthoredPlugin) &&
-        authoredReviewOf(current, first).marks.some(
-          (mark) => mark.kind === 'delete'
-        )
-      );
-    },
-    { dependsOn: 'authored' }
-  );
+    return authoredReviewOf(current, firstKey).some((change) =>
+      change.parts.some(
+        (part) => part.kind === 'delete' && part.node === firstKey
+      )
+    );
+  }, {});
   const collapseEmptyDeletedPlaceholder =
     pendingAt !== null && showingChanges && hasEmptyDeletedPlaceholder;
   const [lastRefresh, setLastRefresh] = React.useState<{
@@ -209,19 +217,18 @@ export function AiBlockElement(
   const lastOutcome = useEditorSelector(
     (current) =>
       lastRefresh ? authoredOutcome(current, lastRefresh.changeId) : null,
-    { dependsOn: 'authored' }
+    {}
   );
   const [busy, setBusy] = React.useState(false);
   // Streamed Markdown lives in a speculative lane so it never reaches undo
   // history or the sync outbox before the refresh proposes it.
   const laneId = `ai-block:${blockId}`;
-  const laneRef = React.useRef<SpeculativeLane | null>(null);
+  const laneRef = React.useRef<SpeculativeLane<string, object> | null>(null);
   const laneSnapshot = useSpeculativeLane(laneId, editor);
   const [fallbackMarkdown, setFallbackMarkdown] = React.useState('');
   const streamingMarkdown =
-    laneSnapshot?.status === 'active' &&
-    typeof laneSnapshot.hypothesisTail === 'string'
-      ? laneSnapshot.hypothesisTail
+    laneSnapshot?.status === 'active' && typeof laneSnapshot.tail === 'string'
+      ? laneSnapshot.tail
       : fallbackMarkdown;
   const [failure, setFailure] = React.useState<string | null>(null);
   const [editing, setEditing] = React.useState(false);
@@ -232,7 +239,9 @@ export function AiBlockElement(
     docMeta: refreshContext.docMeta,
     frontmatter: refreshContext.frontmatter,
   });
-  const isPreview = authoredView !== null && 'preview' in authoredView;
+  const isPreview =
+    authoredView !== null &&
+    (authoredView.mode === 'accepted' || authoredView.mode === 'original');
   const effectiveReadOnly = readOnly || isPreview;
   const hasPrompt = prompt.trim().length > 0;
   const hasBodyContent = nodeText(element).trim().length > 0;
@@ -244,7 +253,6 @@ export function AiBlockElement(
     exit: exitChromeSurface,
     surfaceProps: chromeSurfaceProps,
   } = useForeignSurface({
-    at: element,
     exitOnEscape: effectiveReadOnly ? false : 'block',
     onExit: () => {
       if (editing && hasPrompt) {
@@ -252,17 +260,12 @@ export function AiBlockElement(
       }
       return false;
     },
-    undo: effectiveReadOnly
-      ? undefined
-      : { focusPolicy: 'preserve', mode: 'host' },
+    undo: effectiveReadOnly ? undefined : 'host',
   });
   const { attach: attachStatusSurface, surfaceProps: statusSurfaceProps } =
     useForeignSurface({
-      at: element,
       exitOnEscape: effectiveReadOnly ? false : 'block',
-      undo: effectiveReadOnly
-        ? undefined
-        : { focusPolicy: 'preserve', mode: 'host' },
+      undo: effectiveReadOnly ? undefined : 'host',
     });
   const lastSourceHash =
     lastRefresh?.sourceHash ?? pendingSourceHash ?? storedSource?.sourceHash;
@@ -333,17 +336,16 @@ export function AiBlockElement(
     setFallbackMarkdown('');
     closeLane();
 
-    const path = findAiBlock(editor, blockId)?.[1];
+    const blk = elementOf(editor, props.nodeKey);
 
     try {
-      if (path) {
-        const laneOptions: Record<string, unknown> = {
-          anchor: { at: path, kind: 'block' },
-          hypothesisTail: '',
+      if (blk) {
+        laneRef.current = openSpeculativeLane<string>(editor, {
+          at: span(blk.start, blk.end, blk.root),
           id: laneId,
-          onConflict: 'remap',
-        };
-        laneRef.current = openSpeculativeLane(editor, laneOptions);
+          onEdit: 'move',
+          tail: '',
+        });
       }
     } catch {
       laneRef.current = null;
@@ -357,7 +359,7 @@ export function AiBlockElement(
         return;
       }
       try {
-        lane.revise({ hypothesisTail: markdown });
+        lane.revise({ tail: markdown });
       } catch {
         closeLane();
         setFallbackMarkdown(markdown);
@@ -414,8 +416,8 @@ export function AiBlockElement(
     authoredSetView(
       editor,
       showingChanges
-        ? { preview: 'proposed' }
-        : { intent: lastIntentRef.current }
+        ? { mode: 'accepted' }
+        : { intent: lastIntentRef.current, mode: 'all' }
     );
   };
 
@@ -425,12 +427,15 @@ export function AiBlockElement(
     if (changes.length === 0) return;
     // A preview view takes no writes, so deciding returns to inline changes.
     if (!showingChanges) {
-      authoredSetView(editor, { intent: lastIntentRef.current });
+      authoredSetView(editor, { intent: lastIntentRef.current, mode: 'all' });
     }
 
-    editor.update((tx) => {
-      authoredDecide(tx, [{ action, changes }]);
-    });
+    const ids = changes.map((change) => change.id);
+    if (action === 'accept') {
+      authoredAccept(editor, ids);
+    } else {
+      authoredReject(editor, ids);
+    }
   };
 
   const scopeLabel = targetId
@@ -472,7 +477,10 @@ export function AiBlockElement(
             scope={scope}
             targetId={targetId}
             onCancel={hasPrompt ? () => setEditing(false) : undefined}
-            onExitSurface={() => exitChromeSurface('block')}
+            onExitSurface={() => {
+              exitChromeSurface('block');
+              return true;
+            }}
             onSubmit={saveConfig}
           />
         ) : (
@@ -710,7 +718,6 @@ export const AIBlockKit = [
   AiBlockPlugin,
   nodeView({
     component: AiBlockElement,
-    hydrate: 'eager',
     type: AI_BLOCK_TYPE,
   }),
 ] as const;

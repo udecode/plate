@@ -1,18 +1,14 @@
 import {
-  type CodecEntry,
   componentFacet,
-  type DocumentValue,
+  type Doc,
   type ElementNode,
+  type FormatRule,
   htmlRule,
-  isElementNode,
-  nodeKey,
   type NodeKey,
-  type Path,
   type Plugin,
   provide,
   type Reader,
-  rootGet,
-  valueGet,
+  stateOf,
 } from '../core';
 import {
   arrowEndsOf,
@@ -32,6 +28,7 @@ import {
 } from './boardFrame.internal';
 import {
   type BoardPlace,
+  boardRootEntries,
   type BoardSize,
   isBoardSize,
 } from './boardGeometry.internal';
@@ -39,7 +36,7 @@ import {
 /** Location descriptor identifying a unique board shape node in a root. */
 export type BoardUniqueHolder = Readonly<{
   key: NodeKey;
-  path: Path;
+  path: readonly number[];
   root: string;
 }>;
 
@@ -55,53 +52,34 @@ const getBoardShapeId = (node: ElementNode): string => {
 };
 
 interface CachedShapeEntry {
+  readonly key: NodeKey;
   readonly node: ElementNode;
-  readonly path: Path;
+  readonly path: readonly number[];
   readonly root: string;
 }
 
-const SHAPE_INDEX_BY_DOC = new WeakMap<
-  DocumentValue,
-  Map<string, CachedShapeEntry>
->();
+const SHAPE_INDEX_BY_DOC = new WeakMap<Doc, Map<string, CachedShapeEntry>>();
 
-const getShapeIndex = (doc: DocumentValue): Map<string, CachedShapeEntry> => {
-  let index = SHAPE_INDEX_BY_DOC.get(doc);
+const getShapeIndex = (reader: Reader): Map<string, CachedShapeEntry> => {
+  const state = stateOf(reader);
+  let index = SHAPE_INDEX_BY_DOC.get(state.doc);
 
   if (!index) {
     index = new Map();
-    const { roots } = doc;
+    for (const rootName of state.doc.roots()) {
+      for (const [key, i, child] of boardRootEntries(state, rootName)) {
+        const id = getBoardShapeId(child);
 
-    if (roots) {
-      for (const rootName of Object.keys(roots)) {
-        if (!Object.hasOwn(roots, rootName)) continue;
-        const list = roots[rootName];
-
-        if (!Array.isArray(list)) continue;
-        for (let i = 0; i < list.length; i += 1) {
-          const child = list[i];
-
-          if (!isElementNode(child)) continue;
-          const id = getBoardShapeId(child);
-
-          if (id && !index.has(id)) {
-            index.set(id, { node: child, path: [i], root: rootName });
-          }
+        if (id && !index.has(id)) {
+          index.set(id, { key, node: child, path: [i], root: rootName });
         }
       }
     }
-    SHAPE_INDEX_BY_DOC.set(doc, index);
+    SHAPE_INDEX_BY_DOC.set(state.doc, index);
   }
 
   return index;
 };
-
-const resolveShapeKey = (
-  reader: Reader,
-  node: ElementNode,
-  path: Path,
-  root: string
-): NodeKey => nodeKey(reader, node) ?? (`${root}:${path.join(',')}` as NodeKey);
 
 /** O(1)-amortized lookup of a board member by `shapeId` across named roots. */
 export const findUniqueShapeHolder = (
@@ -109,13 +87,13 @@ export const findUniqueShapeHolder = (
   id: string
 ): readonly [BoardUniqueHolder, ElementNode] | undefined => {
   if (!id) return undefined;
-  const hit = getShapeIndex(valueGet(reader)).get(id);
+  const hit = getShapeIndex(reader).get(id);
 
   if (!hit) return undefined;
 
   return [
     {
-      key: resolveShapeKey(reader, hit.node, hit.path, hit.root),
+      key: hit.key,
       path: hit.path,
       root: hit.root,
     },
@@ -244,19 +222,15 @@ export const boardMembersOf = (
   };
 
   const heldIn = (root: string) => {
-    const list = rootGet(reader, root) ?? [];
     const out: Array<readonly [BoardUniqueHolder, ElementNode]> = [];
 
-    for (let i = 0; i < list.length; i += 1) {
-      const node = list[i];
-
-      if (!isElementNode(node)) continue;
+    for (const [key, i, node] of boardRootEntries(reader, root)) {
       const id = getBoardShapeId(node);
 
       if (!id) continue;
       out.push([
         {
-          key: resolveShapeKey(reader, node, [i], root),
+          key,
           path: [i],
           root,
         },
@@ -355,14 +329,12 @@ export type BoardMemberOptions = {
 export const boardMemberPlugins = (
   key: string,
   schema: Plugin,
-  codec: CodecEntry,
+  codec: FormatRule,
   { component }: BoardMemberOptions
 ) => {
   const items: Plugin[] = [schema, htmlRule(key, codec)];
   if (component != null) {
-    items.push(
-      provide(componentFacet, { component, pluginKey: key, type: key })
-    );
+    items.push(provide(componentFacet, { component, type: key }));
   }
   return items;
 };

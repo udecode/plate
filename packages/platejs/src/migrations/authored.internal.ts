@@ -1,15 +1,14 @@
+import type { ElementNode, TextNode } from '../core';
 import {
+  cloneRecordSet,
   cloneValue,
+  type Descendant,
+  type DocumentValue,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
   sameValue,
-  type Descendant,
-  type DocumentValue,
-  type ElementNode,
-  type TextNode,
-} from '../core';
-import { cloneRecordSet } from '../core/clone';
+} from './detached.internal';
 import {
   fnv1a64,
   isPlainRecord,
@@ -283,7 +282,7 @@ const projectAccepted = (doc: DocumentValue): AuthoredDocumentProjection => {
       next[col] = cloneRecordSet(doc.records[col]);
       count += 1;
     }
-    if (count) records = next;
+    if (count) records = next as DocumentValue['records'];
   }
   return Object.freeze({
     diagnostics: Object.freeze([]),

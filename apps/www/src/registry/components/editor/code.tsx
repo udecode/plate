@@ -1,14 +1,10 @@
 'use client';
 
-import {
-  type CodePlugin,
-  type EditorLeafProps,
-  EditorLeaf,
-} from 'platejs/react';
+import { EditorLeaf, type EditorLeafProps } from 'platejs/static';
 
 import { CODE_LEAF_CLASS_NAME, CODE_LEAF_DOM_SPEC } from './basic-marks-spec';
 
-export function CodeLeaf(props: EditorLeafProps<typeof CodePlugin>) {
+export function CodeLeaf(props: EditorLeafProps) {
   return (
     <EditorLeaf {...props} as="code" className={CODE_LEAF_CLASS_NAME}>
       {props.children}

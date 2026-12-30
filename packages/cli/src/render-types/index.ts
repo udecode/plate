@@ -2,7 +2,7 @@ import type { EditorSchemaContract } from 'platejs/labs/compiler';
 
 import { failInvariant } from '../internal/failInvariant';
 import {
-  EDITOR_JSON_VALUE_REF_PATTERN,
+  JSON_VALUE_REF_PATTERN,
   propertyName,
   toPascalCase,
 } from '../shared/type-format';
@@ -243,8 +243,8 @@ export const renderGeneratedTypes = (
   const extraRootVariants = [...namedRootTypes, ...contentRootTypes];
   const documentType =
     extraRootVariants.length > 0
-      ? `export type Document = EditorDocumentValue<Value, Readonly<Record<string, ${['Value', ...extraRootVariants].join(' | ')}>>>;`
-      : 'export type Document = EditorDocumentValue<Value>;';
+      ? `export type Document = Readonly<Omit<DocumentJSON, 'children' | 'roots'> & { readonly children: Value; readonly roots?: Readonly<Record<string, ${['Value', ...extraRootVariants].join(' | ')}>> }>;`
+      : `export type Document = Readonly<Omit<DocumentJSON, 'children'> & { readonly children: Value }>;`;
   const elementUnion =
     bindings.map(({ typeName }) => typeName).join(' | ') || 'ElementNode';
   const schemaTypesBody = [
@@ -260,18 +260,18 @@ export const renderGeneratedTypes = (
     .filter(Boolean)
     .join('\n\n');
 
-  const usesEditorJsonValue =
-    EDITOR_JSON_VALUE_REF_PATTERN.test(schemaTypesBody) ||
-    EDITOR_JSON_VALUE_REF_PATTERN.test(schemaApplicationTypeFields);
+  const usesJsonValue =
+    JSON_VALUE_REF_PATTERN.test(schemaTypesBody) ||
+    JSON_VALUE_REF_PATTERN.test(schemaApplicationTypeFields);
   const coreTypeImports = [
-    'EditorDocumentValue',
-    ...(usesEditorJsonValue ? ['EditorJsonValue'] : []),
+    'DocumentJSON',
     'ElementNode',
-    // Plugin bindings emit only invariant type/key identities. Application
-    // properties are the sole generated SchemaPropertyHandle surface.
-    ...(schemaApplicationTypeFields ? ['SchemaPropertyHandle'] : []),
+    ...(usesJsonValue ? ['Json'] : []),
     'TextNode',
   ].join(', ');
+  const propertyHandleSection = schemaApplicationTypeFields
+    ? `export type SchemaPropertyHandle<\n  TKey,\n  TValue = unknown,\n  TPlacement extends 'element' | 'text' = 'element' | 'text',\n> = Readonly<{\n  readonly __valueType?: TValue;\n  readonly id: string;\n  readonly key: TKey;\n  readonly kind: 'schema-property';\n  readonly placement: TPlacement;\n}>;\n\n`
+    : '';
 
-  return `${header}\nimport type { ${coreTypeImports} } from 'platejs';\n\n${SCHEMA_TYPES_START_MARKER}\n${schemaTypesBody}\n${SCHEMA_TYPES_END_MARKER}\n\n${schemaObjectSection}`;
+  return `${header}\nimport type { ${coreTypeImports} } from 'platejs';\n\n${SCHEMA_TYPES_START_MARKER}\n${schemaTypesBody}\n${SCHEMA_TYPES_END_MARKER}\n\n${propertyHandleSection}${schemaObjectSection}`;
 };

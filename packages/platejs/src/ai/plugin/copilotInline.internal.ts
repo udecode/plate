@@ -1,29 +1,32 @@
 import {
-  type Descendant,
+  blockOf,
   type Editor,
-  EditorMarkdownApiPort,
   type ElementNode,
   hasPlugin,
-  sameValue,
-  type TextNode,
   isElementNode,
   isTextNode,
-  nodeText,
-  pathParent,
-  selectionRoot as plateSelectionRoot,
-  childrenGet,
-  nodesBlock,
-  nodesGet,
-  selectionGet,
+  type NodeJSON,
+  rangeOf,
+  selectionOf,
+  type TextNode,
+  valueOf,
 } from '../../core';
 import { serializeMarkdown } from '../../markdown';
-import { createAIEditorView } from './aiDraftRuntime.internal';
 import {
   type AIVisibilityLens,
   buildSerializeDocument,
+  getEditorEffectiveLens,
   sanitizeRemoteMediaNodes,
   tryResolveAILensView,
 } from './aiPolicy.internal';
+import {
+  pathOfBlock,
+  pathParent,
+  plainTextOfNode,
+  readRootChildrenFromDoc,
+  sameJsonValue,
+  selectionRootOf,
+} from './aiTree.internal';
 import { isAIPathNonWritable } from './lockedContext.internal';
 
 const PLUGINS = Object.freeze({
@@ -57,7 +60,14 @@ export const normalizeTextMarks = (
   const normalized: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(marks)) {
-    if (key === 'text' || value === undefined || value === false) continue;
+    if (
+      key === 'text' ||
+      value === undefined ||
+      value === false ||
+      value === null
+    ) {
+      continue;
+    }
     normalized[key] = value;
   }
 
@@ -75,7 +85,7 @@ const sameTextMarks = (
   if (leftKeys.length !== rightKeys.length) return false;
 
   for (const key of leftKeys) {
-    if (!Object.hasOwn(right, key) || !sameValue(left[key], right[key])) {
+    if (!Object.hasOwn(right, key) || !sameJsonValue(left[key], right[key])) {
       return false;
     }
   }
@@ -87,15 +97,17 @@ const sameTextMarks = (
 export const isCopilotCodeBlock = (
   editor: Editor,
   node: ElementNode
-): boolean =>
-  node.type === PLUGINS.codeBlock ||
-  editor.state.schema.element(node.type)?.behavior?.contentMarks === false;
+): boolean => {
+  if (node.type === PLUGINS.codeBlock) return true;
+  const spec = editor.state.schema.nodes[node.type];
+  return spec?.allowMarks !== undefined && spec.allowMarks.length === 0;
+};
 
 /** Merge adjacent equal-mark `Text` leaves and drop empty `Text` leaves. */
 export const coalesceInlineNodes = (
-  nodes: readonly Descendant[]
-): readonly Descendant[] => {
-  const result: Descendant[] = [];
+  nodes: readonly NodeJSON[]
+): readonly NodeJSON[] => {
+  const result: NodeJSON[] = [];
 
   for (const node of nodes) {
     if (isTextNode(node)) {
@@ -127,13 +139,13 @@ export const coalesceInlineNodes = (
 
 /** Sanitize remote media URLs and coalesce adjacent equal-mark inline leaves. */
 export const normalizeCopilotInlineNodes = (
-  nodes: readonly Descendant[]
-): readonly Descendant[] =>
+  nodes: readonly NodeJSON[]
+): readonly NodeJSON[] =>
   coalesceInlineNodes(sanitizeRemoteMediaNodes(nodes).nodes);
 
 /** Derive a human-readable plain-text fallback for one inline node, including voids. */
 const getInlineNodePlainText = (
-  node: Descendant,
+  node: NodeJSON,
   footnoteType = 'footnoteReference'
 ): string => {
   if (isTextNode(node)) return node.text;
@@ -199,7 +211,7 @@ const getInlineNodePlainText = (
 
 /** Derive plain text for a list of parsed inline ghost nodes, or `null` when empty. */
 export const getSuggestionPlainText = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   footnoteType = 'footnoteReference'
 ): string | null => {
   if (nodes.length === 0) return null;
@@ -239,9 +251,9 @@ export const truncateCopilotInlineText = (
  * is not an unclosed Markdown syntax delimiter.
  */
 export const preserveIntermediateTrailingSpace = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   rawSource: string
-): readonly Descendant[] => {
+): readonly NodeJSON[] => {
   if (nodes.length === 0) return nodes;
 
   const trailingMatch = TRAILING_INLINE_SPACE_RE.exec(rawSource);
@@ -284,13 +296,13 @@ export const preserveIntermediateTrailingSpace = (
  * text marks and bundling leading whitespace with the following token.
  */
 export const splitNextSuggestionWord = (
-  editor: Editor,
-  nodes: readonly Descendant[],
+  _editor: Editor,
+  nodes: readonly NodeJSON[],
   getNextWord: CopilotWordSplitter,
   options?: Readonly<{ holdTrailing?: boolean }>
 ): Readonly<{
-  accepted: readonly Descendant[];
-  remaining: readonly Descendant[];
+  accepted: readonly NodeJSON[];
+  remaining: readonly NodeJSON[];
 }> => {
   const items = coalesceInlineNodes(nodes);
 
@@ -380,12 +392,12 @@ export const splitNextSuggestionWord = (
  * match `activeMarks`. Returns `null` on atomic inline elements or mark mismatch.
  */
 export const matchCopilotTypeAhead = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   inputText: string,
   activeMarks: CopilotNormalizedMarks
 ): Readonly<{
-  consumed: readonly Descendant[];
-  remaining: readonly Descendant[];
+  consumed: readonly NodeJSON[];
+  remaining: readonly NodeJSON[];
 }> | null => {
   if (!inputText || nodes.length === 0) return null;
 
@@ -438,9 +450,9 @@ export const matchCopilotTypeAhead = (
  * already-consumed prefix.
  */
 export const subtractConsumedInlineNodes = (
-  fullNodes: readonly Descendant[],
-  consumedNodes: readonly Descendant[]
-): readonly Descendant[] | null => {
+  fullNodes: readonly NodeJSON[],
+  consumedNodes: readonly NodeJSON[]
+): readonly NodeJSON[] | null => {
   const full = coalesceInlineNodes(fullNodes);
   const consumed = coalesceInlineNodes(consumedNodes);
 
@@ -456,7 +468,7 @@ export const subtractConsumedInlineNodes = (
       const candidate = full[fullIndex];
 
       if (!candidate || !isElementNode(candidate)) return null;
-      if (!sameValue(candidate, piece)) return null;
+      if (!sameJsonValue(candidate, piece)) return null;
 
       fullIndex += 1;
       continue;
@@ -494,7 +506,7 @@ export const subtractConsumedInlineNodes = (
     }
   }
 
-  const remaining: Descendant[] = [];
+  const remaining: NodeJSON[] = [];
 
   if (fullIndex < full.length) {
     const first = full[fullIndex];
@@ -511,17 +523,17 @@ export const subtractConsumedInlineNodes = (
 };
 
 const serializeFIMBlocks = (
-  view: Editor,
-  nodes: readonly ElementNode[]
+  editor: Editor,
+  nodes: readonly ElementNode[],
+  lens?: AIVisibilityLens,
+  root?: string
 ): string => {
   if (nodes.length === 0) return '';
+  if (!hasPlugin(editor, 'markdown')) return '';
 
-  if (!view.getPort(EditorMarkdownApiPort)) return '';
-
-  const result = serializeMarkdown(view, {
-    document: buildSerializeDocument(view, nodes),
+  const result = serializeMarkdown(editor, {
+    document: buildSerializeDocument(editor, nodes, { lens, root }),
     lossPolicy: 'allow',
-    ...(hasPlugin(view, 'authored') ? { projection: 'proposed' as const } : {}),
   });
 
   if (!result.ok) return '';
@@ -538,49 +550,78 @@ export const buildCopilotFIMPrompt = (
   editor: Editor,
   lens?: AIVisibilityLens
 ): string => {
-  const rawSelection = selectionGet(editor);
+  const selection = selectionOf(editor);
+  const range = rangeOf(selection);
+  if (!range) return '';
 
-  if (!rawSelection) return '';
-
-  const selectionRoot = plateSelectionRoot(rawSelection);
-  const rootScoped =
-    selectionRoot !== undefined && selectionRoot !== editor.state.root
-      ? createAIEditorView(editor, { root: selectionRoot })
-      : editor;
-  const view = tryResolveAILensView(rootScoped, lens, 'buildCopilotFIMPrompt');
-
+  const root = selectionRootOf(range);
+  const view = tryResolveAILensView(
+    editor,
+    lens ?? 'allow-all',
+    'buildCopilotFIMPrompt',
+    root
+  );
   if (!view) return '';
 
-  const selection = selectionGet(view);
+  const currentBlock = blockOf(view, range.focus);
+  if (!currentBlock) return '';
 
-  if (!selection) return '';
-
-  const currentEntry = nodesBlock(view, { at: selection });
-
-  if (!currentEntry) return '';
-
-  const [currentBlock, currentPath] = currentEntry;
-
+  const currentPath = pathOfBlock(view, currentBlock);
   if (
-    isCopilotCodeBlock(view, currentBlock) ||
-    isAIPathNonWritable(view, currentPath)
+    currentPath.length === 0 ||
+    isCopilotCodeBlock(view, currentBlock.node) ||
+    isAIPathNonWritable(view, currentPath, root)
   ) {
     return '';
   }
 
-  const parentPath = pathParent(currentPath);
-  const parentEntry =
-    parentPath.length === 0
-      ? null
-      : nodesGet(view, parentPath, { match: isElementNode });
-  const parentChildren =
-    parentPath.length === 0
-      ? childrenGet(view)
-      : parentEntry && isElementNode(parentEntry[0])
-        ? parentEntry[0].children
-        : [];
-  const currentIndex = currentPath.at(-1) ?? -1;
+  const effectiveLens = getEditorEffectiveLens(view, lens);
+  const rawDoc = valueOf(view);
+  const projectedDoc = effectiveLens
+    ? effectiveLens.projectValue(rawDoc)
+    : rawDoc;
 
+  const parentPath = pathParent(currentPath);
+  const rawChildren = readRootChildrenFromDoc(rawDoc, root);
+  const projectedChildren = readRootChildrenFromDoc(projectedDoc, root);
+
+  const readChildrenAt = (
+    children: readonly NodeJSON[],
+    path: readonly number[]
+  ): readonly NodeJSON[] => {
+    let list = children;
+    for (const seg of path) {
+      const node = list[seg];
+      if (!node || !isElementNode(node)) return [];
+      list = node.children;
+    }
+    return list;
+  };
+
+  const parentChildren = readChildrenAt(rawChildren, parentPath);
+  const visibleNodes = readChildrenAt(projectedChildren, parentPath);
+  const visibleIds = new Set<string>();
+  for (const vn of visibleNodes) {
+    if (isElementNode(vn) && typeof vn.id === 'string' && vn.id) {
+      visibleIds.add(vn.id);
+    }
+  }
+  const projectBlockIfVisible = (node: ElementNode): ElementNode | null => {
+    if (!effectiveLens) return node;
+    if (typeof node.id === 'string' && node.id) {
+      const found = visibleNodes.find(
+        (v): v is ElementNode => isElementNode(v) && v.id === node.id
+      );
+      return found ?? null;
+    }
+    const projected = effectiveLens.project([node], root ?? 'main')[0];
+    return projected && isElementNode(projected) ? projected : null;
+  };
+
+  const visibleCurrent = projectBlockIfVisible(currentBlock.node);
+  if (!visibleCurrent) return '';
+
+  const currentIndex = currentPath.at(-1) ?? -1;
   const prefixSiblings: ElementNode[] = [];
 
   for (
@@ -589,19 +630,17 @@ export const buildCopilotFIMPrompt = (
     idx -= 1
   ) {
     const sibling = parentChildren[idx];
-
     if (!sibling || !isElementNode(sibling)) continue;
-
     const siblingPath = [...parentPath, idx];
-
     if (
       isCopilotCodeBlock(view, sibling) ||
-      isAIPathNonWritable(view, siblingPath)
+      isAIPathNonWritable(view, siblingPath, root)
     ) {
       continue;
     }
-
-    prefixSiblings.unshift(sibling);
+    const visibleSibling = projectBlockIfVisible(sibling);
+    if (!visibleSibling) continue;
+    prefixSiblings.unshift(visibleSibling);
   }
 
   const suffixSiblings: ElementNode[] = [];
@@ -612,29 +651,32 @@ export const buildCopilotFIMPrompt = (
     idx += 1
   ) {
     const sibling = parentChildren[idx];
-
     if (!sibling || !isElementNode(sibling)) continue;
-
     const siblingPath = [...parentPath, idx];
-
     if (
       isCopilotCodeBlock(view, sibling) ||
-      isAIPathNonWritable(view, siblingPath)
+      isAIPathNonWritable(view, siblingPath, root)
     ) {
       continue;
     }
-
-    suffixSiblings.push(sibling);
+    const visibleSibling = projectBlockIfVisible(sibling);
+    if (!visibleSibling) continue;
+    suffixSiblings.push(visibleSibling);
   }
 
-  let prefix = serializeFIMBlocks(view, [...prefixSiblings, currentBlock]);
+  let prefix = serializeFIMBlocks(
+    view,
+    [...prefixSiblings, visibleCurrent],
+    lens,
+    root
+  );
 
   if (!prefix) return '';
   if (prefix.length > MAX_FIM_PREFIX_CHARS) {
     prefix = prefix.slice(-MAX_FIM_PREFIX_CHARS);
   }
 
-  let suffix = serializeFIMBlocks(view, suffixSiblings);
+  let suffix = serializeFIMBlocks(view, suffixSiblings, lens, root);
 
   if (suffix.length > MAX_FIM_SUFFIX_CHARS) {
     suffix = suffix.slice(0, MAX_FIM_SUFFIX_CHARS);
@@ -647,13 +689,17 @@ export const buildCopilotFIMPrompt = (
   return `<prefix>\n${prefix}\n</prefix>`;
 };
 
-/** Return the plain-text string for a list of inline nodes via `nodeText`. */
+/** Return `true` when preview and finished inline nodes share identical plain text. */
 export const isSingleWordPlainMatch = (
-  previewNodes: readonly Descendant[],
-  finishedNodes: readonly Descendant[]
+  previewNodes: readonly NodeJSON[],
+  finishedNodes: readonly NodeJSON[]
 ): boolean => {
-  const previewText = previewNodes.map((node) => nodeText(node)).join('');
-  const finishedText = finishedNodes.map((node) => nodeText(node)).join('');
+  const previewText = previewNodes
+    .map((node) => plainTextOfNode(node))
+    .join('');
+  const finishedText = finishedNodes
+    .map((node) => plainTextOfNode(node))
+    .join('');
 
   return previewText === finishedText;
 };

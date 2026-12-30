@@ -81,7 +81,6 @@ export const turboPackageTestCommand = (filter, fallbackCores) => {
 const SHARED_PLATEJS_PREFIXES = [
   'packages/platejs/package.json',
   'packages/platejs/turbo.json',
-  'packages/playwright/package.json',
   'tooling/scripts/platejs-test-shards.mjs',
   ...SHARED_ENTRYPOINT_PREFIXES,
 ];
@@ -325,20 +324,17 @@ export const lintTypeAwareAffected = (
       if (!existsSync(join(root, file))) {
         targets.add('packages/platejs');
         targets.add('packages/cli');
-        targets.add('packages/playwright');
         targets.add('apps/www');
         targets.add('apps/plite');
       } else if (PLATEJS_ROOT_SURFACE_RE.test(file)) {
         targets.add('packages/platejs');
         targets.add('packages/cli');
-        targets.add('packages/playwright');
         targets.add('apps/www');
         targets.add('apps/plite');
       } else {
         addDirectImportersOrFallback(file, targets, [
           'packages/platejs',
           'packages/cli',
-          'packages/playwright',
           'apps/www',
           'apps/plite',
         ]);
@@ -347,11 +343,6 @@ export const lintTypeAwareAffected = (
       targets.add('packages/platejs');
     } else if (file.startsWith('packages/cli/')) {
       targets.add('packages/cli');
-    } else if (file.startsWith('packages/playwright/')) {
-      targets.add('packages/playwright');
-      targets.add('packages/platejs');
-      targets.add('apps/plite');
-      targets.add('apps/www');
     } else if (file.startsWith('tooling/')) {
       if (
         file === 'tooling/scripts/docs-sources.mjs' ||

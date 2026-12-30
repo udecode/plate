@@ -41,9 +41,26 @@ export {
   tableToggleHeader,
   tableUpsert,
 } from './api';
+export {
+  tableAuthoredSlot,
+  tableDndSlot,
+  tableLockSlot,
+  tableToolbarSlot,
+  type TableCellSpanRect,
+  type TableMapContract,
+  type TableSlotExtension,
+  type TableSlotExtensionKind,
+  type TableSlotToken,
+} from './contracts';
+export { openTableGrid, type TableCellSlot } from './grid';
 export { measureDomColumnWidths } from './measure';
-export { TablePlugin } from './plugin';
-export { TableCellPlugin, TableRowPlugin } from './repair';
+export type {
+  InsertTableInput,
+  InsertTableOptions,
+  TableSelectOptions,
+  TableSetStyleOptions,
+} from './ops';
+export { TableCellPlugin, TablePlugin, TableRowPlugin } from './plugin';
 export {
   countTableLeadingHeaderRows,
   createEmptyCell,
@@ -51,6 +68,7 @@ export {
   createTableNode,
   getColSpan,
   getRowSpan,
+  readStoredTableWidths,
   TableMap,
 } from './table-map';
 export { TableTx, tableCommands } from './tx';
@@ -88,5 +106,3 @@ export {
   type TableSortOptions,
   UNLOCKED_TABLE_LOCK_STATE,
 } from './types';
-export type { InsertTableInput, InsertTableOptions } from './update-axis';
-export type { TableSelectOptions, TableSetStyleOptions } from './update-style';

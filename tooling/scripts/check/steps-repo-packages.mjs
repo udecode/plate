@@ -246,11 +246,7 @@ export const steps = [
   {
     name: 'release-artifacts',
     cores: 8,
-    reads: [
-      'packages/platejs/dist',
-      'packages/cli/dist',
-      'packages/playwright/dist',
-    ],
+    reads: ['packages/platejs/dist', 'packages/cli/dist'],
     after: ['public-types'],
     run: hasPrivateHalf(root)
       ? `bun tooling/scripts/ensure-platejs-dist.mjs --release-packages && sh -c '(bun tooling/scripts/check-plite-release-artifacts.mjs) & p1=$!; (bun tooling/scripts/measure-browser-handle.mjs --skip-build) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]'`
@@ -351,13 +347,11 @@ export const steps = [
     run: 'node tooling/scripts/check-browser-test-imports.mjs',
     fix: 'node tooling/scripts/check-browser-test-imports.mjs --fix',
     invariant:
-      'Playwright browser specs and harness helpers stay free of raw platejs runtime imports, env-gated default shard skips, and Playwright Babel/collection load errors.',
+      'Playwright browser specs stay free of raw platejs runtime imports and Playwright Babel/collection load errors.',
     affected: touches(
       'apps/plite/playwright.config.ts',
       'apps/plite/scripts/plite-browser-runner.mjs',
-      'apps/plite/src/app/examples/plite/plite-example-registry.ts',
-      'apps/plite/src/board-scale/',
-      'apps/plite/tests/plite-browser/',
+      'apps/plite/tests/sync-m3/',
       'apps/plite/tsconfig.json',
       'apps/www/playwright.config.ts',
       'apps/www/src/lib/block-frame-height.ts',
@@ -366,33 +360,9 @@ export const steps = [
       'apps/www/tests/browser/',
       'apps/www/tsconfig.json',
       'packages/platejs/test/docx-zip-test-support.ts',
-      'packages/playwright/src/',
-      'tooling/e2e/playwright/',
       'tooling/scripts/check-browser-test-imports',
-      'tooling/scripts/plite-browser-shards.mjs',
       'tooling/scripts/shared-playwright-browser',
       'tsconfig.json'
-    ),
-    key: [],
-  },
-  {
-    name: 'browser-test-deps',
-    land: true,
-    quick: true,
-    private: true,
-    run: 'node tooling/scripts/check-browser-test-deps.mjs',
-    fix: 'Update packages/playwright/vitest.config.ts so optimizeDeps.entries shares test.include and optimizeDeps.include contains only resolvable, reachable runtime dependencies, then rerun node tooling/scripts/check-browser-test-deps.mjs',
-    invariant:
-      'Vitest browser configs pre-scan all test.include entries via optimizeDeps.entries and keep optimizeDeps.include free of stale or unresolvable entries so Vite never reloads tests mid-run.',
-    affected: touches(
-      'packages/platejs/package.json',
-      'packages/platejs/src/',
-      'packages/playwright/package.json',
-      'packages/playwright/src/',
-      'packages/playwright/test/browser/',
-      'packages/playwright/vitest.config.ts',
-      'tooling/device/',
-      'tooling/scripts/check-browser-test-deps.mjs'
     ),
     key: [],
   },

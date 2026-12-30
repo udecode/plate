@@ -1,14 +1,11 @@
 import {
-  type CodecEntry,
-  type DocxTableRow,
-  type EditorDocumentValue,
   definePlugin,
+  type DocumentJSON,
   docxRule,
   htmlRule,
   markdownRule,
   plainTextRule,
   pluginStoreFacet,
-  property,
   provide,
   schemaContribution,
 } from 'platejs';
@@ -37,6 +34,11 @@ import {
 } from 'platejs/database/records';
 import { getMarkdownFrontmatter } from 'platejs/markdown';
 
+type DocxTableRow = Readonly<{
+  cells: readonly unknown[];
+  header?: boolean;
+}>;
+
 export const RECORDS_QUERY_TYPE = 'recordsQuery' as const;
 
 export type RecordsQueryPluginState = Readonly<{
@@ -51,7 +53,7 @@ export type RecordsQueryPluginState = Readonly<{
  * Plate's `getMarkdownFrontmatter(document)` and the zero-dep frontmatter parser.
  */
 export function parseDocumentFrontmatterRecord(
-  document: EditorDocumentValue,
+  document: DocumentJSON,
   options?: Readonly<{
     file?: Partial<WorkspaceFileMeta>;
     id?: string;
@@ -374,200 +376,215 @@ function evaluateQueryForExport(
  */
 export const BaseRecordsQueryPlugin = definePlugin({
   key: RECORDS_QUERY_TYPE,
-  build: () => [
-    schemaContribution(
-      {
-        element: {
-          properties: {
-            source: property.string({ default: '' }),
-          },
-          void: 'block',
-        },
-      },
-      RECORDS_QUERY_TYPE
-    ),
-    provide(pluginStoreFacet, {
-      initialState: {
-        currentRecord: null as WorkspaceRecord | null,
-        highlightedRecordId: null as string | null,
-        onRecordsChange: null as
-          | ((records: readonly WorkspaceRecord[]) => void)
-          | null,
-        records: [] as readonly WorkspaceRecord[],
-      },
-      key: RECORDS_QUERY_TYPE,
-    }),
-    docxRule(RECORDS_QUERY_TYPE, {
-      encode: ({
-        node,
-        pluginState,
-      }: Readonly<{
-        node: Readonly<{ source?: string }>;
-        pluginState: RecordsQueryPluginState;
-      }>) => {
-        const table = projectRecordsExportTable(
-          evaluateQueryForExport(node.source ?? '', pluginState)
-        );
-        if (table.header.length === 0) {
-          return {
-            children: [{ kind: 'text' as const, text: table.caption }],
-            kind: 'paragraph' as const,
-          };
-        }
-        const rows: DocxTableRow[] = [
-          { cells: table.header.map((text) => docxCell(text, true)) },
-          ...table.rows.map((row) => ({
-            cells: row.map((text) => docxCell(text)),
-          })),
-          ...(table.footer
-            ? [{ cells: table.footer.map((text) => docxCell(text, true)) }]
-            : []),
-        ];
-        return { kind: 'table' as const, rows };
-      },
-    } as unknown as CodecEntry),
-    htmlRule(RECORDS_QUERY_TYPE, {
-      decode: ({
-        element,
-        preserve,
-      }: Readonly<{
-        element: Readonly<{ getAttribute: (name: string) => string | null }>;
-        preserve: (...attrs: string[]) => void;
-      }>) => {
-        const source = element.getAttribute(
-          'data-editor-html-records-query-source'
-        );
-        if (source === null) return undefined;
-        preserve('data-editor-html-records-query-source');
-        return {
-          children: [{ text: '' }],
-          source,
-        };
-      },
-      encode: ({
-        content,
-        node,
-        pluginState,
-        preserve,
-      }: Readonly<{
-        content: unknown;
-        node: Readonly<{ source?: unknown }>;
-        pluginState: RecordsQueryPluginState;
-        preserve: (...keys: string[]) => void;
-      }>) => {
-        const source = typeof node.source === 'string' ? node.source : '';
-        const result = evaluateQueryForExport(source, pluginState);
-        const table = projectRecordsExportTable(result);
-        const textCells = (cells: readonly string[], tag: 'td' | 'th') =>
-          cells.map((text) => ({ children: [{ text }], tag }));
-        preserve('source');
-        return {
-          attributes: {
-            'data-editor-html-records-query-source': source,
-            'data-editor-records-query': 'true',
-            'data-view': result.view.name,
-            'data-view-type': result.view.type,
-          },
-          children: [
-            {
-              children: [
-                {
-                  children: [{ text: table.caption }],
-                  tag: 'caption',
-                },
-                {
-                  children: [
-                    { children: textCells(table.header, 'th'), tag: 'tr' },
-                  ],
-                  tag: 'thead',
-                },
-                {
-                  children: table.rows.map((row) => ({
-                    children: row.map((text, idx) => ({
-                      children: [{ text }],
-                      tag: idx < table.rowHeaderCount ? 'th' : 'td',
-                    })),
-                    tag: 'tr',
-                  })),
-                  tag: 'tbody',
-                },
-                ...(table.footer
-                  ? [
-                      {
-                        children: [
-                          {
-                            children: textCells(table.footer, 'td'),
-                            tag: 'tr',
-                          },
-                        ],
-                        tag: 'tfoot',
-                      },
-                    ]
-                  : []),
-              ],
-              tag: 'table',
-            },
-            content,
-          ],
-          tag: 'div',
-        };
-      },
-      match: [
+  options: {},
+  build: ({ options }) => {
+    const fallbackState: RecordsQueryPluginState = {
+      currentRecord: null,
+      highlightedRecordId: null,
+      onRecordsChange: null,
+      records: [],
+      ...(typeof options.initialState === 'object' &&
+      options.initialState !== null
+        ? options.initialState
+        : {}),
+    };
+    return [
+      schemaContribution(
         {
-          attributes: { 'data-editor-html-records-query-source': true },
-          tag: 'div',
+          element: {
+            properties: {
+              source: { kind: 'string' },
+            },
+            group: 'block',
+            void: true,
+          },
         },
-      ],
-    } as unknown as CodecEntry),
-    markdownRule(RECORDS_QUERY_TYPE, {
-      decode: ({
-        node,
-      }: Readonly<{ node: Readonly<{ lang?: string; value?: string }> }>) => {
-        if (node.lang !== 'base') return undefined;
-        return {
-          children: [{ text: '' }],
-          source: node.value ?? '',
-          type: RECORDS_QUERY_TYPE,
-        };
-      },
-      encode: ({
-        node,
-        preserve,
-      }: Readonly<{
-        node: Readonly<{ source?: string }>;
-        preserve: (...keys: string[]) => void;
-      }>) => {
-        preserve('source');
-        return {
-          lang: 'base',
-          type: 'code',
-          value: node.source ?? '',
-        };
-      },
-      node: 'code',
-      priority: 10,
-    } as unknown as CodecEntry),
-    plainTextRule(RECORDS_QUERY_TYPE, {
-      encode: ({
-        node,
-        pluginState,
-      }: Readonly<{
-        node: Readonly<{ source?: string }>;
-        pluginState: RecordsQueryPluginState;
-      }>) => {
-        const table = projectRecordsExportTable(
-          evaluateQueryForExport(node.source ?? '', pluginState)
-        );
-        return [
-          table.header,
-          ...table.rows,
-          ...(table.footer ? [table.footer] : []),
-        ]
-          .map((cells) => cells.join('\t'))
-          .join('\n');
-      },
-    } as unknown as CodecEntry),
-  ],
+        RECORDS_QUERY_TYPE
+      ),
+      provide(pluginStoreFacet, {
+        initialState: (
+          opts: Readonly<{ initialState?: Partial<RecordsQueryPluginState> }>
+        ): RecordsQueryPluginState => ({
+          currentRecord: null as WorkspaceRecord | null,
+          highlightedRecordId: null as string | null,
+          onRecordsChange: null as
+            | ((records: readonly WorkspaceRecord[]) => void)
+            | null,
+          records: [] as readonly WorkspaceRecord[],
+          ...opts?.initialState,
+        }),
+        key: RECORDS_QUERY_TYPE,
+      }),
+      docxRule(RECORDS_QUERY_TYPE, {
+        encode: ({
+          node,
+          pluginState,
+        }: Readonly<{
+          node: Readonly<{ source?: string }>;
+          pluginState?: RecordsQueryPluginState;
+        }>) => {
+          const table = projectRecordsExportTable(
+            evaluateQueryForExport(
+              node.source ?? '',
+              pluginState ?? fallbackState
+            )
+          );
+          if (table.header.length === 0) {
+            return {
+              children: [{ kind: 'text' as const, text: table.caption }],
+              kind: 'paragraph' as const,
+            };
+          }
+          const rows: DocxTableRow[] = [
+            { cells: table.header.map((text) => docxCell(text, true)) },
+            ...table.rows.map((row) => ({
+              cells: row.map((text) => docxCell(text)),
+            })),
+            ...(table.footer
+              ? [{ cells: table.footer.map((text) => docxCell(text, true)) }]
+              : []),
+          ];
+          return { kind: 'table' as const, rows };
+        },
+      }),
+      htmlRule(RECORDS_QUERY_TYPE, {
+        decode: ({
+          element,
+          preserve,
+        }: Readonly<{
+          element: Readonly<{ getAttribute: (name: string) => string | null }>;
+          preserve: (...attrs: string[]) => void;
+        }>) => {
+          const source = element.getAttribute(
+            'data-editor-html-records-query-source'
+          );
+          if (source === null) return undefined;
+          preserve('data-editor-html-records-query-source');
+          return {
+            children: [{ text: '' }],
+            source,
+          };
+        },
+        encode: ({
+          content,
+          node,
+          pluginState,
+          preserve,
+        }: Readonly<{
+          content: unknown;
+          node: Readonly<{ source?: unknown }>;
+          pluginState: RecordsQueryPluginState;
+          preserve: (...keys: string[]) => void;
+        }>) => {
+          const source = typeof node.source === 'string' ? node.source : '';
+          const result = evaluateQueryForExport(source, pluginState);
+          const table = projectRecordsExportTable(result);
+          const textCells = (cells: readonly string[], tag: 'td' | 'th') =>
+            cells.map((text) => ({ children: [{ text }], tag }));
+          preserve('source');
+          return {
+            attributes: {
+              'data-editor-html-records-query-source': source,
+              'data-editor-records-query': 'true',
+              'data-view': result.view.name,
+              'data-view-type': result.view.type,
+            },
+            children: [
+              {
+                children: [
+                  {
+                    children: [{ text: table.caption }],
+                    tag: 'caption',
+                  },
+                  {
+                    children: [
+                      { children: textCells(table.header, 'th'), tag: 'tr' },
+                    ],
+                    tag: 'thead',
+                  },
+                  {
+                    children: table.rows.map((row) => ({
+                      children: row.map((text, idx) => ({
+                        children: [{ text }],
+                        tag: idx < table.rowHeaderCount ? 'th' : 'td',
+                      })),
+                      tag: 'tr',
+                    })),
+                    tag: 'tbody',
+                  },
+                  ...(table.footer
+                    ? [
+                        {
+                          children: [
+                            {
+                              children: textCells(table.footer, 'td'),
+                              tag: 'tr',
+                            },
+                          ],
+                          tag: 'tfoot',
+                        },
+                      ]
+                    : []),
+                ],
+                tag: 'table',
+              },
+              content,
+            ],
+            tag: 'div',
+          };
+        },
+        match: [
+          {
+            attributes: { 'data-editor-html-records-query-source': true },
+            tag: 'div',
+          },
+        ],
+      }),
+      markdownRule(RECORDS_QUERY_TYPE, {
+        decode: ({
+          node,
+        }: Readonly<{ node: Readonly<{ lang?: string; value?: string }> }>) => {
+          if (node.lang !== 'base') return undefined;
+          return {
+            children: [{ text: '' }],
+            source: node.value ?? '',
+            type: RECORDS_QUERY_TYPE,
+          };
+        },
+        encode: ({
+          node,
+          preserve,
+        }: Readonly<{
+          node: Readonly<{ source?: string }>;
+          preserve: (...keys: string[]) => void;
+        }>) => {
+          preserve('source');
+          return {
+            lang: 'base',
+            type: 'code',
+            value: node.source ?? '',
+          };
+        },
+        node: 'code',
+        priority: 10,
+      }),
+      plainTextRule(RECORDS_QUERY_TYPE, {
+        encode: ({ node }) => {
+          const source = typeof node.source === 'string' ? node.source : '';
+          const table = projectRecordsExportTable(
+            evaluateQueryForExport(source, fallbackState)
+          );
+          return [
+            table.header,
+            ...table.rows,
+            ...(table.footer ? [table.footer] : []),
+          ]
+            .map((cells) => cells.join('\t'))
+            .join('\n');
+        },
+      }),
+    ];
+  },
 });
 
 export function createRecordsQueryNode(source: string) {

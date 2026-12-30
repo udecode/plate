@@ -1,9 +1,4 @@
-import {
-  cloneValue,
-  type DocumentValue,
-  type Editor,
-  sameValue,
-} from '../../core';
+import type { DocumentJSON, Editor } from '../../core';
 import {
   createWorkspace,
   type Workspace,
@@ -11,6 +6,7 @@ import {
 } from '../client';
 import { WorkspaceError } from '../index';
 import type { DocId, DocSummary } from '../types';
+import { cloneValue, sameValue } from '../value-utils.internal';
 import {
   type OpenWorkspaceOptions,
   type StoredPersistedEnvelope,
@@ -86,7 +82,7 @@ export async function openWorkspace<TEditor = Editor>(
     envelope: StoredPersistedEnvelope,
     keepOpen: boolean
   ): Promise<{
-    readonly document: DocumentValue;
+    readonly document: DocumentJSON;
     readonly editor?: TEditor;
   }> => {
     const summary =
@@ -98,7 +94,7 @@ export async function openWorkspace<TEditor = Editor>(
     try {
       ed = options.createEditor({
         docId,
-        initialValue: cloneValue(envelope) as unknown as DocumentValue,
+        initialValue: cloneValue(envelope) as unknown as DocumentJSON,
         summary,
       });
     } catch (error) {

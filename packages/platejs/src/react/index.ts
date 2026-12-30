@@ -1,22 +1,61 @@
-export * from './primitives';
+export { createEditor, type Editor, type EditorOptions } from '../core/editor';
+export { HistoryPlugin } from '../subpaths/root/base';
+export { serializePlainText } from '../subpaths/root';
 export {
-  type BasePluginInput,
-  type Decoration,
-  type DecorationSource,
-  type EditorApplicationSchema,
-  schema,
-  serializePlainText,
-  type SpeculativeLaneSnapshot,
-  type Value,
-} from '../subpaths/root';
-export { getEditorRuntimeOwner, HistoryPlugin } from '../subpaths/root/base';
-export * from '../subpaths/editor/react';
+  Plate,
+  type PlateProps,
+  type Scope,
+  useEditor,
+  useOptionalEditor,
+  useScope,
+} from './context';
+export {
+  EditorRoot,
+  type EditorRootProps,
+  type Exit,
+  type ExitOptions,
+  useActiveRoot,
+  useForeignSurface,
+} from './editor-root';
+export {
+  EditorElement,
+  type EditorElementProps,
+  nodeView,
+  SlotSlice,
+  slotView,
+  widgetView,
+} from './elements';
+export {
+  type NodeViewProps,
+  PlateView,
+  type PlateViewProps,
+  type SlotProps,
+  type WidgetProps,
+} from './plate-view';
+export {
+  type Dependency,
+  type EditorHistoryState,
+  type EditorSelectorOptions,
+  useEditorFocused,
+  useEditorHistory,
+  useEditorReadOnly,
+  useEditorSelector,
+  useElement,
+  useNodeKey,
+  usePluginOption,
+  usePluginStore,
+  useSelected,
+  useViewStore,
+} from './selectors';
+export { useCreateEditor } from './use-create-editor';
 export {
   EditorPreview,
   type EditorPreviewProps,
 } from '../subpaths/preview/react';
-export { hiddenBoundaries } from '../subpaths/virtualized/react/unmounted-boundary-runtime';
-export { nestedRoots } from '../subpaths/roots/react/nested-roots';
+export {
+  NestedContentRootSlot,
+  type NestedContentRootSlotProps,
+} from '../subpaths/roots/react/nested-roots';
 export * from '../subpaths/basic/react/plugins';
 export * from '../subpaths/code-block/react/highlight';
 export * from '../subpaths/list/react/markers';
@@ -29,34 +68,30 @@ export {
 export * from '../subpaths/code-block/react/external-text';
 export * from '../subpaths/dnd/react/node-selection';
 export * from '../subpaths/anchors/react/types';
-export * from '../subpaths/history/react/hooks';
 export {
-  useElement,
-  useElementSelected,
-  type UseElementSelectedMode,
-  type UseElementSelectedOptions,
+  type EditableHistoryReplayEvent,
+  type GlobalHistoryTarget,
+  type UseGlobalHistoryShortcutsOptions,
+  useGlobalHistoryShortcuts,
+} from '../subpaths/history/react/hooks';
+export {
+  DEFAULT_CHILD_ROOT_SLOT,
   useElementSelector,
-  usePath,
   useSelectionFragmentProp,
 } from '../subpaths/nodes/react/hooks';
 export {
-  useForeignSurface,
-  type UseForeignSurfaceOptions,
-} from '../subpaths/foreign-surface/react/hooks';
-export * from '../subpaths/roots/react/hooks';
+  type RootChromeController,
+  useChildRoot,
+  useRootChrome,
+  type UseRootChromeOptions,
+} from '../subpaths/roots/react/hooks';
 export {
-  type StateFieldSetter,
-  useEditorIndex,
-  usePluginStore,
-  useSetStateField,
+  isPluginHandleLike,
+  type StoreEqOption,
   useSpeculativeLane,
   useSpeculativeLanes,
-  useStateFieldValue,
-  type UseStateFieldValueOptions,
-  useViewStore,
 } from '../subpaths/store/react/hooks';
 export * from '../subpaths/stats/react/hooks';
-export * from '../subpaths/dnd/react/drop-indicator';
 export * from '../subpaths/anchors/react/clip';
 export {
   measureLineBoxAnchors,

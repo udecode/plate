@@ -2,8 +2,8 @@
 
 import { cn } from 'cn';
 import { Columns2Icon, GitCompareArrowsIcon } from 'lucide-react';
-import type { InitialValue } from 'platejs';
-import { valueGet, valueReplace } from 'platejs';
+import type { EditorOptions } from 'platejs';
+import { rootsReplace, valueOf } from 'platejs';
 import { authoredSetView } from 'platejs/authored';
 import type { DocShareStoredRole } from 'platejs/labs/doc-share';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
@@ -74,7 +74,7 @@ export default function DocShareDemo() {
   const [doc, setDoc] = React.useState(() => createDocShareSeed(Date.now()));
   const [role, setRole] = React.useState<DocShareStoredRole>('owner');
   const [startValue, setStartValue] =
-    React.useState<InitialValue>(createLiveSpecValue);
+    React.useState<EditorOptions['initialValue']>(createLiveSpecValue);
   const [dialog, setDialog] = React.useState<'compare' | 'share' | null>(null);
   // `null` keeps the responsive default: open on desktop, closed on mobile.
   const [railOpen, setRailOpen] = React.useState<boolean | null>(null);
@@ -96,7 +96,7 @@ export default function DocShareDemo() {
   const isDesktop = () => matchMedia('(min-width: 768px)').matches;
   const switchRole = (next: DocShareStoredRole) => {
     if (next === role) return;
-    setStartValue(valueGet(editor));
+    setStartValue(valueOf(editor));
     setRole(next);
   };
 
@@ -269,7 +269,7 @@ export default function DocShareDemo() {
                       const children = VERSION_SNAPSHOTS[snapshotRef];
                       if (children) {
                         editor.update((tx) => {
-                          valueReplace(tx, { children });
+                          rootsReplace(tx, undefined, children);
                         });
                       }
                     }}

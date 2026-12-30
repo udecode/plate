@@ -40,12 +40,14 @@ import {
   createPlateSecurity,
   createPostgresWormAuditStore,
   type PostgresQueryFn,
+  type SyncStorage,
 } from '@/server/plate-security/security-kernel';
 
 export function createSecuredSyncServer(params: {
   readonly agentPolicy: AgentPolicy;
   readonly query: PostgresQueryFn;
-  readonly storage: NonNullable<SyncServerOptions['storage']>;
+  readonly storage: SyncStorage;
+  readonly store: NonNullable<SyncServerOptions['store']>;
 }) {
   const kernel = createPlateSecurity(
     {
@@ -66,7 +68,7 @@ export function createSecuredSyncServer(params: {
 
   return createSyncServer({
     ...kernel.syncServerHooks(),
-    storage: params.storage,
+    store: params.store,
   });
 }
 ```

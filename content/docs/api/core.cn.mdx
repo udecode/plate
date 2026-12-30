@@ -24,14 +24,14 @@ description: \platejs 的 API 参考文档。
 生成一个新的 `Editor` 实例，使用一组插件及其配置进行初始化。要渲染已有的编辑器，请将其传给 `EditorRoot`。传入此表未列出的选项会抛出错误。快捷键、事件处理、渲染和 API 方法等行为放在 `plugins` 中的插件上。
 
 <API name="createEditor">
-<APIOptions type="CreateEditorOptions">
+<APIOptions type="EditorOptions">
   <APIItem name="id" type="string" optional>
     编辑器的唯一标识符。未传入时，编辑器会生成一个 id。
   </APIItem>
   <APIItem name="plugins" type="P[]" optional>
     编辑器插件数组。
   </APIItem>
-  <APIItem name="initialValue" type="InitialValue | ((context: { editor: Editor }) => InitialValue)" optional>
+  <APIItem name="initialValue" type="DocumentJSON | ((context: { editor: Editor }) => DocumentJSON)" optional>
     同步初始文档、持久化的 `{ document, schema, selection? }` envelope 或主 root
     数组。文档只包含 `children`、`roots`、`meta` 和 `records`；初始光标请通过
     `initialSelection` 传入。
@@ -46,7 +46,7 @@ description: \platejs 的 API 参考文档。
   <APIItem name="maxLength" type="number" optional>
     限制用户输入、片段插入和节点插入的最大字符数。
   </APIItem>
-  <APIItem name="schema" type="EditorApplicationSchema" optional>
+  <APIItem name="schema" type="Plugin" optional>
     应用 schema policy 和可选的命名持久化谱系。省略 `root` 时使用标准段落 root。
     `id` 和 `version` 必须一起提供。
   </APIItem>
@@ -64,7 +64,7 @@ description: \platejs 的 API 参考文档。
   <APIItem name="userId" type="string" optional>
     编辑器写入和评论时使用的用户，会记录为 authored changes 的作者，并可通过 `editor.userId` 读取。
     未传入时，编辑器以本地用户 `'local'` 写入。多人编辑同一文档时请传入它。它在编辑器生命周期内固定；
-    包含 NUL 字符的 `userId` 会抛出错误。通过 `createView(editor, { authorId })` 创建的视图改以该作者写入和评论。
+    包含 NUL 字符的 `userId` 会抛出错误。通过 `createEditor(editor, { authorId })` 创建的视图改以该作者写入和评论。
   </APIItem>
 </APIOptions>
 
@@ -75,7 +75,7 @@ description: \platejs 的 API 参考文档。
 
 有关编辑器配置的更多详情，请参阅[编辑器配置](/docs/editor)指南。
 
-### `EditorApplicationSchema`
+### Schema 插件
 
 定义应用拥有的 schema policy。可选字段包括：
 
@@ -142,7 +142,7 @@ const imported = migrateDocument(legacyDocument, {
 });
 ```
 
-`output` 只包含 `{ document, schema, selection? }`（`PersistedDocument`），可以直接持久化或传给
+`output` 只包含 `{ document, schema, selection? }`（`DocumentJSON`），可以直接持久化或传给
 `createEditor`。`applied` 是实际执行的目标版本升序列表，`source` 是经过验证的源版本。
 传入按 thread id 键控的 `anchors`（`CommentAnchors`）或旧版 `ranges`（不可同时传入），可把已保存的评论目标一并映射到最终文档；
 传入后结果还会包含 `anchors`，将迁移后的目标编码为 `CommentAnchor`（保留未解析锚点，失效或折叠的 range 会映射为 `null`）。
@@ -171,11 +171,11 @@ persisted envelope 始终按自身经验证的 schema 身份迁移；`source: nu
 </APIReturns>
 </API>
 
-### `withReactExtensions`
+### `createEditor`
 
 包装无头 `PluginHandle`，为 React 应用与注册表套件挂载组件、插槽、渲染钩子与视图配置。
 
-<API name="withReactExtensions">
+<API name="createEditor">
 <APIParameters>
   <APIItem name="base" type="PluginHandle<TOptions>">
     要适配到 React 的无头插件句柄。
@@ -190,27 +190,28 @@ persisted envelope 始终按自身经验证的 schema 身份迁移；`source: nu
 </APIReturns>
 </API>
 
-### `useEditorRootElement`
+### `getEditableElement`
 
-<API name="useEditorRootElement">
+<API name="getEditableElement">
   <APIReturns type="HTMLElement | null">已挂载的编辑器根元素。</APIReturns>
 </API>
 
-### `useEditorScrollElement`
+### `getEditableElement`
 
-<API name="useEditorScrollElement">
+<API name="getEditableElement">
   <APIReturns type="HTMLElement | null">
     Plate 用作编辑器滚动容器的元素。
   </APIReturns>
 </API>
 
-### `useEditorScrollElementRef`
+### `getEditableElement`
 
-`useEditorScrollElementRef(editor, options?)` 返回一个 ref 回调，用来指定滚动编辑器的元素。当页面滚动的是 `EditorContainer` 之外的元素时设置它，这样目录跳转、虚拟化编辑区和 `scrollEditor(editor)` 都作用于该元素。不设置时，`EditorContainer` 就是滚动容器。传入 `useCreateEditor` 或 `useEditor()` 返回的编辑器都可以，注册对整个文档生效。
+`getEditableElement(editor, options?)` 返回一个 ref 回调，用来指定滚动编辑器的元素。当页面滚动的是 滚动容器 之外的元素时设置它，这样目录跳转、虚拟化编辑区和 `scrollEditorIntoView(editor)` 都作用于该元素。不设置时，滚动容器 就是滚动容器。传入 `useCreateEditor` 或 `useEditor()` 返回的编辑器都可以，注册对整个文档生效。
 
 ```tsx
+import { EditorContainer } from '@/components/editor/editor';
 const editor = useCreateEditor({ plugins });
-const scrollRef = useEditorScrollElementRef(editor);
+const scrollRef = getEditableElement(editor);
 
 return (
   <main ref={scrollRef} className="h-screen overflow-y-auto">
@@ -223,10 +224,10 @@ return (
 );
 ```
 
-<API name="useEditorScrollElementRef">
+<API name="getEditableElement">
   <APIOptions type="object">
     <APIItem name="fallback" type="boolean" optional>
-      仅在没有注册其他元素时使用该元素，`EditorContainer` 就是这样注册的。
+      仅在没有注册其他元素时使用该元素，滚动容器 就是这样注册的。
       - **默认值：** `false`
     </APIItem>
   </APIOptions>
@@ -247,9 +248,9 @@ return (
 
 `useEditorSelector(selector, options?)` 和 `useEditorSelector(editor, selector, options?)` 从所选编辑器或显式传入的编辑器实例派生值，并仅在结果变化时重新渲染。`selector` 在 `editor.read` 中接收编辑器，选项为 `dependsOn`（提交变更类型、state field、节点 key，或视图状态 token `'authored'`、`'composing'`、`'focused'`、`'readOnly'`、`'view'`）和 `equalityFn`。调用未传入 `equalityFn` 时，hook 按值比较每次的结果与上一次的结果，因此 selector 可以返回对象或列表。该比较的限制见[选择器结果](/docs/api/react-hooks#selector-results)。
 
-### `useEditorComposing`
+### `useEditorFocused`
 
-`useEditorComposing(): boolean` 读取所选视图的输入法组合状态。
+`useEditorFocused(): boolean` 读取所选视图的输入法组合状态。
 
 ### `useEditorReadOnly`
 
@@ -291,13 +292,13 @@ return (
 </APIReturns>
 </API>
 
-### `usePath`
+### `useNodeKey`
 
 获取最近元素的实时路径，或从路径派生的值。在已渲染的元素外调用时抛出错误。不传
-selector 时，hook 用 `pathEquals` 比较路径；传入 selector 时，按
+selector 时，hook 用 `samePoint` 比较路径；传入 selector 时，按
 [选择器结果](/docs/api/react-hooks#selector-results)所述按值比较结果。
 
-<API name="usePath">
+<API name="useNodeKey">
 <APIParameters>
   <APIItem name="selector" type="(path: Path) => T" optional>
     从路径派生值。
@@ -415,9 +416,9 @@ const generic = useElement();
 
 ## 核心插件
 
-必需核心插件（`debug`、`html`、`override` 和 `inputRules`）不可禁用；若其中任意一个配置了 `enabled: false`，`createEditor` 会直接抛出错误。无头 `createEditor` 允许禁用 `HistoryPlugin`、`AffinityPlugin` 和 `TransferPlugin`；React `createEditor` 依赖 `TransferPlugin`，因此仅 `HistoryPlugin` 和 `AffinityPlugin` 可选。静态禁用的可选核心插件会卸载，并按元组中“后者优先”的顺序从具体 `createEditor` 类型中移除其命名空间。擦除后的 `Editor` 参数、回调形式的 `.configure()` 和 `override` 仍保留完整的 `CoreEditorApi`。
+必需核心插件（`debug`、`html`、`override` 和 `inputRules`）不可禁用；若其中任意一个配置了 `enabled: false`，`createEditor` 会直接抛出错误。无头 `createEditor` 允许禁用 `HistoryPlugin`、`createEditor` 和 `TransferPlugin`；React `createEditor` 依赖 `TransferPlugin`，因此仅 `HistoryPlugin` 和 `createEditor` 可选。静态禁用的可选核心插件会卸载，并按元组中“后者优先”的顺序从具体 `createEditor` 类型中移除其命名空间。擦除后的 `Editor` 参数、回调形式的 `.configure()` 和 `override` 仍保留完整的 `CoreEditorApi`。
 
-### `DebugPlugin`
+### `createEditor`
 
 提供具有可配置日志级别和错误处理功能的调试功能。
 
@@ -430,26 +431,46 @@ const generic = useElement();
 `<scope>.<counter>` 格式的 ID。无需安装插件，schema 也不能声明名为 `id` 的元素属性。
 
 ```ts
-import { createEditor } from "platejs/react";
-import { childrenGet, nodesById, nodesMove, nodesRemove } from 'platejs';
+import {
+  ParagraphPlugin,
+  byId,
+  createEditor,
+  deleteRange,
+  elementOf,
+  isElementNode,
+  removeNode,
+  span,
+  valueOf,
+} from "platejs";
 
 const editor = createEditor({
-  plugins: EditorKit,
+  plugins: [ParagraphPlugin],
 });
 
-const block = childrenGet(editor)[0];
-const entry = nodesById(editor, block.id);
+const block = valueOf(editor).children[0];
+const entry =
+  block && isElementNode(block) && block.id ? byId(editor, block.id) : null;
+const intro = byId(editor, "intro");
 
-editor.update((tx) => { nodesMove(tx, { at: { id: "intro" }, to: [0] }); });
-editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
+if (intro) {
+  const target = elementOf(editor, intro);
+  if (target) {
+    editor.update((tx) => {
+      deleteRange(tx, span(target.start, target.end, target.root));
+    });
+  }
+  editor.update((tx) => {
+    removeNode(tx, intro);
+  });
+}
 ```
 
 每个编辑器都可以通过 ID 查找和定位元素：
 
-- `nodesById(editor, id)`：持有 `id` 的元素，形如
+- `byId(editor, id)`：持有 `id` 的元素，形如
   `{ key, node, path, root? }`；没有元素持有该 ID 时为 `null`。只有元素位于命名根
   时才有 `root`。
-- `nodesById(tx, id)`：update 内的同一查找，从该 update 的草稿读取。update 结束
+- `byId(tx, id)`：update 内的同一查找，从该 update 的草稿读取。update 结束
   后调用会抛出错误。
 - `{ id }`：节点 target，例如读取时的 `nodes.path({ id })` 或变换时的
   `at: { id }`，指向持有该 ID 的元素。
@@ -472,21 +493,21 @@ editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
 的每个元素得到新 ID。插入或更新时写入已被占用的 ID，落地的元素会得到新 ID。迁移边界
 会拒绝同一 ID 出现两次的文档，因此旧数字 ID、旧属性名或重复 ID 应由历史迁移步骤
 转换，并由应用明确规定冲突处理策略。读取器将返回的每个元素的 `id` 类型定义为
-`string`，而游离输入（`ElementIn`、`InitialValue`）与元素守卫
+`string`，而游离输入（`DocumentJSON`）与元素守卫
 （`isElementNode`）保持 `id` 为可选。
 
 ### DOM 操作
 
-使用独立 DOM 辅助函数（`focusEditor`、`toDOMNode`、`scrollEditorIntoView`、`insertEditorData` 等）进行 DOM 查询、焦点和剪贴板插入操作，使用 `autoScrollUpdate(editor, fn)`
+使用独立 DOM 辅助函数（`focusEditor`、`resolveDOMNode`、`scrollEditorIntoView`、`insertEditorData` 等）进行 DOM 查询、焦点和剪贴板插入操作，使用内置自动滚动
 在事务中自动滚动。编辑器创建时会配置 DOM 集成。
 
 ### `HistoryPlugin`
 
 提供可配置批次深度与合并窗口的线性本地撤销和重做历史。若需协作 OT 变基与异步效果重放，请安装 `CollabHistoryPlugin`（来自 `platejs/history`）或 `SyncPlugin`。
 
-### `AffinityPlugin`
+### `createEditor`
 
-根据插件的 `rules.selection.affinity`（`'default'`、`'directional'`、`'outward'` 或 `'hard'`）控制光标在 mark 与行内元素边界处的移动、删除与 mark 延续行为。该插件为可选核心插件，可通过 `AffinityPlugin.configure({ enabled: false })` 禁用。
+根据插件的 `rules.selection.affinity`（`'default'`、`'directional'`、`'outward'` 或 `'hard'`）控制光标在 mark 与行内元素边界处的移动、删除与 mark 延续行为。该插件为可选核心插件，可通过 `createEditor.configure({ enabled: false })` 禁用。
 
 ### `HtmlPlugin`
 
@@ -514,7 +535,7 @@ editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
       元素节点。也可使用 `useElement` hook 获取。
     </APIItem>
     <APIItem name="path" type="Path">
-      元素在编辑器树中的路径。也可使用 `usePath` hook 获取。
+      元素在编辑器树中的路径。也可使用 `useNodeKey` hook 获取。
     </APIItem>
     <APIItem name="attributes" type="HTMLAttributes<HTMLElement>">
       要应用到顶层元素的元素属性。
@@ -590,11 +611,11 @@ editor.update((tx) => nodesRemove(tx, { at: { id: "intro" } }));
   </APIProps>
 </API>
 
-### `<EditorText>`
+### `<TextNode>`
 
 用于渲染文本的通用组件。
 
-<API name="EditorText">
+<API name="TextNode">
   <APIProps>
     <APIItem name="className" type="string" optional>
       应用于组件的 CSS 类。

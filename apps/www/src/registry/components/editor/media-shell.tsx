@@ -1,15 +1,20 @@
 'use no memo';
 
 import { cn } from 'cn';
-import { type ElementNode, nodeText } from 'platejs';
+import { type ElementNode, isElementNode, type NodeJSON } from 'platejs';
 import {
+  type AudioElement,
   AudioPlugin,
+  type FileElement,
   FilePlugin,
   type ImageCrop,
+  type ImageElement,
   ImagePlugin,
   type ImageWrap,
+  type MediaEmbedElement,
   MediaEmbedPlugin,
   type MediaEmbedProvider,
+  type VideoElement,
   VideoPlugin,
   parseMediaEmbedUrl,
 } from 'platejs/media';
@@ -21,6 +26,9 @@ import {
   PendingRemoteMediaCard,
 } from './inert-remote-media';
 import { MiddleTruncate } from './middle-truncate';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export const getMediaTextAlign = (element: object) => {
   if (!('textAlign' in element)) return 'center';
@@ -145,7 +153,7 @@ export const getMediaEmbedAspectClass = (provider: MediaEmbedProvider) => {
 };
 
 export function MediaEmbedElementStatic(
-  props: EditorElementProps<typeof MediaEmbedPlugin>
+  props: EditorElementProps<MediaEmbedElement>
 ) {
   const { url, width } = props.element;
   const textAlign = getMediaTextAlign(props.element);
@@ -200,9 +208,7 @@ export function MediaEmbedElementStatic(
   );
 }
 
-export function AudioElementStatic(
-  props: EditorElementProps<typeof AudioPlugin>
-) {
+export function AudioElementStatic(props: EditorElementProps<AudioElement>) {
   return (
     <EditorElement {...props} className="mb-1">
       <figure className="group relative cursor-default">
@@ -245,9 +251,7 @@ const deriveExtension = (name?: string, url?: string) => {
   return /^[a-z0-9]{1,6}$/iu.test(ext) ? ext.toUpperCase() : undefined;
 };
 
-export function FileElementStatic(
-  props: EditorElementProps<typeof FilePlugin>
-) {
+export function FileElementStatic(props: EditorElementProps<FileElement>) {
   const { name, url } = props.element;
   const extension = deriveExtension(name, url);
 
@@ -283,7 +287,7 @@ export function FileElementStatic(
             </div>
             <div className="min-w-0">
               <MiddleTruncate className="flex text-foreground/90">
-                {name || url}
+                {String(name || url || '')}
               </MiddleTruncate>
               <div className="mt-0.5 text-xs text-muted-foreground">
                 {extension ? `${extension} file` : 'Attachment'}
@@ -335,9 +339,7 @@ const getStaticWrapElementStyle = (
   };
 };
 
-export function ImageElementStatic(
-  props: EditorElementProps<typeof ImagePlugin>
-) {
+export function ImageElementStatic(props: EditorElementProps<ImageElement>) {
   const {
     alt,
     crop,
@@ -442,8 +444,7 @@ export function ImageElementStatic(
   return (
     <EditorElement
       {...props}
-      attributes={{
-        ...props.attributes,
+      {...{
         ...(isWrapped
           ? { 'data-image-wrap': wrap }
           : { 'data-image-block': '' }),
@@ -479,9 +480,7 @@ export function ImageElementStatic(
   );
 }
 
-export function VideoElementStatic(
-  props: EditorElementProps<typeof VideoPlugin>
-) {
+export function VideoElementStatic(props: EditorElementProps<VideoElement>) {
   const { provider, url, width } = props.element;
   const textAlign = getMediaTextAlign(props.element);
   const embed =

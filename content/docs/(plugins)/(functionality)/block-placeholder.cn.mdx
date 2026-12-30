@@ -30,7 +30,7 @@ description: 在当前活动空块上显示上下文相关的占位文本。
 <ComponentSource name="block-placeholder" />
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 import { BlockPlaceholderKit } from '@/components/editor/block-placeholder';
 
@@ -74,7 +74,9 @@ BlockPlaceholderPlugin.configure({
 `BlockPlaceholderPlugin` 可直接从 `platejs/react` 导入。
 
 ```tsx
-import { BlockPlaceholderPlugin, createEditor } from 'platejs/react';
+import type { Point } from 'platejs';
+import { BlockPlaceholderPlugin } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 export const editor = createEditor({
   plugins: [
@@ -82,10 +84,8 @@ export const editor = createEditor({
       initialState: {
         className:
           'before:pointer-events-none before:absolute before:text-muted-foreground/80 before:content-[attr(placeholder)] print:before:hidden',
-        placeholder: ({ path, type }) =>
-          path.length === 1 && type === 'paragraph'
-            ? '输入内容...'
-            : undefined,
+        placeholder: ({ type }) =>
+          type === 'paragraph' ? 'Type something...' : undefined,
       },
     }),
   ],
@@ -97,29 +97,39 @@ export const editor = createEditor({
 向 `placeholder` 传入解析回调，可检查活动块（`node`）、块类型（`type`）、路径（`path`）以及根作用域的 `editor`。返回 `undefined`、`null` 或 `''` 即可隐藏该块的占位符。
 
 ```tsx
-import { isElementNode, nodesParent } from 'platejs';
+import {
+  chainAt,
+  elementOf,
+  isElementNode,
+  point,
+} from 'platejs';
 import { BlockPlaceholderPlugin } from 'platejs/react';
 
 BlockPlaceholderPlugin.configure({
   initialState: {
-    placeholder: ({ editor, node, path, type }) => {
+    placeholder: ({ editor, key, node, type }) => {
       if (type === 'heading') {
-        return `标题 ${typeof node.level === 'number' ? node.level : 1}`;
+        return `Heading ${typeof node.level === 'number' ? node.level : 1}`;
       }
       if (type === 'summary') {
         return typeof node.level === 'number'
-          ? `折叠标题 ${node.level}`
-          : '折叠块';
+          ? `Toggle heading ${node.level}`
+          : 'Toggle';
       }
       if (type !== 'paragraph') return;
-      if (node.listType === 'task') return '待办事项';
-      if (typeof node.listType === 'string') return '列表';
-      if (path.length === 1) return '输入内容...';
+      if (node.listType === 'task') return 'To-do';
+      if (typeof node.listType === 'string') return 'List';
 
-      const parent = nodesParent(editor, path)?.[0];
+      const block = elementOf(editor, key);
+      const chain = block
+        ? chainAt(editor, point(block.at, block.root))
+        : [];
+      if (chain.length <= 1) return 'Type something...';
+
+      const parent = chain.at(-2)?.node;
 
       if (isElementNode(parent) && parent.type === 'blockquote') {
-        return '引用';
+        return 'Quote';
       }
     },
   },
@@ -139,7 +149,7 @@ BlockPlaceholderPlugin.configure({
 | 编辑器模式 | 非只读且未处于输入法组合状态。 |
 | 焦点 | 编辑器已聚焦且存在选区。 |
 | 选区 | 选区处于折叠状态。 |
-| 活动块 | `nodesBlock(editor)` 返回一个空块。 |
+| 活动块 | `blockOf(editor)` 返回一个空块。 |
 | 整个编辑器 | 当 `PlateView` 设置了 `placeholder` 时，单块空编辑器（包括单个空容器，如引用块或提示块）只显示编辑器占位符。未设置编辑器 `placeholder` 时，任意聚焦的活动空块均符合条件。 |
 | 解析器 | `placeholder` 解析为非空字符串。 |
 

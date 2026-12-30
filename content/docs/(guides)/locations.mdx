@@ -34,38 +34,41 @@ const children = [
 ];
 ```
 
-Use `[]` for the root itself. Passing `[]` to `selectionSet(tx, [])` selects the
+Use `[]` for the root itself. Passing `[]` to `select(tx, [])` selects the
 entire current root.
 
 ```ts
-import { selectionSet } from 'platejs';
+import { select, span } from 'platejs';
 
 editor.update((tx) => {
-  selectionSet(tx, []);
+  select(tx, span(0, tx.state.doc.size()));
 });
 ```
 
-Use flat path helpers (`pathParent`, `pathCommon`, `pathNext`, `pathEquals`) for path math.
+Use flat point and tree helpers (`chainAt`, `point`, `span`) for document coordinates.
 
 ```ts
-import { pathCommon, pathParent } from 'platejs';
+import { chainAt, point } from 'platejs';
 
-const parent = pathParent([0, 0]);
-const common = pathCommon([0, 0], [0, 2]);
+const ancestors = chainAt(editor, point(1));
 ```
 
 ## Node targets
 
-A `NodeTarget` is a `Location`, a live descendant node, a runtime `NodeKey`,
-or an `ElementIdTarget` (`{ id: string }`) for elements that carry a stored
-`id`.
+Target a node by its runtime `NodeKey`, a `Point` or `Span`, or look up a
+stored `id` with `byId(editor, id)`.
 
 ```ts
-import type { Descendant, ElementNode, Location, NodeKey } from 'platejs';
+import type {
+  NodeJSON,
+  ElementNode,
+  Span,
+  NodeKey,
+} from 'platejs';
 
 type ElementIdTarget = Readonly<{ id: string }>;
-type TextTarget<N extends Descendant = Descendant> = Location | N | NodeKey;
-type NodeTarget<N extends Descendant = Descendant> =
+type TextTarget<N extends NodeJSON = NodeJSON> = Location | N | NodeKey;
+type NodeTarget<N extends NodeJSON = NodeJSON> =
   | TextTarget<N>
   | ([Extract<N, ElementNode>] extends [never] ? never : ElementIdTarget);
 ```
@@ -76,22 +79,23 @@ addressing an element by its persisted ID. Plate resolves the current path
 before running the read or update.
 
 ```ts
-import { type Editor, type ElementNode, type NodeKey, nodesSet } from 'platejs';
+import {
+  type Editor,
+  type NodeKey,
+  byId,
+  setProps,
+} from 'platejs';
 
-export function updateCallout(
-  editor: Editor,
-  calloutElement: ElementNode,
-  calloutKey: NodeKey
-) {
+export function updateCallout(editor: Editor, calloutKey: NodeKey) {
   editor.update((tx) => {
-    nodesSet(tx, { icon: 'info' }, { at: calloutElement });
+    setProps(tx, calloutKey, { icon: 'info' });
   });
-  editor.update((tx) => {
-    nodesSet(tx, { icon: 'info' }, { at: calloutKey });
-  });
-  editor.update((tx) => {
-    nodesSet(tx, { icon: 'info' }, { at: { id: 'callout-1' } });
-  });
+  const byStoredId = byId(editor, 'callout-1');
+  if (byStoredId) {
+    editor.update((tx) => {
+      setProps(tx, byStoredId, { icon: 'info' });
+    });
+  }
 }
 ```
 
@@ -103,21 +107,21 @@ and moves. It resolves only while that node belongs to the current editor root.
 A removed, detached, foreign-editor, or different-root target does not resolve,
 so writes do nothing.
 
-Use `nodesPath(editor, ...)` when you need the resolved path itself. It
+Use `elementOf(editor, ...)` when you need the resolved path itself. It
 returns `undefined` when the target does not resolve.
 
 ```ts
-import { type Editor, type ElementNode, nodesPath } from 'platejs';
+import { type Editor, type NodeKey, elementOf } from 'platejs';
 
-export function getCalloutPath(editor: Editor, calloutElement: ElementNode) {
-  return nodesPath(editor, calloutElement);
+export function getCalloutBlock(editor: Editor, calloutKey: NodeKey) {
+  return elementOf(editor, calloutKey);
 }
 ```
 
 `Location` remains `Path | Point | Range`. Live nodes, node keys, and element
 ID targets are accepted at the public editor read and update boundary, while
 pure location utilities such as `path*`, `point*`, and `range*` helpers operate
-on structural locations. Destination fields such as `nodesMove(tx, { to })`
+on structural locations. Destination fields such as `replace(tx, { to })`
 require explicit paths.
 
 ## Point
@@ -167,21 +171,20 @@ interface Range {
 The anchor is where the selection starts, and the focus is where it ends. A
 backward range has an anchor after its focus in document order.
 
-Use flat range helpers (`rangeEdges`, `rangeIsCollapsed`, `rangeIsBackward`) when you need ordered edges or direction checks.
+Use flat range helpers (`ends`, `isCollapsed`, `ends`) when you need ordered edges or direction checks.
 
 ```ts
 import {
-  type Range,
-  rangeEdges,
-  rangeIsBackward,
-  rangeIsCollapsed,
+  type Span,
+  ends,
+  isCollapsed,
 } from 'platejs';
 
-export function inspectRange(range: Range) {
-  const [start, end] = rangeEdges(range);
-  const collapsed = rangeIsCollapsed(range);
-  const backward = rangeIsBackward(range);
-  return { backward, collapsed, end, start };
+export function inspectRange(range: Span) {
+  const { from, to } = ends(range);
+  const collapsed = isCollapsed(range);
+  const backward = range.anchor.pos > range.focus.pos;
+  return { backward, collapsed, end: to, start: from };
 }
 ```
 
@@ -197,49 +200,44 @@ const headerRange = {
 
 ## Selection
 
-The complete editor selection is `EditorSelection | null`, which represents
-one of five semantic selection kinds: `TextSelection`, `MultiRangeSelection`,
-`NodeSelection`, `GridCellSelection`, or `RecordSelection`. Core owns mapping,
-serialization, and DOM projection.
+The complete editor selection is `Selection | null` (text, multi-range, node,
+or grid selection). Core owns mapping, serialization, and DOM projection.
 
 `state.selection()` returns the active representative `Range | null`. Use
 `state.selection.value()` when you need the full `EditorSelection | null`.
 
 ```ts
-import { selectionGet } from 'platejs';
+import { selectionOf } from 'platejs';
 
-const selection = selectionGet(editor);
+const selection = selectionOf(editor);
 ```
 
 ```ts
-import { selectionSet } from 'platejs';
+import { select, span } from 'platejs';
 
 editor.update((tx) => {
-  selectionSet(tx, {
-    anchor: { path: [0, 0], offset: 0 },
-    focus: { path: [0, 0], offset: 15 },
-  });
+  select(tx, span(1, 16));
 });
 ```
 
 Set the selection to `null` to clear it.
 
 ```ts
-import { selectionSet } from 'platejs';
+import { select } from 'platejs';
 
 editor.update((tx) => {
-  selectionSet(tx, null);
+  select(tx, null);
 });
 ```
 
 Use read helpers for common editor-derived points and ranges.
 
 ```ts
-import { pointsEnd, pointsStart, rangesGet } from 'platejs';
+import { blockOf, point, span } from 'platejs';
 
-const start = pointsStart(editor, [0]);
-const end = pointsEnd(editor, [0]);
-const blockRange = rangesGet(editor, [0]);
+const start = editor.doc.point([0, 0], 0);
+const block = start ? blockOf(editor, start) : null;
+const blockSpan = block ? span(block.start, block.end, block.root) : null;
 ```
 
 See [Selection](/docs/selection) for selection kinds and focus behavior, and
@@ -254,35 +252,29 @@ Choose association and deletion policy explicitly. `editor.anchor` creates a
 persistent handle that the owner must release.
 
 ```ts
-const anchor = editor.anchor(
-  {
-    anchor: { path: [0, 0], offset: 2 },
-    focus: { path: [0, 0], offset: 8 },
-  },
-  { association: 'inward', deletion: 'drop' }
-);
+import { span } from 'platejs';
 
-const range = anchor.resolve();
-anchor.release();
+const anchor = editor.doc.anchor(span(2, 8));
+const located = editor.doc.locate(anchor);
+const range = located.pieces[0];
 ```
 
-Use `editor.anchor` inside an update when a mapped location should stay tracked across mutations and be released when done.
+Use `editor.doc.anchor` before an update when a mapped location should stay tracked across mutations.
 
 ```ts
-import { nodesUnwrap, selectionSet } from 'platejs';
+import { blockOf, select, unwrap } from 'platejs';
 
 if (range) {
-  const target = editor.anchor(range);
+  const target = editor.doc.anchor(range);
 
   editor.update((tx) => {
-    nodesUnwrap(tx);
+    const block = blockOf(tx);
+    if (block) unwrap(tx, block.key);
 
-    const mapped = target.resolve();
+    const mapped = tx.state.doc.locate(target).pieces[0];
 
-    if (mapped) selectionSet(tx, mapped);
+    if (mapped) select(tx, mapped);
   });
-
-  target.release();
 }
 ```
 

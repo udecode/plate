@@ -2,16 +2,16 @@
 
 import { PencilIcon, QuoteIcon, XIcon } from 'lucide-react';
 import {
-  type Descendant,
-  focusEditor,
-  isTextNode,
-  type MentionPlugin,
-  nodesGet,
-  nodesPath,
-  nodesRemove,
-  nodeText,
-  pointsAfter,
-  selectionSet,
+  definePlugin,
+  deleteRange,
+  elementOf,
+  isElementNode,
+  type MentionElement as MentionElementNode,
+  type NodeJSON,
+  point,
+  select,
+  span,
+  textOf,
 } from 'platejs';
 import {
   promptChipPrefix,
@@ -19,6 +19,7 @@ import {
   resolvePromptChipKind,
 } from 'platejs/ai/prompt';
 import { CopilotPlugin } from 'platejs/ai/react';
+import { focusEditor } from 'platejs/dom';
 import {
   PROMPT_CITE_TYPE,
   type PromptCiteElement as PromptCiteNode,
@@ -26,11 +27,11 @@ import {
   promptEditorUpdateCiteComment,
 } from 'platejs/labs/prompt-editor';
 import {
-  definePlugin,
   EditorElement,
   type EditorElementProps,
   useEditor,
   useEditorReadOnly,
+  useNodeKey,
   usePluginStore,
 } from 'platejs/react';
 import * as React from 'react';
@@ -47,14 +48,19 @@ import {
   PromptCiteChipShell,
 } from './prompt-token-chip';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
 export function PromptGhostText() {
-  const suggestionNodes = usePluginStore(CopilotPlugin, 'suggestionNodes');
+  const suggestionNodes = usePluginStore(CopilotPlugin, (state) =>
+    Array.isArray(state.suggestionNodes)
+      ? (state.suggestionNodes as readonly NodeJSON[])
+      : []
+  );
 
   if (suggestionNodes.length === 0) return null;
 
-  const text = (suggestionNodes as readonly Descendant[])
-    .map((node) => nodeText(node))
-    .join('');
+  const text = suggestionNodes.map((node) => nodeText(node)).join('');
 
   if (!text) return null;
 
@@ -77,6 +83,7 @@ export const PromptCitePlugin = definePlugin({
 
 export function PromptCiteElement(props: EditorElementProps<PromptCiteNode>) {
   const editor = useEditor();
+  const nodeKey = useNodeKey();
   const readOnly = useEditorReadOnly();
   const runtime = React.useContext(PromptEditorRuntimeContext);
   const [chipElement, setChipElement] = React.useState<HTMLSpanElement | null>(
@@ -90,25 +97,25 @@ export function PromptCiteElement(props: EditorElementProps<PromptCiteNode>) {
       : null;
 
   const focusAfterChip = () => {
-    if (editor.state.readOnly) return;
+    if (editor.readOnly) return;
 
-    const path = nodesPath(editor, props.element);
+    const el = nodeKey ? elementOf(editor, nodeKey) : null;
 
-    if (path) {
-      editor.update({ history: 'skip' }, (tx) => {
-        const after = pointsAfter(tx, path);
+    if (el) {
+      editor.update(
+        (tx) => {
+          const { root } = el;
+          const pos = el.end;
+          const nextChar =
+            pos < tx.state.doc.size(root)
+              ? textOf(tx, span(pos, pos + 1, root))
+              : '';
+          const target = point(nextChar === ' ' ? pos + 1 : pos, root);
 
-        if (!after) return;
-
-        const nextNode = nodesGet(tx, after.path)?.[0];
-        const nextText = isTextNode(nextNode) ? nextNode.text : '';
-        const targetPoint =
-          nextText.startsWith(' ') && after.offset === 0
-            ? { offset: 1, path: after.path }
-            : after;
-
-        selectionSet(tx, { anchor: targetPoint, focus: targetPoint });
-      });
+          select(tx, span(target.pos, target.pos, target.root));
+        },
+        { save: false }
+      );
     }
     focusEditor(editor);
   };
@@ -261,9 +268,10 @@ const resolvePromptChipIcon = (
 };
 
 export function PromptMentionElement(
-  props: EditorElementProps<typeof MentionPlugin>
+  props: EditorElementProps<MentionElementNode>
 ) {
   const editor = useEditor();
+  const nodeKey = useNodeKey();
   const readOnly = useEditorReadOnly();
   const runtime = React.useContext(PromptEditorRuntimeContext);
   const item = runtime?.findChipItem(props.element.ref);
@@ -284,13 +292,13 @@ export function PromptMentionElement(
 
   const removeChip = (close: () => void) => {
     close();
-    if (editor.state.readOnly) return;
+    if (editor.readOnly) return;
 
-    const path = nodesPath(editor, props.element);
+    const el = nodeKey ? elementOf(editor, nodeKey) : null;
 
-    if (path) {
+    if (el) {
       editor.update((tx) => {
-        nodesRemove(tx, { at: path });
+        deleteRange(tx, span(el.at, el.end + 1, el.root));
       });
     }
     focusEditor(editor);

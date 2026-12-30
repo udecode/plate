@@ -1,130 +1,68 @@
 ---
 title: Path
-description: "Locate and compare nodes in a Plate tree with flat path helpers."
+description: "Convert between tree paths, flat document positions, and stable node keys."
 ---
 
-`Path` arrays are a list of indexes that describe a node's exact position in a Plate node tree. Although they are usually relative to the root `Editor` object, they can be relative to any `Descendant` object.
+Plate addresses document positions with integer offsets (`Point`) and stable element handles (`NodeKey`). Tree index arrays (`readonly number[]`) convert to and from positions through `doc.point(...)` and `doc.path(...)`.
 
-Import flat path helpers directly from `platejs`.
+## Converting between paths and positions
 
-## Type
+#### `doc.point(path: readonly number[], offset: number, root?: string, assoc?: -1 | 1) => Point | null`
+
+Convert a tree index path and character offset into a document `Point`, or `null` when out of bounds.
 
 ```typescript
-type Path = readonly number[];
+import { type Editor, select } from "platejs";
+
+export function focusFirstParagraph(editor: Editor) {
+  editor.update((tx) => {
+    const start = tx.state.doc.point([0, 0], 0);
+    if (start) select(tx, start);
+  });
+}
 ```
 
-## On this page
+#### `doc.path(at: Point) => Readonly<{ path: readonly number[]; offset: number }> | null`
 
-- [Static methods](/docs/api/path#static-methods)
-  - [Retrieval methods](/docs/api/path#retrieval-methods)
-  - [Check methods](/docs/api/path#check-methods)
+Convert a document `Point` back into its tree index `path` and local `offset`.
 
-## Static methods
+```typescript
+import { type Editor, rangeOf, selectionOf } from "platejs";
 
-### Retrieval methods
+export function getCaretPath(editor: Editor) {
+  const range = rangeOf(selectionOf(editor));
+  if (!range) return null;
 
-#### `pathAncestors(path: Path, options?: { reverse?: boolean }) => readonly Path[]`
+  return editor.doc.path(range.focus);
+}
+```
 
-Get a list of ancestor paths for a given path.
+## Resolving ancestors and keys
 
-The paths are sorted from shallowest to deepest ancestor. However, if the `reverse: true` option is passed, they are reversed.
+#### `doc.resolve(at: Point)`
 
-#### `pathCommon(path: Path, another: Path) => Path`
+Return the ancestor chain `{ key, start, index }` enclosing `at`, from outermost element to innermost.
 
-Get the common ancestor path of two paths.
+#### `chainAt(reader, at: Point) => readonly Block[]`
 
-#### `pathCompare(path: Path, another: Path) => -1 | 0 | 1`
+Return resolved ancestor `Block` entries enclosing `at`, outermost first.
 
-Compare a path to another, returning an integer indicating whether the path was before, at, or after the other.
+```typescript
+import { type Editor, chainAt, point } from "platejs";
 
-Note: Two paths of unequal length can still receive a `0` result if one is
-directly above or below the other. If you want exact matching, use
-`pathEquals` instead.
+export function ancestorTypesAt(editor: Editor, pos: number) {
+  return chainAt(editor, point(pos)).map((block) => block.node.type);
+}
+```
 
-#### `pathLevels(path: Path, options?: { reverse?: boolean }) => Path[]`
+#### `doc.node(key: NodeKey) => Readonly<{ at: Point; value: NodeJSON }> | null`
 
-Get a list of paths at every level down to a path. Note: this is the same as `pathAncestors`, but includes the path itself.
+Look up a node's current start `Point` and `NodeJSON` from its stable `NodeKey`, even after edits shift sibling indexes.
 
-The paths are sorted from shallowest to deepest. However, if the `reverse: true` option is passed, they are reversed.
+#### `doc.anchor(target: Span | Point) => Anchor` and `doc.locate(anchor: Anchor) => Mapping`
 
-Options: `{reverse?: boolean}`
-
-#### `pathNext(path: Path) => Path`
-
-Given a path, gets the path to the next sibling node. The function does not ensure that the returned `Path` is valid in the document.
-
-#### `pathParent(path: Path) => Path`
-
-Given a path, return a new path referring to the parent node above it. If the `path` argument is equal to `[]`, throws an error.
-
-#### `pathPrevious(path: Path) => Path`
-
-Given a path, get the path to the previous sibling node. The function throws an error if there are no previous siblings (e.g. if the Path is currently `[1, 0]`, the previous path would be `[1, -1]` which is illegal and throws an error).
-
-#### `pathRelative(path: Path, ancestor: Path) => Path`
-
-Given two paths, one that is an ancestor to the other, returns the relative path from the `ancestor` argument to the `path` argument. If the `ancestor` path is not actually an ancestor or equal to the `path` argument, throws an error.
-
-### Check methods
-
-Check some attribute of a path. Always returns a boolean.
-
-#### `pathEndsAfter(path: Path, another: Path) => boolean`
-
-Check if a path ends after one of the indexes in another.
-
-#### `pathEndsAt(path: Path, another: Path) => boolean`
-
-Check if a path ends at one of the indexes in another.
-
-#### `pathEndsBefore(path: Path, another: Path) => boolean`
-
-Check if a path ends before one of the indexes in another.
-
-#### `pathEquals(path: Path, another: Path) => boolean`
-
-Check if a path is exactly equal to another.
-
-#### `pathHasPrevious(path: Path) => boolean`
-
-Check if a previous sibling node path exists.
-
-#### `pathIsAfter(path: Path, another: Path) => boolean`
-
-Check if a path is after another.
-
-#### `pathIsAncestor(path: Path, another: Path) => boolean`
-
-Check if a path is an ancestor of another.
-
-#### `pathIsBefore(path: Path, another: Path) => boolean`
-
-Check if a path is before another.
-
-#### `pathIsChild(path: Path, another: Path) => boolean`
-
-Check if a path is a child of another.
-
-#### `pathIsCommon(path: Path, another: Path) => boolean`
-
-Check if a path is equal to or an ancestor of another.
-
-#### `pathIsDescendant(path: Path, another: Path) => boolean`
-
-Check if a path is a descendant of another.
-
-#### `pathIsParent(path: Path, another: Path) => boolean`
-
-Check if a path is the parent of another.
-
-#### `pathIsPath(value: unknown) => value is Path`
-
-Check if a value implements the `Path` interface.
-
-#### `pathIsSibling(path: Path, another: Path) => boolean`
-
-Check if a path is a sibling of another.
+Pin a position or range across edits without relying on mutable tree paths.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['pathAncestors', 'pathCommon', 'pathCompare', 'pathEquals', 'pathLevels', 'pathNext', 'pathParent', 'pathPrevious', 'pathRelative', 'pathEndsAfter', 'pathEndsAt', 'pathEndsBefore', 'pathHasPrevious', 'pathIsAfter', 'pathIsAncestor', 'pathIsBefore', 'pathIsChild', 'pathIsCommon', 'pathIsDescendant', 'pathIsParent', 'pathIsPath', 'pathIsSibling', 'Path']} />
+<ApiReference entrypoint="platejs" symbols={['point', 'span', 'chainAt', 'blockOf', 'elementOf', 'nodeOf', 'byId']} />

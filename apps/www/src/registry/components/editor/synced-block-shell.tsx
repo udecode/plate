@@ -26,9 +26,7 @@ const STATUS_BADGE_LABELS: Record<StatusTrackerStatus, string> = {
   not_started: 'Not started',
 };
 
-export function SyncedComponentStateElementStatic(
-  props: EditorElementProps<typeof BaseSyncedComponentStatePlugin>
-) {
+export function SyncedComponentStateElementStatic(props: EditorElementProps) {
   const kind = (props.element as Record<string, unknown>).componentKind;
   const data = (props.element as Record<string, unknown>).componentData;
 
@@ -153,9 +151,7 @@ const SCOPE_LABELS: Record<TransclusionScope, string> = {
   section: 'Section',
 };
 
-export function SyncedBlockElementStatic(
-  props: EditorElementProps<typeof BaseSyncedBlockPlugin>
-) {
+export function SyncedBlockElementStatic(props: EditorElementProps) {
   const visitedRoots = React.useContext(StaticRootStackContext);
   const bodyKey = props.element.childRoots?.body;
   const nextVisitedRoots = React.useMemo(
@@ -183,11 +179,16 @@ export function SyncedBlockElementStatic(
     );
   }
 
-  let content: React.ReactNode = null;
+  type StaticChild = Parameters<typeof EditorElement>[0]['children'];
+  let content: StaticChild = null;
   let failed = false;
 
   try {
-    content = props.slots.contentRoot('body');
+    const contentRoot = props.slots?.contentRoot;
+    content =
+      typeof contentRoot === 'function'
+        ? (contentRoot as (slot: string) => StaticChild)('body')
+        : null;
   } catch {
     failed = true;
   }
@@ -230,7 +231,7 @@ export function SyncedBlockElementStatic(
         </div>
       ) : typeof bodyKey === 'string' ? (
         <StaticRootStackContext.Provider value={nextVisitedRoots}>
-          {content}
+          {content as unknown as React.ReactNode}
         </StaticRootStackContext.Provider>
       ) : (
         content

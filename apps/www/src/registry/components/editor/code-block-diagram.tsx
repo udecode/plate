@@ -12,18 +12,18 @@ import {
   GitBranchIcon,
 } from 'lucide-react';
 import {
+  byId,
   type Editor,
-  isElementNode,
-  nodeText,
-  childrenGet,
-  nodesById,
-  nodesGet,
-  nodesIsContent,
-  nodesReplaceChildren,
-  nodesSet,
-  uniqueHolder,
+  elementOf,
   hasPlugin,
+  isElementNode,
+  type NodeJSON,
   pluginElementType,
+  replace,
+  setProps,
+  textOf,
+  type Transaction,
+  valueOf,
 } from 'platejs';
 import {
   BoardPlugin,
@@ -43,10 +43,10 @@ import {
   syncMermaidToBoardGraph,
 } from 'platejs/labs/explainer';
 import {
-  HistoryPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useNodeKey,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -55,6 +55,9 @@ import type {
   CodeBlockComponent,
   CodeBlockElementProps,
 } from '@/registry/components/editor/code-block-container';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const TONE_STROKE: Readonly<Record<ExplainerStatusTone, string>> = {
   default: 'currentColor',
@@ -82,9 +85,10 @@ const labelParagraph = (text: string) => [
 ];
 
 const readExplainerBoard = (editor: Editor, boardId: string) => {
-  const entry = hasPlugin(editor, BoardPlugin)
-    ? nodesById(editor, boardId)
+  const boardKey = hasPlugin(editor, BoardPlugin)
+    ? byId(editor, boardId)
     : null;
+  const entry = boardKey ? elementOf(editor, boardKey) : null;
 
   if (!entry || entry.node.type !== pluginElementType(editor, BoardPlugin)) {
     return null;
@@ -135,7 +139,7 @@ const readExplainerBoard = (editor: Editor, boardId: string) => {
 export const findFirstBoardId = (editor: Editor): string | null => {
   if (!hasPlugin(editor, BoardPlugin)) return null;
 
-  for (const node of childrenGet(editor)) {
+  for (const node of valueOf(editor).children) {
     if (
       isElementNode(node) &&
       node.type === pluginElementType(editor, BoardPlugin) &&
@@ -183,81 +187,91 @@ export const syncDiagramToBoard = (
     )
     .map((shape) => shape.shapeId);
 
-  const history = hasPlugin(editor, HistoryPlugin);
+  const findShapeHolder = (tx: Transaction, shapeId: string) => {
+    const match = boardShapes(tx, board.key).find(
+      (member) => member.id === shapeId
+    );
+    return match ? elementOf(tx, match.key) : null;
+  };
 
-  editor.update((tx) => {
-    if (history) tx.history.newBatch();
+  editor.update(
+    (tx) => {
+      // Insert generates a random id; pin the derived one so the next sync finds it.
+      const pin = (generated: string | undefined, shapeId: string) => {
+        const holder = generated ? findShapeHolder(tx, generated) : null;
 
-    // Insert generates a random id; pin the derived one so the next sync finds it.
-    const pin = (generated: string | undefined, shapeId: string) => {
-      const holder = generated ? uniqueHolder(tx, 'shapeId', generated) : null;
+        if (holder) setProps(tx, holder.key, { shapeId });
+      };
 
-      if (holder) nodesSet(tx, { shapeId }, { at: holder.key });
-    };
+      if (stale.length > 0) boardRemove(tx, stale);
 
-    if (stale.length > 0) boardRemove(tx, stale);
+      // Shapes first: arrows bind to their ids.
+      for (const node of plan.nodes) {
+        const strokeColor = TONE_STROKE[node.tone];
+        const current = existing.get(node.shapeId);
+        const holder = current ? findShapeHolder(tx, node.shapeId) : null;
 
-    // Shapes first: arrows bind to their ids.
-    for (const node of plan.nodes) {
-      const strokeColor = TONE_STROKE[node.tone];
-      const current = existing.get(node.shapeId);
-      const holder = current ? uniqueHolder(tx, 'shapeId', node.shapeId) : null;
-
-      if (holder) {
-        nodesSet(tx, { strokeColor }, { at: holder.key });
-        if (current?.label !== node.label) {
-          nodesReplaceChildren(tx, labelParagraph(node.label), {
-            at: holder.key,
-          });
+        if (holder) {
+          setProps(tx, holder.key, { strokeColor });
+          if (current?.label !== node.label) {
+            replace(
+              tx,
+              holder.at + 1,
+              Math.max(holder.at + 1, holder.end - 1),
+              holder.root,
+              labelParagraph(node.label)
+            );
+          }
+          continue;
         }
-        continue;
+
+        pin(
+          boardGeoInsert(
+            tx,
+            {
+              children: labelParagraph(node.label),
+              geo: 'rectangle',
+              height: node.height,
+              strokeColor,
+              width: node.width,
+              x: node.x,
+              y: node.y,
+            },
+            { board: board.key }
+          ),
+          node.shapeId
+        );
       }
 
-      pin(
-        boardGeoInsert(
-          tx,
-          {
-            children: labelParagraph(node.label),
-            geo: 'rectangle',
-            height: node.height,
-            strokeColor,
-            width: node.width,
-            x: node.x,
-            y: node.y,
-          },
-          { board: board.key }
-        ),
-        node.shapeId
-      );
-    }
+      for (const arrow of plan.arrows) {
+        const current = existing.get(arrow.shapeId);
 
-    for (const arrow of plan.arrows) {
-      const current = existing.get(arrow.shapeId);
+        if (current) {
+          if (current.startShapeId !== arrow.startShapeId) {
+            boardArrowSetEnd(tx, arrow.shapeId, 'start', arrow.startShapeId);
+          }
+          if (current.endShapeId !== arrow.endShapeId) {
+            boardArrowSetEnd(tx, arrow.shapeId, 'end', arrow.endShapeId);
+          }
+          continue;
+        }
 
-      if (current) {
-        if (current.startShapeId !== arrow.startShapeId) {
-          boardArrowSetEnd(tx, arrow.shapeId, 'start', arrow.startShapeId);
-        }
-        if (current.endShapeId !== arrow.endShapeId) {
-          boardArrowSetEnd(tx, arrow.shapeId, 'end', arrow.endShapeId);
-        }
-        continue;
+        pin(
+          boardArrowInsert(
+            tx,
+            {
+              ...(arrow.label ? { children: labelParagraph(arrow.label) } : {}),
+              end: arrow.endShapeId,
+              start: arrow.startShapeId,
+            },
+            { board: board.key }
+          ),
+          arrow.shapeId
+        );
       }
-
-      pin(
-        boardArrowInsert(
-          tx,
-          {
-            ...(arrow.label ? { children: labelParagraph(arrow.label) } : {}),
-            end: arrow.endShapeId,
-            start: arrow.startShapeId,
-          },
-          { board: board.key }
-        ),
-        arrow.shapeId
-      );
-    }
-  });
+    },
+    { merge: false }
+  );
 
   return true;
 };
@@ -347,7 +361,9 @@ export function withDiagrams(
   return function DiagramCodeBlockElement(props: CodeBlockElementProps) {
     const readOnly = useEditorReadOnly();
     const renderer = rendererByLanguage.get(
-      normalizeLanguage(props.element.language ?? '')
+      normalizeLanguage(
+        typeof props.element.language === 'string' ? props.element.language : ''
+      )
     );
     const containerRef = React.useRef<HTMLDivElement>(null);
     const [pickedView, setPickedView] = React.useState<DiagramView | null>(
@@ -452,17 +468,7 @@ export function withDiagrams(
 
             return (
               <div ref={containerRef}>
-                {hideSource
-                  ? props.slots.contentBoundary({
-                      copyPolicy: 'model',
-                      mounted: false,
-                      onMaterialize: () => setPickedView('both'),
-                      reason: 'app-collapse',
-                      renderPlaceholder: () => null,
-                      scope: { type: 'self' },
-                      selectionPolicy: 'skip',
-                    })
-                  : sourceBody}
+                {hideSource ? null : sourceBody}
                 {/* The editor restores child nodes added or removed beside the
                     source, so the picture area stays mounted and only hides. */}
                 <div
@@ -856,28 +862,11 @@ function DiagramStatus({
 }
 
 function useLiveSource(element: CodeBlockElementProps['element']) {
-  const editor = useEditor();
-  const nodeKey = editor.key(element);
+  const nodeKey = useNodeKey();
 
   return useEditorSelector(
-    (current) => {
-      const node = nodesGet(current, nodeKey)?.[0] ?? element;
-
-      if (!isElementNode(node)) {
-        return nodeText(node);
-      }
-
-      let text = '';
-
-      for (const child of node.children) {
-        if (nodesIsContent(current, child)) {
-          text += nodeText(child);
-        }
-      }
-
-      return text;
-    },
-    { dependsOn: { nodeKey } }
+    (current) => (nodeKey ? textOf(current, nodeKey) : nodeText(element)),
+    { dependsOn: 'document' }
   );
 }
 

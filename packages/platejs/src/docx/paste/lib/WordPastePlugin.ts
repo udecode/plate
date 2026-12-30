@@ -1,14 +1,17 @@
 import {
-  type ContentSlice,
+  type DataTransferFormat,
   dataTransferFormatFacet,
   definePlugin,
-  type Descendant,
-  EditorHtmlApiPort,
+  type EditorState,
   type ElementNode,
+  facet,
+  hasPlugin,
   isElementNode,
   isTextNode,
-  type PluginDataTransferFormatDeclaration,
+  type NodeJSON,
+  pluginElementType,
   provide,
+  type Slice,
 } from '../../../core';
 import { HtmlPlugin } from '../../../html';
 import {
@@ -19,8 +22,6 @@ import {
   traverseHtmlNode,
   withinDomParseLimits,
 } from '../../../html/engine/dom';
-import { inlineHtmlDocumentStyleRules } from '../../../html/style';
-import { DEFAULT_TEXT_PARSE_LIMITS } from '../../../interchange/conversion-laws';
 import {
   cleanWordHtmlDocument,
   isWordHtml,
@@ -34,6 +35,10 @@ import {
   parseClipboardEquation,
 } from '../../internal/wordMath';
 import { hasDocxDomParser, parseDocxHtml } from '../parser';
+
+const MAX_PASTE_BYTES = 5 * 1024 * 1024;
+const MAX_PASTE_DEPTH = 256;
+const MAX_PASTE_NODES = 100_000;
 
 const OFFICE_HTML_PATTERN =
   /urn:schemas-microsoft-com|class\s*=\s*["']?Mso|mso-(?:list|style|spacerun)|ProgId[^>]*Word\.Document|\bmso|_msocom|\bprogid\b/i;
@@ -99,11 +104,41 @@ const WORD_LEFT_OUT_PAYLOADS = [
   },
 ];
 
-const EMPTY_SLICE: ContentSlice = Object.freeze({
-  content: Object.freeze([]),
+const EMPTY_SLICE: Slice = Object.freeze({
   openEnd: 0,
   openStart: 0,
+  value: Object.freeze({ children: Object.freeze([]) }),
 });
+
+/** Inline basic `<style>` rules from Word/Excel clipboard HTML onto matching body elements. */
+const inlineOfficeStyleRules = (document: Document): void => {
+  const styles = Array.from(document.querySelectorAll('style'));
+  if (styles.length === 0) return;
+  const rules: Array<{ decls: string; selector: string }> = [];
+  for (const styleEl of styles) {
+    const css = (styleEl.textContent ?? '').replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const match of css.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+      const decls = match[2].trim();
+      if (!decls) continue;
+      for (const sel of match[1].split(',')) {
+        const s = sel.trim();
+        if (s && !s.startsWith('@') && !s.includes(':')) {
+          rules.push({ decls, selector: s });
+        }
+      }
+    }
+  }
+  for (const { decls, selector } of rules) {
+    try {
+      document.body.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+        const prev = el.getAttribute('style') ?? '';
+        el.setAttribute('style', prev ? `${decls}; ${prev}` : decls);
+      });
+    } catch {
+      /* ignore unsupported CSS selector */
+    }
+  }
+};
 
 const createEquationMarkers = (html: string): EquationMarkers => {
   let tag = 'WordPasteEquation';
@@ -115,7 +150,6 @@ const createEquationMarkers = (html: string): EquationMarkers => {
   };
 };
 
-// Excel stores its mso- markers inside its style block until rules are inlined.
 const isOfficeDocument = (doc: Document): boolean =>
   isWordHtml(doc.body) ||
   doc
@@ -216,13 +250,7 @@ const prepareWordHtml = (
   allowUploadBlobs: boolean
 ) => {
   const { body } = document;
-  if (
-    !withinDomParseLimits(
-      [body],
-      DEFAULT_TEXT_PARSE_LIMITS.maxNodes,
-      DEFAULT_TEXT_PARSE_LIMITS.maxDepth
-    )
-  ) {
+  if (!withinDomParseLimits([body], MAX_PASTE_NODES, MAX_PASTE_DEPTH)) {
     return {
       blobMap: new Map<string, string>(),
       exceededLimits: true,
@@ -231,7 +259,7 @@ const prepareWordHtml = (
     };
   }
 
-  inlineHtmlDocumentStyleRules(document);
+  inlineOfficeStyleRules(document);
   const leftOut = processLeftOutPayloads(body, true);
 
   const comments: Comment[] = [];
@@ -280,7 +308,6 @@ const prepareWordHtml = (
       MSO_LIST_IGNORE_PATTERN.test(c.getAttribute('style') ?? '')
     );
 
-    // Firefox drops mso-list on copy while keeping the conditional comment.
     if (
       getHtmlComments(element).includes('[if !supportLists]') ||
       (MSO_LIST_PATTERN.test(style) && ignoreEls.length > 0)
@@ -374,9 +401,9 @@ const prepareWordHtml = (
 };
 
 const restoreBlobUrls = (
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   blobMap: ReadonlyMap<string, string>
-): readonly Descendant[] => {
+): readonly NodeJSON[] => {
   if (blobMap.size === 0) return nodes;
   return nodes.map((node) => {
     if (!isElementNode(node)) return node;
@@ -389,146 +416,124 @@ const restoreBlobUrls = (
   });
 };
 
-const hasSlicePayload = (nodes: readonly Descendant[]): boolean =>
+const hasSlicePayload = (nodes: readonly NodeJSON[]): boolean =>
   nodes.some((node) =>
     isTextNode(node)
       ? node.text.length > 0
       : node.type !== 'paragraph' || hasSlicePayload(node.children)
   );
 
-type ParsedHtmlSliceResult = Readonly<{
-  diagnostics?: ReadonlyArray<
-    Readonly<{ impact?: 'lossless' | 'lossy'; message?: string }>
-  >;
-  ok?: boolean;
-  slice?: ContentSlice;
+/** Options configuring Word and Office HTML clipboard normalization and diagnostics. */
+export type WordPastePluginOptions = Readonly<{
+  onDiagnostic?: (
+    diagnostic: Readonly<{ impact: 'lossy'; message: string }>
+  ) => void;
+  parseHtml?: (html: string, state: EditorState) => Slice | null;
 }>;
 
-const wordPasteDataTransferFormats: readonly PluginDataTransferFormatDeclaration[] =
-  [
-    {
-      accept: ({ data }) =>
-        typeof data === 'string' &&
-        getHtmlByteLength(data) <= DEFAULT_TEXT_PARSE_LIMITS.maxBytes &&
-        OFFICE_HTML_PATTERN.test(data),
-      decode: ({ data, editor, registry, report, snapshot }) => {
-        if (!hasDocxDomParser()) return null;
+/** Normalizes Word/Office clipboard HTML before delegating to the installed HTML decoder. */
+export const WordPastePlugin = definePlugin<WordPastePluginOptions>({
+  build: ({ options }) => {
+    const format: DataTransferFormat = {
+      decode: (data, state) => {
+        if (
+          typeof data !== 'string' ||
+          getHtmlByteLength(data) > MAX_PASTE_BYTES ||
+          !OFFICE_HTML_PATTERN.test(data) ||
+          !hasDocxDomParser()
+        ) {
+          return null;
+        }
         const document = parseDocxHtml(normalizeWordClipboardHtml(data));
         if (!isOfficeDocument(document)) return null;
+
         const markers = createEquationMarkers(data);
         const prepared = prepareWordHtml(
           document,
           data,
-          snapshot?.getData('text/rtf') ?? '',
+          '',
           markers,
-          Boolean(editor?.state.plugins.pluginKeys.has('upload'))
+          hasPlugin(state, 'upload')
         );
-
         const leftSomethingOut = prepared.leftOut.length > 0;
+        for (const message of prepared.leftOut) {
+          options.onDiagnostic?.({ impact: 'lossy', message });
+        }
         if (prepared.exceededLimits) {
           if (!leftSomethingOut) return null;
-          for (const message of prepared.leftOut) {
-            report?.({ impact: 'lossy', message });
-          }
-          report?.({
+          options.onDiagnostic?.({
             impact: 'lossy',
             message: 'Word content is too large or too deeply nested to paste.',
           });
           return EMPTY_SLICE;
         }
 
-        const parsed = editor
-          ?.getPort(EditorHtmlApiPort)
-          ?.parseSlice(prepared.html, {
-            limits: { maxBytes: Number.MAX_SAFE_INTEGER },
-            lossPolicy: 'allow',
-          }) as ParsedHtmlSliceResult | null | undefined;
-        const rawSlice = parsed?.ok ? parsed.slice : null;
-        const restoredContent = rawSlice
-          ? restoreBlobUrls(rawSlice.content, prepared.blobMap)
-          : null;
-        const slice: ContentSlice | null =
-          rawSlice && restoredContent
-            ? {
-                ...rawSlice,
-                content: hasSlicePayload(restoredContent)
-                  ? restoredContent
-                  : Object.freeze([]),
-                ...(rawSlice.roots
-                  ? {
-                      roots: Object.fromEntries(
-                        Object.entries(rawSlice.roots).map(([root, kids]) => [
-                          root,
-                          restoreBlobUrls(kids, prepared.blobMap),
-                        ])
-                      ),
-                    }
-                  : {}),
-              }
-            : null;
-
-        if (!leftSomethingOut && !slice?.content.length) return null;
-        for (const message of prepared.leftOut) {
-          report?.({ impact: 'lossy', message });
-        }
-        for (const diag of parsed?.diagnostics ?? []) {
-          if (typeof diag.message === 'string') {
-            report?.({
-              impact: diag.impact ?? 'lossy',
-              message: diag.message,
-            });
+        // Delegate cleaned HTML to options.parseHtml or the next text/html DataTransferFormat (HtmlPlugin)
+        let rawSlice: Slice | null = null;
+        if (options.parseHtml) {
+          rawSlice = options.parseHtml(prepared.html, state);
+        } else {
+          for (const entry of facet(state, dataTransferFormatFacet)) {
+            if (
+              entry === format ||
+              entry.type !== 'text/html' ||
+              !entry.decode
+            ) {
+              continue;
+            }
+            const decoded = entry.decode(prepared.html, state);
+            if (decoded) {
+              rawSlice = decoded;
+              break;
+            }
           }
         }
-        if (!slice) {
-          report?.({
-            impact: 'lossy',
-            message: 'Word content is too large or too deeply nested to paste.',
-          });
-          return EMPTY_SLICE;
+        if (!rawSlice) {
+          return leftSomethingOut ? EMPTY_SLICE : null;
         }
 
-        const hasRegistry = typeof registry?.has === 'function';
-        const blockType =
-          hasRegistry && registry.has('equation')
-            ? registry.type('equation')
-            : editor?.state.plugins.pluginKeys.has('equation')
-              ? 'equation'
-              : undefined;
-        const inlineType =
-          hasRegistry && registry.has('inlineEquation')
-            ? registry.type('inlineEquation')
-            : editor?.state.plugins.pluginKeys.has('inlineEquation')
-              ? 'inlineEquation'
-              : undefined;
-        const compiledSchema = editor?.state.schema;
-        const rootAdmission = new Map<string, boolean>();
+        const restoredChildren = restoreBlobUrls(
+          rawSlice.value.children,
+          prepared.blobMap
+        );
+        const restoredRoots = rawSlice.value.roots
+          ? Object.fromEntries(
+              Object.entries(rawSlice.value.roots).map(([root, kids]) => [
+                root,
+                restoreBlobUrls(kids, prepared.blobMap),
+              ])
+            )
+          : undefined;
+        if (!leftSomethingOut && !hasSlicePayload(restoredChildren)) {
+          return null;
+        }
+
+        const blockType = hasPlugin(state, 'equation')
+          ? pluginElementType(state, 'equation')
+          : state.schema.nodes.equation
+            ? 'equation'
+            : undefined;
+        const inlineType = hasPlugin(state, 'inlineEquation')
+          ? pluginElementType(state, 'inlineEquation')
+          : state.schema.nodes.inlineEquation
+            ? 'inlineEquation'
+            : undefined;
+
         const isPlainTextBlock = (type: string) =>
           type === 'codeBlock' ||
-          Boolean(compiledSchema?.getElementSlicePolicy?.(type)?.plainText);
+          type === 'code' ||
+          /^\W*text\W*$/.test(state.schema.nodes[type]?.content ?? '');
+
         const equationKinds = {
-          allowsBlockReplacement: (node: ElementNode) =>
-            compiledSchema
-              ? !compiledSchema.isVoid(node.type) &&
-                !compiledSchema.isInline(node.type) &&
-                !isPlainTextBlock(node.type)
-              : true,
+          allowsBlockReplacement: (node: ElementNode) => {
+            const spec = state.schema.nodes[node.type];
+            return !spec?.void && !spec?.inline && !isPlainTextBlock(node.type);
+          },
           allowsChild: (parentType: string | undefined, childType: string) => {
-            if (!compiledSchema) return true;
-            if (parentType !== undefined) {
-              return (
-                !isPlainTextBlock(parentType) &&
-                compiledSchema.allowsElementType(parentType, childType)
-              );
-            }
-            const cached = rootAdmission.get(childType);
-            if (cached !== undefined) return cached;
-            const allowed =
-              typeof compiledSchema.canInsert === 'function'
-                ? compiledSchema.canInsert('root', childType)
-                : compiledSchema.element(childType) !== undefined &&
-                  !compiledSchema.isInline(childType);
-            rootAdmission.set(childType, allowed);
-            return allowed;
+            const childSpec = state.schema.nodes[childType];
+            if (!childSpec) return false;
+            if (parentType === undefined) return !childSpec.inline;
+            return !isPlainTextBlock(parentType);
           },
           block: blockType !== undefined,
           ...(blockType ? { blockType } : {}),
@@ -536,35 +541,35 @@ const wordPasteDataTransferFormats: readonly PluginDataTransferFormatDeclaration
           ...(inlineType ? { inlineType } : {}),
         };
 
-        const clean = (nodes: readonly Descendant[]) =>
+        const clean = (nodes: readonly NodeJSON[]) =>
           materializeEquations(nodes, markers, equationKinds);
+
         return {
-          ...slice,
-          content: clean(slice.content),
-          ...(slice.roots
-            ? {
-                roots: Object.fromEntries(
-                  Object.entries(slice.roots).map(([root, kids]) => [
-                    root,
-                    clean(kids),
-                  ])
-                ),
-              }
-            : {}),
+          ...rawSlice,
+          value: {
+            ...rawSlice.value,
+            children: hasSlicePayload(restoredChildren)
+              ? clean(restoredChildren)
+              : [],
+            ...(restoredRoots
+              ? {
+                  roots: Object.fromEntries(
+                    Object.entries(restoredRoots).map(([root, kids]) => [
+                      root,
+                      clean(kids),
+                    ])
+                  ),
+                }
+              : {}),
+          },
         };
       },
-      mimeType: 'text/html',
-      priority: 100,
-      scope: 'document',
-    },
-  ];
+      type: 'text/html',
+    };
 
-/** Normalizes Word clipboard payloads before the installed HTML parser runs. */
-export const WordPastePlugin = definePlugin({
-  build: () =>
-    wordPasteDataTransferFormats.map((format) =>
-      provide(dataTransferFormatFacet, format)
-    ),
+    return [provide(dataTransferFormatFacet, format, { precedence: 'high' })];
+  },
   key: 'wordPaste',
+  options: {},
   requires: [HtmlPlugin],
 });

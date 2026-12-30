@@ -1,4 +1,4 @@
-import type { Descendant } from '../core/types';
+import type { Descendant } from './detached.internal';
 import * as C from './import-core.internal';
 import { parseInlineHtml } from './import-editorjs-html.internal';
 import {

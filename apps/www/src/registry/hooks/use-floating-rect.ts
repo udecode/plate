@@ -13,11 +13,8 @@ import {
   size,
   useFloating,
 } from '@floating-ui/react';
-import {
-  type RangeGeometry,
-  useEditableRef,
-  useIsomorphicLayoutEffect,
-} from 'platejs/react';
+import { getEditableElement } from 'platejs/dom';
+import { type RangeGeometry, useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -26,6 +23,9 @@ import {
   watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
 import { observeResize } from '@/registry/lib/resize-observer';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 export const VISUAL_VIEWPORT_PADDING_PX = 16;
 
@@ -423,12 +423,12 @@ export function useFloatingRect(
     ...options
   }: UseFloatingRectOptions = {}
 ): UseFloatingRectReturn {
-  const editableRef = useEditableRef();
+  const editor = useOptionalEditor();
   const [anchorEl, setAnchorEl] = React.useState<Element | null>(null);
   const [canvasWidth, setCanvasWidth] = React.useState<number | null>(null);
 
   useIsomorphicLayoutEffect(() => {
-    const next = anchor ?? editableRef.current ?? null;
+    const next = anchor ?? (editor ? getEditableElement(editor) : null);
 
     if (next !== anchorEl) setAnchorEl(next);
   });
@@ -468,7 +468,11 @@ export function useFloatingRect(
     get contextElement() {
       return anchorRef.current ?? undefined;
     },
-    getBoundingClientRect: () => rectRef.current,
+    getBoundingClientRect: () => ({
+      ...rectRef.current,
+      x: rectRef.current.left,
+      y: rectRef.current.top,
+    }),
   });
 
   const composedMiddleware = React.useMemo(() => {

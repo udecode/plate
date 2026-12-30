@@ -1,4 +1,4 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 
 import { p, table, text } from './home-content-blocks';
 
@@ -40,7 +40,7 @@ export const HOME_MSA = {
 } as const;
 
 /** The Paged starter: a two-page MSA with headers, footers, table, and DOCX export. */
-export const homePagedValue: EditorDocumentValue = {
+export const homePagedValue: DocumentJSON = {
   children: [
     h(HOME_MSA.title, 1, { textAlign: 'center' }),
     { ...p(text(HOME_MSA.reference, { italic: true })), textAlign: 'center' },

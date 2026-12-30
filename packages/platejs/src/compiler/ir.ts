@@ -1,8 +1,8 @@
 import {
-  type Descendant,
-  type DocumentValue,
+  type DocumentJSON,
   isElementNode,
   isTextNode,
+  type NodeJSON,
 } from '../core';
 
 /** Compact intermediate representation summarizing a compiled document's structure. */
@@ -15,15 +15,15 @@ export interface CompiledDocumentIR {
 
 /** Compiles a document value or node list into a summary intermediate representation. */
 export function compileDocumentIR(
-  source: DocumentValue | readonly Descendant[]
+  source: DocumentJSON | readonly NodeJSON[]
 ): CompiledDocumentIR {
   const children = Array.isArray(source)
     ? source
-    : (source as DocumentValue).children;
+    : (source as DocumentJSON).children;
   const types = new Set<string>();
   let textLength = 0;
 
-  const walk = (nodes: readonly Descendant[]) => {
+  const walk = (nodes: readonly NodeJSON[]) => {
     for (const n of nodes) {
       if (isTextNode(n)) {
         textLength += n.text.length;

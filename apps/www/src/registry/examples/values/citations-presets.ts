@@ -1,4 +1,4 @@
-import type { EditorDocumentValue } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import {
   type BibliographyEntry,
   type GroundingCorpus,
@@ -20,7 +20,7 @@ export type CitationsSectorPreset = Readonly<{
   documents: readonly CitationSourceDocument[];
   id: 'academic-paper' | 'ma-diligence';
   label: string;
-  value: EditorDocumentValue;
+  value: DocumentJSON;
 }>;
 
 function citationsPreset({
@@ -168,7 +168,7 @@ const pinnedRow = (
   };
 };
 
-const MERIDIAN_MEMO: EditorDocumentValue = {
+const MERIDIAN_MEMO: DocumentJSON = {
   children: [
     {
       children: [{ text: 'Project Meridian: Investment Committee Memo' }],
@@ -394,7 +394,7 @@ const cite = (keys: readonly string[], extra?: object) => ({
   ...extra,
 });
 
-const SPARSE_ATTENTION_PAPER: EditorDocumentValue = {
+const SPARSE_ATTENTION_PAPER: DocumentJSON = {
   children: [
     {
       children: [{ text: 'Sparse Attention for Long-Context Synthesis' }],

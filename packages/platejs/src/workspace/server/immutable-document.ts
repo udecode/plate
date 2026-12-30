@@ -1,4 +1,5 @@
-import { type DocumentValue, cloneValue } from '../../core';
+import type { DocumentJSON } from '../../core';
+import { cloneValue } from '../value-utils.internal';
 
 const deeplyFrozen = new WeakSet<object>();
 
@@ -57,8 +58,8 @@ export function deepFreezeDocValue<T>(
 }
 
 export function shareImmutableDocRef(
-  doc: DocumentValue | undefined
-): DocumentValue | undefined {
+  doc: DocumentJSON | undefined
+): DocumentJSON | undefined {
   if (!doc) return undefined;
   return deeplyFrozen.has(doc) ? doc : deepFreezeDocValue(cloneValue(doc));
 }

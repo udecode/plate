@@ -28,15 +28,19 @@ Use `renderStatic` to supply HTML for static rendering.
 
 ### DOM spec
 
-Return a `DOMElementSpecHint` (`tag`, `className`, `attrs`, `style`, `void`) from
+Return a `DOMSpec` (`tag`, `attrs`, `style`, `children`) from
 `spec` so the DOM reconciler renders blocks with zero React portals:
 
 ```ts title="components/editor/styled-paragraph.ts" showLineNumbers
-import { ParagraphPlugin } from 'platejs';
-import { nodeView } from 'platejs/react';
+import {
+  ParagraphPlugin,
+  domElementSpecFacet,
+  draw,
+  provide,
+} from 'platejs';
 
-export const StyledParagraphView = nodeView({
-  spec: () => ({ className: 'my-1 leading-7', tag: 'p' }),
+export const StyledParagraphView = provide(domElementSpecFacet, {
+  renderer: () => draw({ className: 'my-1 leading-7', tag: 'p' }),
   type: ParagraphPlugin.key,
 });
 ```
@@ -54,13 +58,13 @@ import {
   type EditorElementProps,
   EditorElement,
   nodeView,
-  useElementSelected,
+  useSelected,
 } from 'platejs/react';
 
 type ChartElementNode = ElementNode & { title?: string };
 
 function ChartElement(props: EditorElementProps<ChartElementNode>) {
-  const selected = useElementSelected({ mode: 'object' });
+  const selected = useSelected() === 'node';
   const title =
     typeof props.element.title === 'string' ? props.element.title : 'Chart';
 
@@ -111,13 +115,12 @@ Element components render block, inline, and void element nodes.
 ```tsx title="components/editor/blockquote.tsx" showLineNumbers
 'use client';
 
-import type { BlockquotePlugin } from 'platejs/react';
 import { type EditorElementProps, EditorElement } from 'platejs/react';
 
 export function BlockquoteElement({
   children,
   ...props
-}: EditorElementProps<typeof BlockquotePlugin>) {
+}: EditorElementProps) {
   return (
     <EditorElement
       as="blockquote"
@@ -140,8 +143,8 @@ Leaf components render marked and decorated text ranges.
 ```tsx title="components/editor/code.tsx" showLineNumbers
 'use client';
 
-import type { CodePlugin } from 'platejs/react';
-import { type EditorLeafProps, EditorLeaf } from 'platejs/react';
+import type { CodePlugin } from 'platejs';
+import { type EditorLeafProps, EditorLeaf } from 'platejs/static';
 
 export function CodeLeaf({
   children,
@@ -172,7 +175,7 @@ descriptor's single terminal `.configure()` call.
 Use `.configure({ component })` to attach a React component to a plugin.
 
 ```tsx title="components/editor/plugins.tsx" showLineNumbers
-import { BlockquotePlugin, CodePlugin } from 'platejs/react';
+import { BlockquotePlugin, CodePlugin } from 'platejs';
 
 import { BlockquoteElement } from '@/components/editor/blockquote';
 import { CodeLeaf } from '@/components/editor/code';
@@ -190,7 +193,7 @@ put every override in that same terminal `.configure()` call.
 
 ```tsx title="components/editor/plugins.tsx" showLineNumbers
 import { CodeRules, keymap } from 'platejs';
-import { CodePlugin } from 'platejs/react';
+import { CodePlugin } from 'platejs';
 
 import { CodeLeaf } from '@/components/editor/code';
 
@@ -209,12 +212,25 @@ Bind an HTML tag directly when the default `EditorElement` or `EditorLeaf`
 behavior is enough.
 
 ```ts title="quote-plugin.ts" showLineNumbers
-import { schema, componentFacet, provide, schemaContribution } from 'platejs';
-import { definePlugin } from 'platejs/react';
+import {
+  componentFacet,
+  definePlugin,
+  provide,
+  schemaContribution,
+} from 'platejs';
 
-export const QuotePlugin = definePlugin({ key: 'quote', build() { return [schemaContribution({
-    element: { content: schema.content.text({ default: 'text', min: 1 }) },
-  }, 'quote'), provide(componentFacet, { component: 'blockquote', pluginKey: 'quote', type: 'quote' })]; } });
+export const QuotePlugin = definePlugin({
+  key: 'quote',
+  build: () => [
+    schemaContribution(
+      {
+        element: { content: 'text*' },
+      },
+      'quote'
+    ),
+    provide(componentFacet, { component: 'blockquote', type: 'quote' }),
+  ],
+});
 ```
 
 Reach for a custom component once you need classes, nested controls, popovers,
@@ -229,13 +245,12 @@ with `contentEditable={false}` and `data-editor-root-chrome-ignore="true"`.
 ```tsx showLineNumbers
 'use client';
 
-import type { BoardPlugin } from 'platejs/labs/board/react';
 import { type EditorElementProps, EditorElement } from 'platejs/react';
 
 export function BoardElement({
   children,
   ...props
-}: EditorElementProps<typeof BoardPlugin>) {
+}: EditorElementProps) {
   return (
     <EditorElement {...props}>
       <div contentEditable={false} data-editor-root-chrome-ignore="true">
@@ -296,10 +311,10 @@ re-render unrelated UI:
 - Pass `dependsOn` to `useEditorSelector(fn, { dependsOn })` (for example
   `{ dependsOn: ['selection', 'marks'] }` on toolbar buttons; passing `[]`
   throws `TypeError`).
-- Pass `mode` to `useElementSelected({ mode })` (`'intersects' | 'collapsed' | 'node' | 'object' | 'text'`).
+- Pass `mode` to `useNodeSelection({ mode })` (`'intersects' | 'collapsed' | 'node' | 'object' | 'text'`).
 - Read per-editor `initialState` with `usePluginStore`, per-view
-  `initialViewState` with `useViewStore`, and transaction-scoped `defineStateField`
-  values with `useStateFieldValue`.
+  `initialViewState` with `useViewStore`, and transaction-scoped `pluginStoreFacet`
+  values with `usePluginStore`.
 
 See [React Hooks](/docs/api/react-hooks) for every selector and dependency token.
 

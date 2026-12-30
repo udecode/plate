@@ -270,9 +270,8 @@ export function useSurfacePointer(
         'tr[data-editor-node-key], tr[data-node-key]'
       );
       if (rowEl && tableEl.contains(rowEl)) {
-        const key =
-          rowEl.getAttribute('data-editor-node-key') ??
-          rowEl.getAttribute('data-node-key');
+        const key = (rowEl.getAttribute('data-editor-node-key') ??
+          rowEl.getAttribute('data-node-key')) as NodeKey | null;
         if (key) {
           setHoveredRowKey((prev) => (prev === key ? prev : key));
         }
@@ -287,9 +286,8 @@ export function useSurfacePointer(
         for (const candidate of getContentTableRowsDom(tableEl)) {
           const rect = candidate.getBoundingClientRect();
           if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
-            hitKey =
-              candidate.getAttribute('data-editor-node-key') ??
-              candidate.getAttribute('data-node-key');
+            hitKey = (candidate.getAttribute('data-editor-node-key') ??
+              candidate.getAttribute('data-node-key')) as NodeKey | null;
             break;
           }
         }
@@ -348,9 +346,8 @@ export function useSurfacePointer(
   // Seed hoveredRowKey from initialHoveredRowKey or currently :hover row on mount/update
   useIsomorphicLayoutEffect(() => {
     if (initialHoveredRowKey) {
-      setHoveredRowKey((prev) =>
-        prev === initialHoveredRowKey ? prev : initialHoveredRowKey
-      );
+      const nextKey = initialHoveredRowKey as NodeKey;
+      setHoveredRowKey((prev) => (prev === nextKey ? prev : nextKey));
       return;
     }
     if (!tableEl) return;

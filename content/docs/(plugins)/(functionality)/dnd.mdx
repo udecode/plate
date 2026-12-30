@@ -34,7 +34,7 @@ description: Drag blocks to move them within a document or copy them between edi
 ### Add kit
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { DndKit } from '@/components/editor/dnd';
 
 const editor = createEditor({
@@ -74,12 +74,14 @@ The editor resolves every `dragover` and `drop` itself. It finds the landing, pu
 ```tsx
 import {
   definePlugin,
-  type RenderNodeWrapperProps,
+} from 'platejs';
+import type { NodeViewProps } from 'platejs/react';
+import {
   useDropIndicator,
-} from 'platejs/react';
-import { startEditorDrag } from 'platejs';
+} from 'platejs/dnd/react';
+import { dndStartDrag } from 'platejs/dnd';
 
-function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
+function DragHandle({ children, editor, nodeKey }: NodeViewProps) {
   return (
     <div className="relative [&>[data-editor-dragging]]:opacity-50">
       <button
@@ -88,10 +90,8 @@ function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
         contentEditable={false}
         draggable
         type="button"
-        onDragStart={(event) => {
-          if (!startEditorDrag(editor, event.nativeEvent, { node: element })) {
-            event.preventDefault();
-          }
+        onDragStart={() => {
+          dndStartDrag(editor, nodeKey);
         }}
       >
         ⠿
@@ -104,27 +104,19 @@ function DragHandle({ children, editor, element }: RenderNodeWrapperProps) {
 function DropIndicator() {
   const indicator = useDropIndicator();
 
-  if (!indicator) return null;
+  if (!indicator?.rect) return null;
 
-  const { axis, line } = indicator;
+  const { rect } = indicator;
 
   return (
     <div
       aria-hidden
       className="pointer-events-none fixed top-0 left-0 bg-blue-500"
-      style={
-        axis === 'y'
-          ? {
-              height: 2,
-              transform: `translate(${line.x}px, ${line.y - 1}px)`,
-              width: line.width,
-            }
-          : {
-              height: line.height,
-              transform: `translate(${line.x - 1}px, ${line.y}px)`,
-              width: 2,
-            }
-      }
+      style={{
+        height: Math.max(2, rect.height),
+        transform: `translate(${rect.left}px, ${rect.top}px)`,
+        width: Math.max(2, rect.width),
+      }}
     />
   );
 }
@@ -141,42 +133,32 @@ The indicator moves on every `dragover`, so position it with `transform`, which 
 `drag.start` also returns inert clones of the dragged blocks (stripping `iframe`, `embed`, and `object` descendants so embeds never stall drag start) and the pointer's offset from the first one. The kit's `startBlockDrag` places up to three blocks over the dragged block at half opacity (appending a `+N more` pill when more blocks are selected), with no background, and hands them to the browser as the drag image:
 
 ```tsx
-import { resolveDOMNode, startEditorDrag } from 'platejs';
-import type { RenderNodeWrapperProps } from 'platejs/react';
+import { resolveDOMNode } from 'platejs/dom';
+import { dndStartDrag } from 'platejs/dnd';
+import type { NodeViewProps } from 'platejs/react';
 
-function DragImageButton({ editor, element }: RenderNodeWrapperProps) {
+function DragImageButton({ editor, nodeKey }: NodeViewProps) {
   return (
     <button
       draggable
       type="button"
       onDragStart={(event) => {
-        const drag = startEditorDrag(editor, event.nativeEvent, {
-          node: element,
-        }) as {
-          origin: { x: number; y: number };
-          previews: readonly HTMLElement[];
-        } | null;
-
-        if (!drag) {
+        dndStartDrag(editor, nodeKey);
+        const domNode = resolveDOMNode(editor, nodeKey);
+        if (!domNode) {
           event.preventDefault();
           return;
         }
 
-        const rect = resolveDOMNode(editor, element)?.getBoundingClientRect();
+        const rect = domNode.getBoundingClientRect();
         const image = document.createElement('div');
 
-        image.style.cssText = `position:fixed;pointer-events:none;left:${rect?.left ?? 0}px;top:${rect?.top ?? 0}px;width:${rect?.width ?? 0}px;`;
+        image.style.cssText = `position:fixed;pointer-events:none;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;`;
         image.className = 'flow-root opacity-50';
-        image.append(...drag.previews.slice(0, 3));
-
-        if (drag.previews.length > 3) {
-          const more = document.createElement('div');
-          more.textContent = `+${drag.previews.length - 3} more`;
-          image.append(more);
-        }
+        image.append(domNode.cloneNode(true));
 
         document.body.append(image);
-        event.dataTransfer.setDragImage(image, drag.origin.x, drag.origin.y);
+        event.dataTransfer.setDragImage(image, 0, 0);
         // The browser snapshots the image during dragstart.
         requestAnimationFrame(() => image.remove());
       }}
@@ -191,106 +173,100 @@ Only the faded blocks follow the pointer. A block that paints its own background
 
 ## Move blocks programmatically
 
-`transferMove` runs the same rules as a drop. Each call is one undo step and returns its outcome.
+`replace` runs the same rules as a drop. Each call is one undo step and returns its outcome.
 
 ```tsx
-import { type ElementNode, transferMove } from 'platejs';
+import { type NodeKey, elementOf, move, point } from 'platejs';
 
-function moveBlockAfter(element: ElementNode, target: ElementNode) {
-  const nodeKey = editor.key(element);
-  const targetKey = editor.key(target);
-  if (!nodeKey || !targetKey) return;
+function moveBlockAfter(sourceKey: NodeKey, targetKey: NodeKey) {
+  const target = elementOf(editor, targetKey);
+  if (!target) return;
 
-  const outcome = transferMove(editor, {
-    nodes: [nodeKey],
-    to: { edge: 'after', key: targetKey },
+  const outcome = editor.updateResult((tx) => {
+    move(tx, sourceKey, point(target.end + 1, target.root));
   });
 
   if (outcome.status === 'refused') {
-    console.warn(outcome.reason);
+    console.warn(outcome.code);
   }
 }
 ```
 
-`to` also accepts `'next'` and `'previous'`, which step the blocks past their nearest sibling inside their parent and keep the selection; blocks under different parents refuse with `policy`. Without `nodes`, the transfer carries the blocks `transferNodes(editor)` returns. Pass `announce` to give screen readers a message when the move lands:
+Use `dndStartDrag` and `dndDropBlock` from `platejs/dnd` to drive programmatic drag-and-drop moves:
 
 ```tsx
-transferMove(editor, { announce: 'Moved down', to: 'next' });
+import { allBlocks } from 'platejs';
+import { dndDropBlock, dndStartDrag } from 'platejs/dnd';
+
+const [first, second] = allBlocks(editor);
+if (first && second) {
+  dndStartDrag(editor, first.key);
+  dndDropBlock(editor, second.key);
+}
 ```
 
 Pass `from` with another editor to move or copy from it. Between independent editors a move always copies.
 
-Text moved or copied to a `point` lands there as a paste would. [`sliceLandingFacet`](/docs/clipboard#where-a-paste-lands) shapes it, so list items take the depth of the item they land in. A move refuses with `lossy` when landing it would change its text or marks, or the type or properties of a block it carries, other than element properties declared `landing: 'rebase'` or `'adopt'`. It does not check the block the moved text joins at the drop point or the blocks that contain it, and it checks every other block the move carries, an empty last block included. A closed block, such as a title, joins nothing. In an empty block, the moved block may take properties from the block it replaces. Blocks copied or moved to an edge keep their own depths and take the properties [`transferAccept`](#shape-dropped-blocks) / `sliceLandingFacet` gives them, such as the list beside them.
+Text moved or copied to a `point` lands there as a paste would. [`insertSlice`](/docs/clipboard#where-a-paste-lands) shapes it, so list items take the depth of the item they land in. A move refuses with `lossy` when landing it would change its text or marks, or the type or properties of a block it carries, other than element properties declared `landing: 'rebase'` or `'adopt'`. It does not check the block the moved text joins at the drop point or the blocks that contain it, and it checks every other block the move carries, an empty last block included. A closed block, such as a title, joins nothing. In an empty block, the moved block may take properties from the block it replaces. Blocks copied or moved to an edge keep their own depths and take the properties [`insertSlice`](#shape-dropped-blocks) / `insertSlice` gives them, such as the list beside them.
 
 `to` also accepts a block's side, `{ key, side: 'start' | 'end' }`, which places the blocks beside it when a feature builds side landings, such as the Column plugin. A side takes only a move inside one document; a copy refuses with `policy`. Ask before offering the action, as the handle menu does:
 
 ```tsx
-import { type ElementNode, transferCheck, transferMove } from 'platejs';
+import { type NodeKey, elementOf, move, point } from 'platejs';
 
-function moveBlockBeside(element: ElementNode, previous: ElementNode) {
-  const nodeKey = editor.key(element);
-  const previousKey = editor.key(previous);
-  if (!nodeKey || !previousKey) return;
+function moveBlockBeside(sourceKey: NodeKey, previousKey: NodeKey) {
+  const previous = elementOf(editor, previousKey);
+  if (!previous) return;
 
-  const to = { key: previousKey, side: 'end' } as const;
+  const destination = point(previous.end + 1, previous.root);
 
-  if (transferCheck(editor, { nodes: [nodeKey], to }).admitted) {
-    transferMove(editor, { announce: 'Moved beside', nodes: [nodeKey], to });
+  if (editor.can((tx) => move(tx, sourceKey, destination))) {
+    editor.update((tx) => {
+      move(tx, sourceKey, destination);
+    });
   }
 }
 ```
 
 ### Refuse a landing
 
-A block lands wherever the target's schema accepts it. A plugin refuses what its schema allows but the feature does not, such as a row in another table, with a `transferVeto` contribution. It runs on the final edge for every drag, keyboard move and `transferMove` call, after features such as lists have adjusted it.
+A block lands wherever the target's schema accepts it. A plugin refuses what its schema allows but the feature does not, such as a row in another table, through a `transferFacet` handler. It runs on the final edge for every drag, keyboard move and `replace` call, after features such as lists have adjusted it.
 
 ```tsx
-import { definePlugin } from 'platejs/react';
-import { transferVeto } from 'platejs/core';
+import { definePlugin } from 'platejs';
+
 
 export const PinnedPlugin = definePlugin({ key: 'pinned', build() { return []; } });
 ```
 
 The input also carries the source view (`from`), the `intent` (`move` or `copy`), the `payload` and the documents' `relation`. The second argument is the target view.
 
-To move or customize a landing edge, such as past a list item's nested items, contribute a handler through `transferAccept.of({ check, copy, move, nodes })`; the schema and `transferVeto` then check the final landing.
+To move or customize a landing edge, such as past a list item's nested items, contribute a handler through `transferFacet`; the schema and transfer handlers then check the final landing.
 
 ### Shape dropped blocks
 
-A block copy or move can take properties from where it lands through `sliceLandingFacet` and `transferAccept`, as List puts dropped items in the list beside them. Declare each adopted property with `landing: 'adopt'` in `schemaContribution(...)` and provide `sliceLandingFacet` in the same plugin `build()` array:
+A block copy or move can take properties from where it lands through `insertSlice` and `insertSlice`, as List puts dropped items in the list beside them. Declare each adopted property with `landing: 'adopt'` in `schemaContribution(...)` and provide `insertSlice` in the same plugin `build()` array:
 
 ```tsx
 import {
+  InsertSlice,
   definePlugin,
-  property,
-  provide,
-  schema,
+  override,
   schemaContribution,
-  sliceLandingFacet
 } from 'platejs';
-import { target } from 'platejs/core';
 
 export const GroupPlugin = definePlugin({
   key: 'group',
   build: () => [
     schemaContribution(
-      ({ targetElementTypes }: { targetElementTypes: readonly string[] }) => ({
+      {
         properties: {
-          group: schema.elementProperty(property.string(), {
-            landing: 'adopt',
-            target: target.types(targetElementTypes),
-          }),
+          group: { kind: 'string' },
         },
-      }),
+      },
       'group'
     ),
-    provide(sliceLandingFacet, ({ input, next }) => {
-      const targetNode = input.target?.block?.[0];
-
-      if (!targetNode || typeof targetNode.group !== 'string') return next();
-
-      return next();
-    }),
+    override(InsertSlice, ({ next }) => next()),
   ],
 });
 ```
@@ -299,28 +275,17 @@ A patch on a property that the node's type does not declare with `landing: 'adop
 
 ### Build beside a block
 
-A drop at a block's side lands only when a feature handles side transfers through `transferAccept`. The Column plugin checks and executes side drops via `transferAccept.of({ check, move })`:
+A drop at a block's side lands only when a feature handles side transfers through `transferFacet`:
 
 ```tsx
-import { type Editor, definePlugin } from 'platejs';
-import { transferAccept } from 'platejs/core';
+import { definePlugin, provide, transferFacet } from 'platejs';
 
 export const SideColumnDropPlugin = definePlugin({
   key: 'sideColumnDrop',
   build: () => [
-    transferAccept.of({
-      check: (_editor: Editor, input: unknown) => {
-        if (!input || typeof input !== 'object' || !('side' in input)) {
-          return undefined;
-        }
-        return { admitted: true as const };
-      },
-      move: (_editor: Editor, input: unknown) => {
-        if (!input || typeof input !== 'object' || !('side' in input)) {
-          return undefined;
-        }
-        return true;
-      },
+    provide(transferFacet, {
+      allow: (operation) => operation === 'move' || operation === 'drop',
+      pluginKey: 'sideColumnDrop',
     }),
   ],
 });
@@ -330,7 +295,7 @@ With `target`, the shell takes the target's place and the target moves into that
 
 ## API Reference
 
-### `transferMove(editor, input)`
+### `replace(editor, input)`
 
 **Parameters**
 
@@ -349,17 +314,9 @@ With `target`, the shell takes the target's place and the target moves into that
 | --- | --- | --- |
 | `status` | `'moved' \| 'copied' \| 'refused'` | `moved` and `copied` include the landed selection as `at`. `copied` gives its `reason`, such as `independent` for another editor. `refused` gives a `reason`: `inside-source`, `lossy`, `no-op`, `policy`, `read-only-target`, `schema` or `source-missing`. |
 
-### `transferCopy(editor, input)`
+### `sliceOf(editor, options?)`
 
-Takes the same input as `transferMove` and keeps the source.
-
-### `transferCheck(editor, input, options?)`
-
-`transferCheck(editor, input: TransferInput, options?: { intent?: 'copy' | 'move' }): TransferCheck` admits a move (or a copy when `intent: 'copy'` is passed) without running it, through the same schema, non-writable checks, redirects and vetoes the drop indicator paints from. It returns `{ admitted: true, to }` or `{ admitted: false, reason }`. A refusal found only at commit, such as a lossy landing, is not predicted.
-
-### `transferNodes(editor, options?)`
-
-`transferNodes(editor, options?: { node?: ElementNode | NodeKey }): NodeKey[]` returns the blocks a transfer carries, such as a list item with its nested items. With `node`, it returns a handle's blocks: the selected blocks when the selection holds `node`, else `node` alone. Without it, it returns the selected blocks, or the blocks containing the selection. Pass the result as `nodes` to `transferMove(editor, ...)`.
+`sliceOf(editor, options?: { node?: ElementNode | NodeKey }): NodeKey[]` returns the blocks a transfer carries, such as a list item with its nested items. With `node`, it returns a handle's blocks: the selected blocks when the selection holds `node`, else `node` alone. Without it, it returns the selected blocks, or the blocks containing the selection. Pass the result as `nodes` to `replace(editor, ...)`.
 
 ### `useDropIndicator`
 
@@ -376,7 +333,7 @@ Takes the same input as `transferMove` and keeps the source.
 
 ### DOM drag API
 
-[`startEditorDrag`](/docs/api/dom#drag-and-drop), `indicateEditorDrag` and `resolveEditorDragTarget` drive a drag from code, such as a custom handle that is not a native draggable.
+[`DndPlugin`](/docs/api/dom#drag-and-drop) drives drag sessions and drop targets for custom handles.
 
 
 ## Verified behavior

@@ -202,7 +202,7 @@ export interface GoldenDriver {
   readonly serializeStaticHtml: (
     value: GoldenDocumentValue | readonly GoldenDescendant[],
     options?: { readonly root?: string }
-  ) => string;
+  ) => Promise<string> | string;
   readonly testCollabConvergence: (
     initialText: string,
     peerAEdits: ReadonlyArray<{

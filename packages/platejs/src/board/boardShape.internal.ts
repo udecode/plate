@@ -1,22 +1,22 @@
 import {
   componentFacet,
-  type ContentSlice,
-  type Descendant,
+  definePlugin,
   type Editor,
   type ElementNode,
   htmlRule,
   isElementNode,
+  type Json,
+  type NodeJSON,
   type NodeKey,
   type Plugin,
   type PluginHandle,
   provide,
   type Reader,
-  rootGet,
   schemaContribution,
+  type Slice,
   type Transaction,
 } from '../core';
 import { nanoid } from '../core/nanoid';
-import { defineBuiltinPlugin } from '../core/plugin';
 import { BoardFramePlugin } from './BaseBoardFramePlugin';
 import {
   boardFramesIn,
@@ -28,6 +28,7 @@ import {
   appendBoardMember,
   BOARD_GEO_TYPE,
   BOARD_TEXT_TYPE,
+  boardRootChildren,
   boardShapesRootOf,
   type BoardSize,
   createBoardNode,
@@ -65,7 +66,7 @@ export const boardShapesOf = (
 };
 
 export type BoardShapeInsertProps<TOwn = Record<string, unknown>> = Readonly<{
-  children?: readonly Descendant[];
+  children?: readonly NodeJSON[];
   frame?: string;
   height?: number;
   width?: number;
@@ -96,7 +97,7 @@ const insertShapeInTx = (
   if (!root) return undefined;
 
   const frameType = readInstalledBoardNodeType(editor, BoardFramePlugin.key);
-  const shapes = rootGet(tx, root) ?? [];
+  const shapes = boardRootChildren(tx, root);
   const place = placeAmong(
     boardFramesIn(shapes, frameType).values(),
     { place: { x, y }, size: { height, width } },
@@ -109,7 +110,7 @@ const insertShapeInTx = (
 
   const shapeId = nanoid();
   const shape = createBoardNode(
-    tx.schema,
+    tx.state,
     type,
     {
       ...defaults,
@@ -149,14 +150,14 @@ export const runBoardShapeInsert = (
 
 export const boardSliceMembers = (editor: Editor) => {
   const memberTypeSet = new Set(getBoardMemberTypes(editor));
-  const isShape = (node: Descendant | undefined): node is ElementNode =>
+  const isShape = (node: NodeJSON | undefined): node is ElementNode =>
     !!node && isElementNode(node) && memberTypeSet.has(node.type);
-  const shapesOf = (slice: ContentSlice): ElementNode[] | null =>
+  const shapesOf = (slice: Slice): ElementNode[] | null =>
     slice.openStart === 0 &&
     slice.openEnd === 0 &&
-    slice.content.length > 0 &&
-    slice.content.every(isShape)
-      ? [...slice.content]
+    slice.value.children.length > 0 &&
+    slice.value.children.every(isShape)
+      ? [...slice.value.children]
       : null;
 
   return { isShape, shapesOf };
@@ -174,7 +175,7 @@ const BOARD_SHAPE_META = new WeakMap<
 /** Inserts a shape defined with `defineBoardShape` onto `options.board` in `target`. */
 export const boardShapeInsert = (
   target: Editor | Transaction,
-  shape: PluginHandle<any>,
+  shape: PluginHandle,
   props: BoardShapeInsertProps,
   options: Readonly<{ board: NodeKey | string }>
 ): string | undefined => {
@@ -226,7 +227,7 @@ export function defineBoardShape<
     ...boardStyleProperties(styles as Partial<BoardStyles>),
   };
 
-  const defaults: Record<string, unknown> = {};
+  const defaults: Record<string, Json> = {};
   for (const key of BOARD_STYLE_KEYS) {
     if (key in styles) {
       const value = (styles as Partial<BoardStyles>)[key];
@@ -240,7 +241,7 @@ export function defineBoardShape<
       'default' in desc &&
       desc.default !== undefined
     ) {
-      defaults[k] = desc.default;
+      defaults[k] = desc.default as Json;
     }
   }
 
@@ -253,7 +254,7 @@ export function defineBoardShape<
           ? createBoardGeoHtmlCodec()
           : undefined;
 
-  const plugin = defineBuiltinPlugin<{
+  const plugin = definePlugin<{
     readonly component?: unknown;
     readonly targetPlugins?: ReadonlyArray<string | { readonly key: string }>;
     readonly [key: string]: unknown;
@@ -262,17 +263,14 @@ export function defineBoardShape<
       const allowedTypes = options.targetPlugins?.map((target) =>
         typeof target === 'string' ? target : target.key
       ) ?? ['paragraph', 'heading'];
+      const content =
+        allowedTypes.length > 0 ? `(${allowedTypes.join('|')})+` : 'paragraph+';
       const items: Plugin[] = [
         schemaContribution(
           {
             element: {
-              content: {
-                allowed: {
-                  kind: 'types',
-                  types: allowedTypes,
-                },
-              },
-              object: true,
+              content,
+              defaults,
               properties: own,
               type: name,
             },
@@ -285,7 +283,6 @@ export function defineBoardShape<
         items.push(
           provide(componentFacet, {
             component: options.component,
-            pluginKey: name,
             type: name,
           })
         );

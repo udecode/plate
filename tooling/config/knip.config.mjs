@@ -13,11 +13,11 @@ const PLATFORM_SOURCE_MAP = JSON.parse(
   readFileSync(resolve(scriptsDir, 'platform-source-map.json'), 'utf-8')
 );
 
-// Frozen Wave 0C/0D cross-lane contract and kernel modules consumed by Wave 1 lanes.
-const wave0dContractEntries = [
-  'src/dom/contracts.ts!',
-  'src/features/table/contracts.ts!',
-  'src/react/contracts.ts!',
+// Frozen Wave 1 kernel contract barrels consumed by tooling/gauntlet/kernel/**.
+const kernelContractEntries = [
+  'src/kernel/log/index.ts!',
+  'src/kernel/model/index.ts!',
+  'src/kernel/view/index.ts!',
 ];
 
 const plateSourceEntries = [
@@ -25,7 +25,7 @@ const plateSourceEntries = [
     ...Object.values({ ...PLATFORM_SOURCE_MAP, ...SUBPATH_SOURCE_MAP }).map(
       (rel) => `src/${rel}!`
     ),
-    ...wave0dContractEntries,
+    ...kernelContractEntries,
   ]),
 ].sort();
 
@@ -48,7 +48,6 @@ export default {
     'benchmarks/*',
     'business',
     'packages/cli',
-    'packages/playwright',
     'private-apps/*',
   ],
   workspaces: {

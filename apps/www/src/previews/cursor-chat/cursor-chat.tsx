@@ -2,12 +2,10 @@
 
 import { cn } from 'cn';
 import { FileTextIcon, Grid2X2Icon, MessageSquareText } from 'lucide-react';
+import { select } from 'platejs';
 import { createEditor, EditorRoot } from 'platejs/react';
-import {
-  createSyncServer,
-  loopbackTransport,
-  memoryStorage,
-} from 'platejs/sync/server';
+import { loopbackTransport, memoryStore } from 'platejs/sync';
+import { createSyncServer } from 'platejs/sync/server';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -27,7 +25,6 @@ import { CursorChatScriptContext } from './use-cursor-chat';
 
 const TITLE = 'Launch Day · API v2.4';
 const ROOM = 'cursor-chat-demo';
-const SCHEMA = { id: ROOM, version: 2 } as const;
 const PLUGINS = [...BasicNodesKit, ...ListKit];
 const VALUE = `# ${TITLE}
 All edge traffic moved to the v2.4 gateway at 09:00 UTC, and p99 dropped from 42ms to **18ms**.
@@ -93,32 +90,28 @@ const createPeerEditors = () => {
       actor: token ?? 'anon',
       decide: false,
     }),
-    editor: () =>
-      createEditor({
-        id: `${ROOM}-owner`,
-        initialValue: structuredClone(VALUE),
-        plugins: PLUGINS,
-        schema: SCHEMA,
-      }),
-    storage: memoryStorage(),
+    plugins: PLUGINS,
+    store: () => memoryStore(),
+    value: () => ({ children: structuredClone(VALUE) }),
   });
-  return PEERS.map(({ caret, id }) =>
-    createEditor({
+  return PEERS.map(({ caret, id }) => {
+    const ed = createEditor({
       id: `${ROOM}-${id}`,
-      initialSelection: { anchor: caret, focus: caret },
       initialValue: structuredClone(VALUE),
       plugins: [
         ...PLUGINS,
         CollaborationPlugin.create({
           room: ROOM,
-          transport: loopbackTransport(server, { room: ROOM, token: id }),
+          transport: loopbackTransport(server, { token: id }),
         }),
         ...CursorChatKit,
       ],
-      schema: SCHEMA,
       userId: id,
-    })
-  );
+    });
+    const pt = ed.doc.point(caret.path, caret.offset);
+    if (pt) ed.update((tx) => select(tx, pt), { save: false });
+    return ed;
+  });
 };
 
 export function CursorChatDemo(): React.ReactNode {

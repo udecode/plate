@@ -6,16 +6,8 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
-import {
-  type Editor,
-  EditorRoot,
-  type RenderUnknownElementRenderer,
-  useEditor,
-} from '../../react/primitives';
-import {
-  type CreateEditorOptions,
-  useCreateEditor,
-} from '../../subpaths/editor/react';
+import { type Editor, type EditorOptions, hasEdits } from '../../core';
+import { EditorRoot, useCreateEditor, useEditor } from '../../react';
 import {
   type DocumentHistoryEffectHandler,
   hasUnsavedDocumentChanges,
@@ -68,11 +60,10 @@ export const useWorkspaceRemoteHydration = <TData,>(
 export function WorkspacePlaceholderPlate({
   children,
   editorId = WORKSPACE_LOADING_EDITOR_ID,
-  unknownWidget,
 }: React.PropsWithChildren<
   Readonly<{
     editorId?: string;
-    unknownWidget?: RenderUnknownElementRenderer;
+    unknownWidget?: unknown;
   }>
 >) {
   const editor = useCreateEditor({
@@ -81,7 +72,7 @@ export function WorkspacePlaceholderPlate({
   });
 
   return (
-    <EditorRoot editor={editor} readOnly unknownWidget={unknownWidget}>
+    <EditorRoot editor={editor} readOnly>
       {children}
     </EditorRoot>
   );
@@ -95,18 +86,17 @@ export function WorkspaceReadOnlyPlate({
   children,
   deps = EMPTY_DEPS,
   editorOptions,
-  unknownWidget,
 }: React.PropsWithChildren<
   Readonly<{
     deps?: readonly unknown[];
-    editorOptions: CreateEditorOptions;
-    unknownWidget?: RenderUnknownElementRenderer;
+    editorOptions: EditorOptions;
+    unknownWidget?: unknown;
   }>
 >) {
   const editor = useCreateEditor(editorOptions, deps);
 
   return (
-    <EditorRoot editor={editor} readOnly unknownWidget={unknownWidget}>
+    <EditorRoot editor={editor} readOnly>
       {children}
     </EditorRoot>
   );
@@ -247,7 +237,7 @@ export type WorkspaceEditorShellProps<
     onEvictSyncToken?: () => void;
     onRegisterEditor?: (editor: Editor) => () => void;
     onScopedDocumentEffect?: (documentId: string) => (() => void) | void;
-    unknownWidget?: RenderUnknownElementRenderer;
+    unknownWidget?: unknown;
     renderWrapper?: (
       args: Readonly<{
         children: ReactNode;
@@ -284,7 +274,6 @@ export function WorkspaceEditorShell<TSnapshot = unknown, TResult = unknown>({
   onEvictSyncToken,
   onRegisterEditor,
   onScopedDocumentEffect,
-  unknownWidget,
   renderWrapper,
   roomEvents,
   setAuthoredIntent,
@@ -326,6 +315,19 @@ export function WorkspaceEditorShell<TSnapshot = unknown, TResult = unknown>({
     onBaselineSync?.(editor);
   }, [editor, onBaselineSync]);
 
+  const onValueChangeRef = useRef(session.onValueChange);
+  useEffect(() => {
+    onValueChangeRef.current = session.onValueChange;
+  }, [session.onValueChange]);
+
+  useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onValueChangeRef.current();
+      }),
+    [editor]
+  );
+
   useUnsavedNavigationGuard(() =>
     hasUnsavedDocumentChanges({
       checks: unsavedChecks,
@@ -335,12 +337,7 @@ export function WorkspaceEditorShell<TSnapshot = unknown, TResult = unknown>({
   );
 
   const editorRoot = (
-    <EditorRoot
-      editor={editor}
-      onValueChange={session.onValueChange}
-      readOnly={session.effectiveReadOnly}
-      unknownWidget={unknownWidget}
-    >
+    <EditorRoot editor={editor} readOnly={session.effectiveReadOnly}>
       {history && (
         <WorkspaceHistoryBridge
           documentId={documentId}

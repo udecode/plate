@@ -3,29 +3,30 @@
 import { cn } from 'cn';
 import { PenLineIcon, ShieldCheckIcon } from 'lucide-react';
 import {
-  blocksInsert,
-  type EditorCanTransaction,
-  childrenGet,
+  allBlocks,
+  blockOf,
+  definePlugin,
   type ElementNode,
+  insertBlocks,
+  isElementNode,
+  type NodeJSON,
   nodeSchema,
-  nodeText,
-  pathNext,
-  pointsStart,
-  property,
-  rangesGet,
-  selectionSet,
+  ParagraphPlugin,
+  point,
+  replace,
+  select,
   TrailingBlockPlugin,
+  type Transaction,
+  valueOf,
 } from 'platejs';
 import {
-  definePlugin,
   EditorElement,
   type EditorElementProps,
   EditorRoot,
+  nodeView,
   openComboboxTrigger,
-  ParagraphPlugin,
   useCreateEditor,
   useEditorSelector,
-  nodeView,
 } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
@@ -36,6 +37,9 @@ import {
   EditorFrame,
 } from '@/registry/components/editor/editor';
 import { SlashPlugin } from '@/registry/components/editor/slash';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 const SIGNATURES = [
   { date: 'Dec 24, 2026', name: 'Maya Lin', role: 'Staff Engineer' },
@@ -68,11 +72,11 @@ const SignaturePlugin = definePlugin({
   build: () => [
     nodeSchema(
       {
-        blockContent: true,
+        group: 'block',
         properties: {
-          date: property.string(),
-          name: property.string(),
-          role: property.string(),
+          date: { kind: 'string' },
+          name: { kind: 'string' },
+          role: { kind: 'string' },
         },
         type: 'signoff_signature',
         void: true,
@@ -87,10 +91,10 @@ const StampPlugin = definePlugin({
   build: () => [
     nodeSchema(
       {
-        blockContent: true,
+        group: 'block',
         properties: {
-          approvedAt: property.string(),
-          team: property.string(),
+          approvedAt: { kind: 'string' },
+          team: { kind: 'string' },
         },
         type: 'signoff_stamp',
         void: true,
@@ -158,17 +162,16 @@ function StampElement(props: EditorElementProps<StampElementNode>) {
   );
 }
 
-function SignOffParagraph(props: EditorElementProps<typeof ParagraphPlugin>) {
+function SignOffParagraph(props: EditorElementProps) {
   const isLast = useEditorSelector(
-    (editor) => childrenGet(editor).at(-1) === props.element,
+    (editor) => valueOf(editor).children.at(-1) === props.element,
     { dependsOn: 'document' }
   );
 
   return (
     <EditorElement
       {...props}
-      attributes={{
-        ...props.attributes,
+      {...{
         'data-placeholder':
           isLast && !nodeText(props.element)
             ? 'Type / to sign or approve'
@@ -192,21 +195,29 @@ const heading = (level: number, text: string): ElementNode => ({
 
 /** Inserts the next unused record as a block and moves the caret below it. */
 const insertNext = (
-  tx: EditorCanTransaction,
+  tx: Transaction,
   type: string,
   records: ReadonlyArray<Readonly<Record<string, string>>>
 ) => {
-  const used = childrenGet(tx).filter((node) => node.type === type).length;
-  const path = blocksInsert(
-    tx,
-    { ...records[used % records.length], children: [{ text: '' }], type },
-    { replaceEmpty: true }
-  );
-  if (!Array.isArray(path)) return false;
-
-  const below = pathNext(path);
-  if (!pointsStart(tx, below)) blocksInsert(tx, paragraph(), { at: below });
-  selectionSet(tx, pointsStart(tx, below));
+  const used = valueOf(tx).children.filter(
+    (node) => isElementNode(node) && node.type === type
+  ).length;
+  const block = blockOf(tx);
+  const nextNode: ElementNode = {
+    ...records[used % records.length],
+    children: [{ text: '' }],
+    type,
+  };
+  if (block && block.start === block.end) {
+    replace(tx, block.at, block.end + 1, block.root, [nextNode, paragraph()]);
+  } else {
+    const at = block
+      ? point(block.end + 1, block.root)
+      : point(tx.state.doc.size());
+    insertBlocks(tx, [nextNode, paragraph()], at);
+  }
+  const trailing = allBlocks(tx).at(-1);
+  if (trailing) select(tx, point(trailing.start, trailing.root));
   return true;
 };
 
@@ -234,20 +245,17 @@ export default function SlashCommandItemsDemo() {
       ParagraphPlugin,
       nodeView({
         component: SignOffParagraph,
-        hydrate: 'eager',
         type: ParagraphPlugin.key,
       }),
       TrailingBlockPlugin,
       SignaturePlugin,
       nodeView({
         component: SignatureElement,
-        hydrate: 'eager',
         type: SignaturePlugin.key,
       }),
       StampPlugin,
       nodeView({
         component: StampElement,
-        hydrate: 'eager',
         type: StampPlugin.key,
       }),
       SlashPlugin.configure({
@@ -279,15 +287,24 @@ export default function SlashCommandItemsDemo() {
 
   const openSignOffMenu = () => {
     editor.update((tx) => {
-      const children = childrenGet(tx);
-      const last = children.at(-1);
+      const blocks = allBlocks(tx);
+      const last = blocks.at(-1);
       // Selecting an unfinished `/query` lets the typed slash replace it.
       const reuse =
-        last?.type === 'paragraph' && /^(?:\/\w*)?$/.test(nodeText(last));
-      const at = [reuse ? children.length - 1 : children.length];
+        last &&
+        last.node.type === 'paragraph' &&
+        /^(?:\/\w*)?$/.test(nodeText(last.node));
 
-      if (!reuse) blocksInsert(tx, paragraph(), { at });
-      selectionSet(tx, rangesGet(tx, at));
+      if (!reuse) {
+        insertBlocks(tx, [paragraph()], point(tx.state.doc.size()));
+      }
+      const target = allBlocks(tx).at(-1);
+      if (target) {
+        select(tx, {
+          anchor: point(target.start, target.root),
+          focus: point(target.end, target.root),
+        });
+      }
     });
     openComboboxTrigger(editor, '/', { leadingSpace: false });
   };

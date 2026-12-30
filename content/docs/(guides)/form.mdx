@@ -23,25 +23,43 @@ Connect `EditorRoot` to `react-hook-form` with `<Controller>` so registration, v
 
 ```tsx showLineNumbers
 import { Controller, useForm } from 'react-hook-form';
-import { type EditorDocumentValue, nodeText } from 'platejs';
+import {
+  type DocumentJSON,
+  type NodeJSON,
+  hasEdits,
+  isElementNode,
+  valueOf,
+} from 'platejs';
 import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
 
 type FormData = {
-  content: EditorDocumentValue;
+  content: DocumentJSON;
 };
 
-const initialDocument: EditorDocumentValue = {
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const initialDocument: DocumentJSON = {
   children: [
     { type: 'paragraph', children: [{ text: 'Hello from react-hook-form!' }] },
   ],
 };
 
 export function RHFEditorForm() {
-  const { control, handleSubmit } = useForm<FormData>({
-    defaultValues: { content: initialDocument },
-  });
+  const { control, handleSubmit } = useForm<FormData>();
 
   const editor = useCreateEditor({ initialValue: initialDocument });
+  const onChangeRef = React.useRef<((value: DocumentJSON) => void) | null>(
+    null
+  );
+
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onChangeRef.current?.(valueOf(editor));
+      }),
+    [editor]
+  );
 
   const onSubmit = (data: FormData) => {
     console.info('Submitted:', data.content);
@@ -51,24 +69,24 @@ export function RHFEditorForm() {
     <form onSubmit={handleSubmit(onSubmit)}>
       <Controller
         control={control}
+        defaultValue={initialDocument}
         name="content"
         rules={{
           validate: (value) =>
             value.children.some((node) => nodeText(node).trim().length > 0) ||
             'Content is required',
         }}
-        render={({ field }) => (
-          <EditorRoot
-            editor={editor}
-            onValueChange={({ value }) => field.onChange(value)}
-          >
-            <PlateView
-              placeholder="Type here..."
-              ref={field.ref}
-              onBlur={field.onBlur}
-            />
-          </EditorRoot>
-        )}
+        render={({ field }) => {
+          onChangeRef.current = field.onChange;
+          return (
+            <EditorRoot editor={editor}>
+              <PlateView
+                placeholder="Type here..."
+                onBlur={field.onBlur}
+              />
+            </EditorRoot>
+          );
+        }}
       />
 
       <button type="submit">Submit</button>
@@ -84,9 +102,9 @@ For large documents or fast typing, debounce `field.onChange` or sync on blur in
 Wrap the `<Controller>` render output in shadcn/ui `Field`, `FieldLabel`, and `FieldError` components for consistent layout and error display:
 
 ```tsx showLineNumbers
-import type * as React from 'react';
+import * as React from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import type { EditorDocumentValue } from 'platejs';
+import { type DocumentJSON, hasEdits, valueOf } from 'platejs';
 import { EditorRoot, PlateView, useCreateEditor } from 'platejs/react';
 import { Label } from '@/components/ui/label';
 
@@ -115,26 +133,35 @@ function FieldError({
 }
 
 type FormValues = {
-  content: EditorDocumentValue;
+  content: DocumentJSON;
+};
+
+const initialContent: DocumentJSON = {
+  children: [
+    {
+      type: 'paragraph',
+      children: [{ text: 'Hello from shadcn/ui Field!' }],
+    },
+  ],
 };
 
 export function EditorForm() {
-  const form = useForm<FormValues>({
-    defaultValues: {
-      content: {
-        children: [
-          {
-            type: 'paragraph',
-            children: [{ text: 'Hello from shadcn/ui Field!' }],
-          },
-        ],
-      },
-    },
-  });
+  const form = useForm<FormValues>();
 
   const editor = useCreateEditor({
-    initialValue: form.getValues('content'),
+    initialValue: initialContent,
   });
+  const onChangeRef = React.useRef<((value: DocumentJSON) => void) | null>(
+    null
+  );
+
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onChangeRef.current?.(valueOf(editor));
+      }),
+    [editor]
+  );
 
   const onSubmit = (data: FormValues) => {
     console.info('Submitted data:', data.content);
@@ -144,24 +171,24 @@ export function EditorForm() {
     <form onSubmit={form.handleSubmit(onSubmit)}>
       <Controller
         control={form.control}
+        defaultValue={initialContent}
         name="content"
-        render={({ field, fieldState }) => (
-          <Field data-invalid={fieldState.invalid}>
-            <FieldLabel>Content</FieldLabel>
-            <EditorRoot
-              editor={editor}
-              onValueChange={({ value }) => field.onChange(value)}
-            >
-              <PlateView
-                aria-invalid={fieldState.invalid}
-                placeholder="Type..."
-                ref={field.ref}
-                onBlur={field.onBlur}
-              />
-            </EditorRoot>
-            <FieldError errors={[fieldState.error]} />
-          </Field>
-        )}
+        render={({ field, fieldState }) => {
+          onChangeRef.current = field.onChange;
+          return (
+            <Field data-invalid={fieldState.invalid}>
+              <FieldLabel>Content</FieldLabel>
+              <EditorRoot editor={editor}>
+                <PlateView
+                  aria-invalid={fieldState.invalid}
+                  placeholder="Type..."
+                  onBlur={field.onBlur}
+                />
+              </EditorRoot>
+              <FieldError errors={[fieldState.error]} />
+            </Field>
+          );
+        }}
       />
 
       <button type="submit">Submit</button>
@@ -172,22 +199,22 @@ export function EditorForm() {
 
 ## Approach 2: sync on blur
 
-When you only need the final document when the user leaves the editor, clicks Save, or submits the form, read `valueGet(editor)` inside `onBlur` instead of updating form state on every keystroke:
+When you only need the final document when the user leaves the editor, clicks Save, or submits the form, read `valueOf(editor)` inside `onBlur` instead of updating form state on every keystroke:
 
 ```tsx
-import { type EditorDocumentValue, valueGet } from 'platejs';
+import { type DocumentJSON, valueOf } from 'platejs';
 import { EditorRoot, PlateView } from 'platejs/react';
 
 export function BlurSyncEditor({
   setValue,
 }: {
-  setValue: (name: 'content', value: EditorDocumentValue) => void;
+  setValue: (name: 'content', value: DocumentJSON) => void;
 }) {
   return (
     <EditorRoot editor={editor}>
       <PlateView
         onBlur={() => {
-          setValue('content', valueGet(editor));
+          setValue('content', valueOf(editor));
         }}
       />
     </EditorRoot>
@@ -199,19 +226,19 @@ Form state stays untouched while the user types and updates when focus leaves th
 
 ## Approach 3: controlled replacement
 
-To replace the editor with an explicit external snapshot (see [Controlled Value](/docs/controlled)), call `editor.update((tx) => valueReplace(tx, ...))` (or `valueReplace(tx, ...)` inside a transaction):
+To replace the editor with an explicit external snapshot (see [Controlled Value](/docs/controlled)), call `editor.update((tx) => rootsReplace(tx, ...))` (or `rootsReplace(tx, ...)` inside a transaction):
 
 ```ts
-import { type EditorDocumentValue, valueReplace } from 'platejs';
+import { type DocumentJSON, rootsReplace } from 'platejs';
 
-export function syncExternalValue(formStateValue: EditorDocumentValue) {
+export function syncExternalValue(formStateValue: DocumentJSON) {
   editor.update((tx) => {
-    valueReplace(tx, formStateValue);
+    rootsReplace(tx, undefined, formStateValue.children);
   });
 }
 ```
 
-A snapshot holds `children`, `roots`, `meta`, `records`, and `selection` (or a `PersistedDocument` envelope). Replacement applies the supplied selection or clears it when omitted, resets local history, removes omitted roots, and resets omitted persisted meta. Pass `{ records: 'replace' }` as the second argument to replace existing keyed records instead of merging them (the default is `'merge'`, which keeps existing records when `records` is omitted).
+A snapshot holds `children`, `roots`, `meta`, `records`, and `selection` (or a `DocumentJSON` envelope). Replacement applies the supplied selection or clears it when omitted, resets local history, removes omitted roots, and resets omitted persisted meta. Pass `{ records: 'replace' }` as the second argument to replace existing keyed records instead of merging them (the default is `'merge'`, which keeps existing records when `records` is omitted).
 
 Do not mirror every `onValueChange` back into `value.replace(...)`; that creates a replacement loop and forces full-document renders.
 
@@ -220,40 +247,35 @@ Do not mirror every `onValueChange` back into `value.replace(...)`; that creates
 Sync changes into the form with `onValueChange`, and replace the editor document from the reset form state when the user clicks Reset:
 
 ```tsx showLineNumbers
+import * as React from 'react';
 import { useForm } from 'react-hook-form';
-import type { EditorDocumentValue } from 'platejs';
+import { type DocumentJSON, hasEdits, rootsReplace, valueOf } from 'platejs';
 import { PlateView, EditorRoot, useCreateEditor } from 'platejs/react';
-import { valueReplace } from 'platejs';
 
 type FormValues = {
-  content: EditorDocumentValue;
+  content: DocumentJSON;
+};
+
+const initialSaveContent: DocumentJSON = {
+  children: [
+    { type: 'paragraph', children: [{ text: 'Initial content...' }] },
+  ],
 };
 
 export function SaveAndResetForm() {
-  const form = useForm<FormValues>({
-    defaultValues: {
-      content: {
-        children: [
-          { type: 'paragraph', children: [{ text: 'Initial content...' }] },
-        ],
-      },
-    },
-  });
+  const form = useForm<FormValues>();
 
   const editor = useCreateEditor({
-    initialValue: form.getValues('content'),
+    initialValue: initialSaveContent,
   });
 
-  const onSubmit = (data: FormValues) => {
-    alert(JSON.stringify(data, null, 2));
+  const onSubmit = () => {
+    alert(JSON.stringify({ content: valueOf(editor) }, null, 2));
   };
 
   return (
     <form onSubmit={form.handleSubmit(onSubmit)}>
-      <EditorRoot
-        editor={editor}
-        onValueChange={({ value }) => form.setValue('content', value)}
-      >
+      <EditorRoot editor={editor}>
         <PlateView />
       </EditorRoot>
 
@@ -263,7 +285,9 @@ export function SaveAndResetForm() {
         type="button"
         onClick={() => {
           form.reset();
-          editor.update((tx) => { valueReplace(tx, form.getValues('content')); });
+          editor.update((tx) => {
+            rootsReplace(tx, undefined, initialSaveContent.children);
+          });
         }}
       >
         Reset
@@ -318,13 +342,18 @@ export function BioTextareaForm() {
 
 ### Create a reusable `EditorField` component
 
-Create an uncontrolled wrapper that reads `initialValue` once and reports each complete `EditorDocumentValue` through `onChange`:
+Create an uncontrolled wrapper that reads `initialValue` once and reports each complete `DocumentJSON` through `onChange`:
 
 ```tsx title="EditorField.tsx" showLineNumbers
 'use client';
 
 import * as React from 'react';
-import type { EditorDocumentValue, Value } from 'platejs';
+import {
+  type DocumentJSON as EditorDocument,
+  type NodeJSON as EditorNode,
+  hasEdits,
+  valueOf,
+} from 'platejs';
 import {
   EditorRoot,
   PlateView,
@@ -333,8 +362,8 @@ import {
 } from 'platejs/react';
 
 export type EditorFieldProps = Omit<PlateViewProps, 'onChange'> & {
-  initialValue?: EditorDocumentValue | Value;
-  onChange?: (value: EditorDocumentValue) => void;
+  initialValue?: EditorDocument | readonly EditorNode[];
+  onChange?: (value: EditorDocument) => void;
   placeholder?: string;
 };
 
@@ -342,7 +371,6 @@ export function EditorField({
   initialValue,
   onChange,
   placeholder = 'Type here...',
-  ref,
   ...props
 }: EditorFieldProps) {
   const editor = useCreateEditor({
@@ -350,12 +378,17 @@ export function EditorField({
       initialValue ?? [{ type: 'paragraph', children: [{ text: '' }] }],
   });
 
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) onChange?.(valueOf(editor));
+      }),
+    [editor, onChange]
+  );
+
   return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={({ value }) => onChange?.(value)}
-    >
-      <PlateView {...props} placeholder={placeholder} ref={ref} />
+    <EditorRoot editor={editor}>
+      <PlateView {...props} placeholder={placeholder} />
     </EditorRoot>
   );
 }
@@ -363,7 +396,7 @@ export function EditorField({
 
 ### Replace `<Textarea>` with `<EditorField>`
 
-Validate the complete `EditorDocumentValue` with Zod and wire `EditorField` into `<Controller>`:
+Validate the complete `DocumentJSON` with Zod and wire `EditorField` into `<Controller>`:
 
 ```tsx title="EditorForm.tsx" showLineNumbers
 'use client';
@@ -371,29 +404,31 @@ Validate the complete `EditorDocumentValue` with Zod and wire `EditorField` into
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { isNodeList, nodeText } from 'platejs';
+import { type DocumentJSON, type NodeJSON, isElementNode } from 'platejs';
 
-const hasDocumentText = (value: unknown): value is EditorDocumentValue =>
+const getNodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(getNodeText).join('') : node.text;
+
+const hasDocumentText = (value: unknown): value is DocumentJSON =>
   typeof value === 'object' &&
   value !== null &&
   'children' in value &&
-  isNodeList(value.children, { deep: true }) &&
-  value.children.some((node) => nodeText(node).trim().length > 0);
+  Array.isArray(value.children) &&
+  value.children.some((node) => getNodeText(node as NodeJSON).trim().length > 0);
 
 const FormSchema = z.object({
-  bio: z.custom<EditorDocumentValue>(hasDocumentText, {
+  bio: z.custom<DocumentJSON>(hasDocumentText, {
     message: 'Bio is required.',
   }),
 });
 
+const initialBio: DocumentJSON = {
+  children: [{ type: 'paragraph', children: [{ text: '' }] }],
+};
+
 export function EditorForm() {
   const form = useForm<z.infer<typeof FormSchema>>({
     resolver: zodResolver(FormSchema),
-    defaultValues: {
-      bio: {
-        children: [{ type: 'paragraph', children: [{ text: '' }] }],
-      },
-    },
   });
 
   function onSubmit(data: z.infer<typeof FormSchema>) {
@@ -404,6 +439,7 @@ export function EditorForm() {
     <form className="space-y-8" onSubmit={form.handleSubmit(onSubmit)}>
       <Controller
         control={form.control}
+        defaultValue={initialBio}
         name="bio"
         render={({ field, fieldState }) => (
           <Field data-invalid={fieldState.invalid}>
@@ -412,7 +448,6 @@ export function EditorForm() {
               aria-invalid={fieldState.invalid}
               initialValue={field.value}
               placeholder="Tell us a bit about yourself..."
-              ref={field.ref}
               onBlur={field.onBlur}
               onChange={field.onChange}
             />
@@ -433,7 +468,7 @@ export function EditorForm() {
 
 </Steps>
 
-`initialValue` is read once when `useCreateEditor` creates the editor. For an explicit external reset, replace the document once with `editor.update((tx) => valueReplace(tx, ...))`.
+`initialValue` is read once when `useCreateEditor` creates the editor. For an explicit external reset, replace the document once with `editor.update((tx) => rootsReplace(tx, ...))`.
 
 ## Best practices
 

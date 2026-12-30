@@ -39,7 +39,7 @@ Copilot 幽灵文本运行在会话级推测通道（`SpeculativeLane`）上，�
 ### 添加套件
 
 ```tsx
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 import { CopilotKit } from '@/components/editor/copilot';
 
 const editor = createEditor({
@@ -83,7 +83,7 @@ npm install platejs entities
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
 import { MarkdownPlugin } from 'platejs/markdown';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
@@ -183,17 +183,17 @@ CopilotPlugin.configure({
 import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
 import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
-import { nodesBlock, hasPlugin } from 'platejs';
+import { type Editor, hasPlugin, blockOf } from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
-    getPrompt: ({ editor }) => {
-      const contextEntry = nodesBlock(editor);
+    getPrompt: ({ editor }: { editor: Editor }) => {
+      const contextEntry = blockOf(editor);
 
       if (!contextEntry) return '';
 
       const result = serializeMarkdown(editor, {
-        document: { children: [contextEntry[0]] },
+        document: { children: [contextEntry.node] },
         lossPolicy: 'allow',
         ...(hasPlugin(editor, AuthoredPlugin)
           ? { projection: 'proposed' as const }
@@ -340,25 +340,31 @@ CopilotPlugin.configure({
 控制何时自动触发补全：
 
 ```tsx
-import { ParagraphPlugin, nodesBlock, selectionIsAtBlockEnd, selectionIsCollapsed, textString, pluginElementType } from 'platejs';
+import {
+  ParagraphPlugin,
+  blockOf,
+  isCollapsed,
+  textOf,
+  pluginElementType,
+} from 'platejs';
 
 CopilotPlugin.configure({
   initialState: {
     triggerQuery: ({ editor }) => {
-      const block = nodesBlock(editor);
+      const block = blockOf(editor);
       if (!block || block[0].type !== pluginElementType(editor, ParagraphPlugin)) return false;
 
       return (
-        selectionIsCollapsed(editor) &&
-        selectionIsAtBlockEnd(editor)
+        Boolean(rangeOf(selectionOf(editor))) &&
+        isCollapsed(rangeOf(selectionOf(editor))!)
       );
     },
     autoTriggerQuery: ({ editor }) => {
-      const block = nodesBlock(editor);
+      const block = blockOf(editor);
 
       if (!block) return false;
 
-      const text = textString(editor, block[1]);
+      const text = textOf(editor, block[1]);
 
       return /\b(what|how|why|when|where)\s*$/i.test(text);
     },
@@ -389,7 +395,7 @@ export async function POST(req: NextRequest) {
 
 ## 推测通道（Speculative lanes）
 
-`CopilotPlugin` 基于 Plate 的 `SpeculativeLane` API 运行。触发补全时，`CopilotPlugin` 在光标位置打开一个带 `deferDuringComposition: true` 和 `onConflict: 'abort'` 的点锚点通道，将流式解析的行内 Markdown 写入 `hypothesisTail` 而无需调用 `editor.update`，通过 `createSpeculativeDecorationSource` 渲染幽灵文本小部件，并在接受时通过单次可撤销事务提交。通道修订在提升前仅存在于会话中，不会污染撤销历史、持久化文档记录或 CRDT 同步日志。
+`CopilotPlugin` 基于 Plate 的 `SpeculativeLane` API 运行。触发补全时，`CopilotPlugin` 在光标位置打开一个带 `deferDuringComposition: true` 和 `onConflict: 'abort'` 的点锚点通道，将流式解析的行内 Markdown 写入 `hypothesisTail` 而无需调用 `editor.update`，通过 `decorationFacet` 渲染幽灵文本小部件，并在接受时通过单次可撤销事务提交。通道修订在提升前仅存在于会话中，不会污染撤销历史、持久化文档记录或 CRDT 同步日志。
 
 构建自定义行内幽灵文本、将已确认文本（`stablePrefix`）与实时修订尾段（`hypothesisTail`）分离的语音听写，或锚定到点、选区、单块或多块的流式 AI 预览时，可直接使用 `SpeculativeLane`。
 
@@ -397,19 +403,17 @@ export async function POST(req: NextRequest) {
 
 ```tsx title="dictation-lane.ts" showLineNumbers
 import {
-  getSpeculativeLane,
-  getSpeculativeLanes,
   openSpeculativeLane,
-  speculativePromotion,
-  subscribeSpeculativeLanes,
-  type Editor, selectionGet } from 'platejs';
+  type Editor,
+  selectionOf,
+} from 'platejs';
 
 export function startDictation(editor: Editor) {
-  const selection = selectionGet(editor);
+  const selection = selectionOf(editor);
 
   if (!selection) return null;
 
-  const unsubscribe = subscribeSpeculativeLanes(editor, (lanes) => {
+  const unsubscribe = editor.subscribe(() => { const lanes = speculativeLanes(editor);
     void lanes.length;
   });
 
@@ -429,8 +433,8 @@ export function startDictation(editor: Editor) {
     hypothesisTail: 'tomorrow morning',
   });
 
-  const active = getSpeculativeLane(editor, 'voice-dictation');
-  const allLanes = getSpeculativeLanes(editor);
+  const active = speculativeLanes(editor).find((l) => l.id === 'voice-dictation');
+  const allLanes = speculativeLanes(editor);
 
   // 仅提升 stablePrefix，并将通道保留在插入后的边缘位置。
   lane.promote({ scope: 'stable', selection: 'after' });
@@ -444,14 +448,14 @@ export function startDictation(editor: Editor) {
 }
 ```
 
-由 `lane.promote()` 生成的提交带有 `speculativePromotion` 注释，提交监听器可据此区分推测提升与普通输入：
+由 `lane.promote()` 生成的提交带有 推测提交标记 注释，提交监听器可据此区分推测提升与普通输入：
 
 ```tsx
-import { speculativePromotion, type Editor } from 'platejs';
+import { type Editor } from 'platejs';
 
 export function watchPromotions(editor: Editor) {
   return editor.subscribeCommit((commit) => {
-    const promoted = commit.annotation(speculativePromotion);
+    const promoted = commit.tags;
 
     if (promoted) {
       // promoted 类型为 readonly SpeculativePromotionRecord[]（{ laneId, revision, scope }）
@@ -463,20 +467,23 @@ export function watchPromotions(editor: Editor) {
 
 ### 渲染装饰并在 React 中订阅
 
-在插件的 `decorate` 配置中使用 `createSpeculativeDecorationSource`，即可在通道所属节点上按帧合并渲染并自动延迟 IME 组合期间的绘制。在编辑器树之外的 React 组件中，使用 `useSpeculativeLanes` 和 `useSpeculativeLane` 订阅快照：
+在插件的 `decorate` 配置中使用 `decorationFacet`，即可在通道所属节点上按帧合并渲染并自动延迟 IME 组合期间的绘制。在编辑器树之外的 React 组件中，使用 `useSpeculativeLanes` 和 `useSpeculativeLane` 订阅快照：
 
 ```tsx title="speculative-overlay.tsx" showLineNumbers
 import {
-  createSpeculativeDecorationSource,
+  openSpeculativeLane,
   definePlugin,
-  type SpeculativeLaneSnapshot, decorationFacet, provide } from 'platejs';
+  type LaneSnapshot,
+  decorationFacet,
+  provide,
+} from 'platejs';
 import { useSpeculativeLane, useSpeculativeLanes } from 'platejs/react';
 
-const dictationDecoration = createSpeculativeDecorationSource<
+const dictationDecoration = provide(decorationFacet, //
   React.ReactNode,
   string
 >({
-  filter: (lane): lane is SpeculativeLaneSnapshot<string> =>
+  filter: (lane): lane is LaneSnapshot<string> =>
     typeof lane.hypothesisTail === 'string',
   id: 'dictation-preview',
   presentation: 'widget',
@@ -550,7 +557,7 @@ export function DictationStatusBar() {
   <APIItem name="renderGhostText" type="(() => React.ReactNode) | null" optional>
     当块存在建议时，渲染在块子节点之后的行内 React 组件。
   </APIItem>
-  <APIItem name="suggestionNodes" type="readonly Descendant[]">
+  <APIItem name="suggestionNodes" type="readonly NodeJSON[]">
     当前激活幽灵补全的解析后行内节点。
   </APIItem>
   <APIItem name="suggestionText" type="string | null">
@@ -621,8 +628,8 @@ export function DictationStatusBar() {
 | 选项 | 类型 | 说明 |
 | --- | --- | --- |
 | `anchor` | `SpeculativeAnchorInput` | 目标锚点（`kind: 'point' \| 'range' \| 'block' \| 'blocks'`，可选 `root`、`association`，`deletion` 默认 `'drop'`）。 |
-| `stablePrefix` | `string \| readonly Descendant[]` | 流式负载中已确认的前缀部分。 |
-| `hypothesisTail` | `string \| readonly Descendant[]` | 紧随 `stablePrefix` 之后、可高频修订的尾段。 |
+| `stablePrefix` | `string \| readonly NodeJSON[]` | 流式负载中已确认的前缀部分。 |
+| `hypothesisTail` | `string \| readonly NodeJSON[]` | 紧随 `stablePrefix` 之后、可高频修订的尾段。 |
 | `id` | `string` | 可选通道 ID。重复打开同名激活通道会抛出错误。 |
 | `meta` | `TMeta` | 附加在每次快照上的调用方元数据。 |
 | `deferDuringComposition` | `boolean` | 在 IME 组合输入期间暂停装饰刷新。默认 `true`。 |
@@ -633,33 +640,33 @@ export function DictationStatusBar() {
 
 `lane.revise(input, { tx }?)` 可更新 `stablePrefix`、`appendStable`（不可与 `stablePrefix` 同时传入）、`hypothesisTail` 或 `meta`。`lane.promote(options?)` 执行单次原子提交（在仅建议视图下生成作者建议），支持 `scope: 'all' | 'stable'`、`history`（默认 `'isolate'`）、`selection: 'preserve' | 'after' | 'unchanged'`（默认 `'preserve'`）、`target`、`tx` 以及自定义 `apply` / `nextAnchor` 回调。`lane.abort({ tx }?)` 关闭通道且不修改文档。
 
-### `getSpeculativeLane(editor, id)`
+### `speculativeLanes(editor)`
 
-从 `platejs` 导入。返回指定 `id` 的视图投影 `SpeculativeLaneSnapshot`，不存在时返回 `null`。
+从 `platejs` 导入。返回指定 `id` 的视图投影 `LaneSnapshot`，不存在时返回 `null`。
 
-### `getSpeculativeLanes(editor)`
+### `speculativeLanes(editor)`
 
-从 `platejs` 导入。返回 `editor` 上所有可见 `SpeculativeLaneSnapshot` 的只读冻结数组。
+从 `platejs` 导入。返回 `editor` 上所有可见 `LaneSnapshot` 的只读冻结数组。
 
-### `subscribeSpeculativeLanes(editor, listener)`
+### `speculativeLanes(editor)`
 
 从 `platejs` 导入。订阅 `editor` 上推测通道的新增、修订与终态转换，返回取消订阅函数。
 
-### `createSpeculativeDecorationSource(options)`
+### `decorationFacet`
 
-从 `platejs` 导入。创建无头安全的 `DecorationSource`，在通道所属节点上按值缓存渲染并自动延迟 IME 刷新。支持 `id`、`render`、可选 `filter`、`presentation`（默认 `'widget'`；对符合条件的 `range`/`blocks` 通道可设为 `'replace'`，否则自动回退为 `'widget'`）、`as`、`attributes` 以及 `renderEmpty`（默认 `false`）。
+从 `platejs` 导入。创建无头安全的 `decorationFacet`，在通道所属节点上按值缓存渲染并自动延迟 IME 刷新。支持 `id`、`render`、可选 `filter`、`presentation`（默认 `'widget'`；对符合条件的 `range`/`blocks` 通道可设为 `'replace'`，否则自动回退为 `'widget'`）、`as`、`attributes` 以及 `renderEmpty`（默认 `false`）。
 
-### `speculativePromotion`
+### 推测提交标记
 
 从 `platejs` 导入。附加在提升了一个或多个推测通道的提交上的提交注释（`readonly SpeculativePromotionRecord[]`，每项含 `{ laneId, revision, scope }`）。
 
 ### `useSpeculativeLanes(editor?)`
 
-从 `platejs/react` 导入。基于 `useSyncExternalStore` 的 React Hook，返回当前上下文编辑器或指定 `editor` 上的所有可见 `SpeculativeLaneSnapshot`。
+从 `platejs/react` 导入。基于 `useSyncExternalStore` 的 React Hook，返回当前上下文编辑器或指定 `editor` 上的所有可见 `LaneSnapshot`。
 
 ### `useSpeculativeLane(id, editor?)`
 
-从 `platejs/react` 导入。返回当前上下文编辑器或指定 `editor` 上指定 `id` 的 `SpeculativeLaneSnapshot`，不存在时返回 `null`。
+从 `platejs/react` 导入。返回当前上下文编辑器或指定 `editor` 上指定 `id` 的 `LaneSnapshot`，不存在时返回 `null`。
 
 ## Pro 与 Business
 

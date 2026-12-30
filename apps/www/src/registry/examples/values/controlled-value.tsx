@@ -1,4 +1,4 @@
-import type { Value } from 'platejs';
+import type { NodeJSON } from 'platejs';
 
 const heading = (level: number, text: string) => ({
   children: [{ text }],
@@ -14,7 +14,7 @@ const task = (text: string, checked: boolean) => ({
   type: 'paragraph',
 });
 
-export const draftValue: Value = [
+export const draftValue: readonly NodeJSON[] = [
   heading(1, 'v2.5 Release Notes'),
   {
     children: [
@@ -84,7 +84,7 @@ export const draftValue: Value = [
   },
 ];
 
-export const publishedValue: Value = [
+export const publishedValue: readonly NodeJSON[] = [
   heading(1, 'v2.4 Published Release'),
   {
     children: [

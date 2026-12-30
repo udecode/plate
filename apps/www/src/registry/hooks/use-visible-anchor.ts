@@ -1,14 +1,12 @@
 'use client';
 
-import {
-  type ViewportRect,
-  useEditableClip,
-  useEditor,
-  useEditorEditableElement,
-  useIsomorphicLayoutEffect,
-} from 'platejs/react';
+import { getEditableElement } from 'platejs/dom';
+import { type ViewportRect, useEditor } from 'platejs/react';
 import * as React from 'react';
 import { flushSync } from 'react-dom';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 export type VisibleAnchor = {
   readonly contextElement: Element | undefined;
@@ -73,8 +71,6 @@ function cutRectsToBounds(
       right,
       top,
       width: Math.max(0, right - left),
-      x: left,
-      y: top,
     });
   }
 
@@ -103,8 +99,6 @@ function unionRects(rects: readonly ViewportRect[]): ViewportRect | undefined {
     right,
     top,
     width: right - left,
-    x: left,
-    y: top,
   };
 }
 
@@ -117,12 +111,19 @@ function toDOMRectReadOnly(
   const Rect = view?.DOMRectReadOnly ?? globalThis.DOMRectReadOnly;
 
   if (Rect?.fromRect) {
-    return Rect.fromRect(rect);
+    return Rect.fromRect({
+      height: rect.height,
+      width: rect.width,
+      x: rect.left,
+      y: rect.top,
+    });
   }
 
   return {
     ...rect,
-    toJSON: () => ({ ...rect }),
+    x: rect.left,
+    y: rect.top,
+    toJSON: () => ({ ...rect, x: rect.left, y: rect.top }),
   };
 }
 
@@ -161,8 +162,7 @@ export function useVisibleAnchor({
   union?: boolean;
 }) {
   const editor = useEditor();
-  const mountedEditable = useEditorEditableElement(editor);
-  const clip = useEditableClip({ editableRef });
+  const mountedEditable = getEditableElement(editor);
   const [contextVersion, setContextVersion] = React.useState(0);
   const [selfScrolls, setSelfScrolls] = React.useState(false);
   const boundEditableRef = React.useRef<HTMLElement | null | undefined>(
@@ -226,18 +226,75 @@ export function useVisibleAnchor({
 
   const readVisibleBoxes = React.useCallback(
     (boxes: readonly DOMRectReadOnly[]) => {
-      const clipped = clip(boxes);
       const editable = editableRef.current;
 
-      if (!editable?.isConnected) return clipped;
+      if (!editable?.isConnected) return [];
+
+      const ownerDoc = editable.ownerDocument;
+      const win = ownerDoc.defaultView;
+      const viewportWidth =
+        ownerDoc.documentElement?.clientWidth || win?.innerWidth || 0;
+      const viewportHeight =
+        ownerDoc.documentElement?.clientHeight || win?.innerHeight || 0;
+
+      let visible: readonly ViewportRect[] = boxes;
+
+      if (viewportWidth > 0 && viewportHeight > 0) {
+        visible = cutRectsToBounds(visible, {
+          bottom: viewportHeight,
+          height: viewportHeight,
+          left: 0,
+          right: viewportWidth,
+          top: 0,
+          width: viewportWidth,
+          x: 0,
+          y: 0,
+          toJSON: () => ({
+            bottom: viewportHeight,
+            height: viewportHeight,
+            left: 0,
+            right: viewportWidth,
+            top: 0,
+            width: viewportWidth,
+            x: 0,
+            y: 0,
+          }),
+        });
+      }
+
+      if (win) {
+        let ancestor = editable.parentElement;
+        while (ancestor && ancestor !== ownerDoc.documentElement) {
+          const style = win.getComputedStyle(ancestor);
+          const clipsX = /(?:hidden|auto|scroll|clip)/.test(style.overflowX);
+          const clipsY = /(?:hidden|auto|scroll|clip)/.test(style.overflowY);
+          if (clipsX || clipsY) {
+            const rect = ancestor.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              visible = cutRectsToBounds(visible, {
+                bottom: clipsY ? rect.bottom : Number.POSITIVE_INFINITY,
+                height: clipsY ? rect.height : Number.POSITIVE_INFINITY,
+                left: clipsX ? rect.left : Number.NEGATIVE_INFINITY,
+                right: clipsX ? rect.right : Number.POSITIVE_INFINITY,
+                top: clipsY ? rect.top : Number.NEGATIVE_INFINITY,
+                width: clipsX ? rect.width : Number.POSITIVE_INFINITY,
+                x: clipsX ? rect.left : Number.NEGATIVE_INFINITY,
+                y: clipsY ? rect.top : Number.NEGATIVE_INFINITY,
+                toJSON: () => rect.toJSON(),
+              });
+            }
+          }
+          ancestor = ancestor.parentElement;
+        }
+      }
 
       const editableRect = editable.getBoundingClientRect();
 
       if (editableRect.width <= 0 || editableRect.height <= 0) {
-        return clipped;
+        return visible;
       }
 
-      return cutRectsToBounds(clipped, {
+      return cutRectsToBounds(visible, {
         bottom: editableRect.bottom,
         height: editableRect.height,
         left: Number.NEGATIVE_INFINITY,
@@ -249,7 +306,7 @@ export function useVisibleAnchor({
         toJSON: () => editableRect.toJSON(),
       });
     },
-    [clip, editableRef]
+    [editableRef]
   );
 
   const anchor = React.useMemo<VisibleAnchor | null>(() => {
@@ -349,7 +406,29 @@ export function useVisibleAnchor({
 
     const editable = editableRef.current;
 
-    if (!anchor || !editable?.isConnected) return undefined;
+    if (!anchor) return undefined;
+    if (!editable?.isConnected) {
+      if (
+        editable !== null ||
+        typeof document === 'undefined' ||
+        !document.body ||
+        typeof MutationObserver === 'undefined'
+      ) {
+        return undefined;
+      }
+
+      const mountObserver = new MutationObserver(() => {
+        if (editableRef.current?.isConnected) {
+          mountObserver.disconnect();
+          boundEditableRef.current = editableRef.current;
+          triggerRebind();
+        }
+      });
+
+      mountObserver.observe(document.body, { childList: true, subtree: true });
+
+      return () => mountObserver.disconnect();
+    }
 
     const context = anchor.contextElement;
     const onScroll = context === editable ? () => setSelfScrolls(true) : null;

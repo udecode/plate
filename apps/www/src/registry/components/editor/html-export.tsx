@@ -2,7 +2,7 @@
 
 import { DownloadIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import type { InitialValue } from 'platejs';
+import type { EditorOptions } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -176,7 +176,11 @@ export function HtmlIframe({
   );
 }
 
-export function EditorClient({ value }: { value: InitialValue }) {
+export function EditorClient({
+  value,
+}: {
+  value: EditorOptions['initialValue'];
+}) {
   const editor = useCreateEditor({
     plugins: [
       ...EditorKit,
@@ -193,7 +197,11 @@ export function EditorClient({ value }: { value: InitialValue }) {
   );
 }
 
-export const EditorViewClient = ({ value }: { value: InitialValue }) => {
+export const EditorViewClient = ({
+  value,
+}: {
+  value: EditorOptions['initialValue'];
+}) => {
   const editor = useCreateEditor({
     plugins: BaseEditorKit,
     initialValue: value,

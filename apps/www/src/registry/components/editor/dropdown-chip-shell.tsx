@@ -37,9 +37,7 @@ export const DROPDOWN_DOT_CLASSES: Readonly<Record<DropdownChipTone, string>> =
 export const dropdownPillClassName =
   'inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 align-baseline text-xs leading-tight font-medium whitespace-nowrap';
 
-export function DropdownChipStatic(
-  props: EditorElementProps<typeof BaseDropdownChipPlugin>
-) {
+export function DropdownChipStatic(props: EditorElementProps) {
   const chip = resolveDropdownChip(props.element);
   const tone = chip.selected?.tone ?? 'slate';
 
@@ -47,11 +45,8 @@ export function DropdownChipStatic(
     <EditorElement
       {...props}
       as="span"
-      attributes={{
-        ...props.attributes,
-        'data-slot': 'dropdown-chip-static',
-        'data-tone': tone,
-      }}
+      data-slot="dropdown-chip-static"
+      data-tone={tone}
       className="inline-block align-baseline"
     >
       {props.children}

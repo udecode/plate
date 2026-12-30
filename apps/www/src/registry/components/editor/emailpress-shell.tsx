@@ -1,14 +1,7 @@
 'use no memo';
 
-import { provide, slotFacet } from 'platejs';
-import {
-  type BentoCardStyle,
-  isBentoCardStyle,
-  sanitizeCssColor,
-  sanitizeEmailUrl,
-} from 'platejs/labs/emailpress';
+import { sanitizeCssColor, sanitizeEmailUrl } from 'platejs/labs/emailpress';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
-import type * as React from 'react';
 
 import { cn } from '@/lib/utils';
 
@@ -19,82 +12,23 @@ import {
   BasePaywallPlugin,
 } from './emailpress-plugin';
 
-const SURFACE_CLASSES: Record<
-  NonNullable<BentoCardStyle['surface']>,
-  string
-> = {
-  accent:
-    'border-blue-500/40 bg-blue-50/70 text-foreground dark:border-blue-400/40 dark:bg-blue-950/40',
-  dark: 'border-slate-800 bg-slate-900 text-slate-50',
-  default: 'border-border bg-background text-foreground',
-  outline: 'border-border bg-transparent text-foreground',
-  subtle: 'border-border/80 bg-muted/40 text-foreground',
-};
-
-const PADDING_CLASSES: Record<
-  NonNullable<BentoCardStyle['padding']>,
-  string
-> = {
-  lg: 'p-6',
-  md: 'p-4',
-  sm: 'p-3',
-};
-
-const RADIUS_CLASSES: Record<NonNullable<BentoCardStyle['radius']>, string> = {
-  lg: 'rounded-xl',
-  md: 'rounded-lg',
-  none: 'rounded-none',
-};
-
-const BentoCardStaticWrapper = ({ element }: { readonly element: unknown }) => {
-  const raw = (element as Record<string, unknown>).bentoCard;
-  if (!isBentoCardStyle(raw)) return undefined;
-
-  const surface = raw.surface ?? 'default';
-  const padding = raw.padding ?? 'md';
-  const radius = raw.radius ?? 'lg';
-  const accent = sanitizeCssColor(raw.accentColor);
-
-  return function BentoCardStaticChildren({
-    children,
-  }: {
-    readonly children?: React.ReactNode;
-  }) {
-    return (
-      <div
-        className={cn(
-          'h-full border',
-          SURFACE_CLASSES[surface],
-          PADDING_CLASSES[padding],
-          RADIUS_CLASSES[radius]
-        )}
-        data-slot="bento-card"
-        style={accent ? { borderColor: accent } : undefined}
-      >
-        {raw.badge ? (
-          <div className="mb-2">
-            <span
-              className="inline-block rounded-full bg-foreground/10 px-2.5 py-0.5 text-[11px] font-semibold tracking-wider uppercase"
-              style={
-                accent
-                  ? { backgroundColor: accent, color: '#ffffff' }
-                  : undefined
-              }
-            >
-              {raw.badge}
-            </span>
-          </div>
-        ) : null}
-        {children}
-      </div>
-    );
-  };
-};
-
-export function PaywallElementStatic(
-  props: EditorElementProps<typeof BasePaywallPlugin>
-) {
-  const { body, ctaLabel, ctaUrl, heading, minTier } = props.element;
+export function PaywallElementStatic(props: EditorElementProps) {
+  const body =
+    typeof props.element.body === 'string' ? props.element.body : undefined;
+  const ctaLabel =
+    typeof props.element.ctaLabel === 'string'
+      ? props.element.ctaLabel
+      : undefined;
+  const ctaUrl =
+    typeof props.element.ctaUrl === 'string' ? props.element.ctaUrl : undefined;
+  const heading =
+    typeof props.element.heading === 'string'
+      ? props.element.heading
+      : undefined;
+  const minTier =
+    typeof props.element.minTier === 'string'
+      ? props.element.minTier
+      : undefined;
   const safeHref = sanitizeEmailUrl(ctaUrl, {
     allowHttp: true,
     allowMailto: true,
@@ -133,11 +67,25 @@ export function PaywallElementStatic(
   );
 }
 
-export function CtaButtonElementStatic(
-  props: EditorElementProps<typeof BaseCtaButtonPlugin>
-) {
-  const { align, backgroundColor, label, textColor, url, variant } =
-    props.element;
+export function CtaButtonElementStatic(props: EditorElementProps) {
+  const align =
+    typeof props.element.align === 'string' ? props.element.align : undefined;
+  const backgroundColor =
+    typeof props.element.backgroundColor === 'string'
+      ? props.element.backgroundColor
+      : undefined;
+  const label =
+    typeof props.element.label === 'string' ? props.element.label : undefined;
+  const textColor =
+    typeof props.element.textColor === 'string'
+      ? props.element.textColor
+      : undefined;
+  const url =
+    typeof props.element.url === 'string' ? props.element.url : undefined;
+  const variant =
+    typeof props.element.variant === 'string'
+      ? props.element.variant
+      : undefined;
   const safeHref = sanitizeEmailUrl(url, {
     allowHttp: true,
     allowMailto: true,
@@ -186,11 +134,6 @@ export function CtaButtonElementStatic(
 export const EmailPressStaticKit = [
   BaseEmailPressAudiencePlugin,
   BaseBentoCardPlugin,
-  provide(slotFacet, {
-    component: BentoCardStaticWrapper,
-    name: 'wrapNodeChildren',
-    pluginKey: BaseBentoCardPlugin.key,
-  }),
   BasePaywallPlugin.configure({
     component: PaywallElementStatic,
   }),

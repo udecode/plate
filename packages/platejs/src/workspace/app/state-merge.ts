@@ -1,4 +1,4 @@
-import { cloneValue } from '../../core';
+import { cloneValue } from '../value-utils.internal';
 
 /** Options customizing `mergeIdentifiedList3Way`. */
 export type MergeIdentifiedList3WayOptions<T extends { id: string }> =

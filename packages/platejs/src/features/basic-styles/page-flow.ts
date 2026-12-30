@@ -1,22 +1,22 @@
 import {
+  blockOf,
+  blocksIn,
   definePlugin,
   type Editor,
-  type ElementNode,
-  injectFacet,
-  nodesBlocks,
-  nodesSet,
-  provide,
+  elementOf,
+  inject,
+  type NodeKey,
   schemaContribution,
-  selectionGet,
-  selectionRoot as plateSelectionRoot,
+  setProps,
+  type Span,
   type Transaction,
 } from '../../core';
 import { runBlockUpdate } from '../basic/block-utils';
-import { writableFormatTarget } from './selection';
+import { isBlockWritable } from './selection';
 
 /** Target location options for pagination flow property mutations. */
 export type PageFlowTargetOptions = {
-  readonly at?: unknown;
+  readonly at?: NodeKey | Span;
   readonly mode?: 'all' | 'highest' | 'lowest';
 };
 
@@ -30,41 +30,23 @@ export interface PageFlowReadValue {
   readonly widowControl?: boolean;
 }
 
-const resolvePageFlowRoot = (
-  at: unknown,
-  selectionRoot: string | undefined
-): string | undefined => {
-  if (
-    at &&
-    typeof at === 'object' &&
-    'root' in at &&
-    typeof (at as { readonly root?: unknown }).root === 'string'
-  ) {
-    return (at as { readonly root: string }).root;
-  }
-  return selectionRoot;
-};
-
 const writePageFlowProps = (
   target: Editor | Transaction,
-  patch: Readonly<Record<string, boolean | undefined>>,
+  patch: Readonly<Record<string, boolean | null>>,
   opts?: PageFlowTargetOptions
 ): boolean =>
   runBlockUpdate(target, (tx, editor) => {
+    const blocks =
+      typeof opts?.at === 'string'
+        ? (() => {
+            const b = elementOf(tx, opts.at);
+            return b ? [b] : [];
+          })()
+        : blocksIn(tx, opts?.at);
     let changed = false;
-    const root = resolvePageFlowRoot(
-      opts?.at,
-      plateSelectionRoot(tx.selection())
-    );
-    const blocks = nodesBlocks(tx, {
-      ...(opts?.at !== undefined ? { at: opts.at as any } : {}),
-      mode: opts?.mode ?? 'lowest',
-      ...(root !== undefined ? { root } : {}),
-    });
-    const doc = tx.getValue();
-    for (const [, path] of blocks) {
-      if (!writableFormatTarget(editor, doc, path, root)) continue;
-      nodesSet(tx, patch, { at: path, root });
+    for (const block of blocks) {
+      if (!isBlockWritable(block, editor)) continue;
+      setProps(tx, block.key, patch);
       changed = true;
     }
     return changed;
@@ -81,25 +63,11 @@ const setPageFlowProp = (
     | 'widowControl',
   value: boolean | null,
   opts?: PageFlowTargetOptions
-): boolean =>
-  writePageFlowProps(
-    target,
-    { [prop]: value === null ? undefined : value },
-    opts
-  );
+): boolean => writePageFlowProps(target, { [prop]: value }, opts);
 
 const readActivePageFlowBlock = (
   editor: Editor
-): Record<string, unknown> | undefined => {
-  const sel = selectionGet(editor);
-  const root = plateSelectionRoot(sel);
-  const blocks = nodesBlocks(editor, {
-    ...(sel ? { at: sel } : {}),
-    mode: 'lowest',
-    ...(root !== undefined ? { root } : {}),
-  });
-  return blocks[0]?.[0];
-};
+): Readonly<Record<string, unknown>> | undefined => blockOf(editor)?.node;
 
 /** Clears all pagination flow properties on the targeted or selected blocks of `target`. */
 export const pageFlowClear = (
@@ -109,12 +77,12 @@ export const pageFlowClear = (
   writePageFlowProps(
     target,
     {
-      columnBreakBefore: undefined,
-      keepLinesTogether: undefined,
-      keepWithNext: undefined,
-      pageBreakAfter: undefined,
-      pageBreakBefore: undefined,
-      widowControl: undefined,
+      columnBreakBefore: null,
+      keepLinesTogether: null,
+      keepWithNext: null,
+      pageBreakAfter: null,
+      pageBreakBefore: null,
+      widowControl: null,
     },
     opts
   );
@@ -216,7 +184,7 @@ export const pageFlowWidowControl = (editor: Editor): boolean =>
 export const PageFlowPlugin =
   /*#__PURE__*/
   definePlugin({
-    build: ({ options }) => [
+    build: () => [
       schemaContribution(
         {
           properties: {
@@ -230,73 +198,50 @@ export const PageFlowPlugin =
         },
         'pageFlow'
       ),
-      provide(injectFacet, {
-        inject: {
-          nodeProps: {
-            transformProps: ({
-              element,
-              props,
-            }: {
-              readonly element?: ElementNode;
-              readonly props?: { readonly style?: Record<string, unknown> };
-            }) => {
-              if (!element) return undefined;
-              const out: Record<string, unknown> = {};
-              if (element.columnBreakBefore !== undefined) {
-                out['data-editor-column-break-before'] =
-                  typeof element.columnBreakBefore === 'boolean' ||
-                  typeof element.columnBreakBefore === 'number' ||
-                  typeof element.columnBreakBefore === 'string'
-                    ? String(element.columnBreakBefore)
-                    : String(Boolean(element.columnBreakBefore));
-              }
-              if (element.keepLinesTogether !== undefined) {
-                out['data-editor-keep-lines-together'] =
-                  typeof element.keepLinesTogether === 'boolean' ||
-                  typeof element.keepLinesTogether === 'number' ||
-                  typeof element.keepLinesTogether === 'string'
-                    ? String(element.keepLinesTogether)
-                    : String(Boolean(element.keepLinesTogether));
-              }
-              if (element.keepWithNext !== undefined) {
-                out['data-editor-keep-with-next'] =
-                  typeof element.keepWithNext === 'boolean' ||
-                  typeof element.keepWithNext === 'number' ||
-                  typeof element.keepWithNext === 'string'
-                    ? String(element.keepWithNext)
-                    : String(Boolean(element.keepWithNext));
-                if (element.keepWithNext === true) {
-                  out.style = {
-                    ...props?.style,
-                    breakAfter: 'avoid',
-                  };
-                }
-              }
-              if (element.pageBreakAfter) {
-                out['data-page-break-after'] = 'true';
-              }
-              if (element.pageBreakBefore !== undefined) {
-                out['data-editor-page-break-before'] =
-                  typeof element.pageBreakBefore === 'boolean' ||
-                  typeof element.pageBreakBefore === 'number' ||
-                  typeof element.pageBreakBefore === 'string'
-                    ? String(element.pageBreakBefore)
-                    : String(Boolean(element.pageBreakBefore));
-              }
-              if (element.widowControl !== undefined) {
-                out['data-editor-widow-control'] =
-                  typeof element.widowControl === 'boolean' ||
-                  typeof element.widowControl === 'number' ||
-                  typeof element.widowControl === 'string'
-                    ? String(element.widowControl)
-                    : String(Boolean(element.widowControl));
-              }
-              return Object.keys(out).length > 0 ? out : undefined;
-            },
-          },
-        },
-        options,
-        pluginKey: 'pageFlow',
+      inject((element) => {
+        const attrs: Record<string, string> = {};
+        const style: Record<string, string> = {};
+        if (element.columnBreakBefore !== undefined) {
+          attrs['data-editor-column-break-before'] = String(
+            Boolean(element.columnBreakBefore)
+          );
+        }
+        if (element.keepLinesTogether !== undefined) {
+          attrs['data-editor-keep-lines-together'] = String(
+            Boolean(element.keepLinesTogether)
+          );
+        }
+        if (element.keepWithNext !== undefined) {
+          attrs['data-editor-keep-with-next'] = String(
+            Boolean(element.keepWithNext)
+          );
+          if (element.keepWithNext === true) {
+            style.breakAfter = 'avoid';
+          }
+        }
+        if (element.pageBreakAfter) {
+          attrs['data-page-break-after'] = 'true';
+        }
+        if (element.pageBreakBefore !== undefined) {
+          attrs['data-editor-page-break-before'] = String(
+            Boolean(element.pageBreakBefore)
+          );
+        }
+        if (element.widowControl !== undefined) {
+          attrs['data-editor-widow-control'] = String(
+            Boolean(element.widowControl)
+          );
+        }
+        if (
+          Object.keys(attrs).length === 0 &&
+          Object.keys(style).length === 0
+        ) {
+          return null;
+        }
+        return {
+          ...(Object.keys(attrs).length > 0 ? { attrs } : {}),
+          ...(Object.keys(style).length > 0 ? { style } : {}),
+        };
       }),
     ],
     key: 'pageFlow',

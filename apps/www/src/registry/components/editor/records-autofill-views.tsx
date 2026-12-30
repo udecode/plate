@@ -329,12 +329,13 @@ function ViewIcon({ type }: { type: LinkedViewType }) {
   return <TableIcon className="size-3.5" />;
 }
 
-export function LinkedViewElement(
-  props: EditorElementProps<typeof LinkedViewPlugin>
-) {
+export function LinkedViewElement(props: EditorElementProps) {
   const ctx = React.useContext(DataSourcesContext);
   const spec = React.useMemo(
-    () => parseLinkedViewSpecJson(props.element.spec ?? ''),
+    () =>
+      parseLinkedViewSpecJson(
+        typeof props.element.spec === 'string' ? props.element.spec : ''
+      ),
     [props.element.spec]
   );
 
@@ -991,7 +992,6 @@ export const LinkedViewKit = [
   LinkedViewPlugin,
   nodeView({
     component: LinkedViewElement,
-    hydrate: 'eager',
     type: LinkedViewPlugin.key,
   }),
 ];

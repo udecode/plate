@@ -1,15 +1,14 @@
 import {
-  type Descendant,
   type Editor,
-  cloneValue,
+  insertText,
   isElementNode,
-  nodesInsert,
-  nodesReplaceChildren,
-  sameValue,
-  textInsert,
-  valueGet,
+  type NodeJSON,
+  rootsReplace,
+  select,
+  valueOf,
 } from '../../core';
 import type { DocId } from '../types';
+import { cloneValue, sameValue } from '../value-utils.internal';
 import {
   type CompositeBlockMapping,
   type InternalExcerptState,
@@ -30,8 +29,8 @@ import {
 } from './types';
 
 function diffSliceRange(
-  before: readonly Descendant[],
-  after: readonly Descendant[]
+  before: readonly NodeJSON[],
+  after: readonly NodeJSON[]
 ): {
   readonly afterEnd: number;
   readonly beforeEnd: number;
@@ -78,8 +77,8 @@ export interface SyncSourceContext {
 
 export function syncCompositeCommitToSources(
   ctx: SyncSourceContext,
-  beforeChildren: readonly Descendant[],
-  afterChildren: readonly Descendant[]
+  beforeChildren: readonly NodeJSON[],
+  afterChildren: readonly NodeJSON[]
 ): void {
   const { blockMap } = ctx;
   if (blockMap.length === 0) return;
@@ -113,7 +112,7 @@ export function syncCompositeCommitToSources(
 
   const deltaLen = afterChildren.length - beforeChildren.length;
   const excerptUpdates: Array<{
-    readonly nextSlice: Descendant[];
+    readonly nextSlice: NodeJSON[];
     readonly st: InternalExcerptState;
   }> = [];
 
@@ -139,7 +138,7 @@ export function syncCompositeCommitToSources(
     const lensBlocks = getLensBlocks(lens);
     if (lensBlocks) {
       const srcEd = ctx.getSourceEditor(st.docId);
-      const srcKids = srcEd ? getRootChildren(valueGet(srcEd), st.root) : [];
+      const srcKids = srcEd ? getRootChildren(valueOf(srcEd), st.root) : [];
       for (
         let ci = Math.max(exStart, prefix);
         ci < Math.min(exEndBefore, beforeEnd);
@@ -177,7 +176,7 @@ export function syncCompositeCommitToSources(
       }
     }
 
-    const nextSlice: Descendant[] = [];
+    const nextSlice: NodeJSON[] = [];
     for (let ci = exStart; ci < exEndAfter; ci += 1) {
       const node = afterChildren[ci];
       if (!node) continue;
@@ -202,43 +201,34 @@ export function syncCompositeCommitToSources(
   try {
     for (const { nextSlice, st } of excerptUpdates) {
       const srcEd = ctx.getSourceEditor(st.docId);
-      if (!srcEd?.tx) continue;
+      if (!srcEd?.update) continue;
       const srcRoot = st.root === 'main' ? undefined : st.root;
       const srcStart = st.sourceStartIndex;
       const removeCount = Math.max(
         0,
         st.sourceEndIndex - st.sourceStartIndex + 1
       );
-      const curSlice = getRootChildren(valueGet(srcEd), st.root).slice(
-        srcStart,
-        srcStart + removeCount
-      );
+      const fullChildren = getRootChildren(valueOf(srcEd), st.root);
+      const curSlice = fullChildren.slice(srcStart, srcStart + removeCount);
       const sliceDiff = diffSliceRange(curSlice, nextSlice);
       const remSliceCount = sliceDiff.beforeEnd - sliceDiff.prefix;
       const insSlice = nextSlice.slice(sliceDiff.prefix, sliceDiff.afterEnd);
       if (remSliceCount === 0 && insSlice.length === 0) continue;
-      srcEd.tx(
+      const spliced = [
+        ...fullChildren.slice(0, srcStart + sliceDiff.prefix),
+        ...insSlice,
+        ...fullChildren.slice(srcStart + sliceDiff.beforeEnd),
+      ];
+      srcEd.update(
         (tx) => {
-          if (remSliceCount > 0) {
-            nodesReplaceChildren(tx, [], {
-              at: [],
-              count: remSliceCount,
-              index: srcStart + sliceDiff.prefix,
-              root: srcRoot,
-            });
-          }
-          if (insSlice.length > 0) {
-            nodesInsert(tx, insSlice, {
-              at: [srcStart + sliceDiff.prefix],
-              root: srcRoot,
-            });
-          }
+          rootsReplace(tx, srcRoot, spliced);
         },
         {
-          ...(ctx.author ? { author: ctx.author } : {}),
           merge: false,
-          origin: ctx.origin ?? WORKSPACE_MULTIBUFFER_ORIGIN,
-          ...(txid !== undefined ? { txid } : {}),
+          tags: [
+            ctx.origin ?? WORKSPACE_MULTIBUFFER_ORIGIN,
+            ...(txid !== undefined ? [`txid:${txid}`] : []),
+          ],
         }
       );
     }
@@ -277,18 +267,9 @@ export function applyMultiBufferRangeEdits(
   }
   const docIds = new Set<DocId>();
   const excerptIds = new Set<string>();
-  const sorted = [...edits].sort((a, b) => {
-    const len = Math.min(
-      a.range.anchor.path.length,
-      b.range.anchor.path.length
-    );
-    for (let i = 0; i < len; i += 1) {
-      if (a.range.anchor.path[i] !== b.range.anchor.path[i]) {
-        return b.range.anchor.path[i] - a.range.anchor.path[i];
-      }
-    }
-    return b.range.anchor.offset - a.range.anchor.offset;
-  });
+  const sorted = [...edits].sort(
+    (a, b) => b.range.anchor.pos - a.range.anchor.pos
+  );
   for (const edit of sorted) {
     const startLoc = ctx.locatePoint(edit.range.anchor);
     const endLoc = ctx.locatePoint(edit.range.focus);
@@ -314,24 +295,20 @@ export function applyMultiBufferRangeEdits(
     excerptIds.add(startLoc.excerpt.id);
   }
   const txid = editOptions?.txid ?? ctx.nextTxId();
-  ctx.compEd.tx(
+  ctx.compEd.update(
     (tx) => {
       for (const edit of sorted) {
-        tx.setSelection({
-          anchor: edit.range.anchor,
-          focus: edit.range.focus,
-          kind: 'text',
-        });
-        textInsert(tx, edit.text);
+        select(tx, edit.range);
+        insertText(tx, edit.text, edit.range);
       }
     },
     {
-      ...(editOptions?.author ? { author: editOptions.author } : {}),
-      origin:
+      tags: [
         editOptions?.origin ??
-        ctx.defaultOrigin ??
-        WORKSPACE_MULTIBUFFER_ORIGIN,
-      txid,
+          ctx.defaultOrigin ??
+          WORKSPACE_MULTIBUFFER_ORIGIN,
+        `txid:${txid}`,
+      ],
     }
   );
   return {

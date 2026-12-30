@@ -1,13 +1,11 @@
-import {
-  type DocumentValue,
-  type Editor,
-  cloneValue,
-  sameValue,
-  valueGet,
-  valueReplace,
-} from '../../core';
+import { type DocumentJSON, type Editor, valueOf } from '../../core';
 import type { Workspace } from '../client-types';
 import type { DocId } from '../types';
+import {
+  cloneValue,
+  replaceEditorDocument,
+  sameValue,
+} from '../value-utils.internal';
 
 /** Configuration options for history depth, merge window, and scope filters. */
 export interface WorkspaceUndoManagerOptions {
@@ -84,9 +82,9 @@ export interface WorkspaceUndoManager {
 }
 
 interface InternalUndoEntry {
-  readonly afterDocs?: Map<DocId, DocumentValue>;
+  readonly afterDocs?: Map<DocId, DocumentJSON>;
   readonly author?: string;
-  readonly beforeDocs?: Map<DocId, DocumentValue>;
+  readonly beforeDocs?: Map<DocId, DocumentJSON>;
   readonly docIds: DocId[];
   readonly id: string;
   readonly origin?: string;
@@ -104,7 +102,7 @@ export function createWorkspaceUndoManager<TEditor = Editor>(
   const undoStack: InternalUndoEntry[] = [];
   const redoStack: InternalUndoEntry[] = [];
   const listeners = new Set<() => void>();
-  const lastDocs = new Map<DocId, DocumentValue>();
+  const lastDocs = new Map<DocId, DocumentJSON>();
   const ignoredOrigins = new Set(options?.ignoredOrigins);
   const maxDepth = options?.maxDepth ?? 100;
   const mergeWindowMs = options?.mergeWindowMs ?? 0;
@@ -115,13 +113,13 @@ export function createWorkspaceUndoManager<TEditor = Editor>(
     for (const l of [...listeners]) l();
   };
 
-  const readDocVal = (docId: DocId): DocumentValue | null => {
+  const readDocVal = (docId: DocId): DocumentJSON | null => {
     const ed = workspace?.doc(docId).editor() as unknown as Editor | null;
-    return ed ? cloneValue(valueGet(ed)) : null;
+    return ed ? cloneValue(valueOf(ed)) : null;
   };
 
   const applyDocMap = (
-    docMap: ReadonlyMap<DocId, DocumentValue>,
+    docMap: ReadonlyMap<DocId, DocumentJSON>,
     origin: string,
     txid: string
   ): { readonly appliedDocIds: DocId[]; readonly blockedDocIds: DocId[] } => {
@@ -132,7 +130,7 @@ export function createWorkspaceUndoManager<TEditor = Editor>(
     try {
       for (const [docId, targetDoc] of docMap.entries()) {
         const ed = workspace.doc(docId).editor() as unknown as Editor | null;
-        if (!ed?.tx) continue;
+        if (!ed?.update) continue;
         const cloned = cloneValue(targetDoc);
         const current = readDocVal(docId);
         if (current && sameValue(current, cloned)) {
@@ -140,11 +138,11 @@ export function createWorkspaceUndoManager<TEditor = Editor>(
           appliedDocIds.push(docId);
           continue;
         }
-        const commit = ed.tx(
+        const commit = ed.update(
           (tx) => {
-            valueReplace(tx, cloned);
+            replaceEditorDocument(tx, cloned);
           },
-          { merge: false, origin, save: false, txid }
+          { merge: false, save: false, tags: [origin, `txid:${txid}`] }
         );
         if (commit) {
           lastDocs.set(docId, cloneValue(cloned));
@@ -183,8 +181,8 @@ export function createWorkspaceUndoManager<TEditor = Editor>(
         const isIgnored = Boolean(
           delta.origin && ignoredOrigins.has(delta.origin)
         );
-        const beforeDocs = new Map<DocId, DocumentValue>();
-        const afterDocs = new Map<DocId, DocumentValue>();
+        const beforeDocs = new Map<DocId, DocumentJSON>();
+        const afterDocs = new Map<DocId, DocumentJSON>();
         const changedIds: DocId[] = [];
 
         for (const entry of delta.entries) {

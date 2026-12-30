@@ -10,13 +10,13 @@ import {
   type BreadcrumbItem,
 } from './breadcrumb-plugin';
 
-export function BreadcrumbBlockElementStatic(
-  props: EditorElementProps<typeof BaseBreadcrumbBlockPlugin>
-) {
-  const items = getPluginStore<{ items: readonly BreadcrumbItem[] }>(
-    props.editor,
-    BaseBreadcrumbBlockPlugin
-  ).get('items');
+export function BreadcrumbBlockElementStatic(props: EditorElementProps) {
+  const rawItems = getPluginStore(props.editor, BaseBreadcrumbBlockPlugin).get(
+    'items'
+  );
+  const items: readonly BreadcrumbItem[] = Array.isArray(rawItems)
+    ? (rawItems as readonly BreadcrumbItem[])
+    : [];
 
   return (
     <EditorElement {...props} className="py-1" data-slot="breadcrumb">

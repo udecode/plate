@@ -1,9 +1,4 @@
-import type {
-  Descendant,
-  DocumentValue,
-  Editor,
-  EditorLensPort,
-} from '../core';
+import type { DocumentJSON, Editor, NodeJSON } from '../core';
 import type { DocUrl } from './documents';
 import type { DocProjectionSpec } from './projection';
 import type { WorkspaceStore } from './store';
@@ -19,6 +14,7 @@ import type {
   WorkspaceWireClientMessage,
   WorkspaceWireServerMessage,
 } from './types';
+import type { WorkspaceLensLike } from './value-utils.internal';
 
 /** Partial summary overrides supplied when creating or importing a workspace document. */
 export interface DocSummaryInput {
@@ -55,7 +51,7 @@ export interface DocHandle<TEditor = Editor> {
   readonly subscribe: (listener: () => void) => () => void;
   readonly summary: () => DocSummary | null;
   readonly url: DocUrl;
-  readonly view: (lens?: EditorLensPort) => TEditor | null;
+  readonly view: (lens?: WorkspaceLensLike) => TEditor | null;
   readonly whenReady: (
     options?: Readonly<{ signal?: AbortSignal }>
   ) => Promise<DocHandle<TEditor>>;
@@ -128,19 +124,95 @@ export interface WorkspaceGraphReader {
 /** Allowed scalar key type for secondary workspace indexes. */
 export type WorkspaceIndexKey = string | number;
 
-/** Declares a typed secondary workspace index for `createWorkspace({ indexes })`. */
+/** Read context passed to `defineWorkspaceIndex` compute functions. */
+export interface WorkspaceIndexReadContext {
+  readonly backlinks: WorkspaceGraphReader['backlinks'];
+  readonly doc: (id: DocId) => DocSummary | null;
+  readonly docs: () => readonly DocSummary[];
+  readonly index: WorkspaceIndexReader;
+  readonly outgoing: WorkspaceGraphReader['outgoing'];
+  readonly resolveAlias: WorkspaceGraphReader['resolveAlias'];
+  readonly unresolved: WorkspaceGraphReader['unresolved'];
+}
+
+/** Declares a typed secondary workspace index for `workspace.readIndex()` and `workspace.subscribeIndex()`. */
 export function defineWorkspaceIndex<TKey extends WorkspaceIndexKey = string>(
   spec: Readonly<{
     key: string;
     keys: (summary: DocSummary) => readonly TKey[];
   }>
-) {
-  return Object.freeze({ ...spec });
+): WorkspaceBucketIndex<TKey> &
+  Readonly<{
+    key: string;
+    keys: (summary: DocSummary) => readonly TKey[];
+  }>;
+export function defineWorkspaceIndex<TValue>(
+  name: string,
+  spec: Readonly<{
+    compute: (ctx: WorkspaceIndexReadContext) => TValue;
+    equals?: (a: NoInfer<TValue>, b: NoInfer<TValue>) => boolean;
+    from?: never;
+    keyed?: never;
+  }>
+): WorkspaceIndex<TValue>;
+export function defineWorkspaceIndex<TKey extends WorkspaceIndexKey, TValue>(
+  name: string,
+  spec: Readonly<{
+    compute: (ctx: WorkspaceIndexReadContext, key: TKey) => TValue;
+    equals?: (a: NoInfer<TValue>, b: NoInfer<TValue>) => boolean;
+    from?: never;
+    keyed: true;
+  }>
+): WorkspaceKeyedIndex<TKey, TValue>;
+export function defineWorkspaceIndex<TKey extends WorkspaceIndexKey>(
+  name: string,
+  spec: Readonly<{
+    from: 'docs';
+    keyed?: never;
+    keys: (summary: DocSummary) => readonly TKey[];
+  }>
+): WorkspaceBucketIndex<TKey>;
+export function defineWorkspaceIndex(
+  nameOrSpec:
+    | string
+    | Readonly<{
+        key: string;
+        keys: (summary: DocSummary) => readonly WorkspaceIndexKey[];
+      }>,
+  maybeSpec?: Readonly<{
+    compute?: (...args: never[]) => unknown;
+    equals?: (a: unknown, b: unknown) => boolean;
+    from?: 'docs';
+    keyed?: true;
+    keys?: (summary: DocSummary) => readonly WorkspaceIndexKey[];
+  }>
+): object {
+  if (typeof nameOrSpec !== 'string') {
+    return Object.freeze({
+      ...nameOrSpec,
+      name: nameOrSpec.key,
+    });
+  }
+  if (typeof nameOrSpec !== 'string' || nameOrSpec.trim().length === 0) {
+    throw new TypeError(
+      'defineWorkspaceIndex requires a non-empty string name.'
+    );
+  }
+  if (!maybeSpec || typeof maybeSpec !== 'object') {
+    throw new TypeError(
+      'defineWorkspaceIndex requires a specification object.'
+    );
+  }
+  return Object.freeze({
+    ...maybeSpec,
+    name: nameOrSpec,
+  });
 }
 
 /** Phantom-typed descriptor for a whole-workspace derived index. */
 export interface WorkspaceIndex<out TValue> {
   readonly name: string;
+  readonly '~indexKind'?: 'singleton';
   readonly '~value'?: TValue;
 }
 
@@ -150,6 +222,7 @@ export interface WorkspaceKeyedIndex<
   out TValue,
 > {
   readonly name: string;
+  readonly '~indexKind'?: 'keyed';
   readonly '~key'?: (key: TKey) => void;
   readonly '~value'?: TValue;
 }
@@ -157,6 +230,7 @@ export interface WorkspaceKeyedIndex<
 /** Phantom-typed descriptor for a bucket index mapping keys to document IDs. */
 export interface WorkspaceBucketIndex<TKey extends WorkspaceIndexKey> {
   readonly name: string;
+  readonly '~indexKind'?: 'bucket';
   readonly '~key'?: (key: TKey) => void;
 }
 
@@ -237,7 +311,7 @@ export interface WorkspaceDelta {
 
 /** Options controlling lens projection, link preloading, and cancellation when opening documents. */
 export interface WorkspaceOpenOptions {
-  readonly lens?: EditorLensPort;
+  readonly lens?: WorkspaceLensLike;
   readonly resolve?: Readonly<{
     embeds?: boolean | number;
     links?: boolean | number;
@@ -249,14 +323,14 @@ export interface WorkspaceOpenOptions {
 /** Options for creating a new document with optional ID, value, and summary. */
 export interface WorkspaceCreateDocOptions {
   readonly id?: DocId;
-  readonly initialValue?: DocumentValue;
+  readonly initialValue?: DocumentJSON;
   readonly summary?: DocSummaryInput;
 }
 
 /** Context passed to a workspace's `createEditor` factory when hydrating a document. */
 export interface WorkspaceCreateEditorContext {
   readonly docId: DocId;
-  readonly initialValue?: DocumentValue;
+  readonly initialValue?: DocumentJSON;
   readonly summary?: DocSummary;
 }
 
@@ -278,7 +352,7 @@ export interface WorkspaceTransport {
   readonly connect: (
     handlers: WorkspaceTransportHandlers
   ) => WorkspaceTransportConnection;
-  readonly fetchDoc?: (docId: DocId) => Promise<DocumentValue | null>;
+  readonly fetchDoc?: (docId: DocId) => Promise<DocumentJSON | null>;
   readonly subscribeShape?: (
     spec: ShapeSpec,
     listener: (delta: WorkspaceDelta) => void
@@ -319,11 +393,11 @@ export interface Workspace<TEditor = Editor> {
   readonly doc: (idOrUrl: DocId | DocUrl) => DocHandle<TEditor>;
   readonly evict: (idOrUrl: DocId | DocUrl) => boolean;
   readonly flush: () => Promise<void>;
-  readonly getDocument: (docId: DocId) => DocumentValue | null;
+  readonly getDocument: (docId: DocId) => DocumentJSON | null;
   readonly graph: WorkspaceGraphReader;
   readonly importCold: (
     idOrUrl: DocId | DocUrl,
-    document: DocumentValue,
+    document: DocumentJSON,
     options?: Readonly<{
       summary?: DocSummaryInput;
       syncTransport?: boolean;
@@ -337,13 +411,13 @@ export interface Workspace<TEditor = Editor> {
   ) => Promise<DocHandle<TEditor>>;
   readonly openDocument: (
     docId: DocId,
-    initial: DocumentValue | readonly Descendant[],
+    initial: DocumentJSON | readonly NodeJSON[],
     title?: string
   ) => void;
   readonly query: (filter?: ShapeFilter) => readonly DocSummary[];
   readonly readDocument: (
     idOrUrl: DocId | DocUrl
-  ) => Promise<DocumentValue | null>;
+  ) => Promise<DocumentJSON | null>;
   readonly readIndex: WorkspaceIndexReader;
   readonly revision: () => number;
   readonly store: WorkspaceStore;
@@ -380,7 +454,7 @@ export type WorkspaceSubmitDocEntry = Readonly<{
 /** Document creation entry inside an atomic `workspace-submit` wire frame. */
 export type WorkspaceSubmitCreateEntry = Readonly<{
   docId?: DocId;
-  initialValue?: DocumentValue;
+  initialValue?: DocumentJSON;
   summary?: DocSummaryInput;
 }>;
 

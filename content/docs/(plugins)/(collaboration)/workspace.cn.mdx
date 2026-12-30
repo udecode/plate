@@ -40,7 +40,7 @@ import {
   HeadingPlugin,
   LinkPlugin,
   createEditor,
-  type EditorDocumentValue,
+  type DocumentJSON,
 } from "platejs";
 import {
   createPlateDocProjection,
@@ -77,7 +77,7 @@ if (specId && indexId) {
       children: [
         { children: [{ text: "Architecture" }], level: 1, type: "heading" },
       ],
-    } as unknown as EditorDocumentValue,
+    } as unknown as DocumentJSON,
     summary: { tags: ["design"] },
   });
 
@@ -96,7 +96,7 @@ if (specId && indexId) {
           type: "paragraph",
         },
       ],
-    } as unknown as EditorDocumentValue,
+    } as unknown as DocumentJSON,
   });
 
   const backlinks = workspace.graph.backlinks(specId);
@@ -104,7 +104,7 @@ if (specId && indexId) {
 }
 ```
 
-卸载工作区时调用 `workspace.destroy()`。若需在页面刷新后持久化并恢复工作区集合，可向 `openWorkspace({ createEditor, storage })` 传入 `StorageAdapter`（例如 `platejs/sync` 中的 `indexedDbStorageAdapter` 或 `opfsStorageAdapter`，`namespace` 默认为 `'workspace'`）。
+卸载工作区时调用 `workspace.destroy()`。若需在页面刷新后持久化并恢复工作区集合，可向 `openWorkspace({ createEditor, storage })` 传入 `StorageAdapter`（例如 `platejs/sync` 中的 `browserStore` 或 `opfsStorageAdapter`，`namespace` 默认为 `'workspace'`）。
 
 ## 文档句柄与保留机制
 
@@ -120,30 +120,32 @@ if (specId && indexId) {
 使用 `platejs/workspace` 中的 `createWorkspaceBranch(workspace)` 跨多篇文档暂存改动并原子提交：
 
 ```ts
-import { createWorkspaceBranch } from "platejs/labs/workspace";
-import { textInsert } from 'platejs';
+import { insertText, span } from "platejs";
+import { createWorkspaceBranch, type DocId } from "platejs/labs/workspace";
 
-const branch = createWorkspaceBranch(workspace);
+export async function editAcrossDocs(indexId: DocId, specId: DocId) {
+  const branch = createWorkspaceBranch(workspace);
 
-try {
-  const indexDoc = await branch.open(indexId);
-  const specDoc = await branch.open(specId);
+  try {
+    const indexDoc = await branch.open(indexId);
+    const specDoc = await branch.open(specId);
 
-  indexDoc.editor.update((tx) => {
-    textInsert(tx, " (Updated)", { at: { offset: 17, path: [0, 0, 0] } });
-  });
+    indexDoc.update((tx) => {
+      insertText(tx, " (Updated)", span(18, 18));
+    });
 
-  specDoc.editor.update((tx) => {
-    textInsert(tx, " v2", { at: { offset: 12, path: [0, 0] } });
-  });
+    specDoc.update((tx) => {
+      insertText(tx, " v2", span(13, 13));
+    });
 
-  const merged = branch.merge();
+    const merged = branch.merge();
 
-  if (merged.status === "conflict" || merged.status === "blocked") {
-    throw new Error(`Workspace merge failed with status "${merged.status}".`);
+    if (merged.status !== "merged") {
+      throw new Error(`Workspace merge failed with status "${merged.status}".`);
+    }
+  } finally {
+    branch.destroy();
   }
-} finally {
-  branch.destroy();
 }
 ```
 
@@ -209,7 +211,7 @@ import {
   serializeMarkdownPreservingSpans,
 } from "platejs/markdown";
 import { ReferencePlugin } from "platejs/labs/reference";
-import { memoryStorageAdapter } from "platejs/sync";
+import { memoryStore } from "platejs/sync";
 import {
   createPlateDocProjection,
   createWorkspace,
@@ -238,6 +240,29 @@ const fs = memoryFileSystemAdapter({
   "notes/arch.md": "---\ntags: [design]\n---\n\n# Architecture\n\nSee [[Spec]].\n",
 });
 
+const kv = new Map<string, Uint8Array>();
+const bridgeStorage = {
+  load: async (key: readonly string[]) => kv.get(key.join("/")) ?? null,
+  loadRange: async (prefix: readonly string[]) => {
+    const p = prefix.join("/");
+    return [...kv.entries()]
+      .filter(([k]) => k.startsWith(p))
+      .map(([k, data]) => ({ data, key: k.split("/") }));
+  },
+  remove: async (key: readonly string[]) => {
+    kv.delete(key.join("/"));
+  },
+  removeRange: async (prefix: readonly string[]) => {
+    const p = prefix.join("/");
+    for (const k of [...kv.keys()]) {
+      if (k.startsWith(p)) kv.delete(k);
+    }
+  },
+  save: async (key: readonly string[], data: Uint8Array) => {
+    kv.set(key.join("/"), data);
+  },
+};
+
 const opened = await openWorkspaceFilesystemBridge(workspace, {
   codec: {
     parseWithSpans: (source: string) =>
@@ -255,12 +280,13 @@ const opened = await openWorkspaceFilesystemBridge(workspace, {
       }),
   },
   fs,
-  storage: memoryStorageAdapter(),
+  storage: bridgeStorage,
 });
 
 if (opened.ok) {
   const report = await opened.bridge.reconcileAll();
-  const docId = report.files[0]?.docId;
+  const first = report.results[0];
+  const docId = first && "docId" in first ? first.docId : undefined;
 
   if (docId) {
     await opened.bridge.flushDoc(docId);
@@ -273,7 +299,7 @@ if (opened.ok) {
 
 - **运行时无关的文件系统适配与路径校验：** 为 Node、Electron、Tauri 或浏览器文件系统实现 `FileSystemAdapter`（必需 `readFile`、`writeFile`、`rename`、`deleteFile`、`stat`、`listFiles`，可选原子 CAS 方法 `createFileExclusive`、`writeFileIfMatch`、`deleteFileIfMatch`），或在测试中使用 `memoryFileSystemAdapter`。`normalizeVaultPath` 与 `isValidVaultPath` 校验 NFC 规范化的相对 POSIX `VaultPath`，拒绝 `..`、首尾斜杠、反斜杠、Windows 盘符前缀、控制字符以及超过 1024 UTF-8 字节的路径。
 - **冷导入与四阶段递归 ID 重绑定：** `reconcileFile` 与 `reconcileAll` 通过 `workspace.importCold` 冷导入磁盘文件，不会水合 `'idle'` 编辑器；`workspace.readDocument(id)` 可在 `'ready'` 或 `'idle'` 状态下读取最新快照。外部磁盘改动经过四阶段 `rebindDocumentIds`（显式 Obsidian `^block-id`、语义哈希 LCS、有界间隙 Dice 相似度 `>= 0.35` 以及保持 `listId` 连续性的递归子节点重绑定）。当相同重复块数量减少时，`ambiguousBaseIds` 会升级为冲突而不是猜测归属。
-- **保留非 Markdown 状态与源码范围拼接：** Markdown 之外的命名 `roots` 与非 frontmatter 的 `meta` 在三方合并中完整保留。提供 `oplogForDoc` 时，合并后的磁盘改动会提交回单文档 `LocalOplog`。写回磁盘时，`serializeMarkdownPreservingSpans` 原样拼接未改动块、frontmatter 注释、HTML 注释、CRLF 换行符与 UTF-8 BOM 字节。
+- **保留非 Markdown 状态与源码范围拼接：** Markdown 之外的命名 `roots` 与非 frontmatter 的 `meta` 在三方合并中完整保留。提供 `oplogForDoc` 时，合并后的磁盘改动会提交回单文档 本地同步。写回磁盘时，`serializeMarkdownPreservingSpans` 原样拼接未改动块、frontmatter 注释、HTML 注释、CRLF 换行符与 UTF-8 BOM 字节。
 - **崩溃安全 WAL、回声抑制与防误删保护：** 修改磁盘或 CRDT 前，桥接器先在 `storage` 中持久化预写意图（WAL），中断后可安全恢复且不会生成重复文档。自写入触发的重复读取会以 `echoDropped: true` 丢弃（`verifyDigestOnEcho` 默认为 `true`）。默认策略防止外部同步异常造成破坏：`conflictPolicy: 'conflict-file'`（`'conflict-file' | 'crdt-wins' | 'disk-wins' | 'keep-conflicts'`，`conflictWinner: 'crdt'`）、`deletePolicy: 'keep-crdt'`（`'delete' | 'keep-crdt'`，防止 iCloud 占位或卸载卷清空远端节点）、`massAbsenceThreshold: 0.5`（当至少 4 个已追踪文件中消失比例达到 50% 时，`reconcileAll` 以 `abortedReason: 'mass-absence'` 中止）、`includeExtensions: ['.md']`、`namespace: 'fs-bridge'`、`pathToDocId`（`md-<sha24>`）与 `docIdToPath`（`<docId>.md`）。
 
 ## 单权威目录锁
@@ -447,7 +473,7 @@ export async function setupWorkspaceBlobs(
 
 ### Blob 存储契约
 
-- **存储适配器与远端：** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` 可运行在任意 `StorageAdapter` 上（如 `platejs/sync` 中的 `indexedDbStorageAdapter`、`opfsStorageAdapter`，或封装 `FileSystemAdapter` 的 `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')`）。测试可使用 `createMemoryBlobRemote()`。默认值：`chunkSize: DEFAULT_BLOB_CHUNK_BYTES`（`262_144` 字节，范围由 `MIN_BLOB_CHUNK_BYTES` `4096` 至 `MAX_BLOB_CHUNK_BYTES` `4_194_304` 约束）、`namespace: 'blobs'`。
+- **存储适配器与远端：** `createBlobStore({ storage, remote?, chunkSize?, maxBlobBytes?, namespace?, e2ee?, authorizeEgress?, locks?, now? })` 可运行在任意 `StorageAdapter` 上（如 `platejs/sync` 中的 `browserStore`、`opfsStorageAdapter`，或封装 `FileSystemAdapter` 的 `fileSystemBlobStorageAdapter(fs, rootDir = '.workspace/blobs')`）。测试可使用 `createMemoryBlobRemote()`。默认值：`chunkSize: DEFAULT_BLOB_CHUNK_BYTES`（`262_144` 字节，范围由 `MIN_BLOB_CHUNK_BYTES` `4096` 至 `MAX_BLOB_CHUNK_BYTES` `4_194_304` 约束）、`namespace: 'blobs'`。
 - **流式写入、字节范围读取与完整性校验：** 通过 `store.put(source, options?)`（支持 `Uint8Array`、`ReadableStream<Uint8Array>` 或 `AsyncIterable<Uint8Array>`）或 `store.openWrite(options?)`（`write`、`commit`、`abort`）写入对象。写入流每 8 个分块或每 15 秒续约租期，且禁止并发未等待的 `write()`/`commit()` 调用。读取使用 `store.stat`、`store.read`（`maxBytes` 默认为 `maxBlobBytes ?? 64 * 1024 * 1024`）、`store.openRead`（支持 `{ range: { start, end? }, fetchRemote?: true }`）、`store.pull` 与 `store.push`。完整读取通过 `createSha256Hasher()` 校验整对象 SHA-256；字节范围读取校验本地分块索引哈希或 E2EE AES-256-GCM AEAD 标签。
 - **规范 URI 与防 XSS MIME 嗅探：** `isBlobUri`、`parseBlobUri`、`formatBlobUri`、`blobHashFromUri`、`isBlobHash` 与 `parseBlobHash` 校验小写 64 位十六进制 `blob:<sha256>` 句柄（与浏览器临时 `blob:<origin>/<uuid>` URL 严格区分）。`sniffSafeBlobMimeType(bytes)` 仅依据魔数白名单识别安全类型（PNG、JPEG、GIF、WebP、BMP、AVIF、PDF、MP4、WebM、WAV、OGG、FLAC、MPEG），其余一律回退为 `'application/octet-stream'`，绝不返回 `text/html` 或 `image/svg+xml`。
 - **引用计数对象 URL 缓存：** `createBlobUrlCache(store, { maxBytes?, urlApi? })` 返回 `{ acquire, dispose }`。`acquire(uri, { fetchRemote?, maxBytes?, signal? })` 合并并发读取，在创建对象 URL 前嗅探安全 MIME 类型，并在所有 `handle.release()` 调用将引用计数降至 0 时立即撤销 URL。
@@ -625,7 +651,7 @@ export function WorkspaceSearch({
 | `platejs/workspace` | `openWorkspace`、`attachWorkspaceCoordinator`、`coordinatedWorkspaceTransport` |
 | `platejs/workspace` | `createWorkspaceBranch`、`createWorkspaceUndoManager`、`createWorkspaceCheckpoints`、`createDocumentCheckpoints` |
 | `platejs/workspace` | `createMultiBuffer`、`WORKSPACE_MULTIBUFFER_ORIGIN` |
-| `platejs/toc` | `openDocumentSkeleton`、`extractDocumentSkeleton` |
+| `platejs/toc` | `openDocumentSkeleton`、`tocHeadings` |
 | `platejs/workspace` | `openWorkspaceFilesystemBridge`、`memoryFileSystemAdapter`、`directoryHandleFileSystemAdapter`、`normalizeVaultPath`、`isValidVaultPath`、`acquireFolderAuthorityLock`、`CANONICAL_AUTHORITY_LOCK_PATH`、`verifyCloudSafeFile`、`isCloudSafeReceipt`、`assertCloudSafeReceipt`、`rebindDocumentIds`、`mintRandomElementId` |
 | `platejs/workspace` | `createWorkspaceTransclusion`、`attachTransclusionPortal`、`detachTransclusionPortal`、`flattenTransclusions`、`isTransclusionEditorMutable`、`validateTransclusionGraph` |
 | `platejs/workspace/query` | `searchWorkspace`、`createWorkspaceSearchMultiBuffer` |

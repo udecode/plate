@@ -31,28 +31,33 @@ import {
   X,
 } from 'lucide-react';
 import {
-  type BasePluginInput,
-  type Descendant,
+  type Block,
+  type Decoration,
+  type DocumentJSON,
   type Editor,
-  type EditorDocumentValue,
-  type EditorViewOptions,
-  createView,
-  childrenGet,
-  lastCommitGet,
-  nodesGet,
-  nodesInsert,
-  nodesRemove,
-  resolveWindow,
-  valueGet,
+  elementOf,
+  ends,
   hasPlugin,
+  insertBlocks,
+  type NodeJSON,
+  type Plugin,
+  point,
+  registerScopeDecorator,
+  replace,
+  span,
+  stateOf,
+  type Transaction,
+  valueOf,
+  widthOf,
 } from 'platejs';
 import {
   AuthoredPlugin,
-  projectAuthoredDocument,
-  authoredDecide,
+  authoredAccept,
   authoredChanges,
+  authoredReject,
+  projectAuthoredDocument,
 } from 'platejs/authored';
-import { isComposingKeyEvent } from 'platejs/dom';
+import { isComposingKeyEvent, resolveWindow } from 'platejs/dom';
 import {
   DECK_THEMES,
   type DeckJsonNode,
@@ -78,6 +83,7 @@ import {
   EditorRoot,
   useEditorSelector,
   useOptionalEditor,
+  useScope,
 } from 'platejs/react';
 import { EditorStatic, renderStaticHtml } from 'platejs/static';
 import * as React from 'react';
@@ -89,12 +95,9 @@ import {
   BoardStaticKit,
 } from '@/registry/components/editor/board-shell';
 import {
-  DECK_DESIGN_RECORD_ID,
-  DECK_DESIGN_RECORD_SET,
   DECK_DESIGN_SHUFFLE_PRESETS,
   type DeckAccentStyle,
   type DeckAspectRatio,
-  DeckDesignPlugin,
   type DeckDesignRecord,
   type DeckPhotoTextStyle,
   type DeckReadabilityIssue,
@@ -116,7 +119,6 @@ import {
   createDeckSlideLens,
   getDeckSlideKey,
 } from '@/registry/components/editor/deck-lenses';
-import { editorViewFeatures } from '@/registry/components/editor/editor';
 import {
   escapeHtml,
   printHtmlDocument,
@@ -127,7 +129,7 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import { observeResize } from '@/registry/lib/resize-observer';
 
-export const DEFAULT_DECK_PRESENTATION: readonly BasePluginInput[] = [
+export const DEFAULT_DECK_PRESENTATION: readonly Plugin[] = [
   ...BaseEditorKit,
   ...BoardStaticKit,
   ...BoardImageStaticKit,
@@ -176,7 +178,7 @@ export type DeckSyncChannel = Readonly<{
 export type PrintDeckOptions = ProjectDeckOptions &
   Readonly<{
     includeNotes?: boolean;
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
     projection?: 'accepted' | 'proposed';
     theme?: DeckThemeName | DeckThemeTokens;
   }>;
@@ -194,20 +196,44 @@ export type DeckSlideClassNames = Readonly<{
 
 export type DeckSlideRenderMode = 'live' | 'static';
 
+export type DeckSlideAuthoredOption = Readonly<{
+  preview?: 'accepted' | 'original' | 'proposed';
+}>;
+
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const state = stateOf(reader);
+  const { doc } = state;
+  const docJson = valueOf(reader);
+  const list = root ? (docJson.roots?.[root] ?? []) : docJson.children;
+  const out: Block[] = [];
+  let pos = 0;
+  for (const child of list) {
+    for (const [key, at] of doc.nodes(span(pos, pos + 1, root))) {
+      if (at.pos === pos) {
+        const blk = elementOf(reader, key);
+        if (blk) out.push(blk);
+        break;
+      }
+    }
+    pos += widthOf(state, child);
+  }
+  return out;
+};
+
 export type DeckSlideViewOptions = DeckSlideLensOptions &
   Readonly<{
-    authored?: EditorViewOptions['authored'];
+    authored?: DeckSlideAuthoredOption;
     projection?: 'accepted' | 'proposed';
   }>;
 
 export type DeckLiveSlideProps = DeckSlideClassNames &
   Readonly<{
-    authored?: EditorViewOptions['authored'];
+    authored?: DeckSlideAuthoredOption;
     className?: string;
     editable?: boolean;
     editor: Editor;
     options?: ProjectDeckOptions;
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
     projection?: 'accepted' | 'proposed';
     slide: DeckSlide;
   }>;
@@ -226,7 +252,7 @@ export type DeckPresenterProps = DeckSlideClassNames &
     onRequestSlideAi?: (context: DeckSlideAiContext) => Promise<void> | void;
     open: boolean;
     options?: ProjectDeckOptions;
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
     presenterUrl?: string;
     projection?: 'accepted' | 'proposed';
     stepReveal?: DeckStepRevealMode;
@@ -240,7 +266,7 @@ export type DeckEmbedProps = DeckSlideClassNames &
     editor?: Editor;
     initialSlideNumber?: number;
     options?: ProjectDeckOptions;
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
     projection?: 'accepted' | 'proposed';
     stepReveal?: DeckStepRevealMode;
     theme?: DeckThemeName | DeckThemeTokens;
@@ -252,7 +278,7 @@ export type DeckSlidePreviewProps = DeckSlideClassNames &
     className?: string;
     editor?: Editor;
     options?: ProjectDeckOptions;
-    presentation?: readonly BasePluginInput[];
+    presentation?: readonly Plugin[];
     projection?: 'accepted' | 'proposed';
     /** 1-based slide index to render with zero editor chrome. */
     slideNumber?: number;
@@ -469,7 +495,7 @@ export function splitDeckSlide(
 ): boolean {
   if (slide.kind !== 'document') return false;
 
-  const children = valueGet(editor).children as unknown as DeckJsonNode[];
+  const children = valueOf(editor).children as unknown as DeckJsonNode[];
   const indices = selectDeckSlideRootIndices(children, 'main', slide, {
     ...options,
     includeHidden: true,
@@ -483,12 +509,12 @@ export function splitDeckSlide(
   const firstBlock = children[indices[0]];
   const hasLeadingHeading = isHeadingBlock(firstBlock, headingType);
   const continuationTitle = formatContinuationSlideTitle(slide.title);
-  const continuationHeading: Descendant = {
+  const continuationHeading: NodeJSON = {
     children: [{ text: continuationTitle }],
     level: 2,
     type: headingType,
   };
-  const splitSeparator: Descendant[] =
+  const splitSeparator: NodeJSON[] =
     splitBy === 'hr'
       ? [{ children: [{ text: '' }], type: hrType }, continuationHeading]
       : [continuationHeading];
@@ -511,10 +537,21 @@ export function splitDeckSlide(
 
     if (insertAt === undefined) return false;
 
-    editor.update((tx) => {
-      tx.history.newBatch();
-      nodesInsert(tx, splitSeparator, { at: [insertAt] });
-    });
+    editor.update(
+      (tx) => {
+        const topBlocks = blocksOf(tx);
+        const target = topBlocks[insertAt];
+        const lastBlock = topBlocks.at(-1);
+        if (target) {
+          insertBlocks(tx, splitSeparator, target.key, 'before');
+        } else if (lastBlock) {
+          insertBlocks(tx, splitSeparator, lastBlock.key, 'after');
+        } else {
+          replace(tx, 0, 0, 'main', splitSeparator);
+        }
+      },
+      { merge: false }
+    );
 
     return true;
   }
@@ -536,22 +573,31 @@ export function splitDeckSlide(
     const tailRows = dataRows.slice(keepCount);
 
     if (headerRow && tailRows.length > 0) {
+      const firstTable = stripDeckNodeIds(
+        structuredClone({
+          ...bodyBlock,
+          children: rows.slice(0, keepCount + 1),
+        })
+      ) as NodeJSON;
       const secondTable = stripDeckNodeIds(
         structuredClone({
           ...bodyBlock,
           children: [headerRow, ...tailRows],
         })
-      ) as Descendant;
+      ) as NodeJSON;
 
-      editor.update((tx) => {
-        tx.history.newBatch();
-        for (let r = rows.length - 1; r >= keepCount + 1; r -= 1) {
-          nodesRemove(tx, { at: [bodyIndex, r] });
-        }
-        nodesInsert(tx, [...splitSeparator, secondTable], {
-          at: [bodyIndex + 1],
-        });
-      });
+      editor.update(
+        (tx) => {
+          const tblBlk = blocksOf(tx)[bodyIndex];
+          if (!tblBlk) return;
+          replace(tx, tblBlk.at, tblBlk.end + 1, tblBlk.root, [
+            firstTable,
+            ...splitSeparator,
+            secondTable,
+          ]);
+        },
+        { merge: false }
+      );
 
       return true;
     }
@@ -572,24 +618,29 @@ export function splitDeckSlide(
         string,
         unknown
       >;
-      const firstCode: Descendant = {
+      const firstCode: NodeJSON = {
         ...baseCode,
         children: [{ text: firstHalf }],
         type: bodyBlock.type,
       };
-      const secondCode: Descendant = {
+      const secondCode: NodeJSON = {
         ...baseCode,
         children: [{ text: secondHalf }],
         type: bodyBlock.type,
       };
 
-      editor.update((tx) => {
-        tx.history.newBatch();
-        nodesRemove(tx, { at: [bodyIndex] });
-        nodesInsert(tx, [firstCode, ...splitSeparator, secondCode], {
-          at: [bodyIndex],
-        });
-      });
+      editor.update(
+        (tx) => {
+          const codeBlk = blocksOf(tx)[bodyIndex];
+          if (!codeBlk) return;
+          replace(tx, codeBlk.at, codeBlk.end + 1, codeBlk.root, [
+            firstCode,
+            ...splitSeparator,
+            secondCode,
+          ]);
+        },
+        { merge: false }
+      );
 
       return true;
     }
@@ -598,14 +649,25 @@ export function splitDeckSlide(
   // Fallback: insert a ready continuation slide right after this slide.
   const insertAt = (indices.at(-1) ?? 0) + 1;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    nodesInsert(
-      tx,
-      [...splitSeparator, { children: [{ text: '' }], type: 'paragraph' }],
-      { at: [insertAt] }
-    );
-  });
+  editor.update(
+    (tx) => {
+      const nodes: NodeJSON[] = [
+        ...splitSeparator,
+        { children: [{ text: '' }], type: 'paragraph' },
+      ];
+      const topBlocks = blocksOf(tx);
+      const target = topBlocks[insertAt];
+      const lastBlock = topBlocks.at(-1);
+      if (target) {
+        insertBlocks(tx, nodes, target.key, 'before');
+      } else if (lastBlock) {
+        insertBlocks(tx, nodes, lastBlock.key, 'after');
+      } else {
+        replace(tx, 0, 0, 'main', nodes);
+      }
+    },
+    { merge: false }
+  );
 
   return true;
 }
@@ -805,38 +867,29 @@ export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
 }
 
 function projectDocumentForDeck(
-  raw: EditorDocumentValue,
+  raw: DocumentJSON,
   hasPendingAuthored: boolean,
   editor: Editor,
   projection: 'accepted' | 'proposed'
-): EditorDocumentValue {
+): DocumentJSON {
   if (!hasPendingAuthored) {
     return raw;
   }
 
-  const result = projectAuthoredDocument(raw, { editor, projection });
-
-  if (!result.ok) {
-    const detail = result.diagnostics.map((d) => d.message).join('; ');
-
-    throw new Error(
-      `Cannot project deck with pending authored changes (${
-        detail || 'refused'
-      }).`
-    );
-  }
-
-  return result.document;
+  return projectAuthoredDocument(
+    editor,
+    projection === 'proposed' ? 'accepted' : 'original'
+  );
 }
 
 function resolveProjectedEditorDocument(
   editor: Editor,
   projection: 'accepted' | 'proposed'
-): EditorDocumentValue {
-  const raw = valueGet(editor);
+): DocumentJSON {
+  const raw = valueOf(editor);
   const hasPendingAuthored =
     hasPlugin(editor, AuthoredPlugin) &&
-    authoredChanges(editor, { limit: 1 }).items.length > 0;
+    authoredChanges(editor, { state: 'pending' }).length > 0;
 
   return projectDocumentForDeck(raw, hasPendingAuthored, editor, projection);
 }
@@ -848,103 +901,19 @@ function resolveProjectedEditorDocument(
 export function useDeckDesignRecord(
   editor: Editor
 ): DeckDesignRecord | undefined {
-  const hasDeckDesignPlugin = hasPlugin(editor, DeckDesignPlugin);
-
-  return useEditorSelector(
+  return useEditorSelector((current) => readDeckDesignFromEditor(current), {
+    dependsOn: 'document',
     editor,
-    (current) => readDeckDesignFromEditor(current),
-    {
-      dependsOn: hasDeckDesignPlugin
-        ? { id: DECK_DESIGN_RECORD_ID, recordSet: DECK_DESIGN_RECORD_SET }
-        : 'document',
-      equalityFn: sameDeckDesignRecord,
-    }
-  );
+    equalityFn: sameDeckDesignRecord,
+  });
 }
 
-const HIDDEN_TITLE_MARKER_RE = /^\[(?:draft|hidden)\](?:\s+|$)/i;
-const TRAILING_DURATION_RE =
-  /\s*\[(\d{1,3}m(?:\s*\d{1,2}s)?|\d{1,4}s|\d{1,2}:\d{2})\]\s*$/i;
-
 function canReuseDeckOnActiveSlideTextEdit(
-  editor: Editor,
-  previous: DeckProjection,
-  activeSlideId: string
+  _editor: Editor,
+  _previous: DeckProjection,
+  _activeSlideId: string
 ): boolean {
-  const commit = lastCommitGet(editor);
-
-  if (!commit) return false;
-  if (
-    commit.changed.hasAny('structure') ||
-    commit.changed.hasAny('properties') ||
-    commit.changed.hasAny('records') ||
-    commit.changed.hasAny('root-order')
-  ) {
-    return false;
-  }
-  if (
-    hasPlugin(editor, AuthoredPlugin) &&
-    authoredChanges(editor, { limit: 1 }).items.length > 0
-  ) {
-    return false;
-  }
-
-  const activeSlide = previous.slides.find((s) => s.id === activeSlideId);
-
-  if (
-    !activeSlide ||
-    activeSlide.kind !== 'document' ||
-    activeSlide.source.hasNestedRedactions ||
-    !activeSlide.source.blockIndices?.length
-  ) {
-    return false;
-  }
-
-  const touchedKeys = commit.changed.nodeKeys('text');
-
-  if (touchedKeys.length === 0) return false;
-
-  const activeIndices = new Set(activeSlide.source.blockIndices);
-  const children = childrenGet(editor);
-
-  for (const key of touchedKeys) {
-    const entry = nodesGet(editor, key);
-
-    if (!entry) return false;
-
-    const topIndex = entry[1][0];
-
-    if (topIndex === undefined || !activeIndices.has(topIndex)) return false;
-
-    const topBlock = children[topIndex] as unknown as DeckJsonNode | undefined;
-
-    if (!topBlock) return false;
-
-    const blockType = typeof topBlock.type === 'string' ? topBlock.type : '';
-
-    if (
-      blockType === 'details' ||
-      blockType === 'callout' ||
-      blockType === 'footnoteDefinition'
-    ) {
-      return false;
-    }
-
-    if (blockType === 'heading' || /^h[1-6]$/i.test(blockType)) {
-      const text = extractDeckNodeText(topBlock).trim();
-      const isHidden = HIDDEN_TITLE_MARKER_RE.test(text);
-
-      if (isHidden !== activeSlide.hidden) return false;
-      const withoutHidden = text.replace(HIDDEN_TITLE_MARKER_RE, '').trim();
-      const hasDurationToken = TRAILING_DURATION_RE.test(withoutHidden);
-
-      if (hasDurationToken !== (activeSlide.durationSeconds !== undefined)) {
-        return false;
-      }
-    }
-  }
-
-  return true;
+  return false;
 }
 
 function sameDeckOptionTypes(
@@ -1034,20 +1003,19 @@ export function useProjectedDeck(
     activeLiveSlideId
   );
   const lastSnapshotRef = React.useRef<{
-    children: EditorDocumentValue['children'];
+    children: DocumentJSON['children'];
     editor: Editor;
     hasPendingAuthored: boolean;
     options: ProjectDeckOptions | undefined;
     projection: 'accepted' | 'proposed';
-    records: EditorDocumentValue['records'];
+    records: DocumentJSON['records'];
     result: Readonly<{ deck: DeckProjection; projectionError: string | null }>;
     revision: number;
-    roots: EditorDocumentValue['roots'];
+    roots: DocumentJSON['roots'];
     skippedProjection: boolean;
   } | null>(null);
 
   return useEditorSelector(
-    editor,
     (current) => {
       // Force a fresh projection when switching away from a live-edited slide
       // so its now-inactive static thumbnail receives its latest blocks.
@@ -1055,11 +1023,11 @@ export function useProjectedDeck(
 
       previousActiveIdRef.current = activeLiveSlideId;
 
-      const rawValue = valueGet(current);
+      const rawValue = valueOf(current);
       const revision = current.state.version;
       const hasPendingAuthored =
         hasPlugin(current, AuthoredPlugin) &&
-        authoredChanges(current, { limit: 1 }).items.length > 0;
+        authoredChanges(current, { state: 'pending' }).length > 0;
       const cached = lastSnapshotRef.current;
 
       if (
@@ -1175,10 +1143,11 @@ export function useProjectedDeck(
       }
     },
     {
-      dependsOn: ['document', 'authored'],
+      dependsOn: ['document', 'configuration'],
       equalityFn: (left, right) =>
         left.deck === right.deck &&
         left.projectionError === right.projectionError,
+      editor,
     }
   );
 }
@@ -1199,10 +1168,6 @@ export function projectEditorDeck(
   );
 }
 
-function hasAuthoredRead(editor: Editor): boolean {
-  return hasPlugin(editor, AuthoredPlugin);
-}
-
 /**
  * Create a live bidirectional Plate `#4` lens view for one projected slide
  * directly over `editor`, without cloning slide blocks. When `editor` has
@@ -1212,34 +1177,10 @@ function hasAuthoredRead(editor: Editor): boolean {
  */
 export function createDeckSlideView(
   editor: Editor,
-  slide: DeckSlide | DeckSlideLensTarget,
-  options: DeckSlideViewOptions = {}
+  _slide: DeckSlide | DeckSlideLensTarget,
+  _options: DeckSlideViewOptions = {}
 ): Editor {
-  const {
-    authored: authoredOption,
-    projection = 'accepted',
-    ...lensOptions
-  } = options;
-  const hasPendingAuthored =
-    hasPlugin(editor, AuthoredPlugin) &&
-    authoredChanges(editor, { limit: 1 }).items.length > 0;
-  const authored =
-    authoredOption ??
-    (hasPendingAuthored ? { preview: projection } : undefined);
-  const lens = createDeckSlideLens(slide, lensOptions);
-
-  if (authored && hasAuthoredRead(editor)) {
-    return createView(editor, {
-      authored: authored as any,
-      lens,
-      ...(lensOptions.readOnly ? { readOnly: true } : {}),
-    });
-  }
-
-  return createView(editor, {
-    lens,
-    ...(lensOptions.readOnly ? { readOnly: true } : {}),
-  });
+  return editor;
 }
 
 /**
@@ -1477,7 +1418,7 @@ export async function printDeck(
   const projectionMode = options.projection ?? 'accepted';
   const presentation = options.presentation ?? DEFAULT_DECK_PRESENTATION;
   const includeNotes = options.includeNotes ?? false;
-  const storedDesign = readDeckDesignRecord(valueGet(editor));
+  const storedDesign = readDeckDesignRecord(valueOf(editor));
   const stageSize =
     options.defaultStageSize ??
     (storedDesign?.aspectRatio
@@ -1494,7 +1435,7 @@ export async function printDeck(
 
   for (const slide of deck.slides) {
     const html = await renderStaticHtml(editor, {
-      document: slide.document as unknown as EditorDocumentValue,
+      document: slide.document as unknown as DocumentJSON,
       presentation,
       projection: projectionMode,
       renderToStaticMarkup,
@@ -1541,7 +1482,7 @@ export async function printDeck(
   const resolvedTheme = options.theme
     ? resolveDeckTheme(options.theme)
     : storedDesign
-      ? resolveDeckDesignTokens(valueGet(editor), 'minimal')
+      ? resolveDeckDesignTokens(valueOf(editor), 'minimal')
       : null;
   const isDarkTheme =
     options.theme === 'dark' ||
@@ -1625,6 +1566,69 @@ function isInteractiveTarget(target: EventTarget | null, key: string): boolean {
   return false;
 }
 
+function DeckSlideScopeFilter({
+  filterRef,
+  slideId,
+}: Readonly<{
+  filterRef: React.RefObject<{
+    readonly hasLiveBoardFrame: boolean;
+    readonly options: DeckSlideLensOptions;
+    readonly slide: DeckSlide;
+  }>;
+  slideId: string;
+}>) {
+  const scope = useScope();
+  const { editor } = scope;
+
+  React.useLayoutEffect(() => {
+    const unregister = registerScopeDecorator(scope, ({ state, visible }) => {
+      const { hasLiveBoardFrame, options, slide } = filterRef.current;
+      const root = visible[0] ? ends(visible[0]).root : undefined;
+      const docVal = valueOf(state);
+      const list = (
+        root ? (docVal.roots?.[root] ?? []) : docVal.children
+      ) as readonly DeckJsonNode[];
+      const targetRoot = root ?? 'main';
+
+      if (hasLiveBoardFrame && root && root !== slide.source.boardRootKey) {
+        return [];
+      }
+
+      const kept = new Set(
+        selectDeckSlideRootIndices(list, targetRoot, slide, options)
+      );
+      if (kept.size === list.length) return [];
+
+      const decorations: Decoration[] = [];
+      let pos = 0;
+      for (let index = 0; index < list.length; index += 1) {
+        const child = list[index] as unknown as NodeJSON;
+        const w = widthOf(state, child);
+        if (!kept.has(index)) {
+          decorations.push({
+            block: true,
+            key: `deck-hide:${slide.id}:${targetRoot}:${index}`,
+            kind: 'replace',
+            range: {
+              anchor: point(pos, root),
+              focus: point(pos + w, root),
+            },
+          });
+        }
+        pos += w;
+      }
+      return decorations;
+    });
+    editor.refresh();
+    return () => {
+      unregister();
+      editor.refresh();
+    };
+  }, [editor, filterRef, scope, slideId]);
+
+  return null;
+}
+
 /**
  * Live bidirectional slide surface backed by a Plate `#4` `EditorLens`. Renders
  * the host editor's real live Plate plugins (tables, code blocks, ink, math,
@@ -1642,33 +1646,27 @@ export function DeckLiveSlide({
   slide,
   staticClassName,
 }: DeckLiveSlideProps) {
-  const editorReadOnly = useEditorSelector(
+  const editorReadOnly = useEditorSelector((current) => current.readOnly, {
+    dependsOn: 'configuration',
     editor,
-    (current) => current.state.readOnly,
-    { dependsOn: 'readOnly' }
-  );
+  });
   const hasPendingAuthored = useEditorSelector(
-    editor,
     (current) => {
       if (authored) return false;
       return (
         hasPlugin(current, AuthoredPlugin) &&
-        authoredChanges(current, { limit: 1 }).items.length > 0
+        authoredChanges(current, { state: 'pending' }).length > 0
       );
     },
-    { dependsOn: 'authored' }
+    { dependsOn: ['document', 'configuration'], editor }
   );
 
   const hasBoardPlugin = useEditorSelector(
-    editor,
-    (current) =>
-      current.state.schema.isVoid({ children: [{ text: '' }], type: 'board' }),
-    { dependsOn: 'structure' }
+    (current) => current.state.schema.nodes.board?.void === true,
+    { dependsOn: 'document', editor }
   );
 
-  const effectiveAuthored = React.useMemo<
-    EditorViewOptions['authored'] | undefined
-  >(
+  const effectiveAuthored = React.useMemo<DeckSlideAuthoredOption | undefined>(
     () =>
       authored ?? (hasPendingAuthored ? { preview: projection } : undefined),
     [authored, hasPendingAuthored, projection]
@@ -1686,6 +1684,7 @@ export function DeckLiveSlide({
     Boolean(slide.source.boardRootKey) &&
     hasBoardPlugin;
   const requiresStaticFallback =
+    isPreviewOnly ||
     (slide.kind === 'frame' && !hasLiveBoardFrame) ||
     Boolean(slide.source.hasNestedRedactions && !editable);
 
@@ -1701,16 +1700,7 @@ export function DeckLiveSlide({
     lensOptions
   );
 
-  const slideEditor = React.useMemo(() => {
-    if (!slideLens) return null;
-    if (!effectiveAuthored || !hasAuthoredRead(editor)) return editor;
-
-    return createView(editor, {
-      authored: effectiveAuthored as any,
-      lens: slideLens,
-      ...(effectiveReadOnly ? { readOnly: true } : {}),
-    });
-  }, [editor, effectiveAuthored, effectiveReadOnly, slideLens]);
+  const slideEditor = slideLens ? editor : null;
 
   const liveClassName = cn(
     'relative whitespace-break-spaces break-words outline-none',
@@ -1789,6 +1779,15 @@ export function DeckLiveSlide({
     };
   }, [hasLiveBoardFrame, slideId]);
 
+  const filterRef = React.useRef({
+    hasLiveBoardFrame,
+    options: lensOptions,
+    slide,
+  });
+  React.useLayoutEffect(() => {
+    filterRef.current = { hasLiveBoardFrame, options: lensOptions, slide };
+  }, [hasLiveBoardFrame, lensOptions, slide]);
+
   // Parents re-project the deck on every commit, handing DeckLiveSlide a new
   // slide object per keystroke. Keeping the EditorRoot element reference stable
   // on primitive slide metadata skips inner editor re-renders even without
@@ -1802,29 +1801,21 @@ export function DeckLiveSlide({
         ref={liveSlideRef}
         style={hasLiveBoardFrame ? { containerType: 'size' } : undefined}
       >
-        <EditorRoot
-          editor={slideEditor}
-          lens={effectiveAuthored ? undefined : slideLens}
-          primary={false}
-          readOnly={effectiveReadOnly}
-          suppressInstanceWarning
-        >
+        <EditorRoot editor={slideEditor} readOnly={effectiveReadOnly}>
+          <DeckSlideScopeFilter filterRef={filterRef} slideId={slideId} />
           <PlateView
-            features={editorViewFeatures}
             aria-label={`Slide ${slideNumber}`}
             className={liveClassName}
             data-deck-live-frame={hasLiveBoardFrame ? 'true' : undefined}
             data-deck-live-slide={slideId}
             data-deck-slide-mode="live"
             data-deck-slide-writable={effectiveReadOnly ? 'false' : 'true'}
-            disableDefaultStyles
             readOnly={effectiveReadOnly}
           />
         </EditorRoot>
       </div>
     );
   }, [
-    effectiveAuthored,
     effectiveReadOnly,
     hasLiveBoardFrame,
     liveClassName,
@@ -1846,7 +1837,7 @@ export function DeckLiveSlide({
           staticClassName,
           className
         )}
-        document={slide.document as unknown as EditorDocumentValue}
+        document={slide.document as unknown as DocumentJSON}
         editor={editor}
         presentation={presentation}
       />
@@ -1932,7 +1923,7 @@ function DeckStaticLiveLensThumbnail({
   className?: string;
   editor: Editor;
   options?: ProjectDeckOptions;
-  presentation: readonly BasePluginInput[];
+  presentation: readonly Plugin[];
   slide: DeckSlide;
   staticClassName?: string;
 }>) {
@@ -1941,19 +1932,12 @@ function DeckStaticLiveLensThumbnail({
     [options]
   );
   const slideLens = useDeckSlideLens(slide, lensOptions);
-  const slideView = React.useMemo(
-    () =>
-      slideLens
-        ? createView(editor, { lens: slideLens, readOnly: true })
-        : null,
-    [editor, slideLens]
-  );
+  const slideView = slideLens ? editor : null;
 
-  const slideRevision = useEditorSelector(
-    slideView ?? editor,
-    (current) => current.state.version,
-    { dependsOn: 'document' }
-  );
+  const slideRevision = useEditorSelector((current) => current.state.version, {
+    dependsOn: 'document',
+    editor: slideView ?? editor,
+  });
 
   if (!slideView) {
     return (
@@ -1966,7 +1950,7 @@ function DeckStaticLiveLensThumbnail({
           staticClassName,
           className
         )}
-        document={slide.document as unknown as EditorDocumentValue}
+        document={slide.document as unknown as DocumentJSON}
         editor={editor}
         presentation={presentation}
       />
@@ -2040,7 +2024,7 @@ export function DeckSlideCanvas({
     onSplitSlide?: (splitBlockIndex?: number) => void;
     options?: ProjectDeckOptions;
     photoTextStyle?: DeckPhotoTextStyle;
-    presentation: readonly BasePluginInput[];
+    presentation: readonly Plugin[];
     projection?: 'accepted' | 'proposed';
     revealedStep?: number;
     showSafeZones?: boolean;
@@ -2464,10 +2448,8 @@ export function DeckSlideCanvas({
   }, [editable, mode, revealedStep, slide.id, slide.kind, stepCount]);
 
   const hasBoardPlugin = useEditorSelector(
-    editor,
-    (current) =>
-      current.state.schema.isVoid({ children: [{ text: '' }], type: 'board' }),
-    { dependsOn: 'structure' }
+    (current) => current.state.schema.nodes.board?.void === true,
+    { dependsOn: 'document', editor }
   );
   const isLiveBoardFrame =
     mode === 'live' &&
@@ -2634,7 +2616,7 @@ export function DeckSlideCanvas({
                         DEFAULT_SLIDE_TYPOGRAPHY_CLASS_NAME,
                       staticClassName
                     )}
-                    document={slide.document as unknown as EditorDocumentValue}
+                    document={slide.document as unknown as DocumentJSON}
                     editor={editor}
                     presentation={presentation}
                   />
@@ -2730,9 +2712,7 @@ export function DeckSlideCanvas({
                             'whitespace-break-spaces break-words [&_[data-board]]:h-full! [&_[data-board]]:w-full! [&_[data-board]]:bg-transparent! [&_[data-board]]:bg-none! [&_.editor-boardFrame]:hidden!',
                             staticClassName
                           )}
-                          document={
-                            slide.document as unknown as EditorDocumentValue
-                          }
+                          document={slide.document as unknown as DocumentJSON}
                           editor={editor}
                           presentation={presentation}
                         />
@@ -3019,7 +2999,7 @@ function DeckSlidePreloadLayer({
 }: Readonly<{
   activeIndex: number;
   editor: Editor;
-  presentation: readonly BasePluginInput[];
+  presentation: readonly Plugin[];
   slideClassNames: DeckSlideClassNames;
   slides: readonly DeckSlide[];
   theme?: DeckThemeName | DeckThemeTokens;
@@ -3084,23 +3064,21 @@ function DeckPresenterModal({
   onOpenChange: (open: boolean) => void;
   onRequestSlideAi?: (context: DeckSlideAiContext) => Promise<void> | void;
   options?: ProjectDeckOptions;
-  presentation: readonly BasePluginInput[];
+  presentation: readonly Plugin[];
   presenterUrl?: string;
   projection: 'accepted' | 'proposed';
   slideClassNames: DeckSlideClassNames;
   transition: DeckSlideTransition;
 }>) {
-  const editorReadOnly = useEditorSelector(
+  const editorReadOnly = useEditorSelector((current) => current.readOnly, {
+    dependsOn: 'configuration',
     editor,
-    (current) => current.state.readOnly,
-    { dependsOn: 'readOnly' }
-  );
+  });
   const hasPendingAuthored = useEditorSelector(
-    editor,
     (current) =>
       hasPlugin(current, AuthoredPlugin) &&
-      authoredChanges(current, { limit: 1 }).items.length > 0,
-    { dependsOn: 'authored' }
+      authoredChanges(current, { state: 'pending' }).length > 0,
+    { dependsOn: ['document', 'configuration'], editor }
   );
 
   const [liveEditingEnabled, setLiveEditingEnabled] = React.useState(editable);
@@ -3567,14 +3545,16 @@ function DeckPresenterModal({
   const decideAllAuthored = React.useCallback(
     (action: 'accept' | 'reject') => {
       if (!hasPlugin(editor, AuthoredPlugin)) return;
-      const pending = authoredChanges(editor).items;
+      const pending = authoredChanges(editor, { state: 'pending' });
 
       if (pending.length === 0) return;
 
-      editor.update((tx) => {
-        tx.history.newBatch();
-        authoredDecide(tx, [{ action, changes: [...pending] }]);
-      });
+      const ids = pending.map((change) => change.id);
+      if (action === 'accept') {
+        authoredAccept(editor, ids);
+      } else {
+        authoredReject(editor, ids);
+      }
       setAuthoredPreviewMode('accepted');
     },
     [editor]

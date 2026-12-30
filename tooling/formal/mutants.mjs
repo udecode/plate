@@ -5,68 +5,59 @@
 export const MUTANTS = [
   {
     description:
-      'Revert VIEW_REVIVERS retired-view guard so reviveEditorView() leaves Activity-hidden views permanently readOnly.',
+      'Skip PlateView unmount cleanup in useLayoutEffect so Activity hide and StrictMode double-mount leak mounted views.',
     expectedFailure: 'F-01',
-    find: 'if ((!destroyed && !retired) || parentDead()) return false;',
+    find: '    if (host.current) start(host.current);\n    return () => end();',
     id: 'M-F01',
-    replace: 'if (!destroyed || parentDead()) return false;',
-    targetRelPath: 'packages/platejs/src/core/scope.ts',
+    replace:
+      '    if (host.current) start(host.current);\n    return undefined;',
+    targetRelPath: 'packages/platejs/src/react/plate-view.tsx',
   },
   {
     description:
-      'Revert PlateSurface effectiveRo store subscriber from subViewState back to NOOP_SUB.',
+      'Watch document instead of configuration in useEditorReadOnly so editor.readOnly flips are missed.',
     expectedFailure: 'F-02',
-    find: 'const effectiveRo = useSyncExternalStore(subViewState, roSnap, roSnap);',
+    find: "    dependsOn: 'configuration',",
     id: 'M-F02',
-    replace:
-      'const effectiveRo = useSyncExternalStore(NOOP_SUB, roSnap, roSnap);',
-    targetRelPath: 'packages/platejs/src/react/plate-view.tsx',
+    replace: "    dependsOn: 'document',",
+    targetRelPath: 'packages/platejs/src/react/selectors.ts',
   },
   {
     description:
-      'Re-introduce AX_W8 F-03 StrictMode SSR bug: clear hk on first attach and wipe SSR DOM in finalize().',
+      'Skip server markup in PlateView so SSR HTML omits rendered document content.',
     expectedFailure: 'F-03',
-    find: `      if (frozenKeys?.size) {
-        for (const h of el.querySelectorAll(\`[\${ATTR_NODE_KEY}]\`)) {
-          const k = frozenKeys.get(getAttr(h, ATTR_NODE_KEY) ?? '');
-          if (k !== undefined) h.setAttribute(ATTR_NODE_KEY, k);
-        }
-      }`,
+    find: '  const [html] = useState(() => ({ __html: markupOf(editor, root) }));',
     id: 'M-F03',
-    replace: `      if (frozenKeys?.size) {
-        for (const h of el.querySelectorAll(\`[\${ATTR_NODE_KEY}]\`)) {
-          const k = frozenKeys.get(getAttr(h, ATTR_NODE_KEY) ?? '');
-          if (k !== undefined) h.setAttribute(ATTR_NODE_KEY, k);
-        }
-        frozenKeys.clear();
-      }`,
-    secondFind: `        const finalize = () => {
-          unregisterRoot?.();
-          handle.destroy();`,
-    secondReplace: `        const finalize = () => {
-          unregisterRoot?.();
-          handle.destroy();
-          el.replaceChildren();`,
+    replace: "  const [html] = useState(() => ({ __html: '' }));",
     targetRelPath: 'packages/platejs/src/react/plate-view.tsx',
   },
   {
     description:
-      'Revert usePluginState inline selector equality gate to require selector identity before isEqual().',
+      'Disable createMemory equality retention so inline selectors return fresh references on every read.',
     expectedFailure: 'F-05',
-    find: 'if (has && key === plugin.state && isEqual(val, next)) {',
+    find: '    const value = last && isEqual(last.value, next) ? last.value : next;',
     id: 'M-F05',
-    replace:
-      'if (has && key === plugin.state && sel === (selector ?? null) && isEqual(val, next)) {',
-    targetRelPath: 'packages/platejs/src/react/context.tsx',
+    replace: '    const value = next;',
+    targetRelPath: 'packages/platejs/src/react/selectors.ts',
   },
   {
     description:
-      'Return uncached fresh array copy from useLiveNodePath getServerSnapshot instead of serverFallbackRef.current.',
+      'Suppress slot watcher notification on node update so portals miss combined prop+structural commits.',
+    expectedFailure: 'F-06',
+    find: '          node = next;\n          watchers.tell();',
+    id: 'M-F06',
+    replace: '          node = next;',
+    targetRelPath: 'packages/platejs/src/react/slots.ts',
+  },
+  {
+    description:
+      'Bypass createMemory in usePart getServerSnapshot so StrictMode hydration loses Object.is stability.',
     expectedFailure: 'F-07',
-    find: '() => serverFallbackRef.current',
+    find: '  return useSyncExternalStore(subscribe, read, read);',
     id: 'M-F07',
-    replace: '() => (fallbackPath ?? DEFAULT_NODE_PATH).slice()',
-    targetRelPath: 'packages/platejs/src/react/widget-subscriptions.ts',
+    replace:
+      '  return useSyncExternalStore(subscribe, read, () => select(snapshot()));',
+    targetRelPath: 'packages/platejs/src/react/selectors.ts',
   },
 ];
 

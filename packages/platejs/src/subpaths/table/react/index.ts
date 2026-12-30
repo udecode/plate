@@ -1,7 +1,4 @@
 export { TableCellPlugin, type TableResize } from '../../../features/table';
-/** Enable table range editing and clipboard handling for a custom grid schema. */
-export { tableInputSlots } from '../../../features/table/input';
-export { tableViewFeature } from './table-view.internal';
 export {
   bindPassiveTableElement,
   schedulePassiveTableSync,

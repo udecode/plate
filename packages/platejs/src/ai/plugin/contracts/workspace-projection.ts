@@ -1,27 +1,33 @@
-import { type AuthoredChange, authoredChanges } from '../../../authored';
+import { authoredChanges, projectAuthoredDocument } from '../../../authored';
 import {
-  type Descendant,
-  type DocumentValue,
+  blocksIn,
+  type DocumentJSON,
   type Editor,
-  getProjectedNodeOrigin,
+  elementOf,
   hasPlugin,
-  isEditorProjected,
   isElementNode,
-  isSafeObjectKey,
-  type Path,
-  childrenGet,
-  selectionRoot,
-  valueGet,
+  type NodeJSON,
+  valueOf,
 } from '../../../core';
-import { getRawDocumentValue } from '../../../core/commit-pipeline';
-import { normalizeRoot } from '../../../core/step-validate';
-import { tryResolveAILensView } from '../aiPolicy.internal';
+import { selectionRoot } from '../../../core/tree-selection';
+import {
+  getEditorEffectiveLens,
+  tryResolveAILensView,
+} from '../aiPolicy.internal';
+import {
+  type IndexPath as Path,
+  isLiveEditor,
+  isSafeObjectKey,
+  normalizeRoot,
+  pathOfBlock,
+  readRootChildrenFromDoc,
+} from '../aiTree.internal';
 import {
   type AIContextRecordProvider,
   type AIContextRecordRef,
   type AIVisibilityLens,
-  type EditorReadBlock,
   createEditorAgent,
+  type EditorReadBlock,
 } from '../editorAgent';
 
 /** Read block entry annotated with whether it holds a pending suggestion. */
@@ -33,67 +39,38 @@ export type EditorAgentTarget =
   | Editor
   | Readonly<{
       readonly id: string;
-      readonly value: DocumentValue;
+      readonly value: DocumentJSON;
     }>;
 
-export interface AiAuthoredPortLike {
-  readonly withViewAuthored?: <T>(
-    view: Readonly<{ readonly intent?: 'edit' | 'propose' }>,
-    fn: () => T
-  ) => T;
-}
-
 type LensObjectLike = Readonly<{
-  project?: (
-    nodes: readonly Descendant[],
-    root?: string
-  ) => readonly Descendant[];
+  project?: (nodes: readonly NodeJSON[], root?: string) => readonly NodeJSON[];
   projectMeta?: (
     meta: Readonly<Record<string, unknown>>
   ) => Readonly<Record<string, unknown>>;
   projectRecords?: (
-    records: NonNullable<DocumentValue['records']>
-  ) => NonNullable<DocumentValue['records']>;
-  projectValue?: (doc: DocumentValue) => DocumentValue;
+    records: NonNullable<DocumentJSON['records']>
+  ) => NonNullable<DocumentJSON['records']>;
+  projectValue?: (doc: DocumentJSON) => DocumentJSON;
   readOnly?: boolean;
 }>;
 
 interface ProjectedBlockEntry {
   readonly blockId: string;
   readonly projectedIndex: number;
-  readonly projectedNode: Descendant;
+  readonly projectedNode: NodeJSON;
   readonly rawIndex: number;
-  readonly rawNode: Descendant;
+  readonly rawNode: NodeJSON;
   readonly readIndex: number;
 }
 
-function walkOrigin<T>(
-  node: unknown,
-  visit: (cur: object) => T | undefined
-): T | undefined {
-  let cur: unknown = node;
-  const seen = new WeakSet<object>();
-  while (cur && typeof cur === 'object' && !seen.has(cur)) {
-    seen.add(cur);
-    const hit = visit(cur);
-    if (hit !== undefined) return hit;
-    const orig = getProjectedNodeOrigin(cur);
-    if (!orig || orig === cur) break;
-    cur = orig;
-  }
-  return undefined;
-}
-
 export function readRootNodesSafe(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   root?: string
-): readonly Descendant[] {
-  if (!root || root === 'main') return doc.children;
-  const { roots } = doc;
-  return roots && Object.hasOwn(roots, root) ? (roots[root] ?? []) : [];
+): readonly NodeJSON[] {
+  return readRootChildrenFromDoc(doc, root);
 }
 
-function getBlockIdAt(node: Descendant, index: number): string {
+function getBlockIdAt(node: NodeJSON, index: number): string {
   return isElementNode(node) &&
     typeof node.id === 'string' &&
     node.id.length > 0
@@ -102,7 +79,7 @@ function getBlockIdAt(node: Descendant, index: number): string {
 }
 
 export function isEditorReadOnly(editor: Editor): boolean {
-  return Boolean(editor.state.readOnly);
+  return Boolean(editor.readOnly);
 }
 
 function isCustomLens(lens?: AIVisibilityLens): boolean {
@@ -121,17 +98,17 @@ export function isLensReadOnly(lens?: AIVisibilityLens): boolean {
 }
 
 export function projectDocumentWithLens(
-  value: DocumentValue,
+  value: DocumentJSON,
   lens?: AIVisibilityLens
-): DocumentValue {
+): DocumentJSON {
   if (!isCustomLens(lens)) return value;
   if (typeof lens !== 'object' || lens === null) return { children: [] };
   const port = lens as LensObjectLike;
   if (typeof port.projectValue === 'function') return port.projectValue(value);
   if (typeof port.project !== 'function') return { children: [] };
-  let nextRoots: Record<string, readonly Descendant[]> | undefined;
+  let nextRoots: Record<string, readonly NodeJSON[]> | undefined;
   if (value.roots) {
-    nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
+    nextRoots = Object.create(null) as Record<string, readonly NodeJSON[]>;
     for (const rKey of Object.keys(value.roots)) {
       if (isSafeObjectKey(rKey) && Object.hasOwn(value.roots, rKey)) {
         nextRoots[rKey] = port.project(value.roots[rKey], rKey);
@@ -144,7 +121,7 @@ export function projectDocumentWithLens(
       : undefined;
   const nextMeta =
     typeof port.projectMeta === 'function' && value.meta
-      ? port.projectMeta(value.meta)
+      ? (port.projectMeta(value.meta) as DocumentJSON['meta'])
       : undefined;
   return {
     children: port.project(value.children, 'main'),
@@ -157,19 +134,16 @@ export function projectDocumentWithLens(
 }
 
 function resolveRawIndexForProjectedNode(
-  projectedNode: Descendant,
+  projectedNode: NodeJSON,
   projectedIndex: number,
-  rawNodes: readonly Descendant[],
+  rawNodes: readonly NodeJSON[],
   rawIndexByRef: ReadonlyMap<object, number>,
   rawIdCounts: ReadonlyMap<string, number>,
   claimedRaw: ReadonlySet<number>,
   hasProjection: boolean
 ): number {
-  const byRef = walkOrigin(projectedNode, (cur) => {
-    const idx = rawIndexByRef.get(cur);
-    return idx !== undefined && !claimedRaw.has(idx) ? idx : undefined;
-  });
-  if (byRef !== undefined) return byRef;
+  const byRef = rawIndexByRef.get(projectedNode);
+  if (byRef !== undefined && !claimedRaw.has(byRef)) return byRef;
   if (
     isElementNode(projectedNode) &&
     typeof projectedNode.id === 'string' &&
@@ -188,7 +162,7 @@ function resolveRawIndexForProjectedNode(
     : -1;
 }
 
-function buildRefAndIdIndex(nodes: readonly Descendant[]) {
+function buildRefAndIdIndex(nodes: readonly NodeJSON[]) {
   const indexByRef = new Map<object, number>();
   const idCounts = new Map<string, number>();
   for (let i = 0; i < nodes.length; i += 1) {
@@ -206,37 +180,31 @@ function buildRefAndIdIndex(nodes: readonly Descendant[]) {
 }
 
 function projectBlocksWithOrigin(
-  rawDoc: DocumentValue,
+  rawDoc: DocumentJSON,
   lens?: AIVisibilityLens,
   root?: string,
-  readDocOverride?: DocumentValue,
-  editorHasProjection = false
+  baseForProjection?: DocumentJSON
 ): {
   readonly byRawIndex: ReadonlyMap<number, ProjectedBlockEntry>;
   readonly byReadIndex: ReadonlyMap<number, ProjectedBlockEntry>;
   readonly entries: readonly ProjectedBlockEntry[];
-  readonly projectedDoc: DocumentValue;
-  readonly rawDoc: DocumentValue;
-  readonly readDoc: DocumentValue;
+  readonly projectedDoc: DocumentJSON;
+  readonly rawDoc: DocumentJSON;
+  readonly readDoc: DocumentJSON;
 } {
   const docRoot = normalizeRoot(root);
-  const readDoc = readDocOverride ?? rawDoc;
-  const projectedDoc = projectDocumentWithLens(readDoc, lens);
+  const projectedDoc = projectDocumentWithLens(
+    baseForProjection ?? rawDoc,
+    lens
+  );
   const rawNodes = readRootNodesSafe(rawDoc, docRoot);
-  const readNodes = readRootNodesSafe(readDoc, docRoot);
   const projectedNodes = readRootNodesSafe(projectedDoc, docRoot);
   const hasLens = isCustomLens(lens);
-  const hasProjection = hasLens || editorHasProjection;
 
   const { idCounts: rawIdCounts, indexByRef: rawIndexByRef } =
     buildRefAndIdIndex(rawNodes);
-  const { idCounts: readIdCounts, indexByRef: readIndexByRef } =
-    readDoc === rawDoc
-      ? { idCounts: rawIdCounts, indexByRef: rawIndexByRef }
-      : buildRefAndIdIndex(readNodes);
 
   const claimedRaw = new Set<number>();
-  const claimedRead = new Set<number>();
   const entries: ProjectedBlockEntry[] = [];
   const byRawIndex = new Map<number, ProjectedBlockEntry>();
   const byReadIndex = new Map<number, ProjectedBlockEntry>();
@@ -250,36 +218,32 @@ function projectBlocksWithOrigin(
       rawIndexByRef,
       rawIdCounts,
       claimedRaw,
-      hasProjection
+      hasLens
     );
     if (rawIndex >= 0) claimedRaw.add(rawIndex);
-    const readIndex =
-      readDoc === rawDoc
-        ? rawIndex
-        : resolveRawIndexForProjectedNode(
-            projectedNode,
-            pIdx,
-            readNodes,
-            readIndexByRef,
-            readIdCounts,
-            claimedRead,
-            hasLens
-          );
-    if (readIndex >= 0) claimedRead.add(readIndex);
     const entry: ProjectedBlockEntry = {
       blockId: getBlockIdAt(projectedNode, pIdx),
       projectedIndex: pIdx,
       projectedNode,
       rawIndex,
       rawNode: rawIndex >= 0 ? rawNodes[rawIndex] : projectedNode,
-      readIndex,
+      readIndex: rawIndex,
     };
     entries.push(entry);
-    if (rawIndex >= 0) byRawIndex.set(rawIndex, entry);
-    if (readIndex >= 0) byReadIndex.set(readIndex, entry);
+    if (rawIndex >= 0) {
+      byRawIndex.set(rawIndex, entry);
+      byReadIndex.set(rawIndex, entry);
+    }
   }
 
-  return { byRawIndex, byReadIndex, entries, projectedDoc, rawDoc, readDoc };
+  return {
+    byRawIndex,
+    byReadIndex,
+    entries,
+    projectedDoc,
+    rawDoc,
+    readDoc: rawDoc,
+  };
 }
 
 export function projectBlocksForTarget(
@@ -287,17 +251,13 @@ export function projectBlocksForTarget(
   lens?: AIVisibilityLens,
   root?: string
 ) {
-  if ('~state' in target) {
-    const rawDoc = getRawDocumentValue(target);
-    const readDoc = valueGet(target);
-    const editorHasProjection = isEditorProjected(target) || rawDoc !== readDoc;
-    return projectBlocksWithOrigin(
-      rawDoc,
-      lens,
-      root,
-      readDoc,
-      editorHasProjection
-    );
+  if (isLiveEditor(target)) {
+    const effective = getEditorEffectiveLens(target, lens) ?? 'allow-all';
+    const rawDoc = valueOf(target);
+    const authoredDoc = hasPlugin(target, 'authored')
+      ? projectAuthoredDocument(target, 'accepted')
+      : rawDoc;
+    return projectBlocksWithOrigin(rawDoc, effective, root, authoredDoc);
   }
   return projectBlocksWithOrigin(target.value, lens, root);
 }
@@ -359,31 +319,24 @@ export function annotatePendingAuthoredBlocks(
     'annotatePendingAuthoredBlocks'
   );
   if (confinedView && hasPlugin(confinedView, 'authored')) {
-    const visibleChildren = childrenGet(confinedView);
-    const collectPending = (items: readonly AuthoredChange[]) => {
-      for (const change of items) {
-        for (const range of change.ranges) {
-          if (normalizeRoot(selectionRoot(range)) !== undefined) continue;
-          const a = range.anchor.path[0];
-          const b = range.focus.path[0];
-          if (a === undefined || b === undefined) continue;
-          const from = Math.min(a, b);
-          const to = Math.max(a, b);
-          for (let idx = from; idx <= to; idx += 1) {
-            const node = visibleChildren[idx];
-            if (!node) continue;
-            pendingIds.add(getBlockIdAt(node, idx));
-          }
+    const { byRawIndex } = projectBlocksForTarget(confinedView, options?.lens);
+    const changes = authoredChanges(confinedView, { state: 'pending' });
+    for (const change of changes) {
+      for (const part of change.parts) {
+        if (normalizeRoot(selectionRoot(part.base)) !== undefined) continue;
+        const touched = part.node
+          ? [elementOf(confinedView, part.node)].filter(
+              (b): b is NonNullable<typeof b> => b !== null
+            )
+          : blocksIn(confinedView, part.base);
+        for (const blk of touched) {
+          const path = pathOfBlock(confinedView, blk);
+          const topIdx = path[0];
+          if (topIdx === undefined) continue;
+          const entry = byRawIndex.get(topIdx);
+          if (entry) pendingIds.add(entry.blockId);
         }
       }
-    };
-    const firstPage = authoredChanges(confinedView, { limit: 200 });
-    collectPending(firstPage.items);
-    let { cursor } = firstPage;
-    while (cursor) {
-      const page = authoredChanges(confinedView, { cursor, limit: 200 });
-      collectPending(page.items);
-      ({ cursor } = page);
     }
   }
 
@@ -417,8 +370,9 @@ export function readWorkspaceAiRecordRefs(
   const maxRecords = options?.maxRecords ?? 100;
   const refs: AIContextRecordRef[] = [];
   const seen = new Set<string>();
-  const topBlocks = childrenGet(view).slice(0, limit);
-  const walk = (nodes: readonly Descendant[], basePath: Path) => {
+  const { entries } = projectBlocksForTarget(view, options?.lens);
+  const topBlocks = entries.slice(0, limit).map((e) => e.projectedNode);
+  const walk = (nodes: readonly NodeJSON[], basePath: Path) => {
     for (let i = 0; i < nodes.length && refs.length < maxRecords; i += 1) {
       const node = nodes[i];
       if (!isElementNode(node)) continue;

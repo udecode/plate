@@ -1,9 +1,4 @@
-import {
-  type Descendant,
-  type Editor,
-  isElementNode,
-  nodesIsContent,
-} from '../../core';
+import { isElementNode, type NodeJSON } from '../../core';
 import { TableMap } from './table-map';
 import type { TableSelection } from './types';
 
@@ -16,12 +11,14 @@ function escapeMarkdown(value: string) {
     .replace(/\r\n?|\n/g, '<br>');
 }
 
+const nodePlainText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodePlainText).join('') : node.text;
+
 export function serializeTable(
-  editor: Editor,
   view: TableSelection | null,
   format: TableFormat,
   explicit: boolean
-) {
+): string | null {
   if (format !== 'csv' && format !== 'markdown' && format !== 'tsv') {
     throw new TypeError(
       "Table serialize format must be 'csv', 'markdown', or 'tsv'."
@@ -35,27 +32,13 @@ export function serializeTable(
     explicit || view.cells.length > 1
       ? view.bounds
       : { maxCol: map.width - 1, maxRow: map.height - 1, minCol: 0, minRow: 0 };
-  const isContent = (node: Descendant) => nodesIsContent(editor, node);
-  const text = (node: Descendant): string =>
-    isElementNode(node)
-      ? node.children.filter(isContent).map(text).join('')
-      : node.text;
+
   const rows: number[] = [];
-  for (let r = minRow; r <= maxRow; r += 1) {
-    if (isContent(table.children[r])) rows.push(r);
-  }
+  for (let r = minRow; r <= maxRow; r += 1) rows.push(r);
   const columns: number[] = [];
-  for (let c = minCol; c <= maxCol; c += 1) {
-    if (
-      rows.some((r) => {
-        const cell = map.cellNode(table, map.ordinalAt(r, c));
-        return cell && isContent(cell);
-      })
-    ) {
-      columns.push(c);
-    }
-  }
+  for (let c = minCol; c <= maxCol; c += 1) columns.push(c);
   if (!columns.length) return null;
+
   const alignments = columns.map(() => new Set<unknown>());
   const values = rows.map((r) =>
     columns.map((c, i) => {
@@ -64,16 +47,16 @@ export function serializeTable(
         return '';
       }
       const cell = map.cellNode(table, ord);
-      if (!cell || !isContent(cell)) return '';
-      const blocks = cell.children.filter(isContent);
+      if (!cell) return '';
       if (format === 'markdown') {
-        for (const block of blocks) {
-          if (isElementNode(block)) alignments[i].add(block.textAlign);
+        for (const block of cell.children) {
+          if (isElementNode(block)) alignments[i]?.add(block.textAlign);
         }
       }
-      return blocks.map(text).join('\n');
+      return cell.children.map(nodePlainText).join('\n');
     })
   );
+
   if (format === 'markdown') {
     const lines = values.map(
       (row) => `| ${row.map(escapeMarkdown).join(' | ')} |`
@@ -87,6 +70,7 @@ export function serializeTable(
     lines.splice(1, 0, `| ${divider.join(' | ')} |`);
     return lines.join('\n');
   }
+
   const csv = format === 'csv';
   const quote = csv ? /[",\r\n]/ : /^"|[\t\r\n]/;
   const lines = values.map((row) =>

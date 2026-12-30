@@ -3,19 +3,23 @@
 import { cn } from 'cn';
 import { ClipboardPasteIcon, Megaphone } from 'lucide-react';
 import {
-  childrenGet,
+  allBlocks,
   type Editor as EditorInstance,
-  focusEditor,
-  getPlainText,
-  pointsEnd,
-  rangesGet,
-  selectionSet,
+  point,
+  select,
   SingleBlockPlugin,
   SingleLinePlugin,
+  span,
+  textOf,
   TrailingBlockPlugin,
+  valueOf,
 } from 'platejs';
-import { isComposingKeyEvent } from 'platejs/dom';
-import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
+import {
+  focusEditor,
+  getEditableElement,
+  isComposingKeyEvent,
+} from 'platejs/dom';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -34,21 +38,24 @@ const paragraph = (text: string) => [
 const count = (total: number, noun: string) =>
   `${total} ${noun}${total === 1 ? '' : 's'}`;
 
-const readText = (editor: EditorInstance) => getPlainText(childrenGet(editor));
+const readText = (editor: EditorInstance) =>
+  textOf(editor, span(0, editor.doc.size()));
 
 const lines = (editor: EditorInstance) =>
   count(readText(editor).split('\n').length, 'line');
 
-function replaceByPaste(
-  editor: EditorInstance,
-  editable: HTMLElement | null,
-  text: string
-) {
-  const all = rangesGet(editor, []);
-  if (!editable || !all) return;
+function replaceByPaste(editor: EditorInstance, text: string) {
+  const editable = getEditableElement(editor);
+  const blocks = allBlocks(editor);
+  const first = blocks[0];
+  const last = blocks.at(-1);
+  if (!editable || !first || !last) return;
 
   editor.update((tx) => {
-    selectionSet(tx, { ...all, kind: 'text' });
+    select(tx, {
+      anchor: point(first.start, first.root),
+      focus: point(last.end, last.root),
+    });
   });
   focusEditor(editor);
 
@@ -81,8 +88,6 @@ function scrollCaretIntoRow(editable: HTMLElement | null) {
 
 export default function SingleBlockDemo() {
   const [draftIndex, setDraftIndex] = React.useState(0);
-  const titleRef = React.useRef<HTMLDivElement>(null);
-  const messageRef = React.useRef<HTMLDivElement>(null);
   const title = useCreateEditor({
     initialValue: paragraph('Order #4821 arrives in 15 min'),
     plugins: [...BasicBlocksKit, TrailingBlockPlugin, SingleLinePlugin],
@@ -96,8 +101,8 @@ export default function SingleBlockDemo() {
 
   const pasteDraft = () => {
     const draft = DRAFTS[draftIndex];
-    replaceByPaste(title, titleRef.current, draft);
-    replaceByPaste(message, messageRef.current, draft);
+    replaceByPaste(title, draft);
+    replaceByPaste(message, draft);
     setDraftIndex((draftIndex + 1) % DRAFTS.length);
   };
 
@@ -120,7 +125,6 @@ export default function SingleBlockDemo() {
         <div className="grid @min-[52rem]:grid-cols-[minmax(0,1fr)_18rem]">
           <div className="min-w-0 space-y-4 px-4 py-4 sm:px-5">
             <NotificationField
-              ref={titleRef}
               aria-multiline={false}
               className="[scrollbar-width:none] overflow-x-auto whitespace-pre *:w-max *:min-w-full"
               editor={title}
@@ -138,20 +142,22 @@ export default function SingleBlockDemo() {
                 if (event.key !== 'Enter') return;
                 event.preventDefault();
                 message.update((tx) => {
-                  selectionSet(tx, pointsEnd(message, []));
+                  const last = allBlocks(tx).at(-1);
+                  if (last) select(tx, point(last.end, last.root, -1));
                 });
                 focusEditor(message);
               }}
-              onSelectionChange={() => scrollCaretIntoRow(titleRef.current)}
+              onSelectionChange={() =>
+                scrollCaretIntoRow(getEditableElement(title))
+              }
             />
             <NotificationField
-              ref={messageRef}
               className="min-h-24"
               editor={message}
               label="Message"
               placeholder="Write a message"
               readout={(editor) =>
-                `${count(childrenGet(editor).length, 'block')} · ${lines(editor)}`
+                `${count(valueOf(editor).children.length, 'block')} · ${lines(editor)}`
               }
             />
             <p className="text-xs/5 text-muted-foreground">
@@ -165,6 +171,21 @@ export default function SingleBlockDemo() {
         </div>
       </div>
     </div>
+  );
+}
+
+function useExternalEditorValue<T>(
+  editor: EditorInstance,
+  read: (editor: EditorInstance) => T
+): T {
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => editor.subscribe(() => onStoreChange()),
+    [editor]
+  );
+  return React.useSyncExternalStore(
+    subscribe,
+    () => read(editor),
+    () => read(editor)
   );
 }
 
@@ -182,6 +203,16 @@ function NotificationField({
   readout: (editor: EditorInstance) => string;
 }) {
   const readoutId = React.useId();
+  const readoutText = useExternalEditorValue(editor, readout);
+
+  React.useEffect(() => {
+    if (!onSelectionChange) return undefined;
+    return editor.subscribe((receipt) => {
+      if (receipt.before.selection !== receipt.after.selection) {
+        onSelectionChange();
+      }
+    });
+  }, [editor, onSelectionChange]);
 
   return (
     <div className="space-y-1.5" data-slot="notification-field">
@@ -191,10 +222,10 @@ function NotificationField({
           id={readoutId}
           className="text-xs text-muted-foreground tabular-nums"
         >
-          {useEditorSelector(editor, readout, { dependsOn: 'document' })}
+          {readoutText}
         </span>
       </div>
-      <EditorRoot editor={editor} onSelectionChange={onSelectionChange}>
+      <EditorRoot editor={editor}>
         <EditorContainer className="ring-offset-card" variant="select">
           <Editor
             aria-describedby={readoutId}
@@ -213,8 +244,8 @@ function NotificationPreview({
   message,
   title,
 }: Record<'message' | 'title', EditorInstance>) {
-  const titleText = useEditorSelector(title, readText);
-  const messageText = useEditorSelector(message, readText);
+  const titleText = useExternalEditorValue(title, readText);
+  const messageText = useExternalEditorValue(message, readText);
 
   return (
     <section

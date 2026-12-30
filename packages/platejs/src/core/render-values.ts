@@ -5,11 +5,6 @@ export const hasAsciiControl = (raw: string, includeC1 = false): boolean => {
   }
   return false;
 };
-const UNSAFE_CSS_RE =
-  /(?:[;{}\\]|\/\*|\*\/|!\s*important\b|(?:^|[^a-zA-Z0-9_-])(?:url|-webkit-image-set|image-set|image|src|cross-fade|attr|var|expression)\s*\(|javascript\s*:|vbscript\s*:|@import|behavior\s*:|-moz-binding)/i;
-/** Returns true when a CSS value contains script, URL, or injection tokens. */
-export const isUnsafeCssValue = (raw: string): boolean =>
-  typeof raw !== 'string' || hasAsciiControl(raw) || UNSAFE_CSS_RE.test(raw);
 export const urlHead = (s: string): string => {
   const i = s.search(/[/?#]/);
   return i === -1 ? s : s.slice(0, i);
@@ -49,14 +44,6 @@ export function splitSrcsetCandidates(
   return out;
 }
 export const words = (s: string): Set<string> => new Set(s.split(' '));
-export function tagMap(identity: string, aliases: Record<string, string>) {
-  const tags = Object.assign(
-    Object.create(null) as Record<string, string>,
-    aliases
-  );
-  for (const k of identity.split(' ')) tags[k] = k;
-  return tags;
-}
 const NAMED_ENTITIES: Readonly<Record<string, string>> =
   /*#__PURE__*/
   (() => {
@@ -82,10 +69,7 @@ export function decodeHtmlEntities(raw: string): string {
     (full, hex?: string, dec?: string, named?: string, legacy?: string) => {
       if (hex !== undefined) return decodeNum(hex, 16);
       if (dec !== undefined) return decodeNum(dec, 10);
-      const k = named ?? legacy;
-      return k !== undefined && Object.hasOwn(NAMED_ENTITIES, k)
-        ? NAMED_ENTITIES[k]
-        : full;
+      return NAMED_ENTITIES[named ?? legacy ?? ''] ?? full;
     }
   );
 }
@@ -97,33 +81,9 @@ const HTML_ESC: Readonly<Record<string, string>> = {
   '>': '&gt;',
 };
 const esc = (v: string, re: RegExp, g: RegExp) =>
-  re.test(v) ? v.replace(g, (c) => HTML_ESC[c]) : v;
+  re.test(v) ? v.replace(g, (c) => HTML_ESC[c] ?? c) : v;
 /** Escapes ampersands and angle brackets for HTML text content. */
 export const escapeHtmlText = (v: string): string => esc(v, /[&<>]/, /[&<>]/g);
 /** Escapes special characters for safe double-quoted HTML attribute values. */
 export const escapeHtmlAttr = (v: string): string =>
   esc(v, /[&<>"']/, /[&<>"']/g);
-const SEGMENTER =
-  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
-    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-    : null;
-/** Returns UTF-16 length of the grapheme cluster adjacent to `offset` in `forward` direction. */
-export function graphemeStep(
-  text: string,
-  offset: number,
-  forward: boolean
-): number {
-  if (forward ? offset >= text.length : offset <= 0) return 0;
-  const seg = SEGMENTER?.segment(
-    forward ? text.slice(offset) : text.slice(0, offset)
-  ).containing(forward ? 0 : offset - 1);
-  if (seg) {
-    return Math.min(
-      forward ? text.length - offset : offset,
-      seg.segment.length
-    );
-  }
-  return (text.codePointAt(forward ? offset : offset - 2) ?? 0) > 0xff_ff
-    ? 2
-    : 1;
-}

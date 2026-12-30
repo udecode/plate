@@ -154,7 +154,6 @@
   "devDependencies": {
     "@base-ui/react": "1.10.0",
     "@platejs/cli": "workspace:*",
-    "@platejs/playwright": "workspace:^",
     "@shikijs/compat": "1.1.7",
     "@tailwindcss/cli": "4.3.5",
     "@types/mdast": "^4.0.4",

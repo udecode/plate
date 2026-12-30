@@ -1,19 +1,52 @@
 import type { InkMark, InkSample } from '..';
-import { type Editor, type NodeKey, nodesById, nodesGet } from '../../core';
-import {
-  clipsCssAxes,
-  getOwnerWindow,
-  isCssContainingBlock,
-  isHTMLElementNode,
-} from '../../dom/geometry';
+import { type Editor, type NodeKey, nodeOf } from '../../core';
 import {
   boundsOfPolylines,
   type InkClipRect,
 } from '../lib/inkGeometry.internal';
 import type { InkBox, InkPlacement } from '../lib/inkMatch.internal';
 import { idOf } from '../lib/inkPlaces.internal';
+import { findBlockById } from '../lib/inkRecords.internal';
 import { readInkDomNodeKey, resolveInkDOMNode } from './inkLayerHost.internal';
 import { type InkLayerOrigin, inkBoxIn } from './inkMeasure.internal';
+
+const getOwnerWindow = (node: Node | null | undefined): Window | null =>
+  node?.ownerDocument?.defaultView ??
+  (typeof window !== 'undefined' ? window : null);
+
+const isHTMLElementNode = (
+  node: unknown,
+  win: Window | null
+): node is HTMLElement => {
+  if (!node || typeof node !== 'object') return false;
+  const winRecord = win as unknown as Readonly<{
+    HTMLElement?: typeof HTMLElement;
+  }> | null;
+  const Ctor = winRecord?.HTMLElement ?? globalThis.HTMLElement;
+  return typeof Ctor === 'function' ? node instanceof Ctor : false;
+};
+
+const OVERFLOW_CLIPS = /(?:auto|scroll|hidden|clip)/;
+
+const clipsCssAxes = (
+  style: CSSStyleDeclaration | null,
+  _node: Element
+): Readonly<{ x: boolean; y: boolean }> => {
+  if (!style) return { x: false, y: false };
+  const x = OVERFLOW_CLIPS.test(style.overflowX || style.overflow || '');
+  const y = OVERFLOW_CLIPS.test(style.overflowY || style.overflow || '');
+  return { x, y };
+};
+
+const isCssContainingBlock = (style: CSSStyleDeclaration | null | undefined) =>
+  Boolean(
+    style &&
+    ((style.transform && style.transform !== 'none') ||
+      (style.perspective && style.perspective !== 'none') ||
+      (style.filter && style.filter !== 'none') ||
+      (style.contain &&
+        /\b(?:layout|paint|strict|content)\b/.test(style.contain)))
+  );
 
 export type InkClipAncestor = Readonly<{
   clipsX: boolean;
@@ -252,7 +285,7 @@ export const resolvePinChain = (
     innerText.parentElement.closest('[data-editor-inline]') === null
       ? innerText.parentElement
       : null;
-  const startNode =
+  const startNode: HTMLElement | null =
     voidTarget ??
     textStart ??
     (isHTMLElementNode(element, view) ? element : element.parentElement);
@@ -617,7 +650,7 @@ export const containerOwnsMarkedBlock = (
   );
 
   if (enclosingKey) {
-    const id = idOf(nodesGet(view, enclosingKey)?.[0]);
+    const id = idOf(nodeOf(view, enclosingKey));
 
     if (id !== undefined && byBlock.has(id)) {
       markedKeys.add(enclosingKey);
@@ -627,7 +660,7 @@ export const containerOwnsMarkedBlock = (
   }
 
   for (const blockId of byBlock.keys()) {
-    const hit = nodesById(view, blockId);
+    const hit = findBlockById(view, blockId);
 
     if (!hit) continue;
 
@@ -689,7 +722,7 @@ export const touchedMarksOnMount = (
     if (markedKeys.has(key)) {
       affects = true;
     } else {
-      const id = idOf(nodesGet(view, key)?.[0]);
+      const id = idOf(nodeOf(view, key));
 
       if (id !== undefined && byBlock.has(id)) {
         markedKeys.add(key);

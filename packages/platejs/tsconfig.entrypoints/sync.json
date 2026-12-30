@@ -15,8 +15,6 @@
     "../src/sync/e2ee/**/*",
     "../src/sync/server/**/*",
     "../src/sync/cloudflare/**/*",
-    "../src/sync/local/index.*",
-    "../src/sync/postgres/**/*",
     "../src/sync/server/index.*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
@@ -30,7 +28,7 @@
       "path": "./core.json"
     },
     {
-      "path": "./sync-e2ee.json"
+      "path": "./kernel-log.json"
     }
   ]
 }

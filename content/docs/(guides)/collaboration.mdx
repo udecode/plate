@@ -30,7 +30,7 @@ Build collaborative editing by composing independent layers instead of coupling 
 | --- | --- | --- |
 | Real-time rooms, reconnect buffer, multi-tab coordination, and remote cursors | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | [Sync](/docs/sync) |
 | PostgreSQL or Cloudflare Durable Objects room storage | `platejs/sync/server` | [Sync](/docs/sync) |
-| Offline persistence, causal oplog, cold merge, and WebCrypto E2EE | `platejs/sync/local` (`LocalSyncPlugin`, `createLocalOplog`), `platejs/labs/e2ee-vault` (`createBlindRelay`) | [Local Sync](/docs/local-sync) |
+| Offline persistence, local stores, and WebCrypto E2EE | `platejs/sync` (`SyncPlugin`, `browserStore`, `memoryStore`), `platejs/labs/e2ee-vault` | [Local Sync](/docs/local-sync) |
 | Multi-document graph, backlinks, indexes, transactions, Shape sync, and live IVM queries | `platejs/labs/workspace`, `platejs/labs/workspace/query`, `platejs/labs/workspace/react`, `platejs/labs/workspace/server` | [Workspace](/docs/workspace) |
 | Proposed edits and review decisions in the document | `platejs/authored`, `SuggestionKit` | [Suggestions](/docs/suggestion), [Authored Changes](/docs/authored-changes) |
 | Anchored comment threads, replies, and range/line-box anchor geometry | `platejs/comments`, `platejs/comments/react`, `platejs/react` | [Comments](/docs/comment) |
@@ -47,10 +47,10 @@ Every layer owns a distinct slice of state and writes canonical document changes
 - **Authored changes own proposals.** `AuthoredPlugin` stores pending insertions, deletions, formatting, and structural changes inside the document with stable change IDs. `SuggestionKit` adds suggesting-mode UX and review highlights on top of the same record format.
 - **Comments stay in your database.** `CommentsPlugin` keeps quote-verified anchors (`api.anchors()`) alongside each document revision while your app stores thread rows and authorizes writes through `initialState.mutate`. A comment thread can target either a text range or an authored change (`{ type: 'change', id }`).
 - **Discussion joins review UI.** Copied `DiscussionKit` (`@plate/discussion`) renders block indicators and popovers for comments and authored changes, while copied `FloatingDiscussionKit` (`@plate/floating-discussion`) renders collision-free right-margin cards that fall back to the popover on narrow screens. Both read author names and avatars from `UserDirectoryProvider`.
-- **Presence stays ephemeral.** `platejs/sync/react` tracks remote selections, spatial pointers (`setPresencePointer`, `useSyncRemotePointer`), and bounded presence metadata (`setPresenceMeta`) without writing to document history, paired with the copied `remote-cursor-overlay` component and the [Cursor Chat preview](/blocks/cursor-chat-demo).
-- **Multi-tab coordination shares one socket and writer.** `createMultiTabCoordinator` and `createMultiTabWorkerHost` (`platejs/sync`) elect one leader via Web Locks (with optional `SharedWorker` hosting) so `mountMultiTabSocket` + `webSocketMuxDial` + `multiplexWebSocketHandler` (`platejs/sync/server`, up to `SYNC_MAX_MUX_CHANNELS` = `512` virtual channels) share one physical WebSocket, while `mountMultiTabStorage` / `coordinatedStorageAdapter` (`platejs/sync`) keep one exclusive local storage writer.
+- **Presence stays ephemeral.** `platejs/sync/react` tracks remote selections and peer presence (`syncSetPresence`, `useSyncPeers`, `useSyncSelection`, `PeerCaret`) without writing to document history, paired with the copied `remote-cursor-overlay` component and the [Cursor Chat preview](/blocks/cursor-chat-demo).
+- **Local persistence uses browser storage.** `browserStore` (`platejs/sync`) persists room state and offline edits in IndexedDB so reloaded tabs catch up cleanly on reconnect.
 - **Workspace queries stay live incrementally.** `WorkspaceQueryStore.watch(spec)` (`platejs/labs/workspace/query`) and `useWorkspaceQuery(store, spec)` (`platejs/labs/workspace/react`) run pure-TypeScript Z-set incremental view maintenance over filters, inner/left/leftMulti joins, sorted windows, and exact rollups alongside FTS5 field-scoped search (`fields`) and recursive CTE `queryHierarchy` (`ancestors` / `descendants`).
-- **Range and line-box anchors stay pinned across reflows.** `captureTextQuoteAnchor` and `relocateTextQuoteAnchor` (`platejs`) relocate W3C `TextQuoteSelector` anchors after edits, while `useRangeAnchorGeometry`, `useRangeAnchorGeometryFrame`, `useLineBoxAnchors`, and `useLineBoxAnchorsFrame` (`platejs/react`, paired with `authoredViewBlocks(editor)` from `platejs/authored`) measure batched single-frame range and line-box coordinates across scroll, zoom, and suggestion previews.
+- **Range and line-box anchors stay pinned across reflows.** `captureTextQuoteAnchor` and `relocateTextQuoteAnchor` (`platejs`) relocate W3C `TextQuoteSelector` anchors after edits, while `useRangeAnchorGeometry` and `useLineBoxAnchors` (`platejs/react`) measure range and line-box coordinates across scroll, zoom, and suggestion previews.
 
 ## Quick composition
 
@@ -96,13 +96,14 @@ export function CollaborativeEditor({
         ...DiscussionKit,
         CollaborationPlugin.create({
           room: roomId,
-          transport: webSocketTransport({
-            token: () => fetchSyncToken(roomId),
-            url: `wss://sync.example.com/rooms/${roomId}`,
-          }),
+          transport: webSocketTransport(
+            `wss://sync.example.com/rooms/${roomId}`,
+            {
+              token: () => fetchSyncToken(roomId),
+            }
+          ),
         }),
       ],
-      schema: { id: 'workspace-doc', version: 1 },
       userId: user.id,
     },
     [roomId, user.id]
@@ -110,7 +111,7 @@ export function CollaborativeEditor({
 
   const status = useSyncStatus(editor);
   const readOnly =
-    status.connection === 'opening' ||
+    status.connection === 'loading' ||
     status.connection === 'stopped' ||
     status.access === 'read';
 
@@ -120,7 +121,7 @@ export function CollaborativeEditor({
         <SyncReview editor={editor} />
         <EditorContainer>
           <Editor
-            aria-busy={status.connection === 'opening'}
+            aria-busy={status.connection === 'loading'}
             readOnly={readOnly}
           />
         </EditorContainer>
@@ -130,7 +131,7 @@ export function CollaborativeEditor({
 }
 ```
 
-Wire the matching authoritative server with `createSyncServer` from `platejs/sync/server` using `postgresStorage` (`platejs/sync/server`) or `syncRoom` (`platejs/sync/server`). See [Sync](/docs/sync) for the complete server setup and offline conflict handling.
+Wire the matching authoritative server with `createSyncServer` or `SyncRoomHost` from `platejs/sync/server`. See [Sync](/docs/sync) for the complete server setup and offline conflict handling.
 
 ## Authorization and safety boundaries
 
@@ -147,17 +148,14 @@ Do not rely on UI mode or client-side plugins for access control:
 
 ### Reconnect recovery and conflict handling
 
-- **In-memory vs durable outbox:** `SyncPlugin` buffers unsent edits in memory during brief disconnects and rebases them over server entries on reconnect. While `unsent > 0`, the client attaches a browser `beforeunload` warning, and closing the tab drops in-memory drafts. Pass `storage` (any `StorageAdapter` from `platejs/sync`) and `locks` (`createWebLocks`) to persist unsent batches across tab reloads and crashes.
-- **No silent loss on expired bases or refusals:** When server compaction or a schema upgrade advances past a client's base revision (`'expired'`), or when the room refuses a batch (`'conflict'`, `'refused'`, `'decision'`, `'judged'`, `'invalid'`, or `'size'`), the client moves unconfirmed edits into `syncKept(editor)` with full text and lossless `exportChange()`.
-- **Explicit recovery actions:** Resolve kept items in `SyncReview` or with `syncDecide(editor, id, 'apply' | 'suggest' | 'discard')`. Applying an expired batch runs a 3-way branch merge that converges non-conflicting edits and refuses hard same-span conflicts (`reason: 'conflict'`). Passing `'suggest'` turns a kept plain edit into an authored proposal. Terminal `'epoch'`, `'ahead'`, or `'invalid'` stops require `syncRecover(editor)` to move unsent batches into kept cards and reconnect from room head. `syncRestart(editor)` retries transient auth or open failures only.
-- **Single-writer fencing and multi-tab failover:** `createSyncServer` runs one authoritative writer per room with sticky room routing and durable `(epoch, head, revision)` CAS fencing over `postgresStorage` or `syncRoom` Durable Objects. Multi-tab browser sessions share one physical WebSocket (`mountMultiTabSocket`, `webSocketMuxDial`, `multiplexWebSocketHandler`) and one exclusive local storage writer (`mountMultiTabStorage`, `coordinatedStorageAdapter`) through `createMultiTabCoordinator` and optional `createMultiTabWorkerHost`. During leader handoff, follower writes fail fast with `MultiTabCoordinatorError` (`'leader-changed'`) instead of overwriting a newer head.
+- **In-memory vs durable outbox:** `SyncPlugin` buffers unsent edits in memory during brief disconnects and rebases them over server entries on reconnect. Pass `store: browserStore()` from `platejs/sync` to persist unsent edits across tab reloads.
+- **No silent loss on expired bases or refusals:** When server compaction or a schema upgrade advances past a client's base revision, or when the room refuses a batch, the client surfaces unconfirmed edits through `useSyncKept(editor)`.
+- **Explicit recovery actions:** Resolve kept items in `SyncReview` or dismiss them with `syncDismiss(editor, id)`. Call `syncRestart(editor)` to recover from terminal stops and reconnect from the room head.
+- **Single-writer rooms:** `createSyncServer` and `SyncRoomHost` (`platejs/sync/server`) run one authoritative writer per room over `memoryStore()` or `sqliteStore`.
 
-### Offline 3-way cold merge
+### Offline persistence
 
-Use `platejs/sync/local` (`LocalSyncPlugin` or `createLocalOplog`) when users edit offline across reloads or long disconnects. Lock-free `indexedDbStorageAdapter`, `opfsStorageAdapter`, and `sqliteStorageAdapter` persist a causal oplog (`OpId`, `Frontiers`, `VersionVector`) and exchange binary `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` payloads.
-
-- **Deterministic convergence:** Concurrent text inserts preserve every peer's text across all delivery orders, and colliding block IDs remint so both blocks survive.
-- **Explicit 3-way conflict boundaries:** Call `importBatch` or `mergeCold({ base, remote, strategy: 'auto' | 'keep-conflicts' })` to reconcile diverged offline copies. Under `'keep-conflicts'`, hard conflicts return structured records for `resolveConflicts` instead of overwriting text silently. `mergeCold` requires explicit `base` and `remote` documents; omitting either throws `LocalSyncError` with code `'missing-base'`. When the two schemas have incompatible wire contracts, `mergeCold` returns `{ status: 'schema-mismatch' }`.
+Use `platejs/sync` (`SyncPlugin` with `browserStore` or `memoryStore`) when users edit offline across reloads or disconnects, and pair with `platejs/labs/e2ee-vault` for encrypted vault backups and device pairing.
 
 ### Schema-decoupled live sync and migrations
 
@@ -187,7 +185,7 @@ Before replacing an existing sync stack, run a spike against your production doc
 1. **Test concurrent human and AI edits on your custom blocks.** Configure `createSyncServer` with your custom element plugins and named `schema: { id, version }` (default `unknown: 'preserve'`), connect two browser editors plus `createSyncServerAgent` from `platejs/ai`, and edit the same custom block concurrently under `'suggest'` and `'edit'` grants.
 2. **Test proposal accept, reject, and undo.** Propose text and custom-block changes from a `'suggest'` peer or AI agent, accept and reject them from a peer with `decide: true`, then undo and redo local edits and decisions to confirm remote commits stay out of local undo history and take-backs converge.
 3. **Test disconnect, reload, and expired-base recovery.** Call `syncSetOnline(editor, false)`, edit both online and offline tabs including a tab reload with durable `storage` attached, compact the server past the offline client's base revision, reconnect, and verify clean rebases alongside `SyncReview` handling for hard conflicts (`'apply'`, `'suggest'`, `'discard'`).
-4. **Test offline 3-way cold merge for disconnected sessions.** If your product supports multi-day offline editing, attach `LocalSyncPlugin`, diverge two local copies, run `importBatch` or `mergeCold` with `'keep-conflicts'`, and verify your UI resolves conflicts through `resolveConflicts`.
+4. **Test offline 3-way cold merge for disconnected sessions.** If your product supports multi-day offline editing, attach `SyncPlugin`, diverge two local copies, run `importBatch` or `mergeCold` with `'keep-conflicts'`, and verify your UI resolves conflicts through `resolveConflicts`.
 5. **Test one mixed-version deploy and one breaking cutover.** Add a new block plugin on the server and a newer client under `unknown: 'preserve'` while an older client stays connected, confirm the older client negotiates capability-subset admission, renders the new block through `unknownWidget`, and keeps editing sibling blocks, and exercise a `migrate` cutover for one breaking version bump.
 6. **Verify sticky room routing and WebSocket upgrade headers.** Confirm your deployment routes all connections for one room to one writer instance over Cloudflare Durable Objects or consistent-hashed pods backed by primary read-write PostgreSQL, and echoes `Sec-WebSocket-Protocol: editor-sync.v4`.
 

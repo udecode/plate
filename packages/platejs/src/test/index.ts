@@ -7,7 +7,7 @@ export {
 export {
   BROWSER_HANDLE_KEY,
   type BrowserHandle,
-  type PliteBrowserHandleElement,
+  type BrowserHandleElement,
   browserHandle,
 } from './browser-handle';
 export {
@@ -27,6 +27,10 @@ export {
   type HyperscriptEditorFixture,
   type HyperscriptShorthands,
   type TestEditorFixture,
+  type TestPath,
+  type TestPoint,
+  type TestRange,
+  type TestTextSelection,
   createAnchor,
   createCursor,
   createDataTransfer,
@@ -41,9 +45,14 @@ export {
   elements,
   jsx,
   projectTestSelectionRange,
+  resolveTestSelection,
   voidChildren,
 } from './fixtures';
-export { mockDOMHost } from './mock-dom-host';
+export {
+  getMockDOMHost,
+  type MockDOMHostApi,
+  mockDOMHost,
+} from './mock-dom-host';
 export {
   PHYSICS_CHECK_IDS,
   type PhysicsCaretGeometry,

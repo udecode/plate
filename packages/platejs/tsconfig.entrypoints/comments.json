@@ -23,12 +23,6 @@
   "references": [
     {
       "path": "./core.json"
-    },
-    {
-      "path": "./interchange.json"
-    },
-    {
-      "path": "./labs-lens.json"
     }
   ]
 }

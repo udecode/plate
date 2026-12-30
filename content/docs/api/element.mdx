@@ -8,11 +8,11 @@ description: "Inspect and match element nodes, schema behavior, and void renderi
 ## Interface
 
 ```typescript
-import type { Descendant } from "platejs";
+import type { NodeJSON } from "platejs";
 
 interface ElementNode {
   readonly type: string;
-  readonly children: readonly Descendant[];
+  readonly children: readonly NodeJSON[];
   readonly [key: string]: unknown;
 }
 ```
@@ -24,7 +24,6 @@ interface ElementNode {
   - [Void vs Not Void](/docs/api/element#void-vs-not-void)
     - [Rendering Void Elements](/docs/api/element#rendering-void-elements)
 - [Static methods](/docs/api/element#static-methods)
-  - [Retrieval methods](/docs/api/element#retrieval-methods)
   - [Check methods](/docs/api/element#check-methods)
 
 ## Element behavior types
@@ -55,7 +54,7 @@ to the text children of void elements.
 
 Keep the empty text child in the document. Bind a component to the owning plugin and render `EditorElement` with its `children` so Plate preserves the editable shell and selection anchor.
 
-Use the [Equation](/docs/equation), [Mention](/docs/mention), or [Horizontal Rule](/docs/basic-blocks) component for a complete example. `useElementSelected({ mode: 'text' })` subscribes to a text selection reaching the rendered element; keep its selection ring in that component. A block selection of the void or its parent paints the shared block highlight instead.
+Use the [Equation](/docs/equation), [Mention](/docs/mention), or [Horizontal Rule](/docs/basic-blocks) component for a complete example. `useNodeSelection({ mode: 'text' })` subscribes to a text selection reaching the rendered element; keep its selection ring in that component. A block selection of the void or its parent paints the shared block highlight instead.
 
 Marks on a markable void's text child can control its visible style. The schema's `isMarkableVoid` policy determines whether the editor applies those marks.
 
@@ -63,26 +62,12 @@ Marks on a markable void's text child can control its visible style. The schema'
 
 Import flat element helpers directly from `platejs`.
 
-### Retrieval methods
-
-#### `elementMatches(element: ElementNode, props: Partial<ElementNode>) => boolean`
-
-Check if an element matches a set of `props`. Note: This checks custom properties, but it does not ensure that any children are equivalent.
-
 ### Check methods
 
 #### `isElementNode(value: unknown) => value is ElementNode`
 
 Check if a `value` implements the `ElementNode` interface.
 
-#### `isElementList(value: unknown) => value is readonly ElementNode[]`
-
-Check if a `value` is an array of `ElementNode` objects.
-
-#### `isElementType<TType extends string>(value: unknown, type: TType) => value is ElementNode & { readonly type: TType }`
-
-Check if a value implements the `ElementNode` interface and has `type` equal to the given element type string.
-
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['isElementNode', 'isElementList', 'isElementType', 'elementMatches', 'ElementNode', 'NodeEntry']} />
+<ApiReference entrypoint="platejs" symbols={['isElementNode', 'ElementNode', 'Block']} />

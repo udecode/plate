@@ -1,56 +1,47 @@
 import {
-  AuthoredPolicyPort,
-  correctionFacet,
-  type Descendant,
+  defineInputRule,
+  definePlugin,
   domElementSpecFacet,
+  draw,
   type Editor,
+  elementOf,
   type ElementNode,
-  getPlainText,
+  ends,
+  findAbove,
   getPluginStore,
-  inputRuleFacet,
-  InsertText,
+  type InputRule,
+  InsertSlice,
+  isCollapsed,
   isElementNode,
   isTextNode,
+  type NodeJSON,
+  type NodeKey,
   nodeSchema,
-  nodesBlocks,
-  nodesGet,
-  nodesInsert,
-  nodesRemove,
-  nodesReplaceChildren,
-  nodesSet,
   override,
-  type Path,
-  pathCompare,
-  pathEquals,
-  type PluginInputRule,
   pluginOptions,
   pluginStoreFacet,
   type Point,
+  point,
   provide,
-  type Range,
-  rangeEdges,
-  rangeIsCollapsed,
-  rangesGet,
-  type Selection,
-  slotFacet,
-  type TextNode,
+  rangeOf,
+  replace,
+  select,
+  setProps,
+  sliceText,
+  type Span,
+  span,
+  split,
+  textOf,
   type Transaction,
+  unwrap,
+  widthOf,
+  wrap,
 } from '../../core';
-import { hasSameLeafMarks } from '../../core/clone';
-import { inputStages } from '../../core/input-stages';
-import { defineBuiltinPlugin } from '../../core/plugin';
-import type { BaseInputRule } from '../../core/public-types';
-import type { FeatureStage } from '../../dom/input/features';
 import {
   isTransactionTarget,
   resolveEditorFromTarget,
   runBlockUpdate,
 } from './block-utils';
-import {
-  findInlineLinkEndExit,
-  insertTextExitingInlineLink,
-} from './link-input';
-import { extractSingleUrlMatchingHtml, tryPasteSingleUrl } from './link-paste';
 import {
   admitLinkUrl,
   DEFAULT_LINK_ALLOWED_SCHEMES,
@@ -58,16 +49,22 @@ import {
   resolveLinkAllowedSchemes,
 } from './link-url';
 
+/** Inline element node representing a hyperlink with URL and target. */
+export interface LinkElement extends ElementNode {
+  readonly target?: string;
+  readonly type: 'link';
+  readonly url: string;
+}
+
 /** Options for unwrapping an inline hyperlink. */
 export interface LinkUnwrapOptions {
-  readonly at?: Path | Point | Selection;
-  readonly root?: string;
+  readonly at?: NodeKey | Point | Span;
   readonly split?: boolean;
 }
 
 /** Options for inserting or updating an inline hyperlink. */
 export interface LinkUpsertOptions {
-  readonly at?: Path | Point | Selection;
+  readonly at?: NodeKey | Point | Span;
   readonly target?: string | null;
   readonly text?: string;
   readonly url: string;
@@ -80,38 +77,39 @@ interface LinkPluginOptions {
   readonly getAttributes?: (
     link: Readonly<{ url: string }>
   ) => Readonly<Record<string, unknown>>;
-  readonly initialState?: Readonly<Record<string, unknown>>;
-  readonly inputRules?: ReadonlyArray<PluginInputRule | BaseInputRule>;
+  readonly initialState?: Readonly<{
+    readonly allowedSchemes?: readonly string[];
+    readonly defaultLinkAttributes?: Readonly<Record<string, unknown>>;
+    readonly keepSelectedTextOnPaste?: boolean;
+    readonly parseUrl?: (
+      value: string,
+      fallback: (value: string) => string | undefined
+    ) => string | undefined;
+  }>;
+  readonly inputRules?: readonly InputRule[];
   readonly keepSelectedTextOnPaste?: boolean;
   readonly parseUrl?: (
     value: string,
     fallback: (value: string) => string | undefined
   ) => string | undefined;
-  readonly rules?: {
-    readonly normalize?: { readonly removeEmpty?: boolean };
-  };
 }
 
-/** Reads the active link plugin configuration state/options for `editor` without bag lookups. */
+/** Reads the active link plugin configuration state/options for `editor`. */
 export function readLinkPluginStateValue<T = unknown>(
   editor: Editor,
   key: string
 ): T | undefined {
-  const store = getPluginStore<Record<string, unknown>>(editor, 'link');
+  const store = getPluginStore(editor, 'link');
   const val = store.get(key);
   if (val !== undefined) return val as T;
-  const opts = pluginOptions<Record<string, unknown>>(editor, 'link');
-  const initial = opts?.initialState as
-    | Readonly<Record<string, unknown>>
-    | undefined;
-  if (initial && key in initial) return initial[key] as T;
+  const opts = pluginOptions(editor, 'link');
   if (opts && key in opts) return opts[key] as T;
   return undefined;
 }
 
 const resolveEditorLinkAllowedSchemes = (editor: Editor): readonly string[] => {
-  const store = getPluginStore<Record<string, unknown>>(editor, 'link');
-  const opts = pluginOptions<Record<string, unknown>>(editor, 'link');
+  const store = getPluginStore(editor, 'link');
+  const opts = pluginOptions(editor, 'link');
   return resolveLinkAllowedSchemes(store, opts);
 };
 
@@ -160,21 +158,31 @@ export function linkParseDraft(
   return parseLinkDraftUrl(rawInput, resolveEditorLinkAllowedSchemes(editor));
 }
 
+function resolveSpanFromAt(
+  tx: Transaction,
+  at?: NodeKey | Point | Span
+): Span | null {
+  if (at === undefined) return rangeOf(tx.state.selection);
+  if (typeof at === 'string') {
+    const el = elementOf(tx, at);
+    return el ? span(el.start, el.end, el.root) : null;
+  }
+  if ('pos' in at) return { anchor: at, focus: at };
+  return at;
+}
+
 /** Unwraps inline link elements covering the target or current selection on `target`. */
 export function linkUnwrap(
   target: Editor | Transaction,
   opts?: LinkUnwrapOptions
 ): boolean {
   return runBlockUpdate(target, (tx) => {
-    const at = opts?.at ?? tx.selection();
-    if (!at) return false;
-    const root =
-      opts?.root ??
-      ('root' in at ? at.root : undefined) ??
-      tx.selection()?.root ??
-      undefined;
-    const range = rangesGet(tx, at, undefined, root);
-    return !!range && editLinkRange(tx, range, root, { split: opts?.split });
+    if (typeof opts?.at === 'string') {
+      return unwrap(tx, opts.at);
+    }
+    const targetSpan = resolveSpanFromAt(tx, opts?.at);
+    if (!targetSpan) return false;
+    return unwrap(tx, 'link', targetSpan);
   });
 }
 
@@ -186,126 +194,64 @@ function upsertLinkInTx(
   const allowedSchemes = resolveEditorLinkAllowedSchemes(editor);
   const { at, target, text, url: rawUrl } = options;
   const hasTarget = 'target' in options;
-  const normalizedTarget = target ?? undefined;
-  const curSel = tx.selection();
-  const targetLoc = at ?? curSel;
-  if (!targetLoc) return undefined;
-  const locRoot =
-    typeof targetLoc === 'object' &&
-    !Array.isArray(targetLoc) &&
-    'root' in targetLoc &&
-    typeof targetLoc.root === 'string'
-      ? targetLoc.root
-      : curSel?.root;
+  const normalizedTarget = target ?? null;
 
-  const findLinkAncestor = (
-    path: Path
-  ): readonly [ElementNode, Path] | null => {
-    for (let len = path.length; len >= 1; len -= 1) {
-      const candidate = path.slice(0, len);
-      const node = nodesGet(tx, candidate, locRoot)?.[0];
-      if (node && isElementNode(node) && node.type === 'link') {
-        return [node, candidate];
-      }
-    }
-    return null;
-  };
+  const existing =
+    typeof at === 'string'
+      ? (() => {
+          const el = elementOf(tx, at);
+          return el && el.node.type === 'link' ? el : null;
+        })()
+      : (() => {
+          const targetSpan = resolveSpanFromAt(tx, at);
+          if (!targetSpan) return null;
+          const anchorLink = findAbove(tx, 'link', targetSpan.anchor);
+          if (!anchorLink) return null;
+          const focusLink = findAbove(tx, 'link', targetSpan.focus);
+          return focusLink?.key === anchorLink.key ? anchorLink : null;
+        })();
 
-  const findExistingLink = (): readonly [ElementNode, Path] | null => {
-    if (Array.isArray(targetLoc)) {
-      const direct = nodesGet(tx, targetLoc, locRoot)?.[0];
-      if (direct && isElementNode(direct) && direct.type === 'link') {
-        return [direct, targetLoc];
-      }
-      return findLinkAncestor(targetLoc);
-    }
-    if ('path' in targetLoc && Array.isArray(targetLoc.path)) {
-      return findLinkAncestor(targetLoc.path);
-    }
-    if ('anchor' in targetLoc && targetLoc.anchor) {
-      const anchorLink = findLinkAncestor(targetLoc.anchor.path);
-      if (!anchorLink) return null;
-      if ('focus' in targetLoc && targetLoc.focus) {
-        const focusLink = findLinkAncestor(targetLoc.focus.path);
-        if (!focusLink || !pathEquals(anchorLink[1], focusLink[1])) {
-          return null;
-        }
-      }
-      return anchorLink;
-    }
-    return null;
-  };
-
-  const existing = findExistingLink();
   if (existing) {
-    const [linkNode, linkPath] = existing;
     const nextUrl =
-      rawUrl === linkNode.url
-        ? linkNode.url
+      rawUrl === existing.node.url
+        ? existing.node.url
         : admitLinkUrl(rawUrl, allowedSchemes);
     if (!nextUrl) return undefined;
 
-    const patch: Record<string, unknown> = {};
     let changed = false;
-    if (nextUrl !== linkNode.url) {
+    const patch: Record<string, string | null> = {};
+    if (nextUrl !== existing.node.url) {
       patch.url = nextUrl;
       changed = true;
     }
-    if (hasTarget && normalizedTarget !== linkNode.target) {
+    if (hasTarget && (normalizedTarget ?? undefined) !== existing.node.target) {
       patch.target = normalizedTarget;
       changed = true;
     }
     if (Object.keys(patch).length > 0) {
-      nodesSet(tx, patch, { at: linkPath, root: locRoot });
+      setProps(tx, existing.key, patch);
     }
 
     if (text !== undefined) {
       const nextText = text.length === 0 ? nextUrl : text;
-      const currentText = getPlainText([linkNode]);
+      const currentText = textOf(tx, existing.key);
       if (nextText !== currentText) {
-        const firstLeaf = linkNode.children.find(isTextNode);
-        const inheritedMarks: Record<string, unknown> = {};
-        if (firstLeaf) {
-          for (const [k, v] of Object.entries(firstLeaf)) {
-            if (k !== 'text' && v !== undefined) inheritedMarks[k] = v;
-          }
+        const refreshed = elementOf(tx, existing.key) ?? existing;
+        const firstLeaf = refreshed.node.children.find(isTextNode);
+        const marks = firstLeaf
+          ? Object.fromEntries(
+              Object.entries(firstLeaf).filter(
+                ([k, v]) => k !== 'text' && v !== undefined
+              )
+            )
+          : {};
+        replace(tx, refreshed.start, refreshed.end, refreshed.root, [
+          { ...marks, text: nextText },
+        ]);
+        if (at === undefined) {
+          select(tx, point(refreshed.start + nextText.length, refreshed.root));
         }
-        const normSelRoot = curSel?.root === 'main' ? undefined : curSel?.root;
-        const normLocRoot = locRoot === 'main' ? undefined : locRoot;
-        const isWithinLinkPath = (path: Path): boolean =>
-          path.length >= linkPath.length &&
-          linkPath.every((v, i) => path[i] === v);
-        const selWasInsideLink =
-          curSel?.kind === 'text' &&
-          normSelRoot === normLocRoot &&
-          isWithinLinkPath(curSel.anchor.path) &&
-          isWithinLinkPath(curSel.focus.path);
-        if (linkNode.children.length > 0) {
-          nodesReplaceChildren(tx, [], {
-            at: linkPath,
-            count: linkNode.children.length,
-            index: 0,
-            root: locRoot,
-          });
-        }
-        nodesInsert(tx, [{ ...inheritedMarks, text: nextText }], {
-          at: [...linkPath, 0],
-          root: locRoot,
-        });
         changed = true;
-        if (at === undefined || selWasInsideLink) {
-          const endPt: Point = {
-            offset: nextText.length,
-            path: [...linkPath, 0],
-            ...(locRoot !== undefined ? { root: locRoot } : {}),
-          };
-          tx.setSelection({
-            anchor: endPt,
-            focus: endPt,
-            kind: 'text',
-            ...(locRoot !== undefined ? { root: locRoot } : {}),
-          });
-        }
       }
     }
     return changed || undefined;
@@ -313,73 +259,74 @@ function upsertLinkInTx(
 
   const safe = admitLinkUrl(rawUrl, allowedSchemes);
   if (!safe) return undefined;
-  const nextText = text !== undefined && text.length > 0 ? text : undefined;
+  const targetSpan = resolveSpanFromAt(tx, at);
+  if (!targetSpan) return undefined;
 
-  const range = rangesGet(tx, targetLoc, undefined, locRoot);
-  if (!range) return undefined;
-  if (!rangeIsCollapsed(range)) {
-    return (
-      editLinkRange(tx, range, locRoot, {
-        select: at === undefined,
-        target: normalizedTarget,
-        text: nextText,
-        url: safe,
-      }) || undefined
-    );
-  }
-  const insertPoint: Point = range.anchor;
-  const parent = nodesGet(tx, insertPoint.path.slice(0, -1), locRoot)?.[0];
-  if (!isElementNode(parent) || !tx.schema.canInsert(parent.type, 'link')) {
-    return undefined;
-  }
-
-  const leaf = nodesGet(tx, insertPoint.path, locRoot)?.[0];
-  if (!leaf || !isTextNode(leaf)) return undefined;
-
-  const inheritedMarks: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(leaf)) {
-    if (k !== 'text' && v !== undefined) inheritedMarks[k] = v;
-  }
-  const linkText = nextText ?? safe;
-  const linkElement: LinkElement = {
-    children: [{ ...inheritedMarks, text: linkText }],
-    ...(normalizedTarget !== undefined ? { target: normalizedTarget } : {}),
-    type: 'link',
+  let { from, to } = ends(targetSpan);
+  const { root } = ends(targetSpan);
+  const linkProps = {
+    ...(normalizedTarget ? { target: normalizedTarget } : {}),
+    type: 'link' as const,
     url: safe,
   };
-  const parentPath = insertPoint.path.slice(0, -1);
-  const leafIdx = insertPoint.path.at(-1) ?? 0;
-  const linkIdx = leafIdx + 1;
-  if (insertPoint.offset === 0) {
-    nodesInsert(tx, [{ text: '' }, linkElement], {
-      at: [...parentPath, leafIdx],
-      root: locRoot,
-    });
-  } else if (insertPoint.offset >= leaf.text.length) {
-    nodesInsert(tx, [linkElement, { text: '' }], {
-      at: [...parentPath, leafIdx + 1],
-      root: locRoot,
-    });
-  } else {
-    tx.splitLeaf(insertPoint.path, insertPoint.offset, locRoot);
-    nodesInsert(tx, [linkElement], {
-      at: [...parentPath, leafIdx + 1],
-      root: locRoot,
-    });
+
+  if (isCollapsed(targetSpan)) {
+    const linkText = text && text.length > 0 ? text : safe;
+    const linkNode: LinkElement = {
+      ...linkProps,
+      children: [{ text: linkText }],
+    };
+    replace(tx, from, from, root, [linkNode]);
+    if (at === undefined) {
+      select(tx, point(from + 1 + linkText.length, root));
+    }
+    return true;
   }
-  const nextPt: Point = {
-    offset: linkText.length,
-    path: [...parentPath, linkIdx, 0],
-    ...(locRoot !== undefined ? { root: locRoot } : {}),
-  };
-  if (at === undefined) {
-    tx.setSelection({
-      anchor: nextPt,
-      focus: nextPt,
-      kind: 'text',
-      ...(locRoot !== undefined ? { root: locRoot } : {}),
-    });
+
+  // Split any partially-overlapping boundary links so untouched halves remain linked,
+  // then unwrap links inside the selection before replacing or wrapping.
+  const endLink = findAbove(tx, 'link', point(to, root, -1));
+  if (endLink && to > endLink.start && to < endLink.end) {
+    tx.step({ at: point(to, root), depth: 1, kind: 'split', props: null });
+    to += 1;
   }
+  const startLink = findAbove(tx, 'link', point(from, root, 1));
+  if (startLink && from > startLink.start && from < startLink.end) {
+    tx.step({ at: point(from, root), depth: 1, kind: 'split', props: null });
+    from += 1;
+    to += 2;
+  }
+
+  // Unwrap any links now completely within [from, to] (adjusting `to` by -2 per unwrapped link).
+  while (true) {
+    let foundLink: ReturnType<typeof elementOf> = null;
+    for (const [k, atPos, node] of tx.state.doc.nodes(span(from, to, root))) {
+      if (isElementNode(node) && node.type === 'link' && atPos.pos >= from) {
+        const el = elementOf(tx, k);
+        if (el && el.end + 1 <= to) {
+          foundLink = el;
+          break;
+        }
+      }
+    }
+    if (!foundLink) break;
+    unwrap(tx, foundLink.key);
+    to -= 2;
+  }
+
+  if (text && text.length > 0) {
+    const linkNode: LinkElement = {
+      ...linkProps,
+      children: [{ text }],
+    };
+    replace(tx, from, to, root, [linkNode]);
+    if (at === undefined) {
+      select(tx, span(from + 1, from + 1 + text.length, root));
+    }
+    return true;
+  }
+
+  wrap(tx, linkProps, span(from, to, root));
   return true;
 }
 
@@ -391,347 +338,132 @@ export function linkUpsert(
   if (isTransactionTarget(target)) {
     return upsertLinkInTx(target, resolveEditorFromTarget(target), options);
   }
-  if (target.state.readOnly) return undefined;
   let result: boolean | undefined;
-  let hadSteps = false;
-  const committed = target.tx((tx) => {
+  const committed = target.update((tx) => {
     result = upsertLinkInTx(tx, target, options);
-    hadSteps = tx.steps.length > 0;
   });
-  if (committed !== null) return result;
-  return hadSteps ? undefined : result;
+  return committed !== null ? result : undefined;
 }
 
-/** Inline element node representing a hyperlink with URL and target. */
-export interface LinkElement extends ElementNode {
-  readonly target?: string;
-  readonly type: 'link';
-  readonly url: string;
-}
-
-const hasAuthoredDeleteMark = (node: Descendant): boolean => {
-  const marks = (node as { readonly authored?: unknown }).authored;
-  if (
-    Array.isArray(marks) &&
-    marks.some(
-      (m) =>
-        Boolean(m && typeof m === 'object') &&
-        (m as { readonly kind?: unknown }).kind === 'delete'
-    )
-  ) {
-    return true;
-  }
-  if (isElementNode(node)) {
-    return node.children.some(hasAuthoredDeleteMark);
-  }
-  return false;
-};
-
-const isEmptyLinkNode = (node: ElementNode): boolean =>
-  node.children.every((child) => isTextNode(child) && child.text === '');
-
-const isPathWithinPrefix = (path: Path, prefix: Path): boolean =>
-  path.length >= prefix.length && prefix.every((seg, i) => path[i] === seg);
-
-function editLinkRange(
-  tx: Transaction,
-  range: Range,
-  root: string | undefined,
-  options:
-    | { select: boolean; target?: string; text?: string; url: string }
-    | { split?: boolean }
-) {
-  const [start, end] = rangeEdges(range);
-  const expanded = !rangeIsCollapsed(range);
-  const blocks = nodesBlocks(tx, { at: { ...range, kind: 'text' }, root });
-  const wrapping = 'url' in options;
-  let changed = false;
-  for (const [block, path] of blocks) {
-    if (wrapping && !tx.schema.canInsert(block.type, 'link')) continue;
-    const first = isPathWithinPrefix(start.path, path)
-      ? start.path[path.length]
-      : 0;
-    const last = isPathWithinPrefix(end.path, path)
-      ? end.path[path.length]
-      : block.children.length - 1;
-    const before: Descendant[] = [];
-    const selected: TextNode[] = [];
-    const after: Descendant[] = [];
-    let touchedLink = false;
-    let blocked = false;
-    for (let i = first; i <= last; i++) {
-      const child = block.children[i];
-      const link = isElementNode(child) && child.type === 'link' ? child : null;
-      if (!link && !isTextNode(child)) {
-        blocked = true;
-        break;
-      }
-      const prefix: TextNode[] = [];
-      const suffix: TextNode[] = [];
-      const leaves = link?.children ?? [child];
-      const whole = !wrapping && link && (!options.split || !expanded);
-      for (let j = 0; j < leaves.length; j++) {
-        const leaf = leaves[j];
-        if (!isTextNode(leaf)) {
-          blocked = true;
-          break;
-        }
-        const leafPath = link ? [...path, i, j] : [...path, i];
-        const from = whole
-          ? 0
-          : pathEquals(leafPath, start.path)
-            ? start.offset
-            : pathCompare(leafPath, start.path) < 0
-              ? leaf.text.length
-              : 0;
-        const to = whole
-          ? leaf.text.length
-          : pathEquals(leafPath, end.path)
-            ? end.offset
-            : pathCompare(leafPath, end.path) > 0
-              ? 0
-              : leaf.text.length;
-        if (from) prefix.push({ ...leaf, text: leaf.text.slice(0, from) });
-        if (to > from) {
-          if (link) touchedLink = true;
-          const part = leaf.text.slice(from, to);
-          const previous = selected.at(-1);
-          if (previous && hasSameLeafMarks(previous, leaf)) {
-            selected[selected.length - 1] = {
-              ...previous,
-              text: previous.text + part,
-            };
-          } else selected.push({ ...leaf, text: part });
-        }
-        if (to < leaf.text.length) {
-          suffix.push({ ...leaf, text: leaf.text.slice(to) });
-        }
-      }
-      if (prefix.length) {
-        before.push(...(link ? [{ ...link, children: prefix }] : prefix));
-      }
-      if (suffix.length) {
-        if (link && prefix.length) {
-          const { id: _id, ...rest } = link;
-          after.push({ ...rest, children: suffix });
-        } else after.push(...(link ? [{ ...link, children: suffix }] : suffix));
-      }
-    }
-    if (blocked || !selected.length || (!wrapping && !touchedLink)) continue;
-    const replacement: Descendant[] = [...before];
-    if (wrapping) {
-      const children =
-        options.text && blocks.length === 1
-          ? [{ ...selected[0], text: options.text }]
-          : selected;
-      replacement.push({
-        children,
-        type: 'link',
-        url: options.url,
-        ...(options.target ? { target: options.target } : {}),
-      });
-    } else replacement.push(...selected);
-    replacement.push(...after);
-    const nodes: Descendant[] = [];
-    let linkIndex = first;
-    for (const child of replacement) {
-      const prev = nodes.at(-1) ?? block.children[first - 1];
-      if (isElementNode(child)) {
-        if (!isTextNode(prev)) nodes.push({ text: '' });
-        if (wrapping && child === replacement[before.length]) {
-          linkIndex = first + nodes.length;
-        }
-      }
-      nodes.push(child);
-    }
-    if (isElementNode(nodes.at(-1)) && !isTextNode(block.children[last + 1])) {
-      nodes.push({ text: '' });
-    }
-    nodesReplaceChildren(tx, [], {
-      at: path,
-      count: last - first + 1,
-      index: first,
-      root,
-    });
-    nodesInsert(tx, nodes, { at: [...path, first], root });
-    if (!wrapping) {
-      for (
-        let index = first + nodes.length;
-        index >= Math.max(1, first);
-        index--
-      ) {
-        const right = nodesGet(tx, [...path, index], root)?.[0];
-        const left = nodesGet(tx, [...path, index - 1], root)?.[0];
-        if (right && left && hasSameLeafMarks(left, right)) {
-          tx.joinNodes([...path, index], root);
-        }
-      }
-    }
-    if (wrapping && options.select && blocks.length === 1) {
-      const inserted = rangesGet(tx, [...path, linkIndex], undefined, root);
-      if (inserted) tx.setSelection({ ...inserted, kind: 'text', root });
-    }
-    changed = true;
-  }
-  return changed;
-}
-
-/** Headless plugin providing inline hyperlinks, paste rules, and URL sanitization. */
+/** Headless plugin providing inline hyperlinks (`<a>` elements), paste rules, and URL sanitization. */
 export const LinkPlugin =
   /*#__PURE__*/
-  defineBuiltinPlugin<LinkPluginOptions>({
+  definePlugin<LinkPluginOptions>({
     build: ({ options }) => [
-      nodeSchema({ inline: true, type: 'link' }, 'link'),
-      ...(options.inputRules ?? []).map((rule) =>
-        provide(inputRuleFacet, {
-          ...(rule as PluginInputRule),
-          plugin: { key: 'link' },
-        })
+      nodeSchema(
+        {
+          inline: true,
+          properties: {
+            target: { kind: 'string' },
+            title: { kind: 'string' },
+            url: { kind: 'string' },
+          },
+          type: 'link',
+        },
+        'link'
+      ),
+      ...(options.inputRules ?? []).flatMap((rule) =>
+        defineInputRule({ ...rule, pluginKey: rule.pluginKey ?? 'link' })
       ),
       provide(pluginStoreFacet, {
-        initialState: () => ({
-          allowedSchemes:
+        initialState: () => {
+          const allowedSchemes =
             options.allowedSchemes ??
-            (options.initialState?.allowedSchemes as
-              | readonly string[]
-              | undefined) ??
-            DEFAULT_LINK_ALLOWED_SCHEMES,
-          ...options.initialState,
-          ...(options.defaultLinkAttributes !== undefined
-            ? { defaultLinkAttributes: options.defaultLinkAttributes }
-            : {}),
-          ...(options.keepSelectedTextOnPaste !== undefined
-            ? { keepSelectedTextOnPaste: options.keepSelectedTextOnPaste }
-            : {}),
-          ...(options.parseUrl !== undefined
-            ? { parseUrl: options.parseUrl }
-            : {}),
-        }),
-        key: 'link',
-      }),
-      provide(domElementSpecFacet, {
-        renderer: (el) => {
-          const safe =
-            typeof el.url === 'string'
-              ? admitLinkUrl(
-                  el.url,
-                  resolveLinkAllowedSchemes(undefined, options)
-                )
-              : null;
+            options.initialState?.allowedSchemes ??
+            DEFAULT_LINK_ALLOWED_SCHEMES;
+          const defaultLinkAttributes =
+            options.defaultLinkAttributes ??
+            options.initialState?.defaultLinkAttributes;
+          const keepSelectedTextOnPaste =
+            options.keepSelectedTextOnPaste ??
+            options.initialState?.keepSelectedTextOnPaste;
+          const parseUrl = options.parseUrl ?? options.initialState?.parseUrl;
           return {
-            attrs: {
-              'data-semantic-link': 'true',
-              ...(safe ? { href: safe } : {}),
-            },
-            tag: 'a',
+            allowedSchemes,
+            ...(defaultLinkAttributes !== undefined
+              ? { defaultLinkAttributes }
+              : {}),
+            ...(keepSelectedTextOnPaste !== undefined
+              ? { keepSelectedTextOnPaste }
+              : {}),
+            ...(parseUrl !== undefined ? { parseUrl } : {}),
           };
         },
-        type: 'link',
+        key: 'link',
       }),
-      provide(correctionFacet, {
-        correct: ({ editor, node, path, root, tx }) => {
-          if (!isElementNode(node) || node.type !== 'link') return;
-          if (
-            !isEmptyLinkNode(node) ||
-            options.rules?.normalize?.removeEmpty === false
-          ) {
-            return;
-          }
-          if (tx.tags.has?.('historic') || tx.tags.has?.('collaboration')) {
-            return;
-          }
-          const authoredPort = editor.getPort(AuthoredPolicyPort);
-          const isSuggesting = authoredPort?.getView().intent === 'propose';
-          if (isSuggesting && hasAuthoredDeleteMark(node)) return;
-
-          if (path.length < 2) return;
-          const parentPath = path.slice(0, -1);
-          const idx = path.at(-1);
-          if (idx === undefined) return;
-          const parentNode = nodesGet(tx, parentPath, root)?.[0];
-          if (!parentNode || !isElementNode(parentNode)) return;
-
-          const normRoot = root === 'main' ? undefined : root;
-          const prevSel = tx.selection();
-          const selNormRoot =
-            prevSel?.root === 'main' ? undefined : prevSel?.root;
-          const selInsideLink =
-            prevSel?.kind === 'text' &&
-            selNormRoot === normRoot &&
-            (isPathWithinPrefix(prevSel.anchor.path, path) ||
-              isPathWithinPrefix(prevSel.focus.path, path));
-
-          let fallbackPoint: Point | null = null;
-          if (selInsideLink) {
-            const prevSib = idx > 0 ? parentNode.children[idx - 1] : undefined;
-            const nextSib = parentNode.children[idx + 1];
-            if (prevSib && isTextNode(prevSib)) {
-              fallbackPoint = {
-                offset: prevSib.text.length,
-                path: [...parentPath, idx - 1],
-                ...(normRoot !== undefined ? { root: normRoot } : {}),
-              };
-            } else if (nextSib && isTextNode(nextSib)) {
-              fallbackPoint = {
-                offset: 0,
-                path: [...parentPath, idx],
-                ...(normRoot !== undefined ? { root: normRoot } : {}),
-              };
-            }
-          }
-
-          nodesRemove(tx, {
-            at: path,
-            ...(normRoot !== undefined ? { root: normRoot } : {}),
-          });
-
-          if (selInsideLink && fallbackPoint && tx.selection() === null) {
-            tx.setSelection({
-              anchor: fallbackPoint,
-              focus: fallbackPoint,
-              kind: 'text',
-              ...(normRoot !== undefined ? { root: normRoot } : {}),
+      provide(
+        domElementSpecFacet,
+        {
+          renderer: (el) => {
+            const safe =
+              typeof el.url === 'string'
+                ? admitLinkUrl(
+                    el.url,
+                    resolveLinkAllowedSchemes(undefined, options)
+                  )
+                : null;
+            return draw({
+              attrs: {
+                'data-semantic-link': 'true',
+                ...(safe ? { href: safe } : {}),
+                ...(typeof el.target === 'string' && el.target
+                  ? { target: el.target }
+                  : {}),
+              },
+              tag: 'a',
             });
-          }
+          },
+          type: 'link',
         },
-        pluginKey: 'link',
-      }),
-      provide(slotFacet, {
-        component: inputStages<FeatureStage>(
-          { feature: 'findInlineLinkEndExit', intent: findInlineLinkEndExit },
-          {
-            feature: 'insertTextExitingInlineLink',
-            intent: insertTextExitingInlineLink,
-          },
-          {
-            feature: 'extractSingleUrlMatchingHtml',
-            intent: extractSingleUrlMatchingHtml,
-          },
-          { feature: 'tryPasteSingleUrl', intent: tryPasteSingleUrl }
-        ).inputStages,
-        name: 'inputStages',
-        pluginKey: 'link',
-      }),
-      override(InsertText, ({ input, next, tx }) => {
-        const sel = tx.selection();
-        if (!input?.text || sel?.kind !== 'text' || !rangeIsCollapsed(sel)) {
-          return next();
-        }
+        { precedence: 'low' }
+      ),
+      override(InsertSlice, ({ input, next, tx }) => {
+        const range = rangeOf(tx.state.selection);
+        if (!range) return next();
+        const rawText = sliceText(tx.state, input);
+        const text = rawText.trim();
+        if (!/^https?:\/\/\S+$/i.test(text)) return next();
         const editor = resolveEditorFromTarget(tx);
-        const caret = insertTextExitingInlineLink(tx, sel.focus, input.text, {
-          commitCollapsedSelection: (transaction, point) =>
-            transaction.setSelection({ ...sel, anchor: point, focus: point }),
-          editor,
-          isSchemaInline: editor.state.schema.isInline,
-          root: sel.root,
-        });
-        return caret ? true : next();
+        const safe = admitLinkUrl(
+          text,
+          resolveEditorLinkAllowedSchemes(editor)
+        );
+        if (!safe) return next();
+        if (findAbove(tx, 'codeBlock') || findAbove(tx, 'link')) return next();
+        if (!isCollapsed(range)) {
+          if (
+            readLinkPluginStateValue<boolean>(
+              editor,
+              'keepSelectedTextOnPaste'
+            ) === false
+          ) {
+            return next();
+          }
+          wrap(tx, { type: 'link', url: safe }, range);
+          return true;
+        }
+        const hasLink = (nodes: readonly NodeJSON[]): boolean =>
+          nodes.some(
+            (n) =>
+              isElementNode(n) && (n.type === 'link' || hasLink(n.children))
+          );
+        if (hasLink(input.value.children)) return next();
+        const { from, root } = ends(range);
+        const linkNode: LinkElement = {
+          children: [{ text }],
+          type: 'link',
+          url: safe,
+        };
+        replace(tx, from, from, root, [linkNode]);
+        select(tx, point(from + widthOf(tx.state, linkNode), root));
+        if (rawText.includes('\n')) {
+          split(tx);
+        }
+        return true;
       }),
     ],
     key: 'link',
     options: {
-      allowedSchemes: undefined,
-      defaultLinkAttributes: undefined,
       getAttributes(
         this: LinkPluginOptions,
         link: Readonly<{ url: string }>
@@ -740,9 +472,5 @@ export const LinkPlugin =
         const safe = admitLinkUrl(link.url, allowedSchemes);
         return safe ? { href: safe } : {};
       },
-      inputRules: undefined,
-      keepSelectedTextOnPaste: undefined,
-      parseUrl: undefined,
-      rules: undefined,
     },
   });

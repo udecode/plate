@@ -1,14 +1,9 @@
 'use client';
 
 import { MessageSquareTextIcon, MessagesSquareIcon } from 'lucide-react';
-import {
-  type Descendant,
-  type EditorDocumentValue,
-  valueGet,
-  getEditableElement,
-} from 'platejs';
-import type { AuthoredMark } from 'platejs/authored';
-import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
+import { type DocumentJSON, type NodeJSON, valueOf } from 'platejs';
+import { authoredSetView } from 'platejs/authored';
+import { useAuthoredChanges } from 'platejs/authored/react';
 import {
   type CommentThread,
   commentsAttachment,
@@ -19,6 +14,7 @@ import {
   type SavedComments,
 } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { getEditableElement } from 'platejs/dom';
 import {
   createEditor,
   EditorRoot,
@@ -55,6 +51,13 @@ import { Toolbar } from '@/registry/components/editor/toolbar';
 import { aiUser } from '@/registry/components/editor/use-chat';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
+type AuthoredMark = Readonly<{
+  at: number;
+  author: string;
+  change: string;
+  kind: 'delete' | 'insert';
+}>;
+
 const reviewer = (id: string, name: string) => ({
   avatarUrl: `https://api.dicebear.com/9.x/glass/svg?seed=${id}`,
   id,
@@ -83,7 +86,6 @@ const DEMO_COLUMN_CLASS =
 /** Opens the launch date review only when natural right-margin space is available. */
 function InitialDesktopReview() {
   const editor = useEditor();
-  const { setActiveId } = useActiveAuthored();
 
   React.useEffect(() => {
     const editable = getEditableElement(editor);
@@ -96,16 +98,16 @@ function InitialDesktopReview() {
       Number.parseFloat(view.getComputedStyle(editable).paddingRight) >=
         DISCUSSION_MARGIN_MIN_NATURAL_PADDING_PX
     ) {
-      setActiveId('launch-date');
+      authoredSetView(editor, { activeId: 'launch-date' });
     }
-  }, [editor, setActiveId]);
+  }, [editor]);
 
   return null;
 }
 
 function OpenReviewSummary() {
   const editor = useEditor();
-  const suggestionCount = useAuthoredGroups({ anchored: true }).length;
+  const suggestionCount = useAuthoredChanges({ state: 'pending' }).length;
   const subscribe = React.useCallback(
     (onChange: () => void) => {
       const stopSnapshot = commentsSubscribeSnapshot(editor, onChange);
@@ -141,7 +143,7 @@ function OpenReviewSummary() {
 
 export default function DiscussionDemo() {
   const editor = useCreateEditor({
-    initialValue: valueGet(fixture),
+    initialValue: valueOf(fixture),
     plugins: [
       ...documentKits,
       CommentsPlugin.configure({ initialState: { initialComments } }),
@@ -247,7 +249,7 @@ const propose = (
   return added ? [deletion, { text: added, ...mark('insert') }] : [deletion];
 };
 
-const paragraph = (...children: Descendant[]) => ({
+const paragraph = (...children: NodeJSON[]) => ({
   children,
   type: 'paragraph',
 });
@@ -260,7 +262,7 @@ const supportText =
   'Support receives the macro pack two days before launch and staffs the migration queue through the first weekend. ';
 const pricingText = 'Billing emails the pricing notice';
 
-const launchBrief: EditorDocumentValue = {
+const launchBrief: DocumentJSON = {
   children: [
     { children: [{ text: 'v3.4 Launch Brief' }], level: 1, type: 'heading' },
     paragraph(
@@ -298,14 +300,21 @@ const fixture = createEditor({
   plugins: documentKits,
   userId: 'maya',
 });
-const scopeAnchor = encodeCommentAnchor(fixture, {
-  anchor: { offset: 0, path: [2, 2] },
-  focus: { offset: ' workspaces'.length, path: [2, 3] },
-});
-const pricingAnchor = encodeCommentAnchor(fixture, {
-  anchor: { offset: supportText.length, path: [4, 0] },
-  focus: { offset: supportText.length + pricingText.length, path: [4, 0] },
-});
+const scopeStart = fixture.doc.point([2, 2], 0);
+const scopeEnd = fixture.doc.point([2, 3], ' workspaces'.length);
+const scopeAnchor =
+  scopeStart && scopeEnd
+    ? encodeCommentAnchor(fixture, { anchor: scopeStart, focus: scopeEnd })
+    : null;
+const pricingStart = fixture.doc.point([4, 0], supportText.length);
+const pricingEnd = fixture.doc.point(
+  [4, 0],
+  supportText.length + pricingText.length
+);
+const pricingAnchor =
+  pricingStart && pricingEnd
+    ? encodeCommentAnchor(fixture, { anchor: pricingStart, focus: pricingEnd })
+    : null;
 if (!scopeAnchor || !pricingAnchor) {
   throw new Error('Failed to encode the launch brief comment anchors');
 }

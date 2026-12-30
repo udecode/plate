@@ -1,22 +1,21 @@
 import * as React from 'react';
 
-import { PortalReadOnlyContext } from '../../react/plate-view-shared';
+import type { BoardElement } from '..';
 import {
   EditorElement,
   type EditorElementProps,
+  EditorRoot,
+  PlateView,
   useEditor,
-  useModelEditor,
-  useRootEditor,
-} from '../../react/primitives';
-import { useEditorHistory } from '../../subpaths/history/react/hooks';
-import { useElementSelected } from '../../subpaths/nodes/react/hooks';
-import { NestedContentRootSlot } from '../../subpaths/roots/react/nested-roots';
+  useEditorHistory,
+  useEditorReadOnly,
+  useSelected,
+} from '../../react';
 import { BOARD_SHAPES_SLOT } from '../boardGeometry.internal';
 import { BOARD_STROKE_WIDTHS } from '../boardStroke.internal';
 import { INK_SLOP_PX } from '../lib/boardHit.internal';
 import { resolveBoardElementRoot } from './boardAccess.internal';
 import { keepToolbarArrowFromBrowser } from './boardKeys.internal';
-import type { BoardPlugin } from './BoardPlugin';
 import {
   BoardViewContext,
   createBoardView,
@@ -59,26 +58,22 @@ export function BoardSurface({
   style,
   toolbar,
   ...props
-}: EditorElementProps<typeof BoardPlugin> & {
+}: EditorElementProps & {
   className?: string;
   height?: React.CSSProperties['height'];
   messages: BoardMessages;
   style?: React.CSSProperties;
   toolbar?: React.ReactNode;
 }) {
-  const { element } = props;
-  const editor = useModelEditor();
-  const mounted = useEditor();
+  const { element: rawElement, nodeKey } = props;
+  const element = rawElement as BoardElement;
+  const editor = useEditor();
+  const mounted = editor;
   const shapesRoot = resolveBoardElementRoot(editor, element);
-  const shapes = useRootEditor(shapesRoot);
-  const selected = useElementSelected();
+  const shapes = editor;
+  const selected = useSelected() !== null;
   const [view] = React.useState(() =>
-    createBoardView(editor, mounted, element, messages, shapes)
-  );
-  const viewport = React.useSyncExternalStore(
-    view.subscribeViewport,
-    view.viewport,
-    view.viewport
+    createBoardView(editor, mounted, element, nodeKey, messages, shapes)
   );
   const attach = React.useCallback(
     (layer: HTMLDivElement | null) => (layer ? view.attach(layer) : undefined),
@@ -88,11 +83,20 @@ export function BoardSurface({
     (host: HTMLDivElement | null) => view.holdPictureHost(host),
     [view]
   );
-  const history = useEditorHistory({
-    editor: mounted,
-    focusPolicy: 'preserve',
-    onReplay: view.focusAfterReplay,
-  });
+  const rawHistory = useEditorHistory({ editor: mounted });
+  const history = React.useMemo(
+    () => ({
+      redo: () => {
+        rawHistory.redo();
+        view.focusAfterReplay();
+      },
+      undo: () => {
+        rawHistory.undo();
+        view.focusAfterReplay();
+      },
+    }),
+    [rawHistory, view]
+  );
   const cursorRef = React.useRef<SVGSVGElement | null>(null);
   const readTool = () => view.state().tool;
   const tool = React.useSyncExternalStore(view.subscribe, readTool, readTool);
@@ -202,16 +206,13 @@ export function BoardSurface({
     <BoardViewContext.Provider value={view}>
       <EditorElement
         {...props}
-        attributes={{
-          ...props.attributes,
-          'data-board': view.root,
-          'data-board-fill': fillsContainer ? 'true' : undefined,
-          'data-selected': selected || undefined,
-          onPointerDown: moveBrushCursor,
-          onPointerLeave: hideBrushCursor,
-          onPointerMove: moveBrushCursor,
-        }}
         className={className}
+        data-board={view.root}
+        data-board-fill={fillsContainer ? 'true' : undefined}
+        data-selected={selected || undefined}
+        onPointerDown={moveBrushCursor}
+        onPointerLeave={hideBrushCursor}
+        onPointerMove={moveBrushCursor}
         style={{
           ...style,
           cursor: hand ? 'grab' : brushCursor ? 'none' : style?.cursor,
@@ -236,6 +237,7 @@ export function BoardSurface({
           }}
         >
           <div
+            data-editor-content-root-slot={BOARD_SHAPES_SLOT}
             style={{
               left: 0,
               position: 'absolute',
@@ -243,13 +245,9 @@ export function BoardSurface({
               transformOrigin: '0 0',
             }}
           >
-            {props.slots?.contentRoot(BOARD_SHAPES_SLOT, {
-              ariaLabel: messages.label,
-              rootComponent: BoardShapesRoot,
-              nodeSelectionFocus: view.focusTarget,
-              tabIndex: -1,
-              viewport,
-            })}
+            {shapesRoot && (
+              <BoardShapesRoot ariaLabel={messages.label} root={shapesRoot} />
+            )}
           </div>
         </div>
         <BoardFocusTarget
@@ -384,22 +382,27 @@ const WITHOUT_OWN_FOCUS_RING: React.CSSProperties = {
   width: 0,
 };
 
-function BoardShapesRoot(
-  props: React.ComponentProps<typeof NestedContentRootSlot>
-) {
+function BoardShapesRoot({
+  ariaLabel,
+  root,
+}: Readonly<{ ariaLabel: string; root: string }>) {
   const view = useBoardViewContext();
-  const pageReadOnly = React.useContext(PortalReadOnlyContext);
-  const readOnly = pageReadOnly || Boolean(props.rootOpts?.readOnly);
+  const readOnly = useEditorReadOnly();
   React.useLayoutEffect(
     () => view.setShapesReadOnly(readOnly),
     [readOnly, view]
   );
 
   return (
-    <NestedContentRootSlot
-      {...props}
-      rootOpts={{ ...props.rootOpts, readOnly }}
-    />
+    <EditorRoot readOnly={readOnly} root={root}>
+      <PlateView
+        aria-label={ariaLabel}
+        readOnly={readOnly}
+        root={root}
+        rootKind="set"
+        tabIndex={-1}
+      />
+    </EditorRoot>
   );
 }
 

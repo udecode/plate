@@ -9,10 +9,10 @@ import {
   MicIcon,
   RotateCcwIcon,
 } from 'lucide-react';
-import type { EditorDocumentValue } from 'platejs';
-import { scrollEditorIntoView, valueGet } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { useActiveAuthored } from 'platejs/authored/react';
+import type { DocumentJSON } from 'platejs';
+import { valueOf } from 'platejs';
+import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
+import { scrollEditorIntoView } from 'platejs/dom';
 import { BoardPlugin, useBoardActions } from 'platejs/labs/board/react';
 import {
   type DocId,
@@ -110,7 +110,7 @@ function FitNarrowBoard() {
   return <span hidden ref={ref} />;
 }
 
-function VaultBoardElement(props: EditorElementProps<typeof BoardPlugin>) {
+function VaultBoardElement(props: EditorElementProps) {
   return (
     <BoardElement
       {...props}
@@ -121,8 +121,8 @@ function VaultBoardElement(props: EditorElementProps<typeof BoardPlugin>) {
   );
 }
 
-const createVaultEditor = (initialValue?: EditorDocumentValue) =>
-  createEditor({
+const createVaultEditor = (initialValue?: DocumentJSON) => {
+  const editor = createEditor({
     initialValue,
     plugins: [
       ...BasicBlocksKit,
@@ -131,10 +131,9 @@ const createVaultEditor = (initialValue?: EditorDocumentValue) =>
       BoardPlugin,
       nodeView({
         component: VaultBoardElement,
-        hydrate: 'eager',
         type: BoardPlugin.key,
       }),
-      AuthoredPlugin.configure({ authorId: 'alice' }),
+      AuthoredPlugin,
       // `SuggestionReviewBar` owns every decision: hovering a change offers
       // none, and comments skip the discussion popover that repeats them.
       ...createSuggestionKit({ hoverActions: false }),
@@ -142,6 +141,9 @@ const createVaultEditor = (initialValue?: EditorDocumentValue) =>
     ],
     userId: 'alice',
   });
+  authoredSetView(editor, { intent: 'propose' });
+  return editor;
+};
 
 const LAUNCH_SPEC = parseDocId('launch-spec') as DocId;
 const Q4_PRICING = parseDocId('q4-pricing') as DocId;
@@ -185,7 +187,7 @@ const sticky = (
   type: 'boardNote',
   zIndex,
 });
-const DOCS: Record<DocId, EditorDocumentValue> = {
+const DOCS: Record<DocId, DocumentJSON> = {
   [LAUNCH_SPEC]: {
     children: [
       h2('voice-h1', 'Q2 Launch Brief'),
@@ -299,7 +301,7 @@ const createPreloadedBrief = () => {
       waveform: generateSpeechWaveform(transcript),
       words,
     }));
-  return { notes, value: valueGet(editor) };
+  return { notes, value: valueOf(editor) };
 };
 
 const createVault = () => {
@@ -462,7 +464,7 @@ const useVault = () => {
       }
       const docs = staged.map((doc) => ({
         ...doc,
-        review: createVaultEditor(valueGet(branch.doc(doc.docId))),
+        review: createVaultEditor(valueOf(branch.doc(doc.docId))),
       }));
       seq.current.branch += 1;
       setSession({ badge, branch, docs, id: seq.current.branch, transcript });
@@ -477,20 +479,15 @@ function VaultDocument({
   reveal,
 }: Readonly<{ children: React.ReactNode; reveal: Reveal | null }>) {
   const editor = useEditor();
-  const { setActiveId } = useActiveAuthored();
 
   React.useEffect(() => {
-    if (!reveal) return undefined;
-    setActiveId(reveal.changeId);
+    if (!reveal) return;
+    authoredSetView(editor, { activeId: reveal.changeId });
     const range = firstSuggestionGroupRange(editor, reveal.changeId);
-    return range
-      ? scrollEditorIntoView(editor, range, {
-          block: 'nearest',
-          scrollMargin: 72,
-          scrollMode: 'if-needed',
-        })
-      : undefined;
-  }, [editor, reveal, setActiveId]);
+    if (range) {
+      void scrollEditorIntoView(editor, range.anchor);
+    }
+  }, [editor, reveal]);
 
   return (
     <>
@@ -643,7 +640,6 @@ function VoiceVaultBody({
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {review && session ? (
             <EditorRoot
-              authored={{ intent: 'propose' }}
               editor={review}
               key={`${session.id}:${activeId}`}
               readOnly
@@ -818,7 +814,7 @@ function VoiceVault({ onReset }: Readonly<{ onReset: () => void }>) {
   if (!vault.live) return null;
 
   return (
-    <EditorRoot authored={{ intent: 'propose' }} editor={vault.live}>
+    <EditorRoot editor={vault.live}>
       <VoiceVaultBody
         onRailOpenChange={setRailOpen}
         onReset={() => {

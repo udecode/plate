@@ -19,52 +19,57 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type Point,
+  type Block,
+  BlockquotePlugin,
+  elementOf,
+  hasEdits,
+  HeadingPlugin,
   isElementNode,
-  nodeText,
-  nodeTexts,
-  pointCompare,
+  type NodeJSON,
+  PageFlowPlugin,
+  ParagraphPlugin,
+  type Point,
+  provide,
+  rangeOf,
+  select,
+  selectionOf,
+  span,
+  type Transaction,
+  valueOf,
+} from 'platejs';
+import { authoredChange } from 'platejs/authored';
+import { AuthoredReactPlugin } from 'platejs/authored/react';
+import {
   blurEditor,
   focusEditor,
   getEditableElement,
   isEditorFocused,
   resolveDOMNode,
-  selectionGet,
-  selectionSet,
-  valueGet,
-  nodeKey,
-  provide,
-  slotFacet,
-} from 'platejs';
-import { authoredChange } from 'platejs/authored';
-import { AuthoredReactPlugin } from 'platejs/authored/react';
+  viewFacet,
+} from 'platejs/dom';
 import {
   normalizePageMargins,
   type PageLayoutPage,
   pageSettingsCodec,
-  paginationPageField,
+  paginationSetPage,
 } from 'platejs/pagination';
 import {
   PaginationContent,
   PaginationPlugin,
+  paginationGetPage,
   useLayoutIntrospector,
   usePageLayout,
-  paginationGetPage,
 } from 'platejs/pagination/react';
 import {
-  BlockquotePlugin,
+  EditorRoot,
   type Editor as PlateEditor,
   PlateView,
-  EditorRoot,
-  HeadingPlugin,
-  PageFlowPlugin,
-  ParagraphPlugin,
+  type SlotProps,
+  slotView,
   useCreateEditor,
   useEditor,
   useEditorHistory,
   useEditorSelector,
-  nodeView,
-  reactRenderFacet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -85,6 +90,7 @@ import {
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
   blockCharOffset,
+  blockIndexOfPoint,
   blockPoint,
   Bookplate,
   CoverLayer,
@@ -148,12 +154,31 @@ import {
   toEditorValue,
   valueChildren,
 } from '@/registry/components/editor/book-studio-model';
-import {
-  EditorContainer,
-  editorViewFeatures,
-} from '@/registry/components/editor/editor';
+import { EditorContainer } from '@/registry/components/editor/editor';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { observeResize } from '@/registry/lib/resize-observer';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const blocksOf = (
+  reader: PlateEditor | Transaction,
+  root?: string
+): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
+const comparePoints = (a: Point, b: Point): number => a.pos - b.pos;
 
 export {
   BOOK_3D_PERSPECTIVE_PX,
@@ -208,27 +233,27 @@ export {
 
 // Tailwind only sees literal class strings, so each selector is spelled out.
 const BOOK_DIFF_CLASS = [
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-(--book-del-bg)',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-(--book-del)',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:line-through',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-xs',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-(--book-ins-bg)',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-(--book-ins)',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:shadow-[inset_0_-1.5px_0_var(--book-ins)]',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:rounded-xs',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:bg-(--book-del-bg)',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:text-(--book-del)',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])]:line-through',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:rounded-xs',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:bg-(--book-ins-bg)',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:text-(--book-ins)',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])]:shadow-[inset_0_-1.5px_0_var(--book-ins)]',
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:rounded-xs',
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:[background-image:linear-gradient(to_top,var(--book-paper)_0_var(--book-cap-ul,4.5px),var(--book-del-solid)_var(--book-cap-ul,4.5px)_100%)]',
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:text-(--book-del)',
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:opacity-45',
-  '[&_p:has([data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert],[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete])]:text-start',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:block',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:clear-both',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:h-1.5',
-  "[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:content-['']",
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:before:block',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:before:clear-both',
-  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:before:h-1.5',
-  "[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:before:content-['']",
+  '[&_p:has([data-suggestion-kind~=delete]:not([data-editor-node=element])+[data-suggestion-kind~=insert]:not([data-editor-node=element]),[data-suggestion-kind~=insert]:not([data-editor-node=element])+[data-suggestion-kind~=delete]:not([data-editor-node=element]))]:text-start',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])+[data-suggestion-kind~=insert]:not([data-editor-node=element])]:before:block',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])+[data-suggestion-kind~=insert]:not([data-editor-node=element])]:before:clear-both',
+  '[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])+[data-suggestion-kind~=insert]:not([data-editor-node=element])]:before:h-1.5',
+  "[&_[data-suggestion-kind~=delete]:not([data-editor-node=element])+[data-suggestion-kind~=insert]:not([data-editor-node=element])]:before:content-['']",
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])+[data-suggestion-kind~=delete]:not([data-editor-node=element])]:before:block',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])+[data-suggestion-kind~=delete]:not([data-editor-node=element])]:before:clear-both',
+  '[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])+[data-suggestion-kind~=delete]:not([data-editor-node=element])]:before:h-1.5',
+  "[&_[data-suggestion-kind~=insert]:not([data-editor-node=element])+[data-suggestion-kind~=delete]:not([data-editor-node=element])]:before:content-['']",
   '[&_h2+p[data-book-first-authored~=insert]]:first-letter:rounded-xs',
   '[&_h2+p[data-book-first-authored~=insert]]:first-letter:[background-image:linear-gradient(to_top,var(--book-paper)_0_var(--book-cap-ul,4.5px),var(--book-ins)_var(--book-cap-ul,4.5px)_calc(var(--book-cap-ul,4.5px)+1.5px),var(--book-ins-solid)_calc(var(--book-cap-ul,4.5px)+1.5px)_100%)]',
   '[&_h2+p[data-book-first-authored~=insert]]:first-letter:text-(--book-ins)',
@@ -247,55 +272,31 @@ function BookFolio({ pageIndex }: { pageIndex: number }) {
   );
 }
 
-const BookPaginationContent = (
-  props: React.ComponentProps<typeof PaginationContent>
-) => (
+const BookPaginationContent = ({ children }: SlotProps) => (
   <PaginationContent
-    {...props}
     fitToContainer
     renderFooter={({ page }) => <BookFolio pageIndex={page.index} />}
     renderPage={() => <div className="size-full bg-(--book-paper)" />}
-  />
+  >
+    {children}
+  </PaginationContent>
 );
 
 // Intrinsic HTML tags keep all 2,277 blocks on Plate's native BlockFlow path
 // (zero React element fibers per paragraph/heading/blockquote).
 const BOOK_PLUGINS = [
   ParagraphPlugin,
-  nodeView({
-    spec: () => ({
-      className: 'm-0 text-justify indent-[1.4em] hyphens-auto',
-      tag: 'p',
-    }),
-    type: ParagraphPlugin.key,
-  }),
   HeadingPlugin,
-  nodeView({
-    spec: () => ({
-      attrs: {
-        'data-editor-keep-with-next': 'true',
-      },
-      className:
-        'm-0 pt-6 pb-4 text-center text-[12px] font-normal tracking-[0.34em] text-(--book-muted) uppercase after:mx-auto after:mt-3 after:block after:h-px after:w-8 after:bg-(--book-accent)',
-      tag: 'h2',
-    }),
-    type: HeadingPlugin.key,
-  }),
   BlockquotePlugin,
-  nodeView({
-    spec: () => ({
-      className: 'm-0 py-0.5 ps-7 pe-4 italic',
-      tag: 'blockquote',
-    }),
-    type: BlockquotePlugin.key,
-  }),
   PageFlowPlugin,
   ...BasicMarksKit,
   AuthoredReactPlugin,
-  provide(reactRenderFacet, {
-    pluginKey: AuthoredReactPlugin.key,
-    render: { contentAttributes: { className: BOOK_DIFF_CLASS } },
-    type: AuthoredReactPlugin.key,
+  provide(viewFacet, ({ host }) => {
+    const classes = BOOK_DIFF_CLASS.split(/\s+/).filter(Boolean);
+    host.classList.add(...classes);
+    return () => {
+      host.classList.remove(...classes);
+    };
   }),
   PaginationPlugin.configure({
     initialState: {
@@ -308,11 +309,7 @@ const BOOK_PLUGINS = [
       pageGap: BOOK_PAGE_GEOMETRY.pageGap,
     },
   }),
-  provide(slotFacet, {
-    component: BookPaginationContent,
-    name: 'wrapContent',
-    pluginKey: PaginationPlugin.key,
-  }),
+  slotView('wrapRoot', BookPaginationContent),
 ];
 
 const iconButton =
@@ -360,18 +357,7 @@ function extractLiveChapterPreview(
     const node = nodes[i];
 
     if (!isElementNode(node) || node.type === 'heading') continue;
-    let raw = '';
-
-    for (const [leaf] of nodeTexts(node)) {
-      const { authored } = leaf as {
-        readonly authored?: ReadonlyArray<{ readonly kind?: string }>;
-      };
-
-      if (authored?.some((entry) => entry.kind === 'insert')) continue;
-      raw += leaf.text;
-    }
-
-    const cleaned = raw.replaceAll(/\s+/gu, ' ').trim();
+    const cleaned = nodeText(node).replaceAll(/\s+/gu, ' ').trim();
 
     if (cleaned) {
       return cleaned.length > 140
@@ -426,7 +412,7 @@ function BookReader({
   const introspector = useLayoutIntrospector();
   const selectDocumentStructure = React.useCallback(
     (current: PlateEditor) => {
-      const liveNodes = valueChildren(valueGet(current));
+      const liveNodes = valueChildren(valueOf(current));
       const liveCount = liveNodes.length;
       const headingIndices: number[] = [];
       const headingByTitle = new Map<string, number>();
@@ -477,11 +463,8 @@ function BookReader({
         }
       );
 
-      const blockKeys = new Array<string | null>(liveCount);
-
-      for (let i = 0; i < liveCount; i += 1) {
-        blockKeys[i] = nodeKey(current, [i]);
-      }
+      const topBlocks = blocksOf(current);
+      const blockKeys = topBlocks.map((blk) => blk.key);
 
       return { blockKeys, liveChapters };
     },
@@ -702,16 +685,14 @@ function BookReader({
       return;
     }
 
-    editor.update({ history: 'skip' }, (tx) => {
-      tx.setField(
-        paginationPageField,
-        pageSettingsCodec.decode({
-          margins: { ...pageGeometry.margins },
-          preset: 'letter',
-          size: { heightPx: pageGeometry.height, widthPx: pageGeometry.width },
-        })
-      );
-    });
+    paginationSetPage(
+      editor,
+      pageSettingsCodec.decode({
+        margins: { ...pageGeometry.margins },
+        preset: 'letter',
+        size: { heightPx: pageGeometry.height, widthPx: pageGeometry.width },
+      })
+    );
   }, [editor, pageGeometry]);
   const chapterTitleFor = (pageIndex: number) =>
     slices[pageIndex]?.chapterTitle ?? 'Chapter I';
@@ -813,7 +794,7 @@ function BookReader({
     const frame = frameRef.current;
 
     if (!frame) return false;
-    const targetKey = nodeKey(editor, [blockIndex]);
+    const targetKey = blocksOf(editor)[blockIndex]?.key ?? null;
     const blockEl = targetKey ? resolveDOMNode(editor, targetKey) : null;
 
     if (!(blockEl instanceof HTMLElement)) return false;
@@ -844,7 +825,7 @@ function BookReader({
 
     if (!pendingJump || !layout || !introspector) return;
 
-    const targetKey = nodeKey(editor, [pendingJump.blockIndex]);
+    const targetKey = blocksOf(editor)[pendingJump.blockIndex]?.key ?? null;
     const loc = targetKey ? introspector.getPageOfBlock(targetKey) : null;
 
     if (!paged) {
@@ -883,24 +864,24 @@ function BookReader({
       pendingJump.selectOffset !== undefined &&
       pendingJump.selectEndOffset !== undefined
     ) {
-      const block = valueChildren(valueGet(editor))[pendingJump.blockIndex];
+      const block = valueChildren(valueOf(editor))[pendingJump.blockIndex];
 
       if (block && isElementNode(block)) {
         const anchor = blockPoint(
-          block,
+          editor,
           pendingJump.blockIndex,
           pendingJump.selectOffset
         );
         const focus = blockPoint(
-          block,
+          editor,
           pendingJump.blockIndex,
           pendingJump.selectEndOffset
         );
 
         if (anchor && focus) {
-          if (!editor.state.readOnly) {
+          if (!editor.readOnly) {
             editor.update((tx) => {
-              selectionSet(tx, { anchor, focus });
+              select(tx, { anchor, focus });
             });
           }
           focusEditor(editor);
@@ -988,7 +969,7 @@ function BookReader({
   const liveWordCount = React.useMemo(() => {
     if (loading || pending || docVersion === 0) return asset.totalWords;
     const base = getBaseAssetWordCount(asset);
-    const current = countDocumentWords(valueChildren(valueGet(editor)));
+    const current = countDocumentWords(valueChildren(valueOf(editor)));
 
     return Math.max(0, asset.totalWords + (current - base));
   }, [asset, docVersion, editor, loading, pending]);
@@ -1020,7 +1001,7 @@ function BookReader({
 
       if (hasChange) {
         for (const mark of editable.querySelectorAll<HTMLElement>(
-          '[data-editor-authored-kind]'
+          '[data-suggestion-kind]'
         )) {
           const p = mark.closest<HTMLElement>('p');
 
@@ -1032,9 +1013,7 @@ function BookReader({
           const firstText = p.querySelector<HTMLElement>(
             '[data-editor-node="text"]'
           );
-          const firstKind = firstText?.getAttribute(
-            'data-editor-authored-kind'
-          );
+          const firstKind = firstText?.getAttribute('data-suggestion-kind');
 
           if (firstKind) {
             if (p.getAttribute('data-book-first-authored') !== firstKind) {
@@ -1060,8 +1039,8 @@ function BookReader({
     };
     scheduleSync();
 
-    const unsub = editor.subscribeCommit(({ changed }) => {
-      if (changed.has('document') || marked.size > 0) {
+    const unsub = editor.subscribe((receipt) => {
+      if (hasEdits(receipt) || marked.size > 0) {
         scheduleSync();
       }
     });
@@ -1086,18 +1065,18 @@ function BookReader({
       highlight.style.display = 'none';
       return;
     }
-    const children = valueChildren(valueGet(editor));
+    const topBlocks = blocksOf(editor);
     const liveRect = livePage.getBoundingClientRect();
     let minTop = Number.POSITIVE_INFINITY;
     let maxBottom = Number.NEGATIVE_INFINITY;
 
     for (
       let i = highlightedReflow.startBlock;
-      i <= highlightedReflow.endBlock && i < children.length;
+      i <= highlightedReflow.endBlock && i < topBlocks.length;
       i += 1
     ) {
-      const node = children[i];
-      const dom = node ? resolveDOMNode(editor, node) : null;
+      const key = topBlocks[i]?.key;
+      const dom = key ? resolveDOMNode(editor, key) : null;
 
       if (!(dom instanceof HTMLElement)) continue;
       const rect = dom.getBoundingClientRect();
@@ -1285,7 +1264,7 @@ function BookReader({
       selectOffset?: number;
     }
   ) => {
-    const targetKey = nodeKey(editor, [blockIndex]);
+    const targetKey = blocksOf(editor)[blockIndex]?.key ?? null;
     const loc = targetKey ? introspector?.getPageOfBlock(targetKey) : null;
     const targetPage =
       loc?.pageIndex ?? findPageIndexForBlock(slices, blockIndex);
@@ -1308,16 +1287,16 @@ function BookReader({
         options?.selectOffset !== undefined &&
         options?.selectEndOffset !== undefined
       ) {
-        const block = valueChildren(valueGet(editor))[blockIndex];
+        const block = valueChildren(valueOf(editor))[blockIndex];
 
         if (block && isElementNode(block)) {
-          const anchor = blockPoint(block, blockIndex, options.selectOffset);
-          const focus = blockPoint(block, blockIndex, options.selectEndOffset);
+          const anchor = blockPoint(editor, blockIndex, options.selectOffset);
+          const focus = blockPoint(editor, blockIndex, options.selectEndOffset);
 
           if (anchor && focus) {
-            if (!editor.state.readOnly) {
+            if (!editor.readOnly) {
               editor.update((tx) => {
-                selectionSet(tx, { anchor, focus });
+                select(tx, { anchor, focus });
               });
             }
             focusEditor(editor);
@@ -1333,16 +1312,16 @@ function BookReader({
         options?.selectOffset !== undefined &&
         options?.selectEndOffset !== undefined
       ) {
-        const block = valueChildren(valueGet(editor))[blockIndex];
+        const block = valueChildren(valueOf(editor))[blockIndex];
 
         if (block && isElementNode(block)) {
-          const anchor = blockPoint(block, blockIndex, options.selectOffset);
-          const focus = blockPoint(block, blockIndex, options.selectEndOffset);
+          const anchor = blockPoint(editor, blockIndex, options.selectOffset);
+          const focus = blockPoint(editor, blockIndex, options.selectEndOffset);
 
           if (anchor && focus) {
-            if (!editor.state.readOnly) {
+            if (!editor.readOnly) {
               editor.update((tx) => {
-                selectionSet(tx, { anchor, focus });
+                select(tx, { anchor, focus });
               });
             }
             focusEditor(editor);
@@ -1417,11 +1396,13 @@ function BookReader({
   };
 
   const shouldStayOnCurrentPage = (targetPage: number) => {
-    const sel = selectionGet(editor);
+    const selRange = rangeOf(selectionOf(editor));
 
-    if (!sel || pointCompare(sel.anchor, sel.focus) === 0) return false;
-    const aBlock = sel.anchor.path[0] ?? 0;
-    const fBlock = sel.focus.path[0] ?? 0;
+    if (!selRange || comparePoints(selRange.anchor, selRange.focus) === 0) {
+      return false;
+    }
+    const aBlock = blockIndexOfPoint(editor, selRange.anchor);
+    const fBlock = blockIndexOfPoint(editor, selRange.focus);
 
     if (
       Math.min(aBlock, fBlock) === 0 &&
@@ -1449,9 +1430,9 @@ function BookReader({
       return;
     }
 
-    const sel = selectionGet(editor);
-    const idx = sel?.focus.path[0];
-    const blockKey = typeof idx === 'number' ? nodeKey(editor, [idx]) : null;
+    const selRange = rangeOf(selectionOf(editor));
+    const idx = selRange ? blockIndexOfPoint(editor, selRange.focus) : null;
+    const blockKey = idx !== null ? (blocksOf(editor)[idx]?.key ?? null) : null;
 
     if (!blockKey) return;
 
@@ -1514,12 +1495,13 @@ function BookReader({
       rafId = requestAnimationFrame(() => syncCaretPage());
     };
 
-    const unsubscribe = editor.subscribeCommit(({ changed }) => {
-      if (changed.has('document')) {
+    const unsubscribe = editor.subscribe((receipt) => {
+      const docChanged = hasEdits(receipt);
+      if (docChanged) {
         docEditTimeRef.current = performance.now();
         setDocVersion((prev) => prev + 1);
       }
-      if (changed.has('document') || changed.has('selection')) {
+      if (docChanged || receipt.after.selection !== receipt.before.selection) {
         scheduleSync();
       }
     });
@@ -1652,7 +1634,7 @@ function BookReader({
     if (stage.kind === 'cover') {
       dispatchStage({ type: 'reset' });
     }
-    const children = valueChildren(valueGet(editor));
+    const children = valueChildren(valueOf(editor));
     let blockIndex = pickRewriteTarget(children, slices[activePage], preset);
 
     if (blockIndex < 0 && partnerIndex !== null) {
@@ -1678,7 +1660,7 @@ function BookReader({
       basePages: pending && prev ? prev.basePages : pageCount,
       blockIndex,
     }));
-    const updatedChildren = valueChildren(valueGet(editor));
+    const updatedChildren = valueChildren(valueOf(editor));
     const before = nodePlainText(updatedChildren[blockIndex]);
     const replacementText =
       preset.id === 'expand-reflow' && pageCount > 1
@@ -1747,7 +1729,7 @@ function BookReader({
     let text = '';
 
     if (anchorBlock >= 0) {
-      const children = valueChildren(valueGet(editor));
+      const children = valueChildren(valueOf(editor));
       const parts: string[] = [];
       let totalLen = 0;
 
@@ -1901,9 +1883,12 @@ function BookReader({
 
     if (!resolved) return;
 
-    const existingSelection = selectionGet(editor);
-    const existingAnchorPage = existingSelection
-      ? findPageIndexForBlock(slices, existingSelection.anchor.path[0] ?? 0)
+    const existingRange = rangeOf(selectionOf(editor));
+    const existingAnchorPage = existingRange
+      ? findPageIndexForBlock(
+          slices,
+          blockIndexOfPoint(editor, existingRange.anchor)
+        )
       : -1;
     const existingOnVisibleSpread =
       existingAnchorPage === activePage ||
@@ -1911,13 +1896,11 @@ function BookReader({
     const isShiftExtend = Boolean(
       event.shiftKey &&
       editorFocused &&
-      existingSelection &&
+      existingRange &&
       existingOnVisibleSpread
     );
     let anchor =
-      isShiftExtend && existingSelection
-        ? existingSelection.anchor
-        : resolved.point;
+      isShiftExtend && existingRange ? existingRange.anchor : resolved.point;
     let focus = resolved.point;
     let originGranularity: {
       end: Point;
@@ -1926,25 +1909,25 @@ function BookReader({
     } | null = null;
 
     const expandGranular = (
-      point: Point,
+      pt: Point,
       kind: 'block' | 'word'
     ): { end: Point; start: Point } | null => {
-      const idx = point.path[0] ?? 0;
-      const modelBlock = valueChildren(valueGet(editor))[idx];
+      const idx = blockIndexOfPoint(editor, pt);
+      const modelBlock = valueChildren(valueOf(editor))[idx];
 
       if (!modelBlock || !isElementNode(modelBlock)) return null;
       const plain = nodeText(modelBlock);
 
       if (kind === 'block') {
-        const start = blockPoint(modelBlock, idx, 0);
-        const end = blockPoint(modelBlock, idx, plain.length);
+        const start = blockPoint(editor, idx, 0);
+        const end = blockPoint(editor, idx, plain.length);
 
         return start && end ? { end, start } : null;
       }
-      const offset = blockCharOffset(modelBlock, point);
+      const offset = blockCharOffset(editor, idx, pt);
       const [wStart, wEnd] = expandWordOffsets(plain, offset);
-      const start = blockPoint(modelBlock, idx, wStart);
-      const end = blockPoint(modelBlock, idx, wEnd);
+      const start = blockPoint(editor, idx, wStart);
+      const end = blockPoint(editor, idx, wEnd);
 
       return start && end ? { end, start } : null;
     };
@@ -1992,9 +1975,9 @@ function BookReader({
 
     if (takeOver) {
       event.preventDefault();
-      if (!editor.state.readOnly) {
+      if (!editor.readOnly) {
         editor.update((tx) => {
-          selectionSet(tx, { anchor, focus });
+          select(tx, { anchor, focus });
         });
       }
       focusEditor(editor);
@@ -2038,7 +2021,7 @@ function BookReader({
       if (originGranularity) {
         const targetRange = expandGranular(next.point, originGranularity.kind);
 
-        if (pointCompare(next.point, originGranularity.start) < 0) {
+        if (comparePoints(next.point, originGranularity.start) < 0) {
           anchor = originGranularity.end;
           focus = targetRange?.start ?? next.point;
         } else {
@@ -2048,9 +2031,9 @@ function BookReader({
       } else {
         focus = next.point;
       }
-      if (!editor.state.readOnly) {
+      if (!editor.readOnly) {
         editor.update((tx) => {
-          selectionSet(tx, { anchor, focus });
+          select(tx, { anchor, focus });
         });
       }
       lockPagedScrollTop();
@@ -2068,9 +2051,10 @@ function BookReader({
       if (upEvent.pointerId !== pointerId) return;
       cleanup();
       if (originSide === 'partner' && partnerIndex !== null) {
-        const finalSel = selectionGet(editor);
+        const finalRange = rangeOf(selectionOf(editor));
         const isCollapsed =
-          !finalSel || pointCompare(finalSel.anchor, finalSel.focus) === 0;
+          !finalRange ||
+          comparePoints(finalRange.anchor, finalRange.focus) === 0;
         const entirelyOnPartner =
           isCollapsed ||
           (anchorPage === partnerIndex &&
@@ -2084,9 +2068,9 @@ function BookReader({
         focusEditor(editor);
         lockPagedScrollTop();
       } else if (tookOver) {
-        if (!editor.state.readOnly) {
+        if (!editor.readOnly) {
           editor.update((tx) => {
-            selectionSet(tx, { anchor, focus });
+            select(tx, { anchor, focus });
           });
         }
         focusEditor(editor);
@@ -2433,7 +2417,7 @@ function BookReader({
                     if (event.key !== 'Enter') return;
                     const found = findBookMatches(
                       editor,
-                      valueGet(editor),
+                      valueOf(editor),
                       findQuery,
                       1
                     );
@@ -2813,14 +2797,12 @@ function BookReader({
               }}
             >
               <PlateView
-                features={editorViewFeatures}
                 aria-label={`${asset.title} by ${asset.author}`}
                 className={cn(
                   'relative w-full cursor-text select-text overflow-x-hidden whitespace-pre-wrap break-words selection:bg-(--book-accent)/22 focus-visible:outline-none [print-color-adjust:exact]',
                   getBookTypeClass(compact),
                   'caret-(--book-accent)'
                 )}
-                disableDefaultStyles
                 spellCheck={false}
               />
             </EditorContainer>

@@ -24,15 +24,15 @@ transaction functions:
 import {
   type Editor,
   type Transaction,
+  blockOf,
   definePlugin,
   getPluginStore,
-  nodesInsert,
+  insertBlocks,
   pluginElementType,
   pluginStoreFacet,
   provide,
-  schema,
   schemaContribution,
-  selectionGet,
+  selectionOf,
 } from 'platejs';
 
 export type UploadPluginState = {
@@ -50,7 +50,7 @@ export const UploadPlugin = definePlugin({
       {
         elements: {
           upload: {
-            content: schema.content.text({ default: 'text', min: 1 }),
+            content: 'text*',
           },
         },
       },
@@ -64,15 +64,24 @@ export const UploadPlugin = definePlugin({
 });
 
 export const isUploadActive = (editor: Editor) =>
-  getPluginStore<UploadPluginState>(editor, UploadPlugin).get('active');
+  getPluginStore(editor, UploadPlugin).get('active');
 
-export const isUploadReady = (editor: Editor) => Boolean(selectionGet(editor));
+export const isUploadReady = (editor: Editor) => Boolean(selectionOf(editor));
 
-export const insertUpload = (tx: Transaction) =>
-  nodesInsert(tx, {
-    children: [{ text: '' }],
-    type: pluginElementType(tx, UploadPlugin) ?? 'upload',
-  });
+export const insertUpload = (tx: Transaction) => {
+  const block = blockOf(tx);
+  if (!block) return;
+  insertBlocks(
+    tx,
+    [
+      {
+        children: [{ text: '' }],
+        type: pluginElementType(tx, UploadPlugin) ?? 'upload',
+      },
+    ],
+    block.key
+  );
+};
 ```
 
 Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
@@ -92,7 +101,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
 
 **Facets and configuration attributes**
 
-- `targetPlugins` (`readonly (PluginReference | string)[]`):
+- `targetPlugins` (`readonly (Plugin | string)[]`):
 
   Plugin handles or keys targeted by the plugin's schema contributions and injected behavior.
 
@@ -133,22 +142,22 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
     key: 'details',
   });
   ```
-- `component` (`NodeComponent | keyof HTMLElementTagNameMap` *(optional)*):
+- `component` (`ComponentType<NodeViewProps> | keyof HTMLElementTagNameMap` *(optional)*):
 
   The ordinary component or intrinsic HTML tag for this plugin's node. Provide
   it through `componentFacet` or `.configure({ component })` for static/RSC
-  rendering, and use `nodeView()` / `markView()` (or `withReactExtensions`) for
+  rendering, and use `nodeView()` / `markView()` (or `createEditor`) for
   live React rendering.
 - `formats` (`formatFacet` / `htmlRule`, `markdownRule`, `docxRule`, `plainTextRule`):
 
   Schema-aware HTML, Markdown, plain-text, and DOCX node mappings registered
   through `formatFacet` helper functions (`htmlRule`, `markdownRule`, `docxRule`,
   `plainTextRule`).
-- `on` (`domEventFacet` / `lifecycleFacet`):
+- `on` (`keyFacet` / `lifecycleFacet`):
 
   Lifecycle and DOM event handlers. Register DOM handlers (`keyDown`, `paste`,
   `click`, `pointerSelectionEnd`, and capture variants) through
-  `provide(domEventFacet, { pluginKey, on })` and editor lifecycle hooks
+  `provide(keyFacet, { pluginKey, on })` and editor lifecycle hooks
   (`mount`, `beforePublish`, `afterPublish`, `onCommit`, `onNodeChange`,
   `onTextChange`) through `provide(lifecycleFacet, { ... })`.
 - `on.commit` (`(ctx: { readonly commit: Commit; readonly editor: Editor }) => void` *(optional)*): Called after an editor commit is published.
@@ -188,7 +197,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
 
   Injects DOM attributes into matching element, text, or leaf nodes in compiled plugin order. Queries and transforms are pure synchronous functions and cannot call React hooks.
 
-  - `nodeKey`: Node property name read from the element or text node. When set, the injection runs only on nodes where `node[nodeKey] !== undefined`.
+  - `useNodeKey`: Node property name read from the element or text node. When set, the injection runs only on nodes where `node[useNodeKey] !== undefined`.
   - `styleKey`: Explicit CSS style property written when the resolved value is defined and `transformProps` is omitted. Inline styles are written only when `styleKey` is set.
   - `query`: Pure predicate receiving the plugin context, `nodeValue`, `path`, and `nodeProps`.
   - `transformProps`: Returns extra DOM attributes merged into the node's `attributes` (`className` concatenates, `style` merges shallowly). Receives the accumulated `props` alongside `nodeProps`.
@@ -214,8 +223,8 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   An element property's `landing` option, `'preserve' | 'rebase' | 'adopt'`
   with `preserve` by default, says whether where content lands may change it;
   a text drag that moves may change only `rebase` and `adopt` properties, and
-  `transferAccept` / `sliceLandingFacet` may set only `adopt` ones.
-  Inside `editor.update`, `nodesSet(tx, props, options)` accepts a typed property patch,
+  `insertSlice` / `insertSlice` may set only `adopt` ones.
+  Inside `editor.update`, `setProps(tx, props, options)` accepts a typed property patch,
   while `unset(key, options)` removes exact properties. Aliases use the exact
   authored property handle's key in a computed patch. Prefix families and
   cross-node behavior use semantic update methods.
@@ -296,28 +305,27 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   `{ enabled: false }` when a package plugin must disable an optional installed
   target.
 - <span id="properties-attrs-render" />`render` (`object`): Defines rendering for the plugin's primary `component` and mounted views.
-- `render.contentAttributes` (`DecorationAttributes | null` *(optional)*):
+- `render.contentAttributes` (`Record<string, unknown> | null` *(optional)*):
 
   Adds render-safe attributes to the existing `PlateView` or `EditorStatic`
   root. Accepts `className`, `style`, and primitive `data-*` or `aria-*` values.
   Use this field for feature-owned content styling without a wrapper:
 
   ```tsx
-  import { provide } from 'platejs';
-  import { AuthoredReactPlugin } from 'platejs/authored/react';
-  import { reactRenderFacet, withReactExtensions } from 'platejs/react';
+  import { createEditor, provide, reactRenderFacet } from 'platejs';
+  import { AuthoredPlugin } from 'platejs/authored';
 
-  withReactExtensions(AuthoredReactPlugin, () => [
-    provide(reactRenderFacet, {
-      pluginKey: AuthoredReactPlugin.key,
-      render: {
-        contentAttributes: {
+  createEditor({
+    plugins: [
+      AuthoredPlugin,
+      provide(reactRenderFacet, {
+        type: 'paragraph',
+        useAttributes: () => ({
           className: '[&_[data-editor-authored-kind~=delete]]:line-through',
-        },
-      },
-      type: AuthoredReactPlugin.key,
-    }),
-  ]);
+        }),
+      }),
+    ],
+  });
   ```
 
   Enabled plugins compose in plugin order. Class names concatenate, styles merge
@@ -335,7 +343,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
 
   Provide `reactRenderFacet` with `render: { domSpec: null }` to clear an inherited
   element spec and force React rendering. To declare pure declarative DOM specs
-  for BlockFlow, React fallback, and `EditorStatic`, provide
+  for native DOM, React fallback, and `EditorStatic`, provide
   `domElementSpecFacet` / `domLeafSpecFacet` in `definePlugin.build()`, or
   attach a static `.domSpec` callback on a React node component or
   `slots.wrapNodeChildren` wrapper (returning `null` to fall back to React).
@@ -388,96 +396,18 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   matching hosts in plugin order, receive the plugin context and accumulated
   `attributes`, activate for any value other than `undefined`, `null`, or `false`
   (including `0`), and honor `editOnly.render`.
-- `slots` (`object`): Defines structural composition around Plate surfaces and rendered nodes. Each slot accepts one component. Replacing a slot replaces that component; compose multiple wrappers with JSX inside the slot. A replacement `wrapRoot` owns any required feature integration and cleanup.
-- `slots.wrapRoot` (`({ children, editableRef }) => ReactNode` *(optional)*): Wraps the complete Plate root for the mounted Plate view and receives `{ children, editableRef }`. The ref identifies that view's actual Editable and is `null` before attachment and after detach.
-- `slots.wrapContent` (`NodeComponent` *(optional)*): Wraps Editable content and Plate lifecycle effects inside the Plate root.
-- `slots.beforeEditable` (`EditableSiblingComponent` *(optional)*): Renders before Editable and receives `{ editableRef }`.
-- `slots.afterEditable` (`EditableSiblingComponent` *(optional)*): Renders after Editable and receives `{ editableRef }`.
-- `slots.caret` (`EditableSiblingComponent` *(optional)*): Renders after Editable. While the view that holds the caret is this view or is mounted inside its Editable, such as the text of a board note, the slot's hooks and its `editableRef` prop answer for that view. Otherwise they answer for this view. See [Act where the caret is](/docs/toolbar#act-where-the-caret-is).
-- `slots.beforeContainer` (`ContainerSiblingComponent` *(optional)*): Renders before `EditorContainer` and receives `{ containerRef }`.
-- `slots.afterContainer` (`ContainerSiblingComponent` *(optional)*): Renders after `EditorContainer` and receives `{ containerRef }`.
-- `slots.wrapNode` (`RenderNodeWrapperConfig<D>` *(optional)*): Wraps the complete rendered node.
-- `slots.wrapNodeChildren` (`RenderNodeWrapper<D>` *(optional)*): Wraps a rendered node's children inside its primary component.
-- `slots.afterNodeChildren` (`(props: RenderNodeWrapperProps<D>) => React.ReactNode` *(optional)*): Renders after a node's children inside its primary component.
-- `shortcuts` (`Shortcuts`): Defines keyboard shortcuts for the plugin. Set `readOnly: true` on a `handler` or `api` shortcut to opt a viewer-safe action into read-only and preview views (defaults to `false`; `update` shortcuts reject `readOnly: true`). See [Plugin Shortcuts](/docs/plugin-shortcuts).
-- `inputRules` (`InputRulesConfig`):
-
-  Input rules owned by this plugin. Use the typed rule factories and keep the
-  rules beside the feature that owns the resulting behavior.
-- `dependencies` (`readonly PluginReference[]`):
-
-  Plugin or plugin descriptors that must be installed before
-  this plugin. Pass the descriptor objects themselves so Plate preserves
-  dependency identity and type inference.
-- `conflicts` (`readonly PluginReference[]`):
-
-  Plugin or plugin descriptors that cannot be installed
-  with this plugin. Import both reference types from `platejs`.
-- `sliceExportFacet`, `sliceImportFacet`, `sliceLandingFacet`, `nodeSelectableFacet` (`Facet<ReadHookFn>`):
-
-  Typed read hooks provided via `provide(sliceLandingFacet, ({ editor, input, next }) => ...)`.
-
-  Handlers run in plugin installation order, with the first installed plugin as
-  the outermost wrapper around downstream handlers and the default
-  implementation. Each handler receives `{ editor, input, next, state }` inside
-  a read boundary where mutations throw; generator results keep that read
-  boundary while iterated. Return a value directly to short-circuit downstream
-  handlers and the default, or call `next()` or `next(overrideInput)` at most
-  once (a second `next()` call throws).
-
-  `sliceLandingFacet` shapes what a paste lands after command handlers
-  delegate to the default replacement. A block duplicate runs it too, after
-  `sliceExportFacet`, with intent `copy` and a `beside` target that
-  names no block. Its hook reads the command's current
-  draft in the root the paste lands in, so a path in `target.block` resolves
-  there. Its input has the handlers' slice as
-  `source`, what fits `maxLength` as `slice`, the `target` the editor
-  resolved, and an `intent` of `copy` for a paste or a copied text drop, or
-  `move` for a text drag that moves. A move refuses with `lossy` when the hook
-  changes the moved text or marks, or the type or properties of a block the
-  move carries, except properties declared `landing: 'rebase'` or `'adopt'`.
-  It does not check the block the moved text joins at the drop point or the
-  blocks that contain it, and it checks every other block the move carries, an
-  empty last block included. A closed block, such as a title, joins nothing, and
-  in an empty block the moved block may take properties from the block it
-  replaces.
-  The text the paste replaces does not count toward the limit. A
-  target is `empty` for a caret in an empty block, or `context` with the block
-  where the paste starts. When the paste replaces selected blocks whole, that
-  is the innermost block where the first selected block starts, such as a
-  quote's first paragraph. The hook returns the `slice` to fit. The
-  editor cuts it the same way, to what fits `maxLength` after crediting the
-  replaced text. The hook may also add `replaceEmpty`, whole blocks
-  that replace an `empty` target. The editor checks that proposal against the schema and
-  `maxLength`, and fits `slice` when the proposal does not fit. The first
-  replacing block keeps all of the target's properties when its type matches,
-  what the schema allows when it is a text block of another type, and none when
-  it is an object or void. It never keeps `omitTargetProperties`. The
-  [Clipboard guide](/docs/clipboard#where-a-paste-lands) has an example. A hook
-  that rewrites `slice` must rewrite or drop `replaceEmpty`. A terminal handler
-  bypasses this facet. Raw `sliceReplace` and `sliceFit` do not run
-  it.
-
-  `transferAccept` customizes block copy, move, and side-drop transfers; the
-  [Drag and drop page](/docs/dnd#shape-dropped-blocks) has examples.
+- `slotView(place, Component)` (`platejs/react`): Attaches React components around each mounted `PlateView` via `slotFacet`. Supported placements are `'wrapRoot'`, `'beforeEditable'`, and `'afterEditable'`. Each component receives `SlotProps` (`{ editor, mounted, children }`).
+- `shortcuts` (`keymap`): Defines keyboard shortcuts for the plugin. See [Plugin Shortcuts](/docs/plugin-shortcuts).
+- `inputRules`: Input rules owned by this plugin (`createBlockInputRule`, `createMarkInputRule`, `createTextSubstitutionInputRule`).
+- `requires` (`readonly Plugin[]`): Plugin descriptors that must be installed before this plugin.
+- `conflicts` (`readonly Plugin[]`): Plugin descriptors that cannot be installed alongside this plugin.
 - `override(Command, handler, options?)`:
 
   Registers a precedence-ordered interceptor for a command token created with
-  `defineCommand` (such as `InsertData`, `InsertText`, `InsertBreak`, or
-  `ReplaceSlice`). Handlers receive `{ tx, input, next }` and call `next()` to
-  delegate.
-- `correctionFacet` (`Facet<CorrectionEntry>`): Deterministic changed-range structural repairs executed at transaction commit time.
-- `defineStateField` (`EditorStateField<T>`): Typed persisted or runtime state field descriptors.
-- `defineEffect` (`EditorEffectType<TPayload>`): Typed commit-effect descriptors and history replay tokens registered via `historyRegister`.
-- `contributionFacet` (`Facet<ContributionEntry>`):
-
-  Ordered values bound to typed plugin points. Use them for declarative values
-  collected by a specific plugin owner. Clipboard ingress composes through the
-  `domCommands.insertData` command.
-
-  `transferVeto` refuses a drag, keyboard move or `transferMove`
-  landing. `nodeWriteVeto` refuses a type change, wrap or unwrap of a node, as
-  [Roots](/docs/roots#content-roots) shows. Import both from `platejs`.
+  `defineCommand` (such as `InsertText`, `InsertBreak`, `Delete`, or `InsertSlice`).
+  Handlers receive `{ tx, input, next }` and call `next()` to delegate.
+- `pluginStoreFacet`: Typed per-editor (`initialState`) and per-view (`initialViewState`) reactive state store descriptors.
+- `contributionFacet`: Ordered values bound to typed plugin contribution IDs.
 - `activate` (`PluginDefinitionInput['activate']`):
 
   Runs early and owns synchronous in-memory resources. Register
@@ -520,7 +450,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   its entry, the nodes inside it and observed state, so an element entry may
   return ranges for its descendants.
 
-  `attributes` accepts a `DecorationAttributes` object, a pure callback
+  `attributes` accepts a plain attribute object, a pure callback
   receiving the inferred plugin context plus `entry` and `decoration`, or
   `null` to clear inherited presentation. Configure an existing source's
   attributes without repeating its reader or observer. A new source requires
@@ -587,12 +517,13 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   same plugin key compose in order, with later defined fields winning.
 
   ```ts
-  import { provide, editingRuleFacet } from 'platejs';
-  import { HeadingPlugin, withReactExtensions } from 'platejs/react';
+  import { HeadingPlugin, createEditor } from 'platejs';
 
-  withReactExtensions(HeadingPlugin, () => [provide(editingRuleFacet, { break: { empty: 'reset' }, pluginKey: HeadingPlugin.key, type: HeadingPlugin.key })]);
+  createEditor({
+    plugins: [HeadingPlugin.configure({ levels: [1, 2, 3] })],
+  });
   ```
-- `override` (`<In, Out>(command: Command<In, Out>, handler: CommandOverrideHandler<In, Out>, options?: { precedence?: Precedence }) => PluginNode`):
+- `override` (`<In, Out>(command: Command<In, Out>, handler: (ctx: { input: In; next: () => Out; tx: Transaction }) => Out, options?: { precedence?: Precedence }) => PluginNode`):
 
   Contributes a precedence-ordered interceptor for any `Command` created with
   `defineCommand`. Handlers receive `{ tx, input, next }` and can transform
@@ -600,7 +531,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
 - `provide` (`<In, Out>(token: Facet<In, Out>, value: In, options?: { precedence?: Precedence }) => PluginNode`):
 
   Contributes a value to a `Facet` created with `defineFacet` (or any built-in
-  facet such as `schemaFacet`, `pluginStoreFacet`, `domEventFacet`,
+  facet such as `schemaFacet`, `pluginStoreFacet`, `keyFacet`,
   `lifecycleFacet`, `correctionFacet`, `invariantFacet`, `keymapFacet`,
   `inputRuleFacet`, `formatFacet`, `contributionFacet`, `componentFacet`,
   `injectFacet`, `decorationFacet`, or `slotFacet`).
@@ -650,7 +581,7 @@ import {
   getPluginStore,
   pluginStoreFacet,
   provide,
-  selectionCollapse,
+  select,
 } from 'platejs';
 
 export type MyPluginState = {
@@ -670,17 +601,20 @@ export const MyPlugin = definePlugin({
 });
 
 export const getMyPluginData = (editor: Editor) =>
-  String(getPluginStore<MyPluginState>(editor, MyPlugin).get('customOption'));
+  String(getPluginStore(editor, MyPlugin).get('customOption'));
 
-export const runMyPlugin = (tx: Transaction) => selectionCollapse(tx);
+export const runMyPlugin = (tx: Transaction) => {
+  const start = tx.state.doc.point([0, 0], 0);
+  if (start) select(tx, start);
+};
 ```
 
 ## Pro and Business
 
-Run [`Plate Verify CI`](/docs/business/verify) in your own CI pipeline to fuzz custom plugins against your compiled editor schema. The default `editor` suite probes installed plugin `api` and `update` methods plus custom `config.editor.pluginProbes` across `readOnly`, `proposeOnly`, and `accepted` views, and checks detached `renderStaticHtml` crash freedom and parity. See [Pricing](/pricing) for Plate Pro and Plate Business plans.
+Run [`Plate Verify CI`](/docs/business/verify) in your own CI pipeline to fuzz custom plugins against your compiled editor schema. See [Pricing](/pricing) for Plate Pro and Plate Business plans.
 
 ## Exports
 
-<ApiReference entrypoint="platejs" symbols={['definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'schemaContribution', 'nodeSchema', 'markSchema', 'defineCommand', 'defineEffect', 'defineStateField', 'definePluginPoint', 'definePluginCompartment', 'defineInputRule', 'PLUGINS']} />
+<ApiReference entrypoint="platejs" symbols={['definePlugin', 'defineFacet', 'provide', 'override', 'facet', 'hasPlugin', 'getPluginStore', 'getPluginViewStore', 'pluginOptions', 'pluginElementType', 'schemaContribution', 'nodeSchema', 'markSchema', 'defineCommand', 'pluginStoreFacet']} />
 
-<ApiReference entrypoint="platejs/react" symbols={['nodeView', 'markView', 'withReactExtensions']} />
+<ApiReference entrypoint="platejs/react" symbols={['nodeView', 'slotView', 'createEditor']} />

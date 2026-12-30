@@ -1,21 +1,24 @@
 import {
-  type ContentSlice,
-  type Descendant,
-  type DocumentValue,
+  type DocumentJSON as DocumentValue,
   type Editor,
   type ElementNode,
   isElementNode,
-  type RootKey,
-  sameValue,
-  valueGet,
+  type NodeJSON as Descendant,
+  valueOf as valueGet,
 } from '../core';
+import {
+  hasLivePendingAuthored,
+  projectLiveAuthoredDocument,
+} from '../interchange/authored-projection.internal';
 import {
   assertDetachedPlugins,
   assertOptionsObject,
+  FORMAT_PROJECTION_REQUIRED_MESSAGE,
   isLiveEditor,
   resolveFormatProjection,
   resolveLossPolicy,
 } from '../interchange/conversion-laws';
+import { sameValue } from '../interchange/json-helpers';
 import { createMarkdownModelLocator, MarkdownDiagnostics } from './diagnostics';
 import {
   BYTE_ORDER_MARK,
@@ -56,6 +59,10 @@ import type {
 } from './types';
 import { createMarkdownWriter, type WriterStyleOptions } from './write';
 
+type RootKey = string;
+type ContentSlice = Readonly<{
+  roots?: Readonly<Record<string, readonly Descendant[]>>;
+}>;
 export type FrontmatterReason = 'format' | 'shape' | 'unreadable';
 const FM_MSGS: Record<FrontmatterReason, string> = {
   format: 'its format is neither "yaml" nor "toml"',
@@ -411,10 +418,34 @@ export function serializeMarkdown(
   else assertDetachedPlugins('Markdown serialize', options);
   const opts = options ?? {};
   const lossPolicy = resolveLossPolicy(opts.lossPolicy);
-  const projected = projectDocumentForMarkdown(
-    isEd ? (opts.document ?? valueGet(source)) : toDoc(source),
-    resolveFormatProjection(opts.projection)
-  );
+  const projection = resolveFormatProjection(opts.projection);
+  const livePending =
+    isEd && opts.document === undefined && hasLivePendingAuthored(source);
+  if (livePending && !projection) {
+    throw new TypeError(FORMAT_PROJECTION_REQUIRED_MESSAGE);
+  }
+  const baseDoc =
+    isEd && livePending && projection
+      ? (projectLiveAuthoredDocument(
+          source,
+          projection
+        ) as unknown as EditorDocumentValue)
+      : isEd
+        ? (opts.document ?? valueGet(source))
+        : toDoc(source);
+  const projected = projectDocumentForMarkdown(baseDoc, projection);
+  const liveDiags: readonly MarkdownDiagnostic[] =
+    livePending && projection && projected.diagnostics.length === 0
+      ? [
+          Object.freeze({
+            code: 'authored-lossy-projection',
+            impact: 'lossy',
+            message: `Exported the "${projection}" projection of an authored document; suggestion metadata was omitted.`,
+            projection,
+            severity: 'warning',
+          }),
+        ]
+      : [];
   const codec = isEd
     ? compileEditorCodec(source)
     : compileDetachedCodec(
@@ -425,6 +456,6 @@ export function serializeMarkdown(
     codec,
     projected.document,
     { ...opts, lossPolicy },
-    projected.diagnostics
+    [...liveDiags, ...projected.diagnostics]
   );
 }

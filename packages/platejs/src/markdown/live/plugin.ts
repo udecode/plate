@@ -2,14 +2,12 @@ import {
   decorationFacet,
   definePlugin,
   Delete,
-  type Descendant,
   type Editor,
   getPluginViewStore,
   InsertBreak,
   keymap,
   lifecycleFacet,
   override,
-  type Path,
   pluginStoreFacet,
   provide,
 } from '../../core';
@@ -20,8 +18,8 @@ import {
   moveLiveLine,
 } from './commands';
 import {
+  decorateLiveMarkdown,
   observeLiveMarkdownDecorations,
-  readBlockDecorations,
 } from './decorations';
 import {
   hasExplicitMode,
@@ -47,12 +45,18 @@ export {
   type LiveMarkdownViewState,
 };
 
+const LIVE_REF = { key: LIVE_KEY } as {
+  readonly key: string;
+  readonly __viewStore?: LiveMarkdownViewState;
+};
+
 const DEFAULTS: LiveMarkdownOptions = {
   commands: true,
   defaultMode: 'live',
   reveal: 'token',
   syntax: { highlight: true, math: true, wikilink: true },
 };
+
 const arrowKey = (keys: string, direction: -1 | 1, isExtending = false) => ({
   handler: ({ editor, event }: { editor: Editor; event?: unknown }) =>
     moveLiveLine(editor, direction, isExtending, event),
@@ -103,19 +107,19 @@ export const LiveMarkdownPlugin =
       provide(pluginStoreFacet, {
         initialState: (): LiveMarkdownViewState => ({ mode: 'live' }),
         initialViewState: (
-          opts?: LiveMarkdownOptions
+          opts?: Record<string, unknown>
         ): LiveMarkdownViewState => ({
-          mode: opts?.defaultMode ?? options.defaultMode ?? 'live',
+          mode:
+            (opts?.defaultMode as LiveMarkdownMode | undefined) ??
+            options.defaultMode ??
+            'live',
         }),
         key: LIVE_KEY,
       }),
       provide(lifecycleFacet, {
         key: LIVE_KEY,
         mount: ({ editor }) => {
-          const store = getPluginViewStore<LiveMarkdownViewState>(
-            editor,
-            LIVE_KEY
-          );
+          const store = getPluginViewStore(editor, LIVE_REF);
           const mode = hasExplicitMode(editor)
             ? liveMarkdownGetMode(editor)
             : (options.defaultMode ?? store.get('mode'));
@@ -134,19 +138,9 @@ export const LiveMarkdownPlugin =
         },
       }),
       provide(decorationFacet, {
-        decorate: {
-          observe: observeLiveMarkdownDecorations,
-          read: ({
-            editor,
-            entry,
-            static: isStatic,
-          }: {
-            readonly editor: Editor;
-            readonly entry: readonly [Descendant, Path];
-            readonly static?: boolean;
-          }) => readBlockDecorations(editor, entry, isStatic),
-          static: true,
-        },
+        decorate: ({ editor, readOnly, state, visible }) =>
+          decorateLiveMarkdown({ editor, readOnly, state, visible }),
+        observe: observeLiveMarkdownDecorations,
         pluginKey: LIVE_KEY,
       }),
       ...(options.commands === false ? [] : COMMANDS),

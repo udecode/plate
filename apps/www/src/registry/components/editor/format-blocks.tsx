@@ -13,22 +13,22 @@ import {
   UserIcon,
 } from 'lucide-react';
 import {
-  type Descendant,
+  type Block,
   type Editor,
-  type PluginTransaction,
-  createView,
-  isElementType,
-  isTextNode,
-  nodeText,
-  nodesBlock,
-  nodesGet,
-  nodesInsert,
-  nodesRemove,
-  nodesReplaceChildren,
-  nodesSet,
-  selectionGet,
-  valueGet,
+  elementOf,
+  ends,
   hasPlugin,
+  insertBlocks,
+  isElementNode,
+  isTextNode,
+  type NodeJSON,
+  rangeOf,
+  replace,
+  selectionOf,
+  setProps,
+  span,
+  type Transaction,
+  valueOf,
 } from 'platejs';
 import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import {
@@ -65,6 +65,23 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { insertDropdownChip } from './dropdown-chip-plugin';
 import { StyleBlueprintTokens } from './format-blocks-shell';
 
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
+
+const blocksOf = (reader: Editor | Transaction, root?: string): Block[] => {
+  const { doc } = reader.state;
+  const size = doc.size(root);
+  if (size <= 0) return [];
+  const out: Block[] = [];
+  for (const [key, at] of doc.nodes(span(0, size, root))) {
+    if (doc.resolve(at).length === 0) {
+      const blk = elementOf(reader, key);
+      if (blk) out.push(blk);
+    }
+  }
+  return out;
+};
+
 type JsonNode = Record<string, unknown>;
 
 const CALLOUT_VARIANT_BY_TONE: Readonly<
@@ -80,10 +97,19 @@ const LINE_HEIGHT_BY_TOKEN = { normal: 1.6, relaxed: 1.9, tight: 1.35 };
 
 const LEGACY_HEADING = /^h([1-6])$/u;
 
-type SchemaReader = Pick<
-  PluginTransaction['schema'],
-  'allowsElementType' | 'getVocabulary' | 'property'
->;
+type SchemaReader = Pick<Transaction['state']['schema'], 'marks' | 'nodes'>;
+
+const KNOWN_ELEMENT_PROPS = new Set([
+  'align',
+  'indent',
+  'level',
+  'lineHeight',
+  'listType',
+  'presetId',
+  'selectedValue',
+  'url',
+  'variant',
+]);
 
 const knows = (
   schema: SchemaReader,
@@ -91,14 +117,26 @@ const knows = (
   placement: 'element' | 'text',
   type?: string
 ) => {
-  if (type === 'heading' && key === 'level' && placement === 'element') {
-    return true;
+  if (placement === 'text') {
+    return Object.hasOwn(schema.marks, key);
   }
-  try {
-    return schema.property({ key, placement, type }) !== null;
-  } catch {
-    return false;
+  if (type && Object.hasOwn(schema.nodes, type)) {
+    const spec = schema.nodes[type];
+    if (spec?.defaults && Object.hasOwn(spec.defaults, key)) return true;
   }
+  return KNOWN_ELEMENT_PROPS.has(key);
+};
+
+const allowsContent = (
+  schema: SchemaReader,
+  type: string,
+  kind: 'block' | 'text'
+) => {
+  const content = schema.nodes[type]?.content ?? '';
+  if (kind === 'text') {
+    return content.includes('inline') || content.includes('text');
+  }
+  return content.includes('block') || content.includes('paragraph');
 };
 
 /**
@@ -111,27 +149,20 @@ export function toPlateBlockNodes(
   nodes: readonly unknown[],
   schema?: SchemaReader,
   parentType?: string
-): Descendant[] {
-  const vocab = schema?.getVocabulary() as
-    | {
-        readonly elements?: readonly string[];
-        readonly elementTypes?: readonly string[];
-      }
-    | undefined;
-  const vocabTypes = vocab?.elementTypes ?? vocab?.elements;
-  const types = vocab ? new Set(vocabTypes) : null;
+): NodeJSON[] {
+  const types = schema ? new Set(Object.keys(schema.nodes)) : null;
 
-  return nodes.flatMap((raw): Descendant[] => {
+  return nodes.flatMap((raw): NodeJSON[] => {
     if (!raw || typeof raw !== 'object') return [];
     const node = { ...(raw as JsonNode) };
     if (!Array.isArray(node.children)) {
-      if (!schema) return [node as Descendant];
+      if (!schema) return [node as NodeJSON];
       return [
         Object.fromEntries(
           Object.entries(node).filter(
             ([key]) => key === 'text' || knows(schema, key, 'text', parentType)
           )
-        ) as Descendant,
+        ) as NodeJSON,
       ];
     }
     const heading =
@@ -154,20 +185,17 @@ export function toPlateBlockNodes(
     const holdsText = node.children.some(
       (child) => !!child && typeof child === 'object' && 'text' in child
     );
-    if (schema && holdsText && type !== 'paragraph') {
-      try {
-        if (
-          !schema.allowsElementType(type, 'text') &&
-          schema.allowsElementType(type, 'paragraph')
-        ) {
-          node.children = [{ children: node.children, type: 'paragraph' }];
-        }
-      } catch {
-        // Unknown parent type: keep the children as they are.
-      }
+    if (
+      schema &&
+      holdsText &&
+      type !== 'paragraph' &&
+      !allowsContent(schema, type, 'text') &&
+      allowsContent(schema, type, 'block')
+    ) {
+      node.children = [{ children: node.children, type: 'paragraph' }];
     }
     node.children = toPlateBlockNodes(node.children as unknown[], schema, type);
-    if (!schema) return [node as Descendant];
+    if (!schema) return [node as NodeJSON];
 
     return [
       Object.fromEntries(
@@ -177,7 +205,7 @@ export function toPlateBlockNodes(
             key === 'type' ||
             knows(schema, key, 'element', type)
         )
-      ) as Descendant,
+      ) as NodeJSON,
     ];
   });
 }
@@ -222,26 +250,53 @@ export function searchBuildingBlocks(
  * when it is an empty paragraph. Refuses blocks that fail the allowlist.
  */
 export function insertBuildingBlock(
-  tx: PluginTransaction,
+  tx: Transaction,
   block: BuildingBlockDefinition,
   options: Readonly<{ at?: number }> = {}
 ): boolean {
   const sanitized = sanitizeBuildingBlockNodes(block.nodes);
   if (!sanitized.ok) return false;
-  const nodes = toPlateBlockNodes(sanitized.nodes, tx.schema);
-  const entry = options.at === undefined ? nodesBlock(tx) : undefined;
-  const top = entry ? nodesGet(tx, [entry[1][0]]) : undefined;
-  let at = options.at ?? (top ? top[1][0] + 1 : 0);
+  const nodes = toPlateBlockNodes(sanitized.nodes, tx.state.schema);
+  const topBlocks = blocksOf(tx);
+
+  if (options.at !== undefined) {
+    if (topBlocks.length === 0) {
+      replace(tx, 0, 0, 'main', nodes);
+    } else if (options.at <= 0) {
+      insertBlocks(tx, nodes, topBlocks[0].key, 'before');
+    } else if (options.at >= topBlocks.length) {
+      const lastTop = topBlocks.at(-1);
+      if (lastTop) insertBlocks(tx, nodes, lastTop.key, 'after');
+    } else {
+      insertBlocks(tx, nodes, topBlocks[options.at].key, 'before');
+    }
+    return true;
+  }
+
+  const selRange = rangeOf(selectionOf(tx));
+  const top = selRange
+    ? topBlocks.find(
+        (blk) =>
+          selRange.anchor.pos >= blk.at && selRange.anchor.pos <= blk.end + 1
+      )
+    : undefined;
 
   if (
     top &&
-    isElementType(top[0], 'paragraph') &&
-    top[0].children.every((child) => isTextNode(child) && child.text === '')
+    top.node.type === 'paragraph' &&
+    top.node.children.every((child) => isTextNode(child) && child.text === '')
   ) {
-    nodesRemove(tx, { at: top[1] });
-    at = top[1][0];
+    replace(tx, top.at, top.end + 1, top.root, nodes);
+    return true;
   }
-  nodesInsert(tx, nodes, { at: [at] });
+
+  if (top) {
+    insertBlocks(tx, nodes, top.key, 'after');
+  } else if (topBlocks.length > 0) {
+    insertBlocks(tx, nodes, topBlocks[0].key, 'before');
+  } else {
+    replace(tx, 0, 0, 'main', nodes);
+  }
 
   return true;
 }
@@ -265,7 +320,7 @@ export function createDropdownMentionSource({
         description: preset.options.map((option) => option.label).join(' · '),
         keywords: ['dropdown', 'status', 'chip', preset.presetId],
         label: `${preset.label} dropdown`,
-        onSelect: (tx: PluginTransaction) => {
+        onSelect: (tx: Transaction) => {
           const inserted = insertDropdownChip(
             tx,
             { presetId: preset.presetId, selectedValue: preset.defaultValue },
@@ -296,7 +351,7 @@ export function createBuildingBlockMentionSource({
       description: block.description,
       keywords: ['block', 'template', block.slug, block.category],
       label: block.title,
-      onSelect: (tx: PluginTransaction) => {
+      onSelect: (tx: Transaction) => {
         if (insertBuildingBlock(tx, block)) onInsert?.(block);
       },
       ref: `block:${block.blockId}`,
@@ -347,9 +402,9 @@ export function BuildingBlocksPicker({
   const hits = searchBuildingBlocks(blocks, query);
 
   const insert = (block: BuildingBlockDefinition) => {
-    const at = selectionGet(editor)
+    const at = selectionOf(editor)
       ? undefined
-      : valueGet(editor).children.length;
+      : valueOf(editor).children.length;
     editor.update((tx) => {
       insertBuildingBlock(tx, block, { at });
     });
@@ -357,16 +412,23 @@ export function BuildingBlocksPicker({
   };
 
   const saveSelection = () => {
-    const selection = selectionGet(editor);
+    const selRange = rangeOf(selectionOf(editor));
     const name = title.trim();
-    if (!selection || !name) {
+    if (!selRange || !name) {
       setError(name ? 'Select the blocks to save first.' : 'Name the block.');
       return;
     }
-    const indexes = [selection.anchor.path[0], selection.focus.path[0]];
-    const start = Math.min(...indexes);
-    const end = Math.max(...indexes);
-    const nodes = stripIds(valueGet(editor).children.slice(start, end + 1));
+    const { from, root, to } = ends(selRange);
+    const topBlocks = blocksOf(editor, root);
+    const startIdx = topBlocks.findIndex(
+      (blk) => from >= blk.at && from <= blk.end + 1
+    );
+    const endIdx = topBlocks.findIndex(
+      (blk) => to >= blk.at && to <= blk.end + 1
+    );
+    const start = Math.max(0, Math.min(startIdx, endIdx));
+    const end = Math.max(start, startIdx, endIdx);
+    const nodes = stripIds(valueOf(editor).children.slice(start, end + 1));
     const sanitized = sanitizeBuildingBlockNodes(nodes);
     if (!sanitized.ok) {
       setError(`Can't save: ${sanitized.code ?? 'unsupported content'}.`);
@@ -489,59 +551,83 @@ export function proposeStyleBlueprintPlan(
   const changeId = `format-transfer:${crypto.randomUUID()}`;
   let changed = false;
 
-  createView(editor, {
-    authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
-  }).update((tx) => {
-    tx.history.newBatch();
-    authoredPropose(tx, {
-      changeId,
-      data: { kind: 'format-transfer', mode: 'match-format' },
-    });
-    const set = (at: number, props: JsonNode) => {
-      const current = targetNodes[at];
-      const next = Object.fromEntries(
-        Object.entries(props).filter(([key, value]) => current?.[key] !== value)
-      );
-      const type = String(current?.type);
-      for (const key of Object.keys(next)) {
-        if (!knows(tx.schema, key, 'element', type)) delete next[key];
-      }
-      if (!current || Object.keys(next).length === 0) return;
-      nodesSet(tx, next, { at: [at] });
-      changed = true;
-    };
+  authoredPropose(
+    editor,
+    (tx) => {
+      const topBlocks = blocksOf(tx);
+      const set = (at: number, props: JsonNode) => {
+        const current = targetNodes[at];
+        const blk = topBlocks[at];
+        if (!current || !blk) return;
+        const next = Object.fromEntries(
+          Object.entries(props).filter(([key, value]) => current[key] !== value)
+        );
+        const type = String(current.type);
+        for (const key of Object.keys(next)) {
+          if (!knows(tx.state.schema, key, 'element', type)) delete next[key];
+        }
+        if (Object.keys(next).length === 0) return;
+        setProps(
+          tx,
+          blk.key,
+          next as Readonly<Record<string, string | number | boolean | null>>
+        );
+        changed = true;
+      };
 
-    for (const op of plan.operations) {
-      if (op.kind === 'normalize-heading') {
-        set(op.nodeIndex, { level: op.level });
-      } else if (op.kind === 'harmonize-callout') {
-        const variant = CALLOUT_VARIANT_BY_TONE[op.tone];
-        if (variant) set(op.nodeIndex, { variant });
-      } else if (op.kind === 'set-block-style') {
-        const { align, lineHeight } = op.props;
-        const height =
-          LINE_HEIGHT_BY_TOKEN[lineHeight as keyof typeof LINE_HEIGHT_BY_TOKEN];
-        set(op.nodeIndex, {
-          ...(align === 'justify' ? { align } : {}),
-          ...(typeof height === 'number' ? { lineHeight: height } : {}),
-        });
+      for (const op of plan.operations) {
+        if (op.kind === 'normalize-heading') {
+          set(op.nodeIndex, { level: op.level });
+        } else if (op.kind === 'harmonize-callout') {
+          const variant = CALLOUT_VARIANT_BY_TONE[op.tone];
+          if (variant) set(op.nodeIndex, { variant });
+        } else if (op.kind === 'set-block-style') {
+          const { align, lineHeight } = op.props;
+          const height =
+            LINE_HEIGHT_BY_TOKEN[
+              lineHeight as keyof typeof LINE_HEIGHT_BY_TOKEN
+            ];
+          set(op.nodeIndex, {
+            ...(align === 'justify' ? { align } : {}),
+            ...(typeof height === 'number' ? { lineHeight: height } : {}),
+          });
+        }
       }
-    }
 
-    // The engine puts the status row after a leading heading, else first.
-    const first = targetNodes[0]?.type;
-    const row =
-      first === 'heading' || LEGACY_HEADING.test(String(first)) ? 1 : 0;
-    const rowNode = plan.operations.some(
-      (op) => op.kind === 'insert-neutral-dropdown-row'
-    )
-      ? plan.proposedNodes[row]
-      : undefined;
-    if (rowNode) {
-      nodesInsert(tx, toPlateBlockNodes([rowNode], tx.schema), { at: [row] });
-      changed = true;
+      // The engine puts the status row after a leading heading, else first.
+      const first = targetNodes[0]?.type;
+      const row =
+        first === 'heading' || LEGACY_HEADING.test(String(first)) ? 1 : 0;
+      const rowNode = plan.operations.some(
+        (op) => op.kind === 'insert-neutral-dropdown-row'
+      )
+        ? plan.proposedNodes[row]
+        : undefined;
+      if (rowNode) {
+        const plated = toPlateBlockNodes([rowNode], tx.state.schema);
+        const liveBlocks = blocksOf(tx);
+        const anchor = liveBlocks[row];
+        const lastLive = liveBlocks.at(-1);
+        if (anchor) {
+          insertBlocks(tx, plated, anchor.key, 'before');
+        } else if (lastLive) {
+          insertBlocks(tx, plated, lastLive.key, 'after');
+        } else {
+          replace(tx, 0, 0, 'main', plated);
+        }
+        changed = true;
+      }
+    },
+    {
+      data: {
+        authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
+        kind: 'format-transfer',
+        mode: 'match-format',
+      },
+      id: changeId,
+      merge: false,
     }
-  });
+  );
 
   return changed ? changeId : null;
 }
@@ -553,29 +639,37 @@ function proposeRewrite(
   targetNodes: readonly JsonNode[]
 ): number {
   let count = 0;
-  createView(editor, {
-    authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
-  }).update((tx) => {
-    tx.history.newBatch();
-    authoredPropose(tx, {
-      changeId: `format-transfer:${crypto.randomUUID()}`,
-      data: { kind: 'format-transfer', mode: 'match-style' },
-    });
-    candidate.forEach((node, index) => {
-      const target = targetNodes[index];
-      if (!target || target.type !== node.type) return;
-      if (!Array.isArray(node.children)) return;
-      if (sameJson(node.children, target.children)) return;
-      nodesReplaceChildren(
-        tx,
-        toPlateBlockNodes(node.children, tx.schema, String(node.type)),
-        {
-          at: [index],
-        }
-      );
-      count += 1;
-    });
-  });
+  authoredPropose(
+    editor,
+    (tx) => {
+      for (let index = candidate.length - 1; index >= 0; index -= 1) {
+        const node = candidate[index];
+        const target = targetNodes[index];
+        if (!target || target.type !== node.type) continue;
+        if (!Array.isArray(node.children)) continue;
+        if (sameJson(node.children, target.children)) continue;
+        const blk = blocksOf(tx)[index];
+        if (!blk) continue;
+        replace(
+          tx,
+          blk.start,
+          blk.end,
+          blk.root,
+          toPlateBlockNodes(node.children, tx.state.schema, String(node.type))
+        );
+        count += 1;
+      }
+    },
+    {
+      data: {
+        authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
+        kind: 'format-transfer',
+        mode: 'match-style',
+      },
+      id: `format-transfer:${crypto.randomUUID()}`,
+      merge: false,
+    }
+  );
   return count;
 }
 
@@ -643,7 +737,7 @@ export function FormatAiComposer({
     [exemplar]
   );
   const busy = status.kind === 'running';
-  const readTarget = () => valueGet(editor).children as readonly JsonNode[];
+  const readTarget = () => valueOf(editor).children as readonly JsonNode[];
 
   const matchFormat = () => {
     if (!blueprint) return;
@@ -669,7 +763,7 @@ export function FormatAiComposer({
       blueprint,
       mode: 'match-style',
       targetText: targetNodes
-        .map((node) => nodeText(node as Descendant))
+        .map((node) => nodeText(node as NodeJSON))
         .join('\n'),
     });
     if (!prompt) {
@@ -713,17 +807,22 @@ export function FormatAiComposer({
   const insertBlock = (slug: string) => {
     const block = blocks.find((candidate) => candidate.slug === slug);
     if (!block) return;
-    const at = selectionGet(editor) ? undefined : readTarget().length;
-    createView(editor, {
-      authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
-    }).update((tx) => {
-      tx.history.newBatch();
-      authoredPropose(tx, {
-        changeId: `format-transfer:${crypto.randomUUID()}`,
-        data: { kind: 'building-block', slug },
-      });
-      insertBuildingBlock(tx, block, { at });
-    });
+    const at = selectionOf(editor) ? undefined : readTarget().length;
+    authoredPropose(
+      editor,
+      (tx) => {
+        insertBuildingBlock(tx, block, { at });
+      },
+      {
+        data: {
+          authorId: FORMAT_TRANSFER_DEFAULT_AUTHOR_ID,
+          kind: 'building-block',
+          slug,
+        },
+        id: `format-transfer:${crypto.randomUUID()}`,
+        merge: false,
+      }
+    );
     setStatus({ kind: 'done', message: `${block.title} suggested.` });
   };
 

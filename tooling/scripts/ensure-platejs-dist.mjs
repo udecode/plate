@@ -121,11 +121,7 @@ export function cleanDistDirs(root, pkgDirs) {
 }
 
 export function releaseBuildCleanTargets({ buildPlate }) {
-  return [
-    ...(buildPlate ? ['packages/platejs'] : []),
-    'packages/cli',
-    'packages/playwright',
-  ];
+  return [...(buildPlate ? ['packages/platejs'] : []), 'packages/cli'];
 }
 
 function walkMtimeBounds(dir, { excludeTests = false } = {}) {
@@ -240,13 +236,7 @@ export function needsReleasePackagesBuild(
   { env = process.env, force = false } = {}
 ) {
   if (needsPlateDistBuild(root, { env, force })) return true;
-  if (needsCliDistBuild(root, { env, force })) return true;
-  if (!force && isDistPrebuilt('test', env)) return false;
-  if (isSimplePackageDistStale(root, 'packages/playwright', ['index.js'])) {
-    return true;
-  }
-  const distMin = walkMtimeBounds(join(root, 'packages/playwright/dist')).minMs;
-  return newestPlatejsInputMs(root) > distMin;
+  return needsCliDistBuild(root, { env, force });
 }
 
 function touchDirFiles(dir, timestamp) {
@@ -288,7 +278,7 @@ function newestSimplePackageInputMs(root, pkgDir) {
 // consumer-bundle-budget. Refresh restored dist mtimes right after a green build.
 export function refreshRestoredDistMtimes(
   root = REPO_ROOT,
-  pkgNames = ['platejs', 'cli', 'test'],
+  pkgNames = ['platejs', 'cli'],
   nowMs = Date.now()
 ) {
   const refreshed = [];
@@ -313,20 +303,6 @@ export function refreshRestoredDistMtimes(
     touchDirFiles(join(root, 'packages/cli/dist'), stamp);
     refreshed.push('cli');
   }
-  if (
-    pkgNames.includes('test') &&
-    needsReleasePackagesBuild(root, {
-      env: { PLATE_DIST_PREBUILT: 'platejs,cli' },
-    })
-  ) {
-    const testInputMs = Math.max(
-      plateInputMs,
-      newestSimplePackageInputMs(root, 'packages/playwright')
-    );
-    const stamp = new Date(Math.max(nowMs, testInputMs + 1));
-    touchDirFiles(join(root, 'packages/playwright/dist'), stamp);
-    refreshed.push('test');
-  }
   return refreshed;
 }
 
@@ -349,17 +325,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (releasePackages) {
     if (needsReleasePackagesBuild(REPO_ROOT, { force })) {
       const buildPlate = needsPlateDistBuild(REPO_ROOT, { force });
-      const buildCli = needsCliDistBuild(REPO_ROOT, { force });
-      if (!buildPlate && !buildCli) {
-        runOrExit('pnpm', ['--filter', '@platejs/playwright', 'build']);
-        refreshRestoredDistMtimes(REPO_ROOT, ['test']);
-      } else {
-        // Turbo cache restores overlay dist/** without removing pre-existing
-        // files, so clear stale dist trees before pnpm plite:packages:build.
-        cleanDistDirs(REPO_ROOT, releaseBuildCleanTargets({ buildPlate }));
-        runOrExit('pnpm', ['plite:packages:build']);
-        refreshRestoredDistMtimes(REPO_ROOT, ['platejs', 'cli', 'test']);
-      }
+      // Turbo cache restores overlay dist/** without removing pre-existing
+      // files, so clear stale dist trees before pnpm plite:packages:build.
+      cleanDistDirs(REPO_ROOT, releaseBuildCleanTargets({ buildPlate }));
+      runOrExit('pnpm', ['plite:packages:build']);
+      refreshRestoredDistMtimes(REPO_ROOT, ['platejs', 'cli']);
     }
   } else if (cli) {
     const buildPlate = needsPlateDistBuild(REPO_ROOT, { force });

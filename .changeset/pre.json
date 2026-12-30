@@ -5,8 +5,7 @@
     "@platejs/cli": "54.0.0-beta.0",
     "platejs": "53.1.2",
     "plite": "0.0.0-private",
-    "www": "0.0.1",
-    "@platejs/playwright": "54.0.0-beta.0"
+    "www": "0.0.1"
   },
   "changesets": [
     "agent-bridge-confinement-and-hooks",
@@ -732,9 +731,6 @@
     "platejs-workspace-query",
     "platejs-workspace-subpaths",
     "platejs-writable-lenses",
-    "playwright-detach-cdp-session",
-    "playwright-package-split",
-    "playwright-zero-platejs-runtime",
     "plitejs-create-branch-bundle-diet",
     "plitejs-platejs-clipboard-pipeline",
     "preserve-table-selection-on-focus-refresh",

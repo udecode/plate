@@ -9,32 +9,41 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
-  type BasePluginInput,
-  ContentSlice,
+  type DocumentJSON,
   type Editor,
-  type EditorApplicationSchema,
-  type EditorDocumentValue,
-  focusEditor,
   hasPlugin,
-  ReplaceSlice,
+  insertSlice,
+  isElementNode,
+  isTextblock,
+  type NodeJSON,
+  type Plugin,
+  pluginOptions,
+  type Slice,
+  sliceOf,
 } from 'platejs';
 import {
   AuthoredPlugin,
-  projectAuthoredDocument,
-  authoredGroups,
+  authoredChanges,
   authoredView,
+  projectAuthoredDocument,
 } from 'platejs/authored';
-import { commentsApplyRemote } from 'platejs/comments';
+import {
+  type CommentData,
+  type CommentDataValue,
+  commentsApplyRemote,
+  encodeCommentAnchor,
+} from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { ImportedDocxComments } from 'platejs/docx';
+import { focusEditor } from 'platejs/dom';
 import { HtmlPlugin, parseHtml } from 'platejs/html';
 import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
 import {
   createEditor,
+  NavigationFeedbackPlugin,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useModelEditor,
 } from 'platejs/react';
 import { UploadPlugin } from 'platejs/upload';
 import * as React from 'react';
@@ -55,6 +64,8 @@ import {
   useOptionalSyncStatus,
 } from '@/registry/lib/sync-status';
 
+import type { EditorApplicationSchema } from './agent-workspace-types';
+
 const loadDocx = () => import('platejs/docx');
 
 type ImportFormat = 'docx' | 'html' | 'markdown';
@@ -71,7 +82,7 @@ type FormatSpec = Readonly<{
 
 export type DocumentImportOptions = Readonly<{
   onImport: (editor: Editor) => void;
-  plugins: readonly BasePluginInput[];
+  plugins: readonly Plugin[];
   schema?: EditorApplicationSchema;
 }>;
 
@@ -212,27 +223,54 @@ const describeLosses = <
   return messages;
 };
 
+const openTextSlice = (
+  editor: Editor,
+  nodes: readonly NodeJSON[],
+  base?: Slice
+): Slice => {
+  const first = nodes[0];
+  const last = nodes.at(-1);
+  const openStart = Math.max(
+    base?.openStart ?? 0,
+    first && isElementNode(first) && isTextblock(editor.state, first.type)
+      ? 1
+      : 0
+  );
+  const openEnd = Math.max(
+    base?.openEnd ?? 0,
+    last && isElementNode(last) && isTextblock(editor.state, last.type) ? 1 : 0
+  );
+  return sliceOf(nodes, openStart, openEnd);
+};
+
+const hasAuthoredRecords = (doc: DocumentJSON): boolean => {
+  const { records } = doc;
+  if (!records) return false;
+  return Boolean(
+    records['review-proposals'] ||
+    records['authored-change'] ||
+    records.authored
+  );
+};
+
 function useDocumentImportController({
   onImport,
   plugins,
   schema,
 }: DocumentImportOptions) {
   const editor = useEditor();
-  const model = useModelEditor();
+  const model = useEditor();
   const readOnly = useEditorReadOnly();
   const syncApi = getOptionalSyncApi(editor);
   const syncStatus = useOptionalSyncStatus(syncApi ? editor : null);
-  const authoredState = useEditorSelector(
-    (current) => {
-      if (!hasPlugin(current, AuthoredPlugin)) return 'none';
-      const view = authoredView(current);
+  const authoredState = useEditorSelector((current) => {
+    if (!hasPlugin(current, AuthoredPlugin)) return 'none';
+    const view = authoredView(current);
 
-      if ('preview' in view) return 'preview';
+    if (view.mode === 'accepted' || view.mode === 'original') return 'preview';
 
-      return view.intent === 'propose' ? 'propose' : 'edit';
-    },
-    { dependsOn: 'authored' }
-  );
+    return view.intent === 'propose' ? 'propose' : 'edit';
+  }, {});
   const isAuthoredPreview = authoredState === 'preview';
   const isProposing = authoredState === 'propose';
   const syncReadOnly =
@@ -325,20 +363,34 @@ function useDocumentImportController({
       : []),
   ];
 
-  const createImportedEditor = (initialValue: EditorDocumentValue) => {
+  const createImportedEditor = (initialValue: DocumentJSON) => {
     const latest = latestRef.current;
+    const basePlugins: Plugin[] = [...latest.plugins];
+    if (!hasPlugin(latest.model, NavigationFeedbackPlugin)) {
+      basePlugins.push(NavigationFeedbackPlugin);
+    }
+    if (hasPlugin(latest.model, CommentsPlugin)) {
+      const existing = pluginOptions(latest.model, CommentsPlugin) as
+        | { initialState?: Record<string, unknown> }
+        | undefined;
+      basePlugins.push(
+        CommentsPlugin.configure({
+          initialComments: null,
+          ...(existing?.initialState
+            ? {
+                initialState: {
+                  ...existing.initialState,
+                  initialComments: null,
+                },
+              }
+            : {}),
+        })
+      );
+    }
 
     return createEditor({
       initialValue,
-      plugins: hasPlugin(latest.model, CommentsPlugin)
-        ? [
-            ...latest.plugins,
-            CommentsPlugin.configure({
-              initialState: { initialComments: null },
-            }),
-          ]
-        : latest.plugins,
-      ...(latest.schema ? { schema: latest.schema } : {}),
+      plugins: basePlugins,
       userId: latest.model.userId,
     });
   };
@@ -388,8 +440,17 @@ function useDocumentImportController({
           >;
           ok: false;
         }>
-      | Readonly<{ document: EditorDocumentValue; ok: true }>
-      | Readonly<{ ok: true; slice: ContentSlice }>,
+      | Readonly<{ document: DocumentJSON; ok: true }>
+      | Readonly<{
+          ok: true;
+          slice:
+            | Slice
+            | Readonly<{
+                content: readonly NodeJSON[];
+                openEnd: number;
+                openStart: number;
+              }>;
+        }>,
     losses: readonly string[]
   ) => {
     const label = FORMAT_LABELS[format];
@@ -405,9 +466,25 @@ function useDocumentImportController({
     const latest = latestRef.current;
 
     if ('slice' in result) {
+      const slice =
+        'value' in result.slice
+          ? openTextSlice(
+              latest.editor,
+              result.slice.value.children,
+              result.slice
+            )
+          : openTextSlice(
+              latest.editor,
+              result.slice.content,
+              sliceOf(
+                result.slice.content,
+                result.slice.openStart,
+                result.slice.openEnd
+              )
+            );
       if (
         !latest.editor.update((tx) => {
-          tx.run(ReplaceSlice, { slice: result.slice });
+          insertSlice(tx, slice);
         })
       ) {
         toast.error(`The ${label} could not be inserted at the cursor.`);
@@ -466,7 +543,12 @@ function useDocumentImportController({
         })
       : [];
 
-    return commitTextImport(file, 'markdown', result, losses);
+    return commitTextImport(
+      file,
+      'markdown',
+      result as Parameters<typeof commitTextImport>[2],
+      losses
+    );
   };
 
   const importHtml = async (file: File, importMode: ImportMode) => {
@@ -519,7 +601,9 @@ function useDocumentImportController({
               return {
                 format: true,
                 name:
-                  diagnostic.owner !== 'core:html' ? diagnostic.owner : 'style',
+                  diagnostic.owner !== 'core:html'
+                    ? (diagnostic.owner ?? 'style')
+                    : 'style',
               };
             }
             const attribute =
@@ -531,7 +615,7 @@ function useDocumentImportController({
               diagnostic.model?.property ??
               (diagnostic.owner !== 'core:html' ? diagnostic.owner : undefined);
 
-            return name ? { format: true, name } : undefined;
+            return name ? { format: true, name: String(name) } : undefined;
           }
 
           return undefined;
@@ -563,7 +647,9 @@ function useDocumentImportController({
       }
     });
     const retainedSource =
-      result.ok && 'source' in result ? result.source : null;
+      result.ok && 'source' in result
+        ? ((result as { source?: { dispose(): void } | null }).source ?? null)
+        : null;
     let sourceAdopted = false;
 
     try {
@@ -608,41 +694,34 @@ function useDocumentImportController({
       );
 
       if (importMode === 'insert') {
-        // The live editor has no review records for this file, so project all
-        // pending Word tracked changes into proposed content before insertion.
-        const projected = projectAuthoredDocument(result.document, {
-          editor: latest.model,
-          projection: 'proposed',
-        });
-
-        if (!projected.ok) {
-          toast.error(
-            projected.diagnostics.find(({ severity }) => severity === 'error')
-              ?.message ??
-              'The Word document could not be inserted at the cursor.'
-          );
-
-          return false;
+        let projectedContent = result.document.children;
+        let hadTrackedChanges = false;
+        if (hasAuthoredRecords(result.document)) {
+          const tempPlugins: Plugin[] = hasPlugin(latest.model, AuthoredPlugin)
+            ? [...latest.plugins]
+            : [...latest.plugins, AuthoredPlugin];
+          const tempEditor = createEditor({
+            initialValue: result.document,
+            plugins: tempPlugins,
+            userId: latest.model.userId,
+          });
+          try {
+            if (authoredChanges(tempEditor).length > 0) {
+              projectedContent = projectAuthoredDocument(
+                tempEditor,
+                'accepted'
+              ).children;
+              hadTrackedChanges = true;
+            }
+          } finally {
+            tempEditor.destroy();
+          }
         }
-
-        const projectedContent = Array.isArray(projected.document)
-          ? projected.document
-          : projected.document.children;
-        const projectedRoots = Array.isArray(projected.document)
-          ? undefined
-          : projected.document.roots;
-        const slice = ContentSlice.fromJSON({
-          content: projectedContent,
-          openEnd: 0,
-          openStart: 0,
-          ...(projectedRoots && Object.keys(projectedRoots).length > 0
-            ? { roots: projectedRoots }
-            : {}),
-        });
+        const slice = openTextSlice(latest.editor, projectedContent);
 
         if (
           !latest.editor.update((tx) => {
-            tx.run(ReplaceSlice, { slice });
+            insertSlice(tx, slice);
           })
         ) {
           toast.error('The Word document could not be inserted at the cursor.');
@@ -652,16 +731,15 @@ function useDocumentImportController({
 
         const insertWarnings: string[] = [];
 
-        if (projected.pending > 0) {
-          const message =
-            'Tracked changes were applied as text when inserting at cursor. Use Replace to keep tracked changes.';
-
-          toast.warning(message);
-          insertWarnings.push(message);
-        }
         if (losses.length > 0) {
           toast.warning(losses.join(' '));
           insertWarnings.push(...losses);
+        }
+        if (hadTrackedChanges) {
+          const message =
+            'Tracked changes were applied as text when inserting at cursor. Use Replace to keep tracked changes.';
+          toast.warning(message);
+          insertWarnings.push(message);
         }
         const skipped = result.comments.length;
 
@@ -686,7 +764,66 @@ function useDocumentImportController({
 
         if (commentsInstalled) {
           adopted = fromDocxComments(importedEditor, result.comments);
-          commentsApplyRemote(importedEditor, { upserts: adopted.upserts });
+          if (adopted.threads.length > 0) {
+            const toCommentDataValue = (
+              value: unknown
+            ): CommentDataValue | undefined => {
+              if (
+                value === null ||
+                typeof value === 'string' ||
+                typeof value === 'number' ||
+                typeof value === 'boolean'
+              ) {
+                return value;
+              }
+              if (Array.isArray(value)) {
+                return value
+                  .map(toCommentDataValue)
+                  .filter((v): v is CommentDataValue => v !== undefined);
+              }
+              if (typeof value === 'object') {
+                return toCommentData(
+                  value as Readonly<Record<string, unknown>>
+                );
+              }
+              return undefined;
+            };
+            const toCommentData = (
+              raw: Readonly<Record<string, unknown>> | undefined
+            ): CommentData | undefined => {
+              if (!raw) return undefined;
+              const out: Record<string, CommentDataValue> = {};
+              for (const [k, v] of Object.entries(raw)) {
+                const clean = toCommentDataValue(v);
+                if (clean !== undefined) out[k] = clean;
+              }
+              return out;
+            };
+            const upserts = adopted.threads.flatMap((thread) => {
+              const anchor = encodeCommentAnchor(importedEditor, thread.range);
+              if (!anchor) return [];
+              return [
+                {
+                  anchor,
+                  thread: {
+                    createdAt: thread.createdAt,
+                    excerpt: thread.excerpt,
+                    id: thread.id,
+                    messages: thread.messages.map((message) => ({
+                      ...message,
+                      data: toCommentData(message.data),
+                    })),
+                    resolution: thread.resolution,
+                    target: { type: 'range' as const },
+                    userId: thread.userId,
+                  },
+                },
+              ];
+            });
+            if (upserts.length > 0) {
+              commentsApplyRemote(importedEditor, { upserts });
+            }
+          }
         }
       } catch {
         toast.error(
@@ -700,15 +837,15 @@ function useDocumentImportController({
         ...adopted?.users,
       };
       if (hasPlugin(importedEditor, AuthoredPlugin)) {
-        for (const group of authoredGroups(importedEditor)) {
+        for (const group of authoredChanges(importedEditor)) {
           if (
-            group.authorId &&
-            !Object.hasOwn(adoptedUsers, group.authorId) &&
-            !Object.hasOwn(existingUsers, group.authorId)
+            group.author &&
+            !Object.hasOwn(adoptedUsers, group.author) &&
+            !Object.hasOwn(existingUsers, group.author)
           ) {
-            adoptedUsers[group.authorId] = {
-              id: group.authorId,
-              name: group.authorId,
+            adoptedUsers[group.author] = {
+              id: group.author,
+              name: group.author,
             };
           }
         }

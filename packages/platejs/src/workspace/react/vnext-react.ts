@@ -9,7 +9,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 
-import { type Editor, sameValue } from '../../core';
+import type { Editor } from '../../core';
 import type {
   DocHandleSnapshot,
   DocId,
@@ -26,6 +26,7 @@ import type {
   WorkspaceTransclusionController,
   WorkspaceTransclusionSnapshot,
 } from '../transclusion';
+import { sameValue } from '../value-utils.internal';
 import {
   serializeShapeValue,
   useStableKeyedValue,

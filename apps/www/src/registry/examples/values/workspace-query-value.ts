@@ -1,9 +1,4 @@
-import {
-  definePlugin,
-  defineRecordSet,
-  property,
-  schemaContribution,
-} from 'platejs';
+import { definePlugin, recordSetSchema } from 'platejs';
 import { type DocId, parseDocId } from 'platejs/labs/workspace';
 import type {
   GeneratedColumnSpec,
@@ -43,27 +38,14 @@ export const createSqliteWasmDriver = async (): Promise<SqliteQueryDriver> => {
   };
 };
 
-export const deliverableRecords = defineRecordSet('deliverables', {
-  fields: {
-    budget: property.number({ required: true }),
-    owner: property.string({ required: true }),
-    priority: property.number({ required: true }),
-    status: property.string({ required: true }),
-    title: property.string({ required: true }),
-  },
-  mutable: true,
-  scope: 'document',
-});
+export const deliverableRecords = {
+  collection: 'deliverables',
+} as const;
 
 export const DeliverablesPlugin = definePlugin({
   key: 'deliverables',
   build() {
-    return [
-      schemaContribution(
-        { records: { deliverables: deliverableRecords } },
-        'deliverables'
-      ),
-    ];
+    return [recordSetSchema({ names: ['deliverables'] }, 'deliverables')];
   },
 });
 

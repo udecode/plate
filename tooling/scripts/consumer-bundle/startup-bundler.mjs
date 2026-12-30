@@ -100,12 +100,7 @@ function buildLazyEditorEntryCode(resolvePlateSource) {
   const entries = [
     {
       pkg: 'platejs',
-      syms: [
-        'createEditor',
-        'HistoryPlugin',
-        'historyRecord',
-        'historyRegister',
-      ],
+      syms: ['createEditor', 'HistoryPlugin', 'valueOf'],
     },
     { pkg: 'platejs/react', syms: ['Plate', 'PlateView'] },
     { pkg: 'platejs/sync', syms: ['SyncPlugin'] },

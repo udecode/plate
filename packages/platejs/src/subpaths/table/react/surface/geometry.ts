@@ -1,16 +1,12 @@
-import {
-  type Editor,
-  isElementNode,
-  type Path,
-  nodeKey as plateNodeKey,
-} from '../../../../core';
+import { type Editor, isElementNode } from '../../../../core';
 import {
   measureDomColumnWidths,
+  openTableGrid,
   type TableElement,
   TableMap,
   tableMoveColumn,
 } from '../../../../features/table';
-import { isRtlDomElement } from '../dom-utils';
+import { getTableRowKeys, isRtlDomElement } from '../dom-utils';
 import type {
   ResolvedTableLocation,
   TableControlsAxisAnchor,
@@ -56,12 +52,13 @@ export function getTableAxisAnchor(
   index: number
 ): TableControlsAxisAnchor | null {
   if (!editor || !loc) return null;
-  const path =
-    axis === 'row' ? [...loc.tablePath, index] : [...loc.tablePath, 0, index];
-  const key = plateNodeKey(editor, path);
-  return key !== null
-    ? { colOffset: axis === 'column' ? index : 0, key }
-    : null;
+  if (axis === 'row') {
+    const key = getTableRowKeys(editor, loc.tableKey)[index] ?? null;
+    return key !== null ? { colOffset: 0, key } : null;
+  }
+  const grid = openTableGrid(editor, loc.tableKey);
+  const cell = grid?.cell(0, index) ?? null;
+  return cell ? { colOffset: index, key: cell.key } : null;
 }
 
 export function moveTableColumnInEditor(
@@ -73,7 +70,7 @@ export function moveTableColumnInEditor(
   if (!editor || !loc) {
     return false;
   }
-  return tableMoveColumn(editor, { at: loc.tablePath, from, to });
+  return tableMoveColumn(editor, { at: loc.tableKey, from, to });
 }
 
 export function getContentTableRowsDom(
@@ -273,12 +270,10 @@ export function measureTablePageSlicesDom(
 
 export function getColumnEntriesFromMap(
   element: TableElement,
-  tablePath: Path,
   colIndex: number
 ): Array<{
   readonly col: number;
   readonly colSpan: number;
-  readonly path: Path;
   readonly physCol: number;
   readonly physRow: number;
   readonly row: number;
@@ -304,7 +299,6 @@ export function getColumnEntriesFromMap(
   const out: Array<{
     readonly col: number;
     readonly colSpan: number;
-    readonly path: Path;
     readonly physCol: number;
     readonly physRow: number;
     readonly row: number;
@@ -320,7 +314,6 @@ export function getColumnEntriesFromMap(
     out.push({
       col: map.cellCols[cellOrd] ?? colIndex,
       colSpan: map.cellColSpans[cellOrd] ?? 1,
-      path: [...tablePath, phys[0], phys[1]],
       physCol: phys[1],
       physRow: phys[0],
       row: map.cellRows[cellOrd] ?? r,
@@ -334,7 +327,7 @@ export function isTableColumnSpanFree(
   element: TableElement,
   colIndex: number
 ): boolean {
-  const entries = getColumnEntriesFromMap(element, [], colIndex);
+  const entries = getColumnEntriesFromMap(element, colIndex);
   return entries.length > 0 && entries.every((e) => e.colSpan === 1);
 }
 

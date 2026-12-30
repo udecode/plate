@@ -96,14 +96,13 @@ export function BreadcrumbBlockItem({
 
 const EMPTY_ITEMS: readonly BreadcrumbItem[] = [];
 
-export function BreadcrumbBlockElement(
-  props: EditorElementProps<typeof BreadcrumbBlockPlugin>
-) {
+export function BreadcrumbBlockElement(props: EditorElementProps) {
   const context = React.useContext(BreadcrumbBlockContext);
-  const stateItems = usePluginStore<
-    typeof BreadcrumbBlockPlugin,
-    readonly BreadcrumbItem[] | undefined
-  >(BreadcrumbBlockPlugin, 'items');
+  const stateItems = usePluginStore(BreadcrumbBlockPlugin, (state) =>
+    Array.isArray(state.items)
+      ? (state.items as readonly BreadcrumbItem[])
+      : undefined
+  );
   const items = context?.items ?? stateItems ?? EMPTY_ITEMS;
 
   return (
@@ -152,7 +151,6 @@ export const BreadcrumbBlockKit = [
   BreadcrumbBlockPlugin,
   nodeView({
     component: BreadcrumbBlockElement,
-    hydrate: 'eager',
     type: BreadcrumbBlockPlugin.key,
   }),
 ];

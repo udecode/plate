@@ -1,16 +1,25 @@
 import {
+  byId,
+  type DocumentJSON,
   type Editor,
-  type EditorDocumentValue,
   type ElementNode,
+  elementOf,
   isElementNode,
-  nodesById,
-  nodeText,
-  nodeTexts,
+  type NodeJSON,
+  type NodeKey,
+  type Reader,
   recordGet,
   rootsReplace,
-  valueGet,
+  span,
+  type TextNode,
+  valueOf,
+  widthOf,
 } from 'platejs';
-import { authoredReviewOf } from 'platejs/authored';
+import {
+  authoredChanges,
+  authoredReviewOf,
+  projectAuthoredDocument,
+} from 'platejs/authored';
 import { boardShapes } from 'platejs/labs/board';
 import {
   LIVE_BLOCK_COMPUTED_FUNCTIONS,
@@ -23,6 +32,9 @@ import {
 } from '@/registry/components/editor/live-block-schema';
 
 import * as wire from './doc-canvas-morph-wire';
+
+const nodeText = (node: NodeJSON): string =>
+  isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
 
 export const MORPH_BOARD_ID = 'morph-board';
 export const MORPH_BOARD_ROOT = 'board:morph';
@@ -159,7 +171,7 @@ const buildBoardShapes = (items: readonly SpecItem[]): ElementNode[] => {
   }));
 };
 
-export const createSeededDocCanvasMorphValue = (): EditorDocumentValue => ({
+export const createSeededDocCanvasMorphValue = (): DocumentJSON => ({
   children: [
     heading('spec-title', 'Checkout v2 Launch Spec', 1),
     {
@@ -183,40 +195,57 @@ export const createSeededDocCanvasMorphValue = (): EditorDocumentValue => ({
   roots: { [MORPH_BOARD_ROOT]: buildBoardShapes(SEEDS) },
 });
 
-export const elementById = (
-  editor: Parameters<typeof nodesById>[0],
-  id: string
-) => {
-  const { node, path } = nodesById(editor, id) ?? {};
-  return node && path && isElementNode(node) ? { node, path } : null;
+export const elementById = (reader: Reader, id: string) => {
+  const key = byId(reader, id);
+  return key ? elementOf(reader, key) : null;
 };
 
-const isDeleted = (editor: Editor, node: unknown) =>
-  authoredReviewOf(editor, node).marks.some((mark) => mark.kind === 'delete');
-const leavesOf = (node: ElementNode) =>
-  [...nodeTexts(node)].map(([leaf]) => leaf);
-const extractTitle = (
-  leaves: ReadonlyArray<ReturnType<typeof leavesOf>[number]>,
-  boldRun = false
-) => {
+const isDeletedKey = (editor: Editor, key: NodeKey) =>
+  authoredReviewOf(editor, key).some((change) =>
+    change.parts.some((part) => part.kind === 'delete' && part.node === key)
+  );
+const leavesOf = (node: ElementNode): TextNode[] => {
+  const leaves: TextNode[] = [];
+  const walk = (item: NodeJSON) => {
+    if (isElementNode(item)) {
+      for (const child of item.children) walk(child);
+    } else {
+      leaves.push(item);
+    }
+  };
+  walk(node);
+  return leaves;
+};
+const extractTitle = (leaves: readonly TextNode[], boldRun = false) => {
   const start = boldRun ? leaves.findIndex((leaf) => leaf.bold) : 0;
   if (start === -1) return '';
   const end = leaves.findIndex((l, i) => boldRun && i > start && !l.bold);
   const run = leaves.slice(start, end === -1 ? undefined : end);
   return run.map((leaf) => leaf.text).join('');
 };
-/** Joins the text a review would keep, or only its first bold run. */
-const keptText = (editor: Editor, node: ElementNode, boldRun = false) =>
-  extractTitle(
-    leavesOf(node).filter((leaf) => !isDeleted(editor, leaf)),
-    boldRun
-  );
+/** Joins the text of an element, or only its first bold run. */
+const keptText = (_editor: Editor, node: ElementNode, boldRun = false) =>
+  extractTitle(leavesOf(node), boldRun);
 export const titleOf = (editor: Editor, node: ElementNode) =>
   (keptText(editor, node, true) || keptText(editor, node)).trim();
 
 const rawTitleOf = (node: ElementNode) => {
   const leaves = leavesOf(node);
   return (extractTitle(leaves, true) || extractTitle(leaves)).trim();
+};
+
+const topLevelEntries = (editor: Editor) => {
+  const entries: Array<{ key: NodeKey; node: ElementNode }> = [];
+  let pos = 0;
+  for (const child of valueOf(editor).children) {
+    const width = widthOf(editor.state, child);
+    if (isElementNode(child)) {
+      const [hit] = editor.doc.nodes(span(pos, pos + 1));
+      if (hit) entries.push({ key: hit[0], node: child });
+    }
+    pos += width;
+  }
+  return entries;
 };
 
 export type SpecCardMeta = {
@@ -227,20 +256,39 @@ export type SpecCardMeta = {
   title: string;
 };
 
+const effectiveDoc = (editor: Editor): DocumentJSON =>
+  authoredChanges(editor).length > 0
+    ? projectAuthoredDocument(editor, 'accepted')
+    : valueOf(editor);
+
 export const readSpecItems = (editor: Editor) => {
   const items: Array<SpecItem & { pending: boolean }> = [];
+  const doc = effectiveDoc(editor);
+  const baseLaneById = new Map<string, LaneId>();
+  let baseLane: LaneId | undefined;
+  for (const { node } of topLevelEntries(editor)) {
+    if (node.type === 'heading') {
+      baseLane = LANE_IDS.find((lane) => lane === node.id);
+    } else if (
+      baseLane &&
+      node.type === 'paragraph' &&
+      typeof node.id === 'string'
+    ) {
+      baseLaneById.set(node.id, baseLane);
+    }
+  }
   let laneId: LaneId | undefined;
-  for (const node of valueGet(editor).children) {
+  for (const node of doc.children) {
     if (!isElementNode(node)) continue;
     const { id } = node;
     if (node.type === 'heading') {
       laneId = LANE_IDS.find((lane) => lane === id);
     } else if (laneId && node.type === 'paragraph' && typeof id === 'string') {
       const title = titleOf(editor, node);
-      // A query by path would also match blocks a move only passed over.
-      const pending = [node, ...leavesOf(node)].some(
-        (part) => authoredReviewOf(editor, part).marks.length > 0
-      );
+      const baseKey = byId(editor, id);
+      const movedLane = baseLaneById.has(id) && baseLaneById.get(id) !== laneId;
+      const pending =
+        !baseKey || movedLane || authoredReviewOf(editor, baseKey).length > 0;
       if (title) items.push({ id, laneId, pending, title });
     }
   }
@@ -250,35 +298,67 @@ export const readSpecItems = (editor: Editor) => {
 /** Maps every spec paragraph key (including deleted move-from ghosts) to its lane card state. */
 export const readSpecCards = (editor: Editor): Record<string, SpecCardMeta> => {
   const cards: Record<string, SpecCardMeta> = {};
-  let laneId: LaneId | undefined;
-  for (const node of valueGet(editor).children) {
+  const projectedLaneById = new Map<
+    string,
+    { laneId: LaneId; title: string }
+  >();
+  let projLane: LaneId | undefined;
+  for (const node of effectiveDoc(editor).children) {
     if (!isElementNode(node)) continue;
+    if (node.type === 'heading') {
+      projLane = LANE_IDS.find((lane) => lane === node.id);
+    } else if (
+      projLane &&
+      node.type === 'paragraph' &&
+      typeof node.id === 'string'
+    ) {
+      const title = titleOf(editor, node) || rawTitleOf(node);
+      if (title) projectedLaneById.set(node.id, { laneId: projLane, title });
+    }
+  }
+  const seenIds = new Set<string>();
+  let laneId: LaneId | undefined;
+  for (const { key, node } of topLevelEntries(editor)) {
     const { id } = node;
     if (node.type === 'heading') {
       laneId = LANE_IDS.find((lane) => lane === id);
     } else if (laneId && node.type === 'paragraph') {
-      const leaves = leavesOf(node);
       const kept = titleOf(editor, node);
       const title = kept || rawTitleOf(node);
       if (!title) continue;
-      const deleted =
-        !kept &&
-        (isDeleted(editor, node) ||
-          (leaves.length > 0 &&
-            leaves.every((leaf) => isDeleted(editor, leaf))));
-      const pending =
-        deleted ||
-        [node, ...leaves].some(
-          (part) => authoredReviewOf(editor, part).marks.length > 0
-        );
-      cards[String(editor.key(node))] = {
+      const idStr = typeof id === 'string' ? id : '';
+      if (idStr) seenIds.add(idStr);
+      const proj = idStr ? projectedLaneById.get(idStr) : undefined;
+      const movedOut = Boolean(proj && proj.laneId !== laneId);
+      const deleted = movedOut || isDeletedKey(editor, key);
+      const pending = deleted || authoredReviewOf(editor, key).length > 0;
+      cards[String(key)] = {
         deleted,
-        id: typeof id === 'string' ? id : '',
+        id: idStr,
         laneId,
         pending,
         title,
       };
+      if (movedOut && proj) {
+        cards[`${String(key)}:moved`] = {
+          deleted: false,
+          id: idStr,
+          laneId: proj.laneId,
+          pending: true,
+          title: proj.title,
+        };
+      }
     }
+  }
+  for (const [idStr, proj] of projectedLaneById) {
+    if (seenIds.has(idStr)) continue;
+    cards[`proposed:${idStr}`] = {
+      deleted: false,
+      id: idStr,
+      laneId: proj.laneId,
+      pending: true,
+      title: proj.title,
+    };
   }
   return cards;
 };
@@ -294,17 +374,28 @@ export const baselineFromDoc = (editor: Editor): BoardMorphBaseline => ({
 
 /** Reads the quote from the embedded live block, or from the intro sentence. */
 export const readDocQuote = (editor: Editor) => {
-  const live = elementById(editor, MORPH_LIVE_BLOCK_ID)?.node;
-  if (live && !isDeleted(editor, live)) {
+  const doc = effectiveDoc(editor);
+  const liveNode = doc.children.find(
+    (node): node is ElementNode =>
+      isElementNode(node) && node.id === MORPH_LIVE_BLOCK_ID
+  );
+  const liveBase = elementById(editor, MORPH_LIVE_BLOCK_ID);
+  if (liveNode && (!liveBase || !isDeletedKey(editor, liveBase.key))) {
+    const liveRec =
+      doc.records?.[liveBlockDocStateSet.name]?.[MORPH_LIVE_BLOCK_ID] ??
+      recordGet(editor, liveBlockDocStateSet.name, MORPH_LIVE_BLOCK_ID);
     const { quote } = mergeLiveBlockState(
-      (live.spec as LiveBlockSpec | undefined)?.state,
-      recordGet(editor, liveBlockDocStateSet.name, MORPH_LIVE_BLOCK_ID),
-      typeof live.stateVersion === 'number' ? live.stateVersion : 1
+      (liveNode.spec as LiveBlockSpec | undefined)?.state,
+      liveRec,
+      typeof liveNode.stateVersion === 'number' ? liveNode.stateVersion : 1
     );
     const parsed = wire.launchQuoteSchema.safeParse(quote);
     if (parsed.success) return parsed.data;
   }
-  const intro = elementById(editor, 'spec-intro')?.node;
+  const intro = doc.children.find(
+    (node): node is ElementNode =>
+      isElementNode(node) && node.id === 'spec-intro'
+  );
   const [, seats, tier, annual] =
     QUOTE_RE.exec(intro ? keptText(editor, intro) : '') ?? [];
   const parsed = wire.launchQuoteSchema.safeParse({
@@ -316,8 +407,8 @@ export const readDocQuote = (editor: Editor) => {
 };
 
 export const readBoard = (editor: Editor) => {
-  const board = elementById(editor, MORPH_BOARD_ID)?.node;
-  const shapes = board ? boardShapes(editor, editor.key(board)) : [];
+  const boardKey = byId(editor, MORPH_BOARD_ID);
+  const shapes = boardKey ? boardShapes(editor, boardKey) : [];
   const frames = shapes.flatMap((shape) => {
     const laneId = laneOfFrame(shape.id);
     return shape.kind === 'frame' && laneId
@@ -340,7 +431,10 @@ export const captureBaseline = (editor: Editor): BoardMorphBaseline => {
     const id = itemIdForShape(note.id);
     const laneId = note.laneId ?? docItems[id]?.laneId;
     // A note the user added counts only once a fold has put it in the doc.
-    if (laneId && (note.id.startsWith('card-') || nodesById(editor, id))) {
+    if (
+      laneId &&
+      (note.id.startsWith('card-') || byId(editor, id) || Boolean(docItems[id]))
+    ) {
       const text = nodeText(note.node).trim();
       items[id] = { laneId, shapeId: note.id, text };
     }
@@ -353,10 +447,12 @@ export const projectDocToBoard = (editor: Editor) => {
   const baseline = baselineFromDoc(editor);
   if (JSON.stringify(baseline) !== JSON.stringify(captureBaseline(editor))) {
     const shapes = buildBoardShapes(readSpecItems(editor));
-    editor.update((tx) => {
-      tx.history.newBatch();
-      rootsReplace(tx, MORPH_BOARD_ROOT, shapes);
-    });
+    editor.update(
+      (tx) => {
+        rootsReplace(tx, MORPH_BOARD_ROOT, shapes);
+      },
+      { merge: false }
+    );
   }
   return baseline;
 };

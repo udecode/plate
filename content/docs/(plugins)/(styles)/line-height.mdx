@@ -34,7 +34,7 @@ Use `LineHeightKit` for live and static Plate UI setups. The server-safe kit bun
 <ComponentSource name="line-height" />
 
 ```tsx
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 import { LineHeightKit } from "@/components/editor/line-height";
 
@@ -79,7 +79,7 @@ Configure the blocks that can store line height and paragraph spacing, and inclu
 
 ```tsx
 import { LineHeightPlugin, PageFlowPlugin, PLUGINS } from "platejs";
-import { createEditor } from "platejs/react";
+import { createEditor } from "platejs";
 
 export const editor = createEditor({
   plugins: [
@@ -107,12 +107,13 @@ import {
   pageFlowClear,
   pageFlowSetKeepLinesTogether,
   pageFlowSetKeepWithNext,
+  span,
 } from "platejs";
 
 lineHeightSet(editor, 2);
 lineHeightSetSpacing(editor, { before: 12, after: 16 });
 lineHeightClearSpacing(editor);
-lineHeightClear(editor, { at: [] });
+lineHeightClear(editor, { at: span(0, editor.doc.size()) });
 
 pageFlowSetKeepWithNext(editor, true);
 pageFlowSetKeepLinesTogether(editor, true);

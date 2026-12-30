@@ -13,9 +13,9 @@ description: Plate 元素节点类型和纯函数。
 | 函数 | 用途 |
 | --- | --- |
 | `isElementNode(value)` | 判断值是否为元素节点。 |
-| `isElementList(value)` | 判断值是否为元素数组。 |
-| `isElementType(value, type)` | 判断值是否为指定 `type` 的元素节点。 |
-| `elementMatches(element, props)` | 匹配元素属性。 |
+| `Array.isArray(value)` | 判断值是否为元素数组。 |
+| `isElementNode(value) && value.type === type` | 判断值是否为指定 `type` 的元素节点。 |
+| `isElementNode(element)` | 匹配元素属性。 |
 
 在 React 中为插件配置组件，并通过 `EditorElement` 保留编辑器属性及
 `children`。void 元素同样保留模型中的文本锚点。

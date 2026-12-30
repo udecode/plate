@@ -2,40 +2,41 @@
 
 import { BookmarkIcon, Check, Copy, HashIcon, Trash2Icon } from 'lucide-react';
 import {
-  isValidBookmarkSlug,
-  normalizeBookmarkSlug,
-  type Path,
-  nodeText,
-  pathEquals,
-  focusEditor,
-  getEditableElement,
-  nodesBlocks,
-  nodesGet,
-  resolveDOMNode,
-  resolveRange,
-  selectionGet,
-  selectionSet,
+  blockOf,
+  bookmarkCanSet,
+  bookmarkCurrent,
+  bookmarkFind,
+  bookmarkJump,
+  bookmarkList,
+  BookmarkPlugin,
+  bookmarkRemove,
+  bookmarkRename,
+  bookmarkSet,
   hasPlugin,
-  provide,
-  slotFacet,
+  isValidBookmarkSlug,
+  type NodeKey,
+  normalizeBookmarkSlug,
+  rangeOf,
+  select,
+  selectionOf,
+  span,
+  textOf,
 } from 'platejs';
 import {
-  BookmarkPlugin,
-  type EditableSiblingProps,
-  type Editor,
+  focusEditor,
+  getEditableElement,
+  mountedOf,
+  resolveDOMNode,
+} from 'platejs/dom';
+import {
   readContainerFrame,
+  slotView,
+  type Editor,
+  type SlotProps,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
   useOptionalEditor,
-  bookmarkCurrent,
-  bookmarkJump,
-  bookmarkRemove,
-  bookmarkCanSet,
-  bookmarkFind,
-  bookmarkList,
-  bookmarkRename,
-  bookmarkSet,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -118,7 +119,7 @@ function useCopyBookmarkLink(onError: (message: string | null) => void) {
 type BookmarkListItem = Readonly<{
   href: string;
   key: string;
-  path: Path;
+  nodeKey: NodeKey;
   slug: string;
   text: string;
 }>;
@@ -181,7 +182,7 @@ const sameBookmarkItems = (
         item.key === next[index]?.key &&
         item.slug === next[index]?.slug &&
         item.text === next[index]?.text &&
-        pathEquals(item.path, next[index].path)
+        item.nodeKey === next[index]?.nodeKey
     ));
 
 const sameMeasuredClip = (
@@ -359,8 +360,7 @@ const findBookmarkDomNode = (
   editable: HTMLElement,
   item: BookmarkListItem
 ): HTMLElement | null => {
-  const entry = nodesGet(editor, item.path);
-  const direct = entry ? resolveDOMNode(editor, entry[0]) : null;
+  const direct = resolveDOMNode(editor, item.nodeKey);
 
   if (direct instanceof HTMLElement && editable.contains(direct)) {
     return direct;
@@ -384,7 +384,17 @@ const findBookmarkDomNode = (
  * Edit-view blue bookmark ribbon indicators anchored to each bookmarked block,
  * with a compact Copy link / Remove bookmark popover. Hidden in `@media print`.
  */
-export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
+export function BookmarkOverlay({ mounted }: SlotProps) {
+  const editableRef = React.useMemo(
+    () => ({
+      current:
+        typeof HTMLDivElement !== 'undefined' &&
+        mounted?.host instanceof HTMLDivElement
+          ? mounted.host
+          : null,
+    }),
+    [mounted]
+  );
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const overlayRef = React.useRef<HTMLDivElement>(null);
@@ -408,8 +418,8 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
       return bookmarkList(current).map((entry) => ({
         href: entry.href,
-        key: `${current.key(entry.node) ?? entry.path.join('.')}:${entry.slug}`,
-        path: entry.path,
+        key: `${String(entry.key)}:${entry.slug}`,
+        nodeKey: entry.key,
         slug: entry.slug,
         text: entry.text,
       }));
@@ -746,7 +756,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
   if (!hasPlugin(editor, BookmarkPlugin) || bookmarks.length === 0) return null;
 
   const handleRemove = (slug: string) => {
-    if (editor.state.readOnly) return;
+    if (editor.readOnly) return;
 
     bookmarkRemove(editor, slug);
     setOpenBookmark(null);
@@ -922,11 +932,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 /** Bookmark plugin configured with the edit-view blue ribbon indicator overlay. */
 export const BookmarkKit = [
   BookmarkPlugin,
-  provide(slotFacet, {
-    component: BookmarkOverlay,
-    name: 'afterEditable',
-    pluginKey: BookmarkPlugin.key,
-  }),
+  slotView('afterEditable', BookmarkOverlay),
 ] as const;
 
 export function BookmarkToolbarButton(
@@ -951,13 +957,12 @@ function readSuggestedBookmarkSlug(
 ) {
   if (currentSlug) return currentSlug;
 
-  const firstBlock = selectionGet(editor)
-    ? nodesBlocks(editor, { mode: 'lowest' })[0]?.[0]
-    : undefined;
+  const selRange = rangeOf(selectionOf(editor));
+  const firstBlock = selRange ? blockOf(editor, selRange.anchor) : null;
 
   return firstBlock
     ? (normalizeBookmarkSlug(
-        nodeText(firstBlock)
+        textOf(editor, firstBlock.key)
           .trim()
           .split(/\s+/u)
           .slice(0, 4)
@@ -1000,9 +1005,9 @@ function MountedBookmarkToolbarButton(
       const currentSlug = currentEntry?.slug ?? null;
 
       return {
-        bookmarks: bookmarkList(current).map(({ href, path, slug, text }) => ({
+        bookmarks: bookmarkList(current).map(({ href, key, slug, text }) => ({
           href,
-          key: `${path.join('.')}:${slug}`,
+          key: `${String(key)}:${slug}`,
           slug,
           text,
         })),
@@ -1017,7 +1022,7 @@ function MountedBookmarkToolbarButton(
   if (!hasPlugin(editor, BookmarkPlugin)) return null;
 
   const syncDomSelectionIfMissing = () => {
-    if (selectionGet(editor)) return;
+    if (selectionOf(editor)) return;
 
     const editable = getEditableElement(editor);
     const domSelection = editable?.ownerDocument.getSelection();
@@ -1031,12 +1036,31 @@ function MountedBookmarkToolbarButton(
       return;
     }
 
-    const range = resolveRange(editor, domSelection);
+    const mounted = mountedOf(editor);
+    const anchor =
+      mounted && domSelection.anchorNode
+        ? mounted.view.fromDOM(
+            domSelection.anchorNode,
+            domSelection.anchorOffset,
+            1
+          )
+        : null;
+    const focus =
+      mounted && domSelection.focusNode
+        ? mounted.view.fromDOM(
+            domSelection.focusNode,
+            domSelection.focusOffset,
+            1
+          )
+        : null;
 
-    if (range && !editor.state.readOnly) {
-      editor.update({ history: 'skip' }, (tx) => {
-        selectionSet(tx, range);
-      });
+    if (anchor && focus && !editor.readOnly) {
+      editor.update(
+        (tx) => {
+          select(tx, span(anchor.pos, focus.pos, anchor.root));
+        },
+        { save: false }
+      );
     }
   };
 
@@ -1053,7 +1077,7 @@ function MountedBookmarkToolbarButton(
   const handleSubmit = (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (editor.state.readOnly) return;
+    if (editor.readOnly) return;
 
     const clean = stripLeadingHash(draftSlug);
 
@@ -1092,7 +1116,7 @@ function MountedBookmarkToolbarButton(
   };
 
   const handleRemove = (slug: string) => {
-    if (editor.state.readOnly) return;
+    if (editor.readOnly) return;
 
     bookmarkRemove(editor, slug);
     setError(null);

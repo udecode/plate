@@ -1,10 +1,4 @@
-import {
-  cloneValue,
-  type Descendant,
-  type DocumentValue,
-  isSafeObjectKey,
-  isTextNode,
-} from '../core';
+import { type DocumentJSON, isTextNode, type NodeJSON } from '../core';
 import { isPlainRecord, isRecord } from '../internal/engine-kit';
 
 /** Named reusable document template containing a base value and optional required slots. */
@@ -12,7 +6,7 @@ export interface DocumentTemplate {
   readonly id: string;
   readonly name: string;
   readonly requiredSlots?: readonly string[];
-  readonly value: DocumentValue;
+  readonly value: DocumentJSON;
 }
 
 const SLOT_KEY_RE = /^[a-zA-Z0-9_.-]+$/;
@@ -87,6 +81,9 @@ const MAX_PATH_LENGTH = 160;
 const MAX_PATH_SEGMENTS = 8;
 const MAX_OPERAND_STRING_LENGTH = 512;
 
+const isSafeObjectKey = (key: string): boolean =>
+  !BLOCKED_TEMPLATE_KEYS.has(key);
+
 function replaceSlots(
   raw: string,
   vars: Readonly<Record<string, string>>
@@ -98,19 +95,29 @@ function replaceSlots(
   );
 }
 
+function cloneJson<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => cloneJson(item)) as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = cloneJson(v);
+    return out as T;
+  }
+  return value;
+}
+
 function substituteNodes(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   vars: Readonly<Record<string, string>>
-): Descendant[] {
+): NodeJSON[] {
   return nodes.map((node) => {
     if (isTextNode(node)) {
-      const cloned = cloneValue(node);
+      const cloned = cloneJson(node);
       return {
         ...cloned,
         text: replaceSlots(cloned.text, vars),
       };
     }
-    const cloned = cloneValue(node) as Record<string, unknown>;
+    const cloned = cloneJson(node) as Record<string, unknown>;
     for (const k of Object.keys(cloned)) {
       if (k === 'children' || k === 'type' || !isSafeObjectKey(k)) continue;
       if (typeof cloned[k] === 'string') {
@@ -118,7 +125,7 @@ function substituteNodes(
       }
     }
     cloned.children = substituteNodes(node.children, vars);
-    return cloned as unknown as Descendant;
+    return cloned as unknown as NodeJSON;
   });
 }
 
@@ -128,7 +135,7 @@ function substituteNodes(
 export function instantiateTemplate(
   template: DocumentTemplate,
   variables: Readonly<Record<string, string>>
-): DocumentValue {
+): DocumentJSON {
   for (const req of template.requiredSlots ?? []) {
     if (
       !isSafeObjectKey(req) ||
@@ -138,10 +145,10 @@ export function instantiateTemplate(
       throw new Error(`Missing required template variable "${req}"`);
     }
   }
-  const cloned = cloneValue(template.value);
-  let nextRoots: Record<string, readonly Descendant[]> | undefined;
+  const cloned = cloneJson(template.value);
+  let nextRoots: Record<string, readonly NodeJSON[]> | undefined;
   if (cloned.roots) {
-    nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
+    nextRoots = Object.create(null) as Record<string, readonly NodeJSON[]>;
     for (const rKey of Object.keys(cloned.roots)) {
       if (!isSafeObjectKey(rKey) || !Object.hasOwn(cloned.roots, rKey)) {
         continue;
@@ -153,7 +160,7 @@ export function instantiateTemplate(
     ...cloned,
     children: substituteNodes(cloned.children, variables),
     meta: {
-      ...(cloned.meta ? cloneValue(cloned.meta) : {}),
+      ...(cloned.meta ? cloneJson(cloned.meta) : {}),
       templateId: template.id,
     },
     ...(nextRoots ? { roots: nextRoots } : {}),

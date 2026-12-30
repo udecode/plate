@@ -22,22 +22,25 @@ import {
   PipetteIcon,
   SlidersHorizontalIcon,
 } from 'lucide-react';
-import { focusEditor, selectionGet, hasPlugin } from 'platejs';
 import {
+  fontBackgroundColorClear,
   FontBackgroundColorPlugin,
+  fontBackgroundColorSet,
+  fontBackgroundColorValue,
+  fontColorClear,
   FontColorPlugin,
+  fontColorSet,
+  fontColorValue,
+  hasPlugin,
+  selectionOf,
+} from 'platejs';
+import { focusEditor } from 'platejs/dom';
+import {
   type Editor,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useModelEditor,
   useOptionalEditor,
-  fontBackgroundColorClear,
-  fontBackgroundColorSet,
-  fontBackgroundColorValue,
-  fontColorClear,
-  fontColorSet,
-  fontColorValue,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -161,7 +164,7 @@ function MountedFontColorToolbarButton({
   tooltip,
 }: React.ComponentProps<typeof FontColorToolbarButton>) {
   const editor = useEditor();
-  const modelEditor = useModelEditor();
+  const modelEditor = useEditor();
   const readOnly = useEditorReadOnly();
   const installed = hasPlugin(editor, plugin);
   const disabled = readOnly || !installed;
@@ -208,9 +211,9 @@ function MountedFontColorToolbarButton({
       const next = value.trim();
 
       if (
-        editor.state.readOnly ||
+        editor.readOnly ||
         !hasPlugin(editor, plugin) ||
-        !selectionGet(editor) ||
+        !selectionOf(editor) ||
         parseColor(next) === null
       ) {
         return;
@@ -275,7 +278,7 @@ function MountedFontColorToolbarButton({
       >
         <ColorPickerContent
           clearColor={() => {
-            if (editor.state.readOnly || !selectionGet(editor)) {
+            if (editor.readOnly || !selectionOf(editor)) {
               return;
             }
 
@@ -322,7 +325,7 @@ export function TextColorToolbarButton({
   const keyboardMenuSide = useKeyboardToolbarMenuSide();
   const resolvedSide =
     side ?? (isKeyboardToolbar ? keyboardMenuSide : undefined);
-  const modelEditor = useModelEditor();
+  const modelEditor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
   const recentColors = useRecentEditorColors(modelEditor);
@@ -362,11 +365,7 @@ export function TextColorToolbarButton({
     .slice(0, MAX_RECENT_TEXT_COLORS);
 
   const apply = (plugin: ColorPlugin, value: string | null, label?: string) => {
-    if (
-      editor.state.readOnly ||
-      !hasPlugin(editor, plugin) ||
-      !selectionGet(editor)
-    ) {
+    if (editor.readOnly || !hasPlugin(editor, plugin) || !selectionOf(editor)) {
       return;
     }
 

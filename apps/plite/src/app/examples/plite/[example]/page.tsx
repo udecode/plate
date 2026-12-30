@@ -1,14 +1,13 @@
 import { notFound } from 'next/navigation';
 
-import type { PliteExampleId } from '../plite-example-loaders';
-import { EXAMPLE_NAMES_AND_PATHS } from '../plite-example-registry';
+import {
+  EXAMPLE_NAMES_AND_PATHS,
+  type PliteExampleId,
+} from '../plite-example-registry';
 import { PliteExampleClient } from './client';
 
-const exampleLabels = new Map(
+const exampleLabels = new Map<string, string>(
   EXAMPLE_NAMES_AND_PATHS.map(([name, slug]) => [slug, name])
-);
-const exampleIds = new Set<string>(
-  EXAMPLE_NAMES_AND_PATHS.map(([, slug]) => slug)
 );
 
 export function generateStaticParams() {
@@ -20,10 +19,9 @@ export async function generateMetadata({
 }: {
   params: Promise<{ example: string }>;
 }) {
-  const { example: exampleParam } = await params;
-  const example = exampleParam as PliteExampleId;
+  const { example } = await params;
 
-  return { title: `${exampleLabels.get(example) ?? exampleParam} - Plite` };
+  return { title: `${exampleLabels.get(example) ?? example} - Plite` };
 }
 
 export default async function PliteExamplePage({
@@ -33,7 +31,7 @@ export default async function PliteExamplePage({
 }) {
   const { example } = await params;
 
-  if (!exampleIds.has(example)) {
+  if (!exampleLabels.has(example)) {
     notFound();
   }
 

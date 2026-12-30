@@ -1,11 +1,19 @@
-import type { Descendant, ElementNode } from '../../core';
-import { escapeHtmlAttr } from '../../core/render-values';
-import {
-  isCanonicalBlobUri,
-  isStoredInterchangeUrl,
-  sanitizeInterchangeUrl,
-} from '../../interchange';
+import type {
+  ElementNode,
+  NodeJSON,
+  NodeSchema,
+  PropertySchema,
+} from '../../core';
+import { isCanonicalBlobUri, sanitizeInterchangeUrl } from '../../interchange';
 import type { ImageCrop, ImageFocus, ImageWrap } from './index';
+
+export function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
 
 const isNonNegativeFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -13,25 +21,13 @@ const isNonNegativeFiniteNumber = (value: unknown): value is number =>
 const isImageWrap = (value: unknown): value is ImageWrap =>
   value === 'left' || value === 'right';
 
-const isStoredImageUrl = isStoredInterchangeUrl('image');
-// Paste can retain an object URL while the upload batch is pending or refused.
-// It must still pass the interchange policy before export.
-const isImageSource = (value: unknown) =>
-  isStoredImageUrl(value) ||
-  (typeof value === 'string' &&
-    /^blob:(?:null|[a-z][\d+.a-z-]*:\/\/[^/\s\\]+)\/[^\s\\]+$/i.test(value));
-
 const isImageCrop = (value: unknown): value is ImageCrop => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
-
   const keys = Object.keys(value);
-
   if (keys.length !== 4) return false;
-
   const { bottom, left, right, top } = value as Record<string, unknown>;
-
   if (
     !isNonNegativeFiniteNumber(top) ||
     !isNonNegativeFiniteNumber(right) ||
@@ -40,7 +36,6 @@ const isImageCrop = (value: unknown): value is ImageCrop => {
   ) {
     return false;
   }
-
   return top + bottom < 100 && left + right < 100;
 };
 
@@ -54,11 +49,8 @@ const isImageFocus = (value: unknown): value is ImageFocus => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
-
   if (Object.keys(value).length !== 2) return false;
-
   const { x, y } = value as Record<string, unknown>;
-
   return isPercentCoord(x) && isPercentCoord(y);
 };
 
@@ -74,7 +66,8 @@ type HtmlElement = {
   readonly textContent?: string;
 };
 const dimensions = /^(\d+(?:\.\d+)?)(px|%)$/;
-function mediaUrl(type: MediaKind, raw: unknown) {
+
+function mediaUrl(type: MediaKind, raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   if (type !== 'mediaEmbed' && isCanonicalBlobUri(raw)) return raw;
   return (
@@ -84,58 +77,50 @@ function mediaUrl(type: MediaKind, raw: unknown) {
     ) ?? undefined
   );
 }
-export function mediaNode(type: MediaKind) {
+
+const COMMON_MEDIA_PROPS: Readonly<Record<string, PropertySchema>> = {
+  url: { kind: 'string' },
+  width: {
+    kind: 'json',
+    validate: (v) => typeof v === 'number' || typeof v === 'string',
+  },
+};
+
+export function mediaNode(type: MediaKind): NodeSchema {
+  const extra: Readonly<Record<string, PropertySchema>> =
+    type === 'image'
+      ? {
+          alt: { kind: 'string' },
+          crop: { kind: 'object' },
+          focus: { kind: 'object' },
+          naturalHeight: { kind: 'number' },
+          naturalWidth: { kind: 'number' },
+          title: { kind: 'string' },
+          wrap: { kind: 'enum', values: ['left', 'right'] },
+          wrapMargin: { kind: 'number' },
+        }
+      : type === 'file'
+        ? { name: { kind: 'string' } }
+        : type === 'video' || type === 'mediaEmbed'
+          ? {
+              provider: { kind: 'string' },
+              sourceUrl: { kind: 'string' },
+            }
+          : {};
   return {
-    type,
-    object: true,
+    content: '(text|inline)*',
+    group: 'block',
     isolating: true,
-    void: false,
-    content: 'inline+',
-    contentMin: 1,
-    defaultChild: 'text',
-    groups: ['block'],
     properties: {
-      width: {
-        kind: 'json',
-        validationVersion: 1,
-        validate: (v: unknown) =>
-          typeof v === 'string' || isNonNegativeFiniteNumber(v),
-      },
-      ...(type === 'mediaEmbed'
-        ? {
-            url: {
-              validate: (v: unknown) => v === '' || Boolean(mediaUrl(type, v)),
-            },
-          }
-        : {}),
-      ...(type === 'image'
-        ? {
-            alt: { kind: 'string' },
-            title: { kind: 'string' },
-            url: {
-              kind: 'string',
-              required: true,
-              validationVersion: 1,
-              validate: isImageSource,
-            },
-            crop: { kind: 'json', validate: isImageCrop },
-            focus: { kind: 'json', validate: isImageFocus },
-            naturalHeight: { kind: 'number', validate: isPositiveSafeInteger },
-            naturalWidth: { kind: 'number', validate: isPositiveSafeInteger },
-            wrap: {
-              kind: 'enum',
-              values: ['left', 'right'],
-              validate: isImageWrap,
-            },
-            wrapMargin: { kind: 'number', validate: isNonNegativeFiniteNumber },
-          }
-        : {}),
+      ...COMMON_MEDIA_PROPS,
+      ...extra,
     },
+    type,
   };
 }
+
 function decodeImage(image: HtmlElement, figure: HtmlElement | undefined) {
   const attrs = image.attributes;
-  // Beside a figure that says how wide it is, the image says its own size.
   const own = figure?.style.width ? attrs : {};
   const naturalWidth = Number(
     attrs['data-editor-html-natural-width'] ?? own.width
@@ -154,7 +139,7 @@ function decodeImage(image: HtmlElement, figure: HtmlElement | undefined) {
   )
     .split(/[,\s]+/)
     .map((x) => Number(x.replace(/%$/, '')));
-  const crop = { top, right, bottom, left };
+  const crop = { bottom, left, right, top };
   const [x, y] = (
     attrs['data-editor-html-focus'] ??
     image.style.objectPosition ??
@@ -177,10 +162,12 @@ function decodeImage(image: HtmlElement, figure: HtmlElement | undefined) {
     ...(isImageFocus(focus) ? { focus } : {}),
   };
 }
+
 const attribute = (name: string, value: unknown) =>
   typeof value === 'string' || typeof value === 'number'
     ? ` ${name}="${escapeHtmlAttr(String(value))}"`
     : '';
+
 export function mediaFormats(type: MediaKind) {
   const tag =
     type === 'image'
@@ -193,16 +180,13 @@ export function mediaFormats(type: MediaKind) {
   const className = `editor-${type === 'mediaEmbed' ? 'media-embed' : type}`;
   return () => ({
     html: {
-      match: [
-        { tag: 'figure', attributes: { class: className } },
-        ...(type === 'file' ? [] : [{ tag }]),
-      ],
       decode: ({
+        decodeInline,
         element,
         preserve,
         report,
-        decodeInline,
       }: {
+        decodeInline?: (child: HtmlElement) => NodeJSON[];
         element: HtmlElement;
         preserve?: (...keys: string[]) => void;
         report?: (diagnostic: {
@@ -210,7 +194,6 @@ export function mediaFormats(type: MediaKind) {
           kind: string;
           message: string;
         }) => void;
-        decodeInline?: (child: HtmlElement) => Descendant[];
       }) => {
         const figure = element.tagName === 'FIGURE' ? element : undefined;
         const media =
@@ -268,10 +251,10 @@ export function mediaFormats(type: MediaKind) {
         const sourceUrl = attrs['data-editor-html-media-source-url'];
         const name = attrs['data-editor-html-file-name'];
         return {
-          url,
           children: caption
             ? (decodeInline?.(caption) ?? [{ text: caption.textContent ?? '' }])
             : [{ text: '' }],
+          url,
           ...(type === 'image' ? decodeImage(media, figure) : {}),
           ...(width
             ? { width: width[2] === 'px' ? Number(width[1]) : width[0] }
@@ -283,6 +266,10 @@ export function mediaFormats(type: MediaKind) {
             : {}),
         };
       },
+      match: [
+        { attributes: { class: className }, tag: 'figure' },
+        ...(type === 'file' ? [] : [{ tag }]),
+      ],
       serialize: (
         node: ElementNode,
         { childrenHtml = '' }: { childrenHtml?: string } = {}
@@ -322,17 +309,11 @@ export function mediaFormats(type: MediaKind) {
               attribute('data-editor-html-wrap-margin', node.wrapMargin) +
               attribute(
                 'style',
-                'float:' +
-                  node.wrap +
-                  ';margin-' +
-                  (node.wrap === 'left' ? 'right' : 'left') +
-                  ':' +
-                  String(margin) +
-                  'px'
+                `float:${node.wrap};margin-${node.wrap === 'left' ? 'right' : 'left'}:${String(margin)}px`
               );
           }
           if (isImageCrop(node.crop)) {
-            const { top, right, bottom, left } = node.crop;
+            const { bottom, left, right, top } = node.crop;
             const values = [top, right, bottom, left];
             attrs += attribute('data-editor-html-crop', values.join(','));
             styles.push(`clip-path:inset(${values.join('% ')}%)`);
@@ -347,7 +328,9 @@ export function mediaFormats(type: MediaKind) {
             ' allowfullscreen sandbox="allow-scripts allow-same-origin allow-presentation" referrerpolicy="strict-origin-when-cross-origin"';
         } else if (type === 'file') {
           figure += attribute('data-editor-html-file-name', node.name);
-        } else attrs += ' controls';
+        } else {
+          attrs += ' controls';
+        }
         if (styles.length) attrs += attribute('style', styles.join(';'));
         const body =
           type === 'file'
@@ -356,9 +339,7 @@ export function mediaFormats(type: MediaKind) {
         const media = `<${tag}${attrs}>${
           type === 'image' ? '' : `${body}</${tag}>`
         }`;
-        return `<figure${figure}>${media}<figcaption>${
-          childrenHtml
-        }</figcaption></figure>`;
+        return `<figure${figure}>${media}<figcaption>${childrenHtml}</figcaption></figure>`;
       },
     },
   });

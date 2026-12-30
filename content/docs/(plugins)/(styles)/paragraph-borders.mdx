@@ -31,6 +31,8 @@ import { PLUGINS } from 'platejs';
 import {
   ParagraphBorderPlugin,
   ParagraphShadingPlugin,
+} from 'platejs';
+import {
   useCreateEditor,
 } from 'platejs/react';
 
@@ -71,7 +73,12 @@ Use the plugin update methods to apply or clear borders and shading on the curre
 ```tsx
 import {
   ParagraphBorderPlugin,
-  ParagraphShadingPlugin, paragraphBorderClear, paragraphBorderSet, paragraphShadingClear, paragraphShadingSet } from 'platejs/react';
+  ParagraphShadingPlugin,
+  paragraphBorderClear,
+  paragraphBorderSet,
+  paragraphShadingClear,
+  paragraphShadingSet,
+} from 'platejs';
 
 paragraphBorderSet(editor, {
   top: true,

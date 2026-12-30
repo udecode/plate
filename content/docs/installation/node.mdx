@@ -40,7 +40,12 @@ itself, so neither package enters a browser bundle.
 ### Create a headless editor
 
 ```ts title="scripts/process-content.ts"
-import { BoldPlugin, HeadingPlugin, createEditor, valueGet } from 'platejs';
+import {
+  BoldPlugin,
+  HeadingPlugin,
+  createEditor,
+  valueOf,
+} from 'platejs';
 
 const editor = createEditor({
   plugins: [HeadingPlugin, BoldPlugin],
@@ -52,10 +57,10 @@ const editor = createEditor({
   },
 });
 
-const document = valueGet(editor);
+const document = valueOf(editor);
 ```
 
-`valueGet(editor)` returns the complete document, including named roots and
+`valueOf(editor)` returns the complete document, including named roots and
 persistent metadata. Use `editor.update(...)` for atomic transformations.
 
 ### Parse and serialize Markdown

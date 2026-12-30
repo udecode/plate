@@ -1,5 +1,4 @@
-import type { Editor, ElementNode, NodeKey } from '../core';
-import { unwrapParentEditor } from '../core/commit-pipeline';
+import type { ElementNode, NodeKey } from '../core';
 import type { BoardSize } from './boardGeometry.internal';
 import type { BoardFrameEntry, BoardShapeEntry } from './boardMember.internal';
 
@@ -10,12 +9,11 @@ const PRESENTATION_TOKENS = new WeakMap<object, BoardPresentationToken>();
 export const getBoardPresentationToken = (
   editor: object
 ): BoardPresentationToken => {
-  const canonical = unwrapParentEditor(editor as Editor);
-  let token = PRESENTATION_TOKENS.get(canonical);
+  let token = PRESENTATION_TOKENS.get(editor);
 
   if (!token) {
     token = Object.freeze({ __boardPresentation: true as const });
-    PRESENTATION_TOKENS.set(canonical, token);
+    PRESENTATION_TOKENS.set(editor, token);
   }
 
   return token;

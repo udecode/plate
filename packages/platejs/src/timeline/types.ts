@@ -1,7 +1,7 @@
-import type { Editor, EditorJsonValue } from '../core';
+import type { Editor, Json } from '../core';
 
 type EditorRuntimeCarrier = Editor;
-type PropertyJsonDescriptor<T = EditorJsonValue, _O = unknown> = Readonly<{
+type PropertyJsonDescriptor<T = Json, _O = unknown> = Readonly<{
   readonly kind: 'json';
   readonly valueType?: T;
 }>;
@@ -139,7 +139,7 @@ export type TimelineKeyframeRecordSpec<
     atMs: PropertyNumberDescriptor<{ readonly required: true }>;
     easing: PropertyJsonDescriptor<TimelineStoredEasing>;
     trackId: PropertyStringDescriptor<{ readonly required: true }>;
-    value: PropertyJsonDescriptor<EditorJsonValue, { readonly required: true }>;
+    value: PropertyJsonDescriptor<Json, { readonly required: true }>;
   }>;
   mutable: true;
   scope: TScope;

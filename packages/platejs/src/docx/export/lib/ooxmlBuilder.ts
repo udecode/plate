@@ -1,5 +1,11 @@
-import type { PageSettings } from '../../../pagination';
 import { throwIfDocxAborted } from '../../internal/abort';
+import type {
+  DocxBlock as CompiledBlock,
+  DocxDoc as CompiledDocxDocument,
+  DocxParagraph as CompiledParagraph,
+  DocxRevision,
+  ResolvedDocxImage,
+} from '../../internal/docxCodec';
 import { writeDocxPackage } from '../../internal/docxPackage';
 import { DocxNumberingRegistry } from '../../internal/numbering';
 import {
@@ -11,25 +17,30 @@ import {
   type Margins,
   MIN_NARROWED_WIDTH,
   type PageLineNumbersConfig,
+  type PageSettings,
   type PageSize,
   type PageWatermarkConfig,
   resolvePageLayoutContext,
 } from '../../internal/pageLayout';
 import {
+  computeReviewDocumentFingerprint,
+  REVIEW_DOCUMENT_BINDING_NAME,
   REVIEW_PART_NAMESPACE,
-  reviewBindingBookmarks,
-  reviewBindingFingerprints,
-  reviewPackageKeys,
   type ReviewPart,
 } from '../../internal/reviewPart';
 import { pointToHalfPt } from '../../internal/units';
 import { isValidUserBookmarkSlug } from '../../internal/wordFields';
+import {
+  DEFAULT_BODY_FONT,
+  DEFAULT_BODY_FONT_SIZE_HALF_PT,
+  DEFAULT_LANG,
+  type DocxExportStyles,
+  type DocxParagraphStyle,
+  type DocxRunStyle,
+  parseFontFamily,
+  WordStyles,
+} from '../../internal/wordStyles';
 import { escapeXml, NS, parseXmlTree } from '../../internal/xmlTree';
-import type {
-  CompiledBlock,
-  CompiledDocxDocument,
-  CompiledParagraph,
-} from './compileAst';
 import {
   buildCommentsAndPeopleParts,
   buildCoreXml,
@@ -41,18 +52,6 @@ import {
   buildThemeXml,
   collectReviewInfoFromBlocks,
 } from './ooxmlParts.internal';
-import type { ResolvedDocxImage } from './outputSafety';
-import type { DocxRevision } from './reviewProjection';
-import {
-  DEFAULT_BODY_FONT,
-  DEFAULT_BODY_FONT_SIZE_HALF_PT,
-  DEFAULT_LANG,
-  type DocxExportStyles,
-  type DocxParagraphStyle,
-  type DocxRunStyle,
-  parseFontFamily,
-  WordStyles,
-} from './wordStyles';
 
 export const FOOTER_FILE_NAME = 'footerGenerated';
 const REVIEW_ITEM_ID = '{3F8A7C52-1D6B-4E29-9C0B-5A4E7D2B9F61}';
@@ -141,23 +140,9 @@ const createBookmarkRegistry = (
           }
           sameAsNamed = b.bookmark === b.namedBookmark;
         }
-        const keys: string[] = [];
-        if (b.bookmark && !sameAsNamed) keys.push(b.bookmark);
-        for (const a of b.bookmarkAliases ?? []) {
-          if (a && a !== b.namedBookmark) keys.push(a);
-        }
-        if (keys.length > 0) {
-          let entry =
-            b.bookmark && !sameAsNamed
-              ? opaqueBookmarks.get(b.bookmark)
-              : undefined;
-          if (!entry) {
-            const id = allocateBookmarkId();
-            entry = { id, name: `bookmark_${id}` };
-          }
-          for (const k of keys) {
-            if (!opaqueBookmarks.has(k)) opaqueBookmarks.set(k, entry);
-          }
+        if (b.bookmark && !sameAsNamed && !opaqueBookmarks.has(b.bookmark)) {
+          const id = allocateBookmarkId();
+          opaqueBookmarks.set(b.bookmark, { id, name: `bookmark_${id}` });
         }
       } else if (b.kind === 'blockquote' || b.kind === 'toc') {
         register(b.children);
@@ -174,11 +159,7 @@ const createBookmarkRegistry = (
     try {
       return decodeURIComponent(t);
     } catch {
-      try {
-        return decodeURI(t);
-      } catch {
-        return t;
-      }
+      return t;
     }
   };
   const resolveBookmarkTarget = (t: string) => {
@@ -191,17 +172,11 @@ const createBookmarkRegistry = (
       : (namedBookmarksByLower.get(dec.toLowerCase()) ??
           opaqueBookmarks.get(dec));
   };
-  const reviewBmIds = new Map<string, number>();
 
   return {
     allocateBookmarkId,
     emittedBookmarkIds: new Set<number>(),
     getNextBookmarkId: () => nextBookmarkId,
-    getReviewBookmarkId: (name: string) => {
-      let id = reviewBmIds.get(name);
-      if (id === undefined) reviewBmIds.set(name, (id = allocateBookmarkId()));
-      return id;
-    },
     namedBookmarksByLower,
     opaqueBookmarks,
     resolveBookmarkTarget,
@@ -335,39 +310,28 @@ export type BuiltOoxmlPackage = Readonly<{
 export const buildFinalReviewPartEntries = (
   entries: ReadonlyMap<string, Uint8Array>,
   mainDocumentPart: string,
-  reviewBindings: CompiledDocxDocument['reviewBindings'],
-  reviewRecords: CompiledDocxDocument['reviewRecords']
+  reviewRecords: CompiledDocxDocument['reviewRecords'],
+  reviewLayout?: CompiledDocxDocument['reviewLayout']
 ) => {
-  if (reviewBindings.length === 0 && reviewRecords === undefined) return null;
+  if (reviewRecords === undefined) return null;
   const docBytes = entries.get(mainDocumentPart);
   if (!docBytes) return null;
   const dec = new TextDecoder();
-  const parseOpt = (p: string) => {
-    const b = entries.get(p);
-    return b ? parseXmlTree(dec.decode(b)) : undefined;
-  };
-  const xmlDoc = parseXmlTree(dec.decode(docBytes));
-  const fps = reviewBindingFingerprints(
-    reviewBindingBookmarks(xmlDoc, new Set(reviewBindings.map((b) => b.name))),
-    reviewPackageKeys(
-      xmlDoc,
-      {
-        numbering: parseOpt('word/numbering.xml'),
-        relationships: parseOpt('word/_rels/document.xml.rels'),
-        styles: parseOpt('word/styles.xml'),
-      },
-      (p) => entries.get(p)
-    )
+  const numBytes = entries.get('word/numbering.xml');
+  const fingerprint = computeReviewDocumentFingerprint(
+    parseXmlTree(dec.decode(docBytes)),
+    numBytes ? parseXmlTree(dec.decode(numBytes)) : undefined
   );
-  const bindings = reviewBindings.flatMap(({ name, nodes }) => {
-    const fp = fps.get(name);
-    return fp === undefined ? [] : [{ fingerprint: fp, name, nodes }];
-  });
-  if (bindings.length === 0 && reviewRecords === undefined) return null;
-
   const reviewPart: ReviewPart = {
-    bindings,
-    ...(reviewRecords === undefined ? {} : { records: reviewRecords }),
+    bindings: [
+      {
+        fingerprint,
+        name: REVIEW_DOCUMENT_BINDING_NAME,
+        nodes: [{ text: '' }],
+      },
+    ],
+    ...(reviewLayout ? { layout: reviewLayout } : {}),
+    records: reviewRecords,
     version: 1,
   };
   return Object.freeze({
@@ -411,20 +375,15 @@ export const buildOoxmlPackage = (
   if (footerXml) ctx.registerWordType('footer', `${FOOTER_FILE_NAME}.xml`);
 
   let rev: ReturnType<typeof buildFinalReviewPartEntries> = null;
-  if (
-    !options.skipReviewPart &&
-    (compiled.reviewBindings.length > 0 || compiled.reviewRecords !== undefined)
-  ) {
-    const preview = new DocxParts(ctx.mediaFiles);
+  if (!options.skipReviewPart && compiled.reviewRecords !== undefined) {
+    const preview = new DocxParts();
     preview.addXml('word/document.xml', documentXml);
-    preview.addXml('word/styles.xml', stylesXml);
     preview.addXml('word/numbering.xml', numberingXml);
-    preview.addRelationships('word/document.xml', ctx.documentRels);
     rev = buildFinalReviewPartEntries(
       preview,
       'word/document.xml',
-      compiled.reviewBindings,
-      compiled.reviewRecords
+      compiled.reviewRecords,
+      compiled.reviewLayout
     );
     if (rev) {
       ctx.documentRels.push({

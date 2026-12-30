@@ -10,7 +10,7 @@ import {
   RefreshCwIcon,
   ScrollTextIcon,
 } from 'lucide-react';
-import { provide, slotFacet } from 'platejs';
+import { IndentPlugin } from 'platejs';
 import { ImagePlugin } from 'platejs/media';
 import {
   DEFAULT_WATERMARK_CONFIG,
@@ -25,10 +25,11 @@ import {
 } from 'platejs/pagination/react';
 import {
   EditorRoot,
-  IndentPlugin,
+  nodeView,
+  type SlotProps,
+  slotView,
   useCreateEditor,
   useEditor,
-  nodeView,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -519,9 +520,9 @@ function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
   );
 }
 
-const PageChromeContentWithZoom = (
-  props: React.ComponentProps<typeof PageChromeContent>
-) => <PageChromeContent {...props} />;
+const PageChromeContentWithZoom = (props: SlotProps) => (
+  <PageChromeContent {...props} />
+);
 
 export function PageChromePanel({ switcher }: { switcher?: React.ReactNode }) {
   const editor = useCreateEditor({
@@ -536,7 +537,6 @@ export function PageChromePanel({ switcher }: { switcher?: React.ReactNode }) {
       ImagePlugin,
       nodeView({
         component: ImageElement,
-        hydrate: 'eager',
         type: ImagePlugin.key,
       }),
       ...PageChromeKit,
@@ -552,11 +552,7 @@ export function PageChromePanel({ switcher }: { switcher?: React.ReactNode }) {
           pageGap: 24,
         },
       }),
-      provide(slotFacet, {
-        component: PageChromeContentWithZoom,
-        name: 'wrapContent',
-        pluginKey: PaginationPlugin.key,
-      }),
+      slotView('wrapRoot', PageChromeContentWithZoom),
     ],
   });
 

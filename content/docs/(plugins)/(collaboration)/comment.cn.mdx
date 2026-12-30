@@ -54,9 +54,9 @@ npx shadcn@latest add @plate/basic-blocks @plate/link @plate/discussion @plate/c
 ```tsx title="components/editor/comments-editor.tsx" showLineNumbers
 "use client";
 
-import type { InitialValue } from "platejs";
+import type { DocumentJSON } from "platejs";
 import type { CommentAnchors, CommentThread } from "platejs/comments";
-import { CommentsPlugin } from "platejs/comments/react";
+import { CommentsPlugin } from "platejs/comments";
 import { EditorRoot, useCreateEditor } from "platejs/react";
 
 import { BasicBlocksKit } from "@/components/editor/basic-blocks";
@@ -71,7 +71,7 @@ import {
 } from "@/components/editor/user-directory";
 
 export function CommentsEditor({ value, anchors, threads, users, userId }: {
-  value: InitialValue;
+  value: DocumentJSON;
   anchors: CommentAnchors;
   threads: readonly CommentThread[];
   users: Record<string, UserProfile>;
@@ -159,15 +159,15 @@ npx shadcn@latest add @plate/comment-static @plate/editor-static
 通过消费坐标的精确视图读取插件 API。此例中的 `editor` 是消费返回坐标的视图；React UI 可通过 `useEditor()` 获取已挂载的编辑器：
 
 ```ts
-import { CommentsPlugin } from "platejs/comments/react";
-import { selectionSet } from 'platejs';
+import { CommentsPlugin } from "platejs/comments";
+import { select } from 'platejs';
 import { commentsAttachment, commentsGetThread } from 'platejs/comments';
 
 const thread = commentsGetThread(editor, threadId);
 const attachment = commentsAttachment(editor, threadId);
 
 if (attachment?.type === "range" && attachment.status === "attached") {
-  editor.update((tx) => { selectionSet(tx, attachment.range); });
+  editor.update((tx) => { select(tx, attachment.range); });
 }
 ```
 
@@ -191,7 +191,7 @@ if (attachment?.type === "range" && attachment.status === "attached") {
 线程及其每条消息都可以带 `data`，即应用自有的 JSON 对象，例如表情回应或生成评论的模型。Comments 只检查它是 JSON，随记录保存一份冻结副本，从不读取其中的键。创建线程或回复时设置它，之后用 `setData` 修改：
 
 ```ts
-import { CommentsPlugin } from "platejs/comments/react";
+import { CommentsPlugin } from "platejs/comments";
 import { commentsCreateThread, commentsReply, commentsSetData } from 'platejs/comments';
 
 await commentsCreateThread(editor, { body, data: { priority: "high" }, target });
@@ -216,13 +216,13 @@ await commentsSetData(editor, threadId, null);
 Comments 把每个对话分成两部分。线程行保存人们写下的内容，存于应用自己的表，并通过 `mutate` 修改。锚点用稳定的块 ID、字符偏移、带上下文的引用文本和文档版本描述线程在文本中的位置。每个文档版本都一起保存 `api.anchors()`：
 
 ```ts
-import { CommentsPlugin } from "platejs/comments/react";
-import { valueGet } from 'platejs';
+import { CommentsPlugin } from "platejs/comments";
+import { valueOf } from 'platejs';
 import { commentsAnchors } from 'platejs/comments';
 
 const revision = {
   commentAnchors: commentsAnchors(editor),
-  document: valueGet(editor),
+  document: valueOf(editor),
   revisionId,
 };
 
@@ -284,7 +284,7 @@ Comments 逐行接收数据。格式错误的线程、重复的线程 ID，以�
 创建评论不会改变文档值，因此只靠 `EditorRoot` 的 `onValueChange` 会漏掉它。自动保存的应用还要从 `api.subscribeAnchors(listener)` 安排保存。线程获得、失去或改存另一个锚点时监听器运行，文档映射不会触发它：
 
 ```tsx
-import { CommentsPlugin } from "platejs/comments/react";
+import { CommentsPlugin } from "platejs/comments";
 import * as React from "react";
 import { commentsSubscribeAnchors } from 'platejs/comments';
 
@@ -303,7 +303,7 @@ React.useEffect(
   () => () => {
     queueSave({
       commentAnchors: commentsAnchors(editor),
-      document: valueGet(editor),
+      document: valueOf(editor),
     });
   },
   [editor]
@@ -372,11 +372,11 @@ Comments 只在提交后发布记录。拒绝、中止或抛出错误时，保�
 Comments 把每个线程、回复、编辑和解决记录为操作所经过的编辑器或视图的作者。要以编辑器用户之外的身份评论，例如 AI，就通过指定该作者的视图执行操作：
 
 ```ts
-import { createView } from "platejs";
-import { CommentsPlugin } from "platejs/comments/react";
+import { createEditor } from "platejs";
+import { CommentsPlugin } from "platejs/comments";
 import { commentsCreateThread } from 'platejs/comments';
 
-const ai = createView(editor, { authorId: "ai" });
+const ai = createEditor(editor, { authorId: "ai" });
 
 await commentsCreateThread(ai, {
   body,
@@ -423,7 +423,7 @@ comments.applyRemote({
 
 - **单调版本与墓碑：** 服务端按线程分配递增整数 `version`。`applyRemote` 会忽略版本落后于本地记录或已记录删除墓碑的旧更新和旧删除。
 - **回声对账：** 在服务端广播回声中携带发起请求的 `mutationId`。当本地 `mutate` 仍在途时，`applyRemote` 会缓冲匹配的回声，使本地完成时干净应用，不会误判 `stale` 或破坏撤销回放。
-- **快照水合与重新校验：** 若远端锚点引用的块尚未通过同步到达，Comments 会保留原始锚点，待匹配块 ID、`replace` 提交或同步快照提交（`collaboration-snapshot`）到达后延迟附着。同步快照提交还会按保存的引用重新校验受影响的实时锚点，重新绑定被移动的块，并将未匹配的锚点降级为未解析状态，避免高亮落到无关文字上。使用 `platejs/sync` 的应用可在 `mutate` 中通过 `server.broadcast` 广播评论更新，并在客户端经 `syncSubscribeEvent` 喂给 `applyRemote`，只读文档权限的协作者同样适用。
+- **快照水合与重新校验：** 若远端锚点引用的块尚未通过同步到达，Comments 会保留原始锚点，待匹配块 ID、`replace` 提交或同步快照提交（`collaboration-snapshot`）到达后延迟附着。同步快照提交还会按保存的引用重新校验受影响的实时锚点，重新绑定被移动的块，并将未匹配的锚点降级为未解析状态，避免高亮落到无关文字上。使用 `platejs/sync` 的应用可在 `mutate` 中通过 `server.broadcast` 广播评论更新，并在客户端经 同步事件监听器 喂给 `applyRemote`，只读文档权限的协作者同样适用。
 
 ### 所有权
 
@@ -538,7 +538,7 @@ console.table(report);
 `createThread` 接收 `CreateCommentThreadInput`：
 
 ```ts showLineNumbers
-import type { NamedRootKey, Range, Value } from "platejs";
+import type { Span, DocumentJSON } from "platejs";
 import type {
   CommentChangeMember,
   CommentData,

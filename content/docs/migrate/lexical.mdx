@@ -118,7 +118,7 @@ Non-zero `detail` or non-normal `mode` on `text` nodes emits `dropped-property`.
 Lexical custom nodes store fields directly at the node top level alongside `type` and `version`. `customMarks` is consulted for both format bit names (`bold`, `highlight`, etc.) and lowercase CSS property names from `node.style` (`letter-spacing`, `text-transform`, etc.):
 
 ```ts showLineNumbers title="src/migrations/lexical-custom.ts"
-import { definePlugin, nodeSchema, property } from 'platejs';
+import { definePlugin, nodeSchema, schemaContribution } from 'platejs';
 import {
   importLexical,
   type ExternalMarkMapper,
@@ -131,8 +131,8 @@ export const PollPlugin = definePlugin({
     nodeSchema(
       {
         properties: {
-          options: property.array(),
-          question: property.string({ required: true }),
+          options: { kind: 'array' },
+          question: { kind: 'string', required: true },
         },
         type: 'poll',
         void: true,

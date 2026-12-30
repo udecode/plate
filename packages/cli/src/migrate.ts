@@ -14,7 +14,7 @@ import {
   SCHEMA_TYPES_END_MARKER,
   SCHEMA_TYPES_START_MARKER,
 } from './render-types';
-import { EDITOR_JSON_VALUE_REF_PATTERN } from './shared/type-format';
+import { JSON_VALUE_REF_PATTERN } from './shared/type-format';
 import type { NativeTypeScriptSession } from './typescript';
 
 type PlateCompilerModule = Pick<
@@ -108,7 +108,7 @@ const extractSchemaTypesBody = (source: string): string => {
 
   return body.includes('export type Document =')
     ? body
-    : `${body}\nexport type Document = EditorDocumentValue<Value>;`;
+    : `${body}\nexport type Document = Readonly<Omit<DocumentJSON, 'children'> & { readonly children: Value }>;`;
 };
 
 const schemaTypesSnapshot = (source: string) => {
@@ -134,9 +134,9 @@ const schemaTypesSnapshot = (source: string) => {
   }
   const body = applyCodemodEdits(generated, edits);
   const imports = [
-    'EditorDocumentValue',
-    ...(EDITOR_JSON_VALUE_REF_PATTERN.test(body) ? ['EditorJsonValue'] : []),
+    'DocumentJSON',
     'ElementNode',
+    ...(JSON_VALUE_REF_PATTERN.test(body) ? ['Json'] : []),
     'TextNode',
   ].join(', ');
 
@@ -197,6 +197,7 @@ export const createEditorMigration = async (
     from.kind !== 'named' ||
     to.kind !== 'named' ||
     from.id !== to.id ||
+    typeof from.version !== 'number' ||
     to.version !== from.version + 1
   ) {
     throw new Error(

@@ -1,17 +1,17 @@
+import { registerAuthored, requireAuthored } from './authored.internal';
 import {
-  MAIN_ROOT_KEY,
-  isElementNode,
-  isRange,
-  rangeEquals,
-  selectionRoot,
   type Descendant,
   type DocumentValue,
+  isElementNode,
+  isRange,
+  MAIN_ROOT_KEY,
   type Path,
   type Point,
   type Range,
+  rangeEquals,
   type Selection,
-} from '../core';
-import { registerAuthored, requireAuthored } from './authored.internal';
+  selectionRoot,
+} from './detached.internal';
 import type {
   DocumentMigration,
   DocumentMigrationContext,
@@ -46,6 +46,7 @@ import {
 import { migrateProfile } from './v54-profile.internal';
 import {
   assignListIdentity,
+  materializeWave2ReviewProposals,
   migrateRetiredMarks,
   migrateSuggestions,
   retainedSelectionMarks,
@@ -286,5 +287,9 @@ export const migrateV54: DocumentMigration &
       }
     );
   }
-  return finish(document, createStageMapper(schema, shaped.document, document));
+  const materialized = materializeWave2ReviewProposals(document, schema);
+  return finish(
+    materialized,
+    createStageMapper(schema, shaped.document, materialized)
+  );
 };

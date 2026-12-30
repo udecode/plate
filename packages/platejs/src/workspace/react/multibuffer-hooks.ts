@@ -5,7 +5,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { Editor, Range } from '../../core';
+import type { Editor, Span } from '../../core';
 import type {
   MultiBuffer,
   MultiBufferExcerpt,
@@ -16,7 +16,7 @@ import type {
 export interface MultiBufferDecorationOptions {
   readonly cursorAttributes?: Readonly<Record<string, unknown>>;
   readonly id?: string;
-  readonly renderCursor?: (range: Range, index: number) => ReactNode;
+  readonly renderCursor?: (range: Span, index: number) => ReactNode;
   readonly renderExcerptFooter?: (excerpt: MultiBufferExcerpt) => ReactNode;
   readonly renderExcerptHeader?: (excerpt: MultiBufferExcerpt) => ReactNode;
   readonly selectionAttributes?: Readonly<Record<string, unknown>>;

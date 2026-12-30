@@ -23,7 +23,6 @@ Conflicts keep local edits and write patches to `.plate-ui-sync/review/`. Use `/
 
 ## Anti-traps
 
-- **Copied `domSpec` sync:** passive components (`ParagraphElement.domSpec`, `HeadingElement.domSpec`) bypass React JSX in live editing. Update both `.domSpec` and JSX, or remove `.domSpec` to use React `nodeView`.
 - Never `--overwrite` customized files; use `plate sync`. Install kits first (`@plate/dnd`, `@plate/slash`, `@plate/floating-discussion`, `@plate/suggestion-review-bar`, `@plate/ink`, `@plate/deck`, `@plate/non-printing`).
-- No `getBoundingClientRect` listeners: use `useRegisterAnchor`, `useAnchorGeometry*`, `useRangeAnchorGeometry*`, `useLineBoxAnchors*` (`platejs/react`).
+- Measure caret and selection geometry with `resolveRangeRect` and `resolveDOMNode` from `platejs/dom` instead of hand-rolled DOM selection math.
 - Never copy Pro/Business prompts by hand; use `plate skills sync`.

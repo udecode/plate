@@ -1,16 +1,14 @@
 import {
-  type Editor,
-  type EditorDocumentValue,
   definePlugin,
-  defineRecordSet,
-  property,
+  type DocumentJSON,
+  type Editor,
+  hasPlugin,
   recordDelete,
   recordGet,
   recordPatch,
   recordSet,
-  schemaContribution,
-  valueGet,
-  hasPlugin,
+  recordSetSchema,
+  valueOf,
 } from 'platejs';
 import {
   DECK_THEMES,
@@ -319,46 +317,13 @@ export const DECK_DESIGN_SHUFFLE_PRESETS: readonly DeckDesignShufflePreset[] = [
  * collaborative sessions and driving DeckWorkbench, DeckPresenter, DeckEmbed,
  * and printDeck from one source of truth.
  */
-export const deckDesignRecordSet = defineRecordSet(DECK_DESIGN_RECORD_SET, {
-  fields: {
-    accent: property.string(),
-    accentStyle: property.enum(['color', 'pill', 'underline'] as const),
-    aspectRatio: property.enum(['16:9', '4:5', '1:1', '9:16'] as const),
-    autoFit: property.boolean(),
-    bg: property.string(),
-    bodyFont: property.string(),
-    bodySizePx: property.number(),
-    displayFont: property.string(),
-    heroSizePx: property.number(),
-    photoTextStyle: property.enum([
-      'plain',
-      'shadow',
-      'outline',
-      'box',
-    ] as const),
-    radiusPx: property.number(),
-    text: property.string(),
-    theme: property.enum(['minimal', 'editorial', 'swiss', 'dark'] as const),
-  },
-  mutable: true,
-  scope: 'document',
-  unknownFields: 'reject',
-});
+export const deckDesignRecordSet = DECK_DESIGN_RECORD_SET;
 
 /** Installs persisted `deckDesign` CRDT records on a Plate editor. */
 export const DeckDesignPlugin = definePlugin({
   key: 'deckDesign',
   build() {
-    return [
-      schemaContribution(
-        {
-          records: {
-            [DECK_DESIGN_RECORD_SET]: deckDesignRecordSet,
-          },
-        },
-        'deckDesign'
-      ),
-    ];
+    return [recordSetSchema({ names: [DECK_DESIGN_RECORD_SET] }, 'deckDesign')];
   },
 });
 
@@ -464,7 +429,7 @@ export function readDeckDesignFromEditor(
   editor: Editor
 ): DeckDesignRecord | undefined {
   if (!hasPlugin(editor, DeckDesignPlugin)) {
-    return readDeckDesignRecord(valueGet(editor));
+    return readDeckDesignRecord(valueOf(editor));
   }
 
   const raw = recordGet(editor, deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
@@ -478,7 +443,7 @@ export function readDeckDesignFromEditor(
 
 /** Read persisted `deckDesign` overrides from a document value. */
 export function readDeckDesignRecord(
-  value: EditorDocumentValue | undefined
+  value: DocumentJSON | undefined
 ): DeckDesignRecord | undefined {
   const bag = value?.records?.[DECK_DESIGN_RECORD_SET];
 
@@ -1002,7 +967,7 @@ export function resolveDeckDesignTokensFromRecord(
  * document records over the base theme (or explicit fallback).
  */
 export function resolveDeckDesignTokens(
-  value: EditorDocumentValue | undefined,
+  value: DocumentJSON | undefined,
   fallbackTheme: DeckThemeName | DeckThemeTokens = 'minimal',
   overrideRecord?: DeckDesignRecord
 ): DeckThemeTokens {
@@ -1027,19 +992,19 @@ export function applyDeckDesignUpdate(
 
   if (Object.keys(cleanPatch).length === 0) return false;
 
-  const existing = readDeckDesignRecord(valueGet(editor));
+  const existing = readDeckDesignRecord(valueOf(editor));
   const nextRecord: DeckDesignRecord = { ...existing, ...cleanPatch };
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    if (existing) {
-      recordPatch(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID, {
-        set: cleanPatch,
-      });
-    } else {
-      recordSet(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID, nextRecord);
-    }
-  });
+  editor.update(
+    (tx) => {
+      if (existing) {
+        recordPatch(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID, cleanPatch);
+      } else {
+        recordSet(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID, nextRecord);
+      }
+    },
+    { merge: false }
+  );
 
   return true;
 }
@@ -1048,14 +1013,16 @@ export function applyDeckDesignUpdate(
 export function resetDeckDesign(editor: Editor): boolean {
   if (!hasPlugin(editor, DeckDesignPlugin)) return false;
 
-  const existing = readDeckDesignRecord(valueGet(editor));
+  const existing = readDeckDesignRecord(valueOf(editor));
 
   if (!existing) return true;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    recordDelete(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
-  });
+  editor.update(
+    (tx) => {
+      recordDelete(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
+    },
+    { merge: false }
+  );
 
   return true;
 }
@@ -1068,7 +1035,7 @@ export function applyDeckThemePreset(
   editor: Editor,
   theme: DeckThemeName
 ): DeckDesignRecord {
-  const existing = readDeckDesignRecord(valueGet(editor));
+  const existing = readDeckDesignRecord(valueOf(editor));
   const nextRecord: DeckDesignRecord = {
     ...(existing?.accentStyle ? { accentStyle: existing.accentStyle } : {}),
     ...(existing?.aspectRatio ? { aspectRatio: existing.aspectRatio } : {}),
@@ -1087,13 +1054,15 @@ export function applyDeckThemePreset(
 
   if (!hasPlugin(editor, DeckDesignPlugin)) return nextRecord;
 
-  editor.update((tx) => {
-    tx.history.newBatch();
-    if (existing) {
-      recordDelete(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
-    }
-    recordSet(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID, nextRecord);
-  });
+  editor.update(
+    (tx) => {
+      if (existing) {
+        recordDelete(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID);
+      }
+      recordSet(tx, deckDesignRecordSet, DECK_DESIGN_RECORD_ID, nextRecord);
+    },
+    { merge: false }
+  );
 
   return nextRecord;
 }
@@ -1129,7 +1098,7 @@ export function shuffleDeckDesign(
   editor: Editor,
   current?: DeckDesignRecord
 ): DeckDesignRecord {
-  const active = current ?? readDeckDesignRecord(valueGet(editor));
+  const active = current ?? readDeckDesignRecord(valueOf(editor));
   const currentIndex = DECK_DESIGN_SHUFFLE_PRESETS.findIndex(
     (preset) =>
       preset.bg.toLowerCase() === active?.bg?.toLowerCase() &&

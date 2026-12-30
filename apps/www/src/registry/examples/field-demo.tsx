@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowRightIcon, CheckIcon } from 'lucide-react';
-import { createEditor, valueGet, getPluginStore } from 'platejs';
+import { createEditor, getPluginStore, valueOf } from 'platejs';
 import { PointerPlugin } from 'platejs/dnd';
 import {
   FieldPlugin as CoreFieldPlugin,
@@ -15,12 +15,11 @@ import { FieldPlugin } from 'platejs/field/react';
 import { HtmlPlugin } from 'platejs/html';
 import {
   EditorRoot,
+  nodeView,
   useCreateEditor,
   useEditor,
   useEditorSelector,
-  useModelEditor,
   usePluginStore,
-  nodeView,
 } from 'platejs/react';
 import { type EditorElementProps, EditorStatic } from 'platejs/static';
 import * as React from 'react';
@@ -111,9 +110,15 @@ function LeaseFieldCn(props: FieldElementProps) {
   );
 }
 
-function PrintField(props: EditorElementProps<typeof CoreFieldPlugin>) {
+const TypedFieldPlugin = FieldPlugin as typeof FieldPlugin & {
+  readonly __store?: { fillRole?: string | null };
+};
+
+function PrintField(props: EditorElementProps<FieldElementProps['element']>) {
   const { lease, skipped } = React.useContext(PrintContext);
-  const isSkipped = skipped.has(props.element.fieldId);
+  const isSkipped =
+    typeof props.element.fieldId === 'string' &&
+    skipped.has(props.element.fieldId);
   const field = (
     <FieldElementStatic
       {...props}
@@ -122,7 +127,7 @@ function PrintField(props: EditorElementProps<typeof CoreFieldPlugin>) {
           <span className="text-muted-foreground italic">N/A</span>
         ) : (el.kind === 'number' || el.kind === 'date') &&
           el.value !== undefined ? (
-          formatFieldDisplayValue(el, lease)
+          formatFieldDisplayValue(el as FieldElementProps['element'], lease)
         ) : undefined
       }
     />
@@ -132,7 +137,9 @@ function PrintField(props: EditorElementProps<typeof CoreFieldPlugin>) {
     props.element.name === 'has_pet' ? (
     <span className="inline-flex items-baseline gap-1">
       {field}
-      <span>{props.element.label}</span>
+      <span>
+        {typeof props.element.label === 'string' ? props.element.label : null}
+      </span>
     </span>
   ) : (
     field
@@ -159,8 +166,8 @@ function FieldWorkspace({
 }) {
   const { copy } = lease;
   const editor = useEditor();
-  const modelEditor = useModelEditor();
-  const fillRole = usePluginStore(FieldPlugin, 'fillRole') ?? null;
+  const modelEditor = useEditor();
+  const fillRole = usePluginStore(TypedFieldPlugin, 'fillRole') ?? null;
   const fields = useEditorSelector((c) => fieldList(c), {
     dependsOn: 'document',
     equalityFn: Object.is,
@@ -170,7 +177,7 @@ function FieldWorkspace({
   );
   const [role, setRole] = React.useState(lease.tenant);
   const [accepted, setAccepted] = React.useState(() =>
-    seededSubmissions(lease, valueGet(editor))
+    seededSubmissions(lease, valueOf(editor))
   );
   const [shown, setShown] = React.useState<FieldSubmitted | null>(null);
   const [view, setView] = React.useState('summary');
@@ -191,7 +198,7 @@ function FieldWorkspace({
     tab === 'fill' && view === 'print'
       ? current?.ok
         ? current.document
-        : valueGet(editor)
+        : valueOf(editor)
       : null;
   const printContextValue = React.useMemo(
     () => ({
@@ -227,7 +234,7 @@ function FieldWorkspace({
     runClosed(() => {
       const next = replaySubmission(
         accepted,
-        valueGet(editor),
+        valueOf(editor),
         fillRole,
         (other) => fieldGetSubmission(editor, other),
         lease
@@ -399,7 +406,6 @@ export default function FieldDemo({
       }),
       nodeView({
         component: isCn ? LeaseFieldCn : LeaseFieldEn,
-        hydrate: 'eager',
         type: FieldPlugin.key,
       }),
       ...MarkdownKit,

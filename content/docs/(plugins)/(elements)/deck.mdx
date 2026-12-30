@@ -73,7 +73,7 @@ Control presentation mode directly with `DeckPresenter`, or call `projectDeck` t
 'use client';
 
 import * as React from 'react';
-import { useModelEditor } from 'platejs/react';
+import { useEditor } from 'platejs/react';
 
 import {
   DEFAULT_DECK_PRESENTATION,
@@ -82,7 +82,7 @@ import {
 } from '@/components/editor/deck-presenter';
 
 export function CustomDeckControls() {
-  const editor = useModelEditor();
+  const editor = useEditor();
   const [open, setOpen] = React.useState(false);
 
   return (
@@ -212,7 +212,7 @@ Full-screen modal portal stage that renders projected slides via live bidirectio
 | `editor` | `Editor` | Context editor | Optional editor instance when rendered outside `EditorRoot`. |
 | `mode` | `'live' \| 'static'` | `'live'` | Renders live bidirectional `EditorLens` slides (`'live'`) or static snapshots (`'static'`). |
 | `editable` | `boolean` | `true` | Initial live-editing state for document slides in `'live'` mode; toggleable in the presenter toolbar. |
-| `presentation` | `readonly BasePluginInput[]` | `DEFAULT_DECK_PRESENTATION` | Static plugin kit used for `'static'` mode, board frames, overview thumbnails, and print export. |
+| `presentation` | `readonly Plugin[]` | `DEFAULT_DECK_PRESENTATION` | Static plugin kit used for `'static'` mode, board frames, overview thumbnails, and print export. |
 | `projection` | `'accepted' \| 'proposed'` | `'accepted'` | Authored-change view used when `AuthoredPlugin` is active. |
 | `options` | `ProjectDeckOptions` | `{}` | Options forwarded to `projectDeck`. |
 | `channelId` | `string` | `undefined` | Enables cross-tab slide, step, and curtain sync through `createDeckSyncChannel` with `request-state` hydration. |

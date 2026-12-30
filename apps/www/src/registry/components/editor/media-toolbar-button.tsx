@@ -7,7 +7,8 @@ import {
   ImageIcon,
   LinkIcon,
 } from 'lucide-react';
-import { focusEditor, hasPlugin, PLUGINS } from 'platejs';
+import { hasPlugin, PLUGINS } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import type { AudioPlugin } from 'platejs/media';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import { type UploadKind, UploadPlugin, uploadSubmit } from 'platejs/upload';
@@ -97,7 +98,15 @@ export function MediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
 
 function UploadEnabledMediaToolbarButton({ plugin }: { plugin: MediaPlugin }) {
   const { kind } = MEDIA_CONFIG[plugin.key];
-  const accept = usePluginStore(UploadPlugin, 'accept', kind);
+  const accept = usePluginStore(UploadPlugin, (state) => {
+    if (typeof state.accept === 'function') {
+      return state.accept(kind);
+    }
+    const acceptMap = state.accept as
+      | Readonly<Record<string, readonly string[]>>
+      | undefined;
+    return acceptMap?.[kind] ?? null;
+  });
 
   return <MediaToolbarButtonView accept={accept} plugin={plugin} />;
 }

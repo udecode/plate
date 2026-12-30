@@ -2,13 +2,7 @@
 
 import { cn } from 'cn';
 import { MoreHorizontalIcon } from 'lucide-react';
-import {
-  type Editor,
-  useComposedRef,
-  useIsomorphicLayoutEffect,
-  useOptionalEditor,
-  useRootEditor,
-} from 'platejs/react';
+import { type Editor, useActiveRoot, useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -23,6 +17,26 @@ import {
   getOwnerWindow,
   useToolbarKeyboardShortcut,
 } from '@/registry/components/editor/toolbar-overlay';
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+function useComposedRef<T>(
+  refA?: React.Ref<T>,
+  refB?: React.Ref<T>,
+  refC?: React.Ref<T>
+): React.RefCallback<T> {
+  return React.useCallback(
+    (node: T | null) => {
+      for (const ref of [refA, refB, refC]) {
+        if (!ref) continue;
+        if (typeof ref === 'function') ref(node);
+        else ref.current = node;
+      }
+    },
+    [refA, refB, refC]
+  );
+}
 
 type OverflowLayout = Pick<
   FixedToolbarOverflow,
@@ -201,7 +215,7 @@ function syncObserved(
 export const FixedToolbarPage = React.createContext<Editor | null>(null);
 
 function FixedToolbarScope({ children }: React.PropsWithChildren) {
-  const page = useRootEditor();
+  const { editor: page } = useActiveRoot();
 
   return <FixedToolbarPage value={page}>{children}</FixedToolbarPage>;
 }

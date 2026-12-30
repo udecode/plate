@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { type Editor, useEditor } from '../../react/primitives';
+import type { Editor } from '../../core';
+import { useEditor } from '../../react';
 import {
   createLocalDocumentSaver,
   type LocalDocumentSaverOptions,

@@ -1,20 +1,18 @@
 import {
-  commitListener,
   decorationFacet,
   definePlugin,
-  type Descendant,
+  draw,
   type Editor,
   isElementNode,
-  isTextNode,
   lifecycleFacet,
-  type Path,
-  pathCompare,
+  type NodeJSON,
   type Point,
   provide,
-  type Range,
+  span,
+  type Span,
 } from '../core';
-import { comparePoints } from '../core/clone';
 import {
+  comparePoints,
   DIAGNOSTICS_CONTROLLERS,
   orderRangePoints,
   resolveDiagnosticTarget,
@@ -25,6 +23,7 @@ import type {
   DiagnosticAnalyzer,
   DiagnosticDecorationOptions,
   DiagnosticInput,
+  DiagnosticPath,
   DiagnosticQuery,
   DiagnosticRule,
   DiagnosticsController,
@@ -48,11 +47,11 @@ export * from './types';
 
 /** Walks a node tree and collects all diagnostics reported by the given rules. */
 export function collectDiagnostics(
-  nodes: readonly Descendant[],
+  nodes: readonly NodeJSON[],
   rules: readonly DiagnosticRule[]
 ): DocumentDiagnostic[] {
   const out: DocumentDiagnostic[] = [];
-  const walk = (list: readonly Descendant[], prefix: Path) => {
+  const walk = (list: readonly NodeJSON[], prefix: DiagnosticPath) => {
     for (let i = 0; i < list.length; i += 1) {
       const node = list[i];
       const path = [...prefix, i];
@@ -97,7 +96,7 @@ export function createDiagnosticDecorationSource<TWidget = never>(
     editor: Editor
   ): readonly ResolvedDecorationItem[] => {
     const sVer = store.version();
-    const dVer = editor.state.docVersion;
+    const dVer = editor.state.version;
     if (
       cachedEditor === editor &&
       cachedStoreVersion === sVer &&
@@ -122,10 +121,35 @@ export function createDiagnosticDecorationSource<TWidget = never>(
   };
 
   return {
+    decorate: (editor: Editor) =>
+      getResolvedItems(editor).map((item) => {
+        const d = item.diagnostic;
+        const customAttrs = options?.attributes
+          ? options.attributes(d)
+          : undefined;
+        const attrs: Record<string, string | undefined> = {
+          'data-diagnostic-id': d.id,
+          'data-diagnostic-owner': d.owner,
+          'data-diagnostic-severity': d.severity,
+          ...(d.code !== undefined ? { 'data-diagnostic-code': d.code } : {}),
+        };
+        if (customAttrs) {
+          for (const [k, v] of Object.entries(customAttrs)) {
+            if (typeof v === 'string' || typeof v === 'number') {
+              attrs[k] = String(v);
+            }
+          }
+        }
+        return {
+          kind: 'mark' as const,
+          range: span(item.start.pos, item.end.pos, item.start.root),
+          spec: draw({ attrs, tag: 'span' }),
+        };
+      }),
     getDecorations: () =>
       store
         .query(query)
-        .filter((d): d is Diagnostic & { readonly range: Range } =>
+        .filter((d): d is Diagnostic & { readonly range: Span } =>
           Boolean(d.range)
         )
         .map((d) => ({
@@ -138,52 +162,6 @@ export function createDiagnosticDecorationSource<TWidget = never>(
         })),
     observe: ({ refresh }: { editor: Editor; refresh: () => void }) =>
       store.subscribe(() => refresh()),
-    read: ({
-      editor,
-      entry,
-    }: {
-      editor: Editor;
-      entry: readonly [Descendant, Path];
-    }) => {
-      const [node, path] = entry;
-      if (!isTextNode(node) || node.text.length === 0) {
-        return [] as readonly unknown[];
-      }
-      const items = getResolvedItems(editor);
-      if (items.length === 0) return [] as readonly unknown[];
-      const out: Array<{
-        readonly anchor: Point;
-        readonly attributes: Readonly<Record<string, unknown>>;
-        readonly focus: Point;
-      }> = [];
-      for (const item of items) {
-        const cmpStart = pathCompare(path, item.start.path);
-        const cmpEnd = pathCompare(path, item.end.path);
-        if (cmpStart < 0 || cmpEnd > 0) continue;
-        const segStart = cmpStart === 0 ? item.start.offset : 0;
-        const segEnd =
-          cmpEnd === 0
-            ? Math.min(node.text.length, item.end.offset)
-            : node.text.length;
-        if (segEnd <= segStart) continue;
-        const d = item.diagnostic;
-        const customAttrs = options?.attributes
-          ? options.attributes(d)
-          : undefined;
-        out.push({
-          anchor: { offset: segStart, path },
-          attributes: {
-            'data-diagnostic-id': d.id,
-            'data-diagnostic-owner': d.owner,
-            'data-diagnostic-severity': d.severity,
-            ...(d.code !== undefined ? { 'data-diagnostic-code': d.code } : {}),
-            ...customAttrs,
-          },
-          focus: { offset: segEnd, path },
-        });
-      }
-      return out;
-    },
     subscribe: (listener: () => void) => store.subscribe(() => listener()),
   };
 }
@@ -250,28 +228,11 @@ export function createDiagnosticsPlugin(
   return definePlugin({
     build: () => [
       provide(decorationFacet, {
-        decorate: {
-          observe: ({
-            editor,
-            refresh,
-          }: {
-            readonly editor: Editor;
-            readonly refresh: () => void;
-          }) =>
-            getExistingDecorationSource(editor)?.observe({
-              editor,
-              refresh,
-            }) ?? (() => {}),
-          read: ({
-            editor,
-            entry,
-          }: {
-            readonly editor: Editor;
-            readonly entry: readonly [Descendant, Path];
-          }) =>
-            getExistingDecorationSource(editor)?.read({ editor, entry }) ?? [],
-          static: false,
-        },
+        decorate: ({ editor }) =>
+          getExistingDecorationSource(editor)?.decorate(editor) ?? [],
+        observe: ({ editor, refresh }) =>
+          getExistingDecorationSource(editor)?.observe({ editor, refresh }) ??
+          (() => {}),
         pluginKey: 'diagnostics',
       }),
       provide(lifecycleFacet, {
@@ -282,9 +243,9 @@ export function createDiagnosticsPlugin(
           ctrl.getDiagnostics();
           return () => ctrl.dispose();
         },
-      }),
-      provide(commitListener, ({ commit, editor }) => {
-        controllers.get(editor)?.handleCommit(commit);
+        onCommit: ({ editor, receipt }) => {
+          controllers.get(editor)?.handleCommit(receipt);
+        },
       }),
     ],
     key: 'diagnostics',

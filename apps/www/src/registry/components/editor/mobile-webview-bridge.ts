@@ -1,45 +1,47 @@
 import {
   BlockquotePlugin,
-  BoldPlugin,
-  CodePlugin,
-  HeadingPlugin,
-  HighlightPlugin,
-  ItalicPlugin,
-  ListPlugin,
-  StrikethroughPlugin,
-  UnderlinePlugin,
-  type Editor,
-  type Point,
-  type Range,
-  setEditorReadOnly,
-  type Value,
-  blocksReset,
-  blurEditor,
-  canRedo,
-  canUndo,
-  childrenGet,
-  focusEditor,
-  nodesAbove,
-  nodesBlocks,
-  redo,
-  selectionGet,
-  selectionRanges,
-  undo,
-  valueReplace,
   blockquoteToggle,
+  blocksIn,
+  BoldPlugin,
+  chainAt,
+  CodePlugin,
+  type Editor,
+  hasEdits,
+  hasPlugin,
   headingLevel,
+  HeadingPlugin,
   headingToggle,
+  HighlightPlugin,
+  historyOf,
   isBasicMarkActive,
+  ItalicPlugin,
   listClear,
   listIsActive,
+  ListPlugin,
   listToggle,
-  toggleBasicMark,
-  hasPlugin,
+  type NodeJSON,
   pluginElementType,
+  point,
+  type Point,
+  rangeOf,
+  rootsReplace,
+  selectionOf,
+  setProps,
+  type Span,
+  StrikethroughPlugin,
+  toggleBasicMark,
+  UnderlinePlugin,
+  valueOf,
 } from 'platejs';
+import { blurEditor, focusEditor } from 'platejs/dom';
 
 export type MobileHostToEditorMessage =
-  | { authToken?: string; readOnly?: boolean; type: 'init'; value: Value }
+  | {
+      authToken?: string;
+      readOnly?: boolean;
+      type: 'init';
+      value: readonly NodeJSON[];
+    }
   | { args?: unknown; id: string; name: string; type: 'command' }
   | { bottom: number; type: 'setInset' };
 
@@ -48,7 +50,7 @@ export type MobileEditorStateSnapshot = {
   canRedo: boolean;
   canUndo: boolean;
   readOnly: boolean;
-  selection: Range | null;
+  selection: Span | null;
 };
 
 export type MobileDocumentChangeJson = Readonly<{
@@ -64,7 +66,7 @@ export type MobileEditorToHostMessage =
       change?: MobileDocumentChangeJson;
       remote?: boolean;
       type: 'change';
-      value: Value;
+      value: readonly NodeJSON[];
     }
   | { error?: string; id: string; ok: boolean; type: 'result' };
 
@@ -96,9 +98,9 @@ export type AttachEditorMobileBridgeOptions = {
 export type MobileBridgeHostOptions = {
   authToken?: string;
   initialInsetBottom?: number;
-  initialValue: Value;
+  initialValue: readonly NodeJSON[];
   onChange?: (
-    value: Value,
+    value: readonly NodeJSON[],
     meta?: Readonly<{ change?: MobileDocumentChangeJson; remote?: boolean }>
   ) => void;
   onReady?: () => void;
@@ -155,7 +157,7 @@ export const parseMobileHostMessage = (
         typeof data.authToken === 'string' ? data.authToken : undefined,
       readOnly: typeof data.readOnly === 'boolean' ? data.readOnly : undefined,
       type: 'init',
-      value: data.value as Value,
+      value: data.value as readonly NodeJSON[],
     };
   }
   if (
@@ -177,19 +179,17 @@ export const parseMobileHostMessage = (
 };
 
 const parsePoint = (value: unknown): Point | null => {
-  if (
-    !isRecord(value) ||
-    !Array.isArray(value.path) ||
-    !value.path.every((segment) => typeof segment === 'number') ||
-    typeof value.offset !== 'number'
-  ) {
+  if (!isRecord(value) || typeof value.pos !== 'number') {
     return null;
   }
 
-  return { offset: value.offset, path: value.path };
+  const assoc = value.assoc === -1 || value.assoc === 1 ? value.assoc : 1;
+  const root = typeof value.root === 'string' ? value.root : undefined;
+
+  return point(value.pos, root, assoc);
 };
 
-const parseRange = (value: unknown): Range | null => {
+const parseRange = (value: unknown): Span | null => {
   if (!isRecord(value)) return null;
 
   const anchor = parsePoint(value.anchor);
@@ -227,7 +227,7 @@ export const parseMobileEditorMessage = (
       ...(change ? { change } : {}),
       ...(data.remote === true ? { remote: true } : {}),
       type: 'change',
-      value: data.value as Value,
+      value: data.value as readonly NodeJSON[],
     };
   }
   if (
@@ -287,45 +287,45 @@ export const readMobileEditorState = (
   editor: Editor,
   readActive?: (editor: Editor) => Record<string, boolean>
 ): MobileEditorStateSnapshot => {
-  const { readOnly } = editor.state;
-  const selection = selectionGet(editor);
+  const { readOnly } = editor;
+  const selRange = rangeOf(selectionOf(editor));
   const active: Record<string, boolean> = {};
 
   for (const [name, plugin] of MARK_PLUGINS) {
     active[name] = hasPlugin(editor, plugin) && isBasicMarkActive(editor, name);
   }
-  const lowest = selection ? nodesBlocks(editor, { mode: 'lowest' }) : [];
+  const ancestors = selRange ? chainAt(editor, selRange.focus) : [];
+  const lowest = [...ancestors]
+    .reverse()
+    .find((blk) => editor.state.schema.nodes[blk.node.type]?.inline !== true);
   const level =
-    hasPlugin(editor, HeadingPlugin) && lowest.length > 0
-      ? headingLevel(editor, lowest[0][0])
+    hasPlugin(editor, HeadingPlugin) && lowest
+      ? headingLevel(editor, lowest.node)
       : undefined;
   active.h1 = level === 1;
   active.h2 = level === 2;
   active.h3 = level === 3;
-  const highest =
-    hasPlugin(editor, BlockquotePlugin) && selection
-      ? nodesBlocks(editor, { mode: 'highest' })
-      : [];
+  const blockquoteType = hasPlugin(editor, BlockquotePlugin)
+    ? pluginElementType(editor, BlockquotePlugin)
+    : null;
   active.blockquote =
-    highest.length > 0 &&
-    highest.every(
-      ([node, path]) =>
-        node.type === pluginElementType(editor, BlockquotePlugin) ||
-        Boolean(nodesAbove(editor, { at: path, type: BlockquotePlugin }))
-    );
+    blockquoteType !== null &&
+    ancestors.some((blk) => blk.node.type === blockquoteType);
   for (const [name, listType] of LIST_COMMANDS) {
     active[name] =
       hasPlugin(editor, ListPlugin) && listIsActive(editor, { type: listType });
   }
 
-  const [range = null] = selectionRanges(editor);
+  const history = historyOf(editor);
 
   return {
     active: readActive ? { ...active, ...readActive(editor) } : active,
-    canRedo: !readOnly && canRedo(editor),
-    canUndo: !readOnly && canUndo(editor),
+    canRedo: !readOnly && (history?.canRedo ?? false),
+    canUndo: !readOnly && (history?.canUndo ?? false),
     readOnly,
-    selection: range ? { anchor: range.anchor, focus: range.focus } : null,
+    selection: selRange
+      ? { anchor: selRange.anchor, focus: selRange.focus }
+      : null,
   };
 };
 
@@ -339,15 +339,15 @@ const runBuiltinCommand = (
     else blurEditor(editor);
     return true;
   }
-  if (name === 'undo') return (undo(editor), true);
-  if (name === 'redo') return (redo(editor), true);
+  if (name === 'undo') return (historyOf(editor)?.undo(), true);
+  if (name === 'redo') return (historyOf(editor)?.redo(), true);
   if (name === 'setValue') {
     const next = isRecord(args) ? args.value : args;
     if (!Array.isArray(next)) {
       throw new Error('setValue requires a Value array');
     }
     editor.update((tx) => {
-      valueReplace(tx, { children: next as Value });
+      rootsReplace(tx, undefined, next as readonly NodeJSON[]);
     });
     return true;
   }
@@ -361,7 +361,9 @@ const runBuiltinCommand = (
   }
   if (name === 'paragraph') {
     editor.update((tx) => {
-      blocksReset(tx, { unset: ['level'] });
+      for (const blk of blocksIn(tx)) {
+        setProps(tx, blk.key, { level: null, type: 'paragraph' });
+      }
       if (hasPlugin(editor, ListPlugin)) {
         listClear(tx);
       }
@@ -445,7 +447,7 @@ export function attachEditorMobileBridge(
   };
 
   const handleCommand = async (id: string, name: string, args: unknown) => {
-    if (name !== 'focus' && name !== 'blur' && editor.state.readOnly) {
+    if (name !== 'focus' && name !== 'blur' && editor.readOnly) {
       post({ error: 'Editor is read-only', id, ok: false, type: 'result' });
       return;
     }
@@ -477,15 +479,17 @@ export function attachEditorMobileBridge(
     if (message.type === 'init') {
       suppressChange = true;
       try {
-        editor.update((tx) => {
-          tx.history.skip();
-          valueReplace(tx, { children: message.value });
-        });
+        editor.update(
+          (tx) => {
+            rootsReplace(tx, undefined, message.value);
+          },
+          { save: false }
+        );
       } finally {
         suppressChange = false;
       }
       if (message.readOnly !== undefined) {
-        setEditorReadOnly(editor, message.readOnly);
+        editor.readOnly = message.readOnly;
         options.onReadOnlyChange?.(message.readOnly);
       }
       options.onAuthToken?.(message.authToken);
@@ -508,18 +512,21 @@ export function attachEditorMobileBridge(
     void handleCommand(message.id, message.name, message.args);
   };
 
-  const unsubscribeCommit = editor.subscribeCommit((commit) => {
-    if (!suppressChange && commit.changed.hasAny('document')) {
-      const remote = commit.meta?.origin === 'sync:remote';
-      const serialized =
-        !remote && !commit.changes.empty
-          ? parseDocumentChangeJson(commit.changes.toJSON())
-          : undefined;
+  const unsubscribeCommit = editor.subscribe((commit) => {
+    if (!suppressChange && hasEdits(commit)) {
+      const remote = commit.change.tags.includes('sync:remote');
       post({
-        ...(serialized ? { change: serialized } : {}),
+        ...(!remote
+          ? {
+              change: {
+                steps: commit.change.steps,
+                version: 4,
+              },
+            }
+          : {}),
         ...(remote ? { remote: true } : {}),
         type: 'change',
-        value: childrenGet(editor),
+        value: valueOf(editor).children,
       });
     }
     scheduleState();
@@ -558,7 +565,7 @@ export function createMobileBridgeHostController(
 ) {
   let ready = false;
   let nextId = 1;
-  let lastContent: Value = structuredClone(options.initialValue);
+  let lastContent: readonly NodeJSON[] = structuredClone(options.initialValue);
   let readOnly = options.readOnly ?? false;
   let { authToken } = options;
   let insetBottom = options.initialInsetBottom ?? 0;
@@ -581,7 +588,7 @@ export function createMobileBridgeHostController(
   };
 
   return {
-    getLastContent: (): Value => structuredClone(lastContent),
+    getLastContent: (): readonly NodeJSON[] => structuredClone(lastContent),
     getState: (): MobileEditorStateSnapshot | null => lastState,
     handleWebViewMessage: (raw: unknown): MobileEditorToHostMessage | null => {
       const message = parseMobileEditorMessage(raw);

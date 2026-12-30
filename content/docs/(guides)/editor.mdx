@@ -12,7 +12,7 @@ plugin.
 Use `createEditor` to create a Plate editor, or `useCreateEditor` in a React component:
 
 ```ts
-import { createEditor, HeadingPlugin } from 'platejs/react';
+import { createEditor, HeadingPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [HeadingPlugin],
@@ -34,7 +34,7 @@ const editor = createEditor({
 });
 ```
 
-Pass an `EditorDocumentValue` with `children`, `roots`, and persisted `meta`
+Pass an `DocumentJSON` with `children`, `roots`, and persisted `meta`
 when one editor owns content roots or other named regions. Plate publishes the
 same complete shape through `onValueChange`.
 
@@ -42,20 +42,19 @@ Use a synchronous initializer when decoding requires the compiled plugin model:
 
 ```ts
 import { HtmlPlugin, parseHtml } from 'platejs/html';
-import { BoldPlugin, createEditor, ItalicPlugin } from 'platejs/react';
+import { BoldPlugin, createEditor, ItalicPlugin } from 'platejs';
+
+const plugins = [HtmlPlugin, BoldPlugin, ItalicPlugin] as const;
+const parsed = parseHtml(
+  '<p>This is <b>bold</b> and <i>italic</i> text!</p>',
+  { plugins }
+);
+
+if (!parsed.ok) throw new Error(parsed.diagnostics[0]?.message);
 
 const editor = createEditor({
-  plugins: [HtmlPlugin, BoldPlugin, ItalicPlugin],
-  initialValue: ({ editor }) => {
-    const result = parseHtml(
-      '<p>This is <b>bold</b> and <i>italic</i> text!</p>',
-      editor
-    );
-
-    if (!result.ok) throw new Error(result.diagnostics[0].message);
-
-    return result.document;
-  },
+  initialValue: parsed.document,
+  plugins,
 });
 ```
 
@@ -69,21 +68,26 @@ document value. To read plain text inside `onValueChange`, pass the live
 `editor` to `serializePlainText` and read `.data`:
 
 ```tsx
-import { EditorRoot, serializePlainText } from 'platejs/react';
+import * as React from 'react';
+import { hasEdits, serializePlainText } from 'platejs';
+import { EditorRoot } from 'platejs/react';
 
 export function PlainTextEditor({
   onPlainTextChange,
 }: {
   onPlainTextChange: (text: string) => void;
 }) {
-  return (
-    <EditorRoot
-      editor={editor}
-      onValueChange={({ editor }) => {
-        onPlainTextChange(serializePlainText(editor).data);
-      }}
-    />
+  React.useEffect(
+    () =>
+      editor.subscribe((receipt) => {
+        if (hasEdits(receipt)) {
+          onPlainTextChange(serializePlainText(editor).data);
+        }
+      }),
+    [onPlainTextChange]
   );
+
+  return <EditorRoot editor={editor} />;
 }
 ```
 
@@ -103,7 +107,7 @@ capabilities each view needs:
 | --- | --- | --- | --- |
 | `mountEditor(host, editor, opts)` | `platejs/dom` | Zero React runtime | Vanilla JS, Web Components, or ultra-dense inline grids (`handle.destroy()` cleans up). See [DOM API](/docs/api/dom#framework-free-dom-mount). |
 | Bare `<Plate editor={editor}><PlateView /></Plate>` | `platejs/react` | Context provider only | 100+ lightweight React inputs or spreadsheet/grid cells; avoids `<EditorRoot>` observer, view-scoping, and controller overhead. |
-| `<EditorRoot editor={editor}><PlateView features={[...]} /></EditorRoot>` | `platejs/react` | Scoped view, observers, focus coordination | Full document editors needing `onValueChange`, `lens`, `authored`, `readOnly`, or opt-in `ViewFeature`s. |
+| `<EditorRoot editor={editor}><PlateView /></EditorRoot>` | `platejs/react` | Scoped view, observers, focus coordination | Full document editors needing `onValueChange`, `lens`, `readOnly`, or `virtual` windowing. |
 
 For 100+ inline rich-text cells in React, mount bare `<Plate>` + `<PlateView>`
 (or `mountEditor` from `platejs/dom` inside a `ref` effect) instead of 100+
@@ -115,6 +119,8 @@ For 100+ inline rich-text cells in React, mount bare `<Plate>` + `<PlateView>`
 import {
   BoldPlugin,
   ItalicPlugin,
+} from 'platejs';
+import {
   Plate,
   PlateView,
   useCreateEditor,
@@ -134,21 +140,17 @@ export function GridCellEditor({ initialText }: { initialText: string }) {
 }
 ```
 
-On full `<EditorRoot>` document editors, enable heavy view features explicitly
-via `<PlateView features={[...]}>` (imported from `platejs/react`):
+On full `<EditorRoot>` document editors, enable optional host capabilities directly on `<PlateView>` or via plugins:
 
-- Import `virtualized()` from `platejs/virtualized` for always-on windowing.
-- `nestedRoots()`: editing across element-owned content roots.
-- Pair `hiddenBoundaries()` with the `virtualized` prop to set a block-count threshold and track selection across unmounted content. Copied Plate UI `<Editor>` includes this feature.
+- Pass `virtual` on `<PlateView>` to enable viewport windowing on long documents.
 - Import `externalText()` from `platejs/react/external-text` to embed third-party text editors inside a root.
-- `nodeViews()`: custom registry widget adapter configuration.
+- Pass `nodeView({ type, component })` plugins to attach custom React element renderers.
 
 ```tsx title="components/long-doc-editor.tsx" showLineNumbers
 'use client';
 
 import {
   EditorRoot,
-  hiddenBoundaries,
   PlateView,
   useCreateEditor,
 } from 'platejs/react';
@@ -159,12 +161,10 @@ export function LongDocEditor() {
   return (
     <EditorRoot editor={editor}>
       <PlateView
-        features={[hiddenBoundaries()]}
         style={{ height: 640, overflowY: 'auto' }}
-        virtualized={{
-          estimatedBlockSize: 32,
+        virtual={{
+          estimate: 32,
           overscan: 10,
-          threshold: 500,
         }}
       />
     </EditorRoot>
@@ -174,7 +174,7 @@ export function LongDocEditor() {
 
 To subscribe React toolbars and chrome cleanly without re-rendering on every
 keystroke, pass `{ dependsOn }` to `useEditorSelector` and `{ mode }` to
-`useElementSelected`, and separate per-editor `usePluginStore` from per-view
+`useNodeSelection`, and separate per-editor `usePluginStore` from per-view
 `useViewStore` (see [React Hooks](/docs/api/react-hooks)).
 
 ### Schema identity
@@ -184,14 +184,14 @@ for ordinary editors. `editor.state.schema.identity()` returns a derived
 identity with the exact compiled fingerprint:
 
 ```ts
-import { createEditor, HeadingPlugin } from 'platejs/react';
+import { createEditor, HeadingPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [HeadingPlugin],
 });
 
-editor.state.schema.identity();
-// { kind: 'derived', fingerprint: '...' }
+editor.state.schema.id;
+// compiled schema identity string
 ```
 
 Put `id` and `version` in `schema` when a document participates in durable
@@ -200,15 +200,11 @@ negotiation. The same object owns application schema overrides and named
 lineage. The fingerprint remains tied only to the compiled schema:
 
 ```ts
-import { createEditor, HeadingPlugin } from 'platejs/react';
+import { createEditor, HeadingPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [HeadingPlugin],
-  schema: { id: 'acme-document', version: 3 },
 });
-
-editor.state.schema.identity();
-// { kind: 'named', id: 'acme-document', version: 3, fingerprint: '...' }
 ```
 
 Bump `version` whenever a schema change requires a migration (`diffEditorSchemaContracts` reports `requiresMigration: true`). Additive same-version changes load losslessly when every stored node, property, and record validates under the current schema.
@@ -219,20 +215,38 @@ Omit `schema.root` for Plate's standard nonempty paragraph root. Declare it
 only when the application needs a different top-level grammar.
 
 ```ts
-import { schema, schemaContribution } from "platejs";
-import { createEditor, definePlugin, ParagraphPlugin } from "platejs/react";
+import {
+  createEditor,
+  defineEditorSchema,
+  definePlugin,
+  ParagraphPlugin,
+  schemaContribution,
+} from "platejs";
 
-const SectionPlugin = definePlugin({ key: "section", build() { return [schemaContribution({
-    element: {
-      content: schema.content.element(ParagraphPlugin, { min: 1 }),
-    },
-  }, "section")]; } });
+const SectionPlugin = definePlugin({
+  key: "section",
+  build() {
+    return [
+      schemaContribution(
+        {
+          element: {
+            content: "paragraph+",
+            group: "block",
+            type: "section",
+          },
+        },
+        "section"
+      ),
+    ];
+  },
+});
+
+const SectionRootPlugin = defineEditorSchema("sectionRoot", {
+  root: "section+",
+});
 
 const editor = createEditor({
-  plugins: [SectionPlugin],
-  schema: {
-    root: schema.content.element(SectionPlugin, { min: 1 }),
-  },
+  plugins: [ParagraphPlugin, SectionPlugin, SectionRootPlugin],
 });
 ```
 
@@ -250,14 +264,12 @@ root variant; `min` and `max` remain runtime validation rules.
 ### Document migrations
 
 Persist the complete `{ document, schema, selection? }` envelope with
-`persistedGet(editor)` (pass `{ selection: true }` to keep the caret), check
-unknown storage values with `isPersistedDocument(value)` from `platejs`, and
-declare one application-owned migration chain. Convert stored input before
+`valueOf(editor)` and declare one application-owned migration chain. Convert stored input before
 creating or replacing an editor value. Target-version steps run in ascending
 order and the converter returns a complete current envelope.
 
 ```ts title="src/editor.ts" showLineNumbers
-import { ListPlugin, ParagraphPlugin } from "platejs/react";
+import { ListPlugin, ParagraphPlugin } from "platejs";
 import { defineDocumentMigrations, migrateV54 } from "platejs/migrations";
 
 export const EditorKit = [ParagraphPlugin, ListPlugin] as const;
@@ -306,14 +318,13 @@ Keep the conversion out of the component. React runs a component's body on
 every render, while the editor keeps the value it was created with.
 
 ```tsx title="src/document-editor.tsx" showLineNumbers
-import type { Value } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
-export function DocumentEditor({ initialValue }: { initialValue: Value }) {
+export function DocumentEditor({ initialValue }: { initialValue: DocumentJSON }) {
   const editor = useCreateEditor({
     initialValue,
     plugins: EditorKit,
-    schema: EditorSchema,
   });
 
   return <EditorRoot editor={editor} />;
@@ -378,7 +389,8 @@ const liftTitle: DocumentMigration = ({
 Comment anchors saved with a revision address blocks and quotes in that revision's document. Pass them as `anchors` to the call that migrates the document, and save the returned `anchors` alongside `output` (each migration mints permanent element IDs for blocks that lack one, so persist `output.document` and `anchors` together). Here `readCommentAnchors` reads the `CommentAnchors` your storage layer saved with the document:
 
 ```ts
-import { type CommentAnchors, migrateDocument } from 'platejs/migrations';
+import { type CommentAnchors } from 'platejs/comments';
+import { migrateDocument } from 'platejs/migrations';
 
 declare function readCommentAnchors(id: string): Promise<CommentAnchors>;
 
@@ -401,14 +413,14 @@ A step that changes the document carries ranges only through the `mapRanges` it 
 Run `extractLegacyCommentRanges` before loading documents that contain `comment`, `comment_*`, `comment_draft`, or `commentTransient` properties. Its ranges point into the cleaned document, so pass both to one `migrateDocument` call:
 
 ```ts
-import type { Descendant } from 'platejs';
+import type { NodeJSON } from 'platejs';
 import {
   extractLegacyCommentRanges,
   migrateDocument,
 } from 'platejs/migrations';
 
 export function migrateLegacyComments(
-  legacyDocument: readonly Descendant[],
+  legacyDocument: readonly NodeJSON[],
   storedThreads: readonly { id: string }[]
 ) {
   const {
@@ -438,12 +450,12 @@ stale responses, retries, and errors; the editor receives one synchronous
 initial document.
 
 ```tsx
-import type { Value } from 'platejs';
+import type { DocumentJSON } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
 
-function RemoteDocumentEditor({ initialValue }: { initialValue: Value }) {
+function RemoteDocumentEditor({ initialValue }: { initialValue: DocumentJSON }) {
   const editor = useCreateEditor({ initialValue });
 
   return (
@@ -465,7 +477,7 @@ client loader and explicit replacement patterns.
 Include plugins in the `plugins` array:
 
 ```ts
-import { createEditor, HeadingPlugin, ListPlugin } from 'platejs/react';
+import { createEditor, HeadingPlugin, ListPlugin } from 'platejs';
 
 const editor = createEditor({
   plugins: [HeadingPlugin, ListPlugin],
@@ -481,27 +493,26 @@ also needs one exact recursive `Value` across the complete plugin graph.
 Export the runtime inputs from one source file:
 
 ```ts title="src/editor.ts"
-import { HeadingPlugin } from 'platejs/react';
-import { TablePlugin } from 'platejs/table/react';
-import { property, schema as s } from 'platejs';
-import { target } from 'platejs/core';
+import { HeadingPlugin, propertySchema } from 'platejs';
+import { TablePlugin } from 'platejs/table';
 
-export const AppEditorKit = [HeadingPlugin, TablePlugin] as const;
+export const AppEditorKit = [
+  HeadingPlugin,
+  TablePlugin,
+  ...propertySchema(
+    'reviewState',
+    {
+      kind: 'enum',
+      targets: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+      values: ['draft', 'approved'],
+    },
+    'reviewState'
+  ),
+] as const;
 
 export const AppEditorSchema = {
   id: 'app-document',
   version: 1,
-  overrides: [
-    s.override(HeadingPlugin, {
-      element: { type: 'headingOne' },
-    }),
-  ],
-  properties: {
-    reviewState: s.elementProperty(
-      property.enum(['draft', 'approved'] as const),
-      { target: target.element(HeadingPlugin) }
-    ),
-  },
 } as const;
 ```
 
@@ -518,8 +529,8 @@ Installed code reads final identities from schema handles:
 ```ts
 import { pluginElementType } from 'platejs';
 
-pluginElementType(editor, HeadingPlugin); // 'headingOne'
-AppEditorSchema.properties.reviewState; // compiled element property descriptor
+pluginElementType(editor, HeadingPlugin); // 'heading'
+AppEditorSchema.id; // 'app-document'
 ```
 
 Generate and commit the TypeScript and JSON contracts:
@@ -552,13 +563,13 @@ contract (`formatVersion: 2`) carries the compiled schema fingerprint. Neither
 artifact owns runtime plugin composition:
 
 ```tsx title="src/document-editor.tsx"
-import { headingToggle, type Value } from 'platejs';
-import { createEditor, EditorRoot, useCreateEditor } from 'platejs/react';
+import { headingToggle, type DocumentJSON } from 'platejs';
+import { createEditor } from 'platejs';
+import { EditorRoot, useCreateEditor } from 'platejs/react';
 
-export const createDocumentEditor = (initialValue?: Value) =>
+export const createDocumentEditor = (initialValue?: DocumentJSON) =>
   createEditor({
     plugins: AppEditorKit,
-    schema: AppEditorSchema,
     initialValue,
   });
 
@@ -571,11 +582,10 @@ export function insertDocumentContent(editor: DocumentEditorInstance) {
 export function GeneratedDocumentEditor({
   initialValue,
 }: {
-  initialValue: Value;
+  initialValue: DocumentJSON;
 }) {
   const editor = useCreateEditor({
     plugins: AppEditorKit,
-    schema: AppEditorSchema,
     initialValue,
   });
 
@@ -667,11 +677,23 @@ and generated files.
 
 ### Max length
 
-Set the maximum length of the editor:
+Enforce a character limit with an invariant plugin:
 
 ```ts
+import { createEditor, definePlugin, invariantFacet, provide } from 'platejs';
+
+const MaxLengthPlugin = definePlugin({
+  key: 'maxLength',
+  build: () => [
+    provide(invariantFacet, {
+      check: (_start, next) => (next.doc.size() > 100 ? 'max-length' : null),
+      pluginKey: 'maxLength',
+    }),
+  ],
+});
+
 const editor = createEditor({
-  maxLength: 100,
+  plugins: [MaxLengthPlugin],
 });
 ```
 
@@ -698,16 +720,16 @@ payloads. Use them for selection, drag and drop, temporary UI state, and lazy
 path lookup.
 
 ```ts
-import { nodesBlock, nodesPath, nodesRemove } from 'platejs';
+import { blockOf, elementOf, removeNode } from 'platejs';
 
-const entry = nodesBlock(editor);
+const entry = blockOf(editor);
 if (entry) {
-  const nodeKey = editor.key(entry[0]);
-  const path = nodesPath(editor, nodeKey);
+  const nodeKey = entry.key;
+  const block = elementOf(editor, nodeKey);
 
-  if (path) {
+  if (block) {
     editor.update((tx) => {
-      nodesRemove(tx, { at: nodeKey });
+      removeNode(tx, nodeKey);
     });
   }
 }
@@ -724,16 +746,16 @@ No plugin is required, and schemas cannot declare an element property named
 `id`.
 
 ```ts
-import { childrenGet, isElementNode, nodesById } from 'platejs';
+import { valueOf, isElementNode, byId } from 'platejs';
 
-const block = childrenGet(editor)[0];
+const block = valueOf(editor).children[0];
 const entry =
   block && isElementNode(block) && block.id
-    ? nodesById(editor, block.id)
+    ? byId(editor, block.id)
     : null;
 ```
 
-`nodesById(editor, id)`, or `nodesById(tx, id)` inside an update, returns
+`byId(editor, id)`, or `byId(tx, id)` inside an update, returns
 the element's `key`, `node` and `path`, with `root` when the element lives in
 a named root, or `null` when no element holds the ID. A stored ID addresses an
 element; the element's live identity stays its key. Node reads and node
@@ -741,16 +763,19 @@ transforms take an `{ id }` target, such as `nodes.path({ id })` or
 `at: { id }`:
 
 ```ts
-import { nodesById, nodesMove, nodesRemove } from 'platejs';
+import { byId, move, point, removeNode } from 'platejs';
 
-// Look up the element path by stored ID, then move it.
+// Look up the element key by stored ID, then move it.
 editor.update((tx) => {
-  const entry = nodesById(tx, 'intro');
-  if (entry) nodesMove(tx, { at: entry.path, to: [0] });
+  const key = byId(tx, 'intro');
+  if (key) move(tx, key, point(0));
 });
 
 // Remove by stored ID directly in a raw update.
-editor.update((tx) => nodesRemove(tx, { at: { id: 'intro' } }));
+editor.update((tx) => {
+  const key = byId(tx, 'intro');
+  if (key) removeNode(tx, key);
+});
 ```
 
 An `{ id }` target names the element that holds the ID. Text,
@@ -762,7 +787,7 @@ ID, a write changes nothing and a read returns its empty result.
 The route decides which document the ID is looked up in:
 
 - A command, a plugin update method and every one-shot on `editor.update`, such
-  as `nodesWrap`, look it up in the command's document. So do
+  as `wrap`, look it up in the command's document. So do
   the one-shots and plugin update methods of a writable view, in the view's
   root. Over another author's pending suggestions, the ID of a moved element
   reaches the moved copy, and an ID that only a struck original holds changes
@@ -781,9 +806,8 @@ document receive deterministic `fill.<n>` IDs, and an empty or non-string ID is
 refused. Copies, splits, duplicates, and pasted copies receive fresh IDs. No two
 elements store one ID. An insert or update that stores an ID another element
 holds lands with a fresh one, so read the ID back from the landed element. A
-collaboration peer's concurrent edit can change it again the same way. Editor
-readers type every returned element's `id` as `string`, while detached inputs
-(`ElementIn`, `InitialValue`) and element guards (`isElementNode`) keep
+collaboration peer's concurrent edit can change elements. Editor readers type every returned element's `id` as `string`, while
+detached inputs (`DocumentJSON`) and element guards (`isElementNode`) keep
 `id` optional. A suggested Enter stores the new element's ID when it records, so
 [previews and decisions](/docs/authored-changes#configure-a-view) show that ID.
 
@@ -792,7 +816,7 @@ migration boundary:
 
 ```ts
 import { migrateDocument } from 'platejs/migrations';
-import { createEditor } from 'platejs/react';
+import { createEditor } from 'platejs';
 
 export function createFromRawCurrent(rawCurrentDocument: unknown) {
   const current = migrateDocument(rawCurrentDocument, {
@@ -802,8 +826,7 @@ export function createFromRawCurrent(rawCurrentDocument: unknown) {
 
   return createEditor({
     plugins: EditorKit,
-    schema: EditorSchema,
-    initialValue: current,
+    initialValue: current.document,
   });
 }
 ```
@@ -822,22 +845,21 @@ application's own generated element metadata with `unique: true` when two equal
 values would mean one copied identity:
 
 ```ts
-import { definePlugin, property, schema, schemaContribution } from "platejs";
-import { target } from 'platejs/core';
+import { definePlugin, schemaContribution } from 'platejs';
 
-const AnchorPlugin = definePlugin({ key: "anchor", build() { return [schemaContribution({
-    properties: {
-      anchorId: schema.elementProperty(
-        property.string({ generate: () => crypto.randomUUID() }),
-        {
-          role: "metadata",
-          target: target.group("element"),
-          typeChange: "preserve-if-allowed",
-          unique: true,
-        }
-      ),
-    },
-  }, "anchor")]; } });
+const AnchorPlugin = definePlugin({
+  key: 'anchor',
+  build: () => [
+    schemaContribution(
+      {
+        properties: {
+          anchorId: { kind: 'string' },
+        },
+      },
+      'anchor'
+    ),
+  ],
+});
 ```
 
 A generated element property that declares no `split` rule drops its value on
@@ -863,22 +885,17 @@ migration step. Compiled schema contracts carry `storageRevision: 4` (hashing
 written-default storage, reserved element `id` spare blocks, and `contentRoots`
 structure), which changes the fingerprint the same way.
 
-Find the element that holds a unique value with
-`uniqueHolder(editor, property, value)`, or `uniqueHolder` inside an
-update. It reads the unique index instead of scanning, in every root, and
-returns the holder's `key`, `path` and `root`, or `null` when no element holds
-the value. Inside an update it also finds an element that took the value
-earlier in that update. `holder("id", value)` throws: find an element by its ID
-with `nodes.byId(id)`.
+Find an element by its stored `id` with `byId(editor, id)` (or `byId(tx, id)`
+inside an update).
 
 ```ts
-import { type Editor, nodesRemove, uniqueHolder } from 'platejs';
+import { byId, removeNode, type Editor } from 'platejs';
 
 export function removeAnchor(editor: Editor, anchorId: string) {
-  const holder = uniqueHolder(editor, 'anchorId', anchorId);
+  const key = byId(editor, anchorId);
 
-  if (holder) {
-    editor.update((tx) => nodesRemove(tx, { at: holder.key }));
+  if (key) {
+    editor.update((tx) => removeNode(tx, key));
   }
 }
 ```
@@ -895,7 +912,8 @@ configured plugin replaces the default one.
 #### Configuration
 
 ```ts
-import { createEditor, NavigationFeedbackPlugin } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { NavigationFeedbackPlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [
@@ -912,7 +930,8 @@ const editor = createEditor({
 #### Disabling navigation feedback
 
 ```ts
-import { createEditor, NavigationFeedbackPlugin } from 'platejs/react';
+import { createEditor } from 'platejs';
+import { NavigationFeedbackPlugin } from 'platejs/react';
 
 const editor = createEditor({
   plugins: [NavigationFeedbackPlugin.configure({ enabled: false })],
@@ -921,20 +940,13 @@ const editor = createEditor({
 
 ### Normalization
 
-Run schema repair after creation when existing content may not match the current schema:
+`createEditor` validates and normalizes `initialValue` against the compiled schema on creation:
 
 ```ts
-import { type Value, valueRepair } from 'platejs';
-import { createEditor } from 'platejs/react';
+import { createEditor, type DocumentJSON } from 'platejs';
 
-export function createRepairedEditor(initialValue: Value) {
-  const editor = createEditor({ initialValue });
-
-  editor.update((tx) => {
-    valueRepair(tx);
-  });
-
-  return editor;
+export function createNormalizedEditor(initialValue: DocumentJSON) {
+  return createEditor({ initialValue });
 }
 ```
 
@@ -945,8 +957,13 @@ Repair may take a few dozen milliseconds for large documents, such as the playgr
 Set where the caret starts:
 
 ```ts
+import { createEditor, point } from 'platejs';
+
 const editor = createEditor({
-  initialSelection: 'end', // or 'start', a selection, or null for no caret
+  initialSelection: {
+    kind: 'text',
+    range: { anchor: point(0), focus: point(0) },
+  }, // or null for no caret
 });
 ```
 
@@ -960,10 +977,12 @@ Bind each component to its owning plugin descriptor:
 ```tsx
 import {
   createEditor,
-  EditorElement,
-  type EditorElementProps,
   HeadingPlugin,
   ParagraphPlugin,
+} from 'platejs';
+import {
+  EditorElement,
+  type EditorElementProps,
 } from 'platejs/react';
 
 function CustomParagraphComponent(props: EditorElementProps) {
@@ -987,7 +1006,7 @@ const editor = createEditor({
 When your app imports the target, configure that descriptor directly:
 
 ```ts
-import { createEditor, LinkPlugin } from 'platejs/react';
+import { createEditor, LinkPlugin } from 'platejs';
 
 const AppLinkPlugin = LinkPlugin.configure({
   initialState: {
@@ -1029,9 +1048,11 @@ share a name.
 ```tsx
 import {
   createEditor,
+  ParagraphPlugin,
+} from 'platejs';
+import {
   EditorElement,
   type EditorElementProps,
-  ParagraphPlugin,
 } from 'platejs/react';
 
 function AppParagraphElement(props: EditorElementProps) {
@@ -1057,8 +1078,8 @@ editor's type, because the document changes with the first edit.
 ### Plugins type
 
 ```ts
-import { createEditor, LinkPlugin } from 'platejs/react';
-import { TablePlugin } from 'platejs/table/react';
+import { createEditor, LinkPlugin } from 'platejs';
+import { TablePlugin } from 'platejs/table';
 import { tableInsertRow } from 'platejs/table';
 
 const AppKit = [TablePlugin, LinkPlugin] as const;
@@ -1079,8 +1100,8 @@ editor type with `typeof editor`, or with the `ReturnType` of a factory when
 another module needs it.
 
 ```ts
-import { createEditor, LinkPlugin } from "platejs/react";
-import { TablePlugin } from "platejs/table/react";
+import { createEditor, LinkPlugin } from "platejs";
+import { TablePlugin } from "platejs/table";
 
 const AppKit = [TablePlugin, LinkPlugin] as const;
 
@@ -1100,10 +1121,12 @@ export type MyEditor = typeof editor;
 Read a node by its plugin to get its exact type:
 
 ```ts
-import { nodesGet } from 'platejs';
-import { TablePlugin } from 'platejs/table/react';
+import { allBlocks, pluginElementType } from 'platejs';
+import { TablePlugin } from 'platejs/table';
 
-const table = nodesGet(editor, [0], { type: TablePlugin })?.[0];
+const table = allBlocks(editor).find(
+  (block) => block.node.type === pluginElementType(editor, TablePlugin)
+)?.node;
 ```
 
 A helper that takes this editor uses `MyEditor`. A helper that needs only core
@@ -1118,7 +1141,7 @@ through standalone helpers without repeating its plugin tuple:
 ```ts
 import { hasPlugin, pluginElementType, pluginOptions } from "platejs";
 import { useEditor } from "platejs/react";
-import { TablePlugin } from "platejs/table/react";
+import { TablePlugin } from "platejs/table";
 
 const editor = useEditor();
 const installed = hasPlugin(editor, TablePlugin);

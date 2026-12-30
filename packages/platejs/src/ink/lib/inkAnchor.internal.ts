@@ -1,8 +1,8 @@
 import {
   captureTextQuoteAnchor as coreCaptureTextQuoteAnchor,
   type Editor,
-  type Range as EditorRange,
   relocateTextQuoteAnchor as coreRelocateTextQuoteAnchor,
+  type Span,
   type TextQuoteAnchor,
 } from '../../core';
 import type { InkCopy, InkLine, InkMark, InkMarkBlock } from '../types';
@@ -44,7 +44,7 @@ export const isRelativeAnchorOffset = (
 
 export const captureTextQuoteAnchor = (
   editor: Editor,
-  range: EditorRange
+  range: Span
 ): TextQuoteAnchor | null => coreCaptureTextQuoteAnchor(editor, range);
 
 export const relocateTextQuoteAnchor = (
@@ -52,22 +52,24 @@ export const relocateTextQuoteAnchor = (
   anchor: TextQuoteAnchor | TextQuoteSelector,
   options?: Readonly<{ maxErrorRatio?: number; root?: string }>
 ):
-  | Readonly<{ range: EditorRange; status: 'exact' | 'fuzzy' }>
+  | Readonly<{ range: Span; status: 'exact' | 'fuzzy' }>
   | Readonly<{ range?: undefined; status: 'orphaned' }> => {
-  const normalized: TextQuoteAnchor =
-    'quote' in anchor && typeof anchor.quote === 'object' && anchor.quote
-      ? anchor
-      : {
-          exact: anchor.exact ?? '',
-          quote: {
-            exact: anchor.exact ?? '',
-            ...(anchor.prefix !== undefined ? { prefix: anchor.prefix } : {}),
-            ...(anchor.suffix !== undefined ? { suffix: anchor.suffix } : {}),
-          },
-          ...(anchor.prefix !== undefined ? { prefix: anchor.prefix } : {}),
-          ...(anchor.suffix !== undefined ? { suffix: anchor.suffix } : {}),
-        };
-  const res = coreRelocateTextQuoteAnchor(editor, normalized, options);
+  const root = options?.root ?? ('root' in anchor ? anchor.root : undefined);
+  const hint = 'hint' in anchor ? anchor.hint : undefined;
+  const normalized: TextQuoteAnchor = {
+    exact: anchor.exact ?? '',
+    prefix: anchor.prefix ?? '',
+    suffix: anchor.suffix ?? '',
+    ...(hint !== undefined ? { hint } : {}),
+    ...(root !== undefined ? { root } : {}),
+  };
+  const res = coreRelocateTextQuoteAnchor(
+    editor,
+    normalized,
+    options?.maxErrorRatio !== undefined
+      ? { maxErrorRatio: options.maxErrorRatio }
+      : undefined
+  );
 
   if ((res.status === 'exact' || res.status === 'fuzzy') && res.range) {
     return { range: res.range, status: res.status };

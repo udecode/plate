@@ -1,14 +1,8 @@
 import type React from 'react';
 import type { ReactNode, RefObject } from 'react';
 
-import type { Editor } from '../../../core';
-import { blockAt, blockCount, nodeKey, selectionSet } from '../../../core';
-import {
-  getToroidalPlacerHost,
-  subscribeToroidalPlacerHost,
-  type ToroidalPlacerHost,
-} from '../../../dom/fragments';
-import { readDOMSelectionRange } from '../../../dom/selection-writes';
+import { blockOf, type Editor, hasEdits, rangeOf, select } from '../../../core';
+import { mountedOf } from '../../../dom';
 import type {
   PageFlowSource,
   PageInsertionBudget,
@@ -23,6 +17,7 @@ import {
 } from '../../../pagination/flow-source';
 import type { PagedFlowIndex } from '../../../pagination/footnote-host';
 import { totalPagesHeight } from '../../../pagination/layout-adapter';
+import { topLevelBlocks } from '../../../pagination/page-break';
 import {
   createSharedPaginationResizeHandle,
   findOwnedTable,
@@ -31,6 +26,7 @@ import {
   isVirtualSpacerElement,
   readBreakMarginSignature,
   readPaginationScrollMetrics,
+  readSelectionRangeSafe,
   resolveZoom,
   resolveZoomFromRect,
 } from './dom-helpers';
@@ -41,8 +37,8 @@ import {
   runUnifiedLayoutPass,
   trySparseIncrementalLayoutPass,
   tryWarmSingleBlockFastPath,
-  tryWarmVirtualizedBlockFastPath,
 } from './layout-passes';
+import type { BlockPlacer } from './placer';
 import { createResidualCorrector } from './residual-corrector';
 import {
   createIdleSettlementController,
@@ -69,6 +65,36 @@ import {
   type PaginationRenderFootnotesProps,
   type ScrollWindowMetrics,
 } from './types';
+
+export interface ToroidalPlacerHost {
+  readonly consumeChangedIndices?: () => readonly number[];
+  readonly getBlockMargins?: (
+    index: number
+  ) => Readonly<{ marginBottom: number; marginTop: number }> | undefined;
+  readonly getMountedSlot: (index: number) => HTMLElement | undefined;
+  readonly getMountedSlots: () => Iterable<readonly [number, HTMLElement]>;
+  readonly getNaturalHeight: (index: number) => number;
+  readonly getScrollContainer?: () => HTMLElement | null;
+  readonly hasUnmeasuredBlocks: () => boolean;
+  readonly isBlockMeasured: (index: number) => boolean;
+  readonly isPrinting?: () => boolean;
+  readonly measureNextBatch: (budgetMs: number) => boolean;
+  readonly setBreakHeightResolver?: (
+    fn: ((key: string) => number) | null
+  ) => void;
+  readonly setPlacer: (
+    placer: BlockPlacer | null,
+    opts?: Readonly<{ preserveAnchor?: boolean }>
+  ) => void;
+  readonly subscribeSlotsChanged?: (
+    listener: (
+      change: Readonly<{
+        mounted: ReadonlyArray<readonly [number, HTMLElement]>;
+        unmounted: readonly number[];
+      }>
+    ) => void
+  ) => () => void;
+}
 
 export interface AttachPaginationControllerParams {
   readonly blockMarginsRef: RefObject<Map<string, BlockMargins>>;
@@ -232,9 +258,7 @@ export function attachPaginationController(
   const gapSheet = createInstanceGapSheet(styleRoot, doc);
   const rowGapManager = createTableRowGapManager(editable);
   const headerMirrorManager = createTableHeaderMirrorManager(editor, editable);
-  let scroller: HTMLElement | null =
-    getToroidalPlacerHost(editable)?.getScrollContainer?.() ??
-    findPaginationScrollContainer(editable);
+  let scroller: HTMLElement | null = findPaginationScrollContainer(editable);
   const probedLinesRef: RefObject<Map<string, CachedProbedBlock>> = {
     current: new Map(),
   };
@@ -245,17 +269,17 @@ export function attachPaginationController(
   let docVersion = 0;
   let composingBlockKey: string | null = null;
 
+  const activeRootOf = () => (editor ? mountedOf(editor)?.root : undefined);
   const resolveKeyAt = (index: number) => {
     if (!editor) return undefined;
-    const r = editor.state.root ?? 'main';
-    return nodeKey(editor, [index], r === 'main' ? undefined : r) ?? undefined;
+    return topLevelBlocks(editor, activeRootOf())[index]?.key;
   };
 
   const fragmentPort = createFragmentPort({
+    editor,
     getBlock: (index) => {
       if (!editor) return null;
-      const r = editor.state.root ?? 'main';
-      return blockAt(editor, index, r === 'main' ? undefined : r) ?? null;
+      return topLevelBlocks(editor, activeRootOf())[index]?.node ?? null;
     },
     getBlockElement: (key) =>
       editable.querySelector<HTMLElement>(
@@ -265,7 +289,7 @@ export function attachPaginationController(
     isBlockComposing: (key) =>
       composingBlockKey !== null && String(key) === composingBlockKey,
     resolveBlockKeyByIndex: resolveKeyAt,
-    root: editor?.state.root ?? 'main',
+    root: activeRootOf() ?? 'main',
   });
 
   const applyRootMetrics = (totalHeight: number) => {
@@ -409,18 +433,8 @@ export function attachPaginationController(
       if (!disposed) runLayoutPass('full', [], true);
     },
     getSnapshot: () => getHostLayoutSnapshot(editable),
-    hasUnmeasuredBlocks: () =>
-      getToroidalPlacerHost(editable)?.hasUnmeasuredBlocks() ?? false,
-    measureNextBatch: (budget) => {
-      const host = getToroidalPlacerHost(editable);
-      if (!host) return false;
-      const more = host.measureNextBatch(budget);
-      const changed = host.consumeChangedIndices?.() ?? [];
-      if (!disposed && changed.length > 0) {
-        schedulePass('incremental', changed, true);
-      }
-      return more;
-    },
+    hasUnmeasuredBlocks: () => false,
+    measureNextBatch: () => false,
     onSettledChange: () => {
       if (!disposed) schedulePass('full', [], true);
     },
@@ -488,36 +502,23 @@ export function attachPaginationController(
     const prev = sliceStateRef.current;
     const activeFlow = resolveFlowSource(flowPropRef.current, editor);
     flowSnapshotRef.current = activeFlow;
-    const toroidalHost = editor ? getToroidalPlacerHost(editable) : null;
-    const isVirtualized = Boolean(
-      toroidalHost && !toroidalHost.isPrinting?.() && editor
-    );
 
     if (
       mode === 'incremental' &&
       prev &&
       !hasInlineFlowInsertions(activeFlow) &&
       ((!bypassWarmFastPath &&
-        (isVirtualized
-          ? tryWarmVirtualizedBlockFastPath(
-              editable,
-              editor,
-              fragmentPort,
-              dirtyIndices,
-              prev,
-              zoom
-            )
-          : tryWarmSingleBlockFastPath(
-              editable,
-              editableRect,
-              metrics,
-              breakMarginSigRef.current,
-              fragmentPort,
-              hasChromeChildrenRef.current,
-              dirtyIndices,
-              prev,
-              zoom
-            ))) ||
+        tryWarmSingleBlockFastPath(
+          editable,
+          editableRect,
+          metrics,
+          breakMarginSigRef.current,
+          fragmentPort,
+          hasChromeChildrenRef.current,
+          dirtyIndices,
+          prev,
+          zoom
+        )) ||
         trySparseIncrementalLayoutPass(
           passCtx,
           editableRect,
@@ -628,75 +629,12 @@ export function attachPaginationController(
   updateScrollWindow();
   win?.addEventListener('resize', onWindowResize, { passive: true });
 
-  let unsubSlotsChanged: (() => void) | null = null;
-  const bindToroidalHost = (host: ToroidalPlacerHost | null) => {
-    unsubSlotsChanged?.();
-    unsubSlotsChanged = null;
-    if (!host) {
-      rebindScrollTarget(findPaginationScrollContainer(editable));
-      return;
-    }
-    rebindScrollTarget(
-      host.getScrollContainer?.() ?? findPaginationScrollContainer(editable)
-    );
-    unsubSlotsChanged =
-      host.subscribeSlotsChanged?.((change) => {
-        if (disposed) return;
-        const state = sliceStateRef.current;
-        if (!state) {
-          if (change.mounted.length > 0) {
-            schedulePass(
-              'incremental',
-              change.mounted.map(([idx]) => idx),
-              true
-            );
-          }
-          return;
-        }
-        for (const idx of change.unmounted) {
-          const k = state.keys[idx];
-          if (k !== undefined) fragmentPort.releaseBlock(k);
-        }
-        const needsWork: number[] = [];
-        const placements = state.solverResult?.placements;
-        for (const [idx, el] of change.mounted) {
-          const k = state.keys[idx];
-          const reprojected =
-            k !== undefined ? fragmentPort.reprojectSlot(k, el) : false;
-          const pl = placements?.[idx];
-          const hasUnsolvedSplit = Boolean(
-            pl &&
-            pl.lineBreaks.length > 0 &&
-            (!reprojected || pl.lineBreaks.some((lb) => lb.synthetic))
-          );
-          if (
-            !host.isBlockMeasured(idx) ||
-            hasUnsolvedSplit ||
-            (k !== undefined && tableMetaByKeyRef.current.has(k)) ||
-            findOwnedTable(el) !== null
-          ) {
-            needsWork.push(idx);
-          }
-        }
-        if (needsWork.length > 0) {
-          schedulePass('incremental', needsWork, true);
-        }
-      }) ?? null;
-  };
-  bindToroidalHost(getToroidalPlacerHost(editable));
-  const unsubToroidalHost = subscribeToroidalPlacerHost(editable, (host) => {
-    if (disposed) return;
-    bindToroidalHost(host);
-    schedulePass('full');
-    if (host) settlement.schedule();
-  });
-
   if (editable.children.length > 200) schedulePass('full');
   else runLayoutPass('full');
 
-  const viewRoot = editor?.state.root ?? 'main';
+  const viewRoot = activeRootOf();
   let lastCommitBlockCount = editor
-    ? blockCount(editor, viewRoot)
+    ? topLevelBlocks(editor, viewRoot).length
     : editable.children.length;
 
   const runSyncPrePaint = (
@@ -726,43 +664,44 @@ export function attachPaginationController(
     ) {
       return;
     }
-    const sel = editor.state.selection;
-    if (!sel || sel.kind !== 'text') return;
-    const range = readDOMSelectionRange(win?.getSelection() ?? null, 0);
+    const selRange = rangeOf(editor.state.selection);
+    if (!selRange) return;
+    const range = readSelectionRangeSafe(win?.getSelection() ?? null);
     if (!range) return;
     const crossed = fragmentPort.crossVertical({
       editable,
       forward: e.key === 'ArrowDown',
       goalX: range.getBoundingClientRect().left,
-      point: sel.focus,
-      root: editor.state.root ?? 'main',
+      point: selRange.focus,
+      root: activeRootOf() ?? 'main',
     });
     if (crossed) {
       // native-override: arrow vertical crossing over CSS exclusion gap routes caret cleanly to adjacent page line
       e.preventDefault();
-      editor.tx((tx) =>
-        selectionSet(tx, {
-          anchor: e.shiftKey ? sel.anchor : crossed,
-          focus: crossed,
-          kind: 'text',
-        })
+      editor.update(
+        (tx) =>
+          select(
+            tx,
+            e.shiftKey ? { anchor: selRange.anchor, focus: crossed } : crossed
+          ),
+        { save: false }
       );
     }
   };
 
   const onCompStart = () => {
     settlement.notifyUserInput();
-    const sel = editor?.state.selection;
-    const idx = sel?.kind === 'text' ? sel.focus.path[0] : undefined;
-    const k = typeof idx === 'number' ? resolveKeyAt(idx) : undefined;
-    composingBlockKey = k !== undefined ? String(k) : null;
+    const selRange = editor ? rangeOf(editor.state.selection) : null;
+    const blk = editor && selRange ? blockOf(editor, selRange.focus) : null;
+    composingBlockKey = blk ? String(blk.key) : null;
   };
   const onCompEnd = () => {
     composingBlockKey = null;
     if (disposed || !editable.isConnected) return;
     const deferred = fragmentPort.consumeDeferredKeys();
-    const sel = editor?.state.selection;
-    const idx = sel?.kind === 'text' ? sel.focus.path[0] : undefined;
+    const selRange = editor ? rangeOf(editor.state.selection) : null;
+    const blk = editor && selRange ? blockOf(editor, selRange.focus) : null;
+    const idx = blk ? indexByKeyRef.current.get(String(blk.key)) : undefined;
     const dirty =
       deferred.length > 0
         ? Array.from(
@@ -784,8 +723,6 @@ export function attachPaginationController(
   };
   const onUserInput = () => settlement.notifyUserInput();
   const onBeforePrint = () => {
-    const host = getToroidalPlacerHost(editable);
-    if (host?.hasUnmeasuredBlocks()) host.measureNextBatch(500);
     if (!disposed) runLayoutPass('full');
   };
 
@@ -796,21 +733,19 @@ export function attachPaginationController(
   win?.addEventListener('beforeprint', onBeforePrint);
 
   const unsubscribeCommit = editor?.subscribe((commit) => {
-    if (disposed || !commit.docChanged) return;
+    if (disposed || !hasEdits(commit)) return;
     docVersion += 1;
     fragmentPort.mapCommit(commit);
     settlement.notifyUserInput();
-    const activeRoot = editor.state.root ?? 'main';
-    const nextCount = blockCount(editor, activeRoot);
+    const activeRoot = activeRootOf();
+    const nextCount = topLevelBlocks(editor, activeRoot).length;
     const lengthChanged = nextCount !== lastCommitBlockCount;
     lastCommitBlockCount = nextCount;
 
-    const activeHost = getToroidalPlacerHost(editable);
-    const useSync =
-      editable.isConnected && !(activeHost && !activeHost.isPrinting?.());
+    const useSync = editable.isConnected;
     const dirty = lengthChanged
       ? null
-      : extractDirtyTopLevelIndicesFromCommit(commit, activeRoot);
+      : extractDirtyTopLevelIndicesFromCommit(commit, activeRoot ?? 'main');
     const touchesAsyncWidget =
       lengthChanged ||
       !dirty ||
@@ -845,9 +780,6 @@ export function attachPaginationController(
     unregisterSettlement();
     settlement.dispose();
     fragmentPort.destroy();
-    const host = getToroidalPlacerHost(editable);
-    host?.setBreakHeightResolver?.(null);
-    host?.setPlacer(null);
     sliceStateRef.current = null;
     probedLinesRef.current.clear();
     tableMetaByKeyRef.current.clear();
@@ -867,8 +799,6 @@ export function attachPaginationController(
     gapSheet.detach();
     rowGapManager.dispose();
     headerMirrorManager.clearAll();
-    unsubSlotsChanged?.();
-    unsubToroidalHost();
     releaseBaseSheet?.();
   };
 }

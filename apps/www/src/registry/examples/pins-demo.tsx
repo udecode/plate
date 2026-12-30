@@ -1,7 +1,7 @@
 'use client';
 
 import { BookOpenIcon, PanelRightIcon, PencilIcon } from 'lucide-react';
-import { resolveWindow } from 'platejs';
+import { resolveWindow } from 'platejs/dom';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';
 import * as React from 'react';
 

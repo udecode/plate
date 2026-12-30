@@ -9,12 +9,12 @@ import {
   xmlAttr,
   xmlCreateElement,
   xmlDocument,
+  type XmlDocument,
+  type XmlElement,
   xmlElements,
   xmlGetAttribute,
   XMLNS_NAMESPACE,
   xmlSetAttribute,
-  type XmlDocument,
-  type XmlElement,
 } from './xmlTree';
 
 export type DocxRelationship = Readonly<{
@@ -353,65 +353,6 @@ const safeReadRels = (
   }
 };
 
-export const resolveDocxPackageParts = (
-  entries: ReadonlyMap<string, Uint8Array>,
-  preferredMainPart?: string
-) => {
-  const first = (
-    rels: readonly DocxRelationship[],
-    name: string,
-    fallback: string
-  ) => {
-    const target = rels.find(
-      (r) => r.targetPart && matchesType(r.type, name)
-    )?.targetPart;
-    return (
-      (target ? findEntryKey(entries, target) : undefined) ??
-      findEntryKey(entries, fallback)
-    );
-  };
-  const mainDocumentPart =
-    (preferredMainPart
-      ? findEntryKey(entries, preferredMainPart)
-      : undefined) ??
-    first(safeReadRels(entries, ''), 'officeDocument', 'word/document.xml') ??
-    'word/document.xml';
-  const rels = safeReadRels(entries, mainDocumentPart);
-  const all = (name: string) => {
-    const parts = new Set<string>();
-    for (const rel of rels) {
-      if (!rel.targetPart || !matchesType(rel.type, name)) continue;
-      const key = findEntryKey(entries, rel.targetPart);
-      if (key) parts.add(key);
-    }
-    return parts;
-  };
-  const headers = all('header');
-  const footers = all('footer');
-  for (const path of entries.keys()) {
-    const lower = path.toLowerCase();
-    if (lower.includes('/_rels/')) continue;
-    if (lower.startsWith('word/header')) headers.add(path);
-    else if (lower.startsWith('word/footer')) footers.add(path);
-  }
-  const part = (name: string) => first(rels, name, `word/${name}.xml`);
-  return Object.freeze({
-    commentsExtendedPart: part('commentsExtended'),
-    commentsExtensiblePart: part('commentsExtensible'),
-    commentsIdsPart: part('commentsIds'),
-    commentsPart: part('comments'),
-    customXmlParts: Object.freeze([...all('customXml')]),
-    endnotesPart: part('endnotes'),
-    footerParts: Object.freeze([...footers]),
-    footnotesPart: part('footnotes'),
-    headerParts: Object.freeze([...headers]),
-    mainDocumentPart,
-    numberingPart: part('numbering'),
-    peoplePart: part('people'),
-    stylesPart: part('styles'),
-  });
-};
-
 export type PartImageRelationship = Readonly<{
   external: boolean;
   targetPart?: string;
@@ -438,10 +379,6 @@ export const storyRelationships = (
   }
   return { hyperlinks, images };
 };
-export const readPartHyperlinks = (
-  entries: ReadonlyMap<string, Uint8Array>,
-  part: string
-) => storyRelationships(entries, part).hyperlinks;
 
 type RelEntry = Readonly<{
   id: string;

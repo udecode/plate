@@ -1,12 +1,18 @@
-import { hasSameLeafMarks, isSafeObjectKey } from '../core/clone';
-import { hasAsciiControl } from '../core/render-values';
-import type { Descendant, ElementNode, TextNode } from '../core/types';
+import type { ElementNode, TextNode } from '../core/types';
 import {
   decideInterchangeUrl,
   isScriptCapableUrl,
   isScriptUrl,
   type InterchangeUrlRole,
 } from '../interchange/url-policy';
+import {
+  type Descendant,
+  hasAsciiControl,
+  hasSameLeafMarks,
+  isSafeObjectKey,
+  isSchemaVoid,
+  schemaHasElementProp,
+} from './detached.internal';
 import * as C from './import-core.internal';
 import type { Fields, ImportState } from './import-types.internal';
 
@@ -34,7 +40,7 @@ const URL_KEY_RE = /^(?:href|poster|sourceUrl|src|url)$/u;
 const acceptsAlign = (s: ImportState, elType: string): boolean => {
   const schema = s.options?.schema;
   return schema && schema.nodes.size > 0
-    ? Boolean(schema.property(elType, 'textAlign'))
+    ? schemaHasElementProp(schema, elType, 'textAlign')
     : DEFAULT_ALIGN_RE.test(elType);
 };
 
@@ -272,8 +278,9 @@ export const normalizeInlineChildren = (
           out.push({ ...child, children: normalizeInlineChildren(s, kids) });
         } else {
           const isVoid =
-            Boolean(s.options?.schema?.isVoid(child.type)) ||
-            VOID_ELEMENT_RE.test(child.type);
+            Boolean(
+              s.options?.schema && isSchemaVoid(s.options.schema, child.type)
+            ) || VOID_ELEMENT_RE.test(child.type);
           const nextEl: ElementNode = {
             ...child,
             children: isVoid

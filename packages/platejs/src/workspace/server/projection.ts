@@ -1,11 +1,11 @@
+import type { DocumentJSON } from '../../core';
+import type { DocId, DocSummary } from '../types';
 import {
-  type DocumentValue,
   cloneValue,
   getPlainText,
+  isPlainRecord,
   isSafeObjectKey,
-} from '../../core';
-import { isPlainRecord } from '../../core/step-validate';
-import type { DocId, DocSummary } from '../types';
+} from '../value-utils.internal';
 import {
   type WorkspaceGrant,
   hasGrantLens,
@@ -20,7 +20,7 @@ export type WorkspaceProjection =
   CreateWorkspaceSyncServerOptions['projection'];
 
 export function resolveDocProjection(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   docId: DocId,
   projection?: WorkspaceProjection
 ): Partial<DocSummary> | undefined {
@@ -93,7 +93,7 @@ function readStringList(
 }
 
 function projectDocSummaryFields(
-  doc: DocumentValue,
+  doc: DocumentJSON,
   docId: DocId,
   projection?: WorkspaceProjection
 ): {
@@ -159,10 +159,10 @@ function projectDocSummaryFields(
 function redactSummaryWithLens(
   docId: DocId,
   rawSummary: DocSummary,
-  doc: DocumentValue | undefined,
+  doc: DocumentJSON | undefined,
   grant: WorkspaceGrant,
   projection?: WorkspaceProjection
-): { readonly document?: DocumentValue; readonly summary: DocSummary } | null {
+): { readonly document?: DocumentJSON; readonly summary: DocSummary } | null {
   const passThrough = () => ({
     ...(doc ? { document: cloneValue(doc) } : {}),
     summary: { ...cloneValue(rawSummary), docId, id: docId },
@@ -217,10 +217,10 @@ function redactSummaryWithLens(
 export function authorizeAndRedactForGrant(
   docId: DocId,
   rawSummary: DocSummary,
-  doc: DocumentValue | undefined,
+  doc: DocumentJSON | undefined,
   grant: WorkspaceGrant,
   projection?: WorkspaceProjection
-): { readonly document?: DocumentValue; readonly summary: DocSummary } | null {
+): { readonly document?: DocumentJSON; readonly summary: DocSummary } | null {
   const readCheck = projectSummaryForGrant(
     { ...grant, projectSummary: undefined },
     rawSummary

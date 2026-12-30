@@ -1,10 +1,8 @@
-import type {
-  Descendant,
-  EditorDocumentRecords,
-  Plugin,
-  RootKey,
-  SchemaIdentityConfig,
-} from '../core';
+import type { DocumentJSON, NodeJSON as Descendant, Plugin } from '../core';
+
+type EditorDocumentRecords = DocumentJSON['records'];
+type RootKey = string;
+type SchemaIdentityConfig = Readonly<Record<string, unknown>>;
 
 /** Recursive plugin reference list accepted by detached Markdown helpers. */
 export type MarkdownPluginReference =

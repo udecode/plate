@@ -2,12 +2,12 @@
 
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import {
+  deleteRange,
+  ends,
   mentionInsert,
-  type Range,
-  rangeEnd,
-  rangeStart,
-  selectionSet,
-  textDelete,
+  select,
+  span,
+  type Span,
 } from 'platejs';
 import type { PromptEditorItem } from 'platejs/ai/prompt';
 import { type ComboboxCompletion, useEditor } from 'platejs/react';
@@ -59,7 +59,7 @@ export function PromptEditorOptions({
   const match = useInlineComboboxMatch();
   const hasMatch = Boolean(match);
   const anchorKey = match
-    ? `${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`
+    ? `${ends(match.range).root ?? ''}:${match.range.anchor.pos}`
     : '';
   const activeSourceId =
     drillState && drillState.anchorKey === anchorKey
@@ -87,17 +87,18 @@ export function PromptEditorOptions({
   const clearPostTriggerQuery = React.useCallback(() => {
     if (!match || !match.query) return;
 
-    const triggerStart = rangeStart(match.range);
-    const queryStart = {
-      offset: triggerStart.offset + match.trigger.length,
-      path: triggerStart.path,
-    };
-    const queryEnd = rangeEnd(match.range);
+    const { root } = ends(match.range);
+    const startPos = Math.min(match.range.anchor.pos, match.range.focus.pos);
+    const endPos = Math.max(match.range.anchor.pos, match.range.focus.pos);
+    const queryStartPos = startPos + match.trigger.length;
 
-    editor.update({ history: 'skip' }, (tx) => {
-      textDelete(tx, { at: { anchor: queryStart, focus: queryEnd } });
-      selectionSet(tx, queryStart);
-    });
+    editor.update(
+      (tx) => {
+        deleteRange(tx, span(queryStartPos, endPos, root));
+        select(tx, span(queryStartPos, queryStartPos, root));
+      },
+      { save: false }
+    );
   }, [editor, match]);
 
   React.useLayoutEffect(() => {
@@ -342,7 +343,7 @@ export function PromptCommandOptions({
   createCommandSelect: (command: PromptCommand) => ComboboxCompletion;
   onOpenParameterized: (
     command: PromptCommand,
-    matchRange: Range,
+    matchRange: Span,
     inlineArg: string
   ) => void;
 }) {

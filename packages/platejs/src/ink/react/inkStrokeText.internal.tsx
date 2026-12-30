@@ -1,64 +1,39 @@
-import * as React from 'react';
-
 import {
-  type Descendant,
+  type DecorationEntry,
   type Editor,
-  getEditableElement,
-  indexGet,
+  ends,
+  hasEdits,
   isElementNode,
   isTextNode,
-  nodeKey,
-  type NodeKey,
-  nodesById,
-  nodesGet,
-  nodesPath,
-  type Path,
+  type NodeJSON,
+  point,
+  rangeOf,
+  selectionOf,
+  span,
+  type TextNode,
+} from '../../core';
+import { getEditableElement } from '../../dom';
+import {
+  findBlockById,
+  type InkPath,
   pathCompare,
   pathEquals,
   pathIsDescendant,
-  type Point,
-  type Range,
-  rangeEdges,
-  schemaGet,
-  selectionGet,
-  selectionSet,
-  type TextNode,
-} from '../../core';
-import { registerDecorationCleanup } from '../../dom/decorations';
+  schemaIsInline,
+  schemaIsVoid,
+} from '../lib/inkRecords.internal';
 import {
   type InkStrokeTextBinding,
-  inkStrokeTextBindingIndex,
-  inkStrokeTextBindingsIndex,
+  readStrokeTextBindings,
   sameStrokeTextBinding,
 } from '../lib/inkStrokeText.internal';
 import { subscribeInkViewState } from './inkLayerHost.internal';
 import {
-  bindInkStrokeView,
-  clamp01,
-  currentStrokeTimeMs,
   getStrokeRuntime,
   isViewBlurred,
-  paintInkStrokePlayback,
-  readInkStrokePayload,
   setViewBlurred,
   subscribeStrokeRuntime,
-  unbindInkStrokeView,
 } from './inkStrokePlayback.internal';
-
-type NodeEntry<T extends Descendant = Descendant> = readonly [T, Path];
-
-type InlineReplaceDecoration<TContent = unknown> = Readonly<{
-  anchor?: Point;
-  attributes?: Readonly<Record<string, unknown>>;
-  content?: TContent;
-  focus?: Point;
-  key?: string;
-  kind?: string;
-  range?: Range;
-  render?: () => TContent;
-  value?: unknown;
-  [key: string]: unknown;
-}>;
 
 export type {
   InkStrokeBlobStore,
@@ -78,26 +53,25 @@ export {
   storeInkStrokePayload,
 } from './inkStrokePlayback.internal';
 
-const EMPTY_DECORATIONS: ReadonlyArray<
-  InlineReplaceDecoration<React.ReactNode>
-> = Object.freeze([]);
+type Decoration =
+  ReturnType<DecorationEntry['decorate']> extends Iterable<infer D> ? D : never;
 
 type NonVoidTextLeaf = Readonly<{
   end: number;
   node: TextNode;
-  path: Path;
+  path: InkPath;
   start: number;
 }>;
 
 const collectNonVoidTextLeaves = (
   schema: Editor['state']['schema'],
-  block: Descendant,
-  blockPath: Path
+  block: NodeJSON,
+  blockPath: InkPath
 ): readonly NonVoidTextLeaf[] => {
   const leaves: NonVoidTextLeaf[] = [];
   let offset = 0;
 
-  const walk = (node: Descendant, path: Path) => {
+  const walk = (node: NodeJSON, path: InkPath) => {
     if (isTextNode(node)) {
       const start = offset;
       const end = start + node.text.length;
@@ -108,7 +82,7 @@ const collectNonVoidTextLeaves = (
       return;
     }
     if (!isElementNode(node)) return;
-    if (schema.isInline(node) && schema.isVoid(node)) return;
+    if (schemaIsInline(schema, node) && schemaIsVoid(schema, node)) return;
 
     for (let index = 0; index < node.children.length; index += 1) {
       walk(node.children[index], [...path, index]);
@@ -124,129 +98,21 @@ const collectNonVoidTextLeaves = (
   return leaves;
 };
 
-const firstPrimaryTextPath = (
-  schema: Editor['state']['schema'],
-  block: Descendant,
-  blockPath: Path
-): Path | null => {
-  for (const leaf of collectNonVoidTextLeaves(schema, block, blockPath)) {
-    if (leaf.node.text.length > 0) return leaf.path;
-  }
-
-  return null;
-};
-
-const resolvePointerCharOffset = (
-  host: HTMLElement,
-  clientX: number,
-  clientY: number,
-  totalLength: number
-): number => {
-  if (totalLength <= 0) return 0;
-
-  const strut = host.querySelector<HTMLElement>('[data-ink-stroke-strut]');
-  const textNode = strut?.firstChild;
-  const doc = host.ownerDocument;
-
-  if (
-    textNode &&
-    textNode.nodeType === 3 &&
-    typeof doc?.createRange === 'function'
-  ) {
-    const textLength = Math.min(totalLength, textNode.textContent?.length ?? 0);
-
-    if (textLength > 0) {
-      const range = doc.createRange();
-
-      range.setStart(textNode, 0);
-      range.setEnd(textNode, textLength);
-
-      const lineRects = Array.from(range.getClientRects()).filter(
-        (rect) => rect.width > 0 || rect.height > 0
-      );
-
-      if (lineRects.length > 1) {
-        let bestOffset = 0;
-        let bestScore = Number.POSITIVE_INFINITY;
-
-        for (let offset = 0; offset <= textLength; offset += 1) {
-          const caretEnd = Math.min(textLength, offset + 1);
-          const caretStart = offset < textLength ? offset : offset - 1;
-
-          range.setStart(textNode, caretStart);
-          range.setEnd(textNode, caretEnd);
-
-          const rect = range.getBoundingClientRect();
-
-          if (rect.width <= 0 && rect.height <= 0) continue;
-
-          const edgeX = offset < textLength ? rect.left : rect.right;
-          const dy =
-            clientY < rect.top
-              ? rect.top - clientY
-              : clientY > rect.bottom
-                ? clientY - rect.bottom
-                : 0;
-          const dx = Math.abs(clientX - edgeX);
-          const score = dy * 1000 + dx;
-
-          if (score < bestScore) {
-            bestScore = score;
-            bestOffset = offset;
-          }
-        }
-
-        if (Number.isFinite(bestScore)) return bestOffset;
-      }
-    }
-  }
-
-  const rect = host.getBoundingClientRect();
-  const ratio =
-    rect.width > 0 ? clamp01((clientX - rect.left) / rect.width) : 1;
-
-  return Math.round(ratio * totalLength);
-};
-
-const resolveLeafPointForOffset = (
-  leaves: readonly NonVoidTextLeaf[],
-  targetOffset: number
-): Readonly<{ offset: number; path: Path }> | null => {
-  if (leaves.length === 0) return null;
-
-  const nonEmptyLeaves = leaves.filter((leaf) => leaf.node.text.length > 0);
-  const candidates = nonEmptyLeaves.length > 0 ? nonEmptyLeaves : leaves;
-
-  for (const leaf of candidates) {
-    if (targetOffset <= leaf.end) {
-      return {
-        offset: Math.max(
-          0,
-          Math.min(leaf.node.text.length, targetOffset - leaf.start)
-        ),
-        path: leaf.path,
-      };
-    }
-  }
-
-  const last = candidates.at(-1);
-
-  if (!last) return null;
-
-  return { offset: last.node.text.length, path: last.path };
-};
-
 const isBlockTargetedBySelection = (
   editor: Editor,
-  blockPath: Path
+  blockPath: InkPath
 ): boolean => {
   if (isViewBlurred(editor)) return false;
 
-  const selection = selectionGet(editor);
+  const range = rangeOf(selectionOf(editor));
 
-  if (!selection) return false;
+  if (!range) return false;
 
-  const [start, end] = rangeEdges(selection);
+  const { from, root, to } = ends(range);
+  const start = editor.doc.path(point(from, root));
+  const end = editor.doc.path(point(to, root, from === to ? 1 : -1));
+
+  if (!start || !end) return false;
 
   if (
     pathEquals(start.path, blockPath) ||
@@ -263,224 +129,68 @@ const isBlockTargetedBySelection = (
   );
 };
 
-const collectTextNodeKeys = (editor: Editor, blockPath: Path): NodeKey[] => {
-  const keys: NodeKey[] = [];
-  const block = nodesGet(editor, blockPath)?.[0];
+/** Build the `decorationFacet` entry installed on `InkPlugin` for stroke-backed editable text. */
+export const createInkStrokeTextDecoration = (): DecorationEntry => ({
+  decorate: ({ editor, readOnly, state }): readonly Decoration[] => {
+    const bindings = readStrokeTextBindings(editor);
 
-  if (!block || !isElementNode(block)) return keys;
+    if (bindings.length === 0) return [];
 
-  const schema = schemaGet(editor);
-  const walk = (node: Descendant) => {
-    if (isTextNode(node)) {
-      const key = nodeKey(editor, node);
+    const out: Decoration[] = [];
 
-      if (key) keys.push(key);
+    for (const binding of bindings) {
+      if (binding.mode !== 'stroke' || binding.textModified) continue;
+      const entry = findBlockById(editor, binding.blockId);
 
-      return;
-    }
-    if (!isElementNode(node)) return;
-    if (schema.isInline(node) && schema.isVoid(node)) return;
+      if (!entry) continue;
+      if (!readOnly && isBlockTargetedBySelection(editor, entry.path)) continue;
 
-    for (const child of node.children) walk(child);
-  };
+      const leaves = collectNonVoidTextLeaves(
+        state.schema,
+        entry.node,
+        entry.path
+      );
+      const nonEmpty = leaves.filter((leaf) => leaf.node.text.length > 0);
+      const first = nonEmpty[0];
+      const last = nonEmpty.at(-1);
 
-  for (const child of block.children) walk(child);
+      if (!first || !last) continue;
 
-  return keys;
-};
+      const startPt = state.doc.point(first.path, 0, entry.root);
+      const endPt = state.doc.point(
+        last.path,
+        last.node.text.length,
+        entry.root,
+        -1
+      );
 
-/**
- * Pure-DOM inline replace decoration host rendering live stroke-playback geometry
- * over an editable Plate text node with zero React portals.
- */
-function createInkStrokeTextDOM(
-  doc: Document,
-  editor: Editor,
-  binding: InkStrokeTextBinding
-): HTMLElement {
-  const host = doc.createElement('span');
-  host.setAttribute('aria-label', binding.liveText);
-  host.setAttribute('data-ink-stroke-block', binding.blockId);
-  host.setAttribute('data-ink-stroke-widget', '');
-  host.setAttribute('role', 'img');
-  host.style.cssText =
-    'cursor:text;display:block;height:100%;position:relative;user-select:none;width:100%';
+      if (!startPt || !endPt) continue;
 
-  const strut = doc.createElement('span');
-  strut.setAttribute('aria-hidden', 'true');
-  strut.setAttribute('data-ink-stroke-strut', '');
-  strut.style.cssText =
-    'display:block;max-height:100%;overflow:hidden;pointer-events:none;visibility:hidden;white-space:pre-wrap';
-  strut.textContent = binding.liveText.trim() ? binding.liveText : '\u200B';
-
-  const canvas = doc.createElement('canvas');
-  canvas.setAttribute('aria-hidden', 'true');
-  host.append(strut, canvas);
-
-  let resizeObserver: ResizeObserver | null = null;
-  let unsubTimeline: (() => void) | null = null;
-  let boundEditable: HTMLElement | null = null;
-
-  const paintNow = (overrideTimeMs?: number) => {
-    const runtime = getStrokeRuntime(editor);
-    const payload = readInkStrokePayload(editor, binding.blobUri);
-    if (!payload) return;
-    const bleedY = payload.bleedY ?? 0;
-    const bleedPct = payload.height > 0 ? (bleedY / payload.height) * 100 : 0;
-    canvas.style.cssText = `height:${100 + bleedPct * 2}%;left:0;pointer-events:none;position:absolute;top:${-bleedPct}%;width:100%`;
-    const width = host.clientWidth;
-    const hostHeight = host.clientHeight;
-    if (width <= 0 || hostHeight <= 0) return;
-    const dpr = Math.min(2, doc.defaultView?.devicePixelRatio || 1);
-    const canvasHeight =
-      payload.height > 0
-        ? hostHeight * ((payload.height + bleedY * 2) / payload.height)
-        : hostHeight;
-    const backingWidth = Math.max(1, Math.round(width * dpr));
-    const backingHeight = Math.max(1, Math.round(canvasHeight * dpr));
-    if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
-      canvas.width = backingWidth;
-      canvas.height = backingHeight;
-    }
-    const context = canvas.getContext('2d');
-    if (!context) return;
-    const painter = runtime.paint ?? paintInkStrokePlayback;
-    painter(context, {
-      binding,
-      canvas,
-      dpr,
-      height: canvasHeight,
-      payload,
-      timeMs: overrideTimeMs ?? currentStrokeTimeMs(runtime),
-      width,
-    });
-  };
-
-  const cleanup = () => {
-    resizeObserver?.disconnect();
-    resizeObserver = null;
-    unsubTimeline?.();
-    unsubTimeline = null;
-    if (boundEditable) {
-      unbindInkStrokeView(editor, boundEditable);
-      boundEditable = null;
-    }
-  };
-
-  const syncRuntime = () => {
-    if (!host.isConnected) {
-      cleanup();
-      unsubRuntime();
-      return;
-    }
-    const editable =
-      host.closest<HTMLElement>('[data-editor="true"]') ??
-      getEditableElement(editor);
-    if (editable && editable !== boundEditable) {
-      if (boundEditable) unbindInkStrokeView(editor, boundEditable);
-      boundEditable = editable;
-      bindInkStrokeView(editor, editable);
-    }
-    const runtime = getStrokeRuntime(editor);
-    const timeline = runtime.staticTimeMs === null ? runtime.timeline : null;
-    unsubTimeline?.();
-    unsubTimeline =
-      timeline && typeof timeline.subscribe === 'function'
-        ? timeline.subscribe((snapshot) => {
-            if (!host.isConnected) {
-              cleanup();
-              return;
-            }
-            const mapped = runtime.mapTimeMs
-              ? runtime.mapTimeMs(snapshot.timeMs)
-              : snapshot.timeMs;
-            paintNow(mapped);
-          })
-        : null;
-    paintNow();
-  };
-
-  const unsubRuntime = subscribeStrokeRuntime(editor, syncRuntime);
-
-  host.addEventListener('pointerdown', (event: PointerEvent) => {
-    if (event.button !== 0 || editor.state.readOnly) return;
-    const entry = nodesById(editor, binding.blockId);
-    if (!entry) return;
-    const blockPath = nodesPath(editor, entry.key);
-    if (!blockPath) return;
-    const leaves = collectNonVoidTextLeaves(
-      editor.state.schema,
-      entry.node,
-      blockPath
-    );
-    const totalLength = leaves.at(-1)?.end ?? 0;
-    const targetOffset = resolvePointerCharOffset(
-      host,
-      event.clientX,
-      event.clientY,
-      totalLength
-    );
-    const point = resolveLeafPointForOffset(leaves, targetOffset);
-    if (!point) return;
-    // native-override: prevent contentEditable=false replace widget from stealing focus from editable text
-    event.preventDefault();
-    setViewBlurred(editor, false);
-    if (!editor.state.readOnly) {
-      editor.update((tx) => {
-        selectionSet(tx, { anchor: point, focus: point });
+      out.push({
+        atomic: true,
+        block: false,
+        key: `ink-stroke-text:${binding.blockId}`,
+        kind: 'replace',
+        range: span(startPt.pos, endPt.pos, entry.root),
       });
     }
-    const editable =
-      host.closest<HTMLElement>('[data-editor="true"]') ??
-      getEditableElement(editor);
-    editable?.focus({ preventScroll: true });
-  });
 
-  const Observer = doc.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
-  if (Observer) {
-    resizeObserver = new Observer(() => {
-      if (!host.isConnected) {
-        cleanup();
-        unsubRuntime();
-        return;
-      }
-      paintNow();
-    });
-    resizeObserver.observe(host);
-  }
-  registerDecorationCleanup(host, () => {
-    cleanup();
-    unsubRuntime();
-  });
-  queueMicrotask(syncRuntime);
-  return host;
-}
-
-/** Build the `decorate` source installed on `InkPlugin` for stroke-backed editable text. */
-export const createInkStrokeTextDecoration = () => ({
-  inlineReplacements: true,
-  observe: ({
-    editor,
-    refresh,
-  }: Readonly<{
-    editor: Editor;
-    refresh: (
-      input: Readonly<{ nodeKeys: 'all' | readonly NodeKey[] }>
-    ) => void;
-  }>) => {
+    return out;
+  },
+  observe: ({ editor, refresh }) => {
     const readSelectedBoundBlocks = (): Set<string> => {
-      const bindings = indexGet(editor, inkStrokeTextBindingsIndex);
+      const bindings = readStrokeTextBindings(editor);
 
-      if (bindings.length === 0 || editor.state.readOnly) {
+      if (bindings.length === 0 || editor.readOnly) {
         return new Set();
       }
 
       const selected = new Set<string>();
 
       for (const binding of bindings) {
-        const blockPath = nodesPath(editor, binding.key);
+        const entry = findBlockById(editor, binding.blockId);
 
-        if (blockPath && isBlockTargetedBySelection(editor, blockPath)) {
+        if (entry && isBlockTargetedBySelection(editor, entry.path)) {
           selected.add(binding.blockId);
         }
       }
@@ -490,18 +200,18 @@ export const createInkStrokeTextDecoration = () => ({
 
     const snapshotBindings = (): Map<string, InkStrokeTextBinding> =>
       new Map(
-        indexGet(editor, inkStrokeTextBindingsIndex).map(
+        readStrokeTextBindings(editor).map(
           (binding) => [binding.blockId, binding] as const
         )
       );
 
     let lastBindings = snapshotBindings();
     let lastSelected = readSelectedBoundBlocks();
-    let lastReadOnly = editor.state.readOnly;
+    let lastReadOnly = editor.readOnly;
 
     const syncDiff = () => {
       const nextBindings = snapshotBindings();
-      const nextReadOnly = editor.state.readOnly;
+      const nextReadOnly = editor.readOnly;
 
       if (lastBindings.size === 0 && nextBindings.size === 0) {
         lastReadOnly = nextReadOnly;
@@ -509,58 +219,39 @@ export const createInkStrokeTextDecoration = () => ({
       }
 
       const nextSelected = readSelectedBoundBlocks();
-      const dirtyBlockIds = new Set<string>();
-      const readOnlyFlipped = nextReadOnly !== lastReadOnly;
+      let dirty = nextReadOnly !== lastReadOnly;
 
-      for (const [blockId, binding] of nextBindings) {
-        const prev = lastBindings.get(blockId) ?? null;
+      if (!dirty) {
+        for (const [blockId, binding] of nextBindings) {
+          const prev = lastBindings.get(blockId) ?? null;
 
-        if (
-          readOnlyFlipped ||
-          !sameStrokeTextBinding(prev, binding) ||
-          lastSelected.has(blockId) !== nextSelected.has(blockId)
-        ) {
-          dirtyBlockIds.add(blockId);
+          if (
+            !sameStrokeTextBinding(prev, binding) ||
+            lastSelected.has(blockId) !== nextSelected.has(blockId)
+          ) {
+            dirty = true;
+            break;
+          }
         }
       }
-
-      for (const blockId of lastBindings.keys()) {
-        if (!nextBindings.has(blockId)) dirtyBlockIds.add(blockId);
+      if (!dirty) {
+        for (const blockId of lastBindings.keys()) {
+          if (!nextBindings.has(blockId)) {
+            dirty = true;
+            break;
+          }
+        }
       }
 
       lastBindings = nextBindings;
       lastSelected = nextSelected;
       lastReadOnly = nextReadOnly;
 
-      if (dirtyBlockIds.size === 0) return;
-
-      const nodeKeys: NodeKey[] = [];
-
-      for (const blockId of dirtyBlockIds) {
-        const entry = nodesById(editor, blockId);
-
-        if (!entry) continue;
-
-        const blockPath = nodesPath(editor, entry.key);
-
-        if (!blockPath) continue;
-
-        nodeKeys.push(entry.key, ...collectTextNodeKeys(editor, blockPath));
-      }
-
-      if (nodeKeys.length > 0) {
-        refresh({ nodeKeys });
-      }
+      if (dirty) refresh();
     };
 
-    const stopCommit = editor.subscribeCommit((commit) => {
-      if (
-        lastBindings.size === 0 &&
-        !commit.changed.hasAny('document') &&
-        !commit.changed.hasAny('records')
-      ) {
-        return;
-      }
+    const stopCommit = editor.subscribe((receipt) => {
+      if (lastBindings.size === 0 && !hasEdits(receipt)) return;
       syncDiff();
     });
     const stopViewState = subscribeInkViewState(editor, (change) => {
@@ -614,104 +305,5 @@ export const createInkStrokeTextDecoration = () => ({
       runtime.views.delete(editor);
     };
   },
-  read: ({
-    editor,
-    entry: [node, path],
-  }: Readonly<{
-    editor: Editor;
-    entry: NodeEntry;
-  }>): ReadonlyArray<InlineReplaceDecoration<React.ReactNode>> => {
-    if (!isTextNode(node) || node.text.length === 0 || path.length < 2) {
-      return EMPTY_DECORATIONS;
-    }
-
-    if (indexGet(editor, inkStrokeTextBindingsIndex).length === 0) {
-      return EMPTY_DECORATIONS;
-    }
-
-    const schema = schemaGet(editor);
-    let boundBlock: Descendant | null = null;
-    let boundBlockPath: Path | null = null;
-    let binding: InkStrokeTextBinding | null = null;
-
-    for (let depth = path.length - 1; depth >= 1; depth -= 1) {
-      const ancestorPath = path.slice(0, depth);
-      const ancestor = nodesGet(editor, ancestorPath)?.[0];
-
-      if (!ancestor || !isElementNode(ancestor)) {
-        return EMPTY_DECORATIONS;
-      }
-      if (schema.isInline(ancestor) && schema.isVoid(ancestor)) {
-        return EMPTY_DECORATIONS;
-      }
-
-      const blockId = typeof ancestor.id === 'string' ? ancestor.id : null;
-
-      if (blockId) {
-        const candidate = indexGet(editor, inkStrokeTextBindingIndex, blockId);
-
-        if (candidate) {
-          boundBlock = ancestor;
-          boundBlockPath = ancestorPath;
-          binding = candidate;
-          break;
-        }
-      }
-
-      if (!schema.isInline(ancestor)) break;
-    }
-
-    if (
-      !boundBlock ||
-      !boundBlockPath ||
-      !binding ||
-      binding.mode !== 'stroke' ||
-      binding.textModified
-    ) {
-      return EMPTY_DECORATIONS;
-    }
-
-    if (
-      !editor.state.readOnly &&
-      isBlockTargetedBySelection(editor, boundBlockPath)
-    ) {
-      return EMPTY_DECORATIONS;
-    }
-
-    const primaryPath = firstPrimaryTextPath(
-      schema,
-      boundBlock,
-      boundBlockPath
-    );
-
-    if (!primaryPath) return EMPTY_DECORATIONS;
-
-    const isPrimaryLeaf = pathEquals(path, primaryPath);
-
-    return [
-      {
-        attributes: {
-          'data-ink-stroke-text': binding.blockId,
-          'data-ink-stroke-uri': binding.blobUri,
-          style: isPrimaryLeaf
-            ? { display: 'block', height: '100%', width: '100%' }
-            : { display: 'none' },
-        },
-        key: `ink-stroke-text:${binding.blockId}:${path.join('.')}`,
-        kind: 'replace',
-        range: {
-          anchor: { offset: 0, path },
-          focus: { offset: node.text.length, path },
-        },
-        ...(isPrimaryLeaf
-          ? {
-              toDOM: (doc: Document) =>
-                createInkStrokeTextDOM(doc, editor, binding),
-            }
-          : { render: () => null }),
-        value: binding,
-      },
-    ];
-  },
-  static: false,
+  pluginKey: 'ink',
 });

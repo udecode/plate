@@ -1,5 +1,3 @@
-import { sameValue } from '../../core/clone';
-import { countWork } from '../../core/ports';
 import {
   FIELD_KINDS,
   type FieldCondition,
@@ -14,43 +12,6 @@ import {
 } from './fieldTypes';
 
 export { FIELD_KINDS };
-
-export function isAuthoredFormatOnlyPropertyWrite(
-  element: Readonly<Record<string, unknown>>,
-  write: {
-    readonly key: string;
-    readonly type: string;
-    readonly value?: unknown;
-    readonly values?: unknown;
-  },
-  keys: readonly string[]
-): boolean {
-  if (write.key !== 'authored') return false;
-  const allowed = (member: unknown) => {
-    if (!member || typeof member !== 'object') return false;
-    const mark = member as { kind?: string; key?: string };
-    return (
-      mark.kind === 'format' &&
-      typeof mark.key === 'string' &&
-      keys.includes(mark.key)
-    );
-  };
-  if (write.type === 'add' || write.type === 'remove') {
-    return Array.isArray(write.values) && write.values.every(allowed);
-  }
-  if (write.type !== 'set' && write.type !== 'unset') return false;
-  const before = element.authored ?? [];
-  const after =
-    write.type === 'unset' || write.value === undefined ? [] : write.value;
-  return (
-    Array.isArray(before) &&
-    Array.isArray(after) &&
-    sameValue(
-      before.filter((mark) => !allowed(mark)),
-      after.filter((mark) => !allowed(mark))
-    )
-  );
-}
 
 function failInvariant(message: string): never {
   throw new Error(message);
@@ -188,7 +149,7 @@ export const isFieldCondition = (value: unknown): value is FieldCondition => {
   return isFieldConditionTest(value);
 };
 
-export const conditionTests = (
+const conditionTests = (
   condition: FieldCondition | undefined
 ): readonly FieldConditionTest[] => {
   if (!condition) return [];
@@ -200,32 +161,6 @@ export const conditionTests = (
   }
 
   return [condition as FieldConditionTest];
-};
-
-export const remapFieldCondition = (
-  condition: FieldCondition,
-  renamed: (ref: string) => string | undefined
-): FieldCondition => {
-  let changed = false;
-  const mapTest = (entry: FieldConditionTest): FieldConditionTest => {
-    const nextRef = renamed(entry.ref);
-    if (nextRef === undefined || nextRef === entry.ref) return entry;
-    changed = true;
-    return { ...entry, ref: nextRef };
-  };
-
-  if (Object.hasOwn(condition, 'all')) {
-    const list = condition as Readonly<{ all: readonly FieldConditionTest[] }>;
-    const mapped = list.all.map(mapTest);
-    return changed ? { ...list, all: mapped } : condition;
-  }
-  if (Object.hasOwn(condition, 'any')) {
-    const list = condition as Readonly<{ any: readonly FieldConditionTest[] }>;
-    const mapped = list.any.map(mapTest);
-    return changed ? { ...list, any: mapped } : condition;
-  }
-
-  return mapTest(condition as FieldConditionTest);
 };
 
 const conditionForm = (condition: FieldCondition): 'all' | 'any' | 'one' =>
@@ -242,7 +177,7 @@ const conditionValueKey = (value: boolean | number | string | undefined) =>
       ? '-0'
       : [typeof value, value];
 
-export const conditionTestKey = ({ ref, test, value }: FieldConditionTest) =>
+const conditionTestKey = ({ ref, test, value }: FieldConditionTest) =>
   JSON.stringify([ref, test, conditionValueKey(value)]);
 
 export const sameFieldCondition = (
@@ -347,7 +282,7 @@ export const fitsField = (
   }
 };
 
-export const conditionProblem = (
+const conditionProblem = (
   { test, value }: FieldConditionTest,
   named: FieldShape | undefined
 ): FieldProblem | undefined => {
@@ -633,11 +568,7 @@ const conditionEdges = (
   condition: FieldCondition | undefined,
   held: Held
 ): readonly ConditionEdge[] =>
-  conditionTests(condition).map((test) => {
-    countWork('field.link.lookups');
-
-    return { target: held(test.ref), test };
-  });
+  conditionTests(condition).map((test) => ({ target: held(test.ref), test }));
 
 export const conditionGraph = (held: Held) => {
   const edgesById = new Map<string, readonly ConditionEdge[]>();
@@ -661,7 +592,6 @@ export const conditionGraph = (held: Held) => {
 
     if (known !== undefined) return known;
     if (edges(start).every(({ target }) => !target || loopKnown(target))) {
-      countWork('field.link.loopVisits');
       loopById.set(start.fieldId, false);
 
       return false;
@@ -678,7 +608,6 @@ export const conditionGraph = (held: Held) => {
     }> = [];
 
     const visit = (field: FieldElement) => {
-      countWork('field.link.loopVisits');
       const order = { index: orders.size, low: orders.size };
 
       orders.set(field.fieldId, order);
@@ -741,8 +670,6 @@ export const conditionGraph = (held: Held) => {
     targetId: string,
     added: ReadonlySet<string>
   ): boolean => {
-    countWork('field.link.loopVisits');
-
     const seen = new Set<string>();
     const queue: FieldElement[] = [];
 
@@ -756,8 +683,6 @@ export const conditionGraph = (held: Held) => {
     }
 
     for (const node of queue) {
-      countWork('field.link.loopVisits');
-
       for (const { target } of edges(node)) {
         if (!target) continue;
         if (target.fieldId === targetId) return true;
@@ -815,7 +740,6 @@ const judgmentsOver = (
           ({ target, test }) => !target || conditionProblem(test, target)
         )
       ) {
-        countWork('field.link.judgments');
         remember(field.fieldId, APPLIES);
 
         return;
@@ -842,7 +766,6 @@ const judgmentsOver = (
         failInvariant('A field was judged with no condition edge.');
       }
 
-      countWork('field.link.judgments');
       remember(
         frame.field.fieldId,
         foldEdges(
@@ -938,8 +861,6 @@ export const fieldLinks = () => {
                 ({ value }) => value
               );
 
-        countWork('field.link.judgments');
-
         const link: FieldLink = { ...result, edges, loop: false };
 
         copies.set(field, link);
@@ -955,8 +876,6 @@ export type NameIndex = Readonly<{
 }>;
 
 export const indexFieldNames = (fields: readonly FieldElement[]): NameIndex => {
-  countWork('field.name.walks');
-
   const byRole = new Map<string, Map<string, string[]>>();
 
   for (const { fieldId, name, role } of fields) {

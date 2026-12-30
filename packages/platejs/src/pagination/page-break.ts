@@ -1,343 +1,365 @@
 import {
-  breakInsert,
-  type CodecEntry,
+  type Block,
+  blockOf,
+  chainAt,
   Delete,
+  definePlugin,
+  deleteRange,
   domElementSpecFacet,
   docxRule,
+  draw,
   type Editor,
   type ElementNode,
-  getPlainText,
+  elementOf,
   htmlRule,
+  insertBlocks,
+  isCollapsed,
   isElementNode,
   keymap,
-  LockPolicyPort,
   nodeSchema,
-  nodesBlock,
-  nodesGet,
-  nodesInsert,
-  nodesReplaceChildren,
-  nodesSet,
   override,
-  type Path,
-  pathEquals,
-  type PluginShortcutBinding,
-  type Point,
-  pointsEnd,
-  pointsStart,
+  point,
   provide,
+  rangeOf,
+  type Reader,
+  removeNode,
   renderStaticFacet,
-  selectionGet,
-  selectionSet,
-  sliceDelete,
+  select,
+  selectionOf,
+  setProps,
+  type Shortcuts,
+  span,
+  split,
+  stateOf,
+  textOf,
   type Transaction,
+  widthOf,
 } from '../core';
-import { EDITOR_INTERNALS } from '../core/commit-pipeline';
-import { defineBuiltinPlugin } from '../core/plugin';
-import {
-  getTxDraft,
-  resolveEditorFromTarget,
-  TX_SURFACE_EDITOR,
-} from '../core/tx-internal';
+import { selectionRoot } from '../core/tree-selection';
 
 /** Void element node forcing a manual page break after its position. */
 export interface PageBreakElement extends ElementNode {
   readonly children: readonly [{ readonly text: '' }];
   readonly type: 'page_break';
 }
+
 /** Options for inserting a manual page break block. */
 export interface PageBreakInsertOptions {
-  readonly at?: Path;
+  readonly atIndex?: number;
   readonly root?: string;
   readonly select?: boolean;
 }
+
 /** Configuration options for `PageBreakPlugin`. */
 export interface PageBreakPluginOptions {
-  readonly shortcuts?: false | Readonly<Record<string, PluginShortcutBinding>>;
-  readonly [key: string]: unknown;
+  readonly shortcuts?: false | Shortcuts;
 }
 
 const PAGE_BREAK_TYPE = 'page_break' as const;
 const PAGE_BREAK_STYLE = 'break-after: page; page-break-after: always;';
+
 const createBreak = (): PageBreakElement => ({
   children: [{ text: '' }],
   type: PAGE_BREAK_TYPE,
 });
-const normRoot = (r?: string) => (r === 'main' ? undefined : r);
-const eqPt = (a?: Point | null, b?: Point | null) =>
-  Boolean(a && b && a.offset === b.offset && pathEquals(a.path, b.path));
-const emptyPara = (tx: Transaction, at: Path): ElementNode => {
-  const c = tx.schema.createDefaultChild({ at });
-  return c && isElementNode(c)
-    ? c
-    : { children: [{ text: '' }], type: 'paragraph' };
-};
-const selectEdge = (
-  tx: Transaction,
-  path: Path,
-  root: string | undefined,
-  end = false
-) => {
-  const pt = end ? pointsEnd(tx, path, root) : pointsStart(tx, path, root);
-  if (pt) selectionSet(tx, pt);
-};
+
+const emptyPara = (): ElementNode => ({
+  children: [{ text: '' }],
+  type: 'paragraph',
+});
+
+const normRoot = (r?: string): string | undefined =>
+  r === 'main' || !r ? undefined : r;
+
+function isVoidType(tx: Transaction, type: string): boolean {
+  return Boolean(tx.state.schema.nodes[type]?.void);
+}
+
+/** Returns all direct top-level element blocks in a root (including void blocks like `page_break`). */
+export function topLevelBlocks(
+  reader: Reader,
+  root?: string
+): readonly Block[] {
+  const state = stateOf(reader);
+  const size = state.doc.size(root);
+  const out: Block[] = [];
+  let cursor = 0;
+  for (const [key, at, node] of state.doc.nodes(span(0, size, root))) {
+    if (!isElementNode(node)) continue;
+    if (at.pos < cursor) continue;
+    const width = widthOf(state, node);
+    out.push({
+      at: at.pos,
+      end: at.pos + Math.max(1, width - 1),
+      key,
+      node,
+      root: at.root,
+      start: at.pos + 1,
+    });
+    cursor = at.pos + width;
+  }
+  return out;
+}
 
 function insertPageBreakTx(
   tx: Transaction,
-  editor: Editor | undefined,
   opts?: PageBreakInsertOptions
 ): boolean {
-  if (!tx.schema.canInsert('root', PAGE_BREAK_TYPE)) return false;
-  const lock = editor?.getPort?.(LockPolicyPort);
-  const sel = tx.selection();
+  if (!tx.state.schema.nodes[PAGE_BREAK_TYPE]) return false;
+  const sel = selectionOf(tx);
+  const selRange = rangeOf(sel);
   const root = normRoot(
-    opts?.root ??
-      (sel && 'root' in sel && typeof sel.root === 'string'
-        ? sel.root
-        : undefined) ??
-      editor?.state.root
+    opts?.root ?? (selRange ? selectionRoot(selRange) : undefined)
   );
-  const select = opts?.select !== false;
-  const insertAt = (idx: number) => {
-    nodesInsert(tx, [createBreak()], { at: [idx], root });
-    const nextPath: Path = [idx + 1];
-    const node = nodesGet(tx, nextPath, root)?.[0];
-    if (
-      !isElementNode(node) ||
-      node.locked ||
-      tx.schema.isVoid(node) ||
-      tx.schema.getElementBehavior(node).readOnly ||
-      lock?.isPathLocked(nextPath, root)
-    ) {
-      nodesInsert(tx, [emptyPara(tx, nextPath)], { at: nextPath, root });
+  const shouldSelect = opts?.select !== false;
+
+  const insertAtBlockIndex = (idx: number): boolean => {
+    const blocks = topLevelBlocks(tx, root);
+    if (idx < 0 || idx > blocks.length) return false;
+    const target = blocks[idx];
+    if (target) {
+      insertBlocks(tx, [createBreak()], target.key, 'before');
+    } else {
+      const prev = blocks.at(-1);
+      if (prev) {
+        insertBlocks(tx, [createBreak()], prev.key, 'after');
+      } else {
+        insertBlocks(tx, [createBreak(), emptyPara()], point(0, root));
+      }
     }
-    if (select) selectEdge(tx, nextPath, root);
+    const afterBlocks = topLevelBlocks(tx, root);
+    let nextBlock = afterBlocks[idx + 1];
+    if (!nextBlock || isVoidType(tx, nextBlock.node.type)) {
+      const breakBlk = afterBlocks[idx];
+      if (breakBlk) {
+        insertBlocks(tx, [emptyPara()], breakBlk.key, 'after');
+        nextBlock = topLevelBlocks(tx, root)[idx + 1];
+      }
+    }
+    if (shouldSelect && nextBlock) {
+      select(tx, point(nextBlock.start, root));
+    }
     return true;
   };
-  if (opts?.at !== undefined) {
-    const [idx] = opts.at;
-    return idx !== undefined && idx >= 0 && !lock?.isPathLocked([idx], root)
-      ? insertAt(idx)
-      : false;
+
+  if (opts?.atIndex !== undefined) {
+    return insertAtBlockIndex(opts.atIndex);
   }
-  if (sel?.kind === 'node') {
-    const top = sel.paths.at(-1)?.[0];
-    return top !== undefined && !lock?.isPathLocked([top], root)
-      ? insertAt(top + 1)
-      : false;
+
+  if (sel?.kind === 'node' && sel.keys.length > 0) {
+    const lastKey = sel.keys.at(-1);
+    const blk = lastKey ? elementOf(tx, lastKey) : null;
+    if (!blk) return false;
+    const blocks = topLevelBlocks(tx, blk.root);
+    const idx = blocks.findIndex((b) => b.key === blk.key);
+    return idx !== -1 ? insertAtBlockIndex(idx + 1) : false;
   }
-  const initBlk =
-    sel?.kind === 'text' ? nodesBlock(tx, { at: sel.anchor, root }) : null;
-  const topIdx = initBlk?.[1][0];
+
+  if (!selRange) return false;
+  if (!isCollapsed(selRange)) {
+    deleteRange(tx, selRange);
+  }
+
+  const postRange = rangeOf(selectionOf(tx));
+  if (!postRange) return false;
+  const chain = chainAt(tx, postRange.focus);
+  const topBlock = chain[0];
+  if (!topBlock) return false;
+
+  const blocks = topLevelBlocks(tx, topBlock.root);
+  const idx = blocks.findIndex((b) => b.key === topBlock.key);
+  if (idx === -1) return false;
+
+  if (chain.length > 1) {
+    return insertAtBlockIndex(idx + 1);
+  }
+
+  if (isVoidType(tx, topBlock.node.type)) {
+    return insertAtBlockIndex(idx + 1);
+  }
+
+  const nodeRec = topBlock.node as Readonly<Record<string, unknown>>;
+  const text = textOf(tx, topBlock.key);
   if (
-    !sel ||
-    sel.kind !== 'text' ||
-    !initBlk ||
-    topIdx === undefined ||
-    lock?.isPathLocked([topIdx], root)
+    topBlock.node.type === 'paragraph' &&
+    !nodeRec.listType &&
+    !nodeRec.indent &&
+    !nodeRec.pageBreakBefore &&
+    !nodeRec.pageBreakAfter &&
+    text === ''
   ) {
-    return false;
-  }
-  if (initBlk[1].length > 1) return insertAt(topIdx + 1);
-  if (!eqPt(sel.anchor, sel.focus)) sliceDelete(tx);
-  const post = tx.selection();
-  const blkEntry =
-    post?.kind === 'text' ? nodesBlock(tx, { at: post.anchor, root }) : null;
-  if (!post || post.kind !== 'text' || !blkEntry || blkEntry[1].length !== 1) {
-    return false;
-  }
-  const [blk, [idx]] = blkEntry;
-  if (idx === undefined || lock?.isPathLocked([idx], root)) return false;
-  if (tx.schema.isVoid(blk)) return insertAt(idx + 1);
-  if (
-    blk.type === 'paragraph' &&
-    !blk.listType &&
-    !blk.indent &&
-    !blk.pageBreakBefore &&
-    !blk.pageBreakAfter &&
-    getPlainText(blk.children) === ''
-  ) {
-    nodesReplaceChildren(tx, [createBreak(), emptyPara(tx, [idx + 1])], {
-      at: [],
-      count: 1,
-      index: idx,
-      root,
-    });
-    if (select) selectEdge(tx, [idx + 1], root);
+    insertBlocks(tx, [createBreak()], topBlock.key, 'before');
+    const nextPara = topLevelBlocks(tx, topBlock.root)[idx + 1];
+    if (shouldSelect && nextPara) {
+      select(tx, point(nextPara.start, topBlock.root));
+    }
     return true;
   }
-  if (eqPt(post.anchor, pointsStart(tx, [idx], root))) {
-    nodesInsert(tx, [createBreak()], { at: [idx], root });
-    if (select) selectEdge(tx, [idx + 1], root);
+
+  if (postRange.focus.pos <= topBlock.start) {
+    insertBlocks(tx, [createBreak()], topBlock.key, 'before');
+    const nextPara = topLevelBlocks(tx, topBlock.root)[idx + 1];
+    if (shouldSelect && nextPara) {
+      select(tx, point(nextPara.start, topBlock.root));
+    }
     return true;
   }
-  if (eqPt(post.anchor, pointsEnd(tx, [idx], root))) return insertAt(idx + 1);
-  const { pageBreakAfter: hadAfter, pageBreakBefore: hadBefore } = blk;
-  breakInsert(tx);
-  if (hadAfter === true) {
-    nodesSet(tx, { pageBreakAfter: undefined }, { at: [idx], root });
-    nodesSet(tx, { pageBreakAfter: true }, { at: [idx + 1], root });
+
+  if (postRange.focus.pos >= topBlock.end) {
+    return insertAtBlockIndex(idx + 1);
   }
-  if (hadBefore === true) {
-    nodesSet(tx, { pageBreakBefore: undefined }, { at: [idx + 1], root });
+
+  const hadAfter = nodeRec.pageBreakAfter === true;
+  const hadBefore = nodeRec.pageBreakBefore === true;
+  split(tx);
+  const afterSplit = topLevelBlocks(tx, topBlock.root);
+  const firstHalf = afterSplit[idx];
+  const secondHalf = afterSplit[idx + 1];
+  if (hadAfter && firstHalf && secondHalf) {
+    setProps(tx, firstHalf.key, { pageBreakAfter: null });
+    setProps(tx, secondHalf.key, { pageBreakAfter: true });
   }
-  nodesInsert(tx, [createBreak()], { at: [idx + 1], root });
-  if (select) selectEdge(tx, [idx + 2], root);
+  if (hadBefore && secondHalf) {
+    setProps(tx, secondHalf.key, { pageBreakBefore: null });
+  }
+  if (secondHalf) {
+    insertBlocks(tx, [createBreak()], secondHalf.key, 'before');
+    const finalTail = topLevelBlocks(tx, topBlock.root)[idx + 2];
+    if (shouldSelect && finalTail) {
+      select(tx, point(finalTail.start, topBlock.root));
+    }
+  }
   return true;
 }
 
-/** Inserts a manual `page_break` block at the current selection or specified path. */
+/** Inserts a manual `page_break` block at the current selection or specified index. */
 export function pageBreakInsert(
   target: Editor | Transaction,
   opts?: PageBreakInsertOptions
 ): boolean {
-  if (!('tx' in target)) {
-    const ed =
-      (target as unknown as Record<symbol, Editor | undefined>)[
-        TX_SURFACE_EDITOR
-      ] ?? (getTxDraft(target)?.params.editor as Editor | undefined);
-    return insertPageBreakTx(target, ed, opts);
+  if ('step' in target) {
+    return insertPageBreakTx(target, opts);
   }
   let ok = false;
-  const commit = target.tx((tx) => {
-    ok = insertPageBreakTx(tx, target, opts);
+  const receipt = target.update((tx) => {
+    ok = insertPageBreakTx(tx, opts);
   });
-  return commit === null &&
-    EDITOR_INTERNALS.get(target)?.getLastRefusal?.() !== undefined
-    ? false
-    : ok;
+  return receipt !== null && ok;
 }
 
 /** Headless plugin providing manual `page_break` void blocks, `Mod+Enter`, Backspace deletion, HTML, and DOCX codecs. */
-export const PageBreakPlugin =
-  /*#__PURE__*/
-  defineBuiltinPlugin<PageBreakPluginOptions>({
-    build: ({ options }) => [
-      nodeSchema({ type: PAGE_BREAK_TYPE, void: true }, PAGE_BREAK_TYPE),
-      provide(domElementSpecFacet, {
-        renderer: () => ({
+export const PageBreakPlugin = definePlugin({
+  build: ({ options }) => [
+    nodeSchema({ type: PAGE_BREAK_TYPE, void: true }, PAGE_BREAK_TYPE),
+    provide(domElementSpecFacet, {
+      renderer: () =>
+        draw({
           attrs: {
             'data-editor-page-break': 'true',
             'data-editor-page-break-after': 'true',
           },
           style: { breakAfter: 'page', pageBreakAfter: 'always' },
           tag: 'div',
-          void: true,
         }),
-        type: PAGE_BREAK_TYPE,
-      }),
-      provide(renderStaticFacet, {
-        options,
-        render: () =>
-          `<div data-editor-page-break="true" data-editor-page-break-after="true" style="${PAGE_BREAK_STYLE}"></div>`,
-        type: PAGE_BREAK_TYPE,
-      }),
-      htmlRule(PAGE_BREAK_TYPE, {
-        decode: ({
-          element,
-          preserve,
-        }: {
-          element: Pick<Element, 'hasAttribute' | 'textContent'>;
-          preserve: (...attrs: string[]) => void;
-        }) => {
-          if (
-            !element.hasAttribute('data-editor-html-page-break') &&
-            !element.hasAttribute('data-editor-page-break') &&
-            (element.textContent ?? '').trim()
-          ) {
-            return undefined;
-          }
-          preserve(
-            'data-editor-html-page-break',
-            'data-editor-page-break',
-            'data-editor-page-break-after',
-            'style'
-          );
-          return createBreak();
-        },
-        encode: () => ({
-          attributes: {
-            'data-editor-html-page-break': 'true',
-            style: PAGE_BREAK_STYLE,
-          },
-          tag: 'div',
-        }),
-        match: [
-          { attributes: { 'data-editor-html-page-break': true } },
-          { attributes: { 'data-editor-page-break': true } },
-          { styles: { breakAfter: /^page$/i }, tag: 'div' },
-          { styles: { pageBreakAfter: /^always$/i }, tag: 'div' },
-        ],
-        priority: 20,
-      } as unknown as CodecEntry),
-      docxRule(PAGE_BREAK_TYPE, {
-        decode: createBreak,
-        encode: () => ({ kind: 'pageBreak' }),
-        node: 'pageBreak',
-      } as unknown as CodecEntry),
-      ...(options.shortcuts === false
-        ? []
-        : [
-            keymap(PAGE_BREAK_TYPE, {
-              'Mod+Enter': {
-                handler: ({ editor }: { readonly editor: Editor }) => {
-                  const sel = selectionGet(editor);
-                  const entry =
-                    sel?.kind === 'text' &&
-                    (!sel.root ||
-                      sel.root === 'main' ||
-                      sel.root.startsWith('tab:'))
-                      ? nodesBlock(editor, {
-                          at: sel.anchor,
-                          root: normRoot(sel.root),
-                        })
-                      : null;
-                  return Boolean(
-                    entry &&
-                    entry[1].length === 1 &&
-                    entry[0].type !== 'codeBlock' &&
-                    !editor.state.schema.isVoid(entry[0]) &&
-                    pageBreakInsert(editor)
-                  );
-                },
-                keys: 'mod+enter',
-                priority: 10,
-              },
-              ...options.shortcuts,
-            }),
-          ]),
-      override(Delete, ({ input, next, tx }) => {
-        if (input?.at !== undefined) return next();
-        const editor = resolveEditorFromTarget(tx);
-        const sel = tx.selection() ?? (editor ? selectionGet(editor) : null);
-        if (sel?.kind !== 'text' || !eqPt(sel.anchor, sel.focus)) return next();
-        const root = normRoot(sel.root);
-        const blk = nodesBlock(tx, { at: sel.anchor, root });
-        const idx = blk?.[1].length === 1 ? blk[1][0] : undefined;
-        const fwd = input?.direction === 'forward';
-        const targetIdx = idx !== undefined ? (fwd ? idx + 1 : idx - 1) : -1;
+      type: PAGE_BREAK_TYPE,
+    }),
+    provide(renderStaticFacet, {
+      options: options as unknown as Readonly<Record<string, unknown>>,
+      render: () =>
+        `<div data-editor-page-break="true" data-editor-page-break-after="true" style="${PAGE_BREAK_STYLE}"></div>`,
+      type: PAGE_BREAK_TYPE,
+    }),
+    htmlRule(PAGE_BREAK_TYPE, {
+      decode: ({
+        element,
+        preserve,
+      }: {
+        element: Pick<Element, 'hasAttribute' | 'textContent'>;
+        preserve: (...attrs: string[]) => void;
+      }) => {
         if (
-          !blk ||
-          idx === undefined ||
-          targetIdx < 0 ||
-          !eqPt(
-            sel.anchor,
-            fwd ? pointsEnd(tx, blk[1], root) : pointsStart(tx, blk[1], root)
-          ) ||
-          nodesGet(tx, [targetIdx], root)?.[0]?.type !== PAGE_BREAK_TYPE ||
-          editor?.getPort?.(LockPolicyPort)?.isPathLocked([targetIdx], root)
+          !element.hasAttribute('data-editor-html-page-break') &&
+          !element.hasAttribute('data-editor-page-break') &&
+          (element.textContent ?? '').trim()
         ) {
-          return next();
+          return undefined;
         }
-        nodesReplaceChildren(tx, [], {
-          at: [],
-          count: 1,
-          index: targetIdx,
-          root,
-        });
-        selectEdge(tx, [fwd ? idx : targetIdx], root, fwd);
-        return true;
+        preserve(
+          'data-editor-html-page-break',
+          'data-editor-page-break',
+          'data-editor-page-break-after',
+          'style'
+        );
+        return createBreak();
+      },
+      encode: () => ({
+        attributes: {
+          'data-editor-html-page-break': 'true',
+          style: PAGE_BREAK_STYLE,
+        },
+        tag: 'div',
       }),
-    ],
-    key: PAGE_BREAK_TYPE,
-    options: { shortcuts: undefined },
-  });
+      match: [
+        { attributes: { 'data-editor-html-page-break': true } },
+        { attributes: { 'data-editor-page-break': true } },
+        { styles: { breakAfter: /^page$/i }, tag: 'div' },
+        { styles: { pageBreakAfter: /^always$/i }, tag: 'div' },
+      ],
+      priority: 20,
+    }),
+    docxRule(PAGE_BREAK_TYPE, {
+      decode: createBreak,
+      encode: () => ({ kind: 'pageBreak' }),
+      node: 'pageBreak',
+    }),
+    ...(options.shortcuts === false
+      ? []
+      : [
+          keymap(PAGE_BREAK_TYPE, {
+            insertPageBreak: {
+              handler: ({ editor }) => {
+                const range = rangeOf(selectionOf(editor));
+                if (!range) return false;
+                const blk = blockOf(editor, range.focus);
+                if (!blk || blk.node.type === 'codeBlock') return false;
+                if (editor.state.schema.nodes[blk.node.type]?.void) {
+                  return false;
+                }
+                return pageBreakInsert(editor);
+              },
+              keys: 'mod+enter',
+              priority: 10,
+            },
+            ...options.shortcuts,
+          }),
+        ]),
+    override(Delete, ({ input, next, tx }) => {
+      const range = rangeOf(selectionOf(tx));
+      if (!range || !isCollapsed(range)) return next();
+      const blk = blockOf(tx, range.focus);
+      if (!blk) return next();
+      const blocks = topLevelBlocks(tx, blk.root);
+      const idx = blocks.findIndex((b) => b.key === blk.key);
+      if (idx === -1) return next();
+
+      const atEdge = input.backward
+        ? range.focus.pos === blk.start
+        : range.focus.pos === blk.end;
+      if (!atEdge) return next();
+
+      const neighborIdx = input.backward ? idx - 1 : idx + 1;
+      const neighbor = blocks[neighborIdx];
+      if (!neighbor || neighbor.node.type !== PAGE_BREAK_TYPE) return next();
+
+      const removedWidth = widthOf(tx.state, neighbor.node);
+      removeNode(tx, neighbor.key);
+      const nextPos = input.backward
+        ? Math.max(0, blk.start - removedWidth)
+        : blk.end;
+      select(tx, point(nextPos, blk.root));
+      return true;
+    }),
+  ],
+  key: PAGE_BREAK_TYPE,
+  options: { shortcuts: undefined as false | Shortcuts | undefined },
+});

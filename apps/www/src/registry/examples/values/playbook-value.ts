@@ -1,5 +1,4 @@
-import type { Value } from 'platejs';
-import type { AuthoredMark } from 'platejs/authored';
+import type { NodeJSON } from 'platejs';
 import type { SavedComments } from 'platejs/comments';
 import type { ClausePlaybook } from 'platejs/labs/playbook';
 
@@ -161,7 +160,7 @@ export const SAAS_COMMERCIAL_PLAYBOOK: ClausePlaybook = {
   version: PLAYBOOK_VERSION,
 };
 
-const agreementHeader: Value = [
+const agreementHeader: readonly NodeJSON[] = [
   {
     children: [{ text: 'Master Subscription Agreement' }],
     level: 2,
@@ -226,7 +225,7 @@ function clauseContainer(
  * term, a red-flag liability rewrite, a governing-law section whose clause tags
  * were stripped by Word, and no data-protection clause at all.
  */
-export const playbookCounterpartyValue: Value = [
+export const playbookCounterpartyValue: readonly NodeJSON[] = [
   ...agreementHeader,
   confidentialityClause('occ-conf-cp', 3),
   clauseContainer(
@@ -423,7 +422,7 @@ export const SAAS_DPA_PLAYBOOK: ClausePlaybook = {
  * period, a red-flag breach notice rewrite, a transfers section whose clause
  * tags were stripped, and no deletion clause at all.
  */
-export const playbookDpaValue: Value = [
+export const playbookDpaValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Data Processing Addendum' }],
     level: 2,
@@ -683,6 +682,13 @@ export const NDA_REVIEW_PLAYBOOK: ClausePlaybook = {
 const NDA_SHARING_CHANGE_ID = 'nda-obligations-sharing';
 const NDA_SHARING_PROPOSED_AT = '2026-12-15T15:20:00.000Z';
 
+type AuthoredMark = Readonly<{
+  at: number;
+  author: string;
+  change: string;
+  kind: 'delete' | 'insert';
+}>;
+
 const counterpartyEdit = (
   kind: AuthoredMark['kind']
 ): { authored: AuthoredMark[] } => ({
@@ -702,7 +708,7 @@ const counterpartyEdit = (
  * shortened survival term, a red-flag liability rewrite, and no equitable
  * relief clause.
  */
-export const playbookNdaValue: Value = [
+export const playbookNdaValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Mutual Non-Disclosure Agreement' }],
     level: 2,
@@ -946,7 +952,7 @@ export const CLAUSE_CITE_QA_PLAYBOOK: ClausePlaybook = {
   version: QA_VERSION,
 };
 
-export const playbookClauseCiteQaValue: Value = [
+export const playbookClauseCiteQaValue: readonly NodeJSON[] = [
   {
     children: [{ text: 'Enterprise Order Form #2026-084' }],
     level: 2,
@@ -1019,7 +1025,7 @@ export type PlaybookSectorPreset = Readonly<{
   id: PlaybookTemplateId;
   label: string;
   playbook: ClausePlaybook;
-  value: Value;
+  value: readonly NodeJSON[];
 }>;
 
 export const PLAYBOOK_SECTOR_PRESETS: readonly PlaybookSectorPreset[] = [

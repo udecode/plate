@@ -21,10 +21,13 @@ import {
   TypeIcon,
 } from 'lucide-react';
 import {
+  type Block,
   BlockquotePlugin,
   blockquoteToggle,
+  blocksIn,
   CalloutPlugin,
   calloutToggle,
+  caretInto,
   CodeBlockPlugin,
   codeBlockToggle,
   ColumnGroupPlugin,
@@ -32,34 +35,26 @@ import {
   DetailsPlugin,
   DetailsSummaryPlugin,
   detailsToggle,
-  focusEditor,
+  findAbove,
   hasPlugin,
   isElementNode,
   ListPlugin,
   listSet,
   type ListType,
-  nodesAbove,
-  nodesBlocks,
-  nodesIsContent,
-  nodesSet,
-  pathCompare,
-  pathEquals,
-  pathIsAncestor,
-  pathParent,
   pluginElementType,
   pluginShortcuts,
-  type PluginTransaction,
-  pointsStart,
-  selectionGet,
-  selectionNodeEntries,
-  selectionSet,
+  point,
+  selectionOf,
+  setBlock,
+  setProps,
+  type Transaction,
 } from 'platejs';
+import { focusEditor } from 'platejs/dom';
 import {
   type Editor,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useIsomorphicLayoutEffect,
   useSelectionFragmentProp,
 } from 'platejs/react';
 import * as React from 'react';
@@ -101,6 +96,9 @@ import {
   toggleBlockquote,
 } from '@/registry/lib/turn-into-block';
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
 type LeafItem = {
   icon: React.ReactNode;
   label: string;
@@ -138,18 +136,34 @@ type StructuralState = {
   quote: StructuralActionState;
 };
 
-const isContiguousSiblingRun = (entries: ReturnType<typeof nodesBlocks>) => {
+const comparePaths = (a: readonly number[], b: readonly number[]) => {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+};
+
+const samePath = (a: readonly number[], b: readonly number[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+
+const isContiguousSiblingRun = (editor: Editor, entries: readonly Block[]) => {
   if (entries.length === 0) return false;
 
-  const paths = entries.map(([, path]) => path).sort(pathCompare);
-  const parent = pathParent(paths[0]);
+  const paths = entries
+    .map((entry) => editor.doc.path(point(entry.at, entry.root))?.path ?? null)
+    .filter((p): p is readonly number[] => p !== null && p.length > 0)
+    .sort(comparePaths);
+  if (paths.length !== entries.length) return false;
+
+  const parent = paths[0].slice(0, -1);
   const firstIndex = paths[0].at(-1);
 
   return (
     firstIndex !== undefined &&
     paths.every(
       (path, index) =>
-        pathEquals(pathParent(path), parent) &&
+        samePath(path.slice(0, -1), parent) &&
         path.at(-1) === firstIndex + index
     )
   );
@@ -157,23 +171,33 @@ const isContiguousSiblingRun = (entries: ReturnType<typeof nodesBlocks>) => {
 
 const hasWrapper = (
   editor: Editor,
-  entry: ReturnType<typeof nodesBlocks>[number],
+  entry: Block,
   plugin: typeof BlockquotePlugin | typeof CalloutPlugin | typeof DetailsPlugin
-) =>
-  hasPlugin(editor, plugin) &&
-  (entry[0].type === pluginElementType(editor, plugin) ||
-    !!nodesAbove(editor, {
-      at: entry[1],
-      type: plugin,
-    }));
+) => {
+  if (!hasPlugin(editor, plugin)) return false;
+  const targetType = pluginElementType(editor, plugin);
+  return (
+    entry.node.type === targetType ||
+    !!findAbove(
+      editor,
+      (node) => node.type === targetType,
+      point(entry.start, entry.root)
+    )
+  );
+};
 
 const getStructuralState = (editor: Editor): StructuralState => {
-  const entries = readBlocks(editor, 'highest');
-  const leafEntries = readBlocks(editor, 'lowest');
-  const selectedEntries = selectionNodeEntries(editor);
+  const entries = readBlocks(editor);
+  const leafEntries = entries;
+  const selection = selectionOf(editor);
+  const selectedKeys = selection?.kind === 'node' ? selection.keys : [];
   const hasSelection = entries.length > 0;
-  const hasContainerNodeSelection = selectedEntries.some(([, selectedPath]) =>
-    leafEntries.some(([, path]) => pathIsAncestor(selectedPath, path))
+  const hasContainerNodeSelection = selectedKeys.some((selectedKey) =>
+    leafEntries.some((block) =>
+      editor.doc
+        .resolve(point(block.start, block.root))
+        .some((step) => step.key === selectedKey && step.key !== block.key)
+    )
   );
   const quoteActive =
     hasPlugin(editor, BlockquotePlugin) &&
@@ -191,7 +215,7 @@ const getStructuralState = (editor: Editor): StructuralState => {
   const detailsActive = hasSelection && detailsMembership.every(Boolean);
   const codeMembership = hasPlugin(editor, CodeBlockPlugin)
     ? entries.map(
-        ([node]) =>
+        ({ node }) =>
           !node.listType &&
           node.type === pluginElementType(editor, CodeBlockPlugin)
       )
@@ -203,16 +227,21 @@ const getStructuralState = (editor: Editor): StructuralState => {
     hasPlugin(editor, DetailsSummaryPlugin) &&
     leafEntries.length > 1 &&
     leafEntries.some(
-      ([node]) => node.type === pluginElementType(editor, DetailsSummaryPlugin)
+      ({ node }) =>
+        node.type === pluginElementType(editor, DetailsSummaryPlugin)
     );
+  const columnGroupType = hasPlugin(editor, ColumnGroupPlugin)
+    ? pluginElementType(editor, ColumnGroupPlugin)
+    : null;
   const columnGroup =
-    hasPlugin(editor, ColumnGroupPlugin) && entries.length === 1
-      ? entries[0][0].type === pluginElementType(editor, ColumnGroupPlugin)
-        ? entries[0][0]
-        : nodesAbove(editor, {
-            at: entries[0][1],
-            type: ColumnGroupPlugin,
-          })?.[0]
+    columnGroupType && entries.length === 1
+      ? entries[0].node.type === columnGroupType
+        ? entries[0].node
+        : findAbove(
+            editor,
+            (node) => node.type === columnGroupType,
+            point(entries[0].start, entries[0].root)
+          )?.node
       : undefined;
   const columnActive = !!columnGroup;
 
@@ -230,13 +259,12 @@ const getStructuralState = (editor: Editor): StructuralState => {
         hasPlugin(editor, CodeBlockPlugin) &&
         !codeMixed &&
         !holdsTitleAndMore &&
-        (selectedEntries.length > 0 || isContiguousSiblingRun(entries)),
+        (selectedKeys.length > 0 || isContiguousSiblingRun(editor, entries)),
     },
     columns: {
       active: columnActive,
       count: columnGroup
-        ? columnGroup.children.filter((child) => nodesIsContent(editor, child))
-            .length
+        ? columnGroup.children.filter(isElementNode).length
         : 0,
       eligible:
         hasPlugin(editor, ColumnGroupPlugin) &&
@@ -247,7 +275,8 @@ const getStructuralState = (editor: Editor): StructuralState => {
       eligible:
         hasPlugin(editor, DetailsPlugin) &&
         (detailsActive ||
-          (!hasContainerNodeSelection && isContiguousSiblingRun(entries))),
+          (!hasContainerNodeSelection &&
+            isContiguousSiblingRun(editor, entries))),
     },
     quote: {
       active: quoteActive,
@@ -283,8 +312,7 @@ const sameRefusedItems = (
 const TURN_INTO_SELECTOR_DEPS = [
   'selection',
   'document',
-  'readOnly',
-  'authored',
+  'configuration',
 ] as const;
 
 const noRefusedItems: RefusedItem[] = [];
@@ -313,33 +341,28 @@ const LIST_LEAF_FORMAT_SET = new Set<LeafFormat>([
 const isListLeafFormat = (format: LeafFormat): format is ListType =>
   LIST_LEAF_FORMAT_SET.has(format);
 
-const applyGridListFormat = (
-  tx: PluginTransaction,
-  format: ListType
-): boolean => {
-  const selection = tx.selection();
+const applyGridListFormat = (tx: Transaction, format: ListType): boolean => {
+  const selection = selectionOf(tx);
 
   if (!selection || selection.kind !== 'grid') return false;
 
-  const root =
-    'root' in selection && typeof selection.root === 'string'
-      ? selection.root
-      : undefined;
-  const blocks = nodesBlocks(tx, { mode: 'lowest' });
+  const blocks = blocksIn(tx);
 
   if (blocks.length === 0) return false;
 
-  for (const [node, path] of blocks) {
-    const patch: Record<string, unknown> = {};
-
-    if (node.type !== 'paragraph') {
-      patch.type = 'paragraph';
+  for (const block of blocks) {
+    if (block.node.type !== 'paragraph') {
+      setBlock(
+        tx,
+        { type: 'paragraph' },
+        {
+          anchor: { assoc: 1, pos: block.start, root: block.root },
+          focus: { assoc: -1, pos: block.end, root: block.root },
+        }
+      );
     }
-    if (node.level !== undefined) {
-      patch.level = undefined;
-    }
-    if (Object.keys(patch).length > 0) {
-      nodesSet(tx, patch, { at: path, root });
+    if (block.node.level !== undefined) {
+      setProps(tx, block.key, { level: null });
     }
   }
 
@@ -349,7 +372,7 @@ const applyGridListFormat = (
 // Each check is a dry run of the item's own update, so this runs only while
 // the menu is open.
 const getRefusedItems = (editor: Editor) => {
-  const isGridSelection = selectionGet(editor)?.kind === 'grid';
+  const isGridSelection = selectionOf(editor)?.kind === 'grid';
   const refused: RefusedItem[] = isGridSelection
     ? [
         ...getRefusedLeafFormats(
@@ -367,26 +390,32 @@ const getRefusedItems = (editor: Editor) => {
 
   if (
     hasPlugin(editor, BlockquotePlugin) &&
-    !editor.can((tx) => blockquoteToggle(tx))
+    !editor.can((tx) => {
+      if (!blockquoteToggle(tx)) tx.refuse('turn-into-refused');
+    })
   ) {
     refused.push('quote');
   }
   if (
     hasPlugin(editor, CalloutPlugin) &&
-    !editor.can((tx) => calloutToggle(tx))
+    !editor.can((tx) => {
+      if (!calloutToggle(tx)) tx.refuse('turn-into-refused');
+    })
   ) {
     refused.push('callout');
   }
   if (
     hasPlugin(editor, DetailsPlugin) &&
-    !editor.can((tx) => detailsToggle(tx))
+    !editor.can((tx) => {
+      if (!detailsToggle(tx)) tx.refuse('turn-into-refused');
+    })
   ) {
     refused.push('details');
   }
   if (
     hasPlugin(editor, CodeBlockPlugin) &&
     !editor.can((tx) => {
-      codeBlockToggle(tx);
+      if (!codeBlockToggle(tx)) tx.refuse('turn-into-refused');
     })
   ) {
     refused.push('code');
@@ -397,7 +426,9 @@ const getRefusedItems = (editor: Editor) => {
 
       if (
         !editor.can((tx) => {
-          columnGroupToggle(tx, { columns: count });
+          if (!columnGroupToggle(tx, { columns: count })) {
+            tx.refuse('turn-into-refused');
+          }
         })
       ) {
         refused.push(count === 2 ? 'columns-2' : 'columns-3');
@@ -522,7 +553,7 @@ export function TurnIntoToolbarButton({
     }
   }, [open]);
   const hasSelection = useEditorSelector(
-    (current) => readBlocks(current, 'highest').length > 0,
+    (current) => readBlocks(current).length > 0,
     { dependsOn: 'selection' }
   );
   const formatShortcut = useFormatShortcut();
@@ -568,9 +599,9 @@ export function TurnIntoToolbarButton({
         label: itemLabel,
         value: type,
         onSelect: () => {
-          if (selectionGet(editor)?.kind === 'grid') {
-            if (editor.state.readOnly) return;
-            editor.tx((tx) => {
+          if (selectionOf(editor)?.kind === 'grid') {
+            if (editor.readOnly) return;
+            editor.update((tx) => {
               applyGridListFormat(tx, type);
             });
 
@@ -591,12 +622,14 @@ export function TurnIntoToolbarButton({
             icon: <QuoteIcon />,
             label: 'Quote',
             shortcut: formatShortcut(
-              pluginShortcuts(editor, BlockquotePlugin).toggle?.keys
+              pluginShortcuts(editor, BlockquotePlugin).find(
+                (shortcut) => shortcut.name === 'toggle'
+              )?.keys
             ),
             onSelect: () => {
               const current = getStructuralState(editor).quote;
 
-              if (!current.eligible || editor.state.readOnly) return;
+              if (!current.eligible || editor.readOnly) return;
 
               toggleBlockquote(editor);
             },
@@ -616,7 +649,7 @@ export function TurnIntoToolbarButton({
               if (
                 !hasPlugin(editor, CalloutPlugin) ||
                 !current.eligible ||
-                editor.state.readOnly
+                editor.readOnly
               ) {
                 return;
               }
@@ -637,7 +670,7 @@ export function TurnIntoToolbarButton({
             onSelect: () => {
               const current = getStructuralState(editor).details;
 
-              if (!current.eligible || editor.state.readOnly) return;
+              if (!current.eligible || editor.readOnly) return;
               if (!hasPlugin(editor, DetailsPlugin)) return;
 
               detailsToggle(editor);
@@ -653,14 +686,16 @@ export function TurnIntoToolbarButton({
             icon: <FileCodeIcon />,
             label: 'Code',
             shortcut: formatShortcut(
-              pluginShortcuts(editor, CodeBlockPlugin).toggle?.keys
+              pluginShortcuts(editor, CodeBlockPlugin).find(
+                (shortcut) => shortcut.name === 'toggle'
+              )?.keys
             ),
             onSelect: () => {
               const current = getStructuralState(editor).code;
               if (
                 !hasPlugin(editor, CodeBlockPlugin) ||
                 !current.eligible ||
-                editor.state.readOnly
+                editor.readOnly
               ) {
                 return;
               }
@@ -685,7 +720,7 @@ export function TurnIntoToolbarButton({
             if (
               !hasPlugin(editor, ColumnGroupPlugin) ||
               !current.eligible ||
-              editor.state.readOnly
+              editor.readOnly
             ) {
               return;
             }
@@ -700,16 +735,15 @@ export function TurnIntoToolbarButton({
     <DropdownMenu
       open={open}
       onOpenChange={(next) => {
-        if (next && !readOnly && !selectionGet(editor)) {
-          const start = pointsStart(editor, []);
+        if (next && !readOnly && !selectionOf(editor)) {
+          editor.update(
+            (tx) => {
+              caretInto(tx, 0, undefined, 1);
+            },
+            { save: false }
+          );
 
-          if (start) {
-            editor.update({ history: 'skip' }, (tx) => {
-              selectionSet(tx, start);
-            });
-          }
-
-          focusEditor(editor, { preventScroll: true });
+          focusEditor(editor);
         }
         setOpen(next);
       }}

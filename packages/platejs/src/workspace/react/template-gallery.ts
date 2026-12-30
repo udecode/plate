@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
 
-import type { Value } from '../../subpaths/root';
 import {
   isWorkspaceDefaultTemplate,
   type WorkspaceDefaultTemplateSelection,
@@ -14,6 +13,7 @@ import {
   type WorkspaceTemplatePreview,
   type WorkspaceTemplateVariableContext,
 } from '../app/template-gallery';
+import type { WorkspaceValue as Value } from '../value-utils.internal';
 
 type WorkspaceTemplateItemCategory<TItem extends WorkspaceTemplateItem> =
   NonNullable<TItem['category']>;

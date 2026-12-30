@@ -1,5 +1,5 @@
-import type { EditorSchemaContractIdentity } from '../core/schema-targets';
 import { isRecord, stringArray } from './properties';
+import type { EditorSchemaContractIdentity } from './schema-targets';
 import type {
   EditorSchemaContract,
   EditorSchemaContractChange,
