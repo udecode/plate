@@ -165,4 +165,20 @@ describe('NodeApi', () => {
     expect(NodeApi.leaf(editor, [9])).toBeUndefined();
     expect(NodeApi.parent(editor, null as any)).toBeUndefined();
   });
+
+  it('gets a missing path without serializing the root', () => {
+    const editor = createNestedEditor();
+    const stringify = spyOn(JSON, 'stringify');
+
+    try {
+      expect(NodeApi.get(editor, [9])).toBeUndefined();
+      expect(NodeApi.get(editor, [0, 0, 0])).toBeUndefined();
+      expect(NodeApi.get(editor, [])).toBe(editor);
+      expect(
+        stringify.mock.calls.filter(([value]) => value === editor)
+      ).toHaveLength(0);
+    } finally {
+      stringify.mockRestore();
+    }
+  });
 });

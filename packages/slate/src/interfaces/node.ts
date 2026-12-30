@@ -230,7 +230,9 @@ export const NodeApi: {
   },
   get: (...args) => {
     try {
-      return SlateNode.get(...args);
+      // Not `SlateNode.get`: it throws on a missing path, with the whole root
+      // serialized into the error message.
+      return SlateNode.getIf(...args) as any;
     } catch {}
   },
   hasSingleChild: (node) => {
