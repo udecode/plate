@@ -9,7 +9,6 @@ import {
 import type { Editor } from '../../interfaces/editor/editor-type';
 import type { NodeEntry } from '../../interfaces/node-entry';
 import type { AtOrDescendant } from '../../types';
-import { getAt } from '../../utils';
 
 export const node = <N extends DescendantOf<E>, E extends Editor = Editor>(
   editor: E,
@@ -18,9 +17,7 @@ export const node = <N extends DescendantOf<E>, E extends Editor = Editor>(
 ): NodeEntry<N> | undefined => {
   try {
     if (LocationApi.isAt(atOrOptions)) {
-      const at = getAt(editor, atOrOptions)!;
-
-      const path = editor.api.path(at, nodeOptions);
+      const path = editor.api.path(atOrOptions, nodeOptions);
 
       if (!path) return;
 
