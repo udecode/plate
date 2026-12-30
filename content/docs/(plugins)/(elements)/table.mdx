@@ -288,6 +288,9 @@ Gets the border styles for a table cell, handling special cases for first row an
 <APIItem name="element" type="TTableCellElement">
 The table cell element to get the border styles for.
 </APIItem>
+<APIItem name="path" type="Path" optional>
+The path of `element`. It must be the path of this cell: it is not validated. When provided, the cell is not looked up in the document, which is slow without a DOM (static rendering).
+</APIItem>
 <APIItem name="defaultBorder" type="Required<TTableCellElementBorder>" optional>
 The default border style to use when cell borders are not defined.
 <APISubList>
@@ -359,6 +362,9 @@ The table cell element to get the size for.
 </APIItem>
 <APIItem name="colSizes" type="number[]" optional>
 Optional array of column sizes. If not provided, will use the table's overridden column sizes.
+</APIItem>
+<APIItem name="path" type="Path" optional>
+The path of `element`. It must be the path of this cell: it is not validated. When provided, the cell is not looked up in the document, which is slow without a DOM (static rendering).
 </APIItem>
 </APIOptions>
 

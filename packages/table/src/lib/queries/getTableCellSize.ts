@@ -1,4 +1,5 @@
 import type {
+  Path,
   SlateEditor,
   TTableCellElement,
   TTableElement,
@@ -21,38 +22,44 @@ export const getTableCellSize = (
     cellIndices,
     colSizes,
     element,
+    path: pathOption,
     rowSize,
   }: {
     element: TTableCellElement;
     cellIndices?: CellIndices;
     colSizes?: number[];
+    /**
+     * Path of `element`; it must be the path of this cell. Skips the lookup of
+     * `element` in the document.
+     */
+    path?: Path;
     rowSize?: number;
   }
 ) => {
   const { api } = getEditorPlugin<TableConfig>(editor, {
     key: KEYS.table,
   });
-  const path = editor.api.findPath(element)!;
+  if (!rowSize || !colSizes) {
+    const path = pathOption ?? editor.api.findPath(element)!;
+    const [rowElement, rowPath] =
+      editor.api.parent<TTableRowElement>(path) ?? [];
 
-  if (!rowSize) {
-    const [rowElement] = editor.api.parent<TTableRowElement>(path) ?? [];
+    if (!rowSize) {
+      if (!rowElement || rowElement.type !== editor.getType(KEYS.tr)) {
+        return { minHeight: 0, width: 0 };
+      }
 
-    if (!rowElement || rowElement.type !== editor.getType(KEYS.tr)) {
-      return { minHeight: 0, width: 0 };
+      rowSize = rowElement.size ?? 0;
     }
+    if (!colSizes) {
+      if (!rowPath) return { minHeight: rowSize, width: 0 };
 
-    rowSize = rowElement.size ?? 0;
-  }
-  if (!colSizes) {
-    const [, rowPath] = editor.api.parent<TTableRowElement>(path) ?? [];
+      const [tableNode] = editor.api.parent<TTableElement>(rowPath) ?? [];
 
-    if (!rowPath) return { minHeight: rowSize, width: 0 };
+      if (!tableNode) return { minHeight: rowSize, width: 0 };
 
-    const [tableNode] = editor.api.parent<TTableElement>(rowPath) ?? [];
-
-    if (!tableNode) return { minHeight: rowSize, width: 0 };
-
-    colSizes = getTableOverriddenColSizes(tableNode);
+      colSizes = getTableOverriddenColSizes(tableNode);
+    }
   }
 
   const colSpan = api.table.getColSpan(element);

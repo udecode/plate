@@ -2,6 +2,24 @@
   "schemaVersion": 1,
   "events": [
     {
+      "id": "2026-12-30-static-table-cells-pass-path",
+      "href": "/registry/changelog/2026-12-30-static-table-cells-pass-path.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Render large static tables in linear time",
+      "change": {
+        "type": "source",
+        "date": "2026-12-30",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["table-node"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-12-21-update-katex-stylesheet",
       "href": "/registry/changelog/2026-12-21-update-katex-stylesheet.json",
       "status": "draft",
