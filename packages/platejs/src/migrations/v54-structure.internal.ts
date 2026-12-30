@@ -207,9 +207,29 @@ const normalizeTableRows = (
     if (
       !isElementNode(row) ||
       row.type !== rowType ||
-      row.children.some(isCell)
+      row.children.every(isCell)
     ) {
       next.push(row);
+      continue;
+    }
+    if (row.children.some(isCell)) {
+      changed = true;
+      const repairedCells: Descendant[] = [];
+      for (const child of row.children) {
+        if (isCell(child)) {
+          repairedCells.push(child);
+        } else if (isTextNode(child)) {
+          if (child.text.trim()) {
+            const inner = paragraphType
+              ? [{ children: [child], type: paragraphType }]
+              : [child];
+            repairedCells.push({ children: inner, type: cellType });
+          }
+        } else {
+          repairedCells.push({ children: [child], type: cellType });
+        }
+      }
+      next.push({ ...row, children: repairedCells });
       continue;
     }
     const isBlankTextOnly =
