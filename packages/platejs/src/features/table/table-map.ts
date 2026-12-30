@@ -56,21 +56,33 @@ export const isCellElement = (node: unknown): node is TableCellElement =>
     node.type === 'table-cell' ||
     node.type === 'table-header');
 
-export function getTableRows(table: ElementNode): ElementNode[] {
-  const rows: ElementNode[] = [];
+function forEachTableRow(
+  table: ElementNode,
+  visit: (row: ElementNode) => boolean
+): void {
   for (const child of table.children) {
     if (!isElementNode(child)) continue;
-    if (isTableRowNode(child)) rows.push(child);
-    else if (
+    if (isTableRowNode(child)) {
+      if (!visit(child)) return;
+    } else if (
       child.type === 'tbody' ||
       child.type === 'thead' ||
       child.type === 'tfoot'
     ) {
       for (const sub of child.children) {
-        if (isTableRowNode(sub)) rows.push(sub);
+        if (isTableRowNode(sub) && !visit(sub)) return;
       }
     }
   }
+}
+
+export function getTableRows(table: ElementNode): ElementNode[] {
+  const rows: ElementNode[] = [];
+  forEachTableRow(table, (row) => {
+    rows.push(row);
+    return true;
+  });
+  if (rows.length > 0) countWork('table.rows.scan', rows.length);
   return rows;
 }
 
@@ -91,16 +103,44 @@ export function isHeaderRowNode(row: unknown): boolean {
   return hasCell;
 }
 
+const LEADING_HEADER_ROWS_CACHE = new WeakMap<
+  ElementNode,
+  {
+    readonly count: number;
+    readonly firstChild: unknown;
+    readonly length: number;
+  }
+>();
+
 /** Counts consecutive leading rows whose cells are all table headers. */
 export function countTableLeadingHeaderRows(table: ElementNode): number {
-  const rows = getTableRows(table);
-  let count = 0;
-  while (count < rows.length && isHeaderRowNode(rows[count])) count += 1;
-  for (let r = 0; r < count; r += 1) {
-    for (const child of rows[r].children) {
-      if (isElementNode(child) && r + getRowSpan(child) > count) return 0;
-    }
+  const { children } = table;
+  const { length } = children;
+  const firstChild = length > 0 ? children[0] : undefined;
+  const cached = LEADING_HEADER_ROWS_CACHE.get(table);
+  if (cached && cached.length === length && cached.firstChild === firstChild) {
+    return cached.count;
   }
+
+  const headerRows: ElementNode[] = [];
+  let visited = 0;
+  forEachTableRow(table, (row) => {
+    visited += 1;
+    if (!isHeaderRowNode(row)) return false;
+    headerRows.push(row);
+    return true;
+  });
+  if (visited > 0) countWork('table.rows.scan', visited);
+
+  const crossesIntoBody = headerRows.some((row, r) =>
+    row.children.some(
+      (child) =>
+        isElementNode(child) && r + getRowSpan(child) > headerRows.length
+    )
+  );
+  const count = crossesIntoBody ? 0 : headerRows.length;
+
+  LEADING_HEADER_ROWS_CACHE.set(table, { count, firstChild, length });
   return count;
 }
 

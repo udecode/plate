@@ -18,9 +18,9 @@ import {
 import {
   getColSpan,
   getRowSpan,
-  getTableRows,
   isCellElement,
   isHeaderRowNode,
+  isTableRowNode,
   readStoredTableWidths,
   TableMap,
 } from './table-map';
@@ -266,7 +266,8 @@ export function readTableCellInfo(
     };
   };
 
-  const rowNode = getTableRows(found.table)[found.rowIdx];
+  const candidateRow = found.table.children[found.rowIdx];
+  const rowNode = isTableRowNode(candidateRow) ? candidateRow : undefined;
   const minHeight =
     rowSpan === 1 &&
     rowNode &&
