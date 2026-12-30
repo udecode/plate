@@ -234,8 +234,9 @@ function InkSwitchToolbarButtonInner() {
           <AlertDialogHeader>
             <AlertDialogTitle>Drop digitized ink?</AlertDialogTitle>
             <AlertDialogDescription>
-              This permanently removes the digitized ink marks you can remove
-              and their saved block copies. You cannot undo this action.
+              Permanently removes digitized ink marks you can remove and their
+              unreferenced saved copies, bypassing undo. Visible ink stays
+              untouched.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

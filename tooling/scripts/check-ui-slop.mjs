@@ -90,6 +90,24 @@ const CONTAINER_DISPLAY_RE =
   /(?:^|[\s'"`])@(?:\[[^\]]+\]|3xs|2xs|xs|sm|md|lg|xl|2xl)(?:\/[A-Za-z0-9_-]+)?:(?:block|inline|inline-block|flex|inline-flex)(?=[\s'"`]|$)/;
 const LEADING_SEPARATOR_TEXT_RE = /^\s*(?:·|•|—)\s+\S/;
 
+const MICROCOPY_SLOP_RULES = [
+  {
+    fix: 'Name the exact action and target (e.g. "Delete 3 documents?" or "Discard changes?") instead of a generic confirmation question.',
+    label: 'generic confirmation question',
+    re: /\b(?:are\s+you\s+absolutely\s+sure\??|are\s+you\s+sure\s+you\s+want\s+to)\b/giu,
+  },
+  {
+    fix: 'State the concrete consequence once directly (e.g. "Permanently deletes ... without undo") instead of boilerplate undo filler.',
+    label: 'boilerplate undo filler',
+    re: /\b(?:this\s+action\s+cannot\s+be\s+undone|you\s+cannot\s+undo\s+this\s+action)\b/giu,
+  },
+  {
+    fix: 'Name the link or button action directly instead of "Click here to".',
+    label: '"click here to" filler',
+    re: /\bclick\s+here\s+to\b/giu,
+  },
+];
+
 export function checkSourceContent(relativePath, content, filePath) {
   const findings = [];
   const seenLines = new Set();
@@ -273,6 +291,20 @@ export function checkSourceContent(relativePath, content, filePath) {
           seenLines.add(key);
           findings.push(
             `${relativePath}:${line}: passive native block component calls \`${hookName}()\`, which ejects idle blocks from native block flow. ${PASSIVE_BLOCK_HOOK_FIX_HINT}`
+          );
+        }
+      }
+    }
+
+    for (const rule of MICROCOPY_SLOP_RULES) {
+      for (const m of code.matchAll(rule.re)) {
+        const line = lineNumberAt(content, m.index ?? 0);
+        const key = `microcopy:${line}:${rule.label}`;
+        if (!seenLines.has(key)) {
+          seenLines.add(key);
+          const snippet = m[0].replace(/\s+/g, ' ').trim();
+          findings.push(
+            `${relativePath}:${line}: UI microcopy uses ${rule.label} "${snippet}". ${rule.fix}`
           );
         }
       }
