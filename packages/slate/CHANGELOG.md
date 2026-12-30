@@ -1,5 +1,12 @@
 # @udecode/slate
 
+## 53.6.6
+
+### Patch Changes
+
+- [#5626](https://github.com/udecode/plate/pull/5626) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix `editor.api.node` and `NodeApi.get` being slow when no node exists at the path. With `@platejs/list`, this made pasting or inserting many blocks at the end of the document quadratic.
+
 ## 53.6.4
 
 ### Patch Changes
