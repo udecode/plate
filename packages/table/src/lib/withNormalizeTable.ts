@@ -130,6 +130,10 @@ export const withNormalizeTable: OverrideEditor<TableConfig> = ({
           const cellTypes = getCellTypes(editor);
           const isCell = (child: Descendant) =>
             ElementApi.isElement(child) && cellTypes.includes(child.type);
+          const isEmptyChild = (child: Descendant) =>
+            TextApi.isText(child)
+              ? !child.text.trim()
+              : editor.api.isEmpty(child);
 
           if (!n.children.some(isCell)) {
             const rowIndex = path.at(-1)!;
@@ -145,19 +149,32 @@ export const withNormalizeTable: OverrideEditor<TableConfig> = ({
                 isCell
               )
             ) {
-              const isEmpty = n.children.every((child) =>
-                TextApi.isText(child)
-                  ? !child.text.trim()
-                  : editor.api.isEmpty(child)
-              );
-
-              if (isEmpty) {
+              if (n.children.every(isEmptyChild)) {
                 editor.tf.removeNodes({ at: path });
               } else {
                 // Content is never dropped: it moves into a cell.
                 editor.tf.wrapNodes(
                   { children: [], type: editor.getType(KEYS.td) },
                   { at: path, children: true }
+                );
+              }
+
+              return;
+            }
+          } else {
+            const nonCellIndex = n.children.findIndex(
+              (child) => !isCell(child)
+            );
+
+            if (nonCellIndex !== -1) {
+              const childPath = [...path, nonCellIndex];
+
+              if (isEmptyChild(n.children[nonCellIndex])) {
+                editor.tf.removeNodes({ at: childPath });
+              } else {
+                editor.tf.wrapNodes(
+                  { children: [], type: editor.getType(KEYS.td) },
+                  { at: childPath }
                 );
               }
 

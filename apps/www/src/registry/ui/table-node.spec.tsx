@@ -106,4 +106,27 @@ describe('table rows without cells', () => {
       ['td', 'td', 'td'],
     ]);
   });
+
+  it('wraps non-cell siblings beside cells in static rendering', () => {
+    const rows = getRows(
+      renderStatic([
+        cell('x'),
+        { children: [{ text: 'stray' }], type: 'p' },
+        { text: '' },
+      ])
+    );
+
+    expect(rows[1]).toEqual({ tags: ['td', 'td'], text: 'xstray' });
+  });
+
+  it('wraps non-cell siblings beside cells in the live editor', () => {
+    const rows = getRows(
+      renderLive(
+        [cell('x'), { children: [{ text: 'stray' }], type: 'p' }],
+        true
+      )
+    );
+
+    expect(rows[1]).toEqual({ tags: ['td', 'td'], text: 'xstray' });
+  });
 });

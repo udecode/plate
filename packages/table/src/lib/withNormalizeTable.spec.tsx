@@ -581,6 +581,79 @@ describe('withNormalizeTable', () => {
       expect(() => editor.tf.normalize({ force: true })).not.toThrow();
       expect(editor.children).toEqual([]);
     });
+
+    it('wraps non-cell siblings in a row that also has cells and removes empty ones', () => {
+      const editor = normalize(
+        <fragment>
+          <htable>
+            <htr>
+              <htd>
+                <hp>a</hp>
+              </htd>
+              <hp>stray</hp>
+              <hp>
+                <htext />
+              </hp>
+            </htr>
+          </htable>
+        </fragment>
+      );
+
+      expect(editor.children).toMatchObject(
+        (
+          <fragment>
+            <htable>
+              <htr>
+                <htd>
+                  <hp>a</hp>
+                </htd>
+                <htd>
+                  <hp>stray</hp>
+                </htd>
+              </htr>
+            </htable>
+          </fragment>
+        ) as any as Value
+      );
+    });
+
+    it('wraps stray content from a pasted row with cells into a cell', () => {
+      const editor = createSlateEditor({
+        nodeId: true,
+        plugins: getTestTablePlugins(),
+        selection: {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 0, path: [0, 0] },
+        },
+        value: (
+          <fragment>
+            <hp>
+              <htext />
+            </hp>
+          </fragment>
+        ) as any as Value,
+      });
+
+      editor.tf.insertFragment(
+        editor.api.html.deserialize({
+          element:
+            '<table><tbody><tr><td>a</td><td>b</td></tr><tr><td>c</td>stray</tr></tbody></table>',
+        })
+      );
+
+      const table = editor.children.find(
+        (node) => node.type === 'table'
+      ) as any;
+
+      expect(
+        table.children.map((row: any) =>
+          row.children.map((child: any) => child.type)
+        )
+      ).toEqual([
+        ['td', 'td'],
+        ['td', 'td'],
+      ]);
+    });
   });
 
   // https://github.com/udecode/editor-protocol/issues/65
