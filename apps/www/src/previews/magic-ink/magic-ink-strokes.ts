@@ -124,9 +124,17 @@ export const strikeWord = (
     | undefined;
 
   const prefer = (candidate: NonNullable<typeof best>) => {
+    if (!best) {
+      best = candidate;
+      return;
+    }
+    const lineGap = candidate.lineDist - best.lineDist;
+    if (Math.abs(lineGap) > 8) {
+      if (lineGap < 0) best = candidate;
+      return;
+    }
     if (
-      !best ||
-      (candidate.iou !== best.iou
+      candidate.iou !== best.iou
         ? candidate.iou > best.iou
         : candidate.distX !== best.distX
           ? candidate.distX < best.distX
@@ -134,7 +142,7 @@ export const strikeWord = (
             ? candidate.lineDist < best.lineDist
             : candidate.centerDist !== best.centerDist
               ? candidate.centerDist < best.centerDist
-              : candidate.charOverlap > best.charOverlap)
+              : candidate.charOverlap > best.charOverlap
     ) {
       best = candidate;
     }
@@ -150,6 +158,10 @@ export const strikeWord = (
     const relMaxX = maxX - left;
     const relMidX = strokeMidX - left;
     const relMidY = strokeMidY - top;
+
+    const directLineIndex = copy.lines.findIndex(
+      (line) => relMidY >= line.top && relMidY <= line.top + line.height
+    );
 
     if (runs.length > 0) {
       const multiLine =
@@ -175,6 +187,7 @@ export const strikeWord = (
       };
 
       let matchedRun = false;
+      let matchedDirectLine = directLineIndex === -1;
       for (const span of words) {
         let wordWidth = 0;
         let pxOverlap = 0;
@@ -182,6 +195,7 @@ export const strikeWord = (
         let distX = Number.POSITIVE_INFINITY;
         let centerDist = Number.POSITIVE_INFINITY;
         let lineDist = Number.POSITIVE_INFINITY;
+        let touchesDirectLine = false;
 
         for (const run of runs) {
           if (run.end <= run.start) continue;
@@ -195,6 +209,7 @@ export const strikeWord = (
           const segRight =
             run.left + ((ovEnd - run.start) / runChars) * run.width;
           const lineIndex = lineOfOffset(copy.lines, run.start);
+          if (lineIndex === directLineIndex) touchesDirectLine = true;
           const [bandMinX, bandMaxX] = bandXForLine(lineIndex);
           const line = copy.lines[lineIndex];
 
@@ -222,6 +237,7 @@ export const strikeWord = (
 
         if (charOverlap === 0) continue;
         matchedRun = true;
+        if (touchesDirectLine) matchedDirectLine = true;
         prefer({
           blockId: copy.block,
           centerDist,
@@ -234,17 +250,68 @@ export const strikeWord = (
           text: span.text,
         });
       }
-      if (matchedRun) continue;
+      if (matchedRun && matchedDirectLine) continue;
     }
 
-    const from =
-      runs[0]?.start ??
-      (copy.width > 0
-        ? Math.round(clamp01(relMidX / copy.width) * copy.text.length)
-        : -1);
-    const to = runs.at(-1)?.end ?? from + 1;
+    const fallbackLineIndex =
+      directLineIndex !== -1
+        ? directLineIndex
+        : copy.lines.length > 0
+          ? copy.lines.reduce(
+              (bestIdx, line, idx) =>
+                Math.abs(line.top + line.height / 2 - relMidY) <
+                Math.abs(
+                  copy.lines[bestIdx].top +
+                    copy.lines[bestIdx].height / 2 -
+                    relMidY
+                )
+                  ? idx
+                  : bestIdx,
+              0
+            )
+          : -1;
+    const fallbackLine =
+      fallbackLineIndex >= 0 ? copy.lines[fallbackLineIndex] : undefined;
+    const fallbackLineStart =
+      fallbackLineIndex > 0 ? copy.lines[fallbackLineIndex - 1].end : 0;
+    const fallbackLineEnd = fallbackLine?.end ?? copy.text.length;
+    const lineWords =
+      fallbackLine !== undefined
+        ? words.filter(
+            (span) =>
+              span.end > fallbackLineStart && span.start < fallbackLineEnd
+          )
+        : words;
+    const candidateWords = lineWords.length > 0 ? lineWords : words;
+
+    let from = -1;
+    let to = 0;
+    if (fallbackLine && fallbackLine.width > 0) {
+      const lineChars = Math.max(1, fallbackLineEnd - fallbackLineStart);
+      from =
+        fallbackLineStart +
+        Math.round(
+          clamp01((relMinX - fallbackLine.left) / fallbackLine.width) *
+            lineChars
+        );
+      to = Math.max(
+        from + 1,
+        fallbackLineStart +
+          Math.round(
+            clamp01((relMaxX - fallbackLine.left) / fallbackLine.width) *
+              lineChars
+          )
+      );
+    } else {
+      from =
+        runs[0]?.start ??
+        (copy.width > 0
+          ? Math.round(clamp01(relMidX / copy.width) * copy.text.length)
+          : -1);
+      to = runs.at(-1)?.end ?? from + 1;
+    }
     if (from < 0) continue;
-    const word = nearestBy(words, (span) => {
+    const word = nearestBy(candidateWords, (span) => {
       const overlap = Math.min(span.end, to) - Math.max(span.start, from);
       return overlap > 0
         ? -overlap
@@ -261,7 +328,9 @@ export const strikeWord = (
         distX: Number.POSITIVE_INFINITY,
         end: word.end,
         iou: 0,
-        lineDist: Number.POSITIVE_INFINITY,
+        lineDist: fallbackLine
+          ? Math.abs(fallbackLine.top + fallbackLine.height / 2 - relMidY)
+          : Number.POSITIVE_INFINITY,
         start: word.start,
         text: word.text,
       });

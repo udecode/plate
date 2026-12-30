@@ -10,19 +10,25 @@ import {
   definePlugin,
   type Editor,
   type EditorDocumentValue,
+  type Point,
   type Range,
   type Value,
   isElementNode,
   isRange,
+  isTextNode,
+  nodeGet,
+  nodeTexts,
   rangeEquals,
   rangeIsCollapsed,
   focusEditor,
+  isEditorFocused,
   nodesGet,
   nodesInsert,
   nodeText,
   resolveDOMRange,
   scrollEditorIntoView,
   selectionGet,
+  selectionSet,
   valueGet,
   decorationFacet,
   lifecycleFacet,
@@ -2493,6 +2499,49 @@ const readSharedReport = (
   return report;
 };
 
+function resolveGuardrailsFocusPoint(
+  editor: Editor,
+  preferredRange?: Range | null
+): Point | null {
+  if (preferredRange) {
+    const targetNode = nodeGet(editor, preferredRange.anchor.path);
+
+    if (isTextNode(targetNode)) {
+      return {
+        offset: Math.min(preferredRange.anchor.offset, targetNode.text.length),
+        path: preferredRange.anchor.path,
+      };
+    }
+  }
+
+  const firstText = nodeTexts(valueGet(editor)).next();
+
+  return firstText.done ? null : { offset: 0, path: firstText.value[1] };
+}
+
+const isCoarsePointer = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(pointer: coarse)').matches;
+
+function focusGuardrailsEditor(editor: Editor, preferredRange?: Range | null) {
+  if (!selectionGet(editor)) {
+    const point = resolveGuardrailsFocusPoint(editor, preferredRange);
+
+    if (point) {
+      editor.tx(
+        (tx) => {
+          selectionSet(tx, { anchor: point, focus: point });
+        },
+        { save: false }
+      );
+    }
+  }
+  if (!isCoarsePointer() || isEditorFocused(editor)) {
+    focusEditor(editor);
+  }
+}
+
 function useGuardrailsReview(
   pack: CompiledGuardrailRulepack | GuardrailRulepack
 ) {
@@ -2538,6 +2587,10 @@ function useGuardrailsReview(
     canFixAll: fixableMatchedDiagnostics.length > 1,
     compiled,
     fixAll: () => {
+      const firstRange = fixableMatchedDiagnostics[0]
+        ? guardrailsRange(editor, fixableMatchedDiagnostics[0].id)
+        : null;
+
       guardrailsApplyActions(
         editor,
         fixableMatchedDiagnostics.map((diag) => ({
@@ -2545,6 +2598,7 @@ function useGuardrailsReview(
           diagnosticId: diag.id,
         }))
       );
+      focusGuardrailsEditor(editor, firstRange);
     },
     isBlocked,
     issueCount,
@@ -2733,10 +2787,7 @@ export function GuardrailsPanel({
         {canFixAll && (
           <Button
             className="h-7 px-2.5 text-xs transition-none"
-            onClick={() => {
-              fixAll();
-              focusEditor(editor);
-            }}
+            onClick={fixAll}
             onMouseDown={(event) => event.preventDefault()}
             size="sm"
           >
@@ -2816,15 +2867,17 @@ export function GuardrailsPanel({
                   <Button
                     className="max-w-full self-start text-xs"
                     onClick={() => {
+                      const range = guardrailsRange(editor, matchingDiag.id);
+
                       if (primaryAction) {
                         guardrailsApplyAction(
                           editor,
                           matchingDiag.id,
                           primaryAction
                         );
+                        focusGuardrailsEditor(editor, range);
                         return;
                       }
-                      const range = guardrailsRange(editor, matchingDiag.id);
 
                       guardrailsSelect(editor, matchingDiag.id);
                       if (range) {

@@ -1180,19 +1180,27 @@ export function useToolbarOverlayTrigger(
         clearPendingRelease();
         if (!openRef.current) reportOverlayOpen(overlayId, false);
       };
-      const onPointerEnd = () => {
+      const onPointerUp = (event: PointerEvent) => {
+        globalThis.clearTimeout(timer);
+        // iOS Safari dispatches touch `click` asynchronously after `pointerup` while the editor has already blurred; hold the toolbar open long enough for `click` to open the menu.
+        timer = globalThis.setTimeout(
+          releaseNow,
+          event.pointerType === 'touch' ? 180 : 0
+        );
+      };
+      const onPointerCancel = () => {
         globalThis.clearTimeout(timer);
         timer = globalThis.setTimeout(releaseNow, 0);
       };
 
-      // Release optimistic hold immediately after pointerup (or 250ms fallback) if the press aborted without opening.
-      timer = globalThis.setTimeout(releaseNow, 250);
-      targetView?.addEventListener('pointerup', onPointerEnd, true);
-      targetView?.addEventListener('pointercancel', onPointerEnd, true);
+      // Release optimistic hold after pointerup (or fallback timeout) if the press aborted without opening.
+      timer = globalThis.setTimeout(releaseNow, 600);
+      targetView?.addEventListener('pointerup', onPointerUp, true);
+      targetView?.addEventListener('pointercancel', onPointerCancel, true);
       releaseCleanupRef.current = () => {
         globalThis.clearTimeout(timer);
-        targetView?.removeEventListener('pointerup', onPointerEnd, true);
-        targetView?.removeEventListener('pointercancel', onPointerEnd, true);
+        targetView?.removeEventListener('pointerup', onPointerUp, true);
+        targetView?.removeEventListener('pointercancel', onPointerCancel, true);
       };
     },
   };

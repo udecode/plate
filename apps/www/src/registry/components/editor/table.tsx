@@ -442,11 +442,13 @@ function TableFloatingToolbarBase({
     active: isInTable && !handleMenuOpen && !dismissed,
     allowReadOnly: true,
     focusMode: 'focused',
+    holdOnBarFocusWhenYielded: true,
   });
   // Touch docks the keyboard toolbar at the viewport bottom, so the table toolbar sits above the table instead of stacking on it.
   const touch = useCoarsePointer(wrapperEl?.ownerDocument);
   const resolvedSide = touch ? 'top' : (props.side ?? 'bottom');
-  const dockOnOverflow = !touch && resolvedSide === 'bottom';
+  const dockBottom = !touch && resolvedSide === 'bottom';
+  const dockOnOverflow = dockBottom || (touch && resolvedSide === 'top');
   const boundary =
     props.boundary ??
     wrapperEl?.closest<HTMLElement>('[data-slot="editor-container"]') ??
@@ -500,7 +502,7 @@ function TableFloatingToolbarBase({
       >
         <FloatingPopoverAnchor
           element={
-            dockOnOverflow
+            dockBottom
               ? isOpen
                 ? TABLE_TOOLBAR_DOCKED_OPEN_ANCHOR_ELEMENT
                 : TABLE_TOOLBAR_DOCKED_ANCHOR_ELEMENT

@@ -220,6 +220,7 @@ const BOOK_DIFF_CLASS = [
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:[background-image:linear-gradient(to_top,var(--book-paper)_0_var(--book-cap-ul,4.5px),var(--book-del-solid)_var(--book-cap-ul,4.5px)_100%)]',
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:text-(--book-del)',
   '[&_h2+p[data-book-first-authored~=delete]]:first-letter:opacity-45',
+  '[&_p:has([data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert],[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete])]:text-start',
   '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:block',
   '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:clear-both',
   '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:before:h-1.5',

@@ -1455,11 +1455,12 @@ function FindButton({
   isPortaled?: boolean;
   onOpen: () => void;
 }) {
-  return (
+  const button = (
     <div
       className={cn(
-        'absolute end-2 top-2 print:hidden',
-        isPortaled ? 'pointer-events-auto' : 'z-[60]'
+        isPortaled
+          ? 'pointer-events-auto absolute end-2 top-2 print:hidden'
+          : 'pointer-events-auto'
       )}
       data-slot="find-button"
     >
@@ -1480,6 +1481,17 @@ function FindButton({
           <TooltipContent>Find</TooltipContent>
         </Tooltip>
       </TooltipProvider>
+    </div>
+  );
+
+  if (isPortaled) return button;
+
+  return (
+    <div
+      className="pointer-events-none sticky top-2 z-[60] flex h-0 justify-end overflow-visible pe-2 print:hidden"
+      data-slot="find-button-anchor"
+    >
+      {button}
     </div>
   );
 }

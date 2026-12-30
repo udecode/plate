@@ -50,7 +50,7 @@ type FloatingContentCallbacks = {
 
 type FloatingReactTreeHandlers = {
   onBlurCapture: () => void;
-  onFocusCapture: () => void;
+  onFocusCapture: (event: React.FocusEvent) => void;
   onKeyDown: (event: React.KeyboardEvent) => void;
   onKeyDownCapture: (event: React.KeyboardEvent) => void;
   onPointerDownCapture: () => void;
@@ -290,6 +290,7 @@ export function FloatingPopover({
   >(null);
   const pointerInsideReactTreeRef = React.useRef(false);
   const focusInsideReactTreeRef = React.useRef(false);
+  const focusInsideEventsRef = React.useRef(new WeakSet<Event>());
   const focusWasInsideReactTreeRef = React.useRef(false);
   const escapePreventedBeforeReactTreeRef = React.useRef(false);
   const escapePreventedInReactTreeRef = React.useRef(false);
@@ -655,15 +656,37 @@ export function FloatingPopover({
     };
 
     const onFocusIn = (event: FocusEvent) => {
-      if (focusInsideReactTreeRef.current) return;
+      if (
+        focusInsideReactTreeRef.current ||
+        focusInsideEventsRef.current.has(event)
+      ) {
+        return;
+      }
 
       const { insideElement: insideEl, isInside: insidePred } =
         livePropsRef.current;
+
+      const targetEl = resolveTargetElement(event.target);
+      const anchorEl = resolveAnchorElement(
+        livePropsRef.current.anchor,
+        hostRef.current
+      );
+      const targetEditorContainer = targetEl?.closest(
+        '[data-slot="editor-container"]'
+      );
+      const isHostEditor =
+        targetEl?.getAttribute('contenteditable') === 'true' &&
+        (isNodeContained(targetEl, anchorEl) ||
+          (anchorEl !== null &&
+            targetEditorContainer !== null &&
+            targetEditorContainer ===
+              anchorEl.closest('[data-slot="editor-container"]')));
 
       if (
         !floatingRef.current ||
         isNodeContained(floatingRef.current, event.target) ||
         isNodeContained(hostRef.current, event.target) ||
+        isHostEditor ||
         matchesInside(insideEl, insidePred, event.target)
       ) {
         return;
@@ -714,8 +737,9 @@ export function FloatingPopover({
       onBlurCapture: () => {
         focusInsideReactTreeRef.current = false;
       },
-      onFocusCapture: () => {
+      onFocusCapture: (event) => {
         focusInsideReactTreeRef.current = true;
+        focusInsideEventsRef.current.add(event.nativeEvent);
         focusWasInsideReactTreeRef.current = true;
       },
       onKeyDown: (event) => {
@@ -986,13 +1010,23 @@ function findVerticalDockBoundary(
   anchorEl: Element | null,
   explicitBoundary: Element | null | undefined
 ): Element | undefined {
-  if (explicitBoundary) return explicitBoundary;
+  const view = (explicitBoundary ?? anchorEl)?.ownerDocument?.defaultView;
+  if (!view) return explicitBoundary ?? undefined;
 
-  const view = anchorEl?.ownerDocument?.defaultView;
-  if (!anchorEl || !view) return undefined;
+  if (explicitBoundary) {
+    const { overflowY } = view.getComputedStyle(explicitBoundary);
+    if (
+      overflowY === 'auto' ||
+      overflowY === 'scroll' ||
+      overflowY === 'overlay'
+    ) {
+      return explicitBoundary;
+    }
+  }
 
-  const editorContainer = anchorEl.closest('[data-slot="editor-container"]');
-  let current = editorContainer ?? anchorEl.parentElement;
+  const editorContainer =
+    explicitBoundary ?? anchorEl?.closest('[data-slot="editor-container"]');
+  let current = editorContainer ?? anchorEl?.parentElement ?? null;
   let bestEl: Element | undefined;
   let bestBottom = view.innerHeight;
 
@@ -1027,7 +1061,7 @@ function findVerticalDockBoundary(
     current = current.parentElement;
   }
 
-  return bestEl;
+  return bestEl ?? explicitBoundary ?? undefined;
 }
 
 /**
