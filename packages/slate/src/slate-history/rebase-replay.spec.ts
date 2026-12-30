@@ -182,6 +182,73 @@ describe('normalizers that add nodes after an undo or redo', () => {
   });
 });
 
+describe('undo of a move into another column', () => {
+  const column = (...texts: string[]) => ({
+    children: texts.map((text) => p(text)),
+    type: 'column',
+  });
+  const texts = (editor: any) =>
+    editor.children.map((node: any) =>
+      node.type === 'column' ? strings(node) : strings({ children: [node] })[0]
+    );
+
+  it('keeps the moved block when its old column is removed', () => {
+    const editor = setup([column('a', 'b'), p('c')]);
+
+    editor.tf.insertText('!', { at: { offset: 1, path: [1, 0] } });
+    editor.tf.withNewBatch(() =>
+      editor.tf.withoutNormalizing(() => {
+        editor.tf.insertNodes({ children: [], type: 'column' }, { at: [2] });
+        editor.tf.moveNodes({ at: [0, 0], to: [2, 0] });
+      })
+    );
+    editor.tf.withoutSaving(() => editor.tf.removeNodes({ at: [0] }));
+    expect(texts(editor)).toEqual(['c!', ['a']]);
+
+    editor.undo();
+    expect(texts(editor)).toEqual(['c', ['a']]);
+    expect(editor.history.undos).toHaveLength(0);
+    editor.redo();
+    expect(texts(editor)).toEqual(['c!', ['a']]);
+  });
+
+  it('removes the new column after the moved block is removed', () => {
+    const editor = setup([column('a', 'b'), p('c')]);
+
+    editor.tf.withoutNormalizing(() => {
+      editor.tf.insertNodes({ children: [], type: 'column' }, { at: [2] });
+      editor.tf.moveNodes({ at: [0, 0], to: [2, 0] });
+    });
+    editor.tf.withoutSaving(() => editor.tf.removeNodes({ at: [2, 0] }));
+
+    editor.undo();
+    expect(texts(editor)).toEqual([['b'], 'c']);
+  });
+
+  it('removes another inserted block after the old column is removed', () => {
+    const editor = setup([column('a', 'b'), p('c')]);
+
+    editor.tf.insertNodes(p('new'), { at: [1] });
+    editor.tf.moveNodes({ at: [0, 0], to: [3] });
+    editor.tf.withoutSaving(() => editor.tf.removeNodes({ at: [0] }));
+    expect(texts(editor)).toEqual(['new', 'c', 'a']);
+
+    editor.undo();
+    expect(texts(editor)).toEqual(['c', 'a']);
+  });
+
+  it('restores the properties of the new column after the old one is removed', () => {
+    const editor = setup([column('a', 'b'), column('c')]);
+
+    editor.tf.setNodes({ wide: true }, { at: [1] });
+    editor.tf.moveNodes({ at: [0, 0], to: [1, 0] });
+    editor.tf.withoutSaving(() => editor.tf.removeNodes({ at: [0] }));
+
+    editor.undo();
+    expect(editor.children).toEqual([column('a', 'c')]);
+  });
+});
+
 describe('selection after a redo', () => {
   it('moves the restored selection with an unsaved insert above it', () => {
     const editor = setup([p('one'), p('two')]);
