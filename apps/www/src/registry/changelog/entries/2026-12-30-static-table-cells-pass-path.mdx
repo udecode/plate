@@ -1,0 +1,12 @@
+---
+id: 2026-12-30-static-table-cells-pass-path
+date: 2026-12-30
+status: draft
+kind: fix
+summary: "Render large static tables in linear time"
+change: {"type":"source","date":"2026-12-30","commits":[]}
+release: {"status":"unresolved"}
+diagnostics: []
+---
+<!-- entry: {"id":"2026-12-30-table-render-large-tables-linear-b331af56","kind":"fix","migrationNotes":["Upgrade `@platejs/table` to `>=53.6.6` when adopting this `table-node-static.tsx` update so `getCellSize` and `getCellBorders` accept `path`."]} -->
+- **`table-node`**: Pass the cell `path` to `getCellSize` and `getCellBorders` in `TableCellElementStatic` so static tables no longer search the document per cell.

@@ -151,4 +151,48 @@ describe('getTableCellBorders', () => {
       top: undefined,
     });
   });
+
+  it('reads the row and table from the given path without looking the cell up', () => {
+    const input = (
+      <editor>
+        <htable>
+          <htr>
+            <htd>
+              <hp>11</hp>
+            </htd>
+            <htd>
+              <hp>12</hp>
+            </htd>
+          </htr>
+          <htr>
+            <htd>
+              <hp>21</hp>
+            </htd>
+            <htd>
+              <hp>22</hp>
+            </htd>
+          </htr>
+        </htable>
+      </editor>
+    ) as any as SlateEditor;
+
+    const editor = createTableEditor(input);
+    const element = ((editor.children[0] as any).children[1] as any)
+      .children[0];
+    const findPathSpy = spyOn(editor.api, 'findPath');
+
+    expect(
+      getTableCellBorders(editor, {
+        defaultBorder: { size: 1 },
+        element,
+        path: [0, 1, 0],
+      })
+    ).toEqual({
+      bottom: { color: undefined, size: 1, style: undefined },
+      left: { color: undefined, size: 1, style: undefined },
+      right: { color: undefined, size: 1, style: undefined },
+      top: undefined,
+    });
+    expect(findPathSpy).not.toHaveBeenCalled();
+  });
 });
