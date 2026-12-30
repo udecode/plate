@@ -546,6 +546,41 @@ describe('withNormalizeTable', () => {
         )
       ).toEqual([['td'], ['td']]);
     });
+
+    it('handles a non-element sibling before an empty row without throwing', () => {
+      const editor = createSlateEditor({
+        nodeId: true,
+        plugins: getTestTablePlugins(),
+        value: [
+          {
+            children: [
+              {
+                children: [{ children: [{ text: 'a' }], type: 'td' }],
+                type: 'tr',
+              },
+            ],
+            type: 'table',
+          },
+        ] as Value,
+      });
+
+      editor.children = [
+        {
+          children: [
+            { text: '' },
+            { children: [{ text: '' }], type: 'tr' },
+            {
+              children: [{ children: [{ text: 'a' }], type: 'td' }],
+              type: 'tr',
+            },
+          ],
+          type: 'table',
+        },
+      ] as any as Value;
+
+      expect(() => editor.tf.normalize({ force: true })).not.toThrow();
+      expect(editor.children).toEqual([]);
+    });
   });
 
   // https://github.com/udecode/editor-protocol/issues/65

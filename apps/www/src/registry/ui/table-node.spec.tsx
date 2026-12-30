@@ -66,7 +66,7 @@ const getRows = (html: string) => {
     tags: [...row.children].map((child) =>
       child.tagName.toLowerCase().replace('x-', '')
     ),
-    text: row.textContent?.replace(/﻿/g, ''),
+    text: row.textContent?.replace(/\uFEFF/g, ''),
   }));
 };
 

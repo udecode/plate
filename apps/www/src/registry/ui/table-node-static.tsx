@@ -4,7 +4,7 @@ import type { TTableCellElement, TTableElement } from 'platejs';
 import type { SlateElementProps } from 'platejs/static';
 
 import { BaseTablePlugin, getCellTypes } from '@platejs/table';
-import { TextApi } from 'platejs';
+import { ElementApi, TextApi } from 'platejs';
 import { SlateElement } from 'platejs/static';
 
 import { cn } from '@/lib/utils';
@@ -37,8 +37,8 @@ export function TableElementStatic({
 export function TableRowElementStatic(props: SlateElementProps) {
   const { editor, element } = props;
   const cellTypes = getCellTypes(editor);
-  const hasCells = element.children.some((child) =>
-    cellTypes.includes(child.type as string)
+  const hasCells = element.children.some(
+    (child) => ElementApi.isElement(child) && cellTypes.includes(child.type)
   );
   const isBlank = element.children.every(
     (child) => TextApi.isText(child) && !child.text.trim()

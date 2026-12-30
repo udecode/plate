@@ -14,6 +14,23 @@ import type { TableConfig } from './BaseTablePlugin';
 import { getRowSpan, getTableColumnCount } from './queries';
 import { computeCellIndices, getCellTypes } from './utils/index';
 
+const isRowCoveredBySpan = (
+  table: TTableElement,
+  rowIndex: number,
+  isCell: (child: Descendant) => boolean
+) =>
+  table.children
+    .slice(0, rowIndex)
+    .some(
+      (row, index) =>
+        ElementApi.isElement(row) &&
+        row.children.some(
+          (cell) =>
+            isCell(cell) &&
+            index + getRowSpan(cell as TTableCellElement) > rowIndex
+        )
+    );
+
 /**
  * Normalize table:
  *
@@ -121,17 +138,13 @@ export const withNormalizeTable: OverrideEditor<TableConfig> = ({
             // alone. Any other row without cells (e.g. a pasted `<tr></tr>`)
             // is not part of the grid, and its child is invalid HTML inside
             // `<tr>`.
-            const isSpanned = (parentEntry[0] as TTableElement).children
-              .slice(0, rowIndex)
-              .some((row, index) =>
-                (row.children as Descendant[]).some(
-                  (cell) =>
-                    isCell(cell) &&
-                    index + getRowSpan(cell as TTableCellElement) > rowIndex
-                )
-              );
-
-            if (!isSpanned) {
+            if (
+              !isRowCoveredBySpan(
+                parentEntry[0] as TTableElement,
+                rowIndex,
+                isCell
+              )
+            ) {
               const isEmpty = n.children.every((child) =>
                 TextApi.isText(child)
                   ? !child.text.trim()

@@ -51,6 +51,7 @@ import {
   type TTableCellElement,
   type TTableElement,
   type TTableRowElement,
+  ElementApi,
   KEYS,
   PathApi,
 } from 'platejs';
@@ -1169,8 +1170,8 @@ export function TableRowElement({
   );
   const hasControls = !readOnly && !isSelectionAreaVisible;
   const cellTypes = getCellTypes(editor);
-  const hasCells = element.children.some((child) =>
-    cellTypes.includes(child.type as string)
+  const hasCells = element.children.some(
+    (child) => ElementApi.isElement(child) && cellTypes.includes(child.type)
   );
 
   const { isDragging, nodeRef, previewRef, handleRef } = useDraggable({

@@ -3,6 +3,7 @@ import {
   type TTableCellElement,
   type TTableElement,
   type TTableRowElement,
+  ElementApi,
   getEditorPlugin,
   KEYS,
 } from 'platejs';
@@ -49,6 +50,7 @@ export function computeCellIndices(
 
   for (let rowIndex = 0; rowIndex < tableNode.children.length; rowIndex++) {
     const row = tableNode.children[rowIndex] as TTableRowElement;
+    if (!ElementApi.isElement(row)) continue;
     let colIndex = 0;
 
     for (const cellElement of row.children as TTableCellElement[]) {
