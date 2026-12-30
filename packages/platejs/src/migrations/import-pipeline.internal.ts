@@ -80,9 +80,7 @@ const finalizeChildren = (
     return out;
   }
   if (type === 'tableRow') {
-    return hasChildType(children, 'tableCell')
-      ? [...children]
-      : [N.createEmptyTableCell(s)];
+    return hasChildType(children, 'tableCell') ? [...children] : [];
   }
   if (type === 'table') {
     return hasChildType(children, 'tableRow')
@@ -259,7 +257,8 @@ const finalizeNodes = (
     );
     let el: R = {
       ...props,
-      children: finalKids.length ? finalKids : [{ text: '' }],
+      children:
+        finalKids.length || type === 'tableRow' ? finalKids : [{ text: '' }],
       id: N.mintNodeId(s, raw.id),
       type,
     };
@@ -559,9 +558,12 @@ export function importTable(
               ),
             ];
           }
-          const cells = C.mapNodes(nested, next, (cell, at) =>
-            part(cell, at, false, widths)
-          );
+          const cells =
+            preserveId && nested.every((c) => C.isTextNode(c) && !c.text.trim())
+              ? []
+              : C.mapNodes(nested, next, (cell, at) =>
+                  part(cell, at, false, widths)
+                );
           if (!columnWidths && widths.some((w) => w !== null)) {
             columnWidths = widths;
           }

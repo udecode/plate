@@ -175,6 +175,69 @@ const clampNum = (
       : { ...el, [key]: v };
 };
 
+const readPositiveInt = (v: unknown) =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : 1;
+
+const normalizeTableRows = (
+  rows: readonly Descendant[],
+  rowType: string,
+  cellType: string,
+  paragraphType: string | undefined
+): readonly Descendant[] => {
+  const isCell = (c: Descendant): c is ElementNode =>
+    isElementNode(c) && c.type === cellType;
+  const isCovered = (rowIndex: number) =>
+    rows
+      .slice(0, rowIndex)
+      .some(
+        (prev, prevIndex) =>
+          isElementNode(prev) &&
+          prev.type === rowType &&
+          prev.children.some(
+            (cell) =>
+              isCell(cell) &&
+              prevIndex + readPositiveInt(cell.rowSpan) > rowIndex
+          )
+      );
+
+  let changed = false;
+  const next: Descendant[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (
+      !isElementNode(row) ||
+      row.type !== rowType ||
+      row.children.some(isCell)
+    ) {
+      next.push(row);
+      continue;
+    }
+    const isBlankTextOnly =
+      row.children.length > 0 &&
+      row.children.every((c) => isTextNode(c) && !c.text.trim());
+    if (isBlankTextOnly) {
+      changed = true;
+      if (isCovered(i)) next.push({ ...row, children: [] });
+      continue;
+    }
+    if (row.children.length > 0) {
+      changed = true;
+      const cellChildren =
+        row.children.every(isTextNode) && paragraphType
+          ? [{ children: row.children, type: paragraphType }]
+          : row.children;
+      next.push({
+        ...row,
+        children: [{ children: cellChildren, type: cellType }],
+      });
+      continue;
+    }
+    next.push(row);
+  }
+  if (!changed) return rows;
+  return next.length > 0 ? next : [{ children: [], type: rowType }];
+};
+
 const createNormalizer = (
   allocFootnoteRef: (loc: string) => string,
   builtIns: ReturnType<typeof builtinsFor>,
@@ -193,6 +256,7 @@ const createNormalizer = (
   const tableType = elementType('table');
   const rowType = elementType('tableRow');
   const cellType = elementType('tableCell');
+  const paragraphType = elementType('paragraph');
   const typeClamps: ReadonlyArray<
     readonly [string | undefined, string, ClampMode]
   > = [
@@ -387,6 +451,15 @@ const createNormalizer = (
         });
         if (ch) el = { ...el, columnWidths: next };
       } else if (Object.hasOwn(el, 'columnWidths')) drop('columnWidths');
+      if (rowType && cellType) {
+        const nextRows = normalizeTableRows(
+          el.children,
+          rowType,
+          cellType,
+          paragraphType
+        );
+        if (nextRows !== el.children) el = { ...el, children: nextRows };
+      }
     }
     return el;
   };

@@ -312,7 +312,7 @@ B|horizontalRule|T||void|
 B|paragraph|T|||
 B|table|tableRow|columnWidths:array marginLeft:number@nn||tableRow tableCell
 B|tableCell|O|header:boolean colSpan:number@pi rowSpan:number@pi backgroundColor borders:object|el|
-B|tableRow|tableCell|height:number@pn|el|tableCell
+B|tableRow|tableCell*|height:number@pn|el|tableCell
 B|toc|T||void|
 M|audio|media|width:json
 M|file|media|name width:json
@@ -355,7 +355,15 @@ const buildMeta = (): Readonly<Record<string, BIPlugin>> => {
   };
   const C_B = cT('paragraph heading');
   const ruleOf = (c: string) =>
-    c === 'T' ? C_TEXT : c === 'O' ? C_OPEN : c === 'B' ? C_B : cT(c);
+    c === 'T'
+      ? C_TEXT
+      : c === 'O'
+        ? C_OPEN
+        : c === 'B'
+          ? C_B
+          : c.endsWith('*')
+            ? cT(c.slice(0, -1), 0)
+            : cT(c);
   const pp = (spec: string, tt: TargetSpec = 'self') =>
     spec
       ? spec.split(' ').map((tok): BIProp => {
