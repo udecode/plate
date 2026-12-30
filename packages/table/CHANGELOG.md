@@ -1,5 +1,16 @@
 # @platejs/table
 
+## 53.6.7
+
+### Patch Changes
+
+- [#5627](https://github.com/udecode/plate/pull/5627) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add a `path` option to `api.table.getCellSize` and `api.table.getCellBorders` to skip the document search per cell that made `PlateStatic` slow on large tables.
+
+- [#5628](https://github.com/udecode/plate/pull/5628) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix table rows without cells, such as a pasted `<tr></tr>`, breaking hydration of server-rendered tables: an empty row is removed and a row with content gets it wrapped into a cell, unless a row span covers the row.
+
 ## 53.6.5
 
 ### Patch Changes

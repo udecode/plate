@@ -1,5 +1,11 @@
 # @platejs/ai
 
+## 53.6.7
+
+### Patch Changes
+
+- Updated `@platejs/table`.
+
 ## 53.6.5
 
 ### Patch Changes
