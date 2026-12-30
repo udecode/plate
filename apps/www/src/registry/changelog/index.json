@@ -38,6 +38,24 @@
       "diagnostics": []
     },
     {
+      "id": "2026-12-17-fix-table-covered-rows",
+      "href": "/registry/changelog/2026-12-17-fix-table-covered-rows.json",
+      "status": "draft",
+      "kind": "fix",
+      "summary": "Fix invalid HTML in table rows covered by merged cells",
+      "change": {
+        "type": "source",
+        "date": "2026-12-17",
+        "commits": []
+      },
+      "release": {
+        "status": "unresolved"
+      },
+      "targets": ["table-node"],
+      "entries": 1,
+      "diagnostics": []
+    },
+    {
       "id": "2026-10-09-fix-empty-demo-elements",
       "href": "/registry/changelog/2026-10-09-fix-empty-demo-elements.json",
       "status": "draft",

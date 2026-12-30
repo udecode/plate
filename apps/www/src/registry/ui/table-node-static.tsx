@@ -1,9 +1,10 @@
 import * as React from 'react';
 
-import type { TTableCellElement, TTableElement } from 'platejs';
+import type { Descendant, TTableCellElement, TTableElement } from 'platejs';
 import type { SlateElementProps } from 'platejs/static';
 
-import { BaseTablePlugin } from '@platejs/table';
+import { BaseTablePlugin, getCellTypes } from '@platejs/table';
+import { ElementApi, TextApi } from 'platejs';
 import { SlateElement } from 'platejs/static';
 
 import { cn } from '@/lib/utils';
@@ -34,9 +35,64 @@ export function TableElementStatic({
 }
 
 export function TableRowElementStatic(props: SlateElementProps) {
+  const { editor, element } = props;
+  const cellTypes = getCellTypes(editor);
+  const isCell = (child: Descendant) =>
+    ElementApi.isElement(child) && cellTypes.includes(child.type);
+  const allCells = element.children.every(isCell);
+  const hasCells = element.children.some(isCell);
+  const isBlankText = (child: Descendant) =>
+    TextApi.isText(child) && !child.text.trim();
+  const isBlank = element.children.every(isBlankText);
+
+  const renderMixed = (
+    staticChildren: React.ReactElement<{ children?: Descendant[] }>
+  ) =>
+    element.children.map((child, index) => {
+      if (isCell(child)) {
+        return React.cloneElement(staticChildren, {
+          children: [child],
+          key: index,
+        });
+      }
+      if (isBlankText(child)) return null;
+
+      return (
+        <td key={index} className="p-0">
+          {React.cloneElement(staticChildren, { children: [child] })}
+        </td>
+      );
+    });
+
+  const renderRowChildren = () => {
+    if (allCells) return props.children;
+    // A row covered by row spans has no cells, only an empty text.
+    if (!hasCells) {
+      return isBlank ? null : <td className="p-0">{props.children}</td>;
+    }
+    if (Array.isArray(props.children)) {
+      const [first, ...rest] = props.children;
+
+      if (
+        React.isValidElement<{ children?: Descendant[] }>(first) &&
+        Array.isArray(first.props.children)
+      ) {
+        return [renderMixed(first), ...rest];
+      }
+    }
+    if (
+      React.isValidElement<{ children?: Descendant[] }>(props.children) &&
+      Array.isArray(props.children.props.children)
+    ) {
+      return renderMixed(props.children);
+    }
+
+    return props.children;
+  };
+
   return (
     <SlateElement {...props} as="tr" className="h-full">
-      {props.children}
+      {renderRowChildren()}
     </SlateElement>
   );
 }

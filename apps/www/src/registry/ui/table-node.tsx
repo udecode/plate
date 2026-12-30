@@ -9,6 +9,7 @@ import {
 } from '@platejs/selection/react';
 import { resizeLengthClampStatic } from '@platejs/resizable';
 import {
+  getCellTypes,
   getTableColumnCount,
   setCellBackground,
   setTableColSize,
@@ -46,10 +47,12 @@ import {
   XIcon,
 } from 'lucide-react';
 import {
+  type Descendant,
   type TElement,
   type TTableCellElement,
   type TTableElement,
   type TTableRowElement,
+  ElementApi,
   KEYS,
   PathApi,
 } from 'platejs';
@@ -1167,6 +1170,42 @@ export function TableRowElement({
     'isSelectionAreaVisible'
   );
   const hasControls = !readOnly && !isSelectionAreaVisible;
+  const cellTypes = getCellTypes(editor);
+  const isCell = (child: Descendant | undefined) =>
+    ElementApi.isElement(child) && cellTypes.includes(child.type);
+  const allCells = element.children.every(isCell);
+  const hasCells = element.children.some(isCell);
+
+  const renderRowChildren = () => {
+    if (allCells) return children;
+    // A row covered by row spans has no cells, only an empty text. Slate
+    // needs that text in the DOM, and `<tr>` allows only cells.
+    if (!hasCells) return <td className="p-0">{children}</td>;
+
+    const wrapMixed = (nodes: React.ReactNode[]) =>
+      nodes.map((child, index) =>
+        isCell(element.children[index]) ? (
+          child
+        ) : (
+          <td key={index} className="p-0">
+            {child}
+          </td>
+        )
+      );
+
+    if (Array.isArray(children)) {
+      const [first, ...rest] = children;
+
+      if (Array.isArray(first) && first.length === element.children.length) {
+        return [wrapMixed(first), ...rest];
+      }
+      if (children.length === element.children.length) {
+        return wrapMixed(children);
+      }
+    }
+
+    return <td className="p-0">{children}</td>;
+  };
 
   const { isDragging, nodeRef, previewRef, handleRef } = useDraggable({
     element,
@@ -1209,7 +1248,7 @@ export function TableRowElement({
         </td>
       )}
 
-      {children}
+      {renderRowChildren()}
     </PlateElement>
   );
 }

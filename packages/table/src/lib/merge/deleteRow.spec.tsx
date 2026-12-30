@@ -1,6 +1,6 @@
 /** @jsx jsxt */
 
-import { type SlateEditor, createSlateEditor } from 'platejs';
+import { type SlateEditor, createSlateEditor, NodeApi } from 'platejs';
 
 import { jsxt } from '@platejs/test-utils';
 
@@ -218,6 +218,193 @@ describe('deleteTableMergeRow', () => {
         type: 'table',
       },
     ]);
+  });
+
+  describe('rows left without cells by a merge', () => {
+    const getRowTexts = (editor: SlateEditor) =>
+      (editor.children[0] as any).children.map((row: any) =>
+        row.children.map((cell: any) => NodeApi.string(cell))
+      );
+
+    it('removes the placeholder row with the merged row', () => {
+      const input = (
+        <editor>
+          <htable>
+            <htr>
+              <htd rowSpan={2}>
+                <hp>
+                  A<cursor />
+                </hp>
+              </htd>
+              <htd rowSpan={2}>
+                <hp>B</hp>
+              </htd>
+            </htr>
+            <htr>
+              <htext />
+            </htr>
+            <htr>
+              <htd>
+                <hp>E</hp>
+              </htd>
+              <htd>
+                <hp>F</hp>
+              </htd>
+            </htr>
+          </htable>
+        </editor>
+      ) as any as SlateEditor;
+
+      const editor = createTableEditor(input);
+
+      deleteTableMergeRow(editor);
+
+      expect(getRowTexts(editor)).toEqual([['E', 'F']]);
+    });
+
+    it('removes both rows of merged cells and keeps the next row', () => {
+      const input = (
+        <editor>
+          <htable>
+            <htr>
+              <htd>
+                <hp>
+                  <anchor />A
+                </hp>
+              </htd>
+              <htd>
+                <hp>B</hp>
+              </htd>
+            </htr>
+            <htr>
+              <htd>
+                <hp>C</hp>
+              </htd>
+              <htd>
+                <hp>
+                  D<focus />
+                </hp>
+              </htd>
+            </htr>
+            <htr>
+              <htd>
+                <hp>E</hp>
+              </htd>
+              <htd>
+                <hp>F</hp>
+              </htd>
+            </htr>
+          </htable>
+        </editor>
+      ) as any as SlateEditor;
+
+      const editor = createTableEditor(input);
+
+      editor.tf.table.merge();
+
+      expect(getRowTexts(editor)).toEqual([['ABCD'], [''], ['E', 'F']]);
+
+      deleteTableMergeRow(editor);
+
+      expect(getRowTexts(editor)).toEqual([['E', 'F']]);
+    });
+
+    it('removes the placeholder row with an expanded selection', () => {
+      const input = (
+        <editor>
+          <htable>
+            <htr>
+              <htd rowSpan={2}>
+                <hp>
+                  <anchor />A
+                </hp>
+              </htd>
+              <htd rowSpan={2}>
+                <hp>
+                  B<focus />
+                </hp>
+              </htd>
+            </htr>
+            <htr>
+              <htext />
+            </htr>
+            <htr>
+              <htd>
+                <hp>E</hp>
+              </htd>
+              <htd>
+                <hp>F</hp>
+              </htd>
+            </htr>
+            <htr>
+              <htd>
+                <hp>G</hp>
+              </htd>
+              <htd>
+                <hp>H</hp>
+              </htd>
+            </htr>
+          </htable>
+        </editor>
+      ) as any as SlateEditor;
+
+      const editor = createTableEditor(input);
+
+      deleteTableMergeRow(editor);
+
+      expect(getRowTexts(editor)).toEqual([
+        ['E', 'F'],
+        ['G', 'H'],
+      ]);
+    });
+
+    it('refills the placeholder row when the merged cell is split', () => {
+      const input = (
+        <editor>
+          <htable>
+            <htr>
+              <htd>
+                <hp>
+                  <anchor />A
+                </hp>
+              </htd>
+              <htd>
+                <hp>B</hp>
+              </htd>
+            </htr>
+            <htr>
+              <htd>
+                <hp>C</hp>
+              </htd>
+              <htd>
+                <hp>
+                  D<focus />
+                </hp>
+              </htd>
+            </htr>
+            <htr>
+              <htd>
+                <hp>E</hp>
+              </htd>
+              <htd>
+                <hp>F</hp>
+              </htd>
+            </htr>
+          </htable>
+        </editor>
+      ) as any as SlateEditor;
+
+      const editor = createTableEditor(input);
+
+      editor.tf.table.merge();
+      editor.tf.table.split();
+
+      expect(getRowTexts(editor)).toEqual([
+        ['ABCD', ''],
+        ['', ''],
+        ['E', 'F'],
+      ]);
+    });
   });
 
   it('removes the whole table when the only row is deleted', () => {
