@@ -3,14 +3,19 @@ import http from 'node:http';
 import {
   hasInteractivePlaywrightFlags,
   isSharedPlaywrightBrowserEnabled,
+  LINUX_DOCKER_ENGINES,
+  LINUX_DOCKER_ENV_VAR,
+  LINUX_DOCKER_IMAGE_ENV_VAR,
   normalizeSharedLaunchOptions,
   readWindowServerPressure,
+  resolveLinuxDockerMode,
   resolveSharedBrowserConnectOptions,
   resolveSharedBrowserScope,
   resolveSharedBrowserShardCount,
   SHARED_BROWSER_ENGINES,
   SHARED_BROWSER_ENV_VAR,
   SHARED_BROWSER_SHARDS_ENV_VAR,
+  shouldRouteBrowserToLinuxDocker,
 } from './shared-playwright-browser/options.mjs';
 import { startSharedPlaywrightBrowserPool } from './shared-playwright-browser/pool.mjs';
 import {
@@ -24,14 +29,19 @@ export {
   hasInteractivePlaywrightFlags,
   isSharedBrowserEndpointReachable,
   isSharedPlaywrightBrowserEnabled,
+  LINUX_DOCKER_ENGINES,
+  LINUX_DOCKER_ENV_VAR,
+  LINUX_DOCKER_IMAGE_ENV_VAR,
   normalizeSharedLaunchOptions,
   readWindowServerPressure,
+  resolveLinuxDockerMode,
   resolveSharedBrowserConnectOptions,
   resolveSharedBrowserScope,
   resolveSharedBrowserShardCount,
   SHARED_BROWSER_ENGINES,
   SHARED_BROWSER_ENV_VAR,
   SHARED_BROWSER_SHARDS_ENV_VAR,
+  shouldRouteBrowserToLinuxDocker,
   startSharedPlaywrightBrowserPool,
 };
 
@@ -39,6 +49,7 @@ export const ensureSharedPlaywrightBrowserPool = async ({
   argv = process.argv.slice(2),
   baseEnv = process.env,
   closeGraceMs = DEFAULT_CLOSE_GRACE_MS,
+  dockerBackend,
   env = process.env,
   platform = process.platform,
   playwrightRuntime,
@@ -90,6 +101,9 @@ export const ensureSharedPlaywrightBrowserPool = async ({
   const pool = await startSharedPlaywrightBrowserPool({
     baseEnv,
     closeGraceMs,
+    dockerBackend,
+    env,
+    platform,
     playwrightRuntime,
     resolveFrom,
   });

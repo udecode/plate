@@ -4,6 +4,9 @@ import path from 'node:path';
 
 export const SHARED_BROWSER_ENV_VAR = 'PLATE_PW_SHARED_BROWSER_WS';
 export const SHARED_BROWSER_SHARDS_ENV_VAR = 'PLATE_PW_SHARED_BROWSER_SHARDS';
+export const LINUX_DOCKER_ENV_VAR = 'PLATE_PW_LINUX_DOCKER';
+export const LINUX_DOCKER_IMAGE_ENV_VAR = 'PLATE_PW_DOCKER_IMAGE';
+export const LINUX_DOCKER_ENGINES = Object.freeze(['chromium', 'firefox']);
 export const SHARED_BROWSER_ENGINES = Object.freeze([
   'chromium',
   'firefox',
@@ -141,6 +144,42 @@ export const resolveSharedBrowserScope = (
       ? parsedIndex % shards
       : 0;
   return trimmed ? `${trimmed}-s${shard}` : `s${shard}`;
+};
+
+export const resolveLinuxDockerMode = ({ env = process.env } = {}) => {
+  const raw = env[LINUX_DOCKER_ENV_VAR];
+  if (typeof raw !== 'string') return 'off';
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === '' || FALSEY_FLAGS.has(normalized)) return 'off';
+  if (normalized === 'auto') return 'auto';
+  if (TRUTHY_FLAGS.has(normalized)) return 'on';
+  return 'off';
+};
+
+export const shouldRouteBrowserToLinuxDocker = (
+  browserName,
+  { env = process.env, launchOptions, platform = process.platform } = {}
+) => {
+  if (!LINUX_DOCKER_ENGINES.includes(browserName)) return false;
+  if (launchOptions && typeof launchOptions === 'object') {
+    if (launchOptions.headless === false) return false;
+    if (
+      typeof launchOptions.executablePath === 'string' &&
+      launchOptions.executablePath.length > 0
+    ) {
+      return false;
+    }
+    if (
+      typeof launchOptions.channel === 'string' &&
+      launchOptions.channel.length > 0
+    ) {
+      return false;
+    }
+  }
+  const mode = resolveLinuxDockerMode({ env });
+  if (mode === 'on') return true;
+  if (mode === 'auto') return platform === 'darwin';
+  return false;
 };
 
 export const isSharedPlaywrightBrowserEnabled = ({

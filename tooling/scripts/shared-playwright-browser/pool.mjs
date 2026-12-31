@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 
+import { createDockerBrowserBackend } from './docker.mjs';
 import {
   normalizeSharedLaunchOptions,
   SHARED_BROWSER_ENGINES,
   SHARED_BROWSER_ENV_VAR,
+  shouldRouteBrowserToLinuxDocker,
 } from './options.mjs';
 import {
   buildUpstreamUpgradeHeader,
@@ -21,6 +23,9 @@ const MAX_PROXY_HEADER_SIZE = 1024 * 1024;
 export const startSharedPlaywrightBrowserPool = async ({
   baseEnv = process.env,
   closeGraceMs = DEFAULT_CLOSE_GRACE_MS,
+  dockerBackend,
+  env = baseEnv,
+  platform = process.platform,
   playwrightRuntime,
   resolveFrom,
 } = {}) => {
@@ -30,10 +35,13 @@ export const startSharedPlaywrightBrowserPool = async ({
   const prewarmPath = `${expectedPath}/prewarm`;
   const entries = new Map();
   const activeSockets = new Set();
+  const activeContainers = new Set();
   let runtime = playwrightRuntime ?? null;
+  let docker = dockerBackend ?? null;
   let closing = false;
   let closePromise = null;
   let launches = 0;
+  let dockerLaunches = 0;
   let restarts = 0;
   let connections = 0;
   const everLaunchedKeys = new Set();
@@ -41,6 +49,19 @@ export const startSharedPlaywrightBrowserPool = async ({
   const getRuntime = () => {
     runtime ??= loadPlaywrightRuntime(resolveFrom);
     return runtime;
+  };
+
+  const getDockerBackend = () => {
+    docker ??= createDockerBrowserBackend({ env, resolveFrom });
+    return docker;
+  };
+
+  const registerContainer = (name) => {
+    if (name) activeContainers.add(name);
+  };
+
+  const unregisterContainer = (name) => {
+    if (name) activeContainers.delete(name);
   };
 
   const trackSocket = (socket) => {
@@ -77,17 +98,48 @@ export const startSharedPlaywrightBrowserPool = async ({
     everLaunchedKeys.add(key);
 
     entry.ready = (async () => {
-      const browserType = getRuntime()[browserName];
-      if (!browserType || typeof browserType.launchServer !== 'function') {
-        throw new Error(
-          `Playwright browser type "${browserName}" does not support launchServer()`
-        );
-      }
-
       launches += 1;
       if (isRestart) restarts += 1;
 
-      const server = await browserType.launchServer(launchOptions);
+      let server = null;
+      if (
+        shouldRouteBrowserToLinuxDocker(browserName, {
+          env,
+          launchOptions,
+          platform,
+        })
+      ) {
+        const backend = getDockerBackend();
+        const availability = await backend.isAvailable();
+        if (availability?.available) {
+          try {
+            server = await backend.launchServer({
+              browserName,
+              image: availability.image,
+              launchOptions,
+              playwrightCoreDir: availability.playwrightCoreDir,
+              registerContainer,
+              unregisterContainer,
+            });
+            dockerLaunches += 1;
+          } catch (error) {
+            if (closing) throw error;
+            // Fail open to native launch if Docker container startup fails.
+            server = null;
+          }
+        }
+      }
+
+      if (!server) {
+        const browserType = getRuntime()[browserName];
+        if (!browserType || typeof browserType.launchServer !== 'function') {
+          throw new Error(
+            `Playwright browser type "${browserName}" does not support launchServer()`
+          );
+        }
+        server = await browserType.launchServer(launchOptions);
+      }
+
       if (closing) {
         await closeBrowserServer(server, closeGraceMs);
         throw new Error('Shared Playwright browser pool is closing');
@@ -297,15 +349,36 @@ export const startSharedPlaywrightBrowserPool = async ({
 
   const killRemainingSync = () => {
     for (const entry of entries.values()) {
+      entry.server?.killSync?.();
       safeKillPid(entry.server?.process?.()?.pid, 'SIGKILL');
+    }
+    if (activeContainers.size > 0 && docker?.forceRemoveContainerSync) {
+      for (const containerName of [...activeContainers]) {
+        docker.forceRemoveContainerSync(containerName);
+      }
+      activeContainers.clear();
+    }
+  };
+  const handleSignal = (signal) => {
+    const hasOtherListeners = process
+      .listeners(signal)
+      .some((listener) => listener !== handleSignal);
+    killRemainingSync();
+    if (!hasOtherListeners) {
+      process.off(signal, handleSignal);
+      process.kill(process.pid, signal);
     }
   };
   process.once('exit', killRemainingSync);
+  process.on('SIGINT', handleSignal);
+  process.on('SIGTERM', handleSignal);
 
   const close = () => {
     closePromise ??= (async () => {
       closing = true;
       process.off('exit', killRemainingSync);
+      process.off('SIGINT', handleSignal);
+      process.off('SIGTERM', handleSignal);
 
       for (const socket of [...activeSockets]) {
         socket.destroy();
@@ -333,6 +406,14 @@ export const startSharedPlaywrightBrowserPool = async ({
           }
         })
       );
+
+      if (activeContainers.size > 0 && docker?.forceRemoveContainer) {
+        const remaining = [...activeContainers];
+        activeContainers.clear();
+        await Promise.all(
+          remaining.map((name) => docker.forceRemoveContainer(name))
+        );
+      }
     })();
     return closePromise;
   };
@@ -361,6 +442,7 @@ export const startSharedPlaywrightBrowserPool = async ({
     stats: () => ({
       activeServers: entries.size,
       connections,
+      dockerLaunches,
       launches,
       restarts,
     }),
