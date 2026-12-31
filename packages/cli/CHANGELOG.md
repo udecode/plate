@@ -1,5 +1,15 @@
 # @platejs/cli
 
+## 54.0.0-beta.195
+
+### Patch Changes
+
+- [`3e9f5f0`](https://github.com/udecode/plate/commit/3e9f5f0906fa343cd4492ef449b65b5395e97275) by [@zbeyens](https://github.com/zbeyens) – Print a warning in `plate migrate run` for text that a migration had to repair
+
+- [`6dc14fa`](https://github.com/udecode/plate/commit/6dc14fa70c119908bfe6be737ca023ec1082240c) by [@zbeyens](https://github.com/zbeyens) – Update `plate generate` type materialization and v53-to-v54 codemod rewrites for native `platejs` kernel APIs and `platejs/sync/e2ee`
+
+- [`3c2c801`](https://github.com/udecode/plate/commit/3c2c801ea89fbb69066cb47223dacdeeb7b9f412) by [@zbeyens](https://github.com/zbeyens) – Point the removed `withHOC` diagnostic to `slotView('wrapRoot', Component)`
+
 ## 54.0.0-beta.194
 
 ## 54.0.0-beta.193

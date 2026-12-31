@@ -1,5 +1,175 @@
 # platejs
 
+## 54.0.0-beta.195
+
+### Patch Changes
+
+- [`cc35a2f`](https://github.com/udecode/plate/commit/cc35a2fb672660c53e18c53147a51d334c5dd5ec) by [@felixfeng33](https://github.com/felixfeng33) –
+
+  - Add `insertTrigger` option to `openComboboxTrigger` so button-triggered menus open without inserting literal trigger text
+  - Hide empty block placeholders while an active combobox is open on the focused empty block
+
+- [`7fa57ca`](https://github.com/udecode/plate/commit/7fa57ca61d44d9fcb7009e824d84b0557aebd779) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Keep native browser typing and combobox triggers active through DOM commit ticks so slash menus and input rules fire reliably
+  - Hydrate `AuthoredPlugin.configure({ saved })` before `mount()` when `authoredEditor(editor)` reads during React render
+  - Preserve marks and visible link text when `LinkRules.autolink` wraps typed URLs
+  - Resolve nested draggable blocks in keyboard move commands instead of assuming top-level depth
+  - Accept an optional `viewEditor` prop on `WorkspaceEditorShell` so hosted workspaces can pass `authoredEditor(editor)` to `EditorRoot` while keeping sync and save hooks on the base editor
+
+- [`7dffa35`](https://github.com/udecode/plate/commit/7dffa35c823dec62763f17c94b5d52b9c81560d6) by [@zbeyens](https://github.com/zbeyens) – Fix astral Unicode symbol flanking in Markdown serialization on Node 26, accept lazy `children` getters in `migrateDocument`, and decouple `openEditor` from `platejs/sync`.
+
+- [`6ca218b`](https://github.com/udecode/plate/commit/6ca218b80147eb6ef6441f84a67f038308b06b79) by [@zbeyens](https://github.com/zbeyens) – Resolve `GridSelection` endpoints from `anchorCellPath` and `focusCellPath` in table transactions so merges and axis edits under `rowSpan` cells use the logical grid rectangle.
+
+- [`ece7ea4`](https://github.com/udecode/plate/commit/ece7ea4c956b8d596e3197b467e87e1bc775ff1f) by [@zbeyens](https://github.com/zbeyens) – Deduplicate overlapping same-rule guardrail phrase matches so longest match wins cleanly
+
+- [`a3d5a66`](https://github.com/udecode/plate/commit/a3d5a6612bf34ccb9b4a1eef5ff28d06b6d45403) by [@zbeyens](https://github.com/zbeyens) – Reject trailing-dot hostnames in `evaluateUntrustedEgressUrl`, enforce tenant-scoped policies when tenant inputs are omitted in `doc-share`, and parse quoted, numeric, and standard privacy frontmatter keys in `inspectDocAudioMetaCloudSafe`.
+
+- [`0d3d25a`](https://github.com/udecode/plate/commit/0d3d25aa717da8443d2a63d1da16cc0ca68bdb3a) by [@felixfeng33](https://github.com/felixfeng33) –
+
+  - Add `PageBreakPlugin` and `pageBreakInsert` to `platejs/pagination` (and `platejs/pagination/react`) with `Mod+Enter`, single-press Backspace/Delete removal, HTML `break-after: page` round-trip, DOCX `<w:br w:type="page"/>` export/import round-trip, and zero-height paged solver placement without phantom blank pages
+  - Add `columnGroupBreak` to `ColumnGroupPlugin` (`platejs`) and `columnBreakBefore` helpers (`pageFlowSetColumnBreakBefore`, `pageFlowColumnBreakBefore`) to `PageFlowPlugin`
+  - Emit live `@media print` `@page` rules from standalone `PaginationPlugin` (`formatCssPageSize`, `formatPaginationPrintCss`, `printPageRule` prop on `PaginationContent`/`PaginationSurface`) across all 11 presets, orientation, and custom page dimensions
+  - Fix `LockPlugin` edge-Enter escape inside locked table rows to hydrate a valid editable cell before setting selection
+
+- [`3eeaf3f`](https://github.com/udecode/plate/commit/3eeaf3fa4da5814c8d11e2c2825c2739e21a7177) by [@felixfeng33](https://github.com/felixfeng33) – Suppress browser default print headers and footers in `compilePageChromeBrowserPrintCss` via empty `@page` margin-box rules, break split table rows before print page footnotes, and keep headings with following content in `@media print`.
+
+- [`35f4b08`](https://github.com/udecode/plate/commit/35f4b0861f3088d6ffbd9096ffdbcd9ade07a6b1) by [@zbeyens](https://github.com/zbeyens) – Fix pagination split-block residual oscillation, cumulative multi-page drift, and one-frame line-wrap reflow shifts.
+
+- [`3e9f5f0`](https://github.com/udecode/plate/commit/3e9f5f0906fa343cd4492ef449b65b5395e97275) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Check a pasted Plate slice against the schema, and read the HTML or text beside it when the slice does not fit
+  - Drop script addresses, MDX source code, and review marks from a slice that another page wrote
+  - Report what a slice loses as `ClipboardDiagnostic` in `readClipboardSlice` and `onPasteResult`
+
+- [`3e9f5f0`](https://github.com/udecode/plate/commit/3e9f5f0906fa343cd4492ef449b65b5395e97275) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Read HTML by the same rules in the browser, on a server, and from the clipboard
+  - Leave out a property that the schema does not allow on its block, such as an indent on a quote, with a warning, so that parsed content loads
+  - Return an error for a mark without an HTML mapping under `lossPolicy: 'reject'`; pass `{ lossPolicy: 'allow' }` to drop it with a warning
+  - Keep tables and other content as they are when the page also holds a formula
+  - Keep spaces and line endings under `white-space: break-spaces` and `white-space-collapse: preserve`
+  - Read each line of a code block that the page shows as a table with line numbers
+  - Fix the extra space after a word copied from an app on Windows
+  - Fix elements with a content root, whose blocks appeared again in the text of the element
+  - Keep the `title` of images, and the color of a table cell on the cell
+  - Pass `has` and `report` to `prepareDocument` in HTML mappings
+  - Report half of a UTF-16 surrogate pair as `html-malformed-text`, and remove the unused code `html-schema-repair`
+
+- [`f4107dd`](https://github.com/udecode/plate/commit/f4107dd8bbfcf7ccb79e9999a2e047c2cf8c5841) by [@felixfeng33](https://github.com/felixfeng33) – Clear stale editable activeElement on iOS window blur so tapping the editor after dismissing the software keyboard reopens it on the first tap
+
+- [`3e9f5f0`](https://github.com/udecode/plate/commit/3e9f5f0906fa343cd4492ef449b65b5395e97275) by [@zbeyens](https://github.com/zbeyens) – Fix documents that did not load again because a paste into a list, or a collapsible section that became a list item, gave an indent to a block that cannot have one
+
+- [`ad8afca`](https://github.com/udecode/plate/commit/ad8afca493a6801591a53db8976a1d9f0f691598) by [@felixfeng33](https://github.com/felixfeng33) – Restore default mark selection affinity rules (`hard` on `CodePlugin` and `KbdPlugin`; `directional` on `StrikethroughPlugin`, `HighlightPlugin`, and `ScriptPlugin`) and wire affinity arrow navigation, boundary pinning, and edit guards through the DOM input engine.
+
+- [`3e9f5f0`](https://github.com/udecode/plate/commit/3e9f5f0906fa343cd4492ef449b65b5395e97275) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Read and write Markdown without `unified`, `remark-parse`, `remark-stringify`, or another remark package
+  - Add `syntax` to `MarkdownPlugin` to turn on GFM, math, emoji, CJK emphasis, and MDX
+  - Add `processor` to `MarkdownPlugin` for a parser with your own tokenizers, and refuse remark plugins that bring a tokenizer in `remarkPlugins`
+  - Keep comments, link definitions, and the lines around an edit as they are when you save a document into its Markdown source
+  - Refuse a spread or an expression on a mapped MDX component under `lossPolicy: 'reject'` when the document cannot hold it, instead of dropping it or writing it as text
+  - Refuse a mapped component property named `type` or `children`; use another name with `attributes`, such as `attributes: { tone: 'type' }`
+  - Report half of a UTF-16 surrogate pair as `markdown-malformed-text`
+  - Write `| --- |` below the header of a new table when `tablePipeAlign` is `false`
+  - Apply the default `allowedSchemes` of `LinkPlugin` in conversions without an editor, and its configured list in Live Markdown
+  - Require the optional peer `entities` to read Markdown outside a browser
+
+  **Migration:** Replace the remark plugins that add syntax with `syntax`, and uninstall the remark packages that you no longer import:
+
+  ```tsx
+  import { get as getEmoji } from 'node-emoji';
+  import { MarkdownPlugin } from 'platejs/markdown';
+
+  MarkdownPlugin.configure({
+    syntax: { cjk: true, emoji: getEmoji, gfm: true, math: true },
+  });
+  ```
+
+  Pass a parser that runs your own tokenizers in `processor`:
+
+  ```tsx
+  import { MarkdownPlugin } from 'platejs/markdown';
+  import remarkDirective from 'remark-directive';
+  import remarkParse from 'remark-parse';
+  import { unified } from 'unified';
+
+  const remark = unified().use(remarkParse).use(remarkDirective).freeze();
+
+  MarkdownPlugin.configure({
+    processor: () => ({ parse: (source) => remark.parse(source) }),
+  });
+  ```
+
+- [`6c5bab8`](https://github.com/udecode/plate/commit/6c5bab8626c6f53de6baa432d2c7c86fd9dbda2a) by [@zbeyens](https://github.com/zbeyens) – Migrate Plate v53 and Slate table rows without cells (such as rows covered by a `rowSpan`) into valid empty `tableRow` nodes instead of keeping bare placeholder text or adding phantom cells.
+
+- [`3e9f5f0`](https://github.com/udecode/plate/commit/3e9f5f0906fa343cd4492ef449b65b5395e97275) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Report half of a UTF-16 surrogate pair as `malformed-text` in every importer of `platejs/migrations`
+  - Return `diagnostics` from `migrateDocument` for text that U+FFFD had to repair
+
+- [`6dc14fa`](https://github.com/udecode/plate/commit/6dc14fa70c119908bfe6be737ca023ec1082240c) by [@zbeyens](https://github.com/zbeyens) – Replace the legacy Slate bridge with the native document kernel, view, DOM mount, React hooks, and opt-in collaboration/review engine across all `platejs` subpaths
+
+  - Run core editing, selection, history, virtualized viewport rendering, authored suggestions, comment threads, sync, HTML/Markdown/DOCX codecs, and static SSR directly on the native kernel without Slate or `plitejs` compatibility adapters
+  - Split end-to-end room encryption into the opt-in `platejs/sync/e2ee` subpath so base `platejs/sync` stays minimal
+  - Preserve isolating/void media blocks on HTML paste into non-empty paragraphs, keep static multi-id comment spans free of duplicate `data-comment-id` attributes, and keep `rowSpan` column placement accurate on table row removal
+  - Keep the work of an edit to what it changed in long documents and large tables, compile the same plugins once for all editors on a page, and add `doc.splices(before, root)` to tell where the top blocks of two documents differ
+
+- [`3e9f5f0`](https://github.com/udecode/plate/commit/3e9f5f0906fa343cd4492ef449b65b5395e97275) by [@zbeyens](https://github.com/zbeyens) – Fix `EditorStatic` in a React Server Component, which failed on a development server
+
+- [`3c2c801`](https://github.com/udecode/plate/commit/3c2c801ea89fbb69066cb47223dacdeeb7b9f412) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Type `slotFacet` as `SlotComponent`, so an object literal in place of a component is a compile error **Migration:** Replace `provide(slotFacet, { component, name, pluginKey })` with `slotView` from `platejs/react`:
+    ```tsx
+    slotView('afterEditable', MentionCombobox);
+    ```
+  - Render Copilot ghost text in an overlay at the caret, outside the editable and hidden in print
+  - Render only a page's own footnotes in `PagedFootnotesBand`, keep a selection and its edits in one footnote, and return `Escape` to the citation of that footnote
+  - Draw table rows directly in the `<tbody>` that a table component puts its `children` in
+
+- [`3f05138`](https://github.com/udecode/plate/commit/3f05138a8e900a7ba4bca8523be376293d02b783) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Replace `createEditorAgent` with `createEditorAI` and require an explicit `lens` option (`'allow-all'` or a visibility lens) on `createEditorAI`, `useEditorAI`, `AIPlugin`, and `CopilotPlugin`
+  - Replace `AIPlugin` imperative actions with 7 verbs (`aiOpen`, `aiClose`, `aiStart`, `aiSet`, `aiFinish`, `aiAccept`, `aiReject`) and remove the `MarkdownPlugin` peer requirement from `CopilotPlugin`
+  - Add `authoredPropose({ on })` proposal scoping and return a `'changed'` refusal from `authoredAccept` when intervening edits alter a suggestion's target text
+  - Rehome non-editor agent engines from `platejs/ai/*` and `platejs/labs/ai/*` into 9 `platejs/agent/*` subpaths (`artifacts`, `canvas`, `memory`, `policy`, `prompt`, `react`, `research`, `runs`, `starter`)
+  - Require `activeEditor` on `useWorkspaceAiSession` and remove `createSyncServerAgent` and `platejs/ai/blocks`
+  - Preserve text of unsupported block types during Markdown import instead of dropping them
+
+  **Migration:** Replace server-side `createSyncServerAgent` calls with an ephemeral `createEditor` + `SyncPlugin` peer over `loopbackTransport` using `createEditorAI`:
+
+  ```ts
+  import { createEditor } from 'platejs';
+  import { createEditorAI } from 'platejs/ai';
+  import { AuthoredPlugin } from 'platejs/authored';
+  import { loopbackTransport, SyncPlugin } from 'platejs/sync';
+
+  const peer = createEditor({
+    plugins: [
+      AuthoredPlugin,
+      SyncPlugin.configure({
+        room,
+        transport: loopbackTransport(server, { token: 'ai-agent' }),
+      }),
+    ],
+    userId: 'ai-agent',
+  });
+  const ai = createEditorAI(peer, {
+    access: 'suggest',
+    authorId: 'ai-agent',
+    lens: 'allow-all',
+  });
+  ```
+
+- [`cc20956`](https://github.com/udecode/plate/commit/cc20956fd5f1f47f0fe31b63dcf1443562450897) by [@zbeyens](https://github.com/zbeyens) – Forward server close codes and reasons in `SyncRoomHost`, defer idle `webSocketTransport` reconnects and token refreshes in hidden tabs, and apply bounded exponential backoff on rate-limit and service-unavailable retries
+
+- [`6759f07`](https://github.com/udecode/plate/commit/6759f07cfc04bd8c5b117a42dc778becb911db22) by [@zbeyens](https://github.com/zbeyens) – Avoid per-cell table row scans in `readTableCellInfo` and `countTableLeadingHeaderRows` so static table rendering scales linearly with row count.
+
+- [`6c7a48c`](https://github.com/udecode/plate/commit/6c7a48c50b49486215cade9d793d3d6666e7a6f0) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `doc.splices(before, root)` structural block diffing, `next(true)` subtree skipping on `doc.nodes`, `Grid.isPlain`, and optional `GridReader.type` cross-cell typing
+  - Scope list, indent, table, and AI block normalization rules to dirty nodes, index local history runs, chunk large non-virtualized roots (`>= 1,000` blocks) for layout containment, and reuse unchanged nested view rows and compiled plugin graphs
+  - Render headless table grid-selection DOM attributes directly from `TablePlugin`, speed up incremental `FindPlugin` scans and synchronous browser HTML paste, trim `platejs/html` boot payload, and remove `platejs/authored` static dependency from the table registry component
+
 ## 54.0.0-beta.194
 
 ### Patch Changes
