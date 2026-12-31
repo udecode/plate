@@ -162,7 +162,6 @@ export function AIMenu() {
 
   const allowPresetHighlightRef = React.useRef(true);
   const lastMatchedValueRef = React.useRef<string | null>(null);
-  const ignoreNextEscapeCloseRef = React.useRef(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const statusStopRef = React.useRef<HTMLButtonElement>(null);
   const inlineCardRef = React.useRef<HTMLDivElement>(null);
@@ -628,10 +627,6 @@ export function AIMenu() {
         }
         open={storeOpen}
         onOpenChange={(next) => {
-          if (!next && ignoreNextEscapeCloseRef.current) {
-            ignoreNextEscapeCloseRef.current = false;
-            return;
-          }
           if (!next && !pendingEditorClickCloseRef.current) {
             const doc = anchorElement.ownerDocument;
             const active = doc.activeElement;
@@ -668,11 +663,11 @@ export function AIMenu() {
             const inEditor = Boolean(target && ownerEditable?.contains(target));
             const inSurface = isInsideAIMenuSurface(target, inlineHost, doc);
             if (!isDocTarget && !inEditor && !inSurface) {
-              ignoreNextEscapeCloseRef.current = true;
-              return;
+              return false;
             }
             event.preventDefault();
             dismissInlineAI(editor);
+            return true;
           }}
           onInitialFocus={(event) => {
             if (!inputRef.current) return;

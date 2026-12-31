@@ -109,7 +109,7 @@ for (const variant of variants) {
       path.join(sourceRoot, 'registry', getShadcnCopyPath(variant, name))
     );
   }
-  mkdirSync(path.join(sourceRoot, 'registry/lib'));
+  mkdirSync(path.join(sourceRoot, 'registry/lib'), { recursive: true });
   for (const name of SHARED_SOURCES) {
     copyFileSync(
       path.join(appRoot, 'src/registry', name),

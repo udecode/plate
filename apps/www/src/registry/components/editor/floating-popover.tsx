@@ -28,7 +28,8 @@ import { useToolbarScrollDismiss } from '@/registry/components/editor/toolbar-ov
 export { runWithOutsideFocusRestore };
 
 type ContentCallbacks = {
-  onEscapeKeyDown?: (event: KeyboardEvent) => void;
+  /** Return false to ignore Escape without closing or preventing default. */
+  onEscapeKeyDown?: (event: KeyboardEvent) => boolean | void;
   onFinalFocus?: (event: Event) => void;
   onInitialFocus?: (event: Event) => void;
 };
@@ -92,10 +93,11 @@ function useFloatingPopover(options: FloatingPopoverOptions) {
   });
 
   const setOpen = (next: boolean, reason: CloseReason = {}) => {
-    if (!next && onBeforeClose?.() === false) return;
+    if (!next && onBeforeClose?.() === false) return false;
     closeReasonRef.current = reason;
     setUncontrolledOpen(next);
     onOpenChange?.(next);
+    return true;
   };
   const toolbar = useToolbarScrollDismiss(open, hostRef, () =>
     setOpen(false, { suppressFinalFocus: true })
@@ -112,25 +114,26 @@ function useFloatingPopover(options: FloatingPopoverOptions) {
       // A tooltip in the background prevents the default and unmounts, so only an overlay that is still there counts.
       (event.defaultPrevented && hasOtherOverlay(content, context))
     ) {
-      return;
+      return false;
     }
     handledEscapes.add(event);
 
     let isVetoed = false;
+    let isIgnored = false;
     const prevent = event.preventDefault.bind(event);
     event.preventDefault = () => {
       isVetoed = true;
       prevent();
     };
     try {
-      callbacksRef.current.onEscapeKeyDown?.(event);
+      isIgnored = callbacksRef.current.onEscapeKeyDown?.(event) === false;
     } finally {
       delete (event as Partial<KeyboardEvent>).preventDefault;
     }
-    if (!isVetoed) {
-      prevent();
-      setOpen(false);
-    }
+    if (isVetoed) return true;
+    if (isIgnored || !setOpen(false)) return false;
+    prevent();
+    return true;
   };
 
   const isOwnTarget = (target: EventTarget | null) => {
@@ -303,8 +306,7 @@ function useFloatingPopover(options: FloatingPopoverOptions) {
       const isNested = overlayLayerOf(context) !== 'none';
       const isAlone = !hasOtherOverlay(content, context);
       if (!isNested && !(isAlone && holds(content, event.target))) return;
-      closeOnEscape(event.nativeEvent);
-      if (handledEscapes.has(event.nativeEvent)) event.stopPropagation();
+      if (closeOnEscape(event.nativeEvent)) event.stopPropagation();
     },
     onKeyDownCapture: (event) => {
       escapeWasPreventedRef.current = event.defaultPrevented;
