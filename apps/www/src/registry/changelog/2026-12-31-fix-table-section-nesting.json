@@ -19,7 +19,10 @@
   "targets": [
     {
       "name": "table",
-      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/table-spec.ts",
+        "apps/www/src/registry/components/editor/table.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },
