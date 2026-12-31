@@ -62,6 +62,7 @@ export const readWindowServerPressure = ({
     forceSharedBrowser: false,
     level: 'normal',
     pauseBackgroundBrowsers: false,
+    pid: null,
     ports: null,
   };
   const explicitPath = env.MAC_WATCHDOG_WS_PRESSURE_FILE?.trim();
@@ -88,6 +89,7 @@ export const readWindowServerPressure = ({
       forceSharedBrowser: Boolean(raw.forceSharedBrowser),
       level: typeof raw.level === 'string' ? raw.level : 'normal',
       pauseBackgroundBrowsers: Boolean(raw.pauseBackgroundBrowsers),
+      pid: typeof raw.pid === 'number' ? raw.pid : null,
       ports: typeof raw.ports === 'number' ? raw.ports : null,
     };
   } catch {

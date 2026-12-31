@@ -52,6 +52,7 @@ const PROD_GUARD_FULL_TOUCHES = touches(
   'business/',
   'content/docs/license.mdx',
   'packages/platejs/THIRD_PARTY_NOTICES.md',
+  'packages/platejs/src/core/define-schema.ts',
   'packages/platejs/src/sync/',
   'plate-verify/',
   'private-apps/',

@@ -15,6 +15,7 @@ export declare const readWindowServerPressure: (options?: {
   forceSharedBrowser: boolean;
   level: string;
   pauseBackgroundBrowsers: boolean;
+  pid: number | null;
   ports: number | null;
 };
 
