@@ -58,7 +58,7 @@ const PASS_GIT_PATHS = [
 ];
 
 const IGNORED_PATH_RE =
-  /(?:^|\/)(?:\.next|\.next-plite-browser[^/]*|\.registry-build|\.source[^/]*|\.tmp|__registry__|node_modules)\/|apps\/www\/public\/r\/|apps\/www\/src\/registry\/changelog\//u;
+  /(?:^|\/)(?:\.next|\.next-plite-browser[^/]*|\.registry-build|\.source[^/]*|\.tmp|__registry__|node_modules)\/|apps\/www\/public\/r\/|apps\/www\/src\/registry\/changelog\/|^packages\/platejs\/src\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
 const GENERATED_FILES = [
   'public/r/registry.json',

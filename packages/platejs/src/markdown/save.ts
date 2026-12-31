@@ -698,7 +698,11 @@ export const saveSource = (
     return sameValue(defs(a), defs(b));
   };
   const isUnit = (a: SourceUnit | undefined, b: SourceUnit) =>
-    a?.text === b.text && areSameBlocks(a.blocks, b.blocks);
+    a?.text === b.text &&
+    a.isLossy === b.isLossy &&
+    sameValue(a.range, b.range) &&
+    sameValue(a.ranges, b.ranges) &&
+    areSameBlocks(a.blocks, b.blocks);
   const isAbove = (at: number) => at + 1 < units.length || gaps[at + 1] !== '';
   const readsAlone = (at: number) => {
     if (at < 0 || at >= units.length) return true;
