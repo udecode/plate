@@ -185,6 +185,7 @@
     "fix-inline-void-insert-suggestions",
     "fix-ios-widget-backspace-wipe",
     "fix-markdown-peers-top-level-await",
+    "fix-markdown-save-unit-fidelity",
     "fix-merged-table-cell-caret",
     "fix-named-root-validation",
     "fix-native-enter-insert-break-rules",

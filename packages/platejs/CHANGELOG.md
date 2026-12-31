@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.196
+
+### Patch Changes
+
+- [`3e4f8ff`](https://github.com/udecode/plate/commit/3e4f8ff6f19ee1b6c359cba983a5ed9d2e19f4be) by [@zbeyens](https://github.com/zbeyens) – Fix `serializeMarkdownPreservingSpans` returning stale span fidelity and offsets when an adjacent edit changes how an untouched neighbor block parses.
+
 ## 54.0.0-beta.195
 
 ### Patch Changes
