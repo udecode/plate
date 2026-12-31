@@ -1,5 +1,17 @@
 # platejs
 
+## 54.0.0-beta.199
+
+### Patch Changes
+
+- [`1c6a55d`](https://github.com/udecode/plate/commit/1c6a55d1d1fc758de42a565af882e644e1d83317) by [@zbeyens](https://github.com/zbeyens) – Remove optional `fractional-indexing` peer dependency from `platejs/labs/board`
+
+- [`63b47c2`](https://github.com/udecode/plate/commit/63b47c251c57acacdc487baf912228cc376f5605) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `useEditorView` for selectors that track the nodes and plugin state they read.
+  - Add `createCommandRegistry` for menus, toolbars and MCP tools with shared command availability.
+  - Add spatial drop targets, pointer dragging and external file drops to `platejs/dnd/react`.
+  - Limit selector, document count, list numbering and lock checks to changed content on ordinary text edits.
+
 ## 54.0.0-beta.198
 
 ### Patch Changes
