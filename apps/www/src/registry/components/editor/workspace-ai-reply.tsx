@@ -14,7 +14,7 @@ import {
   SquareIcon,
 } from 'lucide-react';
 import { isElementNode, type NodeJSON } from 'platejs';
-import type { AgentMemoryEntry } from 'platejs/ai/memory';
+import type { AgentMemoryEntry } from 'platejs/agent/memory';
 import { parseMarkdown } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
@@ -88,11 +88,17 @@ export function formatWorkspaceAiBlockedReason(
   if (
     code === 'lens-read-only' ||
     code === 'lens-blocks-read-only' ||
-    code === 'read-only-grant'
+    code === 'read-only-grant' ||
+    normalized === 'the document is read-only.' ||
+    normalized === 'this agent can only read.'
   ) {
     return `AI can only view this ${entityLabel}, not edit it.`;
   }
-  if (code === 'suggest-grant-direct-edit-denied') {
+  if (
+    code === 'suggest-grant-direct-edit-denied' ||
+    normalized === 'this agent can only suggest changes.' ||
+    normalized === 'this agent may only suggest.'
+  ) {
     return `AI can only suggest edits on this ${entityLabel}, not edit it directly.`;
   }
   if (code === 'lens-block-insert-denied') {
@@ -105,7 +111,8 @@ export function formatWorkspaceAiBlockedReason(
     code === 'lens-masked-block-write' ||
     code === 'lens-masked-meta-write' ||
     code === 'lens-masked-record-write' ||
-    code === 'lens-suggestion-masked-block'
+    code === 'lens-suggestion-masked-block' ||
+    normalized === 'a part of the block is hidden.'
   ) {
     return `AI can't edit protected or masked content in this ${entityLabel}.`;
   }
@@ -119,10 +126,16 @@ export function formatWorkspaceAiBlockedReason(
   if (
     code.startsWith('lens-') ||
     code === 'block-locked' ||
+    code === 'denied' ||
+    code === 'locked' ||
     code === 'policy' ||
     code === 'policy-blocked' ||
     code === 'admit-denied' ||
-    code === 'invalid-admit-decision'
+    code === 'invalid-admit-decision' ||
+    normalized === 'the document does not allow this edit.' ||
+    normalized === 'the edit reaches text that this agent cannot see.' ||
+    normalized === 'the block cannot be changed.' ||
+    normalized === 'the block is locked.'
   ) {
     return `AI couldn't apply edits to this ${entityLabel} because of editing restrictions.`;
   }

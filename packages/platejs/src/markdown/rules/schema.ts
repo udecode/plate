@@ -148,21 +148,24 @@ const allowsChildType = (
   return childGroups.some((g) => tokens.includes(g));
 };
 
+/** Joins neighbours that are text with equal marks. */
+export function joinTexts(nodes: readonly NodeJSON[]): NodeJSON[] {
+  const out: NodeJSON[] = [];
+  for (const node of nodes) {
+    const prev = out.at(-1);
+    if (isTextNode(prev) && isTextNode(node) && sameMarks(prev, node)) {
+      out[out.length - 1] = { ...prev, text: prev.text + node.text };
+    } else out.push(node);
+  }
+  return out;
+}
+
 function normalizeInlineChildren(
   children: readonly NodeJSON[],
   schema: EditorSchema
 ): NodeJSON[] {
-  const flat: NodeJSON[] = [];
-  for (const child of children) {
-    const prev = flat.at(-1);
-    if (isTextNode(prev) && isTextNode(child) && sameMarks(prev, child)) {
-      flat[flat.length - 1] = { ...prev, text: prev.text + child.text };
-    } else {
-      flat.push(child);
-    }
-  }
   const out: NodeJSON[] = [];
-  for (const child of flat) {
+  for (const child of joinTexts(children)) {
     const isInlineEl = isElementNode(child) && isNodeInline(schema, child.type);
     if (isInlineEl && !isTextNode(out.at(-1))) {
       out.push({ text: '' });
@@ -488,14 +491,10 @@ export const createSchemaView = (
       if (!el?.behavior.inline) {
         return { ...node, children: normalizeInlineChildren(children, s) };
       }
-      const merged: NodeJSON[] = [];
-      for (const c of children.length ? children : [{ text: '' }]) {
-        const p = merged.at(-1);
-        if (isTextNode(p) && isTextNode(c) && sameMarks(p, c)) {
-          merged[merged.length - 1] = { ...p, text: p.text + c.text };
-        } else merged.push(c);
-      }
-      return { ...node, children: merged };
+      return {
+        ...node,
+        children: joinTexts(children.length ? children : [{ text: '' }]),
+      };
     }
     const ok = (c: NodeJSON) =>
       isElementNode(c) && allowsChildType(s, node.type, c.type);

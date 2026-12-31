@@ -3,7 +3,7 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { convertFileListToFileUIParts, type UIMessage } from 'ai';
 import { AtSignIcon, FileTextIcon, PlusIcon, XIcon } from 'lucide-react';
-import { formatPromptMention, parsePromptMessage } from 'platejs/ai/prompt';
+import { formatPromptMention, parsePromptMessage } from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

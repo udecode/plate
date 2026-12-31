@@ -1,4 +1,20 @@
 export {
+  type AgentBlock,
+  type AgentRefusalCode,
+  type AgentTool,
+  type AgentToolContext,
+  agentToolFacet,
+  type Confine,
+  type JsonSchema,
+  type MarkdownPort,
+  markdownReadFacet,
+  type ProposalScope,
+  proposalScopeFacet,
+  suggestionFacet,
+  type SuggestionNote,
+  type SuggestionPort,
+} from './ai-ports';
+export {
   captureTextQuoteAnchor,
   type RelocatedTextQuote,
   relocateTextQuoteAnchor,
@@ -10,6 +26,7 @@ export {
   openSpeculativeLane,
   type SpeculativeLane,
   speculativeLanes,
+  subscribeSpeculativeLanes,
 } from './branch';
 export {
   type Command,
@@ -198,6 +215,7 @@ export {
   rootsDelete,
   rootsReplace,
 } from './records';
+export { rewriteContent } from './rewrite';
 export {
   type EditorSchema,
   type MarkSchema,

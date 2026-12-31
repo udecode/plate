@@ -1,19 +1,19 @@
-import { isElementNode, type NodeJSON, valueOf } from 'platejs';
-import type { AIDiffSegment } from 'platejs/ai';
-import {
-  type AgentConnectorManifest,
-  computeConnectorManifestDigestSha256,
-} from 'platejs/ai/automations';
+import { isElementNode, type NodeJSON } from 'platejs';
 import {
   expandPromptCitations,
   formatPromptCite,
   parsePromptMessage,
   type PromptEditorItem,
-} from 'platejs/ai/prompt';
-import type { WorkspaceContextPage } from 'platejs/ai/workspace';
+} from 'platejs/agent/prompt';
+import {
+  type AgentConnectorManifest,
+  computeConnectorManifestDigestSha256,
+  type WorkspaceContextPage,
+} from 'platejs/agent/runs';
+import type { AIDiffSegment } from 'platejs/ai';
 import type { Editor } from 'platejs/react';
 
-import { resolveAIVisibleView } from '@/registry/components/editor/ai-config';
+import { resolveAIVisibleView } from '@/registry/components/editor/ai-lens';
 import type { PromptInlineCitation } from '@/registry/components/editor/chat-inline-citations';
 import {
   type DeckLayoutPlan,
@@ -129,17 +129,19 @@ export const patchBefore = (
   edit: WorkspaceAiEdit,
   blocks: Readonly<Record<string, string>>
 ) => {
-  if ('oldText' in edit) return edit.oldText;
+  if (edit.mode === 'text') return edit.find;
 
   return edit.mode === 'replace' || edit.mode === 'delete'
     ? (blocks[edit.blockId] ?? '')
     : '';
 };
 
-export const patchAfter = (edit: WorkspaceAiEdit) => {
-  if ('newText' in edit) return edit.newText;
-  if ('markdown' in edit) return edit.markdown;
-  if ('block' in edit) return `New ${edit.block.type} block`;
+export const patchAfter = (edit: WorkspaceAiEdit): string => {
+  if (edit.mode === 'text') return edit.text;
+  if ('markdown' in edit && typeof edit.markdown === 'string') {
+    return edit.markdown;
+  }
+  if ('block' in edit && edit.block) return `New ${edit.block.type} block`;
 
   return '';
 };
@@ -448,7 +450,7 @@ export const listPageBlocks = (
   const needle = query.trim().toLowerCase();
   const items: PromptEditorItem[] = [];
 
-  for (const node of valueOf(view).children) {
+  for (const node of view.children) {
     if (items.length >= BLOCK_ITEM_LIMIT) break;
     if (!isElementNode(node) || typeof node.id !== 'string') {
       continue;

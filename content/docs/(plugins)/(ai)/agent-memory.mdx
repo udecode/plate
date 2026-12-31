@@ -24,7 +24,7 @@ Agent Memory adds four copied primitives with zero core package dependencies:
 - `<ThreadBranchTree>` forks conversations at any message while keeping each branch synchronized with an artifact checkpoint.
 - `<AgentMemorySummaryStatic>` renders Project instructions, files, active memories, and branch lineage in React Server Components with zero client JavaScript.
 
-All four components import headless screening, recall, and branch helpers from `platejs/ai/memory`.
+All four components import headless screening, recall, and branch helpers from `platejs/agent/memory`.
 
 ## Kit usage
 
@@ -56,11 +56,7 @@ import {
   ProjectWorkspaceShell,
   ThreadBranchTree,
 } from '@/components/editor/agent-memory';
-import type {
-  AgentMemoryEntry,
-  AgentProject,
-  ThreadBranchNode,
-} from 'platejs/ai/memory';
+import type { AgentMemoryEntry, AgentProject, ThreadBranchNode } from 'platejs/agent/memory';
 
 export function ProjectAgentWorkspace(props: {
   branches: ThreadBranchNode[];

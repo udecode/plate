@@ -18,7 +18,7 @@ import {
   type ArtifactDesignTokenValues,
   diffArtifactDesignRecords,
   validateArtifactDesignRecord,
-} from 'platejs/ai/artifacts';
+} from 'platejs/agent/artifacts';
 import { EditorRoot, useCreateEditor, useEditorSelector } from 'platejs/react';
 import { SyncPlugin } from 'platejs/sync';
 import { useSyncStatus } from 'platejs/sync/react';

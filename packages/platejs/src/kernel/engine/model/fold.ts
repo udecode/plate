@@ -11,6 +11,8 @@ import {
   claimsOf,
   contentOfAct,
   homeOf,
+  birthOf,
+  mateOf,
   namedBy,
   ordered,
   recordOf,
@@ -42,9 +44,9 @@ import {
   pieceSize,
   piecesSize,
 } from './doc';
-import { type Edit, patch as patchedWith } from './edit';
+import { type Edit, dip, patch as patchedWith } from './edit';
 import { type Repair, type Run, Loom } from './loom';
-import { must, findLast } from './loom-helpers';
+import { type Lead, leadOf, must, findLast } from './loom-helpers';
 import {
   type Act,
   type Op,
@@ -52,6 +54,7 @@ import {
   type Token,
   type TokenRun,
   type Verdict,
+  type Writes,
   RefusedError,
   addRun,
   ownOp,
@@ -62,13 +65,33 @@ import type { Sorted } from './sorted';
 import { sidesOf, takenOver } from './suggestions';
 import { type Props, adopt, treeOf } from './tree';
 import { CrowdedError, REPAIR, UNDONE, Weave } from './weave';
+import { writtenOf } from './written';
 
 type Patches = ReadonlyMap<RootId, ReadonlyArray<readonly Edit[]>>;
 export interface Folded {
   readonly core: Core;
   readonly patches: Patches;
+  /** Something came in whose neighbors do not stand side by side any more. */
+  readonly isApart?: boolean;
 }
-function shows({ weave }: Line, run: TokenRun): boolean {
+export const refuseChanged = (): never => {
+  throw new RefusedError('changed', 'Its text changed');
+};
+/** Which suggestion set a field of a record last in one decision, by record and field. */
+type Setters = Record<string, Record<string, string>>;
+/** All that shows in a root. */
+export const shownIn = ({ weave }: Pick<Line, 'weave'>) =>
+  weave.runsIn(0, weave.spans.weight);
+/**
+ * Whether what a suggestion sets is as its author saw it, or has that value by now. One from an earlier version does not
+ * say what its author saw on an element.
+ */
+const isAsSeen = (writes: Writes) => (piece: Piece) =>
+  Object.entries(writes).every(([name, write]) => {
+    const now = ((isOpen(piece) ? piece.open : piece) as Props)[name] ?? null;
+    return !('was' in write) || same(now, write.was) || same(now, write.to);
+  });
+function shows({ weave }: Pick<Line, 'weave'>, run: TokenRun): boolean {
   const [, at, size] = run;
   let left = size;
   for (const { value } of weave.within(run)) {
@@ -119,13 +142,20 @@ export class Fold implements Run {
   readonly #turned = new Set<string>();
   /** The ids that operations give deleted elements, because their own go to new ones. */
   readonly #aliases = new Map<string, string>();
+  #isApart = false;
   readonly #core: Core;
   readonly #outer: Op;
   readonly #order;
-  constructor(core: Core, outer: Op, order = core.order + 1) {
+  /**
+   * What happens when a suggestion does not find what its author saw. An operation comes with an order when a room has
+   * taken it already, or when it is only a view. Nobody has to check it then.
+   */
+  readonly #lose: (() => void) | undefined;
+  constructor(core: Core, outer: Op, order?: number, lose?: () => void) {
     this.#core = core;
     this.#outer = outer;
-    this.#order = order;
+    this.#order = order ?? core.order + 1;
+    this.#lose = order === undefined ? refuseChanged : lose;
 
     ({ schema: this.schema, base: this.base, floor: this.floor } = core);
     ({ id: this.id, seen: this.seen, saw: this.#known = [] } = outer);
@@ -639,6 +669,7 @@ export class Fold implements Run {
       return next;
     });
     checkStates(this, changed, withdraws);
+    const wrote: Setters = {};
     this.#turn(goes, false);
     this.#settle();
     // In the order in which their authors made them. A repair can depend on what came before, so what changes more than
@@ -648,11 +679,19 @@ export class Fold implements Run {
         for (const op of ops) {
           for (const act of op.acts) if (act.do === 'guard') this.#guard(act);
           const record = recordOf(this.ops, op.id);
-          if (record && !record.on && !change) this.#turn([record], true);
-          else if (!record?.on) {
+          if (record && !record.on && !change) {
+            // It comes back as it was, after a fresh decision about it would work on a copy.
+            this.#settle();
+            if (this.#lose) {
+              const copy = new Fold(this.preview(), this.#outer);
+              copy.#forget(record);
+              copy.#within(record.op, id, wrote, true);
+            }
+            this.#turn([record], true);
+          } else if (!record?.on) {
             // A new decision goes for the document of now. What an old one did may be forgotten already.
             if (record) this.#forget(record);
-            this.#within(record?.op ?? this.#fitted(op));
+            this.#within(record?.op ?? this.#fitted(op), id, wrote);
           }
           if (!op.acts.every((act) => this.#isPlain(act))) this.#settle();
         }
@@ -682,11 +721,151 @@ export class Fold implements Run {
    * Applies a suggestion as part of the outer operation. It goes into the document that its reviewer knew, so nothing
    * has to remember what its author had seen.
    */
-  #within(op: Op): void {
+  #within(op: Op, by: string, wrote: Setters, isBack?: boolean): void {
     this.id = op.id;
     this.#enter(op);
-    op.acts.forEach((act, i) => this.perform(act, i));
+    // All records that it sets show with its first act.
+    const { values } = this;
+    op.acts.forEach((act, i) => {
+      if (this.#lose && !this.#finds(act, by, values, wrote)) this.#lose();
+      // After an undo the root that it made is still there without showing, and nobody else can have its name.
+      if (isBack && act.do === 'root' && act.children) {
+        this.#lines = withKey(this.#lines, act.root, undefined);
+      }
+      this.perform(act, i);
+    });
     this.id = this.#outer.id;
+  }
+  /**
+   * Whether an act finds what its author saw: the text that it covers reads the same from end to end, and nothing came
+   * into its gap. It compares names with what shows now and not who did what, so a checkpoint makes no difference.
+   */
+  #finds(
+    act: Act,
+    by: string,
+    values: Doc['records'],
+    wrote: Setters
+  ): boolean {
+    if (act.do === 'record') {
+      const { id, value, was } = act;
+      const now = values[id];
+      const mine = wrote[id] ?? {};
+      wrote[id] = mine;
+      const isMeta = id === META_RECORD_KEY;
+      const found = metaPatch(
+        isMeta ? patched(now as Props, value as MetaPatch) : value,
+        now
+      );
+      // Each field that it would change has to be as its author saw it, or from an earlier edit of the same suggestion.
+      return Object.entries(found).every(([name, held]) => {
+        const last = mine[name];
+        mine[name] = by;
+        // An earlier version did not say what its author saw in the document's own fields. That is not an absent field.
+        return (
+          last === by || ((!isMeta || !!was) && same(held, was?.[name] ?? null))
+        );
+      });
+    }
+    if (!('root' in act) || act.do === 'guard') return true;
+    if (act.do === 'root' && act.children) return true;
+    // A checkpoint forgets a root that somebody took away.
+    const line = this.#lines[act.root];
+    if (!line || !this.#isShown(line)) return false;
+    const { weave } = this.loom(act.root);
+    if (act.do === 'root') {
+      // One from an earlier version does not say what it takes away.
+      return same(shownIn({ weave }), act.held);
+    }
+    if ('runs' in act) {
+      if (act.do === 'keep') {
+        return act.runs.every((run) => shows({ weave }, run));
+      }
+      // The new name of an element that lost its own does not touch any text.
+      if (act.do === 'write' && act.writes.id) return true;
+      let from: number | undefined;
+      let to = 0;
+      for (const run of act.runs) {
+        for (const { start, value } of weave.within(run)) {
+          if (!value.shown || value.forced) return false;
+          const at = Math.max(run[1], value.at);
+          const end = Math.min(run[1] + run[2], value.at + value.size);
+          from ??= start + at - value.at;
+          to = start + end - value.at;
+          if (
+            act.do === 'write' &&
+            !writtenOf(this, act.root, { ...value, at, size: end - at }).every(
+              isAsSeen(act.writes)
+            )
+          ) {
+            return false;
+          }
+        }
+      }
+      return same(weave.runsIn(from ?? 0, to), act.runs);
+    }
+    const ends = [act.gap.after, act.gap.before];
+    const sides = ends.map((end) => end && weave.find(...end));
+    // Text in suggested text that never came has no place to compare.
+    const lost = ends.find((end, i) => end && !sides[i]);
+    if (lost) return !!this.suggestionAt(lost);
+    // The end of a block that somebody deleted can still close the one that it was joined with.
+    const [left, right] = sides.map(
+      (side) => !side || (side.value.shown && !side.value.forced)
+    ) as [boolean, boolean];
+    const [from, to] = ends.map((end, i) =>
+      end
+        ? must(weave.positionOf(end)).pos + Number(!i && left)
+        : i * weave.spans.weight
+    ) as [number, number];
+    const lead = act.do === 'insert' && leadOf(this.schema, act.pieces);
+    /**
+     * Whether each close between two places has its open there, and each open its close unless a close goes there. Text
+     * beside one that goes there would end up on the wrong side of it.
+     */
+    const isEven = (low: number, high: number, half?: Lead) => {
+      let depth = 0;
+      return (
+        weave.runsIn(low, high).every((run) => {
+          const pieces = birthOf(this, act.root, run);
+          const [net, least] = dip(pieces);
+          const isBeside =
+            half && !depth && leadOf(this.schema, pieces) === 'text';
+          const isPaired = depth + least >= 0;
+          depth += net;
+          return isPaired && !isBeside;
+        }) &&
+        (half === 'close' || !depth)
+      );
+    };
+    this.#isApart ||= !left || !right || from !== to;
+    // Half of an element goes around a block. A half that came in since would take it for another element.
+    if (lead === 'open' || lead === 'close') {
+      return (lead === 'open' ? right : left) && isEven(from, to, lead);
+    }
+    if (!left && !right) return false;
+    // A block goes between two others. When one of them is gone, the other has to stand at that place.
+    const isPlace = (left && right) || from === to;
+    if (act.do === 'move') {
+      // An element that was split has an end of its own in the middle.
+      return (
+        isPlace &&
+        act.units.every((unit) => {
+          const first = weave.positionOf(must(unit[0]));
+          const last = weave.positionOf(must(unit.at(-1)));
+          return (
+            first?.shown &&
+            last?.shown &&
+            first.pos <= last.pos &&
+            isEven(first.pos + 1, last.pos)
+          );
+        })
+      );
+    }
+    if (lead === 'whole') return isPlace;
+    // The start or the end of a block that was joined with the next one is no place for text any more.
+    const isJoined = (end: Token | null, i: number) =>
+      sides[i]?.value.gone.some((claim) => mateOf(this, claim, must(end)));
+    return !ends.some(isJoined) && from <= to && !weave.runsIn(from, to).length;
   }
   /** Takes out what an operation that is off has left behind, so that it can be applied again. */
   #forget({ op, order, extra, moves }: OpRecord): void {
@@ -900,6 +1079,7 @@ export class Fold implements Run {
     if (this.#news < Infinity) this.save({ ...record, news: this.#news });
     return {
       patches,
+      isApart: this.#isApart,
       core: {
         ...this.#core,
         base: this.base,
@@ -969,10 +1149,15 @@ export function withRoom<T>(core: Core, work: (core: Core) => T): T {
 }
 /** An operation can run out of room in several places. After these it gets new ranks everywhere. */
 const LOCAL_ROUNDS = 4;
-export function applyOp(core: Core, op: Op, order?: number): Folded {
+export function applyOp(
+  core: Core,
+  op: Op,
+  order?: number,
+  lose?: () => void
+): Folded {
   const own = ownOp(op);
   return withRoom(core, (from) => {
-    const fold = new Fold(from, own, order);
+    const fold = new Fold(from, own, order, lose);
     own.acts.forEach((act, i) => fold.perform(act, i));
     return fold.finish();
   });

@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "incremental": true,
+    "noEmit": false,
+    "outDir": "../.turbo/entrypoint-types/agent-canvas",
+    "rootDir": "../src",
+    "sourceMap": false,
+    "tsBuildInfoFile": "../.turbo/entrypoint-types/agent-canvas.tsbuildinfo"
+  },
+  "exclude": [
+    "../src/**/*.spec.*",
+    "../src/**/*.test.*",
+    "../src/**/*-contract.*",
+    "../src/**/__tests__/**"
+  ],
+  "extends": "../tsconfig.json",
+  "include": ["../src/agent/canvas/**/*"],
+  "references": [
+    {
+      "path": "./agent.json"
+    },
+    {
+      "path": "./engine-kit.json"
+    },
+    {
+      "path": "./markdown-grammar.json"
+    },
+    {
+      "path": "./safety.json"
+    }
+  ]
+}

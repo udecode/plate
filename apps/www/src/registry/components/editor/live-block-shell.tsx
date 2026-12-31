@@ -30,7 +30,7 @@ import { EditorElement, type EditorElementProps } from 'platejs/static';
 import * as React from 'react';
 
 import {
-  BaseLiveBlockPlugin,
+  LiveBlockBasePlugin,
   liveBlockDocStateSet,
   type LiveBlockElement,
   sanitizeLiveBlockSpec,
@@ -797,7 +797,7 @@ export function LiveBlockStatic(props: EditorElementProps) {
 }
 
 export const BaseLiveBlockKit = [
-  BaseLiveBlockPlugin.configure({
+  LiveBlockBasePlugin.configure({
     component: LiveBlockStatic,
   }),
 ];

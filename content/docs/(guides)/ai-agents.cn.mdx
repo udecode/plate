@@ -26,18 +26,18 @@ Plate 在编辑器中为终端用户提供分层式 AI 能力：行内生成与�
 | --- | --- | --- |
 | 行内 Ask AI 菜单、草稿预览与建议差异 | `AIKit`、`AIPlugin`、`AIMenu`、`AILoadingBar` | [AI](/cn/docs/ai) |
 | 支持 `@` 上下文芯片、参数化命令与工具标记的多轮侧边栏对话 | `AgentChat`、`PromptEditor`、`CommandBar` | [AI](/cn/docs/ai)、[提示词编辑器](/cn/docs/prompt-editor)、[命令栏](/cn/docs/components/command-bar) |
-| 无头文档工具、执行追踪与服务端同步智能体 | `getEditorTools`、`createEditorAgent`、`createSyncServerAgent`、`onTrace`（`platejs/ai`）、`@plate/agent-trace-drawer` | [AI](/cn/docs/ai) |
-| 向浏览器智能体与应用内 MCP 客户端暴露编辑器工具 | `registerEditorTools`、`useWebMCP`（`platejs/ai`） | [AI](/cn/docs/ai) |
-| 在文本与媒体上手写批注并一键发送给 `AgentChat` | `InkKit`、`useEditorAgent({ ink: true })` | [Ink](/cn/docs/ink) |
+| 无头文档工具、执行追踪与服务端同步对端 | `createEditorAI`、`onTrace`（`platejs/ai`）、`loopbackTransport`（`platejs/sync`）、`@plate/agent-trace-drawer` | [AI](/cn/docs/ai) |
+| 向浏览器智能体与应用内 MCP 客户端暴露编辑器工具 | `registerEditorTools`（`platejs/ai`）、`useWebMCP`（`platejs/ai/react`） | [AI](/cn/docs/ai) |
+| 在文本与媒体上手写批注并一键发送给 `AgentChat` | `InkKit`、`InkPlugin` + `useEditorAI` | [Ink](/cn/docs/ink) |
 | 流式行内幽灵文本补全 | `CopilotKit`、`CopilotPlugin`、`GhostText` | [Copilot](/cn/docs/copilot) |
 
 ## 编辑器 AI 的工作原理
 
 Plate 的所有 AI 入口共享同一套文档模型、可见性过滤与审阅原语：
 
-- **UI、浏览器与服务端共用一套工具目录。** `platejs/ai` 导出不依赖 React、也不绑定特定 AI SDK 的文档工具（`getEditorTools`），让侧边栏 `AgentChat`、WebMCP 浏览器客户端（`registerEditorTools`）以及无头同步 Worker（`createSyncServerAgent`）都基于同一套编辑器 schema 执行结构化操作。
+- **UI、浏览器与服务端共用一套工具目录。** `platejs/ai` 导出不依赖 React、也不绑定特定 AI SDK 的文档智能体（`createEditorAI`），让侧边栏 `AgentChat`、WebMCP 浏览器客户端（`registerEditorTools`）以及无头 `loopbackTransport` 同步对端都基于同一套编辑器 schema 执行结构化操作。
 - **可审阅的建议，而非静默覆盖。** 选区编辑、多单元格表格修改以及手写批注回复都会落为带作者归属的建议（`AuthoredPlugin`）或锚定评论（`CommentsPlugin`），用户可以接受或拒绝每项修改，并享有完整的撤销支持。
-- **一致的安全边界。** 递归可见性过滤（将 `filter` 配置为单块 `EditorVisibilityPredicate` 或文档级 `{ forDocument }` 编译器）、面向[锁定区块](/cn/docs/lock)的 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体守卫（`allowRemoteMediaUrl`、`InertRemoteMediaPlugin`）共同防止隐藏内容泄露与不安全写入。
+- **一致的安全边界。** 递归可见性隔离（`lens: 'allow-all' | EditorLens`）、面向[锁定区块](/cn/docs/lock)的 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体守卫（`allowMediaUrl`、`InertRemoteMediaPlugin`）共同防止隐藏内容泄露与不安全写入。
 
 ## 快速上手
 
@@ -78,8 +78,8 @@ export function AIEditor() {
 
 ## 将 AI 与协作和手写批注组合使用
 
-- **在实时同步房间内运行多个智能体。** 将 `platejs/ai` 中的 `createSyncServerAgent` 与[实时同步](/cn/docs/sync)配合使用，并授予 `'suggest'` 权限，让服务端智能体在没有直接编辑权限的前提下展示实时光标并以自身作者身份提出可审阅修改。通过 `server.broadcast(room, { name: 'agent-trace', payload: event })` 转发 `onTrace` 事件，并渲染[智能体追踪抽屉](/cn/docs/components/agent-trace-drawer)（`@plate/agent-trace-drawer`）以查看每个智能体的工具调用并跳转到受影响的区块。
-- **将手写批注直接发送给智能体。** 将 [Ink](/cn/docs/ink) 与 `AgentChat` 及 `useEditorAgent({ ink: true })` 组合，捕获可见段落和 Canvas 2D 快照，并在不阻塞输入的情况下接收行内建议或锚定评论。
+- **在实时同步房间内运行多个智能体。** 通过 `platejs/sync` 中的 `loopbackTransport` 与 `SyncPlugin` 打开临时无头 `createEditor` 对端，并配合 `platejs/ai` 的 `createEditorAI` 与 `'suggest'` 权限，让服务端智能体在没有直接编辑权限的前提下通过 `syncSetPresence` 展示实时光标，并以自身作者身份提出可审阅修改。转发 `onTrace` 事件并渲染[智能体追踪抽屉](/cn/docs/components/agent-trace-drawer)（`@plate/agent-trace-drawer`）即可查看每个智能体的工具调用并跳转到受影响的区块。
+- **将手写批注直接发送给智能体。** 将 [Ink](/cn/docs/ink) 与 `AgentChat` 及 `useEditorAI` 组合（安装 `InkPlugin` 后会自动注册 `editor_read_ink` 与 `editor_set_ink_digitized`），捕获可见段落和 Canvas 2D 快照，并在不阻塞输入的情况下接收行内建议或锚定评论。
 - **构建多数据源 `@` 提示词输入与命令面板。** 使用[提示词编辑器](/cn/docs/prompt-editor)的 `sources` 与参数化 `commands` 将 `@` 上下文芯片序列化为 `<mention>` 标签，或配合[命令栏](/cn/docs/components/command-bar)（`@plate/command-bar`）实现 `Cmd+K` 命令面板。
 
 ## 下一步

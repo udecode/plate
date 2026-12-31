@@ -1,13 +1,15 @@
+import { SUGGESTED } from '../core/ai-ports';
 import type { Editor } from '../core/editor';
 import { setMark } from '../core/format';
+import { programOf } from '../core/program';
 import { span, valueOf, widthOf } from '../core/read';
+import { createHost, hostOf } from '../core/reader';
+import { rewriteContent } from '../core/rewrite';
 import type { DocumentJSON, Json, NodeJSON, Transaction } from '../core/types';
 import { isElementNode } from '../core/types';
 import { replace } from '../core/verbs';
 import { openSession } from '../kernel/model';
-import { DATA } from './changes';
-import type { Desk } from './ledger';
-import { rewriteContent } from './rewrite';
+import { type Desk, withScratchDesk } from './ledger';
 
 export const REVIEW_PROPOSALS = 'review-proposals';
 export const IMPORTED_AUTHOR = '__importedAuthor';
@@ -416,9 +418,43 @@ function projectReviewStep(
   return scratch.state.doc.toJSON();
 }
 
+/** Writes one imported suggestion: every root as it reads with the suggestion in it, and who made it. */
+function writeSuggestion(
+  tx: Transaction,
+  { author, id }: ReviewRecord,
+  targetDoc: DocumentJSON
+): void {
+  rewriteContent(tx, targetDoc.children);
+  const existingRoots = new Set(tx.state.doc.roots());
+  const targetRoots = targetDoc.roots ?? {};
+  for (const [rootName, rootNodes] of Object.entries(targetRoots)) {
+    if (existingRoots.has(rootName)) {
+      rewriteContent(
+        tx,
+        rootNodes,
+        span(0, tx.state.doc.size(rootName), rootName)
+      );
+    } else {
+      tx.step({ children: rootNodes, kind: 'root', name: rootName });
+    }
+  }
+  for (const rootName of existingRoots) {
+    if (!Object.hasOwn(targetRoots, rootName)) {
+      tx.step({ children: null, kind: 'root', name: rootName });
+    }
+  }
+  tx.step({
+    collection: SUGGESTED,
+    id,
+    kind: 'record',
+    value: { [IMPORTED_AUTHOR]: author },
+  });
+}
+
 /**
  * Turns imported `records['review-proposals']` (such as from `importDocx`) into live
- * kernel ledger proposals on the base (pre-suggestion) document.
+ * kernel ledger proposals on the base (pre-suggestion) document. When a write check refuses the base document, the
+ * records stay where they are and nothing is imported.
  */
 export function hydrateReviewProposals(editor: Editor, desk: Desk): void {
   if (!desk.ledger.proposals()[Symbol.iterator]().next().done) return;
@@ -428,9 +464,64 @@ export function hydrateReviewProposals(editor: Editor, desk: Desk): void {
   const proposedDoc = valueOf(editor);
   const allOps = records.flatMap((r) => r.ops);
   const recordIds = Object.keys(proposedDoc.records?.[REVIEW_PROPOSALS] ?? {});
+  const targetDocs = records.map((_, i) => {
+    const appliedOps = records.slice(0, i + 1).flatMap((r) => r.ops);
+    const remainingOps = records.slice(i + 1).flatMap((r) => r.ops);
+    return projectReviewStep(editor, proposedDoc, appliedOps, remainingOps);
+  });
+
+  // Verify both the base inversion and every projected proposal against editor invariants
+  // using a real dry-run host and scratch ledger before mutating the live document.
+  const scratchHost = {
+    ...createHost(editor.plugins),
+    editor,
+    isDry: true,
+    stores: hostOf(editor).stores,
+  };
+  const dryRunProgram = programOf(scratchHost);
+  const scratch = openSession(
+    { ...dryRunProgram, after: () => {}, before: () => {} },
+    proposedDoc,
+    editor.userId
+  );
+  scratchHost.session = scratch;
+  const admitted = withScratchDesk(editor, scratch, (scratchDesk) => {
+    const dryCleared = scratch.update(
+      (tx) => {
+        invertOps(tx, allOps);
+        for (const id of recordIds) {
+          tx.step({
+            collection: REVIEW_PROPOSALS,
+            id,
+            kind: 'record',
+            value: null,
+          });
+        }
+      },
+      { save: false }
+    );
+    if (dryCleared.status !== 'committed') return false;
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      const targetDoc = targetDocs[i];
+      if (!rec || !targetDoc) continue;
+      const lens =
+        i === 0 ? ({ kind: 'base' } as const) : ({ kind: 'proposed' } as const);
+      const dryProposed = scratchDesk.ledger.propose(
+        rec.id,
+        lens,
+        (tx) => writeSuggestion(tx, rec, targetDoc),
+        undefined,
+        { save: false }
+      );
+      if (dryProposed.status !== 'committed') return false;
+    }
+    return true;
+  });
+  if (!admitted) return;
 
   // Convert live editor base from proposed -> original and strip the detached records.
-  editor.update(
+  const cleared = editor.updateResult(
     (tx) => {
       invertOps(tx, allOps);
       for (const id of recordIds) {
@@ -444,53 +535,23 @@ export function hydrateReviewProposals(editor: Editor, desk: Desk): void {
     },
     { save: false }
   );
+  if (cleared.status !== 'committed') return;
 
   for (let i = 0; i < records.length; i += 1) {
     const rec = records[i];
-    if (!rec) continue;
-    const appliedOps = records.slice(0, i + 1).flatMap((r) => r.ops);
-    const remainingOps = records.slice(i + 1).flatMap((r) => r.ops);
-    const targetDoc = projectReviewStep(
-      editor,
-      proposedDoc,
-      appliedOps,
-      remainingOps
-    );
+    const targetDoc = targetDocs[i];
+    if (!rec || !targetDoc) continue;
     const lens =
       i === 0 ? ({ kind: 'base' } as const) : ({ kind: 'proposed' } as const);
-    desk.ledger.propose(
+    const res = desk.ledger.propose(
       rec.id,
       lens,
-      (tx) => {
-        rewriteContent(tx, targetDoc.children);
-        const existingRoots = new Set(tx.state.doc.roots());
-        const targetRoots = targetDoc.roots ?? {};
-        for (const [rootName, rootNodes] of Object.entries(targetRoots)) {
-          if (existingRoots.has(rootName)) {
-            rewriteContent(
-              tx,
-              rootNodes,
-              span(0, tx.state.doc.size(rootName), rootName)
-            );
-          } else {
-            tx.step({ children: rootNodes, kind: 'root', name: rootName });
-          }
-        }
-        for (const rootName of existingRoots) {
-          if (!Object.hasOwn(targetRoots, rootName)) {
-            tx.step({ children: null, kind: 'root', name: rootName });
-          }
-        }
-        tx.step({
-          collection: DATA,
-          id: rec.id,
-          kind: 'record',
-          value: { [IMPORTED_AUTHOR]: rec.author },
-        });
-      },
+      (tx) => writeSuggestion(tx, rec, targetDoc),
       undefined,
       { save: false }
     );
-    desk.importedAuthors.set(rec.id, rec.author);
+    if (res.status === 'committed') {
+      desk.importedAuthors.set(rec.id, rec.author);
+    }
   }
 }

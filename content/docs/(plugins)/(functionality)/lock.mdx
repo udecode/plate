@@ -168,9 +168,9 @@ export const ChecklistWidgetPlugin = definePlugin({ key: 'checklistWidget', buil
 
 Pair `LockKit` with `AIKit`, `MarkdownKit`, and `SuggestionKit` to let AI edit unlocked prose and unlocked table cells around locked clauses without touching locked content.
 
-- **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { lens })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming response, matches placeholders in the parsed Markdown blocks, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `finish()` returns `{ status: 'refused', refusal }` and the UI surfaces the error in `AIPlugin`'s store `error`.
+- **Document rewrites:** Client code serializes the selection with `serializeAIEditContext(editor, { lens })`, binding each selected locked block to a request-local `<Locked ref="lN" />` placeholder (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and read-only context summaries. `AIPlugin` buffers the streaming answer, matches placeholders when landing, and proposes edits only on the unlocked runs between placeholders. If the model drops, reorders, duplicates, or alters a placeholder, `aiFinish(editor)` returns a refusal and stores it in `AIPlugin`'s `refusal` state.
 - **All-locked selections:** `hasEditableAISelection(editor, { lens })` returns `false` before sending a network request when every selected block or table cell is locked or hidden. Summarize and explain (`generate`) requests serialize locked text with `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers: true })` without mutating the editor.
-- **Locked table cells:** Multi-cell AI table edits pass a pinned `tableCells` allowlist to `aiStart(editor, ...)` and revalidate cell writability in `aiPushTableCell`. If a cell is locked or becomes locked in flight, `aiPushTableCell` returns `{ status: 'refused', refusal }` without modifying the locked cell.
+- **Locked table cells:** Multi-cell AI table edits target explicit cell ids (`{ kind: 'cells', ids }` in `aiStart(editor, ...)`) and stream cell updates via `aiSet(editor, cellMap)`. Locked cells are refused before writing.
 
 Custom inline AI integrations read and serialize locked selections on the client directly from the active editor:
 
@@ -185,12 +185,15 @@ import {
 const lens = 'allow-all';
 
 if (hasEditableAISelection(editor, { lens })) {
-  const { lockedContext, markdown, refs } = serializeAIEditContext(editor, {
+  const { lockedContext, markdown, target } = serializeAIEditContext(editor, {
     lens,
   });
 
-  // `markdown` replaces each locked block with `<Locked ref="lN" />`
-  // (`LOCKED_BLOCK_PLACEHOLDER_TAG`) and `refs` passes directly to `AIPlugin.api.start({ lockedBlocks: refs, ... })`.
+  // `markdown` replaces each locked block with `<Locked ref="id" />`
+  // (`LOCKED_BLOCK_PLACEHOLDER_TAG`), and `target` passes directly to `aiStart(editor, { target })`.
+  void lockedContext;
+  void markdown;
+  void target;
 }
 
 const selectionMarkdown = serializeAISelectionMarkdown(editor, {
@@ -310,13 +313,13 @@ Subscribe to normalized `LockRefusal` payloads (`{ blockingKeys?: readonly strin
 
 Type guard from `platejs/lock` returning `true` when a refusal payload from `updateResult(editor, ...)` or `onRefusal` is a `LockRefusal` (`reason === 'block-locked'`).
 
-### `hasEditableAISelection(editor, refs?)`
+### `hasEditableAISelection(editor, options)`
 
-Helper from `platejs/ai` returning `true` when the active selection includes at least one writable block or table cell.
+Helper from `platejs/ai` returning `true` when the active selection includes at least one writable block or table cell under `{ lens }`.
 
 ### `serializeAIEditContext(editor, options)`
 
-Helper from `platejs/ai` that serializes the selected blocks for multi-block AI edits, replacing each non-writable block with `<Locked ref="lN" />` and returning read-only `lockedContext` lines alongside the Markdown prompt and `refs`.
+Helper from `platejs/ai` that serializes the selected blocks for multi-block AI edits, replacing each non-writable block with `<Locked ref="id" />` and returning read-only `lockedContext` lines alongside `markdown`, optional `cells`, and `target`.
 
 ### `serializeAISelectionMarkdown(editor, options)`
 

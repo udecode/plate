@@ -1,13 +1,5 @@
-import type { Editor, Transaction } from '../core';
-import type {
-  InkCopy,
-  InkDigitizedMeta,
-  InkMark,
-  InkPassage,
-  InkPassageSvg,
-  InkPassageSvgOptions,
-  InkRoundRecord,
-} from './index';
+import type { Editor } from '../core';
+import type { InkPassage } from './types';
 
 /** Options for rendering ink passage images. */
 export type InkImagesOptions = Readonly<{
@@ -54,29 +46,3 @@ export const registerInkImageRenderer = (
 export const getInkImageRenderer = (
   editor: Editor
 ): InkImageRenderer | undefined => inkImageRenderers.get(editor);
-
-export interface InkAgentRuntime {
-  readonly copy: (editor: Editor, id: string) => InkCopy | undefined;
-  readonly digitized: (
-    editor: Editor,
-    markId: string
-  ) => boolean | InkDigitizedMeta | undefined;
-  readonly mark: (editor: Editor, id: string) => InkMark | undefined;
-  readonly marks: (editor: Editor) => readonly InkMark[];
-  readonly passages: (
-    editor: Editor,
-    markIds: readonly string[]
-  ) => readonly InkPassage[];
-  readonly renderPassageSvg: (
-    editor: Editor,
-    passage: InkPassage,
-    options?: InkPassageSvgOptions
-  ) => InkPassageSvg | null;
-  readonly round: (editor: Editor, id: string) => InkRoundRecord | undefined;
-  readonly setDigitized: (
-    tx: Transaction,
-    markIds: readonly string[],
-    value: boolean | InkDigitizedMeta
-  ) => void;
-  readonly shownMarks: (editor: Editor) => readonly InkMark[];
-}

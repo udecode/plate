@@ -1,22 +1,20 @@
 'use client';
 
-import type { AIContextRecordProvider, AIVisibilityLens } from 'platejs/ai';
-import type {
-  AgentConnectorManifest,
-  AgentSkillSpec,
-  OrgAutomationManagedPolicy,
-  ScheduledAgentTaskSpec,
-  ToolGovernanceDecision,
-} from 'platejs/ai/automations';
-import type { AgentMemoryEntry, ThreadBranchNode } from 'platejs/ai/memory';
+import type { AgentMemoryEntry, ThreadBranchNode } from 'platejs/agent/memory';
+import type { WorkspaceAiApprovalMode } from 'platejs/agent/policy';
 import {
+  type AgentConnectorManifest,
+  type AgentSkillSpec,
   createWorkspaceAiSessionRuntime,
+  type OrgAutomationManagedPolicy,
+  type ScheduledAgentTaskSpec,
   type ScheduledAiTask,
-  type WorkspaceAiApprovalMode,
+  type ToolGovernanceDecision,
   type WorkspaceAiToolsBundle,
   type WorkspaceAiToolsField,
   type WorkspaceContextPage,
-} from 'platejs/ai/workspace';
+} from 'platejs/agent/runs';
+import type { AIVisibilityLens } from 'platejs/ai';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 
@@ -73,7 +71,7 @@ export type WorkspaceAiDrawerSession = Readonly<{
   ownerId?: string;
   policy?: WorkspaceAiPolicy;
   produceTaskRun?: WorkspaceAiTaskRunProducer;
-  recordProviders?: readonly AIContextRecordProvider[];
+  readRecordRefs?: (editor: Editor) => readonly unknown[];
   resolveToolProposal?: (
     proposal: WorkspaceAiToolProposal,
     decision: 'approve' | 'skip'
@@ -279,7 +277,7 @@ export type UseLocalWorkspaceAiSessionOptions = Readonly<{
     value: WorkspaceAiDrawerTools[TField]
   ) => void;
   policy?: WorkspaceAiPolicy;
-  recordProviders?: readonly AIContextRecordProvider[];
+  readRecordRefs?: (editor: Editor) => readonly unknown[];
   resolveToolProposal?: WorkspaceAiDrawerSession['resolveToolProposal'];
   respond: WorkspaceAiRespond;
   testConnector?: WorkspaceAiDrawerSession['testConnector'];
@@ -311,7 +309,7 @@ export function useLocalWorkspaceAiSession({
   onThreadsChange,
   onToolsChange,
   policy,
-  recordProviders,
+  readRecordRefs,
   resolveToolProposal,
   respond,
   testConnector,
@@ -408,7 +406,7 @@ export function useLocalWorkspaceAiSession({
     ownerId,
     policy,
     produceTaskRun: defaultAutomationBundle.produce,
-    recordProviders,
+    readRecordRefs,
     resolveToolProposal,
     respond,
     setActiveThreadId,

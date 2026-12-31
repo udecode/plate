@@ -184,7 +184,7 @@ export const plateCoreInvariantSteps = [
       'packages/platejs/src/subpaths/anchors/react/',
       'packages/platejs/src/subpaths/dnd/react/',
       'packages/platejs/src/subpaths/sync/react/index.ts',
-      'packages/platejs/src/ai/react/useEditorAgent.ts',
+      'packages/platejs/src/ai/react/useEditorAI.ts',
       'packages/platejs/src/subpaths/pagination/react/',
       'packages/platejs/src/ink/react/inkScrollClip.internal.ts'
     ),

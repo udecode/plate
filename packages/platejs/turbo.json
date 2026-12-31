@@ -20,54 +20,77 @@
       "outputLogs": "errors-only",
       "outputs": ["dist/**"]
     },
-    "source-hash:partition:ai": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-blocks",
-        "source-hash:partition:authored",
-        "source-hash:partition:diff",
-        "source-hash:partition:labs-explainer",
-        "source-hash:partition:labs-ink",
-        "source-hash:partition:labs-lens",
-        "source-hash:partition:markdown",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/ai/plugin/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:ai-artifacts": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-prompt",
-        "source-hash:partition:engine-kit",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/ai/artifacts/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:ai-automations": {
+    "source-hash:partition:agent": {
       "cache": true,
       "dependsOn": [
         "source-hash:partition:edge-cron",
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:safety",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/**",
+        "!src/agent/artifacts/**",
+        "!src/agent/canvas/**",
+        "!src/agent/memory/**",
+        "!src/agent/policy/**",
+        "!src/agent/prompt/**",
+        "!src/agent/react/**",
+        "!src/agent/research/**",
+        "!src/agent/runs/**",
+        "!src/agent/starter/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-artifacts": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
+        "source-hash:partition:agent-prompt",
+        "source-hash:partition:core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/artifacts/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-canvas": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
+        "source-hash:partition:markdown-grammar",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/agent/canvas/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-memory": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
         "source-hash:partition:edge-crypto",
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/ai/automations/**",
+        "src/agent/memory/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -76,15 +99,15 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:ai-blocks": {
+    "source-hash:partition:agent-policy": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai-prompt",
-        "source-hash:partition:engine-kit",
+        "source-hash:partition:agent",
+        "source-hash:partition:agent-prompt",
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/ai/blocks/**",
+        "src/agent/policy/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -93,15 +116,41 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:ai-memory": {
+    "source-hash:partition:agent-prompt": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:safety", "source-hash:tsconfig"],
+      "inputs": [
+        "src/agent/prompt/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-react": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:agent-runs", "source-hash:tsconfig"],
+      "inputs": [
+        "src/agent/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-research": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:agent",
         "source-hash:partition:edge-crypto",
-        "source-hash:partition:engine-kit",
         "source-hash:tsconfig"
       ],
       "inputs": [
-        "src/ai/memory/**",
+        "src/agent/research/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -110,11 +159,46 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:ai-prompt": {
+    "source-hash:partition:agent-runs": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:agent-policy",
+        "source-hash:partition:edge-crypto",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
-        "src/ai/prompt/**",
+        "src/agent/runs/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:agent-starter": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:agent", "source-hash:tsconfig"],
+      "inputs": [
+        "src/agent/starter/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:labs-lens",
+        "source-hash:partition:live-block",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/ai/**",
+        "!src/ai/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -127,58 +211,12 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai",
-        "source-hash:partition:ai-workspace",
+        "source-hash:partition:markdown-grammar",
         "source-hash:partition:react",
         "source-hash:tsconfig"
       ],
       "inputs": [
         "src/ai/react/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:ai-research": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:edge-crypto",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/ai/research/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:ai-starter": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
-      "inputs": [
-        "src/ai/starter/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:ai-workspace": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:edge-cron",
-        "source-hash:partition:engine-kit",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/ai/workspace/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -872,36 +910,6 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "source-hash:partition:labs-ai-canvas": {
-      "cache": true,
-      "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
-      "inputs": [
-        "src/ai/canvas/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "source-hash:partition:labs-ai-policy": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-prompt",
-        "source-hash:partition:engine-kit",
-        "source-hash:tsconfig"
-      ],
-      "inputs": [
-        "src/ai/policy/**",
-        "!src/**/*.spec.*",
-        "!src/**/*.test.*",
-        "!src/**/*-contract.*",
-        "!src/**/__tests__/**"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
     "source-hash:partition:labs-approvals": {
       "cache": true,
       "dependsOn": ["source-hash:partition:engine-kit", "source-hash:tsconfig"],
@@ -1094,6 +1102,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:database-records",
+        "source-hash:partition:live-block",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -1134,7 +1143,11 @@
     },
     "source-hash:partition:labs-ink": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:timeline", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:timeline",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/ink/**",
         "!src/ink/react/**",
@@ -1231,7 +1244,7 @@
     "source-hash:partition:labs-prompt-editor": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai-prompt",
+        "source-hash:partition:agent-prompt",
         "source-hash:partition:core",
         "source-hash:tsconfig"
       ],
@@ -1433,6 +1446,23 @@
       ],
       "inputs": [
         "src/workspace/supertags/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:live-block": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:engine-kit",
+        "source-hash:partition:safety",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/live-block/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -1824,16 +1854,18 @@
         "!src/subpaths/store/react/hooks.*",
         "!src/subpaths/tabbable/react/index.*",
         "!src/subpaths/timeline/react/hooks.*",
-        "!src/ai/plugin/**",
-        "!src/ai/artifacts/**",
-        "!src/ai/automations/**",
-        "!src/ai/blocks/**",
-        "!src/ai/memory/**",
-        "!src/ai/prompt/**",
+        "!src/agent/**",
+        "!src/agent/artifacts/**",
+        "!src/agent/canvas/**",
+        "!src/agent/memory/**",
+        "!src/agent/policy/**",
+        "!src/agent/prompt/**",
+        "!src/agent/react/**",
+        "!src/agent/research/**",
+        "!src/agent/runs/**",
+        "!src/agent/starter/**",
+        "!src/ai/**",
         "!src/ai/react/**",
-        "!src/ai/research/**",
-        "!src/ai/starter/**",
-        "!src/ai/workspace/**",
         "!src/authored/**",
         "!src/subpaths/authored/react/**",
         "!src/features/callout/**",
@@ -1866,8 +1898,6 @@
         "!src/features/field/react/**",
         "!src/features/find/**",
         "!src/features/footnote/**",
-        "!src/ai/canvas/**",
-        "!src/ai/policy/**",
         "!src/approvals/**",
         "!src/board/**",
         "!src/board/react/**",
@@ -1905,6 +1935,7 @@
         "!src/features/prompt-editor/**",
         "!src/features/reference/**",
         "!src/smart-chip/**",
+        "!src/live-block/**",
         "!src/features/lock/**",
         "!src/features/lock/react/**",
         "!src/markdown/**",
@@ -1922,6 +1953,7 @@
         "!src/pagination/**",
         "!src/subpaths/pagination/react/**",
         "!src/react/**",
+        "!src/safety/**",
         "!src/search/**",
         "!src/spatial/**",
         "!src/static/**",
@@ -1958,6 +1990,19 @@
         "!src/workspace/synced-block/**",
         "!src/workspace/transclusion/**",
         "!src/workspace/values/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:safety": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/safety/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2786,6 +2831,13 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:test-inputs:labs-ink": {
+      "cache": true,
+      "dependsOn": [],
+      "inputs": ["src/ai/__tests__/fixtures.ts"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:test-inputs:react-core": {
       "cache": true,
       "dependsOn": [],
@@ -2841,16 +2893,18 @@
     "test": {
       "cache": true,
       "dependsOn": [
+        "test:partition:agent",
+        "test:partition:agent-artifacts",
+        "test:partition:agent-canvas",
+        "test:partition:agent-memory",
+        "test:partition:agent-policy",
+        "test:partition:agent-prompt",
+        "test:partition:agent-react",
+        "test:partition:agent-research",
+        "test:partition:agent-runs",
+        "test:partition:agent-starter",
         "test:partition:ai",
-        "test:partition:ai-artifacts",
-        "test:partition:ai-automations",
-        "test:partition:ai-blocks",
-        "test:partition:ai-memory",
-        "test:partition:ai-prompt",
         "test:partition:ai-react",
-        "test:partition:ai-research",
-        "test:partition:ai-starter",
-        "test:partition:ai-workspace",
         "test:partition:authored",
         "test:partition:authored-react",
         "test:partition:comments",
@@ -2872,7 +2926,7 @@
         "test:partition:footnote",
         "test:partition:history",
         "test:partition:html",
-        "test:partition:labs-ai-policy",
+        "test:partition:kernel-engine-view",
         "test:partition:labs-approvals",
         "test:partition:labs-board",
         "test:partition:labs-board-react",
@@ -2885,6 +2939,7 @@
         "test:partition:labs-format-blocks",
         "test:partition:labs-ink",
         "test:partition:labs-ink-react",
+        "test:partition:labs-lens",
         "test:partition:labs-mcp-apps",
         "test:partition:labs-meeting-docs",
         "test:partition:labs-workspace-branch-inbox",
@@ -2903,6 +2958,7 @@
         "test:partition:pagination-react",
         "test:partition:react-core",
         "test:partition:root",
+        "test:partition:safety",
         "test:partition:static",
         "test:partition:sync",
         "test:partition:sync-cloudflare",
@@ -2965,160 +3021,338 @@
         "TZ"
       ]
     },
+    "test:partition:agent": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent",
+        "source-hash:partition:edge-crypto",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/**",
+        "!src/agent/artifacts/**",
+        "!src/agent/canvas/**",
+        "!src/agent/memory/**",
+        "!src/agent/policy/**",
+        "!src/agent/prompt/**",
+        "!src/agent/react/**",
+        "!src/agent/research/**",
+        "!src/agent/runs/**",
+        "!src/agent/starter/**",
+        "test/agent/**",
+        "test/agent.*",
+        "test/agent-*",
+        "!test/agent/artifacts/**",
+        "!test/agent/artifacts.*",
+        "!test/agent/artifacts-*",
+        "!test/agent/canvas/**",
+        "!test/agent/canvas.*",
+        "!test/agent/canvas-*",
+        "!test/agent/memory/**",
+        "!test/agent/memory.*",
+        "!test/agent/memory-*",
+        "!test/agent/policy/**",
+        "!test/agent/policy.*",
+        "!test/agent/policy-*",
+        "!test/agent/prompt/**",
+        "!test/agent/prompt.*",
+        "!test/agent/prompt-*",
+        "!test/agent/react/**",
+        "!test/agent/react.*",
+        "!test/agent/react-*",
+        "!test/agent/research/**",
+        "!test/agent/research.*",
+        "!test/agent/research-*",
+        "!test/agent/runs/**",
+        "!test/agent/runs.*",
+        "!test/agent/runs-*",
+        "!test/agent/starter/**",
+        "!test/agent/starter.*",
+        "!test/agent/starter-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-artifacts": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-artifacts",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/artifacts/**",
+        "test/agent/artifacts/**",
+        "test/agent/artifacts.*",
+        "test/agent/artifacts-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-canvas": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-canvas",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/canvas/**",
+        "test/agent/canvas/**",
+        "test/agent/canvas.*",
+        "test/agent/canvas-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-memory": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-memory",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/memory/**",
+        "test/agent/memory/**",
+        "test/agent/memory.*",
+        "test/agent/memory-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-policy": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-policy",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/policy/**",
+        "test/agent/policy/**",
+        "test/agent/policy.*",
+        "test/agent/policy-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-prompt": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-prompt",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/prompt/**",
+        "test/agent/prompt/**",
+        "test/agent/prompt.*",
+        "test/agent/prompt-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-react",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/react/**",
+        "test/agent/react/**",
+        "test/agent/react.*",
+        "test/agent/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-research": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-research",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/research/**",
+        "test/agent/research/**",
+        "test/agent/research.*",
+        "test/agent/research-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-runs": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-runs",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/runs/**",
+        "test/agent/runs/**",
+        "test/agent/runs.*",
+        "test/agent/runs-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:agent-starter": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:agent-starter",
+        "source-hash:partition:root",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/agent/starter/**",
+        "test/agent/starter/**",
+        "test/agent/starter.*",
+        "test/agent/starter-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:ai": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:ai-artifacts",
-        "source-hash:partition:ai-react",
+        "source-hash:partition:ai",
+        "source-hash:partition:authored",
         "source-hash:partition:comments",
-        "source-hash:partition:field",
         "source-hash:partition:html",
         "source-hash:partition:labs-board",
+        "source-hash:partition:lock",
+        "source-hash:partition:markdown",
         "source-hash:partition:media",
+        "source-hash:partition:root",
         "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
       "inputs": [
-        "src/ai/plugin/**",
-        "test/ai/plugin/**",
-        "test/ai/plugin.*",
-        "test/ai/plugin-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:ai-artifacts": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-artifacts",
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/ai/artifacts/**",
-        "test/ai/artifacts/**",
-        "test/ai/artifacts.*",
-        "test/ai/artifacts-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:ai-automations": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-automations",
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/ai/automations/**",
-        "test/ai/automations/**",
-        "test/ai/automations.*",
-        "test/ai/automations-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:ai-blocks": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-blocks",
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/ai/blocks/**",
-        "test/ai/blocks/**",
-        "test/ai/blocks.*",
-        "test/ai/blocks-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:ai-memory": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-memory",
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/ai/memory/**",
-        "test/ai/memory/**",
-        "test/ai/memory.*",
-        "test/ai/memory-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:ai-prompt": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-prompt",
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/ai/prompt/**",
-        "test/ai/prompt/**",
-        "test/ai/prompt.*",
-        "test/ai/prompt-*"
+        "src/ai/**",
+        "!src/ai/react/**",
+        "test/ai/**",
+        "test/ai.*",
+        "test/ai-*",
+        "!test/ai/react/**",
+        "!test/ai/react.*",
+        "!test/ai/react-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3137,9 +3371,13 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai-react",
-        "source-hash:partition:labs-ink-react",
+        "source-hash:partition:authored",
+        "source-hash:partition:comments",
         "source-hash:partition:labs-prompt-editor",
         "source-hash:partition:lock",
+        "source-hash:partition:markdown",
+        "source-hash:partition:media",
+        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3148,88 +3386,8 @@
         "test/ai/react/**",
         "test/ai/react.*",
         "test/ai/react-*",
-        "src/ai/plugin/__tests__/testHelpers.internal.ts"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:ai-research": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-research",
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/ai/research/**",
-        "test/ai/research/**",
-        "test/ai/research.*",
-        "test/ai/research-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:ai-starter": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-starter",
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/ai/starter/**",
-        "test/ai/starter/**",
-        "test/ai/starter.*",
-        "test/ai/starter-*"
-      ],
-      "env": [
-        "BENCH_MEASURE",
-        "CI",
-        "FAST_CHECK_SEED",
-        "FILL_LAW_*",
-        "NODE_ENV",
-        "PLATE_*",
-        "PLITE_*",
-        "TZ"
-      ],
-      "outputLogs": "errors-only",
-      "outputs": []
-    },
-    "test:partition:ai-workspace": {
-      "cache": true,
-      "dependsOn": [
-        "source-hash:partition:ai-workspace",
-        "source-hash:partition:root",
-        "source-hash:partition:test",
-        "source-hash:test-harness"
-      ],
-      "inputs": [
-        "src/ai/workspace/**",
-        "test/ai/workspace/**",
-        "test/ai/workspace.*",
-        "test/ai/workspace-*"
+        "src/ai/__tests__/copilot.ts",
+        "src/ai/__tests__/fixtures.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -3247,10 +3405,16 @@
     "test:partition:authored": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:ai",
         "source-hash:partition:authored",
+        "source-hash:partition:comments",
+        "source-hash:partition:lock",
+        "source-hash:partition:markdown",
+        "source-hash:partition:media",
         "source-hash:partition:migrations",
         "source-hash:partition:root",
         "source-hash:partition:sync-server-core",
+        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3259,6 +3423,7 @@
         "test/authored/**",
         "test/authored.*",
         "test/authored-*",
+        "src/ai/__tests__/fixtures.ts",
         "src/core/__tests__/kit.ts",
         "src/sync/__tests__/kit.ts"
       ],
@@ -3845,6 +4010,7 @@
         "source-hash:partition:labs-reference",
         "source-hash:partition:media",
         "source-hash:partition:root",
+        "source-hash:partition:table",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
@@ -3871,19 +4037,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
-    "test:partition:labs-ai-policy": {
+    "test:partition:kernel-engine-view": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:labs-ai-policy",
         "source-hash:partition:root",
         "source-hash:partition:test",
         "source-hash:test-harness"
       ],
       "inputs": [
-        "src/ai/policy/**",
-        "test/ai/policy/**",
-        "test/ai/policy.*",
-        "test/ai/policy-*"
+        "src/kernel/engine/view/**",
+        "test/kernel/engine/view/**",
+        "test/kernel/engine/view.*",
+        "test/kernel/engine/view-*"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4177,11 +4342,17 @@
     "test:partition:labs-ink": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:authored",
+        "source-hash:partition:ai",
+        "source-hash:partition:comments",
         "source-hash:partition:labs-ink",
+        "source-hash:partition:lock",
+        "source-hash:partition:markdown",
+        "source-hash:partition:media",
         "source-hash:partition:root",
+        "source-hash:partition:table",
         "source-hash:partition:test",
-        "source-hash:test-harness"
+        "source-hash:test-harness",
+        "source-hash:test-inputs:labs-ink"
       ],
       "inputs": [
         "src/ink/**",
@@ -4218,6 +4389,36 @@
         "test/ink/react/**",
         "test/ink/react.*",
         "test/ink/react-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:labs-lens": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:authored",
+        "source-hash:partition:labs-lens",
+        "source-hash:partition:root",
+        "source-hash:partition:table",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/lens/**",
+        "test/lens/**",
+        "test/lens.*",
+        "test/lens-*",
+        "src/core/__tests__/kit.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -4775,16 +4976,18 @@
         "!src/subpaths/store/react/hooks.*",
         "!src/subpaths/tabbable/react/index.*",
         "!src/subpaths/timeline/react/hooks.*",
-        "!src/ai/plugin/**",
-        "!src/ai/artifacts/**",
-        "!src/ai/automations/**",
-        "!src/ai/blocks/**",
-        "!src/ai/memory/**",
-        "!src/ai/prompt/**",
+        "!src/agent/**",
+        "!src/agent/artifacts/**",
+        "!src/agent/canvas/**",
+        "!src/agent/memory/**",
+        "!src/agent/policy/**",
+        "!src/agent/prompt/**",
+        "!src/agent/react/**",
+        "!src/agent/research/**",
+        "!src/agent/runs/**",
+        "!src/agent/starter/**",
+        "!src/ai/**",
         "!src/ai/react/**",
-        "!src/ai/research/**",
-        "!src/ai/starter/**",
-        "!src/ai/workspace/**",
         "!src/authored/**",
         "!src/subpaths/authored/react/**",
         "!src/features/callout/**",
@@ -4817,8 +5020,6 @@
         "!src/features/field/react/**",
         "!src/features/find/**",
         "!src/features/footnote/**",
-        "!src/ai/canvas/**",
-        "!src/ai/policy/**",
         "!src/approvals/**",
         "!src/board/**",
         "!src/board/react/**",
@@ -4856,6 +5057,7 @@
         "!src/features/prompt-editor/**",
         "!src/features/reference/**",
         "!src/smart-chip/**",
+        "!src/live-block/**",
         "!src/features/lock/**",
         "!src/features/lock/react/**",
         "!src/markdown/**",
@@ -4873,6 +5075,7 @@
         "!src/pagination/**",
         "!src/subpaths/pagination/react/**",
         "!src/react/**",
+        "!src/safety/**",
         "!src/search/**",
         "!src/spatial/**",
         "!src/static/**",
@@ -4910,36 +5113,42 @@
         "!src/workspace/transclusion/**",
         "!src/workspace/values/**",
         "test/**",
-        "!test/ai/plugin/**",
-        "!test/ai/plugin.*",
-        "!test/ai/plugin-*",
-        "!test/ai/artifacts/**",
-        "!test/ai/artifacts.*",
-        "!test/ai/artifacts-*",
-        "!test/ai/automations/**",
-        "!test/ai/automations.*",
-        "!test/ai/automations-*",
-        "!test/ai/blocks/**",
-        "!test/ai/blocks.*",
-        "!test/ai/blocks-*",
-        "!test/ai/memory/**",
-        "!test/ai/memory.*",
-        "!test/ai/memory-*",
-        "!test/ai/prompt/**",
-        "!test/ai/prompt.*",
-        "!test/ai/prompt-*",
+        "!test/agent/**",
+        "!test/agent.*",
+        "!test/agent-*",
+        "!test/agent/artifacts/**",
+        "!test/agent/artifacts.*",
+        "!test/agent/artifacts-*",
+        "!test/agent/canvas/**",
+        "!test/agent/canvas.*",
+        "!test/agent/canvas-*",
+        "!test/agent/memory/**",
+        "!test/agent/memory.*",
+        "!test/agent/memory-*",
+        "!test/agent/policy/**",
+        "!test/agent/policy.*",
+        "!test/agent/policy-*",
+        "!test/agent/prompt/**",
+        "!test/agent/prompt.*",
+        "!test/agent/prompt-*",
+        "!test/agent/react/**",
+        "!test/agent/react.*",
+        "!test/agent/react-*",
+        "!test/agent/research/**",
+        "!test/agent/research.*",
+        "!test/agent/research-*",
+        "!test/agent/runs/**",
+        "!test/agent/runs.*",
+        "!test/agent/runs-*",
+        "!test/agent/starter/**",
+        "!test/agent/starter.*",
+        "!test/agent/starter-*",
+        "!test/ai/**",
+        "!test/ai.*",
+        "!test/ai-*",
         "!test/ai/react/**",
         "!test/ai/react.*",
         "!test/ai/react-*",
-        "!test/ai/research/**",
-        "!test/ai/research.*",
-        "!test/ai/research-*",
-        "!test/ai/starter/**",
-        "!test/ai/starter.*",
-        "!test/ai/starter-*",
-        "!test/ai/workspace/**",
-        "!test/ai/workspace.*",
-        "!test/ai/workspace-*",
         "!test/authored/**",
         "!test/authored.*",
         "!test/authored-*",
@@ -5039,12 +5248,6 @@
         "!test/features/footnote/**",
         "!test/features/footnote.*",
         "!test/features/footnote-*",
-        "!test/ai/canvas/**",
-        "!test/ai/canvas.*",
-        "!test/ai/canvas-*",
-        "!test/ai/policy/**",
-        "!test/ai/policy.*",
-        "!test/ai/policy-*",
         "!test/approvals/**",
         "!test/approvals.*",
         "!test/approvals-*",
@@ -5156,6 +5359,9 @@
         "!test/smart-chip/**",
         "!test/smart-chip.*",
         "!test/smart-chip-*",
+        "!test/live-block/**",
+        "!test/live-block.*",
+        "!test/live-block-*",
         "!test/features/lock/**",
         "!test/features/lock.*",
         "!test/features/lock-*",
@@ -5213,6 +5419,9 @@
         "!test/react/**",
         "!test/react.*",
         "!test/react-*",
+        "!test/safety/**",
+        "!test/safety.*",
+        "!test/safety-*",
         "!test/search/**",
         "!test/search.*",
         "!test/search-*",
@@ -5321,6 +5530,33 @@
         "!test/workspace/values/**",
         "!test/workspace/values.*",
         "!test/workspace/values-*"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:safety": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:root",
+        "source-hash:partition:safety",
+        "source-hash:partition:test",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/safety/**",
+        "test/safety/**",
+        "test/safety.*",
+        "test/safety-*"
       ],
       "env": [
         "BENCH_MEASURE",

@@ -33,7 +33,14 @@ import {
   sliceTree,
 } from './doc';
 import { type Edit, applyEdits, dip, inOrder } from './edit';
-import { type Folded, Fold, applyOp, metaPatch, withRoom } from './fold';
+import {
+  type Folded,
+  Fold,
+  applyOp,
+  metaPatch,
+  shownIn,
+  withRoom,
+} from './fold';
 import type { Repair } from './loom';
 import { must, cloneJson, findLastIndex } from './loom-helpers';
 import {
@@ -255,6 +262,7 @@ export class Author {
       : this.#label(root, tree, edits, own);
     /** The last token inserted so far. What comes later stays behind it. */
     let last: { from: Pos; token: Token } | null = null;
+    let end = 0;
     /** Neighboring deletions are one act. */
     const gone = { runs: [] as TokenRun[], joins: [] as Join[] };
     const flush = () => {
@@ -310,6 +318,8 @@ export class Author {
       }
       for (const run of named) if (run[0] === REPAIR) loom.drop(run);
       if (!runs.length) return;
+      if (this.#op.saw && from > end) flush();
+      end = to;
       gone.runs.push(...runs);
       if (frameAt(tree, from).start === frameAt(tree, to).start) return;
       const joins = boundariesIn(sliceTree(tree, from, to))
@@ -382,7 +392,13 @@ export class Author {
       step > 0 ? spans.above(key) : spans.below(key);
     place = place ? next(place.key) : step > 0 ? spans.first() : spans.last();
     for (; place; place = next(place.key)) {
-      const { writer, at, size, bracket } = place.value;
+      const { writer, at, size, bracket, shown, gone } = place.value;
+      const { saw } = this.#op;
+      const isMine = (claim: string) =>
+        claim === this.#op.id ||
+        saw?.includes(this.fold.suggestionAt(partsOf(claim))?.proposal ?? '');
+      // What this edit or a waiting suggestion takes out is still there for the others.
+      if (saw && !shown && !gone.some(isMine)) continue;
       const end = step > 0 ? at : at + size - 1;
       if (bracket || isOver(this.#core, root, place.value)) continue;
       if (this.#hasName(writer, end)) return [writer, end];
@@ -417,7 +433,8 @@ export class Author {
     for (const [name, value] of Object.entries(attrs)) {
       const to = value ?? null;
       const was = (node as Props)[name] ?? null;
-      writes[name] = was === null || !isText(node) ? { to } : { to, was };
+      const isSaid = this.#op.saw || (was !== null && isText(node));
+      writes[name] = isSaid ? { to, was } : { to };
     }
     return writes;
   }
@@ -607,9 +624,10 @@ export class Author {
     if (!isName(id)) refuse('bad-node', `Bad record name "${String(id)}"`);
     admitDepth(value);
     const next = cloneJson(value) ?? null;
-    const own =
-      id === META_RECORD_KEY ? metaPatch(this.fold.values[id], next) : next;
-    this.#add({ do: 'record', id, value: own });
+    const now = this.fold.values[id] ?? null;
+    const own = id === META_RECORD_KEY ? metaPatch(now, next) : next;
+    const was = metaPatch(next, now);
+    this.#add({ do: 'record', id, value: own, ...(this.#op.saw && { was }) });
   }
   setRoot(root: RootId, children: readonly NodeJSON[] | null): void {
     if (!isName(root) || root === MAIN) {
@@ -628,8 +646,10 @@ export class Author {
     own?.forEach((node) => this.#admitNode(node, null, fresh));
     this.#yieldIds();
     const at = this.#numbered;
+    const held = this.#op.saw &&
+      !own && { held: shownIn(this.fold.loom(root)) };
     this.#add(
-      { do: 'root', root, at, children: own },
+      { do: 'root', root, at, children: own, ...held },
       own ? piecesSize(own) : 0
     );
   }

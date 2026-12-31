@@ -10,7 +10,7 @@ import {
   type ArtifactReviewComment,
   describeDocumentTarget,
   targetAtPath,
-} from 'platejs/ai/artifacts';
+} from 'platejs/agent/artifacts';
 import { commentsBegin } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { parseHtml } from 'platejs/html';

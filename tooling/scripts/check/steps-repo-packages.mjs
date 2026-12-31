@@ -113,6 +113,28 @@ export const steps = [
       ),
   },
   {
+    name: 'ai-gauntlet',
+    alone: 'runs timing-sensitive AI scale and room gauntlet checks',
+    cores: 4,
+    run: 'node tooling/gauntlet/ai/bundles.mjs --strict && node tooling/gauntlet/ai/run.mjs',
+    fix: 'Fix the failing AI bundle budget or gauntlet suite and rerun node tooling/gauntlet/ai/bundles.mjs --strict && node tooling/gauntlet/ai/run.mjs',
+    invariant:
+      'Plate editor AI, lens, authored review, and safety modules stay within strict zero-bridge bundle budgets and pass the full adversarial AI gauntlet.',
+    affected: (files) =>
+      touches('tooling/gauntlet/ai/', 'packages/platejs/package.json')(files) ||
+      files.some(
+        (file) =>
+          !TEST.test(file) &&
+          (file.startsWith('packages/platejs/src/ai/') ||
+            file.startsWith('packages/platejs/src/lens/') ||
+            file.startsWith('packages/platejs/src/authored/') ||
+            file.startsWith('packages/platejs/src/safety/') ||
+            /^packages\/platejs\/src\/core\/(?:ai-ports|answer|rewrite|word-diff)\.ts$/u.test(
+              file
+            ))
+      ),
+  },
+  {
     name: 'bench-targets',
     land: true,
     private: true,

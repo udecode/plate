@@ -2,7 +2,7 @@ import {
   formatPromptCite,
   formatPromptMention,
   type PromptEditorItem,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import type * as React from 'react';
 
 import type {

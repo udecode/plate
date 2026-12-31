@@ -429,7 +429,7 @@ const proposeOn = (
 ): void => {
   const res = authoredPropose(editor, run, {
     ...(opts?.changeId ? { id: opts.changeId } : {}),
-    lens: { kind: 'proposed' },
+    on: { kind: 'proposed' },
   });
   if (res.status === 'refused') {
     throw new Error(`authoredPropose refused: ${res.code}`);

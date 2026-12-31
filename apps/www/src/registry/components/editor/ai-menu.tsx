@@ -11,7 +11,7 @@ import {
   rangeOf,
   selectionOf,
 } from 'platejs';
-import { AIPlugin, aiSetError } from 'platejs/ai/react';
+import { AIPlugin } from 'platejs/ai/react';
 import {
   focusEditor,
   getEditableElement,
@@ -40,14 +40,13 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import {
-  readAISelectionExcerpt,
-  useWorkspaceAiHandoff,
-} from '@/registry/components/editor/ai-config';
-import {
   closeInlineAI,
   dismissInlineAI,
   registerInlineAIMenuClose,
+  setInlineAIError,
+  useInlineAIUIState,
 } from '@/registry/components/editor/ai-kit-core';
+import { readAISelectionExcerpt } from '@/registry/components/editor/ai-lens';
 import {
   AIMenuHost,
   isInsideAIMenuSurface,
@@ -68,6 +67,7 @@ import {
   AILoadingBar,
   isInlineChatBusy,
 } from '@/registry/components/editor/ai-menu-preview';
+import { useWorkspaceAiHandoff } from '@/registry/components/editor/ai-models';
 import {
   Command,
   CommandList,
@@ -96,17 +96,23 @@ export { AIChatEditor, AILoadingBar, AIMenuHost };
 export function AIMenu() {
   const editor = useEditor();
   const chat = React.use(InlineAIChatContext);
-  const storeOpen = usePluginStore(AIPlugin, 'open');
+  const storeOpen = usePluginStore(AIPlugin, 'isOpen');
   useYieldFloatingToolbar(storeOpen, { mode: 'all' });
   const status = usePluginStore(AIPlugin, 'status');
-  const mode = usePluginStore(AIPlugin, 'mode');
   const anchorKey = usePluginStore(AIPlugin, 'anchorKey');
   const changeId = usePluginStore(AIPlugin, 'changeId');
   const hasDraft = usePluginStore(
     AIPlugin,
-    (state) => state.draftNodes.length > 0
+    (state) => state.changeId === null && state.nodes.length > 0
   );
-  const error = usePluginStore(AIPlugin, 'error');
+  const uiError = useInlineAIUIState(editor, (state) => state.error);
+  const dismissedError = useInlineAIUIState(
+    editor,
+    (state) => state.dismissedError
+  );
+  const chatError = chat?.error ?? null;
+  const error =
+    uiError ?? (chatError && chatError !== dismissedError ? chatError : null);
   const readOnly = useEditorReadOnly();
   const [input, setInput] = React.useState('');
   const [value, setValue] = React.useState<string | null>(null);
@@ -118,7 +124,7 @@ export function AIMenu() {
     status === 'streaming' ||
     isInlineChatBusy(chat) ||
     ask?.status === 'streaming';
-  const hasSuggestion = mode === 'suggestion' && changeId !== null;
+  const hasSuggestion = changeId !== null;
   const reviewing = hasDraft || hasSuggestion;
   const needsDiscardConfirm =
     !readOnly && (busy || reviewing || ask?.status === 'done');
@@ -174,7 +180,7 @@ export function AIMenu() {
   const statusVisible =
     !!chat &&
     busy &&
-    (ask !== null || (mode !== 'detached' && chat.intent !== 'comment')) &&
+    (ask !== null || (hasSuggestion && chat.intent !== 'comment')) &&
     (inlineOpen || floatingOpen);
   const askStatus = ask?.status ?? null;
   const ownerDoc =
@@ -290,12 +296,7 @@ export function AIMenu() {
   const submit = (prompt: string, intent?: InlineAIIntent) => {
     const requested = intent ?? (ask ? 'ask' : undefined);
 
-    if (
-      chat?.submit(prompt, {
-        editor,
-        ...(requested ? { intent: requested } : {}),
-      })
-    ) {
+    if (chat?.submit(prompt, requested ? { intent: requested } : undefined)) {
       allowPresetHighlightRef.current = true;
       lastMatchedValueRef.current = null;
       setInput('');
@@ -313,9 +314,7 @@ export function AIMenu() {
     if (!handoff) return;
 
     const excerpt = readAISelectionExcerpt(editor);
-    const draft = getPluginStore(editor, AIPlugin).get(
-      'draftNodes'
-    ) as readonly NodeJSON[];
+    const draft = getPluginStore(editor, AIPlugin).get('nodes');
 
     handoff({
       ...(draft.length > 0
@@ -359,7 +358,7 @@ export function AIMenu() {
   // A detached draft streams in place with the loading bar, and comments
   // stream into threads, so the menu waits for them. An answer streams here.
   if (!chat || (!anchorElement && !inlineHost)) return null;
-  if (busy && !ask && (mode === 'detached' || chat.intent === 'comment')) {
+  if (busy && !ask && (!hasSuggestion || chat.intent === 'comment')) {
     return confirmDialog;
   }
 
@@ -409,7 +408,7 @@ export function AIMenu() {
           <Button
             aria-label="Dismiss error"
             className="extend-touch-target"
-            onClick={() => aiSetError(editor, null)}
+            onClick={() => setInlineAIError(editor, null, chatError)}
             size="icon-sm"
             variant="ghost"
           >

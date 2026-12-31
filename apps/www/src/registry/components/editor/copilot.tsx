@@ -19,7 +19,7 @@ import {
   getAIConfig,
   resolveAiGatewayModelId,
   setAIConfig,
-} from './ai-config';
+} from './ai-models';
 
 export function GhostText() {
   return <GhostTextContent />;
@@ -395,24 +395,22 @@ const copilotRateLimit = createCopilotRateLimitController();
 
 export const CopilotKit = [
   CopilotPlugin.configure({
-    initialState: {
-      completeOptions: {
-        api: '/api/ai/copilot',
-        body: () => {
-          const { apiKey, model } = getAIConfig();
+    completeOptions: {
+      api: '/api/ai/copilot',
+      body: () => {
+        const { apiKey, model } = getAIConfig();
 
-          return {
-            ...(apiKey ? { apiKey } : {}),
-            model: resolveAiGatewayModelId(model),
-            system: COPILOT_SYSTEM_PROMPT,
-          };
-        },
-        fetch: copilotRateLimit.wrapFetch(),
+        return {
+          ...(apiKey ? { apiKey } : {}),
+          model: resolveAiGatewayModelId(model),
+          system: COPILOT_SYSTEM_PROMPT,
+        };
       },
-      debounceDelay: 500,
-      lens: aiVisibilityLens,
-      renderGhostText: GhostText,
+      fetch: copilotRateLimit.wrapFetch(),
     },
+    debounceDelay: 500,
+    lens: aiVisibilityLens,
+    renderGhostText: GhostText,
     shortcuts: {
       accept: {
         keys: 'tab',

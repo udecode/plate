@@ -9,7 +9,7 @@ import {
   type PromptStashEntry,
   pushPromptStash,
   validatePromptSlots,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import type * as React from 'react';
 
 import type {

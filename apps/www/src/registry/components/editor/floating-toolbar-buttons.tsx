@@ -78,7 +78,7 @@ import {
   UnderlinePlugin,
   widthOf,
 } from 'platejs';
-import { AIPlugin, aiShow } from 'platejs/ai/react';
+import { aiOpen, AIPlugin } from 'platejs/ai/react';
 import { authoredSetView, authoredView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { commentsSetActive, commentsCreateThread } from 'platejs/comments';
@@ -797,7 +797,7 @@ function MobileMoreMenuContent({ side }: { side: 'bottom' | 'top' }) {
               if (guard && !guard('ai')) return;
               if (editor.readOnly) return;
 
-              aiShow(editor);
+              aiOpen(editor);
             }}
           >
             <PlateAiIcon className="size-4" />

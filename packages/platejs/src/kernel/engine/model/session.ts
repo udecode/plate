@@ -712,13 +712,21 @@ export class Session implements DocumentSession {
     }
     this.#journal.push(receipt);
     if (this.#journal.length > 128) this.#journal.shift();
-    if (m.op || m.size || (m.effects?.length && !isRemote)) {
-      for (const observe of this.observers) observe(receipt, m.meta, previous);
-      if (m.op) for (const observe of this.opListeners) observe(m.op);
+    try {
+      if (m.op || m.size || (m.effects?.length && !isRemote)) {
+        for (const observe of this.observers) {
+          observe(receipt, m.meta, previous);
+        }
+        if (m.op) for (const observe of this.opListeners) observe(m.op);
+      }
+      this.#running = false;
+      this.program.after(receipt);
+      for (const listener of [...this.#listeners]) listener(receipt);
+    } catch (error) {
+      // The change is in, so what a hook says must not pass for a refusal of it. A copy of a room starts over by itself.
+      if (isRemote || !(error instanceof KernelRefusalError)) throw error;
+      console.error(error);
     }
-    this.#running = false;
-    this.program.after(receipt);
-    for (const listener of [...this.#listeners]) listener(receipt);
     return receipt;
   }
 

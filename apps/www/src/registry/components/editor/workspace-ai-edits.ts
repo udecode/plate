@@ -1,14 +1,10 @@
-import { createBranch, hasPlugin, isElementNode, type NodeJSON } from 'platejs';
-import {
-  type AIVisibilityLens,
-  createEditorAgent,
-  type EditorEditItem,
-} from 'platejs/ai';
+import { hasPlugin, isElementNode, type NodeJSON } from 'platejs';
 import {
   type AgentMemoryEntry,
   computeMemoryPayloadSha256,
-} from 'platejs/ai/memory';
-import type { WorkspaceAiApprovalMode } from 'platejs/ai/workspace';
+} from 'platejs/agent/memory';
+import type { WorkspaceAiApprovalMode } from 'platejs/agent/policy';
+import { type AIEdit, type AIVisibilityLens, createEditorAI } from 'platejs/ai';
 import { AuthoredPlugin, authoredChanges } from 'platejs/authored';
 import { parseMarkdown } from 'platejs/markdown';
 import type { Editor } from 'platejs/react';
@@ -33,40 +29,6 @@ import {
 } from '@/registry/components/editor/workspace-ai-formatting';
 import { formatWorkspaceAiBlockedReason } from '@/registry/components/editor/workspace-ai-reply';
 import { requestSuggestionGroupFocus } from '@/registry/lib/suggestion-review';
-
-export type StagedBranchEntry = Readonly<{
-  branch: ReturnType<typeof createBranch>;
-  editor: Editor;
-  expectedRevisions: Readonly<Record<string, string>>;
-}>;
-
-export function useWorkspaceAiStagedBranches(
-  activePageId: string,
-  editor: Editor | null
-) {
-  const stagedBranchesRef = React.useRef(new Map<string, StagedBranchEntry>());
-
-  React.useEffect(() => {
-    const branches = stagedBranchesRef.current;
-
-    for (const [messageId, entry] of branches) {
-      if (entry.editor === editor) continue;
-      entry.branch.destroy();
-      branches.delete(messageId);
-    }
-  }, [activePageId, editor]);
-
-  React.useEffect(() => {
-    const branches = stagedBranchesRef.current;
-
-    return () => {
-      for (const entry of branches.values()) entry.branch.destroy();
-      branches.clear();
-    };
-  }, []);
-
-  return stagedBranchesRef;
-}
 
 export function useWorkspaceAiAttachmentUrls(onAbortRun: () => void): Readonly<{
   revokeAttachment: (attachment: WorkspaceAiAttachment) => void;
@@ -166,29 +128,21 @@ export function applyWorkspaceAiEdits(
   const delivery = options.mode === 'edit' ? 'direct' : 'suggest';
   const beforeGroupIds = snapshotAuthoredGroupIds(editor, delivery);
 
-  const agent = createEditorAgent(editor, {
+  const ai = createEditorAI(editor, {
     access: options.access ?? options.mode,
     authorId: options.authorId,
     lens: options.lens ?? 'allow-all',
   });
-  let receipt;
-  try {
-    receipt = agent.executeSync('editor_edit', {
-      delivery,
-      edits: edits.map((edit) => ({ ...edit })),
-      ...(options.reason ? { reason: options.reason } : {}),
-    });
-  } finally {
-    agent.dispose();
-  }
+  const receipt = ai.edit(edits, {
+    delivery,
+    ...(options.reason ? { reason: options.reason } : {}),
+  });
 
-  if (receipt.ok && receipt.kind === 'write') {
+  if (receipt.ok) {
     focusNewestSuggestedGroup(editor, beforeGroupIds, options.authorId);
   }
 
-  return receipt.ok && receipt.kind === 'write'
-    ? receipt.affectedBlockIds.length
-    : 0;
+  return receipt.ok ? receipt.blocks.length : 0;
 }
 
 export const parseReplyMarkdownBlocks = (
@@ -271,17 +225,15 @@ export const applyPendingDrawerEdits = ({
   effectiveMode,
   entityLabel = 'page',
   reason,
-  stagedEntry,
 }: Readonly<{
   authorId: string;
   delivery: 'direct' | 'suggest';
   editLens: AIVisibilityLens;
   editor: Editor | null | undefined;
-  edits: readonly EditorEditItem[];
+  edits: readonly AIEdit[];
   effectiveMode: 'edit' | 'suggest';
   entityLabel?: WorkspaceEntityLabel;
   reason?: string;
-  stagedEntry?: StagedBranchEntry;
 }>) => {
   if (!editor) {
     return {
@@ -290,31 +242,19 @@ export const applyPendingDrawerEdits = ({
     };
   }
   const beforeGroupIds = snapshotAuthoredGroupIds(editor, delivery);
-  const applyAgent = createEditorAgent(editor, {
+  const ai = createEditorAI(editor, {
     access: effectiveMode,
     authorId,
     lens: editLens,
   });
-  try {
-    const receipt =
-      stagedEntry && stagedEntry.editor === editor
-        ? applyAgent.commitBranch(stagedEntry.branch, {
-            delivery,
-            expectedRevisions: stagedEntry.expectedRevisions,
-            ...(reason ? { reason } : {}),
-          })
-        : applyAgent.executeSync('editor_edit', {
-            delivery,
-            edits: edits.map((edit) => ({ ...edit })),
-            ...(reason ? { reason } : {}),
-          });
-    if (receipt.ok && receipt.kind === 'write') {
-      focusNewestSuggestedGroup(editor, beforeGroupIds, authorId);
-    }
-    return receipt;
-  } finally {
-    applyAgent.dispose();
+  const receipt = ai.edit(edits, {
+    delivery,
+    ...(reason ? { reason } : {}),
+  });
+  if (receipt.ok) {
+    focusNewestSuggestedGroup(editor, beforeGroupIds, authorId);
   }
+  return receipt;
 };
 
 export const applyOrBlockDrawerEdits = ({
@@ -327,12 +267,10 @@ export const applyOrBlockDrawerEdits = ({
   editRule,
   edits,
   entityLabel,
-  messageId,
   pageId,
   pageTitle,
   policy,
   replyMeta,
-  stagedBranches,
   target,
 }: Readonly<{
   access: WorkspaceAiAccessModel;
@@ -344,7 +282,6 @@ export const applyOrBlockDrawerEdits = ({
   editRule: string | undefined;
   edits: readonly WorkspaceAiEdit[];
   entityLabel: WorkspaceEntityLabel;
-  messageId: string;
   pageId: string;
   pageTitle?: string;
   policy?: WorkspaceAiPolicy;
@@ -353,7 +290,6 @@ export const applyOrBlockDrawerEdits = ({
     effectiveApprovalMode?: WorkspaceAiApprovalMode;
     reason?: string;
   }>;
-  stagedBranches: Map<string, StagedBranchEntry>;
   target: Editor;
 }>): Outcome => {
   const entityTerms = workspaceEntityTerms(entityLabel);
@@ -402,44 +338,6 @@ export const applyOrBlockDrawerEdits = ({
     autoResolution.requiresPreToolApproval;
 
   if (requiresPreToolApproval || !targetMounted) {
-    if (targetMounted) {
-      const confinedTarget: Editor | null = target;
-
-      if (confinedTarget) {
-        const branch = createBranch(confinedTarget);
-        const branchAgent = createEditorAgent(branch, {
-          access: 'edit',
-          authorId: access.agentId,
-          lens: 'allow-all',
-        });
-        let stored = false;
-        try {
-          const staged = branchAgent.executeSync('editor_edit', {
-            delivery: 'direct',
-            edits: edits.map((edit) => ({ ...edit })),
-          });
-
-          if (staged.ok) {
-            const expectedRevisions: Record<string, string> = {};
-
-            for (const edit of edits) {
-              expectedRevisions[edit.blockId] = edit.expectedRevision;
-            }
-            stagedBranches.get(messageId)?.branch.destroy();
-            stagedBranches.set(messageId, {
-              branch,
-              editor: target,
-              expectedRevisions,
-            });
-            stored = true;
-          }
-        } finally {
-          branchAgent.dispose();
-          if (!stored) branch.destroy();
-        }
-      }
-    }
-
     return {
       ...(askedByToolPolicy ? { askedByToolPolicy } : {}),
       ...(replyMeta?.deliveryCeiling
@@ -454,36 +352,27 @@ export const applyOrBlockDrawerEdits = ({
 
   const delivery = effectiveMode === 'edit' ? 'direct' : 'suggest';
   const beforeGroupIds = snapshotAuthoredGroupIds(target, delivery);
-  const editAgent = createEditorAgent(target, {
+  const ai = createEditorAI(target, {
     access: effectiveMode,
     authorId: access.agentId,
     lens: editLens,
   });
-  let receipt;
-  try {
-    receipt = editAgent.executeSync('editor_edit', {
-      delivery,
-      edits: edits.map((edit) => ({ ...edit })),
-      ...(replyMeta?.reason ? { reason: replyMeta.reason } : {}),
-    });
-  } finally {
-    editAgent.dispose();
-  }
+  const receipt = ai.edit(edits, {
+    delivery,
+    ...(replyMeta?.reason ? { reason: replyMeta.reason } : {}),
+  });
 
-  if (!receipt.ok || receipt.kind !== 'write') {
+  if (!receipt.ok) {
     return {
       kind: 'blocked',
-      reason: formatWorkspaceAiBlockedReason(
-        receipt.ok ? undefined : receipt.reason,
-        entityLabel
-      ),
+      reason: formatWorkspaceAiBlockedReason(receipt.reason, entityLabel),
     };
   }
 
   focusNewestSuggestedGroup(target, beforeGroupIds, access.agentId);
 
   return {
-    count: receipt.affectedBlockIds.length,
+    count: receipt.blocks.length,
     edits,
     kind: 'applied',
     mode: effectiveMode,
@@ -500,11 +389,9 @@ export const resolvePendingDrawerOutcome = ({
   editRule,
   editor,
   entityLabel,
-  messageId,
   pageTitle,
   pending,
   policy,
-  stagedBranches,
 }: Readonly<{
   access: WorkspaceAiAccessModel;
   agentName: string;
@@ -514,29 +401,16 @@ export const resolvePendingDrawerOutcome = ({
   editRule: string | undefined;
   editor: Editor | null;
   entityLabel: WorkspaceEntityLabel;
-  messageId: string;
   pageTitle?: string;
   pending: Extract<Outcome, { kind: 'pending' }>;
   policy?: WorkspaceAiPolicy;
-  stagedBranches: Map<string, StagedBranchEntry>;
 }>): Outcome => {
   const entityTerms = workspaceEntityTerms(entityLabel);
-  const stagedEntry = stagedBranches.get(messageId);
-
-  const discardStaged = () => {
-    if (!stagedEntry) return;
-    stagedEntry.branch.destroy();
-    stagedBranches.delete(messageId);
-  };
 
   if (!approve) {
-    discardStaged();
-
     return { kind: 'blocked', reason: 'Skipped.' };
   }
   if (editRule === 'deny') {
-    discardStaged();
-
     return { kind: 'blocked', reason: editsDeniedMessage(entityLabel) };
   }
 
@@ -548,8 +422,6 @@ export const resolvePendingDrawerOutcome = ({
   );
 
   if (!resolution.allowed || resolution.capability === 'read-only') {
-    discardStaged();
-
     return {
       kind: 'blocked',
       reason: resolution.allowed
@@ -572,14 +444,11 @@ export const resolvePendingDrawerOutcome = ({
     effectiveMode,
     entityLabel,
     reason: pending.reason,
-    stagedEntry,
   });
 
-  discardStaged();
-
-  return receipt.ok && receipt.kind === 'write'
+  return receipt.ok
     ? {
-        count: receipt.affectedBlockIds.length,
+        count: receipt.blocks.length,
         edits: pending.edits,
         kind: 'applied',
         mode: effectiveMode,
@@ -587,9 +456,6 @@ export const resolvePendingDrawerOutcome = ({
       }
     : {
         kind: 'blocked',
-        reason: formatWorkspaceAiBlockedReason(
-          receipt.ok ? undefined : receipt.reason,
-          entityLabel
-        ),
+        reason: formatWorkspaceAiBlockedReason(receipt.reason, entityLabel),
       };
 };

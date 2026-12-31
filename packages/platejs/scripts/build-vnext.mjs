@@ -127,6 +127,15 @@ function buildLiveVnext() {
 
   try {
     const headless = [
+      './agent/artifacts',
+      './agent/canvas',
+      './agent/memory',
+      './agent/policy',
+      './agent/prompt',
+      './agent/research',
+      './agent/runs',
+      './agent/starter',
+      './ai',
       './static',
       './sync/server',
       './labs/workspace/server',

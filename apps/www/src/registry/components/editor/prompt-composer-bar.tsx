@@ -14,7 +14,7 @@ import {
   type PromptStashAttachment,
   type PromptStashEntry,
   stripPromptTokens,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

@@ -4,12 +4,17 @@ import { cn } from 'cn';
 import { SquareIcon } from 'lucide-react';
 import { isElementNode, isTextNode, type NodeJSON, type Plugin } from 'platejs';
 import { type AIDiffSegment, computeAIDraftDiff } from 'platejs/ai';
-import { AIPlugin, aiStop, aiToggleShowChanges } from 'platejs/ai/react';
+import { aiFinish, AIPlugin } from 'platejs/ai/react';
 import { getEditableElement } from 'platejs/dom';
 import { type Editor, useEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  getAIState,
+  toggleInlineAIShowChanges,
+  useInlineAIUIState,
+} from '@/registry/components/editor/ai-kit-core';
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
 import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
@@ -227,11 +232,12 @@ export function AIChatEditor({
   const editor = useEditor();
   const draftRef = React.useRef<HTMLDivElement>(null);
   const endNodeRef = React.useRef<HTMLElement | null>(null);
-  const draftNodes = usePluginStore(AIPlugin, 'draftNodes');
+  const draftNodes = usePluginStore(AIPlugin, 'nodes');
   const streaming = usePluginStore(AIPlugin, 'status') === 'streaming';
-  const sourceText = usePluginStore(AIPlugin, 'sourceText');
+  const sourceText = useInlineAIUIState(editor, (state) => state.sourceText);
   const showDiff =
-    usePluginStore(AIPlugin, 'showChanges') && sourceText.length > 0;
+    useInlineAIUIState(editor, (state) => state.showChanges) &&
+    sourceText.length > 0;
   // Renders the latest draft when rendering falls behind the stream,
   // skipping drafts that were never shown.
   const deferredDraftNodes = React.useDeferredValue(draftNodes);
@@ -349,20 +355,18 @@ export function AILoadingBar() {
   const chat = React.use(InlineAIChatContext);
   const stopRef = React.useRef<HTMLButtonElement>(null);
   const status = usePluginStore(AIPlugin, 'status');
-  const mode = usePluginStore(AIPlugin, 'mode');
-  const writing = usePluginStore(
-    AIPlugin,
-    (state) => state.draftNodes.length > 0
-  );
-  const showChanges = usePluginStore(AIPlugin, 'showChanges');
-  const hasSource = usePluginStore(
-    AIPlugin,
+  const changeId = usePluginStore(AIPlugin, 'changeId');
+  const writing = usePluginStore(AIPlugin, (state) => state.nodes.length > 0);
+  const showChanges = useInlineAIUIState(editor, (state) => state.showChanges);
+  const hasSource = useInlineAIUIState(
+    editor,
     (state) => state.sourceText.length > 0
   );
   const active =
     (status === 'streaming' || isInlineChatBusy(chat)) &&
-    mode === 'detached' &&
-    !chat?.ask;
+    changeId === null &&
+    !chat?.ask &&
+    chat?.intent !== 'comment';
 
   useIsomorphicLayoutEffect(() => {
     if (!active) return;
@@ -373,10 +377,9 @@ export function AILoadingBar() {
   if (!active) return null;
 
   const stop = () => {
-    if (chat) {
-      chat.stop();
-    } else {
-      aiStop(editor);
+    chat?.stop();
+    if (getAIState(editor).status === 'streaming') {
+      aiFinish(editor);
     }
   };
 
@@ -410,7 +413,7 @@ export function AILoadingBar() {
           )}
           data-slot="ai-loading-show-changes"
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => aiToggleShowChanges(editor)}
+          onClick={() => toggleInlineAIShowChanges(editor)}
         >
           {showChanges ? 'Hide changes' : 'Show changes'}
         </Button>

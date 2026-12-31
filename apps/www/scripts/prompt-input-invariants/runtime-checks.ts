@@ -16,7 +16,7 @@ import {
   parsePromptMessage,
   parsePromptTurnMetadata,
   reducePromptQueue,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import {
   PromptEditorPlugin,
   promptEditorIsTriggerActive,
@@ -229,7 +229,7 @@ export const runRuntimeChecks = (check: CheckFn) => {
       meta.skills[0] === 'review' &&
       title === 'Fix @Spec',
     `Unexpected codec/metadata output: title="${title}"`,
-    'Keep single wire/turn-metadata codec in platejs/ai/prompt'
+    'Keep single wire/turn-metadata codec in platejs/agent/prompt'
   );
 
   const initialCite = formatPromptCite({

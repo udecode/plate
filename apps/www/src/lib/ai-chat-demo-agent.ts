@@ -19,11 +19,11 @@ const extractInkDemoEdit = (
 ): Readonly<{
   blockId: string;
   digitizeMarkIds: readonly string[];
-  expectedRevision: string;
-  newText: string;
-  oldText: string;
+  find: string;
   reason: string;
+  revision: string;
   roundId?: string;
+  text: string;
 }> | null => {
   const lastUser = [...messages]
     .reverse()
@@ -105,13 +105,11 @@ const extractInkDemoEdit = (
           blockId: passage.blockId,
           digitizeMarkIds:
             circleIds.length > 0 ? circleIds : fallbackIds.slice(0, 1),
-          expectedRevision: passage.revision,
-          newText:
-            'the stone holds the late sun, a stage lit before the curtain lifts.',
-          oldText:
-            'the theater seems to glow from inside, a stage lit before the curtain rises.',
+          find: 'the theater seems to glow from inside, a stage lit before the curtain rises.',
           reason:
             'Tighten the circled opener phrase to cut brochure phrasing per redline',
+          revision: passage.revision,
+          text: 'the stone holds the late sun, a stage lit before the curtain lifts.',
           ...(typeof parsed.roundId === 'string' && parsed.roundId.length > 0
             ? { roundId: parsed.roundId }
             : {}),
@@ -197,8 +195,7 @@ export const buildAgentDemoConfig = (
 
     const editPart = findTool('edit');
     const readPart = findTool('read');
-    const withdrawPart = findTool('withdraw_suggestion');
-    const listPart = findTool('list_suggestions');
+    const withdrawPart = findTool('withdraw');
 
     if (editPart) {
       return seedRule(
@@ -213,74 +210,59 @@ export const buildAgentDemoConfig = (
       );
     }
 
-    if (!listPart) {
-      return seedRule('agent-ink-list', [
+    if (!readPart) {
+      return seedRule('agent-ink-read', [
         {
-          arguments: {},
-          name: `${prefix}_list_suggestions`,
+          arguments: { limit: 6, suggestions: 'all' },
+          name: `${prefix}_read`,
           type: 'tool_call',
         },
       ]);
     }
 
-    const listOutput = listPart.output as
+    const readOutput = readPart.output as
       | {
-          postRevision?: unknown;
-          suggestions?: Array<{ changeId?: unknown; revision?: unknown }>;
+          blocks?: Array<{
+            id?: unknown;
+            revision?: unknown;
+            suggestions?: Array<{ changeId?: unknown }>;
+          }>;
         }
       | undefined;
-    const existingSuggestion = listOutput?.suggestions?.find(
-      (item) => item.changeId === 'ink-demo-opener-tighten'
-    );
-    const existingChangeId =
-      typeof existingSuggestion?.changeId === 'string'
-        ? existingSuggestion.changeId
-        : undefined;
-    const withdrawRevision =
-      typeof existingSuggestion?.revision === 'string'
-        ? existingSuggestion.revision
-        : typeof listOutput?.postRevision === 'string'
-          ? listOutput.postRevision
-          : null;
+    const existingChangeId = readOutput?.blocks
+      ?.flatMap((block) => block.suggestions ?? [])
+      .find((item) => item.changeId === 'ink-demo-opener-tighten')?.changeId;
 
-    if (existingChangeId && withdrawRevision && !withdrawPart) {
+    if (typeof existingChangeId === 'string' && !withdrawPart) {
       return seedRule('agent-ink-withdraw', [
         {
-          arguments: {
-            changeId: existingChangeId,
-            expectedRevision: withdrawRevision,
-          },
-          name: `${prefix}_withdraw_suggestion`,
+          arguments: { changeId: existingChangeId },
+          name: `${prefix}_withdraw`,
           type: 'tool_call',
         },
       ]);
     }
 
-    if (withdrawPart && !readPart) {
-      return seedRule('agent-ink-read', [
-        { arguments: { limit: 6 }, name: `${prefix}_read`, type: 'tool_call' },
-      ]);
-    }
-
-    const readOutput = readPart?.output as
-      | { blocks?: Array<{ id?: unknown; revision?: unknown }> }
-      | undefined;
     const refreshedRevision = readOutput?.blocks?.find(
       (block) => block.id === inkEdit.blockId
     )?.revision;
     const editRevision =
       typeof refreshedRevision === 'string' && refreshedRevision.length > 0
         ? refreshedRevision
-        : inkEdit.expectedRevision;
+        : inkEdit.revision;
 
     return seedRule('agent-ink-edit', [
       {
         arguments: {
-          blockId: inkEdit.blockId,
-          expectedRevision: editRevision,
-          mode: 'replace',
-          newText: inkEdit.newText,
-          oldText: inkEdit.oldText,
+          edits: [
+            {
+              blockId: inkEdit.blockId,
+              find: inkEdit.find,
+              mode: 'text',
+              revision: editRevision,
+              text: inkEdit.text,
+            },
+          ],
           reason: inkEdit.reason,
         },
         name: `${prefix}_edit`,

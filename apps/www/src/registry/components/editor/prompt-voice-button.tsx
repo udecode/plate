@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { MicIcon } from 'lucide-react';
-import { correctSpeechTranscript } from 'platejs/ai/prompt';
+import { correctSpeechTranscript } from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

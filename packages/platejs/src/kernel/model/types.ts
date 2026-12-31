@@ -401,6 +401,11 @@ export interface Proposal {
 /** Concurrent suggestion and tracked-change ledger attached to a document session. */
 export interface Ledger {
   proposals(): Iterable<Proposal>;
+  /**
+   * Whether accepting it, with what it needs, would be refused with `changed` now. Null when it would not, and one of
+   * its neighbors is gone or elsewhere, so that a change of structure in another place can make it so.
+   */
+  isOutdated(id: string): boolean | null;
   propose<T>(
     id: string,
     lens: Lens,
@@ -410,6 +415,8 @@ export interface Ledger {
   project(lens: Lens): Readonly<{
     doc: Doc;
     blocked: ReadonlyMap<string, string>;
+    /** What `isOutdated` says about any of the `ids` of the lens. Without them nothing is checked. */
+    isOutdated?: boolean | null;
     ranges: Iterable<readonly [string, Mapping]>;
     toBase(target: Span): Mapping;
     fromBase(target: Span): Mapping;

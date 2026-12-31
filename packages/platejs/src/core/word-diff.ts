@@ -2,7 +2,13 @@ export const DiffOp = { Delete: -1, Equal: 0, Insert: 1 } as const;
 
 type Chunk = readonly [(typeof DiffOp)[keyof typeof DiffOp], string];
 type Point = { x: number; y: number; prev: Point | undefined };
-type Change = { from: number; to: number; newFrom: number; newTo: number };
+/** A run of tokens of one list that others take the place of. */
+export type TokenChange = {
+  from: number;
+  to: number;
+  newFrom: number;
+  newTo: number;
+};
 const maxEdits = 128;
 let graphemes: Intl.Segmenter | undefined;
 
@@ -70,9 +76,10 @@ function shortestPath(
   return undefined;
 }
 
-function changes(a: string[], b: string[]) {
+/** What to replace in one list of tokens to get another, from the start to the end. */
+export function diffTokens(a: string[], b: string[]): TokenChange[] {
   const { start, m, n } = trimDiff(a, b, Object.is);
-  const edits: Change[] = [];
+  const edits: TokenChange[] = [];
   if (start === m || start === n) {
     return [{ from: start, to: m, newFrom: start, newTo: n }];
   }
@@ -160,10 +167,10 @@ function boundaryScore(tokens: string[], at: number) {
 }
 
 function cleanupSemantic(a: string[], b: string[]) {
-  const stack: Change[] = [];
-  const weight = (edit: Change) =>
+  const stack: TokenChange[] = [];
+  const weight = (edit: TokenChange) =>
     Math.max(edit.to - edit.from, edit.newTo - edit.newFrom);
-  for (const edit of changes(a, b)) {
+  for (const edit of diffTokens(a, b)) {
     let prev = stack.at(-1);
     while (prev) {
       const gap = edit.from - prev.to;

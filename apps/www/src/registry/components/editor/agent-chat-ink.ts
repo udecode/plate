@@ -2,7 +2,7 @@
 
 import type { FileUIPart, UIMessage } from 'ai';
 import { type Editor, hasPlugin } from 'platejs';
-import type { EditorAgent } from 'platejs/ai';
+import type { AIActivity, EditorAI } from 'platejs/ai';
 import { InkPlugin, inkMark } from 'platejs/labs/ink';
 import * as React from 'react';
 
@@ -69,13 +69,42 @@ export const prunePriorInkMessages = (
   });
 };
 
+type ReadInkPassage = Readonly<{
+  blockId: string;
+  clusters?: unknown;
+  image?: Readonly<{
+    boxes?: unknown;
+    inkAlone?: string;
+    inkOnText?: string;
+    voids?: unknown;
+  }> | null;
+  marks: ReadonlyArray<Readonly<{ id: string }>>;
+  priorMarkIds?: readonly string[];
+  revision: string;
+  suggestions?: readonly unknown[];
+  text: string;
+  words?: unknown;
+}>;
+
+type ReadInkPayload = Readonly<{
+  blockRevisions: Readonly<Record<string, string>>;
+  more: number;
+  passages: readonly ReadInkPassage[];
+}>;
+
+const isReadInkPayload = (value: unknown): value is ReadInkPayload =>
+  isRecord(value) &&
+  isRecord(value.blockRevisions) &&
+  typeof value.more === 'number' &&
+  Array.isArray(value.passages);
+
 export type UseAgentChatInkReviewOptions = Readonly<{
-  agent: EditorAgent;
+  agent: EditorAI;
   busy: boolean;
   clearChatPresence: () => void;
   editor: Editor;
   onInkRequestHandled?: (id: number) => void;
-  onPresenceCaptured: (presence: ReturnType<EditorAgent['presence']>) => void;
+  onPresenceCaptured: (presence: AIActivity | null) => void;
   onSendMessage: (message: {
     metadata: Readonly<{ hasInkContext: true }>;
     parts: Array<FileUIPart | { text: string; type: 'text' }>;
@@ -102,7 +131,7 @@ async function runInkReviewRequest({
   setInkNotice,
   unmountedRef,
 }: Readonly<{
-  agent: EditorAgent;
+  agent: EditorAI;
   clearChatPresence: () => void;
   controller: AbortController;
   editor: Editor;
@@ -110,15 +139,15 @@ async function runInkReviewRequest({
   inkTurnActiveRef: React.RefObject<boolean>;
   isCancelled: () => boolean;
   onInkRequestHandled?: (id: number) => void;
-  onPresenceCaptured: (presence: ReturnType<EditorAgent['presence']>) => void;
+  onPresenceCaptured: (presence: AIActivity | null) => void;
   onSendMessage: UseAgentChatInkReviewOptions['onSendMessage'];
   previousSentMarksRef: React.RefObject<Map<string, Set<string>>>;
   request: AgentChatInkRequest;
   setInkNotice: (notice: string | null) => void;
   unmountedRef: React.RefObject<boolean>;
 }>) {
-  const result = await agent.execute(
-    `${agent.prefix}_read_ink`,
+  const result = await agent.run(
+    'editor_read_ink',
     {
       includeImages: true,
       includePrior: true,
@@ -130,7 +159,7 @@ async function runInkReviewRequest({
     { signal: controller.signal }
   );
 
-  onPresenceCaptured(agent.presence());
+  onPresenceCaptured(agent.activity.get());
 
   if (isCancelled() || unmountedRef.current || controller.signal.aborted) {
     clearChatPresence();
@@ -148,17 +177,20 @@ async function runInkReviewRequest({
     return;
   }
 
-  if (result.kind !== 'ink' || result.passages.length === 0) {
+  const inkData =
+    'value' in result && isReadInkPayload(result.value) ? result.value : null;
+
+  if (!inkData || inkData.passages.length === 0) {
     clearChatPresence();
     setInkNotice('No visible ink marks to send.');
 
     return;
   }
 
-  const capturedPassages = result.passages.filter(
+  const capturedPassages = inkData.passages.filter(
     (passage) => passage.image !== null && passage.image !== undefined
   );
-  const skippedUnrendered = result.passages.length - capturedPassages.length;
+  const skippedUnrendered = inkData.passages.length - capturedPassages.length;
 
   if (capturedPassages.length === 0) {
     clearChatPresence();
@@ -264,12 +296,12 @@ async function runInkReviewRequest({
           `${skippedUnrendered} passage${skippedUnrendered === 1 ? '' : 's'} could not be rendered as images and were left out.`,
         ]
       : []),
-    ...(result.truncated
-      ? [`${result.more} additional passage(s) were omitted.`]
+    ...(inkData.more > 0
+      ? [`${inkData.more} additional passage(s) were omitted.`]
       : []),
   ];
   const safeContextJson = JSON.stringify({
-    blockRevisions: result.blockRevisions,
+    blockRevisions: inkData.blockRevisions,
     ...(erasedMarks.length > 0 ? { erasedMarks } : {}),
     passages: passageSummaries,
     ...(request.roundId ? { roundId: request.roundId } : {}),

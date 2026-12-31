@@ -16,7 +16,7 @@ docs:
 
 - **CSP-safe declarative rendering:** Renders sanitized [`@json-render/core`](https://github.com/vercel-labs/json-render) specs through copied shadcn/ui primitives using `defineRegistry` with zero `eval`, zero `new Function`, zero iframes, and zero runtime JSX compilation.
 - **Collaborative vs Personal CRDT state:** Persists interactive control state in typed document records (`liveBlockDocStateSet`, shared across peers and undoable in one step) or session records (`liveBlockSessionStateSet`, local to the viewer), with automatic session fallback on locked blocks and inert display on pending suggestions.
-- **Unified AI editor tool integration:** Connects directly to `editor_edit` and `editor_read` in `platejs/ai` through `liveBlockToolSchema` and `liveBlockAgentAdapter`, preserving `blockId` and CRDT bindings across suggested edits and accepts.
+- **Unified AI editor tool integration:** Connects directly to `editor_edit` and `editor_read` in `platejs/ai` through `createLiveBlockAgentAdapter` and `liveBlockToolSchema`, preserving `blockId` and CRDT bindings across suggested edits and accepts.
 - **Progressive SpecStream streaming:** Applies RFC 6902 JSONL patches line by line with `applyLiveBlockSpecStreamLine` and `applySafeLiveBlockSpecPatches`, blocking prototype keys, sparse array indexes, and cyclic graphs.
 - **Zero-JS RSC static export:** Ships `live-block-shell.tsx` (`BaseLiveBlockKit`, `LiveBlockStatic`) using only `@json-render/core` and `platejs/static`, plus deterministic Markdown and plain-text encoders.
 - **Data-bound interactive explainers:** Connects `Slider`, `Chart`, `Diagram`, and `Formula` components directly to exact-decimal `Records` tables (`bindings`), local What-If evaluation for read-only viewers, sanitized `<img src="data:image/svg+xml;base64,...">` Mermaid/SVG walkthroughs, and two-way `Plate Board` sync.
@@ -41,7 +41,7 @@ Bind any `liveBlock` to document `LedgerTable` workbooks via `element.bindings` 
 
 The registry item installs `@json-render/core` and `@json-render/react` into your application (using `platejs/labs/explainer` for the headless SVG/Mermaid/LaTeX engine) and copies three files you own:
 
-- `components/editor/live-block-schema.ts`: Catalog schema (`liveBlockSchema`, `liveBlockCatalog` including `Slider`, `Chart`, `Diagram`, `Formula`), `BaseLiveBlockPlugin`, CRDT record sets (`liveBlockDocStateSet`, `liveBlockSessionStateSet`), `insertLiveBlock`, catalog sanitizer/exporter glue over `platejs/labs/explainer`, and `liveBlockAgentAdapter`.
+- `components/editor/live-block-schema.ts`: Catalog schema (`liveBlockSchema`, `liveBlockCatalog` including `Slider`, `Chart`, `Diagram`, `Formula`), headless plugin built with `createBaseLiveBlockPlugin` (`platejs/ai`), CRDT record sets (`liveBlockDocStateSet`, `liveBlockSessionStateSet`), `insertLiveBlock`, catalog sanitizer/exporter glue over `platejs/labs/explainer`, and `createLiveBlockAgentAdapter`.
 - `components/editor/live-block.tsx`: Client `LiveBlockElement`, `LiveBlockPlugin`, `LiveBlockKit`, and `applyLiveBlockSpecStreamLine` bound to your copied shadcn/ui components.
 - `components/editor/live-block-shell.tsx`: Server-only `LiveBlockStatic` and `BaseLiveBlockKit` with zero client bundle imports for React Server Components and `renderStaticHtml`.
 
@@ -173,32 +173,39 @@ Every `liveBlock` stores its static layout tree in `element.spec` and its live c
 
 ## Unified AI agent integration
 
-Pass `blocks` to `getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, or `useEditorAgent` so the agent can insert, update, and read `liveBlock` nodes through the existing `editor_edit` and `editor_read` tools without adding separate tool definitions:
+Pass `blocks` to `createEditorAI` or `useEditorAI` so the agent can insert, update, and read `liveBlock` nodes through the built-in `editor_edit` and `editor_read` tools without adding separate tool definitions:
 
 ```ts
-import { createEditorAgent, getEditorTools } from 'platejs/ai';
-
 import {
   LIVE_BLOCK_TYPE,
-  liveBlockAgentAdapter,
-  liveBlockToolSchema,
+  createEditorAI,
+  createLiveBlockAgentAdapter,
+} from 'platejs/ai';
+
+import {
+  applySafeLiveBlockSpecPatches,
+  sanitizeLiveBlockSpec,
+  type LiveBlockSpec,
 } from '@/components/editor/live-block-schema';
 
-const tools = getEditorTools({
-  access: 'suggest',
-  blocks: { [LIVE_BLOCK_TYPE]: liveBlockToolSchema },
+const liveBlockInput = createLiveBlockAgentAdapter({
+  applyPatches: (spec, patches, opts) =>
+    applySafeLiveBlockSpecPatches(spec as LiveBlockSpec, patches, opts),
+  sanitizeSpec: sanitizeLiveBlockSpec,
 });
 
-const agent = createEditorAgent(editor, {
+const ai = createEditorAI(editor, {
   access: 'suggest',
-  allowRemoteMediaUrl: (url) => url.startsWith('https://cdn.example.com/'),
+  allowMediaUrl: (url) => url.startsWith('https://cdn.example.com/'),
   authorId: 'ai',
-  blocks: { [LIVE_BLOCK_TYPE]: liveBlockAgentAdapter },
+  blocks: { [LIVE_BLOCK_TYPE]: liveBlockInput },
   lens: 'allow-all',
 });
+
+const tools = ai.tools;
 ```
 
-When an agent updates an existing `liveBlock`, `editor_edit` updates the node's properties in place so its `id` and collaborative record state survive `suggest`, `accept`, and `reject`. Remote media URLs inside `spec` pass through `allowRemoteMediaUrl` (default-deny).
+When an agent updates an existing `liveBlock`, `editor_edit` updates the node's properties in place so its `id` and collaborative record state survive `suggest`, `accept`, and `reject`. Remote media URLs inside `spec` pass through `allowMediaUrl` (default-deny).
 
 ## Streaming SpecStream patches
 
@@ -247,7 +254,7 @@ const { data: html } = await renderStaticHtml(editor);
 
 - **Allowlisted catalog and null-prototype dispatch:** Only components declared in `liveBlockCatalog` render, and component/function lookups run on null-prototype maps.
 - **Bounded graph traversal:** Rejects cyclic element references, depth above 12, expanded node counts above 250, `slots`, and `repeat` arrays above 100 items.
-- **Post-resolution URL allowlist:** Evaluates `$state`, `$template`, `$cond`, and `$computed` expressions before checking URL props (`href`, `src`, `poster`, `url`, `action`, `formAction`). Blocks `javascript:`, `vbscript:`, `data:text/html`, and `data:image/svg+xml`; remote media URLs default-deny unless permitted by `allowRemoteMediaUrl`.
+- **Post-resolution URL allowlist:** Evaluates `$state`, `$template`, `$cond`, and `$computed` expressions before checking URL props (`href`, `src`, `poster`, `url`, `action`, `formAction`). Blocks `javascript:`, `vbscript:`, `data:text/html`, and `data:image/svg+xml`; remote media URLs default-deny unless permitted by `allowMediaUrl`.
 - **No dynamic handlers or watchers:** Strips `watch`, `pattern` (ReDoS guard), and navigation actions (`navigate`, `push`, `replace`, `openUrl`). Only `setState`, `toggleState`, `stepState`, `cycleState`, and `resetState` execute inside the base catalog.
 
 ## Pro and Business

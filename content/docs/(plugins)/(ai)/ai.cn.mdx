@@ -11,9 +11,9 @@ description: 内联 AI 写作辅助、侧边栏 Agent 聊天与 WebMCP 编辑器
 
 - **内联 Ask AI**（`AIKit`、`AIPlugin`、`AIMenu`、`AILoadingBar`）：生成内容时以独立草稿预览，改写选区和表格多单元格时生成最小差异建议。
 - **侧边栏 `AgentChat`**：基于 AI SDK v7 `useChat`、`PromptEditor` 的 `@` 区块引用以及编辑器工具调用标记。
-- **无头文档工具**（`getEditorTools`、`createEditorAgent`、`createSyncServerAgent`）：位于 `platejs/ai`，不依赖任何 AI SDK 或 React。
-- **WebMCP 注册**（`registerEditorTools`、`useWebMCP`）：向浏览器 Agent 和应用内 MCP 客户端暴露多编辑器复用工具目录。
-- **安全边界**：包含递归 `EditorLens` 可见性隔离（`lens`）、锁定区块 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体拦截（`allowRemoteMediaUrl`、`InertRemoteMediaPlugin`）。
+- **无头文档工具**（`createEditorAI`、`registerEditorTools`）：位于 `platejs/ai`，不依赖任何 AI SDK 或 React；服务端同步智能体通过 `loopbackTransport` 对端连接 `SyncServer`。
+- **WebMCP 注册**（`registerEditorTools`、`useWebMCP`）：向浏览器 Agent 和应用内 MCP 客户端暴露工具目录，并通过 `suggestOnly` 限制为建议模式。
+- **安全边界**：包含递归 `EditorLens` 可见性隔离（`lens`）、锁定区块 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体拦截（`allowMediaUrl`、`InertRemoteMediaPlugin`）。
 
 </PackageInfo>
 
@@ -121,7 +121,7 @@ import { CommentsPlugin } from 'platejs/comments';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { createEditor } from 'platejs';
 
-import { setAIConfig } from '@/components/editor/ai-config';
+import { aiVisibilityLens, setAIConfig } from '@/components/editor/ai-models';
 
 setAIConfig({
   api: '/api/ai/command',
@@ -134,15 +134,18 @@ const editor = createEditor({
     AuthoredPlugin,
     CommentsPlugin,
     AIPlugin.configure({
-      initialState: { authorId: 'ai' },
+      authorId: 'ai',
+      lens: aiVisibilityLens,
     }),
   ],
 });
 ```
 
-修改 `ai-config.ts` 中的 `aiVisibilityFilter`，即可将受限区块从所有内联、Agent 和 Copilot 出站请求中隐藏：
+修改 `ai-models.ts` 中的 `aiVisibilityLens`，即可将受限区块从所有内联、Agent 和 Copilot 出站请求中隐藏（`ai-lens.ts` 会重新导出 `aiVisibilityLens` 及 `platejs/ai` 视图辅助函数）：
 
-<ComponentSource name="ai-config" />
+<ComponentSource name="ai-models" />
+
+<ComponentSource name="ai-lens" />
 
 若要启用 AI 评论，请安装 `DiscussionKit`，用 `createEditor({ userId })` 传入当前用户，为 `CommentsPlugin` 配置 `initialComments: { anchors, threads }`，并在 `EditorRoot` 上方的 `UserDirectoryProvider` 中加入 `use-chat` 导出的 `aiUser`：
 
@@ -168,7 +171,7 @@ CommentsPlugin.configure({
 
 ### 构建 API 路由
 
-复制的 `/api/ai/command/route.ts` 在 `mode: 'inline'` 下读取客户端序列化好的 Markdown 上下文，在 `mode: 'agent'` 下基于校验后的 `body.agent` 标志在服务端构建 `platejs/ai` 工具目录与系统指令、过滤客户端 `role: 'system'` 消息，并将 `abortSignal: req.signal` 传递给 `streamText`，全程不在服务端创建编辑器。
+复制的 `/api/ai/command/route.ts` 在 `mode: 'inline'` 下读取客户端序列化好的 Markdown 上下文，在 `mode: 'agent'` 下基于校验后的 `body.agent` 标志在服务端通过短期无头编辑器与 `createEditorAI(...).tools` 派生工具目录，过滤客户端 `role: 'system'` 消息，并将 `abortSignal: req.signal` 传递给 `streamText`。
 
 ```ts title="app/api/ai/command/route.ts"
 import { createGateway } from '@ai-sdk/gateway';
@@ -186,14 +189,16 @@ import {
 } from 'ai';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
-import { getEditorTools } from 'platejs/ai';
+import { ParagraphPlugin, createEditor } from 'platejs';
+import { createEditorAI } from 'platejs/ai';
+import { AuthoredPlugin } from 'platejs/authored';
+import { InkPlugin } from 'platejs/labs/ink';
 import { z } from 'zod';
 
 const agentConfigSchema = z.strictObject({
   access: z.enum(['edit', 'suggest']).optional(),
   comments: z.boolean().optional(),
   ink: z.boolean().optional(),
-  prefix: z.string().min(1).max(40).regex(/^[A-Za-z0-9_-]+$/).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -224,12 +229,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid agent configuration.' }, { status: 400 });
     }
 
+    const schemaEditor = createEditor({
+      plugins: [
+        ParagraphPlugin,
+        ...(parsedAgent.data.comments ? [AuthoredPlugin] : []),
+        ...(parsedAgent.data.ink ? [InkPlugin] : []),
+      ],
+    });
+    const editorTools = (() => {
+      try {
+        return createEditorAI(schemaEditor, {
+          access: parsedAgent.data.access ?? 'suggest',
+          authorId: 'ai',
+          lens: 'allow-all',
+        }).tools;
+      } finally {
+        schemaEditor.destroy();
+      }
+    })();
+
     const tools: ToolSet = Object.fromEntries(
-      getEditorTools(parsedAgent.data).map((def) => [
+      editorTools.map((def) => [
         def.name,
         tool({
           description: def.description,
-          inputSchema: jsonSchema(def.inputSchema as JSONSchema7),
+          inputSchema: jsonSchema(def.input as JSONSchema7),
         }),
       ])
     );
@@ -271,10 +295,10 @@ export async function POST(req: NextRequest) {
 
 需要自定义提示词、传输层或审批策略时，直接修改复制到项目中的客户端文件：
 
-- `use-chat.ts`：在客户端序列化可见选区，调用 `AIPlugin.api.start(...)`，驱动 AI SDK v7 `useChat`，并将文本增量、表格单元格帧（`data-table`）和评论（`data-comment`）写入编辑器。
-- `ai-menu.tsx`：提供 `AIMenu`、`AIChatEditor`（通过宿主编辑器配合 `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />` 渲染）和 `AILoadingBar`。
-- `agent-chat.tsx`：直接调用 `agent.execute(...)`（与浏览器 WebMCP 解耦），支持 `access?: 'suggest' | 'edit'`（默认 `'suggest'`），实时发布 Agent 状态（`Thinking`/`Reading`/`Writing`）。传入 `browserWebMCP={{ allow }}` 可显式向外部浏览器 `modelContext` 暴露工具，且 WebMCP 通道始终锁定在 `'suggest'` 上限。
-- `ai-caret.tsx`：为单人（非同步）编辑器渲染独立的 AI 光标与状态胶囊，并在已连接同步叠加层已渲染该 AI 参与者时自动隐藏。
+- `use-chat.ts`：组合 `useInlineAI`（`platejs/ai/react`）与 AI SDK v7 `useChat`，将文本增量、表格单元格帧（`data-table`）和评论（`data-comment`）送入流式接收器。
+- `ai-menu.tsx`：提供 `AIMenu`、`AIChatEditor`（通过宿主编辑器配合 `<EditorStatic fragment={nodes} presentation={...} inertRemoteMedia />` 渲染）和 `AILoadingBar`。
+- `agent-chat.tsx`：直接调用 `ai.run(...)`，支持 `access?: 'suggest' | 'edit'`（默认 `'suggest'`），实时更新 `ai.activity`（`Thinking`/`Reading`/`Writing`）。传入 `browserWebMCP={{ allow }}` 可通过 `useWebMCP` 注册到 `window.toolManager`，且 WebMCP 通道始终锁定在 `'suggest'` 上限。
+- `ai-caret.tsx`：通过 `useAICaret` 为单人（非同步）编辑器渲染独立的 AI 光标与状态胶囊，并在已连接同步叠加层已渲染该 AI 参与者时自动隐藏。
 
 <ComponentSource name="use-chat" />
 
@@ -290,126 +314,156 @@ export async function POST(req: NextRequest) {
 
 ### 默认工具目录
 
-`getEditorTools({ access?, prefix?, comments?, ink? })` 返回 JSON Schema 工具定义，默认前缀为 `'editor'`、默认 `access: 'suggest'`：
+`createEditorAI(editor, options).tools` 返回 `readonly AITool[]`（`{ name, description, effect, input }`），汇总核心工具以及已安装插件通过 `agentToolFacet` 贡献的工具：
 
-| 工具名 | 是否写入 | 启用条件 | 用途 |
+| 工具名 | 效果 | 启用条件 | 用途 |
 | --- | --- | --- | --- |
-| `editor_read` | 否 | 始终包含 | 分页以 Markdown 读取可见区块及其 ID 和版本号，通过 `outline: true` 扫描标题大纲，或通过 `includeSelection: true` 读取过滤后的选区。 |
-| `editor_find` | 否 | 始终包含 | 在可见文本中搜索，返回匹配的 `blockId`、`revision` 和摘要。 |
-| `editor_edit` | 是 | 始终包含 | 按 `expectedRevision` 校验后，在单个或多个区块/表格单元格（`edits`）上执行原子编辑；普通区块支持 `mode`（`'replace'`、`'insert_before'`、`'insert_after'`、`'delete'`），表格单元格仅支持替换。在 `access: 'suggest'` 下以建议落地，在 `access: 'edit'` 下默认直接写入（支持可选 `delivery: 'direct' \| 'suggest'`）。 |
-| `editor_list_suggestions` | 否 | 始终包含 | 分页列出待处理建议的 `changeId`、`authorId`、`revision`、`nextCursor` 与摘要。 |
-| `editor_withdraw_suggestion` | 是 | 始终包含 | 按 `expectedRevision` 校验后撤回该 Agent 自己的待处理建议。 |
-| `editor_list_comments` | 否 | `comments: true` | 分页列出可见评论线程、带长度上限的纯文本 `messages`、作者、`changeId`、`nextCursor` 与解决状态。 |
-| `editor_comment` | 是 | `comments: true` | 在可见 `blockId` 或 `changeId` 上创建锚定评论线程，或回复未解决的 `threadId`。 |
-| `editor_read_ink` | 否 | `ink: true` | 在挂载 `InkPlugin` 时读取手写墨迹段落及其渲染的 `inkAlone` / `inkOnText` PNG 图像。 |
-| `editor_set_ink_digitized` | 是 | `ink: true` | 在提交文本建议或评论后将已处理的墨迹笔画标记为已数字化。 |
+| `editor_read` | `'read'` | 始终包含 | 分页以 Markdown 读取可见区块及其 ID、版本号、可写标记（`isWritable`）和待处理建议；支持 `find`、`outline`、`suggestions: 'all' \| 'mine'`、`ids`、`root` 及 `selection: true`。 |
+| `editor_edit` | `'suggest'` | 已安装 `AuthoredPlugin` 或 `access: 'edit'` | 按 `revision` 校验后，在单个或多个区块上执行原子编辑（`edits: [{ blockId, revision, mode, ... }]`），支持 `'replace'`、`'text'`、`'insert_before'`、`'insert_after'`、`'delete'`。在 `access: 'suggest'` 下以建议落地，在 `access: 'edit'` 下默认直接写入（支持可选 `delivery: 'direct' \| 'suggest'`）。 |
+| `editor_withdraw` | `'suggest'` | 已安装 `AuthoredPlugin` | 按 `changeId` 撤回该 Agent 自己的待处理建议。 |
+| `editor_list_comments` | `'read'` | 已安装 `AuthoredPlugin` + `CommentsPlugin` | 分页过滤可见评论线程、有界纯文本消息与解决状态。 |
+| `editor_comment` | `'suggest'` | 已安装 `AuthoredPlugin` + `CommentsPlugin` | 创建、回复、编辑、删除、解决或重新打开锚定评论线程。 |
+| `editor_read_ink` | `'read'` | 已安装 `InkPlugin` | 读取手写墨迹段落及其渲染的 `inkAlone` / `inkOnText` 图像。 |
+| `editor_set_ink_digitized` | `'suggest'` | 已安装 `InkPlugin` | 在提交文本建议或评论后将已处理的墨迹笔画标记为已数字化。 |
 
-每个工具都附带可读 `title`，将文档内容标为不可信数据、设置 `annotations.untrustedContentHint: true`，且写入工具保持 `idempotent: false`。
+传入 `only` 可收窄暴露的工具名称，传入 `tools` 可追加自定义 `AgentTool`。
 
 ### 无头执行工具
 
-使用 `createEditorAgent(editor, options)` 创建 Agent。它要求显式传入 `authorId` 与 `lens`（或已应用镜头隔离的 `Editor`），默认 `access: 'suggest'`（安装 `AuthoredPlugin` 时通过受限的 `propose-only` 视图写入），默认拦截远程媒体 URL（除非 `allowRemoteMediaUrl` 允许），跟踪实时 `presence()`，并返回结构化的 `EditorToolResult` 回执。
+使用 `createEditorAI(editor, options)` 创建 Agent。它要求显式传入 `authorId` 与 `lens`，默认 `access: 'suggest'`（安装 `AuthoredPlugin` 时以建议落地），默认拦截远程媒体 URL（除非 `allowMediaUrl` 允许），暴露实时 `activity` 存储，并从 `ai.run(...)` 或同步方法（`ai.read`、`ai.edit`、`ai.draft`、`ai.withdraw`）返回结构化回执。
 
 受信任的第一方应用可传入 `access: 'edit'` 直接编辑文档（无待审阅建议标记）：
 
 ```ts
-import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+import { createEditorAI, registerEditorTools } from 'platejs/ai';
 import { defineLens } from 'platejs/labs/lens';
 
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
 });
 
-const agent = createEditorAgent(editor, {
+const ai = createEditorAI(editor, {
   access: 'edit',
   authorId: 'ai',
-  comments: true,
   lens: visibilityLens,
 });
 
-const readResult = await agent.execute('editor_read', { limit: 10 });
+const readResult = ai.read({ limit: 10 });
 
-if (readResult.ok && readResult.kind === 'read' && readResult.blocks[0]) {
+if (readResult.ok && readResult.blocks[0]) {
   const first = readResult.blocks[0];
 
-  await agent.execute('editor_edit', {
-    blockId: first.id,
-    expectedRevision: first.revision,
-    markdown: `${first.markdown}\n\nReviewed.`,
+  await ai.run('editor_edit', {
+    edits: [
+      {
+        blockId: first.id,
+        markdown: `${first.markdown}\n\nReviewed.`,
+        mode: 'replace',
+        revision: first.revision,
+      },
+    ],
     reason: 'Append review confirmation',
   });
 }
 
 // 无论底层 Agent 使用何种 access，WebMCP 注册始终锁定在 'suggest'：
-const unregister = registerEditorTools(agent, {
-  allow: (call) => call.readOnly || window.confirm(`Allow ${call.name}?`),
+const unregister = registerEditorTools(ai, {
+  allow: (call) => call.effect === 'read' || window.confirm(`Allow ${call.name}?`),
 });
 
-// 清理注册与实例：
 unregister();
-agent.dispose();
 ```
 
-### 服务端同步 Agent
+### 服务端同步对端
 
-要在协作房间中直接针对 `createSyncServer`（`platejs/sync/server`）运行后台 Agent，请将服务端实例传入 `createSyncServerAgent`，可选 `access: 'suggest'`（默认）或 `access: 'edit'`。每次工具调用都在串行房间回合内以 `{ access, actor: authorId, decide: false }` 授权执行，读写期间自动广播带版本租约的实时状态（`server.setPresence`），并将通过校验的提交与 `authored-meta` 持久化并广播给所有已连接的协作者。
+要在协作房间中针对 `createSyncServer`（`platejs/sync/server`）运行后台 Agent，请通过 `loopbackTransport`（`platejs/sync`）打开安装 `AuthoredPlugin` 与 `SyncPlugin` 的临时无头 `createEditor` 对端，等待 `syncWhenSynced(peer)` 后使用 `createEditorAI(peer, ...)` 执行工具，等待刷新完成并检查 `syncStatus(peer).kept`，最后在 `finally` 中调用 `peer.destroy()`：
 
 ```ts
-import { createSyncServerAgent } from 'platejs/ai';
+import { ParagraphPlugin, createEditor } from 'platejs';
+import { createEditorAI } from 'platejs/ai';
+import { AuthoredPlugin } from 'platejs/authored';
 import { defineLens } from 'platejs/labs/lens';
-
-const visibilityLens = defineLens({
-  blocks: { where: (block) => block.type !== 'secretNote' },
-});
-
-const serverAgent = createSyncServerAgent(syncServer, {
-  access: 'edit',
-  authorId: 'review-bot',
-  lens: visibilityLens,
-  room: 'article-1',
-});
-
-const readResult = await serverAgent.execute('editor_read', { limit: 10 });
-```
-
-在浏览器标签页中共享协作者同步会话的 Agent 请在服务端授权中配置 `SyncGrant.delegatedActors`（字符串默认 `'suggest'`，对象 `{ access: 'edit', actor }` 允许受托直接编辑），并在 `SyncPlugin.create(...)` 中传入 `delegatedActors`。由于评论保存在同步房间之外的应用数据表中，`createSyncServerAgent` 仅暴露文档工具而不包含评论工具；服务端评论写入应通过应用自身的评论 API 旁路完成。
-
-### Agent、状态与 WebMCP 的 React Hooks
-
-在 `EditorRoot` 内使用 `platejs/ai/react` 导出的 `useEditorAgent`、`useEditorAgentPresence`、`useEditorAgentCaretGeometry` 和 `useWebMCP`。Hooks 会在不重建 Agent 的前提下保持回调参数（`allow`、`allowRemoteMediaUrl`、`onError`）最新，并在组件卸载时自动清理。`registerEditorTools` 与 `useWebMCP` 在所有 `modelContext` 上都强制施加 `'suggest'` 上限：从 WebMCP schema 中移除 `delivery` 字段，并在底层 Agent 使用 `access: 'edit'` 时拒绝 `delivery: 'direct'`。
-
-```tsx
 import {
-  useEditorAgent,
-  useEditorAgentCaretGeometry,
-  useEditorAgentPresence,
-  useWebMCP,
-} from 'platejs/ai/react';
+  SyncPlugin,
+  loopbackTransport,
+  syncStatus,
+  syncWhenSynced,
+} from 'platejs/sync';
+import type { SyncServer } from 'platejs/sync/server';
 
-export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
-  const agent = useEditorAgent({
-    access: 'edit',
-    authorId: 'ai',
-    comments: true,
-    editorId,
-    lens: 'allow-all',
-  });
-  const presence = useEditorAgentPresence(agent);
-
-  useWebMCP(agent, {
-    allow: (call) => call.readOnly || confirm(`Allow ${call.name}?`),
-    exposedTo: ['https://app.example.com'],
+export async function reviewSyncedDocument(syncServer: SyncServer) {
+  const visibilityLens = defineLens({
+    blocks: { where: (block) => block.type !== 'secretNote' },
   });
 
-  return presence ? <span>{presence.label ?? presence.state}</span> : null;
+  const peer = createEditor({
+    history: false,
+    plugins: [
+      ParagraphPlugin,
+      AuthoredPlugin,
+      SyncPlugin.configure({
+        room: 'article-1',
+        transport: loopbackTransport(syncServer, {
+          grant: { access: 'suggest', actor: 'review-bot', decide: false },
+        }),
+      }),
+    ],
+    userId: 'review-bot',
+  });
+
+  try {
+    await syncWhenSynced(peer);
+    const ai = createEditorAI(peer, {
+      access: 'suggest',
+      authorId: 'review-bot',
+      lens: visibilityLens,
+    });
+    const result = await ai.run('editor_read', { limit: 10 });
+    await syncWhenSynced(peer);
+    const refused = syncStatus(peer).kept.length > 0;
+
+    return { refused, result };
+  } finally {
+    peer.destroy();
+  }
 }
 ```
 
-当多个编辑器注册到同一个 `(modelContext, prefix)` 时，`registerEditorTools` 会将它们复用到同一个分发器，并按 `editorId` 路由调用。共享前缀的编辑器必须使用一致的 `exposedTo` 和 `comments` 选项，否则应使用不同的 `prefix`。
+### Agent、光标与 WebMCP 的 React Hooks
+
+在 `EditorRoot` 内使用 `platejs/ai/react` 导出的 `useEditorAI`、`useAICaret`、`useInlineAI` 和 `useWebMCP`。Hooks 会在不重建 Agent 的前提下保持回调参数（`allow`、`allowMediaUrl`、`onTrace`、`onError`）最新，并在组件卸载时自动清理。`registerEditorTools` 与 `useWebMCP` 始终通过 `suggestOnly` 强制施加 `'suggest'` 上限。
+
+```tsx
+import type { RefObject } from 'react';
+import { useAICaret, useEditorAI, useWebMCP } from 'platejs/ai/react';
+
+export function EditorWebMCPBridge({
+  editableRef,
+}: {
+  editableRef: RefObject<HTMLElement | null>;
+}) {
+  const ai = useEditorAI({
+    access: 'edit',
+    authorId: 'ai',
+    lens: 'allow-all',
+  });
+  const caret = useAICaret(ai.activity, { editableRef });
+
+  useWebMCP(ai, {
+    allow: (call) => call.effect === 'read' || confirm(`Allow ${call.name}?`),
+  });
+
+  return caret?.visible?.focusRect ? (
+    <span data-ai-caret-top={caret.visible.focusRect.top} />
+  ) : null;
+}
+```
+
+多个编辑器共享同一个 `WebToolManager` 时，请传入不同的 `prefix` 区分工具名称。
 
 ## 框架集成示例
 
-`platejs/ai` 导出的 JSON Schema 工具定义（`getEditorTools`）和无头串行执行器（`createEditorAgent`）不依赖任何模型 SDK。按应用所使用的框架复制对应适配器即可。
+`platejs/ai` 导出的 JSON Schema 工具定义（`ai.tools`）与异步执行器（`ai.run`）不依赖任何模型 SDK。按应用所使用的框架复制对应适配器即可。
 
 ### 使用 `@ai-sdk/workflow` 实现持久化流
 
@@ -419,16 +473,16 @@ export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
 import { useChat } from '@ai-sdk/react';
 import { WorkflowChatTransport } from '@ai-sdk/workflow';
 import { lastAssistantMessageIsCompleteWithToolCalls } from 'ai';
-import { useEditorAgent } from 'platejs/ai/react';
+import { useEditorAI } from 'platejs/ai/react';
 import * as React from 'react';
 
 export function DurableAgentChat() {
-  const agent = useEditorAgent({ authorId: 'ai', lens: 'allow-all' });
+  const ai = useEditorAI({ authorId: 'ai', lens: 'allow-all' });
   const [transport] = React.useState(
     () =>
       new WorkflowChatTransport({
         api: '/api/ai/workflow',
-        body: () => ({ tools: agent.tools }),
+        body: () => ({ agent: { access: 'suggest' } }),
       })
   );
 
@@ -436,7 +490,7 @@ export function DurableAgentChat() {
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
     transport,
     onToolCall: async ({ toolCall }) => {
-      const output = await agent.execute(toolCall.toolName, toolCall.input);
+      const output = await ai.run(toolCall.toolName, toolCall.input);
 
       void chat.addToolOutput({
         output,
@@ -452,28 +506,27 @@ export function DurableAgentChat() {
 
 ### Mastra
 
-将 `agent.tools` 包装为 Mastra 工具，并转发到 `agent.execute`：
+将 `ai.tools` 包装为 Mastra 工具，并转发到 `ai.run`：
 
 ```ts
 import { createTool } from '@mastra/core/tools';
-import { jsonSchema } from 'ai';
-import { createEditorAgent } from 'platejs/ai';
+import { type JSONSchema7, jsonSchema } from 'ai';
+import { createEditorAI } from 'platejs/ai';
 
-export function createMastraEditorTools(editor: Parameters<typeof createEditorAgent>[0]) {
-  const agent = createEditorAgent(editor, {
+export function createMastraEditorTools(editor: Parameters<typeof createEditorAI>[0]) {
+  const ai = createEditorAI(editor, {
     authorId: 'mastra-agent',
-    comments: true,
     lens: 'allow-all',
   });
 
   return Object.fromEntries(
-    agent.tools.map((def) => [
+    ai.tools.map((def) => [
       def.name,
       createTool({
         description: def.description,
         id: def.name,
-        inputSchema: jsonSchema(def.inputSchema),
-        execute: async ({ context }) => agent.execute(def.name, context),
+        inputSchema: jsonSchema(def.input as JSONSchema7),
+        execute: async ({ context }) => ai.run(def.name, context),
       }),
     ])
   );
@@ -482,13 +535,13 @@ export function createMastraEditorTools(editor: Parameters<typeof createEditorAg
 
 ### `libfx`
 
-使用 `createEditorAgent` 将无头工具定义直接注册到 `libfx` 运行时：
+使用 `createEditorAI` 将无头工具定义直接注册到 `libfx` 运行时：
 
 ```ts
-import { createEditorAgent } from 'platejs/ai';
+import { createEditorAI } from 'platejs/ai';
 
 export function bindLibfxEditorTools(
-  editor: Parameters<typeof createEditorAgent>[0],
+  editor: Parameters<typeof createEditorAI>[0],
   register: (tool: {
     description: string;
     execute: (input: unknown) => Promise<unknown>;
@@ -496,21 +549,19 @@ export function bindLibfxEditorTools(
     name: string;
   }) => void
 ) {
-  const agent = createEditorAgent(editor, {
+  const ai = createEditorAI(editor, {
     authorId: 'libfx-agent',
     lens: 'allow-all',
   });
 
-  for (const def of agent.tools) {
+  for (const def of ai.tools) {
     register({
       description: def.description,
-      inputSchema: def.inputSchema,
+      inputSchema: def.input,
       name: def.name,
-      execute: (input) => agent.execute(def.name, input),
+      execute: (input) => ai.run(def.name, input),
     });
   }
-
-  return () => agent.dispose();
 }
 ```
 
@@ -519,51 +570,44 @@ export function bindLibfxEditorTools(
 通过 `registerEditorTools` 将编辑器工具暴露给 WebMCP 或 Eve MCP 客户端：
 
 ```ts
-import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+import { createEditorAI, registerEditorTools } from 'platejs/ai';
 
 export function mountEveMcpEditor(
-  editor: Parameters<typeof createEditorAgent>[0],
-  modelContext: Parameters<typeof registerEditorTools>[1]['modelContext']
+  editor: Parameters<typeof createEditorAI>[0],
+  toolManager: Parameters<typeof registerEditorTools>[1]['toolManager']
 ) {
-  const agent = createEditorAgent(editor, {
+  const ai = createEditorAI(editor, {
     authorId: 'eve-mcp',
-    comments: true,
     lens: 'allow-all',
   });
 
-  const unregister = registerEditorTools(agent, {
-    allow: (call) => call.readOnly || confirm(`Allow ${call.name}?`),
-    modelContext,
+  return registerEditorTools(ai, {
+    allow: (call) => call.effect === 'read' || confirm(`Allow ${call.name}?`),
+    toolManager,
   });
-
-  return () => {
-    unregister();
-    agent.dispose();
-  };
 }
 ```
 
 ### CopilotKit v2
 
-将 `useEditorAgent` 返回的工具绑定到 CopilotKit v2 的前端工具 Hook：
+将 `useEditorAI` 返回的工具绑定到 CopilotKit v2 的前端工具 Hook：
 
 ```tsx
 import { useFrontendTool } from '@copilotkit/react-core/v2';
-import { useEditorAgent } from 'platejs/ai/react';
+import { useEditorAI } from 'platejs/ai/react';
 
 export function CopilotKitEditorTools() {
-  const agent = useEditorAgent({
+  const ai = useEditorAI({
     authorId: 'copilotkit',
-    comments: true,
     lens: 'allow-all',
   });
 
-  for (const def of agent.tools) {
+  for (const def of ai.tools) {
     useFrontendTool({
       description: def.description,
       name: def.name,
-      parameters: def.inputSchema,
-      handler: (args) => agent.execute(def.name, args),
+      parameters: def.input,
+      handler: (args) => ai.run(def.name, args),
     });
   }
 
@@ -573,20 +617,20 @@ export function CopilotKitEditorTools() {
 
 ### assistant-ui
 
-结合 `getEditorTools` 与 `useEditorAgent` 为 assistant-ui 构建工具组件：
+使用 `EditorAI` 实例为 assistant-ui 构建工具组件：
 
 ```tsx
 import { makeAssistantTool } from '@assistant-ui/react';
-import { jsonSchema } from 'ai';
-import { type EditorAgent, getEditorTools } from 'platejs/ai';
+import { type JSONSchema7, jsonSchema } from 'ai';
+import type { EditorAI } from 'platejs/ai';
 
-export function createAssistantUIEditorTools(agent: EditorAgent) {
-  return getEditorTools({ comments: true }).map((def) =>
+export function createAssistantUIEditorTools(ai: EditorAI) {
+  return ai.tools.map((def) =>
     makeAssistantTool({
       description: def.description,
-      parameters: jsonSchema(def.inputSchema),
+      parameters: jsonSchema(def.input as JSONSchema7),
       toolName: def.name,
-      execute: (args) => agent.execute(def.name, args),
+      execute: (args) => ai.run(def.name, args),
     })
   );
 }
@@ -594,20 +638,19 @@ export function createAssistantUIEditorTools(agent: EditorAgent) {
 
 ### MCP Apps（`@modelcontextprotocol/ext-apps`）
 
-在 Claude、ChatGPT 或 VS Code 等 MCP Apps iframe 宿主中嵌入 Plate 编辑器时，先加载 WebMCP polyfill（例如 `@w3c/webmcp-polyfill` 或宿主提供的 `document.modelContext` 桥接），再启用 `useWebMCP` 或 `registerEditorTools`。Plate 保持零额外依赖，直接注册到 `document.modelContext`：
+在 Claude、ChatGPT 或 VS Code 等 MCP Apps iframe 宿主中嵌入 Plate 编辑器时，先加载 WebMCP polyfill 或向 `useWebMCP` / `registerEditorTools` 传入 `WebToolManager`。Plate 保持零额外依赖，默认注册到 `window.toolManager`：
 
 ```tsx
-import { useEditorAgent, useWebMCP } from 'platejs/ai/react';
+import { useEditorAI, useWebMCP } from 'platejs/ai/react';
 
 export function McpAppsEditorBridge({ ready }: { ready: boolean }) {
-  const agent = useEditorAgent({
+  const ai = useEditorAI({
     authorId: 'mcp-app',
-    comments: true,
     lens: 'allow-all',
   });
 
-  useWebMCP(agent, {
-    allow: (call) => call.readOnly || window.confirm(`Allow ${call.name}?`),
+  useWebMCP(ai, {
+    allow: (call) => call.effect === 'read' || window.confirm(`Allow ${call.name}?`),
     enabled: ready,
   });
 
@@ -615,19 +658,30 @@ export function McpAppsEditorBridge({ ready }: { ready: boolean }) {
 }
 ```
 
-如果不使用 `document.modelContext` polyfill 而直接对接 `@modelcontextprotocol/ext-apps` 的 `App` 客户端，也可以复用同一个 `useEditorAgent` 实例暴露 `getEditorTools()` 并把调用转发给 `agent.execute(name, args)`。
+如果不使用 `window.toolManager` polyfill 而直接对接 `@modelcontextprotocol/ext-apps` 的 `App` 客户端，可以直接调用 `registerEditorTools(ai, { allow }).handle(mcpRequest)` 或把 `ai.tools` 转发给 `ai.run(name, args)`。
 
 ### 远程 MCP 与 WebMCP 桥接（`vercel/mcp-handler` 或 Cloudflare Agents）
 
-通过无状态 Streamable HTTP MCP 路由（带 `experimental_webMcp` 的 `vercel/mcp-handler` 或 Cloudflare `registerWebMcp`）暴露服务端 `createSyncServerAgent`。请务必为服务端 Agent 指定独立的 `prefix`（例如 `'server_editor'`），避免与页面内 `editor_*` 工具名冲突；在每个工具回调内按已鉴权请求构造 `authorId` 与 `lens`，并在无状态调用间传入共享的 `idempotencyStore` 与每次请求的 `idempotencyKey`：
+通过无状态 Streamable HTTP MCP 路由暴露协作房间。每次调用按已鉴权请求打开临时 `loopbackTransport` 同步对端，传入共享 `AIKeyStore`（`keys`）与单次请求 `key`，等待 `syncWhenSynced` 并在 `finally` 中销毁对端：
 
 ```ts
 import { createMcpHandler, withMcpAuth } from 'mcp-handler';
-import { createSyncServerAgent, getEditorTools } from 'platejs/ai';
-import { z } from 'zod';
+import { ParagraphPlugin, createEditor } from 'platejs';
+import { createEditorAI } from 'platejs/ai';
+import { AuthoredPlugin } from 'platejs/authored';
 import { defineLens } from 'platejs/labs/lens';
+import { SyncPlugin, loopbackTransport, syncWhenSynced } from 'platejs/sync';
+import { z } from 'zod';
 
-const tools = getEditorTools({ prefix: 'server_editor' });
+const schemaEditor = createEditor({
+  plugins: [ParagraphPlugin, AuthoredPlugin],
+});
+const tools = createEditorAI(schemaEditor, {
+  authorId: 'bot',
+  lens: 'allow-all',
+}).tools;
+schemaEditor.destroy();
+
 const visibilityLens = defineLens({
   blocks: { where: (block) => block.type !== 'secretNote' },
 });
@@ -636,36 +690,58 @@ const baseHandler = createMcpHandler(
   (server) => {
     for (const def of tools) {
       server.registerTool(
-        def.name,
+        `server_${def.name}`,
         {
           description: def.description,
-          inputSchema: z.fromJSONSchema(def.inputSchema),
-          title: def.title,
+          inputSchema: z.fromJSONSchema(def.input),
         },
         async (args, extra) => {
           const userId = String(extra.authInfo?.extra?.userId ?? 'anonymous');
           const room = String(extra.authInfo?.extra?.roomId ?? 'default');
-          const agent = createSyncServerAgent(syncServer, {
-            authorId: `bot:${userId}`,
-            idempotencyStore: sharedIdempotencyStore,
-            lens: visibilityLens,
-            prefix: 'server_editor',
-            room,
-          });
-          const result = await agent.execute(def.name, args, {
-            idempotencyKey: extra.requestId ? String(extra.requestId) : undefined,
+          const peer = createEditor({
+            history: false,
+            plugins: [
+              ParagraphPlugin,
+              AuthoredPlugin,
+              SyncPlugin.configure({
+                room,
+                transport: loopbackTransport(syncServer, {
+                  grant: {
+                    access: 'suggest',
+                    actor: `bot:${userId}`,
+                    decide: false,
+                  },
+                }),
+              }),
+            ],
+            userId: `bot:${userId}`,
           });
 
-          return {
-            content: [{ text: JSON.stringify(result), type: 'text' }],
-          };
+          try {
+            await syncWhenSynced(peer);
+            const ai = createEditorAI(peer, {
+              authorId: `bot:${userId}`,
+              keys: sharedKeys,
+              lens: visibilityLens,
+            });
+            const result = await ai.run(def.name, args, {
+              key: extra.requestId ? String(extra.requestId) : undefined,
+            });
+            await syncWhenSynced(peer);
+
+            return {
+              content: [{ text: JSON.stringify(result), type: 'text' }],
+            };
+          } finally {
+            peer.destroy();
+          }
         }
       );
     }
   },
   {
     experimental_webMcp: {
-      tools: tools.map((def) => def.name),
+      tools: tools.map((def) => `server_${def.name}`),
     },
   }
 );
@@ -684,10 +760,10 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 `AIPlugin` 负责管理内联草稿的流式解析与落地：
 
-- **独立草稿模式（`mode: 'detached'`）：** 用于 `generate` 请求，以及未安装 `AuthoredPlugin` 时的 `edit` 请求。`push(delta)` 和 `set(markdown)` 驱动编辑器的 Markdown 流并更新 `draftNodes`。`AIChatEditor` 通过宿主编辑器配合 `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />` 直接渲染这些节点，不修改文档和撤销历史，缺少静态对等组件的自定义元素会自动以纯元素回退渲染。调用 `apply({ mode: 'replace' | 'insert-below' })` 可在单个历史批次中提交草稿，调用 `discard()` 或 `hide()` 可丢弃草稿。
-- **建议模式（`mode: 'suggestion'`）：** 在安装了 `AuthoredPlugin` 时用于 `edit` 和多单元格 `table` 请求。`finish()` 或 `stop()` 会通过受限的 `propose-only` 视图以 `authorId` 落地单条最小差异建议（`changeId`）。调用 `accept()` 或 `reject()` 可裁决该建议。
-- **锁定区块与远程媒体：** 传入来自 `serializeAIEditContext(editor, { lens })` 的 `lockedBlocks`，即可在 Markdown AST 阶段用 `parsePlaceholders` 解析 `<Locked ref="lN" />` 占位符，并拒绝篡改占位符的输出。流式输出中的远程媒体 URL 默认会被剔除，除非 `allowRemoteMediaUrl` 返回 `true`。
-- **Copilot 抑制：** 当已安装的 `AIPlugin` 处于 `open === true`，或 `status` 为 `'streaming'` / `'reviewing'` 时，`CopilotPlugin` 会暂停幽灵文本触发。
+- **独立预览：** 调用 `aiStart(editor, { target, delivery?, place? })` 打开流式草稿并将 `status` 设为 `'streaming'`。`aiSet(editor, answer)` 更新 `nodes`（由 `AIChatEditor` 通过宿主编辑器配合 `<EditorStatic fragment={nodes} presentation={...} inertRemoteMedia />` 渲染），不修改文档和撤销历史。流结束时调用 `aiFinish(editor)` 进入 `'review'`，随后调用 `aiAccept(editor, { delivery?, place? })` 落地，或调用 `aiReject(editor)` / `aiClose(editor)` 丢弃。
+- **建议落地（`delivery: 'suggest'`）：** 安装 `AuthoredPlugin` 且以 `delivery: 'suggest'` 启动时，`aiFinish(editor)` 会以 `authorId` 落地单条最小差异建议（`changeId`）。调用 `aiAccept(editor)` 或 `aiReject(editor)` 可裁决该建议。
+- **锁定区块与远程媒体：** 在 `target` 中传入来自 `serializeAIEditContext(editor, { lens })` 的 `locked` 区块 ID，落地时会校验 `<Locked ref="lN" />` 占位符并拒绝被篡改的输出。流式输出中的远程媒体 URL 默认会被剔除，除非 `allowMediaUrl` 返回 `true`。
+- **Copilot 抑制：** 当已安装的 `AIPlugin` 处于 `isOpen === true`，或 `status` 为 `'streaming'` / `'review'` 时，`CopilotPlugin` 会暂停幽灵文本触发。
 
 <ComponentPreview name="markdown-streaming-demo" />
 
@@ -695,65 +771,38 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 ### `AIPlugin`
 
-来自 `platejs/ai/react` 的 React 插件，保存内联 AI 菜单的打开状态以及当前流式草稿快照。
+来自 `platejs/ai/react` 的 React 插件，保存内联 AI 菜单状态 `InlineAIState`：`isOpen`（默认 `false`）、`anchorKey`、`status`（`'idle' | 'streaming' | 'review'`）、`nodes`、`changeId` 与 `refusal`。
 
-<API name="AIPlugin">
-  <APIOptions>
-    <APIItem name="anchorKey" type="NodeKey | null">用于定位菜单和独立预览的锚点区块键。</APIItem>
-    <APIItem name="authorId" type="string">未显式传入时提供给 `start()` 的默认作者 ID。默认为 `'ai'`。</APIItem>
-    <APIItem name="changeId" type="string | null">`mode` 为 `'suggestion'` 时的待处理建议变更 ID。</APIItem>
-    <APIItem name="draftNodes" type="Value">独立草稿当前解析出的预览节点。</APIItem>
-    <APIItem name="error" type="string | null">菜单中展示的最新错误或拒绝信息。</APIItem>
-    <APIItem name="mode" type="AIDraftMode | null">当前会话模式：`'detached'`、`'suggestion'` 或 `null`。</APIItem>
-    <APIItem name="open" type="boolean">内联 AI 菜单是否打开。默认为 `false`。</APIItem>
-    <APIItem name="status" type="AIPluginStatus">生命周期状态：`'idle'`、`'streaming'` 或 `'reviewing'`。</APIItem>
-  </APIOptions>
-</API>
-
-通过 `platejs/ai` 导出的独立辅助函数调用命令：
+从 `platejs/ai/react` 导入 7 个独立辅助函数：
 
 | 方法 | 用途 |
 | --- | --- |
-| `aiStart(editor, options)` | 在当前调用的根上启动新的草稿会话，并同步将 `status` 设为 `'streaming'`。 |
-| `aiSet(editor, markdown)` | 替换活动会话中的累计 Markdown。 |
-| `aiPushTableCell(editor, record)` | 按会话 `tableCells` 白名单应用单条 `{ ref, markdown }` 单元格更新。 |
-| `aiFinish(editor)` | 结束流式传输，若保留了输出则进入 `'reviewing'` 状态。 |
-| `aiApply(editor, options?)` | 提交独立草稿（`mode` 可选 `'insert-below'` 或 `'replace'`），成功时关闭菜单。 |
-| `aiAccept(editor)` / `aiReject(editor)` | 接受或拒绝当前待处理建议，成功时关闭菜单。 |
-| `aiDiscard(editor)` | 丢弃当前草稿或建议，但保持菜单打开。 |
-| `aiSetError(editor, message)` | 记录或清空错误消息，并在处于 `'streaming'` 时退出流式状态。 |
-| `aiFindCommentRange(editor, match)` | 在会话捕获的选区内定位 `{ content, blockRef? }` 对应的引用范围。 |
+| `aiOpen(editor, at?)` / `aiClose(editor)` | 打开菜单（记录 `anchorKey`）或关闭菜单并丢弃未接受的回答。 |
+| `aiStart(editor, options)` | 针对 `target`（可选 `delivery`、`place`）启动流式草稿并将 `status` 设为 `'streaming'`。 |
+| `aiSet(editor, answer)` | 更新当前流式回答（Markdown 字符串或表格单元格映射）。 |
+| `aiFinish(editor)` | 结束流式传输并进入 `'review'`（以 `delivery: 'suggest'` 启动时同步落地建议）。 |
+| `aiAccept(editor, options?)` | 落地草稿或接受待处理建议，并在成功时关闭菜单。 |
+| `aiReject(editor)` | 丢弃草稿或拒绝待处理建议，同时保持菜单打开。 |
 
-### `useEditorAgent`
+### `useEditorAI`、`useAICaret` 与 `useInlineAI`
 
-来自 `platejs/ai/react` 的 React Hook，为当前编辑器创建并缓存 `createEditorAgent` 实例，并在卸载时自动释放。
+来自 `platejs/ai/react` 的 React Hooks：
 
-<API name="useEditorAgent">
-<APIParameters>
-  <APIItem name="options" type="EditorAgentOptions">包含 `authorId`、可见性 `lens`、授权回调 `allow`、`allowRemoteMediaUrl`、`comments`、`editorId`、`idempotencyStore`、`ink` 与 `prefix`。</APIItem>
-</APIParameters>
-<APIReturns type="EditorAgent">冻结的 Agent 句柄，包含 `execute`、`tools`、`dispose` 及目录元数据。</APIReturns>
-</API>
+- `useEditorAI(options: EditorAIOptions): EditorAI`：为当前编辑器创建并缓存 `EditorAI` 实例（`authorId`、`lens`、`access?`、`allow?`、`allowMediaUrl?`、`blocks?`、`tools?`、`only?`、`limits?`、`keys?`、`onTrace?`），并在卸载时清空 `activity`。
+- `useAICaret(activity, { editableRef })`：读取实时 AI 活动对应的视口光标几何信息。
+- `useInlineAI(options)`：驱动内联 AI 菜单的提问、流式草稿、建议与错误状态，返回 `{ chat, sink }`。
 
 ### `useWebMCP`
 
-来自 `platejs/ai/react` 的 React Hook，在组件挂载且 `enabled !== false` 时将 `EditorAgent` 注册到一个或多个 WebMCP 上下文。
+来自 `platejs/ai/react` 的 React Hook，在组件挂载且 `enabled !== false` 时将 `EditorAI` 注册到 `toolManager`（默认 `window.toolManager`）。
 
-<API name="useWebMCP">
-<APIParameters>
-  <APIItem name="agent" type="EditorAgent | null | undefined">来自 `useEditorAgent` 或 `createEditorAgent` 的 Agent 实例。</APIItem>
-  <APIItem name="options" type="UseWebMCPOptions">必填的 `allow` 回调，以及可选的 `enabled`、`exposedTo`、`modelContext` 和 `onError`。</APIItem>
-</APIParameters>
-</API>
-
-### `getEditorTools`、`createEditorAgent`、`createSyncServerAgent` 与 `registerEditorTools`
+### `createEditorAI`、`suggestOnly` 与 `registerEditorTools`
 
 来自 `platejs/ai` 的无头导出：
 
-- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` 构建 JSON Schema 工具目录（`prefix` 默认为 `'editor'`，`comments` 与 `ink` 默认为 `false`）。
-- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` 串行执行这些工具，要求显式提供 `authorId` 与 `lens`（或已应用镜头隔离的 `Editor`）。
-- `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` 通过权威同步服务端的 `server.run` 在固定 `{ access: 'suggest', actor: authorId, decide: false }` 授权下执行文档工具（`comments` 固定为 `false`）。
-- `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` 将 Agent 注册到 `document.modelContext`、`navigator.modelContext` 或显式传入的 `modelContext`（SSR 下为空操作），并返回幂等的注销函数。
+- `createEditorAI(editor, options: EditorAIOptions): EditorAI` 创建无头文档智能体，提供 `read`、`edit`、`draft`、`withdraw`、`tools`、`run` 与 `activity`。
+- `suggestOnly(ai)` 将任意 `EditorAI` 包装为仅建议视图，供浏览器工具与不受信任调用方使用。
+- `registerEditorTools(ai, options: RegisterEditorToolsOptions): EditorToolsRegistration` 将工具注册到 `toolManager` 并返回带 `.handle(mcpRequest)` 的注销函数。
 
 ### 锁定上下文辅助函数
 
@@ -761,23 +810,23 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 - `LOCKED_BLOCK_PLACEHOLDER_TAG`：常量 `'Locked'`，用于 `<Locked ref="lN" />` 占位符。
 - `hasEditableAISelection(editor, refs?)`：当选区中至少包含一个可见且可写的区块或表格单元格时返回 `true`。
-- `serializeAIEditContext(editor, { lens, lockedBlocks? })`：返回供多区块改写使用的 `{ lockedContext, markdown, refs }`。
+- `serializeAIEditContext(editor, { lens })`：返回供多区块改写使用的 `{ cells?, lockedContext, markdown, target }`。
 - `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers? })`：在不修改编辑器的情况下将可见选区序列化为 Markdown。
 
 ## 自定义
 
 ### 在 AI 草稿预览中使用自定义静态组件
 
-`AIChatEditor` 默认以 `BaseEditorKit` 作为 `presentation` 通过宿主编辑器渲染 `draftNodes`，应用自定义 schema 元素即使未配置静态组件也能以纯元素回退渲染而不会报错。如果应用为自定义元素提供了静态组件（例如 `EditorStaticKit`），在模块顶层将其传入 `createAIKit({ presentation })` 即可：
+`AIChatEditor` 默认以 `BaseEditorKit` 作为 `presentation` 通过宿主编辑器渲染 `nodes`，应用自定义 schema 元素即使未配置静态组件也能以纯元素回退渲染而不会报错。如果应用为自定义元素提供了静态组件（例如 `BaseEditorKit`），在模块顶层将其传入 `createAIKit({ presentation })` 即可：
 
 ```tsx
 import { createAIKit } from '@/components/editor/ai';
 import { EditorKit as PlateEditorKit } from '@/components/editor/plugins';
-import { EditorStaticKit } from '@/components/editor/plugins-static';
+import { BaseEditorKit } from '@/components/editor/plugins-static';
 
 export const EditorKit = [
   ...PlateEditorKit,
-  ...createAIKit({ presentation: EditorStaticKit }),
+  ...createAIKit({ presentation: BaseEditorKit }),
 ];
 ```
 
@@ -802,5 +851,5 @@ const summarizeInBullets = {
 `AIMenuItems` 会自动在命令与审阅状态之间切换：
 
 - `hasSuggestion`（`mode === 'suggestion' && changeId !== null`）：显示 Accept、Discard 和 Try again。
-- `hasDraft`（`draftNodes.length > 0`）：显示 Accept（未安装 `AuthoredPlugin` 的改写草稿显示 Replace selection 和 Insert below）、Discard 和 Try again。
+- `hasDraft`（`nodes.length > 0`）：显示 Accept（未安装 `AuthoredPlugin` 的改写草稿显示 Replace selection 和 Insert below）、Discard 和 Try again。
 - 空闲状态：有文本或区块选区时显示 `SELECTION_COMMANDS`，折叠光标时显示 `CURSOR_COMMANDS`。

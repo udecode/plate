@@ -6,7 +6,7 @@ import {
   PROMPT_CITE_MAX_COMMENT_LENGTH,
   type PromptCite,
   promptCiteLabel,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import { isComposingKeyEvent } from 'platejs/dom';
 import * as React from 'react';
 

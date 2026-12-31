@@ -37,7 +37,7 @@ import {
   type PromptQueueItem,
   type PromptSlotSpec,
   stripPromptTokens,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import {
   type AgentStarterAccessMode,
   type AgentStarterArtifactKind,
@@ -46,8 +46,8 @@ import {
   type AgentStarterWorkspaceAction,
   type AgentStarterWorkspaceState,
   reduceAgentStarterWorkspace,
-  STARTER_SCHEMA_VERSION,
   type SnapshotOwnedArtifactRecord,
+  STARTER_SCHEMA_VERSION,
   type StarterBoardCard,
   type StarterBoardPayload,
   type StarterChatMessage,
@@ -58,7 +58,7 @@ import {
   type StarterTablePayload,
   type StarterTableRow,
   toAskUserToolOutput,
-} from 'platejs/ai/starter';
+} from 'platejs/agent/starter';
 import { authoredChanges, authoredSetView } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import { EditorRoot, useCreateEditor, useEditor } from 'platejs/react';

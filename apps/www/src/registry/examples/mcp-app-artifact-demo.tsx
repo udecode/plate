@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowUpIcon, Code2, LockIcon } from 'lucide-react';
-import { formatPromptMention } from 'platejs/ai/prompt';
+import { formatPromptMention } from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

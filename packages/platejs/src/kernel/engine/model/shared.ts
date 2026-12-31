@@ -57,7 +57,9 @@ export function shared(core: Core): Shared {
     replay,
     restore(seed, ops) {
       let from = coreOf(core.schema, fromJSON(seed));
-      for (const op of ops) ({ core: from } = applyOp(from, op));
+      for (const op of ops) {
+        ({ core: from } = applyOp(from, op, from.order + 1));
+      }
       return shared(from);
     },
     traceOf,

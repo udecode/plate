@@ -23,7 +23,8 @@ const FORBIDDEN_STARTUP_PLATE_MODULES = [
   'core/commit-pipeline.ts',
   'react/plate.tsx',
   'subpaths/database/',
-  'subpaths/ai/automations/',
+  'agent/',
+  'ai/',
   'subpaths/explainer/',
 ];
 

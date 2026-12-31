@@ -1,6 +1,6 @@
 'use client';
 
-import { forkThreadBranch } from 'platejs/ai/memory';
+import { forkThreadBranch } from 'platejs/agent/memory';
 import * as React from 'react';
 
 import {
@@ -11,7 +11,6 @@ import {
   branchMessages,
   createWorkspaceAiThread,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
-import type { StagedBranchEntry } from '@/registry/components/editor/workspace-ai-edits';
 import {
   groupThreads,
   threadHasMessages,
@@ -38,7 +37,6 @@ export function useWorkspaceAiThreadActions({
   setCopy,
   setEditingMessageId,
   setView,
-  stagedBranchesRef,
   stop,
   tenantId,
   threads,
@@ -68,7 +66,6 @@ export function useWorkspaceAiThreadActions({
   setCopy: (copy: { id: string; ok: boolean } | null) => void;
   setEditingMessageId: (id: string | null) => void;
   setView: (view: WorkspaceAiView) => void;
-  stagedBranchesRef?: React.RefObject<Map<string, StagedBranchEntry>>;
   stop: () => void;
   tenantId: string;
   threads: readonly Thread[];
@@ -235,25 +232,6 @@ export function useWorkspaceAiThreadActions({
 
   const deleteThread = (threadId: string) => {
     if (runRef.current?.threadId === threadId) stop();
-    const stagedBranches = stagedBranchesRef?.current;
-    if (stagedBranches && stagedBranches.size > 0) {
-      const liveThreads =
-        sessionRef.current.shownThreads ?? sessionRef.current.threads;
-      const targetThread = liveThreads.find((t) => t.id === threadId);
-      if (targetThread) {
-        const messageIds = new Set<string>();
-        for (const list of Object.values(targetThread.messagesByBranch)) {
-          for (const msg of list) messageIds.add(msg.id);
-        }
-        for (const msgId of messageIds) {
-          const entry = stagedBranches.get(msgId);
-          if (entry) {
-            entry.branch.destroy();
-            stagedBranches.delete(msgId);
-          }
-        }
-      }
-    }
     session.setThreads((current) =>
       current.filter((thread) => thread.id !== threadId)
     );

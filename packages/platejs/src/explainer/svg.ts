@@ -1,3 +1,9 @@
+import {
+  escapeXmlText,
+  hasControlChar,
+  LONE_SURROGATE_RE,
+} from '../safety/untrusted';
+
 /** Upper safety cap on explainer svg bytes (256 * 1024) in the live explainer diagram, SVG, and binding engine. */
 export const MAX_EXPLAINER_SVG_BYTES = 256 * 1024;
 
@@ -6,29 +12,6 @@ export const MAX_EXPLAINER_SVG_NODES = 2000;
 
 /** Upper safety cap on explainer svg depth (32) in the live explainer diagram, SVG, and binding engine. */
 export const MAX_EXPLAINER_SVG_DEPTH = 32;
-
-export const hasControlChar = (
-  value: string,
-  allowWhitespace = false
-): boolean => {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (allowWhitespace && (code === 0x09 || code === 0x0a || code === 0x0d)) {
-      continue;
-    }
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
-  }
-  return false;
-};
-
-export const LONE_SURROGATE_RE =
-  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-
-export const escapeXmlText = (value: string): string =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
 
 export const escapeXmlAttr = (value: string): string =>
   escapeXmlText(value).replaceAll('"', '&quot;').replaceAll("'", '&#39;');

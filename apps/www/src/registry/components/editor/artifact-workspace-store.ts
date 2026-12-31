@@ -21,7 +21,7 @@ import {
   resolvePermissionTier,
   resolveRewindCheckpoint,
   toggleCheckpointBookmark,
-} from 'platejs/ai/artifacts';
+} from 'platejs/agent/artifacts';
 import {
   AuthoredPlugin,
   authoredChanges,

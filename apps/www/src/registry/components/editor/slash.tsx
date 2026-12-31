@@ -122,7 +122,7 @@ import {
   type Transaction,
   widthOf,
 } from 'platejs';
-import { AIPlugin, aiShow } from 'platejs/ai/react';
+import { aiOpen, AIPlugin } from 'platejs/ai/react';
 import {
   focusEditor as plateFocusEditor,
   getEditableElement,
@@ -984,7 +984,7 @@ const groups: Group[] = [
         onClick: (editor) => {
           if (!hasPlugin(editor, AIPlugin) || editor.readOnly) return;
 
-          aiShow(editor);
+          aiOpen(editor);
         },
       },
       withProbe(

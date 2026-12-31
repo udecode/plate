@@ -1,4 +1,4 @@
-import type { ArtifactReviewComment } from 'platejs/ai/artifacts';
+import type { ArtifactReviewComment } from 'platejs/agent/artifacts';
 
 import type {
   AgentTurnHandler,

@@ -3,8 +3,8 @@
 import { cn } from 'cn';
 import { hasPlugin, pluginShortcuts } from 'platejs';
 import {
+  aiOpen,
   AIPlugin,
-  aiShow,
   type InlineAIAsk,
   type InlineAIChat,
   type InlineAIChatStatus,
@@ -31,15 +31,14 @@ export function AIToolbarIcon() {
   const chat = React.use(InlineAIChatContext);
   const session = usePluginStore(AIPlugin, (ai) =>
     ai.status === 'streaming'
-      ? ai.draftNodes.length > 0
+      ? ai.nodes.length > 0
         ? 'writing'
         : 'thinking'
-      : ai.error
+      : ai.refusal
         ? 'blocked'
-        : ai.draftNodes.length > 0 ||
-            (ai.mode === 'suggestion' && ai.changeId !== null)
+        : ai.nodes.length > 0 || ai.changeId !== null
           ? 'confirm'
-          : ai.open
+          : ai.isOpen
             ? 'listening'
             : 'idle'
   );
@@ -54,7 +53,9 @@ export function AIToolbarIcon() {
             ? 'thinking'
             : chat?.status === 'streaming'
               ? 'writing'
-              : session
+              : chat?.error
+                ? 'blocked'
+                : session
       }
     />
   );
@@ -95,7 +96,7 @@ export function AIToolbarButton({
         if (readOnly || (guard && !guard('ai'))) return;
 
         focusEditor(editor);
-        aiShow(editor);
+        aiOpen(editor);
       }}
     >
       {children ?? (

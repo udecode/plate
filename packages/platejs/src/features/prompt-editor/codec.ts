@@ -6,7 +6,7 @@ import {
   parsePromptMessage,
   type PromptChipKind,
   type PromptCite,
-} from '../../ai/prompt';
+} from '../../agent/prompt';
 import {
   type Editor,
   type ElementNode,

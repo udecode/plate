@@ -135,6 +135,7 @@ export class View implements MountedView {
   readonly #resize: ResizeObserver;
   readonly #listeners = new Set<() => void>();
   #parked: Span | null = null;
+  #parkedReview = false;
   #intended: Span | null = null;
   #drawing = false;
   #pending = false;
@@ -338,11 +339,24 @@ export class View implements MountedView {
     if (this.signal.aborted) return;
     // A view that hides a suggestion still names the block it is in.
     for (const key of r.dirty) this.renderer.again(key, r.after.doc);
-    if (this.#parked && this.live && !this.hooks.review?.()) {
+    const inReview = !!this.hooks.review?.();
+    if (this.#parkedReview && !inReview) {
+      this.#parked = null;
+      this.#parkedReview = false;
+      this.#intended = null;
+    }
+    if (this.#parked && this.live && !inReview) {
       const map = (at: Point) => {
-        const to = r.map(at).pieces[0]?.anchor;
-        // The place of a deleted block can be between two blocks, where no text can go.
-        return to && r.after.doc.resolve(to).length ? to : null;
+        try {
+          const to = r.map(at).pieces[0]?.anchor;
+          // The place of a deleted block can be between two blocks, where no text can go.
+          return to && r.after.doc.resolve(to).length ? to : null;
+        } catch (error) {
+          if ((error as { code?: unknown })?.code !== 'invalid-point') {
+            throw error;
+          }
+          return null;
+        }
       };
       const a = map(this.#parked.anchor);
       const b = map(this.#parked.focus);
@@ -354,9 +368,19 @@ export class View implements MountedView {
     ) {
       // A caret set through the session replaces the one that a review view kept.
       this.#parked = null;
+      this.#parkedReview = false;
+      this.#intended = null;
+    }
+    if (
+      !active(this.host) &&
+      (r.before.doc !== r.after.doc || r.before.selection !== r.after.selection)
+    ) {
+      this.#intended = null;
     }
     if (!this.live) {
       this.#parked = null;
+      this.#parkedReview = false;
+      this.#intended = null;
       this.transfers.destroy();
       this.input.cancel();
     }
@@ -409,7 +433,10 @@ export class View implements MountedView {
         review && review.into !== undefined
           ? review.ledger.propose(review.into, review.lens, make)
           : this.session.update(make, group === undefined ? {} : { group });
-      if (result.status === 'committed' && review && next) this.#parked = next;
+      if (result.status === 'committed' && review && next) {
+        this.#parked = next;
+        this.#parkedReview = true;
+      }
       return result.status === 'committed';
     } finally {
       this.#writing = false;
@@ -448,15 +475,13 @@ export class View implements MountedView {
   }
   choose(range: Span) {
     if (!this.live) return;
-    this.#parked = range;
-    this.range = range;
     if (!this.hooks.review?.()) {
       const { storedMarks } = this.session.state;
       const now = primary(this.session.state.selection);
       const moved =
         now?.anchor.pos !== range.anchor.pos ||
         now.focus.pos !== range.focus.pos;
-      this.session.update(
+      const res = this.session.update(
         (tx) => {
           // Marks chosen for the next letter belong to the caret they were chosen at.
           if (moved && Object.keys(storedMarks).length) tx.marks({});
@@ -464,7 +489,17 @@ export class View implements MountedView {
         },
         { save: false }
       );
-    } else this.#redraw();
+      if (res.status !== 'refused') {
+        this.#parked = range;
+        this.#parkedReview = false;
+        this.range = range;
+      }
+    } else {
+      this.#parked = range;
+      this.#parkedReview = true;
+      this.range = range;
+      this.#redraw();
+    }
   }
   #redraw() {
     if (this.signal.aborted || this.composing) return;
@@ -476,6 +511,11 @@ export class View implements MountedView {
     try {
       this.input.silent(() => {
         const projection = this.project();
+        if (this.#parkedReview && !projection) {
+          this.#parked = null;
+          this.#parkedReview = false;
+          this.#intended = null;
+        }
         const { state } = this.session;
         const doc = projection?.doc ?? state.doc;
         const selected = primary(state.selection);
@@ -500,7 +540,10 @@ export class View implements MountedView {
           range = null;
         }
         this.range = range ?? null;
-        if (here && !projection) this.#parked = here;
+        if (here && !projection) {
+          this.#parked = here;
+          this.#parkedReview = false;
+        }
         if (state.schema !== this.state.schema) this.#isStale = true;
         this.state = projection
           ? { ...state, doc, selection: range ? { kind: 'text', range } : null }
@@ -545,6 +588,7 @@ export class View implements MountedView {
             if (a && b) {
               this.range = span(a, b);
               this.#parked = this.range;
+              this.#parkedReview = !!projection;
             }
           }
         }

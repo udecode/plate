@@ -23,25 +23,25 @@ import {
 } from 'lucide-react';
 import {
   type AgentCanvasInkSteerPacket,
+  applyChatTableCellEdit,
   type BoardCanvasRect,
   type BoardChatPromptChip,
   type BoardFairyActionPlan,
-  type InkSteerPoint,
-  type InkSteerStroke,
-  type InkSteerTool,
-  type ScreenshotSteerSvgResult,
-  applyChatTableCellEdit,
   buildBoardChatPromptChip,
   buildChatTableOverrideKey,
   buildInkSteerPacket,
   extractBoardSelectionContext,
   extractMarkdownReplyBlocks,
   extractStreamedMarkdownTables,
+  type InkSteerPoint,
+  type InkSteerStroke,
+  type InkSteerTool,
   planBoardFairyAction,
   renderBoardCanvasOverlaySvg,
   renderScreenshotSteerSvg,
   resolveCanvasActorColor,
-} from 'platejs/labs/ai/canvas';
+  type ScreenshotSteerSvgResult,
+} from 'platejs/agent/canvas';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

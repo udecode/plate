@@ -84,24 +84,24 @@ export const scanStaticLaws = (
       }
     }
     if (
-      !rel.startsWith('packages/platejs/src/ai/prompt/') &&
+      !rel.startsWith('packages/platejs/src/agent/prompt/') &&
       DUPLICATE_CODEC_RE.test(file.source)
     ) {
       found.push({
         caseId: `dup-codec:${rel}`,
-        detail: `${rel} defines a duplicate <mention>/<cite> regex outside platejs/ai/prompt`,
-        fix: 'Import codec helpers from platejs/ai/prompt',
+        detail: `${rel} defines a duplicate <mention>/<cite> regex outside platejs/agent/prompt`,
+        fix: 'Import codec helpers from platejs/agent/prompt',
         law: 'PRM-SINGLE-CODEC',
       });
     }
     if (
-      !rel.startsWith('packages/platejs/src/ai/prompt/') &&
+      !rel.startsWith('packages/platejs/src/agent/prompt/') &&
       /\bLARGE_PASTE_CHARS\b/u.test(file.source)
     ) {
       found.push({
         caseId: `dup-paste:${rel}`,
         detail: `${rel} defines a duplicate LARGE_PASTE_CHARS paste-folding engine`,
-        fix: 'Use classifyPromptPaste from platejs/ai/prompt',
+        fix: 'Use classifyPromptPaste from platejs/agent/prompt',
         law: 'PRM-SINGLE-PASTE-FOLDER',
       });
     }
@@ -177,7 +177,7 @@ export const runStaticChecks = (check: CheckFn) => {
       isProdTs
     ),
     ...listFiles(
-      resolve(REPO_ROOT, 'packages/platejs/src/ai/prompt'),
+      resolve(REPO_ROOT, 'packages/platejs/src/agent/prompt'),
       isProdTs
     ),
     ...listFiles(
@@ -223,7 +223,7 @@ export const runStaticChecks = (check: CheckFn) => {
     'apps/www/src/registry/components/editor/prompt-markdown-reveal.ts',
     'apps/www/src/registry/components/editor/use-prompt-queue.ts',
     'apps/www/src/registry/components/editor/chat-turn-metadata.ts',
-    'packages/platejs/src/ai/prompt/prompt-01.ts',
+    'packages/platejs/src/agent/prompt/prompt-01.ts',
     'private-apps/agent/src/components/agent-composer-queue.ts',
     'private-apps/agent/src/registry/components/editor/chat-turn-metadata.ts',
     'private-apps/paper/src/registry/components/editor/chat-turn-metadata.ts',

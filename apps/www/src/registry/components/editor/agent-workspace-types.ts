@@ -7,8 +7,8 @@ import type {
   ArtifactReviewComment,
   ArtifactTurnHandler,
   ArtifactTurnStatus,
-} from 'platejs/ai/artifacts';
-import type { PromptStashAttachment } from 'platejs/ai/prompt';
+} from 'platejs/agent/artifacts';
+import type { PromptStashAttachment } from 'platejs/agent/prompt';
 import type { Editor } from 'platejs/react';
 import type * as React from 'react';
 

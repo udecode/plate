@@ -4,6 +4,7 @@ import {
   type Editor,
   type LaneSnapshot,
   speculativeLanes,
+  subscribeSpeculativeLanes,
 } from '../../../core';
 import { ScopeContext } from '../../../react/context';
 import { useViewStore } from '../../../react/selectors';
@@ -38,8 +39,15 @@ export function useSpeculativeLane(
 ): LaneSnapshot<unknown, unknown> | null {
   const target = editor ?? use(ScopeContext)?.editor ?? null;
   const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      target ? target.subscribe(onStoreChange) : NOOP_UNSUB,
+    (onStoreChange: () => void) => {
+      if (!target) return NOOP_UNSUB;
+      const stopEditor = target.subscribe(onStoreChange);
+      const stopLanes = subscribeSpeculativeLanes(target, onStoreChange);
+      return () => {
+        stopLanes();
+        stopEditor();
+      };
+    },
     [target]
   );
   const getSnapshot = useCallback(
@@ -60,8 +68,15 @@ export function useSpeculativeLanes(
   const cacheRef =
     useRef<ReadonlyArray<LaneSnapshot<unknown, unknown>>>(EMPTY_LANES);
   const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      target ? target.subscribe(onStoreChange) : NOOP_UNSUB,
+    (onStoreChange: () => void) => {
+      if (!target) return NOOP_UNSUB;
+      const stopEditor = target.subscribe(onStoreChange);
+      const stopLanes = subscribeSpeculativeLanes(target, onStoreChange);
+      return () => {
+        stopLanes();
+        stopEditor();
+      };
+    },
     [target]
   );
   const getSnapshot = useCallback(() => {

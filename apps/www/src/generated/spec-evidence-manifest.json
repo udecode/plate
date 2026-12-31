@@ -2,45 +2,146 @@
   "schemaVersion": 1,
   "specs": {
     "ai": {
-      "count": 7,
+      "count": 21,
       "groups": [
         {
           "items": [
             {
               "id": "AI-05",
-              "text": "Keeps healed formatting when a stream ends mid-delimiter instead of flipping to raw asterisks"
+              "text": "Lands what it showed, with a marker that the answer never closed"
             },
             {
-              "id": "AI-06",
-              "text": "Preserves type-ahead across projected AuthoredPlugin transactions"
+              "id": "AI-01",
+              "text": "Shows the answer while it comes in, and changes the document in one step at the end"
             }
           ],
-          "title": "CopilotPlugin streaming inline rewrite"
+          "title": "A draft"
         },
         {
           "items": [
             {
               "id": "AI-12",
-              "text": "Enforces the pinned tableCells allowlist in pushTableCell"
+              "text": "Is stale when a person wrote in one of the cells"
             },
+            {
+              "id": "AI-12",
+              "text": "Writes in the cells that were given and in no other"
+            }
+          ],
+          "title": "A draft for table cells"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-07",
+              "text": "Does not delete a block because its new text was only remote media"
+            },
+            {
+              "id": "AI-07",
+              "text": "Refuses to write over a locked block and over a hidden one"
+            },
+            {
+              "id": "AI-07",
+              "text": "Writes around a locked item and goes on with the same list"
+            }
+          ],
+          "title": "A draft over locked blocks"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-07",
+              "text": "Keeps hidden blocks out of all that the agent gets"
+            },
+            {
+              "id": "AI-07",
+              "text": "Refuses edits that reach hidden text"
+            }
+          ],
+          "title": "A lens"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-05",
+              "text": "Is formatted from its first letters, also when it ends in the middle"
+            }
+          ],
+          "title": "An answer that streams in"
+        },
+        {
+          "items": [
             {
               "id": "AI-08",
-              "text": "Finds exact and Markdown-stripped cross-block comment ranges clipped to the invoking selection"
+              "text": "Starts a thread on a quote, which follows its text and outlives the agent"
+            }
+          ],
+          "title": "Editor_comment"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-03",
+              "text": "Drops an answer and stays open, then closes"
             },
             {
-              "id": "AI-07",
-              "text": "Handles mixed <Locked> selections via parsePlaceholders while preserving numbered listId continuity"
+              "id": "AI-05",
+              "text": "Lands what the review shows when an answer was stopped"
             },
             {
-              "id": "AI-07",
-              "text": "Refuses editing hidden blocks/descendants, returns stale on intervening insert, aligns partial selections with whole-block edits, preserves table cells on finish, and refuses remote-media-emptied locked slots"
+              "id": "AI-04",
+              "text": "Makes a suggestion that is reviewed in the document"
             },
             {
               "id": "AI-01",
-              "text": "Streams detached drafts without AuthoredPlugin, applies in one commit, and supports discard"
+              "text": "Reviews an answer outside of the document, and accepts it in one step"
             }
           ],
-          "title": "Platejs/ai createAIDraftSession"
+          "title": "The inline AI menu"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-06",
+              "text": "Takes the letters that it starts with, and drops it for others"
+            }
+          ],
+          "title": "Typing"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-04",
+              "text": "Puts an answer in as a suggestion"
+            },
+            {
+              "id": "AI-01",
+              "text": "Streams an answer for review and leaves the document alone"
+            }
+          ],
+          "title": "UseInlineAI"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-07",
+              "text": "Is a link in a text too, and the text cannot be edited then"
+            },
+            {
+              "id": "AI-07",
+              "text": "Is in none of the texts for a model"
+            }
+          ],
+          "title": "What a lens hides"
+        },
+        {
+          "items": [
+            {
+              "id": "AI-12",
+              "text": "Is the cells of a table when more than one is selected, without locked ones"
+            }
+          ],
+          "title": "What a model edits"
         }
       ]
     },
@@ -863,8 +964,25 @@
       ]
     },
     "lock": {
-      "count": 7,
+      "count": 9,
       "groups": [
+        {
+          "items": [
+            {
+              "id": "LCK-08",
+              "text": "Refuses an answer when somebody locked %s meanwhile"
+            },
+            {
+              "id": "LCK-08",
+              "text": "Writes around a locked item and goes on with the same list"
+            },
+            {
+              "id": "LCK-08",
+              "text": "Writes nothing in a locked container, also around a block that has to stay"
+            }
+          ],
+          "title": "A draft over locked blocks"
+        },
         {
           "items": [
             {
@@ -894,14 +1012,10 @@
           "items": [
             {
               "id": "LCK-08",
-              "text": "Handles mixed <Locked> selections via parsePlaceholders while preserving numbered listId continuity"
-            },
-            {
-              "id": "LCK-08",
-              "text": "Refuses editing hidden blocks/descendants, returns stale on intervening insert, aligns partial selections with whole-block edits, preserves table cells on finish, and refuses remote-media-emptied locked slots"
+              "text": "Puts a placeholder in the place of each locked block"
             }
           ],
-          "title": "Platejs/ai createAIDraftSession"
+          "title": "What a model edits"
         }
       ]
     },

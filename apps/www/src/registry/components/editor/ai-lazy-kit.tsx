@@ -2,12 +2,13 @@
 
 import type { Plugin } from 'platejs';
 import { hasEdits } from 'platejs';
-import { AIPlugin, aiHide, getAIPluginState } from 'platejs/ai/react';
+import { aiClose, AIPlugin } from 'platejs/ai/react';
 import { type SlotProps, useEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
 import {
   createInlineAIKit,
+  getAIState,
   InlineAIEscapeOwner,
   isAiActive,
 } from './ai-kit-core';
@@ -61,10 +62,15 @@ function PendingAIMenuFallback() {
         ) {
           return;
         }
-        const state = getAIPluginState(editor);
+        const state = getAIState(editor);
 
-        if (state.open && state.status === 'idle' && state.mode === null) {
-          aiHide(editor);
+        if (
+          state.isOpen &&
+          state.status === 'idle' &&
+          state.changeId === null &&
+          state.nodes.length === 0
+        ) {
+          aiClose(editor);
         }
       }),
     [editor]
@@ -100,13 +106,17 @@ export function createLazyAIKit(
     const chat = React.use(InlineAIChatContext);
     const active = usePluginStore(
       AIPlugin,
-      (state) => state.status === 'streaming' && state.mode === 'detached'
+      (state) => state.status === 'streaming' && state.changeId === null
     );
-    const mode = usePluginStore(AIPlugin, 'mode');
+    const hasSuggestion = usePluginStore(
+      AIPlugin,
+      (state) => state.changeId !== null
+    );
     const busy =
       (chat?.status === 'submitted' || chat?.status === 'streaming') &&
-      mode === 'detached' &&
-      !chat.ask;
+      !hasSuggestion &&
+      !chat.ask &&
+      chat.intent !== 'comment';
 
     if (!active && !busy) return null;
 
@@ -118,7 +128,7 @@ export function createLazyAIKit(
   }
 
   function LazyAIMenuSlot() {
-    const open = usePluginStore(AIPlugin, 'open');
+    const open = usePluginStore(AIPlugin, 'isOpen');
 
     if (!open) return null;
 

@@ -6,7 +6,7 @@ import {
   point,
   type Transaction,
 } from 'platejs';
-import { diffWords, spansToHunks } from 'platejs/ai/artifacts';
+import { diffWords, spansToHunks } from 'platejs/agent/artifacts';
 
 export type PreviewViewTx = Transaction;
 

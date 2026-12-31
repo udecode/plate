@@ -7,7 +7,9 @@ import {
   pluginStoreFacet,
   provide,
 } from '../core';
+import { markdownReadFacet } from '../core/ai-ports';
 import { markdownDataTransferFormats } from './clipboard';
+import { markdownPort } from './port';
 import { compileEditorCodec, type MarkdownPluginState } from './rules/codec';
 import type { MarkdownFormatOptions, MarkdownSyntaxOptions } from './types';
 
@@ -50,6 +52,7 @@ export const MarkdownPlugin =
       ...markdownDataTransferFormats.map((f) =>
         provide(dataTransferFormatFacet, f)
       ),
+      provide(markdownReadFacet, markdownPort),
       provide(pluginStoreFacet, {
         initialState: () =>
           buildState(options) as unknown as Readonly<Record<string, unknown>>,

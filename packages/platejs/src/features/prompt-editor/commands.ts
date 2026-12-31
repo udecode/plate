@@ -6,7 +6,7 @@ import {
   type PromptCite,
   promptCiteLabel,
   withPromptCiteComment,
-} from '../../ai/prompt';
+} from '../../agent/prompt';
 import {
   allBlocks,
   deleteRange,

@@ -2,577 +2,293 @@
 
 import {
   blockOf,
+  defineFacet,
   definePlugin,
   type Editor,
-  elementOf,
-  type ElementNode,
   ends,
+  facet,
   getPluginStore,
   lifecycleFacet,
+  type NodeJSON,
   type NodeKey,
   pluginStoreFacet,
   point,
   provide,
   rangeOf,
-  selectionOf,
-  type Span,
   type StateStore,
+  suggestionFacet,
 } from '../../core';
-import { getRootOwner } from '../plugin/aiDraftRuntime.internal';
-import {
-  type AIDraftActionResult,
-  type AIDraftCommentMatch,
-  type AIDraftMode,
-  type AIDraftSession,
-  type AIDraftSessionOptions,
-  type AIDraftSnapshot,
-  type AIDraftTableCellRecord,
-  type AIPluginStatus,
-  createAIDraftSession,
-} from '../plugin/aiDraftSession';
-import { isNodeSelection } from '../plugin/aiTree.internal';
+import { createEditorAI } from '../agent';
+import { refuse } from '../content';
+import { blockIn, lensOf, lockOf, shownIn } from '../shown';
+import type {
+  AIAnswer,
+  AIDraft,
+  AIFinishOptions,
+  AIRefusal,
+  AITarget,
+  AIWritten,
+  EditorAIOptions,
+} from '../types';
+import { viewOf } from '../view';
+import { changedSince } from '../write';
 
-type Value = readonly ElementNode[];
-
-/** Reactive store fields owned by `AIPlugin` for inline AI UI state. */
-export type AIPluginState = {
+/** Result of an inline AI command that either succeeded or returned a refusal. */
+export type AIDone = AIRefusal | Readonly<{ ok: true }>;
+/** What the inline menu shows. `AIPlugin` keeps one per editor. */
+export type InlineAIState = Readonly<{
+  isOpen: boolean;
+  /** The block that the menu belongs to. */
   anchorKey: NodeKey | null;
-  authorId: string;
+  status: 'idle' | 'review' | 'streaming';
+  /** The answer, as long as it is not in the document. */
+  nodes: readonly NodeJSON[];
+  /** The suggestion that the answer became, when it was started with `suggest`. */
   changeId: string | null;
-  draftNodes: Value;
-  error: string | null;
-  mode: AIDraftMode | null;
-  open: boolean;
-  showChanges: boolean;
-  sourceText: string;
-  status: AIPluginStatus;
-  turnCount: number;
-};
+  refusal: AIRefusal | null;
+}>;
+/** How an answer lands when `aiAccept` says nothing else. */
+type Landing = Pick<AIFinishOptions, 'delivery' | 'place'>;
 
-/** Options passed when starting a new AI draft session through `aiStart`. */
-export type AIPluginStartOptions = Omit<AIDraftSessionOptions, 'authorId'> &
-  Readonly<{
-    authorId?: string;
-    /** Keep the active `showChanges` toggle and increment `turnCount` for a follow-up turn. */
-    preserveShowChanges?: boolean;
-  }>;
-
-/** Result returned when starting an AI draft session, either started or refused. */
-export type AIPluginStartResult =
-  | Readonly<{
-      sessionId: number;
-      snapshot: AIDraftSnapshot;
-      status: 'started';
-    }>
-  | Readonly<{
-      refusal?: unknown;
-      status: 'refused';
-    }>;
-
-const APPLIED_ACTION_RESULT: AIDraftActionResult = Object.freeze({
-  status: 'applied',
-});
-
-const EMPTY_ACTION_RESULT: AIDraftActionResult = Object.freeze({
-  status: 'empty',
-});
-
-const READ_ONLY_REFUSAL = Object.freeze({ reason: 'read-only' });
-
-const READ_ONLY_ACTION_RESULT: AIDraftActionResult = Object.freeze({
-  refusal: READ_ONLY_REFUSAL,
-  status: 'refused',
-});
-
-const READ_ONLY_START_RESULT: AIPluginStartResult = Object.freeze({
-  refusal: READ_ONLY_REFUSAL,
-  status: 'refused',
-});
-
-const CLOSED_STORE_STATE: Omit<AIPluginState, 'authorId'> = {
-  anchorKey: null,
+const DONE: AIDone = { ok: true };
+const IDLE = {
   changeId: null,
-  draftNodes: [],
-  error: null,
-  mode: null,
-  open: false,
-  showChanges: false,
-  sourceText: '',
+  nodes: [],
+  refusal: null,
   status: 'idle',
-  turnCount: 0,
-};
+} satisfies Partial<InlineAIState>;
+const CLOSED: InlineAIState = { ...IDLE, anchorKey: null, isOpen: false };
 
-const initialState: AIPluginState = {
-  ...CLOSED_STORE_STATE,
-  authorId: 'ai',
-};
-
-const resolveAnchorKey = (targetEditor: Editor): NodeKey | null => {
-  const selection = selectionOf(targetEditor);
-  if (isNodeSelection(selection)) {
-    return selection.keys.at(-1) ?? null;
-  }
-
-  if (selection?.kind === 'grid') {
-    const focusBlk = elementOf(targetEditor, selection.focus);
-    if (focusBlk) return focusBlk.key;
-  }
-
-  const range = rangeOf(selection);
-  if (range) {
-    const { root, to } = ends(range);
-    const endBlock = blockOf(targetEditor, point(to, root));
-    if (endBlock) return endBlock.key;
-  }
-
-  return blockOf(targetEditor)?.key ?? null;
-};
-
-type AIStore = StateStore<AIPluginState>;
-
-interface AIPluginRuntime {
-  activeSessionId: number;
-  erroredSessionId: number | null;
-  nextSessionId: number;
-  rootStore: AIStore | null;
-  owner: Editor;
-  session: AIDraftSession | null;
-  sessionEditor: Editor | null;
-  unsubscribeSession: (() => void) | null;
-}
-
-const AI_PLUGIN_RUNTIMES =
+const optionsFacet =
   /*#__PURE__*/
-  new WeakMap<Editor, AIPluginRuntime>();
-
-/** Returns the root owner editor for `editor` by climbing view parent links. */
-export const getAIOwnerEditor = (editor: Editor): Editor =>
-  getRootOwner(editor);
-
-const getAIPluginRuntime = (editor: Editor): AIPluginRuntime => {
-  const owner = getRootOwner(editor);
-  let rt = AI_PLUGIN_RUNTIMES.get(owner);
-  if (!rt) {
-    rt = {
-      activeSessionId: 0,
-      erroredSessionId: null,
-      nextSessionId: 0,
-      owner,
-      rootStore: null,
-      session: null,
-      sessionEditor: null,
-      unsubscribeSession: null,
-    };
-    AI_PLUGIN_RUNTIMES.set(owner, rt);
-  }
-  return rt;
-};
-
-const rootStore = (rt: AIPluginRuntime): AIStore =>
-  (rt.rootStore ??= getPluginStore(rt.owner, 'ai') as unknown as AIStore);
-
-/** Reads the current reactive state snapshot for `AIPlugin` on `editor`. */
-export function getAIPluginState(editor: Editor): AIPluginState {
-  return rootStore(getAIPluginRuntime(editor)).get();
+  defineFacet<EditorAIOptions>('ai.inline');
+/** The lens, the author and the access of the menu. */
+export function optionsOf(editor: Editor): EditorAIOptions {
+  const [options] = facet(editor, optionsFacet);
+  if (!options) throw new TypeError('The editor has no AIPlugin.');
+  return options;
 }
+export const storeOf = (editor: Editor): StateStore<InlineAIState> =>
+  getPluginStore(editor, 'ai') as unknown as StateStore<InlineAIState>;
 
-const disposeSession = (rt: AIPluginRuntime) => {
-  rt.unsubscribeSession?.();
-  rt.unsubscribeSession = null;
-  rt.session?.dispose();
-  rt.session = null;
-  rt.sessionEditor = null;
-  rt.activeSessionId = 0;
-  rt.erroredSessionId = null;
-};
-
-const syncFromSnapshot = (rt: AIPluginRuntime, snapshot: AIDraftSnapshot) => {
-  rootStore(rt).set({
-    anchorKey: snapshot.anchorKey,
-    changeId: snapshot.changeId,
-    draftNodes: snapshot.draftNodes,
-    error: snapshot.error,
-    mode: snapshot.mode,
-    sourceText: snapshot.sourceText,
-    status: snapshot.status,
-  });
-};
-
-function activeStream(rt: AIPluginRuntime, sessionId?: number) {
-  if (
-    rt.activeSessionId === rt.erroredSessionId ||
-    (sessionId !== undefined && sessionId !== rt.activeSessionId)
-  ) {
-    return null;
-  }
-  return rt.session;
+interface Session extends Landing {
+  answer: AIAnswer;
+  readonly draft: AIDraft;
+  readonly stop: () => void;
+  readonly target: AITarget;
 }
+const sessions =
+  /*#__PURE__*/
+  new WeakMap<Editor, Session>();
+/** The answer that is open now, to tell it from the one before. */
+export const draftOf = (editor: Editor): AIDraft | null =>
+  sessions.get(editor)?.draft ?? null;
 
-const discardActiveSession = (rt: AIPluginRuntime): AIDraftActionResult => {
-  if (!rt.session) return EMPTY_ACTION_RESULT;
-
-  if (rt.session.getSnapshot().changeId !== null) {
-    const rejectResult = rt.session.reject();
-
-    if (rt.session.getSnapshot().changeId !== null) {
-      syncFromSnapshot(rt, rt.session.getSnapshot());
-
-      return rejectResult.status === 'refused'
-        ? rejectResult
-        : Object.freeze({
-            refusal:
-              rejectResult.status === 'applied'
-                ? undefined
-                : rejectResult.refusal,
-            status: 'refused',
-          });
-    }
-  }
-
-  rt.session.discard();
-  disposeSession(rt);
-
-  return APPLIED_ACTION_RESULT;
-};
-
-const syncAfterFinalize = (
-  rt: AIPluginRuntime,
-  result: AIDraftActionResult
-) => {
-  if (!rt.session) return;
-
-  const snap = rt.session.getSnapshot();
-  const hasPendingChange = snap.changeId !== null;
-  const hasDetachedDraft =
-    snap.mode === 'detached' && snap.draftNodes.length > 0;
-  const nextStatus: AIPluginStatus =
-    result.status === 'applied' || hasPendingChange || hasDetachedDraft
-      ? 'reviewing'
-      : 'idle';
-  const nextDraftNodes: Value =
-    snap.mode === 'suggestion' && !hasPendingChange ? [] : snap.draftNodes;
-
-  rootStore(rt).set({
-    anchorKey: snap.anchorKey,
-    changeId: snap.changeId,
-    draftNodes: nextDraftNodes,
-    mode: snap.mode,
-    sourceText: snap.sourceText,
-    status: nextStatus,
-  });
-};
-
-function reviewDraft(
+function forget(editor: Editor): void {
+  const session = sessions.get(editor);
+  sessions.delete(editor);
+  session?.stop();
+  session?.draft.discard();
+}
+/** Why the blocks that an answer is for cannot be changed anymore. Null when they can, or when they are gone. */
+function lockOn(
   editor: Editor,
-  action: (session: AIDraftSession) => AIDraftActionResult
-): AIDraftActionResult {
-  if (editor.readOnly) return READ_ONLY_ACTION_RESULT;
-  const rt = getAIPluginRuntime(editor);
-  if (!rt.session) return EMPTY_ACTION_RESULT;
-  const result = action(rt.session);
-  if (result.status === 'applied') {
-    disposeSession(rt);
-    rootStore(rt).set(CLOSED_STORE_STATE);
-  } else {
-    syncFromSnapshot(rt, rt.session.getSnapshot());
+  { kind, root, ...where }: AITarget
+): AIRefusal | null {
+  // The suggestion can have taken a block away, so they are looked for without it.
+  const view = shownIn(editor.state, lensOf(editor, optionsOf(editor).lens));
+  const locked = ('locked' in where && where.locked) || [];
+  for (const id of 'ids' in where ? where.ids : [where.id]) {
+    const block = blockIn(view, id, root);
+    const lock = block && lockOf(view, block);
+    if (lock === 'around' || (lock && !locked.includes(id))) {
+      return refuse('locked', 'The block is locked.', id);
+    }
   }
-  return result;
+  return null;
 }
-
-function closeDraft(editor: Editor, reset: boolean): AIDraftActionResult {
-  const rt = getAIPluginRuntime(editor);
-  if (editor.readOnly) {
-    if (rt.session && rt.sessionEditor !== editor) {
-      return READ_ONLY_ACTION_RESULT;
-    }
-    if (rt.session && rt.session.getSnapshot().changeId !== null) {
-      if (!reset) {
-        rootStore(rt).set({ open: false });
-        return READ_ONLY_ACTION_RESULT;
-      }
-    } else {
-      rt.session?.discard();
-    }
-    disposeSession(rt);
-    rootStore(rt).set(CLOSED_STORE_STATE);
-    return READ_ONLY_ACTION_RESULT;
-  }
-  const result = discardActiveSession(rt);
-  rootStore(rt).set(
-    result.status === 'refused' ? { open: false } : CLOSED_STORE_STATE
+/** Decides the suggestion that an answer became. */
+function decide(
+  editor: Editor,
+  changeId: string,
+  action: 'accept' | 'reject'
+): AIRefusal | AIWritten {
+  const options = optionsOf(editor);
+  const { authorId, blocks, lens } = options;
+  const [port] = facet(editor, suggestionFacet);
+  const isPending = [...(port?.ledger(editor).proposals() ?? [])].some(
+    ({ id, status }) => id === changeId && status === 'pending'
   );
-  return result;
+  if (!port || !isPending) {
+    return refuse('not_found', 'The suggestion is not there anymore.');
+  }
+  if (editor.readOnly) return refuse('denied', 'The document is read-only.');
+  const session = sessions.get(editor);
+  const lock = session && lockOn(editor, session.target);
+  if (lock) return lock;
+  const before = viewOf(editor, lens);
+  if (port.decide(editor, changeId, action).status === 'refused') {
+    return refuse('stale', 'The text under the suggestion has changed.');
+  }
+  const owner = { authorId, blocks, editor, lens, options };
+  return { ok: true, blocks: changedSince(owner, before, []), changeId };
+}
+/** Drops the answer, or rejects the suggestion that it became. */
+function drop(editor: Editor): AIDone {
+  const changeId = storeOf(editor).get('changeId');
+  const result = changeId === null ? DONE : decide(editor, changeId, 'reject');
+  if (!result.ok && result.code !== 'not_found') return result;
+  forget(editor);
+  return DONE;
 }
 
-/** Accepts the active pending AI suggestion and closes the menu on `editor`. */
-export const aiAccept = (editor: Editor): AIDraftActionResult =>
-  reviewDraft(editor, (session) => session.accept());
+/** The last block that is selected. */
+function selectedKey({ state }: Editor): NodeKey | null {
+  const { selection } = state;
+  if (selection?.kind === 'node') return selection.keys.at(-1) ?? null;
+  if (selection?.kind === 'grid') return selection.focus;
+  const range = rangeOf(selection);
+  if (!range) return null;
+  const { root, to } = ends(range);
+  return blockOf(state, point(to, root))?.key ?? null;
+}
 
-/** Applies a detached AI draft into `editor` and closes the menu on commit. */
-export const aiApply = (
-  editor: Editor,
-  options?: Readonly<{ mode?: 'insert-below' | 'replace' }>
-): AIDraftActionResult =>
-  reviewDraft(editor, (session) => session.apply(options));
-
-/** Discards the active AI draft or pending suggestion without closing the menu on `editor`. */
-export const aiDiscard = (editor: Editor): AIDraftActionResult => {
-  const rt = getAIPluginRuntime(editor);
-
-  if (editor.readOnly) {
-    return READ_ONLY_ACTION_RESULT;
-  }
-
-  const result = discardActiveSession(rt);
-
-  if (result.status === 'refused') return result;
-
-  rootStore(rt).set({
-    changeId: null,
-    draftNodes: [],
-    error: null,
-    status: 'idle',
-  });
-
-  return result;
-};
-
-/** Locates a comment target range inside the active AI session's captured selection on `editor`. */
-export const aiFindCommentRange = (
-  editor: Editor,
-  match: AIDraftCommentMatch
-): Span | null =>
-  getAIPluginRuntime(editor).session?.findCommentRange(match) ?? null;
-
-/** Finalizes the active AI stream and lands a reviewable draft or suggestion on `editor`. */
-export const aiFinish = (
-  editor: Editor,
-  sessionId?: number
-): AIDraftActionResult => {
-  if (editor.readOnly) return READ_ONLY_ACTION_RESULT;
-  const rt = getAIPluginRuntime(editor);
-  const session = activeStream(rt, sessionId);
-  if (!session) return EMPTY_ACTION_RESULT;
-  const result = session.finish();
-  syncAfterFinalize(rt, result);
-  return result;
-};
-
-/** Closes the inline AI menu and discards unaccepted output when permitted on `editor`. */
-export const aiHide = (editor: Editor): AIDraftActionResult =>
-  closeDraft(editor, false);
-
-/** Appends a Markdown delta to the active streaming AI draft session on `editor`. */
-export const aiPush = (
-  editor: Editor,
-  markdownDelta: string,
-  sessionId?: number
-): AIDraftSnapshot | null =>
-  editor.readOnly
-    ? null
-    : (activeStream(getAIPluginRuntime(editor), sessionId)?.push(
-        markdownDelta
-      ) ?? null);
-
-/** Applies one framed table cell replacement against the active AI session allowlist on `editor`. */
-export const aiPushTableCell = (
-  editor: Editor,
-  record: AIDraftTableCellRecord,
-  sessionId?: number
-): AIDraftActionResult =>
-  editor.readOnly
-    ? READ_ONLY_ACTION_RESULT
-    : (activeStream(getAIPluginRuntime(editor), sessionId)?.pushTableCell(
-        record
-      ) ?? EMPTY_ACTION_RESULT);
-
-/** Rejects the active pending AI suggestion and closes the menu on `editor`. */
-export const aiReject = (editor: Editor): AIDraftActionResult =>
-  reviewDraft(editor, (session) => session.reject());
-
-/** Disposes the active AI session, discards unaccepted output, and resets UI state on `editor`. */
-export const aiReset = (editor: Editor): AIDraftActionResult =>
-  closeDraft(editor, true);
-
-/** Replaces the accumulated Markdown in the active streaming AI draft session on `editor`. */
-export const aiSet = (
-  editor: Editor,
-  accumulatedMarkdown: string,
-  sessionId?: number
-): AIDraftSnapshot | null =>
-  editor.readOnly
-    ? null
-    : (activeStream(getAIPluginRuntime(editor), sessionId)?.set(
-        accumulatedMarkdown
-      ) ?? null);
-
-/** Records or clears an inline AI error message on `editor`. */
-export const aiSetError = (editor: Editor, message: string | null): void => {
-  const rt = getAIPluginRuntime(editor);
-
-  const current = rootStore(rt).get();
-  const hasRetainedOutput =
-    current.changeId !== null || current.draftNodes.length > 0;
-  const nextStatus: AIPluginStatus =
-    current.status === 'streaming'
-      ? hasRetainedOutput
-        ? 'reviewing'
-        : 'idle'
-      : current.status;
-
-  rt.erroredSessionId =
-    message !== null && rt.activeSessionId > 0 ? rt.activeSessionId : null;
-
-  rootStore(rt).set({
-    error: message,
-    status: nextStatus,
-  });
-};
-
-/** Opens the inline AI menu when the invoking editor view is writable on `editor`. */
-export const aiShow = (
-  editor: Editor,
-  options?: Readonly<{
-    anchorKey?: NodeKey | null;
-    mode?: AIDraftMode | null;
-  }>
-): boolean => {
-  const rt = getAIPluginRuntime(editor);
-
-  if (editor.readOnly) return false;
-
-  const anchorKey =
-    options?.anchorKey ??
-    (rt.session
-      ? rt.session.getSnapshot().anchorKey
-      : (resolveAnchorKey(editor) ??
-        (editor !== rt.owner ? resolveAnchorKey(rt.owner) : null)));
-
-  rootStore(rt).set({
-    anchorKey,
-    ...(options?.mode !== undefined ? { mode: options.mode } : {}),
-    error: null,
-    open: true,
-  });
-
-  return true;
-};
-
-/** Starts a fresh streaming AI draft session on `editor`. */
-export const aiStart = (
-  editor: Editor,
-  options: AIPluginStartOptions
-): AIPluginStartResult => {
-  const rt = getAIPluginRuntime(editor);
-
-  if (editor.readOnly) {
-    return READ_ONLY_START_RESULT;
-  }
-
-  const previousShowChanges = options.preserveShowChanges
-    ? rootStore(rt).get('showChanges')
-    : false;
-  const nextTurnCount = options.preserveShowChanges
-    ? rootStore(rt).get('turnCount') + 1
-    : 1;
-
-  const discardResult = discardActiveSession(rt);
-
-  if (discardResult.status === 'refused') {
-    return Object.freeze({
-      refusal: discardResult.refusal,
-      status: 'refused',
-    });
-  }
-
-  const nextSession = createAIDraftSession(editor, {
-    ...options,
-    authorId: options.authorId ?? rootStore(rt).get('authorId'),
-  });
-  const initialSnapshot = nextSession.getSnapshot();
-
-  rt.nextSessionId += 1;
-  rt.activeSessionId = rt.nextSessionId;
-  rt.erroredSessionId = null;
-  rt.session = nextSession;
-  rt.sessionEditor = editor;
-  rt.unsubscribeSession = nextSession.subscribe((snapshot) =>
-    syncFromSnapshot(rt, snapshot)
-  );
-  rootStore(rt).set({
-    anchorKey: initialSnapshot.anchorKey,
-    changeId: initialSnapshot.changeId,
-    draftNodes: initialSnapshot.draftNodes,
-    error: null,
-    mode: options.mode,
-    showChanges: previousShowChanges,
-    sourceText: initialSnapshot.sourceText,
-    status: 'streaming',
-    turnCount: nextTurnCount,
-  });
-
-  return Object.freeze({
-    sessionId: rt.activeSessionId,
-    snapshot: initialSnapshot,
-    status: 'started',
-  });
-};
-
-/** Stops an in-flight AI stream and retains any completed draft or suggestion on `editor`. */
-export const aiStop = (
-  editor: Editor,
-  sessionId?: number
-): AIDraftActionResult => {
-  const rt = getAIPluginRuntime(editor);
-  const session = activeStream(rt, sessionId);
-  if (!session) return EMPTY_ACTION_RESULT;
-  if (editor.readOnly && rt.sessionEditor !== editor) {
-    return READ_ONLY_ACTION_RESULT;
-  }
-  const result = editor.readOnly ? READ_ONLY_ACTION_RESULT : session.stop();
-  syncAfterFinalize(rt, result);
-  return result;
-};
-
-/** Commits the active detached AI draft as an authored suggestion and closes the menu on `editor`. */
-export const aiSuggest = (
-  editor: Editor,
-  options?: Readonly<{ mode?: 'insert-below' | 'replace' }>
-): AIDraftActionResult =>
-  reviewDraft(editor, (session) => session.suggest(options));
-
-/** Toggles inline AI preview between clean result and inline redline diff on `editor`. */
-export const aiToggleShowChanges = (editor: Editor): boolean => {
-  const rt = getAIPluginRuntime(editor);
-
-  const next = !rootStore(rt).get('showChanges');
-
-  rootStore(rt).set({ showChanges: next });
-
-  return next;
-};
-
+/** Opens the menu at the selection, or at a block. A view that only reads has none. */
+export function aiOpen(editor: Editor, at?: NodeKey): void {
+  if (editor.readOnly) return;
+  storeOf(editor).set(({ anchorKey, status }) => ({
+    anchorKey: at ?? (status === 'idle' ? selectedKey(editor) : anchorKey),
+    isOpen: true,
+    refusal: null,
+  }));
+}
+/** Closes the menu and drops what was not accepted. */
+export function aiClose(editor: Editor): void {
+  // A suggestion that cannot be rejected here stays one, for whoever reviews the document.
+  drop(editor);
+  forget(editor);
+  storeOf(editor).set(CLOSED);
+}
 /**
- * React plugin holding the inline AI menu and streaming draft session store.
- * Manages draft parsing, detached previews, minimal-diff suggestions, and
- * comment range resolution.
+ * Starts an answer. The one before it is dropped, so this is "try again" too. With `suggest` the answer becomes a
+ * suggestion when it is finished, and is reviewed in the document.
  */
-export const AIPlugin = definePlugin({
-  build: () => [
-    provide(pluginStoreFacet, { initialState, key: 'ai' }),
-    provide(lifecycleFacet, {
-      key: 'ai',
-      mount: ({ editor }) => {
-        const rt = getAIPluginRuntime(editor);
-        if (editor !== rt.owner) return undefined;
-        const state = getPluginStore(editor, 'ai') as unknown as AIStore;
-        if (rt.rootStore && rt.rootStore !== state) {
-          state.set(rt.rootStore.get());
-        }
-        rt.rootStore = state;
-        return () => disposeSession(rt);
-      },
-    }),
-  ],
-  key: 'ai',
+export function aiStart(
+  editor: Editor,
+  { delivery, place, target }: Landing & Readonly<{ target: AITarget }>
+): AIDone {
+  const store = storeOf(editor);
+  const dropped = editor.readOnly
+    ? refuse('denied', 'The document is read-only.')
+    : drop(editor);
+  if (!dropped.ok) {
+    store.set({ refusal: dropped });
+    return dropped;
+  }
+  const draft =
+    delivery === 'suggest' && !facet(editor, suggestionFacet).length
+      ? refuse('denied', 'This document takes no suggestions.')
+      : createEditorAI(editor, optionsOf(editor)).draft(target);
+  if (!draft.ok) {
+    store.set({ ...IDLE, refusal: draft });
+    return draft;
+  }
+  sessions.set(editor, {
+    answer: '',
+    delivery,
+    draft,
+    place,
+    stop: draft.subscribe(() => store.set({ nodes: draft.snapshot().nodes })),
+    target,
+  });
+  store.set(({ anchorKey }) => ({
+    ...IDLE,
+    anchorKey: anchorKey ?? selectedKey(editor),
+    status: 'streaming',
+  }));
+  return DONE;
+}
+/** Shows the answer so far. */
+export function aiSet(editor: Editor, answer: AIAnswer): void {
+  const session = sessions.get(editor);
+  if (!session || storeOf(editor).get('status') !== 'streaming') return;
+  session.answer = answer;
+  session.draft.set(answer);
+}
+/** The answer is complete, or a person stopped it. */
+export function aiFinish(editor: Editor): AIDone {
+  const store = storeOf(editor);
+  const session = sessions.get(editor);
+  if (!session || store.get('status') !== 'streaming') {
+    return refuse('not_found', 'There is no answer.');
+  }
+  session.draft.set(session.answer, true);
+  if (!store.get('nodes').length) {
+    const refusal = refuse('unchanged', 'The answer is empty.');
+    forget(editor);
+    store.set({ ...IDLE, refusal });
+    return refusal;
+  }
+  if (session.delivery !== 'suggest') {
+    store.set({ status: 'review' });
+    return DONE;
+  }
+  const landed = session.draft.finish(landingOf(session));
+  // A refused answer stays, so that the person can copy it.
+  store.set(
+    landed.ok
+      ? { ...IDLE, changeId: landed.changeId, status: 'review' }
+      : { refusal: landed, status: 'review' }
+  );
+  return landed.ok ? DONE : landed;
+}
+const landingOf = ({ delivery, place }: Landing): Landing => ({
+  ...(delivery && { delivery }),
+  ...(place && { place }),
 });
+/** Lands the answer, or accepts the suggestion that it became, and closes the menu. */
+export function aiAccept(
+  editor: Editor,
+  options?: AIFinishOptions
+): AIRefusal | AIWritten {
+  const store = storeOf(editor);
+  const session = sessions.get(editor);
+  if (!session) return refuse('not_found', 'There is no answer.');
+  const changeId = store.get('changeId');
+  const result =
+    changeId === null
+      ? session.draft.finish({ ...landingOf(session), ...options })
+      : decide(editor, changeId, 'accept');
+  if (result.ok) {
+    forget(editor);
+    store.set(CLOSED);
+  } else store.set({ refusal: result });
+  return result;
+}
+/** Drops the answer, or rejects the suggestion that it became. The menu stays open. */
+export function aiReject(editor: Editor): AIDone {
+  const dropped = drop(editor);
+  storeOf(editor).set(dropped.ok ? IDLE : { refusal: dropped });
+  return dropped;
+}
+
+/** The state behind an inline AI menu. The lens, the author and the access of its answers are given here once. */
+export const AIPlugin =
+  /*#__PURE__*/
+  definePlugin({
+    key: 'ai',
+    options: {} as EditorAIOptions,
+    build: ({ options }) => [
+      provide(optionsFacet, options),
+      provide(pluginStoreFacet, { initialState: CLOSED, key: 'ai' }),
+      provide(lifecycleFacet, {
+        key: 'ai',
+        mount:
+          ({ editor }) =>
+          () => {
+            forget(editor);
+            storeOf(editor).set(CLOSED);
+          },
+      }),
+    ],
+  });

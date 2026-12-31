@@ -30,7 +30,7 @@ Copilot 幽灵文本运行在会话级推测通道（`SpeculativeLane`）上，�
 
 ### 安装
 
-添加 Copilot 最快的方式是使用 `CopilotKit`，它包含预配置的 `CopilotPlugin`、`aiVisibilityFilter` 可见性过滤、Markdown 依赖以及 [Plate UI](/docs/installation/plate-ui) 的 `GhostText` 组件。
+添加 Copilot 最快的方式是使用 `CopilotKit`，它包含预配置的 `CopilotPlugin`、`aiVisibilityLens` 可见性隔离以及 [Plate UI](/docs/installation/plate-ui) 的 `GhostText` 组件。
 
 <ComponentSource name="copilot" />
 
@@ -82,20 +82,20 @@ npm install platejs entities
 
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin } from 'platejs/markdown';
 import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...其他插件,
-    MarkdownPlugin,
-    CopilotPlugin,
+    CopilotPlugin.configure({
+      completeOptions: { api: '/api/ai/copilot' },
+      lens: 'allow-all',
+    }),
   ],
 });
 ```
 
-- `MarkdownPlugin`：序列化 FIM 提示词上下文并解析流式行内 Markdown 补全。
-- `CopilotPlugin`：管理行内幽灵文本状态、流式解析、逐词接受、前瞻匹配与请求取消。
+- `CopilotPlugin`：管理行内幽灵文本状态、流式行内 Markdown 解析、逐词接受、前瞻匹配与请求取消。
 
 `Tab` 优先接受可见补全；没有补全时，`Tab` 保留缩进或表格导航等编辑器行为。
 
@@ -103,43 +103,33 @@ const editor = createEditor({
 
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin } from 'platejs/markdown';
-import { aiVisibilityFilter } from '@/components/editor/ai-config';
+import { aiVisibilityLens } from '@/components/editor/ai-models';
 import { GhostText } from '@/components/editor/copilot';
 
 const plugins = [
   // ...其他插件,
-  MarkdownPlugin,
   CopilotPlugin.configure({
-    initialState: {
-      completeOptions: {
-        api: '/api/ai/copilot',
-      },
-      debounceDelay: 500,
-      filter: aiVisibilityFilter,
-      renderGhostText: GhostText,
+    completeOptions: {
+      api: '/api/ai/copilot',
     },
-    shortcuts: {
-      accept: { keys: 'tab' },
-      acceptNextWord: { keys: 'mod+right' },
-      reject: { keys: 'escape' },
-      triggerSuggestion: { keys: 'ctrl+space' },
-    },
+    debounceDelay: 500,
+    lens: aiVisibilityLens,
+    renderGhostText: GhostText,
   }),
 ];
 ```
 
-- `completeOptions`：配置补全传输。
-  - `api`：必需的 AI 补全路由端点。
+- `completeOptions`：配置补全传输，支持 HTTP 端点（`api`）或进程内回调（`complete`）。
+  - `api`：AI 补全路由端点，与 `complete` 互斥。
   - `body`：静态附加 JSON 字段，或每次请求时动态求值的 `() => Record<string, unknown>` 回调（例如读取 `getAIConfig()`）。
+  - `complete`：直接的进程内补全回调，适合本地或浏览器模型，与 `api` 互斥。
   - `onError`：处理当前请求失败。
   - `onFinish`：补全流结束后调用。空的 HTTP 200 流会安静结束，不产生补全也不报错。
 - `debounceDelay`：停止输入后自动触发补全的防抖延迟（毫秒）。
-- `filter`：应用于默认 FIM `getPrompt` 所有块的可见性过滤器（`EditorVisibilityFilter`）。
+- `lens`：必需的可见性镜头（`AIVisibilityLens`），应用于默认 FIM `getPrompt` 读取的所有块。
 - `renderGhostText`：用于在光标后行内渲染 `suggestionNodes` 的 React 组件。
-- `shortcuts`：接受、拒绝与触发补全的快捷键配置。
 
-完整 `accept`、`reject`、`stop`、光标移动、失焦、只读切换以及视图卸载都会中止进行中的请求。调用 `acceptNextWord` 会接受下一个已确认的单词或原子行内元素，同时保持进行中的流继续接收剩余内容。代码块、锁定块、IME 组合输入期间，以及安装了 `AIPlugin` 且菜单打开或状态为 `'streaming'` / `'reviewing'` 时，都会抑制触发。
+完整 `accept`、`reject`、`stop`、光标移动、失焦、只读切换以及视图卸载都会中止进行中的请求。调用 `acceptNextWord` 会接受下一个已确认的单词或原子行内元素，同时保持进行中的流继续接收剩余内容。代码块、锁定块、IME 组合输入期间，以及安装了 `AIPlugin` 且 `isOpen === true` 或状态为 `'streaming'` / `'review'` 时，都会抑制触发。
 
 ### 添加 API 路由
 
@@ -155,11 +145,10 @@ const plugins = [
 
 ```tsx
 CopilotPlugin.configure({
-  initialState: {
-    completeOptions: {
-      api: '/api/ai/copilot',
-      body: {
-        system: `您是一个行内 AI 写作助手，负责预测并流式输出光标处的下一段续写内容。
+  completeOptions: {
+    api: '/api/ai/copilot',
+    body: {
+      system: `您是一个行内 AI 写作助手，负责预测并流式输出光标处的下一段续写内容。
 
 提示词会将光标前的上下文包裹在 <prefix>...</prefix> 中，并将可选的后续上下文包裹在 <suffix>...</suffix> 中。
 
@@ -169,9 +158,9 @@ CopilotPlugin.configure({
 - 不要重复 <prefix> 或 <suffix>，也不要输出 <prefix> 或 <suffix> 标签。
 - 关键：保持在同一块的单行内。切勿输出换行或块级语法（>, #, -, 1., \`\`\`）。
 - 如果没有上下文或无法合理续写，直接返回空响应，无需解释。`,
-      },
     },
   },
+  lens: 'allow-all',
 });
 ```
 
@@ -182,29 +171,29 @@ CopilotPlugin.configure({
 ```tsx
 import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
+import { serializeMarkdown } from 'platejs/markdown';
 import { type Editor, hasPlugin, blockOf } from 'platejs';
 
 CopilotPlugin.configure({
-  initialState: {
-    getPrompt: ({ editor }: { editor: Editor }) => {
-      const contextEntry = blockOf(editor);
+  completeOptions: { api: '/api/ai/copilot' },
+  getPrompt: ({ editor }: { editor: Editor }) => {
+    const contextEntry = blockOf(editor);
 
-      if (!contextEntry) return '';
+    if (!contextEntry) return '';
 
-      const result = serializeMarkdown(editor, {
-        document: { children: [contextEntry.node] },
-        lossPolicy: 'allow',
-        ...(hasPlugin(editor, AuthoredPlugin)
-          ? { projection: 'proposed' as const }
-          : {}),
-      });
+    const result = serializeMarkdown(editor, {
+      document: { children: [contextEntry.node] },
+      lossPolicy: 'allow',
+      ...(hasPlugin(editor, AuthoredPlugin)
+        ? { projection: 'proposed' as const }
+        : {}),
+    });
 
-      if (!result.ok) return '';
+    if (!result.ok) return '';
 
-      return `<prefix>\n${result.data.replace(/\n+$/, '')}\n</prefix>`;
-    },
+    return `<prefix>\n${result.data.replace(/\n+$/, '')}\n</prefix>`;
   },
+  lens: 'allow-all',
 });
 ```
 
@@ -320,16 +309,15 @@ export async function POST(req: NextRequest) {
 
 ```tsx
 CopilotPlugin.configure({
-  initialState: {
-    completeOptions: {
-      api: '/api/ai/copilot',
-      body: {
-        model: 'claude-haiku-4-5',
-        provider: 'anthropic',
-        system: '您的系统提示词...',
-      },
+  completeOptions: {
+    api: '/api/ai/copilot',
+    body: {
+      model: 'claude-haiku-4-5',
+      provider: 'anthropic',
+      system: '您的系统提示词...',
     },
   },
+  lens: 'allow-all',
 });
 ```
 
@@ -342,32 +330,34 @@ CopilotPlugin.configure({
 ```tsx
 import {
   ParagraphPlugin,
+  type Editor,
   blockOf,
   isCollapsed,
-  textOf,
   pluginElementType,
+  rangeOf,
+  selectionOf,
+  textOf,
 } from 'platejs';
+import { CopilotPlugin } from 'platejs/ai/react';
 
 CopilotPlugin.configure({
-  initialState: {
-    triggerQuery: ({ editor }) => {
-      const block = blockOf(editor);
-      if (!block || block[0].type !== pluginElementType(editor, ParagraphPlugin)) return false;
+  autoTriggerQuery: ({ editor }: { editor: Editor }) => {
+    const block = blockOf(editor);
 
-      return (
-        Boolean(rangeOf(selectionOf(editor))) &&
-        isCollapsed(rangeOf(selectionOf(editor))!)
-      );
-    },
-    autoTriggerQuery: ({ editor }) => {
-      const block = blockOf(editor);
+    if (!block) return false;
 
-      if (!block) return false;
+    const text = textOf(editor, block.key);
 
-      const text = textOf(editor, block[1]);
+    return /\b(what|how|why|when|where)\s*$/i.test(text);
+  },
+  completeOptions: { api: '/api/ai/copilot' },
+  lens: 'allow-all',
+  triggerQuery: ({ editor }: { editor: Editor }) => {
+    const block = blockOf(editor);
+    const range = rangeOf(selectionOf(editor));
+    if (!block || !range || block.node.type !== pluginElementType(editor, ParagraphPlugin)) return false;
 
-      return /\b(what|how|why|when|where)\s*$/i.test(text);
-    },
+    return isCollapsed(range) && range.focus.pos === block.end;
   },
 });
 ```
@@ -389,7 +379,7 @@ export async function POST(req: NextRequest) {
 ```
 
 - **输入验证**：限制提示词长度并校验请求字段。
-- **可见性过滤**：在 `CopilotPlugin` 上配置 `filter`，确保敏感块不会离开客户端。
+- **可见性过滤**：在 `CopilotPlugin` 上配置 `lens`，确保敏感块不会离开客户端。
 - **速率限制**：在服务端限制每用户的补全请求频率。
 - **API 密钥安全**：切勿将共享密钥暴露在客户端代码或请求体中。
 
@@ -543,9 +533,8 @@ export function DictationStatusBar() {
     防抖自动触发补全的延迟时间（毫秒）。
     - **默认：** `0`
   </APIItem>
-  <APIItem name="filter" type="EditorVisibilityFilter" optional>
-    应用于默认 FIM `getPrompt` 所读取块的可见性过滤器。
-    - **默认：** `'allow-all'`
+  <APIItem name="lens" type="AIVisibilityLens">
+    应用于默认 FIM `getPrompt` 所读取块的必需可见性镜头。无隐藏内容时传入 `'allow-all'`。
   </APIItem>
   <APIItem name="getNextWord" type="(options: { text: string }) => { firstWord: string; remainingText: string }" optional>
     在 `acceptNextWord` 中用于拆分文本叶子的分词函数（支持拉丁文与中日韩字符边界）。

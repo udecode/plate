@@ -79,20 +79,20 @@ Install `ai` and `@ai-sdk/gateway` when copying the server completion route.
 
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin } from 'platejs/markdown';
 import { createEditor } from 'platejs';
 
 const editor = createEditor({
   plugins: [
     // ...otherPlugins,
-    MarkdownPlugin,
-    CopilotPlugin,
+    CopilotPlugin.configure({
+      completeOptions: { api: '/api/ai/copilot' },
+      lens: 'allow-all',
+    }),
   ],
 });
 ```
 
-- `MarkdownPlugin`: Serializes FIM prompt context and parses streaming inline Markdown completions.
-- `CopilotPlugin`: Manages inline ghost-text state, streaming, word-by-word acceptance, type-ahead, and cancellation.
+- `CopilotPlugin`: Manages inline ghost-text state, streaming inline Markdown parsing, word-by-word acceptance, type-ahead, and cancellation.
 
 `Tab` accepts a visible completion before indentation or table navigation. Without a completion, `Tab` keeps its normal editor behavior.
 
@@ -100,28 +100,18 @@ const editor = createEditor({
 
 ```tsx
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin } from 'platejs/markdown';
-import { aiVisibilityLens } from '@/components/editor/ai-config';
+import { aiVisibilityLens } from '@/components/editor/ai-models';
 import { GhostText } from '@/components/editor/copilot';
 
 const plugins = [
   // ...otherPlugins,
-  MarkdownPlugin,
   CopilotPlugin.configure({
-    initialState: {
-      completeOptions: {
-        api: '/api/ai/copilot',
-      },
-      debounceDelay: 500,
-      lens: aiVisibilityLens,
-      renderGhostText: GhostText,
+    completeOptions: {
+      api: '/api/ai/copilot',
     },
-    shortcuts: {
-      accept: { keys: 'tab' },
-      acceptNextWord: { keys: 'mod+right' },
-      reject: { keys: 'escape' },
-      triggerSuggestion: { keys: 'ctrl+space' },
-    },
+    debounceDelay: 500,
+    lens: aiVisibilityLens,
+    renderGhostText: GhostText,
   }),
 ];
 ```
@@ -133,11 +123,10 @@ const plugins = [
   - `onError`: Handles a current request failure.
   - `onFinish`: Runs after a completion finishes. An empty HTTP 200 stream or a `null`/`undefined`/`''` callback return ends cleanly with no completion and no error.
 - `debounceDelay`: Delay in milliseconds for auto-triggering suggestions after typing stops.
-- `lens`: Visibility lens (`AIVisibilityLens`) applied to every block read by the default FIM `getPrompt`.
+- `lens`: Required visibility lens (`AIVisibilityLens`) applied to every block read by the default FIM `getPrompt`.
 - `renderGhostText`: React component that renders `suggestionNodes` inline after the caret.
-- `shortcuts`: Keyboard shortcuts for accepting, rejecting, and triggering completions.
 
-The plugin cancels pending requests on full `accept`, `reject`, `stop`, cursor movement, blur, readonly transitions, and view teardown. Calling `acceptNextWord` accepts the next confirmed word or atomic inline element while keeping an in-flight stream alive for the remainder. Triggers are suppressed inside code blocks, locked blocks, active IME composition, and while `AIPlugin` is installed with its menu open or its status set to `'streaming'` or `'reviewing'`.
+The plugin cancels pending requests on full `accept`, `reject`, `stop`, cursor movement, blur, readonly transitions, and view teardown. Calling `acceptNextWord` accepts the next confirmed word or atomic inline element while keeping an in-flight stream alive for the remainder. Triggers are suppressed inside code blocks, locked blocks, active IME composition, and while `AIPlugin` is installed with `isOpen === true` or `status` set to `'streaming'` or `'review'`.
 
 ### Add API route
 
@@ -153,11 +142,10 @@ The system prompt defines the model's continuation rules. Configure `body.system
 
 ```tsx
 CopilotPlugin.configure({
-  initialState: {
-    completeOptions: {
-      api: '/api/ai/copilot',
-      body: {
-        system: `You are an inline AI writing assistant. Predict and stream the immediate next continuation at the cursor.
+  completeOptions: {
+    api: '/api/ai/copilot',
+    body: {
+      system: `You are an inline AI writing assistant. Predict and stream the immediate next continuation at the cursor.
 
 The prompt wraps text before the cursor in <prefix>...</prefix> and optional following text in <suffix>...</suffix>.
 
@@ -167,9 +155,9 @@ Rules:
 - Do not repeat <prefix> or <suffix>, and never output <prefix> or <suffix> tags.
 - CRITICAL: Stay in the same block on a single line. Never output newlines or block syntax (>, #, -, 1., \`\`\`).
 - If no context is provided or no continuation makes sense, return an empty response without explanation.`,
-      },
     },
   },
+  lens: 'allow-all',
 });
 ```
 
@@ -180,29 +168,29 @@ By default, `getPrompt` builds a bounded Fill-In-the-Middle prompt (`<prefix>...
 ```tsx
 import { AuthoredPlugin } from 'platejs/authored';
 import { CopilotPlugin } from 'platejs/ai/react';
-import { MarkdownPlugin, serializeMarkdown } from 'platejs/markdown';
+import { serializeMarkdown } from 'platejs/markdown';
 import { type Editor, hasPlugin, blockOf } from 'platejs';
 
 CopilotPlugin.configure({
-  initialState: {
-    getPrompt: ({ editor }: { editor: Editor }) => {
-      const contextEntry = blockOf(editor);
+  completeOptions: { api: '/api/ai/copilot' },
+  getPrompt: ({ editor }: { editor: Editor }) => {
+    const contextEntry = blockOf(editor);
 
-      if (!contextEntry) return '';
+    if (!contextEntry) return '';
 
-      const result = serializeMarkdown(editor, {
-        document: { children: [contextEntry.node] },
-        lossPolicy: 'allow',
-        ...(hasPlugin(editor, AuthoredPlugin)
-          ? { projection: 'proposed' as const }
-          : {}),
-      });
+    const result = serializeMarkdown(editor, {
+      document: { children: [contextEntry.node] },
+      lossPolicy: 'allow',
+      ...(hasPlugin(editor, AuthoredPlugin)
+        ? { projection: 'proposed' as const }
+        : {}),
+    });
 
-      if (!result.ok) return '';
+    if (!result.ok) return '';
 
-      return `<prefix>\n${result.data.replace(/\n+$/, '')}\n</prefix>`;
-    },
+    return `<prefix>\n${result.data.replace(/\n+$/, '')}\n</prefix>`;
   },
+  lens: 'allow-all',
 });
 ```
 
@@ -318,16 +306,15 @@ Configure the model in your `CopilotPlugin`:
 
 ```tsx
 CopilotPlugin.configure({
-  initialState: {
-    completeOptions: {
-      api: '/api/ai/copilot',
-      body: {
-        model: 'claude-haiku-4-5',
-        provider: 'anthropic',
-        system: 'Your system prompt here...',
-      },
+  completeOptions: {
+    api: '/api/ai/copilot',
+    body: {
+      model: 'claude-haiku-4-5',
+      provider: 'anthropic',
+      system: 'Your system prompt here...',
     },
   },
+  lens: 'allow-all',
 });
 ```
 
@@ -347,22 +334,21 @@ export function createLocalCopilotPlugin(
   ) => AsyncIterable<string>
 ) {
   return CopilotPlugin.configure({
-    initialState: {
-      completeOptions: {
-        complete: async function* ({
-          prompt,
-          signal,
-        }: {
-          prompt: string;
-          signal: AbortSignal;
-        }) {
-          for await (const delta of streamLocalModel(prompt, { signal })) {
-            if (signal.aborted) return;
-            yield delta;
-          }
-        },
+    completeOptions: {
+      complete: async function* ({
+        prompt,
+        signal,
+      }: {
+        prompt: string;
+        signal: AbortSignal;
+      }) {
+        for await (const delta of streamLocalModel(prompt, { signal })) {
+          if (signal.aborted) return;
+          yield delta;
+        }
       },
     },
+    lens: 'allow-all',
   });
 }
 ```
@@ -384,25 +370,26 @@ import {
   selectionOf,
   textOf,
 } from 'platejs';
+import { CopilotPlugin } from 'platejs/ai/react';
 
 CopilotPlugin.configure({
-  initialState: {
-    triggerQuery: ({ editor }: { editor: Editor }) => {
-      const block = blockOf(editor);
-      const range = rangeOf(selectionOf(editor));
-      if (!block || !range || block.node.type !== pluginElementType(editor, ParagraphPlugin)) return false;
+  autoTriggerQuery: ({ editor }: { editor: Editor }) => {
+    const block = blockOf(editor);
 
-      return isCollapsed(range) && range.focus.pos === block.end;
-    },
-    autoTriggerQuery: ({ editor }: { editor: Editor }) => {
-      const block = blockOf(editor);
+    if (!block) return false;
 
-      if (!block) return false;
+    const text = textOf(editor, block.key);
 
-      const text = textOf(editor, block.key);
+    return /\b(what|how|why|when|where)\s*$/i.test(text);
+  },
+  completeOptions: { api: '/api/ai/copilot' },
+  lens: 'allow-all',
+  triggerQuery: ({ editor }: { editor: Editor }) => {
+    const block = blockOf(editor);
+    const range = rangeOf(selectionOf(editor));
+    if (!block || !range || block.node.type !== pluginElementType(editor, ParagraphPlugin)) return false;
 
-      return /\b(what|how|why|when|where)\s*$/i.test(text);
-    },
+    return isCollapsed(range) && range.focus.pos === block.end;
   },
 });
 ```
@@ -471,10 +458,9 @@ Plugin for streaming inline AI text completions.
 
   Delay in milliseconds before debounced triggers run.
   - **Default:** `0`
-- `lens` (`AIVisibilityLens` *(optional)*):
+- `lens` (`AIVisibilityLens`):
 
-  Visibility lens applied to every block read by the default FIM `getPrompt`.
-  - **Default:** `'allow-all'`
+  Required visibility lens applied to every block read by the default FIM `getPrompt`. Pass `'allow-all'` when nothing in the document is hidden.
 - `getNextWord` (`(options: { text: string }) => { firstWord: string; remainingText: string }` *(optional)*): Word-boundary splitter used for text leaves inside `acceptNextWord` (handles Latin and CJK boundaries).
 - `getPrompt` (`(options: { editor: Editor }) => string` *(optional)*):
 

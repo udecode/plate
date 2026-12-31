@@ -9,7 +9,7 @@ import {
   type MemoryProvenance,
   sha256HexSync,
   type ThreadBranchNode,
-} from 'platejs/ai/memory';
+} from 'platejs/agent/memory';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 

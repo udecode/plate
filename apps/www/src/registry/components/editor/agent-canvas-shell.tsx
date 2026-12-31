@@ -1,22 +1,22 @@
 import { cn } from 'cn';
 import {
+  type BoardCanvasRect,
+  buildDefaultChatTableViews,
+  buildLedgerTableNode,
+  type ChatTableColumnMeta,
+  extractMarkdownReplyBlocks,
+  extractStreamedMarkdownTables,
+  type InkSteerStroke,
+  type MarkdownReplyBlock,
+  renderScreenshotSteerSvg,
+  type StreamedMarkdownTable,
+} from 'platejs/agent/canvas';
+import {
   evaluateBasesQuery,
   evaluateLedgerTable,
   ledgerEvaluationToRecords,
   projectChartView,
 } from 'platejs/database/records';
-import {
-  type BoardCanvasRect,
-  type ChatTableColumnMeta,
-  type InkSteerStroke,
-  type MarkdownReplyBlock,
-  type StreamedMarkdownTable,
-  buildDefaultChatTableViews,
-  buildLedgerTableNode,
-  extractMarkdownReplyBlocks,
-  extractStreamedMarkdownTables,
-  renderScreenshotSteerSvg,
-} from 'platejs/labs/ai/canvas';
 
 import { RecordsChartSvg } from './records-shell';
 

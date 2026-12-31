@@ -5,7 +5,7 @@ import {
   parsePromptMessage,
   promptChipPrefix,
   promptCiteLabel,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';

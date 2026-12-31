@@ -26,7 +26,10 @@
       "path": "./database-records.json"
     },
     {
-      "path": "./engine-kit.json"
+      "path": "./live-block.json"
+    },
+    {
+      "path": "./safety.json"
     }
   ]
 }

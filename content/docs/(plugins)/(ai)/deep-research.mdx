@@ -24,7 +24,7 @@ Deep Research composes five copied primitives over Plate's existing [Citations](
 - `DeepResearchCitationKit` renders clickable IEEE `[1]` pills backed by `<DeepResearchSourcesProvider>` popovers showing `"Snippet verified in fetched source"` or `"Workspace source verified"`, the exact quoted excerpt, clickable source URL, and snapshot hash.
 - `<DeepResearchSummaryStatic>` renders the approved plan, budget ceiling, and verified source ledger in a zero-JS Server Component.
 
-All five import headless plan, egress, and citation helpers from `platejs/ai/research`.
+All five import headless plan, egress, and citation helpers from `platejs/agent/research`.
 
 ## Kit usage
 
@@ -68,14 +68,7 @@ export const runResearchBrief: DeepResearchRunProducer = async ({
 ```tsx title="components/editor/research-brief-editor.tsx" showLineNumbers
 'use client';
 
-import {
-  type OrgDeepResearchManagedPolicy,
-  type ResearchPlan,
-  type ResearchReportDraft,
-  type ResearchSourceRecord,
-  type ResearchStepRecord,
-  buildCitedPlateReportValue,
-} from 'platejs/ai/research';
+import { type OrgDeepResearchManagedPolicy, type ResearchPlan, type ResearchReportDraft, type ResearchSourceRecord, type ResearchStepRecord, buildCitedPlateReportValue } from 'platejs/agent/research';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicNodesKit } from '@/components/editor/basic-nodes';

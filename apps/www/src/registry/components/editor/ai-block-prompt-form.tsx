@@ -3,12 +3,12 @@
 import { cn } from 'cn';
 import { ChevronDownIcon } from 'lucide-react';
 import { chainAt, isElementNode, rangeOf, selectionOf, span } from 'platejs';
-import { listAiBlockHeadingSections } from 'platejs/ai';
 import {
   AI_BLOCK_MAX_PROMPT_CHARS,
   type AiBlockContextScope,
   INLINE_TAB_ITEM_TYPE,
-} from 'platejs/ai/blocks';
+  listAiBlockHeadingSections,
+} from 'platejs/ai';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { useEditor } from 'platejs/react';
 import * as React from 'react';

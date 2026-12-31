@@ -12,7 +12,6 @@ import {
   rangeOf,
   selectionOf,
 } from 'platejs';
-import { getAIOwnerEditor } from 'platejs/ai/react';
 import { getEditableElement, resolveDOMNode } from 'platejs/dom';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import { TablePlugin, tableSelection } from 'platejs/table';
@@ -49,12 +48,11 @@ type AIMenuHostStore = {
 const menuHostStores = new WeakMap<Editor, AIMenuHostStore>();
 
 const getMenuHostStore = (editor: Editor) => {
-  const owner = getAIOwnerEditor(editor);
-  let store = menuHostStores.get(owner);
+  let store = menuHostStores.get(editor);
 
   if (!store) {
     store = { entry: null, listeners: new Set() };
-    menuHostStores.set(owner, store);
+    menuHostStores.set(editor, store);
   }
 
   return store;

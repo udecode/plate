@@ -2,7 +2,7 @@ import {
   classifyPromptPaste,
   type PromptQueueItem,
   type PromptStashAttachment,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import { isComposingKeyEvent } from 'platejs/dom';
 import type * as React from 'react';
 

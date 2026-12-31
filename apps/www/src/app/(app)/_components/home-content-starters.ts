@@ -1,5 +1,5 @@
 import type { NodeJSON } from 'platejs';
-import { formatPromptCite, formatPromptMention } from 'platejs/ai/prompt';
+import { formatPromptCite, formatPromptMention } from 'platejs/agent/prompt';
 
 import type { PromptChatMessage } from '@/registry/blocks/editor-prompt/components/editor/prompt-composer';
 

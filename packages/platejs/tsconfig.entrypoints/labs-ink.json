@@ -22,6 +22,9 @@
   "include": ["../src/ink/**/*"],
   "references": [
     {
+      "path": "./authored.json"
+    },
+    {
       "path": "./core.json"
     },
     {

@@ -13,7 +13,7 @@ import {
   type StarterQuestionnaireSubmission,
   toAskUserToolOutput,
   validateQuestionnaireSubmission,
-} from 'platejs/ai/starter';
+} from 'platejs/agent/starter';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

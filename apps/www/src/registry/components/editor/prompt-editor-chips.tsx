@@ -17,7 +17,7 @@ import {
   promptChipPrefix,
   promptCiteLabel,
   resolvePromptChipKind,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import { CopilotPlugin } from 'platejs/ai/react';
 import { focusEditor } from 'platejs/dom';
 import {

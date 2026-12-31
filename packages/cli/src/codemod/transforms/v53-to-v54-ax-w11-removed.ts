@@ -193,16 +193,16 @@ const V53_TABLE_HEADER_PLUGIN_MESSAGE =
   'TableCellHeaderPlugin was removed in v54; header cells are "tableCell" elements with `header: true` handled by TableCellPlugin.';
 
 const V53_AI_CHAT_PLUGIN_MESSAGE =
-  '"AIChatPlugin" was removed in v54; use AIPlugin, createEditorAgent, or useEditorAgent from platejs/ai and platejs/ai/react (or copied @plate/ai UI).';
+  '"AIChatPlugin" was removed in v54; use createEditorAI from platejs/ai, or AIPlugin, useEditorAI, and useInlineAI from platejs/ai/react (or copied @plate/ai UI).';
 
 const V53_AI_BATCH_MESSAGE =
-  '"withAIBatch" was removed in v54; use editor.update((tx) => ...) or aiStart / aiPush / aiApply from platejs/ai.';
+  '"withAIBatch" was removed in v54; use editor.update((tx) => ...), or aiStart / aiSet / aiFinish from platejs/ai/react.';
 
 const V53_AI_SUGGESTIONS_MESSAGE =
-  'v53 AI suggestion helpers were replaced in v54 by createAIDraftSession / aiApply / aiReject from platejs/ai and AuthoredPlugin from platejs/authored.';
+  'v53 AI suggestion helpers were replaced in v54 by aiAccept / aiReject from platejs/ai/react and AuthoredPlugin from platejs/authored.';
 
 const V53_AI_STREAM_MESSAGE =
-  'v53 AI streaming helpers were replaced in v54 by createAIDraftSession, useEditorAgent, and useWorkspaceAiSession from platejs/ai and platejs/ai/react.';
+  'v53 AI streaming helpers were replaced in v54 by createEditorAI from platejs/ai, useInlineAI from platejs/ai/react, and useWorkspaceAiSession from platejs/agent/react.';
 
 const V53_AI_GET_MARKDOWN_MESSAGE =
   '"getMarkdown" was removed from platejs/ai in v54; use serializeMarkdown from platejs/markdown instead.';

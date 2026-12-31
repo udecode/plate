@@ -167,10 +167,11 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
           toBase: identity,
         };
       }
-      const { blocked: g3Blocked, core: viewCore } = viewWith(
-        baseCore,
-        lens.ids
-      );
+      const {
+        blocked: g3Blocked,
+        core: viewCore,
+        isOutdated,
+      } = viewWith(baseCore, lens.ids);
       const blocked = new Map<string, string>();
       for (const [id, err] of g3Blocked) blocked.set(id, err.code);
       const ranges: Array<readonly [string, Mapping]> = [];
@@ -181,6 +182,7 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
       }
       return {
         blocked,
+        isOutdated,
         doc: rec.wrap(indexed(viewCore)),
         fromBase: (target: Span) =>
           mapPointAcrossCores(indexed(baseCore), indexed(viewCore), target),
@@ -189,6 +191,7 @@ export function ledgerOn(session: DocumentSession): Omit<OpenLedger, 'save'> {
           mapPointAcrossCores(indexed(viewCore), indexed(baseCore), target),
       };
     },
+    isOutdated: (id) => viewWith(rec.core, [id]).isOutdated,
     *proposals(): Iterable<Proposal> {
       const { core } = rec;
       for (const p of core.proposals) yield toContractProposal(core, p);

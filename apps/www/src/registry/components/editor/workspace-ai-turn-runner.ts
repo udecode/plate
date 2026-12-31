@@ -1,23 +1,18 @@
 import { byId, isElementNode, type NodeJSON, nodeOf } from 'platejs';
+import type { AgentMemoryEntry } from 'platejs/agent/memory';
+import type { WorkspaceAiApprovalMode } from 'platejs/agent/policy';
+import { formatPromptTitle } from 'platejs/agent/prompt';
 import {
-  type AIVisibilityLens,
-  createEditorAgent,
-  finalizeAIToolActivities,
-} from 'platejs/ai';
-import type {
-  AgentConnectorManifest,
-  AgentSkillSpec,
-  ToolGovernanceDecision,
-} from 'platejs/ai/automations';
-import type { AgentMemoryEntry } from 'platejs/ai/memory';
-import { formatPromptTitle } from 'platejs/ai/prompt';
-import {
+  type AgentConnectorManifest,
+  type AgentSkillSpec,
   type compileWorkspaceAiContext,
+  finalizeAIToolActivities,
   planScheduledAiTaskRun,
   type ScheduledAiTask,
-  type WorkspaceAiApprovalMode,
+  type ToolGovernanceDecision,
   type WorkspaceContextPage,
-} from 'platejs/ai/workspace';
+} from 'platejs/agent/runs';
+import { type AIVisibilityLens, createEditorAI } from 'platejs/ai';
 import type { Editor } from 'platejs/react';
 
 import {
@@ -49,7 +44,6 @@ import type {
   WorkspaceAiPolicy,
 } from '@/registry/components/editor/workspace-ai-drawer-shell';
 import {
-  type StagedBranchEntry,
   applyOrBlockDrawerEdits,
   parseReplyMarkdownBlocks,
 } from '@/registry/components/editor/workspace-ai-edits';
@@ -151,7 +145,7 @@ export type ExecuteWorkspaceAiTurnInput = Readonly<{
   ) => void;
   policy?: WorkspaceAiPolicy;
   prompt: string;
-  recordProviders: WorkspaceAiDrawerSession['recordProviders'];
+  readRecordRefs: WorkspaceAiDrawerSession['readRecordRefs'];
   respond: WorkspaceAiRespond;
   revokeAttachment: (attachment: WorkspaceAiAttachment) => void;
   scopedMemories: readonly AgentMemoryEntry[];
@@ -159,7 +153,6 @@ export type ExecuteWorkspaceAiTurnInput = Readonly<{
   setAttachedPageIds: (ids: string[]) => void;
   skillIds: readonly string[];
   skills: readonly AgentSkillSpec[];
-  stagedBranches: Map<string, StagedBranchEntry>;
   toolOverrides: Readonly<Record<string, ToolGovernanceDecision>>;
   updateThread: (threadId: string, update: (thread: Thread) => Thread) => void;
   webSearch: boolean;
@@ -202,7 +195,7 @@ export async function executeWorkspaceAiTurn(
     patchAiMessage,
     policy,
     prompt,
-    recordProviders,
+    readRecordRefs,
     respond,
     revokeAttachment,
     scopedMemories,
@@ -210,7 +203,6 @@ export async function executeWorkspaceAiTurn(
     setAttachedPageIds,
     skillIds,
     skills,
-    stagedBranches,
     toolOverrides,
     updateThread,
     webSearch,
@@ -340,24 +332,17 @@ export async function executeWorkspaceAiTurn(
   try {
     const workspaceSnapshot = (() => {
       if (!pageId || !target) return null;
-      const readAgent = createEditorAgent(target, {
+      const ai = createEditorAI(target, {
+        access: 'suggest',
         authorId: access.agentId,
         lens: editLens,
-        ...(recordProviders ? { recordProviders } : {}),
       });
-      const readRes = readAgent.executeSync('editor_read', {});
-      readAgent.dispose();
-      return readRes.ok && readRes.kind === 'read'
-        ? {
-            blocks: readRes.blocks,
-            recordRefs: readRes.recordRefs ?? [],
-            revision: readRes.postRevision,
-          }
-        : {
-            blocks: [],
-            recordRefs: [],
-            revision: readRes.postRevision,
-          };
+      const readRes = ai.read();
+      return {
+        blocks: readRes.ok ? readRes.blocks : [],
+        recordRefs: readRecordRefs ? readRecordRefs(target) : [],
+        revision: undefined,
+      };
     })();
     const context = await compile(
       pageId,
@@ -451,7 +436,6 @@ export async function executeWorkspaceAiTurn(
               editRule,
               edits,
               entityLabel,
-              messageId,
               pageId,
               pageTitle: pageById(pageId)?.title,
               policy,
@@ -460,7 +444,6 @@ export async function executeWorkspaceAiTurn(
                 effectiveApprovalMode: reply.effectiveApprovalMode,
                 reason: reply.reason,
               },
-              stagedBranches,
               target,
             })
           : {

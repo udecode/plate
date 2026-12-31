@@ -50,7 +50,10 @@ import {
   readSurroundings,
   UNLANDED_PARAGRAPH_TYPE,
 } from './rules/codec';
-import { MarkdownSchemaValidationError as EditorSchemaValidationError } from './rules/schema';
+import {
+  MarkdownSchemaValidationError as EditorSchemaValidationError,
+  joinTexts,
+} from './rules/schema';
 import { cleanMarkdownDestinations, readMathSafely } from './safety';
 import type {
   EditorDocumentValue,
@@ -126,6 +129,22 @@ export const normalizeDocumentChildren = (
     isBlock: codec.schema.isBlock,
     paragraphType: getMarkdownParagraphType(codec.registry),
   });
+
+/** Joins text at every depth. A node with nothing to join stays the same object. */
+const withJoinedTexts = <T extends Descendant>(node: T): T => {
+  if (!isElementNode(node)) return node;
+  const children = joinTexts(node.children).map(withJoinedTexts);
+  const isSame =
+    children.length === node.children.length &&
+    children.every((child, i) => child === node.children[i]);
+  return isSame ? node : { ...node, children };
+};
+/** The blocks of a fragment. No schema repair follows, so text is joined here as the repair of a document joins it. */
+export const fragmentChildren = (
+  codec: MarkdownCodec,
+  parts: readonly MarkdownPart[]
+): ElementNode[] =>
+  normalizeDocumentChildren(codec, nodesOf(parts)).map(withJoinedTexts);
 
 const reportUnlanded = (
   d: MarkdownDiagnostics,
@@ -539,9 +558,7 @@ export const readMarkdownSlice = (
       ? null
       : convertMarkdownText(codec, source, limits, lossPolicy, d);
   if (!read || d.failure()) return { parts: [], result: fail(d) };
-  const content = Object.freeze(
-    normalizeDocumentChildren(codec, nodesOf(read.parts))
-  );
+  const content = Object.freeze(fragmentChildren(codec, read.parts));
   return !checkParagraphsLand(codec, content, d) ||
     !checkFragment(codec, content, d)
     ? { parts: [], result: fail(d) }
@@ -573,7 +590,7 @@ export const deliverInlineNodes = (
   parts: readonly MarkdownPart[],
   d: MarkdownDiagnostics
 ): readonly Descendant[] | null => {
-  const blocks = normalizeDocumentChildren(codec, nodesOf(parts));
+  const blocks = fragmentChildren(codec, parts);
   const [block] = blocks;
   if (
     blocks.length === 1 &&
@@ -959,9 +976,7 @@ export const parseMarkdownPlaceholders = (
     }
     const parts = decodeIrRoots(chunk.nodes, { ...session, ...surroundings });
     if (d.failure()) return fail(d);
-    const content = Object.freeze(
-      normalizeDocumentChildren(codec, nodesOf(parts))
-    );
+    const content = Object.freeze(fragmentChildren(codec, parts));
     if (
       !checkParagraphsLand(codec, content, d) ||
       !checkFragment(codec, content, d)

@@ -8,7 +8,6 @@ import {
   elementOf,
   getPluginStore,
   isCollapsed,
-  type NodeKey,
   point,
   rangeOf,
   select,
@@ -74,23 +73,12 @@ function CopilotButton({
   );
 }
 
-const TypedCopilotPlugin = CopilotPlugin as typeof CopilotPlugin & {
-  readonly __store?: {
-    completion: string;
-    debounceDelay: number;
-    error: string | null;
-    isLoading: boolean;
-    suggestionNodeKey: NodeKey | null;
-    suggestionNodes: readonly unknown[];
-  };
-};
-
 function CopilotBar() {
   const editor = useEditor();
-  const completion = usePluginStore(TypedCopilotPlugin, 'completion');
-  const error = usePluginStore(TypedCopilotPlugin, 'error');
-  const isLoading = usePluginStore(TypedCopilotPlugin, 'isLoading');
-  const suggestionNodes = usePluginStore(TypedCopilotPlugin, 'suggestionNodes');
+  const completion = usePluginStore(CopilotPlugin, 'completion');
+  const error = usePluginStore(CopilotPlugin, 'error');
+  const isLoading = usePluginStore(CopilotPlugin, 'isLoading');
+  const suggestionNodes = usePluginStore(CopilotPlugin, 'suggestionNodes');
   const [request, setRequest] = React.useState<'pending' | 'sent' | null>(null);
   const hasSuggestion = suggestionNodes.length > 0;
   const isSuggesting = isLoading || request === 'pending';
@@ -101,7 +89,7 @@ function CopilotBar() {
   React.useEffect(() => {
     if (request !== 'pending') return undefined;
 
-    const store = getPluginStore(editor, TypedCopilotPlugin);
+    const store = getPluginStore(editor, CopilotPlugin);
     const unsubscribe = store.subscribe(() => {
       if (store.get('isLoading')) setRequest('sent');
     });
@@ -118,9 +106,7 @@ function CopilotBar() {
   }, [editor, request]);
 
   const accept = (action: 'accept' | 'acceptNextWord') => {
-    const key = getPluginStore(editor, TypedCopilotPlugin).get(
-      'suggestionNodeKey'
-    );
+    const key = getPluginStore(editor, CopilotPlugin).get('suggestionNodeKey');
 
     // One transaction: a separate selection change would reject the suggestion.
     editor.update((tx) => {

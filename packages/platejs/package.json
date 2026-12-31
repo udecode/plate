@@ -102,55 +102,60 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./agent/artifacts": {
+      "types": "./dist/agent/artifacts/index.d.ts",
+      "import": "./dist/agent/artifacts/index.js",
+      "default": "./dist/agent/artifacts/index.js"
+    },
+    "./agent/canvas": {
+      "types": "./dist/agent/canvas/index.d.ts",
+      "import": "./dist/agent/canvas/index.js",
+      "default": "./dist/agent/canvas/index.js"
+    },
+    "./agent/memory": {
+      "types": "./dist/agent/memory/index.d.ts",
+      "import": "./dist/agent/memory/index.js",
+      "default": "./dist/agent/memory/index.js"
+    },
+    "./agent/policy": {
+      "types": "./dist/agent/policy/index.d.ts",
+      "import": "./dist/agent/policy/index.js",
+      "default": "./dist/agent/policy/index.js"
+    },
+    "./agent/prompt": {
+      "types": "./dist/agent/prompt/index.d.ts",
+      "import": "./dist/agent/prompt/index.js",
+      "default": "./dist/agent/prompt/index.js"
+    },
+    "./agent/react": {
+      "types": "./dist/agent/react/index.d.ts",
+      "import": "./dist/agent/react/index.js",
+      "default": "./dist/agent/react/index.js"
+    },
+    "./agent/research": {
+      "types": "./dist/agent/research/index.d.ts",
+      "import": "./dist/agent/research/index.js",
+      "default": "./dist/agent/research/index.js"
+    },
+    "./agent/runs": {
+      "types": "./dist/agent/runs/index.d.ts",
+      "import": "./dist/agent/runs/index.js",
+      "default": "./dist/agent/runs/index.js"
+    },
+    "./agent/starter": {
+      "types": "./dist/agent/starter/index.d.ts",
+      "import": "./dist/agent/starter/index.js",
+      "default": "./dist/agent/starter/index.js"
+    },
     "./ai": {
       "types": "./dist/ai/index.d.ts",
       "import": "./dist/ai/index.js",
       "default": "./dist/ai/index.js"
     },
-    "./ai/artifacts": {
-      "types": "./dist/ai/artifacts/index.d.ts",
-      "import": "./dist/ai/artifacts/index.js",
-      "default": "./dist/ai/artifacts/index.js"
-    },
-    "./ai/automations": {
-      "types": "./dist/ai/automations/index.d.ts",
-      "import": "./dist/ai/automations/index.js",
-      "default": "./dist/ai/automations/index.js"
-    },
-    "./ai/blocks": {
-      "types": "./dist/ai/blocks/index.d.ts",
-      "import": "./dist/ai/blocks/index.js",
-      "default": "./dist/ai/blocks/index.js"
-    },
-    "./ai/memory": {
-      "types": "./dist/ai/memory/index.d.ts",
-      "import": "./dist/ai/memory/index.js",
-      "default": "./dist/ai/memory/index.js"
-    },
-    "./ai/prompt": {
-      "types": "./dist/ai/prompt/index.d.ts",
-      "import": "./dist/ai/prompt/index.js",
-      "default": "./dist/ai/prompt/index.js"
-    },
     "./ai/react": {
       "types": "./dist/ai/react/index.d.ts",
       "import": "./dist/ai/react/index.js",
       "default": "./dist/ai/react/index.js"
-    },
-    "./ai/research": {
-      "types": "./dist/ai/research/index.d.ts",
-      "import": "./dist/ai/research/index.js",
-      "default": "./dist/ai/research/index.js"
-    },
-    "./ai/starter": {
-      "types": "./dist/ai/starter/index.d.ts",
-      "import": "./dist/ai/starter/index.js",
-      "default": "./dist/ai/starter/index.js"
-    },
-    "./ai/workspace": {
-      "types": "./dist/ai/workspace/index.d.ts",
-      "import": "./dist/ai/workspace/index.js",
-      "default": "./dist/ai/workspace/index.js"
     },
     "./authored": {
       "types": "./dist/authored/index.d.ts",
@@ -246,16 +251,6 @@
       "types": "./dist/html/index.d.ts",
       "import": "./dist/html/index.js",
       "default": "./dist/html/index.js"
-    },
-    "./labs/ai/canvas": {
-      "types": "./dist/labs/ai/canvas/index.d.ts",
-      "import": "./dist/labs/ai/canvas/index.js",
-      "default": "./dist/labs/ai/canvas/index.js"
-    },
-    "./labs/ai/policy": {
-      "types": "./dist/labs/ai/policy/index.d.ts",
-      "import": "./dist/labs/ai/policy/index.js",
-      "default": "./dist/labs/ai/policy/index.js"
     },
     "./labs/approvals": {
       "types": "./dist/labs/approvals/index.d.ts",
@@ -588,16 +583,18 @@
     "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
     "prepack": "node ../../tooling/scripts/build-package-docs.mjs",
     "test": "node ../../tooling/scripts/run-entrypoint-package-task.mjs platejs test",
+    "test:partition:agent": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent",
+    "test:partition:agent-artifacts": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-artifacts",
+    "test:partition:agent-canvas": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-canvas",
+    "test:partition:agent-memory": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-memory",
+    "test:partition:agent-policy": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-policy",
+    "test:partition:agent-prompt": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-prompt",
+    "test:partition:agent-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-react",
+    "test:partition:agent-research": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-research",
+    "test:partition:agent-runs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-runs",
+    "test:partition:agent-starter": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs agent-starter",
     "test:partition:ai": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai",
-    "test:partition:ai-artifacts": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-artifacts",
-    "test:partition:ai-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-automations",
-    "test:partition:ai-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-blocks",
-    "test:partition:ai-memory": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-memory",
-    "test:partition:ai-prompt": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-prompt",
     "test:partition:ai-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-react",
-    "test:partition:ai-research": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-research",
-    "test:partition:ai-starter": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-starter",
-    "test:partition:ai-workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-workspace",
     "test:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored",
     "test:partition:authored-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs authored-react",
     "test:partition:comments": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs comments",
@@ -619,7 +616,7 @@
     "test:partition:footnote": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs footnote",
     "test:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs history",
     "test:partition:html": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs html",
-    "test:partition:labs-ai-policy": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-ai-policy",
+    "test:partition:kernel-engine-view": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs kernel-engine-view",
     "test:partition:labs-approvals": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-approvals",
     "test:partition:labs-board": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-board",
     "test:partition:labs-board-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-board-react",
@@ -632,6 +629,7 @@
     "test:partition:labs-format-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-format-blocks",
     "test:partition:labs-ink": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-ink",
     "test:partition:labs-ink-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-ink-react",
+    "test:partition:labs-lens": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-lens",
     "test:partition:labs-mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-mcp-apps",
     "test:partition:labs-meeting-docs": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-meeting-docs",
     "test:partition:labs-workspace-branch-inbox": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs labs-workspace-branch-inbox",
@@ -650,6 +648,7 @@
     "test:partition:pagination-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs pagination-react",
     "test:partition:react-core": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs react-core",
     "test:partition:root": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs root",
+    "test:partition:safety": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs safety",
     "test:partition:static": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs static",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync",
     "test:partition:sync-cloudflare": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs sync-cloudflare",

@@ -24,16 +24,13 @@
       "path": "./ai.json"
     },
     {
-      "path": "./ai-workspace.json"
-    },
-    {
       "path": "./core.json"
     },
     {
       "path": "./dom.json"
     },
     {
-      "path": "./engine-kit.json"
+      "path": "./markdown-grammar.json"
     },
     {
       "path": "./react.json"

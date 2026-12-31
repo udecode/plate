@@ -17,7 +17,7 @@ import {
   parsePromptMessage,
   type PromptQueueItem,
   type PromptQueueState,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import { usesAppleDOMHotkeys } from 'platejs/dom';
 import * as React from 'react';
 

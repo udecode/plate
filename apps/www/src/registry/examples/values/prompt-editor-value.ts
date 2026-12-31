@@ -5,7 +5,7 @@ import {
   type UIMessageChunk,
   type UserContent,
 } from 'ai';
-import { formatPromptMention } from 'platejs/ai/prompt';
+import { formatPromptMention } from 'platejs/agent/prompt';
 
 export type PromptDemoModelParts = Exclude<UserContent, string>;
 

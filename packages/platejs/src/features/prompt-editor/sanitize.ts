@@ -1,4 +1,4 @@
-import { isPromptChipKind } from '../../ai/prompt';
+import { isPromptChipKind } from '../../agent/prompt';
 import {
   type Editor,
   type ElementNode,

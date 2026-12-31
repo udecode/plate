@@ -1,4 +1,4 @@
-import { extractPromptSlots } from '../../ai/prompt';
+import { extractPromptSlots } from '../../agent/prompt';
 import {
   decorationFacet,
   type DecorationEntry,

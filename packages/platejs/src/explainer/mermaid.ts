@@ -1,9 +1,10 @@
+import { escapeXmlText } from '../safety/untrusted';
 import {
   validateExplainerDiagramSource,
   splitMermaidStatements,
   FORBIDDEN_KEYS,
 } from './source-validation';
-import { escapeXmlText, escapeXmlAttr, svgToSafeDataUrl } from './svg';
+import { escapeXmlAttr, svgToSafeDataUrl } from './svg';
 
 // Deterministic Mermaid Flowchart AST, Status Tinting, Sync SVG Renderer & Board Sync
 

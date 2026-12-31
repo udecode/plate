@@ -1,7 +1,7 @@
 'use client';
 
 import { PlayIcon, ShieldCheckIcon, SlidersHorizontalIcon } from 'lucide-react';
-import { verifyResearchReportCitations } from 'platejs/ai/research';
+import { verifyResearchReportCitations } from 'platejs/agent/research';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';

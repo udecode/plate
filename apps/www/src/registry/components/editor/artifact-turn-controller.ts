@@ -1,13 +1,16 @@
 'use client';
 
 import {
+  byId,
   type DocumentJSON,
+  elementOf,
   getPluginStore,
   hasPlugin,
+  isElementNode,
+  type NodeJSON,
   type Plugin,
   valueOf,
 } from 'platejs';
-import { decideChange, writeProposal } from 'platejs/ai';
 import {
   type ArtifactBlockTarget,
   type ArtifactReviewComment,
@@ -27,14 +30,20 @@ import {
   listTargets,
   resolveArtifactTurnFinalStatus,
   selectArtifactTarget,
+  spansToHunks,
   type WordDiffSpan,
-} from 'platejs/ai/artifacts';
-import type { PromptStashAttachment } from 'platejs/ai/prompt';
-import { formatPromptTitle } from 'platejs/ai/prompt';
+} from 'platejs/agent/artifacts';
+import {
+  formatPromptTitle,
+  type PromptStashAttachment,
+} from 'platejs/agent/prompt';
+import { createEditorAI } from 'platejs/ai';
 import {
   AuthoredPlugin,
+  authoredAccept,
   authoredChange,
   authoredChanges,
+  authoredReject,
   authoredWithdraw,
 } from 'platejs/authored';
 import { createEditor, type Editor } from 'platejs/react';
@@ -339,6 +348,311 @@ const createDetachedEditorSlot = (
     },
     peek: () => instance,
   };
+};
+
+const decideAuthoredChange = (
+  editor: Editor,
+  id: string,
+  action: 'accept' | 'reject'
+): boolean =>
+  (action === 'accept'
+    ? authoredAccept(editor, id)
+    : authoredReject(editor, id)
+  ).status === 'committed';
+
+const spansToText = (spans: readonly WordDiffSpan[]): string =>
+  spans
+    .filter((span) => span.kind !== 'delete')
+    .map((span) => span.text)
+    .join('');
+
+type BlockOffsetInfo = Readonly<{
+  inlineId: number;
+  markSig: string;
+}>;
+
+type PlannedTextEdit = {
+  from: number;
+  text: string;
+  to: number;
+};
+
+const collectBlockOffsetInfo = (
+  children: readonly NodeJSON[],
+  inlineId = 0,
+  nextInline = { value: 0 },
+  out: BlockOffsetInfo[] = []
+): readonly BlockOffsetInfo[] => {
+  for (const child of children) {
+    if (isElementNode(child)) {
+      nextInline.value += 1;
+      collectBlockOffsetInfo(child.children, nextInline.value, nextInline, out);
+    } else {
+      const markSig = Object.entries(child)
+        .filter(([key, value]) => key !== 'text' && value !== undefined)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+        .join('&');
+      let remaining = child.text.length;
+      while (remaining > 0) {
+        out.push({ inlineId, markSig });
+        remaining -= 1;
+      }
+    }
+  }
+  return out;
+};
+
+const anchorScore = (
+  before: string,
+  info: readonly BlockOffsetInfo[],
+  index: number
+): number => {
+  const meta = info[index];
+  return (
+    (meta && meta.inlineId > 0 ? 4 : 0) +
+    (meta && meta.markSig.length > 0 ? 2 : 0) +
+    (/\s/.test(before[index] ?? '') ? 0 : 1)
+  );
+};
+
+const crossesStyleBoundary = (
+  info: readonly BlockOffsetInfo[],
+  start: number,
+  end: number
+): boolean => {
+  const first = info[start];
+  if (!first) return false;
+  for (let i = start + 1; i < end; i += 1) {
+    const curr = info[i];
+    if (
+      !curr ||
+      curr.inlineId !== first.inlineId ||
+      curr.markSig !== first.markSig
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const trimCommonEdges = (
+  hunk: Readonly<{
+    deleteText: string;
+    end: number;
+    insertText: string;
+    start: number;
+  }>
+) => {
+  let prefix = 0;
+  const maxPrefix = Math.min(hunk.deleteText.length, hunk.insertText.length);
+  while (
+    prefix < maxPrefix &&
+    hunk.deleteText[prefix] === hunk.insertText[prefix]
+  ) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  const maxSuffix = Math.min(
+    hunk.deleteText.length - prefix,
+    hunk.insertText.length - prefix
+  );
+  while (
+    suffix < maxSuffix &&
+    hunk.deleteText[hunk.deleteText.length - 1 - suffix] ===
+      hunk.insertText[hunk.insertText.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return {
+    deleteText: hunk.deleteText.slice(prefix, hunk.deleteText.length - suffix),
+    end: hunk.end - suffix,
+    insertText: hunk.insertText.slice(prefix, hunk.insertText.length - suffix),
+    start: hunk.start + prefix,
+  };
+};
+
+const occurrenceOf = (
+  whole: string,
+  find: string,
+  targetOffset: number
+): number | undefined => {
+  let count = 0;
+  let total = 0;
+  let at = whole.indexOf(find);
+  while (at !== -1) {
+    total += 1;
+    if (at === targetOffset) count = total;
+    at = whole.indexOf(find, at + 1);
+  }
+  return total > 1 ? count : undefined;
+};
+
+const buildTextEdits = (
+  before: string,
+  spans: readonly WordDiffSpan[],
+  offsetInfo: readonly BlockOffsetInfo[]
+): readonly PlannedTextEdit[] => {
+  const hunks = spansToHunks(spans)
+    .map((hunk) =>
+      hunk.start < hunk.end &&
+      crossesStyleBoundary(offsetInfo, hunk.start, hunk.end)
+        ? trimCommonEdges(hunk)
+        : hunk
+    )
+    .filter((hunk) => hunk.deleteText !== hunk.insertText);
+  if (hunks.length === 0) return [];
+
+  // Multi-line replacements trigger Markdown block-splitting in `ai.edit` only
+  // when sent as a single `mode: 'text'` edit on the block.
+  const first = hunks[0];
+  const last = hunks.at(-1);
+  if (
+    hunks.length > 1 &&
+    first &&
+    last &&
+    hunks.some((hunk) => hunk.insertText.includes('\n')) &&
+    !crossesStyleBoundary(offsetInfo, first.start, last.end)
+  ) {
+    let from = first.start;
+    let to = last.end;
+    let text = '';
+    let cursor = from;
+    for (const hunk of hunks) {
+      text += before.slice(cursor, hunk.start) + hunk.insertText;
+      cursor = hunk.end;
+    }
+    if (from === to) {
+      if (from > 0) {
+        from -= 1;
+        text = `${before[from]}${text}`;
+      } else if (to < before.length) {
+        text = `${text}${before[to]}`;
+        to += 1;
+      }
+    }
+    return [{ from, text, to }];
+  }
+
+  const planned: PlannedTextEdit[] = [];
+  for (const [i, hunk] of hunks.entries()) {
+    if (hunk.start < hunk.end) {
+      planned.push({ from: hunk.start, text: hunk.insertText, to: hunk.end });
+      continue;
+    }
+
+    const prev = planned.at(-1);
+    const minOffset = prev?.to ?? 0;
+    const maxOffset = hunks[i + 1]?.start ?? before.length;
+    const canLeft = hunk.start > minOffset;
+    const canRight = hunk.start < maxOffset;
+
+    if (
+      canLeft &&
+      (!canRight ||
+        anchorScore(before, offsetInfo, hunk.start - 1) <=
+          anchorScore(before, offsetInfo, hunk.start))
+    ) {
+      const from = hunk.start - 1;
+      planned.push({
+        from,
+        text: `${before[from]}${hunk.insertText}`,
+        to: hunk.start,
+      });
+    } else if (canRight) {
+      planned.push({
+        from: hunk.start,
+        text: `${hunk.insertText}${before[hunk.start]}`,
+        to: hunk.start + 1,
+      });
+    } else if (prev) {
+      prev.text += before.slice(prev.to, hunk.start) + hunk.insertText;
+      prev.to = hunk.start;
+    }
+  }
+  return planned;
+};
+
+const proposeBlockRewrite = (
+  editor: Editor,
+  options: Readonly<{
+    agentId: string;
+    before: string;
+    blockId: string;
+    previousChangeId: string | null;
+    reason: string;
+    spans: readonly WordDiffSpan[];
+  }>
+): Readonly<{ changeId: string | null; ok: boolean }> => {
+  if (
+    options.previousChangeId &&
+    authoredChange(editor, options.previousChangeId)?.state === 'pending'
+  ) {
+    authoredWithdraw(editor, options.previousChangeId);
+  }
+  if (options.before.length === 0) {
+    const nextText = spansToText(options.spans);
+    if (nextText.length === 0) return { changeId: null, ok: true };
+    const ai = createEditorAI(editor, {
+      access: 'suggest',
+      authorId: options.agentId,
+      lens: 'allow-all',
+    });
+    const read = ai.read({ ids: [options.blockId] });
+    const block = read.ok ? read.blocks[0] : undefined;
+    if (!block) return { changeId: null, ok: false };
+    const result = ai.edit(
+      [
+        {
+          blockId: block.id,
+          markdown: nextText,
+          mode: 'replace',
+          revision: block.revision,
+        },
+      ],
+      { delivery: 'suggest', reason: options.reason }
+    );
+    return result.ok
+      ? { changeId: result.changeId, ok: true }
+      : { changeId: null, ok: false };
+  }
+
+  const blockKey = byId(editor, options.blockId);
+  const blockNode = blockKey ? elementOf(editor, blockKey)?.node : undefined;
+  const offsetInfo = blockNode
+    ? collectBlockOffsetInfo(blockNode.children)
+    : [];
+  const planned = buildTextEdits(options.before, options.spans, offsetInfo);
+  if (planned.length === 0) return { changeId: null, ok: true };
+
+  const ai = createEditorAI(editor, {
+    access: 'suggest',
+    authorId: options.agentId,
+    lens: 'allow-all',
+  });
+  const read = ai.read({ ids: [options.blockId] });
+  const block = read.ok ? read.blocks[0] : undefined;
+  if (!block) return { changeId: null, ok: false };
+
+  const edits = planned.map(({ from, text, to }) => {
+    const find = options.before.slice(from, to);
+    const nth = occurrenceOf(options.before, find, from);
+    return {
+      blockId: block.id,
+      find,
+      mode: 'text' as const,
+      ...(nth !== undefined ? { nth } : {}),
+      revision: block.revision,
+      text,
+    };
+  });
+  const result = ai.edit(edits, {
+    delivery: 'suggest',
+    reason: options.reason,
+  });
+  return result.ok
+    ? { changeId: result.changeId, ok: true }
+    : { changeId: null, ok: false };
 };
 
 const isInitialSyncPending = (editor: Editor): boolean => {
@@ -698,6 +1012,7 @@ export function useArtifactTurnController({
           }
         };
 
+    let activeChangeId: string | null = null;
     const apply = (
       spans: readonly WordDiffSpan[],
       words: number,
@@ -712,15 +1027,24 @@ export function useArtifactTurnController({
         stopTurn('edited');
         return false;
       }
-      const wrote = writeProposal(targetEditor, {
+      const previousChangeId = activeChangeId;
+      const proposal = proposeBlockRewrite(targetEditor, {
         agentId,
+        before,
         blockId: target.id,
-        changeId,
+        previousChangeId,
         reason,
         spans,
       });
-      if (!wrote) return true;
-      if (hasChange) editedDocument = true;
+      if (!proposal.ok) {
+        if (previousChangeId) {
+          activeChangeId = null;
+          fingerprint = canonicalizeWorkspaceJson(valueOf(targetEditor));
+        }
+        return true;
+      }
+      activeChangeId = proposal.changeId;
+      if (hasChange && proposal.changeId) editedDocument = true;
       const updated = valueOf(targetEditor);
       fingerprint = canonicalizeWorkspaceJson(updated);
       if (detachedSlot.peek()) {
@@ -728,7 +1052,13 @@ export function useArtifactTurnController({
           markDirty: true,
         });
       }
-      store.patchTurn(messageId, { totalWords, words });
+      if (proposal.changeId) {
+        store.patchTurn(messageId, {
+          changeId: proposal.changeId,
+          totalWords,
+          words,
+        });
+      }
       return true;
     };
 
@@ -784,13 +1114,8 @@ export function useArtifactTurnController({
     };
 
     if (stopped === 'failed') {
-      if (editedDocument) {
-        writeProposal(getOrCreateTargetEditor(), {
-          agentId,
-          blockId: target.id,
-          changeId,
-          spans: [],
-        });
+      if (editedDocument && activeChangeId) {
+        authoredWithdraw(getOrCreateTargetEditor(), activeChangeId);
       }
       finalizeDetached();
       store.patchTurn(
@@ -828,7 +1153,9 @@ export function useArtifactTurnController({
       return;
     }
 
-    let activeChangeIds: readonly string[] = [changeId];
+    let activeChangeIds: readonly string[] = activeChangeId
+      ? [activeChangeId]
+      : [changeId];
     if (!editedDocument && !activeModality) {
       const syncedEditor = getBoundActiveEditor();
       if (syncedEditor && hasPlugin(syncedEditor, AuthoredPlugin)) {
@@ -926,7 +1253,9 @@ export function useArtifactTurnController({
     const targetEditor = getOrCreateTargetEditor();
     if (
       turnTier === 'auto' &&
-      !activeChangeIds.every((id) => decideChange(targetEditor, id, 'accept'))
+      !activeChangeIds.every((id) =>
+        decideAuthoredChange(targetEditor, id, 'accept')
+      )
     ) {
       status = 'review';
     }
@@ -973,7 +1302,7 @@ export function useArtifactTurnController({
         : [message.turn.changeId];
     let decidedAny = false;
     for (const id of ids) {
-      if (decideChange(editor, id, action)) decidedAny = true;
+      if (decideAuthoredChange(editor, id, action)) decidedAny = true;
     }
     if (decidedAny) {
       const targetArtifact =

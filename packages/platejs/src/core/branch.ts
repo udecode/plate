@@ -1,41 +1,17 @@
 import { createEditor, type Editor, type EditorOptions } from './editor';
 import type { Plugin } from './facet';
 import { contributionFacet } from './facets';
-import { hasEdits, isCollapsed, span, valueOf } from './read';
+import { hasEdits, isCollapsed, valueOf } from './read';
 import { createSignal } from './signal';
 import { copyPluginStores } from './stores';
 import type {
   DocumentJSON,
-  NodeKey,
   Point,
   Receipt,
   Result,
   Span,
   Transaction,
 } from './types';
-
-const branchKeyAliases =
-  /*#__PURE__*/
-  new WeakMap<Editor, ReadonlyMap<string, NodeKey>>();
-const branchBaseDocs =
-  /*#__PURE__*/
-  new WeakMap<Editor, DocumentJSON>();
-
-/** Returns the initial document snapshot a branch was forked from, if any. */
-export const branchBaseDoc = (editor: Editor): DocumentJSON | null =>
-  branchBaseDocs.get(editor) ?? null;
-
-const stableKey = (key: string): string => {
-  const sep = key.indexOf('\0');
-  return sep > 0 ? key.slice(sep) : key;
-};
-
-/** Resolves a live `NodeKey` from a source editor to its counterpart in `branch`, if any. */
-export const branchKeyAlias = (editor: Editor, key: string): NodeKey | null => {
-  const map = branchKeyAliases.get(editor);
-  if (!map) return null;
-  return map.get(key) ?? map.get(stableKey(key)) ?? null;
-};
 
 /**
  * A copy of an editor to try edits in. It has the same plugins, plugin states and text selection, and nothing in it
@@ -87,30 +63,7 @@ export function createBranch(
     ...rest,
     plugins: prune(editor.plugins.input),
   });
-  if (!Array.isArray(initialValue)) {
-    branchBaseDocs.set(branch, initialValue as DocumentJSON);
-  }
   copyPluginStores(editor, branch);
-  if (!options.initialValue) {
-    const aliases = new Map<string, NodeKey>();
-    const roots: Array<string | undefined> = [undefined, ...editor.doc.roots()];
-    for (const root of roots) {
-      const srcNodes = [
-        ...editor.doc.nodes(span(0, editor.doc.size(root), root)),
-      ];
-      const dstNodes = [
-        ...branch.doc.nodes(span(0, branch.doc.size(root), root)),
-      ];
-      const count = Math.min(srcNodes.length, dstNodes.length);
-      for (let i = 0; i < count; i += 1) {
-        const srcKey = srcNodes[i][0];
-        const dstKey = dstNodes[i][0];
-        aliases.set(srcKey, dstKey);
-        aliases.set(stableKey(srcKey), dstKey);
-      }
-    }
-    if (aliases.size > 0) branchKeyAliases.set(branch, aliases);
-  }
   return branch;
 }
 
@@ -143,6 +96,17 @@ interface Lane extends SpeculativeLane<unknown, unknown> {}
 const lanes =
   /*#__PURE__*/
   new WeakMap<Editor, Map<string, Lane>>();
+const laneSignals =
+  /*#__PURE__*/
+  new WeakMap<Editor, ReturnType<typeof createSignal<[]>>>();
+
+const tellLanes = (editor: Editor): void => {
+  laneSignals.get(editor)?.tell();
+};
+const isSamePlace = (a: Span, b: Span): boolean =>
+  a.anchor.pos === b.anchor.pos &&
+  a.focus.pos === b.focus.pos &&
+  a.anchor.root === b.anchor.root;
 let count = 0;
 
 /**
@@ -174,13 +138,18 @@ export function openSpeculativeLane<T, M extends object = object>(
   const open = lanes.get(editor) ?? new Map<string, Lane>();
   lanes.set(editor, open);
   const tell = (next: Partial<LaneSnapshot<T, M>>) => {
+    const last = now;
     now = { ...now, ...next };
     if (now.status !== 'active') {
       stop();
       if (open.get(id) === lane) open.delete(id);
     }
+    // Content streams in many times a second. Only those who subscribed to the lane hear about it.
+    const isElsewhere =
+      now.status !== last.status || !isSamePlace(now.at, last.at);
     signal.tell(now);
-    editor.refresh();
+    tellLanes(editor);
+    if (isElsewhere) editor.refresh();
   };
   const onCommit = (receipt: Receipt) => {
     if (isOwn || !hasEdits(receipt)) return;
@@ -188,12 +157,7 @@ export function openSpeculativeLane<T, M extends object = object>(
     const from = isCollapsed(now.at) ? now.at.anchor : now.at;
     const [place] = onEdit === 'move' ? receipt.map(from).pieces : [];
     if (!place) tell({ status: 'aborted' });
-    else if (
-      place.anchor.pos !== now.at.anchor.pos ||
-      place.focus.pos !== now.at.focus.pos
-    ) {
-      tell({ at: place });
-    }
+    else if (!isSamePlace(place, now.at)) tell({ at: place });
   };
   const lane: SpeculativeLane<T, M> = {
     snapshot: () => now,
@@ -224,9 +188,22 @@ export function openSpeculativeLane<T, M extends object = object>(
   open.get(id)?.abort();
   open.set(id, lane);
   const stop = editor.subscribe(onCommit);
+  tellLanes(editor);
   editor.refresh();
   return lane;
 }
+/** Subscribes to any open, revision, or close event across an editor's speculative lanes. */
+export const subscribeSpeculativeLanes = (
+  editor: Editor,
+  listener: () => void
+): (() => void) => {
+  let signal = laneSignals.get(editor);
+  if (!signal) {
+    signal = createSignal();
+    laneSignals.set(editor, signal);
+  }
+  return signal.subscribe(listener);
+};
 /** The open lanes of an editor. */
 export const speculativeLanes = (
   editor: Editor

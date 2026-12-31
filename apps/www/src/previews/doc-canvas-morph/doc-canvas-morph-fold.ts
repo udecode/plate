@@ -241,7 +241,7 @@ export const foldSpatialEditsIntoDoc = (
         authorId: MORPH_AGENT_ID,
         reason: 'Folded from Board + Quote',
       },
-      lens: hasPendingFold ? { kind: 'proposed' } : { kind: 'base' },
+      on: hasPendingFold ? { kind: 'proposed' } : { kind: 'base' },
       merge: false,
     }
   );

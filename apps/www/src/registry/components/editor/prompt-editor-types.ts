@@ -5,7 +5,7 @@ import type {
   PromptCite,
   PromptEditorItem,
   PromptSlotSpec,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import type { CopilotCompleteOptions } from 'platejs/ai/react';
 import * as React from 'react';
 

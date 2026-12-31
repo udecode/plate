@@ -33,7 +33,7 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 
 ### 诚实的线上脱敏适用范围
 
-`SyncServerOptions.projectRead` 可隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、服务端 `createSyncServerAgent` 以及合规 PDF/Markdown 导出。对于同一房间内的实时 `suggest`/`edit` 协作者，可启用 `EditorLens` 局部树与子块脱敏；外部交易对手也可使用 `kernel.createSubRoomConfig(...)` 隔离房间。
+`SyncServerOptions.projectRead` 可隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、通过 `loopbackTransport` 与 `createEditorAI` 连接的服务端智能体以及合规 PDF/Markdown 导出。对于同一房间内的实时 `suggest`/`edit` 协作者，可启用 `EditorLens` 局部树与子块脱敏；外部交易对手也可使用 `kernel.createSubRoomConfig(...)` 隔离房间。
 
 ## 37 项可选安全检查覆盖的四大边界
 

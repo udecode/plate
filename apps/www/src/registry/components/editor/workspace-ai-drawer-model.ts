@@ -1,36 +1,32 @@
 import {
-  type AIContextRecordRef,
-  type AIToolActivity,
-  type EditorEditItem,
-  type EditorReadBlock,
-  upsertAIToolActivity,
-} from 'platejs/ai';
-import {
-  type AgentConnectorManifest,
-  type AgentSkillSpec,
-  computeSkillInstructionDigestSha256,
-  type OrgAutomationManagedPolicy,
-  type ScheduledAgentTaskSpec,
-  type ToolGovernanceDecision,
-} from 'platejs/ai/automations';
-import {
   type AgentMemoryEntry,
   buildMemoryPromptBlock,
   type ThreadBranchNode,
-} from 'platejs/ai/memory';
+} from 'platejs/agent/memory';
 import type {
-  compileWorkspaceAiContext,
-  planScheduledAiTaskRun,
-  ScheduledAiTask,
   WorkspaceAgentAccessLevel,
   WorkspaceAiApprovalMode,
-  WorkspaceContextPage,
-  WorkspaceContextPageKind,
   WorkspaceMemberRole,
-} from 'platejs/ai/workspace';
+} from 'platejs/agent/policy';
+import {
+  type AgentConnectorManifest,
+  type AgentSkillSpec,
+  type AIToolActivity,
+  type compileWorkspaceAiContext,
+  computeSkillInstructionDigestSha256,
+  type OrgAutomationManagedPolicy,
+  type planScheduledAiTaskRun,
+  type ScheduledAgentTaskSpec,
+  type ScheduledAiTask,
+  type ToolGovernanceDecision,
+  upsertAIToolActivity,
+  type WorkspaceContextPage,
+  type WorkspaceContextPageKind,
+} from 'platejs/agent/runs';
+import type { AIBlock, AIEdit } from 'platejs/ai';
 import type * as React from 'react';
 
-import { AI_MODEL_CATALOG } from '@/registry/components/editor/ai-config';
+import { AI_MODEL_CATALOG } from '@/registry/components/editor/ai-models';
 
 /** Minimal draft returned by a scheduled task producer without importing agent-automations UI. */
 export type WorkspaceAiTaskRunDraft = Readonly<{
@@ -43,7 +39,7 @@ export type WorkspaceAiTaskRunProducer = (
   input: Readonly<{ skill: AgentSkillSpec; task: ScheduledAgentTaskSpec }>
 ) => Promise<WorkspaceAiTaskRunDraft> | WorkspaceAiTaskRunDraft;
 
-export type WorkspaceAiEdit = EditorEditItem;
+export type WorkspaceAiEdit = AIEdit;
 
 /**
  * A page or web source an answer drew on, shown as a source card. Web sources
@@ -163,7 +159,7 @@ export interface WorkspaceAiRequest {
   readonly activeSkills?: readonly AgentSkillSpec[];
   readonly approvalMode?: WorkspaceAiApprovalMode;
   readonly attachments?: readonly WorkspaceAiAttachment[];
-  readonly blocks?: readonly EditorReadBlock[];
+  readonly blocks?: readonly AIBlock[];
   /** The connectors switched on for this chat. */
   readonly connectors?: readonly AgentConnectorManifest[];
   readonly context: WorkspaceAiCompiledContext;
@@ -182,7 +178,7 @@ export interface WorkspaceAiRequest {
   readonly onStream?: (event: WorkspaceAiStreamEvent) => void;
   readonly page: WorkspaceContextPage | null;
   readonly query: string;
-  readonly recordRefs?: readonly AIContextRecordRef[];
+  readonly recordRefs?: readonly unknown[];
   readonly revision?: string;
   /** Aborts when the user presses Stop. */
   readonly signal?: AbortSignal;
@@ -439,6 +435,7 @@ export const PATCH_MODE_LABELS = {
   insert_after: 'Insert',
   insert_before: 'Insert',
   replace: 'Replace',
+  text: 'Replace',
 } as const;
 
 export const ATTACHMENT_ACCEPT = 'image/*,.pdf,.md,.txt,.csv,.json';

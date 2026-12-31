@@ -12,7 +12,7 @@ import type {
   AgentArtifactKind,
   AgentPermissionTier,
   ArtifactReviewComment,
-} from 'platejs/ai/artifacts';
+} from 'platejs/agent/artifacts';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;

@@ -21,7 +21,7 @@ Agent Automations has four parts:
 - `<ToolApprovalCard>` shows one paused tool call: the tool, its connector, the risk class, any Org Managed Policy lock, and a diff of the arguments with secrets redacted. Reviewers pick `Approve once`, `Always ask`, or `Deny`.
 - `<AgentAutomationsSummaryStatic>` renders skills, connectors, tasks, and policy locks in a Server Component.
 
-All four import headless governance, cron, and digest helpers from `platejs/ai/automations`.
+All four import headless governance, cron, and digest helpers from `platejs/agent/runs`.
 
 ## Kit usage
 
@@ -63,12 +63,7 @@ export const produceReleaseBrief: AgentTaskRunProducer = async ({
 ```tsx title="components/editor/release-brief-editor.tsx" showLineNumbers
 'use client';
 
-import type {
-  AgentConnectorManifest,
-  AgentSkillSpec,
-  OrgAutomationManagedPolicy,
-  ScheduledAgentTaskSpec,
-} from 'platejs/ai/automations';
+import type { AgentConnectorManifest, AgentSkillSpec, OrgAutomationManagedPolicy, ScheduledAgentTaskSpec } from 'platejs/agent/runs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import {
@@ -139,7 +134,7 @@ export function ReleaseBriefEditor(props: {
 }
 ```
 
-Pass your workspace's `connectors`, `orgPolicy`, `skills`, and `tasks` records (typed via `platejs/ai/automations`). Render `ScheduledTasksPanel` inside `EditorRoot`, because `Run now` writes into the editor in context.
+Pass your workspace's `connectors`, `orgPolicy`, `skills`, and `tasks` records (typed via `platejs/agent/runs`). Render `ScheduledTasksPanel` inside `EditorRoot`, because `Run now` writes into the editor in context.
 
 ### Persist skills, tasks, and tool rules
 
@@ -152,10 +147,7 @@ For docked workspace chat, `@/components/editor/workspace-ai-drawer` also export
 `compileSkillToPromptSkill` turns a skill into the `PromptSkill` shape that `PromptEditor` lists under `$`:
 
 ```tsx
-import {
-  type AgentSkillSpec,
-  compileSkillToPromptSkill,
-} from 'platejs/ai/automations';
+import { type AgentSkillSpec, compileSkillToPromptSkill } from 'platejs/agent/runs';
 
 import { PromptEditor } from '@/components/editor/prompt-editor';
 
@@ -177,12 +169,7 @@ export function SkillPromptField({
 `<AgentAutomationsSummaryStatic>` uses no hooks and no client JavaScript:
 
 ```tsx title="app/workspace/automations-summary.tsx"
-import type {
-  AgentConnectorManifest,
-  AgentSkillSpec,
-  OrgAutomationManagedPolicy,
-  ScheduledAgentTaskSpec,
-} from 'platejs/ai/automations';
+import type { AgentConnectorManifest, AgentSkillSpec, OrgAutomationManagedPolicy, ScheduledAgentTaskSpec } from 'platejs/agent/runs';
 
 import { AgentAutomationsSummaryStatic } from '@/components/editor/agent-automations-shell';
 

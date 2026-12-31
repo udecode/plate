@@ -20,7 +20,7 @@ import {
   type PromptMessageAttachment,
   type PromptMessagePart,
   resolvePromptChipKind,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { MiddleTruncate } from './middle-truncate';

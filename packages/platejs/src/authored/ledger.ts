@@ -1,7 +1,9 @@
 import { type Editor, historyOf, sessionOf } from '../core/editor';
 import { nanoid } from '../core/nanoid';
+import { hostOf } from '../core/reader';
 import type {
   DocumentSession,
+  EditorState,
   Receipt,
   Result,
   Transaction,
@@ -37,6 +39,14 @@ export interface Desk {
   readonly onCommit: Set<(receipt: Receipt) => void>;
   /** Imported proposal authors (e.g. from Word .docx tracked changes). */
   readonly importedAuthors: Map<string, string>;
+  /** The transaction of the proposal that is being made on this state, for as long as `propose` runs. */
+  activeProposal(state: EditorState): Transaction | undefined;
+}
+/** A proposal while its synchronous call runs. */
+interface ActiveProposal {
+  readonly id: string;
+  readonly base: EditorState;
+  readonly tx: Transaction;
 }
 
 const desks =
@@ -75,6 +85,58 @@ export const originals =
 export const originalOf = (editor: Editor): Editor =>
   originals.get(editor) ?? editor;
 
+const buildDesk = (editor: Editor, session: DocumentSession): Desk => {
+  const kernel: AuthoredLedger = openLedger(session);
+  let active: ActiveProposal | undefined;
+  const desk: Desk = {
+    editor,
+    session,
+    ledger: {
+      ...kernel,
+      propose(id, lens, run, expectedRevision, meta) {
+        // A listener of the commit can make another proposal before this call returns.
+        const outer = active;
+        const base = session.state;
+        const track: typeof run = (tx) => {
+          active = { id, base, tx };
+          return run(tx);
+        };
+        try {
+          return kernel.propose(id, lens, track, expectedRevision, meta);
+        } finally {
+          active = outer;
+        }
+      },
+      save: () => {
+        const base = JSON.parse(kernel.save()) as Record<string, unknown>;
+        return canonicalJson({ ...base, authoredVisit: visitOf(session) });
+      },
+    },
+    decisions: new Map(),
+    onCommit: new Set(),
+    importedAuthors: new Map(),
+    activeProposal: (state) => (active?.base === state ? active.tx : undefined),
+  };
+  return desk;
+};
+
+/** Runs a dry-run callback with a temporary desk bound to `scratch`, cleaning up in `finally`. */
+export function withScratchDesk<T>(
+  editor: Editor,
+  scratch: DocumentSession,
+  run: (desk: Desk) => T
+): T {
+  const desk = buildDesk(originalOf(editor), scratch);
+  desks.set(scratch, desk);
+  try {
+    return run(desk);
+  } finally {
+    desk.ledger.detach();
+    desk.onCommit.clear();
+    desks.delete(scratch);
+  }
+}
+
 /** Opens the ledger of an editor. The first call can bring back a saved one. */
 export function deskOf(from: Editor, saved?: string): Desk {
   const editor = originalOf(from);
@@ -98,27 +160,7 @@ export function deskOf(from: Editor, saved?: string): Desk {
     }
     resumed.add(session);
   }
-  const rawLedger: AuthoredLedger = openLedger(session);
-  const ledger: AuthoredLedger = {
-    decide: (expected, action) => rawLedger.decide(expected, action),
-    detach: () => rawLedger.detach(),
-    project: (lens) => rawLedger.project(lens),
-    proposals: () => rawLedger.proposals(),
-    propose: (id, lens, run, expectedRevision, meta) =>
-      rawLedger.propose(id, lens, run, expectedRevision, meta),
-    save: () => {
-      const base = JSON.parse(rawLedger.save()) as Record<string, unknown>;
-      return canonicalJson({ ...base, authoredVisit: visitOf(session) });
-    },
-  };
-  const desk: Desk = {
-    editor,
-    session,
-    ledger,
-    decisions: new Map(),
-    onCommit: new Set(),
-    importedAuthors: new Map(),
-  };
+  const desk = buildDesk(editor, session);
   desk.onCommit.add(({ changes }) => {
     for (const { id, effects } of changes) {
       for (const { key, value } of effects) {
@@ -133,6 +175,11 @@ export function deskOf(from: Editor, saved?: string): Desk {
 }
 export const openDeskOf = (editor: Editor): Desk | undefined =>
   desks.get(sessionOf(originalOf(editor)));
+/** The open desk of the document that a state belongs to. */
+export function openDeskAt(state: EditorState): Desk | undefined {
+  const { session } = hostOf(state);
+  return session ? desks.get(session) : undefined;
+}
 export function closeDesk(editor: Editor): void {
   const desk = openDeskOf(editor);
   desk?.ledger.detach();

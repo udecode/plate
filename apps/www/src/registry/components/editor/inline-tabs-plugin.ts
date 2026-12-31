@@ -44,13 +44,13 @@ import {
   INLINE_TAB_ITEM_TYPE,
   INLINE_TABS_MAX_COUNT,
   sanitizeInlineTabTitle,
-} from 'platejs/ai/blocks';
+} from 'platejs/ai';
 
 export {
   INLINE_TAB_GROUP_TYPE,
   INLINE_TAB_ITEM_TYPE,
   INLINE_TABS_MAX_COUNT,
-} from 'platejs/ai/blocks';
+} from 'platejs/ai';
 
 export type InlineTabsViewState = {
   activeTabs: Map<NodeKey, NodeKey>;

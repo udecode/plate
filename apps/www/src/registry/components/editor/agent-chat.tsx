@@ -16,17 +16,17 @@ import {
   XIcon,
 } from 'lucide-react';
 import { byId, elementOf, point } from 'platejs';
-import type { EditorAgent, EditorAgentAccess } from 'platejs/ai';
 import {
   createPromptCiteSelector,
   expandPromptCitations,
   formatPromptMention,
   parsePromptMessage,
   type PromptCite,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
+import type { AIActivity, EditorAI, EditorAIOptions } from 'platejs/ai';
 import {
   type UseWebMCPOptions,
-  useEditorAgent,
+  useEditorAI,
   useWebMCP,
 } from 'platejs/ai/react';
 import { scrollEditorIntoView } from 'platejs/dom';
@@ -35,10 +35,8 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { InputGroup, InputGroupAddon } from '@/components/ui/input-group';
-import {
-  aiVisibilityLens,
-  getAIConfig,
-} from '@/registry/components/editor/ai-config';
+import { aiVisibilityLens } from '@/registry/components/editor/ai-lens';
+import { getAIConfig } from '@/registry/components/editor/ai-models';
 import {
   PromptCiteSelectionPopover,
   useChatResizeScrollPin,
@@ -135,12 +133,13 @@ function AgentChatResizeScrollPin({
   return null;
 }
 
-/** Optional browser `navigator.modelContext` exposure policy for `AgentChat`. */
+/** Optional browser `window.toolManager` exposure policy for `AgentChat`. */
 type AgentChatBrowserWebMCPOptions = Readonly<{
   allow: UseWebMCPOptions['allow'];
   enabled?: boolean;
-  exposedTo?: UseWebMCPOptions['exposedTo'];
   onError?: UseWebMCPOptions['onError'];
+  prefix?: UseWebMCPOptions['prefix'];
+  toolManager?: UseWebMCPOptions['toolManager'];
 }>;
 
 /** A one-click prompt shown while the chat is empty. */
@@ -166,27 +165,27 @@ const DEFAULT_STARTER_PROMPTS: readonly AgentChatStarterPrompt[] = [
   },
 ];
 
+type AgentChatAccess = NonNullable<EditorAIOptions['access']>;
+
 const ACCESS_OPTIONS: ReadonlyArray<{
   label: string;
-  value: EditorAgentAccess;
+  value: AgentChatAccess;
 }> = [
   { label: 'Suggest', value: 'suggest' },
   { label: 'Direct', value: 'edit' },
 ];
 
 type AgentChatProps = {
-  access?: EditorAgentAccess;
-  agent?: EditorAgent;
+  access?: AgentChatAccess;
+  agent?: EditorAI;
   browserWebMCP?: false | AgentChatBrowserWebMCPOptions;
   className?: string;
-  editorId?: string;
   initialMessages?: UIMessage[];
   /** Shows the `Suggest | Direct` toggle in the header when provided. */
-  onAccessChange?: (access: EditorAgentAccess) => void;
+  onAccessChange?: (access: AgentChatAccess) => void;
   onClose?: () => void;
   onInkRequestHandled?: (id: number) => void;
   pendingInkRequest?: AgentChatInkRequest | null;
-  prefix?: string;
   starterPrompts?: readonly AgentChatStarterPrompt[];
 };
 
@@ -205,20 +204,17 @@ export function AgentChat(props: AgentChatProps) {
 }
 
 function ManagedAgentChat(props: AgentChatProps) {
-  const agent = useEditorAgent({
+  const agent = useEditorAI({
     access: props.access ?? 'suggest',
     authorId: aiUser.id,
-    comments: true,
-    ...(props.editorId === undefined ? {} : { editorId: props.editorId }),
     lens: aiVisibilityLens,
-    ink: true,
-    ...(props.prefix === undefined ? {} : { prefix: props.prefix }),
   });
 
   return <AgentChatSession {...props} agent={agent} />;
 }
 
 function AgentChatSession({
+  access = 'suggest',
   agent,
   browserWebMCP = false,
   className,
@@ -228,18 +224,24 @@ function AgentChatSession({
   onInkRequestHandled,
   pendingInkRequest,
   starterPrompts = DEFAULT_STARTER_PROMPTS,
-}: AgentChatProps & { agent: EditorAgent }) {
-  const { access } = agent;
+}: AgentChatProps & { agent: EditorAI }) {
+  const hasComments = agent.tools.some(
+    (tool) => tool.name === 'editor_comment'
+  );
+  const hasInk = agent.tools.some((tool) => tool.name === 'editor_read_ink');
   const browserOptions = browserWebMCP || undefined;
 
   useWebMCP(agent, {
     allow: browserOptions?.allow ?? denyAllBrowserTools,
     enabled: Boolean(browserOptions) && (browserOptions?.enabled ?? true),
-    ...(browserOptions?.exposedTo !== undefined
-      ? { exposedTo: browserOptions.exposedTo }
-      : {}),
     ...(browserOptions?.onError !== undefined
       ? { onError: browserOptions.onError }
+      : {}),
+    ...(browserOptions?.prefix !== undefined
+      ? { prefix: browserOptions.prefix }
+      : {}),
+    ...(browserOptions?.toolManager !== undefined
+      ? { toolManager: browserOptions.toolManager }
       : {}),
   });
 
@@ -255,15 +257,14 @@ function AgentChatSession({
   const toolAbortRef = React.useRef<AbortController | null>(null);
   const stoppedRef = React.useRef(false);
   const unmountedRef = React.useRef(false);
-  const ownedPresenceRef =
-    React.useRef<ReturnType<EditorAgent['presence']>>(null);
+  const ownedPresenceRef = React.useRef<AIActivity | null>(null);
 
   const clearChatPresence = React.useCallback(() => {
     const owned = ownedPresenceRef.current;
 
     ownedPresenceRef.current = null;
-    if (owned !== null && agent.presence() === owned) {
-      agent.setPresence(null);
+    if (owned !== null && agent.activity.get() === owned) {
+      agent.activity.set(null);
     }
   }, [agent]);
 
@@ -297,10 +298,10 @@ function AgentChatSession({
           const envelope = {
             ...body,
             agent: {
-              access: agent.access,
-              comments: agent.comments,
-              ink: agent.ink,
-              prefix: agent.prefix,
+              access,
+              comments: hasComments,
+              ink: hasInk,
+              prefix: 'editor',
             },
             apiKey: apiKey || undefined,
             id,
@@ -346,7 +347,7 @@ function AgentChatSession({
           };
         },
       }),
-    [agent]
+    [access, hasComments, hasInk]
   );
 
   const chat = useChat({
@@ -376,9 +377,9 @@ function AgentChatSession({
       }
 
       try {
-        const isReadInk = toolCall.toolName === `${agent.prefix}_read_ink`;
+        const isReadInk = toolCall.toolName === 'editor_read_ink';
         const rawInput = isRecord(toolCall.input) ? toolCall.input : {};
-        const result = await agent.execute(
+        const result = await agent.run(
           toolCall.toolName,
           isReadInk ? { ...rawInput, includeImages: false } : rawInput,
           { signal: controller.signal }
@@ -390,7 +391,7 @@ function AgentChatSession({
           return;
         }
 
-        ownedPresenceRef.current = agent.presence();
+        ownedPresenceRef.current = agent.activity.get();
 
         void chat.addToolOutput({
           output: result,
@@ -441,12 +442,12 @@ function AgentChatSession({
 
   React.useEffect(() => {
     if (chat.status === 'submitted') {
-      agent.setPresence({
+      agent.activity.set({
         label: isInkTurnActive() ? 'Reviewing ink' : 'Thinking',
         selection: null,
         state: 'thinking',
       });
-      ownedPresenceRef.current = agent.presence();
+      ownedPresenceRef.current = agent.activity.get();
     } else if (chat.status === 'ready' || chat.status === 'error') {
       clearInkTurnActive();
       clearChatPresence();

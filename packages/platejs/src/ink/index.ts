@@ -1,4 +1,5 @@
 import {
+  agentToolFacet,
   contributionFacet,
   dataTransferFormatFacet,
   definePlugin,
@@ -17,19 +18,8 @@ import {
   renderStaticFacet,
   type Transaction,
 } from '../core';
-import {
-  inkCopy,
-  inkDigitized,
-  inkDuplicateBlocks,
-  inkMark,
-  inkMarks,
-  inkPassages,
-  inkRenderPassageSvg,
-  inkRound,
-  inkSetDigitized,
-  inkShownMarks,
-} from './api';
-import type { InkAgentRuntime } from './inkImageRendererPort.internal';
+import { inkTools } from './agent-tools';
+import { inkDuplicateBlocks, inkRenderPassageSvg } from './api';
 import {
   createBaseInkRead,
   type createBaseInkUpdate,
@@ -142,20 +132,6 @@ export type BaseInkCommands = BaseInkUpdateCommands & {
   readonly removeStroke: (canvasId: string, strokeId: string) => void;
 };
 
-const INK_AGENT_RUNTIME: InkAgentRuntime =
-  /*#__PURE__*/
-  Object.freeze({
-    copy: inkCopy,
-    digitized: inkDigitized,
-    mark: inkMark,
-    marks: inkMarks,
-    passages: inkPassages,
-    renderPassageSvg: inkRenderPassageSvg,
-    round: inkRound,
-    setDigitized: inkSetDigitized,
-    shownMarks: inkShownMarks,
-  });
-
 /** Headless plugin providing anchored document ink annotations and stroke commands. */
 export const InkPlugin = definePlugin({
   build: () => [
@@ -202,11 +178,7 @@ export const InkPlugin = definePlugin({
       },
       type: INK_CLIPBOARD_MIME,
     }),
-    provide(contributionFacet, {
-      id: 'ink.agentRuntime',
-      pluginKey: 'ink',
-      value: INK_AGENT_RUNTIME,
-    }),
+    ...inkTools.map((tool) => provide(agentToolFacet, tool)),
     provide(contributionFacet, {
       id: 'ink.documentPassagesExport',
       pluginKey: 'ink',

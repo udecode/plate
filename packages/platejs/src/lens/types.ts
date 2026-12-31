@@ -5,6 +5,7 @@ import type {
   ElementNode,
   Json,
   NodeJSON,
+  NodeKey,
   PluginHandle,
   PluginNode,
 } from '../core';
@@ -137,14 +138,21 @@ export interface LensDefinition<TPrepared = undefined> {
 export interface EditorLens {
   readonly '~lens.handle': true;
   readonly blockParent?: (blocks: readonly NodeJSON[]) => number;
+  /**
+   * Whether `next` may replace `start`. Leave `change` out for a projection that no steps lead to, such as a pending
+   * suggestion. The keys of the blocks that are in the way are added to `refused`, all of them and not only the first.
+   */
   readonly checkWrite: (
     start: EditorState,
     next: EditorState,
-    change: Change
+    change?: Change,
+    refused?: Set<NodeKey>
   ) => LensWriteAdmission;
   readonly createLensError: (message: string, code?: string) => Error;
   readonly definition: LensDefinition<unknown>;
   readonly isIdentity?: boolean;
+  /** The lenses that this one was composed of. Their rules count, each on its own. */
+  readonly members?: readonly EditorLens[];
   readonly name: string;
   readonly plugin: PluginNode & PluginHandle;
   readonly prepareInsert?: (node: NodeJSON) => NodeJSON;

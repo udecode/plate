@@ -3,7 +3,7 @@
 import { type FileUIPart, type UIMessage, getToolName, isToolUIPart } from 'ai';
 import { CheckIcon, Loader2Icon, TriangleAlertIcon } from 'lucide-react';
 import { byId, type Editor, elementOf, hasPlugin, point } from 'platejs';
-import type { PromptCite } from 'platejs/ai/prompt';
+import type { PromptCite } from 'platejs/agent/prompt';
 import { AuthoredPlugin, authoredRanges } from 'platejs/authored';
 import {
   CommentsPlugin,

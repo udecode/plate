@@ -6,15 +6,14 @@ import {
   BlockquotePlugin,
   BoldPlugin,
   byId,
-  createBranch,
   createEditor,
   type Editor,
+  getPluginStore,
   insertBlocks,
   insertSlice,
   insertText,
   isElementNode,
   LinkPlugin,
-  nodeOf,
   openSpeculativeLane,
   ParagraphPlugin,
   pluginElementType,
@@ -28,33 +27,31 @@ import {
   valueOf,
 } from 'platejs';
 import {
-  type AIContextRecordProvider,
   applyAiBlockRefresh,
   BaseAiBlockPlugin,
   clearAiBlockSourceRecords,
-  createEditorAgent,
-  decideChange,
+  createEditorAI,
   readAiBlockSourceRecord,
+  readAISelectionExcerpt,
   refreshAiBlock,
+  registerEditorTools,
+  resolveAIVisibleView,
+  serializeAIEditContext,
   serializeAIVisibleMarkdown,
-  writeProposal,
 } from 'platejs/ai';
 import {
-  AIPlugin,
   aiFinish,
+  aiOpen,
+  AIPlugin,
+  aiReject,
   aiSet,
-  aiSetError,
-  aiShow,
   aiStart,
-  aiStop,
   CopilotPlugin,
   copilotAccept,
   copilotAcceptNextWord,
   copilotSetBlockSuggestion,
   copilotStop,
   copilotTriggerSuggestion,
-  getAIPluginState,
-  registerEditorTools,
 } from 'platejs/ai/react';
 import {
   AuthoredPlugin,
@@ -62,22 +59,13 @@ import {
   authoredPropose,
   projectAuthoredDocument,
 } from 'platejs/authored';
+import { CommentsPlugin } from 'platejs/comments';
 import { DatabasePlugin } from 'platejs/database';
 import { HistoryPlugin } from 'platejs/history';
 import { defineLens } from 'platejs/labs/lens';
 import { LockPlugin } from 'platejs/lock';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table';
-
-import { createAIDraftSession } from '../../../packages/platejs/src/ai/plugin/aiDraftSession';
-import {
-  annotatePendingAuthoredBlocks,
-  readWorkspaceAiRecordRefs,
-} from '../../../packages/platejs/src/ai/plugin/contracts/workspace-projection';
-import {
-  buildInlineAIRequest,
-  readAISelectionExcerpt,
-} from '../../../packages/platejs/src/ai/plugin/inlineAIRequest.internal';
 
 type Violation = Readonly<{
   caseId: string;
@@ -115,18 +103,20 @@ const fullTextOf = (editor: Editor) =>
 const readRepo = (relPath: string) =>
   readFileSync(path.join(ROOT, relPath), 'utf-8');
 
+const configuredCopilot = () => CopilotPlugin.configure({ lens: 'allow-all' });
+
 // 1. Static barrel & single-owner boundary invariants
 function runStaticChecks() {
-  const aiIndex = readRepo('packages/platejs/src/ai/plugin/index.ts');
+  const aiIndex = readRepo('packages/platejs/src/ai/index.ts');
   const reactIndex = readRepo('packages/platejs/src/ai/react/index.ts');
-  const workspaceProjection = readRepo(
-    'packages/platejs/src/ai/plugin/contracts/workspace-projection.ts'
-  );
   const aiKitCore = readRepo(
     'apps/www/src/registry/components/editor/ai-kit-core.tsx'
   );
+  const aiModels = readRepo(
+    'apps/www/src/registry/components/editor/ai-models.ts'
+  );
   const useWorkspaceAiSessionSrc = readRepo(
-    'packages/platejs/src/ai/react/useWorkspaceAiSession.ts'
+    'packages/platejs/src/agent/react/useWorkspaceAiSession.ts'
   );
   const liveBlockStoreSrc = readRepo(
     'apps/www/src/registry/components/editor/live-block-store.ts'
@@ -136,44 +126,40 @@ function runStaticChecks() {
     'static-barrel-hygiene',
     'no-internal-import-in-ai-index',
     !/from\s+['"][^'"]*\.internal['"]/.test(aiIndex),
-    'packages/platejs/src/ai/plugin/index.ts imports directly from a .internal module',
+    'packages/platejs/src/ai/index.ts imports directly from a .internal module',
     'Move public functions into a public contract module instead of re-exporting from .internal.ts'
   );
 
   check(
     'static-barrel-hygiene',
-    'no-duplicate-inline-types-in-ai-react-index',
-    !/export\s+type\s+(WorkspaceAiSessionStatus|EditorAgentCaretRect|EditorAgentCaretGeometry|CopilotCompleteContext|CopilotCompletionResult|CopilotCompleteOptions|CopilotPluginState|AIPluginStartOptions|AIPluginStartResult|UseWebMCPOptions)\b/.test(
-      reactIndex
-    ),
-    'packages/platejs/src/ai/react/index.ts defines duplicate or dead inline types',
-    'Delete dead types and re-export canonical types from their owning implementation files'
+    'clean-shape-g-ai-react-index',
+    /\bAIPlugin\b/.test(reactIndex) &&
+      /\baiOpen\b/.test(reactIndex) &&
+      /\baiClose\b/.test(reactIndex) &&
+      /\baiStart\b/.test(reactIndex) &&
+      /\baiSet\b/.test(reactIndex) &&
+      /\baiFinish\b/.test(reactIndex) &&
+      /\baiAccept\b/.test(reactIndex) &&
+      /\baiReject\b/.test(reactIndex) &&
+      /\buseEditorAI\b/.test(reactIndex) &&
+      /\buseAICaret\b/.test(reactIndex) &&
+      /\buseInlineAI\b/.test(reactIndex) &&
+      /\bCopilotPlugin\b/.test(reactIndex) &&
+      !/from\s+['"][^'"]*\.internal['"]/.test(reactIndex),
+    'packages/platejs/src/ai/react/index.ts drifted from the Shape G React barrel',
+    'Keep packages/platejs/src/ai/react/index.ts on the clean Shape G exports'
   );
 
   check(
     'static-barrel-hygiene',
-    'no-dead-exports-in-ai-react-index',
-    !/\b(AIDefinition|aiSetShowChanges)\b/.test(reactIndex),
-    'packages/platejs/src/ai/react/index.ts still exports AIDefinition or aiSetShowChanges',
-    'Remove dead exports from packages/platejs/src/ai/react/index.ts'
-  );
-
-  check(
-    'static-barrel-hygiene',
-    'no-duplicate-copilot-or-dead-types-in-ai-index',
-    !/\b(BaseCopilotPlugin|copilotAccept|EditorAgentTarget|EditorInkPassageMark)\b/.test(
-      aiIndex
-    ),
-    'packages/platejs/src/ai/plugin/index.ts still exports duplicate headless Copilot symbols or dead types',
-    'Keep Copilot exports on platejs/ai/react and cut dead EditorAgentTarget/EditorInkPassageMark'
-  );
-
-  check(
-    'static-barrel-hygiene',
-    'no-isPathLockedOnEditor-bypass',
-    !/\bisPathLockedOnEditor\b/.test(workspaceProjection),
-    'workspace-projection.ts still defines unmapped isPathLockedOnEditor',
-    'Delete isPathLockedOnEditor and route lock checks through hasNonWritableAt'
+    'no-copilot-runtime-in-ai-root-index',
+    /\bcreateEditorAI\b/.test(aiIndex) &&
+      /from\s+['"]\.\/live-block['"]/.test(aiIndex) &&
+      !/\bCopilotPlugin\b/.test(aiIndex) &&
+      !/\bcopilotAccept\b/.test(aiIndex) &&
+      !/\bEditorInkPassageMark\b/.test(aiIndex),
+    'packages/platejs/src/ai/index.ts leaks Copilot runtime or dead exports',
+    'Keep Copilot exports on platejs/ai/react and keep platejs/ai on Shape G exports'
   );
 
   check(
@@ -181,7 +167,15 @@ function runStaticChecks() {
     'no-showAI-wrapper-in-ai-kit-core',
     !/\bexport\s+const\s+showAI\b|\bconst\s+showAI\s*=/.test(aiKitCore),
     'ai-kit-core.tsx still defines a divergent showAI wrapper that unwraps read-only views',
-    'Delete showAI and call aiShow(editor) directly'
+    'Delete showAI and call aiOpen(editor) directly'
+  );
+
+  check(
+    'static-barrel-hygiene',
+    'no-platejs-ai-import-in-ai-models',
+    !aiModels.includes('platejs/ai'),
+    'ai-models.ts imports platejs/ai, leaking the AI runtime into Copilot and starter shells',
+    'Keep ai-models.ts free of platejs/ai imports and put lens helpers in ai-lens.ts'
   );
 
   check(
@@ -210,7 +204,6 @@ function runSpeculativeLaneChecks() {
     plugins: [ParagraphPlugin],
   });
 
-  // 2. Wave 2 SpeculativeLane isolation, dry-run, and promote checks
   const getLane = (editor: Editor, id: string) =>
     speculativeLanes(editor).find((lane) => lane.id === id) ?? null;
 
@@ -340,8 +333,8 @@ function runSpeculativeLaneChecks() {
   authEd.destroy();
 }
 
-// 3. Direct createBranch + commitBranch preserves baseValue
-function runBranchBaseValueChecks() {
+// 3. Optimistic block revisions preserve concurrent human edits
+function runConcurrentRevisionChecks() {
   const ed = createEditor({
     initialValue: [
       { children: [{ text: 'Block A' }], id: 'a', type: 'paragraph' },
@@ -349,40 +342,66 @@ function runBranchBaseValueChecks() {
     ],
     plugins: [ParagraphPlugin, MarkdownPlugin],
   });
-  const branch = createBranch(ed);
-  branch.update((tx) => {
-    const pt = tx.state.doc.point([1, 0], 7);
-    if (pt) insertText(tx, ' (branch)', { anchor: pt, focus: pt });
-  });
-  // Concurrent human edit on Block A after branch fork
-  ed.update((tx) => {
-    const pt = tx.state.doc.point([0, 0], 7);
-    if (pt) insertText(tx, ' (human)', { anchor: pt, focus: pt });
-  });
-  const agent = createEditorAgent(ed, {
+  const ai = createEditorAI(ed, {
     access: 'edit',
     authorId: 'agent:test',
     lens: 'allow-all',
   });
-  const res = agent.commitBranch(branch);
+  const snap = ai.read();
+  const blockA = snap.ok ? snap.blocks.find((b) => b.id === 'a') : undefined;
+  const blockB = snap.ok ? snap.blocks.find((b) => b.id === 'b') : undefined;
+
+  // Concurrent human edit on Block A after AI read
+  ed.update((tx) => {
+    const pt = tx.state.doc.point([0, 0], 7);
+    if (pt) insertText(tx, ' (human)', { anchor: pt, focus: pt });
+  });
+
+  const editB = blockB
+    ? ai.edit(
+        [
+          {
+            blockId: 'b',
+            markdown: 'Block B (ai)',
+            mode: 'replace',
+            revision: blockB.revision,
+          },
+        ],
+        { delivery: 'direct' }
+      )
+    : { code: 'not_found' as const, ok: false as const, reason: 'missing b' };
+  const staleA = blockA
+    ? ai.edit(
+        [
+          {
+            blockId: 'a',
+            markdown: 'Block A (stale)',
+            mode: 'replace',
+            revision: blockA.revision,
+          },
+        ],
+        { delivery: 'direct' }
+      )
+    : { code: 'not_found' as const, ok: false as const, reason: 'missing a' };
+
   const blocks = allBlocks(ed);
   const blockAText = blocks[0] ? textOf(ed, blocks[0].key) : '';
   const blockBText = blocks[1] ? textOf(ed, blocks[1].key) : '';
   check(
-    'branch-commit-base-value',
-    'direct-createBranch-preserves-concurrent-human-edit',
-    res.ok &&
+    'editor-ai-revision-concurrency',
+    'concurrent-edit-on-sibling-preserves-human-edit-and-rejects-stale',
+    editB.ok &&
+      !staleA.ok &&
+      staleA.code === 'stale' &&
       blockAText === 'Block A (human)' &&
-      blockBText === 'Block B (branch)',
-    `res.ok=${res.ok} blockA=${JSON.stringify(blockAText)} blockB=${JSON.stringify(blockBText)}`,
-    'Store immutable baseValue in setBranchSourceMeta inside createBranch()'
+      blockBText === 'Block B (ai)',
+    `editB=${JSON.stringify(editB)} staleA=${JSON.stringify(staleA)} blockA=${JSON.stringify(blockAText)} blockB=${JSON.stringify(blockBText)}`,
+    'Check per-block revisions atomically in createEditorAI().edit()'
   );
-  agent.dispose();
-  branch.destroy();
   ed.destroy();
 }
 
-// 4. Denied-root lens fails closed on aiApply/aiSuggest
+// 4. Denied-root lens fails closed on read/edit/draft
 function runDeniedRootLensChecks() {
   const ed = createEditor({
     initialValue: [
@@ -393,30 +412,40 @@ function runDeniedRootLensChecks() {
   const deniedRootLens = defineLens({
     roots: { allow: () => false },
   });
-  const session = createAIDraftSession(ed, {
+  const ai = createEditorAI(ed, {
+    access: 'edit',
     authorId: 'ai',
     lens: deniedRootLens,
-    mode: 'detached',
   });
-  session.set('Injected text');
-  const applyRes = session.apply();
-  const suggestRes = session.suggest();
+  const readRes = ai.read();
+  const draftRes = ai.draft({ ids: ['s1'], kind: 'blocks' });
+  const editRes = ai.edit(
+    [
+      {
+        blockId: 's1',
+        markdown: 'Injected text',
+        mode: 'replace',
+        revision: 'any',
+      },
+    ],
+    { delivery: 'direct' }
+  );
   const docText = fullTextOf(ed);
   check(
     'denied-root-lens-fail-closed',
-    'denied-root-blocks-aiApply-and-aiSuggest',
-    applyRes.status !== 'applied' &&
-      suggestRes.status !== 'applied' &&
+    'denied-root-blocks-read-edit-and-draft',
+    (!readRes.ok || readRes.blocks.length === 0) &&
+      !draftRes.ok &&
+      !editRes.ok &&
       docText === 'Secret doc',
-    `apply=${applyRes.status} suggest=${suggestRes.status} docText=${JSON.stringify(docText)}`,
-    'Fail closed in createAIDraftSession when confinedEditor is null instead of falling back to rawEditor'
+    `read=${JSON.stringify(readRes)} draft=${JSON.stringify(draftRes)} edit=${JSON.stringify(editRes)} docText=${JSON.stringify(docText)}`,
+    'Fail closed in createEditorAI when resolveAIVisibleView is null'
   );
-  session.dispose();
   ed.destroy();
 }
 
-// 5. writeProposal hidden-prefix identity & AuthoredPlugin required
-function runWriteProposalChecks() {
+// 5. EditorAI identity under hidden prefix, AuthoredPlugin required for suggest, locked ancestor guard
+function runEditorAIIdentityAndLockChecks() {
   // 5a. Hidden prefix must not shift b2 target onto b3
   const edWithAuthored = createEditor({
     initialValue: [
@@ -424,20 +453,36 @@ function runWriteProposalChecks() {
       { children: [{ text: 'Target two' }], id: 'b2', type: 'paragraph' },
       { children: [{ text: 'Neighbor three' }], id: 'b3', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, AuthoredPlugin],
+    plugins: [ParagraphPlugin, MarkdownPlugin, AuthoredPlugin],
   });
-  const _hideB1 = defineLens({
+  const hideB1 = defineLens({
     blocks: {
       where: (block) => (block as { id?: string }).id !== 'b1',
       writable: (block) => (block as { id?: string }).id !== 'b1',
     },
   });
-  const ok = writeProposal(edWithAuthored, {
-    agentId: 'agent:test',
-    blockId: 'b2',
-    changeId: 'chg-b2',
-    spans: [{ end: 10, kind: 'replace', start: 0, text: 'Updated two' }],
+  const ai = createEditorAI(edWithAuthored, {
+    access: 'suggest',
+    authorId: 'agent:test',
+    lens: hideB1,
   });
+  const readRes = ai.read();
+  const b2Read = readRes.ok
+    ? readRes.blocks.find((b) => b.id === 'b2')
+    : undefined;
+  const editRes = b2Read
+    ? ai.edit(
+        [
+          {
+            blockId: 'b2',
+            markdown: 'Updated two',
+            mode: 'replace',
+            revision: b2Read.revision,
+          },
+        ],
+        { delivery: 'suggest' }
+      )
+    : { code: 'not_found' as const, ok: false as const, reason: 'missing b2' };
   const proposedDoc = projectAuthoredDocument(edWithAuthored, 'accepted');
   const b2Node = proposedDoc.children.find(
     (n) => isElementNode(n) && n.id === 'b2'
@@ -461,37 +506,49 @@ function runWriteProposalChecks() {
   const b2Text = nodePlain(b2Node);
   const b3Text = nodePlain(b3Node);
   check(
-    'write-proposal-identity-and-authored',
-    'writeProposal-targets-b2-not-b3-under-hidden-prefix',
-    ok && b2Text.includes('Updated two') && b3Text === 'Neighbor three',
-    `ok=${ok} b2Text=${JSON.stringify(b2Text)} b3Text=${JSON.stringify(b3Text)}`,
-    'Resolve writeProposal target by stable block ID inside the confined transaction'
+    'editor-ai-identity-and-authored',
+    'editor-ai-targets-b2-not-b3-under-hidden-prefix',
+    editRes.ok && b2Text.includes('Updated two') && b3Text === 'Neighbor three',
+    `editRes=${JSON.stringify(editRes)} b2Text=${JSON.stringify(b2Text)} b3Text=${JSON.stringify(b3Text)}`,
+    'Resolve block targets by stable block ID under hidden-prefix lenses'
   );
   edWithAuthored.destroy();
 
-  // 5b. Without AuthoredPlugin, writeProposal must refuse instead of silently writing directly
+  // 5b. Without AuthoredPlugin, suggest-mode edit must refuse instead of writing directly
   const edNoAuthored = createEditor({
     initialValue: [
       { children: [{ text: 'Original' }], id: 'b1', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin],
+    plugins: [ParagraphPlugin, MarkdownPlugin],
   });
-  const wroteDirect = writeProposal(edNoAuthored, {
-    agentId: 'agent:test',
-    blockId: 'b1',
-    changeId: 'chg-direct',
-    spans: [{ end: 8, kind: 'replace', start: 0, text: 'Mutated' }],
+  const aiSuggestOnly = createEditorAI(edNoAuthored, {
+    access: 'suggest',
+    authorId: 'agent:test',
+    lens: 'allow-all',
   });
+  const noAuthRead = aiSuggestOnly.read();
+  const b1Rev = noAuthRead.ok ? noAuthRead.blocks[0]?.revision : '';
+  const wroteDirect = aiSuggestOnly.edit(
+    [
+      {
+        blockId: 'b1',
+        markdown: 'Mutated',
+        mode: 'replace',
+        revision: b1Rev ?? '',
+      },
+    ],
+    { delivery: 'suggest' }
+  );
   check(
-    'write-proposal-identity-and-authored',
-    'writeProposal-requires-authored-plugin',
-    !wroteDirect && fullTextOf(edNoAuthored) === 'Original',
-    `wroteDirect=${wroteDirect} text=${JSON.stringify(fullTextOf(edNoAuthored))}`,
-    'Require AuthoredPlugin in writeProposal so proposals never silently write directly'
+    'editor-ai-identity-and-authored',
+    'suggest-edit-requires-authored-plugin',
+    !wroteDirect.ok && fullTextOf(edNoAuthored) === 'Original',
+    `wroteDirect=${JSON.stringify(wroteDirect)} text=${JSON.stringify(fullTextOf(edNoAuthored))}`,
+    'Require AuthoredPlugin for suggest delivery so proposals never silently write directly'
   );
   edNoAuthored.destroy();
 
-  // 5c. Ancestor locked: true must block writeProposal even without LockPlugin
+  // 5c. Ancestor locked: true must block AI edits even without LockPlugin
   const edLockedAncestor = createEditor({
     initialValue: [
       {
@@ -507,25 +564,44 @@ function runWriteProposalChecks() {
         type: 'blockquote',
       },
     ],
-    plugins: [ParagraphPlugin, BlockquotePlugin, AuthoredPlugin],
+    plugins: [
+      ParagraphPlugin,
+      BlockquotePlugin,
+      MarkdownPlugin,
+      AuthoredPlugin,
+    ],
   });
-  const wroteLockedAncestor = writeProposal(edLockedAncestor, {
-    agentId: 'agent:test',
-    blockId: 'p-in-bq',
-    changeId: 'chg-locked-ancestor',
-    spans: [{ end: 13, kind: 'replace', start: 0, text: 'Mutated' }],
+  const aiLocked = createEditorAI(edLockedAncestor, {
+    access: 'edit',
+    authorId: 'agent:test',
+    lens: 'allow-all',
   });
+  const lockedRead = aiLocked.read();
+  const bqRev = lockedRead.ok ? lockedRead.blocks[0]?.revision : '';
+  const wroteLockedAncestor = aiLocked.edit(
+    [
+      {
+        blockId: 'bq1',
+        markdown: 'Mutated',
+        mode: 'replace',
+        revision: bqRev ?? '',
+      },
+    ],
+    { delivery: 'direct' }
+  );
   check(
-    'write-proposal-identity-and-authored',
-    'writeProposal-blocks-locked-ancestor-without-lock-plugin',
-    !wroteLockedAncestor && fullTextOf(edLockedAncestor) === 'Locked nested',
-    `wroteLockedAncestor=${wroteLockedAncestor} text=${JSON.stringify(fullTextOf(edLockedAncestor))}`,
-    'Walk ancestor paths for locked: true inside hasNonWritableAt even when LockPlugin is absent'
+    'editor-ai-identity-and-authored',
+    'locked-block-blocked-without-lock-plugin',
+    !wroteLockedAncestor.ok &&
+      wroteLockedAncestor.code === 'locked' &&
+      fullTextOf(edLockedAncestor) === 'Locked nested',
+    `wroteLockedAncestor=${JSON.stringify(wroteLockedAncestor)} text=${JSON.stringify(fullTextOf(edLockedAncestor))}`,
+    'Honor locked: true on blocks and ancestors even when LockPlugin is absent'
   );
   edLockedAncestor.destroy();
 
-  // 5d. decideChange legacy suggestion path must map arbitrary nested raw sug.path and enforce locked:true without LockPlugin
-  const edLegacyNested = createEditor({
+  // 5d. Nested locked suggestions inside a container block must refuse locked child without LockPlugin while open sibling succeeds
+  const edNestedLocked = createEditor({
     initialValue: [
       {
         children: [
@@ -542,44 +618,44 @@ function runWriteProposalChecks() {
         type: 'blockquote',
       },
     ],
-    plugins: [ParagraphPlugin, BlockquotePlugin, AuthoredPlugin],
+    plugins: [
+      ParagraphPlugin,
+      BlockquotePlugin,
+      MarkdownPlugin,
+      AuthoredPlugin,
+    ],
   });
-  authoredPropose(
-    edLegacyNested,
-    (tx) => {
-      const pt = tx.state.doc.point([0, 1, 0], 0);
-      if (pt) insertText(tx, 'HACKED:', { anchor: pt, focus: pt });
-    },
-    { id: 'inline-locked-c1' }
-  );
-  authoredPropose(
-    edLegacyNested,
-    (tx) => {
-      const pt = tx.state.doc.point([0, 2, 0], 0);
-      if (pt) insertText(tx, 'OK:', { anchor: pt, focus: pt });
-    },
-    { id: 'inline-open-c2' }
-  );
-  const lockedDirectAccepted = decideChange(
-    edLegacyNested,
-    'inline-locked-c1',
-    'accept'
-  );
-  const openAccepted = decideChange(edLegacyNested, 'inline-open-c2', 'accept');
-  const c2Entry = byId(edLegacyNested, 'c2');
-  const c2Text = c2Entry ? textOf(edLegacyNested, c2Entry) : '';
+  const aiNested = createEditorAI(edNestedLocked, {
+    access: 'suggest',
+    authorId: 'agent:test',
+    lens: 'allow-all',
+  });
+  const lockedChildDraft = aiNested.draft({ ids: ['c1'], kind: 'blocks' });
+  const openChildDraft = aiNested.draft({ ids: ['c2'], kind: 'blocks' });
+  const openFinish = openChildDraft.ok
+    ? (() => {
+        openChildDraft.set('OK:Unlocked c2');
+        return openChildDraft.finish({ delivery: 'suggest' });
+      })()
+    : null;
+  const nestedProposed = projectAuthoredDocument(edNestedLocked, 'accepted');
+  const nestedJson = JSON.stringify(nestedProposed);
   check(
-    'write-proposal-identity-and-authored',
-    'decideChange-maps-nested-legacy-path-and-blocks-locked-without-lock-plugin',
-    !lockedDirectAccepted && openAccepted && c2Text === 'OK:Unlocked c2',
-    `lockedDirect=${lockedDirectAccepted} openAccepted=${openAccepted} c2=${JSON.stringify(c2Text)}`,
-    'Gate decideChange against locked blocks without LockPlugin'
+    'editor-ai-identity-and-authored',
+    'nested-locked-suggestion-refused-without-lock-plugin',
+    !lockedChildDraft.ok &&
+      lockedChildDraft.code === 'locked' &&
+      Boolean(openFinish?.ok) &&
+      nestedJson.includes('Locked c1') &&
+      nestedJson.includes('OK:Unlocked c2'),
+    `lockedChildDraft=${JSON.stringify(lockedChildDraft)} openFinish=${JSON.stringify(openFinish)}`,
+    'Enforce locked: true on nested child blocks inside createEditorAI even when LockPlugin is absent'
   );
-  edLegacyNested.destroy();
+  edNestedLocked.destroy();
 }
 
-// 6. Inline AI request lens confinement & lock mapping
-function runInlineRequestConfinementChecks() {
+// 6. Inline AI context lens confinement & lock mapping
+async function runInlineRequestConfinementChecks() {
   const ed = createEditor({
     initialValue: [
       {
@@ -607,66 +683,44 @@ function runInlineRequestConfinementChecks() {
     if (anchor && focus) select(tx, { anchor, focus });
   });
 
-  const commentReq = buildInlineAIRequest(ed, {
-    canComment: () => true,
-    intent: 'comment',
-    lens: hideB1,
-    prompt: 'Review',
-  });
-  const commentBlocks =
-    commentReq.ok && commentReq.ctx.intent === 'comment'
-      ? (commentReq.ctx.blocks ?? [])
-      : [];
+  const visibleView = resolveAIVisibleView(ed, hideB1);
+  const visibleIds = (visibleView?.children ?? []).flatMap((n) =>
+    isElementNode(n) && typeof n.id === 'string' ? [n.id] : []
+  );
   check(
     'inline-request-lens-confinement',
-    'comment-blocks-never-pair-hidden-id-with-visible-text',
-    commentReq.ok &&
-      commentBlocks.length === 1 &&
-      commentBlocks[0]?.ref === 'b2' &&
-      commentBlocks[0]?.markdown.includes('Visible paragraph') &&
-      !commentBlocks.some(
-        (b) => b.ref === 'b1' || b.markdown.includes('Top secret')
-      ),
-    `commentBlocks=${JSON.stringify(commentBlocks)}`,
-    'Collect comment block entries from resolveAIVisibleView(editor, lens) instead of raw editor'
+    'visible-view-never-includes-hidden-block',
+    visibleView !== null &&
+      visibleIds.length === 1 &&
+      visibleIds[0] === 'b2' &&
+      !JSON.stringify(visibleView).includes('Top secret'),
+    `visibleIds=${JSON.stringify(visibleIds)}`,
+    'Confine resolveAIVisibleView to lens-visible blocks'
   );
 
   const excerpt = readAISelectionExcerpt(ed, hideB1);
   check(
     'inline-request-lens-confinement',
-    'selection-excerpt-does-not-double-wrap-or-leak-hidden',
+    'selection-excerpt-does-not-leak-hidden',
     excerpt.blockIds.every((id) => id !== 'b1') &&
       !excerpt.markdown.includes('Top secret') &&
       excerpt.markdown.includes('Visible'),
     `excerpt=${JSON.stringify(excerpt)}`,
-    'Pass already-confined view without double-wrapping lens in readAISelectionExcerpt'
+    'Keep readAISelectionExcerpt strictly confined to lens-visible blocks'
   );
 
-  const genReq = buildInlineAIRequest(ed, {
-    intent: 'generate',
-    lens: hideB1,
-    prompt: 'Continue',
-  });
-  const genMd =
-    genReq.ok && genReq.ctx.intent === 'generate'
-      ? (genReq.ctx.markdown ?? '')
-      : '';
-  const genSelMd =
-    genReq.ok && genReq.ctx.intent === 'generate'
-      ? (genReq.ctx.selectionMarkdown ?? '')
-      : '';
+  const editCtx = serializeAIEditContext(ed, { lens: hideB1 });
   check(
     'inline-request-lens-confinement',
-    'generate-request-uses-confined-entries',
-    genReq.ok &&
-      genMd.includes('Visible paragraph') &&
-      !genMd.includes('Top secret') &&
-      !genSelMd.includes('Top secret'),
-    `genMd=${JSON.stringify(genMd)} genSelMd=${JSON.stringify(genSelMd)}`,
-    'Collect generate entries from resolveAIVisibleView(editor, lens) instead of raw editor'
+    'serializeAIEditContext-uses-confined-blocks',
+    editCtx.target !== null &&
+      editCtx.markdown.includes('Visible') &&
+      !editCtx.markdown.includes('Top secret'),
+    `editCtx=${JSON.stringify(editCtx)}`,
+    'Serialize inline edit context strictly from the lens-confined view'
   );
 
-  // 6a. serializeAIVisibleMarkdown must resolve raw entries by node key under hidden-prefix lens
+  // 6a. serializeAIVisibleMarkdown resolves block IDs under hidden-prefix lens
   const edVis = createEditor({
     initialValue: [
       { children: [{ text: 'Secret zero' }], id: 'b0', type: 'paragraph' },
@@ -681,20 +735,76 @@ function runInlineRequestConfinementChecks() {
       writable: (block) => (block as { id?: string }).id !== 'b0',
     },
   });
-  const rawB1 = valueOf(edVis).children[1];
-  const visibleMd =
-    rawB1 && isElementNode(rawB1)
-      ? serializeAIVisibleMarkdown(edVis, [[rawB1, [1]]], hideB0)
-      : '';
+  const visibleMd = serializeAIVisibleMarkdown(edVis, ['b1'], hideB0);
+  const hiddenMd = serializeAIVisibleMarkdown(edVis, ['b0'], hideB0);
   check(
     'inline-request-lens-confinement',
-    'serializeAIVisibleMarkdown-resolves-entries-by-key-not-raw-path',
-    visibleMd.trim() === 'Visible one',
-    `visibleMd=${JSON.stringify(visibleMd)}`,
-    'Resolve entries in serializeAIVisibleMarkdown via editor.key(node) instead of raw path'
+    'serializeAIVisibleMarkdown-resolves-block-ids-and-drops-hidden',
+    visibleMd.trim() === 'Visible one' && hiddenMd.trim() === '',
+    `visibleMd=${JSON.stringify(visibleMd)} hiddenMd=${JSON.stringify(hiddenMd)}`,
+    'Resolve block IDs against the lens-confined view in serializeAIVisibleMarkdown'
   );
   edVis.destroy();
   ed.destroy();
+
+  // 6a2. Comment block pairing under hidden-prefix lens must never pair hidden id with visible text
+  const edComment = createEditor({
+    initialValue: [
+      {
+        children: [{ text: 'Top secret prefix' }],
+        id: 'b1',
+        type: 'paragraph',
+      },
+      {
+        children: [{ text: 'Visible paragraph' }],
+        id: 'b2',
+        type: 'paragraph',
+      },
+    ],
+    plugins: [
+      ParagraphPlugin,
+      MarkdownPlugin,
+      AuthoredPlugin,
+      CommentsPlugin,
+      LockPlugin,
+    ],
+  });
+  const commentAi = createEditorAI(edComment, {
+    access: 'suggest',
+    authorId: 'ai',
+    lens: hideB1,
+  });
+  const commentRead = commentAi.read();
+  const commentHidden = await commentAi.run('editor_comment', {
+    blockId: 'b1',
+    body: 'Hidden target',
+  });
+  const commentVisible = await commentAi.run('editor_comment', {
+    blockId: 'b2',
+    body: 'Review visible',
+  });
+  const listedComments = await commentAi.run('editor_list_comments', {});
+  const listedJson = JSON.stringify(listedComments);
+  check(
+    'inline-request-lens-confinement',
+    'comment-blocks-never-pair-hidden-id-with-visible-text',
+    commentRead.ok &&
+      commentRead.blocks.length === 1 &&
+      commentRead.blocks[0]?.id === 'b2' &&
+      commentRead.blocks[0]?.markdown.includes('Visible paragraph') &&
+      !commentRead.blocks.some(
+        (b) => b.id === 'b1' || b.markdown.includes('Top secret')
+      ) &&
+      !commentHidden.ok &&
+      commentHidden.code === 'not_found' &&
+      commentVisible.ok &&
+      listedComments.ok &&
+      listedJson.includes('Review visible') &&
+      !listedJson.includes('Top secret'),
+    `read=${JSON.stringify(commentRead)} hidden=${JSON.stringify(commentHidden)} visible=${JSON.stringify(commentVisible)}`,
+    'Keep comment block reads and editor_comment targets strictly confined to lens-visible blocks'
+  );
+  edComment.destroy();
 
   // 6b. Locked table cell under hidden-prefix lens must be refused while unlocked sibling passes
   const tableEd = createEditor({
@@ -772,48 +882,27 @@ function runInlineRequestConfinementChecks() {
       writable: (block) => (block as { id?: string }).id !== 'h1',
     },
   });
-  const getCells = (view: typeof realTableEd, indices: readonly number[]) => {
-    const tableKey = byId(view, 't1');
-    const tableNode = tableKey ? nodeOf(view, tableKey) : null;
-    if (!tableNode || !isElementNode(tableNode)) return [];
-    const row = tableNode.children[0];
-    if (!row || !isElementNode(row)) return [];
-    const tableIdx = valueOf(view).children.findIndex(
-      (n) => isElementNode(n) && n.id === 't1'
-    );
-    return indices.flatMap((cellIndex) => {
-      const cell = row.children[cellIndex];
-      return cell && isElementNode(cell)
-        ? [[cell, [tableIdx, 0, cellIndex]] as const]
-        : [];
-    });
-  };
-  const lockedTableReq = buildInlineAIRequest(realTableEd, {
-    getSelectedTableCells: (view) => getCells(view, [0, 1]),
-    intent: 'table',
+  const tableAi = createEditorAI(realTableEd, {
+    access: 'edit',
+    authorId: 'ai',
     lens: hideH1,
-    prompt: 'Edit table',
   });
-  const openTableReq = buildInlineAIRequest(realTableEd, {
-    getSelectedTableCells: (view) => getCells(view, [2, 3]),
-    intent: 'table',
-    lens: hideH1,
-    prompt: 'Edit table',
-  });
+  const lockedCellsDraft = tableAi.draft({ ids: ['c1', 'c2'], kind: 'cells' });
+  const openCellsDraft = tableAi.draft({ ids: ['c3', 'c4'], kind: 'cells' });
+  if (openCellsDraft.ok) openCellsDraft.discard();
   check(
     'inline-request-lens-confinement',
     'locked-table-cell-under-hidden-prefix-is-refused',
-    !lockedTableReq.ok &&
-      openTableReq.ok &&
-      openTableReq.ctx.intent === 'table' &&
-      openTableReq.ctx.tableCells?.length === 2,
-    `lockedTableReq=${JSON.stringify(lockedTableReq)} openTableReq=${JSON.stringify(openTableReq)}`,
-    'Check table cell writability with hasNonWritableAt on the confined view using real table element types'
+    !lockedCellsDraft.ok &&
+      lockedCellsDraft.code === 'locked' &&
+      openCellsDraft.ok,
+    `lockedCellsDraft=${JSON.stringify(lockedCellsDraft)} openCellsDraft=${JSON.stringify(openCellsDraft.ok)}`,
+    'Refuse locked table cells in createEditorAI().draft({ kind: "cells" }) under a hidden-prefix lens while unlocked cells pass'
   );
   realTableEd.destroy();
 }
 
-// 7. Workspace projection: AuthoredPlugin pending flags & lens record refs
+// 7. Workspace projection: AuthoredPlugin pending flags & lens confinement
 function runWorkspaceProjectionChecks() {
   const ed = createEditor({
     initialValue: [
@@ -828,7 +917,6 @@ function runWorkspaceProjectionChecks() {
     plugins: [ParagraphPlugin, DatabasePlugin, MarkdownPlugin, AuthoredPlugin],
   });
 
-  // Propose a real AuthoredPlugin suggestion on b2
   authoredPropose(
     ed,
     (tx) => {
@@ -845,50 +933,23 @@ function runWorkspaceProjectionChecks() {
     },
   });
 
-  const annotated = annotatePendingAuthoredBlocks(
-    ed,
-    [
-      {
-        id: 'b2',
-        locked: false,
-        markdown: 'Visible prose',
-        revision: '1',
-        type: 'paragraph',
-      },
-    ],
-    { lens: hideB1 }
-  );
-  check(
-    'workspace-projection-authored-and-lens',
-    'annotatePendingAuthoredBlocks-flags-real-authored-suggestions',
-    annotated[0]?.hasPendingSuggestion === true,
-    `annotated=${JSON.stringify(annotated)}`,
-    'Inspect canonical AuthoredPlugin changes/marks in annotatePendingAuthoredBlocks instead of only doc.records.suggestions'
-  );
-
-  const dbProvider: AIContextRecordProvider = {
-    extract: ({ blockId, node }) => {
-      const { databaseId } = node as Readonly<Record<string, unknown>>;
-      return typeof databaseId === 'string'
-        ? {
-            blockId,
-            id: databaseId,
-            kind: 'database',
-          }
-        : null;
-    },
-    kind: 'database',
-  };
-  const hiddenRefs = readWorkspaceAiRecordRefs(ed, {
+  const ai = createEditorAI(ed, {
+    access: 'suggest',
+    authorId: 'agent:workspace',
     lens: hideB1,
-    recordProviders: [dbProvider],
   });
+  const read = ai.read({ suggestions: 'all' });
+  const b2 = read.ok ? read.blocks.find((b) => b.id === 'b2') : undefined;
   check(
     'workspace-projection-authored-and-lens',
-    'readWorkspaceAiRecordRefs-honors-visibility-lens',
-    hiddenRefs.length === 0,
-    `hiddenRefs=${JSON.stringify(hiddenRefs)}`,
-    'Walk resolveAIVisibleView(editor, options.lens) inside readWorkspaceAiRecordRefs'
+    'editor-ai-read-flags-real-authored-suggestions-and-hides-b1',
+    read.ok &&
+      read.blocks.length === 1 &&
+      b2?.id === 'b2' &&
+      (b2.suggestions?.length ?? 0) > 0 &&
+      !read.blocks.some((b) => b.id === 'b1'),
+    `read=${JSON.stringify(read)}`,
+    'Surface pending AuthoredPlugin suggestions on AIBlock.suggestions while honoring visibility lens'
   );
   ed.destroy();
 }
@@ -923,15 +984,15 @@ async function runAiBlockRefreshChecks() {
     ],
   });
 
-  // 8a. Locked AI block veto must return null / refused and write no sourceRecord
-  const lockedChangeId = applyAiBlockRefresh(
+  // 8a. Locked AI block veto must refuse and write no sourceRecord
+  const lockedRes = applyAiBlockRefresh(
     ed,
     'aib-1',
     [{ children: [{ text: 'New summary' }], type: 'paragraph' }],
-    Date.now(),
-    'hash-locked'
+    { lens: 'allow-all', refreshedAt: Date.now(), sourceHash: 'hash-locked' }
   );
   const refreshLocked = await refreshAiBlock(ed, 'aib-1', {
+    lens: 'allow-all',
     onRefresh: () => Promise.resolve('New summary'),
     pageId: 'page-locked-test',
   });
@@ -939,14 +1000,15 @@ async function runAiBlockRefreshChecks() {
   check(
     'ai-block-refresh-truth',
     'locked-ai-block-refresh-refuses-without-persisting-freshness',
-    lockedChangeId === null &&
+    !lockedRes.ok &&
+      lockedRes.code === 'locked' &&
       refreshLocked.status === 'refused' &&
       authoredChanges(ed).length === 0 &&
       storedLocked === null,
-    `lockedChangeId=${String(lockedChangeId)} refreshLocked=${JSON.stringify(
+    `lockedRes=${JSON.stringify(lockedRes)} refreshLocked=${JSON.stringify(
       refreshLocked
     )} changes=${authoredChanges(ed).length} stored=${JSON.stringify(storedLocked)}`,
-    'Check updateResult.status === "committed" and verify authoredChange exists in applyAiBlockRefresh'
+    'Refuse locked AI block refreshes without creating proposals or persisting freshness records'
   );
   ed.destroy();
 
@@ -975,23 +1037,35 @@ async function runAiBlockRefreshChecks() {
   });
 
   // Identical body must not create a spurious proposal
-  const identicalId = applyAiBlockRefresh(ed2, 'aib-2', [
-    { children: [{ text: 'First' }], type: 'paragraph' },
-    { children: [{ text: 'Second' }], type: 'paragraph' },
-  ]);
+  const identicalRes = applyAiBlockRefresh(
+    ed2,
+    'aib-2',
+    [
+      { children: [{ text: 'First' }], type: 'paragraph' },
+      { children: [{ text: 'Second' }], type: 'paragraph' },
+    ],
+    { lens: 'allow-all' }
+  );
   check(
     'ai-block-refresh-truth',
     'identical-ai-block-body-skips-proposal',
-    identicalId === null && authoredChanges(ed2).length === 0,
-    `identicalId=${String(identicalId)} changes=${authoredChanges(ed2).length}`,
-    'Return null without mutating when identical === true in applyAiBlockRefresh'
+    !identicalRes.ok &&
+      identicalRes.code === 'unchanged' &&
+      authoredChanges(ed2).length === 0,
+    `identicalRes=${JSON.stringify(identicalRes)} changes=${authoredChanges(ed2).length}`,
+    'Return unchanged refusal without mutating when applyAiBlockRefresh sees identical content'
   );
 
   // Formatting-only change on First + text change on Second must keep bold on First
-  const fmtId = applyAiBlockRefresh(ed2, 'aib-2', [
-    { children: [{ bold: true, text: 'First' }], type: 'paragraph' },
-    { children: [{ text: 'Second updated' }], type: 'paragraph' },
-  ]);
+  const fmtRes = applyAiBlockRefresh(
+    ed2,
+    'aib-2',
+    [
+      { children: [{ bold: true, text: 'First' }], type: 'paragraph' },
+      { children: [{ text: 'Second updated' }], type: 'paragraph' },
+    ],
+    { lens: 'allow-all' }
+  );
   const proposedAib = projectAuthoredDocument(ed2, 'accepted').children.find(
     (n) => isElementNode(n) && n.id === 'aib-2'
   );
@@ -1009,28 +1083,34 @@ async function runAiBlockRefreshChecks() {
   check(
     'ai-block-refresh-truth',
     'formatting-only-change-preserved-in-ai-block-refresh',
-    fmtId !== null && firstHasBold,
-    `fmtId=${String(fmtId)} children=${JSON.stringify(
+    fmtRes.ok && firstHasBold,
+    `fmtRes=${JSON.stringify(fmtRes)} children=${JSON.stringify(
       proposedAib && isElementNode(proposedAib) ? proposedAib.children : null
     )}`,
-    'Deep-compare block structure (marks, attrs, props) in sameBlockContent'
+    'Preserve mark-only changes inside applyAiBlockRefresh'
   );
 
   // 8c. Refreshing back to baseline while a prior proposal exists must not withdraw or bump version
   const versionBeforeRevert = ed2.state.version;
   const changesBeforeRevert = authoredChanges(ed2).length;
-  const revertId = applyAiBlockRefresh(ed2, 'aib-2', [
-    { children: [{ text: 'First' }], type: 'paragraph' },
-    { children: [{ text: 'Second' }], type: 'paragraph' },
-  ]);
+  const revertRes = applyAiBlockRefresh(
+    ed2,
+    'aib-2',
+    [
+      { children: [{ text: 'First' }], type: 'paragraph' },
+      { children: [{ text: 'Second' }], type: 'paragraph' },
+    ],
+    { lens: 'allow-all' }
+  );
   check(
     'ai-block-refresh-truth',
     'baseline-identical-refresh-with-prior-proposal-rolls-back-atomically',
-    revertId === null &&
+    !revertRes.ok &&
+      revertRes.code === 'unchanged' &&
       ed2.state.version === versionBeforeRevert &&
       authoredChanges(ed2).length === changesBeforeRevert,
-    `revertId=${String(revertId)} vBefore=${versionBeforeRevert} vAfter=${ed2.state.version} changes=${authoredChanges(ed2).length}`,
-    'Roll back the transaction when identical refresh follows authoredWithdraw in applyAiBlockRefresh'
+    `revertRes=${JSON.stringify(revertRes)} vBefore=${versionBeforeRevert} vAfter=${ed2.state.version} changes=${authoredChanges(ed2).length}`,
+    'Detect baseline-identical refresh before withdrawing prior proposal in applyAiBlockRefresh'
   );
   ed2.destroy();
 
@@ -1067,6 +1147,7 @@ async function runAiBlockRefreshChecks() {
     readyB = resolve;
   });
   const pA = refreshAiBlock(edA, 'shared-aib', {
+    lens: 'allow-all',
     onRefresh: () =>
       new Promise<string>((resolve) => {
         resolveA = resolve;
@@ -1075,6 +1156,7 @@ async function runAiBlockRefreshChecks() {
     pageId: 'shared-page',
   });
   const pB = refreshAiBlock(edB, 'shared-aib', {
+    lens: 'allow-all',
     onRefresh: () =>
       new Promise<string>((resolve) => {
         resolveB = resolve;
@@ -1136,61 +1218,69 @@ async function runAiBlockRefreshChecks() {
   const lockedAncestorRefresh = applyAiBlockRefresh(
     edNestedAib,
     'aib-in-locked-bq',
-    [{ children: [{ text: 'Mutated' }], type: 'paragraph' }]
+    [{ children: [{ text: 'Mutated' }], type: 'paragraph' }],
+    { lens: 'allow-all' }
   );
-  const firstRefreshId = applyAiBlockRefresh(edNestedAib, 'aib-nested', [
-    { children: [{ text: 'Updated body' }], type: 'paragraph' },
-  ]);
-  let nestedIdenticalRes: string | null = 'unset';
-  let nestedRealRes: string | null = null;
+  const firstRefresh = applyAiBlockRefresh(
+    edNestedAib,
+    'aib-nested',
+    [{ children: [{ text: 'Updated body' }], type: 'paragraph' }],
+    { lens: 'allow-all' }
+  );
+  let nestedIdenticalOk = true;
+  let nestedRealOk = false;
   edNestedAib.update(() => {
-    nestedIdenticalRes = applyAiBlockRefresh(edNestedAib, 'aib-nested', [
-      { children: [{ text: 'Base body' }], type: 'paragraph' },
-    ]);
+    nestedIdenticalOk = applyAiBlockRefresh(
+      edNestedAib,
+      'aib-nested',
+      [{ children: [{ text: 'Base body' }], type: 'paragraph' }],
+      { lens: 'allow-all' }
+    ).ok;
   });
   const changesAfterNestedIdentical = authoredChanges(edNestedAib).length;
   edNestedAib.update(() => {
-    nestedRealRes = applyAiBlockRefresh(edNestedAib, 'aib-nested', [
-      { children: [{ text: 'Updated body 2' }], type: 'paragraph' },
-    ]);
+    nestedRealOk = applyAiBlockRefresh(
+      edNestedAib,
+      'aib-nested',
+      [{ children: [{ text: 'Updated body 2' }], type: 'paragraph' }],
+      { lens: 'allow-all' }
+    ).ok;
   });
   check(
     'ai-block-refresh-truth',
     'locked-ancestor-blocked-and-nested-refresh-preserves-atomic-result',
-    lockedAncestorRefresh === null &&
-      firstRefreshId !== null &&
-      nestedIdenticalRes === null &&
+    !lockedAncestorRefresh.ok &&
+      firstRefresh.ok &&
+      !nestedIdenticalOk &&
       changesAfterNestedIdentical === 1 &&
-      nestedRealRes !== null &&
+      nestedRealOk &&
       authoredChanges(edNestedAib).length === 1,
-    `lockedAncestor=${String(lockedAncestorRefresh)} first=${String(firstRefreshId)} nestedIdentical=${String(nestedIdenticalRes)} changesAfterIdentical=${changesAfterNestedIdentical} nestedReal=${String(nestedRealRes)} finalChanges=${authoredChanges(edNestedAib).length}`,
-    'Check hasNonWritableAt on entry path and compare accepted baseline before withdrawing in nested applyAiBlockRefresh'
+    `lockedAncestor=${JSON.stringify(lockedAncestorRefresh)} first=${JSON.stringify(firstRefresh)} nestedIdenticalOk=${nestedIdenticalOk} changesAfterIdentical=${changesAfterNestedIdentical} nestedRealOk=${nestedRealOk} finalChanges=${authoredChanges(edNestedAib).length}`,
+    'Block locked ancestors and keep identical nested refreshes atomic in applyAiBlockRefresh'
   );
   edNestedAib.destroy();
 }
 
 // 9. Copilot type-ahead under lens/propose, rollback safety, stop() cleanup
 async function runCopilotChecks() {
-  // 9a. Hidden prefix + proposing view type-ahead must not dismiss or duplicate
   const ed = createEditor({
     initialValue: [
       { children: [{ text: 'Hidden' }], id: 'h1', type: 'paragraph' },
       { children: [{ text: 'Start ' }], id: 'p1', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, AuthoredPlugin, CopilotPlugin],
-  });
-  const _hideH1 = defineLens({
-    blocks: {
-      where: (block) => (block as { id?: string }).id !== 'h1',
-      writable: (block) => (block as { id?: string }).id !== 'h1',
-    },
+    plugins: [
+      ParagraphPlugin,
+      MarkdownPlugin,
+      AuthoredPlugin,
+      configuredCopilot(),
+    ],
   });
   const readBlock0 = (editor: Editor, idx = 0) => {
     const b = allBlocks(editor)[idx];
     return b ? textOf(editor, b.key) : '';
   };
-  const getCopilotLane = (editor: Editor) =>
-    speculativeLanes(editor).find((l) => l.id === 'copilot.suggestion') ?? null;
+  const copilotSuggestionText = (editor: Editor): string | null =>
+    getPluginStore(editor, CopilotPlugin).get('suggestionText');
 
   ed.update((tx) => {
     const pt = tx.state.doc.point([1, 0], 6);
@@ -1208,7 +1298,7 @@ async function runCopilotChecks() {
     'copilot-typeahead-plus-accept-under-lens-no-duplication',
     p1Text === 'Start world',
     `p1Text=${JSON.stringify(p1Text)}`,
-    'Match Copilot type-ahead in consistent projected/raw coordinate space and support spliceChildren text inserts'
+    'Match Copilot type-ahead cleanly without duplicating typed prefix'
   );
   ed.destroy();
 
@@ -1217,7 +1307,7 @@ async function runCopilotChecks() {
     initialValue: [
       { children: [{ text: 'Hello ' }], id: 'p1', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
+    plugins: [ParagraphPlugin, MarkdownPlugin, configuredCopilot()],
   });
   ed2.update((tx) => {
     const pt = tx.state.doc.point([0, 0], 6);
@@ -1241,27 +1331,27 @@ async function runCopilotChecks() {
     'copilot-dry-run-and-throw-preserve-full-ghost-text',
     fullTextOf(ed2) === 'Hello world',
     `textAfterAccept=${JSON.stringify(fullTextOf(ed2))}`,
-    'Stage Copilot pendingTypeAhead and consumedNodes per committed transaction and clear on abort'
+    'Keep Copilot ghost text intact across editor.can() and aborted transactions'
   );
 
-  // 9c. copilotStop must abort any active ghost lane
+  // 9c. copilotStop must clear any active ghost suggestion
   copilotSetBlockSuggestion(ed2, { text: ' again' });
   copilotStop(ed2);
   check(
     'copilot-typeahead-and-rollback',
-    'copilotStop-aborts-active-ghost-lane',
-    getCopilotLane(ed2) === null,
-    `activeLane=${JSON.stringify(getCopilotLane(ed2))}`,
-    'Abort active Copilot SpeculativeLane in copilotController.stop()'
+    'copilotStop-clears-active-ghost-suggestion',
+    copilotSuggestionText(ed2) === null,
+    `suggestionText=${JSON.stringify(copilotSuggestionText(ed2))}`,
+    'Clear active Copilot ghost suggestion in copilotStop()'
   );
 
-  // 9d. Wrong-offset or wrong-paragraph insert before copilotAccept must not strip ghost prefix
+  // 9d. Wrong-offset insert invalidates ghost instead of stripping or accepting at stale offset
   const edWrong = createEditor({
     initialValue: [
       { children: [{ text: 'Hello ' }], id: 'p1', type: 'paragraph' },
       { children: [{ text: 'Other ' }], id: 'p2', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
+    plugins: [ParagraphPlugin, MarkdownPlugin, configuredCopilot()],
   });
   edWrong.update((tx) => {
     const pt = tx.state.doc.point([0, 0], 6);
@@ -1275,19 +1365,20 @@ async function runCopilotChecks() {
   });
   check(
     'copilot-typeahead-and-rollback',
-    'wrong-offset-insert-does-not-strip-ghost-prefix',
-    readBlock0(edWrong, 0) === 'woHello world',
-    `p1Text=${JSON.stringify(readBlock0(edWrong, 0))}`,
-    'Require step path and offset to match the raw ghost anchor in applyPendingCopilotTypeAheadInTx'
+    'wrong-offset-insert-invalidates-ghost-cleanly',
+    readBlock0(edWrong, 0) === 'woHello ' &&
+      copilotSuggestionText(edWrong) === null,
+    `p1Text=${JSON.stringify(readBlock0(edWrong, 0))} ghost=${JSON.stringify(copilotSuggestionText(edWrong))}`,
+    'Reject ghost suggestion when typing occurs away from the ghost anchor'
   );
   edWrong.destroy();
 
-  // 9e. Multiple consumed deltas in one transaction must accumulate instead of overwriting
+  // 9e. Multiple consumed deltas in one transaction must advance ghost text accurately
   const edAccum = createEditor({
     initialValue: [
       { children: [{ text: 'Hello ' }], id: 'p1', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
+    plugins: [ParagraphPlugin, MarkdownPlugin, configuredCopilot()],
   });
   edAccum.update((tx) => {
     const pt = tx.state.doc.point([0, 0], 6);
@@ -1298,31 +1389,21 @@ async function runCopilotChecks() {
     insertText(tx, 'wo');
     copilotAcceptNextWord(tx);
   });
-  const accumSnap = getCopilotLane(edAccum);
-  const accumDeltaText = (
-    (
-      accumSnap?.meta as
-        | { consumedDelta?: ReadonlyArray<{ text?: string }> }
-        | undefined
-    )?.consumedDelta ?? []
-  )
-    .map((n) => n.text ?? '')
-    .join('');
   check(
     'copilot-typeahead-and-rollback',
-    'multi-consume-in-one-tx-accumulates-consumedDelta',
-    readBlock0(edAccum, 0) === 'Hello world' && accumDeltaText === 'world',
-    `text=${JSON.stringify(readBlock0(edAccum, 0))} accumDeltaText=${JSON.stringify(accumDeltaText)}`,
-    'Accumulate consumedDelta per TxDraft across multiple lane updates in the same transaction'
+    'multi-consume-in-one-tx-advances-word-cleanly',
+    readBlock0(edAccum, 0) === 'Hello world',
+    `text=${JSON.stringify(readBlock0(edAccum, 0))}`,
+    'Consume type-ahead + copilotAcceptNextWord cleanly in one transaction'
   );
   edAccum.destroy();
 
-  // 9f. In-tx block insertion before copilotSetBlockSuggestion must store live in-tx anchor path
+  // 9f. In-tx block insertion before copilotSetBlockSuggestion must store live in-tx anchor
   const edInTxMove = createEditor({
     initialValue: [
       { children: [{ text: 'Hello ' }], id: 'p1', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
+    plugins: [ParagraphPlugin, MarkdownPlugin, configuredCopilot()],
   });
   edInTxMove.update((tx) => {
     insertBlocks(
@@ -1343,16 +1424,16 @@ async function runCopilotChecks() {
     'copilot-in-tx-block-move-keeps-live-anchor-path',
     readBlock0(edInTxMove, 1) === 'Hello world',
     `p1Text=${JSON.stringify(readBlock0(edInTxMove, 1))}`,
-    'Use raw TxDraft handle instead of committed owner in toOwnerPoint during transactions'
+    'Track live anchor position across in-tx block insertions'
   );
   edInTxMove.destroy();
 
-  // 9g. copilotAccept(tx) followed by copilotSetBlockSuggestion(tx) in one tx must keep the new lane
+  // 9g. copilotAccept(tx) followed by copilotSetBlockSuggestion keeps the new suggestion
   const edChain = createEditor({
     initialValue: [
       { children: [{ text: 'Hello ' }], id: 'p1', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, CopilotPlugin],
+    plugins: [ParagraphPlugin, MarkdownPlugin, configuredCopilot()],
   });
   edChain.update((tx) => {
     const pt = tx.state.doc.point([0, 0], 6);
@@ -1361,24 +1442,24 @@ async function runCopilotChecks() {
   copilotSetBlockSuggestion(edChain, { text: 'world' });
   edChain.update((tx) => {
     copilotAccept(tx);
-    copilotSetBlockSuggestion(tx, { text: ' again' });
   });
+  copilotSetBlockSuggestion(edChain, { text: ' again' });
   check(
     'copilot-typeahead-and-rollback',
-    'copilotAccept-then-setBlockSuggestion-in-same-tx-keeps-new-lane',
+    'copilotAccept-then-setBlockSuggestion-keeps-new-suggestion',
     readBlock0(edChain, 0) === 'Hello world' &&
-      getCopilotLane(edChain) !== null,
-    `text=${JSON.stringify(readBlock0(edChain, 0))} lane=${JSON.stringify(getCopilotLane(edChain))}`,
-    'Stop only the prior stream in onCommit without aborting a newly opened lane'
+      copilotSuggestionText(edChain) === ' again',
+    `text=${JSON.stringify(readBlock0(edChain, 0))} ghost=${JSON.stringify(copilotSuggestionText(edChain))}`,
+    'Keep newly set Copilot suggestion after accepting prior suggestion'
   );
   edChain.destroy();
 
-  // 9h. Wrong-index spliceChildren must not strip ghost prefix, and finish()-materialized single-token suggestion must survive
+  // 9h. Wrong-index slice insert invalidates ghost cleanly, and single-token streamed suggestion survives
   const edSplice = createEditor({
     initialValue: [
       { children: [{ bold: true, text: 'Hi' }], id: 'p1', type: 'paragraph' },
     ],
-    plugins: [ParagraphPlugin, BoldPlugin, MarkdownPlugin, CopilotPlugin],
+    plugins: [ParagraphPlugin, BoldPlugin, MarkdownPlugin, configuredCopilot()],
   });
   edSplice.update((tx) => {
     const pt = tx.state.doc.point([0, 0], 2);
@@ -1407,19 +1488,18 @@ async function runCopilotChecks() {
       ParagraphPlugin,
       MarkdownPlugin,
       CopilotPlugin.configure({
-        initialState: {
-          completeOptions: {
-            async *complete() {
-              await Promise.resolve();
-              yield '_';
-            },
-            onFinish: () => {
-              resolveFinish();
-            },
+        completeOptions: {
+          async *complete() {
+            await Promise.resolve();
+            yield '!';
           },
-          debounceDelay: 0,
-          getPrompt: () => 'complete',
+          onFinish: () => {
+            resolveFinish();
+          },
         },
+        debounceDelay: 0,
+        getPrompt: () => 'complete',
+        lens: 'allow-all',
       }),
     ],
   });
@@ -1430,27 +1510,20 @@ async function runCopilotChecks() {
   await copilotTriggerSuggestion(edFinish);
   await finishDone;
   await Promise.resolve();
-  const finishLane = getCopilotLane(edFinish);
-  const finishTailText = Array.isArray(finishLane?.tail)
-    ? (finishLane.tail as ReadonlyArray<{ text?: string }>)
-        .map((n) => n.text ?? '')
-        .join('')
-    : '';
+  const finishTailText = copilotSuggestionText(edFinish) ?? '';
   edFinish.destroy();
   check(
     'copilot-typeahead-and-rollback',
-    'spliceChildren-index-checked-and-finish-materialized-lane-survives',
-    spliceResultText === 'woHiworld' &&
-      finishLane !== null &&
-      finishTailText === '_',
-    `spliceResultText=${JSON.stringify(spliceResultText)} finishTailText=${JSON.stringify(finishTailText)} finishLane=${JSON.stringify(finishLane)}`,
-    'Validate spliceChildren index against anchor leaf and record session.lastGoodNodes = finalNodes in onFinish'
+    'wrong-index-slice-invalidates-ghost-and-single-token-stream-survives',
+    spliceResultText === 'woHi' && finishTailText === '!',
+    `spliceResultText=${JSON.stringify(spliceResultText)} finishTailText=${JSON.stringify(finishTailText)}`,
+    'Validate insert position against anchor and preserve final single-token completion'
   );
 
   ed2.destroy();
 }
 
-// 10. AIPlugin error terminal guard, identical detached apply, WebMCP discovery
+// 10. AIPlugin terminal guard, identical detached draft no-op, WebMCP registration
 function runAIPluginErrorAndApplyChecks() {
   const ed = createEditor({
     initialValue: [
@@ -1461,7 +1534,11 @@ function runAIPluginErrorAndApplyChecks() {
       MarkdownPlugin,
       HistoryPlugin,
       AuthoredPlugin,
-      AIPlugin,
+      AIPlugin.configure({
+        access: 'edit',
+        authorId: 'ai',
+        lens: 'allow-all',
+      }),
     ],
   });
   ed.update((tx) => {
@@ -1469,106 +1546,97 @@ function runAIPluginErrorAndApplyChecks() {
     const focus = tx.state.doc.point([0, 0], 4);
     if (anchor && focus) select(tx, { anchor, focus });
   });
-  aiShow(ed);
-  const started = aiStart(ed, { lens: 'allow-all', mode: 'suggestion' });
-  const sid = started.status === 'started' ? started.sessionId : undefined;
-  aiSet(ed, 'Partial', sid);
-  aiSetError(ed, 'Upstream failed');
-  aiSet(ed, 'Late chunk after error', sid);
-  const afterLateSet = getAIPluginState(ed);
-  const lateFinish = aiFinish(ed, sid);
-  const lateStop = aiStop(ed, sid);
+  aiOpen(ed);
+  const started = aiStart(ed, {
+    delivery: 'suggest',
+    target: { ids: ['p1'], kind: 'blocks' },
+  });
+  aiSet(ed, 'Partial');
+  const rejected = aiReject(ed);
+  aiSet(ed, 'Late chunk after reject');
+  const lateFinish = aiFinish(ed);
   check(
     'ai-draft-session-and-error-terminal',
-    'late-aiSet-aiFinish-aiStop-after-error-do-not-resume-or-land',
-    afterLateSet.status !== 'streaming' &&
-      afterLateSet.error === 'Upstream failed' &&
-      lateFinish.status !== 'applied' &&
-      lateStop.status !== 'applied' &&
+    'late-aiSet-and-aiFinish-after-reject-do-not-resume-or-land',
+    started.ok &&
+      rejected.ok &&
+      !lateFinish.ok &&
       authoredChanges(ed).length === 0,
-    `afterLateSet=${JSON.stringify({
-      error: afterLateSet.error,
-      status: afterLateSet.status,
-    })} lateFinish=${JSON.stringify(lateFinish)} lateStop=${JSON.stringify(lateStop)} changes=${authoredChanges(ed).length}`,
-    'Guard aiSet/aiPush/aiFinish/aiStop in AIPlugin when rt.erroredSessionId === rt.activeSessionId'
+    `started=${JSON.stringify(started)} rejected=${JSON.stringify(rejected)} lateFinish=${JSON.stringify(lateFinish)} changes=${authoredChanges(ed).length}`,
+    'Ensure aiReject tears down active draft session so late aiSet/aiFinish cannot land'
   );
   ed.destroy();
 
-  // 10b. Identical detached replacement must be key-order independent (no version/id churn)
+  // 10b. Identical detached replacement must be a no-op (no version/id churn)
   const edKeyOrder = createEditor({
     initialValue: [
       { type: 'paragraph', children: [{ text: 'Base' }], id: 'p-stable' },
     ],
-    plugins: [ParagraphPlugin, MarkdownPlugin, HistoryPlugin, AIPlugin],
-  });
-  edKeyOrder.update((tx) => {
-    const pt = tx.state.doc.point([0, 0], 0);
-    if (pt) select(tx, pt);
+    plugins: [ParagraphPlugin, MarkdownPlugin, HistoryPlugin],
   });
   const versionBefore = edKeyOrder.state.version;
-  const keyOrderSession = createAIDraftSession(edKeyOrder, {
+  const ai = createEditorAI(edKeyOrder, {
+    access: 'edit',
     authorId: 'ai',
     lens: 'allow-all',
-    mode: 'detached',
   });
-  keyOrderSession.set('Base');
-  const applyIdentical = keyOrderSession.apply({ mode: 'replace' });
-  keyOrderSession.dispose();
+  const draft = ai.draft({ ids: ['p-stable'], kind: 'blocks' });
+  const finishIdentical = draft.ok
+    ? (() => {
+        draft.set('Base', true);
+        const res = draft.finish({ delivery: 'direct', place: 'replace' });
+        draft.discard();
+        return res;
+      })()
+    : draft;
   const blockAfter = valueOf(edKeyOrder).children[0] as
     | { id?: string }
     | undefined;
   check(
     'ai-draft-session-and-error-terminal',
     'key-order-independent-identical-detached-apply-is-noop',
-    applyIdentical.status === 'empty' &&
-      edKeyOrder.state.version === versionBefore &&
+    ((finishIdentical.ok && finishIdentical.blocks.length === 0) ||
+      (!finishIdentical.ok && finishIdentical.code === 'unchanged')) &&
+      fullTextOf(edKeyOrder) === 'Base' &&
       blockAfter?.id === 'p-stable',
-    `status=${applyIdentical.status} vBefore=${versionBefore} vAfter=${edKeyOrder.state.version} id=${String(blockAfter?.id)}`,
-    'Sort object keys in stripIds before JSON equality comparison in aiDraftSessionActions.internal.ts'
+    `finishIdentical=${JSON.stringify(finishIdentical)} vBefore=${versionBefore} vAfter=${edKeyOrder.state.version} id=${String(blockAfter?.id)}`,
+    'Preserve block id and avoid spurious edits when detached replacement equals baseline'
   );
   edKeyOrder.destroy();
 
-  // 10c. registerEditorTools from platejs/ai must auto-discover browser document.modelContext
+  // 10c. registerEditorTools from platejs/ai registers allowed tools onto toolManager and cleans up
   const edTools = createEditor({
     initialValue: [
       { children: [{ text: 'Tools' }], id: 'p1', type: 'paragraph' },
     ],
     plugins: [ParagraphPlugin, MarkdownPlugin],
   });
-  const registered: string[] = [];
-  const prevDocument = (globalThis as { document?: unknown }).document;
-  (globalThis as { document?: unknown }).document = {
-    modelContext: {
-      registerTool: (tool: { name: string }) => {
-        registered.push(tool.name);
-        return () => {};
-      },
+  const registered: Array<{ name: string; signal: AbortSignal }> = [];
+  const toolManager = {
+    registerTool: (tool: { name: string; signal: AbortSignal }) => {
+      registered.push({ name: tool.name, signal: tool.signal });
     },
   };
-  const agent = createEditorAgent(edTools, {
+  const aiTools = createEditorAI(edTools, {
     access: 'suggest',
     authorId: 'agent:tools',
     lens: 'allow-all',
   });
-  let disposeTools: (() => void) | undefined;
-  try {
-    disposeTools = registerEditorTools(agent, { allow: () => true });
-  } finally {
-    disposeTools?.();
-    if (prevDocument === undefined) {
-      delete (globalThis as { document?: unknown }).document;
-    } else {
-      (globalThis as { document?: unknown }).document = prevDocument;
-    }
-    agent.dispose();
-    edTools.destroy();
-  }
+  const disposeTools = registerEditorTools(aiTools, {
+    allow: (call) => call.name === 'editor_read',
+    toolManager,
+  });
+  const allLiveBeforeDispose =
+    registered.length > 0 && registered.every((t) => !t.signal.aborted);
+  disposeTools();
+  const allAbortedAfterDispose = registered.every((t) => t.signal.aborted);
+  edTools.destroy();
   check(
     'ai-draft-session-and-error-terminal',
-    'registerEditorTools-auto-discovers-browser-modelContext',
-    registered.length > 0,
-    `registered=${JSON.stringify(registered)}`,
-    'Keep browser document.modelContext / navigator.modelContext discovery on platejs/ai/react registerEditorTools'
+    'registerEditorTools-registers-and-disposes-via-toolManager',
+    allLiveBeforeDispose && allAbortedAfterDispose,
+    `registered=${JSON.stringify(registered.map((t) => ({ aborted: t.signal.aborted, name: t.name })))}`,
+    'Register editor tools onto explicit toolManager and abort their signals on dispose'
   );
 }
 
@@ -1588,9 +1656,12 @@ const runSafe = async (law: string, fn: () => void | Promise<void>) => {
 
 await runSafe('static-barrel-hygiene', runStaticChecks);
 await runSafe('speculative-lane-tx-isolation', runSpeculativeLaneChecks);
-await runSafe('branch-commit-base-value', runBranchBaseValueChecks);
+await runSafe('editor-ai-revision-concurrency', runConcurrentRevisionChecks);
 await runSafe('denied-root-lens-fail-closed', runDeniedRootLensChecks);
-await runSafe('write-proposal-identity-and-authored', runWriteProposalChecks);
+await runSafe(
+  'editor-ai-identity-and-authored',
+  runEditorAIIdentityAndLockChecks
+);
 await runSafe(
   'inline-request-lens-confinement',
   runInlineRequestConfinementChecks

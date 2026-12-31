@@ -25,9 +25,11 @@ import {
   TableIcon,
   XIcon,
 } from 'lucide-react';
-import { finalizeAIToolActivity } from 'platejs/ai';
-import type { AgentMemoryEntry } from 'platejs/ai/memory';
-import type { WorkspaceContextPage } from 'platejs/ai/workspace';
+import type { AgentMemoryEntry } from 'platejs/agent/memory';
+import {
+  finalizeAIToolActivity,
+  type WorkspaceContextPage,
+} from 'platejs/agent/runs';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

@@ -27,14 +27,6 @@ import {
 import {
   type AgentMemoryEntry,
   type AgentProject,
-  type MemoryImportCandidate,
-  type MemoryProvenance,
-  type MemoryScopeBinding,
-  type MemoryScreenResult,
-  type MemoryStatus,
-  type ThreadBranchArtifactState,
-  type ThreadBranchNode,
-  type ThreadBranchTreeItem,
   buildThreadBranchTree,
   computeMemoryPayloadSha256,
   extractMemorySearchTokens,
@@ -43,11 +35,19 @@ import {
   MAX_PROJECT_FILE_EXCERPT_CHARS,
   MAX_PROJECT_FILE_TITLE_CHARS,
   MAX_PROJECT_NAME_CHARS,
+  type MemoryImportCandidate,
+  type MemoryProvenance,
+  type MemoryScopeBinding,
+  type MemoryScreenResult,
+  type MemoryStatus,
   parseImportedMemories,
   recallMemoriesLexical,
   sanitizeProjectInstructions,
   screenMemoryContent,
-} from 'platejs/ai/memory';
+  type ThreadBranchArtifactState,
+  type ThreadBranchNode,
+  type ThreadBranchTreeItem,
+} from 'platejs/agent/memory';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

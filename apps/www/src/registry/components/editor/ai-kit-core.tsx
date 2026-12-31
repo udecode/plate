@@ -25,14 +25,11 @@ import {
   textOf,
 } from 'platejs';
 import {
-  type AIPluginState,
+  aiClose,
+  aiFinish,
+  aiOpen,
   AIPlugin,
-  aiHide,
-  aiShow,
-  aiStop,
-  aiToggleShowChanges,
-  getAIOwnerEditor,
-  getAIPluginState,
+  type InlineAIState,
 } from 'platejs/ai/react';
 import {
   focusEditor,
@@ -54,6 +51,7 @@ import * as React from 'react';
 
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
+import { aiVisibilityLens } from './ai-lens';
 import {
   AIToolbarIcon,
   type InlineAIChat,
@@ -76,6 +74,141 @@ export type InlineAIPhase =
   | 'reviewing'
   | 'streaming';
 
+/** App-owned inline AI chrome state that lives outside headless `AIPlugin`. */
+export type InlineAIUIState = Readonly<{
+  dismissedError: string | null;
+  error: string | null;
+  showChanges: boolean;
+  sourceText: string;
+  turnCount: number;
+}>;
+
+const INITIAL_INLINE_AI_UI_STATE: InlineAIUIState = {
+  dismissedError: null,
+  error: null,
+  showChanges: false,
+  sourceText: '',
+  turnCount: 0,
+};
+
+type InlineAIUIStore = {
+  listeners: Set<() => void>;
+  state: InlineAIUIState;
+  subscribedToPlugin: boolean;
+};
+
+const inlineAIUIStores = new WeakMap<Editor, InlineAIUIStore>();
+
+export const getAIState = (editor: Editor): InlineAIState =>
+  getPluginStore(editor, AIPlugin).get();
+
+const notifyUIStore = (store: InlineAIUIStore) => {
+  for (const listener of [...store.listeners]) listener();
+};
+
+const updateInlineAIUIStore = (
+  editor: Editor,
+  updater: (current: InlineAIUIState) => InlineAIUIState
+) => {
+  const store = getInlineAIUIStore(editor);
+  const next = updater(store.state);
+
+  if (next === store.state) return;
+  store.state = next;
+  notifyUIStore(store);
+};
+
+const getInlineAIUIStore = (editor: Editor): InlineAIUIStore => {
+  let store = inlineAIUIStores.get(editor);
+
+  if (!store) {
+    store = {
+      listeners: new Set(),
+      state: INITIAL_INLINE_AI_UI_STATE,
+      subscribedToPlugin: false,
+    };
+    inlineAIUIStores.set(editor, store);
+  }
+
+  if (!store.subscribedToPlugin && hasPlugin(editor, AIPlugin)) {
+    store.subscribedToPlugin = true;
+    const target = store;
+
+    getPluginStore(editor, AIPlugin).subscribe((next, prev) => {
+      if (
+        isAiActive(prev) &&
+        !isAiActive(next) &&
+        target.state !== INITIAL_INLINE_AI_UI_STATE
+      ) {
+        target.state = INITIAL_INLINE_AI_UI_STATE;
+        notifyUIStore(target);
+      }
+    });
+  }
+
+  return store;
+};
+
+export const getInlineAIUIState = (editor: Editor): InlineAIUIState =>
+  getInlineAIUIStore(editor).state;
+
+export function useInlineAIUIState<T>(
+  editor: Editor,
+  selector: (state: InlineAIUIState) => T
+): T {
+  const store = getInlineAIUIStore(editor);
+
+  return React.useSyncExternalStore(
+    (listener) => {
+      store.listeners.add(listener);
+
+      return () => {
+        store.listeners.delete(listener);
+      };
+    },
+    () => selector(store.state),
+    () => selector(INITIAL_INLINE_AI_UI_STATE)
+  );
+}
+
+export const resetInlineAIUIState = (editor: Editor) => {
+  updateInlineAIUIStore(editor, () => INITIAL_INLINE_AI_UI_STATE);
+};
+
+export const setInlineAIError = (
+  editor: Editor,
+  error: string | null,
+  dismissedChatError?: string | null
+) => {
+  if (error === null && hasPlugin(editor, AIPlugin)) {
+    getPluginStore(editor, AIPlugin).set({ refusal: null });
+  }
+  updateInlineAIUIStore(editor, (current) => ({
+    ...current,
+    dismissedError: error === null ? (dismissedChatError ?? null) : null,
+    error,
+  }));
+};
+
+export const toggleInlineAIShowChanges = (editor: Editor) => {
+  updateInlineAIUIStore(editor, (current) => ({
+    ...current,
+    showChanges: !current.showChanges,
+  }));
+};
+
+export const setInlineAIDraftMeta = (
+  editor: Editor,
+  patch: Partial<
+    Pick<InlineAIUIState, 'showChanges' | 'sourceText' | 'turnCount'>
+  >
+) => {
+  updateInlineAIUIStore(editor, (current) => ({
+    ...current,
+    ...patch,
+  }));
+};
+
 type InlineAIControllerEntry = {
   chat: InlineAIChat | null;
   onClose: (() => void) | null;
@@ -84,18 +217,17 @@ type InlineAIControllerEntry = {
 const inlineAIControllers = new WeakMap<Editor, InlineAIControllerEntry>();
 
 const getInlineAIController = (editor: Editor): InlineAIControllerEntry => {
-  const owner = getAIOwnerEditor(editor);
-  let entry = inlineAIControllers.get(owner);
+  let entry = inlineAIControllers.get(editor);
 
   if (!entry) {
     entry = { chat: null, onClose: null };
-    inlineAIControllers.set(owner, entry);
+    inlineAIControllers.set(editor, entry);
   }
 
   return entry;
 };
 
-/** Registers the open AI menu's local state cleanup on the owner editor's close path. */
+/** Registers the open AI menu's local state cleanup on the editor's close path. */
 export const registerInlineAIMenuClose = (
   editor: Editor,
   onClose: (() => void) | null
@@ -112,29 +244,27 @@ export const registerInlineAIMenuClose = (
 };
 
 export const hasDetachedDraft = (
-  state: Pick<AIPluginState, 'draftNodes' | 'mode'>
-) => state.mode === 'detached' && state.draftNodes.length > 0;
+  state: Pick<InlineAIState, 'changeId' | 'nodes'>
+) => state.changeId === null && state.nodes.length > 0;
 
 export const isAiActive = (
-  state: Pick<AIPluginState, 'draftNodes' | 'mode' | 'open' | 'status'>
-) => state.open || state.status === 'streaming' || hasDetachedDraft(state);
+  state: Pick<InlineAIState, 'changeId' | 'isOpen' | 'nodes' | 'status'>
+) => state.isOpen || state.status === 'streaming' || hasDetachedDraft(state);
 
 const resolveStoreAIPhase = (
   state: Pick<
-    AIPluginState,
-    'changeId' | 'draftNodes' | 'error' | 'mode' | 'open' | 'status'
-  >
+    InlineAIState,
+    'changeId' | 'isOpen' | 'nodes' | 'refusal' | 'status'
+  >,
+  error: string | null = null
 ): InlineAIPhase => {
   if (state.status === 'streaming') return 'streaming';
   if (hasDetachedDraft(state)) return 'reviewing';
-  if (!state.open) return 'closed';
-  if (
-    state.status === 'reviewing' ||
-    (state.mode === 'suggestion' && state.changeId !== null)
-  ) {
+  if (!state.isOpen) return 'closed';
+  if (state.status === 'review' || state.changeId !== null) {
     return 'reviewing';
   }
-  if (state.error !== null) return 'error';
+  if (state.refusal !== null || error !== null) return 'error';
 
   return 'prompt';
 };
@@ -142,10 +272,11 @@ const resolveStoreAIPhase = (
 /** Computes the active inline AI phase from plugin state and live chat state. */
 export const resolveInlineAIPhase = (
   state: Pick<
-    AIPluginState,
-    'changeId' | 'draftNodes' | 'error' | 'mode' | 'open' | 'status'
+    InlineAIState,
+    'changeId' | 'isOpen' | 'nodes' | 'refusal' | 'status'
   >,
-  chat: InlineAIChat | null
+  chat: InlineAIChat | null,
+  uiError: string | null = null
 ): InlineAIPhase => {
   if (
     state.status === 'streaming' ||
@@ -155,9 +286,9 @@ export const resolveInlineAIPhase = (
   ) {
     return 'streaming';
   }
-  if (state.open && chat?.ask?.status === 'done') return 'reviewing';
+  if (state.isOpen && chat?.ask?.status === 'done') return 'reviewing';
 
-  return resolveStoreAIPhase(state);
+  return resolveStoreAIPhase(state, uiError ?? chat?.error ?? null);
 };
 
 /** Single close path: hides the session, clears menu state, and optionally returns editor focus. */
@@ -165,13 +296,12 @@ export const closeInlineAI = (
   editor: Editor,
   options?: Readonly<{ restoreFocus?: boolean }>
 ): boolean => {
-  const owner = getAIOwnerEditor(editor);
+  aiClose(editor);
 
-  aiHide(owner);
+  if (getAIState(editor).isOpen) return false;
 
-  if (getAIPluginState(owner).open) return false;
-
-  inlineAIControllers.get(owner)?.onClose?.();
+  resetInlineAIUIState(editor);
+  inlineAIControllers.get(editor)?.onClose?.();
 
   if (options?.restoreFocus) {
     focusEditor(editor);
@@ -185,18 +315,17 @@ export const closeInlineAI = (
  * 1st Escape aborts streaming keeping partial output in review; 2nd Escape discards and refocuses.
  */
 export const dismissInlineAI = (editor: Editor): boolean => {
-  const owner = getAIOwnerEditor(editor);
-  const state = getAIPluginState(owner);
-  const chat = inlineAIControllers.get(owner)?.chat ?? null;
-  const phase = resolveInlineAIPhase(state, chat);
+  const state = getAIState(editor);
+  const chat = inlineAIControllers.get(editor)?.chat ?? null;
+  const uiError = getInlineAIUIState(editor).error;
+  const phase = resolveInlineAIPhase(state, chat, uiError);
 
   if (phase === 'closed') return false;
 
   if (phase === 'streaming') {
-    if (chat) {
-      chat.stop();
-    } else {
-      aiStop(owner);
+    chat?.stop();
+    if (getAIState(editor).status === 'streaming') {
+      aiFinish(editor);
     }
 
     return true;
@@ -269,17 +398,9 @@ const shouldHandleInlineAIEscapeEvent = (
 export function InlineAIEscapeOwner() {
   const editor = useEditor();
   const chat = React.use(InlineAIChatContext);
-  const storePhase = usePluginStore(AIPlugin, resolveStoreAIPhase);
-  const open = usePluginStore(AIPlugin, (s) => s.open);
-  const phase: InlineAIPhase =
-    storePhase === 'streaming' ||
-    chat?.status === 'submitted' ||
-    chat?.status === 'streaming' ||
-    chat?.ask?.status === 'streaming'
-      ? 'streaming'
-      : open && chat?.ask?.status === 'done'
-        ? 'reviewing'
-        : storePhase;
+  const uiError = useInlineAIUIState(editor, (s) => s.error);
+  const storeState = usePluginStore(AIPlugin, (s) => s);
+  const phase = resolveInlineAIPhase(storeState, chat, uiError);
 
   useIsomorphicLayoutEffect(() => {
     const entry = getInlineAIController(editor);
@@ -349,7 +470,7 @@ export const hostsInlineAI = ({
   element,
   key,
 }: Readonly<{ editor: Editor; element: ElementNode; key?: NodeKey }>) => {
-  const state = getAIPluginState(editor);
+  const state = getAIState(editor);
 
   if (!state.anchorKey) return false;
   if (key !== undefined && key !== state.anchorKey) return false;
@@ -361,7 +482,7 @@ export const hostsInlineAI = ({
   }
   if (hasDetachedDraft(state)) return true;
 
-  return state.open && !isTableStructure(editor, element);
+  return state.isOpen && !isTableStructure(editor, element);
 };
 
 export const aiPresentationFacet =
@@ -433,7 +554,7 @@ function TableAIToolbarButton({
         if (editor.readOnly || (guard && !guard('ai'))) return;
 
         focusEditor(editor);
-        aiShow(editor);
+        aiOpen(editor);
       }}
       {...overlayButtonProps}
     >
@@ -464,12 +585,15 @@ export function createInlineAIKit(
     const anchorKey = widget.slice('ai-inline-preview:'.length) as NodeKey;
     const resolvedPresentation = facet(editor, aiPresentationFacet).at(-1);
     const hasDraft = usePluginStore(AIPlugin, hasDetachedDraft);
-    const showChanges = usePluginStore(AIPlugin, 'showChanges');
-    const hasSource = usePluginStore(
-      AIPlugin,
+    const showChanges = useInlineAIUIState(
+      editor,
+      (state) => state.showChanges
+    );
+    const hasSource = useInlineAIUIState(
+      editor,
       (state) => state.sourceText.length > 0
     );
-    const turnCount = usePluginStore(AIPlugin, 'turnCount');
+    const turnCount = useInlineAIUIState(editor, (state) => state.turnCount);
     const rewrites = React.use(InlineAIChatContext)?.intent === 'edit';
 
     const chatEditorNode = <ChatEditor presentation={resolvedPresentation} />;
@@ -500,7 +624,7 @@ export function createInlineAIKit(
                     : 'border-border/80 bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
                 )}
                 data-slot="ai-show-changes"
-                onClick={() => aiToggleShowChanges(editor)}
+                onClick={() => toggleInlineAIShowChanges(editor)}
                 onMouseDown={(event) => event.preventDefault()}
                 type="button"
               >
@@ -537,17 +661,21 @@ export function createInlineAIKit(
   }
 
   const inlineAIExtensions = [
-    AIPlugin,
+    AIPlugin.configure({
+      access: 'edit',
+      authorId: 'ai',
+      lens: aiVisibilityLens,
+    }),
     widgetView({
       component: AIInlinePreviewWidget,
       name: 'ai-inline-preview',
     }),
     provide(decorationFacet, {
       decorate: ({ editor, state }) => {
-        const aiState = getAIPluginState(editor);
+        const aiState = getAIState(editor);
         const { anchorKey } = aiState;
         const draft = hasDetachedDraft(aiState);
-        if (!anchorKey || (!aiState.open && !draft)) return [];
+        if (!anchorKey || (!aiState.isOpen && !draft)) return [];
 
         const anchorBlock = elementOf(state, anchorKey);
         if (!anchorBlock) return [];
@@ -576,7 +704,7 @@ export function createInlineAIKit(
 
         if (
           draft ||
-          (aiState.open && !isTableStructure(editor, anchorBlock.node))
+          (aiState.isOpen && !isTableStructure(editor, anchorBlock.node))
         ) {
           const widgetPos = Math.min(
             state.doc.size(anchorBlock.root),
@@ -593,7 +721,7 @@ export function createInlineAIKit(
         return decorations;
       },
       observe: ({ editor, refresh }) =>
-        getPluginStore(getAIOwnerEditor(editor), AIPlugin).subscribe(refresh),
+        getPluginStore(editor, AIPlugin).subscribe(refresh),
       pluginKey: AIPlugin.key,
     }),
     slotView('afterEditable', () => <LoadingBar />),
@@ -623,7 +751,7 @@ export function createInlineAIKit(
     keymap(AIPlugin.key, {
       show: {
         handler: ({ editor }) => {
-          aiShow(editor);
+          aiOpen(editor);
         },
         keys: 'mod+j',
       },
@@ -648,7 +776,9 @@ export function createInlineAIKit(
             return false;
           }
 
-          return aiShow(editor);
+          aiOpen(editor);
+
+          return true;
         },
         keys: 'space',
       },

@@ -10,7 +10,7 @@ import {
   span,
   valueOf,
 } from 'platejs';
-import type { PromptSlotSpec } from 'platejs/ai/prompt';
+import type { PromptSlotSpec } from 'platejs/agent/prompt';
 import {
   type AgentStarterAccessMode,
   type AgentStarterArtifactKind,
@@ -18,13 +18,13 @@ import {
   type AgentStarterThread,
   type AgentStarterWorkspaceState,
   createInitialStarterWorkspace,
-  STARTER_SCHEMA_VERSION,
   type SnapshotOwnedArtifactRecord,
+  STARTER_SCHEMA_VERSION,
   type StarterBoardPayload,
   type StarterChatMessage,
   type StarterInkPayload,
   type StarterTablePayload,
-} from 'platejs/ai/starter';
+} from 'platejs/agent/starter';
 import { authoredPropose } from 'platejs/authored';
 import { createEditor } from 'platejs/react';
 

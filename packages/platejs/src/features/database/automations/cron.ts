@@ -10,12 +10,7 @@ const MAX_DAYS_PER_MONTH: readonly number[] = [
   0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
 ];
 
-function parseCronField(
-  raw: string,
-  min: number,
-  max: number,
-  isDow = false
-): ReadonlySet<number> | null {
+function parseCronField(raw: string, min: number, max: number, isDow = false) {
   const parsed = parseVixieCronField(raw, min, max, {
     allowSingleStep: false,
     maxLength: 256,
@@ -25,14 +20,14 @@ function parseCronField(
     trimField: false,
     wildcardMax: isDow ? 6 : max,
   });
-  return parsed.ok ? parsed.valueSet : null;
+  return parsed.ok ? parsed : null;
 }
 
 /**
  * Strict 5-field UTC Vixie cron parser (`min hour dom month dow`).
  * - Supports `*`, integers, `a-b`, `*\/n`, `a-b/n`, comma lists.
  * - Normalizes Sunday `7 -> 0` after range expansion (`5-7` -> `{5,6,0}`).
- * - Uses POSIX/Vixie OR semantics when both `dom` and `dow` are restricted.
+ * - Runs on either day field when no part of `dom` or `dow` starts with `*`.
  * - Rejects impossible static `(dom, month)` pairs (e.g. `0 0 30 2 *`) while permitting leap day `0 0 29 2 *`.
  */
 export function parseCronExpression(
@@ -60,15 +55,15 @@ export function parseCronExpression(
     return null;
   }
 
-  const domWildcard = rawDom === '*';
-  const dowWildcard = rawDow === '*';
+  const domWildcard = daysOfMonth.wildcard;
+  const dowWildcard = daysOfWeek.wildcard;
 
   // Reject impossible calendar combinations when DOM is explicitly constrained and DOW is wildcard.
   if (!domWildcard && dowWildcard) {
     let anyPossibleDate = false;
-    for (const month of months) {
+    for (const month of months.values) {
       const maxDays = MAX_DAYS_PER_MONTH[month] ?? 0;
-      for (const dom of daysOfMonth) {
+      for (const dom of daysOfMonth.values) {
         if (dom <= maxDays) {
           anyPossibleDate = true;
           break;
@@ -80,14 +75,14 @@ export function parseCronExpression(
   }
 
   return {
-    daysOfMonth,
-    daysOfWeek,
+    daysOfMonth: daysOfMonth.valueSet,
+    daysOfWeek: daysOfWeek.valueSet,
     domWildcard,
     dowWildcard,
     expression: trimmed,
-    hours,
-    minutes,
-    months,
+    hours: hours.valueSet,
+    minutes: minutes.valueSet,
+    months: months.valueSet,
   };
 }
 
@@ -160,6 +155,7 @@ export function enumerateDueCronSlots(
   if (
     !Number.isFinite(afterMs) ||
     !Number.isFinite(upToMs) ||
+    !Number.isFinite(maxSlots) ||
     upToMs < afterMs
   ) {
     return [];

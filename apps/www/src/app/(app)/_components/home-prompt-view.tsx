@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import type { PromptEditorItem } from 'platejs/ai/prompt';
+import type { PromptEditorItem } from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';

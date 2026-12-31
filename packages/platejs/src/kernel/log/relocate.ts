@@ -10,7 +10,7 @@ import {
   piecesSize,
   resolve,
 } from '../engine/model/doc';
-import { applyOp } from '../engine/model/fold';
+import { applyOp, refuseChanged } from '../engine/model/fold';
 import { must } from '../engine/model/loom-helpers';
 import {
   type Act,
@@ -188,7 +188,10 @@ class Relocation {
       }
       case 'root': {
         if (act.children) this.#roots.add(act.root);
-        else if (!Object.hasOwn(to.doc.roots, act.root)) return [];
+        else if (!Object.hasOwn(to.doc.roots, act.root)) {
+          this.#lose();
+          return [];
+        }
         return [act];
       }
       default:
@@ -210,6 +213,7 @@ class Relocation {
             : [must(unit[0]), must(unit.at(-1))]
         )
         .filter((unit) => unit.every((token) => this.#isHere(root, token)));
+      if (units.length !== act.units.length) this.#lose();
       if (!units.length) return [];
       return [{ ...act, units, gap: this.#gap(root, act.gap) }];
     }
@@ -224,6 +228,8 @@ class Relocation {
       return this.#steps([{ act: { ...act, lost } }]);
     }
     const runs = act.runs.flatMap((run) => this.#here(root, run));
+    const isName = act.do === 'write' && act.writes.id;
+    if (!isName && sizeIn(runs) !== sizeIn(act.runs)) this.#lose();
     if (act.do === 'write') {
       return runs.length ? [{ ...act, runs }] : [];
     }
@@ -234,6 +240,10 @@ class Relocation {
     return runs.length
       ? [{ ...rest, runs, ...(joins?.length && { joins }) }]
       : [];
+  }
+  /** Part of what the edit is about is gone. For a suggestion that is the end of it, because the rest means something else. */
+  #lose(): void {
+    if (this.#op.saw) refuseChanged();
   }
   readonly #steps = (traces: readonly Trace[]): readonly Act[] =>
     actsOf(
@@ -355,6 +365,11 @@ class Relocation {
       this.#end(root, was.before, 1),
     ];
     const isLeft = after !== null && this.#isLive(root, after);
+    if (this.#op.saw && (after || before)) {
+      // Whatever came into the gap has to stay in it, so that the decision finds it.
+      if (!isLeft && !(before && this.#isLive(root, before))) this.#lose();
+      return { after, before };
+    }
     if (
       (!after && !before) ||
       (isLeft &&

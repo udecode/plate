@@ -1,11 +1,8 @@
 'use client';
 
 import { cn } from 'cn';
-import type { EditorAgent } from 'platejs/ai';
-import {
-  useEditorAgentCaretGeometry,
-  useEditorAgentPresence,
-} from 'platejs/ai/react';
+import type { EditorAI } from 'platejs/ai';
+import { useAICaret } from 'platejs/ai/react';
 import { useEditor } from 'platejs/react';
 import { useSyncPeers, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
@@ -21,30 +18,36 @@ const AI_STATE_LABELS: Readonly<Record<string, string>> = {
   writing: 'Writing',
 };
 
-const AI_TOOL_LABELS: Readonly<Record<string, string>> = {
-  read_ink: 'Reviewing ink',
-};
-
 const LABEL_INSET = 4;
+const NOOP_SUBSCRIBE = () => () => {};
+const GET_NULL = () => null;
 
 /**
- * Renders a live AI caret and activity status pill for an `EditorAgent` in a
+ * Renders a live AI caret and activity status pill for an `EditorAI` in a
  * solo editor without requiring `SyncPlugin`. Automatically suppresses itself
  * only when the same actor is actively bridged to a connected sync cursor.
  */
 export function AiCaret({
   agent,
+  authorId,
   className,
   editableRef,
 }: {
-  readonly agent: EditorAgent | null | undefined;
+  readonly agent: EditorAI | null | undefined;
+  readonly authorId?: string;
   readonly className?: string;
   readonly editableRef: React.RefObject<HTMLElement | null>;
 }) {
   const editor = useEditor();
-  const presence = useEditorAgentPresence(agent);
-  const geometry = useEditorAgentCaretGeometry(agent, { editableRef, editor });
-  const user = useUser(presence?.actor);
+  const activity = agent?.activity ?? null;
+  const presence = React.useSyncExternalStore(
+    activity?.subscribe ?? NOOP_SUBSCRIBE,
+    activity?.get ?? GET_NULL,
+    GET_NULL
+  );
+  const geometry = useAICaret(activity, { editableRef });
+  const actor = authorId ?? 'ai';
+  const user = useUser(authorId);
   const labelRef = React.useRef<HTMLSpanElement>(null);
   const [labelSize, setLabelSize] = React.useState({ height: 0, width: 0 });
   const [editableRect, setEditableRect] = React.useState<Readonly<{
@@ -53,26 +56,20 @@ export function AiCaret({
     width: number;
   }> | null>(null);
 
-  const actor = presence?.actor ?? '';
   const syncState = useSyncStatus(editor);
   const syncPeers = useSyncPeers(editor);
   const syncedCursorActive =
-    Boolean(actor) &&
+    Boolean(authorId) &&
     syncState.connection === 'live' &&
-    syncPeers.some((peer) => peer.user === actor);
+    syncPeers.some((peer) => peer.user === authorId);
 
-  const name = user?.name?.trim() || presence?.actor || 'AI';
+  const name = user?.name?.trim() || authorId || 'AI';
   const rawLabel =
-    typeof presence?.meta?.label === 'string' &&
-    presence.meta.label.trim().length > 0
-      ? presence.meta.label.trim()
+    typeof presence?.label === 'string' && presence.label.trim().length > 0
+      ? presence.label.trim()
       : undefined;
-  const rawTool =
-    typeof presence?.meta?.tool === 'string' ? presence.meta.tool : undefined;
   const statusLabel =
-    rawLabel ??
-    (rawTool ? AI_TOOL_LABELS[rawTool] : undefined) ??
-    (presence ? AI_STATE_LABELS[presence.state] : undefined);
+    rawLabel ?? (presence ? AI_STATE_LABELS[presence.state] : undefined);
   const iconState =
     presence?.state === 'writing'
       ? 'writing'
@@ -175,7 +172,7 @@ export function AiCaret({
       >
         <span
           className="inline-flex items-center gap-1 rounded-full border border-editor-primary/30 bg-[color-mix(in_oklab,var(--editor-primary,_var(--primary))_16%,var(--background))] px-2 py-0.5 text-xs font-medium text-foreground shadow-xs"
-          data-ai-actor={presence.actor}
+          data-ai-actor={actor}
           data-ai-caret-pill=""
           data-ai-state={presence.state}
           data-slot="ai-caret-pill"
@@ -223,7 +220,7 @@ export function AiCaret({
     >
       <span
         className="absolute w-0.5 bg-editor-primary"
-        data-ai-actor={presence.actor}
+        data-ai-actor={actor}
         data-ai-caret=""
         data-ai-state={presence.state}
         data-slot="ai-caret"
@@ -241,7 +238,7 @@ export function AiCaret({
             ? 'rounded-t-sm [border-bottom-right-radius:var(--radius-sm)]'
             : 'rounded-b-sm [border-top-right-radius:var(--radius-sm)]'
         )}
-        data-ai-actor={presence.actor}
+        data-ai-actor={actor}
         data-ai-caret-label=""
         data-ai-state={presence.state}
         data-slot="ai-caret-label"

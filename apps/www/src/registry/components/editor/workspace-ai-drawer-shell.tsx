@@ -1,17 +1,19 @@
 import { cn } from 'cn';
 import {
   type AgentGrantorPolicy,
-  computeNextCronRunMs,
   type EffectiveApprovalResolution,
   type PageAgentAccessSettings,
   type PageAgentGrant,
   resolveEffectiveApprovalMode,
   resolveEffectivePageAgentAccess,
-  type ScheduledAiTask,
   type WorkspaceAgentAccessLevel,
   type WorkspaceAiApprovalMode,
+} from 'platejs/agent/policy';
+import {
+  computeNextCronRunMs,
+  type ScheduledAiTask,
   type WorkspaceContextPage,
-} from 'platejs/ai/workspace';
+} from 'platejs/agent/runs';
 
 export const APPROVAL_MODE_LABELS: Readonly<
   Record<WorkspaceAiApprovalMode, string>

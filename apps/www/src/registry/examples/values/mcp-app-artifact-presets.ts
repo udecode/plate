@@ -1,4 +1,4 @@
-import { formatPromptMention, parsePromptMessage } from 'platejs/ai/prompt';
+import { formatPromptMention, parsePromptMessage } from 'platejs/agent/prompt';
 import { createArtifactSandboxTab } from 'platejs/labs/mcp-apps';
 
 export type PricingThreadMessage = Readonly<{

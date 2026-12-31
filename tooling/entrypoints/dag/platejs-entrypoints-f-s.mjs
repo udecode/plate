@@ -20,7 +20,7 @@ export const platejsEntrypointsFS = {
   ),
   'html/engine': headless(privateDirectory('html/engine', ['core'], [])),
   interchange: headless(
-    privateDirectory('interchange', ['core', 'labs/lens'], [], {
+    privateDirectory('interchange', ['core', 'labs/lens', 'safety'], [], {
       edgeSafe: true,
     })
   ),
@@ -74,7 +74,7 @@ export const platejsEntrypointsFS = {
     directory('guardrails', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/ink': headless(
-    directory('ink', ['core', 'timeline'], [], {
+    directory('ink', ['authored', 'core', 'timeline'], [], {
       peerDependencies: ['perfect-freehand'],
       runtimeProof: 'plate-plugin',
     })
@@ -104,7 +104,7 @@ export const platejsEntrypointsFS = {
     directory('playbook', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/prompt-editor': headless(
-    directory('features/prompt-editor', ['ai/prompt', 'core'], [], {
+    directory('features/prompt-editor', ['agent/prompt', 'core'], [], {
       runtimeProof: 'plate-plugin',
     })
   ),
@@ -115,6 +115,11 @@ export const platejsEntrypointsFS = {
   ),
   'labs/smart-chip': headless(
     directory('smart-chip', ['engine-kit'], [], { edgeSafe: true })
+  ),
+  'live-block': headless(
+    privateDirectory('live-block', ['engine-kit', 'safety'], [], {
+      edgeSafe: true,
+    })
   ),
   lock: headless(
     directory('features/lock', ['core'], [], { runtimeProof: 'plate-plugin' })
@@ -267,6 +272,7 @@ export const platejsEntrypointsFS = {
       []
     )
   ),
+  safety: headless(privateDirectory('safety', [], [], { edgeSafe: true })),
   search: headless(privateDirectory('search', ['core'], [])),
   spatial: headless(privateDirectory('spatial', [], [])),
   static: ssr(

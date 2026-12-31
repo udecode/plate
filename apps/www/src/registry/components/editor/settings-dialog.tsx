@@ -45,7 +45,7 @@ import {
   getAIConfig,
   resolveAiGatewayModelId,
   setAIConfig,
-} from './ai-config';
+} from './ai-models';
 
 type Model = {
   label: string;

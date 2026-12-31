@@ -1,46 +1,21 @@
 export type {
-  AIDraftActionResult,
-  AIDraftCommentMatch,
-  AIDraftMode,
-  AIDraftSessionOptions,
-  AIDraftSnapshot,
-  AIDraftTableCellRecord,
-  AIPluginStatus,
-} from '../plugin/aiDraftSession';
-
-export type {
-  CopilotCompleteContext,
+  CopilotCaret,
   CopilotCompleteOptions,
-  CopilotCompletionResult,
-} from '../plugin/BaseCopilotPlugin';
-
-/** React plugin for interactive AI drafting, streaming previews, and review actions. */
+  CopilotOptions,
+  CopilotState,
+} from './copilot';
 export {
   aiAccept,
-  aiApply,
-  aiDiscard,
-  aiFindCommentRange,
+  aiClose,
+  type AIDone,
   aiFinish,
-  aiHide,
+  aiOpen,
   AIPlugin,
-  type AIPluginStartOptions,
-  type AIPluginStartResult,
-  type AIPluginState,
-  aiPush,
-  aiPushTableCell,
   aiReject,
-  aiReset,
   aiSet,
-  aiSetError,
-  aiShow,
   aiStart,
-  aiStop,
-  aiSuggest,
-  aiToggleShowChanges,
-  getAIOwnerEditor,
-  getAIPluginState,
+  type InlineAIState,
 } from './AIPlugin';
-
 export {
   copilotAccept,
   copilotAcceptNextWord,
@@ -50,35 +25,18 @@ export {
   copilotStop,
   copilotTriggerSuggestion,
 } from './CopilotPlugin';
-
+export type { InlineAIIntent, InlineContext } from './inline-request';
 export {
-  registerEditorTools,
-  useEditorAgent,
-  useEditorAgentCaretGeometry,
-  useEditorAgentPresence,
+  useAICaret,
+  useEditorAI,
   useWebMCP,
   type UseWebMCPOptions,
-} from './useEditorAgent';
-
+} from './useEditorAI';
 export {
   type InlineAIAsk,
-  type InlineAIBlockRef,
   type InlineAIChat,
   type InlineAIChatStatus,
   type InlineAICommentPayload,
-  type InlineAIControllerSendPayload,
-  type InlineAIIntent,
-  type InlineAIRequestContext,
   type InlineAIStreamSink,
-  type InlineAITableCellPayload,
-  useInlineAIController,
-  type UseInlineAIControllerOptions,
-  type UseInlineAIControllerResult,
-} from './useInlineAIController';
-
-export {
-  useWorkspaceAiSession,
-  type UseWorkspaceAiSessionOptions,
-  type UseWorkspaceAiSessionResult,
-  type WorkspaceAiPreparedTurn,
-} from './useWorkspaceAiSession';
+  useInlineAI,
+} from './useInlineAI';

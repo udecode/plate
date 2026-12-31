@@ -270,6 +270,7 @@ export async function runVnextDagCheck({
           fromDomain: domain,
           fromFile: file,
           isPureBarrel: item.isPureBarrel,
+          resolvedTarget,
           rootDir,
           spec,
           toDomain: targetDomain,

@@ -3,7 +3,7 @@ import {
   findPromptCiteText,
   type PromptCite,
   type PromptCiteSource,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 
 const CITE_COMMENT_HIGHLIGHT = 'prompt-cite-comment';
 const CITE_COMMENT_HIGHLIGHT_ATTR = 'data-prompt-cite-comment-highlights';

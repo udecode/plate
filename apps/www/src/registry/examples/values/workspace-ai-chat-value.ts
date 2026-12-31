@@ -2,9 +2,8 @@ import type { DocumentJSON } from 'platejs';
 import type {
   PageAgentAccessSettings,
   PageAgentGrant,
-  ScheduledAiTask,
-  WorkspaceContextPage,
-} from 'platejs/ai/workspace';
+} from 'platejs/agent/policy';
+import type { ScheduledAiTask, WorkspaceContextPage } from 'platejs/agent/runs';
 
 import type {
   WorkspaceAiEdit,
@@ -267,10 +266,10 @@ type DemoEditTemplate =
     }>
   | Readonly<{
       blockId: string;
-      mode: 'replace';
-      newText: string;
-      oldText: string;
+      find: string;
+      mode: 'text';
       reason: string;
+      text: string;
     }>;
 
 const EDITS: Readonly<Record<string, readonly DemoEditTemplate[]>> = {
@@ -295,10 +294,10 @@ const EDITS: Readonly<Record<string, readonly DemoEditTemplate[]>> = {
   'q4-launch:tighten': [
     {
       blockId: 'launch-summary',
-      mode: 'replace',
-      newText: 'then Pro one week later',
-      oldText: 'with a staged rollout to Pro the week after',
+      find: 'with a staged rollout to Pro the week after',
+      mode: 'text',
       reason: 'Tighten the summary',
+      text: 'then Pro one week later',
     },
   ],
 };
@@ -421,26 +420,26 @@ export function respondToWorkspaceAi({
     const revisions = new Map(blocks.map((item) => [item.id, item.revision]));
     const edits: WorkspaceAiEdit[] = templates.flatMap<WorkspaceAiEdit>(
       (template) => {
-        const expectedRevision = revisions.get(template.blockId);
+        const revision = revisions.get(template.blockId);
 
-        if (!expectedRevision) return [];
+        if (!revision) return [];
 
         return template.mode === 'insert_after'
           ? [
               {
                 blockId: template.blockId,
-                expectedRevision,
                 markdown: template.markdown,
                 mode: 'insert_after',
+                revision,
               },
             ]
           : [
               {
                 blockId: template.blockId,
-                expectedRevision,
-                mode: 'replace',
-                newText: template.newText,
-                oldText: template.oldText,
+                find: template.find,
+                mode: 'text',
+                revision,
+                text: template.text,
               },
             ];
       }

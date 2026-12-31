@@ -425,7 +425,7 @@ export const writeSummaryDraft = (
     {
       data: { authorId: 'ai', reason },
       id: FAIRY_SUMMARY_CHANGE_ID,
-      lens: { ids: [FAIRY_SUMMARY_CHANGE_ID], kind: 'proposed' },
+      on: { ids: [FAIRY_SUMMARY_CHANGE_ID], kind: 'proposed' },
       merge,
     }
   );

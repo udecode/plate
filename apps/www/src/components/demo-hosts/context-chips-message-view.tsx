@@ -1,6 +1,6 @@
 'use client';
 
-import type { PromptChipKind } from 'platejs/ai/prompt';
+import type { PromptChipKind } from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';

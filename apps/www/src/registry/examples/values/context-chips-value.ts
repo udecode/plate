@@ -1,4 +1,4 @@
-import { formatPromptMention, parsePromptMessage } from 'platejs/ai/prompt';
+import { formatPromptMention, parsePromptMessage } from 'platejs/agent/prompt';
 
 import type { CommandArgument } from '@/registry/components/editor/command-arguments';
 

@@ -36,7 +36,15 @@ import {
   valueOf,
 } from 'platejs';
 import {
+  addResearchPlanStep,
+  buildCitedPlateReportValue,
+  buildResearchTraceEntries,
+  clampResearchBudget,
+  computeResearchPlanDigestSha256,
+  normalizeResearchQuoteText,
   type OrgDeepResearchManagedPolicy,
+  removeResearchPlanStep,
+  reorderResearchPlanStep,
   type ResearchBudget,
   type ResearchCitationVerificationResult,
   type ResearchEffortLevel,
@@ -46,19 +54,11 @@ import {
   type ResearchSourceRecord,
   type ResearchStepRecord,
   type ResearchTaintState,
-  type VerifiedCitationRecord,
-  addResearchPlanStep,
-  buildCitedPlateReportValue,
-  buildResearchTraceEntries,
-  clampResearchBudget,
-  computeResearchPlanDigestSha256,
-  normalizeResearchQuoteText,
-  removeResearchPlanStep,
-  reorderResearchPlanStep,
   sourcesToBibliographyEntries,
   updateResearchPlanStep,
+  type VerifiedCitationRecord,
   verifyResearchReportCitations,
-} from 'platejs/ai/research';
+} from 'platejs/agent/research';
 import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import { scrollEditorIntoView } from 'platejs/dom';
 import { formatCitationCluster } from 'platejs/labs/citations';

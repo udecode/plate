@@ -7,25 +7,48 @@ import {
   type UIMessage,
   type UIMessageChunk,
 } from 'ai';
-import { hasPlugin, textOf } from 'platejs';
 import {
-  aiFindCommentRange,
+  blockOf,
+  byId,
+  elementOf,
+  hasPlugin,
+  isCollapsed,
+  isElementNode,
+  isTextNode,
+  type NodeJSON,
+  type NodeKey,
+  point,
+  rangeOf,
+  selectionOf,
+  type Span,
+  span,
+  textOf,
+} from 'platejs';
+import {
+  AIPlugin,
   type InlineAICommentPayload,
   type InlineAIStreamSink,
-  useInlineAIController,
+  useInlineAI,
 } from 'platejs/ai/react';
 import { commentsCreateThread, commentsSetActive } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
-import type { Editor } from 'platejs/react';
+import { MarkdownPlugin, parseMarkdown } from 'platejs/markdown';
+import { type Editor, useEditor } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
 import {
-  aiVisibilityLens,
+  getAIState,
+  getInlineAIUIState,
+  resetInlineAIUIState,
+  setInlineAIDraftMeta,
+  setInlineAIError,
+} from '@/registry/components/editor/ai-kit-core';
+import { readAISelectionExcerpt } from '@/registry/components/editor/ai-lens';
+import {
   getAIConfig,
-  readAISelectionExcerpt,
   resolveAiGatewayModelId,
-} from '@/registry/components/editor/ai-config';
+} from '@/registry/components/editor/ai-models';
 import { createCommentValue } from '@/registry/components/editor/comment';
 import type { UserProfile } from '@/registry/components/editor/user-directory';
 
@@ -107,11 +130,254 @@ const canCommentOnEditor = (editor: Editor) =>
 const readSelectionExcerptMarkdown = (editor: Editor) =>
   readAISelectionExcerpt(editor).markdown;
 
+const FRONT_MATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---$/;
+const INLINE_HTML_TAG_RE =
+  /<\/?(?:kbd|mark|span|sub|suggestion|sup|u)\b[^>]*>/gi;
+
+const flattenNodeLines = (nodes: readonly NodeJSON[]): string =>
+  nodes
+    .map((node) =>
+      isElementNode(node)
+        ? flattenNodeLines(node.children)
+        : isTextNode(node)
+          ? node.text
+          : ''
+    )
+    .join(nodes.some(isTextNode) ? '' : '\n');
+
+const normalizeQuoteCandidates = (
+  editor: Editor,
+  rawContent: string
+): readonly string[] => {
+  const trimmed = rawContent.trim();
+
+  if (!trimmed) return [];
+
+  const candidates: string[] = [];
+  const push = (value: string) => {
+    const clean = value.trim();
+
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+
+  const frontMatter = FRONT_MATTER_RE.exec(trimmed);
+  const unwrapped = frontMatter ? frontMatter[1].trim() : trimmed;
+  const tagStripped = unwrapped.replaceAll(INLINE_HTML_TAG_RE, '');
+
+  if (hasPlugin(editor, MarkdownPlugin)) {
+    for (const source of [tagStripped, unwrapped]) {
+      const parsed = parseMarkdown(source, editor, {
+        lossPolicy: 'allow',
+        mode: 'slice',
+      });
+
+      if (parsed.ok && parsed.slice.content.length > 0) {
+        push(flattenNodeLines(parsed.slice.content));
+      }
+    }
+  }
+
+  push(tagStripped);
+  push(unwrapped);
+  push(trimmed);
+
+  return candidates;
+};
+
+type IndexedTextSegment = Readonly<{
+  charEnd: number;
+  charStart: number;
+  posStart: number;
+}>;
+
+const buildRootTextIndex = (
+  editor: Editor,
+  root: string | undefined,
+  startPos: number
+): Readonly<{
+  segments: readonly IndexedTextSegment[];
+  text: string;
+}> => {
+  const size = editor.doc.size(root);
+  const segments: IndexedTextSegment[] = [];
+  const parts: string[] = [];
+  let charCursor = 0;
+  let lastBlockKey: NodeKey | null = null;
+
+  for (const [key, at, node] of editor.doc.nodes(span(startPos, size, root))) {
+    if (!isTextNode(node) || node.text.length === 0) continue;
+
+    const ownerBlock = blockOf(editor, key);
+    const blockKey = ownerBlock?.key ?? null;
+
+    if (lastBlockKey !== null && blockKey !== lastBlockKey) {
+      parts.push('\n');
+      charCursor += 1;
+    }
+    lastBlockKey = blockKey;
+
+    const charStart = charCursor;
+    const charEnd = charStart + node.text.length;
+
+    segments.push({ charEnd, charStart, posStart: at.pos });
+    parts.push(node.text);
+    charCursor = charEnd;
+  }
+
+  return { segments, text: parts.join('') };
+};
+
+const normalizeWithIndexMap = (
+  text: string
+): Readonly<{ map: readonly number[]; normalized: string }> => {
+  const chars: string[] = [];
+  const map: number[] = [];
+  let inSpace = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+
+    if (/\s/.test(ch)) {
+      if (chars.length > 0 && !inSpace) {
+        chars.push(' ');
+        map.push(i);
+        inSpace = true;
+      }
+      continue;
+    }
+
+    inSpace = false;
+    chars.push(ch);
+    map.push(i);
+  }
+
+  while (chars.length > 0 && chars.at(-1) === ' ') {
+    chars.pop();
+    map.pop();
+  }
+
+  return { map, normalized: chars.join('') };
+};
+
+const matchInIndex = (
+  index: Readonly<{ segments: readonly IndexedTextSegment[]; text: string }>,
+  candidates: readonly string[],
+  root: string | undefined
+): Span | null => {
+  let normalizedHaystack: Readonly<{
+    map: readonly number[];
+    normalized: string;
+  }> | null = null;
+
+  for (const needle of candidates) {
+    let startIdx = index.text.indexOf(needle);
+    let endIdx = startIdx === -1 ? -1 : startIdx + needle.length;
+
+    if (startIdx === -1) {
+      const normalizedNeedle = normalizeWithIndexMap(needle).normalized;
+
+      if (normalizedNeedle.length > 0) {
+        normalizedHaystack ??= normalizeWithIndexMap(index.text);
+        const normIdx = normalizedHaystack.normalized.indexOf(normalizedNeedle);
+
+        if (normIdx !== -1) {
+          const origStart = normalizedHaystack.map[normIdx];
+          const origEnd =
+            normalizedHaystack.map[normIdx + normalizedNeedle.length - 1];
+
+          if (origStart !== undefined && origEnd !== undefined) {
+            startIdx = origStart;
+            endIdx = origEnd + 1;
+          }
+        }
+      }
+    }
+
+    if (startIdx === -1 || endIdx <= startIdx) continue;
+
+    let anchorPos: number | null = null;
+    let focusPos: number | null = null;
+
+    for (const seg of index.segments) {
+      if (
+        anchorPos === null &&
+        startIdx >= seg.charStart &&
+        startIdx < seg.charEnd
+      ) {
+        anchorPos = seg.posStart + (startIdx - seg.charStart);
+      }
+      if (endIdx > seg.charStart && endIdx <= seg.charEnd) {
+        focusPos = seg.posStart + (endIdx - seg.charStart);
+        break;
+      }
+    }
+
+    if (anchorPos !== null && focusPos !== null) {
+      return {
+        anchor: point(anchorPos, root),
+        focus: point(focusPos, root),
+      };
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Resolves a model-returned `{ blockRef, content }` quote to an exact document
+ * range, handling Markdown syntax, inline elements, multi-block quotes, and
+ * front-matter delimiters.
+ */
+export const findInlineAICommentRange = (
+  editor: Editor,
+  item: Readonly<{ blockRef?: string; content: string }>
+): Span | null => {
+  const candidates = normalizeQuoteCandidates(editor, item.content);
+
+  if (candidates.length === 0) return null;
+
+  const refKey = item.blockRef
+    ? (byId(editor, item.blockRef) ?? (item.blockRef as NodeKey))
+    : null;
+  const refBlock = refKey ? elementOf(editor, refKey) : null;
+
+  if (refBlock) {
+    const fromBlock = matchInIndex(
+      buildRootTextIndex(editor, refBlock.root, refBlock.start),
+      candidates,
+      refBlock.root
+    );
+
+    if (fromBlock) return fromBlock;
+  }
+
+  const root = refBlock?.root;
+
+  return matchInIndex(buildRootTextIndex(editor, root, 0), candidates, root);
+};
+
+const readSourceTextForDiff = (editor: Editor): string => {
+  const selection = selectionOf(editor);
+  const range = rangeOf(selection);
+
+  if (range && !isCollapsed(range)) {
+    return textOf(editor, range);
+  }
+  if (selection?.kind === 'node' && selection.keys.length > 0) {
+    return selection.keys
+      .map((key) => textOf(editor, key))
+      .filter((text) => text.length > 0)
+      .join('\n');
+  }
+
+  return '';
+};
+
 const publishInlineAIComment = (
   item: InlineAICommentPayload,
   { editor, signal }: Readonly<{ editor: Editor; signal: AbortSignal }>
 ) => {
-  const range = aiFindCommentRange(editor, {
+  const range = findInlineAICommentRange(editor, {
     blockRef: item.blockRef,
     content: item.content,
   });
@@ -274,9 +540,10 @@ const createInlineTransportBridge = () => {
 
 /**
  * AI SDK v7 adapter for inline Ask AI: connects `useChat` and
- * `InlineAITransportProvider` to `useInlineAIController` from `platejs/ai/react`.
+ * `InlineAITransportProvider` to `useInlineAI` from `platejs/ai/react`.
  */
 export function useInlineAIChat(): InlineAIChat {
+  const editor = useEditor();
   const customTransport = React.use(InlineAITransportContext);
   const [bridge] = React.useState(createInlineTransportBridge);
 
@@ -311,14 +578,13 @@ export function useInlineAIChat(): InlineAIChat {
     chatRef.current = chat;
   });
 
-  const controller = useInlineAIController({
-    authorId: aiUser.id,
+  const controller = useInlineAI({
     canComment: canCommentOnEditor,
     demoMode: customTransport?.demoMode ?? false,
-    lens: aiVisibilityLens,
     onComment: publishInlineAIComment,
     onReset: () => {
       chatRef.current.setMessages([]);
+      resetInlineAIUIState(editor);
     },
     readSelectionExcerpt: readSelectionExcerptMarkdown,
     send: ({ ctx, text }) => {
@@ -337,5 +603,40 @@ export function useInlineAIChat(): InlineAIChat {
     bridge.setSink(controller.sink);
   }, [bridge, controller.sink]);
 
-  return controller.chat;
+  return React.useMemo<InlineAIChat>(
+    () => ({
+      ...controller.chat,
+      reload: () => {
+        const reloaded = controller.chat.reload();
+        if (reloaded) setInlineAIError(editor, null);
+
+        return reloaded;
+      },
+      reset: () => {
+        resetInlineAIUIState(editor);
+        controller.chat.reset();
+      },
+      submit: (prompt, options) => {
+        const wasReview =
+          hasPlugin(editor, AIPlugin) && getAIState(editor).status === 'review';
+        const prevUI = getInlineAIUIState(editor);
+        const sourceText = wasReview
+          ? prevUI.sourceText
+          : readSourceTextForDiff(editor);
+        const submitted = controller.chat.submit(prompt, options);
+
+        if (submitted) {
+          setInlineAIError(editor, null);
+          setInlineAIDraftMeta(editor, {
+            ...(wasReview ? {} : { showChanges: false }),
+            sourceText,
+            turnCount: wasReview ? prevUI.turnCount + 1 : 1,
+          });
+        }
+
+        return submitted;
+      },
+    }),
+    [controller.chat, editor]
+  );
 }

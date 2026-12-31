@@ -16,7 +16,10 @@ import {
 } from 'ai';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
-import { getEditorTools } from 'platejs/ai';
+import { createEditor, ParagraphPlugin } from 'platejs';
+import { createEditorAI } from 'platejs/ai';
+import { AuthoredPlugin } from 'platejs/authored';
+import { InkPlugin } from 'platejs/labs/ink';
 import { z } from 'zod';
 
 export type AIInlineIntent = 'ask' | 'comment' | 'edit' | 'generate' | 'table';
@@ -496,20 +499,32 @@ export async function POST(req: NextRequest) {
 
       const agentConfig = parsedAgent.data;
       const agentAccess = agentConfig.access ?? 'suggest';
-      const agentPrefix = agentConfig.prefix ?? 'editor';
-      const editorToolDefs = getEditorTools({
-        access: agentAccess,
-        comments: Boolean(agentConfig.comments),
-        ink: Boolean(agentConfig.ink),
-        prefix: agentPrefix,
+      const agentPrefix = 'editor';
+      const schemaEditor = createEditor({
+        plugins: [
+          ParagraphPlugin,
+          ...(agentConfig.comments ? [AuthoredPlugin] : []),
+          ...(agentConfig.ink ? [InkPlugin] : []),
+        ],
       });
+      const editorToolDefs = (() => {
+        try {
+          return createEditorAI(schemaEditor, {
+            access: agentAccess,
+            authorId: 'ai',
+            lens: 'allow-all',
+          }).tools;
+        } finally {
+          schemaEditor.destroy();
+        }
+      })();
 
       const tools: ToolSet = Object.fromEntries(
         editorToolDefs.map((definition) => [
           definition.name,
           tool({
             description: definition.description,
-            inputSchema: jsonSchema(definition.inputSchema as JSONSchema7),
+            inputSchema: jsonSchema(definition.input as JSONSchema7),
             ...(definition.name.endsWith('_read_ink')
               ? {
                   toModelOutput: ({ output }) =>

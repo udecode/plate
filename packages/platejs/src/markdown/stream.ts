@@ -34,6 +34,7 @@ import {
   type ConvertOptions,
   convertMarkdownText,
   deliverInlineNodes,
+  fragmentChildren,
   nodesOf,
   normalizeDocumentChildren,
   parseMarkdownInlineWithCodec,
@@ -323,9 +324,7 @@ export const markdownStream = <V extends Value = Value>(
     { parts }: Read,
     diags: MarkdownDiagnostics
   ) => {
-    const content = Object.freeze(
-      normalizeDocumentChildren(codec, nodesOf(parts))
-    );
+    const content = Object.freeze(fragmentChildren(codec, parts));
     const isValid = (nodes: readonly Descendant[]) => {
       try {
         codec.schema.assertFragment(nodes);

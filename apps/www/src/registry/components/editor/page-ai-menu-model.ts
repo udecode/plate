@@ -1,11 +1,13 @@
 'use client';
 
 import {
-  type AiBlockContextSection,
   evaluatePageAiChromePolicy,
   type EvaluatePageAiChromePolicyResult,
+} from 'platejs/agent/policy';
+import {
+  type AiBlockContextSection,
   inspectAiBlockCloudSafe,
-} from 'platejs/ai/blocks';
+} from 'platejs/ai';
 import * as React from 'react';
 import { toast } from 'sonner';
 

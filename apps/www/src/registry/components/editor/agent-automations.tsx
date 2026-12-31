@@ -25,26 +25,26 @@ import {
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
-  type AutomationExecutionMode,
-  type ConnectorAdapterKind,
-  type OrgAutomationManagedPolicy,
-  type ParsedAutomationCron,
-  type ScheduledAgentTaskSpec,
-  type ToolArgumentDiffEntry,
-  type ToolGovernanceDecision,
-  type ToolGovernanceEvaluation,
   AUTOMATION_CRON_PRESETS,
+  type AutomationExecutionMode,
   classifyServerToolRisk,
   compileSkillToPromptSkill,
   computeNextAutomationRunMs,
   computeToolArgumentDiff,
+  type ConnectorAdapterKind,
   detectSecretsInToolArguments,
   detectSkillInstructionDrift,
   evaluateToolGovernance,
+  type OrgAutomationManagedPolicy,
   parseAutomationCron,
+  type ParsedAutomationCron,
   planAutomationTaskFire,
+  type ScheduledAgentTaskSpec,
+  type ToolArgumentDiffEntry,
+  type ToolGovernanceDecision,
+  type ToolGovernanceEvaluation,
   validateSkillSpec,
-} from 'platejs/ai/automations';
+} from 'platejs/agent/runs';
 import { AuthoredPlugin, authoredPropose } from 'platejs/authored';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
@@ -238,7 +238,6 @@ export async function runScheduledAgentTask(
       taskMode: fire.effectiveExecutionMode,
       taskOverrides,
       toolName,
-      unattended: true,
     });
 
   // The tracked suggestion is the review gate for the document itself, so
@@ -354,7 +353,6 @@ export function toolApprovalFromDiff(
       orgPolicy,
       taskMode: 'auto',
       toolName: row.toolName,
-      unattended: true,
     }),
     requestedAtMs: 0,
     status: 'pending',
@@ -852,7 +850,6 @@ function ConnectorCard({
               taskMode: executionMode,
               taskOverrides: { [tool.name]: requested },
               toolName: tool.name,
-              unattended: true,
             });
           const evaluation = evaluate(
             toolOverrides[tool.name] ?? tool.defaultDecision

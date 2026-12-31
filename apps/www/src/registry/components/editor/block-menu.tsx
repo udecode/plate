@@ -62,7 +62,7 @@ import {
   type Transaction,
   widthOf,
 } from 'platejs';
-import { AIPlugin, aiShow } from 'platejs/ai/react';
+import { aiOpen, AIPlugin } from 'platejs/ai/react';
 import { AuthoredPlugin, authoredSetView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { commentsBegin } from 'platejs/comments';
@@ -97,10 +97,8 @@ import * as React from 'react';
 // oxlint-disable-next-line react-doctor/no-flush-sync -- ContextMenu disabled state must flush synchronously before contextmenu bubbles to React's delegated listener
 import { flushSync } from 'react-dom';
 
-import {
-  serializeAIVisibleMarkdown,
-  useWorkspaceAiHandoff,
-} from '@/registry/components/editor/ai-config';
+import { serializeAIVisibleMarkdown } from '@/registry/components/editor/ai-lens';
+import { useWorkspaceAiHandoff } from '@/registry/components/editor/ai-models';
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -1005,7 +1003,7 @@ function QuickActionItems({
               return;
             }
 
-            aiShow(editor);
+            aiOpen(editor);
           }}
           icon={<PlateAiIcon still />}
           keys={aiKeys}
@@ -1020,18 +1018,13 @@ function QuickActionItems({
             if (guard && !guard('ai')) return;
 
             const blocks = readBlocks(editor);
-            const entries: Array<
-              readonly [(typeof blocks)[number]['node'], number[]]
-            > = blocks.flatMap((blk) => {
-              const p = editor.doc.path(point(blk.at, blk.root));
-              return p ? [[blk.node, [...p.path]] as const] : [];
-            });
+            const blockIds = blocks.flatMap((blk) =>
+              typeof blk.node.id === 'string' ? [blk.node.id] : []
+            );
 
             handoff({
-              blockIds: blocks.flatMap((blk) =>
-                typeof blk.node.id === 'string' ? [blk.node.id] : []
-              ),
-              selectionText: serializeAIVisibleMarkdown(editor, entries),
+              blockIds,
+              selectionText: serializeAIVisibleMarkdown(editor, blockIds),
             });
           }}
           icon={<MessagesSquareIcon />}

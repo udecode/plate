@@ -11,7 +11,7 @@ import {
   textOf,
   valueOf,
 } from 'platejs';
-import type { PromptEditorItem } from 'platejs/ai/prompt';
+import type { PromptEditorItem } from 'platejs/agent/prompt';
 import {
   type CopilotCompleteOptions,
   CopilotPlugin,
@@ -84,9 +84,17 @@ export const isPromptMenuShowing = (editor: BaseEditor) => {
   return Boolean(active?.open && (active.busy || active.hasOptions));
 };
 
+const NOOP_COPILOT_COMPLETE: CopilotCompleteOptions = {
+  complete: () => null,
+};
+
+const hasCopilotComplete = (editor: Editor) =>
+  getPluginStore(editor, CopilotPlugin).get('completeOptions') !==
+  NOOP_COPILOT_COMPLETE;
+
 const canTriggerPromptCompletion = (editor: Editor) => {
   if (
-    !getPluginStore(editor, CopilotPlugin).get('completeOptions') ||
+    !hasCopilotComplete(editor) ||
     getPluginStore(editor, PromptEditorPlugin).get('isReceiving') ||
     editor.readOnly ||
     promptEditorIsTriggerActive(editor) ||
@@ -149,34 +157,32 @@ export function usePromptEditorController({
           type: PromptCitePlugin.key,
         }),
         CopilotPlugin.configure({
-          initialState: {
-            autoTriggerQuery: ({ editor: ed }: { readonly editor: Editor }) => {
-              const suggestionNodes = getPluginStore(ed, CopilotPlugin).get(
-                'suggestionNodes'
-              );
-              return (
-                Array.isArray(suggestionNodes) &&
-                suggestionNodes.length === 0 &&
-                canTriggerPromptCompletion(ed)
-              );
-            },
-            debounceDelay: DEFAULT_COMPLETION_DEBOUNCE_MS,
-            getPrompt: ({ editor: ed }: { readonly editor: Editor }) => {
-              const selRange = rangeOf(selectionOf(ed));
-              if (!selRange || !isCollapsed(selRange)) return '';
-              const { prefix, suffix } = splitPromptMessageAtPoint(
-                ed,
-                selRange.anchor
-              );
-              if (!prefix.trim()) return '';
-              return suffix
-                ? `<prefix>${prefix}</prefix><suffix>${suffix}</suffix>`
-                : `<prefix>${prefix}</prefix>`;
-            },
-            renderGhostText: PromptGhostText,
-            triggerQuery: ({ editor: ed }: { readonly editor: Editor }) =>
-              canTriggerPromptCompletion(ed),
+          autoTriggerQuery: ({ editor: ed }: { readonly editor: Editor }) => {
+            const suggestionNodes = getPluginStore(ed, CopilotPlugin).get(
+              'suggestionNodes'
+            );
+            return (
+              Array.isArray(suggestionNodes) &&
+              suggestionNodes.length === 0 &&
+              canTriggerPromptCompletion(ed)
+            );
           },
+          completeOptions: NOOP_COPILOT_COMPLETE,
+          debounceDelay: DEFAULT_COMPLETION_DEBOUNCE_MS,
+          getPrompt: ({ editor: ed }: { readonly editor: Editor }) => {
+            const selRange = rangeOf(selectionOf(ed));
+            if (!selRange || !isCollapsed(selRange)) return '';
+            const { prefix, suffix } = splitPromptMessageAtPoint(
+              ed,
+              selRange.anchor
+            );
+            if (!prefix.trim()) return '';
+            return suffix
+              ? `<prefix>${prefix}</prefix><suffix>${suffix}</suffix>`
+              : `<prefix>${prefix}</prefix>`;
+          },
+          lens: 'allow-all',
+          renderGhostText: PromptGhostText,
           shortcuts: {
             accept: null,
             promptAccept: {
@@ -197,7 +203,9 @@ export function usePromptEditorController({
             },
             promptTriggerSuggestion: {
               handler: ({ editor: ed }) => {
-                if (!canTriggerPromptCompletion(ed)) return false;
+                if (!canTriggerPromptCompletion(ed)) {
+                  return false;
+                }
                 void copilotTriggerSuggestion(ed);
                 return true;
               },
@@ -205,6 +213,8 @@ export function usePromptEditorController({
             },
             reject: null,
           },
+          triggerQuery: ({ editor: ed }: { readonly editor: Editor }) =>
+            canTriggerPromptCompletion(ed),
         }),
         LiveMarkdownPlugin.configure({
           commands: false,
@@ -458,7 +468,7 @@ export function usePromptEditorController({
       completeOptions:
         typeof complete === 'function'
           ? providerCompleteOptions
-          : (complete ?? null),
+          : (complete ?? NOOP_COPILOT_COMPLETE),
       debounceDelay: completionDebounceMs,
     });
     if (!complete) {

@@ -23,11 +23,17 @@ export interface EditorLensTextSpec {
 }
 
 const BLOCK_ELEMENT_TYPES = new Set([
+  'aiBlock',
   'blockquote',
+  'bulletedList',
   'callout',
   'code_block',
+  'codeBlock',
+  'codeLine',
   'column',
   'column_group',
+  'columnGroup',
+  'equation',
   'h1',
   'h2',
   'h3',
@@ -35,18 +41,26 @@ const BLOCK_ELEMENT_TYPES = new Set([
   'h5',
   'h6',
   'heading',
+  'horizontalRule',
   'hr',
   'li',
   'list_item',
+  'listItem',
+  'liveBlock',
+  'numberedList',
   'ol',
   'p',
   'paragraph',
   'table',
+  'tableCell',
+  'tableCellHeader',
+  'tableRow',
   'tbody',
   'td',
   'tfoot',
   'th',
   'thead',
+  'todoList',
   'toggle',
   'tr',
   'ul',
@@ -203,6 +217,13 @@ export function inlineRunEnd(
   return end;
 }
 
+/** Keeps the symbols of a node that is rebuilt from its string keys. The write check marks blocks with them. */
+function copySymbols(from: object, to: object): void {
+  for (const key of Object.getOwnPropertySymbols(from)) {
+    Reflect.set(to, key, Reflect.get(from, key));
+  }
+}
+
 function redactTextNodeProps(
   leaf: TextNode,
   propRedactor?: (value: unknown) => unknown
@@ -221,27 +242,39 @@ function redactTextNodeProps(
       out[k] = next;
     }
   }
-  return changed ? (out as unknown as TextNode) : leaf;
+  if (!changed) return leaf;
+  copySymbols(leaf, out);
+  return out as unknown as TextNode;
 }
 
+/** Returns the element itself when nothing in it changed, so that a comparison of two projections stays cheap. */
 function redactElementOwnProps(
   el: ElementNode,
   children: readonly NodeJSON[],
   propRedactor?: (value: unknown) => unknown
 ): ElementNode {
-  if (!propRedactor) {
-    return children === el.children ? el : { ...el, children };
-  }
+  let changed =
+    children.length !== el.children.length ||
+    children.some((child, i) => child !== el.children[i]);
+  if (!propRedactor) return changed ? { ...el, children } : el;
   const nextEl: Record<string, unknown> = {};
   for (const k of Object.keys(el)) {
-    if (!isSafeObjectKey(k)) continue;
+    if (!isSafeObjectKey(k)) {
+      changed = true;
+      continue;
+    }
     if (k === 'children' || k === 'type') {
       nextEl[k] = el[k];
     } else {
-      nextEl[k] = propRedactor((el as unknown as Record<string, unknown>)[k]);
+      const prev = (el as unknown as Record<string, unknown>)[k];
+      const next = propRedactor(prev);
+      if (next !== prev) changed = true;
+      nextEl[k] = next;
     }
   }
+  if (!changed) return el;
   nextEl.children = children;
+  copySymbols(el, nextEl);
   return nextEl as unknown as ElementNode;
 }
 

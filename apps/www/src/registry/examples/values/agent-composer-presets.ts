@@ -8,7 +8,7 @@ import {
   type PromptQueueState,
   type PromptSlotSpec,
   reducePromptQueue,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 
 import type {
   PromptContextSource,

@@ -1,15 +1,15 @@
 'use client';
 
-import { finalizeAIToolActivities } from 'platejs/ai';
-import type { AgentConnectorManifest } from 'platejs/ai/automations';
-import type { AgentMemoryEntry } from 'platejs/ai/memory';
-import { stripPromptTokens } from 'platejs/ai/prompt';
+import type { AgentMemoryEntry } from 'platejs/agent/memory';
+import type { WorkspaceAiApprovalMode } from 'platejs/agent/policy';
+import { stripPromptTokens } from 'platejs/agent/prompt';
 import {
+  type AgentConnectorManifest,
   compileWorkspaceAiContext,
+  finalizeAIToolActivities,
   sanitizeWorkspaceInstructionText,
-  type WorkspaceAiApprovalMode,
   type WorkspaceContextPage,
-} from 'platejs/ai/workspace';
+} from 'platejs/agent/runs';
 import { useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -53,7 +53,6 @@ import {
   isWorkspaceMemoryInScope,
   resolvePendingDrawerOutcome,
   useWorkspaceAiAttachmentUrls,
-  useWorkspaceAiStagedBranches,
 } from '@/registry/components/editor/workspace-ai-edits';
 import { REPLY_MARKDOWN_PLUGINS } from '@/registry/components/editor/workspace-ai-reply-markdown';
 import {
@@ -118,7 +117,7 @@ export function useWorkspaceAiDrawerController({
     members,
     model,
     policy,
-    recordProviders,
+    readRecordRefs,
     resolveToolProposal: sessionResolveToolProposal,
     respond,
     testConnector: onTestConnector,
@@ -176,7 +175,6 @@ export function useWorkspaceAiDrawerController({
   const threadRef = React.useRef<HTMLDivElement>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const runRef = React.useRef<ActiveDrawerRun | null>(null);
-  const stagedBranchesRef = useWorkspaceAiStagedBranches(activePageId, editor);
   const { revokeAttachment, toAttachment } = useWorkspaceAiAttachmentUrls(() =>
     runRef.current?.controller.abort()
   );
@@ -400,7 +398,6 @@ export function useWorkspaceAiDrawerController({
     setCopy,
     setEditingMessageId,
     setView,
-    stagedBranchesRef,
     stop: () => stopRef.current(),
     tenantId,
     threads,
@@ -525,7 +522,7 @@ export function useWorkspaceAiDrawerController({
       patchAiMessage: threadActions.patchAiMessage,
       policy,
       prompt,
-      recordProviders,
+      readRecordRefs,
       respond,
       revokeAttachment,
       scopedMemories,
@@ -533,7 +530,6 @@ export function useWorkspaceAiDrawerController({
       setAttachedPageIds,
       skillIds,
       skills: tools.skills,
-      stagedBranches: stagedBranchesRef.current,
       toolOverrides: tools.toolOverrides,
       updateThread: threadActions.updateThread,
       webSearch,
@@ -738,11 +734,9 @@ export function useWorkspaceAiDrawerController({
         editRule: toolDecision('propose_edits'),
         editor,
         entityLabel,
-        messageId,
         pageTitle: pageById(pending.pageId)?.title,
         pending,
         policy,
-        stagedBranches: stagedBranchesRef.current,
       });
 
       threadActions.patchAiMessage(

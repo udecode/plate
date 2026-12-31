@@ -1,4 +1,4 @@
-import type { PromptSlotSpec } from '../../ai/prompt';
+import type { PromptSlotSpec } from '../../agent/prompt';
 import {
   allBlocks,
   blockOf,

@@ -204,13 +204,14 @@ export function useRenameDocument() {
 ```tsx
 import { getPluginStore } from "platejs";
 import { AIPlugin } from "platejs/ai/react";
-import { usePluginStore } from "platejs/react";
+import { useEditor, usePluginStore } from "platejs/react";
 
 export function useAIStatus() {
+  const editor = useEditor();
   const status = usePluginStore(AIPlugin, "status");
-  const mode = getPluginStore(editor, AIPlugin).get("mode");
+  const isOpen = getPluginStore(editor, AIPlugin).get("isOpen");
 
-  return { mode, status };
+  return { isOpen, status };
 }
 ```
 
@@ -499,7 +500,7 @@ export function useLatestEditorState() {
 
 | Hooks | 子路径 | 指南 |
 | --- | --- | --- |
-| `useEditorAgent`、`useWebMCP` | `platejs/ai/react` | [AI](/cn/docs/ai) |
+| `useInlineAI`、`useEditorAI`、`useAICaret`、`useWebMCP` | `platejs/ai/react` | [AI](/cn/docs/ai) |
 | `useAuthoredChanges`、`useActiveAuthored` | `platejs/authored/react` | [Authored Changes](/cn/docs/authored-changes)、[建议](/cn/docs/suggestion) |
 | `useSyncStatus`、`useSyncStatus`、`useSyncKept` | `platejs/sync/react` | [实时同步](/cn/docs/sync) |
 | `useCommentThreadIndex` | `platejs/comments/react` | [评论](/cn/docs/comment) |

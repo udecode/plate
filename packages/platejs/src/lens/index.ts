@@ -3,17 +3,18 @@ import {
   contributionFacet,
   definePlugin,
   type DocumentJSON,
-  type EditorState,
   facet,
   invariantFacet,
   isElementNode,
   isTextNode,
   type Json,
   type NodeJSON,
+  proposalScopeFacet,
   provide,
   type Reader,
   type TextNode,
 } from '../core';
+import { SUGGESTED } from '../core/ai-ports';
 import {
   createRegexMaskFn,
   isSafeObjectKey,
@@ -84,6 +85,9 @@ export class EditorLensError extends Error {
 }
 
 let nextLensUid = 1;
+
+const isSelectionOnly = ({ steps }: Change): boolean =>
+  steps.length > 0 && steps.every(({ kind }) => kind === 'selection');
 
 /** Defines a collection-scoped record lens for use with `defineLens({ records: { sets } })`. */
 export function defineRecordLens(
@@ -483,32 +487,35 @@ function createLens(
     return applyNodeTransform(definition, nodes, root, effectivePrepared);
   };
 
-  const checkWrite = (
-    start: EditorState,
-    next: EditorState,
-    change: Change
-  ): LensWriteAdmission => {
+  const isGuarded =
+    isReadOnly ||
+    isFiltering ||
+    hasStructuredPolicy ||
+    definition.allowWrite !== undefined ||
+    definition.projectMeta !== undefined ||
+    definition.projectRecords !== undefined;
+
+  const checkWrite: EditorLens['checkWrite'] = (
+    start,
+    next,
+    change,
+    refused
+  ) => {
+    if (!isGuarded || (change && isSelectionOnly(change))) {
+      return { allow: true };
+    }
     if (isReadOnly) {
-      if (
-        change.steps.length > 0 &&
-        change.steps.every((s) => s.kind === 'selection')
-      ) {
-        return { allow: true };
-      }
       return { allow: false, reason: `lens-read-only:${lensName}` };
     }
-    if (definition.allowWrite || isFiltering || hasStructuredPolicy) {
-      return evaluateLensWriteAdmission({
-        change,
-        definition,
-        hasExplicitBlockGuards,
-        lensName,
-        next,
-        setMap,
-        start,
-      });
-    }
-    return { allow: true };
+    return evaluateLensWriteAdmission({
+      change,
+      lens: lensRef,
+      members,
+      next,
+      refused,
+      setMap,
+      start,
+    });
   };
 
   const projectValue = (value: DocumentJSON): DocumentJSON => {
@@ -571,17 +578,34 @@ function createLens(
         pluginKey,
         value: lensRef,
       }),
-      ...(isReadOnly ||
-      definition.allowWrite ||
-      isFiltering ||
-      hasStructuredPolicy
+      ...(isGuarded
         ? [
             provide(invariantFacet, {
               check: (start, next, change) => {
-                if (change.origin === 'remote' || change.origin === 'import') {
+                if (
+                  change.origin === 'remote' ||
+                  change.origin === 'import' ||
+                  isSelectionOnly(change)
+                ) {
                   return null;
                 }
-                const admission = checkWrite(start, next, change);
+                let admission: LensWriteAdmission;
+                if (change.origin === 'review' && change.steps.length > 0) {
+                  const [scope] = facet(start, proposalScopeFacet);
+                  // A suggestion leaves the document as it is, so what it proposes is in its transaction.
+                  const tx = scope?.proposal(start);
+                  const isDecision = change.effects.some(
+                    ({ key }) => key === 'decide'
+                  );
+                  if (Boolean(tx) === isDecision) {
+                    return `lens-write-denied:${lensName}`;
+                  }
+                  admission = checkWrite(
+                    tx?.start ?? start,
+                    tx?.state ?? next,
+                    change
+                  );
+                } else admission = checkWrite(start, next, change);
                 return admission.allow
                   ? null
                   : (admission.reason ?? `lens-write-denied:${lensName}`);
@@ -602,6 +626,7 @@ function createLens(
       new EditorLensError(message, code),
     definition,
     isIdentity,
+    ...(members ? { members } : {}),
     name: lensName,
     plugin,
     ...(prepareInsert ? { prepareInsert } : {}),
@@ -624,13 +649,6 @@ export function composeLenses(
   const setMaps = lenses.map((l) => buildRecordSetMap(l.definition));
   return createLens(
     {
-      allowWrite: ({ change, next, start }) => {
-        for (const lens of lenses) {
-          const admission = lens.checkWrite(start, next, change);
-          if (!admission.allow) return admission;
-        }
-        return { allow: true };
-      },
       name,
       projectMeta: (meta) => {
         let cur = meta;
@@ -723,6 +741,21 @@ export function createSensitivityLens(options: {
     }
     return isElementNode(node) && node.children.some(hasRedactedProps);
   };
+  /** The names of collections come from code and the ids of suggestions are random, so neither holds what somebody wrote. */
+  const redactRecords = (records: DocumentRecords): DocumentRecords =>
+    Object.fromEntries(
+      Object.entries(records).map(([name, entries]) => [
+        name,
+        name === SUGGESTED
+          ? Object.fromEntries(
+              Object.entries(entries).map(([id, value]) => [
+                id,
+                redactProp(value) as DocumentRecords[string][string],
+              ])
+            )
+          : (redactProp(entries) as DocumentRecords[string]),
+      ])
+    );
   const isUnmaskedBlock = (block: NodeJSON) =>
     !blockHasMaskedText({ text: { mask: maskFn } }, block) &&
     !hasRedactedProps(block);
@@ -731,7 +764,7 @@ export function createSensitivityLens(options: {
     name,
     projectMeta: (meta) => redactProp(meta) as Readonly<Record<string, Json>>,
     projectNodes: redactNodes,
-    projectRecords: (records) => redactProp(records) as DocumentRecords,
+    projectRecords: redactRecords,
     readOnly,
     ...(readOnly
       ? {}
@@ -754,8 +787,7 @@ export function createSensitivityLens(options: {
               }
               if (
                 step.kind === 'record' &&
-                (hasRedactedProp(step.collection) ||
-                  hasRedactedProp(step.id) ||
+                ((step.collection !== SUGGESTED && hasRedactedProp(step.id)) ||
                   hasRedactedProp(start.doc.record(step.collection, step.id)) ||
                   hasRedactedProp(step.value))
               ) {

@@ -328,10 +328,26 @@ export function useRangeAnchorGeometry(
   return geometry;
 }
 
+/** The part of an element that shows in the scroll containers around it. */
+function readScrolledClipRect(
+  element: HTMLElement | null
+): ViewportRect | null {
+  let clip = readElementClipRect(element);
+  let around = element?.parentElement;
+  while (clip && around) {
+    const { overflowX, overflowY } = getComputedStyle(around);
+    if ([overflowX, overflowY].some((flow) => flow && flow !== 'visible')) {
+      clip = cutViewportRect(around.getBoundingClientRect(), clip);
+    }
+    around = around.parentElement;
+  }
+  return clip;
+}
+
 function measureEditorRangeGeometry(
   editor: Editor,
   range: Span,
-  editable: HTMLElement | null
+  clipRect: ViewportRect | null
 ): RangeGeometry | null {
   const mounted = mountedOf(editor, { root: selectionRoot(range) });
   const rawRects = mounted
@@ -354,7 +370,6 @@ function measureEditorRangeGeometry(
   const focusRect = focusDom
     ? domRectToViewportRect(focusDom)
     : (rects.at(-1) ?? boundingRect);
-  const clipRect = readElementClipRect(editable);
   const visibleRects = clipRect ? cutViewportRects(rects, clipRect) : rects;
   const visibleFocusRect =
     clipRect && focusRect ? cutViewportRect(focusRect, clipRect) : focusRect;
@@ -377,13 +392,24 @@ function measureEditorRangeGeometry(
   });
 }
 
-/** Measures and subscribes to viewport geometry for the current editor selection. */
+const selectedRange = (editor: Editor): Span | null =>
+  rangeOf(selectionOf(editor));
+
+/** Measures and subscribes to viewport geometry for the current editor selection, or for the range that `read` gives. */
 export function useSelectionGeometry(options?: {
+  /** Cuts to the scroll containers around the editable too, for what is drawn on top of the page. */
+  readonly clipToScroll?: boolean;
   readonly editableRef?: RefObject<HTMLElement | null>;
   readonly editor?: Editor | null;
+  /** Keep it stable. Another function measures again. */
+  readonly read?: (editor: Editor) => Span | null;
 }): RangeGeometry | null {
   const editor = options?.editor ?? use(ScopeContext)?.editor ?? null;
-  const editableRef = options?.editableRef;
+  const {
+    clipToScroll = false,
+    editableRef,
+    read = selectedRange,
+  } = options ?? {};
   const [geometry, setGeometry] = useState<RangeGeometry | null>(null);
 
   useIsomorphicLayoutEffect(() => {
@@ -393,16 +419,15 @@ export function useSelectionGeometry(options?: {
 
     const measure = () => {
       rafId = null;
-      if (!editor) {
-        setGeometry(null);
-        return;
-      }
-      const range = rangeOf(selectionOf(editor));
+      const range = editor && read(editor);
       if (!range) {
         setGeometry(null);
         return;
       }
-      setGeometry(measureEditorRangeGeometry(editor, range, getEditable()));
+      const clip = clipToScroll ? readScrolledClipRect : readElementClipRect;
+      setGeometry(
+        measureEditorRangeGeometry(editor, range, clip(getEditable()))
+      );
     };
 
     const schedule = () => {
@@ -422,7 +447,7 @@ export function useSelectionGeometry(options?: {
       stopObservers();
       unsubEditor?.();
     };
-  }, [editableRef, editor]);
+  }, [clipToScroll, editableRef, editor, read]);
 
   return geometry;
 }

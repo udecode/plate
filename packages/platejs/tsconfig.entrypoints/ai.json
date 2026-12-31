@@ -12,40 +12,29 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/ai.tsbuildinfo"
   },
   "exclude": [
+    "../src/ai/react/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/ai/plugin/**/*"],
+  "include": ["../src/ai/**/*"],
   "references": [
     {
-      "path": "./ai-blocks.json"
-    },
-    {
-      "path": "./authored.json"
-    },
-    {
       "path": "./core.json"
-    },
-    {
-      "path": "./diff.json"
     },
     {
       "path": "./engine-kit.json"
     },
     {
-      "path": "./labs-explainer.json"
-    },
-    {
-      "path": "./labs-ink.json"
-    },
-    {
       "path": "./labs-lens.json"
     },
     {
-      "path": "./markdown.json"
+      "path": "./live-block.json"
+    },
+    {
+      "path": "./safety.json"
     }
   ]
 }

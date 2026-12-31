@@ -1,13 +1,13 @@
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
-  type OrgAutomationManagedPolicy,
-  type ScheduledAgentTaskSpec,
   computeConnectorManifestDigestSha256,
   computeNextAutomationRunMs,
   computeSkillInstructionDigestSha256,
+  type OrgAutomationManagedPolicy,
   parseAutomationCron,
-} from 'platejs/ai/automations';
+  type ScheduledAgentTaskSpec,
+} from 'platejs/agent/runs';
 
 function nextScheduledRunMs(cron: string, nowMs: number): number | undefined {
   const parsed = parseAutomationCron(cron);

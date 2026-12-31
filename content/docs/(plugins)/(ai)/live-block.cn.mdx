@@ -16,7 +16,7 @@ docs:
 
 - **CSP 安全声明式渲染：** 通过 `defineRegistry` 将经过校验的 [`@json-render/core`](https://github.com/vercel-labs/json-render) 规范直接映射到复制到项目中的 shadcn/ui 组件，无 `eval`、无 `new Function`、无 iframe、无运行时 JSX 编译。
 - **协同与个人 CRDT 状态：** 将交互控件状态写入类型化文档记录（`liveBlockDocStateSet`，多人协同并支持单步撤销）或会话记录（`liveBlockSessionStateSet`，仅本地可见）；锁定块自动回退为会话状态，待审建议块自动保持只读不可交互。
-- **统一 AI 编辑器工具集成：** 通过 `liveBlockToolSchema` 和 `liveBlockAgentAdapter` 直接接入 `platejs/ai` 中的 `editor_edit` 与 `editor_read`，在建议、接受和拒绝流转中保留 `blockId` 与 CRDT 记录绑定。
+- **统一 AI 编辑器工具集成：** 通过 `createLiveBlockAgentAdapter` 和 `liveBlockToolSchema` 直接接入 `platejs/ai` 中的 `editor_edit` 与 `editor_read`，在建议、接受和拒绝流转中保留 `blockId` 与 CRDT 记录绑定。
 - **渐进式 SpecStream 流式更新：** 使用 `applyLiveBlockSpecStreamLine` 和 `applySafeLiveBlockSpecPatches` 按行应用 RFC 6902 JSONL 补丁，阻止原型污染键、稀疏数组索引和循环引用图。
 - **零 JS RSC 静态导出：** 提供仅依赖 `@json-render/core` 和 `platejs/static` 的 `live-block-static.tsx`（`BaseLiveBlockKit`、`LiveBlockStatic`），以及确定性 Markdown 和纯文本导出器。
 
@@ -28,7 +28,7 @@ docs:
 
 安装该 registry 项会在你的应用中添加 `@json-render/core` 与 `@json-render/react`（保持 `platejs` 零新增依赖），并复制三个由你完全掌控的文件：
 
-- `components/editor/live-block-schema.ts`：目录模式（`liveBlockSchema`、`liveBlockCatalog`）、`BaseLiveBlockPlugin`、CRDT 记录集（`liveBlockDocStateSet`、`liveBlockSessionStateSet`）、`insertLiveBlock`、基于 `platejs/explainer` 的校验与导出封装以及 `liveBlockAgentAdapter`。
+- `components/editor/live-block-schema.ts`：目录模式（`liveBlockSchema`、`liveBlockCatalog`）、基于 `createBaseLiveBlockPlugin`（`platejs/ai`）的无头插件、CRDT 记录集（`liveBlockDocStateSet`、`liveBlockSessionStateSet`）、`insertLiveBlock`、基于 `platejs/labs/explainer` 的校验与导出封装以及 `createLiveBlockAgentAdapter`。
 - `components/editor/live-block.tsx`：绑定到 shadcn/ui 组件的客户端 `LiveBlockElement`、`LiveBlockPlugin`、`LiveBlockKit` 和 `applyLiveBlockSpecStreamLine`。
 - `components/editor/live-block-static.tsx`：面向 React Server Components 与 `renderStaticHtml` 的服务端专用 `LiveBlockStatic` 和 `BaseLiveBlockKit`。
 
@@ -160,30 +160,39 @@ const blockId = insertLiveBlock(editor, spec, { stateMode: 'document' });
 
 ## 统一 AI 编辑器工具集成
 
-将 `blocks` 传入 `getEditorTools`、`createEditorAgent`、`createSyncServerAgent` 或 `useEditorAgent`，让代理直接通过现有的 `editor_edit` 与 `editor_read` 插入、更新和读取 `liveBlock`：
+将 `blocks` 传入 `createEditorAI` 或 `useEditorAI`，让代理直接通过内置的 `editor_edit` 与 `editor_read` 插入、更新和读取 `liveBlock`：
 
 ```ts
-import { createEditorAgent, getEditorTools } from 'platejs/ai';
-
 import {
   LIVE_BLOCK_TYPE,
-  liveBlockAgentAdapter,
-  liveBlockToolSchema,
+  createEditorAI,
+  createLiveBlockAgentAdapter,
+} from 'platejs/ai';
+
+import {
+  applySafeLiveBlockSpecPatches,
+  sanitizeLiveBlockSpec,
+  type LiveBlockSpec,
 } from '@/components/editor/live-block-schema';
 
-const tools = getEditorTools({
-  blocks: { [LIVE_BLOCK_TYPE]: liveBlockToolSchema },
-  mode: 'suggest',
+const liveBlockInput = createLiveBlockAgentAdapter({
+  applyPatches: (spec, patches, opts) =>
+    applySafeLiveBlockSpecPatches(spec as LiveBlockSpec, patches, opts),
+  sanitizeSpec: sanitizeLiveBlockSpec,
 });
 
-const agent = createEditorAgent(editor, {
-  allowRemoteMediaUrl: (url) => url.startsWith('https://cdn.example.com/'),
-  blocks: { [LIVE_BLOCK_TYPE]: liveBlockAgentAdapter },
-  mode: 'suggest',
+const ai = createEditorAI(editor, {
+  access: 'suggest',
+  allowMediaUrl: (url) => url.startsWith('https://cdn.example.com/'),
+  authorId: 'ai',
+  blocks: { [LIVE_BLOCK_TYPE]: liveBlockInput },
+  lens: 'allow-all',
 });
+
+const tools = ai.tools;
 ```
 
-更新已有 `liveBlock` 时，`editor_edit` 会在原节点上原地更新属性，从而在 `suggest`、`accept` 和 `reject` 流程中保留 `id` 与协同记录状态。规范中的远程媒体 URL 会通过 `allowRemoteMediaUrl` 校验（默认拒绝）。
+更新已有 `liveBlock` 时，`editor_edit` 会在原节点上原地更新属性，从而在 `suggest`、`accept` 和 `reject` 流程中保留 `id` 与协同记录状态。规范中的远程媒体 URL 会通过 `allowMediaUrl` 校验（默认拒绝）。
 
 ## 流式应用 SpecStream 补丁
 

@@ -1,345 +1,204 @@
 'use client';
 
-import React from 'react';
-import { createPortal } from 'react-dom';
+import React, { type ComponentType, useEffect } from 'react';
 
 import {
+  decorationFacet,
   definePlugin,
-  getPluginStore,
-  speculativeLanes,
-  type StateStore,
+  type Editor,
+  editorOf,
+  keymap,
+  lifecycleFacet,
+  type NodeKey,
+  pluginStoreFacet,
+  provide,
+  type Transaction,
 } from '../../core';
-import { selectionRoot } from '../../core/tree-selection';
+import { domEvents, type Mounted } from '../../dom';
 import {
-  domEvents,
-  getEditableElement,
-  isEditorFocused,
-  resolveDOMNode,
-} from '../../dom';
-import { type SlotProps, slotView, useEditor } from '../../react';
-import { getRootOwner } from '../plugin/aiDraftRuntime.internal';
+  slotView,
+  useEditorReadOnly,
+  usePluginStore,
+  type WidgetProps,
+  widgetView,
+} from '../../react';
 import {
-  BaseCopilotPlugin,
-  type BaseCopilotPluginOptions,
-  buildBaseCopilotNodes,
-} from '../plugin/BaseCopilotPlugin';
-import { ensureCopilotController } from '../plugin/copilotController.internal';
-import {
-  type BaseCopilotPluginState,
-  COPILOT_LANE_ID,
-} from '../plugin/copilotTypes.internal';
+  COPILOT,
+  type CopilotCaret,
+  copilotIn,
+  type CopilotOptions,
+  type CopilotState,
+  copilotState,
+  mountCopilot,
+  storeOf,
+} from './copilot';
 
-export {
-  copilotAccept,
-  copilotAcceptNextWord,
-  copilotReject,
-  copilotSetBlockSuggestion,
-  copilotStop,
-  copilotTriggerSuggestion,
-} from '../plugin/BaseCopilotPlugin';
+type Target = Editor | Transaction;
+type Command = (tx: Transaction) => boolean;
+const isTransaction = (target: Target): target is Transaction =>
+  'step' in target;
 
-const useIsoLayoutEffect =
-  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+/** Runs a command in a transaction, or in one of its own. */
+function change(
+  target: Target,
+  run: Command,
+  options?: Parameters<Editor['update']>[1]
+): boolean {
+  if (isTransaction(target)) return run(target);
+  let isDone = false;
+  const receipt = target.update((tx) => {
+    isDone = run(tx);
+  }, options);
+  return isDone && receipt !== null;
+}
 
-const isElementDomWritable = (element: HTMLElement): boolean =>
-  element.isConnected &&
-  element.getAttribute('contenteditable') !== 'false' &&
-  element.getAttribute('data-readonly') !== 'true' &&
-  element.getAttribute('aria-readonly') !== 'true' &&
-  element.getAttribute('aria-disabled') !== 'true';
+/** Puts the whole completion into the document. False when there is none. */
+export const copilotAccept = (target: Target): boolean =>
+  change(target, (tx) => copilotIn(editorOf(target))?.accept(tx) ?? false, {
+    merge: false,
+  });
+/** Puts the next word of the completion into the document. False when there is none yet. */
+export const copilotAcceptNextWord = (target: Target): boolean =>
+  change(
+    target,
+    (tx) => copilotIn(editorOf(target))?.accept(tx, true) ?? false,
+    { merge: false }
+  );
+/** Drops the completion and what is still coming in of it. False when there is none. */
+export const copilotReject = (target: Target): boolean =>
+  change(target, (tx) => copilotIn(editorOf(target))?.reject(tx) ?? false, {
+    save: false,
+  });
+/** Shows a line of Markdown as a completion: at the caret, at `at`, or at the end of the block with the key. */
+export const copilotSetBlockSuggestion = (
+  target: Target,
+  options: Readonly<{ at?: CopilotCaret; key?: NodeKey | null; text: string }>
+): boolean =>
+  change(
+    target,
+    (tx) => copilotIn(editorOf(target))?.set(tx, options) ?? false,
+    { save: false }
+  );
+/** Ends the request that is out or about to go out, and drops the completion. */
+export const copilotStop = (editor: Editor): void => copilotIn(editor)?.stop();
+/** Asks for a completion at the caret or at `at`. False when none came or something ended it. */
+export const copilotTriggerSuggestion = (
+  editor: Editor,
+  at?: CopilotCaret
+): Promise<boolean> => copilotIn(editor)?.trigger(at) ?? Promise.resolve(false);
 
-const isElementDomFocused = (element: HTMLElement): boolean => {
-  if (!element.isConnected) return false;
-  const rootNode = element.getRootNode();
-  const active =
-    rootNode.nodeType === 11
-      ? (rootNode as ShadowRoot).activeElement
-      : element.ownerDocument?.activeElement;
-  if (!active) return false;
-  if (active === element) return true;
-  if (!element.contains(active)) return false;
-  const nearestEditor = active.closest?.('[data-editor="true"]');
-  if (nearestEditor && nearestEditor !== element) return false;
-  let cursor: Element | null = active;
-  while (cursor && cursor !== element) {
-    const ce = cursor.getAttribute('contenteditable');
-    if (ce === 'false') return false;
-    if (ce === 'true' || ce === '' || ce === 'plaintext-only') break;
-    cursor = cursor.parentElement;
-  }
-  return true;
+const WIDGET = 'copilot-ghost';
+/** What hides the completion. Its element is in the page that an input method writes into, and this is set around it. */
+const HIDDEN = '--copilot-ghost';
+
+function GhostText(_: WidgetProps) {
+  const Ghost = usePluginStore(
+    CopilotPlugin,
+    'renderGhostText'
+  ) as ComponentType | null;
+  return Ghost ? (
+    <span
+      contentEditable={false}
+      data-copilot-ghost-host=""
+      style={{ display: `var(${HIDDEN}, inline)` }}
+    >
+      <Ghost />
+    </span>
+  ) : null;
+}
+/** A view that only reads asks for nothing, also when it could be written in a moment ago. */
+function StopWhenReadOnly({ editor }: Readonly<{ editor: Editor }>) {
+  const isReadOnly = useEditorReadOnly();
+  useEffect(() => {
+    if (isReadOnly) copilotStop(editor);
+  }, [editor, isReadOnly]);
+  useEffect(() => () => copilotStop(editor), [editor]);
+  return null;
+}
+
+const drop = ({ editor }: Readonly<{ editor: Editor }>): void => {
+  copilotReject(editor);
+  copilotStop(editor);
 };
-
-function attachCopilotDomElement(
-  ctrl: ReturnType<typeof ensureCopilotController>,
-  owner: ReturnType<typeof getRootOwner>,
-  element: HTMLElement
-): () => void {
-  const unregister = ctrl.registerDomAdapter({
-    isFocused: () => isEditorFocused(owner) || isElementDomFocused(element),
-    isWritable: () => isElementDomWritable(element),
-  });
-  const refresh = () => {
-    if (!ctrl.isWritable()) ctrl.stop();
+const compose =
+  (isOn: boolean) =>
+  ({ editor, mounted }: Readonly<{ editor: Editor; mounted: Mounted }>) => {
+    const { style } = mounted.host;
+    if (isOn) style.setProperty(HIDDEN, 'none');
+    else style.removeProperty(HIDDEN);
+    copilotIn(editor)?.compose(isOn);
   };
-  let observer: MutationObserver | null = null;
-  if (typeof MutationObserver !== 'undefined') {
-    observer = new MutationObserver((records) => {
-      if (
-        records.some(
-          (r) =>
-            r.type === 'attributes' &&
-            r.target === element &&
-            (r.attributeName === 'contenteditable' ||
-              r.attributeName === 'data-readonly' ||
-              r.attributeName === 'aria-readonly' ||
-              r.attributeName === 'aria-disabled')
-        )
-      ) {
-        refresh();
-      }
-    });
-    observer.observe(element, {
-      attributeFilter: [
-        'contenteditable',
-        'data-readonly',
-        'aria-readonly',
-        'aria-disabled',
-      ],
-      attributes: true,
-    });
-  }
-  refresh();
-  return () => {
-    observer?.disconnect();
-    unregister();
-  };
-}
 
-function CopilotWrapRoot({ children }: SlotProps): React.ReactElement {
-  const editor = useEditor();
-  const owner = getRootOwner(editor);
-  const ctrl = ensureCopilotController(owner);
-  const store = getPluginStore(
-    owner,
-    'copilot'
-  ) as unknown as StateStore<BaseCopilotPluginState>;
-  const attachmentRef = React.useRef<{
-    detach: () => void;
-    element: HTMLElement;
-  } | null>(null);
+const stateFrom = (options: CopilotOptions): CopilotState => ({
+  ...copilotState,
+  // An option that is set to undefined is one that is omitted.
+  ...(Object.fromEntries(
+    Object.entries(options).filter(([, value]) => value !== undefined)
+  ) as CopilotOptions),
+});
 
-  useIsoLayoutEffect(() => {
-    const element = getEditableElement(owner) ?? null;
-    if (attachmentRef.current?.element !== element) {
-      attachmentRef.current?.detach();
-      attachmentRef.current = element
-        ? { detach: attachCopilotDomElement(ctrl, owner, element), element }
-        : null;
-    }
-    if (!ctrl.isWritable()) ctrl.stop();
-  });
-
-  useIsoLayoutEffect(() => {
-    const unsubscribeConfigure = owner.onConfigure(() => {
-      if (!ctrl.isWritable()) ctrl.stop();
-    });
-    return () => {
-      unsubscribeConfigure();
-      attachmentRef.current?.detach();
-      attachmentRef.current = null;
-    };
-  }, [ctrl, owner]);
-
-  const [ghostRevision, setGhostRevision] = React.useState(0);
-  useIsoLayoutEffect(() => {
-    let prev = store.get();
-    const unsubStore = store.subscribe(() => {
-      const next = store.get();
-      if (
-        next.suggestionNodeKey !== prev.suggestionNodeKey ||
-        next.suggestionNodes !== prev.suggestionNodes ||
-        next.renderGhostText !== prev.renderGhostText
-      ) {
-        prev = next;
-        setGhostRevision((v) => v + 1);
-      }
-    });
-    const unsubEd = owner.subscribe(() => {
-      if (store.get().suggestionNodes.length > 0) {
-        setGhostRevision((v) => v + 1);
-      }
-    });
-    return () => {
-      unsubStore();
-      unsubEd();
-    };
-  }, [owner, store]);
-
-  const [portalStore] = React.useState(() => {
-    const listeners = new Set<() => void>();
-    const s = {
-      current: null as HTMLElement | null,
-      set: (next: HTMLElement | null) => {
-        if (s.current === next) return;
-        s.current = next;
-        for (const listener of [...listeners]) listener();
-      },
-      subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-    };
-    return s;
-  });
-  const portalHost = React.useSyncExternalStore(
-    portalStore.subscribe,
-    () => portalStore.current,
-    () => null
-  );
-
-  const syncPortalHostRef = React.useRef<() => void>(() => {});
-
-  const resolveAndSyncPortalHost = React.useCallback(() => {
-    const state = store.get();
-    const hasGhost =
-      state.suggestionNodes.length > 0 &&
-      typeof state.renderGhostText === 'function';
-    const editable = getEditableElement(owner) ?? null;
-    const activeLane = speculativeLanes(owner).find(
-      (lane) => lane.id === COPILOT_LANE_ID
-    );
-    const laneRoot =
-      (activeLane ? selectionRoot(activeLane.at) : undefined) ?? 'main';
-    const editableRoot = editable?.getAttribute('data-editor-root') ?? 'main';
-
-    if (!hasGhost || !editable || laneRoot !== editableRoot) {
-      if (portalStore.current) {
-        portalStore.current.remove();
-        portalStore.set(null);
-      }
-      return null;
-    }
-
-    let target: HTMLElement | null = null;
-    if (state.suggestionNodeKey !== null) {
-      target = resolveDOMNode(owner, state.suggestionNodeKey);
-      if (!target) {
-        const keyStr = String(state.suggestionNodeKey)
-          .replaceAll('\\', '\\\\')
-          .replaceAll('"', '\\"');
-        const matches = editable.querySelectorAll(
-          `[data-editor-node-key="${keyStr}"], [data-node-key="${keyStr}"], [data-widget-key="${keyStr}"]`
-        );
-        for (const el of matches) {
-          const candidate = el as HTMLElement;
-          if (candidate.querySelector('li')) {
-            target = candidate;
-            break;
-          }
-          target ??= candidate;
-        }
-      }
-    }
-    if (target) {
-      const listItem =
-        target.tagName === 'LI' ? target : target.querySelector('li');
-      if (listItem && editable.contains(listItem)) target = listItem;
-    }
-    const mountParent = target ?? editable;
-    if (
-      portalStore.current?.parentElement === mountParent &&
-      portalStore.current.isConnected
-    ) {
-      if (mountParent.lastChild !== portalStore.current) {
-        mountParent.appendChild(portalStore.current);
-      }
-      return editable;
-    }
-    portalStore.current?.remove();
-    const span = mountParent.ownerDocument.createElement('span');
-    span.setAttribute('data-editor-decoration-widget', 'true');
-    span.setAttribute('data-copilot-ghost-host', 'true');
-    span.setAttribute('data-foreign-surface', 'copilot-ghost');
-    span.setAttribute('contenteditable', 'false');
-    mountParent.appendChild(span);
-    portalStore.set(span);
-    return editable;
-  }, [owner, portalStore, store]);
-
-  useIsoLayoutEffect(() => {
-    syncPortalHostRef.current = () => {
-      resolveAndSyncPortalHost();
-    };
-    resolveAndSyncPortalHost();
-  });
-
-  React.useEffect(() => {
-    void ghostRevision;
-    const editable = resolveAndSyncPortalHost();
-    if (!editable || typeof MutationObserver === 'undefined') return undefined;
-    const observer = new MutationObserver((records) => {
-      if (records.some((r) => r.type === 'childList')) {
-        syncPortalHostRef.current();
-      }
-    });
-    observer.observe(editable, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [ghostRevision, resolveAndSyncPortalHost]);
-
-  React.useEffect(
-    () => () => {
-      portalStore.current?.remove();
-      portalStore.current = null;
-    },
-    [portalStore]
-  );
-
-  const activeState = store.get();
-  const ActiveGhost = activeState.renderGhostText as React.ComponentType | null;
-  const activeHasGhost =
-    activeState.suggestionNodes.length > 0 && typeof ActiveGhost === 'function';
-
-  return (
-    <>
-      {children}
-      {portalHost && activeHasGhost && ActiveGhost
-        ? createPortal(<ActiveGhost />, portalHost)
-        : null}
-    </>
-  );
-}
-
-/**
- * React plugin for inline ghost-text completions backed by `BaseCopilotPlugin`
- * and `SpeculativeLane`, adding the DOM ghost portal and focus/read-only view observer.
- */
+/** Completes what a person writes with a text at the caret, which a key accepts whole or word by word. */
 export const CopilotPlugin =
   /*#__PURE__*/
-  definePlugin<BaseCopilotPluginOptions>({
+  definePlugin({
+    key: COPILOT,
+    options: {} as CopilotOptions,
     build: ({ options }) => [
-      ...buildBaseCopilotNodes(options),
-      slotView('wrapRoot', CopilotWrapRoot),
-      domEvents({
-        blur: ({ editor }) => {
-          ensureCopilotController(editor).onBlur();
+      provide(pluginStoreFacet, {
+        initialState: stateFrom(options),
+        key: COPILOT,
+      }),
+      keymap(COPILOT, {
+        accept: {
+          handler: ({ editor }) => copilotAccept(editor),
+          keys: 'tab',
+          priority: 20,
         },
-        compositionend: ({ editor }) => {
-          ensureCopilotController(editor).onCompositionEnd();
+        acceptNextWord: {
+          handler: ({ editor }) => copilotAcceptNextWord(editor),
+          keys: [],
         },
-        compositionstart: ({ editor }) => {
-          ensureCopilotController(editor).onCompositionStart();
+        reject: {
+          handler: ({ editor }) => copilotReject(editor),
+          keys: 'escape',
         },
-        mousedown: ({ editor }) => {
-          ensureCopilotController(editor).onMouseDown();
+        triggerSuggestion: {
+          handler({ editor }) {
+            void copilotTriggerSuggestion(editor);
+          },
+          keys: [],
         },
       }),
+      provide(lifecycleFacet, {
+        key: COPILOT,
+        mount: ({ editor }) => mountCopilot(editor),
+      }),
+      provide(decorationFacet, {
+        decorate({ editor, state }) {
+          const at = copilotIn(editor)?.at(state);
+          return at
+            ? [{ at, block: false, key: `${WIDGET}:`, kind: 'widget' }]
+            : [];
+        },
+        observe: ({ editor, refresh }) =>
+          storeOf(editor).subscribe((now, last) => {
+            if (
+              now.suggestionNodeKey !== last.suggestionNodeKey ||
+              (now.suggestionNodes.length === 0) !==
+                (last.suggestionNodes.length === 0)
+            ) {
+              refresh();
+            }
+          }),
+        pluginKey: COPILOT,
+      }),
+      widgetView({ component: GhostText, name: WIDGET }),
+      slotView('afterEditable', StopWhenReadOnly),
+      domEvents({
+        blur: drop,
+        compositionend: compose(false),
+        compositionstart: compose(true),
+        mousedown: drop,
+      }),
     ],
-    key: BaseCopilotPlugin.key,
-    options: {
-      initialState: undefined,
-      shortcuts: undefined,
-    },
   });

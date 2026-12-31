@@ -480,7 +480,7 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
         markdownRule('board', {
           encode: (context: unknown) => {
             const { contentRoot, encodeFlow, report } = context as {
-              contentRoot: (slot: string) => readonly NodeJSON[];
+              contentRoot: (slot: string) => readonly NodeJSON[] | undefined;
               encodeFlow: (children: readonly NodeJSON[]) => unknown[];
               report: (diagnostic: {
                 action: 'dropped';
@@ -489,7 +489,8 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
                 nodeType: string;
               }) => void;
             };
-            return contentRoot(BOARD_SHAPES_SLOT).flatMap((shape) => {
+            // A board on its own, without the document it is from, has no shapes.
+            return (contentRoot(BOARD_SHAPES_SLOT) ?? []).flatMap((shape) => {
               if (!isElementNode(shape)) return [];
               const dropped = Object.keys(shape)
                 .filter(

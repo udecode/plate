@@ -13,9 +13,9 @@ export type ParseVixieCronFieldOptions = Readonly<{
 export type ParseVixieCronFieldResult =
   | Readonly<{
       ok: true;
-      restricted: boolean;
       valueSet: ReadonlySet<number>;
       values: readonly number[];
+      /** Whether a part of the list starts with `*`. */
       wildcard: boolean;
     }>
   | Readonly<{ ok: false; reason: string }>;
@@ -62,8 +62,7 @@ export function parseVixieCronField(
     return { ok: false, reason: `Malformed list segment in '${raw}'.` };
   }
 
-  const wildcard = text === '*';
-  const restricted = text !== '*' && !text.startsWith('*/');
+  const wildcard = parts.some((part) => part.trimStart().startsWith('*'));
   const effectiveMax = normalizeSevenToZero ? Math.max(max, 7) : max;
   const resolvedMaxStep = maxStep ?? max - min + 1;
   const valueSet = new Set<number>();
@@ -127,7 +126,7 @@ export function parseVixieCronField(
         };
       }
       start = single;
-      end = stepPart !== undefined ? max : single;
+      end = stepPart !== undefined ? effectiveMax : single;
     }
 
     if (start < min || end > effectiveMax) {
@@ -145,7 +144,6 @@ export function parseVixieCronField(
 
   return {
     ok: true,
-    restricted,
     values: [...valueSet].sort((a, b) => a - b),
     valueSet,
     wildcard,

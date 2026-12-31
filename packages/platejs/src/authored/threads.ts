@@ -1,3 +1,4 @@
+import type { Confine } from '../core/ai-ports';
 import {
   captureTextQuoteAnchor,
   relocateTextQuoteAnchor,
@@ -197,11 +198,18 @@ export const authoredThread = (
   id: string
 ): AuthoredThread | null => threadsIn(deskOf(editor)).get(id) ?? null;
 
-/** Comments are no part of a suggestion and no step of undo: they go into the document as they are. */
-function write<T>(editor: Editor, run: (tx: Transaction) => T): Result<T> {
+/**
+ * Comments are no part of a suggestion and no step of undo: they go into the document as they are. An agent tool gives its
+ * `confine`, so that its lens counts for them.
+ */
+function write<T>(
+  editor: Editor,
+  run: (tx: Transaction) => T,
+  confine: Confine | undefined
+): Result<T> {
   const base = originalOf(editor);
   historyOf(base)?.boundary();
-  return base.updateResult(run, { save: false });
+  return base.updateResult(confine ? confine(run) : run, { save: false });
 }
 const put = (tx: Transaction, id: string, value: Props | null) =>
   tx.step({ kind: 'record', collection: THREADS, id, value });
@@ -213,15 +221,16 @@ const put = (tx: Transaction, id: string, value: Props | null) =>
 export function authoredComment(
   editor: Editor,
   body: Json,
-  about: Readonly<{ changeId?: string; range?: Span }> = {}
+  about: Readonly<{ changeId?: string; range?: Span }> = {},
+  confine?: Confine
 ): Result<string> {
   const { changeId, range } = about;
   const id = nanoid(12);
   const by = userOf(editor.userId);
   const at = Date.now();
-  const place = range && placeIn(editor, range);
+  const place = range && placeIn(editor, range, Boolean(confine));
   if (range && !place) return refused('no-text');
-  return write(editor, (tx) => {
+  const run = (tx: Transaction): string => {
     put(tx, id, {
       by,
       at,
@@ -230,7 +239,8 @@ export function authoredComment(
     });
     put(tx, nameOf(id, nanoid(12)), { by, at, body });
     return id;
-  });
+  };
+  return write(editor, run, confine);
 }
 /** An anchor that anybody in the room can use, or one that is good only here. */
 function anchorIn({ doc }: Editor, session: DocumentSession, place: Span) {
@@ -312,14 +322,31 @@ function locateProposalLink(
   return null;
 }
 /** What a thread keeps of a range, to find its text again. Null when there is no text in it. */
-function placeIn(editor: Editor, range: Span): Props | null {
+function placeIn(
+  editor: Editor,
+  range: Span,
+  isConfined = false
+): Props | null {
   const projection = readerOf(editor)?.read().projection;
   const [kept] = projection?.toBase(range).pieces ?? [range];
   // Text of a suggestion keeps its name when it goes into the document, so an anchor in the view finds it there too.
   const suggested = !kept || sizeOf(kept) !== sizeOf(range);
   const place = suggested ? range : kept;
   const from = suggested ? editor : originalOf(editor);
-  const quote = captureTextQuoteAnchor(from, place);
+  const rawQuote = captureTextQuoteAnchor(
+    from,
+    place,
+    isConfined ? { contextLength: 0 } : undefined
+  );
+  const quote =
+    rawQuote && isConfined
+      ? {
+          exact: rawQuote.exact,
+          prefix: '',
+          suffix: '',
+          ...(rawQuote.root !== undefined && { root: rawQuote.root }),
+        }
+      : rawQuote;
   const proposal =
     suggested && projection ? proposalLinkIn(projection, range) : null;
   return (
@@ -335,7 +362,8 @@ function placeIn(editor: Editor, range: Span): Props | null {
 export function authoredReply(
   editor: Editor,
   threadId: string,
-  body: Json
+  body: Json,
+  confine?: Confine
 ): Result<string> {
   const desk = deskOf(editor);
   const thread = threadsIn(desk).get(threadId);
@@ -348,16 +376,18 @@ export function authoredReply(
     thread.resolved?.at ?? 0
   );
   const at = Math.max(Date.now(), before + 1);
-  return write(editor, (tx) => {
+  const run = (tx: Transaction): string => {
     put(tx, nameOf(threadId, id), { by, at, body });
     return id;
-  });
+  };
+  return write(editor, run, confine);
 }
 /** Closes a thread, or opens it again with `false`. */
 export function authoredResolve(
   editor: Editor,
   threadId: string,
-  isResolved = true
+  isResolved = true,
+  confine?: Confine
 ): Result<void> {
   const desk = deskOf(editor);
   const last = threadsIn(desk).get(threadId)?.comments.at(-1);
@@ -366,35 +396,35 @@ export function authoredResolve(
   const { resolved: _, ...about } = record as Props;
   const at = Math.max(Date.now(), last.createdAt);
   const resolved = { by: userOf(editor.userId), at };
-  return write(editor, (tx) =>
-    put(tx, threadId, isResolved ? { ...about, resolved } : about)
-  );
+  const next = isResolved ? { ...about, resolved } : about;
+  return write(editor, (tx) => put(tx, threadId, next), confine);
 }
 /** Writes another text for a comment of this user. */
 export function authoredEditComment(
   editor: Editor,
   threadId: string,
   commentId: string,
-  body: Json
+  body: Json,
+  confine?: Confine
 ): Result<void> {
   const name = nameOf(threadId, commentId);
   const known = ownComment(editor, name);
   if (typeof known === 'string') return refused(known, [commentId]);
-  return write(editor, (tx) =>
-    put(tx, name, { ...known, body, editedAt: Date.now() })
-  );
+  const next = { ...known, body, editedAt: Date.now() };
+  return write(editor, (tx) => put(tx, name, next), confine);
 }
 /** Deletes a comment of this user. A thread without comments is in no list, unless somebody answers at the same time. */
 export function authoredDeleteComment(
   editor: Editor,
   threadId: string,
-  commentId: string
+  commentId: string,
+  confine?: Confine
 ): Result<void> {
   const name = nameOf(threadId, commentId);
   const known = ownComment(editor, name);
   if (typeof known === 'string') return refused(known, [commentId]);
   // The record of the thread stays: somebody can answer at the same time, and the answer needs its quote.
-  return write(editor, (tx) => put(tx, name, null));
+  return write(editor, (tx) => put(tx, name, null), confine);
 }
 function ownComment(
   editor: Editor,

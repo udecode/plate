@@ -10,9 +10,9 @@ import {
 } from '@json-render/core';
 import type { Editor, ElementNode } from 'platejs';
 import {
+  type AIBlockInput,
   createBaseLiveBlockPlugin,
   createLiveBlockAgentAdapter,
-  type EditorBlockToolAdapter,
   insertLiveBlock as insertHeadlessLiveBlock,
   LIVE_BLOCK_DOC_STATE_SET_NAME,
   LIVE_BLOCK_SESSION_STATE_SET_NAME,
@@ -496,18 +496,17 @@ export const createExplainerLiveBlockSpec = (
 };
 
 /**
- * Catalog-aware `BaseLiveBlockPlugin`: configures the hoisted headless
- * `BaseLiveBlockPlugin` from `platejs/ai` with catalog/visibility Markdown and
- * plain-text exporters.
+ * Catalog-aware live block plugin: configures `createBaseLiveBlockPlugin` from
+ * `platejs/ai` with catalog/visibility Markdown and plain-text exporters.
  */
-export const BaseLiveBlockPlugin = createBaseLiveBlockPlugin({
+export const LiveBlockBasePlugin = createBaseLiveBlockPlugin({
   toMarkdown: liveBlockSpecToMarkdown,
   toPlainText: liveBlockSpecToPlainText,
 });
 
 /**
- * Insert or replace a `liveBlock` element and eagerly seed its document CRDT
- * state record in the same transaction so concurrent first clicks merge cleanly.
+ * Insert a `liveBlock` element and eagerly seed its document CRDT state record
+ * in the same transaction so concurrent first clicks merge cleanly.
  */
 export const insertLiveBlock = (
   editor: Editor,
@@ -523,13 +522,12 @@ export const insertLiveBlock = (
   });
 
 /**
- * Runtime `EditorBlockToolAdapter` wiring `liveBlock` into unified `editor_edit`
- * and `editor_read` with catalog sanitization, `allowRemoteMediaUrl`, `$record`
+ * Runtime `AIBlockInput` wiring `liveBlock` into unified `editor_edit` and
+ * `editor_read` with catalog sanitization, `allowRemoteMediaUrl`, `$record`
  * bindings, and CRDT state read.
  */
-export const liveBlockAgentAdapter: EditorBlockToolAdapter =
-  createLiveBlockAgentAdapter({
-    applyPatches: (spec, patches, opts) =>
-      applySafeLiveBlockSpecPatches(spec as LiveBlockSpec, patches, opts),
-    sanitizeSpec: sanitizeLiveBlockSpec,
-  });
+export const liveBlockAgentAdapter: AIBlockInput = createLiveBlockAgentAdapter({
+  applyPatches: (spec, patches, opts) =>
+    applySafeLiveBlockSpecPatches(spec as LiveBlockSpec, patches, opts),
+  sanitizeSpec: sanitizeLiveBlockSpec,
+});

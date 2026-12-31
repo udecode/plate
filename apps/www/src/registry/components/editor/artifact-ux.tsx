@@ -30,7 +30,7 @@ import {
   type ArtifactDesignTone,
   sanitizeDocumentForShare,
   validateArtifactDesignRecord,
-} from 'platejs/ai/artifacts';
+} from 'platejs/agent/artifacts';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

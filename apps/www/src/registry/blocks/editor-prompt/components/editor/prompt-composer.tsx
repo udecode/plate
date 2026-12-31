@@ -8,7 +8,7 @@ import {
   PlusIcon,
   ZapIcon,
 } from 'lucide-react';
-import type { PromptEditorItem } from 'platejs/ai/prompt';
+import type { PromptEditorItem } from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import {

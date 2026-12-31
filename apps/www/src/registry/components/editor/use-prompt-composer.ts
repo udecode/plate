@@ -13,7 +13,7 @@ import {
   type PromptStashEntry,
   recordPromptHistory,
   reducePromptQueue,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import {

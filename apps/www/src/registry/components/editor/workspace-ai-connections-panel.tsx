@@ -7,7 +7,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from 'lucide-react';
-import type { AgentConnectorManifest } from 'platejs/ai/automations';
+import type { AgentConnectorManifest } from 'platejs/agent/runs';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

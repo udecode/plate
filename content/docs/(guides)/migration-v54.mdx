@@ -56,7 +56,7 @@ npm install platejs@beta
 | `@platejs/core/react`, `@platejs/utils/react` | `platejs/react` | `useCreateEditor`, `createEditor`, `EditorRoot`, `Plate`, `PlateView`, `EditorElement`, `EditorLeaf`, `TextNode`, `nodeView`, `markView`, `overlay`, `useEditor`, `useEditorSelector`, `usePluginStore`, `useViewStore`, standard plugins |
 | `@platejs/core/static` | `platejs/static` | `EditorStatic`, `EditorElement`, `EditorLeaf`, `renderStaticHtml`; HTML codec `serializeHtml` moved to `platejs/html` |
 | `@platejs/basic-nodes`, `@platejs/basic-styles`, `@platejs/code-block`, `@platejs/indent`, `@platejs/link`, `@platejs/list`, `@platejs/list-classic` | `platejs` / `platejs/react` | Standard plugins (`ParagraphPlugin`, `HeadingPlugin`, `BlockquotePlugin`, `CodeBlockPlugin`, `LinkPlugin`, `ListPlugin`, `IndentPlugin`, `ScriptPlugin`, marks, styles) ship directly on root and `/react`. Classic nested `ul`/`ol`/`li`/`lic` lists flatten onto `ListPlugin` + `IndentPlugin` |
-| `@platejs/ai`, `@platejs/ai/react` | `platejs/ai`, `platejs/ai/react` | `createEditorAgent`, `createAIDraftSession`; React: `AIPlugin`, `CopilotPlugin`, `useEditorAgent`, `useWorkspaceAiSession` |
+| `@platejs/ai`, `@platejs/ai/react` | `platejs/ai`, `platejs/ai/react` | `createEditorAI`, `registerEditorTools`; React: `AIPlugin`, `CopilotPlugin`, `useInlineAI`, `useEditorAI`, `useAICaret`, `useWebMCP`; Workspace: `useWorkspaceAiSession` (`platejs/agent/react`) |
 | `@platejs/callout`, `@platejs/callout/react` | `platejs` | `CalloutPlugin` |
 | `@platejs/combobox/react` | `platejs/react` | Text-over-editor `useCombobox`, `openComboboxTrigger`, `getActiveCombobox` plus copied `@plate/inline-combobox` UI |
 | `@platejs/comment`, `@platejs/comment/react` | `platejs/comments`, `platejs/comments/react` | `CommentsPlugin`, range-anchored threads, `useCommentThreadIndex` |
@@ -348,7 +348,7 @@ Before and after read and write migration:
 | v53 subsystem | v54 replacement | Key exports |
 | --- | --- | --- |
 | `@platejs/yjs` + `@slate-yjs/core` + `@slate-yjs/react` + `@hocuspocus/server` | `platejs/sync`, `platejs/sync/react`, `platejs/sync/server` | `SyncPlugin`, `SyncReactPlugin`, `useSyncStatus`, `useSyncSelection`, `createSyncServer` |
-| `@platejs/ai` + `AIChatPlugin` + `withAIBatch` + `streamInsertChunk` | `platejs/ai`, `platejs/ai/react` | `AIPlugin`, `CopilotPlugin`, `createEditorAgent`, `useEditorAgent`, `useWorkspaceAiSession`, `aiStart`, `aiPush`, `aiApply` |
+| `@platejs/ai` + `AIChatPlugin` + `withAIBatch` + `streamInsertChunk` | `platejs/ai`, `platejs/ai/react` | `AIPlugin`, `CopilotPlugin`, `createEditorAI`, `useEditorAI`, `useInlineAI`, `aiOpen`, `aiStart`, `aiSet`, `aiFinish`, `aiAccept`, `aiReject` |
 | `@platejs/suggestion` (`getSuggestionKey`, `acceptSuggestion`, `rejectSuggestion`) | `platejs/authored`, `platejs/authored/react` | `AuthoredPlugin`, `AuthoredReactPlugin`, `authoredPropose`, `authoredAccept`, `useAuthoredChanges`, `useActiveAuthored` |
 | `@platejs/comment` (`getCommentKey`, `getDraftCommentKey`, text marks) | `platejs/comments`, `platejs/comments/react` | `CommentsPlugin`, `commentsBegin`, `commentsGetThreads`, `useCommentThreadIndex` |
 | `@platejs/diff` (`computeDiff`) | `platejs/diff` | `compare`, `prepareDiff`, `applyDiff`, `merge`, `diffDocumentBlocks` |

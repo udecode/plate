@@ -88,8 +88,6 @@ export {
   type SanitizeLiveBlockCoreOptions,
   sanitizeLiveBlockSpecCore,
   sanitizeStatePath,
-} from './live-block-core';
-export {
   applySafeLiveBlockSpecPatchesCore,
   createLiveBlockSpecStreamCore,
   LIVE_BLOCK_SPEC_SCHEMA_VERSION,
@@ -102,7 +100,7 @@ export {
   normalizeLiveBlockSpec,
   sanitizeSpecPatch,
   setLiveBlockStateByPath,
-} from './live-block-state';
+} from './live-block';
 export {
   buildExplainerWorkbookSnapshot,
   type ExplainerWhatIfCellOverride,

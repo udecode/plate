@@ -144,8 +144,9 @@ const SHAPES: Readonly<Record<Act['do'], (act: Fields) => boolean>> = {
         Object.values(act.value).every(
           (held) => held === null || (Array.isArray(held) && held.length === 1)
         ))),
-  root: ({ root, at, children }) =>
+  root: ({ root, at, children, held = [] }) =>
     isName(root) &&
+    listOf(held, isRun) &&
     root !== MAIN &&
     isCount(at) &&
     (children === null || listOf(children, isNode)),

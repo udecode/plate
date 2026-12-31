@@ -14,15 +14,18 @@ import {
   span,
   textOf,
 } from 'platejs';
-import { createEditorAgent } from 'platejs/ai';
-import type { AgentSkillSpec } from 'platejs/ai/automations';
-import { createPromptCiteSelector, type PromptCite } from 'platejs/ai/prompt';
 import {
+  createPromptCiteSelector,
+  type PromptCite,
+} from 'platejs/agent/prompt';
+import {
+  type AgentSkillSpec,
   type compileWorkspaceAiContext,
   computeWorkspacePageContentSha256,
   type ScheduledAiTask,
   type WorkspaceContextPage,
-} from 'platejs/ai/workspace';
+} from 'platejs/agent/runs';
+import { createEditorAI } from 'platejs/ai';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
@@ -577,7 +580,7 @@ export function useWorkspaceAiTaskPreviews({
     members,
     model,
     policy,
-    recordProviders,
+    readRecordRefs,
     respond,
   } = session;
   const entityTerms = workspaceEntityTerms(entityLabel);
@@ -674,25 +677,17 @@ export function useWorkspaceAiTaskPreviews({
       task.instructionPageIds,
       task.skillPageIds
     );
-    const taskReadAgent = createEditorAgent(target, {
+    const taskAi = createEditorAI(target, {
+      access: 'suggest',
       authorId: access.agentId,
       lens: editLens,
-      ...(recordProviders ? { recordProviders } : {}),
     });
-    const taskReadRes = taskReadAgent.executeSync('editor_read', {});
-    taskReadAgent.dispose();
-    const workspaceSnapshot =
-      taskReadRes.ok && taskReadRes.kind === 'read'
-        ? {
-            blocks: taskReadRes.blocks,
-            recordRefs: taskReadRes.recordRefs ?? [],
-            revision: taskReadRes.postRevision,
-          }
-        : {
-            blocks: [],
-            recordRefs: [],
-            revision: taskReadRes.postRevision,
-          };
+    const taskReadRes = taskAi.read();
+    const workspaceSnapshot = {
+      blocks: taskReadRes.ok ? taskReadRes.blocks : [],
+      recordRefs: readRecordRefs ? readRecordRefs(target) : [],
+      revision: undefined,
+    };
     const reply = await readReply(
       respond({
         approvalMode: task.approvalMode,

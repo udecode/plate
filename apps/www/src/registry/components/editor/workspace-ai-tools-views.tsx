@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { CalendarIcon, PlayIcon, ShieldCheckIcon } from 'lucide-react';
-import { computeNextCronRunMs } from 'platejs/ai/workspace';
+import { computeNextCronRunMs } from 'platejs/agent/runs';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

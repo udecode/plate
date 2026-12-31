@@ -40,6 +40,11 @@ export interface AuthoredChange {
   /** Milliseconds since 1970, or null when the caller gave the suggestion its id. */
   readonly createdAt: number | null;
   readonly state: AuthoredReviewState;
+  /**
+   * Whether the text that it is about has changed since it was made. `authoredAccept` refuses it with `changed` then,
+   * and it can still be rejected or made again on the text of now.
+   */
+  readonly isOutdated: boolean;
   /** Names of its edits. They tell whether it has changed since it was read. */
   readonly edits: readonly string[];
   /** Suggestions that it builds on. Accepting it accepts them too. */

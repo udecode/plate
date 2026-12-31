@@ -2,15 +2,18 @@
 
 import { cn } from 'cn';
 import { Loader2Icon, RefreshCwIcon, UnplugIcon } from 'lucide-react';
-import { select } from 'platejs';
-import { createSyncServerAgent } from 'platejs/ai';
+import { byId, elementOf, point, select } from 'platejs';
+import { createEditorAI } from 'platejs/ai';
 import { AuthoredPlugin } from 'platejs/authored';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { createEditor, EditorRoot } from 'platejs/react';
 import {
   loopbackTransport,
   memoryStore,
+  type SyncGrant,
+  SyncPlugin,
   syncSetOnline,
+  syncSetPresence,
   syncWhenSynced,
 } from 'platejs/sync';
 import { useSyncStatus } from 'platejs/sync/react';
@@ -33,7 +36,6 @@ import { UserDirectoryProvider } from '@/registry/components/editor/user-directo
 const ROOM = 'collaboration-demo';
 const TITLE = 'Checkout v3 Launch Notes';
 const AI_ID = 'ai-coauthor';
-const AI_LEASE_ID = 'main-coauthor';
 const AI_DRAFT_DELAY_MS = 450;
 const AI_ATTRIBUTION_HOLD_MS = 2400;
 const SCHEMA = { id: ROOM, version: 2 } as const;
@@ -78,20 +80,22 @@ const DEMO_USERS = {
   ada: { id: 'ada', name: 'Ada' },
   lin: { id: 'lin', name: 'Lin' },
 };
-const AI_GRANT = {
-  access: 'edit' as const,
+const AI_GRANT: SyncGrant = {
+  access: 'suggest',
   actor: AI_ID,
   decide: false,
 };
 
 const createDemoRuntime = () => {
   const server = createSyncServer({
-    authorize: ({ token }) => ({
-      access: 'edit',
-      actor: token || 'guest',
-      decide: false,
-      delegatedActors: [{ access: 'edit', actor: AI_ID }],
-    }),
+    authorize: ({ token }): SyncGrant =>
+      token === AI_ID
+        ? AI_GRANT
+        : {
+            access: 'edit',
+            actor: token || 'guest',
+            decide: true,
+          },
     plugins: PLUGINS,
     store: () => memoryStore(),
     value: () => ({ children: structuredClone(INITIAL_VALUE) }),
@@ -103,7 +107,6 @@ const createDemoRuntime = () => {
       plugins: [
         ...PLUGINS,
         CollaborationPlugin.create({
-          delegatedActors: [AI_ID],
           room: ROOM,
           transport: loopbackTransport(server, { token: peer.id }),
         }),
@@ -111,22 +114,22 @@ const createDemoRuntime = () => {
       userId: peer.id,
     })
   );
-  const coauthor = createSyncServerAgent(
-    {
-      run: (_name, _grant, fn) =>
-        Promise.resolve({
-          ok: true as const,
-          value: fn(editors[0]),
-        }),
-    },
-    {
-      access: 'edit',
-      authorId: AI_ID,
-      editorId: AI_LEASE_ID,
-      lens: 'allow-all',
-      room: ROOM,
-    }
-  );
+  const aiPeer = createEditor({
+    id: `collaboration-demo-${ROOM}-${AI_ID}-${SCHEMA.version}`,
+    plugins: [
+      ...PLUGINS,
+      SyncPlugin.configure({
+        room: ROOM,
+        transport: loopbackTransport(server, { token: AI_ID }),
+      }),
+    ],
+    userId: AI_ID,
+  });
+  const coauthor = createEditorAI(aiPeer, {
+    access: 'suggest',
+    authorId: AI_ID,
+    lens: 'allow-all',
+  });
   // Park each teammate's caret on its own block so each pane opens with the other's live cursor.
   void Promise.all(editors.map((editor) => syncWhenSynced(editor)))
     .then(() => {
@@ -141,10 +144,10 @@ const createDemoRuntime = () => {
     })
     .catch(() => {});
   const destroy = () => {
-    coauthor.dispose();
+    aiPeer.destroy();
     for (const editor of editors) editor.destroy();
   };
-  return { coauthor, destroy, editors, server };
+  return { aiPeer, coauthor, destroy, editors, server };
 };
 
 type DemoRuntime = ReturnType<typeof createDemoRuntime>;
@@ -180,7 +183,7 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
 
   const askCoauthor = async () => {
     if (!runtime || aiBusy) return;
-    const { coauthor: ai, server } = runtime;
+    const { aiPeer, coauthor: ai } = runtime;
     if (clearPresenceTimerRef.current) {
       clearTimeout(clearPresenceTimerRef.current);
       clearPresenceTimerRef.current = null;
@@ -188,8 +191,11 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
     setAiBusy(true);
     setAiError(null);
     try {
-      const read = await ai.execute('editor_read', {});
-      const blocks = read.ok && read.kind === 'read' ? read.blocks : [];
+      await syncWhenSynced(aiPeer);
+      if (!mountedRef.current) return;
+
+      const read = ai.read();
+      const blocks = read.ok ? read.blocks : [];
       const target =
         blocks.find((b) => b.id === 'collab-rollback') ?? blocks.at(-1);
       if (!target) {
@@ -197,28 +203,47 @@ export default function CollaborativeEditingDemo(): React.ReactNode {
         return;
       }
 
+      const targetKey = byId(aiPeer, target.id);
+      const targetBlock = targetKey ? elementOf(aiPeer, targetKey) : null;
+      if (targetBlock) {
+        aiPeer.update(
+          (tx) => {
+            select(tx, point(targetBlock.end, targetBlock.root));
+          },
+          { save: false }
+        );
+      }
+      syncSetPresence(aiPeer, {
+        label: 'Drafting rollback plan',
+        state: 'writing',
+      });
+
       const nextMarkdown = ROLLBACK[target.markdown.includes('1%') ? 1 : 0];
-      void AI_GRANT;
-      void server;
       await new Promise((resolve) => {
         setTimeout(resolve, AI_DRAFT_DELAY_MS);
       });
       if (!mountedRef.current) return;
 
-      const edit = await ai.execute('editor_edit', {
-        blockId: target.id,
-        expectedRevision: target.revision,
-        markdown: nextMarkdown,
-      });
+      const edit = ai.edit(
+        [
+          {
+            blockId: target.id,
+            markdown: nextMarkdown,
+            mode: 'replace',
+            revision: target.revision,
+          },
+        ],
+        { delivery: 'suggest', reason: 'Update rollback threshold' }
+      );
       if (!edit.ok) {
         setAiError(edit.reason ?? 'Could not update the rollback plan.');
-        ai.setPresence(null);
+        syncSetPresence(aiPeer, null);
         return;
       }
 
       clearPresenceTimerRef.current = setTimeout(() => {
         clearPresenceTimerRef.current = null;
-        ai.setPresence(null);
+        syncSetPresence(aiPeer, null);
       }, AI_ATTRIBUTION_HOLD_MS);
     } finally {
       if (mountedRef.current) setAiBusy(false);

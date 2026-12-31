@@ -19,8 +19,8 @@ import {
   UnderlinePlugin,
   valueOf,
 } from 'platejs';
-import type { EditorAgentAccess } from 'platejs/ai';
-import { useEditorAgent } from 'platejs/ai/react';
+import type { EditorAIOptions } from 'platejs/ai';
+import { useEditorAI } from 'platejs/ai/react';
 import { authoredPropose } from 'platejs/authored';
 import { createEditor, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
@@ -30,7 +30,7 @@ import {
   type AgentChatStarterPrompt,
 } from '@/registry/components/editor/agent-chat';
 import { AiCaret } from '@/registry/components/editor/ai-caret';
-import { aiVisibilityLens } from '@/registry/components/editor/ai-config';
+import { aiVisibilityLens } from '@/registry/components/editor/ai-lens';
 import { AIToolbarButton } from '@/registry/components/editor/ai-toolbar-button';
 import {
   AllCommentsButton,
@@ -123,11 +123,13 @@ const subscribeNoop = () => () => {};
 const getWebMCPDemoFlag = () =>
   new URLSearchParams(window.location.search).get('webmcp') === '1';
 const getServerWebMCPDemoFlag = () => false;
-const getInitialAccessFlag = (): EditorAgentAccess =>
+type DemoAgentAccess = NonNullable<EditorAIOptions['access']>;
+
+const getInitialAccessFlag = (): DemoAgentAccess =>
   new URLSearchParams(window.location.search).get('access') === 'edit'
     ? 'edit'
     : 'suggest';
-const getServerAccessFlag = (): EditorAgentAccess => 'suggest';
+const getServerAccessFlag = (): DemoAgentAccess => 'suggest';
 
 const AI_DEMO_PLUGINS = [
   ...EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin),
@@ -266,18 +268,16 @@ function AIDemoWorkspace({
   onAccessChange,
   onChatOpenChange,
 }: {
-  access: EditorAgentAccess;
+  access: DemoAgentAccess;
   browserWebMCPEnabled: boolean;
   chatOpen: boolean;
-  onAccessChange: (next: EditorAgentAccess) => void;
+  onAccessChange: (next: DemoAgentAccess) => void;
   onChatOpenChange: (open: boolean) => void;
 }) {
   const editableRef = React.useRef<HTMLDivElement>(null);
-  const agent = useEditorAgent({
+  const agent = useEditorAI({
     access,
     authorId: aiUser.id,
-    comments: true,
-    ink: true,
     lens: aiVisibilityLens,
   });
 
@@ -298,7 +298,11 @@ function AIDemoWorkspace({
           }}
         >
           <Editor />
-          <AiCaret agent={chatOpen ? agent : null} editableRef={editableRef} />
+          <AiCaret
+            agent={chatOpen ? agent : null}
+            authorId={aiUser.id}
+            editableRef={editableRef}
+          />
         </EditorContainer>
       </EditorFrame>
       {chatOpen && (
@@ -337,7 +341,7 @@ export default function AIDemo() {
     getServerAccessFlag
   );
   const [accessOverride, setAccessOverride] =
-    React.useState<EditorAgentAccess | null>(null);
+    React.useState<DemoAgentAccess | null>(null);
   const access = accessOverride ?? defaultAccess;
 
   return (

@@ -5,13 +5,15 @@ import { FileTextIcon, ScrollTextIcon, SearchIcon } from 'lucide-react';
 import {
   evaluatePageAgentAccessSettingsUpdate,
   evaluatePageAgentGrantRequest,
-  evaluateSearchOrAskQuery,
   type PageAgentAccessSettings,
   type PageAgentGrant,
   type WorkspaceAgentAccessLevel,
+} from 'platejs/agent/policy';
+import {
+  evaluateSearchOrAskQuery,
   type WorkspaceContextPage,
   type WorkspaceContextPageKind,
-} from 'platejs/ai/workspace';
+} from 'platejs/agent/runs';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import * as React from 'react';
 

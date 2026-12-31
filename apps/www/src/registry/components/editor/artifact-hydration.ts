@@ -4,7 +4,7 @@ import {
   type ArtifactCheckpoint,
   canonicalizeWorkspaceJson,
   resolvePermissionTier,
-} from 'platejs/ai/artifacts';
+} from 'platejs/agent/artifacts';
 
 import type {
   AgentWorkspaceArtifact,

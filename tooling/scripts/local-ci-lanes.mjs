@@ -105,6 +105,7 @@ const WWW_STEPS = new Set([
 
 const PACKAGES_STEPS = new Set([
   'agent-invariants',
+  'ai-gauntlet',
   'api-reference-docs',
   'authored-recording',
   'authored-safety',

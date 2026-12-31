@@ -110,6 +110,30 @@ export const registryComponents: Registry['items'] = [
   },
   {
     description:
+      'Shared AI model catalog, config store and workspace handoff context with zero platejs/ai imports.',
+    files: [
+      {
+        path: 'components/editor/ai-models.ts',
+        type: 'registry:component',
+      },
+    ],
+    name: 'ai-models',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Shared AI visibility lens helpers over platejs/ai for reading and serializing editor content.',
+    files: [
+      {
+        path: 'components/editor/ai-lens.ts',
+        type: 'registry:component',
+      },
+    ],
+    name: 'ai-lens',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Shared AI route, gateway key, model and visibility filter for every AI request.',
     files: [
       {

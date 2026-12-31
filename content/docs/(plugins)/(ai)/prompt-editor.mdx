@@ -14,14 +14,14 @@ docs:
 
 <ComponentInstallation name="prompt-editor" inline />
 
-The registry item adds `prompt-editor.tsx` (with its modular chip, menu, and controller helpers), `use-prompt-composer.ts`, `prompt-queue.tsx`, `prompt-cite.tsx`, `prompt-token-chip.tsx`, and the `mention` and `inline-combobox` items it imports. Server-safe wire codecs (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `parsePromptTurnMetadata`, `formatPromptTitle`), slots, paste folding, and Queue & Steer reduction ship in `platejs/ai/prompt`, and live Markdown reveal ships in `platejs/markdown`. Install `@plate/agent-composer` to add `prompt-composer-bar.tsx`, `prompt-composer-menus.tsx`, and `prompt-voice-button.tsx`, or `@plate/chat-viewer` for chat-thread citation popovers and scroll pinning.
+The registry item adds `prompt-editor.tsx` (with its modular chip, menu, and controller helpers), `use-prompt-composer.ts`, `prompt-queue.tsx`, `prompt-cite.tsx`, `prompt-token-chip.tsx`, and the `mention` and `inline-combobox` items it imports. Server-safe wire codecs (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `parsePromptTurnMetadata`, `formatPromptTitle`), slots, paste folding, and Queue & Steer reduction ship in `platejs/agent/prompt`, and live Markdown reveal ships in `platejs/markdown`. Install `@plate/agent-composer` to add `prompt-composer-bar.tsx`, `prompt-composer-menus.tsx`, and `prompt-voice-button.tsx`, or `@plate/chat-viewer` for chat-thread citation popovers and scroll pinning.
 
 ### Vite and TanStack Start
 
-`@plate/prompt-editor` and the other agent registry items (`@plate/agent-chat`, `@plate/agent-artifact-workspace`, `@plate/agent-canvas`, `@plate/agent-starter`) have no `next/*` imports. After adding `@plate` to `components.json` and running `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor`, import `PromptEditor` from `@/components/editor/prompt-editor` and server-safe message codecs directly from `platejs/ai/prompt`, then wire `ChatRoute` into your router (for example `createFileRoute('/chat')({ component: ChatRoute })` in `@tanstack/react-router`):
+`@plate/prompt-editor` and the other agent registry items (`@plate/agent-chat`, `@plate/agent-artifact-workspace`, `@plate/agent-canvas`, `@plate/agent-starter`) have no `next/*` imports. After adding `@plate` to `components.json` and running `npx shadcn@latest add @plate/plate-ui @plate/prompt-editor`, import `PromptEditor` from `@/components/editor/prompt-editor` and server-safe message codecs directly from `platejs/agent/prompt`, then wire `ChatRoute` into your router (for example `createFileRoute('/chat')({ component: ChatRoute })` in `@tanstack/react-router`):
 
 ```tsx title="src/routes/chat.tsx"
-import { parsePromptMessage } from 'platejs/ai/prompt';
+import { parsePromptMessage } from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { PromptEditor } from '@/components/editor/prompt-editor';
@@ -52,7 +52,7 @@ export function ChatRoute() {
 }
 ```
 
-Import each helper from its owning module instead of re-export barrels: codec and composer engine helpers (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `stripPromptTokens`, `parsePromptTurnMetadata`, `formatPromptTitle`, `classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `platejs/ai/prompt`, unified composer state (`usePromptComposer`, `promptAttachmentFiles`) from `@/components/editor/use-prompt-composer`, Queue & Steer UI (`PromptQueueRail`, `PromptComposerActions`) from `@/components/editor/prompt-queue`, chip and message rendering (`PromptTokenChip`, `PromptMessageContent`) from `@/components/editor/prompt-token-chip`, inline cite embeds (`PromptCiteEmbed`) from `@/components/editor/prompt-cite`, jump helpers (`scrollAndHighlightCite`) from `@/components/editor/prompt-cite-dom`, chat-thread cite popovers (`PromptCiteSelectionPopover`, `PromptCiteReplyButton`) from `@/components/editor/chat-cite-reader`, and parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`.
+Import each helper from its owning module instead of re-export barrels: codec and composer engine helpers (`parsePromptMessage`, `formatPromptMention`, `formatPromptCite`, `expandPromptCitations`, `stripPromptTokens`, `parsePromptTurnMetadata`, `formatPromptTitle`, `classifyPromptChipKind`, `PromptSlotSpec`, `PromptDraftSnapshot`) from `platejs/agent/prompt`, unified composer state (`usePromptComposer`, `promptAttachmentFiles`) from `@/components/editor/use-prompt-composer`, Queue & Steer UI (`PromptQueueRail`, `PromptComposerActions`) from `@/components/editor/prompt-queue`, chip and message rendering (`PromptTokenChip`, `PromptMessageContent`) from `@/components/editor/prompt-token-chip`, inline cite embeds (`PromptCiteEmbed`) from `@/components/editor/prompt-cite`, jump helpers (`scrollAndHighlightCite`) from `@/components/editor/prompt-cite-dom`, chat-thread cite popovers (`PromptCiteSelectionPopover`, `PromptCiteReplyButton`) from `@/components/editor/chat-cite-reader`, and parameterized command types (`CommandArgument`) from `@/components/editor/command-arguments`.
 
 If your app enforces `knip --production --include exports,files,types`, delete optional copied files you do not import (such as `prompt-queue.tsx` when you do not use Queue & Steer) or ignore your copied UI directories in `knip.json`:
 
@@ -309,10 +309,10 @@ export function ControlledAiElementsForm({
 
 The message holds one line per paragraph, joined with `\n`. A chip is `<mention ref="docs/spec.md">Spec</mention>`. Its `ref` and label escape `&`, `<` and `>`, its `ref` also escapes `"`, and line breaks in either field collapse to spaces. Plain text outside tags stays raw.
 
-Use `parsePromptMessage` from `platejs/ai/prompt` to split a sent message into text and unescaped mention parts in chat transcripts, Server Components, or route handlers:
+Use `parsePromptMessage` from `platejs/agent/prompt` to split a sent message into text and unescaped mention parts in chat transcripts, Server Components, or route handlers:
 
 ```ts
-import { parsePromptMessage } from 'platejs/ai/prompt';
+import { parsePromptMessage } from 'platejs/agent/prompt';
 
 const parts = parsePromptMessage(
   'Read <mention ref="docs/spec.md">Spec</mention>'
@@ -432,7 +432,7 @@ promptEditorSubmit(editor);
 
 ### expandPromptCitations and formatPromptCite
 
-Server-safe helpers in `platejs/ai/prompt`. `formatPromptCite` encodes a `PromptCite` as a single-line `<cite href="prompt-cite://v1/…"/>` token stored inline in the prompt string. Before sending a message to an LLM, `expandPromptCitations` replaces inline cite tokens with `[cite-N]` markers and appends a `<citations>` JSON payload separating quoted reference text from user-authored comments. When a message holds no citations, `expandPromptCitations` returns it unchanged.
+Server-safe helpers in `platejs/agent/prompt`. `formatPromptCite` encodes a `PromptCite` as a single-line `<cite href="prompt-cite://v1/…"/>` token stored inline in the prompt string. Before sending a message to an LLM, `expandPromptCitations` replaces inline cite tokens with `[cite-N]` markers and appends a `<citations>` JSON payload separating quoted reference text from user-authored comments. When a message holds no citations, `expandPromptCitations` returns it unchanged.
 
 
 ## Components

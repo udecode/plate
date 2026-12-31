@@ -4,7 +4,7 @@ import {
   type NodeJSON,
   type TextNode,
 } from 'platejs';
-import { sha256HexSync } from 'platejs/ai/memory';
+import { sha256HexSync } from 'platejs/agent/memory';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;

@@ -17,7 +17,7 @@ import {
   type Span,
   valueOf,
 } from 'platejs';
-import { isCurrencySkillQuery } from 'platejs/ai/prompt';
+import { isCurrencySkillQuery } from 'platejs/agent/prompt';
 import {
   focusEditor,
   isComposingKeyEvent,

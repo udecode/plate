@@ -9,7 +9,7 @@ import {
   span,
   type Span,
 } from 'platejs';
-import type { PromptEditorItem } from 'platejs/ai/prompt';
+import type { PromptEditorItem } from 'platejs/agent/prompt';
 import { type ComboboxCompletion, useEditor } from 'platejs/react';
 import * as React from 'react';
 

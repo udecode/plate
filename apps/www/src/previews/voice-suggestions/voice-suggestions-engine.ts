@@ -250,7 +250,7 @@ const applyBlockAction = (
           span(at.pos, at.pos, at.root)
         );
       },
-      { data: { reason: action.reason }, ...(lens ? { lens } : {}) }
+      { data: { reason: action.reason }, ...(lens ? { on: lens } : {}) }
     );
     return proposed.status === 'committed' ? proposed.id : null;
   }
@@ -303,7 +303,7 @@ const applyBlockAction = (
         );
       }
     },
-    { data: { reason: action.reason }, ...(lens ? { lens } : {}) }
+    { data: { reason: action.reason }, ...(lens ? { on: lens } : {}) }
   );
   return proposed.status === 'committed' ? proposed.id : null;
 };

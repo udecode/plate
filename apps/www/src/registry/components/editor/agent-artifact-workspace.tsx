@@ -6,7 +6,7 @@ import {
   type ArtifactCheckpoint,
   type ArtifactReviewComment,
   permissionTierToAgentAccess,
-} from 'platejs/ai/artifacts';
+} from 'platejs/agent/artifacts';
 import { CommentsPlugin } from 'platejs/comments/react';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';

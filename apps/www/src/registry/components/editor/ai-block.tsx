@@ -13,6 +13,7 @@ import {
   type SpeculativeLane,
 } from 'platejs';
 import {
+  type AiBlockContextScope,
   type AiBlockHeadingSection,
   type AiBlockRefreshHandler,
   type AiBlockRefreshOptions,
@@ -21,20 +22,17 @@ import {
   applyAiBlockRefresh,
   clearAiBlockSourceRecords,
   collectAiBlockSections,
+  computeAiBlockPromptDigestSha256,
   computeAiBlockSourceHash,
   findAiBlockSectionTitle,
   getAiBlockRefreshChanges,
+  inspectAiBlockCloudSafe,
   listAiBlockHeadingSections,
   readAiBlockSourceRecord,
   refreshAiBlock,
   setAiBlockSourceStorage,
   subscribeAiBlockSourceRecords,
 } from 'platejs/ai';
-import {
-  type AiBlockContextScope,
-  computeAiBlockPromptDigestSha256,
-  inspectAiBlockCloudSafe,
-} from 'platejs/ai/blocks';
 import {
   AuthoredPlugin,
   authoredAccept,
@@ -56,6 +54,7 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { aiVisibilityLens } from '@/registry/components/editor/ai-lens';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
@@ -94,8 +93,12 @@ setAiBlockSourceStorage(() => globalThis.localStorage ?? null);
 
 type AiBlockRefreshContextValue = Omit<
   AiBlockRefreshOptions,
-  'onStreamChunk' | 'signal'
->;
+  'lens' | 'onStreamChunk' | 'signal'
+> &
+  Readonly<{
+    initialStatusByBlockId?: Readonly<Record<string, string>>;
+    lens?: AiBlockRefreshOptions['lens'];
+  }>;
 
 const AiBlockRefreshContext = React.createContext<AiBlockRefreshContextValue>(
   {}
@@ -132,6 +135,7 @@ export function AiBlockElement(props: EditorElementProps) {
   const { element } = props;
   const editor = useEditor();
   const refreshContext = React.use(AiBlockRefreshContext);
+  const lens = refreshContext.lens ?? aiVisibilityLens;
   const blockId = typeof element.blockId === 'string' ? element.blockId : '';
   const prompt = typeof element.prompt === 'string' ? element.prompt : '';
   const scope = (element.contextScope ?? 'page') as AiBlockContextScope;
@@ -149,13 +153,13 @@ export function AiBlockElement(props: EditorElementProps) {
   );
   const pendingAt = useEditorSelector((current) => {
     const change = getAiBlockRefreshChanges(current, blockId).at(-1);
-    const at = change?.data?.refreshedAt;
+    const at = change?.refreshedAt;
 
     return typeof at === 'number' ? at : null;
   }, {});
   const pendingSourceHash = useEditorSelector((current) => {
     const change = getAiBlockRefreshChanges(current, blockId).at(-1);
-    const hash = change?.data?.sourceHash;
+    const hash = change?.sourceHash;
 
     return typeof hash === 'string' ? hash : null;
   }, {});
@@ -283,13 +287,13 @@ export function AiBlockElement(props: EditorElementProps) {
 
       setCurrentSourceHash(
         computeAiBlockSourceHash(
-          collectAiBlockSections(editor, blockId, scope, targetId)
+          collectAiBlockSections(editor, blockId, { lens })
         )
       );
     }, 250);
 
     return () => clearTimeout(timer);
-  }, [blockId, editor, lastSourceHash, revision, scope, targetId]);
+  }, [blockId, editor, lastSourceHash, lens, revision, scope, targetId]);
 
   React.useEffect(() => {
     let live = true;
@@ -369,6 +373,7 @@ export function AiBlockElement(props: EditorElementProps) {
     try {
       const outcome = await refreshAiBlock(editor, blockId, {
         ...refreshContext,
+        lens,
         signal: controller.signal,
         onStreamChunk,
       });

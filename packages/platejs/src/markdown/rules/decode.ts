@@ -48,6 +48,15 @@ import {
 import { decodeMarkdownLine } from './lists';
 
 const BR_TAG_RE = /<br\s*\/?>/gi;
+/** Nodes with a value in a line of text. Those of other types are blocks. */
+const INLINE_VALUES = new Set([
+  'inlineCode',
+  'inlineMath',
+  'mdxTextExpression',
+]);
+/** Blocks with text in them, and no paragraph around it. */
+const TEXT_BLOCKS = new Set(['heading', 'tableCell']);
+const PARTS = new Set(['listItem', 'tableCell', 'tableRow']);
 const HTML_COMMENT_RE = /^\s*<!--[\s\S]*?-->\s*$/;
 const policySev = (s: DecodeSession) =>
   s.lossPolicy === 'allow' ? ('warning' as const) : ('error' as const);
@@ -626,8 +635,29 @@ const decodeIrNode = (
     );
     return fallbackUnknownTag(node, marks, session, decodedCache.children);
   }
-  rep('dropped', `Markdown node "${node.type}" has no installed mapping.`);
-  return [];
+  const missing = `Markdown node "${node.type}" has no installed mapping`;
+  const text = /^mdx(?:Flow|Text)Expression$/.test(node.type)
+    ? `{${node.value ?? ''}}`
+    : node.value;
+  if (text) {
+    rep('replaced', `${missing} and was kept as text.`);
+    const leaf = { ...marks, text };
+    return INLINE_VALUES.has(node.type)
+      ? [leaf]
+      : [{ children: [leaf], type: pType }];
+  }
+  const isEmpty = !node.children?.length;
+  // The list or the table that a part is in has told it already.
+  if (!PARTS.has(node.type)) {
+    rep(
+      isEmpty ? 'dropped' : 'unwrapped',
+      isEmpty ? `${missing}.` : `${missing}, so only its content was kept.`
+    );
+  }
+  if (isEmpty) return [];
+  return TEXT_BLOCKS.has(node.type)
+    ? decodeIrNode({ ...node, type: 'paragraph' }, marks, session)
+    : decodeIrNodes(node.children ?? [], marks, session);
 };
 
 export const decodeIrNodes = (

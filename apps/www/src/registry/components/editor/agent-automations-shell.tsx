@@ -8,13 +8,13 @@ import {
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
+  AUTOMATION_CRON_PRESETS,
+  detectSkillInstructionDrift,
   type OrgAutomationManagedPolicy,
   type ScheduledAgentTaskSpec,
   type ToolGovernanceDecision,
   type ToolRiskLevel,
-  AUTOMATION_CRON_PRESETS,
-  detectSkillInstructionDrift,
-} from 'platejs/ai/automations';
+} from 'platejs/agent/runs';
 import type * as React from 'react';
 
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';

@@ -26,18 +26,18 @@ Plate ships AI capabilities for end users inside your editor as a layered stack:
 | --- | --- | --- |
 | Inline Ask AI menu, draft preview, and suggestion diffs | `AIKit`, `AIPlugin`, `AIMenu`, `AILoadingBar` | [AI](/docs/ai) |
 | Multi-turn sidebar chat with `@` context chips, parameterized commands, and tool markers | `AgentChat`, `PromptEditor`, `CommandBar` | [AI](/docs/ai), [Prompt Editor](/docs/prompt-editor), [Command Bar](/docs/components/command-bar) |
-| Headless document tools, traces, and server-side sync agents | `getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, `onTrace` (`platejs/ai`), `@plate/agent-trace-drawer` | [AI](/docs/ai) |
-| Expose editor tools to browser agents and in-app MCP clients | `registerEditorTools`, `useWebMCP` (`platejs/ai/react`) | [AI](/docs/ai) |
-| Pen markup over text and media with 1-tap Send to `AgentChat` | `InkKit`, `useEditorAgent({ ink: true })` | [Ink](/docs/ink) |
+| Headless document tools, traces, and server-side sync peers | `createEditorAI`, `onTrace` (`platejs/ai`), `loopbackTransport` (`platejs/sync`), `@plate/agent-trace-drawer` | [AI](/docs/ai) |
+| Expose editor tools to browser agents and in-app MCP clients | `registerEditorTools` (`platejs/ai`), `useWebMCP` (`platejs/ai/react`) | [AI](/docs/ai) |
+| Pen markup over text and media with 1-tap Send to `AgentChat` | `InkKit`, `InkPlugin` + `useEditorAI` | [Ink](/docs/ink) |
 | Streaming inline ghost-text completions | `CopilotKit`, `CopilotPlugin`, `GhostText` | [Copilot](/docs/copilot) |
 
 ## How editor AI works
 
 All Plate AI surfaces share the same document model, visibility filters, and review primitives:
 
-- **One tool catalog across UI, browser, and server.** `platejs/ai` exports zero-React, zero-AI-SDK document tools (`getEditorTools`) so your sidebar `AgentChat`, WebMCP browser clients (`registerEditorTools`), and headless sync workers (`createSyncServerAgent`) execute the same structured operations against the editor schema.
+- **One tool catalog across UI, browser, and server.** `platejs/ai` exports a zero-React, zero-AI-SDK document agent (`createEditorAI`) so your sidebar `AgentChat`, WebMCP browser clients (`registerEditorTools`), and headless `loopbackTransport` sync peers execute the same structured operations against the editor schema.
 - **Reviewable proposals instead of silent overwrites.** Selection edits, multi-cell table edits, and Ink-to-Agent replies land as authored proposals (`AuthoredPlugin`) or anchored comments (`CommentsPlugin`) so users accept or reject changes with full undo support.
-- **Consistent safety boundaries.** Recursive visibility confinement (`lens: 'allow-all' | EditorLens`), `<Locked ref="lN" />` placeholders for [locked blocks](/docs/lock), and default-deny remote media guards (`allowRemoteMediaUrl`, `InertRemoteMediaPlugin`) prevent hidden content leaks and unsafe writes.
+- **Consistent safety boundaries.** Recursive visibility confinement (`lens: 'allow-all' | EditorLens`), `<Locked ref="lN" />` placeholders for [locked blocks](/docs/lock), and default-deny remote media guards (`allowMediaUrl`, `InertRemoteMediaPlugin`) prevent hidden content leaks and unsafe writes.
 
 ## Quick setup
 
@@ -78,8 +78,8 @@ Add the backing `/api/ai/command` route and model credentials from [AI](/docs/ai
 
 ## Pair AI with collaboration and pen markup
 
-- **Run multiple agents inside real-time sync rooms.** Use `createSyncServerAgent` from `platejs/ai` alongside [Sync](/docs/sync) with a `'suggest'` grant so server agents show live presence carets and propose reviewable edits under their own author identity without direct-edit privileges. Forward `onTrace` events through `server.broadcast(room, { name: 'agent-trace', payload: event })` and render [Agent Trace Drawer](/docs/components/agent-trace-drawer) (`@plate/agent-trace-drawer`) to inspect each agent's tool calls and jump to affected blocks.
-- **Send handwritten markup straight to the agent.** Pair [Ink](/docs/ink) with `AgentChat` and `useEditorAgent({ ink: true })` to capture visible passages plus Canvas 2D snapshots and receive inline suggestions or anchored comments without locking typing.
+- **Run multiple agents inside real-time sync rooms.** Connect an ephemeral headless `createEditor` peer with `SyncPlugin` over `loopbackTransport` (`platejs/sync`) and wrap it in `createEditorAI` (`platejs/ai`) under a `'suggest'` grant so server agents publish live presence carets (`syncSetPresence`) and propose reviewable edits under their own author identity without direct-edit privileges. Forward `onTrace` events through room broadcasts and render [Agent Trace Drawer](/docs/components/agent-trace-drawer) (`@plate/agent-trace-drawer`) to inspect each agent's tool calls and jump to affected blocks.
+- **Send handwritten markup straight to the agent.** Pair [Ink](/docs/ink) with `AgentChat` and `useEditorAI` (when `InkPlugin` is installed, it registers `editor_read_ink` and `editor_set_ink_digitized` automatically) to capture visible passages plus Canvas 2D snapshots and receive inline suggestions or anchored comments without locking typing.
 - **Build multi-source `@` prompt inputs and command palettes.** Use [Prompt Editor](/docs/prompt-editor) with `sources` and parameterized `commands` to serialize `@` context chips into `<mention>` tags, or pair it with [Command Bar](/docs/components/command-bar) (`@plate/command-bar`) for a `Cmd+K` command palette.
 
 ## Next steps

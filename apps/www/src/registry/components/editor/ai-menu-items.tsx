@@ -24,14 +24,8 @@ import {
   X,
 } from 'lucide-react';
 import { hasPlugin, isElementNode } from 'platejs';
-import {
-  type AIDraftActionResult,
-  aiAccept,
-  aiApply,
-  aiReject,
-  aiSetError,
-  aiSuggest,
-} from 'platejs/ai/react';
+import type { AIRefusal, AIWritten } from 'platejs/ai';
+import { aiAccept, type AIDone, aiReject } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { focusEditor } from 'platejs/dom';
@@ -41,11 +35,14 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  closeInlineAI,
+  setInlineAIError,
+} from '@/registry/components/editor/ai-kit-core';
+import {
   AI_MODEL_CATALOG,
   resolveAiGatewayModelId,
   useAIConfig,
-} from '@/registry/components/editor/ai-config';
-import { closeInlineAI } from '@/registry/components/editor/ai-kit-core';
+} from '@/registry/components/editor/ai-models';
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-spec';
 import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-spec';
 import {
@@ -267,18 +264,18 @@ type AIMenuItem = Readonly<{
 
 type AIMenuGroup = Readonly<{ heading: string; items: readonly AIMenuItem[] }>;
 
-const landed = (editor: Editor, result: AIDraftActionResult) => {
-  if (result.status === 'applied') {
+const landed = (editor: Editor, result: AIDone | AIRefusal | AIWritten) => {
+  if (result.ok) {
     focusEditor(editor);
 
     return;
   }
 
-  aiSetError(
+  setInlineAIError(
     editor,
-    result.status === 'stale'
+    result.code === 'stale'
       ? 'The document changed since the AI wrote this. Try again.'
-      : 'Could not apply the AI output.'
+      : result.reason || 'Could not apply the AI output.'
   );
 };
 
@@ -528,7 +525,7 @@ const insertBelowItem: AIMenuItem = {
   icon: <ListEnd />,
   label: 'Insert below',
   run: ({ editor }) =>
-    landed(editor, aiApply(editor, { mode: 'insert-below' })),
+    landed(editor, aiAccept(editor, { delivery: 'direct', place: 'below' })),
   value: 'insertBelow',
 };
 
@@ -542,7 +539,15 @@ const SUGGESTION_REVIEW: readonly AIMenuItem[] = [
   {
     icon: <X />,
     label: 'Discard',
-    run: ({ editor }) => landed(editor, aiReject(editor)),
+    run: ({ editor }) => {
+      const result = aiReject(editor);
+
+      if (result.ok) {
+        closeInlineAI(editor, { restoreFocus: true });
+      } else {
+        landed(editor, result);
+      }
+    },
     value: 'discard',
   },
   tryAgainItem,
@@ -563,18 +568,19 @@ const draftReviewItems = ({
   replaces: boolean;
   suggestOnly: boolean;
 }>): readonly AIMenuItem[] => {
-  const mode = replaces ? 'replace' : 'insert-below';
+  const place = replaces ? 'replace' : 'below';
   const accept: AIMenuItem = {
     icon: <Check />,
     label: 'Accept',
     run: ({ editor }) =>
-      landed(editor, aiApply(editor, replaces ? { mode } : undefined)),
+      landed(editor, aiAccept(editor, { delivery: 'direct', place })),
     value: 'accept',
   };
   const suggest: AIMenuItem = {
     icon: <PencilLine />,
     label: 'Suggest',
-    run: ({ editor }) => landed(editor, aiSuggest(editor, { mode })),
+    run: ({ editor }) =>
+      landed(editor, aiAccept(editor, { delivery: 'suggest', place })),
     value: 'suggest',
   };
 

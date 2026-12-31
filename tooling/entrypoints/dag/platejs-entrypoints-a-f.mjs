@@ -7,70 +7,87 @@ import {
 } from './builders.mjs';
 
 export const platejsEntrypointsAF = {
-  ai: headless(
+  agent: headless(
+    privateDirectory('agent', ['edge-cron', 'engine-kit', 'safety'], [], {
+      edgeSafe: true,
+    })
+  ),
+  'agent/artifacts': headless(
     directory(
-      'ai/plugin',
-      [
-        'ai/blocks',
-        'authored',
-        'core',
-        'diff',
-        'engine-kit',
-        'labs/explainer',
-        'labs/ink',
-        'labs/lens',
-        'markdown',
-      ],
+      'agent/artifacts',
+      ['agent', 'agent/prompt', 'core', 'engine-kit'],
+      [],
+      { edgeSafe: true }
+    )
+  ),
+  'agent/canvas': headless(
+    directory(
+      'agent/canvas',
+      ['agent', 'engine-kit', 'markdown/grammar', 'safety'],
       []
     )
   ),
-  'ai/artifacts': headless(
-    directory('ai/artifacts', ['ai/prompt', 'engine-kit'], [], {
+  'agent/memory': headless(
+    directory(
+      'agent/memory',
+      ['agent', 'edge-crypto', 'engine-kit', 'safety'],
+      [],
+      { edgeSafe: true }
+    )
+  ),
+  'agent/policy': headless(
+    directory(
+      'agent/policy',
+      ['agent', 'agent/prompt', 'engine-kit', 'safety'],
+      [],
+      { edgeSafe: true }
+    )
+  ),
+  'agent/prompt': headless(
+    directory('agent/prompt', ['safety'], [], { edgeSafe: true })
+  ),
+  'agent/react': client(
+    directory('agent/react', ['agent', 'agent/policy', 'agent/runs'], [], {
+      peerDependencies: ['react'],
+    })
+  ),
+  'agent/research': headless(
+    directory(
+      'agent/research',
+      ['agent', 'edge-crypto', 'engine-kit', 'safety'],
+      [],
+      { edgeSafe: true }
+    )
+  ),
+  'agent/runs': headless(
+    directory(
+      'agent/runs',
+      ['agent', 'agent/policy', 'edge-crypto', 'engine-kit', 'safety'],
+      [],
+      { edgeSafe: true }
+    )
+  ),
+  'agent/starter': headless(
+    directory('agent/starter', ['agent', 'engine-kit', 'safety'], [], {
       edgeSafe: true,
     })
   ),
-  'ai/automations': headless(
-    directory('ai/automations', ['edge-cron', 'edge-crypto'], [], {
-      edgeSafe: true,
-    })
+  ai: headless(
+    directory(
+      'ai',
+      ['core', 'engine-kit', 'labs/lens', 'live-block', 'safety'],
+      []
+    )
   ),
-  'ai/blocks': headless(
-    directory('ai/blocks', ['ai/prompt', 'engine-kit'], [], { edgeSafe: true })
-  ),
-  'ai/memory': headless(
-    directory('ai/memory', ['edge-crypto', 'engine-kit'], [], {
-      edgeSafe: true,
-    })
-  ),
-  'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
   'ai/react': client(
     directory(
       'ai/react',
-      [
-        'ai',
-        'ai/workspace',
-        'core',
-        'dom',
-        'engine-kit',
-        'react',
-        'react-core',
-      ],
+      ['ai', 'core', 'dom', 'markdown/grammar', 'react', 'react-core'],
       [],
       {
         peerDependencies: ['react', 'react-dom'],
       }
     )
-  ),
-  'ai/research': headless(
-    directory('ai/research', ['edge-crypto'], [], { edgeSafe: true })
-  ),
-  'ai/starter': headless(
-    directory('ai/starter', ['engine-kit'], [], { edgeSafe: true })
-  ),
-  'ai/workspace': headless(
-    directory('ai/workspace', ['edge-cron', 'engine-kit'], [], {
-      edgeSafe: true,
-    })
   ),
   authored: headless(
     directory('authored', ['core', 'kernel-model', 'labs/lens', 'sync'], [])
@@ -277,12 +294,6 @@ export const platejsEntrypointsAF = {
       []
     )
   ),
-  'labs/ai/canvas': headless(
-    directory('ai/canvas', ['engine-kit'], [], { edgeSafe: true })
-  ),
-  'labs/ai/policy': headless(
-    directory('ai/policy', ['ai/prompt', 'engine-kit'], [], { edgeSafe: true })
-  ),
   'labs/approvals': headless(
     directory('approvals', ['engine-kit'], [], { edgeSafe: true })
   ),
@@ -345,8 +356,11 @@ export const platejsEntrypointsAF = {
     directory('emailpress', ['engine-kit'], [], { edgeSafe: true })
   ),
   'labs/explainer': headless(
-    directory('explainer', ['database/records', 'engine-kit'], [], {
-      edgeSafe: true,
-    })
+    directory(
+      'explainer',
+      ['database/records', 'engine-kit', 'live-block', 'safety'],
+      [],
+      { edgeSafe: true }
+    )
   ),
 };

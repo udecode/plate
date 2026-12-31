@@ -279,13 +279,14 @@ argument.
 ```tsx
 import { getPluginStore } from "platejs";
 import { AIPlugin } from "platejs/ai/react";
-import { usePluginStore } from "platejs/react";
+import { useEditor, usePluginStore } from "platejs/react";
 
 export function useAIStatus() {
+  const editor = useEditor();
   const status = usePluginStore(AIPlugin, "status");
-  const mode = getPluginStore(editor, AIPlugin).get("mode");
+  const isOpen = getPluginStore(editor, AIPlugin).get("isOpen");
 
-  return { mode, status };
+  return { isOpen, status };
 }
 ```
 
@@ -756,7 +757,7 @@ Domain-specific hooks ship from their feature React subpaths rather than `platej
 
 | Hooks | Subpath | Guide |
 | --- | --- | --- |
-| `useEditorAgent`, `useWebMCP` | `platejs/ai/react` | [AI](/docs/ai) |
+| `useInlineAI`, `useEditorAI`, `useAICaret`, `useWebMCP` | `platejs/ai/react` | [AI](/docs/ai) |
 | `useAuthoredChanges`, `useActiveAuthored` | `platejs/authored/react` | [Authored Changes](/docs/authored-changes), [Suggestions](/docs/suggestion) |
 | `useSyncStatus`, `useSyncStatus`, `useSyncKept` | `platejs/sync/react` | [Sync](/docs/sync) |
 | `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, `useCommentThreadIndex` | `platejs/comments/react` | [Comments](/docs/comment) |

@@ -8,6 +8,7 @@ import {
   textblockAt,
   widthOf,
 } from '../core/read';
+import { selectionRoot } from '../core/tree-selection';
 import {
   type Doc,
   type EditorState,
@@ -18,6 +19,7 @@ import {
   type Point,
   type Receipt,
   type Span,
+  type Step,
 } from '../core/types';
 import type { Proposal } from '../kernel/model';
 import { sliceRange } from '../kernel/model/slice';
@@ -180,7 +182,10 @@ export function partsIn(
       }
       for (const id of ids) {
         const last = found.get(id)?.at(-1);
-        const isNext = last?.kind === 'delete' && ends(last.base).to === from;
+        const isNext =
+          last?.kind === 'delete' &&
+          ends(last.base).root === root &&
+          ends(last.base).to === from;
         const whole = isNext ? at(ends(last.base).from, to) : range;
         if (isNext) found.get(id)?.pop();
         add(
@@ -314,6 +319,12 @@ interface Kept {
   readonly parts: readonly PlacedPart[];
   /** Goes up when the parts are others, and not when they only moved. */
   readonly version: number;
+  readonly isOutdated: boolean | null;
+  /**
+   * Roots that it takes away, with what it needs. None of its parts is in there, and what others write there makes it
+   * outdated.
+   */
+  readonly gone: readonly string[];
 }
 const isSameContent = (
   a: readonly PlacedPart[],
@@ -344,6 +355,8 @@ interface PartsCache {
   read(): Parts;
   /** Another number each time a suggestion gets other parts. */
   versionOf(id: string): number;
+  /** Whether the text that a suggestion is about has changed since. */
+  isOutdated(id: string): boolean;
 }
 const caches =
   /*#__PURE__*/
@@ -383,9 +396,23 @@ export function partsOf(desk: Desk): PartsCache {
     if (before.doc === after.doc) return;
     const dirty = new Set(receipt.dirty);
     const isStructural = !isTyping(receipt);
+    const steps = changes.flatMap((each) => each.steps);
+    const isRecord = steps.some(({ kind }) => /record|meta/.test(kind));
+    const touched = new Set(steps.map(rootOf));
     for (const [id, each] of kept) {
+      if (!each.stamp) continue;
       const { parts: list } = each;
-      const next = shifted(list, receipt, dirty, isStructural);
+      // Nothing here follows a record, the place that a block goes to, or what is set on it.
+      const isBlind =
+        !list.length ||
+        isRecord ||
+        each.gone.some((root) => touched.has(root)) ||
+        (isStructural &&
+          (each.isOutdated !== false ||
+            list.some(
+              ({ kind, node }) => kind === 'move' || (node && dirty.has(node))
+            )));
+      const next = isBlind ? null : shifted(list, receipt, dirty, isStructural);
       if (next === null) isStale = true;
       if (next !== list) {
         parts = null;
@@ -397,23 +424,31 @@ export function partsOf(desk: Desk): PartsCache {
   const readAgain = (state: EditorState, before: typeof kept) => {
     const proposals = proposalsOf(desk);
     const next = new Map<string, Kept>();
+    // An accept takes what a suggestion needs along, so that has to be as it was too.
+    const isFresh = (id: string) => before?.get(id)?.stamp !== '';
     for (const [id, proposal] of proposals) {
       if (!isPending(proposal)) continue;
       const last = before?.get(id);
       const stamp = stampOf(proposal, proposals);
-      if (last?.stamp === stamp) {
+      if (last?.stamp === stamp && proposal.needs.every(isFresh)) {
         next.set(id, last);
         continue;
       }
       // Each one by itself, so that what it says about its places does not depend on the others.
       const view = desk.ledger.project({ kind: 'proposed', ids: [id] });
       const list = partsIn(state, view, proposals).get(id) ?? [];
-      const isSame = last && isSameContent(last.parts, list);
+      const { isOutdated = null } = view;
+      const left = new Set(view.doc.roots());
+      const gone = state.doc.roots().filter((root) => !left.has(root));
+      const isSame =
+        last?.isOutdated === isOutdated && isSameContent(last.parts, list);
       if (!isSame) count += 1;
       next.set(id, {
         stamp,
         parts: list,
         version: isSame ? last.version : count,
+        isOutdated,
+        gone,
       });
     }
     return next;
@@ -434,9 +469,19 @@ export function partsOf(desk: Desk): PartsCache {
       cache.read();
       return kept?.get(id)?.version ?? 0;
     },
+    isOutdated(id) {
+      cache.read();
+      return !!kept?.get(id)?.isOutdated;
+    },
   };
   caches.set(desk, cache);
   return cache;
+}
+/** The root that a step is about. */
+function rootOf(step: Step): string | undefined {
+  if (step.kind === 'root') return step.name;
+  if ('range' in step) return selectionRoot(step.range);
+  return 'at' in step ? step.at.root : undefined;
 }
 /** Whether a commit only typed or deleted text in one block, or did not touch the text at all. */
 function isTyping({ before, changes }: Receipt): boolean {
@@ -448,8 +493,10 @@ function isTyping({ before, changes }: Receipt): boolean {
     const { insert, range } = step;
     if (!insert.value.children.every(isTextNode)) return false;
     if (isCollapsed(range)) return true;
-    // Later steps count positions in a document that is not at hand.
-    if (steps.length > 1 || changes[0]?.origin === 'remote') return false;
+    // Later steps, and those of a suggestion on top of others, count positions in a document that is not at hand.
+    if (steps.length > 1 || /remote|review/.test(changes[0]?.origin ?? '')) {
+      return false;
+    }
     const [a, b] = [range.anchor, range.focus].map(
       (at) => textblockAt(before, at)?.key
     );

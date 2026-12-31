@@ -8,7 +8,7 @@ import {
   PROMPT_CITE_MAX_TEXT_LENGTH,
   type PromptCite,
   type PromptCiteSource,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import {
   getEditableElement,
   isComposingKeyEvent,

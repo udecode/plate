@@ -1,3 +1,9 @@
+import {
+  agentToolFacet,
+  proposalScopeFacet,
+  SUGGESTED,
+  suggestionFacet,
+} from '../core/ai-ports';
 import { createEditor, type Editor, type EditorOptions } from '../core/editor';
 import { type Plugin, provide } from '../core/facet';
 import {
@@ -10,17 +16,17 @@ import { definePlugin } from '../core/plugin';
 import { schemaFacet } from '../core/schema';
 import type { DocumentJSON } from '../core/types';
 import { THREADS } from '../sync/access';
+import { commentTools, suggestionPort } from './agent-tools';
 import {
   authoredChange,
   authoredChanges,
   authoredOutcome,
   authoredRanges,
-  DATA,
   projectAuthoredDocument,
 } from './changes';
 import { suggestions } from './draw';
 import { hydrateReviewProposals, REVIEW_PROPOSALS } from './hydrate-review';
-import { closeDesk, deskOf, ledgerOf, openDeskOf } from './ledger';
+import { closeDesk, deskOf, ledgerOf, openDeskAt, openDeskOf } from './ledger';
 import { authoredView, KEY, VIEW } from './reading';
 import { authoredThreadRange, exportThreads } from './threads';
 
@@ -56,7 +62,7 @@ export const AuthoredPlugin = definePlugin({
       ({ records }) => {
         if (records.length) {
           records.push({
-            names: [DATA, THREADS, REVIEW_PROPOSALS, 'authored-verdicts'],
+            names: [SUGGESTED, THREADS, REVIEW_PROPOSALS, 'authored-verdicts'],
           });
         }
       },
@@ -73,6 +79,12 @@ export const AuthoredPlugin = definePlugin({
         for (const run of openDeskOf(editor)?.onCommit ?? []) run(receipt);
       },
     }),
+    provide(proposalScopeFacet, {
+      // The ledger can take a proposal before this plugin is mounted, so this asks for the desk by its document.
+      proposal: (state) => openDeskAt(state)?.activeProposal(state),
+    }),
+    provide(suggestionFacet, suggestionPort),
+    ...commentTools.map((tool) => provide(agentToolFacet, tool)),
     provide(decorationFacet, suggestions),
     provide(contributionFacet, { id: 'authored.changes', value: review }),
     provide(contributionFacet, { id: 'authored.view', value: authoredView }),

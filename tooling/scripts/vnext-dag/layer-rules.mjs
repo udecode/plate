@@ -35,18 +35,23 @@ export const LAYER_3_SIBLINGS = new Set([
   'diff',
   'interchange',
   'lens',
+  'live-block',
   'migrations',
   'outline',
   'pagination',
+  'safety',
   'search',
   'spatial',
   'template',
   'timeline',
 ]);
 
+// The editor AI reaches these through the facets in `core/ai-ports.ts`.
+export const AI_PORT_DOMAINS = new Set(['authored', 'explainer', 'ink']);
+
 // Browser clients still have to pass the React ban.
 export const BROWSER_CLIENT_DOMAINS = [
-  'ai/workspace',
+  'agent/runs',
   'doc-share',
   'docx/html',
   'docx/paste',
@@ -169,17 +174,96 @@ export const isReactAllowedFile = (vnextRoot, absFile, domain) => {
   );
 };
 
+const sourcePath = (vnextRoot, absFile) =>
+  relative(vnextRoot, absFile).replaceAll('\\', '/');
+
+const isMarkdownGrammar = (path) => path.startsWith('markdown/grammar/');
+
+const checkEditorAiRule = ({
+  fail,
+  fromFile,
+  resolvedTarget,
+  rootDir,
+  spec,
+  toDomain,
+  vnextRoot,
+}) => {
+  const from = relative(rootDir, fromFile);
+  if (toDomain === 'agent') {
+    fail(
+      `[DAG Layer 4 ai] ${from} cannot import an agent engine ("${spec}"); the editor AI and platejs/agent stay separate`
+    );
+  } else if (AI_PORT_DOMAINS.has(toDomain)) {
+    fail(
+      `[DAG Layer 4 ai] ${from} cannot import "${toDomain}" ("${spec}"); use a facet from core/ai-ports.ts`
+    );
+  } else if (
+    toDomain === 'markdown' &&
+    !isMarkdownGrammar(sourcePath(vnextRoot, resolvedTarget))
+  ) {
+    fail(
+      `[DAG Layer 4 ai] ${from} may import only markdown/grammar, found "${spec}"; use the Markdown port in core/ai-ports.ts`
+    );
+  }
+};
+
+// The agent engines run without an editor, so they load only shared helpers.
+const isAgentImport = (path) =>
+  path.startsWith('internal/') ||
+  path.startsWith('safety/') ||
+  path === 'core/word-diff' ||
+  isMarkdownGrammar(path);
+
+const checkAgentRule = ({
+  fail,
+  fromFile,
+  resolvedTarget,
+  rootDir,
+  spec,
+  vnextRoot,
+}) => {
+  const target = sourcePath(vnextRoot, resolvedTarget);
+  if (isAgentImport(target)) return;
+  fail(
+    `[DAG Layer 4 agent] ${relative(rootDir, fromFile)} may import only internal, safety, core/word-diff.ts and markdown/grammar, found "${spec}" -> "${target}"`
+  );
+};
+
 export const checkLayerRule = ({
   fail,
   fromDomain,
   fromFile,
   isPureBarrel,
+  resolvedTarget,
   rootDir,
   spec,
   toDomain,
   vnextRoot,
 }) => {
   if (!toDomain || fromDomain === toDomain) return;
+
+  if (fromDomain === 'agent') {
+    checkAgentRule({
+      fail,
+      fromFile,
+      resolvedTarget,
+      rootDir,
+      spec,
+      vnextRoot,
+    });
+    return;
+  }
+  if (fromDomain === 'ai') {
+    checkEditorAiRule({
+      fail,
+      fromFile,
+      resolvedTarget,
+      rootDir,
+      spec,
+      toDomain,
+      vnextRoot,
+    });
+  }
 
   if (LAYER_0.has(fromDomain)) {
     if (toDomain === 'dom' && spec.endsWith('/kernel/view/types')) return;

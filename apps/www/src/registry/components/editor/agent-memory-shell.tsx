@@ -9,11 +9,11 @@ import {
 import {
   type AgentMemoryEntry,
   type AgentProject,
+  getThreadBranchLineage,
   type MemoryProvenance,
   type MemorySourceKind,
   type ThreadBranchNode,
-  getThreadBranchLineage,
-} from 'platejs/ai/memory';
+} from 'platejs/agent/memory';
 
 export const MEMORY_SOURCE_LABELS: Readonly<Record<MemorySourceKind, string>> =
   {

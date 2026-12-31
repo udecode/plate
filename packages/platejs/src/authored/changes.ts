@@ -1,3 +1,4 @@
+import { SUGGESTED } from '../core/ai-ports';
 import type { Editor } from '../core/editor';
 import { facet } from '../core/facet';
 import { ends, span, valueOf } from '../core/read';
@@ -37,9 +38,6 @@ import type {
   AuthoredViewMode,
 } from './types';
 
-/** Where a suggestion keeps what its maker said about it. It becomes part of the document with the suggestion. */
-export const DATA = 'authored';
-
 function stateOf({ status, changes }: Proposal): AuthoredReviewState {
   if (status !== 'pending') return status;
   return changes.length ? 'pending' : 'withdrawn';
@@ -64,6 +62,23 @@ function listIn(desk: Desk): Listed {
 const NONE: readonly string[] = [];
 const editsOf = (proposal: Proposal | undefined): readonly string[] =>
   proposal?.changes.map(({ id }) => id) ?? NONE;
+/** Who made a suggestion: the author that an import or an agent names, or else the user that wrote it. */
+export function authorOf(
+  { importedAuthors }: Desk,
+  { author: writer, id }: Proposal,
+  dataIn: () => AuthoredChange['data']
+): string {
+  const known = importedAuthors.get(id);
+  if (known !== undefined) return known;
+  const { [IMPORTED_AUTHOR]: imported, authorId } = dataIn();
+  const named =
+    !isMadeHere(id) && typeof imported === 'string' ? imported : authorId;
+  if (typeof named !== 'string' || (named === authorId && !named)) {
+    return userOf(writer);
+  }
+  importedAuthors.set(id, named);
+  return named;
+}
 function changeOf(
   desk: Desk,
   proposal: Proposal,
@@ -76,26 +91,14 @@ function changeOf(
   });
   const neededBy = dependents.get(id) ?? NONE;
   let data: AuthoredChange['data'] | undefined;
-  let author = desk.importedAuthors.get(id);
-  if (author === undefined) {
-    const rawData = dataOf(desk, proposal);
-    const raw =
-      !isMadeHere(id) && typeof rawData[IMPORTED_AUTHOR] === 'string'
-        ? rawData[IMPORTED_AUTHOR]
-        : typeof rawData.authorId === 'string' && rawData.authorId.length > 0
-          ? rawData.authorId
-          : undefined;
-    if (raw !== undefined) {
-      author = raw;
-      desk.importedAuthors.set(id, raw);
-    }
-  }
+  const author = authorOf(desk, proposal, () => dataOf(desk, proposal));
   return {
     id,
     writer,
-    author: author ?? userOf(writer),
+    author,
     createdAt: timeOf(id),
     state: stateOf(proposal),
+    isOutdated: partsOf(desk).isOutdated(id),
     edits: editsOf(proposal),
     needs,
     neededBy,
@@ -120,7 +123,7 @@ function dataOf(desk: Desk, proposal: Proposal): AuthoredChange['data'] {
   const lens: Lens = isPending(proposal)
     ? { kind: 'proposed', ids: [id] }
     : { kind: 'base' };
-  return (desk.ledger.project(lens).doc.record(DATA, id) ??
+  return (desk.ledger.project(lens).doc.record(SUGGESTED, id) ??
     {}) as AuthoredChange['data'];
 }
 
@@ -251,8 +254,11 @@ export interface ProposeOptions extends UpdateMeta {
   readonly id?: string;
   /** What to say about the suggestion, such as a reason. */
   readonly data?: Readonly<Record<string, Json>>;
-  /** View of pending suggestions to apply this proposal on top of. Defaults to the editor's active view. */
-  readonly lens?: Lens;
+  /**
+   * The document that the edit starts from: `base` has no suggestions, `proposed` has all that wait, and a lens with
+   * `ids` has some of them. What the editor shows when omitted.
+   */
+  readonly on?: Lens['kind'] | Lens;
 }
 /** What came of a suggestion, with its id. */
 export type Proposed<T> = Result<T> & Readonly<{ id: string }>;
@@ -307,7 +313,7 @@ function validateProposedNodes(tx: Transaction): void {
 export function authoredPropose<T>(
   editor: Editor,
   run: (tx: Transaction) => T,
-  { id: own, data, lens, ...meta }: ProposeOptions = {}
+  { id: own, data, on, ...meta }: ProposeOptions = {}
 ): Proposed<T> {
   const desk = deskOf(editor);
   const id = own ?? makeId();
@@ -318,20 +324,24 @@ export function authoredPropose<T>(
   if (known && !isOwn(desk, known)) {
     return { ...refused('foreign-suggestion', [id]), id };
   }
+  // The document that the edit starts from may not have what the suggestion says already.
+  const said = data && known && dataOf(desk, known);
   const edit = (tx: Transaction): T => {
     const value = run(tx);
     validateProposedNodes(tx);
     if (data && tx.state.doc !== tx.start.doc) {
-      const before = tx.state.doc.record(DATA, id) as typeof data | undefined;
+      const before =
+        said ?? (tx.state.doc.record(SUGGESTED, id) as typeof data | undefined);
       tx.step({
         kind: 'record',
-        collection: DATA,
+        collection: SUGGESTED,
         id,
         value: { ...before, ...data },
       });
     }
     return value;
   };
+  const lens = typeof on === 'string' ? { kind: on } : on;
   const reader =
     lens === undefined && showsProjection(editor)
       ? readerOf(editor)

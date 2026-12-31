@@ -66,12 +66,20 @@ export type Act =
       readonly units: ReadonlyArray<readonly Token[]>;
       readonly gap: Gap;
     }
-  | { readonly do: 'record'; readonly id: string; readonly value: unknown }
+  | {
+      readonly do: 'record';
+      readonly id: string;
+      readonly value: unknown;
+      /** What a suggestion found in the fields that it changes. */
+      readonly was?: Readonly<Record<string, readonly [unknown] | null>>;
+    }
   | {
       readonly do: 'root';
       readonly root: RootId;
       readonly at: number;
       readonly children: readonly NodeJSON[] | null;
+      /** What showed in the root that a suggestion takes away. */
+      readonly held?: readonly TokenRun[];
     }
   | {
       readonly do: 'switch';
@@ -108,6 +116,7 @@ export type RefusalCode =
   | 'requires'
   | 'decided'
   | 'grown'
+  | 'changed'
   | 'missing'
   | 'taken'
   | 'stale-plan'

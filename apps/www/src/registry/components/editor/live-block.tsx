@@ -53,7 +53,7 @@ import {
   liveBlockRegistry,
 } from './live-block-registry';
 import {
-  BaseLiveBlockPlugin,
+  LiveBlockBasePlugin,
   liveBlockDocStateSet,
   liveBlockSessionStateSet,
   type LiveBlockSpec,
@@ -591,10 +591,10 @@ export function LiveBlockElement(props: EditorElementProps) {
 
 /** React descriptor for `liveBlock`, rendered by `LiveBlockElement`. */
 export const LiveBlockPlugin = [
-  BaseLiveBlockPlugin,
+  LiveBlockBasePlugin,
   nodeView({
     component: LiveBlockElement,
-    type: BaseLiveBlockPlugin.key,
+    type: LiveBlockBasePlugin.key,
   }),
 ];
 

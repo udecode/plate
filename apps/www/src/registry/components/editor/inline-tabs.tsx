@@ -21,7 +21,7 @@ import {
   INLINE_TABS_MAX_COUNT,
   resolveSurvivingTabIndex,
   sanitizeInlineTabTitle,
-} from 'platejs/ai/blocks';
+} from 'platejs/ai';
 import {
   type EditorElementProps,
   EditorElement,

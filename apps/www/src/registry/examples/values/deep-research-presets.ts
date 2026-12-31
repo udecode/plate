@@ -9,7 +9,7 @@ import {
   type ResearchSourceRecord,
   type ResearchStepRecord,
   sha256HexSync,
-} from 'platejs/ai/research';
+} from 'platejs/agent/research';
 
 export const DEEP_RESEARCH_DEMO_ORG_POLICY: OrgDeepResearchManagedPolicy = {
   allowDirectRoomWrite: false,

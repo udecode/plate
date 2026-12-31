@@ -11,7 +11,7 @@ import {
   PaperclipIcon,
   PencilIcon,
 } from 'lucide-react';
-import { stripPromptTokens } from 'platejs/ai/prompt';
+import { stripPromptTokens } from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';

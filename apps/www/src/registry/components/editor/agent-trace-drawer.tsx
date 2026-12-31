@@ -10,6 +10,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import {
+  type AgentRefusalCode,
   byId,
   contributionFacet,
   type Editor,
@@ -17,7 +18,6 @@ import {
   facet,
   point,
 } from 'platejs';
-import type { EditorAgentTraceEvent } from 'platejs/ai';
 import { scrollEditorIntoView } from 'platejs/dom';
 import { useOptionalEditor } from 'platejs/react';
 import React from 'react';
@@ -28,8 +28,24 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { resolveRemoteCursorStyle } from '@/registry/components/editor/remote-cursor-overlay';
 import { useUser } from '@/registry/components/editor/user-directory';
 
+type AgentTraceStatus = 'denied' | 'done' | 'error' | 'running';
+
+type AgentTraceEvent = Readonly<{
+  actor: string;
+  affectedBlockIds?: readonly string[];
+  durationMs?: number;
+  errorCode?: AgentRefusalCode;
+  inputKeys: readonly string[];
+  policyCode?: string;
+  reason?: string;
+  status: AgentTraceStatus;
+  summary?: string;
+  tool: string;
+  ts: number;
+}>;
+
 /** One live or completed agent tool trace entry displayed in `<AgentTraceDrawer />`. */
-type AgentTraceEntry = EditorAgentTraceEvent &
+type AgentTraceEntry = AgentTraceEvent &
   Readonly<{
     id: string;
     label?: string;
@@ -57,23 +73,21 @@ type SyncEventSubscriber = (
   listener: (event: SyncRoomEvent) => void
 ) => () => void;
 
-const VALID_TRACE_STATUSES = new Set<EditorAgentTraceEvent['status']>([
+const VALID_TRACE_STATUSES = new Set<AgentTraceStatus>([
   'running',
   'done',
   'denied',
   'error',
 ]);
 
-function parseAgentTraceEvent(payload: unknown): EditorAgentTraceEvent | null {
+function parseAgentTraceEvent(payload: unknown): AgentTraceEvent | null {
   if (!payload || typeof payload !== 'object') return null;
   const record = payload as Record<string, unknown>;
   if (
     typeof record.actor !== 'string' ||
     typeof record.tool !== 'string' ||
     typeof record.status !== 'string' ||
-    !VALID_TRACE_STATUSES.has(
-      record.status as EditorAgentTraceEvent['status']
-    ) ||
+    !VALID_TRACE_STATUSES.has(record.status as AgentTraceStatus) ||
     typeof record.ts !== 'number'
   ) {
     return null;
@@ -93,7 +107,7 @@ function parseAgentTraceEvent(payload: unknown): EditorAgentTraceEvent | null {
       : {}),
     ...(typeof record.errorCode === 'string'
       ? {
-          errorCode: record.errorCode as EditorAgentTraceEvent['errorCode'],
+          errorCode: record.errorCode as AgentRefusalCode,
         }
       : {}),
     inputKeys: Array.isArray(record.inputKeys)
@@ -103,7 +117,7 @@ function parseAgentTraceEvent(payload: unknown): EditorAgentTraceEvent | null {
       ? { policyCode: record.policyCode }
       : {}),
     ...(typeof record.reason === 'string' ? { reason: record.reason } : {}),
-    status: record.status as EditorAgentTraceEvent['status'],
+    status: record.status as AgentTraceStatus,
     ...(typeof record.summary === 'string' ? { summary: record.summary } : {}),
     tool: record.tool,
     ts: record.ts,
@@ -196,11 +210,7 @@ function TraceActorBadge({
   );
 }
 
-function TraceStatusIcon({
-  status,
-}: {
-  readonly status: EditorAgentTraceEvent['status'];
-}) {
+function TraceStatusIcon({ status }: { readonly status: AgentTraceStatus }) {
   if (status === 'running') {
     return <Loader2Icon className="size-3.5 shrink-0 animate-spin" />;
   }

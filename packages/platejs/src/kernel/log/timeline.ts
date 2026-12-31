@@ -149,7 +149,7 @@ export class Timeline {
     if (partsOf(op.id)[1] !== this.endOf(partsOf(op.id)[0])) {
       throw new BadBytesError('Edit out of order');
     }
-    const folded = applyOp(this.core, op);
+    const folded = applyOp(this.core, op, this.order + 1);
     this.adopt(folded.core, op);
     return folded;
   }

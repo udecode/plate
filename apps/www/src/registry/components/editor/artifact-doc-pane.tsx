@@ -17,7 +17,7 @@ import {
   type AgentArtifactDescriptor,
   type ArtifactCheckpoint,
   diffArtifactDesignRecords,
-} from 'platejs/ai/artifacts';
+} from 'platejs/agent/artifacts';
 import {
   AuthoredPlugin,
   authoredAccept,

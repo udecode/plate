@@ -12,7 +12,7 @@ import {
   parsePromptMessage,
   promptChipPrefix,
   type PromptEditorItem,
-} from 'platejs/ai/prompt';
+} from 'platejs/agent/prompt';
 import * as React from 'react';
 
 import {

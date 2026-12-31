@@ -21,7 +21,7 @@ import {
   formatReviewCommentChip,
   humanizeArtifactBlockIds,
   permissionTierRank,
-} from 'platejs/ai/artifacts';
+} from 'platejs/agent/artifacts';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { type Editor, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
