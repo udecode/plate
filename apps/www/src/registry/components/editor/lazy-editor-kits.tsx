@@ -9,6 +9,7 @@ import {
   deleteRange,
   DetailsPlugin,
   DetailsSummaryPlugin,
+  domElementSpecFacet,
   ends,
   EquationPlugin,
   getPluginStore,
@@ -101,6 +102,11 @@ import {
 } from '@/registry/components/editor/lazy-kit-helpers';
 import { MediaPreviewPlugin } from '@/registry/components/editor/media-preview-dialog';
 import { MediaUrlPlugin } from '@/registry/components/editor/media-url-dialog';
+import {
+  tableCellDomSpec,
+  tableDomSpec,
+  tableRowDomSpec,
+} from '@/registry/components/editor/table-spec';
 
 const EMOJI_QUERY_PATTERN = /^[\p{L}\p{N}_+\-:]$/u;
 const EMOJI_SHORTCODE_RE = /(?:^|\s):([\p{L}\p{N}_+-]+):$/u;
@@ -299,42 +305,19 @@ export function createLazyStandardKits<
   );
   const TableKit = [
     TablePlugin.configure({ initialState: { defaultTableWidth: null } }),
-    nodeView({
-      component: lazyEl(
-        () => loadTableModule().then((m) => ({ default: m.TableElement })),
-        (props) => (
-          <EditorElement {...props} className="my-2 overflow-x-auto">
-            <table className="w-full border-collapse">
-              <tbody>{props.children}</tbody>
-            </table>
-          </EditorElement>
-        )
-      ),
+    provide(domElementSpecFacet, {
+      renderer: tableDomSpec,
       type: TablePlugin.key,
     }),
     slotView('afterEditable', TableActiveOverlayGuard),
     TableRowPlugin,
-    nodeView({
-      component: lazyEl(
-        () => loadTableModule().then((m) => ({ default: m.TableRowElement })),
-        (props) => (
-          <EditorElement {...props} as="tr">
-            {props.children}
-          </EditorElement>
-        )
-      ),
+    provide(domElementSpecFacet, {
+      renderer: tableRowDomSpec,
       type: TableRowPlugin.key,
     }),
     TableCellPlugin,
-    nodeView({
-      component: lazyEl(
-        () => loadTableModule().then((m) => ({ default: m.TableCellElement })),
-        (props) => (
-          <EditorElement {...props} as="td" className="border p-2">
-            {props.children}
-          </EditorElement>
-        )
-      ),
+    provide(domElementSpecFacet, {
+      renderer: tableCellDomSpec,
       type: TableCellPlugin.key,
     }),
   ];
