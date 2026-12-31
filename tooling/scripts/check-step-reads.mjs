@@ -48,6 +48,7 @@ const FAST_DYNAMIC_EXCLUDED_STEPS = new Set([
   'component-props',
   'consumer-bundle-packages',
   'consumer-bundle-startup',
+  'entrypoint-graph',
   'knip',
   'manifests',
   'private-api-manifests',

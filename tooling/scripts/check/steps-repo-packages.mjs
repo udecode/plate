@@ -605,7 +605,9 @@ export const steps = [
   },
   {
     name: 'entrypoint-graph',
+    land: true,
     lane: 'packages',
+    quick: true,
     private: true,
     run: 'node tooling/scripts/generate-entrypoint-turbo.mjs check --with-imports',
     write: 'pnpm entrypoint:turbo:generate',
