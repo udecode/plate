@@ -222,8 +222,7 @@ export class Paint {
             ? sel.keys
             : [];
         const boxes = keys.flatMap(
-          (key) =>
-            this.#draw.slots.get(key)?.slot.host.getBoundingClientRect() ?? []
+          (key) => this.#draw.elementOf(key)?.getBoundingClientRect() ?? []
         );
         overlay(channel, isGrid && boxes.length ? [join(boxes)] : boxes);
       }

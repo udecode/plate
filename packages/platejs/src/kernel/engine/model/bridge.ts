@@ -6,6 +6,7 @@ import {
   type Mapping,
   type NodeJSON,
   type NodeKey,
+  type PlacedNode,
   type Point,
   type Program,
   type Schema,
@@ -60,13 +61,16 @@ import { type Correction, type NodeSpec, Schema as G3Schema } from './schema';
 import type { Step as G3Step } from './state';
 import {
   EMPTY,
-  type ElementJSON as G3ElementJSON,
   type NodeJSON as G3NodeJSON,
   type Tree,
   childAt,
   headOf,
+  hiddenId,
+  hideId,
+  elementId,
   childBy,
   contentOf,
+  eachChild,
   isContainer,
   isText,
   keptContent,
@@ -170,7 +174,8 @@ function toG3Node(
   g3Schema: G3Schema,
   nextId: () => string,
   seenIds: Set<string>,
-  above?: unknown[]
+  above?: unknown[],
+  isHidden?: boolean
 ): G3NodeJSON {
   if (typeof node?.text === 'string') {
     const keys = Object.keys(node);
@@ -185,7 +190,7 @@ function toG3Node(
         refuse('unknown-mark', key);
       }
     }
-    return (above ? copyJson(node) : node) as G3NodeJSON;
+    return above ? copyJson(node) : node;
   }
   const type =
     typeof node?.type === 'string' &&
@@ -196,7 +201,11 @@ function toG3Node(
     refuse('malformed', `Duplicate id ${id}`);
   }
   seenIds.add(id);
-  const out: Record<string, unknown> = { ...node, id };
+  const out: Record<string, unknown> = { ...node };
+  if (isHidden && id !== node.id) {
+    delete out.id;
+    hideId(out, id);
+  } else out.id = id;
   const { content } = type.spec;
   if (above) {
     if (above.includes(node)) refuse('malformed', 'Cyclic JSON');
@@ -212,7 +221,7 @@ function toG3Node(
         (type.textblock &&
           (children.length > 1 || Object.keys(child).length > 1))
       ) {
-        return toG3Node(child, g3Schema, nextId, seenIds, above);
+        return toG3Node(child, g3Schema, nextId, seenIds, above, isHidden);
       }
       if (above) copyJson(child, above);
       return [];
@@ -220,10 +229,10 @@ function toG3Node(
   } else delete out.children;
   above?.pop();
   // A node that came from a document stays the object that views already hold.
-  if (isFixed(node) && isPlain(node as G3NodeJSON) && same(out, node)) {
-    return node as G3NodeJSON;
+  if (node.id && isFixed(node) && isPlain(node) && same(out, node)) {
+    return node;
   }
-  if (projected.has(node)) projected.set(out, node);
+  if (hiddenId(node) || projected.has(node)) projected.set(out, node);
   return out as unknown as G3NodeJSON;
 }
 
@@ -231,27 +240,22 @@ const isFixed = (value: unknown): boolean =>
   typeof value !== 'object' ||
   value === null ||
   (Object.isFrozen(value) && Object.values(value).every(isFixed));
-/** A text block of a document reads the same on both sides. Most blocks are one, so they do without the map below. */
+/** Such an element of a document reads the same on both sides. Most of them do, and go without the map below. */
 const isPlain = (node: G3NodeJSON): boolean =>
   !isText(node) &&
-  typeof node.id === 'string' &&
-  !node.id.startsWith(SYNTHETIC_ID_PREFIX) &&
   !keptContent(node) &&
   !!node.children?.length &&
-  node.children.every(isText);
+  !node.id?.startsWith(SYNTHETIC_ID_PREFIX) &&
+  node.children.every(
+    (child) => isText(child) || (hiddenId(node) && fromG3Node(child) === child)
+  );
 const projected = new WeakMap<object, NodeJSON>();
 export function fromG3Node(node: G3NodeJSON): NodeJSON {
   if (isText(node)) return node as NodeJSON;
   const prior = projected.get(node);
   if (prior) return prior;
   if (isPlain(node)) return node as NodeJSON;
-  const result = Object.freeze(projectNode(node));
-  projected.set(result, result);
-  projected.set(node, result);
-  return result;
-}
-function projectNode(node: G3NodeJSON): NodeJSON {
-  const el = node as G3ElementJSON;
+  const el = node;
   const out: Record<string, unknown> = { ...el };
   const { children = [] } = el;
   const read = () =>
@@ -261,21 +265,28 @@ function projectNode(node: G3NodeJSON): NodeJSON {
   // Reading a table does not read its cells.
   if (keptContent(el)) putChildren(out, read);
   else out.children = read();
-  if (el.id.startsWith(SYNTHETIC_ID_PREFIX)) delete out.id;
-  return out as NodeJSON;
+  if (el.id?.startsWith(SYNTHETIC_ID_PREFIX)) delete out.id;
+  const result = Object.freeze(out) as NodeJSON;
+  projected.set(result, result);
+  projected.set(node, result);
+  return result;
 }
 
+/** With `isHidden`, only `elementId` tells the ids that it gives. A room and a file need them all, so it goes with a local session. */
 export function toG3Document(
   input: DocumentJSON,
   g3Schema: G3Schema,
-  nextId: () => string
+  nextId: () => string,
+  isHidden?: boolean
 ): G3Doc {
   if (!Array.isArray(input?.children)) {
     refuse('malformed', 'Invalid children');
   }
   const seenIds = new Set<string>();
   const convert = (list: readonly NodeJSON[]) =>
-    Array.from(list, (n) => toG3Node(n, g3Schema, nextId, seenIds, []));
+    Array.from(list, (n) =>
+      toG3Node(n, g3Schema, nextId, seenIds, [], isHidden)
+    );
   const children = convert(input.children);
   const roots: Record<string, readonly G3NodeJSON[]> = {};
   for (const [name, list] of Object.entries(input.roots ?? {})) {
@@ -352,13 +363,11 @@ function projectRecords(
   return result;
 }
 function fromG3Document(doc: G3Doc): DocumentJSON {
-  const children = projectRoot(rootOf(doc, MAIN));
-  const roots: Record<string, readonly NodeJSON[]> = {};
-  for (const [name, tree] of Object.entries(doc.roots)) {
-    if (name !== MAIN) roots[name] = projectRoot(tree);
-  }
+  const { [MAIN]: children, ...roots } = Object.fromEntries(
+    Object.entries(doc.roots).map(([name, tree]) => [name, projectRoot(tree)])
+  );
   return Object.freeze({
-    children,
+    children: must(children),
     ...filled('roots', roots),
     ...projectRecords(doc.records),
   });
@@ -514,13 +523,41 @@ export function wrapDoc(
     if (keptContent(node)) sized.set(value, sizeOf(node));
     return value;
   };
+  /** An empty text has no key. */
+  const keyOf = (root: RootId, node: G3NodeJSON, pos: number) =>
+    (isText(node)
+      ? node.text &&
+        makeNodeKey(
+          `${ctx.sessionPrefix}-text`,
+          root,
+          must(nameOf(must(core.lines[root]).weave.tokenAt(pos)))
+        )
+      : makeNodeKey(ctx.sessionPrefix, root, elementId(node))) as NodeKey;
+  const place = (
+    root: RootId,
+    node: G3NodeJSON,
+    pos: number,
+    size = sizeOf(node)
+  ): PlacedNode => ({
+    key: keyOf(root, node, pos),
+    pos,
+    size,
+    node: expose(node),
+    inside() {
+      let next = pos + 1;
+      return ((node.children ?? []) as readonly G3NodeJSON[]).map((child) => {
+        const each = place(root, child, next);
+        next += each.size;
+        return each;
+      });
+    },
+  });
   let json: DocumentJSON | undefined;
   const facade: Doc = {
     anchor(target: Span | Point): Anchor {
       const pt = 'anchor' in target ? target.anchor : target;
       const { pos, root } = assertValidPoint(doc, pt);
       const span = 'anchor' in target ? assertValidSpan(doc, target) : null;
-      const extRoot = fromRootId(root);
       return {
         encoded: canonicalStringify({
           document: ctx.room,
@@ -531,7 +568,7 @@ export function wrapDoc(
             : placeOf(anchorAt(core, pos, pt.assoc, root))),
         }),
         epoch: ctx.epoch,
-        ...(extRoot !== undefined ? { root: extRoot } : {}),
+        ...(root !== MAIN && { root }),
         version: core.order,
       };
     },
@@ -608,9 +645,6 @@ export function wrapDoc(
     *nodes(inRange: Span): Iterable<readonly [NodeKey, Point, NodeJSON]> {
       const { from, root, to } = assertValidSpan(doc, inRange);
       if (from === to) return;
-      const own = makeNodeKey(ctx.sessionPrefix, root, '');
-      const texts = makeNodeKey(`${ctx.sessionPrefix}-text`, root, '');
-      const { weave } = must(core.lines[root]);
       /** The elements around the next node, from the outside in. */
       const open: Array<{ tree: Tree; base: number; i: number }> = [];
       const enter = (tree: Tree, base: number) => {
@@ -629,17 +663,22 @@ export function wrapDoc(
         const pos = base + start;
         if (pos >= to) return;
         at.i += 1;
-        if (isText(node) && !node.text) continue;
-        const key = isText(node)
-          ? texts + must(weave.tokenAt(pos)).join(':')
-          : own + node.id;
-        const isPassed: unknown = yield [
-          key as NodeKey,
-          point(root, pos),
-          expose(node),
-        ];
+        const key = keyOf(root, node, pos);
+        if (!key) continue;
+        const isPassed: unknown = yield [key, point(root, pos), expose(node)];
         if (!isPassed && isContainer(node)) enter(contentOf(node), pos + 1);
       }
+    },
+    blocks(inRange: Span) {
+      const { from, root, to } = assertValidSpan(doc, inRange);
+      const out: PlacedNode[] = [];
+      if (from === to) return out;
+      eachChild(rootOf(doc, root), from, to, (node, pos, _index, end) => {
+        if (pos < to && end > from && (!isText(node) || node.text)) {
+          out.push(place(root, node, pos, end - pos));
+        }
+      });
+      return out;
     },
     path(at: Point) {
       try {
@@ -717,11 +756,11 @@ export function wrapDoc(
     resolve(at: Point) {
       const { pos, root, tree } = assertValidPoint(doc, at);
       return g3Resolve(tree, pos)
-        .filter((f) => Boolean(f.node))
-        .map((f) => ({
-          index: f.index,
-          key: makeNodeKey(ctx.sessionPrefix, root, must(f.node).id),
-          start: f.start,
+        .slice(1)
+        .map(({ index, node, start }) => ({
+          index,
+          key: keyOf(root, must(node), start),
+          start,
         }));
     },
     roots(): readonly string[] {

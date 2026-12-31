@@ -46,6 +46,15 @@ export type Slice = Readonly<{
   openStart: number;
   openEnd: number;
 }>;
+/** A node in a document: its key, which an empty text has none of, its place, and how many positions it takes up. */
+export interface PlacedNode {
+  readonly key: NodeKey;
+  readonly pos: number;
+  readonly size: number;
+  readonly node: NodeJSON;
+  /** The nodes in it. */
+  inside(): readonly PlacedNode[];
+}
 /** Immutable live document tree indexed for position, key, ID, anchor, and record queries. */
 export interface Doc {
   size(root?: string): number;
@@ -66,6 +75,8 @@ export interface Doc {
   node(key: NodeKey): Readonly<{ at: Point; value: NodeJSON }> | null;
   /** All nodes in a range, outer ones first. `next(true)` goes past the nodes inside the last one. */
   nodes(inRange: Span): Iterable<readonly [NodeKey, Point, NodeJSON]>;
+  /** The top blocks that a range touches. */
+  blocks(inRange: Span): readonly PlacedNode[];
   /** Where the top blocks of a root differ from another document: `from` to `to` there is `start` to `end` here. */
   splices(
     before: Doc,

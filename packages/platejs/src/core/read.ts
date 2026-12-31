@@ -1,6 +1,6 @@
 import {
   elementAt,
-  isTextblock,
+  isTextblock as readTextblock,
   textblockAt,
   widthOf,
 } from '../kernel/model/slice';
@@ -25,7 +25,19 @@ import {
   type Span,
 } from './types';
 
-export { isTextblock, textblockAt, widthOf };
+export { textblockAt, widthOf };
+
+const textblocks =
+  /*#__PURE__*/
+  new WeakMap<EditorState['schema'], Map<string, boolean>>();
+/** Whether elements of a type hold text. An inline element is none, though it may hold text. */
+export function isTextblock(state: EditorState, type: string): boolean {
+  let known = textblocks.get(state.schema);
+  if (!known) textblocks.set(state.schema, (known = new Map()));
+  let is = known.get(type);
+  if (is === undefined) known.set(type, (is = readTextblock(state, type)));
+  return is;
+}
 
 /** Creates a document position point with optional named root and boundary association. */
 export const point = (pos: number, root?: string, assoc: -1 | 1 = 1): Point =>

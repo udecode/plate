@@ -76,6 +76,8 @@ export interface MountOptions {
   readonly delegateEvents?: ReadonlySet<string> | undefined;
   /** Draws an element in place of the plugins, for a host framework. */
   readonly spec?: (node: NodeJSON, key: NodeKey) => DOMSpec | null;
+  /** Types of the elements that `portal` draws in, besides widgets. It is asked about every element when omitted. */
+  readonly drawn?: ReadonlySet<string> | undefined;
   readonly portal?: (
     slot: NodeView
   ) => { update(state: EditorState): void; destroy(): void } | null;

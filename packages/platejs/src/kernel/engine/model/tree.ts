@@ -12,7 +12,8 @@ export interface TextJSON {
   readonly [mark: string]: unknown;
 }
 export interface ElementJSON {
-  readonly id: string;
+  /** Missing where only the kernel knows the id, so read it with `elementId`. */
+  readonly id?: string;
   readonly type: string;
   readonly children?: readonly NodeJSON[];
   readonly [prop: string]: unknown;
@@ -22,6 +23,7 @@ const FANOUT = 32;
 const PROMOTE = 64;
 const LIGHT = 8;
 const CONTENT = Symbol.for('lazy.c');
+const ID = Symbol.for('lazy.id');
 /**
  * What was found out about a page. It is here because a WeakMap with an entry for each page stops everything for up to
  * 100 ms when it grows, and makes each garbage collection longer.
@@ -66,6 +68,12 @@ export const isText = (node: NodeJSON): node is TextJSON =>
   (node as TextJSON).text !== undefined;
 export const isContainer = (node: NodeJSON): node is ElementJSON =>
   'children' in node;
+/** The id of an element that came without one. Nobody outside sees it, so the element can go out as it is. */
+export const hiddenId = (node: object) => (node as { [ID]?: string })[ID];
+export const hideId = (node: object, id: string) =>
+  Object.defineProperty(node, ID, { value: id });
+export const elementId = (node: object): string =>
+  hiddenId(node) ?? ((node as ElementJSON).id as string);
 const typeBits = new Map<string, number>([['text', 1]]);
 export function typeBit(type: string): number {
   let bit = typeBits.get(type);
@@ -395,6 +403,8 @@ export function element(head: Props, content: Tree): ElementJSON {
   for (const key of Object.keys(head)) {
     node[key] = key === 'children' ? undefined : head[key];
   }
+  const id = hiddenId(head);
+  if (id) hideId(node, id);
   const wide = content.count > PROMOTE;
   if (wide) putChildren(node, () => toArray(content));
   else node.children = toArray(content);
@@ -406,51 +416,23 @@ export function element(head: Props, content: Tree): ElementJSON {
   if (heavy) Object.defineProperty(node, CONTENT, { value: content });
   return Object.freeze(node) as unknown as ElementJSON;
 }
-function sameTree(a: Tree, b: Tree): boolean {
-  if (a === b) return true;
-  if (a.size !== b.size || a.count !== b.count) return false;
-  if (a.height && b.height && a.items.length === b.items.length) {
-    const [left, right] = [a.items, b.items] as [Tree[], Tree[]];
-    const aligned = left.every(
-      ({ count }, i) => count === must(right[i]).count
-    );
-    if (aligned) return left.every((page, i) => sameTree(page, must(right[i])));
-  }
-  const [one, two] = [toArray(a), toArray(b)];
-  return one.every((node, i) => sameNode(node, must(two[i])));
-}
-function sameNode(a: NodeJSON, b: NodeJSON): boolean {
-  if (a === b) return true;
-  const [one, two] = [headOf(a), headOf(b)];
-  if (JSON.stringify(one) !== JSON.stringify(two)) return false;
-  if (!isContainer(a) || !isContainer(b)) {
-    return isContainer(a) === isContainer(b);
-  }
-  return sameTree(contentOf(a), contentOf(b));
-}
 export function headOf(node: Props): Props {
   const head: Record<string, unknown> = {};
   for (const key of Object.keys(node)) {
     if (key !== 'children') head[key] = node[key];
   }
+  const id = hiddenId(node);
+  if (id) head.id = id;
   return head;
 }
 export function deepFreeze<T>(value: T): T {
   if (typeof value !== 'object' || value === null) return value;
-  const inner = Array.isArray(value) ? value : Object.values(value);
-  for (const item of inner) if (typeof item === 'object') deepFreeze(item);
+  for (const item of Object.values(value)) deepFreeze(item);
   return Object.freeze(value);
 }
-const freezeProps = (node: Props): void => {
-  for (const key in node) {
-    if (key !== 'children' && typeof node[key] === 'object') {
-      deepFreeze(node[key]);
-    }
-  }
-};
 export function adopt(node: NodeJSON): NodeJSON {
   if (keptContent(node)) return node;
-  freezeProps(node);
+  for (const key in node) if (key !== 'children') deepFreeze(node[key]);
   if (isText(node)) return ownText(node);
   if (!isContainer(node)) return Object.freeze(node);
   const children = node.children as NodeJSON[];

@@ -18,7 +18,6 @@ import {
 export type Ranges = ReadonlyArray<readonly [Pos, Pos]>;
 const SMALL_LIST = 64;
 export interface Past {
-  was(start: Pos): ElementJSON | null;
   isKept(start: Pos): boolean;
   isRevived(start: Pos): boolean;
 }
@@ -96,7 +95,6 @@ export function neededEdits(
           corrections.push(
             ...check(node, start - 1, {
               schema,
-              previous: past.was(start - 1),
               isRevived: (at) => past.isRevived(at),
             })
           );

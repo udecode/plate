@@ -58,6 +58,7 @@ export class View implements MountedView {
   #intended: Span | null = null;
   #drawing = false;
   #pending = false;
+  readonly #stops: Array<() => void> = [];
   #writing = false;
   /** The host may draw every block another way. */
   #isStale = true;
@@ -109,7 +110,6 @@ export class View implements MountedView {
     this.transfers = new Transfers(this);
     mounted.set(host, this);
     const unsubscribe = session.subscribe((r) => this.#receive(r));
-    const { signal } = this;
     this.on('focus', () => {
       this.#blurred = false;
       // A long press selects a word before the page gets the focus.
@@ -132,12 +132,10 @@ export class View implements MountedView {
     });
     const views = pages.get(this.doc) ?? new Set();
     pages.set(this.doc, views.add(this));
-    this.doc.addEventListener('selectionchange', () => this.#follow(views), {
-      signal,
-    });
-    this.doc.addEventListener('keydown', (e) => this.#hear(e, views), {
-      signal,
-    });
+    this.listen(this.doc, 'selectionchange', () => this.#follow(views));
+    this.listen(this.doc, 'keydown', (e: KeyboardEvent) =>
+      this.#hear(e, views)
+    );
     const now = () => {
       this.viewport.found = undefined;
       // A resize frame can run between pointer movement and selectionchange.
@@ -149,12 +147,12 @@ export class View implements MountedView {
     const schedule = () => {
       frame ||= this.win.requestAnimationFrame(() => {
         frame = 0;
-        if (!signal.aborted) now();
+        if (!this.signal.aborted) now();
       });
     };
     // The browser sends one scroll event a frame, before it paints. Rows drawn now are in that paint.
     for (const target of [...trail(host), this.win]) {
-      target.addEventListener('scroll', now, { signal });
+      this.listen(target, 'scroll', now);
     }
     this.#resize = new this.win.ResizeObserver(() => {
       const { viewport } = this;
@@ -164,18 +162,18 @@ export class View implements MountedView {
       else this.#show();
     });
     this.viewport.start(this);
-    this.win.visualViewport?.addEventListener(
-      'resize',
-      () => {
+    const { visualViewport } = this.win;
+    if (visualViewport) {
+      this.listen(visualViewport, 'resize', () => {
         this.viewport.found = undefined;
         if (active(host) && this.range) this.#scroll(this.range.focus);
         schedule();
-      },
-      { signal }
-    );
+      });
+    }
     this.#close = () => {
       unsubscribe();
       this.#controller.abort();
+      for (const stop of this.#stops) stop();
       if (frame) this.win.cancelAnimationFrame?.(frame);
       this.#resize.disconnect();
       this.#listeners.clear();
@@ -260,12 +258,19 @@ export class View implements MountedView {
     name: K | 'compositioncancel',
     run: (event: HTMLElementEventMap[K]) => void
   ) {
-    this.host.addEventListener(
-      name as K,
-      (event) => {
-        if (this.#owns(event)) run(event);
-      },
-      { signal: this.signal }
+    this.listen(this.host, name, (event: HTMLElementEventMap[K]) => {
+      if (this.#owns(event)) run(event);
+    });
+  }
+  /** Listens until the view is destroyed. A page with many editors spends more on an abort signal than on the listener. */
+  listen<E extends Event>(
+    target: EventTarget,
+    name: string,
+    run: (event: E) => void
+  ) {
+    target.addEventListener(name, run as (event: Event) => void);
+    this.#stops.push(() =>
+      target.removeEventListener(name, run as (event: Event) => void)
     );
   }
   #owns(event: Event) {
@@ -685,8 +690,7 @@ export class View implements MountedView {
     return this.viewport.shown;
   }
   elementOf(key: NodeKey) {
-    const { rows, slots } = this.renderer;
-    return rows.get(key)?.host ?? slots.get(key)?.slot.host ?? null;
+    return this.renderer.elementOf(key);
   }
   adopt(into: HTMLElement, content: HTMLElement) {
     if (content.parentNode === into) return;

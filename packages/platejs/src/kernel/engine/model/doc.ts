@@ -15,10 +15,12 @@ import {
   eachChild,
   element,
   headOf,
+  elementId,
   isText,
   sizeOf,
   toArray,
   treeOf,
+  typeOf,
 } from './tree';
 
 export type { Frame };
@@ -42,12 +44,12 @@ export interface Close {
 }
 export type Piece = NodeJSON | Open | Close;
 export const CLOSE: Close = Object.freeze({ close: true });
+export const isShell = (piece: Piece): piece is Open | Close =>
+  typeOf(piece as NodeJSON) === undefined;
 export const isOpen = (piece: Piece): piece is Open =>
-  (piece as Open).open !== undefined && !(piece as ElementJSON).type;
+  isShell(piece) && 'open' in piece;
 export const isClose = (piece: Piece): piece is Close =>
-  (piece as Close).close && !(piece as ElementJSON).type;
-export const isShell = (piece: Piece): boolean =>
-  isOpen(piece) || isClose(piece);
+  isShell(piece) && 'close' in piece;
 export const isTextPiece = (piece: Piece): boolean => isText(piece as NodeJSON);
 /** A boundary has no children, so it is one place like an atom. */
 export const pieceSize = sizeOf as (piece: Piece) => number;
@@ -62,8 +64,8 @@ export function elementsIn(
   for (const piece of pieces) {
     if (isOpen(piece)) found.push([piece.open.id as string, at]);
     else if (!isClose(piece) && !isTextPiece(piece)) {
-      const { id, children } = piece as ElementJSON;
-      found.push([id, at]);
+      const { children } = piece as ElementJSON;
+      found.push([elementId(piece), at]);
       if (children) elementsIn(children, at + 1, found);
     }
     at += pieceSize(piece);
@@ -110,12 +112,20 @@ export function fromJSON(json: DocumentJSON): Doc {
     records: deepFreeze({ ...json.records }),
   });
 }
+/** A document for a room or a file, with every id written out. */
 export function toJSON({ roots, records }: Doc): DocumentJSON {
-  const { [MAIN]: main, ...rest } = roots;
-  const others = Object.entries(rest).map(([id, tree]) => [id, toArray(tree)]);
+  const write = (node: NodeJSON): NodeJSON => {
+    if (isText(node)) return node;
+    const head = headOf(node) as ElementJSON;
+    const { children } = node;
+    return children ? { ...head, children: children.map(write) } : head;
+  };
+  const { [MAIN]: main, ...rest } = Object.fromEntries(
+    Object.entries(roots).map(([id, tree]) => [id, toArray(tree).map(write)])
+  );
   return {
-    children: toArray(must(main)),
-    ...(others.length > 0 && { roots: Object.fromEntries(others) }),
+    children: must(main),
+    ...(Object.keys(rest).length > 0 && { roots: rest }),
     ...(Object.keys(records).length > 0 && { records }),
   };
 }
@@ -179,15 +189,14 @@ export function shared(a: readonly Frame[], b: readonly Frame[]): number {
 }
 function slicePiece(piece: Piece, from: number, to: number, out: Piece[]) {
   const size = pieceSize(piece);
+  if (to <= 0 || from >= size) return;
   if (from <= 0 && to >= size) out.push(piece);
   else if (isText(piece as NodeJSON)) {
     out.push(cutText(piece as TextJSON, Math.max(from, 0), to));
   } else {
     const node = piece as ElementJSON;
     if (from <= 0) out.push({ open: headOf(node) });
-    if (to > 1 && from < size - 1) {
-      sliceTree(contentOf(node), from - 1, to - 1, out);
-    }
+    sliceTree(contentOf(node), from - 1, to - 1, out);
     if (to >= size) out.push(CLOSE);
   }
 }
@@ -199,11 +208,9 @@ export function sliceTree(
   out: Piece[] = []
 ): Piece[] {
   if (from >= to) return out;
-  eachChild(tree, from, to, (node, start) => {
-    if (start < to && start + sizeOf(node) > from) {
-      slicePiece(node, from - start, to - start, out);
-    }
-  });
+  eachChild(tree, from, to, (node, start) =>
+    slicePiece(node, from - start, to - start, out)
+  );
   return out;
 }
 export function slicePieces(
@@ -214,11 +221,8 @@ export function slicePieces(
   const out: Piece[] = [];
   let start = 0;
   for (const piece of pieces) {
-    const size = pieceSize(piece);
-    if (start < to && start + size > from) {
-      slicePiece(piece, from - start, to - start, out);
-    }
-    start += size;
+    slicePiece(piece, from - start, to - start, out);
+    start += pieceSize(piece);
   }
   return out;
 }
@@ -251,45 +255,19 @@ export class Builder {
   settle?: ((items: readonly NodeJSON[]) => readonly NodeJSON[]) | undefined;
   readonly #stack: Array<{ head: Props; items: NodeJSON[] }> = [];
   #items: NodeJSON[] = [];
-  add(node: NodeJSON): void {
-    const last = this.#items.at(-1);
-    if (isText(node) && last && isText(last) && sameMarks(node, last)) {
-      this.#items[this.#items.length - 1] = joinText(last, node);
-    } else if (!isText(node) || node.text) this.#items.push(node);
-  }
+  /** With `separate`, a text does not join the one before it. */
   piece(piece: Piece, separate = false): void {
-    if (isOpen(piece)) this.#open(piece.open);
-    else if (isClose(piece)) this.#close();
-    else if (separate && isText(piece)) this.#items.push(piece);
-    else this.add(piece);
-  }
-  #open(head: Props): void {
-    this.#stack.push({ head, items: this.#items });
-    this.#items = [];
-  }
-  #close(): void {
-    const outer = this.#stack.pop();
-    if (!outer) unbalanced();
-    const content = treeOf(this.settle?.(this.#items) ?? this.#items);
-    const node = element(outer.head, content);
-    this.#items = outer.items;
-    this.add(node);
-  }
-  copy(tree: Tree, from: number, to: number): void {
-    if (from >= to) return;
-    eachChild(tree, from, to, (node, start) => {
-      const size = sizeOf(node);
-      if (start >= to || start + size <= from) return;
-      if (start >= from && start + size <= to) this.add(node);
-      else if (isText(node)) {
-        this.add(cutText(node, Math.max(from - start, 0), to - start));
-      } else {
-        if (start >= from) this.#open(headOf(node));
-        const content = contentOf(node);
-        this.copy(content, from - start - 1, to - start - 1);
-        if (start + size <= to) this.#close();
-      }
-    });
+    if (isOpen(piece)) {
+      this.#stack.push({ head: piece.open, items: this.#items });
+      this.#items = [];
+    } else if (isClose(piece)) {
+      const outer = this.#stack.pop();
+      if (!outer) unbalanced();
+      const content = treeOf(this.settle?.(this.#items) ?? this.#items);
+      this.#items = outer.items;
+      this.#items.push(element(outer.head, content));
+    } else if (separate || !isText(piece)) this.#items.push(piece);
+    else if (piece.text) addPieces(this.#items, [piece]);
   }
   done(): readonly NodeJSON[] {
     if (this.#stack.length) {

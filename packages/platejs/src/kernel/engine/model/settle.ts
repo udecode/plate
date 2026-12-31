@@ -56,6 +56,7 @@ import {
   type Tree,
   contentOf,
   eachChild,
+  elementId,
   isContainer,
   isText,
   sizeOf,
@@ -167,12 +168,12 @@ class Facts {
   /** Notes the shells of a hidden element that an operation made or put together, and of those in it. */
   noteInside(root: RootId, writer: string, at: number, node: NodeJSON): void {
     if (isText(node) || !recordAt(this.#floor.ops, [writer, at])) return;
-    this.note(root, [writer, at], node.id);
+    this.note(root, [writer, at], elementId(node));
     if (!isContainer(node)) return;
     eachChild(contentOf(node), 0, sizeOf(node) - 2, (child, start) =>
       this.noteInside(root, writer, at + 1 + start, child)
     );
-    this.note(root, [writer, at + sizeOf(node) - 1], node.id);
+    this.note(root, [writer, at + sizeOf(node) - 1], elementId(node));
   }
   forget([writer, at]: Token, size = 1): void {
     const list = this.facts.get(writer);
@@ -479,7 +480,13 @@ class Settling {
           const [born] = was
             ? writtenOf(floor, root, { ...was.value, refit: null })
             : [];
-          facts.note(root, token, frame.node.id, forced ? gone : NONE, born);
+          facts.note(
+            root,
+            token,
+            elementId(frame.node),
+            forced ? gone : NONE,
+            born
+          );
         }
       }
     };

@@ -611,7 +611,6 @@ function draftOn(base: Local, id: string) {
           const tree = rootOf(frame.doc, root);
           const ranges = must(dirty.get(root)).sort((a, b) => a[0] - b[0]);
           const fixes = neededEdits(schema, tree, ranges, {
-            was: () => null,
             isKept: () => false,
             isRevived: () => false,
           });

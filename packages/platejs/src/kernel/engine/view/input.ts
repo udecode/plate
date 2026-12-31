@@ -66,7 +66,7 @@ export class Input {
   readonly #view: View;
   constructor(view: View) {
     this.#view = view;
-    const { host, signal, win } = view;
+    const { host, win } = view;
     this.#observer = new win.MutationObserver((records) => this.#read(records));
     this.#watch();
     this.boundary();
@@ -184,7 +184,7 @@ export class Input {
       });
     }
     // The button can come up outside of the host.
-    win.addEventListener('pointerup', () => delete view.pressed, { signal });
+    view.listen(win, 'pointerup', () => delete view.pressed);
   }
   /** Chromium counts from the text before the composition, so its caret can miss the end. */
   #correct(data: string | null | undefined) {

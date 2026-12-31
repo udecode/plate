@@ -48,8 +48,11 @@ export function put(c: Cursor, node: Node) {
     if (host.moveBefore && node.isConnected && parent.isConnected) {
       host.moveBefore(node, c.next);
     } else {
-      const active = (parent.getRootNode() as Document)
-        .activeElement as HTMLElement | null;
+      // A node from nowhere holds no focus, and to find the active element the page reads its styles.
+      const active =
+        node.parentNode &&
+        ((parent.getRootNode() as Document)
+          .activeElement as HTMLElement | null);
       const isFocused = !!active && node.contains(active);
       if (isFocused && node.parentNode === parent) {
         // Here the nodes before the focused node move instead.
@@ -110,15 +113,18 @@ export function merged(own: DOMSpec['attrs'], more: DOMSpec['attrs']) {
     : (own ?? more);
 }
 const written = new WeakMap<HTMLElement, NonNullable<DOMSpec['attrs']>>();
+/** The element that `element` made last, while nothing wrote its attributes. */
+let made: HTMLElement | undefined;
 export function attributes(el: HTMLElement, attrs: DOMSpec['attrs'] = {}) {
-  const last = written.get(el);
-  const names = last ? Object.keys(last) : el.getAttributeNames();
-  const isNew = !last && !names.length;
-  for (const name of names) {
+  const isNew = el === made;
+  const last = isNew ? {} : written.get(el);
+  made = undefined;
+  for (const name of last ? Object.keys(last) : el.getAttributeNames()) {
     if (!Object.hasOwn(attrs, name)) el.removeAttribute(name);
   }
   written.set(el, attrs);
-  for (const [name, value] of Object.entries(attrs)) {
+  for (const name of Object.keys(attrs)) {
+    const value = attrs[name];
     if (
       !(
         typeof value === 'string' &&
@@ -154,5 +160,5 @@ export function element(
   tags.add(tag);
   return (prior as Element | undefined)?.localName === tag
     ? (prior as HTMLElement)
-    : doc.createElement(tag);
+    : (made = doc.createElement(tag));
 }

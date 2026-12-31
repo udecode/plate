@@ -108,6 +108,19 @@ export function listHeadingKeys(editor: Editor) {
 }
 ```
 
+#### `doc.blocks(range: Span)`
+
+Return the top-level blocks that `range` touches as `{ key, pos, size, node, inside }` records. `pos` and `size` are document positions. Call `inside()` on a record to get the nodes in it as records of the same shape:
+
+```typescript
+import { type Editor, span } from "platejs";
+
+export function blockSizes(editor: Editor) {
+  const blocks = editor.doc.blocks(span(0, editor.doc.size()));
+  return blocks.map(({ key, size }) => ({ key, size }));
+}
+```
+
 #### `doc.splices(before: Doc, root?: string)`
 
 Return `[from, to, start, end]` top-level block index ranges where `root` (or the primary root) differs from `before`:

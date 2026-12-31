@@ -121,7 +121,10 @@ const RTL = /[\u0590-\u08FF\u200F\uFB1D-\uFDFF\uFE70-\uFEFC]/;
 /** The direction of a text by its first letter. Without one it is that of the page. */
 function directionOf(node: NodeJSON): 'ltr' | 'rtl' | undefined {
   if (!isElementNode(node)) {
-    const letter = /[\p{L}\u061C\u200E\u200F]/u.exec(node.text)?.[0];
+    const { text } = node;
+    // Most text starts with a letter that takes no table of Unicode to know.
+    if (/^[^a-z\u0080-\uFFFF]*[a-z]/i.test(text)) return 'ltr';
+    const letter = /[\p{L}\u061C\u200E\u200F]/u.exec(text)?.[0];
     if (!letter) return undefined;
     return RTL.test(letter) ? 'rtl' : 'ltr';
   }
@@ -138,13 +141,11 @@ export function drawNode(reader: Reader, node: NodeJSON): DOMSpec {
     const state = stateOf(reader);
     const { inline, void: isVoid } = state.schema.nodes[node.type] ?? {};
     const own = getFacet(domElementSpecFacet).get(node.type);
-    const drawn = getFacet(injectFacet).reduce<DOMSpec>(
-      (spec, change) => change(node, spec),
-      own?.renderer(node) ?? {
-        tag: inline ? 'span' : node.type === PARAGRAPH ? 'p' : 'div',
-        children: isVoid ? [] : [0],
-      }
-    );
+    let drawn: DOMSpec = own?.renderer(node) ?? {
+      tag: inline ? 'span' : node.type === PARAGRAPH ? 'p' : 'div',
+      children: isVoid ? [] : [0],
+    };
+    for (const change of getFacet(injectFacet)) drawn = change(node, drawn);
     const dir = isTextblock(state, node.type) && directionOf(node);
     return dir ? { ...drawn, attrs: { dir, ...drawn.attrs } } : drawn;
   }

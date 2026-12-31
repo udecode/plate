@@ -68,6 +68,7 @@ import {
   adopt,
   childBy,
   eachChild,
+  elementId,
   isContainer,
   isText,
   sizeOf,
@@ -721,7 +722,7 @@ export class Author {
       const block = frameAt(tree, pos);
       if (!this.#schema.isTextblock(block.node)) continue;
       for (const frame of resolve(tree, pos)) {
-        const made = frame.node !== null && isGenerated(frame.node.id);
+        const made = frame.node !== null && isGenerated(elementId(frame.node));
         if (!made && frame.start !== block.start) continue;
         for (const at of [frame.start - 1, endOf(frame) - 1]) {
           const { value } = must(weave.spans.at(at));

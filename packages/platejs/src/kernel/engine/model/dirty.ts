@@ -1,7 +1,7 @@
 import type { NodeKey } from '../../model/types';
 import { makeNodeKey } from './bridge';
 import { canonicalStringify } from './canonical';
-import type { Doc } from './doc';
+import { type Doc, same } from './doc';
 import { must } from './loom-helpers';
 import {
   type Branch,
@@ -12,6 +12,7 @@ import {
   type Tree,
   contentOf,
   headOf,
+  elementId,
   isContainer,
   isText,
   work,
@@ -85,8 +86,10 @@ export function splices(before: Tree, after: Tree) {
       ] as const;
     });
 }
-const isSameHead = (a: NodeJSON, b: NodeJSON): boolean =>
-  canonicalStringify(headOf(a)) === canonicalStringify(headOf(b));
+const isSameHead = (a: NodeJSON, b: NodeJSON): boolean => {
+  const [one, two] = [headOf(a), headOf(b)];
+  return same(one, two) || canonicalStringify(one) === canonicalStringify(two);
+};
 
 const content = (from?: ElementJSON) =>
   from && isContainer(from) ? contentOf(from) : EMPTY;
@@ -100,7 +103,7 @@ export function differs(
   if (old === now) return false;
   const [left, right] = apart(old, now);
   const known = new Map(
-    left.flatMap(([node]) => (isText(node) ? [] : [[node.id, node]]))
+    left.flatMap(([node]) => (isText(node) ? [] : [[elementId(node), node]]))
   );
   let isOther = left.length !== right.length;
   for (const [i, [node, index]] of right.entries()) {
@@ -111,7 +114,7 @@ export function differs(
       isOther ||= !was || !isText(was) || !isSameHead(was, node);
       continue;
     }
-    const own = known.get(node.id);
+    const own = known.get(elementId(node));
     if (own !== was) isOther = true;
     if (own === node) continue;
     const isInside = differs(content(own), content(node), add, keep);
@@ -134,8 +137,8 @@ export function dirtyKeys(
   const keys: NodeKey[] = [];
   for (const [root, tree] of Object.entries(after.roots)) {
     const old = Object.hasOwn(before.roots, root) ? before.roots[root] : EMPTY;
-    differs(old ?? EMPTY, tree, ({ id }) =>
-      keys.push(makeNodeKey(prefix, root, id))
+    differs(old ?? EMPTY, tree, (node) =>
+      keys.push(makeNodeKey(prefix, root, elementId(node)))
     );
   }
   return Object.freeze(keys);

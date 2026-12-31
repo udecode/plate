@@ -3,7 +3,7 @@ import type { Doc, NodeKey, Point, Span } from '../../model';
 import type { Coverage, RowCounts } from '../../view/types';
 import { point, required, span } from './edit';
 import type { View } from './index';
-import { blocks, type Row } from './rows';
+import type { Row } from './rows';
 
 export function trail(el: Element | null, stop?: Element | null) {
   const out: HTMLElement[] = [];
@@ -63,7 +63,11 @@ export class Viewport {
   }
   keyAt(doc: Doc, index: number) {
     const at = doc.point([index], 0, this.root);
-    return at && blocks(doc, at).next().value?.[0];
+    return (
+      at &&
+      doc.blocks(span(at, point(this.boundary(doc, index + 1), this.root)))[0]
+        ?.key
+    );
   }
   /** The ranges to draw. */
   visible(

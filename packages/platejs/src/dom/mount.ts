@@ -38,6 +38,10 @@ export const UNDO: Readonly<Record<string, 'undo' | 'redo'>> = {
   historyRedo: 'redo',
 };
 
+const NONE: ReadonlySet<string> =
+  /*#__PURE__*/
+  new Set();
+
 /** Shows an editor in an element and takes its input. */
 export function mountEditor(
   host: HTMLElement,
@@ -49,19 +53,23 @@ export function mountEditor(
   let options = initial;
   const { root, rootKind, scope = { editor }, virtual } = initial;
   const doc = host.ownerDocument;
-  const isApple = usesAppleDOMHotkeys(doc.defaultView ?? undefined);
   const readOnly = () => !!options.readOnly || editor.readOnly;
   const foreign = createForeignSurfaces(doc);
-  const owners = new WeakMap<Node, NodeKey>();
+  const overridden = new Set<NodeKey>();
   const closest: Mounted['closest'] = (target) => {
     let el = target as HTMLElement | null;
     for (; el && el !== host; el = el.parentElement) {
-      const key = owners.get(el);
-      if (key) return [key, el];
+      const key = el.getAttribute?.('data-editor-node-key') as NodeKey;
+      // Another editor in this one, or a component, can have elements with keys of its own.
+      if (key && view.elementOf(key) === el) return [key, el];
+      for (const candidate of overridden) {
+        const node = view.elementOf(candidate);
+        if (!node) overridden.delete(candidate);
+        else if (node === el) return [candidate, el];
+      }
     }
     return null;
   };
-  const life = new AbortController();
   /** Shows the caret after an edit that the browser did not make, since it only scrolls to its own. */
   const follow = () =>
     queueMicrotask(() => {
@@ -87,6 +95,7 @@ export function mountEditor(
   };
   const press = (event: KeyboardEvent) => {
     const { getFacet, keys } = editor.plugins;
+    const isApple = usesAppleDOMHotkeys(doc.defaultView ?? undefined);
     const combos = combosOf(event, isApple);
     const context = { editor, scope, event, combos, readOnly: readOnly() };
     return (
@@ -105,10 +114,13 @@ export function mountEditor(
       event.preventDefault();
       follow();
     };
-    host.addEventListener(name, listen, life);
+    host.addEventListener(name, listen);
+    return () => host.removeEventListener(name, listen);
   };
-  own('keydown', press);
-  own<InputEvent>('beforeinput', ({ inputType }) => replay(inputType));
+  const owned = [
+    own('keydown', press),
+    own<InputEvent>('beforeinput', ({ inputType }) => replay(inputType)),
+  ];
 
   let plugged: ReadonlyArray<(() => void) | void> = [];
   const plug = () => {
@@ -151,8 +163,8 @@ export function mountEditor(
         ...drawn,
         attrs: {
           'data-editor-node': 'element',
-          'data-editor-node-key': key,
           ...drawn.attrs,
+          'data-editor-node-key': key,
         },
       };
     },
@@ -165,10 +177,10 @@ export function mountEditor(
     transfer: transferOf(editor, readOnly),
     ...(review && { review: () => review(editor) }),
     ...(virtual && { viewport: virtual }),
-    portal(slot) {
-      if (typeof slot.key === 'string') owners.set(slot.host, slot.key);
-      return options.portal?.(slot) ?? null;
+    get drawn() {
+      return options.portal ? options.drawn : NONE;
     },
+    portal: (slot) => options.portal?.(slot) ?? null,
     *decorations(state, visible) {
       const { placeholder } = options;
       if (placeholder && state.doc.size(root) === 2) {
@@ -178,13 +190,23 @@ export function mountEditor(
         }
       }
       for (const { decorate } of facet(editor, decorationFacet)) {
-        yield* decorate({
+        for (const item of decorate({
           editor,
           scope,
           state,
           visible,
           readOnly: readOnly(),
-        });
+        })) {
+          if (
+            item.kind === 'node' &&
+            Object.keys(item.attrs).some(
+              (name) => name.toLowerCase() === 'data-editor-node-key'
+            )
+          ) {
+            overridden.add(item.node);
+          }
+          yield item;
+        }
       }
     },
     beforeInput(intent, tx) {
@@ -232,7 +254,7 @@ export function mountEditor(
       setMountedDelegatedEvents(self);
       all.delete(self);
       unplug();
-      life.abort();
+      for (const release of owned) release();
       stop();
       view.destroy();
     },

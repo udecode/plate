@@ -7,7 +7,6 @@ import type {
   Point,
   Span,
 } from '../../model';
-import { widthOf } from '../../model/slice';
 import type { ContentSlice, Decoration, ViewHooks } from '../../view/types';
 import {
   advance,
@@ -34,7 +33,6 @@ import {
   type Place,
   type Row,
   blockAt,
-  blocks,
   firstNot,
 } from './rows';
 import type { Viewport } from './viewport';
@@ -187,6 +185,10 @@ export class Renderer {
     const row = this.rows.get(key);
     if (row && row.value === doc.node(key)?.value) this.changed(row.host);
   }
+  /** The element of a block, or of an element in a line. */
+  elementOf(key: NodeKey) {
+    return this.rows.get(key)?.host ?? this.slots.get(key)?.slot.host ?? null;
+  }
   /** What decorations do to each row in the drawn ranges. A row whose block and look are the same stays as it is. */
   #read(
     state: EditorState,
@@ -208,16 +210,20 @@ export class Renderer {
       const one: Touch = [a, b, keyOf(what)];
       touched.push(one);
       for (const { anchor, focus } of spans) {
-        const lo = Math.max(a, anchor.pos);
-        const hi = Math.min(b, focus.pos);
+        let lo = Math.max(a, anchor.pos);
+        let hi = Math.min(b, focus.pos);
         if (lo > hi || (lo === hi && a !== b)) continue;
-        const index = blockAt(doc, point(lo, root));
-        const from = index !== undefined && doc.point([index], 0, root);
-        if (!from) continue;
-        for (const [key, { pos: start }, value] of blocks(doc, from)) {
-          if (a === b ? start > hi : start >= hi) break;
+        if (a === b) {
+          const index = blockAt(doc, point(lo, root));
+          if (index === undefined) continue;
+          lo = this.viewport.boundary(doc, index);
+          hi = this.viewport.boundary(doc, index + 1);
+        }
+        for (const { key, pos, size } of doc.blocks(
+          span(point(lo, root), point(hi, root))
+        )) {
           const look = looks.get(key) ?? { text: '', parts: [] };
-          look.text += lookOf(one, start, start + widthOf(state, value));
+          look.text += lookOf(one, pos, pos + size);
           if (part) look.parts.push(part);
           looks.set(key, look);
         }
@@ -315,13 +321,12 @@ export class Renderer {
     /** What shows the blocks from one place up to another: rows that stay, and ranges to draw. */
     const show = (from: number, to: number) => {
       const parts: Part[] = [];
-      for (const [key, at, value] of blocks(doc, point(from, root))) {
-        if (at.pos >= to) break;
+      const range = span(point(from, root), point(to, root));
+      for (const { key, node, pos, size } of doc.blocks(range)) {
         const row = this.rows.get(key);
         if (
           row &&
-          (row === island ||
-            (row.value === value && !row.up && !again.has(row)))
+          (row === island || (row.value === node && !row.up && !again.has(row)))
         ) {
           parts.push(row);
           continue;
@@ -329,7 +334,7 @@ export class Renderer {
         const last = parts.at(-1);
         const start = last && !isRow(last) && parts.pop() && last.anchor;
         parts.push(
-          span(start || at, point(at.pos + widthOf(state, value), root, -1))
+          span(start || point(pos, root), point(pos + size, root, -1))
         );
       }
       return parts;
@@ -372,6 +377,9 @@ export class Renderer {
     };
     const retire = (row: Row) => {
       release(row.slots);
+      if (!pass.old.has(row.key)) {
+        pass.old.set(row.key, { slot: row, portal: null });
+      }
       this.rows.delete(row.key);
       this.rows.delete(row.host);
       for (const { leaves } of row.lines) {
@@ -430,6 +438,7 @@ export class Renderer {
     for (const row of pass.kept) retire(row);
     for (const [id, item] of pass.old) {
       this.slots.delete(id);
+      this.portals.delete(item.slot.host);
       item.portal?.destroy();
     }
     for (const [id, item] of pass.next) this.slots.set(id, item);

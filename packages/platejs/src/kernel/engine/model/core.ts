@@ -34,6 +34,7 @@ import {
   childBy,
   contentOf,
   eachChild,
+  elementId,
   isContainer,
   isText,
 } from './tree';
@@ -159,7 +160,7 @@ function indexOf(doc: Doc, weaves: Base['weaves']) {
         eachChild(content, 0, content.size, (node, start) => {
           if (isText(node)) return;
           const token = must(must(weaves[root]).tokenAt(base + start));
-          must(ids).set(node.id, { root, token });
+          must(ids).set(elementId(node), { root, token });
           if (isContainer(node)) visit(contentOf(node), base + start + 1);
         });
       visit(rootOf(doc, root), 0);
@@ -457,15 +458,15 @@ function lineIn(pieces: readonly Piece[], offset: number): string {
     if (isClose(piece)) return piece.line ?? '';
     const node = piece as ElementJSON;
     return rest === 0 || rest === size - 1
-      ? node.id
+      ? elementId(node)
       : lineInTree(contentOf(node), rest - 1);
   }
   throw new RangeError('There is no such token');
 }
 function lineInTree(tree: Tree, pos: number): string {
   const { node, content, index } = frameAt(tree, pos);
-  if (index === content.count) return must(node).id;
-  return (childBy(content, index).node as ElementJSON).id;
+  if (index === content.count) return elementId(must(node));
+  return elementId(childBy(content, index).node);
 }
 const factAt = ({ base }: Past, [writer, at]: Token): Fact | undefined =>
   base.facts.get(writer)?.get(at);

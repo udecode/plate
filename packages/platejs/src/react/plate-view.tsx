@@ -195,7 +195,7 @@ const Portal =
 /** Props configuring the mounted contenteditable `<PlateView>` editor surface. */
 export interface PlateViewProps
   extends
-    Omit<MountOptions, 'spec' | 'portal' | 'scope'>,
+    Omit<MountOptions, 'drawn' | 'spec' | 'portal' | 'scope'>,
     Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'placeholder'> {
   /** Puts the caret into the editor when it comes on the page. */
   readonly autoFocus?: boolean;
@@ -353,6 +353,17 @@ function Editable({
   const isReadOnly = Boolean(readOnly || editorReadOnly);
   const components = compiledPlugins.getFacet(componentFacet);
   const wrappers = compiledPlugins.getFacet(nodeWrapperFacet);
+  // Only a wrapper that names no types can want any element.
+  const drawnTypes = useMemo(
+    () =>
+      wrappers.every(({ targets }) => targets)
+        ? new Set([
+            ...components.keys(),
+            ...wrappers.flatMap(({ targets = [] }) => targets),
+          ])
+        : undefined,
+    [components, wrappers]
+  );
   // React leaves the content alone as long as it gets the same object.
   const [html] = useState(() => ({ __html: markupOf(editor, root) }));
   const options = useMemo<MountOptions>(
@@ -363,6 +374,7 @@ function Editable({
       placeholder,
       scope,
       delegateEvents: DELEGATED_DRAG_EVENTS,
+      drawn: drawnTypes,
       spec(node, key): DOMSpec | null {
         if (!isElementNode(node)) return null;
         const hasComp = components.has(node.type);
@@ -417,6 +429,7 @@ function Editable({
       slots,
       components,
       wrappers,
+      drawnTypes,
       root,
       rootKind,
       readOnly,

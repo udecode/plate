@@ -8,7 +8,13 @@ import type {
 } from '../../model/types';
 import type { Indexed } from './anchor';
 import { Author, authoring } from './author';
-import { META_RECORD_KEY, piecesToSlice, stepRecord, writeOn } from './bridge';
+import {
+  META_RECORD_KEY,
+  keepBlocks,
+  piecesToSlice,
+  stepRecord,
+  writeOn,
+} from './bridge';
 import { KernelRefusalError, canonicalStringify } from './canonical';
 import { changeFor } from './change';
 import { type Core, coreOf, recordOf } from './core';
@@ -21,11 +27,13 @@ import {
   isClose,
   isOpen,
   slicePieces,
+  toJSON,
 } from './doc';
 import { applyOp, metaPatch, withRoom } from './fold';
 import { indexed } from './lineage';
 import { must } from './loom-helpers';
 import { type Op, idOf, ownOp, partsOf } from './op';
+import { retained, resume } from './retained';
 import {
   getInternalSession,
   type LocalChange,
@@ -56,6 +64,8 @@ export interface Shared extends Indexed {
   replay: typeof replay;
   /** The same session from its first document and its log. */
   restore(seed: DocumentJSON, ops: readonly Op[]): Shared;
+  retained: typeof retained;
+  resume: typeof resume;
   traceOf: typeof traceOf;
   carried: typeof carried;
 }
@@ -73,6 +83,8 @@ export function shared(core: Core): Shared {
       }
       return shared(from);
     },
+    retained,
+    resume,
     traceOf,
     carried,
     begin(id, seen, suggest) {
@@ -302,7 +314,10 @@ export function promote(session: DocumentSession) {
   const rec = getInternalSession(session);
   const local = rec.engine;
   if ('core' in local) return rec;
-  let core = coreOf(local.schema, local.seed);
+  // The other copies of the room need every id. Views keep the nodes that they hold.
+  const seed = fromJSON(toJSON(local.seed));
+  keepBlocks(local.seed, seed);
+  let core = coreOf(local.schema, seed);
   const names = new Map<string, readonly string[]>();
   for (const change of rec.changes) {
     const { id, origin, effects } = change;

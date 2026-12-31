@@ -1,4 +1,5 @@
 import { META_RECORD_KEY } from './bridge';
+import { isCurrent } from './column-plan';
 import {
   type Core,
   type Fact,
@@ -878,18 +879,14 @@ export class Fold implements Run {
     const ids = this.moves.get(order)?.filter((id) => id !== op.id);
     if (ids) this.moves.set(order, ids);
   }
-  /** Lets a rule of the schema compare a plan with the document as it is now. */
+  /** Compares a plan for a table with the document as it is now. */
   #guard({ root, element, plan }: Extract<Act, { do: 'guard' }>): void {
     const loom = this.loom(root);
     loom.advance();
     const home = homeOf(this, element);
-    const { corrections } = this.schema;
     const nodes = home ? loom.elementsAt(home.token) : [];
-    const node = nodes.findLast(({ type }) =>
-      corrections.some((rule) => rule.type === type)
-    );
-    const rule = corrections.find(({ type }) => type === node?.type);
-    if (!node || !rule?.isCurrent?.(node, plan)) {
+    const node = nodes.findLast(({ type }) => this.schema.isGoverned(type));
+    if (!node || !isCurrent(node, plan)) {
       throw new RefusedError('stale-plan', `"${element}" has changed`);
     }
   }

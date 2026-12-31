@@ -81,7 +81,7 @@ import {
   type NodeJSON,
   type Props,
   type Tree,
-  childBy,
+  elementId,
   typeOf,
 } from './tree';
 import { joinedAt, strays } from './untyped';
@@ -112,7 +112,6 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
   unpaired = false;
   checking = false;
   readonly first: Weave;
-  readonly #firstTree: Tree;
   readonly near = 1000;
   readonly run: Run;
   readonly root: RootId;
@@ -131,7 +130,6 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
     this.made = made;
 
     this.first = weave;
-    this.#firstTree = tree;
     this.before = weave;
     this.weave = this.#ahead(weave);
   }
@@ -717,7 +715,9 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
     const { node, content } = frameAt(this.tree, pos);
     if (content.size || !this.schema.isTextblock(node)) return false;
     const path = resolve(this.tree, pos).slice(0, -1);
-    return path.some(({ node: outer }) => outer && isGenerated(outer.id));
+    return path.some(
+      ({ node: outer }) => outer && isGenerated(elementId(outer))
+    );
   }
   #attrEdits(span: Span, start: Pos): Edit[] {
     const { writer, at, size } = span;
@@ -869,14 +869,6 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
     const frame = must(path.at(-1));
     const { node } = frame;
     if (!this.schema.isTextblock(node) || this.isOwed(frame)) return false;
-    if (
-      this.schema.corrections.some(
-        ({ type, ignoresText }) =>
-          !ignoresText && path.some((f) => f.node?.type === type)
-      )
-    ) {
-      return false;
-    }
     // Where blocks and text mix, a lone shell can stand in a text block too.
     if (old && frameAt(this.tree, old.to).start !== frame.start) return false;
     if (debts.size && this.#isEmptied(frame)) return false;
@@ -947,13 +939,6 @@ export class Loom implements LoomMoveHost, LoomRepairHost {
   }
   isRevived(start: Pos): boolean {
     return this.claimsOf(must(this.before.spans.at(start)).value).length > 0;
-  }
-  was(start: Pos): ElementJSON | null {
-    const token = must(this.before.tokenAt(start));
-    const was = this.first.positionOf(token);
-    if (!was?.shown) return null;
-    const frame = frameAt(this.#firstTree, was.pos);
-    return childBy(frame.content, frame.index).node as ElementJSON;
   }
   elementsAt(token: Token): readonly ElementJSON[] {
     const found = this.before.positionOf(token);

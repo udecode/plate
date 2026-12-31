@@ -10,6 +10,7 @@ import {
   type Tree,
   contentOf,
   eachChild,
+  elementId,
   isContainer,
   isText,
   sizeOf,
@@ -26,7 +27,6 @@ export interface NodeSpec {
 }
 export interface RuleContext {
   readonly schema: Schema;
-  readonly previous: ElementJSON | null;
   isRevived(this: void, start: Pos): boolean;
 }
 export interface Correction {
@@ -37,9 +37,6 @@ export interface Correction {
     start: Pos,
     context: RuleContext
   ) => readonly Edit[];
-  readonly ignoresText?: true;
-  /** Whether a plan made earlier still fits the element. */
-  readonly isCurrent?: (node: ElementJSON, plan: unknown) => boolean;
 }
 export type NameFiller = (type: string, pos: Pos) => string;
 export const UNNAMED = '';
@@ -125,18 +122,14 @@ export class Schema {
   /** Shortest list of generated types that completes `match`. */
   fill(match: ContentMatch): readonly string[] | null {
     const seen = new Set([match]);
-    let level: Array<[ContentMatch, readonly string[]]> = [[match, []]];
-    while (level.length) {
-      const next: typeof level = [];
-      for (const [state, path] of level) {
-        if (state.validEnd) return path;
-        for (const [type, to] of state.next) {
-          if (seen.has(to) || !this.#minimum.has(type)) continue;
-          seen.add(to);
-          next.push([to, [...path, type]]);
-        }
+    const queue: Array<[ContentMatch, readonly string[]]> = [[match, []]];
+    for (const [state, path] of queue) {
+      if (state.validEnd) return path;
+      for (const [type, to] of state.next) {
+        if (seen.has(to) || !this.#minimum.has(type)) continue;
+        seen.add(to);
+        queue.push([to, [...path, type]]);
       }
-      level = next;
     }
     return null;
   }
@@ -144,7 +137,7 @@ export class Schema {
   isSpare(node: NodeJSON): boolean {
     return (
       !isText(node) &&
-      isGenerated(node.id) &&
+      isGenerated(elementId(node)) &&
       isHollow(node) &&
       !this.corrections.some(({ fills }) => fills === node.type)
     );
@@ -171,21 +164,17 @@ export class Schema {
   }
   /** Wrappers, outermost first, that let `type` stand where `match` is. */
   wrapping(match: ContentMatch, type: string): readonly string[] | null {
-    let level: Array<[ContentMatch, readonly string[]]> = [[match, []]];
     const seen = new Set<string>();
-    while (level.length) {
-      const next: typeof level = [];
-      for (const [state, path] of level) {
-        if (path.length && state.next.get(type)) return path;
-        for (const [name, after] of state.next) {
-          const inner = this.types.get(name);
-          if (!inner || inner.spec.authored || seen.has(name)) continue;
-          if (path.length && !after.validEnd) continue;
-          seen.add(name);
-          next.push([inner.match, [...path, name]]);
-        }
+    const queue: Array<[ContentMatch, readonly string[]]> = [[match, []]];
+    for (const [state, path] of queue) {
+      if (path.length && state.next.get(type)) return path;
+      for (const [name, after] of state.next) {
+        const inner = this.types.get(name);
+        if (!inner || inner.spec.authored || seen.has(name)) continue;
+        if (path.length && !after.validEnd) continue;
+        seen.add(name);
+        queue.push([inner.match, [...path, name]]);
       }
-      level = next;
     }
     return null;
   }
@@ -249,7 +238,6 @@ export function checkContent(schema: Schema, doc: Doc) {
           rule.type === node.type &&
           rule.check(node, 0, {
             schema,
-            previous: node,
             isRevived: () => false,
           }).length
         ) {

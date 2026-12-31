@@ -15,6 +15,7 @@ import {
   childBy,
   contentOf,
   eachChild,
+  elementId,
 } from './tree';
 
 type TableReader = Pick<Doc, 'node' | 'byId'>;
@@ -58,7 +59,13 @@ export function plainGrid(doc: TableReader, table: NodeKey, roles: Roles) {
     cell(row: number, column: number) {
       const cell = rows[row]?.children?.[column] as ElementJSON | undefined;
       return cell
-        ? { key: found.keyOf(cell.id), column, row, colSpan: 1, rowSpan: 1 }
+        ? {
+            key: found.keyOf(elementId(cell)),
+            column,
+            row,
+            colSpan: 1,
+            rowSpan: 1,
+          }
         : null;
     },
   };
@@ -131,7 +138,7 @@ export function locate(
     if (row.node.type !== roles.row) return null;
     for (const cell of row.cells) {
       if (!roles.cells.includes(cell.node.type)) return null;
-      keys.set(found.keyOf(cell.node.id), cell);
+      keys.set(found.keyOf(elementId(cell.node)), cell);
     }
   }
   let fingerprint: string | undefined;
@@ -142,9 +149,9 @@ export function locate(
     get topology() {
       fingerprint ??= canonicalStringify(
         grid.rows.map(({ node, cells }) => [
-          node.id,
+          elementId(node),
           cells.map((c) => [
-            c.node.id,
+            elementId(c.node),
             c.node.type,
             c.column,
             c.width,

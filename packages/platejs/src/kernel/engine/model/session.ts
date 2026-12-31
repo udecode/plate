@@ -583,7 +583,7 @@ export class Session implements DocumentSession {
     let seq = 0;
     this.engine = local(
       g3,
-      toG3Document(initial, g3, () => `seed/${(seq += 1)}`)
+      toG3Document(initial, g3, () => `seed/${(seq += 1)}`, true)
     );
     assertValidSelection(this.engine.doc, selection);
     this.program = this.#configureFields(compiled);

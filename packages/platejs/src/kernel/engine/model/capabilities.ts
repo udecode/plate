@@ -36,7 +36,6 @@ import {
 } from './local-history';
 import { must } from './loom-helpers';
 import { idOf, partsOf } from './op';
-import { retained, resume } from './retained';
 import {
   type LocalChange,
   type Ranged,
@@ -181,7 +180,7 @@ export function attachHistory(
       for (const [name, steps] of Object.entries(data.traces ?? {})) {
         traces.set(name, steps);
       }
-    } else if ('core' in rec.engine) resume(session, data);
+    } else if ('core' in rec.engine) rec.engine.resume(session, data);
     else restoreLocal(rec, rec.engine, items, data);
     [undo, redo] = [kept(data.undo), kept(data.redo)];
     if (isShared) forget();
@@ -508,7 +507,7 @@ export function attachHistory(
     save: () =>
       canonicalStringify({
         ...('core' in rec.engine
-          ? retained(session)
+          ? rec.engine.retained(session)
           : saveLocal(rec, rec.engine)),
         redo: saved(redo),
         undo: saved(undo),

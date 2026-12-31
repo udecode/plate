@@ -9,10 +9,11 @@ import type {
   Transaction,
 } from '../../model/types';
 import { refuse } from './canonical';
+import { columnCells, columnPlan } from './column-plan';
 import { type Columns, locate, plainGrid } from './grid';
-import { type Cell, type Row, columnPlan, columnCells } from './rectangular';
+import type { Cell, Row } from './rectangular';
 import { batch } from './session';
-import { sizeOf } from './tree';
+import { elementId, sizeOf } from './tree';
 
 export type Roles = Readonly<{
   row: string;
@@ -108,7 +109,7 @@ export function readGrid(
         const c = grid.slots[row]?.[column];
         return c
           ? {
-              key: keyOf(c.node.id),
+              key: keyOf(elementId(c.node)),
               column: c.column,
               row: c.row,
               colSpan: c.width,
@@ -189,7 +190,7 @@ export function readGrid(
         if (!now) tx.refuse('stale-plan');
         const current = change(tx, now);
         for (const cell of selected) {
-          const actual = now.keys.get(now.keyOf(cell.node.id));
+          const actual = now.keys.get(now.keyOf(elementId(cell.node)));
           if (!actual) tx.refuse('stale-plan');
           current.remove(actual);
         }
@@ -315,7 +316,7 @@ export function readGrid(
         );
         edits.finish(
           guarded && named
-            ? { element: named.node.id, plan: columnPlan(cells, at) }
+            ? { element: elementId(named.node), plan: columnPlan(cells, at) }
             : undefined
         );
       }, only);

@@ -49,7 +49,7 @@ function parse(
       parts.push(repeated());
     }
     if (!parts.length) fail('Empty branch');
-    return parts.length === 1 ? must(parts[0]) : { kind: 'sequence', parts };
+    return { kind: 'sequence', parts };
   };
   const repeated = (): Expr => {
     let part = single();

@@ -95,6 +95,8 @@ export interface ViewHooks {
   review?(): Readonly<{ ledger: Ledger; lens: Lens; into?: string }>;
   /** Depends on the node alone. Anything else that changes how it looks is a decoration, or needs `invalidate`. */
   spec(node: NodeJSON, key: NodeKey): DOMSpec;
+  /** Types of the elements that `portal` hears of, besides widgets. All of them when omitted. */
+  readonly drawn?: ReadonlySet<string> | undefined;
   /** `update` runs when the row of the slot is drawn again. */
   portal(
     slot: NodeView

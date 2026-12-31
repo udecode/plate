@@ -23,6 +23,7 @@ import {
   childBy,
   contentOf,
   element,
+  elementId,
   isText,
   sizeOf,
   splice,
@@ -43,9 +44,9 @@ export interface Edit {
   readonly taken?: readonly Taken[];
 }
 export function withAttrs<T extends Props>(props: T, attrs: Attrs): T {
-  const { id, type, text, ...rest } = props;
+  const { id: _, type, text, ...rest } = props;
   const next: Record<string, unknown> =
-    text === undefined ? { id, type } : { text };
+    text === undefined ? { id: elementId(props), type } : { text };
   for (const name of Object.keys({ ...rest, ...attrs }).sort()) {
     const value = name in attrs ? attrs[name] : rest[name];
     if (value === null || value === undefined) delete next[name];
@@ -128,12 +129,10 @@ function partOf(tree: Tree, cluster: Cluster): Part {
   );
   const depth = Math.min(cluster.level, shared(must(first), must(last))) - 1;
   if (depth < 0) unbalanced();
-  const { content, start, index, childStart } = must(must(first)[depth]);
-  let [from, low] = [index, childStart];
-  let [to, high] = [
-    must(must(last)[depth]).index,
-    must(must(last)[depth]).childStart,
-  ];
+  const outer = must(must(first)[depth]);
+  const { content, start } = outer;
+  let { index: from, childStart: low } = outer;
+  let { index: to, childStart: high } = must(must(last)[depth]);
   if (from > 0 && content.types & 1 && low === cluster.from) {
     const { node, start: at } = childBy(content, from - 1);
     const next = from < content.count && childBy(content, from).node;
@@ -202,18 +201,20 @@ function rebuilt(
   const { content, start } = innermost(path);
   const builder = new Builder();
   builder.settle = settle?.content;
+  const cut = (from: Pos, to: Pos) =>
+    sliceTree(content, from - start, to - start);
+  const add = (pieces: readonly Piece[]) => {
+    for (const piece of pieces) builder.piece(piece);
+  };
   let pos = low;
   for (const { from, to, insert, attrs, node } of cluster.edits) {
     if (from < pos) throw new RangeError('Overlapping edits');
-    builder.copy(content, pos - start, from - start);
+    add(cut(pos, from));
     pos = to;
     insert?.forEach((piece, i) => builder.piece(piece, i > 0));
-    if (attrs) {
-      const pieces = sliceTree(content, from - start, to - start);
-      for (const piece of patch(pieces, attrs, node)) builder.piece(piece);
-    }
+    if (attrs) add(patch(cut(from, to), attrs, node));
   }
-  builder.copy(content, pos - start, high - start);
+  add(cut(pos, high));
   return builder.done();
 }
 export function applyEdits(

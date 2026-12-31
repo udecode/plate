@@ -54,6 +54,7 @@ import {
   childBy,
   contentOf,
   eachChild,
+  elementId,
   isText,
   sizeOf,
   typeOf,
@@ -101,7 +102,6 @@ export interface LoomRepairHost {
   isPast(stroke: Stroke): boolean;
   isKept(start: Pos): boolean;
   isRevived(start: Pos): boolean;
-  was(start: Pos): ElementJSON | null;
 }
 export function pairLoom(host: LoomRepairHost): void {
   const extra: Range[] = [...host.unchecked];
@@ -571,7 +571,7 @@ function namer(host: LoomRepairHost): (type: string, pos: Pos) => string {
     const frame = frameAt(host.tree, pos);
     const { node, content, index } = frame;
     const left = index ? childBy(content, index - 1).node : null;
-    const place = `${node?.id ?? ''}/${left && !isText(left) ? left.id : ''}`;
+    const place = `${node ? elementId(node) : ''}/${left && !isText(left) ? elementId(left) : ''}`;
     const name = hashOf(`${host.root}/${place}/${type}`).toString(36);
     for (let i = 0; ; i += 1) {
       const id = `${RESERVED}${name}${i ? `-${i}` : ''}`;
@@ -625,7 +625,7 @@ function rememberPieces(
     if (isText(node)) return void (pos += node.text.length);
     const curPos = pos;
     pos += 1;
-    host.made = host.made.with(node.id, {
+    host.made = host.made.with(elementId(node), {
       root: host.root,
       token: [writer, curPos],
     });

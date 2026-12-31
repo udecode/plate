@@ -173,15 +173,10 @@ function scanRange(
 ): FindHit[] {
   const root = selectionRoot(range);
   const hits: FindHit[] = [];
-  const holdsText = new Map<string, boolean>();
   const nodes = state.doc.nodes(range)[Symbol.iterator]();
   for (let step = nodes.next(); !step.done;) {
     const [key, at, node] = step.value;
-    let isBlock = false;
-    if (isElementNode(node)) {
-      isBlock = holdsText.get(node.type) ?? isTextblock(state, node.type);
-      holdsText.set(node.type, isBlock);
-    }
+    const isBlock = isElementNode(node) && isTextblock(state, node.type);
     step = nodes.next(isBlock);
     if (!isBlock || !isElementNode(node)) continue;
 
