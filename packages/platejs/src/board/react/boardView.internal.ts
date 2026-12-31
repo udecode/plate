@@ -5,7 +5,6 @@ import {
   boardGeoInsert,
   type BoardMemberEntry,
   boardMove,
-  boardMoveCard,
   boardNoteInsert,
   boardRemove,
   boardRemoveFrame,
@@ -18,6 +17,7 @@ import {
 } from '..';
 import {
   chainAt,
+  type Doc,
   type Editor,
   type ElementNode,
   hasEdits,
@@ -42,10 +42,7 @@ import {
   getBoardPresentationToken,
   lendBoardHeights,
 } from '../boardHeights.internal';
-import {
-  type BoardIndexTreeObserver,
-  createBoardIndex,
-} from '../boardIndex.internal';
+import { createBoardIndex } from '../boardIndex.internal';
 import { findUniqueShapeHolder } from '../boardMember.internal';
 import { keepsBoardRatio } from '../boardRatio.internal';
 import { boardTypesOf } from '../boardTypes.internal';
@@ -204,12 +201,30 @@ export const createBoardView = (
 
   const shownView = mounted;
   let renderedKeyOf = new Map<NodeKey, NodeKey>();
+  let rootState: {
+    doc: Doc;
+    hasRoot: boolean;
+    schemaId: string;
+    token: readonly unknown[];
+  } | null = null;
+  const boardChildrenToken = () => {
+    const { doc, schema } = shownView.state;
+    const exists = doc.roots().includes(root);
+    if (
+      rootState &&
+      rootState.schemaId === schema.id &&
+      rootState.hasRoot === exists &&
+      (rootState.doc === doc || doc.splices(rootState.doc, root).length === 0)
+    ) {
+      rootState.doc = doc;
+      return rootState.token;
+    }
+    const token: readonly unknown[] = [];
+    rootState = { doc, hasRoot: exists, schemaId: schema.id, token };
+    return token;
+  };
   const index = createBoardIndex({
-    children: () => boardRootChildren(shownView, root),
-    getTreeObservers: () =>
-      (globalThis as Record<symbol, Set<BoardIndexTreeObserver> | undefined>)[
-        Symbol.for('platejs.boardIndexTreeObservers')
-      ],
+    children: boardChildrenToken,
     isEmpty: (block) => collectNodeText(block).length === 0,
     keepsRatio: keepsBoardRatio(editor),
     members: () => {
@@ -308,14 +323,14 @@ export const createBoardView = (
     if (!writable()) return undefined;
     let out: T | undefined;
 
-    mounted.update(
+    const commit = mounted.updateResult(
       (tx) => {
         out = change(tx);
       },
       { merge: historyMode === 'merge' }
     );
 
-    return out;
+    return commit.status === 'committed' ? out : undefined;
   };
 
   const styleView = createBoardStyleView({
@@ -827,11 +842,6 @@ export const createBoardView = (
     focus: () => {
       core.focusBoard();
     },
-    moveCard: (boardId, cardId, x, y) => {
-      write((tx) => {
-        boardMoveCard(tx, boardId, cardId, x, y);
-      });
-    },
     removeFrame: (id) => commit({ id, kind: 'removeFrame' }),
     resetZoom: core.resetZoom,
     setStyle: applyViewStyle,
@@ -927,26 +937,30 @@ export const createBoardView = (
           if (!receipt.change.steps.length && index.hasUnmountedHeights()) {
             follow();
           }
-          const nodes = boardRootChildren(shownView, root);
-          const stale = new Map<string, null>();
-          const confirmIds: string[] = [];
+          const ranges = receiptTopLevelRanges(receipt, root);
 
-          for (const [start, end] of receiptTopLevelRanges(receipt, root)) {
-            for (let at = start; at <= end; at += 1) {
-              const node = nodes[at];
+          if (ranges.length > 0) {
+            const nodes = boardRootChildren(shownView, root);
+            const stale = new Map<string, null>();
+            const confirmIds: string[] = [];
 
-              if (!isElementNode(node)) continue;
+            for (const [start, end] of ranges) {
+              for (let at = start; at <= end; at += 1) {
+                const node = nodes[at];
 
-              const id = shapeIdOf(node);
+                if (!isElementNode(node)) continue;
 
-              if (!reshaped && index.isStaleStamp(id)) stale.set(id, null);
-              if (textFit.hasMountedText(id) && index.hasHeight(id)) {
-                confirmIds.push(id);
+                const id = shapeIdOf(node);
+
+                if (!reshaped && index.isStaleStamp(id)) stale.set(id, null);
+                if (textFit.hasMountedText(id) && index.hasHeight(id)) {
+                  confirmIds.push(id);
+                }
               }
             }
+            if (stale.size > 0) textFit.layOutText(stale);
+            if (confirmIds.length > 0) textFit.queueConfirm(confirmIds);
           }
-          if (stale.size > 0) textFit.layOutText(stale);
-          if (confirmIds.length > 0) textFit.queueConfirm(confirmIds);
         }
       });
 

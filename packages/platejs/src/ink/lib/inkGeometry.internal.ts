@@ -278,53 +278,6 @@ export const densifySamples = (
   return out;
 };
 
-export const resampleByArc = <T extends readonly [number, number, ...number[]]>(
-  items: readonly T[],
-  countOrStep: { count: number } | { step: number },
-  closed: boolean,
-  lerp: (a: T, b: T, t: number) => T
-): T[] => {
-  if (items.length < 2) return [...items];
-
-  const src = closed ? [...items, items[0]] : items;
-  const cum: number[] = [0];
-
-  for (let i = 1; i < src.length; i += 1) {
-    cum.push(
-      cum[i - 1] +
-        Math.hypot(src[i][0] - src[i - 1][0], src[i][1] - src[i - 1][1])
-    );
-  }
-
-  const total = cum.at(-1) ?? 0;
-
-  if (total <= 1e-6) return [...items];
-
-  const count =
-    'count' in countOrStep
-      ? countOrStep.count
-      : Math.max(
-          closed ? 16 : 6,
-          Math.min(180, Math.round(total / countOrStep.step))
-        );
-  const denom = closed ? count : Math.max(1, count - 1);
-  const out: T[] = [];
-  let seg = 1;
-
-  for (let k = 0; k < count; k += 1) {
-    const target = (k / denom) * total;
-
-    while (seg < cum.length - 1 && cum[seg] < target) seg += 1;
-
-    const segLen = cum[seg] - cum[seg - 1];
-    const t = segLen > 1e-6 ? clamp((target - cum[seg - 1]) / segLen, 0, 1) : 0;
-
-    out.push(lerp(src[seg - 1], src[seg], t));
-  }
-
-  return out;
-};
-
 export const pointInPolygon2D = (
   px: number,
   py: number,

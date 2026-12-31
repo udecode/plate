@@ -152,8 +152,6 @@ export type BoardViewActions = Readonly<{
   fit: () => void;
   /** Move focus to the board and keep its selection, such as after a toolbar menu closes. A shape whose text is being edited ends its edit and stays selected. */
   focus: () => void;
-  /** Legacy card-move helper retained for vNext M2/M3 probe compatibility. */
-  moveCard?: (boardId: string, cardId: string, x: number, y: number) => void;
   /** Remove the frame `id` and keep its shapes where they are, as one undo step. */
   removeFrame: (id: string) => void;
   /** Zoom to 100 percent around the view's center, as Shift+0 does. A focused board says the new zoom when it changes. */

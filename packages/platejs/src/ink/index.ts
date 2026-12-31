@@ -52,8 +52,6 @@ import type {
   InkPassage,
   InkPassageSvg,
   InkPassageSvgOptions,
-  InkPoint,
-  InkStroke,
 } from './types';
 
 export type {
@@ -117,20 +115,10 @@ export function renderInkDocumentSvg(
   return renderInkDocumentSvgFor(editor, createBaseInkRead(editor), options);
 }
 
-/** Read methods for inspecting anchored ink marks and passages. */
-export type BaseInkReadApi = ReturnType<typeof createBaseInkRead>;
-/** Command methods for mutating anchored ink marks and strokes. */
-export type BaseInkUpdateCommands = ReturnType<typeof createBaseInkUpdate>;
 /** Full read API exposed by the headless ink plugin. */
-export type BaseInkApi = BaseInkReadApi & {
-  readonly listStrokes: (canvasId: string) => InkStroke[];
-  readonly toSvgPath: (points: readonly InkPoint[]) => string;
-};
+export type BaseInkApi = ReturnType<typeof createBaseInkRead>;
 /** Full command set exposed by the headless ink plugin. */
-export type BaseInkCommands = BaseInkUpdateCommands & {
-  readonly addStroke: (canvasId: string, stroke: InkStroke) => void;
-  readonly removeStroke: (canvasId: string, strokeId: string) => void;
-};
+export type BaseInkCommands = ReturnType<typeof createBaseInkUpdate>;
 
 /** Headless plugin providing anchored document ink annotations and stroke commands. */
 export const InkPlugin = definePlugin({

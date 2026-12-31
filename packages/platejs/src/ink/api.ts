@@ -2,9 +2,6 @@ import {
   type Editor,
   editorOf,
   type NodeJSON,
-  type Props,
-  recordDelete,
-  recordSet,
   type Transaction,
 } from '../core';
 import {
@@ -16,7 +13,6 @@ import {
   collectLowestInkBlocks,
   rebindInkClipboardMarks,
 } from './lib/inkClipboard.internal';
-import { docValueOf } from './lib/inkRecords.internal';
 import {
   type renderInkDocumentPassagesFor,
   renderInkPassageSvgFor,
@@ -34,7 +30,6 @@ import type {
   InkPassageSvgOptions,
   InkPoint,
   InkRoundRecord,
-  InkStroke,
   InkStrokeTextBinding,
   InkStrokeTextBindingInput,
   InkStrokeTextMode,
@@ -59,15 +54,16 @@ const resolveInkTarget = (
 
 const runInkTx = <T>(
   target: Editor | Transaction,
-  fn: (editor: Editor, tx: Transaction) => T
+  fn: (editor: Editor, tx: Transaction) => T,
+  fallback: T
 ): T => {
   const { editor, tx } = resolveInkTarget(target);
   if (tx) return fn(editor, tx);
-  let out!: T;
-  editor.update((innerTx) => {
+  let out = fallback;
+  const commit = editor.updateResult((innerTx) => {
     out = fn(editor, innerTx);
   });
-  return out;
+  return commit.status === 'committed' ? out : fallback;
 };
 
 /** Returns whether the current author can remove ink mark `id` on `editor`. */
@@ -96,17 +92,6 @@ export const inkDocumentSvg = (
   editor: Editor,
   options?: InkDocumentSvgOptions
 ): string | null => createBaseInkRead(editor).documentSvg(options);
-
-/** Lists all stored legacy ink strokes for `canvasId` on `editor`. */
-export const inkListStrokes = (
-  editor: Editor,
-  canvasId: string
-): InkStroke[] => {
-  const recs = docValueOf(editor).records ?? {};
-  const key = `ink:${canvasId}`;
-  const col = Object.hasOwn(recs, key) ? recs[key] : {};
-  return Object.values(col) as unknown as InkStroke[];
-};
 
 /** Returns currently live (aligned and shown) ink marks on `editor`. */
 export const inkLiveMarks = (editor: Editor): readonly InkMark[] =>
@@ -185,37 +170,22 @@ export function strokeToSvgPath(points: readonly InkPoint[]): string {
   return path;
 }
 
-/** Serializes an array of ink stroke points into a zero-DOM SVG path string. */
-export const inkToSvgPath = (
-  _editor: Editor,
-  points: readonly InkPoint[]
-): string => strokeToSvgPath(points);
-
-/** Adds an anchored ink mark to `target` (editor or active transaction) and returns its ID. */
+/** Adds an anchored ink mark to `target` (editor or active transaction) and returns its ID, or `''` if refused. */
 export const inkAdd = (
   target: Editor | Transaction,
   input: InkMarkInput
 ): string =>
-  runInkTx(target, (ed, tx) => createBaseInkUpdate(ed, tx).add(input));
+  runInkTx(target, (ed, tx) => createBaseInkUpdate(ed, tx).add(input), '');
 
-/** Stores a legacy canvas stroke record on `canvasId` in `target`. */
-export const inkAddStroke = (
-  target: Editor | Transaction,
-  canvasId: string,
-  stroke: InkStroke
-): void => {
-  runInkTx(target, (_ed, tx) => {
-    recordSet(tx, `ink:${canvasId}`, stroke.id, stroke as unknown as Props);
-  });
-};
-
-/** Binds a stroke-text playback payload to a document block in `target` and returns its record ID. */
+/** Binds a stroke-text playback payload to a document block in `target` and returns its record ID, or `''` if refused. */
 export const inkBindStrokeText = (
   target: Editor | Transaction,
   input: InkStrokeTextBindingInput
 ): string =>
-  runInkTx(target, (ed, tx) =>
-    createBaseInkUpdate(ed, tx).bindStrokeText(input)
+  runInkTx(
+    target,
+    (ed, tx) => createBaseInkUpdate(ed, tx).bindStrokeText(input),
+    ''
   );
 
 /** Drops digitized ink marks (all or matching `ids`) and prunes unreferenced copies/rounds in `target`. */
@@ -223,7 +193,11 @@ export const inkDropDigitized = (
   target: Editor | Transaction,
   ids?: readonly string[]
 ): string[] =>
-  runInkTx(target, (ed, tx) => createBaseInkUpdate(ed, tx).dropDigitized(ids));
+  runInkTx(
+    target,
+    (ed, tx) => createBaseInkUpdate(ed, tx).dropDigitized(ids),
+    []
+  );
 
 /** Clones and rebinds shown ink marks from `source` blocks onto `destination` blocks in `target`. */
 export const inkDuplicateBlocks = (
@@ -231,22 +205,26 @@ export const inkDuplicateBlocks = (
   source: readonly NodeJSON[],
   destination: readonly NodeJSON[]
 ): void => {
-  runInkTx(target, (ed, tx) => {
-    const read = createBaseInkRead(ed);
-    const payload = buildInkClipboardPayloadFromBlocks(
-      read.shownMarks(),
-      read.copy,
-      collectLowestInkBlocks(source, tx.state.schema)
-    );
-    if (!payload) return;
-    const targets = collectLowestInkBlocks(destination, tx.state.schema);
-    const update = createBaseInkUpdate(ed, tx);
-    rebindInkClipboardMarks(
-      payload,
-      targets.map((block) => block.id),
-      update.add
-    );
-  });
+  runInkTx(
+    target,
+    (ed, tx) => {
+      const read = createBaseInkRead(ed);
+      const payload = buildInkClipboardPayloadFromBlocks(
+        read.shownMarks(),
+        read.copy,
+        collectLowestInkBlocks(source, tx.state.schema)
+      );
+      if (!payload) return;
+      const targets = collectLowestInkBlocks(destination, tx.state.schema);
+      const update = createBaseInkUpdate(ed, tx);
+      rebindInkClipboardMarks(
+        payload,
+        targets.map((block) => block.id),
+        update.add
+      );
+    },
+    undefined
+  );
 };
 
 /** Duplicates live ink marks `ids` shifted by `offset` in `target` and returns the new mark IDs. */
@@ -255,8 +233,10 @@ export const inkDuplicateMarks = (
   ids: readonly string[],
   offset?: Readonly<{ dx?: number; dy?: number }>
 ): string[] =>
-  runInkTx(target, (ed, tx) =>
-    createBaseInkUpdate(ed, tx).duplicateMarks(ids, offset)
+  runInkTx(
+    target,
+    (ed, tx) => createBaseInkUpdate(ed, tx).duplicateMarks(ids, offset),
+    []
   );
 
 /** Reanchors existing live ink marks to new block inputs in `target` and returns updated IDs. */
@@ -264,27 +244,24 @@ export const inkReanchor = (
   target: Editor | Transaction,
   entries: ReadonlyArray<Readonly<{ id: string; input: InkMarkInput }>>
 ): string[] =>
-  runInkTx(target, (ed, tx) => createBaseInkUpdate(ed, tx).reanchor(entries));
+  runInkTx(
+    target,
+    (ed, tx) => createBaseInkUpdate(ed, tx).reanchor(entries),
+    []
+  );
 
 /** Removes ink marks identified by `ids` (when removable by the current author) in `target`. */
 export const inkRemove = (
   target: Editor | Transaction,
   ids: readonly string[]
 ): void => {
-  runInkTx(target, (ed, tx) => {
-    createBaseInkUpdate(ed, tx).remove(ids);
-  });
-};
-
-/** Deletes a legacy canvas stroke record `strokeId` from `canvasId` in `target`. */
-export const inkRemoveStroke = (
-  target: Editor | Transaction,
-  canvasId: string,
-  strokeId: string
-): void => {
-  runInkTx(target, (_ed, tx) => {
-    recordDelete(tx, `ink:${canvasId}`, strokeId);
-  });
+  runInkTx(
+    target,
+    (ed, tx) => {
+      createBaseInkUpdate(ed, tx).remove(ids);
+    },
+    undefined
+  );
 };
 
 /** Marks or unmarks ink marks `ids` as digitized in `target`. */
@@ -293,9 +270,13 @@ export const inkSetDigitized = (
   ids: readonly string[],
   value: boolean | InkDigitizedMeta
 ): void => {
-  runInkTx(target, (ed, tx) => {
-    createBaseInkUpdate(ed, tx).setDigitized(ids, value);
-  });
+  runInkTx(
+    target,
+    (ed, tx) => {
+      createBaseInkUpdate(ed, tx).setDigitized(ids, value);
+    },
+    undefined
+  );
 };
 
 /** Switches the display mode (`stroke` or `text`) of a bound stroke-text block in `target`. */
@@ -304,8 +285,10 @@ export const inkSetStrokeTextMode = (
   blockId: string,
   mode: InkStrokeTextMode
 ): boolean =>
-  runInkTx(target, (ed, tx) =>
-    createBaseInkUpdate(ed, tx).setStrokeTextMode(blockId, mode)
+  runInkTx(
+    target,
+    (ed, tx) => createBaseInkUpdate(ed, tx).setStrokeTextMode(blockId, mode),
+    false
   );
 
 /** Records a digitization submission round for `markIds` in `target`. */
@@ -314,8 +297,10 @@ export const inkSubmitRound = (
   markIds?: readonly string[],
   options?: InkSubmitRoundOptions
 ): InkRoundRecord | null =>
-  runInkTx(target, (ed, tx) =>
-    createBaseInkUpdate(ed, tx).submitRound(markIds, options)
+  runInkTx(
+    target,
+    (ed, tx) => createBaseInkUpdate(ed, tx).submitRound(markIds, options),
+    null
   );
 
 /** Removes all stroke-text playback bindings for `blockId` in `target`. */
@@ -323,8 +308,10 @@ export const inkUnbindStrokeText = (
   target: Editor | Transaction,
   blockId: string
 ): boolean =>
-  runInkTx(target, (ed, tx) =>
-    createBaseInkUpdate(ed, tx).unbindStrokeText(blockId)
+  runInkTx(
+    target,
+    (ed, tx) => createBaseInkUpdate(ed, tx).unbindStrokeText(blockId),
+    false
   );
 
 /** Updates brush properties on live ink marks `ids` in `target` and returns updated IDs. */
@@ -333,6 +320,8 @@ export const inkUpdateMarks = (
   ids: readonly string[],
   patch: Readonly<{ brush: Partial<InkBrush> }>
 ): string[] =>
-  runInkTx(target, (ed, tx) =>
-    createBaseInkUpdate(ed, tx).updateMarks(ids, patch)
+  runInkTx(
+    target,
+    (ed, tx) => createBaseInkUpdate(ed, tx).updateMarks(ids, patch),
+    []
   );

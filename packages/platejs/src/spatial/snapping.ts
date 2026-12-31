@@ -1,14 +1,6 @@
-import {
-  type AABB,
-  type OutlineShape,
-  type Vec2,
-  aabbIntersects,
-  nearestPointOnOutline,
-  polygonBounds,
-} from './geometry';
+import { type AABB, type Vec2, aabbIntersects } from './geometry';
 
-/** Coordinate axis along which alignment or gap snapping operates. */
-export type SnapAxis = 'x' | 'y';
+type SnapAxis = 'x' | 'y';
 
 /** Visual alignment line or equal-spacing gap segment returned for snapped feedback. */
 export type SnapGuide = Readonly<{
@@ -18,8 +10,7 @@ export type SnapGuide = Readonly<{
   to: Vec2;
 }>;
 
-/** Edge or corner handle dragged during a bounds resize operation. */
-export type SnapResizeHandle =
+type SnapResizeHandle =
   | 'bottom'
   | 'bottomLeft'
   | 'bottomRight'
@@ -29,8 +20,7 @@ export type SnapResizeHandle =
   | 'topLeft'
   | 'topRight';
 
-/** Source of neighbor bounding boxes for snapping, supplied either as a flat list or a band query callback. */
-export type SnapCandidateSource =
+type SnapCandidateSource =
   | Readonly<{
       candidates: readonly AABB[];
       queryCandidates?: undefined;
@@ -40,8 +30,7 @@ export type SnapCandidateSource =
       queryCandidates: (band: AABB) => readonly AABB[];
     }>;
 
-/** Parameters for snapping a translated bounding box against neighbor edges, centers, and equal gaps. */
-export type SnapBoundsMoveInput = SnapCandidateSource &
+type SnapBoundsMoveInput = SnapCandidateSource &
   Readonly<{
     delta: Vec2;
     enableGaps?: boolean;
@@ -51,15 +40,13 @@ export type SnapBoundsMoveInput = SnapCandidateSource &
     zoom: number;
   }>;
 
-/** Snapped translation delta, applied nudge offset, and visual snap guides from `snapBoundsMove`. */
-export type SnapBoundsMoveResult = Readonly<{
+type SnapBoundsMoveResult = Readonly<{
   delta: Vec2;
   guides: readonly SnapGuide[];
   nudge: Vec2;
 }>;
 
-/** Parameters for snapping one or both moving edges during a handle resize, with optional aspect-ratio or center modifiers. */
-export type SnapBoundsResizeInput = SnapCandidateSource &
+type SnapBoundsResizeInput = SnapCandidateSource &
   Readonly<{
     axes?: readonly SnapAxis[];
     center?: boolean;
@@ -79,35 +66,10 @@ export type SnapBoundsResizeInput = SnapCandidateSource &
     zoom: number;
   }>;
 
-/** Snapped bounding box, applied edge nudge, and visual snap guides from `snapBoundsResize`. */
-export type SnapBoundsResizeResult = Readonly<{
+type SnapBoundsResizeResult = Readonly<{
   bounds: AABB;
   guides: readonly SnapGuide[];
   nudge: Vec2;
-}>;
-
-/** Candidate shape outline and optional priority anchor handles for point snapping. */
-export type SnapOutlineTarget = Readonly<{
-  handles?: readonly Vec2[];
-  id: string;
-  shape: OutlineShape;
-}>;
-
-/** Parameters for snapping a free point onto the nearest handle or outline of target shapes. */
-export type SnapPointToOutlinesInput = Readonly<{
-  point: Vec2;
-  targets: readonly SnapOutlineTarget[];
-  thresholdPx?: number;
-  zoom: number;
-}>;
-
-/** Snapped point, normalized target anchor, matched target ID, nudge offset, and alignment guides from `snapPointToOutlines`. */
-export type SnapPointToOutlinesResult = Readonly<{
-  anchor: Vec2 | null;
-  guides: readonly SnapGuide[];
-  nudge: Vec2;
-  point: Vec2;
-  targetId: string | null;
 }>;
 
 const DEFAULT_THRESHOLD_PX = 8;
@@ -727,121 +689,5 @@ export const snapBoundsResize = (
         ? movingEdgesOf(bounds, 'y')[0] - movingEdgesOf(raw, 'y')[0]
         : 0,
     },
-  };
-};
-
-const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
-
-const boundsOfShape = (shape: OutlineShape): AABB | null =>
-  shape.kind === 'polygon' ? polygonBounds(shape.points) : shape.bounds;
-
-const outlineGuidesFor = (snapped: Vec2, bounds: AABB): SnapGuide[] => {
-  const guides: SnapGuide[] = [];
-
-  for (const axis of AXES) {
-    const coord = axis === 'x' ? snapped.x : snapped.y;
-
-    if (valuesOf(bounds, axis).some((v) => Math.abs(v - coord) <= ALIGNED)) {
-      guides.push(
-        axis === 'x'
-          ? {
-              axis,
-              from: { x: coord, y: bounds.minY },
-              kind: 'line',
-              to: { x: coord, y: bounds.maxY },
-            }
-          : {
-              axis,
-              from: { x: bounds.minX, y: coord },
-              kind: 'line',
-              to: { x: bounds.maxX, y: coord },
-            }
-      );
-    }
-  }
-
-  return guides;
-};
-
-/** Snap a point to the closest priority handle or shape outline within zoom-scaled pixel reach. */
-export const snapPointToOutlines = (
-  input: SnapPointToOutlinesInput
-): SnapPointToOutlinesResult => {
-  const { point, targets, thresholdPx, zoom } = input;
-  const reach = computeReach(zoom, thresholdPx);
-
-  let bestHandle:
-    | { distance: number; point: Vec2; target: SnapOutlineTarget }
-    | undefined;
-
-  for (const target of targets) {
-    if (!target.handles) continue;
-
-    for (const handle of target.handles) {
-      const distance = Math.hypot(point.x - handle.x, point.y - handle.y);
-
-      if (
-        distance <= reach &&
-        (!bestHandle || distance < bestHandle.distance)
-      ) {
-        bestHandle = { distance, point: handle, target };
-      }
-    }
-  }
-
-  let winner = bestHandle;
-
-  if (!winner) {
-    for (const target of targets) {
-      const nearestOutline = nearestPointOnOutline(target.shape, point);
-
-      if (
-        nearestOutline.distance <= reach &&
-        (!winner || nearestOutline.distance < winner.distance)
-      ) {
-        winner = {
-          distance: nearestOutline.distance,
-          point: nearestOutline.point,
-          target,
-        };
-      }
-    }
-  }
-
-  if (!winner) {
-    return {
-      anchor: null,
-      guides: [],
-      nudge: { x: 0, y: 0 },
-      point,
-      targetId: null,
-    };
-  }
-
-  const shapeBounds = boundsOfShape(winner.target.shape);
-  const width = shapeBounds ? shapeBounds.maxX - shapeBounds.minX : 0;
-  const height = shapeBounds ? shapeBounds.maxY - shapeBounds.minY : 0;
-  const anchor: Vec2 = shapeBounds
-    ? {
-        x:
-          width > 0
-            ? clamp01((winner.point.x - shapeBounds.minX) / width)
-            : 0.5,
-        y:
-          height > 0
-            ? clamp01((winner.point.y - shapeBounds.minY) / height)
-            : 0.5,
-      }
-    : { x: 0.5, y: 0.5 };
-
-  return {
-    anchor,
-    guides: shapeBounds ? outlineGuidesFor(winner.point, shapeBounds) : [],
-    nudge: {
-      x: winner.point.x - point.x,
-      y: winner.point.y - point.y,
-    },
-    point: winner.point,
-    targetId: winner.target.id,
   };
 };

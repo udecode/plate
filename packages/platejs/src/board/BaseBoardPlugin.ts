@@ -6,6 +6,7 @@ import {
   draw,
   type Editor,
   editorOf,
+  type EditorState,
   type ElementNode,
   elementOf,
   hasPlugin,
@@ -20,7 +21,6 @@ import {
   type Plugin,
   type PluginHandle,
   type PluginNode,
-  type PropertySchema,
   provide,
   renderStaticFacet,
   schemaContribution,
@@ -29,7 +29,6 @@ import {
   span,
   type Transaction,
   transferFacet,
-  valueOf,
 } from '../core';
 import { escapeHtmlAttr } from '../core/render-values';
 import { selectionRoot } from '../core/tree-selection';
@@ -51,6 +50,7 @@ import { isBoardFramePlace, isBoardShapePlace } from './boardFrame.internal';
 import {
   BOARD_SHAPES_SLOT,
   boardRootChildren,
+  boardRootEntries,
   collectNodeText,
   DEFAULT_BOARD_MEMBER_KEYS,
   getBoardMemberTypes,
@@ -59,7 +59,6 @@ import {
   resolveBoardTarget,
 } from './boardGeometry.internal';
 import { createBoardHtmlCodec } from './boardHtml.internal';
-import { findBoardRootParentCycle } from './boardLwwSync';
 import { boardMembersOf, findUniqueShapeHolder } from './boardMember.internal';
 import { boardInsertCopy, boardShape, boardSlice } from './boardOperations';
 import { boardSliceMembers } from './boardShape.internal';
@@ -247,24 +246,25 @@ const isBoardMemberNode = (
   (memberTypes.has(node.type) ||
     (typeof node.shapeId === 'string' && node.shapeId.length > 0));
 
-const findOwnedBoardRoot = (
-  nodes: readonly NodeJSON[],
-  targetRoot: string
-): boolean => {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    if (
-      node.type === 'board' &&
-      node.childRoots?.[BOARD_SHAPES_SLOT] === targetRoot
-    ) {
-      return true;
+const hasOwnedBoardRoot = (state: EditorState, targetRoot: string): boolean => {
+  const checkRoot = (root?: string): boolean => {
+    const size = state.doc.size(root);
+    if (size <= 0) return false;
+    for (const entry of state.doc.nodes(span(0, size, root))) {
+      const node = entry[2];
+      if (
+        isElementNode(node) &&
+        node.type === 'board' &&
+        node.childRoots?.[BOARD_SHAPES_SLOT] === targetRoot
+      ) {
+        return true;
+      }
     }
-    if (
-      node.children.length > 0 &&
-      findOwnedBoardRoot(node.children, targetRoot)
-    ) {
-      return true;
-    }
+    return false;
+  };
+  if (checkRoot(undefined)) return true;
+  for (const root of state.doc.roots()) {
+    if (checkRoot(root)) return true;
   }
   return false;
 };
@@ -303,13 +303,6 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
           const frame = typeOf('boardFrame');
           const boxes = members.filter((type) => type !== arrow);
           const placeTargets = boxes.filter((type) => type !== frame);
-          const placeProp: PropertySchema = {
-            kind: 'json',
-            required: true,
-            targets: boxes,
-            validate: (value: unknown) =>
-              isBoardShapePlace(value) || isBoardFramePlace(value),
-          };
           return {
             element: {
               defaults: { height: 480 },
@@ -326,15 +319,16 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
               void: true,
             },
             properties: {
-              place:
-                frame && members.includes(frame)
-                  ? placeProp
-                  : {
+              ...(placeTargets.length > 0
+                ? {
+                    place: {
                       kind: 'json',
                       required: true,
                       targets: placeTargets,
                       validate: isBoardShapePlace,
                     },
+                  }
+                : {}),
               shapeId: {
                 kind: 'string',
                 targets: members,
@@ -522,6 +516,12 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
               : next.schema.nodes.boardFrame
                 ? 'boardFrame'
                 : undefined;
+            const members = editor
+              ? getBoardMemberTypes(editor)
+              : DEFAULT_BOARD_MEMBER_KEYS.filter((k) =>
+                  Boolean(next.schema.nodes[k])
+                );
+            const memberSet = new Set(members);
             const touchedRoots = new Set<string>();
             for (const step of change.steps) {
               if (step.kind === 'root') {
@@ -533,85 +533,83 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
                 touchedRoots.add(step.at.root);
               }
             }
-            const beforeJson =
-              touchedRoots.size > 0 ||
-              change.steps.some(
-                (s) => s.kind === 'props' || s.kind === 'replace'
-              )
-                ? valueOf(start)
-                : null;
-            const afterJson = beforeJson ? valueOf(next) : null;
 
-            if (afterJson) {
+            if (touchedRoots.size > 0 && memberSet.size > 0) {
+              const checkLocks =
+                frameType !== undefined &&
+                editor !== null &&
+                hasPlugin(editor, 'lock');
+
               for (const root of touchedRoots) {
-                const afterRoot =
-                  afterJson.roots && Object.hasOwn(afterJson.roots, root)
-                    ? afterJson.roots[root]
-                    : undefined;
-                if (afterRoot && findBoardRootParentCycle(afterRoot)) {
-                  return 'board-parent-cycle';
-                }
-              }
-            }
-            if (
-              frameType &&
-              editor &&
-              hasPlugin(editor, 'lock') &&
-              beforeJson &&
-              afterJson
-            ) {
-              for (const root of touchedRoots) {
-                const before =
-                  beforeJson.roots && Object.hasOwn(beforeJson.roots, root)
-                    ? beforeJson.roots[root]
-                    : [];
-                const after =
-                  afterJson.roots && Object.hasOwn(afterJson.roots, root)
-                    ? afterJson.roots[root]
-                    : [];
-                const held = new Set(
-                  after.flatMap((node) =>
-                    isElementNode(node) &&
-                    node.locked === true &&
-                    isBoardShapePlace(node.place) &&
-                    'frame' in node.place
-                      ? [node.place.frame]
-                      : []
-                  )
-                );
-                if (!held.size) continue;
-                for (const node of before) {
-                  if (
-                    !isElementNode(node) ||
-                    node.type !== frameType ||
-                    !held.has(shapeIdOf(node)) ||
-                    !isBoardFramePlace(node.place)
-                  ) {
+                const afterNodes = boardRootEntries(next, root)
+                  .map((entry) => entry[2])
+                  .filter((node) => memberSet.has(node.type));
+                if (afterNodes.length === 0) continue;
+
+                const nonFrameIds = new Set<string>();
+                for (const node of afterNodes) {
+                  if (frameType && node.type === frameType) {
+                    if (!isBoardFramePlace(node.place)) {
+                      return 'board-parent-cycle';
+                    }
                     continue;
                   }
-                  const updated = after.find(
-                    (child) =>
-                      isElementNode(child) &&
-                      child.type === frameType &&
-                      child.shapeId === node.shapeId
-                  );
+                  const id = shapeIdOf(node);
+                  if (id) nonFrameIds.add(id);
+                }
+                for (const node of afterNodes) {
+                  if (frameType && node.type === frameType) continue;
                   if (
-                    !updated ||
-                    !isElementNode(updated) ||
-                    !isBoardFramePlace(updated.place) ||
-                    updated.place.origin.x !== node.place.origin.x ||
-                    updated.place.origin.y !== node.place.origin.y
+                    isBoardShapePlace(node.place) &&
+                    'frame' in node.place &&
+                    (node.place.frame === shapeIdOf(node) ||
+                      nonFrameIds.has(node.place.frame))
                   ) {
-                    return 'block-locked';
+                    return 'board-parent-cycle';
+                  }
+                }
+
+                if (checkLocks) {
+                  const held = new Set<string>();
+                  for (const node of afterNodes) {
+                    if (
+                      node.locked === true &&
+                      isBoardShapePlace(node.place) &&
+                      'frame' in node.place
+                    ) {
+                      held.add(node.place.frame);
+                    }
+                  }
+                  if (held.size > 0) {
+                    const beforeNodes = boardRootEntries(start, root)
+                      .map((entry) => entry[2])
+                      .filter((node) => memberSet.has(node.type));
+                    for (const node of beforeNodes) {
+                      if (
+                        node.type !== frameType ||
+                        !held.has(shapeIdOf(node)) ||
+                        !isBoardFramePlace(node.place)
+                      ) {
+                        continue;
+                      }
+                      const updated = afterNodes.find(
+                        (child) =>
+                          child.type === frameType &&
+                          child.shapeId === node.shapeId
+                      );
+                      if (
+                        !updated ||
+                        !isBoardFramePlace(updated.place) ||
+                        updated.place.origin.x !== node.place.origin.x ||
+                        updated.place.origin.y !== node.place.origin.y
+                      ) {
+                        return 'block-locked';
+                      }
+                    }
                   }
                 }
               }
             }
-            const members = editor
-              ? getBoardMemberTypes(editor)
-              : DEFAULT_BOARD_MEMBER_KEYS.filter((k) =>
-                  Boolean(next.schema.nodes[k])
-                );
             for (const step of change.steps) {
               if (step.kind === 'wrap') {
                 for (const entry of start.doc.nodes(step.range)) {
@@ -677,17 +675,9 @@ export const BoardPlugin: PluginNode & PluginHandle<BoardPluginOptions> =
               return undefined;
             };
             const boardRoot = resolveBoardRoot();
-            if (boardRoot) {
-              const doc = valueOf(tx);
-              const ownsBoard =
-                findOwnedBoardRoot(doc.children, boardRoot) ||
-                Object.values(doc.roots ?? {}).some((nodes) =>
-                  findOwnedBoardRoot(nodes, boardRoot)
-                );
-              if (ownsBoard) {
-                boardInsertCopy(tx, slice, { board: boardRoot });
-                return true;
-              }
+            if (boardRoot && hasOwnedBoardRoot(tx.state, boardRoot)) {
+              boardInsertCopy(tx, slice, { board: boardRoot });
+              return true;
             }
           }
 

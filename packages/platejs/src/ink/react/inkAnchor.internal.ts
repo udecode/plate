@@ -855,7 +855,7 @@ export const addAnchoredInkMark = (
 
   if (input.history === 'isolate') historyOf(editor)?.boundary();
 
-  editor.update((tx) => {
+  const commit = editor.updateResult((tx) => {
     if (!findBlockById(tx, anchor.blockId)) return;
 
     markId = inkAdd(tx, {
@@ -879,6 +879,8 @@ export const addAnchoredInkMark = (
       samples,
     });
   }, meta);
+
+  if (commit.status !== 'committed') return null;
 
   if (input.history === 'isolate') historyOf(editor)?.boundary();
 

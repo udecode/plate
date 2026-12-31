@@ -5,9 +5,6 @@ import {
   isElementNode,
   type NodeJSON,
   type NodeKey,
-  type Props,
-  recordGet,
-  recordSet,
   removeNode,
   replace,
   rootsCreate,
@@ -16,11 +13,9 @@ import {
   setProps,
   type Slice,
   type Transaction,
-  valueOf,
 } from '../core';
 import { nanoid } from '../core/nanoid';
 import { selectionRoot } from '../core/tree-selection';
-import type { SpatialRect } from '../spatial';
 import type { BoardElement } from './BaseBoardPlugin';
 import {
   ARROW_SIDES,
@@ -84,12 +79,7 @@ import {
   boardStrokePath as computeBoardStrokePath,
 } from './boardStroke.internal';
 import { boardTypesOf, type BoardTypes } from './boardTypes.internal';
-/** Spatial card record with bounds and label on a board. */
-export interface BoardCard extends SpatialRect {
-  readonly label: string;
-}
-
-/** Commands exposed by the board plugin to mutate shapes and cards. */
+/** Commands exposed by the board plugin to mutate shapes. */
 export type BoardPluginCommands = Readonly<{
   insert: (
     props?: Readonly<{ height?: number; id?: string; [key: string]: unknown }>,
@@ -100,7 +90,6 @@ export type BoardPluginCommands = Readonly<{
     options: Readonly<{ board: NodeKey | string; place?: BoardPlace }>
   ) => string[] | undefined;
   move: (ids: readonly string[], delta: BoardPlace) => boolean;
-  moveCard: (boardId: string, cardId: string, x: number, y: number) => void;
   remove: (ids: readonly string[]) => boolean;
   removeFrame: (frameId: string) => boolean;
   resize: (
@@ -118,13 +107,11 @@ export type BoardPluginCommands = Readonly<{
   ) => boolean;
   shape: (id: string) => BoardMemberEntry | null;
   shapes: (board: NodeKey | string) => BoardMemberEntry[];
-  upsertCard: (boardId: string, card: BoardCard) => void;
 }>;
 
 /** Read API exposed by the board plugin for querying board members. */
 export type BoardPluginApi = Readonly<{
   arrowEnds: (id: string) => BoardArrowEnds | null;
-  listCards: (boardId: string) => BoardCard[];
   shape: (id: string) => BoardMemberEntry | null;
   shapes: (board: NodeKey | string) => BoardMemberEntry[];
   slice: (ids: readonly string[]) => Slice | null;
@@ -236,18 +223,6 @@ export const boardArrowEnds = (
       ? (member) => resolvePictureBoardSize(member, heights, types.text())
       : undefined
   );
-};
-
-/** Lists all stored board card records for `boardId` on `editor`. */
-export const boardListCards = (
-  editor: Editor,
-  boardId: string
-): BoardCard[] => {
-  const recs = valueOf(editor).records ?? {};
-  const key = `board:${boardId}`;
-  const col = Object.hasOwn(recs, key) ? recs[key] : {};
-
-  return Object.values(col) as unknown as BoardCard[];
 };
 
 /** Looks up a board member (shape, frame, or arrow) by `shapeId` on `target`. */
@@ -579,31 +554,6 @@ export const boardMove = (
     false
   );
 
-/** Updates the `(x, y)` coordinates of a stored card record on `boardId` in `target`. */
-export const boardMoveCard = (
-  target: Editor | Transaction,
-  boardId: string,
-  cardId: string,
-  x: number,
-  y: number
-): void =>
-  writeBoard(
-    target,
-    (editor, tx) => {
-      const existing = recordGet(editor, `board:${boardId}`, cardId) as
-        | BoardCard
-        | undefined;
-
-      if (!existing) return;
-      recordSet(tx, `board:${boardId}`, cardId, {
-        ...existing,
-        x,
-        y,
-      });
-    },
-    undefined
-  );
-
 /** Removes the board members identified by `ids` (and any shapes held by removed frames) on `target`. */
 export const boardRemove = (
   target: Editor | Transaction,
@@ -749,18 +699,4 @@ export const boardRestack = (
       return changed;
     },
     false
-  );
-
-/** Inserts or updates a stored `BoardCard` record on `boardId` in `target`. */
-export const boardUpsertCard = (
-  target: Editor | Transaction,
-  boardId: string,
-  card: BoardCard
-): void =>
-  writeBoard(
-    target,
-    (_editor, tx) => {
-      recordSet(tx, `board:${boardId}`, card.id, card as unknown as Props);
-    },
-    undefined
   );

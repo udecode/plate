@@ -68,6 +68,7 @@ interface InkMarkTracker {
   doc: Doc | null;
   initialized: boolean;
   markIds: Set<string>;
+  referencedBlocks: Set<string> | null;
 }
 
 const editorMarkTrackers = new WeakMap<Editor, InkMarkTracker>();
@@ -194,18 +195,20 @@ const getCommitSteps = (receipt: Receipt): readonly Step[] =>
  * Tracks active `ink-marks` IDs per editor incrementally from commit steps so
  * text keystrokes never invoke `doc.toJSON()`.
  */
-const syncTrackedMarkIds = (
-  editor: Editor,
-  receipt: Receipt
-): ReadonlySet<string> => {
+const syncTrackedMarks = (editor: Editor, receipt: Receipt): InkMarkTracker => {
   let tracker = editorMarkTrackers.get(editor);
   if (!tracker) {
-    tracker = { doc: null, initialized: false, markIds: new Set() };
+    tracker = {
+      doc: null,
+      initialized: false,
+      markIds: new Set(),
+      referencedBlocks: null,
+    };
     editorMarkTrackers.set(editor, tracker);
   }
 
   if (tracker.initialized && tracker.doc === receipt.after.doc) {
-    return tracker.markIds;
+    return tracker;
   }
 
   const steps = getCommitSteps(receipt);
@@ -220,18 +223,19 @@ const syncTrackedMarkIds = (
       MARKS
     );
     tracker.markIds = new Set(afterMarks ? Object.keys(afterMarks) : []);
+    tracker.referencedBlocks = null;
     tracker.doc = receipt.after.doc;
     tracker.initialized = true;
-    return tracker.markIds;
+    return tracker;
   }
 
   if (!tracker.initialized) {
-    // InkPlugin.mount caches initialDoc in docJsonCache, so reading receipt.before hits cache.
     const beforeMarks = readRecord(
       getValueRecords(docValueOf(receipt.before)),
       MARKS
     );
     tracker.markIds = new Set(beforeMarks ? Object.keys(beforeMarks) : []);
+    tracker.referencedBlocks = null;
     tracker.doc = receipt.before.doc;
     tracker.initialized = true;
   } else if (tracker.doc !== receipt.before.doc) {
@@ -240,21 +244,74 @@ const syncTrackedMarkIds = (
       MARKS
     );
     tracker.markIds = new Set(afterMarks ? Object.keys(afterMarks) : []);
+    tracker.referencedBlocks = null;
     tracker.doc = receipt.after.doc;
-    return tracker.markIds;
+    return tracker;
   }
 
   for (const step of steps) {
-    if (step.kind === 'record' && step.collection === MARKS) {
+    if (step.kind !== 'record') continue;
+    if (step.collection === MARKS) {
+      tracker.referencedBlocks = null;
       if (receipt.after.doc.record(MARKS, step.id) !== undefined) {
         tracker.markIds.add(step.id);
       } else {
         tracker.markIds.delete(step.id);
       }
+    } else if (step.collection === COPIES) {
+      tracker.referencedBlocks = null;
     }
   }
   tracker.doc = receipt.after.doc;
-  return tracker.markIds;
+  return tracker;
+};
+
+const readTrackedBlocks = (
+  tracker: InkMarkTracker,
+  doc: Doc
+): ReadonlySet<string> => {
+  if (tracker.referencedBlocks) return tracker.referencedBlocks;
+  const blocks = new Set<string>();
+  for (const id of tracker.markIds) {
+    const rawMark = doc.record(MARKS, id);
+    if (!isSavedRecord(rawMark)) continue;
+    for (const cid of copiesOf(rawMark) ?? []) {
+      const rawCopy = doc.record(COPIES, cid);
+      if (isSavedRecord(rawCopy) && typeof rawCopy.block === 'string') {
+        blocks.add(rawCopy.block);
+      }
+    }
+  }
+  tracker.referencedBlocks = blocks;
+  return blocks;
+};
+
+const blockIdentity = (
+  doc: Doc,
+  blockId: string
+): readonly [string | null, NodeJSON | undefined] => {
+  const mainKey = doc.byId(blockId);
+  if (mainKey !== null) {
+    return [mainKey, doc.node(mainKey)?.value];
+  }
+  for (const root of doc.roots()) {
+    const key = doc.byId(blockId, root);
+    if (key !== null) return [key, doc.node(key)?.value];
+  }
+  return [null, undefined];
+};
+
+const anyTrackedBlockChanged = (
+  beforeDoc: Doc,
+  afterDoc: Doc,
+  blockIds: ReadonlySet<string>
+): boolean => {
+  for (const blockId of blockIds) {
+    const [beforeKey, beforeNode] = blockIdentity(beforeDoc, blockId);
+    const [afterKey, afterNode] = blockIdentity(afterDoc, blockId);
+    if (beforeKey !== afterKey || beforeNode !== afterNode) return true;
+  }
+  return false;
 };
 
 const readCopiesForMark = (
@@ -370,7 +427,7 @@ const pendingSplits = new WeakSet<Editor>();
 
 export const reconcileRemoteInk = (editor: Editor, receipt: Receipt) => {
   if (receipt.change.origin === 'remote') {
-    const markIds = syncTrackedMarkIds(editor, receipt);
+    const { markIds } = syncTrackedMarks(editor, receipt);
     if (markIds.size > 0) {
       pendingSplits.add(editor);
     }
@@ -548,7 +605,8 @@ export const reconcileVnextInkLifecycle = (
   editor: Editor,
   receipt: Receipt
 ): void => {
-  const trackedMarkIds = syncTrackedMarkIds(editor, receipt);
+  const tracker = syncTrackedMarks(editor, receipt);
+  const trackedMarkIds = tracker.markIds;
   const { origin, tags } = receipt.change;
 
   if (origin === 'undo' || origin === 'redo') {
@@ -577,6 +635,15 @@ export const reconcileVnextInkLifecycle = (
   if (trackedMarkIds.size === 0) return;
 
   const afterDoc = receipt.after.doc;
+  const trackedBlocks = readTrackedBlocks(tracker, afterDoc);
+
+  if (
+    trackedBlocks.size === 0 ||
+    !anyTrackedBlockChanged(receipt.before.doc, afterDoc, trackedBlocks)
+  ) {
+    return;
+  }
+
   const { schema } = receipt.after;
 
   const decodedMarks: Array<{

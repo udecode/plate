@@ -12,8 +12,10 @@ import {
   type NodeJSON,
   type NodeKey,
   type Reader,
+  type Receipt,
   recordDelete,
   stateOf,
+  type Step,
   type Transaction,
 } from '../../core';
 import type { InkDigitizedMeta, InkViewState } from '../types';
@@ -121,6 +123,51 @@ export const docValueOf = (reader: Reader): DocumentJSON => {
     docJsonCache.set(doc, json);
   }
   return json;
+};
+
+type CachedRecords = {
+  doc: Doc;
+  records: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+};
+
+const shownRecordCache = new WeakMap<object, CachedRecords>();
+
+export const readShownRecords = (
+  editor: Editor
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> => {
+  const owner = getInternalEditorRuntimeOwner(editor);
+  const { doc } = editor.state;
+  const hit = shownRecordCache.get(owner);
+  if (hit && hit.doc === doc) return hit.records;
+  const records = docValueOf(editor).records ?? {};
+  shownRecordCache.set(owner, { doc, records });
+  return records;
+};
+
+export const advanceShownRecords = (
+  editor: Editor,
+  receipt: Receipt,
+  allSteps: readonly Step[]
+): boolean => {
+  const owner = getInternalEditorRuntimeOwner(editor);
+  const isCheckpoint =
+    receipt.changes.length === 0 && receipt.change.steps.length === 0;
+  const hasRecordStep = allSteps.some((step) => step.kind === 'record');
+
+  if (isCheckpoint || hasRecordStep) {
+    shownRecordCache.delete(owner);
+    return hasRecordStep;
+  }
+
+  const cachedRec = shownRecordCache.get(owner);
+  if (cachedRec) {
+    if (cachedRec.doc === receipt.before.doc) {
+      cachedRec.doc = receipt.after.doc;
+    } else if (cachedRec.doc !== receipt.after.doc) {
+      shownRecordCache.delete(owner);
+    }
+  }
+  return false;
 };
 
 export const findBlockById = (
@@ -278,13 +325,12 @@ const readAuthoredChangeBridge = (
       }
     }
     const hasAuthored = hasPlugin(editor, 'authored');
-    const rawRecords = docValueOf(editor).records;
+    const rawRecords = readShownRecords(editor);
     if (
       !hasAuthored &&
       !(
-        rawRecords &&
-        (Object.hasOwn(rawRecords, 'authored-verdicts') ||
-          Object.hasOwn(rawRecords, 'authored-outcomes'))
+        Object.hasOwn(rawRecords, 'authored-verdicts') ||
+        Object.hasOwn(rawRecords, 'authored-outcomes')
       )
     ) {
       return undefined;
@@ -292,7 +338,7 @@ const readAuthoredChangeBridge = (
     return {
       outcome: (changeId: string) => {
         if (!isSafeObjectKey(changeId)) return undefined;
-        const recs = docValueOf(editor).records;
+        const recs = readShownRecords(editor);
         for (const colKey of ['authored-verdicts', 'authored-outcomes']) {
           const bucket = readRecord(recs, colKey);
           if (bucket && Object.hasOwn(bucket, changeId)) {

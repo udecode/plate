@@ -20,28 +20,7 @@ export type Rect = Readonly<{
   y: number;
 }>;
 
-/** Axis-aligned side of a bounding box used for connector ports and routing stubs. */
-export type CardinalSide = 'bottom' | 'left' | 'right' | 'top';
-
-/** Closed 2D shape outline supported for nearest-point projection and connector outline snapping. */
-export type OutlineShape =
-  | Readonly<{ bounds: AABB; kind: 'diamond' }>
-  | Readonly<{ bounds: AABB; kind: 'ellipse' }>
-  | Readonly<{ bounds: AABB; kind: 'rect' }>
-  | Readonly<{ bounds: AABB; kind: 'triangle' }>
-  | Readonly<{ kind: 'polygon'; points: readonly Vec2[] }>;
-
-/** Closest point projected onto a shape outline along with its Euclidean distance from the query point. */
-export type NearestOutlinePoint = Readonly<{
-  distance: number;
-  point: Vec2;
-}>;
-
 const GEOMETRY_EPS = 1e-9;
-
-/** Return whether both coordinates of a 2D point are finite numbers. */
-export const isFiniteVec2 = (point: Vec2): boolean =>
-  Number.isFinite(point.x) && Number.isFinite(point.y);
 
 /** Return whether an AABB has finite coordinates with `minX <= maxX` and `minY <= maxY`. */
 export const isFiniteAabb = (bounds: AABB): boolean =>
@@ -94,58 +73,31 @@ export const aabbExpand = (bounds: AABB, margin: number): AABB => ({
   minY: bounds.minY - margin,
 });
 
-/** Return the smallest AABB enclosing both input boxes. */
-export const aabbUnion = (a: AABB, b: AABB): AABB => ({
-  maxX: Math.max(a.maxX, b.maxX),
-  maxY: Math.max(a.maxY, b.maxY),
-  minX: Math.min(a.minX, b.minX),
-  minY: Math.min(a.minY, b.minY),
-});
-
 /** Compute the area of an AABB, clamping degenerate negative spans to zero. */
 export const aabbArea = (bounds: AABB): number =>
   Math.max(0, bounds.maxX - bounds.minX) *
   Math.max(0, bounds.maxY - bounds.minY);
 
-/** Return whether a point lies inside or on the boundary of an AABB. */
-export const pointInAabb = (point: Vec2, bounds: AABB): boolean =>
+const pointInAabb = (point: Vec2, bounds: AABB): boolean =>
   point.x >= bounds.minX &&
   point.x <= bounds.maxX &&
   point.y >= bounds.minY &&
   point.y <= bounds.maxY;
 
-const closestPointOnSegment = (
-  point: Vec2,
-  a: Vec2,
-  b: Vec2
-): NearestOutlinePoint => {
+const distancePointToSegment = (point: Vec2, a: Vec2, b: Vec2): number => {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const lenSq = dx * dx + dy * dy;
 
-  if (lenSq === 0) {
-    return {
-      distance: Math.hypot(point.x - a.x, point.y - a.y),
-      point: a,
-    };
-  }
+  if (lenSq === 0) return Math.hypot(point.x - a.x, point.y - a.y);
 
   const t = Math.max(
     0,
     Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lenSq)
   );
-  const cx = a.x + t * dx;
-  const cy = a.y + t * dy;
 
-  return {
-    distance: Math.hypot(point.x - cx, point.y - cy),
-    point: { x: cx, y: cy },
-  };
+  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
 };
-
-/** Compute the shortest Euclidean distance from a point to the finite segment `[a, b]`. */
-export const distancePointToSegment = (point: Vec2, a: Vec2, b: Vec2): number =>
-  closestPointOnSegment(point, a, b).distance;
 
 const pointOnSegment = (point: Vec2, a: Vec2, b: Vec2): boolean => {
   const minX = Math.min(a.x, b.x) - GEOMETRY_EPS;
@@ -160,11 +112,7 @@ const pointOnSegment = (point: Vec2, a: Vec2, b: Vec2): boolean => {
   return distancePointToSegment(point, a, b) <= GEOMETRY_EPS;
 };
 
-/** Return whether a point lies inside or on the boundary of a closed polygon. */
-export const pointInPolygon = (
-  point: Vec2,
-  polygon: readonly Vec2[]
-): boolean => {
+const pointInPolygon = (point: Vec2, polygon: readonly Vec2[]): boolean => {
   const count = polygon.length;
 
   if (count < 3) return false;
@@ -234,45 +182,6 @@ export const segmentIntersectsAabb = (
   to: Vec2,
   bounds: AABB
 ): boolean => clipSegmentToAabb(from, to, bounds) !== null;
-
-const cross2 = (a: Vec2, b: Vec2, c: Vec2): number =>
-  (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-
-/** Return whether two finite line segments intersect or share a boundary point. */
-export const segmentIntersectsSegment = (
-  a1: Vec2,
-  a2: Vec2,
-  b1: Vec2,
-  b2: Vec2
-): boolean => {
-  if (
-    Math.max(a1.x, a2.x) < Math.min(b1.x, b2.x) - GEOMETRY_EPS ||
-    Math.max(b1.x, b2.x) < Math.min(a1.x, a2.x) - GEOMETRY_EPS ||
-    Math.max(a1.y, a2.y) < Math.min(b1.y, b2.y) - GEOMETRY_EPS ||
-    Math.max(b1.y, b2.y) < Math.min(a1.y, a2.y) - GEOMETRY_EPS
-  ) {
-    return false;
-  }
-
-  const o1 = cross2(a1, a2, b1);
-  const o2 = cross2(a1, a2, b2);
-  const o3 = cross2(b1, b2, a1);
-  const o4 = cross2(b1, b2, a2);
-
-  if (
-    ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) &&
-    ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))
-  ) {
-    return true;
-  }
-
-  return (
-    pointOnSegment(b1, a1, a2) ||
-    pointOnSegment(b2, a1, a2) ||
-    pointOnSegment(a1, b1, b2) ||
-    pointOnSegment(a2, b1, b2)
-  );
-};
 
 /** Compute the tightest AABB enclosing a polygon's vertices, or `null` when empty. */
 export const polygonBounds = (polygon: readonly Vec2[]): AABB | null => {
@@ -484,210 +393,4 @@ export const polygonContainsAabb = (
     segmentContainedInPolygon(c2, c3, polygon) &&
     segmentContainedInPolygon(c3, c0, polygon)
   );
-};
-
-const nearestPointOnClosedPolygon = (
-  points: readonly Vec2[],
-  point: Vec2
-): NearestOutlinePoint => {
-  const count = points.length;
-
-  if (count === 0) {
-    return { distance: Number.POSITIVE_INFINITY, point };
-  }
-  if (count === 1) {
-    const [only] = points;
-
-    return {
-      distance: Math.hypot(point.x - only.x, point.y - only.y),
-      point: only,
-    };
-  }
-  if (count === 2) {
-    return closestPointOnSegment(point, points[0], points[1]);
-  }
-
-  let best: NearestOutlinePoint = {
-    distance: Number.POSITIVE_INFINITY,
-    point: points[0],
-  };
-  let j = count - 1;
-
-  for (let i = 0; i < count; i += 1) {
-    const candidate = closestPointOnSegment(point, points[j], points[i]);
-
-    if (candidate.distance < best.distance) {
-      best = candidate;
-    }
-    j = i;
-  }
-
-  return best;
-};
-
-const nearestPointOnCanonicalEllipse = (
-  e0: number,
-  e1: number,
-  y0: number,
-  y1: number
-): readonly [number, number] => {
-  if (y1 > 0) {
-    if (y0 > 0) {
-      const z0 = y0 / e0;
-      const z1 = y1 / e1;
-      const g = z0 * z0 + z1 * z1 - 1;
-
-      if (g === 0) return [y0, y1];
-
-      const r0 = (e0 / e1) * (e0 / e1);
-      let s0 = -1 + z1;
-      let s1 = g < 0 ? 0 : Math.hypot(r0 * z0, z1) - 1;
-      let s = 0;
-
-      for (let i = 0; i < 64; i += 1) {
-        s = (s0 + s1) / 2;
-
-        if (s === s0 || s === s1) break;
-
-        const ratio0 = (r0 * z0) / (s + r0);
-        const ratio1 = z1 / (s + 1);
-        const value = ratio0 * ratio0 + ratio1 * ratio1 - 1;
-
-        if (value > 0) {
-          s0 = s;
-        } else if (value < 0) {
-          s1 = s;
-        } else {
-          break;
-        }
-      }
-
-      return [(r0 * y0) / (s + r0), y1 / (s + 1)];
-    }
-
-    return [0, e1];
-  }
-
-  const numer0 = e0 * y0;
-  const denom0 = e0 * e0 - e1 * e1;
-
-  if (numer0 < denom0) {
-    const xde0 = numer0 / denom0;
-
-    return [e0 * xde0, e1 * Math.sqrt(Math.max(0, 1 - xde0 * xde0))];
-  }
-
-  return [e0, 0];
-};
-
-const nearestPointOnEllipse = (
-  bounds: AABB,
-  point: Vec2
-): NearestOutlinePoint => {
-  const cx = (bounds.minX + bounds.maxX) / 2;
-  const cy = (bounds.minY + bounds.maxY) / 2;
-  const rx = (bounds.maxX - bounds.minX) / 2;
-  const ry = (bounds.maxY - bounds.minY) / 2;
-
-  if (rx <= 0 && ry <= 0) {
-    return {
-      distance: Math.hypot(point.x - cx, point.y - cy),
-      point: { x: cx, y: cy },
-    };
-  }
-  if (rx <= 0) {
-    const py = Math.max(bounds.minY, Math.min(bounds.maxY, point.y));
-
-    return {
-      distance: Math.hypot(point.x - cx, point.y - py),
-      point: { x: cx, y: py },
-    };
-  }
-  if (ry <= 0) {
-    const px = Math.max(bounds.minX, Math.min(bounds.maxX, point.x));
-
-    return {
-      distance: Math.hypot(point.x - px, point.y - cy),
-      point: { x: px, y: cy },
-    };
-  }
-
-  const dx = point.x - cx;
-  const dy = point.y - cy;
-  const sx = dx < 0 ? -1 : 1;
-  const sy = dy < 0 ? -1 : 1;
-  const ax = Math.abs(dx);
-  const ay = Math.abs(dy);
-
-  let ex: number;
-  let ey: number;
-
-  if (rx >= ry) {
-    [ex, ey] = nearestPointOnCanonicalEllipse(rx, ry, ax, ay);
-  } else {
-    [ey, ex] = nearestPointOnCanonicalEllipse(ry, rx, ay, ax);
-  }
-
-  const snapped: Vec2 = { x: cx + sx * ex, y: cy + sy * ey };
-
-  return {
-    distance: Math.hypot(point.x - snapped.x, point.y - snapped.y),
-    point: snapped,
-  };
-};
-
-/** Project a point onto the closest point on a closed outline shape and report the distance. */
-export const nearestPointOnOutline = (
-  shape: OutlineShape,
-  point: Vec2
-): NearestOutlinePoint => {
-  switch (shape.kind) {
-    case 'rect': {
-      const { maxX, maxY, minX, minY } = shape.bounds;
-
-      return nearestPointOnClosedPolygon(
-        [
-          { x: minX, y: minY },
-          { x: maxX, y: minY },
-          { x: maxX, y: maxY },
-          { x: minX, y: maxY },
-        ],
-        point
-      );
-    }
-    case 'diamond': {
-      const { maxX, maxY, minX, minY } = shape.bounds;
-      const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2;
-
-      return nearestPointOnClosedPolygon(
-        [
-          { x: cx, y: minY },
-          { x: maxX, y: cy },
-          { x: cx, y: maxY },
-          { x: minX, y: cy },
-        ],
-        point
-      );
-    }
-    case 'triangle': {
-      const { maxX, maxY, minX, minY } = shape.bounds;
-      const cx = (minX + maxX) / 2;
-
-      return nearestPointOnClosedPolygon(
-        [
-          { x: cx, y: minY },
-          { x: maxX, y: maxY },
-          { x: minX, y: maxY },
-        ],
-        point
-      );
-    }
-    case 'ellipse': {
-      return nearestPointOnEllipse(shape.bounds, point);
-    }
-    default: {
-      return nearestPointOnClosedPolygon(shape.points, point);
-    }
-  }
 };

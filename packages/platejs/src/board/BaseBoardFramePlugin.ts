@@ -17,6 +17,7 @@ import {
   boardPointOf,
   framedPlace,
   frameTakes,
+  isBoardFramePlace,
   isFrameable,
 } from './boardFrame.internal';
 import {
@@ -143,6 +144,11 @@ export const BoardFramePlugin = definePlugin<BoardMemberOptions>({
         {
           properties: {
             name: { kind: 'string' },
+            place: {
+              kind: 'json',
+              required: true,
+              validate: isBoardFramePlace,
+            },
           },
           type: BOARD_FRAME_TYPE,
           void: true,

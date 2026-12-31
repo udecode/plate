@@ -25,7 +25,6 @@ import {
   SEGMENTED_SCRIPT,
 } from './inkAnchor.internal';
 import { digest } from './inkCodec.internal';
-import { reflowMultiBlockInlineMark } from './inkFieldReflow.internal';
 import {
   boundsOfPolylines,
   boundsOfSamples,
@@ -758,7 +757,6 @@ export const placeMark = ({
       mark,
       now,
       runs,
-      words: inkWords(now.text),
     });
 
     return reflowed ? toPlacement(reflowed) : pinToPrimaryRun();
@@ -797,13 +795,7 @@ export const placeMark = ({
     if (shift) return toPlacement(shift);
   }
 
-  const multiReflowed = reflowMultiBlockInlineMark({
-    mark,
-    matchedBlocks,
-    wordsOf: inkWords,
-  });
-
-  return multiReflowed ? toPlacement(multiReflowed) : pinToPrimaryRun();
+  return pinToPrimaryRun();
 };
 
 export const pointOffsetInBlock = (

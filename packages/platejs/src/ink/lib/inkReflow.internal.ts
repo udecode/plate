@@ -11,7 +11,6 @@ import {
   type InkMatchedRun,
   lineOf,
 } from './inkAnchor.internal';
-import { projectTopologicalBox } from './inkFieldReflow.internal';
 import {
   type InkBox,
   type InkLiveBlock,
@@ -547,44 +546,18 @@ export const reflowInlineMark = ({
   mark,
   now,
   runs,
-  words,
 }: Readonly<{
   block: InkMarkBlock;
   copy: InkCopy;
   mark: InkMark;
   now: InkLiveBlock;
   runs: readonly InkMatchedRun[];
-  words?: ReadonlyArray<readonly [start: number, end: number]>;
 }>): InkReflowResult | undefined => {
   const family = classifyInkMark(mark, copy, block);
 
   if (family === 'flow') return projectFlow(mark, copy, block, now, runs);
 
-  const rigid = projectRigidInline(mark, copy, block, now, runs, family);
-
-  if (rigid) return rigid;
-
-  if (words && mark.blocks.length === 1) {
-    const segs = measureLiveRunSegments(now, runs);
-    const savedBox = savedRunsBoxOf(copy, block);
-
-    if (segs && savedBox) {
-      return projectTopologicalBox({
-        avgLh: avgLineHeightOf(copy.lines),
-        block,
-        copy,
-        isPureBox: family === 'box',
-        mark,
-        now,
-        runs,
-        savedBox,
-        segs,
-        words,
-      });
-    }
-  }
-
-  return undefined;
+  return projectRigidInline(mark, copy, block, now, runs, family);
 };
 
 export const reflowMarginMark = ({

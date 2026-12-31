@@ -5,6 +5,7 @@ import {
 } from 'fractional-indexing';
 
 import {
+  byId,
   type DocumentJSON,
   type Editor,
   editorOf,
@@ -80,10 +81,8 @@ export const collectNodeText = (node: NodeJSON): string => {
 export const boardRootChildren = (
   reader: Reader,
   root: string
-): readonly NodeJSON[] => {
-  const { roots } = valueOf(reader);
-  return roots && Object.hasOwn(roots, root) ? roots[root] : [];
-};
+): readonly NodeJSON[] =>
+  boardRootEntries(reader, root).map((entry) => entry[2]);
 
 export const boardRootEntries = (
   reader: Reader,
@@ -213,6 +212,13 @@ export const boardShapesRootOf = (
 
   if (state.doc.roots().includes(target)) {
     return target;
+  }
+
+  const keyById = byId(state, target);
+  if (keyById) {
+    const idNode = nodeOf(state, keyById);
+    const idSlot = idNode ? shapesSlotOf(idNode) : undefined;
+    if (idSlot) return idSlot;
   }
 
   const json = valueOf(state);
@@ -470,8 +476,8 @@ export const writeBoard = <T>(
   const type = key ? (readInstalledBoardNodeType(editor, key) ?? key) : 'board';
   if (tx) return change(editor, tx, type);
   let result = fallback;
-  editor.update((inner) => {
+  const commit = editor.updateResult((inner) => {
     result = change(editor, inner, type);
   });
-  return result;
+  return commit.status === 'committed' ? result : fallback;
 };

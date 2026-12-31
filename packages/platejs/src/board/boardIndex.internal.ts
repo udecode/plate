@@ -77,25 +77,6 @@ type ArrowEnds = Readonly<{ end: BoardArrowEnd; start: BoardArrowEnd }>;
 type ArrowRecord = ArrowEnds &
   Readonly<{ bound: readonly string[]; drawn: BoardArrowPath }>;
 
-type BoardIndexTreeEvent = Readonly<{
-  count?: number;
-  key?: NodeKey;
-  op: 'insert' | 'load' | 'remove' | 'search' | 'update';
-  syncId?: number;
-}>;
-
-export type BoardIndexTreeObserver = (event: BoardIndexTreeEvent) => void;
-
-let nextTreeSyncId = 1;
-
-const allocateSyncId = (): number => {
-  const id = nextTreeSyncId;
-
-  nextTreeSyncId += 1;
-
-  return id;
-};
-
 const sameEnd = (a: BoardArrowEnd, b: BoardArrowEnd) =>
   a.x === b.x &&
   a.y === b.y &&
@@ -155,7 +136,6 @@ const sameInk = (a: BoardStrokePoints, b: BoardStrokePoints) =>
  */
 export const createBoardIndex = ({
   children: childrenOf,
-  getTreeObservers,
   takesText: takesTextIn,
   isEmpty,
   keepsRatio: keepsRatioIn,
@@ -166,7 +146,6 @@ export const createBoardIndex = ({
 }: Readonly<{
   /** The board root's top-level blocks, whose identity changes with them. */
   children: () => readonly unknown[];
-  getTreeObservers?: () => ReadonlySet<BoardIndexTreeObserver> | undefined;
   takesText: (node: BoardMemberEntry['node']) => boolean;
   isEmpty: (block: ElementNode) => boolean;
   keepsRatio: (node: BoardMemberEntry['node']) => boolean;
@@ -176,18 +155,6 @@ export const createBoardIndex = ({
   previewCleared: (ids: readonly string[]) => void;
   types: BoardTypes;
 }>) => {
-  const hasTreeObservers = (): boolean => {
-    const observers = getTreeObservers?.();
-
-    return observers !== undefined && observers.size > 0;
-  };
-
-  const emitTreeEvent = (event: BoardIndexTreeEvent): void => {
-    const observers = getTreeObservers?.();
-
-    if (!observers || observers.size === 0) return;
-    for (const observer of observers) observer(event);
-  };
   const tree = createSpatialTree<NodeKey>();
   let children: readonly unknown[] | null = null;
   let entries: readonly BoardMemberEntry[] = [];
@@ -271,9 +238,7 @@ export const createBoardIndex = ({
 
     layouts.set(layout.key, next);
     byId.set(layout.id, next);
-    if (tree.update(layout.key, bounds) && hasTreeObservers()) {
-      emitTreeEvent({ count: 1, key: layout.key, op: 'update' });
-    }
+    tree.update(layout.key, bounds);
   };
 
   const syncTree = (
@@ -315,51 +280,16 @@ export const createBoardIndex = ({
         );
       }
 
-      if (hasTreeObservers()) {
-        emitTreeEvent({
-          count: nextLayouts.size,
-          op: 'load',
-          syncId: allocateSyncId(),
-        });
-      }
-
       return;
     }
 
-    // Observers see one complete tree for the whole batch.
-    const applied: BoardIndexTreeEvent[] | undefined = hasTreeObservers()
-      ? []
-      : undefined;
-
-    for (const key of removed) {
-      if (tree.remove(key)) applied?.push({ key, op: 'remove' });
-    }
-    for (const { key, box } of updated) {
-      if (tree.update(key, aabbFromRect(box))) {
-        applied?.push({ key, op: 'update' });
-      }
-    }
-    for (const { key, box } of inserted) {
-      tree.insert(key, aabbFromRect(box));
-      applied?.push({ key, op: 'insert' });
-    }
-    if (applied?.length) {
-      const syncId = allocateSyncId();
-      for (const event of applied) {
-        emitTreeEvent({ ...event, count: 1, syncId });
-      }
-    }
+    for (const key of removed) tree.remove(key);
+    for (const { key, box } of updated) tree.update(key, aabbFromRect(box));
+    for (const { key, box } of inserted) tree.insert(key, aabbFromRect(box));
   };
 
-  const searchTree = (bounds: AABB): readonly NodeKey[] => {
-    const keys = tree.queryViewport(bounds);
-
-    if (hasTreeObservers()) {
-      emitTreeEvent({ count: keys.length, op: 'search' });
-    }
-
-    return keys;
-  };
+  const searchTree = (bounds: AABB): readonly NodeKey[] =>
+    tree.queryViewport(bounds);
 
   const isStroke = (entry: BoardMemberEntry) =>
     entry.node.type === types.stroke();

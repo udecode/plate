@@ -1,10 +1,12 @@
 import {
+  type Doc,
   type Editor,
   type ElementNode,
   isElementNode,
   type NodeJSON,
   type NodeKey,
   type Receipt,
+  type Step,
 } from '../../core';
 import type { InkCopy, InkCopyPlace, InkMark } from '../types';
 import { matchMarkBlock } from './inkAnchor.internal';
@@ -14,6 +16,7 @@ import {
   COPIES,
   DIGITIZED,
   MARKS,
+  advanceShownRecords,
   cached,
   docValueOf,
   findBlockById,
@@ -25,16 +28,14 @@ import {
   isLiveVoidBlock,
   readEffectiveDigitized,
   readRecord,
+  readShownRecords,
   recordSetChanges,
   recordSetIds,
   referencedCopyIds,
   type RecordSetVersion,
 } from './inkRecords.internal';
 
-export const readShownRecords = (
-  editor: Editor
-): Readonly<Record<string, Readonly<Record<string, unknown>>>> =>
-  docValueOf(editor).records ?? {};
+export { readShownRecords };
 
 export const readShownElementById = (
   editor: Editor,
@@ -45,6 +46,7 @@ export const readShownElementById = (
       key: NodeKey;
       node: ElementNode;
       path: InkPath;
+      root?: string;
     }>
   | undefined => findBlockById(editor, id);
 
@@ -74,7 +76,6 @@ type BlockEntry = {
 };
 
 type InkPlaces = {
-  blockOfKey: Map<NodeKey, string>;
   blocks: Map<string, BlockEntry>;
   copies: Map<string, InkCopy>;
   derivedShownMarks?: readonly InkMark[];
@@ -185,7 +186,6 @@ const setsOf = (records: ReturnType<typeof readShownRecords>) => ({
 });
 
 const emptyPlaces = (schema: InkSchemaLike): InkPlaces => ({
-  blockOfKey: new Map(),
   blocks: new Map(),
   copies: new Map(),
   held: new Map(),
@@ -243,7 +243,6 @@ const trackCopy = (
 
       block = { copies: new Map(), holder: holder ?? null, marks: new Set() };
       places.blocks.set(copy.block, block);
-      if (holder) places.blockOfKey.set(holder.key, copy.block);
     }
 
     block.copies.set(copy.id, copy);
@@ -289,13 +288,45 @@ const untrackCopy = (places: InkPlaces, copyId: string) => {
   entry.copies.delete(copyId);
   invalidateBlockMarks(places, entry);
   if (entry.copies.size === 0) {
-    if (entry.holder) places.blockOfKey.delete(entry.holder.key);
     places.blocks.delete(copy.block);
   }
 };
 
+const isSameBlockHolder = (
+  doc: Doc,
+  blockId: string,
+  holder: BlockHolder | null
+): boolean => {
+  if (!holder) {
+    if (doc.byId(blockId) !== null) return false;
+    for (const r of doc.roots()) {
+      if (doc.byId(blockId, r) !== null) return false;
+    }
+
+    return true;
+  }
+
+  const nextKey = doc.byId(blockId, holder.root);
+
+  if (nextKey !== holder.key) return false;
+
+  return doc.node(nextKey)?.value === holder.node;
+};
+
 export const advanceInkPlaces = (editor: Editor, receipt: Receipt) => {
   const owner = getInternalEditorRuntimeOwner(editor);
+  const allSteps: readonly Step[] =
+    receipt.changes.length > 0
+      ? receipt.changes.flatMap((c) => c.steps)
+      : receipt.change.steps;
+  const hasRecordStep = advanceShownRecords(editor, receipt, allSteps);
+
+  if (receipt.changes.length === 0 && receipt.change.steps.length === 0) {
+    committed.delete(owner);
+
+    return;
+  }
+
   const kept = committed.get(owner);
 
   if (!kept || receipt.after.version <= kept.version) return;
@@ -310,18 +341,24 @@ export const advanceInkPlaces = (editor: Editor, receipt: Receipt) => {
   }
 
   const { places, sets } = kept;
-  const store = getValueRecords(docValueOf(receipt.after));
-  const changedIn = (set: keyof typeof sets) => {
-    const before = sets[set];
+  let copiesChanged: readonly string[] = [];
+  let marksChanged: readonly string[] = [];
+  let digitizedChanged: readonly string[] = [];
 
-    sets[set] = readRecord(store, set) ?? EMPTY_SET;
+  if (hasRecordStep) {
+    const store = getValueRecords(docValueOf(receipt.after));
+    const changedIn = (set: keyof typeof sets) => {
+      const before = sets[set];
 
-    return recordSetChanges(before, sets[set]);
-  };
+      sets[set] = readRecord(store, set) ?? EMPTY_SET;
 
-  const copiesChanged = changedIn(COPIES);
-  const marksChanged = changedIn(MARKS);
-  const digitizedChanged = changedIn(DIGITIZED);
+      return recordSetChanges(before, sets[set]);
+    };
+
+    copiesChanged = changedIn(COPIES);
+    marksChanged = changedIn(MARKS);
+    digitizedChanged = changedIn(DIGITIZED);
+  }
 
   for (const id of copiesChanged) untrackCopy(places, id);
   if (marksChanged.length > 0) {
@@ -343,49 +380,21 @@ export const advanceInkPlaces = (editor: Editor, receipt: Receipt) => {
     }
   }
 
-  const allSteps = [
-    ...receipt.change.steps,
-    ...receipt.changes.flatMap((c) => c.steps),
-  ];
-  const structural = allSteps.some(
-    (s) =>
-      s.kind === 'split' ||
-      s.kind === 'join' ||
-      s.kind === 'move' ||
-      s.kind === 'wrap' ||
-      s.kind === 'unwrap' ||
-      s.kind === 'root' ||
-      s.kind === 'props'
-  );
-  const dirty = new Set<string>(structural ? places.blocks.keys() : []);
-  if (!structural) {
-    for (const key of receipt.dirty) {
-      const block = places.blockOfKey.get(key);
-      if (block !== undefined) dirty.add(block);
-    }
-    if (
-      dirty.size === 0 &&
-      allSteps.some((s) => s.kind === 'replace' || s.kind === 'mark')
-    ) {
-      for (const block of places.blocks.keys()) dirty.add(block);
-    }
-  }
-
   let anyBlockChanged = false;
 
-  if (dirty.size > 0) {
-    for (const blockId of dirty) {
-      const entry = places.blocks.get(blockId);
-
-      if (!entry) continue;
+  if (
+    places.blocks.size > 0 &&
+    allSteps.some((step) => step.kind !== 'record')
+  ) {
+    for (const [blockId, entry] of places.blocks) {
+      if (isSameBlockHolder(receipt.after.doc, blockId, entry.holder)) {
+        continue;
+      }
       const prevKey = entry.holder?.key;
       const prevNode = entry.holder?.node;
-
-      if (entry.holder) places.blockOfKey.delete(entry.holder.key);
       const next = readShownElementById(editor, blockId);
 
       entry.holder = next ?? null;
-      if (next) places.blockOfKey.set(next.key, blockId);
       if (prevKey === next?.key && prevNode === next?.node) continue;
 
       anyBlockChanged = true;
