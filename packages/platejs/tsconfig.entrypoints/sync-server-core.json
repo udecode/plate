@@ -25,6 +25,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./kernel-log.json"
+    },
+    {
       "path": "./sync.json"
     }
   ]
