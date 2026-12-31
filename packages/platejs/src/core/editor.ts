@@ -95,6 +95,12 @@ export function openEditor(options: EditorOptions = {}): Editor {
     options.initialSelection ?? null
   );
   host.session = session;
+  host.openDetached = (writer) =>
+    openEditor({
+      plugins: host.compiled.input,
+      userId: writer,
+      history: false,
+    });
   if (
     options.history !== false &&
     host.compiled.options.get('history')?.enabled !== false

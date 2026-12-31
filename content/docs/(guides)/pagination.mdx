@@ -294,13 +294,10 @@ instead of mounting eager React components for every block:
    `nodeView({ type, component, spec, hydrate: 'viewport' | 'interact' })`, and
    reserve `hydrate: 'eager'` for always-interactive widgets (see
    [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier)).
-3. **DOM windowing:** pair `features={[EditorRoot()]}` with
-   `virtualized={{ threshold: 500, estimatedBlockSize: 32, overscan: 4 }}` on
-   bare `<PlateView>` (copied Plate UI `<Editor>` already includes
-   `EditorRoot()`) so small documents mount whole while 500+ block paged
-   documents window off-screen DOM cleanly with `PaginationPlugin` (do not
-   combine `features={[virtualized()]}` with `threshold`, because
-   `virtualized()` forces virtualization on for all block counts; see
+3. **DOM windowing:** pass
+   `virtual={{ estimate: 32, overscan: 4 }}` on `<PlateView>` (or copied
+   Plate UI `<Editor>`) for 500+ block paged documents so off-screen DOM windows
+   cleanly with `PaginationPlugin` (omit `virtual` for small documents; see
    [Virtualized Rendering](/docs/virtualized-rendering#4-axis-scaling-architecture)).
 4. **Scoped subscriptions:** pass `{ dependsOn }` to `useEditorSelector` on
    page chrome and toolbar controls.

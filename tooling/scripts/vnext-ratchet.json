@@ -17,8 +17,8 @@
     "platejsReactCustomComponentPeer": 175,
     "platejsReactListPluginPeer": 219,
     "platejsReactCommentsPluginPeer": 180,
-    "sync": 39,
-    "syncLocal": 45.5,
+    "sync": 77.5,
+    "syncE2ee": 19.5,
     "e2eeVault": 37.2
   },
   "maxLazyChunks": {
@@ -35,7 +35,7 @@
     "platejsReactListPluginPeer": 0,
     "platejsReactCommentsPluginPeer": 0,
     "sync": 0,
-    "syncLocal": 0,
+    "syncE2ee": 0,
     "e2eeVault": 0
   },
   "substrateLoc": 78000,

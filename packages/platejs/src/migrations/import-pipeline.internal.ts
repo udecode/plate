@@ -8,7 +8,7 @@ import {
   isSchemaVoid,
   schemaAllowsElementType,
   schemaApplyNodeDefaults,
-  schemaAssertDocument,
+  schemaValidateNodes,
   toWellFormed,
 } from './detached.internal';
 import * as C from './import-core.internal';
@@ -654,20 +654,10 @@ export function importDialect(
     const doc: DocumentValue = {
       children: blocks.length ? blocks : [N.paragraphNode(s)],
     };
-    if (schema) {
-      try {
-        schemaAssertDocument(schema, doc);
-      } catch (error) {
-        C.diagnose(
-          s,
-          'schema-repair',
-          '$',
-          format,
-          'lossy',
-          error instanceof Error ? error.message : 'Schema invalid'
-        );
-        return { diagnostics: s.diagnostics, ok: false };
-      }
+    const schemaError = schema && schemaValidateNodes(schema, doc.children);
+    if (schemaError) {
+      C.diagnose(s, 'schema-repair', '$', format, 'lossy', schemaError);
+      return { diagnostics: s.diagnostics, ok: false };
     }
     return options?.lossPolicy === 'reject' && s.hasLossy
       ? { diagnostics: s.diagnostics, ok: false }

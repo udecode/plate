@@ -31,6 +31,10 @@ export {
 } from './targets-templates.mjs';
 
 export const ENSURE_PLATEJS_DIST_INPUTS = [
+  'packages/platejs/scripts/build-initializers.mjs',
+  'packages/platejs/scripts/build-vnext.mjs',
+  'packages/platejs/scripts/platform-source-map.json',
+  'packages/platejs/scripts/subpath-source-map.json',
   'tooling/scripts/check-package-build-artifacts.mjs',
   'tooling/scripts/check-package-declaration-brands.mjs',
   'tooling/scripts/check-package-runtime-graph.mjs',

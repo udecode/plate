@@ -10,7 +10,7 @@ import {
 /**
  * Makes an editor that lives as long as the component. It makes another one when `id`, `userId` or one of `deps`
  * changes, and leaves other changes to the options alone. Its plugins mount when the component shows for the first time,
- * and clean up when it is gone. Hiding it in an <Activity> leaves them on.
+ * and clean up when it is gone. Hiding it in an `<Activity>` leaves them on.
  */
 export function useCreateEditor(
   options: EditorOptions = {},

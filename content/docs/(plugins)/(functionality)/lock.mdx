@@ -311,7 +311,7 @@ Subscribe to normalized `LockRefusal` payloads (`{ blockingKeys?: readonly strin
 
 ### `isLockRefusal(value)`
 
-Type guard from `platejs/lock` returning `true` when a refusal payload from `updateResult(editor, ...)` or `onRefusal` is a `LockRefusal` (`reason === 'block-locked'`).
+Type guard from `platejs/lock` returning `true` when a refusal payload from `editor.updateResult(...)` or `subscribeLockRefusals(...)` is a `LockRefusal` (`reason === 'block-locked'`).
 
 ### `hasEditableAISelection(editor, options)`
 

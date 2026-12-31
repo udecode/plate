@@ -312,7 +312,7 @@ const server = createSyncServer({
 
 ### `isLockRefusal(value)`
 
-来自 `platejs/lock` 的类型守卫，当 `updateResult(editor, ...)` 或 `onRefusal` 的拒绝载荷为 `LockRefusal`（`reason === 'block-locked'`）时返回 `true`。
+来自 `platejs/lock` 的类型守卫，当 `editor.updateResult(...)` 或 `subscribeLockRefusals(...)` 的拒绝载荷为 `LockRefusal`（`reason === 'block-locked'`）时返回 `true`。
 
 ### `hasEditableAISelection(editor, options)`
 

@@ -661,13 +661,10 @@ Matching cannot mutate the editor.
 | `editor` | A read-only editor projection with `read`, `key` and read-only plugin portals; `editor.key(node)` returns a node's stable key, as the full editor's `editor.key` does |
 | `isCollapsed` | Whether the selection is collapsed |
 | `plugin` | The plugin that owns the rule; use `pluginElementType(editor, plugin)` for persisted identity. |
-| `getBlockEntry()` | The current block's `Block`, or `undefined` |
-| `getBlockStartRange()` | The range from block start to current selection |
-| `getBlockStartText()` | The text from block start to current selection |
-| `getCharBefore()` | The character immediately before the cursor |
-| `getCharAfter()` | The character immediately after the cursor |
-
-The `get*` helpers are memoized; calling them twice inside the same rule evaluation doesn't recompute. That matters because multiple rules can share the same evaluation pass.
+| `block` | The current `Block` containing the caret (inspect its text with `innerText(state, block)` or `textOf`) |
+| `match` | The `RegExpExecArray` matched against the block text up to the caret |
+| `range` | The `Span` covering the matched text in the document |
+| `tx` | The active `Transaction` (in `run`) |
 
 Target-specific read fields:
 
@@ -709,8 +706,7 @@ rule matches, the original command runs normally.
 | `apply` | Mutates `tx`, then consumes, returns `next(...)`, or returns `decline()` |
 | `followUp` | Replaces `apply` on an `insertData` rule and runs after the paste lands, as its own undo step |
 | `priority` | Sort order for rules on the same target |
-| `on` | Block-fence commit mode: `'match'` or `'break'` |
-| `mimeTypes` | Narrows an `insertData` rule to specific MIME types |
+| `on` | Trigger mode: `'text'` (after typed text) or `'break'` (on Enter) |
 
 <Callout>
 **Use `enabled` for policy, not `match`.** The matcher should own the *syntax*

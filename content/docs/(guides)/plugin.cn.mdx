@@ -266,7 +266,7 @@ const TextAlignPlugin = definePlugin({
 });
 ```
 
-`inject.nodeProps` 负责渲染，constructor 的 `formats` callback 把双向 HTML
+`inject(...)`（`injectFacet`）负责渲染，constructor 的 `formats` callback 把双向 HTML
 声明绑定到插件 schema。`defineFormats` 根据 property 声明推断 `value`。两条
 路径都使用 author callback 的 `schema.properties.textAlign` 编译 handle；consumer
 通过类型化节点字段或插件语义能力访问数据，而不读取该 property 映射。`name`
@@ -526,13 +526,10 @@ const StyledFindPlugin = definePlugin({
 
 ### View-Local Element Attribute
 
-plugin 需要为少量完整 element host 添加响应式 attribute 时，使用
-`render.useViewElementAttributes`。每个 mounted view 中启用的 plugin 只有一个 hook
-program，并返回 `{ key, attributes }[]`。`render.attributes` 与
-`inject.nodeProps.transformProps` 会按 node 运行，因此必须保持纯函数。只绘制带有其 node key
-的 text 的注入应设置 `inject.nodeProps.textScope: 'useNodeKey'`，这样在其他 text
-中输入时，该注入不再强制触发 React 渲染。inline range
-使用 `decorate`，结构化输出使用 component 或 slot。参见
+plugin 需要为已渲染 element 添加响应式 attribute 时，使用
+`reactRenderFacet`（`{ type, useAttributes({ editor, node }) }`）。`render.attributes` 与
+`inject(...)` 回调会按 node 运行，因此必须保持纯函数。inline range
+使用 `decorationFacet`，结构化输出使用 component 或 slot。参见
 [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render)。
 
 ### HTML document preparation

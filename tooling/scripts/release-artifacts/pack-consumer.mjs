@@ -334,7 +334,8 @@ async function packAndInstallPackageAsync({
       ...packageExport,
       ...runtimeMetadata,
       runtimeExportNames: parseRuntimeExportNames(
-        readFileSync(targetPath, 'utf-8')
+        readFileSync(targetPath, 'utf-8'),
+        targetPath
       ),
     };
   });

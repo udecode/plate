@@ -76,7 +76,54 @@ export {
   fromBase64Url,
   toBase64Url,
 } from '../sync/e2ee/crypto';
-export * from '../sync/e2ee';
+export {
+  type BlindRelay,
+  createBlindRelay,
+  loopbackBlindRelayTransport,
+} from '../sync/e2ee/blind-relay';
+export {
+  type BlindRelayOptions,
+  memoryRelayStore,
+  type RelayStore,
+} from '../sync/e2ee/blind-relay-core';
+export { decryptEnvelope, encryptEnvelope } from '../sync/e2ee/envelopes';
+export {
+  createGenesisKeyEpoch,
+  rotateKeyEpoch,
+  unwrapEpochKey,
+  verifyKeyEpochGraph,
+} from '../sync/e2ee/epochs';
+export { generateDeviceIdentity } from '../sync/e2ee/identity';
+export type { E2eeMemberRole } from '../sync/e2ee/ratchet-geometry';
+export type {
+  BlindRelayEpochResult,
+  BlindRelayEvent,
+  BlindRelayHandlers,
+  BlindRelayLog,
+  BlindRelayPublishResult,
+  BlindRelayScope,
+  BlindRelayTransport,
+  DeviceIdentity,
+  DevicePublicIdentity,
+  E2eeEpochMember,
+  E2eeMemberInput,
+  EncryptedEnvelope,
+  EnvelopeBase,
+  EnvelopeKind,
+  EpochConflictResolution,
+  KeyEpochId,
+  KeyEpochRecord,
+  KeyEpochResult,
+  RatchetTreePathEntry,
+  RatchetTreeUpdate,
+  RelayPage,
+  RelayRecord,
+  TreePathCiphertext,
+  UnreadableEnvelopeReason,
+  VerifiedKeyEpochGraph,
+  VerifyKeyEpochGraphResult,
+  VersionVector,
+} from '../sync/e2ee/types';
 export {
   computeMembersHash,
   type EpochMembershipOp,

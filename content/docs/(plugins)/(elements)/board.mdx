@@ -763,7 +763,7 @@ export function createSyncedBoardEditor({
 }: {
   current: DocumentJSON;
   currentUser: { id: string };
-  fetchSyncToken: (roomId: string) => Promise<string>;
+  fetchSyncToken: (room: string) => Promise<string>;
   newRoomId: string;
 }) {
   return createEditor({

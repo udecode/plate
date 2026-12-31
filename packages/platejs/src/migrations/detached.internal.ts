@@ -9,6 +9,7 @@ import {
   type Span,
   type TextNode,
 } from '../core';
+import { hasAsciiControl } from '../core/render-values';
 import { selectionRoot as coreSelectionRoot } from '../core/tree-selection';
 import {
   cloneValue,
@@ -20,6 +21,7 @@ import {
 
 export {
   cloneValue,
+  hasAsciiControl,
   isPlainRecord,
   isSafeObjectKey,
   nodePlainText as nodeText,
@@ -97,27 +99,14 @@ export const fnv1a64Hex = (input: string): string => {
   return hash.toString(16).padStart(16, '0');
 };
 
+const LONE_SURROGATE_RE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
 export const toWellFormed = (value: string): string => {
-  const native = (value as { toWellFormed?: () => string }).toWellFormed;
-  if (typeof native === 'function') return native.call(value);
-  let out = '';
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code >= 0xd8_00 && code <= 0xdb_ff) {
-      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc_00 && next <= 0xdf_ff) {
-        out += value[i] + value[i + 1];
-        i += 1;
-      } else {
-        out += '\uFFFD';
-      }
-    } else if (code >= 0xdc_00 && code <= 0xdf_ff) {
-      out += '\uFFFD';
-    } else {
-      out += value[i];
-    }
-  }
-  return out;
+  const fn = (value as { toWellFormed?: () => string }).toWellFormed;
+  return typeof fn === 'function'
+    ? fn.call(value)
+    : value.replace(LONE_SURROGATE_RE, '\uFFFD');
 };
 
 export const isNonNegativeSafeInt = (value: unknown): value is number =>
@@ -126,19 +115,12 @@ export const isNonNegativeSafeInt = (value: unknown): value is number =>
 export const isSafeNonEmptyKey = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && isSafeObjectKey(value);
 
-export const hasAsciiControl = (value: string): boolean => {
-  for (let i = 0; i < value.length; i += 1) {
-    const c = value.charCodeAt(i);
-    if (c < 0x20 || c === 0x7f) return true;
-  }
-  return false;
-};
-
 export const hasSameLeafMarks = (a: TextNode, b: TextNode): boolean => {
-  const ak = Object.keys(a).filter((k) => k !== 'text' && a[k] !== undefined);
-  const bk = Object.keys(b).filter((k) => k !== 'text' && b[k] !== undefined);
+  const keys = (n: TextNode) =>
+    Object.keys(n).filter((k) => k !== 'text' && n[k] !== undefined);
+  const ak = keys(a);
   return (
-    ak.length === bk.length &&
+    ak.length === keys(b).length &&
     ak.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
   );
 };
@@ -324,35 +306,34 @@ export const schemaAllowsElementType = (
   parentType: string,
   childType: string
 ): boolean => {
+  const parent = schema.nodes.get(parentType);
   const expr =
     parentType === 'root' || parentType === MAIN_ROOT_KEY
       ? (schema.root ?? 'block+')
-      : schema.nodes.get(parentType)?.content;
+      : parent?.content;
   if (expr === undefined) return true;
-  const parentSpec = schema.nodes.get(parentType);
-  if (parentSpec?.void) return false;
-  const tokens: readonly string[] =
-    expr.match(/[A-Za-z_][A-Za-z0-9_-]*/g) ?? [];
-  if (tokens.includes(childType)) return true;
-  const childSpec = schema.nodes.get(childType);
-  const groups = (childSpec?.group ?? (childSpec?.inline ? 'inline' : 'block'))
-    .split(/\s+/)
-    .filter(Boolean);
-  return groups.some((g) => tokens.includes(g));
+  if (parent?.void) return false;
+  const tokens: readonly string[] = expr.match(/[A-Za-z_][\w-]*/g) ?? [];
+  const child = schema.nodes.get(childType);
+  return (
+    tokens.includes(childType) ||
+    (child?.group ?? (child?.inline ? 'inline' : 'block'))
+      .split(/\s+/)
+      .some((g) => g && tokens.includes(g))
+  );
 };
 
 export const schemaHasElementProp = (
   schema: EditorSchema,
   elementType: string,
   propKey: string
-): boolean => {
-  if (schema.nodes.get(elementType)?.properties?.[propKey]) return true;
-  const shared = schema.properties.get(propKey);
-  if (!shared?.length) return false;
-  return shared.some(
-    (spec) => !spec.targets || spec.targets.includes(elementType)
+): boolean =>
+  Boolean(
+    schema.nodes.get(elementType)?.properties?.[propKey] ||
+    schema.properties
+      .get(propKey)
+      ?.some((spec) => !spec.targets || spec.targets.includes(elementType))
   );
-};
 
 export const schemaApplyNodeDefaults = (
   schema: EditorSchema,
@@ -362,10 +343,7 @@ export const schemaApplyNodeDefaults = (
   if (!defaults) return node;
   let patched: Record<string, Json | undefined> | null = null;
   for (const [k, v] of Object.entries(defaults)) {
-    if (!Object.hasOwn(node, k)) {
-      patched ??= { ...node };
-      patched[k] = v;
-    }
+    if (!Object.hasOwn(node, k)) (patched ??= { ...node })[k] = v;
   }
   return (patched as ElementNode | null) ?? node;
 };
@@ -376,33 +354,26 @@ export const isSchemaVoid = (schema: EditorSchema, type: string): boolean =>
 export const isSchemaInline = (schema: EditorSchema, type: string): boolean =>
   Boolean(schema.nodes.get(type)?.inline);
 
-export const schemaAssertDocument = (
+export const schemaValidateNodes = (
   schema: EditorSchema,
-  doc: DocumentJSON
-): void => {
-  const visit = (nodes: readonly NodeJSON[]) => {
-    for (const node of nodes) {
-      if (isElementNode(node)) {
-        if (schema.nodes.size > 0 && !schema.nodes.has(node.type)) {
-          throw new Error(`Unknown element type "${node.type}".`);
-        }
-        const bad = schema.invalid(schema, node);
-        if (bad.length > 0) {
-          throw new Error(
-            `Invalid properties on "${node.type}": ${bad.join(', ')}.`
-          );
-        }
-        visit(node.children);
-      } else {
-        const bad = schema.invalid(schema, node);
-        if (bad.length > 0) {
-          throw new Error(`Invalid text marks: ${bad.join(', ')}.`);
-        }
+  nodes: readonly NodeJSON[]
+): string | null => {
+  for (const node of nodes) {
+    const bad = schema.invalid(schema, node);
+    if (isElementNode(node)) {
+      if (schema.nodes.size > 0 && !schema.nodes.has(node.type)) {
+        return `Unknown element type "${node.type}".`;
       }
+      if (bad.length) {
+        return `Invalid properties on "${node.type}": ${bad.join(', ')}.`;
+      }
+      const err = schemaValidateNodes(schema, node.children);
+      if (err) return err;
+    } else if (bad.length) {
+      return `Invalid text marks: ${bad.join(', ')}.`;
     }
-  };
-  visit(doc.children);
-  for (const rc of Object.values(doc.roots ?? {})) visit(rc);
+  }
+  return null;
 };
 
 export { isElementNode, isTextNode };

@@ -241,17 +241,15 @@ const receipt = editor.update((tx) => {
 });
 ```
 
-Every shared field change lists its key in `commit.dirtyStateKeys`, including
-writes from `tx.setField`, `rootsReplace`, history undo/redo, and remote
-sync updates. Values read from `getPluginStore` are isolated from live editor state,
-so mutating a returned `Date`, `Map`, `Set`, or typed array never corrupts the
-editor.
+Every shared record write is carried on the commit's `receipt.changes`,
+including writes from `recordSet`, `recordPatch`, `recordDelete`,
+`rootsReplace`, history undo/redo, and remote sync updates. Read values with
+`recordGet(editor, collection, key)`.
 
-Set a shared field with `tx.setField`, and collaborators and late joiners
-receive its value. Use a deterministic `initial` value
-on shared fields so fresh and reopened documents match before the first write.
-Keep a large shared value in the app or collaboration service, and store only
-its id in a field.
+Set a shared record with `recordSet(tx, collection, key, value)`, and
+collaborators and late joiners receive its value. Keep large binary or
+application payloads in your app or collaboration service, and store only the
+reference ID in a document record.
 
 Within one transaction, if the final value equals the baseline value, Plate
 emits no register step and keeps the baseline bytes. When a remote peer's write

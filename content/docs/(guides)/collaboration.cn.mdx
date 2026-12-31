@@ -72,35 +72,35 @@ import { UserDirectoryProvider } from '@/components/editor/user-directory';
 
 export function CollaborativeEditor({
   fetchSyncToken,
-  roomId,
+  room,
   user,
   users,
 }: {
   fetchSyncToken: (room: string) => Promise<string>;
-  roomId: string;
+  room: string;
   user: { id: string; name: string };
   users: Record<string, { avatarUrl?: string; id: string; name: string }>;
 }) {
   const editor = useCreateEditor(
     {
-      id: `doc-${roomId}`,
+      id: `doc-${room}`,
       plugins: [
         ...BasicBlocksKit,
         ...SuggestionKit,
         ...DiscussionKit,
         CollaborationPlugin.create({
-          room: roomId,
+          room,
           transport: webSocketTransport(
-            `wss://sync.example.com/rooms/${roomId}`,
+            `wss://sync.example.com/rooms/${room}`,
             {
-              token: () => fetchSyncToken(roomId),
+              token: () => fetchSyncToken(room),
             }
           ),
         }),
       ],
       userId: user.id,
     },
-    [roomId, user.id]
+    [room, user.id]
   );
 
   const status = useSyncStatus(editor);

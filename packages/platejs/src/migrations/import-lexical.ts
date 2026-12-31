@@ -211,45 +211,34 @@ const lexicalList = (
         const out: Descendant[] = [];
         if (inline.length || !nested.length) {
           const kids = convertInline(inline, `${ip}.children`);
-          const textAlign = alignOf(rawItem.format);
-          if (kids.some((c) => C.isBlockElement(c, s))) {
-            let marked = false;
-            const blocks = C.groupInlineRuns(
-              kids,
-              (c) => !C.isBlockElement(c, s),
-              (run) =>
-                C.element('paragraph', ip, it, { textAlign }, run, {
-                  textAlign: 'format',
-                }) as ElementNode
-            ) as ElementNode[];
-            for (const b of blocks) {
-              out.push(
-                C.applyList(
-                  s,
-                  b,
-                  marked
-                    ? { indent }
-                    : { checked, indent, listStart, listType },
-                  ip,
-                  it
-                )
-              );
-              marked = true;
-              listStart = undefined;
-            }
-          } else {
-            out.push(
-              C.element(
-                'paragraph',
-                ip,
-                it,
-                { checked, indent, listStart, listType, textAlign },
+          const para = (c: readonly Descendant[]) =>
+            C.element(
+              'paragraph',
+              ip,
+              it,
+              { textAlign: alignOf(rawItem.format) },
+              c,
+              { textAlign: 'format' }
+            ) as ElementNode;
+          const blocks = kids.some((c) => C.isBlockElement(c, s))
+            ? (C.groupInlineRuns(
                 kids,
-                { textAlign: 'format' }
+                (c) => !C.isBlockElement(c, s),
+                para
+              ) as ElementNode[])
+            : [para(kids)];
+          blocks.forEach((b, idx) => {
+            out.push(
+              C.applyList(
+                s,
+                b,
+                idx ? { indent } : { checked, indent, listStart, listType },
+                ip,
+                it
               )
             );
-            listStart = undefined;
-          }
+          });
+          listStart = undefined;
         }
         for (const [sub, sp] of nested) {
           out.push(
@@ -330,15 +319,16 @@ const lexical: Dialect = {
       ) {
         const es = cap.editorState;
         const rt = es.root as R;
-        const cp0 = `${p}.caption`;
-        const cp1 = `${cp0}.editorState`;
-        const cp2 = `${cp1}.root`;
-        C.checkKeys(s, cap, cp0, t, 'editorState');
-        C.checkKeys(s, es, cp1, t, 'root');
-        C.checkKeys(s, rt, cp2, t, BASE);
-        const ex = extractCaption(s, rt.children, `${cp2}.children`);
+        C.checkKeys(s, cap, `${p}.caption`, t, 'editorState');
+        C.checkKeys(s, es, `${p}.caption.editorState`, t, 'root');
+        C.checkKeys(s, rt, `${p}.caption.editorState.root`, t, BASE);
+        const ex = extractCaption(
+          s,
+          rt.children,
+          `${p}.caption.editorState.root.children`
+        );
         captionText = ex.text;
-        if (ex.hadFmt) C.diagnose(s, 'dropped-mark', cp0, t);
+        if (ex.hadFmt) C.diagnose(s, 'dropped-mark', `${p}.caption`, t);
       } else if (cap != null) r.d('caption');
       return [
         emit(

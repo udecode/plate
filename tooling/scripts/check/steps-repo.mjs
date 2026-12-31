@@ -22,6 +22,7 @@ const PLATEJS_BUILD_INPUTS = [
   'packages/platejs/package.json',
   'packages/platejs/scripts/build-initializers.mjs',
   'packages/platejs/scripts/build-vnext.mjs',
+  'packages/platejs/scripts/platform-source-map.json',
   'packages/platejs/scripts/subpath-source-map.json',
 ];
 

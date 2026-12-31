@@ -150,7 +150,7 @@ export const snapshotEditorJsonValue = <T = unknown>(
           k === 'children' &&
           typeof getter === 'function' &&
           desc.set === undefined &&
-          String(getter).includes('chunkedToArray(mainChunks)')
+          Symbol.for('lazy.c') in getter
         ) {
           val = Reflect.apply(getter, rec, []);
         } else bad();

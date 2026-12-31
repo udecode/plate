@@ -277,8 +277,8 @@ selector callback, `equalityFn` replaces that comparison.
 | Name | Type | Description |
 | --- | --- | --- |
 | `plugin` | `Plugin` | The plugin whose editor-local store should be observed. |
-| `keyOrSelector` | `keyof InferPluginStoreState<C> \| keyof InferSelectors<C> \| ((state) => T)` | A state key, named selector key, or selector callback. |
-| `...args` | `any[]` *(optional)* | Arguments for a named selector. A selector callback instead takes `{ equalityFn? }` as the final options object. |
+| `select` | `keyof StoreOf<P> \| ((state: Readonly<StoreOf<P>>) => T)` *(optional)* | A state field key or a selector callback. Omit to subscribe to the full store state. |
+| `equalityFn` | `(a: T, b: T) => boolean` *(optional)* | Custom equality check when passing a selector callback. |
 
 ```tsx
 import { definePlugin, pluginStoreFacet, provide } from "platejs";
@@ -335,10 +335,9 @@ describes. Pass `{ equalityFn }` to replace that comparison.
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `editor` | `Editor` *(optional)* | Explicit editor or view instance. When omitted, reads the editor from `useEditor()`. |
-| `plugin` | `Plugin` | The plugin whose view state, declared by `initialViewState`, the hook reads. |
-| `keyOrSelector` | `keyof InferPluginViewState<C> \| ((state: InferPluginViewState<C>) => T)` | A view-state field key or a selector callback deriving a value from the view state. |
-| `options` | `{ equalityFn?: (a: T, b: T) => boolean }` *(optional)* | Comparison options when passing a selector callback. |
+| `plugin` | `PluginRef` | The plugin whose view state, declared by `initialViewState`, the hook reads. |
+| `select` | `keyof ViewStoreOf<P> \| ((state: Readonly<ViewStoreOf<P>>) => T)` *(optional)* | A view-state field key or a selector callback deriving a value from the view state. Omit to read the full view state. |
+| `equalityFn` | `(a: T, b: T) => boolean` *(optional)* | Custom equality check when passing a selector callback. |
 
 ```tsx
 import { DetailsPlugin, getPluginViewStore } from "platejs";

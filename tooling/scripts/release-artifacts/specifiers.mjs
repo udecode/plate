@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 import { parse } from '@babel/parser';
 
@@ -12,6 +13,9 @@ import {
 const namedExportBlockPattern = /\bexport\s*\{([^}]*)\}/g;
 const directNamedExportPattern =
   /\bexport\s+(?:async\s+)?(?:const|function|class|let|var)\s+([A-Za-z_$][\w$]*)/g;
+const exportStarFromPattern = /\bexport\s+\*\s+from\s+['"]([^'"]+)['"]/g;
+const exportStarAsPattern =
+  /\bexport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+['"][^'"]+['"]/g;
 const hasModuleKeywordPattern = /\b(?:import|export|require)\b/u;
 const needsDeepAstWalkPattern =
   /\b(?:import\s*\(|require\s*\(|declare\s+module\b)/u;
@@ -30,8 +34,9 @@ const SKIP_AST_KEYS = new Set([
   'trailingComments',
 ]);
 
-export function parseRuntimeExportNames(source) {
+export function parseRuntimeExportNames(source, filePath, seen = new Set()) {
   const names = new Set();
+  if (filePath) seen.add(filePath);
 
   for (const match of source.matchAll(namedExportBlockPattern)) {
     for (const item of match[1].split(',')) {
@@ -46,6 +51,27 @@ export function parseRuntimeExportNames(source) {
 
   for (const match of source.matchAll(directNamedExportPattern)) {
     names.add(match[1]);
+  }
+
+  for (const match of source.matchAll(exportStarAsPattern)) {
+    names.add(match[1]);
+  }
+
+  if (filePath) {
+    const baseDir = dirname(filePath);
+    for (const match of source.matchAll(exportStarFromPattern)) {
+      const specifier = match[1];
+      if (!specifier.startsWith('.')) continue;
+      const target = resolve(baseDir, specifier);
+      if (seen.has(target) || !existsSync(target)) continue;
+      for (const name of parseRuntimeExportNames(
+        readFileSync(target, 'utf-8'),
+        target,
+        seen
+      )) {
+        names.add(name);
+      }
+    }
   }
 
   return [...names].sort(compareStrings);

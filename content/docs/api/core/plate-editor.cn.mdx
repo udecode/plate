@@ -170,12 +170,6 @@ export function useBasicEditor() {
       当前 log level 允许时记录 warning。
     </APIItem>
     <APIItem
-      name="editor.state"
-      type="(editor: Editor, message: string, type?: string, detail?: unknown) => void"
-    >
-      默认抛出 `Error`。用 `createEditor` 配置 logging 或 `throwErrors`。
-    </APIItem>
-    <APIItem
       name="parseHtml"
       type="(source: string, editor: Editor, options?: HtmlParseOptions) => HtmlDocumentParseResult | HtmlSliceParseResult"
     >

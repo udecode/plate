@@ -697,7 +697,7 @@ const baseHandler = createMcpHandler(
         },
         async (args, extra) => {
           const userId = String(extra.authInfo?.extra?.userId ?? 'anonymous');
-          const room = String(extra.authInfo?.extra?.roomId ?? 'default');
+          const room = String(extra.authInfo?.extra?.room ?? 'default');
           const peer = createEditor({
             history: false,
             plugins: [

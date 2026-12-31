@@ -209,7 +209,7 @@ decode: ({ data, report }) => {
 ```
 
 返回 `null` 或 `false` 且不报告时保持静默。`accept` 或 `decode` 抛出时，Plate
-丢弃该 format 的报告，并把 error 发送到 `lifecycleErrorSink`。
+丢弃该 format 的报告，并把 error 发送到 `reportError`（或 `console.error`）。
 
 当 `maxLength` 截断粘贴内容，或 schema 或 `replaceSlice` handler 拒绝某个 format
 的内容而由之后的 format 插入时，Plate 会添加一条 `lossy` 报告：`Some content did
@@ -225,11 +225,10 @@ here.`。若某个 format 的内容只是一个空的开放区块（例如复制
   内容，由下一个 format 继续尝试。Clipboard data 不可信，遇到错误输入时返回
   `null`，不要 throw。
 - `decode` 返回空 slice：该 format 认领 payload，但其中没有可插入的内容，例如该
-  format 有意略去了全部内容。Paste 到此结束，不插入内容，选区保持不变，
-  `onPasteResult` 收到 `inserted: false` 与本次 paste 的报告。
+  format 有意略去了全部内容。Paste 到此结束，不插入内容，选区保持不变。
 - `encode` 返回 `null`：该 slice 对这个 MIME type 没有可写内容。同一 type 的
   下一个 encoder 仍可写入。
-- Throw 表示 bug。Plate 捕获异常并发送到 editor 的 `lifecycleErrorSink`，然后
+- Throw 表示 bug。Plate 捕获异常并发送到 `reportError`（或 `console.error`），然后
   继续下一个 format，因此出错的 format 不会阻止 paste 或 copy。`decode` 返回
   无效的 `Slice`，或 `encode` 返回既非 string 也非 `null` 的值时，按同样
   方式报告。
@@ -285,9 +284,7 @@ media 只保留 fallback content。没有可插入内容时，HTML format 仍会
 
 ### Paste 结果
 
-对 Plate 内置 format 处理的每次 paste，`PlateView` 调用一次
-`onPasteResult`：粘贴内容 commit 之后（`inserted: true`），或没有插入任何内容时
-（`inserted: false`），即没有 format 能插入 payload，或某个 format 以空 slice 认领了它。
+通过 `PlateView` 的 `onPaste` 或 `dataTransferFormatFacet` 拦截剪贴板载荷，并处理内置 format 在粘贴提交或拒绝时生成的诊断信息。
 
 ```tsx
 import { PlateView } from 'platejs/react';
@@ -300,26 +297,14 @@ import { PlateView } from 'platejs/react';
 />;
 ```
 
-`diagnostics` 包含被插入内容的 format 的报告，或以空 slice 认领 payload 的 format
+格式 `diagnostics` 包含被插入内容的 format 的报告，或以空 slice 认领 payload 的 format
 的报告。之前无法使用的 format 报告的损失
 会保留在列表中，除非被插入的 format 解码的是同一 MIME type：与 HTML 文本相同的
 plain text 并不能恢复 HTML 丢失的内容。
 
-只会调用接收 paste 的 editor surface，且仅在其仍挂载时调用。`onPaste` 或
-`commandFacet.insertData` handler 不经内置 format 处理 paste 时、drop 时（drop 通过 `onDropResult` 报告），以及单独
-调用 `decodeSlice`（内容插入时返回 `true`，没有插入内容时返回 `false`，编辑器拒绝 update 时返回 `undefined`）时都不会调用
-`onPasteResult`。在 paste 期间通过 `insertData` 插入的 `onPaste` handler 会收到该次
-插入的结果。
+单独调用 `decodeSlice` 时，内容插入返回 `true`，没有插入内容返回 `false`，编辑器拒绝更新返回 `undefined`。外部 drop 落到可写目标但被拒绝或未插入任何内容时，选区保持不变。
 
-对于 drop，`PlateView` 会用 `EditableDropResult` 调用 `onDropResult`：
-
-- `{ kind: 'data', diagnostics, inserted }`：由内置数据 format 处理的外部 drop（形状与 `onPasteResult` 一致）。当目标可写但 drop 被拒绝或未插入任何内容时，选区保持不变且 `inserted` 为 `false`。
-- `{ kind: 'transfer', outcome }`：通过 Plate transfer 结算的同编辑器拖拽移动或复制。
-
-Plate 和 Registry `Editor` 默认不显示 paste 或 drop 结果 UI。仅当应用能够解释损失或提供有用
-的恢复操作时，才添加 `onPasteResult` 或 `onDropResult`。
-
-Paste 结果不会指明处理 paste 的 format。某个 source 持续丢失内容时，添加缺失的
+Plate 和 Registry `Editor` 默认不显示 paste 或 drop 结果 UI。某个 source 持续丢失内容时，添加缺失的
 mapping：在所属 plugin 的 `formats` 中添加 HTML rule，或为该 MIME type 添加
 format。
 

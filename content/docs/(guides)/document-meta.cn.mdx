@@ -173,7 +173,7 @@ export function ImportTitleButton() {
 
 ## 持久化字段与本地字段
 
-省略 `persist` 即可定义本地运行时字段。Plate 会使该值可通过 `state.getField(field)` 读取，并在 `valueOf(editor)` 中省略它。
+通过 `pluginStoreFacet` 定义本地运行时状态。Plate 会使该值可通过 `getPluginStore(editor, plugin)` 读取，并在 `valueOf(editor)` 中省略它。
 
 ```tsx
 const SidePanelPlugin = definePlugin({
@@ -201,9 +201,9 @@ const receipt = editor.update((tx) => {
 });
 ```
 
-每次共享字段变更都会将其键名列入 `commit.dirtyStateKeys`，包括来自 `tx.setField`、`tx.value.replace`、历史撤销/重做以及远程同步更新的写入。从 `getField` 读取到的值与实时编辑器状态隔离，因此修改返回的 `Date`、`Map`、`Set` 或类型化数组绝不会破坏编辑器。
+每次共享记录变更都会随提交的 `receipt.changes` 一起传播，包括来自 `recordSet`、`recordPatch`、`recordDelete`、`rootsReplace`、历史撤销/重做以及远程同步更新的写入，并可通过 `recordGet(editor, collection, key)` 读取。
 
-通过 `tx.setField` 设置共享字段，协作者和后加入的用户都会收到它的值。`pluginStoreFacet` 会拒绝定义了 `reduce` 的共享字段，因为房间永远不会收到归约后的值。只有本地字段才可以从其他副作用计算其值。请为共享字段使用确定性的 `initial` 值，使新建文档与重新打开的文档在首次写入前保持一致。大型共享值请保存在应用或协作服务中，字段里只存储其 ID。
+通过 `recordSet(tx, collection, key, value)` 设置共享记录，协作者和后加入的用户都会收到它的值。大型共享数据请保存在应用或协作服务中，文档记录里只存储其引用 ID。
 
 在单次事务中，如果 `compare` 将最终值视为与基线值相等，Plate 不会发出寄存器步骤并保留基线字节。当远程协作者的写入到达时，Plate 会采纳房间中的规范寄存器字节。
 

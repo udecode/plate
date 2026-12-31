@@ -631,7 +631,7 @@ if (result.status === "applied") {
 
 `subscribeSnapshot(listener)` 观察 `getSnapshot()` 的任何变化，包括线程 ID、可见 ID、待提交输入和 `issues`。`subscribeActive(listener)` 观察调用视图展示层中 `activeIds()` 的变化。线程 ID 进入或离开 `anchors()`、某个 ID 保存的锚点被另一个替换，以及 `issues` 中的孤立锚点变化时，`subscribeAnchors` 运行。创建在提交时、`mutate` 结束之前触发它；拒绝、删除、`discardOrphan` 和 `applyRemote` 也会触发它。文档映射不会触发它。各方法均返回取消订阅函数。
 
-监听器在操作结果确定之后运行，只有创建触发的 `subscribeAnchors` 监听器例外，它在 `mutate` 之前运行。操作随后再次检查：该监听器销毁了编辑器或使线程失效时，不会调用 `mutate`，操作返回 `stale`；`request.anchor` 在监听器之后序列化，所以监听器所做的编辑会让锚点跟随文字更新。任何监听器都可以抛出错误或调用任何操作。同步抛出的错误发送到编辑器的 `lifecycleErrorSink`，后续监听器仍会运行，操作仍返回实际保存的结果。通知只表示"需要重新读取"，因为嵌套操作可能已经改变了状态，所以通过 `getThread`、`getSnapshot` 和 `attachment` 读取当前状态。由 Comments 操作唤醒的附着位置监听器或装饰监听器在所有视图刷新之后才运行，所以每个视图向它提供相同的位置。通知期间添加的监听器从下一次通知开始运行，通知期间移除的监听器会被跳过。
+监听器在操作结果确定之后运行，只有创建触发的 `subscribeAnchors` 监听器例外，它在 `mutate` 之前运行。操作随后再次检查：该监听器销毁了编辑器或使线程失效时，不会调用 `mutate`，操作返回 `stale`；`request.anchor` 在监听器之后序列化，所以监听器所做的编辑会让锚点跟随文字更新。任何监听器都可以抛出错误或调用任何操作。同步抛出的错误会通过 `reportError`（或 `console.error`）上报，后续监听器仍会运行，操作仍返回实际保存的结果。通知只表示"需要重新读取"，因为嵌套操作可能已经改变了状态，所以通过 `getThread`、`getSnapshot` 和 `attachment` 读取当前状态。由 Comments 操作唤醒的附着位置监听器或装饰监听器在所有视图刷新之后才运行，所以每个视图向它提供相同的位置。通知期间添加的监听器从下一次通知开始运行，通知期间移除的监听器会被跳过。
 
 ### 复制的 UI
 

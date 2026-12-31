@@ -118,7 +118,7 @@ Set `role: 'metadata'` on a property placement when the value is bookkeeping tha
 
 ## Read-only elements
 
-Set `readOnly: true` on an element declaration when editing commands must not modify its interior or descendants. Query the compiled flag with `editor.state.schema.getElementBehavior(element).readOnly`.
+Set `readOnly: true` on an element declaration when editing commands must not modify its interior or descendants. Inspect compiled node rules through `editor.state.schema.nodes[element.type]`.
 
 - **Full-ancestor refusal:** Text input, line and block breaks (including `tx.break.exit`), slice edits, `tx.blocks.*`, and `Selection` deletions refuse writes inside a `readOnly` element, any of its descendants, or any `contentRoots` owned by a `readOnly` element. Sibling inserts, duplicates, and exits beside a `readOnly` block inside a writable parent remain allowed, as does whole-block deletion from outside.
 - **Marks:** Expanded mark commands (`addMark`, `removeMark`, `toggleMark`) skip text leaves inside `readOnly` ancestors while updating writable leaves in the same range. Collapsed pending mark writes refuse inside `readOnly` subtrees.
@@ -136,7 +136,7 @@ Validation checks the complete document or closed children against the compiled 
 
 When a document contains an unregistered element type, validation throws `Error` with `code: 'unknown-element'`. Default paragraph nodes must use `type: 'paragraph'` (for example, `[{ type: 'paragraph', children: [{ text: 'Hello' }] }]`). If an editor rejects `'p'` or `'paragraph'`, replace `'p'` with `'paragraph'`, confirm `ParagraphPlugin` (or `ParagraphPlugin`) is registered, or run `migrateV54` from `platejs/migrations` on legacy v53 documents.
 
-Use `editor.state.schema.create(...)` to construct valid nodes, `isBlock`, `isInline`, `isVoid`, and `isObject` for common structural checks, and `getElementBehavior(element)` for full element behavior metadata (`atom`, `inline`, `isolating`, `markableVoid`, `readOnly`, `selectable`, `void`, `voidKind`). The exact read methods live in [Editor API](/docs/api/editor-api#schema-behavior).
+Inspect compiled element definitions via `editor.state.schema.nodes[type]` (`content`, `group`, `inline`, `void`, `isolating`, `allowMarks`, `defaults`) and use `isInline` and `isTextblock` from `platejs` for structural checks. The exact read methods live in [Editor API](/docs/api/editor-api#schema-behavior).
 
 When a named schema or `unknown: 'preserve'` preserves unrecognized elements from newer clients, pass `unknownWidget={renderUnknownElement}` (from `@/registry/components/editor/unknown-element`) to `EditorRoot` or `PlateView` to render locked opaque block cards and inline pills until the user refreshes.
 

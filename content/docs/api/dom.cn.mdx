@@ -63,7 +63,7 @@ if (host) {
 | `root` | 挂载指定的命名附加文档根，而不是主文档正文。 |
 | `decorations` | 提供由 CSS Custom Highlight 驱动渲染的高亮范围。 |
 | `inspect` | 为本次挂载附加检查器，在销毁时调用其清理函数。浏览器测试可使用 `platejs/test` 中的 `browserHandle`。 |
-| `virtualize` | 布尔开关，用于启用视口虚拟化；可配合同级顶层选项 `estimatedBlockSize`、`overscan` 与 `viewportHeightPx` 使用。 |
+| `virtual` | 布尔值或 `Omit<ViewportPolicy, 'held'>`，用于启用视口虚拟化（支持 `estimate`、`overscan`、`visible`、`measured` 与 `reveal`）。 |
 | `scrollContainer` | 指定用于滚动定位和虚拟化跟踪的滚动容器。 |
 | `className`、`attributes`、`spellCheck`、`autoFocus` | 配置类名、ARIA/data 属性、拼写检查与初始聚焦。 |
 
@@ -76,9 +76,9 @@ if (host) {
 | `flush()` | 立即执行一次原地 DOM 刷新。 |
 | `getSelection()` | 读取当前编辑器模型选区。 |
 | `getBlockElement(index)` | 返回位于 `index` 的已挂载顶层块元素，未挂载时返回 `null`。 |
-| `getMountedCount()` | 返回当前已挂载的顶层块数量。 |
+| `view.rows` | 返回当前已挂载顶层块的计数（`{ visible, overscan, pinned }`）。 |
 | `scrollTo(scrollTop)` | 滚动当前视口或滚动容器。 |
-| `updateOptions?(patch)` | 无需重新挂载即可热更新选项（`readOnly`、`placeholder`、`className`、`attributes`、`decorations`、`spellCheck`、`viewport`）。 |
+| `update(options)` | 无需重新挂载即可更新选项（`root`、`rootKind`、`scope` 与 `virtual` 保持不变）。 |
 | `destroy()` | 卸载监听器、释放视图注册；当 `adopt` 为 `false` 时同时移除生成的可编辑元素。 |
 
 ## 视图
@@ -139,11 +139,11 @@ function FocusThisView() {
 
 #### `blurEditor(editor): void`
 
-使编辑器失焦，并在根的 `nodeSelectionFocus` 元素持有焦点时移出其焦点。未挂载的编辑器仅清除其聚焦状态。
+使编辑器失焦。未挂载的编辑器仅清除其聚焦状态。
 
 #### `focusEditor(editor, options?: { retries?: number }): boolean`
 
-聚焦编辑器的[视图](#视图)。当未选定任何视图时不执行任何操作。当根内未显示范围，且该根自身的选区为空或为其顶层块的节点选区（包括光标位于另一个根时该根所保留的节点选区）时，由根的 `nodeSelectionFocus` 元素获得焦点。根中已经显示的范围会保持显示。在尚未结束的更新或读取内部调用时，改为由该根的可编辑元素获得焦点。
+聚焦编辑器的[视图](#视图)。当未选定任何视图时不执行任何操作。根中已经显示的范围会保持显示。
 
 #### `select(tx, null)`
 

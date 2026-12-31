@@ -170,15 +170,8 @@ const isSafeBlobUrl = (url: string, allowedOrigin?: string): boolean => {
   );
 };
 
-const trimAsciiSpaces = (value: string): string => {
-  let start = 0;
-  let end = value.length;
-
-  while (start < end && value.charCodeAt(start) === 0x20) start += 1;
-  while (end > start && value.charCodeAt(end - 1) === 0x20) end -= 1;
-
-  return start === 0 && end === value.length ? value : value.slice(start, end);
-};
+const trimAsciiSpaces = (value: string): string =>
+  value.replace(/^ +| +$/g, '');
 
 export const schemeOf = (url: string) => SCHEME.exec(url)?.[1]?.toLowerCase();
 

@@ -523,22 +523,17 @@ Cancels any debounced trigger, aborts the active completion request, and clears 
 
 ### `openSpeculativeLane(editor, options)`
 
-Imported from `platejs`. Opens an anchored ephemeral lane and returns a `SpeculativeLane` handle (`id`, `revise`, `promote`, `abort`, `flush`, `snapshot`, `subscribe`).
+Imported from `platejs`. Opens an anchored ephemeral lane and returns a `SpeculativeLane<T, M>` handle (`snapshot`, `revise`, `promote`, `abort`, `subscribe`).
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `anchor` | `SpeculativeAnchorInput` | Target anchor (`kind: 'point' \| 'range' \| 'block' \| 'blocks'`, optional `root`, `association`, `deletion` defaulting to `'drop'`). |
-| `stablePrefix` | `string \| readonly NodeJSON[]` | Confirmed portion of the streaming payload. |
-| `hypothesisTail` | `string \| readonly NodeJSON[]` | Revising tail rendered after `stablePrefix`. |
-| `id` | `string` | Optional lane ID. Opening a duplicate active `id` throws. |
-| `meta` | `TMeta` | Caller-owned metadata attached to every snapshot. |
-| `deferDuringComposition` | `boolean` | Pause decoration paint flushes during IME composition. Defaults to `true`. |
-| `onConflict` | `'abort' \| 'remap' \| 'stale'` | Policy when a concurrent edit touches the anchor span. Defaults to `'remap'` for `'point'`/`'block'` and `'stale'` for `'range'`/`'blocks'`. |
-| `scheduler` | `'microtask' \| 'raf' \| 'sync' \| { schedule }` | Paint coalescing scheduler for decoration refreshes. Defaults to `'raf'`. |
-| `ttlMs` | `number` | Optional positive inactivity timeout in milliseconds before the lane auto-aborts. |
-| `tx` | `SpeculativeTransaction` | Stage lane opening onto an active transaction or spec builder. |
+| `at` | `Span \| Point` | Target anchor span or point. Moves with surrounding edits when `onEdit` is `'move'`. |
+| `tail` | `T` | Streaming or speculative payload held in the lane snapshot (`LaneSnapshot<T, M>`). |
+| `id` | `string` | Optional lane ID. Opening a second lane with the same `id` aborts the first. |
+| `meta` | `M` | Caller-owned metadata attached to every snapshot. |
+| `onEdit` | `'move' \| 'abort'` | Behavior when another edit touches the document. Defaults to `'move'`. |
 
-`lane.revise(input, { tx }?)` updates `stablePrefix`, `hypothesisTail`, `anchor`, or `meta`. `lane.promote(options?)` writes one atomic commit (or authored suggestion on a propose-only view) supporting `scope: 'all' | 'stable'`, `history` (default `'isolate'`), `selection: 'preserve' | 'after' | 'unchanged'` (default `'preserve'`), `target`, `tx`, and custom `apply` / `nextAnchor` callbacks. `lane.abort({ tx }?)` closes the lane without mutating the document.
+`lane.revise({ tail?, at?, meta? })` updates the proposed payload, anchor span, or metadata. `lane.promote((tx, lane) => result)` commits the lane through a single editor transaction and ends it (leaving it open if the edit is refused). `lane.abort()` closes the lane without mutating the document.
 
 ### `useSpeculativeLanes(editor?)`
 

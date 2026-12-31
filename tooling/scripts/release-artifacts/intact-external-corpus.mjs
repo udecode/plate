@@ -210,7 +210,7 @@ import {
   BlockquotePlugin, BoldPlugin, CodeBlockPlugin, CodePlugin, createEditor,
   FontColorPlugin, HeadingPlugin, HorizontalRulePlugin, ItalicPlugin,
   LinkPlugin, ListPlugin, ParagraphPlugin, serializePlainText,
-  StrikethroughPlugin, TextAlignPlugin, valueGet,
+  StrikethroughPlugin, TextAlignPlugin, valueOf,
 } from 'platejs';
 import { ImagePlugin } from 'platejs/media';
 import { MentionPlugin } from 'platejs';
@@ -256,7 +256,7 @@ for (const [name, fnName, expectedDetected] of cases) {
   strictEqual(result.diagnostics.length, 0, name + ' unexpected diagnostics');
   deepStrictEqual(stripAutoIds(result.document), expectedDocs[name], name + ' deep document mismatch');
   const editor = createEditor({ initialValue: result.document, plugins });
-  strictEqual(valueGet(editor).children.length, result.document.children.length);
+  strictEqual(valueOf(editor).children.length, result.document.children.length);
   strictEqual(serializePlainText(editor).diagnostics.length, 0);
 }
 

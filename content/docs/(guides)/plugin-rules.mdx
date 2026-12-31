@@ -118,7 +118,7 @@ Deletes backward, then exits as `'exit'` does.
 </blockquote>
 ```
 
-After pressing `Enter` with `rules: { break: { emptyLineEnd: 'deleteExit' } }`:
+After pressing `Enter` with `rules: { break: { empty: 'deleteExit' } }` or `rules: { break: { default: 'deleteExit' } }`:
 
 ```xml
 <blockquote>line1</blockquote>
@@ -208,11 +208,6 @@ Each property controls a specific scenario:
   - [`'lift'`](#lift)
   - [`'deleteExit'`](#deleteexit)
   - [`'none'`](#none)
-
-- `emptyLineEnd`
-  - [`'default'`](#default)
-  - [`'exit'`](#exit)
-  - [`'deleteExit'`](#deleteexit)
 
 - `splitReset`: If `true`, resets the new block to the default type after a split. This is useful for exiting a formatted block like a heading.
 

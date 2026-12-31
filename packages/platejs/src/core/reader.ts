@@ -21,6 +21,8 @@ export interface PluginHost {
   history: EditorHistory | null;
   /** Mounts the plugins, once. Null after the editor is destroyed. */
   start: (() => void) | null;
+  /** Opens a detached, history-free peer editor for the same plugin input without statically importing `openEditor`. */
+  openDetached: ((userId: string) => Editor) | null;
   /** True while `editor.can` runs a dry-run probe. */
   isDry: boolean;
 }
@@ -31,6 +33,7 @@ export const createHost = (compiled: CompiledPlugins): PluginHost => ({
   session: null,
   history: null,
   start: null,
+  openDetached: null,
   isDry: false,
 });
 const KEY =

@@ -21,7 +21,7 @@ export type NodeJSON = ElementJSON | TextJSON;
 const FANOUT = 32;
 const PROMOTE = 64;
 const LIGHT = 8;
-const CONTENT = Symbol('content');
+const CONTENT = Symbol.for('lazy.c');
 /**
  * What was found out about a page. It is here because a WeakMap with an entry for each page stops everything for up to
  * 100 ms when it grows, and makes each garbage collection longer.
@@ -385,7 +385,9 @@ export function putChildren(
   make: () => readonly unknown[]
 ): void {
   let memo: readonly unknown[] | undefined;
-  const get = () => (memo ??= make());
+  const get: (() => readonly unknown[]) & { [CONTENT]?: 1 } = () =>
+    (memo ??= make());
+  get[CONTENT] = 1;
   Object.defineProperty(node, 'children', { get, enumerable: true });
 }
 export function element(head: Props, content: Tree): ElementJSON {

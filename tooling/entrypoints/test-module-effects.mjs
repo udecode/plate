@@ -26,6 +26,9 @@ export const testModuleEffects = {
       'packages/platejs/src/docx/html/docx-cleaner/__tests__/input/*.html',
     ],
   },
+  'packages/platejs/src/docx/import/lib/docxRoundTrip.spec.ts': {
+    reads: ['apps/www/src/__tests__/package-integration/docx/*.docx'],
+  },
   'packages/platejs/src/docx/import/lib/importDocx.spec.tsx': {
     reads: ['apps/www/src/__tests__/package-integration/docx/*.docx'],
   },
@@ -48,7 +51,7 @@ export const testModuleEffects = {
       'packages/platejs/src/html/server-parser.ts',
     ],
   },
-  'packages/platejs/src/lib/plugins/html/htmlBrowserBackend.spec.ts': {
+  'packages/platejs/src/html/__tests__/htmlBrowserBackend.spec.ts': {
     runs: ['packages/platejs/src/html/index.ts'],
   },
   'packages/platejs/src/features/math/BaseEquationPlugin.spec.tsx': {

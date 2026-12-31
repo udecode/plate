@@ -107,8 +107,8 @@ export const SingleLinePlugin = definePlugin({
 });
 ```
 
-Command overrides read transaction state through `tx` (such as `tx.getField(...)`
-for a state field) and delegate with `next()`:
+Command overrides read transaction state through `tx.state` (such as `tx.state.field(slot)`
+for a capability slot) and delegate with `next()`:
 
 ```ts title="trigger-plugin.ts" showLineNumbers
 import {

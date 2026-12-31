@@ -168,8 +168,8 @@ const output = serializeMarkdown(editor, {
 });
 ```
 
-`parse` 返回完整 `DocumentJSON`。`parseSlice` 与 `parseInline` 返回闭合、
-无 root 的 `Slice`。Serialize 在没有 `document` 时使用当前 document。
+`parseMarkdown` 默认返回完整 `DocumentJSON`，传入 `{ mode: 'slice' }` 或 `{ mode: 'inline' }` 时返回闭合、
+无 root 的 `Slice`。`serializeMarkdown` 在没有 `document` 时使用当前 document。
 预期内的 source 或 format failure 都通过 diagnosed result 返回；读取 carrier 前
 先判断 `ok`。
 

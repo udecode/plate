@@ -59,30 +59,20 @@ const runCustomMapper = (
   const track = <T extends object>(target: T): T => {
     const existing = rawToProxy.get(target);
     if (existing) return existing as T;
-    const isArr = Array.isArray(target);
-    const view: object = isArr ? new Array<unknown>(target.length) : {};
+    const view = new Proxy(target, {
+      get(obj, prop, receiver) {
+        if (typeof prop === 'string' && Object.hasOwn(obj, prop)) {
+          let keys = readKeys.get(obj);
+          if (!keys) readKeys.set(obj, (keys = new Set()));
+          keys.add(prop);
+        }
+        const v: unknown = Reflect.get(obj, prop, receiver);
+        return Array.isArray(v) || C.isRecord(v) ? track(v) : v;
+      },
+    });
     rawToProxy.set(target, view);
     proxyToRaw.set(view, target);
-    const def = (prop: number | string) => {
-      const label = String(prop);
-      Object.defineProperty(view, prop, {
-        configurable: true,
-        enumerable: true,
-        get() {
-          let keys = readKeys.get(target);
-          if (!keys) readKeys.set(target, (keys = new Set()));
-          keys.add(label);
-          const v = (target as Record<PropertyKey, unknown>)[prop];
-          return Array.isArray(v) || C.isRecord(v) ? track(v) : v;
-        },
-      });
-    };
-    if (isArr) {
-      for (let i = 0; i < target.length; i += 1) def(i);
-    } else {
-      for (const k of Object.keys(target)) def(k);
-    }
-    return view as T;
+    return view;
   };
 
   const ctx: Fields = {

@@ -368,28 +368,11 @@ wired to history and the browser handle's `undo()` never move focus to the view
 that made the step.
 
 A root whose blocks are selected as whole objects, such as a board's shapes,
-can give focus to an element of its own instead of its editable. Pass
-`nodeSelectionFocus`, a ref to that element, and give the element
-`contentEditable={false}`. That element takes focus when the editor moves focus
-into the root, as after an undo, on a click that selects an object in the root
-or on a call to `focusEditor(editor)`. It takes focus only while no range is
-shown into the root and the root's own selection is none or a node selection of
-its top-level blocks. A node selection the root kept while the caret was in
-another root becomes the selection again once the element holds focus, so a key
-the element handles acts on it. It does not come back when the element's focus
-handler leaves focus on another element, asks for focus elsewhere or changes the
-selection. A focus call made inside an update or a read focuses the editable
-instead. Keep the element mounted across renders. When the render that follows
-a focus call replaces it, focus falls to the page. An element that inherits
-editing runs the editable's own focus handler, which in Firefox moves focus to
-the editable. Unless the element is a control, such as a button, the editor
-reads no keys from it, so it must handle the keys it needs, such as undo and
-redo through the `onKeyDown` of `useEditorHistory`. An undo or redo key leaves
-focus where it was pressed when the view that made the step, or the view where
-the key was pressed, renders inside a slot that passes `nodeSelectionFocus`. So
-an undo pressed in the document of a step made on a board leaves focus and the
-caret in the document. An undo pressed on the board of a step made in the
-document leaves them on the board.
+can keep a dedicated focusable element (`tabIndex={-1}` and
+`contentEditable={false}`) outside the editable host. Keep the element mounted
+across renders so focus does not fall back to the page. Because the editor does
+not read keys from a non-editable wrapper, handle shortcuts like undo and redo
+directly on that element through `useEditorHistory`.
 
 ```tsx
 import { useRef } from 'react';

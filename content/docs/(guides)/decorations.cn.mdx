@@ -46,7 +46,7 @@ Plate 会从已安装的插件中收集装饰范围。请将绘制逻辑保留�
 
 对另一个文档进行静态渲染（`EditorStatic` 的 `document`）时，会通过上下文编辑器读取该文档。只有当所渲染文档与编辑器共享节点时，标注范围才会出现在这些节点上。属于实时会话的状态（例如远程光标、搜索匹配和已创作更改）在那里不会显示。
 
-整元素绘制使用 `render.useViewElementAttributes`。每个已启用的插件在每个已挂载视图中运行一次，并返回稀疏的 `{ key, attributes }` 条目。请保持逐节点渲染回调和属性回调中不包含 hooks。
+整元素响应式绘制使用 `reactRenderFacet`（`useAttributes`）。请保持逐节点 `inject(...)` 和属性回调中不包含 hooks。
 
 ## 标注
 

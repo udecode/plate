@@ -90,7 +90,7 @@ Choose one projection per element. In the external branch, do not read `children
 
 Structural replacement, stale input, canonical correction, and conflicting remote composition can require resets. Ordinary text edits, history replay, and non-conflicting remote patches do not require a reset.
 
-Mounting is client-only. SSR emits the empty host. Unmounting, root changes, and explicit document virtualization destroy the view; remount from canonical state. Adapter failures reach the editor's `lifecycleErrorSink` with `source: "external-text"`. A failed view rejects edits until reset or remount. Plate performs one synchronous reset from the latest canonical state when a nested lifecycle failure interrupts delivery. A repeated failure leaves the view invalid instead of starting a callback loop.
+Mounting is client-only. SSR emits the empty host. Unmounting, root changes, and explicit document virtualization destroy the view; remount from canonical state. Adapter failures are reported through `reportError` (or `console.error`). A failed view rejects edits until reset or remount. Plate performs one synchronous reset from the latest canonical state when a nested lifecycle failure interrupts delivery. A repeated failure leaves the view invalid instead of starting a callback loop.
 
 ## Actions
 

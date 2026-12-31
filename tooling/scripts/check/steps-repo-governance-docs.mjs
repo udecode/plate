@@ -70,7 +70,15 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
     invariant:
       'No live packages, docs, or skills teach removed or renamed Plate API exports or entrypoints.',
     affected: touches(
+      'AGENTS.md',
+      'CODING_STANDARDS.md',
+      'README.md',
+      'VISION.md',
+      'apps/',
+      'content/docs/',
+      'docs/development/',
       'packages/',
+      'skills/',
       'tooling/scripts/check-removed-api-teaching.mjs',
       'tooling/scripts/check-removed-api-teaching.markdown.mjs',
       'tooling/scripts/check-removed-api-teaching.scanner.mjs',
@@ -90,7 +98,15 @@ export const createDocsGovernanceSteps = ({ isContractProofScanFile }) => [
     invariant:
       'No live docs or skills teach removed compound type members from public Plate APIs.',
     affected: touches(
+      'AGENTS.md',
+      'CODING_STANDARDS.md',
+      'README.md',
+      'VISION.md',
+      'apps/',
+      'content/docs/',
+      'docs/development/',
       'packages/',
+      'skills/',
       'tooling/scripts/check-removed-api-teaching.mjs',
       'tooling/scripts/check-removed-api-teaching.markdown.mjs',
       'tooling/scripts/check-removed-api-teaching.scanner.mjs',

@@ -44,10 +44,10 @@ export function VirtualizedEditor({
 }
 ```
 
-- With `EditorRoot()`, pass `virtualized` for always-on windowing or set `threshold` to start at a minimum top-level block count.
-- `estimatedBlockSize` is the initial height in CSS pixels for unmeasured blocks. It defaults to `32`.
-- `overscan` controls how many extra blocks to mount on each side of the viewport. It defaults to `2`.
-- For always-on windowing, you can also pass `features={[virtualized()]}` from `platejs/virtualized` without the prop. For a DOM mount, pass `mountEditor(host, editor, virtualized().mountOptions)`.
+- Pass `virtual` (`true` or a `ViewportPolicy` object) on `<PlateView>` to mount only blocks near the viewport.
+- `estimate` is the initial height in CSS pixels for unmeasured blocks.
+- `overscan` controls how many extra rows to mount above and below the viewport. It defaults to `2`.
+- For a framework-free DOM mount, pass `mountEditor(host, editor, { virtual: { estimate: 32, overscan: 4 } })`.
 
 ## Initial rendering
 
@@ -60,8 +60,8 @@ Unmounted content remains in the Plate value, history, and collaboration state. 
 ## 2D virtualized grids and tables
 
 Use `useGridWindow` from `platejs/virtualized` to
-virtualize 2D table and sheet cells (`[rowStart..rowEnd] x [colStart..colEnd]`)
-across large row and column counts without mounting offscreen DOM cells.
+virtualize 2D table and sheet cells across visible row and column windows
+without mounting offscreen DOM cells.
 
 ```tsx
 import { useGridWindow } from 'platejs/virtualized';
@@ -86,7 +86,7 @@ export function useVirtualizedTable({
 ```
 
 - `window.rowSegments` and `window.colSegments` return canonical interleaved
-  mounted tracks and omitted gap ranges (`missingRowRanges` / `missingColRanges`)
+  mounted tracks (`kind: 'mounted'`) and omitted gap ranges (`kind: 'missing'`)
   that conserve total pixel height and width across pinned prefixes, retained
   cells, and paged table row breaks.
 - `getGridProps()` emits 1-based total `aria-rowcount` and `aria-colcount` plus
@@ -102,19 +102,13 @@ export function useVirtualizedTable({
   native `contentEditable` on focus in standalone non-editor sheets.
 - `getRowSpacerProps(range)` and `getColSpacerProps(range)` emit valid
   `aria-hidden` `data-editor-dom-coverage-boundary` spacer props for omitted runs.
-- `measureRow(row, expectedKey, height)` and `measureCol(col, expectedKey, width)`
-  batch measurements with key checks so stale measurements after a splice are
+- `measureRow(key, height)` and `measureCol(key, width)`
+  update measured track sizes by key so stale measurements after a splice are
   ignored.
-- `printCellBudget` (default `5_000`) caps synchronous full-grid expansion on
-  `beforeprint` and `matchMedia("print")`.
 
-## Accessibility and viewport-jump announcements
+## Accessibility
 
 - When `PlateView` uses `role="feed"` or `role="list"`, top-level blocks render inside neutral `<div role="article">` or `<div role="listitem">` wrappers (preserving native heading, table, and blockquote semantics) with 1-based `aria-posinset` and `aria-setsize`. Default `role="textbox"` editors mount top-level blocks directly as children of the editable root with zero row wrappers.
-- Pass `announceViewportJump` inside `virtualized` on `PlateView` or on `useGridWindow`
-  to format polite live-region announcements on discontinuous viewport jumps
-  (trailing-edge coalesced and silent during continuous scrolling, printing, or
-  when omitted):
 
 ```tsx
 <PlateView
@@ -134,7 +128,7 @@ export function useVirtualizedTable({
 | Print and export | `beforeprint` and `matchMedia('print')` mount every top-level block in normal flow for printing; DOM-based custom export outside print sees mounted blocks only. |
 | Copy | Plate serializes selected model content to plain text, HTML, and its fragment format. |
 
-Keep `virtualized={false}` when your product requires complete native find, accessibility
+Keep `virtual={false}` (or omit `virtual`) when your product requires complete native find, accessibility
 traversal, print output, or third-party DOM access. Virtualized mobile selection
 and IME behavior need browser and device proof for your product's supported
 matrix.
@@ -150,7 +144,7 @@ Large-scale Plate apps tune four independent axes instead of reaching for one kn
 | --- | --- | --- | --- |
 | **1. Surface / host** | `<EditorRoot><PlateView /></EditorRoot>` for a single full editor with toolbars/chrome | Bare `<Plate editor={editor}><PlateView /></Plate>` (100+ editor grids/feeds, skips `<EditorRoot>` overhead) or `mountEditor` (`platejs/dom`, zero React) | [Editor Configuration](/docs/editor#choosing-a-host-and-view-features), [DOM API](/docs/api/dom#framework-free-dom-mount) |
 | **2. Node rendering (`nodeView`)** | `nodeView({ type, spec })` for styled blocks | `nodeView({ type, component })` for blocks with hooks or interactive controls | [Choose a rendering tier](/docs/plugin-components#choose-a-rendering-tier) |
-| **3. Large-doc DOM windowing** | `virtualized={false}` below 500 blocks | `features={[EditorRoot()]}` + `virtualized={{ threshold: 500, estimatedBlockSize: 32, overscan: 4 }}` on bare `<PlateView>` (or `virtualized={{ threshold: 500 }}` on copied `<Editor>`) for 500+ block scrollable or paged docs; use `features={[virtualized()]}` for always-on windowing without a threshold | [Usage](#usage), [Pagination](/docs/pagination#scaling-long-paged-documents) |
+| **3. Large-doc DOM windowing** | `virtual={false}` (omit `virtual`) below 500 blocks | `virtual={{ estimate: 32, overscan: 4 }}` on `<PlateView>` (or copied `<Editor>`) for 500+ block scrollable or paged docs, or `virtual={true}` for default viewport policy | [Usage](#usage), [Pagination](/docs/pagination#scaling-long-paged-documents) |
 | **4. React subscriptions** | `useEditorSelector(fn, { dependsOn })` and `useNodeSelection({ mode })` | Separate `usePluginStore` (`initialState`) from `useViewStore` (`initialViewState`) and `pluginStoreFacet` | [React Hooks](/docs/api/react-hooks) |
 
 ## Multiple editors and benchmarks

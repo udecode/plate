@@ -44,8 +44,6 @@ import {
   type E2eeMemberInput,
   type E2eePublicDeviceDescriptor,
   encryptEnvelope,
-  encryptedTransport,
-  type EncryptedTransport,
   type EscrowKeyBundle,
   generateDeviceIdentity,
   generateEphemeralPairingKeyPair,
@@ -70,6 +68,7 @@ import {
   syncSetOnline,
   syncWhenSynced,
 } from 'platejs/sync';
+import { type EncryptedTransport, encryptedTransport } from 'platejs/sync/e2ee';
 import { openRoomCopy } from 'platejs/sync/server';
 import * as React from 'react';
 

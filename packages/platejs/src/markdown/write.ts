@@ -47,7 +47,7 @@ type WriteReport = Readonly<{
 }>;
 export type WriteMarkdown = (tree: IrRoot, report?: WriteReport) => string;
 
-const SYMBOL = /[^\P{S}\0-\u007F]$/u;
+const SYMBOL = /(?![\0-\u007F])\p{S}$/u;
 const PHRASING =
   /^(?:break|delete|emphasis|footnoteReference|image|imageReference|inlineCode|inlineMath|link|linkReference|mdxJsxTextElement|mdxTextExpression|strong|text|wikilink)$/;
 const LINE_TYPES = /^(?:heading|paragraph|tableCell)$/;

@@ -333,62 +333,33 @@ export function FigureElement({
 
 <API name="PlateView">
   <APIProps>
-    <APIItem name="autoFocusOnEditable" type="boolean" optional>
-      `readOnly` 从 `true` 变为 `false` 时，将焦点移到编辑器末尾。
+    <APIItem name="autoFocus" type="boolean" optional>
+      视图挂载时将焦点移入编辑器。
     </APIItem>
-    <APIItem name="disabled" type="boolean" optional>
-      强制只读状态并设置 `aria-disabled`。
+    <APIItem name="onMount" type="(mounted: Mounted | null) => void" optional>
+      挂载完成时传入挂载视图，卸载时传入 `null`。
     </APIItem>
     <APIItem name="readOnly" type="boolean" optional>
-      覆盖 `EditorRoot` 提供的只读值。`disabled` 为 `true` 时始终只读。
+      覆盖 `EditorRoot` 提供的只读值。
     </APIItem>
-    <APIItem name="placeholder" type="React.ReactNode" optional>
-      可编辑区域的占位内容。
+    <APIItem name="placeholder" type="string" optional>
+      空文档时写入首块 `data-placeholder` 的占位文本。
     </APIItem>
-    <APIItem name="onPasteResult" type="(result: EditablePasteResult) => void" optional>
-      对内置 format 处理的每次 paste 调用一次：paste commit 之后（`inserted: true`），
-      或没有 format 能插入时（`inserted: false`）。`diagnostics` 列出
-      `{ impact, message }` 报告；`impact: 'lossy'` 表示粘贴内容被遗漏，
-      包括因放不下而由更简单的 format 插入时遗漏的内容。
+    <APIItem name="root" type="string" optional>
+      此可编辑区域渲染的命名文档根。省略时使用主根。
     </APIItem>
-    <APIItem name="onDropResult" type="(result: EditableDropResult) => void" optional>
-      可编辑区域上每次 drop 结算后调用一次：内置 format 处理的外部 drop 收到
-      `{ kind: 'data', diagnostics, inserted }`，同编辑器拖拽移动或复制收到
-      `{ kind: 'transfer', outcome }`。
+    <APIItem name="rootKind" type="'blocks' | 'set'" optional>
+      根的布局类型（`'set'` 用于无序白板块）。
     </APIItem>
-    <APIItem
-      name="onPointerSelectionEnd"
-      type="(selection: Range, context: EditableHandlerContext) => void"
-      optional
-    >
-      编辑器文字里的每次鼠标选区结束时调用一次，参数是最终的范围，在浏览器和编辑器写完选区之后调用。它在插件的 `on.pointerSelectionEnd` 处理函数之后运行。
-    </APIItem>
-    <APIItem name="features" type="boolean" optional>
-      在首个输入事件前安装按需视图特性。可从 `platejs/react` 导入 `virtual` 属性（虚拟化内容）。嵌入式文本编辑器需从 `platejs/react/external-text` 导入 `externalText()`。
-    </APIItem>
-    <APIItem
-      name="scrollSelectionIntoView"
-      type="(editor, domRange) => void"
-      optional
-    >
-      Plate 的选区滚动 hook。
-    </APIItem>
-    <APIItem
-      name="onDOMBeforeInput"
-      type="(event: InputEvent) => void"
-      optional
-    >
-      通过插件 handler 管线传递的 DOM before-input handler。
+    <APIItem name="virtual" type="PlateViewProps['virtual']" optional>
+      长文档的视口虚拟化配置。
     </APIItem>
     <APIItem
       name="onKeyDown"
-      type="(event: React.KeyboardEvent) => void"
+      type="React.KeyboardEventHandler<HTMLDivElement>"
       optional
     >
-      通过插件 handler 管线传递的键盘 handler。
-    </APIItem>
-    <APIItem name="disableDefaultStyles" type="boolean" optional>
-      禁用 `PlateView` 上的默认可编辑样式。
+      可编辑区域上的 React 键盘事件处理函数。
     </APIItem>
     <APIItem name="role" type="string" optional>
       可编辑元素的 ARIA role。

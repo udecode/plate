@@ -103,25 +103,25 @@ import { CollaborationPlugin } from "@/components/editor/remote-cursor-overlay";
 export function createCollaborativeEditor({
   currentUser,
   fetchSyncToken,
-  roomId,
+  room,
 }: {
   currentUser: { id: string };
-  fetchSyncToken: (roomId: string) => Promise<string>;
-  roomId: string;
+  fetchSyncToken: (room: string) => Promise<string>;
+  room: string;
 }) {
   const transport = webSocketTransport(
-    `wss://sync.example.com/rooms/${roomId}`,
+    `wss://sync.example.com/rooms/${room}`,
     {
-      token: () => fetchSyncToken(roomId),
+      token: () => fetchSyncToken(room),
     }
   );
 
   return createEditor({
-    id: `doc-${roomId}`,
+    id: `doc-${room}`,
     plugins: [
       ...EditorKit,
       CollaborationPlugin.create({
-        room: roomId,
+        room,
         transport,
       }),
     ],

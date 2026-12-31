@@ -46,7 +46,7 @@ A read depends on its entry, the nodes inside it, and state the source observes.
 
 A static render of another document (`EditorStatic`'s `document`) reads that document through the context editor. Annotation ranges appear only on nodes the rendered document shares with the editor. State that belongs to the live session, such as remote cursors, search matches and authored changes, shows nothing there.
 
-Whole-element paint uses `render.useViewElementAttributes`. It runs once per enabled plugin per mounted view and returns sparse `{ key, attributes }` entries. Keep per-node render and attribute callbacks free of hooks.
+Whole-element reactive paint uses `reactRenderFacet` (`useAttributes`). Keep per-node `inject(...)` and attribute callbacks free of hooks.
 
 ## Annotations
 

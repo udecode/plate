@@ -418,7 +418,7 @@ block alone.
   A note that opens with a rule and plain text keeps them.
 - Two fence lines with nothing between are an empty block.
 - An unclosed block and a JSON block read as CommonMark.
-- Only `parse` reads front matter. `parseSlice`, `parseInline`, paste, and AI
+- Only document-mode `parseMarkdown` reads front matter. Slice mode (`mode: 'slice'`), inline mode (`mode: 'inline'`), paste, and AI
   streaming read the same lines as CommonMark.
 
 Parse `value` with a parser for its format. Add a line ending to a non-empty
@@ -445,9 +445,9 @@ export function parseFrontmatter(
 ```
 
 To change the block, change it on the copy of the document you pass to
-`serialize`. Replacing a live editor's value with new `meta` resets its caret,
-undo history, and local fields. Edit YAML with `yaml`'s `parseDocument` and
-`set`, which keep the quoting the reader needs, and store the result minus
+`serializeMarkdown`. Replacing a live editor's value with new `meta` resets its caret,
+undo history, and local fields. Edit YAML with a round-trip YAML parser that
+preserves quoting, and store the result minus
 exactly one final line ending. Never trim it, because a `|+` block scalar keeps
 its trailing line breaks:
 
@@ -531,8 +531,8 @@ export function finishStream() {
 `append()` and `set()` return a `MarkdownStreamSnapshot` discriminated union:
 `{ ok: true, nodes, diagnostics }` with warning-only diagnostics on success, or
 `{ ok: false, diagnostics }` with an error-first diagnostic tuple on failure.
-`finish()` returns a `MarkdownSliceParseResult` matching `parseSlice` (or
-`parseInline` in `'inline'` mode), with `final.slice` available whenever
+`finish()` returns a `MarkdownSliceParseResult` matching `parseMarkdown(..., { mode: 'slice' })` (or
+`mode: 'inline'` in inline mode), with `final.slice` available whenever
 `final.ok` is `true`.
 
 During streaming, the preview runs under `lossPolicy: 'allow'`, so incomplete
@@ -935,7 +935,7 @@ export function applyParsedMarkdown(parsedResult: MarkdownDocumentParseResult) {
 | `markdown-malformed-text` | Lossy: error under `'reject'`, warning under `'allow'` | Half of a surrogate pair in the source or the document, which `U+FFFD` replaces. |
 | `markdown-property-omitted` | Warning (`impact: 'lossy'`) | A property or mark Markdown cannot carry on export, such as a paragraph's `textAlign`, or an invalid tag attribute value on import. |
 | `markdown-limit-exceeded` | Error | Source bytes, character count, node count, or depth above `limits`. |
-| `markdown-inline-blocks` | Error | `parseInline` input that produced blocks. |
+| `markdown-inline-blocks` | Error | `parseMarkdown(..., { mode: 'inline' })` input that produced blocks. |
 | `markdown-schema-repair` | Warning; error when lossy under `'reject'` | A schema repair applied to the parsed document. |
 | `markdown-schema-invalid` | Error | Parsed content the schema rejects. |
 | `markdown-unsupported-root`, `markdown-unsupported-metadata` | Warning (`impact: 'lossy'`) | A named root that no mapping read through [`contentRoot`](#content-roots), or document metadata other than [front matter](#front-matter), omitted on export. |

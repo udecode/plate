@@ -39,9 +39,9 @@ if (result.ok) {
 if (result.diagnostics.length > 0) console.warn(result.diagnostics);
 ```
 
-`parse` 返回完整 `DocumentJSON`，包括 mapping 读取的 root，以及 `meta`
+`parseMarkdown` 默认返回完整 `DocumentJSON`，包括 mapping 读取的 root，以及 `meta`
 中开头的 [front matter](#front-matter) block。
-Block insertion 使用 `parseSlice`，inline insertion 使用 `parseInline`。两者都返回
+Block insertion 使用 `parseMarkdown(source, editor, { mode: 'slice' })`，inline insertion 使用 `parseMarkdown(source, editor, { mode: 'inline' })`。两者都返回
 闭合、无 root 的 `Slice`。
 
 ```ts
@@ -77,7 +77,7 @@ if (inline.ok) {
 }
 ```
 
-`parseInline` 只接受一个 paragraph 的内容；block content 会以
+`mode: 'inline'` 只接受一个 paragraph 的内容；block content 会以
 `markdown-inline-blocks` 失败。直接语法解析不保留任意 open edge 或 detached
 root。这些 native transfer 属性由 `DataTransferFormat` 拥有。
 
@@ -353,7 +353,7 @@ Block 存放在 `meta['markdown.frontmatter']`，形状为
 - 两条 fence 行之间没有内容时是空 block。
 - 未闭合的 block、JSON block，以及文本不是 well-formed Unicode 的 block 按
   CommonMark 读取。
-- 只有 `parse` 读取 front matter。`parseSlice`、`parseInline`、paste 与 AI
+- 只有文档模式的 `parseMarkdown` 读取 front matter。`mode: 'slice'`、`mode: 'inline'`、paste 与 AI
   streaming 把同样的行按 CommonMark 读取。
 
 使用对应格式的 parser 解析 `value`。非空的 value 先补一个换行，因为 YAML block
@@ -368,28 +368,26 @@ const text = frontmatter?.value ? `${frontmatter.value}\n` : '';
 const data = frontmatter?.format === 'toml' ? parseToml(text) : parseYaml(text);
 ```
 
-修改 block 时，在传给 `serialize` 的 document 副本上修改。用新的 `meta` 替换 live
-editor 的 value 会重置它的 caret、undo history 与 local field。用 `yaml` 的
-`parseDocument` 与 `set` 编辑 YAML，它们会保留 reader 需要的引号；存储结果时去掉
+修改 block 时，在传给 `serializeMarkdown` 的 document 副本上修改。用新的 `meta` 替换 live
+editor 的 value 会重置它的 caret、undo history 与 local field。使用保留引号的 YAML 编辑工具更新字段，存储结果时去掉
 恰好一个末尾换行。不要 trim，因为 `|+` block scalar 会保留末尾的换行：
 
 ```ts
-import { getMarkdownFrontmatter, serializeMarkdown } from 'platejs/markdown';
-import { parseDocument } from 'yaml';
 import { valueOf } from 'platejs';
+import { getMarkdownFrontmatter, serializeMarkdown } from 'platejs/markdown';
 
-const document = valueOf(editor);
-const frontmatter = getMarkdownFrontmatter(document);
+export function serializeWithUpdatedFrontmatter(
+  updateYaml: (text: string) => string
+) {
+  const document = valueOf(editor);
+  const frontmatter = getMarkdownFrontmatter(document);
 
-if (frontmatter?.format === 'yaml') {
-  const yaml = parseDocument(frontmatter.value ? `${frontmatter.value}\n` : '');
+  if (frontmatter?.format !== 'yaml') return;
 
-  yaml.set('draft', false);
-
-  const text = yaml.toString();
+  const text = updateYaml(frontmatter.value ? `${frontmatter.value}\n` : '');
   const value = text.endsWith('\n') ? text.slice(0, -1) : text;
 
-  const result = serializeMarkdown(editor, {
+  return serializeMarkdown(editor, {
     document: {
       ...document,
       meta: {
@@ -430,7 +428,7 @@ if (final.ok) {
 }
 ```
 
-`append()` 和 `set()` 返回判别联合类型 `MarkdownStreamSnapshot`：`ok: true` 时带有冻结的 `nodes` 与仅含警告的 `diagnostics`，`ok: false` 时带有错误优先的 `diagnostics`（无 `nodes`）。`finish()` 直接返回 `MarkdownSliceParseResult`，其结构与 `parseSlice()`（或在 `mode: 'inline'` 下与 `parseInline()`）一致。
+`append()` 和 `set()` 返回判别联合类型 `MarkdownStreamSnapshot`：`ok: true` 时带有冻结的 `nodes` 与仅含警告的 `diagnostics`，`ok: false` 时带有错误优先的 `diagnostics`（无 `nodes`）。`finish()` 直接返回 `MarkdownSliceParseResult`，其结构与 `parseMarkdown(..., { mode: 'slice' })`（或在 `mode: 'inline'` 下与 `parseMarkdown(..., { mode: 'inline' })`）一致。
 
 流式预览始终在 `lossPolicy: 'allow'` 下运行，让未完成的语法保持可见。单遍有界尾部修复器会闭合尚未结束的粗体、斜体、删除线、行内代码、行内与块级数学公式、链接、图片和 GFM 表格分隔行，隐藏末尾最多三个样式标记或单个反斜杠，并裁剪末尾有界长度的半个已注册 tag（例如 `Before <callo`），且不报告源码末尾未闭合的 tag。未完成的链接默认使用占位链接（`incompleteLinks: 'placeholder'`），在 URL 闭合前以安全占位目标预览标签；传入 `incompleteLinks: 'text'` 可改为纯文本预览。
 
@@ -842,7 +840,7 @@ reportWarnings(result.diagnostics);
 | `markdown-tag-repair` | Warning（`impact: 'lossless'`） | `unclosed`、`unmatched` 或 `misplaced` 的注册 tag。 |
 | `markdown-property-omitted` | Warning（`impact: 'lossy'`） | 导出时 Markdown 无法携带的 property 或 mark（例如 paragraph 的 `textAlign`），或导入时无效的 tag attribute value。 |
 | `markdown-limit-exceeded` | Error | Source byte、node 数量或深度超过 `limits`。 |
-| `markdown-inline-blocks` | Error | `parseInline` 输入产生了 block。 |
+| `markdown-inline-blocks` | Error | `parseMarkdown(..., { mode: 'inline' })` 输入产生了 block。 |
 | `markdown-schema-repair` | Warning；`'reject'` 下有损时为 error | 对解析结果应用的 schema repair。 |
 | `markdown-schema-invalid` | Error | Schema 拒绝的解析内容。 |
 | `markdown-unsupported-root`、`markdown-unsupported-metadata` | Warning（`impact: 'lossy'`） | 导出时省略的、没有任何 mapping 通过 [`contentRoot`](#content-root) 读取的 named root，或 [front matter](#front-matter) 以外的 document metadata。 |

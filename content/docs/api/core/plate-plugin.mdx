@@ -158,8 +158,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   Lifecycle and DOM event handlers. Register DOM handlers (`keyDown`, `paste`,
   `click`, `pointerSelectionEnd`, and capture variants) through
   `provide(keyFacet, { pluginKey, on })` and editor lifecycle hooks
-  (`mount`, `beforePublish`, `afterPublish`, `onCommit`, `onNodeChange`,
-  `onTextChange`) through `provide(lifecycleFacet, { ... })`.
+  (`mount`, `before`, `onCommit`) through `provide(lifecycleFacet, { ... })`.
 - `on.commit` (`(ctx: { readonly commit: Commit; readonly editor: Editor }) => void` *(optional)*): Called after an editor commit is published.
 - `on.nodeChange` (`(ctx: { readonly commit: Commit; readonly editor: Editor }) => void` *(optional)*):
 
@@ -192,21 +191,9 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   resolved again after the previous one. It is not a DOM handler, so it has no
   event and cannot cancel anything. An edit-only plugin is skipped in a read-only
   view.
-- `inject` (`object`): Defines how the plugin injects props into matching nodes. Restrict element targets with the top-level `targetPlugins` field.
-- `inject.nodeProps` (`InjectNodeProps<D>` *(optional)*):
+- `inject` (`inject(fn, targets?)` / `injectFacet`):
 
-  Injects DOM attributes into matching element, text, or leaf nodes in compiled plugin order. Queries and transforms are pure synchronous functions and cannot call React hooks.
-
-  - `useNodeKey`: Node property name read from the element or text node. When set, the injection runs only on nodes where `node[useNodeKey] !== undefined`.
-  - `styleKey`: Explicit CSS style property written when the resolved value is defined and `transformProps` is omitted. Inline styles are written only when `styleKey` is set.
-  - `query`: Pure predicate receiving the plugin context, `nodeValue`, `path`, and `nodeProps`.
-  - `transformProps`: Returns extra DOM attributes merged into the node's `attributes` (`className` concatenates, `style` merges shallowly). Receives the accumulated `props` alongside `nodeProps`.
-- `inject.isBlock` (`boolean` *(optional)*):
-
-  If true, only matches block elements. Used to restrict prop injection to
-  block-level nodes.
-- `inject.isElement` (`boolean` *(optional)*): If true, only matches element nodes. Used to restrict prop injection to element nodes.
-- `inject.isLeaf` (`boolean` *(optional)*): If true, only matches leaf nodes. Used to restrict prop injection to leaf nodes.
+  Injects DOM spec attributes (`attrs`, `className`, `style`) into matching elements in compiled plugin order. Callbacks are pure synchronous functions and cannot call React hooks. Pass `targets` (element types) to limit injection to specific elements.
 - `schema` (`PluginSchema<D> | null`):
 
   Declares the plugin's Plate model through its `element`, `mark`, keyed
@@ -255,13 +242,6 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   - `'lift'`: Lift the current block out of the nearest matching ancestor
   - `'deleteExit'`: Delete backward then exit
   - `'none'`: Handle Enter without changing the document
-- `rules.break.emptyLineEnd` (`RuleDecision<'default' | 'deleteExit' | 'exit'>` *(optional)*):
-
-  Action when Enter is pressed at the end of an empty line. This is typically used with `rules.break.default: 'lineBreak'`. See [Plugin Rules](/docs/plugin-rules).
-
-  - `'default'`: Default behavior
-  - `'exit'`: Exit the current block
-  - `'deleteExit'`: Delete backward then exit
 - `rules.break.default` (`RuleDecision<'default' | 'deleteExit' | 'exit' | 'lineBreak' | 'none'>` *(optional)*):
 
   Default action when Enter is pressed. Defaults to splitting the block. See [Plugin Rules](/docs/plugin-rules).
@@ -355,12 +335,9 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   a table of contents listing every heading. Static rendering reuses a block
   while it and every block before it are unchanged; an element that reads later
   content renders again whenever the document changes.
-- `render.useViewElementAttributes` (`UseViewElementAttributes<D>` *(optional)*):
+- `reactRenderFacet` (`ReactRenderEntry` *(optional)*):
 
-  Plate mounts one React hook host for this enabled plugin in each content view.
-  The callback receives the exact Plate root as `view` and returns sparse
-  `{ key, attributes }[]` entries for whole element hosts. Return an empty array
-  when no element needs attributes.
+  Provides a React hook (`{ type, useAttributes({ editor, node }) }`) that supplies dynamic attributes for rendered elements of `type`. Return `null` or `undefined` when no extra attributes apply.
 
   ```tsx
   import { definePlugin, pluginStoreFacet, provide } from 'platejs';
@@ -382,11 +359,8 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   `data-editor-inline`, `data-editor-leaf`, `data-editor-root`,
   `data-editor-string`, `data-editor-zero-width`, `data-editor-selected`,
   `data-editor-focused`, `data-editor-selection-mode`), refs, and event handlers
-  are rejected. Plate merges
-  sources in compiled plugin order, cleans them up with the mounted view, skips
-  mounting the hook host when `editOnly.render` applies in a read-only view, and
-  keeps publication and per-key subscriptions private. Use `decorate` for inline
-  text ranges and components or slots for structure.
+  are rejected. Use `decorationFacet` for inline text ranges and components or
+  slots for structure.
 - `render.mark` (`object` *(optional)*):
 
   Controls where a schema mark's primary `component` renders. `placement: 'leaf'`
@@ -431,8 +405,8 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
   activation's releases. `editor.destroy()` releases and cleans up every
   plugin.
 
-  Use `context.afterPublish(...)` for nonthrowing observation of published
-  state. Callback errors are reported; they cannot veto or roll back publication.
+  Use `lifecycleFacet`'s `onCommit` hook to observe committed updates without
+  vetoing or rolling back publication.
 - `validate` (`PluginDefinitionInput['validate']`):
 
   Checks the assembled detached candidate before activation. This early check
@@ -483,7 +457,7 @@ Read plugin state and schema identity through `getPluginStore(editor, Plugin)`,
 
   When set to `true` (boolean):
 
-  - `render`, `slots`, `on`, and `inject.nodeProps` are active only when the editor is not read-only
+  - `render`, `slots`, `on`, and `inject` are active only when the editor is not read-only
 
   When `editOnly.render` suppresses an element plugin in a read-only view or static rendering, Plate renders a neutral fallback host (`div` for blocks, `span` for inline elements) that preserves `children`, declared named `contentRoots`, and non-`editOnly` wrapper slots.
 

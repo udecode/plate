@@ -46,20 +46,20 @@ export async function verifyPackedCliGenerateAsync({
   writeFileSync(
     entryPath,
     [
-      "import { definePlugin, property, schema as s, schemaContribution } from 'platejs';",
+      "import { definePlugin, schemaContribution } from 'platejs';",
       '',
       'const ParagraphPlugin = definePlugin({',
       '  build: () => [',
       '    schemaContribution(',
       '      {',
       '        element: {',
-      "          content: s.content.text({ default: 'text', min: 1 }),",
+      "          content: 'text*',",
       '          properties: {',
-      '            meta: property.json({',
+      '            meta: {',
+      "              kind: 'json',",
       '              validate: (value: unknown): value is { tag: string } =>',
       "                typeof value === 'object' && value !== null && 'tag' in value,",
-      '              validationVersion: 1,',
-      '            }),',
+      '            },',
       '          },',
       "          type: 'paragraph',",
       '        },',
@@ -88,7 +88,7 @@ export async function verifyPackedCliGenerateAsync({
   const generatedTypes = readFileSync(typesPath, 'utf-8');
   const generatedSchema = readFileSync(schemaPath, 'utf-8');
 
-  if (!generatedTypes.includes('readonly meta?: { readonly tag: string; };')) {
+  if (!generatedTypes.includes('readonly meta?: Json;')) {
     throw new Error(
       `${name}: generated types did not materialize the JSON property shape.`
     );

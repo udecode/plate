@@ -156,7 +156,7 @@ initialViewState: (): BaseDetailsViewState => ({
 <APIItem name="on" type="keyFacet / lifecycleFacet">
 生命周期与 DOM 事件处理器。DOM 处理器（`keyDown`、`paste`、`click`、`pointerSelectionEnd`
 及 capture 变体）通过 `provide(keyFacet, { pluginKey, on })` 注册；编辑器生命周期钩子
-（`mount`、`beforePublish`、`afterPublish`、`onCommit`、`onNodeChange`、`onTextChange`）
+（`mount`、`before`、`onCommit`）
 通过 `provide(lifecycleFacet, { ... })` 注册。
 
 <APISubList>
@@ -194,32 +194,8 @@ handler 使用 `keyDownCapture` 等名称。
 </APISubList>
 </APIItem>
 
-<APIItem name="inject" type="object">
-定义插件如何向匹配的节点注入属性。需要限定目标元素时，使用顶层的 `targetPlugins` 字段。
-
-<APISubList>
-<APISubListItem parent="inject" name="nodeProps" type="InjectNodeProps<D>" optional>
-按编译后的插件顺序，向匹配的 element、text 或 leaf 节点注入 DOM 属性。query 和 transform 都是纯同步函数，不能调用 React hook。
-
-- `useNodeKey`：从 element 或 text 节点读取的属性名（声明 schema 属性时默认使用该编译后的属性键）。
-- `styleKey`：显式指定的 CSS 样式键，仅在显式设置且解析值已定义时写入内联 `style`。
-- `query`：纯判断函数，接收插件上下文、`useNodeKey`、`styleKey` 和 `nodeProps`。
-- `transformNodeValue`：在写入 `styleKey` 或传入 `transformProps` 之前转换节点属性值。
-- `transformProps`：返回要合并到节点 `attributes` 中的额外 DOM 属性（`className` 拼接，`style` 浅合并），并同时接收累积的 `attributes` 与当前插件的 `props`。
-- `textScope`：带 transform 或 node key 为 `text` 的 text 注入会在每个 text 上运行，输入时会触发重渲染。设置 `textScope: 'useNodeKey'` 可仅在 `useNodeKey` 值已定义的 text 上运行（如 `AuthoredPlugin`）；扩展该类插件并绘制其他 text 时可设置 `textScope: 'all'`。
-</APISubListItem>
-
-<APISubListItem parent="inject" name="isBlock" type="boolean" optional>
-  如果为 true，仅匹配块级元素。用于限制属性注入到块级节点。
-</APISubListItem>
-
-<APISubListItem parent="inject" name="isElement" type="boolean" optional>
-如果为 true，仅匹配 element 节点。用于限制属性注入到 element 节点。
-</APISubListItem>
-<APISubListItem parent="inject" name="isLeaf" type="boolean" optional>
-如果为 true，仅匹配 leaf 节点。用于限制属性注入到 leaf 节点。
-</APISubListItem>
-</APISubList>
+<APIItem name="inject" type="inject(fn, targets?) / injectFacet">
+按编译后的插件顺序向匹配的元素注入 DOM spec 属性（`attrs`、`className`、`style`）。回调必须是纯同步函数，不能调用 React hook；传入 `targets` 可将注入限定到特定元素类型。
 </APIItem>
 
 <APIItem name="schema" type="PluginSchema<D> | null">
@@ -266,15 +242,6 @@ update method。
 - `'lift'`: 将当前块从最近匹配的祖先中提升出来
 - `'deleteExit'`: 向后删除然后退出
 - `'none'`: 处理 Enter，但不更改文档
-
-</APISubListItem>
-
-<APISubListItem parent="rules" name="break.emptyLineEnd" type="RuleDecision<'default' | 'deleteExit' | 'exit'>" optional>
-在空行末尾按下 Enter 时的动作。通常与 `rules.break.default: 'lineBreak'` 一起使用。参见 [插件规则](/docs/plugin-rules)。
-
-- `'default'`: 默认行为
-- `'exit'`: 退出当前块
-- `'deleteExit'`: 向后删除然后退出
 
 </APISubListItem>
 
@@ -372,10 +339,8 @@ plugin 事件处理器配置。
 静态渲染会在一个块及其之前的所有块都未变化时复用该块；读取后续内容的 element
 会在文档每次变化时重新渲染。
 </APISubListItem>
-<APISubListItem parent="render" name="useViewElementAttributes" type="UseViewElementAttributes<D>" optional>
-为每个 mounted Plate content view 中启用的当前 plugin 创建一个 React hook host。
-callback 通过 `view` 获取当前 Plate root，并返回作用于整个 element host 的稀疏
-`{ key, attributes }[]`。没有目标 element 时返回空数组。
+<APISubListItem parent="render" name="reactRenderFacet" type="ReactRenderEntry" optional>
+通过 `provide(reactRenderFacet, { type, useAttributes({ editor, node }) })` 为指定类型的已渲染 element 提供响应式 DOM 属性；无需附加属性时返回 `null` 或 `undefined`。
 
 ```tsx
 import { pluginStoreFacet, provide } from "platejs";
@@ -388,10 +353,7 @@ const ActiveFirstBlockPlugin = definePlugin({ key: "activeFirstBlock", build() {
 attribute 仅支持 `className`、`placeholder`、`style`，以及 primitive
 `aria-*` 或 `data-*` 值；编辑器保留宿主属性（`data-editor-node`、
 `data-editor-node-key`、`data-editor-path`、`data-editor-void`、
-`data-editor-inline`）、ref 和 event handler 会被拒绝。Plate 按 compiled
-plugin order 合并 source，随 mounted view 清理，在只读视图且启用
-`editOnly.render` 时跳过挂载该 hook host，并把 publication 与 per-key
-subscription 保持为私有实现。inline text range 使用 `decorate`，结构使用
+`data-editor-inline`）、ref 和 event handler 会被拒绝。inline text range 使用 `decorationFacet`，结构使用
 component 或 slot。
 </APISubListItem>
 <APISubListItem parent="render" name="mark" type="object" optional>
@@ -530,8 +492,7 @@ component 或 slot。
   回滚、移除或替换时、该 activation 的释放函数之后执行。`editor.destroy()` 会
   释放并清理所有插件。
 
-  `context.afterPublish(...)` 用于不抛出异常的发布后观察。回调错误会被报告，
-  不能否决或回滚发布。
+  通过 `lifecycleFacet` 的 `onCommit` 钩子观察已提交的更新，不能否决或回滚发布。
 </APIItem>
 
 <APIItem name="validate" type="PluginDefinitionInput['validate']">
@@ -577,7 +538,7 @@ type EditOnlyConfig = {
 
 当设置为 `true`（布尔值）时：
 
-- `render`、`slots`、`on` 和 `inject.nodeProps` 仅在编辑器非只读时激活
+- `render`、`slots`、`on` 和 `inject` 仅在编辑器非只读时激活
 
 当 `editOnly.render` 在只读视图或静态渲染中抑制某个元素插件时，Plate 会渲染中性回退宿主（块级元素为 `div`，行内元素为 `span`），并保留 `children`、声明的命名 `contentRoots` 以及非 `editOnly` 的 wrapper slot。
 

@@ -70,7 +70,6 @@ Plate 按以下顺序检查当前块并处理各种情况：
 | 情况 | 规则 | 行为 |
 | --- | --- | --- |
 | 空的折叠块 | `break.empty` | 执行 `reset`、`exit`、`lift`、`deleteExit`，或继续向下穿透。 |
-| 光标位于末尾换行符之后 | `break.emptyLineEnd` | 执行 `exit`、`deleteExit`，或继续向下穿透。 |
 | 常规 Enter | `break.default` | 执行 `lineBreak`、`exit`、`deleteExit`，或继续向下穿透。 |
 | 拆分生成了新块 | `break.splitReset` | 将新块重置为默认类型。 |
 

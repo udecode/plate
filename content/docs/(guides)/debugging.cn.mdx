@@ -1,202 +1,55 @@
 ---
 title: 调试
-description: Plate 中的调试。
+description: 通过提交订阅、状态检查和插件二分法诊断 Plate 编辑器。
 ---
 
-## 使用 createEditor
+## 检查已提交的变更
 
-当你创建 Plate 编辑器时，`createEditor` 会自动包含在内。你可以通过编辑器的 API 访问其方法：
+使用 `editor.subscribe(...)` 订阅提交，无需修改编辑器方法即可记录提交回执、标签和序列化文档状态：
 
-```ts
-const editor = createEditor({
-  plugins: [/* your plugins */],
-});
-
-console.log('This is a log message');
-editor.state(editor, 'This is an info message');
-console.warn('This is a warning');
-editor.state(editor, 'This is an error');
-```
-
-### 日志级别
-
-`createEditor` 支持四种日志级别：
-
-1. `log`：用于一般日志记录
-2. `info`：用于信息性消息
-3. `warn`：用于警告
-4. `error`：用于错误
-
-你可以设置最小日志级别来控制显示哪些消息：
-
-```ts
-const editor = createEditor({
-  plugins: [
-    createEditor.configure({
-      initialState: {
-        logLevel: 'warn', // 仅显示警告和错误
-      },
-    }),
-  ],
-});
-```
-
-### 初始 State
-
-在 `createEditor` store 中设置以下初始字段：
-
-- `logLevel`：设置最小日志级别（`'error'`、`'warn'`、`'info'` 或 `'log'`；默认：`'error'`）。
-- `logger`：为每个日志级别提供自定义日志记录函数。
-- `throwErrors`：设置为 `true` 以抛出错误而不是记录它们（默认：`true`）。
-
-配置示例：
-
-```ts
-const editor = createEditor({
-  plugins: [
-    createEditor.configure({
-      initialState: {
-        logLevel: 'info',
-        logger: {
-          error: (message, type, details) => {
-            // 自定义错误日志记录
-            console.error(`Custom Error: ${message}`, type, details);
-          },
-          // ... 其他级别的自定义日志记录器
-        },
-        throwErrors: false,
-      },
-    }),
-  ],
-});
-```
-
-### 错误处理
-
-默认情况下，当调用 `error` 时，`createEditor` 会抛出错误。你可以捕获这些错误并按需处理：
-
-```ts
-try {
-  editor.state(editor, 'An error occurred', 'CUSTOM_ERROR', { details: 'Additional information' });
-} catch (error) {
-  if (error instanceof Error) {
-    console.debug(error.type); // 'CUSTOM_ERROR'
-    console.debug(error.message); // '[CUSTOM_ERROR] An error occurred'
-  }
-}
-```
-
-要记录错误而不是抛出它们，请在配置中将 `throwErrors` 设置为 `false`。
-
-### 最佳实践
-
-1. 为不同类型的消息使用适当的日志级别。
-2. 在生产环境中保持 `logLevel: 'error'` 以抑制非错误日志记录。
-3. 使用自定义日志记录器与您首选的日志记录服务集成。
-4. 在记录时包含相关详细信息，以便于调试。
-5. 使用错误类型来分类和处理不同的错误场景。
-
-## 其他调试策略
-
-除了使用 createEditor，还有其他有效的方法来调试你的 Plate 编辑器：
-
-### 1. 记录已提交的变更
-
-使用插件根级 `on.commit` 观察已发布的规范变更：
-
-```ts
-import { keyFacet, provide } from 'platejs';
-import { definePlugin } from 'platejs';
-
-const LoggingPlugin = definePlugin({ key: 'logging', build() { return [provide(keyFacet, { on: {
-    commit({ commit }) {
-      console.debug('Document change:', commit.changes);
-    },
-  }, pluginKey: 'logging' })]; } });
+```ts showLineNumbers
+import { createEditor, hasEdits, valueOf } from 'platejs';
 
 const editor = createEditor({
-  plugins: [LoggingPlugin],
+  plugins: [],
 });
+
+const unsubscribe = editor.subscribe((receipt) => {
+  console.debug('Editor commit:', {
+    changed: hasEdits(receipt),
+    changes: receipt.changes,
+    value: valueOf(editor),
+  });
+});
+
+unsubscribe();
 ```
 
-`commit.changes` 是历史记录、协作和订阅者共享的文档变更事实。需要查看选择或影响范围时，可以同时检查提交上的选择字段和 `commit.changed` 查询。
+调试结束后调用 `unsubscribe()`。对于可复用的编辑策略，请在 `definePlugin` 中注册命令覆写（`override(...)`）或 schema 贡献，并直接测试该行为。
 
-### 2. 移除可疑插件
+## 检查当前状态
 
-如果你遇到问题，尝试逐个移除插件以隔离问题：
+直接从 `editor.state` 读取实时文档、选区与 schema：
 
 ```ts
-const editor = createEditor({
-  plugins: [
-    // 注释或移除可疑插件
-    // HeadingPlugin,
-    // BoldPlugin,
-    // ...其他插件
-  ],
+import { blockOf, selectionOf, valueOf } from 'platejs';
+
+console.debug({
+  block: blockOf(editor),
+  schemaNodes: Object.keys(editor.state.schema.nodes),
+  selection: selectionOf(editor),
+  value: valueOf(editor),
 });
 ```
 
-逐步添加插件，直到找出导致问题的那个。
+## 隔离可疑插件
 
-### 3. 使用 React DevTools
+当问题与插件组合相关时，对传给 `createEditor` 或 `useCreateEditor` 的 `plugins` 数组做二分排查。先从能复现文档 schema 的最小插件列表开始，再逐半加回插件，直到问题重新出现。
 
-React DevTools 对于调试 Plate 组件非常有用：
+## 检查 React 状态与 DOM
 
-1. 安装 React DevTools 浏览器扩展。
-2. 打开你的应用和 DevTools。
-3. 导航到 Components 标签页。
-4. 检查 Plate 组件、它们的 props 和状态。
+使用 React DevTools 检查 `<EditorRoot>` 下渲染的节点组件、元素 props 和插件 store 订阅。在浏览器的 Elements 面板中检查渲染出的 DOM 节点与 `contenteditable` 结构，以区分问题是出在文档状态还是 DOM 展示层。
 
-### 4. 使用浏览器 DevTools 断点
+## 创建最小可复现示例
 
-使用浏览器 DevTools 在代码中设置断点：
-
-1. 在浏览器中打开你的应用并打开 DevTools。
-2. 导航到 Sources 标签页。
-3. 找到你的源文件并点击你想要设置断点的行号。
-4. 与编辑器交互以触发断点。
-5. 检查变量并逐步执行代码。
-
-### 5. 创建最小可重现示例
-
-如果你遇到复杂问题：
-
-1. 选择一个[模板](/docs/installation)。
-2. 仅添加必要的插件和组件来重现问题。
-3. 如果问题仍然存在，在 [GitHub 上提交问题](https://github.com/udecode/plate/issues/new?template=bug.yml)或在 [Discord](https://discord.gg/mAZRuBzGM3) 上分享你的示例。
-
-## 调试错误类型
-
-`editor.state(editor, message, type, details)` 使用传入的类型（`DebugErrorType`：`'DEFAULT' | 'INVALID_PLUGIN' | (string & {})`）作为日志前缀。
-当 `throwErrors` 为 `true`（默认值）时会抛出 `Error`，默认类型为 `DEFAULT`。
-应用可以传入自己的字符串来标记诊断信息。
-
-插件配置还会校验描述符、依赖关系和 schema 所有权：
-
-| 信息 | 检查项 |
-| --- | --- |
-| `INVALID_PLUGIN` | 使用 `definePlugin` 创建插件。 |
-| `Pass a plugin descriptor, not its name.` | 在 `dependencies` 中传入描述符，而不是字符串。 |
-| `requires disabled plugin` | 保持必需的依赖插件启用。 |
-| `Circular plugin dependency` | 移除错误信息中列出的依赖循环。 |
-| `cannot declare both schema.element and schema.mark` | 每个插件只声明一种 schema 角色。 |
-
-依赖会通过描述符自动安装，无需在应用的插件列表中重复添加必需依赖。
-
-## 隐去调试值 [#scrubbing-values]
-
-Plate 默认隐去错误详情中的文本字段。其他文档字段也需要隐藏时，设置
-调试值处理函数：
-
-```ts
-
-
-const scrubValue = (key: string, value: unknown) => {
-  if (key === 'text' || key === 'src') return '[redacted]';
-  return value;
-});
-```
-
-回调类型为 `(key: string, value: unknown) => unknown`，在默认文本隐藏逻辑
-之前执行。返回原值时，该值仍会经过默认处理。传入 `null` 或 `undefined`
-恢复默认处理函数。
+从最小[安装](/cn/docs/installation)开始，只保留触发该问题所需的插件与初始值。先查看[故障排除指南](/cn/docs/troubleshooting)。如果问题仍然存在，请在 [GitHub 上提交问题](https://github.com/udecode/plate/issues/new?template=bug.yml)或在 [Discord](https://discord.gg/mAZRuBzGM3) 上分享最小复现示例。

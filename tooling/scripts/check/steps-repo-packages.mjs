@@ -453,6 +453,8 @@ export const steps = [
       );
       return matched.length > 0 ? matched : [];
     },
+    // TypeScript module resolution probes built dist declarations for tracked packages/platejs/src inputs.
+    ignoredReads: ['packages/platejs/dist/'],
     key: [],
   },
   {

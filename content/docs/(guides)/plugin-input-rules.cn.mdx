@@ -554,13 +554,10 @@ export const LiteralPlugin = definePlugin({
 | `editor` | 带有 `read`、`key` 和只读插件门户的只读编辑器投影；`editor.key(node)` 返回节点的稳定键，与完整编辑器的 `editor.key` 一致 |
 | `isCollapsed` | 选区是否折叠 |
 | `plugin` | 拥有该规则的插件；使用 `pluginElementType(editor, plugin)` 获取持久化身份 |
-| `getBlockEntry()` | 当前块的 `Block`，或 `undefined` |
-| `getBlockStartRange()` | 从块起点到当前选区的范围 |
-| `getBlockStartText()` | 从块起点到当前选区的文本 |
-| `getCharBefore()` | 紧邻光标前的字符 |
-| `getCharAfter()` | 紧邻光标后的字符 |
-
-`get*` 辅助函数都带有记忆化（memoized）缓存；在同一次规则求值中调用两次不会重复计算。这一点很重要，因为多条规则可以共享同一次求值过程。
+| `block` | 光标所在的当前 `Block`（可用 `innerText(state, block)` 或 `textOf` 读取文本） |
+| `match` | 与光标前块文本匹配的 `RegExpExecArray` |
+| `range` | 文档中覆盖匹配文本的 `Span` |
+| `tx` | 当前活动事务 `Transaction`（在 `run` 中提供） |
 
 各目标专属的只读字段：
 
@@ -588,8 +585,7 @@ export const LiteralPlugin = definePlugin({
 | `apply` | 修改 `tx`，然后消费、返回 `next(...)` 或返回 `decline()` |
 | `followUp` | 在 `insertData` 规则上替代 `apply`，在粘贴落地后作为独立撤销步骤运行 |
 | `priority` | 同一目标上规则的排序优先级 |
-| `on` | 块围栏提交模式：`'match'` 或 `'break'` |
-| `mimeTypes` | 将 `insertData` 规则限定为特定 MIME 类型 |
+| `on` | 触发时机：`'text'`（输入文本后）或 `'break'`（按下 Enter 时） |
 
 <Callout>
 **用 `enabled` 控制策略，而非在 `match` 中过滤。** 匹配器应当只负责规则的*语法*（什么样的模式算命中）。门控条件（「不要在提示框内触发」「仅在该插件激活时触发」）属于 `enabled`。仅为了抑制规则而从 `resolve` 返回 `undefined` 虽然可行，但会隐藏意图并让规则更难组合。

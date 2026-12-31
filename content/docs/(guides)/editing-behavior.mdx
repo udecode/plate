@@ -74,7 +74,6 @@ Plate checks the current block and handles these cases in order:
 | Case | Rule | What happens |
 | --- | --- | --- |
 | Empty collapsed block | `break.empty` | Runs `reset`, `exit`, `lift`, `deleteExit`, or falls through. |
-| Cursor after a trailing newline | `break.emptyLineEnd` | Runs `exit`, `deleteExit`, or falls through. |
 | Normal Enter | `break.default` | Runs `lineBreak`, `exit`, `deleteExit`, or falls through. |
 | Split created a new block | `break.splitReset` | Resets the new block to the default type. |
 

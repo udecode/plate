@@ -109,7 +109,7 @@ export const SingleLinePlugin = definePlugin({
 });
 ```
 
-命令覆写通过 `tx` 读取事务状态（例如使用 `tx.getField(...)` 读取状态字段），并调用 `next()` 继续委派：
+命令覆写通过 `tx.state` 读取事务状态（例如使用 `tx.state.field(slot)` 读取能力槽），并调用 `next()` 继续委派：
 
 ```ts title="trigger-plugin.ts" showLineNumbers
 import {

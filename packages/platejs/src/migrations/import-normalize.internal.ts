@@ -87,13 +87,9 @@ const urlRoleFor = (key: string, elType: string): InterchangeUrlRole =>
   key === 'poster'
     ? 'image'
     : key === 'src'
-      ? elType === 'video' || elType === 'audio'
-        ? 'media'
-        : elType === 'mediaEmbed'
-          ? 'embed'
-          : elType === 'file'
-            ? 'file'
-            : 'image'
+      ? elType !== 'link' && Object.hasOwn(URL_ROLE_BY_TYPE, elType)
+        ? URL_ROLE_BY_TYPE[elType]
+        : 'image'
       : Object.hasOwn(URL_ROLE_BY_TYPE, elType)
         ? URL_ROLE_BY_TYPE[elType]
         : 'navigation';

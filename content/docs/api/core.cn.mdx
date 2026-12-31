@@ -50,14 +50,6 @@ description: \platejs 的 API 参考文档。
     应用 schema policy 和可选的命名持久化谱系。省略 `root` 时使用标准段落 root。
     `id` 和 `version` 必须一起提供。
   </APIItem>
-  <APIItem name="lifecycleErrorSink" type="(error: EditorLifecycleError) => void" optional>
-    接收编辑器捕获的错误，使其不会中断编辑器：插件 lifecycle 观察者、`EditorRoot`
-    回调、history replay 及其 handler、data-transfer format、external text
-    adapter 与 pagination 抛出的错误，以及 `renderElement` 检查的报告。
-    - **默认值:** 每个错误作为一个 `Error` 发送到 `reportError`，其 message
-      标明来源，`cause` 为原始错误。没有 `reportError` 的环境改用
-      `console.error`。
-  </APIItem>
   <APIItem name="readOnly" type="boolean" optional>
     编辑器的只读初始状态。对于动态值，使用 `EditorRoot.readOnly` 属性。
   </APIItem>
@@ -329,12 +321,11 @@ hook 按值比较每次选中的结果与上一次的结果，见
   <APIItem name="plugin" type="Plugin">
     要订阅其 editor-local store 的插件。
   </APIItem>
-  <APIItem name="keyOrSelector" type="keyof InferPluginStoreState<C> | keyof InferSelectors<C> | ((state) => T)">
-    state key、命名 selector key 或 selector callback。
+  <APIItem name="select" type="keyof StoreOf<P> | ((state: Readonly<StoreOf<P>>) => T)" optional>
+    状态字段键名或 selector 回调；省略时读取整个插件 store 状态。
   </APIItem>
-  <APIItem name="...args" type="any[]" optional>
-    命名 selector 的参数。selector callback 使用
-    `{ equalityFn? }` 作为最后一个 options 对象。
+  <APIItem name="equalityFn" type="(a: T, b: T) => boolean" optional>
+    传入 selector 回调时的自定义相等性比较函数。
   </APIItem>
 </APIParameters>
 
@@ -363,20 +354,18 @@ const pair = usePluginStore(
 
 <API name="useViewStore">
 <APIParameters>
-  <APIItem name="editor" type="Editor" optional>
-    显式传入的编辑器或视图实例。省略时读取 `useEditor()` 返回的编辑器。
-  </APIItem>
-  <APIItem name="plugin" type="Plugin">
+  <APIItem name="plugin" type="PluginRef">
     要订阅其视图状态的插件，视图状态由 `initialViewState` 声明。
   </APIItem>
   <APIItem
-    name="keyOrSelector"
-    type="keyof InferPluginViewState<C> | ((state: InferPluginViewState<C>) => T)"
+    name="select"
+    type="keyof ViewStoreOf<P> | ((state: Readonly<ViewStoreOf<P>>) => T)"
+    optional
   >
-    视图状态字段键名，或从视图状态派生值的 selector 回调。
+    视图状态字段键名，或从视图状态派生值的 selector 回调；省略时读取完整视图状态。
   </APIItem>
-  <APIItem name="options" type="{ equalityFn?: (a: T, b: T) => boolean }" optional>
-    传入 selector 回调时的比较选项。
+  <APIItem name="equalityFn" type="(a: T, b: T) => boolean" optional>
+    传入 selector 回调时的自定义相等性比较函数。
   </APIItem>
 </APIParameters>
 

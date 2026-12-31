@@ -1,4 +1,5 @@
-import { type Editor, historyOf, openEditor, sessionOf } from '../core/editor';
+import type { Editor } from '../core/editor';
+import { historyOf, hostOf, sessionOf } from '../core/reader';
 import type { OpenStore } from './browser-store';
 import { type Client, openClient } from './client';
 import {
@@ -68,11 +69,9 @@ async function sendLeft(
       continue;
     }
     const writer = labelOf(image).owner;
-    const copy = openEditor({
-      plugins: editor.plugins.input,
-      userId: writer,
-      history: false,
-    });
+    const { openDetached } = hostOf(editor);
+    if (!openDetached) continue;
+    const copy = openDetached(writer);
     const client = openClient(sessionOf(copy), {
       room,
       writer,
