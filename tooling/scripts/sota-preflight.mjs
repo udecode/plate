@@ -41,7 +41,33 @@ export const PREFLIGHT_CHECKS = Object.freeze([
   }),
 ]);
 
-export function selectChecks({ fast = false } = {}) {
+export const WS_DB_PREFLIGHT_CHECKS = Object.freeze([
+  Object.freeze({
+    command: [process.execPath, 'tooling/scripts/check-vnext-dag.mjs'],
+    fast: true,
+    name: 'vnext-dag',
+  }),
+  Object.freeze({
+    command: [
+      process.execPath,
+      'tooling/scripts/check-consumer-bundle-startup.mjs',
+    ],
+    fast: true,
+    name: 'startup-bundles',
+  }),
+  Object.freeze({
+    command: [
+      process.execPath,
+      'tooling/gauntlet/workspace-database/bundles.mjs',
+      '--strict',
+    ],
+    fast: true,
+    name: 'ws-db-bundles',
+  }),
+]);
+
+export function selectChecks({ fast = false, wsDb = false } = {}) {
+  if (wsDb) return [...WS_DB_PREFLIGHT_CHECKS];
   return fast
     ? PREFLIGHT_CHECKS.filter((check) => check.fast)
     : [...PREFLIGHT_CHECKS];
@@ -88,8 +114,9 @@ export async function runPreflight({
   checks,
   cwd = REPO_ROOT,
   fast = false,
+  wsDb = false,
 } = {}) {
-  const activeChecks = checks ?? selectChecks({ fast });
+  const activeChecks = checks ?? selectChecks({ fast, wsDb });
   const startedAt = performance.now();
   const results = await Promise.all(
     activeChecks.map((check) => runCheck(check, cwd))
@@ -100,6 +127,7 @@ export async function runPreflight({
     fast,
     ok: results.every((r) => r.ok),
     totalMs,
+    wsDb,
   };
 }
 
@@ -109,8 +137,9 @@ if (
 ) {
   const args = new Set(process.argv.slice(2));
   const fast = args.has('--fast');
+  const wsDb = args.has('--ws-db');
   const json = args.has('--json');
-  const report = await runPreflight({ fast });
+  const report = await runPreflight({ fast, wsDb });
 
   if (json) {
     console.log(JSON.stringify(report, null, 2));
