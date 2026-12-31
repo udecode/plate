@@ -1,5 +1,11 @@
 # @platejs/ai
 
+## 53.6.9
+
+### Patch Changes
+
+- Updated `@platejs/suggestion`.
+
 ## 53.6.7
 
 ### Patch Changes
