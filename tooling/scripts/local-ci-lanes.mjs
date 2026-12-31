@@ -234,6 +234,22 @@ const PACKAGES_STEPS = new Set([
 
 const PACKAGES_PREFIXES = ['platejs-test-', 'plite-browser-'];
 
+export const DEFAULT_BROWSER_STEPS = Object.freeze([
+  'kernel-browser-gauntlet',
+  'www-tokens-browser',
+  'www-focus-browser',
+  'www-mobile-browser',
+  'www-list-browser',
+  'www-editor-browser',
+  'www-clipboard-browser',
+]);
+
+export const isBrowserStep = (stepName) =>
+  typeof stepName === 'string' &&
+  (stepName === 'kernel-browser-gauntlet' ||
+    (stepName.startsWith('www-') && stepName.endsWith('-browser')) ||
+    stepName.startsWith('plite-browser-'));
+
 const isPackagesStep = (stepName) =>
   PACKAGES_STEPS.has(stepName) ||
   PACKAGES_PREFIXES.some((prefix) => stepName.startsWith(prefix));
@@ -261,17 +277,36 @@ export const passingGreenLanes = ({
   failedSteps = [],
   interruptedSteps = [],
   passedSteps = [],
+  skippedSteps = [],
 } = {}) => {
-  if (allOk) return [...GREEN_LANES];
   if (interruptedSteps.length > 0) return [];
-  if (passedSteps.length === 0 && failedSteps.length === 0) return [];
   const blocked = new Set();
-  for (const step of failedSteps) {
+  for (const step of [...failedSteps, ...skippedSteps]) {
     for (const lane of stepLanes(step)) {
       blocked.add(lane);
     }
   }
-  return GREEN_LANES.filter((lane) => !blocked.has(lane));
+  if (
+    allOk &&
+    failedSteps.length === 0 &&
+    skippedSteps.length === 0 &&
+    passedSteps.length === 0
+  ) {
+    return [...GREEN_LANES];
+  }
+  if (passedSteps.length === 0) return [];
+  const evidenced = new Set();
+  for (const step of passedSteps) {
+    const lanes = stepLanes(step);
+    // Shared steps like typecheck gate every lane without proving any single
+    // lane ran; require at least one lane-specific passing step per lane.
+    if (lanes.length === 1) {
+      evidenced.add(lanes[0]);
+    }
+  }
+  return GREEN_LANES.filter(
+    (lane) => !blocked.has(lane) && evidenced.has(lane)
+  );
 };
 
 export const computeVerifiedDeployTargets = ({
@@ -281,13 +316,18 @@ export const computeVerifiedDeployTargets = ({
   passedSteps = [],
   prev = {},
   privateTip = null,
+  skippedSteps = [],
   targets = [],
   tip = null,
   verifiedAt = null,
 } = {}) => {
   const next = { ...(prev && typeof prev === 'object' ? prev : {}) };
   if (!tip || !privateTip || targets.length === 0) return next;
-  const failed = new Set([...failedSteps, ...interruptedSteps]);
+  const failed = new Set([
+    ...failedSteps,
+    ...interruptedSteps,
+    ...skippedSteps,
+  ]);
   const passed = new Set(passedSteps);
   const prodGuardOk = allOk
     ? !failed.has('prod-guard')
