@@ -371,7 +371,7 @@ export function AIMenu() {
         inlineHost ? 'shadow-md' : 'shadow-lg',
         !value &&
           canSubmit &&
-          '[&_[data-slot=command-item][data-highlighted]]:bg-transparent [&_[data-slot=command-item][data-highlighted]]:text-foreground'
+          '[&_[data-slot=command-item]]:bg-transparent! [&_[data-slot=command-item]]:text-foreground!'
       )}
       data-state={busy ? 'busy' : reviewing ? 'reviewing' : 'idle'}
       query={input}

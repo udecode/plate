@@ -33,11 +33,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -45,6 +40,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 export type ApprovalActorIdentity = Readonly<{
   actor: string;
@@ -646,18 +646,16 @@ export function ApprovalGovernancePanel({
         fillsNewSlot &&
         ev.remainingQuorum <= 1;
 
-      const nextApprovals = [...state.approvals, newRecord];
-      const nextSectionEditors = willMeetQuorum
-        ? Object.fromEntries(
-            Object.entries(state.sectionEditors).filter(
-              ([id]) => id !== ev.section.sectionId
-            )
-          )
-        : state.sectionEditors;
       onStateChange({
         ...state,
-        approvals: nextApprovals,
-        sectionEditors: nextSectionEditors,
+        approvals: [...state.approvals, newRecord],
+        sectionEditors: willMeetQuorum
+          ? Object.fromEntries(
+              Object.entries(state.sectionEditors).filter(
+                ([id]) => id !== ev.section.sectionId
+              )
+            )
+          : state.sectionEditors,
       });
 
       if (autoLockOnApprove && willMeetQuorum) {
@@ -952,16 +950,18 @@ export function ApprovalGovernancePanel({
 
       <div className="hidden items-center justify-between gap-2 border-t pt-2.5 lg:flex">
         <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              className="text-muted-foreground"
-              data-slot="approval-audit-trigger"
-              size="xs"
-              variant="ghost"
-            >
-              <FileTextIcon />
-              Audit details
-            </Button>
+          <PopoverTrigger
+            className="text-muted-foreground"
+            render={
+              <Button
+                data-slot="approval-audit-trigger"
+                size="xs"
+                variant="ghost"
+              />
+            }
+          >
+            <FileTextIcon />
+            Audit details
           </PopoverTrigger>
           <PopoverContent
             align="start"

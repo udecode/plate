@@ -408,12 +408,10 @@ function BoardPictureButton() {
 
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="inline-flex">
-          <ToolbarButton className="min-w-6 px-1" aria-label="Image" disabled>
-            <ImageIcon />
-          </ToolbarButton>
-        </span>
+      <TooltipTrigger className="inline-flex" render={<span />}>
+        <ToolbarButton className="min-w-6 px-1" aria-label="Image" disabled>
+          <ImageIcon />
+        </ToolbarButton>
       </TooltipTrigger>
       <TooltipContent sideOffset={4}>{reason}</TooltipContent>
     </Tooltip>

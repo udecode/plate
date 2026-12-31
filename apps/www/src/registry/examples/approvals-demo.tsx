@@ -10,19 +10,19 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
   APPROVAL_SECTION_FRAME_CLASS,
   APPROVAL_SECTION_FRAME_STYLE,
   ApprovalGovernancePanel,
   type ApprovalGovernanceState,
 } from '@/registry/components/editor/approval-panel';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import {
   Editor,
   EditorContainer,
@@ -49,7 +49,7 @@ function PresetMenu({
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+      <DropdownMenuTrigger>
         <Button
           aria-label={`Preset: ${value.label}`}
           className="h-[34px] gap-1 rounded-md border-border/60 bg-muted/50 px-2.5 text-xs font-medium shadow-none sm:hidden"

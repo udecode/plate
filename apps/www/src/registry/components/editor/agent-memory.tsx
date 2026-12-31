@@ -52,23 +52,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -80,6 +63,23 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/registry/components/editor/sheet';
 
 import {
   getBranchVersionLabel,
@@ -218,15 +218,12 @@ export function ProjectWorkspaceShell({
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-1.5 border-b px-2 sm:px-3">
           <Sheet onOpenChange={setDrawerOpen} open={drawerOpen}>
-            <SheetTrigger asChild>
-              <Button
-                aria-label="Open projects"
-                className="extend-touch-target size-9 md:hidden pointer-coarse:size-9 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
-                size="icon-sm"
-                variant="ghost"
-              >
-                <ListIcon />
-              </Button>
+            <SheetTrigger
+              aria-label="Open projects"
+              className="extend-touch-target size-9 md:hidden pointer-coarse:size-9 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
+              render={<Button size="icon-sm" variant="ghost" />}
+            >
+              <ListIcon />
             </SheetTrigger>
             <SheetContent className="w-[min(20rem,85vw)] gap-0 p-0" side="left">
               <SheetHeader className="border-b">
@@ -516,20 +513,22 @@ function ProjectContextPopover({
       }}
       open={open}
     >
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="Project instructions and files"
-          className="extend-touch-target h-9 min-w-9 shrink-0 px-2 has-[>svg]:px-2 md:h-7 md:min-w-0 md:px-2.5 md:has-[>svg]:px-2.5 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
-          data-slot="project-context-trigger"
-          size="sm"
-          variant="ghost"
-        >
-          <BookOpenCheck />
-          <span className="hidden lg:inline">Instructions</span>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {project.files.length}
-          </span>
-        </Button>
+      <PopoverTrigger
+        aria-label="Project instructions and files"
+        className="extend-touch-target h-9 min-w-9 shrink-0 px-2 has-[>svg]:px-2 md:h-7 md:min-w-0 md:px-2.5 md:has-[>svg]:px-2.5 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
+        render={
+          <Button
+            data-slot="project-context-trigger"
+            size="sm"
+            variant="ghost"
+          />
+        }
+      >
+        <BookOpenCheck />
+        <span className="hidden lg:inline">Instructions</span>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {project.files.length}
+        </span>
       </PopoverTrigger>
       <PopoverContent
         align="end"
@@ -1894,31 +1893,29 @@ export function MemoryPanelSheet({
 
   return (
     <Sheet onOpenChange={setOpen} open={open}>
-      <SheetTrigger asChild>
-        <Button
-          aria-label={
-            pendingCount > 0
-              ? `Memory, ${pendingCount} awaiting review`
-              : 'Memory'
-          }
-          className={cn(
-            HEADER_TRIGGER_BUTTON,
-            pendingCount > 0 && 'px-2 has-[>svg]:px-2',
-            triggerClassName
-          )}
-          data-slot="memory-panel-trigger"
-          data-testid="agent-memory-trigger"
-          size="sm"
-          variant="ghost"
-        >
-          <Lightbulb />
-          <span className="hidden sm:inline">Memory</span>
-          {pendingCount > 0 && (
-            <span className="rounded-full bg-secondary px-1.5 text-xs leading-4 font-medium text-secondary-foreground tabular-nums">
-              {pendingCount}
-            </span>
-          )}
-        </Button>
+      <SheetTrigger
+        aria-label={
+          pendingCount > 0
+            ? `Memory, ${pendingCount} awaiting review`
+            : 'Memory'
+        }
+        className={cn(
+          HEADER_TRIGGER_BUTTON,
+          pendingCount > 0 && 'px-2 has-[>svg]:px-2',
+          triggerClassName
+        )}
+        data-testid="agent-memory-trigger"
+        render={
+          <Button data-slot="memory-panel-trigger" size="sm" variant="ghost" />
+        }
+      >
+        <Lightbulb />
+        <span className="hidden sm:inline">Memory</span>
+        {pendingCount > 0 && (
+          <span className="rounded-full bg-secondary px-1.5 text-xs leading-4 font-medium text-secondary-foreground tabular-nums">
+            {pendingCount}
+          </span>
+        )}
       </SheetTrigger>
       <SheetContent
         className="w-[min(28rem,100vw)] gap-0 overscroll-contain p-0 sm:max-w-md"
@@ -1933,15 +1930,12 @@ export function MemoryPanelSheet({
           headerActions={
             <>
               {headerActions}
-              <SheetClose asChild>
-                <Button
-                  aria-label="Close memory"
-                  className="extend-touch-target size-9 md:size-6 pointer-coarse:size-9 pointer-coarse:after:-inset-1"
-                  size="icon-xs"
-                  variant="ghost"
-                >
-                  <XIcon />
-                </Button>
+              <SheetClose
+                aria-label="Close memory"
+                className="extend-touch-target size-9 md:size-6 pointer-coarse:size-9 pointer-coarse:after:-inset-1"
+                render={<Button size="icon-xs" variant="ghost" />}
+              >
+                <XIcon />
               </SheetClose>
             </>
           }
@@ -2185,16 +2179,18 @@ function MemoryImportPopover({
       }}
       open={open}
     >
-      <PopoverTrigger asChild>
-        <Button
-          className="extend-touch-target h-10 min-h-10 px-3 md:h-6 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
-          data-slot="memory-import-trigger"
-          size="xs"
-          variant="outline"
-        >
-          <FileUp />
-          Import memory
-        </Button>
+      <PopoverTrigger
+        className="extend-touch-target h-10 min-h-10 px-3 md:h-6 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
+        render={
+          <Button
+            data-slot="memory-import-trigger"
+            size="xs"
+            variant="outline"
+          />
+        }
+      >
+        <FileUp />
+        Import memory
       </PopoverTrigger>
       <PopoverContent
         align="end"

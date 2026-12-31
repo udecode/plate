@@ -13,11 +13,6 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -45,6 +40,11 @@ import {
   SentenceLensPlugin,
 } from '@/registry/components/editor/lint';
 import { EditorKit } from '@/registry/components/editor/plugins';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 const GUARDRAILS_INITIAL_VALUE: readonly NodeJSON[] = [
   {
@@ -367,15 +367,12 @@ export function ComplianceGuardrailsPanel({
             <div className="ms-auto flex shrink-0 items-center gap-1.5">
               <SentenceLensAssist className="h-8 px-2.5 text-xs font-medium" />
               <Popover open={ruleOpen} onOpenChange={setRuleOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    className="h-8 px-2.5 text-xs"
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <PlusIcon className="size-3.5" />
-                    Add rule
-                  </Button>
+                <PopoverTrigger
+                  className="h-8 px-2.5 text-xs"
+                  render={<Button size="sm" variant="ghost" />}
+                >
+                  <PlusIcon className="size-3.5" />
+                  Add rule
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-72">
                   <form className="flex gap-1.5" onSubmit={addRule}>

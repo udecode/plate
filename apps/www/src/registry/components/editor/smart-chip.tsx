@@ -67,7 +67,7 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1253,17 +1253,17 @@ export function SmartChipElement(
   const footer = (
     <span className="flex items-center gap-1 border-t border-border pt-2">
       {href && (
-        <Button asChild size="xs" variant="ghost">
-          <a
-            aria-label="Open link"
-            href={href}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            <ExternalLinkIcon />
-            Open
-          </a>
-        </Button>
+        <a
+          aria-label="Open link"
+          className={buttonVariants({ size: 'xs', variant: 'ghost' })}
+          data-slot="button"
+          href={href}
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          <ExternalLinkIcon />
+          Open
+        </a>
       )}
       {!readOnly && (
         <span

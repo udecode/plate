@@ -34,11 +34,6 @@ import { isComposingKeyEvent } from 'platejs/dom';
 import { useState } from 'react';
 
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -46,6 +41,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 import {
   moveMenuFocusByArrow,
@@ -217,15 +217,13 @@ function FilterRulePill({
         }}
         open={open}
       >
-        <PopoverTrigger asChild>
-          <button
-            className="flex min-h-12 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-12"
-            type="button"
-          >
-            <span className="max-w-52 truncate">
-              {formatRuleSummary(rule, property)}
-            </span>
-          </button>
+        <PopoverTrigger
+          className="flex min-h-12 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-12"
+          type="button"
+        >
+          <span className="max-w-52 truncate">
+            {formatRuleSummary(rule, property)}
+          </span>
         </PopoverTrigger>
         <PopoverContent
           align="start"
@@ -695,29 +693,27 @@ export function DatabaseFilterBar({
           data-database-sort-pill=""
         >
           <Popover onOpenChange={setSortPillOpen} open={sortPillOpen}>
-            <PopoverTrigger asChild>
-              <button
-                className="flex min-h-12 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-12"
-                type="button"
-              >
-                {sorts.length === 1 && firstSort ? (
-                  <>
-                    {firstSort.direction === 'asc' ? (
-                      <ArrowUpIcon className="size-3 text-foreground" />
-                    ) : (
-                      <ArrowDownIcon className="size-3 text-foreground" />
-                    )}
-                    <span className="max-w-40 truncate">
-                      {firstSortProperty?.name ?? 'Sort'}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <ArrowUpDownIcon className="size-3 text-foreground" />
-                    <span>{sorts.length} sorts</span>
-                  </>
-                )}
-              </button>
+            <PopoverTrigger
+              className="flex min-h-12 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-12"
+              type="button"
+            >
+              {sorts.length === 1 && firstSort ? (
+                <>
+                  {firstSort.direction === 'asc' ? (
+                    <ArrowUpIcon className="size-3 text-foreground" />
+                  ) : (
+                    <ArrowDownIcon className="size-3 text-foreground" />
+                  )}
+                  <span className="max-w-40 truncate">
+                    {firstSortProperty?.name ?? 'Sort'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <ArrowUpDownIcon className="size-3 text-foreground" />
+                  <span>{sorts.length} sorts</span>
+                </>
+              )}
             </PopoverTrigger>
             <PopoverContent
               align="start"
@@ -771,16 +767,18 @@ export function DatabaseFilterBar({
       ))}
       {filters.length > 0 && (
         <Popover onOpenChange={setAddOpen} open={addOpen}>
-          <PopoverTrigger asChild>
-            <button
-              className="inline-flex min-h-12 items-center gap-1 rounded px-2.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 md:min-h-0 md:px-2 pointer-coarse:min-h-12 pointer-coarse:px-2.5"
-              disabled={filters.length >= MAX_FILTERS}
-              type="button"
-            >
-              <PlusIcon className="size-3" />
-              Add filter
-            </button>
-          </PopoverTrigger>
+          <PopoverTrigger
+            render={
+              <button
+                className="inline-flex min-h-12 items-center gap-1 rounded px-2.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 md:min-h-0 md:px-2 pointer-coarse:min-h-12 pointer-coarse:px-2.5"
+                disabled={filters.length >= MAX_FILTERS}
+                type="button"
+              >
+                <PlusIcon className="size-3" />
+                Add filter
+              </button>
+            }
+          />
           <PopoverContent
             align="start"
             className={cn('w-52 p-1.5 text-xs', NO_MOTION)}

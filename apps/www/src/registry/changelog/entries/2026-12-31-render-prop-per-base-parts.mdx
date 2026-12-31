@@ -1,0 +1,19 @@
+---
+id: 2026-12-31-render-prop-per-base-parts
+date: 2026-12-31
+status: draft
+kind: behavior
+summary: 'Compose editor UI with render, and keep Radix and Base UI installs free of @ui-sdk/react'
+change: { 'type': 'source', 'date': '2026-12-31', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-31-render-prop-per-base-parts-tooltip","kind":"behavior","migrationNotes":["On Radix, replace `<TooltipTrigger asChild><Button /></TooltipTrigger>` from `@/components/editor/tooltip` with `<TooltipTrigger render={<Button />} />`. Your own `@/components/ui/*` files keep `asChild`."]} -->
+
+- **`editor-tooltip`**: Compose `TooltipTrigger` with `render` on Radix, as on Base UI and UI SDK.
+- **`editor-dialog`**, **`editor-popover`**, **`editor-sheet`**: Add dialog, popover and sheet parts whose triggers and close buttons take `render` on every base.
+<!-- entry: {"id":"2026-12-31-render-prop-per-base-parts-command","kind":"wiring","migrationNotes":[]} -->
+- **`editor-command`**, **`editor-date-calendar`**: Use the shadcn command and calendar of your own base instead of `@ui-sdk/react` on Radix and Base UI.
+<!-- entry: {"id":"2026-12-31-render-prop-per-base-parts-colors","kind":"wiring","migrationNotes":[]} -->
+- **`editor-colors`**, **`font-color-toolbar-button`**, **`footnote`**: Drop the `@ui-sdk/react` dependency. The color picker accepts any CSS color that the browser can draw.

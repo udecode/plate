@@ -39,7 +39,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/popover';
 
 export {
   ArtifactStatusDot,
@@ -897,35 +897,36 @@ export function ArtifactVersionPicker({
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label={`Versions: ${previewing ? 'previewing' : displayedProposed ? 'proposed' : 'live'} v${displayed.version}`}
-          className={cn(
-            'extend-touch-target h-9 shrink-0 gap-1 rounded-md border border-transparent px-2 text-xs font-medium tabular-nums md:h-7',
-            className
-          )}
-          data-slot="artifact-version-picker"
-          data-state={
-            previewing ? 'preview' : displayedProposed ? 'proposed' : 'live'
-          }
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          {previewing ? (
-            <span className="size-1.5 rounded-full bg-amber-500" />
-          ) : null}
-          <span>v{displayed.version}</span>
-          {displayedProposed ? (
-            <span className="ms-0.5 font-normal text-muted-foreground">
-              Proposed
-            </span>
-          ) : null}
-          {displayed.bookmarked ? (
-            <StarIcon className="size-3 fill-amber-400 text-amber-500" />
-          ) : null}
-          <ChevronDownIcon className="size-3 text-muted-foreground" />
-        </Button>
+      <PopoverTrigger
+        aria-label={`Versions: ${previewing ? 'previewing' : displayedProposed ? 'proposed' : 'live'} v${displayed.version}`}
+        className={cn(
+          'extend-touch-target h-9 shrink-0 gap-1 rounded-md border border-transparent px-2 text-xs font-medium tabular-nums md:h-7',
+          className
+        )}
+        render={
+          <Button
+            data-slot="artifact-version-picker"
+            data-state={
+              previewing ? 'preview' : displayedProposed ? 'proposed' : 'live'
+            }
+            size="sm"
+            variant="ghost"
+          />
+        }
+      >
+        {previewing ? (
+          <span className="size-1.5 rounded-full bg-amber-500" />
+        ) : null}
+        <span>v{displayed.version}</span>
+        {displayedProposed ? (
+          <span className="ms-0.5 font-normal text-muted-foreground">
+            Proposed
+          </span>
+        ) : null}
+        {displayed.bookmarked ? (
+          <StarIcon className="size-3 fill-amber-400 text-amber-500" />
+        ) : null}
+        <ChevronDownIcon className="size-3 text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent
         align="start"

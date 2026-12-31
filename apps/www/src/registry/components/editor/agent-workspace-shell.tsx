@@ -19,7 +19,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/popover';
 
 import type {
   AgentPanelMode,
@@ -382,17 +382,18 @@ export function AgentChatHeader({
           </span>
         </div>
         <Popover onOpenChange={setOpen} open={open}>
-          <PopoverTrigger asChild>
-            <Button
-              aria-label="AI panel options"
-              className={cn(ARTIFACT_HEADER_ICON_BUTTON, 'ms-auto shrink-0')}
-              data-slot="agent-chat-menu-trigger"
-              size="icon-sm"
-              type="button"
-              variant="ghost"
-            >
-              <MoreHorizontalIcon />
-            </Button>
+          <PopoverTrigger
+            aria-label="AI panel options"
+            className={cn(ARTIFACT_HEADER_ICON_BUTTON, 'ms-auto shrink-0')}
+            render={
+              <Button
+                data-slot="agent-chat-menu-trigger"
+                size="icon-sm"
+                variant="ghost"
+              />
+            }
+          >
+            <MoreHorizontalIcon />
           </PopoverTrigger>
           <PopoverContent
             align="end"

@@ -108,7 +108,7 @@ export const registryLib: Registry['items'] = [
   },
   {
     description:
-      'CSS color comparison in sRGB and the per-editor recently used colors that color pickers and slash commands share.',
+      'CSS color parsing and comparison in sRGB and the per-editor recently used colors that color pickers and slash commands share.',
     files: [
       {
         path: 'lib/editor-colors.ts',
@@ -116,6 +116,19 @@ export const registryLib: Registry['items'] = [
       },
     ],
     name: 'editor-colors',
+    type: 'registry:lib',
+  },
+  {
+    dependencies: [],
+    description:
+      'Arrow-key focus movement for listboxes and swatch grids in editor popovers.',
+    files: [
+      {
+        path: 'lib/option-focus.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'option-focus',
     type: 'registry:lib',
   },
   {
@@ -155,6 +168,19 @@ export const registryLib: Registry['items'] = [
       },
     ],
     name: 'spoken-feedback',
+    type: 'registry:lib',
+  },
+  {
+    dependencies: [],
+    description:
+      'Gives Radix triggers the `render` prop that Base UI and @ui-sdk/react triggers already take.',
+    files: [
+      {
+        path: 'lib/render-element.tsx',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'render-element',
     type: 'registry:lib',
   },
 ];

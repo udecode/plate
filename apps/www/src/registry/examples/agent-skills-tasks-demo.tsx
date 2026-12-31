@@ -12,14 +12,6 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   AGENT_AUTOMATION_AUTHOR_ID,
@@ -37,6 +29,14 @@ import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import { CalloutKit } from '@/registry/components/editor/callout';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/registry/components/editor/sheet';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { TableKit } from '@/registry/components/editor/table';
@@ -288,20 +288,17 @@ export function AgentSkillsTasksDemo() {
               Run<span className="hidden sm:inline"> Scheduled Brief</span>
             </Button>
             <Sheet>
-              <SheetTrigger asChild>
-                <Button
-                  aria-label={`Studio & Tasks, ${pending.length} pending approvals`}
-                  size="sm"
-                  variant="outline"
-                >
-                  <SlidersHorizontalIcon />
-                  <span className="hidden md:inline">Studio & Tasks</span>
-                  {pending.length > 0 && (
-                    <span className="rounded-full bg-amber-500 px-1.5 text-xs text-white tabular-nums">
-                      {pending.length}
-                    </span>
-                  )}
-                </Button>
+              <SheetTrigger
+                aria-label={`Studio & Tasks, ${pending.length} pending approvals`}
+                render={<Button size="sm" variant="outline" />}
+              >
+                <SlidersHorizontalIcon />
+                <span className="hidden md:inline">Studio & Tasks</span>
+                {pending.length > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 text-xs text-white tabular-nums">
+                    {pending.length}
+                  </span>
+                )}
               </SheetTrigger>
               <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-xl">
                 <SheetHeader>

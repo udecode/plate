@@ -23,7 +23,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/popover';
 
 export type LocalSyncStatusEditor = Editor;
 
@@ -291,20 +291,16 @@ export function LocalSyncActionsMenu({
 
   return (
     <Popover onOpenChange={setMenuOpen} open={menuOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="Storage actions"
-          className={className}
-          size="icon-xs"
-          type="button"
-          variant="ghost"
-        >
-          {pending ? (
-            <Loader2Icon className="animate-spin" />
-          ) : (
-            <MoreHorizontalIcon />
-          )}
-        </Button>
+      <PopoverTrigger
+        aria-label="Storage actions"
+        className={className}
+        render={<Button size="icon-xs" variant="ghost" />}
+      >
+        {pending ? (
+          <Loader2Icon className="animate-spin" />
+        ) : (
+          <MoreHorizontalIcon />
+        )}
       </PopoverTrigger>
       <PopoverContent
         align="end"

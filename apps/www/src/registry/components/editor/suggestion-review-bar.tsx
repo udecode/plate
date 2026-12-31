@@ -42,11 +42,6 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -54,6 +49,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 import {
   isAIAuthorId,
   useUser,
@@ -1318,9 +1318,7 @@ function SuggestionReviewBarContent({
 
     ownerDoc.addEventListener('keydown', onKeyDownEvent);
 
-    return () => {
-      ownerDoc.removeEventListener('keydown', onKeyDownEvent);
-    };
+    return () => ownerDoc.removeEventListener('keydown', onKeyDownEvent);
   }, [groups.length]);
 
   const onPreviewKeyDownEvent = React.useEffectEvent((event: KeyboardEvent) => {
@@ -1622,24 +1620,25 @@ function SuggestionReviewBarContent({
 
         {showMorePopover && (
           <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                aria-label="Review options"
-                className={cn(
-                  iconButtonClass,
-                  'md:px-1.5',
-                  moreHiddenClass,
-                  (isPreview || authorFilter) &&
-                    'border-foreground/30 bg-muted text-foreground'
-                )}
-                data-slot="suggestion-review-more"
-                size="xs"
-                title="Review view, details, and bulk actions"
-                type="button"
-                variant="outline"
-              >
-                <MoreHorizontalIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
-              </Button>
+            <PopoverTrigger
+              aria-label="Review options"
+              className={cn(
+                iconButtonClass,
+                'md:px-1.5',
+                moreHiddenClass,
+                (isPreview || authorFilter) &&
+                  'border-foreground/30 bg-muted text-foreground'
+              )}
+              title="Review view, details, and bulk actions"
+              render={
+                <Button
+                  data-slot="suggestion-review-more"
+                  size="xs"
+                  variant="outline"
+                />
+              }
+            >
+              <MoreHorizontalIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
             </PopoverTrigger>
             <PopoverContent
               align="center"

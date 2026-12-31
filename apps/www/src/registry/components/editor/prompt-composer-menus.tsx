@@ -14,11 +14,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -27,6 +22,11 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 import { PROMPT_FILE_ACCEPT } from './prompt-composer-bar';
 
@@ -241,28 +241,30 @@ export function PromptModelEffortPicker({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label={`Model: ${model?.label ?? modelId}${
-            effortOption ? `, ${effortOption.label} effort` : ''
-          }`}
-          className={cn(
-            'extend-touch-target group h-7 max-w-[132px] min-w-0 gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground',
-            className
-          )}
-          data-slot="prompt-model-effort-trigger"
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          <span className="truncate">{modelLabel}</span>
-          {effortOption ? (
-            <span className="shrink-0 text-muted-foreground group-hover:text-foreground">
-              {effortShortLabel(effortOption)}
-            </span>
-          ) : null}
-          <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
-        </Button>
+      <PopoverTrigger
+        render={
+          <Button
+            aria-label={`Model: ${model?.label ?? modelId}${
+              effortOption ? `, ${effortOption.label} effort` : ''
+            }`}
+            className={cn(
+              'group extend-touch-target h-7 max-w-[132px] min-w-0 gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground',
+              className
+            )}
+            data-slot="prompt-model-effort-trigger"
+            size="sm"
+            type="button"
+            variant="ghost"
+          />
+        }
+      >
+        <span className="truncate">{modelLabel}</span>
+        {effortOption ? (
+          <span className="shrink-0 text-muted-foreground group-hover:text-foreground">
+            {effortShortLabel(effortOption)}
+          </span>
+        ) : null}
+        <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64 gap-0 p-1.5" side="top">
         <div

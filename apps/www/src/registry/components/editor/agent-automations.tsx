@@ -51,14 +51,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -70,6 +62,14 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from '@/registry/components/editor/sheet';
 
 import {
   AUTOMATION_RULE_LABELS,
@@ -1917,27 +1917,29 @@ export function AutomationsSheet({
       open={open}
     >
       {hideTrigger ? null : (
-        <SheetTrigger asChild>
-          <Button
-            aria-label={
-              pendingCount > 0
-                ? `Automations, ${pendingCount} pending approvals`
-                : 'Automations'
-            }
-            className="shrink-0 px-2.5"
-            data-slot="automations-sheet-trigger"
-            data-testid="agent-automations-trigger"
-            size="sm"
-            variant="ghost"
-          >
-            <CalendarIcon />
-            <span>Automations</span>
-            {pendingCount > 0 && (
-              <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-white tabular-nums">
-                {pendingCount}
-              </span>
-            )}
-          </Button>
+        <SheetTrigger
+          aria-label={
+            pendingCount > 0
+              ? `Automations, ${pendingCount} pending approvals`
+              : 'Automations'
+          }
+          className="shrink-0 px-2.5"
+          data-testid="agent-automations-trigger"
+          render={
+            <Button
+              data-slot="automations-sheet-trigger"
+              size="sm"
+              variant="ghost"
+            />
+          }
+        >
+          <CalendarIcon />
+          <span>Automations</span>
+          {pendingCount > 0 && (
+            <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-white tabular-nums">
+              {pendingCount}
+            </span>
+          )}
         </SheetTrigger>
       )}
       <SheetContent
@@ -1953,14 +1955,11 @@ export function AutomationsSheet({
           headerActions={
             <>
               {headerActions}
-              <SheetClose asChild>
-                <Button
-                  aria-label="Close automations"
-                  size="icon-xs"
-                  variant="ghost"
-                >
-                  <XIcon />
-                </Button>
+              <SheetClose
+                aria-label="Close automations"
+                render={<Button size="icon-xs" variant="ghost" />}
+              >
+                <XIcon />
               </SheetClose>
             </>
           }

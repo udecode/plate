@@ -40,12 +40,12 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
-import { cn } from '@/lib/utils';
+} from '@/registry/components/editor/popover';
 
 import {
   ignoreNavigation,
@@ -471,19 +471,15 @@ export function LiveBlockElement(props: EditorElementProps) {
                 </span>
               )}
               <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    aria-label="How this block stays safe"
-                    className={cn(
-                      'extend-touch-target size-9 rounded-full md:size-6',
-                      headerMetaTextClass
-                    )}
-                    size="icon-xs"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <ShieldCheckIcon className="size-3.5" />
-                  </Button>
+                <PopoverTrigger
+                  aria-label="How this block stays safe"
+                  className={cn(
+                    'extend-touch-target size-9 rounded-full md:size-6',
+                    headerMetaTextClass
+                  )}
+                  render={<Button size="icon-xs" variant="ghost" />}
+                >
+                  <ShieldCheckIcon className="size-3.5" />
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-64 p-3 text-xs">
                   <div className="mb-1 flex items-center gap-1.5 font-semibold">
@@ -499,16 +495,12 @@ export function LiveBlockElement(props: EditorElementProps) {
               </Popover>
               {canEdit && !locked ? (
                 <Popover>
-                  <PopoverTrigger asChild>
-                    <Button
-                      aria-label="Block actions"
-                      className="extend-touch-target size-9 rounded-full text-muted-foreground md:size-6"
-                      size="icon-xs"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <MoreHorizontalIcon className="size-3.5" />
-                    </Button>
+                  <PopoverTrigger
+                    aria-label="Block actions"
+                    className="extend-touch-target size-9 rounded-full text-muted-foreground md:size-6"
+                    render={<Button size="icon-xs" variant="ghost" />}
+                  >
+                    <MoreHorizontalIcon className="size-3.5" />
                   </PopoverTrigger>
                   <PopoverContent align="end" className="w-40 p-1">
                     <button

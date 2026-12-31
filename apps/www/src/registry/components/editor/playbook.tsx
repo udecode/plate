@@ -93,13 +93,13 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
-} from '@/components/ui/tooltip';
-import { ToolbarButton } from '@/registry/components/editor/toolbar';
+} from '@/registry/components/editor/tooltip';
 
 import { LockKit } from './lock';
 import { BaseClausePlugin, CLAUSE_TYPE } from './playbook-plugin';
@@ -204,36 +204,34 @@ function ClauseLockButton({
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            aria-label={label}
-            aria-pressed={locked}
-            className={cn(
-              'extend-touch-target absolute end-1.5 top-1.5 z-10 inline-flex h-6 items-center gap-1 rounded-full text-xs text-muted-foreground transition-[color,background-color,opacity] outline-none select-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-              locked
-                ? 'bg-muted px-2'
-                : 'w-6 justify-center opacity-0 group-hover/clause:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-70'
-            )}
-            contentEditable={false}
-            data-clause-lock={locked ? 'locked' : 'unlocked'}
-            data-editor-root-chrome-ignore="true"
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              editor.update((tx) => {
-                if (locked) unlockNodes(tx, { at: nodeKey });
-                else lockNodes(tx, { at: nodeKey });
-              });
-            }}
-            onMouseDown={(event) => event.preventDefault()}
-          >
-            {locked ? (
-              <LockIcon aria-hidden="true" className="size-3" />
-            ) : (
-              <LockOpenIcon aria-hidden="true" className="size-3" />
-            )}
-            {locked && 'Locked'}
-          </button>
+        <TooltipTrigger
+          aria-label={label}
+          aria-pressed={locked}
+          className={cn(
+            'extend-touch-target absolute end-1.5 top-1.5 z-10 inline-flex h-6 items-center gap-1 rounded-full text-xs text-muted-foreground transition-[color,background-color,opacity] outline-none select-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+            locked
+              ? 'bg-muted px-2'
+              : 'w-6 justify-center opacity-0 group-hover/clause:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-70'
+          )}
+          contentEditable={false}
+          data-clause-lock={locked ? 'locked' : 'unlocked'}
+          data-editor-root-chrome-ignore="true"
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            editor.update((tx) => {
+              if (locked) unlockNodes(tx, { at: nodeKey });
+              else lockNodes(tx, { at: nodeKey });
+            });
+          }}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {locked ? (
+            <LockIcon aria-hidden="true" className="size-3" />
+          ) : (
+            <LockOpenIcon aria-hidden="true" className="size-3" />
+          )}
+          {locked && 'Locked'}
         </TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>

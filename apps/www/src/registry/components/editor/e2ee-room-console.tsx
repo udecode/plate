@@ -81,12 +81,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '@/components/ui/dialog';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -95,6 +90,11 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 import { LocalSyncStatusBar } from '@/registry/components/editor/local-sync-status';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 import {
   QrCode,
   RecoveryKitSheet,
@@ -965,19 +965,16 @@ export function E2eeRoomConsole({
         onOpenChange={(open) => showPanel('relay', open)}
         open={panel === 'relay'}
       >
-        <PopoverTrigger asChild>
-          <Button
-            className={POPOVER_TRIGGER}
-            data-local-sync-relay-trigger
-            size="sm"
-            variant="ghost"
-          >
-            <RadioTowerIcon data-icon="inline-start" />
-            Relay
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
-              {envelopes.length}
-            </span>
-          </Button>
+        <PopoverTrigger
+          className={POPOVER_TRIGGER}
+          data-local-sync-relay-trigger
+          render={<Button size="sm" variant="ghost" />}
+        >
+          <RadioTowerIcon data-icon="inline-start" />
+          Relay
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            {envelopes.length}
+          </span>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80 p-0">
           <ReturnFocus to={menuRef} />
@@ -1086,16 +1083,13 @@ export function E2eeRoomConsole({
         onOpenChange={(open) => showPanel('devices', open)}
         open={panel === 'devices'}
       >
-        <DialogTrigger asChild>
-          <Button
-            aria-label="Devices"
-            className="hidden px-2 sm:inline-flex"
-            size="sm"
-            variant="ghost"
-          >
-            <UsersIcon data-icon="inline-start" />
-            Devices
-          </Button>
+        <DialogTrigger
+          aria-label="Devices"
+          className="hidden px-2 sm:inline-flex"
+          render={<Button size="sm" variant="ghost" />}
+        >
+          <UsersIcon data-icon="inline-start" />
+          Devices
         </DialogTrigger>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <ReturnFocus to={menuRef} />
@@ -1308,16 +1302,13 @@ export function E2eeRoomConsole({
         onOpenChange={(open) => showPanel('archive', open)}
         open={panel === 'archive'}
       >
-        <PopoverTrigger asChild>
-          <Button
-            aria-label="Archive"
-            className={POPOVER_TRIGGER}
-            size="sm"
-            variant="ghost"
-          >
-            <ArchiveIcon data-icon="inline-start" />
-            Archive
-          </Button>
+        <PopoverTrigger
+          aria-label="Archive"
+          className={POPOVER_TRIGGER}
+          render={<Button size="sm" variant="ghost" />}
+        >
+          <ArchiveIcon data-icon="inline-start" />
+          Archive
         </PopoverTrigger>
         <PopoverContent align="end" className="grid w-80 gap-3 text-sm">
           <ReturnFocus to={menuRef} />

@@ -31,7 +31,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/popover';
 
 import {
   AgentChatComposerCard,
@@ -167,23 +167,20 @@ function TierPicker() {
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label={`Agent permission: ${TIER_LABEL[tier]}`}
-          className="h-7 min-w-0 gap-1 rounded-full px-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-          data-capped={capped || undefined}
-          data-slot="artifact-tier-trigger"
-          data-tier={tier}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          {renderTierIcon(tier, 'size-3.5 shrink-0')}
-          <span className="truncate">{TIER_LABEL[tier]}</span>
-          {capped ? (
-            <LockIcon aria-hidden className="size-2.5 shrink-0 opacity-70" />
-          ) : null}
-        </Button>
+      <PopoverTrigger
+        aria-label={`Agent permission: ${TIER_LABEL[tier]}`}
+        className="h-7 min-w-0 gap-1 rounded-full px-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+        data-capped={capped || undefined}
+        data-tier={tier}
+        render={
+          <Button data-slot="artifact-tier-trigger" size="sm" variant="ghost" />
+        }
+      >
+        {renderTierIcon(tier, 'size-3.5 shrink-0')}
+        <span className="truncate">{TIER_LABEL[tier]}</span>
+        {capped ? (
+          <LockIcon aria-hidden className="size-2.5 shrink-0 opacity-70" />
+        ) : null}
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64 gap-0 p-1.5" side="top">
         <div

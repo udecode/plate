@@ -15,6 +15,7 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Dialog,
   DialogContent,
@@ -22,8 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+} from '@/registry/components/editor/dialog';
 
 const QR_MARGIN = 4;
 
@@ -140,16 +140,13 @@ export function RecoveryKitSheet({
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogTrigger asChild>
-        <Button
-          aria-label="Recovery kit"
-          className={cn('px-2', className)}
-          size="sm"
-          variant="ghost"
-        >
-          <LifeBuoyIcon data-icon="inline-start" />
-          <span className="hidden sm:inline">Recovery</span>
-        </Button>
+      <DialogTrigger
+        aria-label="Recovery kit"
+        className={cn('px-2', className)}
+        render={<Button size="sm" variant="ghost" />}
+      >
+        <LifeBuoyIcon data-icon="inline-start" />
+        <span className="hidden sm:inline">Recovery</span>
       </DialogTrigger>
       <DialogContent
         className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"

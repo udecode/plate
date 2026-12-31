@@ -35,16 +35,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -53,6 +43,16 @@ import {
 } from '@/components/ui/select';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { FieldKit } from '@/registry/components/editor/field';
 import { FootnoteKit } from '@/registry/components/editor/footnote';
@@ -401,7 +401,7 @@ function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
           <PageSetupPopover className="px-2.5 text-xs" variant="outline" />
           <div className="hidden sm:block">
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+              <DropdownMenuTrigger>
                 <Button className="text-xs" size="sm" variant="outline">
                   <PrinterIcon />
                   Print / Export
@@ -429,7 +429,7 @@ function ContractWorkspace({ switcher }: { switcher?: React.ReactNode }) {
           </div>
           <div className="sm:hidden">
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+              <DropdownMenuTrigger>
                 <Button
                   aria-label="Page options"
                   size="icon-sm"

@@ -19,6 +19,9 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,10 +29,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Textarea } from '@/components/ui/textarea';
-import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+} from '@/registry/components/editor/dropdown-menu';
 import {
   Editor,
   EditorContainer,
@@ -288,7 +288,7 @@ function RecordsWorkbench({
             <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
           )}
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+            <DropdownMenuTrigger>
               <Button
                 aria-label="Choose ledger preset"
                 className="h-7 max-w-44 gap-1.5 px-2.5 text-xs font-medium sm:max-w-none"

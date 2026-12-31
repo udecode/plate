@@ -1218,11 +1218,11 @@ export const editorComponents: Registry['items'] = [
     type: 'registry:component',
   },
   {
-    description:
-      'Base-agnostic command palette primitives on @ui-sdk/react/command.',
+    description: "Command palette parts on each base's own shadcn command.",
     files: [
       {
-        path: 'components/editor/command.tsx',
+        path: 'bases/ui-sdk/command.tsx',
+        target: '@components/editor/command.tsx',
         type: 'registry:component',
       },
     ],
@@ -1278,9 +1278,6 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
     ],
-    meta: {
-      // Add links here if needed
-    },
     name: 'toolbar',
     title: 'Toolbar',
     type: 'registry:component',

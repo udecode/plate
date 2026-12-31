@@ -76,11 +76,6 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -156,6 +151,11 @@ import {
 } from '@/registry/components/editor/book-studio-model';
 import { EditorContainer } from '@/registry/components/editor/editor';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 const nodeText = (node: NodeJSON): string =>
@@ -2235,19 +2235,16 @@ function BookReader({
           </span>
         </div>
         <Popover open={jumpOpen} onOpenChange={setOverlayOpen('jump')}>
-          <PopoverTrigger asChild>
-            <Button
-              className={cn(
-                'ms-1 h-7 rounded-full px-2.5 text-xs font-medium tabular-nums',
-                themeId === 'night' &&
-                  'border-[#3a352e] bg-[#24211d] text-[#e8e2d7] hover:bg-[#2d2924] hover:text-[#e8e2d7]'
-              )}
-              size="sm"
-              variant="outline"
-              onMouseDown={(event) => event.preventDefault()}
-            >
-              {`p. ${displayPage + 1} of ${pageCount}`}
-            </Button>
+          <PopoverTrigger
+            className={cn(
+              'ms-1 h-7 rounded-full px-2.5 text-xs font-medium tabular-nums',
+              themeId === 'night' &&
+                'border-[#3a352e] bg-[#24211d] text-[#e8e2d7] hover:bg-[#2d2924] hover:text-[#e8e2d7]'
+            )}
+            onMouseDown={(event) => event.preventDefault()}
+            render={<Button size="sm" variant="outline" />}
+          >
+            {`p. ${displayPage + 1} of ${pageCount}`}
           </PopoverTrigger>
           <PopoverContent
             align="start"
@@ -2345,23 +2342,20 @@ function BookReader({
             <Undo2Icon />
           </Button>
           <Popover open={rewriteOpen} onOpenChange={setOverlayOpen('rewrite')}>
-            <PopoverTrigger asChild>
-              <Button
-                aria-label="Rewrite with AI"
-                className="extend-touch-target h-9 shrink-0 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent sm:h-8"
-                size="sm"
-                variant="ghost"
-                onMouseDown={(event) => event.preventDefault()}
+            <PopoverTrigger
+              aria-label="Rewrite with AI"
+              className="extend-touch-target h-9 shrink-0 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent sm:h-8"
+              onMouseDown={(event) => event.preventDefault()}
+              render={<Button size="sm" variant="ghost" />}
+            >
+              <PlateAiIcon />
+              <span
+                className={cn(
+                  returnTo !== null ? 'hidden sm:inline' : 'inline'
+                )}
               >
-                <PlateAiIcon />
-                <span
-                  className={cn(
-                    returnTo !== null ? 'hidden sm:inline' : 'inline'
-                  )}
-                >
-                  Rewrite
-                </span>
-              </Button>
+                Rewrite
+              </span>
             </PopoverTrigger>
             <PopoverContent
               align="end"
@@ -2389,16 +2383,13 @@ function BookReader({
             </PopoverContent>
           </Popover>
           <Popover open={findOpen} onOpenChange={setOverlayOpen('find')}>
-            <PopoverTrigger asChild>
-              <Button
-                aria-label="Find in book"
-                className={iconButton}
-                size="icon"
-                variant="ghost"
-                onMouseDown={(event) => event.preventDefault()}
-              >
-                <SearchIcon />
-              </Button>
+            <PopoverTrigger
+              aria-label="Find in book"
+              className={iconButton}
+              onMouseDown={(event) => event.preventDefault()}
+              render={<Button size="icon" variant="ghost" />}
+            >
+              <SearchIcon />
             </PopoverTrigger>
             <PopoverContent
               align="end"
@@ -2506,18 +2497,15 @@ function BookReader({
             ))}
           </div>
           <Popover open={exportOpen} onOpenChange={setOverlayOpen('export')}>
-            <PopoverTrigger asChild>
-              <Button
-                className={iconButton}
-                size="icon"
-                variant="ghost"
-                onMouseDown={(event) => event.preventDefault()}
-              >
-                <MoreHorizontalIcon className="sm:hidden" />
-                <ShareIcon className="max-sm:hidden" />
-                <span className="sr-only sm:hidden">Export and more</span>
-                <span className="sr-only max-sm:hidden">Export</span>
-              </Button>
+            <PopoverTrigger
+              className={iconButton}
+              onMouseDown={(event) => event.preventDefault()}
+              render={<Button size="icon" variant="ghost" />}
+            >
+              <MoreHorizontalIcon className="sm:hidden" />
+              <ShareIcon className="max-sm:hidden" />
+              <span className="sr-only sm:hidden">Export and more</span>
+              <span className="sr-only max-sm:hidden">Export</span>
             </PopoverTrigger>
             <PopoverContent
               align="end"

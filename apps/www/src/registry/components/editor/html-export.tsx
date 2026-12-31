@@ -6,7 +6,7 @@ import type { EditorOptions } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Editor, EditorView } from '@/registry/components/editor/editor';
 import { EditorKit } from '@/registry/components/editor/plugins';
@@ -81,17 +81,17 @@ export function ExportHtmlButton({
   const url = useObjectUrl(blob);
 
   return (
-    <Button asChild className={className} size="sm">
-      <a
-        aria-label="Export HTML"
-        download="editor-export.html"
-        href={url ?? undefined}
-        rel="noopener noreferrer"
-      >
-        <DownloadIcon aria-hidden />
-        Export HTML
-      </a>
-    </Button>
+    <a
+      aria-label="Export HTML"
+      className={cn(buttonVariants({ size: 'sm' }), className)}
+      data-slot="button"
+      download="editor-export.html"
+      href={url ?? undefined}
+      rel="noopener noreferrer"
+    >
+      <DownloadIcon aria-hidden />
+      Export HTML
+    </a>
   );
 }
 

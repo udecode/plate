@@ -53,12 +53,12 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+} from '@/registry/components/editor/popover';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 const nodeText = (node: NodeJSON): string =>
@@ -822,9 +822,7 @@ export const PinsPlugin = definePlugin({
             onPinsChange: store.get('onPinsChange'),
             onSelectPin: store.get('onSelectPin'),
           });
-          const triggerRefresh = () => {
-            refresh();
-          };
+          const triggerRefresh = () => refresh();
 
           runtime.paintRefreshers.add(triggerRefresh);
           ensureCommitSubscription(runtime);
@@ -1097,29 +1095,31 @@ function MountedPinToolbarButton(
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger asChild>
-        <ToolbarButton
-          tooltip="Pin quote or block"
-          {...props}
-          data-slot="pin-toolbar-button"
-          pressed={open}
-          tooltipProps={{
-            onOpenChange: (next) => {
-              setTooltipOpen(
-                next && !open && Date.now() >= suppressTooltipUntilRef.current
-              );
-            },
-            open: !open && tooltipOpen,
-          }}
-          onMouseDown={(event) => {
-            // Keep read-only and editable selections intact before popover focus shifts.
-            event.preventDefault();
-            captureCurrentSelection();
-            props.onMouseDown?.(event);
-          }}
-        >
-          <PinIcon />
-        </ToolbarButton>
+      <PopoverTrigger
+        render={
+          <ToolbarButton
+            tooltip="Pin quote or block"
+            {...props}
+            data-slot="pin-toolbar-button"
+            pressed={open}
+            tooltipProps={{
+              onOpenChange: (next) => {
+                setTooltipOpen(
+                  next && !open && Date.now() >= suppressTooltipUntilRef.current
+                );
+              },
+              open: !open && tooltipOpen,
+            }}
+            onMouseDown={(event) => {
+              // Keep read-only and editable selections intact before popover focus shifts.
+              event.preventDefault();
+              captureCurrentSelection();
+              props.onMouseDown?.(event);
+            }}
+          />
+        }
+      >
+        <PinIcon />
       </PopoverTrigger>
       <PopoverContent
         align="start"

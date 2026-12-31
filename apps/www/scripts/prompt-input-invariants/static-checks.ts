@@ -124,14 +124,11 @@ const importSpecifier = (line: string) =>
   /from\s+'([^']+)'/u.exec(line)?.[1] ?? line;
 
 const sortAdjacentAliasImports = (source: string) =>
-  source.replace(
-    /(?:^import [^\n]+ from '@\/[^\n]+;\n){2,}/gmu,
-    (block) =>
-      `${block
-        .trimEnd()
-        .split('\n')
-        .sort((a, b) => importSpecifier(a).localeCompare(importSpecifier(b)))
-        .join('\n')}\n`
+  source.replace(/(?:^import [^;]+ from '@\/[^\n]+;\n){2,}/gmu, (block) =>
+    block
+      .split(/(?<=;\n)/u)
+      .sort((a, b) => importSpecifier(a).localeCompare(importSpecifier(b)))
+      .join('')
   );
 
 // oxfmt sorts Tailwind class tokens differently between apps/www and private-apps.
@@ -149,25 +146,21 @@ const sortTailwindStringTokens = (source: string) =>
     return `'${body.trim().split(/\s+/u).sort().join(' ')}'`;
   });
 
-const normalizeMirror = (
-  source: string,
-  mode: 'agent' | 'agent-popover' | 'registry-ui'
-) => {
-  const base = sortTailwindStringTokens(
+const normalizeMirror = (source: string, mode: 'agent' | 'registry-ui') => {
+  // The ui-sdk variants of these parts only re-export the primitives, which the
+  // templates import directly.
+  const primitives = source.replaceAll(
+    /@\/registry\/components\/editor\/(dialog|popover|sheet)'/gu,
+    "@/components/ui/$1'"
+  );
+
+  return sortTailwindStringTokens(
     sortAdjacentAliasImports(
       mode === 'registry-ui'
-        ? source.replaceAll('@/components/ui/', '@/registry/ui/')
-        : source
+        ? primitives.replaceAll('@/components/ui/', '@/registry/ui/')
+        : primitives
     )
   );
-  if (mode !== 'agent-popover') return base;
-  // Agent uses Base UI PopoverTrigger render={...} for Popover-backed controls.
-  return base
-    .replace(/\s+/gu, ' ')
-    .replace(
-      /<PopoverTrigger[^>]*>.*?<\/PopoverTrigger>/gu,
-      '<PopoverTrigger/>'
-    );
 };
 
 export const runStaticChecks = (check: CheckFn) => {
@@ -460,14 +453,9 @@ export const runStaticChecks = (check: CheckFn) => {
       );
       if (!exists) continue;
       const mirrored = readFileSync(mirrorPath, 'utf-8');
-      const isAgentPopoverFile =
-        target.mode === 'agent' &&
-        (fileName === 'prompt-composer-bar.tsx' ||
-          fileName === 'prompt-composer-menus.tsx');
-      const normMode = isAgentPopoverFile ? 'agent-popover' : target.mode;
       const ok =
-        normalizeMirror(canonical, normMode) ===
-        normalizeMirror(mirrored, normMode);
+        normalizeMirror(canonical, target.mode) ===
+        normalizeMirror(mirrored, target.mode);
       check(
         'PRM-MIRROR-PARITY',
         `mirror-parity:${target.name}:${fileName}`,

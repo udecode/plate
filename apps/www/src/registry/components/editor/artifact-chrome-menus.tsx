@@ -29,7 +29,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/popover';
 
 import { AgentArtifactWorkspaceStatic } from './agent-artifact-workspace-shell';
 import {
@@ -115,26 +115,23 @@ export function ArtifactSwitcher({
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label={`Switch artifact: ${activeTitle}`}
-          className="extend-touch-target h-9 max-w-[260px] min-w-0 shrink justify-start gap-1 px-0.5 text-xs font-medium md:h-7 md:min-w-[min(140px,100%)] md:gap-1.5 md:px-1.5 @[520px]:px-2"
-          data-slot="artifact-switcher"
-          size="sm"
-          title={activeTitle}
-          type="button"
-          variant="ghost"
-        >
-          <span className="grid size-3.5 shrink-0 place-items-center text-muted-foreground md:size-4 [&_svg]:size-3.5">
-            {activeModality
-              ? activeModality.icon
-              : activeDoc
-                ? renderKindIcon(activeDoc.kind, 'size-3.5')
-                : null}
-          </span>
-          <span className="min-w-0 truncate">{activeTitle}</span>
-          <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
-        </Button>
+      <PopoverTrigger
+        aria-label={`Switch artifact: ${activeTitle}`}
+        className="extend-touch-target h-9 max-w-[260px] min-w-0 shrink justify-start gap-1 px-0.5 text-xs font-medium md:h-7 md:min-w-[min(140px,100%)] md:gap-1.5 md:px-1.5 @[520px]:px-2"
+        title={activeTitle}
+        render={
+          <Button data-slot="artifact-switcher" size="sm" variant="ghost" />
+        }
+      >
+        <span className="grid size-3.5 shrink-0 place-items-center text-muted-foreground md:size-4 [&_svg]:size-3.5">
+          {activeModality
+            ? activeModality.icon
+            : activeDoc
+              ? renderKindIcon(activeDoc.kind, 'size-3.5')
+              : null}
+        </span>
+        <span className="min-w-0 truncate">{activeTitle}</span>
+        <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent
         align="start"
@@ -193,21 +190,22 @@ export function ArtifactSharePopover({
 
   return (
     <Popover onOpenChange={store.setShareOpen} open={state.shareOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="Share"
-          aria-pressed={state.shareOpen}
-          className="extend-touch-target size-9 gap-1.5 px-0 text-xs md:size-7 @[600px]:h-9 @[600px]:w-auto @[600px]:px-2 md:@[600px]:h-7 md:@[600px]:w-auto md:@[600px]:px-2"
-          data-slot="artifact-share-trigger"
-          data-state={state.shareOpen ? 'on' : 'off'}
-          size="sm"
-          title="Share"
-          type="button"
-          variant="ghost"
-        >
-          <Share2Icon className="size-4 md:size-3.5" />
-          <span className="hidden @[600px]:inline">Share</span>
-        </Button>
+      <PopoverTrigger
+        aria-label="Share"
+        aria-pressed={state.shareOpen}
+        className="extend-touch-target size-9 gap-1.5 px-0 text-xs md:size-7 @[600px]:h-9 @[600px]:w-auto @[600px]:px-2 md:@[600px]:h-7 md:@[600px]:w-auto md:@[600px]:px-2"
+        title="Share"
+        render={
+          <Button
+            data-slot="artifact-share-trigger"
+            data-state={state.shareOpen ? 'on' : 'off'}
+            size="sm"
+            variant="ghost"
+          />
+        }
+      >
+        <Share2Icon className="size-4 md:size-3.5" />
+        <span className="hidden @[600px]:inline">Share</span>
       </PopoverTrigger>
       <PopoverContent
         align="end"
@@ -399,30 +397,31 @@ export function ArtifactMoreMenu({
   return (
     <>
       <Popover onOpenChange={setOpen} open={open}>
-        <PopoverTrigger asChild>
-          <Button
-            aria-label={
-              showReviewComments
-                ? `More, ${openComments.length} open review comments`
-                : 'More'
-            }
-            className="extend-touch-target relative size-9 md:size-7"
-            data-slot="artifact-more-trigger"
-            size="icon-sm"
-            title="More"
-            type="button"
-            variant="ghost"
-          >
-            <MoreHorizontalIcon className="size-4" />
-            {showReviewComments ? (
-              <span
-                className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-amber-500 ring-2 ring-background md:end-1 md:top-1"
-                data-slot="artifact-more-badge"
-              >
-                <span className="sr-only">{openComments.length}</span>
-              </span>
-            ) : null}
-          </Button>
+        <PopoverTrigger
+          aria-label={
+            showReviewComments
+              ? `More, ${openComments.length} open review comments`
+              : 'More'
+          }
+          className="extend-touch-target relative size-9 md:size-7"
+          title="More"
+          render={
+            <Button
+              data-slot="artifact-more-trigger"
+              size="icon-sm"
+              variant="ghost"
+            />
+          }
+        >
+          <MoreHorizontalIcon className="size-4" />
+          {showReviewComments ? (
+            <span
+              className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-amber-500 ring-2 ring-background md:end-1 md:top-1"
+              data-slot="artifact-more-badge"
+            >
+              <span className="sr-only">{openComments.length}</span>
+            </span>
+          ) : null}
         </PopoverTrigger>
         <PopoverContent
           align="end"

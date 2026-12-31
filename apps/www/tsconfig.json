@@ -9,11 +9,26 @@
       "@/app/(create)/components/icon-placeholder": [
         "./src/components/site-registry/icon-placeholder"
       ],
+      "@/registry/components/editor/command": [
+        "./src/components/site-registry/command"
+      ],
       "@/registry/components/editor/context-menu": [
         "./src/components/site-registry/context-menu"
       ],
+      "@/registry/components/editor/date-calendar": [
+        "./src/components/site-registry/date-calendar"
+      ],
+      "@/registry/components/editor/dialog": [
+        "./src/components/site-registry/dialog"
+      ],
       "@/registry/components/editor/dropdown-menu": [
         "./src/components/site-registry/dropdown-menu"
+      ],
+      "@/registry/components/editor/popover": [
+        "./src/components/site-registry/popover"
+      ],
+      "@/registry/components/editor/sheet": [
+        "./src/components/site-registry/sheet"
       ],
       "@/registry/components/editor/toolbar": [
         "./src/components/site-registry/toolbar"

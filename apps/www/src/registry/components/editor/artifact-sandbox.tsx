@@ -46,7 +46,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/popover';
 import {
   Tooltip,
   TooltipContent,
@@ -868,9 +868,8 @@ export function ArtifactSandboxPane({
     const node = sectionRef.current;
     if (!node) return undefined;
 
-    const measure = () => {
+    const measure = () =>
       setPaneWidth(Math.round(node.getBoundingClientRect().width));
-    };
 
     measure();
 
@@ -1115,18 +1114,19 @@ export function ArtifactSandboxPane({
 
   const standaloneOverflow = (
     <Popover onOpenChange={setOverflowOpen} open={overflowOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="Sandbox options"
-          className={cn(ARTIFACT_HEADER_ICON_BUTTON, '@[860px]:hidden')}
-          data-slot="sandbox-more-trigger"
-          size="icon-sm"
-          title="Sandbox options"
-          type="button"
-          variant="ghost"
-        >
-          <MoreHorizontalIcon className="size-4" />
-        </Button>
+      <PopoverTrigger
+        aria-label="Sandbox options"
+        className={cn(ARTIFACT_HEADER_ICON_BUTTON, '@[860px]:hidden')}
+        title="Sandbox options"
+        render={
+          <Button
+            data-slot="sandbox-more-trigger"
+            size="icon-sm"
+            variant="ghost"
+          />
+        }
+      >
+        <MoreHorizontalIcon className="size-4" />
       </PopoverTrigger>
       <PopoverContent
         align="end"
@@ -1545,9 +1545,9 @@ function SandboxStatusBadge({
     <TooltipProvider>
       <Tooltip>
         <Popover>
-          <TooltipTrigger asChild>
-            <span className="inline-flex shrink-0">
-              <PopoverTrigger asChild>
+          <TooltipTrigger className="inline-flex shrink-0" render={<span />}>
+            <PopoverTrigger
+              render={
                 <button
                   aria-label={`${isError ? 'Error' : blocked ? 'Blocked' : badgeLabel} · ${cspSummary}`}
                   className={getArtifactStatusPillClassName({
@@ -1583,8 +1583,8 @@ function SandboxStatusBadge({
                     </span>
                   ) : null}
                 </button>
-              </PopoverTrigger>
-            </span>
+              }
+            />
           </TooltipTrigger>
           <TooltipContent
             align="end"

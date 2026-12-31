@@ -77,11 +77,20 @@ function findRenderSelfClosing(
   return null;
 }
 
+// The ui-sdk dialog, popover and sheet variants only re-export these primitives,
+// and the templates install ui-sdk.
+const UI_PRIMITIVE_SPECIFIER_RE =
+  /^@\/registry\/(?:bases\/ui-sdk\/ui|ui|components\/editor(?=\/(?:dialog|popover|sheet)$))\//;
+
+const normalizeSpecifier = (specifier: string) =>
+  specifier.replace(UI_PRIMITIVE_SPECIFIER_RE, '@/components/ui/');
+
 /**
  * Normalizes a mirrored registry module across the mechanical `sync:plate`
  * transforms so template parity checks stay green after sync while catching
  * any real semantic or style-token drift:
- * 1. `@/registry/bases/ui-sdk/ui/` and `@/registry/ui/` -> `@/components/ui/`
+ * 1. `@/registry/bases/ui-sdk/ui/`, `@/registry/ui/` and the editor's dialog,
+ *    popover and sheet variants -> `@/components/ui/`
  * 2. Sorted leading import declarations and named specifiers
  * 3. `cn-popover-content` nova expansion via `twMerge` and sorted Tailwind
  *    class tokens inside JSX `className` attributes and `cva(...)` definitions
@@ -187,9 +196,7 @@ export function normalizeCommentDiscussionParitySource(
         node.moduleSpecifier &&
         ts.isStringLiteral(node.moduleSpecifier)
       ) {
-        const specText = node.moduleSpecifier.text
-          .replace(/^@\/registry\/bases\/ui-sdk\/ui\//, '@/components/ui/')
-          .replace(/^@\/registry\/ui\//, '@/components/ui/');
+        const specText = normalizeSpecifier(node.moduleSpecifier.text);
 
         return factory.updateExportDeclaration(
           node,
@@ -205,9 +212,7 @@ export function normalizeCommentDiscussionParitySource(
         ts.isImportDeclaration(node) &&
         ts.isStringLiteral(node.moduleSpecifier)
       ) {
-        const specText = node.moduleSpecifier.text
-          .replace(/^@\/registry\/bases\/ui-sdk\/ui\//, '@/components/ui/')
-          .replace(/^@\/registry\/ui\//, '@/components/ui/');
+        const specText = normalizeSpecifier(node.moduleSpecifier.text);
         const nextSpec = factory.createStringLiteral(specText, true);
 
         let nextClause = node.importClause;

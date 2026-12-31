@@ -71,14 +71,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
 import { AgentTraceDrawer } from '@/registry/components/editor/agent-trace-drawer';
 import {
@@ -93,6 +85,14 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from '@/registry/components/editor/sheet';
 
 import {
   RESEARCH_EFFORT_LABELS,
@@ -1053,9 +1053,7 @@ export function useDeepResearchWorkspace({
     for (const claim of report.claims) {
       const claimHead = normalizeResearchQuoteText(claim.text).slice(0, 36);
       if (claimHead.length >= 16 && !docText.includes(claimHead)) {
-        for (const k of claim.citationKeys) {
-          nextInvalid.add(k);
-        }
+        for (const k of claim.citationKeys) nextInvalid.add(k);
       }
     }
     setInvalidatedKeys(nextInvalid);
@@ -1106,8 +1104,7 @@ export function useDeepResearchWorkspace({
         authoredPropose(
           editor,
           (tx) => {
-            const existing = topBlocksOf(tx);
-            const last = existing.at(-1);
+            const last = topBlocksOf(tx).at(-1);
             if (last) {
               insertBlocks(tx, blocks, last.key, 'after');
             } else {
@@ -1266,17 +1263,19 @@ export function DeepResearchSheet({
       open={open}
     >
       {hideTrigger ? null : (
-        <SheetTrigger asChild>
-          <Button
-            className="shrink-0 px-2.5"
-            data-slot="deep-research-sheet-trigger"
-            data-testid="agent-deep-research-trigger"
-            size="sm"
-            variant="ghost"
-          >
-            <GlobeIcon />
-            <span>Research</span>
-          </Button>
+        <SheetTrigger
+          className="shrink-0 px-2.5"
+          data-testid="agent-deep-research-trigger"
+          render={
+            <Button
+              data-slot="deep-research-sheet-trigger"
+              size="sm"
+              variant="ghost"
+            />
+          }
+        >
+          <GlobeIcon />
+          <span>Research</span>
         </SheetTrigger>
       )}
       <SheetContent
@@ -1293,10 +1292,11 @@ export function DeepResearchSheet({
               Running…
             </span>
           )}
-          <SheetClose asChild>
-            <Button aria-label="Close research" size="icon-xs" variant="ghost">
-              <XIcon />
-            </Button>
+          <SheetClose
+            aria-label="Close research"
+            render={<Button size="icon-xs" variant="ghost" />}
+          >
+            <XIcon />
           </SheetClose>
         </header>
         <SheetDescription className="sr-only">

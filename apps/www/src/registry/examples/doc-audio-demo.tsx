@@ -8,11 +8,6 @@ import { EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
@@ -23,6 +18,11 @@ import {
 } from '@/registry/components/editor/doc-audio';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 const text = (value: string, marks: Record<string, boolean> = {}) => ({
   ...marks,
@@ -310,32 +310,34 @@ export default function DocAudioDemo() {
               <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
               <VoiceTypingBar />
               <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    aria-label={
-                      policyLabel
-                        ? `Audio and privacy settings (${policyLabel})`
-                        : 'Audio and privacy settings'
-                    }
-                    className="relative size-8 px-0"
-                    data-active={policyLabel ? 'true' : 'false'}
-                    data-slot="doc-audio-settings-trigger"
-                    size="sm"
-                    title={
-                      policyLabel
-                        ? `Audio and privacy (${policyLabel})`
-                        : 'Audio and privacy'
-                    }
-                    variant={policyLabel ? 'secondary' : 'ghost'}
-                  >
-                    <ShieldCheckIcon className="size-4" />
-                    {policyLabel ? (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-emerald-600"
-                      />
-                    ) : null}
-                  </Button>
+                <PopoverTrigger
+                  aria-label={
+                    policyLabel
+                      ? `Audio and privacy settings (${policyLabel})`
+                      : 'Audio and privacy settings'
+                  }
+                  className="relative size-8 px-0"
+                  data-active={policyLabel ? 'true' : 'false'}
+                  title={
+                    policyLabel
+                      ? `Audio and privacy (${policyLabel})`
+                      : 'Audio and privacy'
+                  }
+                  render={
+                    <Button
+                      data-slot="doc-audio-settings-trigger"
+                      size="sm"
+                      variant={policyLabel ? 'secondary' : 'ghost'}
+                    />
+                  }
+                >
+                  <ShieldCheckIcon className="size-4" />
+                  {policyLabel ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-emerald-600"
+                    />
+                  ) : null}
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-80 p-1.5">
                   <p className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">

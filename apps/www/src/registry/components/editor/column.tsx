@@ -467,58 +467,59 @@ function ColumnDragHandle({
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            ref={handleRef}
-            aria-expanded={open}
-            aria-haspopup="menu"
-            aria-label="Drag column or open column actions"
-            variant="ghost"
-            className="h-5 cursor-grab !px-1"
-            draggable
-            onClick={(event) => {
-              event.preventDefault();
-              setRtl(
-                getOwnerWindow(event.currentTarget)?.getComputedStyle(
-                  event.currentTarget
-                ).direction === 'rtl'
+        <TooltipTrigger
+          aria-label="Drag column or open column actions"
+          className="h-5 cursor-grab !px-1"
+          onClick={(event) => {
+            event.preventDefault();
+            setRtl(
+              getOwnerWindow(event.currentTarget)?.getComputedStyle(
+                event.currentTarget
+              ).direction === 'rtl'
+            );
+            // A lock on the column, around it or inside it keeps it in place.
+            const locked =
+              hasPlugin(editor, LockPlugin) && containsLocked(editor, nodeKey);
+            const admits = (to: 'next' | 'previous') => {
+              if (locked) return false;
+              const target = moveTarget(to);
+              return Boolean(
+                target &&
+                editor.can((tx) => {
+                  move(tx, nodeKey, target);
+                })
               );
-              // A lock on the column, around it or inside it keeps it in place.
-              const locked =
-                hasPlugin(editor, LockPlugin) &&
-                containsLocked(editor, nodeKey);
-              const admits = (to: 'next' | 'previous') => {
-                if (locked) return false;
-                const target = moveTarget(to);
-                return Boolean(
-                  target &&
-                  editor.can((tx) => {
-                    move(tx, nodeKey, target);
-                  })
-                );
-              };
+            };
 
-              setActions({
-                canInsert: editor.can((tx) => {
-                  columnGroupInsertColumn(tx, {
-                    at: nodeKey,
-                    side: 'after',
-                  });
-                }),
-                canRemove: editor.can((tx) => {
-                  columnGroupRemoveColumn(tx, {
-                    at: nodeKey,
-                  });
-                }),
-                next: admits('next'),
-                previous: admits('previous'),
-              });
-              setOpen(true);
-            }}
-            onDragStart={(event) => startBlockDrag(editor, event, element)}
-          >
-            <GripHorizontal className="text-muted-foreground" />
-          </Button>
+            setActions({
+              canInsert: editor.can((tx) => {
+                columnGroupInsertColumn(tx, {
+                  at: nodeKey,
+                  side: 'after',
+                });
+              }),
+              canRemove: editor.can((tx) => {
+                columnGroupRemoveColumn(tx, {
+                  at: nodeKey,
+                });
+              }),
+              next: admits('next'),
+              previous: admits('previous'),
+            });
+            setOpen(true);
+          }}
+          onDragStart={(event) => startBlockDrag(editor, event, element)}
+          render={
+            <Button
+              ref={handleRef}
+              aria-expanded={open}
+              aria-haspopup="menu"
+              variant="ghost"
+              draggable
+            />
+          }
+        >
+          <GripHorizontal className="text-muted-foreground" />
         </TooltipTrigger>
 
         <TooltipContent className="pointer-events-none">
@@ -775,21 +776,18 @@ function ColumnToolbarButton({
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          aria-label={label}
-          aria-pressed={active}
-          variant="ghost"
-          className={cn('size-8', active && 'bg-accent')}
-          data-active={active || undefined}
-          disabled={disabled}
-          onClick={onClick}
-          onMouseDown={(event) => {
-            event.preventDefault();
-          }}
-        >
-          {children}
-        </Button>
+      <TooltipTrigger
+        aria-label={label}
+        aria-pressed={active}
+        className={cn('size-8', active && 'bg-accent')}
+        data-active={active || undefined}
+        onClick={onClick}
+        onMouseDown={(event) => {
+          event.preventDefault();
+        }}
+        render={<Button variant="ghost" disabled={disabled} />}
+      >
+        {children}
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>

@@ -71,11 +71,6 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
@@ -84,6 +79,11 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 import {
   attachSyncedBlockPortal,
@@ -1189,27 +1189,23 @@ export function SyncedBlockElement(props: EditorElementProps) {
                 }}
                 open={hostsOpen}
               >
-                <PopoverTrigger asChild>
-                  <Button
-                    aria-label={pageCountLabel}
-                    className="h-5 gap-1 px-1.5 py-0 text-xs whitespace-nowrap text-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground sm:h-6"
-                    size="xs"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <RefreshCwIcon
-                      aria-hidden="true"
-                      className="size-3 shrink-0 text-sky-600 dark:text-sky-400"
-                    />
-                    {hosts.length > 1 && (
-                      <span className="tabular-nums sm:hidden">
-                        {hosts.length}
-                      </span>
-                    )}
-                    <span className="hidden tabular-nums sm:inline">
-                      {pageCountLabel}
+                <PopoverTrigger
+                  aria-label={pageCountLabel}
+                  className="h-5 gap-1 px-1.5 py-0 text-xs whitespace-nowrap text-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground sm:h-6"
+                  render={<Button size="xs" variant="ghost" />}
+                >
+                  <RefreshCwIcon
+                    aria-hidden="true"
+                    className="size-3 shrink-0 text-sky-600 dark:text-sky-400"
+                  />
+                  {hosts.length > 1 && (
+                    <span className="tabular-nums sm:hidden">
+                      {hosts.length}
                     </span>
-                  </Button>
+                  )}
+                  <span className="hidden tabular-nums sm:inline">
+                    {pageCountLabel}
+                  </span>
                 </PopoverTrigger>
                 <PopoverContent
                   align="end"
@@ -1264,18 +1260,14 @@ export function SyncedBlockElement(props: EditorElementProps) {
                   }}
                   open={accessOpen}
                 >
-                  <PopoverTrigger asChild>
-                    <Button
-                      className="h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
-                      size="xs"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <UsersIcon className="size-3" />
-                      <span className="tabular-nums">
-                        Access ({entry.allowedActors.length})
-                      </span>
-                    </Button>
+                  <PopoverTrigger
+                    className="h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
+                    render={<Button size="xs" variant="ghost" />}
+                  >
+                    <UsersIcon className="size-3" />
+                    <span className="tabular-nums">
+                      Access ({entry.allowedActors.length})
+                    </span>
                   </PopoverTrigger>
                   <PopoverContent
                     align="end"

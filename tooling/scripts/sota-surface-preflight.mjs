@@ -4,11 +4,13 @@
  * Checks:
  *   1. Zero cross-domain imports in Core MIT registry host files.
  *   2. Zero stray `radix-ui` / `@radix-ui/*` imports inside template `ui-sdk` registries.
- *   3. Real esbuild (`splitting: false`, browser ESM, min+gzip, external React) caps and
+ *   3. Editor registry source composes with `render` (no `asChild`) and reaches UI vendors
+ *      (`@ui-sdk/*`, `@base-ui/*`, `radix-ui`) only through `registry/bases/*`.
+ *   4. Real esbuild (`splitting: false`, browser ESM, min+gzip, external React) caps and
  *      forbidden-module closures for `editor-basic` and `editor-markdown`.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
@@ -79,6 +81,23 @@ const HOST_IMPORT_BANS = [
   },
 ];
 
+const REGISTRY_DIR = 'apps/www/src/registry';
+const SHARED_REGISTRY_DIRS = [
+  'blocks',
+  'components',
+  'examples',
+  'hooks',
+  'lib',
+];
+const AS_CHILD_PROP = /\basChild\b/;
+const AS_CHILD_EXCEPTIONS = new Set(['lib/render-element.tsx']);
+const UI_VENDOR_IMPORT =
+  /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)['"](?:@ui-sdk\/|@base-ui\/|@radix-ui\/|radix-ui['"/])/;
+// Opt-in adapter for the browser's WebMCP API. No kit imports it.
+const UI_VENDOR_IMPORT_EXCEPTIONS = new Set([
+  'components/editor/chrome-webmcp.ts',
+]);
+
 const TEMPLATE_REGISTRY_DIRS = [
   'private-apps/space/apps/web/src/registry',
   'private-apps/paper/src/registry',
@@ -107,18 +126,18 @@ function walkFiles(dir, out = []) {
 
 function createWwwAliasPlugin() {
   const wwwSrc = resolve(REPO_ROOT, 'apps/www/src');
-  const siteRegistryOverrides = new Map([
-    [
-      '@/registry/components/editor/context-menu',
-      'registry/bases/radix/context-menu',
-    ],
-    [
-      '@/registry/components/editor/dropdown-menu',
-      'registry/bases/radix/dropdown-menu',
-    ],
-    ['@/registry/components/editor/toolbar', 'registry/bases/radix/toolbar'],
-    ['@/registry/components/editor/tooltip', 'registry/bases/radix/tooltip'],
-  ]);
+  // The site runs the Radix variants, and its tsconfig names each one.
+  const { paths } = JSON.parse(
+    readFileSync(resolve(REPO_ROOT, 'apps/www/tsconfig.json'), 'utf-8')
+  ).compilerOptions;
+  const siteRegistryOverrides = new Map(
+    Object.keys(paths)
+      .filter((alias) => alias.startsWith('@/registry/components/editor/'))
+      .map((alias) => [
+        alias,
+        `registry/bases/radix/${alias.slice(alias.lastIndexOf('/') + 1)}`,
+      ])
+  );
   const exts = ['.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts'];
   const tryResolve = (base) => {
     if (existsSync(base) && !base.endsWith('/')) {
@@ -205,6 +224,29 @@ for (const relDir of TEMPLATE_REGISTRY_DIRS) {
   }
 }
 
+for (const dir of SHARED_REGISTRY_DIRS) {
+  for (const file of walkFiles(resolve(REPO_ROOT, REGISTRY_DIR, dir))) {
+    if (/\.(?:spec|test)\.[mc]?tsx?$/.test(file)) continue;
+
+    const rel = relative(resolve(REPO_ROOT, REGISTRY_DIR), file);
+    const content = readFileSync(file, 'utf-8');
+
+    if (AS_CHILD_PROP.test(content) && !AS_CHILD_EXCEPTIONS.has(rel)) {
+      failures.push(
+        `${REGISTRY_DIR}/${rel} uses asChild. Pass the element as render={...}`
+      );
+    }
+    if (
+      UI_VENDOR_IMPORT.test(content) &&
+      !UI_VENDOR_IMPORT_EXCEPTIONS.has(rel)
+    ) {
+      failures.push(
+        `${REGISTRY_DIR}/${rel} imports a UI vendor. Import the part from @/registry/components/editor/*, which has a file per base`
+      );
+    }
+  }
+}
+
 const bundleResults = await Promise.all([
   measureBundle({
     entry:
@@ -260,8 +302,12 @@ const bundleResults = await Promise.all([
         pattern: /packages\/platejs\/src\/features\/field\//,
       },
       { label: 'platejs/ai', pattern: /packages\/platejs\/src\/ai\// },
+      {
+        label: '@ui-sdk or @base-ui',
+        pattern: /node_modules\/(?:@ui-sdk|@base-ui)\//,
+      },
     ],
-    maxGzipKiB: 600,
+    maxGzipKiB: 560,
     name: 'editor-markdown',
   }),
 ]);

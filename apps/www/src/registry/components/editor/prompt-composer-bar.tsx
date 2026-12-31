@@ -19,11 +19,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
@@ -31,6 +26,11 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 import type { PromptSkill } from './prompt-editor';
 import { PromptAttachmentChipIcon } from './prompt-token-chip';
@@ -234,19 +234,21 @@ export function PromptStashDrawer({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          className="extend-touch-target h-7 gap-1 px-2 text-xs text-muted-foreground"
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          <ArchiveIcon className="size-3.5" />
-          <span className="sr-only sm:not-sr-only">Stashed</span>
-          <span className="rounded bg-muted px-1 text-xs text-foreground tabular-nums">
-            {entries.length}
-          </span>
-        </Button>
+      <PopoverTrigger
+        render={
+          <Button
+            className="extend-touch-target h-7 gap-1 px-2 text-xs text-muted-foreground"
+            size="sm"
+            type="button"
+            variant="ghost"
+          />
+        }
+      >
+        <ArchiveIcon className="size-3.5" />
+        <span className="sr-only sm:not-sr-only">Stashed</span>
+        <span className="rounded bg-muted px-1 text-xs text-foreground tabular-nums">
+          {entries.length}
+        </span>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-1">
         <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">

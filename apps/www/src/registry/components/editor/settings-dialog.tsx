@@ -13,21 +13,8 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import {
   Command,
   CommandEmpty,
@@ -36,7 +23,20 @@ import {
   CommandItem,
   CommandList,
 } from '@/registry/components/editor/command';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/registry/components/editor/dialog';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 import {
   AI_MODEL_CATALOG,
@@ -374,23 +374,19 @@ export function SettingsDialog({
         data-1p-ignore
         type={showKey[service] ? 'text' : 'password'}
       />
-      <Button
-        asChild
-        size="icon"
-        variant="ghost"
-        className="absolute end-[28px] top-0 h-full"
+      <a
+        aria-label={`Get ${label}`}
+        className={cn(
+          buttonVariants({ size: 'icon', variant: 'ghost' }),
+          'absolute end-[28px] top-0 h-full'
+        )}
+        data-slot="button"
+        href="https://vercel.com/docs/ai-gateway"
+        rel="noopener noreferrer"
+        target="_blank"
       >
-        <a
-          aria-label={`Get ${label}`}
-          className="flex items-center"
-          href="https://vercel.com/docs/ai-gateway"
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          <ExternalLinkIcon className="size-4" />
-          <span className="sr-only">Get {label}</span>
-        </a>
-      </Button>
+        <ExternalLinkIcon className="size-4" />
+      </a>
       <Button
         size="icon"
         variant="ghost"
@@ -415,21 +411,23 @@ export function SettingsDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       {trigger !== null && (
-        <DialogTrigger asChild>
-          {trigger ?? (
-            <Button
-              aria-label="AI Settings"
-              size="icon"
-              variant="default"
-              className={cn(
-                'group fixed end-4 bottom-4 z-50 size-10 overflow-hidden',
-                'rounded-full shadow-md hover:shadow-lg print:hidden'
-              )}
-            >
-              <Settings className="size-4" />
-            </Button>
-          )}
-        </DialogTrigger>
+        <DialogTrigger
+          render={
+            trigger ?? (
+              <Button
+                aria-label="AI Settings"
+                size="icon"
+                variant="default"
+                className={cn(
+                  'group fixed end-4 bottom-4 z-50 size-10 overflow-hidden',
+                  'rounded-full shadow-md hover:shadow-lg print:hidden'
+                )}
+              >
+                <Settings className="size-4" />
+              </Button>
+            )
+          }
+        />
       )}
       <DialogContent>
         <DialogHeader>
@@ -466,21 +464,23 @@ export function SettingsDialog({
                     if (!nextOpen) setModelQuery('');
                   }}
                 >
-                  <PopoverTrigger id={modelTriggerId} asChild>
-                    <Button
-                      size="lg"
-                      variant="outline"
-                      className="w-full justify-between"
-                      aria-controls={modelOptionsId}
-                      aria-expanded={openModel}
-                      role="combobox"
-                      type="button"
-                    >
-                      <code className="truncate">
-                        {selectedModel?.label ?? tempModel}
-                      </code>
-                      <ChevronsUpDown className="ms-2 size-4 shrink-0 opacity-50" />
-                    </Button>
+                  <PopoverTrigger
+                    id={modelTriggerId}
+                    className="w-full justify-between"
+                    render={
+                      <Button
+                        size="lg"
+                        variant="outline"
+                        aria-controls={modelOptionsId}
+                        aria-expanded={openModel}
+                        role="combobox"
+                      />
+                    }
+                  >
+                    <code className="truncate">
+                      {selectedModel?.label ?? tempModel}
+                    </code>
+                    <ChevronsUpDown className="ms-2 size-4 shrink-0 opacity-50" />
                   </PopoverTrigger>
                   <PopoverContent
                     className="w-(--radix-popover-trigger-width) p-0"

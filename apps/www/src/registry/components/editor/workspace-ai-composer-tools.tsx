@@ -17,14 +17,14 @@ import {
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+} from '@/registry/components/editor/popover';
 import { ContextPageToggles } from '@/registry/components/editor/workspace-ai-controls';
 import type { WorkspaceAiDrawerController } from '@/registry/components/editor/workspace-ai-drawer-controller';
 import {
@@ -87,23 +87,20 @@ export function WorkspaceAiComposerToolsPopover({
       }}
       open={toolsOpen}
     >
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="Add attachments and tools"
-          className="extend-touch-target relative size-10 min-h-10 min-w-10 shrink-0 rounded-full text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
-          data-workspace-ai-context=""
-          data-workspace-ai-tools-trigger=""
-          size="icon"
-          variant="ghost"
-        >
-          <PlusIcon />
-          {filteredDirectives > 0 && (
-            <span
-              className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-amber-500"
-              data-workspace-ai-filtered={filteredDirectives}
-            />
-          )}
-        </Button>
+      <PopoverTrigger
+        aria-label="Add attachments and tools"
+        className="extend-touch-target relative size-10 min-h-10 min-w-10 shrink-0 rounded-full text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
+        data-workspace-ai-context=""
+        data-workspace-ai-tools-trigger=""
+        render={<Button size="icon" variant="ghost" />}
+      >
+        <PlusIcon />
+        {filteredDirectives > 0 && (
+          <span
+            className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-amber-500"
+            data-workspace-ai-filtered={filteredDirectives}
+          />
+        )}
       </PopoverTrigger>
       <PopoverContent
         align="start"

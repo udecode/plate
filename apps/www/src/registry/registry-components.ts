@@ -156,4 +156,59 @@ export const registryComponents: Registry['items'] = [
     name: 'inert-remote-media',
     type: 'registry:component',
   },
+  {
+    description:
+      'Popover parts whose trigger takes the same `render` prop on every base.',
+    files: [
+      {
+        path: 'bases/ui-sdk/popover.tsx',
+        target: '@components/editor/popover.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-popover',
+    title: 'Editor Popover',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Dialog parts whose trigger and close take the same `render` prop on every base.',
+    files: [
+      {
+        path: 'bases/ui-sdk/dialog.tsx',
+        target: '@components/editor/dialog.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-dialog',
+    title: 'Editor Dialog',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Sheet parts whose trigger and close take the same `render` prop on every base.',
+    files: [
+      {
+        path: 'bases/ui-sdk/sheet.tsx',
+        target: '@components/editor/sheet.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-sheet',
+    title: 'Editor Sheet',
+    type: 'registry:component',
+  },
+  {
+    description: "Date chip calendar on each base's own shadcn calendar.",
+    files: [
+      {
+        path: 'bases/ui-sdk/date-calendar.tsx',
+        target: '@components/editor/date-calendar.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-date-calendar',
+    title: 'Editor Date Calendar',
+    type: 'registry:component',
+  },
 ];

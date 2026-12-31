@@ -30,7 +30,7 @@ import {
   withReact,
 } from 'slate-react';
 
-import { Button } from '@/components/ui/button';
+import { buttonVariants } from '@/components/ui/button';
 import { EditorContainer } from '@/registry/components/editor/editor';
 
 import {
@@ -407,11 +407,14 @@ export function PerformanceControls({
   return (
     <div className="performance-controls">
       <div className="mb-4">
-        <Button asChild size="sm" variant="outline">
-          <Link href={createHugeDocumentBenchmarkHref(config)} prefetch={false}>
-            Open in benchmark mode
-          </Link>
-        </Button>
+        <Link
+          className={buttonVariants({ size: 'sm', variant: 'outline' })}
+          data-slot="button"
+          href={createHugeDocumentBenchmarkHref(config)}
+          prefetch={false}
+        >
+          Open in benchmark mode
+        </Link>
       </div>
 
       <Dropdown

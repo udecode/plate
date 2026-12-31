@@ -12,11 +12,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -24,6 +19,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 import {
   chunkSizeOptions,
@@ -84,15 +84,12 @@ export function StreamInspector({ player }: { player: MarkdownStreamPlayer }) {
           {position}/{chunks.length}
         </span>
         <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              aria-label="Stream settings"
-              className="text-muted-foreground"
-              size="icon-sm"
-              variant="ghost"
-            >
-              <SlidersHorizontalIcon />
-            </Button>
+          <PopoverTrigger
+            aria-label="Stream settings"
+            className="text-muted-foreground"
+            render={<Button size="icon-sm" variant="ghost" />}
+          >
+            <SlidersHorizontalIcon />
           </PopoverTrigger>
           <PopoverContent align="end" className="flex w-80 flex-col gap-3">
             <Setting

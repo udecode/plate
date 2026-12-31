@@ -12,14 +12,14 @@ import {
 } from './context.mts';
 
 const JSX_PRAGMA_RE = /@(?:jsxRuntime|jsx\s+jsx)\b/;
-const RADIX_ONLY_OVERLAY_PROP_RE =
-  /\b(onCloseAutoFocus|onOpenAutoFocus|collisionPadding)\s*=/g;
+const RADIX_ONLY_PROP_RE =
+  /\b(asChild\b(?!\??:)|(?:onCloseAutoFocus|onOpenAutoFocus|collisionPadding)(?=\s*=))/g;
 const BIGINT_LITERAL_RE =
   /(?<![A-Za-z0-9_$.])(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*)n\b/;
 const ES2023_ARRAY_METHOD_RE =
   /\.(toSorted|toReversed|toSpliced|findLast|findLastIndex)\s*\(/g;
 const BUYER_COMPAT_PREFILTER_RE =
-  /onCloseAutoFocus|onOpenAutoFocus|collisionPadding|(?:0[xXbBoO][0-9a-fA-F_]+|\d[\d_]*)n\b|\.(?:toSorted|toReversed|toSpliced|findLast|findLastIndex)\s*\(/;
+  /asChild|onCloseAutoFocus|onOpenAutoFocus|collisionPadding|(?:0[xXbBoO][0-9a-fA-F_]+|\d[\d_]*)n\b|\.(?:toSorted|toReversed|toSpliced|findLast|findLastIndex)\s*\(/;
 const COMMENTS_AND_STRINGS_RE =
   /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g;
 
@@ -39,7 +39,7 @@ export type BuyerCompatViolations = {
   nonComponentRegistryReexportViolations: string[];
   numericInputValuePropViolations: string[];
   publicHyperscriptViolations: string[];
-  radixOnlyOverlayPropViolations: string[];
+  radixOnlyPropViolations: string[];
   unusedReactImportViolations: string[];
 };
 
@@ -51,7 +51,7 @@ export function createBuyerCompatViolations(): BuyerCompatViolations {
     nonComponentRegistryReexportViolations: [],
     numericInputValuePropViolations: [],
     publicHyperscriptViolations: [],
-    radixOnlyOverlayPropViolations: [],
+    radixOnlyPropViolations: [],
     unusedReactImportViolations: [],
   };
 }
@@ -156,15 +156,12 @@ export function checkNormalizedAndPublicRegistry(
             if (!file.path.startsWith('bases/radix/')) {
               const matchedProps = [
                 ...new Set(
-                  Array.from(
-                    codeOnly.matchAll(RADIX_ONLY_OVERLAY_PROP_RE),
-                    (m) => m[1]
-                  )
+                  Array.from(codeOnly.matchAll(RADIX_ONLY_PROP_RE), (m) => m[1])
                 ),
               ];
               if (matchedProps.length > 0) {
-                violations.radixOnlyOverlayPropViolations.push(
-                  `${item.name}:${file.path} passes Radix-only overlay prop(s) ${matchedProps.join(', ')}`
+                violations.radixOnlyPropViolations.push(
+                  `${item.name}:${file.path} passes Radix-only prop(s) ${matchedProps.join(', ')}`
                 );
               }
             }
@@ -285,10 +282,10 @@ export function assertBuyerCompatViolations(violations: BuyerCompatViolations) {
   );
 
   assert(
-    violations.radixOnlyOverlayPropViolations.length === 0,
+    violations.radixOnlyPropViolations.length === 0,
     [
-      'Expected shared public registry items (outside bases/radix/) to avoid Radix-only overlay props (`onCloseAutoFocus`, `onOpenAutoFocus`, `collisionPadding`) so Base UI (`base-nova`) installs typecheck cleanly. Use `@/registry/components/editor/dropdown-menu` (`onFinalFocus`) or omit Radix-only props:',
-      ...violations.radixOnlyOverlayPropViolations,
+      'Expected shared public registry items (outside bases/radix/) to avoid Radix-only props (`asChild`, `onCloseAutoFocus`, `onOpenAutoFocus`, `collisionPadding`) so Base UI and ui-sdk installs typecheck cleanly. Compose with `render` and use the parts in `@/registry/components/editor/{dialog,dropdown-menu,popover,sheet,tooltip}`:',
+      ...violations.radixOnlyPropViolations,
     ].join('\n')
   );
 

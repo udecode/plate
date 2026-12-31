@@ -26,7 +26,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/popover';
 
 export type WorkspaceQueryFacet = Readonly<{
   id: string;
@@ -572,15 +572,17 @@ export function WorkspaceQueryPalette({
               if (open) void loadHealth();
             }}
           >
-            <PopoverTrigger asChild>
-              <Button
-                aria-label="Cache health"
-                data-slot="workspace-query-health"
-                size="icon-xs"
-                variant="ghost"
-              >
-                <ShieldCheckIcon />
-              </Button>
+            <PopoverTrigger
+              aria-label="Cache health"
+              render={
+                <Button
+                  data-slot="workspace-query-health"
+                  size="icon-xs"
+                  variant="ghost"
+                />
+              }
+            >
+              <ShieldCheckIcon />
             </PopoverTrigger>
             <PopoverContent align="end" className="w-64 p-3 text-xs">
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 tabular-nums">

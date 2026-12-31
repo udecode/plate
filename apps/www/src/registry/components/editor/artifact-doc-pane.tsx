@@ -43,7 +43,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/popover';
 import { observeResize } from '@/registry/lib/resize-observer';
 import {
   escapeSuggestionCssString,
@@ -185,8 +185,6 @@ function TurnDiff({
     else authoredReject(editor, changeIds);
   };
 
-  const proposed = after;
-
   const activeBase =
     baseOptions.find((option) => option.id === selectedBaseId) ??
     baseOptions[0] ??
@@ -201,17 +199,19 @@ function TurnDiff({
     >
       {baseOptions.length > 1 ? (
         <Popover onOpenChange={setBasePickerOpen} open={basePickerOpen}>
-          <PopoverTrigger asChild>
-            <button
-              aria-label={`Compare base version: ${activeBase.label}`}
-              className="inline-flex h-6 items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-              data-slot="document-diff-base-picker"
-              type="button"
-            >
-              <span>{activeBase.label}</span>
-              <ChevronDownIcon className="size-3 text-muted-foreground" />
-            </button>
-          </PopoverTrigger>
+          <PopoverTrigger
+            render={
+              <button
+                aria-label={`Compare base version: ${activeBase.label}`}
+                className="inline-flex h-6 items-center gap-1 rounded-sm border border-border bg-background px-1.5 font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                data-slot="document-diff-base-picker"
+                type="button"
+              >
+                <span>{activeBase.label}</span>
+                <ChevronDownIcon className="size-3 text-muted-foreground" />
+              </button>
+            }
+          />
           <PopoverContent align="start" className="w-60 p-1">
             <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
               Compare against
@@ -298,7 +298,7 @@ function TurnDiff({
   return (
     <DocumentDiff
       key={activeBase?.id ?? 'default'}
-      after={proposed}
+      after={after}
       afterLabel={currentLabel}
       before={effectiveBefore}
       beforeLabel={beforeLabel}
@@ -794,9 +794,7 @@ function DocCanvasBody({
 
     const run = () => {
       if (tryScroll() || !paneRef.current) return;
-      stopResize = observeResize(paneRef.current, () => {
-        tryScroll();
-      });
+      stopResize = observeResize(paneRef.current, tryScroll);
     };
 
     if (typeof requestAnimationFrame === 'function') {
@@ -1058,21 +1056,22 @@ export function ArtifactDocPane({
               </button>
             </div>
             <Popover onOpenChange={store.setDesignOpen} open={state.designOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  aria-label="Design"
-                  aria-pressed={state.designOpen}
-                  className="extend-touch-target hidden size-9 gap-1.5 px-0 text-xs md:size-7 @[440px]:inline-flex @[700px]:h-9 @[700px]:w-auto @[700px]:px-2 md:@[700px]:h-7 md:@[700px]:w-auto md:@[700px]:px-2"
-                  data-slot="artifact-design-toggle"
-                  data-state={state.designOpen ? 'on' : 'off'}
-                  size="sm"
-                  title="Restyle the artifact without a model turn"
-                  type="button"
-                  variant="ghost"
-                >
-                  <PaletteIcon className="size-4 md:size-3.5" />
-                  <span className="hidden @[700px]:inline">Design</span>
-                </Button>
+              <PopoverTrigger
+                aria-label="Design"
+                aria-pressed={state.designOpen}
+                className="extend-touch-target hidden size-9 gap-1.5 px-0 text-xs md:size-7 @[440px]:inline-flex @[700px]:h-9 @[700px]:w-auto @[700px]:px-2 md:@[700px]:h-7 md:@[700px]:w-auto md:@[700px]:px-2"
+                title="Restyle the artifact without a model turn"
+                render={
+                  <Button
+                    data-slot="artifact-design-toggle"
+                    data-state={state.designOpen ? 'on' : 'off'}
+                    size="sm"
+                    variant="ghost"
+                  />
+                }
+              >
+                <PaletteIcon className="size-4 md:size-3.5" />
+                <span className="hidden @[700px]:inline">Design</span>
               </PopoverTrigger>
               <PopoverContent
                 align="end"

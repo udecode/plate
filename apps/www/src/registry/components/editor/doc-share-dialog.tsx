@@ -75,15 +75,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -94,6 +85,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/registry/components/editor/dialog';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 import {
   DOC_SHARE_ROLE_LABELS,
@@ -287,7 +287,7 @@ export function DocumentShareDialog({
 }) {
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      {children && <DialogTrigger asChild>{children}</DialogTrigger>}
+      {children && <DialogTrigger render={children} />}
       <DialogContent
         className="max-h-[85vh] gap-5 overflow-y-auto sm:max-w-lg"
         data-slot="document-share-dialog"
@@ -1588,25 +1588,23 @@ export function DocPresenceStack({
 
           return (
             <Tooltip key={member.actorId}>
-              <TooltipTrigger asChild>
-                <button
-                  aria-label={`View as ${name}`}
-                  aria-pressed={isActive}
-                  className={cn(
-                    'relative flex size-7 items-center justify-center rounded-full text-[11px] font-semibold ring-2 ring-background transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:z-20 hover:-translate-y-0.5 aria-pressed:z-10 aria-pressed:outline-1 aria-pressed:outline-foreground/25',
-                    PRESENCE_TONES[index % PRESENCE_TONES.length]
-                  )}
-                  onClick={() => onSelect?.(member)}
-                  type="button"
-                >
-                  {getUserInitials(name)}
-                  {isActive && (
-                    <span
-                      aria-hidden
-                      className="absolute -end-0.5 -bottom-0.5 size-2 rounded-full bg-emerald-500 ring-2 ring-background"
-                    />
-                  )}
-                </button>
+              <TooltipTrigger
+                aria-label={`View as ${name}`}
+                aria-pressed={isActive}
+                className={cn(
+                  'relative flex size-7 items-center justify-center rounded-full text-[11px] font-semibold ring-2 ring-background transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:z-20 hover:-translate-y-0.5 aria-pressed:z-10 aria-pressed:outline-1 aria-pressed:outline-foreground/25',
+                  PRESENCE_TONES[index % PRESENCE_TONES.length]
+                )}
+                onClick={() => onSelect?.(member)}
+                type="button"
+              >
+                {getUserInitials(name)}
+                {isActive && (
+                  <span
+                    aria-hidden
+                    className="absolute -end-0.5 -bottom-0.5 size-2 rounded-full bg-emerald-500 ring-2 ring-background"
+                  />
+                )}
               </TooltipTrigger>
               <TooltipContent sideOffset={6}>
                 {name} · {DOC_SHARE_ROLE_LABELS[member.role]}

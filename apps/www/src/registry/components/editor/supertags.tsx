@@ -43,11 +43,6 @@ import {
 import * as React from 'react';
 
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -55,10 +50,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
+import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-} from '@/components/ui/tooltip';
+} from '@/registry/components/editor/tooltip';
 
 import {
   type SupertagRecordWritableEditor,
@@ -192,7 +192,7 @@ function SupertagInfoPopover({
   registry,
   tag,
 }: {
-  children: React.ReactNode;
+  children: React.ReactElement;
   onSelectTag?: (tag: string) => void;
   registry: SupertagSchemaRegistry;
   tag: string;
@@ -202,7 +202,7 @@ function SupertagInfoPopover({
 
   return (
     <Popover>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverTrigger render={children} />
       <PopoverContent align="start" className="w-64 p-3 text-xs">
         <div className="flex items-center gap-2">
           <SupertagPill registry={registry} tag={tag} />
@@ -310,18 +310,20 @@ export function InlineFormulaElement(props: EditorElementProps) {
       className="my-1 me-1 inline-flex h-6 items-center align-middle"
     >
       <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            className={cn(
-              'inline-flex h-6 items-center gap-1 rounded-md bg-muted px-1.5 font-mono text-xs font-medium tabular-nums',
-              result.ok ? 'text-foreground' : 'text-destructive'
-            )}
-            data-slot="inline-formula"
-            data-state={result.ok ? 'ok' : 'error'}
-          >
-            <span className="text-muted-foreground">=</span>
-            {display}
-          </span>
+        <TooltipTrigger
+          className={cn(
+            'inline-flex h-6 items-center gap-1 rounded-md bg-muted px-1.5 font-mono text-xs font-medium tabular-nums',
+            result.ok ? 'text-foreground' : 'text-destructive'
+          )}
+          render={
+            <span
+              data-slot="inline-formula"
+              data-state={result.ok ? 'ok' : 'error'}
+            />
+          }
+        >
+          <span className="text-muted-foreground">=</span>
+          {display}
         </TooltipTrigger>
         <TooltipContent className="font-mono">
           {result.ok ? expression : `${expression} · ${result.errorMessage}`}
@@ -1048,11 +1050,8 @@ export function SupertagBaseView({
   const displaySpec: SupertagBaseViewSpec = {
     ...liveSpec,
     columns:
-      visibleSpecColumns.length > 0
-        ? visibleSpecColumns
-        : columns.length > 0
-          ? columns
-          : spec.columns,
+      [visibleSpecColumns, columns].find((list) => list.length > 0) ??
+      spec.columns,
   };
   const countFor = (tag: string) => {
     const family = new Set(expandSupertagDescendants(registry, tag));

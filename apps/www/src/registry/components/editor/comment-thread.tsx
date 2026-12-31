@@ -16,16 +16,16 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   CommentReactionPickerOptions,
   CommentReactionPills,
   DEFAULT_COMMENT_REACTIONS,
 } from '@/registry/components/editor/comment-reactions';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 import { useBottomPin } from '@/registry/hooks/use-bottom-pin';
 
 export type CommentThreadReaction = Readonly<{
@@ -213,10 +213,12 @@ function MessageActions({
         </button>
       ))}
       <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-        <PopoverTrigger asChild>
-          <button aria-label="Add reaction" className={ACTION} type="button">
-            <SmilePlusIcon className="size-4" />
-          </button>
+        <PopoverTrigger
+          aria-label="Add reaction"
+          className={ACTION}
+          type="button"
+        >
+          <SmilePlusIcon className="size-4" />
         </PopoverTrigger>
         <PopoverContent
           align="end"

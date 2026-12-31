@@ -54,13 +54,13 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import type { MentionContextSource } from '@/registry/components/editor/mention';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
-import type { MentionContextSource } from '@/registry/components/editor/mention';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+} from '@/registry/components/editor/popover';
 
 import { insertDropdownChip } from './dropdown-chip-plugin';
 import { StyleBlueprintTokens } from './format-blocks-shell';
@@ -462,11 +462,17 @@ export function BuildingBlocksPicker({
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger asChild>
-        <Button data-slot="building-blocks-trigger" size="sm" variant="outline">
-          <FileTextIcon />
-          <span className="hidden sm:inline">Blocks</span>
-        </Button>
+      <PopoverTrigger
+        render={
+          <Button
+            data-slot="building-blocks-trigger"
+            size="sm"
+            variant="outline"
+          />
+        }
+      >
+        <FileTextIcon />
+        <span className="hidden sm:inline">Blocks</span>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 p-0">
         <div className="border-b p-2">
@@ -886,10 +892,11 @@ export function FormatAiComposer({
         )}
         {!side && blueprint && (
           <Popover>
-            <PopoverTrigger asChild>
-              <Button className="ms-auto shrink-0" size="xs" variant="ghost">
-                Blueprint
-              </Button>
+            <PopoverTrigger
+              className="ms-auto shrink-0"
+              render={<Button size="xs" variant="ghost" />}
+            >
+              Blueprint
             </PopoverTrigger>
             <PopoverContent align="end" className="w-80">
               <StyleBlueprintTokens blueprint={blueprint} />

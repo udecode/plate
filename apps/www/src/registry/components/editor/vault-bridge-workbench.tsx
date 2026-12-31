@@ -83,11 +83,6 @@ import * as React from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import {
   DropdownMenu,
@@ -103,6 +98,11 @@ import { LiveMarkdownKit } from '@/registry/components/editor/live-markdown';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 import { ReferenceKit } from '@/registry/components/editor/reference';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 
@@ -1979,27 +1979,29 @@ export function VaultBridgeWorkbench({
     >
       <header className="flex h-11 shrink-0 flex-nowrap items-center gap-1.5 border-b border-border px-2">
         <Popover onOpenChange={setSwitcherOpen} open={switcherOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              className="min-w-0 shrink gap-1.5 px-2 has-[>svg]:px-2"
-              data-slot="vault-note-switcher"
-              size="sm"
-              variant="ghost"
-            >
-              <span className="relative inline-flex shrink-0 items-center justify-center">
-                <FileTextIcon className="size-4 text-muted-foreground" />
-                {notes.some((item) => item.conflicts.length > 0) && (
-                  <span
-                    className="absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-amber-500 ring-1 ring-background"
-                    data-slot="vault-conflict-dot"
-                  >
-                    <span className="sr-only">Vault has a conflict file</span>
-                  </span>
-                )}
-              </span>
-              <span className="truncate">{note.name}</span>
-              <ChevronDownIcon className="size-3.5 text-muted-foreground" />
-            </Button>
+          <PopoverTrigger
+            className="min-w-0 shrink gap-1.5 px-2 has-[>svg]:px-2"
+            render={
+              <Button
+                data-slot="vault-note-switcher"
+                size="sm"
+                variant="ghost"
+              />
+            }
+          >
+            <span className="relative inline-flex shrink-0 items-center justify-center">
+              <FileTextIcon className="size-4 text-muted-foreground" />
+              {notes.some((item) => item.conflicts.length > 0) && (
+                <span
+                  className="absolute -end-0.5 -top-0.5 size-1.5 rounded-full bg-amber-500 ring-1 ring-background"
+                  data-slot="vault-conflict-dot"
+                >
+                  <span className="sr-only">Vault has a conflict file</span>
+                </span>
+              )}
+            </span>
+            <span className="truncate">{note.name}</span>
+            <ChevronDownIcon className="size-3.5 text-muted-foreground" />
           </PopoverTrigger>
           <PopoverContent align="start" className="w-76 p-1">
             <nav aria-label={`${vaultId} vault`}>
@@ -2088,25 +2090,23 @@ export function VaultBridgeWorkbench({
           </PopoverContent>
         </Popover>
         <Popover>
-          <PopoverTrigger asChild>
-            <button
-              className={cn(
-                'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
-                note.local
-                  ? 'border-red-500/30 bg-red-500/10 text-red-700 hover:bg-red-500/15 dark:text-red-300'
-                  : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/15 dark:text-emerald-300'
-              )}
-              data-cloud-safe={note.local ? 'private' : 'ok'}
-              data-cloudsafe-state={view.cloudSafe.ok ? 'ready' : 'blocked'}
-              type="button"
-            >
-              {note.local ? (
-                <LockIcon className="size-3" />
-              ) : (
-                <ShieldCheckIcon className="size-3" />
-              )}
-              {note.local ? 'Private' : 'CloudSafe'}
-            </button>
+          <PopoverTrigger
+            className={cn(
+              'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors',
+              note.local
+                ? 'border-red-500/30 bg-red-500/10 text-red-700 hover:bg-red-500/15 dark:text-red-300'
+                : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/15 dark:text-emerald-300'
+            )}
+            data-cloud-safe={note.local ? 'private' : 'ok'}
+            data-cloudsafe-state={view.cloudSafe.ok ? 'ready' : 'blocked'}
+            type="button"
+          >
+            {note.local ? (
+              <LockIcon className="size-3" />
+            ) : (
+              <ShieldCheckIcon className="size-3" />
+            )}
+            {note.local ? 'Private' : 'CloudSafe'}
           </PopoverTrigger>
           <PopoverContent align="start" className="w-80 p-0 text-xs">
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 p-3">

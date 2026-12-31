@@ -494,7 +494,6 @@ try {
       outDir: previewOutDir,
       registries: sourceRegistries,
       sourceRoot,
-      transformCache,
     });
     await mkdir(path.dirname(previewStampPath), { recursive: true });
     await writeFile(previewStampPath, `${previewInputSha256}\n`);

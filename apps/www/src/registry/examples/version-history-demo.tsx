@@ -16,6 +16,15 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { cn } from '@/lib/utils';
+import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -23,24 +32,15 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+} from '@/registry/components/editor/dialog';
+import { Diff, DocumentDiff } from '@/registry/components/editor/diff';
 import {
   Sheet,
   SheetContent,
   SheetDescription,
   SheetTitle,
   SheetTrigger,
-} from '@/components/ui/sheet';
-import { cn } from '@/lib/utils';
-import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
-import { Diff, DocumentDiff } from '@/registry/components/editor/diff';
+} from '@/registry/components/editor/sheet';
 
 type Revision = Readonly<{
   id: number;
@@ -219,10 +219,11 @@ function RestoreChangesDialog({
 
   return (
     <Dialog onOpenChange={reset}>
-      <DialogTrigger asChild>
-        <Button className="h-7 w-full" size="xs" variant="outline">
-          Select changes to restore…
-        </Button>
+      <DialogTrigger
+        className="h-7 w-full"
+        render={<Button size="xs" variant="outline" />}
+      >
+        Select changes to restore…
       </DialogTrigger>
       <DialogContent className="flex max-h-[85dvh] flex-col gap-0 p-0 sm:max-w-2xl">
         <DialogHeader className="border-b p-4 pe-12">
@@ -435,16 +436,12 @@ export default function VersionHistoryDemo() {
   };
 
   const historyButton = (
-    <SheetTrigger asChild>
-      <Button
-        className="h-7 @4xl/history:hidden"
-        size="xs"
-        type="button"
-        variant="outline"
-      >
-        <HistoryIcon />
-        History
-      </Button>
+    <SheetTrigger
+      className="h-7 @4xl/history:hidden"
+      render={<Button size="xs" variant="outline" />}
+    >
+      <HistoryIcon />
+      History
     </SheetTrigger>
   );
 

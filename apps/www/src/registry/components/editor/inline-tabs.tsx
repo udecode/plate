@@ -39,7 +39,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from '@/components/ui/popover';
+} from '@/registry/components/editor/popover';
 
 import {
   BaseInlineTabGroupPlugin,
@@ -322,18 +322,14 @@ function InlineTabMenu({
         setOpen(next);
       }}
     >
-      <PopoverTrigger asChild>
-        <Button
-          aria-label={`Edit tab ${title}`}
-          className="size-7 shrink-0 text-muted-foreground"
-          size="icon"
-          title={`Edit tab ${title}`}
-          type="button"
-          variant="ghost"
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          <MoreHorizontalIcon />
-        </Button>
+      <PopoverTrigger
+        aria-label={`Edit tab ${title}`}
+        className="size-7 shrink-0 text-muted-foreground"
+        title={`Edit tab ${title}`}
+        onMouseDown={(event) => event.preventDefault()}
+        render={<Button size="icon" variant="ghost" />}
+      >
+        <MoreHorizontalIcon />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-60 p-2">
         <form

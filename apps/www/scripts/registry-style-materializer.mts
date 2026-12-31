@@ -15,7 +15,6 @@ import {
   getCommonRegistryStyleMarkers,
   normalizeServedRegistryImports,
   type RegistryStyleMaps,
-  transformAsChildForUiSdk,
   transformRegistryStyleSource,
 } from './registry-style-transform.mts';
 import type { RegistryTransformCache } from './registry-transform-cache.mts';
@@ -71,7 +70,6 @@ function payloadsEqual(left: RegistryPayload, right: RegistryPayload) {
 }
 
 type MaterializerMemo = {
-  asChildMemo: Map<string, string>;
   importMemo: Map<string, string>;
   styleHashes: Map<string, string>;
   styleMemo: Map<string, string>;
@@ -94,7 +92,6 @@ function createMaterializerMemo(
   }
 
   return {
-    asChildMemo: new Map(),
     importMemo: new Map(),
     styleHashes,
     styleMemo: new Map(),
@@ -168,51 +165,18 @@ async function runStyleTransform({
   return result;
 }
 
-async function runUiSdkAsChildTransform({
-  content,
-  filePath,
-  memo,
-}: {
-  content: string;
-  filePath: string;
-  memo?: MaterializerMemo;
-}) {
-  if (!content.includes('asChild')) return content;
-  if (!memo) return transformAsChildForUiSdk(content, filePath);
-
-  const memHit = memo.asChildMemo.get(content);
-  if (memHit !== undefined) return memHit;
-
-  const cache = memo.transformCache;
-  const diskKey = cache ? cache.hashKey('ui-sdk-aschild', content) : null;
-  if (cache && diskKey) {
-    const diskHit = cache.get(diskKey);
-    if (diskHit !== undefined) {
-      memo.asChildMemo.set(content, diskHit);
-      return diskHit;
-    }
-  }
-
-  const result = await transformAsChildForUiSdk(content, filePath);
-  memo.asChildMemo.set(content, result);
-  if (cache && diskKey) cache.set(diskKey, result);
-  return result;
-}
-
 export async function transformRegistryPayload({
   commonMarkers,
   memo,
   payload,
   styleKey,
   styleMap,
-  uiSdkAsChild = false,
 }: {
   commonMarkers: ReadonlySet<string>;
   memo?: MaterializerMemo;
   payload: RegistryPayload;
   styleKey?: string;
   styleMap: Record<string, string>;
-  uiSdkAsChild?: boolean;
 }): Promise<RegistryPayload> {
   let filesChanged = false;
   let nextFiles = payload.files;
@@ -236,14 +200,6 @@ export async function transformRegistryPayload({
         styleKey,
         styleMap,
       });
-
-      if (uiSdkAsChild && file.path.endsWith('.tsx')) {
-        content = await runUiSdkAsChildTransform({
-          content,
-          filePath: file.path,
-          memo,
-        });
-      }
 
       content = runServedImportNormalization({
         content,
@@ -273,7 +229,6 @@ export async function transformRegistryPayload({
         payload: item,
         styleKey,
         styleMap,
-        uiSdkAsChild,
       });
       if (transformedItem !== item) itemsChanged = true;
       mappedItems.push(transformedItem);
@@ -343,7 +298,6 @@ async function createRegistryView({
   style: PlateRegistryStyleName;
   styleMaps: RegistryStyleMaps;
 }) {
-  const uiSdkAsChild = base === 'ui-sdk';
   const view = new Map<string, RegistryPayload>();
   for (const [fileName, payload] of canonicalPayloads) {
     view.set(
@@ -354,7 +308,6 @@ async function createRegistryView({
         payload,
         styleKey: style,
         styleMap: styleMaps[style],
-        uiSdkAsChild,
       })
     );
   }
@@ -368,7 +321,6 @@ async function createRegistryView({
       payload,
       styleKey: style,
       styleMap: styleMaps[style],
-      uiSdkAsChild,
     });
 
     if (fileName === 'registry.json') {

@@ -688,25 +688,23 @@ export function BlockMenuQuickAction({
 
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="flex flex-1">
-          <Item
-            aria-keyshortcuts={hotkey?.ariaKeyShortcuts}
-            aria-label={label}
-            className={cn(
-              'flex h-8! w-full flex-1 items-center justify-center rounded-md px-0! py-0! text-muted-foreground hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground [@media(pointer:coarse)]:h-9!',
-              variant === 'destructive' &&
-                'hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive'
-            )}
-            data-quick-action=""
-            disabled={disabled}
-            finalFocus={finalFocus}
-            variant={variant}
-            onSelect={onSelect}
-          >
-            {icon}
-          </Item>
-        </span>
+      <TooltipTrigger className="flex flex-1" render={<span />}>
+        <Item
+          aria-keyshortcuts={hotkey?.ariaKeyShortcuts}
+          aria-label={label}
+          className={cn(
+            'flex h-8! w-full flex-1 items-center justify-center rounded-md px-0! py-0! text-muted-foreground hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground data-highlighted:bg-accent data-highlighted:text-accent-foreground [@media(pointer:coarse)]:h-9!',
+            variant === 'destructive' &&
+              'hover:bg-destructive/10 hover:text-destructive focus:bg-destructive/10 focus:text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive'
+          )}
+          data-quick-action=""
+          disabled={disabled}
+          finalFocus={finalFocus}
+          variant={variant}
+          onSelect={onSelect}
+        >
+          {icon}
+        </Item>
       </TooltipTrigger>
       <TooltipContent className="animate-none! transition-none!">
         {label}
@@ -2639,7 +2637,7 @@ function DndBlockGutterOverlay({
             setTooltipOpen(tooltipSuppressed ? false : next);
           }}
         >
-          <TooltipTrigger asChild>{handleButton}</TooltipTrigger>
+          <TooltipTrigger render={handleButton} />
           <TooltipContent>
             {ownLocked
               ? 'Locked block, Option/Alt-drag to copy, click for actions'

@@ -110,11 +110,6 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -131,6 +126,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 import {
   BaseBookmarkPlugin,
@@ -1115,9 +1115,7 @@ export function PageChromeContent({
   const currentRoot = 'main';
   const isMatched = matchRoot ? matchRoot(currentRoot) : currentRoot === 'main';
 
-  if (insidePagination || !isMatched) {
-    return <>{children}</>;
-  }
+  if (insidePagination || !isMatched) return <>{children}</>;
 
   return (
     <PageChromeMainContent
@@ -1288,11 +1286,12 @@ export function PageSetupPopover({
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button className={className} size="sm" variant={variant}>
-          <SlidersHorizontalIcon />
-          Page setup
-        </Button>
+      <PopoverTrigger
+        className={className}
+        render={<Button size="sm" variant={variant} />}
+      >
+        <SlidersHorizontalIcon />
+        Page setup
       </PopoverTrigger>
       <PopoverContent
         align="end"

@@ -1,6 +1,5 @@
 'use client';
 
-import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import { cn } from 'cn';
 import {
   blockOf,
@@ -67,6 +66,7 @@ import {
   useInlineComboboxQuery,
 } from '@/registry/components/editor/inline-combobox';
 import { foldSearchText } from '@/registry/components/editor/rank-options';
+import { handleOptionKeyDown } from '@/registry/lib/option-focus';
 
 const nodeText = (node: NodeJSON): string =>
   isElementNode(node) ? node.children.map(nodeText).join('') : node.text;
@@ -747,24 +747,25 @@ export function FootnoteDefinitionElement(
                   if (!pickerFocus.current.initial) event.preventDefault();
                 }}
               >
-                <Listbox
-                  activation="manual"
+                <div
                   aria-label={`References to footnote ${ref}`}
-                  className="max-h-[300px] overflow-x-hidden overflow-y-auto p-1 outline-none"
-                  value={null}
-                  onValueChange={(nextValue) => {
-                    if (typeof nextValue !== 'string') return;
-
-                    setReferencePickerOpen(false);
-                    focusReference(Number(nextValue));
-                  }}
+                  className="max-h-[300px] overflow-x-hidden overflow-y-auto p-1"
+                  role="listbox"
+                  tabIndex={-1}
+                  onKeyDown={handleOptionKeyDown}
                 >
                   {referenceItems.map((item) => (
-                    <ListboxItem
+                    <button
                       key={`${ref}-${item.index}`}
-                      className="relative flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
-                      label={item.label}
-                      value={String(item.index)}
+                      aria-selected={false}
+                      className="relative flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground"
+                      role="option"
+                      tabIndex={item === referenceItems[0] ? 0 : -1}
+                      type="button"
+                      onClick={() => {
+                        setReferencePickerOpen(false);
+                        focusReference(item.index);
+                      }}
                       onMouseDown={(event) => {
                         event.preventDefault();
                       }}
@@ -773,9 +774,9 @@ export function FootnoteDefinitionElement(
                         {item.index + 1}
                       </span>
                       <span className="truncate">{item.label}</span>
-                    </ListboxItem>
+                    </button>
                   ))}
-                </Listbox>
+                </div>
               </FloatingPopoverContent>
             ) : null}
           </FloatingPopover>

@@ -1443,17 +1443,14 @@ function FindButton({
     >
       <TooltipProvider>
         <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              aria-label="Find"
-              className="extend-touch-target size-10 bg-background/95 shadow-xs md:size-8 pointer-coarse:size-10"
-              onClick={onOpen}
-              onMouseDown={(event) => event.preventDefault()}
-              size="icon-sm"
-              variant="outline"
-            >
-              <Search aria-hidden />
-            </Button>
+          <TooltipTrigger
+            aria-label="Find"
+            className="extend-touch-target size-10 bg-background/95 shadow-xs md:size-8 pointer-coarse:size-10"
+            onClick={onOpen}
+            onMouseDown={(event) => event.preventDefault()}
+            render={<Button size="icon-sm" variant="outline" />}
+          >
+            <Search aria-hidden />
           </TooltipTrigger>
           <TooltipContent>Find</TooltipContent>
         </Tooltip>
@@ -1828,33 +1825,35 @@ function FindBar({
           >
             {!readOnly && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    aria-expanded={showReplace}
-                    aria-label="Toggle replace"
-                    className="extend-touch-target h-8 w-7 shrink-0 text-muted-foreground sm:w-8 pointer-coarse:h-9"
-                    onClick={() =>
-                      setState(
-                        (current) =>
-                          current && {
-                            ...current,
-                            focus: {
-                              field: current.replace ? 'find' : 'replace',
-                            },
-                            replace: !current.replace,
-                          }
-                      )
-                    }
-                    onMouseDown={(event) => event.preventDefault()}
-                    size="icon-sm"
-                    variant="ghost"
-                  >
-                    <ChevronRight
-                      aria-hidden
-                      className="transition-transform data-[state=open]:rotate-90 rtl:rotate-180"
-                      data-state={showReplace ? 'open' : 'closed'}
+                <TooltipTrigger
+                  aria-label="Toggle replace"
+                  className="extend-touch-target h-8 w-7 shrink-0 text-muted-foreground sm:w-8 pointer-coarse:h-9"
+                  onClick={() =>
+                    setState(
+                      (current) =>
+                        current && {
+                          ...current,
+                          focus: {
+                            field: current.replace ? 'find' : 'replace',
+                          },
+                          replace: !current.replace,
+                        }
+                    )
+                  }
+                  onMouseDown={(event) => event.preventDefault()}
+                  render={
+                    <Button
+                      aria-expanded={showReplace}
+                      size="icon-sm"
+                      variant="ghost"
                     />
-                  </Button>
+                  }
+                >
+                  <ChevronRight
+                    aria-hidden
+                    className="transition-transform data-[state=open]:rotate-90 rtl:rotate-180"
+                    data-state={showReplace ? 'open' : 'closed'}
+                  />
                 </TooltipTrigger>
                 <TooltipContent>Toggle replace</TooltipContent>
               </Tooltip>
@@ -1898,24 +1897,22 @@ function FindBar({
               >
                 {OPTION_TOGGLES.map(({ glyph, key, label }) => (
                   <Tooltip key={key}>
-                    <TooltipTrigger asChild>
-                      <InputGroupButton
-                        aria-label={label}
-                        aria-pressed={Boolean(options[key])}
-                        className={OPTION_TOGGLE_CLASS}
-                        onClick={() =>
-                          flush({ ...options, [key]: !options[key] })
-                        }
-                        onMouseDown={(event) => event.preventDefault()}
-                        size="icon-xs"
+                    <TooltipTrigger
+                      aria-label={label}
+                      aria-pressed={Boolean(options[key])}
+                      className={OPTION_TOGGLE_CLASS}
+                      onClick={() =>
+                        flush({ ...options, [key]: !options[key] })
+                      }
+                      onMouseDown={(event) => event.preventDefault()}
+                      render={<InputGroupButton size="icon-xs" />}
+                    >
+                      <span
+                        aria-hidden
+                        className="font-mono text-[11px] leading-none font-medium"
                       >
-                        <span
-                          aria-hidden
-                          className="font-mono text-[11px] leading-none font-medium"
-                        >
-                          {glyph}
-                        </span>
-                      </InputGroupButton>
+                        {glyph}
+                      </span>
                     </TooltipTrigger>
                     <TooltipContent>{label}</TooltipContent>
                   </Tooltip>
@@ -1935,49 +1932,50 @@ function FindBar({
                 {countLabel}
               </span>
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    aria-label="Previous match"
-                    className="extend-touch-target h-8 w-7 sm:w-8 pointer-coarse:h-9"
-                    disabled={!canNavigate}
-                    onClick={() => move(-1)}
-                    onMouseDown={(event) => event.preventDefault()}
-                    size="icon-sm"
-                    variant="ghost"
-                  >
-                    <ChevronUp aria-hidden />
-                  </Button>
+                <TooltipTrigger
+                  aria-label="Previous match"
+                  className="extend-touch-target h-8 w-7 sm:w-8 pointer-coarse:h-9"
+                  onClick={() => move(-1)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  render={
+                    <Button
+                      disabled={!canNavigate}
+                      size="icon-sm"
+                      variant="ghost"
+                    />
+                  }
+                >
+                  <ChevronUp aria-hidden />
                 </TooltipTrigger>
                 <TooltipContent>Previous match</TooltipContent>
               </Tooltip>
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    aria-label="Next match"
-                    className="extend-touch-target h-8 w-7 sm:w-8 pointer-coarse:h-9"
-                    disabled={!canNavigate}
-                    onClick={() => move(1)}
-                    onMouseDown={(event) => event.preventDefault()}
-                    size="icon-sm"
-                    variant="ghost"
-                  >
-                    <ChevronDown aria-hidden />
-                  </Button>
+                <TooltipTrigger
+                  aria-label="Next match"
+                  className="extend-touch-target h-8 w-7 sm:w-8 pointer-coarse:h-9"
+                  onClick={() => move(1)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  render={
+                    <Button
+                      disabled={!canNavigate}
+                      size="icon-sm"
+                      variant="ghost"
+                    />
+                  }
+                >
+                  <ChevronDown aria-hidden />
                 </TooltipTrigger>
                 <TooltipContent>Next match</TooltipContent>
               </Tooltip>
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    aria-label="Close find"
-                    className="extend-touch-target h-8 w-7 sm:w-8 pointer-coarse:h-9"
-                    onClick={close}
-                    onMouseDown={(event) => event.preventDefault()}
-                    size="icon-sm"
-                    variant="ghost"
-                  >
-                    <X aria-hidden />
-                  </Button>
+                <TooltipTrigger
+                  aria-label="Close find"
+                  className="extend-touch-target h-8 w-7 sm:w-8 pointer-coarse:h-9"
+                  onClick={close}
+                  onMouseDown={(event) => event.preventDefault()}
+                  render={<Button size="icon-sm" variant="ghost" />}
+                >
+                  <X aria-hidden />
                 </TooltipTrigger>
                 <TooltipContent>Close find</TooltipContent>
               </Tooltip>
@@ -2020,31 +2018,29 @@ function FindBar({
                   className="mr-[-0.45rem] gap-0.5 py-0"
                 >
                   <Tooltip>
-                    <TooltipTrigger asChild>
-                      {/* Disabled buttons swallow hover, so the wrapper keeps the tooltip reachable. */}
-                      <span className="inline-flex">
-                        <InputGroupButton
-                          aria-label="Preserve case"
-                          aria-pressed={preserveCase}
-                          className={OPTION_TOGGLE_CLASS}
-                          disabled={capturesOverrideCase}
-                          onClick={() => {
-                            setStatus('');
-                            getPluginViewStore(barScope, FindBarPlugin).set({
-                              preserveCase: !preserveCase,
-                            });
-                          }}
-                          onMouseDown={(event) => event.preventDefault()}
-                          size="icon-xs"
+                    {/* Disabled buttons swallow hover, so the wrapper keeps the tooltip reachable. */}
+                    <TooltipTrigger className="inline-flex" render={<span />}>
+                      <InputGroupButton
+                        aria-label="Preserve case"
+                        aria-pressed={preserveCase}
+                        className={OPTION_TOGGLE_CLASS}
+                        disabled={capturesOverrideCase}
+                        onClick={() => {
+                          setStatus('');
+                          getPluginViewStore(barScope, FindBarPlugin).set({
+                            preserveCase: !preserveCase,
+                          });
+                        }}
+                        onMouseDown={(event) => event.preventDefault()}
+                        size="icon-xs"
+                      >
+                        <span
+                          aria-hidden
+                          className="font-mono text-[11px] leading-none font-medium"
                         >
-                          <span
-                            aria-hidden
-                            className="font-mono text-[11px] leading-none font-medium"
-                          >
-                            AB
-                          </span>
-                        </InputGroupButton>
-                      </span>
+                          AB
+                        </span>
+                      </InputGroupButton>
                     </TooltipTrigger>
                     <TooltipContent>
                       {capturesOverrideCase

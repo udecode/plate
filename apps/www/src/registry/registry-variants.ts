@@ -8,15 +8,45 @@ const EDITOR_COMPONENT_TARGET_PREFIX = '@components/editor/';
 
 export const EDITOR_REGISTRY_VARIANTS = new Map<string, EditorRegistryVariant>([
   [
+    '@components/editor/command.tsx',
+    {
+      itemName: 'editor-command',
+    },
+  ],
+  [
     '@components/editor/context-menu.tsx',
     {
       itemName: 'editor-context-menu',
     },
   ],
   [
+    '@components/editor/date-calendar.tsx',
+    {
+      itemName: 'editor-date-calendar',
+    },
+  ],
+  [
+    '@components/editor/dialog.tsx',
+    {
+      itemName: 'editor-dialog',
+    },
+  ],
+  [
     '@components/editor/dropdown-menu.tsx',
     {
       itemName: 'editor-dropdown-menu',
+    },
+  ],
+  [
+    '@components/editor/popover.tsx',
+    {
+      itemName: 'editor-popover',
+    },
+  ],
+  [
+    '@components/editor/sheet.tsx',
+    {
+      itemName: 'editor-sheet',
     },
   ],
   [

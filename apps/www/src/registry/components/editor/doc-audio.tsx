@@ -77,17 +77,17 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 import {
   BaseAudioButtonPlugin,
@@ -544,9 +544,8 @@ export function DocAudioPlayer({
       ? tabSelection.value
       : (targetTabId ?? null);
   const setSelectedTabId = React.useCallback(
-    (next: string | null) => {
-      setTabSelection({ prop: targetTabId, value: next });
-    },
+    (next: string | null) =>
+      setTabSelection({ prop: targetTabId, value: next }),
     [targetTabId]
   );
   // Cues and errors belong to the tab and audience they were built for, so a
@@ -1201,36 +1200,35 @@ export function DocAudioPlayer({
         </>
       ) : null}
 
-      <Popover
-        open={panelOpen}
-        onOpenChange={(nextOpen) => setPanelOpen(nextOpen)}
-      >
-        <PopoverTrigger asChild>
-          <Button
-            aria-label="Audio options"
-            className={cn(
-              'relative h-8 gap-1 text-xs',
-              isActive && cues.length > 0 ? 'px-2' : 'w-8 px-0'
-            )}
-            data-slot="doc-audio-cues-trigger"
-            size="sm"
-            variant="ghost"
-          >
-            {isActive && cues.length > 0 ? (
-              <span className="font-mono tabular-nums">
-                {activeIndex + 1}/{cues.length} ·{' '}
-                {formatDurationShort(totalDurationMs)}
-              </span>
-            ) : (
-              <SlidersHorizontalIcon className="size-4" />
-            )}
-            {errorMessage ? (
-              <span
-                aria-hidden="true"
-                className="absolute top-1 right-1 size-1.5 rounded-full bg-destructive"
-              />
-            ) : null}
-          </Button>
+      <Popover open={panelOpen} onOpenChange={setPanelOpen}>
+        <PopoverTrigger
+          aria-label="Audio options"
+          className={cn(
+            'relative h-8 gap-1 text-xs',
+            isActive && cues.length > 0 ? 'px-2' : 'w-8 px-0'
+          )}
+          render={
+            <Button
+              data-slot="doc-audio-cues-trigger"
+              size="sm"
+              variant="ghost"
+            />
+          }
+        >
+          {isActive && cues.length > 0 ? (
+            <span className="font-mono tabular-nums">
+              {activeIndex + 1}/{cues.length} ·{' '}
+              {formatDurationShort(totalDurationMs)}
+            </span>
+          ) : (
+            <SlidersHorizontalIcon className="size-4" />
+          )}
+          {errorMessage ? (
+            <span
+              aria-hidden="true"
+              className="absolute top-1 right-1 size-1.5 rounded-full bg-destructive"
+            />
+          ) : null}
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80 space-y-3 p-3 text-xs">
           {errorMessage ? (
@@ -1711,17 +1709,19 @@ export function VoiceTypingBar({
           if (!nextOpen) setStatusMessage(null);
         }}
       >
-        <PopoverTrigger asChild>
-          <Button
-            aria-label="Dictation commands"
-            className="h-8 w-6 rounded-s-none px-0"
-            data-slot="voice-command-popover-trigger"
-            disabled={readOnly}
-            size="sm"
-            variant={listening ? 'secondary' : 'ghost'}
-          >
-            <ChevronDownIcon className="size-3.5" />
-          </Button>
+        <PopoverTrigger
+          aria-label="Dictation commands"
+          className="h-8 w-6 rounded-s-none px-0"
+          render={
+            <Button
+              data-slot="voice-command-popover-trigger"
+              disabled={readOnly}
+              size="sm"
+              variant={listening ? 'secondary' : 'ghost'}
+            />
+          }
+        >
+          <ChevronDownIcon className="size-3.5" />
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80 space-y-2.5 p-3 text-xs">
           {statusMessage ? (

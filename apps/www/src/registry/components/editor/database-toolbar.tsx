@@ -41,17 +41,17 @@ import {
 } from 'platejs/database';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 
 import { stopNonEscapeKeys } from './database-cell';
 import {
@@ -581,22 +581,24 @@ export function DatabaseViewTabs({
         })}
         {edit && (
           <Popover onOpenChange={setAddOpen} open={addOpen}>
-            <PopoverTrigger asChild>
-              <button
-                aria-label="Add view"
-                className={cn(
-                  'inline-flex size-12 min-h-12 min-w-12 shrink-0 touch-manipulation items-center justify-center rounded-full hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-12 pointer-coarse:min-h-12 pointer-coarse:min-w-12 [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
-                  toolbarFocusRingClassName
-                )}
-                disabled={!canAdd}
-                title={
-                  canAdd ? 'Add view' : `Maximum ${MAX_VIEWS} views reached`
-                }
-                type="button"
-              >
-                <PlusIcon />
-              </button>
-            </PopoverTrigger>
+            <PopoverTrigger
+              render={
+                <button
+                  aria-label="Add view"
+                  className={cn(
+                    'inline-flex size-12 min-h-12 min-w-12 shrink-0 touch-manipulation items-center justify-center rounded-full hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-12 pointer-coarse:min-h-12 pointer-coarse:min-w-12 [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
+                    toolbarFocusRingClassName
+                  )}
+                  disabled={!canAdd}
+                  title={
+                    canAdd ? 'Add view' : `Maximum ${MAX_VIEWS} views reached`
+                  }
+                  type="button"
+                >
+                  <PlusIcon />
+                </button>
+              }
+            />
             <PopoverContent
               align="start"
               className={cn(
@@ -744,19 +746,17 @@ export function DatabaseQueryToolbar({
             onOpenChange={handleFilterPickerOpenChange}
             open={filterPickerOpen}
           >
-            <PopoverTrigger asChild>
-              <button
-                aria-label="Filter"
-                className={cn(
-                  iconButtonClassName,
-                  (filterPickerOpen || filterBarOpen) &&
-                    'bg-accent text-accent-foreground'
-                )}
-                title="Filter"
-                type="button"
-              >
-                <ListFilterIcon />
-              </button>
+            <PopoverTrigger
+              aria-label="Filter"
+              className={cn(
+                iconButtonClassName,
+                (filterPickerOpen || filterBarOpen) &&
+                  'bg-accent text-accent-foreground'
+              )}
+              title="Filter"
+              type="button"
+            >
+              <ListFilterIcon />
             </PopoverTrigger>
             <PopoverContent
               align="start"
@@ -798,22 +798,18 @@ export function DatabaseQueryToolbar({
               onOpenChange={(open) => setMenu('group', open)}
               open={menus.group}
             >
-              <PopoverTrigger asChild>
-                <button
-                  aria-label="Group"
-                  className={cn(
-                    iconButtonClassName,
-                    activeGroup &&
-                      view.layout !== 'board' &&
-                      'bg-accent text-accent-foreground'
-                  )}
-                  title={
-                    activeGroup ? `Grouped by ${activeGroup.name}` : 'Group'
-                  }
-                  type="button"
-                >
-                  <LayersIcon />
-                </button>
+              <PopoverTrigger
+                aria-label="Group"
+                className={cn(
+                  iconButtonClassName,
+                  activeGroup &&
+                    view.layout !== 'board' &&
+                    'bg-accent text-accent-foreground'
+                )}
+                title={activeGroup ? `Grouped by ${activeGroup.name}` : 'Group'}
+                type="button"
+              >
+                <LayersIcon />
               </PopoverTrigger>
               <PopoverContent
                 align="start"
@@ -862,23 +858,21 @@ export function DatabaseQueryToolbar({
           )}
 
         <Popover onOpenChange={handleSortOpenChange} open={sortOpen}>
-          <PopoverTrigger asChild>
-            <button
-              aria-label="Sort"
-              className={cn(
-                iconButtonClassName,
-                sortCount > 0 && 'bg-accent text-accent-foreground'
-              )}
-              title="Sort"
-              type="button"
-            >
-              <ArrowUpDownIcon />
-              {sortCount > 0 && (
-                <span className="rounded-full bg-editor-primary/15 px-1 text-xs leading-4 font-medium">
-                  {sortCount}
-                </span>
-              )}
-            </button>
+          <PopoverTrigger
+            aria-label="Sort"
+            className={cn(
+              iconButtonClassName,
+              sortCount > 0 && 'bg-accent text-accent-foreground'
+            )}
+            title="Sort"
+            type="button"
+          >
+            <ArrowUpDownIcon />
+            {sortCount > 0 && (
+              <span className="rounded-full bg-editor-primary/15 px-1 text-xs leading-4 font-medium">
+                {sortCount}
+              </span>
+            )}
           </PopoverTrigger>
           <PopoverContent
             align="start"
@@ -895,27 +889,25 @@ export function DatabaseQueryToolbar({
 
         {canEditProperties && valueProps.length > 0 && (
           <Popover onOpenChange={handlePropsOpenChange} open={propsOpen}>
-            <PopoverTrigger asChild>
-              <button
-                aria-label="Properties visibility"
-                className={cn(
-                  iconButtonClassName,
-                  hiddenCount > 0 && 'bg-accent text-accent-foreground'
-                )}
-                title={
-                  hiddenCount > 0
-                    ? `Properties (${hiddenCount} hidden)`
-                    : 'Properties'
-                }
-                type="button"
-              >
-                <SlidersHorizontalIcon />
-                {hiddenCount > 0 && (
-                  <span className="rounded-full bg-editor-primary/15 px-1 text-xs leading-4 font-medium">
-                    {hiddenCount}
-                  </span>
-                )}
-              </button>
+            <PopoverTrigger
+              aria-label="Properties visibility"
+              className={cn(
+                iconButtonClassName,
+                hiddenCount > 0 && 'bg-accent text-accent-foreground'
+              )}
+              title={
+                hiddenCount > 0
+                  ? `Properties (${hiddenCount} hidden)`
+                  : 'Properties'
+              }
+              type="button"
+            >
+              <SlidersHorizontalIcon />
+              {hiddenCount > 0 && (
+                <span className="rounded-full bg-editor-primary/15 px-1 text-xs leading-4 font-medium">
+                  {hiddenCount}
+                </span>
+              )}
             </PopoverTrigger>
             <PopoverContent
               align="start"
@@ -1047,17 +1039,15 @@ export function DatabaseQueryToolbar({
                 onOpenChange={(open) => setMenu('templates', open)}
                 open={menus.templates}
               >
-                <PopoverTrigger asChild>
-                  <button
-                    aria-label="New from template"
-                    className={cn(
-                      'inline-flex min-h-12 w-12 min-w-12 touch-manipulation items-center justify-center rounded-r-md border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:w-12 pointer-coarse:min-w-12',
-                      primaryToolbarFocusRingClassName
-                    )}
-                    type="button"
-                  >
-                    <ChevronDownIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
-                  </button>
+                <PopoverTrigger
+                  aria-label="New from template"
+                  className={cn(
+                    'inline-flex min-h-12 w-12 min-w-12 touch-manipulation items-center justify-center rounded-r-md border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-12 pointer-coarse:w-12 pointer-coarse:min-w-12',
+                    primaryToolbarFocusRingClassName
+                  )}
+                  type="button"
+                >
+                  <ChevronDownIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
                 </PopoverTrigger>
                 <PopoverContent
                   align="end"

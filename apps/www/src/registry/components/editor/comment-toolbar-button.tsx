@@ -49,18 +49,18 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  CommentThreadCard,
+  isOwnCommentThread,
+  matchesCommentQuery,
+} from '@/registry/components/editor/comment';
+import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '@/components/ui/dialog';
-import {
-  CommentThreadCard,
-  isOwnCommentThread,
-  matchesCommentQuery,
-} from '@/registry/components/editor/comment';
+} from '@/registry/components/editor/dialog';
 import { useEditorActionGuard } from '@/registry/components/editor/editor-action-guard';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
@@ -275,18 +275,20 @@ function AllCommentsButtonImpl({
   return (
     <>
       <Dialog open={open} onOpenChange={changeOpen}>
-        <DialogTrigger asChild>
-          <ToolbarButton
-            aria-label="All comments"
-            className={className}
-            disabled={Boolean(pending)}
-            data-editor-prevent-overlay
-            tooltip={
-              pending ? 'Finish or cancel your new comment' : 'All comments'
-            }
-          >
-            {children ?? <MessagesSquareIcon />}
-          </ToolbarButton>
+        <DialogTrigger
+          render={
+            <ToolbarButton
+              aria-label="All comments"
+              className={className}
+              disabled={Boolean(pending)}
+              data-editor-prevent-overlay
+              tooltip={
+                pending ? 'Finish or cancel your new comment' : 'All comments'
+              }
+            />
+          }
+        >
+          {children ?? <MessagesSquareIcon />}
         </DialogTrigger>
         {open && (
           <Plate editor={editor}>

@@ -29,11 +29,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -41,6 +36,11 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 import { LAYOUT_MODES } from '@/registry/components/editor/workspace-ai-controls';
 import type { WorkspaceAiDrawerController } from '@/registry/components/editor/workspace-ai-drawer-controller';
 import {
@@ -199,20 +199,18 @@ export function WorkspaceAiHeader({
             }}
             open={threadsOpen}
           >
-            <PopoverTrigger asChild>
-              <button
-                className="flex min-h-10 max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-md px-1.5 py-1 text-sm font-medium aria-expanded:bg-muted data-[popup-open]:bg-muted md:min-h-0 pointer-coarse:min-h-10 md:[@media(hover:hover)]:[[data-header-hover]_&]:hover:bg-muted"
-                data-workspace-ai-thread-switcher=""
-                type="button"
-              >
-                <span className="truncate">
-                  {activeThread?.title ?? 'New chat'}
-                </span>
-                {branches.length > 1 && (
-                  <GitForkIcon className="size-3 shrink-0 text-muted-foreground" />
-                )}
-                <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              </button>
+            <PopoverTrigger
+              className="flex min-h-10 max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-md px-1.5 py-1 text-sm font-medium aria-expanded:bg-muted data-[popup-open]:bg-muted md:min-h-0 pointer-coarse:min-h-10 md:[@media(hover:hover)]:[[data-header-hover]_&]:hover:bg-muted"
+              data-workspace-ai-thread-switcher=""
+              type="button"
+            >
+              <span className="truncate">
+                {activeThread?.title ?? 'New chat'}
+              </span>
+              {branches.length > 1 && (
+                <GitForkIcon className="size-3 shrink-0 text-muted-foreground" />
+              )}
+              <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
             </PopoverTrigger>
             <PopoverContent
               align="start"

@@ -104,7 +104,7 @@ export function ToolbarButton({
   tooltipProps?: Omit<React.ComponentProps<typeof Tooltip>, 'children'>;
   tooltipTriggerProps?: Omit<
     React.ComponentProps<typeof TooltipTrigger>,
-    'asChild' | 'children'
+    'children' | 'render'
   >;
 } & Omit<React.ComponentProps<typeof ToolbarPrimitive.Button>, 'asChild'> &
   VariantProps<typeof toggleVariants>) {
@@ -151,9 +151,7 @@ export function ToolbarButton({
 
   return (
     <Tooltip {...tooltipProps}>
-      <TooltipTrigger asChild {...tooltipTriggerProps}>
-        {button}
-      </TooltipTrigger>
+      <TooltipTrigger render={button} {...tooltipTriggerProps} />
       <TooltipContent
         side={defaultTooltipSide}
         sideOffset={4}

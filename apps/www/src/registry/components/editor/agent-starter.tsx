@@ -71,11 +71,6 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from '@/components/ui/input-group';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -101,6 +96,11 @@ import {
   useMessageScroller,
 } from '@/registry/components/editor/message-scroller';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/registry/components/editor/popover';
 import { scrollAndHighlightCite } from '@/registry/components/editor/prompt-cite-dom';
 import {
   PinnedSkillBar,
@@ -2413,21 +2413,23 @@ export function AgentStarterWorkspace({
                 {thread.title}
               </h2>
               <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    aria-label={`Agent settings: ${modelLabel}, ${accessMode.label} access`}
-                    className="h-7 max-w-[60%] shrink-0 gap-1 px-2 text-xs font-normal"
-                    data-slot="agent-starter-settings"
-                    size="sm"
-                    variant="outline"
-                  >
-                    <PlateAiIcon className="size-3 shrink-0" />
-                    <span className="truncate">{modelLabel}</span>
-                    <span className="hidden shrink-0 text-muted-foreground sm:inline">
-                      · {accessMode.label}
-                    </span>
-                    <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
-                  </Button>
+                <PopoverTrigger
+                  aria-label={`Agent settings: ${modelLabel}, ${accessMode.label} access`}
+                  className="h-7 max-w-[60%] shrink-0 gap-1 px-2 text-xs font-normal"
+                  render={
+                    <Button
+                      data-slot="agent-starter-settings"
+                      size="sm"
+                      variant="outline"
+                    />
+                  }
+                >
+                  <PlateAiIcon className="size-3 shrink-0" />
+                  <span className="truncate">{modelLabel}</span>
+                  <span className="hidden shrink-0 text-muted-foreground sm:inline">
+                    · {accessMode.label}
+                  </span>
+                  <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-72 p-0">
                   {settings}
@@ -2751,14 +2753,11 @@ export function AgentStarterWorkspace({
                         r{artifact.revision}
                       </Badge>
                       <Popover>
-                        <PopoverTrigger asChild>
-                          <Button
-                            aria-label="Checkpoints"
-                            size="icon-sm"
-                            variant="ghost"
-                          >
-                            <RotateCcwIcon />
-                          </Button>
+                        <PopoverTrigger
+                          aria-label="Checkpoints"
+                          render={<Button size="icon-sm" variant="ghost" />}
+                        >
+                          <RotateCcwIcon />
                         </PopoverTrigger>
                         <PopoverContent align="end" className="w-72 p-1.5">
                           <div className="px-2 pt-1 pb-2 text-xs font-medium text-muted-foreground">

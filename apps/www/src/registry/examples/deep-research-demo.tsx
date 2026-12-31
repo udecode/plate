@@ -5,13 +5,6 @@ import { verifyResearchReportCitations } from 'platejs/agent/research';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import { CalloutKit } from '@/registry/components/editor/callout';
@@ -26,6 +19,13 @@ import {
 } from '@/registry/components/editor/deep-research';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/registry/components/editor/sheet';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { TableKit } from '@/registry/components/editor/table';
@@ -135,16 +135,13 @@ export default function DeepResearchDemo() {
                 Run<span className="hidden sm:inline"> Research</span>
               </Button>
               <Sheet>
-                <SheetTrigger asChild>
-                  <Button
-                    aria-label="Open plan and sources"
-                    className="extend-touch-target"
-                    size="sm"
-                    variant="outline"
-                  >
-                    <SlidersHorizontalIcon className="size-3.5" />
-                    <span className="hidden sm:inline">Plan &amp; sources</span>
-                  </Button>
+                <SheetTrigger
+                  aria-label="Open plan and sources"
+                  className="extend-touch-target"
+                  render={<Button size="sm" variant="outline" />}
+                >
+                  <SlidersHorizontalIcon className="size-3.5" />
+                  <span className="hidden sm:inline">Plan &amp; sources</span>
                 </SheetTrigger>
                 <SheetContent
                   aria-describedby={undefined}
