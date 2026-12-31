@@ -314,6 +314,7 @@ export const steps = [
       'packages/platejs/src/test/arbitrary-text.ts',
       'packages/platejs/src/test/arbitrary.ts',
       'tooling/e2e/laws/',
+      'tooling/verify-core/',
       'plate-verify/package.json',
       'plate-verify/scripts/build.mjs',
       'plate-verify/src/',
@@ -411,6 +412,7 @@ export const steps = [
           file === 'packages/platejs/src/test/arbitrary-schema.ts' ||
           file === 'packages/platejs/src/test/arbitrary-text.ts' ||
           file.startsWith('tooling/e2e/laws/') ||
+          file.startsWith('tooling/verify-core/') ||
           PLATEJS_BUILD_INPUTS.includes(file) ||
           (file.startsWith('packages/platejs/src/') && !TEST.test(file))
       ),
