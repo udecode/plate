@@ -50,7 +50,7 @@ export class View implements MountedView {
   readonly transfers: Transfers;
   readonly signal: AbortSignal;
   readonly #controller: AbortController;
-  readonly #unsubscribe: () => void;
+  readonly #close: () => void;
   readonly #resize: ResizeObserver;
   readonly #listeners = new Set<() => void>();
   #parked: Span | null = null;
@@ -70,11 +70,8 @@ export class View implements MountedView {
   pressed?: Point | null;
   #held = false;
   #blurred = false;
-  #frame = 0;
   /** Rows that stay until the view has scrolled to one of them. */
   #around: readonly NodeKey[] = [];
-  readonly #wasEditable: string | null;
-  readonly #whitespace: string;
   state: EditorState;
   range: Span | null = null;
   readonly session: DocumentSession;
@@ -105,13 +102,13 @@ export class View implements MountedView {
     this.state = session.state;
     this.renderer = new Renderer(host, hooks, this.viewport, session.state.doc);
     this.paint = new Paint(this.renderer);
-    this.#wasEditable = host.getAttribute('contenteditable');
-    this.#whitespace = host.style.whiteSpace;
+    const wasEditable = host.getAttribute('contenteditable');
+    const whitespace = host.style.whiteSpace;
     if (host.getAttribute('style') === null) host.style.whiteSpace = 'pre-wrap';
     this.input = new Input(this);
     this.transfers = new Transfers(this);
     mounted.set(host, this);
-    this.#unsubscribe = session.subscribe((r) => this.#receive(r));
+    const unsubscribe = session.subscribe((r) => this.#receive(r));
     const { signal } = this;
     this.on('focus', () => {
       this.#blurred = false;
@@ -147,10 +144,11 @@ export class View implements MountedView {
       if (hooks.viewport) this.decorate();
       else this.#show();
     };
+    let frame = 0;
     const schedule = () => {
-      this.#frame ||= this.win.requestAnimationFrame(() => {
-        this.#frame = 0;
-        now();
+      frame ||= this.win.requestAnimationFrame(() => {
+        frame = 0;
+        if (!signal.aborted) now();
       });
     };
     // The browser sends one scroll event a frame, before it paints. Rows drawn now are in that paint.
@@ -174,6 +172,23 @@ export class View implements MountedView {
       },
       { signal }
     );
+    this.#close = () => {
+      unsubscribe();
+      this.#controller.abort();
+      if (frame) this.win.cancelAnimationFrame?.(frame);
+      this.#resize.disconnect();
+      this.#listeners.clear();
+      this.input.destroy();
+      this.transfers.destroy();
+      this.paint.clear();
+      this.renderer.destroy();
+      mounted.delete(host);
+      pages.get(this.doc)?.delete(this);
+      host.style.whiteSpace = whitespace;
+      host.style.overflowAnchor = '';
+      if (wasEditable === null) host.removeAttribute('contenteditable');
+      else host.setAttribute('contenteditable', wasEditable);
+    };
     try {
       this.#redraw();
     } catch (error) {
@@ -954,22 +969,6 @@ export class View implements MountedView {
     };
   }
   destroy() {
-    if (this.signal.aborted) return;
-    this.#unsubscribe();
-    this.#controller.abort();
-    this.win.cancelAnimationFrame(this.#frame);
-    this.#resize.disconnect();
-    this.#listeners.clear();
-    this.input.destroy();
-    this.transfers.destroy();
-    this.paint.clear();
-    this.renderer.destroy();
-    mounted.delete(this.host);
-    pages.get(this.doc)?.delete(this);
-    this.host.style.whiteSpace = this.#whitespace;
-    this.host.style.overflowAnchor = '';
-    if (this.#wasEditable === null) {
-      this.host.removeAttribute('contenteditable');
-    } else this.host.setAttribute('contenteditable', this.#wasEditable);
+    if (!this.signal.aborted) this.#close();
   }
 }
