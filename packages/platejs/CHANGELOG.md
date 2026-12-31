@@ -1,5 +1,33 @@
 # platejs
 
+## 54.0.0-beta.197
+
+### Patch Changes
+
+- [`e24217f`](https://github.com/udecode/plate/commit/e24217f53630898b84398b7c25a056a8923c01b7) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Default `Rule.scope` to `'dirty'` so correction rules skip clean updates; pass `scope: 'document'` on rules that scan the whole document
+  - Add `firstBlock`, `lastBlock`, `visitBlocks`, and `doc.records(collection)`, freeze plugin options and refuse getters in them, and drop `Session.subscribe(_, since)`
+  - Paint non-active `FindPlugin` matches via `CSS.highlights` (`::highlight(editor-search)`), keep `data-find-match` / `data-find-active` on the active match and `<mark>` fallbacks, and bound local undo/keystroke memory growth
+
+- [`39d45b2`](https://github.com/udecode/plate/commit/39d45b259f20c6f24f2c8107329f9673bd9944d2) by [@zbeyens](https://github.com/zbeyens) – Expose contribution facet hooks for authored review guards, active comment overlays, table cell selection, and plugin slash actions so copied editor hosts avoid eager cross-domain imports
+
+- [`bf945d8`](https://github.com/udecode/plate/commit/bf945d8ed89ee06c1a3b975407062b68529e5ac1) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Pass `virtual()` from `platejs/dom` to the `virtual` prop of `PlateView` and `mountEditor`, so apps without it no longer bundle the virtualizer
+
+    **Migration:** Wrap the policy:
+
+    ```tsx
+    import { virtual } from 'platejs/dom';
+
+    <PlateView virtual={virtual({ estimate: 32, overscan: 4 })} />;
+    ```
+
+  - Add `nativeFind`, `deepLinks`, `dragScroll`, `itemPositions`, `gridPositions`, `headingOutline`, and `announceViewportJump` to `platejs/dom` for blocks that a virtual view keeps off the page
+  - Add `multiCursor` to `platejs/dom` for `Alt` + click carets with an edit, a copy, and a paste at each one
+  - Keep the scroll position of a virtual view when it prints
+
 ## 54.0.0-beta.196
 
 ### Patch Changes
